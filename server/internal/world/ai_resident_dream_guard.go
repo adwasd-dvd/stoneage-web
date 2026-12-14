@@ -29,7 +29,10 @@ func (w *World) noteDreamGuardOutcome(e *entity, ft *fight, result string) {
 	case "win":
 		r.dreamGuard = dreamGuardLoss{}
 	case "lose":
-		build := w.residentTrainingLoadout(e)
+		if ft.initialTrainingLoadout == nil {
+			return
+		}
+		build := *ft.initialTrainingLoadout
 		if r.dreamGuard.losses == 0 || build.improvesOn(r.dreamGuard.build) {
 			r.dreamGuard.losses = 0
 		}
@@ -71,4 +74,30 @@ func (w *World) dreamGuardRisk(e, n *entity) string {
 		return fmt.Sprintf("挑战卡卡金宝预计需 %d 回合，当前耐久不足，先补给或提升战力", turns)
 	}
 	return ""
+}
+
+// The light blocks recall. Try exits from the village end backwards so
+// interrupted travel can resume without an extra saved route cursor.
+func (w *World) walkResidentDreamRetreat(e *entity) bool {
+	if (e.floor != 42 && e.floor != 400) || e.party != nil || !w.hasItem(e, 2603) || !(e.eventNow(32) || e.eventNow(33) || e.eventNow(34)) {
+		return false
+	}
+	const reason = "保留先见之光，步行回村整备"
+	if e.floor == 400 {
+		return w.walkPublicResidentExitWithin(e, aiWaypoint{x: 33, y: 98, exitFloor: 6000}, reason, 90)
+	}
+	for _, door := range [...]aiWaypoint{
+		{x: 11, y: 8, exitFloor: 400},
+		{x: 24, y: 55, exitFloor: 42},
+		{x: 29, y: 10, exitFloor: 42},
+		{x: 13, y: 59, exitFloor: 42},
+		{x: 56, y: 40, exitFloor: 42},
+		{x: 40, y: 55, exitFloor: 42},
+		{x: 36, y: 44, exitFloor: 42},
+	} {
+		if w.walkPublicResidentExitWithin(e, door, reason, 20) {
+			return true
+		}
+	}
+	return false
 }

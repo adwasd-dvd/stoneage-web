@@ -45,8 +45,15 @@ func TestDreamGuardPreparation(t *testing.T) {
 							return
 						}
 						ft := e.fight
+						before := w.residentTrainingLoadout(e)
+						e.char.Str -= 100
 						ft.b.F[ft.slot].HP = 0
 						w.endBattle(ft.room, 1-ft.slot/battle.SideOffset)
+						e.char.Str += 100
+						if r.dreamGuard.build != before {
+							t.Error("did not remember starting build")
+							return
+						}
 						if r.dreamGuard.losses != attempt {
 							t.Errorf("loss count %d", r.dreamGuard.losses)
 							return
@@ -57,6 +64,22 @@ func TestDreamGuardPreparation(t *testing.T) {
 				try()
 				if e.fight != nil || !r.returning || r.clinicVisited || !strings.Contains(r.review, "卡卡金宝") || !e.eventNow(32) || !w.hasItem(e, 2603) || e.eventDone(32) {
 					t.Errorf("failed to prepare: returning=%v review=%q", r.returning, r.review)
+					return
+				}
+				if w.residentFixedReturnFeather(e) >= 0 {
+					t.Error("unexpected feather")
+					return
+				}
+				for range 400 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.travelAIResident(e)
+					if e.floor == 6000 && !r.returning {
+						break
+					}
+				}
+				if r.returning || e.floor != 6000 || !w.hasItem(e, 2603) || !e.eventNow(32) {
+					t.Errorf("retreat stopped at %d (%d,%d): %s", e.floor, e.x, e.y, e.aiActor.goal)
 					return
 				}
 				// Same quest and level after returning with an improved loadout.
