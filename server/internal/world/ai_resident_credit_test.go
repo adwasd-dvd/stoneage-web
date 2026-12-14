@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,11 +219,12 @@ func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
 }
 
 func TestResidentDeferredFiveBrothersChoosesOtherWork(t *testing.T) {
+	t.Run("grown recruit", func(t *testing.T) { testResidentFreightSettlement(t, "grown recruit") })
 	t.Run("recruit backup", func(t *testing.T) { testResidentFreightSettlement(t, "recruit backup") })
 	t.Run("deliver freight", func(t *testing.T) { testResidentFreightSettlement(t, "deferred trial") })
 }
 
-func testDeferredTrialRecruitment(t *testing.T, w *World, e *entity, now *time.Time) {
+func testDeferredTrialRecruitment(t *testing.T, w *World, e *entity, now *time.Time, grown bool) {
 	t.Helper()
 	r := e.aiActor.resident
 	before := e.pets.Pets
@@ -250,22 +252,54 @@ func testDeferredTrialRecruitment(t *testing.T, w *World, e *entity, now *time.T
 		}
 		t.Logf("reached recruitment area at step %d", step)
 		e.noenemy = 0
+		// Match the two fixtures on the same area draw, independent of route RNG.
+		w.rnd = rand.New(rand.NewPCG(47, 1))
 		w.startBattle(e, area)
 		ft := e.fight
 		if ft == nil {
 			t.Error("no battle in Abu recruitment area")
 			return
 		}
+		// Use the same combat stream after the encounter is generated.
+		ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
 		player := ft.b.F[ft.slot]
+		gold, xp := e.char.Gold, e.char.Exp
 		backup := w.residentBackupCaptureTarget(e, player)
 		w.aiBattleCommands(e)
-		if ft.cmd == nil || ft.cmd.Kind != battle.Attack {
-			t.Errorf("expected opening attack, got %+v", ft.cmd)
+		if backup != -1 || ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != battle.EnemySlot(2) {
+			t.Errorf("expected no backup target and an opening attack on slot 17, got %d and %+v", backup, ft.cmd)
 			return
 		}
 		t.Logf("HP %d backup %d attack %d", player.HP, backup, ft.cmd.Target)
 		*now = now.Add(30 * time.Second)
 		w.tryResolve(ft.room)
+		if grown {
+			for i := 1; i < 40 && e.fight == ft; i++ {
+				w.aiBattleCommands(e)
+				*now = now.Add(30 * time.Second)
+				w.tryResolve(ft.room)
+			}
+			added := 0
+			for slot, old := range before {
+				pet := e.pets.Pets[slot]
+				if old != nil && old != pet {
+					t.Errorf("lost existing pet in slot %d", slot)
+				}
+				if old == nil && pet != nil {
+					added++
+					t.Logf("new pet enemy %d level %d", pet.EnemyID, pet.Level)
+					if pet.Owner != e.char.ID {
+						t.Error("unexpected owner of recruited pet")
+					}
+				}
+			}
+			deltaGold, deltaXP := e.char.Gold-gold, e.char.Exp-xp
+			t.Logf("turns %d HP %d attempts %d new pets %d gold %+d XP %+d", ft.room.turn, player.HP, ft.backupCaptureAttempts, added, deltaGold, deltaXP)
+			if e.fight != nil || !player.Alive() || ft.backupCaptureAttempts < 1 || ft.backupCaptureAttempts > 3 || added != 1 || deltaGold != 0 || deltaXP <= 0 {
+				t.Error("expected the grown resident to survive, recruit one pet and earn experience")
+			}
+			return
+		}
 		if e.fight != nil || player.Alive() || ft.backupCaptureAttempts != 0 || e.pets.Pets != before {
 			t.Errorf("expected defeat before capture, HP %d attempts %d", player.HP, ft.backupCaptureAttempts)
 		}
@@ -294,13 +328,31 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		r.circuit, r.disposition.Style = &samugirCircuit, "冲级"
 		e := w.placeAIActor(p, samugirFreight.circuit.villageFloor, 63, 116)
 		const startingGold = 1800
-		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 25, startingGold, -1, 1
-		if scenario == "deferred trial" || scenario == "recruit backup" {
-			e.char.Level, e.char.EndEvents, e.char.NowEvents = 55, "4", ""
-			// Abu backup recruitment is available only through level 60.
-			if scenario == "deferred trial" {
-				e.char.Level = 61
+		e.char.Gold, e.char.HP, e.noenemy = startingGold, -1, 1
+		grown := scenario == "grown recruit"
+		recruit := scenario == "recruit backup" || grown
+		switch {
+		case grown:
+			// Award one level at a time through the resident's normal stat allocation.
+			if e.char.Level != 1 {
+				t.Errorf("expected a new resident, got level %d", e.char.Level)
+				return
 			}
+			for e.char.Level < 55 {
+				if w.gainExp(e, w.game.Battle.NextLevelExp(e.char.Level)-e.char.Exp) != 1 {
+					t.Error("expected one level per XP award")
+					return
+				}
+			}
+		case recruit:
+			e.char.Level = 55
+		case scenario == "deferred trial":
+			e.char.Level = 61 // Abu backup recruitment ends at level 60.
+		default:
+			e.char.Level = 25
+		}
+		if scenario == "deferred trial" || recruit {
+			e.char.EndEvents, e.char.NowEvents = "4", ""
 			plan, _ := playerAssistPlan(playerQuestPrefix + "five-brothers")
 			if playerResidentCareer(e).Name != "解五兄弟之谜" || w.residentCareer(e).Name != fiveBrothersTrainingStage || w.residentQuestTrialBlock(e, plan) == "" {
 				t.Error("expected the native trial to defer the Five Brothers quest")
@@ -339,11 +391,11 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 			t.Errorf("the same load should rank lower when past trips took longer: fast=%f slow=%f, %s", fast, slow, reason)
 		}
 		w.chooseResidentIntent(e)
-		if scenario == "recruit backup" {
+		if recruit {
 			if r.intent.Goal != "pet" || !w.residentCanRecruitBackup(e) || !w.residentNeedsReplacementPet(e) {
 				t.Errorf("expected a backup pet offer, got %+v", r.intent)
 			}
-			testDeferredTrialRecruitment(t, w, e, &now)
+			testDeferredTrialRecruitment(t, w, e, &now, grown)
 			return
 		}
 		if r.intent.Goal != "freight" {
