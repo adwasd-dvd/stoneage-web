@@ -256,9 +256,10 @@ function dropIdentity(item) {
   return JSON.stringify({ ...item, pile: 0 });
 }
 
-export function itemActionKind(item) {
+export function itemActionKind(item, status) {
   if (item.slot < 9) return "unequip";
   if (item.type >= 29 && item.type <= 37) return "";
+  if (!status?.trans && item.level > (status?.level ?? 1)) return "";
   if (item.equip >= 0) return "equip";
   if (!item.usable || item.field === 1 || item.image >= 25150 && item.image <= 25240) return "";
   const target = item.target % 100;
@@ -1801,7 +1802,7 @@ export class FieldAssist {
     const items = this.host.details?.().inventory?.items ?? [];
     const item = items.find((it) => it.slot === slot);
     if (!item) return;
-    const kind = itemActionKind(item);
+    const kind = itemActionKind(item, this.host.details?.().status);
     if (kind === "use") this.host.itemUse?.(slot, 0, item.guard);
     else if (kind === "useOn") {
       this.useChooser = { slot, snapshot: JSON.stringify(item) };
@@ -1819,7 +1820,7 @@ export class FieldAssist {
     const selected = this.useChooser;
     this.useChooser = null;
     const item = this.host.details?.().inventory?.items?.find(it => it.slot === slot);
-    if (!item || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
+    if (!item || itemActionKind(item, this.host.details?.().status) !== "useOn" || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
     this.host.itemUse?.(slot, target, item.guard);   // lssproto_ID_send：0 自己，1..5 第几只宠物
     this.redraw();
   }

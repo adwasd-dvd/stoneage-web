@@ -6,7 +6,8 @@ const { BattleScreen } = await import(pathToFileURL(process.argv[2]));
 const bag = Array.from({length: 45}, (_, i) => ({
   slot: i + 9, usable: true, field: 0, target: 0, name: "道具", pile: 1, memo: "",
 }));
-let items, click, rows;
+let items, click, rows, rowColor;
+const status = { level: 79, trans: 0 };
 const sent = [];
 const ui = {
   mouse: {}, image() {}, hovered() { return false; }, hitBox() { return false; },
@@ -15,12 +16,12 @@ const ui = {
     if (id === "bitem-wnd") assert.ok(x + 64*w <= 800 && y + 48*h <= 600);
   },
   text(x, y, label, color, id) {
-    if (/^bitem-\d+$/.test(id)) rows.push(+id.slice(6));
+    if (/^bitem-\d+$/.test(id)) { rows.push(+id.slice(6)); rowColor = color; }
     return id === click;
   },
 };
 const host = {
-  ui, quick: () => true, auto: () => false, inventory: () => ({items}),
+  ui, itemLevel: () => status.trans ? Infinity : status.level, quick: () => true, auto: () => false, inventory: () => ({items}),
   place: () => [1000, 0, 0], send: (...args) => sent.push(args),
 };
 function open() {
@@ -70,3 +71,34 @@ frame("b-item");
 frame("bitem-page-2");
 frame("bitem-53");
 assert.deepEqual(sent.at(-1), ["item", 2, 53]);
+
+// menu.cpp and battlemenu.cpp compare the player's level only before rebirth.
+const moduleAt = name => import(new URL(name, pathToFileURL(process.argv[2])));
+const { ItemWindow } = await moduleAt("items.js");
+const { FONT } = await moduleAt("ui.js");
+const { FieldAssist } = await moduleAt("assist.js");
+for (const [level, trans, allowed] of [[79, 0, false], [80, 0, true], [1, 1, true]]) {
+  Object.assign(status, { level, trans });
+  const fruit = { ...bag[0], id: 1221, level: 80, type: 16, equip: -1, image: 1, guard: "fruit" };
+  items = [fruit];
+  sent.length = 0;
+  screen = open();
+  frame("b-item");
+  frame("bitem-9");
+  assert.equal(rowColor, allowed ? FONT.WHITE : FONT.RED);
+  assert.equal(screen.itemMenu, !allowed);
+  assert.deepEqual(sent, allowed ? [["item", 2, 9]] : []);
+  const calls = [];
+  const use = (...args) => calls.push(args);
+  const win = new ItemWindow({ level: () => level, trans: () => trans, use });
+  win.click(9, fruit);
+  win.click(9, fruit);
+  assert.deepEqual(calls, allowed ? [[9, 0]] : []);
+  calls.length = 0;
+  const assist = new FieldAssist(null, { details: () => ({ status, inventory: {items} }), itemUse: use });
+  assist.itemDoubleClick(9);
+  assert.deepEqual(calls, allowed ? [[9, 0, "fruit"]] : []);
+  fruit.target = 1;
+  assist.itemDoubleClick(9);
+  assert.equal(!!assist.useChooser, allowed);
+}

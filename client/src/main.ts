@@ -385,6 +385,7 @@ const app: App = {
     names: () => settings.names,
         aiSettings: () => loadAi(selfStatus?.name ?? ""),
         aiMemory: () => aiMemory(selfStatus?.name ?? ""),
+        itemLevel: () => selfStatus?.trans ? Infinity : selfStatus?.level ?? 1,
         myAtk: () => selfStatus?.atk ?? 10,
         place: () => [field?.floor ?? -1, field?.self?.x ?? 0, field?.self?.y ?? 0],
         finish: (end) => {
