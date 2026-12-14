@@ -290,14 +290,16 @@ func TestResidentBuysInAnotherVillageAndFliesBack(t *testing.T) {
 // #683: dispatch from inside the house, where the flight is one door ahead.
 // After the shared supply run, explicitly retry the same native activity.
 func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
-	checkHeroEntrySupply(t, true)
+	checkHeroEntrySupply(t, "explicit")
 }
 
 func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
-	checkHeroEntrySupply(t, false)
+	for _, mode := range []string{"auto", "expired", "missing", "replaced"} {
+		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
+	}
 }
 
-func checkHeroEntrySupply(t *testing.T, redispatch bool) {
+func checkHeroEntrySupply(t *testing.T, mode string) {
 	t.Helper()
 	w, _, game := setup(t)
 	plan := activityPlanByID(t, "hero-island-entry")
@@ -333,33 +335,38 @@ func checkHeroEntrySupply(t *testing.T, redispatch bool) {
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
-		if !redispatch {
-			// Observe the first controller decision without prescribing a
-			// competing quest or treating a purchase as a resumed entry.
-			previousGoal := p.goal
+		if p.resident.afterSupply == nil {
+			t.Error("no return after purchase")
+			return
+		}
+		switch mode {
+		case "expired", "missing", "replaced":
+			switch mode {
+			case "expired":
+				now = now.Add(time.Minute)
+			case "missing":
+				e.inv = &inventory{}
+				e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+			case "replaced":
+				p.resident.afterSupply.entity = &entity{}
+			}
+			if w.resumeSuppliedActivity(e) || p.resident.afterSupply != nil || p.resident.sharedAssist != nil || p.resident.script != nil || e.char.Gold != 92500 {
+				t.Error("stale return restarted the task or paid again")
+			}
+			return
+		case "auto":
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIResident(e)
-			wait := trainingWaitStatus(e, now)
-			active := ""
-			if run := p.resident.script; run != nil {
-				active = run.entryID
+			if p.resident.afterSupply != nil || (e.floor != 1000 && p.resident.script == nil) {
+				t.Errorf("no autonomous return: %q floor=%d", p.goal, e.floor)
+				return
 			}
-			shells := w.exBagEntries(e, 2414)
-			t.Logf("first decision: goal=%q script=%q floor=%d gold=%d feathers=%d shells=%d wait=%+v",
-				p.goal, active, e.floor, e.char.Gold, feathers(), shells, wait)
-			wantFeathers := 1
-			if e.floor == 1000 {
-				wantFeathers = 0
+		case "explicit":
+			if !start() {
+				t.Errorf("entry rejected after supply at %d: %+v", e.floor, p.history)
+				return
 			}
-			if (active == "" && (p.goal == "" || p.goal == previousGoal)) || wait != nil || e.char.Gold != 92500 || shells != 1 || feathers() != wantFeathers {
-				t.Errorf("unexpected change after supply: %+v", p.history)
-			}
-			return
-		}
-		if !start() {
-			t.Errorf("entry rejected after supply at %d: %+v", e.floor, p.history)
-			return
 		}
 		for range 500 {
 			if e.floor == 1000 || p.resident.script == nil {
@@ -367,10 +374,24 @@ func checkHeroEntrySupply(t *testing.T, redispatch bool) {
 			}
 			now = now.Add(time.Second)
 			e.stepTokens = 2
-			w.stepResidentScript(e)
+			w.stepAIResident(e)
 		}
 		if e.floor != 1000 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
 			t.Errorf("after flight: floor=%d gold=%d feathers=%d history=%+v", e.floor, e.char.Gold, feathers(), p.history)
+			return
+		}
+		if mode == "auto" {
+			for range 500 {
+				if p.resident.script == nil {
+					break
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIResident(e)
+			}
+			if p.resident.script != nil || e.floor != 500 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
+				t.Errorf("arrival: floor=%d gold=%d history=%+v", e.floor, e.char.Gold, p.history)
+			}
 		}
 	})
 	if n := w.Panics(); n != 0 {

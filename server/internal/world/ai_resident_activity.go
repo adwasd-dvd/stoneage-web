@@ -130,6 +130,29 @@ func residentCanRunActivityWithParty(e *entity, id string) bool {
 }
 
 func (w *World) startResidentActivityScript(e *entity, program *activities.Script, id string) bool {
+	return w.tryResidentActivityScript(e, program, id, true)
+}
+
+// A paid preparation belongs to the quest that requested it. Offer that
+// quest one fresh readiness check, never a second shopping trip.
+type residentActivityReturn struct {
+	entity  *entity
+	program *activities.Script
+	id      string
+	until   time.Time
+}
+
+func (w *World) resumeSuppliedActivity(e *entity) bool {
+	r := e.aiActor.resident
+	next := r.afterSupply
+	r.afterSupply = nil
+	if next == nil || next.entity != e || !w.now().Before(next.until) || r.script != nil || r.returning || e.busy() || e.assistTask != nil || r.sharedAssist != nil || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: next.id}) {
+		return false
+	}
+	return w.tryResidentActivityScript(e, next.program, next.id, false)
+}
+
+func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
 		return false
 	}
@@ -149,9 +172,19 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 			w.noteResidentScriptSkip(e, program, blocked)
 			return false
 		} else if len(remedies) > 0 {
-			return w.prepareResidentScriptRemedies(e, program, remedies)
+			if !prepare {
+				return false
+			}
+			r := e.aiActor.resident
+			previous := r.sharedAssist
+			started := w.prepareResidentScriptRemedies(e, program, remedies)
+			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply {
+				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id}
+			}
+			return started
 		}
 		r := e.aiActor.resident
+		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
 		w.startResidentScript(e, program)
