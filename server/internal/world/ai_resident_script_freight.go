@@ -34,10 +34,11 @@ func (w *World) stepResidentFreightScript(e *entity, run *residentScriptRun) boo
 	carried := residentHasFreight(e)
 	floor, x, y, gold := e.floor, e.x, e.y, e.char.Gold
 	var acted bool
+	var reason string
 	if carried {
 		acted = w.residentDeliveryStep(e)
 	} else if w.now().Sub(run.entryAt) < residentFreightPickupWindow {
-		acted = w.stepResidentFreightWork(e, true)
+		acted, reason = w.tryResidentFreightPickup(e, true)
 	}
 	if run.freightResult != nil {
 		r.intent, r.nextIntent = residentIntent{}, time.Time{}
@@ -46,11 +47,13 @@ func (w *World) stepResidentFreightScript(e *entity, run *residentScriptRun) boo
 	}
 	if !acted {
 		r.intent, r.nextIntent = residentIntent{}, time.Time{}
-		reason := "已无可揽的货，重新比较生计机会"
+
 		if carried {
 			reason = "当前位置接不上交付路线，已揽货物继续保留"
-		} else if w.now().Sub(run.entryAt) >= residentFreightPickupWindow {
+		} else if reason == "" {
 			reason = "未能及时揽货，释放本次货运名额"
+		} else {
+			reason += "，重新比较生计机会"
 		}
 		w.finishResidentScript(e, reason, false)
 		return true
