@@ -99,6 +99,7 @@ type entity struct {
 	worldSentAt          time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
 	chatTokens           float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
 	chatAt               time.Time
+	microphone           *Item // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
 	residentGoldReason   string
@@ -1277,6 +1278,13 @@ func textVolume(s string) int {
 
 // chatHears 返回判断某个实体能否听到 e 这句话的函数。
 func chatHears(e *entity, text string, area int) func(o *entity) bool {
+	if e.microphone != nil {
+		if e.inv != nil && slices.Contains(e.inv[:], e.microphone) {
+			// CHAR_Talk clamps volume 15 to width 31, then scans +/- width/2.
+			return func(o *entity) bool { return abs(o.x-e.x) <= 15 && abs(o.y-e.y) <= 15 }
+		}
+		e.microphone = nil
+	}
 	if area <= 0 {
 		area = 3 // 原版：area 为 0 时按 3
 	}

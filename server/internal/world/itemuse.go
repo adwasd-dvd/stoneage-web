@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +136,15 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
 	case "ITEM_AddPRSkillPercent":
 		w.useProfessionPercent(e, slot, def.Argument)
+	case "ITEM_useMic":
+		mode := "ON"
+		if e.microphone != nil && slices.Contains(e.inv[:], e.microphone) {
+			e.microphone = nil
+			mode = "OFF"
+		} else {
+			e.microphone = e.inv[slot]
+		}
+		w.sysMsg(e, "将麦克风设定为"+mode+"。", colorWhite)
 	case "ITEM_AddPRSkillPoint":
 		w.useProfessionPoints(e, slot, def.Argument)
 	case "ITEM_Addexp":
