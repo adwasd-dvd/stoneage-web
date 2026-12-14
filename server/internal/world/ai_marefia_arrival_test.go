@@ -29,7 +29,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 			continue
 		}
 		delete(levels, s.ID)
-		for _, mode := range []string{"direct", "shared"} {
+		for _, mode := range []string{"direct", "shared", "offer"} {
 			t.Run(s.ID+"/"+mode, func(t *testing.T) {
 				w, db, _ := setup(t)
 				var key string
@@ -56,8 +56,23 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					defer func() { w.now = clock }()
 					w.aiActors.adaptiveTraining = true
 					r := e.aiActor.resident
-					if mode == "shared" {
-						if !w.startResidentSharedAssist(e, s.ID, s.Title) {
+					if mode != "direct" {
+						if mode == "offer" {
+							e.char.HP, e.char.MP = w.maxHPMP(e)
+							program, value := w.residentScriptOffer(e, w.residentDecisionState(e))
+							if program == nil {
+								t.Error("no offer")
+								return
+							}
+							if program.ID != s.ID {
+								t.Errorf("offered %s score %.2f, want %s", program.Title, value, s.ID)
+								return
+							}
+							if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || r.sharedAssist == nil {
+								t.Error("not dispatched to shared assistant")
+								return
+							}
+						} else if !w.startResidentSharedAssist(e, s.ID, s.Title) {
 							t.Error("shared start failed")
 							return
 						}
@@ -90,7 +105,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 						t.Error("missing flowers")
 					}
 					kind := "脚本结束"
-					if mode == "shared" {
+					if mode != "direct" {
 						kind = "辅助完成"
 					}
 					hits := 0
