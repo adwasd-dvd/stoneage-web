@@ -393,7 +393,10 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 
 // Group only known server IDs. A shortcut selects a target, never starts a
 // script or supplies consent. A route is not a substitute for a missing quest.
+const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 const taskGroups = [
+  { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
+    hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
   { title: "成人仪式", main: "quest:adult-rite" },
   { title: "四大精灵洞窟", main: "quest:elemental-caves", aliases: "四大洞 四洞",
     parts: ["quest:genou-cave", "quest:ruri-cave", "quest:shinku-cave", "quest:hekisei-cave"],
@@ -463,6 +466,7 @@ export function taskChoices(catalog, handoffs = []) {
       for (const id of ids || []) if (available.has(id)) choices.set(id, role);
     };
     if (group.main) add([group.main], group.parts ? "连做" : "目标");
+    add(group.approach, "带路");
     add(group.parts, "单段");
     add(group.prep, "准备");
     add(group.routes, "带路");
@@ -473,7 +477,9 @@ export function taskChoices(catalog, handoffs = []) {
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
     const fishRoute = "s2-a8e86cb82e2b-walk828";
     const fishOnly = choices.size === 1 && choices.has(fishRoute);
-    const hint = fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint;
+    const segments = group.hints && [...group.approach, ...group.parts]
+      .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
+    const hint = segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
     return [{ ...group, label, choices, target, suggested, hint }];
   });
@@ -485,14 +491,20 @@ export function taskChoices(catalog, handoffs = []) {
     if (!path) continue;
     const title = path[0] === "MM" ? "MM · " + path[1] : path[1];
     if (!folders.has(title)) folders.set(title, new Map());
-    folders.get(title).set(entry.id, "带路");
+    folders.get(title).set(entry.id, compassParts.includes(entry.id) ? "单段" : "带路");
   }
   return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
-    .map(([title, choices]) => ({ title, choices, label: title + (title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）",
-      target: "", hint: "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。" })));
+    .map(([title, choices]) => {
+      const mixed = [...choices.values()].includes("单段");
+      const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
+      const hint = mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
+        "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。";
+      return { title, choices, label, target: "", hint };
+    }));
 }
 
 function packFolder(entry) {
+  if (compassParts.includes(entry.id)) return ["任务", "1.82 任务"];
   const folder = entry.folder || "";
   const version = folder.match(/^(?:版本任务|石器时代1\.82→7\.5任务) › (\d+\.\d+)(?:任务)?(?= › |$)/u);
   if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
