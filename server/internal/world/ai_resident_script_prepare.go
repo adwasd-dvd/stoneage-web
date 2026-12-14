@@ -327,7 +327,7 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 			r.nextScriptTrial = w.now().Add(4 * time.Minute)
 			return false
 		}
-		r.prepTrip = &residentPrepTrip{village: t.village, item: remedy.shortfall.Item, need: remedy.shortfall.Need,
+		r.prepTrip = &residentPrepTrip{limit: remedy.good.price * remedy.count, village: t.village, item: remedy.shortfall.Item, need: remedy.shortfall.Need,
 			until: w.now().Add(40 * time.Minute)}
 		w.recordAIProfile(e.aiActor, "跨村采购", p.Title+" · "+remedy.describe())
 		w.recordResidentTravel(e, "为"+p.Title+"飞往"+t.place+"采购")

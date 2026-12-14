@@ -944,6 +944,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return false
 			}
 			if len(remedies) > 0 {
+				if checkpoint == nil && remedies[0].kind == remedyTrip {
+					return w.startQuestTrip(e, program, "", remedies[0])
+				}
 				return w.prepareResidentScriptRemedies(e, program, remedies)
 			}
 			if checkpoint != nil {
