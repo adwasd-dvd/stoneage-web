@@ -394,7 +394,17 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 // Group only known server IDs. A shortcut selects a target, never starts a
 // script or supplies consent. A route is not a substitute for a missing quest.
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
+const dreamEntrance = "s2-a92af8604141-night874";
+const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消并单独运行到老人处，先与他对话。已有先见之光或只需带路，确认直达洞口？";
+const dreamLabels = new Map([
+  ["s2-a92af8604141-walk874", "梦幻洞窟 · 福村直达村中的老人"],
+  ["s2-a92af8604141", "梦幻洞窟 · 福村到巫女（可选）"],
+  ["s2-a92af8604141-p19", "梦幻洞窟 · 巫女处到村中的老人"],
+  [dreamEntrance, "梦幻洞窟 · 老人处到夜间洞口"],
+]);
 const taskGroups = [
+  { title: "梦幻洞窟", ordered: true, routes: [...dreamLabels.keys()],
+    hint: "按所在位置选一段。返程羽毛可自备，买羽毛、向老人领取先见之光、入洞均需自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
     hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
   { title: "成人仪式", main: "quest:adult-rite" },
@@ -561,7 +571,7 @@ function inFolder(entry, group) {
 }
 
 function scriptLabel(entry) {
-  return rebirthSteps.get(entry.id)?.[1] || entry.title;
+  return dreamLabels.get(entry.id) || rebirthSteps.get(entry.id)?.[1] || entry.title;
 }
 
 export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
@@ -573,9 +583,9 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const target = taskGroups.find(g => g.main === entry.id);
+    const target = taskGroups.find(g => g.main === entry.id || g.approach?.includes(entry.id) || (g.approach && g.parts?.includes(entry.id)));
     const related = taskGroups.find(g => g.ordered && g.parts?.includes(entry.id));
-    const name = normalize([entry.title, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
+    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
       const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
         ...(entry.needs ?? []), ...(entry.produces ?? []),
@@ -1232,6 +1242,7 @@ export class FieldAssist {
         !second || second !== this.catalogID || second === this.firstPart) return;
     const parts = [this.firstPart, second];
     const planId = this.planPreview;
+    if (planId && second === dreamEntrance && !confirm(dreamHandoff)) return;
     this.pendingParts = parts;
     this.planPreview = null;
     this.planNote = planId ? "正在确认…" : "正在预览…";
@@ -1273,7 +1284,8 @@ export class FieldAssist {
         alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
         return;
       }
-      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币，确认连做？`)) return;
+      const proceed = target.id === dreamEntrance ? dreamHandoff : "确认连做？";
+      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
       this.pendingParts = parts;
       this.host.planScripts({ action: "confirm", parts, planId: preview.id });
       return;

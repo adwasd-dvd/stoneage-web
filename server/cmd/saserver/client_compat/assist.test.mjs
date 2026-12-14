@@ -1804,3 +1804,49 @@ test("compass groups only available legs in travel order without selecting a spe
   assert.match(first.label, /仅带路/);
   assert.doesNotMatch(first.hint, /九楼|兑奖/);
 });
+
+test("dream cave separates optional feather shop, direct travel and night entrance", () => {
+  const ids = ["-walk874", "", "-p19", "-night874"].map(s => "s2-a92af8604141" + s);
+  const rows = ids.map(id => ({ id, native: true, title: "梦幻洞窟", category: "任务", folder: "版本任务 › 1.82" }));
+  const card = taskChoices([...rows].reverse()).find(g => g.title === "梦幻洞窟");
+  assert.equal(card.target, "");
+  assert.deepEqual([...card.choices.keys()], ids);
+  const old = taskChoices(rows.slice(1,3)).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...old.choices.keys()], ids.slice(1,3));
+  assert.deepEqual(filterScriptCatalog(rows, "福村 直达", "任务", true), [rows[0]]);
+  assert.deepEqual(filterScriptCatalog(rows, "巫女处", "任务", true), [rows[2]]);
+  assert.deepEqual(filterScriptCatalog(rows, "夜间洞口", "任务", true), [rows[3]]);
+});
+
+test("compass shrine alias finds travel and both native legs", () => {
+  const rows = ["s2-163beb2c0536-walk874", "quest:compass-guardians", "quest:compass-summit"]
+    .map(id => ({ id, native: true, category: "任务", title: "方位之祀" }));
+  assert.equal(filterScriptCatalog(rows, "方位之祠", "任务", true).length, 3);
+});
+
+test("dream cave requires an explicit elder handoff decision in both chain paths", (t) => {
+  let accepted = false;
+  const prompts = withConfirm(t, () => accepted);
+  for (const auto of [true, false]) {
+    const { assist } = harness();
+    const first = { id: "s2-a92af8604141-walk874", title: "福村到老人" };
+    const goal = { id: "s2-a92af8604141-night874", title: "夜间洞口", reason: "起点不符", gaps: [{ kind: "start" }] };
+    const calls = [];
+    assist.host.planScripts = c => calls.push(c);
+    Object.assign(assist, { catalog: [first, goal], catalogID: goal.id, catalogSelect: { value: goal.id },
+      page: "script", message: {}, planText: {}, planFirst: {}, planNext: {}, planClear: {} });
+    const parts = [first.id, goal.id];
+    const reply = { parts, preview: { id: "trip", chain: [{ route: "去老人处" }, { route: "去洞口" }] } };
+    accepted = false;
+    if (auto) assist.prepareTarget(goal);
+    else { assist.setFirstPart(first.id); assist.sendPlan(); }
+    assist.reportPlan(reply);
+    if (!auto) assist.sendPlan();
+    assert.match(prompts.at(-1), /不停下接任务.*先见之光/);
+    assert.equal(calls.length, 1);
+    accepted = true;
+    if (auto) { assist.prepareTarget(goal); assist.reportPlan(reply); }
+    else assist.sendPlan();
+    assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
+  }
+});
