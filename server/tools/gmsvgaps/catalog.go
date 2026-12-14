@@ -44,6 +44,9 @@ func catalogDiff(a, b *data.ItemDef) (string, string) {
 	add("revive", a.DieRelifeFunc != b.DieRelifeFunc)
 	add("argument", a.Argument != b.Argument)
 	add("uses", a.Uses != b.Uses)
+	// MM necklaces and fusion food read the rolled modifiers, not Argument.
+	add("mods", a.Mods != b.Mods)
+	add("pile", a.InitialPile != b.InitialPile || a.CanPile != b.CanPile)
 	add("requirements", a.NeedStr != b.NeedStr || a.NeedDex != b.NeedDex || a.NeedTrans != b.NeedTrans || a.NeedProfession != b.NeedProfession)
 	if len(changed) == 0 {
 		kind = "same-entry"
@@ -128,6 +131,7 @@ func compareCatalogs(out, summary io.Writer, ref, live map[int]*data.ItemDef) er
 	for _, kind := range slices.Sorted(maps.Keys(counts)) {
 		fmt.Fprintf(summary, "%s=%d\n", kind, counts[kind])
 	}
+	fmt.Fprintln(summary, "Type-based candidates only. Verify special routes (2884 map action), clients, eligibility and sources separately.")
 	for i, c := range []entryCounts{a, b} {
 		fmt.Fprintf(summary, "%s candidates: total=%d map=%d battle=%d battle-equipment=%d battle-equipment-without-use=%d\n", []string{"reference", "runtime"}[i], c.total, c.field, c.battle, c.battleGear, c.emptyUse)
 	}

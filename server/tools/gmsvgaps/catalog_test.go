@@ -38,3 +38,16 @@ func TestCatalog(t *testing.T) {
 		t.Fatal("empty input accepted")
 	}
 }
+
+func TestCatalogNecklaceModifiers(t *testing.T) {
+	a := data.ItemDef{ID: 19672, Type: data.ItemOther, UseFunc: "ITEM_useOtherEditBase", Field: 2, Target: 1}
+	b := a
+	b.Mods[data.ModAtk] = [2]int{1, 2}
+	if kind, fields := catalogDiff(&a, &b); kind != "entry-difference" || fields != "mods" {
+		t.Fatalf("missed MM modifiers: %s %s", kind, fields)
+	}
+	b.CanPile = true
+	if _, fields := catalogDiff(&a, &b); fields != "mods,pile" {
+		t.Fatal(fields)
+	}
+}
