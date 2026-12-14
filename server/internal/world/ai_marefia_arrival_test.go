@@ -51,6 +51,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
+				w.aiActors.adaptiveTraining = true
 				r := e.aiActor.resident
 				if msg := w.assignResidentScript(e, s.ID); r.script == nil {
 					t.Error(msg)
