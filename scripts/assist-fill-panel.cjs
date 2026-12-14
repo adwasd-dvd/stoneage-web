@@ -61,7 +61,15 @@ async function check(browser, out) {
   await panel.screenshot({ path: path.join(out, "before.png") });
   assert.match(await click("先补齐再开始", false), /买齐后开始「洞窟任务」/);
   assert.deepEqual(await commands(), []);
+  assert.match(await click("先补齐再开始", true), /买齐后开始「洞窟任务」/);
+  const started = await commands();
+  assert.equal(started.length, 1);
+  assert.partialDeepStrictEqual(started[0], {
+    action: "fill", id: "s2-gap", fillItems: [13062], fillGold: 2000, goldLimit: 0,
+  });
+  assert.equal(started[0].startAnyway, undefined);
   await page.evaluate(() => {
+    window.commands.length = 0;
     assist.setCatalog([]);
     assist.reportTask({ ...entry, state: "paused", pauseKind: "missing_item",
       detail: "缺少前往渔村的精灵羽毛。到渔村的「羽毛商人」购买，单价 2000 石币。" });
