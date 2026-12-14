@@ -328,9 +328,10 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		start := func() bool { return w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) }
 		if mode == "direct" {
 			w.aiActors.activeScriptTrials = 6
-			w.placeOnFloor(e, fishingVillage, p.resident.circuit.home.x, p.resident.circuit.home.y, 0)
+			w.placeOnFloor(e, fishingVillage, 67, 64, 0)
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			pet := w.petAt(e, e.pets.Battle)
+			pet.Level, pet.VariableAI = 85, 10000
 			pet.HP = w.petMaxHP(pet)
 			now := w.now()
 			clock := w.now
