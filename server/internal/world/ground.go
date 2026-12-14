@@ -262,14 +262,21 @@ func (w *World) regroundView(o *entity) {
 	}
 }
 
-// petDropBlock checks the shared riding, binding and crowd limits after slot validation.
-func (w *World) petDropBlock(e *entity, slot int) string {
+// Riding and binding apply to the pet even when planning a trip.
+func petDropRestriction(e *entity, slot int) string {
 	p := e.pets.Pets[slot]
 	switch {
 	case e.pets.Ride == slot:
 		return "骑乘中的宠物无法丢出！"
 	case strings.HasPrefix(p.Name, "*") || strings.HasPrefix(p.FreeName, "*"):
 		return "绑定宠物无法丢出！"
+	}
+	return ""
+}
+
+func (w *World) petDropBlock(e *entity, slot int) string {
+	if reason := petDropRestriction(e, slot); reason != "" {
+		return reason
 	}
 	// _DROPCHECK2：周围 21×21 里地上的东西或角色超过 80 个
 	things, chars := 0, 0

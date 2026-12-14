@@ -127,6 +127,9 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
 	r, now := e.aiActor.resident, w.now()
+	if level := sceneryLevel(program.ID); level != 0 && !w.residentSceneryReady(e, program, level) {
+		return false
+	}
 	if t, ok := arrivalFor(program); ok && !w.arrivalSpace(e, t) && w.captureStorageSlot(e, program) < 0 {
 		return false
 	}
@@ -239,6 +242,10 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			value, _, _ = w.residentTransportOpportunity(e, p, state)
 		}
 		switch {
+		case sceneryLevel(p.ID) != 0:
+			// A capped MM cannot gain another level until this specific stop.
+			// Prefer it to optional hunts, below a ready rebirth.
+			value = 3
 		case p == &residentRebirthScript:
 			value = 4.5
 			if e.char.Level >= residentRebirthTarget(e) {
