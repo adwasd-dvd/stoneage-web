@@ -235,6 +235,52 @@ func TestRideLicence(t *testing.T) {
 	})
 }
 
+// 佩露夏（白虎 100872）：学了白虎证书（RIDE_PET12）后 FamilyRideFunction 仍算得出 104025..104036，
+// 但它不在 ridepet 名单里，原版 FamilyRideCheck 为 0、宠物窗口不显示骑乘钮（#664）。正骑着时钮仍在，好下来。
+func TestWhiteTigerHasNoRideButton(t *testing.T) {
+	w, db, g := setup(t)
+	if g.Ride.Rideable(100872) || g.Ride.LicenceIndex(100872) != 12 {
+		t.Fatalf("原版 ridepet 不含佩露夏、petlist 第 12 格是佩露夏：%v %d", g.Ride.Rideable(100872), g.Ride.LicenceIndex(100872))
+	}
+	tiger := petByTemp(t, g, 777)
+	if tmp := g.Battle.Temps[tiger.TempNo]; tmp == nil || tmp.Image != 100872 {
+		t.Fatalf("模板 777 应是佩露夏 100872：%+v", tmp)
+	}
+	c, cl := petOwner(t, w, db, "white tiger", 20, 100)
+	id := int(c.ID)
+	slot := givePet(t, w, id, tiger, 1)
+	var pets *proto.Pets
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Pets[slot].VariableAI = 100 * 100
+		e.pets.Licence[0] |= 1 << 12
+		if s := w.mountSprite(e, 100872); s != 104026 {
+			t.Errorf("形象 %d 骑白虎按原版表是 104026，实际 %d", e.char.Sprite, s)
+		}
+		cl.take()
+		w.sendPets(e)
+		pets, _ = find[*proto.Pets](cl.take())
+	})
+	if pets == nil || pets.Pets[0].Rideable || pets.Pets[0].RideInfo != "no" {
+		t.Fatalf("佩露夏不应显示骑乘钮：%+v", pets)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Ride = slot // 旧存档里已经骑着的
+		w.sendPets(e)
+		pets, _ = find[*proto.Pets](cl.take())
+	})
+	if pets == nil || !pets.Pets[0].Rideable {
+		t.Fatalf("正骑着的佩露夏应保留骑乘钮以便下来：%+v", pets)
+	}
+	w.PetRide(id, slot)
+	w.Do(func() {
+		if e := w.players[id]; e.pets.Ride != -1 || e.sprite != w.weaponSprite(e) {
+			t.Errorf("再按一次应下来：ride %d sprite %d", e.pets.Ride, e.sprite)
+		}
+	})
+}
+
 // 骑乘训练师：特级班要先学过高级班（新角色是 140，已经超过），付 20000 石币后能骑所有等级。
 func TestRiderman(t *testing.T) {
 	w, db, _ := setup(t)
