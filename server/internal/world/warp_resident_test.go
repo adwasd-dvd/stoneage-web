@@ -21,7 +21,7 @@ func TestWarpResidentReturn(t *testing.T) {
 			if path == "" {
 				path = "../activities/imports/dream-" + tc.name + ".json"
 			}
-			w, _, _, _, now := gapPlayer(t, "wait-"+tc.name)
+			w, _, playerID, _, now := gapPlayer(t, "wait-"+tc.name)
 			var e *entity
 			w.Do(func() {
 				*now = time.Unix(saEra+int64(tc.closed), 0)
@@ -115,6 +115,13 @@ func TestWarpResidentReturn(t *testing.T) {
 					t.Error("first open tick did not reclaim the original assignment")
 					return
 				}
+				player := w.players[playerID]
+				old := e.aiActor.commission
+				e.aiActor.commission.ID, e.aiActor.commission.Player, e.aiActor.commission.State = 1, player.char.ID, "ready"
+				if reply := w.arrangeCommissionMeeting(player, e); e.aiActor.meeting != nil || reply != "我暂时走不开，稍后再约吧。" {
+					t.Errorf("promised delivery during resumed walk: %s", reply)
+				}
+				e.aiActor.commission = old
 				for range 100 {
 					tick()
 					if e.floor == tc.to {
@@ -131,6 +138,9 @@ func TestWarpResidentReturn(t *testing.T) {
 						break
 					}
 				}
+				if tally := w.scriptContracts[tc.id]; tally == nil || tally.Runs != 1 || tally.Matches != 1 || len(tally.Mismatches) != 0 {
+					t.Errorf("independent activity charged to walk: %+v", tally)
+				}
 				if run.task.state != "done" || finish != (assistRoutePoint{tc.to, 33, 42}) || stats.AssistCompleted != 1 || stats.AssistFailed != 0 || !unchanged {
 					t.Errorf("finish %s at %d %d,%d completed=%d failed=%d", run.task.state, finish.Floor, finish.X, finish.Y, stats.AssistCompleted, stats.AssistFailed)
 				}
@@ -145,7 +155,7 @@ func TestWarpResidentReturn(t *testing.T) {
 // A deferred route cannot take over a new life, a different task or
 // a later game day, even when the gate happens to be open.
 func TestWarpResidentExpiry(t *testing.T) {
-	w, _, _, _, now := gapPlayer(t, "expiry")
+	w, _, playerID, _, now := gapPlayer(t, "expiry")
 	w.Do(func() {
 		*now = time.Unix(saEra+2100, 0)
 		e := contractTestResident(t, w, 400, 87, 102)

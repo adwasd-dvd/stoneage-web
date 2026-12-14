@@ -28,7 +28,7 @@ func (w *World) residentWaitingForGate(e *entity, id string) bool {
 func (w *World) parkResidentGate(e *entity, run *residentSharedAssist) {
 	p := e.aiActor
 	r := p.resident
-	h := residentSharedAssistHandback{id: run.id, reason: assistReasonWarpTime, at: w.now(), gate: run}
+	h := residentSharedAssistHandback{id: run.id, reason: assistReasonWarpTime, at: w.now(), gate: run, gateGold: e.char.Gold, gateItems: residentScriptItemCounts(e)}
 	if l := r.workLedger; l != nil && l.planner.assist == run {
 		h.gateLedger = l
 		l.planner.assist = nil
@@ -72,6 +72,18 @@ func (w *World) resumeResidentGate(e *entity) bool {
 	warp, ok := w.game.WarpAt(400, x, y)
 	if !ok || warp.Free != "" || warp.ToFloor != to || warp.ToX != 11 || warp.ToY != 8 || w.warpClosedReason(warp) != "" {
 		return false
+	}
+	// Exclude independent work while parked, preserving changes made on
+	// either leg of the actual walk (including repeated handbacks).
+	if t := run.task.training; t.entryItems != nil {
+		t.entryGold += e.char.Gold - h.gateGold
+		t.entryAt = t.entryAt.Add(w.now().Sub(h.at))
+		for id, n := range h.gateItems {
+			t.entryItems[id] -= n
+		}
+		for id, n := range residentScriptItemCounts(e) {
+			t.entryItems[id] += n
+		}
 	}
 	*h = residentSharedAssistHandback{}
 	if l != nil {

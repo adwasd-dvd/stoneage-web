@@ -42,6 +42,8 @@ type residentSharedAssist struct {
 type residentSharedAssistHandback struct {
 	gate       *residentSharedAssist
 	gateLedger *residentWorkLedger
+	gateGold   int
+	gateItems  map[int]int
 	planTask   *playerAssistTask
 	planEntity *entity
 	id         string
@@ -331,7 +333,9 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	p.resident.afterSupply = nil
 	p.resident.prepTrip = nil
 	p.resident.sharedAssistHandback.planTask, p.resident.sharedAssistHandback.planEntity = nil, nil
-	p.resident.sharedAssistHandback.gate, p.resident.sharedAssistHandback.gateLedger = nil, nil
+	if p.resident.sharedAssistHandback.gate != nil {
+		p.resident.sharedAssistHandback = residentSharedAssistHandback{}
+	}
 	run := p.resident.sharedAssist
 	if run == nil {
 		return
