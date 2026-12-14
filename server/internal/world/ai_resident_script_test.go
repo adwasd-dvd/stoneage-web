@@ -543,6 +543,10 @@ func TestResidentGoldCaptureCounterKillsBaby(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true})
 }
 
+func TestResidentGoldCaptureRetriesAfterCounter(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retry: true})
+}
+
 func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountArea, target string) (*battle.Fighter, *battle.Fighter) {
 	t.Helper()
 	// Only group 1097 can supply 1645 here. Replay the same draw
@@ -585,6 +589,7 @@ func rollGoldCaptureGroup(t *testing.T, w *World, e *entity, area *data.EncountA
 type goldCaptureCase struct {
 	rolled        bool
 	continueRolls bool
+	retry         bool
 	fullHealth    bool
 	trainedPet    bool
 	mercy         bool
@@ -902,12 +907,42 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					t.Error("expected a lethal counter after dodging the baby, without capture")
 				}
 				checkGoldCaptureCredit(t, e, 0)
-				counterDir = (e.dir + 1) % 8
-				e.dir = counterDir
-				w.saveAIActor(e)
-				return
-			}
-			if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
+				if !scenario.retry {
+					counterDir = (e.dir + 1) % 8
+					e.dir = counterDir
+					w.saveAIActor(e)
+					return
+				}
+				// Keep the same hunt running. Only control the area draw and
+				// combat RNG once the script has resumed walking.
+				x, y := e.x, e.y
+				for range 30 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.stepResidentScript(e)
+					if p.resident.script != run || e.x != x || e.y != y {
+						break
+					}
+				}
+				if e.fight != nil || p.resident.script != run || !run.catch || run.huntCaught || (e.x == x && e.y == y) || game.Battle.AreaAt(e.floor, e.x, e.y) != area || !w.hasItem(e, 20259) {
+					t.Error("expected the same hunt to resume walking in the capture area with its ring")
+					return
+				}
+				baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
+				if baby == nil {
+					return
+				}
+				ft = e.fight
+				ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != other.Slot {
+					t.Errorf("retry did not protect the baby: %+v", ft.cmd)
+					return
+				}
+				now = now.Add(30 * time.Second)
+				w.tryResolve(ft.room)
+				checkGoldCaptureCredit(t, e, 0)
+			} else if events[attack].Target != ft.slot+5 || events[guard].Actor != ft.slot+5 || events[guard].Kind != "guard" || baby.HP != babyHP {
 				t.Error("expected the baby to attack the defending pet and remain unharmed")
 			}
 			if e.fight != ft || other.HP > 0 || !baby.Alive() || !w.hasItem(e, 20259) {
@@ -1028,7 +1063,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Fatal("gold capture save did not flush")
 	}
 	want := 1
-	if scenario.continueRolls || scenario.fillOnArrival && !scenario.restoreRoom {
+	if (scenario.continueRolls && !scenario.retry) || (scenario.fillOnArrival && !scenario.restoreRoom) {
 		want = 0
 	}
 	reload := func() (*World, *entity) {
@@ -1050,7 +1085,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		return next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 	}
 	reloaded, e := reload()
-	if scenario.continueRolls && (e.dir != counterDir || !reloaded.hasItem(e, 20259)) {
+	if scenario.continueRolls && !scenario.retry && (e.dir != counterDir || !reloaded.hasItem(e, 20259)) {
 		t.Fatal("missing post-counter save or capture ring on reload")
 	}
 	checkGoldCaptureCredit(t, e, want)
