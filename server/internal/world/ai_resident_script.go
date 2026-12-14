@@ -118,6 +118,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	bridgeAttempted bool
 	arrival         *arrivalJob
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
