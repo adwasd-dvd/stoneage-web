@@ -192,6 +192,7 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 	switch {
 	case !w.now().Before(run.expires) || run.huntBattles >= 12:
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
+		w.rememberPartialArrival(e, run)
 	case !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
 		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || !run.isPatrolEncounter(w.game.Battle.AreaAt(e.floor, e.x, e.y)) ||
 		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):

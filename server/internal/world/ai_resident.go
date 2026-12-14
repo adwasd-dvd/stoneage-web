@@ -591,6 +591,9 @@ func (w *World) stepAIResident(e *entity) {
 			(r.returning || e.char.Gold >= w.residentCashReserve(e)+r.credit.Principal) && w.travelAIResident(e) {
 			return
 		}
+		if w.retryPartialArrival(e) {
+			return
+		}
 		w.chooseResidentIntent(e)
 		if w.stepResidentLedgerPlanner(e) {
 			return

@@ -74,13 +74,14 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
-	materialTrip string
-	checkpoint   *residentItemCheckpoint
-	Key          string      `json:"key"`
-	Title        string      `json:"title"`
-	Reason       string      `json:"reason"`
-	Detail       string      `json:"detail,omitempty"`
-	Bid          residentBid `json:"bid"`
+	materialRetry *arrivalRetry
+	materialTrip  string
+	checkpoint    *residentItemCheckpoint
+	Key           string      `json:"key"`
+	Title         string      `json:"title"`
+	Reason        string      `json:"reason"`
+	Detail        string      `json:"detail,omitempty"`
+	Bid           residentBid `json:"bid"`
 	// Since is the first block of this episode, At the start of the current
 	// block, RetryAfter its end. Released is set when the wait ended without
 	// the gap closing; the record stays so a new failure waits longer.
@@ -356,7 +357,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
-	b.checkpoint = nil
+	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
 	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
