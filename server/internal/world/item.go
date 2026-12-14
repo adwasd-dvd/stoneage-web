@@ -489,11 +489,18 @@ func itemDur(def *data.ItemDef, it *Item) int {
 
 // itemsChanged：道具或装备变了，存档并通知（装备会影响能力值）。
 func (w *World) itemsChanged(e *entity) {
+	w.syncItems(e, false)
+}
+
+// Charm changes also affect the loyalty shown for every carried pet.
+func (w *World) syncItems(e *entity, charmChanged bool) {
 	e.char.Items = e.inv.String()
 	w.checkMetamo(e) // 脱下衣服就变回来
 	w.updateSprite(e)
 	w.sendInventory(e)
-	if e.pets != nil && w.game.Ride != nil {
+	if charmChanged && e.pets != nil {
+		w.sendPets(e)
+	} else if e.pets != nil && w.game.Ride != nil {
 		for _, pet := range e.pets.Pets {
 			if pet != nil {
 				if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, w.petSprite(pet)); sprite > 0 {
