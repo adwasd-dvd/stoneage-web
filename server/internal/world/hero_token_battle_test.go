@@ -143,6 +143,37 @@ func TestHeroTokenBattle(t *testing.T) {
 	if moves != 1 {
 		t.Fatal("expected only the forced return")
 	}
+	// NPC victory callbacks can move the winner on the very same floor.
+	// They must observe the original tile and send the only EnterFloor.
+	start(aid, ac)
+	use(aid, ac, 0, true, "战斗结束后传送")
+	w.Do(func() {
+		a := w.players[aid]
+		room := a.fight.room
+		floor, x, y := a.floor, a.x, a.y
+		room.onEnd = func(result string, members []*entity) {
+			if result != "win" || members[0] != a || a.floor != floor || a.x != x || a.y != y {
+				t.Error("token moved before NPC callback")
+			}
+			w.warpTo(a, floor, x+1, y)
+		}
+		w.endBattle(room, 0)
+		if a.floor != floor || a.x != x+1 || a.y != y {
+			t.Error("token overrode the NPC move")
+		}
+	})
+	moves = 0
+	for _, msg := range ac.take() {
+		switch v := msg.(type) {
+		case *proto.EnterFloor:
+			moves++
+		case *proto.BattleEnd:
+			w.BattleDone(aid, v.Seq)
+		}
+	}
+	if moves != 1 {
+		t.Fatal("expected only the NPC move")
+	}
 	w.Do(func() {
 		h := w.players[hid]
 		w.placeOnFloor(w.players[aid], h.floor, h.x-1, h.y, 5)

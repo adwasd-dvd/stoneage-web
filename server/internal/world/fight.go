@@ -546,7 +546,7 @@ func (w *World) battleTimeout(room *battleRoom) {
 		if pf := ft.b.F[ft.slot+5]; pf != nil {
 			pf.Escaped = true
 		}
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(ft.slot)
 	}
 	if len(room.members) == 0 {
@@ -793,7 +793,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 	for _, m := range departures {
 		slot := m.fight.slot
 		room.removeMember(m)
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(slot)
 	}
 	w.activateBattleRescues(room)
@@ -815,7 +815,7 @@ func (w *World) resolveTurn(room *battleRoom) {
 		}
 		slot := m.fight.slot
 		room.removeMember(m)
-		w.endMember(m, -1)
+		w.endDepartingMember(m)
 		room.b.ReleasePlayerSlots(slot)
 		if p.Flown {
 			w.flownHome(m)
@@ -939,15 +939,29 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	ft.cmd, ft.petCmd = nil, nil
 }
 
+// An individual departure has no room completion callback.
+func (w *World) endDepartingMember(e *entity) {
+	ft := e.fight
+	flown := ft.b.F[ft.slot].Flown
+	w.endMember(e, -1)
+	if !flown {
+		w.finishHeroWarp(ft.heroWarp)
+	}
+}
+
 // endBattle 结算这场战斗的每个玩家，最后以队长的结果调用 onEnd。
 func (w *World) endBattle(room *battleRoom, win int) {
 	if room.timer != nil {
 		room.timer.Stop()
 	}
 	result := ""
+	var warps []*heroTokenWarp
 	members := append([]*entity(nil), room.members...)
 	for i, m := range members {
 		flown := m.fight != nil && m.fight.b.F[m.fight.slot].Flown
+		if !flown && m.fight.heroWarp != nil {
+			warps = append(warps, m.fight.heroWarp)
+		}
 		r := w.endMember(m, win)
 		if i == 0 {
 			result = r
@@ -960,6 +974,9 @@ func (w *World) endBattle(room *battleRoom, win int) {
 	w.endWatchers(room)
 	if room.onEnd != nil && result != "" {
 		room.onEnd(result, members)
+	}
+	for _, dest := range warps {
+		w.finishHeroWarp(dest)
 	}
 }
 
@@ -1216,10 +1233,6 @@ func (w *World) endMember(e *entity, win int) string {
 	if ft.pet >= 0 || p.Ride != nil || len(res.Pets) > 0 {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
-	}
-	// Forced relocation and being flown home take precedence over the token.
-	if dest := ft.heroWarp; dest != nil && !p.Flown && e.floor == dest.from && e.party == nil {
-		w.warpTo(e, dest.floor, dest.x, dest.y)
 	}
 	w.saveProgress(e)
 	if e.floor == ticketFloor && e.ticketEnd > 0 && e.ticketEnd < w.now().Unix() {

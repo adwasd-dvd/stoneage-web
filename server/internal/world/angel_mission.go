@@ -240,7 +240,21 @@ func angelTokenWarpBlocked(floor int) bool {
 }
 
 type heroTokenWarp struct {
-	from, floor, x, y int
+	user        *entity
+	arrival     uint64
+	floor, x, y int
+}
+
+// Every placeOnFloor changes tileArrival, even for a scripted move within
+// the same floor. Never override a quest, a forced return or a new battle.
+func (w *World) finishHeroWarp(dest *heroTokenWarp) {
+	if dest == nil {
+		return
+	}
+	e := dest.user
+	if w.players[e.id] == e && e.tileArrival == dest.arrival && e.party == nil && !e.busy() {
+		w.warpTo(e, dest.floor, dest.x, dest.y)
+	}
 }
 
 func (w *World) useAngelMissionToken(e *entity, it *Item) bool {
@@ -303,7 +317,7 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) bool {
 	// CHAR_warpToSpecificPoint, placeOnFloor sends EnterFloor immediately.
 	// Keep that map change out of the turn and apply it after BattleEnd.
 	if e.fight != nil {
-		e.fight.heroWarp = &heroTokenWarp{from: e.floor, floor: target.floor, x: target.x, y: target.y}
+		e.fight.heroWarp = &heroTokenWarp{user: e, arrival: e.tileArrival, floor: target.floor, x: target.x, y: target.y}
 		w.sysMsg(e, fmt.Sprintf("战斗结束后传送至 %s 身边。", target.name), colorYellow)
 		return true
 	}
