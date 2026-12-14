@@ -25,6 +25,14 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				}
 				d := w.importedAssistRoutes[id]
 				if d.program == nil || !routeNeedsPlayer(d.script) {
+					byID := map[string]*activities.Script{}
+					for _, p := range w.assistPrograms {
+						byID[p.ID] = p
+					}
+					if p := byID[id]; p != nil {
+						_, err := w.compileScript2Route(p, byID)
+						t.Log(err)
+					}
 					t.Error("missing player handoff")
 					return
 				}
@@ -82,7 +90,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				}
 				w.face(e, npc)
 				w.talkNPC(e, npc)
-				if win := e.window; win != nil && win.npc == npc.id && win.buttons&BtnYes != 0 && win.cost == 0 {
+				if win := e.window; win != nil && win.npc == npc.id && win.buttons&BtnYes != 0 && win.cost <= 0 {
 					w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
 				}
 				if e.floor != g.to || (activities.Point{e.x, e.y}) != g.landing {
