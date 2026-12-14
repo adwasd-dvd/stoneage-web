@@ -8,11 +8,16 @@ import (
 )
 
 func TestDreamGuardPreparation(t *testing.T) {
+	for _, floor := range []int{41, 42} {
+		t.Run(itoa(floor), func(t *testing.T) { runTestDreamGuardPreparation(t, floor) })
+	}
+}
+func runTestDreamGuardPreparation(t *testing.T, floor int) {
 	for _, mode := range []string{"unprepared", "repeat", "no-gold"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _, _, now := gapPlayer(t, "guard")
 			w.Do(func() {
-				e := contractTestResident(t, w, 42, 33, 42)
+				e := contractTestResident(t, w, floor, 33, 42)
 				w.aiActors.adaptiveTraining = true
 				w.Rules.EncounterRate = 0
 				e.char.Level, e.char.Vital, e.char.Str, e.char.Dex, e.char.HP = 100, 100, 150, 60, -1
@@ -22,7 +27,7 @@ func TestDreamGuardPreparation(t *testing.T) {
 				prepare := func() {
 					*now = now.Add(4 * time.Minute)
 					e.char.HP = -1
-					w.placeOnFloor(e, 42, 33, 42, 0)
+					w.placeOnFloor(e, floor, 33, 42, 0)
 					r.returning = false
 				}
 				try := func() {

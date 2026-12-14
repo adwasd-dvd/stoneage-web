@@ -10,10 +10,10 @@ import (
 )
 
 func dreamGuard(n *entity) bool {
-	return n != nil && n.floor == 42 && n.npc != nil && slices.Contains(n.npc.Args, "file:400/sb_muge2.arg")
+	return n != nil && (n.floor == 42 || n.floor == 41) && n.npc != nil && slices.Contains(n.npc.Args, "file:400/sb_muge2.arg")
 }
 
-// Only the actual solo loss against the night guard counts. The memory
+// Only the actual solo loss against the dream guard counts. The memory
 // belongs to the resident for this session, not to its other quests.
 type dreamGuardLoss struct {
 	build  residentTrainingLoadout
@@ -83,12 +83,30 @@ func (w *World) carryingDreamLight(e *entity) bool {
 // The light blocks recall. Try exits from the village end backwards so
 // interrupted travel can resume without an extra saved route cursor.
 func (w *World) walkResidentDreamRetreat(e *entity) bool {
-	if (e.floor != 42 && e.floor != 400) || e.party != nil || !w.carryingDreamLight(e) {
+	if (e.floor != 42 && e.floor != 41 && e.floor != 400) || e.party != nil || !w.carryingDreamLight(e) {
 		return false
 	}
 	const reason = "保留先见之光，步行回村整备"
 	if e.floor == 400 {
 		return w.walkPublicResidentExitWithin(e, aiWaypoint{x: 33, y: 98, exitFloor: 6000}, reason, 90)
+	}
+	if e.floor == 41 {
+		if e.y <= 39 && e.x >= 32 && e.x <= 35 {
+			return false
+		}
+		for _, door := range [...]aiWaypoint{
+			{x: 11, y: 8, exitFloor: 400},
+			{x: 61, y: 29, exitFloor: 41},
+			{x: 29, y: 59, exitFloor: 41},
+			{x: 8, y: 40, exitFloor: 41},
+			{x: 13, y: 25, exitFloor: 41},
+			{x: 36, y: 44, exitFloor: 41},
+		} {
+			if w.walkPublicResidentExitWithin(e, door, reason, 20) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, door := range [...]aiWaypoint{
 		{x: 11, y: 8, exitFloor: 400},
