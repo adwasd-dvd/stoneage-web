@@ -1784,3 +1784,23 @@ test("partial cancellation never reports a false batch total", t => {
   assert.match(h.assist.dropStatus, /其余道具已丢完/);
   assert.deepEqual(h.assist.host.details().inventory.dropCounts.slice(10), [1, 1]);
 });
+
+test("compass groups only available legs in travel order without selecting a spend", () => {
+  const rows = ["s2-163beb2c0536-walk874", "quest:compass-guardians", "quest:compass-summit"]
+    .map((id, i) => ({ id, native: true, category: "任务", title: "方位之祀",
+      folder: i ? "" : "版本任务 › 1.82", reason: "还没到达" }));
+  const groups = taskChoices([...rows].reverse());
+  const card = groups.find(g => g.title === "方位之祀");
+  assert.equal(card.target, "");
+  assert.deepEqual([...card.choices], rows.map((e, i) => [e.id, i ? "单段" : "带路"]));
+  assert.match(card.hint, /十楼.*兑奖/);
+  const version = groups.find(g => g.title === "1.82 任务");
+  assert.equal(version.choices.get(rows[2].id), "单段");
+  assert.doesNotMatch(version.label, /带路/);
+  assert.equal(filterScriptCatalog(rows, "方位", "任务", true, "1.82 任务").length, 3);
+  const first = taskChoices(rows.slice(0,1)).find(g => g.title === card.title);
+  assert.equal(first.choices.size, 1);
+  assert.equal(first.target, "");
+  assert.match(first.label, /仅带路/);
+  assert.doesNotMatch(first.hint, /九楼|兑奖/);
+});
