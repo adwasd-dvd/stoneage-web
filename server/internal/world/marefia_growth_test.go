@@ -211,19 +211,24 @@ func checkMarefiaGrowthPair(t *testing.T, template, priorTransfers int) {
 	}
 }
 
-// ptalk01 / ptalk06: stage travel and XP, never the cap. The owner drops
+// ptalk01 / ptalk06: stage travel, healing and XP, never the cap. The owner drops
 // the actual reward, talks to it on the map, closes its window and picks it up.
 func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, template int) {
 	t.Helper()
 	floors := []int{1000, 1400, 1200, 5542, 4000, 20301, 3300, 21201, 20105, 6000, 31901, 30703, 31201, 40}
 	if template == transPetRebl2 {
-		floors[0], floors[1], floors[3] = 3000, 3400, 5578
+		floors[0], floors[1], floors[3] = 3000, 3400, 5577
 	}
 	// Preserve the matched rolls across both samples, independent of dialogue RNG.
 	growth := rand.New(rand.NewPCG(816, 3))
 	var pet *Pet
-	w.Do(func() { pet = w.players[id].pets.Pets[0] })
-	if pet == nil || pet.Level != 1 || pet.LimitLevel != 10 {
+	w.Do(func() {
+		pet = w.players[id].pets.Pets[0]
+		if pet == nil || pet.Level != 1 || pet.LimitLevel != 10 {
+			pet = nil
+		}
+	})
+	if pet == nil {
 		t.Fatal("unexpected starting level or cap")
 	}
 	for i, floor := range append(floors, 0) {
@@ -250,7 +255,13 @@ func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, temp
 			break
 		}
 		x, y, d := petTalkSpot(t, g, floor)
-		w.Do(func() { w.placeOnFloor(w.players[id], floor, x, y, d) })
+		w.Do(func() {
+			p := w.players[id]
+			// BOTH2..6 can also match a wounded owner or spirit.
+			p.char.HP = w.stats(p).MaxHP
+			w.healPets(p)
+			w.placeOnFloor(p, floor, x, y, d)
+		})
 		cl.take()
 		w.PetDrop(id, 0)
 		var object int
@@ -275,7 +286,7 @@ func levelMarefia(t *testing.T, w *World, g *data.Game, cl *fakeClient, id, temp
 		w.Do(func() {
 			p := w.players[id]
 			if p.pets.Pets[0] != pet || pet.Owner != p.char.ID || pet.LimitLevel != min(level+5, 79) {
-				t.Errorf("failed pickup or cap at %d on %d (cap %d)", level, floor, pet.LimitLevel)
+				t.Errorf("failed pickup or cap at %d on %d (cap %d): %q", level, floor, pet.LimitLevel, win.Text)
 			}
 			if level == 65 && w.countItem(p, 19688) != 3 {
 				t.Error("missing three flowers")
