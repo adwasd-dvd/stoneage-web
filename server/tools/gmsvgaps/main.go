@@ -1,0 +1,119 @@
+// Command gmsvgaps lists candidate gaps in a base game pack before startup
+// overlays. Run from server: go run ./tools/gmsvgaps -data DIR -code GMSV_DIR.
+// A Go string reference can be a stub. Check the actual dispatch, compile
+// flags, reachable sources and persistence before treating a row as a defect.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"go/scanner"
+	"go/token"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"sa/server/internal/data"
+)
+
+func main() {
+	pack := flag.String("data", "", "game data directory")
+	code := flag.String("code", "", "GMSV directory containing function.c")
+	flag.Parse()
+	if *pack == "" || *code == "" {
+		flag.Usage()
+		os.Exit(2)
+	}
+	raw, err := os.ReadFile(filepath.Join(*code, "function.c"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	registered := map[string]bool{}
+	// Include conditional registrations. The selected server profile needs separate verification.
+	pattern := regexp.MustCompile(`(?m)^[ \t]*\{[ \t]*\{[ \t]*"([A-Za-z0-9_]+)"`)
+	for _, match := range pattern.FindAllSubmatch(raw, -1) {
+		registered[string(match[1])] = true
+	}
+	if !registered["ExChangeManTalked"] || !registered["ITEM_useRecovery"] {
+		log.Fatal("unsupported registration table")
+	}
+	refs, err := itemReferences("internal")
+	if err != nil {
+		log.Fatal(err)
+	}
+	items, err := data.LoadItems(*pack)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dir := filepath.Join(*pack, "npc")
+	npcs, err := data.LoadNPCs(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	templates := data.LoadNPCTemplates(dir)
+	if len(items) == 0 || len(npcs) == 0 || len(templates) == 0 {
+		log.Fatal("incomplete item or NPC data")
+	}
+	var rows []string
+	for id, it := range items {
+		if registered[it.UseFunc] && !refs[it.UseFunc] {
+			rows = append(rows, fmt.Sprintf("item\t%s\t%d\t%s", it.UseFunc, id, it.Name))
+		}
+	}
+	for _, n := range npcs {
+		fn := templates[n.Type]
+		if n.Function == "" && fn != "" && registered[fn+"Talked"] {
+			rows = append(rows, fmt.Sprintf("npc\t%s\t%d,%d,%d\t%s", fn, n.Floor, n.X, n.Y, n.Name))
+		}
+	}
+	sort.Strings(rows)
+	fmt.Println("kind\tcallback\tid_or_location\tname")
+	for _, row := range rows {
+		fmt.Println(row)
+	}
+}
+
+// Scan literals only so comments and tests cannot hide a missing callback.
+func itemReferences(root string) (map[string]bool, error) {
+	refs := map[string]bool{}
+	files := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		var scan scanner.Scanner
+		scan.Init(files.AddFile(path, -1, len(src)), src, nil, 0)
+		for {
+			_, kind, literal := scan.Scan()
+			if kind == token.EOF {
+				break
+			}
+			if kind == token.STRING {
+				name, err := strconv.Unquote(literal)
+				if err != nil {
+					return err
+				}
+				if strings.HasPrefix(name, "ITEM_") {
+					refs[name] = true
+				}
+			}
+		}
+		if scan.ErrorCount > 0 {
+			return fmt.Errorf("cannot scan %s", path)
+		}
+		return nil
+	})
+	return refs, err
+}

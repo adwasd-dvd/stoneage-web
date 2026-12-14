@@ -125,7 +125,7 @@ func (g *Game) RestoreQuestChainSources(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	templates := loadTemplates(npcDir)
+	templates := LoadNPCTemplates(npcDir)
 	loaded := make(map[string]bool)
 	for _, want := range questChainBig5NPCs {
 		if loaded[want.source] {

@@ -81,8 +81,8 @@ var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "Window
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
 	"Transmigration": true, "welfare": true, "TrainingTransport": true, "PetFusion": true}
 
-// loadTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
-func loadTemplates(dir string) map[string]string {
+// LoadNPCTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
+func LoadNPCTemplates(dir string) map[string]string {
 	out := map[string]string{}
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".template") {
@@ -174,7 +174,7 @@ func LoadNPCs(dir string) ([]NPC, error) {
 	sort.Strings(paths)
 	var out []NPC
 	confs := map[string]map[int]*WinDef{}
-	templates := loadTemplates(dir)
+	templates := LoadNPCTemplates(dir)
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
