@@ -52,6 +52,7 @@ type aiResident struct {
 	abuPracticeInvestment            bool
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
+	freshCapture                     *Pet // session only, latest eligible wild catch
 	practicePet, previousBattlePet   *Pet
 	petChoiceRoom                    *battleRoom // the battle a pet is being chosen for while joining it (#652)
 	mountHunt                        residentMountHunt
@@ -684,6 +685,9 @@ func (w *World) stepAIResident(e *entity) {
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
 			w.walkAIResident(e, goal)
+			return
+		}
+		if w.storeResidentSpareCatch(e) {
 			return
 		}
 		if buyer := w.residentPetBuyer(e, e.floor, w.residentSalePetSlot(e), false); buyer != nil {

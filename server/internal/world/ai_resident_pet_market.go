@@ -94,7 +94,7 @@ func (w *World) residentPetSurplus(e *entity, slot int) bool {
 	}
 	p := e.pets.Pets[slot]
 	if !measuredResidentGrowth(p) {
-		return false
+		return w.residentSpareCatch(e, slot)
 	}
 	if p.Rare > 0 && e.char.Trans >= transMax && e.char.Level >= 100 && e.aiActor.resident.index%4 == 0 {
 		best := slot
@@ -147,7 +147,7 @@ func (w *World) selectResidentPetOffer(e *entity, commission bool) *residentPetO
 			continue
 		}
 		// The first commission reward has a verified release template and client animation.
-		if commission && (p.TempNo != 1 || p.Sprite != 100250) {
+		if commission && (!measuredResidentGrowth(p) || p.TempNo != 1 || p.Sprite != 100250) {
 			continue
 		}
 		// Price includes documented growth, training already done, and the
@@ -155,6 +155,10 @@ func (w *World) selectResidentPetOffer(e *entity, commission bool) *residentPetO
 		price := 60 + 18*max(0, p.Level-p.GetLevel) + w.residentPetRoleValue(e, p)/3
 		if shop := w.residentPetBuyer(e, e.aiActor.resident.circuit.petShopFloor, slot, false); shop != nil {
 			price = max(price, w.petSellCost(e, shop, p)*11/10)
+		}
+		if !measuredResidentGrowth(p) {
+			// At least the existing full asking price of a capture commission.
+			price = max(price, 250)
 		}
 		price = min(maxGold(0)/2, (price+9)/10*10)
 		return &residentPetOffer{slot: slot, pet: p, price: price}
@@ -244,7 +248,7 @@ func (w *World) tellResidentPetOffer(player *entity, actor *tradeSide, o *reside
 		w.sysMsg(player, fmt.Sprintf("这就是约好的%s，交货价%d石币。", o.pet.displayName(), o.price), colorYellow)
 		return
 	}
-	w.sysMsg(player, fmt.Sprintf("%s：这只%s Lv.%d已试养，报价 %d 石币。合适的升级装备、常用回复品或合成材料可按半价抵扣，最多六件。",
+	w.sysMsg(player, fmt.Sprintf("%s：这只%s Lv.%d，报价 %d 石币。合适的升级装备、常用回复品或合成材料可按半价抵扣，最多六件。",
 		actor.e.name, o.pet.displayName(), o.pet.Level, o.price), colorYellow)
 }
 
@@ -268,7 +272,7 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 		if other.aiActor == nil {
 			if !now.Before(w.aiActors.nextPublicResidentChat) {
 				w.aiActors.nextPublicResidentChat = now.Add(75 * time.Second)
-				text := fmt.Sprintf("试养过的%s Lv.%d，%d 石币或换补给。靠近我可用 /pettrade %s 看宠。",
+				text := fmt.Sprintf("%s Lv.%d，%d 石币或换补给。靠近我可用 /pettrade %s 看宠。",
 					o.pet.displayName(), o.pet.Level, o.price, seller.name)
 				if seller.aiActor.commission.ID == 0 && other.residentConversation.until.Before(now) {
 					if q := w.residentRequestTerms(seller); q != nil {
@@ -295,7 +299,7 @@ func (w *World) stepResidentPetMarket(seller *entity) bool {
 	if !w.tradeResidentPetOffer(buyer, seller, o) {
 		return false
 	}
-	seller.aiActor.goal, buyer.aiActor.goal = "售出试养宠物", "买到更合适的战宠"
+	seller.aiActor.goal, buyer.aiActor.goal = "售出闲置宠物", "买到更合适的战宠"
 	return true
 }
 
@@ -403,7 +407,7 @@ func (w *World) persistResidentPetTrade(t *trade, buyer, seller *tradeSide, buye
 		}
 		if w.RecordAIHistory {
 			s.History = appendAIMilestone(s.History, aiActorMilestone{At: w.now().Unix(), Kind: "交易", Peer: other.e.name, Points: points,
-				Text: fmt.Sprintf("%s试养宠物「%s」Lv.%d，成交 %d 石币", action, quote.pet.displayName(), quote.pet.Level, quote.price)})
+				Text: fmt.Sprintf("%s闲置宠物「%s」Lv.%d，成交 %d 石币", action, quote.pet.displayName(), quote.pet.Level, quote.price)})
 		}
 		s.settleBehaviorScore(w.now())
 		data, err := json.Marshal(s)

@@ -84,6 +84,9 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			w.recordAssistGoalCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))
 			if e.aiActor != nil && e.aiActor.resident != nil {
+				if p.Level == 1 && p.CommissionID == 0 && ft.backupCaptureAttempts == 0 {
+					e.aiActor.resident.freshCapture = p
+				}
 				if run := e.aiActor.resident.script; run != nil && run.entryID == residentCaptureScript.ID &&
 					p.GetLevel == 1 && t.Name == run.catchNames {
 					run.huntCaught = true
