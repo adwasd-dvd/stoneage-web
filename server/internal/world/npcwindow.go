@@ -35,6 +35,7 @@ const (
 // npcWindow 记下玩家当前打开的 NPC 窗口，回传时核对。cost、event 是传送员记的价钱（-1 免费）与 TALKEVENT 段号
 // （原版 CHAR_WORKSHOPRELEVANTTRD / CHAR_WORKSHOPRELEVANT）。
 type npcWindow struct {
+	invite       *warInvite
 	booking      *warBooking
 	angelOfferID int64
 	aiOffer      *aiOffer
