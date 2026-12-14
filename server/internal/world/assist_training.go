@@ -193,6 +193,9 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 	} else if e.floor != d.floor && w.playerTrainingApproach(e, d).Floor == 0 {
 		return assistReasonPath, fmt.Sprintf("请先到练级地图 %d", d.floor)
 	}
+	if playerTrainingTicket(e, d) > 0 && w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.Type == data.ItemWares }) {
+		return assistReasonUnavailable, "携带货物时不能使用机票，请先处理货物"
+	}
 	if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
 		return assistReasonMissingItem, "缺少「" + w.game.Items[ticket].Name + "」"
 	}
@@ -643,6 +646,10 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 }
 
 func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step activities.NativeRouteStep) {
+	if w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.Type == data.ItemWares }) {
+		w.pausePlayerAssistTask(e, "携带货物时不能使用机票，请先处理货物")
+		return
+	}
 	def := w.game.Items[step.Item]
 	if def == nil || !validAssistTicket(def, step.To) || e.party != nil {
 		w.pausePlayerAssistTask(e, "请单独行动并检查原生机票是否仍然有效")
@@ -654,7 +661,11 @@ func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step 
 		return
 	}
 	if !task.training.confirmTicket {
-		w.pausePlayerAssistForTicket(e, def.Name+"（消耗 1 张）", "请确认使用原生机票，或自行前往机场后继续")
+		name := def.Name
+		if step.Item == 20593 {
+			name += "（团体票）"
+		}
+		w.pausePlayerAssistForTicket(e, name+"（消耗 1 张）", "请确认使用原生机票，或自行前往机场后继续")
 		return
 	}
 	// A second attempt needs an explicit confirmation after an unexpected result.

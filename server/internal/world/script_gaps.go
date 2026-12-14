@@ -184,6 +184,8 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 	return gaps, order
 }
 
+const noShopHint = "没有商店出售，只能从任务、捕捉或打怪掉落获得"
+
 // itemSourceHint says where an item the resupply script cannot buy from
 // here comes from: the cheapest shop anywhere that sells it, or that no
 // shop does.
@@ -216,7 +218,23 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 		}
 	}
 	if shop == nil {
-		return "没有商店出售，只能从任务、捕捉或打怪掉落获得"
+		if s.Item.ID == 20259 {
+			for _, n := range w.floors[7300] {
+				if n.npc == nil || n.hidden() || n.npc.Function != "ItemchangeMan" {
+					continue
+				}
+				for _, block := range itemChangeBlocks(n.npc.Arg) {
+					id, _ := data.ArgField(block, "CHANGEITEM")
+					reward, _ := data.ArgField(block, "AddItem")
+					cost, _ := data.ArgField(block, "DelGold")
+					items, _ := data.ArgField(block, "DelItem")
+					if id == "20259" && reward == id && cost == "1500" && items == "20287*6,20177*1" {
+						return fmt.Sprintf("到%s的「%s」(%d,%d)加工，需%s ×6、%s ×1、1500 石币，任务条件请向加工师确认", w.assistFloorName(n.floor), n.name, n.x, n.y, w.itemDefName(20287), w.itemDefName(20177))
+					}
+				}
+			}
+		}
+		return noShopHint
 	}
 	hint := fmt.Sprintf("%s的「%s」有售，单价 %d 石币", w.assistFloorName(shop.floor), shop.name, price)
 	switch {
@@ -309,6 +327,11 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 }
 
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
+	if strings.HasPrefix(id, "capture:") {
+		if spot, _, ok := w.playerCaptureDestination(id); ok {
+			return w.playerCaptureGaps(e, spot)
+		}
+	}
 	if d, ok := w.playerTrainingDestination(id); ok {
 		var g entryGaps
 		code, base := w.playerTrainingObstruction(e, d)
@@ -415,6 +438,9 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	anyway := g.program && g.fillable
 	for _, gap := range gaps {
 		view := gap.view(w)
+		if entry.ID == "capture:812" && gap.shortfall.Item.ID == 20148 && view.Remedy == noShopHint && w.goldCaptureTeamTicket() {
+			view.Remedy = "可用单人或团体金飞航空机票，也可自行到伊甸机场后继续"
+		}
 		if g.program && (gap.shortfall.Kind == shortfallBag || gap.shortfall.Kind == shortfallPetSlot) {
 			view.Fatal = !g.spaceAdvice
 		}
