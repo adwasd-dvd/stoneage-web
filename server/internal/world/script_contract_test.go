@@ -590,8 +590,11 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 					if step.Action == activities.RouteGate {
 						t.Errorf("%s: automated gate instead of manual handoff", p.ID)
 					}
-					if step.Action == activities.RoutePause && step.Floor == handoff.floor && step.To == handoff.to && step.At == handoff.landing && step.SkipPauseIfEquipped == nil {
+					if step.Action == activities.RoutePause && step.To > 0 {
 						pauses++
+						if step.Floor != handoff.floor || step.To != handoff.to || step.At != handoff.landing || step.SkipPauseIfEquipped != nil {
+							t.Errorf("%s: unexpected handoff: %+v", p.ID, step)
+						}
 					}
 				}
 				if pauses != 1 {
