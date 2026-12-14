@@ -249,3 +249,39 @@ func TestManorLegacyFourRows(t *testing.T) {
 		t.Fatal(next.manors)
 	}
 }
+
+func TestManorScheduledRecovery(t *testing.T) {
+	w, db, g := setup(t)
+	a, _ := foundFamily(t, w, db, g, "守方家族", "守方族长")
+	b, _ := foundFamily(t, w, db, g, "攻方家族", "攻方族长")
+	c, _ := foundFamily(t, w, db, g, "新家族", "新族长")
+	var owner, guest, other int
+	w.Do(func() {
+		defer w.famLock()()
+		for _, id := range []int{a, b, c} {
+			fm, _, _ := w.fmOf(w.players[id])
+			w.fam.save(fm)
+		}
+		owner, guest, other = w.players[a].fm.Index, w.players[b].fm.Index, w.players[c].fm.Index
+		w.claimManor(w.fam.list[owner], 9)
+		x := w.warOf(10)
+		x.Host, x.Guest, x.HostName, x.GuestName = owner, guest, "守方家族", "攻方家族"
+		x.Flag, x.At, x.Prepare = warScheduled, w.now().Unix()+3600, 15
+		w.saveWars()
+	})
+	flush := func(f *Families) { done := make(chan struct{}); f.saves <- func() { close(done) }; <-done }
+	flush(w.fam)
+	restored := NewFamilies(db, w.log)
+	defer close(restored.saves)
+	rw := &World{fam: restored, now: w.now}
+	if restored.manors[9].Owner != owner || restored.wars[10] == nil || rw.cancelStaleManorWar(restored.wars[10]) {
+		t.Fatal("lost scheduled fight")
+	}
+	rw.claimManor(restored.list[other], 0)
+	flush(restored)
+	again := NewFamilies(db, w.log)
+	defer close(again.saves)
+	if again.manors[0].Owner != other || again.manors[9].Owner != owner || again.wars[10] == nil || again.wars[10].Guest != guest || again.wars[10].Flag != warScheduled {
+		t.Fatal("four-village write lost tenth owner or booking")
+	}
+}

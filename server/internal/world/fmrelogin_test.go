@@ -40,11 +40,8 @@ func TestFamilyWarLegacyLogin(t *testing.T) {
 	cl := &fakeClient{}
 	var places map[int]*warPlace
 	w.Do(func() { places = w.warPlaces() })
-	// The deployed add80 overlay also defines five paired arenas without open booking.
-	for _, id := range []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15} {
-		if id >= 5 && id <= 9 && places[id] == nil {
-			continue
-		}
+	// Ten estate arenas followed by five ordinary family PK arenas.
+	for id := 1; id <= 15; id++ {
 		place := places[id]
 		if place == nil || place.floor == 0 || place.exit[0] == 0 || g.Floors[place.exit[0]] == nil || !g.Tiles.Walkable(g.Floors[place.exit[0]], place.exit[1], place.exit[2]) {
 			t.Fatalf("invalid arena %d: %+v", id, place)
