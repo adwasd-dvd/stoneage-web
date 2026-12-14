@@ -2,6 +2,7 @@ package world
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func seaPassFixture() *activities.Script {
 }
 
 func TestSeaPassShared(t *testing.T) {
-	for _, mode := range []string{"player", "resident", "changed", "reserve", "invalid"} {
+	for _, mode := range []string{"player", "resident", "changed", "reserve", "invalid", "wall", "db"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, id, _, now := gapPlayer(t, "pass")
 			var account int64
@@ -58,6 +59,9 @@ func TestSeaPassShared(t *testing.T) {
 						t.Error("short on reserve")
 					}
 					e.char.Gold++
+					if value, _, objective := w.residentTransportOpportunity(e, p, w.residentDecisionState(e)); !residentScriptIsTransport(p) || value != 0 || objective != "" {
+						t.Error("paid route offered without a follow-up")
+					}
 					w.assignResidentScript(e, p.ID)
 				} else {
 					if entry := w.playerTrainingEntry(e, d); entry.GoldBudget != 300 || entry.Category != "交通" {
@@ -79,13 +83,24 @@ func TestSeaPassShared(t *testing.T) {
 				if mode == "reserve" {
 					e.char.Gold--
 				}
-				if mode == "invalid" {
+				if mode == "db" {
+					e.char.ID = -1
+				}
+				if mode == "invalid" || mode == "wall" {
 					game := *w.game
 					game.Floors = maps.Clone(w.game.Floors)
 					w.game = &game
 					original := w.game.Floors[31501]
 					clone := *original
-					clone.W = 32
+					if mode == "invalid" {
+						clone.W = 32
+					} else {
+						clone.Tiles = slices.Clone(original.Tiles)
+						clone.Objs = slices.Clone(original.Objs)
+						i := clone.W*2 + 32
+						clone.Tiles[i] = 0
+						clone.Objs[i] = 0
+					}
 					w.game.Floors[31501] = &clone
 				}
 				if mode == "changed" {
@@ -123,7 +138,7 @@ func TestSeaPassShared(t *testing.T) {
 						break
 					}
 				}
-				if mode == "invalid" || mode == "changed" || mode == "reserve" {
+				if mode == "db" || mode == "wall" || mode == "invalid" || mode == "changed" || mode == "reserve" {
 					want := assistReasonNPC
 					if resident {
 						want = assistReasonBudget

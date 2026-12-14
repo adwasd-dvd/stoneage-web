@@ -510,7 +510,16 @@ func (s *sqliteStore) GetCharacter(ctx context.Context, accountID, charID int64)
 
 // SavePaidPassage keeps the fare and arrival in one SQLite statement.
 func (s *sqliteStore) SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error {
-	_, err := s.db.ExecContext(ctx, "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=?", gold, floor, x, y, dir, charID)
+	result, err := s.db.ExecContext(ctx, "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=?", gold, floor, x, y, dir, charID)
+	if err == nil {
+		n, e := result.RowsAffected()
+		if e != nil {
+			return e
+		}
+		if n != 1 {
+			return sql.ErrNoRows
+		}
+	}
 	return err
 }
 

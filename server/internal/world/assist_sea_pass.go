@@ -45,7 +45,7 @@ func (w *World) canPaySeaPass(e *entity) bool {
 
 func (w *World) seaPassGate(e, n *entity) bool {
 	f := w.game.Floors[31501]
-	if f == nil || f.W <= 32 || f.H <= 2 {
+	if f == nil || !w.game.Tiles.Walkable(f, 32, 2) {
 		return false
 	}
 	if e.floor != 40 || e.party != nil || n == nil || n.floor != 40 || n.x != 12 || n.y != 18 || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" || chebyshev(e, n) != 1 {
@@ -59,25 +59,29 @@ func (w *World) seaPassGate(e, n *entity) bool {
 // Only the pinned, single-destination WarpMan may take this path.
 // A resident snapshot already stores cash and position together.
 func (w *World) settleSeaPass(p, n *entity) {
-	p.noteResidentGold("支付" + n.name + "的通行费")
-	p.char.Gold -= seaPassFare
 	if p.aiActor == nil {
-		// Seal pending writes. Otherwise a later progress or position update
-		// could coalesce into a queued job ahead of the paid crossing.
-		w.saveMu.Lock()
-		w.saveLatest = nil
-		w.saveMu.Unlock()
-		id, gold, dir := p.char.ID, p.char.Gold, p.dir
-		w.saves <- func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if err := w.db.SavePaidPassage(ctx, id, gold, 31501, 32, 2, dir); err != nil {
-				w.log.Error("保存南岛通行失败", "char", id, "err", err)
-			}
+		// As for a depot purchase, wait for the ordered commit before
+		// changing the live character. A failed write leaves the gate unpaid.
+		id, gold, dir := p.char.ID, p.char.Gold-seaPassFare, p.dir
+		finished := make(chan error, 1)
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		defer cancel()
+		select {
+		case w.saves <- func() { finished <- w.db.SavePaidPassage(ctx, id, gold, 31501, 32, 2, dir) }:
+		case <-ctx.Done():
+			p.refuseResidentNPC("存档繁忙，尚未扣款")
+			return
+		}
+		if err := <-finished; err != nil {
+			w.log.Warn("保存南岛通行失败", "err", err)
+			p.refuseResidentNPC("无法保存过关位置，尚未扣款")
+			return
 		}
 	} else {
 		w.rememberResidentRouteFee(p, seaPassID)
 	}
+	p.noteResidentGold("支付" + n.name + "的通行费")
+	p.char.Gold -= seaPassFare
 	w.placeOnFloor(p, 31501, 32, 2, p.dir)
 	if p.aiActor != nil {
 		w.saveAIActor(p)
