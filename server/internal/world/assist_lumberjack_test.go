@@ -32,13 +32,13 @@ func TestScriptLumberjackOfficeEntry(t *testing.T) {
 }
 
 func TestScriptOfficeBothActors(t *testing.T) {
-	for _, kind := range []string{"player", "resident", "missing", "party", "low-level"} {
+	for _, kind := range []string{"player", "resident", "interpreter", "missing", "low-level", "join", "remove", "clear"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, id, p, now := gapPlayer(t, "office")
 			var e *entity
 			w.Do(func() {
 				e = w.players[id]
-				if kind == "resident" {
+				if kind == "resident" || kind == "interpreter" {
 					e = contractTestResident(t, w, 7000, 27, 160)
 					w.EnableAIResidentExpeditions()
 				} else {
@@ -62,16 +62,22 @@ func TestScriptOfficeBothActors(t *testing.T) {
 				if kind == "low-level" {
 					e.char.Level = 89
 				}
-				if kind == "party" {
-					e.party = &party{}
-					defer func() { e.party = nil }()
-					warp, _ := w.game.WarpAt(7000, 27, 161)
-					if _, ok := w.scriptExit(e, warp, 7024); ok {
-						t.Error("party must not be disbanded")
-					}
-				}
 			})
-			if kind == "party" {
+			if kind == "interpreter" {
+				w.Do(func() {
+					w.startResidentScript(e, p)
+					for range 6 {
+						*now = now.Add(time.Second)
+						e.stepTokens = StepBurst
+						if e.aiActor.resident.script == nil {
+							break
+						}
+						w.stepResidentScript(e)
+					}
+					if e.floor != 7024 || e.x != 18 || e.y != 19 {
+						t.Errorf("interpreter landed at %d (%d,%d)", e.floor, e.x, e.y)
+					}
+				})
 				if w.Panics() != 0 {
 					t.Error("world panic")
 				}
@@ -83,6 +89,33 @@ func TestScriptOfficeBothActors(t *testing.T) {
 			w.Do(func() {
 				if kind == "resident" && !w.startResidentSharedAssist(e, p.ID, p.Title) {
 					t.Error("resident could not start")
+					return
+				}
+				if kind == "join" || kind == "remove" || kind == "clear" {
+					e.lastStep = *now
+					e.stepTokens = StepBurst
+					w.tickPlayerAssistTasks()
+					if _, ok := w.assistWalks[e]; !ok {
+						t.Error("expected queued step")
+						return
+					}
+					switch kind {
+					case "join":
+						e.party = &party{}
+						defer func() { e.party = nil }()
+					case "remove":
+						e.inv[data.EquipSlots] = nil
+					case "clear":
+						e.clearEventNow(115)
+					}
+					*now = now.Add(3 * time.Second)
+					w.tickAssistWalks()
+					if e.floor != 7000 || kind == "join" && e.party == nil {
+						t.Error("stale step crossed or disbanded party")
+					}
+					if kind != "join" && (e.assistTask == nil || e.assistTask.state != "paused") {
+						t.Error("expected a pause after prerequisite changed")
+					}
 					return
 				}
 				for range 6 {
