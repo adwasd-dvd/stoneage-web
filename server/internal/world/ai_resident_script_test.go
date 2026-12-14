@@ -524,9 +524,15 @@ func TestResidentGoldCapturePetRetarget(t *testing.T) {
 		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true})
 	})
 	for _, mode := range []string{"pet heal", "ration"} {
-		t.Run(mode, func(t *testing.T) {
-			testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true, recovery: mode})
-		})
+		for _, atLine := range []bool{false, true} {
+			name := mode
+			if atLine {
+				name += " at capture line"
+			}
+			t.Run(name, func(t *testing.T) {
+				testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true, recovery: mode, atCaptureLine: atLine})
+			})
+		}
 	}
 	t.Run("mercy", func(t *testing.T) {
 		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, trainedPet: true, mercy: true})
@@ -583,6 +589,7 @@ type goldCaptureCase struct {
 	trainedPet    bool
 	mercy         bool
 	recovery      string
+	atCaptureLine bool
 	restoreRoom   bool
 	autonomous    bool
 	fillOnArrival bool
@@ -912,6 +919,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			if baby.HP <= run.catchHP || w.residentCaptureMercy(e, baby.Slot) == nil {
 				t.Error("expected a protected baby above threshold and mercy available")
 				return
+			}
+			if scenario.atCaptureLine {
+				baby.HP = run.catchHP
 			}
 			if scenario.recovery == "pet heal" {
 				player.HP = player.MaxHP * 55 / 100
