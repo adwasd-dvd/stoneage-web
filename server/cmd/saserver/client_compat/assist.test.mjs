@@ -1696,7 +1696,7 @@ test("sea pass cancellation keeps movement and sends no order", (t) => {
   const assist = Object.create(FieldAssist.prototype);
   assist.host = { takeMovement() { commands.push("move"); }, controlTask(cmd) { commands.push(cmd); } };
   assist.render = () => {};
-  for (const id of ["assa-1145098d514b", "assa-bb8ccc8a4e6c"]) {
+  for (const id of ["assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df"]) {
     commands.length = 0;
     const route = { id, title: "南岛海底关卡通行", goldBudget: 300 };
     globalThis.confirm = text => { assert.match(text, /单人.*300 石币.*取消将不启动/); return false; };
