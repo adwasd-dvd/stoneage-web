@@ -2,7 +2,7 @@ package world
 
 // 家族布告栏（npc_fmdengon.c，_FM_MODIFY：窗口都不带 NPC，也能从家族选单的"家族布告栏"（FM D）打开）：
 // 家族成员列表（WN 18）、家族留言（WN 19）、家族之间留言板（WN 20）、申请家族据点（WN 21）、家族之间强者表（WN 22 / 23 / 42 / 43）、
-// 庄园占据时间表。庄园族战没有做，族战时间表永远是空的。
+// 庄园占据时间表与庄园族战时间表。
 
 import (
 	"fmt"
@@ -142,8 +142,8 @@ func (w *World) fmSelect(e *entity, fm *family, m *fmMember, data string) {
 		w.fmWindow(e, "message", BtnOK, seqFmMessage1, text)
 	case 5:
 		w.fmDPMenu(e)
-	case 6: // 庄园族战时间表（_FM_FMPOINTPK_LIST）：没有庄园争夺战
-		w.fmWindow(e, "widemessage", BtnOK, seqNone, "               『庄园族战时间表』\n\n目前没有排定的庄园族战。")
+	case 6:
+		w.fmWindow(e, "widemessage", BtnOK, seqNone, w.manorCalendar())
 	case 7: // 庄园占据时间表（原版是客户端另做的 WN 1020，这里用宽的文字窗口）
 		var sb strings.Builder
 		sb.WriteString("               『庄园占据时间表』\n")
@@ -358,4 +358,42 @@ func (w *World) fmDPSelect(e *entity, mine *family, n int) {
 		sb.WriteString(strconv.Itoa(start) + "\n")
 		w.fmWindow(e, "fmtop30", BtnOK|BtnPrev, seqFmDPMe, sb.String())
 	}
+}
+
+// NPC_FmDengonWindowTalked FM_FMPOINTPK (WN 1021). Read under famLock.
+// H5 wide messages have 17 lines of 58 cells. Do not allocate empty slots.
+func (w *World) manorCalendar() string {
+	var b strings.Builder
+	b.WriteString("               『庄园族战时间表』")
+	loc := w.now().Location()
+	label := func(s string, n int) string {
+		return gbkCut(strings.Join(strings.Fields(s), " "), n)
+	}
+	for i, mt := range manorTable {
+		x := w.fam.wars[i+1]
+		if x == nil || x.Manor != i || x.Flag < warScheduled || x.Flag > warFighting {
+			fmt.Fprintf(&b, "\n%s　无挑战排程", mt.name)
+			continue
+		}
+		state := "已预约"
+		switch x.Flag {
+		case warPrepare:
+			state = "准备中"
+		case warFighting:
+			state = "族战中"
+		}
+		home := w.warHost(i + 1)
+		line := label(home.Name, 22)
+		if home == w {
+			line = "本线 " + line
+		} else {
+			line = "异线 " + line
+		}
+		at := time.Unix(x.At, 0).In(loc)
+		fight := at.Add(time.Duration(x.Prepare) * time.Minute)
+		fmt.Fprintf(&b, "\n%s　%s　%s", mt.name, state, line)
+		fmt.Fprintf(&b, "\n  进场 %s　开战 %s", at.Format("01月02日 15:04"), fight.Format("01月02日 15:04"))
+		fmt.Fprintf(&b, "\n  攻方 %s　守方 %s", label(x.GuestName, 20), label(x.HostName, 20))
+	}
+	return b.String()
 }

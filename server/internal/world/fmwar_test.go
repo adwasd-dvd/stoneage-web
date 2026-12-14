@@ -488,3 +488,64 @@ func TestManorBooking(t *testing.T) {
 	}
 
 }
+
+func TestManorCalendar(t *testing.T) {
+	w, db, g := setup(t)
+	id, cl := foundFamily(t, w, db, g, "甲家族", "族长甲")
+	read := func() string {
+		t.Helper()
+		cl.take()
+		w.Family(id, "D")
+		menu := transWin(t, cl, "家族布告栏")
+		if menu.Seq != seqFmSelect || !strings.Contains(strings.Split(menu.Text, "\n")[6], "庄园族战时间表") {
+			t.Fatal(menu)
+		}
+		w.NpcWindowReply(id, 0, menu.Seq, 0, "6")
+		win := transWin(t, cl, "庄园族战时间表")
+		lines := strings.Split(win.Text, "\n")
+		if win.Kind != "widemessage" || len(lines) > 17 {
+			t.Fatal(win)
+		}
+		for _, line := range lines {
+			if gbkLen(line) > 58 {
+				t.Fatalf("wide row %q", line)
+			}
+		}
+		return win.Text
+	}
+	if strings.Count(read(), "无挑战排程") != 4 {
+		t.Fatal("empty calendar")
+	}
+	w.Do(func() {
+		defer w.famLock()()
+		if len(w.fam.wars) != 0 {
+			t.Error("read created a reservation")
+		}
+		w.Name = "甲线"
+		other := &World{Name: "乙线"}
+		at := time.Date(2026, 12, 31, 23, 55, 0, 0, w.now().Location())
+		for i := range manorTable {
+			x := w.warOf(i + 1)
+			x.Flag, x.HostName, x.GuestName, x.At, x.Prepare = warScheduled, "甲甲甲甲甲甲甲甲", "乙乙乙乙乙乙乙乙", at.Unix(), 15
+			w.fam.warHome[i+1] = w
+		}
+		w.warOf(2).Flag = warPrepare
+		w.warOf(3).Flag = warFighting
+		w.fam.warHome[3] = other
+		x := w.warOf(15)
+		x.Flag, x.HostName = warScheduled, "禁止混入"
+	})
+	text := read()
+	for _, want := range []string{"萨姆吉尔庄园　已预约　本线 甲线", "玛丽娜丝庄园　准备中", "加加庄园　族战中　异线 乙线", "卡鲁它那庄园", "进场 12月31日 23:55　开战 01月01日 00:10", "攻方 乙乙乙乙乙乙乙乙　守方 甲甲甲甲甲甲甲甲"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+	if strings.Contains(text, "禁止混入") {
+		t.Fatal(text)
+	}
+	w.Do(func() { defer w.famLock()(); w.warOf(3).Flag = warDone; w.resetWar(w.warOf(2)) })
+	if text = read(); strings.Count(text, "无挑战排程") != 2 || strings.Contains(text, "异线") {
+		t.Fatal(text)
+	}
+}
