@@ -1,8 +1,9 @@
 package world
 
 import (
-	"sa/server/internal/battle"
 	"testing"
+
+	"sa/server/internal/battle"
 )
 
 func TestResidentAbuKeepsOneUsableBackupWhileLoyaltyRecovers(t *testing.T) {
@@ -60,5 +61,40 @@ func TestResidentAbuKeepsOneUsableBackupWhileLoyaltyRecovers(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic in loyalty test")
+	}
+}
+
+func TestResidentAbuChecksLoyaltyBeforePayingForStorage(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 75, 56)
+		e.char.Level, e.char.Charm, e.char.Gold, e.char.HP = 55, 30, 2500, -1
+		e.pets = &petBag{Battle: 0, Ride: -1}
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = petFromFighter(enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0)), e.char.ID)
+			e.pets.Pets[i].VariableAI = -1000
+		}
+		spare := w.petFromEnemy(game.Battle.Enemies[140])
+		spare.Owner = e.char.ID
+		e.pets.Pets[4] = spare
+		if !w.residentNeedsReplacementPet(e) || w.residentBackupStorageSlot(e) != -1 {
+			t.Error("no reliable recruit in Abu, keep the roster")
+		}
+		e.char.Charm = 38
+		if w.residentBackupStorageSlot(e) != 4 {
+			t.Error("a level 28 recruit now clears the cutoff")
+		}
+		if e.pets.Pets[4] != spare || e.char.Gold != 2500 {
+			t.Error("a storage quote changed the roster or gold")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in backup storage check")
 	}
 }

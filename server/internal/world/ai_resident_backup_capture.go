@@ -60,7 +60,7 @@ func (w *World) residentBackupRecruitmentThreshold(e *entity) (int, bool) {
 	}
 	best := 0
 	for slot, pet := range e.pets.Pets {
-		if w.residentBattlePetAvailable(e, slot) && w.petLoyalty(e, pet) >= 45 {
+		if w.residentBattlePetAvailable(e, slot) && w.petLoyalty(e, pet) >= residentReliableBackupLoyalty {
 			best = max(best, w.scoreResidentPetRole(e, pet, true))
 		}
 	}

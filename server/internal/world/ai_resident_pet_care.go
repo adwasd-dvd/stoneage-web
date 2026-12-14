@@ -11,6 +11,7 @@ import (
 )
 
 const residentSafeBattleLoyalty = 20
+const residentReliableBackupLoyalty = 45
 
 func residentPetFoodLoyalty(def *data.ItemDef) int {
 	if def == nil || def.UseFunc != "ITEM_useRecovery" || def.Field == 1 || def.Target == 0 {
@@ -314,7 +315,6 @@ func (w *World) residentPetFoodOffer(e *entity) residentSupplyPurchase {
 
 // Restore enough charm to make replacement captures and weaker reserve pets
 // practical. Once the roster has a reliable pet, stop spending on charm.
-const residentReliableBackupLoyalty = 45
 
 func (w *World) residentNeedsReplacementPet(e *entity) bool {
 	return e.char.Level >= 30 && !w.residentHasBackup(e, residentReliableBackupLoyalty)
@@ -448,7 +448,7 @@ func (w *World) residentUsefulCharmTreatment(e *entity) bool {
 		}
 		for i, pet := range e.pets.Pets {
 			if w.residentBattlePetAvailable(e, i) && pet.Level*2 >= e.char.Level &&
-				w.petLoyalty(&probe, pet) >= 45 {
+				w.petLoyalty(&probe, pet) >= residentReliableBackupLoyalty {
 				return true
 			}
 		}
