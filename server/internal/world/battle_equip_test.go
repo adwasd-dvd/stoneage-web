@@ -58,6 +58,13 @@ func TestBattleEquipAndRelog(t *testing.T) {
 		f := e.fight.b.F[0]
 		if e.inv[data.SlotArm].ID != 400 || e.inv[last].ID != 100 || f.Weapon != data.ItemBow || f.FixAtk != w.stats(e).Atk || e.inv[data.SlotArm].Dur != 50000 {
 			t.Error("incorrect full-bag swap")
+			return
+		}
+		// A subsequent hit must wear only the newly equipped weapon.
+		oldDur := e.inv[last].Dur
+		e.fight.b.OnHit(f, e.fight.b.F[battle.EnemySlot(0)], 100)
+		if e.inv[data.SlotArm].Dur >= 50000 || e.inv[last].Dur != oldDur {
+			t.Error("hit wore the wrong weapon")
 		}
 	})
 	w.BattleCommand(id, "item", 0, last-1)
