@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -477,14 +478,23 @@ func TestResidentUploadedScriptsReachNativeDestinations(t *testing.T) {
 }
 
 func TestResidentGoldCaptureUsesNativeRouteAndProtectsScriptTarget(t *testing.T) {
-	testResidentGoldCapture(t, false)
+	testResidentGoldCapture(t, goldCaptureCase{})
 }
 
 func TestResidentChoosesGoldCapture(t *testing.T) {
-	testResidentGoldCapture(t, true)
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true})
 }
 
-func testResidentGoldCapture(t *testing.T, autonomous bool) {
+func TestResidentGoldCaptureFullOnArrival(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{fillOnArrival: true})
+}
+
+type goldCaptureCase struct {
+	autonomous    bool
+	fillOnArrival bool
+}
+
+func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	t.Helper()
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
@@ -510,7 +520,7 @@ func testResidentGoldCapture(t *testing.T, autonomous bool) {
 		p.char.Level, p.char.Charm, p.char.Dex = 120, 100, 100
 		e := w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 		e.inv[data.EquipSlots] = w.newItem(game.Items[20148])
-		if autonomous {
+		if scenario.autonomous {
 			w.aiActors.workLedger = residentLedgerOn
 			e.char.Gold, e.char.HP, e.char.MP = 30000, -1, 999
 			p.resident.disposition.Style = "养宠"
@@ -537,7 +547,7 @@ func testResidentGoldCapture(t *testing.T, autonomous bool) {
 		}
 		// An autonomous offer reserves one more slot than explicit assignment.
 		reserve := 0
-		if autonomous {
+		if scenario.autonomous {
 			reserve = 1
 		}
 		if len(empty) <= reserve {
@@ -546,7 +556,7 @@ func testResidentGoldCapture(t *testing.T, autonomous bool) {
 		}
 		for free, slot := range empty[:reserve+1] {
 			before := e.pets.Pets
-			if autonomous {
+			if scenario.autonomous {
 				if offer, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); offer == program {
 					t.Errorf("offered gold capture with %d slots free", free)
 					return
@@ -565,7 +575,7 @@ func testResidentGoldCapture(t *testing.T, autonomous bool) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		if autonomous {
+		if scenario.autonomous {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(p.resident.intent)
 			if bid.Script != program.ID || !w.runResidentScoredAction(e, bid) {
@@ -631,6 +641,42 @@ func testResidentGoldCapture(t *testing.T, autonomous bool) {
 		}
 
 		baby := enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
+		if scenario.fillOnArrival {
+			// The departure check passed, but another pet now occupies the last slot.
+			slot := e.pets.free()
+			if slot < 0 || e.pets.freeCount() != 1 || !w.canCapture(e, baby) || !baby.Seed.Capture || baby.Name != run.catchNames || baby.Level != 1 {
+				t.Error("expected one free slot and a catchable hunt target")
+				return
+			}
+			e.pets.Pets[slot] = w.petFromEnemy(game.Battle.Enemies[95])
+			e.pets.Pets[slot].Owner = e.char.ID
+			full := e.pets.Pets
+			baby.HP, baby.Drops = 1, nil
+			w.startBattleEncounter(e, []*battle.Fighter{baby}, nil, nil, area)
+			ft := e.fight
+			if ft == nil {
+				t.Error("could not start the full roster encounter")
+				return
+			}
+			for range 4 {
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind == battle.Capture {
+					t.Errorf("unexpected full roster command: %+v", ft.cmd)
+					return
+				}
+				now = now.Add(30 * time.Second)
+				w.tryResolve(ft.room)
+				if e.fight != ft {
+					break
+				}
+			}
+			if e.fight != nil || run.huntCaught || !w.hasItem(e, 20259) || e.pets.Pets != full ||
+				residentScriptPetCounts(e)["斑尼迪克"] != 0 || p.resident.script != run ||
+				slices.Contains(w.observeResidentScriptOutcome(e).Pets, baby.Name) {
+				t.Error("full roster encounter must finish without capture credit, ring use or pet replacement")
+			}
+			return
+		}
 		other := enemyFighter(w, game.Battle.Enemies[1953], 140, battle.EnemySlot(1))
 		w.startBattleEncounter(e, []*battle.Fighter{baby, other}, nil, nil, area)
 		ft := e.fight
