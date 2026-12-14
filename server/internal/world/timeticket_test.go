@@ -111,6 +111,19 @@ func TestForestTicketBattle(t *testing.T) {
 		w.startBattleWith(e, []*battle.Fighter{en}, nil, func(string, []*entity) {})
 	})
 	w.BattleCommand(id, "item", 0, slot)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok {
+		t.Fatal("missing ticket turn")
+	}
+	rejected := false
+	for _, x := range turn.Events {
+		if x.Kind == string(battle.UseItem) && x.Target == -1 && x.Result == "" && x.Effect == 0 {
+			rejected = true
+		}
+	}
+	if !rejected {
+		t.Fatal("early renewal looked successful")
+	}
 	w.Do(func() {
 		e := w.players[id]
 		if e.inv[slot] == nil || e.fight == nil {
@@ -138,4 +151,7 @@ func TestForestTicketBattle(t *testing.T) {
 			t.Error("did not exit at settlement")
 		}
 	})
+	if !strings.Contains(fmtMsgs(cl.take()), "战斗结束时离开") {
+		t.Error("missing expiry notice")
+	}
 }

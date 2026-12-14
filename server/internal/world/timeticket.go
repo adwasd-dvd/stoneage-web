@@ -76,6 +76,7 @@ func (w *World) checkTimeTicket(e *entity) {
 		return
 	}
 	if e.fight != nil || e.watch != nil {
+		w.sysMsg(e, "时间已到，将於战斗结束时离开。", colorYellow)
 		return
 	}
 	w.sysMsg(e, "时间已到，谢谢光顾。", colorYellow)

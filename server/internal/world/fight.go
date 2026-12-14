@@ -869,12 +869,15 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	}
 	// 道具在实际用出去时才消耗（行动前倒下就没用掉；没有效果的道具大多也照样用掉，见 battle/item.go）
 	if ft.cmd != nil && ft.cmd.Kind == battle.UseItem {
-		for _, x := range ev {
+		for i, x := range ev {
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
 					def := w.game.Items[it.ID]
 					if def != nil && def.UseFunc == "ITEM_timeticket" {
-						w.useTimeTicket(e, ft.cmd.ItemSlot, def.Argument, false)
+						if !w.useTimeTicket(e, ft.cmd.ItemSlot, def.Argument, false) {
+							// Match battle.useItem's no-effect event before broadcasting the round.
+							ev[i].Target, ev[i].Effect, ev[i].Result, ev[i].Consume = -1, 0, "", false
+						}
 						break
 					}
 					if def != nil && def.UseFunc == "ITEM_useMagic" && def.Uses-it.Used > 0 {
