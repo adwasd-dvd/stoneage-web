@@ -384,7 +384,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
-				p.resident.nativeRouteFees = state.NativeRouteFees
+				p.resident.restoreTravelFees(&state, w.now())
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
 				if state.Fusion != nil {

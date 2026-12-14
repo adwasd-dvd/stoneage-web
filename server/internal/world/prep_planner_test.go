@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -326,6 +327,23 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
 		e.setEventNow(2)
 		start := func() bool { return w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) }
+		checkSavedFare := func() {
+			t.Helper()
+			raw, err := json.Marshal(w.aiActorSnapshot(e, e.char))
+			var save aiActorSave
+			if err != nil || json.Unmarshal(raw, &save) != nil {
+				t.Error("invalid saved resident")
+				return
+			}
+			restored := &aiResident{scriptExperience: save.ScriptExperience}
+			restored.restoreTravelFees(&save, w.now())
+			current := p.resident
+			p.resident = restored
+			defer func() { p.resident = current }()
+			if !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("restart lost paid entry")
+			}
+		}
 		if mode == "direct" {
 			w.aiActors.activeScriptTrials = 6
 			w.placeOnFloor(e, fishingVillage, 67, 64, 0)
@@ -345,6 +363,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 					break
 				}
 			}
+			checkSavedFare()
 			if e.char.Gold != 92500 || !w.holdHeroEntryFare(e, plan, "feather:1000") {
 				t.Errorf("direct purchase: gold=%d goal=%s", e.char.Gold, p.goal)
 			}
@@ -367,6 +386,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
+		checkSavedFare()
 		if p.resident.afterSupply == nil {
 			t.Error("no return after purchase")
 			return
@@ -467,6 +487,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				t.Error("free re-entry reset paid hold")
 			}
 			now = out.Until.Add(-time.Second)
+			checkSavedFare()
 			if !w.holdHeroEntryFare(e, plan, "feather:1000") {
 				t.Error("free trip shortened original paid deadline")
 			}
@@ -630,5 +651,25 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 				t.Error("world panic")
 			}
 		})
+	}
+}
+
+func TestHeroEntryLegacyPaidFare(t *testing.T) {
+	now := time.Unix(15000, 0)
+	until := now.Add(12 * time.Minute)
+	old := aiActorSave{ScriptExperience: map[string]residentScriptExperience{residentHeroIslandEntryScript.ID: {InputValue: 7500, Until: until}}}
+	r := &aiResident{}
+	r.restoreTravelFees(&old, now)
+	if !r.nativeRouteFees[heroEntryFareKey].Equal(until) {
+		t.Error("legacy payment dropped")
+	}
+	r.restoreTravelFees(&old, until)
+	if len(r.nativeRouteFees) != 0 {
+		t.Error("revived expired fare")
+	}
+	old.NativeRouteFees = map[string]time.Time{heroEntryFareKey: until.Add(time.Minute)}
+	r.restoreTravelFees(&old, now)
+	if !r.nativeRouteFees[heroEntryFareKey].Equal(until.Add(time.Minute)) {
+		t.Error("newer fee shortened")
 	}
 }

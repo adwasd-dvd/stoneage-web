@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"sa/server/internal/activities"
 )
@@ -121,5 +122,28 @@ func (w *World) holdHeroEntryFare(e *entity, plan activities.Plan, wanted string
 	r, now := e.aiActor.resident, w.now()
 	id := residentHeroIslandEntryScript.ID
 	out := r.scriptExperience[id]
-	return now.Before(r.heroFareUntil) || out.InputValue > 0 && now.Before(out.Until)
+	return now.Before(r.nativeRouteFees[heroEntryFareKey]) || out.InputValue > 0 && now.Before(out.Until)
+}
+
+// This paid leg survives a free re-entry and a restart. Keep it separate
+// from the flight route so that other quests can still buy the same feather.
+const heroEntryFareKey = "quest:hero-island-entry:feather:1000"
+
+func (r *aiResident) rememberHeroFare(until time.Time) {
+	if !until.After(r.nativeRouteFees[heroEntryFareKey]) {
+		return
+	}
+	if r.nativeRouteFees == nil {
+		r.nativeRouteFees = make(map[string]time.Time)
+	}
+	r.nativeRouteFees[heroEntryFareKey] = until
+}
+
+func (r *aiResident) restoreTravelFees(state *aiActorSave, now time.Time) {
+	r.nativeRouteFees = state.NativeRouteFees
+	// Older saves may have only the last paid outcome. Preserve it before
+	// the next (possibly free) visit overwrites that outcome.
+	if out := state.ScriptExperience[residentHeroIslandEntryScript.ID]; out.InputValue > 0 && now.Before(out.Until) {
+		r.rememberHeroFare(out.Until)
+	}
 }

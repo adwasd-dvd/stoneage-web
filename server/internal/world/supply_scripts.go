@@ -67,6 +67,7 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
+	heroEntryFare bool
 	freightResume *residentWorkResume
 	category      supplyCategory
 	shop          *entity
@@ -593,6 +594,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	spent := gold - e.char.Gold
+	// The first post-purchase snapshot must include the fare deadline.
+	if line.heroEntryFare && spent > 0 && isResident(e) {
+		e.aiActor.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
+	}
 	line.bought += count
 	task.goldRemaining -= spent
 	s.spent += spent

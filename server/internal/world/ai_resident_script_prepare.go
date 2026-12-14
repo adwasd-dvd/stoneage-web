@@ -280,7 +280,9 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 	lines := make([]supplyLine, 0, len(batch))
 	texts := make([]string, 0, len(batch))
 	for _, remedy := range batch {
-		lines = append(lines, remedy.supplyLine())
+		line := remedy.supplyLine()
+		line.heroEntryFare = p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000"
+		lines = append(lines, line)
 		texts = append(texts, remedy.describe())
 	}
 	if w.now().Before(e.aiActor.resident.nextScriptTrial) && w.freightFundedResume(e, p) {
@@ -297,9 +299,6 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		attempt = w.planResidentSupplyExperience(e, p, batch[0])
 	}
 	bought := func(w *World, e *entity, line supplyLine, spent int) {
-		if spent > 0 && p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000" {
-			e.aiActor.resident.heroFareUntil = w.now().Add(20 * time.Minute)
-		}
 		w.noteResidentSupplyExperiencePurchase(e, attempt, line, spent)
 		w.recordAIProfile(e.aiActor, "脚本准备", p.Title+" · "+text)
 	}
