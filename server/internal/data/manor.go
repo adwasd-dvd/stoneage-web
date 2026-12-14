@@ -44,9 +44,9 @@ func (g *Game) completeManorNPCs() {
 	add(NPC{Type: "npcgen_fmpkman", Function: "FMPKMan", Sprite: 16989, Name: "家族对战服务员", Dir: 6,
 		Arg: "ID:10|WARP:7530,53,52|MainMsg:需要什么服务？|ViewMsg:场内人数|LeavepkMsg:要离开对战场吗？"}, 7532, 18, 23)
 	// 7531 (9,19) is blocked in this map. Land just inside the return tiles.
-	if gate := find(5030, "WarpMan"); gate != nil && g.Floors[7531] != nil {
+	if g.Floors[7531] != nil {
 		for _, n := range g.NPCs[5030] {
-			if n.Function != "WarpMan" || !strings.Contains(n.Arg, "MANOR=4") || !strings.Contains(n.Arg, "ITEM=20229") {
+			if n.Function != "WarpMan" || !strings.Contains(n.Arg, "WARP:5031,9,19") || !strings.Contains(n.Arg, "MANOR=4") || !strings.Contains(n.Arg, "ITEM=20229") {
 				continue
 			}
 			for _, old := range g.NPCs[7530] {

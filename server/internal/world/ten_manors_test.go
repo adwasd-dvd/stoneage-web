@@ -77,6 +77,9 @@ func TestTenManors(t *testing.T) {
 			}
 			if i >= 4 {
 				gate := manorNPC(t, w, lobby, "WarpMan", fmt.Sprintf("WARP:%d,", m.home))
+				if i == 9 && !g.Tiles.Walkable(g.Floors[7531], 9, 17) {
+					t.Error("blocked tenth doorway")
+				}
 				approach(a, ca, gate)
 				msg, _ := find[*proto.NpcWindow](ca.take())
 				if msg == nil || msg.Buttons != BtnYesNo {
