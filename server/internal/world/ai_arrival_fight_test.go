@@ -125,17 +125,20 @@ func testArrivalCombat(t *testing.T, companionLevel int, id string) {
 // Inject the battle result to isolate settlement from capture probability.
 func TestArrivalCaptureCredit(t *testing.T) {
 	for _, tc := range []struct {
-		name                       string
-		level                      int
-		wrongTarget, full, success bool
-		wantAttempts, wantAdded    int
-		wantDone                   bool
+		name                    string
+		level                   int
+		wrongTarget             bool
+		freeSlots               int
+		success                 bool
+		wantAttempts, wantAdded int
+		wantDone                bool
 	}{
-		{"other species", 1, true, false, true, 0, 1, false},
-		{"older pet", 2, false, false, true, 0, 1, false},
-		{"failed attempt", 1, false, false, false, 1, 0, false},
-		{"full bag", 1, false, true, true, 1, 0, false},
-		{"target acquired", 1, false, false, true, 1, 1, true},
+		{"other species", 1, true, 1, true, 0, 1, false},
+		{"older pet", 2, false, 1, true, 0, 1, false},
+		{"failed attempt", 1, false, 1, false, 1, 0, false},
+		{"full bag", 1, false, 0, true, 1, 0, false},
+		{"last slot", 1, false, 1, true, 1, 1, true},
+		{"target acquired", 1, false, 2, true, 1, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, game := setup(t)
@@ -154,12 +157,14 @@ func TestArrivalCaptureCredit(t *testing.T) {
 					t.Error("encounter did not start")
 					return
 				}
-				if tc.full {
-					for e.pets.freeCount() > 0 {
-						w.addPet(e, &Pet{})
-					}
+				for e.pets.freeCount() > tc.freeSlots {
+					w.addPet(e, &Pet{})
 				}
 				before := e.pets.freeCount()
+				if before != tc.freeSlots {
+					t.Errorf("free slots=%d, want %d", before, tc.freeSlots)
+					return
+				}
 				w.afterTurn(e, []battle.Event{{Kind: battle.Capture, Actor: e.fight.slot, Target: foe.Slot, OK: tc.success}})
 				added := before - e.pets.freeCount()
 				done := run.arrival.done(w, e, run)
