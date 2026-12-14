@@ -65,6 +65,7 @@ class OverlayLayer {
 }
 
 export class Ui {
+  drag: Pic | null = null;
   mapLayer = new OverlayLayer();
   modalLayer = new OverlayLayer();
   quads: Quad[] = [];
@@ -109,6 +110,7 @@ export class Ui {
     // 点击按按下那一刻的鼠标位置、对照上一帧的热区判定（鼠标移过去立刻按下，也不能漏掉）
     if (this.mouse.clicked) this.hot = this.hitAt(this.mouse.x, this.mouse.y);
     this.clickHot = this.mouse.clicked ? this.hot : "";
+    this.drag = null;
     this.mapLayer = new OverlayLayer();
     this.modalLayer = new OverlayLayer();
     this.quads = []; this.texts = []; this.boxes = []; this.hits = []; this.pics = [];
@@ -166,6 +168,15 @@ export class Ui {
       return on;
     }
     return false;
+  }
+
+  // DISP_PRIO_DRAG：不登记热区，单独留到模态文字之后、CSS 光标之前。
+  dragImage(num: number) {
+    const start = this.quads.length;
+    this.image(num, this.mouse.x, this.mouse.y);
+    if (this.quads.length === start) return;
+    const q = this.quads.pop()!;
+    this.drag = { canvas: this.assets.dragIcon(q), x: q.x, y: q.y };
   }
 
   /** 原版的按钮：图本身就是热区，按下时可换一张"按下"图 */
@@ -302,6 +313,7 @@ export function drawOverlay(ctx: CanvasRenderingContext2D, ui: Ui) {
   drawLayer(ctx, ui);
   if (modal.rects.length) ctx.restore();
   drawLayer(ctx, modal);
+  if (ui.drag) ctx.drawImage(ui.drag.canvas, ui.drag.x, ui.drag.y);
 }
 
 function clipOutside(ctx: CanvasRenderingContext2D, rects: OverlayLayer["rects"]) {

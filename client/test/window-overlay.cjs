@@ -1,6 +1,6 @@
 // NODE_PATH pointing at Playwright, then node client/test/window-overlay.cjs <assets> <output>
 const assert = require("node:assert/strict");
-const { mkdirSync, readFileSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { stripTypeScriptTypes } = require("node:module");
 const { join } = require("node:path");
 const { chromium } = require("playwright");
@@ -45,6 +45,52 @@ const { chromium } = require("playwright");
       const bag = new ItemWindow(host), settings = new FieldPanel(host), trade = new TradeWindow(host);
       bag.inv.gold = host.gold();
       trade.start("交易伙伴");
+      window.drag = async () => {
+        const image = 25151;
+        const [icon, ox, oy] = await assets.imageCanvas(image);
+        const { width: w, height: h } = icon;
+        const x = 380, y = 290;
+        const drops = [];
+        Object.assign(host, { level: () => 1, trans: () => 0, drop: slot => drops.push(slot) });
+        bag.open = true;
+        bag.inv.items = [{ slot: 9, image, name: "拼图", memo: "" }];
+        function paint(mx, my, clicked, modal = false) {
+          Object.assign(ui.mouse, { x: mx, y: my, clicked });
+          ui.begin();
+          bag.frame(ui.mapLayer.rects);
+          if (modal || drops.length) ui.drawModalLayer(() => {
+            ui.window(272, 228, 4, 3);
+            ui.text(x - 32, y - 8, "确认丢弃拼图吗？", "white");
+          });
+          ui.end();
+          renderer.draw(ui.quads, [0, 0, 0]);
+          ctx.clearRect(0, 0, 800, 600);
+          drawOverlay(ctx, ui);
+          return ctx.getImageData(x + ox, y + oy, w, h).data;
+        }
+        for (let i = 0; i < 100; i++) {
+          paint(0, 0, false);
+          if (!assets.pending) break;
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+        const baseline = paint(x, y, false, true);
+        paint(...bag.slotPos(9), true);
+        const first = paint(x, y, true);
+        const shot = document.createElement("canvas");
+        shot.width = 800; shot.height = 600;
+        const g = shot.getContext("2d");
+        g.drawImage(canvas, 0, 0);
+        g.drawImage(overlay, 0, 0);
+        const released = paint(x, y, false);
+        const expected = icon.getContext("2d").getImageData(0, 0, w, h).data;
+        let overlap = 0, mismatches = 0;
+        for (let i = 0; i < expected.length; i += 4) {
+          if (expected[i + 3] !== 255) continue;
+          if (released[i + 3]) overlap++;
+          if (expected.slice(i, i + 4).some((v, j) => v !== first[i + j])) mismatches++;
+        }
+        return { drops, overlap, mismatches, cleared: released.every((v, i) => v === baseline[i]), shot: shot.toDataURL() };
+      };
       window.frame = async ([name, x, y, open]) => {
         // Use the same Ui across open and closed frames, including asset warmup.
         for (let attempt = 0; attempt < 100; attempt++) {
@@ -89,6 +135,12 @@ const { chromium } = require("playwright");
       await page.screenshot({ path: join(out, name + ".png") });
       assert.deepEqual(await page.evaluate(args => window.frame(args), [...sample, false]), [true, true, true, true, true], name);
     }
+    const result = await page.evaluate(() => window.drag());
+    assert.deepEqual(result.drops, [9]);
+    assert.ok(result.overlap > 0, "icon must overlap modal text");
+    assert.ok(result.cleared, "released icon must disappear");
+    assert.equal(result.mismatches, 0, "held icon must cover the first modal frame");
+    writeFileSync(join(out, "drag.png"), Buffer.from(result.shot.split(",")[1], "base64"));
   } finally {
     await browser.close();
   }
