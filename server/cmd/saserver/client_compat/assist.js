@@ -1853,8 +1853,11 @@ export class FieldAssist {
     if (!entry) return;
     if (this.run?.dropQueue === queue) return this.stopDrops("已取消路线丢弃");
     queue.entries.splice(queue.entries.indexOf(entry), 1);
+    // Requests already sent may settle after cancellation. Show the
+    // remaining workload, never a misleading batch total for those slots.
+    queue.partialCancel = true;
     queue.total -= entry.left ?? 0;
-    if (!queue.entries.some((it) => it.left > 0)) return this.stopDrops(`已取消丢弃 ${entry.name}`);
+    if (!queue.entries.some((it) => it.left > 0)) return this.stopDrops(`已取消后续丢弃 ${entry.name}，已发出的请求仍可能生效`);
     this.tickDrops(performance.now());
     this.redraw();
   }
@@ -1956,7 +1959,9 @@ export class FieldAssist {
     const done = queue.total - left;
     if (done > queue.done) queue.stalls = 0;
     queue.done = done;
-    const progress = `已丢 ${done}/${queue.total}`;
+    const progress = queue.partialCancel
+      ? (left ? `已部分取消，剩余待丢 ${left} 件` : "其余道具已丢完，取消前已发出的请求仍可能生效")
+      : `已丢 ${done}/${queue.total}`;
     const show = (status) => {
       if (this.dropStatus === status) return;
       this.dropStatus = status;

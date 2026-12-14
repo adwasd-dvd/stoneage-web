@@ -1137,7 +1137,7 @@ test("right-click drops after one confirmation and a second right-click cancels"
   h.assist.itemRightClick(10);
   assert.equal(h.prompts.length, 1, "cancelling does not ask");
   assert.equal(h.assist.drops, null);
-  assert.equal(h.assist.dropStatus, "已取消丢弃 肉");
+  assert.equal(h.assist.dropStatus, "已取消后续丢弃 肉，已发出的请求仍可能生效");
   assert.equal(h.assist.drops?.outcome, undefined);
 });
 
@@ -1769,4 +1769,18 @@ test("reselecting a pending slot cannot acknowledge a moved unit", t => {
   assert.equal(queue.outcome, "stopped");
   assert.equal(queue.done, 0);
   assert.deepEqual(h.sent, []);
+});
+
+test("partial cancellation never reports a false batch total", t => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }, { slot: 11, id: 2, name: "花", pile: 1 }], t);
+  h.assist.dropItems([10, 11], { confirm: false, now: 0 });
+  h.sent.splice(1);
+  h.serve();
+  h.assist.cancelDrop(10);
+  h.assist.tickDrops(1500);
+  h.serve();
+  h.assist.tickDrops(3000);
+  assert.equal(h.assist.drops, null);
+  assert.match(h.assist.dropStatus, /其余道具已丢完/);
+  assert.deepEqual(h.assist.host.details().inventory.dropCounts.slice(10), [1, 1]);
 });
