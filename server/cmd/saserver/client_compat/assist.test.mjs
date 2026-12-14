@@ -1823,3 +1823,30 @@ test("compass shrine alias finds travel and both native legs", () => {
     .map(id => ({ id, native: true, category: "任务", title: "方位之祀" }));
   assert.equal(filterScriptCatalog(rows, "方位之祠", "任务", true).length, 3);
 });
+
+test("dream cave requires an explicit elder handoff decision in both chain paths", (t) => {
+  let accepted = false;
+  const prompts = withConfirm(t, () => accepted);
+  for (const auto of [true, false]) {
+    const { assist } = harness();
+    const first = { id: "s2-a92af8604141-walk874", title: "福村到老人" };
+    const goal = { id: "s2-a92af8604141-night874", title: "夜间洞口", reason: "起点不符", gaps: [{ kind: "start" }] };
+    const calls = [];
+    assist.host.planScripts = c => calls.push(c);
+    Object.assign(assist, { catalog: [first, goal], catalogID: goal.id, catalogSelect: { value: goal.id },
+      page: "script", message: {}, planText: {}, planFirst: {}, planNext: {}, planClear: {} });
+    const parts = [first.id, goal.id];
+    const reply = { parts, preview: { id: "trip", chain: [{ route: "去老人处" }, { route: "去洞口" }] } };
+    accepted = false;
+    if (auto) assist.prepareTarget(goal);
+    else { assist.setFirstPart(first.id); assist.sendPlan(); }
+    assist.reportPlan(reply);
+    if (!auto) assist.sendPlan();
+    assert.match(prompts.at(-1), /不停下接任务.*先见之光/);
+    assert.equal(calls.length, 1);
+    accepted = true;
+    if (auto) { assist.prepareTarget(goal); assist.reportPlan(reply); }
+    else assist.sendPlan();
+    assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
+  }
+});

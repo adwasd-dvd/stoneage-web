@@ -394,11 +394,13 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 // Group only known server IDs. A shortcut selects a target, never starts a
 // script or supplies consent. A route is not a substitute for a missing quest.
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
+const dreamEntrance = "s2-a92af8604141-night874";
+const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消并单独运行到老人处，先与他对话。已有先见之光或只需带路，确认直达洞口？";
 const dreamLabels = new Map([
   ["s2-a92af8604141-walk874", "梦幻洞窟 · 福村直达村中的老人"],
   ["s2-a92af8604141", "梦幻洞窟 · 福村到巫女（可选）"],
   ["s2-a92af8604141-p19", "梦幻洞窟 · 巫女处到村中的老人"],
-  ["s2-a92af8604141-night874", "梦幻洞窟 · 老人处到夜间洞口"],
+  [dreamEntrance, "梦幻洞窟 · 老人处到夜间洞口"],
 ]);
 const taskGroups = [
   { title: "梦幻洞窟", ordered: true, routes: [...dreamLabels.keys()],
@@ -1240,6 +1242,7 @@ export class FieldAssist {
         !second || second !== this.catalogID || second === this.firstPart) return;
     const parts = [this.firstPart, second];
     const planId = this.planPreview;
+    if (planId && second === dreamEntrance && !confirm(dreamHandoff)) return;
     this.pendingParts = parts;
     this.planPreview = null;
     this.planNote = planId ? "正在确认…" : "正在预览…";
@@ -1281,7 +1284,8 @@ export class FieldAssist {
         alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
         return;
       }
-      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币，确认连做？`)) return;
+      const proceed = target.id === dreamEntrance ? dreamHandoff : "确认连做？";
+      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
       this.pendingParts = parts;
       this.host.planScripts({ action: "confirm", parts, planId: preview.id });
       return;
