@@ -403,6 +403,23 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if p.resident.script != nil || e.floor != 500 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
 				t.Errorf("arrival: floor=%d gold=%d history=%+v", e.floor, e.char.Gold, p.history)
 			}
+			out := p.resident.scriptExperience[residentHeroIslandEntryScript.ID]
+			if !out.Useful || out.InputValue <= 0 || !w.nativeActivityComplete(e, plan) {
+				t.Errorf("arrival not credited: %+v", out)
+			}
+			// Same entry from a village house would cost a second feather.
+			w.placeOnFloor(e, 2006, 20, 16, 0)
+			now = now.Add(30 * time.Second)
+			if start() || p.resident.sharedAssist != nil || e.char.Gold != 92500 {
+				t.Error("ordered the same paid flight again")
+				return
+			}
+			// At the gate the entry is free. Other journeys are not blocked.
+			w.placeOnFloor(e, 1000, 70, 48, 0)
+			if !start() || e.floor != 500 || e.char.Gold != 92500 {
+				t.Error("free entry was blocked")
+			}
+
 		}
 	})
 	if n := w.Panics(); n != 0 {
