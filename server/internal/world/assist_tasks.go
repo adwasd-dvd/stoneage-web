@@ -624,7 +624,6 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 				reason += " · " + note
 			}
 		}
-		noteExperienceScriptResult(e, task, state)
 		task.sendStatus(e, state, reason, true)
 		e.assistTask = nil
 		if task.after != nil {
