@@ -80,8 +80,8 @@ func TestMetaSimExperienceMatchesBattleSettlement(t *testing.T) {
 }
 
 // The #577 second sweep used these enemy IDs for the 39 whitelist templates
-// whose default skills changed in #583. Check the inputs before regrading:
-// raising a pet from level one must preserve its full, ordered skill bar.
+// and the wild benchmark whose default skills also changed in #583.
+// Raising a pet from level one must preserve its full, ordered skill bar.
 func TestMetaSimRegradePetDefaults(t *testing.T) {
 	for _, dir := range []string{"../../../gamedata/battle", "../../../gamedata/map"} {
 		if _, err := os.Stat(dir); os.IsNotExist(err) {
@@ -94,6 +94,7 @@ func TestMetaSimRegradePetDefaults(t *testing.T) {
 	}
 	sim := NewMetaSim(&data.Game{Battle: bd}, Rules{}, 577)
 	for _, tc := range []struct{ template, enemy int }{
+		{38, 2248}, // Wild reference for the grade thresholds and mount comparisons.
 		{4, 12}, {15, 1422}, {123, 2407}, {124, 2408}, {918, 1845},
 		{985, 1979}, {986, 1980}, {1047, 2057}, {1048, 2058},
 		{1180, 2561}, {1181, 2562}, {1189, 2574},
@@ -107,6 +108,9 @@ func TestMetaSimRegradePetDefaults(t *testing.T) {
 		want := bd.Temps[tc.template]
 		if want == nil {
 			t.Fatalf("missing template %d", tc.template)
+		}
+		if tc.template == 38 && !slices.Contains(want.Skills[:], 828) {
+			t.Errorf("wild reference missing poison: %v", want.Skills)
 		}
 		if !slices.Contains(want.Skills[:], 1) || !slices.Contains(want.Skills[:], 2) {
 			t.Errorf("template %d missing attack or guard: %v", tc.template, want.Skills)
