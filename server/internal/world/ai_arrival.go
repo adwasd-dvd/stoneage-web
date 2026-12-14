@@ -1,0 +1,136 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+// Arrival is an in-memory continuation of a solo resident run. Never infer a
+// destination from a translated title, or repeat a hunt after a reconnect.
+type arrivalJob struct {
+	arrivalTarget
+	before, beforeSecond     int
+	received, receivedSecond bool
+}
+
+func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
+	t, ok := arrivalTargets[p.ID]
+	return t, ok && (p.Category == "抓宠" && t.pet != "" || p.Category == "素材" && t.item > 0)
+}
+
+func (t arrivalTarget) at(e *entity) bool { return t.floor == e.floor && t.x == e.x && t.y == e.y }
+
+func (w *World) arrivalSpace(e *entity, t arrivalTarget) bool {
+	if t.pet != "" {
+		return e.pets.free() >= 0 && !slices.Contains(w.Rules.NoEscapeFloors, t.floor)
+	}
+	return w.freeBagSlots(e) >= 2 && !w.reserveAdultRiteBag(e)
+}
+
+func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
+	t, ok := arrivalFor(run.script)
+	if !ok || run.entryID != run.script.ID || run.travelQuest != "" || run.activityID != "" ||
+		!w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
+		return false
+	}
+	j := &arrivalJob{arrivalTarget: t}
+	run.arrival = j
+	if !t.at(e) || e.party != nil || e.bus != nil || e.assistTask != nil || residentHasFreight(e) || !w.arrivalSpace(e, t) ||
+		w.encounterBlocked(e) || e.hasAngelEncounterProtection() || run.casualtyCost > 0 {
+		w.finishResidentScript(e, "到站条件、空位或遇敌限制不符，暂缓采猎", false)
+		return true
+	}
+	if t.item != 0 {
+		j.before = w.countItem(e, t.item)
+		if t.secondItem != 0 {
+			j.beforeSecond = w.countItem(e, t.secondItem)
+		}
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || area.ProbMax <= 0 || !w.residentCaptureTripReady(e, aiWaypoint{x: e.x, y: e.y}) {
+		w.finishResidentScript(e, "到站后怪群或战力不合适，暂缓采猎", false)
+		return true
+	}
+	run.patrolEncounter = area
+	run.protect, run.escapeEncounters, run.catch = false, false, t.pet != ""
+	run.catchNames, run.catchLevel = t.pet, 1
+	run.assistNext = time.Time{}
+	run.expires = w.now().Add(4 * time.Minute)
+	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
+	return w.stepArrival(e, run)
+}
+
+func (j *arrivalJob) goal(w *World) string {
+	if j.pet != "" {
+		return "捕捉 Lv.1 " + j.pet + " ×1"
+	}
+	name := func(id int) string {
+		if def := w.game.Items[id]; def != nil {
+			return def.Name
+		}
+		return fmt.Sprint(id)
+	}
+	goal := "收集 " + name(j.item) + " ×1"
+	if j.secondItem != 0 {
+		goal += "、" + name(j.secondItem) + " ×1"
+	}
+	return goal
+}
+
+// Credit only assigned wild loot that actually entered the bag, never an
+// existing stack, a purchase, a ground pickup or a rejected full-bag drop.
+func (w *World) arrivalDrop(e *entity, area *data.EncountArea, id int) {
+	if area == nil || e.aiActor == nil || e.aiActor.resident == nil {
+		return
+	}
+	run := e.aiActor.resident.script
+	if run == nil || run.arrival == nil || !run.isPatrolEncounter(area) {
+		return
+	}
+	j := run.arrival
+	if j.item == 0 || !j.at(e) {
+		return
+	}
+	if id == j.item {
+		j.received = true
+	}
+	if id == j.secondItem {
+		j.receivedSecond = true
+	}
+}
+
+func (j *arrivalJob) done(w *World, e *entity, run *residentScriptRun) bool {
+	if j.pet != "" {
+		return run.huntCaught
+	}
+	return j.received && w.countItem(e, j.item) > j.before &&
+		(j.secondItem == 0 || j.receivedSecond && w.countItem(e, j.secondItem) > j.beforeSecond)
+}
+
+func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
+	j := run.arrival
+	if e.fight != nil {
+		return true
+	}
+	if j.done(w, e, run) {
+		w.finishResidentScript(e, "到站目标达成 · "+j.goal(w), true)
+		return true
+	}
+	hp, _ := w.maxHPMP(e)
+	switch {
+	case !w.now().Before(run.expires) || run.huntBattles >= 12:
+		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
+	case !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
+		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || !run.isPatrolEncounter(w.game.Battle.AreaAt(e.floor, e.x, e.y)) ||
+		w.encounterBlocked(e) || e.hasAngelEncounterProtection() || run.casualtyCost > 0 || e.char.HP*4 < hp*3 || !w.arrivalSpace(e, j.arrivalTarget):
+		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
+	default:
+		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/12", j.goal(w), run.huntBattles)
+		w.assistStationary(e, &run.assistNext)
+	}
+	return true
+}

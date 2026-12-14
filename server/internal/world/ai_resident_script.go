@@ -114,6 +114,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	arrival         *arrivalJob
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
@@ -295,6 +296,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run.help != nil && run.help.choice != "walking" {
 		return w.stepInterpreterHelp(e, run)
 	}
+	if run.arrival != nil {
+		return w.stepArrival(e, run)
+	}
 	run.patrolEncounter = nil
 	run.expectedActivityArrival = 0
 	startFloor := e.floor
@@ -361,6 +365,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if run.pc >= len(run.script.Code) {
 			if run.leaveFrame() {
 				continue
+			}
+			if w.beginArrival(e, run) {
+				return true
 			}
 			w.finishResidentScript(e, "脚本已走到末尾", true)
 			return false
@@ -563,6 +570,9 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			residentRebirthCavePlan(scriptArg(run.script.Code[0], 1)) && e.floor != run.entryFloor {
 			useful = true
 		}
+		if run.arrival != nil {
+			useful = run.arrival.done(w, e, run)
+		}
 		w.rememberResidentScriptOutcome(e, useful)
 		w.settleExperienceDraft(e, run)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
@@ -580,7 +590,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		w.rememberResidentScriptOutcome(e, false)
 		reason += " · " + w.residentScriptOutcomeText(outcome) + " · 25 分钟后再评估"
 	}
-	if run.entryID == residentCaptureScript.ID {
+	if run.entryID == residentCaptureScript.ID || run.arrival != nil {
 		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}

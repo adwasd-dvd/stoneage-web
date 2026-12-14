@@ -1284,6 +1284,7 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 			w.itemMsg(e, "道具栏已满，"+def.Name+"没能拿到。")
 			continue
 		}
+		w.arrivalDrop(e, area, id)
 		names = append(names, def.Name)
 		changed = true
 		if reserved > 0 && id == heroMiningOre {
