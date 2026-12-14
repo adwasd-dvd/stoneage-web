@@ -239,7 +239,7 @@ func (w *World) waitFreightDoor(e *entity, stop *residentFreightStop) bool {
 	}
 	if why := w.warpClosedReason(warp); why != "" {
 		e.aiActor.goal = "送货 · " + why
-		if run := e.aiActor.resident.script; run != nil && run.entryID == residentFreightScript.ID {
+		if run := e.aiActor.resident.script; run != nil && residentFreightProgram(run.entryID) {
 			run.stagnant = 0
 		}
 		return true

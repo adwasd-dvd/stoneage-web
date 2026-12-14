@@ -70,6 +70,12 @@ func (run *residentScriptRun) pendingFreightPickup(e *entity) bool {
 func (w *World) pauseResidentPickup(e *entity, run *residentScriptRun, reason string) {
 	r := e.aiActor.resident
 	r.intent, r.nextIntent = residentIntent{}, time.Time{}
+	// Release the planned trips as well as the script slot. Purchased
+	// feathers stay in the bag. Never discard cargo or a pending stake.
+	if account := &r.freightAccount; account.ShuttleLegs > 0 && !account.LongRoute && run.pendingFreightPickup(e) && r.credit.FreightStake == 0 {
+		account.ShuttleLegs, account.StartFlight = 0, false
+		w.saveAIActor(e)
+	}
 	run.freightPickupPaused = true
 	w.finishResidentScript(e, reason+"，重新比较生计机会", false)
 }

@@ -1,14 +1,15 @@
 package world
 
 import (
-	"sa/server/internal/activities"
-	"sa/server/internal/data"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 func TestResidentFreightDoorWindow(t *testing.T) {
-	for _, mode := range []string{"tooEarly", "opening", "carrying"} {
+	for _, mode := range []string{"tooEarly", "reserved", "jiajia", "opening", "carrying"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -41,6 +42,24 @@ func TestResidentFreightDoorWindow(t *testing.T) {
 				run := r.script
 				if run == nil {
 					t.Error("missing run")
+					return
+				}
+				if mode == "reserved" {
+					r.freightAccount.ShuttleLegs, r.freightAccount.StartFlight = 2, true
+					now = now.Add(-5 * time.Minute)
+					run.entryAt = now
+					w.stepResidentScript(e)
+					if r.script != nil || r.freightAccount.ShuttleLegs != 0 || r.freightAccount.StartFlight || !run.freightPickupPaused {
+						t.Error("empty shuttle still reserved")
+					}
+					return
+				}
+				if mode == "jiajia" {
+					run.entryID = residentJiajiaFreightScript.ID
+					run.stagnant = 640
+					if !w.waitFreightDoor(e, &jiajiaShuttleHome) || run.stagnant != 0 {
+						t.Error("long route ignored scheduled wait")
+					}
 					return
 				}
 				if mode == "carrying" {
