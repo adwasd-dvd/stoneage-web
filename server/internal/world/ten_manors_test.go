@@ -59,6 +59,28 @@ func TestTenManors(t *testing.T) {
 			}
 			fields := fmSplit(lines[i])
 			w.Family(a, "P|"+strings.Join(fields[:4], "|"))
+			if i >= manorApplications {
+				if !strings.Contains(fmtMsgs(ca.take()), "暂停") {
+					t.Error("recovery accepted new manor")
+				}
+				w.Do(func() {
+					w.gmFamily(w.players[a], "manor", i)
+					if w.fam.manors[i].Owner != 0 {
+						t.Error("GM claim during recovery")
+					}
+					defer w.famLock()()
+					fm, _, _ := w.fmOf(w.players[a])
+					w.claimManor(fm, i)
+				})
+				desk := manorNPC(t, w, lobby, "ManorSman", "")
+				w.Do(func() { w.placeOnFloor(w.players[b], lobby, desk.x+1, desk.y, 1) })
+				cb.take()
+				w.Talk(b, desk.id)
+				if !strings.Contains(fmtMsgs(cb.take()), "暂停") {
+					t.Error("recovery accepted new booking")
+				}
+				return
+			}
 			if !strings.Contains(fmtMsgs(ca.take()), "申请家族据点ＯＫ") {
 				t.Fatal("application failed")
 			}
@@ -137,6 +159,12 @@ func TestTenManors(t *testing.T) {
 			w.NpcWindowReply(b, desk.id, manorTimeSeq, 0, "1")
 			if !strings.Contains(fmtMsgs(cb.take()), "设定完成") {
 				t.Fatal("booking failed")
+			}
+			w.Do(func() { w.gmFamily(w.players[b], "fame", 1000); w.gmFamily(w.players[b], "fill", 9) })
+			cb.take()
+			w.Family(b, "P|"+strings.Join(fmSplit(lines[(i+1)%len(lines)])[:4], "|"))
+			if !strings.Contains(fmtMsgs(cb.take()), "已经有预约") {
+				t.Fatal("challenger able to cancel by taking an empty manor")
 			}
 			var x *fmWar
 			var place *warPlace

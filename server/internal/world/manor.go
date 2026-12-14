@@ -38,7 +38,7 @@ const (
 // fmSetPoint 是 FAMILY_SetPoint（P|编号|村|东|南）与 AC 的 ACSetFMPoint：族长申请空的庄园。
 func (w *World) fmSetPoint(e *entity, f []string) {
 	fm, _, m := w.fmOf(e)
-	if fm == nil {
+	if fm == nil || e.fight != nil {
 		return
 	}
 	if m.Duty != fmDutyLeader {
@@ -56,11 +56,21 @@ func (w *World) fmSetPoint(e *entity, f []string) {
 		w.fmMessage(e, "\n你已经有家族据点了～不得重复申请！")
 	case i < 0 || i >= len(manorTable) || fmInt(f, 2) != manorTable[i].town || fmInt(f, 3) != manorTable[i].x || fmInt(f, 4) != manorTable[i].y:
 		w.fmMessage(e, "\n申请家族失败！")
+	case i >= manorApplications:
+		w.fmMessage(e, "\n此庄园暂停接受新申请。")
 	case fam.manors[i].Owner > 0:
 		w.fmMessage(e, "\n家族据点已经有家族在使用中罗！")
 	case fm.joinNum() < fmPointJoin:
 		w.fmMessage(e, "\n您的家族人数未达申请标准唷！")
 	default:
+		// FAMILY_SetPoint: an attacker cannot abandon a booking by
+		// taking another vacant estate during preparation.
+		for _, war := range fam.wars {
+			if war.Manor >= 0 && war.Guest == fm.ID && war.Flag >= warScheduled && war.Flag <= warFighting {
+				w.fmMessage(e, "\n已经有预约庄园争夺战，无法申请庄园！")
+				return
+			}
+		}
 		w.claimManor(fm, i)
 		w.fmMessage(e, "\n申请家族据点ＯＫ！")
 	}

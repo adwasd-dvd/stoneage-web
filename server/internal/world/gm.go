@@ -1114,7 +1114,7 @@ func (w *World) gmFamily(e *entity, what string, n int) string {
 				w.fam.saveKV("manors", w.fam.manors)
 				w.resyncFamily(fm)
 			}
-		} else if n < len(manorTable) {
+		} else if n < manorApplications {
 			w.claimManor(fm, n)
 		}
 	case "gold":
