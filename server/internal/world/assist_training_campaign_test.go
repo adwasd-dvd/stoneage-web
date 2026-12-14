@@ -1054,3 +1054,65 @@ func TestResidentTrainingRideBackoffIsPerStop(t *testing.T) {
 		}
 	})
 }
+
+// The same clinic visit can follow a missed ride or a battle (#681).
+// Only a battle on the landing floor should break the streak.
+func TestResidentTrainingRideClinicReturn(t *testing.T) {
+	for _, fought := range []bool{false, true} {
+		name := "no battle"
+		if fought {
+			name = "battle on third landing"
+		}
+		t.Run(name, func(t *testing.T) {
+			checked := false
+			withTrainingRide(t, func(w *World, e *entity, ride func() int) {
+				p := e.aiActor
+				stop := trainingTransportStop{name: "库塔伊洞窟一楼雷龙区", floor: 60049}
+				for i := 1; i <= 3; i++ {
+					if floor := ride(); floor != stop.floor || p.resident.trainingRide.last != stop.name {
+						t.Errorf("ride %d landed on %d at %q", i, floor, p.resident.trainingRide.last)
+						return
+					}
+					// Retrying on the same tick must not record a second landing.
+					if w.stepResidentTrainingTransport(e, w.fishingTrainingTransport(), stop) {
+						t.Error("boarded again on the destination floor")
+					}
+					records := 0
+					for _, m := range p.history {
+						if m.At == w.now().Unix() && m.Kind == "赶路" && m.Text == "搭乘练级传送前往"+stop.name {
+							records++
+						}
+					}
+					if records != 1 {
+						t.Errorf("ride %d recorded %d landings", i, records)
+					}
+				}
+				if fought {
+					noteResidentTrainingRideBattle([]*entity{e})
+				}
+				// Skip travel to the nurse and use the normal treatment callback.
+				c := p.resident.circuit
+				nurse := w.careNurse(c)
+				if nurse == nil {
+					t.Error("missing nurse")
+					return
+				}
+				w.placeOnFloor(e, c.clinicFloor, c.nurse.x, c.nurse.y, 0)
+				hp, mp := w.maxHPMP(e)
+				e.char.HP, e.char.MP, e.char.Gold = hp/2, mp, 5000
+				if spent := w.playerClinicTreatment(e, nurse, e.char.Gold); spent <= 0 || e.char.HP >= 0 && e.char.HP < hp {
+					t.Errorf("clinic spent=%d HP=%d/%d", spent, e.char.HP, hp)
+					return
+				}
+				w.warpTo(e, fishingVillage, 61, 56)
+				if blocked := w.residentTrainingRideBlocked(e, stop); blocked != !fought {
+					t.Errorf("after treatment fought=%v blocked=%v", fought, blocked)
+				}
+				checked = true
+			})
+			if !checked {
+				t.Fatal("clinic return check did not finish")
+			}
+		})
+	}
+}
