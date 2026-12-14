@@ -103,6 +103,9 @@ func (w *World) transportArrived(e *entity, p *activities.Script) bool {
 }
 
 func (w *World) walkQuestReady(e *entity, plan activities.Plan, step activities.Step) bool {
+	if w.now().Before(e.aiActor.resident.nextPetQuest) || w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[plan.ID]) || !residentCanRunActivityWithParty(e, plan.ID) {
+		return false
+	}
 	if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(plan.ID) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 		return false
 	}

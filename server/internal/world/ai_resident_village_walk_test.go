@@ -2,6 +2,7 @@ package world
 
 import (
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -36,6 +37,19 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 			t.Error("no follow-up quest")
 		}
 		e.setEventNow(6)
+		r := profile.resident
+		r.nextPetQuest = w.now().Add(time.Minute)
+		if offer() {
+			t.Error("quest cooldown")
+		}
+		r.nextPetQuest = time.Time{}
+		w.aiActors.activityScripts = map[string]*activities.Script{"goaya": {ID: "shell-quest"}}
+		r.scriptExperience = map[string]residentScriptExperience{"shell-quest": {Deaths: 1, Until: w.now().Add(time.Minute)}}
+		if offer() {
+			t.Error("death cooldown")
+		}
+		delete(r.scriptExperience, "shell-quest")
+		delete(w.aiActors.activityScripts, "goaya")
 		if !offer() {
 			t.Error("expected a useful walk to the shell merchant")
 			return
@@ -62,9 +76,20 @@ func TestVillageWalkOfferAndHandoff(t *testing.T) {
 		if !w.transportArrived(e, p) {
 			t.Error("expected arrival")
 		}
+		r.nextPetQuest = w.now().Add(time.Minute)
+		w.finishResidentScript(e, "抵达", true)
+		if residentSelectedBid(r.intent).Quest == "goaya" {
+			t.Error("handed off during cooldown")
+		}
+		r.nextPetQuest = time.Time{}
+		w.startResidentScript(e, p)
+		r.script.travelQuest = "goaya"
 		w.finishResidentScript(e, "抵达", true)
 		if bid := residentSelectedBid(profile.resident.intent); bid.Goal != "quest" || bid.Quest != "goaya" {
 			t.Errorf("lost follow-up: %+v", bid)
+		}
+		if !w.stepResidentSelectedSkill(e) {
+			t.Error("regular dispatch rejected quest")
 		}
 	})
 }
