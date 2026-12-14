@@ -1,6 +1,7 @@
 package world
 
 import (
+	"os"
 	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 	"slices"
@@ -9,17 +10,25 @@ import (
 )
 
 func TestDreamNightMaze(t *testing.T) {
-
 	for _, kind := range []string{"player", "resident"} {
 		t.Run(kind, func(t *testing.T) {
-			a, err := activities.LoadScripts("../activities/imports/dream-night.json")
+			path := os.Getenv("STONEAGE_DREAM_TEST_LIBRARY")
+			if path == "" {
+				path = "../activities/imports/dream-night.json"
+			}
+			a, err := activities.LoadScripts(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(a) != 1 || a[0].ID != "s2-a92af8604141-maze874" {
-				t.Fatal("missing night route")
+			var p *activities.Script
+			for _, r := range a {
+				if r.ID == "s2-a92af8604141-maze874" {
+					p = r
+				}
 			}
-			p := a[0]
+			if p == nil {
+				t.Fatal("missing maze")
+			}
 			w, _, id, _, now := gapPlayer(t, "night-maze")
 			var e *entity
 			var gold int
@@ -30,6 +39,7 @@ func TestDreamNightMaze(t *testing.T) {
 				if kind == "resident" {
 					e = contractTestResident(t, w, p.Floor, p.Anchor[0], p.Anchor[1])
 					w.EnableAIResidentExpeditions()
+					w.aiActors.adaptiveTraining = true
 				}
 				w.placeOnFloor(e, p.Floor, p.Anchor[0], p.Anchor[1], 0)
 				e.char.Level = 100
@@ -40,20 +50,20 @@ func TestDreamNightMaze(t *testing.T) {
 				}
 				gold = e.char.Gold
 				bag = e.inv.String()
-				w.assistPrograms = a
-				if _, err := w.compileScript2Route(p, nil); err != nil {
-					t.Error(err)
-					return
-				}
-				w.loadScript2AssistRoutes(a)
 			})
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Fatal(err)
+			}
 			if kind == "player" {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
 			}
 			w.Do(func() {
-				if kind == "resident" && !w.startResidentSharedAssist(e, p.ID, p.Title) {
-					t.Errorf("cannot start %v", w.scriptShortfalls(e, p))
-					return
+				if kind == "resident" {
+					reply := w.assignResidentScript(e, p.ID)
+					if e.aiActor.resident.sharedAssist == nil || e.aiActor.resident.script != nil {
+						t.Errorf("expected shared assist: %s", reply)
+						return
+					}
 				}
 				run := e.assistTask
 				if run == nil {
