@@ -41,6 +41,9 @@ func (w *World) joinProfession(p *entity, class int) {
 	c.ToughRemainder = 0
 	c.Points = sum/100 - 20
 	c.Profession, c.ProfessionLevel, c.ProfessionPoints = class, 1, 1
+	// New professions already use the current skill format. Legacy point
+	// reconstruction on the next login would discard consumable bonuses.
+	p.setEventDone(legacyProfessionSkillsEvent)
 	c.ProfessionBaseMP = 0
 	resist := [...]int{0, 0, 10, 25}[class]
 	for i := range c.ProfessionResist {

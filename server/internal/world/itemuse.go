@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +122,8 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		}
 		e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
 		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
+	case "ITEM_AddPRSkillPoint":
+		w.useProfessionPoints(e, slot, def.Argument)
 	case "ITEM_Addexp":
 		w.useAddExp(e, slot, def, pet)
 	case "ITEM_useWarp":
@@ -152,6 +155,18 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	default:
 		w.sysMsg(e, "什麽也没有发生。", colorWhite)
 	}
+}
+
+// ITEM_AddPRSkillPoint credits the user, independent of toindex.
+func (w *World) useProfessionPoints(e *entity, slot int, arg string) {
+	points, err := strconv.Atoi(strings.TrimSpace(arg))
+	if e.char.Profession == 0 || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || points <= 0 || e.char.ProfessionPoints > math.MaxInt-points {
+		return
+	}
+	e.char.ProfessionPoints += points
+	w.useUp(e, slot)
+	w.itemsChanged(e)
+	w.sysMsg(e, fmt.Sprintf("增加%d点职业技能点数。", points), colorYellow)
 }
 
 // useRecoveryField 是 ITEM_useRecovery_Field：各关键字独立判定（体 / 气 / 魅 / 忠 / 全），数值 RAND(0.9n, 1.1n)，没写数字时 1。
