@@ -319,6 +319,10 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
+	sea := p.assistTask != nil && p.assistTask.answering && p.assistTask.training != nil && p.assistTask.training.destination.script != nil && p.assistTask.training.destination.script.ID == seaPassID
+	if sea && (win.cost != seaPassFare || !w.seaPassGate(p, n) || !w.canPaySeaPass(p)) {
+		return
+	}
 	var residentToll string
 	if win.cost > 0 && p.aiActor != nil && p.aiActor.resident != nil {
 		residentToll = residentTrainingTollKey(n)
@@ -329,6 +333,10 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 	}
 	if !w.runEventAction(p, arg) {
 		p.refuseResidentNPC("无法完成通行所需的交付，请检查石币、道具和宠物栏")
+		return
+	}
+	if sea {
+		w.settleSeaPass(p, n)
 		return
 	}
 	if win.cost > 0 {

@@ -103,6 +103,7 @@ type Store interface {
 	CreateCharacterWithPets(ctx context.Context, c Character, initialPets func(owner int64) string) (Character, error)
 	DeleteCharacter(ctx context.Context, accountID, charID int64) error
 	GetCharacter(ctx context.Context, accountID, charID int64) (Character, error)
+	SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error
 	SavePosition(ctx context.Context, charID int64, floor, x, y, dir int) error
 	AddLogin(ctx context.Context, charID int64) error    // 登录次数 +1（角色选择界面显示）
 	SaveProgress(ctx context.Context, c Character) error // 战斗、升级、加点、回复之后保存等级与各项数值
@@ -505,6 +506,12 @@ func (s *sqliteStore) GetCharacter(ctx context.Context, accountID, charID int64)
 		return Character{}, ErrNotFound
 	}
 	return c, err
+}
+
+// SavePaidPassage keeps the fare and arrival in one SQLite statement.
+func (s *sqliteStore) SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=?", gold, floor, x, y, dir, charID)
+	return err
 }
 
 func (s *sqliteStore) SavePosition(ctx context.Context, charID int64, floor, x, y, dir int) error {

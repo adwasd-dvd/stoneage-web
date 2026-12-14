@@ -524,7 +524,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					w.pausePlayerAssistTaskFor(e, assistReasonBudget, "南岛通行费为 300 石币，请核对余额和近期付款记录")
 					return
 				}
-				if !seaPassGate(e, npc) {
+				if !w.seaPassGate(e, npc) {
 					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对南岛关卡、单人状态及 300 石币通行费，已暂停付款")
 					return
 				}
@@ -533,8 +533,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				return
 			}
 			w.usePlayerTrainingGate(e, task, npc, step.To)
-			if d.script.ID == seaPassID && e.aiActor != nil && e.floor == step.To {
-				w.rememberResidentRouteFee(e, seaPassID)
+			if d.script.ID == seaPassID && e.floor == step.To && d.anchor.reached(e.x, e.y) {
+				w.finishPlayerAssistTask(e, "done", "已到站")
 			}
 		}
 	case activities.RouteWarp:

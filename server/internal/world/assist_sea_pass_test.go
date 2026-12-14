@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -20,12 +21,14 @@ func seaPassFixture() *activities.Script {
 }
 
 func TestSeaPassShared(t *testing.T) {
-	for _, mode := range []string{"player", "resident", "changed", "reserve"} {
+	for _, mode := range []string{"player", "resident", "changed", "reserve", "invalid"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, id, _, now := gapPlayer(t, "pass")
+			var account int64
 			gate := findNPC(t, w, "WarpMan", "wpm_40_12_18")
 			w.Do(func() {
 				e := w.players[id]
+				account = e.char.AccountID
 				resident := mode == "resident" || mode == "reserve"
 				if resident {
 					_, e, _ = sharedAssistResidentFixture(t, w)
@@ -76,6 +79,15 @@ func TestSeaPassShared(t *testing.T) {
 				if mode == "reserve" {
 					e.char.Gold--
 				}
+				if mode == "invalid" {
+					game := *w.game
+					game.Floors = maps.Clone(w.game.Floors)
+					w.game = &game
+					original := w.game.Floors[31501]
+					clone := *original
+					clone.W = 32
+					w.game.Floors[31501] = &clone
+				}
 				if mode == "changed" {
 					original := gate.npc
 					clone := *original
@@ -85,10 +97,10 @@ func TestSeaPassShared(t *testing.T) {
 				}
 				other := *gate
 				other.x, other.y = e.x+1, e.y
-				if seaPassGate(e, &other) {
+				if w.seaPassGate(e, &other) {
 					t.Error("accepted other gate")
 				}
-				if seaPassGate(e, gate) {
+				if w.seaPassGate(e, gate) {
 					t.Error("gate too far")
 				}
 				gold := e.char.Gold
@@ -97,6 +109,10 @@ func TestSeaPassShared(t *testing.T) {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					w.tickPlayerAssistTasks()
+					if e.floor == 31501 && (task.state != "done" || w.assistTaskCheckpoint(e, task) != nil) {
+						t.Error("paid crossing left a resumable checkpoint")
+						return
+					}
 					if task.state == "paused" {
 						pause = task.reason
 					}
@@ -107,7 +123,7 @@ func TestSeaPassShared(t *testing.T) {
 						break
 					}
 				}
-				if mode == "changed" || mode == "reserve" {
+				if mode == "invalid" || mode == "changed" || mode == "reserve" {
 					want := assistReasonNPC
 					if resident {
 						want = assistReasonBudget
@@ -129,6 +145,15 @@ func TestSeaPassShared(t *testing.T) {
 					t.Errorf("end %d %d %d cost %d state %s %s", e.floor, e.x, e.y, gold-e.char.Gold, task.state, task.detail)
 				}
 			})
+			if mode == "player" {
+				saved := make(chan struct{})
+				w.Do(func() { w.saves <- func() { close(saved) } })
+				<-saved
+				row, err := w.db.GetCharacter(t.Context(), account, int64(id))
+				if err != nil || row.Gold != 4700 || row.Floor != 31501 || row.X != 32 || row.Y != 2 {
+					t.Errorf("paid arrival not saved together: %v", err)
+				}
+			}
 			if w.Panics() != 0 {
 				t.Error("recovered panic")
 			}

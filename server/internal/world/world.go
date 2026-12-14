@@ -1559,16 +1559,17 @@ func (w *World) enqueue(key string, job func()) {
 	if w.saveLatest == nil {
 		w.saveLatest = map[string]func(){}
 	}
-	_, queued := w.saveLatest[key]
-	w.saveLatest[key] = job
+	batch := w.saveLatest
+	_, queued := batch[key]
+	batch[key] = job
 	w.saveMu.Unlock()
 	if queued {
 		return
 	}
 	w.saves <- func() {
 		w.saveMu.Lock()
-		j := w.saveLatest[key]
-		delete(w.saveLatest, key)
+		j := batch[key]
+		delete(batch, key)
 		w.saveMu.Unlock()
 		if j != nil {
 			j()

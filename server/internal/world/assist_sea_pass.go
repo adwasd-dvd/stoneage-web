@@ -1,8 +1,10 @@
 package world
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
+	"time"
 
 	"sa/server/internal/activities"
 )
@@ -41,11 +43,44 @@ func (w *World) canPaySeaPass(e *entity) bool {
 	return r != nil && w.residentDiscretionaryGold(e) >= seaPassFare && !w.now().Before(r.nativeRouteFees[seaPassID])
 }
 
-func seaPassGate(e, n *entity) bool {
+func (w *World) seaPassGate(e, n *entity) bool {
+	f := w.game.Floors[31501]
+	if f == nil || f.W <= 32 || f.H <= 2 {
+		return false
+	}
 	if e.floor != 40 || e.party != nil || n == nil || n.floor != 40 || n.x != 12 || n.y != 18 || n.npc == nil || n.hidden() || n.npc.Function != "WarpMan" || chebyshev(e, n) != 1 {
 		return false
 	}
 	// Pin the complete action as well as the price and destination. A new
 	// event or an item hand-in at the same coordinates needs separate review.
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "3687ae82aa5d356d781b77035d9cf42ddc78783ee1416930d38e101ec696343c"
+}
+
+// Only the pinned, single-destination WarpMan may take this path.
+// A resident snapshot already stores cash and position together.
+func (w *World) settleSeaPass(p, n *entity) {
+	p.noteResidentGold("支付" + n.name + "的通行费")
+	p.char.Gold -= seaPassFare
+	if p.aiActor == nil {
+		// Seal pending writes. Otherwise a later progress or position update
+		// could coalesce into a queued job ahead of the paid crossing.
+		w.saveMu.Lock()
+		w.saveLatest = nil
+		w.saveMu.Unlock()
+		id, gold, dir := p.char.ID, p.char.Gold, p.dir
+		w.saves <- func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := w.db.SavePaidPassage(ctx, id, gold, 31501, 32, 2, dir); err != nil {
+				w.log.Error("保存南岛通行失败", "char", id, "err", err)
+			}
+		}
+	} else {
+		w.rememberResidentRouteFee(p, seaPassID)
+	}
+	w.placeOnFloor(p, 31501, 32, 2, p.dir)
+	if p.aiActor != nil {
+		w.saveAIActor(p)
+	}
+	w.sendInventory(p)
 }
