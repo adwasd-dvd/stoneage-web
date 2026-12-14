@@ -866,7 +866,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			// Characterize the high-strength hunter's second turn without
 			// lowering the baby's HP to the script threshold.
 			w.aiBattleCommands(e)
-			if baby.HP != baby.MaxHP || run.catchHP <= 0 || baby.HP <= run.catchHP ||
+			if baby.HP != baby.MaxHP || run.catchHP != 69 || baby.HP <= run.catchHP ||
 				ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != baby.Slot {
 				t.Errorf("HP %d/%d, script limit %d, command %+v", baby.HP, baby.MaxHP, run.catchHP, ft.cmd)
 				return
