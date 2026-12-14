@@ -41,6 +41,7 @@ func TestScript2EquipmentPause(t *testing.T) {
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 	t.Run("same session", func(t *testing.T) { checkEquipmentResume(t, -1) })
 	t.Run("relogin", func(t *testing.T) { checkEquipmentResume(t, data.SlotDeco1) })
+	t.Run("second slot relogin", func(t *testing.T) { checkEquipmentResume(t, data.SlotDeco2) })
 	t.Run("equip after relogin", func(t *testing.T) { checkEquipmentResume(t, data.EquipSlots) })
 }
 
@@ -66,6 +67,10 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
 	var task *playerAssistTask
 	var item *Item
+	equipSlot := data.SlotDeco1
+	if loginSlot == data.SlotDeco2 {
+		equipSlot = data.SlotDeco2
+	}
 	w.Do(func() {
 		e := w.players[id]
 		task = e.assistTask
@@ -117,11 +122,15 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 	if loginSlot == data.EquipSlots {
 		relogin()
 	}
-	// Double-clicking the accessory equips it without acknowledging the prompt.
-	w.ItemUse(id, data.EquipSlots, 0)
+	// Neither dragging nor double-clicking acknowledges the prompt.
+	if equipSlot == data.SlotDeco2 {
+		w.ItemMove(id, data.EquipSlots, equipSlot)
+	} else {
+		w.ItemUse(id, data.EquipSlots, 0)
+	}
 	w.Do(func() {
 		e := w.players[id]
-		if e.inv[data.EquipSlots] != nil || e.inv[data.SlotDeco1] != item {
+		if e.inv[data.EquipSlots] != nil || e.inv[equipSlot] != item {
 			t.Error("item use did not equip the original accessory")
 			return
 		}
@@ -139,7 +148,7 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 	if t.Failed() {
 		return
 	}
-	if loginSlot == data.SlotDeco1 {
+	if loginSlot == equipSlot {
 		relogin()
 	}
 	if loginSlot >= 0 {
@@ -164,7 +173,7 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 			tick(e)
 		}
 		if e.assistTask != task || task.state != "paused" || task.training.step != 3 ||
-			(activities.Point{e.x, e.y}) != to || e.inv[data.SlotDeco1] != item {
+			(activities.Point{e.x, e.y}) != to || e.inv[equipSlot] != item {
 			t.Errorf("expected arrival prompt with equipment intact, got %s step %d at %d,%d", task.state, task.training.step, e.x, e.y)
 		}
 	})
