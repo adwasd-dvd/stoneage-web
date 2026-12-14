@@ -3,12 +3,13 @@ package world
 import (
 	"sa/server/internal/activities"
 	"testing"
+	"time"
 )
 
 func TestArrivalGapBid(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
-		e, _, parent := ledgerResident(t, w, "on")
+		e, now, parent := ledgerResident(t, w, "on")
 		w.Rules.DropRate = 1
 		prepareSharedAssistResident(w, e)
 		e.noenemy = 0
@@ -19,6 +20,10 @@ func TestArrivalGapBid(t *testing.T) {
 		p := &activities.Script{ID: "s2-1407b3e16c6e", Title: "金线藻", Category: "素材", Floor: e.floor, Anchor: activities.Point{e.x, e.y}, Code: [][]string{{"end"}}}
 		w.aiActors.scripts[p.ID] = p
 		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: p.Anchor, trial: true}}}
+		w.startResidentScript(e, parent)
+		w.observeResidentWorkLedger(e)
+		w.finishResidentScript(e, "先处理补给或队伍活动", false)
+		*now = now.Add(5 * time.Minute)
 		key := "script:" + parent.ID
 		b := w.blockResidentWork(e, key, residentBlockItem, "材料", residentWorkNeed{Item: activities.ContractItem{ID: 1575}, Count: 1})
 		if b == nil {
@@ -57,13 +62,19 @@ func TestArrivalGapBid(t *testing.T) {
 			return
 		}
 		l := e.aiActor.resident.workLedger
-		if !w.fillResidentWorkGap(e, l, b, w.now()) || b.Filler == nil || b.Filler.Bid.Script != p.ID {
+		w.observeResidentWorkLedger(e)
+		b = l.block(key)
+		if b == nil || b.Filler == nil || b.Filler.Bid.Script != p.ID {
 			t.Error("no filler")
 			return
 		}
 		e.inv[len(e.inv)-1] = &Item{ID: 1575}
 		if !w.residentWorkGapClosed(e, b) {
 			t.Error("target did not close gap")
+		}
+		w.observeResidentWorkLedger(e)
+		if l.block(key) != nil || l.Resume == nil || l.Resume.Key != key || residentSelectedBid(e.aiActor.resident.intent).Script != parent.ID {
+			t.Errorf("missing return to original task, resume=%+v", l.Resume)
 		}
 	})
 }
