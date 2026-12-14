@@ -192,6 +192,10 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return true
 	}
 	r := e.aiActor.resident
+	if r.script != nil && r.script.arrival != nil && r.script.isPatrolEncounter(room.practiceArea) {
+		// The route's escape setting ends at the destination.
+		return false
+	}
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}

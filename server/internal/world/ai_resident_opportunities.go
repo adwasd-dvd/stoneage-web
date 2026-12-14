@@ -95,6 +95,9 @@ func (w *World) residentItemContinuation(e *entity, p *activities.Script) *resid
 
 func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
+	if t, ok := arrivalFor(program); ok && !w.arrivalSpace(e, t) {
+		return false
+	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return false
 	}

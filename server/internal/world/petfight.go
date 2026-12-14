@@ -46,7 +46,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 		if x.Kind == battle.Capture && x.Actor == ft.slot && x.Target >= 0 && x.Target < len(ft.b.F) &&
 			e.aiActor != nil && e.aiActor.resident != nil {
 			run, target := e.aiActor.resident.script, ft.b.F[x.Target]
-			if run != nil && run.entryID == residentCaptureScript.ID && target != nil && target.Level == 1 && target.Name == run.catchNames {
+			if run.huntTarget(target) {
 				run.huntAttempts++
 			}
 		}
@@ -87,8 +87,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 				if p.Level == 1 && p.CommissionID == 0 && ft.backupCaptureAttempts == 0 {
 					e.aiActor.resident.freshCapture = p
 				}
-				if run := e.aiActor.resident.script; run != nil && run.entryID == residentCaptureScript.ID &&
-					p.GetLevel == 1 && t.Name == run.catchNames {
+				if run := e.aiActor.resident.script; p.GetLevel == 1 && run.huntTarget(t) {
 					run.huntCaught = true
 				}
 			}

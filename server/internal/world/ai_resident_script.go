@@ -43,6 +43,10 @@ func scriptBrief(program *activities.Script, line int) residentScriptBrief {
 
 func (r *residentScriptRun) status(now time.Time) residentScriptBrief {
 	brief := scriptBrief(r.script, r.script.Line(r.pc))
+	if r.arrival != nil {
+		brief.Step = fmt.Sprintf("到站采猎 · 已遇敌 %d 场", r.huntBattles)
+		return brief
+	}
 	if r.pc >= 0 && r.pc < len(r.script.Code) {
 		line := r.script.Code[r.pc]
 		if len(line) > 0 {
@@ -114,6 +118,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	arrival         *arrivalJob
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
@@ -278,6 +283,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			return false
 		}
 	}
+	if run.arrival != nil && e.fight == nil && run.arrival.done(w, e, run) {
+		return w.stepArrival(e, run)
+	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
@@ -294,6 +302,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 	}
 	if run.help != nil && run.help.choice != "walking" {
 		return w.stepInterpreterHelp(e, run)
+	}
+	if run.arrival != nil {
+		return w.stepArrival(e, run)
 	}
 	run.patrolEncounter = nil
 	run.expectedActivityArrival = 0
@@ -361,6 +372,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if run.pc >= len(run.script.Code) {
 			if run.leaveFrame() {
 				continue
+			}
+			if w.beginArrival(e, run) {
+				return true
 			}
 			w.finishResidentScript(e, "脚本已走到末尾", true)
 			return false
@@ -431,6 +445,11 @@ func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration t
 		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
 		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
 		expires: w.now().Add(duration)}
+	// Keep the current loadout on the approach, including an empty battle
+	// slot. Auto-selection must not expose an untested reserve to travel fights.
+	if _, ok := arrivalFor(p); ok && e.party == nil && e.aiActor.owner == nil {
+		run.escapeEncounters, run.battleChosen = true, true
+	}
 	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
 		run.activityID = p.Code[0][1]
 	}
@@ -492,6 +511,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		if e.floor != start.Floor || max(abs(e.x-start.X), abs(e.y-start.Y)) > 8 {
 			return "居民尚未到达已验证路线的起点附近。"
 		}
+	}
+	if why := w.arrivalDeparture(e, program); why != "" {
+		return why
 	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return "居民须到精灵王附近并满足人物转生条件。"
@@ -563,6 +585,9 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 			residentRebirthCavePlan(scriptArg(run.script.Code[0], 1)) && e.floor != run.entryFloor {
 			useful = true
 		}
+		if run.arrival != nil {
+			useful = run.arrival.done(w, e, run)
+		}
 		w.rememberResidentScriptOutcome(e, useful)
 		w.settleExperienceDraft(e, run)
 		reason += " · " + w.residentScriptOutcomeText(outcome)
@@ -580,7 +605,12 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		w.rememberResidentScriptOutcome(e, false)
 		reason += " · " + w.residentScriptOutcomeText(outcome) + " · 25 分钟后再评估"
 	}
-	if run.entryID == residentCaptureScript.ID {
+	if run.arrival != nil {
+		w.aiActors.arrivals.record(run, complete && useful)
+	}
+	if run.arrival != nil && run.arrival.item != 0 {
+		reason += fmt.Sprintf(" · 目标区遇敌 %d 场", run.huntBattles)
+	} else if run.entryID == residentCaptureScript.ID || run.arrival != nil {
 		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}

@@ -304,7 +304,15 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 		return
 	}
 	r := e.aiActor.resident
-	if run := r.script; run != nil && run.entryID == residentCaptureScript.ID {
+	if run := r.script; run != nil && run.arrival != nil && run.isPatrolEncounter(e.fight.room.practiceArea) {
+		run.huntBattles++
+		for _, foe := range enemies {
+			if run.huntTarget(foe) && foe.Seed != nil && foe.Seed.Capture {
+				run.huntSightings++
+				break
+			}
+		}
+	} else if run != nil && run.entryID == residentCaptureScript.ID {
 		target := w.game.Battle.AreaAt(run.entryFloor, run.huntAnchor.x, run.huntAnchor.y)
 		if e.floor != run.entryFloor || target == nil || target.Index != area {
 			run.huntTravelBattles++

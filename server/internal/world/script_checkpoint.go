@@ -155,7 +155,7 @@ type residentScriptResume struct {
 // its account, and a run that already lost a battle.
 func residentScriptCheckpointable(run *residentScriptRun) bool {
 	return run != nil && run.script != nil && run.entryID != "" && run.recruitment == nil && run.craftTask == nil &&
-		run.entryID != residentCaptureScript.ID && !residentFreightProgram(run.entryID) && run.deaths == 0
+		run.arrival == nil && run.entryID != residentCaptureScript.ID && !residentFreightProgram(run.entryID) && run.deaths == 0
 }
 
 // residentScriptCheckpoint records where the run stands now, or nil when the
