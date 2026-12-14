@@ -15,7 +15,7 @@ func TestArrivalGapReturn(t *testing.T) {
 		id    string
 		home  int
 		retry string
-	}{{"s2-b896a9db9acc", 0, ""}, {"s2-b94f1adcbd62", 2, ""}, {"s2-b896a9db9acc", 0, "-partial"}, {"s2-b896a9db9acc", 0, "-empty"}} {
+	}{{"s2-b896a9db9acc", 0, ""}, {"s2-b94f1adcbd62", 2, ""}, {"s2-b896a9db9acc", 0, "-partial"}, {"s2-b896a9db9acc", 0, "-empty"}, {"s2-b896a9db9acc", 0, "-backoff"}} {
 		t.Run(tc.id+tc.retry, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -69,7 +69,12 @@ func TestArrivalGapReturn(t *testing.T) {
 					return
 				}
 				if tc.retry != "" {
-					if tc.retry == "-partial" {
+					if tc.retry == "-backoff" {
+						b := r.workLedger.block("script:" + parent.ID)
+						b.Failures = 3
+						b.RetryAfter = b.At.Add(residentBlockRetry(b.Failures))
+					}
+					if tc.retry != "-empty" {
 						w.giveDrops(e, []int{target.item}, run.patrolEncounter)
 					}
 					run.huntBattles = 12
@@ -105,6 +110,13 @@ func TestArrivalGapReturn(t *testing.T) {
 						t.Error("ignored cooldown")
 					}
 					now = now.Add(2 * time.Second)
+					if tc.retry == "-backoff" {
+						if w.retryPartialArrival(e) {
+							t.Error("ignored parent backoff")
+						}
+						now = b.RetryAfter.Add(time.Second)
+						w.observeResidentWorkLedger(e)
+					}
 					r.intent.Goal, r.intent.Until = "quest", now.Add(time.Minute)
 					if w.retryPartialArrival(e) {
 						t.Error("displaced active quest")

@@ -23,7 +23,12 @@ func (w *World) rememberPartialArrival(e *entity, run *residentScriptRun) {
 	for i := range l.Blocked {
 		b := &l.Blocked[i]
 		if b.Reason == residentBlockItem && b.NeedItem.ID == j.item && stock < b.NeedCount && b.filling(w.now()) && b.Filler.Bid.Script == run.entryID && b.materialRetry == nil {
-			b.materialRetry = &arrivalRetry{trip: run.entryID, ready: r.lastScriptUntil, stock: stock}
+			// A repeated shortage can outlast the route cooldown.
+			ready := r.lastScriptUntil
+			if b.RetryAfter.After(ready) {
+				ready = b.RetryAfter
+			}
+			b.materialRetry = &arrivalRetry{trip: run.entryID, ready: ready, stock: stock}
 			return
 		}
 	}
