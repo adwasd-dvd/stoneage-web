@@ -99,6 +99,15 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	}
 	arg := c.ItemArg
 	switch c.ItemFunc {
+	case "ITEM_HeroToken":
+		if c.Target != f.Slot {
+			none()
+			return
+		}
+		// Reusable. The world checks the mission binding before broadcasting.
+		event := b.itemEvent(f, f, c, MagicHit, sprStatus)
+		event.ActorMP = f.MP
+		*ev = append(*ev, event)
 	case "ITEM_timeticket", "ITEM_WaterWordStatus":
 		// The world checks these session effects before confirming consumption.
 		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })

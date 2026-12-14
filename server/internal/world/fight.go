@@ -97,6 +97,7 @@ type fight struct {
 	pet                     int
 	petCmd                  *battle.Command
 	recalledPetExp          [PetSlots]int
+	heroWarp                *heroTokenWarp
 	rescuePending           bool // BATTLE_CHARMODE_RESCUE until the next round.
 	swapTo                  int  // 这回合要叫出的宠物格位（换宠物的指令）
 	babyCaptureAttempts     int
@@ -891,6 +892,13 @@ func (w *World) afterMemberTurn(e *entity, ev []battle.Event) {
 	// 道具在实际用出去时才消耗（行动前倒下就没用掉；没有效果的道具大多也照样用掉，见 battle/item.go）
 	if ft.cmd != nil && ft.cmd.Kind == battle.UseItem {
 		for i, x := range ev {
+			if x.Actor == ft.slot && x.Kind == battle.UseItem && ft.cmd.ItemFunc == "ITEM_HeroToken" {
+				it := e.inv[ft.cmd.ItemSlot]
+				if x.Target == ft.slot && (it == nil || it.ID != heroTokenID || !w.useAngelMissionToken(e, it)) {
+					ev[i].Target, ev[i].Effect, ev[i].Result = -1, 0, ""
+				}
+				break
+			}
 			if x.Actor == ft.slot && x.Consume {
 				if it := e.inv[ft.cmd.ItemSlot]; it != nil {
 					def := w.game.Items[it.ID]
@@ -1208,6 +1216,10 @@ func (w *World) endMember(e *entity, win int) string {
 	if ft.pet >= 0 || p.Ride != nil || len(res.Pets) > 0 {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)
+	}
+	// Forced relocation and being flown home take precedence over the token.
+	if dest := ft.heroWarp; dest != nil && !p.Flown && e.floor == dest.from && e.party == nil {
+		w.warpTo(e, dest.floor, dest.x, dest.y)
 	}
 	w.saveProgress(e)
 	if e.floor == ticketFloor && e.ticketEnd > 0 && e.ticketEnd < w.now().Unix() {
