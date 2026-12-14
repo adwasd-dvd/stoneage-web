@@ -825,3 +825,64 @@ func TestQuestSinkWindEnvoy(t *testing.T) {
 	giveItem(w, id, 2758)
 	qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
 }
+
+// The shipped spirit30026_11_14.arg gates the reward on ENDEV!=180.
+// Recreate only the return trip's prerequisites, keeping the first award's flag.
+func TestSpiritSecondGenerationRepeat(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+	c, cl := besideNPC(t, w, db, "spirit-repeat", n)
+	id := int(c.ID)
+	qsLevel(w, id, 80)
+	materials := []int{19292, 3900, 19305, 19306, 19307, 19308}
+	prepare := func() {
+		w.Do(func() { w.players[id].setEventDone(178) })
+		for _, item := range materials {
+			giveItem(w, id, item)
+			qsCount(t, w, id, item, 1)
+		}
+	}
+	claim := func() {
+		t.Helper()
+		win := qsTalk(t, w, cl, id, n, "你集满了四种水晶")
+		win, _ = qsReply(t, w, cl, id, n, win, BtnYes, "...")
+		win, _ = qsReply(t, w, cl, id, n, win, BtnNext, "成功的替你凝聚")
+		qsReply(t, w, cl, id, n, win, BtnOK, "")
+		qsWant(t, w, id, 180, true, false)
+		qsWant(t, w, id, 178, false, false)
+		for _, item := range materials {
+			qsCount(t, w, id, item, 0)
+		}
+		w.Do(func() {
+			p := w.players[id]
+			if pet := p.pets.Pets[0]; pet == nil || pet.TempNo != g.Battle.Enemies[2547].TempNo {
+				t.Error("claim did not award the expected spirit")
+			}
+		})
+	}
+	prepare()
+	claim()
+	w.Do(func() { w.players[id].pets.Pets[0] = nil }) // Rule out a duplicate-pet check.
+	prepare()
+	win := qsTalk(t, w, cl, id, n, "还需要集满")
+	qsReply(t, w, cl, id, n, win, BtnYes, "")
+	qsWant(t, w, id, 180, true, false)
+	qsWant(t, w, id, 178, true, false)
+	for _, item := range materials {
+		qsCount(t, w, id, item, 1)
+	}
+	w.Do(func() {
+		for _, pet := range w.players[id].pets.Pets {
+			if pet != nil {
+				t.Error("repeat claim unexpectedly awarded a pet")
+			}
+		}
+	})
+
+	// Only run the character rebirth flag reset, not a full rebirth.
+	w.Do(func() { w.transFlags(w.players[id]) })
+	qsWant(t, w, id, 180, false, false)
+	qsWant(t, w, id, 178, false, false)
+	w.Do(func() { w.players[id].setEventDone(178) })
+	claim()
+}
