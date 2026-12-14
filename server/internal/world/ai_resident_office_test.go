@@ -67,8 +67,39 @@ func TestOfficeActivityStages(t *testing.T) {
 			t.Errorf("missing letter after exchange at (%d,%d)", e.x, e.y)
 			return
 		}
-		// The return trip is a separate route.
-		w.placeOnFloor(e, 2000, 46, 72, 0)
+		if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" || step.Lack == nil || step.Lack.Name != "feather:2000" {
+			t.Errorf("missing ticket should block return: %+v", step)
+		}
+		ticket := officeReturnTicket(w, e)
+		if ticket == 0 {
+			t.Error("missing return ticket")
+			return
+		}
+		ready, ok := w.residentActivityStep(e, plan)
+		if !ok || ready.Blocked != "" || ready.Target.Action != "feather" {
+			t.Error("expected ready return")
+			return
+		}
+		for _, mic := range []int{2609, 2704} {
+			e.inv[data.ItemSlots-1] = w.newItem(g.Items[mic])
+			if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
+				t.Errorf("unsafe return offered with %d", mic)
+			}
+			if w.executeResidentActivity(e, plan, ready) || e.floor != 7015 || !w.hasItem(e, mic) || !w.hasItem(e, ticket) || !w.hasItem(e, 20198) {
+				t.Errorf("unsafe return with %d", mic)
+				return
+			}
+		}
+		e.inv[data.ItemSlots-1] = w.newItem(g.Items[20198])
+		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+			t.Error("duplicate letter should block departure")
+		}
+		e.inv[data.ItemSlots-1] = nil
+		now = now.Add(time.Minute)
+		if !w.pursueResidentActivity(e, plan.ID) || e.floor != 2000 || w.hasItem(e, ticket) || !w.hasItem(e, 20198) {
+			t.Errorf("resident return failed floor=%d ticket=%d", e.floor, ticket)
+			return
+		}
 		if !slices.Equal(w.playerAssistSpendItems(e, plan), []int{20214, 20198}) {
 			t.Error("incorrect last hand-in")
 		}
@@ -78,8 +109,11 @@ func TestOfficeActivityStages(t *testing.T) {
 			t.Error("cannot turn in while carrying the reward")
 		}
 		e.inv[data.EquipSlots+1] = original
-		now = now.Add(time.Minute)
-		w.pursueResidentActivity(e, plan.ID)
+		for i := 0; i < 100 && !e.eventDone(115); i++ {
+			now = now.Add(2 * time.Second)
+			e.stepTokens = StepBurst
+			w.pursueResidentActivity(e, plan.ID)
+		}
 		if w.hasItem(e, 20198) || !w.hasItem(e, 20185) || !e.eventDone(115) {
 			t.Error("final hand-in did not complete event 115")
 		}
@@ -184,6 +218,7 @@ func TestResidentChoosesOfficeWalk(t *testing.T) {
 func TestOfficePlayerConsent(t *testing.T) {
 	w, _, id, _, now := gapPlayer(t, "office-consent")
 	const job = "quest:lumberjack-office"
+	var ticket int
 	plan, _ := playerAssistPlan(job)
 	w.Do(func() {
 		e := w.players[id]
@@ -247,8 +282,41 @@ func TestOfficePlayerConsent(t *testing.T) {
 		if !w.hasItem(e, 20198) || w.hasItem(e, 20214) {
 			t.Error("player exchange failed")
 		}
+		if step, ok := w.playerActivityStep(e, plan); !ok || step.Blocked == "" || step.Lack == nil || step.Lack.Name != "feather:2000" {
+			t.Errorf("expected return ticket hint: %+v", step)
+		}
+		ticket = officeReturnTicket(w, e)
+		tick()
+		if ticket == 0 || e.assistTask == nil || e.assistTask.state != "paused" || !w.hasItem(e, ticket) || e.floor != 7015 {
+			t.Errorf("unconfirmed departure %d ticket=%d", e.floor, ticket)
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true})
+	w.Do(func() {
+		e := w.players[id]
+		for i := 0; i < 100 && !e.eventDone(115); i++ {
+			*now = now.Add(2 * time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != 2000 || w.hasItem(e, ticket) || !e.eventDone(115) || !w.hasItem(e, 20185) || w.hasItem(e, 20198) {
+			t.Errorf("player return failed floor=%d pos=%d,%d", e.floor, e.x, e.y)
+		}
 	})
 	if w.Panics() != 0 {
 		t.Error("world panic")
 	}
+}
+
+func officeReturnTicket(w *World, e *entity) int {
+	id := 0
+	for i, def := range w.game.Items {
+		if playerFeatherFits(e, def, 2000) && (id == 0 || i < id) {
+			id = i
+		}
+	}
+	if id != 0 {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+	}
+	return id
 }

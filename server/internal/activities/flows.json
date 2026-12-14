@@ -18,6 +18,11 @@
         "Target": {"Floor": 7015, "At": [16, 3], "Action": "exchange", "NPC": "add80/eden3/lumberjack/kobe"}
       },
       {
+        "Title": "带悔过书使用渔村羽毛返村",
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7015, "Items": [20198], "MissingItem": 20185},
+        "Target": {"Floor": 7015, "To": 2000, "Action": "feather"}
+      },
+      {
         "Title": "回渔村交还悔过书", "DialogueType": "exchange", "DialogueEvent": 115,
         "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 2000, "Items": [20198], "MissingItem": 20185},
         "Target": {"Floor": 2000, "At": [46, 71], "Action": "exchange", "NPC": "add80/eden3/lumberjack/windy"}
