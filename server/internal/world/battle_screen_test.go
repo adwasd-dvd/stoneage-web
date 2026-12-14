@@ -314,3 +314,59 @@ func TestFirstFightOfANewConnectionWaitsForBattleDone(t *testing.T) {
 		}
 	})
 }
+
+// A due stationary hunt must stay due while the client finishes each fight.
+func TestStationaryHuntWaitsForMatchingBattleDone(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "hunt seq", 10006, 25, 50)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	w.BattleDoneSupport(id)
+	var now, next time.Time
+	w.Do(func() {
+		now = w.now()
+		w.now = func() time.Time { return now }
+		e := w.players[id]
+		e.assist.hunt = "stationary"
+		next = now
+		w.assistStationary(e, &next)
+	})
+	var previous int
+	for range 2 {
+		w.Do(func() {
+			e := w.players[id]
+			if e.fight == nil {
+				t.Error("stationary encounter did not start")
+				return
+			}
+			e.fight.room.lastEvents = 2
+			w.endBattle(e.fight.room, 0)
+			now = next.Add(battleScreenWait(2))
+		})
+		end, ok := find[*proto.BattleEnd](client.take())
+		if !ok || end.Seq <= 0 || end.Seq == previous {
+			t.Fatalf("expected a new battle result after %d, got %+v", previous, end)
+		}
+		if previous != 0 {
+			w.BattleDone(id, previous)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			due := next
+			w.assistStationary(e, &next)
+			if e.fight != nil || !next.Equal(due) {
+				t.Errorf("hunt ran or rescheduled before confirmation of %d", end.Seq)
+			}
+		})
+		w.BattleDone(id, end.Seq)
+		w.Do(func() {
+			e := w.players[id]
+			w.assistStationary(e, &next)
+			if e.fight == nil || !next.After(now) {
+				t.Errorf("hunt did not restart and reschedule after confirmation of %d", end.Seq)
+			}
+		})
+		previous = end.Seq
+	}
+}
