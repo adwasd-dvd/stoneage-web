@@ -40,6 +40,8 @@ type residentSharedAssist struct {
 // residentSharedAssistHandback is what the plan layer learns when a task is
 // handed back: the pause it stopped at and when.
 type residentSharedAssistHandback struct {
+	gate       *residentSharedAssist
+	gateLedger *residentWorkLedger
 	planTask   *playerAssistTask
 	planEntity *entity
 	id         string
@@ -105,6 +107,9 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if task.care != nil {
 		run.care = task.care.kind
 	}
+	if r.sharedAssistHandback.gate != nil {
+		r.sharedAssistHandback = residentSharedAssistHandback{}
+	}
 	r.sharedAssist = run
 	return run, result
 }
@@ -144,7 +149,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	r := e.aiActor.resident
 	run := r.sharedAssist
 	if run == nil {
-		return false
+		return w.resumeResidentGate(e)
 	}
 	if run.entity != e || w.players[e.id] != e {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
@@ -176,6 +181,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return false
 	case assistTaskFailed:
 		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
+		return false
+	}
+	if result.Reason == assistReasonWarpTime && e.assistTask == run.task {
+		w.parkResidentGate(e, run)
 		return false
 	}
 	now := w.now()
@@ -317,6 +326,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	p.resident.afterSupply = nil
 	p.resident.prepTrip = nil
 	p.resident.sharedAssistHandback.planTask, p.resident.sharedAssistHandback.planEntity = nil, nil
+	p.resident.sharedAssistHandback.gate, p.resident.sharedAssistHandback.gateLedger = nil, nil
 	run := p.resident.sharedAssist
 	if run == nil {
 		return
