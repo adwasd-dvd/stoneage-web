@@ -481,7 +481,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	if ok && plan.ID == "lumberjack-office" && step.Blocked == "" {
 		// Both DelItem operations remove every copy, including equipped items.
 		item := 20214
-		if e.floor == fishingVillage {
+		if e.floor == fishingVillage || step.Target.Action == "feather" {
 			item = 20198
 		}
 		count := 0
