@@ -137,6 +137,7 @@ type residentScriptRun struct {
 	storedPets                 int
 	entryGold                  int
 	freightResult              *int
+	freightPickupPaused        bool
 	huntAnchor                 aiWaypoint
 	huntCaught                 bool
 	huntBattles, huntSightings int
@@ -293,6 +294,14 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return w.stepArrival(e, run)
 	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
+		if run.pendingFreightPickup(e) {
+			why := "组队中，暂不揽货"
+			if r.returning {
+				why = "正在返村补给"
+			}
+			w.pauseResidentPickup(e, run, why)
+			return false
+		}
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
 	}
@@ -303,6 +312,10 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return false
 	}
 	if run.observedFloor != e.floor && run.expectedActivityArrival != e.floor && !run.expectsArrival(e) {
+		if run.pendingFreightPickup(e) {
+			w.pauseResidentPickup(e, run, fmt.Sprintf("揽货途中意外换图（%d → %d）", run.observedFloor, e.floor))
+			return false
+		}
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
 	}

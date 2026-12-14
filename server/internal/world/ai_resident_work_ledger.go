@@ -1134,12 +1134,14 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	now := w.now()
 	// Capacity, danger or a fruitless search can end a field trip before
 	// the resident has even tried a capture. Keep it paused, not failed.
-	fieldPause := run.arrival != nil && !complete && run.deaths == 0 && run.huntAttempts == 0
+	// A pickup cancelled before accepting cargo is not a failed delivery.
+	// Its display text must not create a route or item block.
+	beforeAttempt := !complete && run.deaths == 0 && (run.freightPickupPaused || run.arrival != nil && run.huntAttempts == 0)
 	if w.residentLedgerPlannerEnabled() && !run.ledgerPlanNoted {
 		run.ledgerPlanNoted = complete
 		if complete && useful {
 			l.planner.queue(ledgerPlanCompleted, now)
-		} else if !complete && !fieldPause && !strings.HasPrefix(reason, "先处理补给") {
+		} else if !complete && !beforeAttempt && !strings.HasPrefix(reason, "先处理补给") {
 			l.planner.recentFailure = residentLedgerShort(reason)
 		}
 		if l.planner.script == run || l.planner.dispatching.Goal != "" &&
@@ -1148,7 +1150,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 			w.aiActors.workLedgerStats.Model.ScriptNetGold += int64(e.char.Gold - run.entryGold)
 			if complete && useful {
 				w.aiActors.workLedgerStats.Model.ScriptCompleted++
-			} else if !fieldPause {
+			} else if !beforeAttempt {
 				w.aiActors.workLedgerStats.Model.ScriptFailed++
 			}
 		}
@@ -1159,7 +1161,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	switch {
 	case complete && useful:
 		w.clearResidentWorkBlock(e, l, key, now)
-	case fieldPause || !work || strings.HasPrefix(reason, "先处理补给"):
+	case beforeAttempt || !work || strings.HasPrefix(reason, "先处理补给"):
 	case run.deaths > 0:
 		w.blockResidentWork(e, key, residentBlockPetWeak, "战斗倒下", residentWorkNeed{})
 	case !complete:
@@ -1195,7 +1197,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 			p.Successes++
 			p.Touched = now
 		}
-	case fieldPause:
+	case beforeAttempt:
 		x.Status, x.Pause = residentWorkPaused, residentLedgerShort(reason)
 	case !complete && run.deaths == 0 && strings.HasPrefix(reason, "先处理补给"):
 		x.Status, x.Pause = residentWorkPaused, "打断：补给"
