@@ -99,6 +99,9 @@ func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	}
 	arg := c.ItemArg
 	switch c.ItemFunc {
+	case "ITEM_timeticket":
+		// The world checks the deadline at execution and can refuse consumption.
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })
 	case "ITEM_ChikulaStone":
 		if hp, mp := ChikulaRecovery(arg); hp == 0 && mp == 0 {
 			none()

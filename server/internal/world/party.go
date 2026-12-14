@@ -62,7 +62,7 @@ func (e *entity) isLeader() bool { return e.party != nil && e.party.leader() == 
 // noPartyFloors 是 lssproto_PR_recv 不能组队的楼层（还有时间票地图，这里没有）。
 func noPartyFloor(floor int) bool {
 	switch {
-	case floor == 31706, floor == 10204, floor >= 10601 && floor <= 10605, floor == 10919, floor == 10920,
+	case floor == ticketFloor, floor == 31706, floor == 10204, floor >= 10601 && floor <= 10605, floor == 10919, floor == 10920,
 		floor == 20711, floor == 20712, floor == 1008, floor == 1021, floor == 3008, floor == 3021,
 		floor >= 8200 && floor <= 8213, floor >= 30017 && floor <= 30021, floor == 17003, floor == 17005:
 		return true

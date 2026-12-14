@@ -135,6 +135,8 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
 	case "ITEM_AddPRSkillPercent":
 		w.useProfessionPercent(e, slot, def.Argument)
+	case "ITEM_timeticket":
+		w.useTimeTicket(e, slot, def.Argument, false)
 	case "ITEM_useMic":
 		mode := "ON"
 		w.checkMicrophone(e)
@@ -740,6 +742,9 @@ func (w *World) tickPlayers() {
 			}
 		}
 		if w.ticks%2 == 0 {
+			if e.floor == ticketFloor {
+				w.checkTimeTicket(e)
+			}
 			w.tickPig(e, false)
 			w.tickToxication(e)
 		}
