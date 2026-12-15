@@ -233,9 +233,19 @@ func (w *World) shoutAll(text string, color int) {
 	}
 }
 
-func (w *World) warFamilyName(id int) string {
-	if fm := w.fam.list[id]; fm != nil {
-		return fm.Name
+// 战中和战后向导按本场双方的编号和名称识别参战家族。
+func (x *fmWar) participant(f famView) bool {
+	return f.formal() && ((f.Index == x.Host && f.Name == x.HostName) ||
+		(f.Index == x.Guest && f.Name == x.GuestName))
+}
+
+// 家族解散后编号可以复用。战果只认本场保存的双方名称。
+func (x *fmWar) winnerName() string {
+	switch {
+	case x.Winner > 0 && x.Winner == x.Host && x.HostName != "":
+		return x.HostName
+	case x.Winner > 0 && x.Winner == x.Guest && x.GuestName != "":
+		return x.GuestName
 	}
 	return "？"
 }
@@ -746,7 +756,11 @@ func (w *World) schedulemanTalk(p, n *entity) {
 	case warScheduled, warPrepare, warFighting:
 		fmt.Fprintf(&sb, "%s ＶＳ\n%s\n%s　%s\n", x.GuestName, x.HostName, time.Unix(x.At, 0).Format("1月2日 15:04"), []string{"", "", "已排定", "进场中", "开打中"}[x.Flag])
 	case warDone:
-		fmt.Fprintf(&sb, "%s 已结束：%s\n", x.names(), map[bool]string{true: "平手", false: w.warFamilyName(x.Winner) + " 获胜"}[x.Winner == 0])
+		result := "平手"
+		if x.Winner != 0 {
+			result = x.winnerName() + " 获胜"
+		}
+		fmt.Fprintf(&sb, "%s ＶＳ\n%s\n已结束：%s\n", x.GuestName, x.HostName, result)
 	}
 	leader := fm != nil && m.Duty == fmDutyLeader && fm.Setup
 	opts := []string{}
@@ -933,12 +947,14 @@ func (w *World) fmWarpManTalk(p, n *entity) {
 			w.sendWindow(p, n, "message", BtnYes|BtnNo, fmWarpEnterSeq, msg("FreeMsg", x.GuestName, x.HostName, now.Hour(), now.Minute()))
 			p.window.invite = &warInvite{w.fam.list[p.fm.Index], x, x.At}
 		}
+	case (x.Flag == warFighting || x.Flag == warDone) && !x.participant(p.fm):
+		w.sendWindow(p, n, "message", BtnOK, 0, msg("AskMsg", x.GuestName, x.HostName))
 	case x.Flag == warFighting:
 		w.sendWindow(p, n, "message", BtnOK, 0, msg("BusyMsg", x.HostName, a, x.GuestName, b, now.Hour(), now.Minute()))
 	default:
 		result := "平手"
 		if x.Winner != 0 {
-			result = w.warFamilyName(x.Winner) + "获胜"
+			result = x.winnerName() + "获胜"
 		}
 		w.sendWindow(p, n, "message", BtnOK, 0, msg("EndMsg", x.GuestName, x.HostName, result))
 	}
