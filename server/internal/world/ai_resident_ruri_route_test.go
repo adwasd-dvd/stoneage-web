@@ -21,6 +21,7 @@ func TestResidentRuriRouteFromIsland(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) { checkResidentRuriFrom(t, x, y, item, at, 600) })
 	}
+	t.Run("house", func(t *testing.T) { checkResidentRuriFrom(t, 232, 963, 2699, activities.Point{}, 55) })
 	t.Run("nearby", func(t *testing.T) { checkResidentRuriFrom(t, 99, 1083, 2698, activities.Point{99, 1085}, 3) })
 	t.Run("village", func(t *testing.T) { checkResidentRuriFrom(t, 140, 1007, 2698, activities.Point{115, 1011}, 27) })
 }
