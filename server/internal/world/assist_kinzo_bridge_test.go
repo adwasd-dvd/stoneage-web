@@ -19,7 +19,43 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 	w, _, id, _, now := gapPlayer(t, "bridge-batch")
 	guard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
 	completed := false
-	seen := make(map[string]bool)
+	// ID and instruction cursor, then the two banks from library 697f9e99.
+	pending := map[string][5]int{
+		"s2-8ba8929edf3b": {52, 472, 296, 470, 303},
+		"s2-0a2204756c0b": {52, 472, 296, 470, 303},
+		"s2-f76956c6d7dc": {52, 472, 296, 470, 303},
+		"s2-5cf6e5eadf82": {52, 472, 296, 474, 303},
+		"s2-820548787a96": {92, 472, 298, 472, 291},
+		"s2-94ef3d5b6ca6": {92, 472, 298, 472, 291},
+		"s2-d787f1b9a4a5": {115, 472, 298, 472, 291},
+		"s2-071c51053ff9": {115, 472, 298, 472, 291},
+		"s2-92b97ba9c239": {114, 472, 298, 472, 291},
+		"s2-e35a02f7d30b": {115, 472, 298, 472, 291},
+		"s2-ac3536ba0409": {63, 472, 298, 472, 291},
+		"s2-6cee9cb58348": {63, 472, 298, 472, 291},
+		"s2-985d631686cc": {47, 472, 296, 470, 303},
+		"s2-51f8a8d9c19b": {47, 472, 296, 470, 303},
+		"s2-6a843af81948": {47, 472, 296, 474, 303},
+		"s2-d82259d9e6eb": {54, 479, 508, 479, 501},
+		"s2-20f3414c373b": {54, 479, 508, 479, 502},
+		"s2-e893b5b73f7b": {54, 479, 508, 479, 501},
+		"s2-a50575e417ae": {47, 479, 506, 479, 508},
+		"s2-c1848f490dd8": {54, 479, 506, 481, 513},
+		"s2-31cd8e525b69": {54, 479, 506, 481, 513},
+		"s2-69f8743e254d": {104, 479, 506, 481, 513},
+		"s2-a9eee603aa23": {104, 479, 506, 481, 513},
+		"s2-17e5cd57e7db": {104, 479, 506, 481, 513},
+		"s2-8134ff2c802f": {129, 479, 506, 481, 513},
+		"s2-b3f52c8fbc2c": {108, 479, 506, 481, 513},
+		"s2-0252eaa038c8": {108, 479, 506, 481, 513},
+		"s2-a54c55c649f8": {20, 479, 508, 479, 501},
+		"s2-c8f59ed054de": {20, 479, 508, 479, 501},
+		"s2-462b569ed9ca": {20, 479, 508, 479, 501},
+		"s2-87bdae5381c4": {138, 479, 508, 479, 501},
+		"s2-9195f0716a1a": {138, 479, 508, 479, 502},
+		"s2-1a5d0d1f9d3c": {138, 479, 508, 479, 501},
+		"s2-9b86703149ba": {56, 479, 506, 479, 508},
+	}
 	var wish, kinzo int
 	w.Do(func() {
 		resident := arrivalHunter(t, w, arrivalTarget{floor: 200, x: 479, y: 506})
@@ -39,6 +75,10 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 		player := w.players[id]
 		player.char.Level = 100
 		for _, p := range w.assistPrograms {
+			want, known := pending[p.ID]
+			if !known {
+				continue
+			}
 			for pc, line := range p.Code {
 				if len(line) != 5 || line[0] != "ifitem" || line[1] != "104-105" || line[3] != "*太阳神*" {
 					continue
@@ -52,11 +92,11 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 					if step.SkipPauseIfEquipped == nil || step.SkipPauseIfEquipped.Name != "*太阳神*" {
 						continue
 					}
-					if seen[p.ID] || index == 0 || index+1 >= len(d.script.Steps) {
+					if pc != want[0] || pending[p.ID] != want || index == 0 || index+1 >= len(d.script.Steps) {
 						t.Errorf("%s unexpected branch", p.ID)
 						continue
 					}
-					seen[p.ID] = true
+					delete(pending, p.ID)
 					switch step.Floor {
 					case 100:
 						wish++
@@ -66,7 +106,7 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 						t.Errorf("%s unknown bridge floor %d", p.ID, step.Floor)
 						continue
 					}
-					checkLibraryBridge(t, w, player, resident, now, d, pc, index)
+					checkLibraryBridge(t, w, player, resident, now, d, pc, index, want)
 				}
 			}
 		}
@@ -75,12 +115,15 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 		}
 		completed = true
 	})
-	if !completed || wish < 15 || kinzo < 19 {
+	if len(pending) != 0 {
+		t.Errorf("missing branches %v", pending)
+	}
+	if !completed || wish != 15 || kinzo != 19 {
 		t.Errorf("checked %d and %d branches", wish, kinzo)
 	}
 }
 
-func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *time.Time, d residentTrainingDestination, pc, index int) {
+func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *time.Time, d residentTrainingDestination, pc, index int, want [5]int) {
 	p := d.program
 	line := p.Code[pc]
 	step := d.script.Steps[index]
@@ -89,6 +132,10 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 	// One material route repeats its current position before crossing.
 	if to == at && index+2 < len(d.script.Steps) {
 		to = d.script.Steps[index+2].At
+	}
+	if at != (activities.Point{want[1], want[2]}) || to != (activities.Point{want[3], want[4]}) {
+		t.Errorf("%s unexpected crossing %v to %v", p.ID, at, to)
+		return
 	}
 	for _, slot := range []int{data.EquipSlots, data.SlotDeco1, data.SlotDeco2} {
 		w.placeOnFloor(player, step.Floor, at[0], at[1], 0)
@@ -124,6 +171,9 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 				w.placeOnFloor(player, fishingVillage, 91, 90, 0)
 				w.startResidentScript(e, p)
 				e.aiActor.resident.script.pc = pc
+				// The approach walk already happened. Falling through to pause
+				// must fail rather than silently skipping the manual handoff.
+				e.aiActor.resident.script.acted = true
 			}
 			for range 40 {
 				*now = now.Add(time.Second)
