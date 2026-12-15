@@ -874,6 +874,10 @@ func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 		w.recruitResident(player, actor)
 		return
 	}
+	if actor.aiActor.resident != nil && heroGuideQuestion(text) {
+		w.showHeroGuide(player, actor, color)
+		return
+	}
 	if !w.modelAIActorTell(player, actor, text, color) {
 		w.ruleAIActorReply(player, actor, text, color)
 	}
