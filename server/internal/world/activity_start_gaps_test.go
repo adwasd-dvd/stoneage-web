@@ -229,9 +229,11 @@ const (
 	beforeFlightConfirmation
 	afterFlightConfirmation
 	missingAfterFlightConfirmation
+	afterLanding
 )
 
 func TestHeroCampaignWaterStoneRelog(t *testing.T) {
+	t.Run("disconnect after landing", func(t *testing.T) { testWaterStoneRelog(t, true, afterLanding) })
 	t.Run("missing", func(t *testing.T) { testWaterStoneRelog(t, false, noFurtherDisconnect) })
 	t.Run("wrong village", func(t *testing.T) { testWaterStoneRelog(t, true, noFurtherDisconnect) })
 	t.Run("disconnect before flight confirmation", func(t *testing.T) { testWaterStoneRelog(t, true, beforeFlightConfirmation) })
@@ -308,6 +310,20 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 				t.Fatalf("missing campaign offer at step %d", step)
 			}
 		}
+		if login == 2 && disconnect == afterLanding {
+			w.AssistTaskControl(id, resume)
+			w.Do(func() {
+				e := w.players[id]
+				active := e.assistTask
+				if active == nil || active.resumed == nil || active.resumed.Step != step || active.resumed.Interruptions != login {
+					t.Errorf("missing resumed Water Stone checkpoint at step %d after landing", step)
+					return
+				}
+				checkWaterStoneWalk(t, w, e, active)
+				checkWrongFeather(e)
+			})
+			break
+		}
 		// A missing feather must block even a previously authorized flight.
 		if login == 1 || disconnect == missingAfterFlightConfirmation {
 			w.Do(func() { checkWrongFeather(w.players[id]) })
@@ -358,6 +374,14 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 		if login == 2 || disconnect == noFurtherDisconnect {
 			break
 		}
+		if disconnect == afterLanding {
+			confirmWaterStoneFlight(t, w, id, task)
+			w.Do(func() {
+				step = w.assistTaskCheckpoint(w.players[id], task).Step
+				task.retryAt = w.now().Add(time.Hour)
+			})
+			continue
+		}
 		// A confirmation on resume belongs to this run. The checkpoint
 		// stores the original start command, which did not authorize travel.
 		if disconnect == afterFlightConfirmation || disconnect == missingAfterFlightConfirmation {
@@ -372,8 +396,10 @@ func testWaterStoneRelog(t *testing.T, wrongVillage bool, disconnect flightDisco
 			})
 		}
 	}
-	confirmWaterStoneFlight(t, w, id, task)
-	w.Do(func() { checkWrongFeather(w.players[id]) })
+	if disconnect != afterLanding {
+		confirmWaterStoneFlight(t, w, id, task)
+		w.Do(func() { checkWrongFeather(w.players[id]) })
+	}
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world recovered %d panics during relog", n)
 	}
@@ -509,17 +535,22 @@ func confirmWaterStoneFlight(t *testing.T, w *World, id int, task *playerAssistT
 		if next, ok := w.nextHeroCampaignPlan(e); !ok || next.ID != heroWaterStonePlan || e.assistTask != task || task.state != "running" {
 			t.Errorf("flight interrupted the Water Stone campaign: plan=%q state=%s", next.ID, task.state)
 		}
-		w.tickPlayerAssistTasks()
-		if e.assistTask != task || !task.heroCampaign || task.plan.ID != heroWaterStonePlan || task.state != "running" ||
-			!task.hasRoute || task.route.Action != "walk" || task.route.Floor != 1000 || task.route.To != 1005 ||
-			w.residentQuestFeatherCount(e, "feather:1000") != 0 {
-			t.Errorf("expected the same campaign to walk to the beautician after landing: state=%s route=%+v", task.state, task.route)
-		}
+		checkWaterStoneWalk(t, w, e, task)
 	})
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world recovered %d panics during Water Stone campaign", n)
 	}
 
+}
+
+func checkWaterStoneWalk(t *testing.T, w *World, e *entity, task *playerAssistTask) {
+	t.Helper()
+	w.tickPlayerAssistTasks()
+	if e.floor != 1000 || e.assistTask != task || !task.heroCampaign || task.plan.ID != heroWaterStonePlan || task.state != "running" ||
+		!task.hasRoute || task.route.Action != "walk" || task.route.Floor != 1000 || task.route.To != 1005 ||
+		w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+		t.Errorf("expected the same campaign to walk to the beautician after landing: state=%s route=%+v", task.state, task.route)
+	}
 }
 
 // Codex review of #678: an assist script finishing with a shop closes the
