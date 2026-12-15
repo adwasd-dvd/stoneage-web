@@ -50,12 +50,17 @@ func script2Code(p *activities.Script, byID map[string]*activities.Script, depth
 }
 
 // Carry each source step's correction through nested run calls and end removal.
-func expandScript2(p *activities.Script, byID map[string]*activities.Script, depth int) ([][]string, []activities.Point, error) {
+type scriptWalkOverride struct {
+	point activities.Point
+	tooth bool
+}
+
+func expandScript2(p *activities.Script, byID map[string]*activities.Script, depth int) ([][]string, []scriptWalkOverride, error) {
 	if depth > 4 {
 		return nil, nil, fmt.Errorf("组合层数过多")
 	}
 	var code [][]string
-	var targets []activities.Point
+	var targets []scriptWalkOverride
 	for pc, line := range p.Code {
 		if len(line) == 0 {
 			continue
@@ -66,7 +71,7 @@ func expandScript2(p *activities.Script, byID map[string]*activities.Script, dep
 			if pc == 7 && danaChildDetour(p) {
 				target = activities.Point{19, 17}
 			}
-			targets = append(targets, target)
+			targets = append(targets, scriptWalkOverride{point: target, tooth: toothHandoff(p, pc)})
 			continue
 		}
 		child := byID[scriptArg(line, 1)]
@@ -186,7 +191,7 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			if !ok || f == nil || !f.In(point[0], point[1]) {
 				return nil, fmt.Errorf("地图 %d 坐标 %v 无法用于路线", floor, point)
 			}
-			step := activities.NativeRouteStep{Floor: floor, At: point, Action: activities.RouteWalk, WalkOverride: targets[i]}
+			step := activities.NativeRouteStep{Floor: floor, At: point, Action: activities.RouteWalk, WalkOverride: targets[i].point, ToothGuard: floor == 30007 && targets[i].tooth}
 			warp, isWarp := w.game.WarpAt(floor, point[0], point[1])
 			if !isWarp && (line[0] == "chmap" || !w.game.Tiles.Walkable(f, point[0], point[1])) {
 				return nil, fmt.Errorf("地图 %d 坐标 %v 不是可走格或固定出口", floor, point)

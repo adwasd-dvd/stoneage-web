@@ -69,7 +69,15 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 	if route := d.script; route != nil {
 		entry.Purpose, entry.GoldBudget = route.Purpose, route.TravelBudget
 		entry.Steps = make([]string, 0, len(route.Steps)+1)
+		skipUntil := 0
 		for index, step := range route.Steps {
+			if index < skipUntil {
+				continue
+			}
+			if step.ToothGuard {
+				skipUntil = index + 4
+				step.Note = toothPrompt
+			}
 			entry.Steps = append(entry.Steps, nativeRouteStepLabel(assistWalkTarget(step), index))
 		}
 	}
@@ -450,6 +458,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			} else {
 				w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
 			}
+			return
+		}
+		if step.ToothGuard && step.Floor == e.floor {
+			w.pausePlayerAssistTaskFor(e, assistReasonUser, toothPrompt)
 			return
 		}
 		if step.Floor != e.floor {

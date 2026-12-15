@@ -611,6 +611,9 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
 	if task.training != nil {
+		if task.detail == toothPrompt && task.training.atToothGuard() {
+			return
+		}
 		if b := task.training.sceneryBattle(); b != nil && task.detail == b.prompt && (e.fight != nil || b.guard(w, e, b.point) != nil) {
 			return
 		}

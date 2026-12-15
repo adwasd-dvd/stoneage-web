@@ -113,7 +113,7 @@ func TestDanaTurnScope(t *testing.T) {
 		middle := &activities.Script{ID: "middle", Code: [][]string{{"run", id}}}
 		parent := &activities.Script{ID: "parent", Code: [][]string{{"walkpos", "1", "2"}, {"run", "middle"}}}
 		_, targets, err := expandScript2(parent, map[string]*activities.Script{id: p, "middle": middle}, 0)
-		if err != nil || len(targets) != 16 || (targets[8] == (activities.Point{19, 17})) != (id != "other") {
+		if err != nil || len(targets) != 16 || (targets[8].point == (activities.Point{19, 17})) != (id != "other") {
 			t.Error("nested target", id)
 		}
 		before := experienceSourceVersion(p)

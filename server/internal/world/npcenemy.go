@@ -527,7 +527,11 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		fl, _ := data.ArgField(arg, "warpfl")
 		x, _ := data.ArgField(arg, "warpx")
 		y, _ := data.ArgField(arg, "warpy")
+		travelers := toothTravelers(p, n)
 		w.warpTo(p, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
+		for _, m := range travelers {
+			finishToothGuard(m)
+		}
 		return
 	}
 	if pt, party, ok := w.npcEnemyCheckFree(p, n); ok && pt != [3]int{} {
