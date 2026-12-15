@@ -326,6 +326,43 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 	}
 }
 
+func TestAssistPetSwapReorderDuringCooldown(t *testing.T) {
+	w, _, game := setup(t)
+	config := proto.AssistConfig{PetSwap: true, PetSwapHP: 30}
+	id, active, preferred, ride, now, client := petSwapOwner(t, w, "swapedit", config)
+	higher := givePet(t, w, id, petByTemp(t, game, 193), 22)
+	w.PetState(id, higher, "standby")
+	w.Do(func() {
+		e := w.players[id]
+		setPetHP(w, e.pets.Pets[active], 10)
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != higher || e.pets.Ride != ride {
+			t.Errorf("automatic ranking: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+			return
+		}
+		setPetHP(w, e.pets.Pets[active], 100)
+		setPetHP(w, e.pets.Pets[higher], 10)
+		*now = now.Add(petSwapCooldown - time.Second)
+	})
+	client.take()
+
+	// Prefer the lower-level standby over the recovered original pet.
+	config.PetSwapOrder = []int{preferred, active}
+	w.ConfigureAssist(id, config)
+	w.Do(func() {
+		e := w.players[id]
+		if w.tickAssistPetSwap(e) || e.pets.Battle != higher || e.pets.Ride != ride {
+			t.Errorf("reordering bypassed cooldown: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+		}
+		*now = now.Add(time.Second)
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != preferred || e.pets.Ride != ride {
+			t.Errorf("at cooldown expiry: battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, preferred, ride)
+		}
+	})
+	if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != preferred || pets.Ride != ride || pets.Pets[higher].State != "standby" {
+		t.Fatalf("unexpected pet swap receipt: %+v", pets)
+	}
+}
+
 func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string
