@@ -276,6 +276,32 @@ for (const [skill, target, remaining] of [[craft, 10, 5], [supply, 5, 10], [enra
   battle.queue.shift()();
   assert.equal(caster.mp, remaining);
 }
+// Chaos (42) selects the first enemy. Subsequent hits are server-side.
+for (const [me, target] of [[0, 10], [10, 0]]) {
+  sent.length = 0;
+  battle.offButtons();
+  battle.sent = false;
+  battle.me = me;
+  battle.professionSkills = [{slot: 0, name: "混乱攻击", mp: 28}];
+  const actor = battle.fighters.get(me);
+  actor.mp = 27;
+  for (hit of ["battle-profession", "profession-pick-0"]) professionMenu(battle, ui, {});
+  assert.equal(battle.professionPage, 0);
+  assert.equal(battle.professionPick, null);
+  assert.deepEqual(sent, []);
+  actor.mp = 28;
+  hit = "profession-pick-0";
+  professionMenu(battle, ui, {});
+  assert.equal(battle.professionPick.name, "混乱攻击");
+  for (const rejected of [me, me + 5]) {
+    hit = "mt-" + rejected;
+    professionMenu(battle, ui, {});
+    assert.deepEqual(sent, []);
+  }
+  hit = "mt-" + target;
+  professionMenu(battle, ui, {});
+  assert.deepEqual(sent, [["profession", target, 0], "profession"]);
+}
 const fieldCommands = [];
 const menu = {
   ui, rects: [], statusPage: 2,
