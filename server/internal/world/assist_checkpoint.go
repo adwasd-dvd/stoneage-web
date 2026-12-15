@@ -236,7 +236,17 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		w.presentAssistCheckpoint(e, cp) // the refusal named what to prepare; offer 继续 again
 		return
 	}
-	clear()
+	// Keep the paid cursor durable through repeated reconnects. A crash
+	// before the next logout must not lose the walk or restore a fare.
+	if _, ok := villageCrossings[cp.Program]; ok && task.training != nil && task.training.budget == 0 {
+		e.assistOffer = nil
+		e.assistCheckpointStored = true
+		// A position save can be newer than the last checkpoint. Use the
+		// native route's current-map lookup for the remaining walking steps.
+		task.training.strictOrder = false
+	} else {
+		clear()
+	}
 	task.resumed = cp
 	detail := fmt.Sprintf("从断点第 %d 步继续", cp.Step)
 	if t := task.training; t != nil {

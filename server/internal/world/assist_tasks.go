@@ -652,6 +652,9 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 			}
 		}
 		task.sendStatus(e, state, reason, true)
+		if _, ok := villageCrossings[task.start.ID]; ok && e.aiActor == nil && e.assistCheckpointStored && e.assistOffer == nil {
+			w.discardAssistCheckpoint(e)
+		}
 		e.assistTask = nil
 		if task.after != nil {
 			if original := task.after.resume; isResident(e) && original != nil {

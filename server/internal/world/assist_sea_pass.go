@@ -99,6 +99,10 @@ func (w *World) canPaySeaPass(e *entity, id string) bool {
 }
 
 func (w *World) seaPassGate(e, n *entity, id string) bool {
+	return w.seaPassReplyAllowed(e, n, id, false)
+}
+
+func (w *World) seaPassReplyAllowed(e, n *entity, id string, manual bool) bool {
 	id = canonicalSeaPass(id)
 	spec, ok := seaPasses[id]
 	if !ok {
@@ -108,7 +112,14 @@ func (w *World) seaPassGate(e, n *entity, id string) bool {
 	if f == nil || !w.game.Tiles.Walkable(f, spec.dest[0], spec.dest[1]) {
 		return false
 	}
-	return e.floor == 40 && e.party == nil && spec.matchesGate(n) && chebyshev(e, n) == 1
+	if e.floor != 40 || e.party != nil || !spec.matchesGate(n) {
+		return false
+	}
+	// WarpMan permits replying a step away from the original window.
+	if manual {
+		return chebyshev(e, n) <= 2
+	}
+	return chebyshev(e, n) == 1
 }
 
 func (spec seaPassSpec) matchesGate(n *entity) bool {

@@ -1004,6 +1004,8 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				}
 				if isDreamGuide(program.ID) {
 					e.aiActor.resident.sharedAssist.dreamObjective = objective
+				} else if _, ok := villageCrossings[program.ID]; ok {
+					e.aiActor.resident.sharedAssist.crossingObjective = objective
 				}
 				return true
 			}

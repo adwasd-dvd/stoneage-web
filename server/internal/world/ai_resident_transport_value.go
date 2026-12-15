@@ -148,7 +148,8 @@ func (w *World) transportArrived(e *entity, p *activities.Script) bool {
 		return e.floor == p.StartFeather
 	}
 	d := w.importedAssistRoutes[p.ID]
-	return d.program == p && d.verifiedWalk && e.floor == d.floor && e.x == d.anchor.x && e.y == d.anchor.y
+	_, crossing := villageCrossings[p.ID]
+	return d.program == p && (d.verifiedWalk || crossing) && e.floor == d.floor && e.x == d.anchor.x && e.y == d.anchor.y
 }
 
 func (w *World) walkQuestReady(e *entity, plan activities.Plan, step activities.Step) bool {

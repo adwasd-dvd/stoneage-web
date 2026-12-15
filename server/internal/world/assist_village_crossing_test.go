@@ -138,6 +138,14 @@ func TestVillageCrossings(t *testing.T) {
 								task.training.step = -1
 								w.face(e, gate)
 								w.talkNPC(e, gate)
+								// The original window remains usable one step from its opener.
+								e.x += e.x - gate.x
+								e.y += e.y - gate.y
+								leaveWindowBehind(e, e.window)
+								if chebyshev(e, gate) != 2 || w.seaPassGate(e, gate, id) {
+									t.Error("automatic gate range changed")
+									return
+								}
 								w.npcWindowReply(e.id, gate.id, seqWarpMan, BtnYes, "")
 							}
 						}
@@ -212,6 +220,29 @@ func TestVillageCrossings(t *testing.T) {
 							}
 							resumed = true
 						}
+						if role == "resume" && resumed && !retried && e.floor != seaPasses[cross.pass].floor {
+							// Simulate interruption after a newer position save but before
+							// another logout. Only the original paid checkpoint is durable.
+							if !w.Flush(5 * time.Second) {
+								t.Error("pending save")
+								return
+							}
+							raw, err := w.db.GetKV(t.Context(), assistCheckpointKey(e.id))
+							var old scriptCheckpoint
+							if err != nil || json.Unmarshal([]byte(raw), &old) != nil || old.Floor == e.floor {
+								t.Error("paid cursor was cleared")
+								return
+							}
+							e.assistTask = nil
+							e.assistOffer = &old
+							w.resumeAssistCheckpoint(e)
+							task = e.assistTask
+							if task == nil || task.training.budget != 0 {
+								t.Error("second resume failed")
+								return
+							}
+							retried = true
+						}
 						if resident {
 							w.stepResidentSharedAssist(e)
 						}
@@ -223,13 +254,17 @@ func TestVillageCrossings(t *testing.T) {
 						t.Error("no crossing checkpoint")
 						return
 					}
-					if role == "busy" && !retried {
+					if (role == "busy" || role == "resume") && !retried {
 						t.Error("no retry")
 						return
 					}
 					dest := p.Contract.Produces.At
 					if task.state != "done" || e.floor != dest.Floor || e.x != dest.Anchor[0] || e.y != dest.Anchor[1] || gold-e.char.Gold != 300 {
 						t.Errorf("%s %s at %d (%d,%d) cost %d", task.state, task.detail, e.floor, e.x, e.y, gold-e.char.Gold)
+						return
+					}
+					if resident && !w.transportArrived(e, p) {
+						t.Error("arrival not visible to planner")
 						return
 					}
 					if resident && w.canPaySeaPass(e, cross.pass) {
