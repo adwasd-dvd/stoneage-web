@@ -176,6 +176,9 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 		return
 	}
 	if next.id != "" {
+		if res := next.freightResume; res != nil && (!w.validSupplyResume(e, res) || res.Bid.Quest != next.id || w.aiActors.scripts[res.Bid.Script] != next.program) {
+			return
+		}
 		w.tryResidentActivityScript(e, next.program, next.id, false)
 		return
 	}
@@ -250,7 +253,8 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			}
 			started := w.prepareResidentScriptRemedies(e, program, remedies)
 			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply && remedies[0].kind == remedyBuy {
-				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id}
+				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id,
+					freightResume: run.task.care.supply.lines[0].freightResume}
 			}
 			return started
 		}

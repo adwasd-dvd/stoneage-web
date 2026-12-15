@@ -79,8 +79,10 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 			// Sold here but not affordable: earning the fare becomes the
 			// quest's prerequisite goal instead of waiting (#683).
 			if full := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans)); full.shop != nil {
-				short := quote.cost + full.good.price - max(0, budget)
-				return residentQuestFare{cost: quote.cost + full.good.price, goldGap: &scriptShortfall{Kind: shortfallGold, Have: e.char.Gold, Need: e.char.Gold + short}}, false
+				// The spendable amount is clamped to zero. Rebuild the
+				// full target so reaching it actually covers the quote.
+				target := w.residentProtectedGold(e) + 500 + quote.cost + full.good.price
+				return residentQuestFare{cost: quote.cost + full.good.price, goldGap: &scriptShortfall{Kind: shortfallGold, Have: e.char.Gold, Need: target, Detail: plan.Title + "：羽毛与路费不足"}}, false
 			}
 			return residentQuestFare{}, false
 		}

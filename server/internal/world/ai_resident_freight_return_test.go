@@ -121,3 +121,63 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 		t.Fatal("world panic")
 	}
 }
+
+// No injected income: the village controller delivers both loads before
+// funding the selected native quest and buying its Samugir feather.
+func TestResidentFreightFundsHeroEntry(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, _ := ledgerResident(t, w, "on")
+		*now = time.Unix(saEra+3700, 0)
+		w.EnableResidentPacing()
+		p := &residentHeroIslandEntryScript
+		const id = "hero-island-entry"
+		w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
+		w.aiActors.scripts[p.ID] = p
+		w.aiActors.activityScripts = map[string]*activities.Script{id: p}
+		r := e.aiActor.resident
+		r.circuit = w.fishingResidentCircuit()
+		r.nextGearSupply = now.Add(time.Hour)
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(game.Items[2414]))
+		e.setEventNow(2)
+		e.setEventDone(4) // otherwise the resident prioritizes the adult rite
+		e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 85, 10000
+		pet.HP = w.petMaxHP(pet)
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "quest", Quest: id, Script: p.ID}
+		r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+		w.runResidentScoredAction(e, bid)
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		b := l.block("script:" + p.ID)
+		if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
+			t.Fatal("expected freight to fund the hero quest")
+		}
+		var changes []int
+		for range 1800 {
+			old := e.char.Gold
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIActors(*now, true, true, false)
+			if old != e.char.Gold {
+				changes = append(changes, e.char.Gold-old)
+			}
+			if (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) && l.Resume != nil {
+				t.Fatal("resumed during freight")
+			}
+			if e.floor == 1000 && e.char.Gold == 3692 {
+				break
+			}
+		}
+		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 1000 || !w.hasItem(e, 2414) || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
+			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

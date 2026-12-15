@@ -308,6 +308,12 @@ func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
 	}
 }
 
+func TestFundedHeroEntry(t *testing.T) {
+	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour", "streetRevoked"} {
+		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
+	}
+}
+
 func checkHeroEntrySupply(t *testing.T, mode string) {
 	t.Helper()
 	w, _, game := setup(t)
@@ -369,6 +375,169 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			return
 		}
+		switch mode {
+		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour", "streetRevoked":
+			ledgerMode := "on"
+			if mode == "shadow" || mode == "streetShadow" {
+				ledgerMode = "shadow"
+			}
+			if err := w.EnableResidentWorkLedger(ledgerMode); err != nil {
+				t.Fatal(err)
+			}
+			w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: &residentHeroIslandEntryScript}
+			w.aiActors.scripts = map[string]*activities.Script{residentHeroIslandEntryScript.ID: &residentHeroIslandEntryScript}
+			r := p.resident
+			clock := w.now
+			defer func() { w.now = clock }()
+			now := w.now()
+			w.now = func() time.Time { return now }
+			if mode == "street" || mode == "streetRevoked" || mode == "streetShadow" {
+				w.placeOnFloor(e, fishingVillage, 67, 64, 0)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				pet := w.petAt(e, e.pets.Battle)
+				pet.Level, pet.VariableAI = 85, 10000
+				pet.HP = w.petMaxHP(pet)
+			}
+			e.char.Gold = 0
+			w.observeResidentWorkLedger(e)
+			bid := residentBid{Goal: "quest", Quest: plan.ID, Script: residentHeroIslandEntryScript.ID}
+			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			if mode == "backup" {
+				r.intent.Goal = "train"
+			}
+			if mode == "slots" {
+				w.aiActors.activeScriptTrials = 6
+			}
+			if mode == "controller" {
+				w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID)
+			} else if acted := w.runResidentScoredAction(e, bid); (acted && mode != "street" && mode != "streetRevoked" && mode != "streetShadow") || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
+				t.Fatal("expected an unfunded quest without purchase")
+			}
+			w.aiActors.activeScriptTrials = 0
+			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
+				t.Fatal("missing pre-start feather budget")
+			}
+			if mode == "street" || mode == "streetRevoked" || mode == "streetShadow" {
+				if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
+					t.Fatalf("incomplete fare target %d", r.earnGoal.Target)
+				}
+				// Keep the selected intent through the first observation.
+				w.observeResidentWorkLedger(e)
+				if w.aiActors.workLedgerStats.SwitchedAfterBlock != 0 {
+					t.Fatal("same quest counted as a different goal")
+				}
+				now = now.Add(time.Minute + time.Second)
+			}
+			if mode == "shadow" || mode == "streetShadow" {
+				w.observeResidentWorkLedger(e)
+				if w.aiActors.workLedgerStats.SwitchedAfterBlock != 0 {
+					t.Fatal("shadow counted same quest as a switch")
+				}
+			}
+			r.intent = residentIntent{}
+			if mode == "reassigned" {
+				delete(w.aiActors.activityScripts, plan.ID)
+			}
+			if mode == "filler" {
+				// Let the resident choose field work. The supply fixture
+				// otherwise disables all random encounters.
+				w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.char.Gold = r.earnGoal.Target - 1
+				w.Rules.EncounterRate = 12
+				w.observeResidentWorkLedger(e)
+				w.Rules.EncounterRate = 0
+				b := r.workLedger.block("script:" + bid.Script)
+				if b == nil || b.Filler == nil || r.workLedger.Resume != nil {
+					t.Fatal("no earning action before funding")
+				}
+				w.placeOnFloor(e, 2006, 20, 16, 0)
+			}
+			if mode == "lateFunds" {
+				now = now.Add(15 * time.Minute)
+				w.observeResidentWorkLedger(e)
+			}
+			if mode == "expiredGoal" {
+				now = r.earnGoal.Until
+			}
+			queued := mode == "queuedExpiry" || mode == "queuedChange"
+			if mode == "paymentExpired" {
+				now = r.earnGoal.Until.Add(-time.Second)
+			}
+			if queued {
+				now = r.earnGoal.Until.Add(-time.Second)
+				r.workLedger.Resume = &residentWorkResume{Key: "other", Deadline: now.Add(time.Minute), NextTry: now.Add(time.Minute)}
+			}
+			funded := 100000
+			if mode == "street" || mode == "streetRevoked" || mode == "streetShadow" {
+				funded = r.earnGoal.Target
+			}
+			e.char.Gold = funded
+			w.observeResidentWorkLedger(e)
+			if queued {
+				if len(r.workLedger.ResumeNext) != 1 {
+					t.Fatal("expected the funded quest behind the pending resume")
+				}
+				r.workLedger.Resume = nil
+				if mode == "queuedExpiry" {
+					now = r.earnGoal.Until
+				} else {
+					delete(w.aiActors.activityScripts, plan.ID)
+				}
+				w.promoteResidentWorkResume(e, r.workLedger, now)
+			}
+			next := residentSelectedBid(r.intent)
+			if mode == "streetShadow" && w.aiActors.workLedgerStats.BlockedByReason.Gold != 1 {
+				t.Fatal("street shadow must count the fare gap exactly once")
+			}
+			if queued || mode == "streetShadow" || mode == "controller" || mode == "backup" || mode == "expiredGoal" || mode == "shadow" || mode == "reassigned" {
+				if r.workLedger.Resume != nil || next.Goal == "quest" || e.char.Gold != funded {
+					t.Fatal("unselected or expired quest reclaimed the resident")
+				}
+				return
+			}
+			if r.workLedger.Resume == nil || r.workLedger.Resume.Key != "quest:"+plan.ID || next.Goal != "quest" || next.Quest != plan.ID {
+				t.Fatalf("no funded quest resume: bid=%+v blocks=%+v", next, r.workLedger.Blocked)
+			}
+			if mode == "fundedDetour" {
+				l := r.workLedger
+				l.current = residentWorkItem{}
+				key := l.Resume.Key
+				if l.find(residentTierShort, key) == nil {
+					l.add(residentWorkEntry{Tier: residentTierShort, Key: key, Status: residentWorkActive}, &w.aiActors.workLedgerStats)
+				}
+				deadline := l.Resume.Deadline
+				w.pushResidentWork(e, l, now)
+				w.popResidentWork(e, l, deadline)
+				if l.Resume != nil {
+					t.Fatal("detour renewed a funded quest")
+				}
+				return
+			}
+			if mode == "streetRevoked" {
+				delete(w.aiActors.activityScripts, plan.ID)
+				w.observeResidentWorkLedger(e)
+				if r.workLedger.Resume != nil || next.fundedDispatch == nil || w.runResidentScoredAction(e, next) || e.char.Gold != funded || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+					t.Fatal("revoked dispatch still allowed street purchase")
+				}
+				return
+			}
+			if mode == "street" {
+				for range 800 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.runResidentScoredAction(e, next)
+					if e.char.Gold != funded {
+						break
+					}
+				}
+				if e.char.Gold != funded-7500 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+					t.Fatal("expected one village purchase after funding")
+				}
+				return
+			}
+			start = func() bool { return w.runResidentScoredAction(e, next) }
+		}
 		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
 			t.Errorf("expected supply before entry: %+v", p.history)
 			return
@@ -380,6 +549,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
+		if mode == "paymentExpired" {
+			if w.aiActors.workLedgerStats.BlockedByReason.Item != 0 || e.char.Gold != 100000 || feathers() != 0 || p.resident.afterSupply != nil {
+				t.Fatal("expired native quest spent gold or resumed after checkout")
+			}
+			return
+		}
 		if e.char.Gold != 92500 || feathers() != 1 || w.exBagEntries(e, 2414) != 1 {
 			t.Errorf("after supply: gold=%d feathers=%d floor=%d history=%+v", e.char.Gold, feathers(), e.floor, p.history)
 			return
@@ -389,6 +564,18 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		checkSavedFare()
 		if p.resident.afterSupply == nil {
 			t.Error("no return after purchase")
+			return
+		}
+		if mode == "paidExpired" {
+			res := p.resident.workLedger.Resume
+			if res == nil || p.resident.afterSupply.freightResume != res {
+				t.Fatal("missing funding on receipt")
+			}
+			res.Deadline = now
+			w.resumeSuppliedActivity(e)
+			if p.resident.script != nil || feathers() != 1 || e.char.Gold != 92500 {
+				t.Fatal("expired receipt used the feather")
+			}
 			return
 		}
 		switch mode {
@@ -409,7 +596,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				t.Error("stale return restarted the task or paid again")
 			}
 			return
-		case "auto":
+		case "auto", "funded", "lateFunds", "filler", "slots":
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIResident(e)

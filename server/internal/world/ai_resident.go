@@ -856,6 +856,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if res := bid.fundedDispatch; res != nil && (res.Bid.Quest != bid.Quest || res.Bid.Script != bid.Script || !w.validSupplyResume(e, res)) {
+			return false
+		}
 		// A replayed bid can bypass scoring. Only a directed handoff
 		// may start this pickup while the delivery leg remains manual.
 		if bid.Quest == "dream-light" {
@@ -863,6 +866,18 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
 			return false
+		}
+		// Only a scored dispatch carrying the selected script can claim
+		// a new savings goal. Cover the interpreter, full trial slots and
+		// the village counter without arming a quote or a controller walk.
+		if p := w.aiActors.activityScripts[bid.Quest]; p != nil && bid.Script == p.ID {
+			r := e.aiActor.resident
+			before := r.earnGoal
+			defer func() {
+				if g := r.earnGoal; g != nil && g != before && r.script == nil && g.For == residentLedgerQuestTitle(bid.Quest) {
+					w.rememberFundedStart(e, p, bid.Quest, g.For, &scriptShortfall{Kind: shortfallGold, Need: g.Target, Detail: g.For + "：出发资金不足"})
+				}
+			}()
 		}
 		if program := w.aiActors.activityScripts[bid.Quest]; program != nil &&
 			w.aiActors.activeScriptTrials < 6 && w.startResidentActivityScript(e, program, bid.Quest) {
@@ -960,17 +975,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if blocked != nil {
 				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
-				// Only an actual dispatch, not a price quote, can request a
-				// return to a script that has never had a ledger entry.
-				r := e.aiActor.resident
-				selected := residentSelectedBid(r.intent)
-				if l := r.workLedger; blocked.Kind == shortfallGold && l != nil && w.residentLedgerMode() == residentLedgerOn &&
-					selected.Goal == "script" && selected.Script == program.ID && w.now().Before(r.intent.Until) &&
-					r.earnGoal != nil && r.earnGoal.For == program.Title && r.earnGoal.Target == blocked.Need {
-					if b := l.block("script:" + program.ID); b != nil && b.Reason == residentBlockGold && b.NeedGold == blocked.Need {
-						b.earnStartUntil = r.earnGoal.Until
-					}
-				}
+				w.rememberFundedStart(e, program, "", program.Title, blocked)
 				return false
 			}
 			if len(remedies) > 0 {

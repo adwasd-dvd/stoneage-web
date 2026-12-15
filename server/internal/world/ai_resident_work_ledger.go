@@ -965,7 +965,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	w.releaseResidentWorkBlocks(e, l, work)
 	if res := l.Resume; res != nil {
 		switch {
-		case !now.Before(res.Deadline):
+		case !now.Before(res.Deadline) || w.staleFundedActivity(res, now):
 			stats.ResumeFailed++
 			if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
 				x.Status, x.Pause = residentWorkWaiting, "打断后没能接回"
@@ -1007,7 +1007,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
 	item := l.current
-	requeue := l.Resume != nil && item.Key == ""
+	// A funded quest is a time-limited purchase authorization. A detour
+	// frame has no deadline, so leave a fresh decision to the planner.
+	requeue := l.Resume != nil && item.Key == "" && !l.Resume.fundedActivity()
 	if l.Resume != nil {
 		// Interrupted again before the earlier work was picked up: that
 		// resume failed. If still eligible and idle, it goes back on the
@@ -1097,13 +1099,20 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	res.Tries++
 	res.NextTry = now.Add(residentLedgerResumeIntent)
 	bid := res.Bid
+	if res.fundedActivity() {
+		bid.fundedDispatch = res
+	}
 	bid.Reason = "接回：" + res.Title
 	bid.Rate = 1
 	ranking := &[13]residentBid{bid}
 	if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranking, nil) {
 		return
 	}
-	e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
+	until := now.Add(residentLedgerResumeIntent)
+	if res.fundedActivity() && res.Deadline.Before(until) {
+		until = res.Deadline
+	}
+	e.aiActor.resident.intent.Until = until
 	w.aiActors.workLedgerStats.ResumeApplied++
 }
 
