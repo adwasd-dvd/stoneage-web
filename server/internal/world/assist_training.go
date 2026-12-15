@@ -495,6 +495,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			step.At = activities.Point{97, 119}
 		}
 	}
+	step = w.assistWalkTarget(t, index, step)
 	label := nativeRouteStepLabel(step, index)
 	if label == "" {
 		label = "前往练级点"
@@ -795,4 +796,12 @@ func (task *playerAssistTask) travelEncounter(area *data.EncountArea, training b
 		return t.area == 0 || t.area != area.Index || t.destination.floor != area.Floor
 	}
 	return !training
+}
+
+func (w *World) assistWalkTarget(t *playerAssistTraining, index int, step activities.NativeRouteStep) activities.NativeRouteStep {
+	// Adjust only this local copy. The saved plan hashes the full route.
+	if step.Action == activities.RouteWalk && step.Floor == 5106 && step.At == (activities.Point{18, 17}) && w.danaTurnAt(t, index) {
+		step.At = activities.Point{19, 17}
+	}
+	return step
 }

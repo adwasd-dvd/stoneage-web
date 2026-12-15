@@ -49,10 +49,7 @@ func script2Code(p *activities.Script, byID map[string]*activities.Script, depth
 		return nil, fmt.Errorf("组合层数过多")
 	}
 	var code [][]string
-	for pc, line := range p.Code {
-		if pc == 7 && danaChildDetour(p) {
-			line = p.Code[6]
-		}
+	for _, line := range p.Code {
 		if len(line) == 0 {
 			continue
 		}
@@ -334,6 +331,9 @@ func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyw
 // The legacy detour steps onto the child NPC and immediately doubles back.
 // Keep both program and route offsets stable for existing checkpoints.
 func danaChildDetour(p *activities.Script) bool {
+	if p == nil {
+		return false
+	}
 	switch p.ID {
 	case "s2-71b59fd52761", "s2-d0b41a569350", "s2-0c128f0efba2-1", "s2-dab87e14ee2a-1":
 	default:
@@ -346,4 +346,25 @@ func danaChildDetour(p *activities.Script) bool {
 		{"chmap", "16", "49"}, {"waitmap", "5100", "3"},
 	}
 	return len(p.Code) >= len(prefix) && slices.EqualFunc(p.Code[:len(prefix)], prefix, slices.Equal[[]string])
+}
+
+// The sixth native walk is the eighth source instruction. A user plan
+// numbers walks across segments, including the first leg of a composite.
+func (w *World) danaTurnAt(t *playerAssistTraining, index int) bool {
+	p := t.destination.program
+	start := 0
+	for _, seg := range t.chain {
+		if index < seg.endStep {
+			p = w.importedAssistRoutes[seg.id].program
+			break
+		}
+		start = seg.endStep
+	}
+	if index-start != 5 || p == nil {
+		return false
+	}
+	if len(p.Code) > 0 && len(p.Code[0]) == 2 && p.Code[0][0] == "run" {
+		p = w.importedAssistRoutes[p.Code[0][1]].program
+	}
+	return danaChildDetour(p)
 }

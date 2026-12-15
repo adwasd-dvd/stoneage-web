@@ -29,13 +29,32 @@ func TestDanaApproach(t *testing.T) {
 			t.Error("missing Dana route or incorrect turn")
 			return
 		}
+		if len(d.script.Steps) < 6 || d.script.Steps[5].At != (activities.Point{18, 17}) {
+			t.Error("compiled route changed")
+			return
+		}
+		hash := assistPlanRouteHash(d)
+		chain := &playerAssistTraining{chain: []assistPlannedSegment{{id: "other", endStep: 9}, {id: key, endStep: 120}}}
+		if !w.danaTurnAt(chain, 14) || w.danaTurnAt(chain, 5) || w.danaTurnAt(chain, 15) {
+			t.Error("wrong plan cursor")
+		}
+		checkpoint := w.assistHelpCheckpoint(r, &playerAssistTask{training: &playerAssistTraining{destination: d, step: 5}})
+		w.placeOnFloor(r, 5106, 19, 21, 0)
+		plan, ok := w.interpreterPlan(r, &residentScriptRun{script: p, pc: 7})
+		if !ok || checkpoint.Target != (activities.Point{19, 17}) || plan.Checkpoint.Target != checkpoint.Target || !slices.Contains(plan.Options, "retry") {
+			t.Error("help target inconsistent")
+		}
+		w.placeOnFloor(r, 200, 479, 506, 0)
 		player := w.players[id]
-		for _, e := range []*entity{player, r} {
+		for mode, e := range []*entity{player, player, r} {
 			w.placeOnFloor(e, 5106, 19, 36, 0)
 			e.noenemy = 1 << 30
 			e.char.Level = 100
-			task := &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d}}
+			task := &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: mode != 0, destination: d}}
 			if e == player {
+				if mode == 0 {
+					task.training.step = -1
+				}
 				e.assistTask = task
 			} else {
 				w.startResidentScript(e, p)
@@ -63,6 +82,9 @@ func TestDanaApproach(t *testing.T) {
 			}
 			w.placeOnFloor(e, 200, 479, 501, 0)
 		}
+		if assistPlanRouteHash(d) != hash {
+			t.Error("mutated plan")
+		}
 		done = true
 	})
 	if !done {
@@ -84,7 +106,7 @@ func TestDanaTurnScope(t *testing.T) {
 		p.Code[8] = []string{"walkpos", "19", "24"}
 		before := experienceSourceVersion(p)
 		code, err := script2Code(p, nil, 0)
-		if err != nil || len(code) != 15 || (code[7][1] == "19") != (id != "other") || code[14][0] != "end" || experienceSourceVersion(p) != before {
+		if err != nil || len(code) != 15 || code[7][1] != "18" || danaChildDetour(p) != (id != "other") || code[14][0] != "end" || experienceSourceVersion(p) != before {
 			t.Error("wrong turn or offsets", id)
 		}
 	}
