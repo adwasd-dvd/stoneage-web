@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -694,24 +695,29 @@ func (w *World) exItemRoom(p *entity, b string, mode int, group string) bool {
 			}
 		}
 	}
-	randCnt := 0
-	if _, ok := data.ArgField(b, "GetRandItem"); ok && mode == 0 {
-		randCnt = 1
-		if need == 0 && w.freeBagSlots(p) == 0 {
-			return false
-		}
+	if mode != 0 {
+		return true
 	}
-	if spec, ok := data.ArgField(b, "GetItem"); ok && mode == 0 {
+	_, random := data.ArgField(b, "GetRandItem")
+	rewards := 0
+	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		for _, tok := range strings.Split(spec, ",") {
 			if _, k, ok := strings.Cut(tok, "*"); ok {
-				need += data.Atoi(k)
+				rewards += data.Atoi(k)
 			} else {
-				need++
+				rewards++
 			}
 		}
-		if w.freeBagSlots(p) < need+randCnt {
-			return false
+		if !random {
+			return w.freeBagSlots(p) >= need+rewards
 		}
+	}
+	if random && w.freeBagSlots(p) < rewards+1 {
+		// Partial stacks and equipped items do not free bag slots. Simulate
+		// the actual hand-in before accepting a random exchange.
+		next := &entity{inv: cloneInventory(p.inv), client: nopClient{}}
+		w.exDelItems(next, b, group)
+		return w.freeBagSlots(next) >= rewards+1
 	}
 	return true
 }
@@ -837,10 +843,33 @@ func (w *World) exDelItems(p *entity, b, group string) bool {
 	return w.exDelItem(p, spec, brk)
 }
 
-// exRandItem 是 NPC_RandItemGet：GetRandItem 的编号里随机给一个（原版 rand()%n、0 换成 n，各个机会相同），说"收下了某某"。
-func (w *World) exRandItem(p *entity, spec string) bool {
+// NPC_RandItemGet draws one position. Keep duplicates and blanks in the
+// pool, but do not let atoi("") silently substitute item 0 (a small axe).
+func (w *World) exDrawItem(spec string) *data.ItemDef {
 	ids := strings.Split(spec, ",")
-	def := w.game.Items[data.Atoi(ids[w.rnd.IntN(len(ids))])]
+	id, err := strconv.Atoi(strings.TrimSpace(ids[w.rnd.IntN(len(ids))]))
+	if err != nil || id < 0 {
+		return nil
+	}
+	return w.game.Items[id]
+}
+
+// Validate the selected reward before taking any money, pets or items.
+func (w *World) exRandomReward(p *entity, b string) (*data.ItemDef, bool) {
+	spec, has := data.ArgField(b, "GetRandItem")
+	if !has {
+		return nil, true
+	}
+	if def := w.exDrawItem(spec); def != nil {
+		return def, true
+	}
+	const msg = "本次奖励无效，未扣除物品或石币，请重新兑换。"
+	p.refuseResidentNPC(msg)
+	w.sysMsg(p, msg, colorYellow)
+	return nil, false
+}
+
+func (w *World) exGiveRandom(p *entity, def *data.ItemDef) bool {
 	if def == nil || w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
 		return false
 	}
@@ -887,6 +916,13 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 		w.exMsgDisp(p, n, exStoneLess, st)
 		return false
 	}
+	var reward *data.ItemDef
+	if mode == 0 {
+		reward, ok = w.exRandomReward(p, b)
+		if !ok {
+			return false
+		}
+	}
 	changed := false
 	defer func() {
 		if changed {
@@ -903,21 +939,17 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 		w.sysMsg(p, fmt.Sprintf("付出%d的stone。", cost), colorWhite)
 		changed = true
 	}
-	randSpec, hasRand := data.ArgField(b, "GetRandItem")
-	randDone := false
+	if reward != nil {
+		if !w.exGiveRandom(p, reward) {
+			return false
+		}
+		changed = true
+	}
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		if mode == 0 {
-			slots := len(strings.Split(spec, ","))
-			if hasRand {
-				slots++
-			}
-			if w.freeBagSlots(p) < slots {
+			if w.freeBagSlots(p) < len(strings.Split(spec, ",")) {
 				w.exMsgDisp(p, n, exItemFull, st)
 				return false
-			}
-			if hasRand {
-				randDone = true
-				changed = w.exRandItem(p, randSpec) || changed
 			}
 			ok, add := w.exAddItems(p, spec)
 			changed = changed || add
@@ -927,13 +959,6 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 		} else {
 			changed = w.exDelItem(p, spec, strings.Contains(b, "Break")) || changed
 		}
-	}
-	if hasRand && !randDone && mode == 0 {
-		if w.freeBagSlots(p) == 0 {
-			w.exMsgDisp(p, n, exItemFull, st)
-			return false
-		}
-		changed = w.exRandItem(p, randSpec) || changed
 	}
 	if spec, ok := data.ArgField(b, "DelPet"); ok && mode == 0 && !w.exDelPets(p, n, b, spec, group) {
 		return false
@@ -969,6 +994,10 @@ func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 	if handled, ok := w.exAngelExchange(p, n, b); handled {
 		return ok
 	}
+	reward, ok := w.exRandomReward(p, b)
+	if !ok {
+		return false
+	}
 	if spec, ok := data.ArgField(b, "DelPet"); ok && !w.exDelPets(p, n, b, spec, group) {
 		return false
 	}
@@ -985,8 +1014,8 @@ func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 		p.char.Gold -= cost
 		w.sysMsg(p, fmt.Sprintf("付出%d的stone。", cost), colorWhite)
 	}
-	if spec, ok := data.ArgField(b, "GetRandItem"); ok {
-		w.exRandItem(p, spec)
+	if reward != nil && !w.exGiveRandom(p, reward) {
+		return false
 	}
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		w.exAddItems(p, spec)

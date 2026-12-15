@@ -500,7 +500,7 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 				break
 			}
 		}
-		if !taken || !w.exRandItem(&next, rewards) {
+		if !taken || !w.exGiveRandom(&next, w.exDrawItem(rewards)) {
 			return true, false
 		}
 		err = w.db.ClaimAngelMissionReward(ctx, m.ID, p.char.ID, next.inv.String())
