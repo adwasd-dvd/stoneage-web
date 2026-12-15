@@ -14,6 +14,8 @@ type arrivalTarget struct {
 // picker, including the server's restored capture areas and quest drops.
 // These are objectives only. Actual rewards still come from native battles.
 var arrivalTargets = map[string]arrivalTarget{
+	"s2-71b59fd52761": {floor: 30508, x: 16, y: 7, item: 11879}, // 千年龟的壳
+	"s2-d0b41a569350": {floor: 30508, x: 16, y: 7, item: 13081}, // 未知的壳
 	// #836: exact endpoint and species matches, including routes starting mid-trip.
 	"s2-068f1451313b-walk": {floor: 400, x: 39, y: 101, pet: "布拉奇多斯"},
 	"s2-0e0c92a4879f-walk": {floor: 31204, x: 55, y: 45, pet: "格尔格"},
