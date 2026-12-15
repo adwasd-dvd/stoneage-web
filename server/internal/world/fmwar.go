@@ -459,6 +459,24 @@ func (w *World) playersOn(floor int) []*entity {
 	return out
 }
 
+// ACFixFMPK only transfers family popularity. Member fame contributes to
+// the ranking, never to the award. Return actual changes for the two notices.
+func transferPKFame(win, lose *family) (gain, loss int) {
+	const minPK, maxPK = -20_000_000, 100_000_000 // acfamily.h
+	// Old saves can already exceed a limit. Never reverse a payment or
+	// silently reset a historical balance when there is no room left.
+	if lose.PK <= minPK || lose.popular() <= 0 {
+		return 0, 0
+	}
+	loss = min(lose.popular()/10, lose.PK-minPK)
+	if win.PK < maxPK {
+		gain = min(loss, maxPK-win.PK)
+	}
+	lose.PK -= loss
+	win.PK += gain
+	return gain, loss
+}
+
 // finishWar：判了胜负（winner 0 平手）：庄园战客队赢就接管庄园；家族 PK 场赢家拿走输家十分之一的声望（ACFixFMPK）；
 // 场上的人全部送出去（NPC_BattleOut / NPC_CleanPK）。
 func (w *World) finishWar(x *fmWar, p *warPlace, winner int) {
@@ -485,9 +503,9 @@ func (w *World) finishWar(x *fmWar, p *warPlace, winner int) {
 					w.claimManor(win, x.Manor)
 				}
 			} else {
-				award := lose.total() / 10 // ACFixFMPK：输家声望的十分之一（内部值）
-				lose.PK -= award
-				win.PK += award
+				gain, loss := transferPKFame(win, lose)
+				w.sayFamily(win.ID, fmt.Sprintf("恭喜您！家族声望提高了%d点！", gain/100), colorYellow)
+				w.sayFamily(lose.ID, fmt.Sprintf("家族声望减少了%d点！", loss/100), colorRed)
 				w.fam.save(win)
 				w.fam.save(lose)
 				w.resyncFamily(win)
