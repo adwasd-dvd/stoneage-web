@@ -117,7 +117,18 @@ type assistHelpRequest struct {
 	ledger    *residentWorkLedger
 }
 
+// A cleared pause (for example after launching a fill) does not create
+// a second diagnostic opportunity when control returns to the same step.
+type assistHelpDenial uint8
+
+const (
+	assistHelpNone assistHelpDenial = iota
+	assistHelpUnsupported
+	assistHelpLimited
+)
+
 type assistHelpState struct {
+	denial     assistHelpDenial
 	unresolved *ScriptHelpStats // survives a failed fill or another pause until handback
 
 	progress        *assistHelpRequest
@@ -132,6 +143,7 @@ type assistHelpState struct {
 
 func (s *assistHelpState) clearPause() {
 	s.pauseID, s.request, s.progress = "", nil, nil
+	s.denial = assistHelpNone
 }
 
 func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHelpCheckpoint {
@@ -158,6 +170,7 @@ const assistHelpCallLimit = 3
 func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	s := &task.help
 	s.clearPause()
+	s.denial = assistHelpUnsupported
 	switch task.reason {
 	case assistReasonMissingItem, assistReasonPath, assistReasonNPC, assistReasonAction:
 	default:
@@ -172,9 +185,12 @@ func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	} else {
 		s.checkpoint, s.failure, s.attempts = checkpoint, task.reason, 1
 	}
-	if s.calls < assistHelpCallLimit {
-		s.pauseID = strconv.FormatUint(assistHelpSequence.Add(1), 10)
+	if s.calls >= assistHelpCallLimit {
+		s.denial = assistHelpLimited
+		return
 	}
+	s.denial = assistHelpNone
+	s.pauseID = strconv.FormatUint(assistHelpSequence.Add(1), 10)
 }
 
 // Snapshot only allowlisted, server-derived fields. In particular, task
@@ -464,19 +480,18 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 	skips := &w.aiActors.scriptHelp.SharedSkips
 	l := e.aiActor.resident.workLedger
 	switch {
+	case task.help.pauseID == "" && task.help.denial == assistHelpNone:
+		return false
 	case !w.residentLedgerPlannerEnabled():
 		if task.help.request == nil {
 			skips.Disabled++
 		}
 		return false
-	case task.help.pauseID == "":
-		if task.help.request == nil {
-			if task.help.calls >= assistHelpCallLimit {
-				skips.Limit++
-			} else {
-				skips.Unsupported++
-			}
-		}
+	case task.help.denial == assistHelpLimited:
+		skips.Limit++
+		return false
+	case task.help.denial == assistHelpUnsupported:
+		skips.Unsupported++
 		return false
 	case l == nil || l.fromPreviousLife(e):
 		if task.help.request == nil {

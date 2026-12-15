@@ -258,6 +258,14 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 }
 
 func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
+	testResidentHelpFill(t, false)
+}
+
+func TestScriptHelpResidentFillTimeoutHandback(t *testing.T) {
+	testResidentHelpFill(t, true)
+}
+
+func testResidentHelpFill(t *testing.T, timeout bool) {
 	w, client, id, program, now := gapPlayer(t, "resident-help-supply")
 	<-w.Leave(id, client)
 	var m scriptHelpModel
@@ -302,6 +310,17 @@ func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
 		return fill != nil && fill.after != nil && fill.after.resume == task
 	})
 	w.Do(func() {
+		if timeout {
+			*now = now.Add(residentSharedAssistPatience + time.Second)
+			if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.char.Gold != startingGold {
+				t.Error("timed out fill must hand back without spending")
+			}
+			status := w.aiActors.scriptHelp
+			if status.Resident.Handback != 1 || status.Resident.Requested != 1 || status.SharedSkips != (scriptHelpSkips{}) {
+				t.Errorf("same fill counted twice: %+v", status)
+			}
+			return
+		}
 		for range 600 {
 			if e.assistTask == task {
 				break
@@ -537,6 +556,7 @@ func TestScriptHelpResidentSharedHandbackSkips(t *testing.T) {
 				}
 				pause := assistReasonPath
 				if reason == "unsupported" {
+					e.assistTask.help.calls = assistHelpCallLimit
 					pause = assistReasonConfirmation
 				}
 				if reason == "call_limit" {
