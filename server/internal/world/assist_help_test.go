@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -407,36 +408,78 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 	}
 }
 
-func TestScriptHelpCancelledPreviewCannotSpend(t *testing.T) {
-	w, _, id, program, _ := gapPlayer(t, "cancel-help")
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
-	var m scriptHelpModel
-	var cmd proto.AssistHelp
-	w.Do(func() {
-		m = useTestScriptHelp(w, t.Context())
-		e := w.players[id]
-		w.pausePlayerAssistForItem(e, villageFeather, "missing")
-		cmd.PauseID = e.assistTask.help.pauseID
-	})
-	w.AssistHelp(id, cmd)
-	nextScriptHelpFacts(t, m)
-	m.reply <- `{"goal":"fill"}`
-	waitActorCondition(t, w, func() bool {
-		q := w.players[id].assistTask.help.request
-		return q != nil && q.previewID != ""
-	})
-	w.Do(func() {
-		e := w.players[id]
-		cmd.PreviewID = e.assistTask.help.request.previewID
-		w.cancelAssistTask(e, e.assistTask)
-	})
-	w.AssistHelp(id, cmd)
-	w.Do(func() {
-		e := w.players[id]
-		if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) || e.assistTask != nil || e.char.Gold != 100000 {
-			t.Errorf("cancelled preview %+v", got)
-		}
-	})
+func TestScriptHelpStalePreviewCannotSpend(t *testing.T) {
+	for _, scenario := range []string{"cancelled", "expired", "already supplied"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, client, id, program, now := gapPlayer(t, "stale-help")
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+			var m scriptHelpModel
+			var cmd proto.AssistHelp
+			w.Do(func() {
+				m = useTestScriptHelp(w, t.Context())
+				e := w.players[id]
+				w.pausePlayerAssistForItem(e, villageFeather, "missing")
+				cmd.PauseID = e.assistTask.help.pauseID
+			})
+			w.AssistHelp(id, cmd)
+			nextScriptHelpFacts(t, m)
+			m.reply <- `{"goal":"fill"}`
+			waitActorCondition(t, w, func() bool {
+				q := w.players[id].assistTask.help.request
+				return q != nil && q.previewID != ""
+			})
+			var original *playerAssistTask
+			wantHeld, wantStale := 0, 1
+			w.Do(func() {
+				e := w.players[id]
+				original = e.assistTask
+				q := original.help.request
+				cmd.PreviewID = q.previewID
+				switch scenario {
+				case "cancelled":
+					w.cancelAssistTask(e, original)
+					wantStale = 0
+				case "expired":
+					*now = q.deadline
+				case "already supplied":
+					if len(q.plan.items) != 1 {
+						t.Errorf("expected one quoted feather, got %v", q.plan.items)
+						return
+					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[q.plan.items[0]])
+					wantHeld = 1
+				}
+			})
+			client.take()
+			w.AssistHelp(id, cmd)
+			w.AssistHelp(id, cmd)
+			w.Do(func() {
+				e := w.players[id]
+				if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) || e.char.Gold != 100000 || w.contractItemCount(e, villageFeather) != wantHeld {
+					t.Errorf("unexpected preview effects: stats=%+v gold=%d feathers=%d", got, e.char.Gold, w.contractItemCount(e, villageFeather))
+				}
+				if scenario == "cancelled" {
+					if e.assistTask != nil {
+						t.Error("cancelled task restarted")
+					}
+				} else if e.assistTask != original || original.state != "paused" || original.help.pauseID != cmd.PauseID || original.help.request != nil {
+					t.Error("expected the original pause with the stale request cleared")
+				}
+			})
+			stale := 0
+			for _, msg := range client.take() {
+				if status, ok := msg.(*proto.AssistHelpStatus); ok {
+					if status.State != "stale" || status.PauseID != cmd.PauseID || status.PreviewID != "" {
+						t.Errorf("unexpected help response: %+v", status)
+					}
+					stale++
+				}
+			}
+			if stale != wantStale {
+				t.Errorf("got %d help responses, want %d", stale, wantStale)
+			}
+		})
+	}
 }
 
 func TestScriptHelpExternalArrivalDoesNotAdvance(t *testing.T) {
