@@ -689,18 +689,11 @@ function scriptLabel(entry) {
 function searchTasks(entries, terms, normalize) {
   const index = new Map();
   if (!terms.length) return index;
-  const role = terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   for (const group of taskChoices(entries)) {
     const title = normalize([group.title, group.aliases].join(" "));
     for (const [id, kind] of group.choices) {
       if (!index.has(id)) index.set(id, []);
       index.get(id).push({ title, kind, main: group.target === id });
-    }
-  }
-  if (role) {
-    for (const [id, tasks] of index) {
-      const named = tasks.filter(task => terms.some(term => term !== role && task.title.includes(term)));
-      index.set(id, (named.length ? named : tasks).filter(task => task.kind === role));
     }
   }
   return index;
@@ -710,16 +703,27 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
   const memberships = searchTasks(entries, terms, normalize);
+  const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
   return entries.filter((entry) => {
     if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const tasks = memberships.get(entry.id) || [];
-    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", ...(stage || [])].join(" "));
+    const ownName = normalize([entry.title, dreamLabels.get(entry.id), ...(stage || [])].join(" "));
+    const name = normalize([ownName, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : ""].join(" "));
+    let tasks = memberships.get(entry.id) || [];
+    const namedRole = roleTerm && tasks.some(task => terms.some(term => term !== roleTerm && task.title.includes(term)));
+    if (namedRole) {
+      // A task qualifier cannot come from an unrelated folder or another
+      // membership. The script's own words can still narrow a named task.
+      const qualifiers = terms.filter(term => term !== roleTerm && !ownName.includes(term) &&
+        tasks.some(task => task.title.includes(term)));
+      tasks = tasks.filter(task => task.kind === roleTerm && qualifiers.every(term => task.title.includes(term)));
+      if (!tasks.length) return false;
+    }
     const matches = (text, task) => terms.every(term => text.includes(term) || task?.title.includes(term) || task?.kind === term);
-    if (terms.length && !matches(name)) {
+    if (terms.length && (namedRole || !matches(name))) {
       const hits = tasks.filter(task => matches(name, task));
       if (hits.length) {
         score.set(entry, hits.some(task => task.main) ? 0 : 50);
@@ -728,7 +732,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
           ...(entry.needs ?? []), ...(entry.produces ?? []),
           ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
         ].join(" "));
-        if (!matches(text) && !tasks.some(task => matches(text, task))) return false;
+        if ((namedRole || !matches(text)) && !tasks.some(task => matches(text, task))) return false;
         score.set(entry, 100);
       }
     }

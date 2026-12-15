@@ -2172,8 +2172,15 @@ test("roles stay with one task, including generated version and MM folders", () 
   const search = query => filterScriptCatalog([pole, v, mm], query, "", true);
   assert.deepEqual(search("金格萨贝鲁 目标"), []);
   assert.deepEqual(search("英雄岛 目标"), []);
+  assert.deepEqual(search("英雄岛 制作 目标"), []);
+  assert.deepEqual(search("制作 英雄岛 准备"), [pole]);
   assert.deepEqual(search("金格萨贝鲁 准备 水池"), [pole]);
   assert.deepEqual(search("仙人钓杆 目标"), [pole]);
   assert.deepEqual(search("2.5 任务 带路"), [v]);
   assert.deepEqual(search("MM · 看风景 带路"), [mm]);
+});
+
+test("role words in ordinary full text still find scripts outside picker tasks", () => {
+  const script = { id: "local", title: "村内散步", purpose: "准备鱼饵" };
+  assert.deepEqual(filterScriptCatalog([script], "散步 准备", "", true), [script]);
 });
