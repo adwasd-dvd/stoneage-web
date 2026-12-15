@@ -65,3 +65,31 @@ for (const me of [0, 10]) {
   b.petTarget(1);
   assert.deepEqual(sent, [[1,10]]);
 }
+
+for (const me of [0,10]) {
+  for (const [target, to] of [[2, me ? 21 : 20], [3, me ? 20 : 21], [4,22]]) {
+    const b = Object.create(BattleScreen.prototype);
+    const sent = [];
+    let click = "";
+    b.host = {
+      sendPet: (...args) => sent.push(args),
+      ui: { mouse:{y:0}, texts:[], text(){}, window(){}, image(){}, hovered:()=>false,
+        clicked: key => key === click, hitBox: () => false },
+    };
+    b.fighters = new Map([0,5,10,15].map(slot=>[slot,{f:{slot},rect:[slot,1,2,3]}]));
+    b.me = me;
+    b.mem = {petSkill: -1};
+    b.deadline = 1000;
+    b.countdown = () => {};
+    b.myPet = () => ({info:{skills:[{slot:2,func:"PETSKILL_Combined",target}]}});
+    b.chooseSkill(2,target);
+    if (target !== 4) {
+      click = to === 20 ? "mt-15" : "mt-5";
+      b.petMenu(1);
+      assert.deepEqual(sent, []);
+    }
+    click = to === 20 ? "mt-5" : "mt-15";
+    b.petMenu(2);
+    assert.deepEqual(sent, [[2,to]]);
+  }
+}

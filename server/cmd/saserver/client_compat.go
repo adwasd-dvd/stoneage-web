@@ -233,6 +233,16 @@ const ITEM_FLAG`,
 			battle, smart, aiSetting = rowBattle, rowSmart, rowSetting
 		}
 	}
+	// v0.2.3 passes a single slot even for whole-side Combined spells.
+	if combined := replaceClientScript(battle, `    else if (this.petSelecting && skill) this.petTarget(skill.target);`, `    else if (this.petSelecting && skill) {
+      if (skill.func === "PETSKILL_Combined" && [T_ALLMYSIDE, T_ALLOTHERSIDE, T_ALL].includes(skill.target)) {
+        this.chooseTarget(skill.target, false, (to) => this.sendPet(this.petSkill, to), () => {
+          this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+        });
+      } else this.petTarget(skill.target);
+    }`); combined != nil {
+		battle = combined
+	}
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
 		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
