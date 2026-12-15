@@ -25,7 +25,7 @@ func TestArrivalTargetCatalog(t *testing.T) {
 			t.Errorf("invalid objective for %s: %+v", id, target)
 		}
 	}
-	if pets != 81 || materials != 27 || pairs != 2 {
+	if pets != 81 || materials != 29 || pairs != 2 {
 		t.Fatalf("catalog has %d capture, %d material and %d paired goals", pets, materials, pairs)
 	}
 	// Two distinct objectives intentionally share a tile.
