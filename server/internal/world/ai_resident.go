@@ -856,6 +856,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if res := bid.fundedDispatch; res != nil && (res.Bid.Quest != bid.Quest || res.Bid.Script != bid.Script || !w.validSupplyResume(e, res)) {
+			return false
+		}
 		// A replayed bid can bypass scoring. Only a directed handoff
 		// may start this pickup while the delivery leg remains manual.
 		if bid.Quest == "dream-light" {

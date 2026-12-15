@@ -334,6 +334,10 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 	}
 	failed := func(w *World, e *entity, _ string) {
 		w.abandonResidentSupplyExperience(e, attempt, "supply_incomplete")
+		// Lost authorization says nothing about the availability of the item.
+		if res := lines[0].freightResume; res != nil && res.fundedActivity() && !w.validSupplyResume(e, res) {
+			return
+		}
 		w.noteResidentScriptSkip(e, p, w.explainBlocked(batch[0].shortfall, "准备失败："+text))
 		e.aiActor.resident.nextScriptTrial = w.now().Add(4 * time.Minute)
 	}

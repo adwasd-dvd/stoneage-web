@@ -1099,6 +1099,9 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	res.Tries++
 	res.NextTry = now.Add(residentLedgerResumeIntent)
 	bid := res.Bid
+	if res.fundedActivity() {
+		bid.fundedDispatch = res
+	}
 	bid.Reason = "接回：" + res.Title
 	bid.Rate = 1
 	ranking := &[13]residentBid{bid}
