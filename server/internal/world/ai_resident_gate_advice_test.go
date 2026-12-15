@@ -1,9 +1,10 @@
 package world
 
 import (
-	"sa/server/internal/data"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestResidentGateAdviceDoesNotReplaceReturn(t *testing.T) {

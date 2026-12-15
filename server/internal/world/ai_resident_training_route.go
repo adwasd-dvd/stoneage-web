@@ -770,6 +770,10 @@ func (w *World) seekResidentTraining(e *entity) bool {
 			r.returning = true
 			w.recordAIProfile(e.aiActor, "补给", "阿布没有合适的经验，沿原生出口重新选路线")
 		}
+	}
+	// A suggestion on another map does not give the resident a way there.
+	// Use the same public village return as when there was no suggestion.
+	if nearby.floor == 0 {
 		door := r.circuit.returnVillage[r.doorOffset]
 		if e.floor == fishingOutskirts && e.char.Level >= 20 && e.party == nil &&
 			!canTravel && !r.returning && !residentHasFreight(e) &&
