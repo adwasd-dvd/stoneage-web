@@ -3,6 +3,7 @@ package world
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -179,6 +180,7 @@ func TestPetTransmigration(t *testing.T) {
 	marefia := enemyPet(t, w, 1479, 79, c.ID)
 	target := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID) // 乌力乌力
 	target.Alloc = [4]int{22, 23, 11, 23}
+	const stoneSlot = 49
 	slot := -1
 	w.Do(func() {
 		p := w.players[id]
@@ -188,7 +190,9 @@ func TestPetTransmigration(t *testing.T) {
 		}
 		w.addPet(p, marefia)
 		slot = w.addPet(p, target)
-		p.inv[data.EquipSlots] = &Item{ID: 19625}
+		p.inv[stoneSlot] = &Item{ID: 19625}
+		p.char.Items = p.inv.String()
+		p.char.Pets = p.pets.String()
 	})
 	cl.take()
 
@@ -203,6 +207,14 @@ func TestPetTransmigration(t *testing.T) {
 	}
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "2")
 	win = transWin(t, cl, "["+target.Name+"]没错吧")
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("initial save timeout")
+	}
+	rec := &saveRecorder{Store: db}
+	w.Do(func() {
+		w.db = rec
+		w.players[id].client = &transSaveClient{Client: cl, w: w, t: t}
+	})
 	w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "")
 	transWin(t, cl, "宠物转生成功了")
 
@@ -225,10 +237,32 @@ func TestPetTransmigration(t *testing.T) {
 				t.Error("玛蕾菲雅应交出")
 			}
 		}
-		if p.inv[data.EquipSlots] != nil || !p.eventNow(71) {
-			t.Errorf("灵石应收走、设进行中的 71：%+v %q", p.inv[data.EquipSlots], p.char.NowEvents)
+		if p.inv[stoneSlot] != nil || !p.eventNow(71) {
+			t.Errorf("灵石应收走、设进行中的 71：%+v %q", p.inv[stoneSlot], p.char.NowEvents)
 		}
 	})
+	w.Do(func() { w.players[id].client = cl })
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("save timeout")
+	}
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	found := false
+	for i, c := range rec.saves {
+		if int(c.ID) != id {
+			continue
+		}
+		found = true
+		pets := parsePets(c.Pets)
+		q := pets.Pets[slot]
+		stone := parseInventory(c.Items)[stoneSlot] != nil
+		if stone || pets.Pets[0] != nil || q == nil || q.Trans != 1 || q.Level != 1 || !hasFlag(c.NowEvents, 71) {
+			t.Errorf("incomplete rebirth save %d: stone=%t MM=%t event71=%t", i, stone, pets.Pets[0] != nil, hasFlag(c.NowEvents, 71))
+		}
+	}
+	if !found {
+		t.Error("no rebirth save")
+	}
 }
 
 // GM /tensei：不看任务与宠物条件，照精灵王的算法转生（要 80 级以上）。
@@ -407,4 +441,18 @@ func TestMarefiaRewardOwnership(t *testing.T) {
 			})
 		}
 	}
+}
+
+// Drain before itemsChanged queues its save so an earlier snapshot cannot be coalesced away.
+type transSaveClient struct {
+	Client
+	w *World
+	t *testing.T
+}
+
+func (c *transSaveClient) Send(m proto.Message) {
+	if _, ok := m.(*proto.Inventory); ok && !c.w.Flush(5*time.Second) {
+		c.t.Error("inventory save barrier timeout")
+	}
+	c.Client.Send(m)
 }

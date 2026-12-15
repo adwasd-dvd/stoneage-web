@@ -672,6 +672,8 @@ func (w *World) petTransmigrate(p *entity, slot int, seg string) string {
 		}
 	}
 	p.setEventNow(71)
+	// petsChanged 会先排进度存档，不能让已转生的宠物和旧背包一起落盘。
+	p.char.Items = p.inv.String()
 	w.petsChanged(p)
 	w.itemsChanged(p)
 	w.flushQuests(p)
