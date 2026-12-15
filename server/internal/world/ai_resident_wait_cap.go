@@ -268,6 +268,11 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 		e.aiActor.owner != nil || e.busy() || e.assistTask != nil {
 		return false
 	}
+	if w.residentGateCheckpointPending(e) {
+		// Let the checkpoint handler run before any training alternative.
+		w.dropResidentDecisionQuestion(e)
+		return false
+	}
 	now := w.now()
 	w.settleResidentDecision(e, now, false)
 	c, waiting := w.observeResidentWait(e, now)

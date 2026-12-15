@@ -948,24 +948,23 @@ func (w *World) stepResidentGateHold(e *entity) bool {
 	if cp := r.scriptCheckpoint; cp != nil {
 		// A positional checkpoint would be lost on departure. Leave the
 		// probe due until the slot opens or normal validation drops it.
-		if cp.Resident == nil || cp.Resident.ActivityID == "" || e.busy() ||
+		if w.aiActors.activeScriptTrials >= 6 || cp.Resident == nil || cp.Resident.ActivityID == "" || e.busy() ||
 			e.assistTask != nil || r.sharedAssist != nil {
 			return true
 		}
-		// Native quests follow flags rather than coordinates. Give actual
-		// supply work priority, then allow the full set of alternatives.
+		// Even flag-based quests may have no step on a training map.
+		// Only travel for the missing supplies of this paused quest.
 		id := cp.Resident.ActivityID
-		if w.aiActors.activeScriptTrials < 6 && !w.now().Before(r.nextPetQuest) &&
+		if !w.now().Before(r.nextPetQuest) &&
 			!w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[id]) {
 			for _, plan := range residentActivities {
 				if plan.ID == id {
-					if w.stepResidentQuestTravel(e, plan) {
-						return true
-					}
+					w.stepResidentQuestTravel(e, plan)
 					break
 				}
 			}
 		}
+		return true
 	}
 	r.training.gateLayover = true
 	return w.stepResidentGateLayover(e)
