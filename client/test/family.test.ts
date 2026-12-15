@@ -55,3 +55,23 @@ for (const duty of [DUTY.LEADER, DUTY.ELDER]) {
   click("批准加入");
   assert.equal(sent.pop(), "M|乙|7|1");
 }
+
+for (const schedule of ["无挑战排程", "1/2 20:00【石器时代二线】\n乙乙乙乙乙乙乙乙 ｖｓ 甲甲甲甲甲甲甲甲"]) {
+  fm.toggle();
+  click("家族资料");
+  assert.equal(sent.pop(), "S|D2");
+  const text = `甲甲甲甲甲甲甲甲|8|甲族长|1|100|80|3|0|${schedule}|123|45|0`;
+  assert.ok(fm.onWindow({ t: "NpcWindow", kind: "fmdetail", id: 0, seq: 0, buttons: 1, text }));
+  const [box] = frame();
+  const rows = schedule.split("\n");
+  for (const label of [...rows, "家族气势：123", "个人气势：45"]) {
+    const t = ui.texts.find(t => t.text === label);
+    assert.ok(t, label);
+    assert.ok(t.x >= box[0] && t.x + 14 * label.length <= box[2] && t.y + 16 < box[3]);
+    if (rows.length > 1 && rows.includes(label)) {
+      assert.ok(ui.texts.every(other => other === t || Math.abs(other.y - t.y) >= 16));
+    }
+  }
+  click("离  开");
+  assert.deepEqual(frame(), []);
+}
