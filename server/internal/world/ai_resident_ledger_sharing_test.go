@@ -144,6 +144,7 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 		"late_receipt", "version_changed", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
+			settled := false
 			w.Do(func() {
 				residents, now := bbsResidents(t, w, 1, true)
 				e := residents[0]
@@ -156,6 +157,9 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				def, price := w.residentScriptFeatherQuote(e, 3000)
 				p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
 				p.ID, p.Code = "negative-receipt", [][]string{{"useitem", item.Name}}
+				if mode == "direct" {
+					p.Code = append(p.Code, []string{"useitem", item.Name})
+				}
 				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
 				w.observeResidentWorkLedger(e)
 				r := e.aiActor.resident
@@ -252,6 +256,17 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					}
 					return
 				}
+				// Neither another run of the same script nor another use of
+				// the same item in this run owns the pending receipt.
+				other := *run
+				w.settleResidentSupplyStep(e, &other, def.ID, 1)
+				run.pc++
+				w.settleResidentSupplyStep(e, run, def.ID, 1)
+				run.pc--
+				if bank.supply != a || !a.bought || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+					post.Failed != 0 || post.Succeeded != 0 {
+					t.Fatal("unrelated receipt changed the pending trial or guide")
+				}
 				// The original step returned without consuming the purchased item.
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
@@ -259,7 +274,11 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					w.aiActors.spotDiag["experience:lead:fail"] != 1 {
 					t.Fatal("expected exactly one negative receipt")
 				}
+				settled = true
 			})
+			if mode == "direct" && !settled {
+				t.Fatal("original receipt check did not finish")
+			}
 		})
 	}
 }
