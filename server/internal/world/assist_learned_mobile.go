@@ -70,7 +70,9 @@ func (w *World) stepPlayerLearnedMobile(e *entity, task *playerAssistTask, plan 
 	task.sendStatus(e, "running", "前往"+npc.name+"当前所在位置", false)
 	route := step.Target
 	route.At = activities.Point{npc.x, npc.y}
-	route.Checkpoints = nil
+	if !route.FallbackCheckpoints {
+		route.Checkpoints = nil
+	}
 	w.walkPlayerAssistRoute(e, task, route, aiWaypoint{x: npc.x, y: npc.y, radius: 1})
 	return true
 }

@@ -77,7 +77,7 @@ func (w *World) questWalkPreview(e *entity, plan activities.Plan) questApproach 
 	}
 	if e.assistTask == nil {
 		points := questRouteWaypoints(r, goal)
-		i := nearestResidentWaypoint(points, e.x, e.y)
+		i := w.questStartWaypoint(e, r, points, goal)
 		for i < len(points)-1 && points[i].reached(e.x, e.y) {
 			i++
 		}
@@ -113,4 +113,13 @@ func questRouteWaypoints(route activities.Route, end aiWaypoint) []aiWaypoint {
 	}
 	points = append(points, end)
 	return points
+}
+
+// Only explicitly optional waypoints may be skipped. Probe once per
+// destination, keeping required corridors and guard approaches intact.
+func (w *World) questStartWaypoint(e *entity, route activities.Route, points []aiWaypoint, end aiWaypoint) int {
+	if route.FallbackCheckpoints && len(points) > 1 && (end.reached(e.x, e.y) || len(w.aiResidentPath(e, end)) > 0) {
+		return len(points) - 1
+	}
+	return nearestResidentWaypoint(points, e.x, e.y)
 }

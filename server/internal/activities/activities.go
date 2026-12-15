@@ -87,6 +87,7 @@ type Route struct {
 	PracticePet            int
 	Checkpoints            []Point
 	ExactCheckpoints       bool
+	FallbackCheckpoints    bool `json:",omitempty"` // optional detour only if the destination cannot be reached directly
 	Mobile, Counter        bool
 	Solo                   bool
 	ApproachGuard          string

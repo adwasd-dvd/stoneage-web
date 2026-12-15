@@ -5049,6 +5049,8 @@
             1005
           ],
           "Action": "exchange",
+          "FallbackCheckpoints": true,
+          "Checkpoints": [[286, 885], [254, 908], [222, 938], [194, 991], [158, 1006]],
           "NPC": "jaruga/event/ruri03",
           "Mobile": true
         }
@@ -5238,6 +5240,8 @@
         ],
         "To": 3413,
         "Action": "walk",
+        "FallbackCheckpoints": true,
+        "Checkpoints": [[286, 885], [254, 908], [222, 938]],
         "StartRadius": 110
       },
       {

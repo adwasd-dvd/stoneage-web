@@ -986,8 +986,13 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	}
 	if !goal.reached(e.x, e.y) {
 		if len(route.Checkpoints) > 0 {
+			// A mobile contact can change while we walk. Key the route
+			// cursor by the live contact, without changing the quest.
+			if route.Mobile {
+				step.Target.At = activities.Point{goal.x, goal.y}
+			}
 			waypoint := w.residentActivityWaypoint(e, step)
-			if waypoint.exitFloor == 0 && (waypoint.x != route.At[0] || waypoint.y != route.At[1]) {
+			if waypoint.exitFloor == 0 && (waypoint.x != step.Target.At[0] || waypoint.y != step.Target.At[1]) {
 				goal = waypoint
 			}
 		}
@@ -1320,7 +1325,10 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 	points = append(points, exit)
 	if r.activityFloor != e.floor || r.activityTask != step.Task || r.activityRouteAt != route.At {
 		r.activityFloor, r.activityTask, r.activityRouteAt = e.floor, step.Task, route.At
-		r.activityWaypoint = nearestResidentWaypoint(points, e.x, e.y)
+		if route.Mobile {
+			exit.radius = 1
+		}
+		r.activityWaypoint = w.questStartWaypoint(e, route, points, exit)
 	}
 	if at := r.activityWaypoint; at < len(points)-1 && points[at].reached(e.x, e.y) {
 		r.activityWaypoint++
