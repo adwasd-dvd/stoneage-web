@@ -59,8 +59,10 @@ func TestPlayerFiveBrothersRewardChoices(t *testing.T) {
 				if e.window == nil || e.window.seq != fiveBrothersConfirmSeq || !w.hasItem(e, 2517) {
 					t.Error("the selection must prompt for confirmation and preserve the crystal")
 				}
-				confirm, ok := find[*proto.NpcWindow](client.take())
-				if !ok || confirm.Seq != fiveBrothersConfirmSeq || strings.Contains(confirm.Text, "主线无需交宠") != (reward.petTemplate == 95) {
+				confirm, ok := find[*proto.NpcWindow](lastOf(client.take()))
+				if !ok || confirm.Seq != fiveBrothersConfirmSeq || !strings.Contains(confirm.Text, reward.pet) {
+					t.Error("missing selected reward confirmation")
+				} else if strings.Contains(confirm.Text, "主线无需交宠") != (reward.petTemplate == 95) || strings.Contains(confirm.Text, "风的手镯") != (reward.petTemplate == 95) {
 					t.Error("wrong reward confirmation or optional trade hint")
 				}
 				w.npcWindowReply(id, 0, fiveBrothersConfirmSeq, BtnNo, "")
@@ -87,6 +89,9 @@ func TestPlayerFiveBrothersRewardChoices(t *testing.T) {
 					t.Error("expected exactly one selected native pet")
 				}
 			})
+			if w.Panics() != 0 {
+				t.Error("world panic")
+			}
 		})
 	}
 }
