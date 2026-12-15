@@ -131,3 +131,13 @@ func TestClientMapEffect(t *testing.T) {
 		}
 	})
 }
+
+func TestClientRepairSkill(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/repair.mjs", filepath.Join(served, "items.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("repair skill: %v\n%s", err, output)
+		}
+	})
+}
