@@ -758,6 +758,12 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		if reason := w.rebirthPauseReason(e, true); reason != "" {
 			t.Error(reason)
 		}
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[13065])
+		e.inv[data.ItemSlots-1] = w.newItem(w.game.Items[fishingFreight.cargo])
+		if reason := w.darkDepartureReason(e); reason != freightFeatherAdvice {
+			t.Error(reason)
+		}
+
 	})
 
 }

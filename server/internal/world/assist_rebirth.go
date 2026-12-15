@@ -126,7 +126,9 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 	step := activities.Step{Task: "前往吉鲁岛西侧"}
 	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
 		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
-		if w.questFeatherWouldDiscardItems(e) {
+		if residentHasFreight(e) {
+			step.Blocked = freightFeatherAdvice
+		} else if w.questFeatherWouldDiscardItems(e) {
 			step.Blocked = "羽毛飞行会移除其他任务物品，请先手动处理后再继续人物转生"
 		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
@@ -267,7 +269,7 @@ func (w *World) darkDepartureReason(e *entity) string {
 	if reason != "" {
 		return reason
 	}
-	return step.Blocked
+	return w.protectPlayerQuestFeather(e, step).Blocked
 }
 
 func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {

@@ -76,6 +76,15 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 			}
 		}
 	}
+	// Short labels are ambiguous inside longer map names, e.g. 帕拉火洞窟.
+	shortCave := false
+	subject := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "请问"))
+	for _, alias := range []string{"红洞", "蓝洞", "地洞", "风洞", "水洞", "火洞", "黑洞"} {
+		if strings.HasPrefix(subject, alias) {
+			shortCave = true
+			break
+		}
+	}
 	switch {
 	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
@@ -87,9 +96,9 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return []residentGuideExcerpt{{Title: "人物和宠物转生", Text: "人物一至五转需要对应守护兽，无需先做宠物转生。六转才要求一只指定的二转长老宠。"}, rebirthGuide[2], rebirthGuide[3]}
 	case character && has("一转", "二转", "三转", "四转", "五转", "转生"):
 		return rebirthGuide[2:]
-	case has("黑洞", "漆黑洞穴", "漆黑洞窟", "漆黑的洞窟", "转生守护兽", "人物转生", "转生用宠", "漆黑守护兽") || has("守护兽") && has("转生", "漆黑", "一转", "二转", "三转", "四转", "五转"):
+	case shortCave && strings.HasPrefix(subject, "黑洞") || has("漆黑洞穴", "漆黑洞窟", "漆黑的洞窟", "转生守护兽", "人物转生", "转生用宠", "漆黑守护兽") || has("守护兽") && has("转生", "漆黑", "一转", "二转", "三转", "四转", "五转"):
 		return rebirthGuide[2:]
-	case has("四大精灵洞", "四大洞", "四洞", "风之洞窟", "地之洞窟", "火之洞窟", "水之洞窟", "风之竖琴", "大地之羽", "碧青", "碧清", "玄黄", "琉璃洞", "深红洞", "红洞", "蓝洞", "地洞", "风洞", "水洞", "火洞"):
+	case shortCave || has("四大精灵洞", "四大洞", "四洞", "风之洞窟", "地之洞窟", "火之洞窟", "水之洞窟", "风之竖琴", "大地之羽", "碧青", "碧清", "玄黄", "琉璃洞", "深红洞"):
 		return rebirthGuide[1:3]
 	case has("成人礼", "成人仪式", "成年礼"):
 		return rebirthGuide[:2]
