@@ -62,6 +62,7 @@ function skillTargets(type: number): AiTarget[] {
     case 3: return ["enemies"];
     case 4: return ["all"];
     case 6: return ["auto", "owner", "enemy"];
+    case 8: case 11: return ["enemy", "owner", "self"];
   }
   return ["enemy"];
 }

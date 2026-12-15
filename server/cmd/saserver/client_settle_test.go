@@ -95,7 +95,7 @@ func servedBattleClient(t *testing.T, dir string) (string, string) {
 		t.Fatal(err)
 	}
 	body := map[string]string{}
-	for _, name := range []string{"main", "menus", "family", "items", "field", "field-upstream", "fieldpanel", "battle", "aismart", "assist", "assist_help", "battle_recovery", "profession_battle"} {
+	for _, name := range []string{"main", "menus", "family", "items", "field", "field-upstream", "fieldpanel", "battle", "aismart", "aisetting", "assist", "assist_help", "battle_recovery", "profession_battle"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/"+name+".js", nil))
 		if res.Code != http.StatusOK {
@@ -138,6 +138,16 @@ func TestClientRepairSkill(t *testing.T) {
 		cmd := exec.Command(node, "client_compat/repair.mjs", filepath.Join(served, "items.js"))
 		if output, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("repair skill: %v\n%s", err, output)
+		}
+	})
+}
+
+func TestClientPetRow(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/pet_row.mjs", served)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("pet row: %v\n%s", err, output)
 		}
 	})
 }
