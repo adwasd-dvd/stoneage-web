@@ -170,7 +170,7 @@ const heroGuideBranches = "到英雄岛后，前传没做完就先帮老爷爷�
 // Match the entire question so a new destination or goal keeps its own reply.
 var heroGuideFollowup = regexp.MustCompile(
 	`^(?:我(?:已|已经|刚|刚刚)?把?)?(?:英雄岛前传|寻找失踪的孙女|四颗?圣石(?:委托)?|英雄岛连做)` +
-		`(?:已经|刚刚|刚)?(?:做完|做过|完成|接到|接|交完|交|过|跑完)了?[，,。]\s*` +
+		`(?:组队)?(?:已经|刚刚|刚)?(?:做完|做过|完成|接到|接|交完|交|过|跑完)了?[，,。]\s*` +
 		`(?:那我|那|我)?(?:下一步|接下来|然后)(?:该|要)?` +
 		`(?:去哪里|去哪儿?|去?找谁|怎么走|怎么办|怎么做|怎么接|呢)[呢呀啊吗]?[？?。！!]*$`)
 
@@ -182,7 +182,19 @@ func heroGuideQuestion(text string) bool {
 		if !strings.Contains(part, "英雄岛前传") && !strings.Contains(part, "寻找失踪的孙女") && !strings.Contains(part, "四圣石") && !strings.Contains(part, "四颗圣石") && !strings.Contains(part, "英雄岛连做") {
 			continue
 		}
-		if len(rebirthTopic(part)) > 0 || strings.Contains(part, "练级") || strings.Contains(part, "组队") || strings.Contains(part, "转宠") {
+		if len(rebirthTopic(part)) > 0 || strings.Contains(part, "练级") {
+			continue
+		}
+		// A party can be how the previous task was done. Only route away
+		// when the follow-up itself asks for a different activity.
+		otherTopic := false
+		for _, marker := range []string{"下一步", "接下来", "然后"} {
+			if _, rest, ok := strings.Cut(part, marker); ok && (strings.Contains(rest, "组队") || strings.Contains(rest, "转宠") || strings.Contains(rest, "抓") || strings.Contains(rest, "捕捉")) {
+				otherTopic = true
+				break
+			}
+		}
+		if otherTopic {
 			continue
 		}
 		for _, word := range []string{"怎么走", "怎么去", "怎么做", "怎么接", "怎么过", "怎么跑", "去哪", "在哪", "找谁", "下一步", "接下来", "攻略", "路线", "带路"} {
