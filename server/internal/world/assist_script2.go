@@ -45,36 +45,50 @@ func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
 // script2Code expands a composite's segments in order. A segment's own end
 // returns to the composite, so only a final end remains.
 func script2Code(p *activities.Script, byID map[string]*activities.Script, depth int) ([][]string, error) {
+	code, _, err := expandScript2(p, byID, depth)
+	return code, err
+}
+
+// Carry each source step's correction through nested run calls and end removal.
+func expandScript2(p *activities.Script, byID map[string]*activities.Script, depth int) ([][]string, []activities.Point, error) {
 	if depth > 4 {
-		return nil, fmt.Errorf("组合层数过多")
+		return nil, nil, fmt.Errorf("组合层数过多")
 	}
 	var code [][]string
-	for _, line := range p.Code {
+	var targets []activities.Point
+	for pc, line := range p.Code {
 		if len(line) == 0 {
 			continue
 		}
 		if line[0] != "run" {
 			code = append(code, line)
+			var target activities.Point
+			if pc == 7 && danaChildDetour(p) {
+				target = activities.Point{19, 17}
+			}
+			targets = append(targets, target)
 			continue
 		}
 		child := byID[scriptArg(line, 1)]
 		if child == nil {
-			return nil, fmt.Errorf("缺少片段 %s", scriptArg(line, 1))
+			return nil, nil, fmt.Errorf("缺少片段 %s", scriptArg(line, 1))
 		}
-		sub, err := script2Code(child, byID, depth+1)
+		sub, overrides, err := expandScript2(child, byID, depth+1)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		code = append(code, sub...)
+		targets = append(targets, overrides...)
 	}
 	if depth == 0 && p.Composite() {
 		for i := len(code) - 2; i >= 0; i-- {
 			if code[i][0] == "end" {
 				code = slices.Delete(code, i, i+1)
+				targets = slices.Delete(targets, i, i+1)
 			}
 		}
 	}
-	return code, nil
+	return code, targets, nil
 }
 
 func (w *World) assistPauseSatisfied(e *entity, c *activities.EquippedItemCheck) bool {
@@ -91,7 +105,7 @@ func routeNeedsPlayer(route *activities.NativeRoute) bool {
 }
 
 func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activities.Script) (*activities.NativeRoute, error) {
-	code, err := script2Code(p, byID, 0)
+	code, targets, err := expandScript2(p, byID, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +186,7 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			if !ok || f == nil || !f.In(point[0], point[1]) {
 				return nil, fmt.Errorf("地图 %d 坐标 %v 无法用于路线", floor, point)
 			}
-			step := activities.NativeRouteStep{Floor: floor, At: point, Action: activities.RouteWalk}
+			step := activities.NativeRouteStep{Floor: floor, At: point, Action: activities.RouteWalk, WalkOverride: targets[i]}
 			warp, isWarp := w.game.WarpAt(floor, point[0], point[1])
 			if !isWarp && (line[0] == "chmap" || !w.game.Tiles.Walkable(f, point[0], point[1])) {
 				return nil, fmt.Errorf("地图 %d 坐标 %v 不是可走格或固定出口", floor, point)
@@ -346,25 +360,4 @@ func danaChildDetour(p *activities.Script) bool {
 		{"chmap", "16", "49"}, {"waitmap", "5100", "3"},
 	}
 	return len(p.Code) >= len(prefix) && slices.EqualFunc(p.Code[:len(prefix)], prefix, slices.Equal[[]string])
-}
-
-// The sixth native walk is the eighth source instruction. A user plan
-// numbers walks across segments, including the first leg of a composite.
-func (w *World) danaTurnAt(t *playerAssistTraining, index int) bool {
-	p := t.destination.program
-	start := 0
-	for _, seg := range t.chain {
-		if index < seg.endStep {
-			p = w.importedAssistRoutes[seg.id].program
-			break
-		}
-		start = seg.endStep
-	}
-	if index-start != 5 || p == nil {
-		return false
-	}
-	if len(p.Code) > 0 && len(p.Code[0]) == 2 && p.Code[0][0] == "run" {
-		p = w.importedAssistRoutes[p.Code[0][1]].program
-	}
-	return danaChildDetour(p)
 }

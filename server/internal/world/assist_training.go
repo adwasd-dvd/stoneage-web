@@ -70,7 +70,7 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 		entry.Purpose, entry.GoldBudget = route.Purpose, route.TravelBudget
 		entry.Steps = make([]string, 0, len(route.Steps)+1)
 		for index, step := range route.Steps {
-			entry.Steps = append(entry.Steps, nativeRouteStepLabel(step, index))
+			entry.Steps = append(entry.Steps, nativeRouteStepLabel(assistWalkTarget(step), index))
 		}
 	}
 	if startsFordeSouthTraining(e, d) {
@@ -495,7 +495,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			step.At = activities.Point{97, 119}
 		}
 	}
-	step = w.assistWalkTarget(t, index, step)
+	step = assistWalkTarget(step)
 	label := nativeRouteStepLabel(step, index)
 	if label == "" {
 		label = "前往练级点"
@@ -798,10 +798,10 @@ func (task *playerAssistTask) travelEncounter(area *data.EncountArea, training b
 	return !training
 }
 
-func (w *World) assistWalkTarget(t *playerAssistTraining, index int, step activities.NativeRouteStep) activities.NativeRouteStep {
-	// Adjust only this local copy. The saved plan hashes the full route.
-	if step.Action == activities.RouteWalk && step.Floor == 5106 && step.At == (activities.Point{18, 17}) && w.danaTurnAt(t, index) {
-		step.At = activities.Point{19, 17}
+// Leave the original route intact for checkpoint hashes and subsequent runs.
+func assistWalkTarget(step activities.NativeRouteStep) activities.NativeRouteStep {
+	if step.Action == activities.RouteWalk && step.Floor == 5106 && step.WalkOverride != (activities.Point{}) {
+		step.At = step.WalkOverride
 	}
 	return step
 }

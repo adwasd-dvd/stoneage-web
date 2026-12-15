@@ -34,9 +34,15 @@ func TestDanaApproach(t *testing.T) {
 			return
 		}
 		hash := assistPlanRouteHash(d)
-		chain := &playerAssistTraining{chain: []assistPlannedSegment{{id: "other", endStep: 9}, {id: key, endStep: 120}}}
-		if !w.danaTurnAt(chain, 14) || w.danaTurnAt(chain, 5) || w.danaTurnAt(chain, 15) {
-			t.Error("wrong plan cursor")
+		orig := *d.script
+		orig.Steps = slices.Clone(orig.Steps)
+		orig.Steps[5].WalkOverride = activities.Point{}
+		if hash == "" || assistPlanRouteHash(residentTrainingDestination{script: &orig}) != hash {
+			t.Error("changed hash")
+		}
+		panel := w.playerTrainingEntry(w.players[id], d)
+		if !slices.Contains(panel.Steps, "第 6 步 · 走到 (19,17)") {
+			t.Error("panel shows old target")
 		}
 		checkpoint := w.assistHelpCheckpoint(r, &playerAssistTask{training: &playerAssistTraining{destination: d, step: 5}})
 		w.placeOnFloor(r, 5106, 19, 21, 0)
@@ -104,6 +110,12 @@ func TestDanaTurnScope(t *testing.T) {
 			t.Error("changed manual stop", id)
 		}
 		p.Code[8] = []string{"walkpos", "19", "24"}
+		middle := &activities.Script{ID: "middle", Code: [][]string{{"run", id}}}
+		parent := &activities.Script{ID: "parent", Code: [][]string{{"walkpos", "1", "2"}, {"run", "middle"}}}
+		_, targets, err := expandScript2(parent, map[string]*activities.Script{id: p, "middle": middle}, 0)
+		if err != nil || len(targets) != 16 || (targets[8] == (activities.Point{19, 17})) != (id != "other") {
+			t.Error("nested target", id)
+		}
 		before := experienceSourceVersion(p)
 		code, err := script2Code(p, nil, 0)
 		if err != nil || len(code) != 15 || code[7][1] != "18" || danaChildDetour(p) != (id != "other") || code[14][0] != "end" || experienceSourceVersion(p) != before {

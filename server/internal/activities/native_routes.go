@@ -46,6 +46,8 @@ type EquippedItemCheck struct {
 }
 
 type NativeRouteStep struct {
+	// A local walking correction is not part of the saved route identity.
+	WalkOverride            Point              `json:"-"`
 	SkipPauseIfEquipped     *EquippedItemCheck `json:",omitempty"`
 	ProtectPoint            bool               `json:",omitempty"`
 	Floor, To, Radius, Item int
