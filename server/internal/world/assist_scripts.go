@@ -117,11 +117,11 @@ func (w *World) AssistCatalog(charID int) {
 			case caveCampaignID:
 				entry.Purpose += "。" + rebirthGuide[1].Text
 			case darkChainID:
+				entry.Reason = w.darkDepartureReason(e)
+				entry.StartAnyway = entry.Reason != "" && e.char.Trans < transMax
 				if e.char.Trans >= transMax-1 {
 					entry.Purpose = "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内接续，连做包含精灵王对话。" + rebirthDeliveryNote(e)
 					entry.Steps[1] = "核对二转长老宠、任务进度与碎片"
-					entry.Reason = w.rebirthRequirements(e, true)
-					entry.StartAnyway = entry.Reason != "" && e.char.Trans < transMax
 				} else {
 					entry.Purpose += " " + rebirthGuide[2].Text + rebirthDeliveryNote(e)
 				}

@@ -692,6 +692,7 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		w.Do(func() {
 			e := w.players[id]
 			e.char.Trans = trans
+			e.char.Level = 79
 			if trans == 5 {
 				e.char.Level = 100
 				e.char.SavePoints = 1
@@ -723,6 +724,9 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		for _, packet := range client.take() {
 			if list, ok := packet.(*proto.AssistCatalog); ok {
 				for _, row := range list.Scripts {
+					if trans == 0 && row.ID == darkChainID && (!strings.Contains(row.Reason, "80") || !row.StartAnyway) {
+						t.Error(row)
+					}
 					if trans == 5 && row.ID == darkChainID && (!strings.Contains(row.Reason, "雷尔下段") || !row.StartAnyway) {
 						t.Error(row)
 					}
@@ -742,4 +746,18 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 			t.Fatal(want)
 		}
 	}
+	w.Do(func() {
+		e := w.players[id]
+		e.setEventDone(176)
+		e.char.Points = 1
+		if reason := w.darkDepartureReason(e); !strings.Contains(reason, "属性点") {
+			t.Error(reason)
+		}
+		e.char.Trans = 0
+		e.char.Points = 0
+		if reason := w.rebirthPauseReason(e, true); reason != "" {
+			t.Error(reason)
+		}
+	})
+
 }

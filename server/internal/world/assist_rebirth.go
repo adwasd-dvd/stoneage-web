@@ -238,6 +238,38 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 	return entry
 }
 
+// Use the same ordering in the picker and on the first tick. Missing
+// guardians are allowed before the scripted capture floors.
+func (w *World) rebirthPauseReason(e *entity, chain bool) string {
+	if chain {
+		if hint := guardianStop(e); hint != "" {
+			return hint
+		}
+	}
+	if reason := w.rebirthRequirements(e, chain); reason != "" {
+		return reason
+	}
+	if e.char.Points > 0 {
+		return "请先分配剩余的属性点"
+	}
+	return ""
+}
+
+func (w *World) darkDepartureReason(e *entity) string {
+	if reason := w.rebirthPauseReason(e, true); reason != "" {
+		return reason
+	}
+	if e.floor == spiritKingFloor {
+		_, reason := w.characterRebirthReadiness(e)
+		return reason
+	}
+	_, step, reason := w.playerRebirthApproach(e)
+	if reason != "" {
+		return reason
+	}
+	return step.Blocked
+}
+
 func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 	rebirth := task.rebirth
 	defer func() { rebirth.approval = "" }()
@@ -245,18 +277,8 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "本次转生的等级或交付宠物已变更，请重新确认")
 		return
 	}
-	if rebirth.chain {
-		if hint := guardianStop(e); hint != "" {
-			w.pausePlayerAssistTask(e, hint)
-			return
-		}
-	}
-	if reason := w.rebirthRequirements(e, rebirth.chain); reason != "" {
+	if reason := w.rebirthPauseReason(e, rebirth.chain); reason != "" {
 		w.pausePlayerAssistTask(e, reason)
-		return
-	}
-	if e.char.Points > 0 {
-		w.pausePlayerAssistTask(e, "请先分配剩余的属性点")
 		return
 	}
 	if e.floor != spiritKingFloor {

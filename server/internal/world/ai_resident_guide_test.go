@@ -125,3 +125,11 @@ func TestResidentGuideRebirthSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentGuideCaveAliases(t *testing.T) {
+	for _, alias := range []string{"玄黄洞窟", "风之洞窟", "地之洞窟", "火之洞窟", "水之洞窟", "风之竖琴", "大地之羽", "自动解四洞", "碧清", "蓝洞", "红洞"} {
+		if got := rebirthTopic(alias + "怎么做？"); len(got) == 0 || got[0].Title != rebirthGuide[1].Title {
+			t.Error(alias, got)
+		}
+	}
+}
