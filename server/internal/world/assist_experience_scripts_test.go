@@ -343,6 +343,21 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if w.experienceUsage != want || revised.purchases != 2 || lesson.purchases != 2 {
 			t.Fatalf("post-revision totals: %+v, revised %d, previous %d", w.experienceUsage, revised.purchases, lesson.purchases)
 		}
+		// The next supply request has only the source script and its shortfall.
+		// The resident must discover the replacement without a version ID.
+		e.inv = &inventory{}
+		residentGold = e.char.Gold
+		if !w.prepareResidentScript(e, program, remedy) || e.assistTask == nil || e.assistTask.experienceScript != revised {
+			t.Fatal("resident did not automatically select the revised lesson")
+		}
+		runResidentSupply(t, w, e)
+		want.Resident.Purchased++
+		if e.assistTask != nil || residentGold-e.char.Gold != spec.Price || w.countItem(e, spec.Item) != 1 {
+			t.Fatal("automatic revision selection did not settle exactly one purchase")
+		}
+		if w.experienceUsage != want || revised.purchases != 3 || lesson.purchases != 2 {
+			t.Fatalf("automatic revision totals: %+v, revised %d, previous %d", w.experienceUsage, revised.purchases, lesson.purchases)
+		}
 		current := w.now()
 		w.now = func() time.Time { return current.Add(experienceScriptLifetime) }
 		if w.experienceScriptUsable(revised) {
