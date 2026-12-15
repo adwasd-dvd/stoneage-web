@@ -529,3 +529,42 @@ func TestResidentGateHoldLeavesOtherScriptsAlone(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentGateHoldAllowsSameRunRoundTrip(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		f := newGateBounceFixture(t, w)
+		f.bounce(t)
+		r, e := f.p.resident, f.e
+		exit, entry := r.circuit.leaveVillage[r.doorOffset], r.circuit.returnVillage[r.doorOffset]
+		program := &activities.Script{ID: "gate-round-trip", Title: "出村再返回", Category: "任务", Code: [][]string{
+			{"walkpos", strconv.Itoa(exit.x), strconv.Itoa(exit.y)}, {"waitmap", strconv.Itoa(fishingOutskirts)},
+			{"walkpos", strconv.Itoa(entry.x), strconv.Itoa(entry.y)}, {"waitmap", strconv.Itoa(fishingVillage)},
+			{"delay", "5000"}, {"end"},
+		}}
+		w.startResidentScript(e, program)
+		run := r.script
+		outside := false
+		for range 60 {
+			f.step()
+			if e.floor == fishingOutskirts {
+				outside = true
+			}
+			if outside && e.floor == fishingVillage {
+				if f.trial.gateScriptID != program.ID || !f.now.Before(f.trial.gateRecheck) {
+					t.Error("expected a tracked return within the hold")
+					return
+				}
+				f.step()
+				if run == nil || r.script != run {
+					t.Error("village hold interrupted an active round trip")
+				}
+				return
+			}
+		}
+		t.Errorf("round trip incomplete: outside=%v floor=%d", outside, e.floor)
+	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
+}

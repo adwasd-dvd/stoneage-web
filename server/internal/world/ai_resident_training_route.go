@@ -890,7 +890,7 @@ func (w *World) residentGateHeld(e *entity) bool {
 	}
 	// A restarted entry can repeat the same trip, but a different quest
 	// must remain free to use the village during the hold.
-	if r.script != nil && t.gateScriptID != "" && r.script.entryID == t.gateScriptID {
+	if r.script != nil && !r.script.crossedHeldGate && t.gateScriptID != "" && r.script.entryID == t.gateScriptID {
 		w.finishResidentScript(e, "出村后没有任务进展，村口等待结束前先暂停", false)
 	}
 	// An active script, a committed pet practice, or an accepted capture

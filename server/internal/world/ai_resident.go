@@ -1542,6 +1542,7 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 			for _, exit := range fishingCircuit.leaveVillage {
 				if x == exit.x && y == exit.y {
 					r.training.gateScriptID = r.script.entryID
+					r.script.crossedHeldGate = true
 					break
 				}
 			}
