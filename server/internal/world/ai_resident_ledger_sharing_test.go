@@ -141,7 +141,7 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
-		"late_receipt", "version_changed", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
+		"late_receipt", "version_changed", "replaced_script", "zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			settled := false
@@ -239,6 +239,13 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				case "version_changed":
 					p.Code[0][1] = "feather:2000"
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "replaced_script":
+					// Reloading identical code preserves the revision but retires the run's script.
+					reloaded := *p
+					w.aiActors.scripts[p.ID] = &reloaded
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "zero_before":
+					w.settleResidentSupplyStep(e, run, def.ID, 0)
 				case "wrong_item":
 					w.settleResidentSupplyStep(e, run, def.ID+1, 1)
 				case "unconfirmed_purchase":
@@ -251,7 +258,8 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					w.failResidentSupplyRun(e, run)
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
 					if bank.supply != nil || bank.supplyTries != 1 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
-						post.Failed != 0 || post.Succeeded != 0 || w.aiActors.spotDiag["experience:lead:fail"] != 0 {
+						post.Failed != 0 || post.Succeeded != 0 || post.Experience.Reliable ||
+						w.aiActors.spotDiag["experience:lead:fail"] != 0 || w.aiActors.spotDiag["experience:lead:good"] != 0 {
 						t.Fatalf("unverified trial affected the guide: failed=%d good=%d", post.Failed, post.Succeeded)
 					}
 					return
