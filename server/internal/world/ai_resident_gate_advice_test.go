@@ -156,13 +156,14 @@ func TestResidentGateDropsMovedCheckpointWithFullRoster(t *testing.T) {
 		dropped := w.aiActors.scriptResume.Dropped
 		now := w.now()
 		w.now = func() time.Time { return now }
-		r.training.gateLayover, r.training.gateRecheck = true, now
+		// A lower-tier retry can be due immediately after a successful recheck.
+		r.training.gateLayover, r.training.gateRecheck = true, now.Add(-time.Second)
 		if w.resumeResidentScript(e) || r.scriptCheckpoint != nil || w.aiActors.scriptResume.Dropped != dropped+1 {
 			t.Error("full roster hid the invalid checkpoint")
 			return
 		}
 		w.stepResidentGateLayover(e)
-		if r.training.gateLayover && !r.training.gateRecheck.After(now) {
+		if r.training.gateRecheck.Before(now) {
 			t.Error("village route recheck still blocked")
 		}
 	})
