@@ -576,19 +576,32 @@ function referenceOnly(entry) {
   return oldTransit.has(entry.id) || /尚未开放给真人|旧服.*没有对应|旧脚本在渔村.*菜单/.test(entry.reason || "");
 }
 
+// Build the picker and search index from the same roles. A single route
+// can serve several quests, and a preparation script can be its own goal.
+const taskMembers = new Map();
+const scriptTasks = new Map();
+for (const group of taskGroups) {
+  const choices = new Map();
+  const add = (ids, role) => {
+    for (const id of ids || []) choices.set(id, role);
+  };
+  if (group.main) add([group.main], group.parts ? "连做" : "目标");
+  add(group.approach, "带路");
+  add(group.parts, "单段");
+  add(group.prep, "准备");
+  add(group.routes, "带路");
+  add(group.finish, "单段");
+  taskMembers.set(group, choices);
+  for (const [id, role] of choices) {
+    if (!scriptTasks.has(id)) scriptTasks.set(id, []);
+    scriptTasks.get(id).push({ group, role });
+  }
+}
+
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
   const fixed = taskGroups.flatMap(group => {
-    const choices = new Map();
-    const add = (ids, role) => {
-      for (const id of ids || []) if (available.has(id)) choices.set(id, role);
-    };
-    if (group.main) add([group.main], group.parts ? "连做" : "目标");
-    add(group.approach, "带路");
-    add(group.parts, "单段");
-    add(group.prep, "准备");
-    add(group.routes, "带路");
-    add(group.finish, "单段");
+    const choices = new Map([...taskMembers.get(group)].filter(([id]) => available.has(id)));
     if (!choices.size) return [];
     const target = choices.has(group.main) ? group.main : "";
     const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
@@ -692,16 +705,21 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const target = taskGroups.find(g => g.main === entry.id || g.approach?.includes(entry.id) || (g.approach && g.parts?.includes(entry.id)));
-    const related = taskGroups.find(g => g.ordered && (g.parts?.includes(entry.id) || g.finish?.includes(entry.id)));
-    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
+    const tasks = referenceOnly(entry) ? [] : scriptTasks.get(entry.id) || [];
+    const target = tasks.find(({ group }) => group.main === entry.id)?.group;
+    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", target?.title, target?.aliases, ...(stage || [])].join(" "));
     if (terms.length && !terms.every((term) => name.includes(term))) {
-      const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
-        ...(entry.needs ?? []), ...(entry.produces ?? []),
-        ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
-      ].join(" "));
-      if (!terms.every((term) => text.includes(term))) return false;
-      score.set(entry, 100);
+      const related = normalize(tasks.map(({ group, role }) => [group.title, group.aliases, role].join(" ")).join(" "));
+      if (terms.every(term => name.includes(term) || related.includes(term))) {
+        score.set(entry, 50);
+      } else {
+        const text = normalize([name, related, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+          ...(entry.needs ?? []), ...(entry.produces ?? []),
+          ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
+        ].join(" "));
+        if (!terms.every((term) => text.includes(term))) return false;
+        score.set(entry, 100);
+      }
     }
     const order = stage && (category === "转生" || folder || terms.length)
       ? rebirthOrder.indexOf(entry.id) : 10 + scriptAvailability(entry).rank;
