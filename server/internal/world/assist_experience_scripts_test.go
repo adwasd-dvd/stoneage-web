@@ -97,13 +97,15 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
 			t.Fatal("purchase started without panel confirmation")
 		}
-		// Both buyers accept the lesson one tick before expiry. The counter
-		// must recheck it before charging, without recording a shop rejection.
-		checkExpiry := func(buyer *entity) {
+		// Change one eligibility condition between confirmation and checkout.
+		// Neither buyer should pay or record a rejection against the lesson.
+		checkStaleOrder := func(buyer *entity, cause string) {
 			t.Helper()
 			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
-			expires := w.now().Add(time.Second)
-			lesson.verified = expires.Add(-experienceScriptLifetime)
+			checkout := w.now().Add(time.Second)
+			if cause == "expiry" {
+				lesson.verified = checkout.Add(-experienceScriptLifetime)
+			}
 			var task *playerAssistTask
 			if isResident(buyer) {
 				hold, reply := w.holdResidentAssist(buyer, command, lesson.program.Title)
@@ -111,36 +113,43 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 					t.Fatalf("resident refused valid lesson: %s", reply.Detail)
 				}
 				task = hold.task
-				runResidentSupply(t, w, buyer)
 			} else {
 				run, reply := w.startAssistTask(buyer, command)
 				if run == nil {
 					t.Fatalf("player refused valid lesson: %s", reply.Detail)
 				}
 				task = run
-				w.now = func() time.Time { return expires }
+			}
+			code := program.Code
+			if cause == "source revision" {
+				program.Code = [][]string{{"useitem", item.Name}, {"waitmap", "3000"}, {"end"}}
+			}
+			if isResident(buyer) {
+				runResidentSupply(t, w, buyer)
+			} else {
+				w.now = func() time.Time { return checkout }
 				w.stepCareSupply(buyer, task)
 			}
-			// Checkout uses one message for several causes. Isolate expiry by
-			// restoring only the verification time at the same checkout tick.
-			if !w.now().Equal(expires) || w.experienceScriptUsable(lesson) {
-				t.Fatalf("expected unusable lesson at expiry, got time offset %v", w.now().Sub(expires))
+			// Restore only the changed condition at the same checkout tick.
+			if !w.now().Equal(checkout) || w.experienceScriptUsable(lesson) {
+				t.Fatalf("%s: expected unusable lesson at checkout, time offset %v", cause, w.now().Sub(checkout))
 			}
-			lesson.verified = verified
+			program.Code, lesson.verified = code, verified
 			if !w.experienceScriptUsable(lesson) {
-				t.Fatal("lesson still unusable after restoring verification time")
+				t.Fatalf("%s: lesson still unusable after restoration", cause)
 			}
 			if result := task.result(); result.Reason != assistReasonFailed || result.Detail != "经验、商店报价或可用预算已变化，请重新核对" {
-				t.Fatalf("unexpected expiry feedback: %+v", result)
+				t.Fatalf("%s: unexpected feedback: %+v", cause, result)
 			}
 			if task.state != "stopped" || buyer.assistTask != nil || buyer.char.Gold != gold || w.countItem(buyer, spec.Item) != 0 {
-				t.Fatalf("expired order did not stop cleanly: %+v", task.result())
+				t.Fatalf("%s: order did not stop cleanly: %+v", cause, task.result())
 			}
 			if w.experienceUsage != usage || lesson.failures != 0 || lesson.residentFailures != 0 {
-				t.Fatal("expired order counted as a checkout")
+				t.Fatalf("%s counted as a checkout", cause)
 			}
 		}
-		checkExpiry(human)
+		checkStaleOrder(human, "expiry")
+		checkStaleOrder(human, "source revision")
 		// The buyer's funds changed after confirmation, before the native call.
 		unfunded, reply := w.startAssistTask(human, command)
 		if unfunded == nil {
@@ -178,7 +187,8 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
 			t.Fatal("could not return the resident to the shop")
 		}
-		checkExpiry(e)
+		checkStaleOrder(e, "expiry")
+		checkStaleOrder(e, "source revision")
 		// Neither an empty budget nor a changed quote tries the lesson.
 		for _, stop := range []string{"budget", "quote", "bag"} {
 			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
