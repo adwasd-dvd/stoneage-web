@@ -134,7 +134,7 @@ export class PetSkillShop {
   draw(ui: Ui, esc: boolean, gold: number, pets: PetInfo[], send: (data: string) => void) {
     if (!this.win) return;
     ui.hitBox(0, 0, 800, 600, "modal-block", false);
-    if (esc) { this.close(); return; }
+    if (esc) { if (this.canned) send("-1"); this.close(); return; }
     switch (this.step) {
       case "list": this.drawList(ui, gold); break;
       case "pet": this.drawPets(ui, pets); break;

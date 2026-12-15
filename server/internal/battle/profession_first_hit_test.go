@@ -127,13 +127,28 @@ func TestProfessionStoneParalysisFollowsBattleAttack(t *testing.T) {
 			var events []Event
 			b.useProfessionSkill(a, Command{Kind: Profession, Target: target.Slot, ProfessionRank: rank,
 				ProfessionSkill: &data.ProfessionSkill{ID: id, Name: "职业", Options: "毒|前|成%0|回%5"}}, &events)
+			if id == 42 {
+				first := firstStrike(t, events)
+				if first.Status == StParalysis {
+					t.Fatalf("chaos first strike paralysed: %+v", first)
+				}
+				if first.Damage <= 0 {
+					continue
+				}
+				for _, hit := range events {
+					if hit.Kind == Attack && hit.Target == target.Slot && hit.Status == StParalysis && hit.Damage > 0 {
+						return target.status[StParalysis] > 0
+					}
+				}
+				continue
+			}
 			if target.status[StParalysis] > 0 {
 				return true
 			}
 		}
 		return false
 	}
-	for _, id := range []int{23, 24} {
+	for _, id := range []int{23, 24, 42} {
 		if !paralysed(id, 10) {
 			t.Errorf("skill %d: BATTLE_Attack strike never paralysed", id)
 		}
@@ -164,4 +179,46 @@ func TestProfessionDoubleAttackDividesFistDamage(t *testing.T) {
 	if whole < 100 || split < whole/4-1 || split > whole/4+1 {
 		t.Fatalf("fist double attack: one hit %d, four-way split %d", whole, split)
 	}
+}
+
+// Chaos rolls new targets for BATTLE_Attack after the profession strike.
+// Only count a redirect when the protected fighter was selected again.
+func TestProfessionChaosFollowUpUsesGuardian(t *testing.T) {
+	for seed := uint64(1); seed <= 40; seed++ {
+		b := New(rnd(seed))
+		a := &Fighter{Slot: 0, Player: true, Level: 50, HP: 500, MaxHP: 500, Atk: 400, FixAtk: 400, Weapon: -1}
+		target := &Fighter{Slot: 12, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
+		guardian := &Fighter{Slot: 13, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
+		for _, f := range []*Fighter{a, target, guardian} {
+			b.Add(f)
+		}
+		b.guardian = map[int]int{target.Slot: guardian.Slot}
+		var events []Event
+		b.useProfessionSkill(a, Command{Kind: Profession, Target: target.Slot,
+			ProfessionSkill: &data.ProfessionSkill{ID: 42, Name: "混乱攻击"}}, &events)
+		if len(events) != 4 || events[0].Kind != StatChange {
+			t.Fatalf("unexpected chaos sequence: %+v", events)
+		}
+		first := events[1]
+		if first.Damage <= 0 {
+			continue
+		}
+		redirected, damage := false, 0
+		for _, hit := range events[2:] {
+			damage += hit.Damage
+			if hit.Target == target.Slot && hit.Damage > 0 {
+				if hit.Guardian != guardian.Slot {
+					t.Fatalf("unprotected follow-up: %+v", hit)
+				}
+				redirected = true
+			}
+		}
+		if first.Guardian != -1 || target.MaxHP-target.HP != first.Damage || guardian.MaxHP-guardian.HP != damage {
+			t.Fatalf("target HP %d, guardian HP %d: %+v", target.HP, guardian.HP, events)
+		}
+		if redirected {
+			return
+		}
+	}
+	t.Fatal("no landed follow-up on protected fighter")
 }

@@ -1,3 +1,5 @@
+import { ScriptHelp } from "./assist_help.js";
+
 const labels = { train: "练级", capture: "抓宠", route: "路线" };
 const initial = {
   mode: "train", hp: 30, name: "", level: 1, captureHp: 45,
@@ -5,8 +7,73 @@ const initial = {
   points: [],
   route: "# walkpos X Y\n# waitmap 楼层号\nencounter 1\nwaitbattle\nend",
 };
-const defaultPolicy = { reduce: true, stationary: true, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
-  healHP: 65, petHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
+const recoveryKinds = [["fieldSpiritKey", "恢复精灵"], ["fieldHPKey", "补血道具"], ["fieldMPKey", "回气道具"]];
+
+export function recoveryChoices(items, key) {
+  const choices = new Map();
+  for (const item of items) {
+    const id = item[key];
+    if (!id || choices.has(id)) continue;
+    const label = key === "fieldSpiritKey"
+      ? [item.magic, item.name, `耗气 ${item.magicMp ?? 0}`, item.magicMemo]
+      : [item.name, item.memo];
+    const spirit = key === "fieldSpiritKey";
+    choices.set(id, { key: id, itemID: item.id, name: spirit ? item.magic : item.name,
+      memo: (spirit ? item.magicMemo : item.memo) ?? "", label: label.filter(Boolean).join(" · ") + ` (#${item.id})` });
+  }
+  return [...choices.values()];
+}
+
+// A search narrows the list only. Exact selectors use the same name and
+// description fields as bindRecoveryChoices, including the magic on gear.
+export function matchesSupply(choice, query) {
+  if (!query.trim()) return true;
+  return query.split("|").some(part => {
+    const text = part.trim();
+    if (!text) return false;
+    // Only an explicit ? enables substring search within specific fields.
+    // Keep #123 as a label search for an item number.
+    const partial = /^(?:(\d+)@)?\?([^#]*)(?:#(.*))?$/u.exec(text);
+    if (partial) {
+      const [, id, name, memo = ""] = partial;
+      return !!(name || memo) && (!id || Number(id) === choice.itemID) &&
+        (choice.name ?? "").includes(name) && choice.memo.includes(memo);
+    }
+    const exact = /^(?:(\d+)@)?([^@#]+)(?:#(.*))?$/u.exec(text);
+    if (exact && (exact[1] || exact[3] !== undefined)) {
+      return (!exact[1] || Number(exact[1]) === choice.itemID) &&
+        exact[2] === choice.name && (exact[3] === undefined || exact[3] === choice.memo);
+    }
+    const label = choice.label.toLowerCase();
+    return text.toLowerCase().split(/\s+/u).every(word => label.includes(word));
+  });
+}
+
+// Older clients read this same record. Leave restricted channels off
+// for them and restore their opt-in only on clients that enforce filters.
+export function storedRecoveryPolicy(policy) {
+  const saved = { ...policy };
+  saved.cappedMedicine = !!(policy.medicine && policy.limitMedicineHP);
+  saved.limitedMedicine = !!(policy.medicine && !saved.cappedMedicine && (policy.fieldHPKey || policy.fieldMPKey));
+  saved.limitedSpirits = !!(policy.spirits && policy.fieldSpiritKey);
+  if (saved.cappedMedicine || saved.limitedMedicine) saved.medicine = false;
+  if (saved.limitedSpirits) saved.spirits = false;
+  return saved;
+}
+
+export function restoreRecoveryPolicy(saved) {
+  if (!saved) return {};
+  if (saved.limitedMedicine && (saved.fieldHPKey || saved.fieldMPKey)) saved.medicine = true;
+  if (saved.limitedSpirits && saved.fieldSpiritKey) saved.spirits = true;
+  if (saved.cappedMedicine && saved.limitMedicineHP) saved.medicine = true;
+  delete saved.cappedMedicine;
+  delete saved.limitedMedicine;
+  delete saved.limitedSpirits;
+  return saved;
+}
+
+const defaultPolicy = { reduce: true, stationary: true, protectPoint: false, recovery: false, autoFlee: false, medicine: true, spirits: true, waterBreath: false,
+  limitMedicineHP: false, medicineHP: 40, petMedicineHP: 40, healHP: 65, petHP: 70, separateRideHP: false, rideHP: 70, keepMP: 25, pauseEncounterHP: 0, resumeEncounterHP: 85, combatLog: true,
   petSwap: false, petSwapHP: 30, petSwapLoyalty: 60, petSwapDown: true, petSwapRide: false };
 const battleModes = { manual: "手动战斗", auto: "自动战斗", quick: "快速战斗" };
 const actionLabels = {
@@ -56,7 +123,7 @@ const instructions = {
   encounter: ["hunt", 1, 100], waitbattle: ["battle", 0, 0], end: ["stop", 0, 0],
 };
 const aliases = {
-  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end",
+  "走到": "walkpos", "等待地图": "waitmap", "遇敌": "encounter", "等待战斗": "waitbattle", "停止": "end", "丢弃道具": "dropitem",
   "movement.walk_to": "walkpos", "movement.take_exit": "chmap", "movement.wait_map": "waitmap",
   "movement.wait_position": "waitpos", "combat.encounter_rounds": "encounter", "combat.wait_end": "waitbattle", "flow.finish": "end",
 };
@@ -70,6 +137,14 @@ export function parseRoute(source) {
     if (!text) continue;
     const [word, ...args] = text.split(/[\s,]+/);
     const name = Object.hasOwn(aliases, word) ? aliases[word] : word.toLowerCase();
+    if (name === "dropitem") {
+      // dropitem 名称[|名称…]（别名 丢弃道具）：把道具栏里名字与其中一个名称完全相同的道具整格丢掉，
+      // 不做部分匹配（「石」不会丢「石斧」）。与面板共用丢弃队列，不再确认；队列被停止或服务端不接受时脚本报失败。
+      const names = text.slice(word.length).trim().split("|").map((part) => part.trim()).filter(Boolean);
+      if (!names.length || names.some((part) => /[\s,]/.test(part))) throw new Error(`第 ${line} 行：「${name}」参数有误`);
+      steps.push({ op: "drop", args: [], names, line, text });
+      continue;
+    }
     const spec = Object.hasOwn(instructions, name) && instructions[name];
     if (!spec) throw new Error(`第 ${line} 行：未知指令「${name}」`);
     const [op, count, max] = spec;
@@ -85,6 +160,19 @@ export function parseRoute(source) {
   }
   if (!steps.length || steps.length > 50) throw new Error("请输入 1 至 50 条路线指令");
   return steps;
+}
+
+// routeFingerprint identifies a route by what its steps do (instruction,
+// arguments and map), so a checkpoint is never resumed on a route whose
+// steps were rewritten under the same ID (#659). FNV-1a, 32 bits.
+export function routeFingerprint(steps) {
+  const text = steps.map((step) => [step.op, ...step.args, ...(step.names ? [JSON.stringify(step.names)] : []), step.floor ?? ""].join(" ")).join("\n");
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${steps.length}:${hash.toString(16).padStart(8, "0")}`;
 }
 
 // floorLabel names a floor for the player: the current map's name, a map
@@ -201,7 +289,7 @@ export function scriptContractView(entry) {
 export function scriptGapView(entry) {
   const gaps = (entry?.gaps ?? []).map((gap) => ({
     ...gap,
-    count: gap.kind === "item" && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
+    count: ["item", "bag", "pet_slot"].includes(gap.kind) && gap.need > 0 ? `需要 ${gap.need}，现有 ${gap.have ?? 0}` : "",
     source: gap.buyable ? "可自动补齐" : gap.kind === "item" ? "需自行获取" : "",
   }));
   const fill = entry?.fillItems?.length
@@ -224,12 +312,402 @@ function element(tag, text, parent, attributes = {}) {
   return node;
 }
 
+// The inventory starts after nine equipment slots. Use one-based labels
+// for players and keep the original protocol slots for every request.
+export function itemDisplayName(item, items) {
+  const duplicate = items.some(other => other.slot !== item.slot && other.name === item.name);
+  if (!duplicate) return item.name;
+  const where = item.slot < 9 ? `装备 ${item.slot + 1}` : `背包 ${item.slot - 8}`;
+  return `${item.name}（${where}）`;
+}
+
+function itemHint(item, action) {
+  return [action, item.memo, item.params, item.magicMemo].filter(Boolean).join("\n");
+}
+
+// itemActionKind mirrors the item window's double click (items.ts click /
+// useItem): an equipped item comes off, a bag equipment piece goes on, a
+// usable item is used on the character or, for "self or pet" items, on a
+// chosen target. Battle-only items, pet equipment (it needs a pet picked in
+// the item window) and jigsaw pieces get no button.
+function dropIdentity(item) {
+  return JSON.stringify({ ...item, pile: 0 });
+}
+
+export function itemActionKind(item, status) {
+  if (item.slot < 9) return "unequip";
+  if (item.type >= 29 && item.type <= 37) return "";
+  if (!status?.trans && item.level > (status?.level ?? 1)) return "";
+  if (item.equip >= 0) return "equip";
+  if (!item.usable || item.field === 1 || item.image >= 25150 && item.image <= 25240) return "";
+  const target = item.target % 100;
+  return target === 0 ? "use" : target === 1 ? "useOn" : "";
+}
+
+// Pet status squares on the 人物 tab (#623, owner layout 2026-12-11). The
+// server keeps the native states: the battle pet (lssproto_KS), standby
+// (lssproto_SPET, 待), rest (休), the ride pet (FAMILY_RidePet) and a pet
+// away with mail. 战骑 is the battle pet that is also ridden.
+const petStatusLabels = { battleRide: "战骑", battle: "战", ride: "骑", standby: "待", rest: "休", mail: "邮" };
+const petStatusNames = { battleRide: "出战并乘骑", battle: "出战", ride: "乘骑", standby: "待命", rest: "休息", mail: "邮件中" };
+
+export function petStatus(pet, pets) {
+  if (pet.state === "mail") return "mail";
+  const fights = pets?.battle === pet.slot, rides = pets?.ride === pet.slot;
+  if (fights && rides) return "battleRide";
+  if (fights) return "battle";
+  if (rides) return "ride";
+  return pet.state === "standby" ? "standby" : "rest";
+}
+
+// The server ranks zero-based pet slots. Never persist a pet name or
+// silently convert a string or null from local storage into a slot.
+function preferredSlots(order) {
+  return Array.isArray(order) ? [...new Set(order.filter(slot => Number.isInteger(slot) && slot >= 0 && slot < 5))] : [];
+}
+
+function standbyLimits({ petSwapHP, petSwapLoyalty }) {
+  return {
+    hp: petSwapHP > 0 ? Math.min(100, petSwapHP + 20) : 50,
+    loyalty: petSwapLoyalty > 0 ? Math.min(100, petSwapLoyalty + 10) : 0,
+  };
+}
+
+export function standbyHint(pet, policy) {
+  const { hp, loyalty } = standbyLimits(policy);
+  if (!(pet.maxHp > 0)) return "等待体力数据";
+  const missing = Math.ceil(hp * pet.maxHp / 100) - (pet.hp ?? 0);
+  const gap = loyalty - (pet.loyalty ?? 0);
+  const needs = [];
+  if (missing > 0) needs.push(`体力差 ${missing}`);
+  if (gap > 0) needs.push(`忠诚差 ${gap}`);
+  return needs.join(" · ") || (loyalty ? "体力、忠诚达标" : "体力达标");
+}
+
+// petCycle is the order a click walks through, by what the other pets
+// hold: with no battle and no ride pet a rideable pet goes 休 → 待 → 战 →
+// 骑 → 战骑 → 休 and another 休 → 待 → 战 → 休; once another pet fights
+// the rest go 休 → 待 → 骑 → 休 (休 → 待 → 休 when they cannot be ridden);
+// once another pet is ridden 休 → 待 → 战 → 休; with both taken 休 → 待 → 休.
+// A status this pet cannot take now (an egg, a fallen pet, no ride
+// permission, four pets already waiting) is skipped.
+export function petCycle(pet, pets) {
+  const list = pets?.pets ?? [];
+  const otherBattle = pets?.battle >= 0 && pets.battle !== pet.slot;
+  const otherRide = pets?.ride >= 0 && pets.ride !== pet.slot;
+  const rideable = pets?.ride === pet.slot || (pet.rideInfo ? pet.rideInfo === "ok" : !!pet.rideable && pet.loyalty >= 100);
+  let cycle;
+  if (otherBattle && otherRide) cycle = ["rest", "standby"];
+  else if (otherBattle) cycle = rideable ? ["rest", "standby", "ride"] : ["rest", "standby"];
+  else if (otherRide) cycle = ["rest", "standby", "battle"];
+  else cycle = rideable ? ["rest", "standby", "battle", "ride", "battleRide"] : ["rest", "standby", "battle"];
+  const egg = !!pet.egg;
+  const waiting = list.filter((it) => it.slot !== pet.slot && it.state === "standby" &&
+    it.slot !== pets?.battle && it.slot !== pets?.ride).length;
+  return cycle.filter((status) => status === "rest" ||
+    !egg && (status !== "standby" || waiting < 4) && (!status.startsWith("battle") || pet.hp > 0));
+}
+
+export function nextPetStatus(pet, pets) {
+  const cycle = petCycle(pet, pets);
+  const at = cycle.indexOf(petStatus(pet, pets));
+  return cycle[(at + 1) % cycle.length];
+}
+
+// petTransition lists the native requests that take the pet from its
+// status to the wanted one. The server refuses the ride pet as the battle
+// pet (lssproto_KS), so 战骑 is reached by fighting first and mounting
+// after (the kept "卡骑战" order); getting off comes first. A pet that
+// loses the battle or ride role to this one is put on standby (待).
+export function petTransition(pet, pets, wanted) {
+  const from = petStatus(pet, pets);
+  if (!wanted || wanted === from || from === "mail") return [];
+  const slot = pet.slot;
+  const wasBattle = from.startsWith("battle"), wasRide = from === "ride" || from === "battleRide";
+  const wantBattle = wanted.startsWith("battle"), wantRide = wanted === "ride" || wanted === "battleRide";
+  const steps = [];
+  const displacedRide = wantRide && pets?.ride >= 0 && pets.ride !== slot ? pets.ride : -1;
+  const displacedBattle = wantBattle && pets?.battle >= 0 && pets.battle !== slot ? pets.battle : -1;
+  const dismount = wasRide && (!wantRide || wantBattle && !wasBattle);
+  if (dismount || displacedRide >= 0) steps.push(["PetRide", -1]);
+  if (wantBattle && !wasBattle) steps.push(["PetState", slot, "battle"]);
+  else if (!wantBattle && wanted === "standby") steps.push(["PetState", slot, "standby"]);
+  else if (!wantBattle && (wasBattle || from === "standby" || wanted === "rest")) steps.push(["PetState", slot, "rest"]);
+  if (wantRide && (!wasRide || dismount)) steps.push(["PetRide", slot]);
+  if (displacedBattle >= 0) steps.push(["PetState", displacedBattle, "standby"]);
+  if (displacedRide >= 0 && displacedRide !== displacedBattle) steps.push(["PetState", displacedRide, "standby"]);
+  return steps;
+}
+
 // catalogListed decides whether the panel lists a catalogue entry. An entry
 // blocked only by gaps the panel can fill, or may start without, stays in
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
   return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+}
+
+function levelWarning(entry) {
+  return entry.gaps?.some((gap) => gap.kind === "level_low") || /等级|\d\s*级/.test(entry.reason);
+}
+
+function preparationText(entry) {
+  const { gaps } = scriptGapView(entry);
+  const lines = gaps.map((g) => [g.name, g.count, g.remedy].filter(Boolean).join(" · "));
+  if (!lines.length) lines.push(...(entry.missing ?? []));
+  return [`「${scriptLabel(entry)}」`, entry.progress, entry.reason, ...lines].filter(Boolean).join("\n");
+}
+
+function confirmAttempt(entry) {
+  const names = (entry.gaps ?? []).map((gap) => gap.name).filter(Boolean).join("、");
+  const warning = levelWarning(entry)
+    ? `等级提醒：${entry.reason}\n可以先出发，游戏仍会检查任务条件。`
+    : names ? `还缺：${names}。\n途中需要时会暂停并说明怎么补。` : entry.reason;
+  if (entry.gaps?.some((g) => ["bag", "pet_slot"].includes(g.kind))) {
+    return confirm(preparationText(entry) + "\n建议先整理空位。不会自动丢弃道具或宠物，途中可能需要暂停整理。仍然开始？");
+  }
+  return confirm(`「${entry.title}」\n${warning}\n仍然开始？`);
+}
+
+function scriptAvailability(entry) {
+  if (!entry.reason) return { rank: 0, label: "可运行" };
+  if (entry.fillItems?.length) return { rank: 1, label: "可先补齐" };
+  if (entry.startAnyway) return { rank: 1, label: levelWarning(entry) ? "等级不足，可尝试" : "可带缺项开始" };
+  if (entry.native && entry.gaps?.length) return { rank: 2, label: "查看准备条件" };
+  return { rank: 3, label: "暂不可运行" };
+}
+
+// Presentation only. The server's ID, eligibility, costs and progress remain authoritative.
+const rebirthSteps = new Map([
+  ["quest:adult-rite", ["成人仪式", "成人礼（成人仪式）", "成年礼"]],
+  ["quest:elemental-caves", ["转生四洞", "四大精灵洞窟连做", "四洞 四大洞 四大洞穴 自动解四洞"]],
+  ["quest:genou-cave", ["转生四洞", "玄黄洞窟（风洞）", "四大洞 风之竖琴 风之洞窟"]],
+  ["quest:ruri-cave", ["转生四洞", "琉璃洞窟（地洞）", "四大洞 大地之羽 地之洞窟"]],
+  ["quest:shinku-cave", ["转生四洞", "深红洞窟（火洞）", "四大洞 红洞 火之洞窟"]],
+  ["quest:hekisei-cave", ["转生四洞", "碧青洞窟（水洞）", "四大洞 蓝洞 碧清 水之洞窟"]],
+  ["native-dark-rebirth", ["漆黑洞穴", "漆黑洞穴连做 · 守护兽到精灵王", "黑洞 漆黑洞窟 人物转生"]],
+  ["quest:dark-cave-entry", ["漆黑洞穴", "漆黑洞窟 · 入洞", "黑洞"]],
+  ["quest:dark-cave-maze", ["漆黑洞穴", "漆黑洞窟 · 迷宫", "黑洞"]],
+  ["quest:dark-cave-upper", ["漆黑洞穴", "漆黑洞窟 · 深处", "黑洞"]],
+  ["native-character-rebirth", ["精灵王", "精灵王 · 人物转生", "角色转生"]],
+]);
+const rebirthOrder = [...rebirthSteps.keys()];
+const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
+
+// Group only known server IDs. A shortcut selects a target, never starts a
+// script or supplies consent. A route is not a substitute for a missing quest.
+const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
+const dreamEntrance = "s2-a92af8604141-night874";
+const dreamMaze = "s2-a92af8604141-maze874";
+const dreamDay = "s2-dde9cbd97260-day874";
+const dreamHandoff = "连做会直接经过老人，不停下接任务。若还没领取「先见之光」，请取消，先带路到老人处，再选「向老人领取先见之光」或手动对话。已有先见之光或只需带路，确认继续带路？";
+const dreamLabels = new Map([
+  ["s2-a92af8604141-walk874", "梦幻洞窟 · 福村直达村中的老人"],
+  ["s2-a92af8604141", "梦幻洞窟 · 福村到巫女（可选）"],
+  ["s2-a92af8604141-p19", "梦幻洞窟 · 巫女处到村中的老人"],
+  [dreamEntrance, "梦幻洞窟 · 老人处到夜间洞口"],
+  [dreamMaze, "梦幻洞窟 · 夜间洞口到守卫"],
+  [dreamDay, "梦幻洞窟 · 老人处经日间洞口到守卫"],
+]);
+const taskGroups = [
+  { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze, dreamDay],
+    finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
+    hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。日间从老人处直达守卫，夜间分两段带路。两条路线都停在守卫前。日夜均可按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
+  { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
+    hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
+  { title: "成人仪式", main: "quest:adult-rite" },
+  { title: "四大精灵洞窟", main: "quest:elemental-caves", aliases: "四大洞 四洞",
+    parts: ["quest:genou-cave", "quest:ruri-cave", "quest:shinku-cave", "quest:hekisei-cave"],
+    hint: "连做会跳过已完成的洞窟，也可单选一洞。" },
+  { title: "漆黑洞穴与精灵王", main: "native-dark-rebirth", aliases: "漆黑洞窟 守护兽",
+    parts: ["quest:dark-cave-entry", "quest:dark-cave-maze", "quest:dark-cave-upper", "native-character-rebirth"],
+    hint: "连做缺守护兽时会暂停，交宠前再确认。已备齐也可选人物转生。" },
+  { title: "英雄岛 · 四圣石与金虎", main: "quest:hero-island-campaign", aliases: "金格萨贝鲁",
+    parts: ["quest:hero-shell", "quest:hero-island-entry", "quest:hero-island-rescue", "quest:hero-water-stone",
+      "quest:hero-wind-stone", "quest:hero-fire-stone", "quest:hero-four-stones"],
+    prep: ["quest:forestry-permit", "quest:hero-kamei-pole"],
+    hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
+  // Keep handoffs in story order, even if a later route is closer.
+  { title: "金飞航空", handoff: "airline", ordered: true, routes: [
+    "s2-a8e86cb82e2b-walk828", "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
+    "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
+    hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
+  { title: "红暴任务", handoff: "red-rex", ordered: true, parts: ["quest:hero-island-rescue", "quest:hero-water-stone", "quest:hero-fire-stone"], routes: [
+    "s2-dff4ea3ecc0e", "s2-eb5a6bc1d187", "s2-11a8c1c282ae", "s2-07e5407727dd", "s2-3e6d2af1dcb6"],
+    hint: "寻找失踪的孙女可做到龙王。涛之圣石可接公文任务，炎之圣石可接换钥匙与乘机。带路段到站即停。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
+  { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
+    routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
+  { title: "哥亚山领宠", main: "quest:goaya" },
+  { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证" },
+  { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
+  { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
+  { title: "精灵王后传 · 天空岛", parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
+      "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"],
+    routes: ["s2-67642837bffc", "s2-439915c9a12b-walk828", "s2-47740723ff42-walk828",
+      "s2-96fa283747f4-walk828", "s2-864e072cc5ae-walk828"],
+    hint: "进入对应区域再选带路。到守护者附近后手动挑战，暗之界请先过门。" },
+  { title: "封印之间", routes: ["s2-4692bcf73b25", "s2-bb076ffd7c36-walk828"],
+    hint: "福村方向的带路只到地图 40。请自行到迷宫一层，再选迷宫路线。" },
+  { title: "水城水怪", parts: ["assa-06da460b2694"], routes: ["s2-28d8865ed810-walk828",
+      "assa-ef0461910e30", "s2-44976d419fdf-walk828", "s2-a30de9367608"],
+    hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
+  { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
+  { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
+  { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
+  { title: "动物园", routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
+  { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
+  { title: "伊甸五城步行", routes: [
+    "s2-ecae96cced88", "s2-8435b20d0ee5", "s2-f69120f869c8", "s2-c519c02a6f7e",
+    "s2-a4d8c2aa6409", "s2-909c056a99c3", "s2-cd27f8f0b167", "s2-9ac94c2c60fe",
+    "s2-139671017398", "s2-2cc41078f457", "s2-c81ada6a89a5",
+    "s2-a09804d59626", "s2-b9ddb26bdf8a", "s2-c560f03b63b3", "s2-4deff8787978",
+    "s2-ba94ae3d1061", "s2-bc46fd818154", "s2-076ed88aadf9", "s2-b77b5cbb4bd9",
+    "s2-0ee8e6770b21", "s2-ccb7b395f20a", "s2-1adba205b340", "s2-cb08f04eb095",
+    "s2-1caf1e01949e", "s2-ec10d037a2a1", "s2-1eb74037030e", "s2-f16529725b7c",
+    "s2-58204c3c9200", "s2-59b97a9e4281", "s2-52bb2d88cf3e", "s2-21e2d7658c39",
+    "s2-a6fffcc57fd9", "s2-bdf99a120198", "s2-4d8b06b90f22", "s2-8890697e6396",
+    "s2-c2192af2404d", "s2-819b232fd18a", "s2-5975859a636d", "s2-56439b1c05de",
+  ],
+    hint: "按出发城市选步行路线，不调用传送大师。请先查看起点和落点。" },
+];
+
+const oldTransit = new Set(["assa-e52e9359865f", "assa-f19bc9d56fef"]);
+function referenceOnly(entry) {
+  return oldTransit.has(entry.id) || /尚未开放给真人|旧服.*没有对应|旧脚本在渔村.*菜单/.test(entry.reason || "");
+}
+
+export function taskChoices(catalog, handoffs = []) {
+  const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
+  const fixed = taskGroups.flatMap(group => {
+    const choices = new Map();
+    const add = (ids, role) => {
+      for (const id of ids || []) if (available.has(id)) choices.set(id, role);
+    };
+    if (group.main) add([group.main], group.parts ? "连做" : "目标");
+    add(group.approach, "带路");
+    add(group.parts, "单段");
+    add(group.prep, "准备");
+    add(group.routes, "带路");
+    add(group.finish, "单段");
+    if (!choices.size) return [];
+    const target = choices.has(group.main) ? group.main : "";
+    const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
+      group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
+    const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
+    const fishRoute = "s2-a8e86cb82e2b-walk828";
+    const fishOnly = choices.size === 1 && choices.has(fishRoute);
+    const segments = group.hints && [...group.approach, ...group.parts]
+      .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
+    const hint = segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
+    const suggested = advice && choices.has(advice.script) ? advice.script : "";
+    return [{ ...group, label, choices, target, suggested, hint }];
+  });
+  // A source folder contains alternatives, never an automatic chain.
+  const folders = new Map();
+  for (const entry of catalog) {
+    if (!entry.native || !available.has(entry.id)) continue;
+    const path = packFolder(entry);
+    if (!path) continue;
+    const title = path[0] === "MM" ? "MM · " + path[1] : path[1];
+    if (!folders.has(title)) folders.set(title, new Map());
+    folders.get(title).set(entry.id, compassParts.includes(entry.id) ? "单段" : "带路");
+  }
+  return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
+    .map(([title, choices]) => {
+      const mixed = [...choices.values()].includes("单段");
+      const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
+      const hint = mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
+        "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。";
+      return { title, choices, label, target: "", hint };
+    }));
+}
+
+function packFolder(entry) {
+  if (compassParts.includes(entry.id)) return ["任务", "1.82 任务"];
+  const folder = entry.folder || "";
+  const version = folder.match(/^(?:版本任务|石器时代1\.82→7\.5任务) › (\d+\.\d+)(?:任务)?(?= › |$)/u);
+  if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
+  if (/^(?:玛蕾菲雅 › |带MM看风景脚本)/u.test(folder)) return ["MM", folder.replace(/^玛蕾菲雅 › /u, "")];
+  if (/^8\.0无毛交通/u.test(folder)) return ["交通", "8.0 无毛交通", ...folder.split(" › ").slice(1)];
+  if (entry.category === "抓宠" && /^(?:捕捉脚本|捉宠|捉骑宠)(?: › |$)/u.test(folder)) return ["抓宠", "抓宠带路", ...folder.split(" › ").slice(1)];
+}
+
+function scriptFolder(entry) {
+  const stage = rebirthSteps.get(entry.id);
+  if (stage) return ["转生", stage[0]];
+  const { category, title = "", id = "" } = entry;
+  if (referenceOnly(entry)) return ["旧版参考", category || "其他"];
+  const path = packFolder(entry);
+  if (path) return [path[0], path.slice(1).join(" › ")];
+  if (entry.folder?.startsWith("任务带路 › ")) return ["任务", entry.folder.slice("任务带路 › ".length)];
+  if (entry.folder) {
+    const group = { 宠物培养: "养宠", 赚钱: "赚钱与补给", 贝壳: "赚钱与补给", 红暴: "任务" }[category] || category;
+    if (/六转任务|转生任务/.test(entry.folder)) return ["转生", entry.folder];
+    return [catalogGroups.includes(group) ? group : "其他", entry.folder];
+  }
+  if (category === "任务" || category === "居民任务") {
+    if (id.startsWith("quest:hero-")) return ["任务", "英雄岛"];
+    if (/玛蕾菲雅|玛雷菲雅|玛蕾菲亚|喂MM/.test(title)) return ["任务", "玛蕾菲雅"];
+    return ["任务", id.startsWith("quest:") ? "剧情任务" : "其他任务"];
+  }
+  if (["日常", "声望", "跑环"].includes(category)) return ["任务", category];
+  if (category === "交通") {
+    if (/庄园/.test(title)) return ["交通", "庄园交通"];
+    if (/伊甸|火城|地城|风城|水城/.test(title)) return ["交通", "伊甸大陆"];
+    return ["交通", "村庄与其他路线"];
+  }
+  if (category === "抓宠") return ["抓宠", /下海|海底/.test(title) ? "海底抓宠" : "其他抓宠"];
+  if (category === "素材") {
+    if (/珊瑚|火山岩|海底/.test(title)) return ["素材", "海底素材"];
+    if (/矿|打铁/.test(title)) return ["素材", "矿石与打铁"];
+    if (/级[攻防敏血]/.test(title)) return ["素材", "喂蛋药材料"];
+    return ["素材", "其他素材"];
+  }
+  if (category === "练级") return ["练级", /海底|下海/.test(title) ? "海底练级" : "其他练级"];
+  if (["合成", "料理"].includes(category)) return ["料理合成", category];
+  if (["养宠", "宠物培养", "宠物转生"].includes(category)) return ["养宠", category];
+  if (["生计", "补给"].includes(category)) return ["赚钱与补给", category === "生计" ? "赚钱" : "补给"];
+  if (category === "拼接" || category === "片段") return ["其他", category === "拼接" ? "连做路线" : "分段路线"];
+  return category === "转生" ? ["转生", "其他转生"] : ["其他", category || "其他"];
+}
+
+function inFolder(entry, group) {
+  if (!group) return true;
+  if (group === "养宠" && scriptFolder(entry)[0] === "MM") return true;
+  if (group === "任务" && entry.category === "任务" && entry.folder) return true;
+  if (group === "任务" && rebirthSteps.has(entry.id)) return entry.id.startsWith("quest:");
+  return scriptFolder(entry)[0] === group;
+}
+
+function scriptLabel(entry) {
+  return dreamLabels.get(entry.id) || rebirthSteps.get(entry.id)?.[1] || entry.title;
+}
+
+export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
+  const normalize = (text) => text.normalize("NFKC").toLowerCase();
+  const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  const score = new Map();
+  return entries.filter((entry) => {
+    if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
+    const [group, section] = scriptFolder(entry);
+    if (folder && section !== folder) return false;
+    const stage = rebirthSteps.get(entry.id);
+    const target = taskGroups.find(g => g.main === entry.id || g.approach?.includes(entry.id) || (g.approach && g.parts?.includes(entry.id)));
+    const related = taskGroups.find(g => g.ordered && (g.parts?.includes(entry.id) || g.finish?.includes(entry.id)));
+    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
+    if (terms.length && !terms.every((term) => name.includes(term))) {
+      const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+        ...(entry.needs ?? []), ...(entry.produces ?? []),
+        ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
+      ].join(" "));
+      if (!terms.every((term) => text.includes(term))) return false;
+      score.set(entry, 100);
+    }
+    const order = stage && (category === "转生" || folder || terms.length)
+      ? rebirthOrder.indexOf(entry.id) : 10 + scriptAvailability(entry).rank;
+    score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0));
+    return true;
+  }).sort((a, b) => score.get(a) - score.get(b));
 }
 
 export class FieldAssist {
@@ -242,6 +720,12 @@ export class FieldAssist {
   battleSequence = 0;
   mapSequence = 0;
   selectingPoint = false;
+  drops = null;
+  dropStatus = "";
+  dropSelection = new Map();
+  batchDrop = false;
+  pendingEquip = [];
+  useChooser = null;
 
   constructor(stage, host) {
     this.host = host;
@@ -275,6 +759,14 @@ export class FieldAssist {
       if (this.serverTask) this.host.controlTask({ action: "stop" });
       else this.finish("已手动停止");
     };
+    // #659: a script interrupted by going offline is offered again at login.
+    const resume = this.resumeBox = element("div", "", hud, { class: "sa-assist-resume", role: "group", "aria-label": "脚本断点" });
+    resume.hidden = true;
+    this.resumeText = element("output", "", resume, { "aria-live": "polite" });
+    const resumeActions = element("div", "", resume, { class: "sa-assist-checks" });
+    this.resumeButton = element("button", "继续", resumeActions, { type: "button" });
+    this.discardButton = element("button", "放弃", resumeActions, { type: "button" });
+    this.bindCheckpointButtons();
     const panel = this.panel = element("form", "", hud, { id: "sa-assist-panel", class: "sa-assist-panel", novalidate: "" });
     panel.hidden = true;
     const heading = element("div", "", panel, { class: "sa-assist-heading" });
@@ -306,7 +798,7 @@ export class FieldAssist {
     this.reduce = this.policyToggle(checks, "减少野怪", "reduce");
     this.recovery = this.policyToggle(checks, "自动恢复", "recovery");
     this.autoFlee = this.policyToggle(checks, "自动逃跑", "autoFlee");
-    this.autoFlee.title = "遇到普通野怪时尝试逃跑。组队逃跑按原生退队规则处理。";
+    this.autoFlee.title = "平时和脚本赶路遇到野怪时尝试逃跑。任务战、指定遇敌、抓宠和禁逃地图除外。组队逃跑可能离队。";
     const encounter = this.encounterFields = element("fieldset", "", general);
     element("legend", "遇敌", encounter);
     const row = element("label", "任务", encounter);
@@ -319,6 +811,8 @@ export class FieldAssist {
       this.policy.stationary = this.huntStyle.value === "stationary";
       this.savePolicy();
     };
+    this.pointLock = this.policyToggle(encounter, "原地保护（防误走）", "protectPoint");
+    this.pointLock.title = "辅助运行时忽略点地、长按和方向键。菜单仍可用，暂停或停止后可手动移动。";
     this.huntNote = element("small", "", encounter);
     this.hp = element("input", "", element("label", "体力低于 (%) 时停止", encounter), { type: "number", min: "1", max: "100" });
     const capture = this.captureFields = element("fieldset", "", encounter);
@@ -355,16 +849,73 @@ export class FieldAssist {
     this.appendPoint = element("button", "添加到脚本", mapActions, { type: "button" });
     this.appendPoint.onclick = () => this.appendSelectedPoint();
     const route = this.routeFields = this.pages.get("script").section;
-    this.routeText = element("input", "", route, { type: "hidden" });
-    this.catalogSelect = element("select", "", element("label", "选择现成脚本", route));
-    const filter = element("label", "也显示当前不可运行的脚本", route, { class: "sa-assist-check" });
-    this.showUnavailable = element("input", "", filter, { type: "checkbox" });
-    this.showUnavailable.onchange = () => this.setCatalog(this.catalog);
-    this.catalogDetails = element("div", "", route);
-    this.catalogSelect.onchange = () => {
-      this.catalogID = this.catalogSelect.value;
-      this.describeCatalog();
+    const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
+    element("legend", "选择现成脚本", picker);
+    this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
+    this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
+    this.taskPicker.onchange = () => {
+      const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
+      this.checkingTarget = this.preparingRoute = null;
+      this.catalogID = group?.target || null;
+      this.catalogSearch.value = this.catalogCategory.value = "";
+      this.showUnavailable.checked = true;
+      this.updateFolders();
+      this.renderCatalog();
     };
+    const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
+    this.catalogSearch = element("input", "", filters, {
+      type: "search", placeholder: "搜名称、地图、产物，如风洞", "aria-label": "搜索脚本",
+      autocomplete: "off", enterkeyhint: "search",
+    });
+    this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
+    this.catalogFolder = element("select", "", filters, { "aria-label": "脚本子分类" });
+    const browse = element("div", "", picker, { class: "sa-assist-catalog-options" });
+    const filter = element("label", "显示未满足条件的脚本", browse, { class: "sa-assist-check" });
+    this.showUnavailable = element("input", "", filter, { type: "checkbox" });
+    this.catalogCount = element("span", "", browse, { role: "status" });
+    this.catalogSelect = element("select", "", picker, { size: "4", "aria-label": "脚本搜索结果" });
+    this.showUnavailable.checked = true;
+    this.showUnavailable.onchange = () => this.renderCatalog();
+    this.catalogSearch.oninput = () => {
+      this.taskPicker.value = "";
+      this.renderCatalog();
+    };
+    this.catalogFolder.onchange = () => {
+      this.taskPicker.value = "";
+      this.catalogSearch.value = "";
+      this.renderCatalog();
+    };
+    this.catalogCategory.onchange = () => {
+      this.taskPicker.value = "";
+      this.catalogSearch.value = "";
+      this.catalogFolder.value = "";
+      this.updateFolders();
+      this.renderCatalog();
+    };
+    this.catalogSearch.onkeydown = (event) => {
+      if (event.isComposing || !["Enter", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      if (this.catalogSelect.options.length) this.catalogSelect.focus();
+    };
+    this.catalogSelect.onchange = () => this.selectCatalogScript(this.catalogSelect.value);
+    this.catalogSelect.onkeydown = (event) => {
+      if (event.key === "Enter") event.preventDefault();
+    };
+    const chain = element("div", "", picker, { class: "sa-assist-checks" });
+    this.planFirst = element("button", "手动指定前置", chain, { type: "button" });
+    this.planNext = element("button", "预览连做", chain, { type: "button" });
+    this.planClear = element("button", "清除连做", chain, { type: "button" });
+    this.planText = element("div", "", picker, { role: "status", class: "sa-assist-catalog-details" });
+    this.planFirst.onclick = () => this.setFirstPart(this.catalogID);
+    this.planClear.onclick = () => this.setFirstPart("");
+    this.planNext.onclick = () => this.sendPlan();
+    this.manualRoute = element("button", "地图选点路线", route, { type: "button", "aria-pressed": "false" });
+    this.manualRoute.onclick = () => this.selectCatalogScript("");
+    const edit = this.routeEditor = element("details", "", route);
+    element("summary", "编辑本地路线", edit);
+    element("small", "每行一步。丢弃道具按完整名称匹配，运行前会确认。", edit);
+    this.routeText = element("textarea", "", edit, { rows: "5", "aria-label": "本地路线指令", spellcheck: "false" });
+    this.catalogDetails = element("div", "", route, { class: "sa-assist-catalog-details" });
     this.scriptProgress = element("output", "", route);
     const points = this.routePoints = element("div", "", route, { class: "sa-assist-checks" });
     this.routePointsText = element("output", "", points);
@@ -405,6 +956,7 @@ export class FieldAssist {
     this.message = element("output", "", actions, { role: "status" });
     const controls = element("div", "", actions, { class: "sa-assist-checks" });
     this.panelStatus = element("output", "", actions);
+    this.scriptHelp = new ScriptHelp(actions, (command) => this.host.scriptHelp?.(command));
     this.startButton = element("button", "开始遇敌", controls, { type: "submit" });
     this.fillButton = element("button", "先补齐再开始", controls, { type: "button" });
     this.fillButton.hidden = true;
@@ -426,14 +978,19 @@ export class FieldAssist {
       event.preventDefault();
       this.readProfile();
       try {
-        if (this.run || this.serverTask || !["general", "script"].includes(this.page)) return;
+        if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         if (this.page === "script" && chosen?.native) {
-          this.startNative(chosen);
+          if (chosen.reason || chosen.fillItems?.length) this.checkTarget(chosen);
+          else this.startNative(chosen);
           return;
         }
+        if (this.page === "script" && chosen?.reason) {
+          if (!chosen.startAnyway) return alert(preparationText(chosen));
+          if (!confirmAttempt(chosen)) return;
+        }
         this.start(performance.now(), this.page === "script" ? "route" : this.mode.value,
-          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined);
+          this.page === "script" && chosen ? chosen.steps?.join("\n") : undefined, this.page === "script" ? chosen?.id ?? "" : "");
       } catch (error) {
         this.message.textContent = error.message;
       }
@@ -460,19 +1017,22 @@ export class FieldAssist {
     const tabs = element("nav", "", dialog, { class: "sa-assist-tabs", "aria-label": "设置分类" });
     const body = element("div", "", dialog, { class: "sa-assist-settings-body" });
     const pages = new Map();
-    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["petswap", "自动换宠"], ["display", "显示"]]) {
+    for (const [id, label] of [["battle", "战斗"], ["player", "人物出招"], ["pet", "战宠出招"], ["recovery", "战外恢复"], ["supplies", "指定补给"], ["petswap", "自动换宠"], ["display", "显示"]]) {
       const button = element("button", label, tabs, { type: "button" });
       const section = element("section", "", body, { class: "sa-assist-page", "aria-label": label });
       pages.set(id, { button, section });
       button.onclick = () => this.selectSettingsPage(id);
     }
     this.settingsPages = pages;
+    this.mountRecoveryChoices(pages.get("supplies").section);
+    pages.get("recovery").section.classList.add("sa-assist-recovery");
     const policyFields = new Map();
     const option = (parent, key, label, type = "checkbox", max = 95) => {
       const row = element("label", label, parent, { class: type === "checkbox" ? "sa-assist-check" : "" });
       const input = element("input", "", row, type === "number" ? { type, min: "0", max } : { type });
       input.onchange = () => {
         this.policy[key] = type === "checkbox" ? input.checked : Math.max(0, Math.min(max, Math.trunc(Number(input.value) || 0)));
+        if (type === "number") input.value = this.policy[key];
         if (key === "pauseEncounterHP" || key === "resumeEncounterHP") {
           this.policy.resumeEncounterHP = Math.max(this.policy.pauseEncounterHP + 1, this.policy.resumeEncounterHP);
           for (const [field, name] of policyFields) {
@@ -485,18 +1045,22 @@ export class FieldAssist {
     };
     for (const [id, fields] of [
       ["recovery", [["spirits", "使用已装备的恢复精灵"], ["medicine", "使用背包恢复道具"], ["waterBreath", "在水下自动使用鱼鳃草"],
-        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠或骑宠体力低于 (%)", "number"], ["keepMP", "保留气力 (%)", "number"],
+        ["healHP", "人物体力低于 (%)", "number"], ["petHP", "战宠体力低于 (%)", "number"],
+        ["separateRideHP", "骑宠单独设置（关时跟随战宠）"], ["rideHP", "骑宠体力低于 (%)", "number"],
+        ["limitMedicineHP", "补血药只在重伤时用（不限制精灵和纯回气药）"],
+        ["medicineHP", "人物用药须低于 (%)", "number"], ["petMedicineHP", "战宠和骑宠用药须低于 (%)", "number"],
+        ["keepMP", "保留气力及用药回气线 (%)", "number"],
         ["pauseEncounterHP", "暂停遇敌体力 (%)，0 为关闭", "number", 99],
         ["resumeEncounterHP", "恢复遇敌体力 (%)", "number", 100]]],
-      ["petswap", [["petSwap", "战斗外自动换宠"], ["petSwapHP", "出战宠物体力低于 (%) 就换，0 为不看", "number"],
-        ["petSwapLoyalty", "出战宠物忠诚度低于就换，0 为不看", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
-        ["petSwapRide", "允许动骑乘的宠物（下骑去战斗，或换掉同时出战的那一份）"]]],
+      ["petswap", [["petSwap", "等待状态智能上战（与「人物」页同步）"], ["petSwapHP", "战宠体力低于此百分比时换宠（0 关闭）", "number"],
+        ["petSwapLoyalty", "战宠忠诚度低于此值时换宠（0 关闭）", "number", 100], ["petSwapDown", "上一场倒下的，下一场前换一只能战斗的"],
+        ["petSwapRide", "允许换掉同时乘骑的出战宠物（它仍然是骑宠）"]]],
       ["display", [["combatLog", "快速战斗时显示战况"]]],
     ]) {
       for (const args of fields) option(pages.get(id).section, ...args);
     }
-    element("small", "在右侧「常用」开启自动恢复后使用这些规则。", pages.get("recovery").section);
-    element("small", "只在战斗外换，只会把人物窗口宠物页里勾了「自动换宠」的宠物换上场，间隔至少 1 分钟。", pages.get("petswap").section);
+    this.recoveryHint = element("small", "", pages.get("recovery").section);
+    this.swapHint = element("small", "", pages.get("petswap").section);
     dialog.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -507,13 +1071,101 @@ export class FieldAssist {
     this.policyFields = policyFields;
   }
 
+  mountRecoveryChoices(page) {
+    page.classList.add("sa-assist-supplies");
+    const search = this.supplySearch = element("input", "", page, {
+      type: "search", "aria-label": "搜索补给", placeholder: "搜名称、说明或装备名，如 回复药 大",
+    });
+    search.oninput = () => this.refreshRecoveryChoices();
+    this.supplyFields = new Map();
+    for (const [key, label] of recoveryKinds) {
+      const row = element("label", label, page);
+      const select = element("select", "", row, { "aria-label": label });
+      const note = element("small", "", row);
+      this.supplyFields.set(key, { select, note });
+      select.onchange = () => {
+        this.policy[key] = select.value;
+        this.policy[key + "Label"] = select.selectedOptions[0].textContent;
+        this.savePolicy();
+        this.refreshRecoveryChoices();
+      };
+    }
+    this.supplyStatus = element("small", "", page);
+    element("small", "空格同时匹配，| 表示任选。名称#备注精确查找，?药#大 查名称含“药”、备注含“大”的道具，?#恢复 只查备注。精灵按精灵名查。搜索不会更改选择。仅用于战外自动恢复。指定补给用完后同类不替换，精灵无法施放时仍可按设置用药。", page);
+  }
+
+  refreshRecoveryChoices() {
+    if (!this.supplyFields) return;
+    const p = this.policy;
+    const items = this.host.details?.()?.inventory?.items ?? [];
+    const query = this.supplySearch.value.trim();
+    const signature = JSON.stringify([query, items, p.recovery, p.medicine, p.spirits,
+      recoveryKinds.map(([key]) => [p[key], p[key + "Label"]])]);
+    if (signature === this.supplySignature) return;
+    this.supplySignature = signature;
+    for (const [key, { select, note }] of this.supplyFields) {
+      const current = p[key] || "";
+      const choices = recoveryChoices(items, key);
+      const selected = choices.find(c => c.key === current);
+      select.replaceChildren();
+      element("option", "自动选择", select, { value: "" });
+      if (current && !selected) {
+        element("option", "缺少 · " + (p[key + "Label"] || "已指定补给"), select, { value: current });
+      }
+      let matches = 0;
+      for (const choice of choices) {
+        const match = matchesSupply(choice, query);
+        if (match) matches++;
+        if (match || choice.key === current) element("option", choice.label, select, { value: choice.key });
+      }
+      select.value = current;
+      note.textContent = current && !selected ? "当前缺少，保留选择" :
+        query ? `找到 ${matches} 种` : current ? "" : `可选 ${choices.length} 种`;
+      select.title = selected?.label || select.selectedOptions[0].textContent;
+    }
+    this.supplyStatus.textContent = p.recovery
+      ? `战外恢复已开 · 精灵${p.spirits ? "开" : "关"} · 道具${p.medicine ? "开" : "关"}`
+      : "自动恢复已关，可在「常用」开启。";
+  }
+
+  updateRecoveryHint() {
+    if (!this.recoveryHint) return;
+    const p = this.policy;
+    for (const [input, key] of this.policyFields) {
+      if (key === "medicineHP" || key === "petMedicineHP") input.disabled = !p.limitMedicineHP;
+      if (key !== "rideHP") continue;
+      input.disabled = !p.separateRideHP;
+      if (input.disabled || input !== document.activeElement) input.value = p.separateRideHP ? p.rideHP : p.petHP;
+    }
+    const order = p.spirits && p.medicine ? "先用合适的精灵，再尝试用药" :
+      p.spirits ? "只用精灵" : p.medicine ? "只用道具" : "未启用精灵或道具";
+    const notes = [p.recovery ? "自动恢复已开" : "自动恢复已关，可在「常用」开启",
+      `战宠 → 骑宠 → 人物，${order}`];
+    if (p.medicine && p.limitMedicineHP) notes.push(`补血还需满足恢复线，人物低于 ${p.medicineHP}%、宠物低于 ${p.petMedicineHP}% 才能吃药。0 表示禁用，体气同补仅按补血设置使用，暂停练级也不越线`);
+    if (p.separateRideHP) notes.push(`战骑同宠按较高的 ${Math.max(p.petHP, p.rideHP)}% 处理一次`);
+    if (p.spirits) notes.push("精灵耗气见「人物」装备栏，保留的气力不用于施法");
+    if (p.medicine && p.keepMP > 0) notes.push(`气力低于 ${p.keepMP}% 时尝试用药回气`);
+    if (p.pauseEncounterHP > 0) notes.push(`练级按遇敌暂停和恢复线停走，暂停时补血线至少为 ${p.resumeEncounterHP}%`);
+    const text = notes.join("。") + "。";
+    if (this.recoveryHint.textContent !== text) this.recoveryHint.textContent = text;
+  }
+
+  updateSwapHint() {
+    if (!this.swapHint) return;
+    const { hp: needHP, loyalty } = standbyLimits(this.policy);
+    const needLoyalty = loyalty ? `、忠诚度至少 ${loyalty}` : "";
+    this.swapHint.textContent = `在「人物」页点宠物前的彩色方块，切到「待」。替补需体力至少 ${needHP}%${needLoyalty}。仅战斗外换宠，间隔至少 1 分钟。`;
+  }
+
   openSettings() {
+    this.updateSwapHint();
     this.cancelPoint();
     this.tactics = this.host.loadTactics();
     for (const [input, key] of this.policyFields) {
       if (input.type === "checkbox") input.checked = this.policy[key];
       else input.value = this.policy[key];
     }
+    this.updateRecoveryHint();
     this.selectSettingsPage(this.settingsPage ?? "battle");
     if (!this.settings.open) this.settings.showModal();
   }
@@ -524,6 +1176,7 @@ export class FieldAssist {
       button.setAttribute("aria-pressed", String(key === id));
       section.hidden = key !== id;
     }
+    if (id === "supplies") this.refreshRecoveryChoices();
     if (id === "battle") this.renderBattleSettings();
     if (id === "player" || id === "pet") this.renderTactics(id === "pet");
   }
@@ -599,7 +1252,9 @@ export class FieldAssist {
   }
 
   savePolicy() {
-    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(this.policy)); } catch { /* optional persistence */ }
+    this.updateRecoveryHint();
+    this.updateSwapHint();
+    if (this.key) try { localStorage.setItem(`${this.key}.policy`, JSON.stringify(storedRecoveryPolicy(this.policy))); } catch { /* optional persistence */ }
     this.syncPolicy();
     this.syncView();
   }
@@ -610,17 +1265,37 @@ export class FieldAssist {
     this.syncPolicy();
   }
 
+  // Only gate player movement input. Route walking and encounter mode
+  // remain under their respective controllers.
+  protectsPoint() {
+    if (this.serverTask) return this.serverTask.state === "running" &&
+      !!(this.serverTask.protectPoint || this.policy.protectPoint);
+    return !!(this.run && !this.run.paused && this.policy.protectPoint);
+  }
+
   syncPolicy() {
     if (!this.key) return;
     const p = this.policy, run = this.run;
     const routeHunt = run?.mode === "route" && run.steps[run.cursor]?.op === "hunt";
     const hunt = run && !run.paused && (routeHunt || run.mode !== "route" && run.cursor >= run.steps.length)
       ? p.stationary ? "stationary" : "patrol" : this.nativePatrol ? "patrol" : "";
+    // A server predating restricted supplies must not interpret a
+    // restricted selection as permission to use any medicine or spirit.
+    const capped = p.recovery && p.medicine && p.limitMedicineHP;
+    const restrictMedicine = p.recovery && p.medicine && !capped && (p.fieldHPKey || p.fieldMPKey);
+    const restrictSpirit = p.recovery && p.spirits && p.fieldSpiritKey;
     const config = { regularEncounters: !p.reduce, hunt, healHP: p.recovery ? p.healHP : 0,
+      ...(p.recovery && p.separateRideHP ? { separateRideHP: true, rideHP: p.rideHP } : {}),
       petHP: p.recovery ? p.petHP : 0, keepMP: p.recovery ? p.keepMP : 0,
-      medicine: p.recovery && p.medicine, spirits: p.recovery && p.spirits, waterBreath: p.recovery && p.waterBreath,
+      medicine: p.recovery && p.medicine && !restrictMedicine && !capped, spirits: p.recovery && p.spirits && !restrictSpirit,
+      ...(capped ? { limitMedicineHP: true, medicineHP: p.medicineHP, petMedicineHP: p.petMedicineHP,
+        limitedHPKey: p.fieldHPKey || "", limitedMPKey: p.fieldMPKey || "" } : {}),
+      ...(restrictMedicine ? { fieldHPKey: p.fieldHPKey || "", fieldMPKey: p.fieldMPKey || "" } : {}),
+      ...(restrictSpirit ? { fieldSpiritKey: p.fieldSpiritKey } : {}),
+      waterBreath: p.recovery && p.waterBreath,
       pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP),
-      petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide };
+      petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide,
+      petSwapOrder: preferredSlots(p.petSwapOrder) };
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return;
     this.sentPolicy = fingerprint;
@@ -647,6 +1322,36 @@ export class FieldAssist {
     if (id === "party" || id === "player") this.renderDetails();
   }
 
+  checkTarget(chosen) {
+    if (!this.host.requestCatalog) return this.prepareTarget(chosen);
+    this.checkingTarget = { id: chosen.id, until: performance.now() + 8000 };
+    this.message.textContent = "正在核对背包和任务进度…";
+    this.host.requestCatalog();
+  }
+
+  prepareTarget(chosen) {
+    if (chosen.gaps?.some((g) => g.kind === "return_hub") && this.host.planScripts) {
+      this.preparingRoute = { id: chosen.id, hub: true, until: performance.now() + 8000 };
+      this.message.textContent = "正在核对回村方式和费用…";
+      this.host.planScripts({ action: "hub", parts: [chosen.id] });
+      return;
+    }
+    if (chosen.fillItems?.length) return this.startNative(chosen, true);
+    if (!chosen.reason) {
+      if (confirm(`「${scriptLabel(chosen)}」条件已满足，现在运行？`)) return this.startNative(chosen);
+      return;
+    }
+    if (chosen.startAnyway) return this.startNative(chosen);
+    const text = preparationText(chosen);
+    if (chosen.gaps?.some((g) => g.kind === "start") && this.host.planScripts) {
+      this.preparingRoute = { id: chosen.id, until: performance.now() + 8000 };
+      this.message.textContent = "正在查找能接到起点的路线…";
+      this.host.planScripts({ action: "prepare", parts: [chosen.id] });
+      return;
+    }
+    alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
+  }
+
   // startNative starts a server-run entry after the confirmations it needs.
   // With fill, the confirmed fill order (#636) runs first and the entry
   // starts once it has bought everything; an entry whose gaps are not fatal
@@ -656,8 +1361,8 @@ export class FieldAssist {
     const gaps = scriptGapView(chosen);
     const order = fill ? gaps.fill : null;
     if (chosen.reason && !order && !gaps.startAnyway) throw new Error(chosen.reason);
-    if (order && !confirm(fillPrompt(order, `开始「${chosen.title}」`))) return null;
-    if (chosen.reason && !order && !confirm(`还缺：${gaps.gaps.map((gap) => gap.name).join("、")}。\n途中需要时会暂停并说明怎么补。仍然开始？`)) return null;
+    if (order && !confirm(preparationText(chosen) + "\n\n" + fillPrompt(order, `开始「${chosen.title}」`))) return null;
+    if (chosen.reason && !order && !confirmAttempt(chosen)) return null;
     const confirmRebirth = chosen.rebirth && confirm(chosen.rebirth) ? chosen.rebirth : "";
     if (chosen.rebirth && !confirmRebirth) return null;
     const confirmPet = !!chosen.confirmPet;
@@ -666,13 +1371,22 @@ export class FieldAssist {
     const confirmItems = chosen.materialIDs ?? [];
     const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
     const supplyOrder = chosen.id === "native-village-supply" || chosen.id.startsWith("experience-supply-"); // confirmItems lock the listed purchases; the gold prompt shows them
-    if (confirmItems.length && !supplyOrder && !confirm(`按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`)) return null;
+    if (confirmItems.length && !supplyOrder) {
+      const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
+      const prompt = dreamDelivery
+        ? "开战时不扣道具。战胜守卫后会自动交付，已过守卫则直接交付。仙人会收走背包中全部先见之光，发放一份奖励。确认继续？"
+        : `按原生任务条件，这条脚本${heroCampaign ? "可能" : "会"}消耗：${materialNames}。确认继续？`;
+      if (!confirm(prompt)) return null;
+    }
     const craftTravel = chosen.ticket ? `路线会使用：${chosen.ticket}。` : "";
     const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
     const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
     if (chosen.craft && !confirmCraft) return null;
+    const seaPass = ["assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df"].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(purchase
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(seaPass
+      ? `单人通过南岛海底关卡需要支付 ${chosen.goldBudget} 石币。确认出发？取消将不启动脚本。`
+      : purchase
       ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
       : supplyOrder
         ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
@@ -685,8 +1399,9 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || (supplyOrder && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass) && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
+    if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
     const command = { action: order ? "fill" : "start", id: chosen.id, confirmPet, confirmItems, confirmGold, confirmTicket, confirmCraft, confirmRebirth, goldLimit: confirmGold ? chosen.goldBudget : 0 };
     if (order) Object.assign(command, { fillItems: order.items, fillGold: order.gold });
@@ -707,34 +1422,251 @@ export class FieldAssist {
     return command;
   }
 
-  setCatalog(entries) {
+  setFirstPart(id) {
+    const changed = (this.firstPart || "") !== (id || "");
+    if (changed && this.showUnavailable) {
+      // The next leg may start on a map the player hasn't reached yet.
+      if (id) {
+        if (!this.firstPart) this.beforeChainUnavailable = this.showUnavailable.checked;
+        this.catalogSearch.value = this.catalogCategory.value = "";
+        if (this.taskPicker) this.taskPicker.value = "";
+        this.updateFolders();
+        this.showUnavailable.checked = true;
+      } else {
+        this.showUnavailable.checked = this.beforeChainUnavailable;
+      }
+    }
+    this.firstPart = id;
+    this.pendingParts = this.planPreview = null;
+    this.planNote = "";
+    if (changed && this.showUnavailable) return this.renderCatalog();
+    this.renderPlan();
+  }
+
+  renderPlan() {
+    if (!this.planText) return;
+    const first = this.catalog.find((entry) => entry.id === this.firstPart);
+    const second = this.catalog.find((entry) => entry.id === this.catalogSelect.value);
+    this.planFirst.disabled = !second || second === first;
+    this.planNext.hidden = this.planClear.hidden = !first;
+    this.planNext.disabled = !second || second === first || !!this.pendingParts;
+    this.planNext.textContent = this.planPreview ? "确认连做" : "预览连做";
+    const part = (entry) => this.catalog.some((other) => other !== entry && other.title === entry.title)
+      ? entry.title + " (" + entry.id + ")" : entry.title;
+    this.planText.textContent = first ? [
+      "第一段：" + part(first),
+      second && second !== first ? "第二段：" + part(second) : "请选择第二段",
+      !this.planNote && "暂不可单跑的脚本也可选。预览连做可检查地图衔接和缺物。",
+      this.planNote,
+    ].filter(Boolean).join(" · ") : this.planNote;
+  }
+
+  sendPlan() {
+    const second = this.catalogSelect.value;
+    if (this.run || this.serverTask || this.pendingParts || !this.firstPart ||
+        !second || second !== this.catalogID || second === this.firstPart) return;
+    const parts = [this.firstPart, second];
+    const planId = this.planPreview;
+    if (planId && [dreamEntrance, dreamDay].includes(second) && !confirm(dreamHandoff)) return;
+    this.pendingParts = parts;
+    this.planPreview = null;
+    this.planNote = planId ? "正在确认…" : "正在预览…";
+    this.renderPlan();
+    this.host.planScripts({ parts, action: planId ? "confirm" : "preview", ...(planId ? { planId } : {}) });
+  }
+
+  reportPlan({ parts, gap, preview, started }) {
+    const trip = this.returningFor;
+    if (trip && parts?.length === 1 && parts[0] === trip.target && preview?.id === trip.route) {
+      if (!started) {
+        this.returningFor = null;
+        this.message.textContent = gap || "回村未启动，请重新检查。";
+      }
+      return;
+    }
+    const search = this.preparingRoute;
+    if (search && parts?.at(-1) === search.id) {
+      this.preparingRoute = null;
+      const target = this.catalog.find((e) => e.id === search.id);
+      if (!target || this.catalogID !== search.id || this.catalogSelect.value !== search.id ||
+          this.page !== "script" || this.panel?.hidden || this.run || this.serverTask || performance.now() > search.until) return;
+      this.message.textContent = "";
+      if (search.hub) {
+        if (gap || parts.length !== 1 || !preview?.id?.startsWith("hub-") || !preview.steps?.length) {
+          alert(gap || "请自行回渔村，再点运行。");
+          return;
+        }
+        const text = [target.progress, target.reason, preview.title, ...preview.steps,
+          `回村最多支付 ${preview.goldBudget ?? 0} 石币，不含原任务补给费用。确认回村？`].filter(Boolean).join("\n");
+        if (!confirm(text)) return;
+        this.returningFor = { target: search.id, route: preview.id };
+        this.host.takeMovement();
+        this.host.planScripts({ action: "confirm-hub", parts, planId: preview.id });
+        return;
+      }
+      const first = this.catalog.find((e) => e.id === parts[0]);
+      if (gap || !first || parts.length !== 2 || !preview?.id || preview.goldBudget || preview.reason || preview.missing?.length) {
+        alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
+        return;
+      }
+      const proceed = [dreamEntrance, dreamDay].includes(target.id) ? dreamHandoff : "确认连做？";
+      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
+      this.pendingParts = parts;
+      this.host.planScripts({ action: "confirm", parts, planId: preview.id });
+      return;
+    }
+    if (!this.pendingParts || parts?.length !== 2 ||
+        !this.pendingParts.every((id, i) => id === parts[i])) return;
+    this.pendingParts = null;
+    if (started) {
+      this.setFirstPart("");
+      return;
+    }
+    const reason = gap || preview?.reason || preview?.missing?.join("、") ||
+      (preview?.goldBudget > 0 ? "暂不支持付费连做" : "");
+    this.planPreview = !reason && preview?.id;
+    this.planNote = [reason, ...(preview?.needs ?? []), ...(preview?.consumes ?? []),
+      ...(preview?.chain ?? []).map((step) => step.route),
+      this.planPreview ? "石币费用为零，确认后按顺序执行" : ""].filter(Boolean).join(" · ");
+    this.renderPlan();
+  }
+
+  setCatalog(entries, handoffs = []) {
+    const checking = this.checkingTarget;
+    this.checkingTarget = this.preparingRoute = null;
     this.catalog = entries;
-    this.catalogSelect.replaceChildren();
-    const local = element("option", "地图选点路线", this.catalogSelect, { value: "" });
-    if (!this.catalogID) local.selected = true;
-    const groups = new Map();
-    if (!this.catalogID && !this.catalogSelected && entries.length) {
-      this.catalogID = entries.find((entry) => !entry.reason)?.id ?? "";
-      this.catalogSelected = true;
+    if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
+    if (this.catalogID === undefined && entries.length) {
+      this.catalogID = entries.find((entry) => !entry.reason && !referenceOnly(entry))?.id ?? null;
+    } else if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) {
+      this.catalogID = null;
     }
+    const previousTask = this.taskPicker.value;
+    this.taskOptions = taskChoices(entries, handoffs);
+    this.taskPicker.replaceChildren();
+    element("option", "按任务选脚本 · 全部脚本", this.taskPicker, { value: "" });
+    for (const group of this.taskOptions) element("option", group.label, this.taskPicker, { value: group.title });
+    this.taskPicker.hidden = !this.taskOptions.length;
+    if (this.taskOptions.some(g => g.title === previousTask)) this.taskPicker.value = previousTask;
+    else if (previousTask) this.catalogID = null;
+    const category = this.catalogCategory.value;
+    const groups = catalogGroups.filter((group) => entries.some((entry) => inFolder(entry, group)));
+    this.catalogCategory.replaceChildren();
+    element("option", "全部分类", this.catalogCategory, { value: "" });
+    for (const group of groups) element("option", group, this.catalogCategory, { value: group });
+    this.catalogCategory.value = groups.includes(category) ? category : "";
+    this.updateFolders();
+    this.renderCatalog();
+    if (checking && this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask) {
+      this.message.textContent = "";
+      const target = entries.find((e) => e.id === checking.id);
+      if (target?.native && this.catalogID === checking.id && this.catalogSelect.value === checking.id &&
+          performance.now() <= checking.until) this.prepareTarget(target);
+    }
+  }
+
+  // Select by the catalog ID for both manual choice and recommendations.
+  // An empty ID explicitly selects the player's map-point route.
+  selectCatalogScript(id) {
+    if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
+    this.catalogID = id;
+    if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
+      this.catalogSearch.value = "";
+      this.catalogCategory.value = "";
+      this.taskPicker.value = "";
+      this.updateFolders();
+      this.showUnavailable.checked = true;
+      this.renderCatalog();
+    } else {
+      this.catalogSelect.value = id;
+      this.describeCatalog();
+    }
+    return true;
+  }
+
+  updateFolders() {
+    if (!this.catalogFolder) return;
+    const group = this.catalogCategory.value;
+    const previous = this.catalogFolder.value;
+    const sections = new Set();
+    if (group) {
+      for (const entry of filterScriptCatalog(this.catalog, "", group, true)) sections.add(scriptFolder(entry)[1]);
+    }
+    this.catalogFolder.replaceChildren();
+    element("option", group ? "全部子类" : "先选分类", this.catalogFolder, { value: "" });
+    for (const name of group === "转生" ? sections : [...sections].sort((a,b) => a.localeCompare(b, "zh-CN", { numeric: true }))) element("option", name, this.catalogFolder, { value: name });
+    this.catalogFolder.value = sections.has(previous) ? previous : "";
+    this.catalogFolder.disabled = sections.size < 2;
+  }
+
+  renderCatalog() {
+    const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
+    this.taskHint.hidden = !group;
+    this.taskHint.textContent = group ? group.hint || (group.target ? "查看准备条件后再运行。" : "按当前进度选择一段，完成后停止。") : "";
+    const ids = group ? [...group.choices.keys()] : [];
+    const entries = group ? this.catalog.filter(e => group.choices.has(e.id) && catalogListed(e, this.showUnavailable.checked))
+      .sort((a, b) => {
+        if (!group.ordered && group.choices.get(a.id) === "带路" && group.choices.get(b.id) === "带路") {
+          const rank = scriptAvailability(a).rank - scriptAvailability(b).rank;
+          if (rank) return rank;
+        }
+        return ids.indexOf(a.id) - ids.indexOf(b.id);
+      })
+      : filterScriptCatalog(this.catalog, this.catalogSearch.value,
+      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value);
+    const suggested = group?.suggested && entries.find(e => e.id === group.suggested);
+    if (suggested) {
+      const locate = element("button", "定位建议 · " + scriptLabel(suggested), this.taskHint, { type: "button" });
+      locate.onclick = () => {
+        if (this.taskOptions.includes(group) && this.taskPicker.value === group.title) {
+          this.selectCatalogScript(suggested.id);
+        }
+      };
+    }
+    const counts = new Map();
+    for (const entry of this.catalog) counts.set(entry.title, (counts.get(entry.title) ?? 0) + 1);
+    const options = document.createDocumentFragment();
     for (const entry of entries) {
-      // An entry blocked only by gaps the panel can fill, or may start
-      // without, stays in the list.
-      if (!catalogListed(entry, this.showUnavailable.checked)) continue;
-      const category = entry.category || "其他";
-      if (!groups.has(category)) groups.set(category, element("optgroup", "", this.catalogSelect, { label: category }));
-      const option = element("option", entry.title, groups.get(category), { value: entry.id });
-      if (this.catalogID === entry.id) option.selected = true;
+      const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
+      const role = group?.choices.get(entry.id);
+      const title = role === "连做" ? "按进度连做" : scriptLabel(entry);
+      const status = scriptAvailability(entry).label;
+      const label = [role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+        this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
+        !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
+      element("option", label, options, { value: entry.id, title: label });
     }
-    this.catalogID = this.catalogSelect.value;
+    // Never leave a different, hidden script armed after changing filters.
+    if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
+    this.catalogSelect.replaceChildren(options);
+    this.catalogSelect.value = this.catalogID ?? "";
+    const ready = entries.filter((entry) => !entry.reason).length;
+    this.catalogCount.textContent = entries.length ? `${entries.length} 项 · 可直接运行 ${ready} 项` :
+      this.showUnavailable.checked ? "没有匹配的脚本" : "没有匹配项，可勾选显示未满足条件的脚本";
+    this.catalogSelect.hidden = !entries.length;
     this.describeCatalog();
   }
 
   describeCatalog() {
+    this.setFirstPart(this.catalogID === "" ? "" : this.firstPart);
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
-    this.catalogDetails.textContent = chosen
-      ? [chosen.progress, chosen.purpose, chosen.contract, chosen.missing?.length ? "" : (chosen.reason && chosen.progress ? "现在接不上：" + chosen.reason : chosen.reason) || (chosen.native ? "从角色当前的任务进度继续" : `${chosen.steps?.length ?? 0} 个步骤`)].filter(Boolean).join(" · ")
-      : "在地图页添加坐标，运行后到达选点并按当前路线遇敌。";
+    if (this.routeEditor) this.routeEditor.hidden = this.catalogID !== "";
+    this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
+    this.catalogDetails.replaceChildren();
+    if (chosen) {
+      element("strong", scriptLabel(chosen), this.catalogDetails);
+      const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
+      const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
+      const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
+      const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
+      if (duplicate) element("small", chosen.id, this.catalogDetails);
+      element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
+      if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
+    } else if (this.catalogID === "") {
+      element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
+    } else {
+      element("div", "请选择脚本或地图选点路线。", this.catalogDetails);
+    }
     const contract = scriptContractView(chosen);
     const gapView = scriptGapView(chosen);
     if (gapView.gaps.length) {
@@ -769,7 +1701,7 @@ export class FieldAssist {
         const item = element("li", "", parts, { "data-state": step.state });
         element("span", step.title, item);
         element("small", [step.route, step.label].filter(Boolean).join(" · "), item);
-        if (step.state !== "ready") element("small", step.detail, item);
+        if (step.state !== "ready" && step.detail) element("small", step.detail, item);
       }
     }
     if (contract) {
@@ -792,10 +1724,16 @@ export class FieldAssist {
 
   toggleTaskPause() {
     if (this.serverTask?.state === "paused") {
-      const { ticket } = this.serverTask;
+      const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
+      if (this.serverTask.pauseKind === "confirm_rebirth") {
+        const prompt = this.serverTask.detail;
+        if (!prompt || !confirm(prompt)) return;
+        command.confirmRebirth = prompt;
+      }
       if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
         command.confirmTicket = true;
+        if (routeHash) command.routeHash = routeHash;
       }
       this.host.controlTask(command);
     } else if (this.serverTask) {
@@ -808,6 +1746,13 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    if (message.state === "checkpoint") {
+      // Offered once after login; the player answers on the bar (#659).
+      this.resumeError = "";
+      this.checkpointOffer = message;
+      this.render();
+      return;
+    }
     if (message.state === "running" || message.state === "paused") {
       // A recoverable pause names the condition that lets it continue by itself.
       this.serverTask = message.state === "paused" && message.resume
@@ -815,18 +1760,76 @@ export class FieldAssist {
         : message;
     } else {
       this.serverTask = null;
+      const trip = this.returningFor;
+      if (trip && message.id === trip.route) {
+        this.returningFor = null;
+        if (message.state === "done" && this.catalogID === trip.target && this.page === "script" && !this.panel?.hidden) {
+          this.checkingTarget = { id: trip.target, until: performance.now() + 8000 };
+        }
+      }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
       if (this.page === "script") this.host.requestCatalog?.();
     }
     this.render();
   }
 
+  // resumeCheckpoint continues the offered checkpoint: a server task resumes
+  // on the server; a panel route starts again at the saved line.
+  resumeCheckpoint(now) {
+    const offer = this.checkpointOffer;
+    if (!offer || this.run || this.serverTask) return null;
+    if (!offer.route) {
+      this.host.takeMovement();
+      this.checkpointOffer = null;
+      this.serverTask = { id: offer.id, title: offer.title, state: "running", detail: `从第 ${offer.step} 步继续` };
+      this.host.controlTask({ action: "resume_checkpoint" });
+      this.render();
+      return offer;
+    }
+    const entry = offer.id ? this.catalog?.find((item) => item.id === offer.id) : null;
+    if (offer.id && !entry) {
+      this.host.requestCatalog?.();
+      throw new Error("正在读取脚本列表，请稍后再点「继续」");
+    }
+    const source = entry ? entry.steps?.join("\n") ?? "" : this.profile.route;
+    let current = "";
+    try { current = routeFingerprint(parseRoute(source)); } catch { /* an unreadable route cannot match */ }
+    if (!offer.routeHash || offer.routeHash !== current) {
+      // The route changed since the checkpoint: its line would now name a
+      // different step, so the checkpoint is dropped instead of resumed.
+      this.discardCheckpoint();
+      throw new Error("脚本已改动，断点不再对应原来的步骤，请从头开始");
+    }
+    this.start(now, "route", source, offer.id, Math.max(0, offer.step - 1));
+    this.checkpointOffer = null;
+    this.host.controlTask({ action: "resume_checkpoint" });
+    this.render();
+    return offer;
+  }
+
+  discardCheckpoint() {
+    if (!this.checkpointOffer) return;
+    this.checkpointOffer = null;
+    this.host.controlTask({ action: "discard_checkpoint" });
+    this.render();
+  }
+
+  // reportRoute keeps the server's copy of the panel route's line, so an
+  // interrupted route can be offered again after login (#659).
+  reportRoute(run) {
+    if (run?.mode !== "route" || run.reported === run.cursor) return;
+    run.reported = run.cursor;
+    this.host.controlTask?.({ action: "checkpoint", id: run.routeID ?? "", step: run.cursor + 1, routeHash: run.routeHash });
+  }
+
   syncView() {
+    if (this.settings?.open && this.settingsPage === "supplies") this.refreshRecoveryChoices();
     if (!this.panel || this.panel.hidden && this.hud.hidden) return;
     this.battleMode.value = this.host.getBattleMode();
     this.reduce.checked = this.policy.reduce;
     this.recovery.checked = this.policy.recovery;
     this.autoFlee.checked = this.policy.autoFlee;
+    this.pointLock.checked = this.policy.protectPoint;
     this.huntStyle.value = this.policy.stationary ? "stationary" : "patrol";
     const hint = this.policy.stationary ? "到遇敌区后站着等怪，无需道具。" : "在附近可走的格子之间移动引怪。";
     if (this.huntNote.textContent !== hint) this.huntNote.textContent = hint;
@@ -869,15 +1872,7 @@ export class FieldAssist {
         ]];
       });
     } else {
-      const active = inventory?.items?.filter((item) => item.slot < 9) ?? [];
-      const bag = inventory?.items?.filter((item) => item.slot >= 9) ?? [];
-      details = [
-        [`${own?.name ?? ""} Lv.${own?.level ?? 0}`, [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
-          `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]],
-        ["装备", active.map((item) => item.name)],
-        ["宠物", (pets?.pets ?? []).map(petStats)],
-        [`道具 · ${bag.length} 格`, bag.map((item) => `${item.name} ×${item.pile || 1}`)],
-      ];
+      return this.renderPlayer(body, own, pets, inventory, battle, fmt, petStats);
     }
     const fingerprint = JSON.stringify(details);
     if (body.dataset.content === fingerprint) return;
@@ -888,6 +1883,420 @@ export class FieldAssist {
       element("strong", name, group);
       for (const value of values.filter(Boolean)) element("div", value, group);
     }
+  }
+
+  // renderPlayer is the 人物 tab (#623, owner layout 2026-12-11): the
+  // character, the equipment, the carried pets with a coloured status square
+  // and the 等待状态智能上战 switch, then the bag. Every action sends the
+  // request the native windows send (PetState, PetRide, ItemUse, ItemMove,
+  // ItemDrop), so the server applies the same rules as manual play.
+  renderPlayer(body, own, pets, inventory, battle, fmt, petStats) {
+    const items = inventory?.items ?? [];
+    const petList = pets?.pets ?? [];
+    for (const [slot, snapshot] of this.dropSelection) {
+      if (!items.some(item => item.slot === slot && slot >= 9 && JSON.stringify(item) === snapshot)) this.dropSelection.delete(slot);
+    }
+    if (this.useChooser && !items.some(item => this.useChooser.snapshot === JSON.stringify(item))) this.useChooser = null;
+    this.pendingEquip = this.pendingEquip.filter(job => items.some(item => job.snapshot === JSON.stringify(item)));
+    const dropping = this.dropping();
+    const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
+      inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, this.policy.petSwap, this.policy.petSwapHP, this.policy.petSwapLoyalty,
+      this.policy.petSwapRide, this.policy.petSwapOrder, this.batchDrop, [...this.dropSelection],
+      this.dropStatus, [...dropping], this.pendingEquip, this.useChooser]);
+    if (body.dataset.content === fingerprint) return;
+    body.dataset.content = fingerprint;
+    body.replaceChildren();
+    const locked = !!battle;
+    const button = (parent, label, onclick, attributes = {}) => {
+      const node = element("button", label, parent, { type: "button", ...attributes });
+      node.onclick = (event) => { event.stopPropagation(); node.blur(); onclick(); };
+      return node;
+    };
+    const head = element("section", "", body, { class: "sa-assist-details" });
+    element("strong", `${own?.name ?? ""} Lv.${own?.level ?? 0}`, head);
+    for (const line of [`HP ${fmt(own?.hp, own?.maxHp)} · 气 ${fmt(own?.mp, own?.maxMp)}`,
+      `攻 ${own?.atk ?? 0} · 防 ${own?.def ?? 0} · 敏 ${own?.agi ?? 0}`, `石币 ${(inventory?.gold ?? 0).toLocaleString()}`]) element("div", line, head);
+    if (locked) element("small", "战斗中：宠物状态不能改，换装备会在战斗结束后处理。", head);
+
+    const titled = (label, title) => {
+      const group = element("section", "", body, { class: "sa-assist-details", "aria-label": label });
+      const bar = element("div", "", group, { class: "sa-assist-titlebar" });
+      element("strong", title ?? label, bar);
+      return [group, element("div", "", bar, { class: "sa-assist-titletools" })];
+    };
+    const pendingNote = (row, item) => {
+      const job = this.pendingEquip.find((it) => it.slot === item.slot);
+      if (job) element("span", `处理中（${job.label}）…`, row, { class: "sa-assist-pending" });
+    };
+
+    const [equipGroup] = titled("装备");
+    const worn = items.filter((item) => item.slot < 9);
+    if (!worn.length) element("div", "没有装备", equipGroup);
+    for (const item of worn) {
+      const row = element("div", "", equipGroup, { class: "sa-assist-item", title: itemHint(item, "双击卸下") });
+      const info = element("span", itemDisplayName(item, items), row);
+      if (item.magic) {
+        element("br", "", info);
+        element("small", `${item.magic} · 耗气 ${item.magicMp ?? 0}`, info);
+      }
+      row.ondblclick = () => this.itemDoubleClick(item.slot);
+      pendingNote(row, item);
+    }
+
+    const [petGroup, petTools] = titled("宠物");
+    const smart = element("label", "等待状态智能上战", petTools, { class: "sa-assist-check" });
+    const smartBox = element("input", "", smart, { type: "checkbox" });
+    smart.append(smartBox);
+    smartBox.checked = !!this.policy.petSwap;
+    smartBox.onchange = () => {
+      this.policy.petSwap = smartBox.checked;
+      this.savePolicy();
+    };
+    if (!petList.length) element("div", "没有携带宠物", petGroup);
+    if (this.policy.petSwap && petList.length) {
+      if (!this.policy.petSwapRide && petList.some(pet => petStatus(pet, pets) === "battleRide")) {
+        element("small", "战骑保护中，当前战宠不会自动换下。", petGroup);
+      } else if (!petList.some(pet => petStatus(pet, pets) === "standby")) {
+        element("small", "没有待宠。点宠物前的方块切到「待」。", petGroup);
+      }
+    }
+    if (this.policy.petSwap) {
+      const order = preferredSlots(this.policy.petSwapOrder);
+      const waiting = petList.filter(pet => petStatus(pet, pets) === "standby");
+      if (order.length || waiting.length) {
+        const setOrder = slots => {
+          this.policy.petSwapOrder = slots;
+          this.savePolicy();
+        };
+        const controls = element("div", "", petGroup, { class: "sa-assist-buttons" });
+        const ranked = order.map(slot => `第${slot + 1}栏`).join(" → ");
+        element("strong", ranked ? `替补顺序 · ${ranked}` : "替补顺序 · 自动", controls);
+        if (order.length) button(controls, "恢复自动", () => setOrder([]));
+        element("small", "按点击顺序优先选栏位，再点取消。换宠后顺序仍跟栏位。只选合格待宠，其余按等级、体力比例、忠诚排序。", petGroup);
+        const choices = element("div", "", petGroup, { class: "sa-assist-buttons" });
+        for (const slot of [...new Set([...order, ...waiting.map(pet => pet.slot)])]) {
+          const pet = waiting.find(pet => pet.slot === slot);
+          const selected = order.includes(slot);
+          const name = pet ? pet.freeName || pet.name : "非待宠，跳过";
+          button(choices, `${selected ? "✓ " : ""}${slot + 1}栏 · ${name}`, () => {
+            setOrder(selected ? order.filter(id => id !== slot) : [...order, slot]);
+          }, { "aria-pressed": String(selected) });
+        }
+      }
+    }
+    for (const pet of petList) {
+      const row = element("div", "", petGroup, { class: "sa-assist-pet" });
+      const status = petStatus(pet, pets);
+      const next = status === "mail" ? "" : nextPetStatus(pet, pets);
+      const square = button(row, petStatusLabels[status], () => this.cyclePet(pet.slot), {
+        class: "sa-assist-pet-state", "data-state": status,
+        "aria-label": `${pet.freeName || pet.name}：${petStatusNames[status]}`,
+        title: status === "mail" ? "邮件中" : locked ? "战斗中不能改" : `点一下改为：${petStatusNames[next]}`,
+      });
+      square.disabled = locked || !next || next === status;
+      const info = element("span", petStats(pet), row);
+      if (this.policy.petSwap && status === "standby") {
+        element("br", "", info);
+        element("small", standbyHint(pet, this.policy), info);
+      }
+    }
+
+    const bag = items.filter((item) => item.slot >= 9);
+    const [itemGroup, itemTools] = titled("道具", `道具 · ${bag.length} 格`);
+    if (this.batchDrop) {
+      button(itemTools, `确认（${this.dropSelection.size}）`, () => this.confirmBatchDrop(), { class: "sa-assist-link" });
+      button(itemTools, "取消", () => this.cancelBatchDrop(), { class: "sa-assist-link" });
+    } else {
+      const start = button(itemTools, "🚮批量丢弃道具", () => { this.batchDrop = true; this.renderDetails(); }, { class: "sa-assist-link" });
+      start.disabled = locked || !bag.length;
+    }
+    if (this.dropStatus) {
+      const line = element("div", "", itemGroup, { class: "sa-assist-buttons" });
+      element("output", this.dropStatus, line, { role: "status" });
+      if (this.drops) button(line, "全部停止", () => this.stopDrops("已停止丢弃"));
+    }
+    if (!bag.length) element("div", "道具栏是空的", itemGroup);
+    for (const item of bag) {
+      const row = element("div", "", itemGroup, { class: "sa-assist-item", title: itemHint(item, item.id === 2884 ? "双击装备信物，打开道具栏可使用信物" : "双击使用，右键丢弃") });
+      const name = itemDisplayName(item, items);
+      if (this.batchDrop) {
+        const box = element("input", "", row, { type: "checkbox", "aria-label": `选中${name}` });
+        box.checked = this.dropSelection.has(item.slot);
+        box.onchange = () => {
+          if (box.checked) this.dropSelection.set(item.slot, JSON.stringify(item)); else this.dropSelection.delete(item.slot);
+          this.renderDetails();
+        };
+      }
+      const info = element("span", `${name} ×${item.pile || 1}`, row);
+      if (name !== item.name && item.memo) {
+        element("br", "", info);
+        element("small", item.memo, info);
+      }
+      if (dropping.has(item.slot)) element("span", "丢弃中", row, { class: "sa-assist-dropping" });
+      pendingNote(row, item);
+      row.ondblclick = () => this.itemDoubleClick(item.slot);
+      row.oncontextmenu = (event) => {
+        event.preventDefault();
+        this.itemRightClick(item.slot);
+      };
+      if (this.useChooser?.slot === item.slot && this.useChooser.snapshot === JSON.stringify(item)) {
+        const pick = element("div", "使用对象：", itemGroup, { class: "sa-assist-buttons sa-assist-target" });
+        button(pick, own?.name || "自己", () => this.useOn(item.slot, 0));
+        for (const pet of petList) {
+          const status = petStatus(pet, pets);
+          const label = `${pet.slot + 1} · ${pet.freeName || pet.name}（${petStatusNames[status]}）`;
+          button(pick, label, () => this.useOn(item.slot, pet.slot + 1));
+        }
+        button(pick, "取消", () => { this.useChooser = null; this.renderDetails(); });
+      }
+    }
+  }
+
+  redraw() {
+    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+  }
+
+  // cyclePet moves the pet one step along the owner's status cycle
+  // (nextPetStatus) with the native requests, in the order the server
+  // accepts them. A pet pushed out of the battle or ride role goes to 待.
+  cyclePet(slot) {
+    const { pets } = this.host.details?.() ?? {};
+    const pet = pets?.pets?.find((it) => it.slot === slot);
+    if (!pet || this.host.state?.()?.battle) return;
+    for (const [request, ...args] of petTransition(pet, pets, nextPetStatus(pet, pets))) {
+      if (request === "PetState") this.host.petState?.(...args);
+      else this.host.petRide?.(...args);
+    }
+  }
+
+  // itemDoubleClick is the item window's double click: an equipped piece
+  // comes off, a bag piece goes on (替换 when the place is taken), a usable
+  // item is used, and an item for "self or pet" asks for the target. An
+  // equipment change that cannot happen now (battle, an open window) waits
+  // as 处理中 and is sent once it can.
+  itemDoubleClick(slot) {
+    const items = this.host.details?.().inventory?.items ?? [];
+    const item = items.find((it) => it.slot === slot);
+    if (!item) return;
+    const kind = itemActionKind(item, this.host.details?.().status);
+    if (kind === "use") this.host.itemUse?.(slot, 0, item.guard);
+    else if (kind === "useOn") {
+      this.useChooser = { slot, snapshot: JSON.stringify(item) };
+      this.redraw();
+    } else if (kind === "equip" || kind === "unequip") {
+      const label = kind === "unequip" ? "卸下" : items.some((it) => it.slot === item.equip) ? "替换" : "装上";
+      this.pendingEquip = this.pendingEquip.filter((job) => job.slot !== slot);
+      this.pendingEquip.push({ slot, snapshot: JSON.stringify(item), kind, label });
+      this.tickEquip();
+      this.redraw();
+    }
+  }
+
+  useOn(slot, target) {
+    const selected = this.useChooser;
+    this.useChooser = null;
+    const item = this.host.details?.().inventory?.items?.find(it => it.slot === slot);
+    if (!item || itemActionKind(item, this.host.details?.().status) !== "useOn" || selected?.slot !== slot || selected.snapshot !== JSON.stringify(item)) return this.redraw();
+    this.host.itemUse?.(slot, target, item.guard);   // lssproto_ID_send：0 自己，1..5 第几只宠物
+    this.redraw();
+  }
+
+  tickEquip() {
+    if (!this.pendingEquip.length) return;
+    const { battle, blocked } = this.host.state?.() ?? {};
+    if (battle || blocked) return;
+    const items = this.host.details?.().inventory?.items ?? [];
+    for (const job of this.pendingEquip.splice(0)) {
+      const current = items.find(item => job.snapshot === JSON.stringify(item));
+      if (!current) continue;
+      // 2884 has a separate ItemUse mission action. CheckedItemMove(-1)
+      // chooses a decoration slot and checks ownership, or removes worn gear.
+      if (job.kind === "unequip" || current.id === 2884) this.host.itemMove?.(job.slot, -1, current.guard);
+      else this.host.itemUse?.(job.slot, 0, current.guard);                           // 双击装备品：服务端 ItemUse 装上（CHAR_moveEquipItem）
+    }
+    this.redraw();
+  }
+
+  // itemRightClick drops the item after one confirmation; on an item that
+  // is being dropped it cancels that item instead.
+  itemRightClick(slot) {
+    if (this.dropping().has(slot)) return this.cancelDrop(slot);
+    this.dropItems([slot]);
+  }
+
+  confirmBatchDrop() {
+    const slots = [...this.dropSelection.keys()];
+    const items = this.host.details?.().inventory?.items ?? [];
+    if (slots.some(slot => slot < 9 || JSON.stringify(items.find(item => item.slot === slot)) !== this.dropSelection.get(slot))) {
+      this.dropSelection.clear();
+      this.dropStatus = "道具已变化，请重新勾选";
+      return this.redraw();
+    }
+    this.batchDrop = false;
+    this.dropSelection.clear();
+    // 确认 is the one confirmation for the batch.
+    if (slots.length) this.dropItems(slots, { confirm: false });
+    this.redraw();
+  }
+
+  cancelBatchDrop() {
+    this.batchDrop = false;
+    this.dropSelection.clear();
+    this.redraw();
+  }
+
+  // dropping lists the bag slots the queue still has pieces to drop from.
+  dropping() {
+    return new Set((this.drops?.entries ?? []).filter((entry) => entry.left > 0).map((entry) => entry.slot));
+  }
+
+  cancelDrop(slot) {
+    const queue = this.drops;
+    const entry = queue?.entries.find((it) => it.slot === slot);
+    if (!entry) return;
+    if (this.run?.dropQueue === queue) return this.stopDrops("已取消路线丢弃");
+    queue.entries.splice(queue.entries.indexOf(entry), 1);
+    // Requests already sent may settle after cancellation. Show the
+    // remaining workload, never a misleading batch total for those slots.
+    queue.partialCancel = true;
+    queue.total -= entry.left ?? 0;
+    if (!queue.entries.some((it) => it.left > 0)) return this.stopDrops(`已取消后续丢弃 ${entry.name}，已发出的请求仍可能生效`);
+    this.tickDrops(performance.now());
+    this.redraw();
+  }
+
+  // dropItems is the one drop queue (#623, #619): the panel's single and
+  // batch drops, the after-battle meat drop and route scripts all go
+  // through it. The panel's right-click asks once (owner layout
+  // 2026-12-11: a single item asks too); the batch's 确认 button, route
+  // scripts and the meat drop pass confirm: false. Each ItemDrop puts one
+  // piece on a free tile around the character, so the queue sends at most
+  // as many requests as there are free tiles, then waits for the ground or
+  // the character's position to change and continues until done.
+  dropItems(slots, { confirm: ask = true, now = performance.now() } = {}) {
+    if (this.drops && this.run?.dropQueue === this.drops) return false;
+    const bag = this.host.details?.().inventory;
+    const inventory = bag?.items ?? [];
+    const receipt = slot => bag?.dropCounts?.[slot] ?? 0;
+    const picked = [...new Set(slots)].map((slot) => inventory.find((item) => item.slot === slot)).filter(Boolean);
+    if (!picked.length) return false;
+    const total = picked.reduce((sum, item) => sum + (item.pile || 1), 0);
+    if (ask) {
+      const prompt = picked.length > 1 ? `要丢掉这 ${picked.length} 样道具（共 ${total} 个）吗？\n${picked.map((item) => itemDisplayName(item, inventory)).join("、")}`
+        : `要丢掉 ${itemDisplayName(picked[0], inventory)}（共 ${total} 个）吗？`;
+      if (!confirm(prompt)) return false;
+    }
+    for (const item of picked) this.dropSelection.delete(item.slot);
+    if (this.drops) {
+      // Keep pending receipts intact. Re-selecting an active slot cannot
+      // authorize an intervening shrink or reset the observed count.
+      for (const item of picked) {
+        const entry = this.drops.entries.find(it => it.slot === item.slot);
+        if (entry?.left) continue;
+        const fresh = { slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item),
+          guard: item.guard, accepted: receipt(item.slot), left: item.pile || 1 };
+        if (entry) Object.assign(entry, fresh, { minimum: fresh.left });
+        else this.drops.entries.push(fresh);
+        this.drops.total += fresh.left;
+      }
+      this.tickDrops(now);
+      return true;
+    }
+    this.drops = { entries: picked.map((item) => ({ slot: item.slot, id: item.id, name: item.name, snapshot: dropIdentity(item), guard: item.guard, accepted: receipt(item.slot), left: item.pile || 1 })),
+      total, done: 0, waitUntil: -Infinity, sent: 0, stalls: 0, note: "" };
+    this.tickDrops(now);
+    return true;
+  }
+
+  // stopDrops ends the queue; outcome is "done" when every piece left the
+  // bag, "stopped" by hand or timeout, "refused" when the server kept
+  // refusing. A route script's dropitem step fails unless it is "done".
+  stopDrops(status, outcome = "stopped") {
+    if (this.drops) this.drops.outcome = outcome;
+    this.drops = null;
+    this.dropStatus = status;
+    if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+  }
+
+  // freeDropTiles counts the tiles around the character where the server's
+  // dropTile would put an item: walkable and without an item or gold on it.
+  freeDropTiles(field) {
+    const { x, y } = field.self;
+    const ground = [...(field.actors?.values?.() ?? [])].filter((actor) => actor.kind === "item" || actor.kind === "gold");
+    return (this.host.directions ?? []).filter(([dx, dy]) => {
+      const nx = x + dx, ny = y + dy;
+      return field.canEnter(nx, ny) && !ground.some((actor) => actor.x === nx && actor.y === ny);
+    }).length;
+  }
+
+  tickDrops(now) {
+    const queue = this.drops;
+    if (!queue) return;
+    if (this.run?.dropQueue === queue && (this.run.paused || now >= this.run.deadline)) return;
+    const bag = this.host.details?.().inventory;
+    const inventory = bag?.items ?? [];
+    let left = 0;
+    for (const entry of queue.entries) {
+      const item = inventory.find((it) => it.slot === entry.slot && it.id === entry.id);
+      // A larger stack was never confirmed. Stop even if its item type
+      // is unchanged. A fresh selection can authorize the new stack.
+      if (item && (dropIdentity(item) !== entry.snapshot || (item.pile || 1) > entry.left)) {
+        return this.stopDrops("道具已变化，已停止丢弃");
+      }
+      const remaining = item ? item.pile || 1 : 0;
+      const accepted = bag?.dropCounts?.[entry.slot] ?? 0;
+      // Only the world loop can confirm a drop. Moving, equipping or using
+      // the item changes the pile without incrementing this slot's counter.
+      if (entry.left - remaining !== accepted - entry.accepted || remaining < (entry.minimum ?? entry.left)) return this.stopDrops("道具数量已变化，已停止丢弃");
+      entry.accepted = accepted;
+      entry.left = remaining;
+      left += entry.left;
+    }
+    // A move to another slot can empty the original slot even after
+    // requests were sent. Never advance a route with matching items left.
+    if (this.run?.dropQueue === queue && inventory.some(it => it.slot >= 9 &&
+        this.run.steps[this.run.cursor].names.includes(it.name) &&
+        !queue.entries.some(entry => entry.slot === it.slot && entry.left))) {
+      return this.stopDrops("道具已移格或新增，已停止丢弃");
+    }
+    const done = queue.total - left;
+    if (done > queue.done) queue.stalls = 0;
+    queue.done = done;
+    const progress = queue.partialCancel
+      ? (left ? `已部分取消，剩余待丢 ${left} 件` : "其余道具已丢完，取消前已发出的请求仍可能生效")
+      : `已丢 ${done}/${queue.total}`;
+    const show = (status) => {
+      if (this.dropStatus === status) return;
+      this.dropStatus = status;
+      if (this.page === "player" && this.panel && !this.panel.hidden) this.renderDetails();
+    };
+    if (!left) return this.stopDrops(progress, "done");
+    const { field, battle, blocked } = this.host.state();
+    if (battle || blocked || !field?.self) return show(`${progress} · 等待回到地图`);
+    if (now < queue.waitUntil) return show(progress + queue.note);
+    if (queue.sent && queue.done === queue.sentAt) {
+      // The last chunk changed nothing although tiles looked free: the server
+      // refused it (locked item, busy). Stop instead of resending forever.
+      if (++queue.stalls >= 3) return this.stopDrops(`${progress} · 服务端没有接受，已停止`, "refused");
+    }
+    const free = this.freeDropTiles(field);
+    if (!free) {
+      queue.waitUntil = now + 1000;
+      queue.sent = 0;
+      queue.note = " · 周围地面已满，移动或等地上的东西消失后继续";
+      return show(progress + queue.note);
+    }
+    queue.note = "";
+    let budget = Math.min(free, left);
+    queue.sent = budget;
+    queue.sentAt = queue.done;
+    for (const entry of queue.entries) {
+      entry.minimum = Math.max(0, entry.left - budget);
+      for (let k = 0; k < entry.left && budget > 0; k++, budget--) this.host.dropItem?.(entry.slot, entry.guard, entry.left - k);
+      if (!budget) break;
+    }
+    queue.waitUntil = now + 1200; // let ObjAppear and Inventory arrive before counting free tiles again
+    show(progress);
   }
 
   readProfile() {
@@ -925,16 +2334,31 @@ export class FieldAssist {
   character(name) {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
-    this.finish("待命");
+    this.finish("待命", true);
+    this.resumeError = "";
+    this.checkpointOffer = null;
     this.key = key;
     this.serverTask = null;
+    this.drops = null;
+    this.dropStatus = "";
+    this.dropSelection.clear();
+    this.batchDrop = false;
+    this.pendingEquip = [];
+    this.useChooser = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
-    this.catalogSelected = false;
-    this.catalogID = "";
+    this.catalogID = undefined;
+    if (this.catalogPicker) {
+      this.catalogSearch.value = "";
+      this.beforeChainUnavailable = false;
+      this.showUnavailable.checked = true;
+      this.setCatalog([]);
+      if (this.page === "script" && !this.panel.hidden) this.host.requestCatalog?.();
+    }
     this.selected = null;
     this.profile = { ...initial };
     this.policy = { ...defaultPolicy };
+    if (this.supplySearch) this.supplySearch.value = "";
     this.nativePatrol = false;
     this.combat = null;
     this.updateBattleLog();
@@ -943,7 +2367,7 @@ export class FieldAssist {
       try {
         const saved = JSON.parse(localStorage.getItem(key));
         if (saved && Object.hasOwn(labels, saved.mode)) Object.assign(this.profile, saved);
-        Object.assign(this.policy, JSON.parse(localStorage.getItem(`${key}.policy`)));
+        Object.assign(this.policy, restoreRecoveryPolicy(JSON.parse(localStorage.getItem(`${key}.policy`))));
       } catch { /* fall back to defaults */ }
     }
     this.syncPolicy();
@@ -999,10 +2423,9 @@ export class FieldAssist {
     this.routeText.value = lines.join("\n");
     this.profile.points = [...(this.profile.points ?? []), id];
     this.readProfile();
-    this.catalogID = "";
-    this.catalogSelect.value = "";
+    this.selectCatalogScript("");
     this.selectPage("script");
-    this.catalogSelect.focus();
+    this.manualRoute?.focus();
   }
 
   show(status) {
@@ -1030,8 +2453,36 @@ export class FieldAssist {
       + (status.sparring ? ` · 陪练 ${status.sparring}` : "");
   }
 
+  bindCheckpointButtons() {
+    this.resumeButton.onclick = () => {
+      try {
+        this.resumeError = "";
+        this.resumeCheckpoint(performance.now());
+      } catch (error) {
+        this.resumeError = error.message;
+        this.renderCheckpoint();
+      }
+    };
+    this.discardButton.onclick = () => {
+      this.resumeError = "";
+      this.discardCheckpoint();
+      this.renderCheckpoint();
+    };
+  }
+
+  renderCheckpoint() {
+    const offer = this.checkpointOffer;
+    this.resumeBox.hidden = !offer && !this.resumeError;
+    this.resumeButton.hidden = !offer;
+    this.discardButton.textContent = offer ? "放弃" : "关闭";
+    this.resumeButton.disabled = !!(this.run || this.serverTask);
+    this.resumeText.textContent = this.resumeError || offer?.detail ||
+      (offer ? `上次的脚本停在第 ${offer.step} 步，是否继续？` : "");
+  }
+
   render() {
     if (!this.hud) return;
+    this.renderCheckpoint();
     const mode = this.run?.mode || (this.serverTask ? "route" : "");
     this.summary.textContent = this.selectingPoint ? "点击游戏画面选点"
       : this.serverTask ? `${this.serverTask.title} · ${this.serverTask.detail}`
@@ -1044,21 +2495,25 @@ export class FieldAssist {
     this.pauseButton.textContent = this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
+    this.scriptHelp?.show(this.serverTask?.helpId);
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
     this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
-    this.startButton.disabled = !!chosen?.reason && !chosen.startAnyway;
-    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
+    const selected = !!chosen && this.catalogSelect.value === chosen.id;
+    this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
+      !selected;
+    this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
-    this.fillButton.hidden = !pausedFill && (!!mode || !chosen?.fillItems?.length);
+    this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;
     this.clearPoint.disabled = !this.profile.destination || !!mode;
     this.encounterFields.disabled = !!mode;
-    this.catalogSelect.disabled = !!mode;
+    this.catalogPicker.disabled = this.manualRoute.disabled = !!mode;
+    if (this.routeText) this.routeText.disabled = !!mode;
     const point = this.selected;
     if (this.selectingPoint) this.mapPreview.textContent = "点击游戏画面上的目标格子。";
     else this.mapPreview.textContent = point ? `目标 (${point.x}, ${point.y}) · 预计 ${point.steps} 步` : "在游戏画面选一个可通行的格子。";
@@ -1080,7 +2535,7 @@ export class FieldAssist {
     const marked = mapPointLines(this.profile.route, this.profile.points);
     const points = steps.filter((step) => marked.has(step.line));
     const others = steps.filter((step) => !marked.has(step.line));
-    this.routePoints.hidden = !!this.catalogID || !steps.length;
+    this.routePoints.hidden = this.catalogID !== "" || !steps.length;
     if (this.routePoints.hidden) return;
     const { field } = this.host.state();
     const names = [...new Set(points.map((step) => floorLabel(field, step.floor, step.floorName)))];
@@ -1134,7 +2589,7 @@ export class FieldAssist {
     return true;
   }
 
-  start(now, mode = this.profile.mode, route = this.profile.route) {
+  start(now, mode = this.profile.mode, route = this.profile.route, routeID = "", cursor = 0) {
     const { field, battle, blocked, slots, status } = this.host.state();
     if (!field?.self || !status || battle || blocked || field.locked || field.follower) throw new Error("请在可自由移动的地图上开始");
     const { hp, name, level, captureHp, destination } = this.profile;
@@ -1144,22 +2599,31 @@ export class FieldAssist {
       throw new Error(slots === false ? "宠物栏已满" : "请填写宠物名称、等级，并确保宠物栏有空位");
     }
     const steps = mode === "route" ? parseRoute(route) : [];
+    if (mode === "route" && cursor >= steps.length) throw new Error("脚本已改动，断点超出脚本范围，请从头开始");
     if (mode !== "route" && destination) {
       const { floor, x, y } = destination;
       if (field.floor !== floor || !field.plainWalkable(x, y)) throw new Error("遇敌地点不在当前可通行区域，请在地图页重新选择");
       steps.push({ op: "walk", args: [x, y], line: 1, text: `前往遇敌地点 (${x}, ${y})` });
     }
     const local = mode === "route" && route === this.profile.route;
-    if (mode === "route") this.checkRouteFloor(steps, field, local);
+    if (mode === "route") this.checkRouteFloor(steps, field, local, cursor);
+    const discard = [...new Set(steps.slice(cursor).flatMap(step => step.op === "drop" ? step.names : []))];
+    if (discard.length && !confirm(`这条路线会丢弃背包里名称完全匹配的整堆道具：${discard.join("、")}。确定运行？`)) {
+      throw new Error("已取消运行，未丢弃道具");
+    }
     this.host.takeMovement();
     this.run = {
-      mode, hp, name, level, captureHp, steps, cursor: 0, entered: false, floor: field.floor,
+      mode, hp, name, level, captureHp, steps, cursor, entered: false, floor: field.floor, routeID,
+      routeHash: mode === "route" ? routeFingerprint(steps) : "",
       mapSequence: this.mapSequence,
       paused: false, caught: false, captureAttempts: 0, lastBattleWait: this.battleSequence,
     };
     this.run.local = local;
     this.clearTarget();
-    this.show("准备出发");
+    this.resumeError = "";
+    this.checkpointOffer = null; // starting something else answers the offer
+    this.reportRoute(this.run);
+    this.show(cursor ? `从第 ${cursor + 1} 步继续` : "准备出发");
     this.render();
     this.tick(now);
   }
@@ -1182,8 +2646,14 @@ export class FieldAssist {
     this.tick(now);
   }
 
-  finish(reason) {
+  finish(reason, keepCheckpoint = false) {
+    if (this.drops && this.run?.dropQueue === this.drops) this.stopDrops("路线结束，已停止丢弃");
     this.clearTarget();
+    // A finished or stopped route clears the server's copy; changing
+    // character keeps it for the next login.
+    if (this.run?.mode === "route" && this.run.reported !== undefined && !keepCheckpoint) {
+      this.host.controlTask?.({ action: "checkpoint", step: 0 });
+    }
     this.run = null;
     this.syncPolicy();
     this.show(reason);
@@ -1199,10 +2669,15 @@ export class FieldAssist {
       ? this.taskCapture : null;
     const capture = hunt && !hunt.caught ? hunt : pve && run?.mode === "capture" && !run.paused && !run.caught
       ? { name: run.name, level: run.level, hp: run.captureHp, attempts: run.captureAttempts } : null;
-    const flee = pve && message.wild && (hunt && (hunt.caught || hunt.attempts >= 8) ||
-      working && message.assistEscape || !run && !task && this.policy.autoFlee);
+    // A manual route can also request battles. Only movement is transit.
+    const step = run?.steps?.[run.cursor];
+    const walking = run && !run.paused && (step?.op === "walk" || step?.op === "exit");
+    const travel = task ? working && message.assistTravel : !run || walking;
+    const flee = !!(pve && message.wild && !message.noEscape && (
+      (hunt && (hunt.caught || hunt.attempts >= 8)) ||
+      (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
     const train = pve && message.wild && working && message.assistTraining;
-    return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train };
+    return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
   floorEntered() {
@@ -1403,6 +2878,8 @@ export class FieldAssist {
   }
 
   tick(now) {
+    if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
+    this.tickEquip();
     const run = this.run;
     if (!run) return;
     this.syncPolicy();
@@ -1462,14 +2939,20 @@ export class FieldAssist {
       run.floor = field.floor;
       run.mapSequence = this.mapSequence;
       run.walkIssued = false;
+      run.dropIssued = false;
+      run.dropQueue = null;
     }
     const next = () => {
       this.clearTarget();
       run.cursor++;
       run.entered = false;
+      this.reportRoute(run);
     };
     this.show(`第 ${step.line} 行 · ${step.text}`);
-    if (now >= run.deadline) return this.finish(`第 ${step.line} 行等待超时`);
+    if (now >= run.deadline) {
+      if (step.op === "drop" && run.dropQueue && this.drops === run.dropQueue) this.stopDrops("丢弃超时，已停止");
+      return this.finish(`第 ${step.line} 行等待超时`);
+    }
     const changedMap = field.floor !== run.floor || run.mapSequence !== this.mapSequence;
     if (!changedMap && this.routeFloorPause(run, step, field)) return;
     if (step.op === "floor") {
@@ -1485,6 +2968,20 @@ export class FieldAssist {
       if (this.battleSequence - run.startBattle >= step.args[0]) next();
       else if (changedMap) this.finish(`第 ${step.line} 行遇敌时地图已变更`);
       else this.walkForEncounter(field, run, now);
+    } else if (step.op === "drop") {
+      if (!run.dropIssued) {
+        if (this.drops) return; // do not adopt a manual or after-battle queue
+        run.dropIssued = true;
+        run.deadline = now + 600000; // the ground clears only as dropped items vanish
+        const items = this.host.details?.().inventory?.items ?? [];
+        const slots = items.filter((item) => item.slot >= 9 && step.names.includes(item.name)).map((item) => item.slot);
+        if (!slots.length || !this.dropItems(slots, { confirm: false, now })) return next();
+        run.dropQueue = this.drops;
+      }
+      if (this.drops && this.drops === run.dropQueue) this.tickDrops(now);
+      if (this.drops === run.dropQueue) return;
+      if (run.dropQueue?.outcome !== "done") return this.finish(`第 ${step.line} 行丢弃未完成：${this.dropStatus || "队列已停止"}`);
+      next();
     } else if (step.op === "walk" || step.op === "exit") {
       const [x, y] = step.args;
       const expected = run.steps[run.cursor + 1];

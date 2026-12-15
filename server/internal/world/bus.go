@@ -189,6 +189,12 @@ func (n *entity) changesPassengerAppearance() bool {
 
 // The transport party determines the temporary appearance. The character's
 // saved base appearance stays available when the passenger leaves.
+// CHAR_CHECKJOINENEMY checks the party leader, even on routes that
+// leave the passenger's appearance unchanged.
+func (e *entity) isPassenger() bool {
+	return e.isFollower() && e.party.leader() != nil && e.party.leader().bus != nil
+}
+
 func (e *entity) passengerSprite() int {
 	if !e.isFollower() {
 		return 0

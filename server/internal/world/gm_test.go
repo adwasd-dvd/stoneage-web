@@ -202,6 +202,19 @@ func TestGMCommandsReplyAndLists(t *testing.T) {
 			t.Errorf("宠物应升到 10 级：%+v", p)
 		}
 	})
+	// The world loop must return even if the pet has its own lower cap.
+	w.Do(func() { w.players[id].pets.Pets[0].LimitLevel = 12 })
+	for range 2 {
+		if r := run("/petlv 0 20"); !strings.Contains(r, "已达等级上限 12") {
+			t.Fatalf("expected cap reply, got %q", r)
+		}
+		w.Do(func() {
+			p := w.players[id].pets.Pets[0]
+			if p.Level != 12 || p.Exp != 0 {
+				t.Errorf("unexpected capped level/exp: %d/%d", p.Level, p.Exp)
+			}
+		})
+	}
 	w.GmListReq(id, "item")
 	w.GmListReq(id, "player")
 	w.Do(func() {})

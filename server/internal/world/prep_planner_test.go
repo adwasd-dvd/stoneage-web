@@ -1,10 +1,12 @@
 package world
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -100,7 +102,8 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return
 		}
 		w.EnableAIResidentExpeditions()
 		w.RecordAIHistory = true
@@ -115,7 +118,8 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 				Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
 		remedies, blocked := w.residentScriptPreparation(e, program)
 		if len(remedies) != 0 || blocked == nil || blocked.Kind != shortfallGold {
-			t.Fatalf("no gold and nothing to sell: the gap is gold, remedies=%+v blocked=%+v", remedies, blocked)
+			t.Errorf("no gold and nothing to sell: the gap is gold, remedies=%+v blocked=%+v", remedies, blocked)
+			return
 		}
 		if p.resident.earnGoal != nil || historyHas(e, "攒钱目标", program.Title) {
 			t.Error("pricing an unselected script committed an earning goal")
@@ -123,6 +127,7 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		at := activities.Point{e.x, e.y}
 		cheap := &activities.Script{ID: "cheap", Title: "免费任务", Category: "任务"}
+		w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 		w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{{program: program, anchor: at, trial: true}, {program: cheap, anchor: at, trial: true}}
 		if best, _ := w.residentScriptOffer(e, w.residentDecisionState(e)); best != cheap || p.resident.earnGoal != nil || historyHas(e, "攒钱目标", program.Title) {
 			t.Error("an unselected program must leave the cheaper winner and earning state alone")
@@ -165,11 +170,13 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 			e.inv[data.EquipSlots] = nil
 		}
 		if junk == nil {
-			t.Skip("no junk item a village shop buys in this data")
+			t.Error("no junk item a village shop buys in this data")
+			return
 		}
 		remedies, blocked = w.residentScriptPreparation(e, program)
 		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedySell || remedies[0].earn <= 0 {
-			t.Fatalf("the junk sale comes first: remedies=%+v blocked=%+v", remedies, blocked)
+			t.Errorf("the junk sale comes first: remedies=%+v blocked=%+v", remedies, blocked)
+			return
 		}
 		if !strings.Contains(remedies[0].describe(), "石币") {
 			t.Errorf("the sale names the gold it brings: %s", remedies[0].describe())
@@ -196,6 +203,9 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 			t.Error("the reached goal belongs in the history")
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world recovered panic during script selection")
+	}
 }
 
 // #683: a human's gaps come from the same planner. Short of gold, the panel
@@ -284,4 +294,382 @@ func TestResidentBuysInAnotherVillageAndFliesBack(t *testing.T) {
 			t.Error("the trip belongs in the history")
 		}
 	})
+}
+
+// #683: dispatch from inside the house, where the flight is one door ahead.
+// After the shared supply run, explicitly retry the same native activity.
+func TestResidentHeroIslandEntryBuysAndUsesFeather(t *testing.T) {
+	checkHeroEntrySupply(t, "explicit")
+}
+
+func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
+	for _, mode := range []string{"auto", "expired", "missing", "replaced", "capacity", "direct"} {
+		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
+	}
+}
+
+func checkHeroEntrySupply(t *testing.T, mode string) {
+	t.Helper()
+	w, _, game := setup(t)
+	plan := activityPlanByID(t, "hero-island-entry")
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		w.RecordAIHistory = true
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 2006, 20, 16)
+		e.char.Level, e.char.Gold = 85, 100000
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+		e.setEventNow(2)
+		start := func() bool { return w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID) }
+		checkSavedFare := func() {
+			t.Helper()
+			raw, err := json.Marshal(w.aiActorSnapshot(e, e.char))
+			var save aiActorSave
+			if err != nil || json.Unmarshal(raw, &save) != nil {
+				t.Error("invalid saved resident")
+				return
+			}
+			restored := &aiResident{scriptExperience: save.ScriptExperience}
+			restored.restoreTravelFees(&save, w.now())
+			current := p.resident
+			p.resident = restored
+			defer func() { p.resident = current }()
+			if !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("restart lost paid entry")
+			}
+		}
+		if mode == "direct" {
+			w.aiActors.activeScriptTrials = 6
+			w.placeOnFloor(e, fishingVillage, 67, 64, 0)
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Level, pet.VariableAI = 85, 10000
+			pet.HP = w.petMaxHP(pet)
+			now := w.now()
+			clock := w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for range 800 {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: plan.ID})
+				if e.char.Gold != 100000 {
+					break
+				}
+			}
+			checkSavedFare()
+			if e.char.Gold != 92500 || !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Errorf("direct purchase: gold=%d goal=%s", e.char.Gold, p.goal)
+			}
+			return
+		}
+		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
+			t.Errorf("expected supply before entry: %+v", p.history)
+			return
+		}
+		clock := w.now
+		defer func() { w.now = clock }()
+		if err := stepSupplyUntilReleased(w, e); err != nil {
+			t.Error(err)
+			return
+		}
+		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
+		if e.char.Gold != 92500 || feathers() != 1 || w.exBagEntries(e, 2414) != 1 {
+			t.Errorf("after supply: gold=%d feathers=%d floor=%d history=%+v", e.char.Gold, feathers(), e.floor, p.history)
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		checkSavedFare()
+		if p.resident.afterSupply == nil {
+			t.Error("no return after purchase")
+			return
+		}
+		switch mode {
+		case "expired", "missing", "replaced", "capacity":
+			switch mode {
+			case "capacity":
+				w.aiActors.activeScriptTrials = 6
+			case "expired":
+				now = now.Add(time.Minute)
+			case "missing":
+				e.inv = &inventory{}
+				e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
+			case "replaced":
+				p.resident.afterSupply.entity = &entity{}
+			}
+			w.stepAIResident(e)
+			if p.resident.afterSupply != nil || p.resident.sharedAssist != nil || p.resident.script != nil || e.char.Gold != 92500 {
+				t.Error("stale return restarted the task or paid again")
+			}
+			return
+		case "auto":
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+			if p.resident.afterSupply != nil || (e.floor != 1000 && p.resident.script == nil) {
+				t.Errorf("no autonomous return: %q floor=%d", p.goal, e.floor)
+				return
+			}
+		case "explicit":
+			if !start() {
+				t.Errorf("entry rejected after supply at %d: %+v", e.floor, p.history)
+				return
+			}
+		}
+		for range 500 {
+			if e.floor == 1000 || p.resident.script == nil {
+				break
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+		}
+		if e.floor != 1000 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
+			t.Errorf("after flight: floor=%d gold=%d feathers=%d history=%+v", e.floor, e.char.Gold, feathers(), p.history)
+			return
+		}
+		if mode == "auto" {
+			for range 500 {
+				if p.resident.script == nil {
+					break
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIResident(e)
+			}
+			if p.resident.script != nil || e.floor != 500 || feathers() != 0 || e.char.Gold != 92500 || w.exBagEntries(e, 2414) != 1 {
+				t.Errorf("arrival: floor=%d gold=%d history=%+v", e.floor, e.char.Gold, p.history)
+			}
+			out := p.resident.scriptExperience[residentHeroIslandEntryScript.ID]
+			if !out.Useful || out.InputValue <= 0 || !w.nativeActivityComplete(e, plan) {
+				t.Errorf("arrival not credited: %+v", out)
+			}
+			// Same entry from a village house would cost a second feather.
+			w.placeOnFloor(e, 2006, 20, 16, 0)
+			now = now.Add(30 * time.Second)
+			if start() || p.resident.sharedAssist != nil || e.char.Gold != 92500 {
+				t.Error("ordered the same paid flight again")
+				return
+			}
+			p.resident.lastScript = "other"
+			if start() {
+				t.Fatal("another script cleared the fare hold")
+			}
+			old := now
+			now = out.Until
+			if w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Fatal("expired fare hold")
+			}
+			now = old
+			// At the gate the entry is free. Other journeys are not blocked.
+			w.placeOnFloor(e, 1000, 70, 48, 0)
+			if !start() || e.floor != 500 || e.char.Gold != 92500 {
+				t.Error("free entry was blocked")
+			}
+			for range 500 {
+				if p.resident.script == nil {
+					break
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIResident(e)
+			}
+			p.resident.lastScript = "other"
+			w.placeOnFloor(e, 2006, 20, 16, 0)
+			if p.resident.script != nil || start() || p.resident.sharedAssist != nil || e.char.Gold != 92500 {
+				t.Error("free re-entry reset paid hold")
+			}
+			now = out.Until.Add(-time.Second)
+			checkSavedFare()
+			if !w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("free trip shortened original paid deadline")
+			}
+			now = out.Until
+			if w.holdHeroEntryFare(e, plan, "feather:1000") {
+				t.Error("free trip extended original paid deadline")
+			}
+
+		}
+	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics", n)
+	}
+}
+
+// Start the contract once. All subsequent choices, including the return
+// from the foreign shop, must be made by the resident controller.
+func TestResidentTripReturnsToContract(t *testing.T) {
+	for _, mode := range []string{"normal", "threeSlots", "indoor", "price", "missingFare", "bothHeld", "replaced", "expiredAtShop"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.Rules.EncounterRate = 0
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				r := p.resident
+				c := r.circuit
+				p.char.Level, p.char.Gold = 40, 100000
+				origin, at := c.villageFloor, c.counter
+				if mode == "indoor" {
+					origin, at = c.homeFloor, c.home
+				}
+				e := w.placeAIActor(p, origin, at.x, at.y)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.inv = &inventory{}
+				want := activities.ContractItem{ID: 1402, Name: game.Items[1402].Name}
+				if mode == "threeSlots" {
+					for i := data.EquipSlots; i < data.ItemSlots-3; i++ {
+						e.inv[i] = w.newItem(game.Items[2414])
+					}
+				}
+				prog := &activities.Script{Floor: origin, ID: "test-trip-return", Title: "跨村采购接续", Category: "任务", Code: [][]string{{"delay", "5000"}, {"end"}}, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{want}}}}
+				w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
+				w.aiActors.scriptStarts = map[int][]residentScriptEntry{origin: {{program: prog, anchor: activities.Point{e.x, e.y}, trial: true}}}
+				choices, _ := w.residentScriptPreparation(e, prog)
+				if len(choices) != 1 || choices[0].kind != remedyTrip || len(choices[0].trip.feathers) != 2 {
+					t.Error("missing original quote")
+					return
+				}
+				cost := choices[0].gold
+				if mode == "bothHeld" {
+					for _, line := range choices[0].trip.feathers {
+						w.addItem(e.inv, w.newItem(line.good.def))
+						cost -= line.good.price
+					}
+				}
+				now := w.now()
+				clock := w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				var funded *residentWorkResume
+				if mode == "replaced" || mode == "expiredAtShop" {
+					w.EnableResidentWorkLedger("on")
+					bid := residentBid{Goal: "script", Script: prog.ID}
+					r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{bid}, Until: now.Add(30 * time.Minute)}
+					r.lastScript, r.lastScriptUntil, r.nextScriptTrial = residentFreightScript.ID, now.Add(20*time.Minute), now.Add(4*time.Minute)
+					funded = &residentWorkResume{Bid: bid, Key: "script:" + prog.ID, Deadline: r.intent.Until, gapTrial: r.nextScriptTrial, gapCooldown: r.lastScriptUntil, freightFunded: true}
+					w.ensureResidentWorkLedger(e).Resume = funded
+				}
+				if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID}) {
+					t.Error("not started")
+					return
+				}
+				visited := false
+				for i := 0; i < 1800; i++ {
+					if e.floor == 1000 && !visited {
+						visited = true
+						if mode == "price" {
+							shop := choices[0].trip.shop
+							original := shop.npc
+							changed := *original
+							changed.Arg = "buy_rate:10|" + original.Arg
+							shop.npc = &changed
+							defer func() { shop.npc = original }()
+							if !slices.ContainsFunc(w.npcShopGoods(shop), func(g shopGood) bool { return g.def.ID == 1402 && g.price > choices[0].good.price }) {
+								t.Error("expected higher shop price")
+								return
+							}
+						}
+					}
+					if funded != nil && r.afterSupply != nil && !visited {
+						if r.afterSupply.freightResume != funded {
+							t.Error("lost fare authorization")
+							return
+						}
+						if mode == "replaced" {
+							other := *funded
+							r.workLedger.Resume = &other
+							w.stepAIResident(e)
+							if e.floor != origin || e.char.Gold != 90500 || r.prepTrip != nil {
+								t.Error("replaced request flew")
+							}
+							return
+						}
+						r.nextScriptTrial = now.Add(time.Second)
+						funded.gapTrial = r.nextScriptTrial
+						now = r.nextScriptTrial
+						w.stepAIResident(e)
+						if r.prepTrip == nil || r.prepTrip.freightResume != funded {
+							t.Error("lost authorization after cooldown")
+							return
+						}
+						funded.Deadline = now
+						continue
+					}
+					if mode == "missingFare" && r.afterSupply != nil && !visited {
+						e.inv = &inventory{}
+						w.stepAIResident(e)
+						if e.floor != fishingVillage || e.char.Gold != 90500 || r.afterSupply != nil || r.sharedAssist != nil || r.script != nil {
+							t.Error("missing fares were reused or purchased again")
+						}
+						return
+					}
+					if r.script != nil || (r.sharedAssist == nil && r.afterSupply == nil && r.prepTrip == nil) {
+						break
+					}
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.stepAIResident(e)
+				}
+				if !visited || e.floor != origin || r.prepTrip != nil || r.afterSupply != nil {
+					t.Errorf("trip not settled visited=%v floor=%d gold=%d goal=%s", visited, e.floor, e.char.Gold, p.goal)
+					return
+				}
+				if mode == "expiredAtShop" {
+					if e.char.Gold != 90500 || w.contractItemCount(e, want) != 0 {
+						t.Error("expired purchase")
+					}
+					return
+				}
+				if mode == "price" {
+					for range 3 {
+						now = now.Add(time.Second)
+						w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID})
+					}
+					if r.sharedAssist != nil || r.prepTrip != nil || e.char.Gold != 90500 || w.contractItemCount(e, want) != 0 || r.script != nil {
+						t.Error("over-budget purchase or restart")
+					}
+					return
+				}
+				t.Logf("resumed floor=%d cost=%d item=%d", e.floor, 100000-e.char.Gold, w.contractItemCount(e, want))
+				if r.script == nil || r.script.entryID != prog.ID || w.contractItemCount(e, want) != 1 || 100000-e.char.Gold != cost || w.residentQuestFeatherCount(e, "feather:1000")+w.residentQuestFeatherCount(e, "feather:2000") != 0 {
+					t.Errorf("return not resumed, active=%v cost=%d want=%d item=%d goal=%s", r.script != nil, 100000-e.char.Gold, cost, w.contractItemCount(e, want), p.goal)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("world panic")
+			}
+		})
+	}
+}
+
+func TestHeroEntryLegacyPaidFare(t *testing.T) {
+	now := time.Unix(15000, 0)
+	until := now.Add(12 * time.Minute)
+	old := aiActorSave{ScriptExperience: map[string]residentScriptExperience{residentHeroIslandEntryScript.ID: {InputValue: 7500, Until: until}}}
+	r := &aiResident{}
+	r.restoreTravelFees(&old, now)
+	if !r.nativeRouteFees[heroEntryFareKey].Equal(until) {
+		t.Error("legacy payment dropped")
+	}
+	r.restoreTravelFees(&old, until)
+	if len(r.nativeRouteFees) != 0 {
+		t.Error("revived expired fare")
+	}
+	old.NativeRouteFees = map[string]time.Time{heroEntryFareKey: until.Add(time.Minute)}
+	r.restoreTravelFees(&old, now)
+	if !r.nativeRouteFees[heroEntryFareKey].Equal(until.Add(time.Minute)) {
+		t.Error("newer fee shortened")
+	}
 }

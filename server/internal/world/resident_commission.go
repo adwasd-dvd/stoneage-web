@@ -177,7 +177,9 @@ func (w *World) arrangeCommissionMeeting(player, actor *entity) string {
 	if c.ID == 0 || c.Player != player.char.ID || c.State != "ready" {
 		return "我这里还没有给你备好的货。"
 	}
-	if actor.busy() || actor.party != nil {
+	// A shared walk runs ahead of the meeting controller and may leave
+	// this map on its next step. A parked walk has released the actor.
+	if actor.busy() || actor.party != nil || actor.assistTask != nil {
 		return "我暂时走不开，稍后再约吧。"
 	}
 	at := aiWaypoint{x: actor.x, y: actor.y, radius: 1}

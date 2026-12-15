@@ -220,6 +220,7 @@ type Fighter struct {
 	professionTrapTurns   int
 	professionTrapDamage  int
 	professionIceLoss     int
+	iceLossThisTurn       int // Freeze the modifier applied by statusSeq until the next turn.
 	forgottenSkills       uint8
 	professionWormCaster  *Fighter
 	professionWard        professionWard
@@ -300,6 +301,7 @@ const (
 	Stun       Kind = "stun"   // 因麻痹/睡眠/石化不能行动
 	NoGuard    Kind = "noguard"
 	UseItem    Kind = "item"
+	Equip      Kind = "equip"   // BN: successful change of equipment
 	Capture    Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
 	Disobey    Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
 	Leave      Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
@@ -318,6 +320,7 @@ const (
 )
 
 type Command struct {
+	CaptureOnly     *Fighter `json:"-"` // Directed hunts must not retarget a vanished or replaced enemy.
 	Kind            Kind
 	Target          int
 	Skill           *data.Skill // 敌人使用的技能（nil 为普通行动）
@@ -328,7 +331,8 @@ type Command struct {
 
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
-	ItemSlot                    int
+	ItemSlot, ItemID            int
+	EquipGuard                  string `json:"-"` // selected equipment instance, including binding
 	ItemMagic                   *data.Magic
 	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
 
@@ -362,6 +366,11 @@ const (
 	Reflected Result = "reflect"
 	Trapped   Result = "trap"
 )
+
+type EquipmentChange struct {
+	MaxMP, FallSprite int
+	Ranged            bool
+}
 
 // Event 是回合中按顺序发生的一个行动，客户端照此播放动画。
 type Event struct {
@@ -399,6 +408,7 @@ type Event struct {
 	// 能力变化（Kind StatChange）
 	Stat, StatVal int
 
+	Equipment       *EquipmentChange
 	Recoil          *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
 	ActorWakeStatus *int          // BM for a sleeping attacker injured by a redirected hit.
 	// 道具用掉了（item.go，不送给客户端）：Consume 一个、ConsumeAll 整叠
@@ -433,6 +443,8 @@ type Battle struct {
 	NoRisk            bool // Original dojo mode suppresses death penalties and pet kill loyalty.
 	DuelPointBattle   bool // PvE with ENEMY_DUELPOINT, using DP in place of experience
 	waitingRescuers   [Slots]*Fighter
+	// OnEquip rechecks the selected slot at the actual action, after control and knockout checks.
+	OnEquip func(*Fighter, Command) bool
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
 	OnKnockout func(*Fighter) (int, string)
 	// CanCapture 是捕获前世界层的检查（BATTLE_CaptureItemCheck 的必要道具、宠物栏有空位），nil 为都可以
@@ -594,6 +606,28 @@ func (b *Battle) Over() (bool, int) {
 	return false, -1
 }
 
+func (f *Fighter) applyTurnIceLoss() {
+	if f.iceLossThisTurn > 0 {
+		f.Quick -= f.FixQuick - f.FixQuick*(100-f.iceLossThisTurn)/100
+	}
+}
+
+// Equipment can change mid-round. Recompute ongoing modifiers without
+// advancing their timers a second time or reordering the current round.
+func (f *Fighter) refreshWorkingStats() {
+	f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+	if f.status[StFear] > 0 {
+		f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
+	}
+	f.applyProfessionModifiers()
+	if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
+		f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
+	}
+	if f.status[StDrunk] > 0 {
+		f.Quick /= 2
+	}
+}
+
 // Resolve 执行一回合。刚参战的救援战位计入存活，这一轮暂不行动，也不可被选为目标。
 func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Event {
 	for _, slot := range waitingRescueSlots {
@@ -622,23 +656,13 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		if f.entwineRound != 0 {
 			f.FixQuick, f.entwineRound = f.entwineBaseQuick, 0
 		}
-		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
-		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
-		if f.status[StFear] > 0 {
-			f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
-		}
 		f.professionHit, f.professionChaos = 0, false
+		f.iceLossThisTurn = 0
 		if f.professionAimTurns > 0 {
 			// ITEM_equipEffect also applies this working value to the skill timer.
 			f.professionAimTurns += f.FixDef * f.HitBonus / 100
 		}
-		f.applyProfessionModifiers()
-		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
-			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
-		}
-		if f.status[StDrunk] > 0 {
-			f.Quick /= 2
-		}
+		f.refreshWorkingStats()
 		f.guard, f.duckMod, f.ctrMod = false, 0, 0
 		var c Command
 		switch {
@@ -844,7 +868,8 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		}
 		switch i {
 		case StIceArrow:
-			f.Quick -= f.FixQuick - f.FixQuick*(100-f.professionIceLoss)/100
+			f.iceLossThisTurn = f.professionIceLoss
+			f.applyTurnIceLoss()
 			f.showProfessionModifier(40, -f.professionIceLoss, ev)
 		case StEncloseBurn:
 			b.tickEncloseBurn(f, ev)
@@ -968,6 +993,11 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case PetSwap:
 		b.petSwap(f, c, ev)
 	case Capture:
+		if c.CaptureOnly != nil && (!b.canTargetSlot(f, c.Target) || b.F[c.Target] != c.CaptureOnly) {
+			base.Kind = None
+			*ev = append(*ev, base)
+			return
+		}
 		b.capture(f, c.Target, ev)
 	default:
 		e := base
@@ -1176,9 +1206,13 @@ func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event)
 	}
 }
 
+func (b *Battle) canTargetSlot(a *Fighter, slot int) bool {
+	return slot >= 0 && slot < Slots && b.F[slot].Alive() && !b.F[slot].hidden && slot != a.Slot
+}
+
 // pickTarget：指定的目标还在就打它，否则改打对方随机一个（BATTLE_TargetAdjust / BATTLE_DefaultAttacker）。
 func (b *Battle) pickTarget(a *Fighter, slot int) *Fighter {
-	if slot >= 0 && slot < Slots && b.F[slot].Alive() && !b.F[slot].hidden && slot != a.Slot {
+	if b.canTargetSlot(a, slot) {
 		return b.F[slot]
 	}
 	cand := b.targetable(1 - a.Side())

@@ -6,12 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
 func TestHumanBuysFromResidentStall(t *testing.T) {
-	w, db, _ := setup(t)
+	w, db, g := setup(t)
+	var listedAt time.Time
 	char := newChar(t, db, "stallbuyer", fishingVillage, 67, 61)
 	client := &fakeClient{}
 	w.Enter(char, client)
@@ -58,6 +60,11 @@ func TestHumanBuysFromResidentStall(t *testing.T) {
 			}
 		}
 		w.face(player, seller)
+		// A previously listed spare remains in the bag during the pet sale.
+		spare := w.newItem(g.Items[1206])
+		seller.inv[data.EquipSlots] = spare
+		listedAt = w.now().Add(-time.Hour)
+		p.resident.listedSince = map[*Item]time.Time{spare: listedAt}
 		price, sellerID, key = seller.stall.entries[0].price, seller.id, p.key
 	})
 	if price <= 0 {
@@ -85,6 +92,9 @@ func TestHumanBuysFromResidentStall(t *testing.T) {
 	}
 	w.Do(func() {
 		seller := w.players[sellerID]
+		if got := seller.aiActor.resident.listedSince[seller.inv[data.EquipSlots]]; !got.Equal(listedAt) {
+			t.Errorf("pet sale lost gear listing time: got %v, want %v", got, listedAt)
+		}
 		var count int
 		for _, entry := range seller.aiActor.history {
 			if entry.Kind == "摊位售出" && entry.GoldDelta == expected-1000 {

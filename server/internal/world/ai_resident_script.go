@@ -43,6 +43,10 @@ func scriptBrief(program *activities.Script, line int) residentScriptBrief {
 
 func (r *residentScriptRun) status(now time.Time) residentScriptBrief {
 	brief := scriptBrief(r.script, r.script.Line(r.pc))
+	if r.arrival != nil {
+		brief.Step = fmt.Sprintf("到站采猎 · 已遇敌 %d 场", r.huntBattles)
+		return brief
+	}
 	if r.pc >= 0 && r.pc < len(r.script.Code) {
 		line := r.script.Code[r.pc]
 		if len(line) > 0 {
@@ -114,12 +118,15 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	bridgeAttempted bool
+	arrival         *arrivalJob
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
 	ledgerPlanNoted            bool
 	recruitment                *residentRecruitment
 	travelQuest                string
+	walkGear                   walkAccessory
 	activityID                 string
 	activityGrace              bool
 	entryFloor                 int
@@ -130,6 +137,8 @@ type residentScriptRun struct {
 	storedPets                 int
 	entryGold                  int
 	freightResult              *int
+	freightParent              string
+	freightPickupPaused        bool
 	huntAnchor                 aiWaypoint
 	huntCaught                 bool
 	huntBattles, huntSightings int
@@ -154,6 +163,8 @@ type residentScriptRun struct {
 	retries, stagnant          int
 	retryReason                string
 	retryFrame                 residentScriptFrame
+	help                       *assistHelpRequest
+	helpUsed                   bool
 	lastNPC                    residentNPCResult
 	rejectedNPCReply           residentScriptFrame
 	lastFloor                  int
@@ -179,6 +190,8 @@ type residentScriptRun struct {
 	encounterPausedAt          time.Time
 	catchNames                 string
 	catchLevel, catchHP        int
+	resumed                    *scriptCheckpoint // the checkpoint this run continues (#657)
+	blockedAt                  time.Time         // last task block or retry: a stuck run keeps no checkpoint (#657)
 }
 
 func (r *residentScriptRun) isPatrolEncounter(area *data.EncountArea) bool {
@@ -192,7 +205,13 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return 0, err
 	}
 	imported := len(programs)
-	programs = w.stitchAssistScripts(programs)
+	for _, p := range programs {
+		normalizeChinuiArrival(p)
+	}
+	programs = withBlueScenery(programs)
+	programs = withKinzoScenery(w.stitchAssistScripts(programs))
+	programs = w.withMineScenery(programs)
+	programs = w.withKatanScenery(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)
@@ -206,10 +225,16 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		&residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
 	w.assistPrograms = programs
+	// A replacement library can change item requirements without changing its size.
+	w.aiActors.bagKeep = nil
 	w.aiActors.scripts = make(map[string]*activities.Script, len(programs))
 	w.aiActors.activityScripts = make(map[string]*activities.Script)
 	w.aiActors.scriptStarts = make(map[int][]residentScriptEntry)
 	w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
+	byID := make(map[string]*activities.Script, len(programs))
+	for _, p := range programs {
+		byID[p.ID] = p
+	}
 	for _, p := range programs {
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
 			approved := *p
@@ -220,7 +245,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 				activities.ScriptEntry{Floor: d.craft.remote.floor, Anchor: d.craft.remote.counter})
 			p = &approved
 		}
-		trial := residentScriptTrialReady(p)
+		trial := residentScriptTrialReady(p) && !hasManualSegment(p, byID)
 		w.aiActors.scripts[p.ID] = p
 		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
 			w.aiActors.activityScripts[p.Code[0][1]] = p
@@ -272,7 +297,18 @@ func (w *World) stepResidentScript(e *entity) bool {
 			return false
 		}
 	}
+	if run.arrival != nil && e.fight == nil && run.arrival.done(w, e, run) {
+		return w.stepArrival(e, run)
+	}
 	if r.returning || run.recruitment == nil && !residentCanRunActivityWithParty(e, run.activityID) {
+		if run.pendingFreightPickup(e) {
+			why := "组队中，暂不揽货"
+			if r.returning {
+				why = "正在返村补给"
+			}
+			w.pauseResidentPickup(e, run, why)
+			return false
+		}
 		w.finishResidentScript(e, "先处理补给或队伍活动", false)
 		return false
 	}
@@ -283,8 +319,18 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return false
 	}
 	if run.observedFloor != e.floor && run.expectedActivityArrival != e.floor && !run.expectsArrival(e) {
+		if run.pendingFreightPickup(e) {
+			w.pauseResidentPickup(e, run, fmt.Sprintf("揽货途中意外换图（%d → %d）", run.observedFloor, e.floor))
+			return false
+		}
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
+	}
+	if run.help != nil && run.help.choice != "walking" {
+		return w.stepInterpreterHelp(e, run)
+	}
+	if run.arrival != nil {
+		return w.stepArrival(e, run)
 	}
 	run.patrolEncounter = nil
 	run.expectedActivityArrival = 0
@@ -303,11 +349,17 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if w.resolveResidentActivityDeadline(e, run) {
 			return r.script != nil
 		}
+		if w.suspendExpiredTransport(e, run) {
+			return true // yield this turn without starting another activity
+		}
 		outcome := w.observeResidentScriptOutcome(e)
 		useful := outcome.QuestChanged
 		if run.activityID == "" {
 			useful = useful || len(outcome.Pets) > 0 || len(outcome.ItemIDs) > 0 ||
 				outcome.StoredPets > 0 || outcome.Levels > 0 || outcome.XP > 0 || outcome.Gold > 0
+		}
+		if run.entryID == residentHeroIslandEntryScript.ID {
+			useful = w.residentReachedHeroIsland(e, run)
 		}
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
@@ -350,6 +402,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			if run.leaveFrame() {
 				continue
 			}
+			if w.beginArrival(e, run) {
+				return true
+			}
 			w.finishResidentScript(e, "脚本已走到末尾", true)
 			return false
 		}
@@ -382,13 +437,29 @@ func (w *World) stepResidentScript(e *entity) bool {
 	return true
 }
 
+// A long gathering route can exhaust the default five minutes before
+// reaching its last map. Budget one second per walk and a minute for map
+// changes and encounters. Arrival resets its own deadline separately.
+func residentScriptDuration(p *activities.Script) time.Duration {
+	if p.RunMinutes > 0 {
+		return time.Duration(min(p.RunMinutes, 20)) * time.Minute
+	}
+	const minimum = 5 * time.Minute
+	if _, ok := arrivalFor(p); !ok {
+		return minimum
+	}
+	travel := time.Minute
+	for _, line := range p.Code {
+		if scriptArg(line, 0) == "walkpos" {
+			travel += time.Second
+		}
+	}
+	return min(20*time.Minute, max(minimum, travel))
+}
+
 func (w *World) startResidentScript(e *entity, p *activities.Script) {
 	r := e.aiActor.resident
-	minutes := p.RunMinutes
-	if minutes <= 0 {
-		minutes = 5
-	}
-	duration := time.Duration(min(minutes, 20)) * time.Minute
+	duration := residentScriptDuration(p)
 	if p == &residentFreightScript && r.freightRoadSeconds > 0 {
 		duration = max(duration, min(40*time.Minute, time.Duration(r.freightRoadSeconds)*time.Second+5*time.Minute))
 	}
@@ -397,16 +468,9 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 			duration = max(duration, time.Duration(travel+plan.legs*residentFreightFlightSeconds+5*60)*time.Second)
 		}
 	}
-	r.script = &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
-		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
-		assistEntry: assistRoutePoint{e.floor, e.x, e.y},
-		entryGold:   e.char.Gold, entryRebirth: e.char.Trans,
-		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
-		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
-		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
-		expires: w.now().Add(duration)}
-	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
-		r.script.activityID = p.Code[0][1]
+	r.script = w.newResidentScriptRun(e, p, duration)
+	if cp := r.scriptCheckpoint; cp != nil && cp.Program == p.ID {
+		r.scriptCheckpoint = nil // a fresh start of the same program replaces its checkpoint
 	}
 	r.lastScript = p.ID
 	w.aiActors.activeScriptTrials++
@@ -415,6 +479,35 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 		text += " · " + p.Purpose
 	}
 	w.recordAIProfile(e.aiActor, "脚本开始", text)
+}
+
+func (w *World) newResidentScriptRun(e *entity, p *activities.Script, duration time.Duration) *residentScriptRun {
+	run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, vars: make(map[string]string),
+		entryID: p.ID, entryFloor: e.floor, observedFloor: e.floor, waitPC: -1,
+		assistEntry: assistRoutePoint{e.floor, e.x, e.y},
+		entryGold:   e.char.Gold, entryRebirth: e.char.Trans,
+		entryEvents: e.char.EndEvents, entryActive: e.char.NowEvents, entryAt: w.now(),
+		entryItems: residentScriptItemCounts(e), entryPetNames: residentScriptPetCounts(e),
+		entryBattlePet: w.petAt(e, e.pets.Battle), entryMount: w.petAt(e, e.pets.Ride),
+		expires: w.now().Add(duration)}
+	// Start travel scripts in escape mode. A later explicit setting still
+	// wins, and checkpoints preserve that decision with the existing flag.
+	run.escapeEncounters = slices.ContainsFunc(p.Code, func(line []string) bool {
+		switch scriptArg(line, 0) {
+		case "walkpos", "chmap", "run", "call", "activity", "settle_freight", "settle_jiajia_freight", "hunt_baby", "craft_route":
+			return true
+		}
+		return false
+	})
+	// Keep the current loadout on the approach, including an empty battle
+	// slot. Auto-selection must not expose an untested reserve to travel fights.
+	if _, ok := arrivalFor(p); ok && e.party == nil && e.aiActor.owner == nil {
+		run.escapeEncounters, run.battleChosen = true, true
+	}
+	if len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
+		run.activityID = p.Code[0][1]
+	}
+	return run
 }
 
 func (r *residentScriptRun) expectsArrival(e *entity) bool {
@@ -464,14 +557,32 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == nil {
 		return "找不到已导入的脚本。"
 	}
+	if kinzoWrongBank(e, program.ID) {
+		return kinzoStart
+	}
+	if w.residentWaitingForGate(e, program.ID) {
+		return "已在等待洞口开放，届时将继续原脚本。"
+	}
 	if program.Unavailable != "" {
 		return program.Unavailable
+	}
+	if isSeaPass(program.ID) {
+		if !w.residentScriptTripReady(e, program) {
+			return "须单人在南岛海底关卡，留足补给后有 300 石币可用。"
+		}
+		if w.startResidentSharedAssist(e, program.ID, program.Title) {
+			return "已安排居民试跑：" + program.Title
+		}
+		return "南岛海底关卡暂时无法启动。"
 	}
 	if route, learned := w.learnedRoutes[program.ID]; learned {
 		start := route.Trace[0].From
 		if e.floor != start.Floor || max(abs(e.x-start.X), abs(e.y-start.Y)) > 8 {
 			return "居民尚未到达已验证路线的起点附近。"
 		}
+	}
+	if why := w.arrivalDeparture(e, program); why != "" {
+		return why
 	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return "居民须到精灵王附近并满足人物转生条件。"
@@ -502,8 +613,14 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 					}
 					return "居民还没有目的地的羽毛，或留足补给后买不起。"
 				}
-				if missing := w.contractShortfalls(e, program.Requirements()); len(missing) > 0 {
+				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
+				}
+				if program.ID == "s2-a92af8604141-maze874" || program.ID == "s2-dde9cbd97260-day874" {
+					if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+						return "梦幻洞窟带路未启动，请确认居民在所选路线的起点。"
+					}
+					return "已安排居民试跑：" + program.Title
 				}
 				w.startResidentScript(e, program)
 				return "已安排居民试跑：" + program.Title
@@ -511,24 +628,42 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		}
 		return "居民尚未到达脚本所需地图。"
 	}
-	if missing := w.contractShortfalls(e, program.Requirements()); len(missing) > 0 {
+	if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 		return "居民需要先准备：" + describeShortfalls(missing) + "。"
 	}
 	w.startResidentScript(e, program)
 	return "已安排在当前位置试跑：" + program.Title
 }
 
+// Entering the island keeps the shell and sets no quest bit.
+func (w *World) residentReachedHeroIsland(e *entity, run *residentScriptRun) bool {
+	plan, ok := playerAssistPlan("quest:hero-island-entry")
+	return ok && e.floor != run.entryFloor && plan.CompletionFloor > 0 && w.nativeActivityComplete(e, plan)
+}
+
 func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	r := e.aiActor.resident
 	run := r.script
+	run.handBackInterpreterHelp()
 	kind := "脚本暂停"
 	useful := false
 	if complete {
 		kind = "脚本结束"
+		raised := false
+		if level := sceneryLevel(run.entryID); level != 0 && run.script.ID == run.entryID {
+			var detail string
+			detail, raised = w.residentSceneryArrival(e, run.script, level)
+			if detail != "" {
+				reason += " · " + detail
+			}
+		}
 		outcome := w.observeResidentScriptOutcome(e)
 		travel := residentScriptIsTransport(run.script)
-		useful = outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
+		useful = raised || outcome.XP > 0 || outcome.Levels > 0 || outcome.Rebirths > 0 || outcome.Gold > 0 || len(outcome.Pets) > 0 ||
 			len(outcome.ItemIDs) > 0 || outcome.StoredPets > 0 || outcome.QuestChanged || travel && e.floor != run.entryFloor
+		if run.entryID == residentHeroIslandEntryScript.ID {
+			useful = w.residentReachedHeroIsland(e, run)
+		}
 		if run.entryID == residentForageScript.ID {
 			useful = outcome.Gold > 0
 		}
@@ -541,6 +676,9 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		if len(run.script.Code) == 1 && scriptArg(run.script.Code[0], 0) == "activity" &&
 			residentRebirthCavePlan(scriptArg(run.script.Code[0], 1)) && e.floor != run.entryFloor {
 			useful = true
+		}
+		if run.arrival != nil {
+			useful = run.arrival.done(w, e, run)
 		}
 		w.rememberResidentScriptOutcome(e, useful)
 		w.settleExperienceDraft(e, run)
@@ -559,7 +697,20 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		w.rememberResidentScriptOutcome(e, false)
 		reason += " · " + w.residentScriptOutcomeText(outcome) + " · 25 分钟后再评估"
 	}
-	if run.entryID == residentCaptureScript.ID {
+	if run.arrival != nil {
+		w.aiActors.arrivals.record(run, complete && useful)
+		if complete && useful && run.arrival.item != 0 && run.arrival.done(w, e, run) && r.workLedger != nil {
+			for i := range r.workLedger.Blocked {
+				b := &r.workLedger.Blocked[i]
+				if b.Reason == residentBlockItem && b.filling(w.now()) && b.Filler.Bid.Script == run.entryID && (b.NeedItem.ID == run.arrival.item || b.NeedItem.ID == run.arrival.secondItem) && w.residentWorkGapClosed(e, b) {
+					b.materialTrip = run.entryID
+				}
+			}
+		}
+	}
+	if run.arrival != nil && run.arrival.item != 0 {
+		reason += fmt.Sprintf(" · 目标区遇敌 %d 场", run.huntBattles)
+	} else if run.entryID == residentCaptureScript.ID || run.arrival != nil {
 		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
@@ -578,6 +729,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
 	r.script = nil
+	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""
 	r.nextScriptTrial = w.now().Add(4 * time.Minute)
 	r.lastScriptUntil = w.now().Add(20 * time.Minute)
@@ -585,21 +737,25 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		r.nextBabyHunt = w.now().Add(7 * time.Minute)
 	}
 	w.aiActors.activeScriptTrials--
-	if complete && run.travelQuest != "" && e.floor == run.script.StartFeather {
-		for _, plan := range residentActivities {
-			if plan.ID != run.travelQuest {
-				continue
-			}
-			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
-				state := w.residentDecisionState(e)
-				value := w.residentQuestOpportunity(e, plan, step, state)
-				ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
-				w.setResidentIntentRanking(e, "quest", "已抵达，继续"+plan.Title, ranking, &state)
-			}
-			break
-		}
+	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
+		w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
 	}
 	w.saveAIActor(e)
+}
+
+func (w *World) resumeTravelObjective(e *entity, objective string, flight bool) {
+	for _, plan := range residentActivities {
+		if plan.ID != objective {
+			continue
+		}
+		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (flight || !e.eventDone(plan.Event) && w.walkQuestReady(e, plan, step)) {
+			state := w.residentDecisionState(e)
+			value := w.residentQuestOpportunity(e, plan, step, state)
+			ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
+			w.setResidentIntentRanking(e, "quest", "已抵达，继续"+plan.Title, ranking, &state)
+		}
+		break
+	}
 }
 
 func (w *World) retryResidentScript(e *entity, reason, branch string) {
@@ -610,6 +766,7 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	}
 	run.retries++
 	run.retryReason = reason
+	run.blockedAt = now
 	run.waitPC, run.stagnant = -1, 0
 	if run.retries < residentScriptRetries {
 		if branch != "" && run.jump(branch) {
@@ -629,6 +786,14 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 		}
 		return
 	}
+	if w.askInterpreterHelp(e, run) {
+		return
+	}
+	w.blockResidentScript(e, run, reason)
+}
+
+func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason string) {
+	r, now := e.aiActor.resident, w.now()
 	var instruction string
 	if run.pc >= 0 && run.pc < len(run.script.Code) {
 		line := run.script.Code[run.pc]
@@ -674,18 +839,27 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 		}
 		return !now.Before(keep)
 	})
-	if _, known := r.scriptExperience[id]; !known && len(r.scriptExperience) >= 24 {
-		return
-	}
 	duration := time.Hour
 	if useful {
 		duration = 4 * time.Hour
+		if id == residentHeroIslandEntryScript.ID {
+			// Match the regular repeat delay even if another script runs in between.
+			duration = 20 * time.Minute
+		}
 	}
 	outcome := w.observeResidentScriptOutcome(e)
 	if outcome.Deaths > 0 {
 		duration, useful = 25*time.Minute, false
 	}
 	outcome.Until, outcome.Useful = now.Add(duration), useful
+	// A later free arrival may replace this result. Keep the paid
+	// deadline separately, even when the experience table is full.
+	if id == residentHeroIslandEntryScript.ID && outcome.InputValue > 0 {
+		r.rememberHeroFare(outcome.Until)
+	}
+	if _, known := r.scriptExperience[id]; !known && len(r.scriptExperience) >= 24 {
+		return
+	}
 	r.scriptExperience[id] = outcome
 }
 
@@ -800,4 +974,14 @@ func (r *residentScriptRun) args(e *entity, args []string) []string {
 		return result
 	}
 	return args
+}
+
+// A composite can hide a manual handoff in any of its children.
+// Keep it out of unattended trials until a resident can answer the prompt.
+func hasManualSegment(p *activities.Script, byID map[string]*activities.Script) bool {
+	if !p.Composite() {
+		return false
+	}
+	code, err := script2Code(p, byID, 0)
+	return err != nil || slices.ContainsFunc(code, func(line []string) bool { return scriptArg(line, 0) == "pause" })
 }

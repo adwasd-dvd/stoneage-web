@@ -123,7 +123,41 @@ func sameCatalogItem(a, b *ItemDef) bool {
 
 // LoadItems 读取 gamedata/item/itemset6.txt。
 func LoadItems(dataDir string) (map[int]*ItemDef, error) {
-	return loadItemTable(filepath.Join(dataDir, "item", "itemset6.txt"))
+	items, err := loadItemTable(filepath.Join(dataDir, "item", "itemset6.txt"))
+	if err != nil {
+		return nil, err
+	}
+	repairPetGifts(items)
+	return items, nil
+}
+
+// Match the shipped rows, not just their IDs. Leave other packs and the raw
+// reference table alone. ITEM_MysteriousGift uses enemy IDs, not item IDs.
+func repairPetGifts(items map[int]*ItemDef) {
+	for _, fix := range []struct {
+		id, image       int
+		name, old, pool string
+	}{
+		{20810, 24309, "神秘礼物", "2|1479|", "2|1479|2547"}, // reference itemset6: one entry per generation
+		{26083, 24340, "神龙的戒指", "3||18039|18042|18043", "3|18039|18042|18043"},
+		{26342, 22415, "2DMM", "4|2547", "1|2547"}, // one listed enemy, as before
+	} {
+		d := items[fix.id]
+		if d == nil || d.Type != ItemOther || d.Field != 2 || d.Target != 0 || d.UseFunc != "ITEM_MysteriousGift" ||
+			d.Image != fix.image || d.Name != fix.name || d.Argument != fix.old {
+			continue
+		}
+		d.Argument = fix.pool
+		if d.ID == 20810 {
+			d.Memo = "随机获得一只1级玛蕾菲雅，一代和二代各有50%的机会。"
+		}
+	}
+}
+
+// LoadReferenceItems reads the flat reference pack with the same parser
+// and first-definition precedence as LoadItems.
+func LoadReferenceItems(dir string) (map[int]*ItemDef, error) {
+	return loadItemTable(filepath.Join(dir, "itemset6.txt"))
 }
 
 func loadItemTable(path string) (map[int]*ItemDef, error) {

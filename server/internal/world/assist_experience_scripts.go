@@ -18,6 +18,26 @@ const (
 	experienceProofWindow    = 10 * time.Minute
 )
 
+// Line-local totals since world startup, independent of version eviction.
+// A checkout alone says nothing about resuming the source script.
+type experienceScriptStatus struct {
+	Enabled bool                  `json:"enabled"`
+	Usage   experienceScriptUsage `json:"usage"`
+}
+
+type experienceScriptUsage struct {
+	Published  uint64              `json:"published"`
+	Revised    uint64              `json:"revised"`
+	Reverified uint64              `json:"reverified"`
+	Player     experienceCheckouts `json:"player"`
+	Resident   experienceCheckouts `json:"resident"`
+}
+
+type experienceCheckouts struct {
+	Purchased uint64 `json:"purchased"`
+	Rejected  uint64 `json:"rejected"`
+}
+
 // A version is a native village_supply order with a single fixed shop
 // purchase. It contains game facts only and lives on the world loop.
 type experienceScriptSpec struct {
@@ -159,6 +179,7 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	}
 	if prior := w.experienceScripts[key]; prior != nil && prior.spec == d.spec {
 		prior.verified, prior.residentFailures = w.now(), 0
+		w.experienceUsage.Reverified++
 		return
 	}
 	if len(w.experienceScripts) >= experienceScriptLimit && w.experienceScripts[key] == nil {
@@ -177,6 +198,11 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 		Title:    "补给经验 · 前往" + w.assistFloorName(d.spec.Destination) + "的羽毛",
 		Category: villageSupplyScript.Category, Purpose: "购买一张羽毛，再自行继续原目标。来源脚本：" + run.script.Title,
 		RunMinutes: villageSupplyScript.RunMinutes, Code: [][]string{{"village_supply"}}, Contract: contract}
+	if w.experienceScripts[key] == nil {
+		w.experienceUsage.Published++
+	} else {
+		w.experienceUsage.Revised++
+	}
 	w.experienceScripts[key] = &experienceScript{spec: d.spec, program: program, verified: w.now()}
 }
 
@@ -289,6 +315,7 @@ func (w *World) startResidentExperienceSupply(e *entity, p *activities.Script, s
 		}
 		command := proto.AssistTaskControl{ID: s.program.ID, ConfirmGold: true, GoldLimit: spec.Price, ConfirmItems: []int{spec.Item}}
 		if run, _ := w.holdResidentAssist(e, command, s.program.Title); run != nil {
+			run.task.care.supply.lines[0].freightResume = line.freightResume
 			run.task.care.supply.onBought = supply.onBought
 			run.task.care.supply.onFail = supply.onFail
 			e.aiActor.goal = goal
@@ -298,19 +325,25 @@ func (w *World) startResidentExperienceSupply(e *entity, p *activities.Script, s
 	return false
 }
 
-func noteExperienceScriptResult(e *entity, task *playerAssistTask, state string) {
-	if s := task.experienceScript; s != nil {
-		if task.care.supply.spent == s.spec.Price {
-			s.purchases++
-			if isResident(e) {
-				s.residentFailures = 0
-			}
-		} else if state == "stopped" && task.reason != assistReasonStopped {
-			s.failures++
-			if isResident(e) {
-				s.residentFailures++
-			}
+// Only the native checkout result is evidence about this lesson. An
+// interrupted walk, changed quote or failed precondition is not a trial.
+func (w *World) noteExperienceCheckout(s *experienceScript, e *entity, paid bool) {
+	counts := &w.experienceUsage.Player
+	if isResident(e) {
+		counts = &w.experienceUsage.Resident
+	}
+	if paid {
+		counts.Purchased++
+		s.purchases++
+		if isResident(e) {
+			s.residentFailures = 0
 		}
+		return
+	}
+	counts.Rejected++
+	s.failures++
+	if isResident(e) {
+		s.residentFailures++
 	}
 }
 

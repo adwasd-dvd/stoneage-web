@@ -116,6 +116,14 @@ func transVillageArg(arg string, village int, key string) string {
 
 // ---------------- 对话 ----------------
 
+// Legacy quest and gift rewards did not record a captor. Only recover
+// unassigned Marefia in the holder's bag, including pets retrieved from storage.
+func (pet *Pet) bindMarefiaOwner(holder int64) {
+	if pet.Owner == 0 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
+		pet.Owner = holder
+	}
+}
+
 // transTalk 是 NPC_TransmigrationTalked：身上有自己的 79 级玛蕾菲雅就是宠物转生，否则是人物转生。
 func (w *World) transTalk(p, n *entity) {
 	marefia := 0
@@ -136,6 +144,10 @@ func (w *World) transTalk(p, n *entity) {
 			w.sysMsg(p, "清除你身上非法玛雷菲雅", colorRed)
 			return
 		case pet.Level == 79:
+			if pet.Owner == 0 {
+				pet.bindMarefiaOwner(p.char.ID)
+				w.petsChanged(p)
+			}
 			if pet.Owner != p.char.ID {
 				w.sysMsg(p, "你身上的玛雷菲雅，并不是你的啊！", colorWhite)
 				return

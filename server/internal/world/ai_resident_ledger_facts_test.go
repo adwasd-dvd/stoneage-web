@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
-	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "gap_closed"} {
+	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "gap_closed"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -60,13 +60,18 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				if scenario == "changed_budget" {
 					e.char.Gold = 0
 				}
+				if scenario == "cooldown_after_quote" {
+					r.nextSupplyRetry = w.now().Add(residentLedgerPlanGap)
+				}
 				if scenario == "gap_closed" {
 					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fact.ItemID])
 				}
 				before := e.char.Gold
+				items := w.contractItemCount(e, want)
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
 				if scenario != "buy" {
-					if acted || r.sharedAssist != nil || e.char.Gold != before || w.aiActors.workLedgerStats.Model.Stale != 1 {
+					stats := w.aiActors.workLedgerStats.Model
+					if acted || r.sharedAssist != nil || e.char.Gold != before || w.contractItemCount(e, want) != items || stats.Stale != 1 || stats.Dispatched != 0 {
 						t.Fatal("changed quote reached the executor")
 					}
 					return

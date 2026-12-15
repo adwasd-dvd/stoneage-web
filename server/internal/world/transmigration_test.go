@@ -325,3 +325,86 @@ func TestPetTransmigrationRefusesFusedPets(t *testing.T) {
 		}
 	})
 }
+
+// Feed the actual NPC and box rewards into the king without assigning an owner in the test.
+func TestMarefiaRewardOwnership(t *testing.T) {
+	w, db, _ := setup(t)
+	king := transNPC(t, w)
+	c, cl := besideNPC(t, w, db, "mare-owner", king)
+	id := int(c.ID)
+	for _, tc := range []struct {
+		enemy            string
+		box, temp, trans int
+	}{{"1479", 24800, 718, 0}, {"2547", 24818, 401, 1}} {
+		for _, box := range []bool{false, true} {
+			w.Do(func() {
+				p := w.players[id]
+				p.char.Level = 80
+				for _, flag := range []int{4, 69, 70} {
+					p.setEventDone(flag)
+				}
+				if box {
+					p.inv[data.EquipSlots] = w.newItem(w.game.Items[tc.box])
+					w.itemUse(p, data.EquipSlots, 0)
+				} else {
+					w.exGetPet(p, tc.enemy, 0)
+				}
+				m := p.pets.Pets[0]
+				if m == nil || m.TempNo != tc.temp || m.Owner != c.ID {
+					t.Errorf("wrong owner for %d (box=%v)", tc.temp, box)
+					return
+				}
+				m.Level = 79
+				if w.marefia(p, tc.trans) != m {
+					t.Error("king failed to select reward")
+				}
+			})
+			cl.take()
+			w.Talk(id, king.id)
+			transWin(t, cl, "和精灵王重聚")
+			w.Do(func() { w.players[id].pets.Pets[0] = nil })
+		}
+
+		// Round-trip the NPC reward through the legacy pet bag before talking.
+		for _, owner := range []int64{0, c.ID + 1} {
+			w.Do(func() {
+				p := w.players[id]
+				w.exGetPet(p, tc.enemy, 0)
+				m := p.pets.Pets[0]
+				if m == nil || m.TempNo != tc.temp {
+					t.Errorf("missing reward %d", tc.temp)
+					return
+				}
+				m.Level, m.Owner = 79, owner
+				p.char.Pets = p.pets.String()
+				p.pets = parsePets(p.char.Pets)
+			})
+			if t.Failed() {
+				return
+			}
+			cl.take()
+			w.Talk(id, king.id)
+			want := owner
+			if owner == 0 {
+				transWin(t, cl, "和精灵王重聚")
+				want = c.ID
+			} else {
+				messages := cl.take()
+				msg, ok := find[*proto.ChatMsg](messages)
+				_, opened := find[*proto.NpcWindow](messages)
+				if !ok || !strings.Contains(msg.Text, "并不是你的") || opened {
+					t.Errorf("foreign pet %d must be rejected without opening the window", tc.temp)
+				}
+			}
+			w.Do(func() {
+				p := w.players[id]
+				for _, m := range []*Pet{p.pets.Pets[0], parsePets(p.char.Pets).Pets[0]} {
+					if m == nil || m.TempNo != tc.temp || m.Owner != want {
+						t.Errorf("pet %d with original owner %d: expected owner %d in memory and save", tc.temp, owner, want)
+					}
+				}
+				p.pets.Pets[0] = nil
+			})
+		}
+	}
+}

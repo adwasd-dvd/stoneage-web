@@ -1,7 +1,9 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +14,7 @@ import (
 )
 
 // 在地图上使用道具（lssproto_ID_recv → CHAR_ItemUse → 道具的 usefunc，item_event.c）。target 0 是自己、1..5 是第几只宠物
-// （Callfromcli_Util_getTargetCharaindex；6..10 的队友要等组队）。道具种类不是"其他"（16）与"料理"（20）的当作装备品（双击装上）。
+// （Callfromcli_Util_getTargetCharaindex；6..10 为队伍栏位）。道具种类不是"其他"（16）与"料理"（20）的当作装备品（双击装上）。
 // 原版服务端不查道具的 FIELD / TARGET，只有客户端挡；只能在战斗中用的道具（附加 / 解除状态、捕获之果、咒、光镜守、复活）在地图上什么也不做。
 //
 //	ITEM_useRecovery     体（HP）/ 气（MP，只对人）/ 魅（魅力，只对人）/ 忠（忠诚度，只对宠物）/ 全；对象可以是自己或宠物
@@ -24,8 +26,28 @@ import (
 //	ITEM_metamo          变身镜：变成自己的宠物 N 秒（对自己用是变回来）
 // 其余没做的 usefunc 回"什麽也没有发生。"（原版 Lua RunItemUseEvent 失败时的讯息）。
 
-// 道具窗口用的 NPC 编号 0（没有 NPC）与 seq
-const itemWindowSkillCanned = 41 // ITEM_WINDOWTYPE_SELECTPETSKILL_SELECT
+// A slot number can outlive both the item and the student displayed by the client.
+type cannedLesson struct {
+	manual  *Item
+	student *Pet
+	skills  [petSkillMax]int
+}
+
+func cannedWindow(e *entity, slot, pet int) *npcWindow {
+	student := e.pets.Pets[pet]
+	return &npcWindow{kind: "petskillslot", slot: slot, pet: pet, lesson: &cannedLesson{manual: e.inv[slot], student: student, skills: student.Skills}}
+}
+
+func (w *World) cannedSkill(def *data.ItemDef) *data.Skill {
+	if def == nil || def.UseFunc != "ITEM_useSkillCanned" || w.game.Battle == nil {
+		return nil
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(def.Argument))
+	if err != nil {
+		return nil
+	}
+	return w.game.Battle.Skills[id]
+}
 
 // argNum 是 sscanf(strstr(arg, key) + 一个字, "%d")：key 后面的整数（前面的空白可以跳过），找不到 key 或没有数字时 def。
 func argNum(arg, key string, def int) int {
@@ -57,7 +79,17 @@ func (w *World) useUp(e *entity, slot int) {
 
 // ItemUse 在地图上使用道具栏 slot 的道具，对象见文件开头。
 func (w *World) ItemUse(charID, slot, target int) {
-	w.Do(func() { w.itemUse(w.players[charID], slot, target) })
+	w.CheckedItemUse(charID, slot, target, "")
+}
+
+func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
+	w.Do(func() {
+		e := w.players[charID]
+		if guard != "" && (e == nil || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil || e.inv[slot].dropGuard() != guard) {
+			return
+		}
+		w.itemUse(e, slot, target)
+	})
 }
 
 // itemUse 是 ItemUse 在世界循环里的本体；居民喂宠物蛋（#584）也走这里，规则和玩家一样。
@@ -69,6 +101,10 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	if def == nil {
 		return
 	}
+	if def.UseFunc == "ITEM_LoverSelectUser" {
+		w.useFriendRing(e, slot, target, def)
+		return
+	}
 	if def.UseFunc == "ITEM_AngelToken" || def.UseFunc == "ITEM_HeroToken" {
 		if target == 0 {
 			w.useAngelMissionToken(e, e.inv[slot])
@@ -76,7 +112,9 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		return
 	}
 	if def.UseFunc == "ITEM_useLearnRideCode" {
-		w.learnRideItem(e, slot, def)
+		if target == 0 {
+			w.learnRideItem(e, slot, def)
+		}
 		return
 	}
 	if def.Type != data.ItemOther && def.Type != data.ItemDish {
@@ -108,6 +146,32 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		w.doAction(who, *action, true)
 	}
 	switch def.UseFunc {
+	case "ITEM_GetMultiItem":
+		if target == 0 && def.Field != 1 {
+			w.useMultiBox(e, slot, def)
+		}
+	case "ITEM_MapEffect":
+		// ITEM_MapEffect → CHAR_CHAT_DEBUG_effect sends EF(8, animation)
+		// to the current floor once. No effect is stored for later arrivals.
+		if target != 0 || def.Field == 1 {
+			return
+		}
+		animation, err := strconv.Atoi(strings.TrimSpace(def.Argument))
+		if err != nil || (animation != 101877 && animation != 101878 && animation != 101883) {
+			// Only these three animations have verified H5 atlas entries.
+			w.itemMsg(e, "无法播放该地图特效。")
+			return
+		}
+		msg := &proto.MapEffect{Floor: e.floor, Effect: 8, Animation: animation}
+		for _, p := range w.players {
+			if p.floor == e.floor {
+				p.client.Send(msg)
+			}
+		}
+		w.useUp(e, slot)
+		w.itemsChanged(e)
+	case "ITEM_useOtherEditBase":
+		w.useMarefiaNecklace(e, slot, pet)
 	case "ITEM_useFusionEditBase":
 		w.useFusionFeed(e, slot, def, target-1, pet)
 	case "ITEM_useRecovery":
@@ -117,8 +181,33 @@ func (w *World) itemUse(e *entity, slot, target int) {
 			w.sysMsg(e, "道具 "+def.Name+"仅限宠物使用。", colorYellow)
 			return
 		}
-		e.window = &npcWindow{npc: 0, seq: itemWindowSkillCanned, kind: "petskillslot", slot: slot, pet: target - 1}
-		e.client.Send(&proto.NpcWindow{ID: 0, Kind: "petskillslot", Seq: itemWindowSkillCanned, Text: strconv.Itoa(target - 1)})
+		if pet.Away {
+			w.sysMsg(e, "这只宠物目前无法学习技能。", colorYellow)
+			return
+		}
+		if w.cannedSkill(def) == nil {
+			w.sysMsg(e, "该道具对应的宠物技能不存在，道具未消耗。", colorYellow)
+			return
+		}
+		e.window = cannedWindow(e, slot, target-1)
+		e.window.seq = w.nextWindowSeq()
+		e.client.Send(&proto.NpcWindow{Kind: e.window.kind, Seq: e.window.seq, Text: strconv.Itoa(target - 1)})
+	case "ITEM_AddPRSkillPercent":
+		w.useProfessionPercent(e, slot, def.Argument)
+	case "ITEM_timeticket":
+		w.useTimeTicket(e, slot, def.Argument, false)
+	case "ITEM_useMic":
+		mode := "ON"
+		w.checkMicrophone(e)
+		if e.microphone != 0 {
+			e.microphone = 0
+			mode = "OFF"
+		} else {
+			e.microphone = def.ID
+		}
+		w.sysMsg(e, "将麦克风设定为"+mode+"。", colorWhite)
+	case "ITEM_AddPRSkillPoint":
+		w.useProfessionPoints(e, slot, def.Argument)
 	case "ITEM_Addexp":
 		w.useAddExp(e, slot, def, pet)
 	case "ITEM_useWarp":
@@ -129,9 +218,17 @@ func (w *World) itemUse(e *entity, slot, target int) {
 		}
 	case "ITEM_useWarpForNum":
 		w.useWarpForNum(e, slot, def)
+	case "ITEM_ChikulaStone":
+		if w.activateChikulaStone(e, def.Argument) {
+			w.useUp(e, slot)
+			w.itemsChanged(e)
+		}
 	case "ITEM_Constitution":
 		w.useConstitution(e, slot, def)
 	case "ITEM_metamo":
+		if !w.canStartMetamo(e) {
+			return
+		}
 		if e.char.Pig > 0 {
 			w.sysMsg(e, "无法变身，乌力化中不能变身！", colorYellow)
 			return
@@ -150,6 +247,80 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	default:
 		w.sysMsg(e, "什麽也没有发生。", colorWhite)
 	}
+}
+
+// Decode the complete save before updating it. The battle reader truncates
+// excess slots, and struct decoding silently accepts duplicate JSON fields.
+func professionSkillsForUpdate(raw string) ([]learnedProfessionSkill, bool) {
+	if !json.Valid([]byte(raw)) {
+		return nil, false
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	if start, _ := dec.Token(); start != json.Delim('[') {
+		return nil, false
+	}
+	skills := []learnedProfessionSkill{}
+	for dec.More() {
+		if start, _ := dec.Token(); start != json.Delim('{') || len(skills) == maxProfessionSkills {
+			return nil, false
+		}
+		var id, level *int
+		for dec.More() {
+			key, _ := dec.Token()
+			var value *int
+			if dec.Decode(&value) != nil || value == nil {
+				return nil, false
+			}
+			switch {
+			case key == "ID" && id == nil:
+				id = value
+			case key == "Proficiency" && level == nil:
+				level = value
+			default:
+				return nil, false
+			}
+		}
+		if _, err := dec.Token(); err != nil || id == nil || *id <= 0 || level == nil || *level < 0 || *level > 10000 {
+			return nil, false
+		}
+		skills = append(skills, learnedProfessionSkill{ID: *id, Proficiency: *level})
+	}
+	return skills, true
+}
+
+// ITEM_AddPRSkillPercent consumes the item even with no skills or all at cap.
+func (w *World) useProfessionPercent(e *entity, slot int, arg string) {
+	c := &e.char
+	percent, err := strconv.Atoi(strings.TrimSpace(arg))
+	if c.Profession < professionFighter || c.Profession > professionHunter || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || percent <= 0 || percent > 100 {
+		return
+	}
+	if raw := c.ProfessionSkills; raw != "" {
+		skills, ok := professionSkillsForUpdate(raw)
+		if !ok {
+			return
+		}
+		for i := range skills {
+			skills[i].Proficiency = min(10000, skills[i].Proficiency+percent*100)
+		}
+		buf, _ := json.Marshal(skills)
+		c.ProfessionSkills = string(buf)
+	}
+	w.useUp(e, slot)
+	w.itemsChanged(e)
+	w.sysMsg(e, fmt.Sprintf("所有职业技能熟练度上升%d％。", percent), colorYellow)
+}
+
+// ITEM_AddPRSkillPoint credits the user, independent of toindex.
+func (w *World) useProfessionPoints(e *entity, slot int, arg string) {
+	points, err := strconv.Atoi(strings.TrimSpace(arg))
+	if e.char.Profession == 0 || !e.eventDone(legacyProfessionSkillsEvent) || err != nil || points <= 0 || e.char.ProfessionPoints > math.MaxInt-points {
+		return
+	}
+	e.char.ProfessionPoints += points
+	w.useUp(e, slot)
+	w.itemsChanged(e)
+	w.sysMsg(e, fmt.Sprintf("增加%d点职业技能点数。", points), colorYellow)
 }
 
 // useRecoveryField 是 ITEM_useRecovery_Field：各关键字独立判定（体 / 气 / 魅 / 忠 / 全），数值 RAND(0.9n, 1.1n)，没写数字时 1。
@@ -305,6 +476,9 @@ func clamp(v, lo, hi int) int { return max(lo, min(hi, v)) }
 // itemWindowReply 处理道具开的窗口（NPC 编号 0）。目前只有技能罐头选技能栏（ITEM_usePetSkillCanned_WindowResult）。
 func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ string) {
 	switch win.seq {
+	case fiveBrothersRewardSeq, fiveBrothersConfirmSeq:
+		w.answerFiveBrothersReward(e, win, button, data_)
+		return
 	case angelAskSeq:
 		w.answerAngelOffer(e, win.angelOfferID, button)
 		return
@@ -334,32 +508,28 @@ func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ str
 		w.renameReply(e, win, button, data_)
 		return
 	}
-	if win.kind != "petskillslot" {
+	if win.kind != "petskillslot" || win.lesson == nil || button != 0 || e.busy() {
 		return
 	}
 	n, err := strconv.Atoi(data_)
 	if err != nil || n < 0 || n >= petSkillMax {
 		return
 	}
-	it := e.inv[win.slot]
-	if it == nil {
+	lesson := win.lesson
+	it, pet := e.inv[win.slot], e.pets.Pets[win.pet]
+	if it == nil || it != lesson.manual || pet == nil || pet != lesson.student || pet.Away || n >= pet.Slot || pet.Skills[n] != lesson.skills[n] {
+		w.sysMsg(e, "道具、宠物或技能栏已变化，请重新选择。", colorYellow)
 		return
 	}
 	def := w.game.Items[it.ID]
-	if def == nil || def.UseFunc != "ITEM_useSkillCanned" {
-		w.sysMsg(e, "禁止非法学习宠物技能！", colorRed)
-		return
-	}
-	pet := e.pets.Pets[win.pet]
-	sk := w.game.Battle.Skills[data.Atoi(def.Argument)]
-	if pet == nil || sk == nil || n >= pet.Slot {
+	sk := w.cannedSkill(def)
+	if sk == nil {
 		return
 	}
 	pet.Skills[n] = sk.ID
 	e.inv[win.slot] = nil // 整个道具消失
 	w.sysMsg(e, fmt.Sprintf("宠物%s学习%s，道具 %s消失了。", pet.displayName(), sk.Name, def.Name), colorYellow)
-	w.petsChanged(e)
-	w.itemsChanged(e)
+	w.feedChanged(e)
 }
 
 // ---------------- 智慧之果 ----------------
@@ -388,29 +558,31 @@ func (a addExp) boost(exp int) int {
 }
 
 // useAddExp 是 ITEM_Addexp（_FIX_ADD_EXP）：只能对自己或自己的宠物；同样的百分比时把剩下的时间加上去。
-// 原版宠物身上的这两个值不起作用（_PET_ADD_EXP 没开，宠物用主人的），这里对宠物用只说话、用掉。
-func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) {
+// _PET_ADD_EXP 未开时宠物仍累计道具时间和检查上限，但不计时、不从存档恢复，也不增加经验。
+func (w *World) useAddExp(e *entity, slot int, def *data.ItemDef, pet *Pet) bool {
 	power, minutes := argNum(def.Argument, "增", 0), argNum(def.Argument, "分", -1)
 	if minutes < 0 {
-		return
+		return false
 	}
-	name := e.char.Name
+	name, effect := e.char.Name, &e.addExp
 	if pet != nil {
-		name = pet.displayName()
-	} else {
-		if power == e.addExp.power {
-			minutes += e.addExp.secs / 60
-		}
-		if minutes >= 172800 {
-			w.sysMsg(e, "智慧之果累计时间及效果已达上限。", colorYellow)
-			return
-		}
-		e.addExp = addExp{power, minutes * 60}
+		name, effect = pet.displayName(), &pet.fruitEffect
+	}
+	if power == effect.power {
+		minutes += effect.secs / 60
+	}
+	if minutes >= 172800 {
+		w.sysMsg(e, "智慧之果累计时间及效果已达上限。", colorYellow)
+		return false
+	}
+	*effect = addExp{power, minutes * 60}
+	if pet == nil {
 		e.char.AddExp = e.addExp.String()
 	}
 	w.useUp(e, slot)
 	w.sysMsg(e, fmt.Sprintf("%s学习经验的能力提升了%d％，时效剩余%d分钟。", name, power, minutes), colorYellow)
 	w.itemsChanged(e)
+	return true
 }
 
 // tickAddExp 是 CONNECT_SysEvent_Loop 的那一段（每 300 秒）：时间减 300，用完时说"消失了"，整点前后提醒剩几小时。
@@ -578,12 +750,21 @@ type metamoState struct {
 	body   *Item
 }
 
-// metamo 是 ITEM_metamo / MAGIC_Metamo：变成自己的宠物 secs 秒，pet 为 nil 是变回自己。回传是否成立（成立才用掉道具 / 扣 MP）。
-func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
+// Check voluntary item and spell use, never the forced reset at rebirth.
+func (w *World) canStartMetamo(e *entity) bool {
 	if e.pets.Ride >= 0 {
 		w.sysMsg(e, "无法变身，骑乘中不能变身！", colorYellow)
 		return false
 	}
+	if e.isPassenger() {
+		w.sysMsg(e, "无法变身，搭乘中不能变身！", colorYellow)
+		return false
+	}
+	return true
+}
+
+// metamo 是 ITEM_metamo / MAGIC_Metamo：变成自己的宠物 secs 秒，pet 为 nil 是变回自己。回传是否成立（成立才用掉道具 / 扣 MP）。
+func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
 	if wp := w.weapon(e); wp != nil && (wp.Type == data.ItemBow || wp.Type == data.ItemBoundThrow ||
 		wp.Type == data.ItemBreakThrow || wp.Type == data.ItemBoomerang) {
 		w.sysMsg(e, "使用远距离武器无法变身！", colorYellow)
@@ -593,7 +774,7 @@ func (w *World) metamo(e *entity, pet *Pet, secs int) bool {
 		e.metamo = nil
 		w.sysMsg(e, "变回自己！", colorYellow)
 	} else {
-		e.metamo = &metamoState{sprite: pet.Sprite, until: w.now().Add(time.Duration(secs) * time.Second), body: e.inv[data.SlotBody]}
+		e.metamo = &metamoState{sprite: w.petSprite(pet), until: w.now().Add(time.Duration(secs) * time.Second), body: e.inv[data.SlotBody]}
 		w.sysMsg(e, "变身成"+pet.Name+"！", colorYellow)
 	}
 	w.updateSprite(e)
@@ -625,8 +806,14 @@ func (w *World) tickPlayers() {
 	for _, e := range w.players {
 		if e.fight == nil {
 			w.checkMetamo(e)
+			if w.ticks%6 == 0 {
+				w.tickChikulaStone(e)
+			}
 		}
 		if w.ticks%2 == 0 {
+			if e.floor == ticketFloor {
+				w.checkTimeTicket(e)
+			}
 			w.tickPig(e, false)
 			w.tickToxication(e)
 		}
@@ -657,4 +844,47 @@ func (w *World) tickPlayers() {
 			w.assistStationary(e, &e.assist.nextEncounter)
 		}
 	}
+}
+
+// ITEM_useOtherEditBase (item_event.c). The original consumes the necklace
+// even if the selected character is ineligible or the growth is capped.
+func (w *World) useMarefiaNecklace(e *entity, slot int, pet *Pet) {
+	if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level >= 74 {
+		w.useUp(e, slot)
+		w.itemsChanged(e)
+		return
+	}
+	mods := e.inv[slot].Mods
+	w.sysMsg(e, "给我的吗？好美丽的项链喔！〈能力起了变化〉", colorWhite)
+	for _, stat := range []struct {
+		index, mod int
+		name       string
+	}{
+		{1, data.ModAtk, "腕力成长率"},
+		{2, data.ModDef, "耐久力成长率"},
+		{3, data.ModQuick, "速度成长率"},
+		{0, data.ModHP, "体力成长率"},
+	} {
+		change := mods[stat.mod]
+		value := pet.Alloc[stat.index] + change
+		pet.Alloc[stat.index] = max(0, min(50, value))
+		var message string
+		switch {
+		case value > 50:
+			message = "已经达到最高了。"
+		case value < 0:
+			message = "已经为零了。"
+		case change > 2:
+			message = "大幅提高。"
+		case change > 0:
+			message = "略为提高。"
+		case change < 0:
+			message = "略为减少。"
+		default:
+			continue
+		}
+		w.sysMsg(e, stat.name+" "+message, colorWhite)
+	}
+	w.useUp(e, slot)
+	w.feedChanged(e)
 }

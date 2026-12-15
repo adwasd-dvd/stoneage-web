@@ -1036,18 +1036,6 @@ graphicname=16046
 name=饲育员
 enemy=npcgen_petskillshop|file:genout/psks_2003_18_14
 }
-#line 346
-{
-floorid=2003
-borncorner=19,12,19,12
-time=0
-createnum=1
-graphicname=100336
-name=贝恩达斯
-dir=6
-ignoreinvincible=1
-enemy=npcgen_mugon
-}
 #line 347
 {
 floorid=2003

@@ -261,7 +261,7 @@ func (w *World) residentPetOffer(entry residentPetExchangeEntry, prices map[stri
 	}
 	if entry.Box != nil {
 		offer.box = w.game.Items[*entry.Box]
-		for _, enemy := range w.residentPetBoxEnemies(offer.box) {
+		for _, enemy := range w.petBoxEnemies(offer.box) {
 			if enemy.TempNo == entry.Template {
 				offer.enemy = enemy
 				break

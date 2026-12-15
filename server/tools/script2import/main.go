@@ -40,21 +40,42 @@ type entry struct {
 func main() {
 	src := flag.String("src", "", "directory of the community pack (UTF-8 .txt scripts)")
 	dataDir := flag.String("data", "", "server gamedata directory")
+	fishingData := flag.String("fishing-data", "", "optional fishing area data used by the target world")
 	commandsPath := flag.String("commands", "internal/activities/script_commands.json", "native action registry")
 	reportDir := flag.String("report", "", "write validation.csv and summary.md here")
 	library := flag.String("library", "", "write the pilot programs as a native script library")
-	pilotList := flag.String("pilot", "", "file listing the pack-relative paths to publish (one per line); empty selects automatically")
+	pilotList := flag.String("pilot", "", "file listing pack-relative paths or IDs to publish (one per line); empty selects automatically")
+	allCandidates := flag.Bool("all-candidates", false, "check every ok/fixable source independently; requires -report and -library")
 	pilotMax := flag.Int("pilot-max", 30, "maximum number of pilot programs")
 	oldIndex := flag.String("old-index", "", "first pack index (脚本索引.json) for overlap reporting")
 	oldRoutes := flag.String("old-routes", "", "first pack route hints (旧路线线索.json) for overlap reporting")
+	oldLibrary := flag.String("old-library", "", "generated ASSA native library")
+	oldPilot := flag.String("old-pilot", "", "ASSA program ID to revalidate as a linear route")
+	assemble := flag.Bool("assemble", false, "assemble -old-library, -existing-pilot and -batch into -library")
+	existingPilot := flag.String("existing-pilot", "", "existing native script2 pilot library for assembly")
+	batch := flag.String("batch", "", "reviewed shared-route library for assembly")
 	replayPath := flag.String("replay", "", "isolated pilot replay results (JSON lines); passing programs get a pending contract")
 	flag.Parse()
+	if *allCandidates && (*assemble || *oldPilot != "" || *pilotList != "" || *replayPath != "" || *reportDir == "" || *library == "") {
+		log.Fatal("-all-candidates 需要 -report 和 -library，不能指定试点、回放或合成模式")
+	}
+	if *assemble {
+		if err := assembleLibrary(*library, *oldLibrary, *existingPilot, *batch); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if *src == "" || *dataDir == "" {
 		log.Fatal("需要 -src 和 -data")
 	}
 	g, err := data.Load(*dataDir)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if *fishingData != "" {
+		if err := g.ApplyFishingArea(*fishingData); err != nil {
+			log.Fatal(err)
+		}
 	}
 	w := newWorld(g)
 	items := newItemResolver(g)
@@ -66,6 +87,12 @@ func main() {
 		if err := markOverlap(entries, *oldIndex, *oldRoutes); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *allCandidates {
+		if err := exportCandidates(entries, *commandsPath, *library, *reportDir, g); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	var pilot []*entry
 	if *pilotList != "" {
@@ -86,6 +113,13 @@ func main() {
 		if replay, err = loadReplay(*replayPath); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *oldPilot != "" {
+		e, err := loadOldRoute(*oldLibrary, *oldPilot, w)
+		if err != nil {
+			log.Fatal(err)
+		}
+		pilot = append(pilot, e)
 	}
 	if *library != "" {
 		if err := writeLibrary(*library, *commandsPath, pilot, g, replay); err != nil {
@@ -215,6 +249,9 @@ func load(root string, items itemResolver, w *world) ([]*entry, error) {
 			return nil
 		}
 		byHash[e.Hash] = e.ID
+		if !utf8.Valid(raw) {
+			return nil
+		}
 		lines := parseSource(string(raw))
 		var shape strings.Builder
 		for _, l := range lines {
@@ -250,6 +287,27 @@ func title(rel string) string {
 
 // category follows the pack's folders; the beginner pack mixes topics and is
 // classified by the folder and file names.
+// Only export display labels below the pack root. The category and
+// filename are already represented by the menu group and script title.
+func playerFolder(rel string) string {
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) < 3 {
+		return ""
+	}
+	var labels []string
+	for _, name := range parts[1 : len(parts)-1] {
+		if len(name) > 3 && name[0] >= 'A' && name[0] <= 'Z' && strings.HasPrefix(name[1:], "-[") {
+			name = name[2:]
+		}
+		name = strings.Trim(name, " 【】[]")
+		if name == "" || name == "." || name == ".." {
+			continue
+		}
+		labels = append(labels, name)
+	}
+	return strings.Join(labels, " › ")
+}
+
 func category(rel string) string {
 	top, _, _ := strings.Cut(rel, "/")
 	byTop := map[string]string{"【交通脚本】": "交通", "【勇者任务交通系列】": "交通", "【智能飞机】": "交通", "【练功脚本】": "练级",
@@ -351,21 +409,34 @@ var pilotQuota = []struct {
 	n   int
 }{{"练级", 8}, {"交通", 10}, {"抓宠", 4}, {"宠物培养", 2}, {"转生", 3}, {"任务", 3}}
 
-func pilotReady(e *entry) bool {
+func pilotReady(e *entry) bool { return pilotBlock(e) == "" }
+
+func pilotBlock(e *entry) string {
 	if e.DuplicateOf != "" || e.Report == nil || e.Program == nil {
-		return false
+		return "missing_or_duplicate"
 	}
 	r := e.Report
-	s := r.status()
-	if s != "ok" && s != "fixable" || r.Unexplained > 0 || r.DialogUnverified > 0 || len(r.Floors) == 0 {
-		return false
+	if s := r.status(); s != "ok" && s != "fixable" {
+		return s
+	}
+	if r.Unexplained > 0 {
+		return "unexplained_transition"
+	}
+	if r.DialogUnverified > 0 {
+		return "unverified_dialog"
+	}
+	if len(r.Floors) == 0 {
+		return "no_floor"
 	}
 	for _, w := range r.Warnings {
 		if w.Kind != "repair" {
-			return false
+			return "warning:" + w.Kind
 		}
 	}
-	return r.Warps+r.Coords > 0 && entryPoint(e) != nil
+	if r.Warps+r.Coords == 0 || entryPoint(e) == nil {
+		return "no_entry"
+	}
+	return ""
 }
 
 func selectPilot(entries []*entry, limit int) []*entry {
@@ -439,8 +510,10 @@ func listedPilot(entries []*entry, path string) ([]*entry, error) {
 	byRel := map[string]*entry{}
 	for _, e := range entries {
 		byRel[e.Rel] = e
+		byRel[e.ID] = e
 	}
 	var out []*entry
+	seen := map[string]bool{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -453,6 +526,10 @@ func listedPilot(entries []*entry, path string) ([]*entry, error) {
 		if !pilotReady(e) {
 			return nil, fmt.Errorf("试点清单中的脚本未通过校验：%s（%s）", line, e.status())
 		}
+		if seen[e.ID] {
+			return nil, fmt.Errorf("试点清单重复引用 %s", e.ID)
+		}
+		seen[e.ID] = true
 		out = append(out, e)
 	}
 	return out, nil
@@ -525,7 +602,7 @@ func writeReport(dir string, entries []*entry, pilot []*entry) error {
 	}
 	out.Write([]string{"id", "category", "path", "title", "status", "pilot", "encoding", "maps", "missing_maps", "coords", "bad_coords",
 		"warps", "bad_warps", "talks", "talk_no_npc", "keywords", "dialogs", "dialog_unverified", "transitions", "unexplained",
-		"unsupported", "repairs", "errors", "warnings", "duplicate_of", "old_pack_overlap"})
+		"unsupported", "repairs", "errors", "warnings", "duplicate_of", "old_pack_overlap", "implicit_talk_hints"})
 	for _, e := range entries {
 		row := []string{e.ID, e.Category, e.Rel, e.Title, e.status(), strconv.FormatBool(inPilot[e]), e.Encoding}
 		if r := e.Report; r != nil {
@@ -541,7 +618,11 @@ func writeReport(dir string, entries []*entry, pilot []*entry) error {
 		} else {
 			row = append(row, make([]string, 17)...)
 		}
-		row = append(row, e.DuplicateOf, e.OldOverlap)
+		hints := ""
+		if e.Report != nil {
+			hints = strings.Join(e.Report.TalkHints, "；")
+		}
+		row = append(row, e.DuplicateOf, e.OldOverlap, hints)
 		out.Write(row)
 	}
 	out.Flush()
@@ -628,7 +709,10 @@ func summary(entries []*entry, pilot []*entry) string {
 	for c := range unsupported {
 		cmds = append(cmds, c)
 	}
-	sort.Slice(cmds, func(i, j int) bool { return unsupportedFiles[cmds[i]] > unsupportedFiles[cmds[j]] })
+	sort.Slice(cmds, func(i, j int) bool {
+		return unsupportedFiles[cmds[i]] > unsupportedFiles[cmds[j]] ||
+			unsupportedFiles[cmds[i]] == unsupportedFiles[cmds[j]] && cmds[i] < cmds[j]
+	})
 	for _, c := range cmds {
 		fmt.Fprintf(&b, "- %s：%d / %d\n", c, unsupported[c], unsupportedFiles[c])
 	}
@@ -649,6 +733,7 @@ func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, repla
 		return err
 	}
 	type native struct {
+		Folder      string                     `json:"folder,omitempty"`
 		ID          string                     `json:"id"`
 		Title       string                     `json:"title"`
 		Category    string                     `json:"category"`
@@ -690,7 +775,7 @@ func writeLibrary(path, commandsPath string, pilot []*entry, g *data.Game, repla
 	programs := []native{}
 	for _, e := range pilot {
 		start := entryPoint(e)
-		n := native{ID: e.ID, Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
+		n := native{ID: e.ID, Folder: playerFolder(e.Rel), Title: e.Title, Category: e.Category, Floor: start.floor, Anchor: [2]int{start.x, start.y},
 			Entries: place(start.floor, [2]int{start.x, start.y}), Purpose: purpose(e)}
 		r, replayed := replay[e.ID]
 		n.Contract = inferContract(g, e, r, replayed)
@@ -784,6 +869,8 @@ func purpose(e *entry) string {
 		return "前往「" + e.Title + "」的地点并自动捕捉。"
 	case encounter:
 		return "前往「" + e.Title + "」的地点并原地遇敌练级。"
+	case strings.HasPrefix(e.ID, "assa-"):
+		return "按核对后的旧库路线前往「" + e.Title + "」标出的目的地。"
 	case e.Category == "交通":
 		return "按脚本2路线前往「" + e.Title + "」标出的目的地。"
 	}

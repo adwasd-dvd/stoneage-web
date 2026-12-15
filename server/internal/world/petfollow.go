@@ -21,6 +21,10 @@ func (w *World) usePetFollow(e *entity, def *data.ItemDef, petSlot int) {
 		}
 		e.follow = nil
 	}
+	if e.isPassenger() {
+		w.sysMsg(e, "搭乘中无法使用！", colorWhite)
+		return
+	}
 	pet := e.pets.Pets[petSlot]
 	if pet == nil {
 		return
@@ -56,7 +60,7 @@ func (w *World) dropPetFollow(e *entity, slot int) bool {
 	}
 	e.pets.Pets[slot] = nil
 	e.pets.Standby &^= 1 << slot
-	e.follow = w.putGround(e.floor, x, y, "pet", p.displayName(), p.Sprite, &ground{pet: p, owner: e.char.ID, follow: true})
+	e.follow = w.putGround(e.floor, x, y, "pet", p.displayName(), w.petSprite(p), &ground{pet: p, owner: e.char.ID, follow: true})
 	w.petsChanged(e)
 	return true
 }

@@ -167,7 +167,7 @@ func (w *World) travelAIResident(e *entity) bool {
 						return true
 					}
 				}
-				if w.startResidentFreightWalkHome(e) || w.walkResidentKoaoRetreat(e) {
+				if w.walkResidentDreamRetreat(e) || w.startResidentFreightWalkHome(e) || w.walkResidentKoaoRetreat(e) {
 					return true
 				}
 				if w.stepResidentSeaQuestClinic(e) || w.stepResidentDannaSupplySale(e) || w.walkResidentFiveBrothersRetreat(e) {
@@ -1053,6 +1053,12 @@ func residentRouteFeeKey(route *activities.NativeRoute) string {
 }
 
 func residentTrainingTollKey(n *entity) string {
+	// Share the paid gate across plain NPC visits, scripts and training.
+	for _, spec := range seaPasses {
+		if spec.matchesGate(n) {
+			return spec.tollKey()
+		}
+	}
 	for _, destination := range residentTrainingDestinations {
 		if route := destination.script; route != nil && route.TravelBudget > 0 {
 			for _, step := range route.Steps {
@@ -1074,6 +1080,10 @@ func (w *World) rememberResidentRouteFee(e *entity, key string) {
 		return !now.Before(until)
 	})
 	r.nativeRouteFees[key] = now.Add(residentPaidRouteRetryDelay)
+	if key == seaPasses[seaPassID].tollKey() {
+		// A rollback must still recognize the fare without a data migration.
+		r.nativeRouteFees[seaPassID] = r.nativeRouteFees[key]
+	}
 }
 
 func (w *World) useResidentNativeRouteGate(e, gate *entity, destination int, title string) bool {
@@ -1274,6 +1284,7 @@ func (w *World) failResidentNativeRoute(e *entity, title, reason string) bool {
 }
 
 func (w *World) startResidentNativeRoute(e *entity, script *activities.NativeRoute, index int) {
+	w.noteLedgerTrainingRoute(e, script.ID)
 	r := e.aiActor.resident
 	r.fordeShortcutLoadout = nil
 	r.nativeRouteCaptureStop = false

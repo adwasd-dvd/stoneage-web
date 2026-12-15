@@ -126,7 +126,10 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 			case cheapest.kind != "":
 				// Every source costs more than the budget: earn the
 				// difference first (#683).
-				if blocked := earn(cheapest.gold-max(0, src.budget), "买「"+w.contractItemName(s.Item)+"」"); blocked != nil {
+				// Spendable gold floors at zero. Include any unfunded reserve
+				// and principal once when converting the gap to a cash target.
+				reserveGap := max(0, w.residentProtectedGold(e)-e.char.Gold)
+				if blocked := earn(cheapest.gold-max(0, src.budget)+reserveGap, "买「"+w.contractItemName(s.Item)+"」"); blocked != nil {
 					return nil, blocked
 				}
 				return remedies, nil
@@ -277,8 +280,15 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 	lines := make([]supplyLine, 0, len(batch))
 	texts := make([]string, 0, len(batch))
 	for _, remedy := range batch {
-		lines = append(lines, remedy.supplyLine())
+		line := remedy.supplyLine()
+		line.heroEntryFare = p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000"
+		lines = append(lines, line)
 		texts = append(texts, remedy.describe())
+	}
+	if w.now().Before(e.aiActor.resident.nextScriptTrial) && w.freightFundedResume(e, p) {
+		for i := range lines {
+			lines[i].freightResume = e.aiActor.resident.workLedger.Resume
+		}
 	}
 	text := strings.Join(texts, "；")
 	// A travel fare or a batch cannot prove a single interrupted useitem step.
@@ -321,13 +331,17 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 			}
 			return w.prepareResidentSupply(e, p, fares, false)
 		}
+		var funding *residentWorkResume
+		if w.now().Before(r.nextScriptTrial) && w.freightFundedResume(e, p) {
+			funding = r.workLedger.Resume
+		}
 		out := fmt.Sprintf("feather:%d", t.village.villageFloor)
 		if !w.residentScriptUseItem(e, []string{out}) || !onCircuit(t.village, e.floor) {
 			w.noteResidentScriptSkip(e, p, w.explainBlocked(remedy.shortfall, "准备失败："+remedy.describe()))
 			r.nextScriptTrial = w.now().Add(4 * time.Minute)
 			return false
 		}
-		r.prepTrip = &residentPrepTrip{village: t.village, item: remedy.shortfall.Item, need: remedy.shortfall.Need,
+		r.prepTrip = &residentPrepTrip{freightResume: funding, limit: remedy.good.price * remedy.count, village: t.village, item: remedy.shortfall.Item, need: remedy.shortfall.Need,
 			until: w.now().Add(40 * time.Minute)}
 		w.recordAIProfile(e.aiActor, "跨村采购", p.Title+" · "+remedy.describe())
 		w.recordResidentTravel(e, "为"+p.Title+"飞往"+t.place+"采购")
@@ -365,6 +379,7 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 		return w.travelAIResident(e)
 	case remedyPractice:
 		pet := w.petAt(e, e.pets.Battle)
+		r.clearLedgerPetPractice()
 		r.abuPracticeTarget, r.abuPracticePet, r.abuPracticeRoute = remedy.practice.target, pet, ""
 		r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
 		w.recordAIProfile(e.aiActor, "脚本准备", fmt.Sprintf("%s · %s，先在阿布把%s练到 Lv.%d",

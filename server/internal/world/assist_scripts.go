@@ -16,7 +16,7 @@ func (w *World) AssistCatalog(charID int) {
 		if e == nil {
 			return
 		}
-		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e)}
+		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e), w.darkChainEntry(e)}
 		entries = append(entries, w.playerCaveCampaignEntry(e), w.playerHeroCampaignEntry(e))
 		entries = append(entries, w.playerCareEntry(e, careClinic), w.playerCareEntry(e, careCharm), w.playerSupplyEntry(e))
 		if w.experienceLearningEnabled() {
@@ -60,7 +60,12 @@ func (w *World) AssistCatalog(charID int) {
 				continue
 			}
 			if route, ok := w.importedAssistRoutes[ref]; ok {
-				entries = append(entries, w.playerTrainingEntry(e, route))
+				entry := w.playerTrainingEntry(e, route)
+				if entry.Folder == "" {
+					entry.Folder = script.Folder
+				}
+				entry.Maps = w.playerScriptMapNames(script)
+				entries = append(entries, entry)
 				continue
 			}
 			if len(script.Code) == 1 && len(script.Code[0]) == 2 && script.Code[0][0] == "activity" {
@@ -68,8 +73,15 @@ func (w *World) AssistCatalog(charID int) {
 					continue
 				}
 			}
-			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry := proto.AssistScript{ID: ref, Folder: script.Folder, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry.Maps = w.playerScriptMapNames(script)
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
+			// A compiled client route has no server start command. Offer the
+			// level warning only after all other entry and command checks.
+			if script.Contract == nil && len(entry.Steps) > 0 && e.char.Level < script.AutoMinLevel {
+				entry.Reason = fmt.Sprintf("建议达到 %d 级，当前 %d 级", script.AutoMinLevel, e.char.Level)
+				entry.StartAnyway = true
+			}
 			if script.Contract != nil {
 				// Not yet runnable by the panel (NPC dialogue): still show the
 				// contract check the residents use, and why the panel does
@@ -97,6 +109,7 @@ func (w *World) AssistCatalog(charID int) {
 		}
 		for i := range entries {
 			w.describeEntryGaps(e, &entries[i])
+			w.describeHekiseiHub(e, &entries[i])
 		}
 		slices.SortFunc(entries, func(a, b proto.AssistScript) int {
 			if (a.Reason == "") != (b.Reason == "") {
@@ -110,7 +123,7 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			return strings.Compare(a.Title, b.Title)
 		})
-		e.client.Send(&proto.AssistCatalog{Scripts: entries})
+		e.client.Send(&proto.AssistCatalog{Scripts: entries, Handoffs: w.assistHandoffs(e)})
 	})
 }
 
@@ -134,10 +147,15 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 	switch {
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
+	case questApproachOnly(e, plan):
+		p := w.questWalkPreview(e, plan)
+		entry.Reason, entry.StartAnyway = p.reason, p.ready
 	case !ok:
 		entry.Reason = w.playerAssistUnavailable(e, plan)
+		entry.StartAnyway = plan.ID == "dream-light" || strings.HasPrefix(plan.ID, "dream-deliver-")
 	case step.Blocked != "":
 		entry.Reason = step.Blocked
+		entry.StartAnyway = plan.ID == "dream-light" && step.BagNeed > 0
 	default:
 		entry.Purpose = step.Task
 		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
@@ -178,6 +196,32 @@ func playerAssistPlanDisplayStepsNested(plan activities.Plan, ancestors map[stri
 	return steps
 }
 
+// playerScriptMapNames indexes maps even when the client cannot run a program
+// from its current location and therefore receives no executable steps.
+func (w *World) playerScriptMapNames(script *activities.Script) []string {
+	var names []string
+	add := func(floor int) {
+		if floor <= 0 {
+			return
+		}
+		name := w.assistFloorName(floor)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	add(script.Floor)
+	for _, entry := range script.Entries {
+		add(entry.Floor)
+	}
+	for _, command := range script.Code {
+		if len(command) >= 2 && command[0] == "waitmap" {
+			floor, _ := strconv.Atoi(command[1])
+			add(floor)
+		}
+	}
+	return names
+}
+
 func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]string, string) {
 	if script.Unavailable != "" {
 		return nil, script.Unavailable
@@ -185,7 +229,7 @@ func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]strin
 	if script.StartFeather != 0 || script.StartItem != "" {
 		return nil, "该脚本的启程道具流程暂只供居民使用"
 	}
-	if e.char.Level < script.AutoMinLevel {
+	if script.Contract != nil && e.char.Level < script.AutoMinLevel {
 		return nil, fmt.Sprintf("需要达到 %d 级", script.AutoMinLevel)
 	}
 	for _, id := range script.RequiredItems {

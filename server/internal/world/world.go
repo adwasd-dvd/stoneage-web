@@ -99,6 +99,10 @@ type entity struct {
 	worldSentAt          time.Time    // 上次在世界频道说话（CHAR_WORKWORLDSENDTIME）
 	chatTokens           float64      // 说话的令牌桶（chatBurst 满、每秒回 chatPerSecond），刷屏的句子直接丢掉
 	chatAt               time.Time
+	ticketStart          int64
+	ticketEnd            int64 // session-only, Unix seconds
+	chikulaHP, chikulaMP int   // session-only, mutually exclusive
+	microphone           int   // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
 	residentGoldReason   string
@@ -114,20 +118,28 @@ type entity struct {
 	windowSeen  *npcWindow         // windowFrom 对应的窗口
 	residentNPC *residentNPCResult // Set only while a resident invokes a native NPC action.
 	inv         *inventory         // 道具与装备
+	dropCounts  []int              // Session-only receipts for confirmed panel drops, by inventory slot.
 	pets        *petBag            // 宠物栏（pet.go）
 	magic       *battle.MagicSkill // 魔法熟练度与抗魔（characters.magic）
-	noenemy     int                // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
-	eqRand      int                // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
+	tohelos     tohelosEffect
+	noenemy     int // 驱魔（ITEM_useNoenemy）：剩下的分钟数，> 0 不遇敌（原版记在连线上，不存档）
+	eqRand      int // 月亮首饰 / 星星之守护的 eqrandenemy（noenemy.go），不存档
 	assist      fieldAssist
 	assistTask  *playerAssistTask
-	stay        bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
-	stayAt      time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
-	water       int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
-	lastMerge   int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
-	ground      *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
-	addExp      addExp       // 智慧之果（itemuse.go）
-	metamo      *metamoState // 变身中（itemuse.go）
-	level       int          // 地上的宠物的等级（滑鼠停着时显示）
+	pendingPlan *proto.AssistScript
+	// Script checkpoints for a human (#659, assist_checkpoint.go): the
+	// offer read at login, the panel route in progress and the one it
+	// continues, and whether the store holds one for this character.
+	assistOffer, assistRoute, assistRouteResumed *scriptCheckpoint
+	assistCheckpointStored                       bool
+	stay                                         bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
+	stayAt                                       time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
+	water                                        int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）
+	lastMerge                                    int64        // 上次加工 / 料理的时间（CHAR_WORKLASTMERGETIME，unix 秒）
+	ground                                       *ground      // 地上的道具 / 石币 / 宠物才有（ground.go）
+	addExp                                       addExp       // 智慧之果（itemuse.go）
+	metamo                                       *metamoState // 变身中（itemuse.go）
+	level                                        int          // 地上的宠物的等级（滑鼠停着时显示）
 
 	equipmentSuit   equipmentSuit // suit work values are refreshed by equipment callbacks
 	toxicated       bool          // GMSV connection state, cleared on relogin
@@ -170,6 +182,7 @@ type World struct {
 
 	experienceScripts        map[string]*experienceScript
 	experienceScriptsEnabled bool
+	experienceUsage          experienceScriptUsage
 
 	residentRecruitments map[*entity]*residentRecruitment
 
@@ -180,7 +193,7 @@ type World struct {
 	residentPace       *residentPacing
 	aiContext          context.Context
 	aiDialogues        []*AIDialogue
-	aiWindowSeq        int
+	windowSeq          int
 	aiTrail            *aiTrail
 	angelReady         bool
 	angelNext          time.Time
@@ -461,6 +474,13 @@ func (w *World) Enter(c store.Character, cl Client) {
 			old.client.Kick("角色在别处登录")
 			w.leave(old)
 		}
+		if c.Floor == ticketFloor {
+			c.Floor, c.X, c.Y = ticketExit, 41, 6
+		}
+		exit, fromArena := w.warLoginExit(c.Floor)
+		if fromArena {
+			c.Floor, c.X, c.Y = exit[0], exit[1], exit[2]
+		}
 		f := w.game.Floors[c.Floor]
 		if f == nil || !w.game.Tiles.Walkable(f, c.X, c.Y) {
 			h := data.Hometowns[max(0, min(c.Hometown, len(data.Hometowns)-1))]
@@ -505,10 +525,15 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.sendPets(e)
 		w.sendQuests(e)
 		w.placeOnFloor(e, c.Floor, c.X, c.Y, c.Dir)
+		if fromArena {
+			w.save(e)
+			w.sysMsg(e, "重新登录已返回场外。准备期间可找家族对战向导重新入场。", colorYellow)
+		}
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
 		w.returnAwayPets(e)
 		w.resumeAngelOffer(e)
+		w.offerAssistCheckpoint(e) // #659
 		if e.gm {
 			cl.Send(&proto.GmMenu{Items: w.gmMenuItems()})
 		}
@@ -594,6 +619,9 @@ func (w *World) Leave(charID int, cl Client) <-chan struct{} {
 }
 
 func (w *World) leave(e *entity) {
+	if e.aiActor == nil {
+		w.keepAssistCheckpoint(e) // before leaving the battle or party can end the task (#659)
+	}
 	if e.aiPending != nil {
 		e.aiPending.cancel()
 		e.aiPending = nil
@@ -614,6 +642,9 @@ func (w *World) leave(e *entity) {
 	}
 	w.notifyLoginLogout(e, false)
 	w.famLogout(e)
+	if e.floor == ticketFloor {
+		e.floor, e.x, e.y = ticketExit, 41, 6
+	}
 	w.save(e)
 	w.saveProgress(e) // 下线时把数值也存一次：登出消失的道具（上面刚拿掉）与还没来得及存的变化都写进去
 	w.log.Info("下线", "char", e.name)
@@ -630,6 +661,26 @@ func (w *World) Move(charID, x, y, dir int) {
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已由玩家接管移动"})
 		w.movePlayer(e, x, y, dir)
 	})
+}
+
+// map_warppoint.c assigns the event type. The original client sends
+// the warp event only during its matching getLSTime section.
+func (w *World) warpClosedReason(warp data.Warp) string {
+	switch warp.Period {
+	case "M":
+		if lsSection(w.saHour()) != 1 {
+			return "入口仅在游戏内早晨开放"
+		}
+	case "A":
+		if s := lsSection(w.saHour()); s != 2 && s != 3 {
+			return "入口仅在游戏内正午和傍晚开放"
+		}
+	case "N":
+		if lsSection(w.saHour()) != 0 {
+			return "入口仅在游戏内夜间开放"
+		}
+	}
+	return ""
 }
 
 func (w *World) movePlayer(e *entity, x, y, dir int) {
@@ -657,6 +708,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 	defer leaveWindowBehind(e, e.window)
 	ox, oy := e.x, e.y
 	e.x, e.y, e.dir = nx, ny, dir
+	w.stepTohelos(e)
 	if e.aiActor != nil && e.aiActor.resident != nil {
 		e.aiActor.resident.lastMoved = w.now()
 		if w.residentPace != nil {
@@ -664,7 +716,7 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 		}
 	}
 	e.clearAction()
-	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+	if warp, found := w.game.WarpAt(e.floor, nx, ny); found && w.warpClosedReason(warp) == "" {
 		from := assistRoutePoint{e.floor, ox, oy}
 		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
 		if warp.Free != "" {
@@ -772,6 +824,13 @@ func (w *World) Talk(charID, npcID int) {
 func (w *World) talkNPC(p, n *entity) {
 	dist := max(abs(n.x-p.x), abs(n.y-p.y))
 	switch n.npc.Function {
+	case "Alldoman":
+		if dist == 1 {
+			w.face(p, n)
+			if faceToFace(n, p, 1) {
+				w.sendWindow(p, n, "message", BtnNext, steleFirst, steleOpening)
+			}
+		}
 	case "TownPeople":
 		if dist > 3 {
 			return
@@ -1185,6 +1244,7 @@ func (w *World) chatLocked(charID int, channel, text string, color, area int) {
 		w.busChat(e, text)
 	default:
 		msg.Channel = "near"
+		w.checkMicrophone(e)
 		hear := chatHears(e, text, area)
 		w.noteResidentHelpCall(e, text)
 		for _, o := range w.floors[e.floor] {
@@ -1266,6 +1326,10 @@ func textVolume(s string) int {
 
 // chatHears 返回判断某个实体能否听到 e 这句话的函数。
 func chatHears(e *entity, text string, area int) func(o *entity) bool {
+	if e.microphone != 0 {
+		// CHAR_Talk clamps volume 15 to width 31, then scans +/- width/2.
+		return func(o *entity) bool { return abs(o.x-e.x) <= 15 && abs(o.y-e.y) <= 15 }
+	}
 	if area <= 0 {
 		area = 3 // 原版：area 为 0 时按 3
 	}
@@ -1406,6 +1470,9 @@ func (w *World) markTileArrival(e *entity) {
 
 // placeOnFloor 把玩家放到某楼层的某格（上线或传送），发 EnterFloor 并重建视野。
 func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
+	if floor != ticketFloor {
+		e.ticketStart, e.ticketEnd = 0, 0
+	}
 	delete(w.assistWalks, e)
 	w.stopWatch(e, true) // 被传送走就不看了
 	w.clearStayEncounter(e)

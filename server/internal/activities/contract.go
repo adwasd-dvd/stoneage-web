@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -135,6 +136,46 @@ func GateCondition(gate string) (name, condition string) {
 		return "", gate
 	}
 	return name, condition
+}
+
+// InferSpace adds conservative lower bounds from the straight-line prefix
+// only. Catch names are alternative targets, not one slot per species.
+// Comparisons and timeout branches provide no unconditional requirement.
+func (r *ContractRequires) InferSpace(code [][]string) {
+	for _, s := range code {
+		if len(s) == 0 {
+			continue
+		}
+		switch s[0] {
+		case "set":
+			if len(s) >= 3 && s[1] == "捉宠名称" && strings.Trim(s[2], " |,\t\r\n") != "" {
+				r.FreePetSlots = max(r.FreePetSlots, 1)
+			}
+		case "buy":
+			if len(s) >= 3 && strings.TrimSpace(s[1]) != "" {
+				if quantity, err := strconv.Atoi(s[2]); err == nil && quantity > 0 {
+					r.FreeBag = max(1, r.FreeBag)
+				}
+			}
+		case "waitmap", "waitpos", "waitdlg", "waititem", "waitpet":
+			timeout := 3
+			if s[0] == "waitmap" {
+				timeout = 2
+			}
+			if len(s) > timeout {
+				n, err := strconv.Atoi(s[timeout])
+				if err != nil || n <= 0 || strings.HasPrefix(s[timeout], "+") || len(s) > timeout+1 {
+					return
+				}
+			}
+		case "goto", "call", "return", "end", "check", "run", "logout":
+			return
+		default:
+			if strings.HasPrefix(s[0], "if") {
+				return
+			}
+		}
+	}
 }
 
 // Requirements returns what the program needs before it starts: its

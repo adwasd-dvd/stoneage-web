@@ -91,6 +91,9 @@ func (w *World) commitResidentVendorSale(buyer, seller, buyerAfter, sellerAfter 
 		return false
 	}
 	for i, e := range before {
+		if raw[i] != "" {
+			e.aiActor.resident.listedSince = clonedListingTimes(e, after[i].inv)
+		}
 		e.char, e.inv, e.pets = after[i].char, after[i].inv, after[i].pets
 		if p := e.aiActor; raw[i] != "" {
 			s := snapshots[i]

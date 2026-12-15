@@ -34,6 +34,9 @@ func TestFamily(t *testing.T) {
 	if !strings.Contains(fmtMsgs(msgs), "恭喜你成立了新的家族") {
 		t.Fatalf("应成立家族：%s", fmtMsgs(msgs))
 	}
+	if inv, ok := find[*proto.Inventory](msgs); !ok || inv.Gold != 25000-fmFee {
+		t.Fatal("missing cash refresh after family creation")
+	}
 	if st, ok := find[*proto.FamilyStatus](msgs); !ok || st.Name != "测试家族" || st.Duty != fmDutyLeader {
 		t.Fatalf("F 状态不对：%+v", st)
 	}
@@ -64,6 +67,14 @@ func TestFamily(t *testing.T) {
 	w.Family(m, "M|族长甲|0|-1")
 	if !strings.Contains(fmtMsgs(clm.take()), "你不是族长") {
 		t.Error("申请中的人不能改别人")
+	}
+	w.Family(l, "L|F|1")
+	if win, ok := find[*proto.NpcWindow](cll.take()); !ok || win.Seq != seqFmMessage2 || win.Buttons&BtnOK == 0 {
+		t.Fatalf("缺少族长需知：%+v", win)
+	}
+	w.NpcWindowReply(l, 0, seqFmMessage2, BtnOK, "")
+	if win, ok := find[*proto.NpcWindow](cll.take()); !ok || win.Kind != "fmmembers" || !strings.HasPrefix(win.Text, "0|族长甲|") || !strings.Contains(win.Text, "\n1|族员乙|") {
+		t.Fatalf("成员列表缺少族长或申请人：%+v", win)
 	}
 	w.Family(l, "M|族员乙|1|1")
 	msgs = clm.take()
@@ -98,9 +109,26 @@ func TestFamily(t *testing.T) {
 	w.Family(l, "C|J|-1")
 
 	// 家族银行：个人帐户与共同帐户
-	w.Family(m, "B|G|300")
-	w.Family(m, "B|T|200")
+	clm.take()
+	for _, step := range []struct {
+		text string
+		cash int
+	}{{"B|G|300", 700}, {"B|T|200", 500}, {"B|G|-1", 501}, {"B|G|1", 500}} {
+		w.Family(m, step.text)
+		if inv, ok := find[*proto.Inventory](clm.take()); !ok || inv.Gold != step.cash {
+			t.Fatalf("%s: expected inventory cash %d, got %+v", step.text, step.cash, inv)
+		}
+	}
 	w.Family(m, "B|T|-100") // 一般成员不能领共同帐户
+	if _, ok := find[*proto.Inventory](clm.take()); ok {
+		t.Fatal("rejected withdrawal refreshed inventory")
+	}
+	cll.take()
+	w.Family(l, "B|T|-1")
+	if inv, ok := find[*proto.Inventory](cll.take()); !ok || inv.Gold != 25000-fmFee+1 {
+		t.Fatal("missing cash refresh after shared withdrawal")
+	}
+	w.Family(l, "B|T|1")
 	w.Do(func() {
 		e := w.players[m]
 		if e.fmc.Bank != 300 || e.char.Gold != 500 || w.fam.list[1].Gold != 200 {
@@ -152,6 +180,12 @@ func TestFamily(t *testing.T) {
 	if !strings.Contains(fmtMsgs(cll.take()), "成功") {
 		t.Error("应做出邀请函")
 	}
+	w.Family(l, "L|L|2")
+	w.Do(func() {
+		if !w.hasItem(w.players[l], 19005) {
+			t.Error("应做出萨姆吉尔庄园骑乘证明")
+		}
+	})
 	w.Do(func() {
 		w.manorTax(&entity{floor: 1046}, 1000)
 		if w.fam.list[1].Gold != 300 {
@@ -176,6 +210,21 @@ func TestFamily(t *testing.T) {
 	w.Do(func() {
 		if len(w.fam.list) != 0 || w.fam.manors[0].Owner != 0 || w.players[l].pets.Pets[0].Guard {
 			t.Error("解散后家族、庄园、守护兽都应清掉")
+		}
+	})
+	// The former member's personal deposit survives dismissal.
+	bank := manorNPC(t, w, 1006, "Bankman", "")
+	moveBeside(w, clm, m, bank)
+	w.Talk(m, bank.id)
+	seq, choice := bookingChoice(t, clm, "个人帐户")
+	w.NpcWindowReply(m, bank.id, seq, 0, choice)
+	if msg, ok := find[*proto.FamilyMsg](clm.take()); !ok || msg.Text != "B|G|300" {
+		t.Fatalf("former member bank statement: %+v", msg)
+	}
+	w.Family(m, "B|G|-300")
+	w.Do(func() {
+		if e := w.players[m]; e.fmc.Bank != 0 || e.char.Gold != 800 {
+			t.Errorf("personal withdrawal after dismissal: bank=%d cash=%d", e.fmc.Bank, e.char.Gold)
 		}
 	})
 }

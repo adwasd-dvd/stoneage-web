@@ -857,13 +857,16 @@ func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
-		id   int
-		mp   int
-		mode int
+		name      string
+		id        int
+		mp        int
+		mode      int
+		selection string
 	}{
-		{"crafting catalog entry", 55, 25, 0},
-		{"self-supply catalog entry", 58, 20, data.MagicTargetOther},
+		{"crafting catalog entry", 55, 25, 0, "enemy"},
+		{"self-supply catalog entry", 58, 20, data.MagicTargetOther, "enemy"},
+		{"self-supply selecting caster", 58, 20, data.MagicTargetOther, "caster"},
+		{"self-supply selecting allied pet", 58, 20, data.MagicTargetOther, "pet"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, _ := setup(t)
@@ -878,15 +881,32 @@ func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 				e := w.players[id]
 				e.char.Profession, e.char.MP = professionHunter, 30
 				e.char.ProfessionSkills = fmt.Sprintf(`[{"ID":%d,"Proficiency":10000}]`, tc.id)
+				if tc.selection == "pet" {
+					e.pets.Pets[0] = &Pet{Level: 1, HP: 50, Vital: 800}
+					e.pets.Battle = 0
+				}
 				w.startBattleWith(e, []*battle.Fighter{target}, nil, func(string, []*entity) {})
 				ownSlot = e.fight.slot
+				if tc.selection == "pet" && !e.fight.b.F[ownSlot+5].Alive() {
+					t.Error("expected a live allied pet")
+				}
 			})
 			start, ok := find[*proto.BattleStart](cl.take())
 			if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != tc.mp ||
 				start.ProfessionSkills[0].Name != skills[tc.id].Name || start.ProfessionSkills[0].TargetMode != tc.mode {
 				t.Fatalf("the battle menu disagrees with the reference skill: %+v", start)
 			}
-			w.BattleCommand(id, "profession", target.Slot, 0)
+			selected := target.Slot
+			switch tc.selection {
+			case "pet":
+				selected = ownSlot + 5
+			case "caster":
+				selected = ownSlot
+			}
+			w.BattleCommand(id, "profession", selected, 0)
+			if tc.selection == "pet" {
+				w.BattlePetCommand(id, -1, -1)
+			}
 			turn, ok := find[*proto.BattleTurn](cl.take())
 			if !ok || turn.Self == nil || turn.Self.Mp != 30-tc.mp {
 				t.Fatalf("wrong original MP cost: %+v", turn)
@@ -899,7 +919,10 @@ func TestProfessionHunterAliasesWithReferenceCatalog(t *testing.T) {
 			if tc.id == 58 {
 				changes := map[int]int{}
 				for _, e := range turn.Events {
-					if e.Kind == "stat" && e.Target == ownSlot {
+					if e.Kind == "stat" && (e.Stat == 38 || e.Stat == 39) {
+						if e.Target != ownSlot {
+							t.Fatalf("self-supply changed another fighter: %+v", e)
+						}
 						changes[e.Stat] = e.StatVal
 					}
 				}

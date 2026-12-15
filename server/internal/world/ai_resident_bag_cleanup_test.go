@@ -1,10 +1,14 @@
 package world
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
@@ -44,7 +48,22 @@ func residentTestJunk(t *testing.T, w *World, e *entity) (worthless, valuable *d
 	return nil, nil
 }
 
+func loadCleanupProgram(t *testing.T, w *World, path, code string) bool {
+	t.Helper()
+	body := fmt.Sprintf(`{"version":1,"programs":[{"ID":"field-test","Code":[%s]}]}`, code)
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Error(err)
+		return false
+	}
+	if _, err := w.LoadAIResidentScripts(path); err != nil {
+		t.Error(err)
+		return false
+	}
+	return true
+}
+
 func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "programs.json")
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -71,6 +90,23 @@ func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
 		if offer.shop == nil || door.exitFloor != offer.shop.floor {
 			t.Fatal("the resupply trip should include a shop sale for the junk")
 		}
+		recipe := fmt.Sprintf(`["craft_process","100","100|101","%d","%d"]`, valuable.ID, valuable.ID)
+		before, balance := *e.inv, e.char.Gold
+		if !loadCleanupProgram(t, w, path, recipe) {
+			return
+		}
+		if protected, _ := w.residentBestTownSale(e); protected.shop != nil {
+			t.Error("protected ingredients alone should not trigger a shop trip")
+		}
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
+		if restored, entry := w.residentBestTownSale(e); restored.shop != offer.shop || entry.exitFloor != door.exitFloor {
+			t.Error("removing the recipe should restore the original shop route")
+		}
+		if *e.inv != before || e.char.Gold != balance {
+			t.Error("planning a sale changed inventory slots or gold")
+		}
 		if !w.walkResidentTownMarket(e, 0) {
 			t.Fatal("a resident in the village on its resupply trip should head to the buyer")
 		}
@@ -79,6 +115,24 @@ func TestResidentSellsJunkAtHomeShopOnResupplyTrip(t *testing.T) {
 			w.placeOnFloor(e, offer.shop.floor, offer.shop.x-1, offer.shop.y, 0)
 		}
 		gold, price := e.char.Gold, w.residentHomeJunkPrice(e, valuable)
+		p.resident.script = &residentScriptRun{}
+		if w.sellResidentJunk(e) || e.char.Gold != gold {
+			t.Fatal("automatic junk sale during a resident script")
+		}
+		p.resident.script = nil
+
+		// A recipe loaded after choosing the shop must still protect its inputs.
+		first := e.inv[bag]
+		if !loadCleanupProgram(t, w, path, recipe) {
+			return
+		}
+		if w.sellResidentJunk(e) || e.inv[bag] != first || e.char.Gold != gold {
+			t.Error("shop sold a material required by a newly loaded recipe")
+			return
+		}
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
 		sold := 0
 		for range 10 {
 			if !w.sellResidentJunk(e) {
@@ -213,6 +267,24 @@ func TestResidentListsOnlyValuableGearUntilDeadlineThenSellsToShop(t *testing.T)
 			t.Error("gear inside its listing window should not go to the shop")
 		}
 		now = now.Add(residentListingDeadline + time.Minute)
+		if !w.residentListingHeld(e, bag) {
+			t.Error("stock preview must not start the listing clock")
+		}
+		list := func() {
+			w.vendorSet(e, "装备", []int{0}, []int{bag}, []int{w.residentListingPrice(e, bag, g.Items[1206])})
+			if e.stall == nil {
+				t.Error("expected a real gear listing")
+				return
+			}
+			w.vendorEnd(e)
+		}
+		list()
+		now = now.Add(residentListingDeadline - time.Second)
+		if !w.residentListingHeld(e, bag) {
+			t.Error("gear should be held until two hours after first listing")
+		}
+		list() // Relisting must not extend the original deadline.
+		now = now.Add(time.Second)
 		stock = w.residentVendorStock(e)
 		if slices.ContainsFunc(stock, func(v vendorEntry) bool { return v.kind == 0 && v.slot == bag }) {
 			t.Error("gear past its listing deadline should leave the stall")
@@ -231,6 +303,148 @@ func TestResidentListsOnlyValuableGearUntilDeadlineThenSellsToShop(t *testing.T)
 			}
 		} else if slices.ContainsFunc(w.residentVendorStock(e), func(v vendorEntry) bool { return v.kind == 0 }) {
 			t.Error("gear without a real market value should not be listed")
+		}
+	})
+}
+
+func TestResidentProgramItemsReload(t *testing.T) {
+	w, _, _ := setup(t)
+	path := filepath.Join(t.TempDir(), "programs.json")
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 92, 77)
+		e.inv = &inventory{}
+		first, second := residentTestJunk(t, w, e)
+		const slot = data.EquipSlots
+		for _, pair := range [][2]*data.ItemDef{{first, second}, {second, first}} {
+			body := fmt.Sprintf(`{"version":1,"programs":[{"ID":"keep-test","required_items":[%d],"Code":[["end"]]}]}`, pair[0].ID)
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Error(err)
+				return
+			}
+			e.inv[slot] = w.newItem(pair[0])
+			if w.residentJunk(e, slot) != nil {
+				t.Errorf("current requirement %d classified as junk", pair[0].ID)
+			}
+			e.inv[slot] = w.newItem(pair[1])
+			if w.residentJunk(e, slot) == nil {
+				t.Errorf("unneeded item %d still protected", pair[1].ID)
+			}
+		}
+	})
+}
+
+func TestResidentProgramItemsCraftIDs(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 92, 77)
+		e.inv = &inventory{}
+		target, material := residentTestJunk(t, w, e)
+		const slot = data.EquipSlots
+		for _, op := range []string{"craft_ready", "craft_process"} {
+			line := []string{op, fmt.Sprint(target.ID), "100|101", fmt.Sprint(material.ID), fmt.Sprint(material.ID)}
+			w.aiActors.scripts["craft-id-test"] = &activities.Script{Code: [][]string{line}}
+			w.aiActors.bagKeep = nil
+			for _, def := range []*data.ItemDef{target, material} {
+				e.inv[slot] = w.newItem(def)
+				if w.residentJunk(e, slot) != nil {
+					t.Errorf("%s classified item %d as junk", op, def.ID)
+				}
+			}
+		}
+		w.aiActors.scripts["craft-id-test"] = &activities.Script{Code: [][]string{
+			{"delay", fmt.Sprint(material.ID)},
+			{"craft_ready", fmt.Sprint(target.ID), fmt.Sprint(material.ID), fmt.Sprint(target.ID), fmt.Sprint(target.ID)},
+		}}
+		w.aiActors.bagKeep = nil
+		e.inv[slot] = w.newItem(material)
+		if w.residentJunk(e, slot) == nil {
+			t.Error("delay or crafter misread as item ID")
+		}
+	})
+}
+
+func TestResidentTownJunkKeepsBlockingItem(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.resident.circuit.villageFloor, 92, 77)
+		e.char.Level = 45
+		e.inv = &inventory{}
+		cheap, valuable := residentTestJunk(t, w, e)
+		const bag = data.EquipSlots
+		for slot := bag; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(valuable)
+		}
+		def := w.game.Items[2844]
+		if def == nil || !def.BlocksWalk || def.VanishDrop {
+			t.Fatal("expected persistent blocking item 2844")
+		}
+		blocker := w.newItem(def)
+		e.inv[bag], e.inv[bag+1] = blocker, w.newItem(cheap)
+		if !slices.Contains(w.residentFieldJunk(e, false), bag) || w.residentHomeJunkPrice(e, def) != 0 {
+			t.Fatal("expected cheap unsold field junk")
+		}
+		if !w.dropResidentTownJunk(e) || e.inv[bag] != blocker || e.inv[bag+1] != nil {
+			t.Error("town cleanup should keep 2844 and drop ordinary junk")
+		}
+	})
+}
+
+func TestResidentProgramItemsFieldDropAfterReload(t *testing.T) {
+	w, _, _ := setup(t)
+	path := filepath.Join(t.TempDir(), "programs.json")
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 111, 660)
+		e.char.Level = 45
+		e.inv = &inventory{}
+		material, valuable := residentTestJunk(t, w, e)
+		if !loadCleanupProgram(t, w, path, fmt.Sprintf(`["craft_process","%d","100|101","%d","%d"]`, valuable.ID, material.ID, material.ID)) {
+			return
+		}
+		// Find another discardable item while the recipe is loaded.
+		junk, filler := residentTestJunk(t, w, e)
+		const bag = data.EquipSlots
+		for slot := bag; slot < data.ItemSlots; slot++ {
+			e.inv[slot] = w.newItem(filler)
+		}
+		kept := w.newItem(material)
+		e.inv[bag], e.inv[bag+1] = kept, w.newItem(junk)
+		if !w.dropResidentFieldJunk(e) || e.inv[bag] != kept || e.inv[bag+1] != nil {
+			t.Error("field cleanup should discard only the non-recipe junk")
+			return
+		}
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
+		e.inv[bag+1] = w.newItem(filler)
+		if !w.dropResidentFieldJunk(e) || e.inv[bag] != nil {
+			t.Error("former material should be discarded after recipe removal")
 		}
 	})
 }

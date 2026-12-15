@@ -19,8 +19,12 @@ func (w *World) residentCashReserve(e *entity) int {
 	return max(60, 2*cost)
 }
 
+func (w *World) residentProtectedGold(e *entity) int {
+	return w.residentCashReserve(e) + e.aiActor.resident.credit.Principal
+}
+
 func (w *World) residentDiscretionaryGold(e *entity) int {
-	return max(0, e.char.Gold-w.residentCashReserve(e)-e.aiActor.resident.credit.Principal)
+	return max(0, e.char.Gold-w.residentProtectedGold(e))
 }
 
 // Keep a working supply and sell what the market accepts before dropping
@@ -516,6 +520,11 @@ func (w *World) residentCommissionCaptureTarget(e *entity, player *battle.Fighte
 
 func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battle.Command {
 	ft, r := e.fight, e.aiActor.resident
+	if r.script != nil && r.script.arrival != nil {
+		// Material runs never opportunistically capture a drop source.
+		// Directed catches use commandArrivalCapture exclusively.
+		return nil
+	}
 	if _, template := e.assistTask.assistCaptureTarget(ft); template != 0 {
 		// A shared-assist goal segment names its target (#532).
 		if e.pets.freeCount() == 0 || player.HP*2 < player.MaxHP {
@@ -534,7 +543,7 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 	if ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
 		(e.floor != fishingOutskirts && !w.aiActors.adaptiveTraining) || r.returning ||
 		player.HP*2 < player.MaxHP || e.pets.freeCount() == 0 ||
-		!replacing && e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		!replacing && e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return nil
 	}
 	target := -1
@@ -561,7 +570,7 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
 	if replacing && e.pets.freeCount() == 1 && w.now().Before(r.nextBackupStorage) &&
-		(enemy.Level < max(15, e.char.Level/2) || enemy.Level > e.char.Level) {
+		(enemy.Level < residentBackupMinLevel(e.char.Level, true) || enemy.Level > e.char.Level) {
 		return nil
 	}
 	if w.residentBabyTarget(e, player) == target {
@@ -571,7 +580,15 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
-	if replacing && e.char.Charm >= residentBackupCaptureMinCharm && enemy.Level >= max(15, e.char.Level/2) &&
+	// A generic catch on the way to Abu can take the slot reserved for
+	// a reliable backup. Directed targets and babies were handled above.
+	if replacing && enemy.Level > 5 && (e.floor == 10006 || w.residentHasBackup(e, residentSafeBattleLoyalty)) {
+		if enemy.Level < residentBackupMinLevel(e.char.Level, true) ||
+			!w.residentBackupProspectFits(e, petFromFighter(enemy, e.char.ID), 0) {
+			return nil
+		}
+	}
+	if replacing && e.char.Charm >= residentBackupCaptureMinCharm && enemy.Level >= residentBackupMinLevel(e.char.Level, true) &&
 		enemy.Level <= e.char.Level && ft.backupCaptureAttempts < 3 &&
 		battle.CaptureRate(player, enemy) >= 25 && !w.now().Before(r.nextCapture) {
 		ft.backupCaptureAttempts++

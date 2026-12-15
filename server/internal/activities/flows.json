@@ -1,5 +1,145 @@
 [
   {
+    "ID": "compass-summit",
+    "Title": "方位之祀 · 九楼收集勾玉前往十楼（不兑奖）",
+    "Source": "1.82 方位之祀、300/sb_4sin.create、giiru/event/nev1_1.create、genout/wpm_31609_49_52",
+    "CompletionFloor": 31610,
+    "Solo": true,
+    "EscapeWild": true,
+    "RequirementPhases": true,
+    "Reward": {
+      "Unlock": "带齐四种勾玉进入十楼"
+    },
+    "Stage": [
+      {"Title": "战后向守护者领取地的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MaxX": 29, "MaxY": 42, "MissingItem": 2528}, "Target": {"Floor": 31609, "At": [20, 22], "Action": "exchange", "NPC": "giiru/event/nev1_1"}},
+      {"Title": "9楼从地的守护者身后返回大厅", "Require": {"Floor": 31609, "MaxX": 29, "MaxY": 42}, "Target": {"Floor": 31609, "At": [29, 31], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取水的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MaxX": 30, "MinY": 58, "MissingItem": 2529}, "Target": {"Floor": 31609, "At": [20, 78], "Action": "exchange", "NPC": "giiru/event/nev1_2"}},
+      {"Title": "9楼从水的守护者身后返回大厅", "Require": {"Floor": 31609, "MaxX": 30, "MinY": 58}, "Target": {"Floor": 31609, "At": [30, 68], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取火的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MinX": 63, "MaxY": 42, "MissingItem": 2530}, "Target": {"Floor": 31609, "At": [79, 22], "Action": "exchange", "NPC": "giiru/event/nev1_3"}},
+      {"Title": "9楼从火的守护者身后返回大厅", "Require": {"Floor": 31609, "MinX": 63, "MaxY": 42}, "Target": {"Floor": 31609, "At": [63, 37], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取风的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MinX": 65, "MinY": 58, "MissingItem": 2531}, "Target": {"Floor": 31609, "At": [79, 79], "Action": "exchange", "NPC": "giiru/event/nev1_4"}},
+      {"Title": "9楼从风的守护者身后返回大厅", "Require": {"Floor": 31609, "MinX": 65, "MinY": 58}, "Target": {"Floor": 31609, "At": [65, 66], "To": 31609, "Action": "walk"}},
+      {"Title": "战后向守护者领取地的勾玉", "FreeBag": 1, "Require": {"Floor": 31609, "MaxX": 30, "MaxY": 20, "MissingItem": 2528, "MinX": 30, "MinY": 18}, "Target": {"Floor": 31609, "At": [20, 22], "Action": "exchange", "NPC": "giiru/event/nev1_1"}},
+      {"Title": "9楼从地的守护者身后返回大厅", "Require": {"Floor": 31609, "MaxX": 30, "MaxY": 20, "MinX": 30, "MinY": 18}, "Target": {"Floor": 31609, "At": [29, 31], "To": 31609, "Action": "walk"}},
+      {"Title": "9楼挑战地的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2528}, "Target": {"Floor": 31609, "At": [30, 31], "Action": "battle", "NPC": "300/sb_4sint9.arg"}},
+      {"Title": "9楼挑战水的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2529}, "Target": {"Floor": 31609, "At": [31, 68], "Action": "battle", "NPC": "300/sb_4sinm9.arg"}},
+      {"Title": "9楼挑战火的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2530}, "Target": {"Floor": 31609, "At": [62, 37], "Action": "battle", "NPC": "300/sb_4sinh9.arg"}},
+      {"Title": "9楼挑战风的守护者", "FreeBag": 1, "Require": {"Floor": 31609, "MissingItem": 2531}, "Target": {"Floor": 31609, "At": [64, 66], "Action": "battle", "NPC": "300/sb_4sink9.arg"}},
+      {"Title": "带齐四种勾玉，前往十楼石像", "Require": {"Floor": 31609, "Items": [2528, 2529, 2530, 2531]}, "Target": {"Floor": 31609, "At": [49, 52], "Action": "gate", "To": 31610}}
+    ]
+  },
+  {
+    "ID": "compass-guardians",
+    "Title": "方位之祀 · 三楼到九楼（两道门各交四种勾玉）",
+    "Source": "1.82 方位之祀、300/sb_4sin.create、genout/wpm_31603_49_51 与 wpm_31606_49_51",
+    "CompletionFloor": 31609, "Solo": true, "EscapeWild": true, "RequirementPhases": true,
+    "Reward": {"Unlock": "通过两道石像门，进入方位之祀九楼", "SpendItems": [2528, 2529, 2530, 2531]},
+    "Stage": [
+      {"Title": "3楼从地的守护者身后返回大厅",
+       "Require": {"Floor": 31603, "MaxX": 29, "MaxY": 42},
+       "Target": {"Floor": 31603, "At": [29, 31], "To": 31603, "Action": "walk"}},
+      {"Title": "3楼从水的守护者身后返回大厅",
+       "Require": {"Floor": 31603, "MaxX": 30, "MinY": 58},
+       "Target": {"Floor": 31603, "At": [30, 68], "To": 31603, "Action": "walk"}},
+      {"Title": "3楼从火的守护者身后返回大厅",
+       "Require": {"Floor": 31603, "MinX": 63, "MaxY": 42},
+       "Target": {"Floor": 31603, "At": [63, 37], "To": 31603, "Action": "walk"}},
+      {"Title": "3楼从风的守护者身后返回大厅",
+       "Require": {"Floor": 31603, "MinX": 65, "MinY": 58},
+       "Target": {"Floor": 31603, "At": [65, 66], "To": 31603, "Action": "walk"}},
+      {"Title": "3楼从西北隔间东侧返回大厅",
+       "Require": {"Floor": 31603, "MinX": 30, "MaxX": 30, "MinY": 18, "MaxY": 20},
+       "Target": {"Floor": 31603, "At": [29, 31], "To": 31603, "Action": "walk"}},
+      {"Title": "3楼挑战地的守护者，收集地的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31603, "MissingItem": 2528},
+       "Target": {"Floor": 31603, "At": [30, 31], "Action": "battle", "NPC": "300/sb_4sint3.arg"}},
+      {"Title": "3楼挑战水的守护者，收集水的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31603, "MissingItem": 2529},
+       "Target": {"Floor": 31603, "At": [31, 68], "Action": "battle", "NPC": "300/sb_4sinm3.arg"}},
+      {"Title": "3楼挑战火的守护者，收集火的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31603, "MissingItem": 2530},
+       "Target": {"Floor": 31603, "At": [62, 37], "Action": "battle", "NPC": "300/sb_4sinh3.arg"}},
+      {"Title": "3楼挑战风的守护者，收集风的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31603, "MissingItem": 2531},
+       "Target": {"Floor": 31603, "At": [64, 66], "Action": "battle", "NPC": "300/sb_4sink3.arg"}},
+      {"Title": "3楼向石像说出口令，交四种勾玉",
+       "Require": {"Floor": 31603, "Items": [2528, 2529, 2530, 2531]},
+       "Target": {"Floor": 31603, "At": [49, 51], "Action": "gate", "Counter": true, "To": 31604, "Keyword": "迎着东方的曙光诚心向西方祈求藉由南方吹的风享北方来的幸福"}},
+      {"Title": "上到5楼",
+       "Require": {"Floor": 31604},
+       "Target": {"Floor": 31604, "At": [41, 4], "Action": "walk", "To": 31605}},
+      {"Title": "上到6楼",
+       "Require": {"Floor": 31605},
+       "Target": {"Floor": 31605, "At": [61, 3], "Action": "walk", "To": 31606}},
+      {"Title": "6楼从地的守护者身后返回大厅",
+       "Require": {"Floor": 31606, "MaxX": 30, "MinY": 58},
+       "Target": {"Floor": 31606, "At": [30, 68], "To": 31606, "Action": "walk"}},
+      {"Title": "6楼从水的守护者身后返回大厅",
+       "Require": {"Floor": 31606, "MinX": 65, "MinY": 58},
+       "Target": {"Floor": 31606, "At": [65, 66], "To": 31606, "Action": "walk"}},
+      {"Title": "6楼从火的守护者身后返回大厅",
+       "Require": {"Floor": 31606, "MaxX": 29, "MaxY": 42},
+       "Target": {"Floor": 31606, "At": [29, 31], "To": 31606, "Action": "walk"}},
+      {"Title": "6楼从风的守护者身后返回大厅",
+       "Require": {"Floor": 31606, "MinX": 63, "MaxY": 42},
+       "Target": {"Floor": 31606, "At": [63, 37], "To": 31606, "Action": "walk"}},
+      {"Title": "6楼从西北隔间东侧返回大厅",
+       "Require": {"Floor": 31606, "MinX": 30, "MaxX": 30, "MinY": 18, "MaxY": 20},
+       "Target": {"Floor": 31606, "At": [29, 31], "To": 31606, "Action": "walk"}},
+      {"Title": "6楼挑战地的守护者，收集地的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31606, "MissingItem": 2528},
+       "Target": {"Floor": 31606, "At": [31, 68], "Action": "battle", "NPC": "300/sb_4sint6.arg"}},
+      {"Title": "6楼挑战水的守护者，收集水的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31606, "MissingItem": 2529},
+       "Target": {"Floor": 31606, "At": [64, 66], "Action": "battle", "NPC": "300/sb_4sinm6.arg"}},
+      {"Title": "6楼挑战火的守护者，收集火的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31606, "MissingItem": 2530},
+       "Target": {"Floor": 31606, "At": [30, 31], "Action": "battle", "NPC": "300/sb_4sinh6.arg"}},
+      {"Title": "6楼挑战风的守护者，收集风的勾玉", "FreeBag": 1,
+       "Require": {"Floor": 31606, "MissingItem": 2531},
+       "Target": {"Floor": 31606, "At": [62, 37], "Action": "battle", "NPC": "300/sb_4sink6.arg"}},
+      {"Title": "6楼向石像说出口令，交四种勾玉",
+       "Require": {"Floor": 31606, "Items": [2528, 2529, 2530, 2531]},
+       "Target": {"Floor": 31606, "At": [49, 51], "Action": "gate", "Counter": true, "To": 31607, "Keyword": "东方掌管知性西方掌管理性南方自然之理由北方在守护"}},
+      {"Title": "上到8楼",
+       "Require": {"Floor": 31607},
+       "Target": {"Floor": 31607, "At": [41, 4], "Action": "walk", "To": 31608}},
+      {"Title": "上到9楼",
+       "Require": {"Floor": 31608},
+       "Target": {"Floor": 31608, "At": [61, 3], "Action": "walk", "To": 31609}}
+    ]
+  },
+  {
+    "ID": "lumberjack-office",
+    "Title": "贪婪林务局长 · 挑战局长、换悔过书与渔村交付",
+    "Source": "eden3/lumberjack/koberoll.arg、kobe、windy",
+    "Level": 90, "Event": 115, "Solo": true, "RequirementPhases": true,
+    "Item": 20198, "Quantity": 1,
+    "Reward": {"Item": 20185, "SpendItems": [20214, 20198]},
+    "Stage": [
+      {
+        "Title": "持伐木命令书挑战林务局长",
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7024, "Items": [20214], "MissingItem": 20198},
+        "Target": {"Floor": 7024, "At": [16, 3], "Action": "battle", "To": 7015, "NPC": "add80/eden3/lumberjack/koberoll.arg"}
+      },
+      {
+        "Title": "交伐木命令书换悔过书", "DialogueType": "exchange", "DialogueEvent": -1,
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7015, "Items": [20214], "MissingItem": 20198},
+        "Target": {"Floor": 7015, "At": [16, 3], "Action": "exchange", "NPC": "add80/eden3/lumberjack/kobe"}
+      },
+      {
+        "Title": "带悔过书使用渔村羽毛返村",
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 7015, "Items": [20198], "MissingItem": 20185},
+        "Target": {"Floor": 7015, "To": 2000, "Action": "feather"}
+      },
+      {
+        "Title": "回渔村交还悔过书", "DialogueType": "exchange", "DialogueEvent": 115,
+        "Require": {"Active": 115, "FinishedEvents": [4, 81, 112, 113, 114], "Floor": 2000, "Items": [20198], "MissingItem": 20185},
+        "Target": {"Floor": 2000, "At": [46, 71], "Action": "exchange", "NPC": "add80/eden3/lumberjack/windy"}
+      }
+    ]
+  },
+  {
     "ID": "hero-four-stones",
     "Title": "四圣石交付 · 领取金格萨贝鲁",
     "Source": "poru/mary01；本服原生地图和加美航空；ASSA 14萨姆吉尔拿金虎",
@@ -4393,8 +4533,11 @@
   {
     "ID": "five-brothers",
     "Reward": {
-      "Item": 2525,
       "Pets": [
+        "利则诺顿",
+        "邦奇诺",
+        "扬奇洛斯",
+        "邦浦洛斯",
         "布鲁顿"
       ],
       "Minutes": 18
@@ -4704,20 +4847,16 @@
       {
         "Phase": "submit",
         "DialogueEvent": 31,
-        "Title": "找浦鲁德用智慧晶石领取黄人龙",
+        "Title": "选择五兄弟任务的领取奖励",
         "Require": {
           "Finished": 28,
           "Active": 31,
-          "NotFinished": 31
+          "NotFinished": 31,
+          "Item": 2517
         },
         "Target": {
           "Floor": 31706,
-          "At": [
-            32,
-            4
-          ],
-          "Action": "exchange",
-          "NPC": "giiru/event/ev28_ed5"
+          "Action": "five-brothers-reward"
         }
       }
     ],
@@ -6611,7 +6750,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "到梦德族长处取风之竖琴",
+        "Title": "到梦德族长处取风的竖琴",
         "FreeBag": 1,
         "DialogueEvent": 41,
         "Target": {
@@ -6902,7 +7041,7 @@
       },
       {
         "Phase": "submit",
-        "Title": "把风之竖琴交给威尔",
+        "Title": "把风的竖琴交给威尔",
         "Target": {
           "Floor": 11215,
           "At": [
@@ -7478,7 +7617,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "向菲伊领取群青之水",
+        "Title": "向菲伊领取群青的水",
         "FreeBag": 1,
         "DialogueEvent": -1,
         "Require": {
@@ -7569,7 +7708,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "向贤者的看门人出示群青之水和深蓝色石头",
+        "Title": "向贤者的看门人出示群青的水和深蓝色石头",
         "Require": {
           "Floor": 21308,
           "NotReachable": [
@@ -7615,7 +7754,7 @@
       },
       {
         "Phase": "collect",
-        "Title": "向圣者交出群青之水和深蓝色石头",
+        "Title": "向圣者交出群青的水和深蓝色石头",
         "FreeBag": 1,
         "DialogueEvent": 46,
         "Travel": [
@@ -11368,6 +11507,76 @@
         "Action": "walk",
         "FromSide": 1
       }
+    ]
+  },
+  {
+    "ID": "dream-light",
+    "Title": "梦幻洞窟 · 向老人领取先见之光",
+    "Source": "梦幻洞窟(黑夜) 130–136、seimu/event/event01_1",
+    "CompletionItem": 2603,
+    "RequirementPhases": true,
+    "Solo": true,
+    "Stage": [
+      {"Title": "向村中的老人领取先见之光（第3次）", "DialogueType": "request", "DialogueEvent": 34, "FreeBag": 1,
+       "Require": {"Floor": 6000, "FinishedEvents": [4, 32, 33], "NotFinished": 34, "MissingItem": 2603},
+       "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}},
+      {"Title": "向村中的老人领取先见之光（第2次）", "DialogueType": "request", "DialogueEvent": 33, "FreeBag": 1,
+       "Require": {"Floor": 6000, "FinishedEvents": [4, 32], "NotFinished": 33, "MissingItem": 2603},
+       "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}},
+      {"Title": "向村中的老人领取先见之光（第1次）", "DialogueType": "request", "DialogueEvent": 32, "FreeBag": 1,
+       "Require": {"Floor": 6000, "FinishedEvents": [4], "NotFinished": 32, "MissingItem": 2603},
+       "Target": {"Floor": 6000, "At": [73, 54], "Action": "exchange", "NPC": "seimu/event/event01_1"}}
+    ]
+  },
+  {
+    "ID": "dream-deliver-1",
+    "Title": "梦幻洞窟 · 挑战守卫并向仙人交付（第1次）",
+    "Source": "梦幻洞窟(黑夜) 257–285、400/sb_muge2.arg、seimu/event/event01_2",
+    "Event": 32,
+    "Solo": true,
+    "Reward": {"SpendItems": [2603], "Item": 2606},
+    "Stage": [
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
+       "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 41, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 32,
+       "Require": {"Floor": 41, "MaxY": 39, "Active": 32, "FinishedEvents": [4], "NotFinishedEvents": [32, 33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
+    ]
+  },
+  {
+    "ID": "dream-deliver-2",
+    "Title": "梦幻洞窟 · 挑战守卫并向仙人交付（第2次）",
+    "Source": "梦幻洞窟(黑夜) 257–285、400/sb_muge2.arg、seimu/event/event01_2",
+    "Event": 33,
+    "Solo": true,
+    "Reward": {"SpendItems": [2603], "Item": 2605},
+    "Stage": [
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
+       "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 41, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 33,
+       "Require": {"Floor": 41, "MaxY": 39, "Active": 33, "FinishedEvents": [4, 32], "NotFinishedEvents": [33, 34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
+    ]
+  },
+  {
+    "ID": "dream-deliver-3",
+    "Title": "梦幻洞窟 · 挑战守卫并向仙人交付（第3次）",
+    "Source": "梦幻洞窟(黑夜) 257–285、400/sb_muge2.arg、seimu/event/event01_2",
+    "Event": 34,
+    "Solo": true,
+    "Reward": {"SpendItems": [2603], "Item": 2604},
+    "Stage": [
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 42, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
+       "Target": {"Floor": 42, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "挑战卡卡金宝", "Require": {"Floor": 41, "MinX": 32, "MaxX": 34, "MinY": 40, "MaxY": 42, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [33, 41], "Action": "battle", "NPC": "400/sb_muge2.arg", "To": 41}},
+      {"Title": "向梦见的仙人交付先见之光", "DialogueType": "accept", "DialogueEvent": 34,
+       "Require": {"Floor": 41, "MaxY": 39, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
+       "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
     ]
   }
 ]

@@ -38,12 +38,19 @@ func TestRestoreQuestChainSources(t *testing.T) {
 		t.Fatal("the running pack already has the quest-chain sources")
 	}
 
+	// Some releases already include the bone-powder givers.
+	wantAdded := len(questChainGroups) + len(questChainDrops)
+	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+		if !slices.ContainsFunc(g.NPCs[want.floor], func(n NPC) bool { return n.Name == want.name && n.X == want.x && n.Y == want.y }) {
+			wantAdded++
+		}
+	}
 	added, err := g.RestoreQuestChainSources(pack)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := len(questChainNPCs) + len(questChainBig5NPCs) + len(questChainGroups) + len(questChainDrops); added != want {
-		t.Fatalf("restored %d entries, want %d", added, want)
+	if added != wantAdded {
+		t.Fatalf("restored %d entries, want %d", added, wantAdded)
 	}
 	again, err := g.RestoreQuestChainSources(pack)
 	if err != nil || again != 0 {
@@ -111,6 +118,8 @@ func TestQuestChainBig5GiversReadAsSimplified(t *testing.T) {
 		floor      int
 		name, text string
 	}{
+		{4000, "赛尔", "最近森林里面有很多熊出没"},
+		{200, "卡莉", "我是在保护我的小孩子"},
 		{3300, "皮洛", "我把家里钱箱的钥匙给弄断了"},
 		{3300, "皮洛", "因为钱箱和钥匙都很小"},
 		{3000, "哈尔利", "听说萨姆吉尔村的医生有特效药"},

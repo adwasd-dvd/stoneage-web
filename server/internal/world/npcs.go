@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -319,16 +320,28 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
+	var seaID string
+	if p.assistTask != nil && p.assistTask.answering && p.assistTask.training != nil && p.assistTask.training.destination.script != nil {
+		seaID = p.assistTask.training.destination.script.ID
+	}
+	sea := isSeaPass(seaID)
+	if sea && (win.cost != seaPassFare || !w.seaPassGate(p, n, seaID) || !w.canPaySeaPass(p, seaID)) {
+		return
+	}
 	var residentToll string
 	if win.cost > 0 && p.aiActor != nil && p.aiActor.resident != nil {
 		residentToll = residentTrainingTollKey(n)
-		if residentToll != "" && w.now().Before(p.aiActor.resident.nativeRouteFees[residentToll]) {
+		if residentToll != "" && residentGatePaid(p.aiActor.resident.nativeRouteFees, residentToll, w.now()) {
 			p.refuseResidentNPC("近期已付过这段通行费，先在附近练级或补给")
 			return
 		}
 	}
 	if !w.runEventAction(p, arg) {
 		p.refuseResidentNPC("无法完成通行所需的交付，请检查石币、道具和宠物栏")
+		return
+	}
+	if sea {
+		w.settleSeaPass(p, n, seaID)
 		return
 	}
 	if win.cost > 0 {
@@ -526,6 +539,9 @@ func (w *World) freeWarpDest(e *entity, warp data.Warp) (int, int, int) {
 func (w *World) warpByArg(p *entity, arg string) {
 	if spec, ok := data.ArgField(arg, "WARP"); ok {
 		if pt := w.randomWarpPoint(spec); pt != [3]int{} {
+			if pt[0] == ticketFloor && !w.admitWithTicket(p, pt[1], pt[2]) {
+				return
+			}
 			w.warpTo(p, pt[0], pt[1], pt[2])
 		}
 	}
@@ -583,7 +599,11 @@ func (w *World) windowmanOpen(p, n *entity, no int) {
 	if def.Type == data.WinTypeSelect {
 		kind = "select"
 	}
-	w.sendWindow(p, n, kind, def.Buttons, def.No+100, def.Message)
+	text := def.Message
+	if n.npc.Function == "Familyman" {
+		text = familyHelpText(def.No, text)
+	}
+	w.sendWindow(p, n, kind, def.Buttons, def.No+100, text)
 }
 
 // windowmanReply 是 NPC_WindowmanWindowTalked：选单按回传的行号（第 n 行是第 n 个 selected），其余按按钮找到按钮处理，
@@ -742,7 +762,11 @@ const (
 )
 
 func (w *World) saHour() int {
-	secs := w.now().Unix() - saEra
+	return saHourAt(w.now())
+}
+
+func saHourAt(at time.Time) int {
+	secs := at.Unix() - saEra
 	return int(((secs%saDay)+saDay)%saDay) * 1024 / saDay
 }
 

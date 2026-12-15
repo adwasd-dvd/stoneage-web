@@ -67,13 +67,15 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
-	category supplyCategory
-	shop     *entity
-	good     shopGood
-	count    int
-	item     activities.ContractItem // supplyItem: what is asked for
-	need     int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
-	bought   int                     // units bought on this line so far
+	heroEntryFare bool
+	freightResume *residentWorkResume
+	category      supplyCategory
+	shop          *entity
+	good          shopGood
+	count         int
+	item          activities.ContractItem // supplyItem: what is asked for
+	need          int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
+	bought        int                     // units bought on this line so far
 	// supplySell: the piles planned for sale (nothing else is sold) and the
 	// items the goal keeps.
 	sellAll bool // earning requires every planned pile, regardless of earlier purchases
@@ -494,6 +496,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	care := task.care
 	s, c := care.supply, care.circuit
 	if s.next >= len(s.lines) {
+		if w.stepAssistHelpReturn(e, task) {
+			return
+		}
 		w.finishSupply(e, task)
 		return
 	}
@@ -546,6 +551,14 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{line.shop.x, line.shop.y}, Action: "buy"}, counter)
 		return
 	}
+	if res := line.freightResume; res != nil {
+		if !isResident(e) || e.aiActor.resident.workLedger == nil || e.aiActor.resident.workLedger.Resume != res ||
+			line.category != supplySell && line.good.price*count > w.residentDiscretionaryGold(e) ||
+			w.aiActors.scripts[res.Bid.Script] == nil || !w.freightFundedResume(e, w.aiActors.scripts[res.Bid.Script]) {
+			w.finishPlayerAssistTask(e, "stopped", "货运后接回的任务已变更或过期，停止补给")
+			return
+		}
+	}
 	w.face(e, line.shop)
 	if line.category == supplySell {
 		sold, earned := w.sellBagJunk(e, *line)
@@ -561,6 +574,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			return
 		}
 		if isResident(e) {
+			if x := w.ledgerTrainingReceipt(e, ledgerSellJunk); x != nil && x.task == task && x.quote.shop == line.shop && len(sold) == x.quote.fact.Recoverable && earned == x.quote.revenue {
+				x.sold = true
+				x.task = nil
+			}
 			w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s卖出%s，腾出背包，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned))
 		}
 		task.sendStatus(e, "running", fmt.Sprintf("向%s卖出%s，得 %d 石币", line.shop.name, strings.Join(sold, "、"), earned), false)
@@ -569,14 +586,29 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	gold := e.char.Gold
-	if line.good.price*count > min(task.goldRemaining, e.char.Gold) ||
-		!w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true) {
+	if task.experienceScript != nil && w.freeBagSlots(e) < count {
+		task.reason = assistReasonBagFull
+		w.finishPlayerAssistTask(e, "stopped", "购买羽毛前请先腾出一个背包空位")
+		return
+	}
+	purchased := false
+	if line.good.price*count <= min(task.goldRemaining, gold) {
+		purchased = w.shopBuyUnits(e, line.shop, line.good, count, line.good.price, true)
+		if lesson := task.experienceScript; lesson != nil {
+			w.noteExperienceCheckout(lesson, e, purchased && gold-e.char.Gold == lesson.spec.Price)
+		}
+	}
+	if !purchased {
 		task.reason = assistReasonBudget
 		w.finishPlayerAssistTask(e, "stopped", w.supplySummary(s, fmt.Sprintf("无法向%s买到%s ×%d，请检查石币和背包空位",
 			line.shop.name, line.good.def.Name, count)))
 		return
 	}
 	spent := gold - e.char.Gold
+	// The first post-purchase snapshot must include the fare deadline.
+	if line.heroEntryFare && spent > 0 && isResident(e) {
+		e.aiActor.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
+	}
 	line.bought += count
 	task.goldRemaining -= spent
 	s.spent += spent

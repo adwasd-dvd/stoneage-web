@@ -60,7 +60,7 @@ type Stage struct {
 
 type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
-	NotFinishedEvents                                     []int
+	FinishedEvents, NotFinishedEvents                     []int
 	ActiveEvents                                          []int
 	Items, MissingItems                                   []int
 	TimeSections                                          []int
@@ -212,6 +212,7 @@ func (p Plan) Next(s State) (Step, bool) {
 			for _, floor := range p.EntryFeathers {
 				if s.HasFeather == nil || !s.HasFeather(floor) {
 					step.Blocked = fmt.Sprintf("需要先准备飞往地图 %d 的羽毛", floor)
+					step.Lack = &ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
 					break
 				}
 			}
@@ -271,6 +272,7 @@ func (r Requirement) matches(s State) bool {
 		(r.Finished == 0 || s.EventFinished != nil && s.EventFinished(r.Finished)) &&
 		(r.NotActive == 0 || s.EventActive != nil && !s.EventActive(r.NotActive)) &&
 		(r.NotFinished == 0 || s.EventFinished != nil && !s.EventFinished(r.NotFinished)) &&
+		!slices.ContainsFunc(r.FinishedEvents, func(event int) bool { return s.EventFinished == nil || !s.EventFinished(event) }) &&
 		!slices.ContainsFunc(r.NotFinishedEvents, func(event int) bool { return s.EventFinished == nil || s.EventFinished(event) }) &&
 		(r.MissingItem == 0 || s.HasItem != nil && !s.HasItem(r.MissingItem)) &&
 		!slices.ContainsFunc(r.MissingItems, func(item int) bool { return s.HasItem == nil || s.HasItem(item) }) &&

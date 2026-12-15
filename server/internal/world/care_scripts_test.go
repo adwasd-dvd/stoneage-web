@@ -122,6 +122,84 @@ func TestPlayerRunsCareScriptsFromAssistPanel(t *testing.T) {
 	})
 }
 
+func TestPlayerCharmCatalogFirstFeeBoundary(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "charm-fee", fishingClinic, 10, 10)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+
+	for _, balance := range []int{199, 200} {
+		exChar(w, id, func(e *entity) {
+			e.char.Level, e.char.Charm, e.char.Trans, e.char.Gold = 1, 60, 0, balance
+			if w.careStylist(w.fishingResidentCircuit()) == nil || charmCost(&e.char) != 200 {
+				t.Error("fixture must have a stylist and a native first fee of 200")
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		client.take()
+		w.AssistCatalog(id)
+		exChar(w, id, func(e *entity) {
+			var entry proto.AssistScript
+			for _, message := range client.take() {
+				if catalog, ok := message.(*proto.AssistCatalog); ok {
+					for _, script := range catalog.Scripts {
+						if script.ID == charmCareScript.ID {
+							entry = script
+						}
+					}
+				}
+			}
+			if entry.ID != charmCareScript.ID {
+				t.Error("charm script missing from catalog")
+				return
+			}
+			command := proto.AssistTaskControl{ID: entry.ID, GoldLimit: 200}
+			if balance == 199 {
+				const reason = "美容一次需要 200 石币，还缺 1 石币"
+				if entry.Reason != reason || len(entry.Missing) != 1 || entry.Missing[0] != reason || entry.GoldBudget != 0 {
+					t.Errorf("wrong catalog prerequisite at 199: %+v", entry)
+				}
+				command.ConfirmGold = true
+				if _, result := w.startAssistTask(e, command); result.Reason != assistReasonBudget {
+					t.Errorf("confirmed request above current balance must fail: %+v", result)
+				}
+			} else {
+				if entry.Reason != "" || len(entry.Missing) != 0 || entry.GoldBudget != 200 {
+					t.Errorf("wrong catalog quote at 200: %+v", entry)
+				}
+				if _, result := w.startAssistTask(e, command); result.Reason != assistReasonBudget {
+					t.Errorf("unconfirmed request must fail: %+v", result)
+				}
+				if e.char.Gold != balance || e.char.Charm != 60 {
+					t.Error("unconfirmed start changed balance or charm")
+				}
+				command.ConfirmGold = true
+				task, result := w.startAssistTask(e, command)
+				if task == nil || result.State != assistTaskRunning || task.goldRemaining != 200 {
+					t.Errorf("confirmed native quote must start: %+v", result)
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				runCareTask(t, w, e, &now)
+				if task.result().State != assistTaskCompleted || e.char.Gold != 0 || e.char.Charm != 65 {
+					t.Errorf("exact fee must buy one native treatment: %+v", task.result())
+				}
+				return
+			}
+			if e.char.Gold != balance || e.char.Charm != 60 {
+				t.Error("rejected start changed balance or charm")
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	}
+}
+
 func TestCareScriptRefusesAwayFromVillage(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "care-away", fishingOutskirts, 300, 300)
@@ -658,4 +736,41 @@ func TestAdaptiveResidentClinicBuysNeededMP(t *testing.T) {
 			t.Fatalf("needed but unpaid MP must not be done: mp=%d gold=%d %+v", e.char.MP, e.char.Gold, res)
 		}
 	})
+}
+
+func TestResidentClinicRemainingFee(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		short int
+		want  string
+	}{
+		{"spentHPOnly", 1, "还差 1 石币"},
+		{"protectedMP", 0, "保留补给金"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			def, _ := magicItem(t, game, "MAGIC_OtherRecovery")
+			w.Do(func() {
+				var fee int
+				p, e, task := clinicResidentAtNurse(t, w, true, func(e, nurse *entity) {
+					armor := w.newItem(game.Items[1011])
+					armor.Magic = &[2]int{def.MagicID, def.MagicMP}
+					e.inv[data.SlotBody] = armor
+					e.char.HP, e.char.MP = 1, 0
+					fee = healerCost(e, nurse, false, true)
+					e.char.Gold = healerCost(e, nurse, true, true) - tc.short
+				})
+				res := task.result()
+				if e.char.HP != -1 || e.char.MP != 0 || e.char.Gold != fee-tc.short || res.State != assistTaskFailed || res.Reason != assistReasonBudget {
+					t.Errorf("unexpected settlement hp=%d mp=%d gold=%d remaining fee=%d %+v", e.char.HP, e.char.MP, e.char.Gold, fee, res)
+				}
+				if !strings.Contains(res.Detail, "耐久已回复") || !strings.Contains(res.Detail, tc.want) || !slices.ContainsFunc(p.history, func(m aiActorMilestone) bool { return m.Kind == "脚本未完成" && strings.Contains(m.Text, tc.want) }) {
+					t.Errorf("missing remaining fee explanation: %s", res.Detail)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
 }

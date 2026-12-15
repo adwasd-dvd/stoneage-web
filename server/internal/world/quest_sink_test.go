@@ -592,7 +592,7 @@ func TestQuestSink42(t *testing.T) {
 
 	// 1. 威尔 REQUEST 41
 	win := qsTalk(t, w, cl, id, wil, "我是威尔")
-	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "风之竖琴")
+	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "风的竖琴")
 	qsReply(t, w, cl, id, wil, win, BtnOK, "")
 	qsWant(t, w, id, 41, false, true)
 
@@ -633,13 +633,13 @@ func TestQuestSink42(t *testing.T) {
 			}
 		}
 	})
-	win = qsTalk(t, w, cl, id, chief, "那就是风之竖琴的事")
+	win = qsTalk(t, w, cl, id, chief, "那就是风的竖琴的事")
 	win, _ = qsReply(t, w, cl, id, chief, win, BtnYes, "打倒那边的刚跟丹的人")
 	qsReply(t, w, cl, id, chief, win, BtnOK, "")
 	qsCount(t, w, id, 2736, 1)
 
 	// 看守人（11206）给风的手镯 2758（不是 42 必要的）
-	win = qsTalk(t, w, cl, id, keeper, "风之手环")
+	win = qsTalk(t, w, cl, id, keeper, "风的手镯")
 	win, _ = qsReply(t, w, cl, id, keeper, win, BtnYes, "神圣使者")
 	qsReply(t, w, cl, id, keeper, win, BtnOK, "")
 	qsCount(t, w, id, 2758, 1)
@@ -649,7 +649,7 @@ func TestQuestSink42(t *testing.T) {
 	qsTalk(t, w, cl, id, envoy, "请你完成风之女神威尔大人")
 
 	// 4. 威尔 ACCEPT 42：交出竖琴、拿到风的锁 2735、42 做完
-	win = qsTalk(t, w, cl, id, wil, "把风之竖琴给拿回来了")
+	win = qsTalk(t, w, cl, id, wil, "把风的竖琴给拿回来了")
 	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "征服风的人")
 	qsReply(t, w, cl, id, wil, win, BtnOK, "")
 	qsCount(t, w, id, 2736, 0)
@@ -657,10 +657,10 @@ func TestQuestSink42(t *testing.T) {
 	qsWant(t, w, id, 42, true, false)
 	qsWant(t, w, id, 41, true, false)
 	qsTalk(t, w, cl, id, wil, "需要莫大的努力与辛劳")
-	qsTalk(t, w, cl, id, envoy, "帮忙把风之竖琴找回来")
+	qsTalk(t, w, cl, id, envoy, "帮忙把风的竖琴找回来")
 }
 
-// 身上带着布鲁顿（模板 95）时，威尔的第 2 段（LV>0&PET>0-95）抢在 REQUEST 41 前面：接不到任务（原版数据同样如此）。
+// 带着布鲁顿也能接 41，完成 42 后才会出现风的使者兑换提示。
 func TestQuestSink42Bruton(t *testing.T) {
 	w, db, g := setup(t)
 	wil := qsNPC(t, w, "ExChangeMan", "sainasu/event/genou_1")
@@ -680,8 +680,12 @@ func TestQuestSink42Bruton(t *testing.T) {
 	}
 	t.Logf("模板 95：%s", g.Battle.Temps[95].Name)
 	givePet(t, w, id, ene, 10)
-	qsTalk(t, w, cl, id, wil, "御风恐龙给带来了")
-	qsWant(t, w, id, 41, false, false)
+	win := qsTalk(t, w, cl, id, wil, "你愿意帮我一件事吗")
+	win, _ = qsReply(t, w, cl, id, wil, win, BtnYes, "风的竖琴")
+	qsReply(t, w, cl, id, wil, win, BtnOK, "")
+	qsWant(t, w, id, 41, false, true)
+	exChar(w, id, func(e *entity) { e.setEventDone(42) })
+	qsTalk(t, w, cl, id, wil, "风的使者")
 }
 
 // qsWarpMan 找 floor 上 (x,y) 的传送员。
@@ -783,16 +787,14 @@ func TestQuestSinkFireGuard(t *testing.T) {
 	qsTalk(t, w, cl, id, ira, "你怎么来到了这儿")
 }
 
-// 风的使者（genou_2）：42 做完后带布鲁顿（模板 95）与风的手镯 2758 换奖品。第一段 EVENT 原版就写坏了
-// （"…&PET>60-95,&ITEM=2758LV>0&PET>59-95&ITEM=2758"：第 1 组没有 ITEM=2758，第 2 组以空条件开头永远不成立），
-// 所以 61 级以上的布鲁顿不带手镯也能换。
+// 风的使者保留原版中低档资格，最高档只在完成 42 且带手镯时开放。
 func TestQuestSinkWindEnvoy(t *testing.T) {
 	w, db, g := setup(t)
 	envoy := qsNPC(t, w, "ExChangeMan", "sainasu/event/genou_2")
 	c, cl := besideNPC(t, w, db, "windenvoy", envoy)
 	id := int(c.ID)
 	qsLevel(w, id, 80)
-	exChar(w, id, func(e *entity) { e.setEventDone(4); e.setEventDone(42) })
+	exChar(w, id, func(e *entity) { e.setEventDone(4) })
 	var ene *data.Enemy
 	for _, e := range g.Battle.Enemies {
 		if e.TempNo == 95 {
@@ -816,7 +818,295 @@ func TestQuestSinkWindEnvoy(t *testing.T) {
 			}
 		}
 	})
-	// 第一段：61 级的布鲁顿、不带手镯也成立
+	// 最高档必须同时完成风洞并带风的手镯。
+	exChar(w, id, func(e *entity) { e.setEventDone(42) })
 	givePet(t, w, id, ene, 61)
+	qsTalk(t, w, cl, id, envoy, "想兑换奖赏的话")
+	giveItem(w, id, 2758)
 	qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
+}
+
+// The shipped spirit30026_11_14.arg gates the reward on ENDEV!=180.
+// Recreate only the return trip's prerequisites, keeping the first award's flag.
+func TestSpiritSecondGenerationRepeat(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+	c, cl := besideNPC(t, w, db, "spirit-repeat", n)
+	id := int(c.ID)
+	qsLevel(w, id, 80)
+	materials := []int{19292, 3900, 19305, 19306, 19307, 19308}
+	prepare := func() {
+		w.Do(func() { w.players[id].setEventDone(178) })
+		for _, item := range materials {
+			giveItem(w, id, item)
+			qsCount(t, w, id, item, 1)
+		}
+	}
+	claim := func() {
+		t.Helper()
+		win := qsTalk(t, w, cl, id, n, "你集满了四种水晶")
+		win, _ = qsReply(t, w, cl, id, n, win, BtnYes, "...")
+		win, _ = qsReply(t, w, cl, id, n, win, BtnNext, "成功的替你凝聚")
+		qsReply(t, w, cl, id, n, win, BtnOK, "")
+		qsWant(t, w, id, 180, true, false)
+		qsWant(t, w, id, 178, false, false)
+		for _, item := range materials {
+			qsCount(t, w, id, item, 0)
+		}
+		w.Do(func() {
+			p := w.players[id]
+			if pet := p.pets.Pets[0]; pet == nil || pet.TempNo != g.Battle.Enemies[2547].TempNo {
+				t.Error("claim did not award the expected spirit")
+			}
+		})
+	}
+	prepare()
+	claim()
+	w.Do(func() { w.players[id].pets.Pets[0] = nil }) // Rule out a duplicate-pet check.
+	prepare()
+	win := qsTalk(t, w, cl, id, n, "还需要集满")
+	qsReply(t, w, cl, id, n, win, BtnYes, "")
+	qsWant(t, w, id, 180, true, false)
+	qsWant(t, w, id, 178, true, false)
+	for _, item := range materials {
+		qsCount(t, w, id, item, 1)
+	}
+	w.Do(func() {
+		for _, pet := range w.players[id].pets.Pets {
+			if pet != nil {
+				t.Error("repeat claim unexpectedly awarded a pet")
+			}
+		}
+	})
+
+	// Only run the character rebirth flag reset, not a full rebirth.
+	w.Do(func() { w.transFlags(w.players[id]) })
+	qsWant(t, w, id, 180, false, false)
+	qsWant(t, w, id, 178, false, false)
+	w.Do(func() { w.players[id].setEventDone(178) })
+	claim()
+}
+
+// Stage travel, quest supplies, guardian and the rock battle's outcome. Use
+// actual requests, hand-ins and character rebirth to exercise the 180 gate.
+func TestSpiritSecondGenerationRoute(t *testing.T) {
+	w, db, g := setup(t)
+	pillar := findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+	scholar := findNPC(t, w, "ExChangeMan", "spirit31201_41_6.arg")
+	miner := findNPC(t, w, "ExChangeMan", "spirit5100_25_31.arg")
+	rock := findNPC(t, w, "NPCEnemy", "spirit30019_42_87.arg")
+	king := transNPC(t, w)
+	c, cl := besideNPC(t, w, db, "mmroute", pillar)
+	id := int(c.ID)
+	qsLevel(w, id, 80)
+	mats := []int{19292, 3900, 19305, 19306, 19307, 19308}
+	stock := func(start int) {
+		for _, item := range mats[start:] {
+			giveItem(w, id, item)
+		}
+	}
+	counts := func(want int) {
+		t.Helper()
+		for _, item := range mats {
+			qsCount(t, w, id, item, want)
+		}
+	}
+	talk := func(n *entity, part string) []proto.Message {
+		t.Helper()
+		win := qsTalk(t, w, cl, id, n, part)
+		return exFinish(w, cl, id, n, win)
+	}
+	w.Do(func() { p := w.players[id]; p.setEventDone(72); p.setEventDone(178) })
+	stock(0)
+	for range PetSlots {
+		givePet(t, w, id, petEnemy(t, g, 1), 5)
+	}
+	msgs := talk(pillar, "你集满了四种水晶")
+	if !strings.Contains(fmtMsgs(msgs), "宠物已满") {
+		t.Fatal("missing full bag refusal", fmtMsgs(msgs))
+	}
+	counts(1)
+	qsWant(t, w, id, 178, true, false)
+	qsWant(t, w, id, 180, false, false)
+	w.Do(func() {
+		for i := range PetSlots {
+			w.giveUpPet(w.players[id], i)
+		}
+	})
+	talk(pillar, "你集满了四种水晶")
+	counts(0)
+	qsWant(t, w, id, 180, true, false)
+	w.Do(func() {
+		p := w.players[id]
+		if pet := p.pets.Pets[0]; pet == nil || pet.TempNo != transPetRebl2 || pet.Owner != c.ID {
+			t.Error("no first reward")
+			return
+		}
+		w.giveUpPet(p, 0)
+	})
+	talk(scholar, "找到玛蕾菲雅其他的灵体")
+	qsWant(t, w, id, 177, false, true)
+	giveItem(w, id, 2449)
+	talk(miner, "真是感谢")
+	qsCount(t, w, id, 2449, 0)
+	qsCount(t, w, id, 19304, 1)
+	qsWant(t, w, id, 177, true, true) // Miner uses EventNo -1 and EndSetFlg 177. The pillar clears both flags.
+	giveItem(w, id, 19292)
+	openPassage := func() {
+		t.Helper()
+		win := qsTalk(t, w, cl, id, rock, "巨石挡住")
+		w.NpcWindowReply(id, rock.id, win.Seq, BtnYes, "")
+		w.Do(func() {
+			p := w.players[id]
+			if p.fight == nil {
+				t.Error("no rock battle")
+				return
+			}
+			w.endBattle(p.fight.room, 0)
+			p.closeBattleScreen()
+			if p.floor != 30022 {
+				t.Error("rock did not open passage")
+			}
+		})
+		qsWant(t, w, id, 178, false, true)
+		talk(pillar, "火的守护")
+		qsWant(t, w, id, 178, true, false)
+		qsWant(t, w, id, 177, false, false)
+		qsCount(t, w, id, 19304, 0)
+	}
+	openPassage()
+	stock(1)
+	talk(pillar, "还需要集满")
+	counts(1)
+	qsWant(t, w, id, 180, true, false)
+	guardian := enemyPet(t, w, 1373, 50, c.ID)
+	w.Do(func() {
+		p := w.players[id]
+		for _, pet := range p.pets.Pets {
+			if pet != nil {
+				t.Error("duplicate reward")
+			}
+		}
+		for _, ev := range []int{39, 40, 42, 46} {
+			p.setEventDone(ev)
+		}
+		w.addPet(p, guardian)
+	})
+	qsStand(w, cl, id, king)
+	w.Talk(id, king.id)
+	for _, step := range []struct {
+		text   string
+		button int
+	}{{"帖拉所依朵来到我这里", BtnNext}, {"下定决心要进行转生", BtnOK}, {"你被一片光芒包围", BtnNext}, {"意识越来越模糊", BtnOK}} {
+		win := transWin(t, cl, step.text)
+		w.NpcWindowReply(id, king.id, win.Seq, step.button, "")
+	}
+	<-w.Leave(id, cl)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || saved.Trans != 1 {
+		t.Fatalf("character rebirth failed %v", err)
+	}
+	w.Enter(saved, cl)
+	qsWant(t, w, id, 180, false, false)
+	qsWant(t, w, id, 178, false, false)
+	// From here on, use only the reloaded flags and real NPC replies.
+	// Travel, levelling, one flower, one medicine and the rock win are staged.
+	qsWant(t, w, id, 72, true, false)
+	for _, ev := range []int{4, 39, 177} {
+		qsWant(t, w, id, ev, false, false)
+	}
+	if saved.Level != 1 {
+		t.Fatalf("reborn at level %d", saved.Level)
+	}
+	for _, item := range mats {
+		want := 1
+		if item == 3900 {
+			want = 0
+		} // Green amber disappears on logout.
+		qsCount(t, w, id, item, want)
+	}
+	qsLevel(w, id, 80)
+	talk(scholar, "雪蒟花")
+	qsWant(t, w, id, 177, false, false)
+	giveItem(w, id, 19688)
+	flower := qsTalk(t, w, cl, id, scholar, "特异的花朵")
+	// Six request pages, followed by the hand-in.
+	for page := 0; flower != nil && page < 10; page++ {
+		btn := BtnOK
+		if flower.Buttons&BtnNext != 0 {
+			btn = BtnNext
+		} else if flower.Buttons&BtnYes != 0 {
+			btn = BtnYes
+		}
+		flower, _ = exReply(w, cl, id, scholar, flower, btn)
+	}
+	if flower != nil {
+		t.Fatal("unfinished scholar request")
+	}
+	qsCount(t, w, id, 19688, 0)
+	qsWant(t, w, id, 177, false, true)
+	giveItem(w, id, 2449)
+	talk(miner, "谢谢你啊")
+	qsCount(t, w, id, 2449, 0)
+	qsCount(t, w, id, 19304, 1)
+	qsWant(t, w, id, 177, true, true)
+	// Both entrances require adulthood. The second also needs fresh amber.
+	qsEvent4(t, w, cl, id)
+	gate := findNPC(t, w, "WarpMan", "spirit30008_38_38.arg")
+	enterMine := func(prompt string) {
+		t.Helper()
+		win := qsTalk(t, w, cl, id, gate, prompt)
+		w.NpcWindowReply(id, gate.id, win.Seq, BtnYes, "")
+		if ef, ok := find[*proto.EnterFloor](cl.take()); !ok || ef.Floor != 30017 || ef.X != 18 || ef.Y != 3 {
+			t.Fatalf("mine entrance: %+v", ef)
+		}
+	}
+	enterMine("依照地图")
+	openPassage()
+	qsWant(t, w, id, 180, false, false)
+	missing := qsTalk(t, w, cl, id, gate, "绿珀石")
+	w.NpcWindowReply(id, gate.id, missing.Seq, BtnYes, "")
+	if _, ok := find[*proto.EnterFloor](cl.take()); ok {
+		t.Fatal("entered without green amber")
+	}
+
+	// Restore event 39 through the ruri dialogs.
+	laru := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri02")
+	ibu := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri03")
+	tiat := qsNPC(t, w, "ExChangeMan", "jaruga/event/ruri01")
+	talk(laru, "成人的仪式")
+	qsWant(t, w, id, 39, false, true)
+	qsCount(t, w, id, 2699, 1)
+	talk(ibu, "你有遇到我爸爸吗")
+	qsCount(t, w, id, 2698, 1)
+	talk(tiat, "这个日记")
+	qsWant(t, w, id, 39, true, false)
+	for _, item := range []int{2698, 2699, 3900} {
+		qsCount(t, w, id, item, 0)
+	}
+	talk(tiat, "绿珀石")
+	enterMine("进入危险地带")
+	counts(1)
+	talk(pillar, "你集满了四种水晶")
+	counts(0)
+	<-w.Leave(id, cl)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	counts(0)
+	qsWant(t, w, id, 178, false, false)
+	qsWant(t, w, id, 180, true, false)
+	w.Do(func() {
+		found := 0
+		for _, pet := range w.players[id].pets.Pets {
+			if pet != nil && pet.TempNo == transPetRebl2 && pet.Owner == c.ID {
+				found++
+			}
+		}
+		if found != 1 {
+			t.Errorf("after rebirth and relog: %d owned second spirits", found)
+		}
+	})
 }

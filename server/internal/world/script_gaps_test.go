@@ -147,6 +147,61 @@ func TestPanelFatalGapCannotStartAnyway(t *testing.T) {
 	})
 }
 
+func TestPanelRejectsFillAfterGapCloses(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "gap-stale", villageFeather)
+	entry := gapEntry(t, w, client, id, program.ID)
+	if len(entry.FillItems) != 1 || entry.FillGold <= 0 {
+		t.Fatalf("expected a feather quote: %+v", entry)
+	}
+	// The player obtained the quoted feather before confirming the order.
+	w.Do(func() {
+		e := w.players[id]
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[entry.FillItems[0]])
+		if w.contractItemCount(e, villageFeather) != 1 {
+			t.Error("the quoted item did not satisfy the contract")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold})
+	status, ok := find[*proto.AssistTaskStatus](client.take())
+	if !ok || status.State != "stopped" || !strings.Contains(status.Detail, "已经不缺") {
+		t.Errorf("expected a closed gap notice: %+v", status)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if held := w.contractItemCount(e, villageFeather); held != 1 || e.char.Gold != 100000 || e.assistTask != nil {
+			t.Errorf("stale confirmation: feathers=%d gold=%d task=%+v", held, e.char.Gold, e.assistTask)
+		}
+	})
+}
+
+func TestPanelRejectsFillAfterGapShrinks(t *testing.T) {
+	pair := villageFeather
+	pair.Count = 2
+	w, client, id, program, _ := gapPlayer(t, "gap-partial", pair)
+	entry := gapEntry(t, w, client, id, program.ID)
+	if len(entry.FillItems) != 2 || entry.FillGold <= 0 {
+		t.Fatalf("expected a two-feather quote: %+v", entry)
+	}
+	w.Do(func() {
+		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[entry.FillItems[0]])
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold})
+	status, ok := find[*proto.AssistTaskStatus](client.take())
+	if !ok || status.State != "stopped" || !strings.Contains(status.Detail, "重新查看并确认") {
+		t.Errorf("expected a new confirmation request: %+v", status)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if held := w.contractItemCount(e, villageFeather); held != 1 || e.char.Gold != 100000 || e.assistTask != nil {
+			t.Errorf("stale confirmation: feathers=%d gold=%d task=%+v", held, e.char.Gold, e.assistTask)
+		}
+	})
+	fresh := gapEntry(t, w, client, id, program.ID)
+	if !slices.Equal(fresh.FillItems, entry.FillItems[1:]) || fresh.FillGold*2 != entry.FillGold {
+		t.Errorf("expected a quote for the remaining feather: %+v", fresh)
+	}
+}
+
 // Fill first, then start: the confirmed order runs through the resupply
 // script, spends exactly the confirmed total, and then the program starts.
 func TestPanelFillsGapsThenStarts(t *testing.T) {
@@ -155,17 +210,23 @@ func TestPanelFillsGapsThenStarts(t *testing.T) {
 	if len(entry.Gaps) != 1 || !entry.Gaps[0].Buyable || len(entry.FillItems) != 1 || entry.FillGold <= 0 || len(entry.FillOrder) != 1 {
 		t.Fatalf("a buyable gap offers a fill order: %+v", entry)
 	}
-	// Nothing is bought without the confirmed order, or with a lower limit.
+	// The panel confirms exact item IDs and an exact total, even if the
+	// player offers more gold or substitutes a single different item.
 	for _, bad := range []proto.AssistTaskControl{
 		{ID: program.ID, Action: "fill"},
 		{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold - 1},
+		{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold + 1},
+		{ID: program.ID, Action: "fill", FillItems: []int{entry.FillItems[0] + 1}, FillGold: entry.FillGold},
 		{ID: program.ID, Action: "fill", FillItems: []int{entry.FillItems[0], entry.FillItems[0]}, FillGold: entry.FillGold},
 	} {
 		w.AssistTaskControl(id, bad)
 		status, ok := find[*proto.AssistTaskStatus](client.take())
 		w.Do(func() {
-			if !ok || status.State != "stopped" || w.players[id].assistTask != nil || w.players[id].char.Gold != 100000 {
-				t.Errorf("an unconfirmed fill must not start or spend: %+v", status)
+			e := w.players[id]
+			held := w.contractItemCount(e, villageFeather)
+			if !ok || status.State != "stopped" || !strings.Contains(status.Detail, "重新查看并确认") ||
+				e.assistTask != nil || e.char.Gold != 100000 || held != 0 {
+				t.Errorf("invalid fill %+v: status=%+v task=%+v gold=%d feathers=%d", bad, status, e.assistTask, e.char.Gold, held)
 			}
 		})
 	}
@@ -206,7 +267,8 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 		e := w.players[id]
 		original = e.assistTask
 		if original == nil {
-			t.Fatal("program did not start")
+			t.Error("program did not start")
+			return
 		}
 		client.take()
 		w.pausePlayerAssistForItem(e, villageFeather, "缺少回村羽毛")
@@ -217,22 +279,35 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 		len(status.FillItems) != 1 || status.FillGold <= 0 {
 		t.Fatalf("the pause names the gap, the remedy and the fill order: %+v", status)
 	}
-	// A changed confirmation keeps the task paused and says so.
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold + 1})
-	w.Do(func() {
-		e := w.players[id]
-		if e.assistTask != original || original.state != "paused" || original.gap == nil || e.char.Gold != 100000 {
-			t.Fatalf("an unconfirmed fill keeps the pause: %+v", e.assistTask)
+	// Change only one part of the confirmation at a time.
+	const otherFeather = 13061 // F1000, also 2000 gold
+	if status.FillItems[0] != 13062 || status.FillGold != 2000 {
+		t.Fatalf("expected a different destination at the same price: %+v", status)
+	}
+	for _, command := range []proto.AssistTaskControl{
+		{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold + 1},
+		{Action: "fill", FillItems: []int{otherFeather}, FillGold: status.FillGold},
+	} {
+		w.AssistTaskControl(id, command)
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask != original || original.state != "paused" || original.gap == nil ||
+				e.char.Gold != 100000 || w.hasItem(e, otherFeather) || w.contractItemCount(e, villageFeather) != 0 {
+				t.Errorf("invalid confirmation changed task or assets: %v for %d", command.FillItems, command.FillGold)
+			}
+		})
+		again, ok := find[*proto.AssistTaskStatus](client.take())
+		if !ok || again.State != "paused" || !strings.Contains(again.Detail, "已变化") ||
+			!slices.Equal(again.FillItems, status.FillItems) || again.FillGold != status.FillGold {
+			t.Fatalf("expected rejection with original quote: %+v", again)
 		}
-	})
-	if again, _ := find[*proto.AssistTaskStatus](client.take()); again == nil || !strings.Contains(again.Detail, "已变化") {
-		t.Errorf("the pause says the order changed: %+v", again)
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold})
 	w.Do(func() {
 		e := w.players[id]
 		if e.assistTask == original || e.assistTask == nil || e.assistTask.care == nil {
-			t.Fatalf("the fill order runs while the task waits: %+v", e.assistTask)
+			t.Errorf("the fill order runs while the task waits: %+v", e.assistTask)
+			return
 		}
 		for range 600 {
 			if e.assistTask == original {
@@ -243,12 +318,61 @@ func TestPausedTaskFillsGapAndContinues(t *testing.T) {
 			w.tickPlayerAssistTasks()
 		}
 		if e.assistTask != original || original.state != "running" || original.gap != nil {
-			t.Fatalf("the original task continues after the fill: %+v", e.assistTask)
+			t.Errorf("the original task continues after the fill: %+v", e.assistTask)
+			return
 		}
 		if spent := 100000 - e.char.Gold; spent != status.FillGold || w.contractItemCount(e, villageFeather) != 1 {
 			t.Errorf("spent %d of %d confirmed; feather held %d", spent, status.FillGold, w.contractItemCount(e, villageFeather))
 		}
 	})
+}
+
+func TestPausedTaskRechecksGapBeforeBuying(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "gap-recheck")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	pair := villageFeather
+	pair.Count = 2
+	var original *playerAssistTask
+	w.Do(func() {
+		e := w.players[id]
+		original = e.assistTask
+		client.take()
+		w.pausePlayerAssistForItem(e, pair, "缺少回村羽毛")
+	})
+	quote, ok := find[*proto.AssistTaskStatus](client.take())
+	if !ok || quote.State != "paused" || len(quote.FillItems) != 2 || quote.FillGold <= 0 {
+		t.Fatalf("expected a paused two-feather quote: %+v", quote)
+	}
+
+	// Obtain one feather independently before confirming each successive quote.
+	for held := 1; held <= 2; held++ {
+		w.Do(func() {
+			w.players[id].inv[data.EquipSlots+held-1] = w.newItem(w.game.Items[quote.FillItems[0]])
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: quote.FillItems, FillGold: quote.FillGold})
+		var sameTask bool
+		var gold, feathers int
+		w.Do(func() {
+			e := w.players[id]
+			sameTask = e.assistTask == original
+			gold, feathers = e.char.Gold, w.contractItemCount(e, pair)
+		})
+		if !sameTask || gold != 100000 || feathers != held {
+			t.Fatalf("stale quote with %d held: same task=%t gold=%d feathers=%d", held, sameTask, gold, feathers)
+		}
+		status, ok := find[*proto.AssistTaskStatus](client.take())
+		if !ok {
+			t.Fatalf("no updated status with %d held", held)
+		}
+		if held == 1 {
+			if status.State != "paused" || !slices.Equal(status.FillItems, quote.FillItems[1:]) || status.FillGold*2 != quote.FillGold {
+				t.Fatalf("expected a quote for just the remaining feather: %+v", status)
+			}
+			quote = status
+		} else if status.State != "running" || len(status.Gaps) != 0 || len(status.FillItems) != 0 || status.FillGold != 0 {
+			t.Fatalf("expected the original task to resume without a fill offer: %+v", status)
+		}
+	}
 }
 
 // Stopping the fill order hands back the paused task, still naming the gap.

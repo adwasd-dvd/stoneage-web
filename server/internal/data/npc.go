@@ -13,6 +13,7 @@ import (
 
 // Warp 是一个传送点：踩到 (Floor, X, Y) 时传送到 (ToFloor, ToX, ToY)。
 type Warp struct {
+	Period            string // M morning, A noon/evening, N night, otherwise unrestricted
 	Floor, X, Y       int
 	ToFloor, ToX, ToY int
 	Source            string
@@ -38,7 +39,7 @@ type NPC struct {
 	Text    string          // 村民与告示牌的对话内容（参数文件各行直接接起来）
 	Arg     string          // NPC_Util_GetArgStr 的结果（参数文件各行以 "|" 接起来），用 ArgField 取值
 	Windows map[int]*WinDef // 万事通：conff 指定的窗口设定档
-	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..4）
+	Family  int             // .create 的 family=（CHAR_FMINDEX）：庄园的 NPC 是第几个村（1..10）
 	// Feature 是本服在 .create 加的 feature=：这个 NPC 属于哪个要设定打开才出现的功能（如 petFusion，#584），空的一律出现
 	Feature string
 }
@@ -73,7 +74,7 @@ var missingBattleTemplates = map[string]bool{
 }
 
 // Implemented 是已经做了对话的 functionset（名字照原版 npc/*.c 的 NPC_<名字>Talked）。
-var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
+var Implemented = map[string]bool{"Alldoman": true, "TownPeople": true, "SignBoard": true, "WindowHealer": true, "Healer": true, "WarpMan": true,
 	"Windowman": true, "SavePoint": true, "TimeMan": true, "ItemShop": true, "PoolItemShop": true, "Dengon": true, "Bankman": true,
 	"Charm": true, "LuckyMan": true, "Janken": true, "ExChangeMan": true, "NPCEnemy": true, "Quiz": true,
 	"ItemchangeMan": true, "Mic": true, "Action": true, "PetShop": true, "PetSkillShop": true, "NPC_FreePetSkill": true, "Riderman": true, "Duelranking": true,
@@ -81,8 +82,8 @@ var Implemented = map[string]bool{"TownPeople": true, "SignBoard": true, "Window
 	"Bus": true, "Airplane": true, "ManorSman": true, "Scheduleman": true, "FMWarpMan": true, "FMPKMan": true, "FMPKCallMan": true,
 	"Transmigration": true, "welfare": true, "TrainingTransport": true, "PetFusion": true}
 
-// loadTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
-func loadTemplates(dir string) map[string]string {
+// LoadNPCTemplates 读 npc 目录下所有 .template（npctemplate.c）：模板名 → functionset。
+func LoadNPCTemplates(dir string) map[string]string {
 	out := map[string]string{}
 	filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".template") {
@@ -154,7 +155,7 @@ func LoadMapWarps(path string) ([]Warp, error) {
 		if len(from) < 3 || len(to) < 3 {
 			continue
 		}
-		out = append(out, Warp{from[0], from[1], from[2], to[0], to[1], to[2], "mapwarp.txt", ""})
+		out = append(out, Warp{p[1], from[0], from[1], from[2], to[0], to[1], to[2], "mapwarp.txt", ""})
 	}
 	return out, nil
 }
@@ -174,7 +175,7 @@ func LoadNPCs(dir string) ([]NPC, error) {
 	sort.Strings(paths)
 	var out []NPC
 	confs := map[string]map[int]*WinDef{}
-	templates := loadTemplates(dir)
+	templates := LoadNPCTemplates(dir)
 	for _, p := range paths {
 		b, err := os.ReadFile(p)
 		if err != nil {
@@ -282,7 +283,7 @@ func NPCWarps(npcs []NPC) []Warp {
 	for _, n := range npcs {
 		if n.Type == "npcgen_warp" && strings.Contains(n.Arg, "FREEMORE") {
 			// NPC_WarpWarpCharacter 的 FREEMORE：踩上去时才按条件挑目的地（world.freeWarpDest）；都不成立就传回这一格
-			out = append(out, Warp{n.Floor, n.X, n.Y, n.Floor, n.X, n.Y, n.Source, n.Arg})
+			out = append(out, Warp{"", n.Floor, n.X, n.Y, n.Floor, n.X, n.Y, n.Source, n.Arg})
 			continue
 		}
 		if n.Type != "npcgen_warp" || len(n.Args) < 3 {
@@ -294,7 +295,11 @@ func NPCWarps(npcs []NPC) []Warp {
 		if e1 != nil || e2 != nil || e3 != nil {
 			continue
 		}
-		out = append(out, Warp{n.Floor, n.X, n.Y, fl, x, y, n.Source, ""})
+		period := ""
+		if len(n.Args) > 3 {
+			period = n.Args[3]
+		}
+		out = append(out, Warp{period, n.Floor, n.X, n.Y, fl, x, y, n.Source, ""})
 	}
 	return out
 }

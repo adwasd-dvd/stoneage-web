@@ -20,7 +20,7 @@ type learnedAssistActivity struct {
 func learnedActivityForStep(plan activities.Plan, step activities.Step) (learnedAssistActivity, bool) {
 	route := step.Target
 	// These exchanges require material confirmation in the native task entry.
-	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan {
+	if plan.ID == heroFireStonePlan || plan.ID == heroFourStonesPlan || plan.ID == "lumberjack-office" || strings.HasPrefix(plan.ID, "dream-deliver-") {
 		return learnedAssistActivity{}, false
 	}
 	if plan.Reward.SpendPet != 0 || route.Action != "exchange" || route.NPC == "" || step.CleanEvent {
@@ -95,7 +95,7 @@ func learnedActivityPetsMatch(plan activities.Plan, action learnedAssistActivity
 
 func (ref learnedAssistActivity) reviewedAction(guard bool) (activities.Plan, bool) {
 	plan, ok := playerAssistPlan(playerQuestPrefix + ref.Plan)
-	if !ok {
+	if !ok || plan.ID == "lumberjack-office" {
 		return plan, false
 	}
 	_, found := ref.reviewedStage(plan, guard)
@@ -117,6 +117,21 @@ func (ref learnedAssistActivity) matchesCurrent(current learnedAssistActivity) b
 }
 
 func (ref learnedAssistActivity) reviewedStage(plan activities.Plan, guard bool) (activities.Stage, bool) {
+	if plan.ID == "five-brothers" && !guard && ref.Phase == "submit" {
+		for _, stage := range plan.Stage {
+			if stage.Target.Action != fiveBrothersRewardAction || stage.Target.Floor != ref.Floor {
+				continue
+			}
+			for i, reward := range fiveBrothersRewards {
+				step := reward.apply(activities.Step{Target: stage.Target})
+				legacy := i == 4 && ref.Task == "找浦鲁德用智慧晶石领取黄人龙"
+				if ref.NPC == reward.file && ref.At == reward.at && (ref.Task == step.Task || legacy) {
+					stage.Title, stage.Target = ref.Task, step.Target
+					return stage, true
+				}
+			}
+		}
+	}
 	if guard && ref.Task == approachGuardTask {
 		for _, stage := range plan.Stage {
 			if reviewedApproachGuard(stage, ref.Phase, ref.Floor, ref.NPC) {
@@ -240,6 +255,9 @@ func (w *World) playerLearnedActivityStep(e *entity, ref learnedAssistActivity, 
 	step, ok := w.playerActivityStep(e, plan)
 	if !ok {
 		return plan, step, w.playerAssistUnavailable(e, plan)
+	}
+	if step.Target.Action == fiveBrothersRewardAction && !guard && isFiveBrothersRewardLeg(ref) {
+		return plan, step, step.Blocked
 	}
 	current, learnable := learnedActivityForStep(plan, step)
 	if guard {

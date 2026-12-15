@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"sa/server/internal/data"
@@ -169,9 +170,24 @@ func (w *World) residentPetFightsAt(e *entity, pet *Pet, area *data.EncountArea)
 // assist may send out, in place of a player's pet window setting: a pet its
 // rules let fight that holds the area it fights in next (#652).
 func (w *World) residentSwapCandidate(e *entity, slot int) bool {
-	p := w.petAt(e, slot)
-	return p != nil && w.residentBattlePetAvailable(e, slot) && !w.residentSeaReadinessBlocks(e, slot) &&
-		w.residentPetFightsAt(e, p, w.residentPetSwapArea(e))
+	return w.residentSwapBlock(e, slot) == ""
+}
+
+func (w *World) residentSwapBlock(e *entity, slot int) string {
+	if !w.residentBattlePetAvailable(e, slot) {
+		return "状态或用途受限"
+	}
+	if w.residentSeaReadinessBlocks(e, slot) {
+		return "未备好海路"
+	}
+	p, area := w.petAt(e, slot), w.residentPetSwapArea(e)
+	if !w.residentPetFightsAt(e, p, area) {
+		if area == nil {
+			return "区域未知"
+		}
+		return "不适合此区"
+	}
+	return ""
 }
 
 // residentSeaReadinessBlocks reports that on a sea route the current pet is
@@ -231,7 +247,8 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 		reason = residentPetQualityName
 	}
 	if slot < 0 {
-		if slot = w.petSwapCandidate(e, st); slot < 0 {
+		var blocked petSwapBlocks
+		if slot = w.petSwapCandidate(e, st, &blocked); slot < 0 {
 			// No pet holds the area: no swap. The resident's own plan decides
 			// what to do instead (heal, retreat or move). The note is written
 			// once per pet and reason, again after petSwapDeclineNote.
@@ -241,7 +258,7 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 			}
 			if why := name + reason; e.aiActor != nil && (why != st.declinedFor || now.Sub(st.declined) >= petSwapDeclineNote) {
 				st.declined, st.declinedFor = now, why
-				w.recordAIProfile(e.aiActor, "战宠", fmt.Sprintf("自动换宠：%s%s，但没有能打此区的替补，不换，交回自己决定", name, reason))
+				w.recordAIProfile(e.aiActor, "战宠", fmt.Sprintf("自动换宠：%s%s，但没有能打此区的替补，不换，交回自己决定（%s）", name, reason, blocked.summary()))
 			}
 			return false
 		}
@@ -252,6 +269,11 @@ func (w *World) tickAssistPetSwap(e *entity) bool {
 	}
 	if !w.requestPetState(e, slot, "battle") {
 		return false
+	}
+	if current != nil && e.aiActor == nil {
+		// The pet taken out waits again (待), so it comes back into the
+		// rotation once it has recovered (#623: a displaced pet becomes 待).
+		w.requestPetState(e, slices.Index(e.pets.Pets[:], current), "standby")
 	}
 	st.last, st.fallen = now, nil
 	if area >= 0 {
@@ -320,41 +342,80 @@ func (w *World) residentQualitySwap(e *entity, st *petSwapState, current *Pet) (
 
 // petSwapEligible reports whether the assist may send the pet in slot out.
 func (w *World) petSwapEligible(e *entity, st *petSwapState, slot int) bool {
+	return w.petSwapBlock(e, st, slot) == ""
+}
+
+// Each carried pet contributes only its first unmet condition. Format the
+// counts only when the existing rate-limited resident note is due.
+type petSwapBlocks [PetSlots]string
+
+func (blocks petSwapBlocks) summary() string {
+	var parts []string
+	for i, why := range blocks {
+		if why == "" || slices.Contains(blocks[:i], why) {
+			continue
+		}
+		n := 1
+		for _, other := range blocks[i+1:] {
+			if why == other {
+				n++
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%s%d只", why, n))
+	}
+	if len(parts) == 0 {
+		return "没有其他宠物"
+	}
+	return strings.Join(parts, "、")
+}
+
+func (w *World) petSwapBlock(e *entity, st *petSwapState, slot int) string {
 	p := w.petAt(e, slot)
-	if p == nil || slot == e.pets.Battle || p.Away || p.incubating() || p.Guard || p.CommissionID != 0 || p.HP <= 0 {
-		return false
+	if p == nil || slot == e.pets.Battle {
+		return "非候选位"
+	}
+	if p.Away || p.incubating() || p.Guard || p.CommissionID != 0 {
+		return "状态或用途受限"
+	}
+	if p.HP <= 0 {
+		return "已倒下"
 	}
 	if slot == e.pets.Ride && !st.ride {
-		return false
+		return "骑乘中"
 	}
 	if e.aiActor != nil {
-		// Residents have no pet window; their own rules say which pets may
-		// fight (never the mount, a standby or a kept pet) and which hold
-		// the area they fight in next (#652).
-		if !w.residentSwapCandidate(e, slot) {
-			return false
+		if why := w.residentSwapBlock(e, slot); why != "" {
+			return why
 		}
-	} else if !p.AutoSwap {
-		return false
+	} else if e.pets.Standby&(1<<slot) == 0 {
+		return "未设为等待"
 	}
 	needHP := petSwapRecoveredHP
 	if st.hp > 0 {
 		needHP = min(100, st.hp+petSwapHPMargin)
 	}
 	if p.HP*100 < needHP*w.petMaxHP(p) {
-		return false
+		return "体力不足"
 	}
-	return st.loyalty <= 0 || w.petLoyalty(e, p) >= st.loyalty+petSwapLoyaltyMargin
+	if st.loyalty > 0 && w.petLoyalty(e, p) < min(100, st.loyalty+petSwapLoyaltyMargin) {
+		return "忠诚不足"
+	}
+	return ""
 }
 
 // petSwapCandidate picks the pet to send out: the player's order first, then
 // level, HP share and loyalty. A resident ranks by the score its normal pet
 // choice uses, so that choice does not swap straight back (#652). It returns -1 when no carried pet is eligible.
-func (w *World) petSwapCandidate(e *entity, st *petSwapState) int {
+func (w *World) petSwapCandidate(e *entity, st *petSwapState, blocked *petSwapBlocks) int {
 	var slots []int
 	for slot := range e.pets.Pets {
-		if w.petSwapEligible(e, st, slot) {
+		if e.pets.Pets[slot] == nil || slot == e.pets.Battle {
+			continue
+		}
+		if why := w.petSwapBlock(e, st, slot); why == "" {
 			slots = append(slots, slot)
+		} else {
+			blocked[slot] = why
 		}
 	}
 	if len(slots) == 0 {

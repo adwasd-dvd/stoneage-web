@@ -154,6 +154,8 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
+	freightFunded bool
+	materialTrip  string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
@@ -248,16 +250,42 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 	return &c
 }
 
+func (l *residentWorkLedger) pendingResumes() uint64 {
+	if l == nil {
+		return 0
+	}
+	n := uint64(len(l.ResumeNext))
+	if l.Resume != nil {
+		n++
+	}
+	return n
+}
+
+// Count the full roster, including offline residents. Stack frames have not
+// been queued yet. Read actual queues independently of the event counters.
+func (a *aiActorRoster) pendingResumes() uint64 {
+	var n uint64
+	for _, p := range a.profiles {
+		if p.resident != nil {
+			n += p.resident.workLedger.pendingResumes()
+		}
+	}
+	return n
+}
+
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
-	Model         residentLedgerPlanStats `json:"model,omitzero"`
-	Mode          string                  `json:"mode"`
-	Interrupts    uint64                  `json:"interrupts"`     // work pushed on the stack by a detour
-	Resumable     uint64                  `json:"resumable"`      // of those, work the ledger may pick up again
-	ResumeQueued  uint64                  `json:"resume_queued"`  // detours that ended within the limit with work to resume
-	ResumeApplied uint64                  `json:"resume_applied"` // intents set by the ledger (mode on)
-	Resumed       uint64                  `json:"resumed"`        // the same work seen running again within the window
-	ResumeFailed  uint64                  `json:"resume_failed"`
+	Model      residentLedgerPlanStats `json:"model,omitzero"`
+	Mode       string                  `json:"mode"`
+	Interrupts uint64                  `json:"interrupts"` // work pushed on the stack by a detour
+	Resumable  uint64                  `json:"resumable"`  // of those, work the ledger may pick up again
+	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
+	ResumeInherited uint64 `json:"resume_inherited"`
+	ResumePending   uint64 `json:"resume_pending"`
+	ResumeQueued    uint64 `json:"resume_queued"`  // detours that ended within the limit with work to resume
+	ResumeApplied   uint64 `json:"resume_applied"` // intents set by the ledger (mode on)
+	Resumed         uint64 `json:"resumed"`        // the same work seen running again within the window
+	ResumeFailed    uint64 `json:"resume_failed"`
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
@@ -984,7 +1012,7 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		// Interrupted again before the earlier work was picked up: that
 		// resume failed. If still eligible and idle, it goes back on the
 		// stack and is queued again when this detour ends, so the counters
-		// reconcile: resume_queued = resumed + resume_failed + pending.
+		// reconcile even if the earlier attempt was inherited.
 		stats.ResumeFailed++
 		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
@@ -1049,6 +1077,10 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 		}
 		return
 	}
+	// A restored detour can supersede an attempt saved alongside it.
+	if l.Resume != nil {
+		stats.ResumeFailed++
+	}
 	l.Resume = &residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
 		Deadline: now.Add(residentLedgerResumeWindow), Away: int(now.Sub(frame.At).Seconds())}
 	stats.ResumeQueued++
@@ -1101,11 +1133,16 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	}
 	x := l.find(residentTierShort, key)
 	now := w.now()
+	// Capacity, danger or a fruitless search can end a field trip before
+	// the resident has even tried a capture. Keep it paused, not failed.
+	// A pickup cancelled before accepting cargo is not a failed delivery.
+	// Its display text must not create a route or item block.
+	beforeAttempt := !complete && run.deaths == 0 && (run.freightPickupPaused || run.arrival != nil && run.huntAttempts == 0)
 	if w.residentLedgerPlannerEnabled() && !run.ledgerPlanNoted {
 		run.ledgerPlanNoted = complete
 		if complete && useful {
 			l.planner.queue(ledgerPlanCompleted, now)
-		} else if !complete && !strings.HasPrefix(reason, "先处理补给") {
+		} else if !complete && !beforeAttempt && !strings.HasPrefix(reason, "先处理补给") {
 			l.planner.recentFailure = residentLedgerShort(reason)
 		}
 		if l.planner.script == run || l.planner.dispatching.Goal != "" &&
@@ -1114,7 +1151,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 			w.aiActors.workLedgerStats.Model.ScriptNetGold += int64(e.char.Gold - run.entryGold)
 			if complete && useful {
 				w.aiActors.workLedgerStats.Model.ScriptCompleted++
-			} else {
+			} else if !beforeAttempt {
 				w.aiActors.workLedgerStats.Model.ScriptFailed++
 			}
 		}
@@ -1122,10 +1159,20 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	// Blocked goals (phase 2): success clears a block; a classified pause or
 	// a defeat blocks the work with a growing retry time.
 	work := strings.HasPrefix(key, "quest:") || x != nil || w.aiActors.scripts[run.entryID] != nil
+	// A successful delivery can fund a previously selected script even
+	// after its initial ten-minute retry. Only this delivery's cooldown
+	// may be borrowed, and only once the cargo has actually settled.
+	if complete && useful && run.freightParent != "" && run.entryID == residentFreightScript.ID && run.freightResult != nil && *run.freightResult > 0 {
+		b := l.block(run.freightParent)
+		if b != nil && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) &&
+			run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
+			b.freightFunded = true
+		}
+	}
 	switch {
 	case complete && useful:
 		w.clearResidentWorkBlock(e, l, key, now)
-	case !work || strings.HasPrefix(reason, "先处理补给"):
+	case beforeAttempt || !work || strings.HasPrefix(reason, "先处理补给"):
 	case run.deaths > 0:
 		w.blockResidentWork(e, key, residentBlockPetWeak, "战斗倒下", residentWorkNeed{})
 	case !complete:
@@ -1161,6 +1208,8 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 			p.Successes++
 			p.Touched = now
 		}
+	case beforeAttempt:
+		x.Status, x.Pause = residentWorkPaused, residentLedgerShort(reason)
 	case !complete && run.deaths == 0 && strings.HasPrefix(reason, "先处理补给"):
 		x.Status, x.Pause = residentWorkPaused, "打断：补给"
 	default:
@@ -1379,6 +1428,7 @@ func (w *World) settleResidentWorkLife(e *entity, old *residentWorkLedger) *resi
 	}
 	next, lesson := w.reviewResidentWorkLife(old, progress, r.disposition, fmt.Sprintf("%s:career:%d", e.aiActor.key, generation))
 	next.Life, next.Trans = e.char.ID, e.char.Trans
+	w.aiActors.workLedgerStats.ResumeFailed += old.pendingResumes()
 	r.workLedger = next
 	now := w.now()
 	w.measureResidentWishes(e, next)

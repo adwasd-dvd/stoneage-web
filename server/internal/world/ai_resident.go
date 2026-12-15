@@ -30,6 +30,7 @@ type aiResident struct {
 	decision                     residentDecisionPoint
 	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
+	dreamGuard                   dreamGuardLoss
 	petSwap                      *residentPetSwapHold // #610: a pet_swap the normal pet choice keeps
 	assistTravel                 residentAssistTravel
 	assistWorkflow               residentAssistWorkflow
@@ -49,8 +50,10 @@ type aiResident struct {
 	seaPetPrepUntil                  time.Time
 	abuPracticeTarget                int
 	abuPracticePet                   *Pet
+	abuPracticeInvestment            bool
 	nextCharmCare                    time.Time
 	nextBackupStorage                time.Time
+	freshCapture                     *Pet // session only, latest eligible wild catch
 	practicePet, previousBattlePet   *Pet
 	petChoiceRoom                    *battleRoom // the battle a pet is being chosen for while joining it (#652)
 	mountHunt                        residentMountHunt
@@ -156,11 +159,16 @@ type aiResident struct {
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
+	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
+	captureStorage                               *captureStorageTrip
 	sharedAssist                                 *residentSharedAssist
+	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback
 	sharedGoalRetry                              time.Time
 	scriptExperience                             map[string]residentScriptExperience
 	scriptSkipNotes                              map[string]time.Time
+	afterSupply                                  *residentActivityReturn
+	tripRetry                                    map[string]time.Time
 	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
 	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
 	nextScriptTrial                              time.Time
@@ -179,6 +187,7 @@ type aiWaypoint struct {
 	x, y, radius int
 	exitFloor    int
 	counter      bool
+	office       bool
 }
 
 type aiRouteNode struct{ x, y, prev, dir, depth int }
@@ -328,7 +337,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}()
 	}
-	if w.prepareAIResident(e) {
+	if w.stepCaptureStorage(e) || w.prepareAIResident(e) {
 		return
 	}
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
@@ -341,6 +350,12 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
+		return
+	}
+	// Consume this decision even when revalidation fails. Falling through
+	// could immediately buy a second time for the still-active intent.
+	if r.afterSupply != nil {
+		w.resumeSuppliedActivity(e)
 		return
 	}
 	// A resident that bounced through the village gate waits inside until
@@ -573,6 +588,8 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.aiActors.adaptiveTraining {
+		// A script the roster paused continues from its checkpoint (#657).
+		w.resumeResidentScript(e)
 		if r.script != nil && w.stepResidentScript(e) {
 			return
 		}
@@ -587,6 +604,9 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		if (r.nativeRouteID != "" || r.trainingRoute != nil) &&
 			(r.returning || e.char.Gold >= w.residentCashReserve(e)+r.credit.Principal) && w.travelAIResident(e) {
+			return
+		}
+		if w.retryPartialArrival(e) {
 			return
 		}
 		w.chooseResidentIntent(e)
@@ -693,6 +713,9 @@ func (w *World) stepAIResident(e *entity) {
 		if w.residentClinicBeforeMarket(e) {
 			p.goal = "rest"
 			w.walkAIResident(e, goal)
+			return
+		}
+		if w.storeResidentSpareCatch(e) {
 			return
 		}
 		if buyer := w.residentPetBuyer(e, e.floor, w.residentSalePetSlot(e), false); buyer != nil {
@@ -847,6 +870,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		// A replayed bid can bypass scoring. Only a directed handoff
+		// may start this pickup while the delivery leg remains manual.
+		if bid.Quest == "dream-light" {
+			return false
+		}
 		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
 			return false
 		}
@@ -898,6 +926,14 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if residentFreightProgram(bid.Script) && w.residentFreightScriptReady(e) {
 			w.startResidentScript(e, &residentFreightScript)
+			r := e.aiActor.resident
+			// A manual run or another scoring pass must never inherit an
+			// outstanding order. Keep the key through long journeys.
+			if f := bid.freightFiller; f != nil && r.workLedger != nil && w.residentLedgerMode() == residentLedgerOn && !r.workLedger.fromPreviousLife(e) {
+				if b := r.workLedger.block(f.Frame.Key); b != nil && b.Filler == f && b.filling(w.now()) && w.now().Before(b.earnStartUntil) {
+					r.script.freightParent = b.Key
+				}
+			}
 			w.stepResidentScript(e)
 			return true
 		}
@@ -915,7 +951,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			}
 			start, reachable := w.residentScriptStart(e, program)
 			if !reachable {
-				return false
+				return w.returnFromMaterialTrip(e, program)
+			}
+			if t, ok := arrivalFor(program); ok && t.pet != "" && e.pets.free() < 0 {
+				return w.beginCaptureStorage(e, program)
 			}
 			objective := ""
 			if residentScriptIsTransport(program) {
@@ -935,9 +974,23 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if blocked != nil {
 				w.commitResidentGoldGap(e, program.Title, blocked)
 				w.noteResidentScriptSkip(e, program, blocked)
+				// Only an actual dispatch, not a price quote, can request a
+				// return to a script that has never had a ledger entry.
+				r := e.aiActor.resident
+				selected := residentSelectedBid(r.intent)
+				if l := r.workLedger; blocked.Kind == shortfallGold && l != nil && w.residentLedgerMode() == residentLedgerOn &&
+					selected.Goal == "script" && selected.Script == program.ID && w.now().Before(r.intent.Until) &&
+					r.earnGoal != nil && r.earnGoal.For == program.Title && r.earnGoal.Target == blocked.Need {
+					if b := l.block("script:" + program.ID); b != nil && b.Reason == residentBlockGold && b.NeedGold == blocked.Need {
+						b.earnStartUntil = r.earnGoal.Until
+					}
+				}
 				return false
 			}
 			if len(remedies) > 0 {
+				if checkpoint == nil && remedies[0].kind == remedyTrip {
+					return w.startQuestTrip(e, program, "", remedies[0])
+				}
 				return w.prepareResidentScriptRemedies(e, program, remedies)
 			}
 			if checkpoint != nil {
@@ -956,13 +1009,29 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				w.walkAIResident(e, start)
 				return true
 			}
-			if objective == "" && w.residentSharedAssistProgram(program) {
+			// Verified field jobs need the resident interpreter to keep the battle goal after the last walk.
+			if (objective == "" || isSeaPass(program.ID) || program.ID == officeWalkID || isDreamGuide(program.ID)) && w.residentUsesSharedExecutor(e, program) {
 				// One assist (#532): a program the shared executor runs
 				// goes through its internal entry, as on the human panel.
-				return w.startResidentSharedAssist(e, program.ID, program.Title)
+				if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+					return false
+				}
+				if isDreamGuide(program.ID) {
+					e.aiActor.resident.sharedAssist.dreamObjective = objective
+				}
+				return true
+			}
+			if why := w.arrivalDeparture(e, program); why != "" {
+				w.blockResidentWork(e, "script:"+program.ID, residentBlockPetWeak, why, residentWorkNeed{})
+				return false
 			}
 			w.startResidentScript(e, program)
-			e.aiActor.resident.script.travelQuest = objective
+			run := e.aiActor.resident.script
+			run.travelQuest = objective
+			if !w.equipVillageWalk(e, program, run) {
+				w.finishResidentScript(e, "交通所需首饰不可用", false)
+				return false
+			}
 			return w.stepResidentScript(e)
 		}
 	case "pet":
@@ -1283,11 +1352,13 @@ func (w *World) residentClinicNeeds(e *entity) (health, energy bool) {
 	return health, energy
 }
 
+func (w *World) residentReservesMPFee(e, nurse *entity) bool {
+	return w.aiActors.adaptiveTraining && w.residentDiscretionaryGold(e) < 2*healerCost(e, nurse, false, true)
+}
+
 func (w *World) residentClinicTreatment(e, nurse *entity) (health, energy bool) {
 	health, energy = w.residentClinicNeeds(e)
-	if w.aiActors.adaptiveTraining {
-		energy = energy && w.residentDiscretionaryGold(e) >= 2*healerCost(e, nurse, false, true)
-	}
+	energy = energy && !w.residentReservesMPFee(e, nurse)
 	if (health || energy) && e.char.Gold >= healerCost(e, nurse, health, energy) {
 		return health, energy
 	}
@@ -1420,7 +1491,7 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	// Public shop doors can place arrivals on the very tile that returns them.
 	// Walking off and back on lets the normal movement code activate it.
 	if goal.exitFloor != 0 && goal.reached(e.x, e.y) {
-		if warp, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && warp.ToFloor == goal.exitFloor && warp.Free == "" {
+		if warp, ok := w.game.WarpAt(e.floor, e.x, e.y); ok && w.waypointExit(e, warp, goal) {
 			for dir, move := range MOVE {
 				if w.residentWalkable(e, e.x+move[0], e.y+move[1]) {
 					r.path = nil
@@ -1457,7 +1528,7 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	x, y := e.x+MOVE[dir][0], e.y+MOVE[dir][1]
 	wp, warp := w.game.WarpAt(e.floor, x, y)
 	if w.blockedByGround(e.floor, x, y) || (!warp && !w.residentWalkable(e, x, y)) ||
-		(warp && (!goal.reached(x, y) || wp.ToFloor != goal.exitFloor || wp.Free != "")) {
+		(warp && (!goal.reached(x, y) || !w.waypointExit(e, wp, goal))) {
 		r.path = nil
 		return
 	}
@@ -1629,7 +1700,7 @@ func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSt
 					continue
 				}
 				wp, _ := w.game.WarpAt(e.floor, x, y)
-				if wp.Free != "" || wp.ToFloor != goal.exitFloor {
+				if !w.waypointExit(e, wp, goal) {
 					continue
 				}
 			default:

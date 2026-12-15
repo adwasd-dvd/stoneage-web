@@ -553,8 +553,12 @@ func (s *session) handleWorld(m proto.Message) {
 		w.GmCommand(id, m.Text)
 	case *proto.ReturnHome:
 		w.ReturnHome(id)
+	case *proto.AssistPlanReq:
+		w.AssistPlan(id, *m)
 	case *proto.AssistCatalogReq:
 		w.AssistCatalog(id)
+	case *proto.AssistHelp:
+		w.AssistHelp(id, *m)
 	case *proto.AssistTaskControl:
 		w.AssistTaskControl(id, *m)
 	case *proto.AssistConfig:
@@ -573,12 +577,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.PetDrop(id, m.Slot)
 	case *proto.PetRide:
 		w.PetRide(id, m.Slot)
-	case *proto.PetDepotReq:
-		w.PetDepotView(id)
-	case *proto.PetAutoSwap:
-		w.PetAutoSwap(id, m.Slot, m.Allow)
 	case *proto.ItemMove:
-		w.ItemMove(id, m.From, m.To)
+		w.CheckedItemMove(id, m.From, m.To, m.Guard)
 	case *proto.Trade:
 		w.Trade(id, m.Cmd, m.Slot, m.Amount)
 	case *proto.Action:
@@ -620,13 +620,13 @@ func (s *session) handleWorld(m proto.Message) {
 	case *proto.PetItemEquip:
 		w.PetItemEquip(id, m.Pet, m.From, m.To)
 	case *proto.ItemUse:
-		w.ItemUse(id, m.Slot, m.Target)
+		w.CheckedItemUse(id, m.Slot, m.Target, m.Guard)
 	case *proto.ProfessionFieldUse:
 		w.ProfessionFieldUse(id, m.Slot)
 	case *proto.MagicUse:
 		w.MagicUse(id, m.Slot, m.Target)
 	case *proto.ItemDrop:
-		w.ItemDrop(id, m.Slot)
+		w.CheckedItemDrop(id, m.Slot, m.Guard, m.Expected)
 	case *proto.GoldDrop:
 		w.GoldDrop(id, m.Amount)
 	case *proto.PickUp:

@@ -305,6 +305,9 @@ type ResidentWorldStatus struct {
 	StallProposals    uint64  `json:"stall_proposals"`
 	// ModelUsage counts model calls and tokens per kind, in total and for
 	// the current UTC day (#608).
+	Arrivals          ArrivalStats               `json:"arrivals"`
+	SupplyExperience  experienceScriptStatus     `json:"supply_experience"`
+	ScriptHelp        ScriptHelpStatus           `json:"script_help"`
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
 	ExchangesToday    map[string]int             `json:"exchanges_today,omitempty"`
@@ -313,6 +316,9 @@ type ResidentWorldStatus struct {
 	Residents         []ResidentStatus           `json:"residents"`
 	HumanPlayers      []HumanPlayerStatus        `json:"human_players,omitempty"`
 
+	// ScriptResume counts script checkpoints kept, resumed, dropped and
+	// handed back (#657).
+	ScriptResume residentScriptResumeStats `json:"script_resume"`
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
 	// Decisions counts training decision points (#523, #530 phase 5).
@@ -444,9 +450,13 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
-			PetFusion:     w.aiActors.fusion.snapshot(),
-			MeasuredSpots: w.aiActors.spotDiagSnapshot(),
-			Summons:       w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
+			ScriptResume:     w.aiActors.scriptResume,
+			ScriptHelp:       w.aiActors.scriptHelp,
+			SupplyExperience: experienceScriptStatus{Enabled: w.experienceLearningEnabled(), Usage: w.experienceUsage},
+			Arrivals:         w.aiActors.arrivals,
+			PetFusion:        w.aiActors.fusion.snapshot(),
+			MeasuredSpots:    w.aiActors.spotDiagSnapshot(),
+			Summons:          w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		status.SpendFunnel = w.aiActors.spendFunnel
 		if q := w.aiActors.exchangeQuota; q != nil {
@@ -459,6 +469,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 		status.Decisions = w.aiActors.decisions.clone()
 		if w.residentLedgerMode() != residentLedgerOff {
 			stats := w.aiActors.workLedgerStats
+			stats.ResumePending = w.aiActors.pendingResumes()
 			status.WorkLedger = &stats
 		}
 		wall := time.Now()

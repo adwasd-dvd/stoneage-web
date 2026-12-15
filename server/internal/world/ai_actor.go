@@ -21,6 +21,8 @@ const (
 )
 
 type aiActorProfile struct {
+	inSceneryTalk      bool
+	inSceneryBattle    bool
 	meeting            *commissionMeeting
 	commission         store.Commission
 	key, role          string
@@ -51,6 +53,8 @@ type aiActorRoster struct {
 	stallModelDecisions, stallProposals                   uint64
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	modelUsage                                            aiModelUsage
+	scriptHelp                                            ScriptHelpStatus
+	arrivals                                              ArrivalStats
 	profiles                                              []*aiActorProfile
 	nextTick                                              time.Time
 	nextBattleTick                                        time.Time
@@ -71,6 +75,7 @@ type aiActorRoster struct {
 	bbs                                                   *residentBBS // resident forum (#525); nil when off
 	ruleDecisions, modelDecisions, acceptedModelDecisions uint64
 	activeScriptTrials                                    int
+	scriptResume                                          residentScriptResumeStats // #657
 	expeditions                                           bool
 	adaptiveTraining                                      bool
 	fixedLevelingCampaign                                 bool
@@ -135,6 +140,7 @@ type aiActorSave struct {
 	Livelihood         *residentLivelihood                 `json:"aiLivelihood,omitempty"`
 	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
+	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -379,7 +385,8 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.livelihood = state.Livelihood
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
-				p.resident.nativeRouteFees = state.NativeRouteFees
+				p.resident.scriptCheckpoint = state.ScriptCheckpoint
+				p.resident.restoreTravelFees(&state, w.now())
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
 				if state.Fusion != nil {
@@ -519,19 +526,20 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}
+	roster.workLedgerStats.ResumeInherited = roster.pendingResumes()
 	w.aiActors = roster
 	return nil
 }
 
 func (w *World) saveAIActor(e *entity) {
 	p := e.aiActor
-	if p.retiring || p.sparring {
+	if p.retiring || p.sparring || p.inSceneryTalk {
 		return
 	}
 	w.settleResidentFreightAccount(e)
 	c := e.char
 	c.Floor, c.X, c.Y, c.Dir = e.floor, e.x, e.y, e.dir
-	c.Items, c.Pets = e.inv.String(), e.pets.String()
+	c.Items, c.Pets = residentSavedInventory(e).String(), e.pets.String()
 	w.observeResidentCareer(e, p.char, c)
 	w.observeAIProgress(e, p.char, c)
 	w.observeResidentGold(e, p.char.Gold, c.Gold)
@@ -616,6 +624,12 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.BehaviorLedger = p.resident.ledger.clone()
 		state.ScriptExperience = maps.Clone(p.resident.scriptExperience)
 		state.AssistWorkflow = p.resident.assistWorkflow.checkpoint()
+		// A running script is saved as a checkpoint too, so a server restart
+		// continues it like a roster pause does (#657).
+		state.ScriptCheckpoint = p.resident.scriptCheckpoint
+		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
+			state.ScriptCheckpoint = cp
+		}
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
@@ -633,7 +647,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		progress := p.resident.progress
 		progress.RebirthLevels = slices.Clone(progress.RebirthLevels)
 		state.CareerProgress = &progress
-		state.MarefiaPlan = residentMarefiaPlan(e)
+		state.MarefiaPlan = w.residentMarefiaPlan(e)
 		if intent := p.resident.intent; intent.Goal != "" && w.now().Before(intent.Until) {
 			state.Intent = &intent
 		}
@@ -743,7 +757,7 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 			w.pauseResidentTraining(e)
 			p.resident.training.despawned = false
 		}
-		if p.resident != nil && p.resident.script != nil {
+		if p.resident != nil && p.resident.script != nil && (p.retiring || !w.suspendResidentScript(e, "居民下线")) {
 			w.finishResidentScript(e, "居民下线", false)
 		}
 		if p.resident != nil {
@@ -1078,7 +1092,11 @@ func (w *World) aiBattleCommands(e *entity) {
 	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
 	if p.owner == nil && p.resident != nil {
-		if !deferOptionalCapture {
+		run := p.resident.script
+		if run != nil && run.arrival != nil && run.arrival.pet != "" && w.commandArrivalCapture(e, run, player) {
+			return
+		}
+		if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
@@ -1136,6 +1154,16 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	defend := p.owner != nil && p.tactic == "defend"
+	protectGoldBaby := false
+	// Recovery can take priority even after mercy has put the lone baby
+	// within capture range. Protect it independently of that HP threshold.
+	if adaptivePvE && target >= 0 && enemies == 1 && ft.room.npc == nil &&
+		ft.room.onEnd == nil && len(ft.room.members) == 1 {
+		run, foe := p.resident.script, ft.b.F[target]
+		protectGoldBaby = run != nil && run.entryID == goldCaptureScriptID && run.catch &&
+			run.catchNames == foe.Name && run.catchLevel == foe.Level && run.catchHP > 0 &&
+			foe.Seed != nil && foe.Seed.Capture && w.canCapture(e, foe)
+	}
 	var plannedPetHeal, plannedMercy *battle.Command
 	if adaptivePvE && !canFinish && !petMayFall && player.HP*2 >= player.MaxHP && incoming*2 < player.HP {
 		if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {
@@ -1167,11 +1195,18 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if p.resident != nil {
 			if escapeTravel {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
+			} else if protectGoldBaby && ft.b.F[target].HP > p.resident.script.catchHP && w.residentCaptureMercy(e, target) == nil {
+				// Decide before recovery can leave either partner attacking the baby.
+				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
-				// The pet can cover ordinary recovery with its native skill
-				// while the character keeps attacking and saves a ration.
+				// During group healing the pet cannot also use mercy.
+				if protectGoldBaby {
+					command = battle.Command{Kind: battle.Guard, Target: -1}
+				}
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
 				command = *recovery
+			} else if protectGoldBaby && baby < 0 {
+				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if w.aiActors.adaptiveTraining && w.residentShouldRetreat(e, player, incoming, canFinish) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if aid := w.residentBattleAssist(e); aid != nil {
@@ -1224,7 +1259,12 @@ func (w *World) aiBattleCommands(e *entity) {
 		// let the normal healing-skill check below decide when to intervene.
 		trainee := p.resident != nil && p.resident.script != nil &&
 			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
-		if target < 0 || target == backup || defend || protectPet || trainee || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		// If the hunter kills the adult first, a queued ordinary attack
+		// would be redirected to the remaining gold hunt target.
+		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
+			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
+			p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch
+		if target < 0 || target == backup || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

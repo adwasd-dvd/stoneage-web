@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, catalogListed, fillPrompt, parseRoute, quickBattleAction, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -69,6 +70,23 @@ test("training pause, resume, manual movement, and low HP stop", () => {
   assert.equal(field.target, null);
 });
 
+test("ticket approval echoes only the displayed capture prompt", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = command => sent.push(command);
+  const before = globalThis.confirm;
+  t.after(() => { if (before === undefined) delete globalThis.confirm; else globalThis.confirm = before; });
+  for (const routeHash of ["single", "team"]) {
+    assist.reportTask({ id: "capture:812", state: "paused", title: "抓宠", ticket: "机票", routeHash });
+    globalThis.confirm = () => false;
+    assist.toggleTaskPause();
+    assert.deepEqual(sent.pop(), { action: "resume" });
+    globalThis.confirm = () => true;
+    assist.toggleTaskPause();
+    assert.deepEqual(sent.pop(), { action: "resume", confirmTicket: true, routeHash });
+  }
+});
+
 test("a paused native task requests its feather before continuing", (t) => {
   const { assist } = harness();
   const commands = [];
@@ -82,19 +100,25 @@ test("a paused native task requests its feather before continuing", (t) => {
   let approve = false;
   globalThis.confirm = (prompt) => { prompts.push(prompt); return approve; };
 
-  assist.reportTask({ state: "paused", detail: "等待", ticket: "飞往福尔德的羽毛" });
+  assist.reportTask({ state: "paused", title: "涛之圣石", detail: "等待", ticket: "飞往福尔德的羽毛" });
   assist.toggleTaskPause();
-  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.deepEqual(commands.splice(0), [{ action: "resume" }]);
   assert.match(prompts.pop(), /福尔德/);
 
   approve = true;
   assist.toggleTaskPause();
-  assert.deepEqual(commands.pop(), { action: "resume", confirmTicket: true });
+  assert.deepEqual(commands, [{ action: "resume", confirmTicket: true }]);
   assert.match(prompts.pop(), /福尔德/);
+
+  assist.reportTask({ state: "running", title: "涛之圣石", detail: "前往下一站" });
+  assert.equal(assist.serverTask.title, "涛之圣石");
+  assert.equal(assist.serverTask.state, "running");
+  assert.equal(commands.length, 1);
+  commands.length = 0;
 
   assist.reportTask({ state: "paused", detail: "已暂停" });
   assist.toggleTaskPause();
-  assert.deepEqual(commands.pop(), { action: "resume" });
+  assert.deepEqual(commands.splice(0), [{ action: "resume" }]);
   assert.equal(prompts.length, 0);
 });
 
@@ -188,7 +212,7 @@ test("old points without a map are unknown: checked here, never ended at once on
 // panel gives the route-point controls plain objects so the panel state can
 // be read without a page.
 function panel(assist) {
-  Object.assign(assist, { routePoints: {}, routePointsText: {}, clearRouteButton: {}, resetRouteButton: {} });
+  Object.assign(assist, { catalogID: "", routePoints: {}, routePointsText: {}, clearRouteButton: {}, resetRouteButton: {} });
   return () => {
     assist.renderRoutePoints(false);
     return { hidden: assist.routePoints.hidden, text: assist.routePointsText.textContent,
@@ -291,9 +315,9 @@ function editor(assist) {
   const value = (v) => ({ value: String(v) });
   Object.assign(assist, {
     mode: value("train"), hp: value(30), name: value(""), level: value(1), captureHp: value(45),
-    routeText: value(assist.profile.route), captureFields: {}, catalogSelect: { focus() {} },
+    routeText: value(assist.profile.route), captureFields: {}, catalogSelect: value(""),
   });
-  assist.selectPage = () => {};
+  assist.selectPage = assist.describeCatalog = () => {};
   return (route) => {
     assist.routeText.value = route;
     assist.readProfile();
@@ -418,6 +442,102 @@ test("route can confirm a native teleport within the same numbered map", () => {
   assert.equal(assist.status, "路线已完成");
 });
 
+// #659: an interrupted script is offered again after login.
+test("a checkpoint offer resumes a server task or a panel route at its saved step", () => {
+  const { assist, field } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  assist.reportTask({ state: "checkpoint", id: "quest:hero-water-stone", title: "涛之圣石", step: 7,
+    detail: "上次的脚本「涛之圣石」停在第 7 步（让迪欧随队练到 8 级），是否继续？" });
+  assert.equal(assist.serverTask, undefined);
+  assert.equal(assist.checkpointOffer.step, 7);
+  assist.resumeCheckpoint(0);
+  assert.deepEqual(commands.pop(), { action: "resume_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+  assert.equal(assist.serverTask.detail, "从第 7 步继续");
+
+  // A panel route starts at the saved line and keeps reporting its line.
+  assist.serverTask = null;
+  field.plainWalkable = () => true;
+  assist.profile.route = "walkpos 5 5\nwalkpos 6 5\nwalkpos 7 5\nend";
+  const routeHash = routeFingerprint(parseRoute(assist.profile.route));
+  assist.reportTask({ state: "checkpoint", id: "", title: "地图选点路线", step: 2, route: true, routeHash, detail: "停在第 2 步" });
+  assist.resumeCheckpoint(0);
+  assert.equal(assist.run.cursor, 1);
+  assert.deepEqual(field.target, [6, 5]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "", step: 2, routeHash }, { action: "resume_checkpoint" }]);
+  field.self.x = 6;
+  field.target = null;
+  assist.tick(10);
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", id: "", step: 3, routeHash });
+  // Stopping by hand clears the server's copy; changing character keeps it.
+  assist.finish("已手动停止");
+  assert.deepEqual(commands.at(-1), { action: "checkpoint", step: 0 });
+  assist.start(20, "route", "walkpos 5 5\nend", "");
+  const before = commands.length;
+  assist.character("另一个角色");
+  assert.equal(commands.length, before);
+});
+
+test("a declined or stale checkpoint offer is cleared", () => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  assist.catalog = [];
+  assist.host.requestCatalog = () => commands.push({ catalog: true });
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true });
+  assert.throws(() => assist.resumeCheckpoint(0), /正在读取脚本列表/);
+  assert.deepEqual(commands.pop(), { catalog: true });
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: ["walkpos 5 5", "end"] }];
+  assert.throws(() => assist.resumeCheckpoint(0), /脚本已改动/);
+  assert.equal(assist.run, null);
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true });
+  assist.discardCheckpoint();
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+});
+
+// #659 review: a route rewritten under the same ID and with the same number
+// of steps is not resumed at the old line; the unchanged route still is.
+test("a checkpoint on a rewritten route with the same ID and length is not resumed", () => {
+  const { assist, field } = harness();
+  const commands = [];
+  assist.host.controlTask = (command) => commands.push(command);
+  field.plainWalkable = () => true;
+  const original = ["walkpos 5 5 # 地图 2000", "waitmap 1", "walkpos 7 5 # 地图 1", "end"];
+  const rewritten = ["walkpos 5 5 # 地图 2000", "walkpos 9 9", "walkpos 6 5", "end"];
+  const routeHash = routeFingerprint(parseRoute(original.join("\n")));
+  assert.notEqual(routeFingerprint(parseRoute(rewritten.join("\n"))), routeHash);
+  assert.equal(parseRoute(rewritten.join("\n")).length, parseRoute(original.join("\n")).length);
+
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: rewritten }];
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
+  assist.resumeBox = {}; assist.resumeText = {}; assist.resumeButton = {}; assist.discardButton = {};
+  assist.bindCheckpointButtons();
+  assist.resumeButton.onclick();
+  assert.match(assist.resumeText.textContent, /脚本已改动/);
+  assert.equal(assist.resumeBox.hidden, false);
+  assert.equal(assist.resumeButton.hidden, true);
+  assert.equal(assist.discardButton.textContent, "关闭");
+  assist.discardButton.onclick();
+  assert.equal(assist.resumeBox.hidden, true);
+  assert.equal(assist.run, null);
+  assert.equal(field.target, null);
+  assert.deepEqual(commands.pop(), { action: "discard_checkpoint" });
+  assert.equal(assist.checkpointOffer, null);
+
+  // The same route unchanged continues at the saved line.
+  assist.catalog = [{ id: "imported-route", title: "导入路线", steps: original }];
+  assist.reportTask({ state: "checkpoint", id: "imported-route", title: "导入路线", step: 3, route: true, routeHash });
+  assist.resumeCheckpoint(0);
+  assert.equal(assist.run.cursor, 2);
+  assert.deepEqual(field.target, [7, 5]);
+  assert.deepEqual(commands.slice(-2), [{ action: "checkpoint", id: "imported-route", step: 3, routeHash },
+    { action: "resume_checkpoint" }]);
+});
+
 const fighter = (slot, name, hp = 100, props = {}) => ({
   slot, name, hp, maxHp: 100, mp: 50, level: 1, status: 0, ...props,
 });
@@ -513,6 +633,7 @@ test("the catalog capture protects its target and leaves after the native catch"
     fighter(15, "目标宠", 70), fighter(16, "路过怪", 90),
   ] };
   assist.serverTask = { id: "capture:191", state: "running" };
+  assist.policy.autoFlee = true;
   assist.battleStarted(wild, false);
   const pet = { name: "战宠", loyalty: 100, atk: 50, skills: [attack, mercy] };
   const mixed = round(assist.battleOptions(wild), mercy, { pet });
@@ -566,6 +687,29 @@ test("water healing preempts fixed pet attacks, capture and combo without wastin
   assert.equal(silenced.kind, "item");
   assert.equal(silenced.item, medicine.slot);
   assert.notEqual(silenced.pet[0], 4);
+});
+
+test("revival checks the battle effect and fallen target, not a medicine's description", () => {
+  const fighters = new Map([fighter(0, "人物"), fighter(1, "队友", 0), fighter(15, "敌人")].map(f => [f.slot, f]));
+  const base = { name: "同名药", memo: "气绝回复", field: 1, target: 101, battleRecovery: "revive" };
+  const invalid = [
+    { ...base, slot: 9, battleRecovery: "mp", battleRecoveryAmount: 100 },
+    { ...base, slot: 10, field: 2 },
+    { ...base, slot: 11, target: 1 },
+    { ...base, slot: 12, battleRecovery: "" },
+  ];
+  const choose = inv => round(null, attack, { fighters, inv });
+  assert.notEqual(choose(invalid).kind, "item");
+  const valid = { ...base, slot: 35, memo: "" };
+  const result = choose([...invalid, valid]);
+  assert.deepEqual([result.kind, result.item, result.target], ["item", 35, 1]);
+  const spirit = { slot: 2, magic: "复活", magicFunc: "MAGIC_Ressurect", magicMp: 10, magicField: 0 };
+  assert.equal(choose([valid, spirit]).kind, "magic");
+  fighters.get(1).hp = 100;
+  fighters.get(0).mp = 0;
+  const heal = { ...spirit, magicFunc: "MAGIC_Recovery" };
+  const restore = choose([heal, valid, invalid[0]]);
+  assert.deepEqual([restore.kind, restore.item, restore.target], ["item", 9, 0]);
 });
 
 test("healing uses affordable spirits and actual battle item effects with legal targets", () => {
@@ -771,10 +915,1222 @@ test("a pause on a missing item offers to fill it and continue", (t) => {
   assert.equal(assist.fillPausedTask(), null, "a pause without a fill order offers none");
 });
 
+const AROUND = [[-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1]];
+
+// dropHarness: a character at (10, 10) with eight walkable tiles around it,
+// the inventory the server reports, and the ItemDrop requests sent.
+function dropHarness(items, t) {
+  const actors = new Map();
+  const field = { floor: 1, self: { x: 10, y: 10, moving: () => false }, target: null, actors,
+    plainWalkable: () => true, canEnter: () => true };
+  const state = { field, battle: null, blocked: false, status: { hp: 100, maxHp: 100 }, slots: true };
+  const inventory = { gold: 0, items, dropCounts: [] };
+  const sent = [];
+  const prompts = [];
+  let approve = true;
+  const confirmBefore = globalThis.confirm;
+  t.after(() => {
+    if (confirmBefore === undefined) delete globalThis.confirm;
+    else globalThis.confirm = confirmBefore;
+  });
+  globalThis.confirm = (prompt) => { prompts.push(prompt); return approve; };
+  const assist = new FieldAssist(null, { state: () => state, takeMovement() {}, directions: AROUND,
+    details: () => ({ inventory }), dropItem: (slot) => sent.push(slot) });
+  let ground = 0;
+  const putGround = (x, y) => actors.set(++ground, { kind: "item", x, y });
+  // serve applies the requests like the server: one piece per request on a free tile.
+  const serve = () => {
+    for (const slot of sent.splice(0)) {
+      const tile = AROUND.map(([dx, dy]) => [field.self.x + dx, field.self.y + dy])
+        .find(([x, y]) => ![...actors.values()].some((a) => a.x === x && a.y === y));
+      if (!tile) continue;
+      const item = inventory.items.find((it) => it.slot === slot);
+      if (!item) continue;
+      if ((item.pile || 1) > 1) item.pile--; else inventory.items.splice(inventory.items.indexOf(item), 1);
+      inventory.dropCounts[slot] = (inventory.dropCounts[slot] ?? 0) + 1;
+      putGround(...tile);
+    }
+  };
+  return { assist, field, state, sent, prompts, serve, putGround, deny: () => { approve = false; } };
+}
+
+test("dropping one item asks once from the panel and never from automation", (t) => {
+  const { assist, sent, prompts } = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 1 }], t);
+  assert.equal(assist.dropItems([12], { now: 0 }), true);
+  assert.deepEqual(sent, [12]);
+  assert.deepEqual(prompts, ["要丢掉 肉（共 1 个）吗？"]);
+  const auto = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 1 }], t);
+  assert.equal(auto.assist.dropItems([12], { confirm: false, now: 0 }), true);
+  assert.deepEqual(auto.sent, [12]);
+  assert.equal(auto.prompts.length, 0);
+});
+
+test("dropping several items asks once for the whole batch", (t) => {
+  const items = [{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 2 }, { slot: 12, id: 3, name: "石", pile: 1 }];
+  const denied = dropHarness(items.map((it) => ({ ...it })), t);
+  denied.deny();
+  assert.equal(denied.assist.dropItems([10, 11, 12], { now: 0 }), false);
+  assert.equal(denied.prompts.length, 1);
+  assert.deepEqual(denied.sent, []);
+
+  const { assist, sent, prompts } = dropHarness(items.map((it) => ({ ...it })), t);
+  assert.equal(assist.dropItems([10, 11, 12], { now: 0 }), true);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /3 样道具（共 4 个）/);
+  assert.deepEqual(sent, [10, 11, 11, 12]);
+  // Automation drops the same way without asking.
+  const auto = dropHarness(items.map((it) => ({ ...it })), t);
+  auto.assist.dropItems([10, 11, 12], { confirm: false, now: 0 });
+  assert.equal(auto.prompts.length, 0);
+  assert.equal(auto.sent.length, 4);
+});
+
+test("a batch drops only as many pieces as free tiles and resumes as the ground clears or the character moves", (t) => {
+  const items = [1, 2, 3, 4].map((n) => ({ slot: 9 + n, id: n, name: `道具${n}`, pile: 3 }));
+  const h = dropHarness(items, t);
+  for (const [dx, dy] of AROUND.slice(0, 5)) h.putGround(10 + dx, 10 + dy);
+  h.assist.dropItems([10, 11, 12, 13], { confirm: false, now: 0 });
+  assert.equal(h.sent.length, 3, "three free tiles, three requests");
+  h.serve();
+  h.assist.tickDrops(500);
+  assert.equal(h.sent.length, 0, "waits for the ground to update");
+  h.assist.tickDrops(1300);
+  assert.equal(h.sent.length, 0, "the ground is full");
+  assert.match(h.assist.dropStatus, /已丢 3\/12 · 周围地面已满/);
+  h.assist.tickDrops(1800);
+  assert.match(h.assist.dropStatus, /已丢 3\/12 · 周围地面已满/, "the note stays while waiting");
+  h.field.self.x = 20;
+  h.assist.tickDrops(2400);
+  assert.equal(h.sent.length, 8, "a new spot has eight free tiles");
+  h.serve();
+  h.assist.tickDrops(3700);
+  assert.equal(h.assist.dropStatus, "已丢 11/12 · 周围地面已满，移动或等地上的东西消失后继续");
+  for (const [id, a] of h.field.actors) if (a.x >= 19) h.field.actors.delete(id); // the dropped items vanish
+  h.assist.tickDrops(4800);
+  assert.deepEqual(h.sent, [13]);
+  h.serve();
+  h.assist.tickDrops(6100);
+  assert.equal(h.assist.drops, null);
+  assert.equal(h.assist.dropStatus, "已丢 12/12");
+});
+
+test("a drop the server keeps refusing stops instead of resending forever", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "锁住的", pile: 1 }, { slot: 11, id: 2, name: "锁住的", pile: 1 }], t);
+  h.assist.dropItems([10, 11], { confirm: false, now: 0 });
+  for (let k = 1; k <= 4; k++) { h.sent.length = 0; h.assist.tickDrops(k * 1300); }
+  assert.equal(h.assist.drops, null);
+  assert.match(h.assist.dropStatus, /服务端没有接受/);
+});
+
+test("route scripts drop matching items through the same queue", (t) => {
+  assert.deepEqual(parseRoute("丢弃道具 肉|花\nend").map((step) => [step.op, step.names]), [["drop", ["肉", "花"]], ["stop", undefined]]);
+  assert.throws(() => parseRoute("dropitem\nend"), /参数有误/);
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }, { slot: 11, id: 2, name: "石斧", pile: 1 }, { slot: 3, id: 3, name: "肉干护符", pile: 1 }], t);
+  h.assist.start(0, "route", "dropitem 肉\nend");
+  h.assist.tick(10);
+  assert.deepEqual(h.sent, [10, 10], "only the bag item named 肉");
+  assert.equal(h.prompts.length, 1);
+  h.serve();
+  h.assist.tick(1300);
+  h.assist.tick(1310);
+  assert.equal(h.assist.run, null);
+  assert.equal(h.assist.status, "路线已完成");
+});
+
+test("the single drop button asks once for a stack of more than one piece", (t) => {
+  const denied = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 20 }], t);
+  denied.deny();
+  assert.equal(denied.assist.dropItems([12], { now: 0 }), false);
+  assert.deepEqual(denied.prompts, ["要丢掉 肉（共 20 个）吗？"]);
+  assert.deepEqual(denied.sent, []);
+  const h = dropHarness([{ slot: 12, id: 7, name: "肉", pile: 20 }], t);
+  assert.equal(h.assist.dropItems([12], { now: 0 }), true);
+  assert.equal(h.prompts.length, 1);
+  assert.equal(h.sent.length, 8, "the whole stack goes through the queue");
+  assert.equal(h.assist.drops.total, 20);
+});
+
+test("route dropitem matches whole item names only", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "石", pile: 1 }, { slot: 11, id: 2, name: "石斧", pile: 1 },
+    { slot: 12, id: 3, name: "宝石", pile: 1 }], t);
+  h.assist.start(0, "route", "丢弃道具 石\nend");
+  h.assist.tick(10);
+  assert.deepEqual(h.sent, [10]);
+  const none = dropHarness([{ slot: 11, id: 2, name: "石斧", pile: 1 }], t);
+  none.assist.start(0, "route", "dropitem 石\nend");
+  none.assist.tick(10);
+  assert.deepEqual(none.sent, [], "a partial name drops nothing");
+});
+
+test("a route dropitem fails when its queue is stopped, refused or times out", (t) => {
+  const stopped = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 9 }], t);
+  stopped.assist.start(0, "route", "dropitem 肉\nend");
+  stopped.assist.tick(10);
+  stopped.assist.stopDrops("已停止丢弃");
+  stopped.assist.tick(20);
+  assert.equal(stopped.assist.run, null);
+  assert.match(stopped.assist.status, /第 1 行丢弃未完成/);
+
+  const refused = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 1 }], t);
+  refused.assist.start(0, "route", "dropitem 肉\nend");
+  refused.assist.tick(10);
+  for (let k = 1; k <= 4; k++) { refused.sent.length = 0; refused.assist.tick(k * 1300); }
+  assert.equal(refused.assist.run, null);
+  assert.match(refused.assist.status, /第 1 行丢弃未完成.*服务端没有接受/);
+
+  const slow = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 9 }], t);
+  slow.assist.start(0, "route", "dropitem 肉\nend");
+  slow.assist.tick(10);
+  slow.state.battle = {};
+  slow.assist.tick(600020);
+  slow.state.battle = null;
+  slow.assist.tick(600030);
+  assert.equal(slow.assist.run, null);
+  assert.match(slow.assist.status, /第 1 行等待超时/);
+  assert.equal(slow.assist.drops, null, "the timeout stops the drop queue too");
+  assert.equal(slow.assist.dropStatus, "丢弃超时，已停止");
+});
+
+test("new items merge into a running drop queue and count once", (t) => {
+  const items = [{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 9 }];
+  const h = dropHarness(items, t);
+  h.assist.dropItems([10, 11], { confirm: false, now: 0 });
+  assert.equal(h.assist.drops.total, 10);
+  h.serve();
+  h.assist.tickDrops(1300);
+  assert.equal(h.assist.dropStatus, "已丢 8/10 · 周围地面已满，移动或等地上的东西消失后继续");
+  // After battle new meat lands in slot 10 (same id) while the queue still runs.
+  h.state.field.actors.clear();
+  items.push({ slot: 10, id: 1, name: "肉", pile: 2 });
+  h.assist.dropItems([10, 11], { confirm: false, now: 1400 });
+  assert.equal(h.assist.drops.total, 12, "the drained slot adds its new pieces, the running one adds nothing");
+  assert.equal(h.prompts.length, 0);
+  h.assist.tickDrops(2400);
+  assert.deepEqual(h.sent, [10, 10, 11, 11]);
+  h.serve();
+  h.assist.tickDrops(3700);
+  assert.equal(h.assist.drops, null);
+  assert.equal(h.assist.dropStatus, "已丢 12/12");
+});
+
+test("the drop queue waits during battle and resumes after it", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 3 }], t);
+  h.state.battle = {};
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.assist.dropStatus, "已丢 0/3 · 等待回到地图");
+  h.assist.tickDrops(5000);
+  assert.deepEqual(h.sent, [], "nothing is sent in battle");
+  h.state.battle = null;
+  h.assist.tickDrops(6000);
+  assert.deepEqual(h.sent, [10, 10, 10]);
+});
+
+test("angel token equip uses the guarded move, never the mission action", () => {
+  const calls = [];
+  const token = { slot: 12, id: 2884, guard: "bound", type: 10, equip: 3, usable: false, level: 0 };
+  const state = { battle: {} };
+  const assist = new FieldAssist(null, {
+    state: () => state, details: () => ({ inventory: { items: [token] } }),
+    itemUse: () => assert.fail("sent mission action"), itemMove: (...args) => calls.push(args),
+  });
+  assist.itemDoubleClick(12);
+  assert.equal(assist.pendingEquip[0].label, "装上");
+  token.guard = "other";
+  state.battle = null;
+  assist.tickEquip();
+  assert.deepEqual(calls, [], "changed mission binding cancels pending equip");
+  state.battle = {};
+  assist.itemDoubleClick(12);
+  assert.deepEqual(calls, []);
+  state.battle = null;
+  assist.tickEquip();
+  token.slot = 4;
+  assist.itemDoubleClick(4);
+  assert.deepEqual(calls, [[12, -1, "other"], [4, -1, "other"]]);
+});
+
+test("item double-click uses, equips and unequips like the item window", () => {
+  const calls = [];
+  const record = (name) => (...args) => calls.push([name, ...args.filter(arg => arg !== undefined)]);
+  const state = { field: null, battle: null, blocked: false };
+  const inventory = { items: [
+    { slot: 3, id: 30, name: "布衣" },
+    { slot: 12, id: 1, name: "斧", type: 0, equip: 0 },
+    { slot: 13, id: 2, name: "衣", type: 8, equip: 3 },
+    { slot: 14, id: 3, name: "肉", type: 16, equip: -1, usable: true, field: 0, target: 0, image: 1 },
+    { slot: 15, id: 4, name: "药", guard: "abc", type: 16, equip: -1, usable: true, field: 0, target: 1, image: 1 },
+  ] };
+  const assist = new FieldAssist(null, { state: () => state, details: () => ({ inventory }),
+    itemUse: record("ItemUse"), itemMove: record("ItemMove") });
+  assist.itemDoubleClick(14);
+  assist.itemDoubleClick(15);
+  assert.equal(assist.useChooser.slot, 15, "a self-or-pet item asks for the target first");
+  assist.useOn(15, 2);
+  assist.itemDoubleClick(3);
+  assist.itemDoubleClick(12);
+  assert.deepEqual(calls, [["ItemUse", 14, 0], ["ItemUse", 15, 2, "abc"], ["ItemMove", 3, -1], ["ItemUse", 12, 0]]);
+  assert.deepEqual(assist.pendingEquip, []);
+  // In battle the change waits as 处理中 and goes out once the battle is over.
+  calls.length = 0;
+  state.battle = {};
+  assist.itemDoubleClick(13);
+  assist.itemDoubleClick(3);
+  assert.deepEqual(assist.pendingEquip.map((job) => job.label), ["替换", "卸下"]);
+  assist.tickEquip();
+  assert.deepEqual(calls, []);
+  state.battle = null;
+  assist.tickEquip();
+  assert.deepEqual(calls, [["ItemUse", 13, 0], ["ItemMove", 3, -1]]);
+  assert.deepEqual(assist.pendingEquip, []);
+  assert.equal(itemActionKind({ slot: 2 }), "unequip");
+  assert.equal(itemActionKind({ slot: 12, type: 0, equip: 2 }), "equip");
+  assert.equal(itemActionKind({ slot: 12, type: 30, equip: -1 }), "", "pet equipment needs the item window");
+  assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 0, target: 0, image: 1 }), "use");
+  assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 0, target: 101, image: 1 }), "useOn");
+  assert.equal(itemActionKind({ slot: 12, type: 16, equip: -1, usable: true, field: 1, target: 0, image: 1 }), "", "battle only");
+});
+
+test("right-click drops after one confirmation and a second right-click cancels", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 12 }, { slot: 11, id: 2, name: "花", pile: 1 }], t);
+  h.assist.itemRightClick(10);
+  assert.deepEqual(h.prompts, ["要丢掉 肉（共 12 个）吗？"]);
+  assert.equal(h.sent.length, 8);
+  assert.deepEqual([...h.assist.dropping()], [10], "丢弃中 shows on the item");
+  h.serve();
+  h.assist.itemRightClick(10);
+  assert.equal(h.prompts.length, 1, "cancelling does not ask");
+  assert.equal(h.assist.drops, null);
+  assert.equal(h.assist.dropStatus, "已取消后续丢弃 肉，已发出的请求仍可能生效");
+  assert.equal(h.assist.drops?.outcome, undefined);
+});
+
+test("batch drop: 确认 is the one confirmation for the ticked items", (t) => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 1 }, { slot: 11, id: 2, name: "花", pile: 2 }, { slot: 12, id: 3, name: "石", pile: 1 }], t);
+  h.assist.batchDrop = true;
+  h.assist.dropSelection.set(10, JSON.stringify(h.assist.host.details().inventory.items.find(item => item.slot === 10)));
+  h.assist.dropSelection.set(11, JSON.stringify(h.assist.host.details().inventory.items.find(item => item.slot === 11)));
+  h.assist.confirmBatchDrop();
+  assert.equal(h.prompts.length, 0);
+  assert.deepEqual(h.sent, [10, 11, 11]);
+  assert.equal(h.assist.batchDrop, false);
+  assert.equal(h.assist.dropSelection.size, 0);
+  h.assist.batchDrop = true;
+  h.assist.dropSelection.set(12, JSON.stringify(h.assist.host.details().inventory.items.find(item => item.slot === 12)));
+  h.assist.cancelBatchDrop();
+  assert.equal(h.assist.batchDrop, false);
+  assert.equal(h.assist.dropSelection.size, 0);
+});
+
+const S = { rest: "rest", standby: "standby" };
+const tiger = (slot, extra = {}) => ({ slot, name: `虎${slot}`, state: S.rest, hp: 10, rideInfo: "ok", ...extra });
+
+test("pet status squares cycle as the owner set out", () => {
+  const free = { battle: -1, ride: -1, pets: [tiger(0), tiger(1, { rideInfo: "no" })] };
+  assert.deepEqual(petCycle(free.pets[0], free), ["rest", "standby", "battle", "ride", "battleRide"]);
+  assert.deepEqual(petCycle(free.pets[1], free), ["rest", "standby", "battle"]);
+  const fighting = { battle: 0, ride: -1, pets: [tiger(0), tiger(1), tiger(2, { rideInfo: "need:" })] };
+  assert.deepEqual(petCycle(fighting.pets[1], fighting), ["rest", "standby", "ride"]);
+  assert.deepEqual(petCycle(fighting.pets[2], fighting), ["rest", "standby"]);
+  assert.equal(petStatus(fighting.pets[0], fighting), "battle");
+  assert.equal(nextPetStatus(fighting.pets[0], fighting), "ride", "the battle pet itself still has the full cycle");
+  const riding = { battle: -1, ride: 0, pets: [tiger(0), tiger(1)] };
+  assert.deepEqual(petCycle(riding.pets[1], riding), ["rest", "standby", "battle"]);
+  const both = { battle: 0, ride: 1, pets: [tiger(0), tiger(1), tiger(2)] };
+  assert.deepEqual(petCycle(both.pets[2], both), ["rest", "standby"]);
+  assert.equal(nextPetStatus(both.pets[2], both), "standby");
+  both.pets[2].state = S.standby;
+  assert.equal(nextPetStatus(both.pets[2], both), "rest");
+  const fused = { battle: 0, ride: 0, pets: [tiger(0)] };
+  assert.equal(petStatus(fused.pets[0], fused), "battleRide");
+  assert.equal(nextPetStatus(fused.pets[0], fused), "rest");
+  // Statuses the pet cannot take are skipped.
+  assert.deepEqual(petCycle(tiger(3, { egg: {} }), free), ["rest"]);
+  assert.deepEqual(petCycle(tiger(3, { hp: 0, rideInfo: "no" }), free), ["rest", "standby"]);
+  const crowded = { battle: -1, ride: -1, pets: [0, 1, 2, 3, 4].map((slot) => tiger(slot, { state: slot < 4 ? S.standby : S.rest, rideInfo: "no" })) };
+  assert.deepEqual(petCycle(crowded.pets[4], crowded), ["rest", "battle"], "at most four pets wait");
+  assert.equal(petStatus({ slot: 0, state: "mail" }, free), "mail");
+});
+
+test("a status change sends the native requests in an order the server accepts", () => {
+  const free = { battle: -1, ride: -1, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(free.pets[0], free, "standby"), [["PetState", 0, "standby"]]);
+  assert.deepEqual(petTransition(tiger(0, { state: S.standby }), free, "battle"), [["PetState", 0, "battle"]]);
+  const fights = { battle: 0, ride: -1, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(fights.pets[0], fights, "ride"), [["PetState", 0, "rest"], ["PetRide", 0]]);
+  const rides = { battle: -1, ride: 0, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(rides.pets[0], rides, "battleRide"), [["PetRide", -1], ["PetState", 0, "battle"], ["PetRide", 0]],
+    "the ride pet cannot be picked to fight, so fight first and mount after");
+  const both = { battle: 0, ride: 0, pets: [tiger(0)] };
+  assert.deepEqual(petTransition(both.pets[0], both, "rest"), [["PetRide", -1], ["PetState", 0, "rest"]]);
+  const other = { battle: 1, ride: -1, pets: [tiger(0, { state: S.standby }), tiger(1)] };
+  assert.deepEqual(petTransition(other.pets[0], other, "ride"), [["PetState", 0, "rest"], ["PetRide", 0]]);
+  // A pet pushed out of its role goes to 待.
+  assert.deepEqual(petTransition(other.pets[0], other, "battle"), [["PetState", 0, "battle"], ["PetState", 1, "standby"]]);
+  const mounted = { battle: -1, ride: 1, pets: [tiger(0), tiger(1)] };
+  assert.deepEqual(petTransition(mounted.pets[0], mounted, "ride"), [["PetRide", -1], ["PetRide", 0], ["PetState", 1, "standby"]]);
+
+  const calls = [];
+  const record = (name) => (...args) => calls.push([name, ...args.filter(arg => arg !== undefined)]);
+  const state = { battle: null };
+  const assist = new FieldAssist(null, { state: () => state, details: () => ({ pets: rides }), petState: record("PetState"), petRide: record("PetRide") });
+  assist.cyclePet(0);
+  assert.deepEqual(calls, [["PetRide", -1], ["PetState", 0, "battle"], ["PetRide", 0]]);
+  calls.length = 0;
+  state.battle = {};
+  assist.cyclePet(0);
+  assert.deepEqual(calls, [], "nothing changes in battle");
+});
+
 test("a blocked script with progress stays listed (#660)", () => {
   assert.equal(catalogListed({ id: "a" }, false), true);
   assert.equal(catalogListed({ id: "b", reason: "需要飞往地图 1000 的羽毛" }, false), false);
   assert.equal(catalogListed({ id: "b", reason: "需要飞往地图 1000 的羽毛" }, true), true);
   assert.equal(catalogListed({ id: "c", reason: "需要飞往地图 1000 的羽毛", progress: "已完成英雄岛前传，四圣石已有 1 颗" }, false), true);
   assert.equal(catalogListed({ id: "d", reason: "还缺羽毛", fillItems: [1] }, false), true);
+});
+
+test("script catalog searches map and output across categories, with runnable matches first", () => {
+  const entries = [
+    { id: "blocked", title: "补给", category: "交通", maps: ["渔村"], produces: ["精灵羽毛"], reason: "缺少条件" },
+    { id: "route", title: "补给", category: "交通", produces: ["精灵羽毛"], chain: [{ route: "渔村 → 达那" }] },
+    { id: "buy", title: "补给", category: "商店", steps: ["去渔村"], produces: ["精灵羽毛"], reason: "缺物", fillItems: [1] },
+  ];
+  const ids = (query, category, show = false) =>
+    filterScriptCatalog(entries, query, category, show).map((entry) => entry.id);
+  assert.deepEqual(ids(" 渔村　羽毛 ", "", true), ["route", "buy", "blocked"]);
+  assert.deepEqual(ids("渔村 羽毛", "交通"), ["route"]);
+  assert.deepEqual(ids("ＢＵＹ", ""), ["buy"]);
+  assert.deepEqual(ids("", "交通"), ["route"]);
+  assert.deepEqual(ids("", "交通", true), ["route", "blocked"]);
+  assert.deepEqual(ids("不存在", ""), []);
+});
+
+test("two selected catalog IDs preview separately from confirmation, even with equal names", () => {
+  const { assist } = harness();
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  assert.match(main, /send\(\{ t: "AssistPlanReq", \.\.\.command \}\)/);
+  assert.match(main, /c\.on\("AssistPlanResult", \(m\) => assist\.reportPlan\(m\)\)/);
+  const requests = [];
+  assist.host.planScripts = (command) => requests.push(command);
+  Object.assign(assist, {
+    catalog: [{ id: "a", title: "交通" }, { id: "b", title: "交通" }],
+    planFirst: {}, planNext: {}, planClear: {}, planText: {}, catalogSelect: { value: "a" }, catalogID: "a",
+  });
+  assist.setFirstPart("a");
+  assist.sendPlan();
+  assert.equal(requests.length, 0);
+  assist.catalogSelect.value = assist.catalogID = "b";
+  assist.sendPlan();
+  assist.sendPlan();
+  const parts = ["a", "b"];
+  assert.deepEqual(requests, [{ action: "preview", parts }]);
+  assert.match(assist.planText.textContent, /交通 \(a\).*交通 \(b\)/);
+  assist.reportPlan({ parts: ["b", "a"], preview: { id: "bad" } });
+  assert.equal(assist.planNext.disabled, true);
+  assist.reportPlan({ parts, preview: { id: "ok", chain: [{ route: "甲到乙" }, { route: "乙到丙" }] } });
+  assert.match(assist.planText.textContent, /甲到乙.*乙到丙/);
+  assert.equal(assist.planNext.textContent, "确认连做");
+  assist.sendPlan();
+  assist.sendPlan();
+  assert.deepEqual(requests.slice(1), [{ action: "confirm", parts, planId: "ok" }]);
+  assist.reportPlan({ parts, gap: "请重新预览" });
+  assert.equal(assist.planNext.textContent, "预览连做");
+  assist.sendPlan();
+  assist.setFirstPart("");
+  assist.reportPlan({ parts, preview: { id: "old" } });
+  assert.equal(assist.planNext.hidden, true);
+  assert.equal(assist.planPreview, null);
+  assist.setFirstPart("a");
+  assist.sendPlan();
+  assist.reportPlan({ parts, preview: { id: "paid", goldBudget: 200 } });
+  assert.equal(assist.planNext.textContent, "预览连做");
+  assert.match(assist.planText.textContent, /暂不支持付费连做/);
+  assist.sendPlan();
+  assert.equal(requests.at(-1).action, "preview");
+  assist.reportPlan({ parts, preview: { id: "free" } });
+  assist.sendPlan();
+  assist.reportPlan({ parts, started: true });
+  assert.equal(assist.planNext.hidden, true);
+  assert.equal(assist.firstPart, "");
+});
+
+test("chain selection reveals later legs without overriding solo restrictions", () => {
+  for (const initial of [false, true]) {
+    const { assist } = harness();
+    const entries = [{ id: "a", title: "达那到福村" },
+      { id: "b", title: "交通", reason: "需到福村" },
+      { id: "c", title: "交通", reason: "缺少羽毛" }];
+    let visible;
+    Object.assign(assist, {
+      catalog: entries, showUnavailable: { checked: initial },
+      catalogCategory: { value: "交通" }, catalogSearch: { value: "达那" },
+      catalogSelect: { value: "a" }, planText: {}, planNext: {}, planClear: {}, planFirst: {},
+      renderCatalog() {
+        visible = filterScriptCatalog(entries, this.catalogSearch.value,
+          this.catalogCategory.value, this.showUnavailable.checked).map(e => e.id);
+        this.renderPlan();
+      },
+    });
+    assist.setFirstPart("a");
+    assert.deepEqual(visible, ["a", "b", "c"]);
+    assert.match(assist.planText.textContent, /地图衔接和缺物/);
+    assert.equal(catalogListed(entries[2], false), false);
+    assist.catalogSearch.value = "交通";
+    assist.setFirstPart("a");
+    assert.equal(assist.catalogSearch.value, "交通");
+    assist.setFirstPart("b");
+    assist.setFirstPart("");
+    assert.deepEqual(visible, initial ? ["a", "b", "c"] : ["a"]);
+    assert.equal(assist.planNext.hidden, true);
+  }
+});
+
+test("rebirth directory exposes each native stage in order and keeps original IDs and gates", () => {
+  const quests = ["adult-rite", "elemental-caves", "genou-cave", "ruri-cave", "shinku-cave",
+    "hekisei-cave", "dark-cave-entry", "dark-cave-maze", "dark-cave-upper"];
+  const ids = [...quests.map((id) => "quest:" + id), "native-character-rebirth"];
+  const entries = ids.map((id, i) => Object.freeze({ id, title: id, reason: "需要等级", category: i === 9 ? "转生" : "任务" })).reverse();
+  entries.push({ id: "other", title: "四圣石", category: "任务", purpose: "需成人仪式" },
+    { id: "pet", title: "宠物转生", category: "宠物转生" },
+    { id: "old", title: "漆黑洞穴", category: "任务", reason: "此脚本包含尚未开放给真人的任务或交互指令" });
+  const find = (group, folder = "", query = "", all = true) =>
+    filterScriptCatalog(entries, query, group, all, folder).map((entry) => entry.id);
+  assert.deepEqual(find("转生"), ids);
+  assert.deepEqual(find("转生", "转生四洞"), ids.slice(1, 6));
+  assert.deepEqual(find("任务", "转生四洞"), ids.slice(1, 6));
+  assert.deepEqual(find("转生", "漆黑洞穴"), ids.slice(6, 9));
+  assert.deepEqual(find("转生", "", "", false), []);
+  assert.deepEqual(find("旧版参考"), ["old"]);
+  for (const [query, index] of [["成人仪式", 0], ["四大洞", 1], ["风洞", 2], ["地洞", 3],
+    ["红洞", 4], ["蓝洞", 5], ["漆黑洞穴", 6], ["精灵王", 9]]) {
+    assert.equal(find("", "", query)[0], ids[index]);
+  }
+  assert.equal(find("").length, entries.length);
+});
+
+test("a level warning requires consent even without an item gap", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = (cmd) => sent.push(cmd);
+  const entry = { id: "quest:adult-rite", title: "成人仪式", reason: "建议达到 30 级，当前 12 级", startAnyway: true };
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assert.equal(assist.startNative(entry), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /成人仪式.*\n等级提醒.*30 级.*12 级/);
+  answer = true;
+  assert.equal(assist.startNative(entry).startAnyway, true);
+  assert.equal(sent.length, 1);
+});
+
+test("point protection is independent of encounter mode and releases on pause or stop", () => {
+  const { assist } = harness();
+  assist.policy.protectPoint = true;
+  assert.equal(assist.protectsPoint(), false);
+  assist.start(0);
+  assert.equal(assist.protectsPoint(), true);
+  assist.policy.stationary = false;
+  assert.equal(assist.protectsPoint(), true);
+  assist.pause();
+  assert.equal(assist.protectsPoint(), false);
+  assist.resume(20);
+  assert.equal(assist.protectsPoint(), true);
+  assist.finish("停止");
+  assert.equal(assist.protectsPoint(), false);
+  assist.policy.protectPoint = false;
+  assist.reportTask({ state: "running", protectPoint: true });
+  assert.equal(assist.protectsPoint(), true);
+  assist.reportTask({ state: "paused", protectPoint: true });
+  assert.equal(assist.protectsPoint(), false);
+  assist.reportTask({ state: "running" });
+  assert.equal(assist.protectsPoint(), false);
+});
+
+test("shipped field ignores click, hold and direction keys without dropping a script target", () => {
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  const start = main.indexOf("const protectPoint = assist.protectsPoint()");
+  const end = main.indexOf("assist.tick(now);", start);
+  assert.ok(start > 0 && end > start);
+  const frame = new Function("assist", "f", "mouse", "keyDir", "ui", "modal", "battle", "now", main.slice(start, end));
+  const { assist, field } = harness();
+  field.actorAt = () => null;
+  field.screenToGrid = () => [12, 15];
+  const screen = { moveTick: 0 };
+  const click = (mouse) => frame.call(screen, assist, field, { x: 11, y: 11, ...mouse }, () => 2,
+    { overUi: () => false }, null, null, 3000);
+  assist.reportTask({ state: "running", protectPoint: true });
+  field.target = [4, 9];
+  click({ clicked: true });
+  click({ down: true, downAt: 0 });
+  assert.deepEqual(field.target, [4, 9]);
+  assert.equal(field.wantDir, -1);
+  assert.equal(screen.moveMode, false);
+  assist.reportTask({ state: "paused" });
+  click({ clicked: true });
+  assert.deepEqual(field.target, [12, 15]);
+  assert.equal(field.wantDir, 2);
+});
+
+test("source folders distinguish departures and keep native rebirth in front", () => {
+  const route = { id: "s2-a", title: "去地城", category: "交通", folder: "伊甸大陆交通 › 火城出发" };
+  const task = { id: "s2-b", title: "找里奥", category: "任务", folder: "尼斯大陆任务 › 北岛任务 › 找里奥系列" };
+  const sixth = { id: "s2-c", title: "去龙蜥洞", category: "任务", folder: "六转任务相关" };
+  const rite = { id: "quest:adult-rite", title: "成人礼", category: "任务" };
+  const entries = [route, sixth, task, rite];
+  assert.deepEqual(filterScriptCatalog(entries, "火城出发", "交通", true), [route]);
+  assert.deepEqual(filterScriptCatalog(entries, "里奥", "任务", true, task.folder), [task]);
+  assert.deepEqual(filterScriptCatalog(entries, "", "转生", true), [rite, sixth]);
+});
+
+test("running the target offers a priced order and still asks about the flight", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = (c) => sent.push(c);
+  const entry = { ...gapEntry, id: "quest:elemental-caves", title: "四大精灵洞窟连做",
+    progress: "当前目标：碧青洞窟", ticket: "福尔德村羽毛" };
+  let acceptTicket = false;
+  const prompts = withConfirm(t, (s) => !s.includes("允许脚本按实际进度使用") || acceptTicket);
+  assist.prepareTarget(entry);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /碧青洞窟[\s\S]*需要 1，现有 0[\s\S]*100 石币/);
+  acceptTicket = true;
+  assist.prepareTarget(entry);
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].action, sent[0].id, sent[0].fillGold, sent[0].confirmTicket], ["fill", entry.id, 100, true]);
+});
+
+test("a goal requests its own connector and never starts a stale or declined suggestion", (t) => {
+  const { assist } = harness();
+  const calls = [];
+  assist.host.planScripts = (req) => calls.push(req);
+  const target = { id: "goal", title: "去洞口", reason: "起点不符", gaps: [{kind:"start", name:"去福村"}] };
+  Object.assign(assist, { catalog: [{id:"first", title:"去福村"}, target], catalogID:target.id,
+    catalogSelect:{value:target.id}, page:"script", message:{} });
+  const reply = {parts:["first","goal"],preview:{id:"approved"}};
+  let yes = false;
+  withConfirm(t, () => yes);
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.deepEqual(calls, [{action:"prepare", parts:["goal"]}]);
+  yes = true;
+  assist.prepareTarget(target);
+  assist.catalogID = "first";
+  assist.reportPlan(reply);
+  assert.equal(calls.length, 2);
+  assist.catalogID = "goal";
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.deepEqual(calls.at(-1), {action:"confirm", parts:reply.parts, planId:"approved"});
+});
+
+test("returning to the hub needs a separate confirmation and rechecks only the same goal", (t) => {
+  const {assist} = harness();
+  const target = {id:"goal", reason:"先回村", gaps:[{kind:"return_hub"}]};
+  Object.assign(assist,{catalog:[target],catalogID:"goal",catalogSelect:{value:"goal"},page:"script",message:{}});
+  const calls = [];
+  assist.host.planScripts = c => calls.push(c);
+  const reply = {parts:["goal"],preview:{id:"hub-1",steps:["购买一张渔村羽毛"],goldBudget:7500}};
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.match(prompts[0], /渔村羽毛[\s\S]*7500/);
+  assert.deepEqual(calls,[{action:"hub",parts:["goal"]}]);
+  accept = true;
+  assist.prepareTarget(target);
+  assist.reportPlan(reply);
+  assert.deepEqual(calls.at(-1),{action:"confirm-hub",parts:["goal"],planId:"hub-1"});
+  assist.reportPlan({...reply,started:true});
+  assist.reportTask({id:"hub-1",state:"done",detail:"到站"});
+  assert.equal(assist.checkingTarget.id,"goal");
+  assert.equal(calls.length,3);
+});
+
+test("auto flee follows the travel phase, not the lifetime of the script", () => {
+  const { assist } = harness();
+  const choose = (m = {}) => round(assist.battleOptions({ wild: true, ...m }), attack);
+  assist.policy.autoFlee = true;
+  assist.run = { mode: "route", cursor: 0, steps: parseRoute("走到 3 4\n遇敌 2\n等待战斗") };
+  assert.equal(choose().kind, "escape");
+  assert.deepEqual(choose().pet, [-1, -1]);
+  for (const flag of ["event", "watch", "pvp", "noEscape"]) {
+    assert.notEqual(choose({ [flag]: true }).kind, "escape");
+  }
+  for (const cursor of [1, 2]) {
+    assist.run.cursor = cursor;
+    assert.notEqual(choose().kind, "escape");
+  }
+  assist.run = null;
+  assist.serverTask = { id: "training", state: "running" };
+  const approach = { assistTravel: true, assistTraining: true };
+  assert.equal(choose(approach).kind, "escape");
+  assert.notEqual(choose({ assistTraining: true }).kind, "escape");
+  assert.notEqual(choose({ ...approach, event: true }).kind, "escape");
+  assert.notEqual(choose({ ...approach, noEscape: true, assistEscape: true }).kind, "escape");
+  assist.serverTask.state = "paused";
+  assert.notEqual(choose(approach).kind, "escape");
+  assist.serverTask.state = "running";
+  assist.policy.autoFlee = false;
+  assert.notEqual(choose(approach).kind, "escape");
+  assert.equal(choose({ assistEscape: true }).kind, "escape");
+  assert.match(readFileSync(join(modules, "battle.js"), "utf8"), /noEscape: this.pvp \|\| this.event \|\| !!assist\?\.noEscape/);
+});
+
+test("dark cave chain is listed before fragments and needs final consent", (t) => {
+  const id = "native-dark-rebirth";
+  const entries = ["quest:dark-cave-entry", id].map(id => ({ id, title: id, category: "转生" }));
+  assert.deepEqual(filterScriptCatalog(entries, "", "转生", true, "漆黑洞穴").map(e => e.id), [id, "quest:dark-cave-entry"]);
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = command => commands.push(command);
+  const before = globalThis.confirm;
+  t.after(() => {
+    if (before === undefined) delete globalThis.confirm;
+    else globalThis.confirm = before;
+  });
+  const detail = "交出地守护兽，回到 1 级？";
+  assist.reportTask({ id, state: "paused", pauseKind: "confirm_rebirth", detail });
+  globalThis.confirm = () => false;
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, []);
+  globalThis.confirm = text => text === detail;
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{ action: "resume", confirmRebirth: detail }]);
+});
+
+test("task picker keeps the campaign ahead of ready segments and never invents an available target", () => {
+  const main = Object.freeze({ id: "quest:elemental-caves", reason: "缺羽毛", progress: "只剩碧青" });
+  const segment = { id: "quest:hekisei-cave" };
+  const [group] = taskChoices([segment, main, { id: "old", title: "四大精灵洞窟连做" }]);
+  assert.equal(group.target, main.id);
+  assert.deepEqual([...group.choices], [[main.id, "连做"], [segment.id, "单段"]]);
+  const [partial] = taskChoices([segment]);
+  assert.equal(partial.target, "");
+  assert.match(partial.label, /分段/);
+  assert.equal(taskChoices([]).length, 0);
+});
+
+test("task picker separates preparation, handoffs and walking routes from old menus", () => {
+  const choices = taskChoices(["quest:hero-island-campaign", "quest:hero-kamei-pole",
+    "quest:hero-water-stone", "assa-06da460b2694", "assa-7d3e5e02c968",
+    "s2-58204c3c9200", "assa-e52e9359865f", "assa-f19bc9d56fef"].map(id => ({ id })));
+  const hero = choices.find(g => g.target === "quest:hero-island-campaign");
+  assert.equal(hero.choices.get("quest:hero-kamei-pole"), "准备");
+  assert.equal(hero.choices.get("quest:hero-water-stone"), "单段");
+  assert.ok(choices.some(g => g.target === "assa-7d3e5e02c968"));
+  assert.ok(choices.some(g => g.choices.get("s2-58204c3c9200") === "带路"));
+  assert.equal(choices.find(g => g.title === "水城水怪").target, "");
+  assert.ok(!choices.some(g => g.choices.has("assa-e52e9359865f") || g.choices.has("assa-f19bc9d56fef")));
+  assert.deepEqual(taskChoices([{ id: "quest:five-brothers", reason: "尚未开放给真人" }]), []);
+  const brothers = { id: "quest:five-brothers", title: "五兄弟之谜", category: "任务" };
+  assert.deepEqual(filterScriptCatalog([brothers], "黄人龙", "", true), [brothers]);
+});
+
+test("airline and red rex keep manual handoffs visible without arming a route", () => {
+  const rescue = { id: "quest:hero-island-rescue", title: "寻找失踪的孙女", category: "任务" };
+  const gate = { id: "s2-a56fc31e6126", title: "福村到门的洞", category: "交通",
+    folder: "任务带路 › 金飞航空", reason: "需要完成成人仪式" };
+  const catalog = [{ id: "s2-989cc32a8c74" }, gate, rescue, { id: "s2-dff4ea3ecc0e" }];
+  const choices = taskChoices(catalog);
+  const airline = choices.find(g => g.title === "金飞航空");
+  assert.equal(airline.target, "");
+  assert.match(airline.label, /仅带路/);
+  assert.deepEqual([...airline.choices.keys()], [gate.id, "s2-989cc32a8c74"]);
+  const rex = choices.find(g => g.title === "红暴任务");
+  assert.equal(rex.target, "");
+  assert.deepEqual([...rex.choices.values()], ["单段", "带路"]);
+  assert.deepEqual(filterScriptCatalog([gate], "金飞航空", "任务", true), [gate]);
+  assert.deepEqual(filterScriptCatalog([rescue], "红暴", "任务", true), [rescue]);
+  assert.ok(choices.find(g => g.title.startsWith("英雄岛")).choices.has(rescue.id));
+});
+
+test("handoffs only locate available entries within the selected task", () => {
+  const flight = "s2-07e5407727dd";
+  const fire = "quest:hero-fire-stone";
+  const catalog = [flight, fire, "s2-a56fc31e6126"].map(id => ({ id }));
+  const advice = [{ group: "airline", script: flight, hint: "去乘机点" }, { group: "red-rex", script: fire }];
+  const find = (rows, hints, key) => taskChoices(rows, hints).find(g => g.handoff === key);
+  const air = find(catalog, advice, "airline");
+  assert.equal(air.suggested, flight);
+  assert.equal(air.target, "");
+  assert.equal(air.hint, "去乘机点");
+  const rex = find(catalog, advice, "red-rex");
+  assert.equal(rex.suggested, fire);
+  assert.equal(rex.choices.get(flight), "带路");
+  assert.equal(find(catalog.slice(1), advice, "airline").suggested, "");
+  assert.equal(find(catalog, [{ group: "airline", script: fire }], "airline").suggested, "");
+  assert.equal(find(catalog, [], "airline").suggested, "");
+});
+
+test("source folder shortcuts group routes without arming a target or hiding unmet requirements", () => {
+  const rows = ["版本任务 › 3.0 › 动物园", "石器时代1.82→7.5任务 › 3.0任务",
+    "带MM看风景脚本", "玛蕾菲雅 › 拿2转MM系列脚本", "8.0无毛交通 › 福村", "捉宠 › 海底", "捕捉脚本 › 海底", "捉骑宠"]
+    .map((folder, i) => ({ id: "s2-" + i, native: true, title: "路线", folder,
+      category: ["任务", "任务", "宠物培养", "宠物培养", "交通", "抓宠", "抓宠", "抓宠"][i], reason: "需要羽毛" }));
+  const groups = taskChoices([...rows, { ...rows[0], native: false, id: "draft" },
+    { ...rows[0], id: "old", reason: "尚未开放给真人" }]);
+  assert.equal(groups.length, 5);
+  assert.ok(groups.every(g => g.target === ""));
+  assert.deepEqual([...groups.find(g => g.title === "3.0 任务").choices.keys()], ["s2-0", "s2-1"]);
+  assert.equal(groups.find(g => g.title === "抓宠带路").choices.size, 3);
+  for (const query of ["mm", "玛雷菲雅", "玛蕾菲雅"]) {
+    assert.deepEqual(filterScriptCatalog(rows, query, "MM", true), rows.slice(2,4));
+  }
+  assert.deepEqual(filterScriptCatalog(rows, "3.0", "任务", true, "3.0 任务 › 动物园"), [rows[0]]);
+  assert.deepEqual(filterScriptCatalog(rows, "无毛", "交通", true), [rows[4]]);
+});
+
+test("version handoffs work with a partial library and never select a route for the player", () => {
+  const pairs = [
+    ["精灵王后传 · 天空岛", "s2-96fa283747f4-walk828"],
+    ["封印之间", "s2-bb076ffd7c36-walk828"],
+    ["水城水怪", "s2-28d8865ed810-walk828"],
+    ["动物园", "s2-e1fb0e978102-walk828"],
+    ["金飞航空", "s2-a8e86cb82e2b-walk828"],
+  ];
+  for (const [name, id] of pairs) {
+    const entry = { id, native: true, title: name, category: "任务", folder: "版本任务 › 2.5" };
+    const groups = taskChoices([entry]);
+    const group = groups.find(g => g.title === name);
+    assert.equal(group.target, "");
+    assert.deepEqual([...group.choices], [[id, "带路"]]);
+    assert.ok(groups.some(g => g.title === "2.5 任务" && g.choices.has(id)));
+  }
+});
+
+test("a fish-only library does not direct the player to a missing dragon route", () => {
+  const [group] = taskChoices([{ id: "s2-a8e86cb82e2b-walk828", native: true }],
+    [{ group: "airline", script: "s2-a56fc31e6126", hint: "请去福村抓飞龙" }]);
+  assert.match(group.hint, /萨村.*捉鱼/);
+  assert.equal(group.suggested, "");
+});
+
+test("sea pass cancellation keeps movement and sends no order", (t) => {
+  const old = globalThis.confirm;
+  t.after(() => { if (old === undefined) delete globalThis.confirm; else globalThis.confirm = old; });
+  const commands = [];
+  const assist = Object.create(FieldAssist.prototype);
+  assist.host = { takeMovement() { commands.push("move"); }, controlTask(cmd) { commands.push(cmd); } };
+  assist.render = () => {};
+  for (const id of ["assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df"]) {
+    commands.length = 0;
+    const route = { id, title: "南岛海底关卡通行", goldBudget: 300 };
+    globalThis.confirm = text => { assert.match(text, /单人.*300 石币.*取消将不启动/); return false; };
+    assert.equal(assist.startNative(route), null);
+    assert.deepEqual(commands, []);
+    globalThis.confirm = () => true;
+    assist.startNative(route);
+    assert.equal(commands.length, 2);
+    assert.equal(commands[1].goldLimit, 300);
+    assert.equal(commands[1].confirmGold, true);
+  }
+});
+
+test("pausing or stopping a route holds its remaining drops", t => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 17 }], t);
+  h.assist.start(0, "route", "dropitem 肉\nend");
+  h.assist.tick(10);
+  h.serve();
+  h.assist.pause();
+  h.field.actors.clear();
+  h.assist.tick(1400);
+  assert.deepEqual(h.sent, []);
+  h.assist.resume(1500);
+  assert.equal(h.sent.length, 8);
+  h.serve();
+  h.assist.finish("已手动停止");
+  h.field.actors.clear();
+  h.assist.tick(3200);
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.assist.drops, null);
+});
+
+test("changed slot and growing pile invalidate drop permission", t => {
+  const item = { slot: 10, id: 1, name: "肉", pile: 9 };
+  const h = dropHarness([item], t);
+  h.assist.dropSelection.set(10, JSON.stringify(item));
+  item.id++;
+  h.assist.confirmBatchDrop();
+  assert.deepEqual(h.sent, []);
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  h.serve();
+  h.assist.tickDrops(1300);
+  item.pile++;
+  h.field.actors.clear();
+  h.assist.tickDrops(2600);
+  assert.deepEqual(h.sent, []);
+  assert.equal(h.assist.drops, null);
+});
+
+
+test("declining the route drop list leaves movement and inventory alone", t => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }], t);
+  h.deny();
+  h.assist.host.takeMovement = () => assert.fail("took movement");
+  assert.throws(() => h.assist.start(0, "route", "丢弃道具 肉|石\nend"), /已取消/);
+  assert.match(h.prompts[0], /肉、石/);
+  assert.deepEqual(h.sent, []);
+});
+
+test("a route checks manual takeover and low HP before sending another drop", t => {
+  for (const reason of ["manual", "hp"]) {
+    const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 12 }], t);
+    h.assist.start(0, "route", "dropitem 肉\nend");
+    h.serve();
+    h.field.actors.clear();
+    if (reason === "manual") h.state.manual = true;
+    else h.state.status.hp = 1;
+    h.assist.tick(1400);
+    assert.equal(h.assist.run, null);
+    assert.deepEqual(h.sent, []);
+  }
+});
+
+test("same template replacement and stale use target cannot act on a different item", t => {
+  const item = { slot: 10, id: 1, name: "衣", params: "防御 +1", pile: 1 };
+  const h = dropHarness([item], t);
+  for (const [dx, dy] of AROUND) h.putGround(h.field.self.x + dx, h.field.self.y + dy);
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  item.params = "防御 +10";
+  h.field.actors.clear();
+  h.assist.tickDrops(1200);
+  assert.equal(h.assist.drops, null);
+  assert.deepEqual(h.sent, []);
+  Object.assign(item, { name: "药", type: 16, equip: -1, usable: true, field: 0, target: 1, image: 1 });
+  h.assist.host.itemUse = () => assert.fail("used a different item");
+  h.assist.itemDoubleClick(10);
+  assert.equal(h.assist.useChooser.slot, 10);
+  item.id++;
+  h.assist.useOn(10, 1);
+  assert.equal(h.assist.useChooser, null);
+});
+
+test("a moved stack cannot finish a route drop", t => {
+  const route = "dropitem 肉\nend";
+  assert.notEqual(routeFingerprint(parseRoute(route)), routeFingerprint(parseRoute("dropitem 花\nend")));
+  for (const [full, destination] of [[true, 11], [false, 11], [false, 3]]) {
+    const item = { slot: 10, id: 1, name: "肉", pile: 2 };
+    const h = dropHarness([item], t);
+    h.field.canEnter = () => !full;
+    h.assist.start(0, "route", route);
+    h.assist.tick(10);
+    const queue = h.assist.drops;
+    assert.equal(h.sent.length, full ? 0 : 2);
+    h.assist.host.details().inventory.items[0].slot = destination;
+    h.assist.tick(1400);
+    assert.equal(queue.outcome, "stopped");
+    assert.equal(h.assist.run, null);
+  }
+});
+
+test("reselecting a pending slot cannot acknowledge a moved unit", t => {
+  const item = { slot: 10, id: 1, name: "肉", pile: 2 };
+  const h = dropHarness([item], t);
+  h.field.canEnter = () => false;
+  h.assist.dropItems([10], { confirm: false, now: 0 });
+  const queue = h.assist.drops;
+  item.pile = 1;
+  h.assist.dropSelection.set(10, JSON.stringify(item));
+  h.assist.confirmBatchDrop();
+  assert.equal(queue.outcome, "stopped");
+  assert.equal(queue.done, 0);
+  assert.deepEqual(h.sent, []);
+});
+
+test("partial cancellation never reports a false batch total", t => {
+  const h = dropHarness([{ slot: 10, id: 1, name: "肉", pile: 2 }, { slot: 11, id: 2, name: "花", pile: 1 }], t);
+  h.assist.dropItems([10, 11], { confirm: false, now: 0 });
+  h.sent.splice(1);
+  h.serve();
+  h.assist.cancelDrop(10);
+  h.assist.tickDrops(1500);
+  h.serve();
+  h.assist.tickDrops(3000);
+  assert.equal(h.assist.drops, null);
+  assert.match(h.assist.dropStatus, /其余道具已丢完/);
+  assert.deepEqual(h.assist.host.details().inventory.dropCounts.slice(10), [1, 1]);
+});
+
+test("compass groups only available legs in travel order without selecting a spend", () => {
+  const rows = ["s2-163beb2c0536-walk874", "quest:compass-guardians", "quest:compass-summit"]
+    .map((id, i) => ({ id, native: true, category: "任务", title: "方位之祀",
+      folder: i ? "" : "版本任务 › 1.82", reason: "还没到达" }));
+  const groups = taskChoices([...rows].reverse());
+  const card = groups.find(g => g.title === "方位之祀");
+  assert.equal(card.target, "");
+  assert.deepEqual([...card.choices], rows.map((e, i) => [e.id, i ? "单段" : "带路"]));
+  assert.match(card.hint, /十楼.*兑奖/);
+  const version = groups.find(g => g.title === "1.82 任务");
+  assert.equal(version.choices.get(rows[2].id), "单段");
+  assert.doesNotMatch(version.label, /带路/);
+  assert.equal(filterScriptCatalog(rows, "方位", "任务", true, "1.82 任务").length, 3);
+  const first = taskChoices(rows.slice(0,1)).find(g => g.title === card.title);
+  assert.equal(first.choices.size, 1);
+  assert.equal(first.target, "");
+  assert.match(first.label, /仅带路/);
+  assert.doesNotMatch(first.hint, /九楼|兑奖/);
+});
+
+test("dream cave separates optional feather shop, direct travel and night entrance", () => {
+  const ids = ["-walk874", "", "-p19", "-night874"].map(s => "s2-a92af8604141" + s);
+  const rows = ids.map(id => ({ id, native: true, title: "梦幻洞窟", category: "任务", folder: "版本任务 › 1.82" }));
+  const card = taskChoices([...rows].reverse()).find(g => g.title === "梦幻洞窟");
+  assert.equal(card.target, "");
+  assert.deepEqual([...card.choices.keys()], ids);
+  const pickup = { id: "quest:dream-light", native: true, title: "梦幻洞窟 · 向老人领取先见之光", category: "任务" };
+  const group = taskChoices([pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...group.choices.keys()], [...ids.slice(0,3), pickup.id, ids[3]]);
+  assert.equal(group.choices.get(pickup.id), "单段");
+  assert.match(group.hint, /成人礼.*前三次.*留一格/);
+  assert.deepEqual(filterScriptCatalog([pickup], "梦幻 先见之光", "任务", true), [pickup]);
+  const old = taskChoices(rows.slice(1,3)).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...old.choices.keys()], ids.slice(1,3));
+  assert.deepEqual(filterScriptCatalog(rows, "福村 直达", "任务", true), [rows[0]]);
+  assert.deepEqual(filterScriptCatalog(rows, "巫女处", "任务", true), [rows[2]]);
+  assert.deepEqual(filterScriptCatalog(rows, "夜间洞口", "任务", true), [rows[3]]);
+  const maze = { ...rows[0], id: "s2-a92af8604141-maze874" };
+  const day = { ...rows[0], id: "s2-dde9cbd97260-day874" };
+  assert.deepEqual(filterScriptCatalog([day, maze], "日间 守卫", "任务", true), [day]);
+  const complete = taskChoices([day, maze, pickup, ...rows]).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...complete.choices.keys()], [...group.choices.keys(), maze.id, day.id]);
+  assert.match(complete.hint, /停在守卫前/);
+  assert.match(complete.hint, /日夜均可按送信次数选挑战/);
+  const deliveries = [1, 2, 3].map(i => ({ ...pickup, id: "quest:dream-deliver-" + i, title: "挑战守卫并向仙人交付（第" + i + "次）" }));
+  const all = taskChoices([...deliveries].reverse().concat(day, maze, pickup, rows)).find(g => g.title === "梦幻洞窟");
+  assert.deepEqual([...all.choices.keys()], [...complete.choices.keys(), ...deliveries.map(d => d.id)]);
+  assert.equal(all.choices.get(deliveries[0].id), "单段");
+  assert.match(all.hint, /开战时不扣道具.*胜后.*全部先见之光/);
+  assert.deepEqual(filterScriptCatalog(deliveries, "梦幻洞窟 第2次", "任务", true), [deliveries[1]]);
+  assert.deepEqual(filterScriptCatalog([...rows, maze], "夜间 守卫", "任务", true), [maze]);
+});
+
+test("compass shrine alias finds travel and both native legs", () => {
+  const rows = ["s2-163beb2c0536-walk874", "quest:compass-guardians", "quest:compass-summit"]
+    .map(id => ({ id, native: true, category: "任务", title: "方位之祀" }));
+  assert.equal(filterScriptCatalog(rows, "方位之祠", "任务", true).length, 3);
+});
+
+test("dream cave requires an explicit elder handoff decision in both chain paths", (t) => {
+  let accepted = false;
+  const prompts = withConfirm(t, () => accepted);
+  for (const id of ["s2-a92af8604141-night874", "s2-dde9cbd97260-day874"]) for (const auto of [true, false]) {
+    const { assist } = harness();
+    const first = { id: "s2-a92af8604141-walk874", title: "福村到老人" };
+    const goal = { id, title: "洞窟带路", reason: "起点不符", gaps: [{ kind: "start" }] };
+    const calls = [];
+    assist.host.planScripts = c => calls.push(c);
+    Object.assign(assist, { catalog: [first, goal], catalogID: goal.id, catalogSelect: { value: goal.id },
+      page: "script", message: {}, planText: {}, planFirst: {}, planNext: {}, planClear: {} });
+    const parts = [first.id, goal.id];
+    const reply = { parts, preview: { id: "trip", chain: [{ route: "去老人处" }, { route: "去洞口" }] } };
+    accepted = false;
+    if (auto) assist.prepareTarget(goal);
+    else { assist.setFirstPart(first.id); assist.sendPlan(); }
+    assist.reportPlan(reply);
+    if (!auto) assist.sendPlan();
+    assert.match(prompts.at(-1), /不停下接任务.*先见之光/);
+    assert.equal(calls.length, 1);
+    accepted = true;
+    if (auto) { assist.prepareTarget(goal); assist.reportPlan(reply); }
+    else assist.sendPlan();
+    assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
+  }
+});
+
+test("dream light stays visible with no free slot and asks before starting", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const pickup = { id: "quest:dream-light", title: "梦幻洞窟 · 向老人领取先见之光", native: true,
+    reason: "需要 1 格道具栏空位，当前 0 格", startAnyway: true };
+  assert.equal(catalogListed(pickup, false), true);
+  let answer = false;
+  const prompts = withConfirm(t, () => answer);
+  assist.prepareTarget(pickup);
+  assert.match(prompts[0], /1 格道具栏空位/);
+  assert.equal(sent.length, 0);
+  answer = true;
+  assist.prepareTarget(pickup);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].id, pickup.id);
+  assert.equal(sent[0].startAnyway, true);
+});
+
+test("dream deliveries warn about all copies before sending consent", (t) => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const round of [1, 2, 3]) {
+    const entry = { id: "quest:dream-deliver-" + round, native: true, materialIDs: [2603] };
+    accept = false;
+    assert.equal(assist.startNative(entry), null);
+    assert.match(prompts.at(-1), /开战时不扣道具.*已过守卫.*全部先见之光.*一份奖励/);
+    assert.equal(sent.length, round - 1);
+    accept = true;
+    assist.startNative(entry);
+    assert.equal(sent.length, round);
+    assert.equal(sent.at(-1).id, entry.id);
+    assert.deepEqual(sent.at(-1).confirmItems, [2603]);
+  }
+});
+
+test("standby instructions show attainable replacement thresholds", () => {
+  const view = { policy: { petSwapHP: 30, petSwapLoyalty: 60 }, swapHint: {} };
+  const hint = () => {
+    FieldAssist.prototype.updateSwapHint.call(view);
+    return view.swapHint.textContent;
+  };
+  assert.match(hint(), /人物.*彩色方块.*待.*50%.*70/);
+  Object.assign(view.policy, { petSwapHP: 95, petSwapLoyalty: 91 });
+  assert.match(hint(), /100%.*忠诚度至少 100/);
+  Object.assign(view.policy, { petSwapHP: 0, petSwapLoyalty: 0 });
+  assert.match(hint(), /50%/);
+  assert.doesNotMatch(hint(), /忠诚度/);
+});
+
+test("standby gaps match server integer HP and loyalty limits", () => {
+  const p = { hp: 50, maxHp: 101, loyalty: 99 };
+  const policy = { petSwapHP: 30, petSwapLoyalty: 91 };
+  assert.equal(standbyHint(p, policy), "体力差 1 · 忠诚差 1");
+  assert.equal(standbyHint({ ...p, hp: 51, loyalty: 100 }, policy), "体力、忠诚达标");
+  assert.equal(standbyHint({ ...p, hp: 51 }, { petSwapHP: 0, petSwapLoyalty: 0 }), "体力达标");
+  assert.equal(standbyHint({ maxHp: 101 }, { petSwapHP: 99, petSwapLoyalty: 60 }), "体力差 101 · 忠诚差 70");
+  assert.equal(standbyHint({}, policy), "等待体力数据");
+});
+
+test("duplicate names show human slots without changing item identity", () => {
+  const items = [0, 9, 40].map(slot => ({ slot, name: "羽毛" }));
+  assert.deepEqual(items.map(item => itemDisplayName(item, items)), ["羽毛（装备 1）", "羽毛（背包 1）", "羽毛（背包 32）"]);
+  assert.equal(itemDisplayName(items[1], [items[1]]), "羽毛");
+  assert.deepEqual(items.map(item => item.name), ["羽毛", "羽毛", "羽毛"]);
+});
+
+test("mount recovery follows battle pet until explicitly split and can be zero", () => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.configure = config => sent.push(config);
+  assist.key = "ride-recovery";
+  Object.assign(assist.policy, { recovery: true, petHP: 68 });
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).petHP, 68);
+  assert.equal(sent.at(-1).separateRideHP, undefined);
+  Object.assign(assist.policy, { separateRideHP: true, rideHP: 0 });
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).separateRideHP, true);
+  assert.equal(sent.at(-1).rideHP, 0);
+  assist.policy.recovery = false;
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).petHP, 0);
+  assert.equal(sent.at(-1).separateRideHP, undefined);
+  assert.equal(sent.at(-1).rideHP, undefined);
+});
+
+test("field recovery distinguishes variants and older servers never get unrestricted permission", () => {
+  const items = [
+    { name: "回复药", id: 1500, memo: "大", fieldHPKey: "a" },
+    { name: "回复药", id: 1501, memo: "小", fieldHPKey: "b" },
+  ];
+  assert.deepEqual(recoveryChoices([...items, items[0]], "fieldHPKey").map(c => c.label),
+    ["回复药 · 大 (#1500)", "回复药 · 小 (#1501)"]);
+  const { assist } = harness();
+  assist.key = "supplies";
+  const sent = [];
+  assist.host.configure = config => sent.push(config);
+  Object.assign(assist.policy, { recovery: true, medicine: true, spirits: true, fieldHPKey: "b", fieldSpiritKey: "c" });
+  assist.syncPolicy();
+  assert.deepEqual([sent.at(-1).medicine, sent.at(-1).spirits, sent.at(-1).fieldHPKey,
+    sent.at(-1).fieldMPKey, sent.at(-1).fieldSpiritKey], [false, false, "b", "", "c"]);
+  assist.policy.recovery = false;
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).fieldHPKey, undefined);
+  assert.equal(sent.at(-1).fieldSpiritKey, undefined);
+});
+
+test("rollback never converts a restricted recovery policy to unlimited use", () => {
+  const p = { recovery: true, medicine: true, spirits: true, fieldMPKey: "mp", fieldSpiritKey: "magic" };
+  const saved = storedRecoveryPolicy(p);
+  assert.equal(saved.medicine, false);
+  assert.equal(saved.spirits, false);
+  assert.deepEqual(restoreRecoveryPolicy(saved), p);
+  const off = { ...p, medicine: false, spirits: false };
+  assert.deepEqual(restoreRecoveryPolicy(storedRecoveryPolicy(off)), off);
+});
+
+test("supply filtering combines text and exact resident selectors without broadening them", () => {
+  const items = [
+    { id: 1500, name: "回复药", memo: "大", fieldHPKey: "a" },
+    { id: 1501, name: "回复药", memo: "小", fieldHPKey: "b" },
+    { id: 1500, name: "回复药", memo: "大瓶", fieldHPKey: "c" },
+  ];
+  const choices = recoveryChoices(items, "fieldHPKey");
+  const keys = q => choices.filter(c => matchesSupply(c, q)).map(c => c.key);
+  assert.deepEqual(keys("大 回复药"), ["a", "c"]);
+  assert.deepEqual(keys("回复药#大"), ["a"]);
+  assert.deepEqual(keys("1501@回复药 | 回复药#大"), ["a", "b"]);
+  assert.deepEqual(keys("1500@回复药#小|"), []);
+  assert.deepEqual(keys("#1501"), ["b"]);
+  assert.deepEqual(keys("?复#大"), ["a", "c"]);
+  assert.deepEqual(keys("1501@?药#大"), []);
+  assert.deepEqual(keys("?#瓶 | 1501@?复"), ["b", "c"]);
+  assert.deepEqual(keys("?大"), []);
+  assert.deepEqual(keys("?|?#"), []);
+  assert.deepEqual(keys("  "), ["a", "b", "c"]);
+  const [spirit] = recoveryChoices([{ id: 7, name: "项链", magic: "治愈", magicMemo: "恢复 HP", magicMp: 3, fieldSpiritKey: "s" }], "fieldSpiritKey");
+  assert(matchesSupply(spirit, "hp 项链"));
+  assert(matchesSupply(spirit, "7@治愈#恢复 HP"));
+  assert(!matchesSupply(spirit, "7@项链"));
+  assert(matchesSupply(spirit, "7@?愈#HP"));
+  assert(!matchesSupply(spirit, "?项链#HP"));
+  assert(!matchesSupply(spirit, "?#耗气"));
+});
+
+test("medicine limits do not enable unrestricted medicine on rollback", () => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.configure = config => sent.push(config);
+  assist.key = "capped-recovery";
+  const p = { recovery: true, medicine: true, limitMedicineHP: true, medicineHP: 40, petMedicineHP: 0, fieldHPKey: "hp", fieldMPKey: "mp" };
+  const saved = storedRecoveryPolicy(p);
+  assert.equal(saved.medicine, false);
+  assert.equal(saved.limitedMedicine, false);
+  assert.deepEqual(restoreRecoveryPolicy(saved), p);
+  Object.assign(assist.policy, p);
+  assist.syncPolicy();
+  const cfg = sent.at(-1);
+  assert.equal(cfg.medicine, false);
+  assert.equal(cfg.fieldHPKey, undefined);
+  assert.equal(cfg.fieldMPKey, undefined);
+  assert.equal(cfg.limitMedicineHP, true);
+  assert.equal(cfg.petMedicineHP, 0);
+  assert.equal(cfg.medicineHP, 40);
+  assert.equal(cfg.limitedHPKey, "hp");
+  assert.equal(cfg.limitedMPKey, "mp");
+  assist.policy.medicine = false;
+  assist.syncPolicy();
+  assert.equal(sent.at(-1).limitMedicineHP, undefined);
+  assert.equal(sent.at(-1).limitedHPKey, undefined);
+});
+
+test("standby slots keep player priority, ignore invalid data and reset to automatic", () => {
+  const { assist } = harness();
+  const configs = [];
+  assist.host.configure = config => configs.push(config);
+  assist.key = "standby-order";
+  const saved = storedRecoveryPolicy({ petSwap: true, petSwapOrder: [3, 1, 3, -1, 5, "2", null, 1.5, 0] });
+  Object.assign(assist.policy, restoreRecoveryPolicy(JSON.parse(JSON.stringify(saved))));
+  assist.syncPolicy();
+  assert.deepEqual(configs.at(-1).petSwapOrder, [3, 1, 0]);
+  assist.policy.petSwapOrder = [1, 3];
+  assist.syncPolicy();
+  assert.deepEqual(configs.at(-1).petSwapOrder, [1, 3]);
+  assist.policy.petSwapOrder = [];
+  assist.syncPolicy();
+  assert.deepEqual(configs.at(-1).petSwapOrder, []);
+  assert.equal(configs.at(-1).petSwap, true);
+  assist.policy.petSwapOrder = "broken";
+  assist.syncPolicy();
+  assert.equal(configs.length, 3);
 });

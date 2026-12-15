@@ -26,33 +26,62 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
-	entity     *entity
-	task       *playerAssistTask
-	care       careKind
-	id, title  string
-	startedAt  time.Time
-	pausedAt   time.Time
-	closed     bool
-	lastResult assistTaskResult
+	entity         *entity
+	task           *playerAssistTask
+	care           careKind
+	id, title      string
+	dreamObjective string
+	startedAt      time.Time
+	pausedAt       time.Time
+	closed         bool
+	afterSupply    *residentActivityReturn
+	lastResult     assistTaskResult
 }
 
 // residentSharedAssistHandback is what the plan layer learns when a task is
 // handed back: the pause it stopped at and when.
 type residentSharedAssistHandback struct {
-	id     string
-	reason assistTaskReason
-	at     time.Time
+	gate       *residentSharedAssist
+	gateLedger *residentWorkLedger
+	gateGold   int
+	gateItems  map[int]int
+	planTask   *playerAssistTask
+	planEntity *entity
+	id         string
+	reason     assistTaskReason
+	at         time.Time
 }
 
 // residentSharedAssistProgram reports whether the shared executor can run a
 // resident script program: an imported program that compiles to a native
-// route, the same set the human assist panel starts.
+// route without a mandatory human handoff. Other scripts keep the resident interpreter.
 func (w *World) residentSharedAssistProgram(program *activities.Script) bool {
 	if program == nil {
 		return false
 	}
 	d, ok := w.importedAssistRoutes[program.ID]
-	return ok && d.program != nil && d.script != nil && d.craft == nil
+	return ok && d.program != nil && d.script != nil && d.craft == nil && !routeNeedsPlayer(d.script)
+}
+
+// Only a compiled standalone route can prove that every prompt is
+// conditional. Recheck the equipment at selection, startup and each pause.
+func (w *World) residentEquipmentRoute(e *entity, p *activities.Script) bool {
+	if p == nil {
+		return false
+	}
+	d := w.importedAssistRoutes[p.ID]
+	if d.program != p || d.craft != nil || !routeNeedsPlayer(d.script) || p.Composite() || residentScriptIsTransport(p) || !residentTrialInstructions(p, true) {
+		return false
+	}
+	if _, fieldJob := arrivalFor(p); fieldJob {
+		return false
+	}
+	for _, step := range d.script.Steps {
+		if step.Action == activities.RoutePause && !w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {
+			return false
+		}
+	}
+	return true
 }
 
 // holdResidentAssist is the one way a resident's plan layer starts a task in
@@ -65,17 +94,29 @@ func (w *World) holdResidentAssist(e *entity, command proto.AssistTaskControl, t
 // holdResidentAssistGoal is holdResidentAssist that may run a training
 // destination as a goal segment (#532).
 func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistDestination(e, command, title, goal, nil)
+}
+
+func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
 	}
-	task, result := w.startAssistTaskGoal(e, command, goal)
+	// An identical re-dispatch must not replace the paused cursor or
+	// detach it from the ledger that issued the original walk.
+	if w.residentWaitingForGate(e, command.ID) {
+		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已在等待洞口开放"}
+	}
+	task, result := w.startAssistTaskDestination(e, command, goal, planned)
 	if task == nil {
 		return nil, result
 	}
 	run := &residentSharedAssist{entity: e, task: task, id: command.ID, title: title, startedAt: w.now(), lastResult: result}
 	if task.care != nil {
 		run.care = task.care.kind
+	}
+	if r.sharedAssistHandback.gate != nil {
+		r.sharedAssistHandback = residentSharedAssistHandback{}
 	}
 	r.sharedAssist = run
 	return run, result
@@ -116,7 +157,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	r := e.aiActor.resident
 	run := r.sharedAssist
 	if run == nil {
-		return false
+		return w.resumeResidentGate(e)
 	}
 	if run.entity != e || w.players[e.id] != e {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
@@ -125,6 +166,13 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if run.care != 0 {
 		return w.stepResidentCare(e, run)
 	}
+	if fill := e.assistTask; fill != nil && fill.after != nil && fill.after.resume == run.task {
+		if fill.state == "running" && w.residentLedgerMode() == residentLedgerOn &&
+			w.now().Sub(fill.care.started) < residentSharedAssistPatience {
+			return true
+		}
+		w.cancelResidentAssistHelpFill(e, run.task)
+	}
 	result := run.task.result()
 	run.lastResult = result
 	switch result.State {
@@ -132,10 +180,36 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		run.pausedAt = time.Time{}
 		return true
 	case assistTaskCompleted:
-		w.closeResidentSharedAssist(e.aiActor, run, "已完成")
+		why := "已完成"
+		if level := sceneryLevel(run.id); level != 0 && run.task.training != nil {
+			if program := run.task.training.destination.program; program != nil && program.ID == run.id {
+				if detail, _ := w.residentSceneryArrival(e, program, level); detail != "" {
+					why += " · " + detail
+				}
+			}
+		}
+		w.closeResidentSharedAssist(e.aiActor, run, why)
+		if sceneryLevel(run.id) != 0 {
+			w.saveAIActor(e)
+		}
+		if run.dreamObjective != "" {
+			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) && w.carryingDreamLight(e) {
+				w.resumeTravelObjective(e, run.dreamObjective, false)
+			}
+			return true
+		}
+		if run.id == officeWalkID && residentSelectedBid(r.intent).Script == run.id {
+			if program := w.aiActors.scripts[run.id]; program != nil && w.transportArrived(e, program) {
+				w.resumeTravelObjective(e, "lumberjack-office", false)
+			}
+		}
 		return false
 	case assistTaskFailed:
 		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
+		return false
+	}
+	if result.Reason == assistReasonWarpTime && e.assistTask == run.task {
+		w.parkResidentGate(e, run)
 		return false
 	}
 	now := w.now()
@@ -146,8 +220,22 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	if wait {
 		return true
 	}
+	if w.stepResidentAssistHelp(e, run.task) {
+		return true
+	}
+	if stats := run.task.help.unresolved; stats != nil {
+		stats.Handback++
+		run.task.help.unresolved = nil
+	}
 	r.sharedAssistHandback = residentSharedAssistHandback{id: run.id, reason: result.Reason, at: now}
-	w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
+	if _, planned := run.task.planReceipt(); planned && run.task.state == "paused" {
+		r.sharedAssistHandback.planTask, r.sharedAssistHandback.planEntity = run.task, e
+		e.assistTask = nil
+		e.assist.stopStationary()
+		w.closeResidentSharedAssist(e.aiActor, run, why+"，交回计划层："+result.Detail)
+	} else {
+		w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
+	}
 	return false
 }
 
@@ -197,6 +285,9 @@ func (w *World) cancelResidentSharedAssist(e *entity, run *residentSharedAssist,
 	if e == nil || e.aiActor == nil || e.aiActor.resident == nil || run == nil || run.closed ||
 		e.aiActor.resident.sharedAssist != run {
 		return false
+	}
+	if run.entity == e {
+		w.cancelResidentAssistHelpFill(e, run.task)
 	}
 	if run.entity != e || !w.cancelAssistTask(e, run.task) {
 		w.closeResidentSharedAssist(e.aiActor, run, "居民已离场，辅助任务结束")
@@ -257,12 +348,21 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 // releaseResidentSharedAssist runs when the resident's entity leaves the
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
+	p.resident.afterSupply = nil
+	p.resident.prepTrip = nil
+	p.resident.sharedAssistHandback.planTask, p.resident.sharedAssistHandback.planEntity = nil, nil
+	if p.resident.sharedAssistHandback.gate != nil {
+		p.resident.sharedAssistHandback = residentSharedAssistHandback{}
+	}
 	run := p.resident.sharedAssist
 	if run == nil {
 		return
 	}
-	if e := run.entity; e != nil && e.assistTask == run.task {
-		w.cancelAssistTask(e, run.task)
+	if e := run.entity; e != nil {
+		w.cancelResidentAssistHelpFill(e, run.task)
+		if e.assistTask == run.task {
+			w.cancelAssistTask(e, run.task)
+		}
 	}
 	run.lastResult = run.task.result()
 	w.closeResidentSharedAssist(p, run, "居民下线，辅助任务结束")

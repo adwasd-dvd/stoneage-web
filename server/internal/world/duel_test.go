@@ -52,3 +52,96 @@ func TestDuel(t *testing.T) {
 		t.Errorf("对方应是输：%+v", m)
 	}
 }
+
+// 同格时开选单和确认目标都按当前的族战资格判断，不改个人决斗开关。
+func TestFamilyWarDuelSelection(t *testing.T) {
+	w, db, g := setup(t)
+	a, cl := foundFamily(t, w, db, g, "主家", "主将")
+	b, _ := foundFamily(t, w, db, g, "客家", "客将")
+	c, _ := petOwner(t, w, db, "客兵", 30, 60)
+	w.Family(int(c.ID), "J|0|2|客家|0")
+	w.Family(b, "M|客兵|1|1")
+	d, _ := petOwner(t, w, db, "主兵", 30, 60)
+	w.Family(int(d.ID), "J|0|1|主家|0")
+	w.Family(a, "M|主兵|1|1")
+	var war *fmWar
+	w.Do(func() {
+		defer w.famLock()()
+		war = w.warOf(15)
+		*war = fmWar{ID: 15, Manor: -1, Host: 1, Guest: 2, At: w.now().Unix(), Flag: warFighting}
+		w.placeOnFloor(w.players[a], 142, 15, 8, 0)
+		w.placeOnFloor(w.players[int(d.ID)], 142, 15, 8, 0)
+		for _, id := range []int{b, int(c.ID)} {
+			w.placeOnFloor(w.players[id], 142, 15+MOVE[0][0], 8+MOVE[0][1], 4)
+			w.players[id].fs &^= fsDuel
+		}
+	})
+	choose := func() string {
+		t.Helper()
+		cl.take()
+		w.Duel(a)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.Seq != duelSelectSeq || win.Kind != "select" {
+			t.Fatalf("missing duel selection: %+v", win)
+		}
+		lines := strings.Split(strings.TrimSpace(win.Text), "\n")
+		if len(lines) == 4 {
+			if strings.HasPrefix(lines[2], "客兵 ") && strings.HasPrefix(lines[3], "客将 ") {
+				return "1"
+			}
+			if strings.HasPrefix(lines[3], "客兵 ") && strings.HasPrefix(lines[2], "客将 ") {
+				return "2"
+			}
+		}
+		t.Fatalf("unexpected choices: %q", win.Text)
+		return ""
+	}
+	pick := choose()
+	w.NpcWindowReply(a, 0, duelSelectSeq, BtnCancel, pick)
+	pick = choose()
+	w.Do(func() {
+		w.joinPartyMain(w.players[int(c.ID)], w.players[int(d.ID)])
+	})
+	w.NpcWindowReply(a, 0, duelSelectSeq, 0, pick)
+	w.Do(func() {
+		if w.players[a].fight != nil {
+			t.Error("temporary eligibility transferred to an allied leader")
+		}
+		w.leaveParty(w.players[int(c.ID)], false)
+	})
+	pick = choose()
+	w.Do(func() {
+		w.players[int(c.ID)].x += 5
+	})
+	w.NpcWindowReply(a, 0, duelSelectSeq, 0, pick)
+	w.Do(func() {
+		if w.players[a].fight != nil {
+			t.Error("accepted distant target")
+		}
+		w.players[int(c.ID)].x -= 5
+	})
+	pick = choose()
+	w.Do(func() {
+		defer w.famLock()()
+		war.Flag = warNone
+	})
+	w.NpcWindowReply(a, 0, duelSelectSeq, 0, pick)
+	w.Do(func() {
+		defer w.famLock()()
+		if w.players[a].fight != nil {
+			t.Error("accepted stale selection after war ended")
+		}
+		war.Flag = warFighting
+	})
+	pick = choose()
+	w.NpcWindowReply(a, 0, duelSelectSeq, 0, pick)
+	w.Do(func() {
+		al, other, target := w.players[a], w.players[b], w.players[int(c.ID)]
+		if al.fight == nil || !al.fight.room.familyWar || target.fight == nil || target.fight.room != al.fight.room || other.fight != nil {
+			t.Error("expected family duel against selected opponent only")
+		}
+		if target.fs&fsDuel != 0 || other.fs&fsDuel != 0 {
+			t.Error("changed personal duel flags")
+		}
+	})
+}

@@ -29,7 +29,7 @@ func (w *World) residentWantsBaby(e *entity, temp, sprite int) bool {
 			continue
 		}
 		if dragon && residentHumanDragon(pet.TempNo) && pet.GetLevel == 1 ||
-			!dragon && w.mountSprite(e, pet.Sprite) != 0 && pet.GetLevel == 1 {
+			!dragon && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.GetLevel == 1 {
 			if !measuredResidentGrowth(pet) {
 				return false
 			}
@@ -284,7 +284,7 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 	r, ft := e.aiActor.resident, e.fight
 	if !w.aiActors.adaptiveTraining || r.returning || ft.room.pvp ||
 		ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
-		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return -1
 	}
 	if ft.babyCaptureAttempts >= 4 && (r.script == nil || r.script.entryID != residentCaptureScript.ID) {
@@ -425,7 +425,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
 	}
-	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, pet.Sprite) != 0 && pet.Trans == 0 {
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
 		return 16
 	}
 	growth := w.petExt(pet)
@@ -696,6 +696,7 @@ func (w *World) stepResidentCommittedAbuPractice(e *entity) bool {
 	if !active || pet.Level >= r.abuPracticeTarget {
 		r.abuPracticeRoute, r.abuPracticeRouteUntil, r.abuPracticeTarget = "", time.Time{}, 0
 		r.abuPracticePet = nil
+		r.clearLedgerPetPractice()
 		if r.intent.Goal == "pet" {
 			r.intent, r.nextIntent = residentIntent{}, time.Time{}
 		}
@@ -720,6 +721,7 @@ func (w *World) commitResidentAbuPractice(e *entity, plan residentAbuPractice) {
 	pet := w.petAt(e, e.pets.Battle)
 	renewed := r.abuPracticeTarget == plan.target && r.abuPracticePet == pet &&
 		(plan.nextRoute == nil || r.abuPracticeRoute == plan.nextRoute.ID)
+	r.clearLedgerPetPractice()
 	r.abuPracticeTarget, r.abuPracticePet = plan.target, pet
 	r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
 	switch {
@@ -760,7 +762,9 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	}
 	investing := w.residentTrainingSupportNeed(e) != nil ||
 		r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle)
-	recovering := recoverHere || r.training.gateLayover || r.abuPracticeTarget > 0 && r.abuPracticeRoute == ""
+	// Ordinary pet investment can coexist with an available character route.
+	// Committing it must not turn it into an emergency fallback on the next tick.
+	recovering := recoverHere || r.training.gateLayover || r.abuPracticeTarget > 0 && r.abuPracticeRoute == "" && !r.abuPracticeInvestment
 	if e.char.Level > 60 && !investing && !recovering {
 		return residentAbuPractice{}, "人物已超过常规补练等级，当前也没有补练需求"
 	}

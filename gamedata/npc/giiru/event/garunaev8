@@ -12,12 +12,12 @@ EventNo:-1
 TYPE:REQUEST
 EVENT:ENDEV=25,ENDEV=26
 RequestMsg:族长已经都告诉我了。\n你是来买矿石的吧！\n一个矿石要３０００Ｓ，可以吗？
-ThanksMsg:那就请收下这个。\n今后霹请多多怿照。
+ThanksMsg:那就请收下这个。\n今后还请多多关照。
 StopMsg:不是来买矿石的吗？
 EndStopMsg:我们不欢迎只问不买的客人。
 NoStopMsg:是这样呀。
 GetItem:2503
 DelStone:3000
 ItemFullMsg:你的袋子已满了。\n请空出位置来！\n这样我才能卖给你。
-StoneLessMsg:你的硿不潣呀！\n真抱歉可否请你准想好硿后再来呢？
+StoneLessMsg:你的钱不够呀！\n真抱歉可否请你准备好钱后再来呢？
 EventEnd

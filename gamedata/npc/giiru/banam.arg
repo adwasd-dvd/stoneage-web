@@ -5,9 +5,9 @@ needstone:0
 waittime:120
 msg_start:那我们出发吧。
 msg_end:已经到了。
-msg_stone:你身上的硿好粻不潣哦。
-msg_gettingon:我不能从中硚开始带路，所以请你在那边单我回来。
-msg_notparty:抱歉我不跃团钉带路。请一个人一个人依顺序来。
-msg_overparty:霹真多摆···请你稍单一下。
-msg_denieditem:我不跃有这个道具的人带路。
+msg_stone:你身上的钱好像不够哦。
+msg_gettingon:我不能从中途开始带路，所以请你在那边等我回来。
+msg_notparty:抱歉我不帮团队带路。请一个人一个人依顺序来。
+msg_overparty:还真多啊···请你稍等一下。
+msg_denieditem:我不帮有这个道具的人带路。
 seflg:0

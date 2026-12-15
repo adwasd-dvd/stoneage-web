@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,7 @@ import (
 )
 
 // petSwapOwner is a human with three tigers: a out to fight, b in reserve
-// and c ridden. Only pets ticked "自动换宠" may be sent out.
+// and c ridden. Only pets set to 待 (standby) may be sent out (#623).
 func petSwapOwner(t *testing.T, w *World, name string, config proto.AssistConfig) (id, a, b, c int, now *time.Time, client *fakeClient) {
 	t.Helper()
 	tiger := petByTemp(t, w.game, 193)
@@ -29,7 +30,7 @@ func petSwapOwner(t *testing.T, w *World, name string, config proto.AssistConfig
 	})
 	w.PetState(id, a, "battle")
 	w.PetRide(id, c)
-	w.PetAutoSwap(id, b, true)
+	w.PetState(id, b, "standby")
 	config.PetSwap = true
 	w.ConfigureAssist(id, config)
 	client.take()
@@ -56,13 +57,12 @@ func TestAssistSwapsALowPetOutsideBattle(t *testing.T) {
 	if m, _ := find[*proto.ChatMsg](msgs); m == nil || !strings.Contains(m.Text, "【辅助】") {
 		t.Fatalf("the player should be told about the swap: %+v", m)
 	}
-	if p, _ := find[*proto.Pets](msgs); p == nil || p.Battle != b || !p.Pets[b].AutoSwap || p.Pets[a].AutoSwap {
-		t.Fatalf("the pet window should show the new battle pet and the ticked pet: %+v", p)
+	if p, _ := findLast[*proto.Pets](msgs); p == nil || p.Battle != b || p.Pets[a].State != "standby" {
+		t.Fatalf("the pet window should show the new battle pet and the old one waiting (待): %+v", p)
 	}
 	w.Do(func() {
 		e := w.players[id]
 		pa, pb := e.pets.Pets[a], e.pets.Pets[b]
-		pa.AutoSwap = true
 		// No flipping back: the cooldown first, then the margin over the line.
 		setPetHP(w, pa, 100)
 		setPetHP(w, pb, 20)
@@ -86,35 +86,33 @@ func TestAssistPetSwapLeavesTheRidePetAlone(t *testing.T) {
 	id, a, b, c, now, _ := petSwapOwner(t, w, "swapride", proto.AssistConfig{PetSwapHP: 30})
 	w.Do(func() {
 		e := w.players[id]
-		e.pets.Pets[b].AutoSwap = false
-		e.pets.Pets[c].AutoSwap = true // ticked, but it is being ridden
+		e.pets.Standby &^= 1 << b
+		e.pets.Standby |= 1 << c // marked 待, but it is being ridden
 		setPetHP(w, e.pets.Pets[a], 10)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != a || e.pets.Ride != c {
 			t.Fatalf("the ride pet must not be taken: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 		// No pet is eligible at all: nothing happens, and nothing is recalled.
-		e.pets.Pets[c].AutoSwap = false
+		e.pets.Standby &^= 1 << c
 		if w.tickAssistPetSwap(e) || e.pets.Battle != a {
 			t.Fatal("without an eligible pet the battle pet stays")
 		}
 		// The mount that also fights is the player's own arrangement (#623).
-		e.pets.Pets[b].AutoSwap = true
+		e.pets.Standby |= 1 << b
 		e.pets.Battle = c
 		setPetHP(w, e.pets.Pets[c], 10)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != c || e.pets.Ride != c {
 			t.Fatalf("the pet that rides and fights must stay: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 	})
-	// With the setting on, the mount may be taken off and sent out.
+	// With the setting on, the pet that rides and fights may be relieved;
+	// it stays the mount. The mount itself is never 待, so it is never sent.
 	w.ConfigureAssist(id, proto.AssistConfig{PetSwap: true, PetSwapHP: 30, PetSwapRide: true})
 	w.Do(func() {
 		e := w.players[id]
 		*now = now.Add(time.Hour)
-		e.pets.Battle = a
-		e.pets.Pets[b].AutoSwap, e.pets.Pets[c].AutoSwap = false, true
-		setPetHP(w, e.pets.Pets[c], 100)
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != c || e.pets.Ride != -1 {
-			t.Fatalf("with the setting on the mount gets off and fights: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != b || e.pets.Ride != c {
+			t.Fatalf("with the setting on the low mount stops fighting: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 	})
 }
@@ -159,7 +157,7 @@ func TestAssistSwapsOnLowLoyaltyAndAfterAFall(t *testing.T) {
 		}
 		// A pet that fell in battle is replaced before the next battle.
 		*now = now.Add(time.Hour)
-		pa.VariableAI, pa.AutoSwap = 10000, true
+		pa.VariableAI = 10000 // a went to 待 when it was taken out
 		e.assist.petSwap.fallen = pb
 		pb.HP = 1
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != a || e.assist.petSwap.fallen != nil {
@@ -211,6 +209,8 @@ func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
 
 func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 	w, _, game := setup(t)
+	var skipReason string
+	completed := false
 	w.Do(func() {
 		e, now, _ := decisionResident(t, w, "")
 		r := e.aiActor.resident
@@ -219,7 +219,8 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		slot := e.pets.Battle
 		pet := w.petAt(e, slot)
 		if here == nil || pet == nil {
-			t.Skip("fixture requires the Danna encounter and a battle pet")
+			skipReason = "fixture requires the Danna encounter and a battle pet"
+			return
 		}
 		spare := -1
 		for i := range e.pets.Pets {
@@ -229,7 +230,8 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 			}
 		}
 		if spare < 0 {
-			t.Skip("no free pet slot")
+			skipReason = "no free pet slot"
+			return
 		}
 		set := func(p *Pet, raw int) {
 			p.Level, p.Vital, p.Str, p.Tgh, p.Dex = 120, raw, raw, raw, raw
@@ -246,23 +248,48 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		// Off until the server enables it for residents.
 		setPetHP(w, pet, 5)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
-			t.Fatal("residents swap only after EnableResidentPetSwap")
+			t.Error("residents swap only after EnableResidentPetSwap")
+			return
 		}
 		w.EnableResidentPetSwap()
 		// Defaults follow the disposition, and the same settings apply.
 		for risk, want := range map[int]int{0: 40, 2: 30, 4: 20} {
 			if got := residentPetSwapDefaults(residentDisposition{Risk: risk}); !got.enabled || got.hp != want || !got.down || !got.quality || got.ride {
-				t.Fatalf("risk %d defaults: %+v", risk, got)
+				t.Errorf("risk %d defaults: %+v", risk, got)
+				return
 			}
 		}
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare {
-			t.Fatalf("the resident should relieve its low pet: battle=%d", e.pets.Battle)
+		// A script can reserve its battle pet. Releasing that choice must
+		// allow relief on the same tick, without waiting for a cooldown.
+		run := &residentScriptRun{}
+		r.script = run
+		ride := e.pets.Ride
+		e.pets.Battle = spare
+		if w.executeResidentScriptLine(e, run, "set", []string{"锁定战宠", strconv.Itoa(slot + 1)}) ||
+			run.pc != 1 || !run.battleChosen || e.pets.Battle != slot {
+			t.Error("script did not select the low pet")
+			return
 		}
+		if w.tickAssistPetSwap(e) || e.pets.Battle != slot || e.pets.Ride != ride {
+			t.Error("assist changed the script's chosen pets")
+			return
+		}
+		if w.executeResidentScriptLine(e, run, "set", []string{"锁定战宠", "0"}) ||
+			run.pc != 2 || run.battleChosen || e.pets.Battle != slot {
+			t.Error("unlock should release the choice without changing the battle pet")
+			return
+		}
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare || e.pets.Ride != ride {
+			t.Errorf("after unlock: battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, spare, ride)
+			return
+		}
+		r.script = nil
 		// The residents' normal choice leaves the swap alone for the cooldown.
 		set(pet, 5_000_000)
 		w.improveResidentBattlePet(e)
 		if e.pets.Battle != spare {
-			t.Fatalf("the normal pet choice undid the swap at once: battle=%d", e.pets.Battle)
+			t.Errorf("the normal pet choice undid the swap at once: battle=%d", e.pets.Battle)
+			return
 		}
 
 		// Third check, residents only: the pet's level fits this area but its
@@ -272,10 +299,12 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		set(pet, 100)
 		set(&reserve, 1_000_000)
 		if w.residentBattlePetQualityGap(e, here) == "" {
-			t.Skip("the fixture pet is not diagnosed as too weak here")
+			skipReason = "the fixture pet is not diagnosed as too weak here"
+			return
 		}
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != spare || r.petSwap == nil || r.petSwap.area != here.Index {
-			t.Fatalf("the diagnosed pet should be swapped and the choice kept: battle=%d hold=%+v", e.pets.Battle, r.petSwap)
+			t.Errorf("the diagnosed pet should be swapped and the choice kept: battle=%d hold=%+v", e.pets.Battle, r.petSwap)
+			return
 		}
 		// A pet being trained on purpose is never swapped out.
 		*now = now.Add(time.Hour)
@@ -284,7 +313,155 @@ func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
 		r.practicePet = pet
 		setPetHP(w, pet, 5)
 		if w.tickAssistPetSwap(e) || e.pets.Battle != slot {
-			t.Fatal("a practice pet stays out")
+			t.Error("a practice pet stays out")
+			return
 		}
+		completed = true
 	})
+	if skipReason != "" && w.Panics() == 0 {
+		t.Skip(skipReason)
+	}
+	if !completed || w.Panics() != 0 {
+		t.Fatalf("resident swap callback completed=%t panics=%d", completed, w.Panics())
+	}
+}
+
+func TestAssistPetSwapRanksOnlyEligibleStandbys(t *testing.T) {
+	for _, tc := range []struct {
+		name                          string
+		ordered, tired, wantPreferred bool
+		loyalty                       int
+	}{
+		{name: "default prefers higher level"},
+		{name: "player order overrides level", ordered: true, wantPreferred: true},
+		{name: "tired first choice skipped", ordered: true, tired: true},
+		{name: "one below loyalty margin", ordered: true, loyalty: 59},
+		{name: "exact loyalty margin", ordered: true, loyalty: 60, wantPreferred: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			id, active, preferred, ride, _, client := petSwapOwner(t, w, "swaporder", proto.AssistConfig{})
+			higher := givePet(t, w, id, petByTemp(t, game, 193), 22)
+			w.PetState(id, higher, "standby")
+			config := proto.AssistConfig{PetSwap: true, PetSwapHP: 30}
+			if tc.loyalty != 0 {
+				config.PetSwapLoyalty = 50
+			}
+			if tc.ordered {
+				config.PetSwapOrder = []int{ride, preferred, higher}
+			}
+			w.ConfigureAssist(id, config)
+			client.take()
+			want := higher
+			if tc.wantPreferred {
+				want = preferred
+			}
+			w.Do(func() {
+				e := w.players[id]
+				setPetHP(w, e.pets.Pets[active], 10)
+				if tc.loyalty != 0 {
+					first := e.pets.Pets[preferred]
+					first.VariableAI = 0
+					first.VariableAI = (tc.loyalty - w.petLoyalty(e, first)) * 100
+					e.pets.Pets[higher].VariableAI = 10000
+					if got := w.petLoyalty(e, first); got != tc.loyalty {
+						t.Errorf("first choice loyalty=%d, want %d", got, tc.loyalty)
+						return
+					}
+				}
+				if tc.tired {
+					setPetHP(w, e.pets.Pets[preferred], 40)
+				}
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != want || e.pets.Ride != ride {
+					t.Errorf("battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, want, ride)
+				}
+			})
+			if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != want || pets.Ride != ride || pets.Pets[active].State != "standby" {
+				t.Fatalf("unexpected pet swap receipt: %+v", pets)
+			}
+		})
+	}
+}
+
+func TestAssistPetSwapSameLevelStandbys(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		firstHP, firstAI, secondAI int
+	}{
+		{"HP share beats raw HP and loyalty", 75, 10000, -1000},
+		{"loyalty breaks equal HP share", 100, -1000, 10000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			id, active, first, ride, _, client := petSwapOwner(t, w, "swaptie", proto.AssistConfig{PetSwapHP: 30})
+			second := givePet(t, w, id, petByTemp(t, game, 193), 18)
+			w.PetState(id, second, "standby")
+			client.take()
+			w.Do(func() {
+				e := w.players[id]
+				a, b := e.pets.Pets[first], e.pets.Pets[second]
+				a.Vital += 10000 // Give the first slot more raw HP even at 75%.
+				a.VariableAI, b.VariableAI = tc.firstAI, tc.secondAI
+				setPetHP(w, a, tc.firstHP)
+				setPetHP(w, b, 100)
+				setPetHP(w, e.pets.Pets[active], 10)
+				la, lb := w.petLoyalty(e, a), w.petLoyalty(e, b)
+				st := w.assistPetSwap(e)
+				if !w.petSwapEligible(e, st, first) || !w.petSwapEligible(e, st, second) ||
+					a.Level != b.Level || a.HP <= b.HP || la == lb || (la > lb) != (tc.firstAI > tc.secondAI) {
+					t.Errorf("invalid tie fixture: HP %d/%d loyalty %d/%d", a.HP, b.HP, la, lb)
+					return
+				}
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != second || e.pets.Ride != ride {
+					t.Errorf("battle=%d ride=%d, want %d and %d", e.pets.Battle, e.pets.Ride, second, ride)
+				}
+			})
+			if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != second || pets.Ride != ride || pets.Pets[active].State != "standby" || pets.Pets[first].State != "standby" {
+				t.Fatalf("unexpected pet swap receipt: %+v", pets)
+			}
+		})
+	}
+}
+
+func TestAssistPetSwapLoyaltyCeiling(t *testing.T) {
+	for _, line := range []int{89, 90, 91, 100} {
+		t.Run(strconv.Itoa(line), func(t *testing.T) {
+			w, _, _ := setup(t)
+			id, active, reserve, ride, _, cl := petSwapOwner(t, w, "swaplimit", proto.AssistConfig{PetSwapLoyalty: line})
+			w.Do(func() {
+				e := w.players[id]
+				setLoyalty := func(slot, value int) {
+					pet := e.pets.Pets[slot]
+					pet.VariableAI = 0
+					pet.VariableAI = (value - w.petLoyalty(e, pet)) * 100
+					if got := w.petLoyalty(e, pet); got != value {
+						t.Errorf("loyalty %d want %d", got, value)
+					}
+				}
+				setLoyalty(active, line)
+				setLoyalty(reserve, 100)
+				if w.tickAssistPetSwap(e) {
+					t.Error("swapped at the trigger line")
+					return
+				}
+				setLoyalty(active, line-1)
+				required := min(100, line+10)
+				setLoyalty(reserve, required-1)
+				if w.tickAssistPetSwap(e) {
+					t.Error("reserve below the margin was selected")
+					return
+				}
+				setLoyalty(reserve, required)
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride {
+					t.Errorf("line=%d reserve=%d battle=%d ride=%d", line, required, e.pets.Battle, e.pets.Ride)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+			if pets, ok := findLast[*proto.Pets](cl.take()); !ok || pets.Battle != reserve || pets.Ride != ride || pets.Pets[active].State != "standby" {
+				t.Error("missing battle, ride or standby receipt")
+			}
+		})
+	}
 }

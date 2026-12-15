@@ -177,3 +177,75 @@ func TestProfessionDocileStacksAndCanOffsetNegativeCaptureRate(t *testing.T) {
 		t.Fatal("non-capturable enemy received a chance from the bonus")
 	}
 }
+
+func TestCaptureOnly(t *testing.T) {
+	for _, change := range []string{"escape", "hidden", "replace", "dead", "invalid"} {
+		t.Run(change, func(t *testing.T) {
+			b := New(rnd(1))
+			p, baby, other := player(0), foe(15), foe(16)
+			b.Add(p)
+			b.Add(baby)
+			b.Add(other)
+			c := Command{Kind: Capture, Target: baby.Slot, CaptureOnly: baby}
+			switch change {
+			case "escape":
+				baby.Escaped = true
+			case "hidden":
+				baby.hidden = true
+			case "replace":
+				b.Add(foe(15))
+			case "dead":
+				baby.HP = 0
+			case "invalid":
+				c.Target = -1
+			}
+			var ev []Event
+			b.CanCapture = func(a, d *Fighter) bool { return false }
+			b.act(p, c, &ev)
+			if len(ev) != 1 || ev[0].Kind != None || ev[0].Target != -1 {
+				t.Fatalf("redirected locked catch: %+v", ev)
+			}
+			c.CaptureOnly = nil
+			ev = nil
+			b.act(p, c, &ev)
+			if len(ev) != 1 || ev[0].Kind != Capture || ev[0].Target < 0 {
+				t.Fatalf("normal capture lost retargeting: %+v", ev)
+			}
+		})
+	}
+}
+
+func TestCaptureOnlySwappedTwins(t *testing.T) {
+	b := New(rnd(1))
+	p, baby, twin := player(0), foe(15), foe(16)
+	p.CaptureUp = 100
+	b.Add(p)
+	for _, f := range []*Fighter{baby, twin} {
+		f.Name, f.Level, f.HP = "同名幼宠", 1, 1
+		f.Seed = &PetSeed{Capture: true}
+		b.Add(f)
+	}
+	cmd := Command{Kind: Capture, Target: baby.Slot, CaptureOnly: baby}
+	baby.Slot, twin.Slot = twin.Slot, baby.Slot
+	b.F[baby.Slot], b.F[twin.Slot] = baby, twin
+
+	var checked []*Fighter
+	b.CanCapture = func(_, target *Fighter) bool {
+		checked = append(checked, target)
+		return true
+	}
+	var ev []Event
+	b.act(p, cmd, &ev)
+	if len(ev) != 1 || ev[0].Kind != None || ev[0].Target != -1 || len(checked) != 0 ||
+		p.CaptureUp != 100 || baby.Captured || twin.Captured {
+		t.Fatalf("stale command: events=%+v checks=%d bonus=%d", ev, len(checked), p.CaptureUp)
+	}
+
+	cmd.Target = baby.Slot
+	ev = nil
+	b.act(p, cmd, &ev)
+	if len(ev) != 1 || ev[0].Kind != Capture || ev[0].Target != baby.Slot || !ev[0].OK ||
+		len(checked) != 1 || checked[0] != baby || p.CaptureUp != 0 || !baby.Captured || twin.Captured {
+		t.Fatalf("renewed command: events=%+v checks=%d bonus=%d", ev, len(checked), p.CaptureUp)
+	}
+}

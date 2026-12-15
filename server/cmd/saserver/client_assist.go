@@ -8,6 +8,9 @@ import (
 //go:embed client_compat/assist.js
 var clientAssistJS []byte
 
+//go:embed client_compat/assist_help.js
+var clientAssistHelpJS []byte
+
 //go:embed client_compat/assist.css
 var clientAssistCSS []byte
 
@@ -34,9 +37,16 @@ const assist = new FieldAssist(canvas.parentElement, {
     .map((id) => [id, TARGET_LABEL[id] ?? id]),
   configure: (config) => app.net?.send({ t: "AssistConfig", ...config }),
   requestCatalog: () => app.net?.send({ t: "AssistCatalogReq" }),
+  planScripts: (command) => app.net?.send({ t: "AssistPlanReq", ...command }),
+  scriptHelp: (command) => app.net?.send({ t: "AssistHelp", ...command }),
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
   recruitParty: (command) => app.net?.send({ t: "AssistPartyRecruit", ...command }),
   details: () => ({ party, status: selfStatus, pets, inventory, battle }),
+  petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
+  petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
+  itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),
+  itemMove: (from, to, guard) => app.net?.send({ t: "ItemMove", from, to, guard }),
+  dropItem: (slot, guard, expected) => app.net?.send({ t: "ItemDrop", slot, guard, expected }),
   openMap: () => {
     if (screen instanceof FieldScreen && !screen.menus.mapOpen) screen.menus.toggleMap();
   },
@@ -58,8 +68,10 @@ const assist = new FieldAssist(canvas.parentElement, {
 });
 let screen         = { frame() {} };`,
 		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
-		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? []));
+		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? [], m.handoffs ?? []));
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
+    c.on("AssistPlanResult", (m) => assist.reportPlan(m));
+    c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));
     c.on("AssistHuntState", (m) => { if (m.reason && assist.run && !assist.run.paused) assist.finish(m.reason); });
     c.on("AssistEncounterRecovery", (m) => assist.reportEncounterRecovery(m));
     c.on("AssistPartyRecruitStatus", (m) => assist.reportPartyRecruitment(m));
@@ -107,12 +119,17 @@ let screen         = { frame() {} };`,
 		`    this.encountFrame(f, now);`, `    if (!assist.run && !assist.serverTask) this.encountFrame(f, now);
     assist.nativeHunt(!!this.enc);`,
 		`if (keyPressed.has("Escape")) { if (this.chatWnd)`, `if (keyPressed.has("Escape")) { if (assist.selectingPoint) assist.cancelPoint(); else if (this.chatWnd)`,
+		`f.wantDir = this.input || battle ? -1 : keyDir();`, `const protectPoint = assist.protectsPoint();
+    f.wantDir = this.input || battle || protectPoint ? -1 : keyDir();`,
 		`    if (this.moveMode) {
       if (mouse.clicked)`, `    if (assist.selectingPoint) {
       if (mouse.clicked && grid) assist.addPoint(grid);
+    } else if (protectPoint) {
+      this.moveMode = false;
+      this.talkTarget = null;
     } else if (this.moveMode) {
       if (mouse.clicked)`,
-		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
+		`if (mouse.down && onField && now - mouse.downAt >= 1000)`, `if (!protectPoint && !assist.selectingPoint && mouse.down && onField && now - mouse.downAt >= 1000)`,
 		`    // 地上的东西：滑鼠停着`, `    assist.tick(now);
     // 地上的东西：滑鼠停着`,
 		`  drawModal();
@@ -170,7 +187,7 @@ let screen         = { frame() {} };`,
         case T_ALLOTHERSIDE: return (slot < 10) !== (me < 10);`,
 		`rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp });`, `rideHp: a.rideHp, rideMaxHp: a.f.rideMaxHp, captureDenied: !!a.f.captureDenied, ranged: !!a.f.ranged });`,
 		`atk: pet.info.atk, skills: pet.info.skills`, `atk: pet.info.atk, loyalty: pet.info.loyalty, skills: pet.info.skills`,
-		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),
+		`      capturePlace, noEscape: this.pvp || this.event, mem: this.host.aiMemory(),`, `      capturePlace, noEscape: this.pvp || this.event || !!assist?.noEscape, mem: this.host.aiMemory(),
       captureSpace: this.petCount() < 5, heldForPetHeal: this.heldForPetHeal, pvp: this.pvp,
       assist: this.pvp || this.event ? null : assist,`,
 		`    this.aiPet = cmd.pet;`, `    this.aiPet = cmd.pet;
@@ -260,5 +277,20 @@ let screen         = { frame() {} };`,
 	if len(updatedMain) == 0 || len(updatedBattle) == 0 || len(updatedSmart) == 0 {
 		return main, battle, smart
 	}
-	return updatedMain, updatedBattle, updatedSmart
+	return patchMeatDrop(updatedMain), updatedBattle, updatedSmart
+}
+
+// patchMeatDrop routes the assist's after-battle meat drop through the
+// assist's drop queue (#619, #623) instead of one ItemDrop per meat at once:
+// it sends at most one request per free tile around the character, then
+// continues as the ground clears. The first chunk still goes out here,
+// before BattleDone (#613). Left alone if the shipped client changed.
+func patchMeatDrop(main []byte) []byte {
+	patched := replaceClientScript(main,
+		`for (const it of inventory.items) if (it.slot >= 9 && it.image >= 24000 && it.image <= 24044) app.net?.send({ t: "ItemDrop", slot: it.slot });`,
+		`assist.dropItems(inventory.items.filter((it) => it.slot >= 9 && it.image >= 24000 && it.image <= 24044).map((it) => it.slot), { confirm: false });`)
+	if patched == nil {
+		return main
+	}
+	return patched
 }

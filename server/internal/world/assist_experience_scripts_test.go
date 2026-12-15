@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -96,6 +97,62 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
 			t.Fatal("purchase started without panel confirmation")
 		}
+		// Both buyers accept the lesson one tick before expiry. The counter
+		// must recheck it before charging, without recording a shop rejection.
+		checkExpiry := func(buyer *entity) {
+			t.Helper()
+			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
+			expires := w.now().Add(time.Second)
+			lesson.verified = expires.Add(-experienceScriptLifetime)
+			var task *playerAssistTask
+			if isResident(buyer) {
+				hold, reply := w.holdResidentAssist(buyer, command, lesson.program.Title)
+				if hold == nil {
+					t.Fatalf("resident refused valid lesson: %s", reply.Detail)
+				}
+				task = hold.task
+				runResidentSupply(t, w, buyer)
+			} else {
+				run, reply := w.startAssistTask(buyer, command)
+				if run == nil {
+					t.Fatalf("player refused valid lesson: %s", reply.Detail)
+				}
+				task = run
+				w.now = func() time.Time { return expires }
+				w.stepCareSupply(buyer, task)
+			}
+			// Checkout uses one message for several causes. Isolate expiry by
+			// restoring only the verification time at the same checkout tick.
+			if !w.now().Equal(expires) || w.experienceScriptUsable(lesson) {
+				t.Fatalf("expected unusable lesson at expiry, got time offset %v", w.now().Sub(expires))
+			}
+			lesson.verified = verified
+			if !w.experienceScriptUsable(lesson) {
+				t.Fatal("lesson still unusable after restoring verification time")
+			}
+			if result := task.result(); result.Reason != assistReasonFailed || result.Detail != "经验、商店报价或可用预算已变化，请重新核对" {
+				t.Fatalf("unexpected expiry feedback: %+v", result)
+			}
+			if task.state != "stopped" || buyer.assistTask != nil || buyer.char.Gold != gold || w.countItem(buyer, spec.Item) != 0 {
+				t.Fatalf("expired order did not stop cleanly: %+v", task.result())
+			}
+			if w.experienceUsage != usage || lesson.failures != 0 || lesson.residentFailures != 0 {
+				t.Fatal("expired order counted as a checkout")
+			}
+		}
+		checkExpiry(human)
+		// The buyer's funds changed after confirmation, before the native call.
+		unfunded, reply := w.startAssistTask(human, command)
+		if unfunded == nil {
+			t.Fatalf("could not start budget probe: %s", reply.Detail)
+		}
+		savedGold := human.char.Gold
+		human.char.Gold = 0
+		w.stepCareSupply(human, unfunded)
+		if human.assistTask != nil || human.char.Gold != 0 || w.countItem(human, spec.Item) != 0 || lesson.failures != 0 {
+			t.Error("buyer budget shortfall counted against the shared lesson or moved money")
+		}
+		human.char.Gold = savedGold
 		run, result := w.startAssistTask(human, command)
 		if run == nil {
 			t.Fatalf("native panel task was refused: %s", result.Detail)
@@ -121,6 +178,35 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
 			t.Fatal("could not return the resident to the shop")
 		}
+		checkExpiry(e)
+		// Neither an empty budget nor a changed quote tries the lesson.
+		for _, stop := range []string{"budget", "quote", "bag"} {
+			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
+			if hold == nil {
+				t.Fatalf("could not start %s probe: %s", stop, reply.Detail)
+			}
+			gold, price := e.char.Gold, lesson.spec.Price
+			inv := *e.inv
+			if stop == "bag" {
+				for i := data.EquipSlots; i < data.ItemSlots; i++ {
+					e.inv[i] = &Item{ID: 1500}
+				}
+			} else if stop == "budget" {
+				e.char.Gold = 0
+			} else {
+				lesson.spec.Price++
+			}
+			before := e.char.Gold
+			runResidentSupply(t, w, e)
+			if e.char.Gold != before || w.countItem(e, spec.Item) != 0 || e.assistTask != nil {
+				t.Error("stale order charged or left the task active")
+			}
+			*e.inv = inv
+			e.char.Gold, lesson.spec.Price = gold, price
+			if lesson.failures != 0 || lesson.residentFailures != 0 || !w.experienceScriptUsable(lesson) {
+				t.Errorf("%s disabled an untried lesson: %d failures, %d resident", stop, lesson.failures, lesson.residentFailures)
+			}
+		}
 		e.aiActor.resident.nextSupplyRetry = time.Time{}
 		remedy := residentScriptRemedy{kind: remedyBuy, npc: line.shop, good: line.good, count: 1,
 			shortfall: scriptShortfall{Kind: shortfallItem, Item: line.item, Need: 1}}
@@ -132,17 +218,51 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("expected one settled purchase per executor user")
 		}
 
-		// A candidate with an invalid quote cannot replace the known version.
+		want := experienceScriptUsage{Published: 1, Player: experienceCheckouts{Purchased: 1}, Resident: experienceCheckouts{Purchased: 1}}
+		if w.experienceUsage != want {
+			t.Errorf("checkout totals include untried stops or drafts: %+v", w.experienceUsage)
+		}
 		d := *e.aiActor.resident.experienceDraft
-		stale := d
-		stale.life++
+		settle := func(candidate experienceScriptDraft) {
+			w.settleExperienceDraft(e, &residentScriptRun{
+				residentScriptFrame: residentScriptFrame{script: program},
+				experienceDraft:     &candidate,
+			})
+		}
+		verifiedNow := w.now().Add(time.Second)
+		w.now = func() time.Time { return verifiedNow }
+		w.noteExperienceCheckout(lesson, human, false)
+		w.noteExperienceCheckout(lesson, e, false)
+		if lesson.failures != 2 || lesson.residentFailures != 1 || !w.experienceScriptUsable(lesson) {
+			t.Fatal("human refusal disabled a resident lesson")
+		}
+		w.noteExperienceCheckout(lesson, e, false)
+		if lesson.failures != 3 || lesson.residentFailures != 2 || w.experienceScriptUsable(lesson) {
+			t.Fatal("two resident checkout rejections did not suspend the lesson")
+		}
 		verifiedAt := lesson.verified
-		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &stale})
-		if lesson.verified != verifiedAt {
-			t.Fatal("receipt from another life refreshed the validated version")
+		foreign, previous, expired := d, d, d
+		foreign.life++
+		previous.trans++
+		expired.purchased = verifiedNow.Add(-experienceProofWindow)
+		for name, candidate := range map[string]experienceScriptDraft{
+			"other character": foreign,
+			"other rebirth":   previous,
+			"expired":         expired,
+		} {
+			settle(candidate)
+			if w.experienceScripts[spec.key()] != lesson || lesson.verified != verifiedAt || lesson.residentFailures != 2 {
+				t.Fatalf("%s receipt replaced or refreshed the suspended version", name)
+			}
+		}
+		fresh := expired
+		fresh.purchased = fresh.purchased.Add(time.Nanosecond)
+		settle(fresh)
+		if w.experienceScripts[spec.key()] != lesson || lesson.verified != verifiedNow || lesson.residentFailures != 0 || !w.experienceScriptUsable(lesson) {
+			t.Fatal("valid receipt just inside the proof window did not restore the same version")
 		}
 		d.spec.Price++
-		w.settleExperienceDraft(e, &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, experienceDraft: &d})
+		settle(d)
 		if w.experienceScripts[spec.key()] != lesson || w.experienceScriptEntry(e, lesson).Reason != "已经持有前往该地的羽毛" {
 			t.Fatal("failed revision replaced the previous validated version")
 		}
@@ -173,6 +293,11 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if revised == nil || revised.program.ID == lesson.program.ID || w.experienceScriptByID(lesson.program.ID) != nil {
 			t.Fatal("new native evidence did not produce a distinct revision")
 		}
+		want.Reverified, want.Revised = 1, 1
+		want.Player.Rejected, want.Resident.Rejected = 1, 2
+		if w.experienceUsage != want {
+			t.Errorf("receipt totals after replacing lesson: %+v", w.experienceUsage)
+		}
 		current := w.now()
 		w.now = func() time.Time { return current.Add(experienceScriptLifetime) }
 		if w.experienceScriptUsable(revised) {
@@ -182,6 +307,30 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("shadow mode exposed an executable lesson")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("shared supply verification intercepted %d world panics", n)
+	}
+}
+
+func TestExperienceScriptStatus(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() { ledgerResident(t, w, "on"); w.EnableResidentPacing() })
+	if s := w.ResidentStatus(1).SupplyExperience; s.Enabled || s.Usage != (experienceScriptUsage{}) {
+		t.Fatalf("disabled: %+v", s)
+	}
+	w.Do(func() { w.EnableExperienceScripts() })
+	if s := w.ResidentStatus(1).SupplyExperience; !s.Enabled || s.Usage != (experienceScriptUsage{}) {
+		t.Fatalf("enabled with no receipts: %+v", s)
+	}
+	w.Do(func() {
+		w.experienceUsage.Published++
+		if err := w.EnableResidentWorkLedger("shadow"); err != nil {
+			t.Error(err)
+		}
+	})
+	if s := w.ResidentStatus(1).SupplyExperience; s.Enabled || s.Usage.Published != 1 {
+		t.Fatalf("shadow: %+v", s)
+	}
 }
 
 func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {

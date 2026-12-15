@@ -71,6 +71,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		if w.residentQuestFeatherCount(e, wanted) >= required[floor] {
 			continue
 		}
+		if w.holdHeroEntryFare(e, plan, wanted) {
+			return residentQuestFare{}, false
+		}
 		offer := w.residentFeatherOffer(e, e.floor, wanted, budget-quote.cost)
 		if offer.shop == nil {
 			// Sold here but not affordable: earning the fare becomes the
@@ -205,6 +208,9 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.face(e, shop)
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
+		}
+		if plan.ID == "hero-island-entry" {
+			p.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
 		}
 		w.recordAIProfile(p, "任务补给", fmt.Sprintf("为%s向%s买羽毛，实付 %d 石币", plan.Title, shop.name, good.price))
 		w.itemsChanged(e)

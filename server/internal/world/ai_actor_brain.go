@@ -360,6 +360,10 @@ func (w *World) askAIActor(ctx context.Context, brain *AIActorBrain, instruction
 	if input.ActiveScript != nil || len(input.NearbyScripts) > 0 {
 		instructions += "\nactiveScript 和 nearbyScripts 给出脚本用途。legacyNotes 来自旧脚本说明，实际资格以本服角色状态和原生任务提示为准。"
 	}
+	return askActorModel(ctx, brain, instructions, input)
+}
+
+func askActorModel(ctx context.Context, brain *AIActorBrain, instructions string, input any) actorDecision {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(input)
@@ -462,14 +466,26 @@ func (w *World) residentRecoverySlot(e *entity, health, combat bool) int {
 }
 
 func (w *World) residentRecoverySlotFor(e *entity, health, combat bool, missing int) int {
+	return w.recoverySlotForChoice(e, health, combat, missing, "", false)
+}
+
+func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing int, key string, excludeHP bool) int {
 	best, bestPriority := -1, -1
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		d := w.itemDef(e.inv[slot])
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
 			continue
 		}
+		if key != "" && fieldMedicineKey(e.inv[slot], d, health) != key {
+			continue
+		}
 		body := strings.Contains(d.Argument, "体")
 		full := !combat && strings.Contains(d.Argument, "全")
+		// The field executor applies every effect, including HP when
+		// a mixed potion is selected for energy recovery.
+		if excludeHP && (body || full) {
+			continue
+		}
 		if (health && !body && !full) || (!health && ((combat && body) || (!isEnergyRecovery(d) && !full))) {
 			continue
 		}

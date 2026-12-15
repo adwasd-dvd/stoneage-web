@@ -46,12 +46,20 @@ func TestPlayerAssistGoldCaptureFromFishingVillage(t *testing.T) {
 	}, false)
 }
 
+func TestPlayerAssistGoldCaptureTeamTicket(t *testing.T) {
+	testPlayerAssistCaptureTicket(t, []assistCaptureStart{{"capture:812", "斑尼迪克", fishingVillage, 65, 58}}, false, 20593)
+}
+
 func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, village bool) {
+	t.Helper()
+	testPlayerAssistCaptureTicket(t, starts, village, 20148)
+}
+
+func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, village bool, goldFlightTicket int) {
 	t.Helper()
 	for _, tc := range starts {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, game := setup(t)
-			const goldFlightTicket = 20148
 			fromFlight := tc.id == "capture:812" && tc.floor == fishingVillage
 			if fromFlight {
 				catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
@@ -89,6 +97,20 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 			client := &fakeClient{}
 			w.Enter(c, client)
 			id := int(c.ID)
+			if tc.floor == ticketFloor {
+				// Reconnecting leaves the forest. Start each capture with a paid visit.
+				n := findNPC(t, w, "WarpMan", "kraken88_04")
+				w.Do(func() {
+					e := w.players[id]
+					if e.floor != ticketExit {
+						t.Error("relogin inside ticket area")
+					}
+					w.placeOnFloor(e, n.floor, n.x+1, n.y, 2)
+				})
+				client.take()
+				bagSlot(w, id, game.Items[20646])
+				enterForest(t, w, id, client, n)
+			}
 			mercy := (*data.Skill)(nil)
 			petSlot := -1
 			var materials []int
@@ -174,9 +196,15 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				})
 			}
 			var captureTask *playerAssistTask
+			var originalPets [PetSlots]*Pet
 			if fromFlight {
 				ticket := game.Items[goldFlightTicket].Name
-				if listed.Ticket != ticket {
+				if goldFlightTicket == 20593 {
+					if listed.Ticket != "" || !strings.Contains(listed.Steps[0], "团体机票") {
+						t.Fatal("team ticket must be confirmed at use")
+					}
+					ticket += "（团体票）"
+				} else if listed.Ticket != ticket {
 					t.Fatal("capture catalog did not disclose the airport ticket")
 				}
 				checkUnconfirmedFlight := func() {
@@ -194,19 +222,113 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 					})
 					if !slices.ContainsFunc(client.take(), func(message proto.Message) bool {
 						status, ok := message.(*proto.AssistTaskStatus)
-						return ok && status.ID == tc.id && status.State == "paused" && status.Ticket == ticket+"（消耗 1 张）"
+						return ok && status.ID == tc.id && status.State == "paused" && status.Ticket == ticket+"（消耗 1 张）" && status.RouteHash != ""
 					}) {
 						t.Error("capture pause did not request approval for the original airport ticket")
 					}
 				}
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials, ConfirmTicket: goldFlightTicket == 20593})
+				if goldFlightTicket == 20593 {
+					// A delayed generic confirmation for an unrelated pause cannot
+					// authorize the team ticket before the ticket prompt has appeared.
+					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "pause"})
+					w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				}
+				approval := func() proto.AssistTaskControl {
+					cmd := proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true}
+					w.Do(func() { cmd.RouteHash = captureTask.ticketPrompt })
+					if cmd.RouteHash == "" {
+						t.Fatal("missing prompt identity")
+					}
+					return cmd
+				}
 				checkUnconfirmedFlight()
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
 				checkUnconfirmedFlight()
 				if t.Failed() {
 					return
 				}
-				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume", ConfirmTicket: true})
+				if goldFlightTicket == 20593 {
+					// A single ticket arriving while the team prompt is open takes
+					// priority, but neither prompt may authorize the other kind.
+					single := -1
+					w.Do(func() { single = w.addItem(w.players[id].inv, w.newItem(game.Items[20148])) })
+					if single < 0 {
+						t.Fatal("no slot for single ticket")
+					}
+					w.AssistTaskControl(id, approval())
+					w.Do(func() {
+						e := w.players[id]
+						w.tickPlayerAssistTasks()
+						if e.floor != fishingVillage || captureTask.state != "paused" || captureTask.ticket != game.Items[20148].Name+"（消耗 1 张）" || w.countItem(e, 20148) != 1 || w.countItem(e, 20593) != 2 {
+							t.Error("team consent transferred to single ticket")
+						}
+						e.inv[single] = nil
+					})
+					oldSingle := approval()
+					w.AssistTaskControl(id, oldSingle)
+					checkUnconfirmedFlight()
+					w.AssistTaskControl(id, oldSingle)
+					checkUnconfirmedFlight()
+				}
+				// The last slot can disappear while the ticket prompt is open.
+				spare := -1
+				w.Do(func() {
+					e := w.players[id]
+					spare = e.pets.free()
+					for i, pet := range e.pets.Pets {
+						if pet == nil {
+							e.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[95])
+							e.pets.Pets[i].Owner = e.char.ID
+						}
+					}
+					originalPets = e.pets.Pets
+				})
+				if spare < 0 {
+					t.Fatal("expected a free slot before filling the roster")
+				}
+				w.AssistTaskControl(id, approval())
+				w.Do(func() {
+					w.tickPlayerAssistTasks()
+					e := w.players[id]
+					if e.assistTask != captureTask || captureTask.state != "paused" || !strings.Contains(captureTask.detail, "宠物栏空位") ||
+						e.floor != fishingVillage || e.pets.Pets != originalPets || w.countItem(e, goldFlightTicket) != 2 ||
+						w.countItem(e, materials[0]) != 1 {
+						t.Errorf("full roster must pause before travel without spending items or replacing pets: %+v", e.assistTask)
+						return
+					}
+					e.pets.Pets[spare], originalPets[spare] = nil, nil
+				})
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
+				checkUnconfirmedFlight()
+				cargo := -1
+				w.Do(func() {
+					e := w.players[id]
+					for _, def := range game.Items {
+						if def != nil && def.Type == data.ItemWares {
+							cargo = w.addItem(e.inv, w.newItem(def))
+							break
+						}
+					}
+				})
+				if cargo < 0 {
+					t.Fatal("expected native cargo")
+				}
+				w.AssistTaskControl(id, approval())
+				w.Do(func() {
+					e := w.players[id]
+					w.tickPlayerAssistTasks()
+					if e.floor != fishingVillage || captureTask.state != "paused" || !strings.Contains(captureTask.detail, "携带货物") || w.countItem(e, goldFlightTicket) != 2 {
+						t.Error("cargo did not block ticket")
+					}
+					e.inv[cargo] = nil
+				})
+				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "resume"})
+				checkUnconfirmedFlight()
+				w.AssistTaskControl(id, approval())
 			} else {
 				w.AssistTaskControl(id, proto.AssistTaskControl{ID: tc.id, Action: "start", ConfirmItems: materials})
 			}
@@ -323,6 +445,13 @@ func testPlayerAssistCaptureStarts(t *testing.T, starts []assistCaptureStart, vi
 				if e.assistTask != nil || e.fight != nil || !caught {
 					t.Errorf("expected native capture and completion: captures=%d weakening=%d stored=%t",
 						captureAttempts, weakenAttempts, caught)
+				}
+				if fromFlight {
+					for i, pet := range originalPets {
+						if pet != nil && e.pets.Pets[i] != pet {
+							t.Errorf("capture replaced the pet in slot %d", i)
+						}
+					}
 				}
 				for _, item := range materials {
 					if w.countItem(e, item) != 0 {

@@ -184,6 +184,8 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 	return gaps, order
 }
 
+const noShopHint = "没有商店出售，只能从任务、捕捉或打怪掉落获得"
+
 // itemSourceHint says where an item the resupply script cannot buy from
 // here comes from: the cheapest shop anywhere that sells it, or that no
 // shop does.
@@ -216,7 +218,23 @@ func (w *World) itemSourceHint(e *entity, s scriptShortfall, budget int) string 
 		}
 	}
 	if shop == nil {
-		return "没有商店出售，只能从任务、捕捉或打怪掉落获得"
+		if s.Item.ID == 20259 {
+			for _, n := range w.floors[7300] {
+				if n.npc == nil || n.hidden() || n.npc.Function != "ItemchangeMan" {
+					continue
+				}
+				for _, block := range itemChangeBlocks(n.npc.Arg) {
+					id, _ := data.ArgField(block, "CHANGEITEM")
+					reward, _ := data.ArgField(block, "AddItem")
+					cost, _ := data.ArgField(block, "DelGold")
+					items, _ := data.ArgField(block, "DelItem")
+					if id == "20259" && reward == id && cost == "1500" && items == "20287*6,20177*1" {
+						return fmt.Sprintf("到%s的「%s」(%d,%d)加工，需%s ×6、%s ×1、1500 石币，任务条件请向加工师确认", w.assistFloorName(n.floor), n.name, n.x, n.y, w.itemDefName(20287), w.itemDefName(20177))
+					}
+				}
+			}
+		}
+		return noShopHint
 	}
 	hint := fmt.Sprintf("%s的「%s」有售，单价 %d 石币", w.assistFloorName(shop.floor), shop.name, price)
 	switch {
@@ -268,16 +286,55 @@ func (w *World) shortfallHint(e *entity, s scriptShortfall, pet *activities.Cont
 // alone, so filling them lets it start; program marks contract
 // requirements, which a player may start without when none is fatal.
 type entryGaps struct {
-	missing  []scriptShortfall
-	pet      *activities.ContractPet
-	fillable bool
-	program  bool
+	missing     []scriptShortfall
+	pet         *activities.ContractPet
+	fillable    bool
+	program     bool
+	spaceAdvice bool
+}
+
+// Collect the whole departure list before shopping, including later
+// legs. Only do this for the actual acceptance step, never after taking it.
+func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.Step) entryGaps {
+	g := entryGaps{fillable: true}
+	if step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") && !residentHasFreight(e) {
+		for _, floor := range plan.EntryFeathers {
+			want := caveEntryFeather(plan, step, floor)
+			if have := w.contractItemCount(e, want); have < want.Need() && !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == want.Name }) {
+				g.missing = append(g.missing, itemShortfall(want, have))
+			}
+		}
+	}
+	if !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == step.Lack.Name }) {
+		g.missing = append(g.missing, itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack)))
+	}
+	// Hekisei needs two empty slots on acceptance. The outbound flight
+	// frees one, but only after every ticket has fit into the bag.
+	if plan.ID == "hekisei-cave" && step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") {
+		need := 2
+		if caveEntryFeather(plan, step, plan.StartFeather).Need() == 2 {
+			need--
+		}
+		for _, gap := range g.missing {
+			need += max(0, gap.Need-gap.Have)
+		}
+		if free := w.freeBagSlots(e); free < need {
+			g.missing = append(g.missing, scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: need,
+				Detail: fmt.Sprintf("买羽毛并接取碧青任务共需 %d 格空位，还差 %d 格", need, need-free)})
+		}
+	}
+	return g
 }
 
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
+	if strings.HasPrefix(id, "capture:") {
+		if spot, _, ok := w.playerCaptureDestination(id); ok {
+			return w.playerCaptureGaps(e, spot)
+		}
+	}
 	if d, ok := w.playerTrainingDestination(id); ok {
 		var g entryGaps
-		base := w.playerTrainingBlock(e, d)
+		code, base := w.playerTrainingObstruction(e, d)
 		if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
 			item := activities.ContractItem{ID: ticket}
 			if def := w.game.Items[ticket]; def != nil {
@@ -287,7 +344,14 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			g.fillable = base == "缺少「"+item.Name+"」"
 		}
 		if d.program != nil {
-			req := d.program.Requirements()
+			req := playerScriptRequirements(e, d.program)
+			g.spaceAdvice = playerSpaceAdvice(e, d)
+			if g.spaceAdvice && code == assistReasonBagFull {
+				code, base = w.playerTrainingObstruction(e, d.withoutSpaceAdvice())
+			}
+			if code == assistReasonPath && req.At != nil && req.At.Floor != e.floor {
+				g.missing = append(g.missing, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath, Need: req.At.Floor, Detail: "请先到起点地图「" + w.assistFloorName(req.At.Floor) + "」"})
+			}
 			g.missing = append(g.missing, w.contractShortfalls(e, req)...)
 			g.pet, g.program = req.Pet, true
 			g.fillable = g.fillable || base == ""
@@ -300,8 +364,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			return entryGaps{}
 		}
 		if step.Lack != nil {
-			s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-			return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+			return w.questEntryGaps(e, plan, step)
 		}
 		if step.Blocked == "" {
 			// The same route check a resident makes before it starts (#660).
@@ -339,8 +402,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 	if id == caveCampaignID {
 		if plan, found := w.nextCaveCampaignPlan(e); found {
 			if step := w.playerCaveCampaignStep(e, plan); step.Lack != nil {
-				s := itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack))
-				return entryGaps{missing: []scriptShortfall{s}, fillable: true}
+				return w.questEntryGaps(e, plan, step)
 			}
 		}
 		return entryGaps{}
@@ -356,6 +418,17 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 // describeEntryGaps adds the gaps, where to get each, and the fill order
 // to a panel entry.
 func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
+	// The route already verified this is a recommendation, not a hard contract gap.
+	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
+		return
+	}
+	if entry.ID == playerQuestPrefix+"hekisei-cave" {
+		if plan, ok := playerAssistPlan(entry.ID); ok {
+			if step, ok := w.playerActivityStep(e, plan); ok {
+				w.describeCaveEntryFeathers(e, plan, step, entry)
+			}
+		}
+	}
 	g := w.playerEntryGaps(e, entry.ID)
 	if len(g.missing) == 0 {
 		return
@@ -364,8 +437,15 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	entry.Gaps = make([]proto.AssistGap, 0, len(gaps))
 	anyway := g.program && g.fillable
 	for _, gap := range gaps {
-		entry.Gaps = append(entry.Gaps, gap.view(w))
-		anyway = anyway && nonFatalShortfall(gap.shortfall.Kind)
+		view := gap.view(w)
+		if entry.ID == "capture:812" && gap.shortfall.Item.ID == 20148 && view.Remedy == noShopHint && w.goldCaptureTeamTicket() {
+			view.Remedy = "可用单人或团体金飞航空机票，也可自行到伊甸机场后继续"
+		}
+		if g.program && (gap.shortfall.Kind == shortfallBag || gap.shortfall.Kind == shortfallPetSlot) {
+			view.Fatal = !g.spaceAdvice
+		}
+		entry.Gaps = append(entry.Gaps, view)
+		anyway = anyway && !view.Fatal
 	}
 	entry.StartAnyway = anyway
 	if g.fillable && order != nil {
@@ -389,8 +469,10 @@ func (w *World) fillOrderText(order []supplyLine) []string {
 // gapFollowUp is what a fill order hands back to when it ends: a paused
 // task to continue, or a start to make.
 type gapFollowUp struct {
-	resume *playerAssistTask
-	start  *proto.AssistTaskControl
+	help     *assistHelpRequest
+	resume   *playerAssistTask
+	start    *proto.AssistTaskControl
+	returnTo *assistRoutePoint
 }
 
 // startGapFill runs the resupply script on the order that fills the gaps.
@@ -411,6 +493,9 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 	c, side := w.supplyCircuit(e)
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,
 		care: &playerAssistCare{kind: careSupply, circuit: c, side: side, started: w.now(), supply: &playerAssistSupply{lines: order}}}
+	if after.resume != nil {
+		after.resume.help.clearPause()
+	}
 	e.assist.stopStationary()
 	e.assistTask = task
 	task.sendStatus(e, "running", "先补齐："+strings.Join(w.fillOrderText(order), "、"), true)
@@ -428,7 +513,12 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 		e.assistTask = task
 		s := *task.gap
 		if have := w.contractItemCount(e, s.Item); have >= s.Need {
-			task.gap = nil
+			task.gap, task.gapView = nil, gapView{}
+			if to := after.returnTo; to != nil && *to != (assistRoutePoint{e.floor, e.x, e.y}) {
+				task.reason = assistReasonPath
+				task.sendStatus(e, "paused", "补给已齐，请回到原步骤的位置后继续："+reason, true)
+				return
+			}
 			w.resumePlayerAssistTask(e, task, "已补齐「"+w.contractItemName(s.Item)+"」，继续")
 			return
 		}
@@ -476,11 +566,16 @@ func (w *World) pausePlayerAssistForItem(e *entity, item activities.ContractItem
 	if task == nil || task.state != "running" {
 		return
 	}
+	s := itemShortfall(item, w.contractItemCount(e, item))
 	if e.aiActor != nil {
-		w.pausePlayerAssistTask(e, detail)
+		if w.residentLedgerMode() == residentLedgerOn {
+			task.gap = &s
+			w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, detail)
+		} else {
+			w.pausePlayerAssistTask(e, detail)
+		}
 		return
 	}
-	s := itemShortfall(item, w.contractItemCount(e, item))
 	w.setTaskGap(e, task, s, detail)
 	w.pausePlayerAssistTaskFor(e, assistReasonMissingItem, task.detail)
 }

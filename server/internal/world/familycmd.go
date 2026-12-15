@@ -139,6 +139,7 @@ func (w *World) fmAdd(e *entity, f []string) {
 	}
 	e.char.Gold -= w.Rules.FamilyFee
 	w.sendStatus(e)
+	w.sendInventory(e)
 	fm := &family{ID: id, Name: name, LeaderFace: e.char.Face, Accept: true, Rule: rule, Sprite: sprite, Created: w.now().Unix()}
 	fm.Members[0] = &fmMember{ID: e.char.ID, Name: e.char.Name, Level: e.char.Level, Duty: fmDutyLeader, Fame: e.char.Fame, Event: true}
 	w.setGuard(e, fm, slot)
@@ -146,7 +147,7 @@ func (w *World) fmAdd(e *entity, f []string) {
 	fam.list[id], fam.byChar[e.char.ID], fam.online[e.char.ID] = fm, fm, w
 	w.resetMomentum(e, "成立家族个人气势归零")
 	fam.save(fm)
-	w.fmMessage(e, "\n恭喜你成立了新的家族！但请在７天之内召集到１０名族人加入，不然会取消家族资格喔。")
+	w.fmMessage(e, fmt.Sprintf("\n恭喜你成立了新的家族！\n含族长在内，满%d名正式成员后，\n家族就正式成立了。待审核者不计。", fmSetupNum))
 	w.famSync(e)
 }
 
@@ -207,6 +208,7 @@ func (w *World) fmLeave(e *entity) {
 		w.fmDismiss(e, fm)
 		return
 	}
+	fm.cancelLeaderOffer(m.ID)
 	fm.Members[i] = nil
 	delete(w.fam.byChar, e.char.ID)
 	fm.recount()
@@ -221,16 +223,23 @@ func (w *World) fmLeave(e *entity) {
 // fmDismiss 是 ACDelFM：放掉庄园，每个族人都退出（"你已经退出家族或家族已经不存在了！"）。
 func (w *World) fmDismiss(e *entity, fm *family) {
 	fam := w.fam
+	// Release pending bookings before the family ID becomes available again.
+	for _, x := range fam.wars {
+		if (x.Flag == warChallenge || x.Flag == warScheduled) && (x.Host == fm.ID || x.Guest == fm.ID) {
+			w.sayFamily(x.Host+x.Guest-fm.ID, "对方家族已解散，预约取消。", colorYellow)
+			w.resetWar(x)
+		}
+	}
 	if i := fam.manorOf(fm); i >= 0 {
 		fam.manors[i] = manorState{}
 		fam.saveKV("manors", fam.manors)
 	}
+	fm.offer = nil
 	for _, m := range fm.Members {
 		if m == nil {
 			continue
 		}
 		delete(fam.byChar, m.ID)
-		delete(fam.change, m.ID)
 		if m.ID != e.char.ID {
 			fam.say(m.ID, "你已经退出家族或家族已经不存在了！", colorYellow)
 			fam.resync(m.ID, true)
@@ -284,7 +293,7 @@ func (w *World) fmCheckMember(e *entity, f []string) {
 	case fmDutyNone:
 		fm.Members[slot] = nil
 		delete(fam.byChar, t.ID)
-		delete(fam.change, t.ID)
+		fm.cancelLeaderOffer(t.ID)
 		fm.recount()
 		fam.save(fm)
 		fam.say(t.ID, fmt.Sprintf("%s已经将你踢出家族了！", e.char.Name), colorRed)
@@ -338,7 +347,7 @@ func (w *World) fmDetail(e *entity, f []string) {
 			return
 		}
 		e.client.Send(&proto.FamilyMsg{Text: strings.Join([]string{"S", "D", strconv.Itoa(fmInt(f, 4)), strconv.Itoa(fm.ID),
-			fmEscape(fm.Name), fmEscape(fm.leader().Name), strconv.Itoa(fm.LeaderFace), fmEscape(fm.PetName), fm.PetAttr,
+			fmEscape(fm.Name), fmEscape(fm.leader().Name), strconv.Itoa(fm.LeaderFace), fmEscape(fm.PetName), w.familyGuardDisplay(fm),
 			strconv.Itoa(fm.joinNum()), strconv.Itoa(b2i(fm.Accept)), fmEscape(fm.Rule), strconv.Itoa(fm.Sprite), "0"}, "|")})
 	case "D2":
 		fm, _, m := w.fmOf(e)
@@ -426,6 +435,7 @@ func (w *World) fmBank(e *entity, f []string) {
 		e.char.Gold, e.fmc.Bank = cash, bank+amount
 		e.char.Family = e.fmc.String()
 		w.sendStatus(e)
+		w.sendInventory(e)
 		w.saveProgress(e)
 		if amount > 0 {
 			w.sysMsg(e, fmt.Sprintf("存入%d到家族银行个人帐户。", amount), colorWhite)
@@ -451,6 +461,7 @@ func (w *World) fmBank(e *entity, f []string) {
 		fm.Gold += amount
 		w.fam.save(fm)
 		w.sendStatus(e)
+		w.sendInventory(e)
 		w.saveProgress(e)
 	}
 }
@@ -540,24 +551,33 @@ func (w *World) fmLeaderChange(e *entity, fm *family, slot int, m *fmMember, f [
 		if t == nil || t.Name != fmField(f, 4) || !t.formal() || !t.Event || fam.online[t.ID] == nil {
 			return
 		}
-		fam.change[t.ID] = e.char.ID
-		text := fmEscape(e.char.Name) + "|" + strconv.Itoa(slot)
-		fam.tell(t.ID, func(w2 *World, o *entity) { w2.fmWindow(o, "fmleaderask", 0, seqNone, text) })
+		// CHAR_WORKLEADERCHANGE 双方只对应当前一次让位。H5 原样回传
+		// 询问窗口的数字，使用流水号避免同一人再次获邀时旧答复生效。
+		offer := &leaderOffer{leader: m.ID, candidate: t.ID, number: strconv.FormatUint(uint64(fam.nextOffer), 10)}
+		fam.nextOffer = (fam.nextOffer + 1) & 0x7fffffff // 8.5 的答复编号是有符号 int
+		fm.offer = offer
+		text := fmEscape(e.char.Name) + "|" + offer.number
+		fam.tell(t.ID, func(w2 *World, o *entity) {
+			defer w2.famLock()()
+			if fm.offer == offer && fam.online[o.char.ID] == w2 {
+				w2.fmWindow(o, "fmleaderask", 0, seqNone, text)
+			}
+		})
 	case "A":
-		leaderID, ok := fam.change[e.char.ID]
-		delete(fam.change, e.char.ID)
-		if !ok {
+		offer := fm.offer
+		if offer == nil || offer.candidate != m.ID || len(f) != 6 || (f[3] != "0" && f[3] != "1") || f[5] != offer.number {
 			return
 		}
 		ld := fm.leader()
-		if ld.ID != leaderID {
+		if ld.ID != offer.leader || ld.Name != fmField(f, 4) || fam.online[ld.ID] == nil || fam.online[m.ID] != w {
 			return
 		}
-		if fmInt(f, 3) != 1 {
+		fm.offer = nil
+		if f[3] == "0" {
 			fam.window(ld.ID, "\n对不起！对方不愿意接受！")
 			return
 		}
-		if !m.formal() || slot <= 0 {
+		if !m.formal() || slot <= 0 || checkLeaderQ(e) != 0 {
 			fam.say(ld.ID, "族长让位失败！", colorYellow)
 			w.sysMsg(e, "族长让位失败！", colorYellow)
 			return
@@ -568,7 +588,7 @@ func (w *World) fmLeaderChange(e *entity, fm *family, slot int, m *fmMember, f [
 		fm.LeaderFace, fm.PetName, fm.PetAttr = e.char.Face, "", ""
 		fam.save(fm)
 		w.clearGuard(e)
-		w.fmMessage(e, "\n恭喜你！你已经是新任的族长了。\n请好好的努力吧！\n对了～记得请先到村长家的家族管理员选择\n新的家族守护兽，否则家族将会被解散唷！")
+		w.fmMessage(e, "\n恭喜你！你已经是新任的族长了。\n请到家族管理员的家族列表，\n选择自己的家族，重新指定守护兽。")
 		w.famSync(e)
 		fam.window(ld.ID, fmt.Sprintf("\n辛苦你了！你已经将族长的位子交给%s了。", e.char.Name))
 		fam.tell(ld.ID, func(w2 *World, o *entity) {

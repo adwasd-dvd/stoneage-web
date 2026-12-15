@@ -46,7 +46,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 		if x.Kind == battle.Capture && x.Actor == ft.slot && x.Target >= 0 && x.Target < len(ft.b.F) &&
 			e.aiActor != nil && e.aiActor.resident != nil {
 			run, target := e.aiActor.resident.script, ft.b.F[x.Target]
-			if run != nil && run.entryID == residentCaptureScript.ID && target != nil && target.Level == 1 && target.Name == run.catchNames {
+			if run.huntTarget(target) {
 				run.huntAttempts++
 			}
 		}
@@ -84,8 +84,10 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			w.recordAssistGoalCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))
 			if e.aiActor != nil && e.aiActor.resident != nil {
-				if run := e.aiActor.resident.script; run != nil && run.entryID == residentCaptureScript.ID &&
-					p.GetLevel == 1 && t.Name == run.catchNames {
+				if p.Level == 1 && p.CommissionID == 0 && ft.backupCaptureAttempts == 0 {
+					e.aiActor.resident.freshCapture = p
+				}
+				if run := e.aiActor.resident.script; p.GetLevel == 1 && run.huntTarget(t) {
 					run.huntCaught = true
 				}
 			}
@@ -105,7 +107,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if x.Target == ft.slot || ft.pet < 0 || e.pets.Pets[ft.pet] == nil {
 				e.metamo = nil
 			} else {
-				e.metamo = &metamoState{sprite: e.pets.Pets[ft.pet].Sprite, until: w.now().Add(time.Duration(x.Damage) * time.Second), body: e.inv[data.SlotBody]}
+				e.metamo = &metamoState{sprite: w.petSprite(e.pets.Pets[ft.pet]), until: w.now().Add(time.Duration(x.Damage) * time.Second), body: e.inv[data.SlotBody]}
 			}
 		case x.Kind == battle.Attack && x.Result == battle.Roared && (x.Actor == ft.slot+5 || x.Target == ft.slot+5):
 			w.sysMsg(e, x.Name+"被吼声吓跑了！", colorYellow)

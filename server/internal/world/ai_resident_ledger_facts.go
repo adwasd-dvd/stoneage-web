@@ -10,6 +10,7 @@ import (
 // These are current-world quotes. An empty option means the gap is evidence
 // for planning or script revision only. Contract outputs describe expectations.
 type residentLedgerPlanningFacts struct {
+	Training   *residentTrainingFact      `json:"trainingPreparation,omitempty"`
 	Encounters bool                       `json:"encountersEnabled"`
 	DropRate   float64                    `json:"dropRate"`
 	ExpRate    float64                    `json:"expRate"`
@@ -158,7 +159,7 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 		switch {
 		case p.Unavailable != "" || p.Goal != nil && !w.aiActors.goalSegments:
 			fact.Executor = "unavailable"
-		case w.residentSharedAssistProgram(p):
+		case w.residentUsesSharedExecutor(e, p):
 			fact.Executor = "shared_assist"
 		case p.Goal != nil:
 			fact.Executor = "unavailable"
