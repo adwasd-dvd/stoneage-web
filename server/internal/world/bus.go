@@ -324,6 +324,7 @@ func (w *World) busBoard(p, n *entity) {
 	if b.stone > 0 {
 		p.noteResidentGold("乘坐" + n.name)
 		p.char.Gold -= b.stone
+		w.sendInventory(p) // H5 reads the fare balance from Inventory.Gold.
 		w.sendStatus(p)
 		w.sysMsg(p, fmt.Sprintf("支付了%d Stone！", b.stone), colorYellow)
 		w.saveProgress(p)
