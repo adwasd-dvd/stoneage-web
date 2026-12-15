@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"sa/server/internal/proto"
 )
 
 func TestClientProfessionBattleSeams(t *testing.T) {
@@ -232,6 +235,30 @@ battle.chooseTarget = (mode, dead, onPick) => {
 hit = "";
 assert.equal(professionMenu(battle, ui, {}), true);
 assert.deepEqual(sent.slice(4), [["profession", 21, 1], "profession"]);
+// Hunter skill 55 uses slot zero and the default single-enemy mode.
+// Exercise the wire representation, including omitted zero fields.
+battle.sent = false;
+battle.me = 0;
+battle.fighters.set(10, {mp: 0});
+battle.professionSkills = [JSON.parse(process.argv[2])];
+f.mp = 30;
+hit = "battle-profession";
+professionMenu(battle, ui, {});
+hit = "profession-pick-0";
+professionMenu(battle, ui, {});
+assert.equal(battle.professionPick.name, "加工");
+battle.chooseTarget = (mode, dead, onPick) => {
+  assert.equal(mode, 9);
+  assert.equal(dead, false);
+  onPick(10);
+};
+hit = "";
+professionMenu(battle, ui, {});
+assert.deepEqual(sent.slice(6), [["profession", 10, 0], "profession"]);
+syncProfessionBattleMP(battle, {self: {mp: 5}});
+assert.equal(f.mp, 30);
+battle.queue.shift()();
+assert.equal(f.mp, 5);
 const fieldCommands = [];
 const menu = {
   ui, rects: [], statusPage: 2,
@@ -252,7 +279,11 @@ professionFieldWindow(menu, {});
 assert.equal(menu.statusPage, 0);
 
 `
-		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession).CombinedOutput(); err != nil {
+		crafting, err := json.Marshal(proto.ProfessionBattleSkill{Name: "加工", Mp: 25})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession, string(crafting)).CombinedOutput(); err != nil {
 			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)
 		}
 	}
