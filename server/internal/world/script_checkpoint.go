@@ -156,8 +156,27 @@ type residentScriptResume struct {
 // interpreter: a recruited team, a craft order, a capture hunt, freight with
 // its account, and a run that already lost a battle.
 func residentScriptCheckpointable(run *residentScriptRun) bool {
-	return run != nil && run.script != nil && run.entryID != "" && run.recruitment == nil && run.craftTask == nil &&
-		run.arrival == nil && run.entryID != residentCaptureScript.ID && !residentFreightProgram(run.entryID) && run.deaths == 0
+	return residentCheckpointExclusion(run) == ""
+}
+
+func residentCheckpointExclusion(run *residentScriptRun) string {
+	switch {
+	case run == nil || run.script == nil || run.entryID == "":
+		return "缺少脚本信息"
+	case run.deaths != 0:
+		return "途中战斗倒下"
+	case run.recruitment != nil:
+		return "组队状态无法续接"
+	case run.craftTask != nil:
+		return "制作订单无法续接"
+	case run.arrival != nil:
+		return "到站后的行动无法续接"
+	case run.entryID == residentCaptureScript.ID:
+		return "捕捉过程无法续接"
+	case residentFreightProgram(run.entryID):
+		return "货运账目无法随断点恢复"
+	}
+	return ""
 }
 
 // residentScriptCheckpoint records where the run stands now, or nil when the
@@ -253,14 +272,19 @@ func (w *World) suspendExpiredTransport(e *entity, run *residentScriptRun) bool 
 // pauses the resident (#657). It reports false when the run cannot be kept;
 // the caller then ends it as before.
 func (w *World) suspendResidentScript(e *entity, reason string) bool {
+	return w.trySuspendResidentScript(e, reason) == ""
+}
+
+// Return the actual refusal at decision time, including near the retry cutoff.
+func (w *World) trySuspendResidentScript(e *entity, reason string) string {
 	r := e.aiActor.resident
 	run := r.script
-	if !w.residentScriptProgressing(run) {
-		return false // a stuck run ends as before instead of coming back stuck
+	if why := w.residentPauseExclusion(run); why != "" {
+		return why
 	}
 	cp := w.residentScriptCheckpoint(e, run, true)
 	if cp == nil {
-		return false
+		return "脚本步骤信息不完整"
 	}
 	r.scriptCheckpoint = cp
 	w.aiActors.scriptResume.Suspended++
@@ -271,7 +295,7 @@ func (w *World) suspendResidentScript(e *entity, reason string) bool {
 	e.aiActor.goal = ""
 	w.aiActors.activeScriptTrials--
 	w.saveAIActor(e)
-	return true
+	return ""
 }
 
 // residentCheckpointProblem names why a checkpoint cannot continue, or ""
@@ -444,10 +468,12 @@ type residentScriptResumeStats struct {
 	HandedBack uint64 `json:"handed_back"`
 }
 
-// residentScriptProgressing reports a checkpointable run that was not
-// blocked or retrying lately. Only such a run keeps a checkpoint; a stuck
-// one is ended at the pause as before (#657).
-func (w *World) residentScriptProgressing(run *residentScriptRun) bool {
-	return residentScriptCheckpointable(run) &&
-		(run.blockedAt.IsZero() || !w.now().Before(run.blockedAt.Add(residentScriptBlockedWindow)))
+func (w *World) residentPauseExclusion(run *residentScriptRun) string {
+	if why := residentCheckpointExclusion(run); why != "" {
+		return why
+	}
+	if !run.blockedAt.IsZero() && w.now().Before(run.blockedAt.Add(residentScriptBlockedWindow)) {
+		return "近期遇阻，暂缓重试"
+	}
+	return ""
 }

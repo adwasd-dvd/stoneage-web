@@ -757,8 +757,14 @@ func (w *World) removeAIActor(p *aiActorProfile) {
 			w.pauseResidentTraining(e)
 			p.resident.training.despawned = false
 		}
-		if p.resident != nil && p.resident.script != nil && (p.retiring || !w.suspendResidentScript(e, "居民下线")) {
-			w.finishResidentScript(e, "居民下线", false)
+		if p.resident != nil && p.resident.script != nil {
+			why := "居民即将离任"
+			if !p.retiring {
+				why = w.trySuspendResidentScript(e, "居民下线")
+			}
+			if why != "" {
+				w.finishResidentScriptWithNote(e, "居民下线", false, "，未保存断点（"+why+"）")
+			}
 		}
 		if p.resident != nil {
 			w.releaseResidentSharedAssist(p)

@@ -665,6 +665,11 @@ func (w *World) residentReachedHeroIsland(e *entity, run *residentScriptRun) boo
 }
 
 func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
+	w.finishResidentScriptWithNote(e, reason, complete, "")
+}
+
+// Keep the history note out of the ledger's reason classifier.
+func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete bool, note string) {
 	r := e.aiActor.resident
 	run := r.script
 	run.handBackInterpreterHelp()
@@ -737,7 +742,7 @@ func (w *World) finishResidentScript(e *entity, reason string, complete bool) {
 		reason += fmt.Sprintf(" · 赶路遇敌 %d 场、目标区遇敌 %d 场、出现目标 %d 场、执行捕捉 %d 次",
 			run.huntTravelBattles, run.huntBattles, run.huntSightings, run.huntAttempts)
 	}
-	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason)
+	w.recordAIProfile(e.aiActor, kind, run.script.Title+" · "+reason+note)
 	if !complete {
 		// A paused quest or script is not offered again by the decision
 		// point for a while: in the #570 replay one native quest that could
