@@ -74,6 +74,7 @@ func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text str
 
 type residentNPCResult struct {
 	npc, text, refused string
+	handIn             *Pet // valid only during the current resident activity dialogue
 }
 
 func (p *entity) rememberResidentNPC(n *entity, text string) {
@@ -189,7 +190,7 @@ func (w *World) answerNpcWindow(charID, npcID, seq, button int, data string) {
 		return
 	}
 	// 文字窗口只认窗口上有的按钮（原版不检查，OK 窗口回传"是"也会照"是"处理）
-	if (win.kind == "message" || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
+	if (win.kind == "message" || win.kind == "widemessage" && win.exchange != nil || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
 		return
 	}
 	n := w.floors[p.floor][npcID]
