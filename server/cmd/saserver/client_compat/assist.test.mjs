@@ -1713,7 +1713,12 @@ test("sea pass cancellation keeps movement and sends no order", (t) => {
   const assist = Object.create(FieldAssist.prototype);
   assist.host = { takeMovement() { commands.push("move"); }, controlTask(cmd) { commands.push(cmd); } };
   assist.render = () => {};
-  for (const id of ["assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df"]) {
+  for (const id of [
+    "assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df",
+    "s2-ec2677588d7b", "s2-9cefd2582c82", "s2-8c65816a0118",
+    "s2-76629b01e337", "s2-d7e9a1734fec", "s2-4904dee9c8af",
+    "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
+  ]) {
     commands.length = 0;
     const route = { id, title: "南岛海底关卡通行", goldBudget: 300 };
     globalThis.confirm = text => { assert.match(text, /单人.*300 石币.*取消将不启动/); return false; };

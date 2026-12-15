@@ -43,11 +43,15 @@ var seaPasses = map[string]seaPassSpec{
 	},
 }
 
-func isSeaPass(id string) bool { _, ok := seaPasses[id]; return ok }
+func isSeaPass(id string) bool { _, ok := seaPasses[canonicalSeaPass(id)]; return ok }
 
 // The old script's 确定 is not a general authorization to answer Yes.
 // Match the exact approach, NPC action, destination and native tariff.
 func (w *World) loadSeaPass(p *activities.Script) {
+	if _, ok := villageCrossings[p.ID]; ok {
+		w.loadVillageCrossing(p)
+		return
+	}
 	spec, ok := seaPasses[p.ID]
 	if !ok || p.Category != "任务" || p.Unavailable != "" || p.Composite() || p.Goal != nil ||
 		fmt.Sprintf("%x", experienceSourceVersion(p)) != spec.source {
@@ -80,6 +84,7 @@ func residentGatePaid(fees map[string]time.Time, key string, now time.Time) bool
 }
 
 func (w *World) canPaySeaPass(e *entity, id string) bool {
+	id = canonicalSeaPass(id)
 	if e.aiActor == nil {
 		return e.char.Gold >= seaPassFare
 	}
@@ -94,6 +99,11 @@ func (w *World) canPaySeaPass(e *entity, id string) bool {
 }
 
 func (w *World) seaPassGate(e, n *entity, id string) bool {
+	return w.seaPassReplyAllowed(e, n, id, false)
+}
+
+func (w *World) seaPassReplyAllowed(e, n *entity, id string, manual bool) bool {
+	id = canonicalSeaPass(id)
 	spec, ok := seaPasses[id]
 	if !ok {
 		return false
@@ -102,7 +112,14 @@ func (w *World) seaPassGate(e, n *entity, id string) bool {
 	if f == nil || !w.game.Tiles.Walkable(f, spec.dest[0], spec.dest[1]) {
 		return false
 	}
-	return e.floor == 40 && e.party == nil && spec.matchesGate(n) && chebyshev(e, n) == 1
+	if e.floor != 40 || e.party != nil || !spec.matchesGate(n) {
+		return false
+	}
+	// WarpMan permits replying a step away from the original window.
+	if manual {
+		return chebyshev(e, n) <= 2
+	}
+	return chebyshev(e, n) == 1
 }
 
 func (spec seaPassSpec) matchesGate(n *entity) bool {
@@ -117,12 +134,26 @@ func (spec seaPassSpec) matchesGate(n *entity) bool {
 // Only the pinned, single-destination WarpMan may take this path.
 // A resident snapshot already stores cash and position together.
 func (w *World) settleSeaPass(p, n *entity, passID string) {
+	_, crossing := villageCrossings[passID]
+	passID = canonicalSeaPass(passID)
 	spec := seaPasses[passID]
 	if p.aiActor == nil {
 		// As for a depot purchase, wait for the ordered commit before
 		// changing the live character. A failed write leaves the gate unpaid.
 		id, gold, dir := p.char.ID, p.char.Gold-seaPassFare, p.dir
+		var raw string
+		var cursor int
+		if crossing {
+			raw, cursor = w.paidCrossingCheckpoint(p, spec)
+			if raw == "" {
+				p.refuseResidentNPC("无法保留过关断点，尚未扣款")
+				return
+			}
+		}
 		err := w.savePassage(func(ctx context.Context) error {
+			if crossing {
+				return w.db.SavePaidCrossing(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir, assistCheckpointKey(int(id)), raw)
+			}
 			return w.db.SavePaidPassage(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir)
 		})
 		if err == context.DeadlineExceeded {
@@ -133,6 +164,14 @@ func (w *World) settleSeaPass(p, n *entity, passID string) {
 			w.log.Warn("保存南岛通行失败", "err", err)
 			p.refuseResidentNPC("无法保存过关位置，尚未扣款")
 			return
+		}
+		if crossing {
+			p.assistCheckpointStored = true
+			// The automatic gate handler advances and accounts after this callback.
+			if !p.assistTask.answering {
+				p.assistTask.training.step = cursor
+				p.assistTask.training.budget = 0
+			}
 		}
 	} else {
 		// Share the physical gate and approach cooldowns with training routes.

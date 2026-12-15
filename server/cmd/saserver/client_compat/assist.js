@@ -1415,7 +1415,12 @@ export class FieldAssist {
     const craftBudget = chosen.goldBudget > 0 ? `采购最多 ${chosen.goldBudget} 石币。` : "";
     const confirmCraft = !!chosen.craft && confirm(`${craftTravel}${craftBudget}会消耗 ${chosen.craft} 并加工一次。继续？`);
     if (chosen.craft && !confirmCraft) return null;
-    const seaPass = ["assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df"].includes(chosen.id);
+    const seaPass = [
+      "assa-1145098d514b", "assa-bb8ccc8a4e6c", "assa-75b26f4d29df",
+      "s2-ec2677588d7b", "s2-9cefd2582c82", "s2-8c65816a0118",
+      "s2-76629b01e337", "s2-d7e9a1734fec", "s2-4904dee9c8af",
+      "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
+    ].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
     const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(seaPass
       ? `单人通过南岛海底关卡需要支付 ${chosen.goldBudget} 石币。确认出发？取消将不启动脚本。`

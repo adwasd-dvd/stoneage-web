@@ -320,12 +320,21 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
+	manualCrossing := false
 	var seaID string
 	if p.assistTask != nil && p.assistTask.answering && p.assistTask.training != nil && p.assistTask.training.destination.script != nil {
 		seaID = p.assistTask.training.destination.script.ID
 	}
+	// A player may answer the reviewed gate manually while the assist is
+	// waiting. Persist the same spent budget and onward cursor in that case.
+	if task := p.assistTask; seaID == "" && p.aiActor == nil && task != nil && task.training != nil && task.training.budget == seaPassFare {
+		if cross, ok := villageCrossings[task.start.ID]; ok && seaPasses[cross.pass].matchesGate(n) {
+			seaID = task.start.ID
+			manualCrossing = true
+		}
+	}
 	sea := isSeaPass(seaID)
-	if sea && (win.cost != seaPassFare || !w.seaPassGate(p, n, seaID) || !w.canPaySeaPass(p, seaID)) {
+	if sea && (win.cost != seaPassFare || !w.seaPassReplyAllowed(p, n, seaID, manualCrossing) || !w.canPaySeaPass(p, seaID)) {
 		return
 	}
 	var residentToll string

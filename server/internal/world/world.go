@@ -360,6 +360,11 @@ func (w *World) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			for _, e := range w.players {
+				if e.aiActor == nil && e.assistTask != nil {
+					if _, ok := villageCrossings[e.assistTask.start.ID]; ok {
+						w.keepAssistCheckpoint(e)
+					}
+				}
 				w.save(e)
 				w.saveProgress(e)
 			}

@@ -249,6 +249,11 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 			p = &approved
 		}
 		trial := residentScriptTrialReady(p) && !hasManualSegment(p, byID)
+		// Only the pinned crossing compiler has replaced the source pause with
+		// a native gate. Ordinary pauses still need a human.
+		if _, ok := villageCrossings[p.ID]; ok {
+			trial = w.importedAssistRoutes[p.ID].program == p && w.residentSharedAssistProgram(p) && residentTrialInstructions(p, true)
+		}
 		w.aiActors.scripts[p.ID] = p
 		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
 			w.aiActors.activityScripts[p.Code[0][1]] = p
@@ -581,6 +586,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	if isSeaPass(program.ID) {
 		if !w.residentScriptTripReady(e, program) {
+			if _, ok := villageCrossings[program.ID]; ok {
+				return "请单人到出发村，留足补给后另备 300 石币通行费。"
+			}
 			return "须单人在南岛海底关卡，留足补给后有 300 石币可用。"
 		}
 		if w.startResidentSharedAssist(e, program.ID, program.Title) {

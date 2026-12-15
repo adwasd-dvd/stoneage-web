@@ -326,6 +326,10 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 }
 
 func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination) (*playerAssistTask, assistTaskResult) {
+	return w.startAssistDestinationAt(e, command, goal, planned, false)
+}
+
+func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, paidCrossing bool) (*playerAssistTask, assistTaskResult) {
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -428,7 +432,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if training {
 		var budget int
-		if destination.script != nil && isSeaPass(destination.script.ID) {
+		if !paidCrossing && destination.script != nil && isSeaPass(destination.script.ID) {
 			if !command.ConfirmGold || command.GoldLimit < seaPassFare {
 				return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认通行费 300 石币")
 			}
@@ -439,7 +443,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 				return nil, task.rejectStart(e, assistReasonUnavailable, "请先离队，关卡仅允许单人通行")
 			}
 		}
-		if destination.script != nil && command.ConfirmGold {
+		if !paidCrossing && destination.script != nil && command.ConfirmGold {
 			budget = destination.script.TravelBudget
 			if playerTrainingFeather(e, destination) > 0 || destination.craft != nil {
 				budget = max(0, min(command.GoldLimit, e.char.Gold))
@@ -459,7 +463,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			task.training.step = 0
 		}
 		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil
-		if code, detail := w.script2StartBlock(e, destination, anyway); code != "" {
+		if code, detail := w.script2StartBlock(e, destination, anyway); !paidCrossing && code != "" {
 			return nil, task.rejectStart(e, code, detail)
 		}
 		if anyway && playerSpaceAdvice(e, destination) && w.freeBagSlots(e) < destination.script.MinFreeBag {
@@ -638,6 +642,14 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 		if state == "stopped" && task.reason == "" {
 			task.reason = assistReasonFailed
 		}
+		if _, cross := villageCrossings[task.start.ID]; cross && state == "done" && e.aiActor == nil && task.training != nil && task.training.budget == 0 {
+			if err := w.finishPaidCrossing(e); err != nil {
+				w.pausePlayerAssistTaskFor(e, assistReasonPath, "已到村，终点存档未完成，保留已付费断点。请稍后点继续。")
+				return
+			}
+			e.assistCheckpointStored = false
+			e.assistOffer = nil
+		}
 		if t := task.training; state == "done" && t != nil && t.destination.program != nil && t.entryItems != nil {
 			minutes := w.now().Sub(t.entryAt).Minutes()
 			if !playerAssistTransport(t.destination) {
@@ -648,6 +660,9 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 			}
 		}
 		task.sendStatus(e, state, reason, true)
+		if _, ok := villageCrossings[task.start.ID]; ok && e.aiActor == nil && e.assistCheckpointStored && e.assistOffer == nil {
+			w.discardAssistCheckpoint(e)
+		}
 		e.assistTask = nil
 		if task.after != nil {
 			if original := task.after.resume; isResident(e) && original != nil {

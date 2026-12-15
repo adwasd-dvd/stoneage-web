@@ -26,16 +26,17 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
-	entity         *entity
-	task           *playerAssistTask
-	care           careKind
-	id, title      string
-	dreamObjective string
-	startedAt      time.Time
-	pausedAt       time.Time
-	closed         bool
-	afterSupply    *residentActivityReturn
-	lastResult     assistTaskResult
+	entity            *entity
+	task              *playerAssistTask
+	care              careKind
+	id, title         string
+	dreamObjective    string
+	crossingObjective string
+	startedAt         time.Time
+	pausedAt          time.Time
+	closed            bool
+	afterSupply       *residentActivityReturn
+	lastResult        assistTaskResult
 }
 
 // residentSharedAssistHandback is what the plan layer learns when a task is
@@ -191,6 +192,12 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		w.closeResidentSharedAssist(e.aiActor, run, why)
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
+		}
+		if run.crossingObjective != "" {
+			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
+				w.resumeTravelObjective(e, run.crossingObjective, false)
+			}
+			return true
 		}
 		if run.dreamObjective != "" {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) && w.carryingDreamLight(e) {

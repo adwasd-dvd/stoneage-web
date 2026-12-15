@@ -55,6 +55,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			}
 			resume.RouteHash = assistPlanRouteHash(t.destination)
 		}
+		if _, ok := villageCrossings[id]; ok {
+			resume.RouteHash = assistPlanRouteHash(task.training.destination)
+		}
 		if resume.Command.ConfirmGold {
 			resume.Command.GoldLimit = max(0, min(resume.Command.GoldLimit, task.training.budget))
 		}
@@ -204,6 +207,8 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if _, ok := villageCrossings[cp.Assist.Command.ID]; ok {
+		task, outcome = w.restartVillageCrossing(e, cp)
 	} else {
 		// A changed route must not reinterpret a saved cursor as permission
 		// to skip a newly inserted pause. Old unordered cursors may be -1.
@@ -231,7 +236,17 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		w.presentAssistCheckpoint(e, cp) // the refusal named what to prepare; offer 继续 again
 		return
 	}
-	clear()
+	// Keep the paid cursor durable through repeated reconnects. A crash
+	// before the next logout must not lose the walk or restore a fare.
+	if _, ok := villageCrossings[cp.Program]; ok && task.training != nil && task.training.budget == 0 {
+		e.assistOffer = nil
+		e.assistCheckpointStored = true
+		// A position save can be newer than the last checkpoint. Use the
+		// native route's current-map lookup for the remaining walking steps.
+		task.training.strictOrder = false
+	} else {
+		clear()
+	}
 	task.resumed = cp
 	detail := fmt.Sprintf("从断点第 %d 步继续", cp.Step)
 	if t := task.training; t != nil {
