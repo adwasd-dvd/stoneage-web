@@ -118,6 +118,8 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	occupiedPaused  bool
+	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
 	bridgeAttempted bool
 	arrival         *arrivalJob
 	experienceDraft *experienceScriptDraft
@@ -351,6 +353,11 @@ func (w *World) stepResidentScript(e *entity) bool {
 		}
 		if w.suspendExpiredTransport(e, run) {
 			return true // yield this turn without starting another activity
+		}
+		if !run.occupiedSince.IsZero() {
+			run.occupiedPaused = true
+			w.finishResidentScript(e, "途经点有玩家停留，本次带路时段结束", false)
+			return false
 		}
 		outcome := w.observeResidentScriptOutcome(e)
 		useful := outcome.QuestChanged
@@ -934,6 +941,7 @@ func (r *residentScriptRun) call(script *activities.Script, pc int) bool {
 }
 
 func (r *residentScriptRun) advance() {
+	r.occupiedSince = time.Time{}
 	if r.retryFrame == r.residentScriptFrame {
 		r.retryFrame, r.retries = residentScriptFrame{}, 0
 	}
