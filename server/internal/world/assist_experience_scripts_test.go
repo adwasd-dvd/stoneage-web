@@ -102,8 +102,8 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		checkExpiry := func(buyer *entity) {
 			t.Helper()
 			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
-			defer func() { lesson.verified = verified }()
-			lesson.verified = w.now().Add(time.Second - experienceScriptLifetime)
+			expires := w.now().Add(time.Second)
+			lesson.verified = expires.Add(-experienceScriptLifetime)
 			var task *playerAssistTask
 			if isResident(buyer) {
 				hold, reply := w.holdResidentAssist(buyer, command, lesson.program.Title)
@@ -118,9 +118,20 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 					t.Fatalf("player refused valid lesson: %s", reply.Detail)
 				}
 				task = run
-				expiry := w.now().Add(time.Second)
-				w.now = func() time.Time { return expiry }
+				w.now = func() time.Time { return expires }
 				w.stepCareSupply(buyer, task)
+			}
+			// Checkout uses one message for several causes. Isolate expiry by
+			// restoring only the verification time at the same checkout tick.
+			if !w.now().Equal(expires) || w.experienceScriptUsable(lesson) {
+				t.Fatalf("expected unusable lesson at expiry, got time offset %v", w.now().Sub(expires))
+			}
+			lesson.verified = verified
+			if !w.experienceScriptUsable(lesson) {
+				t.Fatal("lesson still unusable after restoring verification time")
+			}
+			if result := task.result(); result.Reason != assistReasonFailed || result.Detail != "经验、商店报价或可用预算已变化，请重新核对" {
+				t.Fatalf("unexpected expiry feedback: %+v", result)
 			}
 			if task.state != "stopped" || buyer.assistTask != nil || buyer.char.Gold != gold || w.countItem(buyer, spec.Item) != 0 {
 				t.Fatalf("expired order did not stop cleanly: %+v", task.result())
@@ -296,6 +307,9 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("shadow mode exposed an executable lesson")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("shared supply verification intercepted %d world panics", n)
+	}
 }
 
 func TestExperienceScriptStatus(t *testing.T) {
