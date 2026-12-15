@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -120,28 +121,49 @@ func (w *World) tickPig(e *entity, minute bool) {
 	c.Pig -= 10
 }
 
+// Validate the full pool before drawing. Keep repeated IDs as separate tickets.
+func (w *World) petBoxEnemies(def *data.ItemDef) []*data.Enemy {
+	if def == nil || def.UseFunc != "ITEM_MysteriousGift" || def.Field == 1 || w.game.Battle == nil {
+		return nil
+	}
+	parts := strings.Split(def.Argument, "|")
+	n, err := strconv.Atoi(parts[0])
+	count := min(n, 20)
+	if err != nil || count <= 0 || len(parts) <= count {
+		return nil
+	}
+	enemies := make([]*data.Enemy, 0, count)
+	for _, id := range parts[1 : count+1] {
+		num, err := strconv.Atoi(id)
+		if err != nil || num <= 0 {
+			return nil
+		}
+		enemy := w.game.Battle.Enemies[num]
+		if enemy == nil || w.game.Battle.Temps[enemy.TempNo] == nil || enemy.LvMin > enemy.LvMax {
+			return nil
+		}
+		enemies = append(enemies, enemy)
+	}
+	return enemies
+}
+
 func (w *World) mysteriousGift(e *entity, slot int, def *data.ItemDef) {
-	p := strings.Split(def.Argument, "|")
-	n := min(20, data.Atoi(p[0]), len(p)-1)
-	if n <= 0 || w.game.Battle == nil {
+	enemies := w.petBoxEnemies(def)
+	if len(enemies) == 0 {
+		w.sysMsg(e, "宠物礼物内容无法确认，未消耗。", colorYellow)
 		return
 	}
 	if e.pets.free() < 0 {
 		w.sysMsg(e, "宠物已满！！", colorYellow)
 		return
 	}
-	en := w.game.Battle.Enemies[data.Atoi(p[1+w.rnd.IntN(n)])]
-	if en == nil {
-		return
-	}
-	pet := w.petFromEnemy(en)
+	pet := w.petFromEnemy(enemies[w.rnd.IntN(len(enemies))])
 	pet.bindMarefiaOwner(e.char.ID)
 	w.addPet(e, pet)
 	w.recordAIProfile(e.aiActor, "道具领宠", "使用 "+def.Name+" 获得 "+pet.Name)
 	w.sysMsg(e, "拿到"+pet.Name, colorYellow)
 	w.useUp(e, slot)
-	w.petsChanged(e)
-	w.itemsChanged(e)
+	w.feedChanged(e)
 }
 
 func (w *World) useLuck(e *entity, slot int, def *data.ItemDef) {
