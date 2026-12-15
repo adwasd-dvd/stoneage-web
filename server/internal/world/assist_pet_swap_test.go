@@ -176,14 +176,20 @@ func TestAssistSwapsOnLowLoyaltyAndAfterAFall(t *testing.T) {
 // the reserve out before the next battle.
 func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
 	w, _, _ := setup(t)
-	id, a, b, _, _, client := petSwapOwner(t, w, "swapdown", proto.AssistConfig{PetSwapDown: true})
+	id, a, b, _, now, client := petSwapOwner(t, w, "swapdown", proto.AssistConfig{PetSwapDown: true})
+	// Hold the periodic assist tick until we can observe the fall.
+	w.Do(func() { w.players[id].assist.petSwap.last = *now })
 	winWithFallenPet(t, w, id, a, client)
 	w.Do(func() {
 		e := w.players[id]
+		*now = now.Add(petSwapCooldown)
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != b {
-			t.Fatalf("the reserve should go out after the fall: battle=%d", e.pets.Battle)
+			t.Errorf("the reserve should go out after the fall: battle=%d", e.pets.Battle)
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during replacement")
+	}
 }
 
 func TestAssistRetriesFallenPetWhenStandbyReturns(t *testing.T) {
@@ -200,15 +206,19 @@ func TestAssistRetriesFallenPetWhenStandbyReturns(t *testing.T) {
 		if e.assist.petSwap.fallen != e.pets.Pets[active] || !e.assist.petSwap.last.IsZero() {
 			t.Error("no replacement should keep the fall pending without starting cooldown")
 		}
-	})
 
-	w.PetState(id, reserve, "standby")
-	w.Do(func() {
-		e := w.players[id]
+		// Keep the periodic assist tick from running between these two operations.
+		if !w.requestPetState(e, reserve, "standby") {
+			t.Error("could not restore standby")
+			return
+		}
 		if !w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride || e.assist.petSwap.fallen != nil {
 			t.Errorf("retry: battle=%d ride=%d pending=%t", e.pets.Battle, e.pets.Ride, e.assist.petSwap.fallen != nil)
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during retry")
+	}
 	if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != reserve || pets.Ride != ride {
 		t.Fatalf("unexpected retry receipt: %+v", pets)
 	}
@@ -217,30 +227,40 @@ func TestAssistRetriesFallenPetWhenStandbyReturns(t *testing.T) {
 func winWithFallenPet(t *testing.T, w *World, id, a int, client *fakeClient) {
 	t.Helper()
 	foeSlot := battle.EnemySlot(0)
+	tiger := petByTemp(t, w.game, 193)
+	entered := false
 	w.Do(func() {
 		e := w.players[id]
-		foe := enemyFighter(w, petByTemp(t, w.game, 193), 1, foeSlot)
+		foe := enemyFighter(w, tiger, 1, foeSlot)
 		foe.HP, foe.Tactics = 1, "gu:1"
 		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 		ft := e.fight
 		if ft == nil || ft.pet != a {
-			t.Fatal("expected the battle pet to enter")
+			return
 		}
+		entered = true
 		ft.b.F[ft.slot+5].HP = 0
 		player := ft.b.F[ft.slot]
 		player.FixAtk, player.FixQuick = 2000, 2000
 	})
+	if !entered {
+		t.Fatal("expected the battle pet to enter")
+	}
 	w.BattleCommand(id, "attack", foeSlot, -1)
 	w.BattlePetCommand(id, -1, -1)
 	if end, ok := find[*proto.BattleEnd](client.take()); !ok || end.Result != "win" {
 		t.Fatalf("expected victory: %+v", end)
 	}
+	var fallen bool
+	var hp int
 	w.Do(func() {
 		e := w.players[id]
-		if e.assist.petSwap.fallen != e.pets.Pets[a] || e.pets.Pets[a].HP != 1 {
-			t.Fatalf("the fall should be remembered: fallen=%v hp=%d", e.assist.petSwap.fallen != nil, e.pets.Pets[a].HP)
-		}
+		fallen = e.assist.petSwap.fallen == e.pets.Pets[a]
+		hp = e.pets.Pets[a].HP
 	})
+	if !fallen || hp != 1 {
+		t.Fatalf("the fall should be remembered: fallen=%v hp=%d", fallen, hp)
+	}
 }
 
 func TestResidentUsesTheSameAutomaticPetSwap(t *testing.T) {
