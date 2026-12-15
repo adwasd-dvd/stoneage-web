@@ -283,6 +283,7 @@ export function saveSettings() {`,
 		`this.lines.slice(0, 4).forEach`, `this.lines.slice(0, 10).forEach`,
 	)
 	family, menus = patchFamilyBank(family, menus)
+	family = patchFamilySchedule(family)
 	main, menus, pets := patchPetWindow(client, main, menus)
 	// Match the canned skill return button when closing the slot picker with Escape.
 	petshop, _ := fs.ReadFile(client, "dist/petshop.js")
