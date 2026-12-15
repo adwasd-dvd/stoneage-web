@@ -489,3 +489,32 @@ func TestArrivalTravelDuration(t *testing.T) {
 	}
 	check(20 * time.Minute)
 }
+
+func TestArrivalTravelThreshold(t *testing.T) {
+	// With a minute reserved for arrival, only the 241st walk exceeds
+	// the default budget. Waiting for a map does not count as walking.
+	code := [][]string{{"waitmap", "100"}}
+	for range 241 {
+		code = append(code, []string{"walkpos", "1", "2"})
+	}
+	check := func(id, category string, walks, minutes int, want time.Duration) {
+		t.Helper()
+		p := &activities.Script{ID: id, Category: category, Code: code[:walks+1], RunMinutes: minutes}
+		if got := residentScriptDuration(p); got != want {
+			t.Errorf("%s %s with %d walks and RunMinutes=%d: got %v, want %v", id, category, walks, minutes, got, want)
+		}
+	}
+	for id, target := range arrivalTargets {
+		category, other := "素材", "抓宠"
+		if target.pet != "" {
+			category, other = other, category
+		}
+		check(id, category, 240, 0, 5*time.Minute)
+		check(id, category, 241, 0, 301*time.Second)
+		check(id, category, 241, 2, 2*time.Minute)
+		check(id, other, 241, 0, 5*time.Minute)
+	}
+	for _, category := range []string{"抓宠", "素材"} {
+		check("unknown", category, 241, 0, 5*time.Minute)
+	}
+}
