@@ -933,7 +933,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		goal := residentCounter(offer.shop)
 		if !goal.reached(e.x, e.y) {
 			waypoint := w.residentActivityWaypoint(e, step)
-			if waypoint.x != step.Target.At[0] || waypoint.y != step.Target.At[1] {
+			if waypoint.x != route.At[0] || waypoint.y != route.At[1] {
 				goal = waypoint
 			}
 			w.walkAIResident(e, goal)

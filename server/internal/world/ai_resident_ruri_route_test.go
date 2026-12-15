@@ -74,3 +74,40 @@ func TestPlayerRuriRouteFromIsland(t *testing.T) {
 			used: []int{2698, 2699}, guardFloors: []int{21009, 21014}},
 	})
 }
+
+func TestPlayerRuriRouteFromVillage(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "ruri-mobile-player", 200, 140, 1007)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		w.Rules.EncounterRate = 0
+		e.char.Level = 70
+		e.setEventDone(4)
+		e.setEventNow(39)
+		w.addItem(e.inv, w.newItem(game.Items[2699]))
+		plan, ok := playerAssistPlan("quest:ruri-cave")
+		if !ok {
+			t.Error("missing Ruri plan")
+			return
+		}
+		step, ok := w.nativeActivityStep(e, plan)
+		if !ok || !step.Target.Mobile || step.Blocked != "" {
+			t.Error("expected mobile contact")
+			return
+		}
+		npc := w.learnedExchangeNPC(step.Target)
+		if npc == nil {
+			t.Error("missing diary NPC")
+			return
+		}
+		w.exMoveNpc(npc, 200, 115, 1011)
+		task := &playerAssistTask{plan: plan}
+		e.assistTask = task
+		e.stepTokens = 2
+		w.stepPlayerNativeActivity(e, task, step)
+		if task.goal.x != 115 || task.goal.y != 1011 || e.x >= 140 {
+			t.Errorf("walked away from nearby contact: goal=%+v x=%d", task.goal, e.x)
+		}
+	})
+}
