@@ -122,16 +122,14 @@ func (w *World) settleSeaPass(p, n *entity, passID string) {
 		// As for a depot purchase, wait for the ordered commit before
 		// changing the live character. A failed write leaves the gate unpaid.
 		id, gold, dir := p.char.ID, p.char.Gold-seaPassFare, p.dir
-		finished := make(chan error, 1)
-		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-		defer cancel()
-		select {
-		case w.saves <- func() { finished <- w.db.SavePaidPassage(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir) }:
-		case <-ctx.Done():
+		err := w.savePassage(func(ctx context.Context) error {
+			return w.db.SavePaidPassage(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir)
+		})
+		if err == context.DeadlineExceeded {
 			p.refuseResidentNPC("存档繁忙，尚未扣款")
 			return
 		}
-		if err := <-finished; err != nil {
+		if err != nil {
 			w.log.Warn("保存南岛通行失败", "err", err)
 			p.refuseResidentNPC("无法保存过关位置，尚未扣款")
 			return
