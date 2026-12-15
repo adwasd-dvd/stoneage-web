@@ -553,6 +553,12 @@ func TestResidentGoldCaptureRetryAfterPatrol(t *testing.T) {
 	})
 }
 
+func TestResidentGoldCaptureReloadAfterPatrol(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{
+		autonomous: true, rolled: true, continueRolls: true, naturalReload: true, retryReload: true, savePatrol: true,
+	})
+}
+
 func TestResidentGoldCaptureRetriesAfterReload(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retryReload: true})
 }
@@ -606,6 +612,7 @@ type goldCaptureCase struct {
 	retry         bool
 	retryReload   bool
 	naturalReload bool
+	savePatrol    bool
 	fullHealth    bool
 	trainedPet    bool
 	mercy         bool
@@ -622,7 +629,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if catalog == "" {
 		t.Skip("requires the generated script catalog")
 	}
-	// Drive all three worlds manually. A running first world can tick after
+	// Drive all worlds manually. A running first world can tick after
 	// Flush and overwrite the next world's save of the same resident.
 	game := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "capture.db"))
@@ -1158,11 +1165,12 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		t.Fatal("missing post-counter save or capture ring on reload")
 	}
 	checkGoldCaptureCredit(t, e, want)
-	if counterDir >= 0 {
+	resumeHunt := func() {
+		t.Helper()
 		r := e.aiActor.resident
 		cp := r.scriptCheckpoint
 		if cp == nil || cp.Program != goldCaptureScriptID || !reloaded.resumeResidentScript(e) {
-			t.Fatal("could not resume the saved gold hunt after the counter")
+			t.Fatal("could not resume the saved gold hunt")
 		}
 		run := r.script
 		x, y := e.x, e.y
@@ -1184,6 +1192,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		checkGoldCaptureCredit(t, e, 0)
 	}
+	if counterDir >= 0 {
+		resumeHunt()
+	}
 	if scenario.naturalReload {
 		// The fixture's starter pet would fall twice and end this hunt early.
 		// Keep all four patrol encounters natural before any controlled retry.
@@ -1193,6 +1204,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		if selected < 0 || reloaded.petAt(e, selected) == nil {
 			t.Fatal("missing selected pet before patrol")
 		}
+		selectedTemplate := reloaded.petAt(e, selected).TempNo
 		escaped := 0
 		for tick := 0; tick < 900 && escaped < 4; tick++ {
 			counterTime = counterTime.Add(time.Second)
@@ -1224,6 +1236,28 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			t.Fatalf("escaped %d non-target encounters", escaped)
 		}
 		checkGoldCaptureCredit(t, e, 0)
+		if scenario.savePatrol {
+			// Distinguish this save from the earlier post-counter checkpoint.
+			patrolDir := (counterDir + 1) % 8
+			e.dir = patrolDir
+			reloaded.saveAIActor(e)
+			if !reloaded.Flush(8 * time.Second) {
+				t.Fatal("patrol save did not flush")
+			}
+			reloaded, e = reload()
+			if e.dir != patrolDir || !reloaded.hasItem(e, 20259) {
+				t.Fatal("missing patrol save or ring on reload")
+			}
+			if pet := reloaded.petAt(e, selected); e.pets.Battle != selected || pet == nil || pet.TempNo != selectedTemplate {
+				t.Fatal("patrol reload changed the selected pet")
+
+			}
+			checkGoldCaptureCredit(t, e, 0)
+			resumeHunt()
+			if e.aiActor.resident.script.catchNames != run.catchNames {
+				t.Fatal("patrol reload changed capture target")
+			}
+		}
 	}
 	if scenario.retryReload {
 		run := e.aiActor.resident.script
@@ -1284,7 +1318,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	// Re-read the observed ledger before another observation can repair it.
 	_, saved := reload()
 	if saved.dir != wantDir {
-		t.Fatalf("second reload direction = %d, want %d from explicit save", saved.dir, wantDir)
+		t.Fatalf("final reload direction = %d, want %d from explicit save", saved.dir, wantDir)
 	}
 	checkGoldCaptureCredit(t, saved, want)
 }
