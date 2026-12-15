@@ -581,10 +581,14 @@ func checkGateRoundTrip(t *testing.T, pause string) {
 						slots := w.aiActors.activeScriptTrials
 						w.aiActors.activeScriptTrials = 6
 						cp, x, y := r.scriptCheckpoint, e.x, e.y
+						f.trial.gateProbe = f.now
 						for range 3 {
 							f.step()
 						}
 						w.aiActors.activeScriptTrials = slots
+						if !f.trial.gateProbe.After(f.now) {
+							t.Error("busy checkpoint suppressed the due route check")
+						}
 						if cp == nil || r.scriptCheckpoint != cp || r.script != nil || e.x != x || e.y != y {
 							t.Error("moved away from a checkpoint while waiting for a script slot")
 							return

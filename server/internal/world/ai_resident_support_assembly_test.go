@@ -210,6 +210,16 @@ func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
 			t.Error("combined support did not qualify for the original training route")
 			return
 		}
+		if !outdoors {
+			r.training.gateBounces = 4
+			r.training.gateHoldState = residentGateStateOf(e)
+			r.training.gateRecheck = now.Add(12 * time.Minute)
+			r.training.gateProbe = now.Add(45 * time.Second)
+			if e.party != nil || w.stepResidentGateHold(e) {
+				t.Error("gate hold intercepted the approach to the first helper")
+				return
+			}
+		}
 		for range 40 {
 			if r.supportAssembly == nil {
 				break
