@@ -547,6 +547,12 @@ func TestResidentGoldCaptureNaturalReload(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, naturalReload: true})
 }
 
+func TestResidentGoldCaptureRetryAfterPatrol(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{
+		autonomous: true, rolled: true, continueRolls: true, naturalReload: true, retryReload: true,
+	})
+}
+
 func TestResidentGoldCaptureRetriesAfterReload(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, continueRolls: true, retryReload: true})
 }
@@ -1180,9 +1186,13 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	}
 	if scenario.naturalReload {
 		// The fixture's starter pet would fall twice and end this hunt early.
-		// No injected groups or HP changes after the counter and reload.
+		// Keep all four patrol encounters natural before any controlled retry.
 		r := e.aiActor.resident
 		run := r.script
+		selected := e.pets.Battle
+		if selected < 0 || reloaded.petAt(e, selected) == nil {
+			t.Fatal("missing selected pet before patrol")
+		}
 		escaped := 0
 		for tick := 0; tick < 900 && escaped < 4; tick++ {
 			counterTime = counterTime.Add(time.Second)
@@ -1201,6 +1211,9 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				reloaded.tryResolve(ft.room)
 				if e.fight == nil && ft.b.F[ft.slot].Escaped {
 					escaped++
+					if e.pets.Battle != selected {
+						t.Fatalf("escape %d changed battle pet from %d to %d", escaped, selected, e.pets.Battle)
+					}
 				}
 			}
 			if r.script != run || r.returning || !reloaded.hasItem(e, 20259) {
