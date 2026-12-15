@@ -162,24 +162,28 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Error("buyer budget shortfall counted against the shared lesson or moved money")
 		}
 		human.char.Gold = savedGold
-		run, result := w.startAssistTask(human, command)
-		if run == nil {
-			t.Fatalf("native panel task was refused: %s", result.Detail)
-		}
-		before := human.char.Gold
-		playerNow := w.now()
-		w.now = func() time.Time { return playerNow }
-		for range 60 {
-			if human.assistTask == nil {
-				break
+		buyAsPlayer := func(version *experienceScript) {
+			t.Helper()
+			run, result := w.startAssistTask(human, command)
+			if run == nil || run.experienceScript != version {
+				t.Fatalf("native panel task was refused: %s", result.Detail)
 			}
-			human.stepTokens = 2
-			w.tickPlayerAssistTasks()
-			playerNow = playerNow.Add(time.Second)
+			before := human.char.Gold
+			playerNow := w.now()
+			w.now = func() time.Time { return playerNow }
+			for range 60 {
+				if human.assistTask == nil {
+					break
+				}
+				human.stepTokens = 2
+				w.tickPlayerAssistTasks()
+				playerNow = playerNow.Add(time.Second)
+			}
+			if run.result().State != assistTaskCompleted || before-human.char.Gold != spec.Price || w.countItem(human, spec.Item) != 1 {
+				t.Fatal("player did not receive precisely the confirmed native purchase")
+			}
 		}
-		if run.result().State != assistTaskCompleted || before-human.char.Gold != spec.Price || w.countItem(human, spec.Item) != 1 {
-			t.Fatal("player did not receive precisely the confirmed native purchase")
-		}
+		buyAsPlayer(lesson)
 		if _, result := w.startAssistTask(human, command); result.Reason != assistReasonUnavailable {
 			t.Fatal("player could buy a second feather despite having the required item")
 		}
@@ -307,6 +311,37 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		want.Player.Rejected, want.Resident.Rejected = 1, 2
 		if w.experienceUsage != want {
 			t.Errorf("receipt totals after replacing lesson: %+v", w.experienceUsage)
+		}
+		// Both buyers can afford the same item at the same counter. Only
+		// the version ID distinguishes a stale confirmation from a new one.
+		human.inv = &inventory{}
+		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) || w.countItem(e, spec.Item) != 0 {
+			t.Fatal("expected the resident back at the counter without a feather")
+		}
+		humanGold, residentGold := human.char.Gold, e.char.Gold
+		if task, reply := w.startAssistTask(human, command); task != nil || reply.Reason != assistReasonUnknownTask {
+			t.Fatalf("player stale confirmation: %+v", reply)
+		}
+		if hold, reply := w.holdResidentAssist(e, command, lesson.program.Title); hold != nil || reply.Reason != assistReasonUnknownTask {
+			t.Fatalf("resident stale confirmation: %+v", reply)
+		}
+		if human.char.Gold != humanGold || e.char.Gold != residentGold || w.countItem(human, spec.Item) != 0 || w.countItem(e, spec.Item) != 0 || w.experienceUsage != want {
+			t.Fatal("stale confirmations changed balances, items or checkout totals")
+		}
+		command.ID = revised.program.ID
+		buyAsPlayer(revised)
+		hold, reply := w.holdResidentAssist(e, command, revised.program.Title)
+		if hold == nil || hold.task.experienceScript != revised {
+			t.Fatalf("resident could not use revision: %+v", reply)
+		}
+		runResidentSupply(t, w, e)
+		if e.assistTask != nil || residentGold-e.char.Gold != spec.Price || w.countItem(e, spec.Item) != 1 {
+			t.Fatal("expected one resident purchase on the revised lesson")
+		}
+		want.Player.Purchased++
+		want.Resident.Purchased++
+		if w.experienceUsage != want || revised.purchases != 2 || lesson.purchases != 2 {
+			t.Fatalf("post-revision totals: %+v, revised %d, previous %d", w.experienceUsage, revised.purchases, lesson.purchases)
 		}
 		current := w.now()
 		w.now = func() time.Time { return current.Add(experienceScriptLifetime) }
