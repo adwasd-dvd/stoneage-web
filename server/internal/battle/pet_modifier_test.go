@@ -57,7 +57,7 @@ func TestNativeMagicPetModifiers(t *testing.T) {
 					t.Fatalf("bad group %+v", ev)
 				}
 			}
-			if again := cast(); len(again) != 1 || again[0].Result != MagicFail {
+			if again := cast(); len(again) != n || again[0].Result != MagicHit {
 				t.Fatal("refreshed", again)
 			}
 			for k := 0; k <= tc.turns; k++ {
@@ -101,17 +101,22 @@ func TestMagicPetSharesProfessionSlots(t *testing.T) {
 		b.setMagicPet(pet, Command{Skill: &data.Skill{Target: 2, Option: opt}}, &ev)
 	}
 	cast("3|30|TGH")
-	if len(ev) != 1 || ev[0].Result != MagicFail {
+	if len(ev) != 2 || ev[0].Result != MagicHit || ev[1].Result != MagicHit {
 		t.Fatal("overlap", ev)
 	}
 	pet.skillDuck = 0
 	cast("3|30|TGH")
-	if len(ev) != 2 || ev[0].Target != 5 || ev[1].Stat != 39 {
+	if len(ev) != 3 || ev[0].Target != 0 || ev[1].Target != 5 || ev[2].Stat != 39 || ev[2].Target != 5 {
 		t.Fatal("partial", ev)
 	}
 	cast("3|10|STR")
-	if len(ev) != 1 || ev[0].Result != MagicFail {
+	if len(ev) != 2 || ev[0].Result != MagicHit || ev[1].Result != MagicHit {
 		t.Fatal("stacked", ev)
+	}
+	ev = nil
+	b.useProfessionAssist(pet, Command{ProfessionSkill: &data.ProfessionSkill{ID: 35}, ProfessionRank: 1}, &ev)
+	if pet.professionModifiers[professionDefenseMod] != (professionModifier{-12, 3}) || pet.professionModifiers[professionAttackMod] != (professionModifier{22, 3}) {
+		t.Fatal("profession did not replace pet effect", pet.professionModifiers)
 	}
 	ally.HP--
 	pet.HP--

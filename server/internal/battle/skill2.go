@@ -777,10 +777,9 @@ func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 			*ev = append(*ev, e)
 			continue
 		}
-		if mod < 0 || turns <= 0 || t.skillDuck > 0 || t.hasStatModifier() {
+		if mod < 0 || turns <= 0 {
 			continue
 		}
-		t.professionModifiers[mod] = professionModifier{nums, turns}
 		*ev = append(*ev, b.skillEffect(f, t, s, MagicHit, sprStatus))
 	}
 	if len(*ev) == first {
@@ -791,7 +790,13 @@ func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 	// Keep magic hits together. Each BD popup is a separate client step.
 	if mod >= 0 {
 		for _, hit := range (*ev)[first:] {
-			b.F[hit.Target].showProfessionModifier(38+mod, nums, ev)
+			// BATTLE_MagicEffect includes everyone. Only eligible targets get BD.
+			t := b.F[hit.Target]
+			if t.skillDuck > 0 || t.hasStatModifier() {
+				continue
+			}
+			t.professionModifiers[mod] = professionModifier{nums, turns}
+			t.showProfessionModifier(38+mod, nums, ev)
 		}
 	}
 }
