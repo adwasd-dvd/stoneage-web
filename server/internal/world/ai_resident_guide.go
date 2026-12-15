@@ -80,6 +80,9 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 	if len(b.guide) == 0 {
 		return nil
 	}
+	if notes := rebirthGuideFor(o); len(notes) > 0 {
+		return notes
+	}
 	current := o.Goal + " " + o.Reason
 	if o.ActiveScript != nil {
 		current += " " + o.ActiveScript.Title

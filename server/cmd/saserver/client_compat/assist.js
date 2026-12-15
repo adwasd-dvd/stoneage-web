@@ -479,18 +479,30 @@ function scriptAvailability(entry) {
 
 // Presentation only. The server's ID, eligibility, costs and progress remain authoritative.
 const rebirthSteps = new Map([
-  ["quest:adult-rite", ["成人仪式", "成人礼（成人仪式）", "成年礼"]],
-  ["quest:elemental-caves", ["转生四洞", "四大精灵洞窟连做", "四洞 四大洞 四大洞穴 自动解四洞"]],
+  ["quest:adult-rite", ["成人仪式", "01 成人礼（成人仪式）", "成年礼"]],
+  ["quest:elemental-caves", ["转生四洞", "02 四大精灵洞窟连做", "四洞 四大洞 四大洞穴 自动解四洞"]],
   ["quest:genou-cave", ["转生四洞", "玄黄洞窟（风洞）", "四大洞 风之竖琴 风之洞窟"]],
   ["quest:ruri-cave", ["转生四洞", "琉璃洞窟（地洞）", "四大洞 大地之羽 地之洞窟"]],
   ["quest:shinku-cave", ["转生四洞", "深红洞窟（火洞）", "四大洞 红洞 火之洞窟"]],
   ["quest:hekisei-cave", ["转生四洞", "碧青洞窟（水洞）", "四大洞 蓝洞 碧清 水之洞窟"]],
-  ["native-dark-rebirth", ["漆黑洞穴", "漆黑洞穴连做 · 守护兽到精灵王", "黑洞 漆黑洞窟 人物转生"]],
+  ["native-dark-rebirth", ["漆黑洞穴", "03 漆黑洞穴连做 · 守护兽到精灵王", "黑洞 漆黑洞窟 人物转生"]],
   ["quest:dark-cave-entry", ["漆黑洞穴", "漆黑洞窟 · 入洞", "黑洞"]],
   ["quest:dark-cave-maze", ["漆黑洞穴", "漆黑洞窟 · 迷宫", "黑洞"]],
   ["quest:dark-cave-upper", ["漆黑洞穴", "漆黑洞窟 · 深处", "黑洞"]],
-  ["native-character-rebirth", ["精灵王", "精灵王 · 人物转生", "角色转生"]],
+  ["native-character-rebirth", ["精灵王", "已备好宠物 · 精灵王人物转生", "角色转生"]],
 ]);
+// Navigation only. Never queue a second rebirth or bypass a confirmation.
+const rebirthLinks = new Map([
+  ["quest:adult-rite", [["完成后", "quest:elemental-caves"]]],
+  ["quest:elemental-caves", [["前置", "quest:adult-rite"], ["完成后", "native-dark-rebirth"]]],
+  ["native-dark-rebirth", [["前置", "quest:elemental-caves"], ["也可选", "native-character-rebirth"]]],
+  ["native-character-rebirth", [["缺守护兽", "native-dark-rebirth"]]],
+]);
+
+export function rebirthChoices(id, catalog) {
+  return (rebirthLinks.get(id) || []).filter(([, target]) => catalog.some(e => e.id === target))
+    .map(([role, target]) => ({ target, label: role + " · 查看" + rebirthSteps.get(target)[1] }));
+}
 const rebirthOrder = [...rebirthSteps.keys()];
 const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
 
@@ -1693,6 +1705,10 @@ export class FieldAssist {
       const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
       if (duplicate) element("small", chosen.id, this.catalogDetails);
+      for (const { target, label } of rebirthChoices(chosen.id, this.catalog)) {
+        const link = element("button", label, this.catalogDetails, { type: "button" });
+        link.onclick = () => this.selectCatalogScript(target);
+      }
       element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
       if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
     } else if (this.catalogID === "") {

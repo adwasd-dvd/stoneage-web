@@ -110,6 +110,17 @@ func (w *World) AssistCatalog(charID int) {
 		for i := range entries {
 			w.describeEntryGaps(e, &entries[i])
 			w.describeHekiseiHub(e, &entries[i])
+			entry := &entries[i]
+			switch entry.ID {
+			case "quest:adult-rite":
+				entry.Purpose = rebirthGuide[0].Text
+			case caveCampaignID:
+				entry.Purpose += "。" + rebirthGuide[1].Text
+			case darkChainID:
+				entry.Purpose += " " + rebirthGuide[2].Text + rebirthDeliveryNote(e)
+			case residentRebirthScript.ID:
+				entry.Purpose += "。从吉鲁岛西侧或洞内接续。缺守护兽可改选「漆黑洞穴连做」。" + rebirthDeliveryNote(e)
+			}
 		}
 		slices.SortFunc(entries, func(a, b proto.AssistScript) int {
 			if (a.Reason == "") != (b.Reason == "") {

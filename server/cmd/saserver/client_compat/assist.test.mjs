@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { rebirthChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -2220,4 +2220,18 @@ test("standby priority stays with its character across logout and reset", (t) =>
     [true, [3, 1]], [true, []],
     [true, [0]], [true, []],
   ]);
+});
+
+test("rebirth links offer available prerequisites, next steps and alternatives only", () => {
+  const ids = ["quest:adult-rite", "quest:elemental-caves", "native-dark-rebirth", "native-character-rebirth"];
+  const catalog = ids.map(id => ({id, reason:"条件待补"}));
+  const links = i => rebirthChoices(ids[i], catalog);
+  assert.deepEqual(links(1).map(x => x.target), [ids[0], ids[2]]);
+  assert.match(links(1)[0].label, /前置.*01 成人礼/);
+  assert.match(links(0)[0].label, /02 四大/);
+  assert.match(links(1)[1].label, /03 漆黑/);
+  assert.match(links(2)[1].label, /也可选.*精灵王/);
+  assert.equal(links(3)[0].target, ids[2]);
+  assert.deepEqual(rebirthChoices(ids[0], []), []);
+  assert.deepEqual(rebirthChoices("other", catalog), []);
 });

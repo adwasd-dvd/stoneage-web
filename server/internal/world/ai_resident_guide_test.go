@@ -50,3 +50,24 @@ func TestResidentGuideAddsRelevantExcerptsToModel(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentRebirthGuide(t *testing.T) {
+	b := &AIActorBrain{guide: indexResidentGuide("# 漆黑洞窟\n转生去6楼捉宠\n# 合成\n合成装备")}
+	for _, tc := range []struct{ title, want string }{
+		{"成人仪式", "15 格"}, {"四大精灵洞窟连做", "碧青"}, {"漆黑洞窟迷宫", "12 楼"}, {"精灵王人物转生", "碎片"},
+	} {
+		got := b.residentGuideFor(actorObservation{ActiveScript: &residentScriptBrief{Title: tc.title}})
+		if len(got) != 2 || !strings.Contains(got[0].Text+got[1].Text, tc.want) || strings.Contains(got[0].Text+got[1].Text, "6楼") {
+			t.Errorf("%s %+v", tc.title, got)
+		}
+	}
+	o := actorObservation{Message: "合成", ActiveScript: &residentScriptBrief{Title: "漆黑洞穴连做"}}
+	if got := b.residentGuideFor(o); len(got) != 1 || got[0].Title != "合成" {
+		t.Fatal(got)
+	}
+	for _, msg := range []string{"宠物转生", "伊甸精灵王", "水的守护兽"} {
+		if rebirthGuideFor(actorObservation{Message: msg}) != nil {
+			t.Error(msg)
+		}
+	}
+}

@@ -680,3 +680,31 @@ func TestPlayerAssistExchangesFiveMineOresForNativeCertificate(t *testing.T) {
 		t.Fatal(failure)
 	}
 }
+
+func TestPlayerAssistRebirthGuide(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "guide-panel", fishingVillage, 101, 81)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	for _, trans := range []int{0, 5} {
+		w.Do(func() { w.players[id].char.Trans = trans })
+		w.AssistCatalog(id)
+		want := map[string]string{"quest:adult-rite": "15 格", caveCampaignID: "完成成人礼", darkChainID: "12 楼", residentRebirthScript.ID: "全部魔界之门碎片"}
+		for _, packet := range client.take() {
+			if list, ok := packet.(*proto.AssistCatalog); ok {
+				for _, row := range list.Scripts {
+					if match, ok := want[row.ID]; ok && strings.Contains(row.Purpose, match) {
+						delete(want, row.ID)
+					}
+					if row.ID == darkChainID && strings.Contains(row.Purpose, sixthPrep) != (trans == 5) {
+						t.Error(row.Purpose)
+					}
+				}
+			}
+		}
+		if len(want) > 0 {
+			t.Fatal(want)
+		}
+	}
+}
