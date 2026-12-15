@@ -512,6 +512,13 @@ func TestResidentChoosesGoldCaptureResumesAfterFullRoster(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true, restoreRoom: true})
 }
 
+func TestResidentChoosesGoldCaptureWithMercyAfterFullRoster(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{
+		autonomous: true, fillOnArrival: true, restoreRoom: true,
+		rolled: true, trainedPet: true, mercy: true,
+	})
+}
+
 func TestResidentChoosesGoldCaptureRetriesAfterFullRosterAndCounter(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{
 		autonomous: true, fillOnArrival: true, restoreRoom: true,
