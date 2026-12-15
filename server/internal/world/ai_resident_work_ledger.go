@@ -965,7 +965,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	w.releaseResidentWorkBlocks(e, l, work)
 	if res := l.Resume; res != nil {
 		switch {
-		case !now.Before(res.Deadline):
+		case !now.Before(res.Deadline) || w.staleFundedActivity(res, now):
 			stats.ResumeFailed++
 			if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
 				x.Status, x.Pause = residentWorkWaiting, "打断后没能接回"
@@ -1103,7 +1103,11 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranking, nil) {
 		return
 	}
-	e.aiActor.resident.intent.Until = now.Add(residentLedgerResumeIntent)
+	until := now.Add(residentLedgerResumeIntent)
+	if res.fundedActivity() && res.Deadline.Before(until) {
+		until = res.Deadline
+	}
+	e.aiActor.resident.intent.Until = until
 	w.aiActors.workLedgerStats.ResumeApplied++
 }
 

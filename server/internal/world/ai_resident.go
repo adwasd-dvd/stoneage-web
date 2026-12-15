@@ -864,6 +864,18 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(bid.Quest) {
 			return false
 		}
+		// Only a scored dispatch carrying the selected script can claim
+		// a new savings goal. Cover the interpreter, full trial slots and
+		// the village counter without arming a quote or a controller walk.
+		if p := w.aiActors.activityScripts[bid.Quest]; p != nil && bid.Script == p.ID {
+			r := e.aiActor.resident
+			before := r.earnGoal
+			defer func() {
+				if g := r.earnGoal; g != nil && g != before && r.script == nil && g.For == residentLedgerQuestTitle(bid.Quest) {
+					w.rememberFundedStart(e, p, bid.Quest, g.For, &scriptShortfall{Kind: shortfallGold, Need: g.Target, Detail: g.For + "：出发资金不足"})
+				}
+			}()
+		}
 		if program := w.aiActors.activityScripts[bid.Quest]; program != nil &&
 			w.aiActors.activeScriptTrials < 6 && w.startResidentActivityScript(e, program, bid.Quest) {
 			return true

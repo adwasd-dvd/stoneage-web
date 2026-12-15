@@ -238,9 +238,6 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 		if remedies, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil {
 			w.commitResidentGoldGap(e, plan.Title, blocked)
 			w.noteResidentScriptSkip(e, program, blocked)
-			if prepare {
-				w.rememberFundedStart(e, program, id, plan.Title, blocked)
-			}
 			return false
 		} else if len(remedies) > 0 {
 			if !prepare {

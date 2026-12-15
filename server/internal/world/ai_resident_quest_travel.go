@@ -167,9 +167,6 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 	quote, ok := w.residentQuestTravelQuote(e, plan)
 	if quote.goldGap != nil {
 		w.commitResidentGoldGap(e, plan.Title, quote.goldGap)
-		if p := w.aiActors.activityScripts[plan.ID]; p != nil && r.script == nil {
-			w.rememberFundedStart(e, p, plan.ID, plan.Title, quote.goldGap)
-		}
 		return false
 	}
 	if !ok && quote.needsBagSpace && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (e.char.Trans > 0 || plan.ID == "genou-cave" && e.eventNow(plan.Event)) && e.floor == fishingVillage {

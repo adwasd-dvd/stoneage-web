@@ -464,6 +464,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 					return
 				}
 				res.Key, res.Bid = residentBidWorkKey(bid), bid
+				if b.earnStartUntil.Before(res.Deadline) {
+					res.Deadline = b.earnStartUntil
+				}
 				res.Entry = 0 // a script entry cannot stand in for its parent quest
 				if x := l.find(residentTierShort, res.Key); x != nil {
 					if residentWorkClosed(x.Status) {
@@ -499,6 +502,20 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 	}
 }
 
+// Normal native frames carry only a quest ID. A funded start pins both
+// IDs and retains its original deadline even while another resume runs.
+func (res *residentWorkResume) fundedActivity() bool {
+	return res.Bid.Goal == "quest" && res.Bid.Quest != "" && res.Bid.Script != "" && res.Key == residentLedgerQuestKey+res.Bid.Quest
+}
+
+func (w *World) staleFundedActivity(res *residentWorkResume, now time.Time) bool {
+	if !res.fundedActivity() {
+		return false
+	}
+	p := w.aiActors.activityScripts[res.Bid.Quest]
+	return !now.Before(res.Deadline) || p == nil || p.ID != res.Bid.Script || w.aiActors.scripts[p.ID] != p
+}
+
 // promoteResidentWorkResume picks up the next queued goal once the pending
 // resume is settled; its window starts now.
 func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
@@ -508,7 +525,14 @@ func (w *World) promoteResidentWorkResume(e *entity, l *residentWorkLedger, now 
 		w.aiActors.workLedgerStats.ResumeFailed++
 		return
 	}
-	res.Since, res.Deadline, res.Tries, res.NextTry = now, now.Add(residentLedgerResumeWindow), 0, time.Time{}
+	if w.staleFundedActivity(&res, now) {
+		w.failResidentWorkResume(l, res, "筹款任务已变更或接回超时")
+		return
+	}
+	if !res.fundedActivity() {
+		res.Deadline = now.Add(residentLedgerResumeWindow)
+	}
+	res.Since, res.Tries, res.NextTry = now, 0, time.Time{}
 	l.Resume = &res
 	if w.residentLedgerMode() == residentLedgerOn {
 		w.applyResidentWorkResume(e, l, now)
@@ -578,6 +602,12 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	// resume queued here is known before any filler is considered.
 	for i := 0; i < len(l.Blocked); {
 		b := &l.Blocked[i]
+		// An outbound receipt may still fund a return load. Don't count
+		// that cash as available for the quest until freight settles.
+		if b.earnQuest != "" && now.Before(b.earnStartUntil) && (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) {
+			i++
+			continue
+		}
 		if !b.Released.IsZero() {
 			// A ten-minute retry releases the block, not the longer savings
 			// goal. Observe late funding without extending the block or
@@ -638,7 +668,14 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if other == "" && r.intent.Goal != "" && now.Before(r.intent.Until) {
 				other = residentBidWorkKey(residentSelectedBid(r.intent))
 			}
-			if other != "" && other != b.Key && (b.earnQuest == "" || other != residentLedgerQuestKey+b.earnQuest) {
+			// Even in shadow mode, the native activity and its script
+			// describe one goal, not a switch to another livelihood.
+			sameQuest := false
+			if b.Reason == residentBlockGold && strings.HasPrefix(other, residentLedgerQuestKey) {
+				p := w.aiActors.activityScripts[strings.TrimPrefix(other, residentLedgerQuestKey)]
+				sameQuest = p != nil && b.Key == "script:"+p.ID
+			}
+			if other != "" && other != b.Key && !sameQuest {
 				b.Switched = true
 				stats.SwitchedAfterBlock++
 			}
@@ -878,7 +915,7 @@ func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, titl
 		if bid.Goal != "script" || bid.Script != p.ID {
 			return
 		}
-	} else if bid.Goal != "quest" || bid.Quest != quest || (bid.Script != "" && bid.Script != p.ID) ||
+	} else if bid.Goal != "quest" || bid.Quest != quest || bid.Script != p.ID ||
 		residentLedgerSelfResuming(quest) || w.aiActors.activityScripts[quest] != p {
 		return
 	}
