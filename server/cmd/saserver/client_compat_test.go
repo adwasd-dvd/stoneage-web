@@ -170,19 +170,20 @@ const assert = require("node:assert/strict");
 const sent = [], warnings = [];
 let answer;
 const app = {net:{send: m=>sent.push(m)},confirm:(m,f)=>{warnings.push(m);answer=f},message:m=>warnings.push(m)};
-const item={slot:53,guard:"g",pile:1,necklace:[0,2,0,0]};
+const item={slot:53,guard:"g",necklaceId:"i",pile:1,necklace:[0,2,0,0]};
 const inventory={items:[item]};
 const pet={slot:2,level:73,marefia:true,ext:{alloc:[50,48,50,50]},feedGuard:"p"};
 const pets={pets:[pet]};
 useFieldItem(53,3);
-assert.equal(sent.pop().guard,"g:1:p");
+assert.equal(sent.pop().guard,"g:i:1:p");
 for(const [level,match,mods] of [[74,true,[2,2,0,0]],[73,false,[2,2,0,0]],[73,true,[2,0,0,0]],[73,true,[-1,2,0,0]],[73,true,[2,2,0,0]]]){
   pet.level=level;pet.marefia=match;item.necklace=mods;answer=null;
   useFieldItem(53,3);answer(false);assert.equal(sent.length,0);
 }
 useFieldItem(53,3);pet.feedGuard="new";answer(true);assert.equal(sent.length,0);
 useFieldItem(53,3);item.guard="new";answer(true);assert.equal(sent.length,0);
-useFieldItem(53,0);answer(true);assert.equal(sent.pop().guard,"new:1:self");
+useFieldItem(53,3);item.necklaceId="j";answer(true);assert.equal(sent.length,0);
+useFieldItem(53,0);answer(true);assert.equal(sent.pop().guard,"new:j:1:self");
 let asked=false;
 globalThis.window={confirm:()=>{asked=true;return false}};
 useFieldItem(53,3,"new",true);assert(asked);assert.equal(sent.length,0);

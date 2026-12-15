@@ -379,6 +379,7 @@ func (w *World) sendInventory(e *entity) {
 			if def.UseFunc == "ITEM_useOtherEditBase" && i >= data.EquipSlots {
 				mods := necklaceMods(it)
 				x.Necklace = mods[:]
+				x.NecklaceID = necklaceID(it)
 			}
 		}
 		if i >= data.EquipSlots {

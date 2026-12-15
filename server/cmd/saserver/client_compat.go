@@ -427,7 +427,7 @@ func patchPetWindow(client fs.FS, main, menus []byte) ([]byte, []byte, []byte) {
 func patchNecklace(main, items []byte) ([]byte, []byte) {
 	updated := replaceClientScript(main, `itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),`, `itemUse: useFieldItem,`)
 	chooser := replaceClientScript(items, `this.itemNo = it.slot;`, `this.pendingItem = it; this.itemNo = it.slot;`, `this.host.use(this.itemNo, r.target);`, `const current = this.item(this.itemNo);
-        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
+        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.necklaceId === this.pendingItem.necklaceId && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
           this.host.use(this.itemNo, r.target);
         }
         this.pendingItem = undefined;`)

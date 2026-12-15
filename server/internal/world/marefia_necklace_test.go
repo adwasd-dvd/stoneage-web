@@ -79,13 +79,22 @@ func TestMarefiaNecklaceGuard(t *testing.T) {
 			}
 			for _, p := range pets.Pets {
 				if p.Slot == page && p.Marefia && p.FeedGuard != "" {
-					guard = fmt.Sprintf("%s:%d:%s", it.Guard, it.Pile, p.FeedGuard)
+					guard = fmt.Sprintf("%s:%s:%d:%s", it.Guard, it.NecklaceID, it.Pile, p.FeedGuard)
 				}
 			}
 		}
 		if guard == "" {
 			t.Fatal("missing feed guard")
 		}
+		var original *Item
+		exChar(w, id, func(e *entity) { original = e.inv[slot]; twin := *original; e.inv[slot] = &twin })
+		w.CheckedItemUse(id, slot, page+1, guard)
+		exChar(w, id, func(e *entity) {
+			if e.inv[slot] == nil || m.Alloc[1] != 49 {
+				t.Error("identical replacement consumed")
+			}
+			e.inv[slot] = original
+		})
 		replacement := *m
 		exChar(w, id, func(e *entity) { e.pets.Pets[page] = &replacement })
 		w.CheckedItemUse(id, slot, page+1, guard)

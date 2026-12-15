@@ -518,7 +518,7 @@ export class ItemWindow {
       if (this.itemNo >= 0) {
         // 道具：送出后关掉选对象的窗口，回到道具窗口（lssproto_ID_send）
         const current = this.item(this.itemNo);
-        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
+        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.necklaceId === this.pendingItem.necklaceId && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
           this.host.use(this.itemNo, r.target);
         }
         this.pendingItem = undefined;

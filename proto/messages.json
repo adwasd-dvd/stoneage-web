@@ -24,7 +24,7 @@
       ["pile", "int"], ["type", "int"], ["field", "int"], ["target", "int"], ["usable", "bool"], ["equip", "int"],
       ["params", "string"], ["damage", "string"],
       ["magic", "string"], ["magicMemo", "string"], ["magicMp", "int"], ["magicField", "int"], ["magicTarget", "int"], ["magicDead", "bool"], ["magicFunc", "string"], ["magicOption", "string"],
-      ["flags", "int"], ["alch", "string"], ["merged", "bool"], ["jigsaw", "string"], ["battleRecovery", "string"], ["battleRecoveryAmount", "int"], ["fieldHPKey", "string?"], ["fieldMPKey", "string?"], ["fieldSpiritKey", "string?"], ["necklace", "int[]?"]],
+      ["flags", "int"], ["alch", "string"], ["merged", "bool"], ["jigsaw", "string"], ["battleRecovery", "string"], ["battleRecoveryAmount", "int"], ["fieldHPKey", "string?"], ["fieldMPKey", "string?"], ["fieldSpiritKey", "string?"], ["necklace", "int[]?"], ["necklaceId", "string?"]],
     "NeedleRecoil": [["damage", "int"], ["petDamage", "int"], ["rideHp", "int"], ["status", "int"],
       ["fall", "bool"], ["dead", "bool"], ["fly", "int"]],
     "BattleEquipment": [["maxMp", "int"], ["fallSprite", "int"], ["ranged", "bool"]],

@@ -878,6 +878,10 @@ func (w *World) tickPlayers() {
 // item guard. Old clients still send a bare guard or no guard.
 var necklaceSeed = maphash.MakeSeed()
 
+func necklaceID(it *Item) string {
+	return strconv.FormatUint(maphash.Comparable(necklaceSeed, it), 16)
+}
+
 func necklaceTargetGuard(slot int, p *Pet) string {
 	key := struct {
 		Pet                   *Pet
@@ -901,7 +905,7 @@ func (w *World) validNecklaceTarget(e *entity, it *Item, target int, extra strin
 		}
 		token = necklaceTargetGuard(target-1, pet)
 	}
-	return extra == strconv.Itoa(it.count())+":"+token
+	return extra == necklaceID(it)+":"+strconv.Itoa(it.count())+":"+token
 }
 
 func petIsMarefia(p *Pet) bool {

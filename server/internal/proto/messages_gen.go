@@ -191,6 +191,7 @@ type InvItem struct {
 	FieldMPKey           string `json:"fieldMPKey,omitempty"`
 	FieldSpiritKey       string `json:"fieldSpiritKey,omitempty"`
 	Necklace             []int  `json:"necklace,omitempty"`
+	NecklaceID           string `json:"necklaceId,omitempty"`
 }
 
 type NeedleRecoil struct {

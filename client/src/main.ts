@@ -1100,13 +1100,13 @@ function useFieldItem(slot: number, target: number, expected?: string, assistPan
   }
   const pet = pets?.pets.find(p => p.slot + 1 === target);
   const token = target === 0 ? "self" : pet?.feedGuard;
-  if (!token || !item.guard) return;
-  const { guard: identity, pile } = item;
-  const guard = [identity, pile, token].join(":");
+  if (!token || !item.guard || !item.necklaceId) return;
+  const { guard: identity, necklaceId, pile } = item;
+  const guard = [identity, necklaceId, pile, token].join(":");
   const send = () => {
     const current = inventory.items.find(i => i.slot === slot);
     const selected = pets?.pets.find(p => p.slot + 1 === target);
-    if (!current || current.guard !== identity || current.pile !== pile ||
+    if (!current || current.guard !== identity || current.necklaceId !== necklaceId || current.pile !== pile ||
         (target !== 0 && selected?.feedGuard !== token)) {
       app.message("项链或目标已变化，请重新选择。");
       return;
