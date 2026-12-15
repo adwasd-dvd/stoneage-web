@@ -169,7 +169,7 @@ const heroGuideBranches = "到英雄岛后，前传没做完就先帮老爷爷�
 // A bare follow-up may refer to the previous clause in this message.
 // Match the entire question so a new destination or goal keeps its own reply.
 var heroGuideFollowup = regexp.MustCompile(
-	`(?:英雄岛前传|寻找失踪的孙女|四颗?圣石(?:委托)?|英雄岛连做)` +
+	`^(?:我(?:已|已经|刚|刚刚)?把?)?(?:英雄岛前传|寻找失踪的孙女|四颗?圣石(?:委托)?|英雄岛连做)` +
 		`(?:已经|刚刚|刚)?(?:做完|做过|完成|接到|接|交完|交|过|跑完)了?[，,。]\s*` +
 		`(?:那我|那|我)?(?:下一步|接下来|然后)(?:该|要)?` +
 		`(?:去哪里|去哪儿?|去?找谁|怎么走|怎么办|怎么做|怎么接|呢)[呢呀啊吗]?[？?。！!]*$`)
