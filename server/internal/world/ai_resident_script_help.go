@@ -25,7 +25,7 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 		plan.Failure = assistReasonNPC
 	case "walkpos", "chmap":
 		plan.Failure = assistReasonPath
-		point, ok := scriptPoint(line[1:])
+		point, ok := run.walkTarget(e.floor, op, line[1:])
 		if !ok || w.game.Floors[e.floor] == nil || !w.game.Floors[e.floor].In(point[0], point[1]) {
 			return assistHelpPlan{}, false
 		}

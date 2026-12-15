@@ -156,7 +156,7 @@ func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHe
 	if t := task.training; t != nil {
 		c.Script, c.Step = playerTrainingID(t.destination), t.step
 		if route := t.destination.script; route != nil && t.step >= 0 && t.step < len(route.Steps) {
-			step := route.Steps[t.step]
+			step := assistWalkTarget(route.Steps[t.step])
 			c.Action, c.TargetFloor, c.Target = step.Action, step.To, step.At
 		}
 	} else if task.journey != nil {
