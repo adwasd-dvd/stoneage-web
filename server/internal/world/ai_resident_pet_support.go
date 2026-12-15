@@ -33,28 +33,8 @@ func (w *World) residentPetHealPower(pet *Pet) int {
 	return amount
 }
 
-func (w *World) residentPetBoxEnemies(def *data.ItemDef) []*data.Enemy {
-	if def == nil || def.UseFunc != "ITEM_MysteriousGift" || def.Field == 1 || w.game.Battle == nil {
-		return nil
-	}
-	parts := strings.Split(def.Argument, "|")
-	count := min(20, data.Atoi(parts[0]), len(parts)-1)
-	if count <= 0 {
-		return nil
-	}
-	enemies := make([]*data.Enemy, 0, count)
-	for _, id := range parts[1 : count+1] {
-		enemy := w.game.Battle.Enemies[data.Atoi(id)]
-		if enemy == nil || w.game.Battle.Temps[enemy.TempNo] == nil || enemy.LvMin > enemy.LvMax {
-			return nil
-		}
-		enemies = append(enemies, enemy)
-	}
-	return enemies
-}
-
 func (w *World) residentPetBoxUsable(def *data.ItemDef) bool {
-	return len(w.residentPetBoxEnemies(def)) != 0
+	return len(w.petBoxEnemies(def)) != 0
 }
 
 func (w *World) residentPetHealingManual(def *data.ItemDef) int {
@@ -68,7 +48,7 @@ func (w *World) residentManualFitsPet(def *data.ItemDef, pet *Pet) bool {
 	if def.ID != 26043 { // T水罐头，说明标注为虎鲸专属
 		return true
 	}
-	for _, enemy := range w.residentPetBoxEnemies(w.game.Items[25833]) { // 虎鲸宠物盒子
+	for _, enemy := range w.petBoxEnemies(w.game.Items[25833]) { // 虎鲸宠物盒子
 		if pet.TempNo == enemy.TempNo {
 			return true
 		}
