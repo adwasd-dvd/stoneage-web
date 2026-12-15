@@ -76,6 +76,7 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 type residentWorkBlock struct {
 	freightFunded  bool
 	earnStartUntil time.Time // selected script awaiting its first purchase
+	earnQuest      string    // native quest that requested this script, valid only during the savings window
 	materialRetry  *arrivalRetry
 	materialTrip   string
 	checkpoint     *residentItemCheckpoint
@@ -359,7 +360,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
-	b.earnStartUntil = time.Time{}
+	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.freightFunded = false
 	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
@@ -455,6 +456,22 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 	if reason == residentBlockGold || reason == residentBlockItem {
 		r := e.aiActor.resident
 		if b := l.block(frame.Key); b != nil {
+			if b.earnQuest != "" {
+				program := w.aiActors.activityScripts[b.earnQuest]
+				bid := residentBid{Goal: "quest", Quest: b.earnQuest, Script: frame.Bid.Script}
+				if reason != residentBlockGold || !now.Before(b.earnStartUntil) || w.residentLedgerMode() != residentLedgerOn ||
+					program == nil || program != w.aiActors.scripts[bid.Script] || w.residentWorkBlocked(e, bid) {
+					return
+				}
+				res.Key, res.Bid = residentBidWorkKey(bid), bid
+				res.Entry = 0 // a script entry cannot stand in for its parent quest
+				if x := l.find(residentTierShort, res.Key); x != nil {
+					if residentWorkClosed(x.Status) {
+						return
+					}
+					res.Entry = x.ID
+				}
+			}
 			res.checkpoint = b.checkpoint
 			if b.freightFunded && now.Before(b.earnStartUntil) {
 				res.freightFunded = true
@@ -844,6 +861,30 @@ func (w *World) deferBlockedResidentBids(e *entity, ranking *[13]residentBid) {
 		return
 	}
 	copy(ranking[:n], append(open, held...))
+}
+
+// Only a selected dispatch, never a quote or a fallback, can ask to
+// return to a program that has not started. Native quests book the price
+// against the script but must return through the quest's normal checks.
+func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, title string, gap *scriptShortfall) {
+	r, now := e.aiActor.resident, w.now()
+	l, goal := r.workLedger, r.earnGoal
+	if gap.Kind != shortfallGold || l == nil || w.residentLedgerMode() != residentLedgerOn || l.fromPreviousLife(e) ||
+		!now.Before(r.intent.Until) || goal == nil || goal.For != title || goal.Target != gap.Need {
+		return
+	}
+	bid := residentSelectedBid(r.intent)
+	if quest == "" {
+		if bid.Goal != "script" || bid.Script != p.ID {
+			return
+		}
+	} else if bid.Goal != "quest" || bid.Quest != quest || (bid.Script != "" && bid.Script != p.ID) ||
+		residentLedgerSelfResuming(quest) || w.aiActors.activityScripts[quest] != p {
+		return
+	}
+	if b := l.block("script:" + p.ID); b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
+		b.earnStartUntil, b.earnQuest = goal.Until, quest
+	}
 }
 
 // noteResidentWorkSkip books a program skipped for a shortfall the resident

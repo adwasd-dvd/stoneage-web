@@ -308,6 +308,12 @@ func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
 	}
 }
 
+func TestFundedHeroEntry(t *testing.T) {
+	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler"} {
+		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
+	}
+}
+
 func checkHeroEntrySupply(t *testing.T, mode string) {
 	t.Helper()
 	w, _, game := setup(t)
@@ -369,6 +375,68 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			return
 		}
+		switch mode {
+		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler":
+			ledgerMode := "on"
+			if mode == "shadow" {
+				ledgerMode = "shadow"
+			}
+			if err := w.EnableResidentWorkLedger(ledgerMode); err != nil {
+				t.Fatal(err)
+			}
+			w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: &residentHeroIslandEntryScript}
+			w.aiActors.scripts = map[string]*activities.Script{residentHeroIslandEntryScript.ID: &residentHeroIslandEntryScript}
+			r := p.resident
+			clock := w.now
+			defer func() { w.now = clock }()
+			now := w.now()
+			w.now = func() time.Time { return now }
+			e.char.Gold = 0
+			w.observeResidentWorkLedger(e)
+			bid := residentBid{Goal: "quest", Quest: plan.ID, Script: residentHeroIslandEntryScript.ID}
+			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			if mode == "backup" {
+				r.intent.Goal = "train"
+			}
+			if w.runResidentScoredAction(e, bid) || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
+				t.Fatal("expected an unfunded quest without purchase")
+			}
+			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
+				t.Fatal("missing pre-start feather budget")
+			}
+			r.intent = residentIntent{}
+			if mode == "reassigned" {
+				delete(w.aiActors.activityScripts, plan.ID)
+			}
+			if mode == "filler" {
+				e.char.Gold = r.earnGoal.Target - 1
+				w.observeResidentWorkLedger(e)
+				b := r.workLedger.block("script:" + bid.Script)
+				if b == nil || b.Filler == nil || r.workLedger.Resume != nil {
+					t.Fatal("no earning action before funding")
+				}
+			}
+			if mode == "lateFunds" {
+				now = now.Add(15 * time.Minute)
+				w.observeResidentWorkLedger(e)
+			}
+			if mode == "expiredGoal" {
+				now = r.earnGoal.Until
+			}
+			e.char.Gold = 100000
+			w.observeResidentWorkLedger(e)
+			next := residentSelectedBid(r.intent)
+			if mode == "backup" || mode == "expiredGoal" || mode == "shadow" || mode == "reassigned" {
+				if r.workLedger.Resume != nil || next.Goal == "quest" || e.char.Gold != 100000 {
+					t.Fatal("unselected or expired quest reclaimed the resident")
+				}
+				return
+			}
+			if r.workLedger.Resume == nil || r.workLedger.Resume.Key != "quest:"+plan.ID || next.Goal != "quest" || next.Quest != plan.ID {
+				t.Fatalf("no funded quest resume: bid=%+v blocks=%+v", next, r.workLedger.Blocked)
+			}
+			start = func() bool { return w.runResidentScoredAction(e, next) }
+		}
 		if !start() || p.resident.sharedAssist == nil || p.resident.script != nil {
 			t.Errorf("expected supply before entry: %+v", p.history)
 			return
@@ -409,7 +477,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				t.Error("stale return restarted the task or paid again")
 			}
 			return
-		case "auto":
+		case "auto", "funded", "lateFunds", "filler":
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			w.stepAIResident(e)
