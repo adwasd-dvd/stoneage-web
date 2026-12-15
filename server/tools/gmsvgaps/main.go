@@ -10,6 +10,8 @@
 // by ID. This mode does not read the C registration table or write game data.
 // Use -manuals instead of -catalog for skill book definitions, spell pools,
 // and species code matches. Training codes alone do not authorize a book.
+// Use -exchanges for ExChangeMan fields by event block and slot. This lists
+// configured alternatives, without simulating eligibility or event selection.
 // Keep the TSV local. Its rows are candidates, not migration instructions.
 package main
 
@@ -36,11 +38,12 @@ func main() {
 	overlay := flag.String("runtime", "", "apply server startup overlays from this reference pack and audit dispatch candidates")
 	catalog := flag.Bool("catalog", false, "compare reference items with startup definitions by ID (requires -data and -runtime)")
 	manuals := flag.Bool("manuals", false, "audit skill books and training codes (requires -data and -runtime)")
+	exchanges := flag.Bool("exchanges", false, "list exchange reward slots and pet hand-ins (requires -data and -runtime)")
 	flag.Parse()
-	if *manuals && *catalog {
-		log.Fatal("choose either -manuals or -catalog")
+	if *manuals && *catalog || *exchanges && (*manuals || *catalog) {
+		log.Fatal("choose one of -manuals, -catalog or -exchanges")
 	}
-	if *catalog || *manuals {
+	if *catalog || *manuals || *exchanges {
 		if *pack == "" || *overlay == "" {
 			flag.Usage()
 			os.Exit(2)
@@ -48,6 +51,12 @@ func main() {
 		g, err := runtimeGame(*pack, *overlay)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if *exchanges {
+			if err := auditExchanges(os.Stdout, g); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 		ref, err := data.LoadReferenceItems(*overlay)
 		if err != nil {
