@@ -55,11 +55,12 @@ func TestPlayerFiveBrothersRewardChoices(t *testing.T) {
 				}
 				w.resumePlayerAssistTask(e, task, "")
 				w.stepPlayerAssistTask(e, task)
+				client.take() // discard the reopened choice menu before selecting
 				w.npcWindowReply(id, 0, menu.Seq, 0, strconv.Itoa(i+1))
 				if e.window == nil || e.window.seq != fiveBrothersConfirmSeq || !w.hasItem(e, 2517) {
 					t.Error("the selection must prompt for confirmation and preserve the crystal")
 				}
-				confirm, ok := find[*proto.NpcWindow](lastOf(client.take()))
+				confirm, ok := find[*proto.NpcWindow](client.take())
 				if !ok || confirm.Seq != fiveBrothersConfirmSeq || !strings.Contains(confirm.Text, reward.pet) {
 					t.Error("missing selected reward confirmation")
 				} else if strings.Contains(confirm.Text, "主线无需交宠") != (reward.petTemplate == 95) || strings.Contains(confirm.Text, "风的手镯") != (reward.petTemplate == 95) {
