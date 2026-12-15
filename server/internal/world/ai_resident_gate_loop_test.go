@@ -532,7 +532,7 @@ func TestResidentGateHoldLeavesOtherScriptsAlone(t *testing.T) {
 
 func TestResidentGateHoldAllowsSameRunRoundTrip(t *testing.T) {
 	t.Run("direct", func(t *testing.T) { checkGateRoundTrip(t, "") })
-	for _, pause := range []string{"outside", "inside"} {
+	for _, pause := range []string{"outside", "inside", "capacity"} {
 		t.Run(pause, func(t *testing.T) { checkGateRoundTrip(t, pause) })
 	}
 }
@@ -574,9 +574,22 @@ func checkGateRoundTrip(t *testing.T, pause string) {
 					t.Error("expected a tracked return within the hold")
 					return
 				}
-				if pause == "inside" {
+				if pause == "inside" || pause == "capacity" {
 					e = pauseByRoster(w, e)
 					f.e = e
+					if pause == "capacity" {
+						slots := w.aiActors.activeScriptTrials
+						w.aiActors.activeScriptTrials = 6
+						cp, x, y := r.scriptCheckpoint, e.x, e.y
+						for range 3 {
+							f.step()
+						}
+						w.aiActors.activeScriptTrials = slots
+						if cp == nil || r.scriptCheckpoint != cp || r.script != nil || e.x != x || e.y != y {
+							t.Error("moved away from a checkpoint while waiting for a script slot")
+							return
+						}
+					}
 					f.step()
 					if r.script == nil || r.script.resumed == nil {
 						t.Error("hold intercepted a village checkpoint")
