@@ -946,26 +946,26 @@ func (w *World) stepResidentGateHold(e *entity) bool {
 	}
 	r := e.aiActor.resident
 	if cp := r.scriptCheckpoint; cp != nil {
-		// Native activities follow quest flags, so they can fetch missing
-		// supplies without losing their checkpoint. Respect normal cooldowns.
-		if cp.Resident != nil && cp.Resident.ActivityID != "" && !e.busy() &&
-			e.assistTask == nil && r.sharedAssist == nil && w.aiActors.activeScriptTrials < 6 &&
-			w.pursueResidentActivity(e, cp.Resident.ActivityID) {
+		// A positional checkpoint would be lost on departure. Leave the
+		// probe due until the slot opens or normal validation drops it.
+		if cp.Resident == nil || cp.Resident.ActivityID == "" || e.busy() ||
+			e.assistTask != nil || r.sharedAssist != nil {
 			return true
 		}
-		// A positional checkpoint must not drift while waiting for a slot.
-		// Still release the hold if a real route opens at the landing.
-		t, now := &r.training, w.now()
-		if !now.Before(t.nextGateCheck()) {
-			t.gateProbe = now.Add(residentGateRecheck)
-			if probe, ok := w.residentGateLanding(e); ok && w.residentGateRouteOpen(e, probe, nil) {
-				t.gateRecheck = now
-				t.gateLayover = false
-				r.stall = residentStall{}
-				return false
+		// Native quests follow flags rather than coordinates. Give actual
+		// supply work priority, then allow the full set of alternatives.
+		id := cp.Resident.ActivityID
+		if w.aiActors.activeScriptTrials < 6 && !w.now().Before(r.nextPetQuest) &&
+			!w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[id]) {
+			for _, plan := range residentActivities {
+				if plan.ID == id {
+					if w.stepResidentQuestTravel(e, plan) {
+						return true
+					}
+					break
+				}
 			}
 		}
-		return true
 	}
 	r.training.gateLayover = true
 	return w.stepResidentGateLayover(e)
