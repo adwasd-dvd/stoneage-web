@@ -921,12 +921,17 @@ func (w *World) residentGateLanding(e *entity) (*entity, bool) {
 // residentGateRouteOpen reports a native or walking training route from
 // the gate landing.
 func (w *World) residentGateRouteOpen(e, probe *entity, checks *[]residentStallAttempt) bool {
-	if checks == nil {
-		checks = new([]residentStallAttempt)
-	}
 	r := e.aiActor.resident
 	_, native := w.inspectResidentNativeTraining(probe, checks)
 	return native || !w.now().Before(r.retryTrainingRoute) && w.residentWalkingTrainingRoute(probe, false, false) != nil
+}
+
+// The next route check can precede the end of the gate hold.
+func (t *residentTrainingTrial) nextGateCheck() time.Time {
+	if t.gateBounces > 0 && t.gateProbe.Before(t.gateRecheck) {
+		return t.gateProbe
+	}
+	return t.gateRecheck
 }
 
 // stepResidentGateHold keeps a held resident on the village layover (#647).
@@ -1024,7 +1029,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	// Back off repeated exits, not the search for alternatives. In particular
 	// a transport needs two minutes of continuous failed checks in this village.
 	held := t.gateBounces > 0 && now.Before(t.gateRecheck)
-	if !now.Before(t.gateRecheck) || held && !now.Before(t.gateProbe) {
+	if !now.Before(t.nextGateCheck()) {
 		t.gateProbe = now.Add(residentGateRecheck)
 		if probe, ok := w.residentGateLanding(e); ok {
 			if w.residentGateRouteOpen(e, probe, &checks) {

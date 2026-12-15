@@ -340,6 +340,7 @@ func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held bool) {
 			t.Fatal("an under-level resident was sent to the Monda stop")
 		}
 		e.char.Level = 78
+		started := now
 		step := func() { w.stepResidentGateLayover(e) }
 		if held {
 			for range residentGateBounceMaxShift + 1 {
@@ -387,7 +388,7 @@ func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held bool) {
 				w.aiBattleCommands(e)
 				w.tryResolve(e.fight.room)
 			} else if e.char.Exp > before || e.char.Level > 78 {
-				t.Logf("settled at floor %d after %s", e.floor, now.Sub(r.training.gateEnteredAt))
+				t.Logf("settled at floor %d after %s", e.floor, now.Sub(started))
 				return
 			} else {
 				w.travelAIResident(e)
