@@ -175,12 +175,51 @@ func TestAssistSwapsOnLowLoyaltyAndAfterAFall(t *testing.T) {
 // A real battle marks the fallen pet (settlePet), and the assist then sends
 // the reserve out before the next battle.
 func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
-	w, _, g := setup(t)
+	w, _, _ := setup(t)
 	id, a, b, _, _, client := petSwapOwner(t, w, "swapdown", proto.AssistConfig{PetSwapDown: true})
+	winWithFallenPet(t, w, id, a, client)
+	w.Do(func() {
+		e := w.players[id]
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != b {
+			t.Fatalf("the reserve should go out after the fall: battle=%d", e.pets.Battle)
+		}
+	})
+}
+
+func TestAssistRetriesFallenPetWhenStandbyReturns(t *testing.T) {
+	w, _, _ := setup(t)
+	id, active, reserve, ride, _, client := petSwapOwner(t, w, "swapretry", proto.AssistConfig{PetSwapDown: true})
+	w.PetState(id, reserve, "rest")
+	winWithFallenPet(t, w, id, active, client)
+	w.Do(func() {
+		e := w.players[id]
+		before := e.pets.Battle
+		if w.tickAssistPetSwap(e) || e.pets.Battle != before || e.pets.Ride != ride {
+			t.Errorf("unexpected swap without standby: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+		}
+		if e.assist.petSwap.fallen != e.pets.Pets[active] || !e.assist.petSwap.last.IsZero() {
+			t.Error("no replacement should keep the fall pending without starting cooldown")
+		}
+	})
+
+	w.PetState(id, reserve, "standby")
+	w.Do(func() {
+		e := w.players[id]
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride || e.assist.petSwap.fallen != nil {
+			t.Errorf("retry: battle=%d ride=%d pending=%t", e.pets.Battle, e.pets.Ride, e.assist.petSwap.fallen != nil)
+		}
+	})
+	if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != reserve || pets.Ride != ride {
+		t.Fatalf("unexpected retry receipt: %+v", pets)
+	}
+}
+
+func winWithFallenPet(t *testing.T, w *World, id, a int, client *fakeClient) {
+	t.Helper()
 	foeSlot := battle.EnemySlot(0)
 	w.Do(func() {
 		e := w.players[id]
-		foe := enemyFighter(w, petByTemp(t, g, 193), 1, foeSlot)
+		foe := enemyFighter(w, petByTemp(t, w.game, 193), 1, foeSlot)
 		foe.HP, foe.Tactics = 1, "gu:1"
 		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 		ft := e.fight
@@ -200,9 +239,6 @@ func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
 		e := w.players[id]
 		if e.assist.petSwap.fallen != e.pets.Pets[a] || e.pets.Pets[a].HP != 1 {
 			t.Fatalf("the fall should be remembered: fallen=%v hp=%d", e.assist.petSwap.fallen != nil, e.pets.Pets[a].HP)
-		}
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != b {
-			t.Fatalf("the reserve should go out after the fall: battle=%d", e.pets.Battle)
 		}
 	})
 }
