@@ -111,7 +111,8 @@ func TestRandomExchangeValidation(t *testing.T) {
 			testNPC := *n
 			testNPC.npc = &def
 			cl.take()
-			if w.exEventAdd(p, &testNPC, 0, exState{}) || p.char.Gold != 100 || w.countItem(p, 2754) != 1 || !strings.Contains(fmtMsgs(cl.take()), "未扣除") {
+			_, block, _, group, ok := w.exSelect(p, &testNPC, 0)
+			if !ok || w.exEventAdd(p, &testNPC, 0, exState{}, block, group) || p.char.Gold != 100 || w.countItem(p, 2754) != 1 || !strings.Contains(fmtMsgs(cl.take()), "未扣除") {
 				t.Errorf("unsafe draw %q", bad)
 			}
 		}

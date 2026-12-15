@@ -63,7 +63,29 @@ const (
 // exState 是原版记在玩家身上的工作值：key 是 KeyWord 说对的那一段（CHAR_WORKSHOPRELEVANT，段号 + 1，0 为没有），
 // page 是分页（CHAR_WORKSHOPRELEVANTTRD：(段号 + 1) × 100 + 第几页；_NEWEVENT 的交换道谢直接从 0 数页）。
 // 窗口打开时记在 npcWindow 的 cost / event，回传时取回。
-type exState struct{ key, page int }
+type exState struct {
+	key, page int
+	offer     *exchangeOffer
+}
+
+// A confirmation belongs to one EventEnd block and one EVENT alternative.
+// Pet identity is local to the open window. A replacement in the same slot
+// or an extra matching pet must not change the hand-in after the offer.
+type exchangeOffer struct {
+	block, group int
+	pets         [PetSlots]*Pet
+}
+
+func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
+	offer := exchangeOffer{block: k, group: g}
+	if spec, ok := data.ArgField(b, "DelPet"); ok {
+		slots, _ := exPetSlots(p, n, b, spec, exGroup(b, g))
+		for _, i := range slots {
+			offer.pets[i] = p.pets.Pets[i]
+		}
+	}
+	return offer
+}
 
 // exchangeTalk 是 NPC_ExChangeManTalked；talk 是对着 NPC 说的话（点选时为空，KeyWord 段要说对才成立）。
 // 要和 NPC 面对面（2 格内）或站在旁边面向它。
@@ -98,9 +120,12 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			}
 			st.key = k + 1
 		}
-		if w.exEventCheck(p, b, n) < 0 {
+		group := w.exEventCheck(p, b, n)
+		if group < 0 {
 			continue
 		}
+		offer := currentExchangeOffer(p, n, k, b, group)
+		st.offer = &offer
 		typ, _ := data.ArgField(b, "TYPE")
 		switch {
 		case strings.Contains(typ, "REQUEST"): // NPC_RequestMain：已经接下的问要不要放弃，否则说明委托
@@ -114,7 +139,7 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			w.exMsgDisp(p, n, exAccept, st)
 			return
 		case strings.Contains(typ, "MESSAGE"):
-			w.exMessage(p, n, b, evNo, st)
+			w.exMessage(p, n, b, evNo, group, st)
 			return
 		case strings.Contains(typ, "CLEAN"): // NPC_CleanMain
 			w.exMsgDisp(p, n, exCleanMain, st)
@@ -130,7 +155,7 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 // exMessage 是 NPC_TypeCheck 的 MESSAGE：有 NomalMsg 的先交换（NPC_AcceptDel）再用说的；有 NomalWindowMsg 的交换后用窗口显示
 // （"是"按钮）。写了 NomalWindowMsg1 的是分页，先显示第一页（"下一页"），到最后一页才交换（NPC_MsgDisp 99）。
 // 交换成功后设"进行中"，传送 NPC，按 EndSetFlg / CleanFlg 设旗标。
-func (w *World) exMessage(p, n *entity, b string, evNo int, st exState) {
+func (w *World) exMessage(p, n *entity, b string, evNo, group int, st exState) {
 	msg, say := data.ArgField(b, "NomalMsg")
 	if !say {
 		var ok bool
@@ -142,7 +167,7 @@ func (w *World) exMessage(p, n *entity, b string, evNo int, st exState) {
 			return
 		}
 	}
-	if !w.exAcceptDel(p, n, st) {
+	if !w.exAcceptDel(p, n, st, b, group) {
 		return
 	}
 	if evNo != -1 {
@@ -166,7 +191,7 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 		p.refuseResidentNPC("离任务 NPC 太远，无法确认交换")
 		return
 	}
-	st := exState{key: win.cost, page: win.event}
+	st := exState{key: win.cost, page: win.event, offer: win.exchange}
 	// 下一页 / 上一页：页数加减一后显示 num
 	turn := func(num int) {
 		switch button {
@@ -225,14 +250,15 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 func (w *World) exWindow(p, n *entity, buttons, seq int, text string, st exState) {
 	w.sendWindow(p, n, "message", buttons, seq, npcText(text))
 	p.window.cost, p.window.event = st.key, st.page
+	p.window.exchange = st.offer
 }
 
 // exMsgDisp 是 NPC_MsgDisp：分页的几种（22、55、66、82）用 page 记的段，其余重新选段（exSelect）。
 // 原版在一段都不成立时会拿最后一段、参数里找不到对应文字时会发出没初始化的字串；这里都不发窗口。
 func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	var (
-		k, evNo int
-		b       string
+		k, evNo, group int
+		b              string
 	)
 	switch num {
 	case exReqThankPage, exReqPage, exAccPage, exAccThankPage:
@@ -243,7 +269,19 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		b = blocks[k]
 	default:
 		var ok bool
-		if k, b, evNo, _, ok = w.exSelect(p, n, st.key); !ok {
+		// A time gate may change during a reply. Settle and update flags from
+		// this same selection, without selecting again inside the transaction.
+		k, b, evNo, group, ok = w.exSelect(p, n, st.key)
+		switch num {
+		case exAccThanks, exAccDone, exThanks, exStartPage, exEndStop, exCleanDone:
+			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group)) {
+				const msg = "任务条件已变化，请重新交谈。"
+				p.refuseResidentNPC(msg)
+				w.sysMsg(p, msg, colorYellow)
+				return
+			}
+		}
+		if !ok {
 			return
 		}
 	}
@@ -271,7 +309,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	case exEndStop:
 		// 放弃委托：收回接下时给的道具（NPC_EventAdd 模式 1），清掉"进行中"，魅力减 1
 		if field("EndStopMsg"); found {
-			w.exEventAdd(p, n, 1, st)
+			w.exEventAdd(p, n, 1, st, b, group)
 			p.clearEventNow(evNo)
 			if p.char.Charm > 0 {
 				p.char.Charm--
@@ -281,7 +319,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		}
 	case exThanks:
 		if field("ThanksMsg"); found {
-			if !w.exEventAdd(p, n, 0, st) {
+			if !w.exEventAdd(p, n, 0, st, b, group) {
 				return
 			}
 			p.setEventNow(evNo)
@@ -330,7 +368,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		}
 	case exAccDone:
 		if _, ok := data.ArgField(b, "ThanksMsg"); ok {
-			if !w.exAcceptDel(p, n, st) {
+			if !w.exAcceptDel(p, n, st, b, group) {
 				return
 			}
 			w.exEndFlags(p, b, evNo)
@@ -375,7 +413,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 			break
 		}
 		// 最后一页：交换、设旗标、传送 NPC，窗口换成"是"
-		if !w.exAcceptDel(p, n, st) {
+		if !w.exAcceptDel(p, n, st, b, group) {
 			return
 		}
 		if evNo != -1 {
@@ -888,12 +926,7 @@ func (w *World) exAddItems(p *entity, spec string) (ok, changed bool) {
 // exEventAdd 是 NPC_EventAdd：mode 0 是接下委托（交出 DelItem、付 DelStone、拿到 GetItem / GetRandItem），
 // mode 1 是放弃委托（GetItem 给过的收回；照原版 DelItem 与 DelStone 也照样执行）。放不下显示 ItemFullMsg，钱不够显示 StoneLessMsg。
 // 原版 DelItem:EVDEL 在这里读的是没初始化的缓冲区，这里按成立的那组条件处理（数据里 EVDEL 只出现在 ACCEPT）。
-func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
-	_, b, _, g, ok := w.exSelect(p, n, st.key)
-	if !ok {
-		p.refuseResidentNPC("确认委托时，NPC 要求未满足")
-		return false
-	}
+func (w *World) exEventAdd(p, n *entity, mode int, st exState, b string, g int) bool {
 	group := exGroup(b, g)
 	if !w.exItemRoom(p, b, mode, group) {
 		w.exMsgDisp(p, n, exItemFull, st)
@@ -907,6 +940,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 	}
 	var reward *data.ItemDef
 	if mode == 0 {
+		var ok bool
 		reward, ok = w.exPrepareRewards(p, b)
 		if !ok {
 			return false
@@ -957,12 +991,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 
 // exAcceptDel 是 NPC_AcceptDel（mode 0）：先检查放不放得下（ItemFullMsg）、钱够不够付 DelStone（StoneLessMsg）、
 // 拿到 GetStone 会不会超过身上的上限（StoneFullMsg），然后拿到石币、交出 DelItem、付钱、拿到 GetRandItem 与 GetItem。
-func (w *World) exAcceptDel(p, n *entity, st exState) bool {
-	_, b, _, g, ok := w.exSelect(p, n, st.key)
-	if !ok {
-		p.refuseResidentNPC("确认交换时，NPC 要求未满足")
-		return false
-	}
+func (w *World) exAcceptDel(p, n *entity, st exState, b string, g int) bool {
 	group := exGroup(b, g)
 	if !w.exItemRoom(p, b, 0, group) {
 		w.exMsgDisp(p, n, exItemFull, st)
