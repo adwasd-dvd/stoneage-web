@@ -606,9 +606,11 @@ func TestPlayerPetDonationBattleCommand(t *testing.T) {
 			id := int(c.ID)
 			petIndex := givePet(t, w, id, petEnemy(t, game, 1), 50)
 			var opponentID int
+			var opponentClient *fakeClient
 			if tc.duel {
-				opponent, _ := petOwner(t, w, db, "donation opponent", 60, 100)
+				opponent, cl := petOwner(t, w, db, "donation opponent", 60, 100)
 				opponentID = int(opponent.ID)
+				opponentClient = cl
 			}
 			const target = battle.SideOffset
 			limit := maxGold(c.Trans)
@@ -632,13 +634,17 @@ func TestPlayerPetDonationBattleCommand(t *testing.T) {
 			if _, ok := find[*proto.BattleStart](client.take()); !ok {
 				t.Fatal("battle did not start")
 			}
+			if tc.duel {
+				opponentClient.take()
+			}
 			for attempt := 0; attempt < 300; attempt++ {
 				w.BattleCommand(id, "guard", -1, -1)
 				w.BattlePetCommand(id, 0, target)
 				if tc.duel {
 					w.BattleCommand(opponentID, "guard", -1, -1)
 				}
-				turn, ok := find[*proto.BattleTurn](client.take())
+				msgs := client.take()
+				turn, ok := find[*proto.BattleTurn](msgs)
 				if !ok {
 					t.Fatal("no turn after using donation")
 				}
@@ -646,6 +652,17 @@ func TestPlayerPetDonationBattleCommand(t *testing.T) {
 				for _, ev := range turn.Events {
 					gotDonation = gotDonation || ev.Kind == "steal" && ev.Result == "donation" && ev.OK && ev.Actor == 5 && ev.Target == target
 					withdrew = withdrew || ev.Kind == "flee" && ev.Actor == 5
+				}
+				checkWallet := func(side string, messages []proto.Message, want int) {
+					t.Helper()
+					inv, sent := find[*proto.Inventory](messages)
+					if sent != gotDonation || sent && inv.Gold != want {
+						t.Errorf("%s: success=%t, want balance %d on success, got inventory %+v", side, gotDonation, want, inv)
+					}
+				}
+				checkWallet("owner", msgs, limit)
+				if tc.duel {
+					checkWallet("opponent", opponentClient.take(), 9997)
 				}
 				w.Do(func() {
 					wantGold, wantSlot, wantTargetGold := limit-3, petIndex, 10000
@@ -679,6 +696,27 @@ func TestPlayerPetDonationBattleCommand(t *testing.T) {
 			}
 			t.Fatal("donation never succeeded")
 		})
+	}
+}
+
+func TestDonationRejectedWallet(t *testing.T) {
+	w, db, _ := setup(t)
+	owner, a := petOwner(t, w, db, "recipient", 60, 100)
+	payer, b := petOwner(t, w, db, "payer", 60, 100)
+	w.Do(func() {
+		r, p := w.players[int(owner.ID)], w.players[int(payer.ID)]
+		r.char.Gold, p.char.Gold = 20, 100
+		// The second wallet is missing, so SQLite must reject the entire transfer.
+		missing := *p
+		missing.char.ID = -1
+		if w.settleBattleDonation(r, &missing, 10) || r.char.Gold != 20 || missing.char.Gold != 100 {
+			t.Error("rejected donation changed balances")
+		}
+	})
+	for _, cl := range []*fakeClient{a, b} {
+		if _, sent := find[*proto.Inventory](cl.take()); sent {
+			t.Error("rejected donation published a balance")
+		}
 	}
 }
 
