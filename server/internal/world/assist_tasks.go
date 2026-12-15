@@ -1139,7 +1139,7 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 
 func samePlayerAssistRoute(a, b activities.Route) bool {
 	return a.Floor == b.Floor && a.To == b.To && a.At == b.At && a.Action == b.Action && a.NPC == b.NPC &&
-		slices.Equal(a.Checkpoints, b.Checkpoints)
+		a.FallbackCheckpoints == b.FallbackCheckpoints && slices.Equal(a.Checkpoints, b.Checkpoints)
 }
 
 func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
