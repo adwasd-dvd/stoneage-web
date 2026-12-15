@@ -235,7 +235,7 @@ func (w *World) shoutAll(text string, color int) {
 
 // 战中和战后向导按本场双方的编号和名称识别参战家族。
 func (x *fmWar) participant(f famView) bool {
-	return f.formal() && ((f.Index == x.Host && f.Name == x.HostName) ||
+	return f.Index > 0 && f.Name != "" && ((f.Index == x.Host && f.Name == x.HostName) ||
 		(f.Index == x.Guest && f.Name == x.GuestName))
 }
 

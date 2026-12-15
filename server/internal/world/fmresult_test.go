@@ -79,3 +79,16 @@ func TestFamilyWarResultMissingName(t *testing.T) {
 		}
 	}
 }
+
+// 原版战中和战后对话只查家族编号和名字。待审核者可查询，仍没有入场资格。
+func TestFamilyWarGuideApplicant(t *testing.T) {
+	x := fmWar{Host: 1, HostName: "甲族", Guest: 2, GuestName: "乙族"}
+	f := famView{Index: 1, Name: "甲族", Duty: fmDutyApply}
+	if !x.participant(f) || f.formal() {
+		t.Fatal("applicant should see the family result without entry rights")
+	}
+	f.Name = "替补族"
+	if x.participant(f) {
+		t.Fatal("reused ID must not match")
+	}
+}
