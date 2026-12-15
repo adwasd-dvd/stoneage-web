@@ -65,7 +65,7 @@ func TestResidentRebirthGuide(t *testing.T) {
 	if got := b.residentGuideFor(o); len(got) != 1 || got[0].Title != "合成" {
 		t.Fatal(got)
 	}
-	for _, msg := range []string{"宠物转生", "伊甸精灵王", "水的守护兽"} {
+	for _, msg := range []string{"伊甸精灵王", "水的守护兽"} {
 		if rebirthGuideFor(actorObservation{Message: msg}) != nil {
 			t.Error(msg)
 		}
@@ -110,14 +110,17 @@ func TestResidentGuideCareerPriority(t *testing.T) {
 }
 
 func TestResidentGuideRebirthSubject(t *testing.T) {
-	b := &AIActorBrain{}
+	b := &AIActorBrain{guide: indexResidentGuide("# 漆黑洞窟\n旧版未校验标记转生去6楼捉宠")}
+	if got := b.residentGuideFor(actorObservation{Message: "四洞怎么做？"}); len(got) == 0 || got[0].Title != rebirthGuide[1].Title {
+		t.Error(got)
+	}
 	for _, msg := range []string{"人物一转要先做宠物转生吗？", "转生要先做宠物转生吗？", "宠物转生和人物转生有什么区别？"} {
 		if got := b.residentGuideFor(actorObservation{Message: msg}); len(got) == 0 || !strings.Contains(got[0].Text, "无需先做") {
 			t.Error(msg, got)
 		}
 	}
-	for _, msg := range []string{"宠物转生后还能再转生几次？", "宠物二转怎么做", "玛蕾菲雅宠转以后还能转生吗"} {
-		if got := b.residentGuideFor(actorObservation{Message: msg, ActiveScript: &residentScriptBrief{Title: "漆黑洞窟"}}); len(got) != 0 {
+	for _, msg := range []string{"宠物转生", "宠物转生后还能再转生几次？", "宠物二转怎么做", "玛蕾菲雅宠转以后还能转生吗"} {
+		if got := b.residentGuideFor(actorObservation{Message: msg, ActiveScript: &residentScriptBrief{Title: "漆黑洞窟"}}); len(got) != 1 || got[0].Title != "宠物转生" || !strings.Contains(got[0].Text, "最多转生两次") {
 			t.Error(msg, got)
 		}
 	}

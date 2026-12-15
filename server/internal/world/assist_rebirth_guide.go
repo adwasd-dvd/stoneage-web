@@ -77,8 +77,10 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		}
 	}
 	switch {
-	case has("伊甸精灵王", "六转后", "六转以后", "6转后") || petTopic && !character:
+	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
+	case petTopic && !character:
+		return []residentGuideExcerpt{{Title: "宠物转生", Text: "宠物最多转生两次，已一转还可再转一次。目标宠物要达到 80 级、解除骑乘，融合宠不能转。另需核对玛蕾菲雅与任务资格。"}}
 	case has("六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
 	case petTopic:
@@ -87,7 +89,7 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return rebirthGuide[2:]
 	case has("漆黑洞穴", "漆黑洞窟", "漆黑的洞窟", "转生守护兽", "人物转生", "转生用宠", "漆黑守护兽") || has("守护兽") && has("转生", "漆黑", "一转", "二转", "三转", "四转", "五转"):
 		return rebirthGuide[2:]
-	case has("四大精灵洞", "四大洞", "转生四洞", "碧青洞", "玄黄洞", "琉璃洞", "深红洞"):
+	case has("四大精灵洞", "四大洞", "四洞", "碧青", "碧清", "玄黄", "琉璃洞", "深红洞", "红洞", "蓝洞", "地洞", "风洞", "水洞", "火洞"):
 		return rebirthGuide[1:3]
 	case has("成人礼", "成人仪式", "成年礼"):
 		return rebirthGuide[:2]
