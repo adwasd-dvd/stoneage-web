@@ -36,10 +36,10 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	if dir == "" {
 		t.Skip("set the shipped client directory")
 	}
-	testClientTransportAndDayPhase(t, dir)
+	testClientTransportAndDayPhase(t, dir, false)
 }
 
-func testClientTransportAndDayPhase(t *testing.T, dir string) {
+func testClientTransportAndDayPhase(t *testing.T, dir string, generated bool) {
 	t.Helper()
 	files := os.DirFS(dir)
 	handler := clientFieldCompatibility(http.FileServerFS(files), files)
@@ -63,7 +63,12 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		}
 		version = revision[1]
 	}
-	// Follow the shipped UI importers, including otherwise unpatched screens.
+	// Source builds already have the overlay and retain their build stamp.
+	overlayVersion := version
+	if generated {
+		overlayVersion = string(original[1])
+	}
+	// Follow all UI importers, including otherwise unpatched screens.
 	paths, err := filepath.Glob(filepath.Join(dir, "dist", "*.js"))
 	if err != nil {
 		t.Fatal(err)
@@ -77,18 +82,22 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 			continue
 		}
 		r := httptest.NewRecorder()
-		handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+filepath.Base(path), nil))
-		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "./ui.js?v="+version+`"`) {
+		module := filepath.Base(path)
+		if module == "field.js" {
+			module = "field-upstream.js" // field.js serves the compatibility wrapper.
+		}
+		handler.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/dist/"+module, nil))
+		if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "./ui.js?v="+overlayVersion+`"`) {
 			t.Errorf("%s does not share main's UI module", filepath.Base(path))
 		}
 	}
 	for path, want := range map[string][]string{
-		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version, "ui.js?v=" + version, "assets.js?v=" + version, "renderer.js?v=" + version, "ui.drawModalLayer(drawModal)", "map.rects = this.menus.rects", "map.boxes.push("},
-		"/dist/menus.js":      {"trade.js?v=" + version, "items.js?v=" + version},
+		"/dist/main.js":       {`app.net?.send({ t: "BattleDone", seq: end?.seq ?? 0 });`, "app.net.send({ t: \"CharEnter\", id });\n    app.net.send({ t: \"BattleDoneSupport\" });", "dayClock: () => {", "Math.ceil((next - hour) * SA_DAY / 1024)", "field.js?v=" + version, "fieldpanel.js?v=" + version, "ui.js?v=" + overlayVersion, "assets.js?v=" + overlayVersion, "renderer.js?v=" + overlayVersion, "ui.drawModalLayer(drawModal)", "map.rects = this.menus.rects", "map.boxes.push("},
+		"/dist/menus.js":      {"trade.js?v=" + overlayVersion, "items.js?v=" + version},
 		"/dist/items.js":      {"ui.dragImage(h.image)"},
 		"/dist/renderer.js":   {"this.dragCache = { quad:"},
 		"/dist/assets.js":     {"this.renderer.dragIcon(q)"},
-		"/dist/ui.js":         {"clipOutside(ctx, map.rects)", "drawModalLayer(draw)", "this.assets.dragIcon(q)"},
+		"/dist/ui.js":         {"clipOutside(ctx, map.rects)", "this.assets.dragIcon(q)"},
 		"/dist/trade.js":      {"const bg = ui.quads[first]"},
 		"/dist/fieldpanel.js": {"h.party(!inParty)", `"白昼", "日落", "夜晚", "日出"`, "RX + 81, 5, RX + 131, 37", "leftPanelWidth = 204"},
 		"/dist/field.js":      {"actor.transport = !!obj.transport", "field-upstream.js?v=" + version},
@@ -100,6 +109,9 @@ func testClientTransportAndDayPhase(t *testing.T, dir string) {
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path+"?v="+version, nil))
 		if res.Code != http.StatusOK {
 			t.Fatalf("GET %s: status %d", path, res.Code)
+		}
+		if path == "/dist/ui.js" && !regexp.MustCompile(`drawModalLayer\(draw\s*\)`).Match(res.Body.Bytes()) {
+			t.Error("missing modal layer method")
 		}
 		for _, snippet := range want {
 			if !strings.Contains(res.Body.String(), snippet) {
