@@ -1,0 +1,91 @@
+package world
+
+import (
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestDanaApproach(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	w, _, id, _, now := gapPlayer(t, "dana-route")
+	done := false
+	w.Do(func() {
+		r := arrivalHunter(t, w, arrivalTarget{floor: 200, x: 479, y: 506})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		const key = "s2-dab87e14ee2a-1"
+		p := w.aiActors.scripts[key]
+		d := w.importedAssistRoutes[key]
+		if r == nil || p == nil || d.script == nil || len(p.Code) < 14 || !slices.Equal(p.Code[7], []string{"walkpos", "19", "17"}) {
+			t.Error("missing Dana route or incorrect turn")
+			return
+		}
+		player := w.players[id]
+		for _, e := range []*entity{player, r} {
+			w.placeOnFloor(e, 5106, 19, 36, 0)
+			e.noenemy = 1 << 30
+			e.char.Level = 100
+			task := &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d}}
+			if e == player {
+				e.assistTask = task
+			} else {
+				w.startResidentScript(e, p)
+			}
+			for range 120 {
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				if e == player {
+					if task.state != "running" {
+						break
+					}
+					w.stepPlayerAssistTraining(e, task)
+				} else {
+					if e.aiActor.resident.script == nil {
+						break
+					}
+					w.stepResidentScript(e)
+				}
+				if e.floor != 5106 {
+					break
+				}
+			}
+			if e.floor != 5100 || e.fight != nil || e.window != nil {
+				t.Errorf("resident=%v at %d (%d,%d)", e == r, e.floor, e.x, e.y)
+			}
+			w.placeOnFloor(e, 200, 479, 501, 0)
+		}
+		done = true
+	})
+	if !done {
+		t.Error("not checked")
+	}
+}
+
+func TestDanaTurnScope(t *testing.T) {
+	for _, id := range []string{"s2-71b59fd52761", "s2-d0b41a569350", "s2-0c128f0efba2-1", "s2-dab87e14ee2a-1", "other"} {
+		p := &activities.Script{ID: id, Code: [][]string{
+			{"waitmap", "5106", "3"}, {"walkpos", "19", "36"}, {"walkpos", "19", "32"}, {"set", "自动逃跑", "1"},
+			{"walkpos", "19", "26"}, {"walkpos", "19", "21"}, {"walkpos", "19", "17"}, {"walkpos", "18", "17"},
+			{"pause"}, {"walkpos", "19", "32"}, {"walkpos", "18", "40"}, {"walkpos", "16", "48"},
+			{"chmap", "16", "49"}, {"waitmap", "5100", "3"}, {"end"},
+		}}
+		normalizeDanaTurn(p)
+		if p.Code[7][1] != "18" {
+			t.Error("changed manual stop", id)
+		}
+		p.Code[8] = []string{"walkpos", "19", "24"}
+		normalizeDanaTurn(p)
+		if (p.Code[7][1] == "19") != (id != "other") || len(p.Code) != 15 || p.Code[14][0] != "end" {
+			t.Error("wrong turn or offsets", id)
+		}
+	}
+}
