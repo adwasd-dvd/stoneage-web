@@ -2,9 +2,10 @@ package world
 
 import (
 	"fmt"
-	"sa/server/internal/activities"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 func TestResidentRuriRouteFromIsland(t *testing.T) {
@@ -62,4 +63,11 @@ func TestResidentRuriRouteFromIsland(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPlayerRuriRouteFromIsland(t *testing.T) {
+	checkPlayerAssistQuestBattles(t, []nativeAssistQuestCase{
+		{id: "ruri-cave", floor: 200, x: 307, y: 887, event: 39, reward: 2701,
+			used: []int{2698, 2699}, guardFloors: []int{21009, 21014}},
+	})
 }
