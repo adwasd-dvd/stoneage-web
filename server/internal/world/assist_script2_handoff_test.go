@@ -145,8 +145,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				}
 				return again
 			}
-			again := relogin(client)
-			w.Do(func() {
+			visitGate := func(cross bool) {
 				e := w.players[pid]
 				e.noenemy = 1 << 30
 				cp := e.assistOffer
@@ -192,7 +191,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 							return
 						}
 						w.resumePlayerAssistTask(e, task, "继续")
-						if !checkPaused(e, task) {
+						if !checkPaused(e, task) || !cross {
 							return
 						}
 					}
@@ -201,11 +200,17 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Errorf("native gate: %d %d,%d window=%+v", e.floor, e.x, e.y, e.window)
 					return
 				}
-			})
-			if t.Failed() || w.Panics() != 0 {
-				t.Fatal("failed to cross manual gate")
 			}
-			relogin(again)
+			// Log out after refusing once. On the next visit, refuse again
+			// and then accept in the same session.
+			for _, cross := range []bool{false, true} {
+				client = relogin(client)
+				w.Do(func() { visitGate(cross) })
+				if t.Failed() || w.Panics() != 0 {
+					t.Fatalf("manual gate visit failed (cross=%t)", cross)
+				}
+			}
+			relogin(client)
 			w.Do(func() {
 				e := w.players[pid]
 				e.noenemy = 1 << 30
