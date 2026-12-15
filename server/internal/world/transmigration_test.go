@@ -63,7 +63,8 @@ func TestTransmigrationFirst(t *testing.T) {
 			t.Fatalf("没有道具 %d", transShard)
 		}
 		p.inv[data.EquipSlots+2] = w.newItem(shard)
-		p.inv[data.EquipSlots+5] = w.newItem(shard)
+		p.inv[49] = w.newItem(shard)
+		p.char.Items, p.char.Pets = p.inv.String(), p.pets.String()
 		p.char.Pool = poolString([]*Item{w.newItem(shard)})
 	})
 	cl.take()
@@ -75,6 +76,14 @@ func TestTransmigrationFirst(t *testing.T) {
 	if win.Buttons != BtnOK|BtnCancel {
 		t.Fatalf("mainmsg 应是确定 / 取消：%+v", win)
 	}
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("initial save timeout")
+	}
+	rec := &saveRecorder{Store: db}
+	w.Do(func() {
+		w.db = rec
+		w.players[id].client = &transSaveClient{Client: cl, w: w, t: t}
+	})
 	w.NpcWindowReply(id, n.id, win.Seq, BtnOK, "")
 	win = transWin(t, cl, "你被一片光芒包围")
 	if win.Buttons != BtnNext {
@@ -112,6 +121,32 @@ func TestTransmigrationFirst(t *testing.T) {
 			t.Errorf("仓库里的碎片原版不收：%+v", pool)
 		}
 	})
+	w.Do(func() { w.players[id].client = cl })
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("save timeout")
+	}
+	rec.mu.Lock()
+	found := false
+	for i, row := range rec.saves {
+		if row.ID != c.ID {
+			continue
+		}
+		found = true
+		inv := parseInventory(row.Items)
+		pet := parsePets(row.Pets).Pets[0]
+		pool := parsePool(row.Pool)
+		if row.Trans != 1 || row.Level != 1 || row.Points != 10 || row.Fame != c.Fame+600 ||
+			!hasFlag(row.EndEvents, 48) || hasFlag(row.EndEvents, 39) || !hasFlag(row.NowEvents, 70) ||
+			pet == nil || pet.TempNo != w.game.Battle.Enemies[1377].TempNo ||
+			inv[data.EquipSlots+2] != nil || inv[49] != nil ||
+			len(pool) != 1 || pool[0] == nil || pool[0].ID != transShard {
+			t.Errorf("mixed save %d: trans=%d level=%d fame=%d event48=%t carried shard=%t", i, row.Trans, row.Level, row.Fame, hasFlag(row.EndEvents, 48), inv[49] != nil)
+		}
+	}
+	rec.mu.Unlock()
+	if !found {
+		t.Fatal("no rebirth save")
+	}
 	w.NpcWindowReply(id, n.id, win.Seq, BtnNext, "")
 	win = transWin(t, cl, "意识越来越模糊")
 	if win.Buttons != BtnOK {
@@ -122,6 +157,22 @@ func TestTransmigrationFirst(t *testing.T) {
 		p := w.players[id]
 		if h := data.Hometowns[0]; p.floor != h.Floor || p.x != h.X || p.y != h.Y {
 			t.Errorf("应传回萨姆吉尔的村长家 %v：%d (%d,%d)", h, p.floor, p.x, p.y)
+		}
+	})
+	<-w.Leave(id, cl)
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("logout timeout")
+	}
+	row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(row, cl)
+	w.Do(func() {
+		p := w.players[id]
+		pet := p.pets.Pets[0]
+		if p.char.Trans != 1 || p.char.Level != 1 || !p.eventDone(48) || pet == nil || pet.TempNo != w.game.Battle.Enemies[1377].TempNo || w.countItem(p, transShard) != 0 || p.floor != data.Hometowns[0].Floor {
+			t.Error("inconsistent rebirth after re-entry")
 		}
 	})
 }
@@ -143,6 +194,7 @@ func TestTransmigrationRefuse(t *testing.T) {
 		for _, ev := range []int{39, 40, 42, 46} {
 			p.setEventDone(ev)
 		}
+		p.inv[49] = w.newItem(w.game.Items[transShard])
 		w.addPet(p, guardian)
 	})
 	w.Talk(id, n.id)
@@ -160,7 +212,11 @@ func TestTransmigrationRefuse(t *testing.T) {
 	w.NpcWindowReply(id, n.id, win.Seq, BtnCancel, "")
 	transWin(t, cl, "欢迎随时来我这里")
 	w.Do(func() {
-		if c := w.players[id].char; c.Trans != 0 || c.Level != 80 {
+		p := w.players[id]
+		if p.pets.Pets[0] != guardian || w.countItem(p, transShard) != 1 || !p.eventDone(39) || p.eventDone(48) {
+			t.Error("refusal or cancellation consumed assets or changed events")
+		}
+		if c := p.char; c.Trans != 0 || c.Level != 80 {
 			t.Errorf("取消了不应转生：%d 转 %d 级", c.Trans, c.Level)
 		}
 	})
@@ -443,7 +499,7 @@ func TestMarefiaRewardOwnership(t *testing.T) {
 	}
 }
 
-// Drain before itemsChanged queues its save so an earlier snapshot cannot be coalesced away.
+// Drain before petsChanged and itemsChanged queue their saves so an earlier snapshot cannot be coalesced away.
 type transSaveClient struct {
 	Client
 	w *World
@@ -451,8 +507,77 @@ type transSaveClient struct {
 }
 
 func (c *transSaveClient) Send(m proto.Message) {
-	if _, ok := m.(*proto.Inventory); ok && !c.w.Flush(5*time.Second) {
-		c.t.Error("inventory save barrier timeout")
+	switch m.(type) {
+	case *proto.Inventory, *proto.Pets:
+		if !c.w.Flush(5 * time.Second) {
+			c.t.Error("rebirth save barrier timeout")
+		}
 	}
 	c.Client.Send(m)
+}
+
+func TestTransmigrationSixthShards(t *testing.T) {
+	w, db, g := setup(t)
+	n := transNPC(t, w)
+	c, cl := besideNPC(t, w, db, "sixth", n)
+	id := int(c.ID)
+	elder := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+	elder.Trans = 2
+	w.Do(func() {
+		p := w.players[id]
+		p.char.Trans, p.char.Level = 5, 100
+		for _, events := range [][]int{transNeedEvents, transSixEvents} {
+			for _, ev := range events {
+				p.setEventDone(ev)
+			}
+		}
+		w.addPet(p, elder)
+		for i := 0; i < 14; i++ {
+			p.inv[data.EquipSlots+i] = w.newItem(g.Items[transShard])
+		}
+		p.char.Pool = poolString([]*Item{w.newItem(g.Items[transShard])})
+		p.char.Items, p.char.Pets = p.inv.String(), p.pets.String()
+	})
+	cl.take()
+	w.Talk(id, n.id)
+	w.Do(func() {
+		p := w.players[id]
+		if p.window == nil || p.window.seq != seqTransStart || p.window.buttons != BtnOK ||
+			w.countItem(p, transShard) != 14 || p.pets.Pets[0] != elder || p.char.Trans != 5 {
+			t.Error("warehouse shard counted or refusal changed assets")
+		}
+		p.inv[49] = w.newItem(g.Items[transShard])
+		w.itemsChanged(p)
+	})
+	cl.take()
+	w.Talk(id, n.id)
+	win := transWin(t, cl, "")
+	w.NpcWindowReply(id, n.id, win.Seq, BtnNext, "")
+	win = transWin(t, cl, "")
+	if win.Buttons != BtnOK|BtnCancel {
+		t.Fatal("missing sixth confirmation")
+	}
+	w.NpcWindowReply(id, n.id, win.Seq, BtnOK, "")
+	<-w.Leave(id, cl)
+	row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(row, cl)
+	w.Do(func() {
+		p := w.players[id]
+		pet := p.pets.Pets[0]
+		pool := parsePool(p.char.Pool)
+		if p.char.Trans != 6 || p.char.Level != 1 || p.char.Points != 60 || pet == nil || pet.EnemyID != transSixPet || w.countItem(p, transShard) != 0 ||
+			len(pool) != 1 || pool[0] == nil || pool[0].ID != transShard {
+			t.Errorf("sixth rebirth after re-entry: trans=%d level=%d shards=%d", p.char.Trans, p.char.Level, w.countItem(p, transShard))
+		}
+		for _, events := range [][]int{transSetEnd, transSixEvents} {
+			for _, ev := range events {
+				if !p.eventDone(ev) {
+					t.Errorf("missing event %d", ev)
+				}
+			}
+		}
+	})
 }

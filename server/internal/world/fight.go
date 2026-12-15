@@ -1510,6 +1510,9 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 
 // saveProgress 在后台保存等级与各项数值。
 func (w *World) saveProgress(e *entity) {
+	if e.inTransmigration {
+		return
+	}
 	if e.aiActor != nil {
 		w.saveAIActor(e)
 		return

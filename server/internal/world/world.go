@@ -92,6 +92,7 @@ type entity struct {
 	warOut               bool         // 家族对战里倒下 / 逃跑过，等着被送出场（fmwar.go）
 	gm                   bool         // 账号在 World.GMs 里（上线时定）
 	account              string       // 登录账号名（GM 的 /setpw、/setsecret 用）
+	inTransmigration     bool         // 精灵王人物转生结算中，统一在结算完成后保存进度
 	questDirty           bool         // 任务旗标改过、任务日志还没重送（quest.go）
 	questSig             string       // 上次送出的任务日志签名（道具栏变动后比对，quest.go refreshQuests）
 	muteUntil            time.Time    // GM 的 /mute：这之前不能说话（不存档）
