@@ -78,3 +78,56 @@ func checkGateAdvice(t *testing.T, paused bool) {
 		t.Errorf("still on map %d at (%d,%d) goal=%q advice=%q", e.floor, e.x, e.y, p.goal, r.training.lastAdvice)
 	})
 }
+
+func TestResidentGateDueTransferKeepsCheckpoint(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 61, 56)
+		e.char.Level, e.char.HP, e.char.Gold = 78, -1, 3000
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 500, 500, 500, 500
+		r := p.resident
+		r.circuit, r.doorOffset = &fishingCircuit, 0
+		w.startResidentScript(e, checkpointScript(w))
+		r.script.pc = 2
+		e = pauseByRoster(w, e)
+		clear(e.inv[:])
+		for _, stop := range trainingTransportStops {
+			if stop.floor != 60300 {
+				continue
+			}
+			if landing, ok := w.residentTrainingFallbackLanding(e, stop); ok {
+				r.training.gateTransport = landing
+				break
+			}
+		}
+		if r.training.gateTransport.floor == 0 || r.scriptCheckpoint == nil {
+			t.Error("missing transfer or paused script")
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		r.training.gateLayover = true
+		r.training.gateRecheck = now
+		w.aiActors.activeScriptTrials = 6
+		x, y := e.x, e.y
+		for range 60 {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepResidentGateLayover(e)
+			if e.floor != fishingVillage || e.x != x || e.y != y {
+				t.Error("training transfer displaced the paused script")
+				return
+			}
+		}
+		w.aiActors.activeScriptTrials = 5
+		if !w.resumeResidentScript(e) || r.script.pc != 2 {
+			t.Error("failed to resume after gate recheck")
+		}
+	})
+}
