@@ -357,7 +357,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 		if !run.occupiedSince.IsZero() {
 			run.occupiedPaused = true
 			w.finishResidentScript(e, "途经点有玩家停留，本次带路时段结束", false)
-			return false
+			return true
 		}
 		outcome := w.observeResidentScriptOutcome(e)
 		useful := outcome.QuestChanged
@@ -438,7 +438,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 			w.experienceFeatherUse(e, run, feather, before, floor)
 		}
 		if acted {
-			return r.script != nil
+			// A handback for an occupied tile consumes this decision, even
+			// after suspending cleared the script. Keep the checkpoint in place.
+			return r.script != nil || run.occupiedPaused
 		}
 	}
 	return true

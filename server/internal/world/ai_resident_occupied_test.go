@@ -6,7 +6,7 @@ import (
 )
 
 func TestResidentScriptOccupiedWaypoint(t *testing.T) {
-	for _, mode := range []string{"vacated", "deadline", "still occupied", "checkpoint"} {
+	for _, mode := range []string{"vacated", "deadline", "still occupied", "checkpoint", "scheduler"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, id, _, now := gapPlayer(t, "waiting-walk")
 			checked := false
@@ -30,13 +30,15 @@ func TestResidentScriptOccupiedWaypoint(t *testing.T) {
 				w.startResidentScript(e, p)
 				r := e.aiActor.resident
 				run := r.script
-				if mode == "checkpoint" {
+				if mode == "checkpoint" || mode == "scheduler" {
 					run.assistEntry = assistRoutePoint{200, 479, 509}
 				}
 				tick := func() {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
-					w.stepResidentScript(e)
+					if consumed := w.stepResidentScript(e); !consumed && mode != "vacated" {
+						t.Error("occupancy yielded the same decision to another activity")
+					}
 				}
 				for range 15 {
 					tick()
@@ -61,6 +63,13 @@ func TestResidentScriptOccupiedWaypoint(t *testing.T) {
 					if e.floor != 200 || e.x != 479 || e.y != 501 || run.pc <= 1 || e.fight != nil {
 						t.Errorf("did not resume exact walk: pc=%d at %d,%d", run.pc, e.x, e.y)
 					}
+				case "scheduler":
+					*now = now.Add(20 * time.Second)
+					e.stepTokens = StepBurst
+					w.stepAIResident(e)
+					if e.floor != 200 || e.x != 479 || e.y != 508 || e.fight != nil {
+						t.Error("scheduler moved resident after suspending")
+					}
 				case "deadline":
 					run.expires = *now
 					tick()
@@ -72,7 +81,7 @@ func TestResidentScriptOccupiedWaypoint(t *testing.T) {
 						tick()
 					}
 				}
-				if mode == "checkpoint" {
+				if mode == "checkpoint" || mode == "scheduler" {
 					cp := r.scriptCheckpoint
 					if r.script != nil || cp == nil || cp.Resident == nil || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != 1 {
 						t.Error("progressing trip lost its checkpoint")

@@ -99,10 +99,10 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 			run.occupiedSince = now
 		}
 		if now.Sub(run.occupiedSince) >= 30*time.Second {
+			run.occupiedPaused = true
 			if run.casualtyCost == 0 && w.suspendExpiredTransport(e, run) {
 				return true
 			}
-			run.occupiedPaused = true
 			w.finishResidentScript(e, "途经点仍有玩家停留，稍后再走", false)
 			return true
 		}
