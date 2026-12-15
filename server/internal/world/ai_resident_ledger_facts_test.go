@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
-	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "gap_closed"} {
+	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "gap_closed"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -63,16 +63,25 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				if scenario == "cooldown_after_quote" {
 					r.nextSupplyRetry = w.now().Add(residentLedgerPlanGap)
 				}
+				if scenario == "full_bag_after_quote" {
+					for i := data.EquipSlots; i < data.ItemSlots; i++ {
+						e.inv[i] = w.newItem(w.game.Items[1568])
+					}
+					if w.freeBagSlots(e) != 0 || w.contractItemCount(e, want) != 0 {
+						t.Error("expected a full bag without the requested feather")
+						return
+					}
+				}
 				if scenario == "gap_closed" {
 					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fact.ItemID])
 				}
 				before := e.char.Gold
-				items := w.contractItemCount(e, want)
+				bag := e.inv.String()
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
 				if scenario != "buy" {
 					stats := w.aiActors.workLedgerStats.Model
-					if acted || r.sharedAssist != nil || e.char.Gold != before || w.contractItemCount(e, want) != items || stats.Stale != 1 || stats.Dispatched != 0 {
-						t.Fatal("changed quote reached the executor")
+					if acted || r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag || stats.Stale != 1 || stats.Dispatched != 0 {
+						t.Errorf("changed quote: acted=%t stale=%d dispatched=%d gold delta=%d bag changed=%t", acted, stats.Stale, stats.Dispatched, e.char.Gold-before, e.inv.String() != bag)
 					}
 					return
 				}
@@ -85,6 +94,9 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 					t.Fatalf("native purchase and receipt mismatch: %+v", stats)
 				}
 			})
+			if n := w.Panics(); n != 0 {
+				t.Fatalf("world recovered %d panics", n)
+			}
 		})
 	}
 }
