@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -195,6 +196,11 @@ func LoadNPCs(dir string) ([]NPC, error) {
 			}
 			if ok {
 				n.Function, n.Text, n.Arg = fn, resolveArg(dir, n.Args), argString(dir, n.Args)
+				// Both packs join the fifth question's no-paper reward to
+				// ItemFullMsg. Restore only this missing field separator.
+				if fn == "ExChangeMan" && slices.Contains(n.Args, "file:giiru/event/ev28_21") {
+					n.Arg = strings.Replace(n.Arg, "！GetItem:2516*1|", "！|GetItem:2516*1|", 1)
+				}
 			} else if n.Type == "npcgen_warp" { // 参数写在档案里的传送点（FREEMORE）
 				n.Arg = argString(dir, n.Args)
 			}
