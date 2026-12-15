@@ -19,6 +19,9 @@ func scriptPoint(args []string) (activities.Point, bool) {
 
 func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
 	point, ok := scriptPoint(a)
+	if run.pc == 7 && e.floor == 5106 && op == "walkpos" && point == (activities.Point{18, 17}) && danaChildDetour(run.script) {
+		point = activities.Point{19, 17}
+	}
 	floor := w.game.Floors[e.floor]
 	if !ok || floor == nil || !floor.In(point[0], point[1]) {
 		// Old scripts start in the village after returning to the record point; this server can land inside the elder's house.

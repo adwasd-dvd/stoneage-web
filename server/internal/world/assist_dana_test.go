@@ -25,7 +25,7 @@ func TestDanaApproach(t *testing.T) {
 		const key = "s2-dab87e14ee2a-1"
 		p := w.aiActors.scripts[key]
 		d := w.importedAssistRoutes[key]
-		if r == nil || p == nil || d.script == nil || len(p.Code) < 14 || !slices.Equal(p.Code[7], []string{"walkpos", "19", "17"}) {
+		if r == nil || p == nil || d.script == nil || len(p.Code) < 14 || !slices.Equal(p.Code[7], []string{"walkpos", "18", "17"}) {
 			t.Error("missing Dana route or incorrect turn")
 			return
 		}
@@ -78,13 +78,13 @@ func TestDanaTurnScope(t *testing.T) {
 			{"pause"}, {"walkpos", "19", "32"}, {"walkpos", "18", "40"}, {"walkpos", "16", "48"},
 			{"chmap", "16", "49"}, {"waitmap", "5100", "3"}, {"end"},
 		}}
-		normalizeDanaTurn(p)
-		if p.Code[7][1] != "18" {
+		if danaChildDetour(p) {
 			t.Error("changed manual stop", id)
 		}
 		p.Code[8] = []string{"walkpos", "19", "24"}
-		normalizeDanaTurn(p)
-		if (p.Code[7][1] == "19") != (id != "other") || len(p.Code) != 15 || p.Code[14][0] != "end" {
+		before := experienceSourceVersion(p)
+		code, err := script2Code(p, nil, 0)
+		if err != nil || len(code) != 15 || (code[7][1] == "19") != (id != "other") || code[14][0] != "end" || experienceSourceVersion(p) != before {
 			t.Error("wrong turn or offsets", id)
 		}
 	}

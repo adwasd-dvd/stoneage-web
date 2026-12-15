@@ -49,7 +49,10 @@ func script2Code(p *activities.Script, byID map[string]*activities.Script, depth
 		return nil, fmt.Errorf("组合层数过多")
 	}
 	var code [][]string
-	for _, line := range p.Code {
+	for pc, line := range p.Code {
+		if pc == 7 && danaChildDetour(p) {
+			line = p.Code[6]
+		}
 		if len(line) == 0 {
 			continue
 		}
@@ -330,11 +333,11 @@ func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyw
 
 // The legacy detour steps onto the child NPC and immediately doubles back.
 // Keep both program and route offsets stable for existing checkpoints.
-func normalizeDanaTurn(p *activities.Script) {
+func danaChildDetour(p *activities.Script) bool {
 	switch p.ID {
 	case "s2-71b59fd52761", "s2-d0b41a569350", "s2-0c128f0efba2-1", "s2-dab87e14ee2a-1":
 	default:
-		return
+		return false
 	}
 	prefix := [][]string{
 		{"waitmap", "5106", "3"}, {"walkpos", "19", "36"}, {"walkpos", "19", "32"}, {"set", "自动逃跑", "1"},
@@ -342,7 +345,5 @@ func normalizeDanaTurn(p *activities.Script) {
 		{"walkpos", "19", "24"}, {"walkpos", "19", "32"}, {"walkpos", "18", "40"}, {"walkpos", "16", "48"},
 		{"chmap", "16", "49"}, {"waitmap", "5100", "3"},
 	}
-	if len(p.Code) >= len(prefix) && slices.EqualFunc(p.Code[:len(prefix)], prefix, slices.Equal[[]string]) {
-		p.Code[7] = slices.Clone(p.Code[6])
-	}
+	return len(p.Code) >= len(prefix) && slices.EqualFunc(p.Code[:len(prefix)], prefix, slices.Equal[[]string])
 }
