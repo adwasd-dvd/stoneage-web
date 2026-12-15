@@ -754,13 +754,9 @@ func (b *Battle) skillMagic(f *Fighter, s *data.Skill, target int) (Command, boo
 			}
 		}
 	case "PETSKILL_Combined":
-		p := strings.Split(s.Option, "|")
-		if len(p) < 3 {
+		ids := s.CombinedMagicPool()
+		if len(ids) == 0 {
 			return Command{}, false
-		}
-		ids := p[2:]
-		if n := data.Atoi(p[1]); n > 0 && n < len(ids) {
-			ids = ids[:n]
 		}
 		if m = b.Magics[data.Atoi(ids[b.randi(0, len(ids)-1)])]; m == nil {
 			return Command{}, false
