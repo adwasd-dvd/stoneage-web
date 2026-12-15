@@ -274,9 +274,9 @@ func (w *World) shortfallHint(e *entity, s scriptShortfall, pet *activities.Cont
 	case shortfallEvent:
 		return "需要先完成对应的原生任务"
 	case shortfallBag:
-		return fmt.Sprintf("整理背包，空出 %d 格", s.Need)
+		return fmt.Sprintf("请再腾出 %d 格背包空位", s.Need-s.Have)
 	case shortfallPetSlot:
-		return fmt.Sprintf("寄存宠物，空出 %d 个宠物栏", s.Need)
+		return fmt.Sprintf("请再腾出 %d 个宠物空位，可先寄存暂时不用的宠物", s.Need-s.Have)
 	}
 	return "需要满足 NPC 的原生条件"
 }
@@ -738,15 +738,16 @@ func (w *World) bagRemedy(e *entity, need int, src remedySource, keep []activiti
 // bagHint is a player's guidance for a bag-space gap: where the junk sells
 // and what it is. Nothing is sold for a player.
 func (w *World) bagHint(e *entity, s scriptShortfall, src remedySource, keep []activities.ContractItem) string {
+	hint := w.shortfallHint(e, s, nil)
 	remedy, ok := w.bagRemedy(e, s.Need, src, keep)
 	if !ok {
-		return fmt.Sprintf("整理背包：卖掉、寄存或丢弃 %d 件不需要的道具", s.Need-s.Have)
+		return hint + "，可先把暂时不用的道具存到仓库"
 	}
 	var names []string
 	for _, item := range remedy.sell {
 		names = append(names, w.itemDef(item).Name)
 	}
-	return fmt.Sprintf("可到%s的「%s」卖掉%s，或存到仓库", w.assistFloorName(remedy.npc.floor), remedy.npc.name, strings.Join(names, "、"))
+	return hint + fmt.Sprintf("，可到%s的「%s」卖掉%s，或存到仓库", w.assistFloorName(remedy.npc.floor), remedy.npc.name, strings.Join(names, "、"))
 }
 
 // residentRouteBagNeed is the free bag space that keeps the resident off a
