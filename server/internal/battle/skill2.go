@@ -48,6 +48,10 @@ var unregistered = map[string]bool{"PETSKILL_MpDamage2": true, "PETSKILL_deadatt
 	"PETSKILL_Ride": true, "PETSKILL_Additemtime": true, "ENEMYSKILL_EnemyHELP": true,
 	"PETSKILL_Awaken": true, "PETSKILL_Temptation": true, "PETSKILL_Intensify": true, "PETSKILL_Upinslay": true, "PETSKILL_CallBus": true}
 
+// UnregisteredSkill reports callbacks known to have no handler in this build.
+// Absence from this set alone does not prove a skill works.
+func UnregisteredSkill(fn string) bool { return unregistered[fn] }
+
 // dexBonus 是束缚 / 风之吹息加在敏捷上的量（Other_DefcharWorkInt：以耐力为底，原版的笔误）。
 func (f *Fighter) dexBonus() int {
 	if f.dexTurns <= 0 {
@@ -185,7 +189,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		"PETSKILL_SetMagicPet", "PETSKILL_SetDuck", "PETSKILL_Abduct", "PETSKILL_Steal", "PETSKILL_BatFly", "PETSKILL_DivideAttack",
 		"PETSKILL_Sonic", "PETSKILL_Roar", "PETSKILL_Retrace", "PETSKILL_AntInter", "PETSKILL_Acupuncture", "PETSKILL_StealMoney":
 	default:
-		if unregistered[s.Func] {
+		if UnregisteredSkill(s.Func) {
 			return none, true
 		}
 		return c, false
