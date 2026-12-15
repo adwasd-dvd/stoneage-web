@@ -144,7 +144,10 @@ func TestFamilyBooking(t *testing.T) {
 			t.Error("cannot duel")
 		}
 		defer w.famLock()()
-		w.fam.list[x.Guest].Adv = 10000
+		guest := w.fam.list[x.Guest]
+		guest.Adv, guest.Feed = 8000, 2009
+		w.fam.list[x.Host].leader().Fame, w.players[a].char.Fame = 20000, 20000
+		guest.leader().Fame, w.players[b].char.Fame = 50000, 50000
 	})
 	// Stage facing adjacent tiles after entry. Neither leader opts into ordinary duels.
 	w.Do(func() {
@@ -184,8 +187,8 @@ func TestFamilyBooking(t *testing.T) {
 	}
 	w.Do(func() {
 		defer w.famLock()()
-		if w.fam.list[x.Host].PK <= 0 || w.fam.list[x.Host].PK != -w.fam.list[x.Guest].PK {
-			t.Error("missing reputation transfer")
+		if win, lose := w.fam.list[x.Host].PK, w.fam.list[x.Guest].PK; win != 1000 || lose != -1000 {
+			t.Errorf("PK scores %d/%d, want +1000/-1000 excluding member fame", win, lose)
 		}
 		for _, id := range []int{a, b} {
 			if w.players[id].floor != w.warPlaces()[15].exit[0] {
@@ -193,6 +196,47 @@ func TestFamilyBooking(t *testing.T) {
 			}
 		}
 	})
+	if !strings.Contains(fmtMsgs(ca.take()), "家族声望提高了10点") || !strings.Contains(fmtMsgs(cb.take()), "家族声望减少了10点") {
+		t.Error("missing reputation notifications")
+	}
+	done = make(chan struct{})
+	w.fam.saves <- func() { close(done) }
+	<-done
+	savedFamilies := NewFamilies(db, w.log)
+	defer close(savedFamilies.saves)
+	if savedFamilies.list[x.Host].PK != 1000 || savedFamilies.list[x.Guest].PK != -1000 {
+		t.Error("PK scores did not survive reload")
+	}
+	for _, side := range []struct {
+		id              int
+		cl              *fakeClient
+		total, personal string
+	}{
+		{a, ca, "210", "200"}, {b, cb, "590", "500"},
+	} {
+		var account int64
+		w.Do(func() { account = w.players[side.id].char.AccountID })
+		<-w.Leave(side.id, side.cl)
+		if !w.Flush(5 * time.Second) {
+			t.Fatal("flush")
+		}
+		row, err := db.GetCharacter(t.Context(), account, int64(side.id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl := &fakeClient{}
+		w.Enter(row, cl)
+		cl.take()
+		w.Family(side.id, "S|D2")
+		detail, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || detail.Kind != "fmdetail" {
+			t.Fatalf("missing detail %+v", detail)
+		}
+		fields := strings.Split(detail.Text, "|")
+		if len(fields) < 6 || fields[4] != side.total || fields[5] != side.personal {
+			t.Errorf("wrong total or personal fame after login: %v", fields)
+		}
+	}
 }
 
 func TestFamilyBookingPages(t *testing.T) {
@@ -272,4 +316,29 @@ func TestFamilyBookingDismissal(t *testing.T) {
 			t.Error("dismissal left arena occupied")
 		}
 	})
+}
+
+func TestFamilyPKFame(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		win, lose, adv, gain, loss int
+	}{
+		{"member only", 0, 0, 0, 0, 0},
+		{"truncate", 0, 0, 1019, 101, 101},
+		{"near loser floor", 0, -19999997, 21000000, 3, 3},
+		{"at loser floor", 0, -20000000, 21000000, 0, 0},
+		{"winner ceiling", 99999995, 0, 1000, 5, 100},
+		{"negative popularity", 0, -500, 100, 0, 0},
+		{"legacy below floor", 0, -21000000, 22000000, 0, 0},
+		{"legacy above ceiling", 100000001, 0, 1000, 0, 100},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			win, lose := family{PK: tc.win}, family{PK: tc.lose, Adv: tc.adv}
+			lose.Members[0] = &fmMember{Duty: fmDutyLeader, Fame: 50000}
+			gain, loss := transferPKFame(&win, &lose)
+			if gain != tc.gain || loss != tc.loss || win.PK != tc.win+tc.gain || lose.PK != tc.lose-tc.loss || lose.leader().Fame != 50000 {
+				t.Fatalf("gain/loss %d/%d balances %d/%d member %d", gain, loss, win.PK, lose.PK, lose.leader().Fame)
+			}
+		})
+	}
 }

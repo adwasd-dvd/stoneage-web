@@ -78,7 +78,7 @@ type family struct {
 	Sprite     int                    `json:"sprite"` // 守护精灵：0 光明、1 黑暗
 	Adv        int                    `json:"adv"`    // 冒险（FM_FIX_FMADV）
 	Feed       int                    `json:"feed"`   // 饲育（FM_FIX_FMFEED）
-	PK         int                    `json:"pk"`     // 家族战（没有做，永远 0）
+	PK         int                    `json:"pk"`     // 普通家族 PK 声望
 	Gold       int                    `json:"gold"`   // 家族共同帐户 fmgold
 	Memos      []string               `json:"memos,omitempty"`
 	Created    int64                  `json:"created"`
