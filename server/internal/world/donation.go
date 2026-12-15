@@ -78,10 +78,14 @@ func (w *World) settleBattleDonation(recipient, payer *entity, gold int) bool {
 	recipient.noteResidentGold("宠物捐献")
 	recipient.char.Gold += gold
 	w.sendStatus(recipient)
+	// H5 displays Inventory.Gold. Status has no wallet balance, and the
+	// end-of-battle reward check starts after this transfer.
+	w.sendInventory(recipient)
 	if payer != nil {
 		payer.noteResidentGold("被对手宠物捐献")
 		payer.char.Gold -= gold
 		w.sendStatus(payer)
+		w.sendInventory(payer)
 	}
 	return true
 }
