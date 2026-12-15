@@ -69,9 +69,9 @@ func exPetCheck(p *entity, c, name string, needName bool) bool {
 	return n >= pc.count
 }
 
-// exDelPets 是 NPC_AcceptDel / NPC_EventAdd 的 DelPet：先确认每一项都有（NPC_PetLvCheck），再交出。
-// 写了 "*只数" 的交出那么多只，没写的把符合的全部交出。EVDEL 按成立的那组 EVENT 里的 PET 条件。回传 false 表示交换不成立。
-func (w *World) exDelPets(p, n *entity, b, spec, group string) bool {
+// exPetSlots computes the hand-in without changing the party. Later conditions
+// skip pets already selected by earlier ones, just as sequential removal does.
+func exPetSlots(p, n *entity, b, spec, group string) ([]int, bool) {
 	works := strings.Split(spec, ",")
 	if strings.Contains(spec, "EVDEL") {
 		works = strings.Split(group, "&")
@@ -79,13 +79,11 @@ func (w *World) exDelPets(p, n *entity, b, spec, group string) bool {
 	name, needName := exPetName(n, b)
 	for _, c := range works {
 		if strings.Contains(c, "PET") && !exPetCheck(p, c, name, needName) {
-			return false
+			return nil, false
 		}
 	}
-	if p.fight != nil {
-		return false
-	}
-	changed := false
+	var slots []int
+	var selected [PetSlots]bool
 	for _, c := range works {
 		if !strings.Contains(c, "PET") {
 			continue
@@ -96,14 +94,27 @@ func (w *World) exDelPets(p, n *entity, b, spec, group string) bool {
 			limit = pc.count
 		}
 		for i := 0; i < PetSlots && limit != 0; i++ {
-			if pet := p.pets.Pets[i]; pc.match(pet, name, needName) {
-				w.giveUpPet(p, i)
-				changed = true
+			if pet := p.pets.Pets[i]; !selected[i] && pc.match(pet, name, needName) {
+				slots = append(slots, i)
+				selected[i] = true
 				limit--
 			}
 		}
 	}
-	if changed {
+	return slots, true
+}
+
+// exDelPets 是 NPC_AcceptDel / NPC_EventAdd 的 DelPet：先确认每一项都有（NPC_PetLvCheck），再交出。
+// 写了 "*只数" 的交出那么多只，没写的把符合的全部交出。EVDEL 按成立的那组 EVENT 里的 PET 条件。回传 false 表示交换不成立。
+func (w *World) exDelPets(p, n *entity, b, spec, group string) bool {
+	slots, ok := exPetSlots(p, n, b, spec, group)
+	if !ok || p.fight != nil {
+		return false
+	}
+	for _, i := range slots {
+		w.giveUpPet(p, i)
+	}
+	if len(slots) > 0 {
 		w.petsChanged(p)
 	}
 	return true

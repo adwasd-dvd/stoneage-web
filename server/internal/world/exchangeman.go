@@ -63,7 +63,29 @@ const (
 // exState 是原版记在玩家身上的工作值：key 是 KeyWord 说对的那一段（CHAR_WORKSHOPRELEVANT，段号 + 1，0 为没有），
 // page 是分页（CHAR_WORKSHOPRELEVANTTRD：(段号 + 1) × 100 + 第几页；_NEWEVENT 的交换道谢直接从 0 数页）。
 // 窗口打开时记在 npcWindow 的 cost / event，回传时取回。
-type exState struct{ key, page int }
+type exState struct {
+	key, page int
+	offer     *exchangeOffer
+}
+
+// A confirmation belongs to one EventEnd block and one EVENT alternative.
+// Pet identity is local to the open window. A replacement in the same slot
+// or an extra matching pet must not change the hand-in after the offer.
+type exchangeOffer struct {
+	block, group int
+	pets         [PetSlots]*Pet
+}
+
+func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
+	offer := exchangeOffer{block: k, group: g}
+	if spec, ok := data.ArgField(b, "DelPet"); ok {
+		slots, _ := exPetSlots(p, n, b, spec, exGroup(b, g))
+		for _, i := range slots {
+			offer.pets[i] = p.pets.Pets[i]
+		}
+	}
+	return offer
+}
 
 // exchangeTalk 是 NPC_ExChangeManTalked；talk 是对着 NPC 说的话（点选时为空，KeyWord 段要说对才成立）。
 // 要和 NPC 面对面（2 格内）或站在旁边面向它。
@@ -98,9 +120,12 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			}
 			st.key = k + 1
 		}
-		if w.exEventCheck(p, b, n) < 0 {
+		group := w.exEventCheck(p, b, n)
+		if group < 0 {
 			continue
 		}
+		offer := currentExchangeOffer(p, n, k, b, group)
+		st.offer = &offer
 		typ, _ := data.ArgField(b, "TYPE")
 		switch {
 		case strings.Contains(typ, "REQUEST"): // NPC_RequestMain：已经接下的问要不要放弃，否则说明委托
@@ -166,7 +191,7 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 		p.refuseResidentNPC("离任务 NPC 太远，无法确认交换")
 		return
 	}
-	st := exState{key: win.cost, page: win.event}
+	st := exState{key: win.cost, page: win.event, offer: win.exchange}
 	// 下一页 / 上一页：页数加减一后显示 num
 	turn := func(num int) {
 		switch button {
@@ -225,6 +250,7 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 func (w *World) exWindow(p, n *entity, buttons, seq int, text string, st exState) {
 	w.sendWindow(p, n, "message", buttons, seq, npcText(text))
 	p.window.cost, p.window.event = st.key, st.page
+	p.window.exchange = st.offer
 }
 
 // exMsgDisp 是 NPC_MsgDisp：分页的几种（22、55、66、82）用 page 记的段，其余重新选段（exSelect）。
@@ -243,7 +269,18 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		b = blocks[k]
 	default:
 		var ok bool
-		if k, b, evNo, _, ok = w.exSelect(p, n, st.key); !ok {
+		var group int
+		k, b, evNo, group, ok = w.exSelect(p, n, st.key)
+		switch num {
+		case exAccThanks, exAccDone, exThanks, exStartPage, exEndStop, exCleanDone:
+			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group)) {
+				const msg = "任务条件已变化，请重新交谈。"
+				p.refuseResidentNPC(msg)
+				w.sysMsg(p, msg, colorYellow)
+				return
+			}
+		}
+		if !ok {
 			return
 		}
 	}
