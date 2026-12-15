@@ -42,6 +42,6 @@ func (b *Battle) useProfessionControl(a, target *Fighter, c Command, ev *[]Event
 	// it, and clears only the command pending at the time of the hit.
 	loss := magicNum(skill.Options, "敏%", 30) + 4*c.ProfessionRank
 	target.entwineRound, target.entwineBaseQuick = b.Turn+1, target.FixQuick
-	target.FixQuick = target.FixQuick * (100 - loss) / 100
+	target.FixQuick -= fixedStatLoss(target.modifiedQuick(), loss)
 	target.showProfessionModifier(40, -loss, ev)
 }

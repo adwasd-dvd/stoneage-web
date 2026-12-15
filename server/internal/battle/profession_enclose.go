@@ -74,7 +74,7 @@ func (b *Battle) tickEncloseBurn(f *Fighter, ev *[]Event) {
 func (f *Fighter) tickEncloseFrost(ev *[]Event) {
 	// GMSV writes 90% of raw DEX into FIXDEX after initiative has been chosen.
 	rawDex := f.Base[3]
-	reduced := int(rawDex * 0.9)
+	reduced := int(rawDex*0.9) - f.appliedModifiers[professionQuickMod]
 	f.encloseQuickRestore += f.FixQuick - reduced
 	f.FixQuick = reduced
 	*ev = append(*ev, Event{Actor: f.Slot, Target: f.Slot, Kind: Magic, Result: MagicHit, Guardian: -1,

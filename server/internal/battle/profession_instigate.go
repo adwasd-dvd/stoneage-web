@@ -50,8 +50,8 @@ func (f *Fighter) applyInstigateLoss() {
 	// BATTLE_StatusSeq changes FIX values after the turn order was decided.
 	// Its ordinary attack continues to use this turn's working attack power.
 	for i, value := range [...]*int{&f.FixAtk, &f.FixDef, &f.FixQuick} {
-		reduced := *value * (100 - f.instigateLoss) / 100
-		f.instigateRestore[i] += *value - reduced
-		*value = reduced
+		delta := fixedStatLoss(*value+f.appliedModifiers[i], f.instigateLoss)
+		f.instigateRestore[i] += delta
+		*value -= delta
 	}
 }

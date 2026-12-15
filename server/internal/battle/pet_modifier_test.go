@@ -1,6 +1,7 @@
 package battle
 
 import (
+	"math"
 	"os"
 	"testing"
 
@@ -227,5 +228,87 @@ func TestMagicPetFixedDefenseAndCommandScaling(t *testing.T) {
 		if regret() != base || ally.Def != 100 || ally.Atk != 200 || ally.Quick != 100 {
 			t.Fatal("modifier persisted after refresh")
 		}
+	}
+}
+
+func TestMagicPetFollowupCommands(t *testing.T) {
+	for _, name := range []string{"double", "weak", "fire", "guard", "instigate"} {
+		t.Run(name, func(t *testing.T) {
+			b, pet := skillBattle(3, bigFoe(10))
+			f := b.F[0]
+			stat := "STR"
+			switch name {
+			case "weak":
+				stat = "DEX"
+			case "guard", "instigate":
+				stat = "TGH"
+			case "fire":
+				f = pet
+			}
+			f.FixAtk, f.FixDef, f.FixQuick = 100, 100, 100
+			var ev []Event
+			b.setMagicPet(pet, Command{Target: f.Slot, Skill: &data.Skill{Target: 1, Option: "1|30|" + stat}}, &ev)
+			f.refreshWorkingStats()
+			switch name {
+			case "double", "weak":
+				id := 24
+				if name == "weak" {
+					id = 51
+				}
+				b.useProfessionSkill(f, Command{Kind: Profession, Target: 10, ProfessionRank: 10, ProfessionSkill: &data.ProfessionSkill{ID: id, Name: name}}, &ev)
+				if name == "double" && f.Atk != 156 || name == "weak" && f.Quick != 104 {
+					t.Fatalf("atk=%d quick=%d", f.Atk, f.Quick)
+				}
+			case "fire":
+				b.firekill(f, Command{Target: 10, Skill: &data.Skill{Name: name}}, &ev)
+				if f.Atk != 104 {
+					t.Fatal(f.Atk)
+				}
+			case "guard", "instigate":
+				b.guardian = map[int]int{}
+				if name == "guard" {
+					b.useProfessionScapegoat(f, 5, &ev)
+				} else {
+					f.instigateLoss = 20
+					f.applyInstigateLoss()
+				}
+				if f.modifiedDefense() != 104 || f.Def != 130 {
+					t.Fatalf("fixed=%d working=%d", f.modifiedDefense(), f.Def)
+				}
+				f.professionModifiers = [3]professionModifier{}
+				b.Resolve(map[int]Command{0: {Kind: Guard}, 5: {Kind: Guard}})
+				if f.modifiedDefense() != 100 {
+					t.Fatal(f.modifiedDefense())
+				}
+			}
+		})
+	}
+}
+
+func TestMagicPetQuickConsumers(t *testing.T) {
+	b, pet := skillBattle(3, foe(10))
+	f, d := b.F[0], b.F[10]
+	f.Charm, f.Level, f.FixDef, f.FixQuick = 50, 10, 100, 90
+	d.Level, d.Seed, d.HP = 5, &PetSeed{Capture: true, Get: 11}, 1
+	base := CaptureRate(f, d)
+	var ev []Event
+	b.setMagicPet(pet, Command{Target: 0, Skill: &data.Skill{Target: 1, Option: "1|30|DEX"}}, &ev)
+	f.refreshWorkingStats()
+	if got := CaptureRate(f, d); math.Abs(got-base-2) > 1e-9 {
+		t.Fatalf("capture %v want %v", got, base+2)
+	}
+	f.iceLossThisTurn = 20
+	f.applyTurnIceLoss()
+	if f.Quick != 96 {
+		t.Fatal(f.Quick)
+	}
+	b.useProfessionControl(d, f, Command{ProfessionSkill: &data.ProfessionSkill{ID: 46, Options: "成%+101"}}, &ev)
+	if f.modifiedQuick() != 84 {
+		t.Fatal(f.modifiedQuick())
+	}
+	f.Base[3] = 60
+	f.tickEncloseFrost(&ev)
+	if f.modifiedQuick() != 54 {
+		t.Fatal(f.modifiedQuick())
 	}
 }

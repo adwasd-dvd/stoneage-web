@@ -849,7 +849,7 @@ func (b *Battle) afterAct(f *Fighter, ev *[]Event) {
 	}
 	if f.vary--; f.vary == 0 {
 		f.FixAtk, f.FixDef, f.FixQuick, f.Sprite = f.varySave[0], f.varySave[1], f.varySave[2], f.varySave[3]
-		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		f.Atk, f.Def, f.Quick = f.modifiedAttack(), f.modifiedDefense(), f.modifiedQuick()
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Vary, Target: -1, Guardian: -1, Sprite: f.Sprite, HP: f.HP, Status: f.Status()})
 	}
 }

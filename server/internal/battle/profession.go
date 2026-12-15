@@ -354,7 +354,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Attack, Target: target.Slot, Guardian: -1,
 			Result: Feint, Combo: true, Skill: skill.Name, HP: target.HP, RideHP: target.rideHP(),
 			Status: target.Status(), ActorHP: f.HP, ActorMP: f.MP})
-		f.Atk = f.FixAtk * (100 + c.ProfessionRank*2) / 100
+		f.Atk = f.modifiedAttack() * (100 + c.ProfessionRank*2) / 100
 		opts := commandAttackOpts(f, "")
 		if f.Weapon == data.ItemFist {
 			opts.div = float64(b.playerHits(f)) // gDamageDiv from BATTLE_CommandExec
@@ -395,7 +395,7 @@ func (b *Battle) useProfessionSkill(f *Fighter, c Command, ev *[]Event) {
 			f.Atk = f.Atk * (110 + c.ProfessionRank*2) / 100
 		}
 		loss := c.ProfessionRank + 10
-		f.Quick = f.FixQuick * (100 - loss) / 100
+		f.Quick = f.modifiedQuick() * (100 - loss) / 100
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: StatChange, Target: f.Slot, Guardian: -1,
 			HP: f.HP, Status: f.Status(), Stat: 40, StatVal: -loss})
 		e, _ := b.attackOnce(f, target, professionFirstHit(skill.Name), false)

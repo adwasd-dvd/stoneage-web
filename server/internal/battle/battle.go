@@ -607,9 +607,12 @@ func (b *Battle) Over() (bool, int) {
 	return false, -1
 }
 
+// Compute the loss on the complete stat before rounding, including temporary bonuses.
+func fixedStatLoss(value, percent int) int { return value - value*(100-percent)/100 }
+
 func (f *Fighter) applyTurnIceLoss() {
 	if f.iceLossThisTurn > 0 {
-		f.Quick -= f.FixQuick - f.FixQuick*(100-f.iceLossThisTurn)/100
+		f.Quick -= fixedStatLoss(f.modifiedQuick(), f.iceLossThisTurn)
 	}
 }
 

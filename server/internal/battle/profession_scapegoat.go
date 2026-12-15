@@ -19,8 +19,8 @@ func (b *Battle) useProfessionScapegoat(f *Fighter, rank int, ev *[]Event) {
 	// GMSV changes WORKFIXTOUGH, not WORKDEFENCEPOWER. Ordinary incoming
 	// damage still reads the working defense established earlier this round.
 	loss := 30 - 2*rank
-	old := f.FixDef
-	f.FixDef = old * (100 - loss) / 100
-	f.scapegoatDefRestore += old - f.FixDef
+	delta := fixedStatLoss(f.modifiedDefense(), loss)
+	f.FixDef -= delta
+	f.scapegoatDefRestore += delta
 	f.showProfessionModifier(39, -loss, ev)
 }
