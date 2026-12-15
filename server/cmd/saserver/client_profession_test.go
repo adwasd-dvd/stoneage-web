@@ -161,6 +161,7 @@ func testClientProfessionBattleSeams(t *testing.T, dir string) {
 		}
 		const exercise = `
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 const {professionFieldWindow, professionMenu, syncProfessionBattleMP} = await import(pathToFileURL(process.argv[1]));
 const f = {mp: 6};
@@ -235,30 +236,43 @@ battle.chooseTarget = (mode, dead, onPick) => {
 hit = "";
 assert.equal(professionMenu(battle, ui, {}), true);
 assert.deepEqual(sent.slice(4), [["profession", 21, 1], "profession"]);
-// Hunter skill 55 uses slot zero and the default single-enemy mode.
-// Exercise the wire representation, including omitted zero fields.
-battle.sent = false;
+// Exercise the patched target filter with simulated clicks. Hunter 55
+// omits the default mode and rejects allies. Hunter 58 accepts a live
+// allied pet even though the server applies the effect to the caster.
+const source = readFileSync(process.argv[3], "utf8");
+const modes = source.match(/const M_MYSELF\s*=[^;]+;/)[0];
+const pick = source.match(/^\s*chooseTarget\([^]*?^  \}/m)[0];
+battle.chooseTarget = Function("FONT", modes + " return ({" + pick + "}).chooseTarget;")({});
 battle.me = 0;
-battle.fighters.set(10, {mp: 0});
-battle.professionSkills = [JSON.parse(process.argv[2])];
-f.mp = 30;
-hit = "battle-profession";
-professionMenu(battle, ui, {});
-hit = "profession-pick-0";
-professionMenu(battle, ui, {});
-assert.equal(battle.professionPick.name, "加工");
-battle.chooseTarget = (mode, dead, onPick) => {
-  assert.equal(mode, 9);
-  assert.equal(dead, false);
-  onPick(10);
-};
-hit = "";
-professionMenu(battle, ui, {});
-assert.deepEqual(sent.slice(6), [["profession", 10, 0], "profession"]);
-syncProfessionBattleMP(battle, {self: {mp: 5}});
-assert.equal(f.mp, 30);
-battle.queue.shift()();
-assert.equal(f.mp, 5);
+battle.host.ui = ui;
+ui.hitBox = () => false;
+ui.clicked = id => id === hit;
+for (const slot of [0, 5, 10]) {
+  battle.fighters.set(slot, {f: {slot, pet: slot === 5}, rect: [0, 0, 20, 20]});
+}
+const caster = battle.fighters.get(0);
+const [craft, supply] = JSON.parse(process.argv[2]);
+for (const [skill, target, remaining] of [[craft, 10, 5], [supply, 5, 10]]) {
+  sent.length = 0;
+  battle.sent = false;
+  battle.professionSkills = [skill];
+  caster.mp = 30;
+  for (hit of ["battle-profession", "profession-pick-0"]) professionMenu(battle, ui, {});
+  assert.equal(battle.professionPick.name, skill.name);
+  const pet = battle.fighters.get(5);
+  pet.dead = skill === supply;
+  hit = "mt-5";
+  professionMenu(battle, ui, {});
+  assert.deepEqual(sent, []);
+  pet.dead = false;
+  hit = "mt-" + target;
+  professionMenu(battle, ui, {});
+  assert.deepEqual(sent, [["profession", target, 0], "profession"]);
+  syncProfessionBattleMP(battle, {self: {mp: remaining}});
+  assert.equal(caster.mp, 30);
+  battle.queue.shift()();
+  assert.equal(caster.mp, remaining);
+}
 const fieldCommands = [];
 const menu = {
   ui, rects: [], statusPage: 2,
@@ -279,11 +293,14 @@ professionFieldWindow(menu, {});
 assert.equal(menu.statusPage, 0);
 
 `
-		crafting, err := json.Marshal(proto.ProfessionBattleSkill{Name: "加工", Mp: 25})
+		hunter, err := json.Marshal([]proto.ProfessionBattleSkill{
+			{Name: "加工", Mp: 25},
+			{Name: "自给自足", Mp: 20, TargetMode: 1},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession, string(crafting)).CombinedOutput(); err != nil {
+		if output, err := exec.Command(node, "--input-type=module", "-e", exercise, profession, string(hunter), js).CombinedOutput(); err != nil {
 			t.Fatalf("profession menu behavior failed: %v\n%s", err, output)
 		}
 	}
