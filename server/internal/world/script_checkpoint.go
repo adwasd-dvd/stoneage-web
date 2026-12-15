@@ -287,8 +287,6 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		return "需要先撤回补给", false
 	case e.busy() || e.party != nil || e.assistTask != nil || r.sharedAssist != nil:
 		return "", true
-	case w.aiActors.activeScriptTrials >= 6:
-		return "", true
 	}
 	for _, frame := range resume.Frames {
 		program := w.aiActors.scripts[frame.Script]
@@ -348,7 +346,9 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		return false
 	}
 	problem, wait := w.residentCheckpointProblem(e, cp)
-	if wait {
+	// A full roster delays valid resumes, but must not hide stale
+	// checkpoints from the training gate's next route check.
+	if wait || (problem == "" && w.aiActors.activeScriptTrials >= 6) {
 		return false
 	}
 	r.scriptCheckpoint = nil

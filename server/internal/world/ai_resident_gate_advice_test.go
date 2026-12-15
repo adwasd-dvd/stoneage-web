@@ -131,3 +131,39 @@ func TestResidentGateDueTransferKeepsCheckpoint(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentGateDropsMovedCheckpointWithFullRoster(t *testing.T) {
+	w, _, _ := trainingCampaignTestWorld(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 61, 56)
+		e.char.Level, e.char.HP = 78, -1
+		r := p.resident
+		r.circuit, r.doorOffset = &fishingCircuit, 0
+		w.startResidentScript(e, checkpointScript(w))
+		e = pauseByRoster(w, e)
+		if r.scriptCheckpoint == nil || e.floor != fishingVillage {
+			t.Error("expected paused resident in village")
+			return
+		}
+		r.scriptCheckpoint.Floor = fishingOutskirts
+		w.aiActors.activeScriptTrials = 6
+		dropped := w.aiActors.scriptResume.Dropped
+		now := w.now()
+		w.now = func() time.Time { return now }
+		r.training.gateLayover, r.training.gateRecheck = true, now
+		if w.resumeResidentScript(e) || r.scriptCheckpoint != nil || w.aiActors.scriptResume.Dropped != dropped+1 {
+			t.Error("full roster hid the invalid checkpoint")
+			return
+		}
+		w.stepResidentGateLayover(e)
+		if r.training.gateLayover && !r.training.gateRecheck.After(now) {
+			t.Error("village route recheck still blocked")
+		}
+	})
+}
