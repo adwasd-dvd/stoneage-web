@@ -611,6 +611,7 @@ func TestResidentTripReturnsToContract(t *testing.T) {
 						w.aiActors.adaptiveTraining = true
 						r.training.gateBounces = 1
 						r.training.gateRecheck = now.Add(2 * time.Minute)
+						r.training.gateProbe = now.Add(residentGateRecheck)
 						r.training.gateHoldState = residentGateStateOf(e)
 						held = w.residentGateHeld(e)
 						if !held {
