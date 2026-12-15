@@ -11,7 +11,14 @@ import (
 )
 
 func TestScript2EquipmentPause(t *testing.T) {
-	for _, slot := range []int{data.EquipSlots, data.SlotDeco1, data.SlotDeco2} {
+	for _, tc := range []struct {
+		slot int
+		ring bool
+	}{
+		{data.EquipSlots, false}, {data.SlotDeco1, false}, {data.SlotDeco2, false},
+		{data.EquipSlots, true}, {data.SlotDeco2, true},
+	} {
+		slot := tc.slot
 		w, _, id, p, _ := gapPlayer(t, "equip-pause")
 		w.Do(func() {
 			e := w.players[id]
@@ -26,9 +33,14 @@ func TestScript2EquipmentPause(t *testing.T) {
 			// The player equipped it after the script was compiled.
 			item := w.newItem(w.game.Items[18546])
 			e.inv[slot] = item
+			var ring *Item
+			if tc.ring {
+				ring = w.newItem(w.game.Items[20130]) // 驯兽戒指
+				e.inv[data.SlotDeco1] = ring
+			}
 			w.tickPlayerAssistTasks()
-			if (task.state == "paused") != (slot == data.EquipSlots) || task.training.step != 1 || e.inv[slot] != item {
-				t.Errorf("slot %d: %s at %d", slot, task.state, task.training.step)
+			if (task.state == "paused") != (slot == data.EquipSlots) || task.training.step != 1 || e.inv[slot] != item || (tc.ring && e.inv[data.SlotDeco1] != ring) {
+				t.Errorf("slot %d ring %t: %s at %d", slot, tc.ring, task.state, task.training.step)
 			}
 			p.Code[0][4] = "different"
 			if _, err := w.compileScript2Route(p, nil); err == nil {
@@ -194,12 +206,15 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 		name        string
 		slot        int
 		finalPrompt bool
+		ring        bool
 	}{
-		{"equipped", data.SlotDeco1, false},
-		{"second slot", data.SlotDeco2, false},
-		{"bag", data.EquipSlots, false},
-		{"later prompt", data.SlotDeco1, true},
-		{"second slot with later prompt", data.SlotDeco2, true},
+		{"equipped", data.SlotDeco1, false, false},
+		{"second slot", data.SlotDeco2, false, false},
+		{"bag", data.EquipSlots, false, false},
+		{"ring and bag", data.EquipSlots, false, true},
+		{"ring and second slot", data.SlotDeco2, false, true},
+		{"later prompt", data.SlotDeco1, true, false},
+		{"second slot with later prompt", data.SlotDeco2, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -224,6 +239,15 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 				e.char.Level = w.game.Items[18546].Level
 				item := w.newItem(w.game.Items[18546])
 				e.inv[tc.slot] = item
+				if tc.ring {
+					ring := w.newItem(w.game.Items[20130])
+					e.inv[data.SlotDeco1] = ring
+					defer func() {
+						if e.inv[data.SlotDeco1] != ring {
+							t.Error("resident changed the other accessory")
+						}
+					}()
+				}
 				w.aiActors.scriptStarts[e.floor][0].trial = residentScriptTrialReady(program)
 				_, ready := w.residentScriptStart(e, program)
 				if (tc.slot == data.SlotDeco1 || tc.slot == data.SlotDeco2) && !tc.finalPrompt {
