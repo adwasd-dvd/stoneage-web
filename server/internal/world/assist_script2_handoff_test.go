@@ -145,7 +145,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				}
 				return again
 			}
-			visitGate := func(cross bool) {
+			visitGate := func(replies []int) {
 				e := w.players[pid]
 				e.noenemy = 1 << 30
 				cp := e.assistOffer
@@ -177,12 +177,15 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Error("no gate")
 					return
 				}
-				for _, reply := range []int{BtnNo, BtnYes} {
+				for i, reply := range replies {
 					w.face(e, npc)
 					w.talkNPC(e, npc)
 					win := e.window
-					if win == nil || win.npc != npc.id || win.buttons&reply == 0 || win.cost > 0 {
+					if win == nil || win.npc != npc.id || win.buttons&(BtnNo|BtnYes) != BtnNo|BtnYes || win.cost > 0 {
 						t.Errorf("expected free gate prompt for reply %d: %+v", reply, win)
+						return
+					}
+					if reply == 0 { // Disconnect with the native prompt still open.
 						return
 					}
 					w.npcWindowReply(e.id, npc.id, win.seq, reply, "")
@@ -191,7 +194,7 @@ func TestScript2ManualGateJourney(t *testing.T) {
 							return
 						}
 						w.resumePlayerAssistTask(e, task, "继续")
-						if !checkPaused(e, task) || !cross {
+						if !checkPaused(e, task) || i == len(replies)-1 {
 							return
 						}
 					}
@@ -201,13 +204,13 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					return
 				}
 			}
-			// Log out after refusing once. On the next visit, refuse again
-			// and then accept in the same session.
-			for _, cross := range []bool{false, true} {
+			// Leave first without answering, then after declining. Both
+			// logins must restore the same checkpoint without an open window.
+			for _, replies := range [][]int{{0}, {BtnNo}, {BtnNo, BtnYes}} {
 				client = relogin(client)
-				w.Do(func() { visitGate(cross) })
+				w.Do(func() { visitGate(replies) })
 				if t.Failed() || w.Panics() != 0 {
-					t.Fatalf("manual gate visit failed (cross=%t)", cross)
+					t.Fatalf("manual gate visit failed (replies=%v)", replies)
 				}
 			}
 			relogin(client)
