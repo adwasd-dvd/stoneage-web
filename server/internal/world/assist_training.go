@@ -436,7 +436,25 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		return
 	}
 	t.area, t.next = 0, time.Time{}
-	if approach := w.playerTrainingApproach(e, d); !t.strictOrder && approach.Floor != 0 {
+	// A return to a bind point must not rewind a spent crossing. Limit
+	// re-anchoring to the walk after the gate, preserving absolute cursors.
+	offset := 0
+	if _, crossing := villageCrossings[task.start.ID]; crossing && t.budget == 0 && e.aiActor == nil && !t.strictOrder {
+		suffix := *d.script
+		for i, s := range suffix.Steps {
+			if s.Action == activities.RouteGate {
+				offset = i + 1
+				break
+			}
+		}
+		suffix.Steps = suffix.Steps[offset:]
+		if offset == 0 || !suffix.IncludesFloor(e.floor) {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "已付过路费，请回到关卡后的路线再继续，或放弃本次路线")
+			return
+		}
+		d.script = &suffix
+	}
+	if approach := w.playerTrainingApproach(e, d); offset == 0 && !t.strictOrder && approach.Floor != 0 {
 		if warp, ok := w.game.WarpAt(approach.Floor, approach.At[0], approach.At[1]); !ok || warp.Free != "" || warp.ToFloor != approach.To {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "通往练级点的原生入口已变更")
 			return
@@ -471,7 +489,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	} else if d.script != nil && !(e.floor == d.floor && t.step < 0 &&
 		len(w.searchAIResidentPath(e, e.x, e.y, nativeRouteWaypoint(step), 60)) > 0) {
 		var ok bool
-		step, index, ok = w.nativeTrainingRouteStep(e, d, t.step)
+		step, index, ok = w.nativeTrainingRouteStep(e, d, t.step-offset)
+		index += offset
 		if !ok {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, "当前坐标接不上原生路线，请靠近路线入口后继续")
 			return

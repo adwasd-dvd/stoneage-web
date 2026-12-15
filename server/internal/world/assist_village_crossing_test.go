@@ -218,6 +218,25 @@ func TestVillageCrossings(t *testing.T) {
 								t.Error("resume required another fare")
 								return
 							}
+							if role == "resume" {
+								floor, x, y := e.floor, e.x, e.y
+								w.placeOnFloor(e, p.Floor, p.Anchor[0], p.Anchor[1], 0)
+								w.stepPlayerAssistTraining(e, task)
+								again := w.assistTaskCheckpoint(e, task)
+								if task.state != "paused" || again == nil || again.Assist.TrainingStep != loaded.Assist.TrainingStep || again.Assist.Command.GoldLimit != 0 {
+									t.Error("bind point rewound paid crossing")
+									return
+								}
+								e.assistTask = nil
+								e.assistOffer = again
+								w.resumeAssistCheckpoint(e)
+								task = e.assistTask
+								if task == nil || task.training.budget != 0 {
+									t.Error("lost paid checkpoint after returning to bind point")
+									return
+								}
+								w.placeOnFloor(e, floor, x, y, 0)
+							}
 							resumed = true
 						}
 						if role == "resume" && resumed && !retried && e.floor != seaPasses[cross.pass].floor {
