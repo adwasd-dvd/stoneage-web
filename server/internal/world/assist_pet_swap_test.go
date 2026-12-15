@@ -223,6 +223,49 @@ func TestAssistRetriesFallenPetWhenStandbyReturns(t *testing.T) {
 	}
 }
 
+func TestAssistFallenPetRecoveryBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		short int
+		swap  bool
+	}{
+		{"one HP below half", 1, true},
+		{"first HP at or above half", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			id, active, reserve, ride, _, client := petSwapOwner(t, w, "swapheal", proto.AssistConfig{PetSwapDown: true})
+			w.PetState(id, reserve, "rest")
+			winWithFallenPet(t, w, id, active, client)
+			w.Do(func() {
+				e := w.players[id]
+				p := e.pets.Pets[active]
+				// Heal before the reserve returns, without an intervening assist tick.
+				p.HP = (w.petMaxHP(p)+1)/2 - tc.short
+				if !w.requestPetState(e, reserve, "standby") {
+					t.Error("could not restore standby")
+					return
+				}
+				want := active
+				if tc.swap {
+					want = reserve
+				}
+				swapped := w.tickAssistPetSwap(e)
+				if swapped != tc.swap || e.pets.Battle != want || e.pets.Ride != ride {
+					t.Errorf("swapped=%t battle=%d ride=%d, want %t/%d/%d", swapped, e.pets.Battle, e.pets.Ride, tc.swap, want, ride)
+				}
+				st := &e.assist.petSwap
+				if st.fallen != nil || !st.last.IsZero() != tc.swap {
+					t.Errorf("pending fall=%t cooldown=%t, want false/%t", st.fallen != nil, !st.last.IsZero(), tc.swap)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panicked during recovery")
+			}
+		})
+	}
+}
+
 func winWithFallenPet(t *testing.T, w *World, id, a int, client *fakeClient) {
 	t.Helper()
 	foeSlot := battle.EnemySlot(0)
