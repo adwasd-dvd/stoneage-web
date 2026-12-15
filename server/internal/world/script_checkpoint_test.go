@@ -45,6 +45,15 @@ func pauseByRoster(w *World, e *entity) *entity {
 	return w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 }
 
+func TestResidentCheckpointExclusions(t *testing.T) {
+	for _, p := range []*activities.Script{&residentFreightScript, &residentJiajiaFreightScript, &residentCaptureScript} {
+		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: p}, entryID: p.ID}
+		if residentCheckpointExclusion(run) == "" {
+			t.Errorf("missing exclusion for %s", p.ID)
+		}
+	}
+}
+
 // #657: a resident the roster logs off keeps its place in the script and
 // continues from that line when it returns, without restarting the script.
 func TestResidentScriptContinuesFromCheckpointAfterRosterPause(t *testing.T) {
@@ -250,6 +259,7 @@ func TestResidentScriptRepeatedInterruptionsHandBack(t *testing.T) {
 func TestRosterPauseKeepsOnlyAProgressingScript(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
+		w.RecordAIHistory = true
 		now := w.now()
 		w.now = func() time.Time { return now }
 		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
@@ -264,7 +274,7 @@ func TestRosterPauseKeepsOnlyAProgressingScript(t *testing.T) {
 		}
 		running, blocked := profiles[0], profiles[1]
 		w.residentActivityBlocked(blocked.entity, activities.Step{Plan: "断点测试", Task: "卡住"}, "测试阻塞")
-		if !w.residentScriptProgressing(running.resident.script) || w.residentScriptProgressing(blocked.resident.script) {
+		if w.residentPauseExclusion(running.resident.script) != "" || w.residentPauseExclusion(blocked.resident.script) == "" {
 			t.Fatal("a fresh task block must mark the run as stuck")
 		}
 		for _, p := range profiles { // the roster's pause path
@@ -277,13 +287,20 @@ func TestRosterPauseKeepsOnlyAProgressingScript(t *testing.T) {
 		if blocked.resident.script != nil || blocked.resident.scriptCheckpoint != nil {
 			t.Fatal("a blocked run is ended at the pause, not kept as a checkpoint")
 		}
+		for p, want := range map[*aiActorProfile]string{running: "已记下断点", blocked: "居民下线，未保存断点（近期遇阻，暂缓重试）"} {
+			if !slices.ContainsFunc(p.history, func(m aiActorMilestone) bool {
+				return m.Kind == "脚本暂停" && strings.Contains(m.Text, want)
+			}) {
+				t.Errorf("missing roster history %q", want)
+			}
+		}
 		if w.aiActors.scriptResume.Suspended != 1 {
 			t.Fatalf("aggregate counts: %+v", w.aiActors.scriptResume)
 		}
 		// The block ages out: the run counts as progressing again.
 		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, entryID: program.ID,
-			blockedAt: now.Add(-residentScriptBlockedWindow - time.Second)}
-		if !w.residentScriptProgressing(run) {
+			blockedAt: now.Add(-residentScriptBlockedWindow)}
+		if w.residentPauseExclusion(run) != "" {
 			t.Fatal("an old block must not keep a run from its checkpoint")
 		}
 	})
