@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"sa/server/internal/data"
@@ -325,6 +326,20 @@ func (w *World) fmSetAccept(e *entity, f []string) {
 	w.fam.save(fm)
 }
 
+// S|D2 第九段只列自己家族正在参与的庄园战。和时间表共用进场时间及承办线路。
+func (w *World) familyManorSchedule(fm *family) string {
+	for i := range manorTable {
+		x := w.fam.wars[i+1]
+		if x == nil || x.Manor != i || x.Flag < warScheduled || x.Flag > warFighting || !x.participant(famView{Index: fm.ID, Name: fm.Name}) {
+			continue
+		}
+		at := time.Unix(x.At, 0).In(w.now().Location())
+		line := gbkCut(strings.Join(strings.Fields(w.warHost(i+1).Name), " "), 22)
+		return fmt.Sprintf("%s【%s】\n%s ｖｓ %s", at.Format("1/2 15:04"), line, x.GuestName, x.HostName)
+	}
+	return "无挑战排程"
+}
+
 // fmDetail 是 FAMILY_Detail：S|F|页（家族列表）、S|D|名字|fmindex|格位（家族资料）、S|D2（自己家族的资料）、S|P（个人声望）。
 func (w *World) fmDetail(e *entity, f []string) {
 	fam := w.fam
@@ -361,7 +376,7 @@ func (w *World) fmDetail(e *entity, f []string) {
 			}
 		}
 		text := strings.Join([]string{fmEscape(fm.Name), strconv.Itoa(fm.joinNum()), fmEscape(fm.leader().Name), strconv.Itoa(rank),
-			strconv.Itoa(fm.total() / 100), strconv.Itoa(e.char.Fame / 100), strconv.Itoa(m.Duty), strconv.Itoa(fm.Sprite), "无挑战排程",
+			strconv.Itoa(fm.total() / 100), strconv.Itoa(e.char.Fame / 100), strconv.Itoa(m.Duty), strconv.Itoa(fm.Sprite), fmEscape(w.familyManorSchedule(fm)),
 			strconv.Itoa(fm.momentum() / 100), strconv.Itoa(e.fmc.Momentum / 100), "0"}, "|")
 		w.fmWindow(e, "fmdetail", BtnOK, seqNone, text)
 	case "P":

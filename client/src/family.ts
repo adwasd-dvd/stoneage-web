@@ -520,18 +520,26 @@ export class FamilyWindow {
   }
 
   private drawInfo(rects: [number, number, number, number][]) {
-    const ui = this.host.ui, W = 7, H = 6, x = this.x0(W), y = this.y0(H);
+    const p = fmSplit(this.lines.join("\n"));
+    // The line and both family names need full rows below the momentum values.
+    const schedule = (p[8] ?? "").split("\n");
+    const expanded = schedule.length > 1;
+    const ui = this.host.ui, W = 7, H = expanded ? 7 : 6, x = this.x0(W), y = this.y0(H);
     ui.window(x, y, W, H, "fm-info");
     rects.push([x, y, x + W * 64, y + H * 48]);
-    const p = fmSplit(this.lines.join("\n"));
     const duty = ({ 1: "一般成员", 2: "待 审 核", 3: " 族  长 ", 4: " 长  老 " } as Record<string, string>)[p[6]] ?? "未加入家族";
     ui.text(x + 190, y + 20, "家族资料", FONT.WHITE);
-    const left = [`家族名称：${p[0]}`, `家族人数：${p[1]}`, `声望排名：${p[3]}`, `家族职位：${duty}`, "家族踢馆：", "家族徽章："];
+    const left = [`家族名称：${p[0]}`, `家族人数：${p[1]}`, `声望排名：${p[3]}`, `家族职位：${duty}`, expanded ? "家族踢馆：见下方" : "家族踢馆：", "家族徽章："];
     const right = [`族长名称：${p[2]}`, `守护精灵：${["光明精灵", "黑暗精灵"][Number(p[7])] ?? ""}`, `家族声望：${p[4]}`, `个人声望：${p[5]}`, `家族气势：${p[9]}`, `个人气势：${p[10]}`];
     left.forEach((t, i) => ui.text(x + 30, y + 60 + 30 * i, t, FONT.WHITE));
     right.forEach((t, i) => ui.text(x + 240, y + 60 + 30 * i, t, FONT.WHITE));
-    ui.text(x + 120, y + 180, p[8] ?? "", FONT.WHITE);
-    if (ui.text(x + 180, y + 250, "  离  开  ", FONT.YELLOW, "fm-info-close")) this.close();
+    if (expanded) {
+      ui.text(x + 30, y + 236, schedule[0], FONT.WHITE);
+      ui.text(x + 30, y + 260, schedule[1], FONT.WHITE);
+    } else {
+      ui.text(x + 120, y + 180, schedule[0], FONT.WHITE);
+    }
+    if (ui.text(x + 180, y + H * 48 - 38, "  离  开  ", FONT.YELLOW, "fm-info-close")) this.close();
   }
 
   private drawLeaders(rects: [number, number, number, number][]) {
