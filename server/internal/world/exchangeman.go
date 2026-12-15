@@ -74,6 +74,7 @@ type exState struct {
 type exchangeOffer struct {
 	block, group int
 	pets         [PetSlots]*Pet
+	freeNames    [PetSlots]string
 	preview      string
 }
 
@@ -87,6 +88,7 @@ func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 		for _, i := range slots {
 			pet := p.pets.Pets[i]
 			offer.pets[i] = pet
+			offer.freeNames[i] = pet.FreeName
 			// Snapshot what the player saw. A rename may leave the same
 			// pointers in the same slots and still invalidate confirmation.
 			name := strings.Join(strings.Fields(pet.displayName()), " ")

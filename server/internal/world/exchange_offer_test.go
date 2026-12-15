@@ -69,6 +69,22 @@ func TestExchangePetOfferChanged(t *testing.T) {
 	}
 	exReply(w, cl, id, n, offer, BtnNo)
 	exChar(w, id, unchanged)
+	// A whitespace-only change is invisible in the single-line preview.
+	w.PetRename(id, 0, "甲  乙")
+	cl.take()
+	offer, _ = exTalk(w, cl, id, n)
+	thanks, _ = exReply(w, cl, id, n, offer, BtnYes)
+	w.PetRename(id, 0, "甲 乙")
+	cl.take()
+	_, msgs = exReply(w, cl, id, n, thanks, BtnOK)
+	if !strings.Contains(fmtMsgs(msgs), "重新交谈") {
+		t.Fatal("rename with identical rendered text accepted")
+	}
+	exChar(w, id, func(p *entity) {
+		if p.pets.Pets[0] == nil || p.pets.Pets[1] == nil || w.countItem(p, 2455) != 0 {
+			t.Error("stale confirmation settled")
+		}
+	})
 	offer, _ = exTalk(w, cl, id, n)
 	exFinish(w, cl, id, n, offer)
 	exChar(w, id, func(p *entity) {
