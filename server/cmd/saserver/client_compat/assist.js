@@ -683,25 +683,58 @@ function scriptLabel(entry) {
   return dreamLabels.get(entry.id) || rebirthSteps.get(entry.id)?.[1] || entry.title;
 }
 
+// Index the actual picker, including version folders and shared travel legs.
+// Keep the task name and the role together: a standalone goal can also be
+// preparation for a different quest.
+function searchTasks(entries, terms, normalize) {
+  const index = new Map();
+  if (!terms.length) return index;
+  for (const group of taskChoices(entries)) {
+    const title = normalize([group.title, group.aliases].join(" "));
+    for (const [id, kind] of group.choices) {
+      if (!index.has(id)) index.set(id, []);
+      index.get(id).push({ title, kind, main: group.target === id });
+    }
+  }
+  return index;
+}
+
 export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  const memberships = searchTasks(entries, terms, normalize);
+  const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
   return entries.filter((entry) => {
     if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const target = taskGroups.find(g => g.main === entry.id || g.approach?.includes(entry.id) || (g.approach && g.parts?.includes(entry.id)));
-    const related = taskGroups.find(g => g.ordered && (g.parts?.includes(entry.id) || g.finish?.includes(entry.id)));
-    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", related?.title, target?.title, target?.aliases, ...(stage || [])].join(" "));
-    if (terms.length && !terms.every((term) => name.includes(term))) {
-      const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
-        ...(entry.needs ?? []), ...(entry.produces ?? []),
-        ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
-      ].join(" "));
-      if (!terms.every((term) => text.includes(term))) return false;
-      score.set(entry, 100);
+    const ownName = normalize([entry.title, dreamLabels.get(entry.id), ...(stage || [])].join(" "));
+    const name = normalize([ownName, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : ""].join(" "));
+    let tasks = memberships.get(entry.id) || [];
+    const namedRole = roleTerm && tasks.some(task => terms.some(term => term !== roleTerm && task.title.includes(term)));
+    if (namedRole) {
+      // A task qualifier cannot come from an unrelated folder or another
+      // membership. The script's own words can still narrow a named task.
+      const qualifiers = terms.filter(term => term !== roleTerm && !ownName.includes(term) &&
+        tasks.some(task => task.title.includes(term)));
+      tasks = tasks.filter(task => task.kind === roleTerm && qualifiers.every(term => task.title.includes(term)));
+      if (!tasks.length) return false;
+    }
+    const matches = (text, task) => terms.every(term => text.includes(term) || task?.title.includes(term) || task?.kind === term);
+    if (terms.length && (namedRole || !matches(name))) {
+      const hits = tasks.filter(task => matches(name, task));
+      if (hits.length) {
+        score.set(entry, hits.some(task => task.main) ? 0 : 50);
+      } else {
+        const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+          ...(entry.needs ?? []), ...(entry.produces ?? []),
+          ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
+        ].join(" "));
+        if ((namedRole || !matches(text)) && !tasks.some(task => matches(text, task))) return false;
+        score.set(entry, 100);
+      }
     }
     const order = stage && (category === "转生" || folder || terms.length)
       ? rebirthOrder.indexOf(entry.id) : 10 + scriptAvailability(entry).rank;
