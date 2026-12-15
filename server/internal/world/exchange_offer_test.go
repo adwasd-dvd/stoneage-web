@@ -125,3 +125,49 @@ func TestExchangeOfferPetSlots(t *testing.T) {
 		t.Fatalf("sequential hand-in: %v", slots)
 	}
 }
+func TestExchangeCrossesDawn(t *testing.T) {
+	w, db, _ := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "sa60/tear/tear.arg")
+	c, cl := besideNPC(t, w, db, "tearclock", n)
+	id := int(c.ID)
+	night := time.Unix(saEra+500*saDay/1024+1, 0)
+	day := time.Unix(saEra+800*saDay/1024+1, 0)
+	exChar(w, id, func(p *entity) {
+		w.now = func() time.Time { return night }
+		p.char.Level = 80
+		p.setEventDone(4)
+		p.setEventNow(136)
+	})
+	giveItem(w, id, 1677)
+	giveItem(w, id, 1679)
+	win, _ := exTalk(w, cl, id, n)
+	for pages := 0; win != nil && win.Seq == seqExAccMain && win.Buttons&BtnNext != 0 && pages < 10; pages++ {
+		win, _ = exReply(w, cl, id, n, win, BtnNext)
+	}
+	if win == nil || win.Seq != seqExAccMain || win.Buttons&BtnYes == 0 {
+		t.Fatalf("missing last offer page: %+v", win)
+	}
+	win, _ = exReply(w, cl, id, n, win, BtnYes)
+	if win == nil || win.Seq != seqExAccThankNew || win.Buttons != BtnOK {
+		t.Fatalf("missing final confirmation: %+v", win)
+	}
+	w.Do(func() {
+		prev := w.now
+		defer func() { w.now = prev }()
+		reads := 0
+		w.now = func() time.Time {
+			reads++
+			if reads == 1 {
+				return night
+			}
+			return day
+		}
+		w.answerNpcWindow(id, n.id, win.Seq, BtnOK, "")
+	})
+	done, now := false, false
+	exChar(w, id, func(p *entity) { done, now = p.eventDone(136), p.eventNow(136) })
+	ring, letter, reward := exCount(w, id, 1677), exCount(w, id, 1679), exCount(w, id, 1680)
+	if !done || now || ring != 0 || letter != 0 || reward != 5 {
+		t.Fatalf("accepted at night but settlement differs: done=%v now=%v ring=%d letter=%d reward=%d", done, now, ring, letter, reward)
+	}
+}
