@@ -247,23 +247,26 @@ battle.me = 0;
 battle.host.ui = ui;
 ui.hitBox = () => false;
 ui.clicked = id => id === hit;
-for (const slot of [0, 5, 10]) {
-  battle.fighters.set(slot, {f: {slot, pet: slot === 5}, rect: [0, 0, 20, 20]});
+for (const slot of [0, 5, 10, 15]) {
+  battle.fighters.set(slot, {f: {slot, pet: slot === 5 || slot === 15}, rect: [0, 0, 20, 20]});
 }
 const caster = battle.fighters.get(0);
-const [craft, supply] = JSON.parse(process.argv[2]);
-for (const [skill, target, remaining] of [[craft, 10, 5], [supply, 5, 10]]) {
+const [craft, supply, enrage] = JSON.parse(process.argv[2]);
+for (const [skill, target, remaining] of [[craft, 10, 5], [supply, 5, 10], [enrage, 5, 17], [enrage, 15, 17]]) {
   sent.length = 0;
   battle.sent = false;
   battle.professionSkills = [skill];
   caster.mp = 30;
   for (hit of ["battle-profession", "profession-pick-0"]) professionMenu(battle, ui, {});
   assert.equal(battle.professionPick.name, skill.name);
-  const pet = battle.fighters.get(5);
-  pet.dead = skill === supply;
-  hit = "mt-5";
-  professionMenu(battle, ui, {});
-  assert.deepEqual(sent, []);
+  // Hunter 57 accepts live pets on either side, never their owners.
+  const pet = battle.fighters.get(skill === enrage ? target : 5);
+  pet.dead = skill !== craft;
+  for (const rejected of skill === enrage ? [0, 10, target] : [5]) {
+    hit = "mt-" + rejected;
+    professionMenu(battle, ui, {});
+    assert.deepEqual(sent, [], skill.name + " accepted slot " + rejected);
+  }
   pet.dead = false;
   hit = "mt-" + target;
   professionMenu(battle, ui, {});
@@ -296,6 +299,7 @@ assert.equal(menu.statusPage, 0);
 		hunter, err := json.Marshal([]proto.ProfessionBattleSkill{
 			{Name: "加工", Mp: 25},
 			{Name: "自给自足", Mp: 20, TargetMode: 1},
+			{Name: "激怒宠物", Mp: 13, TargetMode: 12},
 		})
 		if err != nil {
 			t.Fatal(err)
