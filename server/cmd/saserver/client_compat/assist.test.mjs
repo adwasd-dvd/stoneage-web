@@ -2134,3 +2134,53 @@ test("standby slots keep player priority, ignore invalid data and reset to autom
   assist.syncPolicy();
   assert.equal(configs.length, 3);
 });
+
+test("task names find all picker roles without arming routes or promoting legacy references", () => {
+  const rows = [
+    ["quest:genou-cave", "玄黄洞窟"],
+    ["quest:elemental-caves", "四洞连做"],
+    ["quest:hero-kamei-pole", "制作仙人钓竿"],
+    ["quest:hero-island-campaign", "英雄岛连做"],
+    ["s2-07e5407727dd", "福村到乘机点"],
+    ["s2-ecae96cced88", "伊甸园到地城"],
+    ["s2-96fa283747f4-walk828", "前往守护者"],
+    ["assa-94b0d99e1d35", "达那出发"],
+  ].map(([id, title]) => ({ id, title, category: "任务", native: true }));
+  rows[4].maps = ["米兰达机场"];
+  rows[6].reason = "需要完成前置";
+  rows[7].reason = "尚未开放给真人";
+  const search = (query, show = true) => filterScriptCatalog(rows, query, "", show).map(r => r.id);
+  for (const group of taskChoices(rows)) {
+    const ids = search(group.title);
+    for (const id of group.choices.keys()) assert.ok(ids.includes(id), group.title + " " + id);
+  }
+  assert.deepEqual(search("四大洞"), ["quest:elemental-caves", "quest:genou-cave"]);
+  assert.deepEqual(search("英雄岛 准备"), ["quest:hero-kamei-pole"]);
+  assert.deepEqual(search("红暴 米兰达"), ["s2-07e5407727dd"]);
+  assert.deepEqual(search("金飞航空 带路"), ["s2-07e5407727dd"]);
+  assert.deepEqual(search("伊甸五城步行 地城"), ["s2-ecae96cced88"]);
+  assert.deepEqual(search("天空岛", false), []);
+  assert.deepEqual(search("五兄弟"), []);
+  assert.deepEqual(filterScriptCatalog(rows, "天空岛", "交通", true), []);
+  assert.deepEqual(filterScriptCatalog(rows, "天空岛", "任务", true, "英雄岛"), []);
+});
+
+test("roles stay with one task, including generated version and MM folders", () => {
+  const pole = { id: "quest:hero-kamei-pole", title: "制作仙人钓竿", category: "任务", maps: ["水池"] };
+  const v = { id: "version", title: "到达出口", category: "任务", native: true, folder: "版本任务 › 2.5" };
+  const mm = { id: "mm", title: "到景点", category: "任务", native: true, folder: "玛蕾菲雅 › 看风景" };
+  const search = query => filterScriptCatalog([pole, v, mm], query, "", true);
+  assert.deepEqual(search("金格萨贝鲁 目标"), []);
+  assert.deepEqual(search("英雄岛 目标"), []);
+  assert.deepEqual(search("英雄岛 制作 目标"), []);
+  assert.deepEqual(search("制作 英雄岛 准备"), [pole]);
+  assert.deepEqual(search("金格萨贝鲁 准备 水池"), [pole]);
+  assert.deepEqual(search("仙人钓杆 目标"), [pole]);
+  assert.deepEqual(search("2.5 任务 带路"), [v]);
+  assert.deepEqual(search("MM · 看风景 带路"), [mm]);
+});
+
+test("role words in ordinary full text still find scripts outside picker tasks", () => {
+  const script = { id: "local", title: "村内散步", purpose: "准备鱼饵" };
+  assert.deepEqual(filterScriptCatalog([script], "散步 准备", "", true), [script]);
+});

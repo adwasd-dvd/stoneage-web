@@ -1110,3 +1110,58 @@ func TestSpiritSecondGenerationRoute(t *testing.T) {
 		}
 	})
 }
+
+func TestFiveBrothersWindEnvoyNamesake(t *testing.T) {
+	w, db, g := setup(t)
+	envoy := qsNPC(t, w, "ExChangeMan", "sainasu/event/genou_2")
+	giver := qsNPC(t, w, "ExChangeMan", "giiru/event/ev28_ed5")
+	c, cl := besideNPC(t, w, db, "windnamesake", envoy)
+	id := int(c.ID)
+	qsLevel(w, id, 80)
+	exChar(w, id, func(e *entity) {
+		e.setEventDone(4)
+		e.setEventDone(42)
+		e.setEventDone(28)
+		e.setEventNow(31)
+	})
+	other := givePet(t, w, id, g.Battle.Enemies[1403], 70)
+	giveItem(w, id, 2758)
+	qsTalk(t, w, cl, id, envoy, "五兄弟任务奖励")
+	qsCount(t, w, id, 2758, 1)
+	giveItem(w, id, 2517)
+	win := qsTalk(t, w, cl, id, giver, "愿意接受我的洗礼吗")
+	win, _ = qsReply(t, w, cl, id, giver, win, BtnYes, "赐给")
+	qsReply(t, w, cl, id, giver, win, BtnOK, "")
+	qsWant(t, w, id, 31, true, false)
+	qsCount(t, w, id, 2517, 0)
+	check := func(want int) {
+		t.Helper()
+		exChar(w, id, func(e *entity) {
+			if p := w.petAt(e, other); p == nil || p.TempNo != 702 {
+				t.Error("the other Bruton was lost")
+			}
+			count := 0
+			for _, p := range e.pets.Pets {
+				if p != nil && p.TempNo == 95 {
+					count++
+				}
+			}
+			if count != want {
+				t.Errorf("reward pet count %d, want %d", count, want)
+			}
+		})
+		qsCount(t, w, id, 2758, want)
+		qsCount(t, w, id, 2525, 1)
+	}
+	check(1)
+	win = qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
+	qsReply(t, w, cl, id, envoy, win, BtnNo, "")
+	check(1)
+	win = qsTalk(t, w, cl, id, envoy, "奉献给风之神殿吗")
+	win, _ = qsReply(t, w, cl, id, envoy, win, BtnYes, "确实收下")
+	qsReply(t, w, cl, id, envoy, win, BtnOK, "")
+	check(0)
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
+}

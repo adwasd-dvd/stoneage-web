@@ -118,6 +118,9 @@ func (w *World) answerFiveBrothersReward(e *entity, win *npcWindow, button int, 
 		text += "和" + item.Name
 	}
 	text += "吗？"
+	if reward.petTemplate == 95 {
+		text += "\n玄黄洞窟主线无需交宠。另找风的使者兑换奖赏时，会收走这种布鲁顿一只和风的手镯。"
+	}
 	e.window = &npcWindow{seq: fiveBrothersConfirmSeq, kind: "message", buttons: BtnYesNo, slot: choice}
 	e.client.Send(&proto.NpcWindow{Seq: fiveBrothersConfirmSeq, Kind: "message", Buttons: BtnYesNo, Text: text})
 }

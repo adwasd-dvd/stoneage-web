@@ -517,6 +517,20 @@ type Skill struct {
 	TrainingCode      string // PETSKILL_KINDCODE：特殊训练师允许的宠物代码
 }
 
+// CombinedMagicPool returns the selectable entries of PETSKILL_Combined.
+// Keep duplicates and missing IDs: they affect the original random draw.
+func (s *Skill) CombinedMagicPool() []string {
+	fields := strings.Split(s.Option, "|")
+	if len(fields) < 3 {
+		return nil
+	}
+	ids := fields[2:]
+	if n := Atoi(fields[1]); n > 0 && n < len(ids) {
+		return ids[:n]
+	}
+	return ids
+}
+
 func loadSkills(path string) (map[int]*Skill, error) {
 	lines, err := readLines(path)
 	if err != nil {

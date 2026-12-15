@@ -38,6 +38,8 @@ func cannedWindow(e *entity, slot, pet int) *npcWindow {
 	return &npcWindow{kind: "petskillslot", slot: slot, pet: pet, lesson: &cannedLesson{manual: e.inv[slot], student: student, skills: student.Skills}}
 }
 
+const cannedUnavailable = "该宠物技能暂不可用，道具未消耗。"
+
 func (w *World) cannedSkill(def *data.ItemDef) *data.Skill {
 	if def == nil || def.UseFunc != "ITEM_useSkillCanned" || w.game.Battle == nil {
 		return nil
@@ -46,7 +48,20 @@ func (w *World) cannedSkill(def *data.ItemDef) *data.Skill {
 	if err != nil {
 		return nil
 	}
-	return w.game.Battle.Skills[id]
+	sk := w.game.Battle.Skills[id]
+	if sk == nil || battle.UnregisteredSkill(sk.Func) {
+		return nil
+	}
+	if sk.Func == "PETSKILL_Combined" {
+		// Refuse to overwrite a learned skill when every draw would do nothing.
+		for _, entry := range sk.CombinedMagicPool() {
+			if w.game.Battle.Magics[data.Atoi(entry)] != nil {
+				return sk
+			}
+		}
+		return nil
+	}
+	return sk
 }
 
 // argNum 是 sscanf(strstr(arg, key) + 一个字, "%d")：key 后面的整数（前面的空白可以跳过），找不到 key 或没有数字时 def。
@@ -186,7 +201,7 @@ func (w *World) itemUse(e *entity, slot, target int) {
 			return
 		}
 		if w.cannedSkill(def) == nil {
-			w.sysMsg(e, "该道具对应的宠物技能不存在，道具未消耗。", colorYellow)
+			w.sysMsg(e, cannedUnavailable, colorYellow)
 			return
 		}
 		e.window = cannedWindow(e, slot, target-1)
@@ -524,6 +539,7 @@ func (w *World) itemWindowReply(e *entity, win *npcWindow, button int, data_ str
 	def := w.game.Items[it.ID]
 	sk := w.cannedSkill(def)
 	if sk == nil {
+		w.sysMsg(e, cannedUnavailable, colorYellow)
 		return
 	}
 	pet.Skills[n] = sk.ID
