@@ -39,7 +39,7 @@ func rebirthGuideFor(o actorObservation) []residentGuideExcerpt {
 			return notes
 		}
 	}
-	if o.Goal == "" && o.Reason == "" && o.Career == nil {
+	if o.Goal == "" && o.Reason == "" {
 		for _, s := range o.NearbyScripts {
 			if notes := rebirthTopic(s.Title); len(notes) > 0 {
 				return notes
@@ -59,10 +59,10 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return false
 	}
 	switch {
-	case has("宠物转生", "宠转", "伊甸精灵王"):
-		return nil
 	case has("六转", "第六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
+	case has("宠物转生", "宠转", "伊甸精灵王"):
+		return nil
 	case has("漆黑洞穴", "漆黑洞窟", "漆黑的洞窟", "转生守护兽", "人物转生", "转生用宠", "漆黑守护兽") || has("守护兽") && has("转生", "漆黑", "一转", "二转", "三转", "四转", "五转"):
 		return rebirthGuide[2:]
 	case has("四大精灵洞", "四大洞", "转生四洞", "碧青洞", "玄黄洞", "琉璃洞", "深红洞"):

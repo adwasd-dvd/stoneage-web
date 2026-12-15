@@ -75,7 +75,7 @@ func TestResidentRebirthGuide(t *testing.T) {
 func TestResidentGuideWithoutIndex(t *testing.T) {
 	b := &AIActorBrain{}
 	for _, o := range []actorObservation{
-		{Message: "转生怎么做"}, {Message: "六转要什么"}, {Career: &residentCareer{Name: "完成成人礼"}}, {NearbyScripts: []residentScriptBrief{{Title: "四大精灵洞窟连做"}}},
+		{Message: "转生怎么做"}, {Message: "人物六转要先做宠物转生吗"}, {Message: "六转要什么"}, {Career: &residentCareer{Name: "完成成人礼"}}, {Career: &residentCareer{Name: "冒险"}, NearbyScripts: []residentScriptBrief{{Title: "四大精灵洞窟连做"}}},
 	} {
 		got := b.residentGuideFor(o)
 		if len(got) == 0 || len(got) > 3 {

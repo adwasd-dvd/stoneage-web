@@ -41,6 +41,21 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 		return "请先取得原生村庄记录点"
 	}
 	if status, detail := w.transRequirements(e); status != e.char.Trans && !(allowCapture && residentMissingRebirthGuardian(e) != 0) {
+		if e.char.Trans == transMax-1 {
+			if transFindPet(e, transSixPetOK) < 0 {
+				return "请带上二转长老宠（乌力乌力、凯比、克克尔或威伯）"
+			}
+			var pending []string
+			for _, ev := range transSixEvents {
+				if !e.eventDone(ev) {
+					pending = append(pending, map[int]string{63: "萨姆吉尔", 136: "泪之石", 175: "雷尔上段", 176: "雷尔下段"}[ev])
+				}
+			}
+			if len(pending) > 0 {
+				return "六转还需完成" + strings.Join(pending, "、")
+			}
+			return detail
+		}
 		if detail == "" {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}

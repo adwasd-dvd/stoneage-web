@@ -688,7 +688,26 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 	w.Enter(c, client)
 	id := int(c.ID)
 	for _, trans := range []int{0, 5} {
-		w.Do(func() { w.players[id].char.Trans = trans })
+		w.Do(func() {
+			e := w.players[id]
+			e.char.Trans = trans
+			if trans == 5 {
+				e.char.Level = 100
+				e.char.SavePoints = 1
+				for _, ev := range transNeedEvents {
+					e.setEventDone(ev)
+				}
+				elder := enemyPet(t, w, petEnemy(t, w.game, 2).ID, 100, c.ID)
+				elder.Trans = 2
+				w.addPet(e, elder)
+				for i := range 15 {
+					e.inv[data.EquipSlots+i] = w.newItem(w.game.Items[transShard])
+				}
+				if reason := w.rebirthRequirements(e, true); !strings.Contains(reason, "雷尔") {
+					t.Error(reason)
+				}
+			}
+		})
 		w.AssistCatalog(id)
 		want := map[string]string{"quest:adult-rite": "15 格", caveCampaignID: "完成成人礼", darkChainID: "12 楼", residentRebirthScript.ID: "全部魔界之门碎片"}
 		if trans == 5 {
@@ -697,7 +716,7 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		for _, packet := range client.take() {
 			if list, ok := packet.(*proto.AssistCatalog); ok {
 				for _, row := range list.Scripts {
-					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) && strings.Contains(row.Purpose+strings.Join(row.Steps, ""), "守护兽") {
+					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) && strings.Contains(row.Reason+row.Purpose+strings.Join(row.Steps, ""), "守护兽") {
 						t.Error(row)
 					}
 					if match, ok := want[row.ID]; ok && strings.Contains(row.Purpose, match) {
