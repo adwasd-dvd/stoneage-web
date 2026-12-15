@@ -12,6 +12,11 @@ import (
 )
 
 func TestResidentLearnsMovingRuriDiaryNPC(t *testing.T) {
+	t.Run("nearby", func(t *testing.T) { checkMovingRuriDiary(t, false) })
+	t.Run("island", func(t *testing.T) { checkMovingRuriDiary(t, true) })
+}
+
+func checkMovingRuriDiary(t *testing.T, island bool) {
 	w, db, game := setup(t)
 	start := assistRoutePoint{200, 143, 1006}
 	var learned learnedAssistRoute
@@ -90,7 +95,11 @@ func TestResidentLearnsMovingRuriDiaryNPC(t *testing.T) {
 		}
 	})
 
-	c := newChar(t, db, "learned-moving-ruri-diary", start.Floor, start.X, start.Y)
+	playerStart := start
+	if island {
+		playerStart = assistRoutePoint{200, 308, 886}
+	}
+	c := newChar(t, db, "learned-moving-ruri-diary", playerStart.Floor, playerStart.X, playerStart.Y)
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)
@@ -118,6 +127,9 @@ func TestResidentLearnsMovingRuriDiaryNPC(t *testing.T) {
 		for range 5 {
 			e.stepTokens = 2
 			tick()
+		}
+		if island && (e.assistTask == nil || e.assistTask.state != "running" || (e.x == playerStart.X && e.y == playerStart.Y)) {
+			t.Error("distant player did not start walking toward the moved NPC")
 		}
 		previous := assistRoutePoint{npc.floor, npc.x, npc.y}
 		w.exWarpNpc(npc, warpSection)
