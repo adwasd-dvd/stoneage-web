@@ -648,7 +648,10 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		progress.RebirthLevels = slices.Clone(progress.RebirthLevels)
 		state.CareerProgress = &progress
 		state.MarefiaPlan = w.residentMarefiaPlan(e)
-		if intent := p.resident.intent; intent.Goal != "" && w.now().Before(intent.Until) {
+		// A funded bid is authorized by the exact in-memory resume. JSON would
+		// retain the order but lose that pointer. Save the ledger (including
+		// its deadline) and let it revalidate before issuing another order.
+		if intent := p.resident.intent; intent.Goal != "" && w.now().Before(intent.Until) && residentSelectedBid(intent).fundedDispatch == nil {
 			state.Intent = &intent
 		}
 		merit := p.resident.tradeMerit
