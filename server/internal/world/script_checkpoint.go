@@ -136,6 +136,7 @@ type residentScriptResume struct {
 	EarnedXP              int                     `json:"earnedXP,omitempty"`
 	EarnedLevels          int                     `json:"earnedLevels,omitempty"`
 	BattlesCompleted      int                     `json:"battles,omitempty"`
+	CasualtyCost          int                     `json:"casualtyCost,omitempty"`
 	ActivityGrace         bool                    `json:"activityGrace,omitempty"`
 	Protect               bool                    `json:"protect,omitempty"`
 	PatrolPoint           *activities.Point       `json:"patrolPoint,omitempty"`
@@ -198,6 +199,7 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 		EntryEvents: run.entryEvents, EntryActive: run.entryActive, EntryAt: run.entryAt,
 		EntryItems: maps.Clone(run.entryItems), EntryPetNames: maps.Clone(run.entryPetNames),
 		EarnedXP: run.earnedXP, EarnedLevels: run.earnedLevels, BattlesCompleted: run.battlesCompleted,
+		CasualtyCost:  run.casualtyCost,
 		ActivityGrace: run.activityGrace, Protect: run.protect, Walk: run.walk, Fast: run.fast, Catch: run.catch,
 		EscapeEncounters: run.escapeEncounters, RegularEncounters: run.regularEncounters,
 		SuppressWaterBreath: run.suppressWaterBreath, StationaryWithoutItem: run.stationaryWithoutItem,
@@ -379,6 +381,7 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		run.entryPetNames = maps.Clone(resume.EntryPetNames)
 	}
 	run.earnedXP, run.earnedLevels, run.battlesCompleted = resume.EarnedXP, resume.EarnedLevels, resume.BattlesCompleted
+	run.casualtyCost = resume.CasualtyCost
 	run.activityGrace, run.protect, run.walk, run.fast, run.catch = resume.ActivityGrace, resume.Protect, resume.Walk, resume.Fast, resume.Catch
 	run.escapeEncounters, run.regularEncounters = resume.EscapeEncounters, resume.RegularEncounters
 	run.suppressWaterBreath, run.stationaryWithoutItem = resume.SuppressWaterBreath, resume.StationaryWithoutItem

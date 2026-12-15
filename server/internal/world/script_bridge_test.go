@@ -1,11 +1,13 @@
 package world
 
 import (
+	"encoding/json"
+	"testing"
+	"time"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
-	"testing"
-	"time"
 )
 
 func bridgeInstructions(to activities.Point) [][]string {
@@ -191,6 +193,59 @@ func TestScriptBridgeResume(t *testing.T) {
 			}
 			if fights != want || e.x != 472 || e.y != 291 || r.script != nil {
 				t.Errorf("revived=%t fights=%d end=%d,%d", revived, fights, e.x, e.y)
+			}
+		})
+	}
+}
+
+func TestScriptBridgeCheckpointLoss(t *testing.T) {
+	for _, loss := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			e := arrivalHunter(t, w, arrivalTarget{floor: 100, x: 472, y: 298})
+			if e == nil {
+				return
+			}
+			e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.inv[data.SlotDeco1] = w.newItem(w.game.Items[18546])
+			p := checkpointScript(w)
+			p.Category, p.Code = "交通", bridgeInstructions(activities.Point{472, 291})
+			w.startResidentScript(e, p)
+			r := e.aiActor.resident
+			r.script.pc = 3 // walkpos, with the guard back on the bridge
+			if loss {
+				w.chargeResidentBattleLoss(e, residentTrainingScore{PetDowns: 1})
+			}
+			cost := r.script.casualtyCost
+			points := r.training.points
+			if (cost > 0) != loss || !w.suspendResidentScript(e, "test") {
+				t.Error("expected a checkpoint after the battle")
+				return
+			}
+			raw, err := json.Marshal(r.scriptCheckpoint)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			r.scriptCheckpoint = nil
+			if err := json.Unmarshal(raw, &r.scriptCheckpoint); err != nil || !w.resumeResidentScript(e) {
+				t.Errorf("could not reload and resume: %v", err)
+				return
+			}
+			if r.training.points != points {
+				t.Error("resume charged battle loss again")
+			}
+			if r.script.casualtyCost != cost {
+				t.Errorf("resumed cost %d, want %d", r.script.casualtyCost, cost)
+			}
+			w.stepResidentScript(e)
+			if loss {
+				if e.fight != nil || r.script != nil || e.y != 298 {
+					t.Error("traveler with a pet loss must stop before the guard")
+				}
+			} else if e.fight == nil || e.fight.room.npc == nil || !residentBridgeGuard(e.fight.room.npc) {
+				t.Error("expected native bridge challenge without losses")
 			}
 		})
 	}
