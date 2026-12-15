@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -8,6 +9,10 @@ import (
 )
 
 func TestResidentGateAdviceDoesNotReplaceReturn(t *testing.T) {
+	t.Run("return", func(t *testing.T) { checkGateAdvice(t, false) })
+	t.Run("checkpoint", func(t *testing.T) { checkGateAdvice(t, true) })
+}
+func checkGateAdvice(t *testing.T, paused bool) {
 	w, _, game := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -30,6 +35,16 @@ func TestResidentGateAdviceDoesNotReplaceReturn(t *testing.T) {
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
+		if paused {
+			w.startResidentScript(e, checkpointScript(w))
+			r.script.pc = 2
+			e = pauseByRoster(w, e)
+			if r.scriptCheckpoint == nil {
+				t.Error("missing checkpoint")
+				return
+			}
+			w.aiActors.activeScriptTrials = 6
+		}
 		for range 20 {
 			now = now.Add(time.Second)
 			e.stepTokens = 2
@@ -38,9 +53,27 @@ func TestResidentGateAdviceDoesNotReplaceReturn(t *testing.T) {
 			} else {
 				w.stepResidentGateLayover(e)
 			}
+			if !strings.Contains(r.training.lastAdvice, "波拉岛") {
+				t.Errorf("missing remote advice: %s", r.training.lastAdvice)
+				return
+			}
+			if paused {
+				if e.floor != fishingOutskirts || e.x != 114 || e.y != 662 {
+					t.Error("moved before a slot opened")
+					return
+				}
+				continue
+			}
 			if e.floor == fishingVillage {
 				return
 			}
+		}
+		if paused {
+			w.aiActors.activeScriptTrials = 5
+			if !w.resumeResidentScript(e) || r.script.pc != 2 {
+				t.Error("failed to resume after slot opened")
+			}
+			return
 		}
 		t.Errorf("still on map %d at (%d,%d) goal=%q advice=%q", e.floor, e.x, e.y, p.goal, r.training.lastAdvice)
 	})
