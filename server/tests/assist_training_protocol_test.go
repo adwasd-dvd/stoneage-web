@@ -81,8 +81,8 @@ func TestTrainingCampaignPublicProtocol(t *testing.T) {
 	c.expect("LineSelected")
 	c.send(&proto.CharEnter{ID: int(ch.ID)})
 	c.expect("EnterFloor", func(m map[string]any) bool { return num(m, "floor") == 2000 })
-	// The real line includes the full published script catalogue.
-	c.conn.SetReadLimit(1 << 20)
+	// The full published AssistCatalog is about 2.8 MiB in one WebSocket message.
+	c.conn.SetReadLimit(4 << 20)
 	c.send(&proto.AssistCatalogReq{})
 	const id = "fishing-training-140"
 	c.expect("AssistCatalog", func(m map[string]any) bool {
