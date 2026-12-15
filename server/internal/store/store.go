@@ -509,32 +509,35 @@ func (s *sqliteStore) GetCharacter(ctx context.Context, accountID, charID int64)
 	return c, err
 }
 
-// SaveItemPassage commits the remaining uses and destination together.
-func (s *sqliteStore) SaveItemPassage(ctx context.Context, charID int64, items string, floor, x, y, dir int) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE characters SET items=?, floor=?, x=?, y=?, dir=? WHERE id=? AND deleted=0", items, floor, x, y, dir, charID)
+// savePassage keeps the update tentative until the driver reports success.
+// In particular, cancellation during ExecContext must not mask an already
+// committed movement. Commit decides the outcome once it has started.
+func (s *sqliteStore) savePassage(ctx context.Context, query string, args ...any) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
 	n, err := result.RowsAffected()
-	if err == nil && n != 1 {
+	if err != nil {
+		return err
+	}
+	if n != 1 {
 		return sql.ErrNoRows
 	}
-	return err
+	return tx.Commit()
 }
 
-// SavePaidPassage keeps the fare and arrival in one SQLite statement.
+func (s *sqliteStore) SaveItemPassage(ctx context.Context, charID int64, items string, floor, x, y, dir int) error {
+	return s.savePassage(ctx, "UPDATE characters SET items=?, floor=?, x=?, y=?, dir=? WHERE id=? AND deleted=0", items, floor, x, y, dir, charID)
+}
+
 func (s *sqliteStore) SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error {
-	result, err := s.db.ExecContext(ctx, "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=?", gold, floor, x, y, dir, charID)
-	if err == nil {
-		n, e := result.RowsAffected()
-		if e != nil {
-			return e
-		}
-		if n != 1 {
-			return sql.ErrNoRows
-		}
-	}
-	return err
+	return s.savePassage(ctx, "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=?", gold, floor, x, y, dir, charID)
 }
 
 func (s *sqliteStore) SavePosition(ctx context.Context, charID int64, floor, x, y, dir int) error {

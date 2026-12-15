@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"time"
 
 	"sa/server/internal/data"
 )
@@ -64,15 +63,9 @@ func (w *World) useFriendRing(e *entity, slot, target int, def *data.ItemDef) {
 	}
 	if e.aiActor == nil {
 		items, owner := next.String(), e.char.ID
-		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
-		defer cancel()
-		finished := make(chan error, 1)
-		select {
-		case w.saves <- func() { finished <- w.db.SaveItemPassage(ctx, owner, items, floor, x, y, dir) }:
-			err = <-finished
-		case <-ctx.Done():
-			err = ctx.Err()
-		}
+		err = w.savePassage(func(ctx context.Context) error {
+			return w.db.SaveItemPassage(ctx, owner, items, floor, x, y, dir)
+		})
 		if err != nil {
 			w.sysMsg(e, "无法保存传送位置，尚未扣除次数。", colorYellow)
 			return
