@@ -307,6 +307,9 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			t.Fatal("shadow mode exposed an executable lesson")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("shared supply verification intercepted %d world panics", n)
+	}
 }
 
 func TestExperienceScriptStatus(t *testing.T) {
