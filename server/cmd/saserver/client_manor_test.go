@@ -40,3 +40,13 @@ func TestClientFamilyBank(t *testing.T) {
 		}
 	})
 }
+
+func TestClientFamilySchedule(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/family_schedule.mjs", filepath.Join(served, "family.js"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+	})
+}
