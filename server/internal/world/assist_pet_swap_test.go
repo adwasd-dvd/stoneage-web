@@ -199,8 +199,7 @@ func TestAssistRetriesFallenPetWhenStandbyReturns(t *testing.T) {
 	winWithFallenPet(t, w, id, active, client)
 	w.Do(func() {
 		e := w.players[id]
-		before := e.pets.Battle
-		if w.tickAssistPetSwap(e) || e.pets.Battle != before || e.pets.Ride != ride {
+		if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride {
 			t.Errorf("unexpected swap without standby: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
 		}
 		if e.assist.petSwap.fallen != e.pets.Pets[active] || !e.assist.petSwap.last.IsZero() {
