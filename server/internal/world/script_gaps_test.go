@@ -698,3 +698,64 @@ func TestBagSaleShortOfSlotsStopsTheProgram(t *testing.T) {
 		}
 	})
 }
+
+func TestPanelPartialSpaceHints(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "partial-space")
+	w.Do(func() {
+		e := w.players[id]
+		req := &program.Contract.Requires
+		req.FreeBag, req.FreePetSlots = 3, 2
+		for i := data.EquipSlots; i < data.ItemSlots-1; i++ {
+			e.inv[i] = &Item{ID: 2517}
+		}
+		for i := 0; i < len(e.pets.Pets)-1; i++ {
+			e.pets.Pets[i] = &Pet{TempNo: 94}
+		}
+	})
+	entry := gapEntry(t, w, client, id, program.ID)
+	for _, tc := range []struct {
+		kind scriptShortfallKind
+		need int
+		hint string
+	}{
+		{shortfallBag, 3, "再腾出 2 格背包"},
+		{shortfallPetSlot, 2, "再腾出 1 个宠物空位"},
+	} {
+		i := slices.IndexFunc(entry.Gaps, func(g proto.AssistGap) bool { return g.Kind == string(tc.kind) })
+		if i < 0 {
+			t.Errorf("missing %s", tc.kind)
+			continue
+		}
+		g := entry.Gaps[i]
+		if g.Need != tc.need || g.Have != 1 || !strings.Contains(g.Remedy, tc.hint) || g.Buyable || g.Fatal {
+			t.Errorf("wrong advice %+v", g)
+		}
+	}
+	if !entry.StartAnyway || len(entry.FillItems) != 0 {
+		t.Error("travel must remain optional without an automatic order")
+	}
+}
+
+func TestDarkChainPartialSpaceHints(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "partial-guardian", 32012, 12, 12)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Trans = 4
+		e.pets.Pets[0] = &Pet{TempNo: 693}
+		for i := 1; i < len(e.pets.Pets)-1; i++ {
+			e.pets.Pets[i] = &Pet{TempNo: 94}
+		}
+		for _, text := range []string{w.darkChainEntry(e).Purpose, guardianStop(e)} {
+			if !strings.Contains(text, "水、火、风") || !strings.Contains(text, "再腾出 2 个宠物空位") {
+				t.Error(text)
+			}
+		}
+		e.pets.Pets[1], e.pets.Pets[2] = nil, nil
+		for _, text := range []string{w.darkChainEntry(e).Purpose, guardianStop(e)} {
+			if strings.Contains(text, "再腾出") || !strings.Contains(text, "水、火、风") {
+				t.Error(text)
+			}
+		}
+	})
+}
