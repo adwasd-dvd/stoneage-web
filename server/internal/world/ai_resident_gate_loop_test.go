@@ -531,6 +531,12 @@ func TestResidentGateHoldLeavesOtherScriptsAlone(t *testing.T) {
 }
 
 func TestResidentGateHoldAllowsSameRunRoundTrip(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { checkGateRoundTrip(t, false) })
+	t.Run("checkpoint", func(t *testing.T) { checkGateRoundTrip(t, true) })
+}
+
+func checkGateRoundTrip(t *testing.T, pause bool) {
+	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
 		f := newGateBounceFixture(t, w)
@@ -542,12 +548,22 @@ func TestResidentGateHoldAllowsSameRunRoundTrip(t *testing.T) {
 			{"walkpos", strconv.Itoa(entry.x), strconv.Itoa(entry.y)}, {"waitmap", strconv.Itoa(fishingVillage)},
 			{"delay", "5000"}, {"end"},
 		}}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
 		w.startResidentScript(e, program)
 		run := r.script
 		outside := false
 		for range 60 {
 			f.step()
 			if e.floor == fishingOutskirts {
+				if pause && !outside {
+					e = pauseByRoster(w, e)
+					f.e = e
+					if !w.resumeResidentScript(e) || r.script.resumed == nil {
+						t.Error("could not resume outside the gate")
+						return
+					}
+					run = r.script
+				}
 				outside = true
 			}
 			if outside && e.floor == fishingVillage {
