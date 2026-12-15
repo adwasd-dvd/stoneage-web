@@ -869,6 +869,12 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		t.abuTrial = nil
 		return false
 	}
+	// A training diversion must not invalidate a roster checkpoint on
+	// either side of the door, even when the gate recheck is already due.
+	if cp := r.scriptCheckpoint; cp != nil && w.aiActors.activeScriptTrials >= 6 &&
+		!cp.expired(now, residentCheckpointMaxAge) && !cp.stalled() {
+		return true
+	}
 	door := c.returnVillage[r.doorOffset]
 	if e.floor == fishingOutskirts {
 		if !w.walkPublicResidentExitWithin(e, door, "没有安全练级路线，先步行回村准备", residentTrainingGateReturnSteps) {
