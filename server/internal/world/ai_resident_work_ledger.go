@@ -1007,7 +1007,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
 	item := l.current
-	requeue := l.Resume != nil && item.Key == ""
+	// A funded quest is a time-limited purchase authorization. A detour
+	// frame has no deadline, so leave a fresh decision to the planner.
+	requeue := l.Resume != nil && item.Key == "" && !l.Resume.fundedActivity()
 	if l.Resume != nil {
 		// Interrupted again before the earlier work was picked up: that
 		// resume failed. If still eligible and idle, it goes back on the

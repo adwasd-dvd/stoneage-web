@@ -309,7 +309,7 @@ func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
 }
 
 func TestFundedHeroEntry(t *testing.T) {
-	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired"} {
+	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -376,7 +376,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		switch mode {
-		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired":
+		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour":
 			ledgerMode := "on"
 			if mode == "shadow" || mode == "streetShadow" {
 				ledgerMode = "shadow"
@@ -487,8 +487,11 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				w.promoteResidentWorkResume(e, r.workLedger, now)
 			}
 			next := residentSelectedBid(r.intent)
-			if queued || mode == "controller" || mode == "backup" || mode == "expiredGoal" || mode == "shadow" || mode == "reassigned" {
-				if r.workLedger.Resume != nil || next.Goal == "quest" || e.char.Gold != 100000 {
+			if mode == "streetShadow" && w.aiActors.workLedgerStats.BlockedByReason.Gold != 1 {
+				t.Fatal("street shadow must count the fare gap exactly once")
+			}
+			if queued || mode == "streetShadow" || mode == "controller" || mode == "backup" || mode == "expiredGoal" || mode == "shadow" || mode == "reassigned" {
+				if r.workLedger.Resume != nil || next.Goal == "quest" || e.char.Gold != funded {
 					t.Fatal("unselected or expired quest reclaimed the resident")
 				}
 				return
@@ -496,7 +499,22 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if r.workLedger.Resume == nil || r.workLedger.Resume.Key != "quest:"+plan.ID || next.Goal != "quest" || next.Quest != plan.ID {
 				t.Fatalf("no funded quest resume: bid=%+v blocks=%+v", next, r.workLedger.Blocked)
 			}
-			if mode == "street" || mode == "streetShadow" {
+			if mode == "fundedDetour" {
+				l := r.workLedger
+				l.current = residentWorkItem{}
+				key := l.Resume.Key
+				if l.find(residentTierShort, key) == nil {
+					l.add(residentWorkEntry{Tier: residentTierShort, Key: key, Status: residentWorkActive}, &w.aiActors.workLedgerStats)
+				}
+				deadline := l.Resume.Deadline
+				w.pushResidentWork(e, l, now)
+				w.popResidentWork(e, l, deadline)
+				if l.Resume != nil {
+					t.Fatal("detour renewed a funded quest")
+				}
+				return
+			}
+			if mode == "street" {
 				for range 800 {
 					now = now.Add(time.Second)
 					e.stepTokens = 2
@@ -538,6 +556,18 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 		checkSavedFare()
 		if p.resident.afterSupply == nil {
 			t.Error("no return after purchase")
+			return
+		}
+		if mode == "paidExpired" {
+			res := p.resident.workLedger.Resume
+			if res == nil || p.resident.afterSupply.freightResume != res {
+				t.Fatal("missing funding on receipt")
+			}
+			res.Deadline = now
+			w.resumeSuppliedActivity(e)
+			if p.resident.script != nil || feathers() != 1 || e.char.Gold != 92500 {
+				t.Fatal("expired receipt used the feather")
+			}
 			return
 		}
 		switch mode {
