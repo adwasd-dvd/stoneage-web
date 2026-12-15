@@ -1111,14 +1111,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			}
 			w.aiBattleCommands(e)
 		}
-		for i, pet := range before {
-			if pet != nil && e.pets.Pets[i] != pet {
-				t.Errorf("capture replaced the existing pet in slot %d", i)
-			}
-		}
-		if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.freeCount() != reserve {
-			t.Error("the real capture should add the pet and consume the required ring")
-		}
+		checkGoldCaptureRoster(t, w, e, before, reserve)
 		for step := 0; step < 30 && p.resident.script != nil; step++ {
 			now = now.Add(time.Second)
 			w.stepResidentScript(e)
@@ -1260,6 +1253,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 	}
 	if scenario.retryReload {
+		before, free := e.pets.Pets, e.pets.freeCount()
 		run := e.aiActor.resident.script
 		area := game.Battle.AreaAt(e.floor, e.x, e.y)
 		baby, other := rollGoldCaptureGroup(t, reloaded, e, area, run.catchNames)
@@ -1292,9 +1286,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			}
 			reloaded.aiBattleCommands(e)
 		}
-		if reloaded.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 {
-			t.Fatal("expected one capture consuming the ring after reload")
-		}
+		checkGoldCaptureRoster(t, reloaded, e, before, free-1)
 		for step := 0; step < 30 && e.aiActor.resident.script != nil; step++ {
 			counterTime = counterTime.Add(time.Second)
 			reloaded.stepResidentScript(e)
@@ -1316,11 +1308,26 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	checkGoldCaptureCredit(t, e, want)
 
 	// Re-read the observed ledger before another observation can repair it.
-	_, saved := reload()
+	finalWorld, saved := reload()
+	if want == 1 && finalWorld.hasItem(saved, 20259) {
+		t.Error("consumed capture ring returned after reload")
+	}
 	if saved.dir != wantDir {
 		t.Fatalf("final reload direction = %d, want %d from explicit save", saved.dir, wantDir)
 	}
 	checkGoldCaptureCredit(t, saved, want)
+}
+
+func checkGoldCaptureRoster(t *testing.T, w *World, e *entity, before [PetSlots]*Pet, wantFree int) {
+	t.Helper()
+	for i, pet := range before {
+		if pet != nil && e.pets.Pets[i] != pet {
+			t.Errorf("capture replaced the existing pet in slot %d", i)
+		}
+	}
+	if w.hasItem(e, 20259) || residentScriptPetCounts(e)["斑尼迪克"] != 1 || e.pets.freeCount() != wantFree {
+		t.Error("the real capture should add the pet and consume the required ring")
+	}
 }
 
 func checkGoldCaptureCredit(t *testing.T, e *entity, want int) {
