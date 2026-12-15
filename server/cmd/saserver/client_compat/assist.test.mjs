@@ -2164,3 +2164,16 @@ test("task names find all picker roles without arming routes or promoting legacy
   assert.deepEqual(filterScriptCatalog(rows, "天空岛", "交通", true), []);
   assert.deepEqual(filterScriptCatalog(rows, "天空岛", "任务", true, "英雄岛"), []);
 });
+
+test("roles stay with one task, including generated version and MM folders", () => {
+  const pole = { id: "quest:hero-kamei-pole", title: "制作仙人钓竿", category: "任务", maps: ["水池"] };
+  const v = { id: "version", title: "到达出口", category: "任务", native: true, folder: "版本任务 › 2.5" };
+  const mm = { id: "mm", title: "到景点", category: "任务", native: true, folder: "玛蕾菲雅 › 看风景" };
+  const search = query => filterScriptCatalog([pole, v, mm], query, "", true);
+  assert.deepEqual(search("金格萨贝鲁 目标"), []);
+  assert.deepEqual(search("英雄岛 目标"), []);
+  assert.deepEqual(search("金格萨贝鲁 准备 水池"), [pole]);
+  assert.deepEqual(search("仙人钓杆 目标"), [pole]);
+  assert.deepEqual(search("2.5 任务 带路"), [v]);
+  assert.deepEqual(search("MM · 看风景 带路"), [mm]);
+});

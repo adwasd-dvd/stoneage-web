@@ -576,32 +576,19 @@ function referenceOnly(entry) {
   return oldTransit.has(entry.id) || /尚未开放给真人|旧服.*没有对应|旧脚本在渔村.*菜单/.test(entry.reason || "");
 }
 
-// Build the picker and search index from the same roles. A single route
-// can serve several quests, and a preparation script can be its own goal.
-const taskMembers = new Map();
-const scriptTasks = new Map();
-for (const group of taskGroups) {
-  const choices = new Map();
-  const add = (ids, role) => {
-    for (const id of ids || []) choices.set(id, role);
-  };
-  if (group.main) add([group.main], group.parts ? "连做" : "目标");
-  add(group.approach, "带路");
-  add(group.parts, "单段");
-  add(group.prep, "准备");
-  add(group.routes, "带路");
-  add(group.finish, "单段");
-  taskMembers.set(group, choices);
-  for (const [id, role] of choices) {
-    if (!scriptTasks.has(id)) scriptTasks.set(id, []);
-    scriptTasks.get(id).push({ group, role });
-  }
-}
-
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
   const fixed = taskGroups.flatMap(group => {
-    const choices = new Map([...taskMembers.get(group)].filter(([id]) => available.has(id)));
+    const choices = new Map();
+    const add = (ids, role) => {
+      for (const id of ids || []) if (available.has(id)) choices.set(id, role);
+    };
+    if (group.main) add([group.main], group.parts ? "连做" : "目标");
+    add(group.approach, "带路");
+    add(group.parts, "单段");
+    add(group.prep, "准备");
+    add(group.routes, "带路");
+    add(group.finish, "单段");
     if (!choices.size) return [];
     const target = choices.has(group.main) ? group.main : "";
     const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
@@ -696,28 +683,52 @@ function scriptLabel(entry) {
   return dreamLabels.get(entry.id) || rebirthSteps.get(entry.id)?.[1] || entry.title;
 }
 
+// Index the actual picker, including version folders and shared travel legs.
+// Keep the task name and the role together: a standalone goal can also be
+// preparation for a different quest.
+function searchTasks(entries, terms, normalize) {
+  const index = new Map();
+  if (!terms.length) return index;
+  const role = terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
+  for (const group of taskChoices(entries)) {
+    const title = normalize([group.title, group.aliases].join(" "));
+    for (const [id, kind] of group.choices) {
+      if (!index.has(id)) index.set(id, []);
+      index.get(id).push({ title, kind, main: group.target === id });
+    }
+  }
+  if (role) {
+    for (const [id, tasks] of index) {
+      const named = tasks.filter(task => terms.some(term => term !== role && task.title.includes(term)));
+      index.set(id, (named.length ? named : tasks).filter(task => task.kind === role));
+    }
+  }
+  return index;
+}
+
 export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  const memberships = searchTasks(entries, terms, normalize);
   const score = new Map();
   return entries.filter((entry) => {
     if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const tasks = referenceOnly(entry) ? [] : scriptTasks.get(entry.id) || [];
-    const target = tasks.find(({ group }) => group.main === entry.id)?.group;
-    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", target?.title, target?.aliases, ...(stage || [])].join(" "));
-    if (terms.length && !terms.every((term) => name.includes(term))) {
-      const related = normalize(tasks.map(({ group, role }) => [group.title, group.aliases, role].join(" ")).join(" "));
-      if (terms.every(term => name.includes(term) || related.includes(term))) {
-        score.set(entry, 50);
+    const tasks = memberships.get(entry.id) || [];
+    const name = normalize([entry.title, dreamLabels.get(entry.id), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : "", ...(stage || [])].join(" "));
+    const matches = (text, task) => terms.every(term => text.includes(term) || task?.title.includes(term) || task?.kind === term);
+    if (terms.length && !matches(name)) {
+      const hits = tasks.filter(task => matches(name, task));
+      if (hits.length) {
+        score.set(entry, hits.some(task => task.main) ? 0 : 50);
       } else {
-        const text = normalize([name, related, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
+        const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
           ...(entry.needs ?? []), ...(entry.produces ?? []),
           ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
         ].join(" "));
-        if (!terms.every((term) => text.includes(term))) return false;
+        if (!matches(text) && !tasks.some(task => matches(text, task))) return false;
         score.set(entry, 100);
       }
     }
