@@ -341,6 +341,9 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 		freeBefore := e.pets.freeCount()
 		now := w.now()
 		w.now = func() time.Time { return now }
+		// Try recalling once with the first answer sheet and once with the
+		// wisdom crystal, then continue the same journey after each refusal.
+		pending := []int{2507, 2517}
 		for range 1400 {
 			if e.eventDone(31) && e.floor == 300 {
 				break
@@ -352,8 +355,23 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 				w.tryResolve(room)
 				continue
 			}
+			if len(pending) > 0 && w.hasItem(e, pending[0]) {
+				id := pending[0]
+				count, active, done := w.countItem(e, id), e.eventNow(31), e.eventDone(31)
+				floor, x, y := e.floor, e.x, e.y
+				if block := w.tryReturnHome(e); block != returnHomeProtectedItem ||
+					e.floor != floor || e.x != x || e.y != y || count == 0 || w.countItem(e, id) != count ||
+					e.eventNow(31) != active || e.eventDone(31) != done {
+					t.Errorf("recall with quest item %d must be blocked in place without losing it, got %v", id, block)
+					return
+				}
+				pending = pending[1:]
+			}
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.pursueResidentActivity(e, "five-brothers")
+		}
+		if len(pending) != 0 {
+			t.Errorf("did not exercise recall with quest items %v", pending)
 		}
 		reward, claimed := claimedFiveBrothersReward(w, e)
 		if !e.eventDone(31) || e.floor != 300 || !claimed || e.pets.freeCount() != freeBefore-1 {
@@ -366,6 +384,9 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 			t.Error("the native quest reward was not eligible for safe pet practice")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("five brothers journey intercepted %d world panics", n)
+	}
 }
 
 func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
