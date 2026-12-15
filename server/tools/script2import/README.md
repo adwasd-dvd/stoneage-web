@@ -103,3 +103,14 @@ PY
 ```
 
 结果文件须为新路径，且包含 17 条不同 ID。手动暂停处需要另验继续，测试进程通过本身不代表到站。
+
+## 海底关卡跨村交通（#1210）
+
+在 server 目录从北岛找里奥候选库继续合并，输出到新路径。生成命令仅写本地文件。保留原任务文件和原生收费门的独立入口。
+
+```sh
+python3 tools/script2import/sea_routes.py "$LEO_LIBRARY" "$SCRIPT2_REPORT/batch.json" "$SEA_LIBRARY"
+STONEAGE_CROSSING_LIBRARY="$SEA_LIBRARY" go test ./internal/world -count=2 -v -run '^Test(VillageCrossings|SeaPass)'
+```
+
+核对每条路线的真人、居民、付费前断点和付费后断点四项结果。九条路线连接奇努伊、塔姆塔姆、福村和霍特尔。真人出发前确认 300 石币，单人到达海底关卡时才支付。居民需在预留补给后仍有足够石币，同一收费门沿用原有冷却。出关后从实际落点步行到目的村。源脚本的鼠标点击不作为支付授权。候选库中用暂停标记关卡，只有服务端核对过的具体版本才可转成收费步骤。

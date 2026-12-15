@@ -581,6 +581,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	if isSeaPass(program.ID) {
 		if !w.residentScriptTripReady(e, program) {
+			if _, ok := villageCrossings[program.ID]; ok {
+				return "请单人到出发村，留足补给后另备 300 石币通行费。"
+			}
 			return "须单人在南岛海底关卡，留足补给后有 300 石币可用。"
 		}
 		if w.startResidentSharedAssist(e, program.ID, program.Title) {

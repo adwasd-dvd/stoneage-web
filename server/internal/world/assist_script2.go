@@ -22,7 +22,7 @@ func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
 	}
 	count := 0
 	for _, p := range programs {
-		if p.Contract == nil || p.Unavailable != "" {
+		if p.Contract == nil || p.Unavailable != "" || isSeaPass(p.ID) {
 			continue
 		}
 		if _, reviewed := w.importedAssistRoutes[p.ID]; reviewed {
@@ -132,6 +132,18 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 		switch line[0] {
 		case "label", "delay", "log":
 		case "ifitem", "pause":
+			if cross, ok := villageCrossings[p.ID]; ok && line[0] == "pause" {
+				if fmt.Sprintf("%x", experienceSourceVersion(p)) != cross.source {
+					return nil, fmt.Errorf("收费路线与核对版本不符")
+				}
+				spec := seaPasses[cross.pass]
+				if floor != 40 || max(abs(at[0]-spec.gate[0]), abs(at[1]-spec.gate[1])) != 1 {
+					return nil, fmt.Errorf("收费门位置不符")
+				}
+				route.Steps = append(route.Steps, activities.NativeRouteStep{Floor: 40, Action: activities.RouteGate, At: spec.gate, To: spec.floor, Note: "支付 300 石币通行"})
+				floor, at = spec.floor, spec.dest
+				break
+			}
 			var check *activities.EquippedItemCheck
 			if line[0] == "ifitem" {
 				// This form branches over exactly one player prompt. It can

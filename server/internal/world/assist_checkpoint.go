@@ -55,6 +55,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			}
 			resume.RouteHash = assistPlanRouteHash(t.destination)
 		}
+		if _, ok := villageCrossings[id]; ok {
+			resume.RouteHash = assistPlanRouteHash(task.training.destination)
+		}
 		if resume.Command.ConfirmGold {
 			resume.Command.GoldLimit = max(0, min(resume.Command.GoldLimit, task.training.budget))
 		}
@@ -204,6 +207,8 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if _, ok := villageCrossings[cp.Assist.Command.ID]; ok {
+		task, outcome = w.restartVillageCrossing(e, cp)
 	} else {
 		// A changed route must not reinterpret a saved cursor as permission
 		// to skip a newly inserted pause. Old unordered cursors may be -1.

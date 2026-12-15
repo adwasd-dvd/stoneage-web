@@ -43,11 +43,15 @@ var seaPasses = map[string]seaPassSpec{
 	},
 }
 
-func isSeaPass(id string) bool { _, ok := seaPasses[id]; return ok }
+func isSeaPass(id string) bool { _, ok := seaPasses[canonicalSeaPass(id)]; return ok }
 
 // The old script's 确定 is not a general authorization to answer Yes.
 // Match the exact approach, NPC action, destination and native tariff.
 func (w *World) loadSeaPass(p *activities.Script) {
+	if _, ok := villageCrossings[p.ID]; ok {
+		w.loadVillageCrossing(p)
+		return
+	}
 	spec, ok := seaPasses[p.ID]
 	if !ok || p.Category != "任务" || p.Unavailable != "" || p.Composite() || p.Goal != nil ||
 		fmt.Sprintf("%x", experienceSourceVersion(p)) != spec.source {
@@ -80,6 +84,7 @@ func residentGatePaid(fees map[string]time.Time, key string, now time.Time) bool
 }
 
 func (w *World) canPaySeaPass(e *entity, id string) bool {
+	id = canonicalSeaPass(id)
 	if e.aiActor == nil {
 		return e.char.Gold >= seaPassFare
 	}
@@ -94,6 +99,7 @@ func (w *World) canPaySeaPass(e *entity, id string) bool {
 }
 
 func (w *World) seaPassGate(e, n *entity, id string) bool {
+	id = canonicalSeaPass(id)
 	spec, ok := seaPasses[id]
 	if !ok {
 		return false
@@ -117,6 +123,7 @@ func (spec seaPassSpec) matchesGate(n *entity) bool {
 // Only the pinned, single-destination WarpMan may take this path.
 // A resident snapshot already stores cash and position together.
 func (w *World) settleSeaPass(p, n *entity, passID string) {
+	passID = canonicalSeaPass(passID)
 	spec := seaPasses[passID]
 	if p.aiActor == nil {
 		// As for a depot purchase, wait for the ordered commit before

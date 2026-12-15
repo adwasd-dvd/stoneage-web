@@ -326,6 +326,10 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 }
 
 func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination) (*playerAssistTask, assistTaskResult) {
+	return w.startAssistDestinationAt(e, command, goal, planned, false)
+}
+
+func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, paidCrossing bool) (*playerAssistTask, assistTaskResult) {
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -428,7 +432,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 	}
 	if training {
 		var budget int
-		if destination.script != nil && isSeaPass(destination.script.ID) {
+		if !paidCrossing && destination.script != nil && isSeaPass(destination.script.ID) {
 			if !command.ConfirmGold || command.GoldLimit < seaPassFare {
 				return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认通行费 300 石币")
 			}
@@ -439,7 +443,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 				return nil, task.rejectStart(e, assistReasonUnavailable, "请先离队，关卡仅允许单人通行")
 			}
 		}
-		if destination.script != nil && command.ConfirmGold {
+		if !paidCrossing && destination.script != nil && command.ConfirmGold {
 			budget = destination.script.TravelBudget
 			if playerTrainingFeather(e, destination) > 0 || destination.craft != nil {
 				budget = max(0, min(command.GoldLimit, e.char.Gold))
@@ -459,7 +463,7 @@ func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskCo
 			task.training.step = 0
 		}
 		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil
-		if code, detail := w.script2StartBlock(e, destination, anyway); code != "" {
+		if code, detail := w.script2StartBlock(e, destination, anyway); !paidCrossing && code != "" {
 			return nil, task.rejectStart(e, code, detail)
 		}
 		if anyway && playerSpaceAdvice(e, destination) && w.freeBagSlots(e) < destination.script.MinFreeBag {
