@@ -114,3 +114,12 @@ func questRouteWaypoints(route activities.Route, end aiWaypoint) []aiWaypoint {
 	points = append(points, end)
 	return points
 }
+
+// For a moving contact, intermediate waypoints are a fallback for long
+// approaches. Probe once per destination, not on every movement tick.
+func (w *World) questStartWaypoint(e *entity, route activities.Route, points []aiWaypoint, end aiWaypoint) int {
+	if route.Mobile && len(points) > 1 && (end.reached(e.x, e.y) || len(w.aiResidentPath(e, end)) > 0) {
+		return len(points) - 1
+	}
+	return nearestResidentWaypoint(points, e.x, e.y)
+}

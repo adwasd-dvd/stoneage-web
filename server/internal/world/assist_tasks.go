@@ -1050,10 +1050,13 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "角色所在地图与路线不符")
 		return
 	}
+	if route.Mobile && len(route.Checkpoints) > 0 {
+		route.At = activities.Point{end.x, end.y}
+	}
 	points := questRouteWaypoints(route, end)
 	if !task.hasRoute || !samePlayerAssistRoute(route, task.route) {
 		task.hasRoute, task.route = true, route
-		task.waypoint = nearestResidentWaypoint(points, e.x, e.y)
+		task.waypoint = w.questStartWaypoint(e, route, points, end)
 	}
 	for task.waypoint < len(points)-1 && points[task.waypoint].reached(e.x, e.y) {
 		task.waypoint++
