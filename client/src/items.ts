@@ -23,6 +23,13 @@ const MIX = { MERGE: 1, COOK: 2, ALCHEMIST: 9, INSLAY: 10, FIX: 11 };
 const MIX_LABEL: Record<number, string> = { 1: "合成", 2: "料理", 9: "精炼", 10: "精工", 11: "修复" };
 // 技能编号（pet_skillinfo.h）→ 标记种类
 const MIX_SKILL: Record<number, number> = { 200: MIX.MERGE, 201: MIX.COOK, 202: MIX.ALCHEMIST, 572: MIX.INSLAY, 540: MIX.FIX, 664: MIX.FIX };
+function mixKind(skill: PetSkill): number | undefined {
+  const kind = MIX_SKILL[skill.id];
+  // 8.5 also uses 664 for repair. In this pack it is a battle attack.
+  if (kind === MIX.FIX && (skill.field === 1 || (skill.func && skill.func !== "PETSKILL_Fixitem"))) return undefined;
+  return kind;
+}
+
 const ITEM_FLAG = { MIX: 2, COOKING: 4, METAL: 8, JEWEL: 16, FIX: 32 };
 
 // 拼图（_ITEM_JIGSAW，menu.cpp SetJigsaw / CheckJigsaw，原版是状态窗口的第 4 页）：双击底板打开（没拼满的小底板或大底板），
@@ -319,7 +326,7 @@ export class ItemWindow {
   // ---------------- 加工 / 料理 / 精炼 / 精工 / 修复 ----------------
 
   private hasSkill(...ids: number[]): boolean {
-    return this.host.petList().some((p) => p.skills.some((s) => ids.includes(s.id))); // CheckPetSkill：任何一只宠物有就行
+    return this.host.petList().some((p) => p.skills.some((s) => ids.includes(s.id) && mixKind(s) !== undefined)); // CheckPetSkill：任何一只宠物有就行
   }
 
   /** 右键标记 / 取消（menu.cpp MOUSE_RIGHT_CRICK 的 mixFlag 处理） */
@@ -352,7 +359,7 @@ export class ItemWindow {
    * 宠物窗口技能页点了地图技能：同种的标记有 2 个以上就开始合成，回传 true；否则回传 false（由宠物窗口打开道具窗口）。
    */
   startMix(pet: PetInfo, sk: PetSkill): boolean {
-    const kind = MIX_SKILL[sk.id];
+    const kind = mixKind(sk);
     if (kind === undefined || this.anim) return false;
     const slots = [...this.mix.entries()].filter(([, f]) => f === kind).map(([s]) => s).sort((a, b) => a - b);
     if (slots.length < 2) return false;

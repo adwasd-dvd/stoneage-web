@@ -136,6 +136,22 @@ function saProgress(now) {
 	if bytes.Contains(items, []byte(`if (it.field === 1) return;`)) {
 		items = replaceClientScript(items, `if (it.field === 1) return;`, `if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;`)
 	}
+	// Keep v0.2.3 in step with items.ts when 664 is the battle-only AttackCrazed.
+	if bytes.Contains(items, []byte(`const kind = MIX_SKILL[sk.id];`)) {
+		if patched := replaceClientScript(items,
+			`const ITEM_FLAG`, `function mixKind(skill) {
+  const kind = MIX_SKILL[skill.id];
+  // 8.5 also uses 664 for repair. In this pack it is a battle attack.
+  if (kind === MIX.FIX && (skill.field === 1 || (skill.func && skill.func !== "PETSKILL_Fixitem"))) return undefined;
+  return kind;
+}
+
+const ITEM_FLAG`,
+			`ids.includes(s.id)`, `ids.includes(s.id) && mixKind(s) !== undefined`,
+			`const kind = MIX_SKILL[sk.id];`, `const kind = mixKind(sk);`); patched != nil {
+			items = patched
+		}
+	}
 	// In this world ItemUse on the angel necklace opens the mission action.
 	if !bytes.Contains(items, []byte(`    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";`)) {
 		items = bytes.Replace(items, []byte(`    else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";`), []byte(`    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";
