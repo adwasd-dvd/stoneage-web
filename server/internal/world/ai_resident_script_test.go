@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -647,6 +648,25 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		})
 		return next
 	}
+	type petSlot struct {
+		template, enemy int
+		nickname        string
+		owner           int64
+		occupied        bool
+	}
+	roster := func(e *entity) (slots [PetSlots]petSlot) {
+		for i, pet := range e.pets.Pets {
+			if pet != nil {
+				slots[i] = petSlot{pet.TempNo, pet.EnemyID, pet.FreeName, pet.Owner, true}
+			}
+		}
+		return slots
+	}
+	var savedSlots [PetSlots]petSlot
+	save := func(world *World, e *entity) {
+		savedSlots = roster(e)
+		world.saveAIActor(e)
+	}
 	w := newWorld()
 	counterDir := -1
 	var counterTime time.Time
@@ -698,6 +718,8 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				empty = append(empty, i)
 				e.pets.Pets[i] = w.petFromEnemy(game.Battle.Enemies[95])
 				e.pets.Pets[i].Owner = e.char.ID
+				// Distinguish otherwise identical filler pets across reloads.
+				e.pets.Pets[i].FreeName = "slot" + strconv.Itoa(i)
 			}
 		}
 		// An autonomous offer reserves one more slot than explicit assignment.
@@ -844,6 +866,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				}
 				e.pets.Pets[slot] = w.petFromEnemy(game.Battle.Enemies[95])
 				e.pets.Pets[slot].Owner = e.char.ID
+				e.pets.Pets[slot].FreeName = "slot" + strconv.Itoa(slot)
 			}
 			full := e.pets.Pets
 			baby.HP, baby.Drops = 1, nil
@@ -872,7 +895,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			}
 			checkGoldCaptureCredit(t, e, 0)
 			if !scenario.restoreRoom || t.Failed() {
-				w.saveAIActor(e)
+				save(w, e)
 				return
 			}
 			// Undo only the temporary blockers. Keep the same hunt and
@@ -983,7 +1006,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					patrolFloor, patrolPoint = run.patrolFloor, run.patrolPoint
 					counterDir = (e.dir + 1) % 8
 					e.dir = counterDir
-					w.saveAIActor(e)
+					save(w, e)
 					return
 				}
 				// Keep the same hunt running. Only control the area draw and
@@ -1117,7 +1140,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			w.stepResidentScript(e)
 		}
 		checkGoldCaptureCredit(t, e, 1)
-		w.saveAIActor(e)
+		save(w, e)
 	})
 	w.drain()
 	if n := w.Panics(); n != 0 {
@@ -1151,7 +1174,13 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		next.EnableAIResidentExpeditions()
 		next.aiActors.workLedger = residentLedgerOn
 		p := next.aiActors.profiles[aiCompanionProfiles]
-		return next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		for i, got := range roster(e) {
+			if got != savedSlots[i] {
+				t.Fatalf("gold capture reload changed slot %d: got %+v, want %+v", i, got, savedSlots[i])
+			}
+		}
+		return next, e
 	}
 	reloaded, e := reload()
 	if scenario.continueRolls && !scenario.retry && (e.dir != counterDir || !reloaded.hasItem(e, 20259)) {
@@ -1233,7 +1262,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			// Distinguish this save from the earlier post-counter checkpoint.
 			patrolDir := (counterDir + 1) % 8
 			e.dir = patrolDir
-			reloaded.saveAIActor(e)
+			save(reloaded, e)
 			if !reloaded.Flush(8 * time.Second) {
 				t.Fatal("patrol save did not flush")
 			}
@@ -1301,7 +1330,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	// below can persist this new direction alongside the observed ledger.
 	wantDir := (e.dir + 1) % 8
 	e.dir = wantDir
-	reloaded.saveAIActor(e)
+	save(reloaded, e)
 	if !reloaded.Flush(8 * time.Second) {
 		t.Fatal("reloaded resident save did not flush")
 	}
