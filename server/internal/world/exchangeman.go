@@ -661,65 +661,44 @@ func lsSection(hour int) int {
 
 // ---------------- 交出与拿到 ----------------
 
-// exItemRoom 是 NPC_ItemFullCheck：要拿到的道具（GetItem 的个数，GetRandItem 算一格）放不放得下。DelItem 交出的会空出位子：
-// 写了个数的按个数算，只写编号的按道具栏里那种有几件算（原版内层回圈借用了外层的计数，数完第一个只写编号的就不再往下看）；
-// EVDEL 按成立的那组条件里的 ITEM，NotDel 列出的不交出、不算。mode 1（放弃委托）不检查拿到的部分。
-func (w *World) exItemRoom(p *entity, b string, mode int, group string) bool {
-	need := 0
-	if spec, ok := data.ArgField(b, "DelItem"); ok {
-		if strings.Contains(spec, "EVDEL") {
-			notDel, hasNot := data.ArgField(b, "NotDel")
-			for _, part := range strings.Split(group, "&") {
-				if !strings.Contains(part, "ITEM") {
-					continue
-				}
-				v := exAfterEq(part)
-				id, k, star := strings.Cut(v, "*")
-				if hasNot && exListed(notDel, data.Atoi(id)) {
-					continue
-				}
-				if star {
-					need -= data.Atoi(k)
-				} else {
-					need -= w.exBagEntries(p, data.Atoi(v))
-				}
-			}
-		} else {
-			for _, tok := range strings.Split(spec, ",") {
-				if _, k, ok := strings.Cut(tok, "*"); ok {
-					need -= data.Atoi(k)
-					continue
-				}
-				need -= w.exBagEntries(p, data.Atoi(tok))
-				break
-			}
-		}
+// Parse the same token for capacity checks, validation and delivery.
+// In particular, non-numeric text must never become item 0 via atoi.
+func exFixedItem(tok string) (id, count int, ok bool) {
+	raw, qty, star := strings.Cut(tok, "*")
+	id, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || id < 0 {
+		return 0, 0, false
 	}
+	if !star {
+		return id, 1, true
+	}
+	count, err = strconv.Atoi(strings.TrimSpace(qty))
+	return id, count, err == nil && count > 0 && count <= data.BagSlots
+}
+
+// NPC_ItemFullCheck. When space is tight, simulate the actual hand-in:
+// partial stacks and equipped items do not free bag slots.
+func (w *World) exItemRoom(p *entity, b string, mode int, group string) bool {
 	if mode != 0 {
 		return true
 	}
-	_, random := data.ArgField(b, "GetRandItem")
-	rewards := 0
+	need := 0
+	if _, ok := data.ArgField(b, "GetRandItem"); ok {
+		need++
+	}
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		for _, tok := range strings.Split(spec, ",") {
-			if _, k, ok := strings.Cut(tok, "*"); ok {
-				rewards += data.Atoi(k)
-			} else {
-				rewards++
+			if _, count, valid := exFixedItem(tok); valid {
+				need += count
 			}
 		}
-		if !random {
-			return w.freeBagSlots(p) >= need+rewards
-		}
 	}
-	if random && w.freeBagSlots(p) < rewards+1 {
-		// Partial stacks and equipped items do not free bag slots. Simulate
-		// the actual hand-in before accepting a random exchange.
-		next := &entity{inv: cloneInventory(p.inv), client: nopClient{}}
-		w.exDelItems(next, b, group)
-		return w.freeBagSlots(next) >= rewards+1
+	if w.freeBagSlots(p) >= need {
+		return true
 	}
-	return true
+	next := &entity{inv: cloneInventory(p.inv), client: nopClient{}}
+	w.exDelItems(next, b, group)
+	return w.freeBagSlots(next) >= need
 }
 
 // exAfterEq：条件 "ITEM=…" / "ITEM!=…" 第一个 "=" 之后到下一个 "=" 之前的部分。
@@ -855,7 +834,20 @@ func (w *World) exDrawItem(spec string) *data.ItemDef {
 }
 
 // Validate the selected reward before taking any money, pets or items.
-func (w *World) exRandomReward(p *entity, b string) (*data.ItemDef, bool) {
+func (w *World) exPrepareRewards(p *entity, b string) (*data.ItemDef, bool) {
+	invalid := func() (*data.ItemDef, bool) {
+		const msg = "本次奖励无效，未扣除物品或石币，请重新兑换。"
+		p.refuseResidentNPC(msg)
+		w.sysMsg(p, msg, colorYellow)
+		return nil, false
+	}
+	if spec, ok := data.ArgField(b, "GetItem"); ok {
+		for _, tok := range strings.Split(spec, ",") {
+			if id, _, valid := exFixedItem(tok); !valid || w.game.Items[id] == nil {
+				return invalid()
+			}
+		}
+	}
 	spec, has := data.ArgField(b, "GetRandItem")
 	if !has {
 		return nil, true
@@ -863,10 +855,7 @@ func (w *World) exRandomReward(p *entity, b string) (*data.ItemDef, bool) {
 	if def := w.exDrawItem(spec); def != nil {
 		return def, true
 	}
-	const msg = "本次奖励无效，未扣除物品或石币，请重新兑换。"
-	p.refuseResidentNPC(msg)
-	w.sysMsg(p, msg, colorYellow)
-	return nil, false
+	return invalid()
 }
 
 func (w *World) exGiveRandom(p *entity, def *data.ItemDef) bool {
@@ -880,13 +869,13 @@ func (w *World) exGiveRandom(p *entity, def *data.ItemDef) bool {
 // exAddItems 是 NPC_EventAddItem："编号*个数" 给那么多个，只写编号的给一个，每个说"拿到某某。"；不明的编号或放不下就停（回 false）。
 func (w *World) exAddItems(p *entity, spec string) (ok, changed bool) {
 	for _, tok := range strings.Split(spec, ",") {
-		id, n := tok, 1
-		if s, k, star := strings.Cut(tok, "*"); star {
-			id, n = s, data.Atoi(k)
+		id, n, valid := exFixedItem(tok)
+		def := w.game.Items[id]
+		if !valid || def == nil {
+			return false, changed
 		}
 		for j := 0; j < n; j++ {
-			def := w.game.Items[data.Atoi(id)]
-			if def == nil || w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
+			if w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
 				return false, changed
 			}
 			w.sysMsg(p, "拿到"+def.Name+"。", colorWhite)
@@ -918,7 +907,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 	}
 	var reward *data.ItemDef
 	if mode == 0 {
-		reward, ok = w.exRandomReward(p, b)
+		reward, ok = w.exPrepareRewards(p, b)
 		if !ok {
 			return false
 		}
@@ -994,7 +983,7 @@ func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 	if handled, ok := w.exAngelExchange(p, n, b); handled {
 		return ok
 	}
-	reward, ok := w.exRandomReward(p, b)
+	reward, ok := w.exPrepareRewards(p, b)
 	if !ok {
 		return false
 	}
