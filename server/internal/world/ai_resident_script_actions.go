@@ -91,6 +91,26 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		run.advance()
 		return false
 	}
+	// Pathfinding treats a visible player as an obstacle. Wait for the
+	// actual tile to clear, never advance the cursor or bypass a portal.
+	if goal.exitFloor == 0 && run.help == nil && w.residentDeadlineRoute(run.script) && w.playerOnScriptTarget(e.floor, point) {
+		now := w.now()
+		if run.occupiedSince.IsZero() {
+			run.occupiedSince = now
+		}
+		if now.Sub(run.occupiedSince) >= 30*time.Second {
+			run.occupiedPaused = true
+			if run.casualtyCost == 0 && w.suspendExpiredTransport(e, run) {
+				return true
+			}
+			w.finishResidentScript(e, "途经点仍有玩家停留，稍后再走", false)
+			return true
+		}
+		run.retry, run.retryReason = now.Add(2*time.Second), "等待玩家离开目标格"
+		run.stagnant = 0
+		return true
+	}
+	run.occupiedSince = time.Time{}
 	run.returnedHome = false
 	before, x, y := e.floor, e.x, e.y
 	p := e.aiActor
@@ -961,4 +981,13 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 			return
 		}
 	}
+}
+
+func (w *World) playerOnScriptTarget(floor int, point activities.Point) bool {
+	for _, other := range w.players {
+		if other.aiActor == nil && other.floor == floor && other.x == point[0] && other.y == point[1] && !other.hidden() {
+			return true
+		}
+	}
+	return false
 }
