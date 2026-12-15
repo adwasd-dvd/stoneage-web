@@ -450,6 +450,9 @@ func (w *World) stepResidentScript(e *entity) bool {
 // reaching its last map. Budget one second per walk and a minute for map
 // changes and encounters. Arrival resets its own deadline separately.
 func residentScriptDuration(p *activities.Script) time.Duration {
+	if p.RunMinutes == 5 && fullToothRoute(p) {
+		return 10 * time.Minute
+	}
 	if p.RunMinutes > 0 {
 		return time.Duration(min(p.RunMinutes, 20)) * time.Minute
 	}

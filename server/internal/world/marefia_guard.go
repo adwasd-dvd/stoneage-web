@@ -71,7 +71,7 @@ func (b *sceneryBattle) ready(w *World, e *entity) bool {
 func (b *sceneryBattle) challenge(w *World, e, guard *entity, attempted *bool) bool {
 	if *attempted || e.floor != b.floor || (activities.Point{e.x, e.y}) != b.approach ||
 		e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil ||
-		!b.ready(w, e) || !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || npcArgNum(guard.npc.Arg, "dieact") != 0 {
+		!b.ready(w, e) || !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || (npcArgNum(guard.npc.Arg, "dieact") != 0 && (b != toothBattle || !toothGuardian(guard))) {
 		return false
 	}
 	*attempted = true
