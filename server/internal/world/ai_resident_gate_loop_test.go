@@ -582,6 +582,9 @@ func checkGateRoundTrip(t *testing.T, pause string) {
 						w.aiActors.activeScriptTrials = 6
 						cp, x, y := r.scriptCheckpoint, e.x, e.y
 						f.trial.gateProbe = f.now
+						if !w.residentDecisionHasPlan(e) {
+							t.Error("a pending training decision could displace the held checkpoint")
+						}
 						for range 3 {
 							f.step()
 						}

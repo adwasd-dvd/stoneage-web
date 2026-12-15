@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -297,7 +298,7 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 func TestResidentGateHoldUsesSharedTrainingStop(t *testing.T) {
 	checkWaitingResidentUsesSharedTrainingStop(t, true, false)
 }
-func TestResidentGateNativeCheckpointStillUsesTrainingTransport(t *testing.T) {
+func TestResidentGateRestoresAdultRiteBeforeTrainingTransport(t *testing.T) {
 	checkWaitingResidentUsesSharedTrainingStop(t, true, true)
 }
 
@@ -354,10 +355,17 @@ func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held, checkpoint b
 				return
 			}
 			if checkpoint {
+				quest := &activities.Script{ID: "test-native-rite", Title: "成人礼", Code: [][]string{{"activity", "adult-rite"}}}
+				w.aiActors.scripts = map[string]*activities.Script{quest.ID: quest}
+				w.startResidentScript(e, quest)
+				e = pauseByRoster(w, e)
+				if r.scriptCheckpoint == nil || r.scriptCheckpoint.Resident.ActivityID != "adult-rite" {
+					t.Fatal("missing native rite checkpoint")
+				}
+				if reason, wait := w.residentCheckpointProblem(e, r.scriptCheckpoint); wait || reason != "" {
+					t.Fatalf("rite not resumable at the village: %s", reason)
+				}
 				w.aiActors.activeScriptTrials = 6
-				r.scriptCheckpoint = &scriptCheckpoint{SavedAt: now, Resident: &residentScriptResume{
-					ActivityID: heroWaterStonePlan, Frames: []scriptCheckpointFrame{{Script: "water-stone"}},
-				}}
 			}
 			step = func() { w.stepAIResident(e) }
 		}
@@ -385,8 +393,13 @@ func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held, checkpoint b
 			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			step()
 		}
-		if checkpoint && r.scriptCheckpoint == nil {
-			t.Fatal("training lost the native quest checkpoint")
+		if checkpoint {
+			w.aiActors.activeScriptTrials = 5
+			step()
+			if r.script == nil || r.script.resumed == nil || r.script.activityID != "adult-rite" {
+				t.Errorf("failed to resume the actual rite when capacity returned on map %d", e.floor)
+			}
+			return
 		}
 		if e.floor != 60300 || r.training.gateLayover || e.char.Gold != 3000 {
 			t.Fatalf("waiting resident did not take the native Monda stop, floor %d, goal %q", e.floor, profile.goal)
