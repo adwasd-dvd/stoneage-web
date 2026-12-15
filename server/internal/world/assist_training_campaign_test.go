@@ -292,13 +292,16 @@ func TestResidentTrainingTransportSavesAbuTravel(t *testing.T) {
 }
 
 func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
-	checkWaitingResidentUsesSharedTrainingStop(t, false)
+	checkWaitingResidentUsesSharedTrainingStop(t, false, false)
 }
 func TestResidentGateHoldUsesSharedTrainingStop(t *testing.T) {
-	checkWaitingResidentUsesSharedTrainingStop(t, true)
+	checkWaitingResidentUsesSharedTrainingStop(t, true, false)
+}
+func TestResidentGateNativeCheckpointStillUsesTrainingTransport(t *testing.T) {
+	checkWaitingResidentUsesSharedTrainingStop(t, true, true)
 }
 
-func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held bool) {
+func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held, checkpoint bool) {
 	t.Helper()
 	w, _, game := trainingCampaignTestWorld(t)
 	w.Do(func() {
@@ -350,6 +353,12 @@ func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held bool) {
 				t.Error("expected maximum gate hold")
 				return
 			}
+			if checkpoint {
+				w.aiActors.activeScriptTrials = 6
+				r.scriptCheckpoint = &scriptCheckpoint{SavedAt: now, Resident: &residentScriptResume{
+					ActivityID: heroWaterStonePlan, Frames: []scriptCheckpointFrame{{Script: "water-stone"}},
+				}}
+			}
 			step = func() { w.stepAIResident(e) }
 		}
 		step()
@@ -375,6 +384,9 @@ func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held bool) {
 			e.stepTokens = 2
 			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			step()
+		}
+		if checkpoint && r.scriptCheckpoint == nil {
+			t.Fatal("training lost the native quest checkpoint")
 		}
 		if e.floor != 60300 || r.training.gateLayover || e.char.Gold != 3000 {
 			t.Fatalf("waiting resident did not take the native Monda stop, floor %d, goal %q", e.floor, profile.goal)
