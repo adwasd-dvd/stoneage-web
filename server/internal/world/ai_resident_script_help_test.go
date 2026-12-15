@@ -77,7 +77,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					}
 				}
 				if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "full" || tc == "planning" {
-					want := map[string]interpreterSkips{"disabled": {Disabled: 1}, "budget": {ActorBudget: 1}, "full": {SharedBudget: 1}, "cooldown": {Cooldown: 1}, "planning": {Planning: 1}}
+					want := map[string]scriptHelpSkips{"disabled": {Disabled: 1}, "budget": {ActorBudget: 1}, "full": {SharedBudget: 1}, "cooldown": {Cooldown: 1}, "planning": {Planning: 1}}
 					if got := w.aiActors.scriptHelp.Skips; got != want[tc] {
 						t.Errorf("unexpected skips %+v", got)
 					}
