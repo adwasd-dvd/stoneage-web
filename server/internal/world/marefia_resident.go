@@ -1,0 +1,130 @@
+package world
+
+import (
+	"fmt"
+	"strings"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+// Evaluate the rolled item against each pet, not the name or the template's
+// nominal modifiers. Never trade away an existing growth point autonomously.
+func (w *World) residentNecklaceTarget(e *entity, it *Item) (slot, gain int) {
+	def := w.itemDef(it)
+	if def == nil || def.UseFunc != "ITEM_useOtherEditBase" || def.Type != data.ItemOther || def.Field == 1 ||
+		it.QuestReward || w.residentProtectedItem(def) || e.char.Trans == 0 && e.char.Level < def.Level {
+		return -1, 0
+	}
+	mods := necklaceMods(it)
+	slot = -1
+candidates:
+	for i, p := range e.pets.Pets {
+		if !petIsMarefia(p) || p.Level >= 74 || p.Owner != e.char.ID || p.HP <= 0 || p.Guard || p.Away || p.CommissionID != 0 || p.MailItem != nil || p.incubating() {
+			continue
+		}
+		total := 0
+		for k, old := range p.Alloc {
+			delta := clamp(old+mods[k], 0, 50) - old
+			if delta < 0 {
+				continue candidates
+			}
+			total += delta
+		}
+		if total > gain {
+			slot, gain = i, total
+		}
+	}
+	return
+}
+
+func (w *World) feedResidentMarefia(e *entity) bool {
+	if e.aiActor.owner != nil || e.assistTask != nil || e.follow != nil {
+		return false
+	}
+	best, slot, target := 0, -1, -1
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			continue
+		}
+		if j, gain := w.residentNecklaceTarget(e, e.inv[i]); gain > best {
+			best, slot, target = gain, i, j
+		}
+	}
+	if slot < 0 {
+		return w.socketResidentMarefia(e)
+	}
+	pet := e.pets.Pets[target]
+	before := pet.Alloc
+	name := w.itemDef(e.inv[slot]).Name
+	w.itemUse(e, slot, target+1)
+	if pet.Alloc == before {
+		return false
+	}
+	e.aiActor.goal = "为玛蕾菲雅补充成长"
+	w.recordAIProfile(e.aiActor, "宠物成长", fmt.Sprintf("%s使用%s，成长从%v变为%v", pet.displayName(), name, before, pet.Alloc))
+	w.saveAIActor(e)
+	return true
+}
+
+// Only spend a spare stone at the original socketing NPC. Inspect the
+// possible rewards without drawing one. The normal exchange rolls once,
+// and a later tick evaluates the actual item (including negative rolls).
+func (w *World) socketResidentMarefia(e *entity) bool {
+	if e.window != nil || e.party != nil || !e.eventDone(70) || !w.hasItem(e, 19624) || w.freeBagSlots(e) < 1 {
+		return false
+	}
+	n := w.residentActivityNPC(activities.Route{Action: "exchange", Floor: e.floor, Mobile: true, NPC: "king/event69_7"})
+	if n == nil || chebyshev(e, n) > 1 {
+		return false
+	}
+	_, b, _, _, ok := w.exSelect(e, n, 0)
+	cost, _ := data.ArgField(b, "DelItem")
+	stone, quantity, valid := exFixedItem(cost)
+	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.countItem(e, stone) < 2 || w.residentProtectedItem(w.game.Items[stone]) {
+		return false
+	}
+	if typ, _ := data.ArgField(b, "TYPE"); typ != "ACCEPT" {
+		return false
+	}
+	for _, key := range []string{"DelPet", "DelStone", "GetPet", "GetItem", "EndSetFlg", "Warp"} {
+		if _, found := data.ArgField(b, key); found {
+			return false
+		}
+	}
+	spec, _ := data.ArgField(b, "GetRandItem")
+	useful := false
+	for _, candidate := range strings.Split(spec, ",") {
+		def := w.game.Items[data.Atoi(candidate)]
+		if def == nil || def.UseFunc != "ITEM_useOtherEditBase" {
+			return false
+		}
+		sample := &Item{ID: def.ID}
+		for i, r := range def.Mods {
+			sample.Mods[i] = r[0]
+		}
+		if _, gain := w.residentNecklaceTarget(e, sample); gain > 0 {
+			useful = true
+		}
+	}
+	if !useful {
+		return false
+	}
+	before := w.countItem(e, stone)
+	w.face(e, n)
+	w.talkNPC(e, n)
+	defer func() { e.window = nil }()
+	if win := e.window; win != nil && win.npc == n.id && win.seq == seqExAccMain && win.buttons&BtnYes != 0 {
+		w.npcWindowReply(e.id, n.id, win.seq, BtnYes, "")
+		if thanks := e.window; thanks != nil && thanks.npc == n.id && thanks.seq == seqExAccThankNew && thanks.buttons == BtnOK {
+			w.npcWindowReply(e.id, n.id, thanks.seq, BtnOK, "")
+		}
+	}
+	if w.countItem(e, stone) != before-1 {
+		return false
+	}
+	e.aiActor.goal = "用多余的灵石镶嵌项链"
+	w.recordAIProfile(e.aiActor, "宠物成长", e.aiActor.goal)
+	w.saveAIActor(e)
+	return true
+}

@@ -145,3 +145,49 @@ func TestPatchBattleDoneSendsAfterPostBattleCleanup(t *testing.T) {
 		t.Fatal("a client without the finish hook must be served unchanged")
 	}
 }
+
+func TestClientMarefiaNecklace(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := os.DirFS(dir)
+	h := clientFieldCompatibility(http.FileServerFS(files), files)
+	for path, need := range map[string][]string{
+		"main.js":  {"itemUse: useFieldItem,", "useFieldItem(slot, target, guard, true)", string(clientNecklace)},
+		"items.js": {"this.pendingItem = it;", "current.guard === this.pendingItem.guard"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/dist/"+path, nil))
+		for _, s := range need {
+			if strings.Count(rec.Body.String(), s) != 1 {
+				t.Fatalf("%s missing necklace checks", path)
+			}
+		}
+	}
+	cmd := exec.Command("node", "-e", string(clientNecklace)+`
+const assert = require("node:assert/strict");
+const sent = [], warnings = [];
+let answer;
+const app = {net:{send: m=>sent.push(m)},confirm:(m,f)=>{warnings.push(m);answer=f},message:m=>warnings.push(m)};
+const item={slot:53,guard:"g",pile:1,necklace:[0,2,0,0]};
+const inventory={items:[item]};
+const pet={slot:2,level:73,marefia:true,ext:{alloc:[50,48,50,50]},feedGuard:"p"};
+const pets={pets:[pet]};
+useFieldItem(53,3);
+assert.equal(sent.pop().guard,"g:1:p");
+for(const [level,match,mods] of [[74,true,[2,2,0,0]],[73,false,[2,2,0,0]],[73,true,[2,0,0,0]],[73,true,[-1,2,0,0]],[73,true,[2,2,0,0]]]){
+  pet.level=level;pet.marefia=match;item.necklace=mods;answer=null;
+  useFieldItem(53,3);answer(false);assert.equal(sent.length,0);
+}
+useFieldItem(53,3);pet.feedGuard="new";answer(true);assert.equal(sent.length,0);
+useFieldItem(53,3);item.guard="new";answer(true);assert.equal(sent.length,0);
+useFieldItem(53,0);answer(true);assert.equal(sent.pop().guard,"new:1:self");
+let asked=false;
+globalThis.window={confirm:()=>{asked=true;return false}};
+useFieldItem(53,3,"new",true);assert(asked);assert.equal(sent.length,0);
+`)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

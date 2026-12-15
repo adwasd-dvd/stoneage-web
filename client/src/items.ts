@@ -106,6 +106,7 @@ export class ItemWindow {
   inv: S2CInventory = { t: "Inventory", gold: 0, items: [] };
   private wndNo = 0;     // itemWndNo：0 道具、1 咒术、2 选对象
   private jujutu = -1;   // jujutuNo：选好要对别人用的咒术（装备位）
+  private pendingItem?: InvItem;
   private itemNo = -1;   // itemNo：选好要对别人用的道具（道具栏格位）
   // 丢石币（itemWndDropGold / Inc / Cnt）：按住 + / − 时每帧加减 inc，每 30 帧 inc ×5（1 起，最多 10000）
   private dropGold = 0;
@@ -203,7 +204,7 @@ export class ItemWindow {
     if (it.image >= 25150 && it.image <= 25240) { this.useJigsaw(it); return; }
     const t = it.target % 100;
     if (t === 0) this.host.use(it.slot, 0);
-    else if (t === 1) { this.itemNo = it.slot; this.jujutu = -1; this.wndNo = 2; }
+    else if (t === 1) { this.pendingItem = it; this.itemNo = it.slot; this.jujutu = -1; this.wndNo = 2; }
   }
 
   item(slot: number): InvItem | undefined { return this.inv.items.find((i) => i.slot === slot); }
@@ -516,7 +517,11 @@ export class ItemWindow {
       if (!ui.text(x + 25, r.y, r.name, FONT.WHITE, `select-${r.target}`)) return;
       if (this.itemNo >= 0) {
         // 道具：送出后关掉选对象的窗口，回到道具窗口（lssproto_ID_send）
-        this.host.use(this.itemNo, r.target);
+        const current = this.item(this.itemNo);
+        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
+          this.host.use(this.itemNo, r.target);
+        }
+        this.pendingItem = undefined;
         this.itemNo = -1; this.wndNo = 0;
         return;
       }

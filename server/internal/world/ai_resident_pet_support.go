@@ -87,6 +87,9 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 		return false
 	}
 	r.nextPetResourceCheck = now.Add(4 * time.Second)
+	if w.feedResidentMarefia(e) {
+		return true
+	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.itemDef(e.inv[slot])
 		if def == nil || e.inv[slot].QuestReward {

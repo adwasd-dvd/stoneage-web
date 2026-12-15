@@ -3,6 +3,7 @@ package world
 import (
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"math"
 	"strconv"
 	"strings"
@@ -100,8 +101,19 @@ func (w *World) ItemUse(charID, slot, target int) {
 func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
-		if guard != "" && (e == nil || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil || e.inv[slot].dropGuard() != guard) {
-			return
+		if guard != "" {
+			if e == nil || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil {
+				return
+			}
+			it := e.inv[slot]
+			base, extra, checked := strings.Cut(guard, ":")
+			if base != it.dropGuard() {
+				return
+			}
+			if checked && !w.validNecklaceTarget(e, it, target, extra) {
+				w.sysMsg(e, "项链或目标已变化，请重新选择。", colorYellow)
+				return
+			}
 		}
 		w.itemUse(e, slot, target)
 	})
@@ -862,10 +874,48 @@ func (w *World) tickPlayers() {
 	}
 }
 
+// H5 appends stack size and a snapshot of the selected pet to the usual
+// item guard. Old clients still send a bare guard or no guard.
+var necklaceSeed = maphash.MakeSeed()
+
+func necklaceTargetGuard(slot int, p *Pet) string {
+	key := struct {
+		Pet                   *Pet
+		Slot, Template, Level int
+		Alloc                 [4]int
+		Name                  string
+	}{p, slot, p.TempNo, p.Level, p.Alloc, p.FreeName}
+	return strconv.FormatUint(maphash.Comparable(necklaceSeed, key), 16)
+}
+
+func (w *World) validNecklaceTarget(e *entity, it *Item, target int, extra string) bool {
+	def := w.itemDef(it)
+	if def == nil || def.UseFunc != "ITEM_useOtherEditBase" || target < 0 || target > PetSlots {
+		return false
+	}
+	token := "self"
+	if target > 0 {
+		pet := e.pets.Pets[target-1]
+		if pet == nil {
+			return false
+		}
+		token = necklaceTargetGuard(target-1, pet)
+	}
+	return extra == strconv.Itoa(it.count())+":"+token
+}
+
+func petIsMarefia(p *Pet) bool {
+	return p != nil && (p.TempNo == transPetRebel || p.TempNo == transPetRebl2)
+}
+
+func necklaceMods(it *Item) [4]int {
+	return [4]int{it.Mods[data.ModHP], it.Mods[data.ModAtk], it.Mods[data.ModDef], it.Mods[data.ModQuick]}
+}
+
 // ITEM_useOtherEditBase (item_event.c). The original consumes the necklace
 // even if the selected character is ineligible or the growth is capped.
 func (w *World) useMarefiaNecklace(e *entity, slot int, pet *Pet) {
-	if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level >= 74 {
+	if !petIsMarefia(pet) || pet.Level >= 74 {
 		w.useUp(e, slot)
 		w.itemsChanged(e)
 		return

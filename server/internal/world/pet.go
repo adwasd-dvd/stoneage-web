@@ -367,7 +367,12 @@ func (w *World) sendPets(e *entity) {
 	msg := &proto.Pets{Battle: e.pets.Battle, Ride: e.pets.Ride, Pets: []proto.PetInfo{}}
 	for i, p := range e.pets.Pets {
 		if p != nil {
-			msg.Pets = append(msg.Pets, w.petInfo(e, i))
+			info := w.petInfo(e, i)
+			if e.aiActor == nil {
+				info.Marefia = petIsMarefia(p)
+				info.FeedGuard = necklaceTargetGuard(i, p)
+			}
+			msg.Pets = append(msg.Pets, info)
 		}
 	}
 	e.client.Send(msg)

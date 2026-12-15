@@ -14,6 +14,9 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
+//go:embed client_compat/necklace.js
+var clientNecklace []byte
+
 var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
@@ -275,6 +278,7 @@ export function saveSettings() {`,
 		battle = capture
 	}
 	main = patchBattleSelectMenus(main)
+	main, items = patchNecklace(main, items)
 	family := patchClientScript(client, "dist/family.js",
 		`400: "卡鲁它那"`, `400: "卡鲁它那", 700: "伊甸", 708: "塔耳塔", 702: "尼克斯", 705: "弗烈顿", 704: "亚伊欧", 7600: "瑞尔亚斯"`,
 		`W = 5, H = 7, x = this.x0(W), y = this.y0(H);
@@ -417,4 +421,19 @@ func patchPetWindow(client fs.FS, main, menus []byte) ([]byte, []byte, []byte) {
 	updatedPets = regexp.MustCompile(`(?m)^import \{ PetManage \} from "\./petmanage\.js[^"]*";$`).ReplaceAll(updatedPets, nil)
 	updatedMain = regexp.MustCompile(`(?m)^let petDepot += null; // .*?$`).ReplaceAll(updatedMain, nil)
 	return updatedMain, updatedMenus, updatedPets
+}
+
+// Keep both bag entry points in sync with main.ts and items.ts.
+func patchNecklace(main, items []byte) ([]byte, []byte) {
+	updated := replaceClientScript(main, `itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),`, `itemUse: useFieldItem,`)
+	chooser := replaceClientScript(items, `this.itemNo = it.slot;`, `this.pendingItem = it; this.itemNo = it.slot;`, `this.host.use(this.itemNo, r.target);`, `const current = this.item(this.itemNo);
+        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
+          this.host.use(this.itemNo, r.target);
+        }
+        this.pendingItem = undefined;`)
+	if updated == nil || chooser == nil {
+		return main, items
+	}
+	updated = bytes.Replace(updated, []byte(`itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),`), []byte(`itemUse: (slot, target, guard) => useFieldItem(slot, target, guard, true),`), 1)
+	return append(append(updated, '\n'), clientNecklace...), chooser
 }
