@@ -898,7 +898,7 @@ func (w *World) residentGateHeld(e *entity) bool {
 	// the quest, practice or commission keeps moving, but does not end it:
 	// the wait resumes when that work stops. Quest progress changes the
 	// quest flags and ends the hold above.
-	if r.script != nil || r.abuPracticeTarget > 0 || w.commissionHuntAdvances(e) {
+	if r.script != nil || r.abuPracticeTarget > 0 || r.supportAssembly != nil || w.commissionHuntAdvances(e) {
 		return false
 	}
 	return true
@@ -941,11 +941,33 @@ func (w *World) stepResidentGateHold(e *entity) bool {
 	}
 	// Restore a roster pause before the layover can walk the resident
 	// out of the checkpoint radius. Use the normal validation and retry cap.
-	// A retained checkpoint is temporarily busy, so wait in place.
-	if w.resumeResidentScript(e) || e.aiActor.resident.scriptCheckpoint != nil {
+	if w.resumeResidentScript(e) {
 		return true
 	}
-	e.aiActor.resident.training.gateLayover = true
+	r := e.aiActor.resident
+	if cp := r.scriptCheckpoint; cp != nil {
+		// Native activities follow quest flags, so they can fetch missing
+		// supplies without losing their checkpoint. Respect normal cooldowns.
+		if cp.Resident != nil && cp.Resident.ActivityID != "" && !e.busy() &&
+			e.assistTask == nil && r.sharedAssist == nil && w.aiActors.activeScriptTrials < 6 &&
+			w.pursueResidentActivity(e, cp.Resident.ActivityID) {
+			return true
+		}
+		// A positional checkpoint must not drift while waiting for a slot.
+		// Still release the hold if a real route opens at the landing.
+		t, now := &r.training, w.now()
+		if !now.Before(t.nextGateCheck()) {
+			t.gateProbe = now.Add(residentGateRecheck)
+			if probe, ok := w.residentGateLanding(e); ok && w.residentGateRouteOpen(e, probe, nil) {
+				t.gateRecheck = now
+				t.gateLayover = false
+				r.stall = residentStall{}
+				return false
+			}
+		}
+		return true
+	}
+	r.training.gateLayover = true
 	return w.stepResidentGateLayover(e)
 }
 
