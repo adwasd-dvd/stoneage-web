@@ -299,11 +299,14 @@ func TestMagicPetQuickConsumers(t *testing.T) {
 	}
 	f.iceLossThisTurn = 20
 	f.applyTurnIceLoss()
+	if got := CaptureRate(f, d); math.Abs(got-base-0.4) > 1e-9 {
+		t.Fatalf("capture under ice arrow %v want %v", got, base+0.4)
+	}
 	if f.Quick != 96 {
 		t.Fatal(f.Quick)
 	}
 	b.useProfessionControl(d, f, Command{ProfessionSkill: &data.ProfessionSkill{ID: 46, Options: "成%+101"}}, &ev)
-	if f.modifiedQuick() != 84 {
+	if f.modifiedQuick() != 67 {
 		t.Fatal(f.modifiedQuick())
 	}
 	f.Base[3] = 60

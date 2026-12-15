@@ -612,7 +612,10 @@ func fixedStatLoss(value, percent int) int { return value - value*(100-percent)/
 
 func (f *Fighter) applyTurnIceLoss() {
 	if f.iceLossThisTurn > 0 {
-		f.Quick -= fixedStatLoss(f.modifiedQuick(), f.iceLossThisTurn)
+		delta := fixedStatLoss(f.modifiedQuick(), f.iceLossThisTurn)
+		f.Quick -= delta
+		// BATTLE_StatusSeq also writes WORKFIXDEX for later actions this round.
+		f.appliedModifiers[professionQuickMod] -= delta
 	}
 }
 
