@@ -539,14 +539,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				r.intent = residentIntent{}
 
 				delete(w.aiActors.activityScripts, plan.ID)
-				w.observeResidentWorkLedger(e)
-				for range 800 {
-					now = now.Add(time.Second)
-					e.stepTokens = 2
-					if !w.stepResidentSelectedSkill(e) || e.char.Gold != funded {
-						break
-					}
+				// Actions may run before the ledger sees the restored resident.
+				if w.stepResidentSelectedSkill(e) {
+					t.Fatal("used stale order before first observation")
 				}
+				w.observeResidentWorkLedger(e) // initialize the restored ledger
+				w.observeResidentWorkLedger(e) // revalidate pending work
 				if r.workLedger.Resume != nil || e.char.Gold != funded || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.Goal == "quest" {
 					t.Fatalf("revoked after reload: intent=%q spent=%d", r.intent.Goal, funded-e.char.Gold)
 				}
