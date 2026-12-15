@@ -944,6 +944,11 @@ func (w *World) stepResidentGateHold(e *entity) bool {
 	if !w.residentGateHeld(e) {
 		return false
 	}
+	// Restore a roster pause before the layover can walk the resident
+	// out of the checkpoint radius. Use the normal validation and retry cap.
+	if w.resumeResidentScript(e) {
+		return true
+	}
 	e.aiActor.resident.training.gateLayover = true
 	return w.stepResidentGateLayover(e)
 }

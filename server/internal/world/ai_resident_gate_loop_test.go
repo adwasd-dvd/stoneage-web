@@ -531,11 +531,13 @@ func TestResidentGateHoldLeavesOtherScriptsAlone(t *testing.T) {
 }
 
 func TestResidentGateHoldAllowsSameRunRoundTrip(t *testing.T) {
-	t.Run("direct", func(t *testing.T) { checkGateRoundTrip(t, false) })
-	t.Run("checkpoint", func(t *testing.T) { checkGateRoundTrip(t, true) })
+	t.Run("direct", func(t *testing.T) { checkGateRoundTrip(t, "") })
+	for _, pause := range []string{"outside", "inside"} {
+		t.Run(pause, func(t *testing.T) { checkGateRoundTrip(t, pause) })
+	}
 }
 
-func checkGateRoundTrip(t *testing.T, pause bool) {
+func checkGateRoundTrip(t *testing.T, pause string) {
 	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -555,10 +557,11 @@ func checkGateRoundTrip(t *testing.T, pause bool) {
 		for range 60 {
 			f.step()
 			if e.floor == fishingOutskirts {
-				if pause && !outside {
+				if pause == "outside" && !outside {
 					e = pauseByRoster(w, e)
 					f.e = e
-					if !w.resumeResidentScript(e) || r.script.resumed == nil {
+					f.step()
+					if r.script == nil || r.script.resumed == nil {
 						t.Error("could not resume outside the gate")
 						return
 					}
@@ -570,6 +573,16 @@ func checkGateRoundTrip(t *testing.T, pause bool) {
 				if f.trial.gateScriptID != program.ID || !f.now.Before(f.trial.gateRecheck) {
 					t.Error("expected a tracked return within the hold")
 					return
+				}
+				if pause == "inside" {
+					e = pauseByRoster(w, e)
+					f.e = e
+					f.step()
+					if r.script == nil || r.script.resumed == nil {
+						t.Error("hold intercepted a village checkpoint")
+						return
+					}
+					run = r.script
 				}
 				f.step()
 				if run == nil || r.script != run {
