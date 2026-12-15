@@ -2184,3 +2184,40 @@ test("role words in ordinary full text still find scripts outside picker tasks",
   const script = { id: "local", title: "村内散步", purpose: "准备鱼饵" };
   assert.deepEqual(filterScriptCatalog([script], "散步 准备", "", true), [script]);
 });
+
+test("standby priority stays with its character across logout and reset", (t) => {
+  const storage = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+  } });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete globalThis.localStorage;
+  });
+
+  const { assist } = harness();
+  const sent = [];
+  assist.host.configure = ({ petSwap, petSwapOrder }) => sent.push([petSwap, petSwapOrder]);
+  assist.character("甲");
+  assist.policy.petSwap = true;
+  assist.policy.petSwapOrder = [3, 1];
+  assist.savePolicy();
+  assist.character("乙");
+  assist.policy.petSwap = true;
+  assist.policy.petSwapOrder = [0];
+  assist.savePolicy();
+  assist.character("");
+  assist.character("甲");
+  assist.policy.petSwapOrder = [];
+  assist.savePolicy();
+  assist.character("乙");
+  assist.character("甲");
+  assert.deepEqual(sent, [
+    [false, []], [true, [3, 1]],
+    [false, []], [true, [0]],
+    [true, [3, 1]], [true, []],
+    [true, [0]], [true, []],
+  ]);
+});
