@@ -349,6 +349,10 @@ function petTargetSlot(type: number, want: AiTarget, me: number, pet: number, si
     case 3: return otherSide;
     case 4: return 22;
     case 6: return single(false, true);
+    case 8: case 11: {
+      const slot = single(true, true);
+      return slot < 0 ? -1 : [26, 25, 23, 24][Math.floor(slot / 5)];
+    }
   }
   return enemy();
 }

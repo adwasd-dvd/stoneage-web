@@ -1885,6 +1885,13 @@ export class BattleScreen {
 
   /** 宠物技能的选目标：按技能的目标种类决定哪些人可以点（全体类的点任何一个都行）；右键取消在 petMenu 处理 */
   private petTarget(type: number) {
+    // PETSKILL_TARGET_ONE_ROW / ONE_ROW_ALL use the four magic row numbers.
+    if (type === 8 || type === 11) {
+      this.chooseTarget(M_ONE_ROW, false, (row) => this.sendPet(this.petSkill, row), () => {
+        this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+      });
+      return;
+    }
     const ui = this.host.ui, me = this.me, pet = me + 5;
     let wy = 416;
     if (ui.mouse.y > 400) wy = 4;

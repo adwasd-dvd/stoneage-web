@@ -14,7 +14,7 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
@@ -212,6 +212,27 @@ const ITEM_FLAG`,
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	battle = patchQuickReplay(battle)
+	// v0.2.3 sends one fighter instead of the row for pet targets 8 and 11.
+	aiSetting, _ := fs.ReadFile(client, "dist/aisetting.js")
+	if !bytes.Contains(battle, []byte(`this.chooseTarget(M_ONE_ROW,`)) {
+		rowBattle := replaceClientScript(battle, `    const ui = this.host.ui, me = this.me, pet = me + 5;`, `    if (type === 8 || type === 11) {
+      this.chooseTarget(M_ONE_ROW, false, (row) => this.sendPet(this.petSkill, row), () => {
+        this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+      });
+      return;
+    }
+    const ui = this.host.ui, me = this.me, pet = me + 5;`)
+		rowSmart := replaceClientScript(smart, `    case 6: return single(false, true);`, `    case 6: return single(false, true);
+    case 8: case 11: {
+      const slot = single(true, true);
+      return slot < 0 ? -1 : [26, 25, 23, 24][Math.floor(slot / 5)];
+    }`)
+		rowSetting := replaceClientScript(aiSetting, `    case 6: return ["auto", "owner", "enemy"];`, `    case 6: return ["auto", "owner", "enemy"];
+    case 8: case 11: return ["enemy", "owner", "self"];`)
+		if rowBattle != nil && rowSmart != nil && rowSetting != nil {
+			battle, smart, aiSetting = rowBattle, rowSmart, rowSetting
+		}
+	}
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
 		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
@@ -254,7 +275,7 @@ export function saveSettings() {`,
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -272,6 +293,7 @@ export function saveSettings() {`,
 		"/dist/fieldpanel.js":        stamp(panel),
 		"/dist/battle.js":            stamp(battle),
 		"/dist/aismart.js":           stamp(smart),
+		"/dist/aisetting.js":         stamp(aiSetting),
 		"/dist/assist.js":            stamp(clientAssistJS),
 		"/dist/assist_help.js":       clientAssistHelpJS,
 		"/dist/battle_recovery.js":   clientBattleRecovery,
