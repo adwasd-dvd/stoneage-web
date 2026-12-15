@@ -121,6 +121,7 @@ type residentScriptRun struct {
 	occupiedPaused  bool
 	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
 	bridgeAttempted bool
+	toothAssigned   bool // Only an explicit assignment authorizes this one guardian.
 	arrival         *arrivalJob
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
@@ -635,6 +636,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 					return "已安排居民试跑：" + program.Title
 				}
 				w.startResidentScript(e, program)
+				r.script.toothAssigned = fullToothRoute(program) || program.ID == toothRoute+"-3"
 				return "已安排居民试跑：" + program.Title
 			}
 		}
@@ -644,6 +646,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 		return "居民需要先准备：" + describeShortfalls(missing) + "。"
 	}
 	w.startResidentScript(e, program)
+	r.script.toothAssigned = fullToothRoute(program) || program.ID == toothRoute+"-3"
 	return "已安排在当前位置试跑：" + program.Title
 }
 

@@ -46,14 +46,14 @@ func finishToothGuard(e, n *entity) {
 	if e.floor != 30008 || e.x != 79 || e.y != 77 || !toothGuardian(n) {
 		return
 	}
-	if task := e.assistTask; task != nil && task.state == "paused" && task.training != nil {
+	if task := e.assistTask; task != nil && (task.state == "paused" || task.state == "running") && task.training != nil {
 		t := task.training
 		if t.atToothGuard() {
 			t.step += 4
 		}
 	}
 	if e.aiActor != nil && e.aiActor.resident != nil {
-		if run := e.aiActor.resident.script; run != nil && run.bridgeAttempted && toothHandoff(run.script, run.pc) {
+		if run := e.aiActor.resident.script; run != nil && run.toothAssigned && run.bridgeAttempted && toothHandoff(run.script, run.pc) {
 			for range 4 {
 				run.advance()
 			}

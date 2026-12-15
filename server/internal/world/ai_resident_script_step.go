@@ -223,7 +223,7 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "walkpos", "chmap":
 		if op == "walkpos" && toothHandoff(run.script, run.pc) {
 			guard := toothBattle.guard(w, e, toothBattle.point)
-			if run.casualtyCost > 0 || !toothGuardian(guard) || !toothBattle.challenge(w, e, guard, &run.bridgeAttempted) {
+			if !run.toothAssigned || run.casualtyCost > 0 || !toothGuardian(guard) || !toothBattle.challenge(w, e, guard, &run.bridgeAttempted) {
 				w.finishResidentScript(e, "未通过火的守护兽，请检查挑战条件和战宠状态", false)
 			}
 			return true
