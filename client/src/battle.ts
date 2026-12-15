@@ -1853,7 +1853,13 @@ export class BattleScreen {
     // 右键：回到技能窗口
     if (ui.mouse.rightClicked) { this.petSkill = -1; this.petSelecting = false; this.petWnd = true; return; }
     if (this.petWnd) this.petWindow(pet.info);
-    else if (this.petSelecting && skill) this.petTarget(skill.target);
+    else if (this.petSelecting && skill) {
+      if (skill.func === "PETSKILL_Combined" && [T_ALLMYSIDE, T_ALLOTHERSIDE, T_ALL].includes(skill.target)) {
+        this.chooseTarget(skill.target, false, (to) => this.sendPet(this.petSkill, to), () => {
+          this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+        });
+      } else this.petTarget(skill.target);
+    }
   }
 
   /** BattleButtonWaza 的技能窗口：MakeWindowDisp(364, 41, 272, 348) 在 800 模式下平移到 (444, 101) */
