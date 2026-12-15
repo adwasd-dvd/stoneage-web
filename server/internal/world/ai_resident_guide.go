@@ -182,7 +182,7 @@ func heroGuideQuestion(text string) bool {
 		if !strings.Contains(part, "英雄岛前传") && !strings.Contains(part, "寻找失踪的孙女") && !strings.Contains(part, "四圣石") && !strings.Contains(part, "四颗圣石") && !strings.Contains(part, "英雄岛连做") {
 			continue
 		}
-		if len(rebirthTopic(part)) > 0 || strings.Contains(part, "练级") {
+		if len(rebirthTopic(part)) > 0 || strings.Contains(part, "练级") || strings.Contains(part, "组队") || strings.Contains(part, "转宠") {
 			continue
 		}
 		for _, word := range []string{"怎么走", "怎么去", "怎么做", "怎么接", "怎么过", "怎么跑", "去哪", "在哪", "找谁", "下一步", "接下来", "攻略", "路线", "带路"} {
