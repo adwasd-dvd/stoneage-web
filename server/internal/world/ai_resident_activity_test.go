@@ -357,9 +357,11 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 			}
 			if len(pending) > 0 && w.hasItem(e, pending[0]) {
 				id := pending[0]
+				count, active, done := w.countItem(e, id), e.eventNow(31), e.eventDone(31)
 				floor, x, y := e.floor, e.x, e.y
 				if block := w.tryReturnHome(e); block != returnHomeProtectedItem ||
-					e.floor != floor || e.x != x || e.y != y || !w.hasItem(e, id) {
+					e.floor != floor || e.x != x || e.y != y || count == 0 || w.countItem(e, id) != count ||
+					e.eventNow(31) != active || e.eventDone(31) != done {
 					t.Errorf("recall with quest item %d must be blocked in place without losing it, got %v", id, block)
 					return
 				}
@@ -382,6 +384,9 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 			t.Error("the native quest reward was not eligible for safe pet practice")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("five brothers journey intercepted %d world panics", n)
+	}
 }
 
 func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
