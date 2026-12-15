@@ -151,3 +151,13 @@ func TestClientPetRow(t *testing.T) {
 		}
 	})
 }
+
+func TestClientPetDrain(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/pet_drain.mjs", served)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("pet drain: %v\n%s", err, output)
+		}
+	})
+}

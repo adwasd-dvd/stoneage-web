@@ -700,7 +700,10 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 		}
 		c := battle.Command{Kind: battle.None}
 		if skill >= 0 && skill < len(pf.Skills) && pf.ForgottenSkillMask()&(1<<skill) == 0 {
-			if s := pf.Skills[skill]; s != nil && (s.Field == 0 || s.Field == 1) {
+			// GMSV char.c ('o' status) masks both skills named 浴血狂袭
+			// above half HP. Check when accepting the order, before turn damage.
+			if s := pf.Skills[skill]; s != nil && (s.Field == 0 || s.Field == 1) &&
+				(s.Name != "浴血狂袭" || pf.HP <= pf.MaxHP/2) {
 				c = battle.Command{Kind: battle.Attack, Target: target, Skill: s}
 			}
 		}
