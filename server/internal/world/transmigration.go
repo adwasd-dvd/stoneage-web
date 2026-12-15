@@ -326,7 +326,7 @@ func (w *World) transYesMsg(p, n *entity, tensei, k int) {
 // 身上道具栏（CHAR_getItemIndex 0..CHAR_MAXITEMHAVE）里的碎片全部 CHAR_DelItem，不碰寄放仓库（CHAR_POOLITEM）；
 // 只有第 6 转的条件（同文件 686-694）才要求带 15 个。owner 12-09 决定照原版（#83），一至五转也收走。
 // GM 的 trans 指令（char/chatmagic.c:5418 CHAR_CHAT_DEBUG_Trans）不走这里，原版也不收碎片。
-func (w *World) transmigrate(p *entity, arg string, village int) bool {
+func (w *World) transmigrate(p *entity, arg string, village int) (completed bool) {
 	c := &p.char
 	next := c.Trans + 1
 	levelBefore := c.Level
@@ -340,6 +340,15 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	if !w.transDelPets(p, c.Trans) {
 		return false
 	}
+	// takeItems 扣碎片、transFlags 加声望都会排存档，此时等级、宠物和任务还没同步。
+	// 以下在同一次世界操作内完成，保留客户端通知，只在最后排完整的进度快照。
+	p.inTransmigration = true
+	defer func() {
+		p.inTransmigration = false
+		if completed {
+			w.saveProgress(p)
+		}
+	}()
 	w.takeItems(p, []itemNeed{{ID: transShard, All: true}}, false)
 	c.Trans = next
 	w.transReset(p)
@@ -356,7 +365,6 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	if p.aiActor != nil && w.awardResidentMilestone(p, fmt.Sprintf("character-rebirth:%d", next), 35) {
 		w.recordAIProfile(p.aiActor, "转生", fmt.Sprintf("Lv.%d 完成人物第 %d 转 · +35 行为分", levelBefore, next))
 	}
-	w.saveProgress(p)
 	return true
 }
 
