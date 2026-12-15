@@ -645,3 +645,66 @@ func TestSkillCannedCombinedRecheckAndRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestSkillCannedUnregistered(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "unavailable", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	for _, num := range []int{21594, 21626, 21627} {
+		def := g.Items[num]
+		if def == nil || g.Battle.Skills[data.Atoi(def.Argument)] == nil {
+			t.Fatalf("expected defined skill for %d", num)
+		}
+		slot := bagSlot(w, id, def)
+		var before string
+		w.Do(func() { before = w.players[id].pets.String() })
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		msgs := cl.take()
+		if _, ok := find[*proto.NpcWindow](msgs); ok || !strings.Contains(fmtMsgs(msgs), "未消耗") {
+			t.Errorf("no refusal for %d", num)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if it := e.inv[slot]; it == nil || it.ID != num || e.pets.String() != before {
+				t.Errorf("changed pet or book for %d", num)
+			}
+		})
+	}
+}
+
+func TestSkillCannedCallbackChanged(t *testing.T) {
+	game := *testWorldGame(t)
+	book := *game.Battle
+	book.Skills = maps.Clone(book.Skills)
+	game.Battle = &book
+	w, db, g := setupWithGame(t, &game)
+	c, cl := petOwner(t, w, db, "recheck", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	slot := bagSlot(w, id, g.Items[1751])
+	cl.take()
+	w.ItemUse(id, slot, ps+1)
+	win, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || win.Kind != "petskillslot" {
+		t.Fatal("expected selection")
+	}
+	var before string
+	w.Do(func() {
+		before = w.players[id].pets.String()
+		changed := *book.Skills[609]
+		changed.Func = "PETSKILL_Relifeact"
+		book.Skills[609] = &changed
+	})
+	w.NpcWindowReply(id, 0, win.Seq, 0, "1")
+	if !strings.Contains(fmtMsgs(cl.take()), "未消耗") {
+		t.Error("missing refusal")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if it := e.inv[slot]; it == nil || it.ID != 1751 || e.pets.String() != before {
+			t.Error("changed pet or book")
+		}
+	})
+}
