@@ -1,18 +1,24 @@
 package world
 
 import (
+	"fmt"
+	"sa/server/internal/activities"
 	"testing"
 	"time"
 )
 
 func TestResidentRuriRouteFromIsland(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		x, y, item int
-	}{
-		{"necklace", 307, 887, 2699}, {"diary", 308, 886, 2698},
+	// All distinct positions in jaruga/event/ruri03 NpcWarp. The same
+	// quest can resume on the island after another traveler moved Ibu.
+	for _, at := range []activities.Point{
+		{}, {158, 1005}, {215, 1017}, {198, 1001}, {186, 1032},
+		{173, 1008}, {99, 1085}, {115, 1011}, {218, 953},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		x, y, item, name := 307, 887, 2699, "necklace"
+		if at != (activities.Point{}) {
+			x, y, item, name = 308, 886, 2698, fmt.Sprintf("diary_%d_%d", at[0], at[1])
+		}
+		t.Run(name, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -22,10 +28,16 @@ func TestResidentRuriRouteFromIsland(t *testing.T) {
 				w.EnableAIResidentExpeditions()
 				w.Rules.EncounterRate = 0
 				p := w.aiActors.profiles[aiCompanionProfiles]
-				e := w.placeAIActor(p, 200, tc.x, tc.y)
+				e := w.placeAIActor(p, 200, x, y)
 				e.char.Level, e.char.HP = 70, -1
 				e.setEventDone(4)
-				if tc.item == 2698 {
+				if item == 2698 {
+					npc := w.learnedExchangeNPC(activities.Route{Floor: 200, Action: "exchange", NPC: "jaruga/event/ruri03", Mobile: true})
+					if npc == nil || !declaredMobileNPCPosition(npc, assistRoutePoint{200, at[0], at[1]}) {
+						t.Error("undeclared diary position")
+						return
+					}
+					w.exMoveNpc(npc, 200, at[0], at[1])
 					e.setEventNow(39)
 					w.addItem(e.inv, w.newItem(game.Items[2699]))
 				}
@@ -38,15 +50,15 @@ func TestResidentRuriRouteFromIsland(t *testing.T) {
 					e.stepTokens = 2
 					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 					w.pursueResidentActivity(e, "ruri-cave")
-					if w.exBagEntries(e, tc.item) == 1 {
-						t.Logf("received %d in %d decisions", tc.item, i+1)
+					if w.exBagEntries(e, item) == 1 {
+						t.Logf("received %d in %d decisions", item, i+1)
 						return
 					}
 					if !p.resident.nextPetQuest.IsZero() && now.Before(p.resident.nextPetQuest) {
 						break
 					}
 				}
-				t.Errorf("missing %d at floor %d (%d,%d), %s", tc.item, e.floor, e.x, e.y, p.goal)
+				t.Errorf("missing %d at floor %d (%d,%d), %s", item, e.floor, e.x, e.y, p.goal)
 			})
 		})
 	}
