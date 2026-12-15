@@ -108,3 +108,17 @@ func TestResidentGuideCareerPriority(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+func TestResidentGuideRebirthSubject(t *testing.T) {
+	b := &AIActorBrain{}
+	for _, msg := range []string{"人物一转要先做宠物转生吗？", "转生要先做宠物转生吗？", "宠物转生和人物转生有什么区别？"} {
+		if got := b.residentGuideFor(actorObservation{Message: msg}); len(got) == 0 || !strings.Contains(got[0].Text, "无需先做") {
+			t.Error(msg, got)
+		}
+	}
+	for _, msg := range []string{"宠物转生后还能再转生几次？", "宠物二转怎么做", "玛蕾菲雅宠转以后还能转生吗"} {
+		if got := b.residentGuideFor(actorObservation{Message: msg, ActiveScript: &residentScriptBrief{Title: "漆黑洞窟"}}); len(got) != 0 {
+			t.Error(msg, got)
+		}
+	}
+}
