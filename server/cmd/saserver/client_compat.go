@@ -109,6 +109,14 @@ function saProgress(now) {
   openPetMenu(now, pet) {
     this.petMenuAt = now;
     const s = pet.info.skills.find((x) => x.slot === this.petSkill);`)
+	// Backport BattleScreen.myPet to the shipped client. Leave the pet roster intact.
+	if !bytes.Contains(battle, []byte(`info.skills.some(s => s.name === "浴血狂袭")`)) {
+		battle = replaceClientScript(battle, `    return { a, info };`, `    if (a.hp > a.f.maxHp / 2 && info.skills.some(s => s.name === "浴血狂袭")) {
+      const skills = info.skills.map(s => s.name === "浴血狂袭" ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
+      return { a, info: { ...info, skills } };
+    }
+    return { a, info };`)
+	}
 	// Source builds already have the three pages. Only adapt the old ten-row menu.
 	if bytes.Contains(battle, []byte("list.slice(0, 10).forEach((it, i) => {")) {
 		battle = replaceClientScript(battle,
