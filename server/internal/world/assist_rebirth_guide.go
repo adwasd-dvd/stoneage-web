@@ -3,7 +3,7 @@ package world
 import "strings"
 
 // Reconcile 玩家资料库 and 居民脚本攻略 with flows.json, guardianStop and
-// transRequirements. The old guide's 6F capture advice conflicts with this server.
+// transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
 // These notes are for readers only. They never grant eligibility or consent.
 const (
 	sixthPrep    = "六转另需完成萨姆吉尔、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
@@ -20,7 +20,7 @@ func rebirthDeliveryNote(e *entity) string {
 var rebirthGuide = []residentGuideExcerpt{
 	{Title: "01 成人仪式", Text: "30 级起，可从渔村出发找仪式审判官。领 15 个仪玉前留 15 格背包，交回后接「四大精灵洞窟连做」。"},
 	{Title: "02 四大精灵洞窟", Text: "先完成成人礼，单独行动。按玄黄、琉璃、深红、碧青的进度补做，出发前核对当前洞窟所需的羽毛。四洞完成后接「漆黑洞穴连做」。"},
-	{Title: "03 漆黑洞穴连做", Text: "人物转生需 80 级并完成四洞。可从吉鲁岛西侧入洞。一至五转缺守护兽时在漆黑 8 楼抓，错过可去 12 楼补抓。一至四转依次交地、水、火、风守护兽，五转各一只。留足宠物空位。连做已含精灵王对话。"},
+	{Title: "03 漆黑洞穴连做", Text: "人物转生需 80 级并完成四洞。可从吉鲁岛西侧入洞。一至五转可在漆黑 6 楼手动遇敌。缺守护兽时连做在 8 楼暂停，错过可去 12 楼补抓。一至四转依次交地、水、火、风守护兽，五转各一只。留足宠物空位。连做已含精灵王对话。"},
 	{Title: "人物转生 · 交付前", Text: "已备齐交付宠物可选「精灵王人物转生」。先分配属性点，最终守门人前离队。" + sixthPrep + shardWarning},
 }
 
