@@ -209,6 +209,7 @@ type Fighter struct {
 	skillDuck, duckP int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
 	// GMSV shares MYSKILLSTR/TGH/DEX between pet magic and professions.
 	professionModifiers   [3]professionModifier
+	appliedModifiers      [3]int // captured at stat refresh, before the action ticks timers
 	professionDuck        bool
 	professionChaos       bool
 	encloseRank           int
@@ -612,6 +613,12 @@ func (f *Fighter) applyTurnIceLoss() {
 	}
 }
 
+// These correspond to WORKFIX* after Other_DefcharWorkInt. Keep the
+// permanent base intact and exclude subsequent per-command adjustments.
+func (f *Fighter) modifiedAttack() int  { return f.FixAtk + f.appliedModifiers[professionAttackMod] }
+func (f *Fighter) modifiedDefense() int { return f.FixDef + f.appliedModifiers[professionDefenseMod] }
+func (f *Fighter) modifiedQuick() int   { return f.FixQuick + f.appliedModifiers[professionQuickMod] }
+
 // Equipment can change mid-round. Recompute ongoing modifiers without
 // advancing their timers a second time or reordering the current round.
 func (f *Fighter) refreshWorkingStats() {
@@ -937,7 +944,7 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 		return
 	case f.charge == 0:
 		f.charge = -1
-		f.Atk = f.FixAtk + int(float64(f.FixAtk)*float64(f.chargeP)*0.01)
+		f.Atk = f.modifiedAttack() + int(float64(f.modifiedAttack())*float64(f.chargeP)*0.01)
 		b.attackSeq(f, c.Target, attackOpts{name: "突击", encloseHit: true}, ev)
 		return
 	case f.hidden:
@@ -1115,7 +1122,7 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 		if n == 0 && o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
 			// GMSV uses FIXSTR for the new working attack and leaves the
 			// first blow's counter eligibility in place.
-			a.Atk = a.FixAtk + a.FixAtk/5
+			a.Atk = a.modifiedAttack() + a.modifiedAttack()/5
 			followUp, _ := b.attackOnce(a, t, o, false)
 			*ev = append(*ev, followUp)
 		}
@@ -1176,7 +1183,7 @@ func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event)
 			// arrow has an 80% follow-up on the same entry, with the working attack
 			// set to FIXSTR * 1.2 for the rest of the volley.
 			if o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
-				a.Atk = a.FixAtk + a.FixAtk/5
+				a.Atk = a.modifiedAttack() + a.modifiedAttack()/5
 				followUp, _ := b.attackOnce(a, t, o, false)
 				*ev = append(*ev, followUp)
 			}
@@ -1732,7 +1739,7 @@ func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool, offenseElem
 		defense *= 2
 	}
 	if fixedDefense {
-		defense = float64(d.FixDef)
+		defense = float64(d.modifiedDefense())
 	}
 	defense = a.PhysicalEquipment.adjustDefense(defense)
 	var dmg int

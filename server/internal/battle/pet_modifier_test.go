@@ -196,3 +196,36 @@ func TestMagicPetDamageAndInitiative(t *testing.T) {
 		}
 	}
 }
+
+func TestMagicPetFixedDefenseAndCommandScaling(t *testing.T) {
+	b, pet := skillBattle(3, bigFoe(10))
+	ally, enemy := b.F[0], b.F[10]
+	ally.FixDef, ally.FixAtk, ally.FixQuick = 100, 200, 100
+	enemy.FixAtk = 220
+	enemy.refreshWorkingStats()
+	ally.refreshWorkingStats()
+	regret := func() int { b.Rnd = rnd(22); return b.damageWithDefense(enemy, ally, true, 0) }
+	base := regret()
+	var ev []Event
+	for i, stat := range []string{"STR", "TGH", "DEX"} {
+		b.setMagicPet(pet, Command{Target: 0, Skill: &data.Skill{Target: 1, Option: "1|30|" + stat}}, &ev)
+		if regret() != base {
+			t.Fatal("applied before refresh")
+		}
+		ally.refreshWorkingStats()
+		b.statusSeq(ally, Command{}, &ev)
+		applyMods(ally, "攻%+50 防%-50 敏%+50")
+		want := [3]int{300, 50, 150}
+		want[i] += [3]int{45, 15, 45}[i]
+		if got := [3]int{ally.Atk, ally.Def, ally.Quick}; got != want {
+			t.Fatalf("command %s %v want %v", stat, got, want)
+		}
+		if stat == "TGH" && regret() >= base {
+			t.Fatal("regret ignored temporary defense")
+		}
+		ally.refreshWorkingStats()
+		if regret() != base || ally.Def != 100 || ally.Atk != 200 || ally.Quick != 100 {
+			t.Fatal("modifier persisted after refresh")
+		}
+	}
+}

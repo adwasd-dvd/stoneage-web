@@ -63,13 +63,13 @@ func field(opt string, i int) int {
 // applyMods：攻%/防%/敏% 按基本值加减（PETSKILL_* 里 CHAR_WORKFIXSTR + FIXSTR × %）。
 func applyMods(f *Fighter, opt string) {
 	if v, ok := optNum(opt, "攻%"); ok {
-		f.Atk = f.FixAtk + int(float64(f.FixAtk)*float64(v)/100)
+		f.Atk = f.modifiedAttack() + int(float64(f.modifiedAttack())*float64(v)/100)
 	}
 	if v, ok := optNum(opt, "防%"); ok {
-		f.Def = f.FixDef + int(float64(f.FixDef)*float64(v)/100)
+		f.Def = f.modifiedDefense() + int(float64(f.modifiedDefense())*float64(v)/100)
 	}
 	if v, ok := optNum(opt, "敏%"); ok {
-		f.Quick = f.FixQuick + int(float64(f.FixQuick)*float64(v)/100)
+		f.Quick = f.modifiedQuick() + int(float64(f.modifiedQuick())*float64(v)/100)
 	}
 }
 

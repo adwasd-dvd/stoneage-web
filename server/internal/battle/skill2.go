@@ -70,13 +70,13 @@ func elemCode(opt string) int {
 // scale 把本回合的攻防敏设成基本值的倍数（设定函数里的 WORKFIX* × 倍率）。
 func scale(f *Fighter, atk, def, quick float64) {
 	if atk > 0 {
-		f.Atk = int(float64(f.FixAtk) * atk)
+		f.Atk = int(float64(f.modifiedAttack()) * atk)
 	}
 	if def > 0 {
-		f.Def = int(float64(f.FixDef) * def)
+		f.Def = int(float64(f.modifiedDefense()) * def)
 	}
 	if quick > 0 {
-		f.Quick = int(float64(f.FixQuick) * quick)
+		f.Quick = int(float64(f.modifiedQuick()) * quick)
 	}
 }
 
@@ -151,7 +151,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 		// 原版 atoi(第一段) / 100 是整数除法：只有 -100 的那一种攻击力加倍
 		if k := field(s.Option, 1) / 100; k != 0 {
-			f.Atk = f.FixAtk - f.FixAtk*k
+			f.Atk = f.modifiedAttack() - f.modifiedAttack()*k
 		}
 	case "PETSKILL_WildViolentAttack":
 		if sameSide {
@@ -195,7 +195,7 @@ func timidMods(f *Fighter, opt string) {
 		key  string
 		fix  int
 		dest *int
-	}{{"攻%", f.FixAtk, &f.Atk}, {"防%", f.FixDef, &f.Def}, {"敏%", f.FixQuick, &f.Quick}} {
+	}{{"攻%", f.modifiedAttack(), &f.Atk}, {"防%", f.modifiedDefense(), &f.Def}, {"敏%", f.modifiedQuick(), &f.Quick}} {
 		if v, ok := optNum(opt, "-"+k.key); ok {
 			*k.dest = k.fix * v / 100
 		}

@@ -547,8 +547,10 @@ func (f *Fighter) showProfessionModifier(stat, value int, ev *[]Event) {
 func (f *Fighter) applyProfessionModifiers() {
 	// ITEM_equipEffect derives each temporary bonus from unmodified defense.
 	for i, stat := range [...]*int{&f.Atk, &f.Def, &f.Quick} {
+		f.appliedModifiers[i] = 0
 		if mod := f.professionModifiers[i]; mod.turns > 0 {
-			*stat += f.FixDef * mod.percent / 100
+			f.appliedModifiers[i] = f.FixDef * mod.percent / 100
+			*stat += f.appliedModifiers[i]
 		}
 	}
 }
