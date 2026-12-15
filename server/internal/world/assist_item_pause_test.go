@@ -39,13 +39,24 @@ func TestScript2EquipmentPause(t *testing.T) {
 }
 
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
-	t.Run("same session", func(t *testing.T) { checkEquipmentResume(t, -1) })
-	t.Run("relogin", func(t *testing.T) { checkEquipmentResume(t, data.SlotDeco1) })
-	t.Run("second slot relogin", func(t *testing.T) { checkEquipmentResume(t, data.SlotDeco2) })
-	t.Run("equip after relogin", func(t *testing.T) { checkEquipmentResume(t, data.EquipSlots) })
+	for _, tc := range []struct {
+		name                    string
+		slot                    int
+		loginBefore, loginAfter bool
+	}{
+		{"same session", data.SlotDeco1, false, false},
+		{"relogin", data.SlotDeco1, false, true},
+		{"second slot relogin", data.SlotDeco2, false, true},
+		{"equip after relogin", data.SlotDeco1, true, false},
+		{"second slot between logins", data.SlotDeco2, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkEquipmentResume(t, tc.slot, tc.loginBefore, tc.loginAfter)
+		})
+	}
 }
 
-func checkEquipmentResume(t *testing.T, loginSlot int) {
+func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter bool) {
 	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
@@ -67,10 +78,6 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
 	var task *playerAssistTask
 	var item *Item
-	equipSlot := data.SlotDeco1
-	if loginSlot == data.SlotDeco2 {
-		equipSlot = data.SlotDeco2
-	}
 	w.Do(func() {
 		e := w.players[id]
 		task = e.assistTask
@@ -87,7 +94,7 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 	if t.Failed() {
 		return
 	}
-	relogin := func() {
+	relogin := func(loginSlot int) {
 		var account int64
 		w.Do(func() { account = w.players[id].char.AccountID })
 		<-w.Leave(id, client)
@@ -96,9 +103,9 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		again := &fakeClient{}
-		w.Enter(row, again)
-		offer := waitAssistCheckpointOffer(t, w, again)
+		client = &fakeClient{}
+		w.Enter(row, client)
+		offer := waitAssistCheckpointOffer(t, w, client)
 		if offer == nil || offer.State != "checkpoint" || offer.ID != p.ID || offer.Step != 2 {
 			t.Fatalf("expected the walk after the equipment prompt, got %+v", offer)
 		}
@@ -111,7 +118,7 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 			item = e.inv[loginSlot]
 			empty := data.EquipSlots
 			if loginSlot == data.EquipSlots {
-				empty = data.SlotDeco1
+				empty = equipSlot
 			}
 			if item == nil || item.ID != 18546 || e.inv[empty] != nil || e.assistTask != nil ||
 				e.assistOffer == nil || (activities.Point{e.x, e.y}) != p.Anchor {
@@ -119,8 +126,8 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 			}
 		})
 	}
-	if loginSlot == data.EquipSlots {
-		relogin()
+	if loginBefore {
+		relogin(data.EquipSlots)
 	}
 	// Neither dragging nor double-clicking acknowledges the prompt.
 	if equipSlot == data.SlotDeco2 {
@@ -138,7 +145,7 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 			tick(e)
 		}
 		waiting := e.assistTask == task && task.state == "paused" && task.training.step == 1
-		if loginSlot == data.EquipSlots {
+		if loginBefore {
 			waiting = e.assistTask == nil && e.assistOffer != nil && e.assistOffer.Program == p.ID && e.assistOffer.Step == 2
 		}
 		if !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
@@ -148,10 +155,10 @@ func checkEquipmentResume(t *testing.T, loginSlot int) {
 	if t.Failed() {
 		return
 	}
-	if loginSlot == equipSlot {
-		relogin()
+	if loginAfter {
+		relogin(equipSlot)
 	}
-	if loginSlot >= 0 {
+	if loginBefore || loginAfter {
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 		w.Do(func() {
 			e := w.players[id]
