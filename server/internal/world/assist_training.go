@@ -636,7 +636,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		if !goal.reached(e.x, e.y) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		}
-		if goal.reached(e.x, e.y) {
+		// The synthetic final walk after reconnect is already at the end
+		// cursor. It must still be resumable until arrival commits.
+		if goal.reached(e.x, e.y) && (offset == 0 || t.step < len(t.destination.script.Steps)) {
 			t.step++
 		}
 	}

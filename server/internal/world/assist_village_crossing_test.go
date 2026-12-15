@@ -123,6 +123,7 @@ func TestVillageCrossings(t *testing.T) {
 					gold := e.char.Gold
 					resumed := false
 					retried := false
+					finalWalk, finalResume := false, false
 					if !w.Flush(5 * time.Second) {
 						t.Error("setup saves pending")
 						return
@@ -178,7 +179,26 @@ func TestVillageCrossings(t *testing.T) {
 								continue
 							}
 						}
+						if role == "resume" && retried && !finalWalk && e.floor == d.floor && !d.anchor.reached(e.x, e.y) {
+							task.training.step = len(d.script.Steps)
+							finalWalk = true
+						}
 						w.tickPlayerAssistTasks()
+						if finalWalk && !finalResume && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
+							cp := w.assistTaskCheckpoint(e, task)
+							if cp == nil || cp.Assist.TrainingStep != len(d.script.Steps) {
+								t.Error("terminal walk lost paid cursor before commit")
+								return
+							}
+							e.assistTask, e.assistOffer = nil, cp
+							w.resumeAssistCheckpoint(e)
+							task = e.assistTask
+							if task == nil || task.training.budget != 0 {
+								t.Error("terminal resume failed")
+								return
+							}
+							finalResume = true
+						}
 						if (role == "resume" || role == "manual") && !resumed && e.floor == seaPasses[cross.pass].floor {
 							cp := w.assistTaskCheckpoint(e, task)
 							if cp == nil || cp.Assist.Command.GoldLimit != 0 || e.char.Gold != 0 {
@@ -271,6 +291,10 @@ func TestVillageCrossings(t *testing.T) {
 					}
 					if (role == "resume" || role == "manual") && !resumed {
 						t.Error("no crossing checkpoint")
+						return
+					}
+					if role == "resume" && !finalResume {
+						t.Error("missing final resume")
 						return
 					}
 					if (role == "busy" || role == "resume") && !retried {
