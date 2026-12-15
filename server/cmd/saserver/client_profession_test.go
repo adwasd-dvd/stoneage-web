@@ -203,23 +203,38 @@ professionMenu(battle, ui, {});
 hit = "profession-pick-4";
 professionMenu(battle, ui, {});
 assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
-battle.sent = false;
-battle.me = 10;
+// Skill 41 uses the patched client's row selection, including its
+// non-sequential wire IDs. Exercise each row from the opposing side.
+{
+  const {readFileSync} = await import("node:fs");
+  const source = readFileSync(new URL("battle.mjs", pathToFileURL(process.argv[1])), "utf8");
+  const modes = source.match(/const M_MYSELF\s*=[^;]+;/)[0];
+  const pick = source.match(/^\s*chooseTarget\([^]*?^  \}/m)[0];
+  battle.chooseTarget = Function("FONT", modes + " return ({" + pick + "}).chooseTarget;")({});
+  battle.host.ui = ui;
+  ui.hitBox = () => false;
+  ui.clicked = id => id === hit;
+  const original = battle.fighters;
+  battle.fighters = new Map();
+  for (const slot of [0, 5, 10, 15]) {
+    battle.fighters.set(slot, {mp: 28, f: {slot}, rect: [0, 0, 20, 20]});
+  }
+  battle.professionSkills = [{slot: 6, name: "回旋攻击", mp: 28, targetMode: 10}];
+  for (const [me, target, row] of [[0, 10, 23], [0, 15, 24], [10, 5, 25], [10, 0, 26]]) {
+    battle.sent = false;
+    battle.me = me;
+    sent.length = 0;
+    for (hit of ["battle-profession", "profession-pick-6", "mt-" + me, "mt-" + (me + 5)]) {
+      professionMenu(battle, ui, {});
+      assert.deepEqual(sent, []);
+    }
+    hit = "mt-" + target;
+    assert.equal(professionMenu(battle, ui, {}), true);
+    assert.deepEqual(sent, [["profession", row, 6], "profession"]);
+  }
+  battle.fighters = original;
+}
 battle.fighters.set(10, f);
-f.mp = 28;
-battle.professionSkills = [{slot: 6, name: "回旋攻击", mp: 28, targetMode: 10}];
-hit = "battle-profession";
-professionMenu(battle, ui, {});
-hit = "profession-pick-6";
-professionMenu(battle, ui, {});
-battle.chooseTarget = (mode, dead, onPick) => {
-  assert.equal(mode, 10);
-  assert.equal(dead, false);
-  onPick(26);
-};
-hit = "";
-assert.equal(professionMenu(battle, ui, {}), true);
-assert.deepEqual(sent.slice(2), [["profession", 26, 6], "profession"]);
 battle.sent = false;
 battle.professionSkills = [{slot: 1, name: "号召自然", mp: 50, targetMode: 2}];
 f.mp = 50;
@@ -234,7 +249,7 @@ battle.chooseTarget = (mode, dead, onPick) => {
 };
 hit = "";
 assert.equal(professionMenu(battle, ui, {}), true);
-assert.deepEqual(sent.slice(4), [["profession", 21, 1], "profession"]);
+assert.deepEqual(sent.slice(2), [["profession", 21, 1], "profession"]);
 // Hunter skill 55 uses slot zero and the default single-enemy mode.
 // Exercise the wire representation, including omitted zero fields.
 battle.sent = false;
@@ -254,7 +269,7 @@ battle.chooseTarget = (mode, dead, onPick) => {
 };
 hit = "";
 professionMenu(battle, ui, {});
-assert.deepEqual(sent.slice(6), [["profession", 10, 0], "profession"]);
+assert.deepEqual(sent.slice(4), [["profession", 10, 0], "profession"]);
 syncProfessionBattleMP(battle, {self: {mp: 5}});
 assert.equal(f.mp, 30);
 battle.queue.shift()();
