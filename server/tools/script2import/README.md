@@ -75,14 +75,31 @@ python3 tools/script2import/batch_report.py "$SCRIPT2_REPORT/batch.csv" \
 
 ## 北岛找里奥系列（#1204）
 
-在当前目录用 Python 3 运行以下命令。输入依次为达那素材候选库、原批量翻译库和脚本2根目录。输出路径必须尚不存在。
+在 server 目录用 Python 3 运行以下命令。请沿用上文的游戏数据环境变量，各路径均用绝对路径。输入依次为达那素材候选库、原批量翻译库和脚本2根目录。输出路径必须尚不存在。
 
 ```sh
-python3 leo_routes.py "$DANA_LIBRARY" "$SCRIPT2_REPORT/batch.json" "$SCRIPT2_ROOT" "$LEO_LIBRARY"
+python3 tools/script2import/leo_routes.py "$DANA_LIBRARY" "$SCRIPT2_REPORT/batch.json" "$SCRIPT2_ROOT" "$LEO_LIBRARY"
 ```
 
 生成器核对两个输入库的内容摘要、两份修复源文件的内容摘要和原目录 17 个相对路径的 ID。保留原库全部条目，补 11 条已翻译路线与 2 条修复路线。不会激活候选库。
 
 - 第 2、7、9 站可分别从霍村或萨村出发。萨村路线保留打过守关 NPC 后继续的提示。第 9 站霍村路线将同一原始行中的地图和坐标分开执行。
-- 第 5、6 站共用一条脚本。角色在地图 100 的（657,629）停下找里奥，玩家决定是否继续。原终点（661,603）不可走，改在相邻的（661,602）停下。居民遇到人工暂停时需要另行处理。
-- 验收时使用上文的 TestScriptBatch，筛选原目录 ID，分别核对实际终点和暂停点。到站只说明带路完成。脚本不自动交换，也不保证里奥当时在场。
+- 第 5、6 站共用一条脚本。角色在地图 100 的（657,629）停下找里奥，玩家决定是否继续。原终点（661,603）不可走，相邻的（661,602）也无法从第 5 站走到，改在可达的（658,601）停下，请在附近寻找。居民遇到人工暂停时需要另行处理。
+- 以下命令只检查这 17 个入口。请逐条检查结果文件中的实际终点和暂停点。到站只说明带路完成。脚本不自动交换，也不保证里奥当时在场。
+
+```sh
+export STONEAGE_BATCH_LIBRARY="$LEO_LIBRARY"
+export STONEAGE_BATCH_RESULTS="$SCRIPT2_REPORT/leo-results.jsonl"
+ids=$(python3 - "$LEO_LIBRARY" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    rows = json.load(f)["programs"]
+ids = [p["id"] for p in rows if p.get("folder") == "尼斯大陆任务 › 北岛任务 › 找里奥系列"]
+if len(set(ids)) != 17:
+    sys.exit("找里奥目录与预期不符")
+print("|".join(ids))
+PY
+) && go test ./internal/world -count=1 -run "^TestScriptBatch$/^($ids)$" -timeout 10m
+```
+
+结果文件须为新路径，且包含 17 条不同 ID。手动暂停处需要另验继续，测试进程通过本身不代表到站。

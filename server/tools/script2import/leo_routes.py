@@ -30,7 +30,7 @@ def repair(root, key):
             if 41 <= line <= 44 or 51 <= line <= 57:
                 continue
             if line == 58:
-                text = "坐标 661 602"
+                text = "坐标 658 601"
         for command in text.replace("100坐标", "100\n坐标").splitlines():
             op, *args = command.split()
             if op == "对话":
@@ -59,7 +59,7 @@ def build(base, batch, root):
         floor = int(next(s[1] for s in reversed(p["steps"]) if s[0] == "movement.wait_map"))
         x, y = map(int, p["steps"][-2][1:])
         p["folder"] = FOLDER
-        hint = "第5站（657,629）暂停，没找到请点继续。" if p["id"] == PAIR else ""
+        hint = "第5站（657,629）暂停，没找到请点继续。第6站原点（661,603）不可达，停在附近搜索。" if p["id"] == PAIR else ""
         p["purpose"] = (f"从地图{p['floor']}（{p['anchor'][0]},{p['anchor'][1]}）出发。"
                         f"{hint}到地图{floor}（{x},{y}）后自行找里奥。仅带路，不自动交换。")
         p["contract"]["produces"] = {"at": {"floor": floor, "anchor": [x, y]}}
