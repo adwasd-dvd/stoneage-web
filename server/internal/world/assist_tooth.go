@@ -40,16 +40,44 @@ func toothGuardian(n *entity) bool {
 		slices.Equal(enemyNo(arg, 64), toothBattle.foes)
 }
 
+// Match the native party warp, which also carries noncombatants. Check
+// both floors so a follower already on the landing tile cannot get credit.
+func toothTravelers(p, n *entity) []*entity {
+	if p.floor != 30007 || !toothGuardian(n) {
+		return nil
+	}
+	travelers := []*entity{p}
+	if p.isLeader() {
+		for _, m := range p.party.slots[1:] {
+			if m != nil && m.floor == 30007 && m.fight == nil {
+				travelers = append(travelers, m)
+			}
+		}
+	}
+	return travelers
+}
+
 // Only the native win callback can consume the obsolete walk, pause and
 // two exit instructions. Keep a paused player paused until they resume.
-func finishToothGuard(e, n *entity) {
-	if e.floor != 30008 || e.x != 79 || e.y != 77 || !toothGuardian(n) {
+func finishToothGuard(e *entity) {
+	if e.floor != 30008 || e.x != 79 || e.y != 77 {
 		return
 	}
 	if task := e.assistTask; task != nil && (task.state == "paused" || task.state == "running") && task.training != nil {
 		t := task.training
-		if t.atToothGuard() {
-			t.step += 4
+		// A paced walk can reach the approach before the task tick
+		// consumes it. Never look past a pause, a warp or another floor.
+		if r := t.destination.script; r != nil && t.step >= 0 {
+			for i := t.step; i+4 < len(r.Steps); i++ {
+				step := r.Steps[i]
+				if step.Floor != 30007 || step.Action != activities.RouteWalk {
+					break
+				}
+				if step.ToothGuard {
+					t.step = i + 4
+					break
+				}
+			}
 		}
 	}
 	if e.aiActor != nil && e.aiActor.resident != nil {

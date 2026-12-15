@@ -17,9 +17,9 @@ func TestDanaTooth(t *testing.T) {
 	if path == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
 	}
-	for _, mode := range []string{"player", "early", "resident", "unready", "indirect"} {
+	for _, mode := range []string{"player", "early", "paced", "resident", "unready", "indirect"} {
 		t.Run(mode, func(t *testing.T) {
-			player := mode == "player" || mode == "early"
+			player := mode == "player" || mode == "early" || mode == "paced"
 			w, _, id, _, now := gapPlayer(t, "tooth-route")
 			guard := findNPC(t, w, "NPCEnemy", "300/sb_hba7.arg")
 			done := false
@@ -115,7 +115,16 @@ func TestDanaTooth(t *testing.T) {
 						if task == nil {
 							break
 						}
-						if mode == "early" && task.state == "running" && task.training.atToothGuard() && !fought {
+						if (mode == "early" || mode == "paced") && task.state == "running" && task.training.atToothGuard() && !fought {
+							if mode == "paced" {
+								// Recreate the just-finished walk before the next task tick.
+								task.training.step--
+								prev := task.training.destination.script.Steps[task.training.step]
+								if prev.At != toothBattle.approach || e.x != 16 || e.y != 10 {
+									t.Error("missing approach")
+									return
+								}
+							}
 							w.face(e, guard)
 							w.npcEnemyTalk(e, guard)
 							if win := e.window; win != nil {
@@ -178,6 +187,11 @@ func TestDanaTooth(t *testing.T) {
 
 // Exercise the native victory callback when a waiting player follows a leader.
 func TestToothFollower(t *testing.T) {
+	for _, mode := range []string{"participant", "spectator"} {
+		t.Run(mode, func(t *testing.T) { testToothFollower(t, mode) })
+	}
+}
+func testToothFollower(t *testing.T, mode string) {
 	w, db, _ := setup(t)
 	follower := newChar(t, db, "tooth-follower", 30007, 16, 10)
 	w.Enter(follower, &fakeClient{})
@@ -191,10 +205,14 @@ func TestToothFollower(t *testing.T) {
 		w.placeOnFloor(e, 30007, 16, 10, 0)
 		w.joinPartyMain(e, leader)
 		route := &activities.NativeRoute{Steps: make([]activities.NativeRouteStep, 5)}
-		route.Steps[0].ToothGuard = true
+		route.Steps[0] = activities.NativeRouteStep{ToothGuard: true, Action: activities.RouteWalk, Floor: 30007}
 		task := &playerAssistTask{state: "paused", detail: toothPrompt, training: &playerAssistTraining{destination: residentTrainingDestination{script: route}}}
 		e.assistTask = task
-		w.npcEnemyDying(leader, guard, []*entity{leader, e})
+		members := []*entity{leader}
+		if mode == "participant" {
+			members = append(members, e)
+		}
+		w.npcEnemyDying(leader, guard, members)
 		if e.floor != 30008 || task.training.step != 4 || task.state != "paused" {
 			t.Error("follower missed the victory")
 		}

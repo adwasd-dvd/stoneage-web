@@ -527,16 +527,10 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		fl, _ := data.ArgField(arg, "warpfl")
 		x, _ := data.ArgField(arg, "warpx")
 		y, _ := data.ArgField(arg, "warpy")
+		travelers := toothTravelers(p, n)
 		w.warpTo(p, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
-		if n.floor == 30007 && p.floor == 30008 {
-			finishToothGuard(p, n)
-			if p.isLeader() {
-				for _, m := range p.party.slots[1:] {
-					if m != nil && m.fight == nil && slices.Contains(members, m) {
-						finishToothGuard(m, n)
-					}
-				}
-			}
+		for _, m := range travelers {
+			finishToothGuard(m)
 		}
 		return
 	}
