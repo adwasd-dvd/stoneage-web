@@ -174,6 +174,10 @@ var heroGuideFollowup = regexp.MustCompile(
 		`(?:那我|那|我)?(?:下一步|接下来|然后)(?:该|要)?` +
 		`(?:去哪里|去哪儿?|去?找谁|怎么走|怎么办|怎么做|怎么接|呢)[呢呀啊吗]?[？?。！!]*$`)
 
+// Exclude a question about another action, not a party condition such
+// as “不组队的话该去哪”.
+var heroOtherAction = regexp.MustCompile(`(?:怎么|如何|去哪儿?|去哪里|在哪儿?|在哪里)(?:去|能|可以)?(?:组队|转宠|抓|捕捉)`)
+
 func heroGuideQuestion(text string) bool {
 	if strings.ContainsAny(text, "，,。") && heroGuideFollowup.MatchString(strings.TrimSpace(text)) {
 		return true
@@ -185,16 +189,7 @@ func heroGuideQuestion(text string) bool {
 		if len(rebirthTopic(part)) > 0 || strings.Contains(part, "练级") {
 			continue
 		}
-		// A party can be how the previous task was done. Only route away
-		// when the follow-up itself asks for a different activity.
-		otherTopic := false
-		for _, marker := range []string{"下一步", "接下来", "然后"} {
-			if _, rest, ok := strings.Cut(part, marker); ok && (strings.Contains(rest, "组队") || strings.Contains(rest, "转宠") || strings.Contains(rest, "抓") || strings.Contains(rest, "捕捉")) {
-				otherTopic = true
-				break
-			}
-		}
-		if otherTopic {
+		if heroOtherAction.MatchString(part) {
 			continue
 		}
 		for _, word := range []string{"怎么走", "怎么去", "怎么做", "怎么接", "怎么过", "怎么跑", "去哪", "在哪", "找谁", "下一步", "接下来", "攻略", "路线", "带路"} {
