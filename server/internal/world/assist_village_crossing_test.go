@@ -263,6 +263,17 @@ func TestVillageCrossings(t *testing.T) {
 						t.Errorf("%s %s at %d (%d,%d) cost %d", task.state, task.detail, e.floor, e.x, e.y, gold-e.char.Gold)
 						return
 					}
+					if !resident {
+						row, err := w.db.GetCharacter(t.Context(), e.char.AccountID, e.char.ID)
+						if err != nil || row.Floor != e.floor || row.X != e.x || row.Y != e.y || row.Gold != e.char.Gold {
+							t.Error("arrival not persisted")
+							return
+						}
+						if raw, err := w.db.GetKV(t.Context(), assistCheckpointKey(e.id)); err != nil || raw != "" {
+							t.Error("paid checkpoint left after arrival")
+							return
+						}
+					}
 					if resident && !w.transportArrived(e, p) {
 						t.Error("arrival not visible to planner")
 						return

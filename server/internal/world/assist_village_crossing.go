@@ -1,6 +1,7 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -112,4 +113,12 @@ func (w *World) paidCrossingCheckpoint(e *entity, spec seaPassSpec) (string, int
 		return string(raw), i + 1
 	}
 	return "", 0
+}
+
+// Keep the running task and its durable spent budget on a busy writer.
+func (w *World) finishPaidCrossing(e *entity) error {
+	id, floor, x, y, dir := e.char.ID, e.floor, e.x, e.y, e.dir
+	return w.savePassage(func(ctx context.Context) error {
+		return w.db.FinishPaidCrossing(ctx, id, floor, x, y, dir, assistCheckpointKey(int(id)))
+	})
 }

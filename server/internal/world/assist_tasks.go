@@ -642,6 +642,14 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 		if state == "stopped" && task.reason == "" {
 			task.reason = assistReasonFailed
 		}
+		if _, cross := villageCrossings[task.start.ID]; cross && state == "done" && e.aiActor == nil && task.training != nil && task.training.budget == 0 {
+			if err := w.finishPaidCrossing(e); err != nil {
+				w.pausePlayerAssistTaskFor(e, assistReasonPath, "已到村，终点存档未完成，保留已付费断点。请稍后点继续。")
+				return
+			}
+			e.assistCheckpointStored = false
+			e.assistOffer = nil
+		}
 		if t := task.training; state == "done" && t != nil && t.destination.program != nil && t.entryItems != nil {
 			minutes := w.now().Sub(t.entryAt).Minutes()
 			if !playerAssistTransport(t.destination) {

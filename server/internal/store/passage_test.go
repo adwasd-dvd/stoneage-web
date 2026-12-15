@@ -83,6 +83,9 @@ func TestPaidCrossingRollbackOnCheckpointFailure(t *testing.T) {
 	if db.SavePaidCrossing(ctx, c.ID, 200, 31401, 92, 27, 0, "route", "after") == nil {
 		t.Fatal("checkpoint failure committed")
 	}
+	if db.FinishPaidCrossing(ctx, c.ID, 1300, 36, 57, 0, "route") == nil {
+		t.Fatal("arrival committed despite checkpoint failure")
+	}
 	saved, err := db.GetCharacter(ctx, a.ID, c.ID)
 	if err != nil || saved.Gold != 500 || saved.Floor != 40 {
 		t.Fatalf("charge not rolled back %d %d %v", saved.Gold, saved.Floor, err)
