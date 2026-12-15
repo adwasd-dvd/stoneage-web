@@ -512,6 +512,13 @@ func TestResidentChoosesGoldCaptureResumesAfterFullRoster(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true, restoreRoom: true})
 }
 
+func TestResidentChoosesGoldCaptureRetriesAfterFullRosterAndCounter(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{
+		autonomous: true, fillOnArrival: true, restoreRoom: true,
+		rolled: true, continueRolls: true, naturalReload: true, savePatrol: true, retryReload: true,
+	})
+}
+
 func TestResidentChoosesGoldCaptureFromAreaGroup(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true})
 }
@@ -869,6 +876,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				e.pets.Pets[slot].FreeName = "slot" + strconv.Itoa(slot)
 			}
 			full := e.pets.Pets
+			fullSlots := roster(e)
 			baby.HP, baby.Drops = 1, nil
 			w.startBattleEncounter(e, []*battle.Fighter{baby}, nil, nil, area)
 			ft := e.fight
@@ -888,7 +896,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 					break
 				}
 			}
-			if e.fight != nil || run.huntCaught || !w.hasItem(e, 20259) || e.pets.Pets != full ||
+			if e.fight != nil || run.huntCaught || !w.hasItem(e, 20259) || e.pets.Pets != full || roster(e) != fullSlots ||
 				residentScriptPetCounts(e)["斑尼迪克"] != 0 || p.resident.script != run ||
 				slices.Contains(w.observeResidentScriptOutcome(e).Pets, baby.Name) {
 				t.Error("full roster encounter must finish without capture credit, ring use or pet replacement")
