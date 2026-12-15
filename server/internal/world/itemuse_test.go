@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -549,6 +550,97 @@ func TestSkillCannedUnavailable(t *testing.T) {
 		w.Do(func() {
 			if it := w.players[id].inv[slot]; it == nil || it.ID != num {
 				t.Error("manual lost")
+			}
+		})
+	}
+}
+
+func TestSkillCannedCombinedMissingMagic(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "book", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	for num := 18887; num <= 18898; num++ {
+		def := g.Items[num]
+		if def == nil || def.Argument != strconv.Itoa(800+num-18887) {
+			t.Fatalf("book %d changed", num)
+		}
+		var original *Item
+		w.Do(func() {
+			e := w.players[id]
+			e.pets.Pets[ps].Skills[1] = 2
+			original = w.newItem(def)
+			e.inv[42] = original
+		})
+		cl.take()
+		w.ItemUse(id, 42, ps+1)
+		msgs := cl.take()
+		if _, ok := find[*proto.NpcWindow](msgs); ok || !strings.Contains(fmtMsgs(msgs), "未消耗") {
+			t.Errorf("%d: expected refusal", num)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[42] != original || e.pets.Pets[ps].Skills[1] != 2 {
+				t.Errorf("%d changed slot", num)
+			}
+		})
+	}
+}
+
+func TestSkillCannedCombinedPool(t *testing.T) {
+	skill := &data.Skill{ID: 800, Func: "PETSKILL_Combined"}
+	book := &data.ItemDef{UseFunc: "ITEM_useSkillCanned", Argument: "800"}
+	w := &World{game: &data.Game{Battle: &data.BattleData{Skills: map[int]*data.Skill{800: skill}, Magics: map[int]*data.Magic{21: {ID: 21}}}}}
+	for _, tc := range []struct {
+		option string
+		want   bool
+	}{
+		{"综合法|1|470|21", false}, {"综合法|2|470|21", true}, {"综合法|1|21", true}, {"综合法|3|470", false}, {"综合法|0|21", true}, {"综合法|1", false},
+	} {
+		skill.Option = tc.option
+		if (w.cannedSkill(book) != nil) != tc.want {
+			t.Errorf("unexpected eligibility for %s", tc.option)
+		}
+	}
+}
+
+func TestSkillCannedCombinedRecheckAndRetry(t *testing.T) {
+	game := *testWorldGame(t)
+	book := *game.Battle
+	book.Magics = maps.Clone(book.Magics)
+	game.Battle = &book
+	w, db, g := setupWithGame(t, &game)
+	c, cl := petOwner(t, w, db, "retrybook", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	slot := bagSlot(w, id, g.Items[18887])
+	w.Do(func() { w.players[id].pets.Pets[ps].Skills[1] = 2 })
+	for _, remove := range []bool{true, false} {
+		// Simulate a partial table, then a missing dependency at confirmation.
+		w.Do(func() { book.Magics[470] = &data.Magic{ID: 470, Func: "MAGIC_Recovery"} })
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.Kind != "petskillslot" {
+			t.Fatal("expected selection")
+		}
+		if remove {
+			w.Do(func() { delete(book.Magics, 470) })
+		}
+		w.NpcWindowReply(id, 0, win.Seq, 0, "1")
+		if remove && !strings.Contains(fmtMsgs(cl.take()), "未消耗") {
+			t.Error("missing refusal")
+		}
+		w.Do(func() {
+			e := w.players[id]
+			got := e.pets.Pets[ps].Skills[1]
+			it := e.inv[slot]
+			if remove {
+				if got != 2 || it == nil || it.ID != 18887 {
+					t.Error("lost manual or original skill")
+				}
+			} else if got != 800 || it != nil {
+				t.Error("retry failed")
 			}
 		})
 	}
