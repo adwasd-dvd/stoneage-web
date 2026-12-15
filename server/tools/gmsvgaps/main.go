@@ -8,6 +8,8 @@
 //
 // Use -catalog -data DIR -runtime REFERENCE_PACK to compare item entry points
 // by ID. This mode does not read the C registration table or write game data.
+// Use -manuals instead of -catalog for skill book definitions, spell pools,
+// and species code matches. Training codes alone do not authorize a book.
 // Keep the TSV local. Its rows are candidates, not migration instructions.
 package main
 
@@ -33,8 +35,12 @@ func main() {
 	code := flag.String("code", "", "GMSV directory containing function.c")
 	overlay := flag.String("runtime", "", "apply server startup overlays from this reference pack and audit dispatch candidates")
 	catalog := flag.Bool("catalog", false, "compare reference items with startup definitions by ID (requires -data and -runtime)")
+	manuals := flag.Bool("manuals", false, "audit skill books and training codes (requires -data and -runtime)")
 	flag.Parse()
-	if *catalog {
+	if *manuals && *catalog {
+		log.Fatal("choose either -manuals or -catalog")
+	}
+	if *catalog || *manuals {
 		if *pack == "" || *overlay == "" {
 			flag.Usage()
 			os.Exit(2)
@@ -46,6 +52,12 @@ func main() {
 		ref, err := data.LoadReferenceItems(*overlay)
 		if err != nil {
 			log.Fatal(err)
+		}
+		if *manuals {
+			if err := auditManuals(os.Stdout, os.Stderr, g, ref, *overlay); err != nil {
+				log.Fatal(err)
+			}
+			return
 		}
 		if err := compareCatalogs(os.Stdout, os.Stderr, ref, g.Items); err != nil {
 			log.Fatal(err)
