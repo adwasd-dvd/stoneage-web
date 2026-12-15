@@ -233,7 +233,7 @@ func (r *Ride) LicenceIndex(petSprite int) int {
 		return m.code
 	}
 	for i, n := range r.PetList {
-		if n == petSprite && i < 32 {
+		if n == petSprite && i < 3*32 && n > 0 {
 			return i
 		}
 	}
@@ -274,7 +274,7 @@ func (r *Ride) Sprite(base, cur, pet int, licence [3]uint32) int {
 		return 0
 	}
 	for i, n := range r.PetList {
-		if n == pet && i < 32 && licence[0]&(1<<i) != 0 {
+		if n == pet && n > 0 && i < len(licence)*32 && licence[i/32]&(1<<(i%32)) != 0 {
 			if s := row(r.NewRideNo, i); s > 0 {
 				return s
 			}
