@@ -901,16 +901,6 @@ func (w *World) residentGateHeld(e *entity) bool {
 	if r.script != nil || r.abuPracticeTarget > 0 || w.commissionHuntAdvances(e) {
 		return false
 	}
-	// The bounce shows the meadow outside has nothing; a training route
-	// that leads past it does not depend on that. Look for one at the
-	// usual recheck pace and end the wait when one opens.
-	if !now.Before(t.gateProbe) {
-		t.gateProbe = now.Add(residentGateRecheck)
-		if probe, ok := w.residentGateLanding(e); ok && w.residentGateRouteOpen(e, probe, nil) {
-			t.gateRecheck = now
-			return false
-		}
-	}
 	return true
 }
 
@@ -1031,9 +1021,14 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	var checks []residentStallAttempt
 	optionsExhausted, trialAvailable, saleOpensRoute := false, false, false
-	if !now.Before(t.gateRecheck) {
+	// Back off repeated exits, not the search for alternatives. In particular
+	// a transport needs two minutes of continuous failed checks in this village.
+	held := t.gateBounces > 0 && now.Before(t.gateRecheck)
+	if !now.Before(t.gateRecheck) || held && !now.Before(t.gateProbe) {
+		t.gateProbe = now.Add(residentGateRecheck)
 		if probe, ok := w.residentGateLanding(e); ok {
 			if w.residentGateRouteOpen(e, probe, &checks) {
+				t.gateRecheck = now
 				t.gateLayover = false
 				r.stall = residentStall{}
 				return false
@@ -1045,6 +1040,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 				if anchor, ok := w.residentNearbyTrainingAnchor(probe); ok {
 					t.replacement, t.replacementFloor = anchor, probe.floor
 					t.noPracticeUntil = time.Time{}
+					t.gateRecheck = now
 					t.gateLayover = false
 					r.stall = residentStall{}
 					return false
@@ -1081,7 +1077,9 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 				})
 			}
 		}
-		t.gateRecheck = now.Add(45 * time.Second)
+		if !held {
+			t.gateRecheck = now.Add(residentGateRecheck)
+		}
 		practice, reason := w.inspectResidentAbuPetPractice(e, false)
 		if practice.recovery {
 			w.commitResidentAbuPractice(e, practice)
@@ -1116,7 +1114,11 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	// and the route checks are unchanged.
 	if len(checks) > 0 && w.Rules.EncounterRate > 0 && !w.residentLowYieldTrainingAllowed(e) {
 		r.waitCap.lowerTierUntil = now.Add(residentWaitLowerTierHold)
-		t.gateRecheck = now
+		if held {
+			t.gateProbe = now
+		} else {
+			t.gateRecheck = now
+		}
 		w.recordAIProfile(e.aiActor, "换练级点", "没有适级且安全的练级点，放宽到经验较少但稳定的低一档练级区再查一次")
 		return true
 	}
