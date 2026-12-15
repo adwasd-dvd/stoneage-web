@@ -638,7 +638,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if other == "" && r.intent.Goal != "" && now.Before(r.intent.Until) {
 				other = residentBidWorkKey(residentSelectedBid(r.intent))
 			}
-			if other != "" && other != b.Key {
+			if other != "" && other != b.Key && (b.earnQuest == "" || other != residentLedgerQuestKey+b.earnQuest) {
 				b.Switched = true
 				stats.SwitchedAfterBlock++
 			}
@@ -882,7 +882,14 @@ func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, titl
 		residentLedgerSelfResuming(quest) || w.aiActors.activityScripts[quest] != p {
 		return
 	}
-	if b := l.block("script:" + p.ID); b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
+	key := "script:" + p.ID
+	b := l.block(key)
+	if quest != "" && (b == nil || !b.blocked(now)) {
+		// A village-counter dispatch can reach the travel quote before
+		// the interpreter's normal script preflight.
+		b = w.blockResidentWork(e, key, residentBlockGold, gap.Detail, residentWorkNeed{Gold: gap.Need})
+	}
+	if b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
 		b.earnStartUntil, b.earnQuest = goal.Until, quest
 	}
 }

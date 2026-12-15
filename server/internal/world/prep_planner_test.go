@@ -309,7 +309,7 @@ func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
 }
 
 func TestFundedHeroEntry(t *testing.T) {
-	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler"} {
+	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -376,7 +376,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		switch mode {
-		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler":
+		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street":
 			ledgerMode := "on"
 			if mode == "shadow" {
 				ledgerMode = "shadow"
@@ -391,6 +391,13 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			defer func() { w.now = clock }()
 			now := w.now()
 			w.now = func() time.Time { return now }
+			if mode == "street" {
+				w.placeOnFloor(e, fishingVillage, 67, 64, 0)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				pet := w.petAt(e, e.pets.Battle)
+				pet.Level, pet.VariableAI = 85, 10000
+				pet.HP = w.petMaxHP(pet)
+			}
 			e.char.Gold = 0
 			w.observeResidentWorkLedger(e)
 			bid := residentBid{Goal: "quest", Quest: plan.ID, Script: residentHeroIslandEntryScript.ID}
@@ -398,23 +405,41 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if mode == "backup" {
 				r.intent.Goal = "train"
 			}
-			if w.runResidentScoredAction(e, bid) || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
+			if acted := w.runResidentScoredAction(e, bid); (acted && mode != "street") || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
 				t.Fatal("expected an unfunded quest without purchase")
 			}
 			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
 				t.Fatal("missing pre-start feather budget")
+			}
+			if mode == "street" {
+				if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
+					t.Fatalf("incomplete fare target %d", r.earnGoal.Target)
+				}
+				// Keep the selected intent through the first observation.
+				w.observeResidentWorkLedger(e)
+				if w.aiActors.workLedgerStats.SwitchedAfterBlock != 0 {
+					t.Fatal("same quest counted as a different goal")
+				}
+				now = now.Add(time.Minute + time.Second)
 			}
 			r.intent = residentIntent{}
 			if mode == "reassigned" {
 				delete(w.aiActors.activityScripts, plan.ID)
 			}
 			if mode == "filler" {
+				// Let the resident choose field work. The supply fixture
+				// otherwise disables all random encounters.
+				w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.char.Gold = r.earnGoal.Target - 1
+				w.Rules.EncounterRate = 12
 				w.observeResidentWorkLedger(e)
+				w.Rules.EncounterRate = 0
 				b := r.workLedger.block("script:" + bid.Script)
 				if b == nil || b.Filler == nil || r.workLedger.Resume != nil {
 					t.Fatal("no earning action before funding")
 				}
+				w.placeOnFloor(e, 2006, 20, 16, 0)
 			}
 			if mode == "lateFunds" {
 				now = now.Add(15 * time.Minute)
@@ -423,7 +448,11 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if mode == "expiredGoal" {
 				now = r.earnGoal.Until
 			}
-			e.char.Gold = 100000
+			funded := 100000
+			if mode == "street" {
+				funded = r.earnGoal.Target
+			}
+			e.char.Gold = funded
 			w.observeResidentWorkLedger(e)
 			next := residentSelectedBid(r.intent)
 			if mode == "backup" || mode == "expiredGoal" || mode == "shadow" || mode == "reassigned" {
@@ -434,6 +463,20 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			if r.workLedger.Resume == nil || r.workLedger.Resume.Key != "quest:"+plan.ID || next.Goal != "quest" || next.Quest != plan.ID {
 				t.Fatalf("no funded quest resume: bid=%+v blocks=%+v", next, r.workLedger.Blocked)
+			}
+			if mode == "street" {
+				for range 800 {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.runResidentScoredAction(e, next)
+					if e.char.Gold != funded {
+						break
+					}
+				}
+				if e.char.Gold != funded-7500 || w.residentQuestFeatherCount(e, "feather:1000") != 1 {
+					t.Fatal("expected one village purchase after funding")
+				}
+				return
 			}
 			start = func() bool { return w.runResidentScoredAction(e, next) }
 		}
