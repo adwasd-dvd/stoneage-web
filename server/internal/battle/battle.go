@@ -205,9 +205,9 @@ type Fighter struct {
 	fox, foxSave            int       // 媚惑术：变成小狐狸的回合（0 没有）、原来的形象
 	imprecate               [3][2]int // 咒 / 恩 / 祝：每回合的量、剩下的次数（item.go）
 	// skill2.go 的持续效果
-	dizzy                 int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
-	skillDuck, duckP      int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
-	dexTurns, dexP        int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
+	dizzy            int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
+	skillDuck, duckP int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
+	// GMSV shares MYSKILLSTR/TGH/DEX between pet magic and professions.
 	professionModifiers   [3]professionModifier
 	professionDuck        bool
 	professionChaos       bool
@@ -844,11 +844,6 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	// Weakness and barrier freeze the reference ward countdown.
 	if f.professionWard.turns > 0 && f.status[StWeaken] == 0 && f.status[StBarrier] == 0 {
 		f.professionWard.turns--
-	}
-	if f.dexTurns > 0 {
-		if f.dexTurns--; f.dexTurns == 0 {
-			f.dexP = 0
-		}
 	}
 	for i := 1; i < stCount; i++ {
 		if f.status[i] <= 0 {
@@ -1612,7 +1607,7 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	if d.skillDuck > 0 && b.Rnd.IntN(100) <= d.duckP {
 		return true
 	}
-	at, df := float64(a.Quick+a.dexBonus()), float64(d.Quick+d.dexBonus())
+	at, df := float64(a.Quick), float64(d.Quick)
 	luck := 0.0
 	if d.Player {
 		luck = float64(d.Luck)
