@@ -166,12 +166,19 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 const heroGuideBranches = "到英雄岛后，前传没做完就先帮老爷爷寻找失踪的孙女，完成后再找玛丽娜丝接四圣石委托。"
 
 func heroGuideQuestion(text string) bool {
-	if !strings.Contains(text, "英雄岛前传") && !strings.Contains(text, "寻找失踪的孙女") && !strings.Contains(text, heroCampaignTitle) {
-		return false
-	}
-	for _, word := range []string{"怎么走", "怎么去", "怎么做", "怎么接", "怎么过", "怎么跑", "去哪", "在哪", "找谁", "下一步", "接下来", "攻略", "路线", "带路"} {
-		if strings.Contains(text, word) {
-			return true
+	// Keep the subject and the request in the same question. A mention
+	// of the prequel in a rebirth prerequisite is not a route request.
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("。！？!?；;\n", r) }) {
+		if !strings.Contains(part, "英雄岛前传") && !strings.Contains(part, "寻找失踪的孙女") && !strings.Contains(part, "四圣石") && !strings.Contains(part, "四颗圣石") && !strings.Contains(part, "英雄岛连做") {
+			continue
+		}
+		if len(rebirthTopic(part)) > 0 {
+			continue
+		}
+		for _, word := range []string{"怎么走", "怎么去", "怎么做", "怎么接", "怎么过", "怎么跑", "去哪", "在哪", "找谁", "下一步", "接下来", "攻略", "路线", "带路"} {
+			if strings.Contains(part, word) {
+				return true
+			}
 		}
 	}
 	return false
