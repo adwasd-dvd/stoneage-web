@@ -77,6 +77,9 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	if notes := rebirthGuideFor(o); len(notes) > 0 {
+		return notes
+	}
 	if len(b.guide) == 0 {
 		return nil
 	}
