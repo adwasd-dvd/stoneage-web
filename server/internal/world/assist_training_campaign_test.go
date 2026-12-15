@@ -292,6 +292,14 @@ func TestResidentTrainingTransportSavesAbuTravel(t *testing.T) {
 }
 
 func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
+	checkWaitingResidentUsesSharedTrainingStop(t, false)
+}
+func TestResidentGateHoldUsesSharedTrainingStop(t *testing.T) {
+	checkWaitingResidentUsesSharedTrainingStop(t, true)
+}
+
+func checkWaitingResidentUsesSharedTrainingStop(t *testing.T, held bool) {
+	t.Helper()
 	w, _, game := trainingCampaignTestWorld(t)
 	w.Do(func() {
 		w.rnd = rand.New(rand.NewPCG(61, 13))
@@ -332,7 +340,18 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 			t.Fatal("an under-level resident was sent to the Monda stop")
 		}
 		e.char.Level = 78
-		w.stepResidentGateLayover(e)
+		step := func() { w.stepResidentGateLayover(e) }
+		if held {
+			for range residentGateBounceMaxShift + 1 {
+				r.training.noteResidentGateReturn(e, now)
+			}
+			if !r.training.gateRecheck.Equal(now.Add(12 * time.Minute)) {
+				t.Error("expected maximum gate hold")
+				return
+			}
+			step = func() { w.stepAIResident(e) }
+		}
+		step()
 		if e.floor != fishingVillage || r.training.gateTransport.floor != 0 {
 			t.Fatal("a new wait diverted directly to the fallback transport")
 		}
@@ -340,7 +359,7 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 		e.inv[data.EquipSlots] = w.newItem(game.Items[2517])
 		for range 4 {
 			now = now.Add(45 * time.Second)
-			w.stepResidentGateLayover(e)
+			step()
 			if e.floor != fishingVillage || r.training.gateTransport.floor != 0 {
 				t.Fatal("a resident carrying return-restricted items used the training transport")
 			}
@@ -354,7 +373,7 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 			now = now.Add(time.Second)
 			e.stepTokens = 2
 			profile.pacedStep, profile.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
-			w.stepResidentGateLayover(e)
+			step()
 		}
 		if e.floor != 60300 || r.training.gateLayover || e.char.Gold != 3000 {
 			t.Fatalf("waiting resident did not take the native Monda stop, floor %d, goal %q", e.floor, profile.goal)
@@ -368,6 +387,7 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 				w.aiBattleCommands(e)
 				w.tryResolve(e.fight.room)
 			} else if e.char.Exp > before || e.char.Level > 78 {
+				t.Logf("settled at floor %d after %s", e.floor, now.Sub(r.training.gateEnteredAt))
 				return
 			} else {
 				w.travelAIResident(e)
@@ -376,6 +396,9 @@ func TestWaitingResidentUsesSharedTrainingStop(t *testing.T) {
 		t.Fatalf("resident did not settle experience at the shared training stop: floor=%d goal=%q assigned=%t",
 			e.floor, profile.goal, r.training.assigned)
 	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
 }
 
 func TestResidentSharedTrainingStopKeepsNativeDestinationRequirements(t *testing.T) {
