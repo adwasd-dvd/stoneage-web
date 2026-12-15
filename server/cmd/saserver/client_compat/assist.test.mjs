@@ -2113,3 +2113,24 @@ test("medicine limits do not enable unrestricted medicine on rollback", () => {
   assert.equal(sent.at(-1).limitMedicineHP, undefined);
   assert.equal(sent.at(-1).limitedHPKey, undefined);
 });
+
+test("standby slots keep player priority, ignore invalid data and reset to automatic", () => {
+  const { assist } = harness();
+  const configs = [];
+  assist.host.configure = config => configs.push(config);
+  assist.key = "standby-order";
+  const saved = storedRecoveryPolicy({ petSwap: true, petSwapOrder: [3, 1, 3, -1, 5, "2", null, 1.5, 0] });
+  Object.assign(assist.policy, restoreRecoveryPolicy(JSON.parse(JSON.stringify(saved))));
+  assist.syncPolicy();
+  assert.deepEqual(configs.at(-1).petSwapOrder, [3, 1, 0]);
+  assist.policy.petSwapOrder = [1, 3];
+  assist.syncPolicy();
+  assert.deepEqual(configs.at(-1).petSwapOrder, [1, 3]);
+  assist.policy.petSwapOrder = [];
+  assist.syncPolicy();
+  assert.deepEqual(configs.at(-1).petSwapOrder, []);
+  assert.equal(configs.at(-1).petSwap, true);
+  assist.policy.petSwapOrder = "broken";
+  assist.syncPolicy();
+  assert.equal(configs.length, 3);
+});

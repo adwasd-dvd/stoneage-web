@@ -360,6 +360,12 @@ export function petStatus(pet, pets) {
   return pet.state === "standby" ? "standby" : "rest";
 }
 
+// The server ranks zero-based pet slots. Never persist a pet name or
+// silently convert a string or null from local storage into a slot.
+function preferredSlots(order) {
+  return Array.isArray(order) ? [...new Set(order.filter(slot => Number.isInteger(slot) && slot >= 0 && slot < 5))] : [];
+}
+
 function standbyLimits({ petSwapHP, petSwapLoyalty }) {
   return {
     hp: petSwapHP > 0 ? Math.min(100, petSwapHP + 20) : 50,
@@ -1288,7 +1294,8 @@ export class FieldAssist {
       ...(restrictSpirit ? { fieldSpiritKey: p.fieldSpiritKey } : {}),
       waterBreath: p.recovery && p.waterBreath,
       pauseEncounterHP: p.pauseEncounterHP, resumeEncounterHP: Math.max(p.pauseEncounterHP + 1, p.resumeEncounterHP),
-      petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide };
+      petSwap: p.petSwap, petSwapHP: p.petSwapHP, petSwapLoyalty: p.petSwapLoyalty, petSwapDown: p.petSwapDown, petSwapRide: p.petSwapRide,
+      petSwapOrder: preferredSlots(p.petSwapOrder) };
     const fingerprint = JSON.stringify(config);
     if (fingerprint === this.sentPolicy) return;
     this.sentPolicy = fingerprint;
@@ -1894,7 +1901,7 @@ export class FieldAssist {
     const dropping = this.dropping();
     const fingerprint = JSON.stringify(["player", own?.name, own?.level, own?.hp, own?.maxHp, own?.mp, own?.maxMp, own?.atk, own?.def, own?.agi,
       inventory?.gold, items, petList, pets?.battle, pets?.ride, !!battle, this.policy.petSwap, this.policy.petSwapHP, this.policy.petSwapLoyalty,
-      this.policy.petSwapRide, this.batchDrop, [...this.dropSelection],
+      this.policy.petSwapRide, this.policy.petSwapOrder, this.batchDrop, [...this.dropSelection],
       this.dropStatus, [...dropping], this.pendingEquip, this.useChooser]);
     if (body.dataset.content === fingerprint) return;
     body.dataset.content = fingerprint;
@@ -1951,6 +1958,30 @@ export class FieldAssist {
         element("small", "战骑保护中，当前战宠不会自动换下。", petGroup);
       } else if (!petList.some(pet => petStatus(pet, pets) === "standby")) {
         element("small", "没有待宠。点宠物前的方块切到「待」。", petGroup);
+      }
+    }
+    if (this.policy.petSwap) {
+      const order = preferredSlots(this.policy.petSwapOrder);
+      const waiting = petList.filter(pet => petStatus(pet, pets) === "standby");
+      if (order.length || waiting.length) {
+        const setOrder = slots => {
+          this.policy.petSwapOrder = slots;
+          this.savePolicy();
+        };
+        const controls = element("div", "", petGroup, { class: "sa-assist-buttons" });
+        const ranked = order.map(slot => `第${slot + 1}栏`).join(" → ");
+        element("strong", ranked ? `替补顺序 · ${ranked}` : "替补顺序 · 自动", controls);
+        if (order.length) button(controls, "恢复自动", () => setOrder([]));
+        element("small", "按点击顺序优先选栏位，再点取消。换宠后顺序仍跟栏位。只选合格待宠，其余按等级、体力比例、忠诚排序。", petGroup);
+        const choices = element("div", "", petGroup, { class: "sa-assist-buttons" });
+        for (const slot of [...new Set([...order, ...waiting.map(pet => pet.slot)])]) {
+          const pet = waiting.find(pet => pet.slot === slot);
+          const selected = order.includes(slot);
+          const name = pet ? pet.freeName || pet.name : "非待宠，跳过";
+          button(choices, `${selected ? "✓ " : ""}${slot + 1}栏 · ${name}`, () => {
+            setOrder(selected ? order.filter(id => id !== slot) : [...order, slot]);
+          }, { "aria-pressed": String(selected) });
+        }
       }
     }
     for (const pet of petList) {
