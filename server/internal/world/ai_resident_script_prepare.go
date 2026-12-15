@@ -274,6 +274,36 @@ func (w *World) prepareResidentScriptRemedies(e *entity, p *activities.Script, r
 	return w.prepareResidentSupply(e, p, batch, true)
 }
 
+// Carry the actual resume to every checkout, including foreign shops.
+// Native quests keep their deadline even outside the freight cooldown.
+func (w *World) supplyResume(e *entity, p *activities.Script) *residentWorkResume {
+	r := e.aiActor.resident
+	if l := r.workLedger; l != nil && l.Resume != nil && l.Resume.fundedActivity() && l.Resume.Bid.Script == p.ID {
+		return l.Resume
+	}
+	if w.now().Before(r.nextScriptTrial) && w.freightFundedResume(e, p) {
+		return r.workLedger.Resume
+	}
+	return nil
+}
+
+func (w *World) validSupplyResume(e *entity, res *residentWorkResume) bool {
+	r := e.aiActor.resident
+	l := r.workLedger
+	p := w.aiActors.scripts[res.Bid.Script]
+	if l == nil || l.Resume != res || p == nil {
+		return false
+	}
+	if !res.fundedActivity() {
+		return w.freightFundedResume(e, p)
+	}
+	now := w.now()
+	bid := residentSelectedBid(r.intent)
+	return w.residentLedgerMode() == residentLedgerOn && !l.fromPreviousLife(e) &&
+		!w.staleFundedActivity(res, now) && now.Before(r.intent.Until) && bid.Goal == "quest" &&
+		bid.Quest == res.Bid.Quest && bid.Script == p.ID && !w.residentWorkBlocked(e, bid)
+}
+
 // prepareResidentSupply runs the shared resupply script with the remedies'
 // purchases and sales as its order; the next trial checks the program again.
 func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []residentScriptRemedy, direct bool) bool {
@@ -285,9 +315,9 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 		lines = append(lines, line)
 		texts = append(texts, remedy.describe())
 	}
-	if w.now().Before(e.aiActor.resident.nextScriptTrial) && w.freightFundedResume(e, p) {
+	if res := w.supplyResume(e, p); res != nil {
 		for i := range lines {
-			lines[i].freightResume = e.aiActor.resident.workLedger.Resume
+			lines[i].freightResume = res
 		}
 	}
 	text := strings.Join(texts, "；")
@@ -331,9 +361,9 @@ func (w *World) prepareResidentScript(e *entity, p *activities.Script, remedy re
 			}
 			return w.prepareResidentSupply(e, p, fares, false)
 		}
-		var funding *residentWorkResume
-		if w.now().Before(r.nextScriptTrial) && w.freightFundedResume(e, p) {
-			funding = r.workLedger.Resume
+		funding := w.supplyResume(e, p)
+		if funding != nil && !w.validSupplyResume(e, funding) {
+			return false
 		}
 		out := fmt.Sprintf("feather:%d", t.village.villageFloor)
 		if !w.residentScriptUseItem(e, []string{out}) || !onCircuit(t.village, e.floor) {

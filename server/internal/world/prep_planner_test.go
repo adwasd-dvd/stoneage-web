@@ -309,7 +309,7 @@ func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
 }
 
 func TestFundedHeroEntry(t *testing.T) {
-	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller"} {
+	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -376,9 +376,9 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		switch mode {
-		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller":
+		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired":
 			ledgerMode := "on"
-			if mode == "shadow" {
+			if mode == "shadow" || mode == "streetShadow" {
 				ledgerMode = "shadow"
 			}
 			if err := w.EnableResidentWorkLedger(ledgerMode); err != nil {
@@ -391,7 +391,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			defer func() { w.now = clock }()
 			now := w.now()
 			w.now = func() time.Time { return now }
-			if mode == "street" {
+			if mode == "street" || mode == "streetShadow" {
 				w.placeOnFloor(e, fishingVillage, 67, 64, 0)
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
@@ -410,14 +410,14 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			if mode == "controller" {
 				w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID)
-			} else if acted := w.runResidentScoredAction(e, bid); (acted && mode != "street") || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
+			} else if acted := w.runResidentScoredAction(e, bid); (acted && mode != "street" && mode != "streetShadow") || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
 				t.Fatal("expected an unfunded quest without purchase")
 			}
 			w.aiActors.activeScriptTrials = 0
 			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
 				t.Fatal("missing pre-start feather budget")
 			}
-			if mode == "street" {
+			if mode == "street" || mode == "streetShadow" {
 				if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
 					t.Fatalf("incomplete fare target %d", r.earnGoal.Target)
 				}
@@ -428,7 +428,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				}
 				now = now.Add(time.Minute + time.Second)
 			}
-			if mode == "shadow" {
+			if mode == "shadow" || mode == "streetShadow" {
 				w.observeResidentWorkLedger(e)
 				if w.aiActors.workLedgerStats.SwitchedAfterBlock != 0 {
 					t.Fatal("shadow counted same quest as a switch")
@@ -461,12 +461,15 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				now = r.earnGoal.Until
 			}
 			queued := mode == "queuedExpiry" || mode == "queuedChange"
+			if mode == "paymentExpired" {
+				now = r.earnGoal.Until.Add(-time.Second)
+			}
 			if queued {
 				now = r.earnGoal.Until.Add(-time.Second)
 				r.workLedger.Resume = &residentWorkResume{Key: "other", Deadline: now.Add(time.Minute), NextTry: now.Add(time.Minute)}
 			}
 			funded := 100000
-			if mode == "street" {
+			if mode == "street" || mode == "streetShadow" {
 				funded = r.earnGoal.Target
 			}
 			e.char.Gold = funded
@@ -493,7 +496,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			if r.workLedger.Resume == nil || r.workLedger.Resume.Key != "quest:"+plan.ID || next.Goal != "quest" || next.Quest != plan.ID {
 				t.Fatalf("no funded quest resume: bid=%+v blocks=%+v", next, r.workLedger.Blocked)
 			}
-			if mode == "street" {
+			if mode == "street" || mode == "streetShadow" {
 				for range 800 {
 					now = now.Add(time.Second)
 					e.stepTokens = 2
@@ -520,6 +523,12 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		feathers := func() int { return w.residentQuestFeatherCount(e, "feather:1000") }
+		if mode == "paymentExpired" {
+			if e.char.Gold != 100000 || feathers() != 0 || p.resident.afterSupply != nil {
+				t.Fatal("expired native quest spent gold or resumed after checkout")
+			}
+			return
+		}
 		if e.char.Gold != 92500 || feathers() != 1 || w.exBagEntries(e, 2414) != 1 {
 			t.Errorf("after supply: gold=%d feathers=%d floor=%d history=%+v", e.char.Gold, feathers(), e.floor, p.history)
 			return

@@ -523,7 +523,7 @@ func (w *World) flyForSuppliedTrip(e *entity, next *residentActivityReturn) {
 	orig := next.fare
 	if res := next.freightResume; res != nil {
 		l := e.aiActor.resident.workLedger
-		if l == nil || l.Resume != res || w.aiActors.scripts[res.Bid.Script] != next.program || !w.freightFundedResume(e, next.program) {
+		if l == nil || l.Resume != res || w.aiActors.scripts[res.Bid.Script] != next.program || !w.validSupplyResume(e, res) {
 			return
 		}
 	}

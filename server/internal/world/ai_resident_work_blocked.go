@@ -906,7 +906,7 @@ func (w *World) deferBlockedResidentBids(e *entity, ranking *[13]residentBid) {
 func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, title string, gap *scriptShortfall) {
 	r, now := e.aiActor.resident, w.now()
 	l, goal := r.workLedger, r.earnGoal
-	if gap.Kind != shortfallGold || l == nil || w.residentLedgerMode() != residentLedgerOn || l.fromPreviousLife(e) ||
+	if gap.Kind != shortfallGold || l == nil || w.residentLedgerMode() == residentLedgerOff || l.fromPreviousLife(e) ||
 		!now.Before(r.intent.Until) || goal == nil || goal.For != title || goal.Target != gap.Need {
 		return
 	}
@@ -926,7 +926,7 @@ func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, titl
 		// the interpreter's normal script preflight.
 		b = w.blockResidentWork(e, key, residentBlockGold, gap.Detail, residentWorkNeed{Gold: gap.Need})
 	}
-	if b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
+	if w.residentLedgerMode() == residentLedgerOn && b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
 		b.earnStartUntil, b.earnQuest = goal.Until, quest
 	}
 }
