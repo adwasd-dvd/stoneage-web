@@ -485,7 +485,7 @@ const rebirthSteps = new Map([
   ["quest:ruri-cave", ["转生四洞", "琉璃洞窟（地洞）", "四大洞 大地之羽 地之洞窟"]],
   ["quest:shinku-cave", ["转生四洞", "深红洞窟（火洞）", "四大洞 红洞 火之洞窟"]],
   ["quest:hekisei-cave", ["转生四洞", "碧青洞窟（水洞）", "四大洞 蓝洞 碧清 水之洞窟"]],
-  ["native-dark-rebirth", ["漆黑洞穴", "03 漆黑洞穴连做 · 守护兽到精灵王", "黑洞 漆黑洞窟 人物转生"]],
+  ["native-dark-rebirth", ["漆黑洞穴", "03 漆黑洞穴连做 · 到精灵王", "黑洞 漆黑洞窟 人物转生 守护兽"]],
   ["quest:dark-cave-entry", ["漆黑洞穴", "漆黑洞窟 · 入洞", "黑洞"]],
   ["quest:dark-cave-maze", ["漆黑洞穴", "漆黑洞窟 · 迷宫", "黑洞"]],
   ["quest:dark-cave-upper", ["漆黑洞穴", "漆黑洞窟 · 深处", "黑洞"]],
@@ -496,7 +496,7 @@ const rebirthLinks = new Map([
   ["quest:adult-rite", [["完成后", "quest:elemental-caves"]]],
   ["quest:elemental-caves", [["前置", "quest:adult-rite"], ["完成后", "native-dark-rebirth"]]],
   ["native-dark-rebirth", [["前置", "quest:elemental-caves"], ["也可选", "native-character-rebirth"]]],
-  ["native-character-rebirth", [["缺守护兽", "native-dark-rebirth"]]],
+  ["native-character-rebirth", [["也可选", "native-dark-rebirth"]]],
 ]);
 
 export function rebirthChoices(id, catalog) {
@@ -533,7 +533,7 @@ const taskGroups = [
     hint: "连做会跳过已完成的洞窟，也可单选一洞。" },
   { title: "漆黑洞穴与精灵王", main: "native-dark-rebirth", aliases: "漆黑洞窟 守护兽",
     parts: ["quest:dark-cave-entry", "quest:dark-cave-maze", "quest:dark-cave-upper", "native-character-rebirth"],
-    hint: "连做缺守护兽时会暂停，交宠前再确认。已备齐也可选人物转生。" },
+    hint: "一至五转连做缺守护兽时会暂停，交宠前再确认。已备齐也可选人物转生。" },
   { title: "英雄岛 · 四圣石与金虎", main: "quest:hero-island-campaign", aliases: "金格萨贝鲁",
     parts: ["quest:hero-shell", "quest:hero-island-entry", "quest:hero-island-rescue", "quest:hero-water-stone",
       "quest:hero-wind-stone", "quest:hero-fire-stone", "quest:hero-four-stones"],

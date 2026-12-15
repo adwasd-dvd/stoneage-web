@@ -71,3 +71,19 @@ func TestResidentRebirthGuide(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentGuideWithoutIndex(t *testing.T) {
+	b := &AIActorBrain{}
+	for _, o := range []actorObservation{
+		{Message: "转生怎么做"}, {Message: "六转要什么"}, {Career: &residentCareer{Name: "完成成人礼"}}, {NearbyScripts: []residentScriptBrief{{Title: "四大精灵洞窟连做"}}},
+	} {
+		got := b.residentGuideFor(o)
+		if len(got) == 0 || len(got) > 3 {
+			t.Errorf("missing guide %+v", o)
+			continue
+		}
+		if o.Message == "六转要什么" && (!strings.Contains(got[1].Text, "雷尔") || strings.Contains(got[0].Text, "8 楼")) {
+			t.Error(got)
+		}
+	}
+}

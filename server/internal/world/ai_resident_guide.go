@@ -77,11 +77,11 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
-	if len(b.guide) == 0 {
-		return nil
-	}
 	if notes := rebirthGuideFor(o); len(notes) > 0 {
 		return notes
+	}
+	if len(b.guide) == 0 {
+		return nil
 	}
 	current := o.Goal + " " + o.Reason
 	if o.ActiveScript != nil {

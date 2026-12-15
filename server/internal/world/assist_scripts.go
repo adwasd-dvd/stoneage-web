@@ -117,9 +117,19 @@ func (w *World) AssistCatalog(charID int) {
 			case caveCampaignID:
 				entry.Purpose += "。" + rebirthGuide[1].Text
 			case darkChainID:
-				entry.Purpose += " " + rebirthGuide[2].Text + rebirthDeliveryNote(e)
+				if e.char.Trans >= transMax-1 {
+					entry.Purpose = "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内接续，连做包含精灵王对话。" + rebirthDeliveryNote(e)
+					entry.Steps[1] = "核对二转长老宠、任务进度与碎片"
+				} else {
+					entry.Purpose += " " + rebirthGuide[2].Text + rebirthDeliveryNote(e)
+				}
 			case residentRebirthScript.ID:
-				entry.Purpose += "。从吉鲁岛西侧或洞内接续。缺守护兽可改选「漆黑洞穴连做」。" + rebirthDeliveryNote(e)
+				entry.Purpose += "。从吉鲁岛西侧或洞内接续。" + rebirthDeliveryNote(e)
+				if e.char.Trans < transMax-1 {
+					entry.Purpose += "缺守护兽可改选「漆黑洞穴连做」。"
+				} else {
+					entry.Steps[0] = "核对四洞、二转长老宠、碎片和剩余属性点"
+				}
 			}
 		}
 		slices.SortFunc(entries, func(a, b proto.AssistScript) int {

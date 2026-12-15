@@ -691,9 +691,15 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		w.Do(func() { w.players[id].char.Trans = trans })
 		w.AssistCatalog(id)
 		want := map[string]string{"quest:adult-rite": "15 格", caveCampaignID: "完成成人礼", darkChainID: "12 楼", residentRebirthScript.ID: "全部魔界之门碎片"}
+		if trans == 5 {
+			want[darkChainID] = "凯比"
+		}
 		for _, packet := range client.take() {
 			if list, ok := packet.(*proto.AssistCatalog); ok {
 				for _, row := range list.Scripts {
+					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) && strings.Contains(row.Purpose+strings.Join(row.Steps, ""), "守护兽") {
+						t.Error(row)
+					}
 					if match, ok := want[row.ID]; ok && strings.Contains(row.Purpose, match) {
 						delete(want, row.ID)
 					}
