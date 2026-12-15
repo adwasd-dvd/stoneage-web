@@ -87,3 +87,24 @@ func TestResidentGuideWithoutIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentGuideCareerPriority(t *testing.T) {
+	b := &AIActorBrain{}
+	e := &entity{}
+	e.char.Level = 45
+	e.setEventDone(4)
+	e.setEventDone(31)
+	c := playerResidentCareer(e)
+	got := b.residentGuideFor(actorObservation{Goal: "练级", Career: &c, NearbyScripts: []residentScriptBrief{{Title: "四大精灵洞窟连做"}}})
+	if len(got) != 2 || got[0].Title != rebirthGuide[1].Title {
+		t.Error(got)
+	}
+	e.char.Trans = transMax
+	c = playerResidentCareer(e)
+	if got := b.residentGuideFor(actorObservation{Career: &c}); len(got) != 0 {
+		t.Error(got)
+	}
+	if got := b.residentGuideFor(actorObservation{Message: "人物转生要先做宠物转生吗"}); len(got) != 3 || !strings.Contains(got[0].Text, "无需") {
+		t.Error(got)
+	}
+}

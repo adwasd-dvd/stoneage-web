@@ -48,7 +48,7 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			var pending []string
 			for _, ev := range transSixEvents {
 				if !e.eventDone(ev) {
-					pending = append(pending, map[int]string{63: "萨姆吉尔", 136: "泪之石", 175: "雷尔上段", 176: "雷尔下段"}[ev])
+					pending = append(pending, map[int]string{63: "英雄岛前传 · 寻找失踪的孙女", 136: "泪之石", 175: "雷尔上段", 176: "雷尔下段"}[ev])
 				}
 			}
 			if len(pending) > 0 {

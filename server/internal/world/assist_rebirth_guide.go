@@ -6,7 +6,7 @@ import "strings"
 // transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
 // These notes are for readers only. They never grant eligibility or consent.
 const (
-	sixthPrep    = "六转另需完成萨姆吉尔、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
+	sixthPrep    = "六转另需完成英雄岛前传「寻找失踪的孙女」（任务日志称萨姆吉尔任务）、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
 	shardWarning = "每次转生都会收走背包里全部魔界之门碎片，确认前核对交付宠物。"
 )
 
@@ -31,20 +31,19 @@ func rebirthGuideFor(o actorObservation) []residentGuideExcerpt {
 	if o.ActiveScript != nil {
 		return rebirthTopic(o.ActiveScript.Title)
 	}
+	if o.Career != nil && o.Career.Name == "六转后的冒险" {
+		return nil
+	}
 	if notes := rebirthTopic(o.Goal + " " + o.Reason); len(notes) > 0 {
 		return notes
 	}
-	if o.Career != nil {
-		if notes := rebirthTopic(o.Career.Name + " " + o.Career.Next); len(notes) > 0 {
+	for _, s := range o.NearbyScripts {
+		if notes := rebirthTopic(s.Title); len(notes) > 0 {
 			return notes
 		}
 	}
-	if o.Goal == "" && o.Reason == "" {
-		for _, s := range o.NearbyScripts {
-			if notes := rebirthTopic(s.Title); len(notes) > 0 {
-				return notes
-			}
-		}
+	if o.Career != nil {
+		return rebirthTopic(o.Career.Name)
 	}
 	return nil
 }
@@ -59,8 +58,12 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return false
 	}
 	switch {
+	case has("六转后", "六转以后", "6转后"):
+		return nil
 	case has("六转", "第六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
+	case has("人物转生", "角色转生") && has("宠物转生", "宠转"):
+		return []residentGuideExcerpt{{Title: "人物和宠物转生", Text: "人物一至五转需要对应守护兽，无需先做宠物转生。六转才要求一只指定的二转长老宠。"}, rebirthGuide[2], rebirthGuide[3]}
 	case has("宠物转生", "宠转", "伊甸精灵王"):
 		return nil
 	case has("漆黑洞穴", "漆黑洞窟", "漆黑的洞窟", "转生守护兽", "人物转生", "转生用宠", "漆黑守护兽") || has("守护兽") && has("转生", "漆黑", "一转", "二转", "三转", "四转", "五转"):

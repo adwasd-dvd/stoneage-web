@@ -687,6 +687,7 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 	client := &fakeClient{}
 	w.Enter(c, client)
 	id := int(c.ID)
+	elder := enemyPet(t, w, petEnemy(t, w.game, 2).ID, 100, c.ID)
 	for _, trans := range []int{0, 5} {
 		w.Do(func() {
 			e := w.players[id]
@@ -697,13 +698,19 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 				for _, ev := range transNeedEvents {
 					e.setEventDone(ev)
 				}
-				elder := enemyPet(t, w, petEnemy(t, w.game, 2).ID, 100, c.ID)
+
 				elder.Trans = 2
 				w.addPet(e, elder)
 				for i := range 15 {
 					e.inv[data.EquipSlots+i] = w.newItem(w.game.Items[transShard])
 				}
-				if reason := w.rebirthRequirements(e, true); !strings.Contains(reason, "雷尔") {
+				if reason := w.rebirthRequirements(e, true); !strings.Contains(reason, "寻找失踪的孙女") {
+					t.Error(reason)
+				}
+				for _, ev := range []int{63, 136, 175} {
+					e.setEventDone(ev)
+				}
+				if reason := w.rebirthRequirements(e, true); !strings.Contains(reason, "雷尔下段") {
 					t.Error(reason)
 				}
 			}
@@ -716,6 +723,9 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		for _, packet := range client.take() {
 			if list, ok := packet.(*proto.AssistCatalog); ok {
 				for _, row := range list.Scripts {
+					if trans == 5 && row.ID == darkChainID && (!strings.Contains(row.Reason, "雷尔下段") || !row.StartAnyway) {
+						t.Error(row)
+					}
 					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) && strings.Contains(row.Reason+row.Purpose+strings.Join(row.Steps, ""), "守护兽") {
 						t.Error(row)
 					}
