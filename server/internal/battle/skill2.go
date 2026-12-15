@@ -13,7 +13,7 @@ import (
 //	BattleTearDamage 撕裂伤口：攻 ×0.9 防 ×0.8，再加上对方缺的 HP 的 %（对方满血时没有伤害）
 //	Gyrate          回旋攻击：攻%，打目标那一整排每人一下
 //	Abduct          旅程伙伴：带着对方一起离开战场（对方是宠物时按忠诚度），自己一定离开；对玩家没有效果
-//	SetMagicPet     大地铠甲 / 束缚 / 脱力 / 乏劲：N 回合的加减；原版只改到 WORKFIX*，实际只有敏捷（闪避）有作用，HP 是回复
+//	SetMagicPet     大地铠甲 / 束缚 / 脱力 / 乏劲：N 回合的加减；与职业技能共用攻防敏计时，HP 是回复
 //	Mdfyattack      属性转换攻击：攻方属性当作只有那一种；Modifyattack 强化攻击：对方有那个属性时 +20%
 //	BattleTimid     怯战：攻 ×0.7 防 ×0.4 敏 ×0.8，打中后 15% 把对方赶出战场；2BattleTimid 狂狮怒吼：命% 的机率把宠物赶回去
 //	Refresh         破除沉默 / 净化：同 MAGIC_StatusRecovery；Deeppoison 剧毒：同 MAGIC_StatusChange（回合数 +2）
@@ -52,14 +52,6 @@ var unregistered = map[string]bool{"PETSKILL_MpDamage2": true, "PETSKILL_deadatt
 // Absence from this set alone does not prove a skill works.
 func UnregisteredSkill(fn string) bool { return unregistered[fn] }
 
-// dexBonus 是束缚 / 风之吹息加在敏捷上的量（Other_DefcharWorkInt：以耐力为底，原版的笔误）。
-func (f *Fighter) dexBonus() int {
-	if f.dexTurns <= 0 {
-		return 0
-	}
-	return f.FixDef * f.dexP / 100
-}
-
 // elemCode 是 "EA|20" 的属性：EA 地、WA 水、FI 火、WI 风 → 1..4。
 func elemCode(opt string) int {
 	switch strings.TrimSpace(strings.Split(opt, "|")[0]) {
@@ -78,13 +70,13 @@ func elemCode(opt string) int {
 // scale 把本回合的攻防敏设成基本值的倍数（设定函数里的 WORKFIX* × 倍率）。
 func scale(f *Fighter, atk, def, quick float64) {
 	if atk > 0 {
-		f.Atk = int(float64(f.FixAtk) * atk)
+		f.Atk = int(float64(f.modifiedAttack()) * atk)
 	}
 	if def > 0 {
-		f.Def = int(float64(f.FixDef) * def)
+		f.Def = int(float64(f.modifiedDefense()) * def)
 	}
 	if quick > 0 {
-		f.Quick = int(float64(f.FixQuick) * quick)
+		f.Quick = int(float64(f.modifiedQuick()) * quick)
 	}
 }
 
@@ -159,7 +151,7 @@ func (b *Battle) setup2(f *Fighter, c Command) (Command, bool) {
 		}
 		// 原版 atoi(第一段) / 100 是整数除法：只有 -100 的那一种攻击力加倍
 		if k := field(s.Option, 1) / 100; k != 0 {
-			f.Atk = f.FixAtk - f.FixAtk*k
+			f.Atk = f.modifiedAttack() - f.modifiedAttack()*k
 		}
 	case "PETSKILL_WildViolentAttack":
 		if sameSide {
@@ -203,7 +195,7 @@ func timidMods(f *Fighter, opt string) {
 		key  string
 		fix  int
 		dest *int
-	}{{"攻%", f.FixAtk, &f.Atk}, {"防%", f.FixDef, &f.Def}, {"敏%", f.FixQuick, &f.Quick}} {
+	}{{"攻%", f.modifiedAttack(), &f.Atk}, {"防%", f.modifiedDefense(), &f.Def}, {"敏%", f.modifiedQuick(), &f.Quick}} {
 		if v, ok := optNum(opt, "-"+k.key); ok {
 			*k.dest = k.fix * v / 100
 		}
@@ -757,41 +749,65 @@ func (b *Battle) combo(ev []Event, first int) {
 	}
 }
 
-// setMagicPet 是 PETSKILL_SetMagicPet_Battle："回合|数值|种类"。HP 是回复；其余已经有技能加减的人跳过，
-// 设定 N 回合（只有 DEX 真的有作用，见文件开头）。
+// PETSKILL_SetMagicPet_Battle stores the effect for the next stat refresh.
+// Other_DefcharWorkInt uses unmodified defense for all three percentages.
 func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 	s := c.Skill
 	p := strings.Split(s.Option, "|")
-	for len(p) < 3 {
-		p = append(p, "")
+	if len(p) < 3 {
+		return
 	}
 	turns, nums, kind := data.Atoi(p[0]), data.Atoi(p[1]), strings.TrimSpace(p[2])
+	mod := -1
+	switch kind {
+	case "STR":
+		mod = professionAttackMod
+	case "TGH":
+		mod = professionDefenseMod
+	case "DEX":
+		mod = professionQuickMod
+	}
 	first := len(*ev)
 	for _, i := range b.magicTargets(skillTargets(f, s, c.Target), false) {
 		t := b.F[i]
-		switch kind {
-		case "HP":
-			heal, petHeal := t.heal(nums) // 骑着时连骑宠一起回复
+		if kind == "HP" {
+			heal, petHeal := t.heal(nums)
 			e := b.skillEffect(f, t, s, MagicHeal, sprHeal1)
 			e.Damage, e.PetDamage = heal, petHeal
 			*ev = append(*ev, e)
 			continue
-		case "DEX":
-			if t.dexTurns > 0 || t.skillDuck > 0 {
-				continue
-			}
-			t.dexTurns, t.dexP = turns, nums
-		default:
-			if t.dexTurns > 0 || t.skillDuck > 0 {
-				continue
-			}
+		}
+		if mod < 0 || turns <= 0 {
+			continue
 		}
 		*ev = append(*ev, b.skillEffect(f, t, s, MagicHit, sprStatus))
 	}
 	if len(*ev) == first {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Magic, Target: -1, Guardian: -1, Skill: s.Name, Result: MagicFail, HP: f.HP, Status: f.Status()})
+		return
 	}
 	b.combo(*ev, first)
+	// Keep magic hits together. Each BD popup is a separate client step.
+	if mod >= 0 {
+		for _, hit := range (*ev)[first:] {
+			// BATTLE_MagicEffect includes everyone. Only eligible targets get BD.
+			t := b.F[hit.Target]
+			if t.skillDuck > 0 || t.hasStatModifier() {
+				continue
+			}
+			t.professionModifiers[mod] = professionModifier{nums, turns}
+			t.showProfessionModifier(38+mod, nums, ev)
+		}
+	}
+}
+
+func (f *Fighter) hasStatModifier() bool {
+	for _, m := range f.professionModifiers {
+		if m.turns > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // setDuck 是闪避术（PETSKILL_SetDuck_Battle）："回合|机率"，只能对自己；已经在闪避中时不会重来。
@@ -833,7 +849,7 @@ func (b *Battle) afterAct(f *Fighter, ev *[]Event) {
 	}
 	if f.vary--; f.vary == 0 {
 		f.FixAtk, f.FixDef, f.FixQuick, f.Sprite = f.varySave[0], f.varySave[1], f.varySave[2], f.varySave[3]
-		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		f.Atk, f.Def, f.Quick = f.modifiedAttack(), f.modifiedDefense(), f.modifiedQuick()
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Vary, Target: -1, Guardian: -1, Sprite: f.Sprite, HP: f.HP, Status: f.Status()})
 	}
 }

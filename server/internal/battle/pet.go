@@ -43,7 +43,7 @@ func CaptureRate(a, d *Fighter) float64 {
 	maxHP := float64(max(1, d.MaxHP))
 	hp := float64(d.HP)
 	per := (10 - hp*hp/maxHP) + (float64(a.Level)/2 - float64(d.Level)/2) +
-		(float64(a.FixQuick)/15 - float64(d.FixQuick)/15) + float64(d.Seed.Get+a.Luck)
+		(float64(a.modifiedQuick())/15 - float64(d.modifiedQuick())/15) + float64(d.Seed.Get+a.Luck)
 	per = per*float64(a.Charm)/50 + float64(a.CaptureUp)
 	if d.status[StSleep] > 0 {
 		per += 15
