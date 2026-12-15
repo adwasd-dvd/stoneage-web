@@ -2235,3 +2235,12 @@ test("rebirth links offer available prerequisites, next steps and alternatives o
   assert.deepEqual(rebirthChoices(ids[0], []), []);
   assert.deepEqual(rebirthChoices("other", catalog), []);
 });
+
+test("dark chain explains a pause before departure even when a level is missing", t => {
+  const { assist } = harness();
+  const prompts = withConfirm(t, () => false);
+  const entry = { id: "native-dark-rebirth", title: "漆黑洞穴连做", reason: "人物转生需要达到 80 级", startAnyway: true };
+  assert.equal(assist.startNative(entry), null);
+  assert.match(prompts[0], /80 级.*\n启动后会先暂停/);
+  assert.doesNotMatch(prompts[0], /可以先出发/);
+});

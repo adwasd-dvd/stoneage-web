@@ -62,7 +62,7 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return nil
 	case has("六转", "第六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
-	case has("人物转生", "角色转生") && has("宠物转生", "宠转"):
+	case has("宠物转生", "宠转") && strings.Contains(strings.NewReplacer("宠物转生", "", "宠转", "").Replace(text), "转生"):
 		return []residentGuideExcerpt{{Title: "人物和宠物转生", Text: "人物一至五转需要对应守护兽，无需先做宠物转生。六转才要求一只指定的二转长老宠。"}, rebirthGuide[2], rebirthGuide[3]}
 	case has("宠物转生", "宠转", "伊甸精灵王"):
 		return nil

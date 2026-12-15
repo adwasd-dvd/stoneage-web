@@ -459,6 +459,9 @@ function preparationText(entry) {
 }
 
 function confirmAttempt(entry) {
+  if (entry.id === "native-dark-rebirth") {
+    return confirm(preparationText(entry) + "\n启动后会先暂停，补齐条件才能出发。仍然启动？");
+  }
   const names = (entry.gaps ?? []).map((gap) => gap.name).filter(Boolean).join("、");
   const warning = levelWarning(entry)
     ? `等级提醒：${entry.reason}\n可以先出发，游戏仍会检查任务条件。`
@@ -472,6 +475,7 @@ function confirmAttempt(entry) {
 function scriptAvailability(entry) {
   if (!entry.reason) return { rank: 0, label: "可运行" };
   if (entry.fillItems?.length) return { rank: 1, label: "可先补齐" };
+  if (entry.id === "native-dark-rebirth" && entry.startAnyway) return { rank: 1, label: "启动后先暂停补齐" };
   if (entry.startAnyway) return { rank: 1, label: levelWarning(entry) ? "等级不足，可尝试" : "可带缺项开始" };
   if (entry.native && entry.gaps?.length) return { rank: 2, label: "查看准备条件" };
   return { rank: 3, label: "暂不可运行" };
@@ -1735,7 +1739,7 @@ export class FieldAssist {
       } else if (gapView.gaps.some((gap) => !gap.buyable)) {
         element("div", "不能自动购买的缺项请按提示自行准备。", this.catalogDetails, { class: "sa-assist-fill" });
       }
-      if (gapView.startAnyway) element("div", "这些缺项不妨碍出发，可以仍然开始；途中需要时会暂停并说明怎么补。", this.catalogDetails, { class: "sa-assist-fill" });
+      if (gapView.startAnyway) element("div", chosen.id === "native-dark-rebirth" ? "可启动脚本，补齐后才能出发。" : "这些缺项不妨碍出发，可以仍然开始；途中需要时会暂停并说明怎么补。", this.catalogDetails, { class: "sa-assist-fill" });
     } else if (chosen?.missing?.length) {
       // The shared contract check: everything still missing before the start.
       element("div", "开始前还缺：", this.catalogDetails);

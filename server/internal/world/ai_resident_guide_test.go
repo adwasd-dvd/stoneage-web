@@ -104,7 +104,7 @@ func TestResidentGuideCareerPriority(t *testing.T) {
 	if got := b.residentGuideFor(actorObservation{Career: &c}); len(got) != 0 {
 		t.Error(got)
 	}
-	if got := b.residentGuideFor(actorObservation{Message: "人物转生要先做宠物转生吗"}); len(got) != 3 || !strings.Contains(got[0].Text, "无需") {
+	if got := b.residentGuideFor(actorObservation{Message: "转生要先做宠物转生吗"}); len(got) != 3 || !strings.Contains(got[0].Text, "无需") {
 		t.Error(got)
 	}
 }
