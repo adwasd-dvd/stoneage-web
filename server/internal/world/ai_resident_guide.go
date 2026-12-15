@@ -2,6 +2,7 @@ package world
 
 import (
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -165,9 +166,18 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 // Never infer the speaker's progress from the answering resident.
 const heroGuideBranches = "到英雄岛后，前传没做完就先帮老爷爷寻找失踪的孙女，完成后再找玛丽娜丝接四圣石委托。"
 
+// A bare follow-up may refer to the previous clause in this message.
+// Match the entire question so a new destination or goal keeps its own reply.
+var heroGuideFollowup = regexp.MustCompile(
+	`(?:英雄岛前传|寻找失踪的孙女|四颗?圣石(?:委托)?|英雄岛连做)` +
+		`(?:已经|刚刚|刚)?(?:做完|做过|完成|接到|接|交完|交|过|跑完)了?[，,。]\s*` +
+		`(?:那我|那|我)?(?:下一步|接下来|然后)(?:该|要)?` +
+		`(?:去哪里|去哪儿?|去?找谁|怎么走|怎么办|怎么做|怎么接|呢)[呢呀啊吗]?[？?。！!]*$`)
+
 func heroGuideQuestion(text string) bool {
-	// Keep the subject and the request in the same question. A mention
-	// of the prequel in a rebirth prerequisite is not a route request.
+	if strings.ContainsAny(text, "，,。") && heroGuideFollowup.MatchString(strings.TrimSpace(text)) {
+		return true
+	}
 	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("。！？!?；;，,\n", r) }) {
 		if !strings.Contains(part, "英雄岛前传") && !strings.Contains(part, "寻找失踪的孙女") && !strings.Contains(part, "四圣石") && !strings.Contains(part, "四颗圣石") && !strings.Contains(part, "英雄岛连做") {
 			continue

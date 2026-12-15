@@ -11,13 +11,35 @@ import (
 func TestResidentHeroGuide(t *testing.T) {
 	const question = "英雄岛前传怎么走"
 	brain := &AIActorBrain{}
-	for _, q := range []string{question + "？", "四圣石委托怎么接？", "四颗圣石找谁", "寻找失踪的孙女找谁", heroCampaignTitle + "下一步"} {
+	for _, q := range []string{
+		question + "？",
+		"英雄岛前传做完了，下一步去哪？",
+		"我刚把寻找失踪的孙女交了。那我接下来该去找谁呢？",
+		"四颗圣石委托接到了, 然后怎么走",
+		"四圣石委托怎么接？",
+		"四颗圣石找谁",
+		"寻找失踪的孙女找谁",
+		heroCampaignTitle + "下一步",
+	} {
 		notes := brain.residentGuideFor(actorObservation{Message: q})
 		if len(notes) != 1 || notes[0].Title != heroCampaignTitle || notes[0].Text != heroGuideBranches {
 			t.Fatal(notes)
 		}
 	}
-	for _, q := range []string{"英雄岛前传做完了", "英雄岛怎么抓金虎", "六转怎么走", "六转要做英雄岛前传吗？精灵王怎么走？", "英雄岛前传做完了，六转怎么走", "英雄岛前传做完了，六转后去哪练级？", "英雄岛前传做完了去哪练级"} {
+	for _, q := range []string{
+		"英雄岛前传做完了",
+		"英雄岛怎么抓金虎",
+		"六转怎么走",
+		"六转要做英雄岛前传吗？精灵王怎么走？",
+		"英雄岛前传做完了，六转怎么走",
+		"英雄岛前传做完了，六转后去哪练级？",
+		"英雄岛前传做完了去哪练级",
+		"英雄岛前传做完了，下一步去哪练级？",
+		"英雄岛前传做完了，下一步怎么组队？",
+		"英雄岛前传做完了，下一步去哪转宠？",
+		"下一步去哪？",
+		"英雄岛前传做完了，四洞也过了，下一步去哪？",
+	} {
 		if heroGuideQuestion(q) {
 			t.Fatal(q)
 		}
