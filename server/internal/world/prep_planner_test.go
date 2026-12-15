@@ -309,7 +309,7 @@ func TestResidentHeroIslandEntryAfterSupplyFirstDecision(t *testing.T) {
 }
 
 func TestFundedHeroEntry(t *testing.T) {
-	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour", "streetRevoked"} {
+	for _, mode := range []string{"funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour", "streetRevoked", "streetRelog"} {
 		t.Run(mode, func(t *testing.T) { checkHeroEntrySupply(t, mode) })
 	}
 }
@@ -376,7 +376,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			return
 		}
 		switch mode {
-		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour", "streetRevoked":
+		case "funded", "backup", "expiredGoal", "lateFunds", "shadow", "reassigned", "filler", "street", "slots", "queuedExpiry", "queuedChange", "controller", "streetShadow", "paymentExpired", "paidExpired", "fundedDetour", "streetRevoked", "streetRelog":
 			ledgerMode := "on"
 			if mode == "shadow" || mode == "streetShadow" {
 				ledgerMode = "shadow"
@@ -391,7 +391,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			defer func() { w.now = clock }()
 			now := w.now()
 			w.now = func() time.Time { return now }
-			if mode == "street" || mode == "streetRevoked" || mode == "streetShadow" {
+			if mode == "street" || mode == "streetRelog" || mode == "streetRevoked" || mode == "streetShadow" {
 				w.placeOnFloor(e, fishingVillage, 67, 64, 0)
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
@@ -410,14 +410,14 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 			}
 			if mode == "controller" {
 				w.startResidentActivityScript(e, &residentHeroIslandEntryScript, plan.ID)
-			} else if acted := w.runResidentScoredAction(e, bid); (acted && mode != "street" && mode != "streetRevoked" && mode != "streetShadow") || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
+			} else if acted := w.runResidentScoredAction(e, bid); (acted && mode != "street" && mode != "streetRelog" && mode != "streetRevoked" && mode != "streetShadow") || r.earnGoal == nil || r.sharedAssist != nil || r.script != nil {
 				t.Fatal("expected an unfunded quest without purchase")
 			}
 			w.aiActors.activeScriptTrials = 0
 			if b := r.workLedger.block("script:" + bid.Script); b == nil || b.NeedGold != r.earnGoal.Target {
 				t.Fatal("missing pre-start feather budget")
 			}
-			if mode == "street" || mode == "streetRevoked" || mode == "streetShadow" {
+			if mode == "street" || mode == "streetRelog" || mode == "streetRevoked" || mode == "streetShadow" {
 				if r.earnGoal.Target != 7500+w.residentProtectedGold(e)+500 {
 					t.Fatalf("incomplete fare target %d", r.earnGoal.Target)
 				}
@@ -469,7 +469,7 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				r.workLedger.Resume = &residentWorkResume{Key: "other", Deadline: now.Add(time.Minute), NextTry: now.Add(time.Minute)}
 			}
 			funded := 100000
-			if mode == "street" || mode == "streetRevoked" || mode == "streetShadow" {
+			if mode == "street" || mode == "streetRelog" || mode == "streetRevoked" || mode == "streetShadow" {
 				funded = r.earnGoal.Target
 			}
 			e.char.Gold = funded
@@ -511,6 +511,42 @@ func checkHeroEntrySupply(t *testing.T, mode string) {
 				w.popResidentWork(e, l, deadline)
 				if l.Resume != nil {
 					t.Fatal("detour renewed a funded quest")
+				}
+				return
+			}
+			if mode == "streetRelog" {
+				regular := r.intent
+				r.intent = residentIntent{Goal: "explore", Until: now.Add(time.Minute)}
+				if snap := w.aiActorSnapshot(e, e.char); snap.Intent == nil || snap.Intent.Goal != "explore" {
+					t.Fatal("ordinary intent lost")
+				}
+				r.intent = regular
+				data, err := json.Marshal(w.aiActorSnapshot(e, e.char))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var saved aiActorSave
+				if err := json.Unmarshal(data, &saved); err != nil {
+					t.Fatal(err)
+				}
+				if saved.WorkLedger == nil || saved.WorkLedger.Resume == nil || !saved.WorkLedger.Resume.Deadline.Equal(r.workLedger.Resume.Deadline) {
+					t.Fatal("lost the pending resume or its deadline")
+				}
+				if saved.Intent != nil {
+					t.Fatal("funded order survived without its authorization")
+				}
+				r.workLedger = saved.WorkLedger
+				r.intent = residentIntent{}
+
+				delete(w.aiActors.activityScripts, plan.ID)
+				// Actions may run before the ledger sees the restored resident.
+				if w.stepResidentSelectedSkill(e) {
+					t.Fatal("used stale order before first observation")
+				}
+				w.observeResidentWorkLedger(e) // initialize the restored ledger
+				w.observeResidentWorkLedger(e) // revalidate pending work
+				if r.workLedger.Resume != nil || e.char.Gold != funded || w.residentQuestFeatherCount(e, "feather:1000") != 0 || r.intent.Goal == "quest" {
+					t.Fatalf("revoked after reload: intent=%q spent=%d", r.intent.Goal, funded-e.char.Gold)
 				}
 				return
 			}
