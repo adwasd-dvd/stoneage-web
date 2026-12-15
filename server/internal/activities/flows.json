@@ -5049,7 +5049,7 @@
             1005
           ],
           "Action": "exchange",
-          "Checkpoints": [[286, 885], [254, 908], [222, 938], [194, 991]],
+          "Checkpoints": [[286, 885], [254, 908], [222, 938], [194, 991], [158, 1006]],
           "NPC": "jaruga/event/ruri03",
           "Mobile": true
         }
