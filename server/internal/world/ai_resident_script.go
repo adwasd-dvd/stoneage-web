@@ -249,6 +249,11 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 			p = &approved
 		}
 		trial := residentScriptTrialReady(p) && !hasManualSegment(p, byID)
+		// Only the pinned crossing compiler has replaced the source pause with
+		// a native gate. Ordinary pauses still need a human.
+		if _, ok := villageCrossings[p.ID]; ok {
+			trial = w.importedAssistRoutes[p.ID].program == p && w.residentSharedAssistProgram(p) && residentTrialInstructions(p, true)
+		}
 		w.aiActors.scripts[p.ID] = p
 		if trial && len(p.Code) == 1 && len(p.Code[0]) == 2 && p.Code[0][0] == "activity" {
 			w.aiActors.activityScripts[p.Code[0][1]] = p

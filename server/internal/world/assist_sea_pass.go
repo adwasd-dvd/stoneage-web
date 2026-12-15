@@ -123,13 +123,26 @@ func (spec seaPassSpec) matchesGate(n *entity) bool {
 // Only the pinned, single-destination WarpMan may take this path.
 // A resident snapshot already stores cash and position together.
 func (w *World) settleSeaPass(p, n *entity, passID string) {
+	_, crossing := villageCrossings[passID]
 	passID = canonicalSeaPass(passID)
 	spec := seaPasses[passID]
 	if p.aiActor == nil {
 		// As for a depot purchase, wait for the ordered commit before
 		// changing the live character. A failed write leaves the gate unpaid.
 		id, gold, dir := p.char.ID, p.char.Gold-seaPassFare, p.dir
+		var raw string
+		var cursor int
+		if crossing {
+			raw, cursor = w.paidCrossingCheckpoint(p, spec)
+			if raw == "" {
+				p.refuseResidentNPC("无法保留过关断点，尚未扣款")
+				return
+			}
+		}
 		err := w.savePassage(func(ctx context.Context) error {
+			if crossing {
+				return w.db.SavePaidCrossing(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir, assistCheckpointKey(int(id)), raw)
+			}
 			return w.db.SavePaidPassage(ctx, id, gold, spec.floor, spec.dest[0], spec.dest[1], dir)
 		})
 		if err == context.DeadlineExceeded {
@@ -140,6 +153,14 @@ func (w *World) settleSeaPass(p, n *entity, passID string) {
 			w.log.Warn("保存南岛通行失败", "err", err)
 			p.refuseResidentNPC("无法保存过关位置，尚未扣款")
 			return
+		}
+		if crossing {
+			p.assistCheckpointStored = true
+			// The automatic gate handler advances and accounts after this callback.
+			if !p.assistTask.answering {
+				p.assistTask.training.step = cursor
+				p.assistTask.training.budget = 0
+			}
 		}
 	} else {
 		// Share the physical gate and approach cooldowns with training routes.

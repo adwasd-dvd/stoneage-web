@@ -24,12 +24,17 @@ func TestVillageCrossings(t *testing.T) {
 		byID[p.ID] = p
 	}
 	for id, cross := range villageCrossings {
-		p := byID[id]
-		if p == nil {
+		original := byID[id]
+		if original == nil {
 			t.Fatalf("missing %s", id)
 		}
-		for _, role := range []string{"player", "resident", "resume", "before"} {
+		roles := []string{"player", "resident", "resume", "before", "manual"}
+		if id == "s2-d7e9a1734fec" {
+			roles = append(roles, "busy")
+		}
+		for _, role := range roles {
 			t.Run(id+"/"+role, func(t *testing.T) {
+				p := original
 				w, _, player, _, now := gapPlayer(t, "cross")
 				verified := false
 				w.Do(func() {
@@ -58,7 +63,15 @@ func TestVillageCrossings(t *testing.T) {
 						return
 					}
 					if resident {
-						w.aiActors.scripts = map[string]*activities.Script{id: p}
+						if _, err := w.LoadAIResidentScripts(path); err != nil {
+							t.Error(err)
+							return
+						}
+						p = w.aiActors.scripts[id]
+						if p == nil {
+							t.Error("missing candidate")
+							return
+						}
 						w.EnableAIResidentExpeditions()
 						e.char.Gold = w.residentCashReserve(e) + 299
 						if w.residentScriptTripReady(e, p) {
@@ -66,6 +79,10 @@ func TestVillageCrossings(t *testing.T) {
 							return
 						}
 						e.char.Gold += 1001
+						if _, ok := w.residentScriptStart(e, p); !ok {
+							t.Error("not an autonomous candidate")
+							return
+						}
 						w.assignResidentScript(e, id)
 					} else {
 						if entry := w.playerTrainingEntry(e, d); entry.GoldBudget != 300 || entry.Category != "交通" {
@@ -85,7 +102,7 @@ func TestVillageCrossings(t *testing.T) {
 						t.Error("not started")
 						return
 					}
-					if role == "resume" {
+					if role == "resume" || role == "manual" {
 						e.char.Gold = 300
 					}
 					if role == "before" {
@@ -105,17 +122,68 @@ func TestVillageCrossings(t *testing.T) {
 					}
 					gold := e.char.Gold
 					resumed := false
+					retried := false
+					if !w.Flush(5 * time.Second) {
+						t.Error("setup saves pending")
+						return
+					}
 					for range 4000 {
 						*now = now.Add(500 * time.Millisecond)
 						e.stepTokens = StepBurst
+						if role == "manual" && !resumed && e.floor == 40 {
+							spec := seaPasses[cross.pass]
+							gate := w.residentActivityNPC(activities.Route{Floor: 40, Action: "gate", At: spec.gate, To: spec.floor})
+							if gate != nil && chebyshev(e, gate) == 1 {
+								w.pausePlayerAssistTaskFor(e, assistReasonNPC, "手动通行")
+								task.training.step = -1
+								w.face(e, gate)
+								w.talkNPC(e, gate)
+								w.npcWindowReply(e.id, gate.id, seqWarpMan, BtnYes, "")
+							}
+						}
+						if role == "busy" && !retried && e.floor == 40 {
+							spec := seaPasses[cross.pass]
+							gate := w.residentActivityNPC(activities.Route{Floor: 40, Action: "gate", At: spec.gate, To: spec.floor})
+							if gate != nil && chebyshev(e, gate) == 1 {
+								release := make(chan struct{})
+								w.saves <- func() { <-release }
+								watchdog := time.AfterFunc(3*time.Second, func() { close(release) })
+								for range 20 {
+									*now = now.Add(500 * time.Millisecond)
+									e.stepTokens = StepBurst
+									w.tickPlayerAssistTasks()
+									if task.state != "running" {
+										break
+									}
+								}
+								if !watchdog.Stop() {
+									t.Error("blocked on writer")
+									return
+								}
+								close(release)
+								if !w.Flush(3*time.Second) || task.state != "paused" || e.floor != 40 || e.char.Gold != gold || task.training.budget != 300 {
+									t.Error("busy save lost fare or cursor")
+									return
+								}
+								w.resumePlayerAssistTask(e, task, "继续")
+								retried = true
+								continue
+							}
+						}
 						w.tickPlayerAssistTasks()
-						if role == "resume" && !resumed && e.floor == seaPasses[cross.pass].floor {
+						if (role == "resume" || role == "manual") && !resumed && e.floor == seaPasses[cross.pass].floor {
 							cp := w.assistTaskCheckpoint(e, task)
 							if cp == nil || cp.Assist.Command.GoldLimit != 0 || e.char.Gold != 0 {
 								t.Error("paid checkpoint missing")
 								return
 							}
 							e.assistTask = nil
+							stored, err := w.db.GetKV(t.Context(), assistCheckpointKey(e.id))
+							var committed scriptCheckpoint
+							if err != nil || json.Unmarshal([]byte(stored), &committed) != nil || committed.Assist == nil || committed.Assist.Command.GoldLimit != 0 || committed.Floor != e.floor || committed.Assist.TrainingStep != cp.Assist.TrainingStep {
+								t.Error("missing durable paid checkpoint")
+								return
+							}
 							raw, err := json.Marshal(cp)
 							var loaded scriptCheckpoint
 							if err != nil || json.Unmarshal(raw, &loaded) != nil || loaded.Assist == nil {
@@ -151,8 +219,12 @@ func TestVillageCrossings(t *testing.T) {
 							break
 						}
 					}
-					if role == "resume" && !resumed {
+					if (role == "resume" || role == "manual") && !resumed {
 						t.Error("no crossing checkpoint")
+						return
+					}
+					if role == "busy" && !retried {
+						t.Error("no retry")
 						return
 					}
 					dest := p.Contract.Produces.At

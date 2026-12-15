@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"sa/server/internal/activities"
@@ -85,4 +86,30 @@ func (w *World) restartVillageCrossing(e *entity, cp *scriptCheckpoint) (*player
 		return refuse()
 	}
 	return w.startAssistDestinationAt(e, a.Command, nil, &d, true)
+}
+
+// Build the post-gate checkpoint before starting the ordered SQL commit.
+// No in-memory cursor or budget changes until the transaction succeeds.
+func (w *World) paidCrossingCheckpoint(e *entity, spec seaPassSpec) (string, int) {
+	task := e.assistTask
+	if task == nil || task.training == nil || task.training.budget != seaPassFare || !task.start.ConfirmGold {
+		return "", 0
+	}
+	cp := w.assistTaskCheckpoint(e, task)
+	if cp == nil || cp.Assist.RouteHash == "" {
+		return "", 0
+	}
+	for i, s := range task.training.destination.script.Steps {
+		if s.Action != activities.RouteGate || s.Floor != 40 || s.At != spec.gate || s.To != spec.floor {
+			continue
+		}
+		cp.Floor, cp.X, cp.Y = spec.floor, spec.dest[0], spec.dest[1]
+		cp.Step, cp.Assist.TrainingStep, cp.Assist.Command.GoldLimit = i+2, i+1, 0
+		raw, err := json.Marshal(cp)
+		if err != nil {
+			return "", 0
+		}
+		return string(raw), i + 1
+	}
+	return "", 0
 }

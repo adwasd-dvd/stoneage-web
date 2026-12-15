@@ -57,3 +57,37 @@ func TestPassageRollback(t *testing.T) {
 		})
 	}
 }
+
+func TestPaidCrossingRollbackOnCheckpointFailure(t *testing.T) {
+	db, err := OpenSQLite(filepath.Join(t.TempDir(), "toll.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	a, err := db.CreateAccount(ctx, "boat", "pw", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := db.CreateCharacter(ctx, Character{AccountID: a.ID, Name: "boat", Floor: 40, X: 1, Y: 9, Gold: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.PutKV(ctx, "route", "before"); err != nil {
+		t.Fatal(err)
+	}
+	sqlDB := db.(*sqliteStore).db
+	if _, err = sqlDB.Exec("CREATE TRIGGER refuse AFTER UPDATE ON kv BEGIN SELECT RAISE(FAIL, 'refused'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if db.SavePaidCrossing(ctx, c.ID, 200, 31401, 92, 27, 0, "route", "after") == nil {
+		t.Fatal("checkpoint failure committed")
+	}
+	saved, err := db.GetCharacter(ctx, a.ID, c.ID)
+	if err != nil || saved.Gold != 500 || saved.Floor != 40 {
+		t.Fatalf("charge not rolled back %d %d %v", saved.Gold, saved.Floor, err)
+	}
+	if raw, err := db.GetKV(ctx, "route"); err != nil || raw != "before" {
+		t.Fatal("checkpoint not rolled back")
+	}
+}
