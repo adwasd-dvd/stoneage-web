@@ -64,9 +64,10 @@ type ScriptHelpStats struct {
 	Handback  uint64 `json:"handback"`
 }
 
-// Interpreter skips are not requests, model failures or rescued steps.
+// Resident skips are not requests, model failures or rescued steps.
 // Only bounded aggregate counters are exported; never include script text.
-type interpreterSkips struct {
+type scriptHelpSkips struct {
+	Limit        uint64 `json:"call_limit,omitempty"`
 	Used         uint64 `json:"already_asked"`
 	Disabled     uint64 `json:"disabled"`
 	Ledger       uint64 `json:"ledger"`
@@ -96,14 +97,15 @@ type interpreterChoices struct {
 }
 
 type ScriptHelpStatus struct {
-	Choices  interpreterChoices `json:"interpreter_choices,omitzero"`
-	Skips    interpreterSkips   `json:"interpreter_skips,omitzero"`
-	Player   ScriptHelpStats    `json:"player"`
-	Resident ScriptHelpStats    `json:"resident"`
+	SharedSkips scriptHelpSkips    `json:"shared_assist_skips,omitzero"`
+	Choices     interpreterChoices `json:"interpreter_choices,omitzero"`
+	Skips       scriptHelpSkips    `json:"interpreter_skips,omitzero"`
+	Player      ScriptHelpStats    `json:"player"`
+	Resident    ScriptHelpStats    `json:"resident"`
 }
 
 type assistHelpRequest struct {
-	skips     *interpreterSkips
+	skips     *scriptHelpSkips
 	route     activities.Route
 	goal      aiWaypoint
 	from      assistRoutePoint
@@ -151,6 +153,8 @@ func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHe
 	return c
 }
 
+const assistHelpCallLimit = 3
+
 func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	s := &task.help
 	s.clearPause()
@@ -168,7 +172,7 @@ func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	} else {
 		s.checkpoint, s.failure, s.attempts = checkpoint, task.reason, 1
 	}
-	if s.calls < 3 {
+	if s.calls < assistHelpCallLimit {
 		s.pauseID = strconv.FormatUint(assistHelpSequence.Add(1), 10)
 	}
 }
@@ -239,7 +243,7 @@ func (w *World) AssistHelp(id int, command proto.AssistHelp) {
 		if s.request != nil {
 			return
 		}
-		if s.calls >= 3 {
+		if s.calls >= assistHelpCallLimit {
 			sendAssistHelp(e, s.pauseID, "kept", "本次任务的诊断次数已用完，可以继续手动处理。", "")
 			return
 		}
@@ -255,6 +259,9 @@ func sendAssistHelp(e *entity, id, state, detail, previewID string) {
 
 func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task)}
+	if isResident(e) && w.aiActors != nil {
+		q.skips = &w.aiActors.scriptHelp.SharedSkips
+	}
 	if !w.requestScriptHelp(e, q, func(choice string, timedOut bool) {
 		w.settleAssistHelp(e, task, q, choice, timedOut)
 	}) {
@@ -449,11 +456,32 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 
 // Used only where the resident would otherwise hand the paused script back.
 func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
-	if !w.residentLedgerPlannerEnabled() || e.assistTask != task || task.help.pauseID == "" {
+	if w.aiActors == nil || e.assistTask != task {
 		return false
 	}
+	// Only classify a fresh handback. A pending or settled request already
+	// belongs to the model counters even if the planner was disabled meanwhile.
+	skips := &w.aiActors.scriptHelp.SharedSkips
 	l := e.aiActor.resident.workLedger
-	if l == nil || l.fromPreviousLife(e) {
+	switch {
+	case !w.residentLedgerPlannerEnabled():
+		if task.help.request == nil {
+			skips.Disabled++
+		}
+		return false
+	case task.help.pauseID == "":
+		if task.help.request == nil {
+			if task.help.calls >= assistHelpCallLimit {
+				skips.Limit++
+			} else {
+				skips.Unsupported++
+			}
+		}
+		return false
+	case l == nil || l.fromPreviousLife(e):
+		if task.help.request == nil {
+			skips.Ledger++
+		}
 		return false
 	}
 	if q := task.help.request; q != nil {
@@ -470,8 +498,15 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 		w.recordAIProfile(e.aiActor, "脚本求助回执", "诊断超时，交回台账处理。")
 		return false
 	}
-	return !task.help.residentAsked[task.help.checkpoint] &&
-		!w.now().Before(e.aiActor.resident.nextScriptHelp) && w.askAssistHelp(e, task)
+	if task.help.residentAsked[task.help.checkpoint] {
+		skips.Used++
+		return false
+	}
+	if w.now().Before(e.aiActor.resident.nextScriptHelp) {
+		skips.Cooldown++
+		return false
+	}
+	return w.askAssistHelp(e, task)
 }
 
 func (w *World) cancelResidentAssistHelpFill(e *entity, original *playerAssistTask) {

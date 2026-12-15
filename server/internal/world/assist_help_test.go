@@ -240,6 +240,9 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
 			t.Errorf("retry handback %+v", got)
 		}
+		if got := w.aiActors.scriptHelp.SharedSkips; got != (scriptHelpSkips{Used: 1}) {
+			t.Errorf("duplicate checkpoint skips %+v", got)
+		}
 		if task.help.calls != 1 {
 			t.Errorf("calls after retry = %d, want 1", task.help.calls)
 		}
@@ -513,5 +516,89 @@ func TestScriptHelpPathRetryNeedsMovementEvenWhenCursorAdvances(t *testing.T) {
 	task.helpMoved(e, route, goal, start, true)
 	if stats.Advanced != 1 {
 		t.Fatal("verified same-floor warp missing")
+	}
+}
+
+func TestScriptHelpResidentSharedHandbackSkips(t *testing.T) {
+	for _, reason := range []string{"disabled", "ledger", "cooldown", "planning", "provider", "busy", "shared_budget", "actor_budget", "unsupported", "call_limit"} {
+		t.Run(reason, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checked := false
+			w.Do(func() {
+				p, e, program := sharedAssistResidentFixture(t, w)
+				w.aiActors.workLedger = residentLedgerOn
+				w.aiActors.adaptiveTraining = true
+				w.EnableResidentLedgerModel()
+				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				useTestScriptHelp(w, t.Context())
+				if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+					t.Error("script did not start")
+					return
+				}
+				pause := assistReasonPath
+				if reason == "unsupported" {
+					pause = assistReasonConfirmation
+				}
+				if reason == "call_limit" {
+					e.assistTask.help.calls = assistHelpCallLimit
+				}
+				w.pausePlayerAssistTaskFor(e, pause, "private route detail")
+				brain := w.aiActors.brain
+				now := w.now()
+				switch reason {
+				case "disabled":
+					w.aiActors.ledgerPlanner = false
+				case "ledger":
+					p.resident.workLedger = nil
+				case "cooldown":
+					p.resident.nextScriptHelp = now.Add(time.Minute)
+				case "planning":
+					p.planning = true
+				case "provider":
+					w.aiActors.brain = nil
+				case "busy":
+					brain.decisions = make(chan struct{})
+				case "shared_budget":
+					for i := range brain.planningCalls {
+						brain.planningCalls[i] = now
+					}
+					for i := range brain.stallCalls {
+						brain.stallCalls[i] = now
+					}
+				case "actor_budget":
+					for i := range p.modelCalls {
+						p.modelCalls[i] = now
+					}
+				}
+				if w.stepResidentSharedAssist(e) || e.assistTask != nil || p.resident.sharedAssistHandback.reason != pause {
+					t.Error("missing planner handback")
+				}
+				status := w.aiActors.scriptHelp
+				if status.Resident != (ScriptHelpStats{}) || status.Player != (ScriptHelpStats{}) {
+					t.Error("skip counted as model activity")
+				}
+				data, err := json.Marshal(status)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var fields map[string]map[string]uint64
+				if err := json.Unmarshal(data, &fields); err != nil {
+					t.Error(err)
+					return
+				}
+				var total uint64
+				for _, n := range fields["shared_assist_skips"] {
+					total += n
+				}
+				if len(fields) != 3 || total != 1 || fields["shared_assist_skips"][reason] != 1 {
+					t.Errorf("incorrect skip report %s", data)
+				}
+				checked = true
+			})
+			if !checked {
+				t.Error("world callback incomplete")
+			}
+		})
 	}
 }
