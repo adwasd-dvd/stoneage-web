@@ -793,7 +793,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		// A wild encounter without the requested species must leave room
 		// available for the next encounter on the same script.
-		run, roster := p.resident.script, e.pets.Pets
+		run, strayRoster := p.resident.script, e.pets.Pets
 		stray := enemyFighter(w, game.Battle.Enemies[309], 1, battle.EnemySlot(0))
 		if stray.Name == run.catchNames || !stray.Seed.Capture || !w.canCapture(e, stray) {
 			t.Error("expected a catchable non-target baby")
@@ -849,7 +849,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			}
 		}
 		if e.fight != nil || !stray.Alive() || p.resident.script != run || !run.catch || run.huntCaught ||
-			!w.hasItem(e, 20259) || e.pets.Pets != roster {
+			!w.hasItem(e, 20259) || e.pets.Pets != strayRoster {
 			t.Error("non-target battle must preserve the active hunt, ring and pet slots without capture credit")
 			return
 		}
