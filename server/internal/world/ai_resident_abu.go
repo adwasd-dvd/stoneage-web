@@ -102,6 +102,7 @@ const (
 	abuCounterStop = "counter"
 	abuPurchased   = "purchased"
 	abuLeaving     = "retreat"
+	abuExit        = "exit"
 )
 
 func (w *World) finishAbuWalk(e *entity, id string) {
@@ -157,25 +158,53 @@ func (w *World) stepAbuVisit(e *entity, mp int) bool {
 		r.abuVisit = abuLeaving
 		fallthrough
 	case r.abuVisit == abuLeaving && e.y >= 40:
-		if !w.walkPublicResidentExit(e, aiWaypoint{x: 41, y: 48, exitFloor: 10006}, "查罕关前撤回阿布六层") {
-			return false
-		}
-		if e.floor == 10006 {
-			r.abuVisit = ""
-			r.lastScript, r.lastScriptUntil = abuRetreat, w.now().Add(20*time.Minute)
-			r.returning = true
-			w.saveAIActor(e)
-		}
-		return true
+		return w.leaveAbuSpring(e, true)
+	case r.abuVisit == abuExit && e.y < 40:
+		return w.leaveAbuSpring(e, false)
 	case sotVictoryLanding(e) && r.abuVisit == abuChallenged:
-		return w.startAbuWalk(e, abuToShop)
+		return w.continueAbuVisit(e, abuToShop)
 	case e.x == 37 && e.y == 24 && (r.abuVisit == abuCounterStop || r.abuVisit == abuPurchased):
 		if r.abuVisit == abuCounterStop && w.buyAbuWater(e, mp) {
 			return true
 		}
-		return w.startAbuWalk(e, abuToMarina)
+		return w.continueAbuVisit(e, abuToMarina)
 	default:
 		r.abuVisit = ""
 		return w.buyAbuWater(e, mp)
 	}
+}
+
+// Guided travel stops below 40% HP. Recover if possible and otherwise
+// take the public exit instead of restarting the same paused walk.
+func (w *World) continueAbuVisit(e *entity, id string) bool {
+	r := e.aiActor.resident
+	if w.belowEncounterHP(e, 40) {
+		if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+			return true
+		}
+	} else if (r.lastScript != id || !w.now().Before(r.lastScriptUntil)) && w.startAbuWalk(e, id) {
+		return true
+	}
+	r.abuVisit = abuExit
+	return w.leaveAbuSpring(e, false)
+}
+
+func (w *World) leaveAbuSpring(e *entity, beforeGuard bool) bool {
+	exit := aiWaypoint{x: 34, y: 8, exitFloor: 100}
+	reason := "从阿布之泉出洞回村休整"
+	if beforeGuard {
+		exit = aiWaypoint{x: 41, y: 48, exitFloor: 10006}
+		reason = "查罕关前撤回阿布六层"
+	}
+	if !w.walkPublicResidentExit(e, exit, reason) {
+		return false
+	}
+	if e.floor == exit.exitFloor {
+		r := e.aiActor.resident
+		r.abuVisit = ""
+		r.lastScript, r.lastScriptUntil = abuRetreat, w.now().Add(20*time.Minute)
+		r.returning = true
+		w.saveAIActor(e)
+	}
+	return true
 }

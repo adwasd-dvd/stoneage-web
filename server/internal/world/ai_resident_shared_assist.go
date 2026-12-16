@@ -376,6 +376,14 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		return
 	}
 	run.closed = true
+	if run.abuTrip && run.lastResult.State != assistTaskCompleted && run.entity.floor == 10007 {
+		switch run.id {
+		case abuToShop, abuToMarina:
+			r.abuVisit = abuExit
+		case abuFromSixth:
+			r.abuVisit = abuLeaving
+		}
+	}
 	if run.walkGear.item != nil {
 		w.restoreWalkGear(run.entity, &residentScriptRun{walkGear: run.walkGear})
 		run.walkGear = walkAccessory{}

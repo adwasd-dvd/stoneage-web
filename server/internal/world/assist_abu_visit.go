@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 
 	"sa/server/internal/activities"
@@ -70,4 +71,13 @@ func (w *World) withAbuVisits(programs []*activities.Script) []*activities.Scrip
 	add(abuRetreat, "查罕关前撤回六层练宠点", 10007, []classicWalkPoint{{29, 40, 0}, {35, 48, 0}, {41, 48, 10006}, {31, 84, 0}, {37, 74, 0}, {28, 60, 0}, {25, 50, 0}})
 	add(abuToMarina, "卖水人旁出洞步行回渔村", 10007, []classicWalkPoint{{37, 24, 0}, {38, 13, 0}, {34, 8, 100}, {169, 415, 0}, {163, 419, 0}, {161, 450, 0}, {150, 482, 0}, {141, 506, 0}, {130, 533, 0}, {115, 553, 0}, {101, 575, 0}, {90, 595, 0}, {81, 610, 0}, {78, 615, 2000}, {72, 39, 0}, {76, 54, 0}, {65, 58, 0}})
 	return programs
+}
+
+// A departure is checked on the panel and again on the request, never
+// during the walk where leaving the anchor is expected.
+func (w *World) abuDepartureReason(e *entity, p *activities.Script) string {
+	if p == nil || !abuVisitWalk(p.ID) || (e.floor == p.Floor && e.x == p.Anchor[0] && e.y == p.Anchor[1]) {
+		return ""
+	}
+	return fmt.Sprintf("请从%s（%d,%d）开始阿布之泉带路", w.assistFloorName(p.Floor), p.Anchor[0], p.Anchor[1])
 }

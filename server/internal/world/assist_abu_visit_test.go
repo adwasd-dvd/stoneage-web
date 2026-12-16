@@ -59,7 +59,7 @@ func checkAbuRetreat(t *testing.T, w *World, e *entity) {
 	}
 }
 func TestAbuVisitResident(t *testing.T) {
-	for _, mode := range []string{"win", "reload", "loss", "unready"} {
+	for _, mode := range []string{"win", "reload", "loss", "unready", "hurt", "petHurt", "interrupted"} {
 		t.Run(mode, func(t *testing.T) { testAbuVisitResident(t, mode) })
 	}
 }
@@ -190,6 +190,45 @@ func testAbuVisitResident(t *testing.T, mode string) {
 		resolveSOTFight(current, e, true)
 		reload()
 	}
+	if mode == "hurt" || mode == "petHurt" || mode == "interrupted" {
+		w.Do(func() {
+			if !sotVictoryLanding(e) {
+				t.Error("victory")
+				return
+			}
+			if mode == "interrupted" {
+				w.stepAIResident(e)
+				if e.assistTask == nil {
+					t.Error("missing counter walk")
+					return
+				}
+			}
+			if mode == "petHurt" {
+				w.petAt(e, e.pets.Battle).HP = 1
+			} else {
+				e.char.HP = 1
+			}
+			e.char.MP = 0
+			gold := e.char.Gold
+			now := w.now()
+			w.now = func() time.Time { return now }
+			for i := 0; i < 100 && e.floor == 10007; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				if e.assistTask != nil {
+					w.advanceAssistTask(e, e.assistTask)
+				}
+				w.stepAIResident(e)
+			}
+			if e.floor != 100 || e.x != 191 || e.y != 425 || e.assistTask != nil || e.aiActor.resident.abuVisit != "" || e.char.Gold != gold || w.hasItem(e, abuWater) {
+				t.Error("lost emergency exit", e.floor, e.x, e.y, e.aiActor.resident.abuVisit)
+			}
+		})
+		if w.Panics() != 0 {
+			t.Error("panic")
+		}
+		return
+	}
 	var gold int
 	w.Do(func() {
 		if !sotVictoryLanding(e) || !walkAbu(t, current, e, abuToShop) {
@@ -273,6 +312,10 @@ func TestAbuVisitPlayer(t *testing.T) {
 			return
 		}
 		for _, skip := range []string{abuToShop, abuToMarina} {
+			entry := w.playerTrainingEntry(e, w.importedAssistRoutes[skip])
+			if entry.Reason == "" || entry.StartAnyway {
+				t.Error("wrong departure on panel", skip)
+			}
 			if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: skip, StartAnyway: true}); task != nil {
 				t.Error("bypass", skip)
 				return

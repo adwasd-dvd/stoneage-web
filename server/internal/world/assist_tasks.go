@@ -757,8 +757,8 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 		// A verified checkpoint resumes in place. New C9 detours and late D walks must
 		// begin at their original departure.
-		if p := destination.program; p != nil && abuVisitWalk(p.ID) && (e.floor != p.Floor || e.x != p.Anchor[0] || e.y != p.Anchor[1]) {
-			return nil, task.rejectStart(e, assistReasonUnavailable, "请从阿布之泉对应的带路起点出发")
+		if reason := w.abuDepartureReason(e, destination.program); reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
 		}
 		if p := destination.program; p != nil && sotVerifiedWalk(p.ID) && mode != assistSOTWalkResume && !w.sotDWalkStart(e, p.ID) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "请从对应检查站、村庄或查罕胜利落点开始带路")
