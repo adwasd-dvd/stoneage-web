@@ -9,10 +9,11 @@ import (
 )
 
 func TestResidentTransferQuest(t *testing.T) {
-	t.Run("arrival", func(t *testing.T) { testResidentTransfer(t, false) })
-	t.Run("first leg loss", func(t *testing.T) { testResidentTransfer(t, true) })
+	t.Run("arrival", func(t *testing.T) { testResidentTransfer(t, "") })
+	t.Run("first leg loss", func(t *testing.T) { testResidentTransfer(t, assistReasonBattleLost) })
+	t.Run("gate closed", func(t *testing.T) { testResidentTransfer(t, assistReasonWarpTime) })
 }
-func testResidentTransfer(t *testing.T, loss bool) {
+func testResidentTransfer(t *testing.T, pause assistTaskReason) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -101,12 +102,23 @@ func testResidentTransfer(t *testing.T, loss bool) {
 			t.Error("wrong owner, equipment or work key")
 		}
 
-		if loss {
-			w.observeResidentWorkLedger(e)
-			w.observeResidentWorkLedger(e)
-			w.pausePlayerAssistTaskFor(e, assistReasonBattleLost, "战斗倒下")
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		if pause != "" {
+			if pause == assistReasonBattleLost {
+				r.defeats = 2
+				r.returning = true
+			}
+			w.pausePlayerAssistTaskFor(e, pause, "中断")
 			w.stepResidentSharedAssist(e)
+			w.observeResidentWorkLedger(e)
 			x := r.workLedger.find(residentTierShort, "quest:goaya")
+			if pause == assistReasonWarpTime {
+				if x == nil || x.Failures != 0 || x.Status != residentWorkPaused || r.sharedAssist != nil || e.inv[data.EquipSlots] != item {
+					t.Errorf("unsettled gate pause %+v", x)
+				}
+				return
+			}
 			if x == nil || x.Failures != 1 || x.Status != residentWorkWaiting || r.workLedger.block("quest:goaya") == nil || r.lastScript != grant.first.ID || r.sharedAssist != nil || e.inv[data.EquipSlots] != item || e.eventDone(6) {
 				t.Errorf("loss not handed back: entry=%+v last=%s", x, r.lastScript)
 			}

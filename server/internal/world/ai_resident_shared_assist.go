@@ -375,6 +375,22 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	}
 	r.nextScriptTrial = now.Add(4 * time.Minute)
 	last := run.id
+	if run.transferObjective != "" && p.entity == run.entity {
+		// The transport hold has ended. A subsequent return-to-town tick
+		// must not push this retired frame over the recorded battle outcome.
+		if l := r.workLedger; l != nil && w.residentLedgerMode() != residentLedgerOff && !l.fromPreviousLife(run.entity) {
+			key := "quest:" + run.transferObjective
+			if l.current.Key == key {
+				l.current = residentWorkItem{}
+			}
+			if x := l.find(residentTierShort, key); x != nil && x.Status == residentWorkActive {
+				x.Status, x.Pause, x.Touched = residentWorkPaused, residentLedgerShort(why), now
+				if run.lastResult.State == assistTaskCompleted {
+					x.Pause = "已到站，等待接续任务"
+				}
+			}
+		}
+	}
 	if run.transferObjective != "" && p.entity == run.entity && run.lastResult.State != assistTaskCompleted {
 		if receipt, ok := run.task.planReceipt(); ok && receipt.ScriptID != "" {
 			last = receipt.ScriptID
