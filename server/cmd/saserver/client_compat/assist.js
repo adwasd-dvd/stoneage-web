@@ -1607,7 +1607,6 @@ export class FieldAssist {
 
   setCatalog(entries, handoffs = [], checkSeq) {
     if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
-    if (!checkSeq && this.checkingTarget) return;
     this.catalog = entries;
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -1633,12 +1632,15 @@ export class FieldAssist {
     this.renderCatalog();
     this.expirePreparation(true);
     const checking = this.checkingTarget;
+    if (!checking) return;
+    const selected = this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask &&
+      this.catalogID === checking.id && this.catalogSelect.value === checking.id;
+    // An ordinary refresh can update the options but cannot authorize preparation.
+    if (!checkSeq && selected) return;
     this.checkingTarget = null;
-    if (checking && this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask) {
-      this.message.textContent = "";
-      const target = entries.find((e) => e.id === checking.id);
-      if (target?.native && this.catalogID === checking.id && this.catalogSelect.value === checking.id) this.prepareTarget(target);
-    }
+    if (this.message.textContent === checking.message) this.message.textContent = "";
+    const target = entries.find((e) => e.id === checking.id);
+    if (checkSeq && selected && target?.native) this.prepareTarget(target);
   }
 
   // Select by the catalog ID for both manual choice and recommendations.
