@@ -1877,6 +1877,19 @@ test("compass groups only available legs in travel order without selecting a spe
   assert.doesNotMatch(first.hint, /九楼|兑奖/);
 });
 
+test("ranch walks stay ordered without promising automatic capture or delivery", () => {
+  const ids = ["", "-p94", "-p154"].map(s => "s2-b4f2b0f77452" + s);
+  const rows = ids.map((id, i) => ({ id, title: "卡鲁它那牧场 " + i, native: true, category: "任务",
+    folder: "版本任务 › 1.82", reason: i === 1 ? "请先到路线入口（地图 20901）" : "" })).reverse();
+  const group = taskChoices(rows).find(g => g.title === "卡鲁它那牧场");
+  assert.equal(group.ordered, true);
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.equal(group.target, "");
+  assert.match(group.label, /仅带路/);
+  assert.match(group.hint, /手动.*寄存/);
+  assert.equal(filterScriptCatalog(rows, "卡鲁他那牧场 带路", "任务", true).length, 3);
+});
+
 test("dream cave separates optional feather shop, direct travel and night entrance", () => {
   const ids = ["-walk874", "", "-p19", "-night874"].map(s => "s2-a92af8604141" + s);
   const rows = ids.map(id => ({ id, native: true, title: "梦幻洞窟", category: "任务", folder: "版本任务 › 1.82" }));
