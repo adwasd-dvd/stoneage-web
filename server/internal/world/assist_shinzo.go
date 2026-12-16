@@ -78,7 +78,7 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 	var title, hint string
 	switch entry.ID {
 	case shinzoStart:
-		title, hint = "① 渔村找祖父", "成人礼后找祖父（50,48）接下找新藏的委托。接好后自行到福尔德村。"
+		title, hint = "① 渔村找祖父", "成人礼后找祖父（50,48）接下找新藏的委托。接好后可选交通「渔村-福村」，使用福村单人或团体羽毛。"
 		if e.eventNow(69) {
 			hint = "已接委托，不必重复接取。去福尔德村找库伊。"
 		}

@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -87,8 +89,35 @@ func TestShinzoJourney(t *testing.T) {
 			t.Error("missing quest")
 		}
 	})
-	// Player chooses how to travel between villages.
-	w.Do(func() { w.placeOnFloor(w.players[id], 5000, 45, 41, 0) })
+	// Player confirms the existing flight with a group feather.
+	w.Do(func() {
+		e := w.players[id]
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if e.inv[i] == nil {
+				e.inv[i] = w.newItem(w.game.Items[13045])
+				return
+			}
+		}
+		t.Error("no space for group feather")
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: "assa-58506317abd9", ConfirmTicket: true})
+	w.Do(func() {
+		e := w.players[id]
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 2600 && e.assistTask != nil && e.assistTask.state == "running"; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != 5000 || e.assistTask != nil || w.countItem(e, 13045) != 0 || e.char.Gold != gold {
+			t.Errorf("flight ended at %d (%d,%d) active=%v", e.floor, e.x, e.y, e.assistTask != nil)
+		}
+	})
+	if t.Failed() {
+		return
+	}
 	walk(shinzoFord, 30600, 15, 11)
 	talk("event69_1", 30600, 15, 10)
 	if exCount(w, id, 19621) != 1 {

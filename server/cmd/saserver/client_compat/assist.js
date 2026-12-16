@@ -724,7 +724,7 @@ const taskGroups = [
       "s2-af26f6ab71d3", "s2-af26f6ab71d3-p260", "shinzo-jade-return", "s2-af26f6ab71d3-p383", "s2-14c74183f88b-p131"],
     routeHint(choices) {
       if (!this.routes.slice(0, 7).every(id => choices.has(id))) return "成人礼后到渔村找祖父（50,48）接委托。只列当前已有的路线。";
-      return "成人礼后在渔村接委托，自行到福村。②按所在地图二选一。找库伊领护身符，交给卡卡金宝进洞。先找新藏领金珠，再打蛙王换黑玉。帮打路线会跳过新藏。";
+      return "成人礼后在渔村接委托，可选交通「渔村-福村」。②按所在地图二选一。找库伊领护身符，交给卡卡金宝进洞。先找新藏领金珠，再打蛙王换黑玉。帮打路线会跳过新藏。";
     } },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
