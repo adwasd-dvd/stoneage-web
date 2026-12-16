@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func TestHekiseiHub(t *testing.T) {
 			for _, target := range []string{caveCampaignID, hekiseiQuestID} {
 				entry := proto.AssistScript{ID: target}
 				w.describeEntryGaps(e, &entry)
-				if w.needsHekiseiHub(e, target) || len(entry.FillItems) != 3 {
+				if w.needsCaveHub(e, target) || len(entry.FillItems) != 3 {
 					t.Errorf("local fill should be preferred: %d %s %+v", floor, target, entry.FillItems)
 				}
 			}
@@ -149,4 +150,82 @@ func TestHekiseiHubFreeRoute(t *testing.T) {
 			t.Error("paid connector offered as free")
 		}
 	})
+}
+
+func TestShinkuHub(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "redhub", 1000, 60, 60)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 100, 100000, -1, 1<<30
+		e.inv = &inventory{}
+		for _, event := range []int{4, 42, 39} {
+			e.setEventDone(event)
+		}
+		shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
+		w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
+		if w.needsCaveHub(e, shinkuQuestID) || w.needsCaveHub(e, caveCampaignID) {
+			t.Error("prefer local supplies")
+		}
+		w.placeOnFloor(e, 100, 200, 200, e.dir)
+		e.setEventNow(40)
+		for _, target := range []string{shinkuQuestID, caveCampaignID} {
+			tr := &playerAssistTraining{hub: &assistHubQuote{target: target, leg: shinkuQuestID}}
+			if !w.checkAssistHub(e, tr) {
+				t.Error("free trip must stop after acceptance")
+			}
+		}
+		e.clearEventNow(40)
+		w.addItem(e.inv, w.newItem(w.playerFeatherOfferAt(e, 2000, 2000).good.def))
+	})
+	send := func(action, plan string) *proto.AssistPlanResult {
+		cl.take()
+		w.AssistPlan(id, proto.AssistPlanReq{Parts: []string{caveCampaignID}, Action: action, PlanID: plan})
+		r, ok := find[*proto.AssistPlanResult](cl.take())
+		if !ok {
+			t.Fatal("missing response")
+		}
+		return r
+	}
+	targets := []string{shinkuQuestID, caveCampaignID}
+	for _, target := range targets {
+		entry := gapEntry(t, w, cl, id, target)
+		if !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return g.Kind == "return_hub" && strings.Contains(g.Name, "深红") }) {
+			t.Errorf("%s: %s %+v", target, entry.Reason, entry.Gaps)
+		}
+	}
+	pre := send("hub", "")
+	if pre.Gap != "" || pre.Preview.ID == "" || pre.Preview.GoldBudget != 0 {
+		t.Fatalf("held: %+v", pre)
+	}
+	w.Do(func() { w.players[id].setEventDone(40) })
+	if r := send("confirm-hub", pre.Preview.ID); r.Started || r.Gap == "" {
+		t.Fatal("accepted stale target")
+	}
+	w.Do(func() { setFlag(&w.players[id].char.EndEvents, 40, false) })
+	pre = send("hub", "")
+	if r := send("confirm-hub", pre.Preview.ID); !r.Started {
+		t.Fatalf("start: %+v", r)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 5 {
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != fishingVillage || e.assistTask != nil || e.char.Gold != 100000 {
+			t.Errorf("arrival floor=%d gold=%d", e.floor, e.char.Gold)
+		}
+	})
+	for _, target := range targets {
+		entry := gapEntry(t, w, cl, id, target)
+		if entry.FillGold != 23000 || len(entry.FillItems) != 3 {
+			t.Errorf("%s: %s %d %+v", target, entry.Reason, entry.FillGold, entry.FillItems)
+		}
+	}
 }
