@@ -3203,3 +3203,31 @@ test("doctor II keeps capture and travel separate and leaves the hand-in to the 
   assert.deepEqual(filterScriptCatalog(rows,"布克布克 带路","",true),[walk]);
   assert.ok(!taskChoices([legacy]).some(g => g.title === group.title));
 });
+
+test("Goaya mail confirms only remaining deliveries and leaves the pet goal independent", t => {
+  const id = "quest:goaya-mail";
+  const rows = [id, "quest:goaya", "s2-084756929727"].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" }));
+  const groups = taskChoices(rows);
+  const mail = groups.find(g => g.title === "哥亚山送信");
+  assert.equal(mail.target, id);
+  assert.match(mail.hint, /贝壳保留/);
+  assert.equal(mail.choices.get(rows[2].id), "带路");
+  assert.equal(groups.find(g => g.title === "哥亚山领宠").target, "quest:goaya");
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const materialIDs of [[2425, 2424, 2426], [2426]]) {
+    const materials = materialIDs.length === 1 ? ["乌力美的信"] : ["乌力斯凯的信、月光花", "乌力美的信"];
+    const entry = { id, native: true, materialIDs, materials };
+    accept = false;
+    const count = sent.length;
+    assert.equal(assist.startNative(entry), null);
+    assert.equal(sent.length, count);
+    assert.equal(prompts.at(-1).includes("月光花"), materialIDs.length === 3);
+    accept = true;
+    assist.startNative(entry);
+    assert.deepEqual(sent.at(-1).confirmItems, materialIDs);
+  }
+});
