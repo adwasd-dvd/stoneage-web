@@ -87,6 +87,25 @@ func TestResidentPetExchangeStoresTheWeakestIdlePetFirst(t *testing.T) {
 		}
 		first, gold, points := e.pets.Pets[0], e.char.Gold, r.netPoints()
 		wantGold := gold - petPoolCost(e)
+		// Keep the same offer and funds, but protect every remaining idle pet.
+		roster, standby := e.pets.Pets, e.pets.Standby
+		for slot := 4; slot < len(roster); slot++ {
+			e.pets.Standby |= 1 << slot
+		}
+		if why := w.residentSpendBlock(e, box, 2000); why != "宠物栏已满" {
+			t.Errorf("protected roster: expected a full pet list, got %q", why)
+			return
+		}
+		if w.commitResidentExchange(e, box, "测试", "规则", "") || r.spendRoom != nil || w.aiActors.spendFunnel.RoomQueued != 0 {
+			t.Error("protected pets must not be queued for storage")
+			return
+		}
+		if e.pets.Pets != roster || len(e.pets.Pool) != 0 || e.char.Gold != gold || r.netPoints() != points ||
+			len(r.ledger.Entries) != 0 || w.countItem(e, box.box.ID) != 0 {
+			t.Error("blocked exchange changed pets, funds, ledger or inventory")
+			return
+		}
+		e.pets.Standby = standby
 		if why := w.residentSpendBlock(e, box, 2000); why != "" {
 			t.Errorf("a full pet list that can make room should not block the offer: %s", why)
 			return
