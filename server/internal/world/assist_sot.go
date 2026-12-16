@@ -152,6 +152,8 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		} else if e.floor != 10007 {
 			a.Reason = "请先到第十站或" + dest
 		}
+	case b == 1 && next >= 12 && (e.party != nil || e.bus != nil):
+		a.Reason = "请单人完成萨岛环岛"
 	case next == 13 && e.pets.freeCount() < 1:
 		a.Reason = "领奖前请留一个宠物空位"
 	case slot >= 0:
@@ -165,6 +167,15 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.MaterialIDs = append(a.MaterialIDs, it.ID)
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		if b == 1 && next >= 12 {
+			a.Purpose = "只消耗一张" + name + "飞到" + f.name + "，保留检查石。到村刷新后单独选择补购或带路。"
+			if walk := w.sotFinalWalk(e, next); walk.ID != "" {
+				a.Purpose += "也可选「" + walk.Title + "」保留羽毛。"
+			}
+			a.Materials = []string{name}
+			a.Steps = []string{"使用" + name, "到村后刷新"}
+			return a
+		}
 		if b == 1 && next == 10 {
 			a.Purpose = "只消耗一张" + name + "飞到玛丽娜丝渔村，保留检查石。到村刷新后可单独确认补购或前往第十站。" + w.sotWalkHint(e, b, next)
 			a.Materials = []string{name}
@@ -206,6 +217,14 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 			a.Purpose = "消耗一张" + name + "飞回萨村，步行到领奖处交石。保留羽毛请自行返回萨村。"
 		}
 		a.Steps[0] = "使用" + name + "，到" + dest
+	case b == 1 && next >= 12 && (e.floor != s.floor || next == 13 && !nearSOT(e, s, 12) && w.sotFinalReady(sotDPrizeVillage)):
+		a.Reason = "请先到" + dest
+		if leg := w.sotFinalWalk(e, next); leg.ID != "" {
+			a.Reason = "可选「" + leg.Title + "」，无需羽毛。到站刷新后单独确认。"
+			if next == 13 && w.sotReturnOffer(e).shop != nil {
+				a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
+			}
+		}
 	case b == 1 && next == 7 && e.floor != s.floor:
 		a.Reason = "请单人到第七站附近，或在第六站备好萨村羽毛。"
 		if e.floor == 1000 && w.sotSeventhReady() && e.party == nil && e.bus == nil {
@@ -279,11 +298,11 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	case next == 0 && w.freeBagSlots(e) < 1:
 		a.Reason = "请留一个道具空位"
 	}
-	if b == 1 && sotPurchaseID(next) != "" && e.floor == sotShop(next).floor && !w.hasItem(e, sotShop(next).item) {
+	if spec := sotShop(next, e.floor); b == 1 && next != 13 && sotPurchaseID(next, e.floor) != "" && e.floor == spec.floor && !w.hasItem(e, spec.item) {
 		if w.sotReturnOffer(e).shop != nil {
 			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
-		} else {
-			a.Reason += "建议先备好回" + sotShop(next).village + "的羽毛。"
+		} else if next < 12 {
+			a.Reason += "建议先备好回" + spec.village + "的羽毛。"
 		}
 	}
 	return a
@@ -315,10 +334,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	// A player may have used the feather manually after confirming.
 	// Arrival cancels any remaining authorization to use a feather.
-	if f, ok := sotFlights[[2]int{b, next}]; ok && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
+	if f, ok := sotFlights[[2]int{b, next}]; ok && !(b == 1 && next >= 12) && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
 		t.start.ConfirmItems = []int{2574 + next}
 	}
-	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6 || next == 7 || next == 10) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6 || next == 7 || next == 10 || next >= 12) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
 		w.finishPlayerAssistTask(e, "stopped", "羽毛或检查石已变，请重新确认")
 		return
 	}
@@ -345,6 +364,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		// The flight is spent. A checkpoint or a return to the departure point must never
 		// carry authorization to use another feather.
 		t.start.ConfirmItems = []int{2574 + next}
+		if b == 1 && next >= 12 {
+			w.finishPlayerAssistTask(e, "done", "已到"+f.name+"，保留检查石。刷新后单独选择补购或带路。")
+			return
+		}
 		if b == 1 && next == 10 {
 			w.finishPlayerAssistTask(e, "done", "已到渔村，保留检查石。刷新后可单独补购或选渔村到第十站。")
 			return
@@ -446,9 +469,14 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.sotAbuWalk(e)
 	} else if b == 1 && next == 11 {
 		walk = w.sotEleventhWalkOffer(e)
+	} else if b == 1 && next >= 12 && w.sotFlightSlot(e, b, next) < 0 {
+		if next == 13 && e.pets.freeCount() < 1 {
+			return proto.AssistScript{}, 0
+		}
+		walk = w.sotFinalWalk(e, next)
 	}
-	if (bridge || walk.ID != "") && b == 1 && sotPurchaseID(next) != "" && e.floor == sotShop(next).floor {
-		goal := sotShop(next).goal
+	if (bridge || walk.ID != "") && b == 1 && sotPurchaseID(next, e.floor) != "" && e.floor == sotShop(next, e.floor).floor {
+		goal := sotShop(next, e.floor).goal
 		if buy := w.sotReturnEntry(e); buy.ID != "" && (goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) > 0) {
 			walk = buy
 		}
@@ -493,6 +521,8 @@ type sotFlight struct {
 }
 
 var sotFlights = map[[2]int]sotFlight{
+	{1, 12}: {"玛丽娜丝", 13062, 13042, 2000, 65, 58},
+	{1, 13}: {"玛丽娜丝", 13062, 13042, 2000, 65, 58},
 	{1, 10}: {"玛丽娜丝", 13062, 13042, 2000, 65, 58},
 	{1, 7}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
 	{1, 6}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
@@ -518,6 +548,20 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	// the home point. Resume there once supplied, keeping the same stone.
 	home := b == 1 && next == 6 && e.floor == 2006 && !noWarpFloors[e.floor]
 	if (!home && !nearSOT(e, from, 2)) || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) {
+		return -1
+	}
+	if b == 1 && next == 12 {
+		if w.sotFinalReady(sotDMarinaFinal) {
+			if slot := w.sotFeather(e, f); slot >= 0 {
+				return slot
+			}
+		}
+		if w.sotFinalReady(sotDSaFinal) {
+			return w.sotFeather(e, sotFlights[[2]int{0, 13}])
+		}
+		return -1
+	}
+	if b == 1 && next == 13 && !w.sotFinalReady(sotDPrizeVillage) {
 		return -1
 	}
 	if slot := w.sotFeather(e, f); slot >= 0 {
@@ -553,7 +597,7 @@ func (w *World) sotBridgeAvailable() bool {
 }
 func sotFlightFor(b, next, id int) sotFlight {
 	sa := sotFlights[[2]int{0, 13}]
-	if b == 1 && next == 4 && (id == sa.single || id == sa.group) {
+	if b == 1 && (next == 4 || next == 12) && (id == sa.single || id == sa.group) {
 		return sa
 	}
 	return sotFlights[[2]int{b, next}]

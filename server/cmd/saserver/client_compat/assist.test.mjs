@@ -3083,3 +3083,42 @@ test("SOT D11 suggests separate walks and leaves the guard battle to the player"
   rows[0].reason = "";
   assert.equal(group().suggested, "");
 });
+
+test("SOT D12 and prize separate flights, village orders and walking", t => {
+  const {assist} = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  for (const [step, route, title, buy, village] of [
+    [12, "sot-d11-to-d12", "第十一站步行到第十二站"],
+    [12, "sot-marina-to-d12", "渔村到第十二站", "quest:sot-D-12-buy", "玛丽娜丝"],
+    [12, "sot-sa-to-d12", "萨村到第十二站", "quest:sot-D-12-buy-sa", "萨姆吉尔"],
+    [13, "sot-d12-to-marina", "第十二站步行回渔村"],
+    [13, "sot-marina-to-prize", "渔村到领奖处", "quest:sot-D-13-buy", "玛丽娜丝"]
+  ]) {
+    const rows = ["quest:sot-D-" + step, route, buy].filter(Boolean).map(id =>
+      ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+    const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+    rows[0].purpose = "消耗一张羽毛。也可选「" + title + "」保留羽毛。";
+    assert.equal(group().suggested, "");
+    rows[0].reason = "可选「" + title + "」，无需羽毛。";
+    assert.equal(group().suggested, route);
+    if (!buy) continue;
+    rows[0].reason = "可选「补购返程羽毛」。" + rows[0].reason;
+    assert.equal(group().suggested, buy);
+    const order = {...rows[2], goldBudget:2000, produces:[village+"单人羽毛 × 1"]};
+    allow = false;
+    assist.startNative(order);
+    assert.equal(sent.length,0);
+    allow = true;
+    assist.startNative(order);
+    assert.ok(prompts.at(-1).includes(village));
+    assert.equal(sent.length,1);
+    const cmd = sent.pop();
+    assert.equal(cmd.id,buy);
+    assert.equal(cmd.confirmTicket,false);
+    assert.equal(cmd.goldLimit,2000);
+    assert.deepEqual(cmd.confirmItems,[]);
+  }
+});

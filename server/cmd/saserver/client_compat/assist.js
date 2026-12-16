@@ -517,12 +517,20 @@ const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 // quest or a single step, even when they share the same version folder.
 const sotLines = [
   ["C", ["sot-c1-to-c2", "s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "sot-c9-to-c10", "sot-c10-to-c11", "sot-c11-to-c12", "s2-a9c9f7b8e829-p2342"]],
-  ["D", ["sot-d0-to-d1", "sot-d1-to-d2", "sot-d2-to-d3", "sot-d3-via-sa", "sot-d4-to-katan", "s2-d920df65e05f-p771", "sot-d5-to-mine", "s2-43788513dec5", "sot-d6-via-sa", "sot-d7-to-d8", "s2-d920df65e05f-p1048", "sot-d8-to-d9", "s2-43788513dec5-p1015", "sot-d9-to-d10", "sot-d10-via-marina", "s2-43788513dec5-p1437", "sot-d10-to-guard", "sot-guard-to-d11"]]
+  ["D", ["sot-d0-to-d1", "sot-d1-to-d2", "sot-d2-to-d3", "sot-d3-via-sa", "sot-d4-to-katan", "s2-d920df65e05f-p771", "sot-d5-to-mine", "s2-43788513dec5", "sot-d6-via-sa", "sot-d7-to-d8", "s2-d920df65e05f-p1048", "sot-d8-to-d9", "s2-43788513dec5-p1015", "sot-d9-to-d10", "sot-d10-via-marina", "s2-43788513dec5-p1437", "sot-d10-to-guard", "sot-guard-to-d11", "sot-d11-to-d12", "sot-marina-to-d12", "sot-sa-to-d12", "sot-d12-to-marina", "sot-marina-to-prize"]]
 ].map(([line, routes]) => ({
   title: "萨岛环岛 SOT-" + line, aliases: "萨伊那斯 检查石", ordered: true, routes,
   walks: line === "C" ? ["sot-c1-to-c2", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "sot-c9-to-c10", "sot-c10-to-c11", "sot-c11-to-c12"]
-    .map((id, i) => ["quest:sot-C-" + (i + 2), id]) : [["quest:sot-D-1", "quest:sot-D-1-buy", "补购返程羽毛"], ["quest:sot-D-1", "sot-d0-to-d1"], ["quest:sot-D-2", "sot-d1-to-d2"], ["quest:sot-D-3", "sot-d2-to-d3"], ["quest:sot-D-4", "quest:sot-D-4-buy", "补购返程羽毛"], ["quest:sot-D-4", "sot-d3-via-sa"], ["quest:sot-D-5", "sot-d4-to-katan", "出井到卡坦"], ["quest:sot-D-5", "s2-d920df65e05f-p771", "卡坦村到第五站"], ["quest:sot-D-6", "quest:sot-D-6-buy", "补购返程羽毛"], ["quest:sot-D-6", "sot-d5-to-mine", "萨村到坑道"], ["quest:sot-D-6", "s2-43788513dec5", "坑道到第六站"], ["quest:sot-D-7", "quest:sot-D-7-buy", "补购返程羽毛"], ["quest:sot-D-7", "sot-d6-via-sa", "萨村到第七站"], ["quest:sot-D-8", "sot-d7-to-d8", "第七站到第八站"], ["quest:sot-D-9", "sot-d8-to-d9", "第八站到第九站"], ["quest:sot-D-10", "quest:sot-D-10-buy", "补购返程羽毛"], ["quest:sot-D-10", "sot-d9-to-d10", "第九站步行到第十站"], ["quest:sot-D-10", "sot-d10-via-marina", "渔村到第十站"], ["quest:sot-D-11", "sot-d10-to-guard", "第十站到查罕关前"], ["quest:sot-D-11", "sot-guard-to-d11", "查罕关后到第十一站"]],
-  parts: Array.from({ length: 15 }, (_, i) => "quest:sot-" + line + "-" + (i - 1)).concat(line === "D" ? ["quest:sot-D-1-buy", "quest:sot-D-4-buy", "quest:sot-D-6-buy", "quest:sot-D-7-buy", "quest:sot-D-10-buy"] : []),
+    .map((id, i) => ["quest:sot-C-" + (i + 2), id]) : [["quest:sot-D-1", "quest:sot-D-1-buy", "补购返程羽毛"], ["quest:sot-D-1", "sot-d0-to-d1"], ["quest:sot-D-2", "sot-d1-to-d2"], ["quest:sot-D-3", "sot-d2-to-d3"], ["quest:sot-D-4", "quest:sot-D-4-buy", "补购返程羽毛"], ["quest:sot-D-4", "sot-d3-via-sa"], ["quest:sot-D-5", "sot-d4-to-katan", "出井到卡坦"], ["quest:sot-D-5", "s2-d920df65e05f-p771", "卡坦村到第五站"], ["quest:sot-D-6", "quest:sot-D-6-buy", "补购返程羽毛"], ["quest:sot-D-6", "sot-d5-to-mine", "萨村到坑道"], ["quest:sot-D-6", "s2-43788513dec5", "坑道到第六站"], ["quest:sot-D-7", "quest:sot-D-7-buy", "补购返程羽毛"], ["quest:sot-D-7", "sot-d6-via-sa", "萨村到第七站"], ["quest:sot-D-8", "sot-d7-to-d8", "第七站到第八站"], ["quest:sot-D-9", "sot-d8-to-d9", "第八站到第九站"], ["quest:sot-D-10", "quest:sot-D-10-buy", "补购返程羽毛"], ["quest:sot-D-10", "sot-d9-to-d10", "第九站步行到第十站"], ["quest:sot-D-10", "sot-d10-via-marina", "渔村到第十站"], ["quest:sot-D-11", "sot-d10-to-guard", "第十站到查罕关前"], ["quest:sot-D-11", "sot-guard-to-d11", "查罕关后到第十一站"],
+      ["quest:sot-D-12", "quest:sot-D-12-buy", "补购返程羽毛"],
+      ["quest:sot-D-12", "quest:sot-D-12-buy-sa", "补购返程羽毛"],
+      ["quest:sot-D-12", "sot-d11-to-d12", "第十一站步行到第十二站"],
+      ["quest:sot-D-12", "sot-marina-to-d12", "渔村到第十二站"],
+      ["quest:sot-D-12", "sot-sa-to-d12", "萨村到第十二站"],
+      ["quest:sot-D-13", "quest:sot-D-13-buy", "补购返程羽毛"],
+      ["quest:sot-D-13", "sot-d12-to-marina", "第十二站步行回渔村"],
+      ["quest:sot-D-13", "sot-marina-to-prize", "渔村到领奖处"]],
+  parts: Array.from({ length: 15 }, (_, i) => "quest:sot-" + line + "-" + (i - 1)).concat(line === "D" ? ["quest:sot-D-1-buy", "quest:sot-D-4-buy", "quest:sot-D-6-buy", "quest:sot-D-7-buy", "quest:sot-D-10-buy", "quest:sot-D-12-buy", "quest:sot-D-12-buy-sa", "quest:sot-D-13-buy"] : []),
   hint: "按角色分线和检查石显示当前单段。到对应地图后可执行本站，完成后刷新。带路只覆盖部分站点，不代答。持石回报名柜台会询问退赛。"
 }));
 const versionRoles = new Map([
@@ -784,7 +792,7 @@ export function taskChoices(catalog, handoffs = []) {
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
     const walk = group.walks?.find(([step, id, title]) => choices.has(step) && choices.has(id) &&
       catalog.some(e => e.id === step && e.reason?.includes(title ? "可选「" + title + "」" : "可选「")));
-    const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4" || e.id === "quest:sot-D-5" || e.id === "quest:sot-D-6" || e.id === "quest:sot-D-7" || e.id === "quest:sot-D-8" || e.id === "quest:sot-D-9" || e.id === "quest:sot-D-10" || e.id === "quest:sot-D-11") && choices.has(e.id));
+    const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4" || e.id === "quest:sot-D-5" || e.id === "quest:sot-D-6" || e.id === "quest:sot-D-7" || e.id === "quest:sot-D-8" || e.id === "quest:sot-D-9" || e.id === "quest:sot-D-10" || e.id === "quest:sot-D-11" || e.id === "quest:sot-D-12" || e.id === "quest:sot-D-13") && choices.has(e.id));
     const walkHint = prize ? prize.reason || prize.purpose : walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
     const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
@@ -1638,7 +1646,7 @@ export class FieldAssist {
     const heroCampaign = chosen.id === "quest:hero-island-campaign";
     const confirmItems = chosen.materialIDs ?? [];
     const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
-    const supplyOrder = /^quest:sot-D-(?:[1467]|10)-buy$/.test(chosen.id) || chosen.id === "native-village-supply" || chosen.id.startsWith("experience-supply-"); // confirmItems lock the listed purchases; the gold prompt shows them
+    const supplyOrder = /^quest:sot-D-(?:(?:[1467]|10|12|13)-buy|12-buy-sa)$/.test(chosen.id) || chosen.id === "native-village-supply" || chosen.id.startsWith("experience-supply-"); // confirmItems lock the listed purchases; the gold prompt shows them
     if (confirmItems.length && !supplyOrder) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
       const prompt = dreamDelivery

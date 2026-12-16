@@ -240,12 +240,12 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
 	}
-	// A routine equipment trip would leave the D10 landing before the
-	// resident can rank its return ticket or village departure. Defer
+	// A routine equipment trip would leave Marina before the
+	// resident can rank its return ticket, departure or prize. Defer
 	// only while that leg is actionable. Clinic care runs independently.
 	if e.floor == fishingVillage {
-		if b, next := sotProgress(e); b == 1 && next == 10 {
-			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest) {
+		if b, next := sotProgress(e); b == 1 && (next == 10 || next >= 12) {
+			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest || next >= 12) {
 				return false
 			}
 		}

@@ -161,13 +161,29 @@ func TestSOTDTenth(t *testing.T) {
 // A village restart must not repeat the flight or the purchase. Use
 // the saves produced by the two shared tasks, without a test-side save.
 func TestSOTDTenthVillageReload(t *testing.T) {
+	checkSOTVillageReload(t, 10, 13062, sotMarinaPurchase, sotDMarina)
+}
+func TestSOTDFinalVillageReload(t *testing.T) {
+	t.Run("sa", func(t *testing.T) { checkSOTVillageReload(t, 12, 13061, sotSaFinalBuy, sotDSaFinal) })
+	t.Run("marina", func(t *testing.T) { checkSOTVillageReload(t, 12, 13062, sotMarinaFinalBuy, sotDMarinaFinal) })
+	t.Run("prize", func(t *testing.T) { checkSOTVillageReload(t, 13, 13062, sotPrizeBuy, sotDPrizeVillage) })
+}
+func checkSOTVillageReload(t *testing.T, step, ticket int, buy, walk string) {
+	t.Helper()
+	from := sotStops[1][step-1]
+	village := sotFlightFor(1, step, ticket)
+	stone := 2574 + step
+	routeBid := sotMarinaQuest
+	if step >= 12 {
+		routeBid = sotFinalLegs[walk].quest
+	}
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
 	}
 	w, db, g := setup(t)
 	w.Do(func() {
-		e := arrivalHunter(t, w, arrivalTarget{floor: 10912, x: 35, y: 5})
+		e := arrivalHunter(t, w, arrivalTarget{floor: from.floor, x: from.x, y: from.y + 1})
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
 			return
@@ -175,13 +191,14 @@ func TestSOTDTenthVillageReload(t *testing.T) {
 		e.char.Level = 90
 		e.char.Gold = 50000
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		for _, id := range []int{2584, 13042, 13062} {
+		for _, id := range []int{stone, village.group, ticket} {
 			w.addItem(e.inv, w.newItem(g.Items[id]))
 		}
 		w.itemsChanged(e)
 		w.aiActors.nextTick = w.now().Add(time.Hour)
+		offer := w.sotEntry(e)
 		w.chooseResidentIntent(e)
-		if residentSelectedBid(e.aiActor.resident.intent).Quest != sotPrefix+"D-10" || !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
+		if residentSelectedBid(e.aiActor.resident.intent).Quest != offer.ID || !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
 			t.Error("flight")
 			return
 		}
@@ -191,7 +208,7 @@ func TestSOTDTenthVillageReload(t *testing.T) {
 	if t.Failed() || w.Panics() != 0 {
 		t.Fatal("flight")
 	}
-	for phase, want := range []string{sotMarinaPurchase, sotMarinaQuest} {
+	for phase, want := range []string{buy, routeBid} {
 		if !w.Flush(8 * time.Second) {
 			t.Fatal("save timeout")
 		}
@@ -207,15 +224,15 @@ func TestSOTDTenthVillageReload(t *testing.T) {
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Fatal(err)
 		}
-		if e.floor != 2000 || countItem(e, 2584) != 1 || countItem(e, 13042) != 1 || countItem(e, 13062) != phase || e.char.Gold != 50000-2000*phase {
-			t.Fatalf("phase %d floor %d gold %d single %d", phase, e.floor, e.char.Gold, countItem(e, 13062))
+		if e.floor != village.floor || countItem(e, stone) != 1 || countItem(e, village.group) != 1 || countItem(e, ticket) != phase || e.char.Gold != 50000-2000*phase {
+			t.Fatalf("phase %d floor %d gold %d single %d", phase, e.floor, e.char.Gold, countItem(e, ticket))
 		}
 		w.stepAIResident(e)
 		if bid := residentSelectedBid(e.aiActor.resident.intent); bid.Quest != want {
 			t.Fatalf("phase %d got %s want %s", phase, bid.Quest, want)
 		}
 		if phase == 1 {
-			if e.aiActor.resident.script == nil || e.aiActor.resident.script.entryID != sotDMarina {
+			if e.aiActor.resident.script == nil || e.aiActor.resident.script.entryID != walk {
 				t.Fatal("walk after purchase")
 			}
 			return

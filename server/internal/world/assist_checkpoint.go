@@ -78,7 +78,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			}
 			resume.RouteHash = assistPlanRouteHash(t.destination)
 		}
-		if _, ok := villageCrossings[id]; ok || sotDWalkStep(id) == 11 {
+		if _, ok := villageCrossings[id]; ok || sotDWalkStep(id) >= 11 {
 			resume.RouteHash = assistPlanRouteHash(task.training.destination)
 		}
 		if resume.Command.ConfirmGold {
@@ -294,7 +294,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			return
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
-	} else if sotDWalkStep(cp.Assist.Command.ID) == 11 || sotDWalkStep(cp.Program) == 11 {
+	} else if sotDWalkStep(cp.Assist.Command.ID) >= 11 || sotDWalkStep(cp.Program) >= 11 {
 		a := cp.Assist
 		d, ok := w.playerTrainingDestination(a.Command.ID)
 		if !ok || d.program == nil || d.script == nil || cp.Program != a.Command.ID || d.program.ID != cp.Program ||
@@ -302,7 +302,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			a.TrainingStep > len(d.script.Steps) || cp.Step != max(1, a.TrainingStep+1) ||
 			cp.Floor != e.floor || cp.X != e.x || cp.Y != e.y {
 			clear()
-			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "查罕路线、步骤或位置已变，请重新核对"})
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "萨岛路线、步骤或位置已变，请重新核对"})
 			return
 		}
 		task, outcome = w.startAssistDestinationAt(e, a.Command, nil, nil, assistSOTWalkResume)

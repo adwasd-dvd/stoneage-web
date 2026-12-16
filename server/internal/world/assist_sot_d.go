@@ -29,6 +29,10 @@ func sotDWalkStep(id string) int {
 		return 2
 	case sotDFourth:
 		return 4
+	case sotDSaFinal, sotDMarinaFinal, sotDCaveFinal:
+		return 12
+	case sotDPrizeReturn, sotDPrizeVillage:
+		return 13
 	case sotDGate, sotDThieves:
 		return 11
 	case sotDTenth, sotDMarina:
@@ -63,6 +67,9 @@ func (w *World) sotDWalkAllowed(e *entity, id string) bool {
 	}
 	if e.party != nil || e.bus != nil {
 		return false
+	}
+	if step >= 12 {
+		return w.sotFinalExits(id)
 	}
 	if step == 11 {
 		return w.sotThievesExits()
@@ -123,6 +130,13 @@ func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
 }
 
 func sotWalkForBid(id string) string {
+	if id != "" {
+		for route, leg := range sotFinalLegs {
+			if id == leg.quest {
+				return route
+			}
+		}
+	}
 	switch id {
 	case sotFirstQuest:
 		return sotDFirst
@@ -165,7 +179,7 @@ func (w *World) residentContinuingSOT(e *entity) bool {
 		return false
 	}
 	b, n := sotProgress(e)
-	if b != 1 || n < 1 || n > 11 {
+	if b != 1 || n < 1 || n > 13 {
 		return false
 	}
 	_, v := w.residentSOT(e)
