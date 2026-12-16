@@ -130,6 +130,9 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	if item == nil {
 		t.Fatal("the second feather was missing before the interruption")
 	}
+	wantRouting := w.aiActors.scriptHelp.Routing
+	wantRouting.InterpreterRetries += residentScriptRetries - 1
+	wantRouting.InterpreterItemHandbacks++
 	e.inv[slot] = nil
 	gold := e.char.Gold
 	step()
@@ -145,6 +148,9 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	}
 	if r.script != nil || interrupted.retries != residentScriptRetries {
 		t.Fatalf("expected the interpreter to hand back after %d retries, got %d", residentScriptRetries, interrupted.retries)
+	}
+	if got := w.aiActors.scriptHelp.Routing; got != wantRouting {
+		t.Fatalf("unexpected missing item routing %+v", got)
 	}
 	if b := l.block(key); b == nil || b.NeedItem.Name != missing.Name || b.NeedCount != 1 {
 		t.Fatalf("the original goal did not retain its item gap: %+v", b)

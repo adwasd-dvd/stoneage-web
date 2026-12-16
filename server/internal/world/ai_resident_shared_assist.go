@@ -191,6 +191,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	run.lastResult = result
 	switch result.State {
 	case assistTaskRunning:
+		run.task.help.countedWait = false
 		run.pausedAt = time.Time{}
 		return true
 	case assistTaskCompleted:
@@ -257,6 +258,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return false
 	}
 	if result.Reason == assistReasonWarpTime && run.transferObjective == "" && e.assistTask == run.task {
+		w.aiActors.scriptHelp.Routing.SharedGatePauses++
 		w.parkResidentGate(e, run)
 		return false
 	}
@@ -266,6 +268,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 	}
 	wait, why := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
 	if wait {
+		if !run.task.help.countedWait {
+			run.task.help.countedWait = true
+			w.aiActors.scriptHelp.Routing.SharedWaits++
+		}
 		return true
 	}
 	if w.stepResidentAssistHelp(e, run.task) {

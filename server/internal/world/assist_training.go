@@ -323,6 +323,14 @@ func (w *World) playerFordeSouthApproach(e *entity, route *activities.NativeRout
 
 func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
+	// A recovery hold can end and recur between two resident decisions.
+	if task.recoveryHold != "" && task.help.countedWait {
+		defer func() {
+			if task.recoveryHold == "" {
+				task.help.countedWait = false
+			}
+		}()
+	}
 	task.recoveryHold = ""
 	d := t.destination
 	if task.sotWellJourney && !sotCHolds(e, 11) {

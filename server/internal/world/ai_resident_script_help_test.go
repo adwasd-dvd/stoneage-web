@@ -76,6 +76,9 @@ func TestScriptHelpInterpreter(t *testing.T) {
 						t.Error("called before retries exhausted")
 					}
 				}
+				if got := w.aiActors.scriptHelp.Routing; got != (scriptHelpRouting{InterpreterRetries: residentScriptRetries - 1, InterpreterChecks: 1}) {
+					t.Errorf("bad retry routing %+v", got)
+				}
 				if tc == "disabled" || tc == "cooldown" || tc == "budget" || tc == "full" || tc == "planning" {
 					want := map[string]scriptHelpSkips{"disabled": {Disabled: 1}, "budget": {ActorBudget: 1}, "full": {SharedBudget: 1}, "cooldown": {Cooldown: 1}, "planning": {Planning: 1}}
 					if got := w.aiActors.scriptHelp.Skips; got != want[tc] {

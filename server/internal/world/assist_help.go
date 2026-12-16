@@ -96,7 +96,22 @@ type interpreterChoices struct {
 	Retryable interpreterChoiceCounts `json:"path_with_retry,omitzero"`
 }
 
+// Count decisions before a model request. These are neither unique actors
+// nor model outcomes. A shared pause can wait first and be reviewed later.
+type scriptHelpRouting struct {
+	PlayerOffers             uint64 `json:"player_offers,omitempty"`
+	PlayerAttempts           uint64 `json:"player_attempts,omitempty"`
+	InterpreterRetries       uint64 `json:"interpreter_retries,omitempty"`
+	InterpreterItemHandbacks uint64 `json:"interpreter_item_handbacks,omitempty"`
+	InterpreterChecks        uint64 `json:"interpreter_checks,omitempty"`
+	SharedGatePauses         uint64 `json:"shared_gate_pauses,omitempty"`
+	SharedWaits              uint64 `json:"shared_waits,omitempty"`
+	SharedUnclassified       uint64 `json:"shared_unclassified,omitempty"`
+	SharedChecks             uint64 `json:"shared_checks,omitempty"`
+}
+
 type ScriptHelpStatus struct {
+	Routing     scriptHelpRouting  `json:"routing,omitzero"`
 	SharedSkips scriptHelpSkips    `json:"shared_assist_skips,omitzero"`
 	Choices     interpreterChoices `json:"interpreter_choices,omitzero"`
 	Skips       scriptHelpSkips    `json:"interpreter_skips,omitzero"`
@@ -128,8 +143,9 @@ const (
 )
 
 type assistHelpState struct {
-	denial     assistHelpDenial
-	unresolved *ScriptHelpStats // survives a failed fill or another pause until handback
+	countedWait bool // per pause, independent of the planner patience deadline
+	denial      assistHelpDenial
+	unresolved  *ScriptHelpStats // survives a failed fill or another pause until handback
 
 	progress        *assistHelpRequest
 	pauseID         string
@@ -144,6 +160,7 @@ type assistHelpState struct {
 func (s *assistHelpState) clearPause() {
 	s.pauseID, s.request, s.progress = "", nil, nil
 	s.denial = assistHelpNone
+	s.countedWait = false
 }
 
 func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHelpCheckpoint {
@@ -191,6 +208,9 @@ func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	}
 	s.denial = assistHelpNone
 	s.pauseID = strconv.FormatUint(assistHelpSequence.Add(1), 10)
+	if e.aiActor == nil && w.aiActors != nil {
+		w.aiActors.scriptHelp.Routing.PlayerOffers++
+	}
 }
 
 // Snapshot only allowlisted, server-derived fields. In particular, task
@@ -262,6 +282,9 @@ func (w *World) AssistHelp(id int, command proto.AssistHelp) {
 		if s.calls >= assistHelpCallLimit {
 			sendAssistHelp(e, s.pauseID, "kept", "本次任务的诊断次数已用完，可以继续手动处理。", "")
 			return
+		}
+		if w.aiActors != nil {
+			w.aiActors.scriptHelp.Routing.PlayerAttempts++
 		}
 		if !w.askAssistHelp(e, task) {
 			sendAssistHelp(e, s.pauseID, "unavailable", "诊断暂不可用，可以继续手动处理。", "")
@@ -477,11 +500,18 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 	}
 	// Only classify a fresh handback. A pending or settled request already
 	// belongs to the model counters even if the planner was disabled meanwhile.
+	if task.help.pauseID == "" && task.help.denial == assistHelpNone {
+		if task.help.request == nil {
+			w.aiActors.scriptHelp.Routing.SharedUnclassified++
+		}
+		return false
+	}
+	if task.help.request == nil {
+		w.aiActors.scriptHelp.Routing.SharedChecks++
+	}
 	skips := &w.aiActors.scriptHelp.SharedSkips
 	l := e.aiActor.resident.workLedger
 	switch {
-	case task.help.pauseID == "" && task.help.denial == assistHelpNone:
-		return false
 	case !w.residentLedgerPlannerEnabled():
 		if task.help.request == nil {
 			skips.Disabled++
