@@ -2,6 +2,7 @@ package data
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -201,25 +202,51 @@ func TestRestoreQuestChainSourcesOccupied(t *testing.T) {
 	// Block the last Big5 giver after the regular NPCs have been staged.
 	blocker := NPC{Floor: 3000, X: 112, Y: 65, Name: "占位", Sprite: 100000}
 	g.NPCs[3000] = append(g.NPCs[3000], blocker)
-	counts := make(map[int]int)
-	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
-		counts[want.floor] = len(g.NPCs[want.floor])
-	}
-	enemy := g.Battle.Enemies[540]
-	items, probs := enemy.Items, enemy.ItemProbs
-	added, err := g.RestoreQuestChainSources(pack)
-	if added != 0 || err == nil || !strings.Contains(err.Error(), "哈尔利 3000 (112,65) 的位置已有别的 NPC") {
-		t.Fatalf("expected occupied tile rejection, added=%d err=%v", added, err)
-	}
-	for floor, before := range counts {
-		if got := len(g.NPCs[floor]); got != before {
-			t.Errorf("floor %d NPC count changed from %d to %d", floor, before, got)
-		}
-	}
+	checkQuestChainRejection(t, g, pack, "哈尔利 3000 (112,65) 的位置已有别的 NPC")
 	if !slices.ContainsFunc(g.NPCs[3000], func(n NPC) bool {
 		return n.X == blocker.X && n.Y == blocker.Y && n.Name == blocker.Name && showMapNPC(n)
 	}) {
 		t.Error("visible occupant lost after rejection")
+	}
+}
+
+func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	enemy := g.Battle.Enemies[540]
+	if slices.Contains(enemy.Items[:], 1571) {
+		t.Fatal("expected enemy 540 without 麻黄藻")
+	}
+	for i, item := range enemy.Items {
+		if item <= 0 {
+			enemy.Items[i], enemy.ItemProbs[i] = 2322, i+1
+		}
+	}
+	checkQuestChainRejection(t, g, pack, "敌人 540 没有空的掉落栏")
+}
+
+func checkQuestChainRejection(t *testing.T, g *Game, pack, reason string) {
+	t.Helper()
+	before := make(map[int][]NPC)
+	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+		if _, ok := before[want.floor]; ok {
+			continue
+		}
+		npcs := slices.Clone(g.NPCs[want.floor])
+		for i := range npcs {
+			npcs[i].Args = slices.Clone(npcs[i].Args)
+		}
+		before[want.floor] = npcs
+	}
+	enemy := g.Battle.Enemies[540]
+	items, probs := enemy.Items, enemy.ItemProbs
+	added, err := g.RestoreQuestChainSources(pack)
+	if added != 0 || err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("expected rejection %q, added=%d err=%v", reason, added, err)
+	}
+	for floor, npcs := range before {
+		if !reflect.DeepEqual(g.NPCs[floor], npcs) {
+			t.Errorf("floor %d NPCs changed despite rejection", floor)
+		}
 	}
 	for _, id := range questChainGroups {
 		if g.Battle.Groups[id] != nil {
