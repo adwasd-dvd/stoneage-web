@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -48,11 +49,21 @@ type assistHelpFacts struct {
 
 type assistHelpPlan struct {
 	assistHelpFacts
-	items []int
-	shop  *entity
+	retryFeather string // destination key, never a purchase quote
+	items        []int
+	shop         *entity
 }
 
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
+	if p.retryFeather != other.retryFeather {
+		return false
+	}
+	if p.retryFeather != "" && p.FillGold == 0 && other.FillGold == 0 {
+		p.Have = min(p.Have, p.Need)
+		other.Have = min(other.Have, other.Need)
+	}
+	p.QuestKnowledge = p.QuestKnowledge.forRecheck()
+	other.QuestKnowledge = other.QuestKnowledge.forRecheck()
 	return p.shop == other.shop && slices.Equal(p.items, other.items) && reflect.DeepEqual(p.assistHelpFacts, other.assistHelpFacts)
 }
 
@@ -239,7 +250,7 @@ func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 // detail can contain NPC dialogue or other free text.
 func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan {
 	p := assistHelpPlan{assistHelpFacts: assistHelpFacts{
-		QuestKnowledge: w.questKnowledgeFor(e, task.plan.ID), Checkpoint: task.help.checkpoint, Failure: task.reason,
+		QuestKnowledge: w.assistQuestKnowledge(e, task), Checkpoint: task.help.checkpoint, Failure: task.reason,
 		Map: e.floor, At: activities.Point{e.x, e.y}, Attempts: task.help.attempts, Options: []string{"keep", "check"},
 	}}
 	if s := task.gap; s != nil {
@@ -250,6 +261,9 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			return p
 		}
 		if shortfall.Have >= s.Need {
+			if p.QuestKnowledge != nil && p.QuestKnowledge.Caves != nil && strings.HasPrefix(s.Item.Name, "feather:") {
+				p.retryFeather = s.Item.Name
+			}
 			p.Options = append(p.Options, "retry")
 		} else if p.Attempts == 1 {
 			_, order := w.playerGaps(e, []scriptShortfall{shortfall}, nil)
@@ -482,7 +496,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
 				if q.plan.PathReachableNow {
-					detail = "重新寻路已找到通往原目标的路线，可从原步骤继续。"
+					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
 				}
 			case assistReasonNPC:
 				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"

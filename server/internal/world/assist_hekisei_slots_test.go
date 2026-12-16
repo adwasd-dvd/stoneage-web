@@ -40,6 +40,9 @@ func TestHekiseiDepartureBagSlots(t *testing.T) {
 					t.Errorf("floor=%d unexpected step %+v", floor, step)
 					return
 				}
+				if k := w.questKnowledgeFor(e, caveCampaignID); k.Caves.DepartureFreesSlot == stack || k.Caves.StackedDeparture != stack || (!stack && !strings.Contains(k.summary(), "腾出一格")) {
+					t.Errorf("departure advice stack=%t %+v", stack, k.Caves)
+				}
 				if stack {
 					single := proto.AssistScript{ID: "quest:hekisei-cave"}
 					w.describeAssistQuestStep(e, plan, &single)
