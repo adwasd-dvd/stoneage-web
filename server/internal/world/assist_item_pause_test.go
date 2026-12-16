@@ -50,26 +50,30 @@ func TestScript2EquipmentPause(t *testing.T) {
 	}
 }
 
+type equipmentResumeCase struct {
+	name                                string
+	slot                                int
+	loginBefore, loginAfter, ring, drag bool
+}
+
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
-	for _, tc := range []struct {
-		name                          string
-		slot                          int
-		loginBefore, loginAfter, ring bool
-	}{
-		{"same session", data.SlotDeco1, false, false, false},
-		{"relogin", data.SlotDeco1, false, true, false},
-		{"second slot relogin", data.SlotDeco2, false, true, false},
-		{"equip after relogin", data.SlotDeco1, true, false, false},
-		{"second slot between logins", data.SlotDeco2, true, true, false},
-		{"second slot beside ring between logins", data.SlotDeco2, true, true, true},
+	for _, tc := range []equipmentResumeCase{
+		{name: "same session", slot: data.SlotDeco1},
+		{name: "relogin", slot: data.SlotDeco1, loginAfter: true},
+		{name: "second slot relogin", slot: data.SlotDeco2, loginAfter: true, drag: true},
+		{name: "equip after relogin", slot: data.SlotDeco1, loginBefore: true},
+		{name: "second slot between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, drag: true},
+		{name: "second slot beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ring: true, drag: true},
+		{name: "double click beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ring: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkEquipmentResume(t, tc.slot, tc.loginBefore, tc.loginAfter, tc.ring)
+			checkEquipmentResume(t, tc)
 		})
 	}
 }
 
-func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, ring bool) {
+func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
+	equipSlot, loginBefore, loginAfter, ring := tc.slot, tc.loginBefore, tc.loginAfter, tc.ring
 	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
@@ -153,7 +157,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 		relogin(data.EquipSlots)
 	}
 	// Neither dragging nor double-clicking acknowledges the prompt.
-	if equipSlot == data.SlotDeco2 {
+	if tc.drag {
 		w.ItemMove(id, data.EquipSlots, equipSlot)
 	} else {
 		w.ItemUse(id, data.EquipSlots, 0)
@@ -203,7 +207,8 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 			tick(e)
 		}
 		if e.assistTask != task || task.state != "paused" || task.training.step != 3 ||
-			(activities.Point{e.x, e.y}) != to || e.inv[equipSlot] != item {
+			(activities.Point{e.x, e.y}) != to || e.inv[equipSlot] != item ||
+			(ring && e.inv[data.SlotDeco1] != savedRing) {
 			t.Errorf("expected arrival prompt with equipment intact, got %s step %d at %d,%d", task.state, task.training.step, e.x, e.y)
 		}
 	})
