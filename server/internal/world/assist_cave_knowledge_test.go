@@ -143,7 +143,18 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 		e.char.Level = 90
 		e.setEventDone(4)
 		e.setEventDone(42)
-		task := &playerAssistTask{caveCampaign: true, reason: assistReasonPath}
+		task := &playerAssistTask{caveCampaign: true, plan: caveCampaignPlans[1], state: "running"}
+		e.assistTask = task
+		step := w.playerCaveCampaignStep(e, task.plan)
+		if step.Lack == nil {
+			t.Error("expected missing Ruri ticket")
+			return
+		}
+		w.pausePlayerAssistForItem(e, *step.Lack, step.Blocked)
+		if task.gap == nil || task.reason != assistReasonMissingItem {
+			t.Error("expected native item pause")
+			return
+		}
 		first := w.assistHelpPlan(e, task)
 		k := first.QuestKnowledge
 		if k == nil || k.Caves == nil || len(k.Caves.Feathers) != 1 || k.Caves.Feathers[0].Floor != 3400 || k.Caves.Feathers[0].Need != 1 || !strings.Contains(k.summary(), "3400") {
@@ -162,7 +173,7 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 		e.inv[data.EquipSlots+2] = w.newItem(w.game.Items[13046])
 		spare := w.assistHelpPlan(e, task)
 		spare.QuestKnowledge.PastExchange = true
-		if !ready.matches(spare) || spare.QuestKnowledge.Caves.Feathers[0].Have != 2 || !spare.QuestKnowledge.PastExchange {
+		if ready.Have != 1 || spare.Have != 2 || !slices.Contains(ready.Options, "retry") || !ready.matches(spare) || spare.QuestKnowledge.Caves.Feathers[0].Have != 2 || !spare.QuestKnowledge.PastExchange {
 			t.Error("surplus or new evidence changed a valid retry or mutated the snapshot")
 		}
 		spare.FillGold++

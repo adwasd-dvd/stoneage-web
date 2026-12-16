@@ -11,11 +11,12 @@ import (
 // The old player glossary substitutes 漆黑 for 琉璃. Follow the actual
 // campaign and transNeedEvents. A single quest never redirects to a sibling.
 type caveKnowledge struct {
-	Remaining        []string          `json:"remaining"`
-	Action           string            `json:"action,omitempty"`
-	Blocked          bool              `json:"blocked"`
-	Feathers         []caveFeatherFact `json:"feathers,omitempty"`
-	StackedDeparture bool              `json:"stackedDeparture,omitempty"`
+	Remaining          []string          `json:"remaining"`
+	Action             string            `json:"action,omitempty"`
+	Blocked            bool              `json:"blocked"`
+	Feathers           []caveFeatherFact `json:"feathers,omitempty"`
+	DepartureFreesSlot bool              `json:"departureFreesSlot,omitempty"`
+	StackedDeparture   bool              `json:"stackedDeparture,omitempty"`
 }
 type caveFeatherFact struct {
 	Floor   int    `json:"floor"`
@@ -137,6 +138,10 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			c.Feathers = append(c.Feathers, caveFeatherFact{floor, w.assistFloorName(floor), w.contractItemCount(e, want), need})
 		}
 		c.StackedDeparture = w.hekiseiStackShortfall(e, p, step)
+		if flying && p.ID == "hekisei-cave" && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
+			_, ticket := w.playerHeldFeather(e, step.Target.To)
+			c.DepartureFreesSlot = ticket != nil && ticket.count() == 1
+		}
 	}
 	return k
 }
@@ -155,6 +160,8 @@ func (k questKnowledge) caveSummary() string {
 	}
 	if c.StackedDeparture {
 		parts = append(parts, hekiseiStackAdvice)
+	} else if c.DepartureFreesSlot {
+		parts = append(parts, "飞行会腾出一格，到村接任务时需保留两格空位")
 	} else if k.FreeBag < k.NeedFree {
 		parts = append(parts, fmt.Sprintf("该步骤需 %d 格背包空位，当前 %d 格", k.NeedFree, k.FreeBag))
 	}
