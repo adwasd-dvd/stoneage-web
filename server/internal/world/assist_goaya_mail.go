@@ -74,10 +74,13 @@ func (w *World) mailProgress(e *entity) (mailPhase, string) {
 		return 0, "回信已经交付"
 	case e.party != nil:
 		return 0, "请单人进行哥亚山送信"
+	case !w.hasItem(e, 2414):
+		if e.eventDone(6) {
+			return 0, "缺不可思议的贝壳。留一格背包，到卡鲁它那村（71,97）找玛丽娜丝的商人免费补领，再到哥亚山一至六层"
+		}
+		return 0, "缺不可思议的贝壳。可查看哥亚山领宠，接取后到卡鲁它那村（71,97）找玛丽娜丝的商人领取。送信只需随身带一枚，无需先领宠"
 	case e.floor < 20401 || e.floor > 20406 || e.char.Level < 1:
 		return 0, "请先到哥亚山一至六层"
-	case !w.hasItem(e, 2414):
-		return 0, "请带上不可思议的贝壳"
 	}
 	letter, flower, reply := w.countItem(e, 2425), w.countItem(e, 2424), w.countItem(e, 2426)
 	var phase mailPhase
