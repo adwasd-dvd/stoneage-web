@@ -97,8 +97,12 @@ func (w *World) marlonApproachOpen(e *entity, q marlonPreparation) bool {
 	landing := *e
 	landing.floor, landing.x, landing.y = 3400, q.x, q.y
 	door := marlonFirstDoor(w.hasItem(e, 2456))
-	warp, ok := w.game.WarpAt(3400, door.x, door.y)
-	return ok && !w.blockedByGround(3400, door.x, door.y) && warp.ToFloor == door.exitFloor && warp.Free == "" && len(w.aiResidentPath(&landing, door)) != 0
+	return w.marlonExitOpen(&landing, door)
+}
+
+func (w *World) marlonExitOpen(e *entity, door aiWaypoint) bool {
+	warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+	return ok && !w.blockedByGround(e.floor, door.x, door.y) && warp.ToFloor == door.exitFloor && warp.Free == "" && (door.reached(e.x, e.y) || len(w.aiResidentPath(e, door)) != 0)
 }
 
 func (w *World) beginMarlonDeparture(e *entity) bool {
@@ -155,8 +159,13 @@ func (w *World) stepMarlonDeparture(e *entity) bool {
 				continue
 			}
 			e.aiActor.goal = "马伦出发前寄放闲宠"
-			if e.floor == r.circuit.petShopFloor && residentCounter(w.residentPetStorageClerk(e)).reached(e.x, e.y) && !w.marlonApproachOpen(e, q) {
-				return stop("奇喀喀通路受阻，暂停寄放")
+			if e.floor == r.circuit.petShopFloor && residentCounter(w.residentPetStorageClerk(e)).reached(e.x, e.y) {
+				if !w.marlonExitOpen(e, r.circuit.leavePetShop[r.doorOffset]) {
+					return stop("宠物店出口受阻，暂停寄放")
+				}
+				if !w.marlonApproachOpen(e, q) {
+					return stop("奇喀喀通路受阻，暂停寄放")
+				}
 			}
 			stored, why := w.residentPetPoolStep(e, slot)
 			if why != "" {

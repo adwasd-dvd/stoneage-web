@@ -9,7 +9,7 @@ import (
 )
 
 func TestMarlonPreparation(t *testing.T) {
-	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "two-bag", "stacked", "blocked-counter", "blocked-shop", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
+	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "two-bag", "stacked", "blocked-counter", "shop-exit", "second-exit", "blocked-shop", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -111,6 +111,13 @@ func TestMarlonPreparation(t *testing.T) {
 				for i := 0; i < 600 && r.marlonPrep != nil; i++ {
 					now = now.Add(1600 * time.Millisecond)
 					e.stepTokens = 2
+					if e.floor == c.petShopFloor && (mode == "shop-exit" || mode == "second-exit" && len(e.pets.Pool) == 1) {
+						def := g.Items[2844]
+						door := c.leavePetShop[r.doorOffset]
+						if !w.blockedByGround(e.floor, door.x, door.y) {
+							w.putGround(e.floor, door.x, door.y, "item", def.Name, def.Image, &ground{item: w.newItem(def)})
+						}
+					}
 					if (mode == "blocked-landing" || mode == "blocked-hunt") && w.hasItem(e, 13046) ||
 						mode == "blocked-counter" && e.floor == c.petShopFloor ||
 						mode == "blocked-shop" && len(e.pets.Pool) == 2 && e.floor == c.villageFloor {
@@ -143,12 +150,15 @@ func TestMarlonPreparation(t *testing.T) {
 					}
 					w.stepAIResident(e)
 				}
-				if mode == "blocked-counter" || mode == "blocked-shop" {
+				if mode == "blocked-counter" || mode == "blocked-shop" || mode == "shop-exit" || mode == "second-exit" {
 					n := 0
+					if mode == "second-exit" {
+						n = 1
+					}
 					if mode == "blocked-shop" {
 						n = 2
 					}
-					if r.marlon != nil || r.marlonPrep != nil || e.char.Gold != gold-n*fee || len(e.pets.Pool) != n || w.hasItem(e, 13046) {
+					if r.marlon != nil || r.marlonPrep != nil || e.char.Gold != gold-n*fee || !slices.Equal(e.pets.Pool, roster[3:3+n]) || !slices.Equal(e.pets.Pets[3+n:], roster[3+n:]) || w.hasItem(e, 13046) {
 						t.Errorf("blocked door caused spending: %s", a.goal)
 					}
 					return
