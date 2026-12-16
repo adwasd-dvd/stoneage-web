@@ -11,6 +11,11 @@ import (
 )
 
 func TestResidentShinzo(t *testing.T) {
+	t.Run("roundtrip", func(t *testing.T) { testShinzoResident(t, false, false) })
+	t.Run("lostReturn", func(t *testing.T) { testShinzoResident(t, false, true) })
+	t.Run("legacyOutbound", func(t *testing.T) { testShinzoResident(t, true, false) })
+}
+func testShinzoResident(t *testing.T, legacy, lost bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -70,7 +75,7 @@ func TestResidentShinzo(t *testing.T) {
 		e.setEventNow(2)
 		w.addItem(e.inv, w.newItem(w.game.Items[2414]))
 		offer := w.playerFeatherOffer(e, 5000)
-		cost = offer.good.price
+		cost = offer.good.price + w.playerFeatherOffer(e, 2000).good.price
 		if cost <= 0 {
 			t.Error("no offer")
 			return
@@ -103,6 +108,12 @@ func TestResidentShinzo(t *testing.T) {
 			if !advance(w) {
 				return
 			}
+			if e.eventNow(69) {
+				if _, back := w.playerHeldFeather(e, 2000); back == nil {
+					t.Error("accepted before preparing return")
+					return
+				}
+			}
 			if _, item := w.playerHeldFeather(e, 5000); item != nil {
 				break
 			}
@@ -116,6 +127,21 @@ func TestResidentShinzo(t *testing.T) {
 			if e.inv[slot] == nil {
 				e.inv[slot] = w.newItem(w.game.Items[13043])
 			}
+		}
+		if legacy || lost {
+			slot, item := w.playerHeldFeather(e, 2000)
+			if item == nil {
+				t.Error("no return ticket")
+				return
+			}
+			e.inv[slot] = nil
+			e.aiActor.resident.shinzoFareUntil = now.Add(-time.Second)
+			if w.shinzoLeg(e) != "" || w.advanceShinzo(e, shinzoFlight) {
+				t.Error("expired fresh acceptance mistaken for legacy")
+			}
+		}
+		if legacy {
+			delete(e.aiActor.resident.milestones, shinzoPrepared)
 		}
 		w.removeAIActor(e.aiActor)
 	})
@@ -134,6 +160,12 @@ func TestResidentShinzo(t *testing.T) {
 	}
 	p := next.aiActors.profiles[aiCompanionProfiles]
 	e = next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	if lost {
+		if _, ok := e.aiActor.resident.milestones[shinzoPrepared]; !ok || !e.eventNow(69) || next.shinzoLeg(e) != "" || next.advanceShinzo(e, shinzoFlight) || next.residentQuestFeatherCount(e, fordeFeather) != 1 || e.char.Gold != gold-cost {
+			t.Fatal("lost return ticket authorized a flight or charge after rejoin")
+		}
+		return
+	}
 	if !e.eventNow(69) || next.shinzoLeg(e) != shinzoFlight || next.residentQuestFeatherCount(e, fordeFeather) != 1 {
 		t.Fatalf("rejoin active=%v leg=%s tickets=%d position=%d %d,%d gold=%d returning=%v busy=%v low=%v cd=%v", e.eventNow(69), next.shinzoLeg(e), next.residentQuestFeatherCount(e, fordeFeather), e.floor, e.x, e.y, e.char.Gold, e.aiActor.resident.returning, e.busy(), next.belowEncounterHP(e, 65), e.aiActor.resident.nextPetQuest.Sub(now))
 	}
@@ -148,6 +180,30 @@ func TestResidentShinzo(t *testing.T) {
 		t.Fatal("repeat purchase allowed")
 	}
 	e.inv[slot] = held
+	_, back := next.playerHeldFeather(e, 2000)
+	if legacy {
+		if back != nil {
+			t.Fatal("unexpected return ticket")
+		}
+		if !advance(next) || e.assistTask == nil || e.assistTask.training.budget != 0 {
+			t.Fatal("legacy flight must not authorize any spending")
+		}
+		for range 300 {
+			if e.floor == 5000 {
+				break
+			}
+			if !advance(next) {
+				return
+			}
+		}
+		if e.floor != 5000 || e.char.Gold != gold-cost || next.residentQuestFeatherCount(e, fordeFeather) != 0 {
+			t.Fatal("legacy flight missing or charged again")
+		}
+		return
+	}
+	if back == nil {
+		t.Fatal("missing return ticket")
+	}
 	var fought bool
 	expected := gold - cost
 	for range 3000 {
@@ -177,8 +233,45 @@ func TestResidentShinzo(t *testing.T) {
 			t.Fatal("double charged")
 		}
 	}
-	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != "" {
-		t.Errorf("incomplete at %d %d,%d fought=%v", e.floor, e.x, e.y, fought)
+	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != shinzoGrandma {
+		t.Fatalf("incomplete at %d %d,%d fought=%v slots=%d pets=%d remaining=%s", e.floor, e.x, e.y, fought, next.freeBagSlots(e), e.pets.freeCount(), e.aiActor.resident.shinzoFareUntil.Sub(now))
+	}
+	saved := e.pets.Pets
+	for i := range e.pets.Pets {
+		e.pets.Pets[i] = &Pet{TempNo: 1}
+	}
+	if next.shinzoLeg(e) != "" {
+		t.Fatal("full pets allowed")
+	}
+	e.pets.Pets = saved
+
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			e.inv[i] = next.newItem(next.game.Items[13043])
+		}
+	}
+	_, ticket := next.playerHeldFeather(e, 2000)
+	if ticket == nil {
+		t.Fatal("missing return fare")
+	}
+	ticket.Pile = 2
+	if next.shinzoLeg(e) != "" {
+		t.Fatal("stacked ticket would leave no necklace slot")
+	}
+	ticket.Pile = 1
+	if next.shinzoLeg(e) != shinzoGrandma {
+		t.Fatal("single ticket frees a slot")
+	}
+	for range 600 {
+		if e.eventDone(70) {
+			break
+		}
+		if !advance(next) {
+			return
+		}
+	}
+	if e.floor != 2000 || !e.eventDone(70) || !hasShinzoMarefia(e) || next.countItem(e, 19624) != 1 || e.char.Gold != expected || next.shinzoLeg(e) != "" {
+		t.Fatalf("claim failed %d (%d,%d) done=%v gold=%d expected=%d", e.floor, e.x, e.y, e.eventDone(70), e.char.Gold, expected)
 	}
 }
 

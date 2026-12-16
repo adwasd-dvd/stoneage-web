@@ -50,8 +50,15 @@ func (w *World) needsHekiseiHub(e *entity, id string) bool {
 	return len(order) == 0
 }
 
-func (w *World) describeHekiseiHub(e *entity, entry *proto.AssistScript) {
-	if entry.Reason == "" || !w.needsHekiseiHub(e, entry.ID) {
+func (w *World) needsAssistHub(e *entity, id string) bool {
+	if id == shinzoGrandma {
+		return e.aiActor == nil && e.party == nil && e.floor == 5000 && e.eventDone(69) && e.eventNow(70) && !e.eventDone(70) && w.importedAssistRoutes[id].script != nil
+	}
+	return w.needsHekiseiHub(e, id)
+}
+
+func (w *World) describeAssistHub(e *entity, entry *proto.AssistScript) {
+	if entry.Reason == "" || !w.needsAssistHub(e, entry.ID) {
 		return
 	}
 	preview, _, _, gap := w.assistHubPreview(e, entry.ID)
@@ -70,7 +77,7 @@ func (w *World) assistHubRequest(e *entity, req proto.AssistPlanReq, previous *p
 	id := req.Parts[0]
 	reply.Parts = req.Parts
 	reply.Preview.ID = req.PlanID
-	if !w.needsHekiseiHub(e, id) {
+	if !w.needsAssistHub(e, id) {
 		reply.Gap = "当前位置或任务进度不需要回渔村，请重新查看目标"
 		return
 	}
@@ -107,6 +114,10 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 	preview.Native = true
 	preview.Category = "交通"
 	preview.Purpose = "只回渔村，到站后重新核对羽毛和任务进度，由你确认是否继续"
+	if id == shinzoGrandma {
+		preview.Title = "回渔村找愿藏的祖母"
+		preview.Purpose = "只回渔村。到站后选⑧找祖母，留一个宠位和一个道具格。"
+	}
 	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
 		gap = "请先处理货物或会被传送移除的任务道具"
 		return
@@ -203,7 +214,7 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 	q := t.hub
 	safe := e.party == nil && !residentHasFreight(e) && !w.questFeatherWouldDiscardItems(e)
 	if safe && q.item != 0 {
-		safe = !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor && w.needsHekiseiHub(e, q.target)
+		safe = !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor && w.needsAssistHub(e, q.target)
 		if _, item := w.playerHeldFeather(e, fishingVillage); item != nil {
 			safe = safe && item.ID == q.item && (q.shop == 0 || t.boughtFeather)
 		} else {
