@@ -31,18 +31,19 @@ func TestImportedQuestGuide(t *testing.T) {
 		r := e.aiActor.resident
 		l := &residentWorkLedger{Life: e.char.ID}
 		r.workLedger = l
-		for id, guide := range map[string]string{
-			"assa-32f1609ed750": darkChainID,
-			"assa-114cadd8aeaf": "ruri-cave",
-			"assa-d0e242f3bb75": "shinku-cave",
-			"assa-77ca1d09d63c": "hekisei-cave",
-			"assa-3143e36e1501": "hekisei-cave",
-			"assa-935237e0480d": "hekisei-cave",
-			"assa-85a1b7ef8982": "",
+		for _, tc := range []struct{ id, title, guide string }{
+			{"assa-32f1609ed750", "漆黑洞窟转生", darkChainID},
+			{"assa-114cadd8aeaf", "四大3琉璃接任务", "ruri-cave"},
+			{"assa-d0e242f3bb75", "四大5深红接任务", "shinku-cave"},
+			{"assa-77ca1d09d63c", "四大7碧青接任务", "hekisei-cave"},
+			{"assa-3143e36e1501", "四大8碧青1", "hekisei-cave"},
+			{"assa-935237e0480d", "四大9碧青2", "hekisei-cave"},
+			{"assa-85a1b7ef8982", "渔村-碧青", ""},
 		} {
+			id, guide := tc.id, tc.guide
 			p := w.aiActors.scripts[id]
-			if p == nil {
-				t.Errorf("missing %s", id)
+			if p == nil || p.Title != tc.title {
+				t.Errorf("expected %s %s", id, tc.title)
 				continue
 			}
 			want := w.questKnowledgeFor(e, guide)
@@ -50,12 +51,15 @@ func TestImportedQuestGuide(t *testing.T) {
 				t.Errorf("missing guide %s", guide)
 				continue
 			}
-			l.current.Bid.Script = id
+			run := w.newResidentScriptRun(e, p, time.Hour)
+			r.script = run
+			l.current = w.residentCurrentWork(e)
+			r.script = nil
 			if !reflect.DeepEqual(w.actorObservation(e).QuestKnowledge, want) {
 				t.Errorf("ledger %s", id)
 			}
 			l.current = residentWorkItem{}
-			run := w.newResidentScriptRun(e, p, time.Hour)
+
 			r.script = run
 			if run.activityID != "" || !reflect.DeepEqual(w.actorObservation(e).QuestKnowledge, want) {
 				t.Errorf("observation %s %q", id, run.activityID)
