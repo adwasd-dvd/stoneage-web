@@ -148,13 +148,11 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 		preview.Title = "回渔村找愿藏的祖母"
 		preview.Purpose = "只回渔村。到站后选⑧找祖母，留一个宠位和一个道具格。"
 	}
-	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
-		gap = "请先处理货物或会被传送移除的任务道具"
-		return
-	}
 	_, held := w.playerHeldFeather(e, fishingVillage)
 	def := w.itemDef(held)
-	if noWarpFloors[e.floor] {
+	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
+		gap = "请先处理货物或会被传送移除的任务道具"
+	} else if noWarpFloors[e.floor] {
 		gap = "此处禁止使用羽毛"
 	} else if def == nil {
 		offer := w.playerFeatherOffer(e, fishingVillage)
@@ -242,13 +240,13 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 		return true
 	}
 	q := t.hub
-	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil && !residentHasFreight(e) && !w.questFeatherWouldDiscardItems(e)
+	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil
 	// Intermediate maps on a free route may have different shops.
 	if safe && q.item == 0 && q.target != shinzoGrandma {
 		safe = w.caveHubEligible(e, q.target, q.leg)
 	}
 	if safe && q.item != 0 {
-		safe = !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor
+		safe = !residentHasFreight(e) && !w.automaticWarpBlocked(e) && !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor
 		if slot, item := w.playerHeldFeather(e, fishingVillage); item != nil {
 			safe = safe && item.ID == q.item && (q.shop == 0 || t.boughtFeather)
 			// A newly bought return ticket may occupy the last slot. Only

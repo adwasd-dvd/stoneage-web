@@ -94,7 +94,7 @@ func (w *World) residentFreightFeatherShop(village int) *entity {
 
 func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreightStop) (residentFreightShuttle, shopGood, shopGood) {
 	r := e.aiActor.resident
-	if r.pendingFreightRetirement() || r.credit.FreightStake > 0 || r.freightAccount.ShuttleLegs > 0 ||
+	if w.automaticWarpBlocked(e) || r.pendingFreightRetirement() || r.credit.FreightStake > 0 || r.freightAccount.ShuttleLegs > 0 ||
 		w.residentFreightFeatherShop(home.circuit.villageFloor) == nil || w.residentFreightFeatherShop(away.circuit.villageFloor) == nil {
 		return residentFreightShuttle{}, shopGood{}, shopGood{}
 	}
@@ -187,7 +187,7 @@ func (w *World) startResidentFreightShuttle(e *entity, home, away *residentFreig
 
 func (w *World) restockResidentShuttleFeather(e *entity, stop *residentFreightStop) bool {
 	r := e.aiActor.resident
-	if r.pendingFreightRetirement() || r.freightAccount.ShuttleLegs == 0 || w.residentFreightFeatherSlot(e, stop) >= 0 {
+	if w.automaticWarpBlocked(e) || r.pendingFreightRetirement() || r.freightAccount.ShuttleLegs == 0 || w.residentFreightFeatherSlot(e, stop) >= 0 {
 		return false
 	}
 	shop := w.residentFreightFeatherShop(stop.circuit.villageFloor)

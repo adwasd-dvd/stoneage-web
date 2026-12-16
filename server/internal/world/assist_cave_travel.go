@@ -13,6 +13,8 @@ func (w *World) questFeatherWouldDiscardItems(e *entity) bool {
 	return w.hasItem(e, 2609) || w.hasItem(e, 2704)
 }
 
+const automaticWarpAdvice = "本人或队员携带任务麦克风或货物，请先处理再飞行"
+
 const freightFeatherAdvice = "携货时任务辅助不会使用羽毛，请先交货再继续。"
 
 func (w *World) protectPlayerQuestFeather(e *entity, step activities.Step) activities.Step {
@@ -24,8 +26,11 @@ func (w *World) protectPlayerQuestFeather(e *entity, step activities.Step) activ
 		return step
 	}
 	if step.Blocked == "" && (step.Target.Action == caveDepartureFeather || step.Target.Action == "feather") &&
-		w.questFeatherWouldDiscardItems(e) {
-		step.Blocked = "羽毛飞行会移除其他任务物品，请先处理这些物品或自行到达目的地后继续"
+		w.automaticWarpBlocked(e) {
+		step.Blocked = automaticWarpAdvice
+		if w.questFeatherWouldDiscardItems(e) {
+			step.Blocked = "羽毛飞行会移除其他任务物品，请先处理这些物品或自行到达目的地后继续"
+		}
 	}
 	return step
 }

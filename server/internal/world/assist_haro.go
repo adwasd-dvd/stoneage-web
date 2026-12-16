@@ -52,7 +52,7 @@ func (w *World) haroProgress(e *entity) (haroPhase, string) {
 	switch {
 	case e.eventDone(1):
 		return 0, "已完成村庄小姑娘的委托"
-	case e.party != nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e):
+	case e.party != nil || (!(haroInVillage(e) && w.hasItem(e, 2401)) && (residentHasFreight(e) || w.automaticWarpBlocked(e))):
 		return 0, "请先离队并处理货物与传送会丢失的物品"
 	case e.eventNow(87) || e.eventDone(87) && !w.hasItem(e, 20122):
 		return 0, "盐矿任务也使用香草，请手动确认用途"

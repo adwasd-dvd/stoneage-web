@@ -28,7 +28,7 @@ func (w *World) planMarlonDeparture(e *entity) (marlonPreparation, bool) {
 	var q marlonPreparation
 	if !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.busy() || c == nil || (e.floor != c.villageFloor && (r.marlonPrep == nil || e.floor != c.petShopFloor)) ||
 		r.marlon != nil || r.captureStorage != nil || r.nativeRouteID != "" || r.trainingRoute != nil ||
-		e.bus != nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) || noWarpFloors[c.villageFloor] ||
+		e.bus != nil || residentHasFreight(e) || w.automaticWarpBlocked(e) || noWarpFloors[c.villageFloor] ||
 		e.char.Level < 30 || e.char.Charm < 50 || w.now().Before(r.nextTravel) || w.now().Before(r.nextMarlon) {
 		return q, false
 	}

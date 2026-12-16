@@ -409,6 +409,9 @@ var residentFusionVillages = []int{fishingVillage, 4000, 7000}
 // cheapest one its own village's shops sell (every village sells feathers
 // to the others, and one back to itself).
 func (w *World) residentFusionFeather(e *entity) (village, slot int, offer residentSupplyPurchase) {
+	if w.automaticWarpBlocked(e) {
+		return 0, -1, residentSupplyPurchase{}
+	}
 	c := e.aiActor.resident.circuit
 	for _, v := range residentFusionVillages {
 		if w.residentFusionNPC(v) == nil {

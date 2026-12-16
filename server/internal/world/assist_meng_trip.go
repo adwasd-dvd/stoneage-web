@@ -63,6 +63,14 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" || a.GoldBudget > w.residentDiscretionaryGold(e) {
 		return none, 0
 	}
+	// Keep an active commission ahead of fresh departures. An
+	// unprepared new hunt should not displace a viable Shinzo route.
+	if !e.eventNow(9) {
+		if !w.residentHuntEquipped(e) || e.eventNow(69) || e.eventNow(70) {
+			return a, 3
+		}
+		return a, 4.5
+	}
 	return a, 6
 }
 
@@ -280,7 +288,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		stop("请重新确认梦德路线")
 		return
 	}
-	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		for _, leg := range m.legs {
 			if leg.route.Action == "feather" {
 				stop(w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked)

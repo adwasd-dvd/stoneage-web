@@ -208,7 +208,7 @@ func TestHaroRouteGuards(t *testing.T) {
 		e.char.Gold = 5000
 		a, _ := w.haroEntry(e)
 		command := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: a.GoldBudget}
-		for _, change := range []string{"balance", "salt", "replacement", "powder", "ingredients", "script", "budget", "full", "stock"} {
+		for _, change := range []string{"wares", "balance", "salt", "replacement", "powder", "ingredients", "script", "budget", "full", "stock"} {
 			e.char.Gold = 5000
 			e.clearEvent(87)
 			e.inv = &inventory{}
@@ -220,6 +220,8 @@ func TestHaroRouteGuards(t *testing.T) {
 			}
 			original := doc.npc
 			switch change {
+			case "wares":
+				w.addItem(e.inv, w.newItem(g.Items[1528]))
 			case "balance":
 				e.char.Gold = 1999
 			case "salt":
