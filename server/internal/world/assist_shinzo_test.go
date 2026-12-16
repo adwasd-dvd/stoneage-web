@@ -80,7 +80,7 @@ func TestShinzoJourney(t *testing.T) {
 		t.Fatal("missing", key)
 	}
 	panel(shinzoGate, "缺护身符")
-	panel(shinzoJade, "还没有黑玉")
+	panel(shinzoJade, "交黑玉后")
 	panel(shinzoHelp, "帮打")
 	walk(shinzoStart, 2000, 50, 49)
 	talk("event69_3", 2000, 50, 48)
@@ -213,5 +213,74 @@ func TestShinzoJourney(t *testing.T) {
 	})
 	if exCount(w, id, 19623) != 0 {
 		t.Fatal("jade not turned in")
+	}
+
+	panel(shinzoJade, "已交黑玉，再和新藏")
+	panel(shinzoExit, "再和新藏")
+	talk("event69_4", 30602, 47, 23)
+	w.Do(func() {
+		if !w.players[id].eventDone(69) || !w.players[id].eventNow(70) {
+			t.Error("missing final dialogue")
+		}
+	})
+	panel(shinzoExit, "祖母")
+	walk(shinzoExit, 5000, 45, 41)
+}
+
+// A helper may be left in the original room, or travel with the winner.
+// Neither route should require the leader's quest or consume an item.
+func TestShinzoHelperExit(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, tc := range []struct {
+		key      string
+		floor, y int
+	}{{shinzoReturn, 30605, 10}, {shinzoJade, 30607, 11}} {
+		t.Run(tc.key, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "froghelper", tc.floor, 7, tc.y)
+			cl := &fakeClient{}
+			id := int(c.ID)
+			w.Enter(c, cl)
+			var gold int
+			var bag string
+			w.Do(func() {
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				e := w.players[id]
+				e.char.Level = 100
+				entry := proto.AssistScript{ID: tc.key}
+				w.describeShinzo(e, &entry)
+				if !strings.Contains(entry.Purpose, "帮打") || strings.Contains(entry.Purpose, "接委托") {
+					t.Errorf("helper hint: %s", entry.Purpose)
+				}
+				e.setEventNow(69)
+				w.describeShinzo(e, &entry)
+				if !strings.Contains(entry.Purpose, "帮打") || !strings.Contains(entry.Purpose, "⑦") {
+					t.Errorf("helper with quest: %s", entry.Purpose)
+				}
+				setFlag(&e.char.NowEvents, 69, false)
+				gold, bag = e.char.Gold, e.inv.String()
+				w.Rules.EncounterRate = 0
+			})
+			if t.Failed() {
+				return
+			}
+			runAntelopeWalk(t, w, id, gold, tc.key, 30602, 47, 24, 0)
+			if t.Failed() {
+				return
+			}
+			runAntelopeWalk(t, w, id, gold, shinzoExit, 5000, 45, 41, 0)
+			w.Do(func() {
+				e := w.players[id]
+				if e.inv.String() != bag || e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) {
+					t.Error("helper inventory or quest changed")
+				}
+			})
+		})
 	}
 }

@@ -167,7 +167,7 @@ func TestResidentShinzo(t *testing.T) {
 				t.Fatalf("battle ended at %d", e.floor)
 			}
 		}
-		if e.eventNow(70) {
+		if e.eventNow(70) && e.eventDone(69) && e.floor == 5000 && e.assistTask == nil {
 			break
 		}
 		if !advance(next) {
@@ -177,7 +177,46 @@ func TestResidentShinzo(t *testing.T) {
 			t.Fatal("double charged")
 		}
 	}
-	if !fought || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != "" {
+	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != "" {
 		t.Errorf("incomplete at %d %d,%d fought=%v", e.floor, e.x, e.y, fought)
 	}
+}
+
+func TestResidentShinzoExitRejoin(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 266, 284)
+		e.setEventDone(4)
+		e.setEventDone(69)
+		e.setEventNow(70)
+		visitedHouse := false
+		for range 500 {
+			e.stepTokens = StepBurst
+			visitedHouse = visitedHouse || e.floor == 30600
+			if e.floor == 5000 {
+				break
+			}
+			if w.shinzoLeg(e) != shinzoExit || !w.advanceShinzo(e, shinzoExit) {
+				t.Errorf("return stalled on %d (%d,%d)", e.floor, e.x, e.y)
+				return
+			}
+		}
+		if !visitedHouse || e.floor != 5000 || !e.eventDone(69) || !e.eventNow(70) {
+			t.Errorf("failed return on %d (%d,%d)", e.floor, e.x, e.y)
+		}
+	})
 }

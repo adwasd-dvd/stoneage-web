@@ -8,6 +8,7 @@ import (
 )
 
 const (
+	shinzoExit   = "shinzo-walk-ford"
 	shinzoJade   = "shinzo-jade-return"
 	shinzoStart  = "shinzo-grandfather"
 	shinzoFord   = "shinzo-ford-kui"
@@ -26,6 +27,14 @@ func (w *World) withShinzoWalks(programs []*activities.Script) []*activities.Scr
 	add := w.classicWalkBuilder(&programs, "找新藏 · ", "精灵王后传，渔村祖父和福村至库伊原生出口")
 	add(shinzoStart, "① 渔村找祖父", 2000, []classicWalkPoint{{64, 58, 0}, {50, 49, 0}})
 	add(shinzoFord, "② 福村找库伊", 5000, fordToKui())
+	for _, p := range programs {
+		if p.ID == shinzoFirst && p.Floor == 30601 && p.Unavailable == "" {
+			if path := w.shinzoExitPath(p); len(path) > 0 {
+				add(shinzoExit, "⑦ 新藏处出洞回福村", 30602, path)
+			}
+			break
+		}
+	}
 	// The battle moves the winner to a different copy of the room.
 	// Both south exits meet at the same tile on the fourth floor.
 	for _, p := range programs {
@@ -38,6 +47,40 @@ func (w *World) withShinzoWalks(programs []*activities.Script) []*activities.Scr
 		break
 	}
 	return programs
+}
+
+// Reverse only the original walking segment. The gate has a separate
+// public exit. Never replay a dialogue or charge for the return journey.
+func (w *World) shinzoExitPath(p *activities.Script) []classicWalkPoint {
+	route, err := w.compileScript2Route(p, nil)
+	if err != nil || route.Destination.Floor != 30602 || route.Destination.At != (activities.Point{47, 24}) {
+		return nil
+	}
+	var path []classicWalkPoint
+	floor := 30602
+	for _, step := range slices.Backward(route.Steps) {
+		switch step.Action {
+		case activities.RouteWalk:
+			if step.Floor != floor {
+				return nil
+			}
+			path = append(path, classicWalkPoint{step.At[0], step.At[1], 0})
+		case activities.RouteWarp:
+			if floor != 30602 || step.Floor != 30601 || step.At != (activities.Point{11, 58}) || step.To != 30602 {
+				return nil
+			}
+			path = append(path, classicWalkPoint{95, 54, 30601})
+			floor = 30601
+		default:
+			return nil
+		}
+	}
+	if floor != 30601 {
+		return nil
+	}
+	return append(path, classicWalkPoint{86, 34, 30606}, classicWalkPoint{0, 6, 300},
+		classicWalkPoint{266, 287, 30600}, classicWalkPoint{14, 8, 0}, classicWalkPoint{16, 15, 0}, classicWalkPoint{15, 21, 300},
+		classicWalkPoint{276, 296, 0}, classicWalkPoint{278, 313, 0}, classicWalkPoint{279, 334, 0}, classicWalkPoint{289, 346, 0}, classicWalkPoint{285, 366, 0}, classicWalkPoint{277, 380, 0}, classicWalkPoint{274, 397, 0}, classicWalkPoint{268, 414, 0}, classicWalkPoint{263, 417, 5000}, classicWalkPoint{45, 41, 0})
 }
 
 func (w *World) shinzoJadeWalk(p *activities.Script) []classicWalkPoint {
@@ -95,26 +138,57 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		if w.countItem(e, 19621) == 0 {
 			hint = "缺护身符，先找库伊老爷爷（15,10）领取再出发。"
 		}
+		hint += " 每人单独进洞，进洞后再组队。"
 	case shinzoFirst:
 		title, hint = "④ 进洞找新藏", "找新藏（47,23）领取金珠后再去挑战蛙王。"
 		if w.countItem(e, 19622) > 0 {
 			hint = "已有金珠，可去挑战里昂蛙王。"
 		}
 	case shinzoBoss:
-		title, hint = "⑤ 新藏到里昂蛙王", "手动挑战。胜利后找蛙王用金珠换黑玉，在地图 30607 选战后返程。"
+		title, hint = "⑤ 新藏到里昂蛙王", "持金珠者当队长，手动挑战。胜利后找蛙王用金珠换黑玉，在地图 30607 选战后返程。"
 	case shinzoJade:
-		title, hint = "⑥ 战后带黑玉回新藏", "回到新藏（47,23）处交黑玉。"
-		if w.countItem(e, 19623) == 0 {
+		title, hint = "⑥ 战后回新藏", "交黑玉后再和新藏说一次话，完成委托。"
+		if w.countItem(e, 19623) == 0 && w.countItem(e, 19622) > 0 {
 			hint = "还没有黑玉，先在这里与蛙王对话，用金珠换黑玉。"
+		}
+		if e.floor == 30607 && w.countItem(e, 19623) == 0 && w.countItem(e, 19622) == 0 {
+			hint = "帮打者无需换玉。走到新藏处后可用⑦步行出洞。"
+		}
+	case shinzoExit:
+		title, hint = "⑦ 新藏处出洞回福村", "从新藏身旁步行回福尔德村，不用羽毛。"
+		if e.eventNow(70) && !e.eventDone(69) {
+			hint = "离开前再和新藏对话一次，完成找新藏的委托。" + hint
+		}
+		if e.eventDone(69) && e.eventNow(70) {
+			hint += " 下一步回渔村找愿藏的祖母（49,47），留一个宠位和一个道具格。"
 		}
 	case shinzoReturn:
 		title, hint = "备用 · 从地图 30605 返回新藏处", "带黑玉找新藏（47,23）对话。"
+		if w.countItem(e, 19622) == 0 && w.countItem(e, 19623) == 0 {
+			if e.floor != 30605 {
+				hint = "帮打者可从战前地图走回新藏处，再选⑦出洞。"
+			} else {
+				hint = "帮打者留在战前地图时，先走回新藏处，再选⑦步行回福村。"
+			}
+		} else if w.countItem(e, 19623) == 0 {
+			hint = "尚未取得黑玉。若要完成委托，先持金珠挑战蛙王，胜利后换黑玉。"
+		}
 	case shinzoHelp:
-		title, hint = "帮打 · 进洞直达里昂蛙王", "跳过新藏，仅供帮打。自己做任务请先找新藏领金珠。"
+		title, hint = "帮打 · 进洞直达里昂蛙王", "跳过新藏，帮打者到蛙王旁加入持金珠者的队伍。自己做任务请先找新藏领金珠。"
 	default:
 		return
 	}
-	if entry.ID != shinzoStart && entry.ID != shinzoHelp && !e.eventNow(69) && !e.eventDone(69) {
+	if entry.ID == shinzoReturn || entry.ID == shinzoJade {
+		if e.eventNow(70) && !e.eventDone(69) {
+			hint = "已交黑玉，再和新藏对话一次，完成委托后再出洞。"
+		} else if e.eventDone(69) {
+			hint = "委托已完成，回到新藏处后选⑦步行回福村。"
+		}
+		if e.isFollower() {
+			hint += " 跟队时由队长带路，单独出发请先离队。"
+		}
+	}
+	if entry.ID != shinzoReturn && entry.ID != shinzoStart && entry.ID != shinzoHelp && entry.ID != shinzoExit && entry.ID != shinzoJade && !e.eventNow(69) && !e.eventDone(69) {
 		hint = "成人礼后先到渔村找祖父（50,48）接委托。" + hint
 	}
 	entry.Title = "找新藏 · " + title
