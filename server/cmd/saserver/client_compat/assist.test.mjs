@@ -2849,3 +2849,26 @@ test("SOT C prize shows the current cost or blocker without suggesting another w
   row.reason = "领奖前请留一个宠物空位";
   assert.equal(group().hint, row.reason);
 });
+
+test("Yam axe offers a walking round trip alongside the two-feather goal", () => {
+  const ids = ["quest:yam-axe", "s2-1f6dc5a293e1-p147", "yam-out", "yam-back", "yam-local", "s2-1f6dc5a293e1", "s2-1f6dc5a293e1-p109"];
+  const rows = ids.map(id => ({ id, category: "任务", title: id, native: true, reason: "缺羽毛" })).reverse();
+  const group = taskChoices(rows).find(g => g.title === "亚姆亚姆的斧头");
+  assert.equal(group.target, ids[0]);
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /霍特尔、卡坦羽毛各一张.*步行.*再和马提对话拿感谢信/);
+  assert.equal(filterScriptCatalog(rows, "改良斧头", "任务", true).length, ids.length);
+  const manual = taskChoices(rows.slice(0, -1)).find(g => g.title === group.title);
+  assert.equal(manual.target, "");
+  assert.match(manual.hint, /手动对话，无需羽毛/);
+  const onlyGoal = taskChoices([rows.at(-1)]).find(g => g.title === group.title);
+  assert.match(onlyGoal.hint, /羽毛各一张/);
+  assert.doesNotMatch(onlyGoal.hint, /步行|①/);
+  for (const missing of ids.slice(1, 4)) {
+    for (const list of [rows, rows.slice(0, -1)]) {
+      const partial = taskChoices(list.filter(r => r.id !== missing)).find(g => g.title === group.title);
+      assert.match(partial.hint, /步行段不全/);
+      assert.doesNotMatch(partial.hint, /①|②|③|无需羽毛/);
+    }
+  }
+});

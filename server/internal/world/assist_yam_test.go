@@ -219,3 +219,52 @@ func TestYamRejoin(t *testing.T) {
 		}
 	})
 }
+
+func TestYamWalks(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	checkSharedRoutes(t, path, map[string]int{yamStart: 1400, yamShop: 1302, yamShopExit: 1300, "yam-out": 1300, "yam-back": 1400, "yam-local": 1300}, false, 200*time.Millisecond)
+	w, db, _ := setup(t)
+	c := newChar(t, db, "yamwalker", 1400, 70, 101)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	var gold int
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+		}
+		w.Rules.EncounterRate = 0
+		e := w.players[id]
+		gold = e.char.Gold
+		e.inv = &inventory{}
+	})
+	walk := classicWalkReplay(t, w, id, gold)
+	yam := npcAt(t, w, 1400, 69, 89, "亚姆亚姆")
+	mati := npcAt(t, w, 1300, 18, 42, "马提")
+	talk := func(n *entity) { cl.take(); w.Talk(id, n.id); answerWindows(w, cl, id, n, cl.take()) }
+	walk(yamStart, 1400, 69, 90)
+	talk(yam)
+	if exCount(w, id, 2416) != 1 {
+		t.Fatal("no axe")
+	}
+	walk("yam-out", 1300, 18, 43)
+	talk(mati)
+	if exCount(w, id, 2416) != 0 {
+		t.Fatal("axe not delivered")
+	}
+	talk(mati)
+	if exCount(w, id, 2423) != 1 {
+		t.Fatal("no letter")
+	}
+	walk("yam-back", 1400, 69, 90)
+	talk(yam)
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventDone(3) || !e.eventDone(5) || w.countItem(e, 2423) != 0 || w.countItem(e, 2448) != 1 || e.char.Gold != gold {
+			t.Error("wrong delivery or charge")
+		}
+	})
+}
