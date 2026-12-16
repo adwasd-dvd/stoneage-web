@@ -37,8 +37,20 @@ func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan || i
 
 const yamPlan = "yam-axe"
 
+// Keep hand-ins between goals even before a reconnected resident scores
+// the next task. The bracelet, flute and random rewards are not hand-ins.
+func mailHandIn(id int) bool {
+	switch id {
+	case 2424, 2425, 2426: // Goaya flower and both letters
+		return true
+	case 2486, 2487, 2488: // Chikaka flower, mother's hair ornament and reply
+		return true
+	}
+	return false
+}
+
 func deliveryQuestItem(id int) bool {
-	return id == 2446 || id == 2447 || id == 2449 || id == 2416 || id == 2423 || id == 2687 || id == 2697
+	return mailHandIn(id) || id == 2446 || id == 2447 || id == 2449 || id == 2416 || id == 2423 || id == 2687 || id == 2697
 }
 
 var residentYamScript = activities.Script{
