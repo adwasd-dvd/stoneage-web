@@ -41,9 +41,19 @@ func TestSOTDOutdoor(t *testing.T) {
 		{sotDSaFinal, 12, 1000, 92, 99, 100, 74, 490, true},
 		{sotDPrizeReturn, 13, 100, 74, 490, 2000, 87, 116, false},
 	} {
-		t.Run(tc.id, func(t *testing.T) {
+		// SQLite treats # in a file URI as a fragment. Duplicate subtest names
+		// would put #01 before the random suffix in t.TempDir().
+		mode := "reload"
+		if tc.pause {
+			mode = "pause"
+		}
+		t.Run(tc.id+"-"+mode, func(t *testing.T) {
 			g := testWorldGame(t)
-			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "outdoor.db"))
+			dir := t.TempDir()
+			if strings.Contains(dir, "#") {
+				t.Fatal("ambiguous SQLite path")
+			}
+			db, err := store.OpenSQLite(filepath.Join(dir, "outdoor.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
