@@ -51,11 +51,11 @@ func TestSOTDAutonomous(t *testing.T) {
 				case "bridge", "wild":
 					items = append(items, 13070)
 				case "shop":
-					items = append(items, 13072)
+					items = append(items, 13072, 13042)
 				case "Sa":
 					items = append(items, 13072, 13061)
 				case "flight":
-					items = append(items, 13072, 13070, 13070, 13061)
+					items = append(items, 13072, 13070, 13070, 13061, 13062, 13042)
 				}
 				for _, id := range items {
 					w.addItem(e.inv, w.newItem(g.Items[id]))

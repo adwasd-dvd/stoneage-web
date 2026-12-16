@@ -128,14 +128,19 @@ func checkSOTCaveSave(t *testing.T, w *World, e *entity, step int) {
 
 func continueSOTCaves(t *testing.T, w *World, e *entity, path string) {
 	t.Helper()
-	for _, step := range []int{8, 9} {
+	fly := countItem(e, 13062) > 0
+	gold := e.char.Gold
+	for _, step := range []int{8, 9, 10} {
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Fatal(err)
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		walk := map[int]string{8: sotDEighth, 9: sotDNinth}[step]
+		walk := map[int]string{8: sotDEighth, 9: sotDNinth, 10: sotDTenth}[step]
+		if step == 10 && fly {
+			walk = sotDMarina
+		}
 		seen := false
 		for tick := 0; tick < 3000; tick++ {
 			now = now.Add(300 * time.Millisecond)
@@ -168,5 +173,8 @@ func continueSOTCaves(t *testing.T, w *World, e *entity, path string) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 		checkSOTCaveSave(t, w, e, step)
+		if step == 10 && (e.char.Gold != gold-boolInt(fly)*2000 || countItem(e, 13042) != 1 || countItem(e, 13062) != boolInt(fly)) {
+			t.Fatalf("D10 cost fly=%t gold=%d/%d single=%d group=%d", fly, gold, e.char.Gold, countItem(e, 13062), countItem(e, 13042))
+		}
 	}
 }
