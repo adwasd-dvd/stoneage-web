@@ -2378,5 +2378,8 @@ test("mouse quest groups the six old walks under a single resumable goal", () =>
   const group = groups.find(g => g.title === "偷吃粮食的老鼠");
   assert.equal(group.target, id);
   for (const route of routes) assert.equal(group.choices.get(route), "带路");
-  assert.ok(groups.some(g => g.title === "6.0 任务" && g.choices.has(id)));
+  const folder = groups.find(g => g.title === "6.0 任务");
+  assert.equal(folder.choices.get(id), "目标");
+  assert.doesNotMatch(folder.label, /带路/);
+  assert.match(folder.hint, /按任务进度继续/);
 });

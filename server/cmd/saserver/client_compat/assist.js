@@ -629,13 +629,14 @@ export function taskChoices(catalog, handoffs = []) {
     if (!path) continue;
     const title = path[0] === "MM" ? "MM · " + path[1] : path[1];
     if (!folders.has(title)) folders.set(title, new Map());
-    folders.get(title).set(entry.id, compassParts.includes(entry.id) ? "单段" : "带路");
+    folders.get(title).set(entry.id, entry.id === "quest:jiajia-mouse" ? "目标" : compassParts.includes(entry.id) ? "单段" : "带路");
   }
   return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
     .map(([title, choices]) => {
-      const mixed = [...choices.values()].includes("单段");
+      const goal = choices.has("quest:jiajia-mouse");
+      const mixed = goal || [...choices.values()].includes("单段");
       const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
-      const hint = mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
+      const hint = goal ? "选「目标」按任务进度继续，选「带路」只走对应路段。交付前请核对所需物品。" : mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
         "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。";
       return { title, choices, label, target: "", hint };
     }));
