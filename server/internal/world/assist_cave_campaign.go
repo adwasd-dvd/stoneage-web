@@ -100,8 +100,9 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 	// EntryFeathers covers the NPC's requirements. Include the flight to
 	// that NPC only while it is the current leg. Hekisei already lists it.
 	floors := plan.EntryFeathers
-	if (step.Target.Action == caveDepartureFeather || step.Target.Action == "feather") &&
-		step.Target.To == plan.StartFeather && plan.StartFeather != 0 && !slices.Contains(floors, plan.StartFeather) {
+	flying := (step.Target.Action == caveDepartureFeather || step.Target.Action == "feather") &&
+		step.Target.To == plan.StartFeather && plan.StartFeather != 0
+	if flying && !slices.Contains(floors, plan.StartFeather) {
 		floors = append([]int{plan.StartFeather}, floors...)
 	}
 	var held, missing, required []string
@@ -132,6 +133,26 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 			entry.Progress += " · "
 		}
 		entry.Progress += "已有：" + strings.Join(held, "、")
+	}
+	// Each missing Shinku destination takes one slot. Flying spends the
+	// first matching feather but only an unstacked ticket frees its slot.
+	if flying && plan.ID == "shinku-cave" && e.aiActor == nil {
+		free := w.freeBagSlots(e) - len(missing)
+		if _, ticket := w.playerHeldFeather(e, plan.StartFeather); ticket == nil || ticket.count() == 1 {
+			free++
+		}
+		for _, stage := range plan.Stage {
+			if stage.Phase != "accept" {
+				continue
+			}
+			if short := stage.FreeBag - free; short > 0 {
+				if entry.Progress != "" {
+					entry.Progress += " · "
+				}
+				entry.Progress += fmt.Sprintf("深红接任务要留 %d 格背包空位，算上补票和飞行，建议出发前再腾 %d 格", stage.FreeBag, short)
+			}
+			break
+		}
 	}
 	if step.Lack != nil && strings.HasPrefix(step.Lack.Name, "feather:") && len(missing) > 0 {
 		entry.Reason = "还缺精灵羽毛：" + strings.Join(missing, "、") + "，单人或集体均可"
