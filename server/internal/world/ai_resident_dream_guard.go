@@ -48,6 +48,10 @@ func (w *World) dreamGuardRisk(e, n *entity) string {
 	if loss.losses >= 2 && !w.residentTrainingLoadout(e).improvesOn(loss.build) {
 		return "两次挑战卡卡金宝失利，先提升装备或战宠再试"
 	}
+	return w.guardAttackRisk(e, n, "卡卡金宝")
+}
+
+func (w *World) guardAttackRisk(e, n *entity, name string) string {
 	bd := w.game.Battle
 	if bd == nil {
 		return ""
@@ -71,7 +75,7 @@ func (w *World) dreamGuardRisk(e, n *entity) string {
 		incoming += arena.EstimateNormalHit(guardian, player)
 	}
 	if incoming*turns > 2*player.HP {
-		return fmt.Sprintf("挑战卡卡金宝预计需 %d 回合，当前耐久不足，先补给或提升战力", turns)
+		return fmt.Sprintf("挑战%s预计需 %d 回合，当前耐久不足，先补给或提升战力", name, turns)
 	}
 	return ""
 }
