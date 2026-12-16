@@ -452,11 +452,18 @@ func TestSOTClinicQuote(t *testing.T) {
 		w.floors[1205][other.id] = &other
 		defer delete(w.floors[1205], other.id)
 		e.aiActor.resident.credit.Principal = 4900
-		if w.sotCCanTreat(e, n) {
+		if health, _ := w.sotCTreatment(e, n); health {
 			t.Error("borrowed funds")
 		}
+		pet := w.petAt(e, e.pets.Battle)
+		pet.HP = w.petMaxHP(pet) / 2
+		e.char.HP = hp * 95 / 100
+		if !w.stepSOTCClinic(e) || e.char.Gold != 5000 || pet.HP != w.petMaxHP(pet) || e.char.HP != hp*95/100 {
+			t.Error("free pet recovery")
+		}
+		e.char.HP = hp * 8 / 10
 		e.aiActor.resident.credit.Principal = 0
-		if !w.stepSOTCClinic(e) || e.char.Gold != 4865 || e.char.HP != hp || !sotCHolds(e, 9) {
+		if !w.stepSOTCClinic(e) || e.char.Gold != 4865 || e.char.HP != -1 || !sotCHolds(e, 9) {
 			t.Errorf("treatment gold=%d hp=%d/%d", e.char.Gold, e.char.HP, hp)
 		}
 	})

@@ -1489,20 +1489,20 @@ func (w *World) residentClinic(e *entity) {
 		if n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
 			continue
 		}
-		w.residentClinicAt(e, n)
+		health, energy := w.residentClinicTreatment(e, n)
+		w.residentClinicAt(e, n, health, energy)
 		return
 	}
 }
 
 // Keep the NPC used for a quoted treatment through the actual payment.
-func (w *World) residentClinicAt(e, n *entity) {
+func (w *World) residentClinicAt(e, n *entity, healHealth, healEnergy bool) {
 	if n == nil || n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
 		return
 	}
 	if w.residentNeedsClinic(e) {
 		hp, _ := w.maxHPMP(e)
 		oldHP, oldGold := e.char.HP, e.char.Gold
-		healHealth, healEnergy := w.residentClinicTreatment(e, n)
 		if healHealth || healEnergy {
 			choice := healAll
 			switch {

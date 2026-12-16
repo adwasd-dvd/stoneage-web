@@ -67,15 +67,16 @@ func (w *World) sotCClinicNurse() *entity {
 
 // C6 can leave an otherwise ready resident too hurt to challenge the
 // bridge guard. Rejoin the previous checker using Kuruku's own hospital.
-func (w *World) sotCCanTreat(e, n *entity) bool {
+func (w *World) sotCTreatment(e, n *entity) (health, pets bool) {
 	if n == nil {
-		return false
+		return false, false
 	}
-	health, energy := w.residentClinicTreatment(e, n)
-	if (health || energy) && healerCost(e, n, health, energy) > e.char.Gold-e.aiActor.resident.credit.Principal {
-		return false
-	}
-	return health || w.petsHurt(e)
+	hp, _ := w.maxHPMP(e)
+	// Pet recovery is free even when the resident cannot pay for HP.
+	pet := w.petAt(e, e.pets.Battle)
+	pets = pet != nil && pet.HP*10 < w.petMaxHP(pet)*9
+	health = e.char.HP >= 0 && e.char.HP*10 < hp*9 && healerCost(e, n, true, false) <= e.char.Gold-e.aiActor.resident.credit.Principal
+	return
 }
 
 func (w *World) sotCClinicAvailable(e *entity) bool {
@@ -88,13 +89,8 @@ func (w *World) sotCClinicAvailable(e *entity) bool {
 	if w.sotBridgeCanPass(e) {
 		return !nearSOT(e, sotStops[0][8], 4)
 	}
-	n := w.sotCClinicNurse()
-	if !w.sotCCanTreat(e, n) {
-		return false
-	}
-	hp, _ := w.maxHPMP(e)
-	pet := w.petAt(e, e.pets.Battle)
-	return e.char.HP >= 0 && e.char.HP*10 < hp*9 || pet != nil && pet.HP*10 < w.petMaxHP(pet)*9
+	health, pets := w.sotCTreatment(e, w.sotCClinicNurse())
+	return health || pets
 }
 
 func (w *World) stepSOTCClinic(e *entity) bool {
@@ -112,10 +108,11 @@ func (w *World) stepSOTCClinic(e *entity) bool {
 		return true
 	}
 	if e.floor == 1205 {
-		if n := w.sotCClinicNurse(); !w.sotBridgeCanPass(e) && w.sotCCanTreat(e, n) {
+		n := w.sotCClinicNurse()
+		if health, pets := w.sotCTreatment(e, n); !w.sotBridgeCanPass(e) && (health || pets) {
 			goal := residentCounter(n)
 			if goal.reached(e.x, e.y) {
-				w.residentClinicAt(e, n)
+				w.residentClinicAt(e, n, health, false)
 				return true
 			}
 			if len(w.aiResidentPath(e, goal)) > 0 {
