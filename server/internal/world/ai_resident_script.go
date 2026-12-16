@@ -487,6 +487,9 @@ func (w *World) startResidentScript(e *entity, p *activities.Script) {
 		}
 	}
 	r.script = w.newResidentScriptRun(e, p, duration)
+	if res := r.dispatchReceipt; res != nil {
+		w.observeFreightDispatch(e, res)
+	}
 	if cp := r.scriptCheckpoint; cp != nil && cp.Program == p.ID {
 		r.scriptCheckpoint = nil // a fresh start of the same program replaces its checkpoint
 	}

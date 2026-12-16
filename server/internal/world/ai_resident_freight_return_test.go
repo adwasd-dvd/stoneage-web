@@ -1,12 +1,21 @@
 package world
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
 )
+
+func checkFreightFunding(t *testing.T, w *World, started, funded, queued, paid, resumed uint64) {
+	t.Helper()
+	want := residentFreightFundingStats{Started: started, SettledAtTarget: funded, Queued: queued, Paid: paid, ResumedAfterPayment: resumed}
+	if got := w.aiActors.workLedgerStats.FreightFunding; got != want {
+		t.Errorf("freight funding = %+v, want %+v", got, want)
+	}
+}
 
 func TestResidentFreightFundsFlight(t *testing.T) {
 	for _, mode := range []string{"complete", "expired", "manual"} {
@@ -47,6 +56,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 		}
 		if mode == "manual" {
 			w.startResidentScript(e, &residentFreightScript)
+			checkFreightFunding(t, w, 0, 0, 0, 0, 0)
 			if r.script.freightParent != "" {
 				t.Fatal("manual freight inherited a pending order")
 			}
@@ -67,6 +77,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 				expired = true
 			}
 			if expired && r.sharedAssist == nil {
+				checkFreightFunding(t, w, 1, 1, 1, 0, 0)
 				if bought != 0 || e.char.Gold != 11336 || w.contractItemCount(e, item) != 0 {
 					t.Fatal("expired purchase charged")
 				}
@@ -74,6 +85,17 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 			}
 			if !checked && w.freightFundedResume(e, p) {
 				checked = true
+				until := r.nextScriptTrial
+				r.nextScriptTrial, l.Resume.gapTrial = *now, *now
+				if w.freightReceipt(e, p.ID) != nil {
+					t.Error("unrelated dispatch inherited script receipt")
+				}
+				r.dispatchReceipt = residentSelectedBid(r.intent).freightProof
+				if w.supplyResume(e, p) != nil || w.freightReceipt(e, p.ID) != l.Resume {
+					t.Error("cooldown changed receipt or authorization")
+				}
+				r.dispatchReceipt = nil
+				r.nextScriptTrial, l.Resume.gapTrial = until, until
 				other := *p
 				other.ID = "different"
 				if w.freightFundedResume(e, &other) {
@@ -95,6 +117,12 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 				t.Fatal("spent protected cash")
 			}
 			if e.char.Gold != old {
+				if old == 4648 && e.char.Gold == 8168 {
+					if e.char.Gold < b.NeedGold || r.script != nil {
+						t.Error("expected first receipt to cross the threshold and settle the script")
+					}
+					checkFreightFunding(t, w, 1, 1, 1, 0, 0)
+				}
 				changes = append(changes, e.char.Gold-old)
 				if funded == 0 && e.char.Gold >= price+w.residentProtectedGold(e) {
 					funded = now.Sub(start)
@@ -111,6 +139,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 			}
 		}
 		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
+		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
 		if mode != "complete" || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
 			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
 			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
@@ -173,9 +202,174 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 				break
 			}
 		}
+		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
 		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 1000 || !w.hasItem(e, 2414) || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
 		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+
+	raw, err := json.Marshal(w.ResidentStatus(1))
+	var status struct {
+		Ledger struct {
+			Funding map[string]uint64 `json:"freight_funding"`
+		} `json:"work_ledger"`
+	}
+	if err != nil || json.Unmarshal(raw, &status) != nil || len(status.Ledger.Funding) != 5 {
+		t.Fatal("missing freight funding status")
+	}
+	for _, key := range []string{"started", "settled_at_target", "queued", "paid", "resumed_after_payment"} {
+		if status.Ledger.Funding[key] != 1 {
+			t.Errorf("%s was not counted once", key)
+		}
+	}
+}
+
+func TestResidentFreightFundingNotPersisted(t *testing.T) {
+	res := residentWorkResume{freightFunded: true, freightPaid: true, Key: "script:travel"}
+	raw, err := json.Marshal(res)
+	var restored residentWorkResume
+	if err != nil || json.Unmarshal(raw, &restored) != nil || restored.Key != res.Key || restored.freightPaid || restored.freightFunded {
+		t.Fatal("transient payment evidence crossed a restart")
+	}
+}
+
+func TestResidentFreightFundingReceipt(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		r.intent = residentIntent{Goal: "script", Until: *now, Ranking: &[13]residentBid{res.Bid}}
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.intent.Until = res.Deadline
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.intent.Ranking[0].freightProof = res
+		stale := *res
+		w.noteFreightPayment(e, &stale, 7500)
+		w.noteFreightPayment(e, res, 0)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		w.noteFreightPayment(e, res, 7500)
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("no running script")
+		}
+		r.sharedAssist = &residentSharedAssist{id: p.ID, entity: e, task: &playerAssistTask{}}
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("detached executor")
+		}
+		e.assistTask = r.sharedAssist.task
+		if !w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("missed shared executor")
+		}
+		r.sharedAssist.closed = true
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("closed shared executor")
+		}
+		r.sharedAssist = nil
+		e.assistTask = nil
+		r.script = &residentScriptRun{entryID: "other"}
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("other program")
+		}
+		r.script.entryID = p.ID
+		if w.paidFreightScriptRunning(e, res, res.Deadline) {
+			t.Error("expired resume")
+		}
+		if !w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("missing live receipt")
+		}
+	})
+}
+
+func TestResidentFreightFundingWalkIsNotExecution(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		l := r.workLedger
+		w.aiActors.activityScripts = map[string]*activities.Script{"walk": p}
+		bid := residentBid{Goal: "quest", Quest: "walk", Script: p.ID}
+		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: bid, Key: "quest:walk"}
+		l.Resume = res
+		bid.fundedDispatch = res
+		bid.freightProof = res
+		r.intent = residentIntent{Goal: "quest", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		if w.freightReceipt(e, p.ID) != nil {
+			t.Error("fixed branch inherited dispatch from intent")
+		}
+		w.noteFreightPayment(e, res, 7500)
+		r.activity = activityQuest
+		w.observeResidentWorkLedger(e)
+		if l.Resume != nil {
+			t.Error("walk did not settle quest")
+		}
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+		if w.runResidentScoredAction(e, bid) {
+			t.Error("walk revived an invalidated order")
+		}
+		w.observeResidentWorkLedger(e)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingSharedDispatch(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		profile, e, p := sharedAssistResidentFixture(t, w)
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Error(err)
+			return
+		}
+		r := profile.resident
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "script", Script: p.ID}
+		res := &residentWorkResume{freightFunded: true, Deadline: w.now().Add(time.Minute), Bid: bid, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		bid.freightProof = res
+		r.intent = residentIntent{Goal: "script", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		w.noteFreightPayment(e, res, 7500)
+		if !w.runResidentScoredAction(e, bid) || r.sharedAssist == nil || e.assistTask != r.sharedAssist.task {
+			t.Error("shared dispatch failed")
+			return
+		}
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 1)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingImmediateEnd(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		res := &residentWorkResume{freightFunded: true, freightPaid: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		w.startResidentScript(e, p)
+		w.stepResidentScript(e)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.dispatchReceipt = res
+		w.startResidentScript(e, p)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 1)
+		w.stepResidentScript(e)
+		r.dispatchReceipt = nil
+		checkFreightFunding(t, w, 0, 0, 0, 0, 1)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")

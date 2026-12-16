@@ -177,6 +177,7 @@ func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
 	}
 	supply := &playerAssistSupply{lines: lines, onFail: onFail,
 		onBought: func(w *World, e *entity, line supplyLine, spent int) {
+			w.noteFreightPayment(e, line.freightReceipt, spent)
 			w.noteResidentSupplyBought(e, line, spent)
 			if program != nil {
 				w.noteExperiencePurchase(e, program, line, spent)

@@ -28,6 +28,7 @@ type aiResident struct {
 	stall                        residentStall
 	waitCap                      residentWaitCap
 	decision                     residentDecisionPoint
+	dispatchReceipt              *residentWorkResume // only while executing the current bid, no purchase authority
 	workLedger                   *residentWorkLedger // #615
 	downGuard                    residentDownGuard
 	dreamGuard                   dreamGuardLoss
@@ -848,6 +849,16 @@ func residentSelectedBid(intent residentIntent) residentBid {
 }
 
 func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
+	r := e.aiActor.resident
+	previousReceipt := r.dispatchReceipt
+	r.dispatchReceipt = nil
+	defer func() { r.dispatchReceipt = previousReceipt }()
+	if r.workLedger != nil && r.script == nil && r.sharedAssist == nil {
+		if res := r.workLedger.Resume; res != nil && bid.freightProof == res && bid.Goal == res.Bid.Goal && bid.Script == res.Bid.Script &&
+			bid.Quest == res.Bid.Quest && (!res.fundedActivity() || bid.fundedDispatch == res) {
+			r.dispatchReceipt = res
+		}
+	}
 	switch bid.Goal {
 	case "team":
 		if bid.Goal == e.aiActor.resident.intent.Goal {
@@ -933,6 +944,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if f := bid.freightFiller; f != nil && r.workLedger != nil && w.residentLedgerMode() == residentLedgerOn && !r.workLedger.fromPreviousLife(e) {
 				if b := r.workLedger.block(f.Frame.Key); b != nil && b.Filler == f && b.filling(w.now()) && w.now().Before(b.earnStartUntil) {
 					r.script.freightParent = b.Key
+					w.aiActors.workLedgerStats.FreightFunding.Started++
 				}
 			}
 			w.stepResidentScript(e)

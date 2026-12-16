@@ -154,8 +154,10 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	freightFunded bool
-	materialTrip  string
+	freightReported bool
+	freightFunded   bool
+	freightPaid     bool // first confirmed supply payment on this in-process resume
+	materialTrip    string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
@@ -273,12 +275,78 @@ func (a *aiActorRoster) pendingResumes() uint64 {
 	return n
 }
 
+// Only freight dispatched for a selected, underfunded script participates.
+// Counters are process-local events, not a cohort or a completion rate.
+// SettledAtTarget describes the ending balance, not the sole source of income.
+// A purchase requires the exact resume at checkout, so independent
+// spending and orders restored without that link are deliberately excluded.
+type residentFreightFundingStats struct {
+	Started             uint64 `json:"started"`
+	SettledAtTarget     uint64 `json:"settled_at_target"`
+	Queued              uint64 `json:"queued"`
+	Paid                uint64 `json:"paid"`
+	ResumedAfterPayment uint64 `json:"resumed_after_payment"`
+}
+
+// A matching ledger key alone may describe a walk to the start or a
+// different program for the same quest. Count only a live script.
+func (w *World) paidFreightScriptRunning(e *entity, res *residentWorkResume, now time.Time) bool {
+	r := e.aiActor.resident
+	return res.freightFunded && res.freightPaid && now.Before(res.Deadline) &&
+		!w.staleFundedActivity(res, now) && (r.script != nil && r.script.entryID == res.Bid.Script ||
+		r.sharedAssist != nil && !r.sharedAssist.closed && r.sharedAssist.entity == e && e.assistTask != nil && e.assistTask == r.sharedAssist.task && r.sharedAssist.id == res.Bid.Script)
+}
+
+// Only the dispatch that actually starts the executor can claim a payment.
+// In particular, an unrelated campaign can start the same quest.
+func (w *World) observeFreightDispatch(e *entity, res *residentWorkResume) {
+	r := e.aiActor.resident
+	if r.workLedger != nil && r.workLedger.Resume == res && !res.freightReported && w.paidFreightScriptRunning(e, res, w.now()) {
+		w.aiActors.workLedgerStats.FreightFunding.ResumedAfterPayment++
+		res.freightReported = true
+	}
+}
+
+// Capture an observation separately from the checkout authorization:
+// an ordinary script no longer needs a cooldown waiver once it expires.
+func (w *World) freightReceipt(e *entity, script string) *residentWorkResume {
+	r := e.aiActor.resident
+	l := r.workLedger
+	if l == nil || l.Resume == nil || r.dispatchReceipt != l.Resume || residentSelectedBid(r.intent).freightProof != l.Resume || !l.Resume.freightFunded || l.Resume.Bid.Script != script || !w.now().Before(l.Resume.Deadline) {
+		return nil
+	}
+	if l.Resume.fundedActivity() {
+		if residentSelectedBid(r.intent).fundedDispatch == l.Resume && w.validSupplyResume(e, l.Resume) {
+			return l.Resume
+		}
+	} else if p := w.aiActors.scripts[script]; p != nil && w.freightFundedResume(e, p) {
+		return l.Resume
+	}
+	return nil
+}
+
+func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int) {
+	if spent <= 0 || res == nil || !res.freightFunded || res.freightPaid {
+		return
+	}
+	r, now := e.aiActor.resident, w.now()
+	l, bid := r.workLedger, residentSelectedBid(r.intent)
+	if l == nil || l.Resume != res || !now.Before(r.intent.Until) || !now.Before(res.Deadline) ||
+		bid.freightProof != res || bid.Goal != res.Bid.Goal || bid.Script != res.Bid.Script || bid.Quest != res.Bid.Quest ||
+		res.fundedActivity() && bid.fundedDispatch != res || w.staleFundedActivity(res, now) {
+		return
+	}
+	res.freightPaid = true
+	w.aiActors.workLedgerStats.FreightFunding.Paid++
+}
+
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
-	Model      residentLedgerPlanStats `json:"model,omitzero"`
-	Mode       string                  `json:"mode"`
-	Interrupts uint64                  `json:"interrupts"` // work pushed on the stack by a detour
-	Resumable  uint64                  `json:"resumable"`  // of those, work the ledger may pick up again
+	FreightFunding residentFreightFundingStats `json:"freight_funding,omitzero"`
+	Model          residentLedgerPlanStats     `json:"model,omitzero"`
+	Mode           string                      `json:"mode"`
+	Interrupts     uint64                      `json:"interrupts"` // work pushed on the stack by a detour
+	Resumable      uint64                      `json:"resumable"`  // of those, work the ledger may pick up again
 	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
 	ResumeInherited uint64 `json:"resume_inherited"`
 	ResumePending   uint64 `json:"resume_pending"`
@@ -1099,6 +1167,9 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	res.Tries++
 	res.NextTry = now.Add(residentLedgerResumeIntent)
 	bid := res.Bid
+	if res.freightFunded {
+		bid.freightProof = res
+	}
 	if res.fundedActivity() {
 		bid.fundedDispatch = res
 	}
@@ -1176,6 +1247,9 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		b := l.block(run.freightParent)
 		if b != nil && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) &&
 			run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
+			if !b.freightFunded {
+				w.aiActors.workLedgerStats.FreightFunding.SettledAtTarget++
+			}
 			b.freightFunded = true
 		}
 	}

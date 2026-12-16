@@ -120,6 +120,9 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 		r.sharedAssistHandback = residentSharedAssistHandback{}
 	}
 	r.sharedAssist = run
+	if res := r.dispatchReceipt; res != nil {
+		w.observeFreightDispatch(e, res)
+	}
 	return run, result
 }
 

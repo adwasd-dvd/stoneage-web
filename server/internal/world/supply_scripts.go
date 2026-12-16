@@ -67,15 +67,16 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
-	heroEntryFare bool
-	freightResume *residentWorkResume
-	category      supplyCategory
-	shop          *entity
-	good          shopGood
-	count         int
-	item          activities.ContractItem // supplyItem: what is asked for
-	need          int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
-	bought        int                     // units bought on this line so far
+	heroEntryFare  bool
+	freightResume  *residentWorkResume
+	freightReceipt *residentWorkResume // observation only, never authorizes a purchase
+	category       supplyCategory
+	shop           *entity
+	good           shopGood
+	count          int
+	item           activities.ContractItem // supplyItem: what is asked for
+	need           int                     // supplyItem: how many must be held; supplySell: free bag slots wanted
+	bought         int                     // units bought on this line so far
 	// supplySell: the piles planned for sale (nothing else is sold) and the
 	// items the goal keeps.
 	sellAll bool // earning requires every planned pile, regardless of earlier purchases

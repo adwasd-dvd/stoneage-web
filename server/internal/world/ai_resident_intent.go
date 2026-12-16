@@ -21,6 +21,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	freightProof   *residentWorkResume   // observation only, never a spend authorization
 	fundedDispatch *residentWorkResume   // Only on the applied quest intent, never on the stored bid.
 	freightFiller  *residentWorkFiller   // only on a dispatched earning bid
 	Goal           string                `json:"goal,omitempty"`
