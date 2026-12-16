@@ -736,6 +736,12 @@ func programCategory(w *World, id string) string {
 }
 
 func residentLedgerQuestTitle(id string) string {
+	switch id {
+	case radishID:
+		return radishTitle
+	case radishTradeID:
+		return radishTradeTitle
+	}
 	if id == sigQuest {
 		return "伊甸地下通道 · 拉斯基"
 	}

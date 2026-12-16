@@ -5,19 +5,70 @@ import (
 	"fmt"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
 const (
-	radishID       = playerQuestPrefix + "eden-white-radish"
-	radishTitle    = "动物园 · 借铲子挖一次白萝卜"
-	gardenerShovel = 19701
+	radishID         = playerQuestPrefix + "eden-white-radish"
+	radishTitle      = "动物园 · 借铲子挖一次白萝卜"
+	gardenerShovel   = 19701
+	radishTradeID    = playerQuestPrefix + "eden-radish-trade"
+	radishTradeTitle = "动物园 · 找园丁换上等白萝卜"
+	redRadishShop    = "柯奥产的红萝卜（12093）可到地图 1100（59,49）找特产品贩卖员购买，园内红萝卜田挖不到。"
 )
 
 func (w *World) radishEntry(e *entity) proto.AssistScript {
 	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
 		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。" + w.sigPreparation(e),
 		Steps:   []string{"缺铲子时按园丁当前位置借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定", "返回园丁身边，自行决定是否对话"}}
+}
+
+func (w *World) radishTradeEntry(e *entity) proto.AssistScript {
+	reason, progress := w.radishTradeGap(e), ""
+	if reason != "" {
+		progress = "园丁兑换 · 准备条件"
+	}
+	return proto.AssistScript{ID: radishTradeID, Reason: reason, Progress: progress, Title: radishTradeTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
+		Purpose:     "从伊甸园单人出发，确认后自动寻找移动园丁，用指定红白萝卜各一根换上等白萝卜。不会处理铲子或喂食。" + redRadishShop,
+		MaterialIDs: []int{19703, 12093}, Materials: []string{"白萝卜（19703）一根", "柯奥产的红萝卜（12093）一根"}}
+}
+
+// event83_2a removes every copy of each ingredient. Recheck on each step,
+// including the tick that sends the keyword and answers the NPC.
+func (w *World) radishTradeGap(e *entity) string {
+	switch {
+	case e.floor != 7000 || e.party != nil || e.bus != nil:
+		return "请单人步行到伊甸园（7000）。"
+	case isResident(e) && e.eventDone(83):
+		return "已完成席格任务，不自动重复兑换。"
+	case e.eventDone(82) || !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || (!e.eventNow(83) && !e.eventDone(83)):
+		return "请先核对动物园委托进度。"
+	}
+	for id := 19704; id <= 19715; id++ {
+		if w.hasItem(e, id) {
+			return "已有上等白萝卜或后续任务物品，请勿重复兑换。"
+		}
+	}
+	if w.hasItem(e, 19702) {
+		return "请先移出普通白萝卜（19702），要用另一种同名白萝卜（19703）。"
+	}
+	if w.countItem(e, 19703) > 1 || w.countItem(e, 12093) > 1 {
+		return "园丁会整批收走材料，请只带指定红白萝卜各一根。"
+	}
+	if w.countItem(e, 19703) != 1 {
+		return "缺白萝卜（19703），可选「动物园 · 借铲子挖一次白萝卜」。"
+	}
+	if w.countItem(e, 12093) != 1 {
+		return "还缺柯奥产的红萝卜（12093）。" + redRadishShop
+	}
+	// The native DelItem scans equipment too, unlike countItem.
+	for _, it := range e.inv[:data.EquipSlots] {
+		if it != nil && (it.ID == 19703 || it.ID == 12093) {
+			return "装备栏也有同名材料，请先检查并整理。"
+		}
+	}
+	return ""
 }
 
 // Mirrors the shovel and white radish branches of event83_2a and event83_9.
@@ -47,13 +98,23 @@ func (w *World) radishGap(e *entity) string {
 	return ""
 }
 
-func radishQuestItem(id int) bool { return id == gardenerShovel || id == 19702 || id == 19703 }
+func reservedZooItem(e *entity, id int) bool {
+	return radishQuestItem(id) || id == 12093 && e.eventNow(82) && !e.eventDone(82)
+}
+
+func radishQuestItem(id int) bool { return id >= gardenerShovel && id <= 19715 }
 
 func (w *World) hasWhiteRadish(e *entity) bool { return w.hasItem(e, 19702) || w.hasItem(e, 19703) }
 
 func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
-	if t.radishPicked {
+	trade := t.start.ID == radishTradeID
+	if trade {
+		if why := w.radishTradeGap(e); why != "" {
+			stop(why)
+			return
+		}
+	} else if t.radishPicked {
 		if e.floor != 7000 || e.party != nil || !w.hasWhiteRadish(e) {
 			stop("已挖取，位置或物品发生变化，请手动确认")
 			return
@@ -67,10 +128,13 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	keyword, detail := "", "前往菜地挖一根白萝卜"
 	// Pin the reviewed argument files so a different exchange cannot be accepted.
 	digest := "62437515c87db6f587391940a09b24d2d46463fa9087bb23384231f19bc4db29"
-	if borrow || t.radishPicked {
+	if trade || borrow || t.radishPicked {
 		route.Mobile, route.NPC = true, "add80/eden1/zoo2/event83_2a"
 		keyword, detail = "铲子", "前往园丁处借伯特的铲子"
 		digest = "5ea519176b071aca714ab2c904f1f8e2d06357fd8e904e3933cf340cf7855314"
+	}
+	if trade {
+		keyword, detail = "啦啦", "寻找园丁，用红白萝卜各一根换上等白萝卜"
 	}
 	n := w.residentActivityNPC(route)
 	if n == nil {
@@ -93,7 +157,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	}
 	actual := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
 	// The original table differs from the packaged gardener only in AcceptMsg text.
-	if actual != digest && !(borrow && actual == "05b3e3d0456e09d74f2d82f50281b7917de494f9f5fb499bcd81a3df75e7fa29") {
+	if actual != digest && !((trade || borrow) && actual == "05b3e3d0456e09d74f2d82f50281b7917de494f9f5fb499bcd81a3df75e7fa29") {
 		stop("园丁或白萝卜的任务配置有变化，请手动确认")
 		return
 	}
@@ -101,12 +165,12 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	defer func() { t.answering = false }()
 	w.face(e, n)
 	w.exchangeTalk(e, n, keyword)
-	for range 6 {
+	for range 10 {
 		win := e.window
 		if win == nil || win.npc != n.id {
 			break
 		}
-		if borrow {
+		if trade || borrow {
 			button := activityReply(activities.Step{Target: route, DialogueType: "exchange"}, 0, win)
 			if button != 0 {
 				w.npcWindowReply(e.id, n.id, win.seq, button, "")
@@ -115,6 +179,14 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		}
 		w.dismissWindow(e)
 		break
+	}
+	if trade {
+		if !w.hasItem(e, 19704) || w.hasItem(e, 19703) || w.hasItem(e, 12093) {
+			stop("未确认兑换，请核对园丁对话和背包。")
+			return
+		}
+		w.finishPlayerAssistTask(e, "done", "已换到上等白萝卜（19704）。"+w.sigPreparation(e))
+		return
 	}
 	if borrow {
 		if !w.hasItem(e, gardenerShovel) {
@@ -130,13 +202,21 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 }
 
 func (w *World) residentRadishReady(e *entity) bool {
+	return w.residentGardenerReady(e, radishID) && w.radishGap(e) == ""
+}
+
+func (w *World) residentRadishTradeReady(e *entity) bool {
+	return w.residentGardenerReady(e, radishTradeID) && e.eventNow(83) && !e.eventDone(83) && w.radishTradeGap(e) == ""
+}
+
+func (w *World) residentGardenerReady(e *entity, id string) bool {
 	if e.floor != 7000 || !e.eventNow(82) {
 		return false
 	}
 	a := e.aiActor
 	r := a.resident
 	return w.aiActors.adaptiveTraining && a.owner == nil && a.commission.State != "accepted" && !r.returning && r.prepTrip == nil && r.afterSupply == nil && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && !e.busy() && e.window == nil &&
-		!(r.lastScript == radishID && w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: radishID}) && w.radishGap(e) == ""
+		!(r.lastScript == id && w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: id})
 }
 
 // The first two exchanges in event83_1a destroy quest items before the

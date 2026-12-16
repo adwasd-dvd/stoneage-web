@@ -394,7 +394,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	haro := planned == nil && command.ID == haroID
 	sot := planned == nil && strings.HasPrefix(command.ID, sotPrefix)
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
-	radish := planned == nil && command.ID == radishID
+	radish := planned == nil && (command.ID == radishID || command.ID == radishTradeID)
 	ranch := planned == nil && command.ID == ranchID
 	if !ranch && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
@@ -412,7 +412,15 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			return nil, task.rejectStart(e, assistReasonUnavailable, why)
 		}
 	}
-	if radish {
+	if radish && command.ID == radishTradeID {
+		task.plan = activities.Plan{ID: "eden-radish-trade", Title: radishTradeTitle, EscapeWild: true, Solo: true}
+		if why := w.radishTradeGap(e); why != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, why)
+		}
+		if !sameIntSet(command.ConfirmItems, []int{19703, 12093}) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认消耗白萝卜（19703）和柯奥产的红萝卜（12093）各一根。")
+		}
+	} else if radish {
 		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
 		if mode == assistRadishReturn {
 			if !w.hasWhiteRadish(e) || e.floor != 7000 || e.party != nil {
@@ -906,7 +914,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.ranch == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.ranch == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -918,7 +926,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		w.stepRanch(e, task)
 		return
 	}
-	if task.start.ID == radishID {
+	if task.start.ID == radishID || task.start.ID == radishTradeID {
 		w.stepRadish(e, task)
 		return
 	}
