@@ -4,10 +4,12 @@ import (
 	"slices"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
 const (
+	antelopeElder   = "antelope-ford-kui"
 	antelopeFirst   = "antelope-first-stone"
 	antelopeEye     = "antelope-mirror-eye"
 	antelopeReturn  = "antelope-return-stone"
@@ -61,11 +63,20 @@ func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.S
 	add(antelopeFirst, "③ 首访，四层直达九层精灵之石", 31904, slices.Concat(lower, upper[1:]))
 	add(antelopeEye, "④ 带镜，四层到七层打真实之眼", 31904, lower)
 	add(antelopeReturn, "⑤ 借镜后带真实之眼，七层回九层", 31907, upper)
+	// Both visits start at Ford. Skip the optional detour to the feather shop.
+	add(antelopeElder, "福村到库伊老爷爷（借镜或还镜）", 5000, []classicWalkPoint{
+		{45, 41, 0}, {48, 37, 0}, {50, 33, 0}, {52, 26, 0}, {56, 23, 0}, {57, 23, 300},
+		{268, 414, 0}, {274, 397, 0}, {277, 380, 0}, {285, 366, 0}, {289, 346, 0}, {279, 334, 0}, {278, 313, 0}, {276, 296, 0}, {266, 294, 30600},
+		{15, 20, 0}, {16, 15, 0}, {15, 11, 0},
+	})
 	return programs
 }
 
 func (w *World) describeAntelope(e *entity, entry *proto.AssistScript) {
 	switch entry.ID {
+	case antelopeElder:
+		entry.Purpose = "仅带路，从福尔德村步行到库伊老爷爷（15,10）。停下后请手动对话。" + w.antelopeLoanHint(e)
+		return
 	case antelopeDana:
 		entry.Title = "黄金羚羊 · 可选补给，达那巫女"
 		entry.Purpose = "仅带路。需补达那羽毛时自行购买。步行去管理人不需要羽毛。"
@@ -99,7 +110,9 @@ func (w *World) describeAntelope(e *entity, entry *proto.AssistScript) {
 
 func (w *World) antelopeMirrorHint(e *entity) string {
 	switch {
-	case e.eventDone(29) || e.eventNow(29) || e.eventDone(54):
+	case e.eventDone(29) || e.eventDone(54):
+		return w.antelopeLoanHint(e)
+	case e.eventNow(29):
 		return "已向精灵之石出示真实之眼，请核对后续委托。"
 	case !e.eventNow(54) && !e.eventNow(30):
 		return "首次上山先完成成人礼，找二层采石所管理人接调查。"
@@ -123,4 +136,51 @@ func (w *World) antelopeMirrorHint(e *entity) string {
 	default:
 		return "缺心性之镜。先找库伊老爷爷（地图30600，15,10）借镜。自己遇敌时需要持镜才能遇到精灵的使者。"
 	}
+}
+
+func (w *World) antelopeLoanHint(e *entity) string {
+	switch {
+	case e.eventDone(54):
+		return "还镜任务已结束。"
+	case w.hasItem(e, 2547):
+		if !e.eventDone(29) {
+			return "请保留首次借到的心性之镜。完成真知之间的委托后再来还镜。"
+		}
+		if e.pets.freeCount() == 0 {
+			return "宠物栏已满，先寄存一只宠物，再交原镜领取摩娜西普。"
+		}
+		return "交还原镜可领取摩娜西普，请留一个宠物空位。"
+	case w.hasItem(e, 2532):
+		return "你持有补借的心性之镜。还镜会结束任务，不会获得摩娜西普。"
+	case !e.eventNow(54):
+		return "先到采石场九层找精灵之石接委托。"
+	case e.eventDone(30):
+		return "补借的镜子可用于遇敌，归还后不会获得摩娜西普。"
+	default:
+		return "首次借到的心性之镜请保留到最后，补借的镜子不能换宠。"
+	}
+}
+
+// Describe the actual exchange branch, even when both mirrors are present.
+func antelopeExchangeNotice(p, n *entity, block string) string {
+	if n.floor != 30600 || !slices.Contains(n.npc.Args, "file:king/event69_1") {
+		return ""
+	}
+	give, _ := data.ArgField(block, "GetItem")
+	take, _ := data.ArgField(block, "DelItem")
+	pet, _ := data.ArgField(block, "GetPet")
+	switch {
+	case take == "2547" && pet == "355":
+		if p.pets.freeCount() == 0 {
+			return "宠物栏已满，请先寄存再还镜。"
+		}
+		return "交还原镜将领取摩娜西普。"
+	case take == "2532" && pet == "":
+		return "还补借镜会结束任务，不会获得摩娜西普。"
+	case give == "2547":
+		return "请保留原镜，补借镜不能换宠。"
+	case give == "2532":
+		return "补借镜可遇敌，归还不能换宠。"
+	}
+	return ""
 }
