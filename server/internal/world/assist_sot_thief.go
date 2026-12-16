@@ -8,6 +8,10 @@ import (
 
 const sotPassword = "在卡坦有梦德"
 
+func sotThiefLeg(b, next int) bool {
+	return b == 0 && next == 10 || b == 1 && next == 3
+}
+
 func atSOTThief(e *entity) bool {
 	return e.floor == 100 && e.x == 442 && e.y == 127
 }

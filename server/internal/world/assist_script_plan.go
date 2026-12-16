@@ -361,7 +361,7 @@ func assistPlanResourceAction(steps []activities.NativeRouteStep) bool {
 // Validate the actual calls as well as each top-level ID. A composite
 // can otherwise hide an unavailable or repeated child from the preview.
 func validateAssistPlanScript(id string, byID map[string]*activities.Script, seen map[string]bool, depth int) string {
-	if id == sotDFirst || id == sotDSecond {
+	if sotDWalkStep(id) != 0 {
 		return "请单独启动萨岛 D 线带路，到站答题换石后再选下一段"
 	}
 	if kinzoLevel(id) != 0 {
