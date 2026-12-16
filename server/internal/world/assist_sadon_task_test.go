@@ -507,8 +507,8 @@ func TestSadonResidentCare(t *testing.T) {
 }
 
 func TestSadonBattleLogin(t *testing.T) {
-	w, db, g := setup(t)
-	c := newChar(t, db, "rejoin", 10703, 6, 64)
+	w, db, _ := setup(t)
+	c := newChar(t, db, "rejoin", 1112, 15, 15)
 	id := int(c.ID)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -518,17 +518,29 @@ func TestSadonBattleLogin(t *testing.T) {
 		e.char.Level, e.char.Gold = 95, 5000
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		e.setEventNow(13)
-		for _, i := range []int{2431, 2428} {
-			w.addItem(e.inv, w.newItem(g.Items[i]))
-		}
 		a, p := w.sadonEntry(e)
 		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: sadonID, ConfirmItems: a.MaterialIDs})
-		if task == nil || p != sadonTwo {
+		if task == nil || p != sadonBegin {
 			t.Error(out)
 			return
 		}
-		w.advanceAssistTask(e, task)
+		// Obtain the footprint from the elder and the first treasure through
+		// settlement so both are in the persisted inventory before disconnect.
+		sadonAdvance(t, w, e, sadonTwo, 10703)
+		if t.Failed() {
+			return
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for range 2000 {
+			if e.fight != nil || task.state != "running" {
+				break
+			}
+			e.stepTokens = 2
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+		}
 		if !task.sadonBattle || e.fight == nil || w.hasItem(e, 2429) {
 			t.Error("expected unsettled encounter")
 		}
@@ -553,7 +565,8 @@ func TestSadonBattleLogin(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	exChar(w, id, func(e *entity) {
 		if e.assistTask == nil || e.assistTask.resumed == nil || w.hasItem(e, 2429) || !w.hasItem(e, 2428) {
-			t.Error("bad resume")
+			a, p := w.sadonEntry(e)
+			t.Errorf("bad resume phase %d reason %s floor %d inventory %d %d %d", p, a.Reason, e.floor, w.countItem(e, 2431), w.countItem(e, 2428), w.countItem(e, 2429))
 			return
 		}
 		sadonAdvance(t, w, e, 0, 0)
