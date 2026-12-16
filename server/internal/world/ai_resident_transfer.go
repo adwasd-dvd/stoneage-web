@@ -92,7 +92,16 @@ func (w *World) residentTransferOffer(e *entity, state residentDecisionState) (*
 				}
 				direct := false
 				for _, entry := range w.aiActors.scriptStarts[e.floor] {
-					if d := w.importedAssistRoutes[entry.program.ID]; d.verifiedWalk && d.floor == end.floor && w.canStartVillageWalk(e, entry.program) {
+					if d := w.importedAssistRoutes[entry.program.ID]; d.verifiedWalk && d.floor == end.floor {
+						if _, ok := w.residentTransferLeg(e, entry.program); !ok {
+							continue
+						}
+						projected := *e
+						projected.floor, projected.x, projected.y = d.floor, d.anchor.x, d.anchor.y
+						directStep, ok := w.residentActivityStep(&projected, quest)
+						if !ok || directStep.Blocked != "" || !w.walkQuestReady(&projected, quest, directStep) {
+							continue
+						}
 						direct = true
 						break
 					}

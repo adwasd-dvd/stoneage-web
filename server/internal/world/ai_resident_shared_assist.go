@@ -374,7 +374,18 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		}
 	}
 	r.nextScriptTrial = now.Add(4 * time.Minute)
-	r.lastScript, r.lastScriptUntil = run.id, now.Add(20*time.Minute)
+	last := run.id
+	if run.transferObjective != "" && p.entity == run.entity && run.lastResult.State != assistTaskCompleted {
+		if receipt, ok := run.task.planReceipt(); ok && receipt.ScriptID != "" {
+			last = receipt.ScriptID
+		}
+		if run.lastResult.Reason == assistReasonBattleLost {
+			// The fight happened on the current leg, in service of the original
+			// quest. Passive handbacks and unmet prerequisites are not defeats.
+			w.noteResidentWorkScriptEnd(run.entity, &residentScriptRun{entryID: last, travelQuest: run.transferObjective, deaths: 1}, "战斗倒下", false, false)
+		}
+	}
+	r.lastScript, r.lastScriptUntil = last, now.Add(20*time.Minute)
 	if p.entity == run.entity && p.goal == "辅助 · "+run.title {
 		p.goal = ""
 	}

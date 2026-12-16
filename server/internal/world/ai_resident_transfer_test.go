@@ -9,6 +9,10 @@ import (
 )
 
 func TestResidentTransferQuest(t *testing.T) {
+	t.Run("arrival", func(t *testing.T) { testResidentTransfer(t, false) })
+	t.Run("first leg loss", func(t *testing.T) { testResidentTransfer(t, true) })
+}
+func testResidentTransfer(t *testing.T, loss bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -24,6 +28,10 @@ func TestResidentTransferQuest(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Error(err)
+			return
+		}
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3000, 90, 95)
 		e.char.Level, e.char.MP, e.char.Gold = 42, 100, 15000
 		e.noenemy = 1 << 30
@@ -93,6 +101,17 @@ func TestResidentTransferQuest(t *testing.T) {
 			t.Error("wrong owner, equipment or work key")
 		}
 
+		if loss {
+			w.observeResidentWorkLedger(e)
+			w.observeResidentWorkLedger(e)
+			w.pausePlayerAssistTaskFor(e, assistReasonBattleLost, "战斗倒下")
+			w.stepResidentSharedAssist(e)
+			x := r.workLedger.find(residentTierShort, "quest:goaya")
+			if x == nil || x.Failures != 1 || x.Status != residentWorkWaiting || r.workLedger.block("quest:goaya") == nil || r.lastScript != grant.first.ID || r.sharedAssist != nil || e.inv[data.EquipSlots] != item || e.eventDone(6) {
+				t.Errorf("loss not handed back: entry=%+v last=%s", x, r.lastScript)
+			}
+			return
+		}
 		for range 10000 {
 			if r.sharedAssist == nil {
 				break
