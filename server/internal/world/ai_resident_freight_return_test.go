@@ -250,27 +250,32 @@ func TestResidentFreightFundingReceipt(t *testing.T) {
 		w.noteFreightPayment(e, res, 7500)
 		w.noteFreightPayment(e, res, 7500)
 		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
-		if w.paidFreightScriptRunning(r, res, *now) {
+		if w.paidFreightScriptRunning(e, res, *now) {
 			t.Error("no running script")
 		}
-		r.sharedAssist = &residentSharedAssist{id: p.ID}
-		if !w.paidFreightScriptRunning(r, res, *now) {
+		r.sharedAssist = &residentSharedAssist{id: p.ID, entity: e, task: &playerAssistTask{}}
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("detached executor")
+		}
+		e.assistTask = r.sharedAssist.task
+		if !w.paidFreightScriptRunning(e, res, *now) {
 			t.Error("missed shared executor")
 		}
 		r.sharedAssist.closed = true
-		if w.paidFreightScriptRunning(r, res, *now) {
+		if w.paidFreightScriptRunning(e, res, *now) {
 			t.Error("closed shared executor")
 		}
 		r.sharedAssist = nil
+		e.assistTask = nil
 		r.script = &residentScriptRun{entryID: "other"}
-		if w.paidFreightScriptRunning(r, res, *now) {
+		if w.paidFreightScriptRunning(e, res, *now) {
 			t.Error("other program")
 		}
 		r.script.entryID = p.ID
-		if w.paidFreightScriptRunning(r, res, res.Deadline) {
+		if w.paidFreightScriptRunning(e, res, res.Deadline) {
 			t.Error("expired resume")
 		}
-		if !w.paidFreightScriptRunning(r, res, *now) {
+		if !w.paidFreightScriptRunning(e, res, *now) {
 			t.Error("missing live receipt")
 		}
 	})

@@ -290,17 +290,18 @@ type residentFreightFundingStats struct {
 
 // A matching ledger key alone may describe a walk to the start or a
 // different program for the same quest. Count only a live script.
-func (w *World) paidFreightScriptRunning(r *aiResident, res *residentWorkResume, now time.Time) bool {
+func (w *World) paidFreightScriptRunning(e *entity, res *residentWorkResume, now time.Time) bool {
+	r := e.aiActor.resident
 	return res.freightFunded && res.freightPaid && now.Before(res.Deadline) &&
 		!w.staleFundedActivity(res, now) && (r.script != nil && r.script.entryID == res.Bid.Script ||
-		r.sharedAssist != nil && !r.sharedAssist.closed && r.sharedAssist.id == res.Bid.Script)
+		r.sharedAssist != nil && !r.sharedAssist.closed && r.sharedAssist.entity == e && e.assistTask != nil && e.assistTask == r.sharedAssist.task && r.sharedAssist.id == res.Bid.Script)
 }
 
-// Observe the executor before normal bookkeeping. A walk can settle a
-// quest key without starting the script. Once the resume is gone its
-// authority has ended: never attribute a later dispatch to that payment.
-func (w *World) observeFreightPayment(r *aiResident, l *residentWorkLedger, now time.Time) {
-	if res := l.Resume; res != nil && !res.freightReported && w.paidFreightScriptRunning(r, res, now) {
+// Only the dispatch that actually starts the executor can claim a payment.
+// In particular, an unrelated campaign can start the same quest.
+func (w *World) observeFreightDispatch(e *entity, res *residentWorkResume) {
+	r := e.aiActor.resident
+	if r.workLedger != nil && r.workLedger.Resume == res && !res.freightReported && w.paidFreightScriptRunning(e, res, w.now()) {
 		w.aiActors.workLedgerStats.FreightFunding.ResumedAfterPayment++
 		res.freightReported = true
 	}
@@ -987,7 +988,6 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l := w.ensureResidentWorkLedger(e)
 	stats := &w.aiActors.workLedgerStats
 	work := w.residentCurrentWork(e)
-	w.observeFreightPayment(r, l, now)
 	if !l.observed {
 		w.measureResidentWishes(e, l)
 		l.observed, l.wasReturning, l.current = true, r.returning, work

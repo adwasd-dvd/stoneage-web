@@ -848,6 +848,12 @@ func residentSelectedBid(intent residentIntent) residentBid {
 }
 
 func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
+	if r := e.aiActor.resident; r.workLedger != nil && r.script == nil && r.sharedAssist == nil {
+		if res := r.workLedger.Resume; res != nil && res.freightPaid && bid.Goal == res.Bid.Goal && bid.Script == res.Bid.Script &&
+			bid.Quest == res.Bid.Quest && (!res.fundedActivity() || bid.fundedDispatch == res) {
+			defer w.observeFreightDispatch(e, res)
+		}
+	}
 	switch bid.Goal {
 	case "team":
 		if bid.Goal == e.aiActor.resident.intent.Goal {

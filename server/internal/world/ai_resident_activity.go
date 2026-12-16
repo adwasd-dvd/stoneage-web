@@ -179,6 +179,9 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 		if res := next.freightResume; res != nil && (!w.validSupplyResume(e, res) || res.Bid.Quest != next.id || w.aiActors.scripts[res.Bid.Script] != next.program) {
 			return
 		}
+		if res := next.freightResume; res != nil && res.freightPaid {
+			defer w.observeFreightDispatch(e, res)
+		}
 		w.tryResidentActivityScript(e, next.program, next.id, false)
 		return
 	}
