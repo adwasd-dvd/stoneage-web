@@ -36,6 +36,14 @@ func TestSOTDCrossing(t *testing.T) {
 						t.Error(err)
 						return
 					}
+					if !ai {
+						if plan := w.previewAssistScriptParts(e, []string{sotDFirst, sotDSecond}); plan.Gap == "" {
+							t.Error("plan bypass")
+						}
+						if a := w.playerTrainingEntry(e, w.importedAssistRoutes[sotDSecond]); a.Reason != sotDStoneHint || a.StartAnyway {
+							t.Errorf("wrong catalog reason %q", a.Reason)
+						}
+					}
 					if ai || fly {
 						w.addItem(e.inv, w.newItem(g.Items[13052]))
 					}
@@ -263,5 +271,63 @@ func TestSOTDFlightReconnect(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Error("panic")
+	}
+}
+
+func TestSOTDResidentLandingReload(t *testing.T) {
+	w, db, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 100, x: 726, y: 500})
+		for _, n := range []int{2576, 13072, 13052} {
+			w.addItem(e.inv, w.newItem(g.Items[n]))
+		}
+		w.itemsChanged(e)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		w.chooseResidentIntent(e)
+		if residentSelectedBid(e.aiActor.resident.intent).Quest != sotPrefix+"D-2" || !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
+			t.Error("flight choice")
+			return
+		}
+		w.advanceAssistTask(e, e.assistTask)
+		if e.floor != 1300 || countItem(e, 13072) != 0 {
+			t.Error("landing")
+			return
+		}
+		w.saveAIActor(e)
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("departure failed")
+	}
+	flushSaves(w)
+	next := New(g, db, w.log, 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	a := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if e.floor != 1300 || countItem(e, 2576) != 1 {
+		t.Fatal("landing not saved")
+	}
+	next.chooseResidentIntent(e)
+	bid := residentSelectedBid(e.aiActor.resident.intent)
+	if bid.Quest != sotPrefix+"D-2" || !next.stepResidentSelectedSkill(e) || e.assistTask == nil {
+		t.Fatalf("restart choice %+v", bid)
+	}
+	task := e.assistTask
+	now := next.now()
+	next.now = func() time.Time { return now }
+	next.Rules.EncounterRate = 0
+	for i := 0; i < 450 && task.state == "running"; i++ {
+		now = now.Add(300 * time.Millisecond)
+		e.stepTokens = StepBurst
+		next.advanceAssistTask(e, task)
+		next.stepResidentSharedAssist(e)
+	}
+	if task.state != "done" || countItem(e, 13052) != 1 || countItem(e, 2577) != 1 || countItem(e, 2576) != 0 {
+		t.Errorf("restart %+v", task.result())
 	}
 }

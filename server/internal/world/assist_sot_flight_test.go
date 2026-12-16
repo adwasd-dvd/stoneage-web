@@ -8,7 +8,7 @@ import (
 )
 
 func TestSOTFlight(t *testing.T) {
-	for _, mode := range []string{"player", "party feather", "resident", "stale", "cargo"} {
+	for _, mode := range []string{"player", "manual", "party feather", "resident", "stale", "cargo"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			c := newChar(t, db, "sotfly", 1200, 85, 96)
@@ -62,6 +62,9 @@ func TestSOTFlight(t *testing.T) {
 					}
 				}
 				task := e.assistTask
+				if mode == "manual" {
+					w.itemUse(e, w.sotFlightSlot(e, 0, 9), 0)
+				}
 				if mode == "stale" {
 					e.inv[w.sotFlightSlot(e, 0, 9)] = nil
 					w.itemsChanged(e)
@@ -77,7 +80,7 @@ func TestSOTFlight(t *testing.T) {
 					}
 					return
 				}
-				if e.floor != 1300 || e.x != 27 || e.y != 23 || countItem(e, feather) != 0 || countItem(e, 2583) != 1 {
+				if e.floor != 1300 || mode != "manual" && (e.x != 27 || e.y != 23) || !sameIntSet(task.start.ConfirmItems, []int{2583}) || countItem(e, feather) != 0 || countItem(e, 2583) != 1 {
 					t.Errorf("landing %d (%d,%d) %+v", e.floor, e.x, e.y, task.result())
 					return
 				}

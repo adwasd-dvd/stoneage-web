@@ -312,6 +312,11 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		}
 	}
 	w.describeScriptContract(e, p, entry)
+	if !sotDWalkAllowed(e, p.ID) {
+		entry.Reason = sotDStoneHint
+		entry.StartAnyway = false
+		return
+	}
 	if gate, ok := script2Handoffs[p.ID]; ok {
 		entry.Purpose += fmt.Sprintf(" 到%s处需亲自对话，过关后点「继续」。", gate.name)
 	}

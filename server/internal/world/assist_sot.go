@@ -201,6 +201,11 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		w.stepSOTThief(e, t)
 		return
 	}
+	// A player may have used the feather manually after confirming.
+	// Arrival cancels any remaining authorization to use a feather.
+	if f, ok := sotFlights[[2]int{b, next}]; ok && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
+		t.start.ConfirmItems = []int{2574 + next}
+	}
 	if b == 1 && next == 2 && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
 		w.finishPlayerAssistTask(e, "stopped", "第二站的羽毛或检查石已变，请重新确认")
 		return
@@ -288,7 +293,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
 	thief := b == 0 && next == 10 && (atSOTThief(e) || e.floor >= 11101 && e.floor <= 11104)
-	if !local && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
+	hotel := b == 1 && next == 2 && e.floor == 1300 && w.sotHotelExitReady()
+	if !local && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)
