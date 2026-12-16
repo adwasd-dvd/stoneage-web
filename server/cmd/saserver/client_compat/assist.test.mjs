@@ -2720,14 +2720,15 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
 });
 
 test("Golden antelope groups walks by task order, separate from supply and automatic quests", () => {
-  const ids = ["antelope-dana-manager", "antelope-manager-gate", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"];
+  const ids = ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-mirror-eye", "antelope-return-stone", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
   const group = taskChoices(rows).find(g => g.title === "黄金羚羊");
   assert.equal(group.target, "");
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.label, /仅带路/);
   assert.match(group.hint, /成人礼.*钥匙.*看门者/);
-  for (const term of ["金羊", "吉鲁采石场", "采石场的钥匙"]) {
+  assert.match(group.hint, /⑤ 完成借镜并拿到真实之眼/);
+  for (const term of ["金羊", "吉鲁采石场", "采石场的钥匙", "真实之眼", "心性之镜"]) {
     assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
   }
 });
