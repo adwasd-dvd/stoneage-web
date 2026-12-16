@@ -386,19 +386,27 @@ func TestCaptureRouteEligibility(t *testing.T) {
 }
 
 // Start at each destination with a strong resident. These seeds exercise
-// non-target encounters before a catch, without filtering any wild rolls.
+// non-target encounters with and without a later catch, without filtering rolls.
 func TestArrivalStationary(t *testing.T) {
 	for _, tc := range []struct {
-		id   string
-		seed uint64
+		id          string
+		seed        uint64
+		noSightings bool
 	}{
-		{"s2-0a4f0100af8b", 10},
-		{"s2-4e9a8b133002", 4},
-		{"s2-33d64ef9e996", 44},
-		{"s2-2cbe4a03c967", 10},
-		{"s2-a9745c49ca22-walk", 10},
+		{id: "s2-0a4f0100af8b", seed: 10},
+		{id: "s2-4e9a8b133002", seed: 4},
+		{id: "s2-33d64ef9e996", seed: 44},
+		{id: "s2-2cbe4a03c967", seed: 10},
+		{id: "s2-a9745c49ca22-walk", seed: 10},
+		{id: "s2-5669ce64c8c1", seed: 10},
+		{id: "s2-4125771eecf0-walk", seed: 7},
+		{id: "s2-4125771eecf0-walk", seed: 10, noSightings: true},
 	} {
-		t.Run(tc.id, func(t *testing.T) {
+		name := tc.id
+		if tc.noSightings {
+			name += "/no-sightings"
+		}
+		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
 				target := arrivalTargets[tc.id]
@@ -415,6 +423,7 @@ func TestArrivalStationary(t *testing.T) {
 				r := e.aiActor.resident
 				run := r.script
 				slot, before := e.pets.free(), e.pets.freeCount()
+				roster := e.pets.Pets
 				// The interpreter, not the test, must switch from travel to hunting.
 				if !run.escapeEncounters || run.arrival != nil {
 					t.Error("expected travel escape policy")
@@ -450,6 +459,13 @@ func TestArrivalStationary(t *testing.T) {
 					}
 				}
 				s := w.aiActors.arrivals
+				if tc.noSightings {
+					if r.script != nil || s.CaptureTrips != 1 || s.CaptureBattles != 12 || s.Sightings != 0 ||
+						s.Attempts != 0 || s.Caught != 0 || e.pets.Pets != roster {
+						t.Errorf("expected 12 battles without capture or roster changes: %+v", s)
+					}
+					return
+				}
 				if r.script != nil || s.CaptureTrips != 1 || s.CaptureBattles <= s.Sightings || s.Sightings < 1 || s.Attempts < 1 || s.Caught != 1 {
 					t.Errorf("expected non-target encounters then one successful hunt: %+v", s)
 				}
