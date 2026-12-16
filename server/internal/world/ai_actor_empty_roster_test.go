@@ -25,7 +25,7 @@ func TestAIActorEmptyRosterReload(t *testing.T) {
 		}
 		for i := 0; i < 2; i++ {
 			a := w.aiActors.profiles[aiCompanionProfiles+i]
-			e := w.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+			e := w.placeAIActor(a, 3400, 63+i, 48)
 			if pass == 0 {
 				if e.pets.Pets[0] == nil {
 					t.Fatal("missing initial pet")
