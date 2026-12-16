@@ -30,7 +30,7 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 	line := run.script.Code[run.pc]
 	op := scriptArg(line, 0)
 	plan := assistHelpPlan{assistHelpFacts: assistHelpFacts{
-		QuestKnowledge: w.questKnowledgeFor(e, run.activityID),
+		QuestKnowledge: w.questKnowledgeFor(e, run.questGuideID()),
 		Checkpoint:     assistHelpCheckpoint{Script: run.script.ID, Step: run.pc, Action: op, Floor: e.floor},
 		Map:            e.floor, At: activities.Point{e.x, e.y}, Attempts: run.retries, Options: []string{"keep", "check"},
 	}}

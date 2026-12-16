@@ -96,22 +96,54 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 	return false
 }
 
+// Imported multi-command scripts have no activityID. Only bind reviewed
+// quest entries, never a title, destination or a transient called script.
+// These aliases supply context only and must not select an execution plan.
+func importedQuestGuide(id string) string {
+	switch id {
+	case "assa-32f1609ed750":
+		return darkChainID
+	case "assa-114cadd8aeaf":
+		return "ruri-cave"
+	case "assa-d0e242f3bb75":
+		return "shinku-cave"
+	case "assa-77ca1d09d63c", "assa-3143e36e1501", "assa-935237e0480d":
+		return "hekisei-cave"
+	}
+	return ""
+}
+
+func (run *residentScriptRun) questGuideID() string {
+	if run.activityID != "" {
+		return run.activityID
+	}
+	if darkKnowledgeID(run.entryID) {
+		return run.entryID
+	}
+	return importedQuestGuide(run.entryID)
+}
+
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
-	if run := r.script; run != nil && darkKnowledgeID(run.entryID) {
-		return w.questKnowledgeFor(e, run.entryID)
-	}
-	if run := r.script; run != nil && run.activityID != "" {
-		return w.questKnowledgeFor(e, run.activityID)
+	if run := r.script; run != nil {
+		if id := run.questGuideID(); id != "" {
+			return w.questKnowledgeFor(e, id)
+		}
 	}
 	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.Ended == nil {
 		if l.current.Bid.Script == caveCampaignID || darkKnowledgeID(l.current.Bid.Script) {
 			return w.questKnowledgeFor(e, l.current.Bid.Script)
 		}
-		if l.current.Bid.Quest != "" {
+		if id := importedQuestGuide(l.current.Bid.Script); id != "" {
+			// A finished interpreter can request a new decision before the
+			// ledger settles at the end of the tick. Ignore that old bid.
+			if current := w.residentCurrentWork(e); current.Key == l.current.Key && current.Bid.Script == l.current.Bid.Script {
+				return w.questKnowledgeFor(e, id)
+			}
+		} else if l.current.Bid.Quest != "" {
 			return w.questKnowledgeFor(e, l.current.Bid.Quest)
 		}
 	}
