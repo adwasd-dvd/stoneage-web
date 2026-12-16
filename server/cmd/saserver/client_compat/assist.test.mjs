@@ -2591,6 +2591,16 @@ test("SOT separates the current stone from optional walks and thief detours", ()
   }
 });
 
+test("Marju delivery is the goal only when the server offers the native task", () => {
+  const ids = ["quest:marju-mail", "s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"];
+  const rows = ids.map(id => ({ id, category: "任务", title: id, native: true }));
+  const group = taskChoices(rows).find(g => g.title === "水田家送信");
+  assert.equal(group.target, ids[0]);
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /单人.*切绳石.*随机武器/);
+  assert.ok(filterScriptCatalog(rows, "卡伊特", "任务", true).some(r => r.id === ids[0]));
+});
+
 test("Katan well groups the merchant walk with both original legs", () => {
   const ids = ["katan-well-merchant", "s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"];
   const rows = ids.map(id => ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));
