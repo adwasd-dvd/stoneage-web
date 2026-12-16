@@ -130,6 +130,15 @@ class DashboardTest(unittest.TestCase):
             with patch.object(dashboard, "game_saves", return_value=saved):
                 game = dashboard.game_world(root / "saserver-ai.db")
                 self.assertEqual(game["live"]["lines"][0]["humans"], 1)
+                self.assertIsNone(game["live"]["activity_phases"])
+                counts = dict.fromkeys(dashboard.PHASE_KEYS, 0)
+                status["lines"][0]["activity_phases"] = {
+                    "humans": dict(counts, route=1), "residents": dict(counts, waiting=1), "private": "secret"}
+                live.write_text(json.dumps(status))
+                game = dashboard.game_world(root / "saserver-ai.db")
+                self.assertNotIn("secret", json.dumps(game))
+                self.assertNotIn("activity_phases", game["live"]["lines"][0])
+                self.assertEqual(game["live"]["activity_phases"]["residents"]["waiting"], 1)
                 self.assertEqual(game["residents"][0]["X"], 20)
                 self.assertEqual(game["residents"][0]["History"], [{"kind": "升级"}])
                 status["updated"] -= 30
@@ -137,6 +146,18 @@ class DashboardTest(unittest.TestCase):
                 game = dashboard.game_world(root / "saserver-ai.db")
                 self.assertNotIn("live", game)
                 self.assertEqual(game["residents"][0]["X"], 10)
+
+    def test_activity_phases_require_complete_counts(self):
+        zero = dict.fromkeys(dashboard.PHASE_KEYS, 0)
+        phases = {"humans": dict(zero, battle=1, private=99), "residents": zero}
+        line = {"humans": 1, "residents": None, "activity_phases": phases}
+        self.assertEqual(dashboard.activity_phases([line, line]),
+                         {"humans": dict(zero, battle=2), "residents": zero})
+        for invalid in (None, {}, dict(phases, residents={}), dict(phases, humans=None)):
+            self.assertIsNone(dashboard.activity_phases([line, dict(line, activity_phases=invalid)]))
+        for value in (True, -1, 0, 2, "1", 1.0):
+            phases["humans"]["battle"] = value
+            self.assertIsNone(dashboard.activity_phases([line]))
 
     def test_spend_funnel_sums_fixed_keys_across_lines(self):
         lines = [

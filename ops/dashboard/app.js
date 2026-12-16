@@ -380,7 +380,35 @@ function compareResidentValues(a, b, direction) {
   return direction * (typeof a === "number" && typeof b === "number" ? a - b : residentCollator.compare(a, b));
 }
 
+function renderActivityPhases(live) {
+  const box = el("activity-phases");
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = !live;
+  if (!live) return;
+  const phases = live.activity_phases;
+  if (!phases) {
+    box.append(node("span", "暂无完整的在线活动统计"));
+    return;
+  }
+  box.append(node("span", "当前活动 · 每人只计一次，未判定不代表空闲"));
+  const labels = { route: "跑图", battle: "战斗", dialogue: "对话", trading: "交易",
+    supply: "补给护理", waiting: "等待或暂停", script: "执行脚本", unknown: "未判定" };
+  for (const [group, title] of [["humans", "真人"], ["residents", "居民"]]) {
+    const row = node("div", null, "phase-row");
+    row.append(node("strong", title));
+    for (const [key, label] of Object.entries(labels)) {
+      const count = phases[group][key];
+      const cell = node("span", label);
+      cell.append(node("b", count, count ? "occupied" : ""));
+      row.append(cell);
+    }
+    box.append(row);
+  }
+}
+
 function renderGameSaves() {
+  renderActivityPhases(data.game?.live);
   const game = data.game;
   const residents = game?.residents || [];
   const live = game?.live;
