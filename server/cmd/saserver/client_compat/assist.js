@@ -708,11 +708,11 @@ const taskGroups = [
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
-  { title: "精灵王后传 · 天空岛", parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
+  { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
       "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"],
-    routes: ["s2-67642837bffc", "s2-439915c9a12b-walk828", "s2-47740723ff42-walk828",
-      "s2-96fa283747f4-walk828", "s2-864e072cc5ae-walk828"],
-    hint: "进入对应区域再选带路。暗之界按是否已过门选起点，脚本暂停时由你对话。到守护者附近后手动挑战。" },
+    routes: ["s2-67642837bffc", "sky-after-1", "s2-439915c9a12b-walk828", "sky-after-2",
+      "s2-47740723ff42-walk828", "sky-after-3", "s2-96fa283747f4-walk828", "sky-after-4", "s2-864e072cc5ae-walk828"],
+    hint: "首次落地找地精灵（85,66）交谈两次，接委托并领羽毛。按地、水、火、风依次带路，手动挑战，战后找同名守护领戒指再去下一界。暗之界按是否已过门选起点，脚本暂停时由你对话。最终领奖留一个宠物空位。" },
   { title: "封印之间", aliases: "精灵王后传 福村 暗语水池 地精灵", ordered: true, routes: ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
       "s2-2854421f3e55", "seal-water", "seal-fire", "seal-wind", "s2-e40d2567176b"],
     hints: ["从福村直接走到水池，离队面向水池（10,9），在附近频道说「地为界水为凭火为引风为信」。", "已在海底通道可从这里续走，到地图 40 水池旁离队面向水池（10,9），在附近频道说「地为界水为凭火为引风为信」。", "穿过入口迷宫后，单人找地精灵（21,15）。确认她请你帮助十年前的地震才进大厅，若提到天空之岛请先核对任务进度。",
@@ -1794,7 +1794,7 @@ export class FieldAssist {
         return;
       }
       const proceed = [dreamEntrance, dreamDay].includes(target.id) ? dreamHandoff : "确认连做？";
-      if (!confirm(preparationText(target) + `\n\n先运行${legs.map(e => "「" + scriptLabel(e) + "」").join(" → ")}到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
+      if (!confirm([preparationText(target), ...(preview.needs ?? [])].filter(Boolean).join("\n") + `\n\n先运行${legs.map(e => "「" + scriptLabel(e) + "」").join(" → ")}到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
       this.pendingParts = parts;
       this.host.takeMovement();
       this.host.planScripts({ action: "confirm", parts, planId: preview.id });
