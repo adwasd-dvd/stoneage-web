@@ -290,6 +290,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	w.describeRex(e, entry)
 	w.describeAntelope(e, entry)
 	w.describeShinzo(e, entry)
+	describeSealWalk(e, entry)
 	if hint := w.sceneryHandoff(d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.

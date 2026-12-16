@@ -290,7 +290,7 @@ func newAIResident(index int) *aiResident {
 
 func (w *World) startAIResident(p *aiActorProfile) {
 	p.nextStep = w.now().Add(4 * time.Second)
-	if w.resumeFreightShopResident(p) || w.resumeDannaClinicResident(p) {
+	if w.resumeFreightShopResident(p) || w.resumeDannaClinicResident(p) || w.resumeSealResident(p) {
 		return
 	}
 	if data.IsFishingArea(p.char.Floor) && w.game.FishingMarket != nil &&
@@ -896,6 +896,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "quest":
 		if bid.Quest == shinzoQuest {
 			return w.stepShinzo(e)
+		}
+		if bid.Quest == sealQuest {
+			return w.stepSealApproach(e)
 		}
 		if bid.Quest == darkTrialQuest {
 			return w.stepDarkTrial(e)
