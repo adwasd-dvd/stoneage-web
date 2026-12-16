@@ -100,8 +100,26 @@ func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 				t.Errorf("unexpected approach %+v route=%s step=%d", p.resident.sharedAssist != nil, p.resident.nativeRouteID, p.resident.nativeRouteStep)
 				return
 			}
-			entry := d.script.Steps[0]
-			w.placeOnFloor(e, entry.Floor, entry.At[0], entry.At[1], 0)
+			landing, ok := w.game.WarpAt(fishingOutskirts, 666, 235)
+			if !ok || landing.ToFloor != 31401 {
+				t.Error("missing sea entrance")
+				return
+			}
+			w.placeOnFloor(e, landing.ToFloor, landing.ToX, landing.ToY, 0)
+			e.noenemy = 1
+			before := e.char.Gold
+			now := w.now()
+			w.now = func() time.Time { return now }
+			for range 260 {
+				now = now.Add(2 * time.Second)
+				if !w.travelAIResident(e) || p.resident.sharedAssist != nil || e.floor == 31301 {
+					break
+				}
+			}
+			if e.floor != 31301 || p.resident.sharedAssist != nil || before-e.char.Gold != 300 || !now.Before(p.resident.nativeRouteFees[residentRouteFeeKey(d.script)]) {
+				t.Errorf("expected native crossing and toll cooldown, map=%d gold delta=%d goal=%s", e.floor, before-e.char.Gold, p.goal)
+				return
+			}
 			w.travelAIResident(e)
 			if !shared && (p.resident.sharedAssist != nil || p.resident.nativeRouteID != d.script.ID) {
 				t.Error("disabled goal segments changed native travel")
