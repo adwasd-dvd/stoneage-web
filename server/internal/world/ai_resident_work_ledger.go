@@ -291,7 +291,26 @@ type residentFreightFundingStats struct {
 // different program for the same quest. Count only a live script.
 func (w *World) paidFreightScriptRunning(r *aiResident, res *residentWorkResume, now time.Time) bool {
 	return res.freightFunded && res.freightPaid && now.Before(res.Deadline) &&
-		!w.staleFundedActivity(res, now) && r.script != nil && r.script.entryID == res.Bid.Script
+		!w.staleFundedActivity(res, now) && (r.script != nil && r.script.entryID == res.Bid.Script ||
+		r.sharedAssist != nil && !r.sharedAssist.closed && r.sharedAssist.id == res.Bid.Script)
+}
+
+// Capture an observation separately from the checkout authorization:
+// an ordinary script no longer needs a cooldown waiver once it expires.
+func (w *World) freightReceipt(e *entity, script string) *residentWorkResume {
+	r := e.aiActor.resident
+	l := r.workLedger
+	if l == nil || l.Resume == nil || !l.Resume.freightFunded || l.Resume.Bid.Script != script || !w.now().Before(l.Resume.Deadline) {
+		return nil
+	}
+	if l.Resume.fundedActivity() {
+		if residentSelectedBid(r.intent).fundedDispatch == l.Resume && w.validSupplyResume(e, l.Resume) {
+			return l.Resume
+		}
+	} else if p := w.aiActors.scripts[script]; p != nil && w.freightFundedResume(e, p) {
+		return l.Resume
+	}
+	return nil
 }
 
 func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int) {

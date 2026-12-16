@@ -85,6 +85,12 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 			}
 			if !checked && w.freightFundedResume(e, p) {
 				checked = true
+				until := r.nextScriptTrial
+				r.nextScriptTrial, l.Resume.gapTrial = *now, *now
+				if w.supplyResume(e, p) != nil || w.freightReceipt(e, p.ID) != l.Resume {
+					t.Error("cooldown changed receipt or authorization")
+				}
+				r.nextScriptTrial, l.Resume.gapTrial = until, until
 				other := *p
 				other.ID = "different"
 				if w.freightFundedResume(e, &other) {
@@ -237,6 +243,15 @@ func TestResidentFreightFundingReceipt(t *testing.T) {
 		if w.paidFreightScriptRunning(r, res, *now) {
 			t.Error("no running script")
 		}
+		r.sharedAssist = &residentSharedAssist{id: p.ID}
+		if !w.paidFreightScriptRunning(r, res, *now) {
+			t.Error("missed shared executor")
+		}
+		r.sharedAssist.closed = true
+		if w.paidFreightScriptRunning(r, res, *now) {
+			t.Error("closed shared executor")
+		}
+		r.sharedAssist = nil
 		r.script = &residentScriptRun{entryID: "other"}
 		if w.paidFreightScriptRunning(r, res, *now) {
 			t.Error("other program")

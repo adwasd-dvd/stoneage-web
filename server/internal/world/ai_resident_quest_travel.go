@@ -211,7 +211,7 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
-		if res := residentSelectedBid(r.intent).fundedDispatch; res != nil && res.Bid.Quest == plan.ID {
+		if res := residentSelectedBid(r.intent).fundedDispatch; res != nil && res.Bid.Quest == plan.ID && w.freightReceipt(e, res.Bid.Script) == res {
 			w.noteFreightPayment(e, res, good.price)
 		}
 		if plan.ID == "hero-island-entry" {
