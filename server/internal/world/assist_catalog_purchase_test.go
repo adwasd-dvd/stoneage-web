@@ -118,6 +118,9 @@ func testCatalogHekiseiPausedPurchase(t *testing.T, alreadySupplied bool) {
 		wantGold = 100000
 		w.Do(func() {
 			e := w.players[id]
+			// A flight consumes the feather without a walking token. Keep it
+			// parked until the first explicit tick after both resume checks.
+			original.retryAt = now.Add(time.Second)
 			w.addItem(e.inv, w.newItem(g.Items[13045]))
 		})
 		w.AssistTaskControl(id, cmd)
