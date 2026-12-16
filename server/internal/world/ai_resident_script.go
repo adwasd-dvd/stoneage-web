@@ -679,7 +679,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
-				if isDreamGuide(program.ID) || program.ID == wellRouteID || program.ID == sotEleventhWalk || program.ID == sotDMine {
+				if isDreamGuide(program.ID) || program.ID == wellRouteID || program.ID == wellReturnID || program.ID == sotEleventhWalk || program.ID == sotDMine {
 					if !w.startResidentSharedAssist(e, program.ID, program.Title) {
 						return program.Title + "未启动，请确认居民在所选路线的起点。"
 					}

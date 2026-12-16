@@ -634,7 +634,7 @@ const replacesCheckpoint = new Set([
 ]);
 const versionRoles = new Map([
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
-  ["katan-well-merchant", "目标"],
+  ["katan-well-merchant", "目标"], ["katan-well-return", "带路"],
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
   ["quest:eden-radish-trade", "单段"],
@@ -768,7 +768,9 @@ const taskGroups = [
     mainHint: "31 级起单人从福村出发。选邦恩达鲁发信，先帮雪鲁找美鲁。选帕鲁发信，先帮左恩巴找加洛。已经见面可另选族长。缺另一种矿石时需 3000 石币。合成后保留贝壳。",
     hint: "31 级起接委托。按当前进度选一段，送信和回信方向相反。到站后手动对话，缺另一种矿石时可花 3000 石币购买。刷新查看下一步。" },
   { title: "迷幻洞窟", aliases: "卡坦 水井 骗子商人 欺骗", ordered: true,
-    main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"],
+    main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"], routes: ["katan-well-return"],
+    routeHint: (choices, target) => choices.has("katan-well-return") ?
+      (target ? "选目标经水井到商人旁停止，买卖由你决定。" : "") + "在商人旁可另选「从商人旁步行返回卡坦村」，走东南出口，无需羽毛。" : "",
     mainHint: "从卡坦村出发可选经水井直达商人。已进井可直接选洞内段。到商人旁停止，买卖由你决定。",
     hint: "分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "亚姆亚姆的斧头", main: "quest:yam-axe", aliases: "卡坦 霍特尔 马提 送斧 感谢信 改良斧头", ordered: true,

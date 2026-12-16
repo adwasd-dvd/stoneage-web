@@ -11,6 +11,7 @@ const (
 	wellEntrance = "s2-a9a418f43ec5"
 	wellInside   = wellEntrance + "-p27"
 	wellRouteID  = "katan-well-merchant"
+	wellReturnID = "katan-well-return"
 )
 
 // ⑦迷幻洞窟 lines 22–26 bridge the two imported walks. Only use the
@@ -50,5 +51,37 @@ func (w *World) withWellRoute(programs []*activities.Script) []*activities.Scrip
 	if err != nil || route.Destination.Floor != 10408 || route.Destination.At != p.Contract.Produces.At.Anchor || route.Destination.Encounter != 0 {
 		return programs
 	}
-	return append(programs, p)
+	programs = append(programs, p)
+	return w.appendWellReturn(programs)
+}
+
+func (w *World) appendWellReturn(programs []*activities.Script) []*activities.Script {
+	// The original walk ends at the counter. Keep the free exit optional
+	// and independent of the island tour that also passes this floor.
+	add := w.classicWalkBuilder(&programs, "迷幻洞窟 · ", "genout/10402d.create 商人层东南出口")
+	add(wellReturnID, "从商人旁步行返回卡坦村", 10408, []classicWalkPoint{
+		{28, 25, 0}, {32, 36, 0}, {39, 40, 0}, {42, 40, 1400}, {79, 73, 0},
+	})
+	return programs
+}
+
+// A standalone visit ends at the shop. An idle resident can then take
+// the free exit. Never take over a tour, a shop window or an onward job.
+func (w *World) leaveWellCounter(e *entity) bool {
+	a := e.aiActor
+	r := a.resident
+	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" || r.script != nil || r.sharedAssist != nil || r.returning ||
+		e.floor != 10408 || e.x != 28 || e.y != 25 || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.assistTask != nil || residentHasFreight(e) {
+		return false
+	}
+	if _, stone := sotProgress(e); stone != 0 {
+		return false
+	}
+	// Only follow the reviewed free walk, never an imported namesake.
+	d := w.importedAssistRoutes[wellReturnID]
+	expected := w.appendWellReturn(nil)
+	if d.program == nil || len(expected) != 1 || experienceSourceVersion(d.program) != experienceSourceVersion(expected[0]) || !w.residentSharedAssistProgram(d.program) {
+		return false
+	}
+	return w.startResidentSharedAssist(e, wellReturnID, d.program.Title)
 }

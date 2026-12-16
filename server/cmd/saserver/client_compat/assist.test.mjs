@@ -2718,7 +2718,15 @@ test("Katan well groups the merchant walk with both original legs", () => {
   const legacy = taskChoices(rows.slice(1)).find(g => g.title === group.title);
   assert.equal(legacy.target, "");
   assert.match(legacy.label, /仅带路/);
-  assert.doesNotMatch(legacy.hint, /直达商人/);
+  assert.doesNotMatch(legacy.hint, /直达商人|东南出口/);
+  const back = { ...rows[0], id: "katan-well-return" };
+  const roundTrip = taskChoices([back, ...rows]).find(g => g.title === group.title);
+  assert.equal(roundTrip.target, ids[0]);
+  assert.equal(roundTrip.choices.get(back.id), "带路");
+  assert.match(roundTrip.hint, /买卖由你决定.*东南出口.*无需羽毛/);
+  const exit = taskChoices([back]).find(g => g.title === group.title);
+  assert.equal(exit.target, "");
+  assert.doesNotMatch(exit.hint, /选目标/);
 });
 
 test("Garuna groups both titles and keeps the two chief directions distinct", () => {
