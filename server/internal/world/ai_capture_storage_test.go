@@ -8,7 +8,7 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
-	for _, scenario := range []string{"resume", "refilled-after-deposit", "timeout-after-deposit", "replaced-after-deposit", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
+	for _, scenario := range []string{"resume", "refilled-after-deposit", "timeout-after-deposit", "replaced-after-deposit", "free-en-route", "free-in-shop", "short-in-shop", "full-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
 	}
 }
@@ -116,7 +116,7 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			}
 			return
 		}
-		if scenario == "free-in-shop" {
+		if scenario == "free-in-shop" || scenario == "short-in-shop" || scenario == "full-in-shop" {
 			for i := 0; i < 110 && r.captureStorage != nil && e.floor != r.circuit.petShopFloor; i++ {
 				*now = now.Add(time.Second)
 				w.stepCaptureStorage(e)
@@ -149,17 +149,20 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 					t.Errorf("expected alternate slot 3, got %d", got)
 					return
 				}
-			case "short-by-one":
+			case "short-by-one", "short-in-shop":
 				e.char.Gold = w.residentProtectedGold(e) + petPoolCost(e) - 1
-			case "pool-full":
+			case "pool-full", "full-in-shop":
 				e.pets.Pool = make([]*Pet, poolLimit(e))
 			case "timeout":
 				*now = now.Add(3 * time.Minute)
 			}
 			before, gold, roster := len(e.pets.Pool), e.char.Gold, e.pets.Pets
-			if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil || e.pets.free() >= 0 ||
-				len(e.pets.Pool) != before || e.char.Gold != gold || e.pets.Pets != roster {
-				t.Error("stale trip must not pay, deposit or depart")
+			for i := 0; i < 2; i++ {
+				if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil || e.pets.free() >= 0 ||
+					len(e.pets.Pool) != before || e.char.Gold != gold || e.pets.Pets != roster {
+					t.Errorf("step %d: stale trip must not pay, deposit or depart", i+1)
+					return
+				}
 			}
 			return
 		}
