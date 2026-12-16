@@ -3731,3 +3731,20 @@ test("Only a successful fresh start retires the same cedar, gems or dragon check
     assert.equal(assist.checkpointOffer, null);
   }
 });
+
+test("Hero Island keeps the permit and fishing pole tied to their respective stone", () => {
+  const ids = ["hero-island-campaign", "hero-water-stone", "hero-wind-stone",
+    "forestry-permit", "hero-kamei-pole", "cedar-bracelet"].map(key => "quest:" + key);
+  const [campaign, water, wind, permit, pole, bracelet] = ids;
+  const rows = ids.map(id => ({ id, native: true, reason: "缺少材料" }));
+  const targets = (id, catalog = rows) => relatedScriptChoices(id, catalog).map(link => link.target);
+  assert.ok(rows.every(row => catalogListed(row, false)));
+  assert.deepEqual(targets(campaign), [permit, pole]);
+  assert.deepEqual(targets(water), [permit, campaign]);
+  assert.deepEqual(targets(wind), [pole, campaign]);
+  assert.deepEqual(targets(permit), [water, bracelet, campaign]);
+  assert.deepEqual(targets(pole), [wind, campaign]);
+  assert.deepEqual(targets(bracelet), [permit]);
+  assert.deepEqual(targets(permit, [rows[5], { id: water, native: false }]), [bracelet]);
+  assert.match(relatedScriptChoices(permit, rows)[0].label, /留证.*涛之圣石/);
+});
