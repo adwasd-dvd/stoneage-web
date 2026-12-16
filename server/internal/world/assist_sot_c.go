@@ -16,7 +16,9 @@ var sotCWalks = [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 
 func sotCWalkQuest(step int) string { return fmt.Sprintf("%sC-%d-walk", sotPrefix, step) }
 
 func (w *World) sotCPathReady(step int) bool {
-	id := sotCWalks[step]
+	return w.sotCProgramReady(sotCWalks[step])
+}
+func (w *World) sotCProgramReady(id string) bool {
 	p := w.importedAssistRoutes[id].program
 	return p != nil && p.Unavailable == "" && w.aiActors.scripts[id] == p
 }
@@ -34,6 +36,9 @@ func (w *World) residentSOTCWalk(e *entity, step int) proto.AssistScript {
 // Some imported routes can also be started as standalone guides. Only
 // a resident that entered a C leg with that stone owes a C continuation.
 func sotCWalkStep(id string) int {
+	if sotCDetourRoute(id) {
+		return 9
+	}
 	if id == "" {
 		return 0
 	}

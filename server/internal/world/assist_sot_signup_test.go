@@ -25,7 +25,7 @@ func TestSOTDRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
 }
 func TestSOTCRegistration(t *testing.T) {
-	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload"})
+	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload", "katan", "sa"})
 }
 func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 	t.Helper()
@@ -106,6 +106,10 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				items = []int{13061, 13041, 13042}
 				if mode == "flight" || mode == "reload" || mode == "trained" {
 					items = append(items, 13072)
+				} else if mode == "katan" {
+					items = append(items, 13070)
+				} else if mode == "sa" {
+					items = append(items, 13061)
 				}
 			}
 			if mode == "wild" {
@@ -133,6 +137,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			wild := 0
 			clinic := false
 			freePetCare := false
+			abuSpend := 0
 			reloaded := map[int]bool{}
 			for i := 0; i < 24000; i++ {
 				now = now.Add(300 * time.Millisecond)
@@ -205,8 +210,18 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 							t.Fatal("missing reload")
 						}
 						if branch == 0 {
-							if p.entity.char.Gold != 50000 || mode == "growth" && !freePetCare || countItem(p.entity, 13072) > 0 {
-								t.Fatal("unexpected spend or unused flight")
+							if (mode == "sa" || mode == "katan") && !reloaded[9] {
+								t.Fatal("missed ninth detour checkpoint")
+							}
+							want, hotel, katan := 50000, 0, 0
+							switch mode {
+							case "flight", "trained", "reload":
+								want, hotel = 48000-abuSpend, 1
+							case "katan":
+								want, katan = 48000, 1
+							}
+							if p.entity.char.Gold != want || mode == "growth" && !freePetCare || countItem(p.entity, 13072) != hotel || countItem(p.entity, 13070) != katan || countItem(p.entity, 13061) != 0 {
+								t.Fatalf("unexpected spend or unused flight gold=%d hotel=%d katan=%d sa=%d", p.entity.char.Gold, countItem(p.entity, 13072), countItem(p.entity, 13070), countItem(p.entity, 13061))
 							}
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
@@ -218,7 +233,23 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 						w.advanceAssistTask(e, a)
 					}
 				}
+				// A hurt naturally trained resident may restock from the Abu
+				// merchant while waiting for recovery. Audit those purchases
+				// separately from the later feather order.
+				before := e.char.Gold
+				var bag inventory
+				audit := branch == 0 && mode == "trained" && stage == 7 && e.floor == 10007
+				if audit {
+					bag = *e.inv
+				}
 				w.stepAIResident(e)
+				if audit && before > e.char.Gold {
+					spent := before - e.char.Gold
+					if !checkSOTAbuSpend(w, e, bag, spent) {
+						t.Fatalf("unexplained Abu charge %d at %d,%d", spent, e.x, e.y)
+					}
+					abuSpend += spent
+				}
 				b, n := sotProgress(e)
 				if b != branch || n < stage || n > stage+1 {
 					t.Fatalf("stage %d -> %d", stage, n)
@@ -235,9 +266,11 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				if landing {
 					key = 10402
 				}
-				flight := (stage == 9 && e.floor == 1300 || stage == 13 && e.floor == 1000) && id == sotPrefix+"C-"+strconv.Itoa(stage)
+				flight := stage == 9 && e.floor == 1300 && e.x == 27 && e.y == 23 || stage == 13 && e.floor == 1000 && id == sotPrefix+"C-13"
 				walk := (stage == 2 || stage == 11) && id == sotCWalks[stage] && (e.floor == 100 || landing)
-				if mode == "reload" && !reloaded[key] && (flight || walk) {
+				detour := stage == 9 && e.floor == 100 && (id == sotCSa || id == sotCKatan)
+				walk = walk || detour
+				if !reloaded[key] && (mode == "reload" && (flight || walk) || detour) {
 					if !landing && !flight {
 						w.saveAIActor(e)
 					}
@@ -276,7 +309,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				if id != "" && id != last {
 					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)
 					last = id
-					if !slices.Contains(sotCWalks[:], id) && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
+					if !slices.Contains(sotCWalks[:], id) && id != sotCSa && id != sotCKatan && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
 						break
 					}
 				}
@@ -483,4 +516,23 @@ func TestSOTClinicQuote(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatal("clinic")
 	}
+}
+
+func checkSOTAbuSpend(w *World, e *entity, bag inventory, spent int) bool {
+	previous := &entity{inv: &bag}
+	for _, n := range w.floors[10007] {
+		if n.npc == nil || n.npc.Function != "ItemShop" || n.name != "阿布之泉的卖水人" || chebyshev(e, n) > 2 {
+			continue
+		}
+		total := 0
+		for _, g := range w.buyerShopGoods(e, n) {
+			if g.def != nil {
+				total += max(0, countItem(e, g.def.ID)-countItem(previous, g.def.ID)) * g.price
+			}
+		}
+		if total == spent {
+			return true
+		}
+	}
+	return false
 }

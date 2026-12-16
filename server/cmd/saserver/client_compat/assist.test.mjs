@@ -3158,3 +3158,33 @@ test("Sig progress supersedes the original gate hint only after the gate walk", 
   assert.equal(manualGateHint({id: id + "-walk828", progress:"已过席格关卡或持有后续物品"}), "");
   assert.match(manualGateHint({id:"s2-864e072cc5ae", progress:"其他任务"}), /柯黑穆肯/);
 });
+
+test("C9 offers the actual arrival village route and keeps orders optional", t => {
+  const {assist} = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  for (const [key, village] of [["katan","卡坦"], ["sa","萨村"], ["hotel","霍特尔"]]) {
+    const buy = "quest:sot-C-9-buy-" + key;
+    const rows = ["quest:sot-C-9", "quest:sot-C-9-hotel", buy, "sot-c8-to-c9", "sot-c9-via-sa", "sot-c9-via-katan"]
+      .map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+    if (key !== "hotel") rows[0].reason = "可选「萨岛环岛 SOT-C · " + village + "到第九站」。可先单独补购一张单人羽毛。";
+    const group = taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-C");
+    assert.equal(group.suggested, key === "hotel" ? "" : "sot-c9-via-" + key);
+    assert.equal(group.choices.get(buy), "单段");
+    assert.equal(group.choices.get(rows[1].id), "单段");
+    const order = {...rows[2], goldBudget:2000, produces:[village+"单人羽毛 × 1"]};
+    allow = false;
+    assist.startNative(order);
+    assert.equal(sent.length,0);
+    allow = true;
+    assist.startNative(order);
+    assert.ok(prompts.at(-1).includes(village));
+    const cmd = sent.pop();
+    assert.equal(cmd.id,buy);
+    assert.equal(cmd.goldLimit,2000);
+    assert.equal(cmd.confirmGold,true);
+    assert.deepEqual(cmd.confirmItems,[]);
+  }
+});

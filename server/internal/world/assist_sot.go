@@ -96,6 +96,11 @@ func (w *World) sotWalkHint(e *entity, b, next int) string {
 			return hint + "到站后刷新再确认答题"
 		}
 	}
+	if b == 0 && next == 9 {
+		if a := w.sotCDetour(e); a.ID != "" {
+			return "可选「" + a.Title + "」。可先单独补购一张单人羽毛。"
+		}
+	}
 	if b != 0 || next < 2 || next > 12 || e.floor != sotStops[0][next-1].floor {
 		return ""
 	}
@@ -156,6 +161,8 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请单人完成萨岛环岛"
 	case next == 13 && e.pets.freeCount() < 1:
 		a.Reason = "领奖前请留一个宠物空位"
+	case b == 0 && next == 9 && e.floor == 1302 && sotCHolds(e, 9) && w.sotCHotelDoors():
+		a.Purpose = "离开商店，前往霍特尔村第九站换石。不会购买羽毛。"
 	case slot >= 0:
 		it := e.inv[slot]
 		f := sotFlightFor(b, next, it.ID)
@@ -167,6 +174,12 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.MaterialIDs = append(a.MaterialIDs, it.ID)
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		if b == 0 && next == 9 && f.floor != 1300 {
+			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。也可选择「第八站到第九站」步行，无需羽毛。萨村返程领奖需要另留一张票。"
+			a.Materials = []string{name}
+			a.Steps = []string{"使用" + name, "另选带路"}
+			return a
+		}
 		if b == 1 && next >= 12 {
 			a.Purpose = "只消耗一张" + name + "飞到" + f.name + "，保留检查石。到村刷新后单独选择补购或带路。"
 			if walk := w.sotFinalWalk(e, next); walk.ID != "" {
@@ -314,6 +327,9 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	a := w.sotEntry(e)
+	if t.start.ID == sotCHotelOnly {
+		a = w.sotCHotelOnlyEntry(e)
+	}
 	if t.sotAttempted && t.start.ID == sotPrefix+"D-11" {
 		if a.ID == t.start.ID && sotVictoryLanding(e) {
 			w.finishPlayerAssistTask(e, "done", "已通过查罕三兄弟，保留检查石")
@@ -330,6 +346,16 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	s := sotStops[b][next]
 	if sotThiefLeg(b, next) && e.floor != s.floor {
 		w.stepSOTThief(e, t)
+		return
+	}
+	if b == 0 && next == 9 && e.floor == 1302 && sameIntSet(t.start.ConfirmItems, []int{2583}) {
+		w.sotHotelShopDoor(e, t, 15, 21, 1300)
+		return
+	}
+	// A detour authorizes travel only. A manual move to Hottar must
+	// never turn the stale confirmation into an exchange.
+	if b == 0 && next == 9 && e.floor == 1300 && len(t.start.ConfirmItems) > 1 && !sameIntSet(t.start.ConfirmItems, []int{2583, 13072}) && !sameIntSet(t.start.ConfirmItems, []int{2583, 13052}) {
+		w.finishPlayerAssistTask(e, "stopped", "已改变路线，请重新确认第九站")
 		return
 	}
 	// A player may have used the feather manually after confirming.
@@ -364,7 +390,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		// The flight is spent. A checkpoint or a return to the departure point must never
 		// carry authorization to use another feather.
 		t.start.ConfirmItems = []int{2574 + next}
-		if b == 1 && next >= 12 {
+		if b == 0 && next == 9 && (f.floor != 1300 || t.start.ID == sotCHotelOnly) || b == 1 && next >= 12 {
 			w.finishPlayerAssistTask(e, "done", "已到"+f.name+"，保留检查石。刷新后单独选择补购或带路。")
 			return
 		}
@@ -494,6 +520,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	var walk proto.AssistScript
 	if b == 0 {
 		walk = w.residentSOTCWalk(e, next)
+		if next == 9 && walk.ID == "" {
+			walk = w.sotCNinthBid(e)
+		}
 	} else if b == 1 && next <= 3 {
 		walk = w.residentSOTOpening(e, next)
 	} else if b == 1 && next == 5 {
@@ -606,6 +635,9 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	if slot := w.sotFeather(e, f); slot >= 0 {
 		return slot
 	}
+	if b == 0 && next == 9 {
+		return w.sotCDetourSlot(e)
+	}
 	if b == 1 && next == 4 && w.sotBridgeAvailable() && (!isResident(e) || w.sotBridgeCanPass(e)) {
 		return w.sotFeather(e, sotFlights[[2]int{0, 13}])
 	}
@@ -636,6 +668,15 @@ func (w *World) sotBridgeAvailable() bool {
 }
 func sotFlightFor(b, next, id int) sotFlight {
 	sa := sotFlights[[2]int{0, 13}]
+	if b == 0 && next == 9 {
+		k := sotFlights[[2]int{1, 4}]
+		if id == k.single || id == k.group {
+			return k
+		}
+		if id == sa.single || id == sa.group {
+			return sa
+		}
+	}
 	if b == 1 && (next == 4 || next == 12) && (id == sa.single || id == sa.group) {
 		return sa
 	}

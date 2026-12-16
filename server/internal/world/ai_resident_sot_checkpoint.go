@@ -77,7 +77,7 @@ func (w *World) residentSOTCheckpointProblem(e *entity, cp *scriptCheckpoint) st
 	if e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.bus != nil || e.party != nil || residentHasFreight(e) || !w.sotDWalkAllowed(e, cp.Program) {
 		return sotDStoneHint + "、单人状态和路线出口"
 	}
-	if step := sotCWalkStep(cp.Program); step > 0 && (!sotCHolds(e, step) || !w.sotCPathReady(step)) {
+	if step := sotCWalkStep(cp.Program); step > 0 && (!sotCHolds(e, step) || !w.sotCProgramReady(cp.Program)) {
 		return "请核对萨岛 C 线检查石和带路脚本"
 	}
 	if cp.Floor == 100 && cp.Program == sotDFifth {
