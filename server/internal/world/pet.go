@@ -467,7 +467,7 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 		}
 		// Two manual selections can arrive between assist ticks. Retire the
 		// previous fighter's fall as soon as a replacement takes the slot.
-		if e.aiActor == nil && b.Battle != slot {
+		if e.aiActor == nil && e.assist.petSwap.fallen != b.Pets[slot] {
 			e.assist.petSwap.fallen = nil
 		}
 		b.Battle = slot

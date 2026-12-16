@@ -742,6 +742,14 @@ func TestAssistRapidManualSwapAfterFall(t *testing.T) {
 			t.Error("unrelated requests lost the pending fall")
 			return
 		}
+		// Leaving the slot empty briefly does not give it to another pet.
+		for _, state := range []string{"rest", "standby"} {
+			if !w.requestPetState(e, active, state) || e.pets.Battle != -1 ||
+				!w.requestPetState(e, active, "battle") || st.fallen != e.pets.Pets[active] {
+				t.Errorf("reselecting the same pet after %s lost the pending fall", state)
+				return
+			}
+		}
 		if !w.requestPetState(e, reserve, "battle") || e.pets.Battle != reserve || st.fallen != nil {
 			t.Error("successful replacement should retire the fall immediately")
 		}
