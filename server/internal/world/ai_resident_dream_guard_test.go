@@ -3,6 +3,7 @@ package world
 import (
 	"os"
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +197,69 @@ func runTestDreamGuardPreparation(t *testing.T, floor int) {
 					t.Error("missing model request")
 				}
 			}
+		})
+	}
+}
+
+func TestDreamRecallReply(t *testing.T) {
+	for _, mode := range []string{"still-blocked", "before-review", "after-review"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _, _, now := gapPlayer(t, "guard")
+			model := make(pendingDialogueModel, 1)
+			var e *entity
+			w.Do(func() {
+				e = contractTestResident(t, w, 6000, 73, 55)
+				w.EnableAIResidentExpeditions()
+				w.UseAIDialogue(t.Context())
+				w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+				e.setEventNow(32)
+				e.inv[data.EquipSlots] = w.newItem(w.game.Items[2603])
+				if !w.dreamRecallBlocked(e) {
+					t.Error("expected protected delivery to block recall")
+					return
+				}
+				w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "就近练级", Result: "没有可走路线"})
+				*now = now.Add(residentStallConfirm)
+				w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "保留先见之光回记录点", Result: "任务物品禁止回记录点"})
+				s := &e.aiActor.resident.stall
+				s.exhausted, s.dreamRecall = true, true
+				w.reviewResidentStall(e, *now)
+			})
+			var call pendingDialogueCall
+			select {
+			case call = <-model:
+			case <-time.After(2 * time.Second):
+				t.Fatal("missing recall diagnosis request")
+			}
+			var bag inventory
+			var gold, xp, x, y int
+			w.Do(func() {
+				if mode != "still-blocked" {
+					e.inv[data.EquipSlots] = nil
+					if _, block := w.checkReturnHome(e); block != returnHomeAllowed {
+						t.Error("recall still blocked")
+					}
+				}
+				bag, gold, xp, x, y = *e.inv, e.char.Gold, e.char.Exp, e.x, e.y
+				if mode == "after-review" {
+					w.reviewResidentStall(e, *now)
+				}
+			})
+			call.reply <- `{"goal":"explore","reason":"试新的练级路线"}`
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			w.Do(func() {
+				r := e.aiActor.resident
+				if e.floor != 6000 || e.x != x || e.y != y || e.char.Exp != xp || e.char.Gold != gold || *e.inv != bag || e.assistTask != nil {
+					t.Error("reply moved the resident, consumed resources or started assistance")
+				}
+				if mode == "still-blocked" {
+					if w.aiActors.acceptedModelDecisions != 1 || r.intent.Goal != "explore" || !r.alternateSpot {
+						t.Error("valid advice was not applied")
+					}
+				} else if w.aiActors.acceptedModelDecisions != 0 || r.intent.Goal == "explore" || r.alternateSpot {
+					t.Errorf("stale advice applied: accepted=%d goal=%q alternate=%v", w.aiActors.acceptedModelDecisions, r.intent.Goal, r.alternateSpot)
+				}
+			})
 		})
 	}
 }

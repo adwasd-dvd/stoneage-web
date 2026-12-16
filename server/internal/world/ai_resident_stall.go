@@ -119,9 +119,15 @@ func residentTrainingRecoveryActive(e *entity, now time.Time) bool {
 	return false
 }
 
+// The delivery can end without a floor or experience change while a
+// diagnosis is in flight. Check the same evidence at review and on reply.
+func (w *World) residentStallCurrent(e *entity, s *residentStall, now time.Time) bool {
+	return s.ongoing(e, now) && (!s.dreamRecall || w.dreamRecallBlocked(e))
+}
+
 func (w *World) reviewResidentStall(e *entity, now time.Time) bool {
 	s := &e.aiActor.resident.stall
-	if !s.ongoing(e, now) || (s.dreamRecall && !w.dreamRecallBlocked(e)) {
+	if !w.residentStallCurrent(e, s, now) {
 		*s = residentStall{}
 		return false
 	}

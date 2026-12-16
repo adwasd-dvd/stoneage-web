@@ -314,7 +314,7 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 			if stall.count > 0 {
 				w.recordResidentStallReview(p, reason, d)
 				now := w.now()
-				if !stall.ongoing(e, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
+				if !w.residentStallCurrent(e, &stall, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
 					return
 				}
 			}
