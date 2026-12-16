@@ -18,6 +18,25 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		run.equipmentPause = residentScriptFrame{}
 	}
 	a := run.args(e, raw)
+	if q := run.help; q != nil && q.choice == "walking" {
+		// Bind every move to the original entrance. A relocation, different
+		// landing or a newly conditional door invalidates this recovery.
+		cp := q.plan.Checkpoint
+		point, ok := run.walkTarget(e.floor, op, a)
+		_, warp := w.game.WarpAt(e.floor, point[0], point[1])
+		valid := !warp && !e.busy() && e.window == nil && e.party == nil
+		if cp.TargetFloor != 0 && run.residentScriptFrame == run.retryFrame {
+			landing, open := w.interpreterLanding(e, run, point)
+			valid = open && q.plan.landing == landing
+		}
+		if !ok || !valid || q.from != (assistRoutePoint{e.floor, e.x, e.y}) ||
+			run.residentScriptFrame != run.retryFrame || cp.Action != op || cp.Target != point ||
+			cp.Floor != e.floor || q.ledger == nil || q.ledger != e.aiActor.resident.workLedger ||
+			q.ledger.fromPreviousLife(e) || !w.residentLedgerPlannerEnabled() {
+			w.finishResidentScript(e, "求助后位置或入口条件已变化，请重新核对原路线", false)
+			return true
+		}
+	}
 	fail := func(reason string) bool {
 		w.retryResidentScript(e, reason, "")
 		return true

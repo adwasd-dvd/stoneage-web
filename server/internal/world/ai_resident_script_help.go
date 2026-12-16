@@ -6,6 +6,19 @@ import (
 	"sa/server/internal/activities"
 )
 
+// A script can only retry an open fixed exit confirmed by its next map
+// instruction. Conditional entrances keep the normal diagnosis-only path.
+func (w *World) interpreterLanding(e *entity, run *residentScriptRun, at activities.Point) (assistRoutePoint, bool) {
+	warp, ok := w.game.WarpAt(e.floor, at[0], at[1])
+	if !ok || warp.Free != "" || warp.Period != "" || warp.ToFloor <= 0 || warp.ToFloor == e.floor ||
+		run.confirmedExitFloor() != warp.ToFloor || w.warpClosedReason(warp) != "" ||
+		e.busy() || e.window != nil || e.party != nil {
+		return assistRoutePoint{}, false
+	}
+	floor := w.game.Floors[warp.ToFloor]
+	return assistRoutePoint{warp.ToFloor, warp.ToX, warp.ToY}, floor != nil && floor.In(warp.ToX, warp.ToY)
+}
+
 // The standalone interpreter does not own a playerAssistTask. Ask only
 // after the normal retries and the ledger's item-filler path are exhausted.
 // Never send the raw failure (it may include dialogue), command arguments,
@@ -33,7 +46,15 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 		plan.Checkpoint.Target = point
 		goal := aiWaypoint{x: point[0], y: point[1]}
 		_, warp := w.game.WarpAt(e.floor, goal.x, goal.y)
-		if op == "walkpos" && !warp && !e.busy() && e.window == nil && e.party == nil &&
+		if exit, ok := w.interpreterLanding(e, run, point); ok && !goal.reached(e.x, e.y) {
+			plan.landing = exit
+			plan.Checkpoint.TargetFloor = exit.Floor
+			goal.exitFloor = exit.Floor
+			w.offerPathRetry(e, goal, &plan)
+			if plan.PathReachableNow {
+				plan.PathRecheck = "已核对脚本下一层和本服开放入口，当前位置可走到原入口。重试仍按原生规则过图。"
+			}
+		} else if op == "walkpos" && !warp && !e.busy() && e.window == nil && e.party == nil &&
 			!goal.reached(e.x, e.y) {
 			w.offerPathRetry(e, goal, &plan)
 		}
@@ -131,8 +152,11 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 			q.choice = "walking"
 			q.stats.Executed++
 			w.recordAIProfile(e.aiActor, "脚本求助回执", "重新寻路，继续原坐标")
-			w.walkResidentScript(e, run, "walkpos", run.script.Code[run.pc][1:])
-			return e.aiActor.resident.script == run
+			q.from = assistRoutePoint{e.floor, e.x, e.y}
+			run.backtrack = false
+			e.aiActor.resident.path = nil
+			run.retry = now
+			return true
 		}
 	}
 	w.recordAIProfile(e.aiActor, "脚本求助回执", detail)

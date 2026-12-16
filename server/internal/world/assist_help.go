@@ -49,13 +49,14 @@ type assistHelpFacts struct {
 
 type assistHelpPlan struct {
 	assistHelpFacts
-	retryFeather string // destination key, never a purchase quote
+	landing      assistRoutePoint // interpreter-only native exit snapshot
+	retryFeather string           // destination key, never a purchase quote
 	items        []int
 	shop         *entity
 }
 
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
-	if p.retryFeather != other.retryFeather {
+	if p.retryFeather != other.retryFeather || p.landing != other.landing {
 		return false
 	}
 	if p.retryFeather != "" && p.FillGold == 0 && other.FillGold == 0 {
