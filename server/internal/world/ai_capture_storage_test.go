@@ -8,7 +8,7 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
-	for _, scenario := range []string{"resume", "swapped", "pool-full", "timeout"} {
+	for _, scenario := range []string{"resume", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
 	}
 }
@@ -69,19 +69,35 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			t.Errorf("no trip: %v %v", w.arrivalDeparture(&probe, p), w.scriptShortfalls(&probe, p))
 			return
 		}
+		if r.captureStorage == nil || r.captureStorage.pet != pet {
+			t.Error("expected pending trip for slot 4")
+			return
+		}
 		if scenario != "resume" {
 			switch scenario {
 			case "swapped":
 				replacement := *pet
 				e.pets.Pets[4] = &replacement
+			case "standby":
+				e.pets.Standby |= 1 << slot
+			case "alternate":
+				// Protect the selected pet and make another eligible en route.
+				e.pets.Standby |= 1 << slot
+				e.pets.Standby &^= 1 << 3
+				if got := w.captureStorageSlot(e, p); got != 3 {
+					t.Errorf("expected alternate slot 3, got %d", got)
+					return
+				}
+			case "short-by-one":
+				e.char.Gold = w.residentProtectedGold(e) + petPoolCost(e) - 1
 			case "pool-full":
 				e.pets.Pool = make([]*Pet, poolLimit(e))
 			case "timeout":
 				*now = now.Add(3 * time.Minute)
 			}
-			before := len(e.pets.Pool)
+			before, gold, roster := len(e.pets.Pool), e.char.Gold, e.pets.Pets
 			if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil || e.pets.free() >= 0 ||
-				len(e.pets.Pool) != before || e.char.Gold != 100000 {
+				len(e.pets.Pool) != before || e.char.Gold != gold || e.pets.Pets != roster {
 				t.Error("stale trip must not pay, deposit or depart")
 			}
 			return
