@@ -566,6 +566,13 @@ const sotLines = [
   parts: Array.from({ length: 15 }, (_, i) => "quest:sot-" + line + "-" + (i - 1)).concat(line === "D" ? ["quest:sot-D-1-buy", "quest:sot-D-4-buy", "quest:sot-D-6-buy", "quest:sot-D-7-buy", "quest:sot-D-10-buy", "quest:sot-D-12-buy", "quest:sot-D-12-buy-sa", "quest:sot-D-13-buy"] : ["quest:sot-C-9-hotel", "quest:sot-C-9-buy-hotel", "quest:sot-C-9-buy-katan", "quest:sot-C-9-buy-sa"]),
   hint: "按角色分线和检查石显示当前单段。到对应地图后可执行本站，完成后刷新。带路只覆盖部分站点，不代答。持石回报名柜台会询问退赛。"
 }));
+// Mirror the tasks that retire a pending same-ID login checkpoint only
+// after a fresh start succeeds on the server.
+const replacesCheckpoint = new Set([
+  "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
+  "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
+  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet"
+]);
 const versionRoles = new Map([
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
   ["katan-well-merchant", "目标"],
@@ -2193,7 +2200,7 @@ export class FieldAssist {
       this.render();
       return;
     }
-    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:sadon" || message.id === "quest:rex-mine" || message.id === "quest:jan-family" || message.id === "quest:garuna-bon" || message.id === "quest:garuna-paru") && this.checkpointOffer?.id === message.id) {
+    if (message.state === "running" && replacesCheckpoint.has(message.id) && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {
