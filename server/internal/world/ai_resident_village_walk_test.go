@@ -188,3 +188,70 @@ func TestVillageWalkAccessoryReturn(t *testing.T) {
 		t.Fatal("expected alternate free bag slot")
 	}
 }
+
+func TestResidentWalkGearTrade(t *testing.T) {
+	w, db, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		peer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingClinic, 7, 10)
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], fishingClinic, 8, 10)
+		r := e.aiActor.resident
+		g := walkAccessory{item: &Item{ID: 18546, Dur: 27}, from: data.EquipSlots, to: data.SlotDeco1}
+		e.inv = &inventory{}
+		e.inv[g.to] = g.item
+		for _, phase := range []string{"start", "shared", "script"} {
+			switch phase {
+			case "start":
+				r.startingTransfer = &residentTransfer{gear: g}
+			case "shared":
+				r.sharedAssist = &residentSharedAssist{walkGear: g}
+			case "script":
+				r.script = &residentScriptRun{walkGear: g}
+			}
+			if aiTradePartners(peer, e) || aiTradePartners(e, peer) || aiTradePartners(&entity{}, e) {
+				t.Errorf("trade invited during %s", phase)
+			}
+			for _, pair := range [][2]*entity{{e, peer}, {peer, e}} {
+				a, b := pair[0], pair[1]
+				tx := &trade{sides: [2]*tradeSide{{e: a}, {e: b}}, aiGear: true}
+				if w.tradeSwap(tx) {
+					t.Errorf("settled during %s", phase)
+				}
+			}
+			r.startingTransfer, r.sharedAssist, r.script = nil, nil, nil
+		}
+		r.sharedAssist = &residentSharedAssist{walkGear: g}
+		if err := w.renameResident(peer, e, "旅人甲"); err != nil {
+			t.Error(err)
+			return
+		}
+		raw, err := db.GetKV(t.Context(), e.aiActor.key)
+		var saved aiActorSave
+		want := inventory{}
+		want[g.from] = g.item
+		if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Items != want.String() || saved.Name != "旅人甲·AI" {
+			t.Error("rename saved the temporary outfit")
+		}
+		peer.char.Gold = 100
+		e.char.Gold = 10
+		e.inv[g.from+1] = &Item{ID: 18546}
+		e.stall = &vendorStall{entries: []vendorEntry{{slot: g.from + 1, price: 20, itemID: 18546, pile: 1}}, who: peer}
+		peer.buying = e
+		w.vendorBuy(peer, []int{0})
+		if peer.char.Gold != 100 || e.char.Gold != 10 || e.stall.entries[0].sold || e.inv[g.to] != g.item {
+			t.Error("sale changed active walk")
+		}
+		peer.buying, e.stall = nil, nil
+		if !g.returnToBag(e.inv) || e.inv[g.from] != g.item {
+			t.Error("lost borrowed item")
+		}
+		r.sharedAssist.walkGear = walkAccessory{}
+		if !aiTradePartners(peer, e) {
+			t.Error("blocked trade after accessory return")
+		}
+		r.sharedAssist = nil
+	})
+}

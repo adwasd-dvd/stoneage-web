@@ -326,7 +326,7 @@ func (w *World) receiveTradePiles(recipient *entity, inv *inventory, items []*It
 // tradeSwap 是 TRADE_CheckTradeList + TRADE_HandleTrade：检查空间后一次换完。
 func (w *World) tradeSwap(t *trade) bool {
 	a, b := t.sides[0], t.sides[1]
-	if !tradeIntact(a) || !tradeIntact(b) {
+	if activeWalkGear(a.e).item != nil || activeWalkGear(b.e).item != nil || !tradeIntact(a) || !tradeIntact(b) {
 		return false
 	}
 	invA, invB := cloneInventory(a.e.inv), cloneInventory(b.e.inv)

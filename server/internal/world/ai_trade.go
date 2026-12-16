@@ -55,6 +55,9 @@ func (m *residentTradeMerit) settled(receipt string, direction bool, now time.Ti
 }
 
 func aiTradePartners(player, actor *entity) bool {
+	if activeWalkGear(player).item != nil || activeWalkGear(actor).item != nil {
+		return false
+	}
 	if p := actor.aiActor; p.owner != nil {
 		return p.owner == player && player.isLeader() && actor.party == player.party
 	}
