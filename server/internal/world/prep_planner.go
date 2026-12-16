@@ -110,7 +110,12 @@ func (w *World) accountPrepWithdrawals(e *entity, order *prepOrder) bool {
 				continue
 			}
 			order.slots++
-			left -= item.count()
+			// The counter selects by definition, but a named requirement
+			// checks the displayed name once the stack is in the bag.
+			want := line.shortfall.Item
+			if want.ID > 0 || scriptItemMatches(w.itemDef(item), w.itemName(item), want.Name) {
+				left -= item.count()
+			}
 			pool[i] = nil
 			if left <= 0 {
 				break

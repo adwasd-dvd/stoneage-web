@@ -988,6 +988,16 @@ func TestPreparationOrderBudget(t *testing.T) {
 		if !w.accountPrepWithdrawals(e, &mixed) || mixed.slots != 3 || mixed.gold != remedies[0].gold+remedies[1].gold || w.poolItemCount(e, withdraw.shortfall.Item) != 2 {
 			t.Errorf("stacked withdrawal: %+v", mixed)
 		}
+		renamed := *stored
+		renamed.Name = "改名的寄存物品"
+		e.char.Pool = poolString([]*Item{&renamed, stored})
+		withdraw.shortfall = itemShortfall(activities.ContractItem{Name: game.Items[1402].Name, Count: 2}, 0)
+		mixed = pricePrepOrder([][]residentScriptRemedy{{withdraw}, remedies[:1]}, 0)
+		free := w.freeBagSlots(e)
+		if !w.accountPrepWithdrawals(e, &mixed) || mixed.slots != 3 || !w.withdrawResidentPoolItem(e, withdraw.shortfall) || free-w.freeBagSlots(e) != 2 || w.contractItemCount(e, withdraw.shortfall.Item) != 2 {
+			t.Errorf("renamed stack must occupy a slot without satisfying the name: %+v", mixed)
+		}
+		e.inv = &inventory{}
 		e.char.Pool = ""
 		e.inv[data.EquipSlots] = w.newItem(remedies[1].good.def)
 		e.char.Gold = 0
