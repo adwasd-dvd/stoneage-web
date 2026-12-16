@@ -208,6 +208,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
+	if trip := r.gemRestock; trip != nil && trip.Step >= 0 && w.now().Before(trip.Until) && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return true
+	}
 	if r.doctorOut != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
 		return true
 	}

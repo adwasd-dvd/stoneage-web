@@ -531,28 +531,30 @@ func (w *World) stepJadeRoute(e *entity, t *playerAssistTask, base int) {
 }
 
 func (w *World) residentHuntReady(e *entity, missing int) bool {
-	if missing > 0 {
-		pet := w.petAt(e, e.pets.Battle)
-		// A high level alone did not keep lightly equipped travellers
-		// alive in repeated fire encounters. Check the actual loadout.
-		if e.char.Level < 100 || pet == nil || pet.Level < 90 || pet.HP <= 0 || e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
-			return false
-		}
-		kit := w.residentTrainingLoadout(e)
-		if kit.Health < 600 || kit.Defense < 180 {
-			return false
-		}
-		doses := 0
-		for _, it := range e.inv[data.EquipSlots:] {
-			d := w.itemDef(it)
-			if isBattleRecovery(d) && d.Field != 1 && !w.reserveHaroHerb(e, d.ID) && argNum(d.Argument, "体", 1) >= 100 {
-				doses += it.count()
-			}
-		}
-		if doses < 2*missing {
-			return false
+	return missing <= 0 || w.residentHuntEquipped(e) && w.gemDoses(e) >= 2*missing
+}
+
+func (w *World) residentHuntEquipped(e *entity) bool {
+	pet := w.petAt(e, e.pets.Battle)
+	// A high level alone did not keep lightly equipped travellers
+	// alive in repeated fire encounters. Check the actual loadout.
+	if e.char.Level < 100 || pet == nil || pet.Level < 90 || pet.HP <= 0 || e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
+		return false
+	}
+	kit := w.residentTrainingLoadout(e)
+	if kit.Health < 600 || kit.Defense < 180 {
+		return false
+	}
+	return true
+}
+
+func (w *World) gemDoses(e *entity) int {
+	doses := 0
+	for _, it := range e.inv[data.EquipSlots:] {
+		d := w.itemDef(it)
+		if isBattleRecovery(d) && d.Field != 1 && !w.reserveHaroHerb(e, d.ID) && argNum(d.Argument, "体", 1) >= 100 {
+			doses += it.count()
 		}
 	}
-
-	return true
+	return doses
 }

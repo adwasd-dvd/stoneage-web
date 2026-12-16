@@ -95,6 +95,7 @@ type aiResident struct {
 	trainingWaypoints                            []aiWaypoint
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
+	gemRestock                                   *residentGemRestock
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
@@ -364,7 +365,7 @@ func (w *World) stepAIResident(e *entity) {
 		}
 		r.leaveMarlonUntil = time.Time{}
 	}
-	if w.stepCaptureStorage(e) || w.prepareAIResident(e) {
+	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.prepareAIResident(e) {
 		return
 	}
 	if w.residentRecruitments[e] != nil || w.stepResidentRecruitment(e) {
