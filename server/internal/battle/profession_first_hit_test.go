@@ -199,8 +199,8 @@ func TestProfessionChaosFollowUpUsesGuardian(t *testing.T) {
 		b := New(rnd(seed))
 		a := &Fighter{Slot: 0, Player: true, Level: 50, HP: 500, MaxHP: 500, Atk: 400, FixAtk: 400, Weapon: -1}
 		a.Suit.Poison = 100
-		target := &Fighter{Slot: 12, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
-		guardian := &Fighter{Slot: 13, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
+		target := &Fighter{Slot: 12, Player: true, skillDuck: 1, duckP: 45, Level: 1, HP: 5000, MaxHP: 5000}
+		guardian := &Fighter{Slot: 13, Player: true, skillDuck: 1, duckP: 45, Level: 1, HP: 5000, MaxHP: 5000}
 		for _, f := range []*Fighter{a, target, guardian} {
 			b.Add(f)
 		}
@@ -230,9 +230,13 @@ func TestProfessionChaosFollowUpUsesGuardian(t *testing.T) {
 		if first.Guardian != -1 || target.MaxHP-target.HP != first.Damage || guardian.MaxHP-guardian.HP != damage {
 			t.Fatalf("target HP %d, guardian HP %d: %+v", target.HP, guardian.HP, events)
 		}
-		// A direct hit on the guardian could poison it before a later redirect.
+		// Only the first follow-up may land, so a later hit cannot supply the poison.
+		if events[3].Result != Dodge || events[3].Damage != 0 {
+			continue
+		}
 		follow := events[2]
 		if follow.Target == target.Slot && follow.Damage > 0 && follow.Status == StPoison && guardian.Status() == StPoison {
+			t.Logf("isolated redirect seed %d", seed)
 			return
 		}
 	}
