@@ -435,6 +435,25 @@ func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.
 	return w.nativeActivityStepWithSubplan(e, plan, true)
 }
 
+func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {
+	if plan.ID != "hekisei-cave" || step.Phase != "accept" || step.Target.Action != "feather" || step.Target.To != plan.StartFeather {
+		return step
+	}
+	for _, floor := range plan.EntryFeathers {
+		want := caveEntryFeather(plan, step, floor)
+		if w.residentQuestFeatherCount(e, want.Name) < want.Need() {
+			step.Lack = &want
+			step.Blocked = fmt.Sprintf("前往%s的羽毛需备%d张，出发后仍要留一张", w.assistFloorName(floor), want.Need())
+			return step
+		}
+	}
+	if w.freeBagSlots(e) < 1 || w.hekiseiStackShortfall(e, plan, step) {
+		step.BagNeed = 2
+		step.Blocked = "碧青接任务需要两格空位，叠放的羽毛使用后仍占一格"
+	}
+	return step
+}
+
 func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, allowSubplan bool) (activities.Step, bool) {
 	state := activities.State{
 		TimeSection: lsSection(w.saHour()),
@@ -493,6 +512,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && e.aiActor != nil && step.Blocked == "" {
+		step = w.checkResidentHekiseiDeparture(e, plan, step)
+	}
 	if ok && plan.ID == "compass-guardians" && step.Blocked == "" && step.Target.Action == "gate" {
 		// The native password gate removes all copies of each required gem.
 		for _, item := range plan.Reward.SpendItems {
@@ -841,7 +863,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	}
 	if route.Action == "feather" {
 		// Recheck the inventory in case a quest item arrived after planning.
-		if safe := w.protectPlayerQuestFeather(e, step); safe.Blocked != "" {
+		if safe := w.protectPlayerQuestFeather(e, w.checkResidentHekiseiDeparture(e, plan, step)); safe.Blocked != "" {
 			w.residentActivityBlocked(e, step, safe.Blocked)
 			return false
 		}

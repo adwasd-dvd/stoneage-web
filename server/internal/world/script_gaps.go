@@ -308,11 +308,11 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 	if !slices.ContainsFunc(g.missing, func(s scriptShortfall) bool { return s.Item.Name == step.Lack.Name }) {
 		g.missing = append(g.missing, itemShortfall(*step.Lack, w.contractItemCount(e, *step.Lack)))
 	}
-	// Hekisei needs two empty slots on acceptance. The outbound flight
-	// frees one, but only after every ticket has fit into the bag.
+	// Hekisei needs two empty slots on acceptance. Only spending a
+	// single loose feather frees a slot after all tickets fit into the bag.
 	if plan.ID == "hekisei-cave" && step.Phase == "accept" && strings.HasPrefix(step.Lack.Name, "feather:") {
 		need := 2
-		if caveEntryFeather(plan, step, plan.StartFeather).Need() == 2 {
+		if caveEntryFeather(plan, step, plan.StartFeather).Need() == 2 && !w.hekiseiStackedFeather(e, plan.StartFeather) {
 			need--
 		}
 		for _, gap := range g.missing {
