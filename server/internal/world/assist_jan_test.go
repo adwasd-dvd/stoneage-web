@@ -319,26 +319,36 @@ func TestJanFamilyPasswords(t *testing.T) {
 func TestJanFamilyRetry(t *testing.T) {
 	for _, reason := range []string{"defeat", "logout"} {
 		t.Run(reason, func(t *testing.T) {
-			w, db, g := setup(t)
-			c := newChar(t, db, "jan-retry", 20607, 28, 31)
+			w, db, _ := setup(t)
+			c := newChar(t, db, "jan-retry", 3400, 63, 48)
 			cl := &fakeClient{}
 			id := int(c.ID)
 			w.Enter(c, cl)
 			exChar(w, id, func(e *entity) {
 				w.Rules.EncounterRate = 0
 				e.char.Gold = 5000
-				e.setEventNow(20)
-				w.addItem(e.inv, w.newItem(g.Items[2487]))
-				w.addItem(e.inv, w.newItem(g.Items[13066]))
+				// The source starts from the Chikaka save point. A weak
+				// character may be thrown all the way back there.
+				e.char.Elder = 14
 				a, _ := w.janEntry(e)
-				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs})
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: 2000})
 				if task == nil {
 					t.Error(out)
 					return
 				}
-				w.stepJan(e, task)
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				for range 2500 {
+					if task.state != "running" || e.fight != nil {
+						break
+					}
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.tickPlayerAssistTasks()
+				}
 				if e.fight == nil {
-					t.Error("no battle")
+					t.Errorf("no battle %+v", task.result())
 					return
 				}
 				if reason == "defeat" {
@@ -371,7 +381,7 @@ func TestJanFamilyRetry(t *testing.T) {
 			}
 			exChar(w, id, func(e *entity) {
 				if e.fight != nil || !e.eventNow(20) || e.eventDone(20) || w.janPrizes(e) != 0 || !w.hasItem(e, 2487) || !w.hasItem(e, 13066) {
-					t.Error("interruption changed settlement")
+					t.Errorf("interrupted at %d 20=%v/%v hair=%d feather=%d", e.floor, e.eventNow(20), e.eventDone(20), w.countItem(e, 2487), w.countItem(e, 13066))
 				}
 				e.char.Level = 95
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
@@ -384,7 +394,7 @@ func TestJanFamilyRetry(t *testing.T) {
 					return
 				}
 				janAdvance(t, w, e, 0, 0)
-				janEndCheck(t, w, e, 5000)
+				janEndCheck(t, w, e, 3000)
 			})
 		})
 	}
