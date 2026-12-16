@@ -819,6 +819,21 @@ func TestVillageSplitCheckout(t *testing.T) {
 		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.training == nil || e.assistTask.training.destination.program != program {
 			t.Errorf("no handoff after %v at %d: %s %s", entry.FillOrder, e.floor, task.state, task.detail)
 		}
+		route := e.assistTask
+		if route != nil && route.training != nil {
+			for range 200 {
+				if e.assistTask != route || route.state != "running" {
+					break
+				}
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+			target := program.Contract.Produces.At
+			if route.state != "done" || e.floor != target.Floor || (activities.Point{e.x, e.y}) != target.Anchor {
+				t.Errorf("after checkout expected final destination %v, got %d (%d,%d) %s %s", target.Anchor, e.floor, e.x, e.y, route.state, route.detail)
+			}
+		}
 		check := func(e *entity, spent int) {
 			if spent != entry.FillGold {
 				t.Errorf("paid %d, confirmed %d", spent, entry.FillGold)
