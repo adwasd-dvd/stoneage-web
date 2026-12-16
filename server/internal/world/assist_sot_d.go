@@ -23,6 +23,8 @@ func sotDWalkStep(id string) int {
 		return 2
 	case sotDFourth:
 		return 4
+	case sotDOut:
+		return 5
 	case sotDThird:
 		return 3
 	}

@@ -911,12 +911,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if strings.HasPrefix(bid.Quest, sotPrefix) {
 			a, v := w.residentSOT(e)
-			if bid.Quest == sotBridgeQuest {
+			if route := sotWalkForBid(bid.Quest); route != "" {
 				if v <= 0 || a.ID != bid.Quest {
 					return false
 				}
-				w.assignResidentScript(e, sotDFourth)
-				return e.aiActor.resident.script != nil && e.aiActor.resident.script.entryID == sotDFourth
+				w.assignResidentScript(e, route)
+				return e.aiActor.resident.script != nil && e.aiActor.resident.script.entryID == route
 			}
 			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
