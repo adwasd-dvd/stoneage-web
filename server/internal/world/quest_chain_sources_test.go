@@ -479,3 +479,67 @@ func TestQuestChainAlchemyPill(t *testing.T) {
 		}
 	})
 }
+
+func TestQuestChainCrystalDelivery(t *testing.T) {
+	w, db := setupQuestChains(t)
+	pillar := findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+	c, cl := besideNPC(t, w, db, "crystal", pillar)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) {
+		e.char.Level = 80
+		e.setEventDone(178)
+	})
+	giveItem(w, id, 19292)
+	giveItem(w, id, 3900)
+	// Roll the native encounters and drops, bypassing travel and combat.
+	for i := range 4 {
+		if i == 3 {
+			msgs := talkThrough(w, cl, id, pillar)
+			if win, ok := find[*proto.NpcWindow](msgs); !ok || !strings.Contains(win.Text, "还需要集满") {
+				t.Fatal("missing incomplete crystal response")
+			}
+			wantItems(t, w, id, "missing yellow crystal", map[int]int{19292: 1, 3900: 1, 19305: 1, 19306: 1, 19307: 1, 19308: 0})
+			exChar(w, id, func(e *entity) {
+				if !e.eventDone(178) || e.eventDone(180) {
+					t.Error("incomplete crystals advanced the quest")
+				}
+				if e.pets.freeCount() != PetSlots {
+					t.Error("incomplete crystals awarded a pet")
+				}
+			})
+		}
+		area := w.game.Battle.AreaAt(30022+i, 10, 10)
+		if area == nil {
+			t.Fatalf("missing crystal area on %d", 30022+i)
+		}
+		exChar(w, id, func(e *entity) {
+			rng := rand.New(rand.NewPCG(542, uint64(i+3)))
+			for range 1024 {
+				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+					if spec.Enemy.ID != 2548+i {
+						continue
+					}
+					f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+					if slices.Contains(f.Drops, 19305+i) {
+						w.giveDrops(e, f.Drops, area)
+						return
+					}
+				}
+			}
+			t.Errorf("no crystal drop in area %d", area.Index)
+		})
+		wantItems(t, w, id, "crystal drop", map[int]int{19305 + i: 1})
+	}
+	for visit := range 2 {
+		talkThrough(w, cl, id, pillar)
+		wantItems(t, w, id, "crystal delivery", map[int]int{19292: 0, 3900: 0, 19305: 0, 19306: 0, 19307: 0, 19308: 0})
+		exChar(w, id, func(e *entity) {
+			if e.eventDone(178) || !e.eventDone(180) {
+				t.Errorf("visit %d: wrong crystal quest flags", visit+1)
+			}
+			if pet := e.pets.Pets[0]; pet == nil || pet.EnemyID != 2547 || e.pets.freeCount() != PetSlots-1 {
+				t.Errorf("visit %d: expected exactly one spirit from enemy 2547", visit+1)
+			}
+		})
+	}
+}
