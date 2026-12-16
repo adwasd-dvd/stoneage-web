@@ -554,6 +554,12 @@ function classicWalkLabel(id) {
   return gate ? "强恩一族 · " + gate[0] + "（山贼守卫）" : goayaMail.get(id);
 }
 const taskGroups = [
+  { title: "水田家送信", aliases: "马祖 邮寄物 卡伊特", ordered: true,
+    approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
+    hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
+  { title: "逃走的呼拔拔", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
+    approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
+    hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
   { title: "卡鲁它那牧场", aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },

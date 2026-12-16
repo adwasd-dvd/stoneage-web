@@ -54,7 +54,7 @@ func TestRanchWalkCatalog(t *testing.T) {
 		route.Destination.At[0]++
 		d.script = &route
 		var changed proto.AssistScript
-		describeRanchWalk(d, &changed)
+		describeClassicWalk(d, &changed)
 		if changed.Title != "" || changed.Purpose != "" {
 			t.Error("changed endpoint retained ranch directions")
 		}
