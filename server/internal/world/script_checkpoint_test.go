@@ -262,48 +262,54 @@ func TestRosterPauseKeepsOnlyAProgressingScript(t *testing.T) {
 		w.RecordAIHistory = true
 		now := w.now()
 		w.now = func() time.Time { return now }
-		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Fatal(err)
 		}
 		w.aiActors.adaptiveTraining = true
 		w.aiActors.nextTick = now.Add(24 * time.Hour)
 		program := checkpointScript(w)
-		profiles := w.aiActors.profiles[aiCompanionProfiles : aiCompanionProfiles+2]
+		profiles := w.aiActors.profiles[aiCompanionProfiles : aiCompanionProfiles+3]
 		for i, p := range profiles {
 			w.startResidentScript(w.placeAIActor(p, fishingVillage, 91+3*i, 90), program)
 		}
-		running, blocked := profiles[0], profiles[1]
-		w.residentActivityBlocked(blocked.entity, activities.Step{Plan: "断点测试", Task: "卡住"}, "测试阻塞")
+		running, blocked, expired := profiles[0], profiles[1], profiles[2]
+		for _, p := range []*aiActorProfile{blocked, expired} {
+			w.residentActivityBlocked(p.entity, activities.Step{Plan: "断点测试", Task: "卡住"}, "测试阻塞")
+		}
 		if w.residentPauseExclusion(running.resident.script) != "" || w.residentPauseExclusion(blocked.resident.script) == "" {
 			t.Fatal("a fresh task block must mark the run as stuck")
 		}
-		for _, p := range profiles { // the roster's pause path
+		// Pause the two blocked runs one nanosecond apart across the retry cutoff.
+		now = now.Add(residentScriptBlockedWindow - time.Nanosecond)
+		for _, p := range profiles {
+			if p == expired {
+				now = now.Add(time.Nanosecond)
+			}
 			p.suspended = true
 			w.removeAIActor(p)
 		}
-		if running.resident.scriptCheckpoint == nil || running.resident.script != nil {
-			t.Fatal("a progressing run keeps its checkpoint at the pause")
+		for _, p := range []*aiActorProfile{running, expired} {
+			if p.resident.scriptCheckpoint == nil || p.resident.script != nil {
+				t.Errorf("a progressing run must keep its checkpoint (at retry cutoff: %t)", p == expired)
+			}
 		}
 		if blocked.resident.script != nil || blocked.resident.scriptCheckpoint != nil {
 			t.Fatal("a blocked run is ended at the pause, not kept as a checkpoint")
 		}
-		for p, want := range map[*aiActorProfile]string{running: "已记下断点", blocked: "居民下线，未保存断点（近期遇阻，暂缓重试）"} {
+		for p, want := range map[*aiActorProfile]string{running: "已记下断点", expired: "已记下断点", blocked: "居民下线，未保存断点（近期遇阻，暂缓重试）"} {
 			if !slices.ContainsFunc(p.history, func(m aiActorMilestone) bool {
 				return m.Kind == "脚本暂停" && strings.Contains(m.Text, want)
 			}) {
 				t.Errorf("missing roster history %q", want)
 			}
 		}
-		if w.aiActors.scriptResume.Suspended != 1 {
+		if w.aiActors.scriptResume.Suspended != 2 {
 			t.Fatalf("aggregate counts: %+v", w.aiActors.scriptResume)
 		}
-		// The block ages out: the run counts as progressing again.
-		run := &residentScriptRun{residentScriptFrame: residentScriptFrame{script: program}, entryID: program.ID,
-			blockedAt: now.Add(-residentScriptBlockedWindow)}
-		if w.residentPauseExclusion(run) != "" {
-			t.Fatal("an old block must not keep a run from its checkpoint")
-		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during roster pause", n)
+	}
 }
 
 // #659: a human's task interrupted by going offline is offered again at
