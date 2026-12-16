@@ -778,7 +778,7 @@ export function taskChoices(catalog, handoffs = []) {
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
     const walk = group.walks?.find(([step, id]) => choices.has(step) && choices.has(id) &&
       catalog.some(e => e.id === step && e.reason?.includes("可选「")));
-    const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2") && choices.has(e.id));
+    const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4") && choices.has(e.id));
     const walkHint = prize ? prize.reason || prize.purpose : walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
     const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
