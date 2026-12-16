@@ -603,7 +603,12 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	if w.aiActors.adaptiveTraining {
 		// A script the roster paused continues from its checkpoint (#657).
-		w.resumeResidentScript(e)
+		if w.waitingSOTSlot(e) {
+			return
+		}
+		if w.resumeResidentScript(e) && e.assistTask != nil {
+			return
+		}
 		if r.script != nil && w.stepResidentScript(e) {
 			return
 		}

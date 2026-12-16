@@ -629,6 +629,8 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.ScriptCheckpoint = p.resident.scriptCheckpoint
 		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
 			state.ScriptCheckpoint = cp
+		} else if cp := w.residentMineCheckpoint(e); cp != nil {
+			state.ScriptCheckpoint = cp
 		}
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.NextBackupStorage = p.resident.nextBackupStorage
