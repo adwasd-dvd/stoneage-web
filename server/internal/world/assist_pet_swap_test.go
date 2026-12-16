@@ -583,12 +583,12 @@ func TestAssistPetSwapCombinedThresholds(t *testing.T) {
 	for _, trigger := range []string{"HP", "loyalty"} {
 		t.Run(trigger, func(t *testing.T) {
 			w, _, _ := setup(t)
-			id, active, reserve, ride, _, client := petSwapOwner(t, w, "swapboth", proto.AssistConfig{PetSwapHP: 30, PetSwapLoyalty: 50})
+			id, active, reserve, ride, _, client := petSwapOwner(t, w, "swapboth", proto.AssistConfig{PetSwapHP: 40, PetSwapLoyalty: 50})
 			w.Do(func() {
 				e := w.players[id]
 				out, waiting := e.pets.Pets[active], e.pets.Pets[reserve]
-				out.HP = (w.petMaxHP(out)*30 + 99) / 100
-				minHP := (w.petMaxHP(waiting) + 1) / 2
+				out.HP = (w.petMaxHP(out)*40 + 99) / 100
+				minHP := (w.petMaxHP(waiting)*60 + 99) / 100
 				waiting.HP = minHP
 				setSwapLoyalty(t, w, e, active, 50)
 				setSwapLoyalty(t, w, e, reserve, 60)
