@@ -26,6 +26,7 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
+	walkGear          walkAccessory
 	doctorHome        *doctorTraining
 	entity            *entity
 	task              *playerAssistTask
@@ -33,6 +34,7 @@ type residentSharedAssist struct {
 	id, title         string
 	dreamObjective    string
 	crossingObjective string
+	transferObjective string
 	startedAt         time.Time
 	pausedAt          time.Time
 	closed            bool
@@ -204,6 +206,17 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
 		}
+		if run.transferObjective != "" {
+			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
+				for _, q := range residentActivities {
+					if q.ID == run.transferObjective && e.eventNow(q.Event) {
+						w.resumeTravelObjective(e, q.ID, false)
+						break
+					}
+				}
+			}
+			return true
+		}
 		if run.crossingObjective != "" {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
 				w.resumeTravelObjective(e, run.crossingObjective, false)
@@ -226,7 +239,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
 		return false
 	}
-	if result.Reason == assistReasonWarpTime && e.assistTask == run.task {
+	if result.Reason == assistReasonWarpTime && run.transferObjective == "" && e.assistTask == run.task {
 		w.parkResidentGate(e, run)
 		return false
 	}
@@ -323,6 +336,10 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		return
 	}
 	run.closed = true
+	if run.walkGear.item != nil {
+		w.restoreWalkGear(run.entity, &residentScriptRun{walkGear: run.walkGear})
+		run.walkGear = walkAccessory{}
+	}
 	if r.sharedAssist == run {
 		r.sharedAssist = nil
 	}
@@ -342,22 +359,52 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	now := w.now()
 	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
 		completed := run.lastResult.State == assistTaskCompleted
+		// A transfer may stop for a closed gate or a human taking over.
+		// Keep the model's failure context consistent with the quest ledger.
+		failed := !completed && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
 		if completed {
 			l.planner.queue(ledgerPlanCompleted, now)
-		} else {
+		} else if failed {
 			l.planner.recentFailure = residentLedgerShort(why)
 		}
 		if l.planner.assist == run {
 			l.planner.assist = nil
 			if completed {
 				w.aiActors.workLedgerStats.Model.AssistCompleted++
-			} else {
+			} else if failed {
 				w.aiActors.workLedgerStats.Model.AssistFailed++
 			}
 		}
 	}
 	r.nextScriptTrial = now.Add(4 * time.Minute)
-	r.lastScript, r.lastScriptUntil = run.id, now.Add(20*time.Minute)
+	last := run.id
+	if run.transferObjective != "" && p.entity == run.entity {
+		// The transport hold has ended. A subsequent return-to-town tick
+		// must not push this retired frame over the recorded battle outcome.
+		if l := r.workLedger; l != nil && w.residentLedgerMode() != residentLedgerOff && !l.fromPreviousLife(run.entity) {
+			key := "quest:" + run.transferObjective
+			if l.current.Key == key {
+				l.current = residentWorkItem{}
+			}
+			if x := l.find(residentTierShort, key); x != nil && x.Status == residentWorkActive {
+				x.Status, x.Pause, x.Touched = residentWorkPaused, residentLedgerShort(why), now
+				if run.lastResult.State == assistTaskCompleted {
+					x.Pause = "已到站，等待接续任务"
+				}
+			}
+		}
+	}
+	if run.transferObjective != "" && p.entity == run.entity && run.lastResult.State != assistTaskCompleted {
+		if receipt, ok := run.task.planReceipt(); ok && receipt.ScriptID != "" {
+			last = receipt.ScriptID
+		}
+		if run.lastResult.Reason == assistReasonBattleLost {
+			// The fight happened on the current leg, in service of the original
+			// quest. Passive handbacks and unmet prerequisites are not defeats.
+			w.noteResidentWorkScriptEnd(run.entity, &residentScriptRun{entryID: last, travelQuest: run.transferObjective, deaths: 1}, "战斗倒下", false, false)
+		}
+	}
+	r.lastScript, r.lastScriptUntil = last, now.Add(20*time.Minute)
 	if p.entity == run.entity && p.goal == "辅助 · "+run.title {
 		p.goal = ""
 	}
@@ -380,6 +427,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	if run == nil {
 		return
 	}
+	before := run.task.result()
 	if e := run.entity; e != nil {
 		w.cancelResidentAssistHelpFill(e, run.task)
 		if e.assistTask == run.task {
@@ -387,6 +435,9 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		}
 	}
 	run.lastResult = run.task.result()
+	if run.transferObjective != "" && before.Reason == assistReasonBattleLost {
+		run.lastResult = before
+	}
 	w.closeResidentSharedAssist(p, run, "居民下线，辅助任务结束")
 }
 

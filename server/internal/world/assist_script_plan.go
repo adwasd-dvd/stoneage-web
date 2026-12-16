@@ -247,6 +247,9 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 		byID[p.ID] = p
 	}
 	for _, id := range parts {
+		if p := byID[id]; p != nil {
+			byID[id] = w.villagePlanPart(p)
+		}
 		if p := byID[id]; p == nil || p.Contract == nil || p.Unavailable != "" {
 			plan.Gap = "目录缺少可校验的脚本：" + id
 			return
@@ -676,7 +679,7 @@ func (w *World) prepareWalkingTransfer(e *entity, target *activities.Script, flo
 // the executor's waypoints from the player's position and each true landing.
 // Ignore temporary occupants, which the normal walking controller handles.
 func (w *World) transferEntriesReachable(e *entity, plan assistScriptPlan) bool {
-	if plan.destination.script == nil || len(plan.segments) != 3 {
+	if plan.destination.script == nil || len(plan.segments) < 2 || len(plan.segments) > 3 {
 		return false
 	}
 	steps := plan.destination.script.Steps

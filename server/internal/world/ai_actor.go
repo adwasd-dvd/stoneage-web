@@ -864,6 +864,11 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 	if p.resident != nil && p.resident.script != nil {
 		w.finishResidentScript(p.entity, "先陪队友行动，之后再尝试脚本", false)
 	}
+	if p.resident != nil {
+		if run := p.resident.sharedAssist; run != nil && run.transferObjective != "" {
+			w.cancelResidentSharedAssist(p.entity, run, "先陪队友行动，之后重新规划路线")
+		}
+	}
 	w.joinPartyMain(p.entity, player)
 	p.owner, p.tactic = player, "balanced"
 	w.sysMsg(player, fmt.Sprintf("%s（%s，等级 %d）加入了你的队伍。", p.entity.name, p.role, p.entity.char.Level), colorYellow)

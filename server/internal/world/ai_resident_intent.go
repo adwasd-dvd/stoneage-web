@@ -21,6 +21,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	transfer       *residentTransfer
 	freightProof   *residentWorkResume   // observation only, never a spend authorization
 	fundedDispatch *residentWorkResume   // Only on the applied quest intent, never on the stored bid.
 	freightFiller  *residentWorkFiller   // only on a dispatched earning bid
@@ -392,7 +393,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if !readyToTrain && state.Spendable < state.Reserve && w.residentForageAvailable(e, state.HP) {
 		choices = append(choices, residentChoice{"forage", "用村口低风险的原生遇敌攒肉，留作口粮，多余的回村卖钱", 2.4})
 	}
-	if program, value := w.residentScriptOffer(e, state); program != nil {
+	program, value := w.residentScriptOffer(e, state)
+	transfer, rate := w.residentTransferOffer(e, state)
+	if transfer != nil && rate > value {
+		scriptID = transfer.last.ID
+		choices = append(choices, residentChoice{"script", transfer.first.Title + " → " + transfer.last.Title + "，继续" + residentLedgerQuestTitle(transfer.objective), rate})
+	} else if program != nil {
 		scriptID = program.ID
 		reason := fmt.Sprintf("「%s」 · %s", program.Title, program.Purpose)
 		if level := sceneryLevel(program.ID); level != 0 {
@@ -512,6 +518,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "script" {
 			bid.Script = scriptID
+			if transfer != nil && rate > value {
+				bid.transfer = transfer
+			}
 		}
 		if choice.goal == "forage" && w.residentForageScriptReady(e) {
 			bid.Script = residentForageScript.ID
