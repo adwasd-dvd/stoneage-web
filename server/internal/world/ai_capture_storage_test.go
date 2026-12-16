@@ -8,7 +8,7 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
-	for _, scenario := range []string{"resume", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
+	for _, scenario := range []string{"resume", "refilled-after-deposit", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
 	}
 }
@@ -73,8 +73,47 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			t.Error("expected pending trip for slot 4")
 			return
 		}
-		if scenario != "resume" {
+		if scenario == "refilled-after-deposit" {
+			cost := petPoolCost(e)
+			for i := 0; i < 110 && r.captureStorage != nil && len(e.pets.Pool) == 0; i++ {
+				*now = now.Add(time.Second)
+				w.stepCaptureStorage(e)
+			}
+			if r.captureStorage == nil || r.script != nil || e.pets.free() != slot ||
+				len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-cost {
+				t.Error("expected one paid deposit before the return trip")
+				return
+			}
+			replacement := *pet
+			replacement.Owner = e.char.ID
+			e.pets.Pets[slot] = &replacement
+			roster := e.pets.Pets
+			if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil ||
+				e.pets.Pets != roster || len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-cost {
+				t.Error("refilled roster must cancel departure without another deposit or charge")
+			}
+			return
+		}
+		if scenario == "free-in-shop" {
+			for i := 0; i < 110 && r.captureStorage != nil && e.floor != r.circuit.petShopFloor; i++ {
+				*now = now.Add(time.Second)
+				w.stepCaptureStorage(e)
+			}
+			if e.floor != r.circuit.petShopFloor || r.captureStorage == nil || r.script != nil ||
+				e.pets.free() >= 0 || e.pets.Pets[slot] != pet || len(e.pets.Pool) != 0 || e.char.Gold != 100000 {
+				t.Error("expected to enter the shop with a full roster before depositing")
+				return
+			}
+		}
+		vacancy := scenario == "free-en-route" || scenario == "free-in-shop"
+		if vacancy {
+			// A different slot opened before the clerk could take the selected pet.
+			e.pets.Pets[3] = nil
+		} else if scenario != "resume" {
 			switch scenario {
+			case "replaced-script":
+				replacement := *p
+				w.aiActors.scripts[p.ID] = &replacement
 			case "swapped":
 				replacement := *pet
 				e.pets.Pets[4] = &replacement
@@ -102,12 +141,23 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			}
 			return
 		}
+		roster, gold := e.pets.Pets, e.char.Gold
 		for i := 0; i < 110 && r.captureStorage != nil; i++ {
 			*now = now.Add(time.Second)
 			w.stepCaptureStorage(e)
 		}
-		if r.script == nil || r.script.entryID != p.ID {
+		if r.script == nil || r.script.entryID != p.ID || r.script.script != p {
 			t.Errorf("goal lost at %d/%d: %s", e.x, e.y, e.aiActor.goal)
+		}
+		if vacancy {
+			active := r.script
+			if w.stepCaptureStorage(e) || r.script != active {
+				t.Error("finished trip must not restart the script")
+			}
+			if r.captureStorage != nil || e.floor != 1000 || e.pets.Pets != roster || len(e.pets.Pool) != 0 || e.char.Gold != gold {
+				t.Error("existing vacancy must allow departure without storing or charging")
+			}
+			return
 		}
 		if r.captureStorage != nil || e.floor != 1000 || e.pets.free() != 4 || len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-petPoolCost(e) {
 			t.Errorf("trip=%v at %d/%d/%d gold=%d pool=%d goal=%s", r.captureStorage != nil, e.floor, e.x, e.y, e.char.Gold, len(e.pets.Pool), e.aiActor.goal)
