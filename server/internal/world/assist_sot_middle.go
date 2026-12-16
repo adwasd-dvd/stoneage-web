@@ -9,10 +9,11 @@ import (
 )
 
 const (
-	sotThirdWalk  = "s2-3bb8e4bc7e27-p230"
-	sotFourthWalk = "sot-c3-to-c4"
-	sotSixthWalk  = "sot-c5-to-c6"
-	sotFifthWalk  = "sot-c4-to-c5"
+	sotThirdWalk   = "s2-3bb8e4bc7e27-p230"
+	sotFourthWalk  = "sot-c3-to-c4"
+	sotSeventhWalk = "sot-c6-to-c7"
+	sotSixthWalk   = "sot-c5-to-c6"
+	sotFifthWalk   = "sot-c4-to-c5"
 )
 
 // Keep the original outdoor start for C5. The cave return reverses the
@@ -87,6 +88,14 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 		{35, 28, 0}, {32, 37, 0}, {20, 33, 0}, {19, 26, 10006},
 		{19, 9, 0}, {22, 41, 0}, {28, 60, 0}, {37, 74, 0}, {31, 84, 0}, {14, 91, 10007},
 		{35, 48, 0}, {29, 40, 0},
+	}, nil)
+	add(sotSeventhWalk, "第六站到第七站", "从阿布的洞窟七层出洞，经萨伊那斯到柯尔克的大坑道", place(10007, 23, 10), place(10915, 53, 10), []point{
+		{30, 8, 0}, {34, 8, 100}, {195, 435, 0}, {209, 447, 0}, {225, 448, 0}, {237, 445, 10901},
+		{34, 31, 0}, {45, 21, 0}, {46, 4, 10912},
+		{5, 16, 0}, {10, 35, 0}, {14, 15, 0}, {30, 7, 0}, {35, 31, 0}, {26, 35, 0}, {23, 34, 10913},
+		{14, 23, 0}, {44, 34, 0}, {40, 43, 0}, {13, 44, 0}, {10, 35, 0}, {34, 33, 0}, {35, 31, 10914},
+		{24, 53, 0}, {35, 48, 0}, {32, 36, 0}, {14, 36, 0}, {6, 26, 0}, {7, 4, 10915},
+		{19, 7, 0}, {45, 6, 0}, {52, 9, 0}, {53, 10, 0},
 	}, nil)
 	return programs
 }
