@@ -76,6 +76,7 @@ const (
 	assistReasonUnknownTask  assistTaskReason = "unknown_task"
 	assistReasonTaskActive   assistTaskReason = "task_active"
 	assistReasonBusy         assistTaskReason = "busy"
+	assistReasonOccupied     assistTaskReason = "occupied_tile"
 	assistReasonConfirmation assistTaskReason = "confirmation_required"
 	assistReasonBudget       assistTaskReason = "insufficient_budget"
 	assistReasonPlayerHP     assistTaskReason = "player_hp"

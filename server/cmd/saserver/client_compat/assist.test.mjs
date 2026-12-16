@@ -2414,3 +2414,19 @@ test("manor picker retains departures without chaining the opposite directions",
   assert.equal(group.target, "");
   assert.deepEqual(filterScriptCatalog([out, back], "火庄", "交通", true, out.folder), [out]);
 });
+
+test("occupied tile wait can be held manually or resumed after timeout", () => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = command => commands.push(command);
+  const wait = { title: "地庄到地城", state: "paused", pauseKind: "occupied_tile", detail: "目标格有人" };
+  assist.reportTask({ ...wait, resume: "30 秒内腾空后继续" });
+  assert.equal(assist.waitingForTile(), true);
+  assist.toggleTaskPause();
+  assist.reportTask({ ...wait, pauseKind: "user" });
+  assist.toggleTaskPause();
+  assist.reportTask(wait);
+  assert.equal(assist.waitingForTile(), false);
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{ action: "pause" }, { action: "resume" }, { action: "resume" }]);
+});

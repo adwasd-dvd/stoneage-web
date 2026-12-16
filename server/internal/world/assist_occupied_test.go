@@ -46,7 +46,7 @@ func TestAssistOccupiedWalk(t *testing.T) {
 					}
 					return
 				}
-				if task.state != "paused" || task.resume.tile == nil || task.reason != assistReasonBusy {
+				if task.state != "paused" || task.resume.tile == nil || task.reason != assistReasonOccupied {
 					t.Errorf("wait %+v", task.result())
 					return
 				}

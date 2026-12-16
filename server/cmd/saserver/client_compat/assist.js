@@ -1826,8 +1826,14 @@ export class FieldAssist {
     this.render();
   }
 
+  waitingForTile() {
+    return this.serverTask?.state === "paused" && this.serverTask.pauseKind === "occupied_tile" && !!this.serverTask.resume;
+  }
+
   toggleTaskPause() {
-    if (this.serverTask?.state === "paused") {
+    if (this.waitingForTile()) {
+      this.host.controlTask({ action: "pause" });
+    } else if (this.serverTask?.state === "paused") {
       const { ticket, routeHash } = this.serverTask;
       const command = { action: "resume" };
       if (this.serverTask.pauseKind === "confirm_rebirth") {
@@ -2601,7 +2607,8 @@ export class FieldAssist {
       this.summary.textContent += ` · 遇敌暂停 · ${detail[this.encounterRecovery] ?? "等待体力恢复"}`;
     }
     this.pauseButton.hidden = !mode;
-    this.pauseButton.textContent = this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
+    this.pauseButton.textContent = this.waitingForTile() ? "保持暂停" :
+      this.run?.paused || this.serverTask?.state === "paused" ? "继续" : "暂停";
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
     this.scriptHelp?.show(this.serverTask?.helpId);

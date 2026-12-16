@@ -152,7 +152,7 @@ func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activ
 		if o == e || o.x != goal.x || o.y != goal.y || o.hidden() || o.isAIActorPet() || o.kind == "gold" || o.kind == "item" {
 			continue
 		}
-		if o.kind != "player" && o.aiActor == nil {
+		if o.kind != "player" {
 			return false
 		}
 		occupied = true
@@ -161,6 +161,6 @@ func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activ
 		return false
 	}
 	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}
-	w.pausePlayerAssistUntil(e, assistReasonBusy, fmt.Sprintf("目标格 (%d,%d) 有人，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
+	w.pausePlayerAssistUntil(e, assistReasonOccupied, fmt.Sprintf("目标格 (%d,%d) 有人，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
 	return true
 }
