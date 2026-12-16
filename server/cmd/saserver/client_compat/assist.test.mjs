@@ -2753,7 +2753,7 @@ test("Marlon keeps the imported village leg and a manual catch before the walk h
   assert.equal(group.target, "");
   assert.equal(group.suggested, "");
   assert.deepEqual([...group.choices.keys()], ids);
-  assert.match(group.hint, /寄存.*领食物.*关闭逃跑.*15 级卡特利奴.*步行返回.*加特力奴.*核对宠物栏位/);
+  assert.match(group.hint, /至少 10 级.*驯兽戒指.*寄存.*领食物.*关闭逃跑.*15 级卡特利奴.*步行返回.*加特力奴.*核对宠物栏位/);
   assert.equal(filterScriptCatalog(rows, "加特力奴", "任务", true).length, ids.length);
 });
 
