@@ -978,9 +978,37 @@ func checkResidentShinkuCave(t *testing.T, catalog string, spawn activities.Poin
 		e.inv[data.EquipSlot(healing.Type)] = w.newItem(healing)
 		if buy {
 			w.placeOnFloor(e, fishingVillage, 91, 90, 0)
-			e.char.Gold = 20000
-			if fare, ok := w.residentQuestTravelQuote(e, residentActivities[plan]); ok {
-				t.Errorf("a partial budget must not allow a purchase: %+v", fare)
+			e.char.Gold = 0
+			trip := residentActivities[plan]
+			target := w.residentProtectedGold(e) + 500 + 23000
+			fare, ready := w.residentQuestTravelQuote(e, trip)
+			if ready || fare.goldGap == nil || fare.goldGap.Need != target || fare.cost != 23000 || fare.offer.shop != nil {
+				t.Errorf("low cash should quote all three feathers without offering a partial purchase: cost=%d gap=%+v want=%d", fare.cost, fare.goldGap, target)
+			}
+			if e.char.Gold != 0 || p.resident.earnGoal != nil {
+				t.Error("quoting must not spend or start an earning goal")
+				return
+			}
+			// A carried ticket removes its fare, even when the first missing
+			// ticket is still unaffordable.
+			held := w.residentFeatherOffer(e, e.floor, "feather:30502", maxGold(e.char.Trans))
+			if held.shop == nil || e.inv[data.EquipSlots] != nil {
+				t.Error("missing Shinku ticket fixture")
+				return
+			}
+			e.inv[data.EquipSlots] = w.newItem(held.good.def)
+			if f, ok := w.residentQuestTravelQuote(e, trip); ok || f.goldGap == nil || f.goldGap.Need != target-held.good.price || f.offer.shop != nil {
+				t.Errorf("carried ticket not credited: %+v", f)
+			}
+			e.inv[data.EquipSlots] = nil
+			e.char.Gold = target - 1
+			if f, ok := w.residentQuestTravelQuote(e, trip); ok || f.goldGap == nil || f.goldGap.Need != target || f.offer.shop != nil {
+				t.Errorf("a partial budget must not allow a purchase: %+v", f)
+				return
+			}
+			e.char.Gold = target
+			if f, ok := w.residentQuestTravelQuote(e, trip); !ok || f.goldGap != nil || f.cost != 23000 || f.offer.shop == nil {
+				t.Errorf("exact fare should allow departure: %+v", f)
 				return
 			}
 			e.char.Gold = 40000
