@@ -146,6 +146,11 @@ func TestSOTNinthOptions(t *testing.T) {
 				return
 			}
 			reload()
+			buy := gapEntry(t, w, cl, id, sotPurchaseID(9, tc.floor))
+			if len(buy.Products) != 1 || buy.Products[0].ID != tc.ticket || buy.Products[0].Name != g.Items[tc.ticket].Name ||
+				len(buy.MaterialIDs) != 0 || len(buy.FillItems) != 0 || buy.GoldBudget != 2000 {
+				t.Fatalf("return ticket catalog: %+v", buy)
+			}
 			w.Do(func() {
 				e := w.players[id]
 				if !sotCHolds(e, 9) || e.floor != tc.floor || countItem(e, tc.ticket) != 0 || e.char.Gold != 5000 {

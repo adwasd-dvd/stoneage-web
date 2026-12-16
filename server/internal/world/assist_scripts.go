@@ -73,6 +73,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			entries = append(entries, leg)
 		}
 		if buy := w.sotReturnEntry(e); buy.ID != "" {
+			// The shop has already verified this exact return ticket. Keep
+			// its ID in the catalog only, separate from payment consent.
+			_, next := sotProgress(e)
+			w.addAssistProduct(&buy, sotShop(next, e.floor).item)
 			entries = append(entries, buy)
 		}
 		entries = append(entries, w.playerCaveCampaignEntry(e), w.playerHeroCampaignEntry(e))

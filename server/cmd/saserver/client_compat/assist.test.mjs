@@ -3901,7 +3901,7 @@ test("catalog picker explains each searched item role without changing the order
     { id: "quest:forestry-permit", native: true, title: "办证", category: "任务", reason: "请先到村", products: [{ id: 2478, name: "采伐许可证" }] },
     { id: "shop", native: true, title: "买材料", materialIDs: [2478], fillItems: [2478] },
     { id: "native-village-supply", native: true, title: "村内补给", materialIDs: [12093], materials: ["红萝卜"], goldBudget: 25 },
-    { id: "quest:sot-C-9-buy-hotel", native: true, title: "旅馆采购", materialIDs: [12093], fillItems: [12093] },
+    { id: "quest:sot-C-9-buy-hotel", native: true, title: "萨岛环岛 SOT-C · 补购返程羽毛", goldBudget: 2000, products: [{ id: 13072, name: "霍特尔单人羽毛" }] },
     { id: "old", native: true, title: "地图2478", purpose: "2478 石币" },
   ];
   const old = globalThis.document;
@@ -3930,7 +3930,7 @@ test("catalog picker explains each searched item role without changing the order
   assert.equal(labels.old, undefined);
   const purchases = render("#12093");
   assert.match(purchases["native-village-supply"], /^补购 #12093 · /);
-  assert.match(purchases["quest:sot-C-9-buy-hotel"], /^补购 #12093 · /);
+  assert.match(render("#13072")["quest:sot-C-9-buy-hotel"], /^补购 #13072 · /);
   assert.match(render("#2481 #2478")["quest:cedar-bracelet"], /^获得 #2481 · 用料 #2478 · /);
   assert.doesNotMatch(render("2478").old, /#2478/);
   assert.doesNotMatch(render("")["quest:forestry-permit"], /#2478/);

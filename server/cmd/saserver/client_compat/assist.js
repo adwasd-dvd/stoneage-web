@@ -1042,11 +1042,13 @@ function searchedItemRoles(entry, ids) {
   const labels = [];
   for (const id of ids) {
     const roles = [];
-    if (entry.products?.some(p => p.id === id)) roles.push("获得");
+    const product = entry.products?.some(p => p.id === id);
     // Supply scripts use materialIDs to confirm the shopping list.
     const listed = entry.materialIDs?.includes(id);
-    if (listed && !isSupplyOrder(entry.id)) roles.push("用料");
-    if (entry.fillItems?.includes(id) || (listed && isSupplyOrder(entry.id))) roles.push("补购");
+    const supply = (listed || product) && isSupplyOrder(entry.id);
+    if (product && !supply) roles.push("获得");
+    if (listed && !supply) roles.push("用料");
+    if (entry.fillItems?.includes(id) || supply) roles.push("补购");
     if (roles.length) labels.push(roles.join("、") + " #" + id);
   }
   return labels;
