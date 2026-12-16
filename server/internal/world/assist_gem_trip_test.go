@@ -180,6 +180,16 @@ func TestGemTrip(t *testing.T) {
 				}
 				equipGemTraveller(t, w, e)
 				if ai {
+					// This uninterrupted trip has no resupply stops. Fill the
+					// remaining slots with normal medicine, keeping five for
+					// quest items. The separate shortage case must hand back.
+					for w.freeBagSlots(e) > 5 {
+						if w.addItem(e.inv, w.newItem(w.game.Items[1507])) < 0 {
+							t.Error("stock")
+							return
+						}
+					}
+					t.Log("start doses", w.countItem(e, 1507))
 					body := e.inv[data.SlotBody]
 					e.inv[data.SlotBody] = nil
 					if _, score := w.residentGems(e); score != 0 {
