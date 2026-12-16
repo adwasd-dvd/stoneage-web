@@ -263,6 +263,12 @@ func TestEdenRadishRewardRisks(t *testing.T) {
 		if s := w.sigPreparation(e); !strings.Contains(s, "贝壳") || strings.Contains(s, "啦啦") {
 			t.Error(s)
 		}
+		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+			e.inv[data.EquipSlots+2] = w.newItem(g.Items[id])
+			if s := w.sigPreparation(e); !strings.Contains(s, "请先准备不可思议的贝壳") || strings.Contains(s, "没有奖励") || strings.Contains(s, "啦啦") {
+				t.Errorf("%d without shell: %s", id, s)
+			}
+		}
 		e.inv[data.EquipSlots+1] = w.newItem(g.Items[2414])
 		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093, 19704, 19715} {
 			e.inv[data.EquipSlots+2] = w.newItem(g.Items[id])

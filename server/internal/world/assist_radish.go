@@ -156,6 +156,9 @@ func (w *World) sigPreparation(e *entity) string {
 func (w *World) sigPreparationStage(e *entity) string {
 	if w.hasItem(e, 19715) {
 		if e.eventDone(82) && e.eventDone(83) && e.eventDone(81) && e.eventNow(71) {
+			if !w.hasItem(e, 2414) {
+				return "手上有 19715，请先准备不可思议的贝壳（2414），备好后重新打开脚本页核对其他物品。"
+			}
 			for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
 				if w.hasItem(e, id) {
 					return "先别与里拉拉交谈！带着不可思议的贝壳时，若同时带铲子、普通白萝卜或红萝卜，确认后会被收走任务物品（19715）且没有奖励。请先移出冲突物品，铲子丢弃即消失。"
@@ -168,9 +171,6 @@ func (w *World) sigPreparationStage(e *entity) string {
 			}
 			if w.countItem(e, 19715) != 1 {
 				return "先别交付，携带多份 19715 会被整批收走。"
-			}
-			if !w.hasItem(e, 2414) {
-				return "手上有 19715，请先准备不可思议的贝壳（2414）。"
 			}
 			return "可向里拉拉说「啦啦」领取后续奖励，交付会收走 19715，换取 19719。"
 		}
