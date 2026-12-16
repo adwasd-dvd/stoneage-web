@@ -984,6 +984,10 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
+		// The delivery and return flights have separate one-ticket prompts.
+		if task.plan.ID == yamPlan {
+			task.confirmTravelTicket = false
+		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")

@@ -73,7 +73,7 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 }
 
 func residentReservesQuestItem(e *entity, item int) bool {
-	if radishQuestItem(item) || mouseQuestItem(item) {
+	if radishQuestItem(item) || yamQuestItem(item) || mouseQuestItem(item) {
 		return true
 	}
 	for _, plan := range residentActivities {

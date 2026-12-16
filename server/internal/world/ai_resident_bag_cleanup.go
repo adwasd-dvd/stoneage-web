@@ -38,7 +38,7 @@ func (w *World) residentProtectedItem(def *data.ItemDef) bool {
 		return false
 	}
 	keep := w.residentProgramItems()
-	return radishQuestItem(def.ID) || mouseQuestItem(def.ID) || keep.ids[def.ID] || keep.names[def.Name]
+	return radishQuestItem(def.ID) || yamQuestItem(def.ID) || mouseQuestItem(def.ID) || keep.ids[def.ID] || keep.names[def.Name]
 }
 
 type residentItemKeep struct {

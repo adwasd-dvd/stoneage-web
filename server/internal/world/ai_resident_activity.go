@@ -17,6 +17,16 @@ const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
 const heroFourStonesPlan = "hero-four-stones"
 
+const yamPlan = "yam-axe"
+
+func yamQuestItem(id int) bool { return id == 2416 || id == 2423 }
+
+var residentYamScript = activities.Script{
+	ID: "native-yam-axe", Title: "卡坦村 · 亚姆亚姆的斧头", Category: "任务",
+	Purpose: "从卡坦村出发，备好霍特尔村和卡坦村羽毛各一张。送斧给马提，带回感谢信换改良斧头。",
+	Code:    [][]string{{"activity", yamPlan}},
+}
+
 const mousePlan = "jiajia-mouse"
 
 func mouseQuestItem(id int) bool { return id == 1696 || id == 1750 || id == 1697 || id == 1698 }
@@ -523,6 +533,23 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == yamPlan && step.Blocked == "" {
+		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = "亚姆亚姆的斧头任务对话不匹配，请核对后继续"
+		}
+		// Native DelItem takes every copy, including equipped axes.
+		for _, id := range plan.Reward.SpendItems {
+			count := 0
+			for _, it := range e.inv {
+				if it != nil && it.ID == id {
+					count += it.count()
+				}
+			}
+			if count > 1 {
+				step.Blocked = "交付会收走同类道具，请只携带一份斧头和信"
+			}
+		}
+	}
 	if ok && plan.ID == mousePlan && step.Blocked == "" {
 		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
 			step.Blocked = "未找到匹配的加加村任务对话，请核对 NPC 后继续"
@@ -1262,8 +1289,16 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		if !route.Mobile && (n.x != route.At[0] || n.y != route.At[1]) {
 			continue
 		}
-		// Only confirm the reviewed mouse exchanges, including the no-event cake replacement.
+		// Only confirm reviewed exchanges, including the no-event cake replacement.
 		switch route.NPC {
+		case "sainasu/event/event03_1":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "5dc966612e8b8062dd031be1d6dec05658247c40aca9c9063c0f64631b0e2fc7" {
+				continue
+			}
+		case "sainasu/event/event03_2":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "cd4d23dfb1dd9305a8e12eea529e24445c2d55f899a331f4ece10b30cb73fafe" {
+				continue
+			}
 		case "sa60/mouse/mouse1.arg":
 			if n.npc.Function == "WarpMan" && slices.Contains(n.npc.Args, "file:"+route.NPC) && fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "d043a9644a8aca5f97bed63ba5c177a1e3ae05ca4c951ae465794926cd828cfd" && route.Action == "gate" {
 				return n

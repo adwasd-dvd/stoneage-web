@@ -11739,5 +11739,39 @@
         "To": 3000
       }
     ]
+  },
+  {
+    "ID": "yam-axe",
+    "Title": "卡坦村 · 亚姆亚姆的斧头",
+    "Source": "脚本2 1.82 亚姆亚姆的斧头、sainasu/event/event03_1、event03_2",
+    "Event": 5, "Level": 1, "Item": 2423, "Quantity": 1,
+    "Solo": true, "RequirementPhases": true, "EntryFeathers": [1300, 1400],
+    "Reward": {"SpendItems": [2416, 2423], "Item": 2448, "Minutes": 5},
+    "Travel": [
+      {"Floor": 1400, "To": 1300, "Action": "feather"},
+      {"Floor": 1300, "To": 1400, "Action": "feather"}
+    ],
+    "Stage": [
+      {
+        "Phase": "accept", "Title": "向亚姆亚姆领取要送给马提的斧头", "FreeBag": 1, "DialogueEvent": 3,
+        "Require": {"Floor": 1400, "NotFinished": 3, "NotActive": 3, "MissingItems": [2416, 2423]},
+        "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "NPC": "sainasu/event/event03_2"}
+      },
+      {
+        "Phase": "collect", "Title": "到霍特尔村把斧头交给马提", "DialogueEvent": 3,
+        "Require": {"Active": 3, "NotFinished": 3, "Item": 2416},
+        "Target": {"Action": "exchange", "Floor": 1300, "At": [18, 42], "NPC": "sainasu/event/event03_1"}
+      },
+      {
+        "Phase": "collect", "Title": "向马提领取感谢信", "FreeBag": 1, "DialogueType": "request",
+        "Require": {"Finished": 3, "NotActive": 5, "MissingItem": 2423},
+        "Target": {"Action": "exchange", "Floor": 1300, "At": [18, 42], "NPC": "sainasu/event/event03_1"}
+      },
+      {
+        "Phase": "submit", "Title": "回卡坦村交信领取改良斧头", "FreeBag": 1,
+        "Require": {"Finished": 3, "Active": 5, "Item": 2423},
+        "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "NPC": "sainasu/event/event03_2"}
+      }
+    ]
   }
 ]
