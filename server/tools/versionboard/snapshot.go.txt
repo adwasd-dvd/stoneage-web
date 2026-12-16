@@ -58,11 +58,19 @@ func TestVersionBoardSnapshot(t *testing.T) {
 			add("骑乘按钮候选", v, "", "")
 		}
 	}
-	for id := range g.PetSkillCodes {
-		add("特训物种表", id, "", "")
+	for id, code := range g.PetSkillCodes {
+		add("特训物种表", id, "全局", code)
 	}
-	for id := range g.TrainingFloors {
+	if g.FishingMarket != nil && g.FishingMarket.Training != nil {
+		for id, code := range g.FishingMarket.Training.Codes {
+			add("特训物种表", id, "渔村", code)
+		}
+	}
+	for id, floor := range g.TrainingFloors {
 		add("特训楼层", id, "", "")
+		for template, code := range floor.Codes {
+			add("特训物种表", template, "楼层"+strconv.Itoa(id), code)
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return strings.Join(rows[i][:], "\t") < strings.Join(rows[j][:], "\t") })
 	b, err := json.Marshal(rows)

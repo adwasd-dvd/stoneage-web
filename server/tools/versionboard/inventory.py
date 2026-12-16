@@ -1,5 +1,6 @@
 """Read-only indices for a staged 8801 build. No player database or network."""
 import argparse
+import seal
 import base64
 import csv
 import gzip
@@ -170,7 +171,12 @@ def issues_and_scripts(rows, pkg, out):
             raise ValueError('重复工单 '+str(n))
         seen.add(n)
         rows['工单'].append([UNKNOWN,'开放' if state=='open' else '关闭','#'+str(n),title,date[:10]])
-    for p in json.loads((pkg/'scripts.json').read_text())['programs']:
+    programs=json.loads((pkg/'scripts.json').read_text())['programs']
+    for v,_,title,rel,_ in rows['原稿']:
+        key='s2-'+sha(rel.encode())[:12]
+        linked=[p['id'] for p in programs if p['id']==key or p['id'].startswith(key+'-')]
+        rows['原稿关联'].append([v,'同源编号' if linked else '待查替代',title,rel,' / '.join(linked) or key])
+    for p in programs:
         folder=p.get('folder','')
         status='标明不可用' if p.get('unavailable') else '仅带路' if '仅带路' in p['purpose'] else '待核能力'
         rows['脚本'].append([parse_version(folder),status,p['title'],folder or p['category'],
@@ -178,6 +184,7 @@ def issues_and_scripts(rows, pkg, out):
 
 
 def build(root,q,out):
+    seal.validate(root,q,out)
     owner=check_release(q)
     ref=root/'docs/ok-gmsv-data'
     orig=root/'original/reference-src/stoneage-master'
@@ -237,6 +244,7 @@ def build(root,q,out):
         z.writestr('baseline.json',json.dumps(meta,ensure_ascii=False))
         for k,v in rows.items():
             z.writestr(k+'.csv',csv_bytes([['版本线索','分类','条目','参考或线索','重建或证据'],*v]))
+    seal.validate(root,q,out)
     payload=json.dumps([meta,rows],ensure_ascii=False,separators=(',',':')).encode()
     data=base64.b64encode(gzip.compress(payload,mtime=0)).decode()
     (out/'8801-P0.html').write_text((HERE/'board.html').read_text().replace('__PAYLOAD__',data))

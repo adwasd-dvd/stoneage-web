@@ -7,6 +7,7 @@ release=$(realpath "$2")
 mkdir -p "$3"
 out=$(realpath "$3")
 export BOARD_GAME="$release/pkg/gamedata" BOARD_REF="$root/docs/ok-gmsv-data" BOARD_OUT="$out/runtime.json"
+python3 "$tool/seal.py" start collect "$1" "$2" "$out"
 cd "$release/source/server"
 python3 - "$tool" "$out" <<'PY'
 import json, pathlib, sys
@@ -25,3 +26,4 @@ for t in catalog manuals exchanges dispatch; do
     "$out/gaps" -data "$BOARD_GAME" -code "$root/docs/gmsv-code" -runtime "$BOARD_REF" "${flag[@]}" >"$out/$t.tsv" 2>"$out/$t.log"
 done
 go run ./tools/petskilldiff -all -data "$BOARD_GAME" -ref "$BOARD_REF" >"$out/templates.csv" 2>"$out/templates.log"
+python3 "$tool/seal.py" finish collect "$root" "$release" "$out"

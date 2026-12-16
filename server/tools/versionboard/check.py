@@ -33,4 +33,6 @@ assert len(tables['明确差异']) == 22
 assert len(tables['技能书']) == 53
 assert len(tables['复测']) == 40
 assert len(tables['NPC']) == 3125
+assert Counter(r[2].split()[-1] for r in tables['特训物种表']) == {'渔村':124,'楼层7405':8}
+assert Counter(r[1] for r in tables['原稿关联']) == {'同源编号':128,'待查替代':30}
 print(len(tables), 'sheets,', sum(totals.values()), 'files')
