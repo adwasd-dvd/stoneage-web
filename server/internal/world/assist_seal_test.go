@@ -1,6 +1,7 @@
 package world
 
 import (
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -213,5 +214,55 @@ func TestSealPoolRevisit(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestSealSavedLanding(t *testing.T) {
+	w, db, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 30624, 7, 42)
+		for _, k := range []int{4, 69, 70} {
+			e.setEventDone(k)
+		}
+		e.setEventNow(71)
+		w.removeAIActor(p)
+	})
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("save did not flush")
+	}
+	next := New(g, db, slog.Default(), 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	p := next.aiActors.profiles[aiCompanionProfiles]
+	c := p.char
+	if c.Floor != 30624 || c.X != 7 || c.Y != 42 || !hasFlag(c.NowEvents, 71) {
+		t.Fatal("wrong saved state")
+	}
+	next.blockingGround = make(map[[3]int]int)
+	for _, move := range MOVE {
+		next.blockingGround[[3]int{c.Floor, c.X + move[0], c.Y + move[1]}] = 1
+	}
+	next.startAIResident(p)
+	if p.entity != nil {
+		t.Fatal("crossed a blocked neighbor")
+	}
+	clear(next.blockingGround)
+	next.startAIResident(p)
+	e := p.entity
+	if e == nil || e.floor != c.Floor || max(abs(e.x-c.X), abs(e.y-c.Y)) != 1 {
+		t.Fatal("not adjacent after reopening")
+	}
+	x, y := e.x, e.y
+	next.removeAIActor(p)
+	next.blockingGround[[3]int{c.Floor, x, y}] = 1
+	next.startAIResident(p)
+	e = p.entity
+	if e == nil || e.floor != c.Floor || max(abs(e.x-x), abs(e.y-y)) != 1 {
+		t.Fatal("occupied ordinary tile did not resume nearby")
 	}
 }

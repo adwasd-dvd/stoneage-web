@@ -120,28 +120,27 @@ func (w *World) advanceSealApproach(e *entity) bool {
 	return e.floor == 30619
 }
 
-// The generic three-tile spawn can cross a wall in this maze. Starting
-// on a portal, only consider tiles reachable without another warp.
+// A three-tile spawn can land across a wall in the seal maze. When the
+// saved tile is a portal or occupied, allow only one legal step away.
 func (w *World) resumeSealResident(p *aiActorProfile) bool {
 	c := p.char
-	if (c.Floor < 30620 || c.Floor > 30628) && c.Floor != 31301 && c.Floor != 40 || !hasFlag(c.NowEvents, 71) || hasFlag(c.EndEvents, 71) || hasFlag(c.NowEvents, 72) || hasFlag(c.EndEvents, 72) {
+	if (c.Floor < 30620 || c.Floor > 30628) && c.Floor != 31301 && c.Floor != 40 {
 		return false
 	}
-	if _, ok := w.game.WarpAt(c.Floor, c.X, c.Y); !ok {
+	if !hasFlag(c.NowEvents, 71) || hasFlag(c.EndEvents, 71) || hasFlag(c.NowEvents, 72) || hasFlag(c.EndEvents, 72) {
 		return false
 	}
-	probe := &entity{floor: c.Floor, x: c.X, y: c.Y, aiActor: p}
-	var x, y int
-	path := w.findAIPath(probe, c.X, c.Y, aiWaypoint{}, 3, false, func(tx, ty int) bool {
-		if !w.aiWalkable(c.Floor, tx, ty) {
-			return false
+	floor := w.game.Floors[c.Floor]
+	if floor == nil || !w.game.Tiles.Walkable(floor, c.X, c.Y) || w.aiWalkable(c.Floor, c.X, c.Y) {
+		return false
+	}
+	for _, move := range MOVE {
+		x, y := c.X+move[0], c.Y+move[1]
+		if w.aiWalkable(c.Floor, x, y) {
+			w.placeAIActor(p, c.Floor, x, y)
+			break
 		}
-		x, y = tx, ty
-		return true
-	})
-	if len(path) > 0 {
-		w.placeAIActor(p, c.Floor, x, y)
 	}
-	// A crowded landing must wait for a free neighbor, not jump a wall.
+	// If all neighbors are blocked, the roster retries after nextStep.
 	return true
 }
