@@ -105,10 +105,14 @@ func mengReward(event int) int {
 // stones are handed back on the way and must never be advertised as loot.
 func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 	a := w.mengEntry(e)
-	phase, reason := w.mengPhase(e)
-	if reason == "" {
-		for i, event := range []int{11, 10, 9} {
-			if phase <= 4+i && !e.eventDone(event) {
+	_, reason := w.mengPhase(e)
+	// Native event11 also accepts the Katan stone after a manual
+	// Hotter hand-in. Keep the manual guidance and never start this
+	// alternate order automatically.
+	manual := e.eventDone(10) && !e.eventDone(11) && e.eventNow(11) && !e.eventDone(9) && w.hasItem(e, 2420)
+	if reason == "" || manual {
+		for _, event := range []int{11, 10, 9} {
+			if !e.eventDone(event) {
 				w.addAssistProduct(&a, mengReward(event))
 			}
 		}
