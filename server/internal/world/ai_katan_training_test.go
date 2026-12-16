@@ -163,7 +163,11 @@ func checkKatanRite(t *testing.T, w *World, e *entity) {
 			bag[i] = w.newItem(w.game.Items[1501])
 		}
 	}
+	if w.hasItem(e, 2607) {
+		bag[data.EquipSlots] = w.newItem(w.game.Items[2607])
+	}
 	if w.deferRiteForKatan(&probe, "adult-rite") {
+
 		t.Fatal("enough space for all beads")
 	}
 	bag[data.ItemSlots-adultRiteBagSlots] = w.newItem(w.game.Items[1501])
