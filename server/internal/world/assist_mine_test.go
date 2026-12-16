@@ -396,6 +396,12 @@ func TestMineResidentChecksRockBeforeBuying(t *testing.T) {
 			}
 		}
 		w.addItem(e.inv, w.newItem(w.game.Items[2471]))
+		for _, floor := range []int{1000, 10601, 10602} {
+			w.placeOnFloor(e, floor, 7, 5, 0)
+			if a, score := w.residentMine(e); score <= 0 || a.ID != mineID {
+				t.Errorf("blocked returning miner with ore on floor %d", floor)
+			}
+		}
 		w.placeOnFloor(e, 10603, 44, 23, 0)
 		if _, score := w.residentMine(e); score != 0 {
 			t.Error("ignored the rock between the worker and the ore hunt")
@@ -406,6 +412,10 @@ func TestMineResidentChecksRockBeforeBuying(t *testing.T) {
 		}
 		for range 4 {
 			w.addItem(e.inv, w.newItem(w.game.Items[2471]))
+		}
+		w.placeOnFloor(e, 10603, 44, 23, 0)
+		if _, score := w.residentMine(e); score != 0 {
+			t.Error("five ores do not bypass a rock still blocking the exit")
 		}
 		w.placeOnFloor(e, 10605, 40, 36, 0)
 		if a, score := w.residentMine(e); score <= 0 || a.ID != mineID {

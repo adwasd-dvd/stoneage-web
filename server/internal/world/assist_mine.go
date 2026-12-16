@@ -56,7 +56,7 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 }
 
 func mineEastOfRock(e *entity) bool {
-	return e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
+	return e.floor == 10603 && e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
 }
 
 func (w *World) mineRock() *entity {
@@ -76,19 +76,10 @@ func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" || w.residentDiscretionaryGold(e) < a.GoldBudget {
 		return none, 0
 	}
-	if w.countItem(e, 2471) >= 5 {
-		return a, 6
-	}
-	pet := w.petAt(e, e.pets.Battle)
-	if pet == nil || pet.HP <= 0 || w.residentDownBlocked(e, 239) || w.residentSharedTrainingDanger(e, 239) {
-		return none, 0
-	}
-	if e.floor == 100 && !w.hasItem(e, 2477) && w.countItem(e, 2471) == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
-		return none, 0
-	}
+	ore := w.countItem(e, 2471)
 	// Area 239 covers the ore hunt, not the five enemies blocking entry.
 	// Check before committing to the trip, even with a permit in hand.
-	if e.floor != 10603 || w.countItem(e, 2471) == 0 || mineEastOfRock(e) {
+	if ore == 0 || mineEastOfRock(e) {
 		rock := w.mineRock()
 		if rock == nil || !w.npcEnemyValid(rock) {
 			return none, 0
@@ -96,6 +87,16 @@ func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 		if (e.floor != 10603 || !rock.hidden()) && w.guardAttackRisk(e, rock, "落石") != "" {
 			return none, 0
 		}
+	}
+	if ore >= 5 {
+		return a, 6
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil || pet.HP <= 0 || w.residentDownBlocked(e, 239) || w.residentSharedTrainingDanger(e, 239) {
+		return none, 0
+	}
+	if e.floor == 100 && !w.hasItem(e, 2477) && ore == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
+		return none, 0
 	}
 	return a, 5
 }
