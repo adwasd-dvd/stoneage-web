@@ -61,6 +61,23 @@ func choosePrep(options []residentScriptRemedy, budget int) (best, cheapest resi
 	return best, cheapest, ok
 }
 
+// Price the rest of a village shopping list after the first unaffordable
+// line. Keep other plans (storage, transport, trips) on their own checks.
+func (w *World) remainingShopCost(e *entity, src remedySource, rest []scriptShortfall) (int, bool) {
+	total := 0
+	for _, gap := range rest {
+		if gap.Kind != shortfallItem {
+			return 0, false
+		}
+		_, cheapest, _ := choosePrep(w.itemOptions(e, gap, src), src.budget)
+		if cheapest.kind != remedyBuy {
+			return 0, false
+		}
+		total += cheapest.gold
+	}
+	return total, true
+}
+
 // prepTrip is a purchase in another village: the feathers to buy at home
 // before leaving (none when carried), the village, and what is bought there.
 type prepTrip struct {

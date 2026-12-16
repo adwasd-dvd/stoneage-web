@@ -896,3 +896,64 @@ func TestHeroEntryLegacyPaidFare(t *testing.T) {
 		t.Error("newer fee shortened")
 	}
 }
+
+func TestPreparationOrderBudget(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "fare-683", fishingVillage, 91, 90)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		items := []activities.ContractItem{{Name: "feather:3300"}, {Name: "feather:30502"}, {Name: "feather:5106"}}
+		req := activities.ContractRequires{Items: items}
+		h := w.players[int(c.ID)]
+		h.inv = &inventory{}
+		h.char.Gold = 100
+		gaps, order := w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 0 || len(gaps) != 3 || !strings.Contains(gaps[0].remedy, "合计 23000 石币") || !strings.Contains(gaps[0].remedy, "还差 22900 石币") || h.char.Gold != 100 {
+			t.Errorf("wrong player quote: %+v", gaps)
+		}
+		h.char.Gold = 22999
+		gaps, order = w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 0 || len(gaps) != 3 || !strings.Contains(gaps[2].remedy, "还差 1 石币") || h.char.Gold != 22999 {
+			t.Errorf("partial budget: %+v", gaps)
+		}
+		h.char.Gold = 23000
+		_, order = w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 3 || h.char.Gold != 23000 {
+			t.Errorf("funded preview: %d lines, gold %d", len(order), h.char.Gold)
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.inv = &inventory{}
+		e.char.Gold = 0
+		p.resident.credit.Principal = 200
+		program := &activities.Script{ID: "t683-three", Title: "三张羽毛", Floor: fishingVillage, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: req}}
+		want := 23000 + w.residentProtectedGold(e)
+		for _, gold := range []int{0, want - 1} {
+			e.char.Gold = gold
+			remedies, gap := w.residentScriptPreparation(e, program)
+			if len(remedies) != 0 || gap == nil || gap.Kind != shortfallGold || gap.Need != want || p.resident.earnGoal != nil || e.char.Gold != gold {
+				t.Errorf("gold %d: want target %d, got %+v", gold, want, gap)
+			}
+		}
+		e.char.Gold = want
+		remedies, gap := w.residentScriptPreparation(e, program)
+		if gap != nil || len(remedies) != 3 {
+			t.Fatalf("funded order: %d remedies, gap %+v", len(remedies), gap)
+		}
+		for _, line := range remedies {
+			if line.kind != remedyBuy || line.good.def == nil {
+				t.Fatalf("unexpected remedy: %s", line.kind)
+			}
+		}
+		e.inv[data.EquipSlots] = w.newItem(remedies[1].good.def)
+		e.char.Gold = 0
+		_, gap = w.residentScriptPreparation(e, program)
+		if gap == nil || gap.Need != want-remedies[1].gold {
+			t.Errorf("carried ticket not credited: %+v", gap)
+		}
+	})
+}

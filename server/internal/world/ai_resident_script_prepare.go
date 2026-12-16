@@ -106,7 +106,7 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 		remedies = append(remedies, remedy)
 		return nil
 	}
-	for _, s := range missing {
+	for i, s := range missing {
 		switch s.Kind {
 		case shortfallItem:
 			remedy, cheapest, ok := choosePrep(w.itemOptions(e, s, src), src.budget)
@@ -129,7 +129,15 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 				// Spendable gold floors at zero. Include any unfunded reserve
 				// and principal once when converting the gap to a cash target.
 				reserveGap := max(0, w.residentProtectedGold(e)-e.char.Gold)
-				if blocked := earn(cheapest.gold-max(0, src.budget)+reserveGap, "买「"+w.contractItemName(s.Item)+"」"); blocked != nil {
+				short := cheapest.gold - max(0, src.budget) + reserveGap
+				what := "买「" + w.contractItemName(s.Item) + "」"
+				if cheapest.kind == remedyBuy && i+1 < len(missing) {
+					if extra, ok := w.remainingShopCost(e, src, missing[i+1:]); ok && extra > 0 {
+						short += extra
+						what = "备齐「" + w.contractItemName(s.Item) + "」等物品"
+					}
+				}
+				if blocked := earn(short, what); blocked != nil {
 					return nil, blocked
 				}
 				return remedies, nil

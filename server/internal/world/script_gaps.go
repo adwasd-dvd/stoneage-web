@@ -136,7 +136,8 @@ func goalItems(missing []scriptShortfall) (items []activities.ContractItem) {
 func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities.ContractPet) (gaps []scriptGap, order []supplyLine) {
 	src := w.playerRemedySource(e)
 	all := len(missing) > 0
-	for _, s := range missing {
+	var orderHint string
+	for i, s := range missing {
 		gap := scriptGap{shortfall: s}
 		if s.Kind == shortfallItem {
 			remedy, ok := w.itemRemedy(e, s, src)
@@ -157,8 +158,17 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 				gap.remedy = w.itemSourceHint(e, s, src.budget)
 				if _, cheapest, _ := choosePrep(w.itemOptions(e, s, src), src.budget); cheapest.kind == remedyBuy {
 					// Sold within reach but beyond the gold on hand (#683).
-					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；%s", w.assistFloorName(cheapest.npc.floor),
-						cheapest.npc.name, cheapest.gold, w.earnHint(e, cheapest.gold-max(0, src.budget)))
+					if all && len(missing) > 1 {
+						if extra, ok := w.remainingShopCost(e, src, missing[i+1:]); ok {
+							short := cheapest.gold + extra - src.budget
+							orderHint = fmt.Sprintf("本次采购合计 %d 石币，%s", e.char.Gold+short, w.earnHint(e, short))
+						}
+					}
+					hint := orderHint
+					if hint == "" {
+						hint = w.earnHint(e, cheapest.gold-max(0, src.budget))
+					}
+					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；%s", w.assistFloorName(cheapest.npc.floor), cheapest.npc.name, cheapest.gold, hint)
 				} else if cheapest.kind == remedyTrip {
 					gap.remedy = w.tripHint(cheapest) + "；" + w.earnHint(e, cheapest.gold-max(0, src.budget))
 				}
