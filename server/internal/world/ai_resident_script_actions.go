@@ -122,12 +122,18 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 	run.returnedHome = false
 	before, x, y := e.floor, e.x, e.y
 	p := e.aiActor
-	w.walkAIResident(e, goal)
-	if before != e.floor || goal.exitFloor == before && (e.x != x || e.y != y) &&
-		max(abs(x-goal.x), abs(y-goal.y)) == 1 && (activities.Point{e.x, e.y} == landing) {
+	advanceExit := func() {
 		run.lastFloor = 0
 		run.stagnant = 0
 		run.advance()
+	}
+	w.walkAIResidentWithWarp(e, goal, advanceExit)
+	if before != e.floor {
+		return true
+	}
+	if goal.exitFloor == before && (e.x != x || e.y != y) &&
+		max(abs(x-goal.x), abs(y-goal.y)) == 1 && (activities.Point{e.x, e.y} == landing) {
+		advanceExit()
 		return true
 	}
 	if e.x != x || e.y != y {

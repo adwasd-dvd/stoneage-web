@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+
 	"sa/server/internal/proto"
 )
 
@@ -25,7 +26,13 @@ func (w *World) sotFifthReady() bool {
 
 func (w *World) sotOutReady(e *entity) bool {
 	p := w.importedAssistRoutes[sotDOut].program
-	return nearSOT(e, sotStops[1][4], 4) && p != nil && p.Unavailable == ""
+	if e.floor != 10404 || p == nil || p.Unavailable != "" {
+		return false
+	}
+	// Waiting for a resident script slot can move the actor away from
+	// the checker. Only the free walk may be rejoined from elsewhere.
+	goal := aiWaypoint{x: 32, y: 7}
+	return goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) > 0
 }
 
 // The standalone Katan walk remains available outside SOT as before.

@@ -171,3 +171,158 @@ func TestSOTDFifth(t *testing.T) {
 		}
 	}
 }
+
+func TestSOTDFifthDeparture(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	c := newChar(t, db, "fifthstop", 10404, 36, 7)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		r := arrivalHunter(t, w, arrivalTarget{floor: 10404, x: 36, y: 7})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, actor := range []*entity{r, e} {
+			actor.char.Level = 90
+			actor.char.HP, actor.char.MP = w.maxHPMP(actor)
+			for _, id := range []int{2579, 13050} {
+				w.addItem(actor.inv, w.newItem(g.Items[id]))
+			}
+			w.itemsChanged(actor)
+		}
+		w.aiActors.activeScriptTrials = 6
+		if _, v := w.residentSOT(r); v != 0 {
+			t.Error("no slot")
+		}
+		w.Rules.EncounterRate = 0
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 24 && nearSOT(r, sotStops[1][4], 4); i++ {
+			now = now.Add(time.Second)
+			r.stepTokens = StepBurst
+			w.walkAIResident(r, aiWaypoint{x: 29, y: 8})
+		}
+		if nearSOT(r, sotStops[1][4], 4) || r.floor != 10404 {
+			t.Errorf("waiting position %d (%d,%d)", r.floor, r.x, r.y)
+			return
+		}
+		w.aiActors.activeScriptTrials = 0
+		w.addItem(r.inv, w.newItem(g.Items[13070]))
+		w.itemsChanged(r)
+		w.chooseResidentIntent(r)
+		if residentSelectedBid(r.aiActor.resident.intent).Quest != sotOutQuest || !w.stepResidentSelectedSkill(r) || r.aiActor.resident.script == nil || countItem(r, 13070) != 1 {
+			t.Error("failed to rejoin free walk")
+		}
+		a := w.sotEntry(e)
+		if !sameIntSet(a.MaterialIDs, []int{2579, 13050}) || len(a.Materials) != 1 || !strings.Contains(a.Materials[0], "全体") {
+			t.Errorf("group fee %+v", a)
+			return
+		}
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs})
+		if task == nil {
+			t.Errorf("flight %+v", res)
+			return
+		}
+		p := w.importedAssistRoutes[sotDFifth].program
+		old := p.Code
+		p.Code = append(slices.Clone(old), []string{"end"})
+		defer func() { p.Code = old }()
+		w.advanceAssistTask(e, task)
+		if task.state != "stopped" || e.floor != 10404 || countItem(e, 13050) != 1 || countItem(e, 2579) != 1 {
+			t.Errorf("stale walk %+v", task.result())
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
+	}
+}
+
+// Do not explicitly save before reloading. Test exactly what the automatic
+// exit save records, especially at the two-way door on (44,16).
+func TestSOTDFifthExitReload(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, flight := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fromKatan=%t", flight), func(t *testing.T) {
+			w, db, g := setup(t)
+			from := arrivalTarget{floor: 10404, x: 36, y: 7}
+			target, leg := 10402, sotDOut
+			if flight {
+				from = arrivalTarget{floor: 1400, x: 74, y: 104}
+				target, leg = 100, sotDFifth
+			}
+			w.Do(func() {
+				e := arrivalHunter(t, w, from)
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				e.char.Level = 90
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				w.addItem(e.inv, w.newItem(g.Items[2579]))
+				w.itemsChanged(e)
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.Rules.EncounterRate = 0
+				w.chooseResidentIntent(e)
+				if sotWalkForBid(residentSelectedBid(e.aiActor.resident.intent).Quest) != leg || !w.stepResidentSelectedSkill(e) {
+					t.Error("walk choice")
+					return
+				}
+				for i := 0; i < 600 && e.floor == from.floor; i++ {
+					now = now.Add(300 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.stepResidentScript(e)
+				}
+				if e.floor != target {
+					t.Errorf("exit %d", e.floor)
+				}
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("departure failed")
+			}
+			flushSaves(w)
+			next := New(g, db, w.log, 1)
+			defer close(next.saves)
+			defer next.Flush(8 * time.Second)
+			if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			next.EnableAIResidentExpeditions()
+			if _, err := next.LoadAIResidentScripts(path); err != nil {
+				t.Fatal(err)
+			}
+			a := next.aiActors.profiles[aiCompanionProfiles]
+			e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+			if e.floor != target || countItem(e, 2579) != 1 || !next.resumeResidentScript(e) {
+				t.Fatalf("resume %d (%d,%d)", e.floor, e.x, e.y)
+			}
+			r := e.aiActor.resident
+			run := r.script
+			if run == nil || run.entryID != leg || run.pc >= len(run.script.Code) || run.script.Code[run.pc][0] != "waitmap" {
+				t.Fatal("wrong exit cursor")
+			}
+			now := next.now()
+			next.now = func() time.Time { return now }
+			next.Rules.EncounterRate = 0
+			for i := 0; i < 1600 && r.script != nil; i++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				next.stepResidentScript(e)
+				if e.floor == from.floor {
+					t.Fatal("replayed reverse exit")
+				}
+			}
+			if r.script != nil || countItem(e, 2579) != 1 || flight && !nearSOT(e, sotStops[1][5], 1) || !flight && (e.floor != 1400 || e.x != 72 || e.y != 98) {
+				t.Fatalf("stopped %d (%d,%d)", e.floor, e.x, e.y)
+			}
+		})
+	}
+}
