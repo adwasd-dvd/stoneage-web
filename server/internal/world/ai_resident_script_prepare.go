@@ -106,7 +106,22 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 		remedies = append(remedies, remedy)
 		return nil
 	}
-	for i, s := range missing {
+	if order := w.villagePrepOrder(e, src, missing); len(order.lines) > 0 {
+		if free := w.freeBagSlots(e); free < order.slots {
+			return nil, &scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: order.slots,
+				Detail: fmt.Sprintf("采购背包空位不足：需要 %d 格，现有 %d 格", order.slots, free)}
+		}
+		if order.gold <= src.budget {
+			return order.lines, nil
+		}
+		short := order.gold - src.budget + max(0, w.residentProtectedGold(e)-e.char.Gold)
+		if _, blocked := w.residentEarnRemedy(e, short, purpose, "备齐「"+w.contractItemName(missing[0].Item)+"」等物品", keep); blocked != nil {
+			return nil, blocked
+		}
+		// There is a sale available. Keep the original mixed order, including
+		// purchases the resident can already make before selling junk.
+	}
+	for _, s := range missing {
 		switch s.Kind {
 		case shortfallItem:
 			remedy, cheapest, ok := choosePrep(w.itemOptions(e, s, src), src.budget)
@@ -129,15 +144,7 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 				// Spendable gold floors at zero. Include any unfunded reserve
 				// and principal once when converting the gap to a cash target.
 				reserveGap := max(0, w.residentProtectedGold(e)-e.char.Gold)
-				short := cheapest.gold - max(0, src.budget) + reserveGap
-				what := "买「" + w.contractItemName(s.Item) + "」"
-				if cheapest.kind == remedyBuy && i+1 < len(missing) {
-					if extra, ok := w.remainingShopCost(e, src, missing[i+1:]); ok && extra > 0 {
-						short += extra
-						what = "备齐「" + w.contractItemName(s.Item) + "」等物品"
-					}
-				}
-				if blocked := earn(short, what); blocked != nil {
+				if blocked := earn(cheapest.gold-max(0, src.budget)+reserveGap, "买「"+w.contractItemName(s.Item)+"」"); blocked != nil {
 					return nil, blocked
 				}
 				return remedies, nil

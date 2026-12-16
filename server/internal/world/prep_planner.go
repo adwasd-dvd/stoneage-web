@@ -61,21 +61,57 @@ func choosePrep(options []residentScriptRemedy, budget int) (best, cheapest resi
 	return best, cheapest, ok
 }
 
-// Price the rest of a village shopping list after the first unaffordable
-// line. Keep other plans (storage, transport, trips) on their own checks.
-func (w *World) remainingShopCost(e *entity, src remedySource, rest []scriptShortfall) (int, bool) {
-	total := 0
-	for _, gap := range rest {
-		if gap.Kind != shortfallItem {
-			return 0, false
-		}
-		_, cheapest, _ := choosePrep(w.itemOptions(e, gap, src), src.budget)
-		if cheapest.kind != remedyBuy {
-			return 0, false
-		}
-		total += cheapest.gold
+// A village order reserves the minimum cost of the remaining lines.
+// Keep storage, travel and other mixed plans on their own decision paths.
+type prepOrder struct {
+	lines       []residentScriptRemedy
+	gold, slots int
+}
+
+func (w *World) villagePrepOrder(e *entity, src remedySource, missing []scriptShortfall) prepOrder {
+	if len(missing) < 2 {
+		return prepOrder{}
 	}
-	return total, true
+	options := make([][]residentScriptRemedy, 0, len(missing))
+	for _, gap := range missing {
+		if gap.Kind != shortfallItem {
+			return prepOrder{}
+		}
+		options = append(options, w.itemOptions(e, gap, src))
+	}
+	return pricePrepOrder(options, src.budget)
+}
+
+func pricePrepOrder(options [][]residentScriptRemedy, budget int) prepOrder {
+	var order prepOrder
+	for _, choices := range options {
+		_, cheap, _ := choosePrep(choices, budget)
+		if cheap.kind != remedyBuy {
+			return prepOrder{}
+		}
+		order.gold += cheap.gold
+		order.slots += cheap.count
+		order.lines = append(order.lines, cheap)
+	}
+	if budget < order.gold {
+		return order
+	}
+	remaining := order.gold
+	for i, choices := range options {
+		cheap := order.lines[i]
+		remaining -= cheap.gold
+		best, _, _ := choosePrep(choices, budget)
+		if best.kind != remedyBuy {
+			return prepOrder{}
+		}
+		if best.gold > budget-remaining {
+			best = cheap
+		}
+		order.lines[i] = best
+		order.gold += best.gold - cheap.gold
+		budget -= best.gold
+	}
+	return order
 }
 
 // prepTrip is a purchase in another village: the feathers to buy at home

@@ -136,11 +136,29 @@ func goalItems(missing []scriptShortfall) (items []activities.ContractItem) {
 func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities.ContractPet) (gaps []scriptGap, order []supplyLine) {
 	src := w.playerRemedySource(e)
 	all := len(missing) > 0
-	var orderHint string
+	batch := w.villagePrepOrder(e, src, missing)
 	for i, s := range missing {
 		gap := scriptGap{shortfall: s}
 		if s.Kind == shortfallItem {
-			remedy, ok := w.itemRemedy(e, s, src)
+			var remedy residentScriptRemedy
+			var ok bool
+			if len(batch.lines) > 0 {
+				remedy = batch.lines[i]
+				if free := w.freeBagSlots(e); free < batch.slots {
+					gap.remedy = fmt.Sprintf("请先腾出 %d 格背包空位，本次采购需要 %d 格", batch.slots-free, batch.slots)
+				} else if batch.gold > e.char.Gold {
+					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；本次采购合计 %d 石币，%s", w.assistFloorName(remedy.npc.floor), remedy.npc.name, remedy.gold, batch.gold, w.earnHint(e, batch.gold-e.char.Gold))
+				} else {
+					ok = true
+				}
+				if !ok {
+					all = false
+					gaps = append(gaps, gap)
+					continue
+				}
+			} else {
+				remedy, ok = w.itemRemedy(e, s, src)
+			}
 			switch {
 			case ok && remedy.kind == remedyBuy:
 				line := remedy.supplyLine()
@@ -158,17 +176,8 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 				gap.remedy = w.itemSourceHint(e, s, src.budget)
 				if _, cheapest, _ := choosePrep(w.itemOptions(e, s, src), src.budget); cheapest.kind == remedyBuy {
 					// Sold within reach but beyond the gold on hand (#683).
-					if all && len(missing) > 1 {
-						if extra, ok := w.remainingShopCost(e, src, missing[i+1:]); ok {
-							short := cheapest.gold + extra - src.budget
-							orderHint = fmt.Sprintf("本次采购合计 %d 石币，%s", e.char.Gold+short, w.earnHint(e, short))
-						}
-					}
-					hint := orderHint
-					if hint == "" {
-						hint = w.earnHint(e, cheapest.gold-max(0, src.budget))
-					}
-					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；%s", w.assistFloorName(cheapest.npc.floor), cheapest.npc.name, cheapest.gold, hint)
+					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；%s", w.assistFloorName(cheapest.npc.floor),
+						cheapest.npc.name, cheapest.gold, w.earnHint(e, cheapest.gold-max(0, src.budget)))
 				} else if cheapest.kind == remedyTrip {
 					gap.remedy = w.tripHint(cheapest) + "；" + w.earnHint(e, cheapest.gold-max(0, src.budget))
 				}
