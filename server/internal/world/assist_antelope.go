@@ -78,11 +78,7 @@ func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.S
 		{6, 15, 0}, {6, 11, 0}, {8, 6, 0},
 	})
 	// Both visits start at Ford. Skip the optional detour to the feather shop.
-	add(antelopeElder, "福村到库伊老爷爷（借镜或还镜）", 5000, []classicWalkPoint{
-		{45, 41, 0}, {48, 37, 0}, {50, 33, 0}, {52, 26, 0}, {56, 23, 0}, {57, 23, 300},
-		{268, 414, 0}, {274, 397, 0}, {277, 380, 0}, {285, 366, 0}, {289, 346, 0}, {279, 334, 0}, {278, 313, 0}, {276, 296, 0}, {266, 294, 30600},
-		{15, 20, 0}, {16, 15, 0}, {15, 11, 0},
-	})
+	add(antelopeElder, "福村到库伊老爷爷（借镜或还镜）", 5000, fordToKui())
 	return programs
 }
 
@@ -209,4 +205,12 @@ func antelopeExchangeNotice(p, n *entity, block string) string {
 		return "补借镜可遇敌，归还不能换宠。"
 	}
 	return ""
+}
+
+func fordToKui() []classicWalkPoint {
+	return []classicWalkPoint{
+		{45, 41, 0}, {48, 37, 0}, {50, 33, 0}, {52, 26, 0}, {56, 23, 0}, {57, 23, 300},
+		{268, 414, 0}, {274, 397, 0}, {277, 380, 0}, {285, 366, 0}, {289, 346, 0}, {279, 334, 0}, {278, 313, 0}, {276, 296, 0}, {266, 294, 30600},
+		{15, 20, 0}, {16, 15, 0}, {15, 11, 0},
+	}
 }
