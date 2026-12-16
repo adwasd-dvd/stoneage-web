@@ -3644,3 +3644,28 @@ test("Dragon cave requires a specific reward and fresh material confirmation", t
     assert.deepEqual(sent[i].confirmItems, entry.materialIDs);
   }
 });
+
+test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
+  const catalog = [["spear","龙之枪"], ["mail","龙之铠"], ["robe","龙之衣"]].map(([key,name]) => ({
+    id: "quest:dragon-" + key, title: "龙洞任务 · 换" + name, category: "任务", native: true
+  }));
+  const old = globalThis.document;
+  const options = [];
+  globalThis.document = {
+    createElement: () => ({ setAttribute(key, value) { this[key] = value; } }),
+    createDocumentFragment: () => ({ append(node) { options.push(node); } })
+  };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  const { assist } = harness();
+  Object.assign(assist, { catalog, taskOptions: taskChoices(catalog), taskPicker: { value: "龙洞任务" },
+    taskHint: {}, showUnavailable: { checked: false }, catalogSelect: { replaceChildren() {} },
+    catalogCount: {}, describeCatalog() {} });
+  assist.renderCatalog();
+  assert.equal(assist.catalogSelect.value, "");
+  assert.equal(options.length, 3);
+  for (const row of catalog) {
+    const option = options.find(o => o.value === row.id);
+    assert.ok(option.textContent.includes(row.title), option.textContent);
+    assert.equal(option.title, option.textContent);
+  }
+});

@@ -2032,7 +2032,8 @@ export class FieldAssist {
     for (const entry of entries) {
       const identity = counts.get(entry.title) > 1 ? [entry.category, entry.maps?.[0], entry.id] : [];
       const role = group?.choices.get(entry.id);
-      const title = role === "连做" ? "按进度连做" : scriptLabel(entry);
+      const title = group?.rewards?.includes(entry.id) ? "连做 · " + scriptLabel(entry) :
+        role === "连做" ? "按进度连做" : scriptLabel(entry);
       const status = scriptAvailability(entry).label;
       const label = [role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
         this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
