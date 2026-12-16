@@ -2746,6 +2746,23 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
   }
 });
 
+test("Meng cave separates the two villagers, keeps the old route as reference and does not send the password", () => {
+  const ids = ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
+  const legacy = { id: "assa-7354434cde9a", title: "卡坦", category: "任务", reason: "请先到路线入口" };
+  rows.push(legacy);
+  const group = taskChoices(rows).find(g => g.title === "梦德洞窟");
+  assert.equal(group.target, "");
+  assert.equal(group.suggested, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.deepEqual(filterScriptCatalog(rows, "", "旧版参考", true), [legacy]);
+  legacy.reason = "尚未开放给真人";
+  assert.deepEqual([...taskChoices(rows).find(g => g.title === "梦德洞窟").choices.keys()], ids);
+  assert.match(group.hint, /30 级.*成人仪式.*柯尔克村姑.*霍特尔村姑.*年轻人.*在卡坦有梦德.*挑战悟.*回柯尔克/);
+  assert.equal(filterScriptCatalog(rows, "黄色大首饰", "任务", true).length, ids.length);
+  assert.equal(filterScriptCatalog(rows, "柯尔克村姑", "任务", true).length, 1);
+});
+
 test("Four gems keeps the scholar location alongside the two level requirements", () => {
   const ids = ["gems-scholar", "gems-karuta", "gems-fish", "gems-dana", "gems-dana-walk", "gems-wind", "gems-gate", "gems-fire", "gems-water", "gems-marina", "s2-a65c5fcf6a58", "gems-earth", "s2-ff933a40e9ef-p970", "s2-a65c5fcf6a58-p1265", "s2-a65c5fcf6a58-p1142", "s2-ff933a40e9ef", "s2-ff933a40e9ef-p1282"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
