@@ -1,8 +1,12 @@
 package world
 
 import (
+	"io"
+	"log/slog"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
+	"sa/server/internal/store"
 	"slices"
 	"testing"
 	"time"
@@ -15,8 +19,19 @@ func TestSOTDAutonomous(t *testing.T) {
 	}
 	for _, mode := range []string{"bridge", "Sa", "flight", "wild"} {
 		t.Run(mode, func(t *testing.T) {
-			w, db, g := setup(t)
-			w.Do(func() {
+			// Step the clock explicitly. A concurrent World.Run can deliver its
+			// 300ms ticker between the final handoff and reading the save.
+			g := testWorldGame(t)
+			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "sot.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+			defer close(w.saves)
+			defer w.Flush(8 * time.Second)
+			w.updateFeatureNPCs()
+			func() {
 				e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
 				if _, err := w.LoadAIResidentScripts(path); err != nil {
 					t.Error(err)
@@ -127,11 +142,13 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 				}
 				// Rely on the native handoff save, with no extra save from the test.
-			})
+			}()
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("journey")
 			}
-			flushSaves(w)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("D5 flush")
+			}
 			next := New(g, db, w.log, 1)
 			defer close(next.saves)
 			defer next.Flush(8 * time.Second)
@@ -142,7 +159,7 @@ func TestSOTDAutonomous(t *testing.T) {
 			a := next.aiActors.profiles[aiCompanionProfiles]
 			e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
 			if !nearSOT(e, sotStops[1][5], 1) || next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
-				t.Fatal("reload")
+				t.Fatalf("D5 reload at %d (%d,%d) step=%s stone=%d group=%d,%d,%d", e.floor, e.x, e.y, next.sotEntry(e).ID, countItem(e, 2580), countItem(e, 13050), countItem(e, 13052), countItem(e, 13041))
 			}
 			if mode == "flight" {
 				continueSOTSixth(t, next, e, path)
