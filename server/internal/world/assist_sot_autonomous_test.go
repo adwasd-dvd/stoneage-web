@@ -126,7 +126,7 @@ func TestSOTDAutonomous(t *testing.T) {
 						t.Errorf("unspent %d", n)
 					}
 				}
-				w.saveAIActor(e)
+				// Rely on the native handoff save, with no extra save from the test.
 			})
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("journey")
@@ -141,7 +141,7 @@ func TestSOTDAutonomous(t *testing.T) {
 			next.EnableAIResidentExpeditions()
 			a := next.aiActors.profiles[aiCompanionProfiles]
 			e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
-			if next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
+			if !nearSOT(e, sotStops[1][5], 1) || next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
 				t.Fatal("reload")
 			}
 		})
