@@ -592,11 +592,14 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 
 // #122: keep the same resident and native quest state across the supply gap.
 func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
-	t.Run("first choice", func(t *testing.T) { checkResidentIslandArrival(t, false) })
-	t.Run("explicit rescue", func(t *testing.T) { checkResidentIslandArrival(t, true) })
+	t.Run("save for water stone then choose rescue", func(t *testing.T) { checkResidentIslandArrival(t, false, 0) })
+	t.Run("water stone routes to rescue", func(t *testing.T) { checkResidentIslandArrival(t, false, 3692) })
+	t.Run("explicit rescue", func(t *testing.T) { checkResidentIslandArrival(t, true, 0) })
 }
 
-func checkResidentIslandArrival(t *testing.T, explicitRescue bool) {
+// Hold the route and character fixed while varying initial cash. The paid
+// case uses the balance from the freight fixture, not a second cash grant.
+func checkResidentIslandArrival(t *testing.T, explicitRescue bool, gold int) {
 	t.Helper()
 	rescue := activityPlanByID(t, heroIslandRescuePlan)
 	water := activityPlanByID(t, "hero-water-stone")
@@ -612,7 +615,7 @@ func checkResidentIslandArrival(t *testing.T, explicitRescue bool) {
 		w.RecordAIHistory = true
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, 2000, 54, 92)
-		e.char.Level, e.char.Hometown, e.char.HP, e.char.Gold = 80, 1, -1, 0
+		e.char.Level, e.char.Hometown, e.char.HP, e.char.Gold = 80, 1, -1, gold
 		e.inv = &inventory{}
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
@@ -667,37 +670,65 @@ func checkResidentIslandArrival(t *testing.T, explicitRescue bool) {
 		}
 		now = now.Add(3 * time.Second)
 		if !explicitRescue {
+			w.aiActors.activityScripts = map[string]*activities.Script{water.ID: &residentHeroWaterStoneScript, rescue.ID: &residentHeroIslandRescueScript}
+			w.aiActors.scripts = map[string]*activities.Script{residentHeroWaterStoneScript.ID: &residentHeroWaterStoneScript, residentHeroIslandRescueScript.ID: &residentHeroIslandRescueScript}
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(p.resident.intent)
 			if bid.Goal != "quest" || bid.Quest != water.ID || e.eventNow(63) || e.eventDone(63) || w.exBagEntries(e, 2414) != 1 {
 				t.Errorf("first choice %s/%s: active=%t done=%t shells=%d", bid.Goal, bid.Quest, e.eventNow(63), e.eventDone(63), w.exBagEntries(e, 2414))
 				return
 			}
-			// Ranking keeps one quest. Saving for the water stone can
-			// outrank a rescue that is already possible on this floor.
-			state := w.residentDecisionState(e)
-			opportunity := func(plan activities.Plan, needsGold bool) float64 {
-				step, ok := w.residentActivityStep(e, plan)
-				if !ok || step.Blocked != "" {
-					t.Errorf("%s unavailable: %+v", plan.ID, step)
-					return 0
+			if gold > 0 {
+				// The water stone plan has rescue as a subplan before event 63.
+				if !w.runResidentScoredAction(e, bid) || p.resident.script == nil || p.resident.script.entryID != residentHeroWaterStoneScript.ID {
+					t.Error("funded water stone did not start")
+					return
 				}
-				_, gap := w.residentActivityStartCheck(e, plan, step)
-				if needsGold && (gap == nil || gap.Kind != shortfallGold || gap.Need != 1000 || !w.canBidToEarn(e)) || !needsGold && gap != nil {
-					t.Errorf("%s unexpected start check: %+v", plan.ID, gap)
+			} else {
+				// Ranking keeps one quest. Saving for the water stone can
+				// outrank a rescue that is already possible on this floor.
+				state := w.residentDecisionState(e)
+				opportunity := func(plan activities.Plan, needsGold bool) float64 {
+					step, ok := w.residentActivityStep(e, plan)
+					if !ok || step.Blocked != "" {
+						t.Errorf("%s unavailable: %+v", plan.ID, step)
+						return 0
+					}
+					_, gap := w.residentActivityStartCheck(e, plan, step)
+					if needsGold && (gap == nil || gap.Kind != shortfallGold || gap.Need != 1000 || !w.canBidToEarn(e)) || !needsGold && gap != nil {
+						t.Errorf("%s unexpected start check: %+v", plan.ID, gap)
+					}
+					return w.residentQuestOpportunity(e, plan, step, state).value
 				}
-				return w.residentQuestOpportunity(e, plan, step, state).value
+				if a, b := opportunity(rescue, false), opportunity(water, true); a <= 0 || a >= b {
+					t.Errorf("quest values: rescue %f, water stone %f", a, b)
+				}
+				if w.runResidentScoredAction(e, bid) || p.resident.script != nil || e.char.Gold != 0 || e.eventNow(63) || e.eventDone(63) {
+					t.Error("unfunded water stone started or changed rescue state")
+					return
+				}
+				goal := p.resident.earnGoal
+				if goal == nil || goal.For != water.Title || goal.Target != 1000 || w.canBidToEarn(e) {
+					t.Error("missing water stone savings goal")
+					return
+				}
+				// Let the normal decision interval expire, without supplying money or a new bid.
+				now = now.Add(31 * time.Second)
+				w.chooseResidentIntent(e)
+				next := residentSelectedBid(p.resident.intent)
+				if next.Goal != "quest" || next.Quest != rescue.ID || !w.runResidentScoredAction(e, next) || p.resident.script == nil {
+					t.Errorf("next choice %s/%s did not start rescue", next.Goal, next.Quest)
+					return
+				}
 			}
-			if a, b := opportunity(rescue, false), opportunity(water, true); a <= 0 || a >= b {
-				t.Errorf("quest values: rescue %f, water stone %f", a, b)
-			}
-			return
-		}
-		if !w.startResidentActivityScript(e, &residentHeroIslandRescueScript, heroIslandRescuePlan) {
+		} else if !w.startResidentActivityScript(e, &residentHeroIslandRescueScript, heroIslandRescuePlan) {
 			t.Errorf("rescue did not start at %d (%d,%d)", e.floor, e.x, e.y)
 			return
 		}
 		advance(func() bool { return e.eventNow(63) || e.eventDone(63) })
+		if e.char.Gold != gold || e.eventNow(64) || e.eventDone(64) {
+			t.Errorf("unexpected charge or premature four-stone event: gold=%d", e.char.Gold)
+		}
 		if e.floor != 5500 || !e.eventNow(63) || e.eventDone(63) || w.exBagEntries(e, 2414) != 1 {
 			t.Errorf("rescue at %d (%d,%d): active=%t done=%t shells=%d history=%v", e.floor, e.x, e.y, e.eventNow(63), e.eventDone(63), w.exBagEntries(e, 2414), p.history)
 		}
