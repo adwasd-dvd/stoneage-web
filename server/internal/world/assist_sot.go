@@ -97,6 +97,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	switch {
 	case e.floor != s.floor:
 		a.Reason = "请先到" + dest
+		if b == 0 && next == 2 && e.floor == 1000 && w.importedAssistRoutes[sotFirstWalk].program != nil {
+			a.Reason += "。在萨村可选「第一站出村到第二站」，无需羽毛"
+		}
 	case e.party != nil:
 		a.Reason = "请单人参加萨岛环岛"
 	// Later exchanges consume the single held stone before giving one item.
@@ -152,6 +155,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	dest := sotStops[b][after]
+	if b == 0 && after == 2 && w.importedAssistRoutes[sotFirstWalk].program != nil {
+		w.finishPlayerAssistTask(e, "done", "已完成第一站。刷新后可选「第一站出村到第二站」，无需羽毛。到柯奥村后刷新再选第二站答题")
+		return
+	}
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成本站。下一站去%s（地图 %d，%d,%d），刷新脚本按检查石继续", dest.area, dest.floor, dest.x, dest.y))
 }
 
