@@ -67,6 +67,7 @@ globalThis.fetch = async url => {
   attempts.set(url, n);
   if (url.endsWith("manifest.json")) return Response.json({chunkShift:12});
   if (url.endsWith("tiles.json")) return Response.json({tiles:[]});
+  if (url.endsWith("/100502.json")) return new Response(null, {status:404});
   if (n === 1) throw new Error("interrupted");
   if (url.endsWith("/0000.json")) return Response.json({img:[[0,4]]});
   if (url.endsWith("100000.json")) return Response.json({pages:[]});
@@ -93,6 +94,10 @@ assert.equal(assets.page(0,4).w, 1);
 assert.equal(textures, 2);
 let link;
 globalThis.document = {getElementById:()=>link, createElement:()=>({style:{}}), body:{append:a=>link=a}};
+assets.anim(100502);
+await new Promise(setImmediate);
+assert.equal(attempts.get("/assets/anim/100502.json"), 1);
+assert.equal(link, undefined);
 assets.anim(999);
 await new Promise(setImmediate);
 assert.equal(attempts.get("/assets/anim/999.json"), 3);

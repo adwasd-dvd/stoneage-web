@@ -7,6 +7,8 @@ async function loadAssetPart(lazy, request) {
     try {
       return await request(AbortSignal.timeout?.(60000));
     } catch (error) {
+      // Some battle effects intentionally probe an optional animation.
+      if (error instanceof Response && [404, 410].includes(error.status)) throw error;
       if (delay !== 3000) continue;
       if (!document.getElementById("asset-reload")) {
         const link = document.createElement("a");
@@ -26,6 +28,7 @@ async function loadAssetPart(lazy, request) {
 function loadAssetJSON(lazy, url) {
   return loadAssetPart(lazy, async signal => {
     const response = await fetch(url, {signal});
+    if (url.includes("/anim/") && !response.ok) throw response;
     if (!response.ok) throw new Error(url + ": " + response.status);
     return response.json();
   });
