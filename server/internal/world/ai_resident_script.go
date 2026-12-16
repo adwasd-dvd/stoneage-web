@@ -210,6 +210,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	imported := len(programs)
 	for _, p := range programs {
 		normalizeChinuiArrival(p)
+		normalizeLegacyFlight(p)
 	}
 	programs = withBlueScenery(programs)
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
