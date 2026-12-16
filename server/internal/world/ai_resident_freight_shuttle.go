@@ -115,13 +115,16 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 		firstCost = awayFeather.price
 		budget, slots = budget+firstCost, slots+1
 		foreignFeather = shopGood{}
-	} else if residentFreightFeatherItemSlot(e, foreignFeather.def.ID) >= 0 {
+	} else if slot := residentFreightFeatherItemSlot(e, foreignFeather.def.ID); slot >= 0 {
 		// Count the prepaid first flight at the same price as a new one.
-		// It occupies one of the two slots already reserved by the planner.
 		// Leave room for the saved purchase before the last restock:
 		// cargo capacity is checked before buying the next local feather.
 		headroom -= firstCost - homeFeather.price // zero home price if already stocked
-		budget, slots = budget+firstCost, slots+1
+		budget += firstCost
+		// Only the last feather frees a slot for the destination restock.
+		if e.inv[slot].count() == 1 {
+			slots++
+		}
 		foreignFeather = shopGood{}
 	}
 	_, outgoing, outMargin := w.residentFreightQuote(w.freightClerk(home), away)
