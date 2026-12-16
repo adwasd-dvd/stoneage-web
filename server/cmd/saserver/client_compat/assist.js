@@ -574,7 +574,16 @@ const airlineFish = new Map([
   ["s2-a8e86cb82e2b-walk828", "萨村"],
   ["airline-fish-kuo", "柯奥"],
 ]);
+const gemWalkLabels = new Map([
+  ["s2-a65c5fcf6a58", "⑦ 渔村外到愿藏桥前"],
+  ["s2-ff933a40e9ef-p970", "途中接续 · 吉鲁海底通路到奇努伊学者"],
+  ["s2-a65c5fcf6a58-p1265", "途中接续 · 奇努伊关卡到村内学者"],
+  ["s2-a65c5fcf6a58-p1142", "备选 · 福村（45,49）到巫女"],
+  ["s2-ff933a40e9ef", "备选 · 福村（50,31）到巫女"],
+  ["s2-ff933a40e9ef-p1282", "备选 · 达那到巫女"],
+]);
 function classicWalkLabel(id) {
+  if (gemWalkLabels.has(id)) return "四宝玉 · " + gemWalkLabels.get(id);
   if (id === "s2-b8d9ced18240") return "萨顿家秘药 · ④ 三层找铁壁的小守";
   if (id === "s2-b8d9ced18240-p590") return "萨顿家秘药 · ⑥ 五层找疾风的咪雅";
   if (id === "s2-92a7e1c2a66c") return "龙洞任务 · 任选一件 · 刚气龙换龙之枪";
@@ -586,6 +595,9 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "四宝玉", aliases: "四宝珠 村子的学者 结晶石 风的宝玉 火的宝珠 水的宝珠 地的宝珠 月光的手镯", handoff: "four-gems", ordered: true,
+    approach: ["gems-scholar", "gems-karuta", "gems-fish", "gems-dana", "gems-dana-walk", "gems-wind", "gems-gate", "gems-fire", "gems-water", "gems-marina", "s2-a65c5fcf6a58", "gems-earth", "s2-ff933a40e9ef-p970", "s2-a65c5fcf6a58-p1265", "s2-a65c5fcf6a58-p1142", "s2-ff933a40e9ef", "s2-ff933a40e9ef-p1282"],
+    hint: "学者要求 60 级，建议留 5 格。按学者位置选路接取或交付。② 奇努伊打风，③④ 福村打火（65 级、成人仪式、单人过门），⑤ 卡鲁它那打水，⑥至⑧ 渔村打地（手动过愿藏桥）。跨村自行备羽毛，到点关闭逃跑、原地遇敌。交四玉和结晶石换月光的手镯。到站找不到学者请刷新。" },
   { title: "萨顿家秘药", aliases: "萨顿家的秘药 盗贼洞窟 盗贼的洞窟 三件传家宝 老人萨顿 盗贼们的足迹 怪力的小阵 铁壁的小守 疾风的咪雅", ordered: true,
     approach: ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"],
     hint: "建议 16 级起，留 4 格。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，停下后手动挑战，拿到衣服、斧头、头盔再走。⑦ 从五层步行回去，确认后交三宝和足迹换秘药。" },
@@ -737,7 +749,9 @@ export function taskChoices(catalog, handoffs = []) {
     const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
-    const progress = walkHint || (target && group.mainHint) || segments || handoffHint || group.hint;
+    const progress = group.handoff === "four-gems" && handoffHint
+      ? handoffHint + group.hint
+      : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint;
     const hint = fishStarts.length
       ? "捉鱼可从" + fishStarts.join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (fishStarts.length === choices.size ? "" : "航空委托：" + progress)

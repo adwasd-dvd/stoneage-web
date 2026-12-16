@@ -2746,6 +2746,19 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
   }
 });
 
+test("Four gems keeps the scholar location alongside the two level requirements", () => {
+  const ids = ["gems-scholar", "gems-karuta", "gems-fish", "gems-dana", "gems-dana-walk", "gems-wind", "gems-gate", "gems-fire", "gems-water", "gems-marina", "s2-a65c5fcf6a58", "gems-earth", "s2-ff933a40e9ef-p970", "s2-a65c5fcf6a58-p1265", "s2-a65c5fcf6a58-p1142", "s2-ff933a40e9ef", "s2-ff933a40e9ef-p1282"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
+  const advice = [{ group: "four-gems", script: "gems-fish", hint: "学者在渔村。" }];
+  const group = taskChoices(rows, advice).find(g => g.title === "四宝玉");
+  assert.equal(group.target, "");
+  assert.equal(group.suggested, "gems-fish");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /学者在渔村.*60 级.*5 格.*65 级.*成人仪式.*愿藏桥.*四玉和结晶石/);
+  assert.equal(taskChoices(rows.filter(r => r.id !== "gems-fish"), advice).find(g => g.title === "四宝玉").suggested, "");
+  assert.equal(filterScriptCatalog(rows, "月光的手镯", "任务", true).length, ids.length);
+});
+
 test("Sadon offers two village starts and a separate rejoin with footprints", () => {
   const ids = ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
