@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/proto"
@@ -45,6 +46,25 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case task.gems != nil:
+		// Save only the still authorized flights. Recalculate from native
+		// inventory on reconnect instead of trusting an old walking cursor.
+		a, trip := w.gemEntry(e)
+		if a.Reason != "" || trip == nil || trip.scholar != task.gems.scholar || len(task.gems.legs) == 0 {
+			return nil
+		}
+		var left []int
+		for _, leg := range task.gems.legs {
+			if leg.feather != 0 {
+				left = append(left, leg.feather)
+			}
+		}
+		if !slices.Equal(a.MaterialIDs, append(left, 2760, 2761, 2762, 2763, 2764)) {
+			return nil
+		}
+		resume.Command.ConfirmItems = a.MaterialIDs
+		stepTitle = task.gems.legs[0].title
+		resume.RouteHash = fmt.Sprintf("gems:%d", trip.scholar)
 	case id == compassPrizeID:
 		return nil // Reconfirm spending after reconnect.
 	case id == radishTradeID:
@@ -315,6 +335,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == gemsID || cp.Assist.Command.ID == gemsID {
+		a, trip := w.gemEntry(e)
+		if cp.Program != cp.Assist.Command.ID || trip == nil || cp.Assist.RouteHash != fmt.Sprintf("gems:%d", trip.scholar) || !slices.Equal(a.MaterialIDs, cp.Assist.Command.ConfirmItems) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "学者、羽毛或宝玉进度已变，请重新确认"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == radishTradeID || cp.Assist.Command.ID == radishTradeID {
 		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{19703, 12093}) {
 			clear()

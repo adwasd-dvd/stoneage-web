@@ -3595,3 +3595,23 @@ test("compass prize requires separate consent and can be declined", t => {
   assert.equal(sent.at(-1).id, entry.id);
   assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
 });
+
+test("Four gems preserves both return feathers and requires fresh consent", t => {
+  const entry = { id: "quest:four-gems", title: "四宝玉", category: "任务", native: true,
+    materialIDs: [13065,13064,13062,13065,2760,2761,2762,2763,2764],
+    materials: ["福村羽毛", "卡鲁它那羽毛", "渔村羽毛", "福村羽毛", "地", "水", "火", "风", "结晶石"] };
+  const group = taskChoices([entry], [{ group: "four-gems", hint: "学者在奇努伊。" }]).find(g => g.title === entry.title);
+  assert.equal(group.target, entry.id);
+  assert.match(group.hint, /奇努伊.*65 级.*成人仪式.*愿藏/);
+  const { assist } = harness();
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assert.equal(assist.startNative(entry), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /全部.*福村羽毛.*渔村羽毛.*福村羽毛/);
+  accept = true;
+  assist.startNative(entry);
+  assert.deepEqual(sent[0].confirmItems, entry.materialIDs);
+});

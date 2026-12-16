@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	gems                    *gemTrip
 	sotWellJourney          bool // Resident started the C11 well walk with its matching stone.
 	ranch                   *ranchTrip
 	radishPicked            bool
@@ -397,6 +398,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
+	gems := planned == nil && command.ID == gemsID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -407,12 +409,12 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
 	radish := planned == nil && (command.ID == radishID || command.ID == radishTradeID)
 	ranch := planned == nil && command.ID == ranchID
-	if !prize && !ranch && !ore && !sadon && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	if !gems && !prize && !ranch && !ore && !sadon && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || gems || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
 	if ranch {
 		task.plan = activities.Plan{ID: "ranch-blue", Title: ranchTitle, Solo: true, EscapeWild: true}
 		if !isResident(e) && !sameIntSet(command.ConfirmItems, []int{2589}) {
@@ -456,6 +458,17 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.plan = activities.Plan{ID: command.ID[len(playerQuestPrefix):], Title: a.Title, Solo: true, EscapeWild: true}
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
+	}
+	if gems {
+		a, trip := w.gemEntry(e)
+		if a.Reason != "" || trip == nil {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对四宝玉和本次所需羽毛")
+		}
+		task.gems = trip
+		task.plan = activities.Plan{ID: "four-gems", Title: a.Title, Event: 45, Solo: true, EscapeWild: true}
 	}
 	if prize {
 		a := w.compassPrizeEntry(e)
@@ -748,7 +761,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	e.assist.stopStationary()
 	task.start = command
 	// Only a successful start supersedes an unanswered same-task offer.
-	if (radish || haro || mail || jan || sadon || rex || ore) && e.aiActor == nil {
+	if (gems || radish || haro || mail || jan || sadon || rex || ore) && e.aiActor == nil {
 		e.supersededLoginProgram = command.ID
 		if e.assistOffer != nil && e.assistOffer.Program == command.ID {
 			w.discardAssistCheckpoint(e)
@@ -993,7 +1006,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.gems == nil && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -1011,6 +1024,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	}
 	if task.ore != nil {
 		w.stepOre(e, task)
+		return
+	}
+	if task.gems != nil {
+		w.stepGems(e, task)
 		return
 	}
 	if task.start.ID == compassPrizeID {
