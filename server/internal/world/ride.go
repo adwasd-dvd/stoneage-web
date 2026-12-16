@@ -27,6 +27,24 @@ func learnRide(e *entity) int {
 	return RidePetLevel
 }
 
+// loginPets drops only a retired riding assignment when loading an old
+// character with the rewired equipment table. The same pet may still fight.
+// Do not dismount on missing data, unequipped gear or a lost licence.
+func (w *World) loginPets(raw string) *petBag {
+	b := parsePets(raw)
+	if b.Ride < 0 || w.game.Ride == nil {
+		return b
+	}
+	switch sprite := b.Pets[b.Ride].Sprite; sprite {
+	case 100307, 100348, 100360:
+		if code, image := w.game.Ride.EquipmentRide(100000, 104052); code == "Cd" && image == 104053 && !w.game.Ride.Rideable(sprite) {
+			b.Ride = -1
+			b.RideInlaySprite = 0
+		}
+	}
+	return b
+}
+
 // rideSprite 是骑着时的形象（FamilyRideFunction 回传的 rideGraNo），没在骑时为 0。
 func (w *World) rideSprite(e *entity) int {
 	if e.pets == nil || e.pets.Ride < 0 || w.game.Ride == nil {

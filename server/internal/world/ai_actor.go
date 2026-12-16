@@ -477,7 +477,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.char.Name = template.name
 			}
 		}
-		bag := parsePets(p.char.Pets)
+		bag := w.loginPets(p.char.Pets)
 		if w.RecordAIHistory && len(p.history) == 0 {
 			if saved == "" {
 				w.recordAIProfile(p, "创建", fmt.Sprintf("以 Lv.%d 开始冒险", p.char.Level))
@@ -716,7 +716,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	c := p.char
 	e := &entity{aiActor: p, id: id, kind: "player", name: c.Name, sprite: c.Sprite,
 		floor: floor, x: x, y: y, dir: c.Dir, client: nopClient{}, char: c, visible: map[int]bool{},
-		inv: parseInventory(c.Items), pets: parsePets(c.Pets), magic: parseMagic(c.Magic),
+		inv: parseInventory(c.Items), pets: w.loginPets(c.Pets), magic: parseMagic(c.Magic),
 		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
 	if p.resident != nil {
