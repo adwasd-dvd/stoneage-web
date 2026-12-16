@@ -49,8 +49,11 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		if !e.eventNow(16) || r.doctorPet != nil || w.belowEncounterHP(e, 65) || e.char.Charm < 50 || w.Rules.EncounterRate <= 0 || !w.Rules.ShareExp {
 			return residentChoice{}
 		}
-		for _, p := range e.pets.Pets {
-			if p != nil && p.TempNo == 191 {
+		// addPet fills the first vacancy. Never recruit for a hand-in
+		// that would take an older eligible pet ahead of that vacancy.
+		vacancy := e.pets.free()
+		for i, p := range e.pets.Pets {
+			if p != nil && p.TempNo == 191 && p.Level >= 30 && i < vacancy {
 				return residentChoice{}
 			}
 		}

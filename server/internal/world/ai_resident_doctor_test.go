@@ -47,6 +47,12 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			return
 		}
 		e.setEventDone(15)
+		old := petFromFighter(enemyFighter(w, enemyOfTemp(t, g, 191), 31, 15), e.char.ID)
+		other := PetSlots - 1
+		if e.pets.Pets[other] != nil || e.pets.freeCount() < 2 {
+			t.Fatal("need two free slots")
+		}
+		e.pets.Pets[other] = old
 		dispatch := func() bool {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(r.intent)
@@ -67,6 +73,12 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		// Isolate the two village departures from the inter-island journey.
 		w.placeOnFloor(e, 3300, 43, 66, 0)
 		now = now.Add(time.Hour)
+		first := e.pets.free()
+		e.pets.Pets[first], e.pets.Pets[other] = old, nil
+		if w.startResidentDoctor(e) {
+			t.Fatal("old pet ahead of vacancy")
+		}
+		e.pets.Pets[other], e.pets.Pets[first] = old, nil
 		if !dispatch() {
 			return
 		}
@@ -117,7 +129,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		}
 		p := r.doctorPet
 		for _, other := range e.pets.Pets {
-			if other != nil && other.TempNo == 191 && other != p {
+			if other != nil && other.TempNo == 191 && other != p && other != old {
 				t.Errorf("unexpected second catch level %d enemy %d", other.Level, other.EnemyID)
 			}
 		}
@@ -158,21 +170,21 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			return
 		}
 		e.pets.Pets[slot] = p
-		other := e.pets.free()
-		if other < 0 {
-			t.Error("need spare slot")
-			return
+		if slot != first || e.pets.Pets[other] != old {
+			t.Fatal("old pet changed during recruitment")
 		}
-		e.pets.Pets[other] = &clone
-		if slot > other {
-			slot, other = other, slot
-		}
-		e.pets.Pets[slot], e.pets.Pets[other] = &clone, p
+		e.pets.Pets[slot], e.pets.Pets[other] = old, p
 		if w.startResidentDoctor(e) || e.eventDone(16) {
 			t.Error("older pet selected")
 			return
 		}
-		e.pets.Pets[slot], e.pets.Pets[other] = p, &clone
+		e.pets.Pets[slot], e.pets.Pets[other] = p, old
+		// A one-for-one exchange must work even with no spare slot.
+		for i, v := range e.pets.Pets {
+			if v == nil {
+				e.pets.Pets[i] = petFromFighter(enemyFighter(w, enemyOfTemp(t, g, 74), 10, 15), e.char.ID)
+			}
+		}
 		if mode == "reload" {
 			w.saveAIActor(e)
 			return
@@ -181,6 +193,9 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			n := w.doctorNPC()
 			def := *n.npc
 			def.Arg = strings.Replace(def.Arg, "GetPet:95", "GetPet:96", 1)
+			if def.Arg == n.npc.Arg {
+				t.Fatal("reward fixture unchanged")
+			}
 			n.npc = &def
 			if w.startResidentDoctor(e) || e.eventDone(16) || e.pets.Pets[slot] != p {
 				t.Error("accepted different reward")
@@ -190,7 +205,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		if !dispatch() {
 			return
 		}
-		if !e.eventDone(16) || e.eventNow(16) || r.doctorPet != nil || e.pets.Pets[other] != &clone || e.pets.Pets[slot] == nil || e.pets.Pets[slot].EnemyID != 95 {
+		if !e.eventDone(16) || e.eventNow(16) || r.doctorPet != nil || e.pets.Pets[other] != old || e.pets.Pets[slot] == nil || e.pets.Pets[slot].EnemyID != 95 {
 			t.Error("wrong hand-in")
 		}
 		w.saveAIActor(e)
@@ -210,10 +225,13 @@ func replayResidentDoctor(t *testing.T, mode string) {
 	next.EnableAIResidentExpeditions()
 	profile := next.aiActors.profiles[aiCompanionProfiles]
 	e := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
-	if e.floor != 11006 || e.aiActor.resident.doctorPet != nil || next.startResidentDoctor(e) {
+	if e.pets.freeCount() != 0 || e.floor != 11006 || e.aiActor.resident.doctorPet != nil || next.startResidentDoctor(e) {
 		t.Fatal("unauthorized restart")
 	}
 	count, rewards := 0, 0
+	if pet := e.pets.Pets[PetSlots-1]; pet == nil || pet.TempNo != 191 || pet.Level != 31 {
+		t.Fatal("older pet lost after reload")
+	}
 	for _, p := range e.pets.Pets {
 		if p != nil {
 			if p.TempNo == 191 {
