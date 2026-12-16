@@ -36,7 +36,7 @@ func (w *World) residentSOTSeventhWalk(e *entity) proto.AssistScript {
 
 // ⑥ 1–24 and 飞萨 1947–1959. Keep each purchase authorization
 // bound to one stone. A purchase never authorizes flight or exchange.
-func sotPurchaseID(next int) string {
+func sotPurchaseID(next, floor int) string {
 	switch next {
 	case 1:
 		return sotStartPurchase
@@ -46,6 +46,17 @@ func sotPurchaseID(next int) string {
 		return sotReturnPurchase
 	case 7:
 		return sotFuturePurchase
+	case 12:
+		if floor == 1000 {
+			return sotSaFinalBuy
+		}
+		if floor == 2000 {
+			return sotMarinaFinalBuy
+		}
+	case 13:
+		if floor == 2000 {
+			return sotPrizeBuy
+		}
 	case 10:
 		return sotMarinaPurchase
 	}
@@ -53,7 +64,7 @@ func sotPurchaseID(next int) string {
 }
 
 func isSOTPurchase(id string) bool {
-	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase || id == sotMarinaPurchase
+	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase || id == sotMarinaPurchase || id == sotSaFinalBuy || id == sotMarinaFinalBuy || id == sotPrizeBuy
 }
 
 type sotFeatherShop struct {
@@ -62,8 +73,8 @@ type sotFeatherShop struct {
 	goal                    aiWaypoint
 }
 
-func sotShop(next int) sotFeatherShop {
-	if next == 10 {
+func sotShop(next, floor int) sotFeatherShop {
+	if next == 10 || next >= 12 && floor == 2000 {
 		return sotFeatherShop{2000, 67, 62, 13062, "巫女", "玛丽娜丝", "0 2000 65 58", aiWaypoint{x: 67, y: 63}}
 	}
 	return sotFeatherShop{1000, 94, 101, 13061, "少女", "萨姆吉尔", "0 1000 92 99", aiWaypoint{x: 93, y: 101}}
@@ -71,14 +82,18 @@ func sotShop(next int) sotFeatherShop {
 
 func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	b, n := sotProgress(e)
-	spec := sotShop(n)
-	if b != 1 || sotPurchaseID(n) == "" || e.floor != spec.floor || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) || w.hasItem(e, spec.item) {
+	spec := sotShop(n, e.floor)
+	if b != 1 || sotPurchaseID(n, e.floor) == "" || e.floor != spec.floor || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) || w.hasItem(e, spec.item) {
 		return residentSupplyPurchase{}
 	}
 	if w.freeBagSlots(e) < 1 || e.char.Gold < sotReturnPrice || isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {
 		return residentSupplyPurchase{}
 	}
-	if n == 10 {
+	if n >= 12 {
+		if n == 13 && e.pets.freeCount() < 1 || w.sotFinalWalk(e, n).ID == "" {
+			return residentSupplyPurchase{}
+		}
+	} else if n == 10 {
 		if !w.sotAbuReady(sotDMarina) {
 			return residentSupplyPurchase{}
 		}
@@ -112,18 +127,18 @@ func (w *World) sotReturnEntry(e *entity) proto.AssistScript {
 		return proto.AssistScript{}
 	}
 	_, n := sotProgress(e)
-	spec := sotShop(n)
-	return proto.AssistScript{ID: sotPurchaseID(n), Title: "萨岛环岛 SOT-D · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{spec.village + "单人羽毛 × 1"}, Purpose: "在" + spec.village + "向" + spec.name + "买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
+	spec := sotShop(n, e.floor)
+	return proto.AssistScript{ID: sotPurchaseID(n, e.floor), Title: "萨岛环岛 SOT-D · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{spec.village + "单人羽毛 × 1"}, Purpose: "在" + spec.village + "向" + spec.name + "买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
 }
 
 func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
 	offer := w.sotReturnOffer(e)
 	_, next := sotProgress(e)
-	if sotPurchaseID(next) != t.start.ID || offer.shop == nil || t.goldRemaining != sotReturnPrice || e.window != nil {
+	if sotPurchaseID(next, e.floor) != t.start.ID || offer.shop == nil || t.goldRemaining != sotReturnPrice || e.window != nil {
 		w.finishPlayerAssistTask(e, "stopped", "请核对检查石、商店、羽毛和可用余额")
 		return
 	}
-	spec := sotShop(next)
+	spec := sotShop(next, e.floor)
 	goal := spec.goal
 	if !goal.reached(e.x, e.y) {
 		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: spec.floor, At: activities.Point{goal.x, goal.y}, Action: "walk"}, goal)

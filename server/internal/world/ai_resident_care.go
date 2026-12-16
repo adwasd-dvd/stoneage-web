@@ -244,8 +244,8 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	// resident can rank its return ticket or village departure. Defer
 	// only while that leg is actionable. Clinic care runs independently.
 	if e.floor == fishingVillage {
-		if b, next := sotProgress(e); b == 1 && next == 10 {
-			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest) {
+		if b, next := sotProgress(e); b == 1 && (next == 10 || next >= 12) {
+			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest || next >= 12) {
 				return false
 			}
 		}

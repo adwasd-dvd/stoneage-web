@@ -527,7 +527,8 @@ func finishSOTPrize(t *testing.T, w *World, e *entity) sotPrize {
 		t.Errorf("claim %+v", task.result())
 		return sotPrize{}
 	}
-	n := w.residentActivityNPC(activities.Route{Floor: 1000, At: activities.Point{108, 28}, Action: "exchange", NPC: "sainasu/event/oev_edc"})
+	stop := sotStops[boolInt(!e.eventDone(17))][13]
+	n := w.residentActivityNPC(activities.Route{Floor: stop.floor, At: activities.Point{stop.x, stop.y}, Action: "exchange", NPC: "sainasu/event/oev_" + stop.key})
 	if n == nil {
 		t.Error("missing prize NPC")
 		return sotPrize{}

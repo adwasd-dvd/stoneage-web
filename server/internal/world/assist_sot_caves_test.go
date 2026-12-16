@@ -190,4 +190,5 @@ func continueSOTCaves(t *testing.T, w *World, e *entity, path string) {
 			t.Fatalf("D10 cost fly=%t gold=%d/%d single=%d group=%d", fly, gold, e.char.Gold, countItem(e, 13062), countItem(e, 13042))
 		}
 	}
+	continueSOTFinal(t, w, e, path, fly)
 }
