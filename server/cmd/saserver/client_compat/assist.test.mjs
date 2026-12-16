@@ -2430,3 +2430,24 @@ test("occupied tile wait can be held manually or resumed after timeout", () => {
   assist.toggleTaskPause();
   assert.deepEqual(commands, [{ action: "pause" }, { action: "resume" }, { action: "resume" }]);
 });
+
+test("travel and material folders offer independent routes and preserve the original subfolder", () => {
+  for (const [category, folder, title, hint] of [
+    ["交通", "尼斯大陆交通 › 吉鲁岛交通", "福村到达那", /太阳神/],
+    ["交通", "伊甸大陆交通 › 风城出发", "风城到火城（站点步行）", /站点/],
+    ["交通", "村庄交通 › 海底关卡", "塔姆塔姆到福村", /通行费/],
+    ["素材", "打素材系列脚本 › 打矿石", "风城打铁", /原地遇敌/],
+    ["素材", "打喂蛋药材料", "1级攻材料（萨村）", /背包/],
+  ]) {
+    const root = folder.split(" › ")[0];
+    const route = { id: "route", category, folder, title, native: true, reason: "请先抵达起点" };
+    const rows = [route, { ...route, id: "reference", reason: "尚未开放给真人" },
+      { ...route, id: "preview", native: false }, { ...route, id: "other", category: "任务" },
+      { ...route, id: "prefix", folder: root + "旧版" }];
+    const group = taskChoices(rows).find(g => g.title === root);
+    assert.deepEqual([...group.choices], [[route.id, "带路"]]);
+    assert.equal(group.target, "");
+    assert.match(group.hint, hint);
+    assert.deepEqual(filterScriptCatalog(rows, root + " 带路", category, true, folder), [route]);
+  }
+});

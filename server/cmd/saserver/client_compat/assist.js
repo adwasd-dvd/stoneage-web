@@ -603,6 +603,16 @@ function referenceOnly(entry) {
   return oldTransit.has(entry.id) || /尚未开放给真人|旧服.*没有对应|旧脚本在渔村.*菜单/.test(entry.reason || "");
 }
 
+const materialHint = "按材料和出发地选一条路线，先留好背包空位。到站后请核对掉落说明，自行设置原地遇敌和战斗。";
+const routeFolders = new Map([
+  ["庄园交通", ["交通", "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。"]],
+  ["尼斯大陆交通", ["交通", "按出发村和目的地选一条路线。途中若提示调整太阳神首饰，处理后点「继续」。"]],
+  ["伊甸大陆交通", ["交通", "先核对出发城市和坐标，站点步行路线从站旁出发，到站后停止。"]],
+  ["村庄交通", ["交通", "核对出发村和目的地。过海底关卡请单人出发，提前留好通行费。"]],
+  ["打素材系列脚本", ["素材", materialHint]],
+  ["打喂蛋药材料", ["素材", materialHint]],
+]);
+
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
   const fixed = taskGroups.flatMap(group => {
@@ -645,13 +655,13 @@ export function taskChoices(catalog, handoffs = []) {
       const goal = roles.has("目标");
       const mixed = goal || roles.has("单段");
       const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
-      const hint = title === "庄园交通" ? "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。" : mixed ? [
+      const hint = routeFolders.get(title)?.[1] ?? (mixed ? [
         goal && "选「目标」按任务进度继续。",
         roles.has("单段") && "选「单段」只做这一步。",
         roles.has("带路") && "选「带路」只走对应路段。",
         "运行前请查看交付条件。",
       ].filter(Boolean).join("") :
-        "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。";
+        "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。");
       return { title, choices, label, target: "", hint };
     }));
 }
@@ -663,7 +673,9 @@ function packFolder(entry) {
   const version = folder.match(/^(?:版本任务|石器时代1\.82→7\.5任务) › (\d+\.\d+)(?:任务)?(?= › |$)/u);
   if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
   if (/^(?:玛蕾菲雅 › |带MM看风景脚本)/u.test(folder)) return ["MM", folder.replace(/^玛蕾菲雅 › /u, "")];
-  if (entry.category === "交通" && folder.startsWith("庄园交通 › ")) return ["交通", ...folder.split(" › ")];
+  const parts = folder.split(" › ");
+  const route = routeFolders.get(parts[0]);
+  if (route && route[0] === entry.category) return [entry.category, ...parts];
   if (/^8\.0无毛交通/u.test(folder)) return ["交通", "8.0 无毛交通", ...folder.split(" › ").slice(1)];
   if (entry.category === "抓宠" && /^(?:捕捉脚本|捉宠|捉骑宠)(?: › |$)/u.test(folder)) return ["抓宠", "抓宠带路", ...folder.split(" › ").slice(1)];
 }
