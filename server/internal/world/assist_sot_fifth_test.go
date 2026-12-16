@@ -262,8 +262,25 @@ func TestSOTDFifthExitReload(t *testing.T) {
 					w.Enter(newChar(t, db, "occupant", 1400, 71, 116), &fakeClient{})
 				}
 			}
+			var travel string
+			if mode == "alternate" {
+				travel = os.Getenv("STONEAGE_TEST_RESIDENT_TRAVEL")
+				if travel == "" {
+					// Relevant entry from docs/居民流程/脚本索引.json, checked against the real warp table by the production loader.
+					travel = t.TempDir() + "/travel.json"
+					if err := os.WriteFile(travel, []byte(`{"files":[{"native_warp_hints":[{"floor":1400,"at":[72,116],"to_floor":100,"landing":[260,171]}]}]}`), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			w.Do(func() {
 				e := arrivalHunter(t, w, from)
+				if mode == "alternate" {
+					if n, err := w.LoadResidentScriptTravel(travel); n < 1 || err != nil {
+						t.Errorf("script travel %d %v", n, err)
+						return
+					}
+				}
 				if _, err := w.LoadAIResidentScripts(path); err != nil {
 					t.Error(err)
 					return
@@ -285,7 +302,7 @@ func TestSOTDFifthExitReload(t *testing.T) {
 					e.stepTokens = StepBurst
 					w.stepResidentScript(e)
 				}
-				if mode == "alternate" && e.x == 259 {
+				if mode == "alternate" && (e.x != 260 || e.y != 171) {
 					t.Error("did not use alternate entrance")
 				}
 				if e.floor != target {
