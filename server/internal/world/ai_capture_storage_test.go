@@ -201,14 +201,14 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 }
 
 func TestCaptureStorageSelection(t *testing.T) {
-	testCaptureStorageHunt(t, true)
+	testCaptureStorageHunt(t, checkCaptureStorageSelection)
 }
 
 func TestCaptureStorageThroughReload(t *testing.T) {
-	testCaptureStorageHunt(t, false)
+	testCaptureStorageHunt(t, nil)
 }
 
-func testCaptureStorageHunt(t *testing.T, selectionOnly bool) {
+func testCaptureStorageHunt(t *testing.T, checkSelection func(*testing.T, *World, *entity, *activities.Script)) {
 	const id = "s2-0a4f0100af8b"
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
@@ -259,8 +259,8 @@ func testCaptureStorageHunt(t *testing.T, selectionOnly bool) {
 	residentID := e.char.ID
 	cost := petPoolCost(e)
 	w.observeResidentWorkLedger(e)
-	if selectionOnly {
-		checkCaptureStorageSelection(t, w, e, p)
+	if checkSelection != nil {
+		checkSelection(t, w, e, p)
 		return
 	}
 	if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: id}) || r.captureStorage == nil {
@@ -390,4 +390,50 @@ func checkCaptureStorageSelection(t *testing.T, w *World, e *entity, turtle *act
 		t.Fatal("expected the selected quest to start without a deposit trip")
 	}
 	t.Logf("turtle and rival scored %v, script offer %s, started quest %s", a, rival, selected.Script)
+}
+
+func TestCaptureStorageFullTick(t *testing.T) {
+	// Ranking can record skipped scripts. Keep those side effects out of
+	// the resident that takes the native step.
+	var first, rival residentBid
+	testCaptureStorageHunt(t, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		w.chooseResidentIntent(e)
+		ranking := e.aiActor.resident.intent.Ranking
+		if ranking == nil {
+			t.Fatal("missing full catalog ranking")
+		}
+		first, rival = ranking[0], ranking[1]
+		if first.Goal != "quest" || first.Quest != "adult-rite" || first.Script == "" ||
+			rival.Goal != "script" || rival.Script != "s2-032faac2d882" {
+			t.Fatalf("unexpected full catalog ranking: %+v", ranking)
+		}
+	})
+	testCaptureStorageHunt(t, func(t *testing.T, w *World, e *entity, turtle *activities.Script) {
+		r := e.aiActor.resident
+		if r.intent.Goal != "" || r.script != nil || r.captureStorage != nil || e.pets.free() >= 0 {
+			t.Fatal("expected a full roster without an assigned goal")
+		}
+		gold, roster, pool := e.char.Gold, e.pets.Pets, len(e.pets.Pool)
+		x, y := e.x, e.y
+		w.stepAIResident(e)
+		w.observeResidentWorkLedger(e)
+		if r.script != nil || r.intent.Ranking != nil || e.aiActor.goal != "成人礼 · 找仪式审判官接成人礼" || (e.x == x && e.y == y) {
+			t.Fatalf("expected native rite movement before script selection, goal=%s at %d,%d", e.aiActor.goal, e.x, e.y)
+		}
+		if r.captureStorage != nil || e.char.Gold != gold || e.pets.Pets != roster || len(e.pets.Pool) != pool {
+			t.Fatal("losing hunt triggered storage or changed gold or roster")
+		}
+		if r.workLedger == nil {
+			t.Fatal("missing work ledger")
+		}
+		for _, id := range []string{turtle.ID, rival.Script} {
+			if _, ok := r.scriptExperience[id]; ok {
+				t.Errorf("losing hunt %s gained script experience", id)
+			}
+			if x := r.workLedger.find(residentTierShort, "script:"+id); x != nil && (x.Successes != 0 || x.Status == residentWorkDone) {
+				t.Errorf("losing hunt %s received credit: %+v", id, x)
+			}
+		}
+		t.Logf("first %s (%s), native step %s at %d,%d", first.Quest, first.Script, e.aiActor.goal, e.x, e.y)
+	})
 }
