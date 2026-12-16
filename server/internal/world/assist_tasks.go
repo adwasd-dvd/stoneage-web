@@ -19,6 +19,7 @@ type playerAssistTask struct {
 	haro                    haroPhase
 	jot                     *jotRun
 	sot                     bool
+	sotAttempted            bool
 	lastProtection          bool
 	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
