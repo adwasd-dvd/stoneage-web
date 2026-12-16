@@ -124,8 +124,15 @@ func TestMengCatalogManualHotterFirst(t *testing.T) {
 		e.char.Level, e.char.Gold = 90, 50000
 		e.setEventDone(4)
 		e.setEventNow(9)
-		e.setEventDone(10)
 		e.setEventNow(11)
+	})
+	early := gapEntry(t, w, cl, id, mengID)
+	if early.Reason != "请核对卡坦委托" || len(early.Products) != 3 || early.Products[0].ID != 1052 || early.Products[1].ID != 2421 || early.Products[2].ID != 1357 {
+		t.Fatalf("manual acceptance: %+v", early)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		e.setEventDone(10)
 		e.setEventDone(12)
 		e.inv = &inventory{}
 		w.addItem(e.inv, w.newItem(g.Items[2420]))

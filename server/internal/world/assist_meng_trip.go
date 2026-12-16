@@ -66,51 +66,16 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	return a, 6
 }
 
-func (w *World) mengPhase(e *entity) (int, string) {
-	if e.eventDone(9) {
-		return 0, "已领柯尔克谢礼"
-	}
-	h, k := w.countItem(e, 2419), w.countItem(e, 2420)
-	phase := 0
-	switch {
-	case e.eventDone(10) && e.eventDone(11) && e.eventDone(12) && e.eventNow(9) && h+k == 0:
-		phase = 6
-	case e.eventDone(11) && e.eventNow(9) && e.eventNow(10) && h == 1 && k == 0:
-		phase = 5
-	case e.eventDone(10) || e.eventDone(11) || e.eventDone(12):
-		return 0, "请按分段指引核对交件顺序"
-	case e.eventNow(11) && e.eventNow(10) && e.eventNow(9) && h == 1 && k == 1:
-		phase = 4
-	case h+k != 0:
-		return 0, "请核对两块保护石，避免重复交付"
-	case e.eventNow(11) && e.eventNow(10) && e.eventNow(9):
-		phase = 3
-	case e.eventNow(11):
-		return 0, "请核对卡坦委托"
-	case e.eventNow(10) && e.eventNow(9):
-		phase = 2
-	case e.eventNow(10):
-		return 0, "请核对霍特尔委托"
-	case e.eventNow(9):
-		phase = 1
-	}
-	return phase, ""
-}
-
 func mengReward(event int) int {
 	return map[int]int{11: 1052, 10: 2421, 9: 1357, 12: 2419}[event]
 }
 
-// Only the three village gifts are final products. The chief's two
-// stones are handed back on the way and must never be advertised as loot.
+// Native commissions can be accepted and returned in either order.
+// The catalog lists outstanding gifts even when the next step is manual.
+// Event 12 gives temporary stones, never a final gift.
 func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 	a := w.mengEntry(e)
-	_, reason := w.mengPhase(e)
-	// Native event11 also accepts the Katan stone after a manual
-	// Hotter hand-in. Keep the manual guidance and never start this
-	// alternate order automatically.
-	manual := e.eventDone(10) && !e.eventDone(11) && e.eventNow(11) && !e.eventDone(9) && w.hasItem(e, 2420)
-	if reason == "" || manual {
+	if !e.eventDone(9) {
 		for _, event := range []int{11, 10, 9} {
 			if !e.eventDone(event) {
 				w.addAssistProduct(&a, mengReward(event))
@@ -128,9 +93,32 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	if e.party != nil || e.char.Level < 30 || !e.eventDone(4) {
 		return fail("请单人完成成人仪式并达到30级")
 	}
-	phase, reason := w.mengPhase(e)
-	if reason != "" {
-		return fail(reason)
+	if e.eventDone(9) {
+		return fail("已领柯尔克谢礼")
+	}
+	h, k := w.countItem(e, 2419), w.countItem(e, 2420)
+	phase := 0
+	switch {
+	case e.eventDone(10) && e.eventDone(11) && e.eventDone(12) && e.eventNow(9) && h+k == 0:
+		phase = 6
+	case e.eventDone(11) && e.eventNow(9) && e.eventNow(10) && h == 1 && k == 0:
+		phase = 5
+	case e.eventDone(10) || e.eventDone(11) || e.eventDone(12):
+		return fail("请按分段指引核对交件顺序")
+	case e.eventNow(11) && e.eventNow(10) && e.eventNow(9) && h == 1 && k == 1:
+		phase = 4
+	case h+k != 0:
+		return fail("请核对两块保护石，避免重复交付")
+	case e.eventNow(11) && e.eventNow(10) && e.eventNow(9):
+		phase = 3
+	case e.eventNow(11):
+		return fail("请核对卡坦委托")
+	case e.eventNow(10) && e.eventNow(9):
+		phase = 2
+	case e.eventNow(10):
+		return fail("请核对霍特尔委托")
+	case e.eventNow(9):
+		phase = 1
 	}
 	m := &mengRun{signature: w.mengHash(e)}
 	f := e.floor
