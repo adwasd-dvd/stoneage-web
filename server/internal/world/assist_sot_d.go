@@ -62,12 +62,18 @@ func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
 // Start the next outdoor walk only from its previous checker. On the
 // shared island floor the destination can be hundreds of tiles away.
 func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
-	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !nearSOT(e, sotStops[1][next-1], 4) {
+	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !nearSOT(e, sotStops[1][next-1], 12) {
 		return proto.AssistScript{}
 	}
 	id := [...]string{"", sotFirstQuest, sotSecondQuest, sotThirdQuest}[next]
 	p := w.importedAssistRoutes[sotWalkForBid(id)].program
 	if p == nil || p.Unavailable != "" || w.aiActors.scripts[p.ID] != p {
+		return proto.AssistScript{}
+	}
+	// A resident waiting for a free script slot can wander a few tiles.
+	// Only rejoin a reachable first waypoint near the last checker.
+	goal := [...]aiWaypoint{1: {x: 33, y: 78}, 2: {x: 721, y: 498}, 3: {x: 667, y: 243}}[next]
+	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 48)) == 0 {
 		return proto.AssistScript{}
 	}
 	switch next {
@@ -99,4 +105,18 @@ func sotWalkForBid(id string) string {
 		return sotDFifth
 	}
 	return ""
+}
+
+// Do not divert a resident with a concrete next leg into a new adult
+// rite. A rite already under way retains its normal priority.
+func (w *World) residentContinuingSOT(e *entity) bool {
+	if e.floor == adultRiteHall || e.eventNow(4) {
+		return false
+	}
+	b, n := sotProgress(e)
+	if b != 1 || n < 1 || n > 5 {
+		return false
+	}
+	_, v := w.residentSOT(e)
+	return v > 0
 }

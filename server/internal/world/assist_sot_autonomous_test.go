@@ -22,6 +22,9 @@ func TestSOTDAutonomous(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				if mode == "flight" {
+					e.setEventDone(4)
+				}
 				e.char.Level = 90
 				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -57,6 +60,10 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 					if task := e.assistTask; task != nil {
 						w.advanceAssistTask(e, task)
+					}
+					if tick == 0 || tick == 5 || tick == 50 {
+						a, v := w.residentSOT(e)
+						t.Logf("tick %d floor=%d (%d,%d) available=%s %.1f intent=%s adult=%t", tick, e.floor, e.x, e.y, a.ID, v, r.intent.Goal, e.eventNow(4))
 					}
 					w.stepAIResident(e)
 					id := ""
@@ -155,6 +162,10 @@ func TestSOTDOpeningGuards(t *testing.T) {
 			t.Errorf("no bridge %s", a.ID)
 			return
 		}
+		r := e.aiActor.resident
+		r.lastScript, r.lastScriptUntil = sotDSecond, w.now().Add(20*time.Minute)
+		reject("failed walk on cooldown")
+		r.lastScript = ""
 		e.party = &party{}
 		reject("party")
 		e.party = nil
@@ -165,7 +176,7 @@ func TestSOTDOpeningGuards(t *testing.T) {
 		w.aiActors.activeScriptTrials = 6
 		reject("slots")
 		w.aiActors.activeScriptTrials = 0
-		for _, n := range []int{2609, 2575} {
+		for _, n := range []int{samugirFreight.cargo, 2575} {
 			w.addItem(e.inv, w.newItem(g.Items[n]))
 			w.itemsChanged(e)
 			reject("cargo or multiple stones")

@@ -366,7 +366,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		a = proto.AssistScript{ID: sotBridgeQuest, Title: "萨岛环岛 D · 萨村到卡坦"}
 	}
 	r := e.aiActor.resident
-	if a.Reason != "" || r.lastScript == a.ID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: a.ID}) {
+	if a.Reason != "" || (r.lastScript == a.ID || r.lastScript != "" && r.lastScript == sotWalkForBid(a.ID)) && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: a.ID}) {
 		return proto.AssistScript{}, 0
 	}
 	return a, 5.5
