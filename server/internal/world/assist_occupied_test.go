@@ -157,3 +157,51 @@ func TestAssistOccupiedManorReplay(t *testing.T) {
 		t.Error("panic")
 	}
 }
+
+func TestAssistOccupiedCheckpoint(t *testing.T) {
+	for _, blocked := range []bool{true, false} {
+		w, _, id, p, now := gapPlayer(t, "waypoint")
+		w.Do(func() {
+			e := w.players[id]
+			d := w.importedAssistRoutes[p.ID]
+			task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: p.ID})
+			if task == nil {
+				t.Errorf("start %+v", res)
+				return
+			}
+			goal := d.anchor
+			block := arrivalHunter(t, w, arrivalTarget{floor: e.floor, x: goal.x, y: goal.y})
+			if block == nil {
+				return
+			}
+			// The final destination is closer than the checkpoint we must still visit.
+			route := activities.Route{Floor: e.floor, Action: activities.RouteWalk, At: activities.Point{e.x, e.y}, ExactCheckpoints: true, Checkpoints: []activities.Point{{goal.x, goal.y}}}
+			task.hasRoute, task.route, task.waypoint = true, route, 0
+			if blocked {
+				for i, delta := range MOVE {
+					w.floors[e.floor][-500-i] = &entity{kind: "npc", floor: e.floor, x: e.x + delta[0], y: e.y + delta[1]}
+				}
+			}
+			*now = now.Add(time.Second)
+			w.walkPlayerAssistRoute(e, task, route, aiWaypoint{x: e.x, y: e.y})
+			if blocked {
+				if task.reason != assistReasonPath || task.resume.auto() {
+					t.Errorf("blocked approach %+v", task.result())
+				}
+				return
+			}
+			if task.resume.tile == nil {
+				t.Errorf("did not wait %+v", task.result())
+				return
+			}
+			w.placeOnFloor(block, 3000, 91, 98, 0)
+			w.advanceAssistTask(e, task)
+			if task.state != "running" || !task.hasRoute || task.waypoint != 0 || !samePlayerAssistRoute(task.route, route) {
+				t.Error("forgot mandatory checkpoint")
+			}
+		})
+		if w.Panics() != 0 {
+			t.Error("world panic")
+		}
+	}
+}
