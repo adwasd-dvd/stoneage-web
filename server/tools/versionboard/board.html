@@ -1,0 +1,84 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>石器时代 · 8801 版本盘点</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ec;color:#143936;font:15px/1.62 system-ui,sans-serif}header{background:#113c38;color:#fcfaf3;padding:28px max(4%,(100% - 1360px)/2)}main{max-width:1420px;padding:16px 3%;margin:auto}
+h1{font-size:clamp(22px,3vw,34px);letter-spacing:1px;margin:8px 0}header small{color:#95d7bd;letter-spacing:2px}header p{color:#d4e7db;margin:4px 0}a{color:#08695e}header a{color:#fed58b}button,select,input{font:inherit;background:white;color:inherit;border:1px solid #cbd7cd;border-radius:8px;padding:7px 12px;max-width:100%}button,select{cursor:pointer}button:hover,button.on{color:white;background:#116d5b}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #f1ae49}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.cards button{text-align:left;padding:14px;border:none;box-shadow:0 2px 5px #1439360b}.cards b{font-size:28px;display:block;font-variant-numeric:tabular-nums}.cards small{display:block;opacity:.8}.bar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin:14px 0}details{padding:11px 14px;background:#e5ece3;border-radius:9px;margin:15px 0}summary{cursor:pointer;font-weight:600}details p{margin:6px 0}code{overflow-wrap:anywhere}section{border-radius:14px;padding:15px;background:white}input{flex:1;min-width:140px}label{font-size:13px}h2{font-size:20px;margin:0}.box{overflow:auto;max-height:68vh}table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;text-align:left;min-width:780px}td,th{padding:11px 9px;vertical-align:top;border-bottom:1px solid #e6ebe7;overflow-wrap:anywhere;max-width:310px}th{background:#e7f1eb;position:sticky;top:0}td:first-child{min-width:72px}td:nth-child(3){font-weight:600;min-width:125px}td:nth-child(2){min-width:94px}td:last-child{min-width:170px}tr:hover{background:#f7f9f4}span.bad{color:#a23a16}span.wait{color:#8a5816}span.ok{color:#00715d}#note,footer{font-size:14px;color:#526a65}#counts button{font-size:13px}footer{padding:12px}#state{color:#fbd08d}
+@media(max-width:650px){.cards{grid-template-columns:1fr 1fr}.cards button{padding:9px}section{padding:9px}.cards b{font-size:22px}.box{max-height:none}table,tbody,tr,td{display:block;min-width:0;width:100%}thead{display:none}tr{border-top:2px solid #649389;padding:6px 0}td{padding:4px;max-width:none;border:none}td:before{content:attr(data-label);color:#687e78;font-size:12px;margin-right:9px}td:nth-child(3){font-size:16px}}
+</style>
+<header><small>STONE AGE　 /　 8801　 /　 P0　 ·　 2026.12.16</small><h1>版本与玩法盘点</h1>
+<p>从原版规则到人和居民实际玩通。选择一个阶段，查看证据和下一步。</p><p><a href="https://github.com/adwasd-dvd/stoneage-web/issues/1271">P0 合同</a>　<a href="https://github.com/adwasd-dvd/stoneage-web/issues/53">对齐总表</a>　<span id="state">正在离线读取…</span></p></header>
+<main><div id="cards" class="cards"></div>
+<details><summary>怎样读这些数字 · 统计边界和版本指纹</summary>
+<p>玩法表是首批人工核验的主题。各主题可能共享道具和任务，不能用它计算全游戏完成率。没有充分证据的条目继续留在待复核。详情点工单号。</p>
+<p>原版依据为两套 GMSV 树、C/C++ 客户端、两端 Lua、数据表、脚本及 8.5 客户端功能标记。版本代表任务目录、系统演进或验收阶段。1.82 包含基础练级基准，4.0 包含庄园，8.5 包含客户端复查，不等于首发时间。无依据的条目不强行划代。</p>
+<p>同版加载重建包含参考区和职业数据。入口、图号或同名代码无法证明玩法成功。玩家隔离回放与实服亲历、居民指定回放与自然运行分别判断。没有写入实服存档。复测统计顶层测试。</p>
+<p>文件清单见配套 ZIP。排除符号链接和 Git 元数据，不扫描账号、数据库和运维配置。游戏源码符号按文本抽取，可能漏掉多行声明、动态注册或包含注释与禁用分支。当前包以外的合并未算入。</p>
+<div id="hash"></div></details>
+<section><div class="bar" id="stages"></div>
+<div class="bar"><select id="tab" aria-label="底表"></select><select id="version" aria-label="版本"></select><select id="category" aria-label="分类"></select><input id="q" type="search" placeholder="在当前表搜索名称、编号或代码" aria-label="搜索"><button id="reset">重置</button></div>
+<h2 id="title"></h2><div id="note"></div><div id="counts" class="bar"></div>
+<div class="box"><table><thead><tr id="cols"></tr></thead><tbody id="body"></tbody></table></div>
+<div class="bar"><button id="prev">上一页</button><b id="page"></b><button id="next">下一页</button></div></section>
+<footer>打开后可离线筛选。表间切换会清空过滤。分期按钮回到玩法表。数据依据见各工单及底表，数字随快照变化。</footer></main>
+<script>
+const $=id=>document.getElementById(id),repo='https://github.com/adwasd-dvd/stoneage-web/issues/';
+function el(tag,t,p){let node=document.createElement(tag);node.textContent=t;p.append(node);return node}
+function options(id,arr){$(id).replaceChildren();for(let s of arr)$(id).add(new Option(s,s))}
+function button(parent,t,fn){let b=el('button',t,$(parent));b.onclick=fn;return b}
+function links(td,t){for(let x of t.split(/(#\d+)/g)){if(/^#\d+$/.test(x)){let a=el('a',x,td);a.href=repo+x.slice(1);a.target='_blank';a.rel='noopener'}else td.append(x)}}
+async function load(){
+const bytes=Uint8Array.from(atob('__PAYLOAD__'),c=>c.charCodeAt(0));
+const [meta,data]=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+$('state').textContent='发布 #1253 · '+meta.commit.slice(0,9);
+for(let k of ['commit','binary','library','h5','issues'])el('code',k+'　'+meta[k],el('div','',$('hash')));
+let page=0,stage='',limit=50;
+const info={
+玩法:'人工分组，不代表全部玩法。确认缺口仅指所述范围，可能与其他行重叠。点击工单查看实测边界。',
+明确差异:'教学道具定义异常、未找到同名处理的道具和缺奖励槽。只统计检查命中，不代表独立玩法数量。item-no-reference 仍需核专用入口。',
+脚本:'版本任务目录 239 条均仅带路。另有旧目录 4 条、8.0 交通 28 条。没有单列年代的程序仍可按名称检索。加载不保证可选或通关。',
+道具:'按道具编号对照。名称、图号或类型不同归身份差异，入口比较只含选定字段。左边为参考，右边为同版隔离重建。不能直接覆盖。',
+技能书:'56 行中 3 行是注释。check-effect 需核效果，empty-pool 为空池，missing-skill 缺技能，unregistered 未注册。技能书与特训物种资格分开判断。',
+动画索引:'按模板或骑乘候选的图号查同号动画文件。静态图、映射替代及动作完整性另验。',
+工单:'全仓库工单快照，排除 PR。包括运维和研究，状态不等于游戏差距。点编号打开。',
+居民函数:'按 ai_、resident_ 或含 _resident 的 Go 文件名定位，含共用辅助逻辑。测试另列，不能推出居民能自主操作。',
+版本宏:'两端 version.h 的 define 文本及行号。注释与条件开关需核实预处理结果。GMSV 与备份C 为两个来源，未按两份功能相加。',
+原协议:'按 lssproto 函数名比较原客户端和服务端头文件。网页协议是独立实现，不能直接按数量相减。',
+可获取模板:'基础包 petskilldiff 来源候选，不含额外居民交换和运行叠加。模板按名称与图片配对，未配到不等于未实现。',
+任务日志:'只比较同编号的名称和状态行，包含 H5 补充。缺日志不代表任务不存在。',
+范围:'文件数及 SHA256 清单摘要。完整逐文件索引见 ZIP 的 manifest.csv。',
+复测:'同版隔离测试，含真实客户端文件、模拟客户端和居民回放，未向在线角色发送操作。'
+};
+const order=['玩法','明确差异','脚本','原稿','道具','技能书','宠技','魔法','职业技能','任务日志','地图','NPC','居民函数','居民测试','复测','工单','范围'];
+options('tab',[...order,...Object.keys(data).filter(k=>!order.includes(k))]);
+function open(k,s='',c=''){
+ $('tab').value=k;stage=s;page=0;$('q').value='';
+ options('version',['全部版本',...new Set(data[k].map(r=>r[0]).sort())]);
+ options('category',['全部分类',...new Set(data[k].map(r=>r[1]).sort())]);if(c)$('category').value=c;draw()
+}
+for(let [k,name,n,hint] of [['玩法','玩法主题',data.玩法.length,'首批人工归组'],['明确差异','优先追查',data.明确差异.length,'逐条查看定义和入口'],['道具','道具编号',data.道具.length,'两表去重并集'],['脚本','脚本程序',data.脚本.length,'含路线和片段'],['居民测试','居民相关测试',data.居民测试.length,'静态索引，另见复测'],['复测','隔离通过',data.复测.length,'顶层用例']]){
+ let b=button('cards',name,()=>open(k));el('b',n.toLocaleString(),b);el('small',hint,b)}
+for(let [s,t] of Object.entries({'':'全部玩法',P1:'P1 · 1.82',P2:'P2 · 2–2.5',P3:'P3 · 3–4',P4:'P4 · 5–6',P5:'P5 · 7–7.5',P6:'P6 · 8–8.5',X:'跨版待定'})){
+ button('stages',t,()=>open('玩法',s)).dataset.s=s}
+function draw(){
+ const k=$('tab').value,query=$('q').value.trim().toLowerCase(),v=$('version').value,c=$('category').value;
+ for(let b of $('stages').children)b.classList.toggle('on',k==='玩法'&&stage===b.dataset.s);
+ const base=data[k].filter(r=>(!stage||(meta.stages[r[0]]||'X')===stage)&&(v==='全部版本'||v===r[0])&&(!query||r.join(' ').toLowerCase().includes(query)));
+ const a=base.filter(r=>c==='全部分类'||c===r[1]),max=Math.max(1,Math.ceil(a.length/limit));page=Math.min(max-1,Math.max(0,page));
+ $('title').textContent=k+'　'+a.length+' / '+data[k].length;$('note').textContent=info[k]||'按条目查看。所选字段同仅表示编号与列出的名称、回调或关联值吻合。静态命中仍需验证。';
+ $('counts').replaceChildren();const counts=new Map();for(let r of base)counts.set(r[1],1+(counts.get(r[1])||0));
+ for(let [name,n] of counts)button('counts',name+' '+n,()=>{$('category').value=c===name?'全部分类':name;page=0;draw()}).classList.toggle('on',c===name);
+ const labels=k==='玩法'?['归组','判断','玩法','服务端','客户端','玩家','AI 居民','证据与下一步']:['归组','分类','条目','参考或线索','重建或证据'];
+ $('cols').replaceChildren();for(let t of labels)el('th',t,$('cols'));
+ $('body').replaceChildren();for(let row of a.slice(page*limit,(page+1)*limit)){
+ let tr=el('tr','',$('body')),fields=k==='玩法'?[...row.slice(0,3),...row[3].split('｜'),row[4]]:row;
+ fields.forEach((field,i)=>{let td=el('td','',tr);td.dataset.label=labels[i];
+ if(i===1)el('span',field,td).className=/确认缺口|missing|empty-pool|unregistered/.test(field)?'bad':/通过/.test(field)?'ok':'wait';
+ else if(k==='玩法'||k==='工单')links(td,field);else td.textContent=field})}
+ $('page').textContent=(page+1)+' / '+max;$('prev').disabled=!page;$('next').disabled=page+1>=max;document.querySelector('.box').scrollTop=0
+}
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};$('reset').onclick=()=>open('玩法');
+$('tab').onchange=()=>open($('tab').value);$('version').onchange=()=>{stage='';page=0;draw()};
+$('category').onchange=$('q').oninput=()=>{page=0;draw()};open('玩法')
+}
+load().catch(e=>{$('state').textContent='读取失败。请用新版浏览器打开，或查看 ZIP 表格。';console.error(e)})
+</script></html>

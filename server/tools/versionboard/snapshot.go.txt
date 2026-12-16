@@ -1,0 +1,75 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Overlay this test onto the audited release, never the running process.
+func TestVersionBoardSnapshot(t *testing.T) {
+	g, err := runtimeGame(os.Getenv("BOARD_GAME"), os.Getenv("BOARD_REF"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows [][4]string
+	add := func(kind string, id int, name, detail string) {
+		rows = append(rows, [4]string{kind, strconv.Itoa(id), name, detail})
+	}
+	for id, v := range g.Floors {
+		add("地图", id, v.Name, "")
+	}
+	for id, v := range g.Battle.Temps {
+		add("宠物及敌人模板", id, v.Name, strconv.Itoa(v.Image))
+	}
+	for id, v := range g.Battle.Enemies {
+		add("敌人", id, v.Name, strconv.Itoa(v.TempNo))
+	}
+	for id, v := range g.Battle.Groups {
+		add("敌群", id, v.Name, "")
+	}
+	for id, v := range g.Battle.Skills {
+		add("宠技", id, v.Name, v.Func)
+	}
+	for id, v := range g.Battle.Magics {
+		add("魔法", id, v.Name, v.Func)
+	}
+	for id, v := range g.ProfessionSkills {
+		add("职业技能", id, v.Name, v.Function)
+	}
+	for _, v := range g.Quests {
+		add("任务日志", v.ID, v.Name, v.State)
+	}
+	for id, ns := range g.NPCs {
+		for _, v := range ns {
+			add("NPC", id, v.Name, v.Function+" @"+strconv.Itoa(v.X)+","+strconv.Itoa(v.Y))
+		}
+	}
+	for id, ws := range g.Warps {
+		for pos := range ws {
+			add("传送点", id, strconv.Itoa(pos[0])+","+strconv.Itoa(pos[1]), "")
+		}
+	}
+	if g.Ride != nil {
+		for _, v := range g.Ride.RidePets {
+			add("骑乘按钮候选", v, "", "")
+		}
+	}
+	for id := range g.PetSkillCodes {
+		add("特训物种表", id, "", "")
+	}
+	for id := range g.TrainingFloors {
+		add("特训楼层", id, "", "")
+	}
+	sort.Slice(rows, func(i, j int) bool { return strings.Join(rows[i][:], "\t") < strings.Join(rows[j][:], "\t") })
+	b, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(os.Getenv("BOARD_OUT"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
