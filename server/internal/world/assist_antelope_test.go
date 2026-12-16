@@ -250,3 +250,47 @@ func TestAntelopeReturn(t *testing.T) {
 		t.Error("panic")
 	}
 }
+
+// A party member can receive the eye before personally borrowing the mirror.
+func TestAntelopeEyeBeforeLoan(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "earlyeye", 31909, 10, 10)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	w.Do(func() { e := w.players[id]; e.setEventDone(4); e.setEventNow(30); e.setEventNow(54) })
+	giveItem(w, id, 2548)
+	stone := npcAt(t, w, 31909, 10, 8, "精灵之石")
+	cl.take()
+	w.Talk(id, stone.id)
+	answerWindows(w, cl, id, stone, cl.take())
+	w.Do(func() {
+		e := w.players[id]
+		if e.eventNow(29) || !w.hasItem(e, 2548) {
+			t.Error("unexpected early handoff")
+		}
+		for _, key := range []string{antelopeReturn, antelopeStone} {
+			entry := proto.AssistScript{ID: key}
+			w.describeAntelope(e, &entry)
+			if !strings.Contains(entry.Purpose, "先找库伊老爷爷") || strings.Contains(entry.Purpose, "选⑤") {
+				t.Errorf("premature return %s", entry.Purpose)
+			}
+		}
+	})
+	talkThrough(w, cl, id, npcAt(t, w, 30600, 15, 10, "库伊老爷爷"))
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventDone(30) || !w.hasItem(e, 2547) || !strings.Contains(w.antelopeMirrorHint(e), "选⑤") {
+			t.Error("missing return after loan")
+		}
+	})
+	talkThrough(w, cl, id, stone)
+	w.Do(func() {
+		if !w.players[id].eventNow(29) {
+			t.Error("no handoff after loan")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
+	}
+}

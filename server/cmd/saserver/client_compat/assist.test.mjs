@@ -2688,6 +2688,7 @@ test("Golden antelope groups walks by task order, separate from supply and autom
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.label, /仅带路/);
   assert.match(group.hint, /成人礼.*钥匙.*看门者/);
+  assert.match(group.hint, /⑤ 完成借镜并拿到真实之眼/);
   for (const term of ["金羊", "吉鲁采石场", "采石场的钥匙", "真实之眼", "心性之镜"]) {
     assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
   }

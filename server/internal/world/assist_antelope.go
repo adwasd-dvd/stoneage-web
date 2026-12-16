@@ -60,7 +60,7 @@ func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.S
 	}
 	add(antelopeFirst, "③ 首访，四层直达九层精灵之石", 31904, slices.Concat(lower, upper[1:]))
 	add(antelopeEye, "④ 带镜，四层到七层打真实之眼", 31904, lower)
-	add(antelopeReturn, "⑤ 拿到真实之眼，七层回九层", 31907, upper)
+	add(antelopeReturn, "⑤ 借镜后带真实之眼，七层回九层", 31907, upper)
 	return programs
 }
 
@@ -75,7 +75,7 @@ func (w *World) describeAntelope(e *entity, entry *proto.AssistScript) {
 		return
 	case antelopeStone:
 		entry.Title = "黄金羚羊 · 九层短程，走到精灵之石附近"
-		entry.Purpose = "仅带路，从采石场九层（13,22）到（10,10）。请自行与（10,8）的精灵之石对话。" + w.antelopeMirrorHint(e)
+		entry.Purpose = "仅带路，从采石场九层（13,22）到（10,10）。精灵之石在（10,8）。" + w.antelopeMirrorHint(e)
 		return
 	case antelopeGate:
 		entry.Title = "黄金羚羊 · 三层短程，走到看门者"
@@ -107,6 +107,10 @@ func (w *World) antelopeMirrorHint(e *entity) string {
 		return "请与九层精灵之石（10,8）对话，接寻找真实之眼的委托。"
 	case !e.eventNow(54):
 		return "首次接采石场调查后选③，到九层与精灵之石（10,8）对话。"
+	case !e.eventDone(30) && w.hasItem(e, 2548):
+		return "已有真实之眼，但尚未完成借镜。请先找库伊老爷爷（地图30600，15,10）借心性之镜，再回九层。"
+	case !e.eventDone(30) && (w.hasItem(e, 2532) || w.hasItem(e, 2547)):
+		return "已有心性之镜，但借镜进度未完成。请先找库伊老爷爷（地图30600，15,10）确认。"
 	case w.hasItem(e, 2548) && e.floor == 31909:
 		return "已有真实之眼，请与九层精灵之石（10,8）对话。"
 	case w.hasItem(e, 2548):
@@ -117,6 +121,6 @@ func (w *World) antelopeMirrorHint(e *entity) string {
 		}
 		return "已有心性之镜。从四层选④到七层（22,25），到站后自行开启原地遇敌，打精灵的使者，拿到真实之眼后再选⑤。"
 	default:
-		return "缺心性之镜。先找库伊老爷爷（地图30600，15,10）借镜。没有镜子遇不到精灵的使者。"
+		return "缺心性之镜。先找库伊老爷爷（地图30600，15,10）借镜。自己遇敌时需要持镜才能遇到精灵的使者。"
 	}
 }
