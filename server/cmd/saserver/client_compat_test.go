@@ -58,7 +58,7 @@ func TestClientOnDemandAssets(t *testing.T) {
 	cmd := exec.Command("node", "--input-type=module", "-e", `
 import assert from "node:assert/strict";
 import {pathToFileURL} from "node:url";
-const {Assets} = await import(pathToFileURL(process.argv[1]));
+const {Assets} = await import(pathToFileURL(process.argv[1]).href + "?v=1234567890abcdef");
 globalThis.location = new URL("https://test.cpolar.cn/");
 globalThis.setTimeout = fn => queueMicrotask(fn);
 const attempts = new Map();
@@ -102,6 +102,27 @@ assets.anim(999);
 await new Promise(setImmediate);
 assert.equal(attempts.get("/assets/anim/999.json"), 3);
 assert.equal(new URL(link.href).searchParams.get("index"), "full");
+assert.equal(assets.pending, 0);
+
+// The same page can be requested first by the UI, then by a visible tile.
+const started = [], finish = [];
+assets.renderer.loadTexture = url => new Promise(resolve => {
+  started.push(url);
+  finish.push(() => resolve({w:1,h:1}));
+});
+for (const n of [5,6,7,8,9]) assets.page(0,n);
+assets.mapPriority = 1;
+assets.page(0,8);
+assets.mapPriority = 0;
+assets.page(0,9);
+assets.mapPriority = undefined;
+await new Promise(setImmediate);
+assert.deepEqual(started, [9,8,5].map(n => "/assets/pages/i8/0000" + n + ".png?atlas=1234567890abcdef"));
+finish.splice(0).forEach(done => done());
+await new Promise(setImmediate);
+assert.equal(started.length, 5);
+finish.splice(0).forEach(done => done());
+await new Promise(setImmediate);
 assert.equal(assets.pending, 0);
 `, assetFile)
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -260,5 +281,27 @@ useFieldItem(53,3,"new",true);assert(asked);assert.equal(sent.length,0);
 `)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
+	}
+}
+
+func TestVersionedAtlas(t *testing.T) {
+	h := cacheAtlas(http.FileServerFS(fstest.MapFS{
+		"assets/pages/i8/00001.webp": {Data: []byte("image")},
+	}))
+	for _, tc := range []struct {
+		path  string
+		cache bool
+	}{
+		{"/assets/pages/i8/00001.webp?atlas=abcdef1234567890", true},
+		{"/assets/pages/i8/00001.webp", false},
+		{"/assets/pages/i8/00001.webp?atlas=invalid", false},
+		{"/assets/pages/i8/00002.webp?atlas=abcdef1234567890", false},
+		{"/assets/manifest.json?atlas=abcdef1234567890", false},
+	} {
+		res := httptest.NewRecorder()
+		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if (res.Header().Get("Cache-Control") == "private, max-age=86400") != tc.cache {
+			t.Errorf("unexpected cache policy for %s", tc.path)
+		}
 	}
 }
