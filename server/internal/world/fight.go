@@ -313,6 +313,9 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 			w.improveResidentBattlePet(m)
 			r.petChoiceRoom = nil
 		}
+		if !room.pvp && room.npc == nil && room.onEnd == nil {
+			w.restGuardianOffering(m)
+		}
 		if w.restKatanFish(m) {
 			w.publishPets(m)
 		}

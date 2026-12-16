@@ -26,6 +26,9 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
+	if t.rebirth != nil {
+		return w.questKnowledgeFor(e, darkChainID)
+	}
 	if t.caveCampaign {
 		return w.questKnowledgeFor(e, caveCampaignID)
 	}

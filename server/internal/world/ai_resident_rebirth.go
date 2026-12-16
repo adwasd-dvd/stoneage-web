@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -248,13 +249,18 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		}
 		return false
 	}
-	if seeking && e.floor == 32004 && w.game.Battle != nil {
-		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
-		if area != nil && w.residentAreaOffersCapture(e, *area, residentMissingRebirthGuardian(e), false) {
-			e.aiActor.goal = "寻找本次转生守护兽"
-			w.assistStationary(e, &e.assist.nextEncounter)
-			return true
+	if seeking && w.guardianAvailableHere(e) {
+		if slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+			return false
 		}
+		w.restGuardianOffering(e)
+		// Guard orders are unreliable below the battle loyalty threshold.
+		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < guardianGuardLoyalty {
+			return false
+		}
+		e.aiActor.goal = guardianHuntGoal
+		w.assistStationary(e, &e.assist.nextEncounter)
+		return true
 	}
 	plan, step, reason := w.playerRebirthApproach(e)
 	if step.Target.Action == "feather" && reason != "" && e.floor == r.circuit.villageFloor &&
@@ -288,4 +294,62 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		step.Plan = "前往精灵王房间"
 	}
 	return w.executeResidentActivity(e, plan, step)
+}
+
+// battle.loyalCheck only cancels a disobeyed Guard at 40 or above.
+// Below that it can substitute a random skill or attack.
+const guardianGuardLoyalty = 40
+
+const guardianHuntGoal = "寻找本次转生守护兽"
+
+// Consult the live encounter table rather than assuming the first spawn
+// floor. The original group 754 also occurs on 6F, 8F and 12F.
+func (w *World) guardianAvailableHere(e *entity) bool {
+	if e.floor < 32001 || e.floor >= spiritKingFloor || w.game.Battle == nil {
+		return false
+	}
+	target := residentMissingRebirthGuardian(e)
+	if target == 0 {
+		return false
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	return area != nil && w.residentAreaOffersCapture(e, *area, target, false)
+}
+
+// An incidental encounter while walking onto a capture floor can still
+// carry the travel goal. Only the missing guardian overrides that escape.
+func (w *World) residentGuardianTarget(e *entity, ft *fight) int {
+	if e.floor < 32001 || e.floor >= spiritKingFloor || slices.Contains(w.Rules.NoEscapeFloors, e.floor) || e.party != nil || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
+		len(ft.room.members) != 1 || e.aiActor.resident.script != nil || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.returning || !w.residentSeeksRebirthGuardian(e) || !w.guardianAvailableHere(e) {
+		return -1
+	}
+	wanted := residentMissingRebirthGuardian(e)
+	for i, enemy := range ft.b.F {
+		if enemy.Alive() && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.Capture && enemy.Seed.TempNo == wanted && w.canCapture(e, enemy) {
+			return i
+		}
+	}
+	return -1
+}
+
+// A fifth-rebirth offering can be auto-selected both between fights and
+// on entry. Leave it resting while the resident hunts the remaining types.
+func (w *World) restGuardianOffering(e *entity) {
+	if e.char.Trans != 4 || e.party != nil || !residentCampaignProfile(e) || e.aiActor.resident.script != nil ||
+		e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.returning || !w.residentSeeksRebirthGuardian(e) ||
+		!w.guardianAvailableHere(e) || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+		return
+	}
+	changed := false
+	if pet := w.petAt(e, e.pets.Ride); pet != nil && slices.Contains(transGuardians[:], pet.TempNo) {
+		w.dismount(e)
+		changed = true
+	}
+	if pet := w.petAt(e, e.pets.Battle); pet != nil && slices.Contains(transGuardians[:], pet.TempNo) {
+		e.pets.Battle = -1
+		changed = true
+	}
+	if changed {
+		w.publishPets(e)
+	}
 }

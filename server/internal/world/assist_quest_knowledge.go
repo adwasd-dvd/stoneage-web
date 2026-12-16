@@ -10,6 +10,7 @@ import (
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
 // or a ledger title. A prior exchange is evidence, not current permission.
 type questKnowledge struct {
+	Dark          *darkKnowledge `json:"dark,omitempty"`
 	Caves         *caveKnowledge `json:"caves,omitempty"`
 	Quest         string         `json:"quest"`
 	Phase         string         `json:"phase"`
@@ -30,6 +31,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if darkKnowledgeID(name) {
+		return w.darkKnowledgeFor(e)
+	}
 	if name != "adult-rite" {
 		if id == caveCampaignID {
 			return w.caveKnowledgeFor(e, activities.Plan{})
@@ -93,20 +97,26 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (t.caveCampaign || t.plan.ID != "") {
+	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
+	if run := r.script; run != nil && darkKnowledgeID(run.entryID) {
+		return w.questKnowledgeFor(e, run.entryID)
+	}
 	if run := r.script; run != nil && run.activityID != "" {
 		return w.questKnowledgeFor(e, run.activityID)
 	}
 	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.Ended == nil {
-		if l.current.Bid.Script == caveCampaignID {
-			return w.questKnowledgeFor(e, caveCampaignID)
+		if l.current.Bid.Script == caveCampaignID || darkKnowledgeID(l.current.Bid.Script) {
+			return w.questKnowledgeFor(e, l.current.Bid.Script)
 		}
 		if l.current.Bid.Quest != "" {
 			return w.questKnowledgeFor(e, l.current.Bid.Quest)
 		}
+	}
+	if r.script == nil && r.sharedAssist == nil && e.assistTask == nil && e.floor >= 32001 && e.floor <= spiritKingFloor && e.char.Level >= transMinLevel && e.char.Trans < transMax {
+		return w.questKnowledgeFor(e, darkChainID)
 	}
 	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
 		return w.questKnowledgeFor(e, "adult-rite")
@@ -115,6 +125,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 }
 
 func (k questKnowledge) summary() string {
+	if k.Dark != nil {
+		return k.Next
+	}
 	if k.Caves != nil {
 		return k.caveSummary()
 	}
