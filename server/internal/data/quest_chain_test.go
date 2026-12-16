@@ -195,3 +195,38 @@ func TestMarinaRequestSellerKeepsCookingRequests(t *testing.T) {
 	}
 	t.Fatal("Marina request seller missing")
 }
+
+func TestRestoreQuestChainSourcesOccupied(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// Block the last Big5 giver after the regular NPCs have been staged.
+	blocker := NPC{Floor: 3000, X: 112, Y: 65, Name: "占位", Sprite: 100000}
+	g.NPCs[3000] = append(g.NPCs[3000], blocker)
+	counts := make(map[int]int)
+	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+		counts[want.floor] = len(g.NPCs[want.floor])
+	}
+	enemy := g.Battle.Enemies[540]
+	items, probs := enemy.Items, enemy.ItemProbs
+	added, err := g.RestoreQuestChainSources(pack)
+	if added != 0 || err == nil || !strings.Contains(err.Error(), "哈尔利 3000 (112,65) 的位置已有别的 NPC") {
+		t.Fatalf("expected occupied tile rejection, added=%d err=%v", added, err)
+	}
+	for floor, before := range counts {
+		if got := len(g.NPCs[floor]); got != before {
+			t.Errorf("floor %d NPC count changed from %d to %d", floor, before, got)
+		}
+	}
+	if !slices.ContainsFunc(g.NPCs[3000], func(n NPC) bool {
+		return n.X == blocker.X && n.Y == blocker.Y && n.Name == blocker.Name && showMapNPC(n)
+	}) {
+		t.Error("visible occupant lost after rejection")
+	}
+	for _, id := range questChainGroups {
+		if g.Battle.Groups[id] != nil {
+			t.Errorf("group %d installed despite conflict", id)
+		}
+	}
+	if got := g.Battle.Enemies[540]; got == nil || got.Items != items || got.ItemProbs != probs {
+		t.Error("enemy 540 drops changed despite conflict")
+	}
+}
