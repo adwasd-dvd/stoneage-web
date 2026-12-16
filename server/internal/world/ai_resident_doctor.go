@@ -9,6 +9,7 @@ import (
 
 const doctorQuest = "doctor-beluka"
 const doctorCapture = "capture:191"
+const doctorPayment = "PET>29-191*1"
 
 // Only the capture started for Haru can nominate a recruit. Reloading a
 // character cannot reconstruct this authority from a slot or a species.
@@ -45,6 +46,7 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: doctorQuest}) {
 		return residentChoice{}
 	}
+	condition := parseExPet(doctorPayment)
 	if e.floor == 3300 {
 		if !e.eventNow(16) || r.doctorPet != nil || w.belowEncounterHP(e, 65) || e.char.Charm < 50 || w.Rules.EncounterRate <= 0 || !w.Rules.ShareExp {
 			return residentChoice{}
@@ -53,7 +55,7 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		// that would take an older eligible pet ahead of that vacancy.
 		vacancy := e.pets.free()
 		for i, p := range e.pets.Pets {
-			if p != nil && p.TempNo == 191 && p.Level >= 30 && i < vacancy {
+			if condition.match(p, "", false) && i < vacancy {
 				return residentChoice{}
 			}
 		}
@@ -71,7 +73,7 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		return residentChoice{"quest", "向哈鲁接取第二项恐龙研究委托", 4.4}
 	}
 	for slot, p := range e.pets.Pets {
-		if p != nil && p.TempNo == 191 && p.Level >= 30 {
+		if condition.match(p, "", false) {
 			if doctorRecruit(e, p) && slot != e.pets.Battle && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 {
 				return residentChoice{"quest", "向哈鲁交付本次养成的贝鲁卡", 5.5}
 			}
@@ -134,7 +136,7 @@ func (o exchangeOffer) matchesDoctor(e, n *entity, b string) bool {
 	if n != e.residentNPC.doctor || n.floor != 11006 || e.floor != 11006 || o.preview == "" {
 		return false
 	}
-	for key, want := range map[string]string{"EventNo": "16", "TYPE": "ACCEPT", "EVENT": "ENDEV=15&NOWEV=16&PET>29-191", "DelPet": "PET>29-191*1", "GetPet": "95", "EndSetFlg": "16"} {
+	for key, want := range map[string]string{"EventNo": "16", "TYPE": "ACCEPT", "EVENT": "ENDEV=15&NOWEV=16&PET>29-191", "DelPet": doctorPayment, "GetPet": "95", "EndSetFlg": "16"} {
 		if v, ok := data.ArgField(b, key); !ok || v != want {
 			return false
 		}

@@ -78,6 +78,11 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		if w.startResidentDoctor(e) {
 			t.Fatal("old pet ahead of vacancy")
 		}
+		old.EventPet = true
+		if w.residentDoctorChoice(e).value <= 0 {
+			t.Fatal("native condition excludes event-only pets")
+		}
+		old.EventPet = false
 		e.pets.Pets[other], e.pets.Pets[first] = old, nil
 		if !dispatch() {
 			return
