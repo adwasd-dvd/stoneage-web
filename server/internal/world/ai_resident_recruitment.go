@@ -154,7 +154,7 @@ func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
 	if _, coming := req.coming[peer]; leader.aiActor != nil || !coming || !w.now().Before(req.until) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
-		!residentRecruiterPresent(leader) || w.recoveryItemSlot(peer.inv) >= 0 {
+		!residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
 		return false
 	}
 	r := peer.aiActor.resident
@@ -391,7 +391,7 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 	if w.stepRecruitmentMedicineShop(peer) {
 		return true
 	}
-	if peer.aiActor.medic && w.recoveryItemSlot(peer.inv) < 0 &&
+	if peer.aiActor.medic && w.recoveryItemSlot(peer) < 0 &&
 		w.residentDiscretionaryGold(peer) == 0 && leader.aiActor == nil && chebyshev(peer, leader) <= 3 {
 		if r.recruitmentFundsUntil.IsZero() {
 			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
@@ -406,7 +406,7 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 }
 
 func (w *World) stepRecruitmentMedicineShop(peer *entity) bool {
-	if !peer.aiActor.medic || w.recoveryItemSlot(peer.inv) >= 0 || w.freeBagSlots(peer) == 0 {
+	if !peer.aiActor.medic || w.recoveryItemSlot(peer) >= 0 || w.freeBagSlots(peer) == 0 {
 		return false
 	}
 	var shops []*entity

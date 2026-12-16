@@ -817,10 +817,10 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 		w.sysMsg(player, "目前无法加入陪玩，请在可组队的区域留出一个空位。", colorRed)
 		return
 	}
-	needsMedic := w.recoveryItemSlot(player.inv) < 0
+	needsMedic := w.recoveryItemSlot(player) < 0
 	if player.party != nil {
 		for _, member := range player.party.slots {
-			if member != nil && w.recoveryItemSlot(member.inv) >= 0 {
+			if member != nil && w.recoveryItemSlot(member) >= 0 {
 				needsMedic = false
 				break
 			}
@@ -833,13 +833,13 @@ func (w *World) companionCommand(player *entity, dismiss bool) {
 			(p.entity != nil && (p.entity.busy() || p.entity.party != nil || chebyshev(p.entity, player) > 1)) {
 			continue
 		}
-		level, items := p.char.Level, parseInventory(p.char.Items)
-		if p.entity != nil {
-			level, items = p.entity.char.Level, p.entity.inv
+		candidate := p.entity
+		if candidate == nil {
+			candidate = &entity{char: p.char, inv: parseInventory(p.char.Items)}
 		}
-		score := abs(level - player.char.Level)
+		score := abs(candidate.char.Level - player.char.Level)
 		// Prefer medical supplies when the party is missing them and levels are close.
-		if needsMedic && w.recoveryItemSlot(items) < 0 {
+		if needsMedic && w.recoveryItemSlot(candidate) < 0 {
 			score += 2
 		}
 		if best == nil || score < bestScore {

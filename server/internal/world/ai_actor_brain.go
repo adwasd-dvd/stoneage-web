@@ -186,7 +186,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 	if i := e.pets.Ride; i >= 0 && e.pets.Pets[i] != nil {
 		o.Mount = fmt.Sprintf("%s（%d 级）", e.pets.Pets[i].Name, e.pets.Pets[i].Level)
 	}
-	o.CanHealAlly = w.recoveryItemSlot(e.inv) >= 0
+	o.CanHealAlly = w.recoveryItemSlot(e) >= 0
 	return o
 }
 
@@ -481,6 +481,9 @@ func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing in
 		if d.ID == 2456 && isResident(e) && e.aiActor.resident.marlon != nil {
 			continue
 		}
+		if key == "" && w.reserveHaroHerb(e, d.ID) {
+			continue
+		}
 		if key != "" && fieldMedicineKey(e.inv[slot], d, health) != key {
 			continue
 		}
@@ -586,9 +589,17 @@ func (w *World) residentBattleMagic(e *entity, player *battle.Fighter, target, e
 	return attack
 }
 
-func (w *World) recoveryItemSlot(inv *inventory) int {
+// jaruga/event/event01_1 and add80/eden2/salt/salt86_01 both consume
+// Haro's herb. The latter also replaces a lost 20122 after event 87.
+// Only automatic selection skips it. A manual use or exact medicine
+// choice still follows ITEM_useRecovery.
+func (w *World) reserveHaroHerb(e *entity, id int) bool {
+	return id == 2401 && (e.eventNow(1) || e.eventNow(87) || e.eventDone(87) && !w.hasItem(e, 20122))
+}
+
+func (w *World) recoveryItemSlot(e *entity) int {
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if isBattleRecovery(w.itemDef(inv[i])) {
+		if d := w.itemDef(e.inv[i]); isBattleRecovery(d) && !w.reserveHaroHerb(e, d.ID) {
 			return i
 		}
 	}
@@ -597,7 +608,7 @@ func (w *World) recoveryItemSlot(inv *inventory) int {
 
 func (w *World) companionHealingCommand(e *entity) *battle.Command {
 	p := e.aiActor
-	slot := w.recoveryItemSlot(e.inv)
+	slot := w.recoveryItemSlot(e)
 	if slot < 0 || (p.tactic != "balanced" && p.tactic != "support") || e.party == nil {
 		return nil
 	}

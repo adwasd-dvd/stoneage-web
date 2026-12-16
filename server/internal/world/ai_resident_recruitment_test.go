@@ -390,10 +390,10 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 			visitedClinic = visitedClinic || peer.floor == fishingClinic
 		}
 		if !visitedClinic || peer.floor != fishingVillage || peer.party == nil || peer.party != leader.party ||
-			peer.char.Gold != gift-offer.price || w.recoveryItemSlot(peer.inv) < 0 ||
+			peer.char.Gold != gift-offer.price || w.recoveryItemSlot(peer) < 0 ||
 			peer.aiActor.resident.recruitmentAidBudget != gift-offer.price {
 			t.Errorf("expected native clinic purchase then village join: clinic=%v floor=%d gold=%d medicine=%t joined=%t",
-				visitedClinic, peer.floor, peer.char.Gold, w.recoveryItemSlot(peer.inv) >= 0, peer.party != nil)
+				visitedClinic, peer.floor, peer.char.Gold, w.recoveryItemSlot(peer) >= 0, peer.party != nil)
 		}
 	})
 }

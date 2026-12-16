@@ -398,7 +398,7 @@ func TestAIActorSellsBattleLootAtNativeShop(t *testing.T) {
 			t.Errorf("expected the native drop in the actor's bag, got %v", got)
 			return
 		}
-		medicine := w.recoveryItemSlot(actor.inv)
+		medicine := w.recoveryItemSlot(actor)
 		if medicine < 0 {
 			t.Error("the medic profile did not have its starting medicine")
 			return
@@ -444,13 +444,13 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(actor, shop.floor, shop.x, shop.y+1, 0)
-		for slot := w.recoveryItemSlot(actor.inv); slot >= 0; slot = w.recoveryItemSlot(actor.inv) {
+		for slot := w.recoveryItemSlot(actor); slot >= 0; slot = w.recoveryItemSlot(actor) {
 			actor.inv[slot] = nil
 		}
 		const healingSupply = 1500
 		initial := actor.char.Gold
 		w.roamAIActor(actor)
-		slot := w.recoveryItemSlot(actor.inv)
+		slot := w.recoveryItemSlot(actor)
 		if slot < 0 || actor.inv[slot].ID != healingSupply || actor.char.Gold != initial-game.Items[healingSupply].Cost {
 			t.Error("empty medic did not buy the ordinary pharmacy supply at list price")
 			return
@@ -482,7 +482,7 @@ func TestAIMedicUsesAndReplenishesNativeBattleMedicine(t *testing.T) {
 		})
 		w.afterMemberTurn(actor, turn)
 		leader.fight, actor.fight = nil, nil
-		if arena.F[0].HP <= 30 || w.recoveryItemSlot(actor.inv) >= 0 {
+		if arena.F[0].HP <= 30 || w.recoveryItemSlot(actor) >= 0 {
 			t.Error("native battle did not heal the leader and consume the bought medicine")
 			return
 		}
