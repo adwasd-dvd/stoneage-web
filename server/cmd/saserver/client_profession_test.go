@@ -278,6 +278,45 @@ hit = "st-profession-back";
 professionFieldWindow(menu, {});
 assert.equal(menu.statusPage, 0);
 
+// Through attack sends the clicked fighter slot.
+// The server expands that slot to both ranks and also accepts allies (#567).
+{
+  const {readFileSync} = await import("node:fs");
+  const source = readFileSync(new URL("battle.mjs", pathToFileURL(process.argv[1])), "utf8");
+  const modes = source.match(/const M_MYSELF\s*=[^;]+;/)[0];
+  const pick = source.match(/^\s*chooseTarget\([^]*?^  \}/m)[0];
+  battle.chooseTarget = Function("FONT", modes + " return ({" + pick + "}).chooseTarget;")({});
+  battle.host.ui = ui;
+  ui.hitBox = () => false;
+  ui.clicked = id => id === hit;
+  battle.fighters = new Map();
+  for (const slot of [0, 2, 7, 10, 12, 17]) {
+    battle.fighters.set(slot, {f: {slot}, rect: [0, 0, 20, 20]});
+  }
+  battle.professionSkills = [{name: "贯穿攻击", mp: 21}];
+  for (const [me, target] of [[0, 12], [0, 17], [10, 2], [10, 7]]) {
+    sent.length = 0;
+    battle.offButtons();
+    battle.sent = false;
+    battle.me = me;
+    const actor = battle.fighters.get(me);
+    actor.mp = 20;
+    for (hit of ["battle-profession", "profession-pick-0"]) professionMenu(battle, ui, {});
+    assert.equal(battle.professionPick, null);
+    actor.mp = 21;
+    professionMenu(battle, ui, {});
+    assert.equal(battle.professionPick.name, "贯穿攻击");
+    // Current H5 filtering, independent of server eligibility.
+    for (hit of ["mt-" + me, "mt-" + (me + 2), "mt-" + (me + 7)]) {
+      professionMenu(battle, ui, {});
+      assert.deepEqual(sent, []);
+    }
+    hit = "mt-" + target;
+    professionMenu(battle, ui, {});
+    assert.deepEqual(sent, [["profession", target, 0], "profession"]);
+  }
+}
+
 `
 		crafting, err := json.Marshal(proto.ProfessionBattleSkill{Name: "加工", Mp: 25})
 		if err != nil {
