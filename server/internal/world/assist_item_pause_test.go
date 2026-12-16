@@ -235,14 +235,16 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 		slot        int
 		finalPrompt bool
 		ring        bool
+		unequip     bool
 	}{
-		{"equipped", data.SlotDeco1, false, false},
-		{"second slot", data.SlotDeco2, false, false},
-		{"bag", data.EquipSlots, false, false},
-		{"ring and bag", data.EquipSlots, false, true},
-		{"ring and second slot", data.SlotDeco2, false, true},
-		{"later prompt", data.SlotDeco1, true, false},
-		{"second slot with later prompt", data.SlotDeco2, true, false},
+		{"equipped", data.SlotDeco1, false, false, false},
+		{"second slot", data.SlotDeco2, false, false, false},
+		{"bag", data.EquipSlots, false, false, false},
+		{"ring and bag", data.EquipSlots, false, true, false},
+		{"unequipped after selection", data.EquipSlots, false, true, true},
+		{"ring and second slot", data.SlotDeco2, false, true, false},
+		{"later prompt", data.SlotDeco1, true, false, false},
+		{"second slot with later prompt", data.SlotDeco2, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -277,6 +279,20 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 					}()
 				}
 				w.aiActors.scriptStarts[e.floor][0].trial = residentScriptTrialReady(program)
+				if tc.unequip {
+					// The plan was eligible before the accessory returned to the bag.
+					e.inv[data.SlotDeco2], e.inv[tc.slot] = item, nil
+					if _, ready := w.residentScriptStart(e, program); !ready || !w.residentUsesSharedExecutor(e, program) {
+						t.Error("equipped route unavailable before selection")
+						return
+					}
+					e.inv[data.SlotDeco2], e.inv[tc.slot] = nil, item
+					defer func() {
+						if e.inv[data.SlotDeco2] != nil {
+							t.Error("rejected route filled the vacated accessory slot")
+						}
+					}()
+				}
 				_, ready := w.residentScriptStart(e, program)
 				if (tc.slot == data.SlotDeco1 || tc.slot == data.SlotDeco2) && !tc.finalPrompt {
 					if !ready || !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || p.resident.sharedAssist == nil {
