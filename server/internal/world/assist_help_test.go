@@ -743,6 +743,13 @@ func TestScriptHelpQuestKnowledge(t *testing.T) {
 		if k := partial.QuestKnowledge; k == nil || k.Phase != "partial" || k.Jade != 1 || len(partial.Options) != 2 || collect.matches(partial) {
 			t.Errorf("partial %+v", k)
 		}
+		e.clearEventNow(4)
+		for i := range 15 {
+			e.inv[data.EquipSlots+i] = &Item{ID: 2417}
+		}
+		if k := w.questKnowledgeFor(e, "adult-rite"); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.summary(), "接取记录") {
+			t.Errorf("missing event %+v", k)
+		}
 		e.setEventDone(4)
 		if k := w.questKnowledgeFor(e, "quest:adult-rite"); k == nil || k.Phase != "done" {
 			t.Errorf("done %+v", k)

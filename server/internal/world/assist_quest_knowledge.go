@@ -37,6 +37,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	case e.eventDone(p.Event):
 		k.Phase, k.Next = "done", "已完成，核对四大精灵洞窟进度"
 		return k
+	case k.Jade > 0 && !e.eventNow(p.Event):
+		k.Phase, k.Next = "unconfirmed", "已有仪玉但缺少成人礼接取记录，保留仪玉并核对任务进度"
+		return k
 	case k.Jade >= p.Quantity:
 		k.Phase = "submit"
 	case k.Jade > 0:
@@ -91,7 +94,7 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 }
 
 func (k questKnowledge) summary() string {
-	if k.Phase == "done" || k.Phase == "partial" {
+	if k.Phase == "done" || k.Phase == "partial" || k.Phase == "unconfirmed" {
 		return k.Next
 	}
 	if k.Level < k.RequiredLevel {
