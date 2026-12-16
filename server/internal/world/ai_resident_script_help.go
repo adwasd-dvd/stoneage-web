@@ -40,7 +40,7 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 		// Use only the guide of this exact stage, with no execution option.
 		id := scriptArg(line, 1)
 		if plan.QuestKnowledge == nil || plan.QuestKnowledge.Phase == "done" ||
-			id != run.activityID || !slices.ContainsFunc(residentActivities, func(p activities.Plan) bool { return p.ID == id }) {
+			id != run.questGuideID() || !slices.ContainsFunc(residentActivities, func(p activities.Plan) bool { return p.ID == id }) {
 			return assistHelpPlan{}, false
 		}
 		plan.Failure = assistReasonAction

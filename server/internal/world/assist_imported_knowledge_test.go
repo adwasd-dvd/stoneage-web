@@ -173,6 +173,44 @@ func TestImportedQuestGuideCampaign(t *testing.T) {
 			}
 		}
 		e.setEventDone(4)
+		e.setEventNow(39)
+		for _, parent := range []string{"assa-2a151398db0c", "assa-16f84ffaed51"} {
+			for _, child := range []struct{ id, guide string }{
+				{"assa-1c76024fa10f", "genou-cave"},
+				{"assa-07330a6304a9", "ruri-cave"},
+				{"assa-fb7fb4b839f0", "shinku-cave"},
+				{"assa-b56fcaf57f55", "genou-cave"},
+			} {
+				root := w.aiActors.scripts[parent]
+				if root == nil {
+					t.Fatal(parent)
+				}
+				run := w.newResidentScriptRun(e, root, time.Hour)
+				e.aiActor.resident.script = run
+				enter := func(id string) {
+					run.pc = slices.IndexFunc(run.script.Code, func(line []string) bool { return slices.Equal(line, []string{"run", id}) })
+					if run.pc < 0 || w.executeResidentScriptLine(e, run, "run", run.script.Code[run.pc][1:]) || run.script.ID != id {
+						t.Fatal("missing child", parent, id)
+					}
+				}
+				enter(child.id)
+				want := w.questKnowledgeFor(e, child.guide)
+				if !reflect.DeepEqual(w.actorObservation(e).QuestKnowledge, want) {
+					t.Error("wrong active cave", child.id)
+				}
+				if child.id == "assa-b56fcaf57f55" {
+					enter("assa-132526efad8a")
+					if run.questGuideID() != child.guide || !run.leaveFrame() {
+						t.Error("lost harp guide during transport")
+					}
+				} else if plan, ok := w.interpreterPlan(e, run); !ok || plan.Failure != assistReasonAction || !reflect.DeepEqual(plan.QuestKnowledge, want) {
+					t.Errorf("native child %s %+v", child.id, plan)
+				}
+				if !run.leaveFrame() || run.questGuideID() != caveCampaignID {
+					t.Error("child guide leaked")
+				}
+			}
+		}
 		for _, p := range caveCampaignPlans[:3] {
 			e.setEventDone(p.Event)
 		}
