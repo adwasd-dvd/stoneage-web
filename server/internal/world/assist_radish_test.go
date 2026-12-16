@@ -225,13 +225,19 @@ func TestEdenRadishPreparation(t *testing.T) {
 		if s := w.sigPreparation(e); !strings.Contains(s, "整批扣除") {
 			t.Error(s)
 		}
-		e.inv[data.EquipSlots] = w.newItem(g.Items[19715])
+
 		d := residentTrainingDestination{program: &activities.Script{ID: sigWalk}}
 		e.setEventDone(83)
+		mixed := proto.AssistScript{ID: sigWalk}
+		w.describeScript2Entry(e, d, &mixed)
+		if !strings.Contains(mixed.Purpose, "整批扣除") {
+			t.Error(mixed.Purpose)
+		}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19715])
 		for _, want := range []string{"19715", "19715", "60045"} {
-			report := proto.AssistScript{ID: sigWalk}
+			report := proto.AssistScript{ID: sigWalk, Steps: []string{"请继续"}}
 			w.describeScript2Entry(e, d, &report)
-			if !strings.Contains(report.Purpose, want) || strings.Contains(report.Purpose, "19714") || strings.Contains(report.Purpose, "继续") || strings.Contains(report.Purpose, "挑战") {
+			if len(report.Steps) != 0 || report.Progress == "" || !strings.Contains(report.Purpose, want) || strings.Contains(report.Purpose, "19714") || strings.Contains(report.Purpose, "继续") || strings.Contains(report.Purpose, "挑战") {
 				t.Error(report.Purpose)
 			}
 			if e.eventDone(82) {

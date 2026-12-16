@@ -47,11 +47,14 @@ func (w *World) sigGatePast(e *entity) bool {
 
 func (w *World) describeSig(e *entity, entry *proto.AssistScript) {
 	if (entry.ID == sigWalk || entry.ID == sigMaze || entry.ID == sigReturn) && w.sigGatePast(e) {
-		entry.Purpose = "已进入后续剧情，不必重跑席格路线。"
+		entry.Progress = "已过席格关卡或持有后续物品"
+		entry.Steps = nil
+		entry.Purpose = "不必重跑席格路线。"
 		if e.eventDone(83) && e.eventNow(174) {
 			entry.Purpose = "请手动与少年（21,10）交谈直达 60045，不用启动此脚本。"
-		} else if w.hasItem(e, 19715) {
-			entry.Purpose = w.sigPreparation(e)
+		}
+		if hint := w.sigPreparation(e); hint != "" {
+			entry.Purpose += " " + hint
 		}
 		return
 	}
