@@ -74,6 +74,11 @@ func TestLearnedAssistRouteSharedAndRestored(t *testing.T) {
 			t.Errorf("expected one verified fragment after reload, got %d", len(w.learnedRoutes))
 		}
 		player := &entity{floor: start.Floor, x: start.X, y: start.Y}
+		var plan assistHelpPlan
+		w.offerPathRetry(player, goal, &plan)
+		if !plan.LearnedPath || !plan.PathReachableNow || !slices.Contains(plan.Options, "retry") {
+			t.Errorf("reloaded route missing from help: %+v", plan)
+		}
 		if got := w.learnedAssistPath(player, goal); !slices.Equal(got, path) {
 			for _, route := range w.learnedRoutes {
 				for _, move := range route.Trace {

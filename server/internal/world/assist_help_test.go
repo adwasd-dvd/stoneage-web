@@ -729,6 +729,17 @@ func TestScriptHelpQuestKnowledge(t *testing.T) {
 		e := w.players[id]
 		task := &playerAssistTask{reason: assistReasonNPC}
 		task.plan.ID = "adult-rite"
+		p, _ := playerAssistPlan("quest:adult-rite")
+		for _, s := range p.Stage {
+			if s.Phase == "submit" {
+				ref, ok := learnedActivityForStep(p, activities.Step{Phase: s.Phase, Task: s.Title, Target: s.Target})
+				if !ok {
+					t.Error("missing submission fixture")
+					return
+				}
+				w.learnedJourneys = map[string]learnedAssistRoute{"only-submit": {Activity: &ref}}
+			}
+		}
 		before := w.assistHelpPlan(e, task)
 		if k := before.QuestKnowledge; k == nil || k.Phase != "accept" || k.PastExchange {
 			t.Errorf("initial %+v", k)
@@ -744,6 +755,9 @@ func TestScriptHelpQuestKnowledge(t *testing.T) {
 			t.Errorf("partial %+v", k)
 		}
 		e.clearEventNow(4)
+		if k := w.questKnowledgeFor(e, "adult-rite"); k == nil || k.Phase != "unconfirmed" || k.PastExchange {
+			t.Errorf("one jade without event %+v", k)
+		}
 		for i := range 15 {
 			e.inv[data.EquipSlots+i] = &Item{ID: 2417}
 		}

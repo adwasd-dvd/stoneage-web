@@ -272,7 +272,7 @@ func (w *World) offerPathRetry(e *entity, goal aiWaypoint, p *assistHelpPlan) {
 	p.LearnedPath = len(w.learnedAssistPath(e, goal)) > 0
 	p.PathReachableNow = p.LearnedPath || len(w.searchAIResidentPath(e, e.x, e.y, goal, 0)) > 0
 	if p.PathReachableNow {
-		p.PathRecheck = "原步骤曾报告无法到达，暂停后已从当前位置重新找到通往原目标的路线。重试只恢复原步骤，仍需通过原生校验。"
+		p.PathRecheck = "暂停后已从当前位置重新规划出通往原目标的路线，入口资格仍需核对。重试只恢复原步骤，仍需通过原生校验。"
 		p.Options = append(p.Options, "retry")
 	}
 }
