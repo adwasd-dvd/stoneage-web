@@ -2643,7 +2643,7 @@ test("Rex mine separates outbound, gathering, return and ticket handoff", () => 
 
 test("SOT C1 offers a separate walk from the village without auto-answering C2", () => {
   const ids = ["quest:sot-C-2", "sot-c1-to-c2", "s2-3bb8e4bc7e27"];
-  const group = (entries, arrived = false) => taskChoices(entries.map(id => ({ id, reason: arrived && id === ids[1] ? "请先到萨村" : "", title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }))).find(g => g.title === "萨岛环岛 SOT-C");
+  const group = (entries, arrived = false) => taskChoices(entries.map(id => ({ id, reason: !arrived && id === ids[0] ? "在萨村可选「第一站出村到第二站」，无需羽毛" : "", title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }))).find(g => g.title === "萨岛环岛 SOT-C");
   const g = group(ids);
   assert.equal(g.target, "");
   assert.deepEqual([...g.choices], [[ids[0], "单段"], [ids[1], "带路"], [ids[2], "带路"]]);

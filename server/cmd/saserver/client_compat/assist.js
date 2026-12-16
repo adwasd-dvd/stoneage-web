@@ -705,7 +705,7 @@ export function taskChoices(catalog, handoffs = []) {
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
     const fromVillage = choices.has("sot-c1-to-c2") && choices.has("quest:sot-C-2") &&
-      catalog.some(e => e.id === "sot-c1-to-c2" && !e.reason)
+      catalog.some(e => e.id === "quest:sot-C-2" && e.reason?.includes("第一站出村到第二站"))
       ? "在萨村可选「第一站出村到第二站」，无需羽毛。到柯奥村刷新后再选第二站答题。带路不代答。" : "";
     const hint = fromVillage || (target && group.mainHint) || segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
