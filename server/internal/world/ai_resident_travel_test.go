@@ -1,6 +1,8 @@
 package world
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1027,7 +1029,27 @@ func TestResidentResumesNamidaReefAfterTheLastPublicGate(t *testing.T) {
 }
 
 func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
-	w, _, game := setup(t)
+	// Mirror saserver's shore restoration without mutating gameOnce.
+	game := testWorldGame(t)
+	if !slices.ContainsFunc(game.NPCs[200], data.NPC.IsTearSeaFisher) {
+		pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+		if pack == "" {
+			t.Skip("base data lacks the shore fisherman; set STONEAGE_FISHING_AREA_TEST_DATA")
+		}
+		dir := os.Getenv("STONEAGE_TEST_DATA")
+		if dir == "" {
+			dir = "../../../gamedata"
+		}
+		fresh, err := data.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = fresh.RestoreTearSeaFisher(pack); err != nil {
+			t.Fatal(err)
+		}
+		game = fresh
+	}
+	w, _, _ := setupWithGame(t, game)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -1061,6 +1083,11 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 			t.Errorf("expected a suitable Lv.58 route after the adult rite, got %+v", d)
 			return
 		}
+		collected := false
+		if w.hasItem(e, waterBreathHerb) {
+			t.Error("unexpected herb before departure")
+			return
+		}
 		for range 2400 {
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area != nil && area.Index == 1025 || p.resident.returning {
@@ -1070,8 +1097,14 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 			if !w.travelAIResident(e) {
 				break
 			}
+			if e.floor == 200 && w.hasItem(e, waterBreathHerb) {
+				collected = true
+			}
 		}
 		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if !collected {
+			t.Error("did not collect a breathing herb on shore")
+		}
 		if area == nil || area.Index != 1025 || e.char.Gold != 800 || !w.hasItem(e, 2422) || !e.eventDone(4) {
 			t.Errorf("expected to backtrack, buy one pass and reach the reef; got %d (%d,%d), %d coins, step %d, goal %q",
 				e.floor, e.x, e.y, e.char.Gold, p.resident.nativeRouteStep, p.goal)
