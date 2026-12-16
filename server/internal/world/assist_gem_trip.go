@@ -103,8 +103,12 @@ func (w *World) gemRoad(id string) []gemLeg {
 			f = p.to
 		}
 	}
-	if id == gemBridge {
+	if id == dragonSpear || id == gemBridge {
 		d := w.importedAssistRoutes[id]
+		floor := 100
+		if id == dragonSpear {
+			floor = 20807
+		}
 		if d.script == nil {
 			return nil
 		}
@@ -113,10 +117,17 @@ func (w *World) gemRoad(id string) []gemLeg {
 			if s.Action == activities.RouteEscapeWild {
 				continue
 			}
-			if s.Floor != 100 || s.Action != activities.RouteWalk {
+			if s.Floor != floor || s.Action != activities.RouteWalk {
 				return nil
 			}
 			points = append(points, classicWalkPoint{s.At[0], s.At[1], 0})
+		}
+		if id == dragonSpear {
+			if len(points) == 0 || points[len(points)-1] != (classicWalkPoint{23, 7, 0}) {
+				return nil
+			}
+			add(id, "前往刚气龙", 20807, points)
+			return legs
 		}
 		if len(points) == 0 || points[len(points)-1] != (classicWalkPoint{472, 298, 0}) {
 			return nil
@@ -124,6 +135,7 @@ func (w *World) gemRoad(id string) []gemLeg {
 		add(id, "去愿藏桥", 100, points)
 	} else {
 		gemWalkPoints(add)
+		dragonWalkPoints(add)
 	}
 	return legs
 }
@@ -299,27 +311,8 @@ func (w *World) residentGems(e *entity) (proto.AssistScript, float64) {
 			missing++
 		}
 	}
-	if missing > 0 {
-		pet := w.petAt(e, e.pets.Battle)
-		// A high level alone did not keep lightly equipped travellers
-		// alive in repeated fire encounters. Check the actual loadout.
-		if e.char.Level < 100 || pet == nil || pet.Level < 90 || pet.HP <= 0 || e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
-			return proto.AssistScript{}, 0
-		}
-		kit := w.residentTrainingLoadout(e)
-		if kit.Health < 600 || kit.Defense < 180 {
-			return proto.AssistScript{}, 0
-		}
-		doses := 0
-		for _, it := range e.inv[data.EquipSlots:] {
-			d := w.itemDef(it)
-			if isBattleRecovery(d) && d.Field != 1 && !w.reserveHaroHerb(e, d.ID) && argNum(d.Argument, "体", 1) >= 100 {
-				doses += it.count()
-			}
-		}
-		if doses < 2*missing {
-			return proto.AssistScript{}, 0
-		}
+	if !w.residentHuntReady(e, missing) {
+		return proto.AssistScript{}, 0
 	}
 	a, _ := w.gemEntry(e)
 	a.Title += " · 集齐四玉换月光的手镯"
@@ -388,40 +381,8 @@ func (w *World) stepGems(e *entity, t *playerAssistTask) {
 		}
 		stop("缺少已确认的单人羽毛")
 		return
-	case "walk":
-		if r.To == 0 && e.x == r.At[0] && e.y == r.At[1] {
-			trip.advance()
-			return
-		}
-		w.walkPlayerAssistRouteStep(e, t, r, aiWaypoint{x: r.At[0], y: r.At[1], exitFloor: r.To}, func() {
-			if r.To != 0 && e.floor == r.To {
-				trip.advance()
-			}
-		})
-		return
-	case "encounter":
-		if w.hasItem(e, l.site.item) {
-			trip.held[l.site.item-2760] = true
-			trip.advance()
-			return
-		}
-		if w.freeBagSlots(e) == 0 {
-			stop("背包已满，请整理后按缺玉进度继续")
-			return
-		}
-		if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, r.Encounter) {
-			stop("请检查驱魔和遇敌设置")
-			return
-		}
-		if e.x != r.At[0] || e.y != r.At[1] {
-			w.walkPlayerAssistRoute(e, t, r, aiWaypoint{x: r.At[0], y: r.At[1]})
-			return
-		}
-		if w.belowEncounterHP(e, 40) {
-			w.pausePlayerAssistUntil(e, w.encounterHPReason(e, 40), "请先恢复体力", assistResumeCondition{encounterHP: 40})
-			return
-		}
-		w.assistStationary(e, &t.nextEncounter)
+	case "walk", "encounter":
+		w.stepJadeRoute(e, t, 2760)
 		return
 	}
 	var n *entity
@@ -523,4 +484,75 @@ func (t *gemTrip) hunt(e *entity, area *data.EncountArea) bool {
 		}
 	}
 	return false
+}
+
+func (w *World) stepJadeRoute(e *entity, t *playerAssistTask, base int) {
+	trip := t.gems
+	l := trip.legs[0]
+	r := l.route
+	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
+	switch r.Action {
+	case "walk":
+		if r.To == 0 && e.x == r.At[0] && e.y == r.At[1] {
+			trip.advance()
+			return
+		}
+		w.walkPlayerAssistRouteStep(e, t, r, aiWaypoint{x: r.At[0], y: r.At[1], exitFloor: r.To}, func() {
+			if r.To != 0 && e.floor == r.To {
+				trip.advance()
+			}
+		})
+		return
+	case "encounter":
+		if w.hasItem(e, l.site.item) {
+			trip.held[l.site.item-base] = true
+			trip.advance()
+			return
+		}
+		if w.freeBagSlots(e) == 0 {
+			stop("背包已满，请整理后按缺玉进度继续")
+			return
+		}
+		if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, r.Encounter) {
+			stop("请检查驱魔和遇敌设置")
+			return
+		}
+		if e.x != r.At[0] || e.y != r.At[1] {
+			w.walkPlayerAssistRoute(e, t, r, aiWaypoint{x: r.At[0], y: r.At[1]})
+			return
+		}
+		if w.belowEncounterHP(e, 40) {
+			w.pausePlayerAssistUntil(e, w.encounterHPReason(e, 40), "请先恢复体力", assistResumeCondition{encounterHP: 40})
+			return
+		}
+		w.assistStationary(e, &t.nextEncounter)
+		return
+	}
+}
+
+func (w *World) residentHuntReady(e *entity, missing int) bool {
+	if missing > 0 {
+		pet := w.petAt(e, e.pets.Battle)
+		// A high level alone did not keep lightly equipped travellers
+		// alive in repeated fire encounters. Check the actual loadout.
+		if e.char.Level < 100 || pet == nil || pet.Level < 90 || pet.HP <= 0 || e.inv[data.SlotBody] == nil || e.inv[data.SlotArm] == nil {
+			return false
+		}
+		kit := w.residentTrainingLoadout(e)
+		if kit.Health < 600 || kit.Defense < 180 {
+			return false
+		}
+		doses := 0
+		for _, it := range e.inv[data.EquipSlots:] {
+			d := w.itemDef(it)
+			if isBattleRecovery(d) && d.Field != 1 && !w.reserveHaroHerb(e, d.ID) && argNum(d.Argument, "体", 1) >= 100 {
+				doses += it.count()
+			}
+		}
+		if doses < 2*missing {
+			return false
+		}
+	}
+
+	return true
 }

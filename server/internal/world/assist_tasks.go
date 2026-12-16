@@ -398,7 +398,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && command.ID == gemsID
+	gems := planned == nil && (command.ID == gemsID || dragonChoice(command.ID) != nil)
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -459,7 +459,17 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
 	}
-	if gems {
+	if d := dragonChoice(command.ID); gems && d != nil {
+		a, trip := w.dragonEntry(e, d)
+		if a.Reason != "" || trip == nil {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认交出三玉和龙之魅笛换"+d.name)
+		}
+		task.gems = trip
+		task.plan = activities.Plan{ID: command.ID[len(playerQuestPrefix):], Title: a.Title, Event: 17, Solo: true, EscapeWild: true}
+	} else if gems {
 		a, trip := w.gemEntry(e)
 		if a.Reason != "" || trip == nil {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
@@ -1027,7 +1037,11 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		return
 	}
 	if task.gems != nil {
-		w.stepGems(e, task)
+		if d := dragonChoice(task.start.ID); d != nil {
+			w.stepDragon(e, task, d)
+		} else {
+			w.stepGems(e, task)
+		}
 		return
 	}
 	if task.start.ID == compassPrizeID {
