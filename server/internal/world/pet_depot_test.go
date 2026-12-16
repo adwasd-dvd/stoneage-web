@@ -167,7 +167,23 @@ func testAccountPetDepot(t *testing.T, sameCharacter, reborn bool) {
 			t.Fatalf("refused withdrawal changed the saved borrower: %v", err)
 		}
 		if reborn {
+			// The depot transaction persists only gold and pets. Load the
+			// exemption from a saved character before trying again.
 			w.Do(func() { w.players[bid].char.Trans = 1 })
+			w.Leave(bid, bc)
+			if !w.Flush(3 * time.Second) {
+				t.Fatal("save queue did not drain before reentry")
+			}
+			borrower, err = db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
+			if err != nil || borrower.Trans != 1 || borrower.Level != 20 || borrower.Gold != 500 {
+				t.Fatalf("expected saved reborn borrower with unchanged level and gold: %v", err)
+			}
+			enterBorrower()
+			w.Do(func() {
+				if w.pickAllPets(w.players[bid]) {
+					t.Error("reborn borrower must not have a ring exemption")
+				}
+			})
 		} else {
 			giveItem(w, bid, 20130)
 			w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
