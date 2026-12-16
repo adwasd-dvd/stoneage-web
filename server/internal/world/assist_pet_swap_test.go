@@ -611,3 +611,39 @@ func TestAssistPetSwapLoyaltyCeiling(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistPetSwapHPBoundaries(t *testing.T) {
+	for _, tc := range []struct{ trigger, required int }{{30, 50}, {95, 100}} {
+		t.Run(strconv.Itoa(tc.trigger), func(t *testing.T) {
+			w, _, _ := setup(t)
+			id, active, reserve, ride, _, client := petSwapOwner(t, w, "swaphpline", proto.AssistConfig{PetSwapHP: tc.trigger})
+			w.Do(func() {
+				e := w.players[id]
+				out, waiting := e.pets.Pets[active], e.pets.Pets[reserve]
+				// The first whole HP meeting a percentage may be above the exact line.
+				out.HP = (w.petMaxHP(out)*tc.trigger + 99) / 100
+				waiting.HP = w.petMaxHP(waiting)
+				if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride {
+					t.Error("a battle pet meeting the HP line should stay")
+					return
+				}
+				out.HP--
+				waiting.HP = (w.petMaxHP(waiting)*tc.required+99)/100 - 1
+				if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride {
+					t.Error("reserve one HP short of recovery was selected")
+					return
+				}
+				waiting.HP++
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride {
+					t.Errorf("at %d%% recovery: battle=%d ride=%d", tc.required, e.pets.Battle, e.pets.Ride)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+			if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != reserve || pets.Ride != ride || pets.Pets[active].State != "standby" {
+				t.Fatalf("unexpected pet swap receipt: %+v", pets)
+			}
+		})
+	}
+}
