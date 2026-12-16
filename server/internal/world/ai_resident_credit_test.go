@@ -1260,3 +1260,70 @@ func TestResidentLosesBehaviorPointsOnceForLostCargo(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentCreditPreservesWalkGear(t *testing.T) {
+	w, db, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		lender := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingClinic, 7, 10)
+		borrower := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], fishingClinic, 8, 10)
+		lender.char.Gold, borrower.char.Gold = 500, 1000
+		// Shared walks temporarily wear a bag item. A settlement commits both
+		// profiles before the next normal save can restore their usual loadouts.
+		for i, e := range []*entity{lender, borrower} {
+			g := walkAccessory{item: &Item{ID: 18546, Dur: 20 + i}, from: data.EquipSlots + i, to: data.SlotDeco1}
+			e.inv = &inventory{}
+			e.inv[g.to] = g.item
+			e.aiActor.resident.sharedAssist = &residentSharedAssist{walkGear: g}
+		}
+		for _, amount := range []int{clinicLoan, 0} {
+			if amount > 0 && !w.exchangeResidentCredit(lender, borrower, amount, false) || amount == 0 && !w.stepResidentRepayment(borrower) {
+				t.Errorf("credit %d rejected", amount)
+				return
+			}
+			for _, e := range []*entity{lender, borrower} {
+				g := e.aiActor.resident.sharedAssist.walkGear
+				raw, err := db.GetKV(t.Context(), e.aiActor.key)
+				var saved aiActorSave
+				if err != nil || json.Unmarshal([]byte(raw), &saved) != nil {
+					t.Error("missing settlement")
+					return
+				}
+				want := inventory{}
+				want[g.from] = g.item
+				if saved.Items != want.String() || e.char.Items != saved.Items || e.aiActor.char.Items != saved.Items {
+					t.Errorf("temporary gear persisted at amount %d for %s", amount, e.name)
+				}
+				if e.inv[g.to] != g.item || e.inv[g.from] != nil {
+					t.Error("changed active walk gear")
+				}
+				if saved.Gold != e.char.Gold || saved.Credit != e.aiActor.resident.credit {
+					t.Error("lost balance or terms")
+				}
+			}
+		}
+		if lender.char.Gold != 500 || borrower.char.Gold != 1000 || borrower.aiActor.resident.credit.Principal != 0 {
+			t.Error("repayment changed totals")
+		}
+
+		// Read the committed pair before any ordinary save or walk cleanup.
+		next := New(w.game, db, slog.Default(), 1)
+		defer close(next.saves)
+		defer next.Flush(8 * time.Second)
+		if err := next.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		for i, gold := range []int{500, 1000} {
+			p := next.aiActors.profiles[aiCompanionProfiles+i]
+			bag := parseInventory(p.char.Items)
+			item := bag[data.EquipSlots+i]
+			if item == nil || item.ID != 18546 || item.Dur != 20+i || bag[data.SlotDeco1] != nil || p.char.Gold != gold || p.resident.credit.Principal != 0 || p.resident.sharedAssist != nil {
+				t.Errorf("restart did not restore resident %d after repayment", i)
+			}
+		}
+	})
+}
