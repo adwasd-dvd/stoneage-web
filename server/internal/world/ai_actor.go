@@ -1138,15 +1138,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
-				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
-					w.residentSeeksRebirthGuardian(e) && p.resident.script == nil {
-					for i, enemy := range ft.b.F {
-						if enemy.Alive() && enemy.Enemy() && enemy.Seed != nil && enemy.Seed.TempNo == residentMissingRebirthGuardian(e) && w.canCapture(e, enemy) {
-							backup = i
-							break
-						}
-					}
-				}
+				backup = w.residentGuardianTarget(e, ft)
 				if backup < 0 {
 					backup = w.residentBackupCaptureTarget(e, player)
 				}

@@ -254,8 +254,11 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if w.soloGoldHunt(e, room) && ft.b != nil {
 		return !w.goldHuntTargetPresent(e, ft.b.F[:])
 	}
-	if strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") && w.residentSeeksRebirthGuardian(e) ||
-		strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
+	if (strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") || e.aiActor.goal == guardianHuntGoal && w.guardianAvailableHere(e)) &&
+		e.party == nil && len(room.members) == 1 && r.script == nil && r.sharedAssist == nil && w.residentSeeksRebirthGuardian(e) {
+		return w.residentGuardianTarget(e, ft) < 0
+	}
+	if strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
 		return true
 	}
 	if r.script != nil && r.script.arrival != nil && r.script.isPatrolEncounter(room.practiceArea) {
