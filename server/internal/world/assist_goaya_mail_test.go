@@ -148,18 +148,18 @@ func runMailBid(t *testing.T, w *World, e *entity, until mailPhase) {
 }
 
 func TestGoayaMailLogin(t *testing.T) {
-	w, db, g := setup(t)
-	c := newChar(t, db, "mail-login", 20401, 12, 14)
+	w, db, _ := setup(t)
+	c := newChar(t, db, "mail-login", 4000, 72, 97)
 	id := int(c.ID)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
 	exChar(w, id, func(e *entity) {
 		w.Rules.EncounterRate = 0
 		e.char.Level = 95
-		w.addItem(e.inv, w.newItem(g.Items[2414]))
+		e.setEventDone(6)
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}})
-	for _, phase := range []mailPhase{mailFlower, mailDeliver, mailReply, mailReturn, 0} {
+	for _, phase := range []mailPhase{mailStart, mailFlower, mailDeliver, mailReply, mailReturn, 0} {
 		exChar(w, id, func(e *entity) {
 			now, clock := w.now(), w.now
 			w.now = func() time.Time { return now }
@@ -169,7 +169,7 @@ func TestGoayaMailLogin(t *testing.T) {
 				if task == nil || task.state != "running" {
 					break
 				}
-				if task.mail == phase {
+				if task.mail == phase && (phase != mailStart || e.floor == 200) {
 					return
 				}
 				now = now.Add(time.Second)
@@ -281,10 +281,77 @@ func TestGoayaMailShellBeforeTravel(t *testing.T) {
 		}
 		check("无需先领宠")
 		e.setEventDone(6)
-		check("免费补领")
+		a, p := w.goayaMailEntry(e)
+		if p != mailStart || a.Reason != "" || !strings.Contains(a.Purpose, "免费领取 1 枚") {
+			t.Errorf("pickup %+v", a)
+			return
+		}
+		n := w.mailContact(mailMerchant)
+		arg := n.npc.Arg
+		n.npc.Arg += "|"
+		check("对话已变化")
+		n.npc.Arg = arg
 		w.addItem(e.inv, w.newItem(g.Items[2414]))
-		check("请先到哥亚山")
+		if a, p := w.goayaMailEntry(e); p != mailStart || a.Reason != "" || !strings.Contains(a.Purpose, "随身贝壳") {
+			t.Errorf("held %+v", a)
+		}
 		e.setEventDone(8)
 		check("已经交付")
 	})
+}
+
+func TestGoayaMailVillage(t *testing.T) {
+	for _, kind := range []string{"held", "active", "done", "space"} {
+		t.Run(kind, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "mail-village", 4000, 72, 97)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				w.Rules.EncounterRate = 0
+				e.char.Level = 95
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				want := 1
+				switch kind {
+				case "held":
+					w.addItem(e.inv, w.newItem(g.Items[2414]))
+				case "done":
+					e.setEventDone(6)
+				default:
+					e.setEventNow(6)
+					want = 2
+				}
+				if kind == "space" {
+					for w.freeBagSlots(e) > 3 {
+						w.addItem(e.inv, w.newItem(g.Items[1206]))
+					}
+					if a, p := w.goayaMailEntry(e); p != 0 || !strings.Contains(a.Reason, "4 格") {
+						t.Errorf("space %+v", a)
+					}
+					return
+				}
+				if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2414}}); task != nil {
+					t.Error("accepted shell spending")
+					return
+				}
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}})
+				if task == nil {
+					t.Errorf("start %+v", out)
+					return
+				}
+				for range 3000 {
+					if e.assistTask == nil || task.state != "running" {
+						break
+					}
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.tickPlayerAssistTasks()
+				}
+				if !e.eventDone(8) || w.countItem(e, 1206) != 1 || w.countItem(e, 2414) != want || e.eventDone(6) != (kind == "done") || e.eventNow(6) != (kind == "active") {
+					t.Errorf("floor %d (%d,%d) shell %d now %v done %v state %s detail %s", e.floor, e.x, e.y, w.countItem(e, 2414), e.eventNow(6), e.eventDone(6), task.state, task.detail)
+				}
+			})
+		})
+	}
 }
