@@ -668,10 +668,10 @@ const taskGroups = [
   { title: "黄金羚羊", aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
     approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
     hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。⑥ 找哈恩的使者。⑦ 选（8,9）的使者，确认消耗真实之眼。⑧ 找精灵之木领衣服。保留原镜，补借的镜子不能换宠。" },
-  { title: "暴龙之路 · 采矿权之争", aliases: "阿斯玛鲁矿石 阿斯玛鲁原石 阿斯马尔原石 矿工巴卡斯", ordered: true,
+  { title: "暴龙之路 · 采矿权之争", main: "quest:rex-mine", aliases: "阿斯玛鲁矿石 阿斯玛鲁原石 阿斯马尔原石 矿工巴卡斯", ordered: true,
     approach: ["s2-2634425c03e1", "rex-dana-mine", "s2-b4b6788d6e37", "s2-b4b6788d6e37-p346",
       "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"],
-    hint: "先找帖尼姆接委托，再找巴巴洛领证。三层采矿后回五层换参加证，挑战矿工，再找帖尼姆交权利书。按进度选带路，战斗和交证需手动确认。" },
+    hint: "先找帖尼姆接委托，再找巴巴洛领证。三层采矿后回五层换参加证，挑战矿工，再找帖尼姆交权利书。目标会遇敌并挑战矿工，建议先在达那存点，65 级以上带战宠和回复药，至少留三格。被击飞到别村需先回达那。换到入场证就停，使用和补票需手动确认。也可单独选带路。" },
   { title: "小猪爱情故事 · 加鲁娜矿石", aliases: "卡鲁娜矿石 美鲁娜矿石 加都洛矿石 雪鲁 左恩巴", ordered: true,
     goals: ["quest:garuna-bon", "quest:garuna-paru"], approach: [...garunaWalks.keys()],
     mainHint: "31 级起单人从福村出发。选邦恩达鲁发信，先帮雪鲁找美鲁。选帕鲁发信，先帮左恩巴找加洛。已经见面可另选族长。缺另一种矿石时需 3000 石币。合成后保留贝壳。",
@@ -1718,7 +1718,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = garuna
+      const prompt = chosen.id === "quest:rex-mine"
+        ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
+        : garuna
         ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
         : chosen.id === "quest:jan-family" && confirmItems.includes(2487)
         ? `未过七楼时会挑战山贼三人组，请先备好战宠。任务将按进度使用以下物品。${materialNames}。确认继续？`
@@ -2149,7 +2151,7 @@ export class FieldAssist {
       this.render();
       return;
     }
-    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:jan-family" || message.id === "quest:garuna-bon" || message.id === "quest:garuna-paru") && this.checkpointOffer?.id === message.id) {
+    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:rex-mine" || message.id === "quest:jan-family" || message.id === "quest:garuna-bon" || message.id === "quest:garuna-paru") && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {

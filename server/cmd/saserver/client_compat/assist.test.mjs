@@ -2700,6 +2700,32 @@ test("Fooba antidote offers the full quest without turning the capture walk into
   assert.ok(filterScriptCatalog(rows, "果实鸡尾酒", "任务", true).some(r => r.id === ids[0]));
 });
 
+test("Rex mine asks for the remaining hand-ins and keeps admission separate", t => {
+  const id = "quest:rex-mine";
+  const rows = [id, "rex-mine-ore"].map(id => ({ id, title: id, native: true, category: "任务" }));
+  const group = taskChoices(rows).find(g => g.title.includes("采矿权之争"));
+  assert.equal(group.target, id);
+  assert.equal(group.choices.get(rows[1].id), "带路");
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const entry = { id, native: true, materialIDs: [2536, 2534, 2535, 2533], materials: ["采矿证", "矿石", "参加证", "权利书"] };
+  assert.equal(assist.startNative(entry), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /挑战矿工巴卡斯.*采矿证.*矿石.*参加证.*权利书.*入场证即停/);
+  accept = true;
+  assist.startNative(entry);
+  assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
+  assist.startNative({ id, native: true, materialIDs: [2533], materials: ["权利书"] });
+  assert.doesNotMatch(prompts.at(-1), /挑战|参加证|采矿证/);
+  assert.deepEqual(sent.at(-1).confirmItems, [2533]);
+  const panel = { render() {}, show() {} };
+  for (const state of ["checkpoint", "running"]) FieldAssist.prototype.reportTask.call(panel, { id, state });
+  assert.equal(panel.checkpointOffer, null);
+});
+
 test("Rex mine separates outbound, gathering, return and ticket handoff", () => {
   const ids = ["s2-2634425c03e1", "rex-dana-mine", "s2-b4b6788d6e37", "s2-b4b6788d6e37-p346",
     "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"];
