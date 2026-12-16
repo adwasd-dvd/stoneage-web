@@ -695,7 +695,12 @@ func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
 			return
 		}
 		w.placeOnFloor(e, fishingVillage, n.x, n.y+1, 0)
-		e.char.Elder, e.char.SavePoints = -1, 0
+		home, homeID := w.residentRecordPointTotem(samugirCircuit.villageFloor)
+		if home == nil {
+			t.Error("missing Samugir totem")
+			return
+		}
+		e.char.Elder, e.char.SavePoints = homeID, 1<<homeID
 		r := e.aiActor.resident
 		r.circuit = &samugirCircuit
 		r.recordPoint = residentRecordPoint{Village: r.circuit.villageFloor, MovedAt: w.now()}
@@ -707,7 +712,7 @@ func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
 	advance(residentRecordPointCooldown - time.Second)
 	w.Do(func() {
 		acting, done, s := w.stepResidentRecordPoint(e, fishingVillage, "测试")
-		if acting || done || s == nil || s.Reason != assistReasonBusy || e.char.Elder != -1 ||
+		if acting || done || s == nil || s.Reason != assistReasonBusy || w.elderPos(e).Floor != samugirCircuit.villageFloor ||
 			countItem(e, 1612) != 2 || e.aiActor.resident.circuit != &samugirCircuit {
 			t.Errorf("before expiry: acting=%v done=%v shortfall=%+v", acting, done, s)
 		}
@@ -729,6 +734,35 @@ func TestResidentRecordPointSwitchAtExpiry(t *testing.T) {
 		if acting || done || s == nil || s.Reason != assistReasonUnavailable ||
 			countItem(e, 1612) != 1 || !e.aiActor.resident.recordPoint.MovedAt.Equal(w.now().Add(-time.Second)) {
 			t.Errorf("repeat: acting=%v done=%v shortfall=%+v", acting, done, s)
+		}
+	})
+	// Returning to a previously registered village still requires a full stay.
+	home := samugirCircuit.villageFloor
+	advance(residentRecordPointCooldown - 2*time.Second)
+	w.Do(func() {
+		n, id := w.residentRecordPointTotem(home)
+		if n == nil || !savePointFlag(e, id) {
+			t.Error("previous registration was lost")
+			return
+		}
+		w.placeOnFloor(e, home, n.x, n.y+1, 0)
+		r := e.aiActor.resident
+		before := r.recordPoint
+		acting, done, s := w.stepResidentRecordPoint(e, home, "返村")
+		if acting || done || s == nil || s.Reason != assistReasonBusy || r.recordPoint != before ||
+			w.elderPos(e).Floor != fishingVillage || r.circuit.villageFloor != fishingVillage || countItem(e, 1612) != 1 {
+			t.Errorf("early return: acting=%v done=%v shortfall=%+v record=%+v", acting, done, s, r.recordPoint)
+		}
+	})
+	advance(time.Second)
+	w.Do(func() {
+		_, id := w.residentRecordPointTotem(home)
+		acting, done, s := w.stepResidentRecordPoint(e, home, "返村")
+		r := e.aiActor.resident
+		if !acting || !done || s != nil || e.char.Elder != id || w.elderPos(e).Floor != home ||
+			r.circuit != &samugirCircuit || r.recordPoint.Village != home ||
+			!r.recordPoint.MovedAt.Equal(w.now()) || countItem(e, 1612) != 1 {
+			t.Errorf("return at expiry: acting=%v done=%v shortfall=%+v record=%+v", acting, done, s, r.recordPoint)
 		}
 	})
 	if n := w.Panics(); n != 0 {
