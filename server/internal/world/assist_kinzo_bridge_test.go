@@ -63,6 +63,9 @@ func TestScriptBridgeLibraryBranches(t *testing.T) {
 			t.Error("resident missing")
 			return
 		}
+		w.aiActors.workLedger = residentLedgerOn
+		w.aiActors.adaptiveTraining = true
+		w.EnableResidentLedgerModel()
 		resident.noenemy = 1 << 30
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
@@ -193,35 +196,9 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			}
 			player.assistTask = nil
 			w.placeOnFloor(player, fishingVillage, 91, 90, 0)
-			item := resident.inv[slot]
-			w.startResidentScript(resident, p)
-			run := resident.aiActor.resident.script
-			run.pc, run.acted = pc, true
-			// Check both edges of each wait before the fifth failure can request help.
-			stillPaused := func(attempt int, deadline time.Time) bool {
-				return resident.aiActor.resident.script == run && run.pc == pc+1 &&
-					run.retryReason == "脚本要求在中途暂停并等待额外准备" &&
-					run.retries == attempt && run.retry.Equal(deadline) &&
-					resident.fight == nil && resident.window == nil && resident.floor == step.Floor &&
-					resident.inv[slot] == item && (activities.Point{resident.x, resident.y}) == at
-			}
-			for attempt := 1; attempt <= 4; attempt++ {
-				deadline := now.Add(time.Duration(attempt) * time.Second)
-				w.stepResidentScript(resident)
-				if !stillPaused(attempt, deadline) {
-					t.Errorf("%s expected pause %d at pc %d until %v, got pc=%d retry=%d until=%v reason=%q", p.ID, attempt, pc+1, deadline, run.pc, run.retries, run.retry, run.retryReason)
-					break
-				}
-				*now = deadline.Add(-time.Nanosecond)
-				w.stepResidentScript(resident)
-				if !stillPaused(attempt, deadline) {
-					t.Errorf("%s pause %d changed before deadline: pc=%d retry=%d", p.ID, attempt, run.pc, run.retries)
-					break
-				}
-				*now = deadline
-			}
-			if resident.aiActor.resident.script != nil {
-				w.finishResidentScript(resident, "test end", false)
+			for _, equip := range []bool{false, true} {
+				w.placeOnFloor(resident, step.Floor, at[0], at[1], 0)
+				checkBridgePause(t, w, resident, now, d, pc, index, equip)
 			}
 			continue
 		}
@@ -270,5 +247,56 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 				w.finishResidentScript(e, "test end", false)
 			}
 		}
+	}
+}
+
+// A retry executes pause itself. Only a fresh run above evaluates ifitem again.
+func checkBridgePause(t *testing.T, w *World, resident *entity, now *time.Time, d residentTrainingDestination, pc, index int, equip bool) {
+	p, step, at := d.program, d.script.Steps[index], d.script.Steps[index-1].At
+	r := resident.aiActor.resident
+	r.workLedger = &residentWorkLedger{Life: resident.char.ID}
+	slot := data.EquipSlots
+	item := resident.inv[slot]
+	before := w.aiActors.scriptHelp
+
+	w.startResidentScript(resident, p)
+	run := resident.aiActor.resident.script
+	run.pc, run.acted = pc, true
+	// Check both edges of each wait before the fifth failure reaches the help check.
+	stillPaused := func(attempt int, deadline time.Time) bool {
+		return resident.aiActor.resident.script == run && run.pc == pc+1 &&
+			run.retryReason == "脚本要求在中途暂停并等待额外准备" &&
+			run.retries == attempt && run.retry.Equal(deadline) &&
+			resident.fight == nil && resident.window == nil && resident.floor == step.Floor &&
+			resident.inv[slot] == item && (activities.Point{resident.x, resident.y}) == at
+	}
+	for attempt := 1; attempt <= 4; attempt++ {
+		deadline := now.Add(time.Duration(attempt) * time.Second)
+		w.stepResidentScript(resident)
+		if !stillPaused(attempt, deadline) {
+			t.Errorf("%s expected pause %d at pc %d until %v, got pc=%d retry=%d until=%v reason=%q", p.ID, attempt, pc+1, deadline, run.pc, run.retries, run.retry, run.retryReason)
+			return
+		}
+		*now = deadline.Add(-time.Nanosecond)
+		if attempt == 4 && equip {
+			// Simulate a loadout change after ifitem has already fallen through.
+			slot = data.SlotDeco1
+			resident.inv[data.EquipSlots], resident.inv[slot] = nil, item
+		}
+		w.stepResidentScript(resident)
+		if !stillPaused(attempt, deadline) {
+			t.Errorf("%s pause %d changed before deadline: pc=%d retry=%d", p.ID, attempt, run.pc, run.retries)
+			return
+		}
+		*now = deadline
+	}
+	w.stepResidentScript(resident)
+	after := w.aiActors.scriptHelp
+	if r.script != nil || run.retries != 5 || run.pc != pc+1 || run.help != nil || resident.inv[slot] != item ||
+		after.Routing.InterpreterRetries != before.Routing.InterpreterRetries+4 ||
+		after.Routing.InterpreterChecks != before.Routing.InterpreterChecks+1 ||
+		after.Skips.Unsupported != before.Skips.Unsupported+1 ||
+		after.Resident.Requested != before.Resident.Requested {
+		t.Errorf("%s late equip=%t: expected terminal pause without request, active=%t pc=%d retries=%d checks=%d unsupported=%d requested=%d", p.ID, equip, r.script != nil, run.pc, run.retries, after.Routing.InterpreterChecks-before.Routing.InterpreterChecks, after.Skips.Unsupported-before.Skips.Unsupported, after.Resident.Requested-before.Resident.Requested)
 	}
 }
