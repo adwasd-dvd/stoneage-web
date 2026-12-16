@@ -1,0 +1,76 @@
+package world
+
+import (
+	"slices"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const (
+	antelopeDana    = "s2-73628024b7ee"
+	antelopeGate    = antelopeDana + "-p1236"
+	antelopeStone   = antelopeDana + "-p1590"
+	antelopeManager = "antelope-dana-manager"
+	antelopeDoor    = "antelope-manager-gate"
+)
+
+// 脚本2「黄金羚羊」(达那) lines 36–342 and 358–475. Stop at
+// each NPC. No feather, inventory change or automatic acceptance.
+func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.Script {
+	if w.game == nil || !slices.ContainsFunc(programs, func(p *activities.Script) bool {
+		return p.ID == antelopeGate && p.Floor == 31903 && p.Unavailable == "" && p.Contract != nil && p.Contract.Produces.At != nil && *p.Contract.Produces.At == (activities.ContractPlace{Floor: 31903, Anchor: activities.Point{39, 5}})
+	}) {
+		return programs
+	}
+	add := w.classicWalkBuilder(&programs, "黄金羚羊 · ", "脚本2 黄金羚羊，达那至吉鲁采石场原生出口")
+	add(antelopeManager, "① 达那到采石所管理人", 5106, []classicWalkPoint{
+		{19, 37, 0}, {17, 49, 5100},
+		{26, 33, 0}, {46, 37, 0}, {50, 38, 300},
+		{514, 150, 0}, {522, 132, 0}, {515, 114, 0}, {497, 119, 0}, {476, 123, 0}, {455, 133, 0}, {444, 155, 0}, {437, 178, 0}, {416, 179, 0}, {398, 185, 0}, {398, 183, 30201},
+		{40, 25, 0}, {28, 35, 0}, {19, 25, 0}, {13, 15, 0}, {13, 7, 0}, {11, 2, 30202},
+		{40, 19, 0}, {21, 29, 0}, {13, 20, 0}, {11, 2, 30203},
+		{55, 42, 0}, {43, 46, 0}, {41, 56, 0}, {49, 65, 0}, {50, 65, 30204},
+		{6, 41, 0}, {14, 36, 0}, {23, 41, 0}, {33, 34, 0}, {42, 33, 0}, {41, 21, 0}, {29, 7, 0}, {19, 5, 0}, {13, 6, 30205},
+		{39, 11, 0}, {30, 30, 0}, {15, 26, 0}, {9, 10, 0}, {10, 4, 300},
+		{271, 134, 0}, {262, 130, 0}, {252, 123, 0}, {240, 118, 0}, {239, 103, 0}, {239, 98, 31901},
+		{8, 43, 0}, {11, 22, 0}, {18, 19, 0}, {30, 20, 0}, {63, 21, 0}, {66, 10, 0}, {71, 6, 31902},
+		{5, 4, 0}, {8, 7, 0},
+	})
+	add(antelopeDoor, "② 管理人到三层看门者", 31902, []classicWalkPoint{
+		{6, 5, 0}, {0, 5, 31901},
+		{69, 7, 0}, {65, 13, 0}, {64, 35, 0}, {58, 45, 0}, {62, 58, 0}, {63, 63, 0}, {58, 69, 0}, {46, 69, 0}, {41, 67, 0}, {39, 61, 0}, {29, 59, 31903},
+		{15, 70, 0}, {8, 72, 0}, {6, 61, 0}, {8, 52, 0}, {17, 45, 0}, {30, 41, 0}, {35, 28, 0}, {40, 28, 0}, {43, 19, 0}, {41, 12, 0}, {39, 5, 0},
+	})
+	return programs
+}
+
+func (w *World) describeAntelope(e *entity, entry *proto.AssistScript) {
+	switch entry.ID {
+	case antelopeDana:
+		entry.Title = "黄金羚羊 · 可选补给，达那巫女"
+		entry.Purpose = "仅带路。需补达那羽毛时自行购买。步行去管理人不需要羽毛。"
+		return
+	case antelopeStone:
+		entry.Title = "黄金羚羊 · 九层短程，走到精灵之石附近"
+		entry.Purpose = "仅带路，从采石场九层（13,22）到（10,10）。请自行与（10,8）的精灵之石对话。"
+		return
+	case antelopeGate:
+		entry.Title = "黄金羚羊 · 三层短程，走到看门者"
+	case antelopeManager, antelopeDoor:
+	default:
+		return
+	}
+	hint := "到二层找采石所管理人（9,7）接调查，留一个道具空位领采石场的钥匙。"
+	switch {
+	case w.exBagEntries(e, 2549) > 0:
+		hint = "已有采石场的钥匙。到三层找看门者（39,4），单人确认进入四层。"
+	case !e.eventDone(4):
+		hint = "首次接调查需先完成成人礼。可先走到二层管理人（9,7）旁。"
+	case e.eventDone(30):
+		hint = "已完成采石场调查。若要重返四层，先找二层管理人（9,7）询问钥匙。"
+	case e.eventNow(30):
+		hint = "已接调查，缺采石场的钥匙。请向二层管理人（9,7）询问补领。"
+	}
+	entry.Purpose += " " + hint + " 原稿建议全程准备福村羽毛和四个道具空位。"
+}

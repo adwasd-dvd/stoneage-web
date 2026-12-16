@@ -2,7 +2,6 @@ package world
 
 import (
 	"slices"
-	"strconv"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/proto"
@@ -26,50 +25,18 @@ func (w *World) withRexWalks(programs []*activities.Script) []*activities.Script
 	}) {
 		return programs
 	}
-	type point struct{ x, y, to int }
-	add := func(id, title string, floor int, path []point) {
-		if slices.ContainsFunc(programs, func(p *activities.Script) bool { return p.ID == id || slices.Contains(p.Aliases, id) }) {
-			return
-		}
-		start := activities.Point{path[0].x, path[0].y}
-		p := &activities.Script{
-			ID: id, Title: "⑨暴龙之路 · " + title, Category: "任务", Folder: "版本任务 › 1.82",
-			Floor: floor, Anchor: start, Entries: []activities.ScriptEntry{{Floor: floor, Anchor: start}},
-			Purpose:  "仅带路，" + title + "。到站后停止，手动对话或遇敌。",
-			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 ⑨暴龙之路，原生矿山出口", Requires: activities.ContractRequires{At: &activities.ContractPlace{Floor: floor, Anchor: start}}},
-			Code:     [][]string{{"waitmap", strconv.Itoa(floor), "3"}, {"set", "自动逃跑", "1"}},
-		}
-		for _, pt := range path {
-			op := "walkpos"
-			if pt.to != 0 {
-				op = "chmap"
-			}
-			p.Code = append(p.Code, []string{op, strconv.Itoa(pt.x), strconv.Itoa(pt.y)})
-			if pt.to != 0 {
-				floor = pt.to
-				p.Code = append(p.Code, []string{"waitmap", strconv.Itoa(floor), "3"})
-			}
-		}
-		p.Code = append(p.Code, []string{"end"})
-		last := path[len(path)-1]
-		end := activities.Point{last.x, last.y}
-		p.Contract.Produces.At = &activities.ContractPlace{Floor: floor, Anchor: end}
-		route, err := w.compileScript2Route(p, nil)
-		if err == nil && route.Destination.Floor == floor && route.Destination.At == end && route.Destination.Encounter == 0 {
-			programs = append(programs, p)
-		}
-	}
-	add(rexApproach, "达那到五层帖尼姆", 5106, []point{
+	add := w.classicWalkBuilder(&programs, "⑨暴龙之路 · ", "脚本2 ⑨暴龙之路，原生矿山出口")
+	add(rexApproach, "达那到五层帖尼姆", 5106, []classicWalkPoint{
 		{19, 36, 0}, {17, 49, 5100}, {39, 53, 300}, {483, 196, 31801},
 		{37, 25, 0}, {21, 21, 0}, {12, 41, 0}, {6, 25, 31802},
 		{22, 15, 0}, {37, 29, 0}, {30, 39, 31803},
 		{5, 45, 0}, {3, 15, 0}, {19, 5, 0}, {13, 16, 31804},
 		{43, 4, 0}, {43, 12, 0}, {5, 12, 0}, {17, 20, 0}, {5, 28, 0}, {29, 35, 31805}, {19, 22, 0},
 	})
-	add(rexDig, "五层巴巴洛到三层采矿点", 31805, []point{
+	add(rexDig, "五层巴巴洛到三层采矿点", 31805, []classicWalkPoint{
 		{34, 23, 0}, {44, 40, 31804}, {6, 36, 0}, {16, 28, 0}, {5, 20, 0}, {43, 12, 0}, {43, 4, 0}, {7, 3, 31803}, {20, 17, 0},
 	})
-	add(rexReturn, "三层采矿点回五层巴巴洛", 31803, []point{
+	add(rexReturn, "三层采矿点回五层巴巴洛", 31803, []classicWalkPoint{
 		{20, 17, 0}, {13, 16, 31804}, {43, 4, 0}, {43, 11, 0}, {5, 11, 0}, {16, 20, 0}, {5, 28, 0}, {29, 35, 31805}, {34, 23, 0},
 	})
 	return programs
