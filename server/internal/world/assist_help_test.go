@@ -873,5 +873,16 @@ func TestScriptHelpWalkReceipt(t *testing.T) {
 		target := p.Contract.Produces.At.Anchor
 		check(e, target)
 		checkWalkHistory(t, e, target)
+		task := e.assistTask
+		task.help.attempts = 2
+		repeated := w.assistHelpPlan(e, task)
+		if !repeated.plainWalk || repeated.PathReachableNow || len(repeated.Options) != 2 || !strings.Contains(repeated.walkCheckDetail(), "尚未确认") {
+			t.Errorf("repeat should identify the walk without offering another retry: %+v", repeated)
+		}
+		changed := repeated
+		changed.plainWalk = false
+		if repeated.matches(changed) {
+			t.Error("accepted a stale walk classification")
+		}
 	})
 }

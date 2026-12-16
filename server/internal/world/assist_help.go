@@ -74,7 +74,7 @@ func (p assistHelpPlan) walkCheckDetail() string {
 	if p.PathReachableNow {
 		return fmt.Sprintf("已重新找到步行路线。核对目标坐标（%d，%d）后可继续原步骤。", target[0], target[1])
 	}
-	return fmt.Sprintf("暂时找不到通往（%d，%d）的步行路线。请检查沿途障碍后重试。", target[0], target[1])
+	return fmt.Sprintf("目标坐标为（%d，%d）。步行路线尚未确认，请检查沿途障碍后重试。", target[0], target[1])
 }
 
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
@@ -326,12 +326,13 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				p.Options = append(p.Options, "fill")
 			}
 		}
-	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
-		!e.busy() && !e.isFollower() && e.window == nil {
-		w.offerPathRetry(e, task.goal, &p)
+	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor {
 		p.plainWalk = w.plainAssistWalk(e, task, p.Checkpoint)
-		if p.PathReachableNow && p.plainWalk {
-			p.PathRecheck = plainWalkRecheck
+		if p.Attempts == 1 && !e.busy() && !e.isFollower() && e.window == nil {
+			w.offerPathRetry(e, task.goal, &p)
+			if p.PathReachableNow && p.plainWalk {
+				p.PathRecheck = plainWalkRecheck
+			}
 		}
 	}
 	return p

@@ -54,9 +54,11 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 			if plan.PathReachableNow {
 				plan.PathRecheck = "已核对脚本下一层和本服开放入口，当前位置可走到原入口。重试仍按原生规则过图。"
 			}
-		} else if op == "walkpos" && !warp && !e.busy() && e.window == nil && e.party == nil &&
-			!goal.reached(e.x, e.y) {
+		} else if op == "walkpos" && !warp && !goal.reached(e.x, e.y) {
 			plan.plainWalk = true
+			if e.busy() || e.window != nil || e.party != nil {
+				break
+			}
 			w.offerPathRetry(e, goal, &plan)
 			if plan.PathReachableNow {
 				plan.PathRecheck = plainWalkRecheck
