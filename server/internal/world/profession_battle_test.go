@@ -632,6 +632,7 @@ func TestProfessionThroughBattleCommandWithReferenceCatalog(t *testing.T) {
 	})
 	start, ok := find[*proto.BattleStart](cl.take())
 	if !ok || len(start.ProfessionSkills) != 1 || start.ProfessionSkills[0].Mp != 21 ||
+		start.ProfessionSkills[0].Slot != 0 || start.ProfessionSkills[0].TargetMode != 0 || start.ProfessionSkills[0].SelfTarget ||
 		start.ProfessionSkills[0].Name != skills[39].Name {
 		t.Fatalf("the original through attack should be selectable for 21 MP: %+v", start)
 	}
