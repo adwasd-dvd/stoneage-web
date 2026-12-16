@@ -102,6 +102,12 @@ func (w *World) stepResidentJiajiaFreight(e *entity) bool {
 	}
 	for _, leg := range [][2]*residentFreightStop{{home, away}, {away, home}} {
 		if slot := residentCargoSlot(e, leg[1]); slot >= 0 {
+			// Preserve a paid shipment until its departure is safe. A resident
+			// already on the destination side can still unload normally.
+			if (e.floor == leg[0].floor || e.floor == leg[0].circuit.villageFloor) && w.questFeatherWouldDiscardItems(e) {
+				e.aiActor.goal = "保留已付货物，等待处理任务麦克风后再飞行"
+				return false
+			}
 			return w.residentFreightBetween(e, leg[0], leg[1], slot, false)
 		}
 	}

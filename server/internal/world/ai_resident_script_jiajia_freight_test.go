@@ -110,6 +110,11 @@ func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked
 	const fullCash = 12145
 	e.char.Gold = reserve + fullCash
 	initial := e.char.Gold
+	e.inv[data.EquipSlots] = w.newItem(game.Items[2609])
+	if plan, _ := w.residentJiajiaFreightReady(e); plan.legs != 0 || w.startResidentFreightShuttle(e, &jiajiaShuttleHome, &jiajiaShuttleAway) || e.char.Gold != initial || p.resident.freightAccount.LongRoute {
+		t.Error("unsafe shuttle investment")
+	}
+	e.inv[data.EquipSlots] = nil
 	units, net := 43, 9720
 	if stocked > 1 {
 		units, net = 42, 9180
@@ -330,4 +335,37 @@ func TestJiajiaFreightKeepsPaidCargoAndReleasesEmptyBatch(t *testing.T) {
 			t.Error("an empty batch without a route to either counter should release its freight slot")
 		}
 	})
+}
+
+func TestJiajiaFreightProtectedDeparture(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.resident.circuit = &fishingCircuit
+		e := w.placeAIActor(p, fishingVillage, 64, 58)
+		e.char.Level, e.char.Gold, e.char.HP = 35, 20000, -1
+		e.inv = &inventory{}
+		ticket := residentFreightFeatherID(&jiajiaShuttleAway, true)
+		e.inv[data.EquipSlots] = w.newItem(g.Items[ticket])
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[2704])
+		e.inv[data.EquipSlots+2] = w.newItem(g.Items[jiajiaShuttleAway.cargo])
+		account := residentFreightAccount{Cargo: jiajiaShuttleAway.cargo, Units: 1, Deposit: 15, Started: w.now().UnixNano(), LongRoute: true, LongRouteUnits: 36, ShuttleLegs: 3, StartFlight: true}
+		p.resident.freightAccount = account
+		if slot, _, _ := w.residentFreightFlightOffer(e, &jiajiaShuttleHome, &jiajiaShuttleAway); slot >= 0 || w.residentDeliveryStep(e) || p.resident.freightAccount != account || e.char.Gold != 20000 || !w.hasItem(e, ticket) || !w.hasItem(e, 2704) || !w.hasItem(e, account.Cargo) {
+			t.Error("unsafe paid cargo departure")
+			return
+		}
+		// External resolution of the conflicting quest. Keep the same receipt.
+		e.inv[data.EquipSlots+1] = nil
+		if !w.residentDeliveryStep(e) || e.floor != jiajiaShuttleAway.circuit.villageFloor || w.hasItem(e, ticket) || !w.hasItem(e, account.Cargo) || e.char.Gold != 20000 || p.resident.freightAccount.Deposit != account.Deposit {
+			t.Error("resume paid freight", e.floor)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
 }
