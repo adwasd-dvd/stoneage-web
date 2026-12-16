@@ -16,7 +16,8 @@ func TestManorWalks(t *testing.T) {
 	}
 	w, db := setupQuestChains(t)
 	c := newChar(t, db, "manor", 2000, 65, 58)
-	w.Enter(c, &fakeClient{})
+	client := &fakeClient{}
+	w.Enter(c, client)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -77,11 +78,17 @@ func TestManorWalks(t *testing.T) {
 				if ai {
 					w.startResidentScript(e, p)
 				} else {
+					client.take()
 					var res assistTaskResult
 					task, res = w.startAssistTask(e, proto.AssistTaskControl{ID: p.ID})
 					if task == nil {
 						t.Errorf("start %s %+v", p.ID, res)
 						continue
+					}
+				}
+				if !ai {
+					if id, title := task.identity(); id != entry.ID || title != entry.Title {
+						t.Errorf("start: %s %s", id, title)
 					}
 				}
 				for i := 0; i < 12000; i++ {
@@ -95,6 +102,9 @@ func TestManorWalks(t *testing.T) {
 						w.stepResidentScript(e)
 					} else {
 						if task.state == "paused" && task.reason == assistReasonUser && !paused && routeNeedsPlayer(d.script) {
+							if task.detail == "" || !strings.Contains(task.detail, "训兽戒指") {
+								t.Errorf("missing pause instructions %s", task.detail)
+							}
 							paused = true
 							w.resumePlayerAssistTask(e, task, "继续")
 						}
@@ -107,6 +117,11 @@ func TestManorWalks(t *testing.T) {
 				if !ai && task.state != "done" {
 					t.Errorf("%s %+v", p.ID, task.result())
 					w.cancelAssistTask(e, task)
+				}
+				if !ai {
+					if msg := lastAssistStatus(client); msg == nil || msg.State != "done" || msg.Title != entry.Title || msg.ID != entry.ID {
+						t.Errorf("completion %s %+v", p.ID, msg)
+					}
 				}
 				if !ai && paused != routeNeedsPlayer(d.script) {
 					t.Error("manual pause missing")

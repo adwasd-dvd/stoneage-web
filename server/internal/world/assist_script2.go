@@ -32,9 +32,17 @@ func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
 		if err != nil {
 			continue
 		}
-		w.importedAssistRoutes[p.ID] = residentTrainingDestination{name: p.Title, level: max(1, p.Requirements().CharLevel),
+		d := residentTrainingDestination{name: p.Title, level: max(1, p.Requirements().CharLevel),
 			floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]},
 			script: route, program: p, verifiedWalk: verifiedVillageWalk(p, route)}
+		// Status messages use the destination name. Keep the hashed route and
+		// the source script unchanged for existing checkpoints.
+		var display proto.AssistScript
+		describeManorWalk(d, &display)
+		if display.Title != "" {
+			d.name = display.Title
+		}
+		w.importedAssistRoutes[p.ID] = d
 		count++
 	}
 	if count > 0 {
