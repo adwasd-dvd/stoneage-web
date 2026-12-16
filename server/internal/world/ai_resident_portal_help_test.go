@@ -88,6 +88,10 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 				}
 				w.startResidentScript(e, &activities.Script{ID: "s2-portal", Title: "private", Category: "交通", Code: [][]string{{op, itoa(pos[0]), itoa(pos[1])}, {"delay", "1"}, wait, {"end"}}})
 				run = p.resident.script
+				plan, ok := w.interpreterPlan(e, run)
+				if !ok || (plan.prompt() == verifiedExitPrompt) == blocked {
+					t.Error("unexpected prompt scope")
+				}
 				for range residentScriptRetries {
 					w.retryResidentScript(e, "private path", "")
 				}

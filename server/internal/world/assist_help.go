@@ -16,6 +16,17 @@ import (
 
 const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
 
+// Only the interpreter can supply a checked cross-map landing. A prior
+// failed attempt is distinct from the fresh route check in this request.
+const verifiedExitPrompt = assistHelpPrompt + " 本次是公开固定入口。failure 和 attempts 是暂停前的历史记录。暂停后引擎已核对入口、脚本下一层、落点和当前可走路线。若 options 含 retry 且没有其他明确阻碍，选 retry 让引擎复验并尝试原入口。仍有冲突才选 check，无法安全继续选 keep。"
+
+func (p assistHelpPlan) prompt() string {
+	if p.landing.Floor > 0 && p.Checkpoint.TargetFloor == p.landing.Floor && p.PathReachableNow && slices.Contains(p.Options, "retry") {
+		return verifiedExitPrompt
+	}
+	return assistHelpPrompt
+}
+
 const assistHelpDeadline = 8 * time.Second
 const aiModelKindScriptHelp = "script_help"
 
@@ -434,7 +445,7 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
-		reply := askActorModel(ctx, brain, assistHelpPrompt, q.plan.assistHelpFacts)
+		reply := askActorModel(ctx, brain, q.plan.prompt(), q.plan.assistHelpFacts)
 		timedOut := deadline.Err() != nil
 		if w.aiContext.Err() != nil {
 			return
