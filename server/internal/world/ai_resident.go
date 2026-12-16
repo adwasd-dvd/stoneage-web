@@ -68,6 +68,7 @@ type aiResident struct {
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
 	marlon                                       *marlonTrip
+	doctorTraining                               *doctorTraining
 	doctorPet                                    *Pet
 	nextDoctor                                   time.Time
 	marlonPrep                                   *marlonPreparation
@@ -318,6 +319,9 @@ func (w *World) stepAIResident(e *entity) {
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
 	// use and the 2.5-hour penalty does not wait (#584).
 	if w.feedResidentEgg(e) {
+		return
+	}
+	if w.stepDoctorTraining(e) {
 		return
 	}
 	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {

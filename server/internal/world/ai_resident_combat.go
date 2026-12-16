@@ -208,6 +208,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
+	if r.doctorTraining != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return !w.doctorAtCamp(e, room.practiceArea)
+	}
 	// A successful escape removes the actor from its party. Never impose
 	// the solo script default on another player's or resident's group.
 	if r.sharedAssist != nil || r.script != nil {

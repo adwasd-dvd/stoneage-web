@@ -61,6 +61,9 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 
 func (w *World) improveResidentBattlePet(e *entity) {
 	r := e.aiActor.resident
+	if room := r.petChoiceRoom; room != nil && !room.pvp && room.npc == nil && room.onEnd == nil && e.party == nil && w.doctorAtCamp(e, room.practiceArea) {
+		return
+	}
 	if r.practicePet != nil {
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&
 			r.practicePet.TempNo >= 901 && r.practicePet.TempNo <= 904 &&

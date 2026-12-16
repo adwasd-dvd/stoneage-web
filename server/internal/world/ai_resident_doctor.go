@@ -21,6 +21,7 @@ func (w *World) bindDoctorCatch(e *entity, p *Pet) {
 	if r.sharedAssist != nil && r.sharedAssist.task == e.assistTask && r.doctorPet == nil &&
 		p.TempNo == 191 && p.Level == 1 && p.GetLevel == 1 && p.Owner == e.char.ID && p.CommissionID == 0 {
 		r.doctorPet = p
+		r.nextDoctor = time.Time{}
 	}
 }
 
@@ -35,7 +36,7 @@ func (w *World) doctorNPC() *entity {
 }
 
 func (w *World) residentDoctorChoice(e *entity) residentChoice {
-	if (e.floor != 11006 && e.floor != 3300) || !e.eventDone(15) || e.eventDone(16) || e.char.Level < 30 {
+	if (e.floor != 11006 && e.floor != 3300 && e.floor != 200) || !e.eventDone(15) || e.eventDone(16) || e.char.Level < 30 {
 		return residentChoice{}
 	}
 	a := e.aiActor
@@ -44,6 +45,15 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil ||
 		e.assistTask != nil || e.party != nil || e.busy() || e.window != nil || w.now().Before(r.nextDoctor) ||
 		w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: doctorQuest}) {
+		return residentChoice{}
+	}
+	if r.doctorTraining != nil {
+		return residentChoice{}
+	}
+	if e.floor == 200 {
+		if w.planDoctorTraining(e) != nil {
+			return residentChoice{"quest", "带任务宠到阿布洞练到 30 级", 5.6}
+		}
 		return residentChoice{}
 	}
 	condition := parseExPet(doctorPayment)
@@ -90,6 +100,20 @@ func (w *World) startResidentDoctor(e *entity) bool {
 	}
 	r := e.aiActor.resident
 	r.nextDoctor = w.now().Add(20 * time.Minute)
+	if e.floor == 200 {
+		d := w.planDoctorTraining(e)
+		slot := w.doctorFeather(e)
+		if d == nil || slot < 0 {
+			return false
+		}
+		w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+		if e.floor != 2000 {
+			return false
+		}
+		r.doctorTraining = d
+		e.aiActor.goal = "恐龙博士② · 阿布洞培养"
+		return true
+	}
 	if e.floor == 3300 {
 		if !w.startResidentSharedAssist(e, doctorCapture, "恐龙博士② · 捕捉贝鲁卡") {
 			return false
