@@ -76,7 +76,19 @@ func TestMineLogin(t *testing.T) {
 	exChar(w, id, func(e *entity) {
 		equipGemTraveller(t, w, e)
 		if mineStart(t, w, e) {
-			runHuntTest(t, w, e, 0, 2471, 1)
+			if runHuntTest(t, w, e, 0, 2471, 1) != 1 || e.floor != 10603 || max(abs(e.x-45), abs(e.y-23)) > 1 || w.countItem(e, 2471) != 1 {
+				t.Error("worker not reached after rock")
+				return
+			}
+			worker := w.mineNPC(e, 45, 23, "8e8e9e7ce8e2c1d89227d2309e70f9cec0a227e48c14a20cdba924e7bfdfadaa")
+			if worker == nil || worker.hidden() {
+				t.Error("missing worker")
+				return
+			}
+			w.mineTalk(e, e.assistTask, worker, "exchange")
+			if w.countItem(e, 2471) != 1 {
+				t.Error("duplicate gift")
+			}
 		}
 	})
 	if w.Panics() != 0 || t.Failed() {
@@ -269,6 +281,13 @@ func TestMineRock(t *testing.T) {
 					rexBattle(w, e)
 					if task.state != "paused" || task.reason != assistReasonBattleLost || n.hidden() || w.hasItem(e, 2471) {
 						t.Errorf("defeat %+v", task.result())
+						return
+					}
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					w.resumePlayerAssistTask(e, task, "整备后继续")
+					w.stepMine(e, task)
+					if task.state != "running" || e.fight == nil || e.fight.room.npc != n {
+						t.Errorf("cannot retry %+v", task.result())
 					}
 					return
 				case "cleared", "returned":

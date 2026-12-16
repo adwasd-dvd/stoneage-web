@@ -1061,6 +1061,9 @@ func (w *World) endMember(e *entity, win int) string {
 		if task := e.assistTask; task != nil && task.jan != nil && ft.room.npc != nil {
 			task.jan.challenged = false
 		}
+		if task := e.assistTask; task != nil && task.mine != nil && ft.room.npc != nil {
+			task.mine.challenged = false
+		}
 		if task := e.assistTask; task != nil && task.sadonBattle && ft.room.npc != nil {
 			task.sadonBattle = false
 		}
