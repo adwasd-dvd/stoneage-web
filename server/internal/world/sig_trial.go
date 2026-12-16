@@ -57,7 +57,7 @@ func (w *World) describeSig(e *entity, entry *proto.AssistScript) {
 		if entry.ID == sigWalk {
 			entry.Purpose += " " + sigHuntHint
 		} else {
-			entry.Purpose += " 请先在前三层原地遇敌打不良少年，拿到黑色的旗后再启动。"
+			entry.Purpose += " 请留一格背包，关闭自动逃跑，在前三层遇敌打不良少年，拿到黑色的旗后再启动。"
 		}
 	} else {
 		entry.Purpose += " 已有黑色的旗，途中可以逃跑。"

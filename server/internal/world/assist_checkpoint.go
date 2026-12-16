@@ -72,7 +72,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		step, resume.TrainingStep = task.training.step+1, task.training.step
 		// Recheck the gate landing after reconnect. The encounter itself is
 		// opt-in and must never be restarted by a checkpoint.
-		if (task.reason == sigWaiting || task.reason == sigHunting) && e.floor == 60041 && e.x == 3 && e.y == 29 && resume.TrainingStep > 0 {
+		if (task.reason == sigWaiting || task.reason == sigHunting) && resume.TrainingStep > 0 {
 			step--
 			resume.TrainingStep--
 		}

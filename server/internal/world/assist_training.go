@@ -503,6 +503,8 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				if step.Floor == 60040 && step.To == 60041 && e.aiActor == nil && !w.hasItem(e, sigFlag) {
 					w.pausePlayerAssistTaskFor(e, sigWaiting, sigHuntHint)
 				}
+			} else if step.Floor == 60040 && step.To == 60041 && e.floor == 60041 {
+				w.pausePlayerAssistTaskFor(e, assistReasonUser, "已过少年关卡，请回到地下通道入口（3,29）后点「继续」，重新检查黑色的旗。")
 			} else {
 				w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
 			}

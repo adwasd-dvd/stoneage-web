@@ -213,6 +213,50 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Fatalf("manual gate visit failed (replies=%v)", replies)
 				}
 			}
+			if id == sigWalk {
+				client = relogin(client)
+				w.Do(func() {
+					e := w.players[pid]
+					w.resumeAssistCheckpoint(e)
+					task := e.assistTask
+					if task == nil {
+						t.Error("missing gate task")
+						return
+					}
+					drive(e, task)
+					if task.reason != sigWaiting {
+						t.Error("expected flag prompt")
+						return
+					}
+					w.placeOnFloor(e, 60041, 6, 30, 0)
+				})
+				if t.Failed() {
+					t.FailNow()
+				}
+				client = relogin(client)
+				w.Do(func() {
+					e := w.players[pid]
+					if e.x != 6 || e.y != 30 || e.assistOffer == nil || e.assistOffer.Assist.TrainingStep != cursor {
+						t.Error("lost gate cursor after walking away")
+						return
+					}
+					w.resumeAssistCheckpoint(e)
+					task := e.assistTask
+					if task == nil {
+						t.Error("missing task away from landing")
+						return
+					}
+					drive(e, task)
+					if task.state != "paused" || task.training.step != cursor || !strings.Contains(task.detail, "3,29") {
+						t.Errorf("walked past flag stop: %+v", task.result())
+						return
+					}
+					w.placeOnFloor(e, 60041, 3, 29, 0)
+				})
+				if t.Failed() {
+					t.FailNow()
+				}
+			}
 			relogin(client)
 			w.Do(func() {
 				e := w.players[pid]
