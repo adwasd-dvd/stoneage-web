@@ -1,6 +1,9 @@
 package world
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Reconcile 玩家资料库 and 居民脚本攻略 with flows.json, guardianStop and
 // transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
@@ -10,9 +13,37 @@ const (
 	shardWarning = "每次转生都会收走背包里全部魔界之门碎片，确认前核对交付宠物。"
 )
 
-func rebirthDeliveryNote(e *entity) string {
+var sixthQuestNames = map[int]string{63: "英雄岛前传 · 寻找失踪的孙女", 136: "泪之石", 175: "雷尔上段", 176: "雷尔下段"}
+
+func pendingSixthQuests(e *entity) []string {
+	var pending []string
+	for _, ev := range transSixEvents {
+		if !e.eventDone(ev) {
+			pending = append(pending, sixthQuestNames[ev])
+		}
+	}
+	return pending
+}
+
+func (w *World) rebirthDeliveryNote(e *entity) string {
 	if e.char.Trans == transMax-1 {
-		return sixthPrep + shardWarning
+		parts := []string{"六转准备"}
+		if pending := pendingSixthQuests(e); len(pending) > 0 {
+			parts = append(parts, "待完成 "+strings.Join(pending, "、"))
+		} else {
+			parts = append(parts, "四项前置任务已完成")
+		}
+		if slot := transFindPet(e, transSixPetOK); slot < 0 {
+			parts = append(parts, "缺二转长老宠（乌力乌力、凯比、克克尔或威伯）")
+		} else {
+			parts = append(parts, fmt.Sprintf("二转长老宠在宠物栏第 %d 格", slot+1))
+		}
+		n := w.countItem(e, transShard)
+		shards := fmt.Sprintf("背包魔界之门碎片 %d/15", n)
+		if n < 15 {
+			shards += fmt.Sprintf("，还差 %d 个", 15-n)
+		}
+		return strings.Join(append(parts, shards), " · ") + "。" + shardWarning
 	}
 	return shardWarning
 }

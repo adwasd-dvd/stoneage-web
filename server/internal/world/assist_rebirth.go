@@ -45,12 +45,7 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			if transFindPet(e, transSixPetOK) < 0 {
 				return "请带上二转长老宠（乌力乌力、凯比、克克尔或威伯）"
 			}
-			var pending []string
-			for _, ev := range transSixEvents {
-				if !e.eventDone(ev) {
-					pending = append(pending, map[int]string{63: "英雄岛前传 · 寻找失踪的孙女", 136: "泪之石", 175: "雷尔上段", 176: "雷尔下段"}[ev])
-				}
-			}
+			pending := pendingSixthQuests(e)
 			if len(pending) > 0 {
 				return "六转还需完成" + strings.Join(pending, "、")
 			}
