@@ -171,8 +171,14 @@ func TestResidentAdultRiteRestartsWalkingFromReachableCheckpoint(t *testing.T) {
 		p.char.Level = 47
 		e := w.placeAIActor(p, fishingOutskirts, 114, 663)
 		r := p.resident
-		r.activityFloor, r.activityTask = fishingOutskirts, "找仪式审判官接成人礼"
-		r.activityRouteAt, r.activityWaypoint = [2]int{470, 631}, 5
+		plan, found := playerAssistPlan("quest:adult-rite")
+		step, ok := w.residentActivityStep(e, plan)
+		if !found || !ok || step.Target.At != (activities.Point{470, 631}) || len(step.Target.Checkpoints) < 5 {
+			t.Error("missing adult rite approach")
+			return
+		}
+		w.residentActivityWaypoint(e, step)
+		r.activityWaypoint = 5
 		if !w.pursueResidentActivity(e, "adult-rite") || r.activityWaypoint != 0 ||
 			r.destination.x != 146 || r.destination.y != 632 || e.x == 114 && e.y == 663 {
 			t.Errorf("resident should walk toward the village-side checkpoint, got %+v at (%d,%d)", r.destination, e.x, e.y)

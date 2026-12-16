@@ -229,11 +229,15 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 			}
 			w.AssistCatalog(id)
 			list, _ := find[*proto.AssistCatalog](client.take())
+			danna := tc.id == "five-brothers" && tc.floor == 5106
 			available := false
 			if list != nil {
 				for _, script := range list.Scripts {
 					if script.ID == scriptID && script.Native && script.Reason == "" {
 						available = true
+						if danna && script.Ticket != "" {
+							t.Error("walking from Danna must not need a ticket")
+						}
 						if tc.floor == 2000 && script.Ticket == "" {
 							t.Error("departures from the village must advertise feather consent")
 						}
@@ -270,7 +274,7 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				}
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: scriptID, ConfirmTicket: true})
 			} else {
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: true})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: !danna})
 			}
 			w.Do(func() {
 				e := w.players[id]
@@ -278,9 +282,17 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
 				guards, seenItems := map[int]bool{}, map[int]bool{}
+				visitedDanna := false
 				var ninthFloor []string
 				var task *playerAssistTask
 				for range 10000 {
+					if danna {
+						if e.floor == 5000 || e.floor == 30108 {
+							t.Error("detoured via Fuld")
+							return
+						}
+						visitedDanna = visitedDanna || e.floor == 5100
+					}
 					now = now.Add(time.Second)
 					for _, item := range tc.used {
 						seenItems[item] = seenItems[item] || w.hasItem(e, item)
@@ -326,6 +338,9 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 					if e.floor == 21009 {
 						ninthFloor = append(ninthFloor, fmt.Sprintf("(%d,%d) %s", e.x, e.y, task.detail))
 					}
+				}
+				if danna && !visitedDanna {
+					t.Error("did not pass through Danna")
 				}
 				if task == nil || task.state != "done" || !e.eventDone(tc.event) || w.exBagEntries(e, tc.reward) != 1 {
 					state, detail := "", ""
