@@ -57,7 +57,7 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 	a := proto.AssistScript{
 		ID:       []string{jotA, jotB}[b],
 		Title:    "南岛环岛 · " + []string{"A", "B"}[b],
-		Category: "任务", Folder: "版本任务 / 1.82", Native: true,
+		Category: "任务", Folder: "版本任务 › 1.82", Native: true,
 		Purpose: "从加加村报名，答完十二站，交石领奖。单人出发，预留一格宠栏和两格背包。请先确认补货预算才能出发。",
 		Steps:   []string{"ＪＯＴ询问台报名", "按任务石继续答题，飞回加加村后缺羽毛才补买", "交最后一颗任务石领取宠物和物品"},
 	}
