@@ -673,9 +673,9 @@ const taskGroups = [
   { title: "四宝玉", aliases: "四宝珠 村子的学者 结晶石 风的宝玉 火的宝珠 水的宝珠 地的宝珠 月光的手镯", handoff: "four-gems", ordered: true,
     approach: ["gems-scholar", "gems-karuta", "gems-fish", "gems-dana", "gems-dana-walk", "gems-wind", "gems-gate", "gems-fire", "gems-water", "gems-marina", "s2-a65c5fcf6a58", "gems-earth", "s2-ff933a40e9ef-p970", "s2-a65c5fcf6a58-p1265", "s2-a65c5fcf6a58-p1142", "s2-ff933a40e9ef", "s2-ff933a40e9ef-p1282"],
     hint: "学者要求 60 级，建议留 5 格。按学者位置选路接取或交付。② 奇努伊打风，③④ 福村打火（65 级、成人仪式、单人过门），⑤ 卡鲁它那打水，⑥至⑧ 渔村打地（手动过愿藏桥）。跨村自行备羽毛，到点关闭逃跑、原地遇敌。交四玉和结晶石换月光的手镯。到站找不到学者请刷新。" },
-  { title: "萨顿家秘药", aliases: "萨顿家的秘药 盗贼洞窟 盗贼的洞窟 三件传家宝 老人萨顿 盗贼们的足迹 怪力的小阵 铁壁的小守 疾风的咪雅", ordered: true,
+  { title: "萨顿家秘药", main: "quest:sadon", aliases: "萨顿家的秘药 盗贼洞窟 盗贼的洞窟 三件传家宝 老人萨顿 盗贼们的足迹 怪力的小阵 铁壁的小守 疾风的咪雅", ordered: true,
     approach: ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"],
-    hint: "建议 16 级起，留 4 格。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，停下后手动挑战，拿到衣服、斧头、头盔再走。⑦ 从五层步行回去，确认后交三宝和足迹换秘药。" },
+    hint: "16 级起可接，至少留 4 格。对手最高 40 级且带宠，请带战宠和回复药。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，选目标会依次挑战，单选带路则停下后手动挑战。⑦ 步行回柯奥交三宝和足迹换秘药。多余的请先寄存，已穿戴的先卸下。" },
   { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
@@ -1736,7 +1736,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:rex-mine"
+      const prompt = chosen.id === "quest:sadon"
+        ? `将挑战尚未取回传家宝的盗贼。老人会收走清单中每种物品的全部副本。确认交出${materialNames}，换取秘药？`
+        : chosen.id === "quest:rex-mine"
         ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
         : garuna
         ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
@@ -2170,7 +2172,7 @@ export class FieldAssist {
       this.render();
       return;
     }
-    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:rex-mine" || message.id === "quest:jan-family" || message.id === "quest:garuna-bon" || message.id === "quest:garuna-paru") && this.checkpointOffer?.id === message.id) {
+    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:sadon" || message.id === "quest:rex-mine" || message.id === "quest:jan-family" || message.id === "quest:garuna-bon" || message.id === "quest:garuna-paru") && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {

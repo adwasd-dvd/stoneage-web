@@ -2846,6 +2846,33 @@ test("Four gems keeps the scholar location alongside the two level requirements"
   assert.equal(filterScriptCatalog(rows, "月光的手镯", "任务", true).length, ids.length);
 });
 
+test("Sadon confirms all hand-ins and omits the lost footprint after all three wins", t => {
+  const id = "quest:sadon";
+  const rows = [id, "sadon-first"].map(id => ({ id, title: id, native: true, category: "任务" }));
+  const group = taskChoices(rows).find(g => g.title === "萨顿家秘药");
+  assert.equal(group.target, id);
+  assert.equal(group.choices.get("sadon-first"), "带路");
+  assert.match(group.hint, /40 级.*目标会依次挑战/);
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const entry = { id, native: true, materialIDs: [2428, 2429, 2430, 2431], materials: ["衣服", "斧头", "头盔", "足迹"] };
+  assert.equal(assist.startNative(entry), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /全部副本.*衣服.*斧头.*头盔.*足迹/);
+  accept = true;
+  assist.startNative(entry);
+  assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
+  assist.startNative({ ...entry, materialIDs: [2428, 2429, 2430], materials: ["衣服", "斧头", "头盔"] });
+  assert.doesNotMatch(prompts.at(-1), /足迹/);
+  assert.deepEqual(sent.at(-1).confirmItems, [2428, 2429, 2430]);
+  const panel = { render() {}, show() {} };
+  for (const state of ["checkpoint", "running"]) FieldAssist.prototype.reportTask.call(panel, { id, state });
+  assert.equal(panel.checkpointOffer, null);
+});
+
 test("Sadon offers two village starts and a separate rejoin with footprints", () => {
   const ids = ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
