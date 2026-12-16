@@ -322,6 +322,20 @@ func TestRestoreQuestChainSourcesMissingLastGroupEnemy(t *testing.T) {
 	checkQuestChainRestore(t, g, pack, false)
 }
 
+func TestRestoreQuestChainSourcesMissingSecondaryEnemy(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// A valid first slot (2551, weight 30) cannot substitute for 2555 (weight 10).
+	first := g.Battle.Enemies[2551]
+	if first == nil || g.Battle.Enemies[2555] == nil {
+		t.Fatal("expected both enemies in group 1342 before removal")
+	}
+	delete(g.Battle.Enemies, 2555)
+	checkQuestChainRejection(t, g, pack, "遇敌组 1342 的敌人本服没有")
+	if g.Battle.Enemies[2551] != first || g.Battle.Enemies[2555] != nil {
+		t.Fatal("group 1342 enemies changed despite rejection")
+	}
+}
+
 func TestRestoreQuestChainSourcesMismatchedGroupEnemyLevel(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[2548]
