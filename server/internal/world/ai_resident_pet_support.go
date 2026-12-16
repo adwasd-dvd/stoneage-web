@@ -124,7 +124,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 			}
 		}
 	}
-	return w.stepResidentHealingTrainer(e)
+	return w.stepResidentHealingTrainer(e) || w.stepResidentDonationLesson(e)
 }
 
 func (w *World) stepResidentHealingTrainer(e *entity) bool {
