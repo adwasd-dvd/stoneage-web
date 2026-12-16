@@ -389,17 +389,24 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	if slot := w.sotFeather(e, f); slot >= 0 {
 		return slot
 	}
-	if b == 1 && next == 4 && w.sotBridgeAvailable() {
+	if b == 1 && next == 4 && w.sotBridgeAvailable() && (!isResident(e) || w.sotBridgeCanPass(e)) {
 		return w.sotFeather(e, sotFlights[[2]int{0, 13}])
 	}
 	return -1
+}
+
+// Avoid spending a resident's Sa feather when a known fight would
+// immediately block the only planned route. Recheck on departure.
+func (w *World) sotBridgeCanPass(e *entity) bool {
+	guard := w.blockingBridgeGuard(100, 472, 297)
+	return guard == nil || katanBattle.ready(w, e) && katanBattle.validVictory(guard) && slices.Equal(enemyNo(guard.npc.Arg, 64), katanBattle.foes)
 }
 
 // The village is safe to walk in. A resident waiting for a free script
 // slot can drift off the landing tile. Check the path to the first walk
 // target instead of requiring it to stay beside the feather landing.
 func (w *World) sotBridgeReady(e *entity) bool {
-	if e.floor != 1000 || e.party != nil || e.bus != nil || w.aiActors.activeScriptTrials >= 6 || !w.sotBridgeAvailable() || !w.sotWellReady(e) {
+	if e.floor != 1000 || e.party != nil || e.bus != nil || w.aiActors.activeScriptTrials >= 6 || !w.sotBridgeAvailable() || !w.sotWellReady(e) || !w.sotBridgeCanPass(e) {
 		return false
 	}
 	goal := aiWaypoint{x: 97, y: 121}

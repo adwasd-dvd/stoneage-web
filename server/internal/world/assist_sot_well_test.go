@@ -54,6 +54,16 @@ func TestSOTDWell(t *testing.T) {
 					w.rnd = rand.New(rand.NewPCG(1472, 2))
 					w.Rules.EncounterRate = 0
 					const name = sotPrefix + "D-4"
+					if ai {
+						hp := e.char.HP
+						e.char.HP = hp * 3 / 4
+						slot := w.sotFlightSlot(e, 1, 4)
+						if direct != (slot >= 0) {
+							t.Error("bridge readiness changed a direct flight or authorized an unsafe detour")
+							return
+						}
+						e.char.HP = hp
+					}
 					if !sameIntSet(w.sotEntry(e).MaterialIDs, []int{2578, feather}) {
 						t.Errorf("flight %+v", w.sotEntry(e))
 						return
