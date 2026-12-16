@@ -1261,8 +1261,7 @@ export class FieldAssist {
         if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
         if (this.page === "script" && chosen?.native) {
-          if (chosen.reason || chosen.fillItems?.length) this.checkTarget(chosen);
-          else this.startNative(chosen);
+          this.submitNative(chosen);
           return;
         }
         if (this.page === "script" && chosen?.reason) {
@@ -1623,6 +1622,11 @@ export class FieldAssist {
       ? (expired ? "准备检查超时" : "目录已刷新，路线检查已取消") + "。请再点运行重试。" : "";
   }
 
+  submitNative(chosen) {
+    if (chosen.reason || chosen.fillItems?.length || chosen.id === "quest:eden-radish-trade") return this.checkTarget(chosen);
+    return this.startNative(chosen);
+  }
+
   checkTarget(chosen) {
     if (!this.host.requestCatalog) return this.prepareTarget(chosen);
     this.beginPreparation(chosen.id, "正在核对背包和任务进度…");
@@ -1637,6 +1641,7 @@ export class FieldAssist {
     }
     if (chosen.fillItems?.length) return this.startNative(chosen, true);
     if (!chosen.reason) {
+      if (chosen.id === "quest:eden-radish-trade") return this.startNative(chosen);
       if (confirm(`「${scriptLabel(chosen)}」条件已满足，现在运行？`)) return this.startNative(chosen);
       return;
     }
