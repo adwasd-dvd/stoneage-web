@@ -897,7 +897,7 @@ func TestResidentUsesNativeRecallAndFeather(t *testing.T) {
 }
 
 func TestResidentReachesNamidaThroughKoaoPass(t *testing.T) {
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -952,7 +952,7 @@ func TestResidentUsesNamidaShallowsBeforeDeeperRoute(t *testing.T) {
 		"giiru-danna-training", "giiru-forde-training"} {
 		withRouteRequirement(t, id, 101, 0)
 	}
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -1029,27 +1029,7 @@ func TestResidentResumesNamidaReefAfterTheLastPublicGate(t *testing.T) {
 }
 
 func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
-	// Mirror saserver's shore restoration without mutating gameOnce.
-	game := testWorldGame(t)
-	if !slices.ContainsFunc(game.NPCs[200], data.NPC.IsTearSeaFisher) {
-		pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
-		if pack == "" {
-			t.Skip("base data lacks the shore fisherman; set STONEAGE_FISHING_AREA_TEST_DATA")
-		}
-		dir := os.Getenv("STONEAGE_TEST_DATA")
-		if dir == "" {
-			dir = "../../../gamedata"
-		}
-		fresh, err := data.Load(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = fresh.RestoreTearSeaFisher(pack); err != nil {
-			t.Fatal(err)
-		}
-		game = fresh
-	}
-	w, _, _ := setupWithGame(t, game)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -1792,7 +1772,7 @@ func testFordeFeatherRisk(t *testing.T, shared, clinic bool) {
 }
 
 func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -2013,4 +1993,35 @@ func TestResidentOnlyOffersJarugaRoutesWithANativeNextStep(t *testing.T) {
 			t.Errorf("an established native road should continue to offer Namida, got %q", route.name)
 		}
 	})
+}
+
+// Restore the same shore supply as saserver, without changing gameOnce.
+// The support assembly also exercises transport from the fishing pack.
+func namidaRouteGame(t *testing.T, transport bool) *data.Game {
+	t.Helper()
+	base := testWorldGame(t)
+	if !transport && slices.ContainsFunc(base.NPCs[200], data.NPC.IsTearSeaFisher) {
+		return base
+	}
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("base data lacks the shore fisherman; set STONEAGE_FISHING_AREA_TEST_DATA")
+	}
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	game, err := data.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport {
+		if err := game.ApplyFishingArea(pack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := game.RestoreTearSeaFisher(pack); err != nil {
+		t.Fatal(err)
+	}
+	return game
 }
