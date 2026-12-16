@@ -39,6 +39,76 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 	testClientTransportAndDayPhase(t, dir)
 }
 
+func TestClientOnDemandAssets(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_CLIENT")
+	if dir == "" {
+		t.Skip("set the shipped client directory")
+	}
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/assets.js", nil))
+	if !strings.Contains(res.Body.String(), `location.hostname.endsWith(".cpolar.cn")`) {
+		t.Fatal("missing on-demand loading for cpolar")
+	}
+	assetFile := filepath.Join(t.TempDir(), "assets.mjs")
+	if err := os.WriteFile(assetFile, res.Body.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("node", "--input-type=module", "-e", `
+import assert from "node:assert/strict";
+import {pathToFileURL} from "node:url";
+const {Assets} = await import(pathToFileURL(process.argv[1]));
+globalThis.location = new URL("https://test.cpolar.cn/");
+globalThis.setTimeout = fn => queueMicrotask(fn);
+const attempts = new Map();
+globalThis.fetch = async url => {
+  const n = (attempts.get(url) || 0) + 1;
+  attempts.set(url, n);
+  if (url.endsWith("manifest.json")) return Response.json({chunkShift:12});
+  if (url.endsWith("tiles.json")) return Response.json({tiles:[]});
+  if (url.endsWith("/100502.json")) return new Response(null, {status:404});
+  if (n === 1) throw new Error("interrupted");
+  if (url.endsWith("/0000.json")) return Response.json({img:[[0,4]]});
+  if (url.endsWith("100000.json")) return Response.json({pages:[]});
+  return new Response("{}", {status:503});
+};
+let textures = 0;
+const assets = new Assets("/assets/", {
+  setPalette() {},
+  async loadTexture(url) {
+    if (url.endsWith("palettes.png")) return {};
+    if (++textures === 1) throw new Error("interrupted");
+    return {w:1,h:1};
+  }
+});
+await assets.init();
+assert.equal(attempts.has("/assets/index.bin.gz"), false);
+assets.image(0);
+assets.anim(100000);
+assets.page(0,4);
+await new Promise(setImmediate);
+assert.equal(assets.image(0).page, 4);
+assert.deepEqual(assets.anim(100000).pages, []);
+assert.equal(assets.page(0,4).w, 1);
+assert.equal(textures, 2);
+let link;
+globalThis.document = {getElementById:()=>link, createElement:()=>({style:{}}), body:{append:a=>link=a}};
+assets.anim(100502);
+await new Promise(setImmediate);
+assert.equal(attempts.get("/assets/anim/100502.json"), 1);
+assert.equal(link, undefined);
+assets.anim(999);
+await new Promise(setImmediate);
+assert.equal(attempts.get("/assets/anim/999.json"), 3);
+assert.equal(new URL(link.href).searchParams.get("index"), "full");
+assert.equal(assets.pending, 0);
+`, assetFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("on-demand resources: %v: %s", err, out)
+	}
+}
+
 func testClientTransportAndDayPhase(t *testing.T, dir string) {
 	t.Helper()
 	files := os.DirFS(dir)

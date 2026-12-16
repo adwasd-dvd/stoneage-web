@@ -17,10 +17,31 @@ var clientFieldFix []byte
 //go:embed client_compat/necklace.js
 var clientNecklace []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+//go:embed client_compat/lazy_assets.js
+var lazyAssets []byte
+
+var clientModuleURL = regexp.MustCompile(`(main\.js|assets\.js|renderer\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
+	// On the metered tunnel use the shipped client's on-demand image and
+	// animation chunks. Leave custom asset roots and other hosts on the bulk index.
+	assets := patchClientScript(client, "dist/assets.js",
+		`try { await this.loadIndex(progress); }`, `this.lazy = this.root === "/assets/" && location.hostname.endsWith(".cpolar.cn") &&
+      new URLSearchParams(location.search).get("index") !== "full";
+    if (this.lazy) return;
+    try { await this.loadIndex(progress); }`,
+		"fetch(`${this.root}images/${String(c).padStart(4, \"0\")}.json`).then((r) => r.json())",
+		"loadAssetJSON(this.lazy, `${this.root}images/${String(c).padStart(4, \"0\")}.json`)",
+		"fetch(`${this.root}anim/${id}.json`).then((r) => r.json())",
+		"loadAssetJSON(this.lazy, `${this.root}anim/${id}.json`)",
+		`this.load(this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then`, `this.load(loadAssetPart(this.lazy, signal => this.renderer.loadTexture(this.pageUrl(set, page), set === 0, signal)).then`)
+	if assets != nil {
+		assets = append(assets, lazyAssets...)
+	}
+	renderer := patchClientScript(client, "dist/renderer.js",
+		`async loadTexture(url        , indexed         )`, `async loadTexture(url, indexed, signal)`,
+		`const res = await fetch(url);`, `const res = await fetch(url, {signal});`)
 	main := patchClientScript(client, "dist/main.js",
 		`  enterGame(id) {
     if (!app.net) return;
@@ -298,7 +319,7 @@ export function saveSettings() {`,
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, assets, renderer, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -306,6 +327,8 @@ export function saveSettings() {`,
 		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
 	}
 	scripts := map[string][]byte{
+		"/dist/renderer.js":          renderer,
+		"/dist/assets.js":            assets,
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),
