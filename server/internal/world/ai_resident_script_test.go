@@ -533,7 +533,16 @@ func TestResidentChoosesGoldCaptureFromAreaGroup(t *testing.T) {
 }
 
 func TestResidentGoldCaptureAboveScriptHP(t *testing.T) {
-	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, fullHealth: true})
+	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, expectEscape: true})
+}
+
+func TestResidentGoldCaptureAtScriptHP(t *testing.T) {
+	t.Run("at limit", func(t *testing.T) {
+		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, targetHP: 69})
+	})
+	t.Run("one above", func(t *testing.T) {
+		testResidentGoldCapture(t, goldCaptureCase{autonomous: true, rolled: true, targetHP: 70, expectEscape: true})
+	})
 }
 
 func TestResidentGoldCapturePetRetarget(t *testing.T) {
@@ -630,7 +639,8 @@ type goldCaptureCase struct {
 	retryReload   bool
 	naturalReload bool
 	savePatrol    bool
-	fullHealth    bool
+	expectEscape  bool
+	targetHP      int
 	trainedPet    bool
 	mercy         bool
 	recovery      string
@@ -1073,6 +1083,15 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		} else {
 			other.HP, ft.cmd, ft.petCmd = 0, nil, nil
 		}
+		if scenario.targetHP != 0 || scenario.expectEscape || scenario.trainedPet && !scenario.mercy {
+			if baby.HP != 80 || baby.HP != baby.MaxHP || run.catchHP != 69 {
+				t.Errorf("unexpected target HP %d/%d or script limit %d", baby.HP, baby.MaxHP, run.catchHP)
+				return
+			}
+		}
+		if scenario.targetHP != 0 {
+			baby.HP = scenario.targetHP
+		}
 		if scenario.recovery != "" {
 			player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
 			w.aiActors.adaptiveTraining = true
@@ -1126,24 +1145,24 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 				t.Errorf("expected mercy to reach capture threshold, HP %d", baby.HP)
 				return
 			}
-		} else if scenario.fullHealth || scenario.trainedPet {
+		} else if scenario.expectEscape || scenario.trainedPet {
+			hp := baby.HP
 			w.aiBattleCommands(e)
-			if baby.HP != 80 || baby.HP != baby.MaxHP || run.catchHP != 69 ||
-				ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+			if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 				t.Errorf("HP %d/%d, script limit %d, commands %+v %+v", baby.HP, baby.MaxHP, run.catchHP, ft.cmd, ft.petCmd)
 				return
 			}
 			t.Logf("second turn escape and guard at %d HP above script limit %d", baby.HP, run.catchHP)
 			now = now.Add(30 * time.Second)
 			w.tryResolve(ft.room)
-			if !ft.b.F[ft.slot].Escaped || baby.HP != 80 || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
+			if !ft.b.F[ft.slot].Escaped || baby.HP != hp || e.fight != nil || run.huntCaught || e.pets.Pets != before || !w.hasItem(e, 20259) {
 				t.Errorf("expected escape without injury, capture or ring consumption, baby HP %d", baby.HP)
 			}
 			checkGoldCaptureCredit(t, e, 0)
 			return
 		}
 		// Supply the capture-HP condition for the successful path.
-		if !scenario.mercy {
+		if !scenario.mercy && scenario.targetHP == 0 {
 			baby.HP = min(baby.HP, 40)
 		}
 		w.aiBattleCommands(e)
@@ -1171,7 +1190,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
-	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.fullHealth {
+	if t.Failed() || scenario.recovery != "" || scenario.trainedPet && !scenario.mercy || scenario.expectEscape {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
