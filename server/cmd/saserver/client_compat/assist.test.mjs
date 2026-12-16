@@ -2922,9 +2922,12 @@ test("SOT D stops before the password and only suggests the walk from D2", () =>
 
 test("Shinzo orders both starts before the amulet gate and separates the helper shortcut", () => {
   const ids = ["shinzo-grandfather", "shinzo-ford-kui", "s2-14c74183f88b", "s2-14c74183f88b-p105",
-    "s2-af26f6ab71d3", "s2-af26f6ab71d3-p260", "shinzo-jade-return", "s2-af26f6ab71d3-p383", "s2-14c74183f88b-p131", "assa-ebde14f98a36"];
+    "s2-af26f6ab71d3", "s2-af26f6ab71d3-p260", "shinzo-jade-return", "s2-af26f6ab71d3-p383", "s2-14c74183f88b-p131"];
   const rows = ids.map(id => ({id, title: id, native: true, category: "任务", reason: "请先到路线入口"})).reverse();
   const group = list => taskChoices(list).find(g => g.title.includes("黑蛙王"));
+  const legacy = {id: "assa-ebde14f98a36", title: "到黑蛙面前", category: "任务", native: false, reason: "请先到脚本的起始地图"};
+  assert.equal(group([legacy]), undefined);
+  assert.deepEqual([...group([legacy, ...rows]).choices.keys()], ids);
   assert.deepEqual([...group(rows).choices.keys()], ids);
   assert.match(group(rows).hint, /库伊.*护身符.*金珠.*帮打/);
   assert.doesNotMatch(group([rows[0]]).hint, /二选一/);

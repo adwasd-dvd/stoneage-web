@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -41,7 +42,7 @@ func TestShinzoJourney(t *testing.T) {
 		var found *entity
 		w.Do(func() {
 			for _, n := range w.floors[f] {
-				if n.npc != nil && n.x == x && n.y == y && slices.Contains(n.npc.Args, "file:king/"+file) {
+				if n.npc != nil && n.x == x && n.y == y && slices.Contains(n.npc.Args, "file:"+file) {
 					found = n
 				}
 			}
@@ -52,7 +53,7 @@ func TestShinzoJourney(t *testing.T) {
 		return found
 	}
 	talk := func(file string, f, x, y int) {
-		n := lookup(file, f, x, y)
+		n := lookup("king/"+file, f, x, y)
 		win, _ := exTalk(w, cl, id, n)
 		if win == nil {
 			t.Fatal(file)
@@ -98,7 +99,7 @@ func TestShinzoJourney(t *testing.T) {
 	if exCount(w, id, 19621) != 1 {
 		t.Fatal("spent before confirmation")
 	}
-	gate := lookup("event69_2", 30606, 29, 9)
+	gate := lookup("king/event69_2", 30606, 29, 9)
 	win, _ := exTalk(w, cl, id, gate)
 	if win == nil || win.Buttons != BtnYesNo {
 		t.Fatal("missing confirmation")
@@ -124,10 +125,64 @@ func TestShinzoJourney(t *testing.T) {
 		t.Fatal("lost bead")
 	}
 
-	// Independent post-battle landing fixture, no simulated reward.
-	w.Do(func() { w.placeOnFloor(w.players[id], 30607, 7, 11, 0) })
+	// Deliberately strong solo fixture. Exercise actual commands and the
+	// post-battle map, not average win rate.
+	boss := lookup("add80/king/event69_5.arg", 30605, 7, 9)
+	w.Do(func() {
+		e := w.players[id]
+		w.rnd = rand.New(rand.NewPCG(1471, 1))
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 3500, 3500, 600, 1400
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+	})
+	cl.take()
+	talkYes(t, w, id, cl, boss)
+	for range 100 {
+		target := -1
+		w.Do(func() {
+			if ft := w.players[id].fight; ft != nil {
+				for _, foe := range ft.b.F {
+					if foe != nil && foe.Enemy() && foe.Alive() {
+						target = foe.Slot
+						break
+					}
+				}
+			}
+		})
+		if target < 0 {
+			break
+		}
+		w.BattleCommand(id, "attack", target, -1)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight != nil || e.floor != 30607 || e.x != 7 || e.y != 11 {
+			t.Errorf("after battle %d %d,%d fight=%v", e.floor, e.x, e.y, e.fight != nil)
+		}
+		gold = e.char.Gold
+	})
+	if t.Failed() {
+		return
+	}
+	king := lookup("add80/king/event69_6", 30607, 7, 9)
+	win, _ = exTalk(w, cl, id, king)
+	if win == nil {
+		t.Fatal("no jade exchange")
+	}
+	exFinish(w, cl, id, king, win)
+	if exCount(w, id, 19622) != 0 || exCount(w, id, 19623) != 1 {
+		t.Fatal("missing jade")
+	}
 	walk(shinzoJade, 30602, 47, 24)
-	if exCount(w, id, 19622) != 1 || exCount(w, id, 19623) != 0 {
-		t.Fatal("walk changed quest items")
+	if exCount(w, id, 19623) != 1 {
+		t.Fatal("lost jade")
+	}
+	talk("event69_4", 30602, 47, 23)
+	w.Do(func() {
+		if !w.players[id].eventNow(70) {
+			t.Error("missing next quest")
+		}
+	})
+	if exCount(w, id, 19623) != 0 {
+		t.Fatal("jade not turned in")
 	}
 }
