@@ -242,7 +242,15 @@ func TestAssistPlanProtocol(t *testing.T) {
 	w.Enter(c, client)
 	id := int(c.ID)
 	w.Do(func() { loadStitchedPilot(t, w) })
-	msg, err := proto.DecodeClient([]byte(`{"t":"AssistPlanReq","parts":["s2-4eb6388c38ef","s2-4345f718b24f"],"action":"preview"}`))
+	catalogReq, err := proto.DecodeClient([]byte(`{"t":"AssistCatalogReq","checkSeq":18}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.AssistCatalogRequest(id, catalogReq.(*proto.AssistCatalogReq).CheckSeq)
+	if catalog, ok := findLast[*proto.AssistCatalog](client.take()); !ok || catalog.CheckSeq != 18 {
+		t.Fatal("missing catalog sequence")
+	}
+	msg, err := proto.DecodeClient([]byte(`{"t":"AssistPlanReq","checkSeq":19,"parts":["s2-4eb6388c38ef","s2-4345f718b24f"],"action":"preview"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +265,7 @@ func TestAssistPlanProtocol(t *testing.T) {
 		return got
 	}
 	preview := send()
-	if preview.Started || preview.Gap != "" || preview.Preview.ID == "" || len(preview.Preview.Chain) != 2 || !slices.Equal(preview.Parts, req.Parts) {
+	if preview.CheckSeq != 19 || preview.Started || preview.Gap != "" || preview.Preview.ID == "" || len(preview.Preview.Chain) != 2 || !slices.Equal(preview.Parts, req.Parts) {
 		t.Fatalf("preview: %+v", preview)
 	}
 	for _, action := range []string{"start", "confirm"} {

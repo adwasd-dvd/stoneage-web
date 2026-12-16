@@ -447,7 +447,7 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 		if e == nil || e.aiActor != nil {
 			return
 		}
-		reply := &proto.AssistPlanResult{}
+		reply := &proto.AssistPlanResult{CheckSeq: req.CheckSeq}
 		previous := e.pendingPlan
 		e.pendingPlan = nil
 		defer e.client.Send(reply)

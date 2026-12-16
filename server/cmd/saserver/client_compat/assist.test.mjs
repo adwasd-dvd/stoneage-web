@@ -1511,16 +1511,16 @@ test("a goal requests its own connector and never starts a stale or declined sug
   let yes = false;
   withConfirm(t, () => yes);
   assist.prepareTarget(target);
-  assist.reportPlan(reply);
-  assert.deepEqual(calls, [{action:"prepare", parts:["goal"]}]);
+  assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq });
+  assert.deepEqual(calls, [{action:"prepare", parts:["goal"], checkSeq:1}]);
   yes = true;
   assist.prepareTarget(target);
   assist.catalogID = "first";
-  assist.reportPlan(reply);
+  assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq });
   assert.equal(calls.length, 2);
   assist.catalogID = "goal";
   assist.prepareTarget(target);
-  assist.reportPlan(reply);
+  assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq });
   assert.deepEqual(calls.at(-1), {action:"confirm", parts:reply.parts, planId:"approved"});
 });
 
@@ -1534,12 +1534,12 @@ test("returning to the hub needs a separate confirmation and rechecks only the s
   let accept = false;
   const prompts = withConfirm(t, () => accept);
   assist.prepareTarget(target);
-  assist.reportPlan(reply);
+  assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq });
   assert.match(prompts[0], /渔村羽毛[\s\S]*7500/);
-  assert.deepEqual(calls,[{action:"hub",parts:["goal"]}]);
+  assert.deepEqual(calls,[{action:"hub",parts:["goal"], checkSeq:1}]);
   accept = true;
   assist.prepareTarget(target);
-  assist.reportPlan(reply);
+  assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq });
   assert.deepEqual(calls.at(-1),{action:"confirm-hub",parts:["goal"],planId:"hub-1"});
   assist.reportPlan({...reply,started:true});
   assist.reportTask({id:"hub-1",state:"done",detail:"到站"});
@@ -1932,12 +1932,12 @@ test("dream cave requires an explicit elder handoff decision in both chain paths
     accepted = false;
     if (auto) assist.prepareTarget(goal);
     else { assist.setFirstPart(first.id); assist.sendPlan(); }
-    assist.reportPlan(reply);
+    assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq });
     if (!auto) assist.sendPlan();
     assert.match(prompts.at(-1), /不停下接任务.*先见之光/);
     assert.equal(calls.length, 1);
     accepted = true;
-    if (auto) { assist.prepareTarget(goal); assist.reportPlan(reply); }
+    if (auto) { assist.prepareTarget(goal); assist.reportPlan({ ...reply, checkSeq: calls.at(-1).checkSeq }); }
     else assist.sendPlan();
     assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "trip" });
   }
@@ -2248,4 +2248,75 @@ test("dark chain explains a pause before departure even when a level is missing"
   assert.equal(assist.startNative(entry), null);
   assert.match(prompts[0], /80 级.*\n启动后会先暂停/);
   assert.doesNotMatch(prompts[0], /可以先出发/);
+});
+
+test("goal checks time out without losing the selection or authorizing a late route", (t) => {
+  const prompts = withConfirm(t, () => true);
+  for (const kind of ["catalog", "start", "return_hub"]) {
+    const { assist } = harness();
+    const target = { id: "goal", title: "去洞口", reason: "起点不符", gaps: [{ kind }] };
+    const calls = [];
+    Object.assign(assist, { catalog: [{ id:"first" }, target], catalogID: target.id,
+      catalogSelect: { value: target.id }, page: "script", message: {} });
+    assist.host.requestCatalog = () => calls.push("catalog");
+    assist.host.planScripts = req => calls.push(req.action);
+    const request = () => kind === "catalog" ? assist.checkTarget(target) : assist.prepareTarget(target);
+    const pending = () => assist.checkingTarget || assist.preparingRoute;
+    const late = (checkSeq) => assist.reportPlan({ checkSeq, ...(kind === "return_hub"
+      ? { parts:["goal"], preview:{ id:"hub-1", steps:["回村"], goldBudget:7500 } }
+      : { parts:["first","goal"], preview:{ id:"approved" } }) });
+    request();
+    pending().until = -1;
+    assist.tick(100);
+    assert.match(assist.message.textContent, /超时.*运行/);
+    assert.ok(!pending());
+    assert.equal(assist.catalogID, target.id);
+    if (kind !== "catalog") late(1);
+    request();
+    if (kind === "catalog") assist.setCatalog([], [], 1);
+    else late(1);
+    assert.equal(pending().checkSeq, 2);
+    assert.equal(assist.catalog[1], target);
+    assert.deepEqual(calls, Array(2).fill(({catalog:"catalog", start:"prepare", return_hub:"hub"})[kind]));
+    pending().until = -1;
+    if (kind !== "catalog") late(2);
+    else assist.tick(101);
+    assert.match(assist.message.textContent, /超时.*运行/);
+    request();
+    assist.message.textContent = "别的提示";
+    pending().until = -1;
+    assist.tick(102);
+    assert.equal(assist.message.textContent, "别的提示");
+    if (kind !== "catalog") {
+      request();
+      assist.expirePreparation(true);
+      assert.match(assist.message.textContent, /目录已刷新.*运行/);
+      late(4);
+      assert.ok(!pending());
+    }
+  }
+  assert.equal(prompts.length, 0);
+});
+
+test("changing characters retires preparation without reusing its sequence", () => {
+  const { assist } = harness();
+  assist.message = {};
+  assist.host.requestCatalog = () => {};
+  const goal = { id: "same" };
+  assist.character("甲");
+  assist.checkTarget(goal);
+  const old = assist.checkingTarget.checkSeq;
+  assist.returningFor = { target: goal.id, route: "hub-1" };
+  assist.character("");
+  assert.equal(assist.checkingTarget, null);
+  assert.equal(assist.returningFor, null);
+  assert.equal(assist.message.textContent, "");
+  assist.character("乙");
+  assist.checkTarget(goal);
+  assert.notEqual(assist.checkingTarget.checkSeq, old);
+  assist.setCatalog([], [], old);
+  assert.ok(assist.checkingTarget);
+  assist.beginPreparation(goal.id, "回村", "hub");
+  assist.character("甲");
+  assert.equal(assist.preparingRoute, null);
 });

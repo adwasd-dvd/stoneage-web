@@ -31,8 +31,8 @@ export interface AddressEntry { slot: number; used: boolean; name: string; level
 export interface PetResult { slot: number; name: string; exp: number; levelUp: number; level: number; }
 
 export interface C2SAssistConfig { t: "AssistConfig"; regularEncounters: boolean; hunt: string; healHP: number; petHP: number; keepMP: number; medicine: boolean; spirits: boolean; waterBreath: boolean; pauseEncounterHP: number; resumeEncounterHP: number; petSwap?: boolean; petSwapHP?: number; petSwapLoyalty?: number; petSwapDown?: boolean; petSwapQuality?: boolean; petSwapRide?: boolean; petSwapOrder?: number[]; separateRideHP?: boolean; rideHP?: number; limitMedicineHP?: boolean; medicineHP?: number; petMedicineHP?: number; limitedHPKey?: string; limitedMPKey?: string; fieldHPKey?: string; fieldMPKey?: string; fieldSpiritKey?: string; }
-export interface C2SAssistPlanReq { t: "AssistPlanReq"; parts: string[]; action: string; planId: string; }
-export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; }
+export interface C2SAssistPlanReq { t: "AssistPlanReq"; parts: string[]; action: string; planId: string; checkSeq: number; }
+export interface C2SAssistCatalogReq { t: "AssistCatalogReq"; checkSeq: number; }
 export interface C2SAssistPartyRecruit { t: "AssistPartyRecruit"; action: string; count: number; purpose: string; residentId: number; }
 export interface C2SAssistHelp { t: "AssistHelp"; pauseId: string; previewId: string; }
 export interface C2SAssistTaskControl { t: "AssistTaskControl"; id: string; action: string; confirmPet: boolean; confirmGold: boolean; confirmTicket: boolean; goldLimit: number; confirmCraft: boolean; confirmRebirth: string; confirmItems: number[]; fillItems: number[]; fillGold: number; startAnyway: boolean; step: number; routeHash: string; }
@@ -98,8 +98,8 @@ export interface C2SLogout { t: "Logout"; }
 export type C2S = C2SAssistConfig | C2SAssistPlanReq | C2SAssistCatalogReq | C2SAssistPartyRecruit | C2SAssistHelp | C2SAssistTaskControl | C2SSetFlags | C2SCardExchange | C2SCardDelete | C2SMailSend | C2SPetMail | C2SFamily | C2SAction | C2SMind | C2STrade | C2SParty | C2SPartyKick | C2SVendor | C2SBattleHelp | C2SStopStayEncounter | C2SBattleDone | C2SBattleDoneSupport | C2SJoinBattle | C2SDuel | C2SRegister | C2SResetPassword | C2SAccountInfoReq | C2SChangePassword | C2SChangeSecret | C2SLogin | C2SSelectLine | C2SCharList | C2SCharCreate | C2SCharDelete | C2SCharEnter | C2SMapReq | C2SNpcListReq | C2SMove | C2STurn | C2STalk | C2SChat | C2SReturnHome | C2SBattleCommand | C2SBattlePetCommand | C2SPetState | C2SPetRename | C2SPetDrop | C2SPetRide | C2SItemMove | C2SPetItemEquip | C2SPetSkillUse | C2SItemUse | C2SProfessionFieldUse | C2SMagicUse | C2SItemDrop | C2SGoldDrop | C2SPickUp | C2SStatUp | C2SNpcWindowReply | C2SPing | C2SGmCommand | C2SGmListReq | C2SQuestReq | C2SGmDetailReq | C2SLogout;
 export type C2SType = C2S["t"];
 
-export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; }
-export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; handoffs: AssistHandoff[]; }
+export interface S2CAssistPlanResult { t: "AssistPlanResult"; parts: string[]; preview: AssistScript; gap: string; started: boolean; checkSeq: number; }
+export interface S2CAssistCatalog { t: "AssistCatalog"; scripts: AssistScript[]; handoffs: AssistHandoff[]; checkSeq: number; }
 export interface S2CAssistHelpStatus { t: "AssistHelpStatus"; pauseId: string; state: string; detail: string; previewId: string; }
 export interface S2CAssistTaskStatus { t: "AssistTaskStatus"; protectPoint: boolean; helpId: string; id: string; title: string; state: string; detail: string; ticket: string; pauseKind: string; resume: string; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; step: number; route: boolean; routeHash: string; }
 export interface S2CAssistHuntState { t: "AssistHuntState"; reason: string; }
@@ -202,8 +202,8 @@ const SCHEMA: Record<string, [string, string][]> = {
   QuestEntry: [["id","i"],["name","s"],["state","s"],["hint","s"]],
   AddressEntry: [["slot","i"],["used","b"],["name","s"],["level","i"],["dp","i"],["online","i"],["face","i"],["trans","i"]],
   PetResult: [["slot","i"],["name","s"],["exp","i"],["levelUp","i"],["level","i"]],
-  AssistPlanResult: [["parts","a"],["preview","T:AssistScript"],["gap","s"],["started","b"]],
-  AssistCatalog: [["scripts","A:AssistScript"],["handoffs","A:AssistHandoff"]],
+  AssistPlanResult: [["parts","a"],["preview","T:AssistScript"],["gap","s"],["started","b"],["checkSeq","i"]],
+  AssistCatalog: [["scripts","A:AssistScript"],["handoffs","A:AssistHandoff"],["checkSeq","i"]],
   AssistHelpStatus: [["pauseId","s"],["state","s"],["detail","s"],["previewId","s"]],
   AssistTaskStatus: [["protectPoint","b"],["helpId","s"],["id","s"],["title","s"],["state","s"],["detail","s"],["ticket","s"],["pauseKind","s"],["resume","s"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["step","i"],["route","b"],["routeHash","s"]],
   AssistHuntState: [["reason","s"]],

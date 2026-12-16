@@ -1371,18 +1371,37 @@ export class FieldAssist {
     if (id === "party" || id === "player") this.renderDetails();
   }
 
+  preparationSeq = 0;
+
+  beginPreparation(id, message, route = "") {
+    const pending = { id, message, checkSeq: ++this.preparationSeq, until: performance.now() + 8000, hub: route === "hub" };
+    this.checkingTarget = route ? null : pending;
+    this.preparingRoute = route ? pending : null;
+    this.message.textContent = message;
+  }
+
+  expirePreparation(refresh = false) {
+    const pending = this.checkingTarget || this.preparingRoute;
+    if (!pending) return;
+    const expired = performance.now() > pending.until;
+    if (!expired && !(refresh && this.preparingRoute)) return;
+    this.checkingTarget = this.preparingRoute = null;
+    if (this.message?.textContent !== pending.message) return;
+    this.message.textContent = this.page === "script" && this.catalogID === pending.id &&
+      this.catalogSelect.value === pending.id && !this.run && !this.serverTask
+      ? (expired ? "准备检查超时" : "目录已刷新，路线检查已取消") + "。请再点运行重试。" : "";
+  }
+
   checkTarget(chosen) {
     if (!this.host.requestCatalog) return this.prepareTarget(chosen);
-    this.checkingTarget = { id: chosen.id, until: performance.now() + 8000 };
-    this.message.textContent = "正在核对背包和任务进度…";
-    this.host.requestCatalog();
+    this.beginPreparation(chosen.id, "正在核对背包和任务进度…");
+    this.host.requestCatalog(this.checkingTarget.checkSeq);
   }
 
   prepareTarget(chosen) {
     if (chosen.gaps?.some((g) => g.kind === "return_hub") && this.host.planScripts) {
-      this.preparingRoute = { id: chosen.id, hub: true, until: performance.now() + 8000 };
-      this.message.textContent = "正在核对回村方式和费用…";
-      this.host.planScripts({ action: "hub", parts: [chosen.id] });
+      this.beginPreparation(chosen.id, "正在核对回村方式和费用…", "hub");
+      this.host.planScripts({ action: "hub", parts: [chosen.id], checkSeq: this.preparingRoute.checkSeq });
       return;
     }
     if (chosen.fillItems?.length) return this.startNative(chosen, true);
@@ -1393,9 +1412,8 @@ export class FieldAssist {
     if (chosen.startAnyway) return this.startNative(chosen);
     const text = preparationText(chosen);
     if (chosen.gaps?.some((g) => g.kind === "start") && this.host.planScripts) {
-      this.preparingRoute = { id: chosen.id, until: performance.now() + 8000 };
-      this.message.textContent = "正在查找能接到起点的路线…";
-      this.host.planScripts({ action: "prepare", parts: [chosen.id] });
+      this.beginPreparation(chosen.id, "正在查找能接到起点的路线…", "prepare");
+      this.host.planScripts({ action: "prepare", parts: [chosen.id], checkSeq: this.preparingRoute.checkSeq });
       return;
     }
     alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
@@ -1529,7 +1547,9 @@ export class FieldAssist {
     this.host.planScripts({ parts, action: planId ? "confirm" : "preview", ...(planId ? { planId } : {}) });
   }
 
-  reportPlan({ parts, gap, preview, started }) {
+  reportPlan({ parts, gap, preview, started, checkSeq }) {
+    this.expirePreparation();
+    if (checkSeq && this.preparingRoute?.checkSeq !== checkSeq) return;
     const trip = this.returningFor;
     if (trip && parts?.length === 1 && parts[0] === trip.target && preview?.id === trip.route) {
       if (!started) {
@@ -1539,11 +1559,11 @@ export class FieldAssist {
       return;
     }
     const search = this.preparingRoute;
-    if (search && parts?.at(-1) === search.id) {
+    if (search && checkSeq === search.checkSeq && parts?.at(-1) === search.id) {
       this.preparingRoute = null;
       const target = this.catalog.find((e) => e.id === search.id);
       if (!target || this.catalogID !== search.id || this.catalogSelect.value !== search.id ||
-          this.page !== "script" || this.panel?.hidden || this.run || this.serverTask || performance.now() > search.until) return;
+          this.page !== "script" || this.panel?.hidden || this.run || this.serverTask) return;
       this.message.textContent = "";
       if (search.hub) {
         if (gap || parts.length !== 1 || !preview?.id?.startsWith("hub-") || !preview.steps?.length) {
@@ -1585,9 +1605,8 @@ export class FieldAssist {
     this.renderPlan();
   }
 
-  setCatalog(entries, handoffs = []) {
-    const checking = this.checkingTarget;
-    this.checkingTarget = this.preparingRoute = null;
+  setCatalog(entries, handoffs = [], checkSeq) {
+    if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
     this.catalog = entries;
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -1611,12 +1630,17 @@ export class FieldAssist {
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
     this.renderCatalog();
-    if (checking && this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask) {
-      this.message.textContent = "";
-      const target = entries.find((e) => e.id === checking.id);
-      if (target?.native && this.catalogID === checking.id && this.catalogSelect.value === checking.id &&
-          performance.now() <= checking.until) this.prepareTarget(target);
-    }
+    this.expirePreparation(true);
+    const checking = this.checkingTarget;
+    if (!checking) return;
+    const selected = this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask &&
+      this.catalogID === checking.id && this.catalogSelect.value === checking.id;
+    // An ordinary refresh can update the options but cannot authorize preparation.
+    if (!checkSeq && selected) return;
+    this.checkingTarget = null;
+    if (this.message.textContent === checking.message) this.message.textContent = "";
+    const target = entries.find((e) => e.id === checking.id);
+    if (checkSeq && selected && target?.native) this.prepareTarget(target);
   }
 
   // Select by the catalog ID for both manual choice and recommendations.
@@ -1822,11 +1846,11 @@ export class FieldAssist {
       if (trip && message.id === trip.route) {
         this.returningFor = null;
         if (message.state === "done" && this.catalogID === trip.target && this.page === "script" && !this.panel?.hidden) {
-          this.checkingTarget = { id: trip.target, until: performance.now() + 8000 };
+          this.beginPreparation(trip.target, "正在核对背包和任务进度…");
         }
       }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
-      if (this.page === "script") this.host.requestCatalog?.();
+      if (this.page === "script") this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
     this.render();
   }
@@ -2405,6 +2429,8 @@ export class FieldAssist {
     this.useChooser = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
+    this.checkingTarget = this.preparingRoute = this.returningFor = null;
+    if (this.message) this.message.textContent = "";
     this.catalogID = undefined;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
@@ -2936,6 +2962,7 @@ export class FieldAssist {
   }
 
   tick(now) {
+    this.expirePreparation();
     if (!this.drops || this.run?.dropQueue !== this.drops) this.tickDrops(now);
     this.tickEquip();
     const run = this.run;
