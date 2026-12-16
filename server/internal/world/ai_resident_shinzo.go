@@ -79,14 +79,24 @@ func (w *World) shinzoLeg(e *entity) string {
 			return ""
 		}
 		if _, item := w.playerHeldFeather(e, 5000); item == nil {
+			// An active quest without a ticket may be a return after a paid
+			// crossing. Only a fresh acceptance can authorize a new purchase.
+			if active && !w.now().Before(r.shinzoFareUntil) {
+				return ""
+			}
 			offer := w.playerFeatherOffer(e, 5000)
 			if w.freeBagSlots(e) == 0 || offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
 				return ""
 			}
 		}
 		// Do not spend a ticket on a missing route or an unsafe solo fight.
-		for _, key := range []string{shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade} {
+		for _, key := range []string{shinzoStart, shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade} {
 			if !w.residentSharedAssistProgram(w.importedAssistRoutes[key].program) {
+				return ""
+			}
+		}
+		for floor := range shinzoContacts {
+			if w.shinzoNPC(floor) == nil {
 				return ""
 			}
 		}
@@ -168,6 +178,7 @@ func (w *World) stepShinzo(e *entity) bool {
 func (w *World) advanceShinzo(e *entity, id string) bool {
 	d := w.importedAssistRoutes[id]
 	if id == shinzoFlight {
+		e.aiActor.resident.shinzoFareUntil = time.Time{}
 		return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil)
 	}
 	if !w.residentSharedAssistProgram(d.program) {
@@ -247,8 +258,12 @@ func (w *World) talkShinzo(e, n *entity) bool {
 	if floor == 30605 {
 		return e.fight != nil
 	}
-	if floor == 2000 && e.eventNow(69) ||
-		floor == 30600 && w.hasItem(e, 19621) ||
+	if floor == 2000 && e.eventNow(69) {
+		e.aiActor.resident.shinzoFareUntil = w.now().Add(time.Minute)
+		w.saveAIActor(e)
+		return true
+	}
+	if floor == 30600 && w.hasItem(e, 19621) ||
 		floor == 30606 && e.floor == 30601 && !w.hasItem(e, 19621) ||
 		floor == 30602 && (w.hasItem(e, 19622) || e.eventNow(70)) ||
 		floor == 30607 && w.hasItem(e, 19623) && !w.hasItem(e, 19622) {

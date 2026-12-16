@@ -17,6 +17,7 @@ const (
 )
 
 type aiResident struct {
+	shinzoFareUntil time.Time // single-use permission from a fresh acceptance, never persisted
 	experienceDraft *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)

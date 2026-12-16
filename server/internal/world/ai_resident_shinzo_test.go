@@ -87,6 +87,15 @@ func TestResidentShinzo(t *testing.T) {
 			t.Error("unsafe departure")
 		}
 		e.char = strong
+		gate := w.shinzoNPC(30606)
+		orig := gate.npc
+		replacement := *orig
+		replacement.Arg += "|MONEY:1"
+		gate.npc = &replacement
+		if w.shinzoLeg(e) != "" {
+			t.Error("should not depart with a changed gate")
+		}
+		gate.npc = orig
 		if w.stepShinzo(e) {
 			t.Error("no intent")
 		}
@@ -128,9 +137,24 @@ func TestResidentShinzo(t *testing.T) {
 	if !e.eventNow(69) || next.shinzoLeg(e) != shinzoFlight || next.residentQuestFeatherCount(e, fordeFeather) != 1 {
 		t.Fatalf("rejoin active=%v leg=%s tickets=%d position=%d %d,%d gold=%d returning=%v busy=%v low=%v cd=%v", e.eventNow(69), next.shinzoLeg(e), next.residentQuestFeatherCount(e, fordeFeather), e.floor, e.x, e.y, e.char.Gold, e.aiActor.resident.returning, e.busy(), next.belowEncounterHP(e, 65), e.aiActor.resident.nextPetQuest.Sub(now))
 	}
+	// A return to the village with event 69 but no ticket must not
+	// purchase again, even with plenty of money and a free bag slot.
+	slot, held := next.playerHeldFeather(e, 5000)
+	if held == nil {
+		t.Fatal("missing held feather")
+	}
+	e.inv[slot] = nil
+	if next.shinzoLeg(e) != "" || e.char.Gold != gold-cost {
+		t.Fatal("repeat purchase allowed")
+	}
+	e.inv[slot] = held
 	var fought bool
+	expected := gold - cost
 	for range 3000 {
 		if e.fight != nil {
+			if e.char.Gold != expected {
+				t.Fatal("unexpected travel expense")
+			}
 			fought = true
 			for i := 0; i < 100 && e.fight != nil; i++ {
 				now = now.Add(time.Second)
@@ -138,6 +162,7 @@ func TestResidentShinzo(t *testing.T) {
 				next.aiBattleCommands(e)
 				next.resolveTurn(room)
 			}
+			expected = e.char.Gold // native combat rewards may change the balance
 			if e.floor != 30607 {
 				t.Fatalf("battle ended at %d", e.floor)
 			}
@@ -148,7 +173,7 @@ func TestResidentShinzo(t *testing.T) {
 		if !advance(next) {
 			return
 		}
-		if !fought && e.char.Gold != gold-cost {
+		if e.char.Gold != expected {
 			t.Fatal("double charged")
 		}
 	}
