@@ -609,3 +609,56 @@ func TestSixthCatalogPreparation(t *testing.T) {
 	w.Do(func() { e := w.players[id]; e.char.Trans = 4; setFlag(&e.char.EndEvents, 63, false) })
 	check(false, []string{shardWarning}, []string{"六转准备", "16/15"})
 }
+
+func TestResidentFifthRebirthPreparesRemainingGuardianSlots(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 60, 50)
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 4, 62668
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		for i, kind := range []int{693, 694, 903, 94} {
+			for _, enemy := range game.Battle.Enemies {
+				if enemy.TempNo == kind {
+					e.pets.Pets[i] = w.petFromEnemy(enemy)
+					break
+				}
+			}
+			if e.pets.Pets[i] == nil || e.pets.Pets[i].TempNo != kind {
+				t.Errorf("missing pet %d", kind)
+				return
+			}
+			e.pets.Pets[i].Owner = e.char.ID
+		}
+		e.pets.Pets[4] = nil
+		e.pets.Battle, e.pets.Ride = 2, -1
+		if !strings.Contains(w.darkChainEntry(e).Purpose, "请再腾出 1 个宠物空位") {
+			t.Error("human guide missing remaining slot")
+		}
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		if w.prepareResidentGuardianSlot(e) || e.floor != fishingOutskirts {
+			t.Error("unnecessary recall")
+		}
+		clerk := w.residentPetStorageClerk(e)
+		w.placeOnFloor(e, clerk.floor, clerk.x+1, clerk.y, 0)
+		e.pets.Standby = 1 << 3
+		if w.prepareResidentGuardianSlot(e) {
+			t.Error("standby pet selected")
+		}
+		e.pets.Standby = 0
+		before := e.char.Gold
+		if !w.prepareResidentGuardianSlot(e) || e.pets.freeCount() != 2 || e.pets.Pool[0] == nil || e.pets.Pool[0].TempNo != 94 || e.char.Gold >= before {
+			t.Error("did not store only idle pet for remaining guardians")
+			return
+		}
+		after := e.char.Gold
+		if w.prepareResidentGuardianSlot(e) || e.char.Gold != after || residentMissingRebirthGuardian(e) != 695 || strings.Contains(w.darkChainEntry(e).Purpose, "请再腾出") {
+			t.Error("incorrect remaining preparation")
+		}
+	})
+}
