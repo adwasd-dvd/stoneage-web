@@ -25,16 +25,17 @@ func loadQuestChainGame(t *testing.T) (*Game, string) {
 }
 
 func TestRestoreQuestChainSources(t *testing.T) {
-	checkQuestChainRestore(t, false)
+	g, pack := loadQuestChainGame(t)
+	checkQuestChainRestore(t, g, pack, false)
 }
 
 func TestRestoreQuestChainSourcesFullDropsWithIngredient(t *testing.T) {
-	checkQuestChainRestore(t, true)
+	g, pack := loadQuestChainGame(t)
+	checkQuestChainRestore(t, g, pack, true)
 }
 
-func checkQuestChainRestore(t *testing.T, fullWithIngredient bool) {
+func checkQuestChainRestore(t *testing.T, g *Game, pack string, fullWithIngredient bool) {
 	t.Helper()
-	g, pack := loadQuestChainGame(t)
 	gives := func(floor int, name, field, item string) bool {
 		for _, n := range g.NPCs[floor] {
 			if n.Name == name && Implemented[n.Function] && strings.Contains(n.Arg, field+":"+item) {
@@ -295,6 +296,25 @@ func TestRestoreQuestChainSourcesMismatchedDrop(t *testing.T) {
 	changed.Image++
 	g.Items[1571] = &changed
 	checkQuestChainRejection(t, g, pack, "敌人 540 的掉落 1571 与参考包对不上")
+}
+
+func TestRestoreQuestChainSourcesMissingLastGroupEnemy(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// Group 1342 still has enemy 2555, but its first weighted slot is missing.
+	if g.Battle.Enemies[2551] == nil || g.Battle.Enemies[2555] == nil {
+		t.Fatal("expected both enemies in the last group before removal")
+	}
+	missing := g.Battle.Enemies[2551]
+	delete(g.Battle.Enemies, 2551)
+	checkQuestChainRejection(t, g, pack, "遇敌组 1342 的敌人本服没有")
+	if g.Battle.Enemies[2551] != nil {
+		t.Fatal("missing enemy 2551 installed despite rejection")
+	}
+
+	// Repair only the missing slot. Retry on the rejected instance so a
+	// partial installation or a stale failure cannot hide behind a reload.
+	g.Battle.Enemies[2551] = missing
+	checkQuestChainRestore(t, g, pack, false)
 }
 
 func TestRestoreQuestChainSourcesMismatchedGroupEnemyLevel(t *testing.T) {
