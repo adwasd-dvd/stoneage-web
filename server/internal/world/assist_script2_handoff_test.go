@@ -320,3 +320,36 @@ func TestScript2ManualGateJourney(t *testing.T) {
 		})
 	}
 }
+
+func TestSigTrialLaterCatalog(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		path = "../activities/imports/script2-pilot.json"
+	}
+	w, _, pid, _, _ := gapPlayer(t, "sig-catalog")
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		d := w.importedAssistRoutes[sigWalk]
+		if d.program == nil || len(d.program.Segments) != 3 || d.program.Contract == nil {
+			t.Error("missing Sig composite")
+			return
+		}
+		e := w.players[pid]
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventDone(83)
+		e.setEventNow(174)
+		w.giveDrops(e, []int{19714, 19701, 2414}, nil)
+		for range 2 {
+			entry := w.playerTrainingEntry(e, d)
+			if entry.Progress == "" || len(entry.Steps) != 0 || len(entry.Chain) != 0 || !strings.Contains(entry.Purpose, "60045") || !strings.Contains(entry.Purpose, "收走") || strings.Contains(entry.Purpose, "继续") {
+				t.Errorf("obsolete gate or unsafe hint: %+v", entry)
+			}
+			e.setEventDone(82)
+		}
+	})
+}

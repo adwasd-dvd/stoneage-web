@@ -142,6 +142,18 @@ func (w *World) residentRadishReady(e *entity) bool {
 // The first two exchanges in event83_1a destroy quest items before the
 // feeding branches are reached. Read the bag only, never discard for a player.
 func (w *World) sigPreparation(e *entity) string {
+	hint := w.sigPreparationStage(e)
+	if w.hasItem(e, 2414) {
+		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+			if w.hasItem(e, id) {
+				return "注意：带着贝壳和铲子、普通白萝卜或红萝卜中的任一件与里拉拉交谈，可能被收走任务物品。" + hint
+			}
+		}
+	}
+	return hint
+}
+
+func (w *World) sigPreparationStage(e *entity) string {
 	if w.hasItem(e, 19715) {
 		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换或喂食。"
 	}

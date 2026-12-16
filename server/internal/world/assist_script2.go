@@ -294,6 +294,14 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	w.describeSealArmour(e, entry)
 	w.describeSky(e, entry)
 	w.describeSig(e, entry)
+	// Later zoo stages no longer use the original three-part gate contract.
+	if (p.ID == sigWalk || p.ID == sigMaze || p.ID == sigReturn) && w.sigGatePast(e) {
+		if entry.Reason != "" {
+			entry.Reason = "当前为后续剧情，请按进度提示操作"
+		}
+		entry.Maps = nil
+		return
+	}
 	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
 		entry.Reason, entry.StartAnyway = warning, true
 	}
@@ -325,7 +333,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		entry.StartAnyway = false
 		return
 	}
-	if gate, ok := script2Handoffs[p.ID]; ok && !(p.ID == sigWalk && w.sigGatePast(e)) {
+	if gate, ok := script2Handoffs[p.ID]; ok {
 		entry.Purpose += fmt.Sprintf(" 到%s处需亲自对话，过关后点「继续」。", gate.name)
 	}
 	if missing := w.contractShortfalls(e, playerScriptRequirements(e, p)); len(missing) > 0 && entry.Reason == "" {

@@ -601,9 +601,13 @@ const manualGateRoutes = new Map([
     "已在地下通道前三层可从当前层续走到席格。若刚通过少年对话，要续走请用原脚本。"]],
 ]);
 
-export function manualGateHint(row) {
+function pastSigGate(row) {
   // A later Sig stage has its own instructions and no gate walk to resume.
-  if ((row.id === "s2-e1fb0e978102" || row.id === "s2-e1fb0e978102-walk828") && row.progress && !row.steps?.length) return "";
+  return (row.id === "s2-e1fb0e978102" || row.id === "s2-e1fb0e978102-walk828") && row.progress && !row.steps?.length;
+}
+
+export function manualGateHint(row) {
+  if (pastSigGate(row)) return "";
   return manualGateRoutes.get(row.id)?.[1] ?? "";
 }
 
@@ -906,6 +910,7 @@ function inFolder(entry, group) {
 }
 
 function scriptLabel(entry) {
+  if (pastSigGate(entry)) return "伊甸地下通道 · 席格后续进度";
   if (entry.category === "素材" && entry.steps?.at(-1) === "抵达指定遇敌区，完成 10 场野怪胜利") {
     return entry.title + "（到站自动战斗至 10 胜）";
   }
