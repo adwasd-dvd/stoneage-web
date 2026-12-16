@@ -306,6 +306,11 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		return
 	}
 	n := w.mineNPC(e, x, y, mengNPCs[[3]int{e.floor, x, y}])
+	// The reference event12 says 风之竖琴 instead of 风的竖琴 in
+	// a separate quest. Pin both files without relaxing the exchange.
+	if n == nil && e.floor == 11107 && x == 24 && y == 6 && id == 12 {
+		n = w.mineNPC(e, x, y, "6853b6ab3725abdd74c3a5022fb37af730118e954a6242ecd3de1a157050cb9c")
+	}
 	if n == nil {
 		stop("请核对梦德任务人物")
 		return

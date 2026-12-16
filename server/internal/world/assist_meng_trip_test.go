@@ -3,6 +3,7 @@ package world
 import (
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +12,8 @@ import (
 )
 
 func TestMengTrip(t *testing.T) {
-	for _, ai := range []bool{false, true} {
+	for _, tc := range []struct{ ai, original bool }{{false, false}, {true, false}, {false, true}} {
+		ai := tc.ai
 		w, db, _ := setup(t)
 		gemLibrary(t, w)
 		c := newChar(t, db, "traveller", 2000, 64, 58)
@@ -19,6 +21,20 @@ func TestMengTrip(t *testing.T) {
 		w.Enter(c, &fakeClient{})
 		w.Do(func() {
 			e := w.players[id]
+			if tc.original {
+				n := w.mineNPC(&entity{floor: 11107}, 24, 6, mengNPCs[[3]int{11107, 24, 6}])
+				if n == nil {
+					t.Error("missing 8801 chief")
+					return
+				}
+				copyNPC := *n.npc
+				copyNPC.Arg = strings.Replace(copyNPC.Arg, "风的竖琴", "风之竖琴", 1)
+				if copyNPC.Arg == n.npc.Arg {
+					t.Error("chief line not found")
+					return
+				}
+				n.npc = &copyNPC
+			}
 			if ai {
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 					t.Error(err)
