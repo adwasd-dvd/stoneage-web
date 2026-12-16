@@ -57,6 +57,17 @@ func TestResidentFreightDoorWindow(t *testing.T) {
 					if !w.residentFreightScriptReady(e) {
 						t.Error("rejected pickup when the door opens just before expiry")
 					}
+					// A pending pickup keeps its original deadline even on a later tick.
+					r.script = &residentScriptRun{entryID: residentFreightScript.ID, entryAt: now.Add(-time.Nanosecond)}
+					now = now.Add(time.Minute)
+					if acted, reason := w.tryResidentFreightPickup(e, true); acted || reason != "揽货时限内货站不会开门" || e.char.Gold != gold || e.floor != floor || e.x != x || e.y != y {
+						t.Errorf("delayed pickup extended original window: acted=%v reason=%q", acted, reason)
+					}
+					r.script.entryAt = r.script.entryAt.Add(time.Nanosecond)
+					if source, _, _, reason := w.residentPickupOffer(e, true); source != &fishingFreight {
+						t.Errorf("pending pickup with opening before expiry rejected: %q", reason)
+					}
+					r.script = nil
 					now = time.Unix(saEra+3600, 0)
 					if !w.residentFreightScriptReady(e) || w.waitFreightDoor(e, &fishingFreight) {
 						t.Error("distant pickup must be offered near opening without waiting in place")
