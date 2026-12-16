@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -185,8 +186,9 @@ func TestEdenRadishPreparation(t *testing.T) {
 			ids  []int
 			want string
 		}{
-			{nil, "12093"}, {[]int{19702}, "不能换"}, {[]int{19703, 12093}, "材料已齐"},
-			{[]int{19704, 19701, 2414}, "先别"}, {[]int{19711, 12090, 2414}, "先别"}, {[]int{19704}, "贝壳"},
+			{[]int{19704, 19713, 2414}, "多根"}, {[]int{19704, 19713, 2414, 19717}, "多根"}, {[]int{19715, 12093, 19703}, "不要再次"}, {[]int{19703, 19703}, "多根"},
+			{nil, "12093"}, {[]int{19702}, "移出背包再挖"}, {[]int{19703, 12093}, "材料已齐"},
+			{[]int{19704, 19701, 2414}, "丢弃即消失"}, {[]int{19711, 12090, 2414}, "先别"}, {[]int{19704}, "贝壳"},
 			{[]int{19704, 2414}, "啦啦"}, {[]int{19711, 2414}, "项圈"}, {[]int{19711, 2414, 19716}, "啦啦"},
 			{[]int{19713, 2414}, "黑色的服"}, {[]int{19713, 2414, 19717}, "啦啦"}, {[]int{19714, 19701}, "已备好"},
 		} {
@@ -194,7 +196,7 @@ func TestEdenRadishPreparation(t *testing.T) {
 				e.inv[i] = nil
 			}
 			for i, id := range tc.ids {
-				e.inv[i] = w.newItem(g.Items[id])
+				e.inv[i+data.EquipSlots] = w.newItem(g.Items[id])
 			}
 			gate := proto.AssistScript{ID: sigWalk}
 			w.describeSig(e, &gate)
@@ -208,6 +210,13 @@ func TestEdenRadishPreparation(t *testing.T) {
 					t.Errorf("consumed %d", id)
 				}
 			}
+		}
+		e.setEventDone(83)
+		e.setEventNow(174)
+		report := proto.AssistScript{ID: sigWalk}
+		w.describeSig(e, &report)
+		if !strings.Contains(report.Purpose, "60045") || strings.Contains(report.Purpose, "19714") {
+			t.Error(report.Purpose)
 		}
 		back := proto.AssistScript{ID: sigReturn}
 		w.describeSig(e, &back)

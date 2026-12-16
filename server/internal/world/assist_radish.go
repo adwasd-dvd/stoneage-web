@@ -142,22 +142,35 @@ func (w *World) residentRadishReady(e *entity) bool {
 // The first two exchanges in event83_1a destroy quest items before the
 // feeding branches are reached. Read the bag only, never discard for a player.
 func (w *World) sigPreparation(e *entity) string {
-	if e.eventDone(83) || e.eventDone(82) {
+	if e.eventDone(82) {
 		return ""
 	}
-	if !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || !e.eventNow(83) {
+	if !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || (!e.eventNow(83) && !e.eventDone(83)) {
 		return "请先接到寻找拉斯基的委托。"
 	}
-	if w.hasItem(e, sigRadish) {
-		return "过门用的白萝卜已备好，不必再喂里拉拉。"
+	if w.hasItem(e, 19715) {
+		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换或喂食。"
 	}
-	for id := 19704; id < sigRadish; id++ {
-		if !w.hasItem(e, id) {
+	id := 0
+	for _, it := range e.inv {
+		if it == nil || it.ID < 19702 || it.ID > sigRadish {
 			continue
 		}
-		for _, extra := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+		if id != 0 || it.Pile > 1 {
+			return "有多根白萝卜，先别交付或喂食，可能同时损失多根。请先核对并保留当前进度。"
+		}
+		id = it.ID
+	}
+	if id == sigRadish {
+		return "过门用的白萝卜已备好，不必再喂里拉拉。"
+	}
+	if id >= 19704 {
+		if w.hasItem(e, gardenerShovel) {
+			return fmt.Sprintf("先别找里拉拉！保留当前白萝卜（%d）。伯特的铲子不能寄存，确认不再挖取后可手动丢弃铲子，丢弃即消失。处理后重新打开脚本页核对。", id)
+		}
+		for extra := 12090; extra <= 12093; extra++ {
 			if w.hasItem(e, extra) {
-				return "先别找里拉拉！请自行收好伯特的铲子、普通白萝卜和红萝卜，否则可能损失任务道具。"
+				return "先别找里拉拉！请先把红萝卜移出背包，否则可能损失任务道具。"
 			}
 		}
 		if !w.hasItem(e, 2414) {
@@ -169,15 +182,15 @@ func (w *World) sigPreparation(e *entity) string {
 		if id == 19713 && !w.hasItem(e, 19717) {
 			return "下一步先打不良少年，拿到黑色的服（19717）再找里拉拉。"
 		}
-		return fmt.Sprintf("当前白萝卜编号 %d。找会移动的里拉拉说「啦啦」，每次喂完再看进度，直到编号 19714。", id)
+		return fmt.Sprintf("当前白萝卜编号 %d。找会移动的里拉拉说「啦啦」，每次喂完重新打开脚本页查看进度，直到编号 19714。", id)
 	}
 	const exchange = "用白萝卜（19703）和柯奥产的红萝卜（12093）找园丁说「啦啦」，换上等白萝卜。"
-	const risk = "喂里拉拉前先收好铲子和多余萝卜，以免损失道具。"
+	const risk = "换完先别喂里拉拉，请重新打开脚本页核对铲子和多余萝卜。"
 	if w.hasItem(e, 19703) && w.hasItem(e, 12093) {
 		return "材料已齐。" + exchange + risk
 	}
 	if w.hasItem(e, 19702) && !w.hasItem(e, 19703) {
-		return "这根白萝卜（19702）不能换。" + exchange + risk
+		return "这根白萝卜（19702）不能换。先把它移出背包再挖，保留铲子，目标是白萝卜（19703）。不要拿去喂里拉拉。"
 	}
 	return exchange + risk
 }
