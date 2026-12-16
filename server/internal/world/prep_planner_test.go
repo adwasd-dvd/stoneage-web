@@ -1170,6 +1170,7 @@ func TestResidentVillageCheckoutCheckpoint(t *testing.T) {
 		e.inv = &inventory{}
 		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2414])
 		e.setEventNow(2)
+		e.setEventDone(4) // Leave the unrelated adult rite out of the scheduling decision.
 		r.nextGearSupply = now.Add(time.Hour)
 		quest := &residentHeroIslandEntryScript
 		w.aiActors.scripts[quest.ID] = quest
