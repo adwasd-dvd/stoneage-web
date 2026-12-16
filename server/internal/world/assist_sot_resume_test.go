@@ -81,6 +81,7 @@ func TestSOTDOutdoor(t *testing.T) {
 				w.addItem(e.inv, w.newItem(g.Items[id]))
 			}
 			w.itemsChanged(e)
+			phase := "departure"
 			tick := func() {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
@@ -98,7 +99,7 @@ func TestSOTDOutdoor(t *testing.T) {
 						t.Logf("encounter %s on %d (%d,%d) active=%s", name, e.floor, e.x, e.y, e.aiActor.resident.lastScript)
 						floor := e.floor
 						resolveSOTFight(w, e, true)
-						if e.fight != nil || e.floor != floor || e.char.HP == 0 || countItem(e, stone) != 1 {
+						if e.fight != nil || e.floor != floor || e.char.HP == 0 || e.aiActor.resident.defeats > 0 || countItem(e, stone) != 1 {
 							t.Fatal("encounter interrupted route")
 						}
 					}
@@ -107,6 +108,10 @@ func TestSOTDOutdoor(t *testing.T) {
 					w.advanceAssistTask(e, task)
 				}
 				w.stepAIResident(e)
+				if tc.id == sotDMine && e.aiActor.resident.lastScript != "" && e.aiActor.resident.lastScript != tc.id {
+					a, v := w.residentSOT(e)
+					t.Fatalf("diverted phase=%s at %d (%d,%d) script=%s flags=%s/%s offer=%s value=%f mine=%t resumed=%+v", phase, e.floor, e.x, e.y, e.aiActor.resident.lastScript, e.char.EndEvents, e.char.NowEvents, a.ID, v, w.sotMineReady(e), w.aiActors.scriptResume)
+				}
 			}
 			active := func() bool {
 				r := e.aiActor.resident
@@ -165,6 +170,7 @@ func TestSOTDOutdoor(t *testing.T) {
 			if cp == nil || cp.Program != tc.id || cp.Floor != 100 {
 				t.Fatalf("checkpoint absent after pause=%t", tc.pause)
 			}
+			phase = "resume"
 			w.startAIResident(p)
 			e = p.entity
 			if e == nil {
