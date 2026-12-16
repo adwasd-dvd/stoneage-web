@@ -583,6 +583,10 @@ const gemWalkLabels = new Map([
   ["s2-ff933a40e9ef-p1282", "备选 · 达那到巫女"],
 ]);
 function classicWalkLabel(id) {
+  if (id === "s2-465b06ba6ae5-p968") return "梦德洞窟 · ② 柯尔克村姑接任务或领最后谢礼";
+  if (id === "s2-465b06ba6ae5") return "梦德洞窟 · ⑥ 卡坦年轻人接任务或还保护石";
+  if (id === "s2-465b06ba6ae5-p435") return "梦德洞窟 · ⑧ 沙漠找盗贼说暗语";
+  if (id === "assa-7354434cde9a") return "梦德洞窟 · 备选旧路线，卡坦到族长前";
   if (gemWalkLabels.has(id)) return "四宝玉 · " + gemWalkLabels.get(id);
   if (id === "s2-b8d9ced18240") return "萨顿家秘药 · ④ 三层找铁壁的小守";
   if (id === "s2-b8d9ced18240-p590") return "萨顿家秘药 · ⑥ 五层找疾风的咪雅";
@@ -684,7 +688,9 @@ const taskGroups = [
       "assa-ef0461910e30", "s2-44976d419fdf-walk828", "s2-a30de9367608"],
     hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
-  { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
+  { title: "梦德洞窟", aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
+    routes: ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local", "assa-7354434cde9a"],
+    hint: "30 级并完成成人仪式，建议留 4 格。先后找柯尔克村姑、霍特尔村姑和卡坦年轻人接委托。愿藏桥手动过。面对盗贼说「在卡坦有梦德」，进基地后到七层挑战悟。胜后找族长拿两块保护石。自行回卡坦和霍特尔分别交还，再回柯尔克领谢礼。可备三村羽毛，脚本不自动购买。" },
   { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
