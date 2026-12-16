@@ -111,14 +111,26 @@ func TestResidentGuardianEncounter(t *testing.T) {
 					return
 				}
 				f.HP = 1
+				partner := ft.b.F[ft.slot+5]
+				partner.Loyalty = 50
 				ft.cmd, ft.petCmd = nil, nil
 				w.aiBattleCommands(e)
-				if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != f.Slot || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+				if ft.cmd == nil || ft.cmd.Kind != battle.Escape {
+					t.Error("unreliable pet allowed capture")
+					return
+				}
+				partner.Loyalty = 90
+				ft.cmd, ft.petCmd = nil, nil
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != f.Slot || ft.cmd.CaptureOnly != f || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 					t.Errorf("mixed pack player=%+v pet=%+v", ft.cmd, ft.petCmd)
 					return
 				}
+				if floor == 32006 || floor == 32012 {
+					f.Escaped = true
+				}
 				w.tryResolve(ft.room)
-				if f.HP != 1 || escort.HP != 2 {
+				if escort.Captured || f.HP != 1 || escort.HP != 2 {
 					t.Error("mixed encounter caused unintended damage")
 				}
 			})

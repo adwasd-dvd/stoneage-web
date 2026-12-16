@@ -249,6 +249,10 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		return false
 	}
 	if seeking && w.guardianAvailableHere(e) {
+		// Guard orders are unreliable below the battle loyalty threshold.
+		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < 80 {
+			return false
+		}
 		e.aiActor.goal = guardianHuntGoal
 		w.assistStationary(e, &e.assist.nextEncounter)
 		return true
