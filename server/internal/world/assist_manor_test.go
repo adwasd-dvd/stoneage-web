@@ -2,13 +2,18 @@ package world
 
 import (
 	"os"
-	"sa/server/internal/proto"
+
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestManorWalks(t *testing.T) {
+	if os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+		t.Skip("set script library")
+	}
 	w, db := setupQuestChains(t)
 	c := newChar(t, db, "manor", 2000, 65, 58)
 	w.Enter(c, &fakeClient{})
@@ -27,7 +32,8 @@ func TestManorWalks(t *testing.T) {
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		count := 0
+		count, manual, old := 0, 0, 0
+		titles := map[string]bool{}
 		for _, p := range w.assistPrograms {
 			if !strings.HasPrefix(p.Folder, "庄园交通 › ") {
 				continue
@@ -38,7 +44,17 @@ func TestManorWalks(t *testing.T) {
 				t.Errorf("uncompiled %s", p.ID)
 				continue
 			}
-			t.Logf("%s %s %d -> %d (%d,%d)", p.ID, p.Title, p.Floor, d.floor, d.anchor.x, d.anchor.y)
+			if routeNeedsPlayer(d.script) {
+				manual++
+			}
+			if strings.Contains(p.Title, "传送大师") {
+				old++
+			}
+			entry := w.playerTrainingEntry(w.players[int(c.ID)], d)
+			if entry.ID != p.ID || !strings.Contains(entry.Purpose, "经地图出口") || strings.Contains(entry.Title, "传送大师") || titles[entry.Title] || strings.Contains(entry.Title, "风成") || strings.Contains(entry.Purpose, "训兽戒指") != routeNeedsPlayer(d.script) {
+				t.Errorf("%s invalid label %s %s", p.ID, entry.Title, entry.Purpose)
+			}
+			titles[entry.Title] = true
 			for _, ai := range []bool{false, true} {
 				if ai && routeNeedsPlayer(d.script) {
 					continue
@@ -101,6 +117,9 @@ func TestManorWalks(t *testing.T) {
 					t.Errorf("%s ai=%v stopped %d (%d,%d)", p.ID, ai, e.floor, e.x, e.y)
 				}
 			}
+		}
+		if manual != 1 || old != 8 {
+			t.Errorf("unexpected stops %d or historic names %d", manual, old)
 		}
 		if count != 21 {
 			t.Errorf("count %d", count)

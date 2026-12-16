@@ -275,6 +275,7 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, entry *proto.AssistScript) {
 	p := d.program
 	entry.Category = p.Category
+	describeManorWalk(d, entry)
 	if hint := w.sceneryHandoff(d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
