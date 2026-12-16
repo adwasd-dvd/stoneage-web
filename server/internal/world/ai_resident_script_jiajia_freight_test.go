@@ -218,12 +218,12 @@ func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked
 			reloads++
 		}
 		if autoSave && reloads > 0 {
-			// After a paid reload only the normal resident dispatcher may
+			// After a paid reload only the world actor tick may
 			// resume the route. Stop before it can choose a new job.
 			if !p.resident.freightAccount.LongRoute && p.resident.script == nil {
 				break
 			}
-			w.stepAIResident(e)
+			w.tickAIActors()
 		} else if p.resident.script != nil {
 			w.stepResidentScript(e)
 		} else if p.resident.freightAccount.LongRoute {
