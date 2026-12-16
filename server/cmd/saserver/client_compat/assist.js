@@ -444,7 +444,7 @@ export function petTransition(pet, pets, wanted) {
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
-  return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+  return (entry.native && forestryLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
 function levelWarning(entry) {
@@ -526,8 +526,14 @@ const gardenLinks = new Map([
   ["quest:eden-white-radish", { target: "quest:eden-radish-trade", label: "查看园丁兑换条件" }],
 ]);
 
+// The permit can also be kept for Hero Island. Links only select a row.
+const forestryLinks = new Map([
+  ["quest:cedar-bracelet", { target: "quest:forestry-permit", label: "没证？查看采伐许可证办理条件" }],
+  ["quest:forestry-permit", { target: "quest:cedar-bracelet", label: "查看加加伐木换手环（会用掉许可证）" }],
+]);
+
 export function relatedScriptChoices(id, catalog, sixthRescue) {
-  const link = gardenLinks.get(id);
+  const link = gardenLinks.get(id) ?? forestryLinks.get(id);
   if (link && catalog.some(row => row.id === link.target && row.native)) return [link];
   const links = rebirthChoices(id, catalog);
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
@@ -766,8 +772,8 @@ const taskGroups = [
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
     hint: "领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
-  { title: "加加伐木", main: "quest:cedar-bracelet", aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
-    hint: "单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
+  { title: "加加伐木", main: "quest:cedar-bracelet", prep: ["quest:forestry-permit"], aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
+    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
   { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
