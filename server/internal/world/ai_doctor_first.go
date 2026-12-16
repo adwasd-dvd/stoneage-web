@@ -90,11 +90,7 @@ func (w *World) firstDoctorChoice(e *entity) residentChoice {
 	if _, ok := w.playerTrainingDestination(doctorReturn); !ok {
 		return residentChoice{}
 	}
-	if e.floor == 11006 {
-		if n := w.doctorNPC(); n == nil || chebyshev(e, n) != 1 {
-			return residentChoice{}
-		}
-	} else if e.floor != 2000 {
+	if n := w.doctorNPC(); n == nil || (e.floor != 2000 && (e.floor != 11006 || chebyshev(e, n) != 1)) {
 		return residentChoice{}
 	}
 	return residentChoice{"quest", "为哈鲁捕捉至少 15 级的鲁尼帖斯", 4.2}
@@ -203,7 +199,7 @@ func (w *World) stepFirstDoctor(e *entity) bool {
 		return w.walkDoctorExit(e, &t.doctorOutbound, stop)
 	}
 	if t.leg == len(doctorExitTrail) {
-		if e.floor != 2000 || !w.firstDoctorBudget(e) {
+		if e.floor != 2000 || w.doctorNPC() == nil || !w.firstDoctorBudget(e) {
 			return stop("去程费用不足")
 		}
 		slot := w.doctorHotterTicket(e)

@@ -176,6 +176,20 @@ func replayFirstDoctor(t *testing.T, mode string) {
 		t.Fatal("recruited with an eligible old pet")
 	}
 	e.pets.Pets[PetSlots-1] = nil
+	n := w.doctorNPC()
+	if n == nil {
+		t.Fatal("missing Haru")
+	}
+	original := n.npc
+	for _, event := range []string{"EVENT:LV>9", "EVENT:LV>15&ENDEV=15", "DelPet:PET>29-191*1"} {
+		def := *original
+		def.Arg = strings.Replace(def.Arg, event, event+"|DelStone:10000", 1)
+		n.npc = &def
+		if def.Arg == original.Arg || w.doctorNPC() != nil || w.firstDoctorChoice(e).value > 0 {
+			t.Fatal("authorized changed doctor", event)
+		}
+	}
+	n.npc = original
 	w.chooseResidentIntent(e)
 	bid := residentSelectedBid(r.intent)
 	if bid.Quest != doctorQuest || !w.runResidentScoredAction(e, bid) {
@@ -206,15 +220,20 @@ func replayFirstDoctor(t *testing.T, mode string) {
 				t.Fatal("authorized the wrong pet")
 			}
 			n := w.doctorNPC()
-			def := *n.npc
-			def.Arg = strings.Replace(def.Arg, doctorFirstPool, "700", 1)
-			if def.Arg == n.npc.Arg {
-				t.Fatal("unchanged reward fixture")
+			original := n.npc
+			for _, change := range []string{"700", doctorFirstPool + "|DelStone:10000", doctorFirstPool + "|GetItem:700"} {
+				def := *original
+				def.Arg = strings.Replace(def.Arg, doctorFirstPool, change, 1)
+				if def.Arg == original.Arg {
+					t.Fatal("unchanged reward fixture")
+				}
+				n.npc = &def
+				gold := e.char.Gold
+				if w.firstDoctorTalk(e, r.doctorFirst) || e.eventDone(15) || !e.eventNow(15) || e.char.Gold != gold {
+					t.Fatal("accepted changed reward or payment")
+				}
 			}
-			n.npc = &def
-			if w.firstDoctorTalk(e, r.doctorFirst) || e.eventDone(15) || !e.eventNow(15) {
-				t.Fatal("accepted changed reward")
-			}
+			n.npc = original
 			break
 		}
 		if r.doctorFirst == nil {
