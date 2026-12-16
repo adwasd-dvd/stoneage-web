@@ -31,6 +31,36 @@ func TestProfessionNPCJoinsAndLeaves(t *testing.T) {
 			w.Do(func() {
 				p := w.players[id]
 				p.char.Level, p.char.Vital, p.char.Str, p.char.Tgh, p.char.Dex = 80, 50, 70, 80, 57
+				p.char.Points = 0
+			})
+			// Each guild requires both ENDEV=4 and its own completed trial.
+			for _, missing := range []int{4, tc.event} {
+				w.Do(func() {
+					p := w.players[id]
+					p.setEventDone(4)
+					p.setEventDone(tc.event)
+					p.clearEvent(missing)
+				})
+				w.Talk(id, n.id)
+				messages := cl.take()
+				talk, ok := find[*proto.NpcTalk](messages)
+				if _, opened := find[*proto.NpcWindow](messages); opened || !ok || talk.ID != n.id || talk.Text == "" {
+					t.Fatalf("missing event %d: expected guild refusal, got %v", missing, messages)
+				}
+				w.Do(func() {
+					p := w.players[id]
+					if p.char.Profession != professionNone || p.eventDone(missing) {
+						t.Errorf("missing event %d: guild bypassed prerequisite", missing)
+					}
+					for item := tc.first; item <= tc.last; item++ {
+						if w.hasItem(p, item) {
+							t.Errorf("missing event %d: granted item %d", missing, item)
+						}
+					}
+				})
+			}
+			w.Do(func() {
+				p := w.players[id]
 				p.char.Points = 1
 				p.setEventDone(4)
 				p.setEventDone(tc.event)
