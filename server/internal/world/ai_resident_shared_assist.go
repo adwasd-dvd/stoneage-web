@@ -443,6 +443,12 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		return
 	}
 	before := run.task.result()
+	if run.entity != nil {
+		if cp := w.residentMineCheckpoint(run.entity); cp != nil {
+			p.resident.scriptCheckpoint = cp
+			w.aiActors.scriptResume.Suspended++
+		}
+	}
 	if e := run.entity; e != nil {
 		w.cancelResidentAssistHelpFill(e, run.task)
 		if e.assistTask == run.task {

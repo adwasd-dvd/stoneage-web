@@ -83,6 +83,10 @@ func scriptProgressMark(e *entity) string {
 func (cp *scriptCheckpoint) countInterruption(resumed *scriptCheckpoint) {
 	cp.Interruptions = 1
 	if resumed != nil && resumed.Program == cp.Program && resumed.Progress == cp.Progress {
+		// Walking between checkers changes neither experience nor quest flags.
+		if sotWalkCheckpoint(resumed) && (cp.Step != resumed.Step || cp.Floor != resumed.Floor || cp.X != resumed.X || cp.Y != resumed.Y) {
+			return
+		}
 		cp.Interruptions = resumed.Interruptions + 1
 	}
 }
@@ -316,6 +320,14 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 	case w.aiActors.activeScriptTrials >= 6:
 		return "", true
 	}
+	if sotWalkCheckpoint(cp) {
+		if why := w.residentSOTCheckpointProblem(e, cp); why != "" {
+			return why, false
+		}
+		if len(resume.Frames) != 1 || resume.Frames[0].Script != cp.Program || resume.ActivityID != "" {
+			return "请核对萨岛路线和断点步骤", false
+		}
+	}
 	for _, frame := range resume.Frames {
 		program := w.aiActors.scripts[frame.Script]
 		if program == nil || len(program.Code) != frame.Lines || frame.Version != fmt.Sprintf("%x", experienceSourceVersion(program)) || frame.PC < 0 || frame.PC > len(program.Code) {
@@ -372,6 +384,9 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		r.scriptCheckpoint = nil
 		w.handBackResidentScript(e, cp, now)
 		return false
+	}
+	if cp.Program == sotDMine {
+		return w.resumeResidentMine(e, cp)
 	}
 	problem, wait := w.residentCheckpointProblem(e, cp)
 	if wait {
