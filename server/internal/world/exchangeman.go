@@ -72,6 +72,7 @@ type exState struct {
 // Pet identity is local to the open window. A replacement in the same slot
 // or an extra matching pet must not change the hand-in after the offer.
 type exchangeOffer struct {
+	ranch        *ranchTrip
 	block, group int
 	pets         [PetSlots]*Pet
 	freeNames    [PetSlots]string
@@ -80,6 +81,9 @@ type exchangeOffer struct {
 
 func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 	offer := exchangeOffer{block: k, group: g}
+	if t := p.assistTask; t != nil && t.ranch != nil && t.ranch.offered && ranchIssuer.matches(n) {
+		offer.ranch = t.ranch
+	}
 	if spec, ok := data.ArgField(b, "DelPet"); ok {
 		slots, _ := exPetSlots(p, n, b, spec, exGroup(b, g))
 		if len(slots) > 0 {
@@ -105,6 +109,9 @@ func (o exchangeOffer) safeResidentHandIn(p *entity) bool {
 		return true
 	}
 	if p.residentNPC == nil || p.residentNPC.handIn == nil {
+		return false
+	}
+	if task := p.assistTask; task != nil && task.ranch != nil && task.ranch != o.ranch {
 		return false
 	}
 	selected := 0
@@ -160,7 +167,7 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			continue
 		}
 		offer := currentExchangeOffer(p, n, k, b, group)
-		if !offer.matchesDoctor(p, n, b) || !offer.matchesMarlon(p, n, b) || !offer.safeResidentHandIn(p) {
+		if !w.validRanchOffer(p, n, &offer) || !offer.matchesDoctor(p, n, b) || !offer.matchesMarlon(p, n, b) || !offer.safeResidentHandIn(p) {
 			p.refuseResidentNPC("任务交宠对象不明确或受到保护，已停止交付")
 			return
 		}
@@ -332,7 +339,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		k, b, evNo, group, ok = w.exSelect(p, n, st.key)
 		switch num {
 		case exAccThanks, exAccDone, exThanks, exStartPage, exEndStop, exCleanDone:
-			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group) || !st.offer.matchesDoctor(p, n, b) || !st.offer.matchesMarlon(p, n, b) || !st.offer.safeResidentHandIn(p)) {
+			if st.offer != nil && (!ok || !w.validRanchOffer(p, n, st.offer) || *st.offer != currentExchangeOffer(p, n, k, b, group) || !st.offer.matchesDoctor(p, n, b) || !st.offer.matchesMarlon(p, n, b) || !st.offer.safeResidentHandIn(p)) {
 				const msg = "任务条件已变化，请重新交谈。"
 				p.refuseResidentNPC(msg)
 				w.sysMsg(p, msg, colorYellow)
@@ -1091,6 +1098,9 @@ func (w *World) exAcceptDel(p, n *entity, st exState, b string, g int) bool {
 	}
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		w.exAddItems(p, spec)
+	}
+	if st.offer != nil && st.offer.ranch != nil && w.countItem(p, 2589) == 1 {
+		st.offer.ranch.certified = true
 	}
 	// Each caller saves after setting the corresponding event flags.
 	w.publishItems(p, false)

@@ -278,9 +278,12 @@ func (w *World) marlonEnemy(e *entity) int {
 	return -1
 }
 
-// Ordinary hero exchanges are restricted to unnamed NPC rewards. Only
-// Marlon can collect the player-owned catch during its own dialogue.
+// Ordinary hero exchanges are restricted to unnamed NPC rewards.
+// A quest may collect only its own tracked catch during its dialogue.
 func residentHandInIdentity(e *entity, pet *Pet, slot int) bool {
+	if t := e.assistTask; t != nil && t.ranch != nil {
+		return t.ranch.offered && t.ranch.caught == pet && ranchPetSafe(e, pet, slot)
+	}
 	if e.residentNPC.doctor != nil {
 		if trip := e.aiActor.resident.doctorFirst; trip != nil {
 			return trip.caught == pet && e.eventNow(15) && !e.eventDone(15) && pet.TempNo == 74 && pet.GetLevel >= 15 && pet.Level >= 15 && pet.Owner == e.char.ID && pet.FreeName == "" && pet.HP > 0 && slot != e.pets.Battle

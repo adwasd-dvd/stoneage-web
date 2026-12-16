@@ -525,6 +525,19 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		// Directed catches use commandArrivalCapture exclusively.
 		return nil
 	}
+	if e.assistTask != nil && e.assistTask.ranch != nil {
+		i := w.ranchEnemy(e)
+		if i < 0 || player.HP*2 < player.MaxHP || ft.b.F[i].HP > 1 {
+			return nil
+		}
+		for j, f := range ft.b.F {
+			if j != i && f.Alive() && f.Enemy() {
+				return nil
+			}
+		}
+		ft.babyCaptureAttempts++
+		return &battle.Command{Kind: battle.Capture, Target: i}
+	}
 	if _, template := e.assistTask.assistCaptureTarget(ft); template != 0 {
 		// A shared-assist goal segment names its target (#532).
 		if e.pets.freeCount() == 0 || player.HP*2 < player.MaxHP {
