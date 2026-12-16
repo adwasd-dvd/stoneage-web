@@ -1,0 +1,76 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+
+	"sa/server/internal/activities"
+)
+
+const (
+	sotThirdWalk  = "s2-3bb8e4bc7e27-p230"
+	sotFourthWalk = "sot-c3-to-c4"
+	sotFifthWalk  = "sot-c4-to-c5"
+)
+
+// Keep the original outdoor start for C5. The cave return reverses the
+// unguarded exits from C3 and joins the original approach to Marina.
+func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.Script {
+	var road *activities.Script
+	for _, p := range programs {
+		if p.ID == "s2-3bb8e4bc7e27-p570" {
+			road = p
+		}
+	}
+	if w.game == nil || road == nil || road.Unavailable != "" || fmt.Sprintf("%x", experienceSourceVersion(road)) != "10ba057f7770edb7174542ba9cdca23997dfb168673189ca1d0f93f4c2bc804a" {
+		return programs
+	}
+	type point struct{ x, y, to int }
+	add := func(id, title, description string, from, to activities.ContractPlace, path []point, tail [][]string) {
+		if slices.ContainsFunc(programs, func(p *activities.Script) bool { return p.ID == id || slices.Contains(p.Aliases, id) }) {
+			return
+		}
+		p := &activities.Script{
+			ID: id, Title: "萨岛环岛 SOT-C · " + title, Category: "任务", Folder: "版本任务 › 1.82",
+			Purpose: "仅带路，" + description + "。无需羽毛。先答题换石，到站刷新后另选下一站答题。",
+			Floor:   from.Floor, Anchor: from.Anchor, Entries: []activities.ScriptEntry{{Floor: from.Floor, Anchor: from.Anchor}},
+			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 环岛 SOT-C 步行段及原生出口", Requires: activities.ContractRequires{At: &from}, Produces: activities.ContractProduces{At: &to}},
+			Code:     [][]string{{"waitmap", strconv.Itoa(from.Floor), "3"}, {"set", "自动逃跑", "1"}},
+		}
+		for _, pt := range path {
+			op := "walkpos"
+			if pt.to != 0 {
+				op = "chmap"
+			}
+			p.Code = append(p.Code, []string{op, strconv.Itoa(pt.x), strconv.Itoa(pt.y)})
+			if pt.to != 0 {
+				p.Code = append(p.Code, []string{"waitmap", strconv.Itoa(pt.to), "3"})
+			}
+		}
+		if tail == nil {
+			p.Code = append(p.Code, []string{"end"})
+		} else {
+			p.Code = append(p.Code, tail...)
+		}
+		r, err := w.compileScript2Route(p, nil)
+		if err == nil && r.Destination.Floor == to.Floor && r.Destination.At == to.Anchor && r.Destination.Encounter == 0 {
+			programs = append(programs, p)
+		}
+	}
+	place := func(f, x, y int) activities.ContractPlace {
+		return activities.ContractPlace{Floor: f, Anchor: activities.Point{x, y}}
+	}
+	marina := place(2000, 79, 115)
+	add(sotFourthWalk, "第三站出洞到第四站", "从柯奥山小洞窟四层返回玛丽娜丝村", place(11004, 21, 9), marina, []point{
+		{10, 10, 0}, {7, 5, 11003}, {7, 17, 0}, {19, 20, 0}, {23, 8, 0}, {42, 3, 11002},
+		{10, 22, 0}, {21, 22, 0}, {31, 10, 0}, {42, 12, 0}, {46, 42, 11001},
+		{25, 10, 0}, {7, 11, 0}, {5, 34, 0}, {0, 43, 100},
+		{322, 624, 0}, {250, 527, 0}, {203, 553, 0}, {161, 586, 0}, {116, 611, 0}, {89, 613, 0}, {78, 615, 2000},
+		{72, 39, 0}, {76, 54, 0}, {77, 76, 0}, {82, 102, 0}, {79, 115, 0},
+	}, nil)
+	add(sotFifthWalk, "第四站出村到第五站", "从玛丽娜丝村步行到盗贼的洞窟", marina, place(10703, 42, 45), []point{
+		{79, 103, 0}, {77, 87, 0}, {76, 65, 0}, {76, 46, 0}, {72, 36, 0}, {74, 34, 100},
+	}, road.Code)
+	return programs
+}

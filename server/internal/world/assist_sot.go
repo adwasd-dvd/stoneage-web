@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -70,6 +71,19 @@ func sotProgress(e *entity) (branch, next int) {
 	return
 }
 
+func (w *World) sotWalkHint(e *entity, b, next int) string {
+	if b != 0 || next < 2 || next > 5 || e.floor != sotStops[0][next-1].floor {
+		return ""
+	}
+	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk}[next]
+	road := w.importedAssistRoutes[id].program
+	if road == nil || road.Unavailable != "" {
+		return ""
+	}
+	title := strings.TrimPrefix(road.Title, "萨岛环岛 SOT-C · ")
+	return fmt.Sprintf("可选「%s」，无需羽毛。到%s后刷新再选第%d站答题", title, sotStops[0][next].area, next)
+}
+
 func (w *World) sotEntry(e *entity) proto.AssistScript {
 	b, next := sotProgress(e)
 	line := []string{"C", "D"}[b]
@@ -97,8 +111,8 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	switch {
 	case e.floor != s.floor:
 		a.Reason = "请先到" + dest
-		if b == 0 && next == 2 && e.floor == 1000 && w.importedAssistRoutes[sotFirstWalk].program != nil {
-			a.Reason += "。在萨村可选「第一站出村到第二站」，无需羽毛"
+		if hint := w.sotWalkHint(e, b, next); hint != "" {
+			a.Reason += "。" + hint
 		}
 	case e.party != nil:
 		a.Reason = "请单人参加萨岛环岛"
@@ -155,8 +169,8 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	dest := sotStops[b][after]
-	if b == 0 && after == 2 && w.importedAssistRoutes[sotFirstWalk].program != nil {
-		w.finishPlayerAssistTask(e, "done", "已完成第一站。刷新后可选「第一站出村到第二站」，无需羽毛。到柯奥村后刷新再选第二站答题")
+	if hint := w.sotWalkHint(e, b, after); hint != "" {
+		w.finishPlayerAssistTask(e, "done", "已完成本站。刷新后"+hint)
 		return
 	}
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成本站。下一站去%s（地图 %d，%d,%d），刷新脚本按检查石继续", dest.area, dest.floor, dest.x, dest.y))
