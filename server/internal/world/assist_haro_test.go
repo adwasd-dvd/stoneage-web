@@ -11,8 +11,9 @@ import (
 
 func TestHaroRoute(t *testing.T) {
 	for _, ai := range []bool{false, true} {
-		for _, stock := range []bool{false, true} {
-			t.Run(fmt.Sprintf("resident=%t/stock=%t", ai, stock), func(t *testing.T) {
+		for _, ticket := range []int{0, 13069, 13049} {
+			stock := ticket != 0
+			t.Run(fmt.Sprintf("resident=%t/ticket=%d", ai, ticket), func(t *testing.T) {
 				w, db, g := setup(t)
 				c := newChar(t, db, "route", 3100, 81, 70)
 				cl := &fakeClient{}
@@ -37,12 +38,12 @@ func TestHaroRoute(t *testing.T) {
 					e.char.Level, e.char.Gold = 95, 50000
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 					if stock {
-						w.addItem(e.inv, w.newItem(g.Items[13069]))
+						w.addItem(e.inv, w.newItem(g.Items[ticket]))
 					}
 					now := w.now()
 					w.now = func() time.Time { return now }
 					a, _ := w.haroEntry(e)
-					if a.GoldBudget != cost || (a.Ticket != "") == stock || a.Reason != "" {
+					if stock && !sameIntSet(a.MaterialIDs, []int{2401, ticket}) || a.GoldBudget != cost || (a.Ticket != "") == stock || a.Reason != "" {
 						t.Errorf("entry %+v", a)
 						return
 					}
@@ -87,7 +88,7 @@ func TestHaroRoute(t *testing.T) {
 							w.stepResidentSharedAssist(e)
 						}
 					}
-					if task.state != "done" || e.char.Gold != 50000-cost || !e.eventDone(1) || w.countItem(e, 2427) != 1 || w.hasItem(e, 2401) || w.hasItem(e, 13069) {
+					if task.state != "done" || e.char.Gold != 50000-cost || !e.eventDone(1) || w.countItem(e, 2427) != 1 || w.hasItem(e, 2401) || w.hasItem(e, 13069) || w.hasItem(e, 13049) {
 						t.Errorf("state %+v at %d %d,%d phase %d gold %d", task.result(), e.floor, e.x, e.y, task.haro, e.char.Gold)
 					}
 				})
@@ -104,7 +105,7 @@ func TestHaroRoute(t *testing.T) {
 					next.EnableAIResidentExpeditions()
 					p := next.aiActors.profiles[aiCompanionProfiles]
 					e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
-					if e == nil || !e.eventDone(1) || e.char.Gold != 50000-cost || next.countItem(e, 2427) != 1 || next.hasItem(e, 2401) || next.hasItem(e, 13069) {
+					if e == nil || !e.eventDone(1) || e.char.Gold != 50000-cost || next.countItem(e, 2427) != 1 || next.hasItem(e, 2401) || next.hasItem(e, 13069) || next.hasItem(e, 13049) {
 						t.Fatal("lost resident settlement on reload")
 					}
 					if _, v := next.residentHaro(e); v != 0 {
@@ -276,6 +277,48 @@ func TestHaroRouteReplacement(t *testing.T) {
 		}
 		if task, _ := w.startAssistTask(e, cmd); task == nil || e.assistOffer != nil || e.assistCheckpointStored || e.supersededLoginProgram != haroID {
 			t.Error("replacement kept stale offer")
+		}
+	})
+}
+
+func TestHaroTicketChange(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "herb-switch", 3100, 81, 70)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		w.addItem(e.inv, w.newItem(g.Items[13049]))
+		a, p := w.haroEntry(e)
+		if p != haroRequest || a.GoldBudget != 0 || a.Ticket != "" || !sameIntSet(a.MaterialIDs, []int{2401, 13049}) {
+			t.Errorf("group %+v", a)
+			return
+		}
+		cmd := proto.AssistTaskControl{ID: haroID, ConfirmItems: a.MaterialIDs}
+		task, out := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		cp := w.assistTaskCheckpoint(e, task)
+		if cp == nil {
+			t.Error("missing checkpoint")
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13069]))
+		if a, _ := w.haroEntry(e); !sameIntSet(a.MaterialIDs, []int{2401, 13069}) {
+			t.Errorf("single not preferred %+v", a)
+		}
+		if w.assistTaskCheckpoint(e, task) != nil {
+			t.Error("ticket change saved without consent")
+		}
+		w.stepHaro(e, task)
+		if e.assistTask != nil || e.eventNow(1) {
+			t.Error("continued after switch")
+			return
+		}
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || !w.hasItem(e, 13069) || !w.hasItem(e, 13049) {
+			t.Error("stale checkpoint authorized new ticket")
 		}
 	})
 }
