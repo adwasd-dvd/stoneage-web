@@ -569,6 +569,57 @@ func TestAssistPetSwapSameLevelStandbys(t *testing.T) {
 	}
 }
 
+func setSwapLoyalty(t *testing.T, w *World, e *entity, slot, value int) {
+	t.Helper()
+	pet := e.pets.Pets[slot]
+	pet.VariableAI = 0
+	pet.VariableAI = (value - w.petLoyalty(e, pet)) * 100
+	if got := w.petLoyalty(e, pet); got != value {
+		t.Errorf("loyalty %d want %d", got, value)
+	}
+}
+
+func TestAssistPetSwapCombinedThresholds(t *testing.T) {
+	for _, trigger := range []string{"HP", "loyalty"} {
+		t.Run(trigger, func(t *testing.T) {
+			w, _, _ := setup(t)
+			id, active, reserve, ride, _, client := petSwapOwner(t, w, "swapboth", proto.AssistConfig{PetSwapHP: 40, PetSwapLoyalty: 50})
+			w.Do(func() {
+				e := w.players[id]
+				out, waiting := e.pets.Pets[active], e.pets.Pets[reserve]
+				out.HP = (w.petMaxHP(out)*40 + 99) / 100
+				minHP := (w.petMaxHP(waiting)*60 + 99) / 100
+				waiting.HP = minHP
+				setSwapLoyalty(t, w, e, active, 50)
+				setSwapLoyalty(t, w, e, reserve, 60)
+				// Trigger one check while the reserve falls short on the other.
+				if trigger == "HP" {
+					out.HP--
+					setSwapLoyalty(t, w, e, reserve, 59)
+				} else {
+					setSwapLoyalty(t, w, e, active, 49)
+					waiting.HP--
+				}
+				if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride {
+					t.Error("selected a standby meeting only one recovery threshold")
+					return
+				}
+				waiting.HP = minHP
+				setSwapLoyalty(t, w, e, reserve, 60)
+				if !w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride {
+					t.Errorf("eligible standby: battle=%d ride=%d", e.pets.Battle, e.pets.Ride)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+			if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != reserve || pets.Ride != ride || pets.Pets[active].State != "standby" {
+				t.Error("missing battle, ride or standby receipt")
+			}
+		})
+	}
+}
+
 func TestAssistPetSwapLoyaltyCeiling(t *testing.T) {
 	for _, line := range []int{89, 90, 91, 100} {
 		t.Run(strconv.Itoa(line), func(t *testing.T) {
@@ -576,28 +627,20 @@ func TestAssistPetSwapLoyaltyCeiling(t *testing.T) {
 			id, active, reserve, ride, _, cl := petSwapOwner(t, w, "swaplimit", proto.AssistConfig{PetSwapLoyalty: line})
 			w.Do(func() {
 				e := w.players[id]
-				setLoyalty := func(slot, value int) {
-					pet := e.pets.Pets[slot]
-					pet.VariableAI = 0
-					pet.VariableAI = (value - w.petLoyalty(e, pet)) * 100
-					if got := w.petLoyalty(e, pet); got != value {
-						t.Errorf("loyalty %d want %d", got, value)
-					}
-				}
-				setLoyalty(active, line)
-				setLoyalty(reserve, 100)
+				setSwapLoyalty(t, w, e, active, line)
+				setSwapLoyalty(t, w, e, reserve, 100)
 				if w.tickAssistPetSwap(e) {
 					t.Error("swapped at the trigger line")
 					return
 				}
-				setLoyalty(active, line-1)
+				setSwapLoyalty(t, w, e, active, line-1)
 				required := min(100, line+10)
-				setLoyalty(reserve, required-1)
+				setSwapLoyalty(t, w, e, reserve, required-1)
 				if w.tickAssistPetSwap(e) {
 					t.Error("reserve below the margin was selected")
 					return
 				}
-				setLoyalty(reserve, required)
+				setSwapLoyalty(t, w, e, reserve, required)
 				if !w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride {
 					t.Errorf("line=%d reserve=%d battle=%d ride=%d", line, required, e.pets.Battle, e.pets.Ride)
 				}
