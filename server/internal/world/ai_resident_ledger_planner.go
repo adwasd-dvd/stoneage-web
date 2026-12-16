@@ -55,7 +55,21 @@ type ledgerStaleReasons struct {
 	TrainingQuote uint64 `json:"training_quote"`
 }
 
+// Outcomes are exclusive per model-dispatched script run. No free text
+// from the script or character can enter the public status snapshot.
+type residentPlanScriptOutcomes struct {
+	Useful        uint64 `json:"useful"`
+	NoProgress    uint64 `json:"no_progress"`
+	BeforeAttempt uint64 `json:"before_attempt"`
+	SupplyPause   uint64 `json:"supply_pause"`
+	Defeat        uint64 `json:"defeat"`
+	Blocked       uint64 `json:"blocked"`
+	Interrupted   uint64 `json:"interrupted"`
+}
+
 type residentLedgerPlanStats struct {
+	ScriptOutcomes residentPlanScriptOutcomes `json:"script_outcomes"`
+
 	StaleBeforeCallback ledgerStaleReasons `json:"stale_before_callback"`
 	StaleAfterCallback  ledgerStaleReasons `json:"stale_after_callback"`
 
@@ -108,6 +122,7 @@ type residentLedgerPlanState struct {
 	wish                       string
 	assist                     *residentSharedAssist
 	dispatching                residentLedgerBidID
+	beforeDispatch             *residentScriptRun
 	script                     *residentScriptRun
 }
 
@@ -545,9 +560,14 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	}
 	gold, points := e.char.Gold, r.ledger.Spent
 	party, aid, quests := e.party, r.helpPoints, residentLedgerQuestsDone(e)
+	// An action may finish synchronously or replace a running script with
+	// another run of the same program. Do not attribute the old one to it.
+	previous := r.script
+	l.planner.beforeDispatch = previous
 	l.planner.dispatching = residentLedgerBid(bid)
 	acted := w.runResidentScoredAction(e, bid)
 	l.planner.dispatching = residentLedgerBidID{}
+	l.planner.beforeDispatch = nil
 	stats.GoldSpentAtDispatch += uint64(max(0, gold-e.char.Gold))
 	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
 	if acted {
@@ -561,7 +581,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 		if bid.Goal == "quest" && residentLedgerQuestsDone(e) > quests {
 			stats.QuestsCompleted++
 		}
-		if r.script != nil && residentBidWorkKey(bid) == w.residentCurrentWork(e).Key {
+		if r.script != nil && r.script != previous && residentBidWorkKey(bid) == w.residentCurrentWork(e).Key {
 			l.planner.script = r.script
 		}
 		if r.sharedAssist != nil && r.sharedAssist.id == bid.Script {

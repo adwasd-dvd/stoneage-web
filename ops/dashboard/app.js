@@ -199,6 +199,19 @@ function spendFunnelCards(f) {
   ];
 }
 
+function plannerCards(p) {
+  if (!p) return [];
+  const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
+    "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
+  const o = p.outcomes;
+  if (!o) return [calls, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
+  return [calls, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+    coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
+    " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
+    " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
+}
+
 // Residents' blocked goals (#615 ledger phase 2): aggregate counts summed over lines.
 function workBlockCards(b) {
   if (!b) return [];
@@ -213,6 +226,7 @@ function workBlockCards(b) {
     metricCard("受阻后的去向", "改做别的 " + share,
       "平均受阻 " + average + "（已结束 " + number(b.block_releases || 0) + " 次）· 补缺目标 " + number(b.fillers || 0) +
       " 个，按时补上 " + number(b.fillers_closed || 0) + " 个"),
+    ...plannerCards(b.planner),
   ];
 }
 

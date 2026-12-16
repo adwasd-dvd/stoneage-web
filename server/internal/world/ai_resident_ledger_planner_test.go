@@ -244,3 +244,68 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentLedgerPlannerScriptOutcomes(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, program := ledgerResident(t, w, "on")
+		w.EnableResidentLedgerModel()
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		p := &r.workLedger.planner
+		m := &w.aiActors.workLedgerStats.Model
+		for _, tc := range []struct {
+			name             string
+			complete, useful bool
+			reason           string
+			want             residentPlanScriptOutcomes
+		}{
+			{"productive", true, true, "", residentPlanScriptOutcomes{Useful: 1}},
+			{"no change", true, false, "", residentPlanScriptOutcomes{NoProgress: 1}},
+			{"occupied", false, false, "路线占用", residentPlanScriptOutcomes{BeforeAttempt: 1}},
+			{"pickup", false, false, "", residentPlanScriptOutcomes{BeforeAttempt: 1}},
+			{"supply", false, false, "先处理补给或队伍活动", residentPlanScriptOutcomes{SupplyPause: 1}},
+			{"death", false, false, "路线", residentPlanScriptOutcomes{Defeat: 1}},
+			{"blocked", false, false, "路线中断", residentPlanScriptOutcomes{Blocked: 1}},
+			{"unknown", false, false, "private-text-must-stay-local", residentPlanScriptOutcomes{Interrupted: 1}},
+		} {
+			*m = residentLedgerPlanStats{}
+			run := &residentScriptRun{entryID: program.ID, entryGold: e.char.Gold - 3, occupiedPaused: tc.name == "occupied", freightPickupPaused: tc.name == "pickup"}
+			if tc.name == "death" {
+				run.deaths = 1
+			}
+			p.script = run
+			for range 2 {
+				w.noteResidentWorkScriptEnd(e, run, tc.reason, tc.complete, tc.useful)
+			}
+			if m.ScriptOutcomes != tc.want || m.ScriptNetGold != 3 || m.ScriptCompleted != tc.want.Useful || m.ScriptFailed != 1-tc.want.Useful-tc.want.BeforeAttempt {
+				t.Errorf("%s: %+v gold=%d legacy=%d/%d", tc.name, m.ScriptOutcomes, m.ScriptNetGold, m.ScriptCompleted, m.ScriptFailed)
+			}
+		}
+		raw, err := json.Marshal(m)
+		if err != nil || strings.Contains(string(raw), "private-text") || strings.Contains(string(raw), program.ID) || !strings.Contains(string(raw), `"script_outcomes":`) || !strings.Contains(string(raw), `"interrupted":1`) {
+			t.Error("public script status")
+		}
+		// A previous run, a detached same-name receipt, and a new synchronous
+		// run can all share the key. Count only the latter, once.
+		*m = residentLedgerPlanStats{}
+		old := &residentScriptRun{entryID: program.ID}
+		next := &residentScriptRun{entryID: program.ID, entryGold: e.char.Gold - 7}
+		p.dispatching = residentLedgerBidID{Goal: "script", Script: program.ID}
+		p.beforeDispatch = old
+		r.script = old
+		w.noteResidentWorkScriptEnd(e, old, "", false, false)
+		r.script = next
+		w.noteResidentWorkScriptEnd(e, old, "", false, false)
+		for range 2 {
+			w.noteResidentWorkScriptEnd(e, next, "", false, false)
+		}
+		if m.ScriptOutcomes != (residentPlanScriptOutcomes{Interrupted: 1}) || m.ScriptNetGold != 7 || m.ScriptFailed != 1 {
+			t.Errorf("synchronous receipt %+v", m.ScriptOutcomes)
+		}
+		r.script = nil
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
