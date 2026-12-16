@@ -18,6 +18,8 @@ const heroFourStonesPlan = "hero-four-stones"
 
 const mousePlan = "jiajia-mouse"
 
+func mouseQuestItem(id int) bool { return id == 1696 || id == 1750 || id == 1697 || id == 1698 }
+
 var residentMouseScript = activities.Script{
 	ID: "native-jiajia-mouse", Title: "加加村 · 偷吃粮食的老鼠", Category: "任务",
 	Purpose: "建议50级，带不可思议的贝壳找帕尔多，取鼠牙，到村长家打鼠骨，交付后领取随机手环。",

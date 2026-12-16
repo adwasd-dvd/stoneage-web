@@ -38,7 +38,7 @@ func (w *World) residentProtectedItem(def *data.ItemDef) bool {
 		return false
 	}
 	keep := w.residentProgramItems()
-	return radishQuestItem(def.ID) || keep.ids[def.ID] || keep.names[def.Name]
+	return radishQuestItem(def.ID) || mouseQuestItem(def.ID) || keep.ids[def.ID] || keep.names[def.Name]
 }
 
 type residentItemKeep struct {
@@ -99,13 +99,6 @@ func (w *World) residentProgramItems() *residentItemKeep {
 		}
 	}
 	for _, plan := range residentActivities {
-		if plan.ID == mousePlan {
-			for _, id := range plan.Reward.SpendItems {
-				if id > 0 {
-					k.ids[id] = true
-				}
-			}
-		}
 		for _, id := range []int{plan.Item, plan.CompletionItem} {
 			if id > 0 {
 				k.ids[id] = true

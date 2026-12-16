@@ -572,6 +572,7 @@ const taskGroups = [
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
   { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
+  { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "动物园", parts: ["quest:eden-white-radish"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [

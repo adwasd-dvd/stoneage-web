@@ -2369,3 +2369,14 @@ test("a rejected radish start keeps the return offer until a run actually starts
   report({ id, state: "running" });
   assert.equal(panel.checkpointOffer, null);
 });
+
+test("mouse quest groups the six old walks under a single resumable goal", () => {
+  const id = "quest:jiajia-mouse";
+  const routes = ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25",
+    "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"];
+  const groups = taskChoices([id, ...routes].map(id => ({ id, native: true, title: id, category: "任务", folder: "版本任务 › 6.0" })));
+  const group = groups.find(g => g.title === "偷吃粮食的老鼠");
+  assert.equal(group.target, id);
+  for (const route of routes) assert.equal(group.choices.get(route), "带路");
+  assert.ok(groups.some(g => g.title === "6.0 任务" && g.choices.has(id)));
+});

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"os"
 	"sa/server/internal/battle"
 	"sa/server/internal/proto"
@@ -35,7 +36,13 @@ func TestJiajiaMouse(t *testing.T) {
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3000, 91, 98)
 				}
 				w.Rules.EncounterRate = 1
+				for _, n := range w.floors[3000] {
+					if n.npc != nil && (n.x == 63 && n.y == 101 || n.x == 119 && n.y == 93) {
+						t.Logf("%d %x", n.x, sha256.Sum256([]byte(n.npc.Arg)))
+					}
+				}
 				e.char.Level = 95
+				e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				plan, ok := playerAssistPlan(playerQuestPrefix + mousePlan)
 				if !ok {
