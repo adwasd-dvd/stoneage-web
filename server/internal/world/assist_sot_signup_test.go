@@ -3,6 +3,7 @@ package world
 import (
 	"io"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -173,6 +174,22 @@ func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
 		}
 	}
 	check("prepared", true)
+	// A fully stocked bag must not bypass the native destination check.
+	savedBag := *e.inv
+	for range 2 {
+		w.addItem(e.inv, w.newItem(w.game.Items[13061]))
+	}
+	check("stocked", true)
+	original := w.game
+	changed := *original
+	changed.Items = maps.Clone(original.Items)
+	feather := *original.Items[13061]
+	feather.Argument = "0 1000 92 98"
+	changed.Items[13061] = &feather
+	w.game = &changed
+	check("changed landing", false)
+	w.game = original
+	*e.inv = savedBag
 	e.setEventDone(17)
 	check("C not ready", false)
 	e.clearEvent(17)

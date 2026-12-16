@@ -89,10 +89,15 @@ func (w *World) sotTicketPlan(e *entity) bool {
 	// In particular, having two tickets avoids a purchase at the first landing.
 	sa := sotShop(1, 1000)
 	marina := sotShop(10, 2000)
+	// The shop skips a held ticket. A changed landing cannot be repaired
+	// by a purchase, even if the bag contains enough copies for every flight.
+	if w.hasItem(e, sa.item) && !held(6) {
+		return false
+	}
 	saNeed := 3 // D6, D7 and the replacement at D7
 	if !held(4) {
-		saNeed++
-	} // D4 via Sa
+		saNeed++ // D4 via Sa
+	}
 	ids := []string{sotDTenth, sotDSaFinal, sotDPrizeReturn}
 	buys := 0
 	if held(10) {
