@@ -128,6 +128,11 @@ func (w *World) shinzoLeg(e *entity) string {
 				continue
 			}
 			if active && !w.now().Before(r.shinzoFareUntil) {
+				// Older saves may contain only the paid outbound ticket.
+				// Resume that flight without authorizing either purchase.
+				if target == fishingVillage {
+					continue
+				}
 				return ""
 			}
 			offer := w.playerFeatherOffer(e, target)
@@ -238,7 +243,7 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		return true
 	}
 	if id == shinzoFlight {
-		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil {
+		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil && w.now().Before(e.aiActor.resident.shinzoFareUntil) {
 			if w.shinzoLeg(e) != id {
 				return false
 			}
@@ -375,7 +380,12 @@ func hasShinzoMarefia(e *entity) bool {
 }
 
 func (w *World) shinzoGrandmaReady(e *entity) bool {
+	space := w.freeBagSlots(e) > 0
+	if !space && e.floor == 5000 {
+		_, ticket := w.playerHeldFeather(e, fishingVillage)
+		space = ticket != nil && ticket.count() == 1
+	}
 	return e.eventDone(4) && e.eventDone(69) && e.eventNow(70) && !e.eventDone(70) &&
-		e.pets.freeCount() > 0 && w.freeBagSlots(e) > 0 && !hasShinzoMarefia(e) && !w.hasItem(e, 19624) &&
+		e.pets.freeCount() > 0 && space && !hasShinzoMarefia(e) && !w.hasItem(e, 19624) &&
 		w.residentSharedAssistProgram(w.importedAssistRoutes[shinzoGrandma].program) && w.shinzoContactAt(fishingVillage, shinzoGrandmaContact) != nil
 }

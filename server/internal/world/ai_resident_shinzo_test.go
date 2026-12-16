@@ -11,6 +11,10 @@ import (
 )
 
 func TestResidentShinzo(t *testing.T) {
+	t.Run("roundtrip", func(t *testing.T) { testShinzoResident(t, false) })
+	t.Run("legacyOutbound", func(t *testing.T) { testShinzoResident(t, true) })
+}
+func testShinzoResident(t *testing.T, legacy bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -117,6 +121,14 @@ func TestResidentShinzo(t *testing.T) {
 				e.inv[slot] = w.newItem(w.game.Items[13043])
 			}
 		}
+		if legacy {
+			slot, item := w.playerHeldFeather(e, 2000)
+			if item == nil {
+				t.Error("no return ticket")
+				return
+			}
+			e.inv[slot] = nil
+		}
 		w.removeAIActor(e.aiActor)
 	})
 	if t.Failed() {
@@ -148,15 +160,27 @@ func TestResidentShinzo(t *testing.T) {
 		t.Fatal("repeat purchase allowed")
 	}
 	e.inv[slot] = held
-	backSlot, back := next.playerHeldFeather(e, 2000)
+	_, back := next.playerHeldFeather(e, 2000)
+	if legacy {
+		if back != nil {
+			t.Fatal("unexpected return ticket")
+		}
+		for range 300 {
+			if e.floor == 5000 {
+				break
+			}
+			if !advance(next) {
+				return
+			}
+		}
+		if e.floor != 5000 || e.char.Gold != gold-cost {
+			t.Fatal("legacy flight missing or charged again")
+		}
+		return
+	}
 	if back == nil {
-		t.Fatal("return feather missing after rejoin")
+		t.Fatal("missing return ticket")
 	}
-	e.inv[backSlot] = nil
-	if next.shinzoLeg(e) != "" {
-		t.Fatal("repeat return purchase allowed")
-	}
-	e.inv[backSlot] = back
 	var fought bool
 	expected := gold - cost
 	for range 3000 {
@@ -197,16 +221,24 @@ func TestResidentShinzo(t *testing.T) {
 		t.Fatal("full pets allowed")
 	}
 	e.pets.Pets = saved
-	inv := *e.inv
+
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		if e.inv[i] == nil {
 			e.inv[i] = next.newItem(next.game.Items[13043])
 		}
 	}
-	if next.shinzoLeg(e) != "" {
-		t.Fatal("full bag allowed")
+	_, ticket := next.playerHeldFeather(e, 2000)
+	if ticket == nil {
+		t.Fatal("missing return fare")
 	}
-	*e.inv = inv
+	ticket.Pile = 2
+	if next.shinzoLeg(e) != "" {
+		t.Fatal("stacked ticket would leave no necklace slot")
+	}
+	ticket.Pile = 1
+	if next.shinzoLeg(e) != shinzoGrandma {
+		t.Fatal("single ticket frees a slot")
+	}
 	for range 600 {
 		if e.eventDone(70) {
 			break
