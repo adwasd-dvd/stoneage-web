@@ -114,9 +114,15 @@ func TestKatanFishResident(t *testing.T) {
 			e.pets.Pets[0] = nil
 			// Preserve a personally stored fish without commission provenance.
 			// It cannot be offered to the NPC and must not suppress the real catch.
-			legacy := w.petFromEnemy(enemyOfTemp(t, g, tc.temp))
+			// Loading a pre-existing pet must not consume the seeded encounter rolls.
+			legacy := &Pet{TempNo: tc.temp, HP: 100, Name: k.pet}
 			legacy.Level, legacy.Owner, legacy.FreeName = 25, e.char.ID, "旧伙伴"
 			e.pets.Pool = append(e.pets.Pool, legacy)
+			legacy.Owner++
+			if w.katanTarget(e, p) != nil {
+				t.Fatal("another owner's stored fish ignored")
+			}
+			legacy.Owner = e.char.ID
 			legacy.KatanCatch = true
 			if w.katanTarget(e, p) != nil {
 				t.Fatal("stored verified catch ignored")
@@ -366,7 +372,7 @@ func TestKatanFishDelivery(t *testing.T) {
 				e.pets.Pets[i].FreeName = "留用"
 			}
 			e.setEventNow(35)
-			legacy := w.petFromEnemy(enemyOfTemp(t, g, 224))
+			legacy := &Pet{TempNo: 224, HP: 100, Name: "邦恩吉"}
 			legacy.Level, legacy.Owner, legacy.FreeName = 25, e.char.ID, "旧伙伴"
 			e.pets.Pool = append(e.pets.Pool, legacy)
 		}
