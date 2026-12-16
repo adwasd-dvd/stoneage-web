@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	ranch                   *ranchTrip
 	radishPicked            bool
 	haro                    haroPhase
 	jot                     *jotRun
@@ -387,12 +388,23 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	sot := planned == nil && strings.HasPrefix(command.ID, sotPrefix)
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
 	radish := planned == nil && command.ID == radishID
-	if !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	ranch := planned == nil && command.ID == ranchID
+	if !ranch && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || sot || jot || haro || radish, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || ranch || sot || jot || haro || radish, training)}
+	if ranch {
+		task.plan = activities.Plan{ID: "ranch-blue", Title: ranchTitle, Solo: true, EscapeWild: true}
+		if !isResident(e) && !sameIntSet(command.ConfirmItems, []int{2589}) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认以一张调查证明书领工钱")
+		}
+		task.ranch = &ranchTrip{until: w.now().Add(45 * time.Minute), certified: w.countItem(e, 2589) == 1}
+		if why := w.ranchGap(e, task.ranch); why != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, why)
+		}
+	}
 	if radish {
 		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
 		if mode == assistRadishReturn {
@@ -726,6 +738,9 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	if t := e.assistTask; t != nil && t.ranch != nil && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == t.ranch {
+		w.dismissWindow(e)
+	}
 	if e.window != nil && e.window.npc == 0 && (e.window.seq == fiveBrothersRewardSeq || e.window.seq == fiveBrothersConfirmSeq) {
 		w.dismissWindow(e)
 	}
@@ -848,12 +863,22 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if task.haro == 0 && task.start.ID != radishID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.ranch != nil && task.ranch.offered && !task.ranch.certified && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == task.ranch {
+		if !w.now().Before(task.ranch.until) {
+			w.finishPlayerAssistTask(e, "stopped", "换证确认超时，保留宠物")
+		}
+		return
+	}
+	if task.ranch == nil && task.haro == 0 && task.start.ID != radishID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.ranch != nil {
+		w.stepRanch(e, task)
 		return
 	}
 	if task.start.ID == radishID {

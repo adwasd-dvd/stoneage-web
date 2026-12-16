@@ -1892,6 +1892,45 @@ test("mail and medicine keep manual handoffs separate from wild capture", () => 
   }
 });
 
+test("blue ranch captures only a permitted adult and keeps the separate walks", () => {
+  const ids = ["quest:ranch-blue", "s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务" }));
+  const group = taskChoices(rows).find(g => g.title === "卡鲁它那牧场");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /亲自确认.*450/);
+  const { assist } = harness();
+  const name = "克克洛斯";
+  const wild = { wild: true, assistCapture: name, fighters: [
+    fighter(15, name, 1, { level: 25, captureDenied: true }),
+    fighter(16, name, 1, { level: 30 }),
+    fighter(17, name, 1, { level: 27 }),
+  ] };
+  assist.serverTask = { id: ids[0], state: "running" };
+  assist.battleStarted(wild, false);
+  const options = assist.battleOptions(wild);
+  assert.deepEqual([...options.capture.targets], [17]);
+  const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠"), wild.fighters[2]].map(f => [f.slot, f]));
+  fighters.set(16, fighter(16, "伴怪", 1));
+  const mixed = round(options, mercy, { fighters });
+  assert.equal(mixed.target, 16);
+  assert.deepEqual(mixed.pet, [-1, -1]);
+  const guard = { id: 2, slot: 1, field: 0 };
+  const pet = { name: "战宠", loyalty: 100, atk: 50, skills: [attack, guard, mercy] };
+  assert.deepEqual(round(options, mercy, { fighters, pet }).pet, [1, 5]);
+  fighters.set(15, fighter(15, "伴怪乙", 1));
+  assert.deepEqual(round(options, mercy, { fighters, pet }).pet, [1, 5]);
+  fighters.delete(15);
+  fighters.delete(16);
+  const result = round(options, mercy, { fighters });
+  assert.equal(result.kind, "capture");
+  assert.equal(result.target, 17);
+  assist.battleTurn([{ kind: "capture", target: 17, ok: true }], 0);
+  assert.equal(assist.battleOptions(wild).flee, true);
+  assist.serverTask = { id: "capture:191", state: "running" };
+  assist.battleStarted(wild, false);
+  assert.equal(assist.battleOptions(wild).capture.level, 1);
+});
+
 test("ranch walks stay ordered without promising automatic capture or delivery", () => {
   const ids = ["", "-p94", "-p154"].map(s => "s2-b4f2b0f77452" + s);
   const rows = ids.map((id, i) => ({ id, title: "卡鲁它那牧场 " + i, native: true, category: "任务",

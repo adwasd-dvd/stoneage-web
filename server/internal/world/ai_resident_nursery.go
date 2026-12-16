@@ -338,7 +338,7 @@ func (w *World) residentCaptureMercy(e *entity, target int) *battle.Command {
 	ft := e.fight
 	run := e.aiActor.resident.script
 	pet := ft.b.F[ft.slot+5]
-	if ((run == nil || !run.catch) && e.aiActor.resident.marlon == nil && e.aiActor.resident.doctorFirst == nil) || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
+	if ((run == nil || !run.catch) && e.aiActor.resident.marlon == nil && e.aiActor.resident.doctorFirst == nil && (e.assistTask == nil || e.assistTask.ranch == nil)) || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
 		pet.Loyalty < 80 || pet.Status() != battle.StNone || ft.b.F[target].HP <= 1 {
 		return nil
 	}

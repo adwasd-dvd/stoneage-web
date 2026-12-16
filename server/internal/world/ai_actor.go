@@ -1121,7 +1121,9 @@ func (w *World) aiBattleCommands(e *entity) {
 		if run != nil && run.arrival != nil && run.arrival.pet != "" && w.commandArrivalCapture(e, run, player) {
 			return
 		}
-		if !deferOptionalCapture && (run == nil || run.arrival == nil) {
+		if e.assistTask != nil && e.assistTask.ranch != nil {
+			baby = w.ranchEnemy(e)
+		} else if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
@@ -1185,6 +1187,9 @@ func (w *World) aiBattleCommands(e *entity) {
 	}
 	if adaptivePvE && p.resident.doctorFirst != nil {
 		tiger = w.doctorFirstEnemy(e)
+	}
+	if adaptivePvE && e.assistTask != nil && e.assistTask.ranch != nil {
+		tiger = baby
 	}
 	protectTiger := tiger >= 0 && target == tiger
 	protectGoldBaby := false
@@ -1309,10 +1314,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		// If the hunter kills the adult first, a queued ordinary attack
 		// would be redirected to the remaining capture target.
+		guardRanch := baby >= 0 && e.assistTask != nil && e.assistTask.ranch != nil
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
 			(p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
-		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

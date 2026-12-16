@@ -598,7 +598,9 @@ const taskGroups = [
     mainHint: "单人从多多村出发。备好乌鲁力羽毛，留 11 个道具空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。单选带路只到站。",
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
     hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
-  { title: "卡鲁它那牧场", aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
+  { title: "卡鲁它那牧场", main: "quest:ranch-blue",
+    mainHint: "蓝手环打工。30 级起单人从牧场出发，备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
+    aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },
   { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze, dreamDay],
@@ -2911,9 +2913,14 @@ export class FieldAssist {
   battleStarted(message = {}, quick) {
     this.clearTarget();
     this.cancelPoint();
+    // The blue ranch group spawns adults. Only follow a server-approved
+    // target, keeping other automatic hunts at their original level.
+    const ranch = this.serverTask?.id === "quest:ranch-blue";
+    const level = ranch ? (message.fighters ?? []).find(f => !f.captureDenied &&
+      f.name === message.assistCapture && f.level >= 25 && f.level <= 27)?.level ?? -1 : 1;
     this.taskCapture = message.assistCapture && this.serverTask?.state === "running" ? {
-      taskID: this.serverTask.id, name: message.assistCapture, level: 1, hp: 10, attempts: 0, caught: false,
-      targets: new Set((message.fighters ?? []).filter((fighter) => fighter.level === 1 &&
+      taskID: this.serverTask.id, name: message.assistCapture, level, hp: 10, attempts: 0, caught: false,
+      targets: new Set((message.fighters ?? []).filter((fighter) => fighter.level === level &&
         fighter.name === message.assistCapture && !fighter.captureDenied).map((fighter) => fighter.slot)),
     } : null;
     this.combat = quick ? { roster: new Map((message.fighters ?? []).map((f) => [f.slot ?? 0, f])),

@@ -90,6 +90,9 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 					trip.caught = p
 				}
 			}
+			if task := e.assistTask; task.ranchHunt(ft) && e.floor == 20903 && e.party == nil && p.EnemyID == 1077 && p.TempNo == 558 && w.hasItem(e, 2596) {
+				task.ranch.caught = p
+			}
 			w.recordPlayerAssistCapture(e, t, p)
 			w.recordAssistGoalCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))

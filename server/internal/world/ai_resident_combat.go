@@ -228,6 +228,9 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 			if shared.entity != e || task == nil || task != shared.task || task.state != "running" {
 				return false
 			}
+			if task.ranch != nil {
+				return w.ranchEnemy(e) < 0
+			}
 			// Reserve the backpack for Abu supplies while searching for the doctor's baby.
 			if c := task.capture; c != nil && c.doctor && ft.b != nil {
 				if c.caught || !c.spot.matchesBattle(ft) {

@@ -262,6 +262,14 @@ func (task *playerAssistTask) assistCaptureTarget(ft *fight) (name string, templ
 	if task == nil || task.state != "running" || ft == nil {
 		return "", 0
 	}
+	if task.ranchHunt(ft) {
+		for _, f := range ft.b.F {
+			if ranchTarget(f) {
+				return f.Name, 558
+			}
+		}
+		return "", 0
+	}
 	if c := task.capture; c != nil {
 		if c.spot.matchesBattle(ft) {
 			return c.name, c.spot.temp

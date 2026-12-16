@@ -326,6 +326,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuest = residentChoice{"quest", "奇喀喀附近有马伦委托，捕获专用宠换属性葡萄", value}
 		}
 	}
+	if bestQuest.value < 4.1 && w.residentRanchReady(e) {
+		bestQuestID = ranchID
+		bestQuest = residentChoice{"quest", ranchTitle, 4.1}
+	}
 	if bestQuest.value < 4 && w.residentRadishReady(e) {
 		bestQuestID = radishID
 		bestQuest = residentChoice{"quest", radishTitle, 4}

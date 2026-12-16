@@ -896,6 +896,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == doctorQuest {
 			return w.startResidentDoctor(e)
 		}
+		if bid.Quest == ranchID {
+			return w.residentRanchReady(e) && w.startResidentSharedAssist(e, ranchID, ranchTitle)
+		}
 		if bid.Quest == radishID {
 			return w.residentRadishReady(e) && w.startResidentSharedAssist(e, radishID, radishTitle)
 		}
