@@ -599,7 +599,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == nil {
 		return "找不到已导入的脚本。"
 	}
-	if !w.sotDWalkAllowed(e, program.ID) {
+	if !w.sotDWalkStart(e, program.ID) {
 		return sotDStoneHint
 	}
 	if kinzoWrongBank(e, program.ID) {

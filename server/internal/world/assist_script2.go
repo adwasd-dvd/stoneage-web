@@ -314,7 +314,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		}
 	}
 	w.describeScriptContract(e, p, entry)
-	if !w.sotDWalkAllowed(e, p.ID) {
+	if !w.sotDWalkStart(e, p.ID) {
 		entry.Reason = sotDStoneHint
 		entry.StartAnyway = false
 		return

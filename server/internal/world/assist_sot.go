@@ -143,6 +143,15 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	a.Steps = []string{"前往" + dest, action}
 	slot := w.sotFlightSlot(e, b, next)
 	switch {
+	case b == 1 && next == 11 && e.floor != s.floor:
+		a.Reason = sotGateHint
+		if leg := w.sotEleventhWalkOffer(e); leg.ID != "" {
+			a.Reason = "可选「" + leg.Title + "」，无需羽毛。"
+		} else if isResident(e) && e.bus == nil && w.sotChallengeReady(e) && w.sotThievesExits() {
+			a.Reason = ""
+		} else if e.floor != 10007 {
+			a.Reason = "请先到第十站或" + dest
+		}
 	case next == 13 && e.pets.freeCount() < 1:
 		a.Reason = "领奖前请留一个宠物空位"
 	case slot >= 0:
@@ -286,6 +295,14 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	a := w.sotEntry(e)
+	if t.sotAttempted && t.start.ID == sotPrefix+"D-11" {
+		if a.ID == t.start.ID && sotVictoryLanding(e) {
+			w.finishPlayerAssistTask(e, "done", "已通过查罕三兄弟，保留检查石")
+		} else {
+			w.finishPlayerAssistTask(e, "stopped", "未到胜利落点，保留检查石")
+		}
+		return
+	}
 	if a.ID != t.start.ID || a.Reason != "" {
 		w.finishPlayerAssistTask(e, "stopped", "请重新检查萨岛分线和检查石。"+a.Reason)
 		return
@@ -348,7 +365,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		}
 		return
 	}
-	if b == 0 && next == 6 && e.y >= 39 {
+	if b == 0 && next == 6 && e.y >= 39 || b == 1 && next == 11 && e.floor == 10007 {
 		guard := sotBattle.guard(w, e, sotBattle.point)
 		if !isResident(e) || !sotGuardian(guard) || !sotBattle.challenge(w, e, guard, &t.sotAttempted) {
 			w.finishPlayerAssistTask(e, "stopped", "查罕三兄弟尚未通过，保留检查石")
@@ -427,6 +444,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.sotCaveWalk(e, next)
 	} else if b == 1 && next == 10 && w.sotFlightSlot(e, b, next) < 0 {
 		walk = w.sotAbuWalk(e)
+	} else if b == 1 && next == 11 {
+		walk = w.sotEleventhWalkOffer(e)
 	}
 	if (bridge || walk.ID != "") && b == 1 && sotPurchaseID(next) != "" && e.floor == sotShop(next).floor {
 		goal := sotShop(next).goal
@@ -434,7 +453,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 			walk = buy
 		}
 	}
-	if walk.ID == "" && !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
+	if walk.ID == "" && !local && !bridge && !well && !hotel && !thief && !((b == 0 && next == 6 || b == 1 && next == 11) && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)

@@ -29,6 +29,8 @@ func sotDWalkStep(id string) int {
 		return 2
 	case sotDFourth:
 		return 4
+	case sotDGate, sotDThieves:
+		return 11
 	case sotDTenth, sotDMarina:
 		return 10
 	case sotDEighth:
@@ -61,6 +63,9 @@ func (w *World) sotDWalkAllowed(e *entity, id string) bool {
 	}
 	if e.party != nil || e.bus != nil {
 		return false
+	}
+	if step == 11 {
+		return w.sotThievesExits()
 	}
 	if step == 10 {
 		return w.sotAbuExits(id)
@@ -127,6 +132,10 @@ func sotWalkForBid(id string) string {
 		return sotDThird
 	case sotBridgeQuest:
 		return sotDFourth
+	case sotGateQuest:
+		return sotDGate
+	case sotThievesQuest:
+		return sotDThieves
 	case sotTenthQuest:
 		return sotDTenth
 	case sotMarinaQuest:
@@ -156,7 +165,7 @@ func (w *World) residentContinuingSOT(e *entity) bool {
 		return false
 	}
 	b, n := sotProgress(e)
-	if b != 1 || n < 1 || n > 10 {
+	if b != 1 || n < 1 || n > 11 {
 		return false
 	}
 	_, v := w.residentSOT(e)
