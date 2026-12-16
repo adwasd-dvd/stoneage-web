@@ -80,6 +80,13 @@ func (w *World) activityStartGaps(e *entity, plan activities.Plan, step activiti
 					continue
 				}
 			case next.BagNeed > 0:
+				// The probe still has the outbound feather. For Hekisei the
+				// departure check already accounts for its pile and gives
+				// humans the option to clear the second slot on arrival.
+				if plan.ID == "hekisei-cave" && step.Phase == "accept" && route.Action == "feather" &&
+					route.To == plan.StartFeather && step.Blocked == "" && next.Phase == "accept" && next.BagNeed == 2 && w.freeBagSlots(e) == 1 {
+					return missing, ""
+				}
 				free := w.freeBagSlots(e)
 				add(scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: next.BagNeed,
 					Detail: fmt.Sprintf("背包空位不足：需要 %d 格，现有 %d 格", next.BagNeed, free)})

@@ -68,6 +68,24 @@ func caveEntryFeather(plan activities.Plan, step activities.Step, floor int) act
 	return item
 }
 
+const hekiseiStackAdvice = "碧青接任务需要两格背包空位。当前只剩一格，叠放的羽毛用一张不会腾出空位。请再腾一格，或确认先飞，到村后再整理。"
+
+// The accept step permits one free slot if using the first matching feather
+// releases another. useUp only releases the slot on the last unit of a pile.
+func (w *World) hekiseiStackShortfall(e *entity, plan activities.Plan, step activities.Step) bool {
+	if plan.ID != "hekisei-cave" || step.Phase != "accept" || step.Blocked != "" ||
+		(step.Target.Action != "feather" && step.Target.Action != caveDepartureFeather) ||
+		step.Target.To != plan.StartFeather || w.freeBagSlots(e) != 1 {
+		return false
+	}
+	return w.hekiseiStackedFeather(e, plan.StartFeather)
+}
+
+func (w *World) hekiseiStackedFeather(e *entity, destination int) bool {
+	_, it := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", destination))
+	return it != nil && it.count() > 1
+}
+
 func (w *World) playerActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok && plan.ID == "hekisei-cave" && e.aiActor == nil && (step.Blocked == "" || step.Lack != nil) && !residentHasFreight(e) {

@@ -1,0 +1,137 @@
+package world
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+func TestHekiseiDepartureBagSlots(t *testing.T) {
+	for _, floor := range []int{fishingVillage, 1000} {
+		w, db, g := setup(t)
+		c := newChar(t, db, "hekisei-slots", floor, 91, 90)
+		w.Enter(c, &fakeClient{})
+		w.Do(func() {
+			e := w.players[int(c.ID)]
+			e.char.Level, e.char.HP = 90, -1
+			e.setEventDone(4)
+			for _, p := range caveCampaignPlans[:3] {
+				e.setEventDone(p.Event)
+			}
+			plan := caveCampaignPlans[3]
+			for _, stack := range []bool{true, false} {
+				e.inv = &inventory{}
+				for _, id := range []int{13046, 13046, 13045} {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+				if stack && (!g.Items[13046].CanPile || !e.inv.mergePile(data.EquipSlots+1, data.EquipSlots, w.inventoryPileLimit(e))) {
+					t.Error("cannot stack native group feathers")
+					return
+				}
+				for w.freeBagSlots(e) > 1 {
+					w.addItem(e.inv, w.newItem(g.Items[1568]))
+				}
+				step, ok := w.playerActivityStep(e, plan)
+				entry := w.playerCaveCampaignEntry(e)
+				if !ok || step.Target.To != 3400 || step.Phase != "accept" {
+					t.Errorf("floor=%d unexpected step %+v", floor, step)
+					return
+				}
+				if stack {
+					single := proto.AssistScript{ID: "quest:hekisei-cave"}
+					w.describeAssistQuestStep(e, plan, &single)
+					w.describeEntryGaps(e, &single)
+					w.describeEntryGaps(e, &entry)
+					if !entry.StartAnyway || !single.StartAnyway || single.Reason != entry.Reason || !strings.Contains(entry.Reason, "叠") || step.Lack != nil {
+						t.Errorf("floor=%d stacked feathers cannot free a slot: blocked=%q need=%d entry=%q", floor, step.Blocked, step.BagNeed, entry.Reason)
+					}
+					if floor == fishingVillage {
+						ticket := e.inv[data.EquipSlots+2]
+						e.inv[data.EquipSlots+2] = nil
+						missing := w.playerCaveCampaignEntry(e)
+						w.describeEntryGaps(e, &missing)
+						if len(missing.FillItems) != 0 || !slices.ContainsFunc(missing.Gaps, func(g proto.AssistGap) bool { return g.Kind == "bag" && g.Need == 3 && g.Have == 2 }) {
+							t.Errorf("missing ticket needs a slot in addition to the two quest slots: %+v", missing.Gaps)
+						}
+						e.inv[data.EquipSlots+2] = ticket
+					}
+					e.inv[data.ItemSlots-2] = nil
+					step, ok = w.playerActivityStep(e, plan)
+					entry = w.playerCaveCampaignEntry(e)
+				}
+				if !ok || step.Blocked != "" || entry.Reason != "" || step.Target.To != 3400 {
+					t.Errorf("floor=%d stack=%v valid departure blocked: %q %q", floor, stack, step.Blocked, entry.Reason)
+					return
+				}
+				task := &playerAssistTask{confirmCaveFeather: true, caveCampaign: true, plan: plan}
+				w.usePlayerCaveDeparture(e, task, 3400)
+				if e.floor != 3400 || w.freeBagSlots(e) != 2 || w.countItem(e, 13046) != 1 || w.countItem(e, 13045) != 1 {
+					t.Errorf("stack=%v arrived at %d with %d slots", stack, e.floor, w.freeBagSlots(e))
+					return
+				}
+				w.placeOnFloor(e, floor, 91, 90, 0)
+			}
+		})
+	}
+}
+
+func TestHekiseiStackConfirmation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "cave-consent", fishingVillage, 91, 90)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		plan := caveCampaignPlans[3]
+		prepare := func(e *entity) {
+			e.char.Level, e.char.HP = 90, -1
+			e.setEventDone(4)
+			for _, p := range caveCampaignPlans[:3] {
+				e.setEventDone(p.Event)
+			}
+			e.inv = &inventory{}
+			feather := w.newItem(g.Items[13046])
+			feather.Pile = 2
+			w.addItem(e.inv, feather)
+			w.addItem(e.inv, w.newItem(g.Items[13045]))
+			for w.freeBagSlots(e) > 1 {
+				w.addItem(e.inv, w.newItem(g.Items[1568]))
+			}
+		}
+		r := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 91, 90)
+		prepare(r)
+		if s, ok := w.nativeActivityStep(r, plan); !ok || s.BagNeed != 2 || s.Blocked == "" || s.Lack != nil {
+			t.Errorf("resident did not wait for bag space: %+v", s)
+		}
+		r.inv[data.ItemSlots-2] = nil
+		if s, ok := w.nativeActivityStep(r, plan); !ok || s.Blocked != "" || s.Target.To != 3400 {
+			t.Errorf("resident did not recover: %+v", s)
+		}
+		e := w.players[int(c.ID)]
+		for _, id := range []string{caveCampaignID, "quest:hekisei-cave"} {
+			for _, confirm := range []bool{false, true} {
+				prepare(e)
+				task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: id, Action: "start", StartAnyway: confirm, ConfirmTicket: true})
+				if task != nil {
+					w.stepPlayerAssistTask(e, task)
+				}
+				if !confirm {
+					if e.floor != fishingVillage || w.countItem(e, 13046) != 2 || task != nil && task.state != "paused" {
+						t.Errorf("%s flew without space confirmation: %+v", id, result)
+					}
+				} else if e.floor != 3400 || w.countItem(e, 13046) != 1 || w.freeBagSlots(e) != 1 {
+					t.Errorf("%s confirmed flight stopped at %d: %+v", id, e.floor, result)
+				}
+				if e.assistTask != nil {
+					w.cancelAssistTask(e, e.assistTask)
+				}
+				w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+			}
+		}
+	})
+}

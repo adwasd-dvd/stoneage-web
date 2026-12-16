@@ -493,6 +493,10 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && e.aiActor != nil && w.hekiseiStackShortfall(e, plan, step) {
+		step.BagNeed = 2
+		step.Blocked = "碧青接任务需要两格空位，叠放的羽毛使用后仍占一格"
+	}
 	if ok && plan.ID == "compass-guardians" && step.Blocked == "" && step.Target.Action == "gate" {
 		// The native password gate removes all copies of each required gem.
 		for _, item := range plan.Reward.SpendItems {

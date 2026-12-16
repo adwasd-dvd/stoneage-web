@@ -93,6 +93,9 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 	if step.Phase != "accept" || len(plan.EntryFeathers) == 0 || e.party != nil {
 		return
 	}
+	if entry.Reason == "" && e.aiActor == nil && w.hekiseiStackShortfall(e, plan, step) {
+		entry.Reason, entry.StartAnyway = hekiseiStackAdvice, true
+	}
 	var held, missing, required []string
 	for _, floor := range plan.EntryFeathers {
 		village := fmt.Sprintf("%s（地图 %d）", w.assistFloorName(floor), floor)
