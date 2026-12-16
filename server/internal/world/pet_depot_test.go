@@ -39,9 +39,12 @@ func testAccountPetDepot(t *testing.T, sameCharacter bool) {
 		// Keep the second character online while the first deposits.
 		var err error
 		borrower, err = db.CreateCharacter(ctx, store.Character{AccountID: depositor.AccountID, Name: "仓库领取者",
-			Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20})
+			Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20, Gold: 500})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if borrower.Gold != 500 {
+			t.Fatal("withdrawal fee check requires a funded borrower")
 		}
 		enterBorrower()
 	}
@@ -138,6 +141,22 @@ func testAccountPetDepot(t *testing.T, sameCharacter bool) {
 	if !sameCharacter {
 		withdraw()
 		expect(bc, seqPetShopEnd, "无法照顾")
+		w.Do(func() {
+			e := w.players[bid]
+			if e.char.Gold != borrower.Gold || e.pets.freeCount() != len(e.pets.Pets) {
+				t.Error("refused withdrawal changed the online borrower")
+			}
+		})
+		if !w.Flush(3 * time.Second) {
+			t.Fatal("save queue did not drain after refusal")
+		}
+		if after, err := db.GetPetDepot(ctx, depositor.AccountID); err != nil || after != raw {
+			t.Fatalf("refused withdrawal changed the shared depot: %v", err)
+		}
+		check, err := db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
+		if err != nil || check.Gold != borrower.Gold || check.Pets != borrower.Pets {
+			t.Fatalf("refused withdrawal changed the saved borrower: %v", err)
+		}
 		giveItem(w, bid, 20130)
 		w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
 	}
@@ -153,7 +172,7 @@ func testAccountPetDepot(t *testing.T, sameCharacter bool) {
 		t.Fatal("withdrawal changed the personal pool")
 	}
 	pet := bag.Pets[0]
-	if saved.Gold != borrower.Gold || pet == nil || pet.Level != petLevel || pet.FreeName != "共享宠物" {
+	if bag.freeCount() != len(bag.Pets)-1 || saved.Gold != borrower.Gold || pet == nil || pet.Level != petLevel || pet.FreeName != "共享宠物" {
 		t.Fatal("the character must receive the same pet without a withdrawal fee")
 	}
 	if n := w.Panics(); n != 0 {
