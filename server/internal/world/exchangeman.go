@@ -298,7 +298,15 @@ func (w *World) exWindow(p, n *entity, buttons, seq int, text string, st exState
 			kind = "widemessage"
 		}
 	}
-	w.sendWindow(p, n, kind, buttons, seq, text)
+	// Keep the original script stage for resident and assist decisions, but
+	// bind a client reply to one displayed page, including the final OK.
+	if st.offer != nil && st.offer.preview != "" && (seq == seqExReqMain || seq == seqExAccMain || seq == seqExAccThankNew) {
+		wire := w.nextWindowSeq()
+		w.sendWindow(p, n, kind, buttons, wire, text)
+		p.window.seq, p.window.wireSeq = seq, wire
+	} else {
+		w.sendWindow(p, n, kind, buttons, seq, text)
+	}
 	p.window.cost, p.window.event = st.key, st.page
 	p.window.exchange = st.offer
 }

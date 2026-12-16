@@ -420,10 +420,11 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 func handInAngelTrophy(t *testing.T, w *World, heroID int, npc *entity, client *fakeClient) {
 	t.Helper()
 	confirmAngelDialogue(t, w, heroID, npc, client, seqExAccMain)
-	if win, _ := find[*proto.NpcWindow](client.take()); win == nil || win.Seq != seqExAccThankNew {
+	win, _ := find[*proto.NpcWindow](client.take())
+	if win == nil || win.Buttons != BtnOK {
 		t.Fatalf("NPC %s did not open the settlement confirmation: %+v", npc.name, win)
 	}
-	w.NpcWindowReply(heroID, npc.id, seqExAccThankNew, BtnOK, "")
+	w.NpcWindowReply(heroID, npc.id, win.Seq, BtnOK, "")
 }
 
 func confirmAngelDialogue(t *testing.T, w *World, heroID int, npc *entity, client *fakeClient, sequence int) {
@@ -431,11 +432,15 @@ func confirmAngelDialogue(t *testing.T, w *World, heroID int, npc *entity, clien
 	w.Talk(heroID, npc.id)
 	for range 8 {
 		win, _ := find[*proto.NpcWindow](client.take())
-		if win == nil || win.Seq != sequence {
+		valid := false
+		exChar(w, heroID, func(e *entity) {
+			valid = win != nil && e.window != nil && e.window.seq == sequence && e.window.clientSeq() == win.Seq
+		})
+		if !valid {
 			t.Fatalf("NPC %s did not open dialogue %d: %+v", npc.name, sequence, win)
 		}
 		if win.Buttons&BtnYes != 0 {
-			w.NpcWindowReply(heroID, npc.id, sequence, BtnYes, "")
+			w.NpcWindowReply(heroID, npc.id, win.Seq, BtnYes, "")
 			if sequence == seqExReqMain {
 				if ack, _ := find[*proto.NpcWindow](client.take()); ack != nil && ack.Buttons&BtnOK != 0 {
 					w.NpcWindowReply(heroID, npc.id, ack.Seq, BtnOK, "")
@@ -443,7 +448,7 @@ func confirmAngelDialogue(t *testing.T, w *World, heroID int, npc *entity, clien
 			}
 			return
 		}
-		w.NpcWindowReply(heroID, npc.id, sequence, BtnNext, "")
+		w.NpcWindowReply(heroID, npc.id, win.Seq, BtnNext, "")
 	}
 	t.Fatalf("NPC %s never reached the confirmation page", npc.name)
 }
