@@ -123,7 +123,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 			student, field = w.residentHealingStudent(e, power, def, nil)
 		} else if def.Field != 1 && def.Target == 1 && (def.Type == data.ItemDish || def.Type == data.ItemOther) && residentRefreshSkill(w.cannedSkill(def)) && e.window == nil {
 			goal = "给战宠学习净化"
-			student, field = w.residentSkillStudent(e, def, 55, func(p *Pet) bool {
+			student, field = w.residentSkillStudent(e, def, residentRefreshLoyalty, func(p *Pet) bool {
 				for _, id := range p.Skills {
 					if id == 592 {
 						return false
@@ -294,8 +294,11 @@ func residentRefreshSkill(s *data.Skill) bool {
 		s.Field == 1 && s.Target == data.MagicTargetAllMySide && s.TrainingCode == "" && s.TrainingCondition == ""
 }
 
-func residentRefreshCommand(ft *fight, pet *battle.Fighter) *battle.Command {
-	if !pet.Alive() || pet.Loyalty < 55 {
+// BATTLE_PetLoyalCheck may redirect a command below 80 loyalty.
+const residentRefreshLoyalty = 80
+
+func residentReadyRefresh(pet *battle.Fighter) *data.Skill {
+	if !pet.Alive() || pet.Loyalty < residentRefreshLoyalty {
 		return nil
 	}
 	switch pet.Status() {
@@ -304,19 +307,32 @@ func residentRefreshCommand(ft *fight, pet *battle.Fighter) *battle.Command {
 		return nil
 	}
 	for i, s := range pet.Skills {
-		if !residentRefreshSkill(s) || pet.ForgottenSkillMask()&(1<<i) != 0 {
+		if residentRefreshSkill(s) && pet.ForgottenSkillMask()&(1<<i) == 0 {
+			return s
+		}
+	}
+	return nil
+}
+
+func residentRefreshCommand(ft *fight, pet *battle.Fighter) *battle.Command {
+	s := residentReadyRefresh(pet)
+	if s == nil {
+		return nil
+	}
+	for _, member := range ft.room.members {
+		other := member.fight
+		if other == nil || other == ft || other.rescuePending || other.slot/battle.SideOffset != pet.Side() || other.petCmd == nil ||
+			other.petCmd.Kind != battle.Attack || !residentRefreshSkill(other.petCmd.Skill) {
 			continue
 		}
-		for _, member := range ft.room.members {
-			other := member.fight
-			if other != nil && other != ft && !other.rescuePending && other.slot/battle.SideOffset == pet.Side() && other.petCmd != nil && other.petCmd.Kind == battle.Attack && residentRefreshSkill(other.petCmd.Skill) {
-				return nil
-			}
+		caster := ft.b.F[other.slot+5]
+		if residentReadyRefresh(caster) != nil && !residentBattlePetMayFall(ft, caster) {
+			return nil
 		}
-		for _, ally := range ft.b.F {
-			if ally.Alive() && ally.Side() == pet.Side() && ally.Status() != battle.StNone {
-				return &battle.Command{Kind: battle.Attack, Target: ally.Slot, Skill: s}
-			}
+	}
+	for _, ally := range ft.b.F {
+		if ally.Alive() && ally.Side() == pet.Side() && ally.Status() != battle.StNone {
+			return &battle.Command{Kind: battle.Attack, Target: ally.Slot, Skill: s}
 		}
 	}
 	return nil

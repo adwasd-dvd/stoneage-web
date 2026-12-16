@@ -83,17 +83,30 @@ func TestResidentRefresh(t *testing.T) {
 	}
 	poisonForRefresh(t, ft, enemy, owner)
 	original := pet.Loyalty
-	pet.Loyalty = 20
+	pet.Loyalty = 79
 	if residentRefreshCommand(ft, pet) != nil {
 		t.Fatal("disloyal caster")
 	}
-	pet.Loyalty = original
+	pet.Loyalty = 80
 	peer := &entity{fight: &fight{room: ft.room, b: ft.b, slot: 1, petCmd: &battle.Command{Kind: battle.Attack, Target: owner.Slot, Skill: g.Battle.Skills[592]}}}
 	members := ft.room.members
 	ft.room.members = append(members, peer)
+	backup := &battle.Fighter{Slot: 6, HP: 800, MaxHP: 800, Def: 500, Pet: true, Loyalty: 79}
+	backup.Skills[0] = g.Battle.Skills[592]
+	ft.b.Add(backup)
+	if residentRefreshCommand(ft, pet) == nil {
+		t.Error("relied on disobedient backup")
+	}
+	backup.Loyalty = 80
 	if residentRefreshCommand(ft, pet) != nil {
 		t.Error("duplicate cure queued")
 	}
+	backup.HP = 0
+	if residentRefreshCommand(ft, pet) == nil {
+		t.Error("relied on defeated backup")
+	}
+	ft.b.F[6] = nil
+	pet.Loyalty = original
 	ft.room.members = members
 	// A team heal takes precedence even when a cure is also available.
 	hp, previous := owner.HP, pet.Skills[0]
