@@ -3761,7 +3761,9 @@ test("item searches rank declared sources before spending and buying without gue
   assert.deepEqual(search("采伐许可证")[0], permit);
   assert.deepEqual(search("#2481 #2478"), [spend]);
   assert.deepEqual(search("#247"), []);
-  assert.deepEqual(search("杉的手环"), [spend]);
+  // Name searches also include the task’s preparation step. An exact item ID does not.
+  assert.deepEqual(search("杉的手环"), [spend, permit]);
+  assert.deepEqual(search("#2481"), [spend]);
   assert.deepEqual(search("英雄岛 准备 #2478"), [permit]);
   assert.deepEqual(search("英雄岛 目标 #2478"), []);
   assert.deepEqual(spend.materialIDs, [2478, 2468]);
