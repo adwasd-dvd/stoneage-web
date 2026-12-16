@@ -349,6 +349,11 @@ func TestResidentSpendRuleChoosesWithinBudget(t *testing.T) {
 
 func eliminationFixture(t *testing.T, residents int) (*World, []*aiActorProfile, *time.Time) {
 	t.Helper()
+	return initEliminationFixture(t, residents, nil)
+}
+
+func initEliminationFixture(t *testing.T, residents int, init func(*World, []*aiActorProfile, time.Time)) (*World, []*aiActorProfile, *time.Time) {
+	t.Helper()
 	w, _, _ := setup(t)
 	now := new(time.Time)
 	var profiles []*aiActorProfile
@@ -368,6 +373,9 @@ func eliminationFixture(t *testing.T, residents int) (*World, []*aiActorProfile,
 			p.resident.livelihood = &residentLivelihood{Generation: 1, Started: now.Add(-48 * time.Hour)}
 			p.resident.training.points = float64(1000 + 100*i)
 			p.resident.ledger.Marks = []residentScoreMark{{At: now.Add(-25 * time.Hour), Net: float64(900 + 100*i)}}
+		}
+		if init != nil {
+			init(w, profiles, *now)
 		}
 	})
 	return w, profiles, now
