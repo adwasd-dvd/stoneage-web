@@ -40,7 +40,8 @@ func TestRestoreQuestChainSources(t *testing.T) {
 
 	// Some releases already include the bone-powder givers.
 	wantAdded := len(questChainGroups) + len(questChainDrops)
-	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+	targets := slices.Concat(questChainNPCs, questChainBig5NPCs)
+	for _, want := range targets {
 		if !slices.ContainsFunc(g.NPCs[want.floor], func(n NPC) bool { return n.Name == want.name && n.X == want.x && n.Y == want.y }) {
 			wantAdded++
 		}
@@ -51,6 +52,27 @@ func TestRestoreQuestChainSources(t *testing.T) {
 	}
 	if added != wantAdded {
 		t.Fatalf("restored %d entries, want %d", added, wantAdded)
+	}
+	// A zero added count alone cannot detect duplicate or rewritten NPCs.
+	lookup := func(want questChainNPC) NPC {
+		t.Helper()
+		var found NPC
+		count := 0
+		for _, n := range g.NPCs[want.floor] {
+			if n.Name == want.name && n.X == want.x && n.Y == want.y {
+				found = n
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("%s on %d (%d,%d): got %d NPCs, want one", want.name, want.floor, want.x, want.y, count)
+		}
+		found.Args = slices.Clone(found.Args)
+		return found
+	}
+	first := make(map[questChainNPC]NPC, len(targets))
+	for _, want := range targets {
+		first[want] = lookup(want)
 	}
 	again, err := g.RestoreQuestChainSources(pack)
 	if err != nil || again != 0 {
@@ -84,7 +106,11 @@ func TestRestoreQuestChainSources(t *testing.T) {
 			t.Errorf("%s on %d does not hand out %s", c.name, c.floor, c.item)
 		}
 	}
-	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+	for _, want := range targets {
+		before, after := first[want], lookup(want)
+		if before.Function != after.Function || before.Arg != after.Arg || !slices.Equal(before.Args, after.Args) {
+			t.Errorf("%s on %d (%d,%d): second restore changed NPC function or arguments", want.name, want.floor, want.x, want.y)
+		}
 		f, walkable := g.Floors[want.floor], 0
 		for dx := -1; dx <= 1; dx++ {
 			for dy := -1; dy <= 1; dy++ {
