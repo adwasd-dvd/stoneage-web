@@ -409,7 +409,7 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 }
 
 func TestScriptHelpStalePreviewCannotSpend(t *testing.T) {
-	for _, scenario := range []string{"cancelled", "expired", "already supplied"} {
+	for _, scenario := range []string{"cancelled", "expired", "already supplied", "gold restored after rejection"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, client, id, program, now := gapPlayer(t, "stale-help")
 			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
@@ -429,7 +429,7 @@ func TestScriptHelpStalePreviewCannotSpend(t *testing.T) {
 				return q != nil && q.previewID != ""
 			})
 			var original *playerAssistTask
-			wantHeld, wantStale := 0, 1
+			wantHeld, wantStale, wantGold := 0, 1, 100000
 			w.Do(func() {
 				e := w.players[id]
 				original = e.assistTask
@@ -441,6 +441,9 @@ func TestScriptHelpStalePreviewCannotSpend(t *testing.T) {
 					wantStale = 0
 				case "expired":
 					*now = q.deadline
+				case "gold restored after rejection":
+					wantGold = q.plan.FillGold
+					e.char.Gold = wantGold - 1
 				case "already supplied":
 					if len(q.plan.items) != 1 {
 						t.Errorf("expected one quoted feather, got %v", q.plan.items)
@@ -452,10 +455,19 @@ func TestScriptHelpStalePreviewCannotSpend(t *testing.T) {
 			})
 			client.take()
 			w.AssistHelp(id, cmd)
+			if scenario == "gold restored after rejection" {
+				w.Do(func() {
+					e := w.players[id]
+					if e.char.Gold != wantGold-1 || e.assistTask != original || original.help.request != nil {
+						t.Error("insufficient funds must invalidate the quote without starting a purchase")
+					}
+					e.char.Gold = wantGold
+				})
+			}
 			w.AssistHelp(id, cmd)
 			w.Do(func() {
 				e := w.players[id]
-				if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) || e.char.Gold != 100000 || w.contractItemCount(e, villageFeather) != wantHeld {
+				if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) || e.char.Gold != wantGold || w.contractItemCount(e, villageFeather) != wantHeld {
 					t.Errorf("unexpected preview effects: stats=%+v gold=%d feathers=%d", got, e.char.Gold, w.contractItemCount(e, villageFeather))
 				}
 				if scenario == "cancelled" {
