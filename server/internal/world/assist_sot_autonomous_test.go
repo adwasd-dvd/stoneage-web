@@ -13,7 +13,7 @@ func TestSOTDAutonomous(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, mode := range []string{"bridge", "Sa", "flight"} {
+	for _, mode := range []string{"bridge", "Sa", "flight", "wild"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			w.Do(func() {
@@ -30,7 +30,7 @@ func TestSOTDAutonomous(t *testing.T) {
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				items := []int{2575, 13050, 13052, 13041}
 				switch mode {
-				case "bridge":
+				case "bridge", "wild":
 					items = append(items, 13070)
 				case "Sa":
 					items = append(items, 13072, 13061)
@@ -46,13 +46,24 @@ func TestSOTDAutonomous(t *testing.T) {
 				w.now = func() time.Time { return now }
 				w.rnd = rand.New(rand.NewPCG(1479, 1))
 				w.Rules.EncounterRate = 0
+				wild := 0
+				if mode == "wild" {
+					w.Rules.EncounterRate = 1
+				}
 				var legs []string
 				var stones []int
 				bridge := false
 				for tick := 0; tick < 5200; tick++ {
 					now = now.Add(300 * time.Millisecond)
 					e.stepTokens = StepBurst
-					if e.fight != nil {
+					if e.fight != nil && e.fight.room.npc == nil {
+						wild++
+						resolveSOTFight(w, e, true)
+						if e.fight != nil {
+							t.Error("wild fight stalled")
+							return
+						}
+					} else if e.fight != nil {
 						if !sotBridgeWin(t, w, e, true) {
 							return
 						}
@@ -60,10 +71,6 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 					if task := e.assistTask; task != nil {
 						w.advanceAssistTask(e, task)
-					}
-					if tick == 0 || tick == 5 || tick == 50 {
-						a, v := w.residentSOT(e)
-						t.Logf("tick %d floor=%d (%d,%d) available=%s %.1f intent=%s adult=%t", tick, e.floor, e.x, e.y, a.ID, v, r.intent.Goal, e.eventNow(4))
 					}
 					w.stepAIResident(e)
 					id := ""
@@ -87,8 +94,12 @@ func TestSOTDAutonomous(t *testing.T) {
 						break
 					}
 				}
+				t.Logf("legs=%v encounters=%d", legs, wild)
+				if mode == "wild" && wild == 0 {
+					t.Error("no incidental encounters")
+				}
 				want := []string{sotDFirst, sotPrefix + "D-1"}
-				if mode == "bridge" {
+				if mode == "bridge" || mode == "wild" {
 					want = append(want, sotDSecond)
 				}
 				want = append(want, sotPrefix+"D-2", sotDThird, sotPrefix+"D-3", sotPrefix+"D-4")
@@ -162,6 +173,14 @@ func TestSOTDOpeningGuards(t *testing.T) {
 			t.Errorf("no bridge %s", a.ID)
 			return
 		}
+		if !w.residentContinuingSOT(e) {
+			t.Error("no actual continuation")
+		}
+		e.setEventNow(4)
+		if w.residentContinuingSOT(e) {
+			t.Error("diverted an active adult rite")
+		}
+		e.clearEvent(4)
 		r := e.aiActor.resident
 		r.lastScript, r.lastScriptUntil = sotDSecond, w.now().Add(20*time.Minute)
 		reject("failed walk on cooldown")
@@ -175,7 +194,21 @@ func TestSOTDOpeningGuards(t *testing.T) {
 		e.char.HP = hp
 		w.aiActors.activeScriptTrials = 6
 		reject("slots")
+		w.Rules.EncounterRate = 0
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 20 && nearSOT(e, sotStops[1][1], 4); i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.walkAIResident(e, aiWaypoint{x: 721, y: 498})
+		}
+		if nearSOT(e, sotStops[1][1], 4) {
+			t.Errorf("waited without moving (%d,%d)", e.x, e.y)
+		}
 		w.aiActors.activeScriptTrials = 0
+		if a, v := w.residentSOT(e); v == 0 || a.ID != sotSecondQuest {
+			t.Error("no walk after a free slot")
+		}
 		for _, n := range []int{samugirFreight.cargo, 2575} {
 			w.addItem(e.inv, w.newItem(g.Items[n]))
 			w.itemsChanged(e)
