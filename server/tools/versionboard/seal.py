@@ -49,7 +49,7 @@ def inputs(root, q):
         raise ValueError('source differs from audited commit')
     ref = json.dumps(filetree(root/'docs/ok-gmsv-data'),sort_keys=True).encode()
     return {'commit':commit, 'reference':hashlib.sha256(ref).hexdigest(),
-            'game':filetree(pkg/'gamedata'), 'client':filetree(pkg/'client'),'pins':pin}
+            'functions':digest(root/'docs/gmsv-code/function.c'), 'game':filetree(pkg/'gamedata'), 'client':filetree(pkg/'client'),'pins':pin}
 
 
 def evidence(group, out, current):
