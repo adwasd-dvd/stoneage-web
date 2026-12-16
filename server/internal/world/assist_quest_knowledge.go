@@ -10,22 +10,35 @@ import (
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
 // or a ledger title. A prior exchange is evidence, not current permission.
 type questKnowledge struct {
-	Quest         string `json:"quest"`
-	Phase         string `json:"phase"`
-	Next          string `json:"next"`
-	Level         int    `json:"level"`
-	RequiredLevel int    `json:"requiredLevel"`
-	FreeBag       int    `json:"freeBag"`
-	NeedFree      int    `json:"requiredFreeBag"`
-	Jade          int    `json:"ritualJade"`
-	Need          int    `json:"requiredJade"`
-	PastExchange  bool   `json:"observedSameStageExchange,omitempty"`
+	Caves         *caveKnowledge `json:"caves,omitempty"`
+	Quest         string         `json:"quest"`
+	Phase         string         `json:"phase"`
+	Next          string         `json:"next"`
+	Level         int            `json:"level"`
+	RequiredLevel int            `json:"requiredLevel"`
+	FreeBag       int            `json:"freeBag"`
+	NeedFree      int            `json:"requiredFreeBag"`
+	Jade          int            `json:"ritualJade"`
+	Need          int            `json:"requiredJade"`
+	PastExchange  bool           `json:"observedSameStageExchange,omitempty"`
 }
 
 // 居民脚本攻略 §成人礼, flows.json and jaruga/event/event04_{1,2}.
 // The messenger requires NOWEV=4 AND no jade, not merely fewer than 15.
 func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
-	if strings.TrimPrefix(id, playerQuestPrefix) != "adult-rite" || e.inv == nil {
+	if e.inv == nil {
+		return nil
+	}
+	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if name != "adult-rite" {
+		if id == caveCampaignID {
+			return w.caveKnowledgeFor(e, activities.Plan{})
+		}
+		for _, p := range caveCampaignPlans {
+			if name == p.ID {
+				return w.caveKnowledgeFor(e, p)
+			}
+		}
 		return nil
 	}
 	p, ok := playerAssistPlan(playerQuestPrefix + "adult-rite")
@@ -55,37 +68,45 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 			continue
 		}
 		k.Next, k.NeedFree = s.Title, s.FreeBag
-		ref, ok := learnedActivityForStep(p, activities.Step{Phase: s.Phase, Task: s.Title, Target: s.Target})
-		if !ok {
-			return k
-		}
-		for _, r := range w.learnedJourneys {
-			if r.Activity != nil && *r.Activity == ref && !r.Guard {
-				k.PastExchange = true
-				return k
-			}
-			for _, leg := range r.Workflow {
-				if leg.Action == ref {
-					k.PastExchange = true
-					return k
-				}
-			}
-		}
+		k.PastExchange = w.observedQuestExchange(p, activities.Step{Phase: s.Phase, Task: s.Title, Target: s.Target})
 		return k
 	}
 	return nil
 }
 
+func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) bool {
+	ref, ok := learnedActivityForStep(p, step)
+	if !ok {
+		return false
+	}
+	for _, r := range w.learnedJourneys {
+		if r.Activity != nil && !r.Guard && *r.Activity == ref {
+			return true
+		}
+		for _, leg := range r.Workflow {
+			if leg.Action == ref {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && t.plan.ID != "" {
-		return w.questKnowledgeFor(e, t.plan.ID)
+	if t := e.assistTask; t != nil && (t.caveCampaign || t.plan.ID != "") {
+		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
 	if run := r.script; run != nil && run.activityID != "" {
 		return w.questKnowledgeFor(e, run.activityID)
 	}
-	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.current.Bid.Quest != "" {
-		return w.questKnowledgeFor(e, l.current.Bid.Quest)
+	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.Ended == nil {
+		if l.current.Bid.Script == caveCampaignID {
+			return w.questKnowledgeFor(e, caveCampaignID)
+		}
+		if l.current.Bid.Quest != "" {
+			return w.questKnowledgeFor(e, l.current.Bid.Quest)
+		}
 	}
 	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
 		return w.questKnowledgeFor(e, "adult-rite")
@@ -94,6 +115,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 }
 
 func (k questKnowledge) summary() string {
+	if k.Caves != nil {
+		return k.caveSummary()
+	}
 	if k.Phase == "done" || k.Phase == "partial" || k.Phase == "unconfirmed" {
 		return k.Next
 	}

@@ -239,7 +239,7 @@ func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 // detail can contain NPC dialogue or other free text.
 func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan {
 	p := assistHelpPlan{assistHelpFacts: assistHelpFacts{
-		QuestKnowledge: w.questKnowledgeFor(e, task.plan.ID), Checkpoint: task.help.checkpoint, Failure: task.reason,
+		QuestKnowledge: w.assistQuestKnowledge(e, task), Checkpoint: task.help.checkpoint, Failure: task.reason,
 		Map: e.floor, At: activities.Point{e.x, e.y}, Attempts: task.help.attempts, Options: []string{"keep", "check"},
 	}}
 	if s := task.gap; s != nil {
@@ -482,7 +482,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
 				if q.plan.PathReachableNow {
-					detail = "重新寻路已找到通往原目标的路线，可从原步骤继续。"
+					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
 				}
 			case assistReasonNPC:
 				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
