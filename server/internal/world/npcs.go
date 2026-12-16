@@ -186,6 +186,11 @@ func (w *World) warpmanOpen(p, n *entity) {
 			return
 		}
 		text, cost = fill(msg, 0), -1
+		if n.floor == 31910 && n.x == 8 && n.y == 9 && !isResident(p) {
+			if del, _ := data.ArgField(arg, "DelItem"); del == "2548*1" {
+				text = "确认将消耗一个真实之眼。\n" + text
+			}
+		}
 	} else if pay, ok := data.ArgField(arg, "PayMsg"); ok {
 		quoted, charge, payable := warpmanPayQuote(p, arg, pay)
 		if !payable {

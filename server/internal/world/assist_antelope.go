@@ -9,6 +9,9 @@ import (
 )
 
 const (
+	antelopeHahn    = "antelope-hahn"
+	antelopeTruth   = "antelope-truth"
+	antelopeTree    = "antelope-tree"
 	antelopeElder   = "antelope-ford-kui"
 	antelopeFirst   = "antelope-first-stone"
 	antelopeEye     = "antelope-mirror-eye"
@@ -63,6 +66,17 @@ func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.S
 	add(antelopeFirst, "③ 首访，四层直达九层精灵之石", 31904, slices.Concat(lower, upper[1:]))
 	add(antelopeEye, "④ 带镜，四层到七层打真实之眼", 31904, lower)
 	add(antelopeReturn, "⑤ 借镜后带真实之眼，七层回九层", 31907, upper)
+	// Lines 1613–1655. Stop before each manual choice, especially
+	// the one that takes the eye. Other messengers send players downstairs.
+	add(antelopeHahn, "⑥ 九层精灵之石到哈恩的使者", 31909, []classicWalkPoint{
+		{10, 10, 0}, {12, 10, 0}, {13, 9, 0}, {13, 7, 0}, {11, 4, 0},
+	})
+	add(antelopeTruth, "⑦ 真知之间找精灵的使者（8,9）", 31910, []classicWalkPoint{
+		{10, 14, 0}, {8, 10, 0},
+	})
+	add(antelopeTree, "⑧ 找精灵之木领守护精灵的衣服", 31911, []classicWalkPoint{
+		{6, 15, 0}, {6, 11, 0}, {8, 6, 0},
+	})
 	// Both visits start at Ford. Skip the optional detour to the feather shop.
 	add(antelopeElder, "福村到库伊老爷爷（借镜或还镜）", 5000, []classicWalkPoint{
 		{45, 41, 0}, {48, 37, 0}, {50, 33, 0}, {52, 26, 0}, {56, 23, 0}, {57, 23, 300},
@@ -81,7 +95,7 @@ func (w *World) describeAntelope(e *entity, entry *proto.AssistScript) {
 		entry.Title = "黄金羚羊 · 可选补给，达那巫女"
 		entry.Purpose = "仅带路。需补达那羽毛时自行购买。步行去管理人不需要羽毛。"
 		return
-	case antelopeFirst, antelopeEye, antelopeReturn:
+	case antelopeFirst, antelopeEye, antelopeReturn, antelopeHahn, antelopeTruth, antelopeTree:
 		entry.Purpose += " " + w.antelopeMirrorHint(e)
 		return
 	case antelopeStone:
@@ -113,7 +127,19 @@ func (w *World) antelopeMirrorHint(e *entity) string {
 	case e.eventDone(29) || e.eventDone(54):
 		return w.antelopeLoanHint(e)
 	case e.eventNow(29):
-		return "已向精灵之石出示真实之眼，请核对后续委托。"
+		switch {
+		case e.floor == 31911:
+			if w.freeBagSlots(e) == 0 {
+				return "背包已满。先腾出一个道具空位，再与精灵之木（10,6）对话领衣服。"
+			}
+			return "选⑧找精灵之木（10,6）领守护精灵的衣服，再回福村找库伊还镜。"
+		case !w.hasItem(e, 2548):
+			return "缺真实之眼。持心性之镜到七层（22,25）找精灵的使者。"
+		case e.floor == 31910:
+			return "选⑦找（8,9）的使者。确认后消耗一个真实之眼，其他使者会送你下楼。"
+		default:
+			return "选⑥找九层哈恩的使者（11,3），带真实之眼单人进入真知之间。"
+		}
 	case !e.eventNow(54) && !e.eventNow(30):
 		return "首次上山先完成成人礼，找二层采石所管理人接调查。"
 	case !e.eventNow(54) && e.floor == 31909:
