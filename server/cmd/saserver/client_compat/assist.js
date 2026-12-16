@@ -562,8 +562,10 @@ const taskGroups = [
     routes: ["s2-67642837bffc", "s2-439915c9a12b-walk828", "s2-47740723ff42-walk828",
       "s2-96fa283747f4-walk828", "s2-864e072cc5ae-walk828"],
     hint: "进入对应区域再选带路。到守护者附近后手动挑战，暗之界请先过门。" },
-  { title: "封印之间", routes: ["s2-4692bcf73b25", "s2-bb076ffd7c36-walk828"],
-    hint: "福村方向的带路只到地图 40。请自行到迷宫一层，再选迷宫路线。" },
+  { title: "封印之间", routes: ["s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
+      "s2-2854421f3e55", "s2-e40d2567176b"],
+    hints: ["从福村到地图 40 的水池，需自行说暗语进入迷宫。", "从入口迷宫一层到地精灵处，请自行对话进入大厅。",
+      "从大厅下到材料区一层后自行打材料。", "备齐材料后从一层返回大厅，换装备或挑战由你决定。"] },
   { title: "水城水怪", parts: ["assa-06da460b2694"], routes: ["s2-28d8865ed810-walk828",
       "assa-ef0461910e30", "s2-44976d419fdf-walk828", "s2-a30de9367608"],
     hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
@@ -612,7 +614,7 @@ export function taskChoices(catalog, handoffs = []) {
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
     const fishRoute = "s2-a8e86cb82e2b-walk828";
     const fishOnly = choices.size === 1 && choices.has(fishRoute);
-    const segments = group.hints && [...group.approach, ...group.parts]
+    const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
     const hint = segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
