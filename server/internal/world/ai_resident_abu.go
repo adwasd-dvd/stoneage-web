@@ -1,6 +1,11 @@
 package world
 
-import "slices"
+import (
+	"slices"
+	"strings"
+
+	"sa/server/internal/data"
+)
 
 // The seventh-floor spring is a password shop. Keep it out of the
 // ordinary shop search and use the same one-bottle order as the visitor.
@@ -22,6 +27,10 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 			!slices.Contains(n.npc.Args, "file:genout/ss_10007_38_24") {
 			continue
 		}
+		const password = "给我力量吧神圣之水啊发出耀眼的光芒吧"
+		if word, ok := data.ArgField(n.npc.Arg, "buy_msg"); !ok || word != password || !strings.Contains(n.npc.Arg, "EVENT") || strings.Contains(n.npc.Arg, "LIMITSHOP") {
+			return false
+		}
 		goods := w.buyerShopGoods(e, n)
 		if len(goods) != 1 {
 			return false
@@ -31,7 +40,7 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 			return false
 		}
 		w.face(e, n)
-		w.shopTalk(e, n, "给我力量吧神圣之水啊发出耀眼的光芒吧")
+		w.shopTalk(e, n, password)
 		if win := e.window; win == nil || win.kind != "shop" || win.npc != n.id || win.seq != seqShopBuy {
 			return false
 		}

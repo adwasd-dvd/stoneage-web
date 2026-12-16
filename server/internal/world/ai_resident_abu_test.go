@@ -38,6 +38,14 @@ func TestNorthCounter(t *testing.T) {
 		if !ok || menu.Mode != "buy" || len(menu.Items) < tc.idx || menu.Items[tc.idx-1].Price != price {
 			t.Fatal("missing quoted item", tc.floor)
 		}
+		w.Do(func() {
+			player := w.players[id]
+			player.char.Gold = price - 1
+			if w.shopBuy(player, n, fmt.Sprintf("%d|1", tc.idx)) || player.char.Gold != price-1 || w.countItem(player, tc.id) != 0 {
+				t.Error("unaffordable order accepted")
+			}
+			player.char.Gold = 5000
+		})
 		w.NpcWindowReply(id, n.id, menu.Seq, 0, fmt.Sprintf("%d|1", tc.idx))
 		<-w.Leave(id, cl)
 		if !w.Flush(8 * time.Second) {
@@ -100,6 +108,22 @@ func TestNorthCounterResident(t *testing.T) {
 			t.Error("insufficient gold")
 		}
 		e.char.Gold = 4974
+		e.window = &npcWindow{kind: "message"}
+		win := e.window
+		if w.buyAbuWater(e, mp) || win != e.window {
+			t.Error("interrupted open window")
+		}
+		e.window = nil
+		e.aiActor.resident.returning = true
+		if w.buyAbuWater(e, mp) {
+			t.Error("interrupted return")
+		}
+		e.aiActor.resident.returning = false
+		w.placeOnFloor(e, 10007, 36, 24, 0)
+		if w.buyAbuWater(e, mp) {
+			t.Error("remote purchase")
+		}
+		w.placeOnFloor(e, 10007, 37, 24, 0)
 		w.stepAIResident(e)
 		if w.countItem(e, 2400) != 1 || e.char.Gold != 4874 || e.window != nil || w.buyAbuWater(e, mp) {
 			t.Errorf("water purchase gold=%d mp=%d max=%d spirit=%t free=%d need=%d adaptive=%t window=%v", e.char.Gold, e.char.MP, mp, w.residentHasHealingSpirit(e), w.freeBagSlots(e), w.energyShortfall(e, mp), w.aiActors.adaptiveTraining, e.window)
