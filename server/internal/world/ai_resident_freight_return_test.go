@@ -18,7 +18,7 @@ func checkFreightFunding(t *testing.T, w *World, started, funded, queued, paid, 
 }
 
 func TestResidentFreightFundsFlight(t *testing.T) {
-	for _, mode := range []string{"complete", "expired", "manual"} {
+	for _, mode := range []string{"complete", "experience", "expired", "manual"} {
 		t.Run(mode, func(t *testing.T) { testFreightFundsFlight(t, mode) })
 	}
 }
@@ -37,11 +37,22 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 		e.char.Gold, e.noenemy = initial, 1
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		item := activities.ContractItem{Name: "feather:3000", Count: 1}
-		price := w.residentFeatherOffer(e, e.floor, item.Name, 100000).good.price
+		offer := w.residentFeatherOffer(e, e.floor, item.Name, 100000)
+		price := offer.good.price
 		p.Title, p.Category, p.Floor = "飞往加加村", "任务", e.floor
 		p.Code = [][]string{{"useitem", item.Name}, {"delay", "30000"}, {"end"}}
 		p.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
 		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: activities.Point{e.x, e.y}, trial: true}}}
+		var wantPurchases uint64
+		if mode == "experience" {
+			w.EnableExperienceScripts()
+			spec := experienceScriptSpec{Source: p.ID, SourceVersion: experienceSourceVersion(p),
+				Floor: e.floor, X: offer.shop.x, Y: offer.shop.y, Destination: 3000, Item: offer.good.def.ID, Price: price}
+			w.settleExperienceDraft(e, &residentScriptRun{script: p, experienceDraft: &experienceScriptDraft{
+				spec: spec, purchased: *now, life: e.char.ID, trans: e.char.Trans,
+			}})
+			wantPurchases = 1
+		}
 		w.observeResidentWorkLedger(e)
 		bid := residentBid{Goal: "script", Script: p.ID}
 		r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
@@ -129,6 +140,10 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 				}
 				if old-e.char.Gold == price {
 					bought = now.Sub(start)
+					checkFreightFunding(t, w, 1, 1, 1, 1, 0)
+					if r.script != nil {
+						t.Error("source script already running at checkout")
+					}
 				}
 			}
 			if e.char.Gold != old || e.floor != floor {
@@ -140,7 +155,10 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 		}
 		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
 		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
-		if mode != "complete" || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
+		if got := w.experienceUsage.Resident.Purchased; got != wantPurchases {
+			t.Errorf("experience purchases = %d, want %d", got, wantPurchases)
+		}
+		if (mode != "complete" && mode != "experience") || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
 			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
 			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("expected a settled round trip and one funded flight: floor=%d gold=%d goal=%s resumed=%d", e.floor, e.char.Gold, e.aiActor.goal, w.aiActors.workLedgerStats.Resumed)
