@@ -154,7 +154,7 @@ func TestHekiseiHubFreeRoute(t *testing.T) {
 
 func TestShinkuHub(t *testing.T) {
 	w, db, _ := setup(t)
-	c := newChar(t, db, "redhub", 100, 200, 200)
+	c := newChar(t, db, "redhub", 1000, 60, 60)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
 	id := int(c.ID)
@@ -165,6 +165,20 @@ func TestShinkuHub(t *testing.T) {
 		for _, event := range []int{4, 42, 39} {
 			e.setEventDone(event)
 		}
+		shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
+		w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
+		if w.needsCaveHub(e, shinkuQuestID) || w.needsCaveHub(e, caveCampaignID) {
+			t.Error("prefer local supplies")
+		}
+		w.placeOnFloor(e, 100, 200, 200, e.dir)
+		e.setEventNow(40)
+		for _, target := range []string{shinkuQuestID, caveCampaignID} {
+			tr := &playerAssistTraining{hub: &assistHubQuote{target: target, leg: shinkuQuestID}}
+			if !w.checkAssistHub(e, tr) {
+				t.Error("free trip must stop after acceptance")
+			}
+		}
+		e.clearEventNow(40)
 		w.addItem(e.inv, w.newItem(w.playerFeatherOfferAt(e, 2000, 2000).good.def))
 	})
 	send := func(action, plan string) *proto.AssistPlanResult {

@@ -33,11 +33,10 @@ func (w *World) hubLeg(e *entity, id string) string {
 	return id
 }
 
-func (w *World) needsCaveHub(e *entity, id string) bool {
+func (w *World) caveHubEligible(e *entity, id, leg string) bool {
 	if e.floor == fishingVillage || e.party != nil || e.aiActor != nil {
 		return false
 	}
-	leg := w.hubLeg(e, id)
 	if leg != hekiseiQuestID && leg != shinkuQuestID {
 		return false
 	}
@@ -45,14 +44,25 @@ func (w *World) needsCaveHub(e *entity, id string) bool {
 	if e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
 		return false
 	}
-	// Offer a return only off route or when local supplies cannot cover the departure.
-	step, ok := w.playerActivityStep(e, plan)
 	if id == caveCampaignID {
 		for _, child := range caveCampaignPlans {
 			if !w.nativeActivityComplete(e, child) && e.char.Level < child.Level {
 				return false
 			}
 		}
+	}
+	return true
+}
+
+func (w *World) needsCaveHub(e *entity, id string) bool {
+	leg := w.hubLeg(e, id)
+	if !w.caveHubEligible(e, id, leg) {
+		return false
+	}
+	plan, _ := playerAssistPlan(leg)
+	// Offer a return only off route or when local supplies cannot cover the departure.
+	step, ok := w.playerActivityStep(e, plan)
+	if id == caveCampaignID {
 		if !ok && w.playerCaveCampaignStep(e, plan).Blocked == "" {
 			return false
 		}
@@ -233,6 +243,10 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 	}
 	q := t.hub
 	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil && !residentHasFreight(e) && !w.questFeatherWouldDiscardItems(e)
+	// Intermediate maps on a free route may have different shops.
+	if safe && q.item == 0 && q.target != shinzoGrandma {
+		safe = w.caveHubEligible(e, q.target, q.leg)
+	}
 	if safe && q.item != 0 {
 		safe = !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor && w.needsAssistHub(e, q.target)
 		if _, item := w.playerHeldFeather(e, fishingVillage); item != nil {
