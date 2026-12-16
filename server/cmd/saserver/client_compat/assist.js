@@ -877,7 +877,11 @@ export function taskChoices(catalog, handoffs = []) {
     // Material routes may keep fighting at the destination. Only an
     // explicit stop in the server preview qualifies as travel alone.
     const role = path[0] === "素材" && entry.steps?.at(-1) !== "到站后停止" ? "单段" : "带路";
-    folders.get(title).set(entry.id, versionRoles.get(entry.id) || role);
+    // The version picker must disclose the same native quest action as
+    // the dedicated picker. Keep explicit single-step labels authoritative.
+    const goal = title === "1.82 任务" && entry.id.startsWith("quest:") &&
+      fixed.some(g => g.choices.get(entry.id) === "目标" || g.choices.get(entry.id) === "连做");
+    folders.get(title).set(entry.id, versionRoles.get(entry.id) || (goal ? "目标" : role));
   }
   return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
     .map(([title, choices]) => {

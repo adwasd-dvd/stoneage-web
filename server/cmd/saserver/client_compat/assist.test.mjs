@@ -3692,3 +3692,19 @@ test("Cedar bracelet spends a permit only with separate consent", t => {
   assert.equal(sent[0].id, row.id);
   assert.deepEqual(sent[0].confirmItems, [2478,2468]);
 });
+
+test("1.82 folder distinguishes the permit hand-in and native goals from walks", () => {
+  const ids = ["quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
+    "quest:garuna-bon", "quest:ranch-blue", "quest:sadon", "quest:jan-family", "quest:goaya-mail"];
+  const rows = [...ids, "dragon-flute", "quest:compass-prize"].map(id =>
+    ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));
+  for (const sample of [rows.slice(0,1), rows]) {
+    const folder = taskChoices(sample).find(g => g.title === "1.82 任务");
+    assert.doesNotMatch(folder.hint, /抵达后停下/);
+    assert.equal(folder.target, "");
+    for (const row of sample) {
+      const expected = ids.includes(row.id) ? "目标" : row.id === "dragon-flute" ? "带路" : "单段";
+      assert.equal(folder.choices.get(row.id), expected, row.id);
+    }
+  }
+});
