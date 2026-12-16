@@ -436,6 +436,48 @@ func TestQuestChainCrystalEncounters(t *testing.T) {
 	}
 }
 
+// winQuestDrop selects a drop-bearing enemy and resolves a solo battle.
+// It checks allocation and settlement, not travel or natural drop frequency.
+func winQuestDrop(t *testing.T, w *World, e *entity, area *data.EncountArea, enemyID, itemID int, seed uint64) {
+	t.Helper()
+	rng := rand.New(rand.NewPCG(542, seed))
+	for range 1024 {
+		for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+			if spec.Enemy.ID != enemyID {
+				continue
+			}
+			f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+			if slices.Contains(f.Drops, itemID) {
+				b := battle.New(rng)
+				player := w.playerFighter(e, 0)
+				player.Atk, player.Quick = 10000, 1000
+				player.HP, player.MaxHP = 10000, 10000
+				b.Add(player)
+				b.Add(f)
+				for turn := 0; turn < 10 && f.HP > 0; turn++ {
+					b.Resolve(map[int]battle.Command{player.Slot: {Kind: battle.Attack, Target: f.Slot}})
+				}
+				if f.HP > 0 || f.KilledBy != player.Slot || !slices.Contains(player.Loot, itemID) {
+					t.Errorf("enemy %d: hp=%d killer=%d loot=%v", spec.Enemy.ID, f.HP, f.KilledBy, player.Loot)
+					return
+				}
+				over, winner := b.Over()
+				if !over || winner != 0 {
+					t.Errorf("quest fight not won: over=%t winner=%d", over, winner)
+					return
+				}
+				room := &battleRoom{b: b, members: []*entity{e}, practiceArea: area}
+				e.fight = &fight{room: room, b: b, slot: player.Slot, pet: -1}
+				if result := w.endMember(e, winner); result != "win" || e.fight != nil {
+					t.Errorf("quest fight settlement: result=%q active=%t", result, e.fight != nil)
+				}
+				return
+			}
+		}
+	}
+	t.Errorf("no drop %d from enemy %d in area %d", itemID, enemyID, area.Index)
+}
+
 func TestQuestChainAlchemyPill(t *testing.T) {
 	w, db := setupQuestChains(t)
 	refiner := npcAt(t, w, 1997, 17, 25, "药丸提炼师")
@@ -449,26 +491,12 @@ func TestQuestChainAlchemyPill(t *testing.T) {
 		if e.char.Gold != 1000 {
 			t.Errorf("charged without algae: %d", e.char.Gold)
 		}
-		// Exercise the encounter, drop roll and bag delivery without playing combat.
 		area := w.game.Battle.AreaAt(20801, 34, 61)
 		if area == nil {
 			t.Error("missing algae area")
 			return
 		}
-		rng := rand.New(rand.NewPCG(542, 2))
-		for range 1024 {
-			for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
-				if spec.Enemy.ID != 540 {
-					continue
-				}
-				f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
-				if slices.Contains(f.Drops, 1571) {
-					w.giveDrops(e, f.Drops, area)
-					return
-				}
-			}
-		}
-		t.Error("enemy 540 never dropped algae")
+		winQuestDrop(t, w, e, area, 540, 1571, 2)
 	})
 	wantItems(t, w, id, "algae drop", map[int]int{1586: 1, 1571: 1, 1551: 0})
 	itemChange(t, w, cl, id, refiner, 2)
@@ -524,42 +552,7 @@ func checkCrystalDelivery(t *testing.T, optionalCount int) {
 			t.Fatalf("missing crystal area on %d", 30022+i)
 		}
 		exChar(w, id, func(e *entity) {
-			rng := rand.New(rand.NewPCG(542, uint64(i+3)))
-			for range 1024 {
-				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
-					if spec.Enemy.ID != 2548+i {
-						continue
-					}
-					f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
-					if slices.Contains(f.Drops, 19305+i) {
-						b := battle.New(rng)
-						player := w.playerFighter(e, 0)
-						player.Atk, player.Quick = 10000, 1000
-						player.HP, player.MaxHP = 10000, 10000
-						b.Add(player)
-						b.Add(f)
-						for turn := 0; turn < 10 && f.HP > 0; turn++ {
-							b.Resolve(map[int]battle.Command{player.Slot: {Kind: battle.Attack, Target: f.Slot}})
-						}
-						if f.HP > 0 || f.KilledBy != player.Slot || !slices.Contains(player.Loot, 19305+i) {
-							t.Errorf("enemy %d: hp=%d killer=%d loot=%v", spec.Enemy.ID, f.HP, f.KilledBy, player.Loot)
-							return
-						}
-						over, winner := b.Over()
-						if !over || winner != 0 {
-							t.Errorf("crystal fight not won: over=%t winner=%d", over, winner)
-							return
-						}
-						room := &battleRoom{b: b, members: []*entity{e}, practiceArea: area}
-						e.fight = &fight{room: room, b: b, slot: player.Slot, pet: -1}
-						if result := w.endMember(e, winner); result != "win" || e.fight != nil {
-							t.Errorf("crystal fight settlement: result=%q active=%t", result, e.fight != nil)
-						}
-						return
-					}
-				}
-			}
-			t.Errorf("no crystal drop in area %d", area.Index)
+			winQuestDrop(t, w, e, area, 2548+i, 19305+i, uint64(i+3))
 		})
 		wantItems(t, w, id, "crystal drop", map[int]int{19305 + i: 1})
 	}
