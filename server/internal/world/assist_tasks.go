@@ -398,7 +398,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if ranch {
 		task.plan = activities.Plan{ID: "ranch-blue", Title: ranchTitle, Solo: true, EscapeWild: true}
 		if !isResident(e) && !sameIntSet(command.ConfirmItems, []int{2589}) {
-			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认以一张调教证明书领工钱")
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认以一张调查证明书领工钱")
 		}
 		task.ranch = &ranchTrip{until: w.now().Add(45 * time.Minute), certified: w.countItem(e, 2589) == 1}
 		if why := w.ranchGap(e, task.ranch); why != "" {

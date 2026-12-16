@@ -88,6 +88,10 @@ func TestRanchBlueTrip(t *testing.T) {
 						turns++
 						if ai {
 							w.aiBattleCommands(e)
+							if w.ranchEnemy(e) >= 0 && ft.petCmd != nil && ft.petCmd.Kind == battle.Attack && (ft.petCmd.Skill == nil || ft.petCmd.Skill.Func != "PETSKILL_ShowMercy") {
+								t.Error("pet attack could retarget the ranch catch")
+								return
+							}
 						} else {
 							ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
 							ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
@@ -247,6 +251,7 @@ func TestRanchBlueConsent(t *testing.T) {
 // A certificate is durable evidence. A similar-looking pet is not.
 func TestRanchBlueLogin(t *testing.T) {
 	w, db := setupQuestChains(t)
+	// Leave the previous player at (17,24) to exercise a busy counter.
 	for _, state := range []string{"letter", "catch", "certificate"} {
 		c := newChar(t, db, "blue-"+state, 201, 17, 24)
 		id := int(c.ID)

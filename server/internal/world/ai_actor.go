@@ -1314,10 +1314,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		// If the hunter kills the adult first, a queued ordinary attack
 		// would be redirected to the remaining capture target.
+		guardRanch := baby >= 0 && e.assistTask != nil && e.assistTask.ranch != nil
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
-			(e.assistTask != nil && e.assistTask.ranch != nil || p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
-		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+			(p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
+		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

@@ -263,8 +263,11 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 	}
 	// The counters separate the player and NPC by two tiles.
 	if s == ranchOwner || s == ranchIssuer || s == ranchManager {
-		if e.x != s.x-2 || e.y != s.y {
-			walk(s.x-2, s.y, 0, 0, title)
+		goal := aiWaypoint{x: s.x, y: s.y, radius: 2, counter: true}
+		if !goal.reached(e.x, e.y) {
+			task.sendStatus(e, "running", title, false)
+			route := activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: s.file}
+			w.walkPlayerAssistRoute(e, task, route, goal)
 			return
 		}
 	} else if max(abs(e.x-s.x), abs(e.y-s.y)) > 1 {
