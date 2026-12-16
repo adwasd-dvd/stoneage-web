@@ -1888,6 +1888,8 @@ export class FieldAssist {
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
     const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:golden-antelope"
       ? `按缺口购买福村或达那单人羽毛，每根 2000，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      : chosen.id === "quest:jot-a" || chosen.id === "quest:jot-b"
+      ? `加加村每根单人羽毛 2000 石币，含最后备用。确认最多花 ${chosen.goldBudget} 石币补货？`
       : chosen.id === "quest:meng-cave"
       ? `按缺口补买羽毛（渔村和卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:mine-certificate"
