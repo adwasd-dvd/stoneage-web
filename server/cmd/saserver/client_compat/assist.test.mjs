@@ -3272,11 +3272,13 @@ test("refresh hand-ins on submit and authorize only the selected stage once", t 
 
   accept = true;
   assist.submitNative(reply);
-  assist.catalogID = assist.catalogSelect.value = null;
+  assist.catalogSelect.options = [{ value: row.id }];
+  assist.describeCatalog = () => {};
+  assist.selectCatalogScript("");
+  assist.selectCatalogScript(row.id);
   assist.setCatalog([row], [], checks[2]);
   assert.equal(prompts.length, 1);
   assert.equal(sent.length, 0);
-  assist.catalogID = assist.catalogSelect.value = row.id;
   assist.submitNative(reply);
   assist.setCatalog([row], [], checks[3]);
   assist.setCatalog([row], [], checks[3]);
@@ -3284,6 +3286,19 @@ test("refresh hand-ins on submit and authorize only the selected stage once", t 
   assert.match(prompts[1], /月光花/);
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].confirmItems, [2425, 2424, 2426]);
+});
+
+test("a refreshed reply-only hand-in sends only the remaining letter", t => {
+  const { assist } = harness();
+  const row = { id: "quest:goaya-mail", native: true, materialIDs: [2425, 2424, 2426] };
+  const checks = catalogChecks(t, assist, row);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => true);
+  assist.submitNative(row);
+  assist.setCatalog([{ ...row, materialIDs: [2426] }], [], checks[0]);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(sent.map(c => c.confirmItems), [[2426]]);
 });
 
 test("supply orders still use their own spending prompt", t => {

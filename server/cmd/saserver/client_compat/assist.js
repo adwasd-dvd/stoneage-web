@@ -1253,7 +1253,10 @@ export class FieldAssist {
     this.fillButton.onclick = () => {
       try {
         if (this.serverTask) this.fillPausedTask();
-        else this.startNative(this.catalog?.find((entry) => entry.id === this.catalogID), true);
+        else {
+          const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
+          if (chosen?.fillItems?.length) this.checkTarget(chosen);
+        }
       } catch (error) {
         this.message.textContent = error.message;
       }
@@ -1594,7 +1597,14 @@ export class FieldAssist {
     this.host.configure?.(config);
   }
 
+  cancelTargetCheck() {
+    if (!this.checkingTarget) return;
+    if (this.message.textContent === this.checkingTarget.message) this.message.textContent = "";
+    this.checkingTarget = null;
+  }
+
   togglePanel(open) {
+    if (!open) this.cancelTargetCheck();
     this.cancelPoint();
     if (open) this.syncView();
     this.panel.hidden = !open;
@@ -1602,6 +1612,7 @@ export class FieldAssist {
   }
 
   selectPage(id) {
+    if (id !== this.page) this.cancelTargetCheck();
     this.cancelPoint();
     this.page = id;
     for (const [key, { section, button }] of this.pages) {
@@ -1902,6 +1913,7 @@ export class FieldAssist {
   // An empty ID explicitly selects the player's map-point route.
   selectCatalogScript(id) {
     if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
+    if (id !== this.catalogID) this.cancelTargetCheck();
     this.catalogID = id;
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
@@ -1971,6 +1983,7 @@ export class FieldAssist {
     }
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
+    if (this.checkingTarget && this.catalogID !== this.checkingTarget.id) this.cancelTargetCheck();
     this.catalogSelect.replaceChildren(options);
     this.catalogSelect.value = this.catalogID ?? "";
     const ready = entries.filter((entry) => !entry.reason).length;
