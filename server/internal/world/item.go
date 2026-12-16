@@ -630,6 +630,22 @@ func (w *World) inventoryPileLimit(e *entity) int {
 	return max(0, limit)
 }
 
+// mergePile moves as many units as fit between matching stackable bag items.
+// The caller checks the item definition and sends the inventory update.
+func (inv *inventory) mergePile(from, to, limit int) bool {
+	it, other := inv[from], inv[to]
+	if it.count() >= limit || other.count() >= limit {
+		return false
+	}
+	n := min(limit-other.count(), it.count())
+	other.Pile = other.count() + n
+	it.Pile = it.count() - n
+	if it.Pile <= 0 {
+		inv[from] = nil
+	}
+	return true
+}
+
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
 // to 为 -1 时自动处理：道具栏里的装备品装上去，装备位上的卸到第一个空格。
 func (w *World) ItemMove(charID, from, to int) {
@@ -697,13 +713,7 @@ func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots {
 			if def := w.game.Items[it.ID]; def != nil && def.CanPile {
 				limit := w.inventoryPileLimit(e)
-				if it.count() < limit && other.count() < limit {
-					n := min(limit-other.count(), it.count())
-					other.Pile = other.count() + n
-					it.Pile = it.count() - n
-					if it.Pile <= 0 {
-						inv[from] = nil
-					}
+				if inv.mergePile(from, to, limit) {
 					w.itemsChanged(e)
 					return
 				}

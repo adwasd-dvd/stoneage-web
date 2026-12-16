@@ -1211,6 +1211,9 @@ func (w *World) prepareAIResident(e *entity) bool {
 	} else if w.prepareResidentFieldRecovery(e, hp, recoverHP, depleted, preparing) {
 		return true
 	}
+	if w.aiActors.adaptiveTraining && !hurt && (inField || residentInTown(e)) && w.stackResidentMaterials(e) {
+		return true
+	}
 	if inField {
 		// Make room for the next route's supplies before deciding to turn
 		// back with a bag full of unsellable duplicates from encounters.

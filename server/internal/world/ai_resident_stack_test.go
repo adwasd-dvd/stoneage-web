@@ -1,0 +1,105 @@
+package world
+
+import (
+	"testing"
+
+	"sa/server/internal/data"
+)
+
+func TestResidentStackMaterials(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingElderHouse, 18, 18)
+		e.char.Trans = 0
+		const a, b = data.EquipSlots, data.ItemSlots - 1
+		reset := func() {
+			e.inv = &inventory{}
+			for i := a + 1; i < b; i++ {
+				e.inv[i] = &Item{ID: 2418, QuestReward: true}
+			}
+			e.inv[a] = &Item{ID: 1568, Pile: 2}
+			e.inv[b] = &Item{ID: 1568}
+		}
+		reset()
+		for _, it := range []Item{{ID: 1568, Pile: 2}, {ID: 1568, Dur: 1}, {ID: 1568, QuestReward: true}, {ID: 1568, Merged: true}, {ID: 1568, Arg: "special"}, {ID: 1568, Mods: [data.ModCount]int{1}}} {
+			e.inv[b] = &it
+			before := e.inv.String()
+			if w.stackResidentMaterials(e) || e.inv.String() != before {
+				t.Errorf("unsafe merge: %+v", it)
+			}
+		}
+		reset()
+		r := e.aiActor.resident
+		e.trade = &trade{}
+		if w.stackResidentMaterials(e) {
+			t.Error("changed trading bag")
+		}
+		e.trade = nil
+		r.script = &residentScriptRun{}
+		if w.stackResidentMaterials(e) {
+			t.Error("changed active script bag")
+		}
+		r.script = nil
+		r.scriptCheckpoint = &scriptCheckpoint{}
+		if w.stackResidentMaterials(e) {
+			t.Error("changed checkpoint bag")
+		}
+		r.scriptCheckpoint = nil
+		if !w.stackResidentMaterials(e) || w.freeBagSlots(e) != 1 || w.stackResidentMaterials(e) {
+			t.Errorf("expected one stable merge, protected=%v", w.residentProtectedItem(game.Items[1568]))
+			return
+		}
+		saved := parseInventory(e.char.Items)
+		if saved[a] == nil || saved[a].Pile != 3 || saved[b] != nil || !saved[a+1].QuestReward {
+			t.Error("incorrect persisted stack")
+		}
+		reset()
+		e.char.Trans = 1
+		e.inv[b].Pile = 2
+		if !w.stackResidentMaterials(e) || e.inv[a].Pile != 4 {
+			t.Error("ignored rebirth pile bonus")
+		}
+		reset()
+		keep := w.residentProgramItems()
+		keep.ids[1568] = true
+		if w.stackResidentMaterials(e) {
+			t.Error("merged script requirement")
+		}
+	})
+}
+
+func TestResidentStackBeforeDrop(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		for i, tc := range []struct{ floor, want int }{{fishingElderHouse, residentTownJunkFree}, {fishingOutskirts, residentFieldJunkFree}} {
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], tc.floor, 18, 18)
+			e.inv = &inventory{}
+			for j := data.EquipSlots; j < data.ItemSlots; j++ {
+				e.inv[j] = w.newItem(game.Items[1568])
+			}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			if !w.prepareAIResident(e) || w.freeBagSlots(e) != tc.want || w.stackResidentMaterials(e) {
+				t.Errorf("case %d got %d free, want %d", i, w.freeBagSlots(e), tc.want)
+			}
+			total := 0
+			for _, it := range e.inv[data.EquipSlots:] {
+				if it != nil && it.ID == 1568 {
+					total += it.count()
+				}
+			}
+			if total != data.ItemSlots-data.EquipSlots {
+				t.Errorf("lost items, have %d", total)
+			}
+		}
+	})
+}
