@@ -562,6 +562,22 @@ export function relatedScriptChoices(id, catalog, sixthRescue) {
   return links;
 }
 
+// An authorized material is not necessarily missing. Offer inspection only.
+export function materialSourceChoices(chosen, catalog, related = []) {
+  if (!chosen.native || !chosen.materialIDs?.length || referenceOnly(chosen) || isSupplyOrder(chosen.id)) return [];
+  const seen = new Set([chosen.id, ...related.map(link => link.target)]);
+  const links = [];
+  for (const source of catalog) {
+    if (!source.native || seen.has(source.id) || !source.products?.length || referenceOnly(source)) continue;
+    const materials = source.products.filter(p => p.id > 0 && chosen.materialIDs.includes(p.id));
+    if (!materials.length) continue;
+    seen.add(source.id);
+    const names = materials.map(p => p.name + "（#" + p.id + "）").join("、");
+    links.push({ target: source.id, label: "查看" + names + "来源 · " + scriptLabel(source) });
+  }
+  return links;
+}
+
 const rebirthOrder = [...rebirthSteps.keys()];
 const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
 
@@ -1678,9 +1694,10 @@ export class FieldAssist {
   }
 
   cancelTargetCheck() {
-    if (!this.checkingTarget) return;
-    if (this.message.textContent === this.checkingTarget.message) this.message.textContent = "";
-    this.checkingTarget = null;
+    const pending = this.checkingTarget || this.preparingRoute;
+    if (!pending) return;
+    if (this.message?.textContent === pending.message) this.message.textContent = "";
+    this.checkingTarget = this.preparingRoute = null;
   }
 
   togglePanel(open) {
@@ -2091,7 +2108,8 @@ export class FieldAssist {
     }
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
-    if (this.checkingTarget && this.catalogID !== this.checkingTarget.id) this.cancelTargetCheck();
+    const pending = this.checkingTarget || this.preparingRoute;
+    if (pending && this.catalogID !== pending.id) this.cancelTargetCheck();
     this.catalogSelect.replaceChildren(options);
     this.catalogSelect.value = this.catalogID ?? "";
     const ready = entries.filter((entry) => !entry.reason).length;
@@ -2107,6 +2125,9 @@ export class FieldAssist {
     if (this.routeEditor) this.routeEditor.hidden = this.catalogID !== "";
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
+    const origin = chosen && this.sourceReturn?.source === chosen.id &&
+      this.catalog.find(row => row.id === this.sourceReturn.goal && row.native && !referenceOnly(row));
+    if (!origin) this.sourceReturn = null;
     if (chosen) {
       element("strong", scriptLabel(chosen), this.catalogDetails);
       if (chosen.products?.length) {
@@ -2123,9 +2144,23 @@ export class FieldAssist {
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);
-      for (const { target, label } of relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue)) {
+      const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
+      if (origin) {
+        const back = element("button", "返回原目标 · " + scriptLabel(origin), this.catalogDetails, { type: "button" });
+        back.onclick = () => this.selectCatalogScript(origin.id);
+      }
+      for (const { target, label } of related) {
+        if (target === origin?.id) continue;
         const link = element("button", label, this.catalogDetails, { type: "button" });
         link.onclick = () => this.selectCatalogScript(target);
+      }
+      for (const { target, label } of materialSourceChoices(chosen, this.catalog, related)) {
+        if (target === origin?.id) continue;
+        const link = element("button", label, this.catalogDetails, { type: "button" });
+        link.onclick = () => {
+          this.sourceReturn = { source: target, goal: chosen.id };
+          this.selectCatalogScript(target);
+        };
       }
       element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
       if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
@@ -2835,6 +2870,7 @@ export class FieldAssist {
     this.useChooser = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
+    this.sourceReturn = null;
     this.checkingTarget = this.preparingRoute = this.returningFor = null;
     if (this.message) this.message.textContent = "";
     this.catalogID = undefined;
