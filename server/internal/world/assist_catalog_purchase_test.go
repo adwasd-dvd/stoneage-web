@@ -86,6 +86,12 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 		})
 	}
 	checkPaused()
+	for _, items := range [][]int{{13046}, {13045, 13045}} {
+		bad := cmd
+		bad.FillItems = items
+		w.AssistTaskControl(id, bad)
+		checkPaused()
+	}
 	for _, delta := range []int{-1, 1} {
 		bad := cmd
 		bad.FillGold += delta
@@ -134,6 +140,16 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 		}
 		if e.assistTask != original || e.floor != 5000 || !e.eventNow(46) || w.hasItem(e, 13045) || w.countItem(e, 13046) != 1 || e.char.Gold != 92500 {
 			t.Errorf("after flight: %s %s floor=%d gold=%d", original.state, original.detail, e.floor, e.char.Gold)
+		}
+	})
+	// After the destination feather is consumed, the old quote must not
+	// start a second supply trip or replace the resumed campaign.
+	w.AssistTaskControl(id, cmd)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != original || original.state != "running" || original.gap != nil ||
+			e.char.Gold != 92500 || w.hasItem(e, 13045) || w.countItem(e, 13046) != 1 {
+			t.Errorf("stale fill after flight: %s %s floor=%d gold=%d", original.state, original.detail, e.floor, e.char.Gold)
 		}
 	})
 	if w.Panics() != 0 {
