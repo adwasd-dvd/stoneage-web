@@ -186,3 +186,40 @@ func testCatalogHekiseiPausedPurchase(t *testing.T, alreadySupplied bool) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestPlayerCaveCampaignShinkuCheckout(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "three-fares", fishingVillage, 91, 90)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 100, 23000, -1, 1<<30
+		for _, event := range []int{4, 42, 39} {
+			e.setEventDone(event)
+		}
+	})
+	entry := gapEntry(t, w, cl, id, caveCampaignID)
+	if entry.FillGold != 23000 || len(entry.FillItems) != 3 {
+		t.Fatalf("quote: %v %d %s", entry.FillItems, entry.FillGold, entry.Reason)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: entry.ID, Action: "fill", ConfirmTicket: true, FillItems: entry.FillItems, FillGold: entry.FillGold})
+	w.Do(func() {
+		e := w.players[id]
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 800 && e.floor != 5106; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		_, first := w.playerHeldFeather(e, 3300)
+		_, second := w.playerHeldFeather(e, 30502)
+		_, flight := w.playerHeldFeather(e, 5106)
+		if e.floor != 5106 || e.char.Gold != 0 || first == nil || second == nil || flight != nil {
+			t.Errorf("floor=%d gold=%d tickets=%t/%t/%t", e.floor, e.char.Gold, first != nil, second != nil, flight != nil)
+		}
+	})
+}

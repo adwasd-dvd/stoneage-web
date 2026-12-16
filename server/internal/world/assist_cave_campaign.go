@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -96,8 +97,15 @@ func (w *World) describeCaveEntryFeathers(e *entity, plan activities.Plan, step 
 	if entry.Reason == "" && e.aiActor == nil && w.hekiseiStackShortfall(e, plan, step) {
 		entry.Reason, entry.StartAnyway = hekiseiStackAdvice, true
 	}
+	// EntryFeathers covers the NPC's requirements. Include the flight to
+	// that NPC only while it is the current leg. Hekisei already lists it.
+	floors := plan.EntryFeathers
+	if (step.Target.Action == caveDepartureFeather || step.Target.Action == "feather") &&
+		step.Target.To == plan.StartFeather && plan.StartFeather != 0 && !slices.Contains(floors, plan.StartFeather) {
+		floors = append([]int{plan.StartFeather}, floors...)
+	}
 	var held, missing, required []string
-	for _, floor := range plan.EntryFeathers {
+	for _, floor := range floors {
 		village := fmt.Sprintf("%s（地图 %d）", w.assistFloorName(floor), floor)
 		want := caveEntryFeather(plan, step, floor)
 		have := w.contractItemCount(e, want)

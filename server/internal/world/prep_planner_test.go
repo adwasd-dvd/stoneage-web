@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -1214,4 +1215,53 @@ func TestResidentVillageCheckoutCheckpoint(t *testing.T) {
 			t.Errorf("wrong handoff: %s pending=%t saved=%t", e.aiActor.goal, r.afterSupply != nil, r.scriptCheckpoint != nil)
 		}
 	})
+}
+
+func TestPlayerCaveCampaignShinkuFeatherList(t *testing.T) {
+	w, db, _ := setup(t)
+	for _, start := range []struct{ floor, x, y int }{{fishingVillage, 91, 90}, {5106, 26, 16}} {
+		c := newChar(t, db, fmt.Sprintf("fare%d", start.floor), start.floor, start.x, start.y)
+		cl := &fakeClient{}
+		w.Enter(c, cl)
+		floors := []int{3300, 30502, 5106}
+		if start.floor == 5106 {
+			floors = floors[:2]
+		}
+		for mask := 0; mask < 1<<len(floors); mask++ {
+			missing := 0
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				e.inv = &inventory{}
+				e.char.Level, e.char.Gold = 100, 23000
+				for _, event := range []int{4, 42, 39} {
+					e.setEventDone(event)
+				}
+				for i, floor := range floors {
+					if mask&(1<<i) == 0 {
+						missing++
+						continue
+					}
+					offer := w.residentFeatherOffer(e, fishingVillage, fmt.Sprintf("feather:%d", floor), 23000)
+					if offer.good.def == nil {
+						t.Errorf("no ticket for %d", floor)
+						return
+					}
+					e.inv[data.EquipSlots+i] = w.newItem(offer.good.def)
+				}
+			})
+			for _, id := range []string{caveCampaignID, playerQuestPrefix + "shinku-cave"} {
+				entry := gapEntry(t, w, cl, int(c.ID), id)
+				if len(entry.Gaps) != missing || (start.floor == fishingVillage && len(entry.FillItems) != missing) {
+					t.Fatalf("id=%s start=%d mask=%d gaps=%v order=%v reason=%s", id, start.floor, mask, entry.Gaps, entry.FillItems, entry.Reason)
+				}
+				for i, floor := range []int{3300, 30502, 5106} {
+					label := fmt.Sprintf("地图 %d）", floor)
+					held := mask&(1<<i) != 0
+					if strings.Contains(entry.Progress, label) != held || strings.Contains(entry.Reason, label) != (!held && i < len(floors)) {
+						t.Errorf("id=%s start=%d mask=%d floor=%d progress=%s reason=%s", id, start.floor, mask, floor, entry.Progress, entry.Reason)
+					}
+				}
+			}
+		}
+	}
 }
