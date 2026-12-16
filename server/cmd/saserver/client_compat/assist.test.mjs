@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { rebirthChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { manualGateHint, rebirthChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -3148,4 +3148,13 @@ test("the Sig flag stop permits stationary hunting without abandoning the server
   assist.toggleSigHunt();
   assist.toggleTaskPause();
   assert.deepEqual(commands, [{action: "sig-flag-start"}, {action: "sig-flag-stop"}, {action: "resume"}]);
+});
+
+test("Sig progress supersedes the original gate hint only after the gate walk", () => {
+  const id = "s2-e1fb0e978102";
+  assert.match(manualGateHint({id}), /60041/);
+  assert.match(manualGateHint({id, progress:"在路上", steps:["过门"]}), /60041/);
+  assert.equal(manualGateHint({id, progress:"已过席格关卡或持有后续物品"}), "");
+  assert.equal(manualGateHint({id: id + "-walk828", progress:"已过席格关卡或持有后续物品"}), "");
+  assert.match(manualGateHint({id:"s2-864e072cc5ae", progress:"其他任务"}), /柯黑穆肯/);
 });

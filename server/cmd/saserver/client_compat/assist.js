@@ -601,6 +601,16 @@ const manualGateRoutes = new Map([
     "已在地下通道前三层可从当前层续走到席格。若刚通过少年对话，要续走请用原脚本。"]],
 ]);
 
+function pastSigGate(row) {
+  // A later Sig stage has its own instructions and no gate walk to resume.
+  return (row.id === "s2-e1fb0e978102" || row.id === "s2-e1fb0e978102-walk828") && row.progress && !row.steps?.length;
+}
+
+export function manualGateHint(row) {
+  if (pastSigGate(row)) return "";
+  return manualGateRoutes.get(row.id)?.[1] ?? "";
+}
+
 function classicWalkLabel(id) {
   if (manualGateRoutes.has(id)) return manualGateRoutes.get(id)[0];
   if (id === "s2-1f6dc5a293e1-p147") return "亚姆亚姆的斧头 · ① 卡坦领斧或交信";
@@ -900,6 +910,7 @@ function inFolder(entry, group) {
 }
 
 function scriptLabel(entry) {
+  if (pastSigGate(entry)) return "伊甸地下通道 · 席格后续进度";
   if (entry.category === "素材" && entry.steps?.at(-1) === "抵达指定遇敌区，完成 10 场野怪胜利") {
     return entry.title + "（到站自动战斗至 10 胜）";
   }
@@ -1955,8 +1966,8 @@ export class FieldAssist {
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
       const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
-      const handoff = manualGateRoutes.get(chosen.id);
-      if (handoff) lines.push(handoff[1]);
+      const handoff = manualGateHint(chosen);
+      if (handoff) lines.push(handoff);
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);

@@ -23,7 +23,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e), w.darkChainEntry(e)}
 		jot, _ := w.jotEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), radishEntry(), herb, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), herb, ranchEntry())
 		if buy := w.sotReturnEntry(e); buy.ID != "" {
 			entries = append(entries, buy)
 		}
@@ -142,6 +142,14 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			entries = append(entries, w.playerTrainingEntry(e, campaign))
 		}
 		for i := range entries {
+			// A post-Sig entry is guidance only. Do not regenerate the old
+			// route's preflight, material offers or chain on the outgoing panel.
+			if id := entries[i].ID; sigGateRoute(id) && w.sigGatePast(e) {
+				old := entries[i]
+				entries[i] = proto.AssistScript{ID: id, Title: "伊甸地下通道 · 席格后续进度", Folder: old.Folder, Category: old.Category, Native: old.Native, Reason: "此段已过，请按后续剧情提示操作"}
+				w.describeSig(e, &entries[i])
+				continue
+			}
 			w.describeEntryGaps(e, &entries[i])
 			w.describeAssistHub(e, &entries[i])
 			entry := &entries[i]

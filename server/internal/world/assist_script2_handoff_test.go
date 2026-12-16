@@ -320,3 +320,67 @@ func TestScript2ManualGateJourney(t *testing.T) {
 		})
 	}
 }
+
+func TestSigTrialLaterCatalog(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		path = "../activities/imports/script2-pilot.json"
+	}
+	w, client, pid, _, _ := gapPlayer(t, "sig-catalog")
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		d := w.importedAssistRoutes[sigWalk]
+		if d.program == nil || len(d.program.Segments) != 3 || d.program.Contract == nil {
+			t.Error("missing Sig composite")
+			return
+		}
+		e := w.players[pid]
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventDone(83)
+		e.setEventNow(174)
+		w.giveDrops(e, []int{19714, 19701, 2414}, nil)
+		w.placeOnFloor(e, 60040, 17, 16, 0)
+	})
+	for stage := range 4 {
+		w.AssistCatalogRequest(pid, 77)
+		w.Do(func() {})
+		seen := map[string]bool{}
+		for _, m := range client.take() {
+			catalog, ok := m.(*proto.AssistCatalog)
+			if !ok || catalog.CheckSeq != 77 {
+				continue
+			}
+			for _, entry := range catalog.Scripts {
+				if entry.ID != sigWalk && entry.ID != "s2-e1fb0e978102-2" && entry.ID != sigMaze && entry.ID != sigReturn {
+					continue
+				}
+				seen[entry.ID] = true
+				if entry.Contract != "" || len(entry.FillItems)+len(entry.Needs)+len(entry.Consumes)+len(entry.Produces) != 0 || entry.FillGold != 0 {
+					t.Errorf("stale contract: %+v", entry)
+				}
+				if entry.Progress == "" || entry.Reason == "" || entry.StartAnyway || len(entry.Gaps)+len(entry.Maps)+len(entry.Steps)+len(entry.Chain)+len(entry.Missing) != 0 || !strings.Contains(entry.Purpose, "60045") || !strings.Contains(entry.Purpose, "收走") || strings.Contains(entry.Purpose, "继续") || strings.Contains(entry.Purpose, "已备好") || (stage == 2 && (strings.Contains(entry.Purpose, "啦啦") || !strings.Contains(entry.Purpose, "没有奖励"))) || (stage == 3 && (!strings.Contains(entry.Purpose, "啦啦") || !strings.Contains(entry.Purpose, "19719"))) {
+					t.Errorf("stage %d obsolete gate or unsafe hint: %+v", stage, entry)
+				}
+			}
+		}
+		if !seen[sigWalk] || !seen["s2-e1fb0e978102-2"] {
+			t.Fatal("missing Sig catalog row")
+		}
+		w.Do(func() {
+			e := w.players[pid]
+			e.setEventDone(82)
+			if stage == 2 {
+				w.takeItems(e, []itemNeed{{ID: 19701, N: 1}}, false)
+			}
+			if stage == 1 {
+				w.takeItems(e, []itemNeed{{ID: 19714, N: 1}}, false)
+				w.giveDrops(e, []int{19715}, nil)
+			}
+		})
+	}
+}
