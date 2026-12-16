@@ -97,15 +97,8 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
 			t.Fatal("purchase started without panel confirmation")
 		}
-		// Change one eligibility condition between confirmation and checkout.
-		// Neither buyer should pay or record a rejection against the lesson.
-		checkStaleOrder := func(buyer *entity, cause string) {
+		startOrder := func(buyer *entity) *playerAssistTask {
 			t.Helper()
-			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
-			checkout := w.now().Add(time.Second)
-			if cause == "expiry" {
-				lesson.verified = checkout.Add(-experienceScriptLifetime)
-			}
 			var task *playerAssistTask
 			if isResident(buyer) {
 				hold, reply := w.holdResidentAssist(buyer, command, lesson.program.Title)
@@ -120,6 +113,44 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 				}
 				task = run
 			}
+			return task
+		}
+		checkAlreadySupplied := func(buyer *entity) {
+			t.Helper()
+			gold, usage, inv := buyer.char.Gold, w.experienceUsage, *buyer.inv
+			task := startOrder(buyer)
+			// Another source fills the gap after confirmation but before checkout.
+			w.addItem(buyer.inv, w.newItem(line.good.def))
+			if w.countItem(buyer, spec.Item) != 1 {
+				t.Fatal("expected one incoming feather before checkout")
+			}
+			if isResident(buyer) {
+				runResidentSupply(t, w, buyer)
+			} else {
+				for range 2 {
+					if buyer.assistTask == task {
+						w.stepCareSupply(buyer, task)
+					}
+				}
+			}
+			if result := task.result(); result.State != assistTaskCompleted || result.Detail != "到店核对后已不需要补给" || buyer.assistTask != nil {
+				t.Fatalf("satisfied order did not finish cleanly: %+v", result)
+			}
+			if buyer.char.Gold != gold || w.countItem(buyer, spec.Item) != 1 || w.experienceUsage != usage {
+				t.Fatal("satisfied order changed the balance, inventory or checkout totals")
+			}
+			*buyer.inv = inv
+		}
+		// Change one eligibility condition between confirmation and checkout.
+		// Neither buyer should pay or record a rejection against the lesson.
+		checkStaleOrder := func(buyer *entity, cause string) {
+			t.Helper()
+			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
+			checkout := w.now().Add(time.Second)
+			if cause == "expiry" {
+				lesson.verified = checkout.Add(-experienceScriptLifetime)
+			}
+			task := startOrder(buyer)
 			code := program.Code
 			if cause == "source revision" {
 				program.Code = [][]string{{"useitem", item.Name}, {"waitmap", "3000"}, {"end"}}
@@ -150,6 +181,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		checkStaleOrder(human, "expiry")
 		checkStaleOrder(human, "source revision")
+		checkAlreadySupplied(human)
 		// The buyer's funds changed after confirmation, before the native call.
 		unfunded, reply := w.startAssistTask(human, command)
 		if unfunded == nil {
@@ -193,6 +225,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		checkStaleOrder(e, "expiry")
 		checkStaleOrder(e, "source revision")
+		checkAlreadySupplied(e)
 		// Neither an empty budget nor a changed quote tries the lesson.
 		for _, stop := range []string{"budget", "quote", "bag"} {
 			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
