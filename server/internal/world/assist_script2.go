@@ -39,6 +39,7 @@ func (w *World) loadScript2AssistRoutes(programs []*activities.Script) {
 		// the source script unchanged for existing checkpoints.
 		var display proto.AssistScript
 		describeManorWalk(d, &display)
+		describeRanchWalk(d, &display)
 		if display.Title != "" {
 			d.name = display.Title
 		}
@@ -284,6 +285,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	p := d.program
 	entry.Category = p.Category
 	describeManorWalk(d, entry)
+	describeRanchWalk(d, entry)
 	if hint := w.sceneryHandoff(d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
