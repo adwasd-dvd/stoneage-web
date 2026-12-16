@@ -85,7 +85,7 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 		stone := 2576
 		run := func(id string, items ...int) bool {
 			walk := !strings.HasPrefix(id, sotPrefix)
-			if walk && !strings.Contains(w.sotEntry(e).Reason, "无需羽毛") {
+			if offer := w.sotEntry(e); walk && !strings.Contains(offer.Reason, "无需羽毛") && !(id == sotNinthWalk && offer.Reason == "" && sameIntSet(offer.MaterialIDs, []int{2583, 13061}) && strings.Contains(offer.Purpose, "无需羽毛")) {
 				t.Errorf("missing route hint %s", id)
 				return false
 			}

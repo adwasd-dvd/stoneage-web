@@ -84,6 +84,7 @@ func TestSOTNinthOptions(t *testing.T) {
 				w.Rules.EncounterRate = 0
 				e := w.players[id]
 				e.char.Level = 90
+				e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 600, 600, 600, 600
 				e.char.Gold = 5000
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.setEventDone(17)

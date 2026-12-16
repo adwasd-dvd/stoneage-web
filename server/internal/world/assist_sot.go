@@ -175,7 +175,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
 		if b == 0 && next == 9 && f.floor != 1300 {
-			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。保留羽毛可选第八站到第九站步行。"
+			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。也可选择「第八站到第九站」步行，无需羽毛。萨村返程领奖需要另留一张票。"
 			a.Materials = []string{name}
 			a.Steps = []string{"使用" + name, "另选带路"}
 			return a
