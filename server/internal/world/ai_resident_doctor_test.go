@@ -15,13 +15,13 @@ import (
 )
 
 func TestResidentDoctor(t *testing.T) {
-	for _, mode := range []string{"journey", "guards", "complete", "reload", "wrong-reward"} {
+	for _, mode := range []string{"journey", "ticket", "budget", "guards", "complete", "reload", "wrong-reward"} {
 		t.Run(mode, func(t *testing.T) { replayResidentDoctor(t, mode) })
 	}
 }
 func replayResidentDoctor(t *testing.T, mode string) {
 	g := testWorldGame(t)
-	if mode == "journey" || mode == "guards" {
+	if mode == "journey" || mode == "guards" || mode == "ticket" || mode == "budget" {
 		if os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") == "" || os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 			t.Skip("requires fishing pack and original script library")
 		}
@@ -56,15 +56,20 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		w.Rules.ShareExp = true
 		e.char.Level, e.char.Charm = 120, 100
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 100
-		if mode == "journey" || mode == "guards" {
+		if mode == "journey" || mode == "guards" || mode == "ticket" || mode == "budget" {
 			if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 				t.Fatal(err)
 			}
-			e.char.Gold = 10000
+			e.char.Gold = 19500
+			if mode == "ticket" {
+				e.char.Gold = 12000
+				w.addItem(e.inv, w.newItem(g.Items[13071]))
+			}
+
 			if mode == "guards" {
 				e.char.Gold = 4000
+				w.addItem(e.inv, w.newItem(g.Items[13062]))
 			}
-			w.addItem(e.inv, w.newItem(g.Items[13062]))
 			w.itemsChanged(e)
 			w.Rules.DropRate = .000001
 		}
@@ -93,30 +98,59 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			t.Error("request")
 			return
 		}
+		first := e.pets.free()
 		if w.startResidentDoctor(e) || !e.eventNow(16) {
 			t.Error("reopened active assignment")
 			return
 		}
-		// Isolate the two village departures from the inter-island journey.
-		w.placeOnFloor(e, 3300, 43, 66, 0)
-		now = now.Add(time.Hour)
-		first := e.pets.free()
-		e.pets.Pets[first], e.pets.Pets[other] = old, nil
-		if w.startResidentDoctor(e) {
-			t.Fatal("old pet ahead of vacancy")
-		}
-		old.EventPet = true
-		if w.residentDoctorChoice(e).value <= 0 {
-			t.Fatal("native condition excludes event-only pets")
-		}
-		old.EventPet = false
-		e.pets.Pets[other], e.pets.Pets[first] = old, nil
-		if !dispatch() {
+		if mode == "budget" {
+			if r.doctorOut == nil {
+				t.Fatal("missing initial plan")
+			}
+			e.char.Gold = w.residentProtectedGold(e) + 13499
+			gold := e.char.Gold
+			if !w.stepDoctorOutbound(e) || r.doctorOut != nil || e.floor != 11006 || e.char.Gold != gold || e.assistTask != nil {
+				t.Fatal("spent protected money")
+			}
 			return
+		}
+		if mode == "journey" || mode == "ticket" {
+			w.EnableResidentPetSwap()
+			for i := 0; i < 3000 && r.doctorOut != nil; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIActors(now, true, false, false)
+				w.tickConfiguredFieldRecovery()
+				w.tickPlayerAssistTasks()
+			}
+			t.Log("departure", e.floor, e.x, e.y, e.char.Gold, w.countItem(e, 13062), r.doctorOut)
+			if e.floor != 3300 || r.doctorOut != nil || e.char.Gold != 10000 || w.countItem(e, 13062) != 1 || w.hasItem(e, 13051) || w.hasItem(e, 13071) {
+				t.Fatal("departure failed")
+			}
+		} else {
+			// Isolate the two village departures from the inter-island journey.
+			w.placeOnFloor(e, 3300, 43, 66, 0)
+			now = now.Add(time.Hour)
+			e.pets.Pets[first], e.pets.Pets[other] = old, nil
+			if w.startResidentDoctor(e) {
+				t.Fatal("old pet ahead of vacancy")
+			}
+			old.EventPet = true
+			if w.residentDoctorChoice(e).value <= 0 {
+				t.Fatal("native condition excludes event-only pets")
+			}
+			old.EventPet = false
+			e.pets.Pets[other], e.pets.Pets[first] = old, nil
+			if !dispatch() {
+				return
+			}
 		}
 		task := e.assistTask
 		if task == nil || task.capture == nil || !task.capture.doctor {
 			t.Error("missing doctor capture")
+			return
+		}
+		if mode == "ticket" {
 			return
 		}
 		for range 1500 {
@@ -125,7 +159,13 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			}
 			now = now.Add(time.Second)
 			e.stepTokens = 2
-			w.advanceAssistTask(e, task)
+			if mode == "journey" {
+				w.stepAIActors(now, true, false, false)
+				w.tickConfiguredFieldRecovery()
+				w.tickPlayerAssistTasks()
+			} else {
+				w.advanceAssistTask(e, task)
+			}
 		}
 		area := g.Battle.AreaAt(e.floor, e.x, e.y)
 		if area == nil || area.Index != 150 || task.capture.startedAt.IsZero() {
@@ -307,7 +347,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		}
 		w.saveAIActor(e)
 	}()
-	if t.Failed() || mode == "guards" || mode == "wrong-reward" {
+	if t.Failed() || mode == "ticket" || mode == "budget" || mode == "guards" || mode == "wrong-reward" {
 		return
 	}
 	if !w.Flush(8 * time.Second) {

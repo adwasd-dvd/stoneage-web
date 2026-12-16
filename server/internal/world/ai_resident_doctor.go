@@ -47,7 +47,7 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: doctorQuest}) {
 		return residentChoice{}
 	}
-	if r.doctorTraining != nil {
+	if r.doctorTraining != nil || r.doctorOut != nil {
 		return residentChoice{}
 	}
 	if e.floor == 200 {
@@ -150,6 +150,9 @@ func (w *World) startResidentDoctor(e *entity) bool {
 	}
 	r.nextDoctor = time.Time{}
 	w.recordAIProfile(e.aiActor, "恐龙博士②", choice.reason)
+	if !submitting && w.doctorOutboundReady(e) {
+		r.doctorOut = &doctorOutbound{until: w.now().Add(time.Hour)}
+	}
 	return true
 }
 
