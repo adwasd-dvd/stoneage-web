@@ -746,6 +746,8 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
       } else {
         const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
           ...(entry.needs ?? []), ...(entry.produces ?? []),
+          entry.ticket, ...(entry.materials ?? []),
+          ...(entry.gaps ?? []).filter(gap => gap.kind === "item").map(gap => gap.name),
           ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
         ].join(" "));
         if ((namedRole || !matches(text)) && !tasks.some(task => matches(text, task))) return false;
@@ -913,7 +915,7 @@ export class FieldAssist {
     };
     const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
     this.catalogSearch = element("input", "", filters, {
-      type: "search", placeholder: "搜名称、地图、产物，如风洞", "aria-label": "搜索脚本",
+      type: "search", placeholder: "搜名称、地图、道具或产物", "aria-label": "搜索脚本",
       autocomplete: "off", enterkeyhint: "search",
     });
     this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
