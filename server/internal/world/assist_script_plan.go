@@ -69,11 +69,21 @@ func (task *playerAssistTask) planReceipt() (AssistScriptPlanReceipt, bool) {
 	return r, true
 }
 
+// activeScriptPlanProgress reads the same chain fields for players and
+// residents on the world loop. A saved offer alone is not an active plan.
+// Missing progress says nothing about other activities.
+func (e *entity) activeScriptPlanProgress() (AssistScriptPlanReceipt, bool) {
+	if e.assistTask == nil {
+		return AssistScriptPlanReceipt{}, false
+	}
+	return e.assistTask.planReceipt()
+}
+
 // AssistScriptPlanProgress reads the receipt for the player's active chain.
 func (w *World) AssistScriptPlanProgress(charID int) (receipt AssistScriptPlanReceipt, ok bool) {
 	w.Do(func() {
-		if e := w.players[charID]; e != nil && e.aiActor == nil && e.assistTask != nil {
-			receipt, ok = e.assistTask.planReceipt()
+		if e := w.players[charID]; e != nil && e.aiActor == nil {
+			receipt, ok = e.activeScriptPlanProgress()
 		}
 	})
 	return
@@ -447,7 +457,7 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 		if e == nil || e.aiActor != nil {
 			return
 		}
-		reply := &proto.AssistPlanResult{}
+		reply := &proto.AssistPlanResult{CheckSeq: req.CheckSeq}
 		previous := e.pendingPlan
 		e.pendingPlan = nil
 		defer e.client.Send(reply)

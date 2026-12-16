@@ -9,9 +9,10 @@ import (
 )
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
-	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "gap_closed"} {
+	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "short_after_dispatch", "gap_closed"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
+			failAfterDispatch := scenario == "full_bag_after_dispatch" || scenario == "short_after_dispatch"
 			w.Do(func() {
 				e, _, p := ledgerResident(t, w, "on")
 				w.EnableResidentLedgerModel()
@@ -80,7 +81,7 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				before := e.char.Gold
 				bag := e.inv.String()
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
-				if scenario != "buy" && scenario != "full_bag_after_dispatch" {
+				if scenario != "buy" && !failAfterDispatch {
 					stats := w.aiActors.workLedgerStats.Model
 					if acted || r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag || stats.Stale != 1 || stats.Dispatched != 0 {
 						t.Errorf("changed quote: acted=%t stale=%d dispatched=%d gold delta=%d bag changed=%t", acted, stats.Stale, stats.Dispatched, e.char.Gold-before, e.inv.String() != bag)
@@ -93,13 +94,16 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				if scenario == "full_bag_after_dispatch" {
 					fillBag()
 					bag = e.inv.String()
+				} else if scenario == "short_after_dispatch" {
+					e.char.Gold = fact.Gold - 1
+					before = e.char.Gold
 				}
 				runResidentSupply(t, w, e)
 				stats := w.aiActors.workLedgerStats.Model
-				if scenario == "full_bag_after_dispatch" {
+				if failAfterDispatch {
 					if r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag ||
 						stats.Dispatched != 1 || stats.Stale != 0 || stats.SupplyFailed != 1 || stats.SuppliesBought != 0 || stats.SupplyGold != 0 {
-						t.Errorf("full bag after dispatch: held=%t gold delta=%d bag changed=%t stats=%+v", r.sharedAssist != nil, e.char.Gold-before, e.inv.String() != bag, stats)
+						t.Errorf("failed supply after dispatch: held=%t gold delta=%d bag changed=%t stats=%+v", r.sharedAssist != nil, e.char.Gold-before, e.inv.String() != bag, stats)
 					}
 					return
 				}

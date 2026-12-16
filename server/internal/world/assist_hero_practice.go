@@ -115,6 +115,27 @@ func hasSingleHeroPetToHandIn(e *entity, requirement string, enemy int) bool {
 	return found
 }
 
+// A route to an NPC does not authorize giving away a pet. Only the
+// three training hand-ins in flows.json select a specific recruit.
+func residentActivityHandIn(e *entity, plan activities.Plan, step activities.Step) *Pet {
+	if step.Target.Action != "exchange" || step.Blocked != "" || !e.eventNow(64) {
+		return nil
+	}
+	var enemy int
+	switch {
+	case plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team01" && step.DialogueEvent == 55 && e.eventNow(55) && hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
+		enemy = 1483
+	case plan.ID == heroWaterStonePlan && step.Target.NPC == "poru/team02" && step.Phase == "submit" && e.eventNow(56) && hasSingleDioToHandIn(e):
+		enemy = heroDioEnemy
+	case plan.ID == heroWindStonePlan && step.Target.NPC == "poru/team03" && step.DialogueEvent == 57 && e.eventNow(57) && hasSingleHeroPetToHandIn(e, "PET=33-721", 1482):
+		enemy = 1482
+	default:
+		return nil
+	}
+	_, pet := activityPracticePet(e, enemy)
+	return pet
+}
+
 func (w *World) prepareActivityPracticePet(e *entity, enemy int, selection *activityPracticeSelection) (bool, string) {
 	slot, pet := activityPracticePet(e, enemy)
 	if pet == nil {

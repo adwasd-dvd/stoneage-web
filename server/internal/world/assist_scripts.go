@@ -11,6 +11,10 @@ import (
 )
 
 func (w *World) AssistCatalog(charID int) {
+	w.AssistCatalogRequest(charID, 0)
+}
+
+func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil {
@@ -146,7 +150,7 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			return strings.Compare(a.Title, b.Title)
 		})
-		e.client.Send(&proto.AssistCatalog{Scripts: entries, Handoffs: w.assistHandoffs(e)})
+		e.client.Send(&proto.AssistCatalog{CheckSeq: checkSeq, Scripts: entries, Handoffs: w.assistHandoffs(e)})
 	})
 }
 

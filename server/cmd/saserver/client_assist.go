@@ -36,7 +36,7 @@ const assist = new FieldAssist(canvas.parentElement, {
   actionTargets: (action, pet) => assistChoices.targetsFor(action, pet, activePetSkills())
     .map((id) => [id, TARGET_LABEL[id] ?? id]),
   configure: (config) => app.net?.send({ t: "AssistConfig", ...config }),
-  requestCatalog: () => app.net?.send({ t: "AssistCatalogReq" }),
+  requestCatalog: (checkSeq) => app.net?.send({ t: "AssistCatalogReq", checkSeq }),
   planScripts: (command) => app.net?.send({ t: "AssistPlanReq", ...command }),
   scriptHelp: (command) => app.net?.send({ t: "AssistHelp", ...command }),
   controlTask: (command) => app.net?.send({ t: "AssistTaskControl", ...command }),
@@ -68,7 +68,7 @@ const assist = new FieldAssist(canvas.parentElement, {
 });
 let screen         = { frame() {} };`,
 		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
-		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? [], m.handoffs ?? []));
+		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? [], m.handoffs ?? [], m.checkSeq));
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));
     c.on("AssistHelpStatus", (m) => assist.scriptHelp.report(m));

@@ -44,6 +44,7 @@ type npcWindow struct {
 	aiOffer      *aiOffer
 	aiRequest    *aiDialogueRequest
 	npc, seq     int
+	wireSeq      int // unique for each pet hand-in page, zero elsewhere
 	kind         string
 	text         string
 	buttons      int
@@ -59,6 +60,13 @@ type npcWindow struct {
 
 // Windows that authorize a specific choice get a fresh sequence on every open.
 // The client echoes it, so a late click cannot answer a newer offer.
+func (win *npcWindow) clientSeq() int {
+	if win.wireSeq != 0 {
+		return win.wireSeq
+	}
+	return win.seq
+}
+
 func (w *World) nextWindowSeq() int {
 	const firstWindowSeq = 100000000
 	w.windowSeq = max(w.windowSeq+1, firstWindowSeq)
@@ -74,6 +82,7 @@ func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text str
 
 type residentNPCResult struct {
 	npc, text, refused string
+	handIn             *Pet // valid only during the current resident activity dialogue
 }
 
 func (p *entity) rememberResidentNPC(n *entity, text string) {
@@ -118,7 +127,15 @@ func residentNPCDialogue(reason, npc, dialogue string) string {
 // NpcWindowReply 处理窗口的回传（NPC_WindowHealerWindowTalked、NPC_WarpManWindowTalked 等）。离 NPC 超过 范围+4 格不处理。
 // 这是客户端自己点的按钮：原版客户端点下去就关掉窗口（login.cpp serverWindowType0 送出 WN 后 windowTypeWN = -1）。
 func (w *World) NpcWindowReply(charID, npcID, seq, button int, data string) {
-	w.Do(func() { w.answerNpcWindow(charID, npcID, seq, button, data) })
+	w.Do(func() {
+		if p := w.players[charID]; p != nil && p.window != nil && p.window.wireSeq != 0 {
+			if seq != p.window.wireSeq {
+				return
+			}
+			seq = p.window.seq
+		}
+		w.answerNpcWindow(charID, npcID, seq, button, data)
+	})
 }
 
 // windowClosed is the NpcWindow kind that tells a client the window it shows
@@ -130,9 +147,13 @@ const windowClosed = "close"
 // shows the window, so it is told to close it, as the click would have done
 // in the original client, unless the NPC answered with another window.
 func (w *World) npcWindowReply(charID, npcID, seq, button int, data string) {
+	clientSeq := seq
+	if p := w.players[charID]; p != nil && p.window != nil {
+		clientSeq = p.window.clientSeq()
+	}
 	w.answerNpcWindow(charID, npcID, seq, button, data)
 	if p := w.players[charID]; p != nil && p.window == nil && p.aiActor == nil {
-		p.client.Send(&proto.NpcWindow{ID: npcID, Seq: seq, Kind: windowClosed})
+		p.client.Send(&proto.NpcWindow{ID: npcID, Seq: clientSeq, Kind: windowClosed})
 	}
 }
 
@@ -142,7 +163,7 @@ func (w *World) dismissWindow(e *entity) {
 	win := e.window
 	e.window = nil
 	if win != nil && e.aiActor == nil {
-		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: windowClosed})
+		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.clientSeq(), Kind: windowClosed})
 	}
 }
 
@@ -189,7 +210,7 @@ func (w *World) answerNpcWindow(charID, npcID, seq, button int, data string) {
 		return
 	}
 	// 文字窗口只认窗口上有的按钮（原版不检查，OK 窗口回传"是"也会照"是"处理）
-	if (win.kind == "message" || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
+	if (win.kind == "message" || win.kind == "widemessage" && win.exchange != nil || win.kind == "wideinput" || win.kind == "input") && button&^win.buttons != 0 {
 		return
 	}
 	n := w.floors[p.floor][npcID]

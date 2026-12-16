@@ -74,17 +74,52 @@ type exState struct {
 type exchangeOffer struct {
 	block, group int
 	pets         [PetSlots]*Pet
+	freeNames    [PetSlots]string
+	preview      string
 }
 
 func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 	offer := exchangeOffer{block: k, group: g}
 	if spec, ok := data.ArgField(b, "DelPet"); ok {
 		slots, _ := exPetSlots(p, n, b, spec, exGroup(b, g))
+		if len(slots) > 0 {
+			offer.preview = fmt.Sprintf("确定将交出以下 %d 只宠物：", len(slots))
+		}
 		for _, i := range slots {
-			offer.pets[i] = p.pets.Pets[i]
+			pet := p.pets.Pets[i]
+			offer.pets[i] = pet
+			offer.freeNames[i] = pet.FreeName
+			// Snapshot what the player saw. A rename may leave the same
+			// pointers in the same slots and still invalidate confirmation.
+			name := strings.Join(strings.Fields(pet.displayName()), " ")
+			offer.preview += fmt.Sprintf("\n第%d栏  %s  Lv%d", i+1, name, pet.Level)
 		}
 	}
 	return offer
+}
+
+// Compare the real DelPet selection with the task's intended recruit.
+// NPC rewards have Owner 0. Do not sacrifice another pet or its equipment.
+func (o exchangeOffer) safeResidentHandIn(p *entity) bool {
+	if !isResident(p) || o.preview == "" {
+		return true
+	}
+	if p.residentNPC == nil || p.residentNPC.handIn == nil {
+		return false
+	}
+	selected := 0
+	for i, pet := range o.pets {
+		if pet == nil {
+			continue
+		}
+		selected++
+		if pet != p.residentNPC.handIn || pet.Away || pet.Guard || pet.CommissionID != 0 || pet.EventPet ||
+			pet.Owner != 0 || pet.MailItem != nil || len(pet.Items) != 0 || pet.FreeName != "" || pet.AutoSwap ||
+			pet.Trans != 0 || pet.Fused != 0 || pet.incubating() || i == p.pets.Ride || p.pets.Standby&(1<<i) != 0 {
+			return false
+		}
+	}
+	return selected == 1
 }
 
 // exchangeTalk 是 NPC_ExChangeManTalked；talk 是对着 NPC 说的话（点选时为空，KeyWord 段要说对才成立）。
@@ -125,6 +160,10 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			continue
 		}
 		offer := currentExchangeOffer(p, n, k, b, group)
+		if !offer.safeResidentHandIn(p) {
+			p.refuseResidentNPC("任务交宠对象不明确或受到保护，已停止交付")
+			return
+		}
 		st.offer = &offer
 		typ, _ := data.ArgField(b, "TYPE")
 		switch {
@@ -248,7 +287,26 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 
 // exWindow 发文字窗口（参数里写成两个字的 \n 是换行），并把 exState 记在窗口上。
 func (w *World) exWindow(p, n *entity, buttons, seq int, text string, st exState) {
-	w.sendWindow(p, n, "message", buttons, seq, npcText(text))
+	kind := "message"
+	text = npcText(text)
+	if st.offer != nil && st.offer.preview != "" && (seq == seqExReqMain || seq == seqExAccMain) && buttons&BtnYes != 0 {
+		text = st.offer.preview + "\n\n" + text
+		// H5 drawNpcWindow clips after eight 40-column rows. Reserve
+		// the wide dialog whenever any line might need wrapping.
+		lines := strings.Split(text, "\n")
+		if len(lines) > 8 || slices.ContainsFunc(lines, func(line string) bool { return gbkLen(line) > 40 }) {
+			kind = "widemessage"
+		}
+	}
+	// Keep the original script stage for resident and assist decisions, but
+	// bind a client reply to one displayed page, including the final OK.
+	if st.offer != nil && st.offer.preview != "" && (seq == seqExReqMain || seq == seqExAccMain || seq == seqExAccThankNew) {
+		wire := w.nextWindowSeq()
+		w.sendWindow(p, n, kind, buttons, wire, text)
+		p.window.seq, p.window.wireSeq = seq, wire
+	} else {
+		w.sendWindow(p, n, kind, buttons, seq, text)
+	}
 	p.window.cost, p.window.event = st.key, st.page
 	p.window.exchange = st.offer
 }
@@ -274,7 +332,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		k, b, evNo, group, ok = w.exSelect(p, n, st.key)
 		switch num {
 		case exAccThanks, exAccDone, exThanks, exStartPage, exEndStop, exCleanDone:
-			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group)) {
+			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group) || !st.offer.safeResidentHandIn(p)) {
 				const msg = "任务条件已变化，请重新交谈。"
 				p.refuseResidentNPC(msg)
 				w.sysMsg(p, msg, colorYellow)

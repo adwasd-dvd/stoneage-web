@@ -159,8 +159,8 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 		}
-		receipt, ok := task.planReceipt()
-		if !ok || receipt.Completed != 1 || receipt.ScriptID != second.ID {
+		receipt, ok := e.activeScriptPlanProgress()
+		if !ok || receipt.Total != 2 || receipt.RouteStep != task.training.step-task.training.chain[0].endStep || receipt.Completed != 1 || receipt.ScriptID != second.ID {
 			t.Fatalf("first segment receipt: %+v", receipt)
 		}
 		cursor, originalFloor := task.training.step, e.floor
@@ -168,6 +168,10 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 		w.stepPlayerAssistTraining(e, task)
 		if task.result().Reason != assistReasonPath || task.training.step != cursor {
 			t.Fatalf("blocked route advanced: %+v", task.result())
+		}
+		if blocked, ok := e.activeScriptPlanProgress(); !ok || blocked.Reason != string(assistReasonPath) ||
+			blocked.ScriptID != second.ID || blocked.Completed != 1 || blocked.RouteStep != receipt.RouteStep {
+			t.Fatalf("blocked chain progress: %+v", blocked)
 		}
 		if w.stepResidentSharedAssist(e) || e.aiActor.resident.sharedAssist != nil {
 			t.Fatal("blocked chain failed to return control to resident planning")
@@ -242,7 +246,15 @@ func TestAssistPlanProtocol(t *testing.T) {
 	w.Enter(c, client)
 	id := int(c.ID)
 	w.Do(func() { loadStitchedPilot(t, w) })
-	msg, err := proto.DecodeClient([]byte(`{"t":"AssistPlanReq","parts":["s2-4eb6388c38ef","s2-4345f718b24f"],"action":"preview"}`))
+	catalogReq, err := proto.DecodeClient([]byte(`{"t":"AssistCatalogReq","checkSeq":18}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.AssistCatalogRequest(id, catalogReq.(*proto.AssistCatalogReq).CheckSeq)
+	if catalog, ok := findLast[*proto.AssistCatalog](client.take()); !ok || catalog.CheckSeq != 18 {
+		t.Fatal("missing catalog sequence")
+	}
+	msg, err := proto.DecodeClient([]byte(`{"t":"AssistPlanReq","checkSeq":19,"parts":["s2-4eb6388c38ef","s2-4345f718b24f"],"action":"preview"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +269,7 @@ func TestAssistPlanProtocol(t *testing.T) {
 		return got
 	}
 	preview := send()
-	if preview.Started || preview.Gap != "" || preview.Preview.ID == "" || len(preview.Preview.Chain) != 2 || !slices.Equal(preview.Parts, req.Parts) {
+	if preview.CheckSeq != 19 || preview.Started || preview.Gap != "" || preview.Preview.ID == "" || len(preview.Preview.Chain) != 2 || !slices.Equal(preview.Parts, req.Parts) {
 		t.Fatalf("preview: %+v", preview)
 	}
 	for _, action := range []string{"start", "confirm"} {
@@ -354,12 +366,20 @@ func TestAssistScriptPlanReconnectDuringSecondLeg(t *testing.T) {
 			cp.Assist.RouteHash, e.floor, cp.Assist.TrainingStep, cp.Assist.Parts = hash, floor, cursor, slices.Clone(parts)
 		}
 	})
+	if progress, ok := w.AssistScriptPlanProgress(id); ok {
+		t.Fatalf("checkpoint reported as active: %+v", progress)
+	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	w.Do(func() {
 		e := w.players[id]
 		task := e.assistTask
 		if task == nil || task.resumed == nil || !task.training.strictOrder || len(task.training.chain) != 2 || task.training.step != cursor || e.assistOffer != nil {
 			t.Fatalf("did not restore cursor %d: %+v", cursor, again.take())
+		}
+		progress, ok := e.activeScriptPlanProgress()
+		if !ok || progress.ScriptID != parts[1] || progress.Total != 2 || progress.Completed != 1 ||
+			progress.RouteStep != cursor-task.training.chain[0].endStep {
+			t.Fatalf("restored chain progress: %+v", progress)
 		}
 		e.noenemy = 1 << 30
 		now, clock := w.now(), w.now

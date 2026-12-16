@@ -190,6 +190,8 @@ type InvItem struct {
 	FieldHPKey           string `json:"fieldHPKey,omitempty"`
 	FieldMPKey           string `json:"fieldMPKey,omitempty"`
 	FieldSpiritKey       string `json:"fieldSpiritKey,omitempty"`
+	Necklace             []int  `json:"necklace,omitempty"`
+	NecklaceID           string `json:"necklaceId,omitempty"`
 }
 
 type NeedleRecoil struct {
@@ -313,6 +315,8 @@ type PetInfo struct {
 	RideInfo  string     `json:"rideInfo,omitempty"`
 	Fused     bool       `json:"fused,omitempty"`
 	Egg       *PetEgg    `json:"egg,omitempty"`
+	Marefia   bool       `json:"marefia,omitempty"`
+	FeedGuard string     `json:"feedGuard,omitempty"`
 }
 
 type PetEgg struct {
@@ -414,14 +418,16 @@ type AssistConfig struct {
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
 
 type AssistPlanReq struct {
-	Parts  []string `json:"parts,omitempty"`
-	Action string   `json:"action,omitempty"`
-	PlanID string   `json:"planId,omitempty"`
+	Parts    []string `json:"parts,omitempty"`
+	Action   string   `json:"action,omitempty"`
+	PlanID   string   `json:"planId,omitempty"`
+	CheckSeq int      `json:"checkSeq,omitempty"`
 }
 
 func (*AssistPlanReq) MsgType() string { return "AssistPlanReq" }
 
 type AssistCatalogReq struct {
+	CheckSeq int `json:"checkSeq,omitempty"`
 }
 
 func (*AssistCatalogReq) MsgType() string { return "AssistCatalogReq" }
@@ -865,10 +871,11 @@ type Logout struct {
 func (*Logout) MsgType() string { return "Logout" }
 
 type AssistPlanResult struct {
-	Parts   []string     `json:"parts,omitempty"`
-	Preview AssistScript `json:"preview"`
-	Gap     string       `json:"gap,omitempty"`
-	Started bool         `json:"started,omitempty"`
+	Parts    []string     `json:"parts,omitempty"`
+	Preview  AssistScript `json:"preview"`
+	Gap      string       `json:"gap,omitempty"`
+	Started  bool         `json:"started,omitempty"`
+	CheckSeq int          `json:"checkSeq,omitempty"`
 }
 
 func (*AssistPlanResult) MsgType() string { return "AssistPlanResult" }
@@ -876,6 +883,7 @@ func (*AssistPlanResult) MsgType() string { return "AssistPlanResult" }
 type AssistCatalog struct {
 	Scripts  []AssistScript  `json:"scripts,omitempty"`
 	Handoffs []AssistHandoff `json:"handoffs,omitempty"`
+	CheckSeq int             `json:"checkSeq,omitempty"`
 }
 
 func (*AssistCatalog) MsgType() string { return "AssistCatalog" }

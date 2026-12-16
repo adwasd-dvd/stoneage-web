@@ -1090,6 +1090,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	r.brudeWaitUntil = time.Time{}
 	r.nextPetQuest = w.now().Add(2 * time.Second)
 	result := e.captureResidentNPC()
+	result.handIn = residentActivityHandIn(e, plan, step)
 	defer func() {
 		e.residentNPC = nil
 		e.window = nil
@@ -1208,6 +1209,10 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 			continue
 		}
 		switch route.Action {
+		case "donation-trainer":
+			if n.npc.Function == "NPC_FreePetSkill" && slices.Contains(n.npc.Args, "file:freeshop/freeshop05.arg") {
+				return n
+			}
 		case "heal-pets":
 			if n.npc.Function == "WindowHealer" {
 				return n
