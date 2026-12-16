@@ -587,7 +587,9 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 		return false
 	}
 	to := *fill.after.returnTo
-	if e.floor == to.Floor && e.x == to.X && e.y == to.Y {
+	// A new route handles its own approach once back in the village.
+	// Only a suspended step needs its exact position restored.
+	if e.floor == to.Floor && (fill.after.start != nil || (e.x == to.X && e.y == to.Y)) {
 		return false
 	}
 	goal := aiWaypoint{x: to.X, y: to.Y}

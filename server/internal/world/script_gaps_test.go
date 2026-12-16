@@ -759,3 +759,110 @@ func TestDarkChainPartialSpaceHints(t *testing.T) {
 		}
 	})
 }
+
+// A single confirmation must cover both the village merchant and the clinic.
+func TestVillageSplitCheckout(t *testing.T) {
+	w, client, id, program, now := gapPlayer(t, "split-fill", activities.ContractItem{Name: "feather:1000"})
+	var price int
+	w.Do(func() {
+		e := w.players[id]
+		offer := w.energySupplyOffer(e, fishingCircuit.clinicFloor, 10000, 10, 0)
+		if offer.shop == nil {
+			t.Error("missing village clinic offer")
+			return
+		}
+		price = 7500 + 2*offer.good.price
+		req := &program.Contract.Requires
+		req.Items = append(req.Items, activities.ContractItem{ID: offer.good.def.ID, Count: 2})
+	})
+	if t.Failed() {
+		return
+	}
+	entry := gapEntry(t, w, client, id, program.ID)
+	if entry.FillGold != price || len(entry.FillItems) != 3 || len(entry.FillOrder) != 2 {
+		t.Fatalf("expected two offers: %v %v", entry.Gaps, entry.FillOrder)
+	}
+	cmd := proto.AssistTaskControl{ID: program.ID, Action: "fill", FillItems: entry.FillItems, FillGold: entry.FillGold}
+	bad := cmd
+	bad.FillItems = cmd.FillItems[:2]
+	w.AssistTaskControl(id, bad)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != nil || e.char.Gold != 100000 || len(w.contractShortfalls(e, program.Contract.Requires)) != 2 {
+			t.Error("partial approval changed the order or inventory")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, cmd)
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		if task == nil || task.care == nil || task.care.supply == nil || task.after == nil || e.char.Gold != 100000 {
+			t.Errorf("missing confirmed supply: %v", entry.FillOrder)
+			return
+		}
+		lines := task.care.supply.lines
+		if len(lines) != 2 || lines[0].shop == nil || lines[1].shop == nil || lines[0].shop.floor != fishingVillage || lines[1].shop.floor != fishingCircuit.clinicFloor {
+			t.Errorf("expected distinct stores: %v", entry.FillOrder)
+			return
+		}
+		for range 900 {
+			if e.assistTask != task {
+				break
+			}
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.training == nil || e.assistTask.training.destination.program != program {
+			t.Errorf("no handoff after %v at %d: %s %s", entry.FillOrder, e.floor, task.state, task.detail)
+		}
+		if e.floor != fishingVillage || (activities.Point{e.x, e.y}) == program.Anchor {
+			t.Errorf("new route must take over on village re-entry, got %d (%d,%d)", e.floor, e.x, e.y)
+		}
+		route := e.assistTask
+		if route != nil && route.training != nil {
+			for range 200 {
+				if e.assistTask != route || route.state != "running" {
+					break
+				}
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+			target := program.Contract.Produces.At
+			if route.state != "done" || e.floor != target.Floor || (activities.Point{e.x, e.y}) != target.Anchor {
+				t.Errorf("after checkout expected final destination %v, got %d (%d,%d) %s %s", target.Anchor, e.floor, e.x, e.y, route.state, route.detail)
+			}
+		}
+		check := func(e *entity, spent int) {
+			if spent != entry.FillGold {
+				t.Errorf("paid %d, confirmed %d", spent, entry.FillGold)
+			}
+			for _, item := range program.Contract.Requires.Items {
+				if got := w.contractItemCount(e, item); got != max(1, item.Count) {
+					t.Errorf("%s item %v got %d", e.char.Name, item, got)
+				}
+			}
+		}
+		check(e, 100000-e.char.Gold)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Level, p.char.Gold = 30, 100000
+		r := w.placeAIActor(p, fishingVillage, 91, 90)
+		r.inv = &inventory{}
+		remedies, gap := w.residentScriptPreparation(r, program)
+		if gap != nil || len(remedies) != 2 || remedies[0].npc != lines[0].shop || remedies[1].npc != lines[1].shop || !w.prepareResidentScriptRemedies(r, program, remedies) {
+			t.Errorf("resident order: %d gap %+v", len(remedies), gap)
+			return
+		}
+		runResidentSupply(t, w, r)
+		check(r, 100000-r.char.Gold)
+	})
+}
