@@ -220,6 +220,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withWellRoute(programs)
 	programs = w.withRexWalks(programs)
 	programs = w.withAntelopeWalks(programs)
+	programs = w.withMineWalks(programs)
 	programs = w.withSOTFirstWalk(programs)
 	programs = w.withSOTMiddleWalks(programs)
 	programs = w.withSealRoutes(programs)
