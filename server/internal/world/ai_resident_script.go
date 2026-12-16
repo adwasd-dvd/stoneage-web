@@ -222,6 +222,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withDragonCaveWalks(programs)
 	programs = w.withRexWalks(programs)
 	programs = w.withAntelopeWalks(programs)
+	programs = w.withShinzoWalks(programs)
 	programs = w.withMineWalks(programs)
 	programs = w.withSOTFirstWalk(programs)
 	programs = w.withSOTMiddleWalks(programs)

@@ -719,7 +719,13 @@ const taskGroups = [
   { title: "梦德洞窟", aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
     routes: ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local"],
     hint: "30 级并完成成人仪式，建议留 4 格。先后找柯尔克村姑、霍特尔村姑和卡坦年轻人接委托。愿藏桥手动过。面对盗贼说「在卡坦有梦德」，进基地后到七层挑战悟。胜后找族长拿两块保护石。自行回卡坦和霍特尔分别交还，再回柯尔克领谢礼。可备三村羽毛，脚本不自动购买。" },
-  { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
+  { title: "黑蛙王 · 找新藏", aliases: "精灵王后传 渔村 愿藏的祖父 福尔德村 库伊老爷爷 护身符 卡卡金宝 金珠 里昂蛙王 黑玉", ordered: true,
+    routes: ["shinzo-grandfather", "shinzo-ford-kui", "s2-14c74183f88b", "s2-14c74183f88b-p105",
+      "s2-af26f6ab71d3", "s2-af26f6ab71d3-p260", "shinzo-jade-return", "s2-af26f6ab71d3-p383", "s2-14c74183f88b-p131", "assa-ebde14f98a36"],
+    routeHint(choices) {
+      if (!this.routes.slice(0, 7).every(id => choices.has(id))) return "成人礼后到渔村找祖父（50,48）接委托。只列当前已有的路线。";
+      return "成人礼后在渔村接委托，自行到福村。②按所在地图二选一。找库伊领护身符，交给卡卡金宝进洞。先找新藏领金珠，再打蛙王换黑玉。帮打路线会跳过新藏。";
+    } },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
     hint: "从塔姆塔姆村单人出发。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
