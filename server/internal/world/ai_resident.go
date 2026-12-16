@@ -899,7 +899,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if bid.Quest == haroID {
 			a, v := w.residentHaro(e)
-			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: haroID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
+			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: haroID, ConfirmTicket: a.Ticket != "", ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
 		if bid.Quest == jotA || bid.Quest == jotB {
 			return w.startResidentJOT(e, bid.Quest)

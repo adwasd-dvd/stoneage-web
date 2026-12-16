@@ -42,11 +42,11 @@ func TestHaroRoute(t *testing.T) {
 					now := w.now()
 					w.now = func() time.Time { return now }
 					a, _ := w.haroEntry(e)
-					if a.GoldBudget != cost || a.Reason != "" {
+					if a.GoldBudget != cost || (a.Ticket != "") == stock || a.Reason != "" {
 						t.Errorf("entry %+v", a)
 						return
 					}
-					cmd := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: cost}
+					cmd := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: cost}
 					if ai {
 						w.chooseResidentIntent(e)
 						bid := residentSelectedBid(e.aiActor.resident.intent)
@@ -63,7 +63,9 @@ func TestHaroRoute(t *testing.T) {
 							noGold.ConfirmGold = false
 							low := cmd
 							low.GoldLimit--
-							bad = append(bad, noGold, low)
+							noTicket := cmd
+							noTicket.ConfirmTicket = false
+							bad = append(bad, noGold, low, noTicket)
 						}
 						for _, b := range bad {
 							if task, _ := w.startAssistTask(e, b); task != nil || e.char.Gold != 50000 || e.eventNow(1) {
@@ -136,10 +138,10 @@ func TestHaroRouteReconnect(t *testing.T) {
 			entry = a
 		}
 	}
-	if entry.Reason != "" || entry.GoldBudget != 2000 || !sameIntSet(entry.MaterialIDs, []int{2401, 13069}) {
+	if entry.Reason != "" || entry.Ticket == "" || entry.GoldBudget != 2000 || !sameIntSet(entry.MaterialIDs, []int{2401, 13069}) {
 		t.Fatalf("catalog %+v", entry)
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: haroID, ConfirmGold: true, GoldLimit: 2000, ConfirmItems: entry.MaterialIDs})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: haroID, ConfirmTicket: true, ConfirmGold: true, GoldLimit: 2000, ConfirmItems: entry.MaterialIDs})
 	for _, phase := range []haroPhase{haroRequest, haroReturn, haroDeliver, 0} {
 		exChar(w, id, func(e *entity) {
 			old := w.now
@@ -205,7 +207,7 @@ func TestHaroRouteGuards(t *testing.T) {
 	exChar(w, int(c.ID), func(e *entity) {
 		e.char.Gold = 5000
 		a, _ := w.haroEntry(e)
-		command := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: a.GoldBudget}
+		command := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: a.GoldBudget}
 		for _, change := range []string{"balance", "salt", "replacement", "powder", "ingredients", "script", "budget", "full", "stock"} {
 			e.char.Gold = 5000
 			e.clearEvent(87)
@@ -254,4 +256,24 @@ func TestHaroRouteGuards(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatal("world failed")
 	}
+}
+
+func TestHaroRouteReplacement(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "replacement", 3100, 81, 70)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		w.addItem(e.inv, w.newItem(g.Items[13069]))
+		a, _ := w.haroEntry(e)
+		cmd := proto.AssistTaskControl{ID: haroID, ConfirmItems: a.MaterialIDs}
+		cp := w.newScriptCheckpoint(e, haroID, a.Title, int(haroRequest))
+		cp.Assist = &assistTaskResume{Command: cmd}
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: haroID}); task != nil || e.assistOffer != cp {
+			t.Error("rejected start discarded offer")
+		}
+		if task, _ := w.startAssistTask(e, cmd); task == nil || e.assistOffer != nil || e.assistCheckpointStored || e.supersededLoginProgram != haroID {
+			t.Error("replacement kept stale offer")
+		}
+	})
 }

@@ -406,7 +406,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认香草及返程羽毛消耗")
 		}
-		if a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
+		if a.GoldBudget > 0 && (!command.ConfirmTicket || !command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
 			return nil, task.rejectStart(e, assistReasonBudget, "请确认购买羽毛的费用")
 		}
 		task.plan = activities.Plan{ID: "haro-herb", Title: a.Title, Event: 1, EscapeWild: true, Solo: true}
@@ -599,9 +599,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	e.assist.stopStationary()
 	task.start = command
 	// Only a successful start supersedes an unanswered same-task offer.
-	if radish && e.aiActor == nil {
-		e.supersededLoginProgram = radishID
-		if e.assistOffer != nil && e.assistOffer.Program == radishID {
+	if (radish || haro) && e.aiActor == nil {
+		e.supersededLoginProgram = command.ID
+		if e.assistOffer != nil && e.assistOffer.Program == command.ID {
 			w.discardAssistCheckpoint(e)
 		}
 	}

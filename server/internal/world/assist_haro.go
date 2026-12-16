@@ -97,6 +97,7 @@ func (w *World) haroEntry(e *entity) (proto.AssistScript, haroPhase) {
 		MaterialIDs: []int{2401}, Materials: []string{"交出哈罗的香草 1 株"}}
 	if phase == haroBuy {
 		a.GoldBudget = haroFare
+		a.Ticket = "塔姆塔姆村单人羽毛"
 	}
 	if phase != haroDeliver {
 		a.MaterialIDs = append(a.MaterialIDs, 13069)
