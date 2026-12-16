@@ -51,9 +51,9 @@ func TestScript2EquipmentPause(t *testing.T) {
 }
 
 type equipmentResumeCase struct {
-	name                                string
-	slot                                int
-	loginBefore, loginAfter, ring, drag bool
+	name                          string
+	slot, ringSlot                int
+	loginBefore, loginAfter, drag bool
 }
 
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
@@ -63,8 +63,9 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 		{name: "second slot relogin", slot: data.SlotDeco2, loginAfter: true, drag: true},
 		{name: "equip after relogin", slot: data.SlotDeco1, loginBefore: true},
 		{name: "second slot between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, drag: true},
-		{name: "second slot beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ring: true, drag: true},
-		{name: "double click beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ring: true},
+		{name: "second slot beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ringSlot: data.SlotDeco1, drag: true},
+		{name: "double click beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ringSlot: data.SlotDeco1},
+		{name: "double click with ring in second slot between logins", slot: data.SlotDeco1, loginBefore: true, loginAfter: true, ringSlot: data.SlotDeco2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			checkEquipmentResume(t, tc)
@@ -73,7 +74,7 @@ func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 }
 
 func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
-	equipSlot, loginBefore, loginAfter, ring := tc.slot, tc.loginBefore, tc.loginAfter, tc.ring
+	equipSlot, loginBefore, loginAfter, ringSlot := tc.slot, tc.loginBefore, tc.loginAfter, tc.ringSlot
 	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
@@ -81,6 +82,7 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 		e.stepTokens = StepBurst
 		w.tickPlayerAssistTasks()
 	}
+	var savedRing *Item
 	w.Do(func() {
 		p.Code = [][]string{
 			{"ifitem", "104-105", "LIKE", "*太阳神*", "next"}, {"pause", "检查装备"}, {"label", "next"},
@@ -90,8 +92,9 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 		w.loadScript2AssistRoutes(w.assistPrograms)
 		w.players[id].char.Level = w.game.Items[18546].Level
 		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[18546])
-		if ring {
-			w.players[id].inv[data.SlotDeco1] = w.newItem(w.game.Items[20130])
+		if ringSlot != 0 {
+			savedRing = w.newItem(w.game.Items[20130])
+			w.players[id].inv[ringSlot] = savedRing
 		}
 		w.itemsChanged(w.players[id]) // Persist the bag even when logout precedes ItemUse.
 	})
@@ -114,7 +117,6 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 	if t.Failed() {
 		return
 	}
-	var savedRing *Item
 	relogin := func(loginSlot int) {
 		var account int64
 		w.Do(func() { account = w.players[id].char.AccountID })
@@ -136,10 +138,10 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 			for range 5 {
 				tick(e)
 			}
-			if ring {
-				savedRing = e.inv[data.SlotDeco1]
+			if ringSlot != 0 {
+				savedRing = e.inv[ringSlot]
 				if savedRing == nil || savedRing.ID != 20130 {
-					t.Error("login lost the first accessory")
+					t.Error("login lost the ring")
 				}
 			}
 			item = e.inv[loginSlot]
@@ -175,7 +177,7 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 		if loginBefore {
 			waiting = e.assistTask == nil && e.assistOffer != nil && e.assistOffer.Program == p.ID && e.assistOffer.Step == 2
 		}
-		if (ring && e.inv[data.SlotDeco1] != savedRing) || !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
+		if (ringSlot != 0 && e.inv[ringSlot] != savedRing) || !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
 			t.Error("equipping resumed the walk without confirmation")
 		}
 	})
@@ -208,7 +210,7 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 		}
 		if e.assistTask != task || task.state != "paused" || task.training.step != 3 ||
 			(activities.Point{e.x, e.y}) != to || e.inv[equipSlot] != item ||
-			(ring && e.inv[data.SlotDeco1] != savedRing) {
+			(ringSlot != 0 && e.inv[ringSlot] != savedRing) {
 			t.Errorf("expected arrival prompt with equipment intact, got %s step %d at %d,%d", task.state, task.training.step, e.x, e.y)
 		}
 	})
@@ -216,7 +218,7 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 	w.Do(func() {
 		e := w.players[id]
 		tick(e)
-		if e.inv[equipSlot] != item || (ring && e.inv[data.SlotDeco1] != savedRing) {
+		if e.inv[equipSlot] != item || (ringSlot != 0 && e.inv[ringSlot] != savedRing) {
 			t.Error("confirmation changed equipped accessories")
 		}
 		if task.state != "done" || e.assistTask != nil {
