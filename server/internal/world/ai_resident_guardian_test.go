@@ -96,18 +96,30 @@ func TestResidentGuardianEncounter(t *testing.T) {
 					t.Error("no native water guardian")
 					return
 				}
-				escort.HP = 2
+				escort.HP, escort.Tactics = 2, "gu:1"
+				f.Tactics = "gu:1"
 				ft.b.F[escort.Slot] = escort
+				if floor == 32008 || floor == 32012 {
+					third := enemyFighter(w, g.Battle.Enemies[1375], 50, battle.EnemySlot(2))
+					third.Tactics = "gu:1"
+					ft.b.F[third.Slot] = third
+				}
+				f.HP = f.MaxHP
 				w.aiBattleCommands(e)
-				if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != escort.Slot || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+				if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+					t.Errorf("unsafe pack player=%+v pet=%+v", ft.cmd, ft.petCmd)
+					return
+				}
+				f.HP = 1
+				ft.cmd, ft.petCmd = nil, nil
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != f.Slot || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 					t.Errorf("mixed pack player=%+v pet=%+v", ft.cmd, ft.petCmd)
 					return
 				}
-				escort.HP = 0
-				ft.cmd, ft.petCmd = nil, nil
-				w.aiBattleCommands(e)
-				if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != f.Slot {
-					t.Errorf("expected capture, got %+v rate %v", ft.cmd, battle.CaptureRate(ft.b.F[ft.slot], f))
+				w.tryResolve(ft.room)
+				if f.HP != 1 || escort.HP != 2 {
+					t.Error("mixed encounter caused unintended damage")
 				}
 			})
 		})

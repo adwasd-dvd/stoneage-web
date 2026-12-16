@@ -1112,7 +1112,7 @@ func (w *World) aiBattleCommands(e *entity) {
 	}
 	p := e.aiActor
 	baby, backup, protected := -1, -1, -1
-	guardGuardian := false
+	guardian := -1
 	incoming, canFinish, petReliable := 0, false, false
 	withdrawFromTraining := false
 	adaptivePvE := p.owner == nil && p.resident != nil && w.aiActors.adaptiveTraining && !ft.room.pvp
@@ -1130,6 +1130,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		deferOptionalCapture = true
 	}
 	if p.owner == nil && p.resident != nil {
+		guardian = w.residentGuardianTarget(e, ft)
 		run := p.resident.script
 		if run != nil && run.arrival != nil && run.arrival.pet != "" && w.commandArrivalCapture(e, run, player) {
 			return
@@ -1139,8 +1140,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
 			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
-				backup = w.residentGuardianTarget(e, ft)
-				guardGuardian = backup >= 0 && enemies == 2
+				backup = guardian
 				if backup < 0 {
 					backup = w.residentBackupCaptureTarget(e, player)
 				}
@@ -1220,6 +1220,12 @@ func (w *World) aiBattleCommands(e *entity) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		// Never clear escorts with ordinary attacks. Both a player's combo
+		// and a queued pet hit can retarget the wanted guardian.
+		if guardian >= 0 && (deferOptionalCapture || backup != guardian ||
+			enemies > 1 && battle.CaptureRate(player, ft.b.F[guardian]) < 8) {
+			escapeTravel = true
+		}
 		if tiger >= 0 && baby != tiger {
 			escapeTravel = true
 		}
@@ -1247,7 +1253,7 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if plannedPetHeal != nil {
 				// During group healing the pet cannot also use mercy.
-				if protectGoldBaby {
+				if protectGoldBaby || guardian >= 0 {
 					command = battle.Command{Kind: battle.Guard, Target: -1}
 				}
 			} else if recovery := w.residentBattleRecovery(e, player); recovery != nil {
@@ -1264,7 +1270,9 @@ func (w *World) aiBattleCommands(e *entity) {
 			} else if !w.aiActors.adaptiveTraining && p.resident.returning && w.residentShouldRetreat(e, player, 0, false) {
 				command = battle.Command{Kind: battle.Escape, Target: -1}
 			} else if target >= 0 && !p.resident.returning {
-				if target == backup && enemies == 1 && battle.CaptureRate(player, ft.b.F[target]) >= 8 {
+				if guardian >= 0 && enemies > 1 {
+					command = battle.Command{Kind: battle.Capture, Target: guardian}
+				} else if target == backup && enemies == 1 && battle.CaptureRate(player, ft.b.F[target]) >= 8 {
 					ft.backupCaptureAttempts++
 					command = battle.Command{Kind: battle.Capture, Target: target}
 				} else if backup >= 0 || deferOptionalCapture {
@@ -1324,7 +1332,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
 			(p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
-		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || guardGuardian || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardRanch || guardBaby || guardian >= 0 || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||
