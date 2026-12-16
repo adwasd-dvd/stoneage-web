@@ -255,12 +255,18 @@ func TestMarjuReturnConsent(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		e.char.Level = 50
-		e.setEventDone(37)
-		e.setEventNow(38)
-		for _, item := range []int{2697, 13072} {
+		e.setEventNow(37)
+		for _, item := range []int{2687, 13072} {
 			w.addItem(e.inv, w.newItem(w.game.Items[item]))
 		}
 		w.itemsChanged(e)
+	})
+	talkThrough(w, cl, id, npcAt(t, w, 119, 97, 88, "卡伊特"))
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventDone(37) || e.eventNow(38) || !w.hasItem(e, 2697) || w.hasItem(e, 2687) {
+			t.Error("invalid mail exchange")
+		}
 	})
 	w.AssistCatalog(id)
 	catalog, ok := findLast[*proto.AssistCatalog](cl.take())
