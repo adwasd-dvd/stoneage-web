@@ -2475,6 +2475,8 @@ test("prepare shows both transfer legs and never reuses a failed confirmation", 
   const target = { id: "goal", title: "地城到风城", reason: "请先到地城", gaps: [{ kind: "start" }] };
   const catalog = [{id:"a", title:"伊甸园到火城"}, {id:"b", title:"火城到地城"}, target];
   Object.assign(assist, { catalog, catalogID: target.id, catalogSelect: { value: target.id }, page: "script", message: {} });
+  let taken = 0;
+  assist.host.takeMovement = () => { taken++; };
   assist.host.planScripts = c => calls.push(c);
   const parts = ["a", "b", "goal"];
   const receive = (order, budget = 0) => {
@@ -2489,7 +2491,9 @@ test("prepare shows both transfer legs and never reuses a failed confirmation", 
   receive(["a", "a", "goal"]);
   assert.equal(warnings.length, 3);
   assert.ok(calls.every(c => c.action === "prepare"));
+  assert.equal(taken, 0);
   receive(parts);
+  assert.equal(taken, 1);
   assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "via" });
   assist.reportPlan({ parts: parts.slice(0, 2), started: true });
   assert.deepEqual(assist.pendingParts, parts);

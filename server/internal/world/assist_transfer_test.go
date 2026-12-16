@@ -59,6 +59,20 @@ func TestPrepareTargetWalkingTransfer(t *testing.T) {
 		return r
 	}
 	r := prep()
+	w.Do(func() {
+		e := w.players[id]
+		plan := w.previewAssistScriptParts(e, r.Parts)
+		for _, i := range []int{0, plan.segments[0].endStep, plan.segments[1].endStep} {
+			step := &plan.destination.script.Steps[i]
+			saved := *step
+			step.Action = activities.RouteWalk
+			step.At = activities.Point{-1, -1}
+			if w.transferEntriesReachable(e, plan) {
+				t.Errorf("accepted unreachable first waypoint at %d", i)
+			}
+			*step = saved
+		}
+	})
 	t.Log(r.Parts)
 	if bad := send("confirm", []string{r.Parts[1], r.Parts[0], goal}, r.Preview.ID); bad.Started || bad.Gap == "" {
 		t.Fatal("accepted swapped parts")

@@ -665,9 +665,55 @@ func (w *World) prepareWalkingTransfer(e *entity, target *activities.Script, flo
 	// Bound the number of route compiles on the world loop.
 	for _, c := range pairs[:min(len(pairs), 16)] {
 		plan := w.previewAssistScriptParts(e, []string{c.a, c.b, target.ID})
-		if plan.Gap == "" && plan.Preview.Reason == "" && len(plan.Preview.Missing) == 0 && plan.Preview.GoldBudget == 0 {
+		if plan.Gap == "" && plan.Preview.Reason == "" && len(plan.Preview.Missing) == 0 && plan.Preview.GoldBudget == 0 && w.transferEntriesReachable(e, plan) {
 			return plan
 		}
 	}
 	return none
+}
+
+// The contract anchor may differ from the first actual movement. Check
+// the executor's waypoints from the player's position and each true landing.
+// Ignore temporary occupants, which the normal walking controller handles.
+func (w *World) transferEntriesReachable(e *entity, plan assistScriptPlan) bool {
+	if plan.destination.script == nil || len(plan.segments) != 3 {
+		return false
+	}
+	steps := plan.destination.script.Steps
+	walker := *e
+	cursor := 0
+	for i, leg := range plan.segments {
+		if leg.endStep <= cursor || leg.endStep > len(steps) {
+			return false
+		}
+		moves := steps[cursor:leg.endStep]
+		for len(moves) > 0 && moves[0].Action == activities.RoutePause {
+			moves = moves[1:]
+		}
+		if len(moves) == 0 {
+			return false
+		}
+		step := assistWalkTarget(moves[0])
+		if step.Floor != walker.floor || step.Action != activities.RouteWalk && step.Action != activities.RouteWarp {
+			return false
+		}
+		goal := nativeRouteWaypoint(step)
+		if !goal.reached(walker.x, walker.y) && len(w.findAIResidentPath(&walker, walker.x, walker.y, goal, 400, false)) == 0 {
+			return false
+		}
+		if i == len(plan.segments)-1 {
+			return true
+		}
+		cursor = leg.endStep
+		end := assistWalkTarget(steps[cursor-1])
+		walker.floor, walker.x, walker.y = end.Floor, end.At[0], end.At[1]
+		if end.Action == activities.RouteWarp {
+			warp, ok := w.game.WarpAt(end.Floor, end.At[0], end.At[1])
+			if !ok || warp.ToFloor != end.To || warp.Free != "" {
+				return false
+			}
+			walker.floor, walker.x, walker.y = warp.ToFloor, warp.ToX, warp.ToY
+		}
+	}
+	return false
 }
