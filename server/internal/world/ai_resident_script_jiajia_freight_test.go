@@ -27,6 +27,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{3}, 2, false},
 		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2, false},
 		{"automatic save at final pickup and settlement", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2, true},
+		{"automatic saves across both second-round pickups and settlement", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2, true},
 		{"automatic save at second outbound pickup", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2}, 2, true},
 		{"stacked group feathers and both second-round pickups interrupted", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2, false},
 	} {
@@ -44,25 +45,42 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "jiajia.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			w := New(game, db, slog.Default(), 1)
-			// Drive successive worlds synchronously so the old one cannot tick or
-			// save over the reloaded profile after the handoff.
-			defer close(w.saves)
-			testJiajiaFreight(t, w, tc.interruptAt, tc.stocked, tc.autoSave)
-			if !w.Flush(5 * time.Second) {
-				t.Error("initial world saves did not finish")
-			}
+			testJiajiaFreight(t, game, tc.interruptAt, tc.stocked, tc.autoSave)
 		})
 	}
 }
 
-func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int, autoSave bool) {
+func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked int, autoSave bool) {
 	t.Helper()
+	path := filepath.Join(t.TempDir(), "jiajia.db")
+	openWorld := func() *World {
+		t.Helper()
+		db, err := store.OpenSQLite(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(game, db, slog.Default(), 1)
+	}
+	w := openWorld()
+	// Only the current world owns the file and its save queue.
+	closeWorld := func() {
+		t.Helper()
+		flushed := w.Flush(5 * time.Second)
+		close(w.saves)
+		err := w.db.Close()
+		w = nil
+		if !flushed {
+			t.Fatal("freight saves did not finish")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		if w != nil {
+			closeWorld()
+		}
+	}()
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Error(err)
 		return
@@ -131,24 +149,11 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int, a
 		t.Errorf("the remote resident should choose the high-yield script and return to the fishing village: %+v", bid)
 		return
 	}
-	// Each handoff drains the previous world before reading the same database.
-	var reloaded []*World
-	defer func() {
-		for _, world := range reloaded {
-			if !world.Flush(5 * time.Second) {
-				t.Error("reloaded world saves did not finish")
-			}
-			close(world.saves)
-		}
-	}()
 	reload := func() {
-		wantAccount := p.resident.freightAccount
 		t.Helper()
-		if !w.Flush(5 * time.Second) {
-			t.Fatal("freight state was not saved")
-		}
-		w = New(w.game, w.db, slog.Default(), 1)
-		reloaded = append(reloaded, w)
+		wantAccount := p.resident.freightAccount
+		closeWorld()
+		w = openWorld()
 		w.now = func() time.Time { return now }
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
