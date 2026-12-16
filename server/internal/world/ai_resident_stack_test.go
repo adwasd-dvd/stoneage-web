@@ -1,6 +1,7 @@
 package world
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -83,6 +84,20 @@ func TestResidentStackMaterials(t *testing.T) {
 		}
 		if len(w.aiActors.scripts) != size || w.stackResidentMaterials(e) || e.inv.String() != before || e.char.Items != before {
 			t.Error("changed recipe materials after reload")
+			return
+		}
+		// A partial write must not release the last successfully loaded recipe.
+		if err := os.WriteFile(path, []byte(`{"version":1,"programs":[`), 0600); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(path); err == nil {
+			t.Error("accepted truncated script library")
+			return
+		}
+		if w.aiActors.scripts["field-test"] == nil || !w.residentProtectedItem(game.Items[1568]) ||
+			w.stackResidentMaterials(e) || e.inv.String() != before || e.char.Items != before {
+			t.Error("lost recipe protection after failed reload")
 			return
 		}
 		if !loadCleanupProgram(t, w, path, `["end"]`) {
