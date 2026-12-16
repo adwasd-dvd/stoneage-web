@@ -176,19 +176,30 @@ func TestAssistSwapsOnLowLoyaltyAndAfterAFall(t *testing.T) {
 // the reserve out before the next battle.
 func TestAssistReplacesAPetThatFellInBattle(t *testing.T) {
 	w, _, _ := setup(t)
-	id, a, b, _, now, client := petSwapOwner(t, w, "swapdown", proto.AssistConfig{PetSwapDown: true})
+	id, a, b, ride, now, client := petSwapOwner(t, w, "swapdown", proto.AssistConfig{PetSwapDown: true})
 	// Hold the periodic assist tick until we can observe the fall.
 	w.Do(func() { w.players[id].assist.petSwap.last = *now })
 	winWithFallenPet(t, w, id, a, client)
 	w.Do(func() {
 		e := w.players[id]
-		*now = now.Add(petSwapCooldown)
-		if !w.tickAssistPetSwap(e) || e.pets.Battle != b {
-			t.Errorf("the reserve should go out after the fall: battle=%d", e.pets.Battle)
+		st := &e.assist.petSwap
+		last := *now
+		*now = last.Add(petSwapCooldown - time.Nanosecond)
+		if w.tickAssistPetSwap(e) || e.pets.Battle != a || e.pets.Ride != ride ||
+			st.fallen != e.pets.Pets[a] || !st.last.Equal(last) {
+			t.Errorf("before cooldown: battle=%d ride=%d pending=%t last=%v", e.pets.Battle, e.pets.Ride, st.fallen != nil, st.last)
+		}
+		*now = last.Add(petSwapCooldown)
+		if !w.tickAssistPetSwap(e) || e.pets.Battle != b || e.pets.Ride != ride ||
+			st.fallen != nil || !st.last.Equal(*now) {
+			t.Errorf("at cooldown: battle=%d ride=%d pending=%t last=%v", e.pets.Battle, e.pets.Ride, st.fallen != nil, st.last)
 		}
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panicked during replacement")
+	}
+	if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != b || pets.Ride != ride {
+		t.Fatalf("unexpected replacement receipt: %+v", pets)
 	}
 }
 
