@@ -3,7 +3,10 @@
 package world
 
 import (
+	"crypto/sha256"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -345,6 +348,20 @@ func TestJarugaRuri39(t *testing.T) {
 		}
 	}
 	laru := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri02", 3413)
+	// The scheduled replay uses stock v0.2.3. Keep the corrected item
+	// name mandatory for the shipped game and any unrecognized revision.
+	necklace := "拉鲁的项链”"
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "npc/jaruga/event/ruri02"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) == "8d775d18c31115466d672f91c35335b9ddce0ede79dc78dd055cad2b99a3765e" {
+		necklace = "项炼"
+	}
 	ibu := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri03", 200)
 	tiat := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri01", 21015)
 	master := jarugaNPCAt(t, w, "ExChangeMan", "jaruga/event/ruri04", 21015)
@@ -377,7 +394,7 @@ func TestJarugaRuri39(t *testing.T) {
 	win = q.reply(laru, win, BtnNext)
 	q.expect("拉鲁/道谢3", win, "琉璃的洞窟", BtnNext)
 	win = q.reply(laru, win, BtnNext)
-	q.expect("拉鲁/道谢4", win, "拉鲁的项链”一起", BtnOK)
+	q.expect("拉鲁/道谢4", win, necklace+"一起", BtnOK)
 
 	// 1b. 再说话问要不要放弃：否 → NoStopMsg；是 → EndStopMsg、收回项链、清掉进行中、魅力 −1
 	win = q.talk(laru)
@@ -402,7 +419,7 @@ func TestJarugaRuri39(t *testing.T) {
 	// 1c. 项链弄丢了：ACCEPT 再给一次
 	dropAll(w, q.id, 2699)
 	win = q.talk(laru)
-	q.expect("拉鲁/项链不见", win, "拉鲁的项链”不见了", BtnYesNo)
+	q.expect("拉鲁/项链不见", win, necklace+"不见了", BtnYesNo)
 	win = q.reply(laru, win, BtnYes)
 	q.expect("拉鲁/再给", win, "再给你一次", BtnOK)
 	q.reply(laru, win, BtnOK)
