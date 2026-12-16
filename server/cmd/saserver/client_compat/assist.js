@@ -630,7 +630,7 @@ const sotLines = [
 const replacesCheckpoint = new Set([
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
-  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope"
+  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
 ]);
 const versionRoles = new Map([
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
@@ -791,7 +791,9 @@ const taskGroups = [
     aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },
-  { title: "梦幻洞窟", ordered: true, approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze, dreamDay],
+  { title: "梦幻洞窟", ordered: true, main: "quest:dream-trip",
+    mainHint: "成人单人从福村出发，留一格，带战宠和药。自动领光、按昼夜进洞、挑战卡卡金宝并向仙人送信。每次只送一趟，前三次可用。先见之光登出会消失，放弃旧委托重接可能扣 1 点魅力。分段带路仍需自行交互。",
+    approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze, dreamDay],
     finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
     hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。日间从老人处直达守卫，夜间分两段带路。两条路线都停在守卫前。日夜均可按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
@@ -1846,7 +1848,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:golden-antelope"
+      const prompt = chosen.id === "quest:dream-trip"
+        ? `按进度向老人领光、按时段进洞并挑战卡卡金宝。确认交出${materialNames}？仙人会收走全部同类物品，持有多件时停止。本次只送一趟。先见之光登出会消失，放弃重接可能扣 1 点魅力。`
+        : chosen.id === "quest:golden-antelope"
         ? `单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
         : chosen.id === "quest:meng-cave"
         ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
@@ -3304,7 +3308,7 @@ export class FieldAssist {
     const flee = !!(pve && message.wild && !message.noEscape && (
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
-    const rock = working && (task.id === "quest:mine-certificate" || task.id === "quest:meng-cave") && message.event && !message.watch && !message.pvp;
+    const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave") && message.event && !message.watch && !message.pvp;
     const train = working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }

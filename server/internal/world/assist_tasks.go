@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	dream                   *dreamTrip
 	meng                    *mengRun
 	mine                    *mineRun
 	cedarWood               int
@@ -401,7 +402,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -462,7 +463,17 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
 	}
-	if gems && command.ID == antelopeID {
+	if gems && command.ID == dreamTripID {
+		a, event := w.dreamTripEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认交出一件先见之光")
+		}
+		task.dream = &dreamTrip{event: event, hasLight: w.hasItem(e, 2603), index: -1}
+		task.plan = activities.Plan{ID: "dream-trip", Title: a.Title, Solo: true, EscapeWild: true}
+	} else if gems && command.ID == antelopeID {
 		a, trip := w.antelopePlan(e)
 		if a.Reason != "" || trip == nil {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
@@ -923,6 +934,12 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 			return
 		}
 	}
+	if m := task.dream; m != nil {
+		// A manual move can cross a portal even without changing floors.
+		m.retreat = aiWaypoint{}
+		m.road, m.index = "", -1
+		m.passed = false
+	}
 	task.help.clearPause()
 	task.path = nil
 	if task.resume.tile == nil || !task.resume.tile.valid(w, e) {
@@ -1071,7 +1088,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.meng == nil && task.mine == nil && task.start.ID != cedarID && task.gems == nil && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != cedarID && task.gems == nil && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -1089,6 +1106,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	}
 	if task.ore != nil {
 		w.stepOre(e, task)
+		return
+	}
+	if task.dream != nil {
+		w.stepDreamTrip(e, task)
 		return
 	}
 	if task.meng != nil {
@@ -1524,6 +1545,13 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
 	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		// A queued human step may straddle a clock change. Let the trip pick
+		// the open door next tick instead of waiting at yesterday's entrance.
+		if task.dream != nil && e.floor == 400 && (warp.ToFloor == 41 || warp.ToFloor == 42) {
+			task.path = nil
+			task.hasRoute = false
+			return
+		}
 		w.pauseAssistForWarpTime(e, reason+"，开放后可继续")
 		return
 	}

@@ -293,11 +293,16 @@ func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {
 // Only self-directed residents with travel supplies bid. Recheck on dispatch,
 // since a stored ranking can outlive its inventory and cash reserve.
 func (w *World) residentIslandQuestReady(e *entity) bool {
+	return w.residentIslandQuestAvailable(e) && !w.belowEncounterHP(e, 65)
+}
+
+// Check ownership and competing work independently of combat readiness.
+func (w *World) residentIslandQuestAvailable(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" ||
 		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil ||
-		e.assistTask != nil || e.busy() || e.window != nil || e.char.Level < 60 || w.belowEncounterHP(e, 65) ||
+		e.assistTask != nil || e.busy() || e.window != nil || e.char.Level < 60 ||
 		w.now().Before(r.nextPetQuest) || w.fixedResidentReadyForRebirth(e) {
 		return false
 	}

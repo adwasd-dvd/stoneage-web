@@ -383,6 +383,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
+	// Continue a saved trip instead of switching to its standalone
+	// delivery step. All other quests keep their normal ranking.
+	if a, v := w.residentDreamTrip(e); v > bestQuest.value || v > 0 && e.aiActor.goal == "辅助 · "+dreamTitle && strings.HasPrefix(bestQuestID, "dream-deliver-") {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
 	if a, v := w.residentAntelope(e); v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
