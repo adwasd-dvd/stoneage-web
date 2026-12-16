@@ -1702,6 +1702,7 @@ export class FieldAssist {
       this.host.planScripts({ action: "prepare", parts: [chosen.id], checkSeq: this.preparingRoute.checkSeq });
       return;
     }
+    if (chosen.id === "quest:eden-white-radish") return alert(text);
     alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
   }
 

@@ -23,7 +23,11 @@ func (w *World) radishEntry(e *entity) proto.AssistScript {
 	if reason != "" {
 		progress = "挖白萝卜 · 准备条件"
 		if cp := e.assistOffer; cp != nil && cp.Program == radishID && cp.Step == 3 && w.hasWhiteRadish(e) {
-			progress = "已挖取，点「继续」返回园丁身边，无需重挖"
+			progress = "已挖取 · 返程断点"
+			reason = "无需重挖，请在断点栏点「继续」返回园丁身边。"
+			if e.floor != 7000 || e.party != nil {
+				reason = "请先携带白萝卜单人回到伊甸园（7000），再在断点栏点「继续」。"
+			}
 		}
 	}
 	return proto.AssistScript{ID: radishID, Reason: reason, Progress: progress, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,

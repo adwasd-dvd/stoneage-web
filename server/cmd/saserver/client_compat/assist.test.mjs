@@ -2472,6 +2472,9 @@ test("gardener links are navigation only and dig rechecks space on submission", 
   assert.equal(checks.length, 1);
   assist.setCatalog([blocked, trade], [], checks[0]);
   assert.match(warnings[0], /两个背包空位/);
+  assist.prepareTarget({ ...blocked, progress: "已挖取 · 返程断点", reason: "请在断点栏点「继续」" });
+  assert.match(warnings[1], /断点栏点「继续」/);
+  assert.doesNotMatch(warnings[1], /再点运行/);
   assert.equal(sent.length, 0);
   const prompts = withConfirm(t, () => true);
   assist.submitNative(blocked);

@@ -111,7 +111,24 @@ func TestEdenRadish(t *testing.T) {
 							}
 							w.finishPlayerAssistTask(e, "stopped", "test reconnect")
 							e.assistOffer = cp
-							if row := w.radishEntry(e); row.Reason == "" || !strings.Contains(row.Progress, "继续") {
+							for _, away := range []bool{true, false} {
+								if away {
+									e.floor = 1000
+								} else {
+									e.party = &party{slots: [partyMax]*entity{e}}
+								}
+								if row := w.radishEntry(e); !strings.Contains(row.Reason, "单人回到伊甸园") || !strings.Contains(row.Reason, "继续") {
+									t.Errorf("missing return conditions: %+v", row)
+								}
+								w.resumeAssistCheckpoint(e)
+								if e.assistTask != nil || e.assistOffer != cp {
+									t.Error("blocked return consumed checkpoint")
+									return
+								}
+								e.floor = 7000
+								e.party = nil
+							}
+							if row := w.radishEntry(e); !strings.Contains(row.Reason, "断点栏点「继续」") || !strings.Contains(row.Progress, "返程") {
 								t.Errorf("return checkpoint: %+v", row)
 							}
 							if normal, _ := w.startAssistTask(e, cmd); normal != nil || e.assistOffer != cp {
