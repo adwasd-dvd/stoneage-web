@@ -550,7 +550,23 @@ const preparationHints = new Map([
   ["quest:hero-kamei-pole", "白天带曼模竿和超级姆依到渔村（77,109）找钓竿专家。岚之圣石要交 33 级加美和仙人钓竿。"],
 ]);
 
+function sotOrderStation(id) {
+  return id?.startsWith("quest:sot-") && isSupplyOrder(id) ? id.split("-buy")[0] : "";
+}
+
 export function relatedScriptChoices(id, catalog, sixthRescue) {
+  if (id.startsWith("quest:sot-")) {
+    const station = sotOrderStation(id);
+    const available = row => row.native && !referenceOnly(row);
+    if (!catalog.some(row => row.id === id && available(row))) return [];
+    if (station) {
+      const step = catalog.find(row => row.id === station && available(row));
+      return step ? [{ target: station, label: "查看本站 · " + scriptLabel(step) }] : [];
+    }
+    return catalog.filter(row => available(row) && sotOrderStation(row.id) === id).map(row => ({
+      target: row.id, label: "查看可选补购 · " + (row.produces?.[0] || scriptLabel(row)),
+    }));
+  }
   const garden = gardenLinks.get(id);
   const choices = garden ? [garden] : preparationLinks.get(id);
   if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
@@ -2021,6 +2037,14 @@ export class FieldAssist {
 
   setCatalog(entries, handoffs = [], checkSeq) {
     if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
+    // An offer can disappear after buying, moving or changing inventory.
+    // Keep a way back, never infer payment or arm the station on refresh.
+    const station = sotOrderStation(this.catalogID);
+    if (station && !entries.some(row => row.id === this.catalogID) &&
+        this.catalog?.some(row => row.id === this.catalogID && row.native && !referenceOnly(row))) {
+      this.sotReturnID = station;
+    }
+    if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
@@ -2177,6 +2201,7 @@ export class FieldAssist {
     if (this.routeEditor) this.routeEditor.hidden = this.catalogID !== "";
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
+    if (this.catalogID !== null) this.sotReturnID = null;
     const origin = this.sourceOrigin();
     if (chosen) {
       element("strong", scriptLabel(chosen), this.catalogDetails);
@@ -2212,7 +2237,16 @@ export class FieldAssist {
     } else if (this.catalogID === "") {
       element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
     } else {
-      element("div", "请选择脚本或地图选点路线。", this.catalogDetails);
+      const step = this.catalog.find(row => row.id === this.sotReturnID);
+      if (step) {
+        element("div", "返程票报价已撤下，请核对背包和本站进度。", this.catalogDetails);
+        const back = element("button", "返回本站 · " + scriptLabel(step), this.catalogDetails, { type: "button" });
+        back.onclick = () => {
+          if (this.catalogID === null && this.sotReturnID === step.id) this.selectCatalogScript(step.id);
+        };
+      } else {
+        element("div", "请选择脚本或地图选点路线。", this.catalogDetails);
+      }
     }
     const contract = scriptContractView(chosen);
     const gapView = scriptGapView(chosen);
@@ -2916,6 +2950,7 @@ export class FieldAssist {
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
     this.sourcePath = null;
+    this.sotReturnID = null;
     this.checkingTarget = this.preparingRoute = this.returningFor = null;
     if (this.message) this.message.textContent = "";
     this.catalogID = undefined;
