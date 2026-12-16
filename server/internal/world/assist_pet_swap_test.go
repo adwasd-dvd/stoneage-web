@@ -724,3 +724,45 @@ func TestAssistManualSwapAfterFall(t *testing.T) {
 		t.Error("missing manual return receipt with original battle, ride and standby pets")
 	}
 }
+
+func TestAssistRapidManualSwapAfterFall(t *testing.T) {
+	w, _, _ := setup(t)
+	id, active, reserve, ride, _, client := petSwapOwner(t, w, "swaprapid", proto.AssistConfig{PetSwapDown: true})
+	w.PetState(id, reserve, "rest")
+	winWithFallenPet(t, w, id, active, client)
+
+	// Keep the periodic assist from observing either intermediate lineup.
+	w.Do(func() {
+		e := w.players[id]
+		st := &e.assist.petSwap
+		// Rejection, changing standby and reselecting the same fighter must keep the fall.
+		if w.requestPetState(e, ride, "battle") || !w.requestPetState(e, reserve, "standby") ||
+			!w.requestPetState(e, active, "battle") ||
+			st.fallen != e.pets.Pets[active] || e.pets.Battle != active {
+			t.Error("unrelated requests lost the pending fall")
+			return
+		}
+		// Leaving the slot empty briefly does not give it to another pet.
+		for _, state := range []string{"rest", "standby"} {
+			if !w.requestPetState(e, active, state) || e.pets.Battle != -1 ||
+				!w.requestPetState(e, active, "battle") || st.fallen != e.pets.Pets[active] {
+				t.Errorf("reselecting the same pet after %s lost the pending fall", state)
+				return
+			}
+		}
+		if !w.requestPetState(e, reserve, "battle") || e.pets.Battle != reserve || st.fallen != nil {
+			t.Error("successful replacement should retire the fall immediately")
+		}
+		if !w.requestPetState(e, active, "battle") || !w.requestPetState(e, reserve, "standby") ||
+			e.pets.Battle != active || e.pets.Standby&(1<<reserve) == 0 {
+			t.Error("expected the original fighter and a ready replacement")
+			return
+		}
+		if w.tickAssistPetSwap(e) || e.assist.petSwap.fallen != nil || !e.assist.petSwap.last.IsZero() || e.pets.Battle != active || e.pets.Ride != ride {
+			t.Error("the old fall overrode the player's rapid manual return")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during rapid manual replacement")
+	}
+}
