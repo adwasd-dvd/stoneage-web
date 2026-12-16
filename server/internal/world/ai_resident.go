@@ -17,6 +17,7 @@ const (
 )
 
 type aiResident struct {
+	shinzoFareUntil time.Time // single-use permission from a fresh acceptance, never persisted
 	experienceDraft *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
@@ -893,6 +894,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if bid.Quest == shinzoQuest {
+			return w.stepShinzo(e)
+		}
 		if bid.Quest == darkTrialQuest {
 			return w.stepDarkTrial(e)
 		}

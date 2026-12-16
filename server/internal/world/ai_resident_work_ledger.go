@@ -736,6 +736,9 @@ func programCategory(w *World, id string) string {
 }
 
 func residentLedgerQuestTitle(id string) string {
+	if id == shinzoQuest {
+		return "精灵王后传 · 找新藏"
+	}
 	for _, plan := range residentActivities {
 		if plan.ID == id {
 			return plan.Title
