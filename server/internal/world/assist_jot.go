@@ -207,25 +207,7 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	before := e.pets.freeCount()
-	t.answering = true
-	e.captureResidentNPC()
-	defer func() { t.answering = false; e.residentNPC = nil }()
-	w.face(e, n)
-	w.exchangeTalk(e, n, target.answer)
-	for range 6 {
-		win := e.window
-		if win == nil || win.npc != n.id {
-			break
-		}
-		if next == 0 && win.seq == seqExReqMain {
-			if button := activityReply(activities.Step{Target: route, DialogueType: "request"}, 0, win); button != 0 {
-				w.npcWindowReply(e.id, n.id, win.seq, button, "")
-				continue
-			}
-		}
-		w.dismissWindow(e)
-		break
-	}
+	w.exchangeIslandStop(e, t, n, route, target.answer, next == 0)
 	_, after := jotProgress(e)
 	if next == 13 && after == 0 && e.pets.freeCount() == before-1 {
 		w.finishPlayerAssistTask(e, "done", "南岛环岛十二站领奖完成")
@@ -298,4 +280,26 @@ func (w *World) residentJOT(e *entity) (proto.AssistScript, float64) {
 func (w *World) startResidentJOT(e *entity, id string) bool {
 	entry, value := w.residentJOT(e)
 	return value > 0 && entry.ID == id && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmItems: entry.MaterialIDs}, entry.Title, nil)
+}
+
+func (w *World) exchangeIslandStop(e *entity, t *playerAssistTask, n *entity, route activities.Route, answer string, register bool) {
+	t.answering = true
+	e.captureResidentNPC()
+	defer func() { t.answering = false; e.residentNPC = nil }()
+	w.face(e, n)
+	w.exchangeTalk(e, n, answer)
+	for range 6 {
+		win := e.window
+		if win == nil || win.npc != n.id {
+			break
+		}
+		if register && win.seq == seqExReqMain {
+			if button := activityReply(activities.Step{Target: route, DialogueType: "request"}, 0, win); button != 0 {
+				w.npcWindowReply(e.id, n.id, win.seq, button, "")
+				continue
+			}
+		}
+		w.dismissWindow(e)
+		break
+	}
 }
