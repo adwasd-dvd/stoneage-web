@@ -321,8 +321,20 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 		floor: route.Destination.Floor, anchor: aiWaypoint{x: route.Destination.At[0], y: route.Destination.At[1]},
 		script: route, program: p}
 	plan.Preview.Native = true
-	plan.Preview.Reason = w.playerTrainingBlock(e, plan.destination)
+	_, plan.Preview.Reason = w.planTrainingObstruction(e, plan.destination)
 	return
+}
+
+// A plan cannot accept the standalone catalog's level override.
+func (w *World) planTrainingObstruction(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
+	code, detail := w.playerTrainingObstruction(e, d)
+	if p := d.program; e.aiActor == nil && (playerAssistTransport(d) || w.game.Battle != nil && w.Rules.EncounterRate > 0) && p != nil && p.Category == "素材" && p.Contract != nil && len(p.Contract.Requires.Gates) > 0 && e.char.Level < d.level && code == assistReasonUnavailable {
+		detail = fmt.Sprintf("连做要求人物达到 %d 级，当前 %d 级", d.level, e.char.Level)
+		if slices.Contains(p.Contract.Requires.Events, 4) && !e.eventDone(4) {
+			detail += "，还需完成成人礼"
+		}
+	}
+	return code, detail
 }
 
 // Compiled routes can require resources omitted from the catalog contract.
@@ -416,7 +428,7 @@ func (w *World) startAssistScriptPlan(e *entity, parts []string, confirmed bool,
 		return fail(assistReasonBudget, "连做超出石币预算")
 	}
 	d := plan.destination
-	if code, detail := w.playerTrainingObstruction(e, d); code != "" {
+	if code, detail := w.planTrainingObstruction(e, d); code != "" {
 		return fail(code, detail)
 	}
 	command := proto.AssistTaskControl{ID: d.program.ID, GoldLimit: goldLimit}
