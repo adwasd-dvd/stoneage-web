@@ -10,13 +10,17 @@ import (
 	"time"
 )
 
-func prepareCedar(t *testing.T, w *World, e *entity) {
+func equipCedarTraveller(t *testing.T, w *World, e *entity) {
 	equipGemTraveller(t, w, e)
 	for i, it := range e.inv {
 		if it != nil && (it.ID == 13065 || it.ID == 13064 || it.ID == 13062 || it.ID == 1507 && w.countItem(e, 1507) > 5) {
 			e.inv[i] = nil
 		}
 	}
+}
+
+func prepareCedar(t *testing.T, w *World, e *entity) {
+	equipCedarTraveller(t, w, e)
 	for _, id := range []int{2478, 2484} {
 		w.addItem(e.inv, w.newItem(w.game.Items[id]))
 	}
@@ -265,5 +269,83 @@ func TestCedarSettlement(t *testing.T) {
 				t.Fatal("panic")
 			}
 		})
+	}
+}
+
+// The short route must leave a real permit for a separate, confirmed choice.
+func TestCedarAfterForestryPermit(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "cedar-permit", 3300, 60, 74)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, id, func(e *entity) {
+		equipCedarTraveller(t, w, e)
+		for _, def := range w.game.Items {
+			if playerFeatherFits(e, def, 3000) {
+				w.addItem(e.inv, w.newItem(def))
+				break
+			}
+		}
+		if w.hasItem(e, 2478) || w.hasItem(e, 2468) {
+			t.Error("unexpected starting materials")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: "quest:forestry-permit", ConfirmTicket: true})
+	exChar(w, id, func(e *entity) {
+		rate, clock, now := w.Rules.EncounterRate, w.now, w.now()
+		defer func() { w.Rules.EncounterRate, w.now = rate, clock }()
+		w.Rules.EncounterRate = 0
+		w.now = func() time.Time { return now }
+		for i := 0; i < 6000 && e.assistTask != nil && e.assistTask.state == "running"; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.floor != 3000 || w.countItem(e, 2478) != 1 || w.hasItem(e, 2467) || w.hasItem(e, 2468) || !e.eventDone(18) || !e.eventDone(19) || e.assistTask != nil {
+			t.Errorf("permit stop floor=%d permit=%d task=%v", e.floor, w.countItem(e, 2478), e.assistTask != nil)
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("permit")
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl = &fakeClient{}
+	w.Enter(row, cl)
+	a := gapEntry(t, w, cl, id, cedarID)
+	if a.Reason != "" {
+		t.Fatal(a.Reason)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: cedarID, Action: "start"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask != nil || w.countItem(e, 2478) != 1 {
+			t.Error("unconfirmed hand-in")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: cedarID, Action: "start", ConfirmItems: a.MaterialIDs})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil {
+			t.Error("confirmed task not started")
+			return
+		}
+		gold := e.char.Gold
+		runGemTest(t, w, e, 0)
+		if e.floor != 3000 || w.countItem(e, 2481) != 1 || w.hasItem(e, 2478) || w.hasItem(e, 2468) || e.char.Gold != gold+20000 {
+			t.Errorf("hand-in floor=%d permit=%d wood=%d bracelet=%d gold delta=%d", e.floor, w.countItem(e, 2478), w.countItem(e, 2468), w.countItem(e, 2481), e.char.Gold-gold)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }

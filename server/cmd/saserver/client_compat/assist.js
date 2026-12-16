@@ -444,7 +444,7 @@ export function petTransition(pet, pets, wanted) {
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
-  return !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+  return (entry.native && preparationLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
 function levelWarning(entry) {
@@ -526,9 +526,34 @@ const gardenLinks = new Map([
   ["quest:eden-white-radish", { target: "quest:eden-radish-trade", label: "查看园丁兑换条件" }],
 ]);
 
+// These are choices, never a queue. Trading the permit prevents its use for Water.
+const permitSource = { target: "quest:forestry-permit", label: "查看采伐许可证办理条件" };
+const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
+const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
+const preparationLinks = new Map([
+  ["quest:hero-island-campaign", [permitSource, poleSource]],
+  ["quest:hero-water-stone", [permitSource, heroReturn]],
+  ["quest:hero-wind-stone", [poleSource, heroReturn]],
+  ["quest:cedar-bracelet", [permitSource]],
+  ["quest:forestry-permit", [
+    { target: "quest:hero-water-stone", label: "留证给英雄岛 · 查看涛之圣石" },
+    { target: "quest:cedar-bracelet", label: "查看加加伐木换手环（会用掉许可证）" },
+    heroReturn,
+  ]],
+  ["quest:hero-kamei-pole", [
+    { target: "quest:hero-wind-stone", label: "查看岚之圣石与加美训练" },
+    heroReturn,
+  ]],
+]);
+const preparationHints = new Map([
+  ["quest:forestry-permit", "从乌鲁力村找樵夫巴尔办起，到加加村交介绍信领证。涛之圣石要交 30 级迪欧和许可证，准备去英雄岛请留证。"],
+  ["quest:hero-kamei-pole", "白天带曼模竿和超级姆依到渔村（77,109）找钓竿专家。岚之圣石要交 33 级加美和仙人钓竿。"],
+]);
+
 export function relatedScriptChoices(id, catalog, sixthRescue) {
-  const link = gardenLinks.get(id);
-  if (link && catalog.some(row => row.id === link.target && row.native)) return [link];
+  const garden = gardenLinks.get(id);
+  const choices = garden ? [garden] : preparationLinks.get(id);
+  if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
       sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
@@ -768,8 +793,8 @@ const taskGroups = [
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
     hint: "领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
-  { title: "加加伐木", main: "quest:cedar-bracelet", aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
-    hint: "单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
+  { title: "加加伐木", main: "quest:cedar-bracelet", prep: ["quest:forestry-permit"], aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
+    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
   { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
@@ -2088,6 +2113,7 @@ export class FieldAssist {
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
       const handoff = manualGateHint(chosen);
       if (handoff) lines.push(handoff);
+      if (chosen.native && preparationHints.has(chosen.id)) lines.push(preparationHints.get(chosen.id));
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);

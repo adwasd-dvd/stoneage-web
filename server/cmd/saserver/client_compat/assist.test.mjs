@@ -3670,6 +3670,43 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
   }
 });
 
+test("Mine certificate confirms five ore and a separate purchase, retaining manual walks", t => {
+  const row = { id: "quest:mine-certificate", title: "超特级矿证书", category: "任务", native: true,
+    materials: ["超特级矿石 5 块"], materialIDs: [2471], goldBudget: 1000 };
+  const walks = ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"];
+  const group = taskChoices([row, ...walks.map(id => ({ id, title: id, category: "任务", native: true }))]).find(g => g.title === row.title);
+  assert.equal(group.target, row.id);
+  assert.ok(walks.every(id => group.choices.has(id)));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let remaining = 1;
+  const prompts = withConfirm(t, () => remaining-- > 0);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /5 块.*鉴定书/);
+  assert.match(prompts[1], /采石权利书.*1000/);
+  remaining = 3;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[2471], 1000], [[2471], 0]]);
+  assert.equal(prompts.length, 5);
+});
+
+test("Mine rock auto attacks require the server signal and a running certificate task", () => {
+  const { assist } = harness();
+  const event = { event: true, assistTraining: true };
+  assist.serverTask = { id: "quest:mine-certificate", state: "running" };
+  assert.equal(assist.battleOptions(event).train, true);
+  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
+    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
+  }
+  assist.serverTask.state = "paused";
+  assert.ok(!assist.battleOptions(event).train);
+  assist.serverTask = { id: "quest:cedar-bracelet", state: "running" };
+  assert.ok(!assist.battleOptions(event).train);
+});
+
 test("Cedar bracelet spends a permit only with separate consent", t => {
   const permit = { id: "quest:forestry-permit", title: "采伐许可证", category: "任务", native: true };
   const row = { id: "quest:cedar-bracelet", title: "加加伐木 · 换杉的手环", category: "任务", native: true,
@@ -3678,7 +3715,19 @@ test("Cedar bracelet spends a permit only with separate consent", t => {
   const first = groups.find(g => g.title === "采伐许可证");
   assert.equal(first.target, permit.id);
   assert.equal(first.choices.has(row.id), false);
-  assert.equal(groups.find(g => g.title === "加加伐木").target, row.id);
+  const logging = groups.find(g => g.title === "加加伐木");
+  assert.equal(logging.target, row.id);
+  assert.equal(logging.choices.get(permit.id), "准备");
+  const blocked = { ...row, reason: "未领证请先办理" };
+  const unavailable = { ...permit, reason: "请先到乌鲁力村" };
+  const rows = [blocked, unavailable];
+  assert.ok(rows.every(e => catalogListed(e, false)));
+  assert.deepEqual(relatedScriptChoices(row.id, rows).map(x => x.target), [permit.id]);
+  const [next] = relatedScriptChoices(permit.id, rows);
+  assert.equal(next.target, row.id);
+  assert.match(next.label, /用掉许可证/);
+  assert.deepEqual(relatedScriptChoices(row.id, [row]), []);
+  assert.deepEqual(relatedScriptChoices(permit.id, [permit, { ...row, native: false }]), []);
   const { assist } = harness();
   let accept = false;
   const prompts = withConfirm(t, () => accept);
@@ -3720,39 +3769,19 @@ test("Only a successful fresh start retires the same cedar, gems or dragon check
   }
 });
 
-test("Mine certificate confirms five ore and a separate purchase, retaining manual walks", t => {
-  const row = { id: "quest:mine-certificate", title: "超特级矿证书", category: "任务", native: true,
-    materials: ["超特级矿石 5 块"], materialIDs: [2471], goldBudget: 1000 };
-  const walks = ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"];
-  const group = taskChoices([row, ...walks.map(id => ({ id, title: id, category: "任务", native: true }))]).find(g => g.title === row.title);
-  assert.equal(group.target, row.id);
-  assert.ok(walks.every(id => group.choices.has(id)));
-  const { assist } = harness();
-  const sent = [];
-  assist.host.controlTask = cmd => sent.push(cmd);
-  let remaining = 1;
-  const prompts = withConfirm(t, () => remaining-- > 0);
-  assert.equal(assist.startNative(row), null);
-  assert.equal(sent.length, 0);
-  assert.match(prompts[0], /5 块.*鉴定书/);
-  assert.match(prompts[1], /采石权利书.*1000/);
-  remaining = 3;
-  assist.startNative(row);
-  assist.startNative({ ...row, goldBudget: 0 });
-  assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[2471], 1000], [[2471], 0]]);
-  assert.equal(prompts.length, 5);
-});
-
-test("Mine rock auto attacks require the server signal and a running certificate task", () => {
-  const { assist } = harness();
-  const event = { event: true, assistTraining: true };
-  assist.serverTask = { id: "quest:mine-certificate", state: "running" };
-  assert.equal(assist.battleOptions(event).train, true);
-  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
-    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
-  }
-  assist.serverTask.state = "paused";
-  assert.ok(!assist.battleOptions(event).train);
-  assist.serverTask = { id: "quest:cedar-bracelet", state: "running" };
-  assert.ok(!assist.battleOptions(event).train);
+test("Hero Island keeps the permit and fishing pole tied to their respective stone", () => {
+  const ids = ["hero-island-campaign", "hero-water-stone", "hero-wind-stone",
+    "forestry-permit", "hero-kamei-pole", "cedar-bracelet"].map(key => "quest:" + key);
+  const [campaign, water, wind, permit, pole, bracelet] = ids;
+  const rows = ids.map(id => ({ id, native: true, reason: "缺少材料" }));
+  const targets = (id, catalog = rows) => relatedScriptChoices(id, catalog).map(link => link.target);
+  assert.ok(rows.every(row => catalogListed(row, false)));
+  assert.deepEqual(targets(campaign), [permit, pole]);
+  assert.deepEqual(targets(water), [permit, campaign]);
+  assert.deepEqual(targets(wind), [pole, campaign]);
+  assert.deepEqual(targets(permit), [water, bracelet, campaign]);
+  assert.deepEqual(targets(pole), [wind, campaign]);
+  assert.deepEqual(targets(bracelet), [permit]);
+  assert.deepEqual(targets(permit, [rows[5], { id: water, native: false }]), [bracelet]);
+  assert.match(relatedScriptChoices(permit, rows)[0].label, /留证.*涛之圣石/);
 });
