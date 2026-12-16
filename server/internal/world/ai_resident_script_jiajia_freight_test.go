@@ -18,15 +18,17 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 		name, pack  string
 		interruptAt []int // remaining legs at successive paid pickups
 		stocked     int
+		autoSave    bool
 	}{
-		{"original data", "", nil, 0},
-		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 0},
-		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 1},
-		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 2},
-		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{3}, 2},
-		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2},
-		{"automatic save at second outbound pickup", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2}, 2},
-		{"stacked group feathers and both second-round pickups interrupted", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2},
+		{"original data", "", nil, 0, false},
+		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 0, false},
+		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 1, false},
+		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 2, false},
+		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{3}, 2, false},
+		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2, false},
+		{"automatic save at final pickup and settlement", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2, true},
+		{"automatic save at second outbound pickup", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2}, 2, true},
+		{"stacked group feathers and both second-round pickups interrupted", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := os.Getenv("STONEAGE_TEST_DATA")
@@ -51,7 +53,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 			// Drive successive worlds synchronously so the old one cannot tick or
 			// save over the reloaded profile after the handoff.
 			defer close(w.saves)
-			testJiajiaFreight(t, w, tc.interruptAt, tc.stocked)
+			testJiajiaFreight(t, w, tc.interruptAt, tc.stocked, tc.autoSave)
 			if !w.Flush(5 * time.Second) {
 				t.Error("initial world saves did not finish")
 			}
@@ -59,7 +61,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 	}
 }
 
-func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
+func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int, autoSave bool) {
 	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Error(err)
@@ -140,6 +142,7 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 		}
 	}()
 	reload := func() {
+		wantAccount := p.resident.freightAccount
 		t.Helper()
 		if !w.Flush(5 * time.Second) {
 			t.Fatal("freight state was not saved")
@@ -151,6 +154,10 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 			t.Fatal(err)
 		}
 		p = w.aiActors.profiles[aiCompanionProfiles]
+		// Placement can save again and clear a stale receipt for empty cargo.
+		if p.resident.freightAccount != wantAccount {
+			t.Fatalf("stored freight receipt before placement: got %+v, want %+v", p.resident.freightAccount, wantAccount)
+		}
 		e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 		if e == nil {
 			t.Fatal("cannot place reloaded actor")
@@ -175,9 +182,8 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 			// Rebuild at both paid pickups of the second round, then once more after settlement.
 			if remaining == 2 || remaining == 1 {
 				old := e
-				// The outbound-only case must read the save queued by the
-				// pickup itself. Keep explicit checkpoints for the other cases.
-				if remaining != 2 || len(interruptAt) != 1 {
+				// Automatic cases rely solely on the production save queue.
+				if !autoSave {
 					w.saveAIActor(e)
 				}
 				reload()
@@ -237,9 +243,15 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 				t.Errorf("%s: late continuation left an active route or cargo: %+v", stage, p.resident.freightAccount)
 			}
 		}
+		x, y := e.x, e.y
 		checkSettled("after final sale")
-		w.saveAIActor(e)
+		if !autoSave {
+			w.saveAIActor(e)
+		}
 		reload()
+		if e.x != x || e.y != y {
+			t.Errorf("settlement position changed from (%d,%d) to (%d,%d)", x, y, e.x, e.y)
+		}
 		checkSettled("after SQLite reload")
 	}
 	if stocked > 0 && w.countItem(e, 13043) != stocked-1 {
