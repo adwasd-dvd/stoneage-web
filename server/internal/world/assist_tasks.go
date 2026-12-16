@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	radishPicked            bool
 	jot                     *jotRun
 	lastProtection          bool
 	experienceScript        *experienceScript
@@ -328,10 +329,19 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 }
 
 func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination) (*playerAssistTask, assistTaskResult) {
-	return w.startAssistDestinationAt(e, command, goal, planned, false)
+	return w.startAssistDestinationAt(e, command, goal, planned, assistFreshStart)
 }
 
-func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, paidCrossing bool) (*playerAssistTask, assistTaskResult) {
+type assistStartMode uint8
+
+const (
+	assistFreshStart assistStartMode = iota
+	assistPaidCrossing
+	assistRadishReturn
+)
+
+func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
+	paidCrossing := mode == assistPaidCrossing
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -364,12 +374,24 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
-	if !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	radish := planned == nil && command.ID == radishID
+	if !radish && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot || radish, training)}
+	if radish {
+		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
+		if mode == assistRadishReturn {
+			if !w.hasWhiteRadish(e) || e.floor != 7000 || e.party != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "请携带白萝卜单人回到伊甸园")
+			}
+			task.radishPicked = true
+		} else if reason := w.radishGap(e); reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
+		}
+	}
 	if jot {
 		a, r := w.jotEntry(e)
 		if a.ID != command.ID || a.Reason != "" {
@@ -556,6 +578,13 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	e.assist.stopStationary()
 	task.start = command
+	// Only a successful start supersedes an unanswered same-task offer.
+	if radish && e.aiActor == nil {
+		e.supersededLoginProgram = radishID
+		if e.assistOffer != nil && e.assistOffer.Program == radishID {
+			w.discardAssistCheckpoint(e)
+		}
+	}
 	if e.aiActor == nil && (e.assistOffer == nil || e.assistOffer.Program != task.start.ID) {
 		e.assistOffer = nil // a different task replaces the unanswered offer
 	}
@@ -768,12 +797,16 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.start.ID != radishID && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.start.ID == radishID {
+		w.stepRadish(e, task)
 		return
 	}
 	if task.jot != nil {

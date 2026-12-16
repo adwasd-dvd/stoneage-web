@@ -133,6 +133,7 @@ type entity struct {
 	// continues, and whether the store holds one for this character.
 	assistOffer, assistRoute, assistRouteResumed *scriptCheckpoint
 	assistCheckpointStored                       bool
+	supersededLoginProgram                       string       // successful start before the login checkpoint callback
 	stay                                         bool         // 原地遇敌（ITEM_useEncounter / UseDeathCounter），走动或传送就取消
 	stayAt                                       time.Time    // 真人下次执行 CHAR_BattleStayLoop 的时间
 	water                                        int          // 水中呼吸剩下的分钟数（鱼鳃草，CHAR_WORKSTATUSWATER，不存档）

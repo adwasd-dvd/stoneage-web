@@ -22,7 +22,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		}
 		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e), w.darkChainEntry(e)}
 		jot, _ := w.jotEntry(e)
-		entries = append(entries, jot)
+		entries = append(entries, jot, radishEntry())
 		entries = append(entries, w.playerCaveCampaignEntry(e), w.playerHeroCampaignEntry(e))
 		entries = append(entries, w.playerCareEntry(e, careClinic), w.playerCareEntry(e, careCharm), w.playerSupplyEntry(e))
 		if w.experienceLearningEnabled() {
@@ -67,6 +67,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			}
 			if route, ok := w.importedAssistRoutes[ref]; ok {
 				entry := w.playerTrainingEntry(e, route)
+				if ref == "s2-77647c455111" {
+					entry.Title = "伊甸园 · 旧路线到（146,142）"
+					entry.Purpose = "仅带路，园丁会移动。挖白萝卜请选「动物园 · 借铲子挖一次白萝卜」。"
+				}
 				if entry.Folder == "" {
 					entry.Folder = script.Folder
 				}

@@ -1,0 +1,171 @@
+package world
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+func TestEdenRadish(t *testing.T) {
+	for _, ai := range []bool{false, true} {
+		for _, at := range [][2]int{{146, 144}, {134, 93}, {184, 108}, {186, 58}} {
+			t.Run(fmt.Sprintf("%v-%v", ai, at), func(t *testing.T) {
+				w, db, g := setup(t)
+				c := newChar(t, db, "radish", 7000, at[0], at[1])
+				if !ai {
+					w.Enter(c, &fakeClient{})
+				}
+				w.Do(func() {
+					e := w.players[int(c.ID)]
+					if ai {
+						if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+							t.Error(err)
+							return
+						}
+						w.EnableAIResidentExpeditions()
+						e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 7000, at[0], at[1])
+					}
+					gardener := w.residentActivityNPC(activities.Route{Floor: 7000, Action: "exchange", Mobile: true, NPC: "add80/eden1/zoo2/event83_2a"})
+					if gardener == nil {
+						t.Error("missing gardener")
+						return
+					}
+					// Another player can move the gardener while we walk.
+					gardener.evWarp = map[int]int{134: 1, 184: 2, 146: 3, 186: 4}[at[0]]
+					w.Rules.EncounterRate = 0
+					e.char.Level = 95
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					gold := e.char.Gold
+					cmd := proto.AssistTaskControl{ID: radishID}
+					if task, _ := w.startAssistTask(e, cmd); task != nil {
+						t.Error("started without quest")
+						return
+					}
+					e.setEventNow(71)
+					e.setEventDone(81)
+					e.setEventNow(82)
+					e.setEventNow(83)
+					if at[0] == 184 {
+						w.addItem(e.inv, w.newItem(g.Items[gardenerShovel]))
+					}
+					clock, now := w.now, w.now()
+					defer func() { w.now = clock }()
+					w.now = func() time.Time { return now }
+					if ai {
+						w.chooseResidentIntent(e)
+						bid := residentSelectedBid(e.aiActor.resident.intent)
+						if bid.Quest != radishID || !w.runResidentScoredAction(e, bid) {
+							t.Errorf("bid %+v gap %s", bid, w.radishGap(e))
+							return
+						}
+					} else if task, result := w.startAssistTask(e, cmd); task == nil {
+						t.Errorf("start %+v", result)
+						return
+					}
+					task := e.assistTask
+					if !ai {
+						cp := w.assistTaskCheckpoint(e, task)
+						if cp == nil || cp.Step == 3 {
+							t.Error("missing initial checkpoint")
+							return
+						}
+						w.finishPlayerAssistTask(e, "stopped", "simulate logout")
+						w.presentLoginCheckpoint(e, cp)
+						if e.assistOffer != nil {
+							t.Error("late login checkpoint offered after stop")
+							return
+						}
+						e.assistOffer, e.assistCheckpointStored = cp, true
+						task, _ = w.startAssistTask(e, cmd)
+						if task == nil || task.radishPicked || e.assistOffer != nil || e.assistCheckpointStored {
+							t.Error("fresh start retained old checkpoint")
+							return
+						}
+					}
+					resumed := false
+					for i := 0; i < 500 && task.state == "running"; i++ {
+						now = now.Add(time.Second)
+						if i == 2 {
+							w.exWarpNpc(gardener, gardener.npc.Arg)
+						}
+						e.stepTokens = 2
+						w.advanceAssistTask(e, task)
+						if ai {
+							w.stepResidentSharedAssist(e)
+						} else if !resumed && task.radishPicked {
+							cp := w.assistTaskCheckpoint(e, task)
+							if cp == nil || cp.Step != 3 {
+								t.Error("return checkpoint missing")
+								return
+							}
+							w.finishPlayerAssistTask(e, "stopped", "test reconnect")
+							e.assistOffer = cp
+							if normal, _ := w.startAssistTask(e, cmd); normal != nil || e.assistOffer != cp {
+								t.Error("ordinary start borrowed return checkpoint")
+								return
+							}
+							w.resumeAssistCheckpoint(e)
+							task = e.assistTask
+							if task == nil || !task.radishPicked {
+								t.Error("did not resume return")
+								return
+							}
+							resumed = true
+						}
+					}
+					if !ai && !resumed {
+						t.Error("return not exercised")
+					}
+					if max(abs(e.x-gardener.x), abs(e.y-gardener.y)) > 1 || gardener.x != at[0] || task.state != "done" || w.countItem(e, gardenerShovel) != 1 || w.countItem(e, 19702)+w.countItem(e, 19703) != 1 || e.char.Gold != gold || e.window != nil {
+						t.Errorf("at %d,%d result %+v shovel %d", e.x, e.y, task.result(), w.countItem(e, gardenerShovel))
+						return
+					}
+					if e.assistOffer != nil {
+						t.Error("return checkpoint still offered")
+					}
+					if ai {
+						for _, id := range []int{gardenerShovel, 19702, 19703} {
+							if !w.residentProtectedItem(g.Items[id]) || !residentReservesQuestItem(e, id) {
+								t.Errorf("unprotected item %d", id)
+							}
+						}
+						for slot, item := range e.inv {
+							if item != nil && radishQuestItem(item.ID) && w.residentJunk(e, slot) != nil {
+								t.Errorf("would discard %d", item.ID)
+							}
+						}
+					}
+					if again, _ := w.startAssistTask(e, cmd); again != nil {
+						t.Error("started twice")
+					}
+				})
+				if w.Panics() != 0 {
+					t.Error("world panic")
+				}
+			})
+		}
+	}
+}
+
+func TestEdenRadishLateLogout(t *testing.T) {
+	w, db, _ := setup(t)
+	for i, program := range []string{radishID, "s2-d7e9a1734fec"} {
+		id := 9100 + i
+		cp := &scriptCheckpoint{Program: program, Step: 2, Assist: &assistTaskResume{Command: proto.AssistTaskControl{ID: program}}}
+		done := make(chan struct{})
+		w.Do(func() {
+			w.storeAssistCheckpoint(id, cp)
+			// Model an immediate logout with neither a running task nor a delivered offer.
+			w.keepAssistCheckpoint(&entity{id: id, supersededLoginProgram: radishID})
+			w.saves <- func() { close(done) }
+		})
+		<-done
+		raw, err := db.GetKV(t.Context(), assistCheckpointKey(id))
+		if err != nil || (raw == "") != (program == radishID) {
+			t.Errorf("program %s stored=%t error=%v", program, raw != "", err)
+		}
+	}
+}

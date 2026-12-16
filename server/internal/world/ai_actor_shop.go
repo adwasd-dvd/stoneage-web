@@ -73,6 +73,9 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 }
 
 func residentReservesQuestItem(e *entity, item int) bool {
+	if radishQuestItem(item) {
+		return true
+	}
 	for _, plan := range residentActivities {
 		if plan.Item == item && plan.Quantity > 0 && e.eventNow(plan.Event) {
 			return true

@@ -572,7 +572,7 @@ const taskGroups = [
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
   { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
-  { title: "动物园", routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
+  { title: "动物园", parts: ["quest:eden-white-radish"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
     "s2-ecae96cced88", "s2-8435b20d0ee5", "s2-f69120f869c8", "s2-c519c02a6f7e",
@@ -1838,6 +1838,9 @@ export class FieldAssist {
       this.checkpointOffer = message;
       this.render();
       return;
+    }
+    if (message.state === "running" && message.id === "quest:eden-white-radish" && this.checkpointOffer?.id === message.id) {
+      this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {
       // A recoverable pause names the condition that lets it continue by itself.
