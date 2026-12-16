@@ -31,6 +31,9 @@ func residentExchangeFixture(t *testing.T) (*World, *aiActorProfile, *entity, *t
 		w.RecordAIHistory = true
 		*now = w.now()
 		w.now = func() time.Time { return *now }
+		// These tests drive purchases explicitly. Don't let the first background
+		// decision spend the zero-point setup balance and start a cooldown.
+		w.aiActors.nextTick = now.Add(time.Hour)
 		p = w.aiActors.profiles[aiCompanionProfiles]
 		e = w.placeAIActor(p, p.resident.circuit.villageFloor, 91, 90)
 		e.char.Level = 20
@@ -889,6 +892,11 @@ func TestResidentFailedDeliveryLeavesTheTierSlotForTheNextOffer(t *testing.T) {
 func TestResidentSpendBudgetFloorCoversTheCheapestPet(t *testing.T) {
 	w, p, e, _ := residentExchangeFixture(t)
 	w.Do(func() {
+		// Simulate the world tick between setup and the first explicit purchase.
+		w.tickAIActors()
+		if w.aiActors.spendFunnel.Considered.Total != 0 || w.now().Before(p.resident.nextBehaviorSpend) {
+			t.Errorf("background tick reached exchange before points setup: considered=%d cooling=%t", w.aiActors.spendFunnel.Considered.Total, w.now().Before(p.resident.nextBehaviorSpend))
+		}
 		r := p.resident
 		r.disposition.Risk = 0 // cautious: 5%
 		cheapest := float64(w.residentPetCatalog().cheapestPet)
