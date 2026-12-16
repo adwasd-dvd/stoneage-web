@@ -792,6 +792,11 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		r.nextBabyHunt = w.now().Add(7 * time.Minute)
 	}
 	w.aiActors.activeScriptTrials--
+	// Retire only the scored leg we actually finished, so the next normal
+	// decision can exchange the stone before leaving the checker.
+	if complete && sotWalkForBid(residentSelectedBid(r.intent).Quest) == run.entryID && run.entryID != "" {
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
 	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
 		w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
 	}

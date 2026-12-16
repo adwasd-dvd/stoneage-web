@@ -197,11 +197,19 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		w.closeResidentSharedAssist(e.aiActor, run, why)
 
-		// The next leg starts beside the checker. Retire only the completed
-		// bid so normal scoring can consider a flight before walking away.
-		landedKatan := run.id == sotPrefix+"D-5" && e.floor == 1400
-		if (landedKatan || run.id == sotPrefix+"D-4" || run.id == sotPrefix+"C-12" || run.id == sotPrefix+"D-1" || run.id == sotPrefix+"D-3") && residentSelectedBid(r.intent).Quest == run.id {
-			r.intent.Until, r.nextIntent = w.now(), w.now()
+		// Keep the stone and the landing together before a new decision
+		// (including an unrelated training recall) can move the actor.
+		switch run.id {
+		case sotPrefix + "D-1", sotPrefix + "D-2", sotPrefix + "D-3", sotPrefix + "D-4", sotPrefix + "D-5":
+			if residentSelectedBid(r.intent).Quest == run.id {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+			}
+			w.saveAIActor(e)
+			return true
+		case sotPrefix + "C-12":
+			if residentSelectedBid(r.intent).Quest == run.id {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+			}
 		}
 		if run.doctorHome != nil {
 			w.finishDoctorReturn(e, run.doctorHome)

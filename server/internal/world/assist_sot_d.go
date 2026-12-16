@@ -1,8 +1,14 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
 
 const (
+	sotFirstQuest  = sotPrefix + "D-1-walk"
+	sotSecondQuest = sotPrefix + "D-2-walk"
+	sotThirdQuest  = sotPrefix + "D-3-walk"
 	sotBridgeQuest = sotPrefix + "D-4-bridge"
 	sotDFirst      = "sot-d0-to-d1"
 	sotDSecond     = "sot-d1-to-d2"
@@ -51,4 +57,66 @@ func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
 	}
 	route := activities.Route{Floor: 1300, At: activities.Point{23, 61}, To: 100, Action: "walk"}
 	w.walkPlayerAssistRoute(e, t, route, aiWaypoint{x: 23, y: 61, exitFloor: 100})
+}
+
+// Start the next outdoor walk only from its previous checker. On the
+// shared island floor the destination can be hundreds of tiles away.
+func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
+	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !nearSOT(e, sotStops[1][next-1], 12) {
+		return proto.AssistScript{}
+	}
+	id := [...]string{"", sotFirstQuest, sotSecondQuest, sotThirdQuest}[next]
+	p := w.importedAssistRoutes[sotWalkForBid(id)].program
+	if p == nil || p.Unavailable != "" || w.aiActors.scripts[p.ID] != p {
+		return proto.AssistScript{}
+	}
+	// A resident waiting for a free script slot can wander a few tiles.
+	// Only rejoin a reachable first waypoint near the last checker.
+	goal := [...]aiWaypoint{1: {x: 33, y: 78}, 2: {x: 721, y: 498}, 3: {x: 667, y: 243}}[next]
+	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 48)) == 0 {
+		return proto.AssistScript{}
+	}
+	switch next {
+	case 2:
+		if w.sotFlightSlot(e, 1, 2) >= 0 || !w.sotBridgeCanPass(e) {
+			return proto.AssistScript{}
+		}
+	case 3:
+		if w.sotThief() == nil {
+			return proto.AssistScript{}
+		}
+	}
+	return proto.AssistScript{ID: id, Title: p.Title}
+}
+
+func sotWalkForBid(id string) string {
+	switch id {
+	case sotFirstQuest:
+		return sotDFirst
+	case sotSecondQuest:
+		return sotDSecond
+	case sotThirdQuest:
+		return sotDThird
+	case sotBridgeQuest:
+		return sotDFourth
+	case sotOutQuest:
+		return sotDOut
+	case sotFifthQuest:
+		return sotDFifth
+	}
+	return ""
+}
+
+// Do not divert a resident with a concrete next leg into a new adult
+// rite. A rite already under way retains its normal priority.
+func (w *World) residentContinuingSOT(e *entity) bool {
+	if e.floor == adultRiteHall || e.eventNow(4) {
+		return false
+	}
+	b, n := sotProgress(e)
+	if b != 1 || n < 1 || n > 5 {
+		return false
+	}
+	_, v := w.residentSOT(e)
+	return v > 0
 }

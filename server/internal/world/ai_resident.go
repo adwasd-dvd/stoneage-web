@@ -536,7 +536,7 @@ func (w *World) stepAIResident(e *entity) {
 			p.nextStep = r.nextPetQuest
 			return
 		}
-		if (e.floor == adultRiteHall || e.char.Level >= 60) && w.pursueResidentActivity(e, "adult-rite") {
+		if (e.floor == adultRiteHall || e.char.Level >= 60) && !w.residentContinuingSOT(e) && w.pursueResidentActivity(e, "adult-rite") {
 			return
 		}
 	}
