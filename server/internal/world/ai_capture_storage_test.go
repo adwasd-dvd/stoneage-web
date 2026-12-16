@@ -8,7 +8,7 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
-	for _, scenario := range []string{"resume", "refilled-after-deposit", "timeout-after-deposit", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
+	for _, scenario := range []string{"resume", "refilled-after-deposit", "timeout-after-deposit", "replaced-after-deposit", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
 	}
 }
@@ -73,7 +73,8 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			t.Error("expected pending trip for slot 4")
 			return
 		}
-		if scenario == "refilled-after-deposit" || scenario == "timeout-after-deposit" {
+		switch scenario {
+		case "refilled-after-deposit", "timeout-after-deposit", "replaced-after-deposit":
 			cost := petPoolCost(e)
 			for i := 0; i < 110 && r.captureStorage != nil && len(e.pets.Pool) == 0; i++ {
 				*now = now.Add(time.Second)
@@ -84,16 +85,22 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 				t.Error("expected one paid deposit before the return trip")
 				return
 			}
-			if scenario == "timeout-after-deposit" {
-				// The deposit committed before the trip expired. Its cooldown
+			if scenario != "refilled-after-deposit" {
+				// The deposit committed before the trip was canceled. Its cooldown
 				// must outlast the shorter retry delay for an aborted trip.
 				roster, cooldown := e.pets.Pets, now.Add(2*time.Hour)
-				*now = r.captureStorage.until
+				if scenario == "timeout-after-deposit" {
+					*now = r.captureStorage.until
+				} else {
+					// Reload the same ID while the original trip is still valid.
+					replacement := *p
+					w.aiActors.scripts[p.ID] = &replacement
+				}
 				for i := 0; i < 2; i++ {
 					if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil ||
 						e.pets.Pets != roster || len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet ||
 						e.char.Gold != 100000-cost || !r.nextBackupStorage.Equal(cooldown) {
-						t.Errorf("step %d: expired return must preserve the paid deposit and cooldown without departing", i+1)
+						t.Errorf("step %d: canceled return must preserve the paid deposit and cooldown without departing", i+1)
 						return
 					}
 				}
