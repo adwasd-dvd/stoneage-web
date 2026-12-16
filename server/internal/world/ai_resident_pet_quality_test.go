@@ -174,6 +174,17 @@ func TestResidentPetDownsExpireAtWindowBoundary(t *testing.T) {
 		if w.residentDownBlocked(e, area.Index) {
 			t.Error("area still closed at the cooldown deadline")
 		}
+		for i := 1; i <= 2; i++ {
+			w.noteResidentPetDown(e, area)
+			if w.residentDownBlocked(e, area.Index) || w.aiActors.decisions.PetDownBlocks != 1 {
+				t.Errorf("area closed again after only %d new pet downs", i)
+			}
+			now = now.Add(time.Minute)
+		}
+		w.noteResidentPetDown(e, area)
+		if !w.residentPetDownBlocked(e, area.Index) || w.aiActors.decisions.PetDownBlocks != 2 {
+			t.Error("third new pet down should trigger exactly one more block")
+		}
 		checked = true
 	})
 	if n := w.Panics(); n != 0 || !checked {
