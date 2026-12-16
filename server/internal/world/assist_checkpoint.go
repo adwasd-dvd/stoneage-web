@@ -61,6 +61,13 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		}
 		step, stepTitle = int(r.stage), task.detail
 		resume.Command.ConfirmItems = entry.MaterialIDs
+	case task.sadon != 0:
+		a, p := w.sadonEntry(e)
+		if a.Reason != "" || !task.sadonMatches(p, a.MaterialIDs) {
+			return nil
+		}
+		step, stepTitle = int(p), sadonSteps[p]
+		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.rex != 0:
 		a, p := w.rexEntry(e)
 		if p == rexSwap && !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
@@ -329,6 +336,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(r.stage) || cp.Assist.Command.GoldLimit != r.budget {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "矿石、送信方向或费用有变，请重新确认"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+	} else if cp.Program == sadonID || cp.Assist.Command.ID == sadonID {
+		a, p := w.sadonEntry(e)
+		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(p) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "传家宝或足迹有变化，请重新确认"})
 			return
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)

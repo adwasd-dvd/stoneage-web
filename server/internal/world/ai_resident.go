@@ -933,6 +933,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			a, v := w.residentOre(e)
 			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
+		if bid.Quest == sadonID {
+			a, v := w.residentSadon(e)
+			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: sadonID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
+		}
 		if bid.Quest == rexID {
 			a, v := w.residentRex(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: rexID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
@@ -1329,6 +1333,12 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
+	}
+	// Re-entering the thieves' cave after a reload requires the same
+	// field care as the ongoing expedition, before quest readiness is scored.
+	if sadonCave(e.floor) && w.aiActors.adaptiveTraining && e.eventNow(13) && !e.eventDone(13) &&
+		w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+		return true
 	}
 	// A reload after the bandits loses the shared task's recovery policy.
 	// Cover the gap between ordinary field care and the 65% readiness check.
