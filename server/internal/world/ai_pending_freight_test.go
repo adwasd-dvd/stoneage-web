@@ -112,6 +112,9 @@ func TestPendingFreightAdmission(t *testing.T) {
 func TestPendingFreightAdmissionSaturated(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
+		clock, now := w.now, time.Unix(0, 0)
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
 		var borrowers, lenders []*aiActorProfile
 		for i := range 16 {
 			key := "lender" + strconv.Itoa(i)
@@ -132,6 +135,27 @@ func TestPendingFreightAdmissionSaturated(t *testing.T) {
 					return
 				}
 			}
+		}
+		// One pinned resident leaves 15 seats. Even without repayments
+		// every pair must get a simultaneous turn without exceeding the cap.
+		pinned := &aiActorProfile{key: "pinned", resident: &aiResident{}}
+		w.aiActors.profiles = append(w.aiActors.profiles, pinned)
+		w.residentPace.admissionPriority = map[string]int{"pinned": 1}
+		served := map[int]bool{}
+		for range 16 {
+			total, paused := w.adjustResidentAdmission()
+			if total-paused != 16 || pinned.suspended {
+				t.Error("lost pin or changed cap")
+			}
+			for i, b := range borrowers {
+				if !b.suspended && !lenders[i].suspended {
+					served[i] = true
+				}
+			}
+			now = now.Add(residentAdmissionGrowCooldown)
+		}
+		if len(served) != 16 {
+			t.Errorf("only %d pairs had an opportunity", len(served))
 		}
 	})
 }

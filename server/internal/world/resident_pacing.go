@@ -209,13 +209,26 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	size := len(w.aiActors.profiles)
 	partners := map[string]int{}
 	if len(pending) > 0 {
-		for i, a := range w.aiActors.profiles {
+		// Rotate the first pair once per admission cooldown. An odd
+		// remaining capacity can strand the last partner at the cut even
+		// though several other pairs could yield both of their seats.
+		turn := int(w.now().Unix() / int64(residentAdmissionGrowCooldown/time.Second))
+		pair := 0
+		for _, a := range w.aiActors.profiles {
+			if a.resident != nil && a.resident.credit.Principal > 0 && a.resident.credit.Lender != "" && (pending[a.key] || pending[a.resident.credit.Lender]) {
+				pair++
+			}
+		}
+		offset := turn % max(1, pair)
+		index := 0
+		for _, a := range w.aiActors.profiles {
 			if a.resident == nil {
 				continue
 			}
 			debt := a.resident.credit
 			if debt.Principal > 0 && debt.Lender != "" && (pending[a.key] || pending[debt.Lender]) {
-				priority := size - i
+				priority := size - (index+pair-offset)%pair
+				index++
 				partners[a.key] = max(partners[a.key], priority)
 				partners[debt.Lender] = max(partners[debt.Lender], priority)
 			}
