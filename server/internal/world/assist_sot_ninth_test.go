@@ -1,0 +1,167 @@
+package world
+
+import (
+	"os"
+	"sa/server/internal/proto"
+	"testing"
+	"time"
+)
+
+func TestSOTNinthOptions(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, tc := range []struct {
+		name          string
+		ticket, floor int
+		route, buy    string
+	}{
+		{"katan", 13070, 1400, sotCKatan, sotCKatanBuy},
+		{"decline", 13070, 1400, sotCKatan, ""},
+		{"sa", 13061, 1000, sotCSa, sotCSaBuy},
+		{"hotel", 13072, 1300, "", sotCHotelBuy},
+		{"skip", 13072, 1300, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "ninth", 1200, 85, 96)
+			id := int(c.ID)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			reload := func() {
+				<-w.Leave(id, cl)
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.Enter(saved, cl)
+				flushSaves(w)
+			}
+			const exchange = sotPrefix + "C-9"
+			run := func(e *entity, cmd proto.AssistTaskControl) bool {
+				task, res := w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Errorf("start %s %+v", cmd.ID, res)
+					return false
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				for i := 0; i < 2500 && task.state == "running"; i++ {
+					now = now.Add(300 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.advanceAssistTask(e, task)
+					if cmd.ID == sotCSa && task.state == "paused" && task.detail == katanBattle.prompt {
+						guard := w.blockingBridgeGuard(100, 472, 297)
+						if guard == nil {
+							t.Error("guard")
+							return false
+						}
+						w.face(e, guard)
+						w.npcEnemyTalk(e, guard)
+						if e.window == nil || e.window.seq != seqNpcEnemyStart {
+							t.Error("window")
+							return false
+						}
+						w.npcWindowReply(e.id, guard.id, e.window.seq, BtnYes, "")
+						if !sotBridgeWin(t, w, e, false) {
+							return false
+						}
+						w.resumePlayerAssistTask(e, task, "继续")
+					}
+				}
+				if task.state != "done" {
+					t.Errorf("at %d (%d,%d) %+v", e.floor, e.x, e.y, task.result())
+					return false
+				}
+				return true
+			}
+			w.Do(func() {
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				w.Rules.EncounterRate = 0
+				e := w.players[id]
+				e.char.Level = 90
+				e.char.Gold = 5000
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.setEventDone(17)
+				for _, i := range []int{2583, tc.ticket} {
+					w.addItem(e.inv, w.newItem(g.Items[i]))
+				}
+				w.itemsChanged(e)
+				leg := exchange
+				if tc.floor == 1300 {
+					leg = sotCHotelOnly
+				}
+				if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: leg, ConfirmItems: []int{2583}}); task != nil {
+					t.Error("flight without consent")
+					return
+				}
+				if !run(e, proto.AssistTaskControl{ID: leg, ConfirmItems: []int{2583, tc.ticket}}) || e.floor != tc.floor {
+					t.Error("landing")
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			reload()
+			w.Do(func() {
+				e := w.players[id]
+				if !sotCHolds(e, 9) || e.floor != tc.floor || countItem(e, tc.ticket) != 0 || e.char.Gold != 5000 {
+					t.Error("landing reload")
+					return
+				}
+				a := w.sotReturnEntry(e)
+				if a.ID == "" || a.GoldBudget != 2000 {
+					t.Errorf("missing purchase at %d", e.floor)
+					return
+				}
+				cmd := proto.AssistTaskControl{ID: a.ID, GoldLimit: 2000}
+				if task, _ := w.startAssistTask(e, cmd); task != nil {
+					t.Error("unconfirmed charge")
+					return
+				}
+				cmd.ConfirmGold = true
+				if tc.buy != "" {
+					if a.ID != tc.buy || !run(e, cmd) || countItem(e, tc.ticket) != 1 || e.char.Gold != 3000 || !sotCHolds(e, 9) {
+						t.Error("purchase")
+						return
+					}
+					if task, _ := w.startAssistTask(e, cmd); task != nil {
+						t.Error("duplicate charge")
+						return
+					}
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			reload()
+			w.Do(func() {
+				e := w.players[id]
+				if tc.route != "" && !run(e, proto.AssistTaskControl{ID: tc.route}) {
+					return
+				}
+				if !run(e, proto.AssistTaskControl{ID: exchange, ConfirmItems: []int{2583}}) {
+					return
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			reload()
+			w.Do(func() {
+				e := w.players[id]
+				want := boolInt(tc.buy != "")
+				if !sotCHolds(e, 10) || e.floor != 1300 || countItem(e, tc.ticket) != want || e.char.Gold != 5000-2000*want {
+					t.Error("exchange reload")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("panic")
+			}
+		})
+	}
+}

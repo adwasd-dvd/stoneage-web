@@ -440,6 +440,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	if sot {
 		a := w.sotEntry(e)
+		if command.ID == sotCHotelOnly {
+			a = w.sotCHotelOnlyEntry(e)
+		}
 		if isSOTPurchase(command.ID) {
 			a = w.sotReturnEntry(e)
 			if !command.ConfirmGold || command.GoldLimit < sotReturnPrice {

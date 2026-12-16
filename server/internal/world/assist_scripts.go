@@ -24,6 +24,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		jot, _ := w.jotEntry(e)
 		herb, _ := w.haroEntry(e)
 		entries = append(entries, jot, w.sotEntry(e), radishEntry(), herb, ranchEntry())
+		if leg := w.sotCHotelOnlyEntry(e); leg.ID != "" {
+			entries = append(entries, leg)
+		}
 		if buy := w.sotReturnEntry(e); buy.ID != "" {
 			entries = append(entries, buy)
 		}
