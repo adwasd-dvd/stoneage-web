@@ -112,6 +112,27 @@ func TestKatanFishResident(t *testing.T) {
 				t.Error("unrelated name suppressed hunt")
 			}
 			e.pets.Pets[0] = nil
+			// Preserve a personally stored fish without commission provenance.
+			// It cannot be offered to the NPC and must not suppress the real catch.
+			legacy := w.petFromEnemy(enemyOfTemp(t, g, tc.temp))
+			legacy.Level, legacy.Owner, legacy.FreeName = 25, e.char.ID, "旧伙伴"
+			e.pets.Pool = append(e.pets.Pool, legacy)
+			legacy.KatanCatch = true
+			if w.katanTarget(e, p) != nil {
+				t.Fatal("stored verified catch ignored")
+			}
+			legacy.KatanCatch = false
+			if w.katanTarget(e, p) == nil {
+				t.Fatal("stored unrelated fish blocked hunt")
+			}
+			saved := e.pets.Pets
+			for i := range e.pets.Pets {
+				e.pets.Pets[i] = &Pet{TempNo: 171}
+			}
+			if w.katanTarget(e, p) != nil {
+				t.Fatal("hunt with no free slot")
+			}
+			e.pets.Pets = saved
 			var selected residentBid
 			for _, bid := range w.rankResidentActions(e, w.residentDecisionState(e)) {
 				if bid.Goal == "script" && bid.Script == p.ID {
@@ -216,6 +237,7 @@ func TestKatanFishResident(t *testing.T) {
 			if !e.eventNow(35) || next.hasItem(e, 2607) != tc.second {
 				t.Error("lost stage")
 			}
+			checkStoredFish(t, e, tc.temp)
 			for _, pet := range e.pets.Pets {
 				if pet != nil && pet.TempNo == tc.temp && pet.GetLevel >= k.low && pet.GetLevel <= k.high {
 					// A newly captured fish often fills slot zero, which has its own
@@ -344,7 +366,11 @@ func TestKatanFishDelivery(t *testing.T) {
 				e.pets.Pets[i].FreeName = "留用"
 			}
 			e.setEventNow(35)
+			legacy := w.petFromEnemy(enemyOfTemp(t, g, 224))
+			legacy.Level, legacy.Owner, legacy.FreeName = 25, e.char.ID, "旧伙伴"
+			e.pets.Pool = append(e.pets.Pool, legacy)
 		}
+		checkStoredFish(t, e, 224)
 		for i := 2; i < PetSlots; i++ {
 			if p := e.pets.Pets[i]; p == nil || p.FreeName != "留用" {
 				t.Fatal("lost unrelated pet", stage, i)
@@ -558,4 +584,15 @@ func TestKatanFishPlayerExchange(t *testing.T) {
 		}
 		t.Error("no 93")
 	})
+}
+
+func checkStoredFish(t *testing.T, e *entity, temp int) {
+	t.Helper()
+	if len(e.pets.Pool) != 1 {
+		t.Fatal("stored roster changed")
+	}
+	p := e.pets.Pool[0]
+	if p == nil || p.Owner != e.char.ID || p.TempNo != temp || p.Level != 25 || p.FreeName != "旧伙伴" || p.KatanCatch {
+		t.Fatal("lost or reassigned stored companion")
+	}
 }
