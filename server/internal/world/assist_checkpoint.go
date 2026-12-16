@@ -155,7 +155,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 
 	case task.haro != 0:
 		entry, phase := w.haroEntry(e)
-		if phase != task.haro || entry.GoldBudget > task.goldRemaining {
+		if phase != task.haro || entry.GoldBudget > task.goldRemaining || phase != haroDeliver && !sameIntSet(task.start.ConfirmItems, entry.MaterialIDs) {
 			return nil
 		}
 		step, stepTitle = int(phase), task.detail
@@ -476,8 +476,8 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 
 	} else if cp.Program == haroID || cp.Assist.Command.ID == haroID {
-		phase, _ := w.haroProgress(e)
-		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) {
+		entry, phase := w.haroEntry(e)
+		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) || !sameIntSet(cp.Assist.Command.ConfirmItems, entry.MaterialIDs) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "草药任务或持有物已改变，请重新确认"})
 			return

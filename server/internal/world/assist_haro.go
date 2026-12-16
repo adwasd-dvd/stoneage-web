@@ -39,12 +39,24 @@ var haroAscent = map[int]activities.Route{
 func haroInVillage(e *entity) bool { return e.floor == 3100 || e.floor == 3110 }
 
 func (w *World) haroFeather(e *entity) int {
+	group := -1
 	for i, it := range e.inv[data.EquipSlots:] {
 		if it != nil && it.ID == 13069 {
 			return i + data.EquipSlots
 		}
+		if it != nil && it.ID == 13049 && group < 0 {
+			group = i + data.EquipSlots
+		}
 	}
-	return -1
+	return group
+}
+
+// Only the single ticket is sold by the approved 2000-stone offer.
+func (w *World) haroTicket(e *entity) int {
+	if i := w.haroFeather(e); i >= 0 {
+		return e.inv[i].ID
+	}
+	return 13069
 }
 
 // Do not infer authorization from the herb alone. It also belongs to salt86_01.
@@ -73,7 +85,7 @@ func (w *World) haroProgress(e *entity) (haroPhase, string) {
 		return 0, "请先到塔姆塔姆村"
 	case w.haroFeather(e) < 0:
 		if e.floor != 3100 {
-			return 0, "请先回塔姆塔姆村备好单人羽毛"
+			return 0, "请先回塔姆塔姆村备好单人或集体羽毛"
 		}
 		if w.freeBagSlots(e) < 2 || e.char.Gold < haroFare {
 			return 0, "请预留两格背包和 2000 石币"
@@ -93,15 +105,22 @@ func (w *World) haroProgress(e *entity) (haroPhase, string) {
 func (w *World) haroEntry(e *entity) (proto.AssistScript, haroPhase) {
 	phase, reason := w.haroProgress(e)
 	a := proto.AssistScript{ID: haroID, Title: "塔姆塔姆的草药 · 上山取药与交付", Category: "任务", Folder: "版本任务 › 1.82", Native: true, Reason: reason,
-		Purpose: "单人从塔姆塔姆村出发，取药后飞回交给小姑娘。不要指定香草补血。", Steps: []string{"备好单人羽毛，向小姑娘接取委托", "上哈罗山五层找医生取药", "回村交药，领取老爷爷的护身符"},
+		Purpose: "单人从塔姆塔姆村出发，取药后飞回交给小姑娘。不要指定香草补血。", Steps: []string{"备好单人或集体羽毛，向小姑娘接取委托", "上哈罗山五层找医生取药", "回村交药，领取老爷爷的护身符"},
 		MaterialIDs: []int{2401}, Materials: []string{"交出哈罗的香草 1 株"}}
 	if phase == haroBuy {
 		a.GoldBudget = haroFare
 		a.Ticket = "塔姆塔姆村单人羽毛"
 	}
 	if phase != haroDeliver {
-		a.MaterialIDs = append(a.MaterialIDs, 13069)
-		a.Materials = append(a.Materials, "使用塔姆塔姆村单人羽毛 1 根，缺少时在村里购买 1 根（2000 石币）")
+		id := w.haroTicket(e)
+		a.MaterialIDs = append(a.MaterialIDs, id)
+		label := "使用塔姆塔姆村单人羽毛 1 根"
+		if id == 13049 {
+			label = "使用塔姆塔姆村集体羽毛 1 根"
+		} else if phase == haroBuy {
+			label += "（先在村里花 2000 石币购买）"
+		}
+		a.Materials = append(a.Materials, label)
 	}
 	return a, phase
 }
@@ -120,15 +139,20 @@ func (w *World) haroNPC(doctor bool) (activities.Route, *entity) {
 	return r, n
 }
 
-func (w *World) haroReady(phase haroPhase) bool {
+func (w *World) haroReady(e *entity, phase haroPhase) bool {
 	if _, n := w.haroNPC(false); n == nil {
 		return false
 	}
 	if phase == haroDeliver {
 		return true
 	}
-	d := w.game.Items[13069]
-	if d == nil || d.UseFunc != "ITEM_useWarp" || strings.Join(strings.Fields(d.Argument), " ") != "0 3100 81 70" {
+	id := w.haroTicket(e)
+	d := w.game.Items[id]
+	want := "0 3100 81 70"
+	if id == 13049 {
+		want = "1 3100 81 70"
+	}
+	if d == nil || d.UseFunc != "ITEM_useWarp" || strings.Join(strings.Fields(d.Argument), " ") != want {
 		return false
 	}
 	_, n := w.haroNPC(true)
@@ -164,7 +188,7 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 		stop(reason)
 		return
 	}
-	if phase != t.haro {
+	if phase != t.haro || phase != haroDeliver && countIntValue(t.start.ConfirmItems, w.haroTicket(e)) != 1 {
 		stop("委托或物品已变化，请重新确认草药任务")
 		return
 	}
@@ -183,7 +207,7 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 			w.walkPlayerAssistRoute(e, t, activities.Route{Floor: 3100, At: activities.Point{82, 72}}, goal)
 			return
 		}
-		if !w.haroReady(phase) || !w.buyHaroFeather(e, t) {
+		if !w.haroReady(e, phase) || !w.buyHaroFeather(e, t) {
 			stop("羽毛补给条件或任务数据已变化")
 			return
 		}
@@ -194,7 +218,7 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 		return
 	}
 	if phase == haroReturn {
-		if !w.haroReady(phase) {
+		if !w.haroReady(e, phase) {
 			stop("返程数据已变化")
 			return
 		}
@@ -253,7 +277,7 @@ func (w *World) residentHaro(e *entity) (proto.AssistScript, float64) {
 	}
 	a, phase := w.haroEntry(e)
 	r := e.aiActor.resident
-	if phase == 0 || !w.haroReady(phase) || w.residentDiscretionaryGold(e) < a.GoldBudget ||
+	if phase == 0 || !w.haroReady(e, phase) || w.residentDiscretionaryGold(e) < a.GoldBudget ||
 		r.lastScript == haroID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: haroID}) {
 		return proto.AssistScript{}, 0
 	}

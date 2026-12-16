@@ -598,7 +598,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		if a.Reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
 		}
-		if !w.haroReady(phase) {
+		if !w.haroReady(e, phase) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "请检查草药任务数据")
 		}
 		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
