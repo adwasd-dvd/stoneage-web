@@ -155,7 +155,7 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 			t.Error("C2 exchange")
 			return
 		}
-		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk, sotNinthWalk} {
+		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk, sotNinthWalk, sotTenthWalk} {
 			stone = 2577 + i
 			if !run(id) {
 				return
@@ -204,8 +204,8 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[int(c.ID)]
-		if !e.eventDone(17) || countItem(e, 2584) != 1 || countItem(e, 2583) != 0 || w.sotEntry(e).ID != sotPrefix+"C-10" {
-			t.Error("C9 progress lost on reconnect")
+		if !e.eventDone(17) || countItem(e, 2585) != 1 || countItem(e, 2584) != 0 || w.sotEntry(e).ID != sotPrefix+"C-11" {
+			t.Error("C10 progress lost on reconnect")
 		}
 	})
 	if w.Panics() != 0 {
@@ -307,6 +307,7 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 			{sotSeventhWalk, 7, 10915, 53, 10},
 			{sotEighthWalk, 8, 1200, 85, 96},
 			{sotNinthWalk, 9, 1300, 65, 27},
+			{sotTenthWalk, 10, 100, 442, 127},
 		} {
 			stone := 2574 + leg.station
 			if !walk(leg.id, stone, leg.floor, leg.x, leg.y) {
@@ -319,8 +320,12 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 				return
 			}
 			task := e.assistTask
-			w.advanceAssistTask(e, task)
-			w.stepResidentSharedAssist(e)
+			for i := 0; i < 1500 && task.state == "running"; i++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				w.advanceAssistTask(e, task)
+				w.stepResidentSharedAssist(e)
+			}
 			if task.state != "done" || countItem(e, stone) != 0 || countItem(e, stone+1) != 1 || e.char.Gold != gold || w.sotEntry(e).ID != fmt.Sprintf("%sC-%d", sotPrefix, leg.station+1) {
 				t.Errorf("C%d handoff %+v", leg.station, task.result())
 				return

@@ -516,11 +516,11 @@ const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 // Original packs mostly supply walks. Native replacements can finish a whole
 // quest or a single step, even when they share the same version folder.
 const sotLines = [
-  ["C", ["sot-c1-to-c2", "s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "s2-a9c9f7b8e829-p2342"]],
+  ["C", ["sot-c1-to-c2", "s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "sot-c9-to-c10", "s2-a9c9f7b8e829-p2342"]],
   ["D", ["s2-d920df65e05f-p771", "s2-43788513dec5", "s2-d920df65e05f-p1048", "s2-43788513dec5-p1015", "s2-43788513dec5-p1437"]]
 ].map(([line, routes]) => ({
   title: "萨岛环岛 SOT-" + line, aliases: "萨伊那斯 检查石", ordered: true, routes,
-  walks: line === "C" ? ["sot-c1-to-c2", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9"]
+  walks: line === "C" ? ["sot-c1-to-c2", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "sot-c5-to-c6", "sot-c6-to-c7", "sot-c7-to-c8", "sot-c8-to-c9", "sot-c9-to-c10"]
     .map((id, i) => ["quest:sot-C-" + (i + 2), id]) : undefined,
   parts: Array.from({ length: 15 }, (_, i) => "quest:sot-" + line + "-" + (i - 1)),
   hint: "按角色分线和检查石显示当前单段。到对应地图后可执行本站，完成后刷新。带路只覆盖部分站点，不代答。持石回报名柜台会询问退赛。"
