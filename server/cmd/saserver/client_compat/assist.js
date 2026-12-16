@@ -516,7 +516,7 @@ const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 // Original packs mostly supply walks. Native replacements can finish a whole
 // quest or a single step, even when they share the same version folder.
 const sotLines = [
-  ["C", ["s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "s2-a9c9f7b8e829-p2342"]],
+  ["C", ["sot-c1-to-c2", "s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "s2-a9c9f7b8e829-p2342"]],
   ["D", ["s2-d920df65e05f-p771", "s2-43788513dec5", "s2-d920df65e05f-p1048", "s2-43788513dec5-p1015", "s2-43788513dec5-p1437"]]
 ].map(([line, routes]) => ({
   title: "萨岛环岛 SOT-" + line, aliases: "萨伊那斯 检查石", ordered: true, routes,
@@ -704,7 +704,10 @@ export function taskChoices(catalog, handoffs = []) {
     const fishOnly = choices.size === 1 && choices.has(fishRoute);
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
-    const hint = (target && group.mainHint) || segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
+    const fromVillage = choices.has("sot-c1-to-c2") && choices.has("quest:sot-C-2") &&
+      catalog.some(e => e.id === "quest:sot-C-2" && e.reason?.includes("第一站出村到第二站"))
+      ? "在萨村可选「第一站出村到第二站」，无需羽毛。到柯奥村刷新后再选第二站答题。带路不代答。" : "";
+    const hint = fromVillage || (target && group.mainHint) || segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
     return [{ ...group, label, choices, target, suggested, hint }];
   });
