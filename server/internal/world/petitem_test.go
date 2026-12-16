@@ -118,3 +118,84 @@ func TestPetItem(t *testing.T) {
 		t.Errorf("应说卸下：%s", msgs)
 	}
 }
+
+// Group 42 has an empty argument on the head piece. Check item ownership
+// through the normal equip path without assuming a set bonus.
+func TestPetItemGroup42Relog(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		order [2]int
+	}{
+		{"head first", [2]int{0, 1}},
+		{"chest first", [2]int{1, 0}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			c, cl := petOwner(t, w, db, "petpair", 60, 60)
+			id := int(c.ID)
+			ps := givePet(t, w, id, petEnemy(t, g, 1), 60)
+			ids := [2]int{22552, 22553}
+			slots := [2]int{0, 3}
+			for i, itemID := range ids {
+				if def := g.Items[itemID]; def == nil || data.PetEquipSlot(def.Type) != slots[i] {
+					t.Fatalf("missing or misplaced pet equipment %d", itemID)
+				}
+			}
+			w.Do(func() {
+				e := w.players[id]
+				e.pets.Pets[ps].VariableAI = 100
+				for i, itemID := range ids {
+					e.inv[data.EquipSlots+i] = w.newItem(g.Items[itemID])
+				}
+			})
+			var equipped [2]bool
+			check := func(stage string) {
+				w.Do(func() {
+					e := w.players[id]
+					p := e.pets.Pets[ps]
+					if p == nil {
+						t.Errorf("%s: missing pet", stage)
+						return
+					}
+					for i, itemID := range ids {
+						worn := p.item(slots[i])
+						bag := w.countItem(e, itemID)
+						total := bag
+						for _, it := range p.Items {
+							if it != nil && it.ID == itemID {
+								total += it.count()
+							}
+						}
+						if total != 1 || equipped[i] && (worn == nil || worn.ID != itemID) ||
+							!equipped[i] && (worn != nil || bag != 1) {
+							t.Errorf("%s: item %d equipped=%t, bag=%d, total=%d", stage, itemID, equipped[i], bag, total)
+						}
+					}
+				})
+			}
+			relog := func() {
+				t.Helper()
+				<-w.Leave(id, cl)
+				row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cl = &fakeClient{}
+				w.Enter(row, cl)
+				check("after login")
+			}
+			for _, i := range tc.order {
+				w.PetItemEquip(id, ps, data.EquipSlots+i, -1)
+				equipped[i] = true
+				check("after equip")
+			}
+			relog()
+			for _, i := range tc.order {
+				w.PetItemEquip(id, ps, slots[i], data.EquipSlots+i)
+				equipped[i] = false
+				check("after removal")
+				relog()
+			}
+		})
+	}
+}
