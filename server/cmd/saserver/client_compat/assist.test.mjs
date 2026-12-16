@@ -2530,3 +2530,27 @@ test("Haro herb delivery is a 1.82 goal separate from the summit walk", () => {
   report("running");
   assert.equal(panel.checkpointOffer, null);
 });
+
+test("Goaya separates the pet quest from mail and shares only the access walks", () => {
+  const ids = ["quest:goaya", "s2-72f727eb1cba", "s2-084756929727", "s2-084756929727-p354"];
+  const rows = ids.map(id => ({ id, title: "哥亚山", category: "任务", native: true }));
+  const group = name => taskChoices(rows).find(g => g.title === name);
+  assert.equal(group("哥亚山领宠").target, ids[0]);
+  assert.deepEqual([...group("哥亚山领宠").choices.keys()], ids.slice(0, 2));
+  assert.equal(group("哥亚山送信").target, "");
+  assert.deepEqual([...group("哥亚山送信").choices.keys()], ids.slice(1));
+  assert.deepEqual(filterScriptCatalog(rows, "哥亚山送花 带路", "任务", true), rows.slice(1));
+  assert.deepEqual(filterScriptCatalog(rows, "送信 六楼", "任务", true), [rows[3]]);
+});
+
+test("bandit gate search distinguishes both first gate starts and missing stages", () => {
+  const ids = ["s2-9b69bcbb7767", "s2-47d27aa1b764", "s2-9b69bcbb7767-p242"];
+  const rows = ids.map(id => ({ id, title: "山贼守卫", category: "任务", native: true }));
+  const group = taskChoices([...rows].reverse()).find(g => g.title === "强恩一族");
+  assert.equal(group.target, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.deepEqual(filterScriptCatalog(rows, "红色月亮", "任务", true), rows.slice(0, 2));
+  assert.deepEqual(filterScriptCatalog(rows, "强恩 第一关 四楼", "任务", true), [rows[1]]);
+  assert.deepEqual(filterScriptCatalog(rows, "蓝色山脉", "任务", true), []);
+  assert.deepEqual(filterScriptCatalog(rows, "强恩 白色之风", "任务", true), [rows[2]]);
+});

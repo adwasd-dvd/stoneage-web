@@ -533,6 +533,26 @@ const dreamLabels = new Map([
   [dreamMaze, "梦幻洞窟 · 夜间洞口到守卫"],
   [dreamDay, "梦幻洞窟 · 老人处经日间洞口到守卫"],
 ]);
+// Alternative starts lead to the same stop. Keep these as individual walks,
+// including the two legs shared by the shell and letter quests.
+const goayaAccess = ["s2-f5b92be51676-w1536", "s2-72f727eb1cba"];
+const goayaMail = new Map([
+  ["s2-72f727eb1cba-p387", "哥亚山 · 二楼到乌力斯凯（领信或交回信）"],
+  ["s2-084756929727-p464", "哥亚山 · 一楼到乌力斯凯（领信或交回信）"],
+  ["s2-72f727eb1cba-p237", "哥亚山 · 二楼到乌力花店（取月光花）"],
+  ["s2-084756929727", "哥亚山 · 四楼到乌力花店（取月光花）"],
+  ["s2-084756929727-p354", "哥亚山 · 六楼到乌力美（送花取回信）"],
+]);
+const banditGates = new Map([
+  ["s2-9b69bcbb7767", ["二楼到第一关", "红色月亮的光芒"]],
+  ["s2-47d27aa1b764", ["四楼到第一关", "红色月亮的光芒"]],
+  ["s2-9b69bcbb7767-p211", ["五楼到第二关", "蓝色山脉即力量"]],
+  ["s2-9b69bcbb7767-p242", ["六楼到第三关", "白色之风即速度"]],
+]);
+function classicWalkLabel(id) {
+  const gate = banditGates.get(id);
+  return gate ? "强恩一族 · " + gate[0] + "（山贼守卫）" : goayaMail.get(id);
+}
 const taskGroups = [
   { title: "卡鲁它那牧场", aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
@@ -564,7 +584,13 @@ const taskGroups = [
     hint: "寻找失踪的孙女可做到龙王。涛之圣石可接公文任务，炎之圣石可接换钥匙与乘机。带路段到站即停。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
   { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
     routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
-  { title: "哥亚山领宠", main: "quest:goaya" },
+  { title: "哥亚山领宠", main: "quest:goaya", approach: goayaAccess, ordered: true,
+    hint: "领宠任务需 10 级，留一个宠物空位。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
+  { title: "哥亚山送信", aliases: "哥亚山送花", ordered: true, approach: [...goayaAccess, ...goayaMail.keys()],
+    hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，再找乌力美交花和信、取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
+  { title: "强恩一族", aliases: "阿鲁姆山", ordered: true,
+    approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
+    hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。到守卫前手动说暗号。过三关后自行找强恩夫妇和沙拉，拿到信后回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
@@ -739,7 +765,7 @@ function scriptLabel(entry) {
   if (entry.category === "素材" && entry.steps?.at(-1) === "抵达指定遇敌区，完成 10 场野怪胜利") {
     return entry.title + "（到站自动战斗至 10 胜）";
   }
-  return dreamLabels.get(entry.id) || rebirthSteps.get(entry.id)?.[1] || entry.title;
+  return classicWalkLabel(entry.id) || dreamLabels.get(entry.id) || rebirthSteps.get(entry.id)?.[1] || entry.title;
 }
 
 // Index the actual picker, including version folders and shared travel legs.
@@ -769,7 +795,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const stage = rebirthSteps.get(entry.id);
-    const ownName = normalize([entry.title, entry.category === "素材" ? scriptLabel(entry) : dreamLabels.get(entry.id), ...(stage || [])].join(" "));
+    const ownName = normalize([entry.title, classicWalkLabel(entry.id), banditGates.get(entry.id)?.[1], entry.category === "素材" ? scriptLabel(entry) : dreamLabels.get(entry.id), ...(stage || [])].join(" "));
     const name = normalize([ownName, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : ""].join(" "));
     let tasks = memberships.get(entry.id) || [];
     const namedRole = roleTerm && tasks.some(task => terms.some(term => term !== roleTerm && task.title.includes(term)));
@@ -1788,6 +1814,8 @@ export class FieldAssist {
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
       const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
+      const gate = banditGates.get(chosen.id);
+      if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);
       for (const { target, label } of rebirthChoices(chosen.id, this.catalog)) {
         const link = element("button", label, this.catalogDetails, { type: "button" });
