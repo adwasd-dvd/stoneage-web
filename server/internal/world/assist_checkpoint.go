@@ -46,6 +46,14 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == mengID:
+		a := w.mengEntry(e)
+		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.mengHash(e) {
+			return nil
+		}
+		resume.RouteHash = task.meng.signature
+		resume.Command.ConfirmItems = a.MaterialIDs
+		stepTitle = a.Steps[0]
 	case id == mineID:
 		a := w.mineEntry(e)
 		if task.mine == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.mine.book != w.hasItem(e, 2477) || task.mine.ore > w.countItem(e, 2471) {
@@ -356,6 +364,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == mengID || cp.Assist.Command.ID == mengID {
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.mengHash(e) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认梦德委托与羽毛"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == mineID || cp.Assist.Command.ID == mineID {
 		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.mineHash(e) {
 			clear()

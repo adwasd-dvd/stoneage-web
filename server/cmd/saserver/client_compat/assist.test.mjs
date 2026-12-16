@@ -3670,6 +3670,43 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
   }
 });
 
+test("Meng cave confirms feathers and stones plus a separate purchase, retaining manual walks", t => {
+  const row = { id: "quest:meng-cave", title: "梦德洞窟", category: "任务", native: true,
+    materials: ["霍特尔全队羽毛", "霍特尔保护石"], materialIDs: [13052, 2419], goldBudget: 7500 };
+  const walks = ["meng-marina", "meng-chief"];
+  const group = taskChoices([row, ...walks.map(id => ({ id, title: id, category: "任务", native: true }))]).find(g => g.title === row.title);
+  assert.equal(group.target, row.id);
+  assert.ok(walks.every(id => group.choices.has(id)));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let remaining = 1;
+  const prompts = withConfirm(t, () => remaining-- > 0);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /全队羽毛.*保护石/);
+  assert.match(prompts[1], /霍特尔全队.*7500/);
+  remaining = 3;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[13052, 2419], 7500], [[13052, 2419], 0]]);
+  assert.equal(prompts.length, 5);
+});
+
+test("Meng guard auto attacks require the server signal and a running cave task", () => {
+  const { assist } = harness();
+  const event = { event: true, assistTraining: true };
+  assist.serverTask = { id: "quest:meng-cave", state: "running" };
+  assert.equal(assist.battleOptions(event).train, true);
+  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
+    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
+  }
+  assist.serverTask.state = "paused";
+  assert.ok(!assist.battleOptions(event).train);
+  assist.serverTask = { id: "quest:cedar-bracelet", state: "running" };
+  assert.ok(!assist.battleOptions(event).train);
+});
+
 test("Mine certificate confirms five ore and a separate purchase, retaining manual walks", t => {
   const row = { id: "quest:mine-certificate", title: "超特级矿证书", category: "任务", native: true,
     materials: ["超特级矿石 5 块"], materialIDs: [2471], goldBudget: 1000 };
@@ -3743,7 +3780,7 @@ test("Cedar bracelet spends a permit only with separate consent", t => {
 });
 
 test("1.82 folder distinguishes the permit hand-in and native goals from walks", () => {
-  const ids = ["quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
+  const ids = ["quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
     "quest:garuna-bon", "quest:ranch-blue", "quest:sadon", "quest:jan-family", "quest:goaya-mail"];
   const rows = [...ids, "dragon-flute", "quest:compass-prize"].map(id =>
     ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));
@@ -3759,7 +3796,7 @@ test("1.82 folder distinguishes the permit hand-in and native goals from walks",
 });
 
 test("Only a successful fresh start retires the same cedar, gems or dragon checkpoint", () => {
-  for (const id of ["quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
+  for (const id of ["quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
     const { assist } = harness();
     assist.reportTask({ id, state: "checkpoint", step: 1 });
     assist.reportTask({ id, state: "stopped", detail: "材料不足" });

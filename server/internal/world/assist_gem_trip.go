@@ -103,9 +103,14 @@ func (w *World) gemRoad(id string) []gemLeg {
 			f = p.to
 		}
 	}
-	if id == dragonSpear || id == gemBridge {
+	if id == dragonSpear || id == gemBridge || id == mengYouth || id == mengThief || id == mengKirk {
 		d := w.importedAssistRoutes[id]
 		floor := 100
+		if id == mengYouth {
+			floor = 1400
+		} else if id == mengKirk {
+			floor = 1200
+		}
 		if id == dragonSpear {
 			floor = 20807
 		}
@@ -122,6 +127,12 @@ func (w *World) gemRoad(id string) []gemLeg {
 			}
 			points = append(points, classicWalkPoint{s.At[0], s.At[1], 0})
 		}
+		if end, ok := map[string]classicWalkPoint{mengYouth: {71, 77, 0}, mengKirk: {96, 75, 0}, mengThief: {442, 127, 0}}[id]; ok {
+			if len(points) > 0 && points[len(points)-1] == end {
+				add(id, "梦德洞窟", floor, points)
+			}
+			return legs
+		}
 		if id == dragonSpear {
 			if len(points) == 0 || points[len(points)-1] != (classicWalkPoint{23, 7, 0}) {
 				return nil
@@ -134,6 +145,7 @@ func (w *World) gemRoad(id string) []gemLeg {
 		}
 		add(id, "去愿藏桥", 100, points)
 	} else {
+		mengWalkPoints(add)
 		gemWalkPoints(add)
 		dragonWalkPoints(add)
 	}

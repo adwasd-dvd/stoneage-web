@@ -939,6 +939,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			a, v := w.residentOre(e)
 			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
+		if bid.Quest == mengID {
+			a, v := w.residentMeng(e)
+			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: a.GoldBudget > 0, GoldLimit: a.GoldBudget}, a.Title, nil)
+		}
 		if bid.Quest == mineID {
 			a, v := w.residentMine(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: a.GoldBudget > 0, GoldLimit: a.GoldBudget}, a.Title, nil)
