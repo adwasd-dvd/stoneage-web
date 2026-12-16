@@ -53,6 +53,8 @@ type assistHelpPlan struct {
 }
 
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
+	p.QuestKnowledge = p.QuestKnowledge.forRecheck()
+	other.QuestKnowledge = other.QuestKnowledge.forRecheck()
 	return p.shop == other.shop && slices.Equal(p.items, other.items) && reflect.DeepEqual(p.assistHelpFacts, other.assistHelpFacts)
 }
 

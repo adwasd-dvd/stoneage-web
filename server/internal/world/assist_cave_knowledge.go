@@ -78,6 +78,13 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 		} else {
 			step, _ = w.playerActivityStep(e, p)
 		}
+		// The campaign fallback can describe only the missing ticket, with
+		// neither a task title nor a route until the ticket is actually held.
+		if step.Task == "" && step.Lack != nil && step.Lack.Name == "feather:3400" {
+			step.Task = "准备前往奇喀喀村的精灵羽毛"
+			step.Phase = "travel"
+			step.Target = activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}
+		}
 		if step.Task == "" {
 			k.Next = "核对当前地图和任务入口"
 			return k
@@ -152,4 +159,26 @@ func (k questKnowledge) caveSummary() string {
 		parts = append(parts, fmt.Sprintf("该步骤需 %d 格背包空位，当前 %d 格", k.NeedFree, k.FreeBag))
 	}
 	return strings.Join(parts, "。")
+}
+
+// Model context is richer than the state needed to resume a task.
+// Ignore excess inventory and new historical evidence, never a stage,
+// unmet requirement, changed route, stack hazard or live quote. Copy before
+// normalizing because the model may still be reading the original snapshot.
+func (k *questKnowledge) forRecheck() *questKnowledge {
+	if k == nil {
+		return nil
+	}
+	snapshot := *k
+	snapshot.PastExchange = false
+	snapshot.FreeBag = min(k.FreeBag, k.NeedFree)
+	if k.Caves != nil {
+		c := *k.Caves
+		c.Feathers = slices.Clone(c.Feathers)
+		for i, f := range c.Feathers {
+			c.Feathers[i].Have = min(f.Have, f.Need)
+		}
+		snapshot.Caves = &c
+	}
+	return &snapshot
 }

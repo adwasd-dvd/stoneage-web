@@ -135,3 +135,39 @@ func TestCaveKnowledgeProgress(t *testing.T) {
 		}
 	})
 }
+
+func TestCaveKnowledgeRuriFallback(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "ruri-gap")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 90
+		e.setEventDone(4)
+		e.setEventDone(42)
+		task := &playerAssistTask{caveCampaign: true, reason: assistReasonPath}
+		first := w.assistHelpPlan(e, task)
+		k := first.QuestKnowledge
+		if k == nil || k.Caves == nil || len(k.Caves.Feathers) != 1 || k.Caves.Feathers[0].Floor != 3400 || k.Caves.Feathers[0].Need != 1 || !strings.Contains(k.summary(), "3400") {
+			t.Errorf("missing campaign ticket %+v", k)
+			return
+		}
+		e.inv[data.EquipSlots] = &Item{ID: 1568}
+		if !first.matches(w.assistHelpPlan(e, task)) {
+			t.Error("unrelated inventory invalidated the request")
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[13046])
+		ready := w.assistHelpPlan(e, task)
+		if first.matches(ready) {
+			t.Error("new ticket did not invalidate old gap")
+		}
+		e.inv[data.EquipSlots+2] = w.newItem(w.game.Items[13046])
+		spare := w.assistHelpPlan(e, task)
+		spare.QuestKnowledge.PastExchange = true
+		if !ready.matches(spare) || spare.QuestKnowledge.Caves.Feathers[0].Have != 2 || !spare.QuestKnowledge.PastExchange {
+			t.Error("surplus or new evidence changed a valid retry or mutated the snapshot")
+		}
+		spare.FillGold++
+		if ready.matches(spare) {
+			t.Error("accepted changed price")
+		}
+	})
+}
