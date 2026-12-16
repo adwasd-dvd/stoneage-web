@@ -262,15 +262,23 @@ func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {
 
 // Only self-directed residents with travel supplies bid. Recheck on dispatch,
 // since a stored ranking can outlive its inventory and cash reserve.
-func (w *World) residentJOT(e *entity) (proto.AssistScript, float64) {
+func (w *World) residentIslandQuestReady(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" ||
 		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil ||
 		e.assistTask != nil || e.busy() || e.window != nil || e.char.Level < 60 || w.belowEncounterHP(e, 65) ||
 		w.now().Before(r.nextPetQuest) || w.fixedResidentReadyForRebirth(e) {
+		return false
+	}
+	return true
+}
+
+func (w *World) residentJOT(e *entity) (proto.AssistScript, float64) {
+	if !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
+	r := e.aiActor.resident
 	_, next := jotProgress(e)
 	if next < 0 || next == 0 && e.floor != 3000 {
 		return proto.AssistScript{}, 0
