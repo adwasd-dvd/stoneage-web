@@ -260,6 +260,20 @@ func TestRestoreQuestChainSourcesInactiveArea(t *testing.T) {
 	checkQuestChainRejection(t, g, pack, "遇敌组 1342 没有生效的遇敌区")
 }
 
+func TestRestoreQuestChainSourcesMissingFloor(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// Reference area 1089 still gives group 1342 positive weight.
+	const floor = 30025
+	if g.Floors[floor] == nil || !slices.ContainsFunc(g.Battle.Areas, func(a EncountArea) bool {
+		i := slices.Index(a.Groups, 1342)
+		return a.Floor == floor && i >= 0 && a.GroupProbs[i] > 0
+	}) {
+		t.Fatal("expected an active encounter for group 1342 on floor 30025")
+	}
+	delete(g.Floors, floor)
+	checkQuestChainRejection(t, g, pack, "遇敌组 1342 没有生效的遇敌区")
+}
+
 func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[540]
