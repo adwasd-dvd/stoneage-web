@@ -17,17 +17,18 @@ import (
 func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 	for _, tc := range []struct {
 		name, pack  string
-		interrupted bool
+		interruptAt int // remaining legs at paid pickup, zero for an uninterrupted trip
 		stocked     int
 	}{
-		{"original data", "", false, 0},
-		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true, 0},
-		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true, 1},
-		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true, 2},
+		{"original data", "", 0, 0},
+		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 0},
+		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 1},
+		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 2},
+		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 3, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := os.Getenv("STONEAGE_TEST_DATA")
-			if base == "" || tc.interrupted && tc.pack == "" {
+			if base == "" || tc.interruptAt != 0 && tc.pack == "" {
 				t.Skip("set the original and fishing-area data directories")
 			}
 			game, err := data.Load(base)
@@ -49,12 +50,12 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 			done := make(chan struct{})
 			go func() { defer close(done); w.Run(ctx) }()
 			defer func() { cancel(); <-done }()
-			w.Do(func() { testJiajiaFreight(t, w, tc.interrupted, tc.stocked) })
+			w.Do(func() { testJiajiaFreight(t, w, tc.interruptAt, tc.stocked) })
 		})
 	}
 }
 
-func testJiajiaFreight(t *testing.T, w *World, interrupted bool, stocked int) {
+func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
 	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Error(err)
@@ -130,7 +131,16 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool, stocked int) {
 		now = now.Add(time.Second)
 		e.stepTokens = 2
 		remaining := p.resident.freightAccount.ShuttleLegs
-		if interrupted && !reloaded && p.resident.freightAccount.Cargo == jiajiaShuttleAway.cargo {
+		if interruptAt != 0 && !reloaded && remaining == interruptAt && p.resident.freightAccount.Cargo != 0 {
+			destination := &jiajiaShuttleAway
+			if remaining%2 == 1 {
+				destination = &jiajiaShuttleHome
+			}
+			account := p.resident.freightAccount
+			if account.Cargo != destination.cargo || account.Deposit != 15*account.Units || account.Units != units || w.countItem(e, account.Cargo) != account.Units {
+				t.Errorf("expected a paid shipment before interruption, got %+v", account)
+				return
+			}
 			state := w.aiActorSnapshot(e, e.char)
 			raw, err := json.Marshal(state)
 			if err != nil {
@@ -140,6 +150,10 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool, stocked int) {
 			var restored aiActorSave
 			if err := json.Unmarshal(raw, &restored); err != nil {
 				t.Error(err)
+				return
+			}
+			if restored.FreightAccount != account {
+				t.Errorf("freight receipt changed on reload: got %+v, want %+v", restored.FreightAccount, account)
 				return
 			}
 			p.resident.freightAccount, p.resident.script = restored.FreightAccount, nil
@@ -163,7 +177,7 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool, stocked int) {
 		t.Error("the first flight did not consume the stocked group feather")
 	}
 	want := initial + net - 4000
-	if (interrupted && !reloaded) || e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||
+	if (interruptAt != 0 && !reloaded) || e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||
 		residentHasFreight(e) || p.resident.freightAccount.LongRoute ||
 		w.residentFreightFeatherSlot(e, &jiajiaShuttleHome) < 0 || w.residentFreightFeatherSlot(e, &jiajiaShuttleAway) < 0 {
 		t.Errorf("expected four settled deliveries, cash %d and stocked return feathers; got floor %d, cash %d, account %+v",
