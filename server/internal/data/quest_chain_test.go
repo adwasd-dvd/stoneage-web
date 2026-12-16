@@ -62,8 +62,20 @@ func checkQuestChainRestore(t *testing.T, g *Game, pack string, fullWithIngredie
 		wantAdded--
 	}
 	items, probs := enemy.Items, enemy.ItemProbs
-	checkDrops := func() {
+	checkSlot := func(kind string, ids, weights []int, id, weight int) {
 		t.Helper()
+		pos := slices.Index(ids, id)
+		if pos < 0 || pos >= len(weights) || weights[pos] != weight || slices.Contains(ids[pos+1:], id) {
+			t.Errorf("want one %s %d with weight %d, got %v / %v", kind, id, weight, ids, weights)
+		}
+	}
+	checkRestoredSlots := func() {
+		t.Helper()
+		group := g.Battle.Groups[1342]
+		if group == nil || len(group.Enemies) < 2 || group.Enemies[1] != 2555 {
+			t.Fatalf("expected enemy 2555 in group 1342 slot two, got %+v", group)
+		}
+		checkSlot("group 1342 enemy", group.Enemies, group.Probs, 2555, 10)
 		current := g.Battle.Enemies[540]
 		if fullWithIngredient && (current.Items != items || current.ItemProbs != probs) {
 			t.Fatalf("existing drops changed: %v / %v", current.Items, current.ItemProbs)
@@ -82,7 +94,7 @@ func checkQuestChainRestore(t *testing.T, g *Game, pack string, fullWithIngredie
 	if added != wantAdded {
 		t.Fatalf("restored %d entries, want %d", added, wantAdded)
 	}
-	checkDrops()
+	checkRestoredSlots()
 	// A zero added count alone cannot detect duplicate or rewritten NPCs.
 	lookup := func(want questChainNPC) NPC {
 		t.Helper()
@@ -109,7 +121,7 @@ func checkQuestChainRestore(t *testing.T, g *Game, pack string, fullWithIngredie
 		t.Fatalf("a second restore must add nothing: %d %v", again, err)
 	}
 
-	checkDrops()
+	checkRestoredSlots()
 	for _, c := range []struct {
 		floor       int
 		name, field string
@@ -156,13 +168,6 @@ func checkQuestChainRestore(t *testing.T, g *Game, pack string, fullWithIngredie
 	}
 	// Check the effective slots after both restores, independently of the
 	// added count. Duplicate slots would change encounter or drop rates.
-	checkSlot := func(kind string, ids, weights []int, id, weight int) {
-		t.Helper()
-		pos := slices.Index(ids, id)
-		if pos < 0 || pos >= len(weights) || weights[pos] != weight || slices.Contains(ids[pos+1:], id) {
-			t.Errorf("want one %s %d with weight %d, got %v / %v", kind, id, weight, ids, weights)
-		}
-	}
 	checkDrop := func(enemy, item, prob int) {
 		t.Helper()
 		e := g.Battle.Enemies[enemy]
