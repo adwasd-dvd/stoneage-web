@@ -159,8 +159,22 @@ func (w *World) offerAssistCheckpoint(e *entity) {
 		if json.Unmarshal([]byte(raw), &cp) != nil || cp.Assist == nil {
 			return
 		}
-		w.post(func() { w.presentAssistCheckpoint(e, &cp) })
+		w.post(func() { w.presentLoginCheckpoint(e, &cp) })
 	}
+}
+
+// A login read may complete after an entire replacement run. Never offer
+// the old cursor again, even if the new task already stopped.
+func (w *World) presentLoginCheckpoint(e *entity, cp *scriptCheckpoint) {
+	if w.players[e.id] != e {
+		return
+	}
+	if e.supersededLoginProgram != "" && cp.Program == e.supersededLoginProgram {
+		// Let logout persist the current task or clear the abandoned offer.
+		e.assistCheckpointStored = true
+		return
+	}
+	w.presentAssistCheckpoint(e, cp)
 }
 
 func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {

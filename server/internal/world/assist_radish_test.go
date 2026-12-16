@@ -73,6 +73,11 @@ func TestEdenRadish(t *testing.T) {
 							return
 						}
 						w.finishPlayerAssistTask(e, "stopped", "simulate logout")
+						w.presentLoginCheckpoint(e, cp)
+						if e.assistOffer != nil {
+							t.Error("late login checkpoint offered after stop")
+							return
+						}
 						e.assistOffer, e.assistCheckpointStored = cp, true
 						task, _ = w.startAssistTask(e, cmd)
 						if task == nil || task.radishPicked || e.assistOffer != nil || e.assistCheckpointStored {
