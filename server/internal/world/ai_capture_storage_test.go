@@ -409,6 +409,7 @@ func TestCaptureStorageFullTick(t *testing.T) {
 		}
 		x, y := e.x, e.y
 		w.stepAIResident(e)
+		w.observeResidentWorkLedger(e)
 		if r.script != nil || r.intent.Ranking != nil || e.aiActor.goal != "成人礼 · 找仪式审判官接成人礼" || (e.x == x && e.y == y) {
 			t.Fatalf("expected native rite movement before script selection, goal=%s at %d,%d", e.aiActor.goal, e.x, e.y)
 		}
