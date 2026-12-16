@@ -1,0 +1,178 @@
+package world
+
+import (
+	"fmt"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+)
+
+const sotPrefix = playerQuestPrefix + "sot-"
+
+type sotStop struct {
+	key, area, answer string
+	floor, x, y       int
+}
+
+// sainasu/event/oev2.create and the corresponding exchange files.
+// The original full-width answer (including spaces) is significant.
+var sotStops = [2][14]sotStop{
+	{
+		{"0cd", "萨村柜台", "", 1000, 33, 56},
+		{"1c", "萨姆吉尔村", "贝洛洛克", 1000, 126, 99},
+		{"2c", "柯奥村", "喝酒", 1100, 98, 76},
+		{"3c", "柯奥山的小洞窟", "42", 11004, 21, 8},
+		{"4c", "玛丽娜丝村", "特级柯尔克石", 2000, 80, 115},
+		{"5c", "盗贼的洞窟", "为了健康而推荐的温青菜", 10703, 41, 45},
+		{"6c", "阿布的洞窟", "半年前", 10007, 23, 9},
+		{"7c", "柯尔克的大坑道", "ＢＡＲ　Ｓｉｌｋｙ　ＣＬＵＢ", 10915, 54, 10},
+		{"8c", "柯尔克村", "头盔", 1200, 86, 96},
+		{"9c", "霍特尔村", "携带方便的三明治", 1300, 65, 26},
+		{"10c", "盗贼的大本营", "鲍尔", 11104, 11, 41},
+		{"11c", "虚伪的洞窟", "哥亚山", 10402, 37, 6},
+		{"12c", "卡坦村", "83岁", 1400, 110, 81},
+		{"edc", "萨村", "", 1000, 108, 28},
+	},
+	{
+		{"0cd", "萨村柜台", "", 1000, 33, 56},
+		{"1d", "萨姆吉尔村附近", "千穗", 100, 727, 500},
+		{"2d", "霍特尔村附近", "ＢＡＲ　Ｓｉｌｋｙ　ＣＬＵＢ", 100, 670, 245},
+		{"3d", "盗贼的大本营", "岩石炖肉", 11103, 45, 16},
+		{"4d", "虚伪的洞窟", "西扎卡", 10404, 37, 7},
+		{"5d", "卡坦村附近", "妮尔", 100, 290, 96},
+		{"6d", "柯尔克坑道", "17", 10602, 39, 3},
+		{"7d", "萨姆吉尔附近", "强恩一族", 100, 428, 543},
+		{"8d", "柯奥山的小洞窟", "达克尔", 11002, 27, 42},
+		{"9d", "柯尔克的大坑道", "查罕吉鲁兄弟", 10912, 35, 4},
+		{"10d", "阿布的洞窟", "邦洛洛克斯", 10006, 8, 86},
+		{"11d", "盗贼的洞窟", "携带方便的三明治", 10703, 58, 26},
+		{"12d", "玛丽娜丝村附近", "83岁", 100, 74, 489},
+		{"edd", "渔村", "", 2000, 88, 116},
+	},
+}
+
+// Both branches use the same stones. Going back to registration with
+// even the first stone is a withdrawal request, never a restart.
+func sotProgress(e *entity) (branch, next int) {
+	if !e.eventDone(17) {
+		branch = 1
+	}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it == nil || it.ID < 2575 || it.ID > 2587 {
+			continue
+		}
+		if next != 0 || it.Pile > 1 {
+			return branch, -1
+		}
+		next = it.ID - 2574
+	}
+	return
+}
+
+func (w *World) sotEntry(e *entity) proto.AssistScript {
+	b, next := sotProgress(e)
+	line := []string{"C", "D"}[b]
+	a := proto.AssistScript{ID: fmt.Sprintf("%s%s-%d", sotPrefix, line, next), Title: "萨岛环岛 SOT-" + line, Category: "任务", Folder: "版本任务 › 1.82", Native: true}
+	if next < 0 {
+		a.Reason = "请先整理重复的萨岛检查石"
+		return a
+	}
+	s := sotStops[b][next]
+	action := fmt.Sprintf("第 %d 站答题「%s」", next, s.answer)
+	if next == 0 {
+		action = "报名领检查石"
+	} else {
+		a.MaterialIDs = []int{2574 + next}
+		a.Materials = []string{"交出当前萨岛检查石换下一颗"}
+		if next == 13 {
+			action = "交石领奖"
+			a.Materials[0] = "交出最后一颗萨岛检查石，领取宠物和物品"
+		}
+	}
+	a.Title += " · " + action
+	dest := fmt.Sprintf("%s（地图 %d，%d,%d）", s.area, s.floor, s.x, s.y)
+	a.Purpose = "单站执行。请先到" + dest + "所在地图，自动走到检查点。跨图请另选带路。"
+	a.Steps = []string{"前往" + dest, action}
+	switch {
+	case e.floor != s.floor:
+		a.Reason = "请先到" + dest
+	case e.party != nil:
+		a.Reason = "请单人参加萨岛环岛"
+	// Later exchanges consume the single held stone before giving one item.
+	case next == 0 && w.freeBagSlots(e) < 1:
+		a.Reason = "请留一个道具空位"
+	case next == 13 && e.pets.freeCount() < 1:
+		a.Reason = "领奖前请留一个宠物空位"
+	}
+	return a
+}
+
+func (w *World) stepSOT(e *entity, t *playerAssistTask) {
+	a := w.sotEntry(e)
+	if a.ID != t.start.ID || a.Reason != "" {
+		w.finishPlayerAssistTask(e, "stopped", "请重新检查萨岛分线和检查石。"+a.Reason)
+		return
+	}
+	b, next := sotProgress(e)
+	s := sotStops[b][next]
+	route := activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: "sainasu/event/oev_" + s.key}
+	goal := aiWaypoint{x: s.x, y: s.y, radius: 1}
+	// A reconnect can place the player on the checker. Native dialogue
+	// requires a distinct tile, even when the NPC is walkable.
+	if e.x == s.x && e.y == s.y {
+		for _, delta := range MOVE {
+			x, y := s.x+delta[0], s.y+delta[1]
+			if w.aiWalkable(e.floor, x, y) {
+				w.walkPlayerAssistRoute(e, t, route, aiWaypoint{x: x, y: y})
+				return
+			}
+		}
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "请走到萨岛检查员旁边再继续")
+		return
+	}
+	if !goal.reached(e.x, e.y) {
+		w.walkPlayerAssistRoute(e, t, route, goal)
+		return
+	}
+	n := w.residentActivityNPC(route)
+	if n == nil {
+		w.finishPlayerAssistTask(e, "stopped", "找不到对应萨岛检查员")
+		return
+	}
+	before := e.pets.freeCount()
+	w.exchangeIslandStop(e, t, n, route, s.answer, next == 0)
+	branch, after := sotProgress(e)
+	if next == 13 && after == 0 && e.pets.freeCount() == before-1 {
+		w.finishPlayerAssistTask(e, "done", "萨岛环岛十二站领奖完成")
+		return
+	}
+	if next == 13 || branch != b || after != next+1 {
+		w.finishPlayerAssistTask(e, "stopped", "萨岛检查石未按预期更换，请检查对话条件")
+		return
+	}
+	dest := sotStops[b][after]
+	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成本站。下一站去%s（地图 %d，%d,%d），刷新脚本按检查石继续", dest.area, dest.floor, dest.x, dest.y))
+}
+
+// Resume a held stone locally. Do not enroll a resident until the whole
+// cross-map journey can be planned, or send it across the open island.
+func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
+	if !w.residentIslandQuestReady(e) || residentHasFreight(e) {
+		return proto.AssistScript{}, 0
+	}
+	b, next := sotProgress(e)
+	if next <= 0 {
+		return proto.AssistScript{}, 0
+	}
+	stop := sotStops[b][next]
+	if e.floor != stop.floor || max(abs(e.x-stop.x), abs(e.y-stop.y)) > 30 {
+		return proto.AssistScript{}, 0
+	}
+	a := w.sotEntry(e)
+	r := e.aiActor.resident
+	if a.Reason != "" || r.lastScript == a.ID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: a.ID}) {
+		return proto.AssistScript{}, 0
+	}
+	return a, 5.5
+}

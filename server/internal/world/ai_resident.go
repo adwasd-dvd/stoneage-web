@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"sa/server/internal/data"
@@ -901,6 +902,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == haroID {
 			a, v := w.residentHaro(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: haroID, ConfirmTicket: a.Ticket != "", ConfirmItems: a.MaterialIDs}, a.Title, nil)
+		}
+		if strings.HasPrefix(bid.Quest, sotPrefix) {
+			a, v := w.residentSOT(e)
+			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
 		if bid.Quest == jotA || bid.Quest == jotB {
 			return w.startResidentJOT(e, bid.Quest)

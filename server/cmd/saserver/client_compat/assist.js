@@ -515,7 +515,16 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
 // Original packs mostly supply walks. Native replacements can finish a whole
 // quest or a single step, even when they share the same version folder.
+const sotLines = [
+  ["C", ["s2-3bb8e4bc7e27", "s2-3bb8e4bc7e27-p230", "s2-3bb8e4bc7e27-p570", "s2-a9c9f7b8e829", "s2-a9c9f7b8e829-p2342"]],
+  ["D", ["s2-d920df65e05f-p771", "s2-43788513dec5", "s2-d920df65e05f-p1048", "s2-43788513dec5-p1015", "s2-43788513dec5-p1437"]]
+].map(([line, routes]) => ({
+  title: "萨岛环岛 SOT-" + line, aliases: "萨伊那斯 检查石", ordered: true, routes,
+  parts: Array.from({ length: 15 }, (_, i) => "quest:sot-" + line + "-" + (i - 1)),
+  hint: "按角色分线和检查石显示当前单段。到对应地图后可执行本站，完成后刷新。带路只覆盖部分站点，不代答。持石回报名柜台会询问退赛。"
+}));
 const versionRoles = new Map([
+  ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
   ["quest:jiajia-mouse", "目标"],
@@ -554,6 +563,7 @@ function classicWalkLabel(id) {
   return gate ? "强恩一族 · " + gate[0] + "（山贼守卫）" : goayaMail.get(id);
 }
 const taskGroups = [
+  ...sotLines,
   { title: "水田家送信", main: "quest:marju-mail", aliases: "马祖 邮寄物 卡伊特 切绳石", ordered: true,
     mainHint: "50 级起，单人从霍特尔村出发，备萨村和霍特尔村羽毛各一张。选目标可接信、穿过迷宫、找卡伊特换切绳石，再回村找马祖领一件随机武器。单选带路只到站。",
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
