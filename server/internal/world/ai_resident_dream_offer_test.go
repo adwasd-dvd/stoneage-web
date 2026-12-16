@@ -129,6 +129,23 @@ func TestDreamResidentOffer(t *testing.T) {
 							return
 						}
 						*now = time.Unix(saEra+int64(open), 0)
+						if !w.takeItems(e, []itemNeed{{ID: 2603, N: 1}}, false) || w.hasItem(e, 2603) {
+							t.Error("could not remove the light while parked")
+							return
+						}
+						if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || r.sharedAssistHandback.gate != run {
+							t.Error("lost the parked walk or resumed without the light")
+							return
+						}
+						w.giveDrops(e, []int{2603}, nil)
+						mp := e.char.MP
+						_, maxMP := w.maxHPMP(e)
+						e.char.MP = (maxMP+1)/2 - 1
+						if !w.hasItem(e, 2603) || w.stepResidentSharedAssist(e) || r.sharedAssist != nil || r.sharedAssistHandback.gate != run {
+							t.Error("expected the restored light and a parked walk below half MP")
+							return
+						}
+						e.char.MP = mp
 						hp := e.char.HP
 						e.char.HP = 1
 						if w.stepResidentSharedAssist(e) {
