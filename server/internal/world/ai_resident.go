@@ -897,6 +897,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == shinzoQuest {
 			return w.stepShinzo(e)
 		}
+		if bid.Quest == sealHuntQuest {
+			return w.stepSealHunt(e)
+		}
 		if bid.Quest == sealQuest {
 			return w.stepSealApproach(e)
 		}

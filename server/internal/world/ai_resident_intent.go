@@ -338,6 +338,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 		}
 	}
+	if bestQuest.value < 5 && w.sealHuntReady(e) {
+		bestQuestID = sealHuntQuest
+		bestQuest = residentChoice{"quest", "封印之间 · 收集材料与穿戴灵力护铠", 5}
+	}
 	if bestQuest.value < 5 && w.sealApproachReady(e) {
 		bestQuestID = sealQuest
 		bestQuest = residentChoice{"quest", "封印之间 · 前往精灵王大厅", 5}

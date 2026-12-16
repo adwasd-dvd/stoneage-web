@@ -2427,7 +2427,7 @@ test("catalog finds ticket, hand-in and missing item names without indexing shop
 });
 
 test("seal maze directions stay separate from the pool and story gate", () => {
-  const ids = ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828", "s2-2854421f3e55", "s2-e40d2567176b"];
+  const ids = ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828", "s2-2854421f3e55", "seal-water", "seal-fire", "seal-wind", "s2-e40d2567176b"];
   const seal = list => taskChoices(list.map(id => ({ id, native: true }))).find(g => g.title === "封印之间");
   const group = seal([...ids].reverse());
   assert.deepEqual([...group.choices.keys()], ids);
