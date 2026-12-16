@@ -109,3 +109,60 @@ func TestResidentAbuChecksLoyaltyBeforePayingForStorage(t *testing.T) {
 		t.Fatal("panic in backup storage check")
 	}
 }
+
+func TestResidentAbuBackupLoyaltyCutoffs(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
+		e.char.Level, e.char.HP = 55, -1
+		e.inv = &inventory{}
+		for _, tc := range []struct {
+			charm, loyalty    int
+			first, additional bool
+		}{
+			{16, 19, false, false},
+			{17, 20, true, false},
+			{37, 44, true, false},
+			{38, 45, true, true},
+		} {
+			e.char.Charm = tc.charm
+			e.pets = &petBag{Battle: -1, Ride: -1}
+			candidate := petFromFighter(enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0)), e.char.ID)
+			if got := w.petLoyalty(e, candidate); got != tc.loyalty {
+				t.Errorf("charm %d: loyalty %d, want %d", tc.charm, got, tc.loyalty)
+				continue
+			}
+			if got := w.residentBackupProspectFits(e, candidate, 0); got != tc.first {
+				t.Errorf("loyalty %d: first recruit accepted = %t", tc.loyalty, got)
+			}
+			if !tc.first {
+				continue
+			}
+			current := *candidate
+			e.pets.Pets[0], e.pets.Battle = &current, 0
+			if got := w.residentNeedsReplacementPet(e); got != (tc.loyalty < 45) {
+				t.Errorf("loyalty %d: replacement needed = %t", tc.loyalty, got)
+			}
+			// Keep the existing pet usable but below the reliable cutoff so
+			// the replacement path is still open for a loyalty-45 prospect.
+			if tc.loyalty == 45 {
+				current.VariableAI -= 100
+			}
+			if !w.residentNeedsReplacementPet(e) || !w.residentHasBackup(e, 20) {
+				t.Errorf("loyalty %d: expected a usable but unreliable incumbent", tc.loyalty)
+				continue
+			}
+			if got := w.residentBackupProspectFits(e, candidate, 0); got != tc.additional {
+				t.Errorf("loyalty %d: additional prospect accepted = %t", tc.loyalty, got)
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in loyalty cutoff test")
+	}
+}
