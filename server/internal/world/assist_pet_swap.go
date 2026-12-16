@@ -124,6 +124,10 @@ func (w *World) assistPetSwap(e *entity) *petSwapState {
 // pet may fight an area well above it; that is the point (#652).
 func (w *World) residentLevelsPet(e *entity, pet *Pet) bool {
 	r := e.aiActor.resident
+	if d := r.doctorTraining; d != nil && d.atCamp && pet == d.pet && w.game.Battle != nil &&
+		w.doctorAtCamp(e, w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
+		return true
+	}
 	return pet != nil && (pet == r.practicePet ||
 		pet == r.abuPracticePet && r.abuPracticeTarget > pet.Level && w.now().Before(r.abuPracticeRouteUntil))
 }

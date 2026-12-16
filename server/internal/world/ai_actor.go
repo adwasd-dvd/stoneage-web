@@ -1293,6 +1293,9 @@ func (w *World) aiBattleCommands(e *entity) {
 		// let the normal healing-skill check below decide when to intervene.
 		trainee := p.resident != nil && p.resident.script != nil &&
 			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
+		if adaptivePvE && ft.room.npc == nil && ft.room.onEnd == nil && e.party == nil && w.doctorAtCamp(e, ft.room.practiceArea) {
+			trainee = true
+		}
 		// If the hunter kills the adult first, a queued ordinary attack
 		// would be redirected to the remaining capture target.
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&

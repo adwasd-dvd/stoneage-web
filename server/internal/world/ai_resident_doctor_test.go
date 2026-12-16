@@ -3,22 +3,37 @@ package world
 import (
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
 func TestResidentDoctor(t *testing.T) {
-	for _, mode := range []string{"complete", "reload", "wrong-reward"} {
+	for _, mode := range []string{"journey", "guards", "complete", "reload", "wrong-reward"} {
 		t.Run(mode, func(t *testing.T) { replayResidentDoctor(t, mode) })
 	}
 }
 func replayResidentDoctor(t *testing.T, mode string) {
 	g := testWorldGame(t)
+	if mode == "journey" || mode == "guards" {
+		if os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") == "" || os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+			t.Skip("requires fishing pack and original script library")
+		}
+		var err error
+		g, err = data.Load(os.Getenv("STONEAGE_TEST_DATA"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = g.ApplyFishingArea(os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+	}
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "doctor.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +56,18 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		w.Rules.ShareExp = true
 		e.char.Level, e.char.Charm = 120, 100
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 100, 200, 100
+		if mode == "journey" || mode == "guards" {
+			if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+				t.Fatal(err)
+			}
+			e.char.Gold = 10000
+			if mode == "guards" {
+				e.char.Gold = 4000
+			}
+			w.addItem(e.inv, w.newItem(g.Items[13062]))
+			w.itemsChanged(e)
+			w.Rules.DropRate = .000001
+		}
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		if w.startResidentDoctor(e) {
 			t.Error("missing first assignment")
@@ -155,19 +182,84 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			t.Error("unprotected")
 			return
 		}
-		// Training and the return journey are separately replayed.
-		w.placeOnFloor(e, 11006, 11, 12, 0)
-		now = now.Add(time.Hour)
-		if w.startResidentDoctor(e) {
-			t.Error("too young")
+		if mode == "guards" {
+			if e.floor != 200 || r.doctorTraining != nil || w.doctorFeather(e) < 0 || e.char.Gold != 4000 || w.startResidentDoctor(e) {
+				t.Fatal("spent the treatment reserve")
+			}
+			e.char.Gold = 10000
+			if !w.startResidentDoctor(e) {
+				t.Fatal("did not start after funding")
+			}
+			copy := *p
+			e.pets.Pets[slot] = &copy
+			if !w.stepDoctorTraining(e) || r.doctorTraining != nil || e.char.Gold != 10000 || e.pets.Pets[slot] != &copy {
+				t.Fatal("bought supplies after replacement")
+			}
+			e.pets.Pets[slot] = p
+			w.placeOnFloor(e, 10001, 35, 10, 0)
+			if !w.requestPetState(e, slot, "battle") {
+				t.Fatal("practice battle slot")
+			}
+			r.doctorTraining = &doctorTraining{pet: p, slot: slot, leg: 7, level: p.Level, exp: p.Exp, dry: 7, atCamp: true, until: now.Add(time.Hour)}
+			if !w.doctorAtCamp(e, g.Battle.AreaAt(e.floor, e.x, e.y)) {
+				t.Fatal("missing camp")
+			}
+			if !w.stepDoctorTraining(e) || r.doctorTraining != nil || e.fight != nil || e.pets.Battle == slot || e.pets.Pets[slot] != p {
+				t.Fatal("stalled practice continued")
+			}
 			return
 		}
-		p.Level = 16
-		if w.residentBabyForPractice(e) != slot {
-			t.Error("practice stopped at level 16")
+		if mode == "journey" {
+			if r.doctorTraining == nil {
+				t.Fatal("capture did not hand off to practice")
+			}
+			w.EnableResidentPetSwap()
+			fights, camps := 0, 0
+			for range 20000 {
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				ft := e.fight
+				if d := r.doctorTraining; d != nil && d.atCamp {
+					if ft != nil && ft.pet != slot {
+						t.Fatal("substituted trainee")
+					}
+					if ft == nil && p.Level >= doctorTrail[d.leg].level && camps < 3 && p.Level >= []int{20, 25, 30}[camps] {
+						camps++
+						t.Log("camp", e.floor, fights, p.Level, p.Exp, w.countItem(e, 1501))
+					}
+				}
+				if ft == nil && r.sharedAssist == nil && r.doctorTraining == nil {
+					break
+				}
+				w.stepAIActors(now, true, false, false)
+				w.tickConfiguredFieldRecovery()
+				w.tickPlayerAssistTasks()
+				if ft != nil && e.fight == nil {
+					fights++
+				}
+			}
+			t.Log("journey", e.floor, e.x, e.y, e.char.Gold, fights, p.Level, p.Exp, p.HP, w.countItem(e, 1501), e.aiActor.goal)
+			if p.Level < 30 || e.floor != 11006 || (e.char.Gold != 6000 && e.char.Gold != 2000) || camps != 3 || fights == 0 || !e.eventDone(16) || e.pets.Pets[other] != old || r.doctorPet != nil {
+				t.Error("journey incomplete")
+				return
+			}
+			w.saveAIActor(e)
 			return
+		} else {
+			// Training and the return journey are separately replayed.
+			w.placeOnFloor(e, 11006, 11, 12, 0)
+			now = now.Add(time.Hour)
+			if w.startResidentDoctor(e) {
+				t.Error("too young")
+				return
+			}
+			p.Level = 16
+			if w.residentBabyForPractice(e) != slot {
+				t.Error("practice stopped at level 16")
+				return
+			}
+			p.Level = 30
 		}
-		p.Level = 30
 		clone := *p
 		e.pets.Pets[slot] = &clone
 		if w.startResidentDoctor(e) || e.eventDone(16) {
@@ -215,7 +307,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		}
 		w.saveAIActor(e)
 	}()
-	if t.Failed() || mode == "wrong-reward" {
+	if t.Failed() || mode == "guards" || mode == "wrong-reward" {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
@@ -230,7 +322,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 	next.EnableAIResidentExpeditions()
 	profile := next.aiActors.profiles[aiCompanionProfiles]
 	e := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
-	if e.pets.freeCount() != 0 || e.floor != 11006 || e.aiActor.resident.doctorPet != nil || next.startResidentDoctor(e) {
+	if (mode != "journey" && e.pets.freeCount() != 0) || e.floor != 11006 || e.aiActor.resident.doctorPet != nil || next.startResidentDoctor(e) {
 		t.Fatal("unauthorized restart")
 	}
 	count, rewards := 0, 0
@@ -247,7 +339,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			}
 		}
 	}
-	done := mode == "complete"
+	done := mode == "complete" || mode == "journey"
 	if e.eventDone(16) != done || e.eventNow(16) == done || count != 2-boolInt(done) || rewards != boolInt(done) {
 		t.Errorf("reload done=%t target=%d reward=%d", e.eventDone(16), count, rewards)
 	}
