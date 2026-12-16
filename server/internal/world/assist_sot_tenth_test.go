@@ -16,7 +16,7 @@ func TestSOTDTenth(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, mode := range []string{"walk", "flight", "group"} {
+	for _, mode := range []string{"walk", "flight", "group", "skip"} {
 		t.Run(mode, func(t *testing.T) {
 			game := *testWorldGame(t)
 			game.Warps = maps.Clone(game.Warps)
@@ -113,11 +113,20 @@ func TestSOTDTenth(t *testing.T) {
 					reject(proto.AssistTaskControl{ID: sotMarinaPurchase, ConfirmGold: true, GoldLimit: 1999})
 					reject(proto.AssistTaskControl{ID: sotReturnPurchase, ConfirmGold: true, GoldLimit: 2000})
 					buy := proto.AssistTaskControl{ID: sotMarinaPurchase, ConfirmGold: true, GoldLimit: 2000}
-					if !strings.Contains(w.sotEntry(e).Reason, "补购") || !run(buy) || countItem(e, 13062) != 1 || e.char.Gold != 3000 || e.x != 67 || e.y != 63 {
-						t.Errorf("buy %+v", w.sotEntry(e))
-						return
+					if mode == "skip" {
+						e.char.Gold = 1999
+						if a := w.sotEntry(e); !strings.Contains(a.Reason, "玛丽娜丝") || strings.Contains(a.Reason, "萨村") || w.sotReturnEntry(e).ID != "" {
+							t.Errorf("unaffordable %+v", a)
+							return
+						}
+						reject(buy)
+					} else {
+						if !strings.Contains(w.sotEntry(e).Reason, "补购") || !run(buy) || countItem(e, 13062) != 1 || e.char.Gold != 3000 || e.x != 67 || e.y != 63 {
+							t.Errorf("buy %+v", w.sotEntry(e))
+							return
+						}
+						reject(buy)
 					}
-					reject(buy)
 					route = sotDMarina
 					want[1] = 2000
 				}
@@ -137,7 +146,11 @@ func TestSOTDTenth(t *testing.T) {
 			w.Do(func() {
 				e := w.players[id]
 				checkSOTCaveSave(t, w, e, 10)
-				if e.char.Gold != 5000-2000*boolInt(mode != "walk") || countItem(e, 13042) != boolInt(mode != "group") || countItem(e, 13062) != 1 {
+				wantGold := 5000 - 2000*boolInt(mode != "walk")
+				if mode == "skip" {
+					wantGold = 1999
+				}
+				if e.char.Gold != wantGold || countItem(e, 13042) != boolInt(mode != "group") || countItem(e, 13062) != boolInt(mode != "skip") {
 					t.Error("cost after reload")
 				}
 			})

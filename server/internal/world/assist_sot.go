@@ -274,7 +274,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		if w.sotReturnOffer(e).shop != nil {
 			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
 		} else {
-			a.Reason += "建议先备好回萨村的羽毛。"
+			a.Reason += "建议先备好回" + sotShop(next).village + "的羽毛。"
 		}
 	}
 	return a

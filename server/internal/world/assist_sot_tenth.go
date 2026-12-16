@@ -45,7 +45,7 @@ func (w *World) sotAbuWalk(e *entity) proto.AssistScript {
 	}
 	id, title, goal := sotTenthQuest, "第九站步行到第十站", aiWaypoint{x: 30, y: 5}
 	if e.floor == 2000 {
-		id, title, goal = sotMarinaQuest, "渔村到第十站", aiWaypoint{x: 70, y: 60}
+		id, title, goal = sotMarinaQuest, "渔村到第十站", aiWaypoint{x: 76, y: 65}
 	} else if !nearSOT(e, sotStops[1][9], 12) {
 		return proto.AssistScript{}
 	}
