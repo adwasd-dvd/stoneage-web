@@ -81,7 +81,7 @@ func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 	if slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return nil
 	}
-	if isResident(e) && (reservedZooItem(e, e.inv[slot].ID) || mailHandIn(e.inv[slot].ID) || mengReserved(e, e.inv[slot].ID) || mineReserved(e.inv[slot].ID) || cedarReserved(e.inv[slot].ID) || dragonReserved(e.inv[slot].ID) || gemReserved(e.inv[slot].ID) || compassGem(e.inv[slot].ID) || sadonReserved(e, e.inv[slot].ID) || rexReserved(e.inv[slot].ID) || garunaReserved(e, e.inv[slot])) {
+	if isResident(e) && (reservedZooItem(e, e.inv[slot].ID) || mailHandIn(e.inv[slot].ID) || antelopeReserved(e, e.inv[slot].ID) || mengReserved(e, e.inv[slot].ID) || mineReserved(e.inv[slot].ID) || cedarReserved(e.inv[slot].ID) || dragonReserved(e.inv[slot].ID) || gemReserved(e.inv[slot].ID) || compassGem(e.inv[slot].ID) || sadonReserved(e, e.inv[slot].ID) || rexReserved(e.inv[slot].ID) || garunaReserved(e, e.inv[slot])) {
 		return nil
 	}
 	d := w.itemDef(e.inv[slot])

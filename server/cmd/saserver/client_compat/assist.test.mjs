@@ -3684,6 +3684,29 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
   }
 });
 
+test("Golden antelope confirms flights, eye and mirror plus a separate purchase, retaining manual walks", t => {
+  const row = { id: "quest:golden-antelope", title: "黄金羚羊", category: "任务", native: true,
+    materials: ["福村单人羽毛", "达那单人羽毛", "真实之眼", "福村单人羽毛", "心性之镜"], materialIDs: [13065, 13067, 2548, 13065, 2547], goldBudget: 6000 };
+  const walks = ["antelope-dana-manager", "antelope-tree"];
+  const group = taskChoices([row, ...walks.map(id => ({ id, title: id, category: "任务", native: true }))]).find(g => g.title === row.title);
+  assert.equal(group.target, row.id);
+  assert.ok(walks.every(id => group.choices.has(id)));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let remaining = 1;
+  const prompts = withConfirm(t, () => remaining-- > 0);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /真实之眼.*心性之镜/);
+  assert.match(prompts[1], /单人羽毛.*6000/);
+  remaining = 3;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[13065, 13067, 2548, 13065, 2547], 6000], [[13065, 13067, 2548, 13065, 2547], 0]]);
+  assert.equal(prompts.length, 5);
+});
+
 test("Meng cave confirms feathers and stones plus a separate purchase, retaining manual walks", t => {
   const row = { id: "quest:meng-cave", title: "梦德洞窟", category: "任务", native: true,
     materials: ["霍特尔全队羽毛", "霍特尔保护石"], materialIDs: [13052, 2419], goldBudget: 7500 };
@@ -3794,7 +3817,7 @@ test("Cedar bracelet spends a permit only with separate consent", t => {
 });
 
 test("1.82 folder distinguishes the permit hand-in and native goals from walks", () => {
-  const ids = ["quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
+  const ids = ["quest:golden-antelope", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
     "quest:garuna-bon", "quest:ranch-blue", "quest:sadon", "quest:jan-family", "quest:goaya-mail"];
   const rows = [...ids, "dragon-flute", "quest:compass-prize"].map(id =>
     ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));

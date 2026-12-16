@@ -32,6 +32,10 @@ func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.S
 		return programs
 	}
 	add := w.classicWalkBuilder(&programs, "黄金羚羊 · ", "脚本2 黄金羚羊，达那至吉鲁采石场原生出口")
+	antelopeWalkPoints(add)
+	return programs
+}
+func antelopeWalkPoints(add func(string, string, int, []classicWalkPoint)) {
 	add(antelopeManager, "① 达那到采石所管理人", 5106, []classicWalkPoint{
 		{19, 37, 0}, {17, 49, 5100},
 		{26, 33, 0}, {46, 37, 0}, {50, 38, 300},
@@ -79,7 +83,6 @@ func (w *World) withAntelopeWalks(programs []*activities.Script) []*activities.S
 	})
 	// Both visits start at Ford. Skip the optional detour to the feather shop.
 	add(antelopeElder, "福村到库伊老爷爷（借镜或还镜）", 5000, fordToKui())
-	return programs
 }
 
 func (w *World) describeAntelope(e *entity, entry *proto.AssistScript) {
