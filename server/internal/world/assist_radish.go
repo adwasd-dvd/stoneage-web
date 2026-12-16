@@ -19,8 +19,15 @@ const (
 )
 
 func (w *World) radishEntry(e *entity) proto.AssistScript {
-	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
-		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。" + w.sigPreparation(e),
+	reason, progress := w.radishGap(e), ""
+	if reason != "" {
+		progress = "挖白萝卜 · 准备条件"
+		if cp := e.assistOffer; cp != nil && cp.Program == radishID && cp.Step == 3 && w.hasWhiteRadish(e) {
+			progress = "已挖取，点「继续」返回园丁身边，无需重挖"
+		}
+	}
+	return proto.AssistScript{ID: radishID, Reason: reason, Progress: progress, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
+		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。只挖一次，品质随机。园丁兑换需要 19703，普通白萝卜（19702）不能替代。返回园丁身边后保留铲子和萝卜。" + w.sigPreparation(e),
 		Steps:   []string{"缺铲子时按园丁当前位置借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定", "返回园丁身边，自行决定是否对话"}}
 }
 

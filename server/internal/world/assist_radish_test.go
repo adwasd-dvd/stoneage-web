@@ -42,6 +42,9 @@ func TestEdenRadish(t *testing.T) {
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 					gold := e.char.Gold
 					cmd := proto.AssistTaskControl{ID: radishID}
+					if row := w.radishEntry(e); row.Progress == "" || !strings.Contains(row.Reason, "委托") {
+						t.Errorf("missing quest shown as ready: %+v", row)
+					}
 					if task, _ := w.startAssistTask(e, cmd); task != nil {
 						t.Error("started without quest")
 						return
@@ -50,6 +53,9 @@ func TestEdenRadish(t *testing.T) {
 					e.setEventDone(81)
 					e.setEventNow(82)
 					e.setEventNow(83)
+					if row := w.radishEntry(e); row.Reason != "" || row.Progress != "" {
+						t.Errorf("ready dig: %+v", row)
+					}
 					if at[0] == 184 {
 						w.addItem(e.inv, w.newItem(g.Items[gardenerShovel]))
 					}
@@ -105,6 +111,9 @@ func TestEdenRadish(t *testing.T) {
 							}
 							w.finishPlayerAssistTask(e, "stopped", "test reconnect")
 							e.assistOffer = cp
+							if row := w.radishEntry(e); row.Reason == "" || !strings.Contains(row.Progress, "继续") {
+								t.Errorf("return checkpoint: %+v", row)
+							}
 							if normal, _ := w.startAssistTask(e, cmd); normal != nil || e.assistOffer != cp {
 								t.Error("ordinary start borrowed return checkpoint")
 								return
@@ -557,4 +566,34 @@ func TestEdenRadishTradeReservation(t *testing.T) {
 			t.Error("red radish permanently reserved")
 		}
 	})
+}
+
+func TestEdenRadishCatalogSpace(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "radish-bag", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventNow(83)
+		for i := data.EquipSlots; i < len(e.inv)-1; i++ {
+			e.inv[i] = w.newItem(g.Items[12093])
+		}
+		if a := w.radishEntry(e); a.Progress == "" || !strings.Contains(a.Reason, "两个背包空位") {
+			t.Errorf("one empty slot without shovel: %+v", a)
+		}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[gardenerShovel])
+		if a := w.radishEntry(e); a.Progress != "" || a.Reason != "" {
+			t.Errorf("one empty slot with shovel: %+v", a)
+		}
+		e.inv[len(e.inv)-1] = w.newItem(g.Items[12093])
+		if a := w.radishEntry(e); a.Progress == "" || !strings.Contains(a.Reason, "一个背包空位") {
+			t.Errorf("full: %+v", a)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }

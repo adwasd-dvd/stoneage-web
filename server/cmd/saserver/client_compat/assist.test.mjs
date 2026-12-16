@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { manualGateHint, rebirthChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { manualGateHint, rebirthChoices, relatedScriptChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -2449,6 +2449,35 @@ test("zoo radish is an optional task, never an automatic follow-up to a walk", (
   const version = groups.find(g => g.title === "3.0 任务");
   assert.equal(version.choices.get(id), "单段");
   assert.doesNotMatch(version.label + version.hint, /带路/);
+});
+
+test("gardener links are navigation only and dig rechecks space on submission", t => {
+  const dig = { id: "quest:eden-white-radish", native: true, title: "借铲子挖一次白萝卜" };
+  const trade = { id: "quest:eden-radish-trade", native: true, title: "园丁兑换" };
+  const rows = [dig, trade];
+  assert.deepEqual(relatedScriptChoices(dig.id, rows).map(x => x.target), [trade.id]);
+  assert.deepEqual(relatedScriptChoices(trade.id, rows).map(x => x.target), [dig.id]);
+  assert.deepEqual(relatedScriptChoices(trade.id, [trade]), []);
+  assert.deepEqual(relatedScriptChoices(dig.id, [dig, { ...trade, native: false }]), []);
+  const { assist } = harness();
+  const checks = catalogChecks(t, assist, dig);
+  const sent = [], warnings = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const old = globalThis.alert;
+  globalThis.alert = text => warnings.push(text);
+  t.after(() => { globalThis.alert = old; });
+  const blocked = { ...dig, reason: "需要两个背包空位", progress: "挖白萝卜 · 准备条件" };
+  assert.ok(catalogListed(blocked, false));
+  assist.submitNative(dig);
+  assert.equal(checks.length, 1);
+  assist.setCatalog([blocked, trade], [], checks[0]);
+  assert.match(warnings[0], /两个背包空位/);
+  assert.equal(sent.length, 0);
+  const prompts = withConfirm(t, () => true);
+  assist.submitNative(blocked);
+  assist.setCatalog(rows, [], checks[1]);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(sent.map(cmd => cmd.id), [dig.id]);
 });
 
 test("a rejected radish start keeps the return offer until a run actually starts", () => {
