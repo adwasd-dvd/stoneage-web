@@ -174,6 +174,11 @@ func checkKatanRite(t *testing.T, w *World, e *entity) {
 	if !w.deferRiteForKatan(&probe, "adult-rite") || w.deferRiteForKatan(&probe, "five-brothers") {
 		t.Fatal("only an unstarted rite should wait")
 	}
+	probe.floor, probe.x, probe.y = fishingOutskirts, 114, 662
+	program := w.aiActors.activityScripts["adult-rite"]
+	if program == nil || w.runResidentScoredAction(&probe, residentBid{Goal: "quest", Quest: "adult-rite", Script: program.ID}) || probe.aiActor.resident.script != nil {
+		t.Fatal("scored rite displaced the trainee")
+	}
 	probe.setEventNow(4)
 	if w.deferRiteForKatan(&probe, "adult-rite") {
 		t.Fatal("interrupted an active rite")

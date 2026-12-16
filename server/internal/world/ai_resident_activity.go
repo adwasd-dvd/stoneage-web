@@ -423,9 +423,6 @@ func (w *World) leaveResidentAdultRite(e *entity) bool {
 }
 
 func (w *World) pursueResidentActivity(e *entity, id string) bool {
-	if w.deferRiteForKatan(e, id) {
-		return false
-	}
 	r := e.aiActor.resident
 	if r.returning || e.busy() || w.now().Before(r.nextPetQuest) {
 		return false
@@ -434,7 +431,7 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		if id == "" && p.ID == "dream-light" {
 			continue
 		}
-		if id != "" && p.ID != id || !residentCanRunActivityWithParty(e, p.ID) {
+		if id != "" && p.ID != id || w.deferRiteForKatan(e, p.ID) || !residentCanRunActivityWithParty(e, p.ID) {
 			continue
 		}
 		if w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[p.ID]) {
@@ -487,6 +484,11 @@ func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities
 }
 
 func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
+	// Also gate ranked scripts before they claim the resident. Once running,
+	// a script owns its steps and the resident is no longer a free trainee.
+	if w.deferRiteForKatan(e, plan.ID) {
+		return activities.Step{}, false
+	}
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
 		step.Blocked = w.characterRebirthQualification(e)
