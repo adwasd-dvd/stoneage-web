@@ -169,6 +169,7 @@ type aiResident struct {
 	script                                       *residentScriptRun
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	captureStorage                               *captureStorageTrip
+	startingTransfer                             *residentTransfer
 	sharedAssist                                 *residentSharedAssist
 	nextScriptHelp                               time.Time
 	sharedAssistHandback                         residentSharedAssistHandback

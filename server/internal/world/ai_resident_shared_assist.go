@@ -239,7 +239,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		w.closeResidentSharedAssist(e.aiActor, run, "未完成："+result.Detail)
 		return false
 	}
-	if result.Reason == assistReasonWarpTime && e.assistTask == run.task {
+	if result.Reason == assistReasonWarpTime && run.transferObjective == "" && e.assistTask == run.task {
 		w.parkResidentGate(e, run)
 		return false
 	}

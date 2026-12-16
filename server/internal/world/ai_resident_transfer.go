@@ -8,6 +8,7 @@ import (
 
 // A short-lived offer, never saved as permission to move in a later life.
 type residentTransfer struct {
+	gear        walkAccessory
 	owner       *entity
 	first, last *activities.Script
 	objective   string
@@ -101,7 +102,7 @@ func (w *World) residentTransferOffer(e *entity, state residentDecisionState) (*
 				}
 				value := w.residentQuestOpportunity(&after, quest, step, state).value / (1 + float64(len(first.Code)+len(last.Code))/500)
 				if value > score {
-					best = &residentTransfer{e, first, last, quest.ID, w.now().Add(30 * time.Second)}
+					best = &residentTransfer{owner: e, first: first, last: last, objective: quest.ID, until: w.now().Add(30 * time.Second)}
 					score = value
 				}
 			}
@@ -131,6 +132,11 @@ func (w *World) startResidentTransfer(e *entity, bid residentBid) bool {
 		mid.floor, mid.x, mid.y = d.floor, d.anchor.x, d.anchor.y
 		gear, _ = w.villageWalkGear(&mid, grant.last)
 	}
+	// ItemMoveLocked saves immediately, before the executor has a handle.
+	r := e.aiActor.resident
+	current.gear = gear
+	r.startingTransfer = current
+	defer func() { r.startingTransfer = nil }()
 	if gear.item != nil {
 		w.ItemMoveLocked(e, gear.from)
 		if e.inv[gear.to] != gear.item {
@@ -145,5 +151,23 @@ func (w *World) startResidentTransfer(e *entity, bid residentBid) bool {
 	run := e.aiActor.resident.sharedAssist
 	run.id, run.transferObjective, run.walkGear = grant.last.ID, grant.objective, gear
 	run.title = grant.first.Title + " → " + grant.last.Title
+	return true
+}
+
+// Called only during synchronous launch. The executor will still recheck
+// these conditions at the bridge; unconditional pauses remain manual.
+func (w *World) residentTransferPausesReady(e *entity, d *residentTrainingDestination) bool {
+	if d == nil || e.aiActor.resident == nil {
+		return false
+	}
+	g := e.aiActor.resident.startingTransfer
+	if g == nil || g.owner != e || d.program == nil || d.script == nil || len(d.program.Segments) != 2 || d.program.Segments[0] != g.first.ID || d.program.Segments[1] != g.last.ID {
+		return false
+	}
+	for _, step := range d.script.Steps {
+		if step.Action == activities.RoutePause && !w.assistPauseSatisfied(e, step.SkipPauseIfEquipped) {
+			return false
+		}
+	}
 	return true
 }
