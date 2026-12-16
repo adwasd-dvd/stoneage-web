@@ -82,13 +82,43 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 // Process totals on the world loop. These are overlapping stages, not
 // disjoint outcomes. A preview is a selection, never an execution.
 type ScriptHelpStats struct {
-	Requested uint64 `json:"requested"`
-	Valid     uint64 `json:"valid"`
-	Selected  uint64 `json:"selected"`
-	Executed  uint64 `json:"executed"`
-	Advanced  uint64 `json:"advanced"`
-	Timeout   uint64 `json:"timeout"`
-	Handback  uint64 `json:"handback"`
+	Guide     scriptGuideUsage `json:"guide,omitzero"`
+	Requested uint64           `json:"requested"`
+	Valid     uint64           `json:"valid"`
+	Selected  uint64           `json:"selected"`
+	Executed  uint64           `json:"executed"`
+	Advanced  uint64           `json:"advanced"`
+	Timeout   uint64           `json:"timeout"`
+	Handback  uint64           `json:"handback"`
+}
+
+// Exchange counts are a subset of guide counts. These describe the
+// context supplied with the request, never attribution to a particular hint.
+type scriptGuideUsage struct {
+	Requested         uint64 `json:"requested"`
+	Advanced          uint64 `json:"advanced"`
+	ExchangeRequested uint64 `json:"exchange_requested"`
+	ExchangeAdvanced  uint64 `json:"exchange_advanced"`
+}
+
+func (q *assistHelpRequest) recordRequest() {
+	q.stats.Requested++
+	if k := q.plan.QuestKnowledge; k != nil {
+		q.stats.Guide.Requested++
+		if k.PastExchange {
+			q.stats.Guide.ExchangeRequested++
+		}
+	}
+}
+
+func (q *assistHelpRequest) recordAdvance() {
+	q.stats.Advanced++
+	if k := q.plan.QuestKnowledge; k != nil {
+		q.stats.Guide.Advanced++
+		if k.PastExchange {
+			q.stats.Guide.ExchangeAdvanced++
+		}
+	}
 }
 
 // Resident skips are not requests, model failures or rescued steps.
@@ -439,7 +469,7 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		q.ledger = actor.resident.workLedger
 		actor.resident.nextScriptHelp = now.Add(4 * time.Minute)
 	}
-	q.stats.Requested++
+	q.recordRequest()
 	go func() {
 		defer func() { <-brain.decisions }()
 		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
@@ -690,7 +720,7 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 // the unresolved request back to its planner.
 func (s *assistHelpState) advance() {
 	if q := s.progress; q != nil {
-		q.stats.Advanced++
+		q.recordAdvance()
 		s.progress = nil
 		s.unresolved = nil
 	}
