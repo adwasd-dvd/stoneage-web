@@ -278,7 +278,8 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	w, _, g := setup(t)
+	w, db, g := setup(t)
+	var prize sotPrize
 	w.Do(func() {
 		e := arrivalHunter(t, w, arrivalTarget{floor: 10703, x: 42, y: 45})
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
@@ -415,7 +416,7 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 		}
 		w.chooseResidentIntent(e)
 		bid = residentSelectedBid(e.aiActor.resident.intent)
-		if bid.Quest != sotPrefix+"C-13" || !w.runResidentScoredAction(e, bid) || e.assistTask == nil {
+		if bid.Quest != sotPrefix+"C-13" || !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
 			t.Errorf("C13 choice %+v", bid)
 			return
 		}
@@ -424,9 +425,25 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 			t.Error("resident flight failed")
 			return
 		}
-		finishSOTPrize(t, w, e)
-
+		prize = finishSOTPrize(t, w, e)
+		w.saveAIActor(e)
 	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("resident claim failed")
+	}
+	flushSaves(w)
+	next := New(w.game, db, w.log, 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	a := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if e.floor != 1000 || countItem(e, 13061) != 0 || countItem(e, 2587) != 0 || countItem(e, prize.item) != 1 || e.pets.Pets[prize.slot] == nil || e.pets.Pets[prize.slot].EnemyID != prize.enemy {
+		t.Error("resident prize not persisted")
+	}
 	if w.Panics() != 0 {
 		t.Error("panic")
 	}
