@@ -176,6 +176,11 @@ func TestResidentGuardianFifthCaptureProgress(t *testing.T) {
 				t.Errorf("expected guardian index %d", i)
 				return
 			}
+			if i > 0 {
+				w.maintainAIActorMount(e)
+				e.pets.Battle = 0
+				p.goal = "前往转生守护兽出没处 · 走迷宫"
+			}
 			for tries := 0; tries < 12 && residentMissingRebirthGuardian(e) == want; tries++ {
 				var f *battle.Fighter
 				for _, id := range g.Battle.Groups[754].Enemies {

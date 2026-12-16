@@ -253,6 +253,7 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		if slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 			return false
 		}
+		w.restGuardianOffering(e)
 		// Guard orders are unreliable below the battle loyalty threshold.
 		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < 80 {
 			return false
@@ -325,4 +326,26 @@ func (w *World) residentGuardianTarget(e *entity, ft *fight) int {
 		}
 	}
 	return -1
+}
+
+// A fifth-rebirth offering can be auto-selected both between fights and
+// on entry. Leave it resting while the resident hunts the remaining types.
+func (w *World) restGuardianOffering(e *entity) {
+	if e.char.Trans != 4 || e.party != nil || !residentCampaignProfile(e) || e.aiActor.resident.script != nil ||
+		e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.returning || !w.residentSeeksRebirthGuardian(e) ||
+		!w.guardianAvailableHere(e) || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+		return
+	}
+	changed := false
+	if pet := w.petAt(e, e.pets.Ride); pet != nil && slices.Contains(transGuardians[:], pet.TempNo) {
+		w.dismount(e)
+		changed = true
+	}
+	if pet := w.petAt(e, e.pets.Battle); pet != nil && slices.Contains(transGuardians[:], pet.TempNo) {
+		e.pets.Battle = -1
+		changed = true
+	}
+	if changed {
+		w.publishPets(e)
+	}
 }
