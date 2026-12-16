@@ -1265,3 +1265,49 @@ func TestPlayerCaveCampaignShinkuFeatherList(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerCaveCampaignShinkuSpaceAdvice(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "fare-space", fishingVillage, 91, 90)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	for _, tc := range []struct {
+		tickets, flightStack, free, short int
+	}{
+		{0, 0, 3, 1}, {0, 0, 4, 0},
+		{2, 0, 1, 1}, {2, 0, 2, 0},
+		{3, 1, 1, 0}, {3, 2, 1, 1}, {3, 2, 2, 0},
+	} {
+		w.Do(func() {
+			e := w.players[int(c.ID)]
+			e.inv = &inventory{}
+			e.char.Level, e.char.Gold = 100, 23000
+			for _, event := range []int{4, 42, 39} {
+				e.setEventDone(event)
+			}
+			for i, floor := range []int{3300, 30502, 5106}[:tc.tickets] {
+				offer := w.residentFeatherOffer(e, fishingVillage, fmt.Sprintf("feather:%d", floor), 23000)
+				if offer.good.def == nil {
+					t.Errorf("no ticket for %d", floor)
+					return
+				}
+				item := w.newItem(offer.good.def)
+				if floor == 5106 {
+					item.Pile = tc.flightStack
+				}
+				e.inv[data.EquipSlots+i] = item
+			}
+			for i := data.EquipSlots + tc.tickets; i < data.ItemSlots-tc.free; i++ {
+				e.inv[i] = w.newItem(g.Items[1568])
+			}
+		})
+		for _, id := range []string{caveCampaignID, playerQuestPrefix + "shinku-cave"} {
+			entry := gapEntry(t, w, cl, int(c.ID), id)
+			if strings.Contains(entry.Progress, "建议出发前再腾") != (tc.short > 0) ||
+				tc.short > 0 && !strings.Contains(entry.Progress, fmt.Sprintf("再腾 %d 格", tc.short)) ||
+				len(entry.FillItems) != 3-tc.tickets || tc.tickets == 3 && entry.Reason != "" {
+				t.Errorf("%s %+v progress=%s reason=%s order=%v", id, tc, entry.Progress, entry.Reason, entry.FillItems)
+			}
+		}
+	}
+}
