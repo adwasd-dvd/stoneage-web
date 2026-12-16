@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -15,10 +16,11 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 		"capability_disabled", "cooldown_after_quote", "full_bag_after_quote",
 		"full_bag_after_dispatch", "short_after_dispatch", "gap_closed",
 		"gap_closed_after_dispatch", "last_slot_after_dispatch", "need_cleared",
+		"gap_closed_while_walking",
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
-			filledAfterDispatch := scenario == "gap_closed_after_dispatch" || scenario == "last_slot_after_dispatch"
+			filledAfterDispatch := scenario == "gap_closed_while_walking" || scenario == "gap_closed_after_dispatch" || scenario == "last_slot_after_dispatch"
 			failAfterDispatch := scenario == "reserve_after_dispatch" || scenario == "full_bag_after_dispatch" || scenario == "short_after_dispatch"
 			w.Do(func() {
 				e, _, p := ledgerResident(t, w, "on")
@@ -125,6 +127,22 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 					fillBag()
 					e.char.Gold = fact.Gold - 1
 					e.inv[data.ItemSlots-1] = w.newItem(w.game.Items[fact.ItemID])
+				case "gap_closed_while_walking":
+					floor, x, y := e.floor, e.x, e.y
+					now := w.now()
+					w.now = func() time.Time { return now }
+					for range 900 {
+						now = now.Add(time.Second)
+						w.stepResidentSharedAssist(e)
+						if e.floor != floor || e.x != x || e.y != y || r.sharedAssist == nil {
+							break
+						}
+					}
+					if (e.floor == floor && e.x == x && e.y == y) || r.sharedAssist == nil ||
+						e.char.Gold != before || e.inv.String() != bag {
+						t.Fatal("expected movement with a pending purchase")
+					}
+					fallthrough
 				case "gap_closed_after_dispatch":
 					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fact.ItemID])
 				case "full_bag_after_dispatch":
