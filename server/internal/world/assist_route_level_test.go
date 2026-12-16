@@ -76,6 +76,7 @@ func TestPlayerMaterialGateLevel(t *testing.T) {
 	w.Do(func() {
 		w.players[id].char.Level = 30
 		p.Category = "素材"
+		p.AutoMinLevel = 70
 		p.Contract.Requires = activities.ContractRequires{CharLevel: 65, Events: []int{4}, Gates: []string{"守人：LV>64&ENDEV=4"}}
 		delete(w.importedAssistRoutes, p.ID)
 		w.loadScript2AssistRoutes(w.assistPrograms)
@@ -88,14 +89,11 @@ func TestPlayerMaterialGateLevel(t *testing.T) {
 		}
 	}
 	check("此路线要求人物达到 65 级，当前 30 级，还需完成成人礼")
-	w.Do(func() { w.players[id].setEventDone(4) })
+	w.Do(func() { w.players[id].char.Level = 65 })
+	check("此路线要求先完成成人礼")
+	w.Do(func() { w.players[id].char.Level = 30; w.players[id].setEventDone(4) })
 	check("此路线要求人物达到 65 级，当前 30 级")
-	w.Do(func() {
-		w.players[id].char.Level = 65
-		p.AutoMinLevel = 70
-		delete(w.importedAssistRoutes, p.ID)
-		w.loadScript2AssistRoutes(w.assistPrograms)
-	})
+	w.Do(func() { w.players[id].char.Level = 65 })
 	entry := gapEntry(t, w, client, id, p.ID)
 	if !entry.StartAnyway || entry.Reason != "建议 70 级后使用" {
 		t.Fatalf("lost level advice: %+v", entry)
