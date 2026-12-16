@@ -86,15 +86,20 @@ func TestKatanFishResident(t *testing.T) {
 				t.Fatal("eligible fish offered for disposal")
 			}
 			e.pets.Pets[2].Level = 26
-			if w.residentPetSaleProtected(e, 2) {
+			if w.residentPetSaleProtected(e, 2) || w.katanTarget(e, p) == nil {
 				t.Fatal("overlevel fish is not accepted by Katan")
 			}
 			e.pets.Pets[2] = nil
-			spare := &Pet{TempNo: tc.temp, FreeName: "留用"}
+			spare := &Pet{TempNo: tc.temp, Level: 25, FreeName: "留用"}
 			e.pets.Pool = append(e.pets.Pool, spare)
 			if w.katanTarget(e, p) != nil {
 				t.Error("stored target ignored")
 			}
+			spare.EventPet = true
+			if w.katanTarget(e, p) == nil {
+				t.Error("event pet cannot fulfill ordinary PET=25")
+			}
+			spare.EventPet = false
 			e.pets.Pool = e.pets.Pool[:len(e.pets.Pool)-1]
 			e.pets.Pets[0] = spare
 			if w.katanTarget(e, p) != nil {
@@ -162,7 +167,7 @@ func TestKatanFishResident(t *testing.T) {
 						if !w.katanHuntValid(e, run) {
 							t.Error("valid arrival rejected")
 						}
-						e.pets.Pool = append(e.pets.Pool, &Pet{TempNo: k.temp})
+						e.pets.Pool = append(e.pets.Pool, &Pet{TempNo: k.temp, Level: 25})
 						if w.katanHuntValid(e, run) {
 							t.Error("duplicate allowed in combat")
 						}

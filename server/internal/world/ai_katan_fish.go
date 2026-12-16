@@ -16,6 +16,12 @@ type katanCatch struct {
 	temp, low, high, area int
 }
 
+// PET=25 accepts ordinary pets only. A higher-level fish or an event
+// pet can never meet that condition and must not block another catch.
+func katanProspect(p *Pet) bool {
+	return p != nil && p.TempNo >= 221 && p.TempNo <= 224 && !p.EventPet && p.Level >= 1 && p.Level <= 25
+}
+
 func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
 	if !w.katanWalks[p] || !e.eventNow(35) || e.eventDone(35) || !isResident(e) || e.aiActor.owner != nil ||
 		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || e.aiActor.commission.State == "accepted" ||
@@ -41,12 +47,12 @@ func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
 	// A renamed, protected or stored fish is still owned. Never replace
 	// it automatically or treat the display name as an identity.
 	for _, pet := range e.pets.Pets {
-		if pet != nil && pet.TempNo == j.temp {
+		if katanProspect(pet) && pet.TempNo == j.temp {
 			return nil
 		}
 	}
 	for _, pet := range e.pets.Pool {
-		if pet != nil && pet.TempNo == j.temp {
+		if katanProspect(pet) && pet.TempNo == j.temp {
 			return nil
 		}
 	}
