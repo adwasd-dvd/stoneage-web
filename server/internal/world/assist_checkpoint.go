@@ -45,6 +45,8 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == radishTradeID:
+		stepTitle = "用白萝卜（19703）与柯奥产的红萝卜（12093）各一根换上等白萝卜"
 	case id == radishID:
 		stepTitle = task.detail
 		if task.radishPicked {
@@ -271,6 +273,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == radishTradeID || cp.Assist.Command.ID == radishTradeID {
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{19703, 12093}) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "园丁兑换确认已失效，请重新启动"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == radishID {
 		if cp.Assist.Command.ID != radishID || cp.Step < 1 || cp.Step > 3 || cp.Step == 3 && !w.hasWhiteRadish(e) {
 			clear()

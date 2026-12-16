@@ -371,6 +371,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = ranchID
 		bestQuest = residentChoice{"quest", ranchTitle, 4.1}
 	}
+	if bestQuest.value < 4.2 && w.residentRadishTradeReady(e) {
+		bestQuestID = radishTradeID
+		bestQuest = residentChoice{"quest", radishTradeTitle, 4.2}
+	}
 	if bestQuest.value < 4 && w.residentRadishReady(e) {
 		bestQuestID = radishID
 		bestQuest = residentChoice{"quest", radishTitle, 4}
