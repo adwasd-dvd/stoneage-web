@@ -144,6 +144,37 @@ func TestResidentExchangeLowersRankingScoreAndGivesBoxOrPet(t *testing.T) {
 	})
 }
 
+// #581: the formerly empty templates are direct offers. Check the actual
+// delivery against the loaded template, including unused skill slots.
+func TestResidentExchangePetTemplateSkills(t *testing.T) {
+	for id := 1190; id <= 1209; id++ {
+		t.Run(fmt.Sprint(id), func(t *testing.T) {
+			w, p, e, _ := residentExchangeFixture(t)
+			w.Do(func() {
+				p.resident.training.points = 2000
+				offer := residentOffer(w, "pet", id)
+				if offer == nil || offer.box != nil || offer.enemy == nil {
+					t.Error("missing direct pet offer")
+					return
+				}
+				if !w.commitResidentExchange(e, offer, "测试", "规则", "") {
+					t.Error("exchange refused")
+					return
+				}
+				want := w.game.Battle.Temps[id]
+				for stage, bag := range map[string]*petBag{"delivered": e.pets, "saved": parsePets(e.char.Pets)} {
+					pet := bag.Pets[0]
+					if pet == nil || pet.TempNo != id || pet.Level != 1 {
+						t.Errorf("%s: expected level-1 pet from template %d", stage, id)
+					} else if pet.Slot != want.Slot || pet.Skills != want.Skills {
+						t.Errorf("%s: got %d slots %v, want %d %v", stage, pet.Slot, pet.Skills, want.Slot, want.Skills)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestResidentExchangeEnforcesCooldownAndCaps(t *testing.T) {
 	w, p, e, now := residentExchangeFixture(t)
 	w.Do(func() {
