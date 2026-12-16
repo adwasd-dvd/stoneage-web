@@ -172,13 +172,14 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 				t.Errorf("expected a paid shipment before interruption, got %+v", account)
 				return
 			}
-			if remaining == 1 {
+			// Rebuild at both paid pickups of the second round, then once more after settlement.
+			if remaining == 2 || remaining == 1 {
 				old := e
 				reload()
 				if p.resident.script != nil || p.resident.freightAccount != account ||
 					e.floor != old.floor || e.x != old.x || e.y != old.y || e.char.Gold != old.char.Gold ||
 					w.countItem(e, account.Cargo) != units {
-					t.Errorf("paid return changed after SQLite reload: %+v", p.resident.freightAccount)
+					t.Errorf("paid shipment changed after SQLite reload with %d legs left: %+v", remaining, p.resident.freightAccount)
 					return
 				}
 				e.noenemy = 1
