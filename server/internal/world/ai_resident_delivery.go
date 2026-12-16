@@ -485,6 +485,9 @@ func (w *World) residentFreightOffer(e *entity, clerk *entity, destination *resi
 }
 
 func (w *World) residentFreightLoad(e *entity, clerk *entity, destination *residentFreightStop) (index, count int, reason string) {
+	if life := e.aiActor.resident.livelihood; life != nil && life.Reincarnate != nil {
+		return 0, 0, "等待投胎，先结清已有货物"
+	}
 	i, good, margin := w.residentFreightQuote(clerk, destination)
 	if margin <= 0 {
 		if clerk == nil || w.freightClerk(destination) == nil {
@@ -672,4 +675,37 @@ func (w *World) useResidentFreightFeather(e *entity, source, target *residentFre
 	e.aiActor.resident.deliveryStep = 0
 	w.recordResidentTravel(e, fmt.Sprintf("载货飞往目的村，按%d石币计飞行成本", cost))
 	return true
+}
+
+// Some walkable tiles behind the counter are disconnected from the door.
+// Reuse the saved square or a nearby free tile on the customer side in the
+// same shop. If crowded, wait for the next admission tick instead of spawning
+// behind the counter or returning home with freight.
+func (w *World) resumeFreightShopResident(p *aiActorProfile) bool {
+	c := p.char
+	for _, stop := range []*residentFreightStop{&samugirFreight, &fishingFreight} {
+		if c.Floor != stop.floor {
+			continue
+		}
+		probe := &entity{floor: c.Floor, aiActor: p}
+		try := func(x, y int) bool {
+			if !w.aiWalkable(c.Floor, x, y) || len(w.searchAIResidentPath(probe, x, y, stop.out, 0)) == 0 {
+				return false
+			}
+			return w.placeAIActor(p, c.Floor, x, y) != nil
+		}
+		for _, at := range [][2]int{{c.X, c.Y}, {stop.out.x, stop.out.y}} {
+			for radius := 0; radius <= 3; radius++ {
+				for dy := -radius; dy <= radius; dy++ {
+					for dx := -radius; dx <= radius; dx++ {
+						if max(abs(dx), abs(dy)) == radius && try(at[0]+dx, at[1]+dy) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
 }

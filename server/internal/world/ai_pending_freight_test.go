@@ -1,0 +1,92 @@
+package world
+
+import (
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+func TestPendingFreightLife(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.EnableResidentPacing()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		r.circuit = &fishingCircuit
+		e := w.placeAIActor(p, 1011, 13, 12)
+		now := time.Unix(saEra+3700, 0)
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		e.char.Level, e.char.Gold, e.char.HP, e.char.MP, e.noenemy = 65, 600000, -1, 100, 1<<30
+		for i := range 10 {
+			e.inv[data.EquipSlots+i] = w.newItem(w.game.Items[2405])
+		}
+		r.freightAccount = residentFreightAccount{Cargo: 2405, Units: 10, Deposit: 80, Started: now.Add(-time.Hour).UnixNano()}
+		r.livelihood = &residentLivelihood{Generation: 1, Started: now.Add(-7 * 24 * time.Hour), Reincarnate: &residentReincarnation{Cause: "末尾淘汰", At: now.Add(-time.Hour)}}
+		if len(w.aiResidentPath(e, samugirFreight.out)) != 0 {
+			t.Error("fixture no longer isolated")
+			return
+		}
+		w.saveAIActor(e)
+		w.removeAIActor(p)
+		w.startAIResident(p)
+		e = p.entity
+		if e == nil || e.floor != 1011 || len(w.aiResidentPath(e, samugirFreight.out)) == 0 || w.countItem(e, 2405) != 10 || r.freightAccount.Deposit != 80 || e.char.Gold != 600000 {
+			t.Error("lost cargo or invalid re-entry")
+			return
+		}
+		e.noenemy = 1 << 30
+		if _, n := w.residentFreightOffer(e, w.freightClerk(&samugirFreight), &fishingFreight); n != 0 {
+			t.Error("offered new business")
+		}
+
+		for i := 0; i < 900+saDay/2; i++ {
+			now = now.Add(2 * time.Second)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+			if i < 6 || i%500 == 0 {
+				t.Log(i, e.floor, e.x, e.y, p.goal, w.countItem(e, 2405), r.returning)
+			}
+			if p.resident != r {
+				break
+			}
+		}
+		if p.resident == r || p.resident.livelihood.Generation != 2 || residentHasFreight(e) {
+			t.Errorf("failed at %d (%d,%d) goal=%s cargo=%d", e.floor, e.x, e.y, p.goal, w.countItem(e, 2405))
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestPendingFreightAdmission(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		pinned := &aiActorProfile{key: "priority", resident: &aiResident{}}
+		w.aiActors.profiles = append(w.aiActors.profiles, pinned)
+		for range 15 {
+			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
+		}
+		wait := &aiActorProfile{suspended: true, resident: &aiResident{livelihood: &residentLivelihood{Reincarnate: &residentReincarnation{}}}}
+		w.aiActors.profiles = append(w.aiActors.profiles, wait)
+		w.EnableResidentPacing(pinned.key)
+		for range 3 {
+			total, paused := w.adjustResidentAdmission()
+			if wait.suspended || pinned.suspended || total-paused != 16 {
+				t.Error("lost priority or exceeded cap")
+			}
+		}
+		wait.resident.livelihood.Reincarnate = nil
+		if w.residentPace.admissionRank(wait) != 0 {
+			t.Error("successor retained priority")
+		}
+	})
+}
