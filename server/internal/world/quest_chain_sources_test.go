@@ -4,13 +4,16 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -406,4 +409,73 @@ func TestQuestChainHarleyLetter(t *testing.T) {
 	wantItems(t, w, id, "咍罗山的医生", map[int]int{1982: 1, 1983: 0, 1984: 1})
 	talkThrough(w, cl, id, harley)
 	wantItems(t, w, id, "哈尔利 reward", map[int]int{1982: 0, 1984: 0, 1985: 1})
+}
+
+func TestQuestChainCrystalEncounters(t *testing.T) {
+	w, _ := setupQuestChains(t)
+	for i := range 4 {
+		area := w.game.Battle.AreaAt(30022+i, 10, 10)
+		if area == nil || area.Index != 1086+i {
+			t.Fatalf("missing crystal area on %d", 30022+i)
+		}
+		for _, hasAmber := range []bool{false, true} {
+			who := battle.EncounterCharacter{HasItem: func(id int) bool { return hasAmber && id == 3900 }}
+			rng := rand.New(rand.NewPCG(542, 1))
+			found := false
+			for range 32 {
+				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, who) {
+					if spec.Enemy.ID == 2548+i {
+						found = true
+					}
+				}
+			}
+			if found != hasAmber {
+				t.Errorf("area %d with item 3900=%t: crystal enemy present=%t", area.Index, hasAmber, found)
+			}
+		}
+	}
+}
+
+func TestQuestChainAlchemyPill(t *testing.T) {
+	w, db := setupQuestChains(t)
+	refiner := npcAt(t, w, 1997, 17, 25, "药丸提炼师")
+	c, cl := besideNPC(t, w, db, "pill", refiner)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) { e.char.Level, e.char.Gold = 30, 1000 })
+	giveItem(w, id, 1586)
+	itemChange(t, w, cl, id, refiner, 2)
+	wantItems(t, w, id, "missing algae", map[int]int{1586: 1, 1571: 0, 1551: 0})
+	exChar(w, id, func(e *entity) {
+		if e.char.Gold != 1000 {
+			t.Errorf("charged without algae: %d", e.char.Gold)
+		}
+		// Exercise the encounter, drop roll and bag delivery without playing combat.
+		area := w.game.Battle.AreaAt(20801, 34, 61)
+		if area == nil {
+			t.Error("missing algae area")
+			return
+		}
+		rng := rand.New(rand.NewPCG(542, 2))
+		for range 1024 {
+			for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+				if spec.Enemy.ID != 540 {
+					continue
+				}
+				f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+				if slices.Contains(f.Drops, 1571) {
+					w.giveDrops(e, f.Drops, area)
+					return
+				}
+			}
+		}
+		t.Error("enemy 540 never dropped algae")
+	})
+	wantItems(t, w, id, "algae drop", map[int]int{1586: 1, 1571: 1, 1551: 0})
+	itemChange(t, w, cl, id, refiner, 2)
+	wantItems(t, w, id, "level two pill", map[int]int{1586: 0, 1571: 0, 1551: 1})
+	exChar(w, id, func(e *entity) {
+		if e.char.Gold != 0 {
+			t.Errorf("remaining gold: %d", e.char.Gold)
+		}
+	})
 }
