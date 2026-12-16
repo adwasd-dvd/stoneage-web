@@ -127,6 +127,18 @@ func TestHekiseiStackConfirmation(t *testing.T) {
 				} else if e.floor != 3400 || w.countItem(e, 13046) != 1 || w.freeBagSlots(e) != 1 {
 					t.Errorf("%s confirmed flight stopped at %d: %+v", id, e.floor, result)
 				}
+				if confirm && task != nil && e.floor == 3400 {
+					w.stepPlayerAssistTask(e, task)
+					if task.state != "paused" || e.eventNow(46) || !strings.Contains(task.detail, "2 格") {
+						t.Errorf("%s failed to pause before accepting: %s %s", id, task.state, task.detail)
+					}
+					e.inv[data.ItemSlots-2] = nil
+					w.resumePlayerAssistTask(e, task, "整理背包后继续")
+					w.stepPlayerAssistTask(e, task)
+					if task.state != "running" || w.countItem(e, 13046) != 1 || w.countItem(e, 13045) != 1 {
+						t.Errorf("%s failed to resume after making room: %s %s", id, task.state, task.detail)
+					}
+				}
 				if e.assistTask != nil {
 					w.cancelAssistTask(e, e.assistTask)
 				}
