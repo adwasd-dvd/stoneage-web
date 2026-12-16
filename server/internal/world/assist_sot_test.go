@@ -6,13 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
 func TestSOTStages(t *testing.T) {
 	for b := range 2 {
 		t.Run(fmt.Sprint(b), func(t *testing.T) {
-			w, db, _ := setup(t)
+			w, db, g := setup(t)
 			c := newChar(t, db, "sot", 1000, 35, 56)
 			w.Enter(c, &fakeClient{})
 			w.Do(func() {
@@ -33,6 +34,19 @@ func TestSOTStages(t *testing.T) {
 							return
 						}
 						w.warpTo(e, s.floor, s.x+1, s.y)
+						if next == 1 && b == 1 {
+							w.warpTo(e, s.floor, s.x, s.y)
+							for i := data.EquipSlots; i < data.ItemSlots; i++ {
+								if e.inv[i] == nil {
+									e.inv[i] = w.newItem(g.Items[13063])
+								}
+							}
+							w.itemsChanged(e)
+						}
+						if b == 1 && w.freeBagSlots(e) != 0 {
+							t.Error("expected full bag through D line")
+							return
+						}
 					}
 					a := w.sotEntry(e)
 					if a.Reason != "" {
@@ -57,6 +71,9 @@ func TestSOTStages(t *testing.T) {
 						now = now.Add(200 * time.Millisecond)
 						e.stepTokens = 2
 						w.advanceAssistTask(e, task)
+					}
+					if next == 1 && b == 1 && e.x == s.x && e.y == s.y {
+						t.Error("did not step aside")
 					}
 					branch, after := sotProgress(e)
 					if task.state != "done" || branch != b || after != (next+1)%14 {

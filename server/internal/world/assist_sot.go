@@ -99,7 +99,8 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请先到" + dest
 	case e.party != nil:
 		a.Reason = "请单人参加萨岛环岛"
-	case w.freeBagSlots(e) < 1:
+	// Later exchanges consume the single held stone before giving one item.
+	case next == 0 && w.freeBagSlots(e) < 1:
 		a.Reason = "请留一个道具空位"
 	case next == 13 && e.pets.freeCount() < 1:
 		a.Reason = "领奖前请留一个宠物空位"
@@ -117,6 +118,19 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	s := sotStops[b][next]
 	route := activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: "sainasu/event/oev_" + s.key}
 	goal := aiWaypoint{x: s.x, y: s.y, radius: 1}
+	// A reconnect can place the player on the checker. Native dialogue
+	// requires a distinct tile, even when the NPC is walkable.
+	if e.x == s.x && e.y == s.y {
+		for _, delta := range MOVE {
+			x, y := s.x+delta[0], s.y+delta[1]
+			if w.aiWalkable(e.floor, x, y) {
+				w.walkPlayerAssistRoute(e, t, route, aiWaypoint{x: x, y: y})
+				return
+			}
+		}
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "请走到萨岛检查员旁边再继续")
+		return
+	}
 	if !goal.reached(e.x, e.y) {
 		w.walkPlayerAssistRoute(e, t, route, goal)
 		return
