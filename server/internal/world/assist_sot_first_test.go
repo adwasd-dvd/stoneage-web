@@ -24,6 +24,7 @@ func TestSOTFirstCrossing(t *testing.T) {
 	t.Run("installed", func(t *testing.T) { checkSOTCrossing(t, path, false) })
 	t.Run("alternate mine entrance", func(t *testing.T) { checkSOTCrossing(t, path, true) })
 }
+
 func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 	game := *testWorldGame(t)
 	point := [2]int{237, 445}
@@ -40,7 +41,8 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 	}
 	w, db, _ := setupWithGame(t, &game)
 	c := newChar(t, db, "sotfirst", 1000, 35, 56)
-	w.Enter(c, &fakeClient{})
+	cl := &fakeClient{}
+	w.Enter(c, cl)
 	w.Do(func() {
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
@@ -100,7 +102,7 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 					}
 					if floor != e.floor {
 						t.Logf("%d -> %d (%d,%d) branch C, stone %d", floor, e.floor, e.x, e.y, stone)
-						if e.floor == 10901 && (e.x != exit.ToX || e.y != exit.ToY) {
+						if floor == 100 && e.floor == 10901 && (e.x != exit.ToX || e.y != exit.ToY) {
 							t.Error("wrong mine landing")
 							return false
 						}
@@ -134,7 +136,7 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 			t.Error("C2 exchange")
 			return
 		}
-		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk} {
+		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk} {
 			stone = 2577 + i
 			if !run(id) {
 				return
@@ -172,14 +174,29 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 			}
 		}
 	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(int(c.ID), cl)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		if !e.eventDone(17) || countItem(e, 2583) != 1 || countItem(e, 2582) != 0 || w.sotEntry(e).ID != sotPrefix+"C-9" {
+			t.Error("C8 progress lost on reconnect")
+		}
+	})
 	if w.Panics() != 0 {
 		t.Error("panic")
 	}
 }
 
-// Start with the stone from C5 and assign only the two walks. The
-// resident chooses the guard challenge and both exchanges independently.
-func TestSOTResidentSixthAndSeventhWalk(t *testing.T) {
+// Start with the stone from C5 and assign only the walks. The
+// resident chooses the guard challenge and the exchanges independently.
+func TestSOTResidentWalksFromFifth(t *testing.T) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -261,20 +278,30 @@ func TestSOTResidentSixthAndSeventhWalk(t *testing.T) {
 			t.Errorf("C6 handoff %+v", task.result())
 			return
 		}
-		if !walk(sotSeventhWalk, 2581, 10915, 53, 10) {
-			return
-		}
-		w.chooseResidentIntent(e)
-		bid = residentSelectedBid(e.aiActor.resident.intent)
-		if bid.Quest != sotPrefix+"C-7" || !w.runResidentScoredAction(e, bid) {
-			t.Errorf("C7 choice %+v", bid)
-			return
-		}
-		task = e.assistTask
-		w.advanceAssistTask(e, task)
-		w.stepResidentSharedAssist(e)
-		if task.state != "done" || countItem(e, 2581) != 0 || countItem(e, 2582) != 1 || e.char.Gold != gold || w.sotEntry(e).ID != sotPrefix+"C-8" {
-			t.Errorf("C7 handoff %+v", task.result())
+		for _, leg := range []struct {
+			id                   string
+			station, floor, x, y int
+		}{
+			{sotSeventhWalk, 7, 10915, 53, 10},
+			{sotEighthWalk, 8, 1200, 85, 96},
+		} {
+			stone := 2574 + leg.station
+			if !walk(leg.id, stone, leg.floor, leg.x, leg.y) {
+				return
+			}
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if bid.Quest != fmt.Sprintf("%sC-%d", sotPrefix, leg.station) || !w.runResidentScoredAction(e, bid) {
+				t.Errorf("C%d choice %+v", leg.station, bid)
+				return
+			}
+			task := e.assistTask
+			w.advanceAssistTask(e, task)
+			w.stepResidentSharedAssist(e)
+			if task.state != "done" || countItem(e, stone) != 0 || countItem(e, stone+1) != 1 || e.char.Gold != gold || w.sotEntry(e).ID != fmt.Sprintf("%sC-%d", sotPrefix, leg.station+1) {
+				t.Errorf("C%d handoff %+v", leg.station, task.result())
+				return
+			}
 		}
 	})
 	if w.Panics() != 0 {
