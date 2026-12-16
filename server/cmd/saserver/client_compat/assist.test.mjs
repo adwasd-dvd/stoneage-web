@@ -2612,4 +2612,5 @@ test("Katan well groups the merchant walk with both original legs", () => {
   const legacy = taskChoices(rows.slice(1)).find(g => g.title === group.title);
   assert.equal(legacy.target, "");
   assert.match(legacy.label, /仅带路/);
+  assert.doesNotMatch(legacy.hint, /直达商人/);
 });
