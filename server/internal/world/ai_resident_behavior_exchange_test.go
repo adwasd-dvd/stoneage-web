@@ -349,6 +349,11 @@ func TestResidentSpendRuleChoosesWithinBudget(t *testing.T) {
 
 func eliminationFixture(t *testing.T, residents int) (*World, []*aiActorProfile, *time.Time) {
 	t.Helper()
+	return eliminationFixtureWithClock(t, residents, false)
+}
+
+func eliminationFixtureWithClock(t *testing.T, residents int, freeze bool) (*World, []*aiActorProfile, *time.Time) {
+	t.Helper()
 	w, _, _ := setup(t)
 	now := new(time.Time)
 	var profiles []*aiActorProfile
@@ -360,6 +365,11 @@ func eliminationFixture(t *testing.T, residents int) (*World, []*aiActorProfile,
 			t.Fatal(err)
 		}
 		w.EnableAIResidentExpeditions()
+		// A tick between this command and the caller's first w.Do can put
+		// a resident on spending cooldown before the risk scenario is set up.
+		if freeze {
+			w.aiActors.nextTick = now.Add(time.Hour)
+		}
 		w.EnableResidentElimination()
 		w.RecordAIHistory = true
 		profiles = w.aiActors.profiles[aiCompanionProfiles:]

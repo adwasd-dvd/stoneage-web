@@ -49,9 +49,8 @@ func TestResidentScoreTrendSplitsTheLastDay(t *testing.T) {
 // spendRiskFixture ranks n residents: profile i has a balance of 500+10i.
 // Profile 0 lost 20 to the stall charge in the last day and earned nothing.
 func spendRiskFixture(t *testing.T, n int) (*World, []*aiActorProfile, *time.Time) {
-	w, profiles, now := eliminationFixture(t, n)
+	w, profiles, now := eliminationFixtureWithClock(t, n, true)
 	w.Do(func() {
-		w.aiActors.nextTick = now.Add(time.Hour) // no background steps
 		for i, p := range profiles {
 			b := newResidentScoreBook(now.Add(-48*time.Hour), 20, 0, 0)
 			b.Points = float64(10 * i)
@@ -64,6 +63,19 @@ func spendRiskFixture(t *testing.T, n int) (*World, []*aiActorProfile, *time.Tim
 		b.Points = 0
 	})
 	return w, profiles, now
+}
+
+func TestResidentSpendFixtureFreezesBeforeFirstTick(t *testing.T) {
+	w, profiles, now := eliminationFixtureWithClock(t, 8, true)
+	w.Do(func() {
+		w.tickAIActors()
+		if !w.aiActors.nextTick.Equal(now.Add(time.Hour)) || now.Before(profiles[0].resident.nextBehaviorSpend) {
+			t.Error("initial tick consumed a decision before spend setup")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }
 
 func TestResidentSpendRiskRanksAndTriggers(t *testing.T) {
