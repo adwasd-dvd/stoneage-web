@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,6 +16,16 @@ const adultRiteBagSlots = 15
 const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
 const heroFourStonesPlan = "hero-four-stones"
+
+const mousePlan = "jiajia-mouse"
+
+func mouseQuestItem(id int) bool { return id == 1696 || id == 1750 || id == 1697 || id == 1698 }
+
+var residentMouseScript = activities.Script{
+	ID: "native-jiajia-mouse", Title: "加加村 · 偷吃粮食的老鼠", Category: "任务",
+	Purpose: "建议50级，带不可思议的贝壳找帕尔多，取鼠牙，到村长家打鼠骨，交付后领取随机手环。",
+	Code:    [][]string{{"activity", mousePlan}},
+}
 
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
@@ -512,6 +523,20 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == mousePlan && step.Blocked == "" {
+		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = "未找到匹配的加加村任务对话，请核对 NPC 后继续"
+		} else if e.aiActor != nil && e.char.Level < 50 && !w.hasItem(e, 1698) {
+			step.Blocked = "居民请到50级再挑战吉比"
+		} else if !w.hasItem(e, 1697) && !w.hasItem(e, 2414) {
+			step.Blocked = "找老鼠前请准备不可思议的贝壳，任务不会消耗贝壳"
+			step.Lack = &activities.ContractItem{ID: 2414, Count: 1}
+		}
+		if w.countItem(e, 1696) > 1 || w.countItem(e, 1750) > 1 || (w.hasItem(e, 1696) && w.hasItem(e, 1750)) {
+			step.Blocked = "请先整理重复的大福，只带一份再继续"
+			step.Lack = nil
+		}
+	}
 	if ok && e.aiActor != nil && step.Blocked == "" {
 		step = w.checkResidentHekiseiDeparture(e, plan, step)
 	}
@@ -1237,6 +1262,18 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		if !route.Mobile && (n.x != route.At[0] || n.y != route.At[1]) {
 			continue
 		}
+		// Only confirm the reviewed mouse exchanges, including the no-event cake replacement.
+		switch route.NPC {
+		case "sa60/mouse/mouse1.arg":
+			if n.npc.Function == "WarpMan" && slices.Contains(n.npc.Args, "file:"+route.NPC) && fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "d043a9644a8aca5f97bed63ba5c177a1e3ae05ca4c951ae465794926cd828cfd" && route.Action == "gate" {
+				return n
+			}
+			continue
+		case "sa60/mouse/mouse2.arg":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "2eac094271e0c512830bd74b43c514a33fd61b7d06fe9acb873fdcd92c055093" {
+				continue
+			}
+		}
 		switch route.Action {
 		case "donation-trainer":
 			if n.npc.Function == "NPC_FreePetSkill" && slices.Contains(n.npc.Args, "file:freeshop/freeshop05.arg") {
@@ -1307,6 +1344,8 @@ func activityReply(step activities.Step, event int, win *npcWindow) int {
 	route := step.Target
 	switch {
 	case route.Action == "battle" && win.seq == seqNpcEnemyStart:
+		return win.buttons & BtnYes
+	case step.PlanID == mousePlan && event == 140 && route.Action == "gate" && route.NPC == "sa60/mouse/mouse1.arg" && win.seq == seqNewWarpMan && win.cost == -1 && (win.event == 1 || win.event == 2):
 		return win.buttons & BtnYes
 	case route.Action == "gate" && win.seq == seqWarpMan && win.cost == -1:
 		return win.buttons & BtnYes

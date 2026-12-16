@@ -572,6 +572,7 @@ const taskGroups = [
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "梦德洞窟", routes: ["assa-7354434cde9a"] },
   { title: "黑蛙王", routes: ["assa-ebde14f98a36"] },
+  { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "动物园", parts: ["quest:eden-white-radish"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
@@ -628,13 +629,14 @@ export function taskChoices(catalog, handoffs = []) {
     if (!path) continue;
     const title = path[0] === "MM" ? "MM · " + path[1] : path[1];
     if (!folders.has(title)) folders.set(title, new Map());
-    folders.get(title).set(entry.id, compassParts.includes(entry.id) ? "单段" : "带路");
+    folders.get(title).set(entry.id, entry.id === "quest:jiajia-mouse" ? "目标" : compassParts.includes(entry.id) ? "单段" : "带路");
   }
   return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
     .map(([title, choices]) => {
-      const mixed = [...choices.values()].includes("单段");
+      const goal = choices.has("quest:jiajia-mouse");
+      const mixed = goal || [...choices.values()].includes("单段");
       const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
-      const hint = mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
+      const hint = goal ? "选「目标」按任务进度继续，选「带路」只走对应路段。交付前请核对所需物品。" : mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
         "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。";
       return { title, choices, label, target: "", hint };
     }));

@@ -11582,5 +11582,162 @@
        "Require": {"Floor": 41, "MaxY": 39, "Active": 34, "FinishedEvents": [4, 32, 33], "NotFinishedEvents": [34], "Items": [2603]},
        "Target": {"Floor": 41, "At": [34, 25], "Action": "exchange", "NPC": "seimu/event/event01_2"}}
     ]
+  },
+  {
+    "ID": "jiajia-mouse",
+    "Title": "加加村 · 偷吃粮食的老鼠",
+    "Source": "脚本2 6.0 偷吃粮食的老鼠①②③、sa60/mouse、区域966 组1185",
+    "Event": 140,
+    "Level": 1,
+    "Item": 1698,
+    "Quantity": 1,
+    "Solo": true,
+    "EscapeWild": true,
+    "RequirementPhases": true,
+    "Reward": {
+      "SpendItems": [
+        1696,
+        1750,
+        1697,
+        1698
+      ],
+      "Minutes": 7
+    },
+    "Stage": [
+      {
+        "Phase": "accept",
+        "Title": "找帕尔多接任务领大福",
+        "Require": {
+          "NotActive": 140
+        },
+        "Target": {
+          "Action": "exchange",
+          "Floor": 3000,
+          "At": [
+            63,
+            101
+          ],
+          "NPC": "sa60/mouse/mouse2.arg"
+        },
+        "FreeBag": 2
+      },
+      {
+        "Phase": "submit",
+        "Title": "把鼠牙和鼠骨交给帕尔多领手环",
+        "Require": {
+          "Active": 140,
+          "Items": [
+            1697,
+            1698
+          ]
+        },
+        "Target": {
+          "Action": "exchange",
+          "Floor": 3000,
+          "At": [
+            63,
+            101
+          ],
+          "NPC": "sa60/mouse/mouse2.arg"
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "到村长家原地遇敌，打吉比取鼠骨",
+        "Require": {
+          "Active": 140,
+          "Item": 1697, "ItemCountItem": 1697, "ItemCountMin": 1, "MissingItem": 1698
+        },
+        "Target": {
+          "Action": "encounter",
+          "Floor": 3006,
+          "At": [
+            20,
+            17
+          ],
+          "Encounter": 966
+        },
+        "FreeBag": 1
+      },
+      {
+        "Phase": "collect",
+        "Title": "再找偷吃的老鼠，用吃过的大福换鼠牙",
+        "Require": {
+          "Active": 140,
+          "Item": 1750
+        },
+        "Target": {
+          "Action": "gate",
+          "Floor": 3000,
+          "At": [
+            119,
+            93
+          ],
+          "NPC": "sa60/mouse/mouse1.arg",
+          "Mobile": true
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "带不可思议的贝壳找偷吃的老鼠，喂大福",
+        "Require": {
+          "Active": 140,
+          "Item": 1696
+        },
+        "Target": {
+          "Action": "gate",
+          "Floor": 3000,
+          "At": [
+            119,
+            93
+          ],
+          "NPC": "sa60/mouse/mouse1.arg",
+          "Mobile": true
+        }
+      },
+      {
+        "Phase": "collect",
+        "Title": "回帕尔多处补领大福",
+        "Require": {
+          "Active": 140,
+          "MissingItems": [
+            1696,
+            1750,
+            1697
+          ]
+        },
+        "Target": {
+          "Action": "exchange",
+          "Floor": 3000,
+          "At": [
+            63,
+            101
+          ],
+          "NPC": "sa60/mouse/mouse2.arg"
+        },
+        "FreeBag": 1,
+        "DialogueEvent": -1
+      }
+    ],
+    "Travel": [
+      {
+        "Action": "walk",
+        "Floor": 3000,
+        "At": [
+          90,
+          60
+        ],
+        "To": 3006
+      },
+      {
+        "Action": "walk",
+        "Floor": 3006,
+        "At": [
+          21,
+          21
+        ],
+        "To": 3000
+      }
+    ]
   }
 ]
