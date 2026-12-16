@@ -185,6 +185,20 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 		e.char.Gold = 10000
 		program.ID, program.Title = "batch", "混合补给"
 		program.Contract.Requires.Items = append(program.Contract.Requires.Items, activities.ContractItem{Name: "feather:3000"})
+		// Only the first ticket has to fit before the junk sale, even
+		// when there is no room for all three tickets at once.
+		before := *e.inv
+		for slot := data.EquipSlots + 1; slot < data.ItemSlots-2; slot++ {
+			e.inv[slot] = w.newItem(game.Items[1402])
+		}
+		program.Contract.Requires.Items = append(program.Contract.Requires.Items, activities.ContractItem{Name: "feather:3300"})
+		remedies, blocked = w.residentScriptPreparation(e, program)
+		if w.freeBagSlots(e) != 2 || blocked != nil || len(remedies) != 2 || remedies[0].kind != remedyBuy || remedies[1].kind != remedySell {
+			t.Errorf("two free slots should allow buying one ticket then selling junk: %+v %+v", remedies, blocked)
+			return
+		}
+		*e.inv = before
+		program.Contract.Requires.Items = program.Contract.Requires.Items[:2]
 		remedies, blocked = w.residentScriptPreparation(e, program)
 		if blocked != nil || len(remedies) != 2 || remedies[0].kind != remedyBuy || remedies[1].kind != remedySell || !w.prepareResidentScriptRemedies(e, program, remedies) {
 			t.Errorf("expected buy then sell: %+v %+v", remedies, blocked)
