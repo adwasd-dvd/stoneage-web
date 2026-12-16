@@ -1877,6 +1877,21 @@ test("compass groups only available legs in travel order without selecting a spe
   assert.doesNotMatch(first.hint, /九楼|兑奖/);
 });
 
+test("mail and medicine keep manual handoffs separate from wild capture", () => {
+  for (const [title, alias, ids] of [
+    ["水田家送信", "卡伊特", ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"]],
+    ["逃走的呼拔拔", "麻痹解药", ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"]]
+  ]) {
+    const rows = [...ids, "s2-fc6dacb1af8e-walk"].reverse().map(id => ({ id, title: id, native: true, category: "任务" }));
+    const group = taskChoices(rows).find(g => g.title === title);
+    assert.deepEqual([...group.choices.keys()], ids);
+    assert.equal(group.target, "");
+    assert.match(group.label, /仅带路/);
+    assert.match(group.hint, /手动/);
+    assert.equal(filterScriptCatalog(rows, alias, "任务", true).length, ids.length);
+  }
+});
+
 test("ranch walks stay ordered without promising automatic capture or delivery", () => {
   const ids = ["", "-p94", "-p154"].map(s => "s2-b4f2b0f77452" + s);
   const rows = ids.map((id, i) => ({ id, title: "卡鲁它那牧场 " + i, native: true, category: "任务",
