@@ -1434,6 +1434,9 @@ func (w *World) prepareAIResident(e *entity) bool {
 		}
 	}
 	hp, mp := w.maxHPMP(e)
+	if e.floor == 10007 && w.buyAbuWater(e, mp) {
+		return true
+	}
 	hurt, depleted := e.char.HP >= 0 && e.char.HP*2 < hp, e.char.MP*5 < mp*2
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
