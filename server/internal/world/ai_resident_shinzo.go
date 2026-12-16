@@ -58,7 +58,28 @@ func (w *World) shinzoLeg(e *entity) string {
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil ||
 		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || w.now().Before(r.nextPetQuest) ||
-		!e.eventDone(4) || e.eventDone(69) || e.eventDone(70) || e.eventNow(70) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: shinzoQuest}) {
+		!e.eventDone(4) || e.eventDone(70) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: shinzoQuest}) {
+		return ""
+	}
+	if e.eventNow(70) {
+		if !e.eventDone(69) {
+			if e.floor == 30602 && e.eventNow(69) && !w.hasItem(e, 19623) {
+				return shinzoJade
+			}
+			return ""
+		}
+		// The backyard and the road to Ford are disconnected parts of 300.
+		// Never send a resident back through the house from the village road.
+		if w.hasItem(e, 19621) || w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+			return ""
+		}
+		if e.floor == 30602 || e.floor == 30601 || e.floor == 30606 || e.floor == 30600 ||
+			e.floor == 300 && e.x >= 260 && e.x <= 295 && e.y >= 282 && e.y <= 420 {
+			return shinzoExit
+		}
+		return ""
+	}
+	if e.eventDone(69) {
 		return ""
 	}
 	active := e.eventNow(69)
@@ -90,7 +111,7 @@ func (w *World) shinzoLeg(e *entity) string {
 			}
 		}
 		// Do not spend a ticket on a missing route or an unsafe solo fight.
-		for _, key := range []string{shinzoStart, shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade} {
+		for _, key := range []string{shinzoStart, shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade, shinzoExit} {
 			if !w.residentSharedAssistProgram(w.importedAssistRoutes[key].program) {
 				return ""
 			}
@@ -200,6 +221,9 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 	if e.floor != d.program.Floor {
 		for _, s := range d.script.Steps {
 			if s.Floor == e.floor && s.Action == activities.RouteWarp {
+				if id == shinzoExit && e.floor == 300 && (s.To == 5000) != (e.y >= 290) {
+					continue
+				}
 				x, y, f := e.x, e.y, e.floor
 				w.walkAIResident(e, nativeRouteWaypoint(s))
 				return e.x != x || e.y != y || e.floor != f
@@ -215,6 +239,7 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 
 func (w *World) talkShinzo(e, n *entity) bool {
 	floor := e.floor
+	finishing := e.eventNow(70)
 	step := activities.Step{DialogueType: "exchange", Target: activities.Route{Action: "exchange"}}
 	switch floor {
 	case 2000:
@@ -265,7 +290,7 @@ func (w *World) talkShinzo(e, n *entity) bool {
 	}
 	if floor == 30600 && w.hasItem(e, 19621) ||
 		floor == 30606 && e.floor == 30601 && !w.hasItem(e, 19621) ||
-		floor == 30602 && (w.hasItem(e, 19622) || e.eventNow(70)) ||
+		floor == 30602 && (finishing && e.eventDone(69) || !finishing && (w.hasItem(e, 19622) || e.eventNow(70))) ||
 		floor == 30607 && w.hasItem(e, 19623) && !w.hasItem(e, 19622) {
 		w.saveAIActor(e)
 		return true
