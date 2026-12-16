@@ -141,7 +141,7 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
-		"run_deadline", "window_end", "consumed_at_end", "consumed_late", "late_receipt", "version_changed", "replaced_script",
+		"run_deadline", "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt", "version_changed", "replaced_script",
 		"zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -250,15 +250,20 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					reason = "expired"
 					*now = run.expires
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
-				case "window_end", "consumed_at_end", "consumed_late", "late_receipt":
-					// Keep the script alive to isolate the inclusive receipt window.
+				case "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt":
+					// The receipt window includes its endpoint, but the run deadline does not.
 					*now = a.at.Add(residentLedgerResumeWindow)
 					run.expires = now.Add(time.Minute)
-					if mode == "consumed_at_end" || mode == "consumed_late" {
+					if mode == "consumed_at_end" || mode == "consumed_deadline" || mode == "consumed_late" {
 						if w.countItem(e, def.ID) != 1 || !w.takeItems(e, []itemNeed{{ID: def.ID, N: 1}}, false) || w.countItem(e, def.ID) != 0 {
 							t.Error("expected to consume exactly one purchased feather")
 							return
 						}
+					}
+					if mode == "consumed_deadline" {
+						run.expires = *now
+						reason = "expired"
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
 					}
 					if mode == "consumed_at_end" {
 						w.settleResidentSupplyStep(e, run, def.ID, 1)
