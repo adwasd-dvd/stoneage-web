@@ -149,3 +149,23 @@ func TestEdenRadish(t *testing.T) {
 		}
 	}
 }
+
+func TestEdenRadishLateLogout(t *testing.T) {
+	w, db, _ := setup(t)
+	for i, program := range []string{radishID, "s2-d7e9a1734fec"} {
+		id := 9100 + i
+		cp := &scriptCheckpoint{Program: program, Step: 2, Assist: &assistTaskResume{Command: proto.AssistTaskControl{ID: program}}}
+		done := make(chan struct{})
+		w.Do(func() {
+			w.storeAssistCheckpoint(id, cp)
+			// Model an immediate logout with neither a running task nor a delivered offer.
+			w.keepAssistCheckpoint(&entity{id: id, supersededLoginProgram: radishID})
+			w.saves <- func() { close(done) }
+		})
+		<-done
+		raw, err := db.GetKV(t.Context(), assistCheckpointKey(id))
+		if err != nil || (raw == "") != (program == radishID) {
+			t.Errorf("program %s stored=%t error=%v", program, raw != "", err)
+		}
+	}
+}

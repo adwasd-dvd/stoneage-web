@@ -120,6 +120,27 @@ func (w *World) keepAssistCheckpoint(e *entity) {
 		cp = e.assistOffer
 	}
 	if cp == nil && !e.assistCheckpointStored {
+		// A replacement may have started, stopped and logged out before the
+		// login callback. Check the stored ID on the save queue, after the read
+		// and before the next login. Never overwrite an unrelated paid trip.
+		if program := e.supersededLoginProgram; program != "" {
+			key := assistCheckpointKey(e.id)
+			w.saves <- func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				raw, err := w.db.GetKV(ctx, key)
+				if err != nil {
+					w.log.Warn("核对旧辅助断点失败", "error", err)
+					return
+				}
+				var old scriptCheckpoint
+				if raw != "" && json.Unmarshal([]byte(raw), &old) == nil && old.Program == program {
+					if err := w.db.PutKV(ctx, key, ""); err != nil {
+						w.log.Warn("清除旧辅助断点失败", "error", err)
+					}
+				}
+			}
+		}
 		return
 	}
 	w.storeAssistCheckpoint(e.id, cp)
