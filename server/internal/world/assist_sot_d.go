@@ -3,10 +3,12 @@ package world
 import "sa/server/internal/activities"
 
 const (
-	sotDFirst     = "sot-d0-to-d1"
-	sotDSecond    = "sot-d1-to-d2"
-	sotDThird     = "sot-d2-to-d3"
-	sotDStoneHint = "请先核对萨岛 D 线和本站检查石"
+	sotBridgeQuest = sotPrefix + "D-4-bridge"
+	sotDFirst      = "sot-d0-to-d1"
+	sotDSecond     = "sot-d1-to-d2"
+	sotDFourth     = "sot-d3-via-sa"
+	sotDThird      = "sot-d2-to-d3"
+	sotDStoneHint  = "请先核对萨岛 D 线和本站检查石"
 )
 
 func nearSOT(e *entity, s sotStop, radius int) bool {
@@ -19,6 +21,8 @@ func sotDWalkStep(id string) int {
 		return 1
 	case sotDSecond:
 		return 2
+	case sotDFourth:
+		return 4
 	case sotDThird:
 		return 3
 	}
