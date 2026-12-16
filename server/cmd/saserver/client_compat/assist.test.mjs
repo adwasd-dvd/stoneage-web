@@ -1710,6 +1710,12 @@ test("airline fishing routes are alternatives, independent of the dragon handoff
   assert.doesNotMatch(group(fish.slice(0, 1)).hint, /萨村|飞龙|奇喀喀/);
   assert.equal(group(fish).suggested, "");
   assert.equal(group(fish).target, "");
+  const partial = [fish[0], { id: "s2-989cc32a8c74" }];
+  assert.equal(group(partial).suggested, "");
+  assert.doesNotMatch(group(partial).hint, /福村|飞龙/);
+  assert.match(group(partial).hint, /柯奥.*缺少建议路线/);
+  const manual = taskChoices(partial, [{ group: "airline", script: "", hint: "先手动过阵" }]);
+  assert.match(manual.find(g => g.handoff === "airline").hint, /柯奥.*先手动过阵/);
   assert.equal(group([...fish, gate]).suggested, gate.id);
   assert.match(group([...fish, gate]).hint, /捉鱼.*去福村抓飞龙/);
   assert.equal(filterScriptCatalog(fish, "金飞捉鱼", "任务", true).length, 3);

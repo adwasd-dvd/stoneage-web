@@ -725,7 +725,10 @@ export function taskChoices(catalog, handoffs = []) {
       catalog.some(e => e.id === step && e.reason?.includes("可选「")));
     const walkHint = walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
-    const progress = walkHint || (target && group.mainHint) || segments || advice?.hint || group.hint;
+    const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
+      ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
+      : advice?.hint;
+    const progress = walkHint || (target && group.mainHint) || segments || handoffHint || group.hint;
     const hint = fishStarts.length
       ? "捉鱼可从" + fishStarts.join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (fishStarts.length === choices.size ? "" : "航空委托：" + progress)
