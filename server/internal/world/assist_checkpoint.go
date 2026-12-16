@@ -63,6 +63,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.rex != 0:
 		a, p := w.rexEntry(e)
+		if p == rexSwap && !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
+			return nil
+		}
 		if a.Reason != "" || (p != task.rex && !(task.rex == rexMining && p == rexSwap || task.rex == rexDuel && p == rexFinish)) {
 			return nil
 		}
@@ -331,6 +334,9 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == rexID || cp.Assist.Command.ID == rexID {
 		a, p := w.rexEntry(e)
+		if p == rexSwap && !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
+			return nil
+		}
 		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(p) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "采矿进度已变化，请重新确认"})

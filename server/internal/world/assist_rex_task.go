@@ -56,14 +56,13 @@ func (w *World) rexProgress(e *entity) (rexPhase, string) {
 	case ticket > 0:
 		p = rexDuel
 	case ore > 0:
-		if permit == 0 {
-			return 0, bad
-		}
+		// giruev2_2 ACCEPT requires only event 27 and 2534. After a
+		// win without a deed, a spare ore can buy another entry.
 		p = rexSwap
 	case permit > 0:
 		p = rexMining
 	}
-	// ExChangeMan requires room before taking the hand-ins. Extra ore from
+	// Reserve room for loot and the next hand-in. Extra ore from
 	// the same encounter stays in the bag after exchanging a single piece.
 	slots := 1
 	if p <= rexLicense {
@@ -88,6 +87,9 @@ func (w *World) rexEntry(e *entity) (proto.AssistScript, rexPhase) {
 		id    int
 		name  string
 	}{{rexSwap, 2536, "巴巴洛的许可证 1 张"}, {rexSwap, 2534, "阿斯玛鲁矿石 1 件"}, {rexDuel, 2535, "参加许可证 1 张（战胜后收走）"}, {rexFinish, 2533, "采掘权利书 1 份"}} {
+		if m.id == 2536 && p == rexSwap && !w.hasItem(e, 2536) {
+			continue
+		}
 		if p <= m.until {
 			a.MaterialIDs = append(a.MaterialIDs, m.id)
 			a.Materials = append(a.Materials, m.name)
@@ -183,7 +185,11 @@ func (w *World) stepRex(e *entity, t *playerAssistTask) {
 	}
 	if t.rexChallenged {
 		if p != rexFinish {
-			stop("未取得权利书，请整备后再挑战")
+			if !w.hasItem(e, 2535) {
+				stop("已收参加证，但未取得权利书。请重新报名，缺矿石时先重新领证采矿")
+			} else {
+				stop("未取得权利书，请整备后再挑战")
+			}
 			return
 		}
 		t.rexChallenged = false
@@ -262,6 +268,10 @@ func (w *World) stepRex(e *entity, t *playerAssistTask) {
 			return
 		}
 		step.Target.Action = "battle"
+	}
+	if p == rexSwap && w.hasItem(e, 2536) != slices.Contains(t.start.ConfirmItems, 2536) {
+		stop("采矿许可证有变化，请重新确认交件")
+		return
 	}
 	gold, ore := e.char.Gold, w.countItem(e, 2534)
 	t.answering = true

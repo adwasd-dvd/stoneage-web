@@ -443,3 +443,90 @@ func TestRexRecoveryPause(t *testing.T) {
 		}
 	})
 }
+
+// A winning party may still miss the drop. Use a sub-per-mille multiplier
+// to exercise the original NPC's unconditional ticket collection on victory.
+func TestRexWinWithoutDeed(t *testing.T) {
+	for _, spare := range []bool{false, true} {
+		w, db, g := setup(t)
+		c := newChar(t, db, "spare", 31805, 25, 23)
+		w.Enter(c, &fakeClient{})
+		exChar(w, int(c.ID), func(e *entity) {
+			e.char.Level, e.char.Gold = 95, 5000
+			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.setEventNow(27)
+			w.addItem(e.inv, w.newItem(g.Items[2535]))
+			if spare {
+				w.addItem(e.inv, w.newItem(g.Items[2534]))
+			}
+			w.Rules.EncounterRate = 0
+			w.Rules.DropRate = 0.0001
+			w.rnd = rand.New(rand.NewPCG(1544, 1))
+			start := func(items []int) *playerAssistTask {
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: rexID, ConfirmItems: items})
+				if task == nil {
+					t.Error(out)
+				}
+				return task
+			}
+			task := start([]int{2535, 2533})
+			if task == nil {
+				return
+			}
+			w.advanceAssistTask(e, task)
+			if !task.rexChallenged || e.fight == nil {
+				t.Error(task.result())
+				return
+			}
+			rexBattle(w, e)
+			w.advanceAssistTask(e, task)
+			if task.state == "running" || w.hasItem(e, 2533) || w.hasItem(e, 2535) || e.eventDone(27) || !e.eventNow(27) {
+				t.Errorf("missing drop %+v", task.result())
+				return
+			}
+			a, p := w.rexEntry(e)
+			if !spare {
+				if p != rexLicense || !sameIntSet(a.MaterialIDs, []int{2536, 2534, 2535, 2533}) {
+					t.Error(a)
+				}
+				return
+			}
+			if p != rexSwap || !sameIntSet(a.MaterialIDs, []int{2534, 2535, 2533}) {
+				t.Error(a)
+				return
+			}
+			if start(a.MaterialIDs) == nil {
+				return
+			}
+			rexAdvance(t, w, e, rexDuel, 31805)
+			if !w.hasItem(e, 2535) || w.hasItem(e, 2534) || w.hasItem(e, 2536) || e.char.Gold != 5000 {
+				t.Error("failed to register with spare ore")
+			}
+		})
+	}
+}
+
+func TestRexSpareOreConsent(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "consent", 31805, 34, 23)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Level = 65
+		e.setEventNow(27)
+		w.addItem(e.inv, w.newItem(g.Items[2534]))
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: rexID, ConfirmItems: []int{2534, 2535, 2533}})
+		if task == nil || w.assistTaskCheckpoint(e, task) == nil {
+			t.Error(out)
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[2536]))
+		if w.assistTaskCheckpoint(e, task) != nil {
+			t.Error("new hand-in added to checkpoint")
+		}
+		w.advanceAssistTask(e, task)
+		if task.state == "running" || !w.hasItem(e, 2534) || !w.hasItem(e, 2536) || w.hasItem(e, 2535) {
+			t.Error("spent unconfirmed permit")
+		}
+	})
+}
