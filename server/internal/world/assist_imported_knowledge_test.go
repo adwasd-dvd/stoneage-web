@@ -3,8 +3,11 @@ package world
 import (
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 func TestImportedQuestGuide(t *testing.T) {
@@ -84,4 +87,31 @@ func TestImportedQuestGuide(t *testing.T) {
 			r.script = nil
 		}
 	})
+}
+
+// The active frame may belong to a called script. Its title, dialogue and
+// arguments are private, and a guide cannot authorize a reply to the NPC.
+func TestImportedQuestGuideModelInput(t *testing.T) {
+	w, _, _ := setup(t)
+	var m scriptHelpModel
+	w.Do(func() {
+		p, e, _ := sharedAssistResidentFixture(t, w)
+		w.aiActors.workLedger = residentLedgerOn
+		w.aiActors.adaptiveTraining = true
+		w.EnableResidentLedgerModel()
+		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+		m = useTestScriptHelp(w, t.Context())
+		child := &activities.Script{ID: "helper", Title: "private", Code: [][]string{{"button", "private"}, {"end"}}}
+		run := w.newResidentScriptRun(e, &activities.Script{ID: "assa-32f1609ed750", Code: [][]string{{"call", "helper"}}}, time.Hour)
+		run.script = child
+		p.resident.script = run
+		for range residentScriptRetries {
+			w.retryResidentScript(e, "private", "")
+		}
+	})
+	facts := nextScriptHelpFacts(t, m)
+	m.reply <- "keep"
+	if facts.QuestKnowledge == nil || facts.QuestKnowledge.Dark == nil || facts.Checkpoint.Script != "helper" || !slices.Equal(facts.Options, []string{"keep", "check"}) {
+		t.Errorf("unexpected child diagnosis %+v", facts)
+	}
 }
