@@ -458,3 +458,63 @@ func clonedListingTimes(e *entity, inv *inventory) map[*Item]time.Time {
 	}
 	return clocks
 }
+
+// stackResidentMaterials frees space before resorting to sales or field drops.
+// Leave partial stacks alone unless the entire source fits. This also avoids
+// cycling between the same two slots on subsequent decisions.
+func (w *World) stackResidentMaterials(e *entity) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.busy() || e.party != nil ||
+		e.assistTask != nil || e.assistOffer != nil {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
+		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
+		return false
+	}
+	target := residentFieldJunkFree
+	if residentInTown(e) {
+		target = residentTownJunkFree
+	}
+	needed := target - w.freeBagSlots(e)
+	if needed <= 0 {
+		return false
+	}
+	limit := w.inventoryPileLimit(e)
+	if limit < 2 {
+		return false
+	}
+	freed := 0
+	for from := data.EquipSlots; from < data.ItemSlots && freed < needed; from++ {
+		it := e.inv[from]
+		if it == nil || it.count() >= limit || *it != (Item{ID: it.ID, Pile: it.Pile, Dur: it.Dur}) {
+			continue
+		}
+		def := w.itemDef(it)
+		if def == nil || !def.CanPile || def.DropAtLogout || def.UseFunc != "" ||
+			(def.Type != data.ItemDish && def.Type != data.ItemOther) ||
+			strings.HasPrefix(def.Name, "*") || w.residentProtectedItem(def) {
+			continue
+		}
+		for to := data.EquipSlots; to < from; to++ {
+			dst := e.inv[to]
+			if dst == nil || dst == it || dst.ID != it.ID || dst.count()+it.count() > limit {
+				continue
+			}
+			other := *dst
+			other.Pile = it.Pile
+			if other == *it && e.inv.mergePile(from, to, limit) {
+				freed++
+				break
+			}
+		}
+	}
+	if freed == 0 {
+		return false
+	}
+	w.itemsChanged(e)
+	w.recordAIProfile(e.aiActor, "整理背包", fmt.Sprintf("合并相同材料，腾出 %d 格", freed))
+	w.saveAIActor(e)
+	return true
+}
