@@ -98,49 +98,50 @@ type actorDecision struct {
 }
 
 type actorObservation struct {
-	Name          string                 `json:"name"`
-	Role          string                 `json:"role"`
-	PlayStyle     string                 `json:"playStyle,omitempty"`
-	Personality   *residentPersonality   `json:"personality,omitempty"`
-	Map           string                 `json:"map"`
-	Level         int                    `json:"level"`
-	Health        int                    `json:"healthPercent"`
-	Energy        int                    `json:"energyPercent"`
-	Position      [2]int                 `json:"position"`
-	Stats         [4]int                 `json:"vitalStrengthToughnessSpeed"`
-	Element       [4]int                 `json:"earthWaterFireWind"`
-	Points        int                    `json:"unspentPoints"`
-	Mount         string                 `json:"mount,omitempty"`
-	Defeats       int                    `json:"consecutiveDefeats,omitempty"`
-	Returning     bool                   `json:"returningToVillage,omitempty"`
-	Reason        string                 `json:"event,omitempty"`
-	Gold          int                    `json:"gold"`
-	CashReserve   int                    `json:"clinicCashReserve,omitempty"`
-	Debt          int                    `json:"debtPrincipal,omitempty"`
-	Spendable     int                    `json:"discretionaryGold"`
-	Pet           string                 `json:"pet,omitempty"`
-	Goal          string                 `json:"goal,omitempty"`
-	Career        *residentCareer        `json:"career,omitempty"`
-	ResidentState *residentDecisionState `json:"residentDecisionState,omitempty"`
-	ScoredOptions *[13]residentBid       `json:"scoredOptions,omitempty"`
-	Tactic        string                 `json:"tactic,omitempty"`
-	Training      bool                   `json:"trainingAreaNearby"`
-	Companion     bool                   `json:"companion"`
-	CanHealAlly   bool                   `json:"canHealAlly"`
-	Message       string                 `json:"message,omitempty"`
-	Speaker       string                 `json:"speaker,omitempty"`
-	Previous      [2]string              `json:"previousExchange,omitzero"`
-	Options       []string               `json:"options,omitempty"`
-	RecentXP      float64                `json:"recentExperiencePerMinute,omitempty"`
-	BagKeyItems   []string               `json:"keyItems,omitempty"`
-	BagSlots      int                    `json:"bagSlots"`
-	BagFree       int                    `json:"bagFree"`
-	Stall         *residentStallFacts    `json:"stall,omitempty"`
-	Equipment     []string               `json:"equipment,omitempty"`
-	Guide         []residentGuideExcerpt `json:"publicGuideExcerpts,omitempty"`
-	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
-	NearbyScripts []residentScriptBrief  `json:"nearbyScripts,omitempty"`
-	Decision      *residentDecisionFacts `json:"decision,omitempty"`
+	Name           string                 `json:"name"`
+	Role           string                 `json:"role"`
+	PlayStyle      string                 `json:"playStyle,omitempty"`
+	Personality    *residentPersonality   `json:"personality,omitempty"`
+	Map            string                 `json:"map"`
+	Level          int                    `json:"level"`
+	Health         int                    `json:"healthPercent"`
+	Energy         int                    `json:"energyPercent"`
+	Position       [2]int                 `json:"position"`
+	Stats          [4]int                 `json:"vitalStrengthToughnessSpeed"`
+	Element        [4]int                 `json:"earthWaterFireWind"`
+	Points         int                    `json:"unspentPoints"`
+	Mount          string                 `json:"mount,omitempty"`
+	Defeats        int                    `json:"consecutiveDefeats,omitempty"`
+	Returning      bool                   `json:"returningToVillage,omitempty"`
+	Reason         string                 `json:"event,omitempty"`
+	Gold           int                    `json:"gold"`
+	CashReserve    int                    `json:"clinicCashReserve,omitempty"`
+	Debt           int                    `json:"debtPrincipal,omitempty"`
+	Spendable      int                    `json:"discretionaryGold"`
+	Pet            string                 `json:"pet,omitempty"`
+	Goal           string                 `json:"goal,omitempty"`
+	Career         *residentCareer        `json:"career,omitempty"`
+	ResidentState  *residentDecisionState `json:"residentDecisionState,omitempty"`
+	ScoredOptions  *[13]residentBid       `json:"scoredOptions,omitempty"`
+	Tactic         string                 `json:"tactic,omitempty"`
+	Training       bool                   `json:"trainingAreaNearby"`
+	Companion      bool                   `json:"companion"`
+	CanHealAlly    bool                   `json:"canHealAlly"`
+	Message        string                 `json:"message,omitempty"`
+	Speaker        string                 `json:"speaker,omitempty"`
+	Previous       [2]string              `json:"previousExchange,omitzero"`
+	Options        []string               `json:"options,omitempty"`
+	RecentXP       float64                `json:"recentExperiencePerMinute,omitempty"`
+	BagKeyItems    []string               `json:"keyItems,omitempty"`
+	BagSlots       int                    `json:"bagSlots"`
+	BagFree        int                    `json:"bagFree"`
+	Stall          *residentStallFacts    `json:"stall,omitempty"`
+	Equipment      []string               `json:"equipment,omitempty"`
+	Guide          []residentGuideExcerpt `json:"publicGuideExcerpts,omitempty"`
+	ActiveScript   *residentScriptBrief   `json:"activeScript,omitempty"`
+	NearbyScripts  []residentScriptBrief  `json:"nearbyScripts,omitempty"`
+	Decision       *residentDecisionFacts `json:"decision,omitempty"`
+	QuestKnowledge *questKnowledge        `json:"questKnowledge,omitempty"`
 	// Ledger is the resident's work ledger (#615), sent only when it is on.
 	Ledger            *residentWorkLedgerBrief     `json:"ledger,omitempty"`
 	LedgerPlanGaps    []residentLedgerPlanGapBrief `json:"ledgerPlanGaps,omitempty"`
@@ -164,6 +165,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 	o.Points = e.char.Points
 	o.BagSlots, o.BagFree = data.BagSlots, w.freeBagSlots(e)
 	if r := p.resident; r != nil {
+		o.QuestKnowledge = w.currentQuestKnowledge(e)
 		o.PlayStyle = r.disposition.Style
 		personality := r.disposition.Personality
 		o.Personality = &personality

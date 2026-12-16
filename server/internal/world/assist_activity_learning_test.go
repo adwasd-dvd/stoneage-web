@@ -195,6 +195,9 @@ func TestResidentLearnsNativeAdultRiteHandoff(t *testing.T) {
 		for range 15 {
 			w.addItem(e.inv, w.newItem(game.Items[2417]))
 		}
+		if k := w.actorObservation(e).QuestKnowledge; k == nil || !k.PastExchange || k.Phase != "submit" || k.Jade != 15 {
+			t.Errorf("second resident did not retrieve the witnessed exchange: %+v", k)
+		}
 		if !hasRoute() {
 			t.Error("did not find the applicable learned hand-in route")
 		}

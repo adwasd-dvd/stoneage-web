@@ -1,0 +1,90 @@
+package world
+
+import (
+	"strings"
+
+	"sa/server/internal/activities"
+)
+
+// Public stage facts only. Never send a learned trace, author, NPC dialogue
+// or a ledger title. A prior exchange is evidence, not current permission.
+type questKnowledge struct {
+	Quest         string `json:"quest"`
+	Phase         string `json:"phase"`
+	Next          string `json:"next"`
+	Level         int    `json:"level"`
+	RequiredLevel int    `json:"requiredLevel"`
+	FreeBag       int    `json:"freeBag"`
+	NeedFree      int    `json:"requiredFreeBag"`
+	Jade          int    `json:"ritualJade"`
+	Need          int    `json:"requiredJade"`
+	PastExchange  bool   `json:"observedSameStageExchange,omitempty"`
+}
+
+// 居民脚本攻略 §成人礼, flows.json and jaruga/event/event04_{1,2}.
+// The messenger requires NOWEV=4 AND no jade, not merely fewer than 15.
+func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
+	if strings.TrimPrefix(id, playerQuestPrefix) != "adult-rite" || e.char == nil || e.inv == nil {
+		return nil
+	}
+	p, ok := playerAssistPlan(playerQuestPrefix + "adult-rite")
+	if !ok {
+		return nil
+	}
+	k := &questKnowledge{Quest: p.Title, Level: e.char.Level, RequiredLevel: p.Level, FreeBag: w.freeBagSlots(e), Jade: w.exBagEntries(e, p.Item), Need: p.Quantity}
+	switch {
+	case e.eventDone(p.Event):
+		k.Phase, k.Next = "done", "已完成，核对四大精灵洞窟进度"
+		return k
+	case k.Jade >= p.Quantity:
+		k.Phase = "submit"
+	case k.Jade > 0:
+		k.Phase, k.Next = "partial", "仪玉不足且使者不能重复发放，保留仪玉并交回核对"
+		return k
+	case !e.eventNow(p.Event):
+		k.Phase = "accept"
+	default:
+		k.Phase = "collect"
+	}
+	for _, s := range p.Stage {
+		if s.Phase != k.Phase {
+			continue
+		}
+		k.Next, k.NeedFree = s.Title, s.FreeBag
+		ref, ok := learnedActivityForStep(p, activities.Step{Phase: s.Phase, Task: s.Title, Target: s.Target})
+		if !ok {
+			return k
+		}
+		for _, r := range w.learnedJourneys {
+			if r.Activity != nil && *r.Activity == ref && !r.Guard {
+				k.PastExchange = true
+				return k
+			}
+			for _, leg := range r.Workflow {
+				if leg.Action == ref {
+					k.PastExchange = true
+					return k
+				}
+			}
+		}
+		return k
+	}
+	return nil
+}
+
+func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
+	if t := e.assistTask; t != nil && t.plan.ID != "" {
+		return w.questKnowledgeFor(e, t.plan.ID)
+	}
+	r := e.aiActor.resident
+	if run := r.script; run != nil && run.activityID != "" {
+		return w.questKnowledgeFor(e, run.activityID)
+	}
+	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.current.Bid.Quest != "" {
+		return w.questKnowledgeFor(e, l.current.Bid.Quest)
+	}
+	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
+		return w.questKnowledgeFor(e, "adult-rite")
+	}
+	return nil
+}
