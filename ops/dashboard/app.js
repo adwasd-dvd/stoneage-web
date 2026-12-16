@@ -201,8 +201,9 @@ function spendFunnelCards(f) {
 
 function plannerCards(p) {
   if (!p) return [];
+  const reporting = p.model_lines === p.lines ? "" : "仅 " + p.model_lines + "/" + p.lines + " 条线路上报调用。";
   const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
-    "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
+    reporting + "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
   const o = p.outcomes;
   if (!o) return [calls, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";

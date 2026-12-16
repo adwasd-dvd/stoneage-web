@@ -210,6 +210,8 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(total["outcomes"], dict(row, useful=4))
         self.assertNotIn("secret", json.dumps(total))
         self.assertNotIn("script_failed", total)
+        partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
+        self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
 
     def test_work_blocks_sum_across_lines(self):
         lines = [
