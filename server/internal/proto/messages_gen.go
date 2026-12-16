@@ -20,6 +20,11 @@ type AssistHandoff struct {
 	Hint   string `json:"hint,omitempty"`
 }
 
+type AssistProduct struct {
+	ID   int    `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
 type AssistScript struct {
 	ID          string            `json:"id,omitempty"`
 	Folder      string            `json:"folder,omitempty"`
@@ -41,6 +46,7 @@ type AssistScript struct {
 	Needs       []string          `json:"needs,omitempty"`
 	Consumes    []string          `json:"consumes,omitempty"`
 	Produces    []string          `json:"produces,omitempty"`
+	Products    []AssistProduct   `json:"products,omitempty"`
 	Chain       []AssistChainStep `json:"chain,omitempty"`
 	Gaps        []AssistGap       `json:"gaps,omitempty"`
 	FillItems   []int             `json:"fillItems,omitempty"`

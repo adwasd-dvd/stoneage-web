@@ -1033,12 +1033,12 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     if (folder && section !== folder) return false;
     const itemMatch = term => {
       const id = Number(term.replace(/^#/, ""));
-      return id > 0 && (entry.materialIDs?.includes(id) || entry.fillItems?.includes(id));
+      return id > 0 && (entry.products?.some(p => p.id === id) || entry.materialIDs?.includes(id) || entry.fillItems?.includes(id));
     };
     if (itemTerms.some(term => term.startsWith("#") && !itemMatch(term))) return false;
     const stage = rebirthSteps.get(entry.id);
     const ownName = normalize([entry.title, classicWalkLabel(entry.id), banditGates.get(entry.id)?.[1], scriptLabel(entry), dreamLabels.get(entry.id), ...(stage || [])].join(" "));
-    const name = normalize([ownName, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : ""].join(" "));
+    const name = normalize([ownName, ...(entry.products ?? []).map(p => p.name), group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : ""].join(" "));
     let tasks = memberships.get(entry.id) || [];
     const namedRole = roleTerm && tasks.some(task => terms.some(term => term !== roleTerm && task.title.includes(term)));
     if (namedRole) {
@@ -1073,7 +1073,9 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     }
     const order = stage && (category === "转生" || folder || terms.length)
       ? rebirthOrder.indexOf(entry.id) : 10 + scriptAvailability(entry).rank;
-    score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0));
+    const source = entry.products?.some(p => terms.some(term =>
+      itemTerms.includes(term) ? Number(term.replace(/^#/, "")) === p.id : normalize(p.name).includes(term)));
+    score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0) - (source ? 120 : 0));
     return true;
   }).sort((a, b) => score.get(a) - score.get(b));
 }
@@ -2107,6 +2109,10 @@ export class FieldAssist {
     this.catalogDetails.replaceChildren();
     if (chosen) {
       element("strong", scriptLabel(chosen), this.catalogDetails);
+      if (chosen.products?.length) {
+        const products = chosen.products.map(p => p.name + "（#" + p.id + "）").join("、");
+        element("div", "目标产物：" + products, this.catalogDetails);
+      }
       const maps = chosen.maps?.length ? `地图：${chosen.maps.join("、")}` : "";
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
       const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
