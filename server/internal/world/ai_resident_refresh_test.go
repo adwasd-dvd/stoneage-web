@@ -88,6 +88,23 @@ func TestResidentRefresh(t *testing.T) {
 		t.Fatal("disloyal caster")
 	}
 	pet.Loyalty = original
+	peer := &entity{fight: &fight{room: ft.room, b: ft.b, slot: 1, petCmd: &battle.Command{Kind: battle.Attack, Target: owner.Slot, Skill: g.Battle.Skills[592]}}}
+	members := ft.room.members
+	ft.room.members = append(members, peer)
+	if residentRefreshCommand(ft, pet) != nil {
+		t.Error("duplicate cure queued")
+	}
+	ft.room.members = members
+	// A team heal takes precedence even when a cure is also available.
+	hp, previous := owner.HP, pet.Skills[0]
+	owner.HP = owner.MaxHP / 2
+	pet.Skills[0] = g.Battle.Skills[712]
+	ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
+	next.aiBattleCommands(e)
+	if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != 712 {
+		t.Error("lost urgent heal")
+	}
+	owner.HP, pet.Skills[0], ft.petCmd = hp, previous, nil
 	for _, kind := range []battle.Kind{battle.Capture, battle.Escape, battle.PetSwap} {
 		ft.cmd = &battle.Command{Kind: kind, Target: enemy.Slot}
 		next.aiBattleCommands(e)
@@ -111,8 +128,9 @@ func TestResidentRefresh(t *testing.T) {
 // fighter is commandable only during setup, then resumes normal tactics.
 func poisonForRefresh(t *testing.T, ft *fight, enemy, target *battle.Fighter) {
 	t.Helper()
-	enemy.Pet = true
-	defer func() { enemy.Pet = false }()
+	// A lone pet would end the encounter under EndWithoutPlayers.
+	enemy.Player = true
+	defer func() { enemy.Player = false }()
 	poison := &data.Magic{Name: "毒", Func: "MAGIC_StatusChange", Option: "毒 turn 8 成 100", Target: data.MagicTargetOther}
 	for i := 0; i < 20 && target.Status() == battle.StNone; i++ {
 		ft.b.Resolve(map[int]battle.Command{enemy.Slot: {Kind: battle.Magic, Magic: poison, Target: target.Slot}})
