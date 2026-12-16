@@ -3694,7 +3694,7 @@ test("Cedar bracelet spends a permit only with separate consent", t => {
 });
 
 test("1.82 folder distinguishes the permit hand-in and native goals from walks", () => {
-  const ids = ["quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
+  const ids = ["quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
     "quest:garuna-bon", "quest:ranch-blue", "quest:sadon", "quest:jan-family", "quest:goaya-mail"];
   const rows = [...ids, "dragon-flute", "quest:compass-prize"].map(id =>
     ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));
@@ -3710,7 +3710,7 @@ test("1.82 folder distinguishes the permit hand-in and native goals from walks",
 });
 
 test("Only a successful fresh start retires the same cedar, gems or dragon checkpoint", () => {
-  for (const id of ["quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
+  for (const id of ["quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
     const { assist } = harness();
     assist.reportTask({ id, state: "checkpoint", step: 1 });
     assist.reportTask({ id, state: "stopped", detail: "材料不足" });
@@ -3718,4 +3718,27 @@ test("Only a successful fresh start retires the same cedar, gems or dragon check
     assist.reportTask({ id, state: "running" });
     assert.equal(assist.checkpointOffer, null);
   }
+});
+
+test("Mine certificate confirms five ore and a separate purchase, retaining manual walks", t => {
+  const row = { id: "quest:mine-certificate", title: "超特级矿证书", category: "任务", native: true,
+    materials: ["超特级矿石 5 块"], materialIDs: [2471], goldBudget: 1000 };
+  const walks = ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"];
+  const group = taskChoices([row, ...walks.map(id => ({ id, title: id, category: "任务", native: true }))]).find(g => g.title === row.title);
+  assert.equal(group.target, row.id);
+  assert.ok(walks.every(id => group.choices.has(id)));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let remaining = 1;
+  const prompts = withConfirm(t, () => remaining-- > 0);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /5 块.*鉴定书/);
+  assert.match(prompts[1], /采石权利书.*1000/);
+  remaining = 3;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[2471], 1000], [[2471], 0]]);
+  assert.equal(prompts.length, 5);
 });

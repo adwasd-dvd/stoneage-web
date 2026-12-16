@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	mine                    *mineRun
 	cedarWood               int
 	gems                    *gemTrip
 	sotWellJourney          bool // Resident started the C11 well walk with its matching stone.
@@ -399,7 +400,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == mineID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -460,7 +461,21 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
 	}
-	if gems && command.ID == cedarID {
+	if gems && command.ID == mineID {
+		a := w.mineEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认交出五份矿石")
+		}
+		if command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget || a.GoldBudget > 0 && !command.ConfirmGold {
+			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认采石权利书费用")
+		}
+		task.mine = &mineRun{ore: w.countItem(e, 2471), book: w.hasItem(e, 2477)}
+		task.goldRemaining = a.GoldBudget
+		task.plan = activities.Plan{ID: "mine-certificate", Title: a.Title, Solo: true, EscapeWild: true}
+	} else if gems && command.ID == cedarID {
 		a := w.cedarEntry(e)
 		if a.Reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
@@ -1027,7 +1042,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.start.ID != cedarID && task.gems == nil && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.mine == nil && task.start.ID != cedarID && task.gems == nil && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -1045,6 +1060,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	}
 	if task.ore != nil {
 		w.stepOre(e, task)
+		return
+	}
+	if task.mine != nil {
+		w.stepMine(e, task)
 		return
 	}
 	if task.start.ID == cedarID {
