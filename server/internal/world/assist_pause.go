@@ -86,7 +86,11 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 		return false
 	}
 	if wait := c.tile; wait != nil {
-		return wait.valid(w, e) && !e.busy() && e.window == nil && e.fight == nil && w.aiWalkable(e.floor, wait.goal.x, wait.goal.y)
+		if !wait.valid(w, e) || e.busy() || e.window != nil || e.fight != nil {
+			return false
+		}
+		occupied, eligible := w.assistWalkOccupancy(e, wait.goal)
+		return eligible && !occupied
 	}
 	if w.heldPetChanged(e, c) {
 		return true
@@ -140,24 +144,35 @@ func (wait *assistTileWait) valid(w *World, e *entity) bool {
 	return w.now().Before(wait.until) && e.party == nil && wait.from == (assistRoutePoint{e.floor, e.x, e.y})
 }
 
-func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
-	if !humanAssistWalk(e, task) || task.training == nil || route.Action != activities.RouteWalk || goal.radius != 0 || goal.exitFloor != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) {
-		return false
+// Inspect ordinary steps and the expected public map exit only. An
+// automatic resume still executes the original step, including its warp.
+func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligible bool) {
+	wp, portal := w.game.WarpAt(e.floor, goal.x, goal.y)
+	if portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || w.warpClosedReason(wp) != "") || w.blockedByGround(e.floor, goal.x, goal.y) {
+		return false, false
 	}
-	if _, warp := w.game.WarpAt(e.floor, goal.x, goal.y); warp || w.blockedByGround(e.floor, goal.x, goal.y) {
-		return false
-	}
-	occupied := false
+
 	for _, o := range w.floors[e.floor] {
 		if o == e || o.x != goal.x || o.y != goal.y || o.hidden() || o.isAIActorPet() || o.kind == "gold" || o.kind == "item" {
 			continue
 		}
 		if o.kind != "player" {
-			return false
+			return false, false
 		}
 		occupied = true
 	}
-	if !occupied || len(w.findAIResidentPath(e, e.x, e.y, goal, 0, false)) == 0 {
+	return occupied, true
+}
+
+func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
+	if !humanAssistWalk(e, task) || task.training == nil || goal.radius != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) || len(route.Checkpoints) != 0 || route.At != (activities.Point{goal.x, goal.y}) {
+		return false
+	}
+	if goal.exitFloor == 0 && route.Action != activities.RouteWalk || goal.exitFloor != 0 && (route.Action != activities.RouteWarp || route.To != goal.exitFloor) {
+		return false
+	}
+	occupied, eligible := w.assistWalkOccupancy(e, goal)
+	if !eligible || !occupied || len(w.findAIResidentPath(e, e.x, e.y, goal, 0, false)) == 0 {
 		return false
 	}
 	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -82,5 +83,64 @@ func TestAssistOccupiedWalk(t *testing.T) {
 				t.Error("world panic")
 			}
 		})
+	}
+}
+
+// The ground manor exit was blocked by the previous traveller in #1316.
+func TestAssistOccupiedManorReplay(t *testing.T) {
+	if os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+		t.Skip("set script library")
+	}
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "return", 6030, 51, 9)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		other := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 6030, 46, 3)
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		w.Rules.EncounterRate = 0
+		e := w.players[int(c.ID)]
+		e.char.Level = 140
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: "s2-efe1838facc7"})
+		if task == nil {
+			t.Errorf("start %+v", res)
+			return
+		}
+		ticks := 0
+		for i := 0; i < 12000; i++ {
+			now = now.Add(200 * time.Millisecond)
+			e.stepTokens = 2
+			if task.state == "paused" {
+				if task.resume.tile == nil || task.resume.tile.goal.exitFloor != 708 || e.floor != 6030 {
+					t.Errorf("unexpected pause %+v", task.result())
+					return
+				}
+				ticks++
+				if ticks == 50 {
+					w.placeOnFloor(other, 3006, 20, 17, 0)
+				}
+			}
+			w.advanceAssistTask(e, task)
+			if task.state == "done" {
+				break
+			}
+		}
+		if ticks != 50 || task.state != "done" || e.floor != 7112 || e.x != 18 || e.y != 6 {
+			t.Errorf("ticks=%d state=%s floor=%d (%d,%d)", ticks, task.state, e.floor, e.x, e.y)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
 	}
 }
