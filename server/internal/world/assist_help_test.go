@@ -93,7 +93,7 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		w.settleAssistHelp(e, original, original.help.request, "fill", false)
-		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}}) || original.help.request.previewID != preview.PreviewID {
+		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}, Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}}) || original.help.request.previewID != preview.PreviewID {
 			t.Errorf("duplicate preview changed request %+v", got)
 		}
 		if e.assistTask != original || e.char.Gold != 100000 {
@@ -130,7 +130,7 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 		}
-		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}}) {
+		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}, Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}}) {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
 		}
 		if original.result().State != assistTaskCompleted {
@@ -677,7 +677,7 @@ func TestScriptHelpResidentSharedHandbackSkips(t *testing.T) {
 				for _, n := range fields["shared_assist_skips"] {
 					total += n
 				}
-				if len(fields) != 3 || total != 1 || fields["shared_assist_skips"][reason] != 1 {
+				if len(fields) != 4 || fields["routing"]["shared_checks"] != 1 || len(fields["routing"]) != 1 || total != 1 || fields["shared_assist_skips"][reason] != 1 {
 					t.Errorf("incorrect skip report %s", data)
 				}
 				checked = true

@@ -178,6 +178,9 @@ func TestResidentPlanKeepsSharedAssistWhileSuppliesLast(t *testing.T) {
 		if !w.stepResidentSharedAssist(e) || p.resident.sharedAssist != run || e.assistTask != run.task {
 			t.Error("a recoverable pause with supplies must stay with the executor")
 		}
+		if !w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp.Routing != (scriptHelpRouting{SharedWaits: 1}) {
+			t.Errorf("repeated wait counted: %+v", w.aiActors.scriptHelp)
+		}
 		if n := residentHistoryCount(p, program.Title); n != 0 {
 			t.Errorf("history written while the task still runs: %d", n)
 		}
@@ -332,5 +335,31 @@ func TestResidentPlanHandbackFollowsPauseKind(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("resident shared assist panicked")
+	}
+}
+
+func TestScriptHelpPreflightRouting(t *testing.T) {
+	for _, gate := range []bool{false, true} {
+		w, _, _ := setup(t)
+		w.Do(func() {
+			p, e, program := sharedAssistResidentFixture(t, w)
+			if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+				t.Error("start failed")
+				return
+			}
+			task := p.resident.sharedAssist.task
+			task.state, task.reason = "paused", assistReasonUser
+			want := scriptHelpRouting{SharedUnclassified: 1}
+			if gate {
+				task.reason = assistReasonWarpTime
+				want = scriptHelpRouting{SharedGatePauses: 1}
+			}
+			if w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp != (ScriptHelpStatus{Routing: want}) {
+				t.Errorf("unexpected preflight %+v", w.aiActors.scriptHelp)
+			}
+		})
+		if w.Panics() != 0 {
+			t.Fatal("recovered panic")
+		}
 	}
 }

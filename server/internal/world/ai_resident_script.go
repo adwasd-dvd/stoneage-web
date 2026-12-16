@@ -835,6 +835,7 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	run.blockedAt = now
 	run.waitPC, run.stagnant = -1, 0
 	if run.retries < residentScriptRetries {
+		w.aiActors.scriptHelp.Routing.InterpreterRetries++
 		if branch != "" && run.jump(branch) {
 			run.retry = now.Add(time.Second)
 			return
@@ -846,12 +847,14 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	// Keep a recoverable item shortage in the ledger's normal supply path.
 	// A route failure hold would prevent both the filler and its queued resume.
 	if w.residentScriptCanHandBackMissingItem(e, run, reason) {
+		w.aiActors.scriptHelp.Routing.InterpreterItemHandbacks++
 		w.finishResidentScript(e, reason, false)
 		if b := r.workLedger.block("script:" + run.entryID); b != nil && b.Reason == residentBlockItem && b.At.Equal(now) {
 			b.checkpoint = &residentItemCheckpoint{run: run, floor: e.floor}
 		}
 		return
 	}
+	w.aiActors.scriptHelp.Routing.InterpreterChecks++
 	if w.askInterpreterHelp(e, run) {
 		return
 	}

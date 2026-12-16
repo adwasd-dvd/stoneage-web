@@ -257,15 +257,20 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return false
 	}
 	if result.Reason == assistReasonWarpTime && run.transferObjective == "" && e.assistTask == run.task {
+		w.aiActors.scriptHelp.Routing.SharedGatePauses++
 		w.parkResidentGate(e, run)
 		return false
 	}
 	now := w.now()
-	if run.pausedAt.IsZero() {
+	firstPause := run.pausedAt.IsZero()
+	if firstPause {
 		run.pausedAt = now
 	}
 	wait, why := w.residentSharedAssistWait(e, run, now.Sub(run.pausedAt))
 	if wait {
+		if firstPause {
+			w.aiActors.scriptHelp.Routing.SharedWaits++
+		}
 		return true
 	}
 	if w.stepResidentAssistHelp(e, run.task) {
