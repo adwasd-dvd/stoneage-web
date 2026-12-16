@@ -55,7 +55,19 @@ func (w *World) doctorOutboundReady(e *entity) bool {
 	if _, ok := w.playerTrainingDestination(doctorReturn); !ok {
 		return false
 	}
-	if _, _, ok := w.playerCaptureDestination(doctorCapture); !ok {
+	spot, _, ok := w.playerCaptureDestination(doctorCapture)
+	if !ok {
+		return false
+	}
+	// Check both the village exit and the field. Repellent rules can differ.
+	preview := *e
+	preview.floor, preview.x, preview.y = 3300, 69, 51
+	if code, _ := w.playerCaptureCheck(&preview, spot, false); code != "" {
+		return false
+	}
+	route := spot.huntRoute()
+	preview.floor, preview.x, preview.y = route.Floor, route.At[0], route.At[1]
+	if code, _ := w.playerCaptureCheck(&preview, spot, false); code != "" {
 		return false
 	}
 	meds := max(0, 40-w.countItem(e, 1501))

@@ -36,7 +36,7 @@ func (w *World) doctorNPC() *entity {
 }
 
 func (w *World) residentDoctorChoice(e *entity) residentChoice {
-	if (e.floor != 11006 && e.floor != 3300 && e.floor != 200) || !e.eventDone(15) || e.eventDone(16) || e.char.Level < 30 {
+	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200) || !e.eventDone(15) || e.eventDone(16) || e.char.Level < 30 {
 		return residentChoice{}
 	}
 	a := e.aiActor
@@ -75,12 +75,21 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		}
 		return residentChoice{"quest", "为哈鲁捕捉一只 1 级贝鲁卡", 4.6}
 	}
+	if e.floor == 2000 {
+		if w.doctorOutboundReady(e) {
+			return residentChoice{"quest", "在渔村补票前往乌鲁力村", 4.6}
+		}
+		return residentChoice{}
+	}
 	n := w.doctorNPC()
 	if n == nil || chebyshev(e, n) != 1 {
 		return residentChoice{}
 	}
 	if !e.eventNow(16) {
 		return residentChoice{"quest", "向哈鲁接取第二项恐龙研究委托", 4.4}
+	}
+	if w.doctorOutboundReady(e) {
+		return residentChoice{"quest", "继续前往乌鲁力村捕捉贝鲁卡", 4.6}
 	}
 	for slot, p := range e.pets.Pets {
 		if condition.match(p, "", false) {
@@ -119,6 +128,14 @@ func (w *World) startResidentDoctor(e *entity) bool {
 			return false
 		}
 		r.sharedAssist.task.capture.doctor = true
+		return true
+	}
+	if e.eventNow(16) && r.doctorPet == nil {
+		r.doctorOut = &doctorOutbound{until: w.now().Add(time.Hour)}
+		if e.floor == 2000 {
+			r.doctorOut.leg = len(doctorExitTrail)
+		}
+		r.nextDoctor = time.Time{}
 		return true
 	}
 	n := w.doctorNPC()

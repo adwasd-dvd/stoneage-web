@@ -149,7 +149,6 @@ func (w *World) buyDoctorGoods(e *entity, x, y, id, count, price int) bool {
 				continue
 			}
 			if w.shopBuy(e, n, fmt.Sprintf("%d|%d", i+1, count)) {
-
 				return true
 			}
 		}

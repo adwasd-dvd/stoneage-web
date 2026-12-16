@@ -112,6 +112,30 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			if !w.stepDoctorOutbound(e) || r.doctorOut != nil || e.floor != 11006 || e.char.Gold != gold || e.assistTask != nil {
 				t.Fatal("spent protected money")
 			}
+			e.char.Gold = 19500
+			if w.startResidentDoctor(e) {
+				t.Fatal("ignored cooldown")
+			}
+			now = now.Add(21 * time.Minute)
+			e.noenemy = 100
+			if w.startResidentDoctor(e) {
+				t.Fatal("departed with repellent")
+			}
+			e.noenemy = 0
+			if !w.startResidentDoctor(e) || r.doctorOut == nil || r.doctorOut.leg != 0 {
+				t.Fatal("failed to resume at Haru")
+			}
+			w.releaseResidentSharedAssist(e.aiActor)
+			w.placeOnFloor(e, 2000, 65, 58, 0)
+			if !w.startResidentDoctor(e) || r.doctorOut == nil || r.doctorOut.leg != len(doctorExitTrail) {
+				t.Fatal("failed to resume at fishing village")
+			}
+			e.noenemy = 100
+			if !w.stepDoctorOutbound(e) || r.doctorOut != nil || e.char.Gold != 19500 || w.hasItem(e, 13062) {
+				t.Fatal("bought tickets despite blocked hunt")
+			}
+			e.noenemy = 0
+			w.saveAIActor(e)
 			return
 		}
 		if mode == "journey" || mode == "ticket" {
@@ -347,7 +371,7 @@ func replayResidentDoctor(t *testing.T, mode string) {
 		}
 		w.saveAIActor(e)
 	}()
-	if t.Failed() || mode == "ticket" || mode == "budget" || mode == "guards" || mode == "wrong-reward" {
+	if t.Failed() || mode == "ticket" || mode == "guards" || mode == "wrong-reward" {
 		return
 	}
 	if !w.Flush(8 * time.Second) {
@@ -362,6 +386,17 @@ func replayResidentDoctor(t *testing.T, mode string) {
 	next.EnableAIResidentExpeditions()
 	profile := next.aiActors.profiles[aiCompanionProfiles]
 	e := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+	if mode == "budget" {
+		if _, err := next.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+		next.Rules.ShareExp = true
+		next.Rules.EncounterRate = 0.000001
+		if e.floor != 2000 || !e.eventNow(16) || e.eventDone(16) || e.char.Gold != 19500 || e.aiActor.resident.doctorOut != nil || !next.startResidentDoctor(e) || e.aiActor.resident.doctorOut == nil || e.aiActor.resident.doctorOut.leg != len(doctorExitTrail) {
+			t.Fatalf("lost pending departure after reload at %d (%d,%d), event %t, gold %d", e.floor, e.x, e.y, e.eventNow(16), e.char.Gold)
+		}
+		return
+	}
 	if (mode != "journey" && e.pets.freeCount() != 0) || e.floor != 11006 || e.aiActor.resident.doctorPet != nil || next.startResidentDoctor(e) {
 		t.Fatal("unauthorized restart")
 	}
