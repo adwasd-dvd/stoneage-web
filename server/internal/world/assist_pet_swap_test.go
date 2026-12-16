@@ -875,6 +875,12 @@ func TestAssistDefersFallenPetUntilTradeSettles(t *testing.T) {
 }
 
 func TestAssistTradedStandbyAfterFall(t *testing.T) {
+	t.Run("one standby", func(t *testing.T) { tradeStandbyAfterFall(t, false) })
+	t.Run("both standby", func(t *testing.T) { tradeStandbyAfterFall(t, true) })
+}
+
+func tradeStandbyAfterFall(t *testing.T, peerStandby bool) {
+	t.Helper()
 	w, db, game := setup(t)
 	id, active, reserve, ride, now, client := petSwapOwner(t, w, "swapoffer", proto.AssistConfig{PetSwapDown: true})
 	peer, _ := petOwner(t, w, db, "swappeer", 30, 100)
@@ -885,8 +891,14 @@ func TestAssistTradedStandbyAfterFall(t *testing.T) {
 		w.players[peerID].pets.Pets[offer].VariableAI = 10000
 		w.players[id].assist.petSwap.last = last
 	})
+	if peerStandby {
+		w.PetState(peerID, offer, "standby")
+	}
 	winWithFallenPet(t, w, id, active, client)
 	w.Do(func() {
+		if w.players[id].pets.Standby&(1<<reserve) == 0 || (w.players[peerID].pets.Standby&(1<<offer) != 0) != peerStandby {
+			t.Error("unexpected standby flags before trade")
+		}
 		*now = last.Add(petSwapCooldown)
 		w.openTrade(w.players[id], w.players[peerID])
 	})
@@ -902,6 +914,9 @@ func TestAssistTradedStandbyAfterFall(t *testing.T) {
 		if e.trade != nil || other.trade != nil || in == nil || in.Level != 17 || out == nil || out.Level != 18 {
 			t.Error("expected the two pets to trade places")
 			return
+		}
+		if other.pets.Standby&(1<<offer) != 0 {
+			t.Error("peer received a replacement pet marked standby")
 		}
 		// Standby belongs to the outgoing pet, not its slot.
 		st := &e.assist.petSwap
