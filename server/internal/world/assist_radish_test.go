@@ -610,12 +610,19 @@ func TestEdenRadishCatalogSpace(t *testing.T) {
 		if !strings.Contains(e.assistOffer.prompt(), radishReturnTitle) || strings.Contains(e.assistOffer.prompt(), "去挖") {
 			t.Error("stale return title")
 		}
+		offer := e.assistOffer
+		e.assistOffer = nil
 		e.assistTask = &playerAssistTask{state: "running", radishPicked: true}
 		e.inv[data.EquipSlots] = w.newItem(g.Items[19702])
 		if row := w.radishEntry(e); !strings.Contains(row.Reason, "正在返回") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
 			t.Error("active ordinary return")
 		}
+		e.assistTask.state = "paused"
+		if row := w.radishEntry(e); !strings.Contains(row.Reason, "返程已暂停") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
+			t.Error("paused ordinary return")
+		}
 		e.assistTask = nil
+		e.assistOffer = offer
 		if row := w.radishEntry(e); strings.Contains(row.Purpose, "再挖") || !strings.Contains(row.Purpose, "保留背包中的白萝卜") || !strings.Contains(row.Reason, "继续") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
 			t.Error("ordinary carrot must stay until the return trip ends")
 		}
