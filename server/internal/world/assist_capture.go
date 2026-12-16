@@ -35,6 +35,7 @@ var babyHuntSpots = [...]babyHuntSpot{
 }
 
 type playerAssistCapture struct {
+	doctor    bool
 	spot      babyHuntSpot
 	name      string
 	startedAt time.Time
@@ -327,10 +328,13 @@ func (spot babyHuntSpot) matchesBattle(ft *fight) bool {
 		area != nil && area.Floor == spot.floor && area.Index == spot.area
 }
 
-func (w *World) recordPlayerAssistCapture(e *entity, target *battle.Fighter) {
+func (w *World) recordPlayerAssistCapture(e *entity, target *battle.Fighter, pet *Pet) {
 	if task := e.assistTask; task != nil && task.capture != nil &&
 		task.capture.spot.matchesBattle(e.fight) && target.Level == 1 &&
 		target.Seed != nil && target.Seed.TempNo == task.capture.spot.temp {
+		if !task.capture.caught && task.capture.doctor {
+			w.bindDoctorCatch(e, pet)
+		}
 		task.capture.caught = true
 	}
 }
