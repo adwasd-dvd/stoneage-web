@@ -233,6 +233,10 @@ func TestResidentFreightFundingReceipt(t *testing.T) {
 		r := e.aiActor.resident
 		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
 		r.workLedger.Resume = res
+		r.intent = residentIntent{Goal: "script", Until: *now, Ranking: &[13]residentBid{res.Bid}}
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.intent.Until = res.Deadline
 		stale := *res
 		w.noteFreightPayment(e, &stale, 7500)
 		w.noteFreightPayment(e, res, 0)
@@ -264,4 +268,34 @@ func TestResidentFreightFundingReceipt(t *testing.T) {
 			t.Error("missing live receipt")
 		}
 	})
+}
+
+func TestResidentFreightFundingWalkToShared(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		l := r.workLedger
+		w.aiActors.activityScripts = map[string]*activities.Script{"walk": p}
+		bid := residentBid{Goal: "quest", Quest: "walk", Script: p.ID}
+		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: bid, Key: "quest:walk"}
+		l.Resume = res
+		bid.fundedDispatch = res
+		r.intent = residentIntent{Goal: "quest", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		w.noteFreightPayment(e, res, 7500)
+		r.activity = activityQuest
+		w.observeResidentWorkLedger(e)
+		if l.Resume != nil {
+			t.Error("walk did not settle quest")
+		}
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+		r.sharedAssist = &residentSharedAssist{id: p.ID, task: &playerAssistTask{}}
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 1)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }

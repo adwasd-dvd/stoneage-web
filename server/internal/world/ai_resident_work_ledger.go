@@ -182,6 +182,7 @@ type residentWorkLifeEnd struct {
 }
 
 type residentWorkLedger struct {
+	paidFreight *residentWorkResume // observation only, never used for dispatch
 	Wishes      []residentWish      `json:"wishes"`
 	WishChanged time.Time           `json:"wishChanged,omitzero"`
 	Reviewed    time.Time           `json:"reviewed,omitzero"`
@@ -246,6 +247,7 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 			c.Blocked[i].Filler = &filler
 		}
 	}
+	c.paidFreight = nil
 	c.current = residentWorkItem{}
 	c.planner = residentLedgerPlanState{}
 	return &c
@@ -295,6 +297,25 @@ func (w *World) paidFreightScriptRunning(r *aiResident, res *residentWorkResume,
 		r.sharedAssist != nil && !r.sharedAssist.closed && r.sharedAssist.id == res.Bid.Script)
 }
 
+// The ledger can settle a quest on its approach walk. Keep checking
+// the same funded intent for an actual executor, including shared assists
+// whose ledger key names the script instead of its parent quest.
+func (w *World) observeFreightPayment(r *aiResident, l *residentWorkLedger, now time.Time) {
+	res := l.paidFreight
+	if res == nil {
+		return
+	}
+	if !now.Before(res.Deadline) || w.staleFundedActivity(res, now) ||
+		l.Resume != res && (l.Resume != nil || !res.fundedActivity() || residentSelectedBid(r.intent).fundedDispatch != res || !now.Before(r.intent.Until)) {
+		l.paidFreight = nil
+		return
+	}
+	if w.paidFreightScriptRunning(r, res, now) {
+		w.aiActors.workLedgerStats.FreightFunding.ResumedAfterPayment++
+		l.paidFreight = nil
+	}
+}
+
 // Capture an observation separately from the checkout authorization:
 // an ordinary script no longer needs a cooldown waiver once it expires.
 func (w *World) freightReceipt(e *entity, script string) *residentWorkResume {
@@ -317,10 +338,14 @@ func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int
 	if spent <= 0 || res == nil || !res.freightFunded || res.freightPaid {
 		return
 	}
-	l := e.aiActor.resident.workLedger
-	if l == nil || l.Resume != res || !w.now().Before(res.Deadline) || w.staleFundedActivity(res, w.now()) {
+	r, now := e.aiActor.resident, w.now()
+	l, bid := r.workLedger, residentSelectedBid(r.intent)
+	if l == nil || l.Resume != res || !now.Before(r.intent.Until) || !now.Before(res.Deadline) ||
+		bid.Goal != res.Bid.Goal || bid.Script != res.Bid.Script || bid.Quest != res.Bid.Quest ||
+		res.fundedActivity() && bid.fundedDispatch != res || w.staleFundedActivity(res, now) {
 		return
 	}
+	l.paidFreight = res
 	res.freightPaid = true
 	w.aiActors.workLedgerStats.FreightFunding.Paid++
 }
@@ -973,6 +998,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l := w.ensureResidentWorkLedger(e)
 	stats := &w.aiActors.workLedgerStats
 	work := w.residentCurrentWork(e)
+	w.observeFreightPayment(r, l, now)
 	if !l.observed {
 		w.measureResidentWishes(e, l)
 		l.observed, l.wasReturning, l.current = true, r.returning, work
@@ -1010,9 +1036,6 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
 		if res := l.Resume; res != nil && res.Key == work.Key {
 			stats.Resumed++
-			if w.paidFreightScriptRunning(r, res, now) {
-				stats.FreightFunding.ResumedAfterPayment++
-			}
 			l.Resume = nil
 			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
 		}
