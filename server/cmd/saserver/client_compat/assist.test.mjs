@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const modules = process.env.STONEAGE_ASSIST_MODULES;
-const { manualGateHint, rebirthChoices, relatedScriptChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
+const { manualGateHint, rebirthChoices, relatedScriptChoices, materialSourceChoices, FieldAssist, storedRecoveryPolicy, restoreRecoveryPolicy, recoveryChoices, matchesSupply, taskChoices, catalogListed, filterScriptCatalog, fillPrompt, itemDisplayName, itemActionKind, nextPetStatus, petCycle, standbyHint, petStatus, petTransition, parseRoute, quickBattleAction, routeFingerprint, scriptContractView, scriptGapView } = await import(pathToFileURL(join(modules, "assist.js")));
 const { smartChoose } = await import(pathToFileURL(join(modules, "aismart.js")));
 
 test("quick battle uses the resolved target and HP, including a guard and a heal", () => {
@@ -3804,4 +3804,93 @@ test("item searches rank declared sources before spending and buying without gue
   assert.deepEqual(search("英雄岛 准备 #2478"), [permit]);
   assert.deepEqual(search("英雄岛 目标 #2478"), []);
   assert.deepEqual(spend.materialIDs, [2478, 2468]);
+});
+
+test("material links use exact output IDs without implying missing inventory or replacing curated links", () => {
+  const water = { id: "quest:hero-water-stone", native: true, materialIDs: [2471, 2474], title: "涛之圣石" };
+  const product = { id: 2474, name: "采石鉴定书" };
+  const mine = { id: "quest:mine-certificate", native: true, title: "换证", products: [product], reason: "请先到萨村" };
+  const rows = [water, { ...mine, id: "other", products: [{ ...product, id: 2473 }] },
+    { ...mine, id: "old", reason: "尚未开放给真人" }, { ...mine, id: "manual", native: false },
+    { ...mine, id: "legacy", products: undefined }, mine, mine, { ...mine, id: water.id }];
+  const links = materialSourceChoices(water, rows);
+  assert.deepEqual(links.map(x => x.target), [mine.id]);
+  assert.match(links[0].label, /采石鉴定书.*#2474.*换证/);
+  assert.doesNotMatch(links[0].label, /缺少|自动/);
+  assert.deepEqual(materialSourceChoices(water, rows, links), []);
+  assert.deepEqual(materialSourceChoices({ ...water, materialIDs: [2471] }, rows), []);
+  assert.deepEqual(materialSourceChoices({ ...water, native: false }, rows), []);
+  assert.deepEqual(water.materialIDs, [2471, 2474]);
+});
+
+test("visiting a material source and returning invalidates both kinds of pending route", () => {
+  for (const kind of ["hub", "prepare"]) {
+    const { assist } = harness();
+    const goal = "quest:hero-water-stone", source = "quest:mine-certificate";
+    assist.catalog = [goal, source].map(id => ({ id, native: true }));
+    assist.catalogID = goal;
+    assist.catalogSelect = { value: goal, options: assist.catalog.map(row => ({ value: row.id })) };
+    assist.message = {};
+    assist.describeCatalog = () => {};
+    assist.page = "script";
+    assist.beginPreparation(goal, "检查中", kind);
+    const { checkSeq } = assist.preparingRoute;
+    assist.selectCatalogScript(source);
+    assist.selectCatalogScript(goal);
+    assert.equal(assist.preparingRoute, null);
+    assert.equal(assist.message.textContent, "");
+    assist.reportPlan({ checkSeq, parts: [source, goal], preview: { id: "stale" } });
+    assert.equal(assist.message.textContent, "");
+  }
+});
+
+test("nested ingredient navigation returns through each goal and removes stale rows", () => {
+  const { assist } = harness();
+  const [a, b, c] = ["goal", "material", "ingredient"].map(id => ({ id, native: true }));
+  assist.catalog = [a, b, c];
+  assist.catalogID = a.id;
+  assist.catalogSelect = { value: a.id, options: assist.catalog.map(row => ({ value: row.id })) };
+  assist.describeCatalog = () => {};
+  assist.visitSource(b.id);
+  assist.visitSource(c.id);
+  assert.equal(assist.sourceOrigin(), b);
+  assist.visitSource(b.id);
+  assert.equal(assist.sourceOrigin(), a);
+  assist.visitSource(c.id);
+  assist.catalog = [a, c];
+  assert.equal(assist.sourceOrigin(), a);
+  assist.visitSource(a.id);
+  assert.equal(assist.sourceOrigin(), null);
+  assist.visitSource(c.id);
+  assist.selectCatalogScript("");
+  assert.equal(assist.sourceOrigin(), null);
+});
+
+test("curated material buttons retain the return path and the permit spending warning", t => {
+  const old = globalThis.document;
+  globalThis.document = { createElement: tag => ({ tag, setAttribute() {} }) };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  const catalog = [
+    { id: "quest:cedar-bracelet", native: true, title: "杉的手环", materialIDs: [2478] },
+    { id: "quest:forestry-permit", native: true, title: "办证", products: [{ id: 2478, name: "许可证" }] },
+    { id: "quest:hero-island-campaign", native: true, title: "英雄岛连做" },
+  ];
+  const buttons = [];
+  const assist = Object.assign(Object.create(FieldAssist.prototype), {
+    catalog, catalogSelect: { options: catalog.map(row => ({ value: row.id })) },
+    catalogDetails: { replaceChildren() { buttons.length = 0; }, append(node) { if (node.tag === "button") buttons.push(node); } },
+    manualRoute: { setAttribute() {} }, setFirstPart() {}, render() {},
+  });
+  const click = pattern => {
+    const matches = buttons.filter(button => pattern.test(button.textContent));
+    assert.equal(matches.length, 1, String(pattern));
+    matches[0].onclick();
+  };
+  assist.selectCatalogScript(catalog[0].id);
+  click(/许可证/);
+  click(/英雄岛连做/);
+  click(/返回原目标.*许可证/);
+  click(/返回原目标.*用掉许可证/);
+  assert.equal(assist.catalogID, catalog[0].id);
+  assert.equal(assist.sourcePath, null);
 });
