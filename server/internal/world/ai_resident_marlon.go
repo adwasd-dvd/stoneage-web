@@ -198,6 +198,16 @@ func (w *World) visitMarlon(e *entity, trip *marlonTrip) bool {
 	}
 	result := e.captureResidentNPC()
 	defer func() {
+		// The name is only a dialogue key. If the exchange refused the
+		// unnamed catch, undo it before the final save, never on a replacement.
+		if caught := result.handIn; caught != nil && caught.FreeName == marlonPetName {
+			for i, pet := range e.pets.Pets {
+				if pet == caught {
+					w.renamePet(e, i, "")
+					break
+				}
+			}
+		}
 		e.window = nil
 		e.residentNPC = nil
 		if result.marlon != nil {
