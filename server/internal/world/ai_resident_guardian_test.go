@@ -52,6 +52,10 @@ func TestResidentGuardianEncounter(t *testing.T) {
 					t.Error("no native earth guardian")
 					return
 				}
+				pet := w.petFromEnemy(g.Battle.Enemies[1481])
+				pet.Level, pet.VariableAI = 100, 10000
+				pet.HP = w.petMaxHP(pet)
+				e.pets.Pets[0], e.pets.Battle = pet, 0
 				f.HP = 1
 				w.startBattleEncounter(e, []*battle.Fighter{f}, nil, nil, g.Battle.AreaAt(floor, 12, 12))
 				ft := e.fight
@@ -80,6 +84,27 @@ func TestResidentGuardianEncounter(t *testing.T) {
 					t.Error("incomplete caves")
 				}
 				e.setEventDone(46)
+				// A second attack on the defeated escort could redirect to the guardian.
+				var escort *battle.Fighter
+				for _, id := range g.Battle.Groups[754].Enemies {
+					if d := g.Battle.Enemies[id]; d != nil && d.TempNo == transGuardians[1] {
+						escort = enemyFighter(w, d, d.LvMin, battle.EnemySlot(1))
+						break
+					}
+				}
+				if escort == nil {
+					t.Error("no native water guardian")
+					return
+				}
+				escort.HP = 2
+				ft.b.F[escort.Slot] = escort
+				w.aiBattleCommands(e)
+				if ft.cmd == nil || ft.cmd.Kind != battle.Attack || ft.cmd.Target != escort.Slot || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+					t.Errorf("mixed pack player=%+v pet=%+v", ft.cmd, ft.petCmd)
+					return
+				}
+				escort.HP = 0
+				ft.cmd, ft.petCmd = nil, nil
 				w.aiBattleCommands(e)
 				if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != f.Slot {
 					t.Errorf("expected capture, got %+v rate %v", ft.cmd, battle.CaptureRate(ft.b.F[ft.slot], f))
