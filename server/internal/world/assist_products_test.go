@@ -54,3 +54,99 @@ func TestAssistProductCatalog(t *testing.T) {
 		t.Fatal("catalog panic")
 	}
 }
+
+func TestMengCatalogRemainingRewards(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "meng-gifts", fishingVillage, 91, 90)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	check := func(want ...int) {
+		t.Helper()
+		a := gapEntry(t, w, cl, id, mengID)
+		if len(a.Products) != len(want) {
+			t.Fatalf("want %v, got %v", want, a.Products)
+		}
+		for i, item := range want {
+			if a.Products[i].ID != item || a.Products[i].Name != g.Items[item].Name || slices.Contains(a.MaterialIDs, item) {
+				t.Fatalf("gift %d: products %v materials %v", item, a.Products, a.MaterialIDs)
+			}
+		}
+		w.Do(func() {
+			plan := w.mengEntry(w.players[id])
+			if len(plan.Products) != 0 || !slices.Equal(plan.MaterialIDs, a.MaterialIDs) || plan.GoldBudget != a.GoldBudget {
+				t.Error("catalog affected consent")
+			}
+		})
+	}
+	// Visible even before the character is eligible.
+	check(1052, 2421, 1357)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold = 90, 50000
+		e.inv = &inventory{}
+		e.setEventDone(4)
+		e.setEventNow(9)
+		e.setEventNow(10)
+		e.setEventNow(11)
+		w.addItem(e.inv, w.newItem(g.Items[2419]))
+		w.addItem(e.inv, w.newItem(g.Items[2420]))
+	})
+	check(1052, 2421, 1357)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(g.Items[2419]))
+		e.clearEventNow(11)
+		e.setEventDone(11)
+	})
+	check(2421, 1357)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		e.clearEventNow(10)
+		e.setEventDone(10)
+		e.setEventDone(12)
+	})
+	check(1357)
+	w.Do(func() { e := w.players[id]; e.clearEventNow(9); e.setEventDone(9) })
+	check()
+}
+
+func TestMengCatalogManualHotterFirst(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "meng-manual", 1400, 71, 75)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold = 90, 50000
+		e.setEventDone(4)
+		e.setEventNow(9)
+		e.setEventNow(11)
+	})
+	early := gapEntry(t, w, cl, id, mengID)
+	if early.Reason != "请核对卡坦委托" || len(early.Products) != 3 || early.Products[0].ID != 1052 || early.Products[1].ID != 2421 || early.Products[2].ID != 1357 {
+		t.Fatalf("manual acceptance: %+v", early)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		e.setEventDone(10)
+		e.setEventDone(12)
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(g.Items[2420]))
+		if _, trip := w.mengPlan(e); trip != nil {
+			t.Error("manual order enabled automatic trip")
+		}
+	})
+	a := gapEntry(t, w, cl, id, mengID)
+	if a.Reason != "请按分段指引核对交件顺序" || len(a.Products) != 2 || a.Products[0].ID != 1052 || a.Products[1].ID != 1357 {
+		t.Fatalf("manual order: %+v", a)
+	}
+	w.Do(func() { e := w.players[id]; e.inv = &inventory{}; e.clearEventNow(11); e.setEventDone(11) })
+	a = gapEntry(t, w, cl, id, mengID)
+	if len(a.Products) != 1 || a.Products[0].ID != 1357 {
+		t.Fatalf("after Katan: %v", a.Products)
+	}
+}

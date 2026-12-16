@@ -66,6 +66,25 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	return a, 6
 }
 
+func mengReward(event int) int {
+	return map[int]int{11: 1052, 10: 2421, 9: 1357, 12: 2419}[event]
+}
+
+// Native commissions can be accepted and returned in either order.
+// The catalog lists outstanding gifts even when the next step is manual.
+// Event 12 gives temporary stones, never a final gift.
+func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
+	a := w.mengEntry(e)
+	if !e.eventDone(9) {
+		for _, event := range []int{11, 10, 9} {
+			if !e.eventDone(event) {
+				w.addAssistProduct(&a, mengReward(event))
+			}
+		}
+	}
+	return a
+}
+
 // Only the ordered three-commission path is automatic. Other valid legacy
 // combinations are left to the individual guides.
 func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
@@ -348,7 +367,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		return
 	}
 	step := activities.Step{Target: r, DialogueEvent: id, DialogueType: r.Action}
-	reward := map[int]int{11: 1052, 10: 2421, 9: 1357, 12: 2419}[id]
+	reward := mengReward(id)
 	before := w.countItem(e, reward)
 	switch r.Action {
 	case "battle":
