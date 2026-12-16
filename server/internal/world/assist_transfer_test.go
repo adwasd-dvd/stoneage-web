@@ -129,3 +129,70 @@ func TestPrepareTargetWalkingTransfer(t *testing.T) {
 		}
 	})
 }
+
+// Exercise the shared engine with explicit per-leg grants, independent of
+// the resident's policy for choosing and authorizing travel.
+func TestResidentWalkingTransfer(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, _ := setupQuestChains(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 7012, 8, 11)
+		if e == nil || e.aiActor.resident == nil {
+			t.Error("missing resident")
+			return
+		}
+		e.char.Level = 120
+		e.noenemy = 1 << 30
+		gold := e.char.Gold
+		want := []string{"s2-f69120f869c8", "s2-bdf99a120198", "s2-f16529725b7c"}
+		plan := w.prepareAssistTarget(e, want[2])
+		if plan.Gap != "" || !slices.Equal(plan.Parts, want) || plan.Preview.GoldBudget != 0 {
+			t.Errorf("parts=%v gap=%s budget=%d", plan.Parts, plan.Gap, plan.Preview.GoldBudget)
+			return
+		}
+		r := e.aiActor.resident
+		for _, missing := range want {
+			task, result := w.startAssistScriptPlan(e, plan.Parts, false, func(id string) bool { return id != missing }, 0)
+			if task != nil || result.Reason != assistReasonUnavailable || r.sharedAssist != nil || e.assistTask != nil || e.char.Gold != gold || e.floor != 7012 {
+				t.Errorf("missing %s: %+v", missing, result)
+				return
+			}
+		}
+		task, result := w.startAssistScriptPlan(e, plan.Parts, false, func(id string) bool { return slices.Contains(want, id) }, 0)
+		if task == nil || r.sharedAssist == nil {
+			t.Errorf("start: %+v", result)
+			return
+		}
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		seen := 0
+		for range 10000 {
+			if r.sharedAssist == nil {
+				break
+			}
+			if receipt, ok := e.activeScriptPlanProgress(); ok && receipt.Completed == seen && seen < len(want) && receipt.ScriptID == want[seen] {
+				seen++
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepResidentSharedAssist(e)
+		}
+		if seen != len(want) || e.floor != 7400 || e.x != 99 || e.y != 90 || e.char.Gold != gold || task.result().State != assistTaskCompleted || r.sharedAssist != nil || e.assistTask != nil {
+			t.Errorf("seen=%d floor=%d at=%d,%d spent=%d shared=%t active=%t state=%+v", seen, e.floor, e.x, e.y, gold-e.char.Gold, r.sharedAssist != nil, e.assistTask != nil, task.result())
+		}
+	})
+}
