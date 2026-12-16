@@ -61,6 +61,16 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		}
 		step, stepTitle = int(r.stage), task.detail
 		resume.Command.ConfirmItems = entry.MaterialIDs
+	case task.rex != 0:
+		a, p := w.rexEntry(e)
+		if p == rexSwap && !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
+			return nil
+		}
+		if a.Reason != "" || (p != task.rex && !(task.rex == rexMining && p == rexSwap || task.rex == rexDuel && p == rexFinish)) {
+			return nil
+		}
+		step, stepTitle = int(p), rexSteps[p]
+		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.jan != nil:
 		entry, phase := w.janEntry(e)
 		if phase != task.jan.phase || entry.GoldBudget > task.goldRemaining || entry.Reason != "" {
@@ -319,6 +329,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(r.stage) || cp.Assist.Command.GoldLimit != r.budget {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "矿石、送信方向或费用有变，请重新确认"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+	} else if cp.Program == rexID || cp.Assist.Command.ID == rexID {
+		a, p := w.rexEntry(e)
+		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(p) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "采矿进度已变化，请重新确认"})
 			return
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)

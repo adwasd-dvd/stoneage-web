@@ -933,6 +933,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			a, v := w.residentOre(e)
 			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
+		if bid.Quest == rexID {
+			a, v := w.residentRex(e)
+			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: rexID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
+		}
 		if bid.Quest == janID {
 			a, v := w.residentJan(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: janID, ConfirmTicket: a.Ticket != "", ConfirmItems: a.MaterialIDs}, a.Title, nil)
@@ -1333,6 +1337,12 @@ func (w *World) prepareAIResident(e *entity) bool {
 		if phase, why := w.janProgress(e); why == "" && phase >= janDaughter && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
 			return true
 		}
+	}
+	// A reload after Bacchus can leave the pet between the usual field
+	// ration trigger (50%) and the quest readiness threshold (65%).
+	if e.floor == 31805 && e.eventNow(27) && !e.eventDone(27) && w.hasItem(e, 2533) &&
+		w.aiActors.adaptiveTraining && w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+		return true
 	}
 	// Shared navigation releases its recovery policy on arrival. Keep the
 	// same care available between stationary battles in the seal maze.

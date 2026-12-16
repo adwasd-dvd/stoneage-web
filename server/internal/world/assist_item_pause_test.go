@@ -1,11 +1,12 @@
 package world
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
-
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -288,17 +289,27 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 					}
 					// A poor training result makes this training route worth trying.
 					p.resident.training.latest = &residentTrainingScore{PerMinute: 0.5}
-					rankRoute := func() residentBid {
-						for _, bid := range w.rankResidentActions(e, w.residentDecisionState(e)) {
-							if bid.Goal == "script" && bid.Script == program.ID {
-								return bid
-							}
-						}
-						return residentBid{}
+					rank := func() []residentBid {
+						return w.rankResidentActions(e, w.residentDecisionState(e))[:]
 					}
-					bid := rankRoute()
-					if bid.Script == "" {
-						t.Error("equipped route missing from resident ranking")
+					isRoute := func(bid residentBid) bool {
+						return bid.Goal == "script" && bid.Script == program.ID
+					}
+					if bids := rank(); bids[0].Goal != "pet" || !slices.ContainsFunc(bids, isRoute) {
+						t.Error("expected backup recruitment ahead of the equipped route")
+						return
+					}
+					pet := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[307], e.char.Level, battle.EnemySlot(0)), e.char.ID)
+					pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
+					e.pets.Pets[0], e.pets.Battle = pet, 0
+					// With a reliable pet and no reachable local practice spot, try the route first.
+					training := &p.resident.training
+					training.noPracticeFloor, training.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}
+					training.noPracticeUntil = w.now().Add(time.Minute)
+					ranked := rank()
+					bid := ranked[0]
+					if !isRoute(bid) || ranked[1].Goal == "" {
+						t.Errorf("with battle pet: %s %v then %s %v", bid.Goal, bid.Rate, ranked[1].Goal, ranked[1].Rate)
 						return
 					}
 					e.inv[data.SlotDeco2], e.inv[tc.slot] = nil, item
@@ -306,8 +317,8 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 						t.Error("stale bid started a script after unequipping")
 						return
 					}
-					if rankRoute().Script != "" {
-						t.Error("unequipped route still in resident ranking")
+					if bids := rank(); slices.ContainsFunc(bids, isRoute) || bids[0].Goal != ranked[1].Goal {
+						t.Error("expected runner-up to replace the unequipped route")
 					}
 					if e.floor != program.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.inv[tc.slot] != item || e.inv[data.SlotDeco2] != nil {
 						t.Error("stale bid moved resident or changed accessory")
