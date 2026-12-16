@@ -719,7 +719,7 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 		w.AssistCatalog(id)
 		want := map[string]string{"quest:adult-rite": "15 格", caveCampaignID: "完成成人礼", darkChainID: "12 楼", residentRebirthScript.ID: "全部魔界之门碎片"}
 		if trans == 5 {
-			want[darkChainID] = "凯比"
+			want[darkChainID] = "二转长老宠在宠物栏第 1 格"
 		}
 		for _, packet := range client.take() {
 			if list, ok := packet.(*proto.AssistCatalog); ok {
@@ -736,7 +736,11 @@ func TestPlayerAssistRebirthGuide(t *testing.T) {
 					if match, ok := want[row.ID]; ok && strings.Contains(row.Purpose, match) {
 						delete(want, row.ID)
 					}
-					if row.ID == darkChainID && strings.Contains(row.Purpose, sixthPrep) != (trans == 5) {
+					if row.ID == darkChainID && strings.Contains(row.Purpose, "六转准备") != (trans == 5) {
+						t.Error(row.Purpose)
+					}
+					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) &&
+						(!strings.Contains(row.Purpose, "待完成 雷尔下段") || strings.Contains(row.Purpose, "雷尔上段") || !strings.Contains(row.Purpose, "15/15") || !strings.Contains(row.Purpose, shardWarning)) {
 						t.Error(row.Purpose)
 					}
 				}
