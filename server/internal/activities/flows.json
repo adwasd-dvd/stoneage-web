@@ -2172,6 +2172,136 @@
     ]
   },
   {
+    "ID": "shell-flower",
+    "Title": "弥生的委托 · 贝壳换花",
+    "Source": "sainasu/event/event02_1、event02_2；北岛 S07",
+    "Level": 1,
+    "Event": 2,
+    "RequirementPhases": true,
+    "Solo": true,
+    "RunMinutes": 30,
+    "Reward": {
+      "Item": 2415,
+      "SpendItems": [
+        2414
+      ],
+      "Minutes": 5
+    },
+    "Stage": [
+      {
+        "Phase": "submit",
+        "Title": "将一枚不可思议的贝壳交给日美子，领取仙尼亚的花",
+        "DialogueType": "exchange",
+        "DialogueEvent": 2,
+        "Require": {
+          "Active": 2,
+          "Item": 2414,
+          "MissingItem": 2415
+        },
+        "Target": {
+          "Floor": 1000,
+          "At": [
+            57,
+            124
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_2"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "向渔村的弥生领取不可思议的贝壳",
+        "DialogueType": "request",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            1,
+            2
+          ],
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        },
+        "FreeBag": 1
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2006,
+        "At": [
+          20,
+          21
+        ],
+        "To": 2000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 3006,
+        "At": [
+          21,
+          16
+        ],
+        "To": 3000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 4006,
+        "At": [
+          14,
+          20
+        ],
+        "To": 4000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1000,
+        "To": 2000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 2000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 2000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 2000,
+        "Action": "feather"
+      }
+    ]
+  },
+  {
     "ID": "hero-water-stone",
     "Reward": {
       "Item": 18557,

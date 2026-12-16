@@ -33,7 +33,9 @@ var residentMarjuScript = activities.Script{
 	Code:    [][]string{{"activity", marjuPlan}},
 }
 
-func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan || id == foobaPlan }
+func deliveryPlan(id string) bool {
+	return id == shellFlowerPlan || id == yamPlan || id == marjuPlan || id == foobaPlan
+}
 
 const yamPlan = "yam-axe"
 
@@ -41,6 +43,8 @@ const yamPlan = "yam-axe"
 // the next task. The bracelet, flute and random rewards are not hand-ins.
 func mailHandIn(id int) bool {
 	switch id {
+	case 2415: // Yayoi and Himiko
+		return true
 	case 2424, 2425, 2426: // Goaya flower and both letters
 		return true
 	case 2486, 2487, 2488: // Chikaka flower, mother's hair ornament and reply
@@ -601,6 +605,14 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if plan.ID == shellFlowerPlan && !state.Complete {
+		if reason := w.shellFlowerBlock(e); reason != "" {
+			if isResident(e) {
+				return activities.Step{}, false
+			}
+			return activities.Step{Plan: plan.Title, PlanID: plan.ID, Blocked: reason}, true
+		}
+	}
 	if ok && deliveryPlan(plan.ID) && step.Blocked == "" {
 		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
 			step.Blocked = plan.Title + "任务对话不匹配，请核对后继续"
@@ -1376,6 +1388,14 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		}
 		// Only confirm reviewed exchanges, including the no-event cake replacement.
 		switch route.NPC {
+		case "sainasu/event/event02_1":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "72eeb4fb37c67d25ef0e92c9d2b1252f0ef31c1eea1f7d37c8cb9257a33e9b8d" {
+				continue
+			}
+		case "sainasu/event/event02_2":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "91b9f17158c9c1f615d37c86dcd63c653d7de0c24ca50fdf8753110d19ad94a9" {
+				continue
+			}
 		case "sainasu/event/nevent02_4":
 			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "3c815d781e58ae177f05f858354dbd3c47af1a5455397479a7b37f43e9bcb4ef" {
 				continue
