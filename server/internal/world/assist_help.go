@@ -62,14 +62,23 @@ type assistHelpFacts struct {
 
 type assistHelpPlan struct {
 	assistHelpFacts
+	plainWalk    bool             // internal receipt only, never sent to the model
 	landing      assistRoutePoint // interpreter-only native exit snapshot
 	retryFeather string           // destination key, never a purchase quote
 	items        []int
 	shop         *entity
 }
 
+func (p assistHelpPlan) walkCheckDetail() string {
+	target := p.Checkpoint.Target
+	if p.PathReachableNow {
+		return fmt.Sprintf("已重新找到步行路线。核对目标坐标（%d，%d）后可继续原步骤。", target[0], target[1])
+	}
+	return fmt.Sprintf("暂时找不到通往（%d，%d）的步行路线。请检查沿途障碍后重试。", target[0], target[1])
+}
+
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
-	if p.retryFeather != other.retryFeather || p.landing != other.landing {
+	if p.plainWalk != other.plainWalk || p.retryFeather != other.retryFeather || p.landing != other.landing {
 		return false
 	}
 	if p.retryFeather != "" && p.FillGold == 0 && other.FillGold == 0 {
@@ -320,7 +329,8 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
 		!e.busy() && !e.isFollower() && e.window == nil {
 		w.offerPathRetry(e, task.goal, &p)
-		if p.PathReachableNow && w.plainAssistWalk(e, task, p.Checkpoint) {
+		p.plainWalk = w.plainAssistWalk(e, task, p.Checkpoint)
+		if p.PathReachableNow && p.plainWalk {
 			p.PathRecheck = plainWalkRecheck
 		}
 	}
@@ -554,7 +564,9 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				detail = "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
-				if q.plan.PathReachableNow {
+				if q.plan.plainWalk {
+					detail = q.plan.walkCheckDetail()
+				} else if q.plan.PathReachableNow {
 					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
 				}
 			case assistReasonNPC:

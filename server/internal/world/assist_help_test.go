@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -820,5 +821,57 @@ func TestScriptHelpLongWalk(t *testing.T) {
 			}
 		}
 		t.Error("fixture needs a reachable distant waypoint")
+	})
+}
+
+func checkWalkDetail(t *testing.T, text string, target activities.Point) {
+	t.Helper()
+	if !strings.Contains(text, fmt.Sprintf("（%d，%d）", target[0], target[1])) || strings.Contains(text, "入口") || !strings.Contains(text, "已重新找到") {
+		t.Errorf("wrong walk receipt %q", text)
+	}
+}
+
+func checkWalkHistory(t *testing.T, e *entity, target activities.Point) {
+	t.Helper()
+	for _, h := range e.aiActor.history {
+		if h.Kind == "脚本求助回执" {
+			checkWalkDetail(t, h.Text, target)
+			return
+		}
+	}
+	t.Error("missing resident receipt")
+}
+
+func TestScriptHelpWalkReceipt(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "walk-receipt")
+	w.Do(func() {
+		check := func(e *entity, to activities.Point) {
+			task := &playerAssistTask{state: "running", hasRoute: true, route: activities.Route{Action: activities.RouteWalk, Floor: e.floor, At: to}, goal: aiWaypoint{x: to[0], y: to[1]}}
+			task.plan.ID = "walk-receipt"
+			e.assistTask = task
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, "check", false)
+			if task.state != "paused" || q.previewID != "" {
+				t.Error("diagnosis must not resume or authorize")
+			}
+		}
+		to := program.Contract.Produces.At.Anchor
+		check(w.players[id], to)
+		var found bool
+		for _, m := range client.take() {
+			if s, ok := m.(*proto.AssistHelpStatus); ok && s.State == "kept" {
+				found = true
+				checkWalkDetail(t, s.Detail, to)
+			}
+		}
+		if !found {
+			t.Error("missing player receipt")
+		}
+		_, e, p := sharedAssistResidentFixture(t, w)
+		target := p.Contract.Produces.At.Anchor
+		check(e, target)
+		checkWalkHistory(t, e, target)
 	})
 }

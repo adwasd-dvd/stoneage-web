@@ -138,6 +138,9 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				if e.aiActor.resident.script != nil {
 					w.stepResidentScript(e)
 				}
+				if tc == "walk-check" {
+					checkWalkHistory(t, e, facts.Checkpoint.Target)
+				}
 				if tc == "walk-moved" {
 					e.x, e.y = facts.At[0], facts.At[1]
 					now = now.Add(4 * time.Second)
