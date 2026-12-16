@@ -161,7 +161,11 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		w.itemUse(e, slot, 0)
 		if e.floor != 1300 || e.x != 27 || e.y != 23 {
 			w.finishPlayerAssistTask(e, "stopped", "未能飞到霍特尔村，请核对羽毛和检查石")
+			return
 		}
+		// The flight is spent. A checkpoint or a return to C8 must never
+		// carry authorization to use another feather.
+		t.start.ConfirmItems = []int{2583}
 		return
 	}
 	if b == 0 && next == 6 && e.y >= 39 {

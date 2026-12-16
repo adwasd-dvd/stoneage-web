@@ -101,3 +101,69 @@ func TestSOTFlight(t *testing.T) {
 		})
 	}
 }
+
+// Interrupt between the paid flight and the stone exchange. An extra
+// single-person feather makes any repeat charge observable.
+func TestSOTFlightReconnect(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "sotresume", 1200, 85, 96)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[id]
+		e.setEventDone(17)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, item := range []int{2583, 13072, 13072} {
+			w.addItem(e.inv, w.newItem(g.Items[item]))
+		}
+		w.itemsChanged(e)
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotPrefix + "C-9", ConfirmItems: []int{2583, 13072}})
+		if task == nil {
+			t.Errorf("start %+v", res)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if e.floor != 1300 || e.x != 27 || e.y != 23 || countItem(e, 13072) != 1 || countItem(e, 2583) != 1 || task.state != "running" {
+			t.Error("flight failed")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	flushSaves(w)
+	w.Do(func() {
+		e := w.players[id]
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || cp.Program != sotPrefix+"C-9" || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{2583}) || e.assistTask != nil {
+			t.Error("missing or stale C9 checkpoint")
+			return
+		}
+		w.resumeAssistCheckpoint(e)
+		task := e.assistTask
+		if task == nil || e.assistOffer != nil {
+			t.Error("cannot resume after flight")
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 400 && task.state == "running"; i++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, task)
+		}
+		if task.state != "done" || countItem(e, 13072) != 1 || countItem(e, 2583) != 0 || countItem(e, 2584) != 1 || w.sotEntry(e).ID != sotPrefix+"C-10" {
+			t.Errorf("resume %+v", task.result())
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
+	}
+}
