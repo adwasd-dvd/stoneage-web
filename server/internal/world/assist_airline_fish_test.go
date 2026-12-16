@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -110,16 +111,27 @@ func TestAirlineFishResidentSupply(t *testing.T) {
 		w.aiActors.scriptStarts[3400] = slices.DeleteFunc(slices.Clone(starts), func(x residentScriptEntry) bool {
 			return x.program.ID != airlineFishPrepared && x.program.ID != airlineFishQika
 		})
+		for i := data.EquipSlots; i < data.ItemSlots-2; i++ {
+			e.inv[i] = &Item{ID: 1}
+		}
+		bid := residentBid{Goal: "script", Script: airlineFishPrepared}
+		if w.runResidentScoredAction(e, bid) || e.aiActor.resident.sharedAssist != nil || e.char.Gold != 100000 {
+			t.Error("bought without room for departure")
+			return
+		}
+		e.inv[data.ItemSlots-3] = nil
 		p, score := w.residentScriptOffer(e, w.residentDecisionState(e))
 		if p == nil || p.ID != airlineFishPrepared || score <= 0 {
 			t.Errorf("no offer score=%v entries=%d", score, len(w.aiActors.scriptStarts[3400]))
 			return
 		}
 		remedies, blocked := w.residentScriptPreparation(e, p)
-		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyBuy || remedies[0].gold != 2000 || !w.prepareResidentScriptRemedies(e, p, remedies) {
+		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyBuy || remedies[0].gold != 2000 || !w.runResidentScoredAction(e, bid) {
 			t.Errorf("prep %+v blocked=%+v", remedies, blocked)
 			return
 		}
+		clock := w.now
+		defer func() { w.now = clock }()
 		runResidentSupply(t, w, e)
 		if w.countItem(e, 13066) != 1 || e.char.Gold != 98000 {
 			t.Errorf("gold=%d count=%d", e.char.Gold, w.countItem(e, 13066))
@@ -130,16 +142,34 @@ func TestAirlineFishResidentSupply(t *testing.T) {
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
-		w.startResidentScript(e, p)
+		r := e.aiActor.resident
+		if r.afterSupply == nil {
+			t.Error("no continuation booked")
+			return
+		}
+		for range 30 {
+			if r.afterSupply == nil {
+				break
+			}
+			now = now.Add(500 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+		}
+		if r.sharedAssist == nil || r.afterSupply != nil {
+			t.Logf("goal=%s script=%v pending=%v history=%+v", e.aiActor.goal, r.script != nil, r.afterSupply != nil, e.aiActor.history)
+			t.Errorf("no automatic handoff after supply, at %d,%d slots=%d", e.x, e.y, w.freeBagSlots(e))
+			return
+		}
 		for range 4000 {
-			if e.aiActor.resident.script == nil {
+			if r.sharedAssist == nil {
 				break
 			}
 			now = now.Add(200 * time.Millisecond)
 			e.stepTokens = StepBurst
-			w.stepResidentScript(e)
+			w.tickPlayerAssistTasks()
+			w.stepResidentSharedAssist(e)
 		}
-		if e.floor != 200 || e.x != 174 || e.y != 781 || e.aiActor.resident.script != nil || w.countItem(e, 13066) != 1 || e.char.Gold != 98000 {
+		if e.floor != 200 || e.x != 174 || e.y != 781 || r.sharedAssist != nil || w.countItem(e, 13066) != 1 || e.char.Gold != 98000 {
 			t.Errorf("resident %d (%d,%d) gold=%d", e.floor, e.x, e.y, e.char.Gold)
 		}
 	})
