@@ -284,10 +284,20 @@ func TestAntelopeEyeBeforeLoan(t *testing.T) {
 			t.Error("missing return after loan")
 		}
 	})
-	talkThrough(w, cl, id, stone)
+	// Restore the actual landing tile rather than an arbitrary adjacent tile.
+	w.Do(func() { w.placeOnFloor(w.players[id], 31909, 10, 10, 3) })
+	cl.take()
+	w.Talk(id, stone.id)
+	msgs := answerWindows(w, cl, id, stone, cl.take())
 	w.Do(func() {
 		if !w.players[id].eventNow(29) {
-			t.Error("no handoff after loan")
+			e := w.players[id]
+			t.Errorf("no handoff after loan: 30=%t/%t 54=%t eye=%t", e.eventNow(30), e.eventDone(30), e.eventNow(54), w.hasItem(e, 2548))
+			for _, m := range msgs {
+				if v, ok := m.(*proto.NpcWindow); ok {
+					t.Log(v.Text)
+				}
+			}
 		}
 	})
 	if w.Panics() != 0 {
