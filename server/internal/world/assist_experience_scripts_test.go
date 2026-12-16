@@ -386,6 +386,14 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		e.inv = &inventory{}
 		residentGold = e.char.Gold
+		// An explicit dispatch cannot silently substitute ordinary supply.
+		if hold, reply := w.holdResidentAssist(e, command, revised.program.Title); hold != nil || reply.Reason != assistReasonUnavailable || reply.Detail != entry.Reason {
+			t.Fatalf("resident dispatch at revision expiry: %+v", reply)
+		}
+		if r.sharedAssist != nil || e.assistTask != nil || e.char.Gold != residentGold || w.countItem(e, spec.Item) != 0 ||
+			w.experienceUsage != want || revised.failures != 0 || revised.residentFailures != 0 {
+			t.Fatal("expired resident dispatch occupied the executor or changed funds, items or feedback")
+		}
 		if !w.prepareResidentScript(e, program, remedy) || e.assistTask == nil || e.assistTask.experienceScript != nil {
 			t.Fatal("expired revision did not fall back to ordinary supply")
 		}
