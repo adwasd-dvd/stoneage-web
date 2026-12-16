@@ -297,6 +297,21 @@ func TestRestoreQuestChainSourcesMismatchedDrop(t *testing.T) {
 	checkQuestChainRejection(t, g, pack, "敌人 540 的掉落 1571 与参考包对不上")
 }
 
+func TestRestoreQuestChainSourcesMismatchedGroupEnemyLevel(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	enemy := g.Battle.Enemies[2548]
+	if enemy == nil || enemy.LvMin != 30 || enemy.LvMax != 30 {
+		t.Fatal("expected level 30 enemy 2548")
+	}
+	changed := *enemy
+	changed.LvMax++
+	g.Battle.Enemies[2548] = &changed
+	checkQuestChainRejection(t, g, pack, "遇敌组 1339 的敌人 2548 与参考包不同")
+	if got := g.Battle.Enemies[2548]; got == nil || got.Items != enemy.Items || got.ItemProbs != enemy.ItemProbs {
+		t.Error("enemy 2548 drops changed despite conflict")
+	}
+}
+
 func TestRestoreQuestChainSourcesMismatchedEnemyTemplate(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[540]
