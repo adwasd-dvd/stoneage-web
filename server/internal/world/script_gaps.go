@@ -146,7 +146,7 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 				remedy = batch.lines[i]
 				if free := w.freeBagSlots(e); free < batch.slots {
 					gap.remedy = fmt.Sprintf("请先腾出 %d 格背包空位，本次采购需要 %d 格", batch.slots-free, batch.slots)
-				} else if batch.gold > e.char.Gold {
+				} else if remedy.kind == remedyBuy && batch.gold > e.char.Gold {
 					gap.remedy = fmt.Sprintf("%s的「%s」有售，共 %d 石币；本次采购合计 %d 石币，%s", w.assistFloorName(remedy.npc.floor), remedy.npc.name, remedy.gold, batch.gold, w.earnHint(e, batch.gold-e.char.Gold))
 				} else {
 					ok = true

@@ -1033,7 +1033,19 @@ func TestPrepOrderReservesLaterLines(t *testing.T) {
 			t.Errorf("budget %d: %+v", budget, order)
 		}
 	}
-	for _, kind := range []residentScriptRemedyKind{remedyWithdraw, remedyTransport, remedyTrip} {
+	middle := residentScriptRemedy{kind: remedyBuy, gold: 125, count: 1, minutes: 2.5}
+	options[0] = append(options[0], middle)
+	if got := pricePrepOrder(options, 330); got.gold != 325 {
+		t.Errorf("best affordable shop: %+v", got)
+	}
+	options[0] = []residentScriptRemedy{{kind: remedyWithdraw, count: 1}}
+	for _, budget := range []int{0, 200} {
+		got := pricePrepOrder(options, budget)
+		if got.gold != 200 || got.slots != 3 || len(got.lines) != 3 || got.lines[0].kind != remedyWithdraw {
+			t.Errorf("stored item plus both purchases: %+v", got)
+		}
+	}
+	for _, kind := range []residentScriptRemedyKind{remedyTransport, remedyTrip} {
 		options[1] = []residentScriptRemedy{{kind: kind}}
 		if got := pricePrepOrder(options, 0); len(got.lines) != 0 {
 			t.Errorf("mixed %s incorrectly priced as village purchase", kind)

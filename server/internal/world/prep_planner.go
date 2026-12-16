@@ -62,7 +62,8 @@ func choosePrep(options []residentScriptRemedy, budget int) (best, cheapest resi
 }
 
 // A village order reserves the minimum cost of the remaining lines.
-// Keep storage, travel and other mixed plans on their own decision paths.
+// A fully stocked withdrawal needs space but no cash. Leave travel and
+// partial withdrawals to the step-by-step planner.
 type prepOrder struct {
 	lines       []residentScriptRemedy
 	gold, slots int
@@ -77,7 +78,13 @@ func (w *World) villagePrepOrder(e *entity, src remedySource, missing []scriptSh
 		if gap.Kind != shortfallItem {
 			return prepOrder{}
 		}
-		options = append(options, w.itemOptions(e, gap, src))
+		choices := w.itemOptions(e, gap, src)
+		for _, o := range choices {
+			if o.kind == remedyWithdraw && w.poolItemCount(e, gap.Item) < o.count {
+				return prepOrder{}
+			}
+		}
+		options = append(options, choices)
 	}
 	return pricePrepOrder(options, src.budget)
 }
@@ -86,7 +93,7 @@ func pricePrepOrder(options [][]residentScriptRemedy, budget int) prepOrder {
 	var order prepOrder
 	for _, choices := range options {
 		_, cheap, _ := choosePrep(choices, budget)
-		if cheap.kind != remedyBuy {
+		if cheap.kind != remedyBuy && cheap.kind != remedyWithdraw {
 			return prepOrder{}
 		}
 		order.gold += cheap.gold
@@ -100,12 +107,9 @@ func pricePrepOrder(options [][]residentScriptRemedy, budget int) prepOrder {
 	for i, choices := range options {
 		cheap := order.lines[i]
 		remaining -= cheap.gold
-		best, _, _ := choosePrep(choices, budget)
-		if best.kind != remedyBuy {
+		best, _, ok := choosePrep(choices, budget-remaining)
+		if !ok || (best.kind != remedyBuy && best.kind != remedyWithdraw) {
 			return prepOrder{}
-		}
-		if best.gold > budget-remaining {
-			best = cheap
 		}
 		order.lines[i] = best
 		order.gold += best.gold - cheap.gold
