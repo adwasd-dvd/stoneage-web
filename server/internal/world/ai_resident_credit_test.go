@@ -1166,6 +1166,13 @@ func testFreightAdvance(t *testing.T, retire bool) {
 				return
 			}
 			bp.resident.livelihood.Reincarnate = nil
+			lp.resident.livelihood = &residentLivelihood{Generation: 1, Reincarnate: &residentReincarnation{}}
+			if w.offerResidentFreightCredit(borrower) || bp.resident.credit.Principal != 22 || borrower.char.Gold != 12 || lender.char.Gold != 1000 {
+				t.Error("retiring lender issued an advance")
+				return
+			}
+			lp.resident.livelihood.Reincarnate = nil
+			now = now.Add(time.Minute)
 		}
 		if !w.offerResidentFreightCredit(borrower) || borrower.char.Gold != reserve+stake ||
 			lender.char.Gold != 1000-advance || bp.resident.credit.Principal != advance+22 {
@@ -1326,4 +1333,92 @@ func TestResidentCreditPreservesWalkGear(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Capture the first committed sale before any later save can fix up the debt.
+type firstFreightCommit struct {
+	store.Store
+	first chan string
+}
+
+func (s *firstFreightCommit) PutAIProfile(ctx context.Context, key, raw string) error {
+	if err := s.Store.PutAIProfile(ctx, key, raw); err != nil {
+		return err
+	}
+	var row aiActorSave
+	if json.Unmarshal([]byte(raw), &row) == nil && row.Credit.Principal > 0 && row.FreightAccount.Cargo == 0 {
+		select {
+		case s.first <- raw:
+		default:
+		}
+	}
+	return nil
+}
+
+func TestResidentFreightFirstSettlementSave(t *testing.T) {
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "first.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	archive := &firstFreightCommit{db, make(chan string, 1)}
+	w := New(testWorldGame(t), archive, slog.Default(), 1)
+	defer close(w.saves)
+	defer w.Flush(8 * time.Second)
+	w.RecordAIHistory = true
+	if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	lp, bp := w.aiActors.profiles[aiCompanionProfiles], w.aiActors.profiles[aiCompanionProfiles+1]
+	clerk := w.freightClerk(&samugirFreight)
+	if clerk == nil {
+		t.Fatal("missing counter")
+	}
+	e := w.placeAIActor(bp, clerk.floor, clerk.x-1, clerk.y)
+	r := bp.resident
+	r.circuit = &fishingCircuit
+	r.livelihood = &residentLivelihood{Generation: 1, Reincarnate: &residentReincarnation{}}
+	r.credit = residentCredit{Lender: lp.key, Principal: 20, Purpose: residentFreightCreditPurpose}
+	cargo := samugirFreight.cargo
+	slot := data.EquipSlots
+	e.inv = &inventory{}
+	e.inv[slot] = &Item{ID: cargo}
+	r.freightAccount = residentFreightAccount{Cargo: cargo, Deposit: 8, Units: 1, Started: w.now().UnixNano()}
+	price, ok := w.npcSellPrice(clerk, w.game.Items[cargo])
+	if !ok || price <= 0 {
+		t.Fatal("missing quote")
+	}
+	e.char.Gold = maxGold(e.char.Trans) - price
+	if w.residentFreightTrade(e, &samugirFreight, &fishingFreight, slot) || r.credit.Used || e.inv[slot] == nil {
+		t.Fatal("rejected sale changed debt or cargo")
+	}
+	e.char.Gold = 500
+	if !w.residentFreightTrade(e, &samugirFreight, &fishingFreight, slot) || !w.Flush(8*time.Second) {
+		t.Fatal("missing sale")
+	}
+	var raw string
+	select {
+	case raw = <-archive.first:
+	default:
+		t.Fatal("no settlement snapshot")
+	}
+	if err := db.PutKV(t.Context(), bp.key, raw); err != nil {
+		t.Fatal(err)
+	}
+	next := New(w.game, db, slog.Default(), 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	lender := next.placeAIActor(next.aiActors.profiles[aiCompanionProfiles], clerk.floor, clerk.x-2, clerk.y)
+	borrower := next.placeAIActor(next.aiActors.profiles[aiCompanionProfiles+1], clerk.floor, clerk.x-1, clerk.y)
+	saved := borrower.aiActor.resident
+	if !saved.credit.Used || saved.credit.Principal != 20 || saved.freightAccount.Cargo != 0 || borrower.char.Gold != 500+price || residentHasFreight(borrower) {
+		t.Fatalf("first sale snapshot: used=%v principal=%d gold=%d", saved.credit.Used, saved.credit.Principal, borrower.char.Gold)
+	}
+	start := lender.char.Gold
+	if !next.repayResidentFreightCredit(borrower) || next.repayResidentFreightCredit(borrower) || lender.char.Gold != start+20 || borrower.char.Gold != 480+price || saved.credit.Principal != 0 {
+		t.Fatal("expected exactly one repayment after restart")
+	}
 }

@@ -305,6 +305,10 @@ func (w *World) offerResidentFreightCredit(borrower *entity) bool {
 			continue
 		}
 		p := peer.aiActor
+		// An outstanding receivable also blocks the lender's next career.
+		if life := p.resident.livelihood; life != nil && life.Reincarnate != nil {
+			continue
+		}
 		if r.credit.Principal > 0 && r.credit.Lender != p.key ||
 			r.credit.Principal == 0 && p.resident.disposition.Style != "经商" && p.resident.familiarity(borrower.aiActor.key) < 2 {
 			continue

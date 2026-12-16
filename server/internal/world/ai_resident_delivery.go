@@ -437,7 +437,7 @@ func (w *World) residentFreightTrade(e *entity, stop, destination *residentFreig
 		for i := slot; i < data.ItemSlots; i++ {
 			if it := e.inv[i]; it != nil && it.ID == stop.cargo {
 				qty := it.count()
-				if w.shopSell(e, n, fmt.Sprintf("%d|%d", i, qty)) {
+				if w.applyShopSale(e, n, fmt.Sprintf("%d|%d", i, qty)) {
 					count += qty
 				}
 			}
@@ -464,7 +464,9 @@ func (w *World) residentFreightTrade(e *entity, stop, destination *residentFreig
 					r.nextFreight = now.Add(10 * time.Minute)
 				}
 			}
-			w.saveAIActor(e)
+			// Save the receipt, depleted cargo, return leg and repayment
+			// eligibility together, even when the order spans multiple slots.
+			w.itemsChanged(e)
 			return true
 		}
 		return false

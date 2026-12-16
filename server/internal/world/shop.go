@@ -551,6 +551,16 @@ func (w *World) shopBuyUnits(p, n *entity, g shopGood, count, unitPrice int, exa
 
 // shopSell 是 NPC_SellNewItem："格位|个数"（客户端 _ITEM_PILENUMS 会带个数，没带时是 1）。店里不收、卖了会超过金钱上限就失败。
 func (w *World) shopSell(p, n *entity, sel string) bool {
+	if !w.applyShopSale(p, n, sel) {
+		return false
+	}
+	w.itemsChanged(p)
+	return true
+}
+
+// applyShopSale applies the native price and inventory checks. The caller
+// must publish and save successful sales with itemsChanged.
+func (w *World) applyShopSale(p, n *entity, sel string) bool {
 	a, b, hasCount := strings.Cut(sel, "|")
 	slot, count := data.Atoi(a), 1
 	if hasCount {
@@ -578,7 +588,7 @@ func (w *World) shopSell(p, n *entity, sel string) bool {
 		p.char.Gold += price * count
 	}
 	w.recordResidentCargoSale(p, def.ID, price*count)
-	w.itemsChanged(p)
+
 	return true
 }
 
