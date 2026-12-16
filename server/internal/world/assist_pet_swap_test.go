@@ -873,3 +873,48 @@ func TestAssistDefersFallenPetUntilTradeSettles(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestAssistTradedStandbyAfterFall(t *testing.T) {
+	w, db, game := setup(t)
+	id, active, reserve, ride, now, client := petSwapOwner(t, w, "swapoffer", proto.AssistConfig{PetSwapDown: true})
+	peer, _ := petOwner(t, w, db, "swappeer", 30, 100)
+	peerID := int(peer.ID)
+	offer := givePet(t, w, peerID, petByTemp(t, game, 193), 17)
+	last := *now
+	w.Do(func() {
+		w.players[peerID].pets.Pets[offer].VariableAI = 10000
+		w.players[id].assist.petSwap.last = last
+	})
+	winWithFallenPet(t, w, id, active, client)
+	w.Do(func() {
+		*now = last.Add(petSwapCooldown)
+		w.openTrade(w.players[id], w.players[peerID])
+	})
+	w.Trade(id, "pet", reserve, 0)
+	w.Trade(peerID, "pet", offer, 0)
+	w.Trade(id, "lock", 0, 0)
+	w.Trade(peerID, "lock", 0, 0)
+	w.Trade(id, "ok", 0, 0)
+	w.Trade(peerID, "ok", 0, 0)
+	w.Do(func() {
+		e, other := w.players[id], w.players[peerID]
+		in, out := e.pets.Pets[reserve], other.pets.Pets[offer]
+		if e.trade != nil || other.trade != nil || in == nil || in.Level != 17 || out == nil || out.Level != 18 {
+			t.Error("expected the two pets to trade places")
+			return
+		}
+		// Standby belongs to the outgoing pet, not its slot.
+		st := &e.assist.petSwap
+		if e.pets.Standby&(1<<reserve) != 0 || w.tickAssistPetSwap(e) || e.pets.Battle != active ||
+			e.pets.Ride != ride || st.fallen != e.pets.Pets[active] || !st.last.Equal(last) {
+			t.Error("replacement inherited standby or consumed the pending swap")
+		}
+		if !w.requestPetState(e, reserve, "standby") || !w.tickAssistPetSwap(e) || w.tickAssistPetSwap(e) ||
+			e.pets.Battle != reserve || e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+			t.Error("expected exactly one swap after marking the new pet standby")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during pet exchange")
+	}
+}
