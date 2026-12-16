@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -263,5 +264,27 @@ func TestGoayaMailReject(t *testing.T) {
 			w.addItem(e.inv, w.newItem(g.Items[1206]))
 		}
 		reject("full bag")
+	})
+}
+
+func TestGoayaMailShellBeforeTravel(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "mail-prep", 4000, 71, 96)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		check := func(want string) {
+			t.Helper()
+			a, p := w.goayaMailEntry(e)
+			if p != 0 || !strings.Contains(a.Reason, want) || !sameIntSet(a.MaterialIDs, []int{2425, 2424, 2426}) {
+				t.Fatalf("want %s, got %+v", want, a)
+			}
+		}
+		check("无需先领宠")
+		e.setEventDone(6)
+		check("免费补领")
+		w.addItem(e.inv, w.newItem(g.Items[2414]))
+		check("请先到哥亚山")
+		e.setEventDone(8)
+		check("已经交付")
 	})
 }

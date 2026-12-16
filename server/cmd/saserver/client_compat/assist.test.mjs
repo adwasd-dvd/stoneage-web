@@ -3946,8 +3946,20 @@ test("curated material buttons retain the return path and the permit spending wa
   assert.equal(assist.sourcePath, null);
 });
 
+test("Goaya preparation links distinguish keeping a shell from paying one", () => {
+  const mail = { id: "quest:goaya-mail", native: true, reason: "缺贝壳" };
+  const pet = { id: "quest:goaya", native: true, materialIDs: [2414] };
+  const rows = [mail, pet];
+  assert.match(relatedScriptChoices(mail.id, rows)[0].label, /领宠会交出/);
+  assert.match(relatedScriptChoices(pet.id, rows)[0].label, /不消耗/);
+  assert.deepEqual(relatedScriptChoices(mail.id, [mail]), []);
+  assert.deepEqual(filterScriptCatalog([{ ...mail, native: false }], "#2414", "", true), []);
+});
+
 test("catalog picker explains each searched item role without changing the order or selection", t => {
   const catalog = [
+    { id: "quest:goaya-mail", native: true, title: "送信", category: "任务", materialIDs: [2425] },
+    { id: "quest:goaya", native: true, title: "领宠", category: "任务", materialIDs: [2414] },
     { id: "quest:cedar-bracelet", native: true, title: "伐木", category: "任务", materialIDs: [2478, 2478], products: [{ id: 2481, name: "杉的手环" }] },
     { id: "quest:forestry-permit", native: true, title: "办证", category: "任务", reason: "请先到村", products: [{ id: 2478, name: "采伐许可证" }] },
     { id: "shop", native: true, title: "买材料", materialIDs: [2478], fillItems: [2478] },
@@ -3974,6 +3986,9 @@ test("catalog picker explains each searched item role without changing the order
     assert.equal(assist.catalogSelect.value, "");
     return Object.fromEntries(options.map(o => [o.value, o.textContent]));
   };
+  const shells = render("#2414");
+  assert.match(shells["quest:goaya-mail"], /^随身保留 #2414 · /);
+  assert.match(shells["quest:goaya"], /^用料 #2414 · /);
   const labels = render("＃２４７８ #2478");
   assert.match(labels["quest:forestry-permit"], /^获得 #2478 · /);
   assert.match(labels["quest:cedar-bracelet"], /^用料 #2478 · /);

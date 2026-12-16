@@ -531,6 +531,8 @@ const permitSource = { target: "quest:forestry-permit", label: "查看采伐许�
 const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
+  ["quest:goaya-mail", [{ target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" }]],
+  ["quest:goaya", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（需随身带贝壳，不消耗）" }]],
   ["quest:hero-island-campaign", [permitSource, poleSource]],
   ["quest:hero-water-stone", [permitSource, heroReturn]],
   ["quest:hero-wind-stone", [poleSource, heroReturn]],
@@ -1056,6 +1058,11 @@ function searchTasks(entries, terms, normalize) {
 const isItemTerm = term => /^#?[0-9]+$/.test(term);
 const itemTermID = term => Number(term.replace(/^#/, ""));
 
+// The shell is checked but never handed in. Keep it out of spending consent.
+function retainedItem(entry, id) {
+  return entry.native && entry.id === "quest:goaya-mail" && id === 2414;
+}
+
 function searchedItemRoles(entry, ids) {
   const labels = [];
   for (const id of ids) {
@@ -1065,6 +1072,7 @@ function searchedItemRoles(entry, ids) {
     const listed = entry.materialIDs?.includes(id);
     const supply = (listed || product) && isSupplyOrder(entry.id);
     if (product && !supply) roles.push("获得");
+    if (retainedItem(entry, id)) roles.push("随身保留");
     if (listed && !supply) roles.push("用料");
     if (entry.fillItems?.includes(id) || supply) roles.push("补购");
     if (roles.length) labels.push(roles.join("、") + " #" + id);
@@ -1086,7 +1094,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     if (folder && section !== folder) return false;
     const itemMatch = term => {
       const id = itemTermID(term);
-      return id > 0 && (entry.products?.some(p => p.id === id) || entry.materialIDs?.includes(id) || entry.fillItems?.includes(id));
+      return id > 0 && (retainedItem(entry, id) || entry.products?.some(p => p.id === id) || entry.materialIDs?.includes(id) || entry.fillItems?.includes(id));
     };
     if (itemTerms.some(term => term.startsWith("#") && !itemMatch(term))) return false;
     const stage = rebirthSteps.get(entry.id);
