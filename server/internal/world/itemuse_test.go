@@ -104,6 +104,57 @@ func TestSkillCanned(t *testing.T) {
 	})
 }
 
+// Start with the angel reward already in the bag. This checks the current
+// manual path independently of the reward draw and regional trainer rules.
+func TestSkillCannedAngelMercy(t *testing.T) {
+	w, db, g := setup(t)
+	def := g.Items[2386]
+	if sk := w.cannedSkill(def); sk == nil || sk.ID != 626 || sk.Func != "PETSKILL_ShowMercy" {
+		t.Fatal("expected the Show Mercy manual")
+	}
+	c, cl := petOwner(t, w, db, "canmercy", 10, 60)
+	id := int(c.ID)
+	ps := givePet(t, w, id, enemyOfTemp(t, g, 1), 5)
+	slot := bagSlot(w, id, def)
+	w.Do(func() {
+		w.players[id].pets.Pets[ps].Skills[1] = -1
+	})
+	open := func() int {
+		t.Helper()
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.Kind != "petskillslot" || win.Text != strconv.Itoa(ps) {
+			t.Fatal("missing skill slot picker for the selected pet")
+		}
+		return win.Seq
+	}
+	seq := open()
+	w.NpcWindowReply(id, 0, seq, 0, "-1")
+	w.Do(func() {
+		e := w.players[id]
+		if w.countItem(e, 2386) != 1 || e.pets.Pets[ps].Skills[1] != -1 {
+			t.Error("cancel changed the manual or skill")
+		}
+	})
+	seq = open()
+	var learned string
+	w.NpcWindowReply(id, 0, seq, 0, "1")
+	w.Do(func() {
+		e := w.players[id]
+		if w.countItem(e, 2386) != 0 || e.pets.Pets[ps].Skills[1] != 626 {
+			t.Error("expected one manual consumed and Show Mercy in the second slot")
+		}
+		learned = e.pets.String()
+	})
+	w.NpcWindowReply(id, 0, seq, 0, "0")
+	w.Do(func() {
+		if w.players[id].pets.String() != learned {
+			t.Error("replayed confirmation changed the pet")
+		}
+	})
+}
+
 // 智慧之果（ITEM_Addexp）：设定百分比与时间、存起来；同样的百分比累加时间；打赢的经验照比例增加。
 func TestAddExp(t *testing.T) {
 	w, db, g := setup(t)
