@@ -72,7 +72,7 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 	default:
 		floor, missing := w.sealMissing(e)
 		if floor != 0 {
-			hint = "还缺" + missing + "。到对应层原地遇敌，集齐后返回大厅。"
+			hint = "还缺" + missing + "。备足回复药，给每种缺少的材料各留一格。到对应层原地遇敌，集齐后返回大厅。"
 		} else if w.hasItem(e, sealStone) {
 			hint = "带四色原石和四颗宝石找海精灵玛丽娜丝（19,17）换灵力护铠，穿上再挑战。"
 		} else {
@@ -93,8 +93,17 @@ func (w *World) sealHuntReady(e *entity) bool {
 		!e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || !e.eventNow(71) || e.eventDone(71) || e.eventNow(72) || e.eventDone(72) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sealHuntQuest}) {
 		return false
 	}
-	if sealArmourSlot(e) < 0 && (e.eventDone(123) || w.freeBagSlots(e) == 0) {
-		return false
+	if sealArmourSlot(e) < 0 {
+		if e.eventDone(123) {
+			return false
+		}
+		// The last drop may fill the bag. The native exchange checks space
+		// after consuming the ingredients, so still let the resident return.
+		if w.freeBagSlots(e) == 0 {
+			if target, _ := w.sealMissing(e); target != 0 {
+				return false
+			}
+		}
 	}
 	return w.shinzoContactAt(30619, sealMarina) != nil && w.shinzoContactAt(30619, sealKing) != nil
 }
@@ -146,18 +155,6 @@ func (w *World) advanceSealHunt(e *entity) bool {
 		}
 		return w.startResidentSharedAssist(e, id, d.name)
 	}
-	if slot >= data.EquipSlots {
-		def := w.game.Items[sealArmour]
-		if def == nil || w.canEquip(e, e.inv[slot], w.autoEquipSlot(e, def)) != nil {
-			return false
-		}
-		w.ItemMoveLocked(e, slot)
-		if i := sealArmourSlot(e); i < 0 || i >= data.EquipSlots {
-			return false
-		}
-		w.saveAIActor(e)
-		return true
-	}
 	contact := sealMarina
 	if slot >= 0 {
 		contact = sealKing
@@ -174,7 +171,23 @@ func (w *World) advanceSealHunt(e *entity) bool {
 	step := activities.Step{DialogueType: "exchange", Target: activities.Route{Action: "exchange"}}
 	reward := sealStone
 	if slot >= 0 {
-		if !w.npcEnemyValid(n) || w.npcEnemyBusy(n) || w.guardAttackRisk(e, n, n.name) != "" {
+		if !w.npcEnemyValid(n) || w.npcEnemyBusy(n) {
+			return false
+		}
+		// Equip beside the king and start the fight in this same action.
+		// Routine equipment scoring may restore a stronger coat next tick.
+		if slot >= data.EquipSlots {
+			def := w.game.Items[sealArmour]
+			if def == nil || w.canEquip(e, e.inv[slot], w.autoEquipSlot(e, def)) != nil {
+				return false
+			}
+			w.ItemMoveLocked(e, slot)
+			if i := sealArmourSlot(e); i < 0 || i >= data.EquipSlots {
+				return false
+			}
+			w.saveAIActor(e)
+		}
+		if w.belowEncounterHP(e, 65) || w.guardAttackRisk(e, n, n.name) != "" {
 			return false
 		}
 		step.Target.Action = "battle"

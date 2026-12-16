@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestSealArmourPlayer(t *testing.T) {
@@ -53,8 +55,8 @@ func TestSealArmourResident(t *testing.T) {
 		p.suspended = false
 		e := w.placeAIActor(p, 30619, 14, 20)
 		e.pets = parsePets("")
-		for range 20 {
-			w.addItem(e.inv, w.newItem(w.game.Items[1507]))
+		for range 26 {
+			w.addItem(e.inv, w.newItem(w.game.Items[2187]))
 		}
 		e.assist.fieldRecovery = fieldRecovery{medicine: true, healHP: 65, petHP: 65}
 		e.char.Level = 100
@@ -73,6 +75,10 @@ func TestSealArmourResident(t *testing.T) {
 			e.stepTokens = StepBurst
 			if e.floor == 30691 {
 				break
+			}
+			if slot := sealArmourSlot(e); slot >= 0 && slot < data.EquipSlots && e.fight == nil {
+				t.Error("routine equipment scoring could replace armour before combat")
+				return
 			}
 			if w.hasItem(e, sealStone) {
 				stone = true
@@ -123,6 +129,36 @@ func TestSealArmourResident(t *testing.T) {
 		t.Logf("rests=%d battles=%d stone=%v floor=%d armour=%d flags=%v/%v", rest, battles, stone, e.floor, sealArmourSlot(e), e.eventDone(71), e.eventNow(72))
 		if !stone || e.floor != 30691 || !e.eventDone(123) {
 			t.Error("missing natural quest handoff")
+		}
+	})
+}
+
+func TestSealArmourFullBag(t *testing.T) {
+	w, _, _ := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.suspended = false
+		e := w.placeAIActor(p, 30619, 18, 17)
+		e.pets = parsePets("")
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, k := range []int{4, 69, 70} {
+			e.setEventDone(k)
+		}
+		e.setEventNow(71)
+		for i := 19633; i < 19636; i++ {
+			w.addItem(e.inv, w.newItem(w.game.Items[i]))
+		}
+		for i := 0; i < len(e.inv) && w.freeBagSlots(e) > 0; i++ {
+			w.addItem(e.inv, w.newItem(w.game.Items[2187]))
+		}
+		if w.freeBagSlots(e) != 0 || w.sealHuntReady(e) {
+			t.Error("full bag must stop collection")
+			return
+		}
+		e.inv[len(e.inv)-1] = w.newItem(w.game.Items[19636])
+		if !w.sealHuntReady(e) || !w.advanceSealHunt(e) || !w.hasItem(e, sealStone) {
+			t.Errorf("last drop filled bag, exchange should still work at %d,%d", e.x, e.y)
 		}
 	})
 }
