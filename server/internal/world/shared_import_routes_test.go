@@ -60,6 +60,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if _, fish := destinations[airlineFishKuo]; fish {
 		programs = (&World{game: testWorldGame(t)}).withAirlineFish(programs)
 	}
+	if _, sadon := destinations[sadonGuard]; sadon {
+		programs = (&World{game: testWorldGame(t)}).withSadonWalks(programs)
+	}
 	if _, rex := destinations[rexDig]; rex {
 		programs = (&World{game: testWorldGame(t)}).withRexWalks(programs)
 	}

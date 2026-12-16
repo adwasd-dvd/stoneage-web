@@ -226,6 +226,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withSOTFirstWalk(programs)
 	programs = w.withSOTMiddleWalks(programs)
 	programs = w.withSealRoutes(programs)
+	programs = w.withSadonWalks(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)
