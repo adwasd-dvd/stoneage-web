@@ -138,8 +138,17 @@ func (w *World) residentWorkRoute(e *entity, compare bool) (source, target *resi
 	return
 }
 
+// A funded order predating the elimination must still be allowed to
+// consume its earmarked stake and repay the lender. Never grant new credit.
+func (r *aiResident) pendingFreightRetirement() bool {
+	return r.livelihood != nil && r.livelihood.Reincarnate != nil && r.credit.FreightStake == 0
+}
+
 func (w *World) residentPickupRoute(e *entity, compare bool) (source, target *residentFreightStop, backhaul bool, reason string) {
 	r := e.aiActor.resident
+	if r.pendingFreightRetirement() {
+		return nil, nil, false, "等待投胎，先结清已有货物"
+	}
 	if r.freightAccount.LongRoute {
 		return nil, nil, false, "正在执行其他货运路线"
 	}
@@ -396,6 +405,12 @@ func (w *World) leaveResidentFreight(e *entity, stop *residentFreightStop) {
 	exit := stop.out
 	if !exit.reached(e.x, e.y) && (r.destination != exit || len(r.path) == 0) &&
 		len(w.aiResidentPath(e, exit)) == 0 && !w.now().Before(r.nextTravel) {
+		for _, other := range w.warpTiles(e.floor, stop.circuit.villageFloor) {
+			if other != exit && (other.reached(e.x, e.y) || len(w.aiResidentPath(e, other)) > 0) {
+				w.walkAIResident(e, other)
+				return
+			}
+		}
 		r.nextTravel = w.now().Add(30 * time.Second)
 		if w.returnHome(e) {
 			w.recordResidentTravel(e, "柜台旁走不通，使用返回记录点")
@@ -485,6 +500,9 @@ func (w *World) residentFreightOffer(e *entity, clerk *entity, destination *resi
 }
 
 func (w *World) residentFreightLoad(e *entity, clerk *entity, destination *residentFreightStop) (index, count int, reason string) {
+	if e.aiActor.resident.pendingFreightRetirement() {
+		return 0, 0, "等待投胎，先结清已有货物"
+	}
 	i, good, margin := w.residentFreightQuote(clerk, destination)
 	if margin <= 0 {
 		if clerk == nil || w.freightClerk(destination) == nil {
@@ -672,4 +690,43 @@ func (w *World) useResidentFreightFeather(e *entity, source, target *residentFre
 	e.aiActor.resident.deliveryStep = 0
 	w.recordResidentTravel(e, fmt.Sprintf("载货飞往目的村，按%d石币计飞行成本", cost))
 	return true
+}
+
+// Some walkable tiles behind the counter are disconnected from the door.
+// Reuse the saved square or a nearby free tile on the customer side in the
+// same shop. If crowded, wait for the next admission tick instead of spawning
+// behind the counter or returning home with freight.
+func (w *World) resumeFreightShopResident(p *aiActorProfile) bool {
+	c := p.char
+	for _, stop := range []*residentFreightStop{&samugirFreight, &fishingFreight} {
+		if c.Floor != stop.floor {
+			continue
+		}
+		probe := &entity{floor: c.Floor, aiActor: p}
+		exits := w.warpTiles(c.Floor, stop.circuit.villageFloor)
+		try := func(x, y int) bool {
+			if !w.aiWalkable(c.Floor, x, y) {
+				return false
+			}
+			for _, door := range exits {
+				if len(w.findAIResidentPath(probe, x, y, door, 0, false)) > 0 {
+					return w.placeAIActor(p, c.Floor, x, y) != nil
+				}
+			}
+			return false
+		}
+		for _, at := range [][2]int{{c.X, c.Y}, {stop.out.x, stop.out.y}} {
+			for radius := 0; radius <= 3; radius++ {
+				for dy := -radius; dy <= radius; dy++ {
+					for dx := -radius; dx <= radius; dx++ {
+						if max(abs(dx), abs(dy)) == radius && try(at[0]+dx, at[1]+dy) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return true
+	}
+	return false
 }

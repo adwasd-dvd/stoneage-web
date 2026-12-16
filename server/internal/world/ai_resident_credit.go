@@ -271,6 +271,9 @@ func (w *World) offerResidentCraftCredit(borrower *entity) bool {
 
 func (w *World) offerResidentFreightCredit(borrower *entity) bool {
 	r, now := borrower.aiActor.resident, w.now()
+	if r.livelihood != nil && r.livelihood.Reincarnate != nil {
+		return false
+	}
 	if borrower.char.Level < 20 || now.Before(r.nextFreightCredit) || r.script != nil ||
 		r.credit.Relay || r.credit.Purpose != "" && r.credit.Purpose != "治疗耐久" {
 		return false

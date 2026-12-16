@@ -141,11 +141,15 @@ func (w *World) residentHumanArrived() {
 func (w *World) adjustResidentAdmission() (total, paused int) {
 	p := w.residentPace
 	var candidates, resting []*aiActorProfile
+	pending := map[string]bool{}
 	for _, actor := range w.aiActors.profiles {
 		if actor.resident == nil {
 			continue
 		}
 		total++
+		if life := actor.resident.livelihood; life != nil && life.Reincarnate != nil {
+			pending[actor.key] = true
+		}
 		if actor.suspended {
 			resting = append(resting, actor)
 		} else if w.residentCanPause(actor) {
@@ -186,14 +190,49 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	default:
 		p.headroomSamples, p.pressureSamples, p.emergencySamples = 0, 0, 0
 	}
+	// Rotate all queued obligations, including solo careers, so an odd
+	// number of available slots cannot permanently split a repayment pair.
+	var queue [][2]string
+	ranks := map[string]int{}
+	if len(pending) > 0 {
+		for _, a := range w.aiActors.profiles {
+			if a.resident == nil {
+				continue
+			}
+			d := a.resident.credit
+			if d.Principal > 0 && d.Lender != "" && (pending[a.key] || pending[d.Lender]) {
+				queue = append(queue, [2]string{a.key, d.Lender})
+				ranks[a.key], ranks[d.Lender] = 0, 0
+			}
+		}
+		for _, a := range w.aiActors.profiles {
+			if _, paired := ranks[a.key]; !paired && pending[a.key] {
+				queue = append(queue, [2]string{a.key, a.key})
+			}
+		}
+		turn := int(w.now().Unix() / int64(residentAdmissionGrowCooldown/time.Second))
+		for i, pair := range queue {
+			priority := len(queue) - (i+len(queue)-turn%len(queue))%len(queue)
+			for _, key := range pair {
+				ranks[key] = max(ranks[key], priority)
+			}
+		}
+	}
+	prioritized := len(p.admissionPriority) > 0 || len(pending) > 0
+	rank := func(a *aiActorProfile) int {
+		if p.admissionPriority[a.key] != 0 {
+			return len(queue) + 1
+		}
+		return ranks[a.key]
+	}
 	paused = len(resting)
 	active := total - paused
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
-		if len(p.admissionPriority) > 0 {
+		if prioritized {
 			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
-				return cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key])
+				return cmp.Compare(rank(a), rank(b))
 			})
 		}
 		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
@@ -201,30 +240,25 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 			w.removeAIActor(actor)
 			paused++
 		}
-	case active == p.admissionLimit && len(p.admissionPriority) > 0:
-		for _, waiting := range resting {
-			if p.admissionPriority[waiting.key] == 0 {
-				continue
-			}
-			for len(candidates) > 0 {
-				last := len(candidates) - 1
-				donor := candidates[last]
-				candidates = candidates[:last]
-				if p.admissionPriority[donor.key] != 0 {
-					continue
-				}
-				donor.suspended = true
-				w.removeAIActor(donor)
-				waiting.suspended = false
-				waiting.nextStep = w.now()
+	case active == p.admissionLimit && prioritized:
+		// Match highest priority waiters with lowest priority pausable actors.
+		slices.SortStableFunc(resting, func(a, b *aiActorProfile) int { return cmp.Compare(rank(b), rank(a)) })
+		slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int { return cmp.Compare(rank(a), rank(b)) })
+		for i, waiting := range resting {
+			if i >= len(candidates) || rank(candidates[i]) >= rank(waiting) {
 				break
 			}
+			donor := candidates[i]
+			donor.suspended = true
+			w.removeAIActor(donor)
+			waiting.suspended = false
+			waiting.nextStep = w.now()
 		}
 	case active < p.admissionLimit:
 		now := w.now()
-		if len(p.admissionPriority) > 0 {
+		if prioritized {
 			slices.SortStableFunc(resting, func(a, b *aiActorProfile) int {
-				return cmp.Compare(p.admissionPriority[b.key], p.admissionPriority[a.key])
+				return cmp.Compare(rank(b), rank(a))
 			})
 		}
 		for i, actor := range resting[:min(len(resting), p.admissionLimit-active)] {
