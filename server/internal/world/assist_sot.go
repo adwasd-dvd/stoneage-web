@@ -118,17 +118,28 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	dest := fmt.Sprintf("%s（地图 %d，%d,%d）", s.area, s.floor, s.x, s.y)
 	a.Purpose = "单站执行。请先到" + dest + "所在地图，自动走到检查点。跨图请另选带路。"
 	a.Steps = []string{"前往" + dest, action}
+	slot := -1
+	if b == 0 {
+		slot = w.sotFlightSlot(e, next)
+	}
 	switch {
-	case b == 0 && next == 9 && w.sotFlightSlot(e) >= 0:
-		it := e.inv[w.sotFlightSlot(e)]
+	case next == 13 && e.pets.freeCount() < 1:
+		a.Reason = "领奖前请留一个宠物空位"
+	case slot >= 0:
+		f := sotFlights[next]
+		it := e.inv[slot]
 		kind := "单人"
-		if it.ID == 13052 {
+		if it.ID == f.group {
 			kind = "全体"
 		}
+		name := f.name + kind + "羽毛"
 		a.MaterialIDs = append(a.MaterialIDs, it.ID)
-		a.Materials = append(a.Materials, "消耗一张霍特尔"+kind+"羽毛")
-		a.Purpose = "消耗一张霍特尔" + kind + "羽毛飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
-		a.Steps[0] = "使用霍特尔" + kind + "羽毛，到" + dest
+		a.Materials = append(a.Materials, "消耗一张"+name)
+		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		if next == 13 {
+			a.Purpose = "消耗一张" + name + "飞回萨村，步行到领奖处交石。保留羽毛请自行返回萨村。"
+		}
+		a.Steps[0] = "使用" + name + "，到" + dest
 	case b == 0 && next == 10 && e.floor != s.floor:
 		a.Purpose = "单人从萨伊那斯（442,127）向东对盗贼说「在卡坦有梦德」，经基地四层答题换石。"
 		if e.floor == 100 {
@@ -158,8 +169,6 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	// Later exchanges consume the single held stone before giving one item.
 	case next == 0 && w.freeBagSlots(e) < 1:
 		a.Reason = "请留一个道具空位"
-	case next == 13 && e.pets.freeCount() < 1:
-		a.Reason = "领奖前请留一个宠物空位"
 	}
 	return a
 }
@@ -176,20 +185,20 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		w.stepSOTThief(e, t)
 		return
 	}
-	if b == 0 && next == 9 && e.floor != s.floor {
-		slot := w.sotFlightSlot(e)
+	if f, ok := sotFlights[next]; b == 0 && ok && e.floor != s.floor {
+		slot := w.sotFlightSlot(e, next)
 		if slot < 0 || !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
-			w.finishPlayerAssistTask(e, "stopped", "霍特尔羽毛或检查石已变，请重新确认")
+			w.finishPlayerAssistTask(e, "stopped", "羽毛或检查石已变，请重新确认")
 			return
 		}
 		w.itemUse(e, slot, 0)
-		if e.floor != 1300 || e.x != 27 || e.y != 23 {
-			w.finishPlayerAssistTask(e, "stopped", "未能飞到霍特尔村，请核对羽毛和检查石")
+		if e.floor != s.floor || e.x != f.x || e.y != f.y {
+			w.finishPlayerAssistTask(e, "stopped", "未能飞到"+s.area+"，请核对羽毛和检查石")
 			return
 		}
-		// The flight is spent. A checkpoint or a return to C8 must never
+		// The flight is spent. A checkpoint or a return to the departure point must never
 		// carry authorization to use another feather.
-		t.start.ConfirmItems = []int{2583}
+		t.start.ConfirmItems = []int{2574 + next}
 		return
 	}
 	if b == 0 && next == 6 && e.y >= 39 {
@@ -255,7 +264,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
 	thief := b == 0 && next == 10 && (atSOTThief(e) || e.floor >= 11101 && e.floor <= 11104)
-	if !local && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && !(b == 0 && next == 9 && w.sotFlightSlot(e) >= 0) {
+	if !local && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && !(b == 0 && w.sotFlightSlot(e, next) >= 0) {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)
@@ -284,18 +293,31 @@ func (w *World) sotChallengeReady(e *entity) bool {
 	return e.floor == 10007 && e.x == 29 && e.y == 40 && e.party == nil && sotGuardian(sotBattle.guard(w, e, sotBattle.point)) && sotBattle.ready(w, e)
 }
 
+var sotFlights = map[int]struct {
+	name                string
+	single, group, x, y int
+}{
+	9:  {"霍特尔", 13072, 13052, 27, 23},
+	13: {"萨姆吉尔", 13061, 13041, 92, 99},
+}
+
 // Prefer the single-person feather even if a party feather is earlier in
 // the bag. Residents reserve party feathers for group travel.
-func (w *World) sotFlightSlot(e *entity) int {
-	if e.floor != 1200 || max(abs(e.x-86), abs(e.y-96)) > 2 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) {
+func (w *World) sotFlightSlot(e *entity, next int) int {
+	f, ok := sotFlights[next]
+	if !ok {
 		return -1
 	}
-	for _, id := range []int{13072, 13052} {
-		if id == 13052 && isResident(e) {
+	from, to := sotStops[0][next-1], sotStops[0][next]
+	if e.floor != from.floor || max(abs(e.x-from.x), abs(e.y-from.y)) > 2 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) {
+		return -1
+	}
+	for _, id := range []int{f.single, f.group} {
+		if id == f.group && isResident(e) {
 			break
 		}
 		d := w.game.Items[id]
-		if !playerFeatherFits(e, d, 1300) || strings.Join(strings.Fields(d.Argument), " ") != fmt.Sprintf("%d 1300 27 23", boolInt(id == 13052)) {
+		if !playerFeatherFits(e, d, to.floor) || strings.Join(strings.Fields(d.Argument), " ") != fmt.Sprintf("%d %d %d %d", boolInt(id == f.group), to.floor, f.x, f.y) {
 			continue
 		}
 		for slot, it := range e.inv[data.EquipSlots:] {
