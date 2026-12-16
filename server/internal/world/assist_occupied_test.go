@@ -10,7 +10,7 @@ import (
 )
 
 func TestAssistOccupiedWalk(t *testing.T) {
-	for _, mode := range []string{"clears", "manual", "timeout", "moved", "npc", "exit"} {
+	for _, mode := range []string{"clears", "manual", "timeout", "moved", "reset", "late", "npc", "exit"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, p, now := gapPlayer(t, "waiting")
 			w.Do(func() {
@@ -20,6 +20,17 @@ func TestAssistOccupiedWalk(t *testing.T) {
 				if task == nil {
 					t.Errorf("start %+v", result)
 					return
+				}
+				if mode == "late" {
+					for i := 0; i < 10 && len(task.path) != 1; i++ {
+						*now = now.Add(time.Second)
+						e.stepTokens = 2
+						w.advanceAssistTask(e, task)
+					}
+					if len(task.path) != 1 {
+						t.Errorf("missing cached step %+v", task.result())
+						return
+					}
 				}
 				block := arrivalHunter(t, w, arrivalTarget{floor: e.floor, x: d.anchor.x, y: d.anchor.y})
 				if block == nil {
@@ -64,6 +75,8 @@ func TestAssistOccupiedWalk(t *testing.T) {
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, "手动暂停")
 				case "timeout":
 					*now = now.Add(30 * time.Second)
+				case "reset":
+					w.placeOnFloor(e, e.floor, e.x, e.y, e.dir)
 				case "moved":
 					w.placeOnFloor(e, 3006, 20, 17, 0)
 				}
@@ -71,7 +84,7 @@ func TestAssistOccupiedWalk(t *testing.T) {
 				for range 12 {
 					tick()
 				}
-				if mode == "clears" {
+				if mode == "clears" || mode == "late" {
 					if task.state != "done" || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 						t.Errorf("not resumed %+v", task.result())
 					}

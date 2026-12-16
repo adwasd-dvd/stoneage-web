@@ -672,7 +672,10 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 		}
 	}
 	task.help.clearPause()
-	task.path, task.hasRoute = nil, false
+	task.path = nil
+	if task.resume.tile == nil || !task.resume.tile.valid(w, e) {
+		task.hasRoute = false
+	}
 	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
 		task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
@@ -1171,6 +1174,10 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	// A player can move onto the last cell after the path was cached.
+	if goal.x == nx && goal.y == ny && w.waitForAssistTile(e, task, route, goal) {
+		return
+	}
 	// A guard can return while following a cached path.
 	if task.training != nil {
 		if b := task.training.sceneryBattle(); b != nil && b.guard(w, e, activities.Point{nx, ny}) != nil {

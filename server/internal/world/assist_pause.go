@@ -90,7 +90,7 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 			return false
 		}
 		occupied, eligible := w.assistWalkOccupancy(e, wait.goal)
-		return eligible && !occupied
+		return eligible && !occupied && len(w.searchAIResidentPath(e, e.x, e.y, wait.goal, 0)) > 0
 	}
 	if w.heldPetChanged(e, c) {
 		return true
@@ -148,7 +148,7 @@ func (wait *assistTileWait) valid(w *World, e *entity) bool {
 // automatic resume still executes the original step, including its warp.
 func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligible bool) {
 	wp, portal := w.game.WarpAt(e.floor, goal.x, goal.y)
-	if portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || w.warpClosedReason(wp) != "") || w.blockedByGround(e.floor, goal.x, goal.y) {
+	if !w.game.Tiles.Walkable(w.game.Floors[e.floor], goal.x, goal.y) || portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || w.warpClosedReason(wp) != "") || w.blockedByGround(e.floor, goal.x, goal.y) {
 		return false, false
 	}
 
@@ -165,14 +165,19 @@ func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligi
 }
 
 func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
-	if !humanAssistWalk(e, task) || task.training == nil || goal.radius != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) || len(route.Checkpoints) != 0 || route.At != (activities.Point{goal.x, goal.y}) {
+	if !humanAssistWalk(e, task) || task.training == nil || goal.radius != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) {
 		return false
 	}
 	if goal.exitFloor == 0 && route.Action != activities.RouteWalk || goal.exitFloor != 0 && (route.Action != activities.RouteWarp || route.To != goal.exitFloor) {
 		return false
 	}
 	occupied, eligible := w.assistWalkOccupancy(e, goal)
-	if !eligible || !occupied || len(w.findAIResidentPath(e, e.x, e.y, goal, 0, false)) == 0 {
+	if !eligible || !occupied {
+		return false
+	}
+	// Test access to the last step without ignoring any intervening obstacles.
+	approach := aiWaypoint{x: goal.x, y: goal.y, radius: 1}
+	if !approach.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, approach, 0)) == 0 {
 		return false
 	}
 	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}
