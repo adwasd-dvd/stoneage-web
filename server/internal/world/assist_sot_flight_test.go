@@ -63,7 +63,7 @@ func TestSOTFlight(t *testing.T) {
 				}
 				task := e.assistTask
 				if mode == "stale" {
-					e.inv[w.sotFlightSlot(e)] = nil
+					e.inv[w.sotFlightSlot(e, 9)] = nil
 					w.itemsChanged(e)
 				}
 				if mode == "cargo" {
@@ -165,5 +165,69 @@ func TestSOTFlightReconnect(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Error("panic")
+	}
+}
+
+func TestSOTPrizeFlightGuards(t *testing.T) {
+	for _, mode := range []string{"full", "stale", "group", "resident"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "sotprize", 1400, 109, 81)
+			if mode != "resident" {
+				w.Enter(c, &fakeClient{})
+			}
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				if mode == "resident" {
+					e = arrivalHunter(t, w, arrivalTarget{floor: 1400, x: 109, y: 81})
+				}
+				e.setEventDone(17)
+				e.char.Level = 90
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				for _, id := range []int{2587, 13041} {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+				w.itemsChanged(e)
+				if mode == "resident" {
+					if _, score := w.residentSOT(e); score != 0 || w.sotEntry(e).Reason == "" {
+						t.Error("reserved party feather")
+					}
+					return
+				}
+				id := sotPrefix + "C-13"
+				if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: id, ConfirmItems: []int{2587}}); task != nil {
+					t.Error("missing confirmation")
+					return
+				}
+				task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: id, ConfirmItems: []int{2587, 13041}})
+				if task == nil {
+					t.Errorf("start %+v", res)
+					return
+				}
+				switch mode {
+				case "full":
+					for i := range e.pets.Pets {
+						e.pets.Pets[i] = &Pet{TempNo: 292}
+					}
+					if w.sotEntry(e).Reason != "领奖前请留一个宠物空位" {
+						t.Error("missing roster guard")
+					}
+				case "stale":
+					w.addItem(e.inv, w.newItem(g.Items[13061]))
+					w.itemsChanged(e)
+				}
+				w.advanceAssistTask(e, task)
+				if mode == "group" {
+					if e.floor != 1000 || countItem(e, 13041) != 0 || countItem(e, 2587) != 1 {
+						t.Error("party feather failed")
+					}
+				} else if task.state != "stopped" || e.floor != 1400 || countItem(e, 13041) != 1 || countItem(e, 2587) != 1 || mode == "stale" && countItem(e, 13061) != 1 {
+					t.Error("unsafe claim")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("panic")
+			}
+		})
 	}
 }

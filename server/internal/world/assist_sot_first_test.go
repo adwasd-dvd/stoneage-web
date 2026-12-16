@@ -5,12 +5,14 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -70,6 +72,8 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 		}
 		e := w.players[int(c.ID)]
 		e.setEventDone(17)
+		w.addItem(e.inv, w.newItem(w.game.Items[13061]))
+		w.itemsChanged(e)
 		w.rnd = rand.New(rand.NewPCG(1423, 1))
 		e.char.Level = 90
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
@@ -210,7 +214,57 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 		e := w.players[int(c.ID)]
 		if !e.eventDone(17) || countItem(e, 2587) != 1 || countItem(e, 2586) != 0 || w.sotEntry(e).ID != sotPrefix+"C-13" {
 			t.Error("C12 progress lost on reconnect")
+			return
 		}
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotPrefix + "C-13", ConfirmItems: []int{2587, 13061}})
+		if task == nil {
+			t.Errorf("start %+v", res)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if e.floor != 1000 || e.x != 92 || e.y != 99 || countItem(e, 13061) != 0 || countItem(e, 2587) != 1 || task.state != "running" {
+			t.Error("flight failed")
+		}
+	})
+	reconnect := func() {
+		t.Helper()
+		if t.Failed() || w.Panics() != 0 {
+			t.Fatal("failed before reconnect")
+		}
+		<-w.Leave(int(c.ID), cl)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		flushSaves(w)
+	}
+	reconnect()
+	var prize sotPrize
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || cp.Program != sotPrefix+"C-13" || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{2587}) || countItem(e, 13061) != 0 {
+			t.Error("bad landing checkpoint")
+			return
+		}
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask == nil {
+			t.Error("resume failed")
+			return
+		}
+		prize = finishSOTPrize(t, w, e)
+	})
+	reconnect()
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		if e.assistOffer != nil || w.sotEntry(e).ID != sotPrefix+"C-0" || countItem(e, 13061) != 0 || countItem(e, prize.item) != 1 || e.pets.Pets[prize.slot] == nil || e.pets.Pets[prize.slot].EnemyID != prize.enemy {
+			t.Error("lost reward or stale checkpoint")
+		}
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: sotPrefix + "C-13", ConfirmItems: []int{2587}}); task != nil {
+			t.Error("duplicate claim")
+		}
+
 	})
 	if w.Panics() != 0 {
 		t.Error("panic")
@@ -235,6 +289,8 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		e.setEventDone(17)
+		w.addItem(e.inv, w.newItem(w.game.Items[13061]))
+		w.itemsChanged(e)
 		w.addItem(e.inv, w.newItem(g.Items[2580]))
 		w.itemsChanged(e)
 		gold := e.char.Gold
@@ -357,6 +413,19 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 				return
 			}
 		}
+		w.chooseResidentIntent(e)
+		bid = residentSelectedBid(e.aiActor.resident.intent)
+		if bid.Quest != sotPrefix+"C-13" || !w.runResidentScoredAction(e, bid) || e.assistTask == nil {
+			t.Errorf("C13 choice %+v", bid)
+			return
+		}
+		w.advanceAssistTask(e, e.assistTask)
+		if e.floor != 1000 || e.x != 92 || e.y != 99 || countItem(e, 13061) != 0 || countItem(e, 2587) != 1 {
+			t.Error("resident flight failed")
+			return
+		}
+		finishSOTPrize(t, w, e)
+
 	})
 	if w.Panics() != 0 {
 		t.Error("panic")
@@ -406,4 +475,57 @@ func resolveSOTFight(w *World, e *entity, resident bool) {
 		}
 		w.tryResolve(f.room)
 	}
+}
+
+type sotPrize struct{ item, slot, enemy int }
+
+func finishSOTPrize(t *testing.T, w *World, e *entity) sotPrize {
+	t.Helper()
+	task := e.assistTask
+	now := w.now()
+	w.now = func() time.Time { return now }
+	bag, pets, gold := w.freeBagSlots(e), *e.pets, e.char.Gold
+	before := map[int]int{}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it != nil {
+			before[it.ID] = countItem(e, it.ID)
+		}
+	}
+	for i := 0; i < 500 && task.state == "running"; i++ {
+		now = now.Add(300 * time.Millisecond)
+		e.stepTokens = StepBurst
+		w.advanceAssistTask(e, task)
+		if isResident(e) {
+			w.stepResidentSharedAssist(e)
+		}
+	}
+	if task.state != "done" || w.freeBagSlots(e) != bag || e.pets.freeCount() != pets.freeCount()-1 || e.char.Gold != gold || countItem(e, 2587) != 0 {
+		t.Errorf("claim %+v", task.result())
+		return sotPrize{}
+	}
+	n := w.residentActivityNPC(activities.Route{Floor: 1000, At: activities.Point{108, 28}, Action: "exchange", NPC: "sainasu/event/oev_edc"})
+	if n == nil {
+		t.Error("missing prize NPC")
+		return sotPrize{}
+	}
+	var got sotPrize
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it != nil && before[it.ID]+1 == countItem(e, it.ID) {
+			got.item = it.ID
+		}
+	}
+	for i, p := range e.pets.Pets {
+		if p != nil && pets.Pets[i] == nil {
+			got.slot = i
+			got.enemy = p.EnemyID
+		}
+	}
+	for key, id := range map[string]int{"GetRandItem": got.item, "GetPet": got.enemy} {
+		pool, ok := data.ArgField(n.npc.Arg, key)
+		if !ok || id <= 0 || !strings.Contains(","+pool+",", ","+strconv.Itoa(id)+",") {
+			t.Errorf("unexpected %s %d pool %q", key, id, pool)
+		}
+	}
+	t.Logf("native claim %+v", got)
+	return got
 }

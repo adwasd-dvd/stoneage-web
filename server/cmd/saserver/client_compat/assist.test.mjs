@@ -2812,3 +2812,12 @@ test("Golden antelope groups walks by task order, separate from supply and autom
     assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
   }
 });
+
+test("SOT C prize shows the current cost or blocker without suggesting another walk", () => {
+  const row = {id: "quest:sot-C-13", title: "领奖", native: true, category: "任务", folder: "版本任务 › 1.82", purpose: "消耗一张萨姆吉尔单人羽毛"};
+  const group = () => taskChoices([row]).find(g => g.title === "萨岛环岛 SOT-C");
+  assert.equal(group().hint, row.purpose);
+  assert.equal(group().suggested, "");
+  row.reason = "领奖前请留一个宠物空位";
+  assert.equal(group().hint, row.reason);
+});
