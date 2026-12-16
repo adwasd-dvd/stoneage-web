@@ -2343,7 +2343,7 @@ test("seal maze directions stay separate from the pool and story gate", () => {
   const group = seal([...ids].reverse());
   assert.deepEqual([...group.choices.keys()], ids);
   assert.equal(group.target, "");
-  assert.match(group.hint, /水池.*地精灵.*打材料.*返回大厅/);
+  assert.match(group.hint, /水池.*地为界水为凭火为引风为信.*地精灵.*十年前.*天空之岛.*打材料.*返回大厅/);
   const back = seal(ids.slice(-1));
   assert.match(back.hint, /返回大厅/);
   assert.doesNotMatch(back.hint, /水池|打材料|地精灵/);
