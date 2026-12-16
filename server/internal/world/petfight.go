@@ -77,6 +77,11 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 					p.CommissionID = order.ID
 				}
 			}
+			if isResident(e) && e.assistTask == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 {
+				if run := e.aiActor.resident.script; run != nil && run.fish != nil && !run.huntCaught && run.isPatrolEncounter(ft.room.practiceArea) && run.huntTarget(t) && w.katanHuntValid(e, run) {
+					p.KatanCatch = true
+				}
+			}
 			if w.addPet(e, p) < 0 {
 				continue
 			}

@@ -1022,6 +1022,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == jotA || bid.Quest == jotB {
 			return w.startResidentJOT(e, bid.Quest)
 		}
+		if bid.Quest == katanDeliveryQuest {
+			return w.stepKatanDelivery(e)
+		}
 		if bid.Quest == katanFishQuest {
 			return w.stepKatanRequest(e)
 		}

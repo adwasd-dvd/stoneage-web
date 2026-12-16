@@ -78,14 +78,21 @@ const katanFishQuest = "katan-fish"
 // Accept the first request only when the wandering collector is actually
 // nearby. Never click through a cancellation or an exchange on a later visit.
 func (w *World) katanRequest(e *entity) *entity {
-	if e.floor != 100 || !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventNow(35) || e.eventDone(35) || w.hasItem(e, 2607) ||
+	if e.floor != 100 || e.eventNow(35) || w.hasItem(e, 2607) || e.pets.freeCount() < 2 || w.freeBagSlots(e) < 1 {
+		return nil
+	}
+	return w.nearKatan(e, katanFishQuest)
+}
+
+func (w *World) nearKatan(e *entity, quest string) *entity {
+	if e.floor != 100 || !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventDone(35) ||
 		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || !isResident(e) || e.aiActor.owner != nil ||
 		e.aiActor.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil ||
-		e.char.Level < 25 || e.char.Charm < 30 || e.pets.freeCount() < 2 || w.freeBagSlots(e) < 1 || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) {
+		e.char.Level < 25 || e.char.Charm < 30 || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) {
 		return nil
 	}
 	r := e.aiActor.resident
-	if r.script != nil || r.returning || r.sharedAssist != nil || r.afterSupply != nil || r.prepTrip != nil || w.now().Before(r.nextPetQuest) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: katanFishQuest}) {
+	if r.script != nil || r.returning || r.sharedAssist != nil || r.afterSupply != nil || r.prepTrip != nil || w.now().Before(r.nextPetQuest) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: quest}) {
 		return nil
 	}
 	n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})

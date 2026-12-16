@@ -81,6 +81,7 @@ func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text str
 }
 
 type residentNPCResult struct {
+	katan              *katanDelivery
 	doctor             *entity
 	npc, text, refused string
 	marlon             *entity
