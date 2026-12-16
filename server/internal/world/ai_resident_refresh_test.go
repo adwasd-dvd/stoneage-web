@@ -81,7 +81,7 @@ func TestResidentRefresh(t *testing.T) {
 	if residentRefreshCommand(ft, pet) != nil {
 		t.Fatal("healthy team")
 	}
-	poisonForRefresh(t, ft, enemy, owner)
+	poisonForRefresh(t, ft, enemy, owner, "毒", battle.StPoison)
 	original := pet.Loyalty
 	pet.Loyalty = 79
 	if residentRefreshCommand(ft, pet) != nil {
@@ -100,6 +100,10 @@ func TestResidentRefresh(t *testing.T) {
 	backup.Loyalty = 80
 	if residentRefreshCommand(ft, pet) != nil {
 		t.Error("duplicate cure queued")
+	}
+	poisonForRefresh(t, ft, enemy, backup, "剧", battle.StDeepPoison)
+	if residentRefreshCommand(ft, pet) == nil {
+		t.Error("relied on deep-poisoned backup")
 	}
 	backup.HP = 0
 	if residentRefreshCommand(ft, pet) == nil {
@@ -139,16 +143,16 @@ func TestResidentRefresh(t *testing.T) {
 
 // Apply a multi-turn status via the native battle engine. The opposing
 // fighter is commandable only during setup, then resumes normal tactics.
-func poisonForRefresh(t *testing.T, ft *fight, enemy, target *battle.Fighter) {
+func poisonForRefresh(t *testing.T, ft *fight, enemy, target *battle.Fighter, option string, want int) {
 	t.Helper()
 	// A lone pet would end the encounter under EndWithoutPlayers.
 	enemy.Player = true
 	defer func() { enemy.Player = false }()
-	poison := &data.Magic{Name: "毒", Func: "MAGIC_StatusChange", Option: "毒 turn 8 成 100", Target: data.MagicTargetOther}
+	poison := &data.Magic{Name: option, Func: "MAGIC_StatusChange", Option: option + " turn 8 成 100", Target: data.MagicTargetOther}
 	for i := 0; i < 20 && target.Status() == battle.StNone; i++ {
 		ft.b.Resolve(map[int]battle.Command{enemy.Slot: {Kind: battle.Magic, Magic: poison, Target: target.Slot}})
 	}
-	if target.Status() != battle.StPoison {
+	if target.Status() != want {
 		t.Error("poison setup failed")
 	}
 }
@@ -172,7 +176,7 @@ func TestPlayerRefreshTurn(t *testing.T) {
 			t.Error("no battle pet")
 			return
 		}
-		poisonForRefresh(t, ft, enemy, ft.b.F[ft.slot])
+		poisonForRefresh(t, ft, enemy, ft.b.F[ft.slot], "毒", battle.StPoison)
 	})
 	if t.Failed() || w.Panics() != 0 {
 		t.Fatal("fight setup")

@@ -326,7 +326,9 @@ func residentRefreshCommand(ft *fight, pet *battle.Fighter) *battle.Command {
 			continue
 		}
 		caster := ft.b.F[other.slot+5]
-		if residentReadyRefresh(caster) != nil && !residentBattlePetMayFall(ft, caster) {
+		// Deep poison can kill a queued caster before its turn, independently
+		// of enemy damage. It can still try to cure itself.
+		if residentReadyRefresh(caster) != nil && caster.Status() != battle.StDeepPoison && !residentBattlePetMayFall(ft, caster) {
 			return nil
 		}
 	}
