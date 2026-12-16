@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -170,6 +171,22 @@ func TestDonationResidentChoice(t *testing.T) {
 			t.Errorf("manual not preferred: skills=%v slot=%d gold=%d owner=%d npc=%v", p.Skills, p.Slot, e.char.Gold, p.Owner, n.npc.Args)
 			return
 		}
+		checkDisk := func(gold int) {
+			barrier := make(chan struct{})
+			w.saves <- func() { close(barrier) }
+			<-barrier
+			raw, err := w.db.GetKV(t.Context(), profile.key)
+			var saved aiActorSave
+			if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Gold != gold || parseInventory(saved.Items)[53] != nil {
+				t.Errorf("wrong persisted lesson resources after reload: %v gold=%d", err, saved.Gold)
+				return
+			}
+			reloaded := parsePets(saved.Pets).Pets[slot]
+			if reloaded == nil || reloaded.Skills[empty] != 211 {
+				t.Error("lesson missing on reload")
+			}
+		}
+		checkDisk(60000)
 		if w.stepResidentDonationLesson(e) {
 			t.Error("duplicate lesson")
 		}
@@ -189,7 +206,9 @@ func TestDonationResidentChoice(t *testing.T) {
 			t.Errorf("trainer did not teach: gold=%d skills=%v", e.char.Gold, p.Skills)
 			return
 		}
-		foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 10, HP: 999999, MaxHP: 999999, Atk: 1, Def: 1, Tactics: "gu:1"}
+		checkDisk(56500)
+		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex, e.char.HP = 150, 80, 40, 20, -1
+		foe := &battle.Fighter{Slot: battle.EnemySlot(0), Level: 10, HP: 999999, MaxHP: 999999, Atk: 1, Def: 1, Tactics: "at:1"}
 		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 		ft := e.fight
 		if ft == nil {
@@ -198,31 +217,48 @@ func TestDonationResidentChoice(t *testing.T) {
 		}
 		owner, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
 		owner.HP, pet.HP = owner.MaxHP, pet.MaxHP
+		pet.Quick, pet.FixQuick = 120, 120
+		w.aiBattleCommands(e)
+		if ft.petCmd != nil && ft.petCmd.Skill != nil && ft.petCmd.Skill.ID == 211 {
+			t.Error("ignored long solo fight")
+		}
+		ft.cmd, ft.petCmd = nil, nil
+		foe.HP = 3 * ft.b.EstimateNormalHit(owner, foe)
+		foe.MaxHP = foe.HP
 		w.aiBattleCommands(e)
 		if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != 211 || ft.petCmd.Target != foe.Slot {
 			t.Errorf("wrong battle choice: owner=%+v pet=%+v", ft.cmd, ft.petCmd)
 			return
 		}
-		chosen := *ft.petCmd
-		ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+		foe.Atk = 10000
+		if residentDonationSkill(e, ft, pet, foe.Slot) != nil {
+			t.Error("ignored unshared damage")
+		}
+		foe.Atk = 1
 		ft.room.pvp = true
 		if residentDonationSkill(e, ft, pet, foe.Slot) != nil {
 			t.Error("donation selected against players")
 		}
 		ft.room.pvp = false
 		gold := e.char.Gold
-		// The native skill has a low success rate. Reuse the selected command
-		// to exercise the successful settlement separately from the initial AI bid.
-		for range 300 {
-			if e.fight == nil || ft.pet < 0 || e.char.Gold != gold {
+		// Force a favorable roll, keeping both independently selected commands.
+		ft.b.Rnd = rand.New(comboQuarterRoll{})
+		w.tryResolve(ft.room)
+		if e.char.Gold < gold+10 || e.char.Gold > gold+100 || e.pets.Battle != -1 {
+			t.Errorf("donation did not settle: gold=%d battle=%d foe=%d pet=%d", e.char.Gold, e.pets.Battle, foe.HP, pet.HP)
+			return
+		}
+		checkDisk(e.char.Gold)
+		ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+		for range 12 {
+			if e.fight == nil {
 				break
 			}
-			ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
-			ft.petCmd = &chosen
+			w.aiBattleCommands(e)
 			w.tryResolve(ft.room)
 		}
-		if e.char.Gold < gold+10 || e.char.Gold > gold+100 || e.pets.Battle != -1 {
-			t.Errorf("donation did not settle: gold=%d battle=%d", e.char.Gold, e.pets.Battle)
+		if !owner.Alive() || foe.Alive() {
+			t.Errorf("did not finish solo: turn=%d owner=%d escaped=%t foe=%d escaped=%t end=%t", ft.room.turn, owner.HP, owner.Escaped, foe.HP, foe.Escaped, e.fight == nil)
 		}
 	})
 }

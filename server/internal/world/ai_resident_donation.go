@@ -83,7 +83,7 @@ func (w *World) stepResidentDonationLesson(e *entity) bool {
 		}
 		if win := e.window; win != nil && win.npc == n.id && win.seq == seqFreePetSkillTeach {
 			e.noteResidentGold("学习捐献")
-			w.npcWindowReply(e.id, n.id, win.seq, 0, fmt.Sprintf("%d|%d|%d|1", row, student+1, field+1))
+			w.npcWindowReply(e.id, n.id, win.seq, 0, fmt.Sprintf("%d|%d|%d|%d", row, student+1, field+1, price))
 		}
 	}
 	if p.Skills[field] != 211 {
@@ -110,6 +110,15 @@ func residentDonationSkill(e *entity, ft *fight, pet *battle.Fighter, target int
 	}
 	foe, owner := ft.b.F[target], ft.b.F[ft.slot]
 	if !foe.Alive() || foe.Player || foe.Pet || foe.Side() == pet.Side() || foe.Level >= owner.Level || owner.HP*4 < owner.MaxHP*3 || pet.HP*4 < pet.MaxHP*3 {
+		return nil
+	}
+	// Recompute without the active pet's attack or threat sharing.
+	hit := ft.b.EstimateNormalHit(owner, foe)
+	if hit <= 0 {
+		return nil
+	}
+	turns := 1 + (foe.HP-1)/hit
+	if turns > 3 || (turns+1)*residentConcentratedPressure(ft, owner, -1)*2 >= owner.HP {
 		return nil
 	}
 	for i, s := range pet.Skills {
