@@ -2590,3 +2590,16 @@ test("SOT separates the current stone from optional walks and thief detours", ()
     }
   }
 });
+
+test("Katan well groups the merchant walk with both original legs", () => {
+  const ids = ["katan-well-merchant", "s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"];
+  const rows = ids.map(id => ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));
+  const group = taskChoices([...rows].reverse()).find(g => g.title === "迷幻洞窟");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.equal(group.target, ids[0]);
+  assert.match(group.hint, /买卖由你决定/);
+  assert.deepEqual(filterScriptCatalog(rows, "骗子商人 目标", "任务", true).map(e => e.id), [ids[0]]);
+  const legacy = taskChoices(rows.slice(1)).find(g => g.title === group.title);
+  assert.equal(legacy.target, "");
+  assert.match(legacy.label, /仅带路/);
+});

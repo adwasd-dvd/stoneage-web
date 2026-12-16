@@ -525,6 +525,7 @@ const sotLines = [
 }));
 const versionRoles = new Map([
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
+  ["katan-well-merchant", "目标"],
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
   ["quest:jiajia-mouse", "目标"],
@@ -564,6 +565,9 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "迷幻洞窟", aliases: "卡坦 水井 骗子商人 欺骗", ordered: true,
+    main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"],
+    hint: "从卡坦村出发可选经水井直达商人。分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "水田家送信", aliases: "马祖 邮寄物 卡伊特", ordered: true,
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
     hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
