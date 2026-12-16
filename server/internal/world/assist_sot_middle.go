@@ -29,7 +29,7 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 		switch p.ID {
 		case "s2-3bb8e4bc7e27-p570":
 			road = p
-		case "s2-43788513dec5":
+		case sotDInside:
 			dRoad = p
 		}
 	}
@@ -51,6 +51,9 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 			Floor:   from.Floor, Anchor: from.Anchor, Entries: []activities.ScriptEntry{{Floor: from.Floor, Anchor: from.Anchor}},
 			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 环岛 SOT-" + line + " 步行段及原生出口", Requires: activities.ContractRequires{At: &from}, Produces: activities.ContractProduces{At: &to}},
 			Code:     [][]string{{"waitmap", strconv.Itoa(from.Floor), "3"}, {"set", "自动逃跑", "1"}},
+		}
+		if id == sotDMine {
+			p.Contract.Requires.Gates = []string{sotMinerCondition}
 		}
 		if id == sotEleventhWalk {
 			p.Contract.Requires.Gates = []string{"水井的看守：LV>0"}
@@ -100,6 +103,13 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 			{629, 491, 0}, {609, 479, 0}, {589, 455, 0}, {573, 439, 0}, {531, 399, 0}, {506, 371, 0}, {476, 341, 0}, {475, 323, 0}, {471, 311, 0}, {471, 303, 0}, {472, 298, 0}, {472, 297, 0}, {472, 292, 0},
 			{429, 267, 0}, {393, 235, 0}, {356, 210, 0}, {324, 199, 0}, {292, 185, 0}, {264, 178, 0}, {259, 172, 0}, {259, 170, 1400}, {72, 107, 0},
 		}, nil)
+		// ⑥ SOT-D 760–792. Turn south of the bridge. The free gate
+		// lands at (28,49), nine tiles short of the imported walk.
+		add(sotDMine, "萨村到坑道", "从萨村出村，向矿工确认免费入坑，刷新后选坑道内带路", place(1000, 92, 99), place(10601, 29, 40), []point{
+			{97, 121, 0}, {77, 115, 0}, {58, 114, 0}, {50, 116, 0}, {49, 116, 100},
+			{629, 491, 0}, {609, 479, 0}, {589, 455, 0}, {573, 439, 0}, {531, 399, 0}, {506, 371, 0}, {476, 341, 0}, {475, 323, 0},
+			{471, 328, 0}, {465, 327, 0}, {459, 326, 0}, {453, 326, 0}, {447, 325, 0}, {441, 324, 0}, {435, 325, 0}, {431, 327, 0}, {426, 328, 0}, {422, 329, 0}, {418, 330, 0}, {414, 331, 0}, {412, 333, 0}, {411, 334, 0}, {411, 339, 0},
+		}, [][]string{{"talk", "412", "339"}, {"button", "左键"}, {"waitmap", "10601", "3"}, {"walkpos", "29", "40"}, {"end"}})
 		// ⑥ SOT-D lines 600–690. The next walk starts at (72,98).
 		add(sotDOut, "出井到卡坦", "从虚伪的洞窟步行返回卡坦村，刷新后选第五站带路", place(10404, 36, 7), place(1400, 72, 98), []point{
 			{32, 7, 0}, {29, 8, 0}, {27, 12, 0}, {26, 19, 0}, {30, 22, 0}, {37, 22, 0}, {42, 18, 0}, {44, 16, 10402},

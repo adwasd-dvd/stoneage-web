@@ -329,6 +329,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", sotDStoneHint)
 		return
 	}
+	if d.program != nil && d.program.ID == sotDMine && (e.party != nil || e.bus != nil || e.floor == 100 && e.x == 411 && e.y == 339 && !w.sotMineReady(e)) {
+		w.finishPlayerAssistTask(e, "stopped", "请单人核对矿工免费入口")
+		return
+	}
 	if t.hub != nil && w.checkAssistHub(e, t) {
 		return
 	}
@@ -616,6 +620,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对南岛关卡、单人状态及 300 石币通行费，已暂停付款")
 					return
 				}
+			} else if d.program != nil && d.program.ID == sotDMine && w.sotMiner(e) != npc {
+				w.finishPlayerAssistTask(e, "stopped", "矿工免费入口已变化")
+				return
 			} else if d.program != nil && !w.script2GateReady(e, npc, step, d.program.Requirements().Gates) {
 				w.pausePlayerAssistTaskFor(e, assistReasonNPC, "免费通关条件或入口已变化，请核对后再继续")
 				return

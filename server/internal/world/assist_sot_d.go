@@ -29,6 +29,8 @@ func sotDWalkStep(id string) int {
 		return 2
 	case sotDFourth:
 		return 4
+	case sotDMine:
+		return 6
 	case sotDOut:
 		return 5
 	case sotDThird:
@@ -99,6 +101,10 @@ func sotWalkForBid(id string) string {
 		return sotDThird
 	case sotBridgeQuest:
 		return sotDFourth
+	case sotMineQuest:
+		return sotDMine
+	case sotInsideQuest:
+		return sotDInside
 	case sotOutQuest:
 		return sotDOut
 	case sotFifthQuest:
@@ -114,7 +120,7 @@ func (w *World) residentContinuingSOT(e *entity) bool {
 		return false
 	}
 	b, n := sotProgress(e)
-	if b != 1 || n < 1 || n > 5 {
+	if b != 1 || n < 1 || n > 6 {
 		return false
 	}
 	_, v := w.residentSOT(e)

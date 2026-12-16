@@ -146,6 +146,12 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.MaterialIDs = append(a.MaterialIDs, it.ID)
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		if b == 1 && next == 6 {
+			a.Purpose = "只消耗一张" + name + "飞回萨村，保留检查石。刷新后选萨村到坑道，免费入坑。"
+			a.Materials = []string{name}
+			a.Steps = []string{"使用" + name, "在萨村刷新并选择带路"}
+			return a
+		}
 		if b == 1 && next == 5 {
 			a.Purpose = "只消耗一张" + name + "飞到卡坦村，保留检查石。刷新后选卡坦村到第五站带路。"
 			if w.sotOutReady(e) {
@@ -169,6 +175,14 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 			a.Purpose = "消耗一张" + name + "飞回萨村，步行到领奖处交石。保留羽毛请自行返回萨村。"
 		}
 		a.Steps[0] = "使用" + name + "，到" + dest
+	case b == 1 && next == 6 && e.floor != s.floor:
+		a.Reason = "请单人到柯尔克坑道二层，或在第五站备好萨村羽毛并核对免费入口。"
+		if e.floor == 1000 && w.sotMineReady(e) {
+			a.Reason = "可选「萨村到坑道」，单人免费入坑，到达后刷新。"
+		}
+		if e.floor == 10601 && w.sotInsideReady() && e.party == nil && e.bus == nil {
+			a.Reason = "可选「坑道到第六站」，到站刷新后确认答题。"
+		}
 	case b == 1 && next == 5 && e.floor != s.floor:
 		a.Reason = "请先到卡坦村附近第五站"
 		if w.sotFifthReady() {
@@ -249,7 +263,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	if f, ok := sotFlights[[2]int{b, next}]; ok && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
 		t.start.ConfirmItems = []int{2574 + next}
 	}
-	if b == 1 && (next == 2 || next == 4 || next == 5) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
 		w.finishPlayerAssistTask(e, "stopped", "羽毛或检查石已变，请重新确认")
 		return
 	}
@@ -276,6 +290,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		// The flight is spent. A checkpoint or a return to the departure point must never
 		// carry authorization to use another feather.
 		t.start.ConfirmItems = []int{2574 + next}
+		if b == 1 && next == 6 {
+			w.finishPlayerAssistTask(e, "done", "已回萨村，保留检查石。刷新后选萨村到坑道。")
+			return
+		}
 		if b == 1 && next == 5 {
 			w.finishPlayerAssistTask(e, "done", "已飞抵卡坦村，保留检查石。刷新后选第五站带路。")
 		}
@@ -355,6 +373,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.residentSOTOpening(e, next)
 	} else if b == 1 && next == 5 {
 		walk = w.residentSOTFifthWalk(e)
+	} else if b == 1 && next == 6 {
+		walk = w.residentSOTSixthWalk(e)
 	}
 	if walk.ID == "" && !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
@@ -396,6 +416,7 @@ type sotFlight struct {
 }
 
 var sotFlights = map[[2]int]sotFlight{
+	{1, 6}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
 	{1, 5}:  {"卡坦", 13070, 13050, 1400, 74, 104},
 	{1, 4}:  {"卡坦", 13070, 13050, 1400, 74, 104},
 	{0, 9}:  {"霍特尔", 13072, 13052, 1300, 27, 23},
@@ -410,7 +431,7 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	if !ok {
 		return -1
 	}
-	if b == 1 && (next == 2 && !w.sotHotelExitReady() || next == 4 && !w.sotWellReady(e) || next == 5 && !w.sotFifthReady()) {
+	if b == 1 && (next == 2 && !w.sotHotelExitReady() || next == 4 && !w.sotWellReady(e) || next == 5 && !w.sotFifthReady() || next == 6 && !w.sotMineReady(e)) {
 		return -1
 	}
 	from := sotStops[b][next-1]

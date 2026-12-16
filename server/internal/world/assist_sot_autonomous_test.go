@@ -1,8 +1,12 @@
 package world
 
 import (
+	"io"
+	"log/slog"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
+	"sa/server/internal/store"
 	"slices"
 	"testing"
 	"time"
@@ -15,8 +19,19 @@ func TestSOTDAutonomous(t *testing.T) {
 	}
 	for _, mode := range []string{"bridge", "Sa", "flight", "wild"} {
 		t.Run(mode, func(t *testing.T) {
-			w, db, g := setup(t)
-			w.Do(func() {
+			// Step the clock explicitly. A concurrent World.Run can deliver its
+			// 300ms ticker between the final handoff and reading the save.
+			g := testWorldGame(t)
+			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "sot.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+			defer close(w.saves)
+			defer w.Flush(8 * time.Second)
+			w.updateFeatureNPCs()
+			func() {
 				e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
 				if _, err := w.LoadAIResidentScripts(path); err != nil {
 					t.Error(err)
@@ -35,7 +50,7 @@ func TestSOTDAutonomous(t *testing.T) {
 				case "Sa":
 					items = append(items, 13072, 13061)
 				case "flight":
-					items = append(items, 13072, 13070, 13070)
+					items = append(items, 13072, 13070, 13070, 13061)
 				}
 				for _, id := range items {
 					w.addItem(e.inv, w.newItem(g.Items[id]))
@@ -122,16 +137,18 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 				}
 				for _, n := range []int{13070, 13072, 13061} {
-					if countItem(e, n) != 0 {
+					if countItem(e, n) != boolInt(mode == "flight" && n == 13061) {
 						t.Errorf("unspent %d", n)
 					}
 				}
 				// Rely on the native handoff save, with no extra save from the test.
-			})
+			}()
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("journey")
 			}
-			flushSaves(w)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("D5 flush")
+			}
 			next := New(g, db, w.log, 1)
 			defer close(next.saves)
 			defer next.Flush(8 * time.Second)
@@ -142,7 +159,27 @@ func TestSOTDAutonomous(t *testing.T) {
 			a := next.aiActors.profiles[aiCompanionProfiles]
 			e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
 			if !nearSOT(e, sotStops[1][5], 1) || next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
-				t.Fatal("reload")
+				t.Fatalf("D5 reload at %d (%d,%d) step=%s stone=%d group=%d,%d,%d", e.floor, e.x, e.y, next.sotEntry(e).ID, countItem(e, 2580), countItem(e, 13050), countItem(e, 13052), countItem(e, 13041))
+			}
+			if mode == "flight" {
+				continueSOTSixth(t, next, e, path)
+				if !next.Flush(8 * time.Second) {
+					t.Fatal("D6 flush")
+				}
+				last := New(g, db, w.log, 1)
+				defer close(last.saves)
+				defer last.Flush(8 * time.Second)
+				if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				last.EnableAIResidentExpeditions()
+				a := last.aiActors.profiles[aiCompanionProfiles]
+				restored := last.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+				if !nearSOT(restored, sotStops[1][6], 1) || countItem(restored, 2581) != 1 || countItem(restored, 13041) != 1 || countItem(restored, 13061) != 0 || last.sotEntry(restored).ID != sotPrefix+"D-7" {
+					t.Fatal("D7 reload")
+				}
+			} else if next.sotFlightSlot(e, 1, 6) >= 0 {
+				t.Fatal("group feather selected")
 			}
 		})
 	}

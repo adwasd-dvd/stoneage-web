@@ -2970,3 +2970,17 @@ test("SOT D5 recommends the matching leg and keeps the flight optional", () => {
   rows[2].reason = "可选「未知」";
   assert.equal(group().suggested, "");
 });
+
+test("SOT D6 recommends the matching leg and keeps the flight optional", () => {
+  const rows = ["sot-d5-to-mine", "s2-43788513dec5", "quest:sot-D-6"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[2].purpose = "只消耗一张萨姆吉尔单人羽毛，保留检查石";
+  assert.equal(group().suggested, "");
+  assert.equal(group().hint, rows[2].purpose);
+  rows[2].reason = "可选「萨村到坑道」";
+  assert.equal(group().suggested, rows[0].id);
+  rows[2].reason = "可选「坑道到第六站」";
+  assert.equal(group().suggested, rows[1].id);
+  rows[2].reason = "可选「未知」";
+  assert.equal(group().suggested, "");
+});
