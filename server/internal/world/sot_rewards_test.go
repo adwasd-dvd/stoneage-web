@@ -26,6 +26,9 @@ var sotPools = []struct {
 
 func TestSOTRewardDefinitions(t *testing.T) {
 	w, _, g := setup(t)
+	if sk := g.Battle.Skills[592]; sk == nil || sk.Func != "PETSKILL_Refresh" || sk.TrainingCode != "" {
+		t.Fatal("unexpected skill or restricted species")
+	}
 	if g.Items[20889].Name != "洛炎之棍1" || g.Items[20889].Image != 20184 || g.Items[20594].Argument != "增1000分180" {
 		t.Fatal("existing rewards changed")
 	}
@@ -81,7 +84,20 @@ func TestSOTRewardUse(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/resident=%t", pool.branch, resident), func(t *testing.T) {
 				w, db, _ := setup(t)
 				s := sotStops[b][13]
-				c := newChar(t, db, "sotclaim", s.floor, s.x+1, s.y)
+				x, y := 0, 0
+				w.Do(func() {
+					for _, d := range MOVE {
+						if w.aiWalkable(s.floor, s.x+d[0], s.y+d[1]) {
+							x, y = s.x+d[0], s.y+d[1]
+							return
+						}
+					}
+				})
+				if x == 0 && y == 0 {
+					t.Fatal("no walkable tile next to checker")
+				}
+				t.Logf("checker approach %d (%d,%d)", s.floor, x, y)
+				c := newChar(t, db, "sotclaim", s.floor, x, y)
 				id := int(c.ID)
 				cl := &fakeClient{}
 				if !resident {
@@ -91,7 +107,7 @@ func TestSOTRewardUse(t *testing.T) {
 				w.Do(func() {
 					e := w.players[id]
 					if resident {
-						e = arrivalHunter(t, w, arrivalTarget{floor: s.floor, x: s.x + 1, y: s.y})
+						e = arrivalHunter(t, w, arrivalTarget{floor: s.floor, x: x, y: y})
 					}
 					e.char.Level = 90
 					e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -159,6 +175,12 @@ func TestSOTRewardUse(t *testing.T) {
 					e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
 					if countItem(e, pool.special) != 1 || countItem(e, 2587) != 0 || e.pets.Pets[ps] == nil {
 						t.Fatal("lost resident prize")
+					}
+					if b == 1 {
+						next.warpTo(e, 100, 709, 488)
+						if !next.useResidentExperienceItem(e) || e.addExp.boost(100) != 200 || e.addExp.secs != 180*60 || countItem(e, pool.special) != 0 {
+							t.Error("resident could not use prize in field")
+						}
 					}
 					return
 				}
