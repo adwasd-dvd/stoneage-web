@@ -80,7 +80,7 @@ func TestJanFamily(t *testing.T) {
 
 func janEndCheck(t *testing.T, w *World, e *entity, gold int) {
 	t.Helper()
-	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
+	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.hasItem(e, 13046) || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
 		t.Errorf("settlement gold=%d prize=%d flute=%d", e.char.Gold, w.janPrizes(e), w.countItem(e, 2489))
 	}
 	if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: []int{2488}}); task != nil {
@@ -119,6 +119,12 @@ func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
 }
 
 func TestJanFamilyPlayerLogin(t *testing.T) {
+	for _, ticket := range []int{13066, 13046} {
+		t.Run(fmt.Sprint(ticket), func(t *testing.T) { janPlayerLogin(t, ticket) })
+	}
+}
+
+func janPlayerLogin(t *testing.T, ticket int) {
 	w, db, g := setup(t)
 	c := newChar(t, db, "jan-login", 3400, 63, 48)
 	id := int(c.ID)
@@ -129,12 +135,12 @@ func TestJanFamilyPlayerLogin(t *testing.T) {
 		e.char.Level, e.char.Gold = 95, 5000
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		w.addItem(e.inv, w.newItem(g.Items[ticket]))
 		for w.freeBagSlots(e) > 2 {
 			w.addItem(e.inv, w.newItem(g.Items[1206]))
 		}
 	})
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: janID, ConfirmItems: []int{2486, 2487, 13066, 2488}})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: janID, ConfirmItems: []int{2486, 2487, ticket, 2488}})
 	for _, cp := range []struct {
 		p     janPhase
 		floor int
@@ -178,6 +184,16 @@ func TestJanFamilyPlayerLogin(t *testing.T) {
 }
 
 func TestJanFamilyResidentReload(t *testing.T) {
+	for _, group := range []bool{false, true} {
+		t.Run(fmt.Sprintf("group=%t", group), func(t *testing.T) { janResidentReload(t, group) })
+	}
+}
+
+func janResidentReload(t *testing.T, group bool) {
+	gold := 48000
+	if group {
+		gold = 50000
+	}
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "jan.db"))
 	if err != nil {
@@ -217,6 +233,9 @@ func TestJanFamilyResidentReload(t *testing.T) {
 			pet.HP = w.petMaxHP(pet)
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			e.char.Gold = 50000
+			if group {
+				w.addItem(e.inv, w.newItem(g.Items[13046]))
+			}
 			// Supplies travel through the same inventory and SQLite save as the letter.
 			for range 3 {
 				w.addItem(e.inv, w.newItem(g.Items[1507]))
@@ -229,7 +248,7 @@ func TestJanFamilyResidentReload(t *testing.T) {
 			t.Fatal("resident missing")
 		}
 		if k == 4 {
-			janEndCheck(t, w, e, 48000)
+			janEndCheck(t, w, e, gold)
 			if _, v := w.residentJan(e); v != 0 {
 				t.Error("completed quest reconsidered")
 			}
@@ -273,7 +292,7 @@ func TestJanFamilyGuards(t *testing.T) {
 		a, _ := w.janEntry(e)
 		cmd := proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare}
 		reject := func(in proto.AssistTaskControl) {
-			if task, _ := w.startAssistTask(e, in); task != nil || e.char.Gold != 2000 || w.hasItem(e, 13066) || w.hasItem(e, 2486) {
+			if task, _ := w.startAssistTask(e, in); task != nil || e.char.Gold != 2000 || w.hasItem(e, 13066) || w.hasItem(e, 13046) || w.hasItem(e, 2486) {
 				t.Errorf("unsafe start %+v", in)
 			}
 		}
@@ -453,6 +472,51 @@ func TestJanFamilyReturnCare(t *testing.T) {
 		}
 		if a, v := w.residentJan(e); v <= 0 || a.GoldBudget != 0 || !sameIntSet(a.MaterialIDs, []int{13066, 2488}) {
 			t.Error("wrong return offer", v, a)
+		}
+	})
+}
+
+func TestJanFamilyTicketChange(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jan-ticket", 3400, 63, 48)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Level = 95
+		e.char.Gold = 0
+		w.addItem(e.inv, w.newItem(g.Items[13046]))
+		a, _ := w.janEntry(e)
+		if a.GoldBudget != 0 || a.Ticket != "" || !sameIntSet(a.MaterialIDs, []int{2486, 2487, 13046, 2488}) {
+			t.Errorf("group %+v", a)
+			return
+		}
+		cmd := proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs}
+		task, out := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		cp := w.assistTaskCheckpoint(e, task)
+		if cp == nil {
+			t.Error("no initial checkpoint")
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		a, _ = w.janEntry(e)
+		if !sameIntSet(a.MaterialIDs, []int{2486, 2487, 13066, 2488}) {
+			t.Errorf("single not preferred %+v", a)
+		}
+		if w.assistTaskCheckpoint(e, task) != nil {
+			t.Error("new ticket saved under old consent")
+		}
+		w.stepJan(e, task)
+		if e.assistTask != nil {
+			t.Error("continued despite change")
+			return
+		}
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || !w.hasItem(e, 13066) || !w.hasItem(e, 13046) || e.eventNow(20) {
+			t.Error("old offer accepted or items changed")
 		}
 	})
 }

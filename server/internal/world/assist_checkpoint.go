@@ -139,7 +139,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.jan != nil:
 		entry, phase := w.janEntry(e)
-		if phase != task.jan.phase || entry.GoldBudget > task.goldRemaining || entry.Reason != "" {
+		if phase != task.jan.phase || entry.GoldBudget > task.goldRemaining || entry.Reason != "" || phase < janFinish && countIntValue(task.start.ConfirmItems, janTicket(e)) != 1 {
 			return nil
 		}
 		step, stepTitle = int(phase), task.detail
