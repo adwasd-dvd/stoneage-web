@@ -54,6 +54,14 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		} else if w.hasItem(e, gardenerShovel) {
 			step = 2
 		}
+	case task.mail != 0:
+		entry, phase := w.goayaMailEntry(e)
+		if phase != task.mail || entry.Reason != "" {
+			return nil
+		}
+		step, stepTitle = int(phase), task.detail
+		resume.Command.ConfirmItems = entry.MaterialIDs
+
 	case task.haro != 0:
 		entry, phase := w.haroEntry(e)
 		if phase != task.haro || entry.GoldBudget > task.goldRemaining {
@@ -291,6 +299,15 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			mode = assistRadishReturn
 		}
 		task, outcome = w.startAssistDestinationAt(e, cp.Assist.Command, nil, nil, mode)
+	} else if cp.Program == goayaMailID || cp.Assist.Command.ID == goayaMailID {
+		phase, _ := w.mailProgress(e)
+		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "送信任务或持有物已改变，请重新确认"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+
 	} else if cp.Program == haroID || cp.Assist.Command.ID == haroID {
 		phase, _ := w.haroProgress(e)
 		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) {
