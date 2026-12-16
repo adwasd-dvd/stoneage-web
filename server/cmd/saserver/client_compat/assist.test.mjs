@@ -2935,3 +2935,24 @@ test("Shinzo orders both starts before the amulet gate and separates the helper 
     assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
   }
 });
+
+test("SOT D suggests the Sa bridge only after arrival, not for a confirmed Katan flight", () => {
+  const rows = ["sot-d3-via-sa", "quest:sot-D-4"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[1].purpose = "消耗一张卡坦单人羽毛飞到卡坦村";
+  assert.equal(group().suggested, "");
+  assert.equal(group().hint, rows[1].purpose);
+  rows[1].reason = "可选「萨村到卡坦」";
+  assert.equal(group().suggested, rows[0].id);
+});
+
+test("Sa flight holds the D4 stone and confirms only the feather as spent", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => true);
+  assist.startNative({id:"quest:sot-D-4", native:true, materialIDs:[2578,13061], materials:["萨姆吉尔单人羽毛"]});
+  assert.match(prompts.at(-1), /萨姆吉尔单人羽毛/);
+  assert.doesNotMatch(prompts.at(-1), /检查石|2578/);
+  assert.deepEqual(sent.at(-1).confirmItems, [2578,13061]);
+});

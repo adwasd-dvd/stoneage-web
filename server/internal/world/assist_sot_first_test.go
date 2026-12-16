@@ -470,6 +470,9 @@ func sotBridgeWin(t *testing.T, w *World, e *entity, resident bool) bool {
 		return false
 	}
 	stone := 2576
+	if countItem(e, 2578) == 1 {
+		stone = 2578
+	}
 	if e.eventDone(17) {
 		stone = 2583
 	}
