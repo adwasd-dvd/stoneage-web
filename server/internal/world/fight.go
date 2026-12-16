@@ -305,6 +305,7 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 	w.cancelTrade(m)
 	m.clearAction()
 	if m.aiActor != nil {
+		prior := m.pets.Battle
 		r := m.aiActor.resident
 		if r == nil || !w.aiActors.adaptiveTraining {
 			chooseAIActorBattlePet(m.pets, r != nil)
@@ -312,6 +313,18 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 			r.petChoiceRoom = room // choose for this battle's area, not the tile the resident joins from (#652)
 			w.improveResidentBattlePet(m)
 			r.petChoiceRoom = nil
+		}
+		// During the fifth hunt a freshly caught offering may be the
+		// first available pet. Do not promote it into the next fight.
+		if r != nil && m.char.Trans == 4 && prior != m.pets.Battle && m.aiActor.goal == guardianHuntGoal &&
+			m.party == nil && !room.pvp && room.npc == nil && room.onEnd == nil && r.script == nil && r.sharedAssist == nil &&
+			w.residentSeeksRebirthGuardian(m) && w.guardianAvailableHere(m) && !slices.Contains(w.Rules.NoEscapeFloors, m.floor) {
+			if pet := w.petAt(m, m.pets.Battle); pet != nil && slices.Contains(transGuardians[:], pet.TempNo) {
+				m.pets.Battle = -1
+				if prior >= 0 && w.residentBattlePetAvailable(m, prior) {
+					m.pets.Battle = prior
+				}
+			}
 		}
 		w.removeAIActorPet(m)
 	}

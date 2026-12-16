@@ -194,6 +194,10 @@ func TestResidentGuardianFifthCaptureProgress(t *testing.T) {
 					t.Error("battle did not start")
 					return
 				}
+				if e.fight.pet >= 0 {
+					t.Error("offering selected as battle pet")
+					return
+				}
 				for range 30 {
 					if e.fight == nil {
 						break
