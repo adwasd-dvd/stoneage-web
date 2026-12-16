@@ -1328,6 +1328,10 @@ func (w *World) aiBattleCommands(e *entity) {
 				command = *plannedPetHeal
 			} else if heal := w.residentPetHealingCommand(ft, pet); heal != nil {
 				command = *heal
+			} else if adaptivePvE && !petMayFall && !canRemoveThreat && command.Kind == battle.Attack {
+				if cure := residentRefreshCommand(ft, pet); cure != nil {
+					command = *cure
+				}
 			}
 		}
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
