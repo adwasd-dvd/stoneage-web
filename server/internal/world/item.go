@@ -376,6 +376,11 @@ func (w *World) sendInventory(e *entity) {
 		x := invItem(i, it, def)
 		if e.aiActor == nil {
 			x.Guard = it.dropGuard()
+			if def.UseFunc == "ITEM_useOtherEditBase" && i >= data.EquipSlots {
+				mods := necklaceMods(it)
+				x.Necklace = mods[:]
+				x.NecklaceID = necklaceID(it)
+			}
 		}
 		if i >= data.EquipSlots {
 			x.Equip = w.autoEquipSlot(e, def)

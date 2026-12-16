@@ -190,6 +190,8 @@ type InvItem struct {
 	FieldHPKey           string `json:"fieldHPKey,omitempty"`
 	FieldMPKey           string `json:"fieldMPKey,omitempty"`
 	FieldSpiritKey       string `json:"fieldSpiritKey,omitempty"`
+	Necklace             []int  `json:"necklace,omitempty"`
+	NecklaceID           string `json:"necklaceId,omitempty"`
 }
 
 type NeedleRecoil struct {
@@ -313,6 +315,8 @@ type PetInfo struct {
 	RideInfo  string     `json:"rideInfo,omitempty"`
 	Fused     bool       `json:"fused,omitempty"`
 	Egg       *PetEgg    `json:"egg,omitempty"`
+	Marefia   bool       `json:"marefia,omitempty"`
+	FeedGuard string     `json:"feedGuard,omitempty"`
 }
 
 type PetEgg struct {
