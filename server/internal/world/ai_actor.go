@@ -1167,7 +1167,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	defend := p.owner != nil && p.tactic == "defend"
-	protectTiger := baby >= 0 && target == baby && p.resident.marlon != nil
+	tiger := -1
+	if adaptivePvE && p.resident.marlon != nil {
+		tiger = w.marlonEnemy(e)
+	}
+	protectTiger := tiger >= 0 && target == tiger
 	protectGoldBaby := false
 	// Recovery can take priority even after mercy has put the lone baby
 	// within capture range. Protect it independently of that HP threshold.
@@ -1190,6 +1194,9 @@ func (w *World) aiBattleCommands(e *entity) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		if tiger >= 0 && baby != tiger {
+			escapeTravel = true
+		}
 		if pairWithdraws || withdrawFromTraining && !escapeTravel {
 			if ft.withdrawalLoadout == nil {
 				ft.withdrawalLoadout = ft.initialTrainingLoadout
@@ -1243,7 +1250,14 @@ func (w *World) aiBattleCommands(e *entity) {
 						plannedMercy = mercy
 						command = battle.Command{Kind: battle.Guard, Target: -1}
 					} else if protectTiger {
+						// Avoid a second queued hit. Ordinary damage can still
+						// vary or crit, so leave a margin and reassess each turn.
+						foe := ft.b.F[target]
+						hit := ft.b.EstimateNormalHit(player, foe)
 						command = battle.Command{Kind: battle.Escape, Target: -1}
+						if e.pets.Ride < 0 && hit > 0 && 2*hit < foe.HP && ft.b.Turn < 12 {
+							command = battle.Command{Kind: battle.Attack, Target: target}
+						}
 					}
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {

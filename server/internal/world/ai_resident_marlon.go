@@ -106,7 +106,9 @@ func (w *World) marlonReady(e *entity) bool {
 			return true
 		}
 	}
-	return false
+	// Low attack, unmounted residents can soften a wild tiger alone.
+	// Re-evaluate actual damage against each rolled fighter in combat.
+	return e.pets.Ride < 0 && w.stats(e).Atk <= 48
 }
 
 func (w *World) startMarlon(e *entity) bool {
@@ -240,11 +242,17 @@ func (w *World) visitMarlon(e *entity, trip *marlonTrip) bool {
 }
 
 func (w *World) marlonTarget(e *entity, player *battle.Fighter) int {
+	if e.fight.babyCaptureAttempts >= 4 || player.HP*2 < player.MaxHP || e.pets.freeCount() < 2 {
+		return -1
+	}
+	return w.marlonEnemy(e)
+}
+
+func (w *World) marlonEnemy(e *entity) int {
 	trip := e.aiActor.resident.marlon
 	ft := e.fight
 	if trip == nil || trip.caught != nil || e.floor != 200 || !w.now().Before(trip.until) ||
-		ft.room.practiceArea == nil || ft.room.practiceArea.Index != 143 || !w.hasItem(e, 2456) || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
-		ft.babyCaptureAttempts >= 4 || player.HP*2 < player.MaxHP || e.pets.freeCount() < 2 {
+		ft.room.practiceArea == nil || ft.room.practiceArea.Index != 143 || !w.hasItem(e, 2456) || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 {
 		return -1
 	}
 	for i, f := range ft.b.F {

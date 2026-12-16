@@ -3,18 +3,31 @@ package world
 import (
 	"log/slog"
 	"math/rand/v2"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/store"
 )
 
-func TestMarlonRoundTrip(t *testing.T)          { replayMarlon(t, false) }
-func TestMarlonReloadBeforeHandIn(t *testing.T) { replayMarlon(t, true) }
-func replayMarlon(t *testing.T, interrupt bool) {
+func TestMarlonRoundTrip(t *testing.T)          { replayMarlon(t, false, true) }
+func TestMarlonReloadBeforeHandIn(t *testing.T) { replayMarlon(t, true, true) }
+func TestMarlonOrdinaryCapture(t *testing.T)    { replayMarlon(t, false, false) }
+func replayMarlon(t *testing.T, interrupt, mercy bool) {
 	t.Helper()
-	w, db, g := setup(t)
-	w.Do(func() {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "marlon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Drive one clock. A live tick between save and reload would
+	// let the resident start its next activity before the assertion.
+	w := New(g, db, slog.Default(), 1)
+	defer close(w.saves)
+	defer w.Flush(8 * time.Second)
+	func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
 			return
@@ -33,15 +46,21 @@ func replayMarlon(t *testing.T, interrupt bool) {
 		}
 		e.pets.Pets[0] = petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 65, battle.EnemySlot(0)), e.char.ID)
 		e.pets.Pets[0].HP = w.petMaxHP(e.pets.Pets[0])
-		e.pets.Pets[0].Skills[0], e.pets.Pets[0].VariableAI = 626, 10000
-		e.pets.Pets[1] = petFromFighter(enemyFighter(w, g.Battle.Enemies[308], 60, battle.EnemySlot(0)), e.char.ID)
-		e.pets.Pets[1].HP = w.petMaxHP(e.pets.Pets[1])
+		e.pets.Pets[0].VariableAI = 10000
+		if mercy {
+			e.pets.Pets[0].Skills[0] = 626
+			e.pets.Pets[1] = petFromFighter(enemyFighter(w, g.Battle.Enemies[308], 60, battle.EnemySlot(0)), e.char.ID)
+			e.pets.Pets[1].HP = w.petMaxHP(e.pets.Pets[1])
+		} else {
+			e.pets.Ride = -1
+			e.pets.Pets[1] = nil
+		}
 		e.pets.Battle = 0
 		now := w.now()
 		w.now = func() time.Time { return now }
 		r := a.resident
 		if !w.marlonReady(e) {
-			t.Errorf("not ready: slots=%d free=%d hp=%d", e.pets.freeCount(), w.freeBagSlots(e), e.char.HP)
+			t.Errorf("not ready: atk=%d loy=%d slots=%d free=%d hp=%d", w.stats(e).Atk, w.petLoyalty(e, e.pets.Pets[0]), e.pets.freeCount(), w.freeBagSlots(e), e.char.HP)
 			return
 		}
 		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
@@ -58,6 +77,12 @@ func replayMarlon(t *testing.T, interrupt bool) {
 				fought = true
 				ft := e.fight
 				w.aiBattleCommands(e)
+				if !mercy && w.marlonEnemy(e) >= 0 {
+					foe := ft.b.F[w.marlonEnemy(e)]
+					if ft.cmd.Kind == battle.Attack && (ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)*2 >= foe.HP || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard) {
+						t.Error("unsafe weakening")
+					}
+				}
 				if ft.cmd != nil && ft.cmd.Kind == battle.Capture {
 					attempts++
 					if ft.b.F[ft.cmd.Target].Seed.TempNo != 524 {
@@ -66,6 +91,8 @@ func replayMarlon(t *testing.T, interrupt bool) {
 				}
 				w.resolveTurn(ft.room)
 			} else {
+				w.maintainAIActorMount(e)
+				w.improveResidentBattlePet(e)
 				w.stepAIResident(e)
 			}
 			if !seen && r.marlon == nil {
@@ -100,7 +127,7 @@ func replayMarlon(t *testing.T, interrupt bool) {
 			t.Errorf("seen=%t bait=%t battle=%t attempts=%d caught=%t grapes=%d floor=%d (%d,%d) goal=%s", seen, gotBait, fought, attempts, caught, grapes, e.floor, e.x, e.y, a.goal)
 		}
 		w.saveAIActor(e)
-	})
+	}()
 	if t.Failed() {
 		return
 	}
@@ -134,7 +161,7 @@ func replayMarlon(t *testing.T, interrupt bool) {
 		}
 	} else {
 		if e.floor != 3400 || grapes != 1 || next.hasItem(e, 2456) || next.marlonReady(e) {
-			t.Error("unexpected reward or repeated offer after reloading")
+			t.Errorf("reload floor=%d grapes=%d bait=%v", e.floor, grapes, next.hasItem(e, 2456))
 		}
 		for _, pet := range e.pets.Pets {
 			if marlonPet(pet) {
@@ -163,8 +190,10 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 		pet0 := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 65, battle.EnemySlot(0)), e.char.ID)
 		e.pets.Pets[0] = pet0
 		pet0.HP, pet0.VariableAI = w.petMaxHP(pet0), 10000
+		e.char.Str = 80
+		e.char.HP, e.char.MP = w.maxHPMP(e)
 		if w.marlonReady(e) {
-			t.Error("no mercy skill")
+			t.Error("high attack without mercy skill")
 		}
 		pet0.Skills[0] = 626
 		r := a.resident
@@ -295,6 +324,23 @@ func TestMarlonHealAndProgressBoundary(t *testing.T) {
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil || ft.petCmd.Skill != g.Battle.Skills[602] {
 			t.Errorf("expected guard with group heal, got %v %v", ft.cmd, ft.petCmd)
+		}
+		for _, mode := range []string{"low health", "limit", "pet at risk"} {
+			player.HP, partner.HP = player.MaxHP, partner.MaxHP
+			ft.babyCaptureAttempts = 0
+			ft.cmd, ft.petCmd = nil, nil
+			switch mode {
+			case "low health":
+				player.HP = player.MaxHP * 49 / 100
+			case "limit":
+				ft.babyCaptureAttempts = 4
+			case "pet at risk":
+				partner.HP = 1
+			}
+			w.aiBattleCommands(e)
+			if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind == battle.Attack {
+				t.Errorf("%s: %v %v", mode, ft.cmd, ft.petCmd)
+			}
 		}
 	})
 }
