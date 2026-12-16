@@ -2440,7 +2440,7 @@ test("travel and material folders offer independent routes and preserve the orig
     ["素材", "打喂蛋药材料", "1级攻材料（萨村）", /背包/],
   ]) {
     const root = folder.split(" › ")[0];
-    const route = { id: "route", category, folder, title, native: true, reason: "请先抵达起点" };
+    const route = { id: "route", category, folder, title, native: true, steps: ["到站后停止"], reason: "请先抵达起点" };
     const rows = [route, { ...route, id: "reference", reason: "尚未开放给真人" },
       { ...route, id: "preview", native: false }, { ...route, id: "other", category: "任务" },
       { ...route, id: "prefix", folder: root + "旧版" }];
@@ -2450,4 +2450,16 @@ test("travel and material folders offer independent routes and preserve the orig
     assert.match(group.hint, hint);
     assert.deepEqual(filterScriptCatalog(rows, root + " 带路", category, true, folder), [route]);
   }
+});
+
+test("material training stays distinct from a manual handoff in the same folder", () => {
+  const fight = { id: "s2-310ce238e11e", title: "『交通』风城-打铜-打铁", category: "素材",
+    folder: "打素材系列脚本 › 打矿石", native: true, steps: ["抵达指定遇敌区，完成 10 场野怪胜利"] };
+  const stop = { ...fight, id: "iron", steps: ["到站后停止"] };
+  const rows = [fight, stop, { ...fight, id: "unknown", steps: [] }];
+  const group = taskChoices(rows).find(g => g.title === "打素材系列脚本");
+  assert.deepEqual([...group.choices.values()], ["单段", "带路", "单段"]);
+  assert.match(group.hint, /自动战斗/);
+  assert.deepEqual(filterScriptCatalog(rows, "打矿石 带路", "素材", true), [stop]);
+  assert.deepEqual(filterScriptCatalog(rows, "单段 自动战斗", "素材", true), [fight]);
 });
