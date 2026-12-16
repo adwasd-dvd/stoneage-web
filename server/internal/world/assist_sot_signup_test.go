@@ -16,6 +16,11 @@ import (
 	"sa/server/internal/store"
 )
 
+func TestSOTTrained(t *testing.T) {
+	for _, b := range []int{0, 1} {
+		t.Run(strconv.Itoa(b), func(t *testing.T) { checkSOTSignupTrip(t, b, []string{"trained"}) })
+	}
+}
 func TestSOTDRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
 }
@@ -54,12 +59,39 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			w := makeWorld()
 			defer close(w.saves)
 			defer w.Flush(8 * time.Second)
-			e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
+			var e *entity
+			if mode == "trained" {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				w.EnableAIResidentExpeditions()
+				e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 33, 57)
+				pet := w.petAt(e, e.pets.Battle)
+				if pet == nil {
+					t.Fatal("starter")
+				}
+				for e.char.Level < 90 {
+					if w.gainExp(e, g.Battle.NextLevelExp(e.char.Level)) != 1 {
+						t.Fatal("level")
+					}
+				}
+				for pet.Level < 90 {
+					if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
+						t.Fatal("pet level")
+					}
+				}
+				pet.HP = w.petMaxHP(pet)
+				t.Logf("native stats %d/%d/%d/%d pet %d hp=%d", e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital, pet.EnemyID, pet.HP)
+			} else {
+				e = arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
+			}
 			if _, err := w.LoadAIResidentScripts(path); err != nil {
 				t.Fatal(err)
 			}
-			e.char.Level = 90
-			e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+			if mode != "trained" {
+				e.char.Level = 90
+				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+			}
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			e.char.Gold = 50000
 			e.setEventDone(4)
@@ -72,7 +104,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			if branch == 0 {
 				e.setEventDone(17)
 				items = []int{13061, 13041, 13042}
-				if mode == "flight" || mode == "reload" {
+				if mode == "flight" || mode == "reload" || mode == "trained" {
 					items = append(items, 13072)
 				}
 			}
@@ -394,4 +426,41 @@ func checkSOTCResumeGuards(t *testing.T, w *World, e *entity, cp *scriptCheckpoi
 	defer func() { n.npc = saved }()
 	reject("paid well", *cp)
 	r.scriptCheckpoint = cp
+}
+
+func TestSOTClinicQuote(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 1205, x: 13, y: 8})
+		e.char.Level = 90
+		e.setEventDone(17)
+		w.addItem(e.inv, w.newItem(g.Items[2583]))
+		w.itemsChanged(e)
+		hp, mp := w.maxHPMP(e)
+		e.char.HP, e.char.MP = hp*8/10, mp
+		e.char.Gold = 5000
+		n := w.sotCClinicNurse()
+		if n == nil {
+			t.Error("nurse")
+			return
+		}
+		// A second healer in range must never receive the approved payment.
+		other := *n
+		data := *n.npc
+		data.Args = []string{"10", "3", "3", "2"}
+		other.npc, other.id, other.x = &data, -1505, 14
+		w.floors[1205][other.id] = &other
+		defer delete(w.floors[1205], other.id)
+		e.aiActor.resident.credit.Principal = 4900
+		if w.sotCCanTreat(e, n) {
+			t.Error("borrowed funds")
+		}
+		e.aiActor.resident.credit.Principal = 0
+		if !w.stepSOTCClinic(e) || e.char.Gold != 4865 || e.char.HP != hp || !sotCHolds(e, 9) {
+			t.Errorf("treatment gold=%d hp=%d/%d", e.char.Gold, e.char.HP, hp)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("clinic")
+	}
 }

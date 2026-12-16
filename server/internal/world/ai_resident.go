@@ -1489,38 +1489,46 @@ func (w *World) residentClinic(e *entity) {
 		if n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
 			continue
 		}
-		if w.residentNeedsClinic(e) {
-			hp, _ := w.maxHPMP(e)
-			oldHP, oldGold := e.char.HP, e.char.Gold
-			healHealth, healEnergy := w.residentClinicTreatment(e, n)
-			if healHealth || healEnergy {
-				choice := healAll
-				switch {
-				case !healEnergy:
-					choice = healHP
-				case !healHealth:
-					choice = healMP
-				}
-				w.face(e, n)
-				w.healerReply(e, n, choice, BtnYes, "")
-				e.window = nil
-			}
-			if w.aiActors.adaptiveTraining && w.petsHurt(e) {
-				w.face(e, n)
-				w.healerReply(e, n, healStart, 0, "6")
-				e.window = nil
-				w.recordAIProfile(e.aiActor, "补给", "在医院使用免费宠物回复")
-				w.saveAIActor(e)
-			}
-			if oldHP >= 0 && oldHP < hp && (e.char.HP < 0 || e.char.HP > oldHP) {
-				if credit := &e.aiActor.resident.credit; oldGold > e.char.Gold && credit.Principal > 0 && !credit.Relay && credit.Purpose == "" {
-					credit.Used = true
-				}
-				w.recordAIProfile(e.aiActor, "治疗", fmt.Sprintf("在%s治疗耐久，实付 %d 石币", n.name, oldGold-e.char.Gold))
-				w.saveAIActor(e)
-			}
-		}
+		w.residentClinicAt(e, n)
 		return
+	}
+}
+
+// Keep the NPC used for a quoted treatment through the actual payment.
+func (w *World) residentClinicAt(e, n *entity) {
+	if n == nil || n.npc == nil || n.npc.Function != "WindowHealer" || !nearDialogueNPC(e, n) || chebyshev(e, n) > healerRange(n) {
+		return
+	}
+	if w.residentNeedsClinic(e) {
+		hp, _ := w.maxHPMP(e)
+		oldHP, oldGold := e.char.HP, e.char.Gold
+		healHealth, healEnergy := w.residentClinicTreatment(e, n)
+		if healHealth || healEnergy {
+			choice := healAll
+			switch {
+			case !healEnergy:
+				choice = healHP
+			case !healHealth:
+				choice = healMP
+			}
+			w.face(e, n)
+			w.healerReply(e, n, choice, BtnYes, "")
+			e.window = nil
+		}
+		if w.aiActors.adaptiveTraining && w.petsHurt(e) {
+			w.face(e, n)
+			w.healerReply(e, n, healStart, 0, "6")
+			e.window = nil
+			w.recordAIProfile(e.aiActor, "补给", "在医院使用免费宠物回复")
+			w.saveAIActor(e)
+		}
+		if oldHP >= 0 && oldHP < hp && (e.char.HP < 0 || e.char.HP > oldHP) {
+			if credit := &e.aiActor.resident.credit; oldGold > e.char.Gold && credit.Principal > 0 && !credit.Relay && credit.Purpose == "" {
+				credit.Used = true
+			}
+			w.recordAIProfile(e.aiActor, "治疗", fmt.Sprintf("在%s治疗耐久，实付 %d 石币", n.name, oldGold-e.char.Gold))
+			w.saveAIActor(e)
+		}
 	}
 }
 
