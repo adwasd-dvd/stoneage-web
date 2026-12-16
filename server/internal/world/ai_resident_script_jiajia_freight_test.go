@@ -25,6 +25,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 2},
 		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{3}, 2},
 		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2},
+		{"automatic save at second outbound pickup", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2}, 2},
 		{"stacked group feathers and both second-round pickups interrupted", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,7 +141,6 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 	}()
 	reload := func() {
 		t.Helper()
-		w.saveAIActor(e)
 		if !w.Flush(5 * time.Second) {
 			t.Fatal("freight state was not saved")
 		}
@@ -175,6 +175,11 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 			// Rebuild at both paid pickups of the second round, then once more after settlement.
 			if remaining == 2 || remaining == 1 {
 				old := e
+				// The outbound-only case must read the save queued by the
+				// pickup itself. Keep explicit checkpoints for the other cases.
+				if remaining != 2 || len(interruptAt) != 1 {
+					w.saveAIActor(e)
+				}
 				reload()
 				if p.resident.script != nil || p.resident.freightAccount != account ||
 					e.floor != old.floor || e.x != old.x || e.y != old.y || e.char.Gold != old.char.Gold ||
@@ -233,6 +238,7 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 			}
 		}
 		checkSettled("after final sale")
+		w.saveAIActor(e)
 		reload()
 		checkSettled("after SQLite reload")
 	}
