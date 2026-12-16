@@ -196,6 +196,9 @@ func TestPetItemGroup42Relog(t *testing.T) {
 				check("after removal")
 				relog()
 			}
+			if n := w.Panics(); n != 0 {
+				t.Fatalf("world recovered %d panics during equipment checks", n)
+			}
 		})
 	}
 }
