@@ -282,3 +282,279 @@ func TestEdenRadishRewardRisks(t *testing.T) {
 		}
 	})
 }
+
+func TestEdenRadishTrade(t *testing.T) {
+	for _, mode := range []string{"player", "resident", "changed", "resident-changed", "full", "done83"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "radish-trade", 7000, 146, 144)
+			ai := strings.HasPrefix(mode, "resident")
+			if !ai {
+				w.Enter(c, &fakeClient{})
+			}
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				if ai {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 7000, 146, 144)
+				}
+				w.Rules.EncounterRate = 0
+				e.char.Level = 95
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.setEventNow(71)
+				e.setEventDone(81)
+				e.setEventNow(82)
+				if mode == "done83" {
+					e.setEventDone(83)
+				} else {
+					e.setEventNow(83)
+				}
+				clock, now := w.now, w.now()
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				e.inv = &inventory{}
+				put := func(slot, id int) { e.inv[data.EquipSlots+slot] = w.newItem(g.Items[id]) }
+				put(0, 19701)
+				put(1, 19703)
+				cmd := proto.AssistTaskControl{ID: radishTradeID, ConfirmItems: []int{19703, 12093}}
+				if task, _ := w.startAssistTask(e, cmd); task != nil {
+					t.Error("missing red accepted")
+					return
+				}
+				if entry := w.radishTradeEntry(e); entry.Progress == "" || !strings.Contains(entry.Reason, "12093") || !strings.Contains(entry.Reason, "59,49") {
+					t.Errorf("missing red shop hint: %+v", entry)
+				}
+				put(2, 12093)
+				if entry := w.radishTradeEntry(e); entry.Reason != "" || entry.Progress != "" {
+					t.Errorf("ready status stale: %+v", entry)
+				}
+				for _, id := range []int{19702, 19703, 12093, 19704, 19715} {
+					put(3, id)
+					if task, _ := w.startAssistTask(e, cmd); task != nil {
+						t.Errorf("conflicting %d accepted", id)
+						return
+					}
+				}
+				e.inv[data.EquipSlots+3] = nil
+				for _, id := range []int{19703, 12093} {
+					e.inv[0] = w.newItem(g.Items[id])
+					if task, _ := w.startAssistTask(e, cmd); task != nil {
+						t.Error("equipped duplicate accepted")
+						return
+					}
+					e.inv[0] = nil
+				}
+				e.inv[data.EquipSlots+2].Pile = 2
+				if task, _ := w.startAssistTask(e, cmd); task != nil {
+					t.Error("stacked duplicate accepted")
+					return
+				}
+				e.inv[data.EquipSlots+2].Pile = 1
+				if mode == "full" {
+					for i := data.EquipSlots + 3; i < len(e.inv); i++ {
+						e.inv[i] = w.newItem(g.Items[2414])
+					}
+				}
+				if ai && (!residentReservesQuestItem(e, 12093) || w.residentJunk(e, data.EquipSlots+2) != nil) {
+					t.Error("sold reserved red radish")
+					return
+				}
+				gold := e.char.Gold
+				if ai {
+					w.chooseResidentIntent(e)
+					bid := residentSelectedBid(e.aiActor.resident.intent)
+					if bid.Quest != radishTradeID || !w.runResidentScoredAction(e, bid) {
+						t.Errorf("bid %+v gap %s", bid, w.radishTradeGap(e))
+						return
+					}
+				} else {
+					for _, bad := range [][]int{nil, {19703}, {19703, 19703}} {
+						if task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: radishTradeID, ConfirmItems: bad}); task != nil || result.Reason != assistReasonConfirmation {
+							t.Errorf("confirmation %+v", result)
+							return
+						}
+					}
+					if task, r := w.startAssistTask(e, cmd); task == nil {
+						t.Errorf("start %+v", r)
+						return
+					}
+				}
+				gardener := w.residentActivityNPC(activities.Route{Floor: 7000, Mobile: true, NPC: "add80/eden1/zoo2/event83_2a"})
+				task := e.assistTask
+				for i := 0; i < 500 && task.state == "running"; i++ {
+					now = now.Add(time.Second)
+					if i == 2 {
+						w.exWarpNpc(gardener, gardener.npc.Arg)
+					}
+					if i == 3 && mode == "player" {
+						cp := w.assistTaskCheckpoint(e, task)
+						if cp == nil || cp.Program != radishTradeID || !sameIntSet(cp.Assist.Command.ConfirmItems, cmd.ConfirmItems) {
+							t.Error("missing confirmed hand-in checkpoint")
+							return
+						}
+						w.finishPlayerAssistTask(e, "stopped", "test reconnect")
+						e.assistOffer = cp
+						w.resumeAssistCheckpoint(e)
+						task = e.assistTask
+						if task == nil {
+							t.Error("no checkpoint resume")
+							return
+						}
+					}
+					if i == 4 && strings.HasSuffix(mode, "changed") {
+						put(3, 12093)
+					}
+					e.stepTokens = 2
+					w.advanceAssistTask(e, task)
+					if ai {
+						w.stepResidentSharedAssist(e)
+					}
+				}
+				if e.char.Gold != gold || w.countItem(e, 19701) != 1 || e.window != nil || ai && e.aiActor.resident.sharedAssist != nil {
+					t.Errorf("unexpected cost or hold: %s %s", task.state, task.detail)
+				}
+				if strings.HasSuffix(mode, "changed") {
+					if task.state != "stopped" || w.countItem(e, 12093) != 2 || w.countItem(e, 19703) != 1 || w.hasItem(e, 19704) {
+						t.Errorf("consumed changed inventory: %s %s", task.state, task.detail)
+					}
+					return
+				}
+				if task.state != "done" || w.countItem(e, 19704) != 1 || w.hasItem(e, 12093) || w.hasItem(e, 19703) {
+					t.Errorf("exchange %s %s at %d,%d", task.state, task.detail, e.x, e.y)
+				}
+				if again, _ := w.startAssistTask(e, cmd); again != nil {
+					t.Error("repeated exchange")
+				}
+			})
+		})
+	}
+}
+
+func TestEdenRadishShop(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		for _, n := range w.floors[1100] {
+			if n.npc == nil || n.hidden() || n.x != 59 || n.y != 49 {
+				continue
+			}
+			for _, good := range w.npcShopGoods(n) {
+				if good.def.ID == 12093 && good.price > 0 {
+					t.Log(n.npc.Name, good.def.Name, good.price)
+					return
+				}
+			}
+		}
+		t.Error("no Ko red radish at the advertised shop")
+	})
+}
+
+func TestEdenRadishTradeRelog(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "trade-relog", 7000, 146, 144)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventNow(83)
+		w.giveDrops(e, []int{19701, 19703, 12093}, nil)
+		task, r := w.startAssistTask(e, proto.AssistTaskControl{ID: radishTradeID, ConfirmItems: []int{19703, 12093}})
+		if task == nil {
+			t.Errorf("start %+v", r)
+			return
+		}
+		e.stepTokens = 2
+		w.advanceAssistTask(e, task)
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	w.Flush(5 * time.Second)
+	row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl = &fakeClient{}
+	w.Enter(row, cl)
+	offer := waitAssistCheckpointOffer(t, w, cl)
+	if offer == nil || offer.State != "checkpoint" || offer.ID != radishTradeID {
+		t.Fatalf("relogin: %+v", offer)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != nil || e.assistOffer == nil || w.countItem(e, 19703) != 1 || w.countItem(e, 12093) != 1 {
+			t.Error("unexpected auto hand-in")
+			return
+		}
+		w.resumeAssistCheckpoint(e)
+		task := e.assistTask
+		if task == nil {
+			t.Error("lost trade checkpoint")
+			return
+		}
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 500 && task.state == "running"; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.advanceAssistTask(e, task)
+		}
+		if task.state != "done" || w.countItem(e, 19704) != 1 || w.hasItem(e, 19703) || w.hasItem(e, 12093) || !w.hasItem(e, 19701) {
+			t.Errorf("resume: %s %s", task.state, task.detail)
+		}
+	})
+	<-w.Leave(id, cl)
+	w.Flush(5 * time.Second)
+	if raw, err := db.GetKV(t.Context(), assistCheckpointKey(id)); err != nil || raw != "" {
+		t.Errorf("completed checkpoint retained: %v", err)
+	}
+}
+
+func TestEdenRadishTradeReservation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "gardener-sale", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.players[int(c.ID)]
+		p.char.Gold, p.char.Level = 5000, 100
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 7000, 146, 145)
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[12093])
+		offer := &trade{}
+		w.startAITrade(offer, p, e)
+		buyer := &tradeSide{e: p, gold: g.Items[12093].Cost}
+		seller := &tradeSide{e: e, items: [][2]int{{data.EquipSlots, 1}}}
+		if offer.aiSaleSlot != data.EquipSlots || !w.aiTradeValid(offer, buyer, seller) {
+			t.Error("initial trade unavailable")
+			return
+		}
+		e.setEventNow(82)
+		if w.aiTradeValid(offer, buyer, seller) {
+			t.Error("stale quote could consume quest item")
+		}
+		w.startAITrade(offer, p, e)
+		if offer.aiSaleSlot != -1 {
+			t.Error("offered reserved radish")
+		}
+		e.setEventDone(82)
+		w.startAITrade(offer, p, e)
+		if offer.aiSaleSlot != data.EquipSlots {
+			t.Error("red radish permanently reserved")
+		}
+	})
+}
