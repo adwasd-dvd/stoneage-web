@@ -10,7 +10,7 @@ import (
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
 	for _, scenario := range []string{
-		"buy", "exact_after_dispatch", "reserve_after_dispatch",
+		"buy", "other_feather_after_dispatch", "exact_after_dispatch", "reserve_after_dispatch",
 		"no_gold", "wrong_feather", "changed_budget",
 		"capability_disabled", "cooldown_after_quote", "full_bag_after_quote",
 		"full_bag_after_dispatch", "short_after_dispatch", "gap_closed",
@@ -91,7 +91,8 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				before := e.char.Gold
 				bag := e.inv.String()
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
-				if scenario != "buy" && scenario != "exact_after_dispatch" && !failAfterDispatch && !filledAfterDispatch {
+				buy := scenario == "buy" || scenario == "other_feather_after_dispatch" || scenario == "exact_after_dispatch"
+				if !buy && !failAfterDispatch && !filledAfterDispatch {
 					stats := w.aiActors.workLedgerStats.Model
 					wantReason := ledgerStaleReasons{SupplyQuote: 1}
 					if scenario == "need_cleared" {
@@ -106,6 +107,20 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 					t.Fatal("dispatch must only start the native supply task")
 				}
 				switch scenario {
+				case "other_feather_after_dispatch":
+					other := 13061 // destination 1000
+					if c.villageFloor == 1000 {
+						other = 13062 // destination 2000
+					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[other])
+					if w.contractItemCount(e, want) != 0 {
+						t.Fatal("another destination satisfied the supply contract")
+					}
+					defer func() {
+						if w.countItem(e, other) != 1 {
+							t.Error("expected to retain the other feather")
+						}
+					}()
 				case "last_slot_after_dispatch":
 					fillBag()
 					e.char.Gold = fact.Gold - 1
