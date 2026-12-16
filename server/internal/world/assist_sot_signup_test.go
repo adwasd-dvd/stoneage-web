@@ -132,10 +132,23 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			stage := 0
 			wild := 0
 			clinic := false
+			freePetCare := false
 			reloaded := map[int]bool{}
 			for i := 0; i < 24000; i++ {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
+				if branch == 0 && mode == "growth" && e.floor == 1205 {
+					hp, _ := w.maxHPMP(e)
+					pet := w.petAt(e, e.pets.Battle)
+					if !clinic {
+						t.Logf("clinic HP=%d/%d pet=%d/%d", e.char.HP, hp, pet.HP, w.petMaxHP(pet))
+						if e.char.HP >= 0 && e.char.HP*10 < hp*9 || pet.HP*10 >= w.petMaxHP(pet)*9 {
+							t.Fatal("expected only battle pet below bridge readiness")
+						}
+						clinic = true
+					}
+					freePetCare = pet.HP == w.petMaxHP(pet) && e.char.Gold == 50000
+				}
 				if e.fight != nil {
 					if e.fight.room.npc == nil {
 						wild++
@@ -192,7 +205,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 							t.Fatal("missing reload")
 						}
 						if branch == 0 {
-							if mode != "growth" && p.entity.char.Gold != 50000 || mode == "growth" && p.entity.char.Gold != 49865 || countItem(p.entity, 13072) > 0 {
+							if p.entity.char.Gold != 50000 || mode == "growth" && !freePetCare || countItem(p.entity, 13072) > 0 {
 								t.Fatal("unexpected spend or unused flight")
 							}
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
