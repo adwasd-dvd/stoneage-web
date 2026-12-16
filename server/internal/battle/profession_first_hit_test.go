@@ -59,6 +59,7 @@ func TestProfessionChainFollowUpStillUsesGuardian(t *testing.T) {
 	for seed := uint64(1); seed <= 80; seed++ {
 		b := New(rnd(seed))
 		a := &Fighter{Slot: 0, Player: true, Level: 50, HP: 500, MaxHP: 500, Atk: 400, FixAtk: 400, Weapon: -1}
+		a.Suit.Poison = 100
 		target := &Fighter{Slot: 12, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
 		guardian := &Fighter{Slot: 13, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
 		for _, f := range []*Fighter{a, target, guardian} {
@@ -68,14 +69,24 @@ func TestProfessionChainFollowUpStillUsesGuardian(t *testing.T) {
 		var events []Event
 		b.useProfessionSkill(a, Command{Kind: Profession, Target: target.Slot, ProfessionRank: 10,
 			ProfessionSkill: &data.ProfessionSkill{ID: 23, Name: "连环攻击"}}, &events)
-		if len(events) == 2 && events[1].Result != Dodge {
-			if events[0].Guardian != -1 || events[1].Guardian != guardian.Slot || guardian.HP >= 5000 {
-				t.Fatalf("follow-up must use BATTLE_Attack's guardian: %+v", events)
-			}
+		if len(events) != 2 || events[0].Damage <= 0 || events[1].Damage <= 0 {
+			continue
+		}
+		first, second := events[0], events[1]
+		if first.Target != target.Slot || first.Guardian != -1 || target.MaxHP-target.HP != first.Damage ||
+			first.Status != StNone || target.status[StPoison] != 0 {
+			t.Fatalf("profession strike: target HP %d, status %d, events %+v", target.HP, target.Status(), events)
+		}
+		if second.Target != target.Slot || second.Guardian != guardian.Slot || guardian.MaxHP-guardian.HP != second.Damage ||
+			second.Status != guardian.Status() {
+			t.Fatalf("follow-up: guardian HP %d, status %d, events %+v", guardian.HP, guardian.Status(), events)
+		}
+		// Only the redirected BATTLE_Attack rolls suit poison (battle_event.c:2879).
+		if second.Status == StPoison {
 			return
 		}
 	}
-	t.Fatal("no landed follow-up in the sampled seeds")
+	t.Fatal("no double hit with suit poison on the guardian")
 }
 
 // Only BATTLE_Attack rolls the suit's poison (battle_event.c:2879); the
@@ -187,8 +198,9 @@ func TestProfessionChaosFollowUpUsesGuardian(t *testing.T) {
 	for seed := uint64(1); seed <= 40; seed++ {
 		b := New(rnd(seed))
 		a := &Fighter{Slot: 0, Player: true, Level: 50, HP: 500, MaxHP: 500, Atk: 400, FixAtk: 400, Weapon: -1}
-		target := &Fighter{Slot: 12, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
-		guardian := &Fighter{Slot: 13, Player: true, Level: 1, HP: 5000, MaxHP: 5000}
+		a.Suit.Poison = 100
+		target := &Fighter{Slot: 12, Player: true, skillDuck: 1, duckP: 45, Level: 1, HP: 5000, MaxHP: 5000}
+		guardian := &Fighter{Slot: 13, Player: true, skillDuck: 1, duckP: 45, Level: 1, HP: 5000, MaxHP: 5000}
 		for _, f := range []*Fighter{a, target, guardian} {
 			b.Add(f)
 		}
@@ -203,22 +215,30 @@ func TestProfessionChaosFollowUpUsesGuardian(t *testing.T) {
 		if first.Damage <= 0 {
 			continue
 		}
-		redirected, damage := false, 0
+		if first.Target != target.Slot || first.Status != StNone || target.status[StPoison] != 0 {
+			t.Fatalf("chaos first strike: target status %d, events %+v", target.Status(), events)
+		}
+		damage := 0
 		for _, hit := range events[2:] {
 			damage += hit.Damage
 			if hit.Target == target.Slot && hit.Damage > 0 {
 				if hit.Guardian != guardian.Slot {
 					t.Fatalf("unprotected follow-up: %+v", hit)
 				}
-				redirected = true
 			}
 		}
 		if first.Guardian != -1 || target.MaxHP-target.HP != first.Damage || guardian.MaxHP-guardian.HP != damage {
 			t.Fatalf("target HP %d, guardian HP %d: %+v", target.HP, guardian.HP, events)
 		}
-		if redirected {
+		// Only the first follow-up may land, so a later hit cannot supply the poison.
+		if events[3].Result != Dodge || events[3].Damage != 0 {
+			continue
+		}
+		follow := events[2]
+		if follow.Target == target.Slot && follow.Damage > 0 && follow.Status == StPoison && guardian.Status() == StPoison {
+			t.Logf("isolated redirect seed %d", seed)
 			return
 		}
 	}
-	t.Fatal("no landed follow-up on protected fighter")
+	t.Fatal("no redirected chaos follow-up with poison on the guardian")
 }
