@@ -18,6 +18,16 @@ func TestResidentArrivalCombat(t *testing.T) {
 }
 
 func TestResidentArrivalCombatLostTarget(t *testing.T) {
+	t.Run("escaped", func(t *testing.T) {
+		testArrivalLostTarget(t, func(f *battle.Fighter) { f.Escaped = true })
+	})
+	t.Run("defeated", func(t *testing.T) {
+		testArrivalLostTarget(t, func(f *battle.Fighter) { f.HP = 0 })
+	})
+}
+
+func testArrivalLostTarget(t *testing.T, loseTarget func(*battle.Fighter)) {
+	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
 		target := arrivalTarget{floor: 300, x: 511, y: 93}
@@ -48,7 +58,7 @@ func TestResidentArrivalCombatLostTarget(t *testing.T) {
 			return
 		}
 		// Lose the target after command selection, before turn resolution.
-		baby.Escaped = true
+		loseTarget(baby)
 		// Even a failed roll against the stray would leave the roster unchanged.
 		canCapture := ft.b.CanCapture
 		ft.b.CanCapture = func(actor, target *battle.Fighter) bool {
