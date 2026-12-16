@@ -189,6 +189,7 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 // A paid preparation belongs to the quest that requested it. Offer that
 // quest one fresh readiness check, never a second shopping trip.
 type residentActivityReturn struct {
+	villageShop    int                 // last shop of a local order, never a flight or checkpoint
 	freightReceipt *residentWorkResume // observation only
 	freightResume  *residentWorkResume
 	origin         int
@@ -197,6 +198,26 @@ type residentActivityReturn struct {
 	program        *activities.Script
 	id             string
 	until          time.Time
+}
+
+// Only a plain purchase from a village script gets a direct handoff.
+// Interrupted steps and funded jobs keep their own ledger authorization.
+func (w *World) bookVillageScriptReturn(e *entity, p *activities.Script, remedies []residentScriptRemedy) {
+	r := e.aiActor.resident
+	run := r.sharedAssist
+	if run == nil || run.care != careSupply || run.afterSupply != nil || r.circuit == nil || e.floor != r.circuit.villageFloor || len(remedies) == 0 {
+		return
+	}
+	for _, line := range remedies {
+		if line.kind != remedyBuy || line.npc == nil {
+			return
+		}
+	}
+	supply := run.task.care.supply
+	if supply == nil || len(supply.lines) != len(remedies) || supply.lines[0].freightResume != nil || supply.lines[0].freightReceipt != nil {
+		return
+	}
+	run.afterSupply = &residentActivityReturn{entity: e, program: p, origin: e.floor, villageShop: remedies[len(remedies)-1].npc.floor}
 }
 
 func (w *World) resumeSuppliedActivity(e *entity) {
@@ -248,7 +269,7 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 	}
 	if e.floor != next.origin {
 		c := r.circuit
-		if e.floor != c.villageFloor {
+		if e.floor != c.villageFloor && (next.origin != c.villageFloor || next.villageShop != e.floor) {
 			return
 		}
 		door, why := supplyLeg(e, c, r.doorOffset, next.origin)

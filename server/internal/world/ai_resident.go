@@ -1132,7 +1132,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				if checkpoint == nil && remedies[0].kind == remedyTrip {
 					return w.startQuestTrip(e, program, "", remedies[0])
 				}
-				return w.prepareResidentScriptRemedies(e, program, remedies)
+				started := w.prepareResidentScriptRemedies(e, program, remedies)
+				if started && checkpoint == nil {
+					w.bookVillageScriptReturn(e, program, remedies)
+				}
+				return started
 			}
 			if checkpoint != nil {
 				if w.residentGapScript(e) != program {
