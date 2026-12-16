@@ -16,11 +16,12 @@ import (
 
 func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 	for _, tc := range []struct {
-		name, pack  string
-		interrupted bool
+		name, pack           string
+		interrupted, stocked bool
 	}{
-		{"original data", "", false},
-		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true},
+		{"original data", "", false, false},
+		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true, false},
+		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := os.Getenv("STONEAGE_TEST_DATA")
@@ -46,12 +47,12 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 			done := make(chan struct{})
 			go func() { defer close(done); w.Run(ctx) }()
 			defer func() { cancel(); <-done }()
-			w.Do(func() { testJiajiaFreight(t, w, tc.interrupted) })
+			w.Do(func() { testJiajiaFreight(t, w, tc.interrupted, tc.stocked) })
 		})
 	}
 }
 
-func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
+func testJiajiaFreight(t *testing.T, w *World, interrupted, stocked bool) {
 	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Error(err)
@@ -68,7 +69,7 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 	e := w.placeAIActor(p, samugirCircuit.villageFloor, 12, 12)
 	e.char.Hometown, e.char.Elder, e.char.Level, e.char.HP, e.noenemy = 1, -1, 35, -1, 1
 	e.inv = &inventory{}
-	now := time.Unix(saEra+3700,0)
+	now := time.Unix(saEra+3700, 0)
 	w.now = func() time.Time { return now }
 	reserve := w.residentCashReserve(e)
 	e.char.Gold = reserve + 12039
@@ -82,6 +83,12 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 	const fullCash = 12145
 	e.char.Gold = reserve + fullCash
 	initial := e.char.Gold
+	if stocked {
+		// A previous trip already paid for the first flight. Keep exactly
+		// the cash needed for the remaining purchases and deposits.
+		e.inv[data.ItemSlots-1] = &Item{ID: 13043}
+		e.char.Gold -= 7500
+	}
 	plan, travel := w.residentJiajiaFreightReady(e)
 	if plan != (residentFreightShuttle{legs: 4, units: 43, net: 9720}) || travel != 120 {
 		t.Errorf("expected a funded native trip plus return to the fishing village: %+v, travel %d", plan, travel)
@@ -128,6 +135,9 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 		if remaining > p.resident.freightAccount.ShuttleLegs {
 			totals[e.floor]++
 		}
+	}
+	if stocked && w.countItem(e, 13043) != 0 {
+		t.Error("the first flight did not consume the stocked group feather")
 	}
 	want := initial + 9720 - 4000
 	if (interrupted && !reloaded) || e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||

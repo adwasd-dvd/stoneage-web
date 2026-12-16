@@ -114,6 +114,11 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 		firstCost = awayFeather.price
 		budget, slots = budget+firstCost, slots+1
 		foreignFeather = shopGood{}
+	} else if residentFreightFeatherItemSlot(e, foreignFeather.def.ID) >= 0 {
+		// Count the prepaid first flight at the same price as a new one.
+		// It occupies one of the two slots already reserved by the planner.
+		budget, slots = budget+firstCost, slots+1
+		foreignFeather = shopGood{}
 	}
 	_, outgoing, outMargin := w.residentFreightQuote(w.freightClerk(home), away)
 	_, incoming, inMargin := w.residentFreightQuote(w.freightClerk(away), home)
@@ -163,7 +168,7 @@ func (w *World) startResidentFreightShuttle(e *entity, home, away *residentFreig
 	}
 	account := &e.aiActor.resident.freightAccount
 	account.ShuttleLegs = plan.legs
-	account.StartFlight = foreign.def != nil
+	account.StartFlight = w.residentFreightFeatherSlot(e, away) < 0
 	if home == &jiajiaShuttleHome && away == &jiajiaShuttleAway {
 		account.LongRoute = true
 		account.LongRouteUnits = plan.units
