@@ -13,6 +13,7 @@ const (
 	sotStartPurchase  = sotPrefix + "D-1-buy"
 	sotBridgePurchase = sotPrefix + "D-4-buy"
 	sotReturnPurchase = sotPrefix + "D-6-buy"
+	sotFuturePurchase = sotPrefix + "D-7-buy"
 	sotReturnPrice    = 2000
 )
 
@@ -43,11 +44,14 @@ func sotPurchaseID(next int) string {
 		return sotBridgePurchase
 	case 6:
 		return sotReturnPurchase
+	case 7:
+		return sotFuturePurchase
 	}
 	return ""
 }
+
 func isSOTPurchase(id string) bool {
-	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase
+	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase
 }
 
 func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
@@ -58,7 +62,7 @@ func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	if w.freeBagSlots(e) < 1 || e.char.Gold < sotReturnPrice || isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {
 		return residentSupplyPurchase{}
 	}
-	if !w.sotMineReady(e) || !w.sotSeventhReady() || n == 4 && !w.sotBridgeAvailable() {
+	if n != 7 && !w.sotMineReady(e) || !w.sotSeventhReady() || n == 4 && !w.sotBridgeAvailable() {
 		return residentSupplyPurchase{}
 	}
 	var shop *entity

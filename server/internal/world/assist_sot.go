@@ -73,7 +73,7 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
-	if b == 1 && next >= 1 && next <= 3 && nearSOT(e, sotStops[1][next-1], 4) {
+	if b == 1 && next >= 1 && next <= 3 && (next == 1 && e.floor == 1000 || nearSOT(e, sotStops[1][next-1], 4)) {
 		id := []string{"", sotDFirst, sotDSecond, sotDThird}[next]
 		if road := w.importedAssistRoutes[id].program; road != nil && road.Unavailable == "" {
 			hint := "可选「" + strings.TrimPrefix(road.Title, "萨岛环岛 SOT-D · ") + "」，无需羽毛。"
@@ -190,7 +190,6 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请单人到柯尔克坑道二层，或在第五站备好萨村羽毛并核对免费入口。"
 		if e.floor == 1000 && w.sotMineReady(e) {
 			a.Reason = "可选「萨村到坑道」，单人免费入坑，到达后刷新。"
-
 		}
 		if e.floor == 10601 && w.sotInsideReady() && e.party == nil && e.bus == nil {
 			a.Reason = "可选「坑道到第六站」，到站刷新后确认答题。"
@@ -406,7 +405,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.residentSOTSeventhWalk(e)
 	}
 	if (bridge || walk.ID != "") && e.floor == 1000 {
-		if buy := w.sotReturnEntry(e); buy.ID != "" {
+		if buy := w.sotReturnEntry(e); buy.ID != "" && (aiWaypoint{x: 93, y: 101}.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 93, y: 101}, 160)) > 0) {
 			walk = buy
 		}
 	}

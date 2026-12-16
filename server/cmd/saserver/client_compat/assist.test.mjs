@@ -3015,3 +3015,15 @@ test("SOT D6 purchase requires consent and does not authorize a flight", t => {
   assert.equal(sent[0].goldLimit, 2000);
   assert.equal(sent[0].confirmTicket, false);
 });
+
+test("SOT D village purchases require the matching stage", () => {
+  for (const n of [1, 4, 6, 7]) {
+    const id = "quest:sot-D-" + n;
+    const rows = [id, id + "-buy", "quest:sot-D-2-buy"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+    rows[0].reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。";
+    const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+    assert.equal(group().suggested, id + "-buy");
+    rows.splice(1, 1);
+    assert.equal(group().suggested, "");
+  }
+});

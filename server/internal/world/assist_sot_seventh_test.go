@@ -112,6 +112,7 @@ func continueSOTSeventh(t *testing.T, w *World, e *entity, path string) {
 	now := w.now()
 	w.now = func() time.Time { return now }
 	w.Rules.EncounterRate = 0
+	gold := e.char.Gold
 	for tick := 0; tick < 2400; tick++ {
 		now = now.Add(300 * time.Millisecond)
 		e.stepTokens = StepBurst
@@ -123,7 +124,7 @@ func continueSOTSeventh(t *testing.T, w *World, e *entity, path string) {
 			break
 		}
 	}
-	if !nearSOT(e, sotStops[1][7], 1) || countItem(e, 2582) != 1 || countItem(e, 13041) != 1 || countItem(e, 13061) != 0 || w.sotEntry(e).ID != sotPrefix+"D-8" {
+	if !nearSOT(e, sotStops[1][7], 1) || countItem(e, 2582) != 1 || countItem(e, 13041) != 1 || countItem(e, 13061) != 1 || e.char.Gold != gold-2000 || w.sotEntry(e).ID != sotPrefix+"D-8" {
 		r := e.aiActor.resident
 		t.Fatalf("resident seventh at %d %d %d bid=%s last=%s entry=%+v", e.floor, e.x, e.y, residentSelectedBid(r.intent).Quest, r.lastScript, w.sotEntry(e))
 	}
@@ -218,5 +219,68 @@ func TestSOTDHomeResume(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestSOTDRejoinShop(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.char.Gold = 50000
+		w.addItem(e.inv, w.newItem(g.Items[2575]))
+		w.itemsChanged(e)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.stepAIResident(e)
+		for i := 0; i < 30; i++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			if e.assistTask == nil || e.assistTask.start.ID != sotStartPurchase {
+				t.Error("missing purchase")
+				return
+			}
+			w.advanceAssistTask(e, e.assistTask)
+			if !nearSOT(e, sotStops[1][0], 15) {
+				break
+			}
+		}
+		if nearSOT(e, sotStops[1][0], 12) || countItem(e, 13061) != 0 {
+			t.Error("midway")
+			return
+		}
+		w.aiActors.nextTick = now.Add(time.Hour)
+		w.saveAIActor(e)
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("shop walk")
+	}
+	flushSaves(w)
+	next := New(g, db, w.log, 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	a := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if _, err := next.LoadAIResidentScripts(path); err != nil {
+		t.Fatal(err)
+	}
+	if entry, v := next.residentSOT(e); v == 0 || entry.ID != sotStartPurchase {
+		t.Fatalf("rejoin %+v", entry)
+	}
+	e.char.Gold = 0
+	if entry, v := next.residentSOT(e); v == 0 || entry.ID != sotFirstQuest {
+		t.Fatalf("walk fallback %+v", entry)
 	}
 }

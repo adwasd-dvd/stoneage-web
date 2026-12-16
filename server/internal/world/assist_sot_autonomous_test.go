@@ -200,7 +200,7 @@ func TestSOTDAutonomous(t *testing.T) {
 				after.EnableAIResidentExpeditions()
 				saved := after.aiActors.profiles[aiCompanionProfiles]
 				end := after.placeAIActor(saved, saved.char.Floor, saved.char.X, saved.char.Y)
-				if !nearSOT(end, sotStops[1][7], 1) || countItem(end, 2582) != 1 || countItem(end, 13041) != 1 || countItem(end, 13061) != 0 || after.sotEntry(end).ID != sotPrefix+"D-8" {
+				if !nearSOT(end, sotStops[1][7], 1) || countItem(end, 2582) != 1 || countItem(end, 13041) != 1 || countItem(end, 13061) != 1 || after.sotEntry(end).ID != sotPrefix+"D-8" {
 					t.Fatal("D8 reload")
 				}
 			} else if next.sotFlightSlot(e, 1, 6) >= 0 {
