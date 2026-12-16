@@ -929,6 +929,17 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if strings.HasPrefix(bid.Quest, sotPrefix) {
 			a, v := w.residentSOT(e)
+			if bid.Quest == sotHomeExit && v > 0 && a.ID == sotHomeExit {
+				_, step := sotProgress(e)
+				door, ok := w.residentSOTHomeExit(e, step)
+				if !ok || !w.walkPublicResidentExitWithin(e, door, a.Title, 64) {
+					return false
+				}
+				if e.floor == fishingVillage {
+					r.intent.Until, r.nextIntent = w.now(), w.now()
+				}
+				return true
+			}
 			if route := sotWalkForBid(bid.Quest); route != "" {
 				if v <= 0 || a.ID != bid.Quest {
 					return false

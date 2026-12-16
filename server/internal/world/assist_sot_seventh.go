@@ -100,6 +100,10 @@ func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	} else if n != 7 && !w.sotMineReady(e) || !w.sotSeventhReady() || n == 4 && !w.sotBridgeAvailable() {
 		return residentSupplyPurchase{}
 	}
+	return w.sotReplacement(e, spec)
+}
+
+func (w *World) sotReplacement(e *entity, spec sotFeatherShop) residentSupplyPurchase {
 	var shop *entity
 	for _, npc := range w.floors[spec.floor] {
 		if npc.npc == nil || npc.x != spec.x || npc.y != spec.y {

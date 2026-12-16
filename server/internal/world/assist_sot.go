@@ -395,7 +395,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		}
 		return
 	}
-	route := activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: "sainasu/event/oev_" + s.key}
+	route := s.route()
 	goal := aiWaypoint{x: s.x, y: s.y, radius: 1}
 	// A reconnect can place the player on the checker. Native dialogue
 	// requires a distinct tile, even when the NPC is walkable.
@@ -419,10 +419,27 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "找不到对应萨岛检查员")
 		return
 	}
+	if next == 0 && isResident(e) && !w.residentSOTDeparture(e) {
+		w.finishPlayerAssistTask(e, "stopped", "萨岛报名条件变化，请核对路线和补给")
+		return
+	}
+	// The native exchange saves synchronously before the resident's next
+	// planner tick. Hold intermediate snapshots until the claim marker,
+	// prize and removal of the last stone can be saved together.
+	claim := next == 13 && b == 1 && isResident(e)
+	if claim {
+		p := e.aiActor
+		previous := p.inSceneryTalk
+		p.inSceneryTalk = true
+		defer func() { p.inSceneryTalk = previous; w.saveAIActor(e) }()
+	}
 	before := e.pets.freeCount()
 	w.exchangeIslandStop(e, t, n, route, s.answer, next == 0)
 	branch, after := sotProgress(e)
 	if next == 13 && after == 0 && e.pets.freeCount() == before-1 {
+		if claim {
+			w.awardResidentMilestone(e, sotDCompleted, 0)
+		}
 		w.finishPlayerAssistTask(e, "done", "萨岛环岛十二站领奖完成")
 		return
 	}
@@ -438,15 +455,26 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成本站。下一站去%s（地图 %d，%d,%d），刷新脚本按检查石继续", dest.area, dest.floor, dest.x, dest.y))
 }
 
-// Resume a held stone locally. Do not enroll a resident until the whole
-// cross-map journey can be planned, or send it across the open island.
+// Only D has an autonomous through route. C can still resume a held stone.
 func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	if !w.residentIslandQuestReady(e) || residentHasFreight(e) || e.party != nil || e.bus != nil {
 		return proto.AssistScript{}, 0
 	}
 	b, next := sotProgress(e)
+	if next == 0 && b == 1 && nearSOT(e, sotStops[b][0], 30) && !w.now().Before(w.aiActors.nextSOTSignup) {
+		r := e.aiActor.resident
+		goal := aiWaypoint{x: 33, y: 56, radius: 1}
+		if (r.lastScript != sotDSignup || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotDSignup}) && (goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 64)) > 0) && w.residentSOTDeparture(e) {
+			return w.sotEntry(e), 5.5
+		}
+	}
 	if next <= 0 {
 		return proto.AssistScript{}, 0
+	}
+	if b == 1 && e.floor == fishingElderHouse {
+		if _, ok := w.residentSOTHomeExit(e, next); ok && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotHomeExit}) {
+			return proto.AssistScript{ID: sotHomeExit, Title: "萨岛环岛 · 休整后出门续走"}, 5.5
+		}
 	}
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
