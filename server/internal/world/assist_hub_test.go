@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -227,5 +228,74 @@ func TestShinkuHub(t *testing.T) {
 		if entry.FillGold != 23000 || len(entry.FillItems) != 3 {
 			t.Errorf("%s: %s %d %+v", target, entry.Reason, entry.FillGold, entry.FillItems)
 		}
+	}
+}
+
+func TestHekiseiHubLastSlot(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "lastslot", 1000, 60, 60)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	for _, tc := range []struct {
+		target              string
+		acceptAfterPurchase bool
+	}{
+		{hekiseiQuestID, false}, {caveCampaignID, false}, {caveCampaignID, true},
+	} {
+		target := tc.target
+		w.Do(func() {
+			e := w.players[id]
+			e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 90, 7500, -1, 1<<30
+			e.inv = &inventory{}
+			e.setEventDone(4)
+			for _, p := range caveCampaignPlans[:3] {
+				e.setEventDone(p.Event)
+			}
+			for i := data.EquipSlots; i < data.ItemSlots-1; i++ {
+				e.inv[i] = w.newItem(game.Items[1568])
+			}
+			shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
+			w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
+			// Keep confirmation, purchase and the progress change in one
+			// world call so the background tick cannot fly between them.
+			req := proto.AssistPlanReq{Parts: []string{target}, Action: "hub"}
+			var pre, confirmed proto.AssistPlanResult
+			w.assistHubRequest(e, req, nil, &pre)
+			if pre.Gap != "" || pre.Preview.GoldBudget != 7500 {
+				t.Errorf("%s preview: %+v", target, pre)
+				return
+			}
+			previous := e.pendingPlan
+			e.pendingPlan = nil
+			req.Action, req.PlanID = "confirm-hub", pre.Preview.ID
+			w.assistHubRequest(e, req, previous, &confirmed)
+			if !confirmed.Started {
+				t.Errorf("%s: %s", target, confirmed.Gap)
+				return
+			}
+			if tc.acceptAfterPurchase {
+				w.tickPlayerAssistTasks()
+				if _, item := w.playerHeldFeather(e, fishingVillage); item == nil || e.char.Gold != 0 {
+					t.Error("expected paid ticket before flight")
+					return
+				}
+				plan, _ := playerAssistPlan(hekiseiQuestID)
+				e.setEventNow(plan.Event)
+				w.tickPlayerAssistTasks()
+				_, item := w.playerHeldFeather(e, fishingVillage)
+				if e.floor != 1000 || item == nil || e.assistTask != nil || e.char.Gold != 0 {
+					t.Error("progress changed: must stop and keep ticket")
+				}
+				return
+			}
+			for range 6 {
+				w.tickPlayerAssistTasks()
+			}
+			_, ticket := w.playerHeldFeather(e, fishingVillage)
+			if e.floor != fishingVillage || e.char.Gold != 0 || ticket != nil || w.freeBagSlots(e) != 1 || e.assistTask != nil {
+				t.Errorf("%s floor=%d gold=%d ticket=%t free=%d", target, e.floor, e.char.Gold, ticket != nil, w.freeBagSlots(e))
+			}
+		})
 	}
 }

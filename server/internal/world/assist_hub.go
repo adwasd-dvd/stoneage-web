@@ -248,12 +248,22 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 		safe = w.caveHubEligible(e, q.target, q.leg)
 	}
 	if safe && q.item != 0 {
-		safe = !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor && w.needsAssistHub(e, q.target)
-		if _, item := w.playerHeldFeather(e, fishingVillage); item != nil {
+		safe = !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor
+		if slot, item := w.playerHeldFeather(e, fishingVillage); item != nil {
 			safe = safe && item.ID == q.item && (q.shop == 0 || t.boughtFeather)
+			// A newly bought return ticket may occupy the last slot. Only
+			// project its consumption for the cave check, never for warp safety.
+			if safe && t.boughtFeather && q.leg == hekiseiQuestID && item.count() == 1 && w.freeBagSlots(e) == 0 {
+				probe, bag := *e, *e.inv
+				bag[slot] = nil
+				probe.inv = &bag
+				safe = w.needsAssistHub(&probe, q.target)
+			} else {
+				safe = safe && w.needsAssistHub(e, q.target)
+			}
 		} else {
 			offer := w.playerFeatherOffer(e, fishingVillage)
-			safe = safe && q.shop != 0 && !t.boughtFeather && offer.shop != nil && offer.shop.id == q.shop && offer.good.def.ID == q.item && offer.good.price == q.price
+			safe = safe && w.needsAssistHub(e, q.target) && q.shop != 0 && !t.boughtFeather && offer.shop != nil && offer.shop.id == q.shop && offer.good.def.ID == q.item && offer.good.price == q.price
 		}
 	}
 	if !safe {
