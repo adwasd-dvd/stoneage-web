@@ -985,6 +985,72 @@ func TestProfessionScapegoatBattleCommandWithReferenceCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, slot := range []int{2, 12} {
+		for _, mp := range []int{4, 5} {
+			t.Run(fmt.Sprintf("slot%d/mp%d", slot, mp), func(t *testing.T) {
+				w, db, _ := setup(t)
+				c, cl := petOwner(t, w, db, "student", 80, 70)
+				leader, _ := petOwner(t, w, db, "leader", 80, 70)
+				ally, _ := petOwner(t, w, db, "ally", 80, 70)
+				peer, _ := petOwner(t, w, db, "peer", 80, 70)
+				id := int(c.ID)
+				w.Do(func() {
+					game := *w.game
+					game.ProfessionSkills = skills
+					w.game = &game
+					e := w.players[id]
+					e.char.Profession, e.char.MP = professionFighter, mp
+					e.char.ProfessionSkills = `[{"ID":34,"Proficiency":10000}]`
+					a, b, d := w.players[int(leader.ID)], w.players[int(ally.ID)], w.players[int(peer.ID)]
+					team := &party{slots: [partyMax]*entity{a, b, e}}
+					a.party, b.party, e.party = team, team, team
+					if slot == 12 {
+						a, d = d, a
+					}
+					if !w.startDuel(a, d) {
+						t.Error("could not start duel")
+					}
+				})
+				start, ok := find[*proto.BattleStart](cl.take())
+				if !ok || start.MySlot != slot || len(start.ProfessionSkills) != 1 ||
+					!start.ProfessionSkills[0].SelfTarget || start.ProfessionSkills[0].Mp != 5 ||
+					start.ProfessionSkills[0].Name != skills[34].Name {
+					t.Fatalf("unexpected skill or slot: %+v", start)
+				}
+				for _, other := range []int{int(leader.ID), int(ally.ID), int(peer.ID)} {
+					w.BattleCommand(other, "guard", -1, -1)
+				}
+				w.BattleCommand(id, "profession", slot, 0)
+				messages := cl.take()
+				turn, ok := find[*proto.BattleTurn](messages)
+				if !ok || turn.Self == nil {
+					t.Fatal("missing duel turn")
+				}
+				wantMP, wantEvents := 0, 1
+				if mp == 4 {
+					wantMP, wantEvents = 4, 0
+					if !slices.ContainsFunc(messages, func(m proto.Message) bool {
+						msg, ok := m.(*proto.ChatMsg)
+						return ok && msg.Text == "气力不足，无法使用职业技能。"
+					}) {
+						t.Error("missing insufficient MP warning")
+					}
+				}
+				count := 0
+				for _, event := range turn.Events {
+					if event.Kind == "stat" && event.Stat == 39 {
+						count++
+						if event.Actor != slot || event.Target != slot || event.StatVal != -10 {
+							t.Errorf("unexpected defense warning: %+v", event)
+						}
+					}
+				}
+				if count != wantEvents || turn.Self.Mp != wantMP {
+					t.Fatalf("defense events=%d MP=%d, want %d and %d", count, turn.Self.Mp, wantEvents, wantMP)
+				}
+			})
+		}
+	}
 	w, db, _ := setup(t)
 	c, cl := petOwner(t, w, db, "scapegoat student", 80, 70)
 	id := int(c.ID)

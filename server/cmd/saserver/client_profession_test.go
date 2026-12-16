@@ -198,6 +198,30 @@ const sent = [];
 battle.offButtons();
 battle.host = {send: (...args) => sent.push(args)};
 battle.afterPlayer = (kind) => sent.push(kind);
+// Profession 34 (舍已为友) submits the acting slot directly on either side.
+for (const me of [2, 12]) {
+  const actor = {mp: 4};
+  const commands = [];
+  const guard = {
+    me, fighters: new Map([[me, actor]]), offButtons: battle.offButtons,
+    professionSkills: [{slot: 0, name: "舍已为友", mp: 5, selfTarget: true}],
+    host: {send: (...args) => commands.push(args)},
+    afterPlayer: kind => commands.push(kind)
+  };
+  guard.offButtons();
+  hit = "battle-profession";
+  professionMenu(guard, ui, {});
+  hit = "profession-pick-0";
+  professionMenu(guard, ui, {});
+  assert.deepEqual(commands, []);
+  assert.equal(guard.professionPage, 0);
+  assert.equal(guard.professionPick, null);
+  actor.mp = 5;
+  professionMenu(guard, ui, {});
+  assert.deepEqual(commands, [["profession", me, 0], "profession"]);
+  assert.equal(guard.selecting, false);
+}
+hit = "battle-profession";
 battle.professionSkills = [{slot: 4, name: "能量聚集", mp: 10, selfTarget: true}];
 f.mp = 20;
 professionMenu(battle, ui, {});
