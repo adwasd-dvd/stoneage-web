@@ -173,6 +173,11 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 	if w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
 		return false
 	}
+	// The Qika walk keeps its feather. Reserve its slot before checkout
+	// so that the normal two-slot departure check still passes afterwards.
+	if program.ID == airlineFishPrepared && w.contractItemCount(e, activities.ContractItem{Name: "feather:3400"}) == 0 {
+		free++
+	}
 	hp, mp := w.maxHPMP(e)
 	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < free) {
 		return false

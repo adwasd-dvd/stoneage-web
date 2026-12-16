@@ -205,7 +205,11 @@ type residentActivityReturn struct {
 func (w *World) bookVillageScriptReturn(e *entity, p *activities.Script, remedies []residentScriptRemedy) {
 	r := e.aiActor.resident
 	run := r.sharedAssist
-	if run == nil || run.care != careSupply || run.afterSupply != nil || r.circuit == nil || e.floor != r.circuit.villageFloor || len(remedies) == 0 {
+	if run == nil || run.care != careSupply || run.afterSupply != nil || r.circuit == nil || len(remedies) == 0 {
+		return
+	}
+	// Visiting Qika residents buy at the departure counter itself.
+	if e.floor != r.circuit.villageFloor && !(p.ID == airlineFishPrepared && e.floor == 3400 && len(remedies) == 1 && remedies[0].npc != nil && remedies[0].npc.floor == e.floor) {
 		return
 	}
 	for _, line := range remedies {

@@ -677,6 +677,7 @@ const garunaWalks = new Map([
   ["s2-010c8eb04de3-p340", "邦恩达鲁到帕鲁"],
   ["s2-010c8eb04de3-p441", "帕鲁到邦恩达鲁"]
 ]);
+const preparedFish = "airline-fish-prepared";
 const airlineFish = new Map([
   ["s2-9e9e6aa16234", "奇喀喀"],
   ["s2-a8e86cb82e2b-walk828", "萨村"],
@@ -726,6 +727,7 @@ function classicWalkLabel(id) {
   if (id === "s2-b8d9ced18240-p590") return "萨顿家秘药 · ⑥ 五层找疾风的咪雅";
   if (id === "s2-92a7e1c2a66c") return "龙洞任务 · 任选一件 · 刚气龙换龙之枪";
   if (id === "s2-cba73505bdcd") return "超特级矿证书 · ③ 三层入口到落石";
+  if (id === preparedFish) return "金飞捉鱼 · 奇喀喀备羽毛去捉鱼点";
   if (airlineFish.has(id)) return "金飞捉鱼 · " + airlineFish.get(id) + "到捉鱼点";
   if (garunaWalks.has(id)) return "加鲁娜矿石 · " + garunaWalks.get(id);
   const gate = banditGates.get(id);
@@ -811,7 +813,7 @@ const taskGroups = [
     prep: ["quest:forestry-permit", "quest:hero-kamei-pole"],
     hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
   // Keep handoffs in story order, even if a later route is closer.
-  { title: "金飞航空", handoff: "airline", ordered: true, routes: [
+  { title: "金飞航空", handoff: "airline", ordered: true, prep: [preparedFish], routes: [
     ...airlineFish.keys(), "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
     "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
     hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
@@ -919,7 +921,8 @@ export function taskChoices(catalog, handoffs = []) {
     const label = group.rewards?.some(id => choices.has(id)) ? group.title + "（三选一）" : target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
-    const fishStarts = group.handoff === "airline" ? [...choices.keys()].filter(id => airlineFish.has(id)).map(id => airlineFish.get(id)) : [];
+    const fishStarts = group.handoff === "airline" ? [...choices.keys()]
+      .map(id => id === preparedFish ? "奇喀喀" : airlineFish.get(id)).filter(Boolean) : [];
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
     const walk = group.walks?.find(([step, id, title]) => choices.has(step) && choices.has(id) &&
@@ -934,7 +937,11 @@ export function taskChoices(catalog, handoffs = []) {
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
-      ? "捉鱼可从" + fishStarts.join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
+      ? "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
+        (choices.has(preparedFish) ? "奇喀喀备羽毛路线缺少时可花 2000 石币补一根，已有单人或集体羽毛就跳过。" : "") +
+        (fishStarts.includes("奇喀喀") ? "奇喀喀外有 15–17 级克邦凯斯和邦恩吉。" : "") +
+        (fishStarts.some(v => v !== "奇喀喀") ? "洞内有 18–22 级加克拉和加格。" : "") +
+        "卡坦只收恰好 25 级的鱼。" +
         (fishStarts.length === choices.size ? "" : "航空委托：" + progress)
       : progress;
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
