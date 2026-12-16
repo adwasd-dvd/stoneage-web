@@ -1,9 +1,11 @@
 package world
 
 import (
+	"fmt"
 	"testing"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 func TestResidentAbuKeepsOneUsableBackupWhileLoyaltyRecovers(t *testing.T) {
@@ -164,5 +166,54 @@ func TestResidentAbuBackupLoyaltyCutoffs(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic in loyalty cutoff test")
+	}
+}
+
+func TestResidentAbuBackupFeedsBeforeBattle(t *testing.T) {
+	for _, tc := range []struct{ charm, loyalty int }{{17, 20}, {37, 44}, {38, 45}} {
+		t.Run(fmt.Sprintf("loyalty%d", tc.loyalty), func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 10006, 25, 50)
+				e.char.Level, e.char.Charm, e.char.HP = 55, tc.charm, -1
+				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
+				e.inv = &inventory{}
+				e.pets = &petBag{Battle: -1, Ride: -1}
+				foe := enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0))
+				pet := petFromFighter(foe, e.char.ID)
+				if got := w.petLoyalty(e, pet); got != tc.loyalty || !w.residentBackupProspectFits(e, pet, 0) {
+					t.Errorf("expected eligible first recruit at loyalty %d, got %d", tc.loyalty, got)
+					return
+				}
+				// Start after recruitment with one serving already in the bag.
+				e.pets.Pets[0], e.pets.Battle = pet, 0
+				food := game.Items[1598] // 安抚之素 (忠30)
+				if residentPetFoodLoyalty(food) != 30 {
+					t.Error("missing native loyalty food 1598")
+					return
+				}
+				e.inv[data.EquipSlots] = w.newItem(food)
+				if !w.stepResidentPetCare(e) || e.inv[data.EquipSlots] != nil {
+					t.Error("did not consume the carried pet food")
+					return
+				}
+				after := w.petLoyalty(e, pet)
+				if after < residentReliableBackupLoyalty || after <= tc.loyalty || w.residentNeedsReplacementPet(e) {
+					t.Errorf("loyalty %d -> %d, replacement needed = %t", tc.loyalty, after, w.residentNeedsReplacementPet(e))
+				}
+				w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+				if e.fight == nil || e.fight.pet != 0 || e.pets.Pets[0] != pet {
+					t.Error("fed recruit did not join the battle")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic during backup care")
+			}
+		})
 	}
 }
