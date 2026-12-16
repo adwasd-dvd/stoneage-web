@@ -366,12 +366,23 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		expiry := revisionVerified.Add(experienceScriptLifetime)
 		w.now = func() time.Time { return expiry.Add(-time.Nanosecond) }
-		if !w.experienceScriptUsable(revised) {
-			t.Fatal("revision expired before its deadline")
+		// The player opens the quote just before expiry and confirms at
+		// the deadline. Only resident preparation may fall back to supply.
+		human.inv = &inventory{}
+		humanGold = human.char.Gold
+		if task, reply := w.startAssistTask(human, proto.AssistTaskControl{ID: command.ID}); task != nil || reply.Reason != assistReasonConfirmation {
+			t.Fatalf("expected a confirmation prompt just before expiry: %+v", reply)
 		}
 		w.now = func() time.Time { return expiry }
-		if w.experienceScriptUsable(revised) {
-			t.Fatal("expired evidence stayed eligible")
+		entry := w.experienceScriptEntry(human, revised)
+		if entry.Reason == "" {
+			t.Fatal("expired revision still offered to the player")
+		}
+		if task, reply := w.startAssistTask(human, command); task != nil || reply.Reason != assistReasonUnavailable || reply.Detail != entry.Reason {
+			t.Fatalf("expected the panel's expiry reason on confirmation: %+v", reply)
+		}
+		if human.assistTask != nil || human.char.Gold != humanGold || w.countItem(human, spec.Item) != 0 || w.experienceUsage != want || revised.failures != 0 {
+			t.Fatal("expired player confirmation started supply, moved funds or items, or changed lesson feedback")
 		}
 		e.inv = &inventory{}
 		residentGold = e.char.Gold
