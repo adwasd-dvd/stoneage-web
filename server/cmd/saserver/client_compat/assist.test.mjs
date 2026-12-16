@@ -3219,6 +3219,16 @@ test("the zoo gardener exchange is optional and requires both ingredients", t =>
   assist.host.controlTask = cmd => sent.push(cmd);
   let yes = false;
   const prompts = withConfirm(t, () => yes);
+  const blocked = { ...row, reason: "缺柯奥产的红萝卜（12093）", progress: "园丁兑换 · 准备条件" };
+  assert.ok(catalogListed(blocked, false));
+  const old = globalThis.alert;
+  const warnings = [];
+  globalThis.alert = text => warnings.push(text);
+  t.after(() => { globalThis.alert = old; });
+  assist.prepareTarget(blocked);
+  assert.match(warnings.at(-1), /12093/);
+  assert.equal(prompts.length, 0);
+  assert.equal(sent.length, 0);
   assist.startNative(row);
   assert.equal(sent.length, 0);
   assert.match(prompts.at(-1), /19703.*12093/);

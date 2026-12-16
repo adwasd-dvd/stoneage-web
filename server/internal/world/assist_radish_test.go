@@ -325,7 +325,13 @@ func TestEdenRadishTrade(t *testing.T) {
 					t.Error("missing red accepted")
 					return
 				}
+				if entry := w.radishTradeEntry(e); entry.Progress == "" || !strings.Contains(entry.Reason, "12093") || !strings.Contains(entry.Reason, "59,49") {
+					t.Errorf("missing red shop hint: %+v", entry)
+				}
 				put(2, 12093)
+				if entry := w.radishTradeEntry(e); entry.Reason != "" || entry.Progress != "" {
+					t.Errorf("ready status stale: %+v", entry)
+				}
 				for _, id := range []int{19702, 19703, 12093, 19704, 19715} {
 					put(3, id)
 					if task, _ := w.startAssistTask(e, cmd); task != nil {
