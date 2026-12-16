@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	jot                     *jotRun
 	lastProtection          bool
 	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
@@ -362,12 +363,27 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		care = careScriptKind(command.ID)
 		experience = w.experienceScriptByID(command.ID)
 	}
-	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
+	if !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot, training)}
+	if jot {
+		a, r := w.jotEntry(e)
+		if a.ID != command.ID || a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "请重新核对分线："+a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认任务石及羽毛消耗")
+		}
+		if a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
+			return nil, task.rejectStart(e, assistReasonBudget, "请确认羽毛补货预算")
+		}
+		task.plan = activities.Plan{ID: a.ID[len(playerQuestPrefix):], Title: a.Title, EscapeWild: true, Solo: true}
+		task.jot, task.goldRemaining = &r, a.GoldBudget
+	}
 	if heroCampaign {
 		entry := w.playerHeroCampaignEntry(e)
 		switch {
@@ -752,12 +768,16 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.jot != nil {
+		w.stepJOT(e, task)
 		return
 	}
 	if task.capture != nil {
