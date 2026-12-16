@@ -248,10 +248,7 @@ func (w *World) stepGoayaMail(e *entity, t *playerAssistTask) {
 	}
 	t.sendStatus(e, "running", [...]string{"", "一层领信", "四层取月光花", "六层交花和信", "再次与乌力美交谈取回信", "回一层交回信"}[p], false)
 	i := [...]int{0, 0, 1, 2, 2, 0}[p]
-	return w.mailContact(mailStops[i])
-}
-
-func (w *World) mailContact(s mailStop) *entity {
+	s := mailStops[i]
 	if e.floor != s.floor {
 		j := 0
 		if e.floor > s.floor {
