@@ -393,20 +393,27 @@ func checkCaptureStorageSelection(t *testing.T, w *World, e *entity, turtle *act
 }
 
 func TestCaptureStorageFullTick(t *testing.T) {
+	// Ranking can record skipped scripts. Keep those side effects out of
+	// the resident that takes the native step.
+	var first, rival residentBid
+	testCaptureStorageHunt(t, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		w.chooseResidentIntent(e)
+		ranking := e.aiActor.resident.intent.Ranking
+		if ranking == nil {
+			t.Fatal("missing full catalog ranking")
+		}
+		first, rival = ranking[0], ranking[1]
+		if first.Goal != "quest" || first.Quest != "adult-rite" || first.Script == "" ||
+			rival.Goal != "script" || rival.Script != "s2-032faac2d882" {
+			t.Fatalf("unexpected full catalog ranking: %+v", ranking)
+		}
+	})
 	testCaptureStorageHunt(t, func(t *testing.T, w *World, e *entity, turtle *activities.Script) {
 		r := e.aiActor.resident
 		if r.intent.Goal != "" || r.script != nil || r.captureStorage != nil || e.pets.free() >= 0 {
 			t.Fatal("expected a full roster without an assigned goal")
 		}
 		gold, roster, pool := e.char.Gold, e.pets.Pets, len(e.pets.Pool)
-		// Read the full catalog without assigning an intent. The native rite
-		// runs before the general selector for this level-100 resident.
-		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
-		first := ranking[0]
-		if first.Goal != "quest" || first.Quest != "adult-rite" || first.Script == "" ||
-			ranking[1].Goal != "script" || ranking[1].Script != "s2-032faac2d882" {
-			t.Fatalf("unexpected full catalog ranking: %+v", ranking)
-		}
 		x, y := e.x, e.y
 		w.stepAIResident(e)
 		w.observeResidentWorkLedger(e)
@@ -419,7 +426,7 @@ func TestCaptureStorageFullTick(t *testing.T) {
 		if r.workLedger == nil {
 			t.Fatal("missing work ledger")
 		}
-		for _, id := range []string{turtle.ID, ranking[1].Script} {
+		for _, id := range []string{turtle.ID, rival.Script} {
 			if _, ok := r.scriptExperience[id]; ok {
 				t.Errorf("losing hunt %s gained script experience", id)
 			}
