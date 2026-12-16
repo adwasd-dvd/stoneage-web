@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"strings"
 
 	"sa/server/internal/battle"
@@ -172,23 +173,74 @@ func (w *World) exGetPet(p *entity, spec string, mode int) bool {
 	if p.pets.free() < 0 {
 		return false
 	}
-	ids := strings.Split(spec, ",")
-	en := w.game.Battle.Enemies[data.Atoi(ids[w.rnd.IntN(len(ids))])]
-	if en == nil {
+	pet := w.exDrawPet(spec)
+	if pet == nil {
 		return false
 	}
-	pet := w.petFromEnemy(en)
+	w.exReceivePet(p, pet, mode == 0)
+	w.petsChanged(p)
+	return true
+}
+
+// Validate the actual draw before surrendering any pets. Never reroll a
+// missing definition or treat a malformed token as enemy zero.
+func (w *World) exDrawPet(spec string) *Pet {
+	ids := strings.Split(spec, ",")
+	// ler7.arg uses GetPet:2515*1. NPC_EventAddPet takes one pet
+	// from the leading enemy number, even with that quantity suffix.
+	token := strings.TrimSpace(ids[w.rnd.IntN(len(ids))])
+	id, err := strconv.Atoi(strings.TrimSuffix(token, "*1"))
+	if err != nil {
+		return nil
+	}
+	en := w.game.Battle.Enemies[id]
+	if en == nil || w.game.Battle.Temps[en.TempNo] == nil || en.LvMin < 0 || en.LvMax < en.LvMin {
+		return nil
+	}
+	return w.petFromEnemy(en)
+}
+
+func (w *World) exReceivePet(p *entity, pet *Pet, event bool) {
 	pet.bindMarefiaOwner(p.char.ID)
-	pet.EventPet = mode == 0
+	pet.EventPet = event
 	w.addPet(p, pet)
 	w.recordResidentPetAcquisition(p, pet, "NPC 领宠", "领取 "+pet.Name)
 	w.sysMsg(p, "拿到"+pet.Name+"。", colorWhite)
-	if mode == 1 {
-		// exAcceptDel still holds the proof item. Its final itemsChanged
-		// persists the pet together with the payment and remaining rewards.
+}
+
+// NPC_AcceptDel removes the selected pets before filling the first free
+// slot. A full roster can therefore still trade a pet for another one.
+func (w *World) exAcceptPets(p, n *entity, st exState, b, group string) bool {
+	var slots []int
+	if spec, del := data.ArgField(b, "DelPet"); del {
+		var ok bool
+		slots, ok = exPetSlots(p, n, b, spec, group)
+		if !ok || p.fight != nil {
+			return false
+		}
+	}
+	var reward *Pet
+	if spec, get := data.ArgField(b, "GetPet"); get {
+		if len(slots) == 0 && p.pets.free() < 0 {
+			w.exMsgDisp(p, n, exPetFull, st)
+			return false
+		}
+		reward = w.exDrawPet(spec)
+		if reward == nil {
+			const msg = "本次奖励宠物资料无效，未进行交换。"
+			p.refuseResidentNPC(msg)
+			w.sysMsg(p, msg, colorYellow)
+			return false
+		}
+	}
+	for _, slot := range slots {
+		w.giveUpPet(p, slot)
+	}
+	if reward != nil {
+		w.exReceivePet(p, reward, false)
+	}
+	if reward != nil || len(slots) > 0 {
 		w.publishPets(p)
-	} else {
-		w.petsChanged(p)
 	}
 	return true
 }
