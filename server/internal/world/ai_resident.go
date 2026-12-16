@@ -919,6 +919,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				if v <= 0 || a.ID != bid.Quest {
 					return false
 				}
+				if route == sotDMine {
+					return w.startResidentSharedAssist(e, route, a.Title)
+				}
 				w.assignResidentScript(e, route)
 				return e.aiActor.resident.script != nil && e.aiActor.resident.script.entryID == route
 			}

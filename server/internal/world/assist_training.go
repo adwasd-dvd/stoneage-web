@@ -329,6 +329,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", sotDStoneHint)
 		return
 	}
+	if d.program != nil && d.program.ID == sotDMine && e.floor != 10601 && !w.sotMineReady(e) {
+		w.finishPlayerAssistTask(e, "stopped", "请单人核对矿工免费入口")
+		return
+	}
 	if t.hub != nil && w.checkAssistHub(e, t) {
 		return
 	}

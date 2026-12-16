@@ -144,6 +144,9 @@ func TestSOTDAutonomous(t *testing.T) {
 			if !nearSOT(e, sotStops[1][5], 1) || next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
 				t.Fatal("reload")
 			}
+			if mode == "flight" {
+				continueSOTSixth(t, next, e, path)
+			}
 		})
 	}
 }
