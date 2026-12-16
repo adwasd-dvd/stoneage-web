@@ -45,6 +45,15 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case task.jot != nil:
+		// The player authorized the sequence of stones, not just the first ID.
+		// Narrow the saved confirmation to the held stone and remaining flights.
+		entry, run := w.jotEntry(e)
+		if entry.ID != id || run.next != task.jot.next || entry.GoldBudget > task.goldRemaining {
+			return nil
+		}
+		step, stepTitle = run.next+1, task.detail
+		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
 		if t := task.training; t.strictOrder && (len(t.chain) > 1 || routeNeedsPlayer(t.destination.script)) {
@@ -207,6 +216,16 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == jotA || cp.Program == jotB {
+		// No proof and the signup stone share a material prompt. Never let
+		// loss of the stone turn a saved trip into another signup.
+		_, next := jotProgress(e)
+		if cp.Program != cp.Assist.Command.ID || next < 0 || cp.Step != next+1 {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛任务石已改变，请重新核对任务进度"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if _, ok := villageCrossings[cp.Assist.Command.ID]; ok {
 		task, outcome = w.restartVillageCrossing(e, cp)
 	} else {

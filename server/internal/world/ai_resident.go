@@ -882,6 +882,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if bid.Quest == jotA || bid.Quest == jotB {
+			return w.startResidentJOT(e, bid.Quest)
+		}
 		if bid.Quest == marlonQuest {
 			if e.floor != 3400 && e.floor != 3412 {
 				return w.beginMarlonDeparture(e)

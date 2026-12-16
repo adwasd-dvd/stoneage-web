@@ -325,6 +325,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuest = residentChoice{"quest", "奇喀喀附近有马伦委托，捕获专用宠换属性葡萄", value}
 		}
 	}
+	if entry, value := w.residentJOT(e); value > bestQuest.value {
+		bestQuestID = entry.ID
+		bestQuest = residentChoice{"quest", entry.Title + "，沿途答题换宠物和物品", value}
+	}
 	if bestQuest.value > 0 {
 		choices = append(choices, bestQuest)
 	}
