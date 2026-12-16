@@ -45,6 +45,13 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == radishID:
+		stepTitle = task.detail
+		if task.radishPicked {
+			step = 3
+		} else if w.hasItem(e, gardenerShovel) {
+			step = 2
+		}
 	case task.jot != nil:
 		// The player authorized the sequence of stones, not just the first ID.
 		// Narrow the saved confirmation to the held stone and remaining flights.
@@ -216,6 +223,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == radishID {
+		if cp.Assist.Command.ID != radishID || cp.Step < 1 || cp.Step > 3 || cp.Step == 3 && !w.hasWhiteRadish(e) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "白萝卜或断点已变化，请重新核对任务进度"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == jotA || cp.Program == jotB {
 		// No proof and the signup stone share a material prompt. Never let
 		// loss of the stone turn a saved trip into another signup.

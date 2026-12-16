@@ -47,10 +47,12 @@ func (w *World) radishGap(e *entity) string {
 	return ""
 }
 
+func (w *World) hasWhiteRadish(e *entity) bool { return w.hasItem(e, 19702) || w.hasItem(e, 19703) }
+
 func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
 	if t.radishPicked {
-		if e.floor != 7000 || e.party != nil || (!w.hasItem(e, 19702) && !w.hasItem(e, 19703)) {
+		if e.floor != 7000 || e.party != nil || !w.hasWhiteRadish(e) {
 			stop("已挖取，位置或物品发生变化，请手动确认")
 			return
 		}
@@ -118,7 +120,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		}
 		return
 	}
-	if w.hasItem(e, 19702) || w.hasItem(e, 19703) {
+	if w.hasWhiteRadish(e) {
 		t.radishPicked = true
 		return
 	}

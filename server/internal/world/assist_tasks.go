@@ -374,7 +374,12 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot || radish, training)}
 	if radish {
 		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
-		if reason := w.radishGap(e); reason != "" {
+		if cp := e.assistOffer; cp != nil && cp.Program == radishID && cp.Step == 3 {
+			if !w.hasWhiteRadish(e) || e.floor != 7000 || e.party != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "请携带白萝卜单人回到伊甸园")
+			}
+			task.radishPicked = true
+		} else if reason := w.radishGap(e); reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
 		}
 	}

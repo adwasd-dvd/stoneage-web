@@ -2,10 +2,11 @@ package world
 
 import (
 	"fmt"
-	"sa/server/internal/activities"
-	"sa/server/internal/proto"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
 )
 
 func TestEdenRadish(t *testing.T) {
@@ -65,6 +66,7 @@ func TestEdenRadish(t *testing.T) {
 						return
 					}
 					task := e.assistTask
+					resumed := false
 					for i := 0; i < 500 && task.state == "running"; i++ {
 						now = now.Add(time.Second)
 						if i == 2 {
@@ -74,7 +76,25 @@ func TestEdenRadish(t *testing.T) {
 						w.advanceAssistTask(e, task)
 						if ai {
 							w.stepResidentSharedAssist(e)
+						} else if !resumed && task.radishPicked {
+							cp := w.assistTaskCheckpoint(e, task)
+							if cp == nil || cp.Step != 3 {
+								t.Error("return checkpoint missing")
+								return
+							}
+							w.finishPlayerAssistTask(e, "stopped", "test reconnect")
+							e.assistOffer = cp
+							w.resumeAssistCheckpoint(e)
+							task = e.assistTask
+							if task == nil || !task.radishPicked {
+								t.Error("did not resume return")
+								return
+							}
+							resumed = true
 						}
+					}
+					if !ai && !resumed {
+						t.Error("return not exercised")
 					}
 					if max(abs(e.x-gardener.x), abs(e.y-gardener.y)) > 1 || gardener.x != at[0] || task.state != "done" || w.countItem(e, gardenerShovel) != 1 || w.countItem(e, 19702)+w.countItem(e, 19703) != 1 || e.char.Gold != gold || e.window != nil {
 						t.Errorf("at %d,%d result %+v shovel %d", e.x, e.y, task.result(), w.countItem(e, gardenerShovel))
