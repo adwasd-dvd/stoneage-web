@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	radishPicked            bool
 	jot                     *jotRun
 	lastProtection          bool
 	experienceScript        *experienceScript

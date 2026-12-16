@@ -16,8 +16,8 @@ const (
 
 func radishEntry() proto.AssistScript {
 	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
-		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次就停，保留铲子和萝卜。",
-		Steps:   []string{"缺铲子时找园丁（171,72）借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定"}}
+		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。",
+		Steps:   []string{"缺铲子时按园丁当前位置借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定", "返回园丁身边，自行决定是否对话"}}
 }
 
 // Mirrors the shovel and white radish branches of event83_2a and event83_9.
@@ -49,7 +49,12 @@ func (w *World) radishGap(e *entity) string {
 
 func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
-	if reason := w.radishGap(e); reason != "" {
+	if t.radishPicked {
+		if e.floor != 7000 || e.party != nil || (!w.hasItem(e, 19702) && !w.hasItem(e, 19703)) {
+			stop("已挖取，位置或物品发生变化，请手动确认")
+			return
+		}
+	} else if reason := w.radishGap(e); reason != "" {
 		stop(reason)
 		return
 	}
@@ -58,10 +63,19 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	keyword, detail := "", "前往菜地挖一根白萝卜"
 	// Pin the reviewed argument files so a different exchange cannot be accepted.
 	digest := "62437515c87db6f587391940a09b24d2d46463fa9087bb23384231f19bc4db29"
-	if borrow {
-		route.At, route.NPC = activities.Point{171, 72}, "add80/eden1/zoo2/event83_2a"
+	if borrow || t.radishPicked {
+		route.Mobile, route.NPC = true, "add80/eden1/zoo2/event83_2a"
 		keyword, detail = "铲子", "前往园丁处借伯特的铲子"
 		digest = "5ea519176b071aca714ab2c904f1f8e2d06357fd8e904e3933cf340cf7855314"
+	}
+	n := w.residentActivityNPC(route)
+	if n == nil {
+		stop("未找到园丁或白萝卜，请核对任务位置")
+		return
+	}
+	route.At = activities.Point{n.x, n.y}
+	if t.radishPicked {
+		detail = "已挖到白萝卜，返回园丁身边"
 	}
 	t.sendStatus(e, "running", detail, false)
 	goal := aiWaypoint{x: route.At[0], y: route.At[1], radius: 1}
@@ -69,11 +83,11 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		w.walkPlayerAssistRoute(e, t, route, goal)
 		return
 	}
-	n := w.residentActivityNPC(route)
-	var actual string
-	if n != nil {
-		actual = fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
+	if t.radishPicked {
+		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，铲子和白萝卜均已保留。请自行决定是否对话。")
+		return
 	}
+	actual := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
 	// The original table differs from the packaged gardener only in AcceptMsg text.
 	if actual != digest && !(borrow && actual == "05b3e3d0456e09d74f2d82f50281b7917de494f9f5fb499bcd81a3df75e7fa29") {
 		stop("园丁或白萝卜的任务配置有变化，请手动确认")
@@ -105,7 +119,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	if w.hasItem(e, 19702) || w.hasItem(e, 19703) {
-		w.finishPlayerAssistTask(e, "done", "已挖到一根白萝卜，铲子和萝卜已保留。请找园丁鉴定。")
+		t.radishPicked = true
 		return
 	}
 	stop("没有取得白萝卜，请检查菜地和任务进度")

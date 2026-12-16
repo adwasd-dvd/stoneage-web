@@ -1,8 +1,8 @@
 package world
 
 import (
-	"crypto/sha256"
 	"fmt"
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 	"testing"
 	"time"
@@ -27,11 +27,13 @@ func TestEdenRadish(t *testing.T) {
 						w.EnableAIResidentExpeditions()
 						e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 7000, at[0], at[1])
 					}
-					for _, n := range w.floors[7000] {
-						if n.npc != nil && ((n.x == 171 && n.y == 72) || (n.x == 176 && n.y == 73)) {
-							t.Logf("%v %v %x", n.npc.Function, n.npc.Args, sha256.Sum256([]byte(n.npc.Arg)))
-						}
+					gardener := w.residentActivityNPC(activities.Route{Floor: 7000, Action: "exchange", Mobile: true, NPC: "add80/eden1/zoo2/event83_2a"})
+					if gardener == nil {
+						t.Error("missing gardener")
+						return
 					}
+					// Another player can move the gardener while we walk.
+					gardener.evWarp = map[int]int{134: 1, 184: 2, 146: 3, 186: 4}[at[0]]
 					w.Rules.EncounterRate = 0
 					e.char.Level = 95
 					e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -65,13 +67,16 @@ func TestEdenRadish(t *testing.T) {
 					task := e.assistTask
 					for i := 0; i < 500 && task.state == "running"; i++ {
 						now = now.Add(time.Second)
+						if i == 2 {
+							w.exWarpNpc(gardener, gardener.npc.Arg)
+						}
 						e.stepTokens = 2
 						w.advanceAssistTask(e, task)
 						if ai {
 							w.stepResidentSharedAssist(e)
 						}
 					}
-					if task.state != "done" || w.countItem(e, gardenerShovel) != 1 || w.countItem(e, 19702)+w.countItem(e, 19703) != 1 || e.char.Gold != gold || e.window != nil {
+					if max(abs(e.x-gardener.x), abs(e.y-gardener.y)) > 1 || gardener.x != at[0] || task.state != "done" || w.countItem(e, gardenerShovel) != 1 || w.countItem(e, 19702)+w.countItem(e, 19703) != 1 || e.char.Gold != gold || e.window != nil {
 						t.Errorf("at %d,%d result %+v shovel %d", e.x, e.y, task.result(), w.countItem(e, gardenerShovel))
 						return
 					}

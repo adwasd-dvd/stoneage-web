@@ -69,7 +69,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry := w.playerTrainingEntry(e, route)
 				if ref == "s2-77647c455111" {
 					entry.Title = "伊甸园 · 旧路线到（146,142）"
-					entry.Purpose = "仅带路，此处没有园丁。挖白萝卜请选「动物园 · 借铲子挖一次白萝卜」。"
+					entry.Purpose = "仅带路，园丁会移动。挖白萝卜请选「动物园 · 借铲子挖一次白萝卜」。"
 				}
 				if entry.Folder == "" {
 					entry.Folder = script.Folder
