@@ -3310,6 +3310,7 @@ test("Goaya mail confirms only remaining deliveries and leaves the pet goal inde
   const mail = groups.find(g => g.title === "哥亚山送信");
   assert.equal(mail.target, id);
   assert.match(mail.hint, /贝壳保留/);
+  assert.match(mail.hint, /卡鲁它那村.*留两格.*补一枚，留三格.*领两枚，留四格/);
   assert.equal(mail.choices.get(rows[2].id), "带路");
   assert.equal(groups.find(g => g.title === "哥亚山领宠").target, "quest:goaya");
   const { assist } = harness();

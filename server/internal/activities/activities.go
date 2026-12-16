@@ -190,7 +190,7 @@ func (p Plan) Next(s State) (Step, bool) {
 				return Step{}, false
 			}
 		}
-		if !route.allowsStart(s.At) {
+		if !route.AllowsStart(s.At) {
 			return Step{}, false
 		}
 		step := Step{Plan: p.Title, PlanID: p.ID, Task: stage.Title, Phase: stage.Phase, DialogueType: stage.DialogueType, DialogueEvent: stage.DialogueEvent,
@@ -298,7 +298,8 @@ func (r Requirement) hasAnySavePoint(s State) bool {
 	})
 }
 
-func (r Route) allowsStart(at Point) bool {
+// AllowsStart checks the route start radius against its checkpoints and destination.
+func (r Route) AllowsStart(at Point) bool {
 	return r.StartRadius <= 0 || distance(r.At, at) <= r.StartRadius ||
 		slices.ContainsFunc(r.Checkpoints, func(point Point) bool { return distance(point, at) <= r.StartRadius })
 }
@@ -324,7 +325,7 @@ func nextRoute(s State, destination int, stage, shared []Route) (Route, bool) {
 				if route.Floor != at.floor || seen[next] || i > 0 && route.FromSide != at.side {
 					continue
 				}
-				if i == 0 && (!route.allowsStart(s.At) ||
+				if i == 0 && (!route.AllowsStart(s.At) ||
 					route.FromSide != 0 && (s.ReachesExit == nil || !s.ReachesExit(route))) {
 					continue
 				}

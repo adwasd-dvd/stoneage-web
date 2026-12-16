@@ -819,7 +819,7 @@ const taskGroups = [
   { title: "哥亚山领宠", main: "quest:goaya", approach: goayaAccess, ordered: true,
     hint: "领宠任务需 10 级，留一个宠物空位。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
   { title: "哥亚山送信", main: "quest:goaya-mail", aliases: "哥亚山送花", ordered: true, approach: [...goayaAccess, ...goayaMail.keys()],
-    mainHint: "单人带不可思议的贝壳到哥亚山，留两格背包。选目标可领信、取月光花、送给乌力美，再对话一次取回信，回一层换红玉的手环。贝壳保留。单选带路只走所选路段。",
+    mainHint: "单人可从卡鲁它那村出发。首次领信前，已有不可思议的贝壳留两格背包。缺贝壳时，领宠任务已完成可补一枚，留三格。已接未完成可领两枚，留四格。选目标可领信、取月光花、送给乌力美，再对话一次取回信，回一层换红玉的手环。贝壳保留。单选带路只走所选路段。",
     hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，找乌力美交花和信，再对话一次取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
   { title: "强恩一族", main: "quest:jan-family", aliases: "阿鲁姆山", ordered: true,
     approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
