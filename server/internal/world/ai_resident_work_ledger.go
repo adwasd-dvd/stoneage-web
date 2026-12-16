@@ -276,14 +276,34 @@ func (a *aiActorRoster) pendingResumes() uint64 {
 
 // Only freight dispatched for a selected, underfunded script participates.
 // Counters are process-local events, not a cohort or a completion rate.
-// A purchase requires the exact resume on the supply line, so independent
+// SettledAtTarget describes the ending balance, not the sole source of income.
+// A purchase requires the exact resume at checkout, so independent
 // spending and orders restored without that link are deliberately excluded.
 type residentFreightFundingStats struct {
 	Started             uint64 `json:"started"`
-	Funded              uint64 `json:"funded"`
+	SettledAtTarget     uint64 `json:"settled_at_target"`
 	Queued              uint64 `json:"queued"`
 	Paid                uint64 `json:"paid"`
 	ResumedAfterPayment uint64 `json:"resumed_after_payment"`
+}
+
+// A matching ledger key alone may describe a walk to the start or a
+// different program for the same quest. Count only a live script.
+func (w *World) paidFreightScriptRunning(r *aiResident, res *residentWorkResume, now time.Time) bool {
+	return res.freightFunded && res.freightPaid && now.Before(res.Deadline) &&
+		!w.staleFundedActivity(res, now) && r.script != nil && r.script.entryID == res.Bid.Script
+}
+
+func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int) {
+	if spent <= 0 || res == nil || !res.freightFunded || res.freightPaid {
+		return
+	}
+	l := e.aiActor.resident.workLedger
+	if l == nil || l.Resume != res || !w.now().Before(res.Deadline) || w.staleFundedActivity(res, w.now()) {
+		return
+	}
+	res.freightPaid = true
+	w.aiActors.workLedgerStats.FreightFunding.Paid++
 }
 
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
@@ -971,7 +991,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
 		if res := l.Resume; res != nil && res.Key == work.Key {
 			stats.Resumed++
-			if res.freightFunded && res.freightPaid {
+			if w.paidFreightScriptRunning(r, res, now) {
 				stats.FreightFunding.ResumedAfterPayment++
 			}
 			l.Resume = nil
@@ -1194,7 +1214,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		if b != nil && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) &&
 			run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
 			if !b.freightFunded {
-				w.aiActors.workLedgerStats.FreightFunding.Funded++
+				w.aiActors.workLedgerStats.FreightFunding.SettledAtTarget++
 			}
 			b.freightFunded = true
 		}

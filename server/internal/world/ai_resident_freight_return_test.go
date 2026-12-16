@@ -11,7 +11,7 @@ import (
 
 func checkFreightFunding(t *testing.T, w *World, started, funded, queued, paid, resumed uint64) {
 	t.Helper()
-	want := residentFreightFundingStats{Started: started, Funded: funded, Queued: queued, Paid: paid, ResumedAfterPayment: resumed}
+	want := residentFreightFundingStats{Started: started, SettledAtTarget: funded, Queued: queued, Paid: paid, ResumedAfterPayment: resumed}
 	if got := w.aiActors.workLedgerStats.FreightFunding; got != want {
 		t.Errorf("freight funding = %+v, want %+v", got, want)
 	}
@@ -203,7 +203,7 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &status) != nil || len(status.Ledger.Funding) != 5 {
 		t.Fatal("missing freight funding status")
 	}
-	for _, key := range []string{"started", "funded", "queued", "paid", "resumed_after_payment"} {
+	for _, key := range []string{"started", "settled_at_target", "queued", "paid", "resumed_after_payment"} {
 		if status.Ledger.Funding[key] != 1 {
 			t.Errorf("%s was not counted once", key)
 		}
@@ -217,4 +217,36 @@ func TestResidentFreightFundingNotPersisted(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &restored) != nil || restored.Key != res.Key || restored.freightPaid || restored.freightFunded {
 		t.Fatal("transient payment evidence crossed a restart")
 	}
+}
+
+func TestResidentFreightFundingReceipt(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		stale := *res
+		w.noteFreightPayment(e, &stale, 7500)
+		w.noteFreightPayment(e, res, 0)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		w.noteFreightPayment(e, res, 7500)
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+		if w.paidFreightScriptRunning(r, res, *now) {
+			t.Error("no running script")
+		}
+		r.script = &residentScriptRun{entryID: "other"}
+		if w.paidFreightScriptRunning(r, res, *now) {
+			t.Error("other program")
+		}
+		r.script.entryID = p.ID
+		if w.paidFreightScriptRunning(r, res, res.Deadline) {
+			t.Error("expired resume")
+		}
+		if !w.paidFreightScriptRunning(r, res, *now) {
+			t.Error("missing live receipt")
+		}
+	})
 }

@@ -211,6 +211,9 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
 		}
+		if res := residentSelectedBid(r.intent).fundedDispatch; res != nil && res.Bid.Quest == plan.ID {
+			w.noteFreightPayment(e, res, good.price)
+		}
 		if plan.ID == "hero-island-entry" {
 			p.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
 		}
