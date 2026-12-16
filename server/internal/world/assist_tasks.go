@@ -934,6 +934,12 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 			return
 		}
 	}
+	if m := task.dream; m != nil {
+		// A manual move can cross a portal even without changing floors.
+		m.retreat = aiWaypoint{}
+		m.road, m.index = "", -1
+		m.passed = false
+	}
 	task.help.clearPause()
 	task.path = nil
 	if task.resume.tile == nil || !task.resume.tile.valid(w, e) {
@@ -1539,6 +1545,13 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
 	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		// A queued human step may straddle a clock change. Let the trip pick
+		// the open door next tick instead of waiting at yesterday's entrance.
+		if task.dream != nil && e.floor == 400 && (warp.ToFloor == 41 || warp.ToFloor == 42) {
+			task.path = nil
+			task.hasRoute = false
+			return
+		}
 		w.pauseAssistForWarpTime(e, reason+"，开放后可继续")
 		return
 	}

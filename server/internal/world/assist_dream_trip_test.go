@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -35,9 +36,9 @@ func TestDreamTrip(t *testing.T) {
 						}
 						removeAntelopeFeather(e)
 						if ai {
-							// Two slots suffice for a letter and its reward. The longer quarry
+							// Handing over the letter releases its slot for the reward. The longer quarry
 							// expedition requires more space in this starting inventory.
-							for w.freeBagSlots(e) > 2 {
+							for w.freeBagSlots(e) > 1 {
 								if w.addItem(e.inv, w.newItem(w.game.Items[1052])) < 0 {
 									t.Error("slots")
 									return
@@ -245,7 +246,7 @@ func TestDreamTripResidentSave(t *testing.T) {
 			e := w.placeAIActor(p, 5000, 45, 48)
 			equipGemTraveller(t, w, e)
 			removeAntelopeFeather(e)
-			for w.freeBagSlots(e) > 2 {
+			for w.freeBagSlots(e) > 1 {
 				if w.addItem(e.inv, w.newItem(w.game.Items[1052])) < 0 {
 					t.Fatal("slots")
 				}
@@ -257,6 +258,9 @@ func TestDreamTripResidentSave(t *testing.T) {
 		e := p.entity
 		if e == nil {
 			t.Fatal("missing resident")
+		}
+		if i == 4 && (!w.dreamPastGuard(e) || !w.belowEncounterHP(e, 65)) {
+			t.Fatal("wounded save", e.floor, e.x, e.y, e.char.HP)
 		}
 		if i == 5 {
 			if !e.eventDone(32) || w.hasItem(e, 2603) || w.countItem(e, 2606) != 1 {
@@ -275,6 +279,12 @@ func TestDreamTripResidentSave(t *testing.T) {
 			if item != nil && item.ID == 2603 && (!residentReservesQuestItem(e, 2603) || w.residentJunk(e, slot) != nil || w.aiTradeItem(e, slot) != nil || w.bagJunk(e, slot, nil) != nil) {
 				t.Fatal("unprotected")
 			}
+		}
+		if until == dreamAfterGuard {
+			hp, _ := w.maxHPMP(e)
+			e.char.HP = hp * 55 / 100
+			pet := w.petAt(e, e.pets.Battle)
+			pet.HP = w.petMaxHP(pet) * 55 / 100
 		}
 		w.saveAIActor(e)
 		if !w.Flush(8 * time.Second) {
@@ -363,6 +373,17 @@ func TestDreamTripConsent(t *testing.T) {
 			t.Error("adult")
 		}
 		equipGemTraveller(t, w, e)
+		before := cloneInventory(e.inv)
+		for w.freeBagSlots(e) > 0 {
+			if w.addItem(e.inv, w.newItem(w.game.Items[1052])) < 0 {
+				t.Error("fill")
+				return
+			}
+		}
+		if w.dreamCatalog(e).Reason == "" {
+			t.Error("full bag")
+		}
+		e.inv = before
 		for _, items := range [][]int{nil, {2603, 2603}, {2604}} {
 			if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: dreamTripID, ConfirmItems: items}); task != nil {
 				t.Error("consent")
@@ -387,6 +408,84 @@ func TestDreamTripConsent(t *testing.T) {
 		if task.state != "stopped" || w.countItem(e, 2603) != 2 || e.eventDone(32) {
 			t.Error("unexpected handoff")
 		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestDreamTripManualExit(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "manual", 41, 11, 8)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		equipGemTraveller(t, w, e)
+		e.setEventNow(32)
+		if !dreamStart(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		e.stepTokens = StepBurst
+		w.stepDreamTrip(e, task)
+		if task.dream.retreat.exitFloor != 400 || e.floor != 41 {
+			t.Error("return door", task.dream.retreat, e.floor)
+			return
+		}
+		path := w.aiResidentPath(e, task.dream.retreat)
+		if len(path) != 1 {
+			t.Error("manual approach", e.x, e.y, len(path))
+			return
+		}
+		w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已由玩家接管移动"})
+		w.movePlayer(e, e.x, e.y, path[0])
+		if e.floor != 400 || task.state != "paused" {
+			t.Error("manual exit", e.floor, task.state)
+			return
+		}
+		w.resumePlayerAssistTask(e, task, "continue")
+		now := w.now()
+		w.now = func() time.Time { return now }
+		dreamRunUntil(t, w, e, &now, dreamAwaitDecision, 32, 0)
+		if e.floor != 6000 || !e.eventNow(32) {
+			t.Error("elder", e.floor)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestDreamTripLastStepDoor(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "clock", 400, 97, 121)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		equipGemTraveller(t, w, e)
+		e.setEventNow(32)
+		w.addItem(e.inv, w.newItem(w.game.Items[2603]))
+		now := time.Unix(saEra+4100, 0)
+		w.now = func() time.Time { return now }
+		if !dreamStart(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		if !w.dreamGateOpen(dreamDayMaze) || lsSection(w.saHour()) != 1 {
+			t.Error("morning")
+			return
+		}
+		// The pending step aimed for the morning door. Noon has just arrived.
+		now = time.Unix(saEra+saDay+10, 0)
+		e.stepTokens = StepBurst
+		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: 400, To: 41, At: activities.Point{97, 120}, Action: "walk"}, aiWaypoint{x: 97, y: 120, exitFloor: 41})
+		if task.state != "running" || e.floor != 400 {
+			t.Error("stale door", task.state, e.floor)
+			return
+		}
+		dreamRunUntil(t, w, e, &now, 0, 32, 10)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")

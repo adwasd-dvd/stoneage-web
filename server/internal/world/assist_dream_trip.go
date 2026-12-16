@@ -57,8 +57,9 @@ func (w *World) dreamTripEntry(e *entity) (proto.AssistScript, int) {
 	if count > 1 || count == 1 && !e.eventNow(ev) {
 		return fail("请核对委托和先见之光，只能交一件")
 	}
-	if w.freeBagSlots(e)+count < 2 {
-		return fail("领光前请留两格，持光时留一格放谢礼")
+	// exItemRoom accounts for handing over the light before adding a gift.
+	if count == 0 && w.freeBagSlots(e) == 0 {
+		return fail("请留一个背包空位领取先见之光")
 	}
 	switch e.floor {
 	case 5000, 31301, 40, 6000:
@@ -80,7 +81,7 @@ func (w *World) dreamTripEntry(e *entity) (proto.AssistScript, int) {
 }
 func (w *World) residentDreamTrip(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	if !w.residentIslandQuestReady(e) {
+	if !w.residentIslandQuestAvailable(e) {
 		return none, 0
 	}
 	r := e.aiActor.resident
@@ -96,7 +97,7 @@ func (w *World) residentDreamTrip(e *entity) (proto.AssistScript, float64) {
 		return none, 0
 	}
 	if !w.dreamPastGuard(e) {
-		if !w.residentHuntReady(e, 1) {
+		if w.belowEncounterHP(e, 65) || !w.residentHuntReady(e, 1) {
 			return none, 0
 		}
 		f := 41

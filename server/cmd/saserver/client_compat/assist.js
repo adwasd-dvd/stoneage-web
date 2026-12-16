@@ -792,7 +792,7 @@ const taskGroups = [
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },
   { title: "梦幻洞窟", ordered: true, main: "quest:dream-trip",
-    mainHint: "成人单人从福村出发，留两格，带战宠和药。自动领光、按昼夜进洞、挑战卡卡金宝并向仙人送信。每次只送一趟，前三次可用。先见之光登出会消失，放弃旧委托重接可能扣 1 点魅力。分段带路仍需自行交互。",
+    mainHint: "成人单人从福村出发，留一格，带战宠和药。自动领光、按昼夜进洞、挑战卡卡金宝并向仙人送信。每次只送一趟，前三次可用。先见之光登出会消失，放弃旧委托重接可能扣 1 点魅力。分段带路仍需自行交互。",
     approach: [...dreamLabels.keys()].slice(0, 3), parts: ["quest:dream-light"], routes: [dreamEntrance, dreamMaze, dreamDay],
     finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
     hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。日间从老人处直达守卫，夜间分两段带路。两条路线都停在守卫前。日夜均可按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
