@@ -764,6 +764,11 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 
 // advanceAssistTask is one executor tick for one character.
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && task.resume.tile != nil && !task.resume.tile.valid(w, e) {
+		task.resume = assistResumeCondition{}
+		task.sendStatus(e, "paused", "等候已结束，请核对位置后手动继续", true)
+		return
+	}
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
 		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
 		return
@@ -1155,6 +1160,9 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 			}
 		}
 		if len(task.path) == 0 {
+			if w.waitForAssistTile(e, task, route, goal) {
+				return
+			}
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("无法走到 (%d,%d)，可手动绕过障碍后继续", goal.x, goal.y))
 			return
 		}

@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"sa/server/internal/activities"
 )
@@ -23,6 +24,7 @@ type assistPause struct {
 // assistResumeCondition is what has to hold before a paused task continues
 // on its own. A zero condition means the pause waits for a decision.
 type assistResumeCondition struct {
+	tile                  *assistTileWait
 	charHP, petHP, rideHP int // minimum percent of max HP
 	encounterHP           int // minimum HP percent for the character and active pets
 	free                  bool
@@ -31,11 +33,14 @@ type assistResumeCondition struct {
 }
 
 func (c assistResumeCondition) auto() bool {
-	return c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
+	return c.tile != nil || c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
 }
 
 func (c assistResumeCondition) describe() string {
 	var parts []string
+	if c.tile != nil {
+		return fmt.Sprintf("30 秒内目标格 (%d,%d) 腾空", c.tile.goal.x, c.tile.goal.y)
+	}
 	if c.charHP > 0 {
 		parts = append(parts, fmt.Sprintf("人物体力 ≥ %d%%", c.charHP))
 	}
@@ -80,6 +85,9 @@ func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 	if !c.auto() {
 		return false
 	}
+	if wait := c.tile; wait != nil {
+		return wait.valid(w, e) && !e.busy() && e.window == nil && e.fight == nil && w.aiWalkable(e.floor, wait.goal.x, wait.goal.y)
+	}
 	if w.heldPetChanged(e, c) {
 		return true
 	}
@@ -118,4 +126,41 @@ func (e *entity) assistPauseState() (assistPause, bool) {
 		return assistPause{kind: task.reason, reason: task.detail, resume: task.resume}, true
 	}
 	return assistPause{}, false
+}
+
+// Waiting never consumes a route step. A manual pause, movement, or timeout
+// hands control back instead of starting a fresh walk from a different tile.
+type assistTileWait struct {
+	from  assistRoutePoint
+	goal  aiWaypoint
+	until time.Time
+}
+
+func (wait *assistTileWait) valid(w *World, e *entity) bool {
+	return w.now().Before(wait.until) && e.party == nil && wait.from == (assistRoutePoint{e.floor, e.x, e.y})
+}
+
+func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) bool {
+	if !humanAssistWalk(e, task) || task.training == nil || route.Action != activities.RouteWalk || goal.radius != 0 || goal.exitFloor != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) {
+		return false
+	}
+	if _, warp := w.game.WarpAt(e.floor, goal.x, goal.y); warp || w.blockedByGround(e.floor, goal.x, goal.y) {
+		return false
+	}
+	occupied := false
+	for _, o := range w.floors[e.floor] {
+		if o == e || o.x != goal.x || o.y != goal.y || o.hidden() || o.isAIActorPet() || o.kind == "gold" || o.kind == "item" {
+			continue
+		}
+		if o.kind != "player" && o.aiActor == nil {
+			return false
+		}
+		occupied = true
+	}
+	if !occupied || len(w.findAIResidentPath(e, e.x, e.y, goal, 0, false)) == 0 {
+		return false
+	}
+	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}
+	w.pausePlayerAssistUntil(e, assistReasonBusy, fmt.Sprintf("目标格 (%d,%d) 有人，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
+	return true
 }
