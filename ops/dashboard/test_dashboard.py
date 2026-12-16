@@ -147,6 +147,32 @@ class DashboardTest(unittest.TestCase):
                 self.assertNotIn("live", game)
                 self.assertEqual(game["residents"][0]["X"], 10)
 
+    def test_activity_phases_refresh_after_a_line_without_counts(self):
+        zero = dict.fromkeys(dashboard.PHASE_KEYS, 0)
+        player_line = {"humans": 1, "residents": [], "activity_phases": {
+            "humans": dict(zero, route=1), "residents": zero}}
+        script_line = {"humans": 0, "residents": [{"Profile": "ai-player:v1:1:reef", "Mount": ""}],
+                       "activity_phases": {"humans": zero, "residents": dict(zero, script=1)}}
+        with TemporaryDirectory() as directory, patch.object(dashboard, "game_saves", return_value={"residents": []}):
+            root = Path(directory)
+            (root / "unified-world").touch()
+
+            def refresh(now):
+                status = {"updated": now, "lines": [player_line, script_line]}
+                (root / "resident-world.json").write_text(json.dumps(status))
+                with patch.object(dashboard.time, "time", return_value=now):
+                    live = dashboard.game_world(root / "saserver-ai.db")["live"]
+                for line in live["lines"]:
+                    self.assertNotIn("activity_phases", line)
+                return live["activity_phases"]
+
+            self.assertEqual(refresh(100), {"humans": dict(zero, route=1), "residents": dict(zero, script=1)})
+            player_line["activity_phases"]["humans"] = dict(zero, battle=1)
+            del script_line["activity_phases"]
+            self.assertIsNone(refresh(102))
+            script_line["activity_phases"] = {"humans": zero, "residents": dict(zero, waiting=1)}
+            self.assertEqual(refresh(104), {"humans": dict(zero, battle=1), "residents": dict(zero, waiting=1)})
+
     def test_activity_phases_require_complete_counts(self):
         zero = dict.fromkeys(dashboard.PHASE_KEYS, 0)
         phases = {"humans": dict(zero, battle=1, private=99), "residents": zero}
