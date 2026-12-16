@@ -178,6 +178,19 @@ func TestSOTRewardUse(t *testing.T) {
 					}
 					if b == 1 {
 						next.warpTo(e, 100, 709, 488)
+						// The earlier starter fruit has the same power. Never
+						// replace an active effect just to use the new prize.
+						if countItem(e, 24147) == 1 {
+							if !next.useResidentExperienceItem(e) || countItem(e, 24147) != 0 || e.addExp.secs != 360*60 || next.useResidentExperienceItem(e) || countItem(e, pool.special) != 1 {
+								t.Fatal("overwrote starter fruit or lost prize")
+							}
+							for range 360 * 60 / 300 {
+								next.tickAddExp(e)
+							}
+							if e.addExp.secs != 0 {
+								t.Fatal("starter fruit did not expire")
+							}
+						}
 						if !next.useResidentExperienceItem(e) || e.addExp.boost(100) != 200 || e.addExp.secs != 180*60 || countItem(e, pool.special) != 0 {
 							t.Error("resident could not use prize in field")
 						}
