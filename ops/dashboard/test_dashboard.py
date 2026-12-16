@@ -817,15 +817,20 @@ class RosterColumnsTest(unittest.TestCase):
             self.skipTest("node unavailable")
         source = (here / "app.js").read_text()
         pieces = [re.search(r"\nfunction %s\(.*?\n}\n" % name, source, re.S).group(0)
-                  for name in ("residentPointLedger", "signedBehaviorPoints", "residentTableRow")]
-        script = "const activityLabels = {};\n" + "".join(pieces) + """
+                  for name in ("residentPointLedger", "signedBehaviorPoints", "residentCareer", "residentTableRow")]
+        script = "const activityLabels = {}, stamp = () => '时间';\n" + "".join(pieces) + """
 const rows = [
   {Name: "a", TotalPoints: -3, aiLivelihood: {generation: 3, due: "2026-01-01T00:00:00Z"}},
   {Name: "b", TotalPoints: 520, aiLivelihood: {generation: 1}},
   {Name: "c", Human: true},
   {Name: "d", TotalPoints: 640, aiLivelihood: {generation: 2, due: "2026-01-01T00:00:00Z"}},
-].map(residentTableRow);
-console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.cells}))));
+  {aiLivelihood: {generation: 1, reincarnate: {cause: "末尾淘汰", lastWords: "secret"}}},
+  {Livelihood: {generation: 2}, aiLivelihood: {generation: 1, reincarnate: {cause: "末尾淘汰"}}},
+  {Human: true, aiLivelihood: {generation: 1, reincarnate: {cause: "末尾淘汰"}}},
+  {Livelihood: {generation: 2, due: "2026-01-01T00:00:00Z", reincarnate: {cause: "负分淘汰"}}},
+  {Livelihood: {generation: 3, reincarnate: {cause: "secret"}}},
+].map(actor => ({...residentTableRow(actor), status: residentCareer(actor).status}));
+console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.cells, status: row.status}))));
 """
         out = json.loads(subprocess.check_output([node, "-e", script], text=True))
         columns = head.count("<th ")
@@ -839,6 +844,15 @@ console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.ce
         self.assertIsNone(out[2]["values"][3])
         # A positive balance can still be under 生计观察; no cull wording, no 负分.
         self.assertEqual(out[3]["cells"][4], "640.0 · 生计观察")
+        self.assertEqual(out[3]["status"], "生计观察 · 时间复核")
+        self.assertEqual(out[4]["cells"][2], "第 1 世 · 待投胎")
+        self.assertEqual(out[4]["status"], "末尾淘汰 · 待投胎")
+        self.assertEqual(out[5]["cells"][2], "第 2 世")
+        self.assertEqual(out[5]["status"], "正常")
+        self.assertIsNone(out[6]["cells"][2])
+        self.assertEqual(out[7]["status"], "负分淘汰 · 待投胎")
+        self.assertNotIn("生计观察", out[7]["cells"][4])
+        self.assertEqual(out[8]["status"], "待投胎")
 
 
 if __name__ == "__main__":
