@@ -217,7 +217,7 @@ assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
   const original = battle.fighters;
   battle.fighters = new Map();
   for (const slot of [0, 5, 10, 15]) {
-    battle.fighters.set(slot, {mp: 28, f: {slot}, rect: [0, 0, 20, 20]});
+    battle.fighters.set(slot, {mp: 28, f: {slot, pet: slot === 5 || slot === 15}, rect: [0, 0, 20, 20]});
   }
   battle.professionSkills = [{slot: 6, name: "回旋攻击", mp: 28, targetMode: 10}];
   for (const [me, target, row] of [[0, 10, 23], [0, 15, 24], [10, 5, 25], [10, 0, 26]]) {
