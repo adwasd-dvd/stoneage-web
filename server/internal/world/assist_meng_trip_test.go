@@ -12,7 +12,7 @@ import (
 )
 
 func TestMengTrip(t *testing.T) {
-	for _, tc := range []struct{ ai, original bool }{{false, false}, {true, false}, {false, true}} {
+	for _, tc := range []struct{ ai, alternate bool }{{false, false}, {true, false}, {false, true}} {
 		ai := tc.ai
 		w, db, _ := setup(t)
 		gemLibrary(t, w)
@@ -21,14 +21,19 @@ func TestMengTrip(t *testing.T) {
 		w.Enter(c, &fakeClient{})
 		w.Do(func() {
 			e := w.players[id]
-			if tc.original {
+			if tc.alternate {
 				n := w.mineNPC(&entity{floor: 11107}, 24, 6, mengNPCs[[3]int{11107, 24, 6}])
+				from, to := "风的竖琴", "风之竖琴"
 				if n == nil {
-					t.Error("missing 8801 chief")
+					n = w.mineNPC(&entity{floor: 11107}, 24, 6, "6853b6ab3725abdd74c3a5022fb37af730118e954a6242ecd3de1a157050cb9c")
+					from, to = to, from
+				}
+				if n == nil {
+					t.Error("missing chief")
 					return
 				}
 				copyNPC := *n.npc
-				copyNPC.Arg = strings.Replace(copyNPC.Arg, "风的竖琴", "风之竖琴", 1)
+				copyNPC.Arg = strings.Replace(copyNPC.Arg, from, to, 1)
 				if copyNPC.Arg == n.npc.Arg {
 					t.Error("chief line not found")
 					return
@@ -334,5 +339,42 @@ func TestMengProtectCargo(t *testing.T) {
 				t.Fatal("panic")
 			}
 		}
+	}
+}
+
+func TestMengPausedMoveCannotAddFlight(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "paused", 1400, 71, 77)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		e.char.Level = 30
+		e.setEventDone(4)
+		for i := 9; i <= 11; i++ {
+			e.setEventNow(i)
+		}
+		for _, v := range []int{2419, 2420, 13062, 13070, 13052} {
+			w.addItem(e.inv, w.newItem(w.game.Items[v]))
+		}
+		if !mengStart(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "暂停")
+		if task.state != "paused" || w.assistTaskCheckpoint(e, task) == nil {
+			t.Error("valid paused route")
+			return
+		}
+		w.placeOnFloor(e, 100, 260, 176, 0)
+		if a := w.mengEntry(e); a.Reason != "" || len(a.MaterialIDs) != 5 || a.MaterialIDs[0] != 13070 {
+			t.Error("expected extra flight", a.Reason)
+		}
+		if w.assistTaskCheckpoint(e, task) != nil || !w.hasItem(e, 13070) {
+			t.Error("checkpoint expanded consent")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }

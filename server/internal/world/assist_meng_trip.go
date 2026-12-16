@@ -16,6 +16,26 @@ type mengRun struct {
 }
 
 func (m *mengRun) advance() { m.legs = m.legs[1:] }
+
+// Compare the re-planned consumables with the actual unspent legs. A
+// manual move during a pause cannot add a flight or replay a spent one.
+func (m *mengRun) remainingItems() []int {
+	var items []int
+	for _, l := range m.legs {
+		switch l.route.Action {
+		case "feather":
+			items = append(items, l.feather)
+		case "exchange":
+			if l.feather == 11 {
+				items = append(items, 2420)
+			}
+			if l.feather == 10 {
+				items = append(items, 2419)
+			}
+		}
+	}
+	return items
+}
 func mengReserved(e *entity, id int) bool {
 	switch id {
 	case 2419, 2420:

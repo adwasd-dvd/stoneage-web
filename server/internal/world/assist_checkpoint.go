@@ -48,11 +48,11 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	switch {
 	case id == mengID:
 		a := w.mengEntry(e)
-		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.mengHash(e) {
+		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.mengHash(e) || !slices.Equal(task.meng.remainingItems(), a.MaterialIDs) {
 			return nil
 		}
 		resume.RouteHash = task.meng.signature
-		resume.Command.ConfirmItems = a.MaterialIDs
+		resume.Command.ConfirmItems = task.meng.remainingItems()
 		stepTitle = a.Steps[0]
 	case id == mineID:
 		a := w.mineEntry(e)
