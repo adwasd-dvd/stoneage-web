@@ -155,18 +155,11 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			}
 			var check *activities.EquippedItemCheck
 			if line[0] == "ifitem" {
-				// This form branches over exactly one player prompt. It can
-				// never skip a movement, NPC action or payment.
-				if i+2 >= len(code) || len(line) != 5 || line[3] == "" || line[4] == "" ||
-					scriptArg(code[i+1], 0) != "pause" || len(code[i+2]) != 2 || code[i+2][0] != "label" || code[i+2][1] != line[4] {
-					return nil, fmt.Errorf("暂不支持该物品分支")
+				var err error
+				check, err = scriptEquipmentPrompt(code, i)
+				if err != nil {
+					return nil, err
 				}
-				lo, hi, ok := scriptSlotRange(line[1])
-				empty, valid := scriptCompare("", line[2], line[3])
-				if !ok || lo < 101 || hi >= 101+data.EquipSlots || (line[2] != "=" && line[2] != "LIKE") || !valid || empty {
-					return nil, fmt.Errorf("需要有效的装备栏与物品条件")
-				}
-				check = &activities.EquippedItemCheck{Slots: line[1], Operator: line[2], Name: line[3]}
 				i++
 				line = code[i]
 			}
@@ -426,4 +419,20 @@ func danaChildDetour(p *activities.Script) bool {
 		{"chmap", "16", "49"}, {"waitmap", "5100", "3"},
 	}
 	return len(p.Code) >= len(prefix) && slices.EqualFunc(p.Code[:len(prefix)], prefix, slices.Equal[[]string])
+}
+
+func scriptEquipmentPrompt(code [][]string, i int) (*activities.EquippedItemCheck, error) {
+	line := code[i]
+	// This form branches over exactly one player prompt. It can
+	// never skip a movement, NPC action or payment.
+	if i+2 >= len(code) || len(line) != 5 || line[0] != "ifitem" || line[3] == "" || line[4] == "" ||
+		scriptArg(code[i+1], 0) != "pause" || len(code[i+2]) != 2 || code[i+2][0] != "label" || code[i+2][1] != line[4] {
+		return nil, fmt.Errorf("暂不支持该物品分支")
+	}
+	lo, hi, ok := scriptSlotRange(line[1])
+	empty, valid := scriptCompare("", line[2], line[3])
+	if !ok || lo < 101 || hi >= 101+data.EquipSlots || (line[2] != "=" && line[2] != "LIKE") || !valid || empty {
+		return nil, fmt.Errorf("需要有效的装备栏与物品条件")
+	}
+	return &activities.EquippedItemCheck{Slots: line[1], Operator: line[2], Name: line[3]}, nil
 }

@@ -167,6 +167,7 @@ type residentScriptRun struct {
 	retries, stagnant          int
 	retryReason                string
 	retryFrame                 residentScriptFrame
+	equipmentPause             residentScriptFrame // only set on a checked ifitem fallthrough
 	help                       *assistHelpRequest
 	helpUsed                   bool
 	lastNPC                    residentNPCResult

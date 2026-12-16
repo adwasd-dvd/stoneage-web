@@ -14,6 +14,9 @@ import (
 // Returns after a native action or wait so one scheduled turn never invokes
 // several movement or interaction operations in a row.
 func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op string, raw []string) bool {
+	if op != "pause" {
+		run.equipmentPause = residentScriptFrame{}
+	}
 	a := run.args(e, raw)
 	fail := func(reason string) bool {
 		w.retryResidentScript(e, reason, "")
@@ -89,6 +92,16 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		}
 		return true
 	case "pause":
+		if run.acted && run.retries > 0 && run.equipmentPause == run.residentScriptFrame && run.retryFrame == run.residentScriptFrame && run.pc > 0 {
+			// Retry the original branch, including the native bridge guard.
+			// Never skip a pause just because the item is in the bag.
+			line := run.script.Code[run.pc-1]
+			if matched, _, ok := w.residentScriptCondition(e, run, "ifitem", line[1:]); ok && matched {
+				run.retryFrame, run.retries = residentScriptFrame{}, 0
+				run.pc--
+				return false
+			}
+		}
 		if run.acted {
 			return fail("脚本要求在中途暂停并等待额外准备")
 		}
@@ -215,6 +228,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				}
 			}
 			return false
+		}
+		if op == "ifitem" && run.acted && run.singleEquipmentPrompt() {
+			run.equipmentPause = residentScriptFrame{script: run.script, pc: run.pc + 1}
 		}
 	case "waitmap", "waitpos", "waitdlg", "waititem", "waitpet", "wait":
 		return w.waitResidentScript(e, run, op, a)
@@ -594,4 +610,24 @@ func (w *World) residentScriptInventory(e *entity, pet bool, name string, equipm
 		}
 	}
 	return
+}
+
+// Allow only a literal equipment test whose actual jump skips exactly one
+// pause. Other labels, manual prompts and dynamic operands stay untouched.
+func (run *residentScriptRun) singleEquipmentPrompt() bool {
+	pc := run.pc
+	if run.script == nil || pc < 0 || pc >= len(run.script.Code) {
+		return false
+	}
+	code := run.script.Code
+	if _, err := scriptEquipmentPrompt(code, pc); err != nil {
+		return false
+	}
+	line := code[pc]
+	target := line[4]
+	if strings.HasPrefix(line[3], "@") || strings.HasPrefix(target, "@") || strings.HasPrefix(target, "call ") || target == "end" || target == "return" {
+		return false
+	}
+	to, found := run.script.Jump(pc, target)
+	return found && to == pc+2
 }
