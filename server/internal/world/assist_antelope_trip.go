@@ -21,6 +21,39 @@ func antelopeReserved(e *entity, id int) bool {
 func (w *World) residentAntelope(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
 	active := e.eventNow(30) || e.eventNow(54)
+	// Until the manager opens event 30, resume only on the approach
+	// with the corresponding tickets. Re-evaluate safety and funds below.
+	if !active && w.hasItem(e, 13065) {
+		switch e.floor {
+		case 30104, 30103, 30105, 5100:
+			active = true
+		case 30201, 30202, 30203, 30204, 30205, 31901, 31902:
+			active = w.hasItem(e, 13067)
+		case 300:
+			active = residentSelectedBid(e.aiActor.resident.intent).Quest == antelopeID
+			// An expired intent can still be re-scored near a known waypoint.
+			if !active {
+				road := "gems-dana-walk"
+				if w.hasItem(e, 13067) && e.y < 235 {
+					road = antelopeManager
+				}
+				for _, l := range w.gemRoad(road) {
+					if l.route.Floor != 300 {
+						continue
+					}
+					for _, pt := range l.route.Checkpoints {
+						if max(abs(e.x-pt[0]), abs(e.y-pt[1])) <= 10 {
+							active = true
+							break
+						}
+					}
+					if active {
+						break
+					}
+				}
+			}
+		}
+	}
 	if !active && e.floor != 5000 && e.floor != 5001 && e.floor != 5106 || !w.residentIslandQuestReady(e) || !w.hasItem(e, 2548) && !e.eventNow(29) && !e.eventDone(29) && (!w.residentHuntReady(e, 1) || w.residentDownBlocked(e, 373) || w.residentSharedTrainingDanger(e, 373)) {
 		return none, 0
 	}
@@ -73,6 +106,9 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 	if e.party != nil || !e.eventDone(4) {
 		return fail("请完成成人礼后单人出发")
 	}
+	if e.eventNow(69) && w.exBagEntries(e, 19621) == 0 {
+		return fail("库伊会先发护身符，请先处理另一项委托")
+	}
 	if e.pets.freeCount() < 1 {
 		return fail("请为摩娜西普留一个宠物空位")
 	}
@@ -83,8 +119,14 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 	if !e.eventNow(30) && !e.eventDone(30) && (key > 0 || e.floor >= 31903 && e.floor <= 31909) || eye > 1 || key > 1 || e.eventNow(54) && !e.eventNow(30) && !e.eventDone(30) || e.eventDone(30) && !e.eventNow(54) || (e.eventNow(29) || e.eventDone(29)) && !e.eventDone(30) {
 		return fail("请核对采石场委托和物品")
 	}
-	if !e.eventDone(29) && (w.freeBagSlots(e) == 0 || w.freeBagSlots(e)+eye+key+w.countItem(e, 2547)+min(1, w.countItem(e, 13065))+min(1, w.countItem(e, 13067)) < 4) {
-		return fail("请预留四格放置任务物资")
+	// Plan the peak number of occupied slots. A full bag after borrowing
+	// or winning the eye is fine when the next hand-in releases a slot.
+	slots := w.freeBagSlots(e)
+	takeSlot := func() {
+		slots--
+		if slots < 0 {
+			a.Reason = "请为黄金羚羊任务物资留出背包空间"
+		}
 	}
 	m := &gemTrip{antelopeState: w.antelopeHash(e)}
 	f := e.floor
@@ -131,6 +173,7 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 	stock := map[int]int{13065: w.countItem(e, 13065), 13067: w.countItem(e, 13067)}
 	buy := func(id, x, y int) {
 		if stock[id] == 0 {
+			takeSlot()
 			action("buy", "购买单人羽毛", id, x, y, 0)
 			a.GoldBudget += 2000
 			stock[id]++
@@ -155,6 +198,9 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 			return
 		}
 		stock[id]--
+		if stock[id] == 0 {
+			slots++
+		}
 		action("feather", name, id, 0, 0, to)
 	}
 	quarry := func(first bool) {
@@ -166,6 +212,7 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 				walk(antelopeManager)
 			}
 			if key == 0 {
+				takeSlot()
 				if first && !e.eventNow(30) {
 					action("request", "接采石场调查", 30, 9, 7, 0)
 				} else {
@@ -186,9 +233,9 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 			if f == 5100 && stock[13067] == 0 {
 				door(22, 31, 5106)
 			}
-			if f == 5106 {
-				buy(13067, 16, 12)
-			}
+		}
+		if f == 5106 {
+			buy(13067, 16, 12)
 		}
 		quarry(true)
 		walk(antelopeFirst)
@@ -200,6 +247,7 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 		}
 		ford()
 		walk(antelopeElder)
+		takeSlot()
 		action("exchange", "向库伊借原镜", 30, 15, 10, 0)
 	}
 	if !e.eventDone(29) {
@@ -211,6 +259,7 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 			if f <= 31907 {
 				walk(antelopeEye)
 				if eye == 0 {
+					takeSlot()
 					s := &gemSite{31907, 22, 25, 373, 1060, 2548, "真实之眼"}
 					m.legs = append(m.legs, gemLeg{title: "七层挑战精灵的使者", site: s, route: activities.Route{Action: "encounter", Floor: s.floor, At: activities.Point{s.x, s.y}, Encounter: s.area}})
 					eye = 1
@@ -228,11 +277,13 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 				action("gate", "进入真知之间", 0, 11, 3, 31910)
 			}
 			walk(antelopeTruth)
+			slots++
 			action("gate", "交真实之眼", 0, 8, 9, 31911)
 		} else if eye != 0 {
 			return fail("请核对交眼进度")
 		}
 		walk(antelopeTree)
+		takeSlot()
 		action("exchange", "向精灵之木领衣", 29, 10, 6, 0)
 	}
 	if f == 31911 {
@@ -347,6 +398,25 @@ func (w *World) stepAntelope(e *entity, t *playerAssistTask) {
 	if n == nil || n.hidden() || max(abs(e.x-x), abs(e.y-y)) > 2 {
 		stop("请核对采石场任务人物")
 		return
+	}
+	// Several unrelated commissions on the same pinned NPC use EventNo -1.
+	// Check the first eligible block before talking, even if it changed en route.
+	if r.Action == "exchange" || r.Action == "request" {
+		_, block, event, _, ok := w.exSelect(e, n, 0)
+		if r.Action == "request" {
+			ok = ok && event == id
+		} else {
+			field, want := "GetItem", map[int]string{0: "2549", 30: "2547", 29: "2551"}[id]
+			if id == 54 {
+				field, want = "GetPet", "355"
+			}
+			got, _ := data.ArgField(block, field)
+			ok = ok && event == -1 && want != "" && got == want
+		}
+		if !ok {
+			stop("当前对话属于其他委托，请先核对：" + l.title)
+			return
+		}
 	}
 	step := activities.Step{Target: r, DialogueType: r.Action, DialogueEvent: id}
 	switch r.Action {

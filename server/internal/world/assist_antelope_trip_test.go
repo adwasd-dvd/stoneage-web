@@ -78,6 +78,18 @@ func antelopeStart(t *testing.T, w *World, e *entity) bool {
 	}
 	return true
 }
+func antelopeFourSlots(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	for w.freeBagSlots(e) > 4 {
+		if w.addItem(e.inv, w.newItem(w.game.Items[1052])) < 0 {
+			t.Error("fill")
+			return
+		}
+	}
+	if w.freeBagSlots(e) != 4 {
+		t.Error("four slots")
+	}
+}
 func TestAntelopeLogin(t *testing.T) {
 	w, db, _ := setup(t)
 	gemLibrary(t, w)
@@ -88,8 +100,12 @@ func TestAntelopeLogin(t *testing.T) {
 	exChar(w, id, func(e *entity) {
 		equipGemTraveller(t, w, e)
 		removeAntelopeFeather(e)
+		antelopeFourSlots(t, w, e)
 		if antelopeStart(t, w, e) {
 			runHuntTest(t, w, e, 0, 2548, 1)
+			if w.freeBagSlots(e) != 0 {
+				t.Error("eye slots", w.freeBagSlots(e))
+			}
 		}
 	})
 	if w.Panics() != 0 || t.Failed() {
@@ -128,7 +144,7 @@ func TestAntelopeResident(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for i, until := range []int{2547, 2548, 0, 0} {
+	for i, until := range []int{-300, -30104, -30201, 2547, 2548, 0, 0} {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -141,22 +157,29 @@ func TestAntelopeResident(t *testing.T) {
 		if i == 0 {
 			equipGemTraveller(t, w, w.placeAIActor(p, 5001, 14, 15))
 			removeAntelopeFeather(p.entity)
+			antelopeFourSlots(t, w, p.entity)
 		} else {
 			w.startAIResident(p)
+			p.resident.intent = residentIntent{} // Require a fresh bid even after the old intent expires.
 		}
 		e := p.entity
 		if e == nil {
 			t.Fatal("missing resident")
 		}
-		if i == 3 {
+		if i == 6 {
 			antelopeEnd(t, w, e)
 			return
 		}
 		if !antelopeStart(t, w, e) {
 			return
 		}
-		if until > 0 {
+		if until < 0 {
+			runGemTest(t, w, e, -until)
+		} else if until > 0 {
 			runHuntTest(t, w, e, 0, until, 1)
+			if w.freeBagSlots(e) != 0 {
+				t.Error("resident slots", w.freeBagSlots(e))
+			}
 		} else {
 			runGemTest(t, w, e, 0)
 		}
@@ -282,6 +305,37 @@ func TestAntelopeGuards(t *testing.T) {
 		}
 		if w.antelopeCatalog(e).Reason == "" {
 			t.Error("pet slots")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestAntelopeKuiOtherCommission(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "kui", 30600, 15, 11)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		equipGemTraveller(t, w, e)
+		e.setEventNow(30)
+		e.setEventNow(54)
+		w.addItem(e.inv, w.newItem(w.game.Items[13067]))
+		if !antelopeStart(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		e.setEventNow(69)
+		if w.antelopeCatalog(e).Reason == "" {
+			t.Error("unexpected authorization")
+		}
+		for i := 0; i < 3 && task.state == "running"; i++ {
+			w.stepAntelope(e, task)
+		}
+		if task.state != "stopped" || w.hasItem(e, 19621) || w.hasItem(e, 2547) || e.eventDone(30) || e.char.Gold != 50000 {
+			t.Error("unrelated commission", task.state, task.detail)
 		}
 	})
 	if w.Panics() != 0 {
