@@ -10,6 +10,12 @@ import (
 )
 
 func TestCatalogHekiseiPausedPurchase(t *testing.T) {
+	t.Run("purchase", func(t *testing.T) { testCatalogHekiseiPausedPurchase(t, false) })
+	t.Run("already supplied", func(t *testing.T) { testCatalogHekiseiPausedPurchase(t, true) })
+}
+
+func testCatalogHekiseiPausedPurchase(t *testing.T, alreadySupplied bool) {
+	t.Helper()
 	w, db, g := setup(t)
 	c := newChar(t, db, "catalog-fill", 2000, 91, 90)
 	cl := &fakeClient{}
@@ -106,23 +112,47 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 	checkPaused()
-	w.AssistTaskControl(id, cmd)
-	var order *playerAssistTask
-	w.Do(func() {
-		order = w.players[id].assistTask
-		if order == nil || order.after == nil || order.after.resume != original {
-			t.Error("no purchase linked to original campaign")
-			return
-		}
-		order.retryAt = now.Add(time.Second)
-	})
-	w.AssistTaskControl(id, cmd)
+	wantGold := 100000 - paused.FillGold
+	if alreadySupplied {
+		// The player obtained the missing feather after cancelling the order.
+		wantGold = 100000
+		w.Do(func() {
+			e := w.players[id]
+			// A flight consumes the feather without a walking token. Keep it
+			// parked until the first explicit tick after both resume checks.
+			original.retryAt = now.Add(time.Second)
+			w.addItem(e.inv, w.newItem(g.Items[13045]))
+		})
+		w.AssistTaskControl(id, cmd)
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask != original || original.state != "running" || original.gap != nil ||
+				e.char.Gold != wantGold || w.countItem(e, 13045) != 1 {
+				t.Error("already filled gap did not immediately resume the original campaign without spending")
+			}
+		})
+	} else {
+		w.AssistTaskControl(id, cmd)
+		var order *playerAssistTask
+		w.Do(func() {
+			order = w.players[id].assistTask
+			if order == nil || order.after == nil || order.after.resume != original {
+				t.Error("no purchase linked to original campaign")
+				return
+			}
+			order.retryAt = now.Add(time.Second)
+		})
+		w.AssistTaskControl(id, cmd)
+		w.Do(func() {
+			e := w.players[id]
+			if order == nil || e.assistTask != order || e.char.Gold != 100000 || w.hasItem(e, 13045) {
+				t.Error("duplicate confirmation replaced or prematurely executed the order")
+				return
+			}
+		})
+	}
 	w.Do(func() {
 		e := w.players[id]
-		if order == nil || e.assistTask != order || e.char.Gold != 100000 || w.hasItem(e, 13045) {
-			t.Error("duplicate confirmation replaced or prematurely executed the order")
-			return
-		}
 		tick := func() {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
@@ -131,14 +161,14 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 		for i := 0; i < 800 && e.assistTask != original; i++ {
 			tick()
 		}
-		if e.assistTask != original || original.state != "running" || original.gap != nil || w.countItem(e, 13045) != 1 || e.char.Gold != 92500 {
+		if e.assistTask != original || original.state != "running" || original.gap != nil || w.countItem(e, 13045) != 1 || e.char.Gold != wantGold {
 			t.Errorf("resume: %s %s floor=%d gold=%d feather=%d", original.state, original.detail, e.floor, e.char.Gold, w.countItem(e, 13045))
 			return
 		}
 		for i := 0; i < 800 && e.floor != 5000; i++ {
 			tick()
 		}
-		if e.assistTask != original || e.floor != 5000 || !e.eventNow(46) || w.hasItem(e, 13045) || w.countItem(e, 13046) != 1 || e.char.Gold != 92500 {
+		if e.assistTask != original || e.floor != 5000 || !e.eventNow(46) || w.hasItem(e, 13045) || w.countItem(e, 13046) != 1 || e.char.Gold != wantGold {
 			t.Errorf("after flight: %s %s floor=%d gold=%d", original.state, original.detail, e.floor, e.char.Gold)
 		}
 	})
@@ -148,7 +178,7 @@ func TestCatalogHekiseiPausedPurchase(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		if e.assistTask != original || original.state != "running" || original.gap != nil ||
-			e.char.Gold != 92500 || w.hasItem(e, 13045) || w.countItem(e, 13046) != 1 {
+			e.char.Gold != wantGold || w.hasItem(e, 13045) || w.countItem(e, 13046) != 1 {
 			t.Errorf("stale fill after flight: %s %s floor=%d gold=%d", original.state, original.detail, e.floor, e.char.Gold)
 		}
 	})
