@@ -15,6 +15,7 @@ func TestHeroFireStoneUsesNativeKeyAndAirplane(t *testing.T) {
 	t.Run("player", func(t *testing.T) { replayHeroFireStone(t, false, false) })
 	t.Run("resident", func(t *testing.T) { replayHeroFireStone(t, true, false) })
 	t.Run("player-resumes-at-chinui-with-key", func(t *testing.T) { replayHeroFireStone(t, false, true) })
+	t.Run("resident-resumes-at-chinui-with-double-key", func(t *testing.T) { replayHeroFireStone(t, true, true) })
 }
 
 func replayHeroFireStone(t *testing.T, resident, resume bool) {
@@ -26,8 +27,19 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 		t.Fatal(err)
 	}
 	floor, x, y := 5532, 31, 14
+	if resident {
+		floor, x, y = 5511, 17, 13
+	}
 	if resume {
 		floor, x, y = 6000, 38, 79
+	}
+	want, key := 1, 18561
+	wantFlights, wantFare := 2, 2500
+	if resume {
+		wantFlights, wantFare = 1, 1000
+	}
+	if resident {
+		want, key = 2, 18562
 	}
 	c := newChar(t, db, "hero-fire-stone-flight", floor, x, y)
 	client := &fakeClient{}
@@ -50,7 +62,7 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 				return
 			}
 			profile = w.aiActors.profiles[aiCompanionProfiles]
-			e = w.placeAIActor(profile, 5511, 17, 13)
+			e = w.placeAIActor(profile, floor, x, y)
 		}
 		e.char.Level, e.char.Gold = 120, startingGold
 		e.setEventDone(63)
@@ -58,7 +70,7 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 		w.addItem(e.inv, w.newItem(game.Items[2414]))
 		w.addItem(e.inv, w.newItem(game.Items[18553]))
 		if resume {
-			w.addItem(e.inv, w.newItem(game.Items[18561]))
+			w.addItem(e.inv, w.newItem(game.Items[key]))
 			quote = w.playerAssistQuestGoldQuote(e, plan)
 			return
 		}
@@ -80,7 +92,7 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 	if !resident {
 		material := 18544
 		if resume {
-			material = 18561
+			material = key
 		}
 		command := proto.AssistTaskControl{ID: playerQuestPrefix + heroFireStonePlan, Action: "start",
 			ConfirmItems: []int{material}, ConfirmTicket: !resume}
@@ -92,14 +104,6 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 		})
 		command.ConfirmGold, command.GoldLimit = true, quote
 		w.AssistTaskControl(e.id, command)
-	}
-	want, key := 1, 18561
-	wantFlights, wantFare := 2, 2500
-	if resume {
-		wantFlights, wantFare = 1, 1000
-	}
-	if resident {
-		want, key = 2, 18562
 	}
 	w.Do(func() {
 		now, clock := w.now(), w.now
@@ -143,6 +147,9 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 					break
 				}
 			}
+		}
+		if resume && (sawBlessing || !rode["chatroom/airplane6.arg"]) {
+			t.Errorf("resume repeated a material step or missed the remaining flight: blessing=%t flights=%v", sawBlessing, rode)
 		}
 		if !waited || len(rode) != wantFlights || e.char.Gold != startingGold-quote || quote != wantFare || !resume && !sawBlessing || !sawKey || w.countItem(e, 18558) != want ||
 			w.hasItem(e, key) || w.hasItem(e, 18544) || !e.eventNow(64) || !w.nativeActivityComplete(e, plan) {
@@ -190,6 +197,9 @@ func replayHeroFireStone(t *testing.T, resident, resume bool) {
 		items = saved.Items
 	}
 	bag := &entity{inv: parseInventory(items)}
+	if w.hasItem(bag, key) || w.hasItem(bag, 18544) {
+		t.Error("saved bag still contains a consumed quest material")
+	}
 	if w.countItem(bag, 18558) != want {
 		t.Errorf("saved bag did not contain %d fire stones", want)
 	}
