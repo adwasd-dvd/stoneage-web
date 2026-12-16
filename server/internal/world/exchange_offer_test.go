@@ -29,14 +29,14 @@ func TestExchangePetOfferChanged(t *testing.T) {
 	w.PetRename(id, 1, "乙")
 	cl.take()
 	offer, _ := exTalk(w, cl, id, n)
-	if offer == nil || offer.Seq != seqExAccMain || !strings.Contains(offer.Text, "快把") {
+	if offer == nil || offer.Seq == seqExAccMain || !strings.Contains(offer.Text, "快把") {
 		t.Fatalf("expected named pet offer: %+v", offer)
 	}
 	if !strings.Contains(offer.Text, "交出以下 1 只") || !strings.Contains(offer.Text, "第1栏  加特力奴  Lv15") || strings.Contains(offer.Text, "第2栏") {
 		t.Fatalf("wrong offer %q", offer.Text)
 	}
 	thanks, _ := exReply(w, cl, id, n, offer, BtnYes)
-	if thanks == nil || thanks.Seq != seqExAccThankNew {
+	if thanks == nil || thanks.Seq == seqExAccThankNew || thanks.Seq == offer.Seq {
 		t.Fatalf("missing confirmation: %+v", thanks)
 	}
 	w.PetRename(id, 0, "甲")
@@ -260,4 +260,52 @@ func TestExchangeMixedPetPreview(t *testing.T) {
 			t.Errorf("missing %s", want)
 		}
 	}
+}
+
+func TestExchangeReopenedPetOffer(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
+	c, cl := besideNPC(t, w, db, "reopenoffer", n)
+	id := int(c.ID)
+	for _, lv := range []int{15, 16} {
+		givePet(t, w, id, enemyOfTemp(t, g, 524), lv)
+	}
+	w.PetRename(id, 0, "加特力奴")
+	cl.take()
+	first, _ := exTalk(w, cl, id, n)
+	exReply(w, cl, id, n, first, BtnNo)
+	w.PetRename(id, 0, "甲")
+	cl.take()
+	second, _ := exTalk(w, cl, id, n)
+	if first.Seq == second.Seq || !strings.Contains(second.Text, "交出以下 2 只") {
+		t.Fatal("missing fresh offer")
+	}
+	for _, seq := range []int{first.Seq, seqExAccMain} {
+		w.NpcWindowReply(id, n.id, seq, BtnYes, "")
+		if msgs := cl.take(); len(msgs) != 0 {
+			t.Fatalf("stale confirmation advanced dialogue: %v", msgs)
+		}
+	}
+	oldOK, _ := exReply(w, cl, id, n, second, BtnYes)
+	third, _ := exTalk(w, cl, id, n)
+	freshOK, _ := exReply(w, cl, id, n, third, BtnYes)
+	exReply(w, cl, id, n, oldOK, BtnOK)
+	exChar(w, id, func(e *entity) {
+		if e.pets.Pets[0] == nil || e.pets.Pets[1] == nil || w.countItem(e, 2455) != 0 {
+			t.Error("old OK settled new offer")
+		}
+	})
+	exReply(w, cl, id, n, freshOK, BtnOK)
+	<-w.Leave(id, cl)
+	w.Flush(5 * time.Second)
+	row, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(row, cl)
+	exChar(w, id, func(e *entity) {
+		if e.pets.Pets[0] != nil || e.pets.Pets[1] != nil || w.countItem(e, 2455) != 1 {
+			t.Error("fresh offer did not persist exactly once")
+		}
+	})
 }

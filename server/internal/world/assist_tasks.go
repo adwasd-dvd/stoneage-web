@@ -1193,7 +1193,7 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 	}
 	if win := e.window; win != nil {
 		// Let the player read or handle a reply which is outside the reviewed task path.
-		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
+		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.clientSeq(), Kind: win.kind, Text: win.text, Buttons: win.buttons})
 		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理 NPC 对话后继续"))
 		return
 	}

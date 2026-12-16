@@ -760,7 +760,7 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 		return
 	}
 	if win := e.window; win != nil {
-		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
+		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.clientSeq(), Kind: win.kind, Text: win.text, Buttons: win.buttons})
 	}
 	w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理通行窗口，再继续脚本"))
 	// If the player handles a door themselves, reconnect from the actual position.
