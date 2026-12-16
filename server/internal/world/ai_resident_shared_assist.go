@@ -30,6 +30,7 @@ type residentSharedAssist struct {
 	trainingApproach  int // first cursor after leaving Forde; zero outside this approach
 	fordeLoadout      *residentTrainingLoadout
 	walkGear          walkAccessory
+	abuTrip           bool // autonomous resupply, not a walk assigned by a player
 	doctorHome        *doctorTraining
 	entity            *entity
 	task              *playerAssistTask
@@ -250,6 +251,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
+		if run.abuTrip {
+			w.finishAbuWalk(e, run.id)
+			return true
+		}
 		if run.id == wellRouteID && run.trainingApproach == 0 {
 			return w.leaveWellCounter(e)
 		}
@@ -371,6 +376,14 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		return
 	}
 	run.closed = true
+	if run.abuTrip && run.lastResult.State != assistTaskCompleted && run.entity.floor == 10007 {
+		switch run.id {
+		case abuToShop, abuToMarina:
+			r.abuVisit = abuExit
+		case abuFromSixth:
+			r.abuVisit = abuLeaving
+		}
+	}
 	if run.walkGear.item != nil {
 		w.restoreWalkGear(run.entity, &residentScriptRun{walkGear: run.walkGear})
 		run.walkGear = walkAccessory{}

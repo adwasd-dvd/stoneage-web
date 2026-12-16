@@ -125,6 +125,11 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			entry.Steps = append([]string{"跨村采购「" + material.Name + "」，再回萨姆吉尔工坊"}, entry.Steps...)
 		}
 	}
+	if reason := w.abuDepartureReason(e, d.program); reason != "" {
+		entry.Reason = reason
+		entry.StartAnyway = false
+		return entry
+	}
 	if w.playerRouteLevelAdvice(e, d) {
 		entry.StartAnyway = true
 		entry.Gaps = []proto.AssistGap{{Kind: string(shortfallLevelLow), Name: entry.Reason, Have: e.char.Level, Need: d.level, Remedy: "可确认后尝试，遇敌和关卡仍按原规则处理"}}

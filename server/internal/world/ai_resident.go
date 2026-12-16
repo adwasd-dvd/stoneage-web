@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	abuVisit        string    // independent spring stops, never authorize a tour battle
 	shinzoFareUntil time.Time // single-use permission from a fresh acceptance, never persisted
 	experienceDraft *experienceScriptDraft
 
@@ -1434,7 +1435,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 		}
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.floor == 10007 && w.buyAbuWater(e, mp) {
+	if (e.floor == 10006 || e.floor == 10007 || r.abuVisit != "") && w.stepAbuVisit(e, mp) {
 		return true
 	}
 	hurt, depleted := e.char.HP >= 0 && e.char.HP*2 < hp, e.char.MP*5 < mp*2
