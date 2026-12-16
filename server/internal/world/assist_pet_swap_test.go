@@ -819,3 +819,51 @@ func checkDeferredFallenPet(t *testing.T, trading bool) {
 		t.Fatal("world panicked during deferred replacement")
 	}
 }
+
+func TestAssistDefersFallenPetUntilTradeSettles(t *testing.T) {
+	w, db, _ := setup(t)
+	id, active, reserve, ride, now, client := petSwapOwner(t, w, "swapdeal", proto.AssistConfig{PetSwapDown: true})
+	peer, _ := petOwner(t, w, db, "swapbuyer", 30, 100)
+	peerID := int(peer.ID)
+	last := *now
+	w.Do(func() { w.players[id].assist.petSwap.last = last })
+	winWithFallenPet(t, w, id, active, client)
+	w.Do(func() {
+		*now = last.Add(petSwapCooldown)
+		e, buyer := w.players[id], w.players[peerID]
+		e.char.Gold, buyer.char.Gold = 10, 50
+		w.openTrade(e, buyer)
+	})
+	w.Trade(peerID, "gold", 0, 20)
+	w.Trade(peerID, "lock", 0, 0)
+	w.Trade(id, "lock", 0, 0)
+	w.Trade(id, "ok", 0, 0)
+	w.Do(func() {
+		e, buyer := w.players[id], w.players[peerID]
+		st := &e.assist.petSwap
+		if e.trade == nil || e.trade != buyer.trade {
+			t.Error("trade closed before peer confirmation")
+			return
+		}
+		me, other := e.trade.side(e)
+		if !me.ok || other.ok || w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride ||
+			st.fallen != e.pets.Pets[active] || !st.last.Equal(last) || e.char.Gold != 10 || buyer.char.Gold != 50 {
+			t.Error("expected pending swap and unsettled gold after one confirmation")
+		}
+	})
+	w.Trade(peerID, "ok", 0, 0)
+	w.Do(func() {
+		e, buyer := w.players[id], w.players[peerID]
+		st := &e.assist.petSwap
+		if e.trade != nil || buyer.trade != nil || e.char.Gold != 30 || buyer.char.Gold != 30 {
+			t.Errorf("expected completed trade, balances %d/%d", e.char.Gold, buyer.char.Gold)
+		}
+		if !w.tickAssistPetSwap(e) || w.tickAssistPetSwap(e) || e.pets.Battle != reserve ||
+			e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+			t.Errorf("after settlement: battle=%d ride=%d pending=%t last=%v", e.pets.Battle, e.pets.Ride, st.fallen != nil, st.last)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
