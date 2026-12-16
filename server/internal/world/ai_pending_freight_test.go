@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -104,6 +105,33 @@ func TestPendingFreightAdmission(t *testing.T) {
 		wait.resident.livelihood.Reincarnate = nil
 		if w.residentPace.admissionRank(wait) != 0 {
 			t.Error("successor retained priority")
+		}
+	})
+}
+
+func TestPendingFreightAdmissionSaturated(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		var borrowers, lenders []*aiActorProfile
+		for i := range 16 {
+			key := "lender" + strconv.Itoa(i)
+			borrowers = append(borrowers, &aiActorProfile{key: "borrower" + strconv.Itoa(i), resident: &aiResident{credit: residentCredit{Lender: key, Principal: 40}, livelihood: &residentLivelihood{Reincarnate: &residentReincarnation{}}}})
+			lenders = append(lenders, &aiActorProfile{key: key, suspended: true, resident: &aiResident{}})
+		}
+		w.aiActors.profiles = append(w.aiActors.profiles, borrowers...)
+		w.aiActors.profiles = append(w.aiActors.profiles, lenders...)
+		w.EnableResidentPacing()
+		for range 3 {
+			total, paused := w.adjustResidentAdmission()
+			if total-paused != 16 {
+				t.Error("wrong cap")
+			}
+			for i, b := range borrowers {
+				if b.suspended != lenders[i].suspended || b.suspended != (i >= 8) {
+					t.Error("split or unstable loan pair")
+					return
+				}
+			}
 		}
 	})
 }

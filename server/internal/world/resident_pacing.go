@@ -204,25 +204,36 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	}
 	// A private repayment requires both parties online. Keep the other
 	// end of each outstanding loan at the same priority until settled.
-	partners := map[string]bool{}
+	// Rank loan pairs together in stable roster order. Equal ranking of
+	// every borrower and lender could fill every slot with just one side.
+	size := len(w.aiActors.profiles)
+	partners := map[string]int{}
 	if len(pending) > 0 {
-		for _, a := range w.aiActors.profiles {
+		for i, a := range w.aiActors.profiles {
 			if a.resident == nil {
 				continue
 			}
 			debt := a.resident.credit
 			if debt.Principal > 0 && debt.Lender != "" && (pending[a.key] || pending[debt.Lender]) {
-				partners[a.key], partners[debt.Lender] = true, true
+				priority := size - i
+				partners[a.key] = max(partners[a.key], priority)
+				partners[debt.Lender] = max(partners[debt.Lender], priority)
 			}
 		}
 	}
 	prioritized := len(p.admissionPriority) > 0 || len(pending) > 0
 	rank := func(a *aiActorProfile) int {
 		n := p.admissionRank(a)
-		if n == 0 && partners[a.key] {
-			return 1
+		if n == 2 {
+			return size + 2
 		}
-		return n
+		if order := partners[a.key]; order != 0 {
+			return order
+		}
+		if n == 1 {
+			return size + 1
+		}
+		return 0
 	}
 	paused = len(resting)
 	active := total - paused
