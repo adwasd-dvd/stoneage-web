@@ -736,6 +736,9 @@ func programCategory(w *World, id string) string {
 }
 
 func residentLedgerQuestTitle(id string) string {
+	if id == sealQuest {
+		return "封印之间 · 前往精灵王大厅"
+	}
 	if id == shinzoQuest {
 		return "精灵王后传 · 找新藏"
 	}

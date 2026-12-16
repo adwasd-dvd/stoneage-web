@@ -1,0 +1,155 @@
+package world
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func loadSealLibrary(t *testing.T, w *World) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("requires script library")
+	}
+	if _, err := w.LoadAIResidentScripts(path); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{sealTunnel, sealFord, sealEntrance} {
+		d := w.importedAssistRoutes[key]
+		if d.script == nil {
+			t.Fatalf("missing %s", key)
+		}
+		t.Log(key, d.floor, d.anchor.x, d.anchor.y)
+	}
+	w.Rules.EncounterRate = 0
+}
+
+func TestSealPlayer(t *testing.T) {
+	w, db, _ := setup(t)
+	loadSealLibrary(t, w)
+	c := newChar(t, db, "sealplayer", 5000, 45, 41)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	gold := 0
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 100
+		gold = e.char.Gold
+	})
+	row := gapEntry(t, w, cl, id, sealFord)
+	if !row.Native || !strings.Contains(row.Purpose, sealPhrase) || !strings.Contains(row.Purpose, "宠物转生") {
+		t.Fatalf("entry %s %s", row.Title, row.Purpose)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		for _, k := range []int{4, 69, 70} {
+			e.setEventDone(k)
+		}
+		e.setEventNow(71)
+	})
+	walk := classicWalkReplay(t, w, id, gold)
+	walk(sealFord, 40, 9, 10)
+	w.Chat(id, "near", sealPhrase, 0, 3)
+	w.Do(func() {
+		if e := w.players[id]; e.floor != 30621 {
+			t.Errorf("pool %d", e.floor)
+		}
+	})
+	walk(sealEntrance, 30620, 34, 20)
+	w.Do(func() { e := w.players[id]; e.setEventNow(72) })
+	if entry := gapEntry(t, w, cl, id, sealEntrance); !strings.Contains(entry.Purpose, "天空之岛") {
+		t.Error(entry.Purpose)
+	}
+}
+
+func TestResidentSealApproach(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		f, x, y int
+	}{
+		{"ford", 5000, 45, 41}, {"tunnel", 31301, 10, 10}, {"firstPortal", 30621, 8, 4}, {"middlePortal", 30624, 7, 42}, {"lastPortal", 30628, 7, 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) { checkSealApproach(t, tc.f, tc.x, tc.y) })
+	}
+}
+
+func checkSealApproach(t *testing.T, f, x, y int) {
+	w, _, _ := setup(t)
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	loadSealLibrary(t, w)
+	w.EnableAIResidentExpeditions()
+	w.Do(func() {
+		now := w.now()
+		clock := w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], f, x, y)
+		e.char.Level = 100
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		gold := e.char.Gold
+		for _, k := range []int{4, 69, 70} {
+			e.setEventDone(k)
+		}
+		if w.sealApproachReady(e) {
+			t.Error("before pet rebirth")
+		}
+		e.setEventNow(71)
+		for f, c := range sealContacts {
+			if w.shinzoContactAt(f, c) == nil {
+				for _, n := range w.floors[f] {
+					if n.npc != nil && n.x == c.x && n.y == c.y {
+						t.Errorf("npc %q %s %v", n.name, n.npc.Function, n.npc.Args)
+					}
+				}
+				t.Errorf("missing contact %d", f)
+				return
+			}
+		}
+		rejoined := false
+		for range 4000 {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			if task := e.assistTask; task != nil {
+				w.advanceAssistTask(e, task)
+				w.stepResidentSharedAssist(e)
+				if !rejoined && f == 5000 && e.floor == 30624 && e.x == 7 && e.y == 42 {
+					profile := e.aiActor
+					w.removeAIActor(profile)
+					e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+					if e == nil || e.floor != 30624 || e.x != 7 || e.y != 42 || e.assistTask != nil {
+						t.Error("rejoin did not preserve the landing")
+						return
+					}
+					rejoined = true
+				}
+				continue
+			}
+			if e.floor == 30619 {
+				break
+			}
+			if e.floor == 30620 {
+				e.setEventNow(72)
+				if w.sealApproachReady(e) {
+					t.Error("would take sky branch")
+				}
+				setFlag(&e.char.NowEvents, 72, false)
+			}
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if bid.Quest != sealQuest || !w.stepResidentSelectedSkill(e) {
+				t.Errorf("stopped %d (%d,%d) ready=%v bid=%s/%s", e.floor, e.x, e.y, w.sealApproachReady(e), bid.Goal, bid.Quest)
+				return
+			}
+		}
+		if f == 5000 && !rejoined {
+			t.Error("did not exercise rejoin")
+		}
+		if e.floor != 30619 || e.x != 14 || e.y != 20 || e.char.Gold != gold || !e.eventNow(71) || e.eventDone(71) || w.sealApproachReady(e) {
+			t.Errorf("wrong stop %d %d,%d", e.floor, e.x, e.y)
+		}
+	})
+}

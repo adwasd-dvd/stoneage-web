@@ -8,6 +8,8 @@ import (
 )
 
 const (
+	sealFord     = "seal-ford-pool"
+	sealTunnel   = "s2-4692bcf73b25"
 	sealEntrance = "s2-bb076ffd7c36-walk828"
 	sealDescent  = "s2-2854421f3e55"
 	sealReturn   = "s2-e40d2567176b"
@@ -29,6 +31,32 @@ func (w *World) withSealRoutes(programs []*activities.Script) []*activities.Scri
 	}
 	if !enabled {
 		return programs
+	}
+	// The original skips the optional shop via OKF. Preserve the tunnel
+	// entry as a separate choice for players already inside.
+	for _, p := range programs {
+		if p.ID != sealTunnel || p.Floor != 31301 || p.Unavailable != "" || p.Contract == nil {
+			continue
+		}
+		route, err := w.compileScript2Route(p, nil)
+		if err != nil || route.Destination.Floor != 40 || route.Destination.At != (activities.Point{9, 10}) {
+			break
+		}
+		path := []classicWalkPoint{{45, 48, 0}, {45, 43, 0}, {47, 29, 0}, {46, 25, 0}, {45, 21, 0}, {46, 18, 31301}}
+		walkOnly := true
+		for _, step := range route.Steps {
+			switch step.Action {
+			case activities.RouteWalk, activities.RouteWarp:
+				path = append(path, classicWalkPoint{step.At[0], step.At[1], step.To})
+			default:
+				walkOnly = false
+			}
+		}
+		if !walkOnly {
+			break
+		}
+		w.classicWalkBuilder(&programs, "封印之间 · ", "脚本2 福村经海底通道到水池")(sealFord, "福村直达暗语水池", 5000, path)
+		break
 	}
 	type exit struct{ x, y, to int }
 	add := func(id, title, purpose string, from, to activities.ContractPlace, exits []exit) {
