@@ -9,7 +9,7 @@ import (
 )
 
 func TestMarlonPreparation(t *testing.T) {
-	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "blocked-start", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
+	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -43,6 +43,9 @@ func TestMarlonPreparation(t *testing.T) {
 				need := 2
 				if mode == "one" {
 					need = 1
+				}
+				if mode == "blocked-hunt" {
+					w.addItem(e.inv, w.newItem(g.Items[2456]))
 				}
 				if mode == "two" {
 					need = 0
@@ -92,8 +95,13 @@ func TestMarlonPreparation(t *testing.T) {
 					return
 				}
 				for i := 0; i < 600 && r.marlonPrep != nil; i++ {
-					now = now.Add(300 * time.Millisecond)
+					now = now.Add(1600 * time.Millisecond)
 					e.stepTokens = 2
+					if (mode == "blocked-landing" || mode == "blocked-hunt") && w.hasItem(e, 13046) {
+						for _, d := range MOVE {
+							w.blockingGround[[3]int{3400, 63 + d[0], 48 + d[1]}] = 1
+						}
+					}
 					if mode == "freed" && e.floor == c.petShopFloor && need > 0 {
 						// Another activity already made room before reaching the clerk.
 						e.pets.Pets[3], e.pets.Pets[4] = nil, nil
@@ -116,6 +124,12 @@ func TestMarlonPreparation(t *testing.T) {
 						}
 					}
 					w.stepAIResident(e)
+				}
+				if mode == "blocked-landing" || mode == "blocked-hunt" {
+					if r.marlon != nil || r.marlonPrep != nil || e.floor != c.villageFloor || !w.hasItem(e, 13046) || e.char.Gold != gold-need*fee-ticket {
+						t.Errorf("blocked landing spent ticket or did not stop: %s", a.goal)
+					}
+					return
 				}
 				if mode == "standby" || mode == "swapped" || mode == "second-short" || mode == "timeout" {
 					if r.marlonPrep != nil || r.marlon != nil || e.char.Gold != gold-fee || len(e.pets.Pool) != 1 || e.pets.Pool[0] != roster[3] || e.pets.Pets[4] == nil {

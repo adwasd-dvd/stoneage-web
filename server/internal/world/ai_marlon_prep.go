@@ -14,6 +14,7 @@ const marlonFeather = "feather:3400"
 // Recompute before each transaction. An empty slot never authorizes a new deposit.
 type marlonPreparation struct {
 	home   int
+	x, y   int
 	pets   [2]*Pet
 	ticket *Item
 	offer  residentSupplyPurchase
@@ -78,8 +79,18 @@ func (w *World) planMarlonDeparture(e *entity) (marlonPreparation, bool) {
 	if len(args) < 4 || data.Atoi(args[1]) != 3400 {
 		return q, false
 	}
-	landing.x, landing.y = data.Atoi(args[2]), data.Atoi(args[3])
+	q.x, q.y = data.Atoi(args[2]), data.Atoi(args[3])
+	landing.x, landing.y = q.x, q.y
 	return q, w.residentWalkable(&landing, landing.x, landing.y)
+}
+
+// Recheck the first walk before spending. A walkable landing can be surrounded.
+func (w *World) marlonApproachOpen(e *entity, q marlonPreparation) bool {
+	landing := *e
+	landing.floor, landing.x, landing.y = 3400, q.x, q.y
+	door := marlonFirstDoor(w.hasItem(e, 2456))
+	warp, ok := w.game.WarpAt(3400, door.x, door.y)
+	return ok && warp.ToFloor == door.exitFloor && warp.Free == "" && len(w.aiResidentPath(&landing, door)) != 0
 }
 
 func (w *World) beginMarlonDeparture(e *entity) bool {
@@ -88,7 +99,7 @@ func (w *World) beginMarlonDeparture(e *entity) bool {
 		return false
 	}
 	q, ok := w.planMarlonDeparture(e)
-	if !ok {
+	if !ok || !w.marlonApproachOpen(e, q) {
 		return false
 	}
 	// Check both village legs before committing the first storage fee.
@@ -136,6 +147,9 @@ func (w *World) stepMarlonDeparture(e *entity) bool {
 				continue
 			}
 			e.aiActor.goal = "马伦出发前寄放闲宠"
+			if e.floor == r.circuit.petShopFloor && residentCounter(w.residentPetStorageClerk(e)).reached(e.x, e.y) && !w.marlonApproachOpen(e, q) {
+				return stop("奇喀喀通路受阻，暂停寄放")
+			}
 			stored, why := w.residentPetPoolStep(e, slot)
 			if why != "" {
 				return stop(why)
@@ -162,6 +176,9 @@ func (w *World) stepMarlonDeparture(e *entity) bool {
 			w.walkAIResident(e, goal)
 			return true
 		}
+		if !w.marlonApproachOpen(e, q) {
+			return stop("奇喀喀通路受阻，暂停购票")
+		}
 		w.face(e, shop)
 		for i, good := range w.buyerShopGoods(e, shop) {
 			if good != q.offer.good {
@@ -184,6 +201,9 @@ func (w *World) stepMarlonDeparture(e *entity) bool {
 	if it == nil || it != q.ticket {
 		return stop("羽毛变化，暂停出发")
 	}
+	if !w.marlonApproachOpen(e, q) {
+		return stop("奇喀喀通路受阻，保留羽毛")
+	}
 	w.useWarp(e, slot, w.itemDef(it))
 	if e.floor != 3400 {
 		return stop("未抵达奇喀喀村，暂停出发")
@@ -191,7 +211,7 @@ func (w *World) stepMarlonDeparture(e *entity) bool {
 	r.marlonPrep = nil
 	r.path = nil
 	w.recordResidentTravel(e, "使用羽毛抵达奇喀喀村，继续马伦委托")
-	if !w.startMarlon(e) {
+	if !w.startMarlon(e) || r.marlon == nil {
 		return stop("到村后条件变化，暂停马伦委托")
 	}
 	return true
