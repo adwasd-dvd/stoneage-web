@@ -250,6 +250,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
+		if abuVisitWalk(run.id) && run.trainingApproach == 0 {
+			w.finishAbuWalk(e, run.id)
+			return true
+		}
 		if run.id == wellRouteID && run.trainingApproach == 0 {
 			return w.leaveWellCounter(e)
 		}

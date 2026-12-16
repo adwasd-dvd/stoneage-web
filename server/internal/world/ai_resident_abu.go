@@ -9,17 +9,31 @@ import (
 
 // The seventh-floor spring is a password shop. Keep it out of the
 // ordinary shop search and use the same one-bottle order as the visitor.
-func (w *World) buyAbuWater(e *entity, maxMP int) bool {
+func (w *World) abuAvailable(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
-	if e.floor != 10007 || !w.aiActors.adaptiveTraining || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil ||
+	if !w.aiActors.adaptiveTraining || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil ||
 		a.owner != nil || a.commission.State == "accepted" || a.sparring || r.script != nil || r.sharedAssist != nil || r.returning || r.scriptCheckpoint != nil ||
-		r.clinicVisited || r.afterSupply != nil || r.prepTrip != nil || r.defeats > 0 || w.residentTripCommitment(e) != "" {
+		r.clinicVisited || r.afterSupply != nil || r.prepTrip != nil || w.residentTripCommitment(e) != "" {
 		return false
 	}
-	const water, price = 2400, 100
+	_, stone := sotProgress(e)
+	return stone == 0
+}
+
+const abuWater, abuPrice = 2400, 100
+
+func (w *World) needsAbuWater(e *entity, maxMP int) bool {
+
 	if e.char.MP < 0 || e.char.MP*2 >= maxMP || !w.residentHasHealingSpirit(e) || w.freeBagSlots(e) < 8 ||
-		w.residentDiscretionaryGold(e)/8 < price || w.hasItem(e, water) || w.energyShortfall(e, maxMP-e.char.MP) <= 0 {
+		w.residentDiscretionaryGold(e)/8 < abuPrice || w.hasItem(e, abuWater) || w.energyShortfall(e, maxMP-e.char.MP) <= 0 {
+		return false
+	}
+	return true
+}
+
+func (w *World) buyAbuWater(e *entity, maxMP int) bool {
+	if e.floor != 10007 || !w.abuAvailable(e) || e.aiActor.resident.defeats > 0 || !w.needsAbuWater(e, maxMP) {
 		return false
 	}
 	for _, n := range w.floors[e.floor] {
@@ -36,7 +50,7 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 			return false
 		}
 		g := goods[0]
-		if !isEnergyRecovery(g.def) || g.def.ID != water || g.def.DropAtLogout || argNum(g.def.Argument, "气", 0) != 100 || g.price != price || g.fame > 0 {
+		if !isEnergyRecovery(g.def) || g.def.ID != abuWater || g.def.DropAtLogout || argNum(g.def.Argument, "气", 0) != 100 || g.price != abuPrice || g.fame > 0 {
 			return false
 		}
 		w.face(e, n)
@@ -48,12 +62,86 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 		if win := e.window; win != nil && win.kind == "shop" && win.npc == n.id {
 			w.dismissWindow(e)
 		}
-		if !w.hasItem(e, water) {
+		if !w.hasItem(e, abuWater) {
 			return false
 		}
-		w.recordAIProfile(a, "supply", "气力不足，在阿布之泉花 100 石币买了一份阿布的水")
+		w.recordAIProfile(e.aiActor, "supply", "气力不足，在阿布之泉花 100 石币买了一份阿布的水")
 		w.saveAIActor(e)
 		return true
 	}
 	return false
+}
+
+// Start only the reviewed free walks. A catalog entry with the same name
+// must never turn a supply trip into a different action.
+func (w *World) startAbuWalk(e *entity, id string) bool {
+	d := w.importedAssistRoutes[id]
+	if d.program == nil || !w.residentSharedAssistProgram(d.program) || w.aiActors.scripts[id] != d.program {
+		return false
+	}
+	for _, p := range w.withAbuVisits(nil) {
+		if p.ID == id && experienceSourceVersion(p) == experienceSourceVersion(d.program) {
+			return w.startResidentSharedAssist(e, id, p.Title)
+		}
+	}
+	return false
+}
+
+const (
+	abuGateStop    = "gate"
+	abuChallenged  = "challenged"
+	abuCounterStop = "counter"
+)
+
+func (w *World) finishAbuWalk(e *entity, id string) {
+	r := e.aiActor.resident
+	r.abuVisit = ""
+	switch id {
+	case abuFromMarina, abuFromSixth:
+		r.abuVisit = abuGateStop
+	case abuToShop:
+		r.abuVisit = abuCounterStop
+	}
+	w.saveAIActor(e)
+}
+
+func (w *World) stepAbuVisit(e *entity, mp int) bool {
+	r := e.aiActor.resident
+	if !w.abuAvailable(e) {
+		return false
+	}
+	if e.floor != 10007 {
+		r.abuVisit = ""
+		// A village resident can shop locally. Only detour from the sixth-floor
+		// hunting spot, and never interrupt practice or a stone delivery.
+		if e.floor != 10006 || e.x != residentAbuSixthHunt.x || e.y != residentAbuSixthHunt.y || r.defeats > 0 ||
+			(abuVisitWalk(r.lastScript) && w.now().Before(r.lastScriptUntil)) || !w.needsAbuWater(e, mp) || !sotBattle.ready(w, e) {
+			return false
+		}
+		return w.startAbuWalk(e, abuFromSixth)
+	}
+	switch {
+	case e.x == 29 && e.y == 40 && (r.abuVisit == abuGateStop || r.abuVisit == abuChallenged):
+		if r.abuVisit == abuGateStop && r.defeats == 0 && w.needsAbuWater(e, mp) && w.sotChallengeReady(e) {
+			// Mark before opening the battle. On a loss or interrupted challenge
+			// the gate offers the stairs back, never another immediate challenge.
+			r.abuVisit = abuChallenged
+			w.saveAIActor(e)
+			attempted := false
+			if sotBattle.challenge(w, e, sotBattle.guard(w, e, sotBattle.point), &attempted) {
+				return true
+			}
+		}
+		return w.startAbuWalk(e, abuRetreat)
+	case sotVictoryLanding(e) && r.abuVisit == abuChallenged:
+		return w.startAbuWalk(e, abuToShop)
+	case e.x == 37 && e.y == 24 && r.abuVisit == abuCounterStop:
+		if w.buyAbuWater(e, mp) {
+			return true
+		}
+		return w.startAbuWalk(e, abuToMarina)
+	default:
+		r.abuVisit = ""
+		return w.buyAbuWater(e, mp)
+	}
 }

@@ -131,6 +131,7 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 
 type aiActorSave struct {
 	store.Character
+	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
 	Goal               string                              `json:"aiGoal,omitempty"`
 	Mount              *string                             `json:"aiMount,omitempty"`
 	History            []aiActorMilestone                  `json:"aiHistory,omitempty"`
@@ -388,6 +389,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
+				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
 				p.resident.nextBackupStorage = state.NextBackupStorage
 				p.resident.deferredHunt = state.DeferredHunt
@@ -633,6 +635,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// A running script is saved as a checkpoint too, so a server restart
 		// continues it like a roster pause does (#657).
 		state.ScriptCheckpoint = p.resident.scriptCheckpoint
+		state.AbuVisit = p.resident.abuVisit
 		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
 			state.ScriptCheckpoint = cp
 		} else if cp := w.residentSOTGateCheckpoint(e); cp != nil {
