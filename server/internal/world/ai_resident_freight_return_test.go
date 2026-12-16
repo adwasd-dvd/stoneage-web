@@ -233,7 +233,8 @@ func testFreightHero(t *testing.T, earnShell, delayed bool) {
 			*now = now.Add(residentBlockFillerGap - time.Second)
 			w.observeResidentWorkLedger(e)
 			if block := r.workLedger.block("script:" + p.ID); block == nil || !block.Fill || block.Filler != nil {
-				t.Fatalf("expected initial search without an order and no early retry: %+v", block)
+				t.Errorf("expected initial search without an order and no early retry: %+v", block)
+				return
 			}
 			*now = now.Add(time.Second)
 		}
@@ -241,7 +242,8 @@ func testFreightHero(t *testing.T, earnShell, delayed bool) {
 		l := r.workLedger
 		b := l.block("script:" + p.ID)
 		if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
-			t.Fatal("expected freight to fund the hero quest")
+			t.Error("expected freight to fund the hero quest")
+			return
 		}
 		var changes []int
 		viaSamugir := false
@@ -438,5 +440,28 @@ func TestResidentFreightFundingImmediateEnd(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingSearchBounds(t *testing.T) {
+	now := time.Unix(saEra+3700, 0)
+	g := &residentEarnGoal{For: residentLedgerQuestTitle("shinku-cave"), Target: 8100, Until: now.Add(time.Hour)}
+	b := residentWorkBlock{Fill: true, Reason: residentBlockGold, earnQuest: "shinku-cave", NeedGold: g.Target, earnStartUntil: g.Until, fundSearches: 1, nextFundSearch: now}
+	if !b.searchDue(g, now) || b.searchDue(nil, now) || b.searchDue(g, g.Until) || b.searchDue(g, now.Add(-1)) {
+		t.Fatal("invalid savings window")
+	}
+	other := *g
+	other.For = residentLedgerQuestTitle("hero-island-entry")
+	if b.searchDue(&other, now) {
+		t.Fatal("replaced goal retried")
+	}
+	b.Filler = &residentWorkFiller{}
+	if b.searchDue(g, now) {
+		t.Fatal("rebooked an existing order")
+	}
+	b.Filler = nil
+	b.fundSearches = residentBlockFillerTries
+	if b.searchDue(g, now) {
+		t.Fatal("exceeded search budget")
 	}
 }

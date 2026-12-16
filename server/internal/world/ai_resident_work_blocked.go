@@ -74,6 +74,8 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
+	fundSearches   int
+	nextFundSearch time.Time
 	freightFunded  bool
 	earnStartUntil time.Time // selected script awaiting its first purchase
 	earnQuest      string    // native quest that requested this script, valid only during the savings window
@@ -361,6 +363,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
+	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded = false
 	b.checkpoint, b.materialRetry = nil, nil
 	b.Failures++
@@ -593,6 +596,19 @@ func (w *World) residentWorkGapClosed(e *entity, b *residentWorkBlock) bool {
 	return false
 }
 
+// A selected quest can miss a temporary earning opportunity. Retry only
+// empty searches, within the original block and the same savings goal.
+// Once booked, the filler owns its own retry budget.
+func (b *residentWorkBlock) searchDue(g *residentEarnGoal, now time.Time) bool {
+	if !b.Fill {
+		return true
+	}
+	return b.Reason == residentBlockGold && b.earnQuest != "" && b.Filler == nil &&
+		b.fundSearches > 0 && b.fundSearches < residentBlockFillerTries && !now.Before(b.nextFundSearch) &&
+		g != nil && g.Target == b.NeedGold && g.For == residentLedgerQuestTitle(b.earnQuest) &&
+		g.Until.Equal(b.earnStartUntil) && now.Before(g.Until)
+}
+
 // releaseResidentWorkBlocks runs from observeResidentWorkLedger: it ends
 // blocks whose retry time came or whose gap closed, forgets old ones, notes a
 // switch to other work, and starts or keeps up fillers (mode on).
@@ -688,7 +704,7 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if active == nil {
 				active = b
 			}
-		case !b.Fill && !residentLedgerSelfResuming(b.Key) && !residentBlockRecordOnly(b.Reason):
+		case b.searchDue(r.earnGoal, now) && !residentLedgerSelfResuming(b.Key) && !residentBlockRecordOnly(b.Reason):
 			pending = append(pending, b.Key)
 		}
 	}
@@ -709,8 +725,12 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	// Filling scores the actions, which may book new blocks and move
 	// l.Blocked; each block is found again by key.
 	for _, key := range pending {
-		if b := l.block(key); b != nil && b.blocked(now) && !b.Fill {
+		if b := l.block(key); b != nil && b.blocked(now) && b.searchDue(r.earnGoal, now) {
 			b.Fill = true
+			if b.earnQuest != "" {
+				b.fundSearches++
+				b.nextFundSearch = now.Add(residentBlockFillerGap)
+			}
 			if w.fillResidentWorkGap(e, l, b, now) {
 				return
 			}
