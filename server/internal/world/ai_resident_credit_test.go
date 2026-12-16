@@ -196,6 +196,22 @@ func TestResidentWithCashChoosesAndSettlesFreight(t *testing.T) {
 	}
 }
 
+// Check before any extra saves, so a delayed settlement cannot pass.
+func freightSettlementSequence(t *testing.T, p *aiActorProfile) int {
+	t.Helper()
+	seq, count := 0, 0
+	for _, event := range p.history {
+		if event.Kind == "货运结算" {
+			seq = event.Seq
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("expected one freight settlement, got %d", count)
+	}
+	return seq
+}
+
 func TestResidentFreightFastOverlandSettlement(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -255,8 +271,12 @@ func TestResidentFreightFastOverlandSettlement(t *testing.T) {
 			t.Errorf("fixture delivered in %s, want 1 to under 3 seconds", elapsed)
 		}
 		settledGold := e.char.Gold
+		settledSeq := freightSettlementSequence(t, p)
 		w.saveAIActor(e)
 		w.saveAIActor(e)
+		if freightSettlementSequence(t, p) != settledSeq {
+			t.Error("extra saves replaced the freight settlement")
+		}
 		receipts, debits, settlements := 0, 0, 0
 		for _, event := range p.history {
 			switch event.Kind {
@@ -279,6 +299,9 @@ func TestResidentFreightFastOverlandSettlement(t *testing.T) {
 				settlements, deposit, debits, receipts, settledGold, e.char.Gold)
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during freight delivery")
+	}
 }
 
 func TestResidentFreightReservesCapacityBeforeCargoPickup(t *testing.T) {
@@ -597,8 +620,12 @@ func testResidentFreightSettlement(t *testing.T, scenario string) {
 		}
 		deliverySeconds := int(now.Sub(cargoStarted).Seconds())
 		// Saving again after delivery must neither pay nor log the same load again.
+		settledSeq := freightSettlementSequence(t, p)
 		w.saveAIActor(e)
 		w.saveAIActor(e)
+		if freightSettlementSequence(t, p) != settledSeq {
+			t.Error("extra saves replaced the freight settlement")
+		}
 		if e.char.Gold != startingGold+count*margin {
 			t.Errorf("repeated saves changed the settled balance: got %d, want %d", e.char.Gold, startingGold+count*margin)
 		}
@@ -1098,6 +1125,9 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 				want, sawOutboundDelivery, sawReturnLoad, e.char.Gold, e.floor)
 		}
 	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during freight delivery")
+	}
 }
 
 func TestResidentFreightShuttleRestocksBothVillages(t *testing.T) {
