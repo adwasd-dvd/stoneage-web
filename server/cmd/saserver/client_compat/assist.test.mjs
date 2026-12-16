@@ -3155,5 +3155,6 @@ test("Sig progress supersedes the original gate hint only after the gate walk", 
   assert.match(manualGateHint({id}), /60041/);
   assert.match(manualGateHint({id, progress:"在路上", steps:["过门"]}), /60041/);
   assert.equal(manualGateHint({id, progress:"已过席格关卡或持有后续物品"}), "");
+  assert.equal(manualGateHint({id: id + "-walk828", progress:"已过席格关卡或持有后续物品"}), "");
   assert.match(manualGateHint({id:"s2-864e072cc5ae", progress:"其他任务"}), /柯黑穆肯/);
 });

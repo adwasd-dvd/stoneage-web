@@ -603,7 +603,7 @@ const manualGateRoutes = new Map([
 
 export function manualGateHint(row) {
   // A later Sig stage has its own instructions and no gate walk to resume.
-  if (row.id === "s2-e1fb0e978102" && row.progress && !row.steps?.length) return "";
+  if ((row.id === "s2-e1fb0e978102" || row.id === "s2-e1fb0e978102-walk828") && row.progress && !row.steps?.length) return "";
   return manualGateRoutes.get(row.id)?.[1] ?? "";
 }
 
