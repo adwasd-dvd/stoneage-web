@@ -8,6 +8,7 @@ import (
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 // petByTemp 找模板编号为 tempNo 的可捕获敌人。
@@ -17,30 +18,58 @@ func petByTemp(t *testing.T, g *data.Game, tempNo int) *data.Enemy {
 
 func TestInlayEquipmentRideKeepsOriginalSprite(t *testing.T) {
 	w, db, g := setup(t)
-	const petSprite, mountSprite = 100348, 104112
+	// The blue dog template and the ride table must move together (#685).
+	// Keep the original Ca exercise on legacy data and always exercise Cg.
+	dog := g.Battle.Temps[1421]
+	if dog == nil || (dog.Image != 104104 && dog.Image != 104052) {
+		t.Fatalf("未知的拉鲁拉哥模板：%+v", dog)
+	}
+	rewired := dog.Image == 104052
 	for _, row := range []struct {
 		pet, mount int
 		code       string
 	}{
-		{100307, 104100, "Cb"}, {petSprite, mountSprite, "Ca"}, {100360, 104137, "Cc"},
+		{100307, 104100, "Cb"}, {100348, 104112, "Ca"}, {100360, 104137, "Cc"},
 		{104124, 104125, "Cd"}, {100904, 100444, "Ce"}, {100370, 100425, "Cf"}, {100369, 100424, "Cg"},
 	} {
+		if rewired {
+			switch row.code {
+			case "Ca", "Cb", "Cc":
+				row.code, row.mount = "", 0
+				if g.Ride.Rideable(row.pet) {
+					t.Errorf("缺少专属骑乘图的宠物 %d 仍可骑乘", row.pet)
+				}
+			case "Cd":
+				if code, image := g.Ride.EquipmentRide(100000, row.pet); code != "" || image != 0 || g.Ride.Rideable(row.pet) {
+					t.Error("旧蓝狗图号仍提供骑乘资格")
+				}
+				row.pet, row.mount = 104052, 104053
+			}
+		}
 		if code, image := g.Ride.EquipmentRide(100000, row.pet); code != row.code || image != row.mount {
-			t.Fatalf("原版精工骑乘表不符，宠物 %d：%q %d", row.pet, code, image)
+			t.Fatalf("精工骑乘表不符，宠物 %d：%q %d，预期 %q %d", row.pet, code, image, row.code, row.mount)
 		}
 	}
+	if !rewired {
+		checkInlayRide(t, w, db, g, "inlay rider", 242, 100348, 104112, "Ca")
+	}
+	checkInlayRide(t, w, db, g, "hawk rider", 293, 100369, 100424, "Cg")
+}
+
+func checkInlayRide(t *testing.T, w *World, db store.Store, g *data.Game, name string, temp, petSprite, mountSprite int, code string) {
+	t.Helper()
 	gear := g.Items[1780]
 	if gear == nil || gear.TypeCode != "INSLAY" || data.EquipSlot(gear.Type) != data.SlotArm {
 		t.Fatal("需要本服实际精工武器")
 	}
-	c, client := petOwner(t, w, db, "inlay rider", 120, 100)
+	c, client := petOwner(t, w, db, name, 120, 100)
 	id := int(c.ID)
-	slot := givePet(t, w, id, petByTemp(t, g, 242), 1)
+	slot := givePet(t, w, id, petByTemp(t, g, temp), 1)
 	const bagSlot = data.EquipSlots
 	w.Do(func() {
 		e := w.players[id]
 		e.inv[bagSlot] = w.newItem(gear)
-		e.inv[bagSlot].Inlay = "Ca"
+		e.inv[bagSlot].Inlay = code
 		if w.mountSprite(e, petSprite) != 0 || !strings.Contains(w.rideInfo(e, e.pets.Pets[slot]), "精工装备") {
 			t.Error("背包内的精工武器不提供资格，宠物详情应说明条件")
 		}
@@ -49,11 +78,11 @@ func TestInlayEquipmentRideKeepsOriginalSprite(t *testing.T) {
 	client.take()
 	w.Do(func() {
 		e := w.players[id]
-		e.inv[data.SlotArm].Inlay = "NULL|NULL|NULL|NULL|NULL|Ca"
+		e.inv[data.SlotArm].Inlay = "NULL|NULL|NULL|NULL|NULL|" + code
 		if w.mountSprite(e, petSprite) != 0 {
 			t.Error("原版不会读取第六个镶嵌位")
 		}
-		e.inv[data.SlotArm].Inlay = "NULL|NULL|NULL|NULL|Ca"
+		e.inv[data.SlotArm].Inlay = "NULL|NULL|NULL|NULL|" + code
 		w.itemsChanged(e)
 	})
 	pets, _ := find[*proto.Pets](client.take())
