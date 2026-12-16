@@ -361,7 +361,7 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // player who chose to start anyway is refused only for a fatal shortfall
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
-	if d.program != nil && !w.sotDWalkStart(e, d.program.ID) {
+	if d.program != nil && !w.sotDWalkAllowed(e, d.program.ID) {
 		return assistReasonUnavailable, sotDStoneHint
 	}
 	if d.program != nil && d.program.ID == sotDMine && !w.sotMineReady(e) {

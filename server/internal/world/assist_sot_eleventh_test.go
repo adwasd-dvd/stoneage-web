@@ -214,3 +214,89 @@ func TestSOTDEleventhGuard(t *testing.T) {
 		})
 	}
 }
+
+func TestSOTDEleventhResume(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, route := range []string{sotDGate, sotDThieves} {
+		t.Run(route, func(t *testing.T) {
+			w, db, g := setup(t)
+			f, x, y, dest := 10006, 8, 87, 10007
+			if route == sotDThieves {
+				f, x, y, dest = 10007, 29, 37, 100
+			}
+			c := newChar(t, db, "sotresume", f, x, y)
+			id := int(c.ID)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			w.Do(func() {
+				e := w.players[id]
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				e.char.Level = 90
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				w.addItem(e.inv, w.newItem(g.Items[2585]))
+				w.itemsChanged(e)
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.Rules.EncounterRate = 0
+				task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: route})
+				if task == nil {
+					t.Errorf("start %+v", res)
+					return
+				}
+				for tick := 0; tick < 200 && e.floor != dest; tick++ {
+					now = now.Add(300 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.advanceAssistTask(e, task)
+				}
+				if e.floor != dest || task.state != "running" || w.sotDWalkStart(e, route) {
+					t.Error("not mid-route")
+				}
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("start")
+			}
+			<-w.Leave(id, cl)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("save")
+			}
+			saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := &fakeClient{}
+			w.Enter(saved, again)
+			status := waitAssistCheckpointOffer(t, w, again)
+			if status == nil || status.State != "checkpoint" || status.ID != route {
+				t.Fatalf("checkpoint %+v", status)
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+			w.Do(func() {
+				e := w.players[id]
+				task := e.assistTask
+				if task == nil || task.resumed == nil || task.start.ID != route {
+					t.Errorf("not resumed %d %d %d", e.floor, e.x, e.y)
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				for tick := 0; tick < 2000 && task.state == "running"; tick++ {
+					now = now.Add(300 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.advanceAssistTask(e, task)
+				}
+				if task.state != "done" || e.fight != nil || countItem(e, 2585) != 1 || route == sotDGate && (e.floor != 10007 || e.x != 29 || e.y != 40) || route == sotDThieves && !nearSOT(e, sotStops[1][11], 1) {
+					t.Errorf("finish %d (%d,%d) %+v", e.floor, e.x, e.y, task.result())
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("resume")
+			}
+		})
+	}
+}

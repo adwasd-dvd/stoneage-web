@@ -350,6 +350,7 @@ const (
 	assistFreshStart assistStartMode = iota
 	assistPaidCrossing
 	assistRadishReturn
+	assistSOTWalkResume
 )
 
 func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
@@ -564,6 +565,11 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		if planned != nil || manual {
 			task.training.strictOrder = true
 			task.training.step = 0
+		}
+		// A verified checkpoint resumes in place. New D11 walks must
+		// begin at the checker or exactly on the victory landing.
+		if p := destination.program; p != nil && sotDWalkStep(p.ID) == 11 && mode != assistSOTWalkResume && !w.sotDWalkStart(e, p.ID) {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "请从第十站或查罕胜利落点开始带路")
 		}
 		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil
 		if code, detail := w.script2StartBlock(e, destination, anyway); !paidCrossing && code != "" {
