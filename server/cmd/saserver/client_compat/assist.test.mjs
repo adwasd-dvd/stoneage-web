@@ -4118,3 +4118,16 @@ test("JOT uses the quoted ticket sequence and only asks for the shortfall", t =>
  assert.match(prompts.at(-1), /集体羽毛/);
  assert.equal(sent.at(-1).goldLimit,0);
 });
+
+test("Golden antelope confirms both Ford tickets and the Dana group ticket without a purchase", t => {
+ const { assist } = harness();
+ const sent = [];
+ assist.host.controlTask = cmd => sent.push(cmd);
+ const prompts = withConfirm(t, () => true);
+ const row = {id:"quest:golden-antelope", title:"黄金羚羊", category:"任务", native:true, materialIDs:[13065,13047,2548,13045,2547], materials:["福村单人羽毛","达那集体羽毛","真实之眼","福村集体羽毛","心性之镜（原镜）"]};
+ assert.match(taskChoices([row]).find(g=>g.title===row.title).hint,/同村集体羽毛/);
+ assist.startNative(row);
+ assert.match(prompts.at(-1), /福村单人羽毛.*达那集体羽毛.*福村集体羽毛/);
+ assert.deepEqual(sent[0].confirmItems,row.materialIDs);
+ assert.equal(sent[0].goldLimit,0);
+});
