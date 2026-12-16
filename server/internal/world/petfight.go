@@ -85,7 +85,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 					trip.caught = p
 				}
 			}
-			w.recordPlayerAssistCapture(e, t)
+			w.recordPlayerAssistCapture(e, t, p)
 			w.recordAssistGoalCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))
 			if e.aiActor != nil && e.aiActor.resident != nil {

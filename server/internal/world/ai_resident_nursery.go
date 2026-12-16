@@ -374,7 +374,7 @@ func (w *World) residentBabyForPractice(e *entity) int {
 			minHP = 50
 		}
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
-		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP || w.petLoyalty(e, pet) < 50 {
 			continue
@@ -383,7 +383,7 @@ func (w *World) residentBabyForPractice(e *entity) int {
 		if pet.Level >= target || slot == e.pets.Battle && !active && target == 6 {
 			continue
 		}
-		if active {
+		if active || doctorRecruit(e, pet) {
 			return slot
 		}
 		if target == 6 {
@@ -406,6 +406,9 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	if doctorRecruit(e, pet) {
+		return min(30, petMaxLevel(pet))
+	}
 	// The four issued horse year-beasts are explicit campaign investments.
 	// First reach Lv16, then continue to a practical Lv25 milestone even if a
 	// veteran currently wins. Once a supervised session is underway, keep the

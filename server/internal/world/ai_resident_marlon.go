@@ -281,6 +281,9 @@ func (w *World) marlonEnemy(e *entity) int {
 // Ordinary hero exchanges are restricted to unnamed NPC rewards. Only
 // Marlon can collect the player-owned catch during its own dialogue.
 func residentHandInIdentity(e *entity, pet *Pet, slot int) bool {
+	if e.residentNPC.doctor != nil {
+		return doctorRecruit(e, pet) && pet.Level >= 30 && slot != e.pets.Battle
+	}
 	n := e.residentNPC.marlon
 	if n == nil {
 		return pet.Owner == 0 && pet.FreeName == ""

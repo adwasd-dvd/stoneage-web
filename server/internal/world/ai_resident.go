@@ -68,6 +68,8 @@ type aiResident struct {
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
 	marlon                                       *marlonTrip
+	doctorPet                                    *Pet
+	nextDoctor                                   time.Time
 	marlonPrep                                   *marlonPreparation
 	leaveMarlonUntil, nextMarlon                 time.Time
 	babyHuntStarted                              time.Time
@@ -882,6 +884,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if bid.Quest == doctorQuest {
+			return w.startResidentDoctor(e)
+		}
 		if bid.Quest == radishID {
 			return w.residentRadishReady(e) && w.startResidentSharedAssist(e, radishID, radishTitle)
 		}

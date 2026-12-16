@@ -1104,6 +1104,10 @@ func (w *World) aiBattleCommands(e *entity) {
 		adaptivePvE && w.residentSupportPairNeedsWithdrawal(e, ft)
 	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
+	// A native group may contain multiple babies. End recruitment as soon as the doctor has one.
+	if t := e.assistTask; t != nil && t.capture != nil && t.capture.doctor && t.capture.caught {
+		deferOptionalCapture = true
+	}
 	if p.owner == nil && p.resident != nil {
 		run := p.resident.script
 		if run != nil && run.arrival != nil && run.arrival.pet != "" && w.commandArrivalCapture(e, run, player) {
