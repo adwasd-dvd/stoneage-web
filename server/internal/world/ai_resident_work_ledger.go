@@ -666,6 +666,11 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 	selected := residentSelectedBid(r.intent)
 	intentLive := r.intent.Goal != "" && w.now().Before(r.intent.Until)
 	if run := r.sharedAssist; run != nil {
+		if quest := run.transferObjective; quest != "" {
+			// Re-score from the current location after interruption. A transport
+			// receipt must never authorize resuming the last leg in isolation.
+			return residentWorkItem{Key: "quest:" + quest, Title: run.title, Bid: residentBid{Goal: "quest", Quest: quest}, Wishes: residentWorkWishes("quest", false, "")}
+		}
 		program := w.aiActors.scripts[run.id]
 		item := residentWorkItem{Key: "script:" + run.id, Title: run.title, Bid: residentBid{Goal: "script", Script: run.id}}
 		item.Wishes = residentWorkWishes(item.Bid.Goal, program != nil && program.Category != "", programCategory(w, run.id))

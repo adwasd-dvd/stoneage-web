@@ -996,6 +996,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		return w.forageResidentMeat(e)
 	case "script":
+		if bid.transfer != nil {
+			return w.startResidentTransfer(e, bid)
+		}
 		if program := w.aiActors.scripts[bid.Script]; program != nil {
 			if w.fixedResidentReadyForRebirth(e) && residentUnrelatedActivityScript(program) {
 				return false

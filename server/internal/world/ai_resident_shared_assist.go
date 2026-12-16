@@ -26,6 +26,7 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
+	walkGear          walkAccessory
 	doctorHome        *doctorTraining
 	entity            *entity
 	task              *playerAssistTask
@@ -33,6 +34,7 @@ type residentSharedAssist struct {
 	id, title         string
 	dreamObjective    string
 	crossingObjective string
+	transferObjective string
 	startedAt         time.Time
 	pausedAt          time.Time
 	closed            bool
@@ -204,6 +206,17 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
 		}
+		if run.transferObjective != "" {
+			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
+				for _, q := range residentActivities {
+					if q.ID == run.transferObjective && e.eventNow(q.Event) {
+						w.resumeTravelObjective(e, q.ID, false)
+						break
+					}
+				}
+			}
+			return true
+		}
 		if run.crossingObjective != "" {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
 				w.resumeTravelObjective(e, run.crossingObjective, false)
@@ -323,6 +336,10 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		return
 	}
 	run.closed = true
+	if run.walkGear.item != nil {
+		w.restoreWalkGear(run.entity, &residentScriptRun{walkGear: run.walkGear})
+		run.walkGear = walkAccessory{}
+	}
 	if r.sharedAssist == run {
 		r.sharedAssist = nil
 	}

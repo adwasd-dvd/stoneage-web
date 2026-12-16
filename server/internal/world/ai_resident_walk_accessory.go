@@ -107,6 +107,11 @@ func (w *World) restoreWalkGear(e *entity, run *residentScriptRun) {
 // Persist the normal loadout. No equipment pointer or extra save field is
 // needed for the next session to re-evaluate the script's condition.
 func residentSavedInventory(e *entity) *inventory {
+	if r := e.aiActor.resident; r != nil && r.sharedAssist != nil && r.sharedAssist.walkGear.item != nil {
+		bag := *e.inv
+		r.sharedAssist.walkGear.returnToBag(&bag)
+		return &bag
+	}
 	if r := e.aiActor.resident; r != nil && r.script != nil && r.script.walkGear.item != nil {
 		bag := *e.inv
 		r.script.walkGear.returnToBag(&bag)
