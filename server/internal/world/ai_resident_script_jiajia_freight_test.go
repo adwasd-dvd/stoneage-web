@@ -87,10 +87,23 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted, stocked bool) {
 		// A previous trip already paid for the first flight. Keep exactly
 		// the cash needed for the remaining purchases and deposits.
 		e.inv[data.ItemSlots-1] = &Item{ID: 13043}
-		e.char.Gold = maxGold(e.char.Trans) - 1 - 9720
-		if capped, _, _ := w.residentFreightShuttlePlan(e, &jiajiaShuttleHome, &jiajiaShuttleAway); capped.legs != 0 {
-			t.Errorf("prepaid flight would exceed the cash limit: %+v", capped)
+		// The last pickup checks room before the final local restock.
+		// A home feather bought before departure already frees 2,000.
+		for _, tc := range []struct {
+			home *Item
+			room int
+		}{{nil, 15220}, {&Item{ID: 13062}, 17220}} {
+			e.inv[data.EquipSlots] = tc.home
+			e.char.Gold = maxGold(e.char.Trans) - 1 - tc.room
+			if fit, _, _ := w.residentFreightShuttlePlan(e, &jiajiaShuttleHome, &jiajiaShuttleAway); fit.legs != 4 || fit.units != 43 {
+				t.Errorf("prepaid flight should fit with room %d: %+v", tc.room, fit)
+			}
+			e.char.Gold++
+			if capped, _, _ := w.residentFreightShuttlePlan(e, &jiajiaShuttleHome, &jiajiaShuttleAway); capped.legs != 0 {
+				t.Errorf("prepaid flight would exceed room %d: %+v", tc.room-1, capped)
+			}
 		}
+		e.inv[data.EquipSlots] = nil
 		e.char.Gold = initial - 7500
 	}
 	plan, travel := w.residentJiajiaFreightReady(e)

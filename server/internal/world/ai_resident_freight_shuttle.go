@@ -120,7 +120,7 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 		// It occupies one of the two slots already reserved by the planner.
 		// Leave room for the saved purchase before the last restock:
 		// cargo capacity is checked before buying the next local feather.
-		headroom -= firstCost
+		headroom -= firstCost - homeFeather.price // zero home price if already stocked
 		budget, slots = budget+firstCost, slots+1
 		foreignFeather = shopGood{}
 	}
