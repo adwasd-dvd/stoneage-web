@@ -2119,15 +2119,37 @@ export class FieldAssist {
     this.describeCatalog();
   }
 
+  // Keep the route back through nested ingredients. Revisiting an ancestor
+  // unwinds the path instead of creating a cycle.
+  visitSource(target) {
+    const path = this.sourcePath?.at(-1) === this.catalogID ? this.sourcePath : [this.catalogID];
+    const previous = path.indexOf(target);
+    this.sourcePath = previous < 0 ? [...path, target] : path.slice(0, previous + 1);
+    this.selectCatalogScript(target);
+  }
+
+  sourceOrigin() {
+    if (!this.sourcePath?.length) return null;
+    if (this.sourcePath.at(-1) !== this.catalogID) {
+      this.sourcePath = null;
+      return null;
+    }
+    const valid = new Map(this.catalog.filter(row => row.native && !referenceOnly(row)).map(row => [row.id, row]));
+    this.sourcePath = this.sourcePath.filter(id => valid.has(id));
+    if (this.sourcePath.length < 2 || this.sourcePath.at(-1) !== this.catalogID) {
+      this.sourcePath = null;
+      return null;
+    }
+    return valid.get(this.sourcePath.at(-2));
+  }
+
   describeCatalog() {
     this.setFirstPart(this.catalogID === "" ? "" : this.firstPart);
     const chosen = this.catalog.find((entry) => entry.id === this.catalogID);
     if (this.routeEditor) this.routeEditor.hidden = this.catalogID !== "";
     this.manualRoute.setAttribute("aria-pressed", String(this.catalogID === ""));
     this.catalogDetails.replaceChildren();
-    const origin = chosen && this.sourceReturn?.source === chosen.id &&
-      this.catalog.find(row => row.id === this.sourceReturn.goal && row.native && !referenceOnly(row));
-    if (!origin) this.sourceReturn = null;
+    const origin = this.sourceOrigin();
     if (chosen) {
       element("strong", scriptLabel(chosen), this.catalogDetails);
       if (chosen.products?.length) {
@@ -2147,20 +2169,17 @@ export class FieldAssist {
       const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
       if (origin) {
         const back = element("button", "返回原目标 · " + scriptLabel(origin), this.catalogDetails, { type: "button" });
-        back.onclick = () => this.selectCatalogScript(origin.id);
+        back.onclick = () => this.visitSource(origin.id);
       }
       for (const { target, label } of related) {
         if (target === origin?.id) continue;
         const link = element("button", label, this.catalogDetails, { type: "button" });
-        link.onclick = () => this.selectCatalogScript(target);
+        link.onclick = () => origin ? this.visitSource(target) : this.selectCatalogScript(target);
       }
       for (const { target, label } of materialSourceChoices(chosen, this.catalog, related)) {
         if (target === origin?.id) continue;
         const link = element("button", label, this.catalogDetails, { type: "button" });
-        link.onclick = () => {
-          this.sourceReturn = { source: target, goal: chosen.id };
-          this.selectCatalogScript(target);
-        };
+        link.onclick = () => this.visitSource(target);
       }
       element("div", lines.filter(Boolean).join(" · "), this.catalogDetails);
       if (chosen.goldBudget > 0) element("div", `运行费用上限：${chosen.goldBudget} 石币`, this.catalogDetails);
@@ -2870,7 +2889,7 @@ export class FieldAssist {
     this.useChooser = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
-    this.sourceReturn = null;
+    this.sourcePath = null;
     this.checkingTarget = this.preparingRoute = this.returningFor = null;
     if (this.message) this.message.textContent = "";
     this.catalogID = undefined;

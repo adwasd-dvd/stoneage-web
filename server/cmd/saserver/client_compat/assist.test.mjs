@@ -3843,3 +3843,25 @@ test("visiting a material source and returning invalidates both kinds of pending
     assert.equal(assist.message.textContent, "");
   }
 });
+
+test("nested ingredient navigation returns through each goal and removes stale rows", () => {
+  const { assist } = harness();
+  const [a, b, c] = ["goal", "material", "ingredient"].map(id => ({ id, native: true }));
+  assist.catalog = [a, b, c];
+  assist.catalogID = a.id;
+  assist.catalogSelect = { value: a.id, options: assist.catalog.map(row => ({ value: row.id })) };
+  assist.describeCatalog = () => {};
+  assist.visitSource(b.id);
+  assist.visitSource(c.id);
+  assert.equal(assist.sourceOrigin(), b);
+  assist.visitSource(b.id);
+  assert.equal(assist.sourceOrigin(), a);
+  assist.visitSource(c.id);
+  assist.catalog = [a, c];
+  assert.equal(assist.sourceOrigin(), a);
+  assist.visitSource(a.id);
+  assert.equal(assist.sourceOrigin(), null);
+  assist.visitSource(c.id);
+  assist.selectCatalogScript("");
+  assert.equal(assist.sourceOrigin(), null);
+});
