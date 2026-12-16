@@ -324,6 +324,11 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			}
 			p.Level = 30
 		}
+		w.renamePet(e, slot, "保留")
+		if p.FreeName != "保留" || w.startResidentDoctor(e) || e.eventDone(16) || e.pets.Pets[slot] != p || e.pets.Pets[other] != old {
+			t.Fatal("accepted renamed recruit")
+		}
+		w.renamePet(e, slot, "")
 		clone := *p
 		e.pets.Pets[slot] = &clone
 		if w.startResidentDoctor(e) || e.eventDone(16) {
