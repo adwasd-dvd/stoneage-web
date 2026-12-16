@@ -1056,6 +1056,11 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
+		// Only victory promises a landing beyond the bandits. The ordinary
+		// pause below still requires a resume before another challenge.
+		if task := e.assistTask; task != nil && task.jan != nil && ft.room.npc != nil {
+			task.jan.challenged = false
+		}
 		reason := assistReasonAction
 		if res.Result == "lose" {
 			reason = assistReasonBattleLost

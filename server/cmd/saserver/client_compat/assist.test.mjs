@@ -3358,3 +3358,57 @@ test("the zoo gardener exchange is optional and requires both ingredients", t =>
   for (const state of ["checkpoint", "running"]) FieldAssist.prototype.reportTask.call(panel, { id, state });
   assert.equal(panel.checkpointOffer, null);
 });
+
+test("Jan family separates battle, hand-ins and optional return fare from the password walks", t => {
+  const id = "quest:jan-family";
+  const rows = [id, "s2-9b69bcbb7767"].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" }));
+  const group = taskChoices(rows).find(g => g.title === "强恩一族");
+  assert.equal(group.target, id);
+  assert.match(group.hint, /挑战山贼三人组/);
+  assert.equal(group.choices.get(rows[1].id), "带路");
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accepted = 0;
+  const prompts = withConfirm(t, () => accepted-- > 0);
+  const entry = { id, native: true, materialIDs: [2486, 2487, 13066, 2488],
+    materials: ["花", "母亲的发饰", "单人羽毛", "给双亲的信"], ticket: "奇喀喀村单人羽毛", goldBudget: 2000 };
+  assert.equal(assist.startNative(entry), null);
+  assert.match(prompts.at(-1), /挑战山贼三人组.*发饰.*羽毛.*双亲/);
+  accepted = 1;
+  assert.equal(assist.startNative(entry), null);
+  assert.match(prompts.at(-1), /2000.*单人羽毛/);
+  assert.equal(sent.length, 0);
+  accepted = 2;
+  assist.startNative(entry);
+  assert.equal(sent.at(-1).goldLimit, 2000);
+  assert.ok(sent.at(-1).confirmTicket);
+  assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
+  accepted = 1;
+  assist.startNative({ id, native: true, materialIDs: [2488], materials: ["给双亲的信"] });
+  assert.doesNotMatch(prompts.at(-1), /山贼|羽毛|发饰/);
+  assert.deepEqual(sent.at(-1).confirmItems, [2488]);
+  const panel = { render() {}, show() {} };
+  for (const state of ["checkpoint", "running"]) FieldAssist.prototype.reportTask.call(panel, { id, state });
+  assert.equal(panel.checkpointOffer, null);
+});
+
+test("Jan family refresh drops obsolete fare and challenge before final delivery", t => {
+  const { assist } = harness();
+  const row = { id: "quest:jan-family", title: "强恩一族", native: true, ticket: "奇喀喀村单人羽毛",
+    goldBudget: 2000, materialIDs: [2486, 2487, 13066, 2488], materials: ["花", "发饰", "羽毛", "给双亲的信"] };
+  const checks = catalogChecks(t, assist, row);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => true);
+  assist.submitNative(row);
+  assert.equal(prompts.length, 0);
+  assist.setCatalog([{ id: row.id, title: row.title, native: true, materialIDs: [2488], materials: ["给双亲的信"] }], [], checks[0]);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /给双亲的信/);
+  assert.doesNotMatch(prompts[0], /山贼|羽毛|2000|发饰/);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].confirmItems, [2488]);
+  assert.equal(sent[0].goldLimit, 0);
+  assert.ok(!sent[0].confirmTicket);
+});
