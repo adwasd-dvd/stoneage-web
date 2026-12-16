@@ -34,6 +34,11 @@ func forEachClientEntry(t *testing.T, check func(t *testing.T, node, dir string)
 	if shipped := os.Getenv("STONEAGE_TEST_CLIENT"); shipped != "" {
 		t.Run("shipped", func(t *testing.T) { check(t, node, shipped) })
 	}
+	withGeneratedClient(t, node, check)
+}
+
+func withGeneratedClient(t *testing.T, node string, check func(t *testing.T, node, dir string)) {
+	t.Helper()
 	if err := exec.Command(node, "-e", `if (!require("node:module").stripTypeScriptTypes) process.exit(1)`).Run(); err != nil {
 		t.Skip("Node does not support the client build")
 	}
@@ -134,4 +139,15 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 	if a, b := section(strip("battle.ts")), section(string(patched)); a != b {
 		t.Fatalf("patched jointSteps differs from client/src/battle.ts:\nsource:  %s\npatched: %s", a, b)
 	}
+}
+
+func TestClientNeedleRecoil(t *testing.T) {
+	// The shipped v0.2.3 client lacks recoil playback. Track parity in #1705.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is needed for the client check")
+	}
+	withGeneratedClient(t, node, func(t *testing.T, node, dir string) {
+		runJointComboHarness(t, node, dir, "client_compat/battle_needle.mjs")
+	})
 }
