@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -72,15 +73,18 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
-	if b != 0 || next < 2 || next > 5 || e.floor != sotStops[0][next-1].floor {
+	if b != 0 || next < 2 || next > 6 || e.floor != sotStops[0][next-1].floor {
 		return ""
 	}
-	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk}[next]
+	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk}[next]
 	road := w.importedAssistRoutes[id].program
 	if road == nil || road.Unavailable != "" {
 		return ""
 	}
 	title := strings.TrimPrefix(road.Title, "萨岛环岛 SOT-C · ")
+	if next == 6 {
+		return fmt.Sprintf("可选「%s」，无需羽毛。到七层手动挑战查罕三兄弟，过关后刷新答题", title)
+	}
 	return fmt.Sprintf("可选「%s」，无需羽毛。到%s后刷新再选第%d站答题", title, sotStops[0][next].area, next)
 }
 
@@ -114,6 +118,8 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		if hint := w.sotWalkHint(e, b, next); hint != "" {
 			a.Reason += "。" + hint
 		}
+	case b == 0 && next == 6 && e.y >= 39 && (!isResident(e) || !w.sotChallengeReady(e)):
+		a.Reason = "请到阿布的洞窟七层（29,40），向北挑战查罕三兄弟。获胜传送后刷新再答题。"
 	case e.party != nil:
 		a.Reason = "请单人参加萨岛环岛"
 	// Later exchanges consume the single held stone before giving one item.
@@ -133,6 +139,13 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	b, next := sotProgress(e)
 	s := sotStops[b][next]
+	if b == 0 && next == 6 && e.y >= 39 {
+		guard := sotBattle.guard(w, e, sotBattle.point)
+		if !isResident(e) || !sotGuardian(guard) || !sotBattle.challenge(w, e, guard, &t.sotAttempted) {
+			w.finishPlayerAssistTask(e, "stopped", "查罕三兄弟尚未通过，保留检查石")
+		}
+		return
+	}
 	route := activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: "sainasu/event/oev_" + s.key}
 	goal := aiWaypoint{x: s.x, y: s.y, radius: 1}
 	// A reconnect can place the player on the checker. Native dialogue
@@ -187,7 +200,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		return proto.AssistScript{}, 0
 	}
 	stop := sotStops[b][next]
-	if e.floor != stop.floor || max(abs(e.x-stop.x), abs(e.y-stop.y)) > 30 {
+	if e.floor != stop.floor || (max(abs(e.x-stop.x), abs(e.y-stop.y)) > 30 && !(b == 0 && next == 6 && w.sotChallengeReady(e))) {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)
@@ -196,4 +209,22 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		return proto.AssistScript{}, 0
 	}
 	return a, 5.5
+}
+
+var sotBattle = &sceneryBattle{
+	floor: 10007, approach: activities.Point{29, 40}, point: activities.Point{29, 39},
+	name: "查罕·乌尔夫", foes: []string{"294", "295", "296", "297", "298"},
+}
+
+func sotGuardian(n *entity) bool {
+	if n == nil || n.npc == nil || n.npc.Function != "NPCEnemy" || n.name != sotBattle.name || n.floor != 10007 || n.x != 29 || n.y != 39 || !slices.Contains(n.npc.Args, "file:100/sb_uiy1.arg") {
+		return false
+	}
+	arg := n.npc.Arg
+	return !strings.Contains(arg, "NEWNPCENEMY") && !strings.Contains(arg, "steal:") && !strings.Contains(arg, "additem:") &&
+		npcArgNum(arg, "dieact") == 1 && npcArgNum(arg, "warpfl") == 10007 && npcArgNum(arg, "warpx") == 29 && npcArgNum(arg, "warpy") == 37 && slices.Equal(enemyNo(arg, 64), sotBattle.foes)
+}
+
+func (w *World) sotChallengeReady(e *entity) bool {
+	return e.floor == 10007 && e.x == 29 && e.y == 40 && e.party == nil && sotGuardian(sotBattle.guard(w, e, sotBattle.point)) && sotBattle.ready(w, e)
 }
