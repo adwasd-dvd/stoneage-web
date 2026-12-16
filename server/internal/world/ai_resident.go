@@ -1291,7 +1291,8 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	// Shared navigation releases its recovery policy on arrival. Keep the
 	// same care available between stationary battles in the seal maze.
-	if (w.sealHuntEligible(e) || w.skyEligible(e)) && w.belowEncounterHP(e, 65) {
+	if (e.floor >= 30611 && e.floor <= 30619 || e.floor == 30689 || e.floor >= 30691 && e.floor <= 30699) &&
+		w.belowEncounterHP(e, 65) && (w.sealHuntEligible(e) || w.skyEligible(e) || w.darkTrialEligible(e)) {
 		if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
 			return true
 		}

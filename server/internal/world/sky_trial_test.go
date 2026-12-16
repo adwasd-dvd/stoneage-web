@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestSkyTrialResident(t *testing.T) {
@@ -60,8 +62,15 @@ func TestSkyTrialResident(t *testing.T) {
 				t.Errorf("missing onward %d", i)
 			}
 		}
+		old := w.importedAssistRoutes[darkTrialMaze]
+		delete(w.importedAssistRoutes, darkTrialMaze)
+		if w.skyEligible(e) {
+			t.Error("started with missing dark route")
+		}
+		w.importedAssistRoutes[darkTrialMaze] = old
 		battles := 0
 		seen := map[string]bool{}
+		healed := false
 		for i := 0; i < 4000 && !e.eventDone(72); i++ {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
@@ -91,6 +100,16 @@ func TestSkyTrialResident(t *testing.T) {
 				w.stepResidentSharedAssist(e)
 				continue
 			}
+			if e.floor == 30695 && !healed {
+				hp, _ := w.maxHPMP(e)
+				e.char.HP = hp * 60 / 100
+				w.addItem(e.inv, w.newItem(w.game.Items[2187]))
+				if w.darkTrialReady(e) || !w.prepareAIResident(e) || !w.darkTrialReady(e) {
+					t.Error("dark handoff recovery")
+					return
+				}
+				healed = true
+			}
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(p.resident.intent)
 			if bid.Quest != skyQuest && bid.Quest != darkTrialQuest || !w.stepResidentSelectedSkill(e) {
@@ -107,7 +126,7 @@ func TestSkyTrialResident(t *testing.T) {
 		for id := 13061; id <= 13064; id++ {
 			feathers += w.countItem(e, id)
 		}
-		if feathers != 1 || battles != 5 || !e.eventDone(72) || e.pets.freeCount() != PetSlots-1 {
+		if !healed || feathers != 1 || battles != 5 || !e.eventDone(72) || e.pets.freeCount() != PetSlots-1 {
 			t.Errorf("feathers %d battles %d done %v pets %d", feathers, battles, e.eventDone(72), e.pets.freeCount())
 		}
 	})
@@ -123,9 +142,17 @@ func TestSkyTrialPlayer(t *testing.T) {
 		w.Enter(c, cl)
 		gold := 0
 		w.Do(func() { e := w.players[id]; e.char.Level = 135; e.noenemy = 1 << 30; gold = e.char.Gold })
-		if entry := gapEntry(t, w, cl, id, s.onward); !entry.Native || !strings.Contains(entry.Purpose, s.giver.name) {
+		if entry := gapEntry(t, w, cl, id, s.onward); !entry.Native || !entry.StartAnyway || !strings.Contains(entry.Reason, "错过戒指") || !strings.Contains(entry.Purpose, s.giver.name) {
 			t.Fatalf("hint %s %s", s.onward, entry.Purpose)
 		}
+		w.Do(func() {
+			e := w.players[id]
+			task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: s.onward})
+			if task != nil || res.Reason != assistReasonConfirmation {
+				t.Errorf("no warning: %+v", res)
+			}
+		})
+		giveItem(w, id, 19641+i)
 		walk := classicWalkReplay(t, w, id, gold)
 		walk(s.onward, 30692+i, s.anchor[0], s.anchor[1])
 	}

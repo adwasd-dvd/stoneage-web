@@ -293,6 +293,9 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	describeSealWalk(e, entry)
 	w.describeSealArmour(e, entry)
 	w.describeSky(e, entry)
+	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
+		entry.Reason, entry.StartAnyway = warning, true
+	}
 	if hint := w.sceneryHandoff(d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
@@ -364,6 +367,11 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // player who chose to start anyway is refused only for a fatal shortfall
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
+	if d.program != nil && (!anyway || e.aiActor != nil) {
+		if warning := w.skyRingWarning(e, d.program.ID); warning != "" {
+			return assistReasonConfirmation, warning
+		}
+	}
 	if d.program != nil && !w.sotDWalkAllowed(e, d.program.ID) {
 		return assistReasonUnavailable, sotDStoneHint
 	}

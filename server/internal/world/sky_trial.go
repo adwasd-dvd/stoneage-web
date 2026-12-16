@@ -30,6 +30,20 @@ func (w *World) withSkyLinks(programs []*activities.Script) []*activities.Script
 	}
 	add := w.classicWalkBuilder(&programs, "天空之岛 · ", "守护者房间原生出口至脚本2下一界起点")
 	for i, s := range skyStages {
+		next := darkTrialApproach
+		if i+1 < len(skyStages) {
+			next = skyStages[i+1].route
+		}
+		available := false
+		for _, p := range programs {
+			if p.ID == next && p.Floor == 30692+i && p.Unavailable == "" {
+				available = true
+				break
+			}
+		}
+		if !available {
+			continue
+		}
 		for _, p := range programs {
 			if p.ID != s.route || p.Floor != 30691+i || p.Unavailable != "" {
 				continue
@@ -69,6 +83,35 @@ func (w *World) describeSky(e *entity, entry *proto.AssistScript) {
 	}
 }
 
+func (w *World) skyRingWarning(e *entity, id string) string {
+	for i, s := range skyStages {
+		if s.onward == id && e.floor == 30696+i && !w.hasItem(e, 19641+i) {
+			return fmt.Sprintf("还没有本界戒指。请留一个背包空位，找%s（%d,%d）领取。继续将直接离开领奖房，可能错过戒指。", s.giver.name, s.giver.x, s.giver.y)
+		}
+	}
+	return ""
+}
+
+// Validate the remaining compiled handoffs before committing to a fight.
+// A partial script library must not strand a resident beyond the exit.
+func (w *World) skyPathReady(e *entity, start int) bool {
+	for i := start; i < len(skyStages); i++ {
+		s := skyStages[i]
+		if i != start || e.floor < 30696 {
+			d := w.importedAssistRoutes[s.route]
+			if !w.residentSharedAssistProgram(d.program) || d.floor != 30691+i || max(abs(d.anchor.x-s.guard.x), abs(d.anchor.y-s.guard.y)) > 2 || w.shinzoContactAt(30691+i, s.guard) == nil {
+				return false
+			}
+		}
+		d := w.importedAssistRoutes[s.onward]
+		if !w.residentSharedAssistProgram(d.program) || d.floor != 30692+i || d.anchor.x != s.anchor[0] || d.anchor.y != s.anchor[1] || (!w.hasItem(e, 19641+i) && w.shinzoContactAt(30696+i, s.giver) == nil) {
+			return false
+		}
+	}
+	d := w.importedAssistRoutes[darkTrialApproach]
+	return w.residentSharedAssistProgram(d.program) && d.floor == 30695 && d.anchor.x == 31 && d.anchor.y == 16 && w.darkMazeAvailable() && w.darkTrialNPC(30695) != nil
+}
+
 func (w *World) skyEligible(e *entity) bool {
 	if e.floor < 30691 || e.floor > 30699 || e.floor == 30695 {
 		return false
@@ -98,7 +141,7 @@ func (w *World) skyEligible(e *entity) bool {
 			need++
 		}
 	}
-	return w.freeBagSlots(e) >= need
+	return w.freeBagSlots(e) >= need && w.skyPathReady(e, i)
 }
 
 func (w *World) stepSkyTrial(e *entity) bool {
