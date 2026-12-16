@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -24,8 +25,8 @@ func (w *World) radishEntry(e *entity) proto.AssistScript {
 }
 
 func (w *World) radishTradeEntry(e *entity) proto.AssistScript {
-	return proto.AssistScript{ID: radishTradeID, Title: radishTradeTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
-		Purpose:     "从伊甸园单人出发，确认后自动寻找移动园丁，用指定红白萝卜各一根换上等白萝卜。不会处理铲子或喂食。" + redRadishShop + w.radishTradeGap(e),
+	return proto.AssistScript{ID: radishTradeID, Progress: w.radishTradeGap(e), Title: radishTradeTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
+		Purpose:     "从伊甸园单人出发，确认后自动寻找移动园丁，用指定红白萝卜各一根换上等白萝卜。不会处理铲子或喂食。" + redRadishShop,
 		MaterialIDs: []int{19703, 12093}, Materials: []string{"白萝卜（19703）一根", "柯奥产的红萝卜（12093）一根"}}
 }
 
@@ -57,8 +58,11 @@ func (w *World) radishTradeGap(e *entity) string {
 	if w.countItem(e, 12093) != 1 {
 		return "还缺柯奥产的红萝卜（12093）。"
 	}
-	if w.freeBagSlots(e) < 1 {
-		return "请留一个背包空位接收上等白萝卜。"
+	// The native DelItem scans equipment too, unlike countItem.
+	for _, it := range e.inv[:data.EquipSlots] {
+		if it != nil && (it.ID == 19703 || it.ID == 12093) {
+			return "装备栏也有同名材料，请先检查并整理。"
+		}
 	}
 	return ""
 }
@@ -88,6 +92,10 @@ func (w *World) radishGap(e *entity) string {
 		return "借铲子和挖白萝卜共需两个背包空位"
 	}
 	return ""
+}
+
+func reservedZooItem(e *entity, id int) bool {
+	return radishQuestItem(id) || id == 12093 && e.eventNow(82) && !e.eventDone(82)
 }
 
 func radishQuestItem(id int) bool { return id >= gardenerShovel && id <= 19715 }

@@ -81,6 +81,9 @@ func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 	if slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return nil
 	}
+	if isResident(e) && reservedZooItem(e, e.inv[slot].ID) {
+		return nil
+	}
 	d := w.itemDef(e.inv[slot])
 	if d == nil || d.Cost <= 0 || d.Cost > maxGold(0) || d.VanishDrop || strings.HasPrefix(d.Name, "*") {
 		return nil

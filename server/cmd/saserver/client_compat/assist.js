@@ -473,6 +473,7 @@ function confirmAttempt(entry) {
 }
 
 function scriptAvailability(entry) {
+  if (entry.id === "quest:eden-radish-trade" && entry.progress) return { rank: 2, label: "查看准备条件" };
   if (!entry.reason) return { rank: 0, label: "可运行" };
   if (entry.fillItems?.length) return { rank: 1, label: "可先补齐" };
   if (entry.id === "native-dark-rebirth" && entry.startAnyway) return { rank: 1, label: "启动后先暂停补齐" };

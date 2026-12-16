@@ -134,7 +134,7 @@ func (w *World) residentProgramItems() *residentItemKeep {
 // throws away.
 func (w *World) residentJunk(e *entity, slot int) *data.ItemDef {
 	item := e.inv[slot]
-	if item == nil || item.QuestReward || item.Merged || item.ID == 12093 && e.eventNow(82) && !e.eventDone(82) {
+	if item == nil || item.QuestReward || item.Merged || reservedZooItem(e, item.ID) {
 		return nil
 	}
 	def := w.itemDef(item)
