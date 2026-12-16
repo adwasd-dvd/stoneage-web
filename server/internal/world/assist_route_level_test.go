@@ -113,17 +113,26 @@ func TestPlayerMaterialGateLevel(t *testing.T) {
 	if !entry.StartAnyway || len(entry.Gaps) != 1 || entry.Gaps[0].Need != 70 || entry.Gaps[0].Fatal || entry.Reason != "建议 70 级后使用" {
 		t.Fatalf("lost level advice: %+v", entry)
 	}
-	parts := []string{p.ID}
-	plan := w.PreviewAssistScriptPlan(id, "", parts)
-	if plan.Gap != "" || plan.Preview.Reason != "连做要求人物达到 70 级，当前 65 级" || !slices.Contains(plan.Preview.Needs, "人物等级 ≥ 70") {
-		t.Fatalf("plan=%+v", plan)
-	}
 	w.Do(func() {
-		task, result := w.startAssistScriptPlan(w.players[id], parts, true, nil, 0)
-		if task != nil || result.Detail != plan.Preview.Reason {
-			t.Errorf("unexpected plan start: %+v", result)
-		}
+		from, to := p.Contract.Produces.At, p.Contract.Requires.At
+		back := &activities.Script{ID: "s2-material-back", Title: "回程", Category: "交通", Floor: from.Floor, Anchor: from.Anchor,
+			Entries:  []activities.ScriptEntry{{Floor: from.Floor, Anchor: from.Anchor}},
+			Code:     [][]string{{"waitmap", itoa(from.Floor), "3"}, {"walkpos", itoa(from.Anchor[0]), itoa(from.Anchor[1])}, {"walkpos", itoa(to.Anchor[0]), itoa(to.Anchor[1])}, {"end"}},
+			Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{At: from}, Produces: activities.ContractProduces{At: to}}}
+		w.assistPrograms = append(w.assistPrograms, back)
 	})
+	for _, parts := range [][]string{{p.ID}, {p.ID, "s2-material-back"}} {
+		plan := w.PreviewAssistScriptPlan(id, "", parts)
+		if plan.Gap != "" || plan.Preview.Reason != "连做要求人物达到 70 级，当前 65 级" || !slices.Contains(plan.Preview.Needs, "人物等级 ≥ 70") {
+			t.Fatalf("plan=%+v", plan)
+		}
+		w.Do(func() {
+			task, result := w.startAssistScriptPlan(w.players[id], parts, true, nil, 0)
+			if task != nil || result.Detail != plan.Preview.Reason {
+				t.Errorf("unexpected plan start: %+v", result)
+			}
+		})
+	}
 	// The same contract without the native executor cannot accept an override.
 	w.Do(func() { delete(w.importedAssistRoutes, p.ID) })
 	raw := gapEntry(t, w, client, id, p.ID)

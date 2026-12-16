@@ -328,7 +328,14 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 // A plan cannot accept the standalone catalog's level override.
 func (w *World) planTrainingObstruction(e *entity, d residentTrainingDestination) (assistTaskReason, string) {
 	code, detail := w.playerTrainingObstruction(e, d)
-	if p := d.program; e.aiActor == nil && (playerAssistTransport(d) || w.game.Battle != nil && w.Rules.EncounterRate > 0) && p != nil && p.Category == "素材" && p.Contract != nil && len(p.Contract.Requires.Gates) > 0 && e.char.Level < d.level && code == assistReasonUnavailable {
+	if e.aiActor != nil || code != assistReasonUnavailable || e.char.Level >= d.level {
+		return code, detail
+	}
+	// An unavailable encounter area takes precedence over the level check.
+	if !playerAssistTransport(d) && (w.game.Battle == nil || w.Rules.EncounterRate <= 0) {
+		return code, detail
+	}
+	if p := d.program; p != nil && p.Contract != nil {
 		detail = fmt.Sprintf("连做要求人物达到 %d 级，当前 %d 级", d.level, e.char.Level)
 		if slices.Contains(p.Contract.Requires.Events, 4) && !e.eventDone(4) {
 			detail += "，还需完成成人礼"
