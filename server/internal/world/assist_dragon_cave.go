@@ -17,6 +17,11 @@ func (w *World) withDragonCaveWalks(programs []*activities.Script) []*activities
 		return programs
 	}
 	add := w.classicWalkBuilder(&programs, "龙洞任务 · ", "脚本2 智能解龙洞，乌鲁力经普通出口到龙的巢穴")
+	dragonWalkPoints(add)
+	return programs
+}
+
+func dragonWalkPoints(add func(string, string, int, []classicWalkPoint)) {
 	add("dragon-flute", "① 乌鲁力到一层守护者领笛", 3300, []classicWalkPoint{
 		{69, 51, 0}, {66, 48, 0}, {62, 52, 0}, {58, 55, 0}, {55, 59, 0}, {52, 62, 0}, {46, 62, 0}, {44, 66, 0}, {43, 66, 200},
 		{516, 766, 0}, {506, 766, 0}, {490, 767, 0}, {471, 769, 0}, {451, 763, 0}, {435, 761, 0}, {428, 755, 0}, {433, 744, 0}, {433, 743, 0}, {433, 742, 20801},
@@ -41,5 +46,4 @@ func (w *World) withDragonCaveWalks(programs []*activities.Script) []*activities
 		{14, 32, 0}, {14, 26, 0}, {15, 24, 0}, {18, 23, 0}, {23, 20, 0}, {23, 12, 0}, {8, 9, 0}})
 	add("dragon-mail", "任选一件 · 钢格龙换龙之盔甲", 20807, []classicWalkPoint{
 		{14, 32, 0}, {14, 26, 0}, {15, 24, 0}, {18, 23, 0}, {23, 20, 0}, {40, 15, 0}})
-	return programs
 }

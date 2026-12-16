@@ -3615,3 +3615,57 @@ test("Four gems preserves both return feathers and requires fresh consent", t =>
   assist.startNative(entry);
   assert.deepEqual(sent[0].confirmItems, entry.materialIDs);
 });
+
+test("Dragon cave requires a specific reward and fresh material confirmation", t => {
+  const rows = [["spear","龙之枪"], ["mail","龙之铠"], ["robe","龙之衣"]].map(([key,name]) => ({
+    id: "quest:dragon-" + key, title: "龙洞任务 · 换" + name, category: "任务", native: true,
+    materialIDs: [2457,2458,2459,2505], materials: ["疾速玉","刚气玉","钢格玉","龙之魅笛"]
+  }));
+  const group = taskChoices(rows).find(g => g.title === "龙洞任务");
+  assert.equal(group.target, "");
+  assert.equal(group.suggested, "");
+  assert.match(group.label, /三选一/);
+  assert.match(group.hint, /七楼守卫后自动兑换/);
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const [i,entry] of rows.entries()) {
+    assert.equal(group.choices.get(entry.id), "连做");
+    accept = false;
+    assert.equal(assist.startNative(entry), null);
+    assert.equal(sent.length, i);
+    assert.ok(prompts.at(-1).includes(entry.title));
+    assert.match(prompts.at(-1), /疾速玉.*刚气玉.*钢格玉.*龙之魅笛.*只能选一件/);
+    accept = true;
+    assist.startNative(entry);
+    assert.equal(sent[i].id, entry.id);
+    assert.deepEqual(sent[i].confirmItems, entry.materialIDs);
+  }
+});
+
+test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
+  const catalog = [["spear","龙之枪"], ["mail","龙之铠"], ["robe","龙之衣"]].map(([key,name]) => ({
+    id: "quest:dragon-" + key, title: "龙洞任务 · 换" + name, category: "任务", native: true
+  }));
+  const old = globalThis.document;
+  const options = [];
+  globalThis.document = {
+    createElement: () => ({ setAttribute(key, value) { this[key] = value; } }),
+    createDocumentFragment: () => ({ append(node) { options.push(node); } })
+  };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  const { assist } = harness();
+  Object.assign(assist, { catalog, taskOptions: taskChoices(catalog), taskPicker: { value: "龙洞任务" },
+    taskHint: {}, showUnavailable: { checked: false }, catalogSelect: { replaceChildren() {} },
+    catalogCount: {}, describeCatalog() {} });
+  assist.renderCatalog();
+  assert.equal(assist.catalogSelect.value, "");
+  assert.equal(options.length, 3);
+  for (const row of catalog) {
+    const option = options.find(o => o.value === row.id);
+    assert.ok(option.textContent.includes(row.title), option.textContent);
+    assert.equal(option.title, option.textContent);
+  }
+});

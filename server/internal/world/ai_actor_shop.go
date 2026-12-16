@@ -73,7 +73,7 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 }
 
 func residentReservesQuestItem(e *entity, item int) bool {
-	if gemReserved(item) || compassGem(item) || sadonReserved(e, item) {
+	if dragonReserved(item) || gemReserved(item) || compassGem(item) || sadonReserved(e, item) {
 		return true
 	}
 	if reservedZooItem(e, item) || deliveryQuestItem(item) || mouseQuestItem(item) {

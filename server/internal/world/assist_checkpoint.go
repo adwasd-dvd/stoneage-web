@@ -46,6 +46,13 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case task.gems != nil && dragonChoice(id) != nil:
+		a, trip := w.dragonEntry(e, dragonChoice(id))
+		if trip == nil || a.Reason != "" || !slices.Equal(a.MaterialIDs, task.start.ConfirmItems) {
+			return nil
+		}
+		stepTitle = trip.legs[0].title
+		resume.RouteHash = id
 	case task.gems != nil:
 		// Save only the still authorized flights. Recalculate from native
 		// inventory on reconnect instead of trusting an old walking cursor.
@@ -335,6 +342,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if dragonChoice(cp.Program) != nil || dragonChoice(cp.Assist.Command.ID) != nil {
+		if cp.Program != cp.Assist.Command.ID || cp.Assist.RouteHash != cp.Program || cp.Step != 1 || !slices.Equal(cp.Assist.Command.ConfirmItems, dragonInputs) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认龙洞奖励"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == gemsID || cp.Assist.Command.ID == gemsID {
 		a, trip := w.gemEntry(e)
 		if cp.Program != cp.Assist.Command.ID || trip == nil || cp.Assist.RouteHash != fmt.Sprintf("gems:%d", trip.scholar) || !slices.Equal(a.MaterialIDs, cp.Assist.Command.ConfirmItems) {
