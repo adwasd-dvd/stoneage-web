@@ -1035,11 +1035,26 @@ function searchTasks(entries, terms, normalize) {
   return index;
 }
 
+const isItemTerm = term => /^#?[0-9]+$/.test(term);
+const itemTermID = term => Number(term.replace(/^#/, ""));
+
+function searchedItemRoles(entry, ids) {
+  const labels = [];
+  for (const id of ids) {
+    const roles = [];
+    if (entry.products?.some(p => p.id === id)) roles.push("获得");
+    if (entry.materialIDs?.includes(id)) roles.push("用料");
+    if (entry.fillItems?.includes(id)) roles.push("补购");
+    if (roles.length) labels.push(roles.join("、") + " #" + id);
+  }
+  return labels;
+}
+
 export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
   // A #number matches only an explicit item ID, never a map, price or script hash.
-  const itemTerms = terms.filter(term => /^#?[0-9]+$/.test(term));
+  const itemTerms = terms.filter(isItemTerm);
   const memberships = searchTasks(entries, terms, normalize);
   const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
@@ -1048,7 +1063,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
     const itemMatch = term => {
-      const id = Number(term.replace(/^#/, ""));
+      const id = itemTermID(term);
       return id > 0 && (entry.products?.some(p => p.id === id) || entry.materialIDs?.includes(id) || entry.fillItems?.includes(id));
     };
     if (itemTerms.some(term => term.startsWith("#") && !itemMatch(term))) return false;
@@ -1090,7 +1105,7 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     const order = stage && (category === "转生" || folder || terms.length)
       ? rebirthOrder.indexOf(entry.id) : 10 + scriptAvailability(entry).rank;
     const source = entry.products?.some(p => terms.some(term =>
-      itemTerms.includes(term) ? Number(term.replace(/^#/, "")) === p.id : normalize(p.name).includes(term)));
+      itemTerms.includes(term) ? itemTermID(term) === p.id : normalize(p.name).includes(term)));
     score.set(entry, (score.get(entry) || 0) + order + (group === "旧版参考" ? 200 : 0) - (source ? 120 : 0));
     return true;
   }).sort((a, b) => score.get(a) - score.get(b));
@@ -2083,6 +2098,9 @@ export class FieldAssist {
       })
       : filterScriptCatalog(this.catalog, this.catalogSearch.value,
       this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value);
+    // Task groups ignore the search box. A map or price alone is never an item role.
+    const itemIDs = new Set(group ? [] : this.catalogSearch.value.normalize("NFKC").split(/\s+/u)
+      .filter(isItemTerm).map(itemTermID).filter(id => id > 0));
     const suggested = group?.suggested && entries.find(e => e.id === group.suggested);
     if (suggested) {
       const locate = element("button", "定位建议 · " + scriptLabel(suggested), this.taskHint, { type: "button" });
@@ -2101,7 +2119,7 @@ export class FieldAssist {
       const title = group?.rewards?.includes(entry.id) ? "连做 · " + scriptLabel(entry) :
         role === "连做" ? "按进度连做" : scriptLabel(entry);
       const status = scriptAvailability(entry).label;
-      const label = [role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+      const label = [...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
         this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
