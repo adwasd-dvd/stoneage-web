@@ -54,9 +54,12 @@ func TestImportedQuestGuide(t *testing.T) {
 			run := w.newResidentScriptRun(e, p, time.Hour)
 			r.script = run
 			l.current = w.residentCurrentWork(e)
-			r.script = nil
-			if !reflect.DeepEqual(w.actorObservation(e).QuestKnowledge, want) {
+			if l.current.Bid.Script != id || !reflect.DeepEqual(w.actorObservation(e).QuestKnowledge, want) {
 				t.Errorf("ledger %s", id)
+			}
+			r.script = nil
+			if w.actorObservation(e).QuestKnowledge != nil {
+				t.Errorf("stale ledger %s", id)
 			}
 			l.current = residentWorkItem{}
 

@@ -138,9 +138,12 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 			return w.questKnowledgeFor(e, l.current.Bid.Script)
 		}
 		if id := importedQuestGuide(l.current.Bid.Script); id != "" {
-			return w.questKnowledgeFor(e, id)
-		}
-		if l.current.Bid.Quest != "" {
+			// A finished interpreter can request a new decision before the
+			// ledger settles at the end of the tick. Ignore that old bid.
+			if current := w.residentCurrentWork(e); current.Key == l.current.Key && current.Bid.Script == l.current.Bid.Script {
+				return w.questKnowledgeFor(e, id)
+			}
+		} else if l.current.Bid.Quest != "" {
 			return w.questKnowledgeFor(e, l.current.Bid.Quest)
 		}
 	}
