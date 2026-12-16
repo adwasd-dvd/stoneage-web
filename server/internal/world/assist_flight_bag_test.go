@@ -28,6 +28,12 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, _ := setup(t)
+			client := &fakeClient{}
+			t.Cleanup(func() {
+				if n := w.Panics(); n != 0 {
+					t.Errorf("world panics: %d", n)
+				}
+			})
 			var x, y int
 			w.Do(func() {
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -52,7 +58,7 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 			var id, peerID int
 			if !tc.resident {
 				c := newChar(t, db, "flight", 2000, x, y)
-				w.Enter(c, &fakeClient{})
+				w.Enter(c, client)
 				id = int(c.ID)
 				if tc.party {
 					peer := newChar(t, db, "peer", 2000, x, y)
@@ -107,7 +113,7 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 						e.stepTokens = 2
 						w.stepResidentScript(e)
 					}
-					if p.resident.script != nil || p.resident.review != "" {
+					if p.resident.script != nil || p.resident.review != "" || !historyHas(e, "脚本结束", w.aiActors.scripts[route].Title) {
 						t.Errorf("resident flight unfinished: %s", p.resident.review)
 					}
 				} else {
@@ -136,6 +142,17 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 					}
 				}
 			})
+			if !tc.resident {
+				var state string
+				for _, packet := range client.take() {
+					if status, ok := packet.(*proto.AssistTaskStatus); ok && status.ID == route {
+						state = status.State
+					}
+				}
+				if state != "done" {
+					t.Errorf("last flight status %q, want done", state)
+				}
+			}
 		})
 	}
 }
