@@ -359,8 +359,9 @@ func TestJOTMixedConsent(t *testing.T) {
 }
 
 func TestJOTLegacyReturnCheckpoint(t *testing.T) {
-	for _, moved := range []bool{false, true} {
-		t.Run(fmt.Sprint(moved), func(t *testing.T) {
+	for _, when := range []string{"none", "before-logout", "after-login"} {
+		moved := when != "none"
+		t.Run(when, func(t *testing.T) {
 			w, db, g := setup(t)
 			stop := jotRoutes[0][3]
 			floor, x, y := 3000, 94, 97
@@ -370,26 +371,32 @@ func TestJOTLegacyReturnCheckpoint(t *testing.T) {
 			c := newChar(t, db, "jot-legacy", floor, x, y)
 			w.Enter(c, &fakeClient{})
 			exChar(w, int(c.ID), func(e *entity) {
-				e.char.Gold = 6000
+				budget := 6000
+				if when == "before-logout" {
+					budget = 8000
+				}
+				e.char.Gold = budget
 				for _, id := range []int{2555, 13063} {
 					w.addItem(e.inv, w.newItem(g.Items[id]))
 				}
-				if moved {
+				if when == "after-login" {
 					w.addItem(e.inv, w.newItem(g.Items[13063]))
 				}
 				a, r := w.jotEntry(e)
-				if a.GoldBudget != 6000 || a.Reason != "" || r.fly != moved {
+				if a.GoldBudget != budget || a.Reason != "" || r.fly != moved {
 					t.Errorf("fixture %+v", a)
 					return
 				}
 				cp := w.newScriptCheckpoint(e, jotA, a.Title, 5)
-				cp.Floor, cp.X, cp.Y = 3000, 94, 97
-				cp.Assist = &assistTaskResume{Command: proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmGold: true, GoldLimit: 6000, ConfirmItems: []int{2555, 13063}}}
+				if when != "before-logout" {
+					cp.Floor, cp.X, cp.Y = 3000, 94, 97
+				}
+				cp.Assist = &assistTaskResume{Command: proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmGold: true, GoldLimit: budget, ConfirmItems: []int{2555, 13063}}}
 				e.assistOffer, e.assistCheckpointStored = cp, true
 				before := e.inv.String()
 				w.resumeAssistCheckpoint(e)
 				if moved {
-					if e.assistTask != nil || e.assistOffer != nil || e.inv.String() != before || e.char.Gold != 6000 {
+					if e.assistTask != nil || e.assistOffer != nil || e.inv.String() != before || e.char.Gold != budget {
 						t.Error("legacy offer allowed a repeat flight")
 					}
 				} else if e.assistTask == nil || e.assistTask.resumed == nil || len(e.assistTask.jot.flights) != 3 {
@@ -398,4 +405,38 @@ func TestJOTLegacyReturnCheckpoint(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestJOTCurrentPendingFlight(t *testing.T) {
+	w, db, g := setup(t)
+	stop := jotRoutes[0][12]
+	c := newChar(t, db, "jot-last", stop.floor, stop.x, stop.y)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 2000
+		for _, id := range []int{2564, 13063} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		a, r := w.jotEntry(e)
+		if !r.fly || len(r.flights) != 1 || a.Reason != "" {
+			t.Errorf("last flight %+v", a)
+			return
+		}
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmGold: true, GoldLimit: 2000, ConfirmItems: a.MaterialIDs})
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		cp := w.assistTaskCheckpoint(e, task)
+		if cp == nil || cp.Assist.RouteHash != "jot:1" {
+			t.Error("missing flight count")
+			return
+		}
+		w.finishPlayerAssistTask(e, "stopped", "pause")
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask == nil || e.assistTask.resumed == nil || !e.assistTask.jot.fly {
+			t.Error("new pending flight was refused")
+		}
+	})
 }

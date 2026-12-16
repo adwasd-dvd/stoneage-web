@@ -168,6 +168,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			return nil
 		}
 		step, stepTitle = run.next+1, task.detail
+		resume.RouteHash = fmt.Sprintf("jot:%d", len(task.jot.flights))
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
@@ -488,14 +489,18 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		// loss of the stone turn a saved trip into another signup.
 		entry, run := w.jotEntry(e)
 		cmd := cp.Assist.Command
-		if cp.Program != cmd.ID || entry.ID != cp.Program || run.next < 0 || cp.Step != run.next+1 || jotPendingFlight(run.branch, run.next, cp.Floor, cp.X, cp.Y) != run.fly {
+		// A legacy save can be made after walking back to a completed
+		// stop while paused. Its coordinates alone cannot authorize takeoff.
+		legacy := cp.Assist.RouteHash == ""
+		mismatch := legacy && run.fly || !legacy && cp.Assist.RouteHash != fmt.Sprintf("jot:%d", len(run.flights))
+		if mismatch || cp.Program != cmd.ID || entry.ID != cp.Program || run.next < 0 || cp.Step != run.next+1 || jotPendingFlight(run.branch, run.next, cp.Floor, cp.X, cp.Y) != run.fly {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛任务石或返村进度已改变，请重新确认"})
 			return
 		}
 		// Legacy checkpoints named the single feather only once. With the
 		// same stone and side of the flight, the number of uses is unchanged.
-		if len(cmd.ConfirmItems) == 2 && cmd.ConfirmItems[1] == 13063 && len(run.flights) > 1 && !slices.Contains(run.flights, 13043) && cmd.ConfirmItems[0] == entry.MaterialIDs[0] {
+		if legacy && len(cmd.ConfirmItems) == 2 && cmd.ConfirmItems[1] == 13063 && len(run.flights) > 1 && !slices.Contains(run.flights, 13043) && cmd.ConfirmItems[0] == entry.MaterialIDs[0] {
 			cmd.ConfirmItems = entry.MaterialIDs
 		}
 		if !slices.Equal(cmd.ConfirmItems, entry.MaterialIDs) {
