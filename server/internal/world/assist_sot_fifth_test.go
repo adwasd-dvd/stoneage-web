@@ -249,14 +249,18 @@ func TestSOTDFifthExitReload(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, flight := range []bool{false, true} {
-		t.Run(fmt.Sprintf("fromKatan=%t", flight), func(t *testing.T) {
+	for _, mode := range []string{"return", "Katan", "alternate"} {
+		flight := mode != "return"
+		t.Run(mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			from := arrivalTarget{floor: 10404, x: 36, y: 7}
 			target, leg := 10402, sotDOut
 			if flight {
 				from = arrivalTarget{floor: 1400, x: 74, y: 104}
 				target, leg = 100, sotDFifth
+				if mode == "alternate" {
+					w.Enter(newChar(t, db, "occupant", 1400, 71, 116), &fakeClient{})
+				}
 			}
 			w.Do(func() {
 				e := arrivalHunter(t, w, from)
@@ -280,6 +284,9 @@ func TestSOTDFifthExitReload(t *testing.T) {
 					now = now.Add(300 * time.Millisecond)
 					e.stepTokens = StepBurst
 					w.stepResidentScript(e)
+				}
+				if mode == "alternate" && e.x == 259 {
+					t.Error("did not use alternate entrance")
 				}
 				if e.floor != target {
 					t.Errorf("exit %d", e.floor)

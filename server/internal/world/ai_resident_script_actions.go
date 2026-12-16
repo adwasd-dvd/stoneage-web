@@ -151,12 +151,8 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 	if p.nextStep.After(w.now()) && !p.nextStep.Equal(p.pacedStep) {
 		if goal.exitFloor != 0 {
 			step := activities.Step{Target: activities.Route{Floor: before, At: point, To: goal.exitFloor, Action: "walk"}}
-			if w.tryResidentAlternateEntrance(e, step) {
+			if w.tryResidentAlternateEntrance(e, step, advanceExit) {
 				p.nextStep = p.pacedStep
-				if e.floor != before {
-					run.lastFloor, run.stagnant = 0, 0
-					run.advance()
-				}
 				return true
 			}
 		}
