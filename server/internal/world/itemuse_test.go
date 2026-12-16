@@ -808,3 +808,51 @@ func TestItemWarpAutomaticPassenger(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestItemWarpManualLuggage(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "sender", 50, 60)
+	member, _ := petOwner(t, w, db, "passenger", 50, 60)
+	id, other := int(c.ID), int(member.ID)
+	group := itemByFunc(t, g, "ITEM_useWarp", "1 2000 ")
+	ticket := bagSlot(w, id, group)
+	record := bagSlot(w, id, itemByFunc(t, g, "ITEM_useWarpForNum", " "))
+	const last = data.ItemSlots - 1
+	w.Do(func() {
+		e, p := w.players[id], w.players[other]
+		w.placeOnFloor(e, 100, 600, 450, 1)
+		w.placeOnFloor(p, 100, 601, 450, 3)
+		e.inv[record].Arg = "1 2000 65 58"
+		e.inv[record].Uses = 2
+		e.inv[last] = w.newItem(g.Items[1528])
+		w.joinPartyMain(p, e)
+	})
+	for _, slot := range []int{ticket, record} {
+		cl.take()
+		w.ItemUse(id, slot, 0)
+		if !strings.Contains(fmtMsgs(cl.take()), "携带货物无法使用。") {
+			t.Error("missing cargo refusal", slot)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			it := e.inv[record]
+			if e.floor != 100 || w.players[other].floor != 100 || e.inv[ticket] == nil || !w.hasItem(e, 1528) || it == nil || it.Arg != "1 2000 65 58" || it.Uses != 2 {
+				t.Error("flight changed items or position")
+			}
+		})
+	}
+	w.Do(func() {
+		e, p := w.players[id], w.players[other]
+		p.inv[last], e.inv[last] = e.inv[last], w.newItem(g.Items[2405])
+	})
+	w.ItemUse(id, ticket, 0)
+	w.Do(func() {
+		e, p := w.players[id], w.players[other]
+		if e.floor != 2000 || p.floor != 2000 || e.inv[ticket] != nil || !w.hasItem(e, 2405) || !w.hasItem(p, 1528) {
+			t.Error("passenger luggage or courier box blocked native trip")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}

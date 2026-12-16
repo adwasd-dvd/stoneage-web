@@ -178,6 +178,12 @@ func (w *World) applyFieldItem(e *entity, slot, target int, manual bool) {
 	if action := def.UseAction; action != nil && *action >= 0 && *action < actCount && pet == nil {
 		w.doAction(who, *action, true)
 	}
+	// CHAR_CheckInItemForWares(charaindex, 0) scans the user only.
+	// Both native warp handlers reject before consuming or rewriting a ticket.
+	if manual && (def.UseFunc == "ITEM_useWarp" || def.UseFunc == "ITEM_useWarpForNum") && w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares }) {
+		w.sysMsg(e, "携带货物无法使用。", colorYellow)
+		return
+	}
 	switch def.UseFunc {
 	case "ITEM_GetMultiItem":
 		if target == 0 && def.Field != 1 {
