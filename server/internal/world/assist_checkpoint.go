@@ -229,7 +229,11 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "白萝卜或断点已变化，请重新核对任务进度"})
 			return
 		}
-		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+		mode := assistFreshStart
+		if cp.Step == 3 {
+			mode = assistRadishReturn
+		}
+		task, outcome = w.startAssistDestinationAt(e, cp.Assist.Command, nil, nil, mode)
 	} else if cp.Program == jotA || cp.Program == jotB {
 		// No proof and the signup stone share a material prompt. Never let
 		// loss of the stone turn a saved trip into another signup.

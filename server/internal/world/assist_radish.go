@@ -47,6 +47,8 @@ func (w *World) radishGap(e *entity) string {
 	return ""
 }
 
+func radishQuestItem(id int) bool { return id == gardenerShovel || id == 19702 || id == 19703 }
+
 func (w *World) hasWhiteRadish(e *entity) bool { return w.hasItem(e, 19702) || w.hasItem(e, 19703) }
 
 func (w *World) stepRadish(e *entity, t *playerAssistTask) {

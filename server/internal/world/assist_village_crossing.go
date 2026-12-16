@@ -86,7 +86,7 @@ func (w *World) restartVillageCrossing(e *entity, cp *scriptCheckpoint) (*player
 	if a.Command.GoldLimit != 0 {
 		return refuse()
 	}
-	return w.startAssistDestinationAt(e, a.Command, nil, &d, true)
+	return w.startAssistDestinationAt(e, a.Command, nil, &d, assistPaidCrossing)
 }
 
 // Build the post-gate checkpoint before starting the ordered SQL commit.

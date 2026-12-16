@@ -84,6 +84,10 @@ func TestEdenRadish(t *testing.T) {
 							}
 							w.finishPlayerAssistTask(e, "stopped", "test reconnect")
 							e.assistOffer = cp
+							if normal, _ := w.startAssistTask(e, cmd); normal != nil || e.assistOffer != cp {
+								t.Error("ordinary start borrowed return checkpoint")
+								return
+							}
 							w.resumeAssistCheckpoint(e)
 							task = e.assistTask
 							if task == nil || !task.radishPicked {
@@ -99,6 +103,21 @@ func TestEdenRadish(t *testing.T) {
 					if max(abs(e.x-gardener.x), abs(e.y-gardener.y)) > 1 || gardener.x != at[0] || task.state != "done" || w.countItem(e, gardenerShovel) != 1 || w.countItem(e, 19702)+w.countItem(e, 19703) != 1 || e.char.Gold != gold || e.window != nil {
 						t.Errorf("at %d,%d result %+v shovel %d", e.x, e.y, task.result(), w.countItem(e, gardenerShovel))
 						return
+					}
+					if e.assistOffer != nil {
+						t.Error("return checkpoint still offered")
+					}
+					if ai {
+						for _, id := range []int{gardenerShovel, 19702, 19703} {
+							if !w.residentProtectedItem(g.Items[id]) || !residentReservesQuestItem(e, id) {
+								t.Errorf("unprotected item %d", id)
+							}
+						}
+						for slot, item := range e.inv {
+							if item != nil && radishQuestItem(item.ID) && w.residentJunk(e, slot) != nil {
+								t.Errorf("would discard %d", item.ID)
+							}
+						}
 					}
 					if again, _ := w.startAssistTask(e, cmd); again != nil {
 						t.Error("started twice")

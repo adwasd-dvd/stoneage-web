@@ -329,10 +329,19 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 }
 
 func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination) (*playerAssistTask, assistTaskResult) {
-	return w.startAssistDestinationAt(e, command, goal, planned, false)
+	return w.startAssistDestinationAt(e, command, goal, planned, assistFreshStart)
 }
 
-func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, paidCrossing bool) (*playerAssistTask, assistTaskResult) {
+type assistStartMode uint8
+
+const (
+	assistFreshStart assistStartMode = iota
+	assistPaidCrossing
+	assistRadishReturn
+)
+
+func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
+	paidCrossing := mode == assistPaidCrossing
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -374,7 +383,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot || radish, training)}
 	if radish {
 		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
-		if cp := e.assistOffer; cp != nil && cp.Program == radishID && cp.Step == 3 {
+		if mode == assistRadishReturn {
 			if !w.hasWhiteRadish(e) || e.floor != 7000 || e.party != nil {
 				return nil, task.rejectStart(e, assistReasonUnavailable, "请携带白萝卜单人回到伊甸园")
 			}
