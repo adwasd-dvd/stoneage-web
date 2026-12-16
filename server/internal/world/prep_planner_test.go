@@ -1076,3 +1076,142 @@ func TestPrepOrderReservesLaterLines(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentVillageCheckout(t *testing.T) {
+	for _, mode := range []string{"success", "lost", "expired", "replaced"} {
+		t.Run(mode, func(t *testing.T) { testResidentVillageCheckout(t, mode) })
+	}
+}
+func testResidentVillageCheckout(t *testing.T, mode string) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, prog := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		e.char.Gold = 100000
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.inv = &inventory{}
+		e.noenemy = 1 << 30
+		r.nextGearSupply = now.Add(time.Hour)
+		offer := w.energySupplyOffer(e, fishingCircuit.clinicFloor, 10000, 10, 0)
+		if offer.shop == nil {
+			t.Error("missing clinic offer")
+			return
+		}
+		items := []activities.ContractItem{{Name: "feather:1000"}, {ID: offer.good.def.ID, Count: 2}}
+		prog.Floor, prog.Category = fishingVillage, "任务"
+		prog.Code = [][]string{{"walkpos", "89", "90"}, {"delay", "5000"}, {"end"}}
+		prog.Contract = &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: items}}
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: prog, anchor: activities.Point{91, 90}, trial: true}}}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID}) || r.sharedAssist == nil || r.sharedAssist.care != careSupply {
+			t.Error("supply did not start")
+			return
+		}
+		clinic, handoff := false, false
+		for range 900 {
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+			clinic = clinic || e.floor == fishingCircuit.clinicFloor
+			if !handoff && r.afterSupply != nil {
+				handoff = true
+				if r.afterSupply.program != prog || e.floor != fishingCircuit.clinicFloor || r.afterSupply.villageShop != e.floor {
+					t.Error("missing shop or wrong original script")
+					return
+				}
+				switch mode {
+				case "replaced":
+					replacement := *prog
+					w.aiActors.scripts[prog.ID] = &replacement
+				case "lost":
+					slot, item := w.residentScriptNamedItem(e, items[0].Name)
+					if item == nil {
+						t.Error("no feather before simulated loss")
+						return
+					}
+					e.inv[slot] = nil
+				case "expired":
+					*now = r.afterSupply.until
+				}
+			}
+			if r.script != nil && r.script.entryID == prog.ID && r.script.pc > 0 && e.floor == fishingVillage && e.x == 89 && e.y == 90 {
+				break
+			}
+			if r.sharedAssist == nil && r.afterSupply == nil && r.script == nil {
+				break
+			}
+		}
+		wantFeather := 1
+		if mode == "lost" {
+			wantFeather = 0
+		}
+		if !clinic || !handoff || e.char.Gold != 100000-7500-2*offer.good.price || w.contractItemCount(e, items[0]) != wantFeather || w.contractItemCount(e, items[1]) != 2 {
+			t.Errorf("order: clinic=%v gold=%d", clinic, e.char.Gold)
+		}
+		if mode != "success" {
+			if r.afterSupply != nil || r.sharedAssist != nil || r.script != nil || e.assistTask != nil {
+				t.Error("stale order started another action")
+			}
+			return
+		}
+		if r.script == nil || r.script.entryID != prog.ID || r.script.pc == 0 || e.floor != fishingVillage || e.x != 89 || e.y != 90 {
+			t.Errorf("original route not resumed: map %d (%d,%d) task=%s active=%t pending=%t", e.floor, e.x, e.y, e.aiActor.goal, r.script != nil, r.afterSupply != nil)
+		}
+	})
+}
+
+// The feather bought for a fresh order can also unblock an older quest.
+func TestResidentVillageCheckoutCheckpoint(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, prog := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		e.char.Level, e.char.Gold = 110, 100000
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2414])
+		e.setEventNow(2)
+		e.setEventDone(4) // Leave the unrelated adult rite out of the scheduling decision.
+		r.nextGearSupply = now.Add(time.Hour)
+		quest := &residentHeroIslandEntryScript
+		w.aiActors.scripts[quest.ID] = quest
+		run := w.newResidentScriptRun(e, quest, time.Minute)
+		run.activityID = "hero-island-entry"
+		cp := w.residentScriptCheckpoint(e, run, false)
+		if cp == nil {
+			t.Error("missing checkpoint")
+			return
+		}
+		r.scriptCheckpoint = cp
+		if reason, wait := w.residentCheckpointProblem(e, cp); !wait || reason != "" {
+			t.Errorf("checkpoint should be waiting for a feather: %q", reason)
+			return
+		}
+		prog.Floor, prog.Category = fishingVillage, "任务"
+		prog.Code = [][]string{{"delay", "5000"}, {"end"}}
+		prog.Contract = &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{{Name: "feather:1000"}}}}
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: prog, anchor: activities.Point{91, 90}, trial: true}}}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID}) || r.sharedAssist == nil {
+			t.Error("missing supply")
+			return
+		}
+		for i := 0; i < 900 && r.sharedAssist != nil; i++ {
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+		}
+		if e.char.Gold != 92500 || r.scriptCheckpoint != cp || r.afterSupply == nil {
+			t.Error("missing paid order or saved quest")
+			return
+		}
+		if reason, wait := w.residentCheckpointProblem(e, cp); wait || reason != "" {
+			t.Errorf("checkpoint did not become ready: %q", reason)
+			return
+		}
+		w.aiActors.adaptiveTraining = true
+		*now = now.Add(time.Second)
+		w.stepAIResident(e)
+		if r.afterSupply != nil || r.script == nil || r.script.entryID != quest.ID || r.scriptCheckpoint != nil {
+			t.Errorf("wrong handoff: %s pending=%t saved=%t", e.aiActor.goal, r.afterSupply != nil, r.scriptCheckpoint != nil)
+		}
+	})
+}

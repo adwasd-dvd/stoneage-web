@@ -379,6 +379,11 @@ func (w *World) stepAIResident(e *entity) {
 	if r.prepTrip != nil && w.stepResidentPrepTrip(e) {
 		return
 	}
+	// A village purchase may have just unblocked an older saved step.
+	// Let the normal checkpoint checks below run before any fresh start.
+	if next := r.afterSupply; next != nil && next.villageShop != 0 && r.scriptCheckpoint != nil {
+		r.afterSupply = nil
+	}
 	// Consume this decision even when revalidation fails. Falling through
 	// could immediately buy a second time for the still-active intent.
 	if r.afterSupply != nil {
@@ -1132,7 +1137,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				if checkpoint == nil && remedies[0].kind == remedyTrip {
 					return w.startQuestTrip(e, program, "", remedies[0])
 				}
-				return w.prepareResidentScriptRemedies(e, program, remedies)
+				started := w.prepareResidentScriptRemedies(e, program, remedies)
+				if started && checkpoint == nil {
+					w.bookVillageScriptReturn(e, program, remedies)
+				}
+				return started
 			}
 			if checkpoint != nil {
 				if w.residentGapScript(e) != program {
