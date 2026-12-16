@@ -355,6 +355,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = sealQuest
 		bestQuest = residentChoice{"quest", "封印之间 · 前往精灵王大厅", 5}
 	}
+	if bestQuest.value < 5 && w.sigReady(e) {
+		bestQuestID = sigQuest
+		bestQuest = residentChoice{"quest", "伊甸地下通道 · 黑色的旗与拉斯基", 5}
+	}
 	if bestQuest.value < 5 && w.skyEligible(e) && !w.belowEncounterHP(e, 65) {
 		bestQuestID = skyQuest
 		bestQuest = residentChoice{"quest", "天空之岛 · 四界守护与戒指", 5}

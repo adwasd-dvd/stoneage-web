@@ -213,6 +213,50 @@ func TestScript2ManualGateJourney(t *testing.T) {
 					t.Fatalf("manual gate visit failed (replies=%v)", replies)
 				}
 			}
+			if id == sigWalk {
+				client = relogin(client)
+				w.Do(func() {
+					e := w.players[pid]
+					w.resumeAssistCheckpoint(e)
+					task := e.assistTask
+					if task == nil {
+						t.Error("missing gate task")
+						return
+					}
+					drive(e, task)
+					if task.reason != sigWaiting {
+						t.Error("expected flag prompt")
+						return
+					}
+					w.placeOnFloor(e, 60041, 6, 30, 0)
+				})
+				if t.Failed() {
+					t.FailNow()
+				}
+				client = relogin(client)
+				w.Do(func() {
+					e := w.players[pid]
+					if e.x != 6 || e.y != 30 || e.assistOffer == nil || e.assistOffer.Assist.TrainingStep != cursor {
+						t.Error("lost gate cursor after walking away")
+						return
+					}
+					w.resumeAssistCheckpoint(e)
+					task := e.assistTask
+					if task == nil {
+						t.Error("missing task away from landing")
+						return
+					}
+					drive(e, task)
+					if task.state != "paused" || task.training.step != cursor || !strings.Contains(task.detail, "3,29") {
+						t.Errorf("walked past flag stop: %+v", task.result())
+						return
+					}
+					w.placeOnFloor(e, 60041, 3, 29, 0)
+				})
+				if t.Failed() {
+					t.FailNow()
+				}
+			}
 			relogin(client)
 			w.Do(func() {
 				e := w.players[pid]
@@ -232,6 +276,38 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				}
 
 				drive(e, task)
+				if id == sigWalk {
+					if task.state != "paused" || task.training.step != cursor+1 || e.floor != 60041 || !strings.Contains(task.detail, "黑色的旗") {
+						t.Errorf("missing flag stop: %+v", task.result())
+						return
+					}
+					e.noenemy = 0
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					w.controlSigHunt(e, task, true)
+					if task.reason != sigHunting {
+						t.Errorf("hunt rejected: %+v", task.result())
+						return
+					}
+					if cp := w.assistTaskCheckpoint(e, task); cp == nil || cp.Assist == nil || cp.Assist.TrainingStep != cursor || cp.Step != cursor+1 {
+						t.Error("hunt checkpoint lost the landing")
+						return
+					}
+					w.controlSigHunt(e, task, false)
+					if task.reason != sigWaiting {
+						t.Error("stop did not retain flag prompt")
+						return
+					}
+					w.controlSigHunt(e, task, true)
+					w.giveDrops(e, []int{sigFlag}, nil)
+					w.tickPlayerAssistTasks()
+					if task.reason != assistReasonUser || task.state != "paused" || task.training.step != cursor+1 {
+						t.Errorf("hunt not stopped: %+v", task.result())
+						return
+					}
+					e.noenemy = 1 << 30
+					w.resumePlayerAssistTask(e, task, "继续")
+					drive(e, task)
+				}
 				if task.state != "done" || e.floor != d.floor || !d.anchor.reached(e.x, e.y) || e.char.Gold != gold {
 					t.Errorf("after handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
 					return

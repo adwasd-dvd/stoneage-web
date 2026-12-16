@@ -3132,3 +3132,20 @@ test("sky guardian walks alternate with each ring-room exit without choosing a b
   assert.equal(g.target, "");
   assert.match(g.hint, /地精灵.*交谈两次.*羽毛.*手动挑战.*戒指.*宠物空位/);
 });
+
+test("the Sig flag stop permits stationary hunting without abandoning the server route", () => {
+  const { assist } = harness();
+  const commands = [];
+  assist.host.controlTask = c => commands.push(c);
+  const task = { id: "s2-e1fb0e978102", state: "paused", title: "席格" };
+  assist.reportTask({ ...task, pauseKind: "user" });
+  assist.toggleSigHunt();
+  assist.reportTask({ ...task, pauseKind: "sig_flag" });
+  assist.toggleSigHunt();
+  assist.reportTask({ ...task, pauseKind: "sig_hunting" });
+  assist.policy.autoFlee = true;
+  assert.equal(assist.battleOptions({ wild: true, assistTravel: true }).flee, false);
+  assist.toggleSigHunt();
+  assist.toggleTaskPause();
+  assert.deepEqual(commands, [{action: "sig-flag-start"}, {action: "sig-flag-stop"}, {action: "resume"}]);
+});

@@ -293,6 +293,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	describeSealWalk(e, entry)
 	w.describeSealArmour(e, entry)
 	w.describeSky(e, entry)
+	w.describeSig(e, entry)
 	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
 		entry.Reason, entry.StartAnyway = warning, true
 	}
