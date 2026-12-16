@@ -1,6 +1,7 @@
 package world
 
 import (
+	"path/filepath"
 	"testing"
 
 	"sa/server/internal/data"
@@ -8,6 +9,7 @@ import (
 
 func TestResidentStackMaterials(t *testing.T) {
 	w, _, game := setup(t)
+	path := filepath.Join(t.TempDir(), "scripts.json")
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -65,10 +67,30 @@ func TestResidentStackMaterials(t *testing.T) {
 			t.Error("ignored rebirth pile bonus")
 		}
 		reset()
-		keep := w.residentProgramItems()
-		keep.ids[1568] = true
-		if w.stackResidentMaterials(e) {
-			t.Error("merged script requirement")
+		// Replace the recipe without changing the size of the script library.
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
+		if w.residentProtectedItem(game.Items[1568]) {
+			t.Error("material already reserved before recipe reload")
+			return
+		}
+		size := len(w.aiActors.scripts)
+		before := e.inv.String()
+		e.char.Items = before
+		if !loadCleanupProgram(t, w, path, `["craft_process","100","100|101","1568","1568"]`) {
+			return
+		}
+		if len(w.aiActors.scripts) != size || w.stackResidentMaterials(e) || e.inv.String() != before || e.char.Items != before {
+			t.Error("changed recipe materials after reload")
+			return
+		}
+		if !loadCleanupProgram(t, w, path, `["end"]`) {
+			return
+		}
+		if len(w.aiActors.scripts) != size || !w.stackResidentMaterials(e) || w.freeBagSlots(e) != 1 ||
+			e.inv[a] == nil || e.inv[a].count() != 3 || e.inv[b] != nil || e.char.Items != e.inv.String() {
+			t.Error("expected one persisted merge after removing recipe")
 		}
 	})
 }
