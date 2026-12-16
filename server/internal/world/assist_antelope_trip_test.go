@@ -1,8 +1,10 @@
 package world
 
 import (
+	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -49,13 +51,17 @@ func removeAntelopeFeather(e *entity) {
 	}
 }
 func antelopeEnd(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	antelopeEndGold(t, w, e, 44000)
+}
+func antelopeEndGold(t *testing.T, w *World, e *entity, gold int) {
 	pets := 0
 	for _, p := range e.pets.Pets {
 		if p != nil && p.EnemyID == 355 {
 			pets++
 		}
 	}
-	if pets != 1 || w.antelopeCatalog(e).Reason == "" || w.hasItem(e, 13065) || w.hasItem(e, 13067) || !e.eventDone(54) || !e.eventDone(29) || !e.eventDone(30) || w.hasItem(e, 2548) || w.hasItem(e, 2547) || !w.hasItem(e, 2551) || e.char.Gold != 44000 {
+	if pets != 1 || w.antelopeCatalog(e).Reason == "" || w.hasItem(e, 13065) || w.hasItem(e, 13067) || w.hasItem(e, 13045) || w.hasItem(e, 13047) || !e.eventDone(54) || !e.eventDone(29) || !e.eventDone(30) || w.hasItem(e, 2548) || w.hasItem(e, 2547) || !w.hasItem(e, 2551) || e.char.Gold != gold {
 		t.Errorf("end %d %d %d gold %d", e.floor, e.x, e.y, e.char.Gold)
 	}
 }
@@ -91,6 +97,15 @@ func antelopeFourSlots(t *testing.T, w *World, e *entity) {
 	}
 }
 func TestAntelopeLogin(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeLoginFlights(t, mixed) })
+	}
+}
+func antelopeLoginFlights(t *testing.T, mixed bool) {
+	gold := 44000
+	if mixed {
+		gold = 50000
+	}
 	w, db, _ := setup(t)
 	gemLibrary(t, w)
 	c := newChar(t, db, "antelope", 5001, 14, 15)
@@ -101,6 +116,9 @@ func TestAntelopeLogin(t *testing.T) {
 		equipGemTraveller(t, w, e)
 		removeAntelopeFeather(e)
 		antelopeFourSlots(t, w, e)
+		if mixed {
+			antelopeMixedStock(t, w, e)
+		}
 		if antelopeStart(t, w, e) {
 			runHuntTest(t, w, e, 0, 2548, 1)
 			if w.freeBagSlots(e) != 0 {
@@ -126,18 +144,27 @@ func TestAntelopeLogin(t *testing.T) {
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	exChar(w, id, func(e *entity) {
-		if e.assistTask == nil || e.assistTask.resumed == nil || w.countItem(e, 2548) != 1 || e.assistTask.goldRemaining != 0 || e.char.Gold != 44000 {
+		if e.assistTask == nil || e.assistTask.resumed == nil || w.countItem(e, 2548) != 1 || e.assistTask.goldRemaining != 0 || e.char.Gold != gold {
 			t.Error("resume")
 			return
 		}
 		runGemTest(t, w, e, 0)
-		antelopeEnd(t, w, e)
+		antelopeEndGold(t, w, e, gold)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
 	}
 }
 func TestAntelopeResident(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed) })
+	}
+}
+func antelopeResidentFlights(t *testing.T, mixed bool) {
+	gold := 44000
+	if mixed {
+		gold = 50000
+	}
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "antelope.db"))
 	if err != nil {
@@ -158,6 +185,9 @@ func TestAntelopeResident(t *testing.T) {
 			equipGemTraveller(t, w, w.placeAIActor(p, 5001, 14, 15))
 			removeAntelopeFeather(p.entity)
 			antelopeFourSlots(t, w, p.entity)
+			if mixed {
+				antelopeMixedStock(t, w, p.entity)
+			}
 		} else {
 			w.startAIResident(p)
 			p.resident.intent = residentIntent{} // Require a fresh bid even after the old intent expires.
@@ -170,7 +200,7 @@ func TestAntelopeResident(t *testing.T) {
 			t.Fatal("lost first approach ticket protection")
 		}
 		if i == 6 {
-			antelopeEnd(t, w, e)
+			antelopeEndGold(t, w, e, gold)
 			return
 		}
 		if !antelopeStart(t, w, e) {
@@ -258,6 +288,11 @@ func TestAntelopeConsent(t *testing.T) {
 
 // The legacy Dana departure needs a Ford feather for the first flight.
 func TestAntelopeDanaDeparture(t *testing.T) {
+	for _, id := range []int{13065, 13045} {
+		t.Run(fmt.Sprint(id), func(t *testing.T) { antelopeDanaDeparture(t, id) })
+	}
+}
+func antelopeDanaDeparture(t *testing.T, ticket int) {
 	w, db, _ := setup(t)
 	gemLibrary(t, w)
 	c := newChar(t, db, "dana", 5106, 19, 36)
@@ -269,9 +304,9 @@ func TestAntelopeDanaDeparture(t *testing.T) {
 		if w.antelopeCatalog(e).Reason == "" {
 			t.Error("missing first flight")
 		}
-		w.addItem(e.inv, w.newItem(w.game.Items[13065]))
+		w.addItem(e.inv, w.newItem(w.game.Items[ticket]))
 		e.char.Gold = 48000
-		if a := w.antelopeCatalog(e); a.GoldBudget != 4000 || len(a.MaterialIDs) != 5 {
+		if a := w.antelopeCatalog(e); a.GoldBudget != 4000 || len(a.MaterialIDs) != 5 || a.MaterialIDs[0] != ticket {
 			t.Error(a)
 			return
 		}
@@ -372,5 +407,20 @@ func TestAntelopeSeparateTickets(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func antelopeMixedStock(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	first := 13065
+	if isResident(e) {
+		first = 13045
+	}
+	for _, id := range []int{13045, 13047, first} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+	}
+	a := w.antelopeCatalog(e)
+	if a.Reason != "" || a.GoldBudget != 0 || !slices.Equal(a.MaterialIDs, []int{first, 13047, 2548, 13045, 2547}) {
+		t.Errorf("mixed offer %+v", a)
 	}
 }
