@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,6 +104,13 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if walk {
+				if !facts.PathReachableNow || !strings.Contains(facts.PathRecheck, "普通步行") || strings.Contains(facts.PathRecheck, "入口资格") {
+					t.Errorf("unexpected walk evidence: %+v", facts)
+				}
+			} else if facts.PathRecheck != "" {
+				t.Errorf("unexpected route for a diagnosis: %+v", facts)
+			}
 			if facts.Attempts != residentScriptRetries || slices.Contains(facts.Options, "retry") != walk || slices.Contains(facts.Options, "fill") {
 				t.Fatalf("bad options %+v", facts)
 			}
