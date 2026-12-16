@@ -423,10 +423,23 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "萨岛报名条件变化，请核对路线和补给")
 		return
 	}
+	// The native exchange saves synchronously before the resident's next
+	// planner tick. Hold intermediate snapshots until the claim marker,
+	// prize and removal of the last stone can be saved together.
+	claim := next == 13 && b == 1 && isResident(e)
+	if claim {
+		p := e.aiActor
+		previous := p.inSceneryTalk
+		p.inSceneryTalk = true
+		defer func() { p.inSceneryTalk = previous; w.saveAIActor(e) }()
+	}
 	before := e.pets.freeCount()
 	w.exchangeIslandStop(e, t, n, route, s.answer, next == 0)
 	branch, after := sotProgress(e)
 	if next == 13 && after == 0 && e.pets.freeCount() == before-1 {
+		if claim {
+			w.awardResidentMilestone(e, sotDCompleted, 0)
+		}
 		w.finishPlayerAssistTask(e, "done", "萨岛环岛十二站领奖完成")
 		return
 	}

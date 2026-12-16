@@ -205,9 +205,6 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		// (including an unrelated training recall) can move the actor.
 		switch run.id {
 		case sotDSignup, sotPrefix + "D-1", sotPrefix + "D-2", sotPrefix + "D-3", sotPrefix + "D-4", sotPrefix + "D-5", sotPrefix + "D-6", sotPrefix + "D-7", sotPrefix + "D-8", sotPrefix + "D-9", sotPrefix + "D-10", sotPrefix + "D-11", sotPrefix + "D-12", sotPrefix + "D-13", sotSaFinalBuy, sotMarinaFinalBuy, sotPrizeBuy, sotMarinaPurchase, sotStartPurchase, sotBridgePurchase, sotReturnPurchase, sotFuturePurchase, sotDMine:
-			if run.id == sotPrefix+"D-13" && e.floor == 2000 && countItem(e, 2587) == 0 {
-				w.awardResidentMilestone(e, sotDCompleted, 0)
-			}
 			if id := residentSelectedBid(r.intent).Quest; id == run.id || run.id == sotDMine && id == sotMineQuest {
 				r.intent.Until, r.nextIntent = w.now(), w.now()
 			}

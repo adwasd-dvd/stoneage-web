@@ -85,27 +85,30 @@ func (w *World) sotTicketPlan(e *entity) bool {
 	if held(2) && !w.sotHotelExitReady() {
 		return false
 	}
+	// Count single tickets spent plus one retained at the last shop.
+	// In particular, having two tickets avoids a purchase at the first landing.
 	sa := sotShop(1, 1000)
-	if w.sotReplacement(e, sa).shop == nil {
-		return false
-	}
-	buys := 2 // after D6 and D7 flights
-	if !held(6) {
-		buys++
-	} // before leaving Sa
+	marina := sotShop(10, 2000)
+	saNeed := 3 // D6, D7 and the replacement at D7
 	if !held(4) {
-		buys++
+		saNeed++
 	} // D4 via Sa
 	ids := []string{sotDTenth, sotDSaFinal, sotDPrizeReturn}
+	buys := 0
 	if held(10) {
-		if w.sotReplacement(e, sotShop(10, 2000)).shop == nil {
+		buys = max(0, 4-w.countItem(e, marina.item)) // D10, D12, prize and replacement
+		if buys > 0 && w.sotReplacement(e, marina).shop == nil {
 			return false
 		}
-		buys += 3 // D10, D12 and prize
 		ids = []string{sotDMarina, sotDMarinaFinal, sotDPrizeVillage}
 	} else {
-		buys++
-	} // D12 via Sa
+		saNeed++ // D12 via Sa
+	}
+	saBuys := max(0, saNeed-w.countItem(e, sa.item))
+	if saBuys > 0 && w.sotReplacement(e, sa).shop == nil {
+		return false
+	}
+	buys += saBuys
 	if w.residentDiscretionaryGold(e) < buys*sotReturnPrice {
 		return false
 	}

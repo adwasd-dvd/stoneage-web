@@ -96,7 +96,12 @@ func TestSOTDRegistration(t *testing.T) {
 						clinic = true
 					}
 					if a.start.ID == sotPrefix+"D-13" && e.floor == 2000 {
-						prize := finishSOTPrize(t, w, e)
+						// Simulate shutdown before the next resident tick, and a roster
+						// pause on the same boundary. Neither may lose the claim marker.
+						prize := runSOTPrize(t, w, e, mode != "flight" && mode != "shop")
+						if mode == "shop" {
+							w.removeAIActor(e.aiActor)
+						}
 						if stage != 13 || prize.enemy == 0 || !w.Flush(8*time.Second) {
 							t.Fatal("prize")
 						}
@@ -174,6 +179,9 @@ func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
 	saved := e.char.Gold
 	e.char.Gold = w.residentProtectedGold(e) + 5*sotReturnPrice - 1
 	check("cash reserve", false)
+	slot := w.addItem(e.inv, w.newItem(w.game.Items[13062]))
+	check("extra carried single", true)
+	e.inv[slot] = nil
 	e.char.Gold++
 	check("exact budget", true)
 	r.credit.Principal++

@@ -505,6 +505,11 @@ type sotPrize struct{ item, slot, enemy int }
 
 func finishSOTPrize(t *testing.T, w *World, e *entity) sotPrize {
 	t.Helper()
+	return runSOTPrize(t, w, e, true)
+}
+
+func runSOTPrize(t *testing.T, w *World, e *entity, settle bool) sotPrize {
+	t.Helper()
 	task := e.assistTask
 	now := w.now()
 	w.now = func() time.Time { return now }
@@ -519,7 +524,7 @@ func finishSOTPrize(t *testing.T, w *World, e *entity) sotPrize {
 		now = now.Add(300 * time.Millisecond)
 		e.stepTokens = StepBurst
 		w.advanceAssistTask(e, task)
-		if isResident(e) {
+		if settle && isResident(e) {
 			w.stepResidentSharedAssist(e)
 		}
 	}
