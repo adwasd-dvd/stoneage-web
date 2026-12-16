@@ -210,8 +210,8 @@ func TestSOTDTenthVillageReload(t *testing.T) {
 		if e.floor != 2000 || countItem(e, 2584) != 1 || countItem(e, 13042) != 1 || countItem(e, 13062) != phase || e.char.Gold != 50000-2000*phase {
 			t.Fatalf("phase %d floor %d gold %d single %d", phase, e.floor, e.char.Gold, countItem(e, 13062))
 		}
-		w.chooseResidentIntent(e)
-		if bid := residentSelectedBid(e.aiActor.resident.intent); bid.Quest != want || !w.stepResidentSelectedSkill(e) {
+		w.stepAIResident(e)
+		if bid := residentSelectedBid(e.aiActor.resident.intent); bid.Quest != want {
 			t.Fatalf("phase %d got %s want %s", phase, bid.Quest, want)
 		}
 		if phase == 1 {

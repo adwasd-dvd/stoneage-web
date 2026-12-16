@@ -240,6 +240,16 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
 	}
+	// A routine equipment trip would leave the D10 landing before the
+	// resident can rank its return ticket or village departure. Defer
+	// only while that leg is actionable. Clinic care runs independently.
+	if e.floor == fishingVillage {
+		if b, next := sotProgress(e); b == 1 && next == 10 {
+			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest) {
+				return false
+			}
+		}
+	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
 	var categories []supplyCategory
