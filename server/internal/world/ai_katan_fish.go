@@ -70,15 +70,18 @@ func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
 	default:
 		return nil
 	}
-	// A renamed, protected or stored fish is still owned. Never replace
-	// it automatically or treat the display name as an identity.
+	// The collector looks through carried slots in order. A personal fish
+	// there can collide with the requested catch, even after renaming.
 	for _, pet := range e.pets.Pets {
 		if katanProspect(pet) && pet.TempNo == j.temp {
 			return nil
 		}
 	}
+	// A stored personal companion never participates in the exchange.
+	// Only allow a fresh catch alongside a known, unmarked companion.
+	// Never withdraw it, infer provenance or duplicate a stored quest catch.
 	for _, pet := range e.pets.Pool {
-		if katanProspect(pet) && pet.TempNo == j.temp {
+		if katanProspect(pet) && pet.TempNo == j.temp && (pet.KatanCatch || pet.Owner == 0 || pet.Owner != e.char.ID) {
 			return nil
 		}
 	}
