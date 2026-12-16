@@ -24,7 +24,13 @@ func (w *World) heroMiningOreNeeded(e *entity) int {
 }
 
 func (w *World) heroMiningLootReservation(e *entity, area *data.EncountArea) int {
-	if area == nil || area.Index != heroMiningEncounter || !e.eventNow(64) || !e.eventNow(55) || w.hasItem(e, 2474) {
+	if area == nil || area.Index != heroMiningEncounter || w.hasItem(e, 2474) {
+		return 0
+	}
+	if task := e.assistTask; task != nil && task.state == "running" && task.mine != nil {
+		return w.heroMiningOreNeeded(e)
+	}
+	if !e.eventNow(64) || !e.eventNow(55) {
 		return 0
 	}
 	if task := e.assistTask; task != nil && task.state == "running" && task.plan.ID == heroWaterStonePlan {

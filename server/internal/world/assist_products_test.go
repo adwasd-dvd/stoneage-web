@@ -17,7 +17,7 @@ func TestAssistProductCatalog(t *testing.T) {
 	for key, item := range map[string]int{
 		"quest:forestry-permit": 2478, "quest:hero-kamei-pole": 2432, cedarID: 2481, gemsID: 2765,
 		"quest:dragon-spear": 2460, "quest:dragon-mail": 2461, "quest:dragon-robe": 2462,
-		radishTradeID: 19704, haroID: 2427, goayaMailID: 1206, janID: 2489,
+		mineID: 2474, radishTradeID: 19704, haroID: 2427, goayaMailID: 1206, janID: 2489,
 		sadonID: 2450, rexID: 2527, garunaBon: 2506, garunaParu: 2506,
 		"quest:shinku-cave": 2707, "quest:hero-wind-stone": 18559,
 	} {

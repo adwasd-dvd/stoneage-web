@@ -36,7 +36,7 @@ func (w *World) addCatalogContractProducts(entry *proto.AssistScript, script *ac
 // Native scripts without an activity plan. Only index fixed hand-in rewards,
 // not a random draw or a possible intermediate drop.
 var fixedCatalogProducts = map[string]int{
-	cedarID: 2481, gemsID: 2765, radishTradeID: 19704, haroID: 2427, goayaMailID: 1206,
+	mineID: 2474, cedarID: 2481, gemsID: 2765, radishTradeID: 19704, haroID: 2427, goayaMailID: 1206,
 	janID: 2489, sadonID: 2450, rexID: 2527, garunaBon: 2506, garunaParu: 2506,
 }
 
@@ -60,7 +60,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.mineEntry(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
 		for i := range entries {
 			w.addAssistProduct(&entries[i], fixedCatalogProducts[entries[i].ID])
 		}

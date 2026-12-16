@@ -371,6 +371,11 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 			msg.AssistEscape = false
 		}
 	}
+	// Only the specific rock dialogue started by this task can opt an event
+	// battle into automatic attacks. Ordinary event battles stay manual.
+	if task := m.assistTask; msg.Event && !msg.Pvp && task != nil && task.state == "running" && task.mine != nil && task.mine.rock == m.fight.room.npc {
+		msg.AssistTraining = true
+	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
 		if f != nil && !f.Escaped && !f.Flown {
@@ -1055,11 +1060,17 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
+	if task := e.assistTask; task != nil && task.mine != nil && task.mine.rock != nil {
+		defer func() { task.mine.rock = nil }()
+	}
 	if res.Result == "lose" || res.Result == "escape" && ft.room.npc != nil {
 		// Only victory promises a landing beyond the bandits. The ordinary
 		// pause below still requires a resume before another challenge.
 		if task := e.assistTask; task != nil && task.jan != nil && ft.room.npc != nil {
 			task.jan.challenged = false
+		}
+		if task := e.assistTask; task != nil && task.mine != nil && ft.room.npc != nil {
+			task.mine.challenged = false
 		}
 		if task := e.assistTask; task != nil && task.sadonBattle && ft.room.npc != nil {
 			task.sadonBattle = false
@@ -1409,6 +1420,11 @@ func (w *World) giveDrops(e *entity, got []int, area *data.EncountArea) []string
 	names := []string{}
 	changed := false
 	reserved := w.heroMiningLootReservation(e, area)
+	// An NPC battle has no practice area. Reserve the five ore slots
+	// only during settlement of the rock initiated by this task.
+	if task := e.assistTask; area == nil && task != nil && task.state == "running" && task.mine != nil && task.mine.rock != nil {
+		reserved = w.heroMiningOreNeeded(e)
+	}
 	// Keep enough space across encounters for the outstanding materials.
 	// Only ordinary meat yields to this reservation, never an owned item.
 	material, slots := 0, 0
