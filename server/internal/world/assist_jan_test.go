@@ -277,6 +277,11 @@ func TestJanFamilyGuards(t *testing.T) {
 				t.Errorf("unsafe start %+v", in)
 			}
 		}
+		for _, id := range []int{1528, 2704} {
+			slot := w.addItem(e.inv, w.newItem(g.Items[id]))
+			reject(cmd)
+			e.inv[slot] = nil
+		}
 		bad := cmd
 		bad.ConfirmItems = []int{2488}
 		reject(bad)

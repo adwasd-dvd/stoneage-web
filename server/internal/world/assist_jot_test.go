@@ -141,13 +141,15 @@ func TestJOTRestock(t *testing.T) {
 			}
 			return task
 		}
-		for _, bad := range []string{"funds", "full", "stone", "budget", "spare"} {
+		for _, bad := range []string{"wares", "funds", "full", "stone", "budget", "spare"} {
 			task := start()
 			if task == nil {
 				return
 			}
 			old := parseInventory(e.inv.String())
 			switch bad {
+			case "wares":
+				w.addItem(e.inv, w.newItem(g.Items[1528]))
 			case "funds":
 				e.char.Gold = 1999
 			case "full":

@@ -148,7 +148,7 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 		preview.Title = "回渔村找愿藏的祖母"
 		preview.Purpose = "只回渔村。到站后选⑧找祖母，留一个宠位和一个道具格。"
 	}
-	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		gap = "请先处理货物或会被传送移除的任务道具"
 		return
 	}
@@ -242,7 +242,7 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 		return true
 	}
 	q := t.hub
-	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil && !residentHasFreight(e) && !w.questFeatherWouldDiscardItems(e)
+	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil && !residentHasFreight(e) && !w.automaticWarpBlocked(e)
 	// Intermediate maps on a free route may have different shops.
 	if safe && q.item == 0 && q.target != shinzoGrandma {
 		safe = w.caveHubEligible(e, q.target, q.leg)

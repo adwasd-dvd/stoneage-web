@@ -88,7 +88,7 @@ func (w *World) shinzoLeg(e *entity) string {
 				return ""
 			}
 			if e.floor == 5000 {
-				if _, held := w.playerHeldFeather(e, fishingVillage); held == nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) || noWarpFloors[e.floor] {
+				if _, held := w.playerHeldFeather(e, fishingVillage); held == nil || residentHasFreight(e) || w.automaticWarpBlocked(e) || noWarpFloors[e.floor] {
 					return ""
 				}
 			}
@@ -126,7 +126,7 @@ func (w *World) shinzoLeg(e *entity) string {
 				return ""
 			}
 		}
-		if e.pets.freeCount() == 0 || hasShinzoMarefia(e) || w.hasItem(e, 19624) || w.shinzoContactAt(2000, shinzoGrandmaContact) == nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+		if e.pets.freeCount() == 0 || hasShinzoMarefia(e) || w.hasItem(e, 19624) || w.shinzoContactAt(2000, shinzoGrandmaContact) == nil || residentHasFreight(e) || w.automaticWarpBlocked(e) {
 			return ""
 		}
 		slots, budget := w.freeBagSlots(e), w.residentDiscretionaryGold(e)

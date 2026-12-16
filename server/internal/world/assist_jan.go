@@ -153,6 +153,9 @@ func (w *World) janProgress(e *entity) (janPhase, string) {
 	if p == janFlower || p == janOrnament || p == janReward {
 		need = 2
 	}
+	if p < janFinish && w.automaticWarpBlocked(e) {
+		return 0, automaticWarpAdvice
+	}
 	if p < janFinish && janFeather(e) < 0 {
 		if !village {
 			return 0, "请准备奇喀喀村单人羽毛"

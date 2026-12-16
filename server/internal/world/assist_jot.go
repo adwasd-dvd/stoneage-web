@@ -112,7 +112,7 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 		slots++
 	}
 	switch {
-	case e.party != nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e):
+	case e.party != nil || a.GoldBudget > 0 && (residentHasFreight(e) || w.automaticWarpBlocked(e)):
 		a.Reason = "请先离队并交清货物和传送会损失的物品"
 	case e.pets.freeCount() < 1 || w.freeBagSlots(e) < slots:
 		a.Reason = "请预留一格宠栏及任务石、领奖和补货空间"
@@ -128,7 +128,7 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 	r := t.jot
 	b, next := jotProgress(e)
 	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
-	if b != r.branch || next != r.next || e.party != nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+	if b != r.branch || next != r.next || e.party != nil || (r.fly || r.buy || t.goldRemaining > 0) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
 		stop("分线、任务石或携带状态改变，请重新确认环岛任务")
 		return
 	}

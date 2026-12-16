@@ -222,6 +222,9 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 	if playerTrainingTicket(e, d) > 0 && w.hasItemWhere(e, func(def *data.ItemDef) bool { return def.Type == data.ItemWares }) {
 		return assistReasonUnavailable, "携带货物时不能使用机票，请先处理货物"
 	}
+	if (playerTrainingTicket(e, d) > 0 || playerTrainingFeather(e, d) > 0) && w.automaticWarpBlocked(e) {
+		return assistReasonUnavailable, automaticWarpAdvice
+	}
 	if ticket := playerTrainingTicket(e, d); ticket > 0 && !w.hasItem(e, ticket) {
 		return assistReasonMissingItem, "缺少「" + w.game.Items[ticket].Name + "」"
 	}

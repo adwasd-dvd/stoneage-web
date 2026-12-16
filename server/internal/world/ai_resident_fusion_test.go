@@ -527,6 +527,15 @@ func TestResidentFusionTravelsByFeather(t *testing.T) {
 	e := rs[0]
 	samugirFusionResident(t, w, g, e, "养宠", false)
 	w.Do(func() {
+		slot := w.addItem(e.inv, w.newItem(g.Items[1528]))
+		if slot < 0 {
+			t.Error("no room for wares")
+			return
+		}
+		if v, _, offer := w.residentFusionFeather(e); v != 0 || offer.shop != nil {
+			t.Error("offered blocked flight")
+		}
+		e.inv[slot] = nil
 		if v, why := w.residentFusionOpportunity(e, w.residentDecisionState(e)); v <= 0 {
 			t.Errorf("a fusion village reachable by feather should count: %.2f %q", v, why)
 		}

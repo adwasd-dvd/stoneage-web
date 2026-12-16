@@ -9,7 +9,7 @@ import (
 )
 
 func TestMarlonPreparation(t *testing.T) {
-	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "two-bag", "stacked", "blocked-counter", "shop-exit", "second-exit", "blocked-shop", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
+	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "two-bag", "stacked", "blocked-counter", "shop-exit", "second-exit", "blocked-shop", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone", "wares"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -94,11 +94,13 @@ func TestMarlonPreparation(t *testing.T) {
 					e.pets.Pool = make([]*Pet, poolLimit(e)-1)
 				case "short":
 					e.char.Gold = w.residentProtectedGold(e) + need*fee + ticket - 1
+				case "wares":
+					w.addItem(e.inv, w.newItem(g.Items[1528]))
 				case "microphone":
 					w.addItem(e.inv, w.newItem(g.Items[2609]))
 				}
 				gold, roster := e.char.Gold, e.pets.Pets
-				if mode == "blocked-start" || mode == "pool" || mode == "short" || mode == "microphone" {
+				if mode == "blocked-start" || mode == "pool" || mode == "short" || mode == "wares" || mode == "microphone" {
 					if w.beginMarlonDeparture(e) || e.char.Gold != gold || e.pets.Pets != roster {
 						t.Error("started despite gap")
 					}
