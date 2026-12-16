@@ -56,22 +56,9 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 		}
 		*p = saved
 	}
-	if p.Level == 15 {
-		if w.residentBabyForPractice(e) != -1 || w.residentPetPracticeOffer(e) != slot {
-			t.Fatal("quest practice must be limited to the supervised route")
-		}
-		r := e.aiActor.resident
-		r.practicePet = &Pet{}
-		if w.residentPetPracticeOffer(e) != -1 {
-			t.Fatal("displaced existing trainee")
-		}
-		r.practicePet = nil
-		e.pets.Battle = -1
-		if w.residentPetPracticeOffer(e) != -1 || w.residentBabyForPractice(e) != -1 {
-			t.Fatal("swapped reserve fish into training")
-		}
-		e.pets.Battle = slot
-	}
+	// Wild catches may first need healing. Check exclusions when an
+	// otherwise valid supervised offer is actually available.
+	checkedOffer := p.Level != 15
 	area := 72
 	if camp == fishingOutskirts {
 		_, trail := w.residentPetPracticeAnchor(e, p.Level)
@@ -111,11 +98,29 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 		e.stepTokens = StepBurst
 		w.maintainAIActorMount(e)
 		w.improveResidentBattlePet(e)
+		if !checkedOffer && w.residentPetPracticeOffer(e) == slot {
+			checkedOffer = true
+			if w.residentBabyForPractice(e) != -1 {
+				t.Fatal("quest practice must be limited to the supervised route")
+			}
+			r := e.aiActor.resident
+			saved := r.practicePet
+			r.practicePet = &Pet{}
+			if w.residentPetPracticeOffer(e) != -1 {
+				t.Fatal("displaced existing trainee")
+			}
+			r.practicePet = saved
+			e.pets.Battle = -1
+			if w.residentPetPracticeOffer(e) != -1 || w.residentBabyForPractice(e) != -1 {
+				t.Fatal("swapped reserve fish into training")
+			}
+			e.pets.Battle = slot
+		}
 		w.stepAIResident(e)
 	}
 	t.Log("practice", p.TempNo, "level", start, p.Level, "battles", battles, "remaining", w.countItem(e, 1501), "floor", e.floor, "hp", p.HP)
-	if !verified || battles == 0 || p.Level <= start || p.Level > 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
-		t.Fatal("no safe progress")
+	if !checkedOffer || !verified || battles == 0 || p.Level <= start || p.Level > 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
+		t.Fatalf("no safe progress: offer=%t practice XP=%t", checkedOffer, verified)
 	}
 	if !w.Flush(8 * time.Second) {
 		t.Fatal("practice flush")
