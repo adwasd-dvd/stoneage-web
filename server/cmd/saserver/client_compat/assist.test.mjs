@@ -2356,7 +2356,9 @@ test("zoo radish is an optional task, never an automatic follow-up to a walk", (
   const zoo = groups.find(g => g.title === "动物园");
   assert.equal(zoo.target, "");
   assert.equal(zoo.choices.get(id), "单段");
-  assert.ok(groups.some(g => g.title === "3.0 任务" && g.choices.has(id)));
+  const version = groups.find(g => g.title === "3.0 任务");
+  assert.equal(version.choices.get(id), "单段");
+  assert.doesNotMatch(version.label + version.hint, /带路/);
 });
 
 test("a rejected radish start keeps the return offer until a run actually starts", () => {
@@ -2382,4 +2384,22 @@ test("mouse quest groups the six old walks under a single resumable goal", () =>
   assert.equal(folder.choices.get(id), "目标");
   assert.doesNotMatch(folder.label, /带路/);
   assert.match(folder.hint, /按任务进度继续/);
+});
+
+test("version picker keeps the offered South Island branch and separates errands from walks", () => {
+  for (const branch of ["A", "B"]) {
+    for (const folder of ["版本任务 / 1.82", "版本任务 › 1.82"]) {
+      const task = { id: "quest:jot-" + branch.toLowerCase(), title: "南岛环岛 · " + branch,
+        category: "任务", native: true, folder, reason: "请先整理重复的环岛任务石" };
+      const walk = { id: "s2-163beb2c0536-walk874", title: "方位之祀", category: "任务", native: true, folder: "版本任务 › 1.82" };
+      const part = { id: "quest:compass-guardians", title: "方位之祀", category: "任务", native: true };
+      const rows = [walk, task, part];
+      const version = taskChoices(rows).find(g => g.title === "1.82 任务");
+      assert.deepEqual([...version.choices], [[walk.id, "带路"], [task.id, "目标"], [part.id, "单段"]]);
+      assert.equal(version.target, "");
+      assert.match(version.hint, /目标.*单段.*带路/);
+      assert.deepEqual(filterScriptCatalog(rows, "环岛 目标", "任务", true, "1.82 任务"), [task]);
+      assert.deepEqual(filterScriptCatalog(rows, "环岛 带路", "任务", true, "1.82 任务"), []);
+    }
+  }
 });

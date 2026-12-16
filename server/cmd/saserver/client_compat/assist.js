@@ -513,6 +513,14 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 // Group only known server IDs. A shortcut selects a target, never starts a
 // script or supplies consent. A route is not a substitute for a missing quest.
 const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
+// Original packs mostly supply walks. Native replacements can finish a whole
+// quest or a single step, even when they share the same version folder.
+const versionRoles = new Map([
+  ...compassParts.map(id => [id, "单段"]),
+  ["quest:eden-white-radish", "单段"],
+  ["quest:jiajia-mouse", "目标"],
+  ["quest:jot-a", "目标"], ["quest:jot-b", "目标"],
+]);
 const dreamEntrance = "s2-a92af8604141-night874";
 const dreamMaze = "s2-a92af8604141-maze874";
 const dreamDay = "s2-dde9cbd97260-day874";
@@ -629,14 +637,20 @@ export function taskChoices(catalog, handoffs = []) {
     if (!path) continue;
     const title = path[0] === "MM" ? "MM · " + path[1] : path[1];
     if (!folders.has(title)) folders.set(title, new Map());
-    folders.get(title).set(entry.id, entry.id === "quest:jiajia-mouse" ? "目标" : compassParts.includes(entry.id) ? "单段" : "带路");
+    folders.get(title).set(entry.id, versionRoles.get(entry.id) || "带路");
   }
   return fixed.concat([...folders].sort(([a], [b]) => a.localeCompare(b, "zh-CN", { numeric: true }))
     .map(([title, choices]) => {
-      const goal = choices.has("quest:jiajia-mouse");
-      const mixed = goal || [...choices.values()].includes("单段");
+      const roles = new Set(choices.values());
+      const goal = roles.has("目标");
+      const mixed = goal || roles.has("单段");
       const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
-      const hint = goal ? "选「目标」按任务进度继续，选「带路」只走对应路段。交付前请核对所需物品。" : mixed ? "按进度选择单段任务或带路。运行前请查看交付条件。" :
+      const hint = mixed ? [
+        goal && "选「目标」按任务进度继续。",
+        roles.has("单段") && "选「单段」只做这一步。",
+        roles.has("带路") && "选「带路」只走对应路段。",
+        "运行前请查看交付条件。",
+      ].filter(Boolean).join("") :
         "按起点和进度选一段。抵达后停下，对话、遇敌和交付由你操作。";
       return { title, choices, label, target: "", hint };
     }));
@@ -644,7 +658,8 @@ export function taskChoices(catalog, handoffs = []) {
 
 function packFolder(entry) {
   if (compassParts.includes(entry.id)) return ["任务", "1.82 任务"];
-  const folder = entry.folder || "";
+  // Older servers use "版本任务 / 1.82" for the South Island circuit.
+  const folder = (entry.folder || "").replace(/^版本任务 \/ /u, "版本任务 › ");
   const version = folder.match(/^(?:版本任务|石器时代1\.82→7\.5任务) › (\d+\.\d+)(?:任务)?(?= › |$)/u);
   if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
   if (/^(?:玛蕾菲雅 › |带MM看风景脚本)/u.test(folder)) return ["MM", folder.replace(/^玛蕾菲雅 › /u, "")];
