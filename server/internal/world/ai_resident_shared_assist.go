@@ -198,7 +198,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		w.closeResidentSharedAssist(e.aiActor, run, why)
 		// The next leg starts beside the checker. Retire only the completed
 		// bid so normal scoring can consider a flight before walking away.
-		if run.id == sotPrefix+"C-12" && residentSelectedBid(r.intent).Quest == run.id {
+		if (run.id == sotPrefix+"C-12" || run.id == sotPrefix+"D-1") && residentSelectedBid(r.intent).Quest == run.id {
 			r.intent.Until, r.nextIntent = w.now(), w.now()
 		}
 		if run.doctorHome != nil {

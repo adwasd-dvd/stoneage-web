@@ -24,13 +24,16 @@ const (
 // Keep the original outdoor start for C5. The cave return reverses the
 // unguarded exits from C3 and joins the original approach to Marina.
 func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.Script {
-	var road *activities.Script
+	var road, dRoad *activities.Script
 	for _, p := range programs {
-		if p.ID == "s2-3bb8e4bc7e27-p570" {
+		switch p.ID {
+		case "s2-3bb8e4bc7e27-p570":
 			road = p
+		case "s2-43788513dec5":
+			dRoad = p
 		}
 	}
-	if w.game == nil || road == nil || road.Unavailable != "" || fmt.Sprintf("%x", experienceSourceVersion(road)) != "10ba057f7770edb7174542ba9cdca23997dfb168673189ca1d0f93f4c2bc804a" {
+	if w.game == nil {
 		return programs
 	}
 	type point struct{ x, y, to int }
@@ -38,11 +41,15 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 		if slices.ContainsFunc(programs, func(p *activities.Script) bool { return p.ID == id || slices.Contains(p.Aliases, id) }) {
 			return
 		}
+		line := "C"
+		if id == sotDFirst || id == sotDSecond {
+			line = "D"
+		}
 		p := &activities.Script{
-			ID: id, Title: "萨岛环岛 SOT-C · " + title, Category: "任务", Folder: "版本任务 › 1.82",
+			ID: id, Title: "萨岛环岛 SOT-" + line + " · " + title, Category: "任务", Folder: "版本任务 › 1.82",
 			Purpose: "仅带路，" + description + "。无需羽毛。先答题换石，到达后刷新看下一站提示。",
 			Floor:   from.Floor, Anchor: from.Anchor, Entries: []activities.ScriptEntry{{Floor: from.Floor, Anchor: from.Anchor}},
-			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 环岛 SOT-C 步行段及原生出口", Requires: activities.ContractRequires{At: &from}, Produces: activities.ContractProduces{At: &to}},
+			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 环岛 SOT-" + line + " 步行段及原生出口", Requires: activities.ContractRequires{At: &from}, Produces: activities.ContractProduces{At: &to}},
 			Code:     [][]string{{"waitmap", strconv.Itoa(from.Floor), "3"}, {"set", "自动逃跑", "1"}},
 		}
 		if id == sotEleventhWalk {
@@ -70,6 +77,26 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	}
 	place := func(f, x, y int) activities.ContractPlace {
 		return activities.ContractPlace{Floor: f, Anchor: activities.Point{x, y}}
+	}
+	// ⑥ SOT-D lines 61–107, 117–219, 256–263 and 从萨到愿藏.
+	// Both outdoor checkers are on 100, but the walking route must
+	// return through the village before approaching the bridge.
+	// The original (545,286) is blocked on map 100. Pass one tile north.
+	if dRoad != nil && dRoad.Unavailable == "" && fmt.Sprintf("%x", experienceSourceVersion(dRoad)) == "de1788191b6436bcee1a814f42510efd421a6318508edf6a29d21a1e6f00074e" {
+		first := place(100, 726, 500)
+		add(sotDFirst, "报名到第一站", "从萨村柜台持石出村到第一站", place(1000, 33, 57), first, []point{
+			{33, 78, 0}, {36, 83, 0}, {47, 88, 0}, {67, 91, 0}, {89, 93, 0}, {99, 94, 0}, {113, 108, 0}, {119, 111, 0}, {119, 112, 100},
+			{711, 493, 0}, {720, 494, 0}, {723, 500, 0}, {726, 500, 0},
+		}, nil)
+		add(sotDSecond, "第一站到第二站", "回萨村换出口，经愿藏桥前往霍特尔村外。守桥时手动挑战，打赢点继续", first, place(100, 670, 246), []point{
+			{721, 498, 0}, {711, 492, 0}, {709, 489, 0}, {709, 487, 1000},
+			{117, 111, 0}, {107, 111, 0}, {106, 120, 0}, {97, 121, 0}, {77, 115, 0}, {58, 114, 0}, {50, 116, 0}, {49, 116, 100},
+			{629, 491, 0}, {609, 479, 0}, {589, 455, 0}, {573, 439, 0}, {531, 399, 0}, {506, 371, 0}, {476, 341, 0}, {475, 323, 0}, {471, 311, 0}, {471, 303, 0}, {472, 298, 0}, {472, 297, 0}, {472, 292, 0},
+			{480, 286, 0}, {509, 286, 0}, {545, 285, 0}, {566, 284, 0}, {581, 280, 0}, {601, 280, 0}, {625, 284, 0}, {640, 287, 0}, {643, 272, 0}, {654, 259, 0}, {664, 246, 0}, {670, 246, 0},
+		}, nil)
+	}
+	if road == nil || road.Unavailable != "" || fmt.Sprintf("%x", experienceSourceVersion(road)) != "10ba057f7770edb7174542ba9cdca23997dfb168673189ca1d0f93f4c2bc804a" {
+		return programs
 	}
 	marina := place(2000, 79, 115)
 	add(sotFourthWalk, "第三站出洞到第四站", "从柯奥山小洞窟四层返回玛丽娜丝村", place(11004, 21, 9), marina, []point{

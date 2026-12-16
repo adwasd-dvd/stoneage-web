@@ -325,6 +325,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	if d.program != nil && !sotDWalkAllowed(e, d.program.ID) {
+		w.finishPlayerAssistTask(e, "stopped", sotDStoneHint)
+		return
+	}
 	if t.hub != nil && w.checkAssistHub(e, t) {
 		return
 	}

@@ -469,8 +469,12 @@ func sotBridgeWin(t *testing.T, w *World, e *entity, resident bool) bool {
 		t.Error("no bridge fight")
 		return false
 	}
+	stone := 2576
+	if e.eventDone(17) {
+		stone = 2583
+	}
 	resolveSOTFight(w, e, resident)
-	if e.fight != nil || w.blockingBridgeGuard(100, 472, 297) != nil || countItem(e, 2583) != 1 {
+	if e.fight != nil || w.blockingBridgeGuard(100, 472, 297) != nil || countItem(e, stone) != 1 {
 		t.Error("bridge not cleared")
 		return false
 	}
