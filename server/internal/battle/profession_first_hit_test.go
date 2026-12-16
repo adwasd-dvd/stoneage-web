@@ -218,20 +218,21 @@ func TestProfessionChaosFollowUpUsesGuardian(t *testing.T) {
 		if first.Target != target.Slot || first.Status != StNone || target.status[StPoison] != 0 {
 			t.Fatalf("chaos first strike: target status %d, events %+v", target.Status(), events)
 		}
-		redirectedPoison, damage := false, 0
+		damage := 0
 		for _, hit := range events[2:] {
 			damage += hit.Damage
 			if hit.Target == target.Slot && hit.Damage > 0 {
 				if hit.Guardian != guardian.Slot {
 					t.Fatalf("unprotected follow-up: %+v", hit)
 				}
-				redirectedPoison = redirectedPoison || hit.Status == StPoison
 			}
 		}
 		if first.Guardian != -1 || target.MaxHP-target.HP != first.Damage || guardian.MaxHP-guardian.HP != damage {
 			t.Fatalf("target HP %d, guardian HP %d: %+v", target.HP, guardian.HP, events)
 		}
-		if redirectedPoison && guardian.Status() == StPoison {
+		// A direct hit on the guardian could poison it before a later redirect.
+		follow := events[2]
+		if follow.Target == target.Slot && follow.Damage > 0 && follow.Status == StPoison && guardian.Status() == StPoison {
 			return
 		}
 	}
