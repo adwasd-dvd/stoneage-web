@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -138,4 +139,26 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	dest := sotStops[b][after]
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成本站。下一站去%s（地图 %d，%d,%d），刷新脚本按检查石继续", dest.area, dest.floor, dest.x, dest.y))
+}
+
+// Resume a held stone locally. Do not enroll a resident until the whole
+// cross-map journey can be planned, or send it across the open island.
+func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
+	if !w.residentIslandQuestReady(e) || residentHasFreight(e) {
+		return proto.AssistScript{}, 0
+	}
+	b, next := sotProgress(e)
+	if next <= 0 {
+		return proto.AssistScript{}, 0
+	}
+	stop := sotStops[b][next]
+	if e.floor != stop.floor || max(abs(e.x-stop.x), abs(e.y-stop.y)) > 30 {
+		return proto.AssistScript{}, 0
+	}
+	a := w.sotEntry(e)
+	r := e.aiActor.resident
+	if a.Reason != "" || r.lastScript == a.ID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: a.ID}) {
+		return proto.AssistScript{}, 0
+	}
+	return a, 5.5
 }
