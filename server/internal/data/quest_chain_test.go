@@ -297,6 +297,19 @@ func TestRestoreQuestChainSourcesMismatchedDrop(t *testing.T) {
 	checkQuestChainRejection(t, g, pack, "敌人 540 的掉落 1571 与参考包对不上")
 }
 
+func TestRestoreQuestChainSourcesMismatchedEnemyTemplate(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	enemy := g.Battle.Enemies[540]
+	if enemy == nil || enemy.TempNo != 331 {
+		t.Fatal("expected enemy 540 with reference template 331")
+	}
+	// Keep the enemy ID, name, level range and drop slots intact.
+	changed := *enemy
+	changed.TempNo++
+	g.Battle.Enemies[540] = &changed
+	checkQuestChainRejection(t, g, pack, "敌人 540 的掉落 1571 与参考包对不上")
+}
+
 func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[540]
