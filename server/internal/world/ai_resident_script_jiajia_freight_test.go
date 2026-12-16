@@ -1,7 +1,6 @@
 package world
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -48,11 +47,13 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 			}
 			defer db.Close()
 			w := New(game, db, slog.Default(), 1)
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan struct{})
-			go func() { defer close(done); w.Run(ctx) }()
-			defer func() { cancel(); <-done }()
-			w.Do(func() { testJiajiaFreight(t, w, tc.interruptAt, tc.stocked) })
+			// Drive both worlds synchronously so the old one cannot tick or
+			// save over the reloaded profile after the handoff.
+			defer close(w.saves)
+			testJiajiaFreight(t, w, tc.interruptAt, tc.stocked)
+			if !w.Flush(5 * time.Second) {
+				t.Error("initial world saves did not finish")
+			}
 		})
 	}
 }
@@ -143,22 +144,52 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 				t.Errorf("expected a paid shipment before interruption, got %+v", account)
 				return
 			}
-			state := w.aiActorSnapshot(e, e.char)
-			raw, err := json.Marshal(state)
-			if err != nil {
-				t.Error(err)
-				return
+			if remaining == 1 {
+				w.saveAIActor(e)
+				if !w.Flush(5 * time.Second) {
+					t.Error("paid return was not saved")
+					return
+				}
+				old := e
+				w = New(w.game, w.db, slog.Default(), 1)
+				defer close(w.saves)
+				defer func() {
+					if !w.Flush(5 * time.Second) {
+						t.Error("reloaded world saves did not finish")
+					}
+				}()
+				w.now = func() time.Time { return now }
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				p = w.aiActors.profiles[aiCompanionProfiles]
+				e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+				if e == nil || p.resident.script != nil || p.resident.freightAccount != account ||
+					e.floor != old.floor || e.x != old.x || e.y != old.y || e.char.Gold != old.char.Gold ||
+					w.countItem(e, account.Cargo) != units {
+					t.Errorf("paid return changed after SQLite reload: %+v", p.resident.freightAccount)
+					return
+				}
+				e.noenemy = 1
+			} else {
+				state := w.aiActorSnapshot(e, e.char)
+				raw, err := json.Marshal(state)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var restored aiActorSave
+				if err := json.Unmarshal(raw, &restored); err != nil {
+					t.Error(err)
+					return
+				}
+				if restored.FreightAccount != account {
+					t.Errorf("freight receipt changed on reload: got %+v, want %+v", restored.FreightAccount, account)
+					return
+				}
+				p.resident.freightAccount, p.resident.script = restored.FreightAccount, nil
 			}
-			var restored aiActorSave
-			if err := json.Unmarshal(raw, &restored); err != nil {
-				t.Error(err)
-				return
-			}
-			if restored.FreightAccount != account {
-				t.Errorf("freight receipt changed on reload: got %+v, want %+v", restored.FreightAccount, account)
-				return
-			}
-			p.resident.freightAccount, p.resident.script = restored.FreightAccount, nil
 			reloads++
 		}
 		if p.resident.script != nil {
