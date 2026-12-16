@@ -580,7 +580,7 @@ func (w *World) residentFreightFeatherCost(e *entity, target *residentFreightSto
 
 func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreightStop) bool {
 	r := e.aiActor.resident
-	if w.automaticWarpWouldDiscardItems(e) || r.credit.FreightStake > 0 || w.residentFreightFeatherSlot(e, home) >= 0 {
+	if w.automaticWarpBlocked(e) || r.credit.FreightStake > 0 || w.residentFreightFeatherSlot(e, home) >= 0 {
 		return false
 	}
 	_, back, backMargin := w.residentFreightQuote(w.freightClerk(abroad), home)
@@ -634,7 +634,7 @@ func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreig
 }
 
 func (w *World) residentFreightFlightOffer(e *entity, source, target *residentFreightStop) (slot, cost int, startFlight bool) {
-	if w.automaticWarpWouldDiscardItems(e) {
+	if w.automaticWarpBlocked(e) {
 		return -1, 0, false
 	}
 	account := &e.aiActor.resident.freightAccount

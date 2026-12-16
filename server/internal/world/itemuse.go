@@ -703,15 +703,15 @@ func (w *World) warpForAny(e *entity, floor, x, y int, carryParty bool) bool {
 	return true
 }
 
-// Internal travel never discards a quest microphone, including one
-// carried by a passenger. Only warpForAny decides who actually moves.
-func (w *World) automaticWarpWouldDiscardItems(e *entity) bool {
-	if w.questFeatherWouldDiscardItems(e) {
+// Internal flights must protect microphones and respect ItemWares for
+// everyone who would move. Dedicated courier boxes are a separate type.
+func (w *World) automaticWarpBlocked(e *entity) bool {
+	if w.residentTrainingFeatherHazard(e) {
 		return true
 	}
 	if e.party != nil {
 		for _, member := range e.party.slots[1:] {
-			if member != nil && member.fight == nil && w.questFeatherWouldDiscardItems(member) {
+			if member != nil && member.fight == nil && w.residentTrainingFeatherHazard(member) {
 				return true
 			}
 		}
@@ -719,12 +719,12 @@ func (w *World) automaticWarpWouldDiscardItems(e *entity) bool {
 	return false
 }
 func (w *World) useWarpForNum(e *entity, slot int, def *data.ItemDef) {
-	if !w.automaticWarpWouldDiscardItems(e) {
+	if !w.automaticWarpBlocked(e) {
 		w.applyRecordingWarp(e, slot, def)
 	}
 }
 func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
-	if w.automaticWarpWouldDiscardItems(e) {
+	if w.automaticWarpBlocked(e) {
 		return
 	}
 	w.applyWarpItem(e, slot, def)

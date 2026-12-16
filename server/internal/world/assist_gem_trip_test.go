@@ -514,7 +514,7 @@ func TestGemFullBagHandIn(t *testing.T) {
 
 func TestGemFlightHazards(t *testing.T) {
 	for _, ai := range []bool{false, true} {
-		for _, item := range []int{2609, 2704, fishingFreight.cargo} {
+		for _, item := range []int{2609, 2704, 1528, fishingFreight.cargo} {
 			w, db, _ := setup(t)
 			gemLibrary(t, w)
 			c := newChar(t, db, "hazard", 5000, 45, 53)

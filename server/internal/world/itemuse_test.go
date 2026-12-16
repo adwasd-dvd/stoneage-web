@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -778,6 +779,14 @@ func TestItemWarpAutomaticPassenger(t *testing.T) {
 			t.Error("party")
 			return
 		}
+		task := &playerAssistTask{state: "running", training: &playerAssistTraining{confirmTicket: true}}
+		leader.assistTask = task
+		gold := leader.char.Gold
+		w.usePlayerTrainingFeather(leader, task, activities.NativeRouteStep{To: 3000})
+		if task.state != "paused" || task.detail != automaticWarpAdvice || leader.char.Gold != gold {
+			t.Error("training should stop before purchase", task.detail)
+		}
+		leader.assistTask = nil
 		leader.inv[saved].Arg = group.Argument
 		leader.inv[saved].Uses = 2
 		w.useWarpForNum(leader, saved, recording)

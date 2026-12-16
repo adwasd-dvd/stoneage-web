@@ -90,6 +90,9 @@ func (w *World) craftGoldFlightTicket(e *entity) (int, *Item) {
 }
 
 func (w *World) craftExcursionQuote(e *entity, plan *assistCraftExcursion) (price, freed int, reason string) {
+	if w.automaticWarpBlocked(e) {
+		return 0, 0, automaticWarpAdvice
+	}
 	departure := craftExcursionDepartureFloor(e.floor)
 	if _, feather := w.playerHeldFeather(e, samugirCircuit.villageFloor); feather != nil {
 		if feather.count() == 1 {
@@ -170,6 +173,10 @@ func (w *World) useCraftTravelItem(e *entity, task *playerAssistTask, slot, dest
 }
 
 func (w *World) stepPlayerCraftExcursion(e *entity, task *playerAssistTask, d residentTrainingDestination) {
+	if w.automaticWarpBlocked(e) {
+		w.pausePlayerAssistTask(e, automaticWarpAdvice)
+		return
+	}
 	plan := d.craft.remote
 	if !task.training.confirmTicket {
 		w.pausePlayerAssistTask(e, "请先确认跨村采购所需的出行道具")

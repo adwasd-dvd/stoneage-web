@@ -354,7 +354,7 @@ func (w *World) stepGems(e *entity, t *playerAssistTask) {
 		stop("请核对四宝玉进度")
 		return
 	}
-	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		for _, leg := range trip.legs {
 			if leg.feather != 0 {
 				stop(w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked)

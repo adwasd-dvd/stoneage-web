@@ -261,7 +261,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		stop("请重新确认梦德路线")
 		return
 	}
-	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		for _, leg := range m.legs {
 			if leg.route.Action == "feather" {
 				stop(w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked)

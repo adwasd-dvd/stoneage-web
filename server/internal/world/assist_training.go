@@ -734,6 +734,10 @@ func (w *World) usePlayerTrainingTicket(e *entity, task *playerAssistTask, step 
 		w.pausePlayerAssistTask(e, "携带货物时不能使用机票，请先处理货物")
 		return
 	}
+	if w.automaticWarpBlocked(e) {
+		w.pausePlayerAssistTask(e, automaticWarpAdvice)
+		return
+	}
 	def := w.game.Items[step.Item]
 	if def == nil || !validAssistTicket(def, step.To) || e.party != nil {
 		w.pausePlayerAssistTask(e, "请单独行动并检查原生机票是否仍然有效")
