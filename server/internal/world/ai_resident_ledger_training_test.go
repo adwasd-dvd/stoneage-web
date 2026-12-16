@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func trainingOffer(t *testing.T, w *World, e *entity, reason, option string) (*residentWorkLedger, *residentLedgerPlanRequest) {
@@ -38,7 +40,7 @@ func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 		if shared {
 			w.EnableResidentGoalSegments()
 		}
-		protected := e.inv[len(e.inv)-1]
+		protected := e.inv[data.EquipSlots]
 		protected.QuestReward = true
 		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
