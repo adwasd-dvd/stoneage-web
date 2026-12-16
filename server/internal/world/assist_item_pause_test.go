@@ -231,6 +231,7 @@ func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
 // Residents must not acknowledge a player prompt just because the accessory
 // is in the bag, or skip a later unconditional prompt when wearing it.
 func TestScript2EquipmentPauseResident(t *testing.T) {
+	const outerAction = "training takes over after unequipping"
 	for _, tc := range []struct {
 		name        string
 		slot        int
@@ -243,6 +244,7 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 		{"bag", data.EquipSlots, false, false, false},
 		{"ring and bag", data.EquipSlots, false, true, false},
 		{"unequipped after selection", data.EquipSlots, false, true, true},
+		{outerAction, data.EquipSlots, false, true, true},
 		{"ring and second slot", data.SlotDeco2, false, true, false},
 		{"later prompt", data.SlotDeco1, true, false, false},
 		{"second slot with later prompt", data.SlotDeco2, true, false, false},
@@ -317,6 +319,25 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 						return
 					}
 					e.inv[data.SlotDeco2], e.inv[tc.slot] = nil, item
+					if tc.name == outerAction {
+						w.aiActors.adaptiveTraining = true
+						w.Rules.EncounterRate = 1
+						e.stepTokens = StepBurst
+						w.stepAIResident(e)
+						r := p.resident
+						if ranked[1].Goal != "train" || p.goal != "train" || r.activity != activityTraining ||
+							e.floor != program.Floor || (activities.Point{e.x, e.y}) == program.Anchor {
+							t.Errorf("runner-up %s: got %s/%s at %d (%d,%d)", ranked[1].Goal, p.goal, r.activity, e.floor, e.x, e.y)
+						}
+						if _, credited := r.scriptExperience[program.ID]; credited || r.lastScript == program.ID ||
+							residentHistoryCount(p, program.Title) != 0 || r.script != nil || r.sharedAssist != nil || e.assistTask != nil {
+							t.Error("unequipped script started or received credit during training")
+						}
+						if e.inv[tc.slot] != item || e.inv[data.SlotDeco2] != nil {
+							t.Error("training changed the unequipped accessory")
+						}
+						return
+					}
 					if w.runResidentScoredAction(e, bid) || p.resident.script != nil || p.resident.sharedAssist != nil || e.assistTask != nil {
 						t.Error("stale bid started a script after unequipping")
 						return
