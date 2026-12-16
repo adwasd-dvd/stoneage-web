@@ -43,6 +43,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == mousePlan {
+				entry.Folder = "版本任务 › 6.0"
+				entry.Purpose = residentMouseScript.Purpose
+			}
 			entry.MaterialIDs = w.playerAssistSpendItems(e, plan)
 			for _, itemID := range entry.MaterialIDs {
 				if item := w.game.Items[itemID]; item != nil {

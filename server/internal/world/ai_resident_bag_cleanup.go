@@ -99,6 +99,11 @@ func (w *World) residentProgramItems() *residentItemKeep {
 		}
 	}
 	for _, plan := range residentActivities {
+		for _, id := range plan.Reward.SpendItems {
+			if id > 0 {
+				k.ids[id] = true
+			}
+		}
 		for _, id := range []int{plan.Item, plan.CompletionItem} {
 			if id > 0 {
 				k.ids[id] = true

@@ -16,6 +16,14 @@ const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
 const heroFourStonesPlan = "hero-four-stones"
 
+const mousePlan = "jiajia-mouse"
+
+var residentMouseScript = activities.Script{
+	ID: "native-jiajia-mouse", Title: "加加村 · 偷吃粮食的老鼠", Category: "任务",
+	Purpose: "带不可思议的贝壳找帕尔多，取鼠牙，到村长家打鼠骨，交付后领取随机手环。",
+	Code:    [][]string{{"activity", mousePlan}},
+}
+
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
 	Purpose: "取群青的水、打深蓝色石头，经贤者合成水晶并领取水的戒指",
@@ -512,6 +520,16 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == mousePlan && step.Blocked == "" {
+		if !w.hasItem(e, 1697) && !w.hasItem(e, 2414) {
+			step.Blocked = "找老鼠前请准备不可思议的贝壳，任务不会消耗贝壳"
+			step.Lack = &activities.ContractItem{ID: 2414, Count: 1}
+		}
+		if w.countItem(e, 1696) > 1 || w.countItem(e, 1750) > 1 || (w.hasItem(e, 1696) && w.hasItem(e, 1750)) {
+			step.Blocked = "请先整理重复的大福，只带一份再继续"
+			step.Lack = nil
+		}
+	}
 	if ok && e.aiActor != nil && step.Blocked == "" {
 		step = w.checkResidentHekiseiDeparture(e, plan, step)
 	}
@@ -1251,6 +1269,12 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 				return n
 			}
 		case "gate":
+			if route.NPC == "sa60/mouse/mouse1.arg" {
+				if n.npc.Function == "WarpMan" && slices.Contains(n.npc.Args, "file:"+route.NPC) {
+					return n
+				}
+				continue
+			}
 			warp, _ := data.ArgField(n.npc.Arg, "WARP")
 			if n.npc.Function == "WarpMan" && data.Atoi(strings.Split(warp, ",")[0]) == route.To {
 				return n
