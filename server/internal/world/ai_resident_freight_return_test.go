@@ -294,6 +294,9 @@ func TestResidentFreightFundingWalkIsNotExecution(t *testing.T) {
 		l.Resume = res
 		bid.fundedDispatch = res
 		r.intent = residentIntent{Goal: "quest", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		if w.freightReceipt(e, p.ID) != nil {
+			t.Error("fixed branch inherited dispatch from intent")
+		}
 		w.noteFreightPayment(e, res, 7500)
 		r.activity = activityQuest
 		w.observeResidentWorkLedger(e)

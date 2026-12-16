@@ -508,10 +508,12 @@ func (w *World) startQuestTrip(e *entity, p *activities.Script, id string, remed
 	r.tripRetry[p.ID] = now.Add(45 * time.Minute)
 	next := &residentActivityReturn{entity: e, program: p, id: id, origin: origin}
 	if trip := r.prepTrip; trip != nil {
+		next.freightReceipt = trip.freightReceipt
 		trip.after = next
 	} else if run := r.sharedAssist; run != nil && run.care == careSupply {
 		next.fare = &remedy
 		next.freightResume = run.task.care.supply.lines[0].freightResume
+		next.freightReceipt = run.task.care.supply.lines[0].freightReceipt
 		run.afterSupply = next
 	}
 	return true

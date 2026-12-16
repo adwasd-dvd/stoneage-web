@@ -316,7 +316,7 @@ func (w *World) freightReceipt(e *entity, script string) *residentWorkResume {
 		return nil
 	}
 	if l.Resume.fundedActivity() {
-		if residentSelectedBid(r.intent).fundedDispatch == l.Resume && w.validSupplyResume(e, l.Resume) {
+		if r.dispatchReceipt == l.Resume && residentSelectedBid(r.intent).fundedDispatch == l.Resume && w.validSupplyResume(e, l.Resume) {
 			return l.Resume
 		}
 	} else if p := w.aiActors.scripts[script]; p != nil && w.freightFundedResume(e, p) {

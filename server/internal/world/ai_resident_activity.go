@@ -136,13 +136,14 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 // A paid preparation belongs to the quest that requested it. Offer that
 // quest one fresh readiness check, never a second shopping trip.
 type residentActivityReturn struct {
-	freightResume *residentWorkResume
-	origin        int
-	fare          *residentScriptRemedy // outbound quote, cleared before flight
-	entity        *entity
-	program       *activities.Script
-	id            string
-	until         time.Time
+	freightReceipt *residentWorkResume // observation only
+	freightResume  *residentWorkResume
+	origin         int
+	fare           *residentScriptRemedy // outbound quote, cleared before flight
+	entity         *entity
+	program        *activities.Script
+	id             string
+	until          time.Time
 }
 
 func (w *World) resumeSuppliedActivity(e *entity) {
@@ -179,7 +180,7 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 		if res := next.freightResume; res != nil && (!w.validSupplyResume(e, res) || res.Bid.Quest != next.id || w.aiActors.scripts[res.Bid.Script] != next.program) {
 			return
 		}
-		if res := next.freightResume; res != nil && res.freightPaid {
+		if res := next.freightReceipt; res != nil && res.freightPaid && res.Bid.Quest == next.id && res.Bid.Script == next.program.ID {
 			defer w.observeFreightDispatch(e, res)
 		}
 		w.tryResidentActivityScript(e, next.program, next.id, false)
@@ -257,7 +258,7 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			started := w.prepareResidentScriptRemedies(e, program, remedies)
 			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply && remedies[0].kind == remedyBuy {
 				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id,
-					freightResume: run.task.care.supply.lines[0].freightResume}
+					freightResume: run.task.care.supply.lines[0].freightResume, freightReceipt: run.task.care.supply.lines[0].freightReceipt}
 			}
 			return started
 		}
