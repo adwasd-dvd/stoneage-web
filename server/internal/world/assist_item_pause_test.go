@@ -306,15 +306,24 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 					training := &p.resident.training
 					training.noPracticeFloor, training.noPracticeAt = e.floor, aiWaypoint{x: e.x, y: e.y}
 					training.noPracticeUntil = w.now().Add(time.Minute)
-					ranked := rank()
+					ranked := w.rankResidentActions(e, w.residentDecisionState(e))
 					bid := ranked[0]
-					if !isRoute(bid) || ranked[1].Goal == "" {
+					if !isRoute(bid) || (ranked[1].Goal != "train" && ranked[1].Goal != "explore") {
 						t.Errorf("with battle pet: %s %v then %s %v", bid.Goal, bid.Rate, ranked[1].Goal, ranked[1].Rate)
+						return
+					}
+					if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranked, nil) || w.residentWorkBlocked(e, bid) {
+						t.Error("expected an active script intent before unequipping")
 						return
 					}
 					e.inv[data.SlotDeco2], e.inv[tc.slot] = nil, item
 					if w.runResidentScoredAction(e, bid) || p.resident.script != nil || p.resident.sharedAssist != nil || e.assistTask != nil {
 						t.Error("stale bid started a script after unequipping")
+						return
+					}
+					// Training and exploration belong to the outer loop, even after a stale first choice.
+					if w.stepResidentSelectedSkill(e) || p.resident.script != nil || p.resident.sharedAssist != nil || e.assistTask != nil {
+						t.Error("selector did not yield to the outer loop after unequipping")
 						return
 					}
 					if bids := rank(); slices.ContainsFunc(bids, isRoute) || bids[0].Goal != ranked[1].Goal {
