@@ -39,9 +39,17 @@ func TestSealArmourPlayer(t *testing.T) {
 	giveItem(w, id, sealStone)
 	hint(sealReturn, "1层地之宝石")
 	giveItem(w, id, sealArmour)
-	hint(sealReturn, "先穿上")
+	hint(sealReturn, "剧情进度不符，先别挑战")
 	w.Do(func() { e := w.players[id]; w.ItemMoveLocked(e, sealArmourSlot(e)) })
-	hint(sealReturn, "剧情进度不符")
+	hint(sealReturn, "剧情进度不符，先别挑战")
+	w.Do(func() {
+		e := w.players[id]
+		for _, k := range []int{4, 69, 70} {
+			e.setEventDone(k)
+		}
+		e.setEventNow(71)
+	})
+	hint(sealReturn, "已穿灵力护铠")
 }
 
 func TestSealArmourResident(t *testing.T) {

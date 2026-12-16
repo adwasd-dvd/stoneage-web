@@ -63,10 +63,10 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 	slot := sealArmourSlot(e)
 	var hint string
 	switch {
+	case slot >= 0 && !sealStoryActive(e):
+		hint = "已有灵力护铠，但剧情进度不符，先别挑战。请核对成人礼、找新藏、领玛蕾菲雅与精灵王宠物转生，避免战胜后错过天空之岛。"
 	case slot >= data.EquipSlots:
 		hint = "护铠还在背包，先穿上再挑战黑暗精灵王（19,20）。"
-	case slot >= 0 && !sealStoryActive(e):
-		hint = "已穿灵力护铠，但剧情进度不符。请核对成人礼、找新藏、领玛蕾菲雅与精灵王宠物转生，避免战胜后错过天空之岛。"
 	case slot >= 0:
 		hint = "已穿灵力护铠，可在大厅挑战黑暗精灵王（19,20）。"
 	case e.eventDone(123):
@@ -76,7 +76,7 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 		if floor != 0 {
 			hint = "还缺" + missing + "。备足回复药，给每种缺少的材料各留一格。到对应层原地遇敌，集齐后返回大厅。"
 		} else if w.hasItem(e, sealStone) {
-			hint = "带四色原石和四颗宝石找海精灵玛丽娜丝（19,17）换灵力护铠，穿上再挑战。"
+			hint = "带四色原石和四颗宝石找海精灵玛丽娜丝（19,17）换灵力护铠。挑战前请确认剧情进度和穿戴状态。"
 		} else {
 			hint = "找海精灵玛丽娜丝（19,17）换四色原石，带着它再下四层打宝石。"
 		}
