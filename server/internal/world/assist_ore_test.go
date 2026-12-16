@@ -4,8 +4,6 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	"sa/server/internal/proto"
 )
 
 func TestOreWalks(t *testing.T) {
@@ -36,35 +34,7 @@ func TestOreHandoff(t *testing.T) {
 		w.Rules.EncounterRate = 0
 		gold = w.players[id].char.Gold
 	})
-	walk := func(key string, f, x, y int) {
-		t.Helper()
-		if t.Failed() {
-			t.FailNow()
-		}
-		w.Do(func() {
-			e := w.players[id]
-			now := w.now()
-			clock := w.now
-			w.now = func() time.Time { return now }
-			defer func() { w.now = clock }()
-			task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: key})
-			if task == nil {
-				t.Errorf("start %s %+v", key, res)
-				return
-			}
-			for i := 0; i < 4000 && task.state == "running"; i++ {
-				now = now.Add(300 * time.Millisecond)
-				e.stepTokens = StepBurst
-				w.advanceAssistTask(e, task)
-			}
-			if task.state != "done" || e.floor != f || e.x != x || e.y != y || e.char.Gold != gold {
-				t.Errorf("%s at %d (%d,%d) %+v", key, e.floor, e.x, e.y, task.result())
-			}
-		})
-		if t.Failed() {
-			t.FailNow()
-		}
-	}
+	walk := classicWalkReplay(t, w, id, gold)
 	talk := func(n *entity) { cl.take(); w.Talk(id, n.id); answerWindows(w, cl, id, n, cl.take()) }
 	walk("ore-shop", 100, 411, 337)
 	giveItem(w, id, 2477)

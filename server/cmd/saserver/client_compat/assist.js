@@ -575,6 +575,7 @@ const airlineFish = new Map([
   ["airline-fish-kuo", "柯奥"],
 ]);
 function classicWalkLabel(id) {
+  if (id === "s2-92a7e1c2a66c") return "龙洞任务 · 任选一件 · 刚气龙换龙之枪";
   if (id === "s2-cba73505bdcd") return "超特级矿证书 · ③ 三层入口到落石";
   if (airlineFish.has(id)) return "金飞捉鱼 · " + airlineFish.get(id) + "到捉鱼点";
   if (garunaWalks.has(id)) return "加鲁娜矿石 · " + garunaWalks.get(id);
@@ -583,6 +584,9 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
+    approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
+    hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
   { title: "超特级矿证书", aliases: "萨村 金虎打矿 超特级采石权利书 柯尔克矿坑 超特级矿石 采石鉴定书 落石", ordered: true,
     approach: ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"],
     hint: "建议留 5 格，矿坑有小偷。① 萨村出发，在柜台自行购买超特级采石权利书，往南两格找入口（412,339）。② 单人入坑后上三层。③ 到落石，关闭逃跑，自行战斗和对话。④ 到第二处继续打矿。⑤ 集齐 5 块超特级矿石后去五层，确认数量再换采石鉴定书。" },
