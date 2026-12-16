@@ -217,6 +217,10 @@ func TestJanFamilyResidentReload(t *testing.T) {
 			pet.HP = w.petMaxHP(pet)
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			e.char.Gold = 50000
+			// Supplies travel through the same inventory and SQLite save as the letter.
+			for range 3 {
+				w.addItem(e.inv, w.newItem(g.Items[1507]))
+			}
 		} else {
 			w.startAIResident(profile)
 		}
@@ -231,10 +235,22 @@ func TestJanFamilyResidentReload(t *testing.T) {
 			}
 			return
 		}
+		// stepAIResident prepares the actor before selecting a new action.
+		for i := 0; i < 3 && w.belowEncounterHP(e, 65); i++ {
+			if !w.prepareAIResident(e) {
+				break
+			}
+		}
 		w.chooseResidentIntent(e)
 		bid := residentSelectedBid(e.aiActor.resident.intent)
 		if bid.Quest != janID || !w.runResidentScoredAction(e, bid) {
 			a, v := w.residentJan(e)
+			hp, _ := w.maxHPMP(e)
+			r := e.aiActor.resident
+			t.Logf("ready=%v hp=%d/%d reason=%s last=%q busy=%v returning=%v intentCurrent=%v", w.residentIslandQuestReady(e), e.char.HP, hp, w.encounterHPReason(e, 65), r.lastScript, e.busy(), r.returning, r.intent.Until.After(w.now()))
+			if pet := w.petAt(e, e.pets.Battle); pet != nil {
+				t.Logf("pet=%d/%d", pet.HP, w.petMaxHP(pet))
+			}
 			t.Fatalf("stage %d selected %s %s at %d %d,%d jan %v %s", k, bid.Goal, bid.Quest, e.floor, e.x, e.y, v, a.Reason)
 		}
 		janAdvance(t, w, e, cp.p, cp.floor)
@@ -398,4 +414,40 @@ func TestJanFamilyRetry(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestJanFamilyReturnCare(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 20607, 69, 5)
+		e.char.Level = 90
+		e.setEventDone(20)
+		e.setEventNow(21)
+		e.setEventDone(22)
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		hp, mp := w.maxHPMP(e)
+		e.char.HP, e.char.MP = hp*6/10, mp
+		if _, v := w.residentJan(e); v != 0 {
+			t.Error("low HP must block launch")
+		}
+		if p, why := w.janProgress(e); p != janLetter || why != "" {
+			t.Error("wrong return stage", p, why)
+			return
+		}
+		if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+			t.Error("recovered without a supply")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[1507]))
+		if !w.prepareAIResident(e) || w.belowEncounterHP(e, 65) || w.hasItem(e, 1507) || !w.hasItem(e, 13066) {
+			t.Error("expected field care with the feather intact")
+		}
+		if a, v := w.residentJan(e); v <= 0 || a.GoldBudget != 0 || !sameIntSet(a.MaterialIDs, []int{13066, 2488}) {
+			t.Error("wrong return offer", v, a)
+		}
+	})
 }

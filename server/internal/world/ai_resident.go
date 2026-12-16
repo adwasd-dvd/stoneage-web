@@ -1326,6 +1326,14 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
 	}
+	// A reload after the bandits loses the shared task's recovery policy.
+	// Cover the gap between ordinary field care and the 65% readiness check.
+	if (e.floor == 20607 || e.floor == 20608) && w.aiActors.adaptiveTraining && e.eventDone(20) &&
+		!e.eventDone(21) && w.belowEncounterHP(e, 65) {
+		if phase, why := w.janProgress(e); why == "" && phase >= janDaughter && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+			return true
+		}
+	}
 	// Shared navigation releases its recovery policy on arrival. Keep the
 	// same care available between stationary battles in the seal maze.
 	if (e.floor >= 30611 && e.floor <= 30619 || e.floor >= 60040 && e.floor <= 60044 || e.floor == 30689 || e.floor >= 30691 && e.floor <= 30699) &&
