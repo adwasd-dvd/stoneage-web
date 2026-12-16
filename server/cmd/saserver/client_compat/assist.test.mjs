@@ -2854,6 +2854,8 @@ test("Four gems keeps the scholar location alongside the two level requirements"
   const group = taskChoices(rows, advice).find(g => g.title === "四宝玉");
   assert.equal(group.target, "");
   assert.equal(group.suggested, "gems-fish");
+  const guide = taskChoices([...rows, { id:"quest:four-gems", native:true, category:"任务", title:"四宝玉" }], advice).find(g => g.title === "四宝玉");
+  assert.match(guide.hint, /单人.*同村集体羽毛/);
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.hint, /学者在渔村.*60 级.*5 格.*65 级.*成人仪式.*愿藏桥.*四玉和结晶石/);
   assert.equal(taskChoices(rows.filter(r => r.id !== "gems-fish"), advice).find(g => g.title === "四宝玉").suggested, "");
@@ -3629,6 +3631,10 @@ test("Four gems preserves both return feathers and requires fresh consent", t =>
   accept = true;
   assist.startNative(entry);
   assert.deepEqual(sent[0].confirmItems, entry.materialIDs);
+  const mixed = { ...entry, materialIDs: entry.materialIDs.with(3, 13045), materials: entry.materials.with(3, "福村集体羽毛") };
+  assist.startNative(mixed);
+  assert.match(prompts.at(-1), /福村羽毛.*渔村羽毛.*福村集体羽毛/);
+  assert.deepEqual(sent[1].confirmItems, mixed.materialIDs);
 });
 
 test("Dragon cave requires a specific reward and fresh material confirmation", t => {

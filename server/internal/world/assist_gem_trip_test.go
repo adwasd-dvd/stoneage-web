@@ -1,11 +1,12 @@
 package world
 
 import (
-	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,7 +158,7 @@ func gemEnd(t *testing.T, w *World, e *entity) {
 	if !e.eventDone(45) || w.countItem(e, 2765) != 1 || e.char.Gold != 50000 {
 		t.Errorf("end %d gold %d", e.floor, e.char.Gold)
 	}
-	for _, id := range []int{13062, 13064, 13065, 2760, 2761, 2762, 2763, 2764} {
+	for _, id := range []int{13042, 13044, 13045, 13062, 13064, 13065, 2760, 2761, 2762, 2763, 2764} {
 		if w.hasItem(e, id) {
 			t.Errorf("retained %d", id)
 		}
@@ -168,8 +169,9 @@ func gemEnd(t *testing.T, w *World, e *entity) {
 }
 
 func TestGemTrip(t *testing.T) {
-	for _, ai := range []bool{false, true} {
-		t.Run(fmt.Sprint(ai), func(t *testing.T) {
+	for _, who := range []string{"player", "resident", "resident-mixed"} {
+		t.Run(who, func(t *testing.T) {
+			ai := who != "player"
 			w, db, _ := setup(t)
 			gemLibrary(t, w)
 			c := newChar(t, db, "gem-trip", 5000, 45, 53)
@@ -197,6 +199,19 @@ func TestGemTrip(t *testing.T) {
 							return
 						}
 					}
+					if who == "resident-mixed" {
+						for i, it := range e.inv {
+							if it != nil && it.ID == 13065 {
+								e.inv[i] = w.newItem(w.game.Items[13045])
+								break
+							}
+						}
+						a, _ := w.gemEntry(e)
+						if !slices.Contains(a.MaterialIDs, 13065) || !slices.Contains(a.MaterialIDs, 13045) {
+							t.Errorf("resident tickets %v %s", a.MaterialIDs, a.Reason)
+							return
+						}
+					}
 					t.Log("start doses", w.countItem(e, 1507))
 					body := e.inv[data.SlotBody]
 					e.inv[data.SlotBody] = nil
@@ -220,11 +235,11 @@ func TestGemTrip(t *testing.T) {
 }
 
 func TestGemLogin(t *testing.T) {
-	for _, hazard := range []bool{false, true} {
-		t.Run(fmt.Sprint(hazard), func(t *testing.T) { gemLogin(t, hazard) })
+	for _, hazard := range []string{"none", "cargo", "switch"} {
+		t.Run(hazard, func(t *testing.T) { gemLogin(t, hazard) })
 	}
 }
-func gemLogin(t *testing.T, hazard bool) {
+func gemLogin(t *testing.T, hazard string) {
 	w, db, _ := setup(t)
 	gemLibrary(t, w)
 	c := newChar(t, db, "gem-login", 5000, 45, 53)
@@ -253,15 +268,25 @@ func gemLogin(t *testing.T, hazard bool) {
 	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != gemsID || cp.State != "checkpoint" {
 		t.Fatalf("checkpoint %+v", cp)
 	}
-	if hazard {
+	if hazard != "none" {
 		exChar(w, id, func(e *entity) {
+			if hazard == "switch" {
+				for i, it := range e.inv {
+					if it != nil && it.ID == 13065 {
+						e.inv[i] = w.newItem(w.game.Items[13045])
+						return
+					}
+				}
+				t.Error("missing return ticket")
+				return
+			}
 			if w.addItem(e.inv, w.newItem(w.game.Items[2704])) < 0 {
 				t.Error("no room")
 			}
 		})
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 		exChar(w, id, func(e *entity) {
-			if e.assistTask != nil || !w.hasItem(e, 2704) || w.countItem(e, 13065) != 1 || e.floor != 30305 {
+			if e.assistTask != nil || e.floor != 30305 || hazard == "switch" && w.countItem(e, 13045) != 1 || hazard == "cargo" && (!w.hasItem(e, 2704) || w.countItem(e, 13065) != 1) {
 				t.Error("unsafe resume")
 			}
 		})
@@ -556,5 +581,53 @@ func TestGemFlightHazards(t *testing.T) {
 				t.Fatal("panic")
 			}
 		}
+	}
+}
+
+func TestGemMixedFeathers(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-mixed", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		original, _ := w.gemEntry(e)
+		replaced := false
+		for i, it := range e.inv {
+			if it == nil {
+				continue
+			}
+			switch it.ID {
+			case 13065:
+				if !replaced {
+					e.inv[i] = w.newItem(g.Items[13045])
+					replaced = true
+				}
+			case 13064:
+				e.inv[i] = w.newItem(g.Items[13044])
+			case 13062:
+				e.inv[i] = w.newItem(g.Items[13045])
+				if a, _ := w.gemEntry(e); a.Reason == "" {
+					t.Error("wrong village accepted")
+				}
+				e.inv[i] = w.newItem(g.Items[13042])
+			}
+		}
+		a, _ := w.gemEntry(e)
+		if a.Reason != "" || slices.Index(a.MaterialIDs, 13065) < 0 || slices.Index(a.MaterialIDs, 13045) <= slices.Index(a.MaterialIDs, 13065) || !slices.Contains(a.MaterialIDs, 13042) || !slices.Contains(a.MaterialIDs, 13044) || strings.Count(strings.Join(a.Materials, ""), "集体羽毛") != 3 {
+			t.Errorf("mixed %v %v %s", a.MaterialIDs, a.Materials, a.Reason)
+			return
+		}
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: gemsID, ConfirmItems: original.MaterialIDs}); task != nil {
+			t.Error("old flight list accepted")
+			return
+		}
+		if startGemTest(t, w, e) {
+			runGemTest(t, w, e, 0)
+			gemEnd(t, w, e)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }
