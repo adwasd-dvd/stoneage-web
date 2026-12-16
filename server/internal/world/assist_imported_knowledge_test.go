@@ -32,6 +32,8 @@ func TestImportedQuestGuide(t *testing.T) {
 		l := &residentWorkLedger{Life: e.char.ID}
 		r.workLedger = l
 		for _, tc := range []struct{ id, title, guide string }{
+			{"assa-b56fcaf57f55", "四大2竖琴", "genou-cave"},
+			{"assa-132526efad8a", "渔村-玄黄", ""},
 			{"assa-32f1609ed750", "漆黑洞窟转生", darkChainID},
 			{"assa-114cadd8aeaf", "四大3琉璃接任务", "ruri-cave"},
 			{"assa-d0e242f3bb75", "四大5深红接任务", "shinku-cave"},
@@ -141,4 +143,139 @@ func TestQuestGuideProgressAccounting(t *testing.T) {
 	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{Requested: 2, Advanced: 2, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
 		t.Fatalf("unexpected totals %+v", stats)
 	}
+}
+
+func TestImportedQuestGuideCampaign(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("requires catalog")
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Fatal(err)
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 92, 90)
+		e.char.Level = 100
+		e.inv = &inventory{}
+		for _, id := range []string{"assa-f638344a8797", "assa-1c76024fa10f", "assa-07330a6304a9", "assa-fb7fb4b839f0"} {
+			p := w.aiActors.scripts[id]
+			if p == nil {
+				t.Fatal(id)
+			}
+			run := w.newResidentScriptRun(e, p, time.Hour)
+			plan, ok := w.interpreterPlan(e, run)
+			if !ok || plan.Failure != assistReasonAction || plan.QuestKnowledge == nil || !slices.Equal(plan.Options, []string{"keep", "check"}) {
+				t.Errorf("native %s: %+v", id, plan)
+			}
+		}
+		e.setEventDone(4)
+		for _, p := range caveCampaignPlans[:3] {
+			e.setEventDone(p.Event)
+		}
+		for _, id := range []string{"assa-2a151398db0c", "assa-16f84ffaed51"} {
+			p := w.aiActors.scripts[id]
+			if p == nil {
+				t.Fatal(id)
+			}
+			run := w.newResidentScriptRun(e, p, time.Hour)
+			e.aiActor.resident.script = run
+			run.pc = slices.IndexFunc(p.Code, func(line []string) bool { return slices.Equal(line, []string{"run", "assa-77ca1d09d63c"}) })
+			if run.pc < 0 || w.executeResidentScriptLine(e, run, "run", p.Code[run.pc][1:]) || run.script.ID != "assa-77ca1d09d63c" {
+				t.Fatal("missing child", id)
+			}
+			k := w.actorObservation(e).QuestKnowledge
+			if k == nil || k.Caves == nil || !slices.Equal(k.Caves.Remaining, []string{caveCampaignPlans[3].Title}) || len(k.Caves.Feathers) != 2 {
+				t.Errorf("wrong remaining caves %s %+v", id, k)
+			}
+			found := false
+			for pc := range run.script.Code {
+				run.pc = pc
+				if plan, ok := w.interpreterPlan(e, run); ok {
+					found = true
+					if !reflect.DeepEqual(plan.QuestKnowledge, k) {
+						t.Error("child guide", id)
+					}
+					break
+				}
+			}
+			if !found {
+				t.Error("no child diagnosis", id)
+			}
+		}
+	})
+}
+
+func TestScriptHelpNativeActivity(t *testing.T) {
+	w, _, _ := setup(t)
+	var m scriptHelpModel
+	var e *entity
+	var run *residentScriptRun
+	w.Do(func() {
+		p, actor, _ := sharedAssistResidentFixture(t, w)
+		e = actor
+		e.char.Level = 1
+		w.aiActors.workLedger = residentLedgerOn
+		w.aiActors.adaptiveTraining = true
+		w.EnableResidentLedgerModel()
+		p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+		m = useTestScriptHelp(w, t.Context())
+		run = w.newResidentScriptRun(e, &activities.Script{ID: "rite", Code: [][]string{{"activity", "adult-rite"}}}, time.Hour)
+		p.resident.script = run
+		for range residentScriptRetries {
+			w.executeResidentScriptLine(e, run, "activity", []string{"adult-rite"})
+		}
+	})
+	facts := nextScriptHelpFacts(t, m)
+	if facts.QuestKnowledge == nil || facts.Failure != assistReasonAction || !slices.Equal(facts.Options, []string{"keep", "check"}) {
+		t.Fatal("missing diagnosis")
+	}
+	m.reply <- `{"goal":"check"}`
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		w.stepResidentScript(e)
+		stats := w.aiActors.scriptHelp
+		if stats.Choices.Activity != (interpreterChoiceCounts{Requested: 1, Check: 1}) || stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
+			t.Errorf("activity %+v", stats)
+		}
+		if !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {
+			return h.Kind == "脚本求助回执" && h.Text == facts.QuestKnowledge.summary()
+		}) {
+			t.Error("missing receipt")
+		}
+	})
+}
+
+func TestScriptHelpNativeActivityScope(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		_, e, _ := sharedAssistResidentFixture(t, w)
+		makeRun := func(id string) *residentScriptRun {
+			return w.newResidentScriptRun(e, &activities.Script{ID: "guide-scope", Code: [][]string{{"activity", id}}}, time.Hour)
+		}
+		if _, ok := w.interpreterPlan(e, makeRun("unknown")); ok {
+			t.Error("accepted unguided activity")
+		}
+		mismatch := makeRun("adult-rite")
+		mismatch.activityID = "genou-cave"
+		if _, ok := w.interpreterPlan(e, mismatch); ok {
+			t.Error("accepted mismatched guide")
+		}
+		run := makeRun("adult-rite")
+		before, ok := w.interpreterPlan(e, run)
+		if !ok {
+			t.Fatal("expected guided activity")
+		}
+		e.char.Level++
+		if after, ok := w.interpreterPlan(e, run); !ok || before.matches(after) {
+			t.Error("stale guide accepted")
+		}
+		e.setEventDone(4)
+		if _, ok := w.interpreterPlan(e, run); ok {
+			t.Error("completed rite should not request help")
+		}
+	})
 }

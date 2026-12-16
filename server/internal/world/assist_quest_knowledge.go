@@ -101,6 +101,10 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
 	switch id {
+	case "assa-2a151398db0c", "assa-16f84ffaed51":
+		return caveCampaignID
+	case "assa-b56fcaf57f55": // Wind harp, events 41 and 42
+		return "genou-cave"
 	case "assa-32f1609ed750":
 		return darkChainID
 	case "assa-114cadd8aeaf":
