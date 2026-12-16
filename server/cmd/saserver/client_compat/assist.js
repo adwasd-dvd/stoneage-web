@@ -559,12 +559,24 @@ const banditGates = new Map([
   ["s2-9b69bcbb7767-p211", ["五楼到第二关", "蓝色山脉即力量"]],
   ["s2-9b69bcbb7767-p242", ["六楼到第三关", "白色之风即速度"]],
 ]);
+const garunaWalks = new Map([
+  ["s2-48dfa15251f0", "福村到巫女（自选补给）"],
+  ["s2-48dfa15251f0-p751", "洞内到美鲁、加洛（见面或合成）"],
+  ["s2-48dfa15251f0-p263", "美鲁、加洛到邦恩达鲁（13,9 出发）"],
+  ["s2-010c8eb04de3", "美鲁、加洛到邦恩达鲁（15,10 出发）"],
+  ["s2-010c8eb04de3-p340", "邦恩达鲁到帕鲁"],
+  ["s2-010c8eb04de3-p441", "帕鲁到邦恩达鲁"]
+]);
 function classicWalkLabel(id) {
+  if (garunaWalks.has(id)) return "加鲁娜矿石 · " + garunaWalks.get(id);
   const gate = banditGates.get(id);
   return gate ? "强恩一族 · " + gate[0] + "（山贼守卫）" : goayaMail.get(id);
 }
 const taskGroups = [
   ...sotLines,
+  { title: "小猪爱情故事 · 加鲁娜矿石", aliases: "卡鲁娜矿石 美鲁娜矿石 加都洛矿石 雪鲁 左恩巴", ordered: true,
+    approach: [...garunaWalks.keys()],
+    hint: "31 级起接委托。按当前进度选一段，送信和回信方向相反。到站后手动对话，缺另一种矿石时可花 3000 石币购买。刷新查看下一步。" },
   { title: "迷幻洞窟", aliases: "卡坦 水井 骗子商人 欺骗", ordered: true,
     main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"],
     mainHint: "从卡坦村出发可选经水井直达商人。已进井可直接选洞内段。到商人旁停止，买卖由你决定。",
