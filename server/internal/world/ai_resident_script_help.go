@@ -58,7 +58,7 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 			!goal.reached(e.x, e.y) {
 			w.offerPathRetry(e, goal, &plan)
 			if plan.PathReachableNow {
-				plan.PathRecheck = "这是同地图普通步行，目标不是传送入口。失败次数是暂停前的记录。暂停后已重新找到到达原目标的路线，重试仍由引擎复验，只走原步骤。"
+				plan.PathRecheck = plainWalkRecheck
 			}
 		}
 	default:

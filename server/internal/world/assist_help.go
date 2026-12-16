@@ -14,6 +14,8 @@ import (
 	"sa/server/internal/proto"
 )
 
+const plainWalkRecheck = "这是同地图普通步行，目标不是传送入口。失败次数是暂停前的记录。暂停后已重新找到到达原目标的路线，重试仍由引擎复验，只走原步骤。"
+
 const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
 
 // Only the interpreter can supply a checked cross-map landing. A prior
@@ -318,8 +320,23 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
 		!e.busy() && !e.isFollower() && e.window == nil {
 		w.offerPathRetry(e, task.goal, &p)
+		if p.PathReachableNow && w.plainAssistWalk(e, task, p.Checkpoint) {
+			p.PathRecheck = plainWalkRecheck
+		}
 	}
 	return p
+}
+
+// A training checkpoint can name a different step than the active waypoint.
+// Only describe a direct walk when all three targets agree.
+func (w *World) plainAssistWalk(e *entity, task *playerAssistTask, c assistHelpCheckpoint) bool {
+	r, g := task.route, task.goal
+	if r.Action != activities.RouteWalk || r.To != 0 || c.Action != r.Action || c.TargetFloor != 0 ||
+		c.Floor != e.floor || c.Target != r.At || g != (aiWaypoint{x: r.At[0], y: r.At[1]}) || g.reached(e.x, e.y) {
+		return false
+	}
+	_, warp := w.game.WarpAt(e.floor, g.x, g.y)
+	return !warp
 }
 
 // The executing walkers use aiResidentPath. Check the same learned
