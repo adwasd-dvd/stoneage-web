@@ -104,11 +104,13 @@ func (w *World) sadonEntry(e *entity) (proto.AssistScript, sadonPhase) {
 	return a, p
 }
 
-func (t *playerAssistTask) sadonMatches(p sadonPhase, items []int) bool {
+func (t *playerAssistTask) sadonMatches(p sadonPhase, items []int, fighting bool) bool {
 	if !sameIntSet(t.start.ConfirmItems, items) {
 		return false
 	}
-	if t.sadonBattle {
+	// Logout snapshots before abandoning a fight. Only a settled win
+	// must already have advanced the inventory to the next phase.
+	if t.sadonBattle && !fighting {
 		return p > t.sadon && p <= sadonReturn
 	}
 	return p == t.sadon
@@ -131,8 +133,9 @@ func (w *World) residentSadon(e *entity) (proto.AssistScript, float64) {
 
 // Reuse the guide's island corridors. The original return uses the exit
 // on floor five, even for a resumed task starting deeper in the cave.
-var sadonExits = func() map[[2]int]activities.Route {
-	exits := make(map[[2]int]activities.Route)
+var sadonExits = func() map[[2]int][]activities.Route {
+	exits := make(map[[2]int][]activities.Route)
+	island := map[string]activities.Route{}
 	sadonWalkPoints(func(id, title string, f int, points []classicWalkPoint) {
 		var via []activities.Point
 		for _, pt := range points {
@@ -141,15 +144,28 @@ var sadonExits = func() map[[2]int]activities.Route {
 				continue
 			}
 			key := [2]int{f, pt.to}
-			if _, ok := exits[key]; !ok {
-				exits[key] = activities.Route{Floor: f, To: pt.to, At: activities.Point{pt.x, pt.y}, Checkpoints: via, FallbackCheckpoints: true}
+			r := activities.Route{Floor: f, To: pt.to, At: activities.Point{pt.x, pt.y}, Checkpoints: via, FallbackCheckpoints: true}
+			if f == 100 {
+				island[id] = r
 			}
+			exits[key] = append(exits[key], r)
 			via = nil
 			f = pt.to
 		}
 	})
+	// A defeat can return a footprint holder to Sam. Join the Sam and
+	// Kao corridors outside Kao, without stepping on its village entrance.
+	toCave := island["sadon-first"]
+	toKao := island["sadon-sam"]
+	back := slices.Clone(toCave.Checkpoints)
+	slices.Reverse(back)
+	toCave.Checkpoints = slices.Concat(toKao.Checkpoints, toCave.Checkpoints)
+	exits[[2]int{100, 10701}] = append(exits[[2]int{100, 10701}], toCave)
+	// A missing footprint may also require returning from Marina.
+	toKao.Checkpoints = slices.Concat(island["sadon-marina"].Checkpoints, back)
+	exits[[2]int{100, 1100}] = append(exits[[2]int{100, 1100}], toKao)
 	for _, door := range []struct{ from, x, y, to int }{{1006, 10, 20, 1000}, {1106, 20, 21, 1100}, {2006, 20, 21, 2000}} {
-		exits[[2]int{door.from, door.to}] = activities.Route{Floor: door.from, To: door.to, At: activities.Point{door.x, door.y}}
+		exits[[2]int{door.from, door.to}] = []activities.Route{{Floor: door.from, To: door.to, At: activities.Point{door.x, door.y}}}
 	}
 	return exits
 }()
@@ -175,9 +191,26 @@ func (w *World) sadonWalk(e *entity, t *playerAssistTask, target int) {
 	case 10701, 10702, 10703, 10704:
 		to = f + 1
 	}
-	r, ok := sadonExits[[2]int{f, to}]
+	var r activities.Route
+	distance := -1
+	for _, candidate := range sadonExits[[2]int{f, to}] {
+		if t.hasRoute && samePlayerAssistRoute(candidate, t.route) {
+			r = candidate
+			break
+		}
+		if distance < 0 {
+			r = candidate
+			distance = max(abs(e.x-r.At[0]), abs(e.y-r.At[1]))
+		}
+		for _, pt := range candidate.Checkpoints {
+			if d := max(abs(e.x-pt[0]), abs(e.y-pt[1])); d < distance {
+				r = candidate
+				distance = d
+			}
+		}
+	}
 	wp := w.game.Warps[f][[2]int{r.At[0], r.At[1]}]
-	if !ok || wp.ToFloor != to || wp.Free != "" || wp.Period != "" {
+	if r.To == 0 || wp.ToFloor != to || wp.Free != "" || wp.Period != "" {
 		w.finishPlayerAssistTask(e, "stopped", "请核对盗贼洞窟路线")
 		return
 	}
@@ -216,7 +249,7 @@ func (w *World) stepSadon(e *entity, t *playerAssistTask) {
 		stop(a.Reason)
 		return
 	}
-	if !t.sadonMatches(p, a.MaterialIDs) {
+	if !t.sadonMatches(p, a.MaterialIDs, false) {
 		if t.sadonBattle && p == t.sadon {
 			stop("本场未取得传家宝，请检查背包和掉落后重试")
 		} else {

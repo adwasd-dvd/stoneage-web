@@ -63,7 +63,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.sadon != 0:
 		a, p := w.sadonEntry(e)
-		if a.Reason != "" || !task.sadonMatches(p, a.MaterialIDs) {
+		if a.Reason != "" || !task.sadonMatches(p, a.MaterialIDs, e.fight != nil) {
 			return nil
 		}
 		step, stepTitle = int(p), sadonSteps[p]

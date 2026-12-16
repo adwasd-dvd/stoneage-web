@@ -505,3 +505,58 @@ func TestSadonResidentCare(t *testing.T) {
 		}
 	})
 }
+
+func TestSadonBattleLogin(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "rejoin", 10703, 6, 64)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.char.Level, e.char.Gold = 95, 5000
+		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.setEventNow(13)
+		for _, i := range []int{2431, 2428} {
+			w.addItem(e.inv, w.newItem(g.Items[i]))
+		}
+		a, p := w.sadonEntry(e)
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: sadonID, ConfirmItems: a.MaterialIDs})
+		if task == nil || p != sadonTwo {
+			t.Error(out)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if !task.sadonBattle || e.fight == nil || w.hasItem(e, 2429) {
+			t.Error("expected unsettled encounter")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl = &fakeClient{}
+	w.Enter(saved, cl)
+	offer := waitAssistCheckpointOffer(t, w, cl)
+	if offer == nil || offer.ID != sadonID || offer.Step != int(sadonTwo) {
+		t.Fatalf("wrong battle checkpoint %+v", offer)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || e.assistTask.resumed == nil || w.hasItem(e, 2429) || !w.hasItem(e, 2428) {
+			t.Error("bad resume")
+			return
+		}
+		sadonAdvance(t, w, e, 0, 0)
+		sadonEndCheck(t, w, e, 5000)
+	})
+}
