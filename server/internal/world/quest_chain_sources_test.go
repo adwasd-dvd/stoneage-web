@@ -534,7 +534,16 @@ func TestQuestChainCrystalDelivery(t *testing.T) {
 							t.Errorf("enemy %d: hp=%d killer=%d loot=%v", spec.Enemy.ID, f.HP, f.KilledBy, player.Loot)
 							return
 						}
-						w.giveDrops(e, player.Loot, area)
+						over, winner := b.Over()
+						if !over || winner != 0 {
+							t.Errorf("crystal fight not won: over=%t winner=%d", over, winner)
+							return
+						}
+						room := &battleRoom{b: b, members: []*entity{e}, practiceArea: area}
+						e.fight = &fight{room: room, b: b, slot: player.Slot, pet: -1}
+						if result := w.endMember(e, winner); result != "win" || e.fight != nil {
+							t.Errorf("crystal fight settlement: result=%q active=%t", result, e.fight != nil)
+						}
 						return
 					}
 				}
