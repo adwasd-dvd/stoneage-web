@@ -2628,6 +2628,16 @@ test("Garuna groups both titles and keeps the two chief directions distinct", ()
   }
 });
 
+test("Fooba antidote offers the full quest without turning the capture walk into a hand-in", () => {
+  const ids = ["quest:fooba-antidote", "s2-72bc7913ac23-p174", "s2-72bc7913ac23-p345"];
+  const rows = [...ids, "s2-fc6dacb1af8e-walk"].map(id => ({ id, category: "任务", title: id, native: true }));
+  const group = taskChoices(rows).find(g => g.title === "逃走的呼拔拔");
+  assert.equal(group.target, ids[0]);
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /背包.*全部同种骨头.*麻痹解药/);
+  assert.ok(filterScriptCatalog(rows, "果实鸡尾酒", "任务", true).some(r => r.id === ids[0]));
+});
+
 test("Rex mine separates outbound, gathering, return and ticket handoff", () => {
   const ids = ["s2-2634425c03e1", "rex-dana-mine", "s2-b4b6788d6e37", "s2-b4b6788d6e37-p346",
     "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"];

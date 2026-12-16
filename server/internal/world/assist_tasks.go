@@ -1295,7 +1295,9 @@ func samePlayerAssistRoute(a, b activities.Route) bool {
 
 func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activities.Step, npc *entity, result *residentNPCResult) {
 	w.face(e, npc)
-	if step.Target.Action == "gate" && step.Target.Keyword != "" {
+	if task.plan.ID == foobaPlan && step.Target.Action == "exchange" && step.Target.Keyword != "" {
+		w.exchangeTalk(e, npc, step.Target.Keyword)
+	} else if step.Target.Action == "gate" && step.Target.Keyword != "" {
 		w.warpmanTalk(e, npc, step.Target.Keyword)
 	} else {
 		w.talkNPC(e, npc)

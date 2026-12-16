@@ -44,6 +44,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == foobaPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentFoobaScript.Purpose
+			}
 			if plan.ID == marjuPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentMarjuScript.Purpose
@@ -59,7 +63,11 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			entry.MaterialIDs = w.playerAssistSpendItems(e, plan)
 			for _, itemID := range entry.MaterialIDs {
 				if item := w.game.Items[itemID]; item != nil {
-					entry.Materials = append(entry.Materials, item.Name)
+					name := item.Name
+					if plan.ID == foobaPlan {
+						name += "（至少十根，会收走全部同种骨头）"
+					}
+					entry.Materials = append(entry.Materials, name)
 				} else {
 					entry.Materials = append(entry.Materials, fmt.Sprintf("道具 %d", itemID))
 				}

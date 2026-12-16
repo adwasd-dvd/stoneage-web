@@ -11808,5 +11808,37 @@
         "Travel": [{"Floor": 119, "To": 1300, "Action": "feather"}]
       }
     ]
+  },
+  {
+    "ID": "fooba-antidote",
+    "Title": "多多村 · 逃走的呼拔拔",
+    "Source": "脚本2 1.82 逃走的呼拔拔、sainasu/event/nevent02_4、nevent02_2、区域138 组393",
+    "CompletionItem": 2449, "Level": 1, "Item": 2446, "Quantity": 10,
+    "Solo": true, "RequirementPhases": true, "EscapeWild": true,
+    "EntryFeathers": [3300], "RunMinutes": 45,
+    "Reward": {"SpendItems": [2446], "Item": 2449, "Unlock": "取得麻痹解药", "Minutes": 12},
+    "Stage": [
+      {
+        "Phase": "accept", "Title": "向吉萨拉奇说果实鸡尾酒领取竖琴", "DialogueEvent": -1, "DialogueType": "exchange",
+        "Require": {"Floor": 3200, "MissingItem": 2447, "ItemCountItem": 2446, "ItemCountBelow": 10},
+        "Target": {"Action": "exchange", "Floor": 3200, "At": [85, 53], "NPC": "sainasu/event/nevent02_4", "Keyword": "果实鸡尾酒"}
+      },
+      {
+        "Phase": "collect", "Title": "携带竖琴前往加鲁卡收集十根逃走呼拔拔的骨",
+        "Require": {"Item": 2447, "MissingItem": 2449, "ItemCountItem": 2446, "ItemCountBelow": 10},
+        "Target": {"Action": "encounter", "Floor": 200, "At": [668, 652], "Encounter": 138, "Checkpoints": [[572, 492], [578, 532], [578, 599], [618, 633]]},
+        "Travel": [{"Floor": 3200, "At": [59, 40], "To": 200, "Action": "walk"}]
+      },
+      {
+        "Phase": "submit", "Title": "到乌鲁力找药剂师交出全部逃走呼拔拔的骨制药", "DialogueEvent": -1,
+        "Require": {"ItemCountItem": 2446, "ItemCountMin": 10},
+        "Target": {"Action": "exchange", "Floor": 3305, "At": [12, 14], "NPC": "sainasu/event/nevent02_2"},
+        "Travel": [
+          {"Floor": 200, "To": 3300, "Action": "feather"},
+          {"Floor": 3200, "To": 3300, "Action": "feather"},
+          {"Floor": 3300, "At": [59, 45], "To": 3305, "Action": "walk"}
+        ]
+      }
+    ]
   }
 ]
