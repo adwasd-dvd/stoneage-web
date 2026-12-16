@@ -1618,22 +1618,27 @@ export class FieldAssist {
         this.host.planScripts({ action: "confirm-hub", parts, planId: preview.id });
         return;
       }
-      const first = this.catalog.find((e) => e.id === parts[0]);
-      if (gap || !first || parts.length !== 2 || !preview?.id || preview.goldBudget || preview.reason || preview.missing?.length) {
+      const legs = parts.slice(0, -1).map(id => this.catalog.find(e => e.id === id));
+      if (gap || ![2, 3].includes(parts.length) || new Set(parts).size !== parts.length ||
+          legs.some(e => !e || referenceOnly(e)) || !preview?.id || preview.goldBudget || preview.reason || preview.missing?.length) {
         alert(preparationText(target) + "\n" + (gap || "请先到达起点，再点运行。"));
         return;
       }
       const proceed = [dreamEntrance, dreamDay].includes(target.id) ? dreamHandoff : "确认连做？";
-      if (!confirm(preparationText(target) + `\n\n先运行「${scriptLabel(first)}」到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
+      if (!confirm(preparationText(target) + `\n\n先运行${legs.map(e => "「" + scriptLabel(e) + "」").join(" → ")}到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
       this.pendingParts = parts;
       this.host.planScripts({ action: "confirm", parts, planId: preview.id });
       return;
     }
-    if (!this.pendingParts || parts?.length !== 2 ||
+    if (!this.pendingParts || parts?.length !== this.pendingParts.length ||
         !this.pendingParts.every((id, i) => id === parts[i])) return;
     this.pendingParts = null;
     if (started) {
       this.setFirstPart("");
+      return;
+    }
+    if (parts.length === 3) {
+      this.message.textContent = gap || "中转未启动，请重新检查起点。";
       return;
     }
     const reason = gap || preview?.reason || preview?.missing?.join("、") ||

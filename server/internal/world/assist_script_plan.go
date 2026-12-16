@@ -519,6 +519,26 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 			}
 			return
 		}
+		// A three-part confirmation is only valid for an automatically
+		// prepared transfer. Rebuild it from the last target at this position.
+		if len(req.Parts) == 3 && req.Action == "confirm" {
+			reply.Parts = req.Parts
+			if previous == nil || previous.ID != req.PlanID {
+				reply.Gap = "中转方案已失效，请重新检查起点"
+				return
+			}
+			current := w.prepareAssistTarget(e, req.Parts[2])
+			if current.Gap != "" || !slices.Equal(current.Parts, req.Parts) || !reflect.DeepEqual(*previous, current.Preview) {
+				reply.Gap = "中转方案已变化，请重新检查起点"
+				return
+			}
+			task, result := w.startAssistScriptPlan(e, current.Parts, true, nil, 0)
+			reply.Started = task != nil
+			if !reply.Started {
+				reply.Gap = result.Detail
+			}
+			return
+		}
 		if len(req.Parts) != 2 {
 			reply.Gap = "请选择两段脚本"
 			return
@@ -551,7 +571,7 @@ func (w *World) AssistPlan(charID int, req proto.AssistPlanReq) {
 // Work backwards from the selected route. Only suggest a free, runnable
 // connector, with the same join and consent checks as a hand-picked chain.
 func (w *World) prepareAssistTarget(e *entity, id string) assistScriptPlan {
-	none := assistScriptPlan{AssistScriptPlanPreview: AssistScriptPlanPreview{Parts: []string{id}, Gap: "没有可直接接到起点的免费路线，请按提示准备后再运行。"}}
+	none := assistScriptPlan{AssistScriptPlanPreview: AssistScriptPlanPreview{Parts: []string{id}, Gap: "未找到可到达起点的免费路线，请按提示准备后再运行。"}}
 	target := w.importedAssistRoutes[id].program
 	if target == nil || target.Contract == nil {
 		return none
@@ -581,8 +601,73 @@ func (w *World) prepareAssistTarget(e *entity, id string) assistScriptPlan {
 			best = plan
 		}
 	}
-	if best.destination.script == nil {
-		return none
+	if best.destination.script != nil {
+		return best
 	}
-	return best
+	return w.prepareWalkingTransfer(e, target, start.Floor, none)
+}
+
+// Only plain walks may be inserted as transfer legs. Check both the
+// catalogue endpoint and the compiled landing before joining two routes.
+func (w *World) prepareWalkingTransfer(e *entity, target *activities.Script, floor int, none assistScriptPlan) assistScriptPlan {
+	type leg struct {
+		id    string
+		steps int
+	}
+	first := make(map[int][]leg)
+	last := make(map[int][]leg)
+	for _, p := range w.assistPrograms {
+		if p.ID == target.ID || p.Category != "交通" || p.Contract == nil || p.Goal != nil || p.Unavailable != "" {
+			continue
+		}
+		from, to := p.Contract.Requires.At, p.Contract.Produces.At
+		if from == nil || to == nil || from.Floor == to.Floor || from.Floor == floor || to.Floor == e.floor || from.Floor != e.floor && to.Floor != floor {
+			continue
+		}
+		r := w.importedAssistRoutes[p.ID].script
+		if r == nil || r.Destination.Encounter != 0 || r.TravelBudget != 0 || len(r.Steps) == 0 || r.Steps[0].Floor != from.Floor || r.Destination.Floor != to.Floor || r.Destination.At != to.Anchor {
+			continue
+		}
+		if slices.ContainsFunc(r.Steps, func(step activities.NativeRouteStep) bool {
+			return step.Action != activities.RouteWalk && step.Action != activities.RouteWarp && step.Action != activities.RouteEscapeWild
+		}) {
+			continue
+		}
+		l := leg{p.ID, len(r.Steps)}
+		if from.Floor == e.floor && to.Floor != floor {
+			first[to.Floor] = append(first[to.Floor], l)
+		}
+		if to.Floor == floor && from.Floor != e.floor {
+			last[from.Floor] = append(last[from.Floor], l)
+		}
+	}
+	type pair struct {
+		a, b  string
+		steps int
+	}
+	var pairs []pair
+	for via, starts := range first {
+		for _, a := range starts {
+			for _, b := range last[via] {
+				pairs = append(pairs, pair{a.id, b.id, a.steps + b.steps})
+			}
+		}
+	}
+	slices.SortFunc(pairs, func(a, b pair) int {
+		if a.steps != b.steps {
+			return a.steps - b.steps
+		}
+		if a.a != b.a {
+			return strings.Compare(a.a, b.a)
+		}
+		return strings.Compare(a.b, b.b)
+	})
+	// Bound the number of route compiles on the world loop.
+	for _, c := range pairs[:min(len(pairs), 16)] {
+		plan := w.previewAssistScriptParts(e, []string{c.a, c.b, target.ID})
+		if plan.Gap == "" && plan.Preview.Reason == "" && len(plan.Preview.Missing) == 0 && plan.Preview.GoldBudget == 0 {
+			return plan
+		}
+	}
+	return none
 }

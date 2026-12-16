@@ -2463,3 +2463,37 @@ test("material training stays distinct from a manual handoff in the same folder"
   assert.deepEqual(filterScriptCatalog(rows, "打矿石 带路", "素材", true), [stop]);
   assert.deepEqual(filterScriptCatalog(rows, "单段 自动战斗", "素材", true), [fight]);
 });
+
+test("prepare shows both transfer legs and never reuses a failed confirmation", (t) => {
+  const { assist } = harness();
+  const calls = [], warnings = [];
+  let accepted = false;
+  const prompts = withConfirm(t, () => accepted);
+  const old = globalThis.alert;
+  globalThis.alert = text => warnings.push(text);
+  t.after(() => { globalThis.alert = old; });
+  const target = { id: "goal", title: "地城到风城", reason: "请先到地城", gaps: [{ kind: "start" }] };
+  const catalog = [{id:"a", title:"伊甸园到火城"}, {id:"b", title:"火城到地城"}, target];
+  Object.assign(assist, { catalog, catalogID: target.id, catalogSelect: { value: target.id }, page: "script", message: {} });
+  assist.host.planScripts = c => calls.push(c);
+  const parts = ["a", "b", "goal"];
+  const receive = (order, budget = 0) => {
+    assist.prepareTarget(target);
+    assist.reportPlan({ checkSeq: calls.at(-1).checkSeq, parts: order, preview: { id: "via", goldBudget: budget } });
+  };
+  receive(parts);
+  assert.match(prompts[0], /伊甸园到火城.*火城到地城.*地城到风城/);
+  accepted = true;
+  receive(parts, 1);
+  receive(["a", "absent", "goal"]);
+  receive(["a", "a", "goal"]);
+  assert.equal(warnings.length, 3);
+  assert.ok(calls.every(c => c.action === "prepare"));
+  receive(parts);
+  assert.deepEqual(calls.at(-1), { action: "confirm", parts, planId: "via" });
+  assist.reportPlan({ parts: parts.slice(0, 2), started: true });
+  assert.deepEqual(assist.pendingParts, parts);
+  assist.reportPlan({ parts, gap: "中转方案已变化" });
+  assert.equal(assist.pendingParts, null);
+  assert.equal(assist.message.textContent, "中转方案已变化");
+});
