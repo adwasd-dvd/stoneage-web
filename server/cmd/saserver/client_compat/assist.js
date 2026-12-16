@@ -575,6 +575,8 @@ const airlineFish = new Map([
   ["airline-fish-kuo", "柯奥"],
 ]);
 function classicWalkLabel(id) {
+  if (id === "s2-b8d9ced18240") return "萨顿家秘药 · ④ 三层找铁壁的小守";
+  if (id === "s2-b8d9ced18240-p590") return "萨顿家秘药 · ⑥ 五层找疾风的咪雅";
   if (id === "s2-92a7e1c2a66c") return "龙洞任务 · 任选一件 · 刚气龙换龙之枪";
   if (id === "s2-cba73505bdcd") return "超特级矿证书 · ③ 三层入口到落石";
   if (airlineFish.has(id)) return "金飞捉鱼 · " + airlineFish.get(id) + "到捉鱼点";
@@ -584,6 +586,9 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "萨顿家秘药", aliases: "萨顿家的秘药 盗贼洞窟 盗贼的洞窟 三件传家宝 老人萨顿 盗贼们的足迹 怪力的小阵 铁壁的小守 疾风的咪雅", ordered: true,
+    approach: ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"],
+    hint: "建议 16 级起，留 4 格。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，停下后手动挑战，拿到衣服、斧头、头盔再走。⑦ 从五层步行回去，确认后交三宝和足迹换秘药。" },
   { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
