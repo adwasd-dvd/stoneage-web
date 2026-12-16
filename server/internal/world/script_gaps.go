@@ -445,7 +445,7 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
 		return
 	}
-	if entry.ID == playerQuestPrefix+"hekisei-cave" {
+	if entry.ID == playerQuestPrefix+"hekisei-cave" || entry.ID == playerQuestPrefix+"shinku-cave" {
 		if plan, ok := playerAssistPlan(entry.ID); ok {
 			if step, ok := w.playerActivityStep(e, plan); ok {
 				w.describeCaveEntryFeathers(e, plan, step, entry)
