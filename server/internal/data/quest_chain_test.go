@@ -274,6 +274,16 @@ func TestRestoreQuestChainSourcesMissingFloor(t *testing.T) {
 	checkQuestChainRejection(t, g, pack, "遇敌组 1342 没有生效的遇敌区")
 }
 
+func TestRestoreQuestChainSourcesMissingAppearItem(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// All four groups require 绿珀石. Validation stops at the first one.
+	if g.Items[3900] == nil {
+		t.Fatal("expected the encounter item 3900 before removal")
+	}
+	delete(g.Items, 3900)
+	checkQuestChainRejection(t, g, pack, "参考包缺少遇敌组 1339")
+}
+
 func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[540]

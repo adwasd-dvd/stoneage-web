@@ -3413,6 +3413,33 @@ test("Jan family refresh drops obsolete fare and challenge before final delivery
   assert.ok(!sent[0].confirmTicket);
 });
 
+test("catalog finds displayed stage names and preparation details; #IDs match only listed items", () => {
+  const mail = { id: "quest:goaya-mail", title: "哥亚山送信", category: "任务", native: true,
+    materialIDs: [2425, 2424, 2426], missing: ["不可思议的贝壳"], reason: "请留两格背包" };
+  const supply = { id: "supply", category: "任务", title: "采购", fillItems: [13062],
+    fillOrder: ["渔村羽毛 ×1（渔村的「巫女」，100 石币）"], consumes: ["红珊瑚"], craft: "木柄", reason: "补购需要 2000 石币" };
+  const sig = { id: "s2-e1fb0e978102", category: "任务", title: "地下通道", progress: "已过席格" };
+  const noise = { id: "map-2426", title: "交通", category: "交通", maps: ["2426"], purpose: "报价 #2426", materialIDs: [12426] };
+  const rows = [noise, mail, supply, sig];
+  const find = (term, category = "") => filterScriptCatalog(rows, term, category, true);
+  for (const term of ["哥亚山 2426", "哥亚山送花 目标 #2426", "＃２４２６", "#2425 #2424", "不可思议的贝壳", "两格背包"]) {
+    assert.deepEqual(find(term), [mail], term);
+  }
+  assert.deepEqual(find("#2426", "交通"), []);
+  assert.deepEqual(find("哥亚山送花 带路 #2426"), []);
+  assert.deepEqual(find("#12426", "交通"), [noise]);
+  assert.deepEqual(find("#242"), []);
+  assert.deepEqual(find("#2000"), []);
+  assert.deepEqual(find("#2426 #13062"), []);
+  assert.deepEqual(find("2426"), [mail, noise]);
+  for (const term of ["#13062", "渔村羽毛", "红珊瑚", "木柄"]) assert.deepEqual(find(term), [supply]);
+  for (const term of ["席格后续进度", "已过席格"]) assert.deepEqual(find(term), [sig]);
+  assert.deepEqual(find("巫女"), []);
+  mail.materialIDs = [2426];
+  assert.deepEqual(find("#2424"), []);
+  assert.deepEqual(find("#2426"), [mail]);
+});
+
 test("Garuna refreshes branch, ore and replacement shell fees before starting", t => {
   const { assist } = harness();
   const row = { id: "quest:garuna-bon", title: "加鲁娜矿石 · 邦恩达鲁发信", native: true, category: "任务",

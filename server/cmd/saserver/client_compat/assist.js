@@ -961,6 +961,8 @@ function searchTasks(entries, terms, normalize) {
 export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
+  // A #number matches only an explicit item ID, never a map, price or script hash.
+  const itemTerms = terms.filter(term => /^#?[0-9]+$/.test(term));
   const memberships = searchTasks(entries, terms, normalize);
   const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
@@ -968,8 +970,13 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
     if (!catalogListed(entry, showUnavailable) || !inFolder(entry, category)) return false;
     const [group, section] = scriptFolder(entry);
     if (folder && section !== folder) return false;
+    const itemMatch = term => {
+      const id = Number(term.replace(/^#/, ""));
+      return id > 0 && (entry.materialIDs?.includes(id) || entry.fillItems?.includes(id));
+    };
+    if (itemTerms.some(term => term.startsWith("#") && !itemMatch(term))) return false;
     const stage = rebirthSteps.get(entry.id);
-    const ownName = normalize([entry.title, classicWalkLabel(entry.id), banditGates.get(entry.id)?.[1], entry.category === "素材" ? scriptLabel(entry) : dreamLabels.get(entry.id), ...(stage || [])].join(" "));
+    const ownName = normalize([entry.title, classicWalkLabel(entry.id), banditGates.get(entry.id)?.[1], scriptLabel(entry), dreamLabels.get(entry.id), ...(stage || [])].join(" "));
     const name = normalize([ownName, group, section, entry.folder, group === "MM" ? "玛蕾菲雅 玛雷菲雅 玛蕾菲亚" : ""].join(" "));
     let tasks = memberships.get(entry.id) || [];
     const namedRole = roleTerm && tasks.some(task => terms.some(term => term !== roleTerm && task.title.includes(term)));
@@ -981,14 +988,20 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
       tasks = tasks.filter(task => task.kind === roleTerm && qualifiers.every(term => task.title.includes(term)));
       if (!tasks.length) return false;
     }
-    const matches = (text, task) => terms.every(term => text.includes(term) || task?.title.includes(term) || task?.kind === term);
+    const matches = (text, task) => terms.every(term => (itemTerms.includes(term) && itemMatch(term)) || text.includes(term) || task?.title.includes(term) || task?.kind === term);
     if (terms.length && (namedRole || !matches(name))) {
       const hits = tasks.filter(task => matches(name, task));
       if (hits.length) {
         score.set(entry, hits.some(task => task.main) ? 0 : 50);
       } else {
         const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
-          ...(entry.needs ?? []), ...(entry.produces ?? []),
+          ...(entry.needs ?? []), ...(entry.consumes ?? []), ...(entry.produces ?? []),
+          ...(entry.missing ?? []), entry.craft, entry.reason, entry.progress,
+          // fillOrderText appends quantities, directions and prices after the name.
+          ...(entry.fillOrder ?? []).flatMap(line => {
+            const end = line.search(/ ×[0-9]+（/);
+            return end > 0 ? [line.slice(0, end)] : [];
+          }),
           entry.ticket, ...(entry.materials ?? []),
           ...(entry.gaps ?? []).filter(gap => gap.kind === "item").map(gap => gap.name),
           ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
@@ -1158,7 +1171,7 @@ export class FieldAssist {
     };
     const filters = element("div", "", picker, { class: "sa-assist-catalog-filters" });
     this.catalogSearch = element("input", "", filters, {
-      type: "search", placeholder: "搜名称、地图、道具或产物", "aria-label": "搜索脚本",
+      type: "search", placeholder: "搜名称、地图、道具或产物，编号如 #2426", "aria-label": "搜索脚本",
       autocomplete: "off", enterkeyhint: "search",
     });
     this.catalogCategory = element("select", "", filters, { "aria-label": "脚本分类" });
