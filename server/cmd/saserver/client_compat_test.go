@@ -37,6 +37,13 @@ func TestClientCompatibilityPatchesShippedTransportAndDayPhase(t *testing.T) {
 		t.Skip("set the shipped client directory")
 	}
 	testClientTransportAndDayPhase(t, dir)
+	files := os.DirFS(dir)
+	handler := clientFieldCompatibility(http.FileServerFS(files), files)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/dist/assets.js", nil))
+	if !strings.Contains(res.Body.String(), `location.hostname.endsWith(".cpolar.cn")`) {
+		t.Fatal("missing on-demand loading for cpolar")
+	}
 }
 
 func testClientTransportAndDayPhase(t *testing.T, dir string) {
