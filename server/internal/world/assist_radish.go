@@ -156,7 +156,23 @@ func (w *World) sigPreparation(e *entity) string {
 func (w *World) sigPreparationStage(e *entity) string {
 	if w.hasItem(e, 19715) {
 		if e.eventDone(82) && e.eventDone(83) && e.eventDone(81) && e.eventNow(71) {
-			return "持有后续物品（19715），可带不可思议的贝壳向里拉拉领取后续奖励。交付会收走多种萝卜，请先核对背包。"
+			for _, id := range []int{19701, 12090, 12091, 12092, 12093} {
+				if w.hasItem(e, id) {
+					return "先别与里拉拉交谈，铲子或红萝卜会导致任务物品（19715）被收走且没有奖励。请先移出这些物品，铲子丢弃即消失。"
+				}
+			}
+			for id := 19702; id <= 19714; id++ {
+				if w.hasItem(e, id) {
+					return "先别交付，其他萝卜可能和 19715 一起被收走。请先核对背包。"
+				}
+			}
+			if w.countItem(e, 19715) != 1 {
+				return "先别交付，携带多份 19715 会被整批收走。"
+			}
+			if !w.hasItem(e, 2414) {
+				return "手上有 19715，请先准备不可思议的贝壳（2414）。"
+			}
+			return "可向里拉拉说「啦啦」领取后续奖励，交付会收走 19715，换取 19719。"
 		}
 		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换上等白萝卜。"
 	}

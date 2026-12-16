@@ -346,7 +346,7 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 		w.giveDrops(e, []int{19714, 19701, 2414}, nil)
 		w.placeOnFloor(e, 60040, 17, 16, 0)
 	})
-	for stage := range 3 {
+	for stage := range 4 {
 		w.AssistCatalogRequest(pid, 77)
 		w.Do(func() {})
 		seen := false
@@ -356,11 +356,14 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 				continue
 			}
 			for _, entry := range catalog.Scripts {
-				if entry.ID != sigWalk {
+				if !sigGateRoute(entry.ID) {
 					continue
 				}
-				seen = true
-				if entry.Progress == "" || entry.Reason == "" || entry.StartAnyway || len(entry.Gaps)+len(entry.Maps)+len(entry.Steps)+len(entry.Chain)+len(entry.Missing) != 0 || !strings.Contains(entry.Purpose, "60045") || !strings.Contains(entry.Purpose, "收走") || strings.Contains(entry.Purpose, "继续") || strings.Contains(entry.Purpose, "已备好") || (stage == 2 && !strings.Contains(entry.Purpose, "后续奖励")) {
+				seen = seen || entry.ID == sigWalk
+				if entry.Contract != "" || len(entry.FillItems)+len(entry.Needs)+len(entry.Consumes)+len(entry.Produces) != 0 || entry.FillGold != 0 {
+					t.Errorf("stale contract: %+v", entry)
+				}
+				if entry.Progress == "" || entry.Reason == "" || entry.StartAnyway || len(entry.Gaps)+len(entry.Maps)+len(entry.Steps)+len(entry.Chain)+len(entry.Missing) != 0 || !strings.Contains(entry.Purpose, "60045") || !strings.Contains(entry.Purpose, "收走") || strings.Contains(entry.Purpose, "继续") || strings.Contains(entry.Purpose, "已备好") || (stage == 2 && (strings.Contains(entry.Purpose, "啦啦") || !strings.Contains(entry.Purpose, "没有奖励"))) || (stage == 3 && (!strings.Contains(entry.Purpose, "啦啦") || !strings.Contains(entry.Purpose, "19719"))) {
 					t.Errorf("stage %d obsolete gate or unsafe hint: %+v", stage, entry)
 				}
 			}
@@ -371,6 +374,9 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 		w.Do(func() {
 			e := w.players[pid]
 			e.setEventDone(82)
+			if stage == 2 {
+				w.takeItems(e, []itemNeed{{ID: 19701, N: 1}}, false)
+			}
 			if stage == 1 {
 				w.takeItems(e, []itemNeed{{ID: 19714, N: 1}}, false)
 				w.giveDrops(e, []int{19715}, nil)

@@ -41,12 +41,16 @@ func (w *World) withSigReturn(programs []*activities.Script) []*activities.Scrip
 	return programs
 }
 
+func sigGateRoute(id string) bool {
+	return id == sigWalk || id == sigMaze || id == sigReturn || id == sigWalk+"-2"
+}
+
 func (w *World) sigGatePast(e *entity) bool {
 	return e.eventDone(83) || e.eventDone(82) || w.hasItem(e, 19715)
 }
 
 func (w *World) describeSig(e *entity, entry *proto.AssistScript) {
-	if (entry.ID == sigWalk || entry.ID == sigMaze || entry.ID == sigReturn) && w.sigGatePast(e) {
+	if sigGateRoute(entry.ID) && w.sigGatePast(e) {
 		entry.Progress = "已过席格关卡或持有后续物品"
 		entry.Steps = nil
 		entry.Purpose = "不必重跑席格路线。"

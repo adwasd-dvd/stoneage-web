@@ -295,7 +295,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	w.describeSky(e, entry)
 	w.describeSig(e, entry)
 	// Later zoo stages no longer use the original three-part gate contract.
-	if (p.ID == sigWalk || p.ID == sigMaze || p.ID == sigReturn) && w.sigGatePast(e) {
+	if sigGateRoute(p.ID) && w.sigGatePast(e) {
 		if entry.Reason != "" {
 			entry.Reason = "当前为后续剧情，请按进度提示操作"
 		}

@@ -144,7 +144,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		for i := range entries {
 			// A post-Sig entry is guidance only. Do not regenerate the old
 			// route's preflight, material offers or chain on the outgoing panel.
-			if id := entries[i].ID; (id == sigWalk || id == sigMaze || id == sigReturn) && w.sigGatePast(e) {
+			if id := entries[i].ID; sigGateRoute(id) && w.sigGatePast(e) {
 				old := entries[i]
 				entries[i] = proto.AssistScript{ID: id, Title: "伊甸地下通道 · 席格后续进度", Folder: old.Folder, Category: old.Category, Native: old.Native, Reason: "此段已过，请按后续剧情提示操作"}
 				w.describeSig(e, &entries[i])
