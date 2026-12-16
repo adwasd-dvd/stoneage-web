@@ -333,6 +333,22 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 						t.Error("stale bid moved resident or changed accessory")
 						return
 					}
+					// Give the cached ranking a fallback with an observable side effect.
+					// Only moving it ahead of the outer loop's bid should spend points.
+					e.char.Points = 16
+					fallback := residentBid{Goal: "build"}
+					for _, goal := range []string{"train", "explore"} {
+						ranked[1], ranked[2] = residentBid{Goal: goal}, fallback
+						if w.stepResidentSelectedSkill(e) || e.char.Points != 16 {
+							t.Errorf("selector ran past %s after unequipping", goal)
+							return
+						}
+					}
+					ranked[1], ranked[2] = ranked[2], ranked[1]
+					if !w.stepResidentSelectedSkill(e) || e.char.Points != 0 {
+						t.Error("build fallback did not spend points ahead of exploration")
+						return
+					}
 					defer func() {
 						if e.inv[data.SlotDeco2] != nil {
 							t.Error("rejected route filled the vacated accessory slot")
