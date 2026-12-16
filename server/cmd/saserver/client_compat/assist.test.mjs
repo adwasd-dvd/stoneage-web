@@ -3040,3 +3040,30 @@ test("SOT D picks the stone-specific cave walk only at the matching checker", ()
   rows[0].reason = "";
   assert.equal(group().suggested, "");
 });
+
+test("SOT D10 distinguishes mine walk, confirmed flight, village restock and Abu walk", t => {
+  const rows = ["quest:sot-D-10","sot-d9-to-d10","sot-d10-via-marina","quest:sot-D-10-buy"].map(id => ({id,title:id,native:true,category:"任务",folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[0].purpose = "消耗一张玛丽娜丝单人羽毛。可选「第九站步行到第十站」";
+  assert.equal(group().suggested, "");
+  assert.equal(group().hint, rows[0].purpose);
+  rows[0].reason = "可选「第九站步行到第十站」";
+  assert.equal(group().suggested, rows[1].id);
+  rows[0].reason = "可选「补购返程羽毛」。可选「渔村到第十站」";
+  assert.equal(group().suggested, rows[3].id);
+  rows[0].reason = "可选「渔村到第十站」";
+  assert.equal(group().suggested, rows[2].id);
+  const {assist} = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  const buy = {...rows[3],goldBudget:2000,produces:["玛丽娜丝单人羽毛 × 1"]};
+  assist.startNative(buy);
+  assert.equal(sent.length,0);
+  allow = true;
+  assist.startNative(buy);
+  assert.match(prompts.at(-1), /玛丽娜丝.*2000/);
+  assert.equal(sent[0].confirmTicket,false);
+  assert.equal(sent[0].goldLimit,2000);
+});

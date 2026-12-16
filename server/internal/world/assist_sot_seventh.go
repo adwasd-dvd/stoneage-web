@@ -46,31 +46,51 @@ func sotPurchaseID(next int) string {
 		return sotReturnPurchase
 	case 7:
 		return sotFuturePurchase
+	case 10:
+		return sotMarinaPurchase
 	}
 	return ""
 }
 
 func isSOTPurchase(id string) bool {
-	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase
+	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase || id == sotFuturePurchase || id == sotMarinaPurchase
+}
+
+type sotFeatherShop struct {
+	floor, x, y, item       int
+	name, village, argument string
+	goal                    aiWaypoint
+}
+
+func sotShop(next int) sotFeatherShop {
+	if next == 10 {
+		return sotFeatherShop{2000, 67, 62, 13062, "巫女", "玛丽娜丝", "0 2000 65 58", aiWaypoint{x: 67, y: 63}}
+	}
+	return sotFeatherShop{1000, 94, 101, 13061, "少女", "萨姆吉尔", "0 1000 92 99", aiWaypoint{x: 93, y: 101}}
 }
 
 func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	b, n := sotProgress(e)
-	if b != 1 || sotPurchaseID(n) == "" || e.floor != 1000 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) || w.hasItem(e, 13061) {
+	spec := sotShop(n)
+	if b != 1 || sotPurchaseID(n) == "" || e.floor != spec.floor || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) || w.hasItem(e, spec.item) {
 		return residentSupplyPurchase{}
 	}
 	if w.freeBagSlots(e) < 1 || e.char.Gold < sotReturnPrice || isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {
 		return residentSupplyPurchase{}
 	}
-	if n != 7 && !w.sotMineReady(e) || !w.sotSeventhReady() || n == 4 && !w.sotBridgeAvailable() {
+	if n == 10 {
+		if !w.sotAbuReady(sotDMarina) {
+			return residentSupplyPurchase{}
+		}
+	} else if n != 7 && !w.sotMineReady(e) || !w.sotSeventhReady() || n == 4 && !w.sotBridgeAvailable() {
 		return residentSupplyPurchase{}
 	}
 	var shop *entity
-	for _, npc := range w.floors[1000] {
-		if npc.npc == nil || npc.x != 94 || npc.y != 101 {
+	for _, npc := range w.floors[spec.floor] {
+		if npc.npc == nil || npc.x != spec.x || npc.y != spec.y {
 			continue
 		}
-		if shop != nil || npc.hidden() || npc.npc.Function != "ItemShop" || npc.npc.Source != "genout/shop_nuke1.create" || npc.name != "少女" {
+		if shop != nil || npc.hidden() || npc.npc.Function != "ItemShop" || npc.npc.Source != "genout/shop_nuke1.create" || npc.name != spec.name {
 			return residentSupplyPurchase{}
 		}
 		shop = npc
@@ -79,7 +99,7 @@ func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 		goods := w.buyerShopGoods(e, shop)
 		if len(goods) > 0 {
 			g := goods[0]
-			if g.def != nil && g.def.ID == 13061 && g.price == sotReturnPrice && g.fame <= 0 && playerFeatherFits(e, g.def, 1000) && strings.Join(strings.Fields(g.def.Argument), " ") == "0 1000 92 99" {
+			if g.def != nil && g.def.ID == spec.item && g.price == sotReturnPrice && g.fame <= 0 && playerFeatherFits(e, g.def, spec.floor) && strings.Join(strings.Fields(g.def.Argument), " ") == spec.argument {
 				return residentSupplyPurchase{shop: shop, good: g}
 			}
 		}
@@ -92,7 +112,8 @@ func (w *World) sotReturnEntry(e *entity) proto.AssistScript {
 		return proto.AssistScript{}
 	}
 	_, n := sotProgress(e)
-	return proto.AssistScript{ID: sotPurchaseID(n), Title: "萨岛环岛 SOT-D · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{"萨姆吉尔单人羽毛 × 1"}, Purpose: "在萨村向少女买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
+	spec := sotShop(n)
+	return proto.AssistScript{ID: sotPurchaseID(n), Title: "萨岛环岛 SOT-D · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{spec.village + "单人羽毛 × 1"}, Purpose: "在" + spec.village + "向" + spec.name + "买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
 }
 
 func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
@@ -102,9 +123,10 @@ func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "请核对检查石、商店、羽毛和可用余额")
 		return
 	}
-	goal := aiWaypoint{x: 93, y: 101}
+	spec := sotShop(next)
+	goal := spec.goal
 	if !goal.reached(e.x, e.y) {
-		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: 1000, At: activities.Point{93, 101}, Action: "walk"}, goal)
+		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: spec.floor, At: activities.Point{goal.x, goal.y}, Action: "walk"}, goal)
 		return
 	}
 	t.goldRemaining = 0
@@ -112,5 +134,5 @@ func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "未买到返程羽毛")
 		return
 	}
-	w.finishPlayerAssistTask(e, "done", "已买一张萨姆吉尔单人羽毛，刷新后选本站带路。")
+	w.finishPlayerAssistTask(e, "done", "已买一张"+spec.village+"单人羽毛，刷新后选本站带路。")
 }

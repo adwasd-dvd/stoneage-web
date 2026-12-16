@@ -24,13 +24,15 @@ const (
 // Keep the original outdoor start for C5. The cave return reverses the
 // unguarded exits from C3 and joins the original approach to Marina.
 func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.Script {
-	var road, dRoad, cave, pit *activities.Script
+	var road, dRoad, cave, pit, abu *activities.Script
 	for _, p := range programs {
 		switch p.ID {
 		case "s2-3bb8e4bc7e27-p570":
 			road = p
 		case sotCaveSource:
 			cave = p
+		case sotAbuSource:
+			abu = p
 		case sotPitSource:
 			pit = p
 		case sotDInside:
@@ -84,6 +86,32 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	}
 	place := func(f, x, y int) activities.ContractPlace {
 		return activities.ContractPlace{Floor: f, Anchor: activities.Point{x, y}}
+	}
+	// Reuse the verified C6 walk through Abu floors 1–4. Never use the
+	// wall bypass in ⑥ lines 1427–1436. Both routes join the original
+	// D10 walk on floor 5 at (45,25) after landing at (47,23).
+	abuPath := []point{{191, 365, 10001},
+		{32, 16, 0}, {24, 39, 0}, {25, 42, 10002},
+		{30, 42, 0}, {41, 37, 0}, {40, 24, 0}, {35, 6, 0}, {21, 9, 0}, {8, 18, 10003},
+		{27, 31, 0}, {37, 31, 0}, {44, 20, 0}, {45, 10, 0}, {36, 3, 10004},
+		{26, 27, 0}, {23, 29, 0}, {24, 33, 10005},
+	}
+	if abu != nil && abu.Unavailable == "" && fmt.Sprintf("%x", experienceSourceVersion(abu)) == "7ac3df6babab0eead905a8ade2bfa7736dca272f8c5f47bd9c041cb87d474d67" {
+		end := place(10006, 8, 87)
+		if w.sotAbuExits(sotDTenth) {
+			add(sotDTenth, "第九站步行到第十站", "从大坑道第九站出洞，步行进入阿布洞窟六层", place(10912, 35, 5), end, append([]point{
+				{30, 5, 0}, {20, 6, 0}, {15, 11, 0}, {15, 28, 0}, {12, 33, 0}, {6, 33, 0}, {6, 28, 0}, {6, 10, 0}, {6, 3, 10901},
+				{46, 8, 0}, {46, 20, 0}, {45, 30, 0}, {39, 32, 0}, {26, 32, 0}, {26, 43, 0}, {26, 49, 100},
+				{237, 448, 0}, {231, 451, 0}, {213, 451, 0}, {204, 446, 0}, {190, 442, 0}, {177, 427, 0}, {176, 408, 0}, {183, 383, 0}, {190, 372, 0}, {190, 365, 0},
+			}, abuPath...), abu.Code[2:])
+		}
+		if w.sotAbuExits(sotDMarina) {
+			add(sotDMarina, "渔村到第十站", "从玛丽娜丝渔村步行至阿布洞窟六层，不自动买票", place(2000, 65, 58), end, append([]point{
+				// The original (70,60) is blocked. Rejoin the C5 village exit.
+				{76, 65, 0}, {76, 46, 0}, {72, 36, 0}, {74, 34, 100},
+				{81, 610, 0}, {90, 595, 0}, {101, 575, 0}, {115, 553, 0}, {130, 533, 0}, {141, 506, 0}, {150, 482, 0}, {161, 450, 0}, {163, 419, 0}, {171, 396, 0}, {187, 366, 0}, {190, 365, 0},
+			}, abuPath...), abu.Code[2:])
+		}
 	}
 	// ⑥ SOT-D 919–1173. Keep the original standalone walks available.
 	// The quest variants start at the previous checker and require its stone.
@@ -159,19 +187,16 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	}, road.Code)
 	// Reverse C5's cave exits and join the original Abu approach on the
 	// island. Use only native movement, including the fourth floor.
-	add(sotSixthWalk, "第五站到第六站关前", "从盗贼的洞窟返回萨伊那斯，走到阿布的洞窟七层（29,40）。请手动挑战北面的查罕三兄弟，胜利过关后再选第六站答题", place(10703, 42, 45), place(10007, 29, 40), []point{
+	add(sotSixthWalk, "第五站到第六站关前", "从盗贼的洞窟返回萨伊那斯，走到阿布的洞窟七层（29,40）。请手动挑战北面的查罕三兄弟，胜利过关后再选第六站答题", place(10703, 42, 45), place(10007, 29, 40), slices.Concat([]point{
 		{57, 41, 0}, {72, 35, 0}, {69, 12, 0}, {64, 3, 10702},
 		{40, 31, 0}, {23, 28, 0}, {8, 19, 0}, {20, 11, 0}, {22, 3, 10701},
 		{25, 22, 0}, {39, 31, 0}, {45, 46, 0}, {63, 57, 0}, {76, 67, 100},
-		{157, 419, 0}, {185, 371, 0}, {191, 365, 10001},
-		{32, 16, 0}, {24, 39, 0}, {25, 42, 10002},
-		{30, 42, 0}, {41, 37, 0}, {40, 24, 0}, {35, 6, 0}, {21, 9, 0}, {8, 18, 10003},
-		{27, 31, 0}, {37, 31, 0}, {44, 20, 0}, {45, 10, 0}, {36, 3, 10004},
-		{26, 27, 0}, {23, 29, 0}, {24, 33, 10005},
+		{157, 419, 0}, {185, 371, 0},
+	}, abuPath, []point{
 		{35, 28, 0}, {32, 37, 0}, {20, 33, 0}, {19, 26, 10006},
 		{19, 9, 0}, {22, 41, 0}, {28, 60, 0}, {37, 74, 0}, {31, 84, 0}, {14, 91, 10007},
 		{35, 48, 0}, {29, 40, 0},
-	}, nil)
+	}), nil)
 	add(sotSeventhWalk, "第六站到第七站", "从阿布的洞窟七层出洞，经萨伊那斯到柯尔克的大坑道", place(10007, 23, 10), place(10915, 53, 10), []point{
 		{30, 8, 0}, {34, 8, 100}, {195, 435, 0}, {209, 447, 0}, {225, 448, 0}, {237, 445, 10901},
 		{34, 31, 0}, {45, 21, 0}, {46, 4, 10912},

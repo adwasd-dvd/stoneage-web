@@ -73,6 +73,11 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
+	if b == 1 && next == 10 {
+		if walk := w.sotAbuWalk(e); walk.ID != "" {
+			return "可选「" + walk.Title + "」，无需羽毛。到站刷新后确认答题。"
+		}
+	}
 	if b == 1 && (next == 8 || next == 9) {
 		if walk := w.sotCaveWalk(e, next); walk.ID != "" {
 			return "可选「" + walk.Title + "」，无需羽毛。到站刷新后单独确认答题。"
@@ -151,6 +156,12 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.MaterialIDs = append(a.MaterialIDs, it.ID)
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		if b == 1 && next == 10 {
+			a.Purpose = "只消耗一张" + name + "飞到玛丽娜丝渔村，保留检查石。到村刷新后可单独确认补购或前往第十站。" + w.sotWalkHint(e, b, next)
+			a.Materials = []string{name}
+			a.Steps = []string{"使用" + name, "在渔村刷新并选择带路"}
+			return a
+		}
 		if b == 1 && next == 7 {
 			a.Purpose = "只消耗一张" + name + "飞回萨村，保留检查石。刷新后选萨村到第七站。"
 			a.Materials = []string{name}
@@ -259,11 +270,11 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	case next == 0 && w.freeBagSlots(e) < 1:
 		a.Reason = "请留一个道具空位"
 	}
-	if e.floor == 1000 && b == 1 && sotPurchaseID(next) != "" && !w.hasItem(e, 13061) {
+	if b == 1 && sotPurchaseID(next) != "" && e.floor == sotShop(next).floor && !w.hasItem(e, sotShop(next).item) {
 		if w.sotReturnOffer(e).shop != nil {
 			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
 		} else {
-			a.Reason += "建议先备好回萨村的羽毛。"
+			a.Reason += "建议先备好回" + sotShop(next).village + "的羽毛。"
 		}
 	}
 	return a
@@ -290,7 +301,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	if f, ok := sotFlights[[2]int{b, next}]; ok && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
 		t.start.ConfirmItems = []int{2574 + next}
 	}
-	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6 || next == 7) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6 || next == 7 || next == 10) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
 		w.finishPlayerAssistTask(e, "stopped", "羽毛或检查石已变，请重新确认")
 		return
 	}
@@ -317,6 +328,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		// The flight is spent. A checkpoint or a return to the departure point must never
 		// carry authorization to use another feather.
 		t.start.ConfirmItems = []int{2574 + next}
+		if b == 1 && next == 10 {
+			w.finishPlayerAssistTask(e, "done", "已到渔村，保留检查石。刷新后可单独补购或选渔村到第十站。")
+			return
+		}
 		if b == 1 && next == 7 {
 			w.finishPlayerAssistTask(e, "done", "已回萨村，保留检查石。刷新后选萨村到第七站。")
 			return
@@ -410,9 +425,12 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.residentSOTSeventhWalk(e)
 	} else if b == 1 && (next == 8 || next == 9) {
 		walk = w.sotCaveWalk(e, next)
+	} else if b == 1 && next == 10 && w.sotFlightSlot(e, b, next) < 0 {
+		walk = w.sotAbuWalk(e)
 	}
-	if (bridge || walk.ID != "") && e.floor == 1000 {
-		if buy := w.sotReturnEntry(e); buy.ID != "" && (aiWaypoint{x: 93, y: 101}.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 93, y: 101}, 160)) > 0) {
+	if (bridge || walk.ID != "") && b == 1 && sotPurchaseID(next) != "" && e.floor == sotShop(next).floor {
+		goal := sotShop(next).goal
+		if buy := w.sotReturnEntry(e); buy.ID != "" && (goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) > 0) {
 			walk = buy
 		}
 	}
@@ -456,6 +474,7 @@ type sotFlight struct {
 }
 
 var sotFlights = map[[2]int]sotFlight{
+	{1, 10}: {"玛丽娜丝", 13062, 13042, 2000, 65, 58},
 	{1, 7}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
 	{1, 6}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
 	{1, 5}:  {"卡坦", 13070, 13050, 1400, 74, 104},
@@ -472,7 +491,7 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	if !ok {
 		return -1
 	}
-	if b == 1 && (next == 2 && !w.sotHotelExitReady() || next == 4 && !w.sotWellReady(e) || next == 5 && !w.sotFifthReady() || next == 6 && !w.sotMineReady(e) || next == 7 && !w.sotSeventhReady()) {
+	if b == 1 && (next == 2 && !w.sotHotelExitReady() || next == 4 && !w.sotWellReady(e) || next == 5 && !w.sotFifthReady() || next == 6 && !w.sotMineReady(e) || next == 7 && !w.sotSeventhReady() || next == 10 && !w.sotAbuReady(sotDMarina)) {
 		return -1
 	}
 	from := sotStops[b][next-1]
