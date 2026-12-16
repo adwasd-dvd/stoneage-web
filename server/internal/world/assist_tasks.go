@@ -572,9 +572,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			task.training.strictOrder = true
 			task.training.step = 0
 		}
-		// A verified checkpoint resumes in place. New late D walks must
+		// A verified checkpoint resumes in place. New C9 detours and late D walks must
 		// begin at their original departure.
-		if p := destination.program; p != nil && sotDWalkStep(p.ID) >= 11 && mode != assistSOTWalkResume && !w.sotDWalkStart(e, p.ID) {
+		if p := destination.program; p != nil && sotVerifiedWalk(p.ID) && mode != assistSOTWalkResume && !w.sotDWalkStart(e, p.ID) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "请从对应检查站、村庄或查罕胜利落点开始带路")
 		}
 		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil

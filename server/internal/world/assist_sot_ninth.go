@@ -106,3 +106,6 @@ func (w *World) sotCNinthBid(e *entity) proto.AssistScript {
 	}
 	return a
 }
+
+func sotCDetourRoute(id string) bool { return id == sotCKatan || id == sotCSa }
+func sotVerifiedWalk(id string) bool { return sotCDetourRoute(id) || sotDWalkStep(id) >= 11 }

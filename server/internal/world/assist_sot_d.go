@@ -56,7 +56,7 @@ func sotDWalkStep(id string) int {
 }
 
 func (w *World) sotDWalkAllowed(e *entity, id string) bool {
-	if id == sotCKatan || id == sotCSa {
+	if sotCDetourRoute(id) {
 		return sotCHolds(e, 9) && w.sotCDetourReady(id)
 	}
 	step := sotDWalkStep(id)

@@ -127,7 +127,7 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
 	// These legs require the quest bid's stone, location and battle checks.
-	if sotDWalkStep(program.ID) != 0 {
+	if sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()

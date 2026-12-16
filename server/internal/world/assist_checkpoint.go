@@ -84,7 +84,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			}
 			resume.RouteHash = assistPlanRouteHash(t.destination)
 		}
-		if _, ok := villageCrossings[id]; ok || sotDWalkStep(id) >= 11 {
+		if _, ok := villageCrossings[id]; ok || sotVerifiedWalk(id) {
 			resume.RouteHash = assistPlanRouteHash(task.training.destination)
 		}
 		if resume.Command.ConfirmGold {
@@ -300,7 +300,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			return
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
-	} else if sotDWalkStep(cp.Assist.Command.ID) >= 11 || sotDWalkStep(cp.Program) >= 11 {
+	} else if sotVerifiedWalk(cp.Assist.Command.ID) || sotVerifiedWalk(cp.Program) {
 		a := cp.Assist
 		d, ok := w.playerTrainingDestination(a.Command.ID)
 		if !ok || d.program == nil || d.script == nil || cp.Program != a.Command.ID || d.program.ID != cp.Program ||

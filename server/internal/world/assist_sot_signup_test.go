@@ -137,6 +137,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			wild := 0
 			clinic := false
 			freePetCare := false
+			abuSpend := 0
 			reloaded := map[int]bool{}
 			for i := 0; i < 24000; i++ {
 				now = now.Add(300 * time.Millisecond)
@@ -215,7 +216,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 							want, hotel, katan := 50000, 0, 0
 							switch mode {
 							case "flight", "trained", "reload":
-								want, hotel = 48000, 1
+								want, hotel = 48000-abuSpend, 1
 							case "katan":
 								want, katan = 48000, 1
 							}
@@ -232,7 +233,23 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 						w.advanceAssistTask(e, a)
 					}
 				}
+				// A hurt naturally trained resident may restock from the Abu
+				// merchant while waiting for recovery. Audit those purchases
+				// separately from the later feather order.
+				before := e.char.Gold
+				var bag inventory
+				audit := branch == 0 && mode == "trained" && stage == 7 && e.floor == 10007
+				if audit {
+					bag = *e.inv
+				}
 				w.stepAIResident(e)
+				if audit && before > e.char.Gold {
+					spent := before - e.char.Gold
+					if !checkSOTAbuSpend(w, e, bag, spent) {
+						t.Fatalf("unexplained Abu charge %d at %d,%d", spent, e.x, e.y)
+					}
+					abuSpend += spent
+				}
 				b, n := sotProgress(e)
 				if b != branch || n < stage || n > stage+1 {
 					t.Fatalf("stage %d -> %d", stage, n)
@@ -499,4 +516,23 @@ func TestSOTClinicQuote(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatal("clinic")
 	}
+}
+
+func checkSOTAbuSpend(w *World, e *entity, bag inventory, spent int) bool {
+	previous := &entity{inv: &bag}
+	for _, n := range w.floors[10007] {
+		if n.npc == nil || n.npc.Function != "ItemShop" || n.name != "阿布之泉的卖水人" || chebyshev(e, n) > 2 {
+			continue
+		}
+		total := 0
+		for _, g := range w.buyerShopGoods(e, n) {
+			if g.def != nil {
+				total += max(0, countItem(e, g.def.ID)-countItem(previous, g.def.ID)) * g.price
+			}
+		}
+		if total == spent {
+			return true
+		}
+	}
+	return false
 }

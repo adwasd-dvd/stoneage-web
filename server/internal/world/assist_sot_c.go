@@ -36,7 +36,7 @@ func (w *World) residentSOTCWalk(e *entity, step int) proto.AssistScript {
 // Some imported routes can also be started as standalone guides. Only
 // a resident that entered a C leg with that stone owes a C continuation.
 func sotCWalkStep(id string) int {
-	if id == sotCKatan || id == sotCSa {
+	if sotCDetourRoute(id) {
 		return 9
 	}
 	if id == "" {

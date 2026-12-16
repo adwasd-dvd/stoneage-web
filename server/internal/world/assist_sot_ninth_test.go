@@ -39,11 +39,45 @@ func TestSOTNinthOptions(t *testing.T) {
 				flushSaves(w)
 			}
 			const exchange = sotPrefix + "C-9"
+			interrupted := false
 			run := func(e *entity, cmd proto.AssistTaskControl) bool {
-				task, res := w.startAssistTask(e, cmd)
-				if task == nil {
-					t.Errorf("start %s %+v", cmd.ID, res)
-					return false
+				var task *playerAssistTask
+				if interrupted && cmd.ID == tc.route {
+					cp := e.assistOffer
+					if cp == nil || cp.Assist == nil || cp.Assist.RouteHash == "" || cp.Program != tc.route || e.floor != 100 {
+						t.Error("missing outdoor checkpoint")
+						return false
+					}
+					for _, badHash := range []bool{false, true} {
+						bad := *cp
+						cursor := *cp.Assist
+						bad.Assist = &cursor
+						if badHash {
+							cursor.RouteHash = "changed"
+						} else {
+							bad.X++
+						}
+						e.assistOffer = &bad
+						w.resumeAssistCheckpoint(e)
+						if e.assistTask != nil || e.assistOffer != nil {
+							t.Error("resumed stale detour")
+							return false
+						}
+					}
+					e.assistOffer = cp
+					w.resumeAssistCheckpoint(e)
+					task = e.assistTask
+					if task == nil {
+						t.Error("resume")
+						return false
+					}
+				} else {
+					var res any
+					task, res = w.startAssistTask(e, cmd)
+					if task == nil {
+						t.Errorf("start %s %+v", cmd.ID, res)
+						return false
+					}
 				}
 				now := w.now()
 				w.now = func() time.Time { return now }
@@ -51,6 +85,10 @@ func TestSOTNinthOptions(t *testing.T) {
 					now = now.Add(300 * time.Millisecond)
 					e.stepTokens = StepBurst
 					w.advanceAssistTask(e, task)
+					if cmd.ID == tc.route && !interrupted && e.floor == 100 && task.state == "running" {
+						interrupted = true
+						return true
+					}
 					if cmd.ID == sotCSa && task.state == "paused" && task.detail == katanBattle.prompt {
 						guard := w.blockingBridgeGuard(100, 472, 297)
 						if guard == nil {
@@ -145,6 +183,21 @@ func TestSOTNinthOptions(t *testing.T) {
 				if tc.route != "" && !run(e, proto.AssistTaskControl{ID: tc.route}) {
 					return
 				}
+			})
+			if t.Failed() {
+				return
+			}
+			if tc.route != "" {
+				if !interrupted {
+					t.Fatal("did not interrupt")
+				}
+				reload()
+			}
+			w.Do(func() {
+				e := w.players[id]
+				if interrupted && !run(e, proto.AssistTaskControl{ID: tc.route}) {
+					return
+				}
 				if !run(e, proto.AssistTaskControl{ID: exchange, ConfirmItems: []int{2583}}) {
 					return
 				}
@@ -164,5 +217,13 @@ func TestSOTNinthOptions(t *testing.T) {
 				t.Error("panic")
 			}
 		})
+	}
+}
+
+func TestSOTNinthPlan(t *testing.T) {
+	for _, route := range []string{sotCKatan, sotCSa} {
+		if gap := validateAssistPlanScript(route, nil, nil, 0); gap != "请单独启动萨岛 C 线第九站带路，到站答题换石后再选下一段" {
+			t.Errorf("unguarded chain %s: %s", route, gap)
+		}
 	}
 }

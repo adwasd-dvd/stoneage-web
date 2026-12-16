@@ -24,6 +24,9 @@ func (w *World) sotThievesExits() bool {
 // movement ticks. A failed or cancelled challenge stays south of the guard.
 func sotVictoryLanding(e *entity) bool { return e.floor == 10007 && e.x == 29 && e.y == 37 }
 func (w *World) sotDWalkStart(e *entity, id string) bool {
+	if sotCDetourRoute(id) {
+		return sotWalkForBid(w.sotCDetour(e).ID) == id
+	}
 	if sotDWalkStep(id) >= 12 {
 		return sotFinalStart(e, id) && w.sotDWalkAllowed(e, id)
 	}
