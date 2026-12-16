@@ -93,6 +93,12 @@ func TestEdenRadish(t *testing.T) {
 							return
 						}
 					}
+					checkReturn := func() {
+						row := w.radishEntry(e)
+						if !strings.Contains(row.Reason, "正在返回") || strings.Contains(row.Purpose+w.sigPreparation(e), "再挖") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") {
+							t.Errorf("active return: %+v", row)
+						}
+					}
 					resumed := false
 					for i := 0; i < 500 && task.state == "running"; i++ {
 						now = now.Add(time.Second)
@@ -104,6 +110,7 @@ func TestEdenRadish(t *testing.T) {
 						if ai {
 							w.stepResidentSharedAssist(e)
 						} else if !resumed && task.radishPicked {
+							checkReturn()
 							cp := w.assistTaskCheckpoint(e, task)
 							if cp == nil || cp.Step != 3 || cp.StepTitle != radishReturnTitle {
 								t.Error("return checkpoint missing")
@@ -141,6 +148,7 @@ func TestEdenRadish(t *testing.T) {
 								t.Error("did not resume return")
 								return
 							}
+							checkReturn()
 							resumed = true
 						}
 					}
@@ -595,8 +603,16 @@ func TestEdenRadishCatalogSpace(t *testing.T) {
 		e.setEventDone(81)
 		e.setEventNow(82)
 		e.setEventNow(83)
-		e.assistOffer = &scriptCheckpoint{Program: radishID, Step: 3}
+		e.assistOffer = &scriptCheckpoint{Program: radishID, Step: 3, StepTitle: "去挖"}
+		if !strings.Contains(e.assistOffer.prompt(), radishReturnTitle) || strings.Contains(e.assistOffer.prompt(), "去挖") {
+			t.Error("stale return title")
+		}
+		e.assistTask = &playerAssistTask{state: "running", radishPicked: true}
 		e.inv[data.EquipSlots] = w.newItem(g.Items[19702])
+		if row := w.radishEntry(e); !strings.Contains(row.Reason, "正在返回") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
+			t.Error("active ordinary return")
+		}
+		e.assistTask = nil
 		if row := w.radishEntry(e); strings.Contains(row.Purpose, "再挖") || !strings.Contains(row.Purpose, "保留背包中的白萝卜") || !strings.Contains(row.Reason, "继续") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
 			t.Error("ordinary carrot must stay until the return trip ends")
 		}

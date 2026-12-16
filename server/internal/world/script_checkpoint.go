@@ -103,8 +103,12 @@ func (cp *scriptCheckpoint) questChanged(e *entity) bool {
 
 func (cp *scriptCheckpoint) prompt() string {
 	text := fmt.Sprintf("上次的脚本「%s」停在第 %d 步", cp.Title, cp.Step)
-	if cp.StepTitle != "" {
-		text += "（" + cp.StepTitle + "）"
+	title := cp.StepTitle
+	if cp.Program == radishID && cp.Step == 3 {
+		title = radishReturnTitle
+	}
+	if title != "" {
+		text += "（" + title + "）"
 	}
 	return text + "，是否继续？"
 }

@@ -251,11 +251,7 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		return
 	}
 	e.assistOffer = cp
-	view := *cp
-	if view.Program == radishID && view.Step == 3 {
-		view.StepTitle = radishReturnTitle
-	}
-	detail := view.prompt()
+	detail := cp.prompt()
 	if cp.stalled() {
 		detail += fmt.Sprintf("（已连续中断 %d 次没有进展）", cp.Interruptions)
 	}

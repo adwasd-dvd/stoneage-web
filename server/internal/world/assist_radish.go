@@ -20,9 +20,13 @@ const (
 
 const radishReturnTitle = "保留白萝卜，返回园丁身边"
 
+func radishReturning(e *entity) bool {
+	return e.assistTask != nil && e.assistTask.radishPicked && e.assistTask.state == "running"
+}
+
 func (w *World) radishReturnPending(e *entity) bool {
 	cp := e.assistOffer
-	return cp != nil && cp.Program == radishID && cp.Step == 3 && w.hasWhiteRadish(e)
+	return (radishReturning(e) || (cp != nil && cp.Program == radishID && cp.Step == 3)) && w.hasWhiteRadish(e)
 }
 
 func (w *World) radishEntry(e *entity) proto.AssistScript {
@@ -32,7 +36,9 @@ func (w *World) radishEntry(e *entity) proto.AssistScript {
 		if w.radishReturnPending(e) {
 			progress = "已挖取 · 返程断点"
 			reason = "无需重挖，请在断点栏点「继续」返回园丁身边。"
-			if e.floor != 7000 || e.party != nil {
+			if radishReturning(e) {
+				progress, reason = "已挖取 · 正在返程", "正在返回园丁身边，请保留白萝卜。"
+			} else if e.floor != 7000 || e.party != nil {
 				reason = "请先携带白萝卜单人回到伊甸园（7000），再在断点栏点「继续」。"
 			}
 			return proto.AssistScript{ID: radishID, Reason: reason, Progress: progress, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
