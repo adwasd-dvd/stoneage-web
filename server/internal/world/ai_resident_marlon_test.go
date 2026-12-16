@@ -4,17 +4,21 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/store"
 )
 
-func TestMarlonRoundTrip(t *testing.T)          { replayMarlon(t, false, true) }
-func TestMarlonReloadBeforeHandIn(t *testing.T) { replayMarlon(t, true, true) }
-func TestMarlonOrdinaryCapture(t *testing.T)    { replayMarlon(t, false, false) }
-func replayMarlon(t *testing.T, interrupt, mercy bool) {
+func TestMarlonRoundTrip(t *testing.T)          { replayMarlon(t, "complete", true) }
+func TestMarlonReloadBeforeHandIn(t *testing.T) { replayMarlon(t, "interrupt", true) }
+func TestMarlonOrdinaryCapture(t *testing.T)    { replayMarlon(t, "complete", false) }
+func TestMarlonRejectedReward(t *testing.T)     { replayMarlon(t, "reject", true) }
+func replayMarlon(t *testing.T, mode string, mercy bool) {
+	interrupt := mode != "complete"
 	t.Helper()
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "marlon.db"))
@@ -112,6 +116,28 @@ func replayMarlon(t *testing.T, interrupt, mercy bool) {
 			gotBait = gotBait || w.hasItem(e, 2456)
 			caught = caught || r.marlon.caught != nil
 			if interrupt && caught && e.floor == 3412 {
+				if mode == "reject" {
+					n := w.residentActivityNPC(activities.Route{Floor: 3412, At: activities.Point{15, 15}, Action: "exchange", NPC: "jaruga/event/kikukuev"})
+					if n == nil {
+						t.Fatal("missing Marlon")
+					}
+					if chebyshev(e, n) > 1 {
+						continue
+					}
+					// Simulate a changed reward without touching shared game data.
+					def := *n.npc
+					def.Arg = strings.Replace(def.Arg, "2451,2452,2453,2454", "2454,2453,2452,2451", 1)
+					if def.Arg == n.npc.Arg {
+						t.Fatal("missing reward list")
+					}
+					n.npc = &def
+					pet := r.marlon.caught
+					w.stepMarlon(e)
+					if r.marlon != nil || a.goal != "对话未完成，暂停重试" || pet.FreeName != "" {
+						t.Errorf("rejected hand-in: %s, temporary name=%q", a.goal, pet.FreeName)
+					}
+					return // rely on the dialogue's own save
+				}
 				w.saveAIActor(e)
 				return
 			}
