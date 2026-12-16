@@ -1510,6 +1510,11 @@ func (w *World) charDetail(e *entity, s workStats) []string {
 
 // saveProgress 在后台保存等级与各项数值。
 func (w *World) saveProgress(e *entity) {
+	// The synchronous Marlon dialogue renames, removes and rewards in
+	// separate callbacks. visitMarlon saves once after all three finish.
+	if e.residentNPC != nil && e.residentNPC.marlon != nil {
+		return
+	}
 	if e.inTransmigration {
 		return
 	}

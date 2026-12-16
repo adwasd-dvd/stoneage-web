@@ -309,6 +309,16 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 		}
 	}
+	if (e.floor == 3400 || e.floor == 3412) && r.marlon == nil && w.marlonReady(e) {
+		value := 4.0
+		if w.hasItem(e, 2456) {
+			value += 1.5
+		}
+		if value > bestQuest.value {
+			bestQuestID = marlonQuest
+			bestQuest = residentChoice{"quest", "奇喀喀附近有马伦委托，捕获专用宠换属性葡萄", value}
+		}
+	}
 	if bestQuest.value > 0 {
 		choices = append(choices, bestQuest)
 	}

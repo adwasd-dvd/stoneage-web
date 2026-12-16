@@ -114,7 +114,7 @@ func (o exchangeOffer) safeResidentHandIn(p *entity) bool {
 		}
 		selected++
 		if pet != p.residentNPC.handIn || pet.Away || pet.Guard || pet.CommissionID != 0 || pet.EventPet ||
-			pet.Owner != 0 || pet.MailItem != nil || len(pet.Items) != 0 || pet.FreeName != "" || pet.AutoSwap ||
+			!residentHandInIdentity(p, pet, i) || pet.MailItem != nil || len(pet.Items) != 0 || pet.AutoSwap ||
 			pet.Trans != 0 || pet.Fused != 0 || pet.incubating() || i == p.pets.Ride || p.pets.Standby&(1<<i) != 0 {
 			return false
 		}
@@ -160,7 +160,7 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			continue
 		}
 		offer := currentExchangeOffer(p, n, k, b, group)
-		if !offer.safeResidentHandIn(p) {
+		if !offer.matchesMarlon(p, n, b) || !offer.safeResidentHandIn(p) {
 			p.refuseResidentNPC("任务交宠对象不明确或受到保护，已停止交付")
 			return
 		}
@@ -332,7 +332,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		k, b, evNo, group, ok = w.exSelect(p, n, st.key)
 		switch num {
 		case exAccThanks, exAccDone, exThanks, exStartPage, exEndStop, exCleanDone:
-			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group) || !st.offer.safeResidentHandIn(p)) {
+			if st.offer != nil && (!ok || *st.offer != currentExchangeOffer(p, n, k, b, group) || !st.offer.matchesMarlon(p, n, b) || !st.offer.safeResidentHandIn(p)) {
 				const msg = "任务条件已变化，请重新交谈。"
 				p.refuseResidentNPC(msg)
 				w.sysMsg(p, msg, colorYellow)

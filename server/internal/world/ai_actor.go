@@ -1111,7 +1111,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
-			if baby < 0 {
+			if baby < 0 && p.resident.marlon == nil {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
 					w.residentSeeksRebirthGuardian(e) && p.resident.script == nil {
 					for i, enemy := range ft.b.F {
@@ -1167,6 +1167,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 	}
 	defend := p.owner != nil && p.tactic == "defend"
+	tiger := -1
+	if adaptivePvE && p.resident.marlon != nil {
+		tiger = w.marlonEnemy(e)
+	}
+	protectTiger := tiger >= 0 && target == tiger
 	protectGoldBaby := false
 	// Recovery can take priority even after mercy has put the lone baby
 	// within capture range. Protect it independently of that HP threshold.
@@ -1185,10 +1190,13 @@ func (w *World) aiBattleCommands(e *entity) {
 	}
 	if player.Alive() && ft.cmd == nil {
 		command := battle.Command{Kind: battle.Attack, Target: target}
-		if defend || target < 0 || (player.HP*4 < player.MaxHP && p.role == "护卫") {
+		if protectTiger || defend || target < 0 || (player.HP*4 < player.MaxHP && p.role == "护卫") {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		escapeTravel := p.owner == nil && p.resident != nil && w.residentEscapesWildEncounter(e, ft)
+		if tiger >= 0 && baby != tiger {
+			escapeTravel = true
+		}
 		if pairWithdraws || withdrawFromTraining && !escapeTravel {
 			if ft.withdrawalLoadout == nil {
 				ft.withdrawalLoadout = ft.initialTrainingLoadout
@@ -1241,6 +1249,15 @@ func (w *World) aiBattleCommands(e *entity) {
 					if mercy := w.residentCaptureMercy(e, target); mercy != nil {
 						plannedMercy = mercy
 						command = battle.Command{Kind: battle.Guard, Target: -1}
+					} else if protectTiger {
+						// Avoid a second queued hit. Ordinary damage can still
+						// vary or crit, so leave a margin and reassess each turn.
+						foe := ft.b.F[target]
+						hit := ft.b.EstimateNormalHit(player, foe)
+						command = battle.Command{Kind: battle.Escape, Target: -1}
+						if e.pets.Ride < 0 && hit > 0 && 2*hit < foe.HP && ft.b.Turn < 12 {
+							command = battle.Command{Kind: battle.Attack, Target: target}
+						}
 					}
 				} else if baby < 0 {
 					if trial := w.residentBabyTrialCommand(e, player); trial != nil {
@@ -1273,11 +1290,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		trainee := p.resident != nil && p.resident.script != nil &&
 			p.resident.script.practice.selected != nil && w.petAt(e, ft.pet) == p.resident.script.practice.selected
 		// If the hunter kills the adult first, a queued ordinary attack
-		// would be redirected to the remaining gold hunt target.
+		// would be redirected to the remaining capture target.
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
-			p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch
-		if target < 0 || target == backup || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+			(p.resident.marlon != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
+		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

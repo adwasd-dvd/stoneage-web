@@ -476,6 +476,11 @@ func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing in
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
 			continue
 		}
+		// Marlon's bait is also a 5 HP recovery item. Reserve it for the
+		// capture while this resident is on the expedition.
+		if d.ID == 2456 && isResident(e) && e.aiActor.resident.marlon != nil {
+			continue
+		}
 		if key != "" && fieldMedicineKey(e.inv[slot], d, health) != key {
 			continue
 		}
