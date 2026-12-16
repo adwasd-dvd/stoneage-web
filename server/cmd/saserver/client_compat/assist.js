@@ -1371,8 +1371,10 @@ export class FieldAssist {
     if (id === "party" || id === "player") this.renderDetails();
   }
 
+  preparationSeq = 0;
+
   beginPreparation(id, message, route = "") {
-    const pending = { id, message, until: performance.now() + 8000, hub: route === "hub" };
+    const pending = { id, message, checkSeq: ++this.preparationSeq, until: performance.now() + 8000, hub: route === "hub" };
     this.checkingTarget = route ? null : pending;
     this.preparingRoute = route ? pending : null;
     this.message.textContent = message;
@@ -1393,13 +1395,13 @@ export class FieldAssist {
   checkTarget(chosen) {
     if (!this.host.requestCatalog) return this.prepareTarget(chosen);
     this.beginPreparation(chosen.id, "正在核对背包和任务进度…");
-    this.host.requestCatalog();
+    this.host.requestCatalog(this.checkingTarget.checkSeq);
   }
 
   prepareTarget(chosen) {
     if (chosen.gaps?.some((g) => g.kind === "return_hub") && this.host.planScripts) {
       this.beginPreparation(chosen.id, "正在核对回村方式和费用…", "hub");
-      this.host.planScripts({ action: "hub", parts: [chosen.id] });
+      this.host.planScripts({ action: "hub", parts: [chosen.id], checkSeq: this.preparingRoute.checkSeq });
       return;
     }
     if (chosen.fillItems?.length) return this.startNative(chosen, true);
@@ -1411,7 +1413,7 @@ export class FieldAssist {
     const text = preparationText(chosen);
     if (chosen.gaps?.some((g) => g.kind === "start") && this.host.planScripts) {
       this.beginPreparation(chosen.id, "正在查找能接到起点的路线…", "prepare");
-      this.host.planScripts({ action: "prepare", parts: [chosen.id] });
+      this.host.planScripts({ action: "prepare", parts: [chosen.id], checkSeq: this.preparingRoute.checkSeq });
       return;
     }
     alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
@@ -1545,8 +1547,9 @@ export class FieldAssist {
     this.host.planScripts({ parts, action: planId ? "confirm" : "preview", ...(planId ? { planId } : {}) });
   }
 
-  reportPlan({ parts, gap, preview, started }) {
+  reportPlan({ parts, gap, preview, started, checkSeq }) {
     this.expirePreparation();
+    if (checkSeq && this.preparingRoute?.checkSeq !== checkSeq) return;
     const trip = this.returningFor;
     if (trip && parts?.length === 1 && parts[0] === trip.target && preview?.id === trip.route) {
       if (!started) {
@@ -1556,7 +1559,7 @@ export class FieldAssist {
       return;
     }
     const search = this.preparingRoute;
-    if (search && parts?.at(-1) === search.id) {
+    if (search && checkSeq === search.checkSeq && parts?.at(-1) === search.id) {
       this.preparingRoute = null;
       const target = this.catalog.find((e) => e.id === search.id);
       if (!target || this.catalogID !== search.id || this.catalogSelect.value !== search.id ||
@@ -1602,10 +1605,9 @@ export class FieldAssist {
     this.renderPlan();
   }
 
-  setCatalog(entries, handoffs = []) {
-    this.expirePreparation(true);
-    const checking = this.checkingTarget;
-    this.checkingTarget = this.preparingRoute = null;
+  setCatalog(entries, handoffs = [], checkSeq) {
+    if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
+    if (!checkSeq && this.checkingTarget) return;
     this.catalog = entries;
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -1629,6 +1631,9 @@ export class FieldAssist {
     this.catalogCategory.value = groups.includes(category) ? category : "";
     this.updateFolders();
     this.renderCatalog();
+    this.expirePreparation(true);
+    const checking = this.checkingTarget;
+    this.checkingTarget = null;
     if (checking && this.page === "script" && !this.panel.hidden && !this.run && !this.serverTask) {
       this.message.textContent = "";
       const target = entries.find((e) => e.id === checking.id);
@@ -1843,7 +1848,7 @@ export class FieldAssist {
         }
       }
       this.show(message.title ? `${message.title} · ${message.detail}` : message.detail);
-      if (this.page === "script") this.host.requestCatalog?.();
+      if (this.page === "script") this.host.requestCatalog?.(this.checkingTarget?.checkSeq);
     }
     this.render();
   }

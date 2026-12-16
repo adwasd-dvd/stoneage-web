@@ -418,14 +418,16 @@ type AssistConfig struct {
 func (*AssistConfig) MsgType() string { return "AssistConfig" }
 
 type AssistPlanReq struct {
-	Parts  []string `json:"parts,omitempty"`
-	Action string   `json:"action,omitempty"`
-	PlanID string   `json:"planId,omitempty"`
+	Parts    []string `json:"parts,omitempty"`
+	Action   string   `json:"action,omitempty"`
+	PlanID   string   `json:"planId,omitempty"`
+	CheckSeq int      `json:"checkSeq,omitempty"`
 }
 
 func (*AssistPlanReq) MsgType() string { return "AssistPlanReq" }
 
 type AssistCatalogReq struct {
+	CheckSeq int `json:"checkSeq,omitempty"`
 }
 
 func (*AssistCatalogReq) MsgType() string { return "AssistCatalogReq" }
@@ -869,10 +871,11 @@ type Logout struct {
 func (*Logout) MsgType() string { return "Logout" }
 
 type AssistPlanResult struct {
-	Parts   []string     `json:"parts,omitempty"`
-	Preview AssistScript `json:"preview"`
-	Gap     string       `json:"gap,omitempty"`
-	Started bool         `json:"started,omitempty"`
+	Parts    []string     `json:"parts,omitempty"`
+	Preview  AssistScript `json:"preview"`
+	Gap      string       `json:"gap,omitempty"`
+	Started  bool         `json:"started,omitempty"`
+	CheckSeq int          `json:"checkSeq,omitempty"`
 }
 
 func (*AssistPlanResult) MsgType() string { return "AssistPlanResult" }
@@ -880,6 +883,7 @@ func (*AssistPlanResult) MsgType() string { return "AssistPlanResult" }
 type AssistCatalog struct {
 	Scripts  []AssistScript  `json:"scripts,omitempty"`
 	Handoffs []AssistHandoff `json:"handoffs,omitempty"`
+	CheckSeq int             `json:"checkSeq,omitempty"`
 }
 
 func (*AssistCatalog) MsgType() string { return "AssistCatalog" }
