@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/store"
 )
 
@@ -46,6 +47,7 @@ func TestKatanFishResident(t *testing.T) {
 			a := w.aiActors.profiles[aiCompanionProfiles]
 			e := w.placeAIActor(a, tc.floor, tc.x, tc.y)
 			prepareSharedAssistResident(w, e)
+			e.noenemy = 0 // Allow native encounters throughout the walk.
 			e.char.Level, e.char.Charm, e.char.Gold = 80, 90, 100000
 			e.char.Str, e.char.Vital, e.char.Dex, e.char.Tgh = 25, 70, 90, 60
 			e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -53,9 +55,17 @@ func TestKatanFishResident(t *testing.T) {
 			e.pets.Pets[1] = nil
 			e.setEventNow(35)
 			if tc.second {
-				w.addItem(e.inv, w.newItem(g.Items[2607]))
+				ring := w.newItem(g.Items[2607])
+				slot := data.EquipSlot(g.Items[2607].Type)
+				if slot < 0 {
+					t.Fatal("missing ring")
+				}
+				e.inv[slot] = ring
+				if !residentReservesQuestItem(e, 2607) || !w.packResidentQuestEquipment(e) || !w.exItemCheck(e, 2607, exEq) {
+					t.Fatal("equipped receipt was not packed")
+				}
 			}
-			if tc.floor == 3400 {
+			if tc.floor == 3400 && tc.second {
 				w.addItem(e.inv, w.newItem(g.Items[13066]))
 			}
 			now := w.now()
@@ -71,6 +81,15 @@ func TestKatanFishResident(t *testing.T) {
 			}
 			// A name alone is not a match. Conversely a renamed match in
 			// storage or the active slot must suppress duplicate hunting.
+			e.pets.Pets[2] = &Pet{TempNo: tc.temp, Owner: e.char.ID, Level: 25, HP: 10}
+			if !w.residentPetSaleProtected(e, 2) || w.residentFusionSpare(e, 2) {
+				t.Fatal("eligible fish offered for disposal")
+			}
+			e.pets.Pets[2].Level = 26
+			if w.residentPetSaleProtected(e, 2) {
+				t.Fatal("overlevel fish is not accepted by Katan")
+			}
+			e.pets.Pets[2] = nil
 			spare := &Pet{TempNo: tc.temp, FreeName: "留用"}
 			e.pets.Pool = append(e.pets.Pool, spare)
 			if w.katanTarget(e, p) != nil {
@@ -96,10 +115,33 @@ func TestKatanFishResident(t *testing.T) {
 			if selected.Script == "" {
 				t.Fatal("fish not eligible in normal ranking")
 			}
-			if !w.runResidentScoredAction(e, selected) || r.script == nil {
+			if !w.runResidentScoredAction(e, selected) {
+				t.Fatal("refused scored action")
+			}
+			if tc.floor == 3400 && !tc.second {
+				if p.ID != airlineFishPrepared || r.sharedAssist == nil {
+					t.Fatalf("missing preparation %s", p.ID)
+				}
+				runResidentSupply(t, w, e)
+				now = w.now()
+				w.now = func() time.Time { return now }
+				for range 30 {
+					if r.afterSupply == nil {
+						break
+					}
+					now = now.Add(500 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.stepAIResident(e)
+				}
+				if w.countItem(e, 13066) != 1 || e.char.Gold != 98000 {
+					t.Fatalf("supply %d %d", w.countItem(e, 13066), e.char.Gold)
+				}
+			}
+			if r.script == nil {
 				t.Fatalf("did not start %s goal=%s why=%s", p.ID, a.goal, w.arrivalTargetDeparture(e, k.arrivalTarget))
 			}
 			run := r.script
+			travel := 0
 			if residentScriptCheckpointable(run) {
 				t.Error("an old selection must not authorize a later catch")
 			}
@@ -112,6 +154,9 @@ func TestKatanFishResident(t *testing.T) {
 				e.stepTokens = StepBurst
 				if e.fight != nil {
 					ft := e.fight
+					if run.arrival == nil && ft.b.Turn == 0 {
+						travel++
+					}
 					if !checked && run.arrival != nil {
 						checked = true
 						if !w.katanHuntValid(e, run) {
@@ -139,13 +184,10 @@ func TestKatanFishResident(t *testing.T) {
 					}
 					w.resolveTurn(ft.room)
 				} else {
-					if k.at(e) {
-						e.noenemy = 0
-					}
-					w.stepResidentScript(e)
+					w.stepAIResident(e)
 				}
 			}
-			t.Log(p.ID, e.floor, e.x, e.y, run.huntBattles, run.huntSightings, run.huntAttempts, run.huntCaught, a.goal)
+			t.Log("travel battles", travel, p.ID, e.floor, e.x, e.y, run.huntBattles, run.huntSightings, run.huntAttempts, run.huntCaught, a.goal)
 			if !checked || r.script != nil || !run.huntCaught || run.huntAttempts < 1 || e.pets.freeCount() != PetSlots-1 || w.katanTarget(e, p) != nil {
 				t.Fatalf("catch failed, remaining slots %d", e.pets.freeCount())
 			}
@@ -169,6 +211,14 @@ func TestKatanFishResident(t *testing.T) {
 			}
 			for _, pet := range e.pets.Pets {
 				if pet != nil && pet.TempNo == tc.temp && pet.GetLevel >= k.low && pet.GetLevel <= k.high {
+					// A newly captured fish often fills slot zero, which has its own
+					// protection. Verify the quest guard in an ordinary slot too.
+					probe, roster := *e, *e.pets
+					probe.pets = &roster
+					roster.Pets[2] = pet
+					if !next.residentPetSaleProtected(&probe, 2) || next.residentFusionSpare(&probe, 2) {
+						t.Error("lost protection on reload")
+					}
 					t.Log("reloaded", pet.Name, pet.Level)
 					return
 				}
@@ -188,7 +238,20 @@ func TestKatanFishRequest(t *testing.T) {
 	w.Do(func() {
 		e := contractTestResident(t, w, 100, n.x+1, n.y)
 		prepareSharedAssistResident(w, e)
-		w.placeOnFloor(e, 100, n.x+1, n.y, 2)
+		// Start several steps away, as the NPC may spawn anywhere in the strip.
+		for _, d := range MOVE {
+			x, y := n.x+4*d[0], n.y+4*d[1]
+			if w.game.Tiles.Walkable(w.game.Floors[100], x, y) && !npcStandsAt(w, 100, x, y) {
+				w.placeOnFloor(e, 100, x, y, 2)
+				if w.residentScriptStartDistance(e, aiWaypoint{x: n.x, y: n.y, radius: 1}) >= 0 {
+					break
+				}
+			}
+		}
+		if max(abs(e.x-n.x), abs(e.y-n.y)) <= 1 {
+			t.Error("not testing approach")
+			return
+		}
 		e.char.Level, e.char.Charm = 80, 90
 		w.aiActors.adaptiveTraining = true
 		w.Rules.EncounterRate = 1
@@ -205,7 +268,20 @@ func TestKatanFishRequest(t *testing.T) {
 			if bid.Quest != katanFishQuest {
 				continue
 			}
-			if !w.runResidentScoredAction(e, bid) || !e.eventNow(35) || e.window != nil || e.residentNPC != nil || w.stepKatanRequest(e) || !e.eventNow(35) {
+			now, clock := w.now(), w.now
+			w.now = func() time.Time { return now }
+			defer func() { w.now = clock }()
+			for range 40 {
+				if e.eventNow(35) {
+					break
+				}
+				now = now.Add(500 * time.Millisecond)
+				e.stepTokens = StepBurst
+				if !w.runResidentScoredAction(e, bid) {
+					break
+				}
+			}
+			if !e.eventNow(35) || e.window != nil || e.residentNPC != nil || w.stepKatanRequest(e) || !e.eventNow(35) {
 				t.Error("did not accept exactly once")
 			}
 			return

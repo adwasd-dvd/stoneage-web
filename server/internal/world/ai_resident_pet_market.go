@@ -79,6 +79,11 @@ func (w *World) residentPetRoleUsable(e *entity, p *Pet) int {
 }
 
 func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
+	// Keep both pairs through practice and until the collector's last
+	// exchange. This guard is also used for fusion and storage candidates.
+	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.TempNo >= 221 && p.TempNo <= 224 && p.Level <= 25 && e.eventNow(35) && !e.eventDone(35) {
+		return true
+	}
 	if p := e.pets.Pets[slot]; isResident(e) && p != nil && p.TempNo == 558 && w.hasItem(e, 2596) {
 		return true
 	}

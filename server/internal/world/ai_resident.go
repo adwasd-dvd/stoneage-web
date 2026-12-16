@@ -1139,6 +1139,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			objective := ""
 			fish := w.katanTarget(e, program)
 			if fish != nil {
+				if w.game.Battle == nil {
+					return false
+				}
+				if area := w.game.Battle.AreaAt(fish.floor, fish.x, fish.y); area == nil || area.Index != fish.area {
+					return false
+				}
 				if why := w.arrivalTargetDeparture(e, fish.arrivalTarget); why != "" {
 					w.blockResidentWork(e, "script:"+program.ID, residentBlockPetWeak, why, residentWorkNeed{})
 					return false

@@ -73,6 +73,10 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 }
 
 func residentReservesQuestItem(e *entity, item int) bool {
+	// Katan's second exchange reads the bag, not equipped rings.
+	if item == 2607 && e.eventNow(35) && !e.eventDone(35) {
+		return true
+	}
 	if item == 2603 || antelopeReserved(e, item) || mengReserved(e, item) || mineReserved(item) || cedarReserved(item) || dragonReserved(item) || gemReserved(item) || compassGem(item) || sadonReserved(e, item) {
 		return true
 	}
