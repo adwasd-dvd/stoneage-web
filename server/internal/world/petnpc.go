@@ -183,7 +183,13 @@ func (w *World) exGetPet(p *entity, spec string, mode int) bool {
 	w.addPet(p, pet)
 	w.recordResidentPetAcquisition(p, pet, "NPC 领宠", "领取 "+pet.Name)
 	w.sysMsg(p, "拿到"+pet.Name+"。", colorWhite)
-	w.petsChanged(p)
+	if mode == 1 {
+		// exAcceptDel still holds the proof item. Its final itemsChanged
+		// persists the pet together with the payment and remaining rewards.
+		w.publishPets(p)
+	} else {
+		w.petsChanged(p)
+	}
 	return true
 }
 
