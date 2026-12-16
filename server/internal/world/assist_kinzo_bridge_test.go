@@ -170,7 +170,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			if step.Floor == 200 {
 				want++
 			}
-			if task.state != "paused" || task.reason != assistReasonUser || task.training.step != want || player.fight != nil || player.inv[slot] == nil {
+			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != want || player.fight != nil || player.inv[slot] == nil {
 				t.Errorf("%s slot %d expected manual pause at %d, got %s at %d", p.ID, slot, want, task.state, task.training.step)
 			}
 			player.assistTask = nil
@@ -184,7 +184,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			}
 		}
 		if slot == data.EquipSlots {
-			if task.state != "paused" || task.reason != assistReasonUser || task.training.step != index+1 || player.fight != nil || player.window != nil || (activities.Point{player.x, player.y}) != at {
+			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != index+1 || player.fight != nil || player.window != nil || (activities.Point{player.x, player.y}) != at {
 				t.Errorf("%s unequipped player did not stop at equipment gate", p.ID)
 			}
 			player.assistTask = nil
@@ -194,7 +194,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			run := resident.aiActor.resident.script
 			run.pc, run.acted = pc, true
 			w.stepResidentScript(resident)
-			if run.pc != pc+1 || run.retryReason != "脚本要求在中途暂停并等待额外准备" || run.retries != 1 || resident.fight != nil || resident.window != nil || resident.inv[slot] != item || (activities.Point{resident.x, resident.y}) != at {
+			if resident.aiActor.resident.script != run || !run.retry.After(*now) || run.pc != pc+1 || run.retryReason != "脚本要求在中途暂停并等待额外准备" || run.retries != 1 || resident.fight != nil || resident.window != nil || resident.inv[slot] != item || (activities.Point{resident.x, resident.y}) != at {
 				t.Errorf("%s resident missing equipment: pc=%d retry=%d reason=%q", p.ID, run.pc, run.retries, run.retryReason)
 			}
 			if resident.aiActor.resident.script != nil {
@@ -214,7 +214,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 				// must fail rather than silently skipping the manual handoff.
 				e.aiActor.resident.script.acted = true
 			}
-			for range 40 {
+			for tick := range 40 {
 				*now = now.Add(time.Second)
 				e.stepTokens = StepBurst
 				if e == player {
@@ -227,6 +227,9 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 						break
 					}
 					w.stepResidentScript(e)
+					if run := e.aiActor.resident.script; tick == 0 && (run == nil || run.pc <= pc+1 || run.retries != 0 || run.retry.After(*now)) {
+						t.Errorf("%s slot %d equipped resident failed to bypass pause", p.ID, slot)
+					}
 				}
 				if (activities.Point{e.x, e.y}) == to || e.fight != nil || e.window != nil {
 					break
