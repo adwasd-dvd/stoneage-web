@@ -1208,7 +1208,7 @@ func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination
 	}
 	// On the far side of the first seal portal the entrance is on the
 	// same floor, but unreachable. Re-anchor on a reachable step below.
-	if steps[0].Floor == e.floor && e.floor != fishingOutskirts && e.floor != d.floor && script.ID != sealEntrance {
+	if steps[0].Floor == e.floor && e.floor != fishingOutskirts && e.floor != d.floor && script.ID != sealEntrance && script.ID != sealReturn && script.ID != sealDescent && !slices.Contains(sealClimbs[:], script.ID) {
 		return steps[0], 0, true
 	}
 	best, distance := -1, 110

@@ -87,11 +87,19 @@ func (w *World) withSealRoutes(programs []*activities.Script) []*activities.Scri
 			{34, 20, 30618}, {7, 42, 30618}, {7, 23, 30618}, {43, 10, 30615}, {25, 22, 30614}, {7, 42, 30614}, {19, 22, 30614}, {43, 30, 30611},
 		})
 	}
-	if !up {
-		var exits []exit
-		for _, f := range []int{30611, 30615} {
-			exits = append(exits, exit{7, 23, f}, exit{44, 4, f + 1}, exit{16, 25, f + 1}, exit{40, 14, f + 2}, exit{26, 29, f + 2}, exit{35, 41, f + 3}, exit{43, 20, f + 3}, exit{43, 40, f + 4})
+	var exits []exit
+	for _, f := range []int{30611, 30615} {
+		exits = append(exits, exit{7, 23, f}, exit{44, 4, f + 1}, exit{16, 25, f + 1}, exit{40, 14, f + 2}, exit{26, 29, f + 2}, exit{35, 41, f + 3}, exit{43, 20, f + 3}, exit{43, 40, f + 4})
+	}
+	for i, id := range sealClimbs {
+		if slices.ContainsFunc(programs, func(p *activities.Script) bool { return p.ID == id || slices.Contains(p.Aliases, id) }) {
+			continue
 		}
+		end := []activities.Point{{25, 25}, {24, 23}, {28, 25}}[i]
+		title := []string{"二层 · 水原石与水之宝石", "三层 · 火原石与火之宝石", "四层 · 风原石与风之宝石"}[i]
+		add(id, "封印之间 · "+title, "从材料区一层向上走，到站后原地遇敌。", first, activities.ContractPlace{Floor: 30612 + i, Anchor: end}, exits[:2*i+2])
+	}
+	if !up {
 		add(sealReturn, "封印之间 · 材料区一层返回精灵王大厅", "从一层（30611）返回大厅（30619），到站后自行换装备或挑战黑暗精灵王。", first, hall, exits)
 	}
 	return programs
