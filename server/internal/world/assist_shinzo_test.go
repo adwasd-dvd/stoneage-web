@@ -258,6 +258,12 @@ func TestShinzoHelperExit(t *testing.T) {
 				if !strings.Contains(entry.Purpose, "帮打") || strings.Contains(entry.Purpose, "接委托") {
 					t.Errorf("helper hint: %s", entry.Purpose)
 				}
+				e.setEventNow(69)
+				w.describeShinzo(e, &entry)
+				if !strings.Contains(entry.Purpose, "帮打") || !strings.Contains(entry.Purpose, "⑦") {
+					t.Errorf("helper with quest: %s", entry.Purpose)
+				}
+				setFlag(&e.char.NowEvents, 69, false)
 				gold, bag = e.char.Gold, e.inv.String()
 				w.Rules.EncounterRate = 0
 			})

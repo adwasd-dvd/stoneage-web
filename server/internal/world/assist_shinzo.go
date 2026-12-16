@@ -151,7 +151,7 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		if w.countItem(e, 19623) == 0 && w.countItem(e, 19622) > 0 {
 			hint = "还没有黑玉，先在这里与蛙王对话，用金珠换黑玉。"
 		}
-		if e.floor == 30607 && !e.eventNow(69) && w.countItem(e, 19623) == 0 && w.countItem(e, 19622) == 0 {
+		if e.floor == 30607 && w.countItem(e, 19623) == 0 && w.countItem(e, 19622) == 0 {
 			hint = "帮打者无需换玉。走到新藏处后可用⑦步行出洞。"
 		}
 	case shinzoExit:
@@ -164,7 +164,7 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		}
 	case shinzoReturn:
 		title, hint = "备用 · 从地图 30605 返回新藏处", "带黑玉找新藏（47,23）对话。"
-		if !e.eventNow(69) && w.countItem(e, 19623) == 0 {
+		if w.countItem(e, 19622) == 0 && w.countItem(e, 19623) == 0 {
 			if e.floor != 30605 {
 				hint = "帮打者可从战前地图走回新藏处，再选⑦出洞。"
 			} else {
