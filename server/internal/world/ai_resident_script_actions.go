@@ -94,7 +94,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 			// External movement or a cursor change cannot earn model credit.
 			if run.residentScriptFrame == run.retryFrame && q.plan.Map == e.floor &&
 				q.plan.Checkpoint.Target == point && q.from == (assistRoutePoint{e.floor, e.x, e.y}) {
-				q.stats.Advanced++
+				q.recordAdvance()
 				run.help = nil
 			} else {
 				run.handBackInterpreterHelp()
@@ -130,7 +130,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 	advanceExit := func() {
 		if q := run.help; q != nil && q.choice == "walking" {
 			if q.plan.Checkpoint.TargetFloor != 0 && q.plan.landing == (assistRoutePoint{e.floor, e.x, e.y}) {
-				q.stats.Advanced++
+				q.recordAdvance()
 				run.help = nil
 			} else {
 				w.finishResidentScript(e, "入口实际落点变化，请重新核对路线", false)

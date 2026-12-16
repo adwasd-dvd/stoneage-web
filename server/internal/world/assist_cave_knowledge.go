@@ -83,11 +83,10 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			step, _ = w.playerActivityStep(e, p)
 		}
 		// The campaign fallback can describe only the missing ticket, with
-		// neither a task title nor a route until the ticket is actually held.
+		// the route retained for retries but no executable task title.
 		if step.Task == "" && step.Lack != nil && step.Lack.Name == "feather:3400" {
 			step.Task = "准备前往奇喀喀村的精灵羽毛"
 			step.Phase = "travel"
-			step.Target = activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}
 		}
 		if step.Task == "" {
 			k.Next = "核对当前地图和任务入口"

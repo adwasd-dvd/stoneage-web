@@ -117,8 +117,28 @@ func TestImportedQuestGuideModelInput(t *testing.T) {
 		}
 	})
 	facts := nextScriptHelpFacts(t, m)
+	w.Do(func() {
+		if w.aiActors.scriptHelp.Resident.Guide != (scriptGuideUsage{Requested: 1}) || w.aiActors.scriptHelp.Player.Guide != (scriptGuideUsage{}) {
+			t.Errorf("unexpected guide accounting %+v", w.aiActors.scriptHelp)
+		}
+	})
 	m.reply <- "keep"
 	if facts.QuestKnowledge == nil || facts.QuestKnowledge.Dark == nil || facts.Checkpoint.Script != "helper" || !slices.Equal(facts.Options, []string{"keep", "check"}) {
 		t.Errorf("unexpected child diagnosis %+v", facts)
+	}
+}
+
+func TestQuestGuideProgressAccounting(t *testing.T) {
+	var stats ScriptHelpStats
+	for _, k := range []*questKnowledge{nil, {}, {PastExchange: true}} {
+		q := &assistHelpRequest{stats: &stats}
+		q.plan.QuestKnowledge = k
+		q.recordRequest()
+		s := assistHelpState{progress: q}
+		s.advance()
+		s.advance()
+	}
+	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{Requested: 2, Advanced: 2, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
+		t.Fatalf("unexpected totals %+v", stats)
 	}
 }

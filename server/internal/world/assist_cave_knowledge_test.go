@@ -150,7 +150,7 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 			t.Error("expected missing Ruri ticket")
 			return
 		}
-		w.pausePlayerAssistForItem(e, *step.Lack, step.Blocked)
+		w.stepPlayerNativeActivity(e, task, step)
 		if task.gap == nil || task.reason != assistReasonMissingItem {
 			t.Error("expected native item pause")
 			return
@@ -175,6 +175,19 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 		spare.QuestKnowledge.PastExchange = true
 		if ready.Have != 1 || spare.Have != 2 || !slices.Contains(ready.Options, "retry") || !ready.matches(spare) || spare.QuestKnowledge.Caves.Feathers[0].Have != 2 || !spare.QuestKnowledge.PastExchange {
 			t.Error("surplus or new evidence changed a valid retry or mutated the snapshot")
+		}
+		if ready.Checkpoint.TargetFloor != 3400 || ready.Checkpoint.Action != caveDepartureFeather {
+			t.Fatalf("missing destination in original checkpoint %+v", ready.Checkpoint)
+		}
+		var stats ScriptHelpStats
+		q := &assistHelpRequest{stats: &stats, plan: ready}
+		q.recordRequest()
+		task.confirmCaveFeather = true
+		task.help.progress = q
+		task.state = "running"
+		w.stepPlayerNativeActivity(e, task, w.playerCaveCampaignStep(e, task.plan))
+		if e.floor != 3400 || stats.Advanced != 1 || stats.Guide.Advanced != 1 {
+			t.Fatalf("landing floor=%d progress=%+v", e.floor, stats)
 		}
 		spare.FillGold++
 		if ready.matches(spare) {
