@@ -3743,6 +3743,39 @@ test("Meng cave confirms feathers and stones plus a separate purchase, retaining
   assert.equal(prompts.length, 5);
 });
 
+test("dream trip keeps handoffs and asks before one delivery", t => {
+  const row = { id: "quest:dream-trip", title: "梦幻洞窟", native: true, category: "任务", materialIDs: [2603], materials: ["第1次送信的先见之光"] };
+  const ids = ["quest:dream-light", "quest:dream-deliver-1", "s2-dde9cbd97260-day874", "s2-a92af8604141-maze874"];
+  const group = taskChoices([row,...ids.map(id => ({ ...row, id }))]).find(g => g.title === row.title);
+  assert.equal(group.target, row.id);
+  assert.ok(ids.every(id => group.choices.has(id)));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = c => sent.push(c);
+  let accepted = false;
+  const prompts = withConfirm(t, () => accepted);
+  assist.startNative(row);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /卡卡金宝.*先见之光.*多件.*一趟.*登出.*魅力/);
+  accepted = true;
+  assist.startNative(row);
+  assert.deepEqual(sent.map(c => [c.id,c.confirmItems]), [[row.id,[2603]]]);
+});
+
+test("Dream guard auto attacks require the server signal and a running cave task", () => {
+  const { assist } = harness();
+  const event = { event: true, assistTraining: true };
+  assist.serverTask = { id: "quest:dream-trip", state: "running" };
+  assert.equal(assist.battleOptions(event).train, true);
+  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
+    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
+  }
+  assist.serverTask.state = "paused";
+  assert.ok(!assist.battleOptions(event).train);
+  assist.serverTask = { id: "quest:cedar-bracelet", state: "running" };
+  assert.ok(!assist.battleOptions(event).train);
+});
+
 test("Meng guard auto attacks require the server signal and a running cave task", () => {
   const { assist } = harness();
   const event = { event: true, assistTraining: true };
@@ -3830,7 +3863,7 @@ test("Cedar bracelet spends a permit only with separate consent", t => {
 });
 
 test("1.82 folder distinguishes the permit hand-in and native goals from walks", () => {
-  const ids = ["quest:golden-antelope", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
+  const ids = ["quest:dream-trip", "quest:golden-antelope", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
     "quest:garuna-bon", "quest:ranch-blue", "quest:sadon", "quest:jan-family", "quest:goaya-mail"];
   const rows = [...ids, "dragon-flute", "quest:compass-prize"].map(id =>
     ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));

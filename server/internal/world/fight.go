@@ -379,6 +379,9 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 	if t := m.assistTask; msg.Event && !msg.Pvp && t != nil && t.state == "running" && t.meng != nil && t.meng.guard != nil && t.meng.guard == m.fight.room.npc {
 		msg.AssistTraining = true
 	}
+	if t := m.assistTask; msg.Event && !msg.Pvp && t != nil && t.state == "running" && t.dream != nil && t.dream.guard != nil && t.dream.guard == m.fight.room.npc {
+		msg.AssistTraining = true
+	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
 		if f != nil && !f.Escaped && !f.Flown {
@@ -1063,6 +1066,10 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
+	if t := e.assistTask; t != nil && t.dream != nil && t.dream.guard != nil && t.dream.guard == ft.room.npc {
+		t.dream.guard = nil
+		t.dream.passed = res.Result == "win"
+	}
 	if t := e.assistTask; t != nil && t.meng != nil && t.meng.guard != nil && t.meng.guard == ft.room.npc {
 		t.meng.guard = nil
 		if res.Result == "win" {

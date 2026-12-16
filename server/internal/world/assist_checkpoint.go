@@ -46,6 +46,17 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == dreamTripID:
+		a, event := w.dreamTripEntry(e)
+		if task.dream == nil || a.Reason != "" || event != task.dream.event || task.dream.hasLight != w.hasItem(e, 2603) {
+			return nil
+		}
+		resume.RouteHash = w.dreamCheckpoint(e, event)
+		// World.leave saves this checkpoint before removing temporary items.
+		if task.dream.hasLight && w.game.Items[2603] != nil && w.game.Items[2603].DropAtLogout {
+			resume.RouteHash = fmt.Sprintf("dream:%d/%t/0", event, e.eventNow(event))
+		}
+		stepTitle = a.Steps[0]
 	case id == antelopeID:
 		a := w.antelopeCatalog(e)
 		if !w.antelopeMatches(e, task.gems) || a.Reason != "" || a.GoldBudget != task.goldRemaining || !slices.Equal(antelopeItems(task.gems.legs), a.MaterialIDs) {
@@ -372,6 +383,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == dreamTripID || cp.Assist.Command.ID == dreamTripID {
+		a, event := w.dreamTripEntry(e)
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || a.Reason != "" || cp.Assist.RouteHash != w.dreamCheckpoint(e, event) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认梦幻洞窟委托与先见之光"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == antelopeID || cp.Assist.Command.ID == antelopeID {
 		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.antelopeHash(e) {
 			clear()
