@@ -10,8 +10,9 @@ import (
 )
 
 type ledgerPlannerTestModel struct {
-	input chan actorObservation
-	reply string
+	input   chan actorObservation
+	reply   string
+	release <-chan struct{}
 }
 
 func (m ledgerPlannerTestModel) Reply(_ context.Context, prompt, input string) (string, error) {
@@ -21,6 +22,9 @@ func (m ledgerPlannerTestModel) Reply(_ context.Context, prompt, input string) (
 			return "", err
 		}
 		m.input <- observation
+		if m.release != nil {
+			<-m.release
+		}
 	}
 	return m.reply, nil
 }
@@ -100,13 +104,18 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "wish", "blocked_wish", "illegal", "deadline", "moved", "lost_budget", "new_intent", "blocked", "assist"} {
+	for _, name := range []string{"dispatch", "wish", "blocked_wish", "illegal", "deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
 			var now *time.Time
 			const action = "action/team//"
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + action + `"}`}
+			release := make(chan struct{}, 1)
+			if name == "pending_move" {
+				model.release = release
+				defer close(release)
+			}
 			if name == "illegal" {
 				model.reply = `{"goal":"action/exchange//","reason":"arbitrary instructions"}`
 			} else if name == "wish" || name == "blocked_wish" {
@@ -153,6 +162,23 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				t.Fatal("the initial event did not call the model")
 			}
 
+			if name == "pending_move" {
+				w.Do(func() {
+					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+					w.stepResidentLedgerPlanner(e)
+				})
+				release <- struct{}{}
+				waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+				w.Do(func() {
+					w.stepResidentLedgerPlanner(e)
+					s := w.aiActors.workLedgerStats.Model
+					if s.Stale != 1 || s.StaleBeforeCallback != (ledgerStaleReasons{Floor: 1}) ||
+						s.StaleAfterCallback != (ledgerStaleReasons{}) || s.Dispatched != 0 || e.party != nil {
+						t.Errorf("late callback counted twice or dispatched: %+v", s)
+					}
+				})
+				return
+			}
 			waitActorCondition(t, w, func() bool {
 				q := e.aiActor.resident.workLedger.planner.pending
 				return q != nil && q.replied
@@ -166,6 +192,13 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 				case "lost_budget", "blocked_wish":
 					e.char.Gold = 0
+				case "event":
+					r.workLedger.planner.queue(ledgerPlanBlocked, w.now())
+					e.char.Level++ // also changed, but the pending event wins
+				case "level":
+					e.char.Level++
+				case "goal":
+					r.workLedger.planner.pending.goal.Goal = "train"
 				case "new_intent":
 					r.intent.Until = r.intent.Until.Add(time.Second)
 				case "blocked":
@@ -176,6 +209,13 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				w.stepResidentLedgerPlanner(e)
 				w.stepResidentLedgerPlanner(e) // consumed reply cannot dispatch twice
 				s := w.aiActors.workLedgerStats.Model
+				want := map[string]ledgerStaleReasons{
+					"level": {Life: 1}, "goal": {Goal: 1}, "moved": {Floor: 1}, "new_intent": {IntentUntil: 1}, "assist": {Busy: 1},
+					"event": {Event: 1}, "blocked": {Action: 1}, "lost_budget": {Action: 1}, "blocked_wish": {Wish: 1},
+				}
+				if s.StaleBeforeCallback != (ledgerStaleReasons{}) || s.StaleAfterCallback != want[name] {
+					t.Errorf("unexpected stale reasons: before=%+v after=%+v", s.StaleBeforeCallback, s.StaleAfterCallback)
+				}
 				if name == "blocked_wish" && (s.Wishes != 0 || r.workLedger.wishWeight("helper") != 35 || r.workLedger.planner.wish != "") {
 					t.Error("unavailable wish changed ledger during blocked reply")
 				}

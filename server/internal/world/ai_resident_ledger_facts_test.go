@@ -9,7 +9,7 @@ import (
 )
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
-	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "short_after_dispatch", "gap_closed"} {
+	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "short_after_dispatch", "gap_closed", "need_cleared"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
 			failAfterDispatch := scenario == "full_bag_after_dispatch" || scenario == "short_after_dispatch"
@@ -75,6 +75,9 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				if scenario == "full_bag_after_quote" {
 					fillBag()
 				}
+				if scenario == "need_cleared" {
+					b.NeedCount = 0
+				}
 				if scenario == "gap_closed" {
 					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fact.ItemID])
 				}
@@ -83,7 +86,11 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
 				if scenario != "buy" && !failAfterDispatch {
 					stats := w.aiActors.workLedgerStats.Model
-					if acted || r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag || stats.Stale != 1 || stats.Dispatched != 0 {
+					wantReason := ledgerStaleReasons{SupplyQuote: 1}
+					if scenario == "need_cleared" {
+						wantReason = ledgerStaleReasons{SupplyNeed: 1}
+					}
+					if acted || r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag || stats.Stale != 1 || stats.StaleAfterCallback != wantReason || stats.Dispatched != 0 {
 						t.Errorf("changed quote: acted=%t stale=%d dispatched=%d gold delta=%d bag changed=%t", acted, stats.Stale, stats.Dispatched, e.char.Gold-before, e.inv.String() != bag)
 					}
 					return
