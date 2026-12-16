@@ -1,6 +1,8 @@
 package world
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"sa/server/internal/activities"
@@ -81,9 +83,21 @@ func TestPlayerMaterialGateLevel(t *testing.T) {
 		delete(w.importedAssistRoutes, p.ID)
 		w.loadScript2AssistRoutes(w.assistPrograms)
 	})
+	checkContract := func(entry proto.AssistScript) {
+		t.Helper()
+		if !slices.Contains(entry.Needs, "人物等级 ≥ 65") || slices.Contains(entry.Needs, "人物等级 ≥ 70") || strings.Contains(strings.Join(entry.Missing, " "), "需要 70") {
+			t.Fatalf("incorrect contract: needs=%v missing=%v", entry.Needs, entry.Missing)
+		}
+	}
 	check := func(want string) {
 		t.Helper()
 		entry := gapEntry(t, w, client, id, p.ID)
+		checkContract(entry)
+		for _, gap := range entry.Gaps {
+			if gap.Kind == "level_low" && gap.Need != 65 {
+				t.Fatalf("incorrect hard level gap: %+v", gap)
+			}
+		}
 		if entry.Reason != want || entry.StartAnyway {
 			t.Fatalf("reason=%q override=%v", entry.Reason, entry.StartAnyway)
 		}
@@ -95,7 +109,8 @@ func TestPlayerMaterialGateLevel(t *testing.T) {
 	check("此路线要求人物达到 65 级，当前 30 级")
 	w.Do(func() { w.players[id].char.Level = 65 })
 	entry := gapEntry(t, w, client, id, p.ID)
-	if !entry.StartAnyway || entry.Reason != "建议 70 级后使用" {
+	checkContract(entry)
+	if !entry.StartAnyway || len(entry.Gaps) != 1 || entry.Gaps[0].Need != 70 || entry.Gaps[0].Fatal || entry.Reason != "建议 70 级后使用" {
 		t.Fatalf("lost level advice: %+v", entry)
 	}
 }

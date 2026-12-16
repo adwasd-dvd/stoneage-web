@@ -36,6 +36,16 @@ func (w *World) stitchAssistScripts(programs []*activities.Script) []*activities
 	return append(programs, stitched...)
 }
 
+// Only the original level in a material gate belongs in the mandatory
+// checklist. The route preview separately offers any higher recommendation.
+func playerCatalogRequirements(e *entity, p *activities.Script) activities.ContractRequires {
+	req := playerScriptRequirements(e, p)
+	if e.aiActor == nil && p.Category == "素材" && p.Contract != nil && len(req.Gates) > 0 && p.Contract.Requires.CharLevel > 0 && !p.Composite() && p.Goal == nil {
+		req.CharLevel = p.Contract.Requires.CharLevel
+	}
+	return req
+}
+
 // describeScriptContract fills a panel entry from a program's contract: its
 // status, the full needs, consumes and produces, what is still missing and,
 // for a composite, each part in order with whether it is ready.
@@ -44,7 +54,7 @@ func (w *World) describeScriptContract(e *entity, p *activities.Script, entry *p
 		return
 	}
 	entry.Contract = "契约" + p.Contract.Status
-	req := playerScriptRequirements(e, p)
+	req := playerCatalogRequirements(e, p)
 	entry.Needs = w.contractNeedsText(req)
 	entry.Consumes = w.contractConsumesText(p.Contract.Consumes)
 	entry.Produces = w.contractProducesText(p.Contract.Produces)
