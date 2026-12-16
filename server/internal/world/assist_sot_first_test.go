@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"strings"
@@ -20,7 +21,24 @@ func TestSOTFirstCrossing(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	w, db, _ := setup(t)
+	t.Run("installed", func(t *testing.T) { checkSOTCrossing(t, path, false) })
+	t.Run("alternate mine entrance", func(t *testing.T) { checkSOTCrossing(t, path, true) })
+}
+func checkSOTCrossing(t *testing.T, path string, alternate bool) {
+	game := *testWorldGame(t)
+	point := [2]int{237, 445}
+	exit := game.Warps[100][point]
+	if exit.ToFloor != 10901 || exit.ToY != 49 || (exit.ToX != 25 && exit.ToX != 26) {
+		t.Fatalf("unexpected mine exit %+v", exit)
+	}
+	if alternate {
+		// mapwarp.txt has two adjacent landings for this same entrance.
+		game.Warps = maps.Clone(game.Warps)
+		game.Warps[100] = maps.Clone(game.Warps[100])
+		exit.ToX = 51 - exit.ToX
+		game.Warps[100][point] = exit
+	}
+	w, db, _ := setupWithGame(t, &game)
 	c := newChar(t, db, "sotfirst", 1000, 35, 56)
 	w.Enter(c, &fakeClient{})
 	w.Do(func() {
@@ -82,6 +100,10 @@ func TestSOTFirstCrossing(t *testing.T) {
 					}
 					if floor != e.floor {
 						t.Logf("%d -> %d (%d,%d) branch C, stone %d", floor, e.floor, e.x, e.y, stone)
+						if e.floor == 10901 && (e.x != exit.ToX || e.y != exit.ToY) {
+							t.Error("wrong mine landing")
+							return false
+						}
 						if floor == 1000 && (e.floor != 100 || e.x != 709 || e.y != 488) {
 							t.Error("unexpected village exit")
 							return false
@@ -112,7 +134,7 @@ func TestSOTFirstCrossing(t *testing.T) {
 			t.Error("C2 exchange")
 			return
 		}
-		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk} {
+		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk} {
 			stone = 2577 + i
 			if !run(id) {
 				return
@@ -155,9 +177,9 @@ func TestSOTFirstCrossing(t *testing.T) {
 	}
 }
 
-// Start with the stone from C5 and assign only the walk. The resident
-// must decide to answer C6 after reaching the checker.
-func TestSOTResidentSixthWalk(t *testing.T) {
+// Start with the stone from C5 and assign only the two walks. The
+// resident chooses the guard challenge and both exchanges independently.
+func TestSOTResidentSixthAndSeventhWalk(t *testing.T) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -179,19 +201,25 @@ func TestSOTResidentSixthWalk(t *testing.T) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		if !w.startResidentSharedAssist(e, sotSixthWalk, "阿布的洞窟") {
-			t.Error("cannot start C6 walk")
-			return
+		walk := func(id string, stone, floor, x, y int) bool {
+			msg := w.assignResidentScript(e, id)
+			r := e.aiActor.resident
+			if r.script == nil {
+				t.Error(msg)
+				return false
+			}
+			for i := 0; i < 4000 && r.script != nil; i++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				w.stepResidentScript(e)
+			}
+			if r.script != nil || e.floor != floor || e.x != x || e.y != y || countItem(e, stone) != 1 || e.char.Gold != gold {
+				t.Errorf("assigned walk at %d (%d,%d) %s %s", e.floor, e.x, e.y, msg, e.aiActor.goal)
+				return false
+			}
+			return true
 		}
-		walk := e.assistTask
-		for i := 0; i < 4000 && walk.state == "running"; i++ {
-			now = now.Add(300 * time.Millisecond)
-			e.stepTokens = StepBurst
-			w.advanceAssistTask(e, walk)
-			w.stepResidentSharedAssist(e)
-		}
-		if walk.state != "done" || e.floor != 10007 || e.x != 29 || e.y != 40 || countItem(e, 2580) != 1 || e.char.Gold != gold {
-			t.Errorf("walk at %d (%d,%d) %+v", e.floor, e.x, e.y, walk.result())
+		if !walk(sotSixthWalk, 2580, 10007, 29, 40) {
 			return
 		}
 		guard := sotBattle.guard(w, e, sotBattle.point)
@@ -231,6 +259,22 @@ func TestSOTResidentSixthWalk(t *testing.T) {
 		}
 		if task.state != "done" || countItem(e, 2580) != 0 || countItem(e, 2581) != 1 || e.char.Gold != gold || w.sotEntry(e).ID != sotPrefix+"C-7" {
 			t.Errorf("C6 handoff %+v", task.result())
+			return
+		}
+		if !walk(sotSeventhWalk, 2581, 10915, 53, 10) {
+			return
+		}
+		w.chooseResidentIntent(e)
+		bid = residentSelectedBid(e.aiActor.resident.intent)
+		if bid.Quest != sotPrefix+"C-7" || !w.runResidentScoredAction(e, bid) {
+			t.Errorf("C7 choice %+v", bid)
+			return
+		}
+		task = e.assistTask
+		w.advanceAssistTask(e, task)
+		w.stepResidentSharedAssist(e)
+		if task.state != "done" || countItem(e, 2581) != 0 || countItem(e, 2582) != 1 || e.char.Gold != gold || w.sotEntry(e).ID != sotPrefix+"C-8" {
+			t.Errorf("C7 handoff %+v", task.result())
 		}
 	})
 	if w.Panics() != 0 {
