@@ -257,22 +257,23 @@ func TestHekiseiHubLastSlot(t *testing.T) {
 			}
 			shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
 			w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
-		})
-		send := func(action, plan string) *proto.AssistPlanResult {
-			cl.take()
-			w.AssistPlan(id, proto.AssistPlanReq{Parts: []string{target}, Action: action, PlanID: plan})
-			reply, ok := find[*proto.AssistPlanResult](cl.take())
-			if !ok || reply.Gap != "" {
-				t.Fatalf("%s %s: %+v", target, action, reply)
+			// Keep confirmation, purchase and the progress change in one
+			// world call so the background tick cannot fly between them.
+			req := proto.AssistPlanReq{Parts: []string{target}, Action: "hub"}
+			var pre, confirmed proto.AssistPlanResult
+			w.assistHubRequest(e, req, nil, &pre)
+			if pre.Gap != "" || pre.Preview.GoldBudget != 7500 {
+				t.Errorf("%s preview: %+v", target, pre)
+				return
 			}
-			return reply
-		}
-		pre := send("hub", "")
-		if pre.Preview.GoldBudget != 7500 || !send("confirm-hub", pre.Preview.ID).Started {
-			t.Fatal("expected one paid return")
-		}
-		w.Do(func() {
-			e := w.players[id]
+			previous := e.pendingPlan
+			e.pendingPlan = nil
+			req.Action, req.PlanID = "confirm-hub", pre.Preview.ID
+			w.assistHubRequest(e, req, previous, &confirmed)
+			if !confirmed.Started {
+				t.Errorf("%s: %s", target, confirmed.Gap)
+				return
+			}
 			if tc.acceptAfterPurchase {
 				w.tickPlayerAssistTasks()
 				if _, item := w.playerHeldFeather(e, fishingVillage); item == nil || e.char.Gold != 0 {
