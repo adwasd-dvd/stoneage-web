@@ -106,6 +106,25 @@ func (w *World) residentShortfallRemedies(e *entity, src remedySource, purpose s
 		remedies = append(remedies, remedy)
 		return nil
 	}
+	if order := w.villagePrepOrder(e, src, missing); len(order.lines) > 0 {
+		var gap *scriptShortfall
+		if order.gold > src.budget {
+			short := order.gold - src.budget + max(0, w.residentProtectedGold(e)-e.char.Gold)
+			_, gap = w.residentEarnRemedy(e, short, purpose, "备齐「"+w.contractItemName(missing[0].Item)+"」等物品", keep)
+		}
+		if order.gold <= src.budget || gap != nil {
+			if free := w.freeBagSlots(e); free < order.slots {
+				return nil, &scriptShortfall{Kind: shortfallBag, Reason: assistReasonBagFull, Have: free, Need: order.slots,
+					Detail: fmt.Sprintf("采购背包空位不足：需要 %d 格，现有 %d 格", order.slots, free)}
+			}
+			if gap != nil {
+				return nil, gap
+			}
+			return order.lines, nil
+		}
+		// There is a sale available. Keep the original mixed order, including
+		// purchases the resident can already make before selling junk.
+	}
 	for _, s := range missing {
 		switch s.Kind {
 		case shortfallItem:

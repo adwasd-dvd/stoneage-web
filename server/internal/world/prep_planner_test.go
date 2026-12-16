@@ -185,6 +185,20 @@ func TestResidentShortOfGoldEarnsItInsteadOfWaiting(t *testing.T) {
 		e.char.Gold = 10000
 		program.ID, program.Title = "batch", "混合补给"
 		program.Contract.Requires.Items = append(program.Contract.Requires.Items, activities.ContractItem{Name: "feather:3000"})
+		// Only the first ticket has to fit before the junk sale, even
+		// when there is no room for all three tickets at once.
+		before := *e.inv
+		for slot := data.EquipSlots + 1; slot < data.ItemSlots-2; slot++ {
+			e.inv[slot] = w.newItem(game.Items[1402])
+		}
+		program.Contract.Requires.Items = append(program.Contract.Requires.Items, activities.ContractItem{Name: "feather:3300"})
+		remedies, blocked = w.residentScriptPreparation(e, program)
+		if w.freeBagSlots(e) != 2 || blocked != nil || len(remedies) != 2 || remedies[0].kind != remedyBuy || remedies[1].kind != remedySell {
+			t.Errorf("two free slots should allow buying one ticket then selling junk: %+v %+v", remedies, blocked)
+			return
+		}
+		*e.inv = before
+		program.Contract.Requires.Items = program.Contract.Requires.Items[:2]
 		remedies, blocked = w.residentScriptPreparation(e, program)
 		if blocked != nil || len(remedies) != 2 || remedies[0].kind != remedyBuy || remedies[1].kind != remedySell || !w.prepareResidentScriptRemedies(e, program, remedies) {
 			t.Errorf("expected buy then sell: %+v %+v", remedies, blocked)
@@ -894,5 +908,171 @@ func TestHeroEntryLegacyPaidFare(t *testing.T) {
 	r.restoreTravelFees(&old, now)
 	if !r.nativeRouteFees[heroEntryFareKey].Equal(until.Add(time.Minute)) {
 		t.Error("newer fee shortened")
+	}
+}
+
+func TestPreparationOrderBudget(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "fare-683", fishingVillage, 91, 90)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		items := []activities.ContractItem{{Name: "feather:3300"}, {Name: "feather:30502"}, {Name: "feather:5106"}}
+		req := activities.ContractRequires{Items: items}
+		h := w.players[int(c.ID)]
+		h.inv = &inventory{}
+		h.char.Gold = 100
+		gaps, order := w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 0 || len(gaps) != 3 || !strings.Contains(gaps[0].remedy, "合计 23000 石币") || !strings.Contains(gaps[0].remedy, "还差 22900 石币") || h.char.Gold != 100 {
+			t.Errorf("wrong player quote: %+v", gaps)
+		}
+		h.char.Gold = 22999
+		gaps, order = w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 0 || len(gaps) != 3 || !strings.Contains(gaps[2].remedy, "还差 1 石币") || h.char.Gold != 22999 {
+			t.Errorf("partial budget: %+v", gaps)
+		}
+		h.char.Gold = 23000
+		_, order = w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 3 || h.char.Gold != 23000 {
+			t.Errorf("funded preview: %d lines, gold %d", len(order), h.char.Gold)
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		e.inv = &inventory{}
+		e.char.Gold = 0
+		p.resident.credit.Principal = 200
+		program := &activities.Script{ID: "t683-three", Title: "三张羽毛", Floor: fishingVillage, Contract: &activities.ScriptContract{Status: activities.ContractPending, Requires: req}}
+		want := 23000 + w.residentProtectedGold(e)
+		for _, gold := range []int{0, want - 1} {
+			e.char.Gold = gold
+			remedies, gap := w.residentScriptPreparation(e, program)
+			if len(remedies) != 0 || gap == nil || gap.Kind != shortfallGold || gap.Need != want || p.resident.earnGoal != nil || e.char.Gold != gold {
+				t.Errorf("gold %d: want target %d, got %+v", gold, want, gap)
+			}
+		}
+		e.char.Gold = want
+		remedies, gap := w.residentScriptPreparation(e, program)
+		if gap != nil || len(remedies) != 3 {
+			t.Errorf("funded order: %d remedies, gap %+v", len(remedies), gap)
+			return
+		}
+		for _, line := range remedies {
+			if line.kind != remedyBuy || line.good.def == nil {
+				t.Errorf("unexpected remedy: %s", line.kind)
+				return
+			}
+		}
+		for slot := data.EquipSlots; slot < data.ItemSlots-2; slot++ {
+			h.inv[slot] = w.newItem(game.Items[1402])
+			e.inv[slot] = w.newItem(game.Items[1402])
+		}
+		h.char.Gold, e.char.Gold = 0, 0
+		gaps, order = w.playerGaps(h, w.contractShortfalls(h, req), nil)
+		if len(order) != 0 || len(gaps) != 3 || !strings.Contains(gaps[0].remedy, "腾出 1 格") {
+			t.Errorf("bag preview: %+v", gaps)
+		}
+		_, gap = w.residentScriptPreparation(e, program)
+		if gap == nil || gap.Kind != shortfallBag || gap.Need != 3 {
+			t.Errorf("bag should come first: %+v", gap)
+		}
+		e.inv = &inventory{}
+		stored := w.newItem(game.Items[1402])
+		stored.Pile = 2
+		e.char.Pool = poolString([]*Item{stored})
+		withdraw := residentScriptRemedy{kind: remedyWithdraw, count: 2, shortfall: itemShortfall(activities.ContractItem{ID: 1402, Count: 2}, 0)}
+		mixed := pricePrepOrder([][]residentScriptRemedy{{withdraw}, remedies[:1], remedies[1:2]}, 0)
+		if !w.accountPrepWithdrawals(e, &mixed) || mixed.slots != 3 || mixed.gold != remedies[0].gold+remedies[1].gold || w.poolItemCount(e, withdraw.shortfall.Item) != 2 {
+			t.Errorf("stacked withdrawal: %+v", mixed)
+		}
+		renamed := *stored
+		renamed.Name = "改名的寄存物品"
+		e.char.Pool = poolString([]*Item{&renamed, stored})
+		withdraw.shortfall = itemShortfall(activities.ContractItem{Name: game.Items[1402].Name, Count: 2}, 0)
+		mixed = pricePrepOrder([][]residentScriptRemedy{{withdraw}, remedies[:1]}, 0)
+		free := w.freeBagSlots(e)
+		if !w.accountPrepWithdrawals(e, &mixed) || mixed.slots != 3 || !w.withdrawResidentPoolItem(e, withdraw.shortfall) || free-w.freeBagSlots(e) != 2 || w.contractItemCount(e, withdraw.shortfall.Item) != 2 {
+			t.Errorf("renamed stack must occupy a slot without satisfying the name: %+v", mixed)
+		}
+		e.inv = &inventory{}
+		e.char.Pool = ""
+		e.inv[data.EquipSlots] = w.newItem(remedies[1].good.def)
+		e.char.Gold = 0
+		_, gap = w.residentScriptPreparation(e, program)
+		if gap == nil || gap.Need != want-remedies[1].gold {
+			t.Errorf("carried ticket not credited: %+v", gap)
+		}
+	})
+}
+
+func TestPlayerCaveCampaignPreparationBudget(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "cave-fare", fishingVillage, 91, 90)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.inv = &inventory{}
+		e.char.Level = 100
+		for _, event := range []int{4, 42, 39} {
+			e.setEventDone(event)
+		}
+		for _, gold := range []int{100, 23000} {
+			e.char.Gold = gold
+			entry := w.playerCaveCampaignEntry(e)
+			w.describeEntryGaps(e, &entry)
+			if len(entry.Gaps) != 3 || e.char.Gold != gold {
+				t.Errorf("depth of preview: %+v", entry)
+				return
+			}
+			if gold == 100 {
+				if !strings.Contains(entry.Gaps[0].Remedy, "还差 22900 石币") || len(entry.FillItems) != 0 || entry.FillGold != 0 {
+					t.Errorf("insufficient budget: %+v", entry)
+				}
+			} else if entry.FillGold != 23000 || len(entry.FillItems) != 3 {
+				t.Errorf("funded campaign should request confirmation for three tickets: %+v", entry)
+			}
+		}
+	})
+}
+
+func TestPrepOrderReservesLaterLines(t *testing.T) {
+	near := residentScriptRemedy{kind: remedyBuy, gold: 160, count: 1, minutes: 0.5}
+	far := residentScriptRemedy{kind: remedyBuy, gold: 100, count: 1, minutes: 4}
+	options := [][]residentScriptRemedy{{near, far}, {far}, {far}}
+	for _, budget := range []int{0, 300, 359, 360} {
+		order := pricePrepOrder(options, budget)
+		want := 300
+		if budget >= 360 {
+			want = 360
+		}
+		if order.gold != want || len(order.lines) != 3 || order.lines[0].gold != want-200 {
+			t.Errorf("budget %d: %+v", budget, order)
+		}
+	}
+	fast, slow, last := near, far, far
+	fast.gold, slow.gold, last.gold = 600, 400, 7500
+	if got := pricePrepOrder([][]residentScriptRemedy{{fast, slow}, {last}}, 10000); got.gold != 8100 {
+		t.Errorf("reserving cash changed travel scoring: %+v", got)
+	}
+	middle := residentScriptRemedy{kind: remedyBuy, gold: 125, count: 1, minutes: 2.5}
+	options[0] = append(options[0], middle)
+	if got := pricePrepOrder(options, 330); got.gold != 325 {
+		t.Errorf("best affordable shop: %+v", got)
+	}
+	options[0] = []residentScriptRemedy{{kind: remedyWithdraw, count: 1}}
+	for _, budget := range []int{0, 200} {
+		got := pricePrepOrder(options, budget)
+		if got.gold != 200 || got.slots != 3 || len(got.lines) != 3 || got.lines[0].kind != remedyWithdraw {
+			t.Errorf("stored item plus both purchases: %+v", got)
+		}
+	}
+	for _, kind := range []residentScriptRemedyKind{remedyTransport, remedyTrip} {
+		options[1] = []residentScriptRemedy{{kind: kind}}
+		if got := pricePrepOrder(options, 0); len(got.lines) != 0 {
+			t.Errorf("mixed %s incorrectly priced as village purchase", kind)
+		}
 	}
 }

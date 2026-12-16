@@ -47,11 +47,17 @@ func (r residentScriptRemedy) prepScore(budget int) float64 {
 // those within the budget. cheapest is the option with the least gold, so
 // a caller that can afford none knows how much gold to earn.
 func choosePrep(options []residentScriptRemedy, budget int) (best, cheapest residentScriptRemedy, ok bool) {
+	return choosePrepWithin(options, budget, budget)
+}
+
+// The spending limit protects later lines without changing how much the
+// character values a minute of travel.
+func choosePrepWithin(options []residentScriptRemedy, budget, limit int) (best, cheapest residentScriptRemedy, ok bool) {
 	for _, o := range options {
 		if cheapest.kind == "" || o.gold < cheapest.gold || o.gold == cheapest.gold && o.minutes < cheapest.minutes {
 			cheapest = o
 		}
-		if o.gold > budget {
+		if o.gold > limit {
 			continue
 		}
 		if !ok || o.prepScore(budget) < best.prepScore(budget) {
@@ -59,6 +65,97 @@ func choosePrep(options []residentScriptRemedy, budget int) (best, cheapest resi
 		}
 	}
 	return best, cheapest, ok
+}
+
+// A village order reserves the minimum cost of the remaining lines.
+// A fully stocked withdrawal needs space but no cash. Leave travel and
+// partial withdrawals to the step-by-step planner.
+type prepOrder struct {
+	lines       []residentScriptRemedy
+	gold, slots int
+}
+
+func (w *World) villagePrepOrder(e *entity, src remedySource, missing []scriptShortfall) prepOrder {
+	if len(missing) < 2 {
+		return prepOrder{}
+	}
+	options := make([][]residentScriptRemedy, 0, len(missing))
+	for _, gap := range missing {
+		if gap.Kind != shortfallItem {
+			return prepOrder{}
+		}
+		options = append(options, w.itemOptions(e, gap, src))
+	}
+	order := pricePrepOrder(options, src.budget)
+	if !w.accountPrepWithdrawals(e, &order) {
+		return prepOrder{}
+	}
+	return order
+}
+
+// drawItem transfers a whole stack into one slot in storage order.
+func (w *World) accountPrepWithdrawals(e *entity, order *prepOrder) bool {
+	var pool []*Item
+	for _, line := range order.lines {
+		if line.kind != remedyWithdraw {
+			continue
+		}
+		if pool == nil {
+			pool = parsePool(e.char.Pool)
+		}
+		order.slots -= line.count
+		left := line.count
+		for i, item := range pool {
+			if item == nil || !contractItemMatches(w.itemDef(item), line.shortfall.Item) {
+				continue
+			}
+			order.slots++
+			// The counter selects by definition, but a named requirement
+			// checks the displayed name once the stack is in the bag.
+			want := line.shortfall.Item
+			if want.ID > 0 || scriptItemMatches(w.itemDef(item), w.itemName(item), want.Name) {
+				left -= item.count()
+			}
+			pool[i] = nil
+			if left <= 0 {
+				break
+			}
+		}
+		if left > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func pricePrepOrder(options [][]residentScriptRemedy, budget int) prepOrder {
+	var order prepOrder
+	for _, choices := range options {
+		_, cheap, _ := choosePrep(choices, budget)
+		if cheap.kind != remedyBuy && cheap.kind != remedyWithdraw {
+			return prepOrder{}
+		}
+		order.gold += cheap.gold
+		order.slots += cheap.count
+		order.lines = append(order.lines, cheap)
+	}
+	if budget < order.gold {
+		return order
+	}
+	remaining := order.gold
+	for i, choices := range options {
+		cheap := order.lines[i]
+		remaining -= cheap.gold
+		best, _, ok := choosePrepWithin(choices, budget, budget-remaining)
+		if !ok || (best.kind != remedyBuy && best.kind != remedyWithdraw) {
+			return prepOrder{}
+		}
+		order.slots += best.count - cheap.count
+		order.lines[i] = best
+		order.gold += best.gold - cheap.gold
+		budget -= best.gold
+	}
+	return order
 }
 
 // prepTrip is a purchase in another village: the feathers to buy at home
