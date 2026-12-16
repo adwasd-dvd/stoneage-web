@@ -10,11 +10,11 @@ import (
 )
 
 func TestYamAxe(t *testing.T) {
-	for _, role := range []string{"player", "resident"} {
+	for _, role := range []string{"player", "manual-flight", "resident"} {
 		t.Run(role, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			c := newChar(t, db, "yam", 1400, 74, 104)
-			if role == "player" {
+			if role != "resident" {
 				client := &fakeClient{}
 				w.Enter(c, client)
 				w.AssistCatalog(int(c.ID))
@@ -25,12 +25,19 @@ func TestYamAxe(t *testing.T) {
 					t.Fatal("missing versioned quest or material list")
 				}
 			}
+			var clock func() time.Time
+			var now time.Time
+			var e *entity
+			var task *playerAssistTask
+			ai := role == "resident"
+			plan, ok := playerAssistPlan(playerQuestPrefix + yamPlan)
+			if !ok {
+				t.Fatal("yam plan missing")
+			}
 			w.Do(func() {
-				clock, now := w.now, w.now()
-				defer func() { w.now = clock }()
+				clock, now = w.now, w.now()
 				w.now = func() time.Time { return now }
-				ai := role == "resident"
-				e := w.players[int(c.ID)]
+				e = w.players[int(c.ID)]
 				if ai {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
@@ -46,11 +53,6 @@ func TestYamAxe(t *testing.T) {
 				e.char.Level = 95
 				e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				plan, ok := playerAssistPlan(playerQuestPrefix + yamPlan)
-				if !ok {
-					t.Error("yam plan missing")
-					return
-				}
 				if s, ok := w.nativeActivityStep(e, plan); !ok || s.Lack == nil || s.Lack.Name != "feather:1300" {
 					t.Errorf("missing flight %+v", s)
 				}
@@ -70,7 +72,6 @@ func TestYamAxe(t *testing.T) {
 				if changed.Blocked == "" {
 					t.Error("changed exchange allowed")
 				}
-				var task *playerAssistTask
 				if ai {
 					ranking := w.rankResidentActions(e, w.residentDecisionState(e))
 					bid := ranking[0]
@@ -92,27 +93,75 @@ func TestYamAxe(t *testing.T) {
 						return
 					}
 				}
-				tickets := 0
-				for i := 0; i < 500; i++ {
-					now = now.Add(250 * time.Millisecond)
-					e.stepTokens = 2
-					if !ai && task.state == "paused" && task.ticket != "" {
-						tickets++
-						task.confirmTravelTicket = true
-						w.resumePlayerAssistTask(e, task, "同意本次飞行")
-					}
-					if ai {
-						if e.aiActor.resident.script == nil {
+			})
+			defer w.Do(func() { w.now = clock })
+			if t.Failed() {
+				return
+			}
+			tickets := 0
+			fullReturn := false
+			var previous string
+			for part := 0; part < 4; part++ {
+				var prompt string
+				w.Do(func() {
+					for i := 0; i < 500; i++ {
+						now = now.Add(250 * time.Millisecond)
+						e.stepTokens = 2
+						if !ai && task.state == "paused" && task.ticket != "" {
+							prompt = task.ticketPrompt
 							break
 						}
-						e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
-						w.stepResidentScript(e)
-					} else {
-						if task.state != "running" {
-							break
+						if ai {
+							if e.aiActor.resident.script == nil {
+								break
+							}
+							e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+							w.stepResidentScript(e)
+						} else {
+							if task.state != "running" {
+								break
+							}
+							if !fullReturn && e.floor == 1400 && w.hasItem(e, 2423) {
+								// The hand-in consumes the letter before giving the improved axe.
+								for w.addItem(e.inv, w.newItem(w.game.Items[2414])) >= 0 {
+								}
+								w.itemsChanged(e)
+								fullReturn = w.freeBagSlots(e) == 0
+							}
+							w.advanceAssistTask(e, task)
 						}
-						w.advanceAssistTask(e, task)
 					}
+				})
+				if prompt == "" {
+					break
+				}
+				tickets++
+				if prompt == previous {
+					t.Fatal("reused flight prompt")
+				}
+				id := int(c.ID)
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: previous})
+				w.Do(func() {
+					if task.state != "paused" {
+						t.Error("stale ticket accepted")
+					}
+				})
+
+				if role == "manual-flight" && tickets == 1 {
+					w.Do(func() {
+						if slot, item := w.playerHeldFeather(e, 1300); item != nil {
+							w.useWarp(e, slot, w.itemDef(item))
+						} else {
+							t.Error("missing outgoing feather")
+						}
+					})
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
+				previous = prompt
+			}
+			w.Do(func() {
+				if !ai && !fullReturn {
+					t.Error("did not exercise full bag hand-in")
 				}
 				if !ai && tickets != 2 {
 					t.Errorf("flight prompts %d", tickets)
