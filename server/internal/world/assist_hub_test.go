@@ -146,6 +146,13 @@ func TestHekiseiHubFreeRoute(t *testing.T) {
 		if gap != "" || q.item != 0 || pre.GoldBudget != 0 || d.program != p {
 			t.Errorf("free connector rejected: %s %+v", gap, pre)
 		}
+		w.addItem(e.inv, w.newItem(w.game.Items[1528]))
+		if w.checkAssistHub(e, &playerAssistTraining{hub: &q}) {
+			t.Error("luggage stopped walking")
+		}
+		if _, _, fresh, why := w.assistHubPreview(e, hekiseiQuestID); why != "" || fresh.item != 0 {
+			t.Error("luggage hid free walk", why)
+		}
 		p.Contract.Consumes.Gold = 1
 		if _, _, _, gap := w.assistHubPreview(e, hekiseiQuestID); gap == "" {
 			t.Error("paid connector offered as free")

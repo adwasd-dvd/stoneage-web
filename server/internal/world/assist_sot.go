@@ -163,8 +163,6 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "领奖前请留一个宠物空位"
 	case b == 0 && next == 9 && e.floor == 1302 && sotCHolds(e, 9) && w.sotCHotelDoors():
 		a.Purpose = "离开商店，前往霍特尔村第九站换石。不会购买羽毛。"
-	case slot >= 0 && w.automaticWarpBlocked(e):
-		a.Reason = automaticWarpAdvice
 	case slot >= 0:
 		it := e.inv[slot]
 		f := sotFlightFor(b, next, it.ID)
