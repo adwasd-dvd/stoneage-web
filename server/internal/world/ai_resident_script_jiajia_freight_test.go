@@ -142,6 +142,7 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int, a
 		}
 	}()
 	reload := func() {
+		wantAccount := p.resident.freightAccount
 		t.Helper()
 		if !w.Flush(5 * time.Second) {
 			t.Fatal("freight state was not saved")
@@ -153,6 +154,10 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int, a
 			t.Fatal(err)
 		}
 		p = w.aiActors.profiles[aiCompanionProfiles]
+		// Placement can save again and clear a stale receipt for empty cargo.
+		if p.resident.freightAccount != wantAccount {
+			t.Fatalf("stored freight receipt before placement: got %+v, want %+v", p.resident.freightAccount, wantAccount)
+		}
 		e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 		if e == nil {
 			t.Fatal("cannot place reloaded actor")
