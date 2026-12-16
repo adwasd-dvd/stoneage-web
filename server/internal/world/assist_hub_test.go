@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -227,5 +228,52 @@ func TestShinkuHub(t *testing.T) {
 		if entry.FillGold != 23000 || len(entry.FillItems) != 3 {
 			t.Errorf("%s: %s %d %+v", target, entry.Reason, entry.FillGold, entry.FillItems)
 		}
+	}
+}
+
+func TestHekiseiHubLastSlot(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "lastslot", 1000, 60, 60)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	for _, target := range []string{hekiseiQuestID, caveCampaignID} {
+		w.Do(func() {
+			e := w.players[id]
+			e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 90, 7500, -1, 1<<30
+			e.inv = &inventory{}
+			e.setEventDone(4)
+			for _, p := range caveCampaignPlans[:3] {
+				e.setEventDone(p.Event)
+			}
+			for i := data.EquipSlots; i < data.ItemSlots-1; i++ {
+				e.inv[i] = w.newItem(game.Items[1568])
+			}
+			shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
+			w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
+		})
+		send := func(action, plan string) *proto.AssistPlanResult {
+			cl.take()
+			w.AssistPlan(id, proto.AssistPlanReq{Parts: []string{target}, Action: action, PlanID: plan})
+			reply, ok := find[*proto.AssistPlanResult](cl.take())
+			if !ok || reply.Gap != "" {
+				t.Fatalf("%s %s: %+v", target, action, reply)
+			}
+			return reply
+		}
+		pre := send("hub", "")
+		if pre.Preview.GoldBudget != 7500 || !send("confirm-hub", pre.Preview.ID).Started {
+			t.Fatal("expected one paid return")
+		}
+		w.Do(func() {
+			e := w.players[id]
+			for range 6 {
+				w.tickPlayerAssistTasks()
+			}
+			_, ticket := w.playerHeldFeather(e, fishingVillage)
+			if e.floor != fishingVillage || e.char.Gold != 0 || ticket != nil || w.freeBagSlots(e) != 1 || e.assistTask != nil {
+				t.Errorf("%s floor=%d gold=%d ticket=%t free=%d", target, e.floor, e.char.Gold, ticket != nil, w.freeBagSlots(e))
+			}
+		})
 	}
 }
