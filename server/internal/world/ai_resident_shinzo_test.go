@@ -107,6 +107,12 @@ func testShinzoResident(t *testing.T, legacy bool) {
 			if !advance(w) {
 				return
 			}
+			if e.eventNow(69) {
+				if _, back := w.playerHeldFeather(e, 2000); back == nil {
+					t.Error("accepted before preparing return")
+					return
+				}
+			}
 			if _, item := w.playerHeldFeather(e, 5000); item != nil {
 				break
 			}
@@ -128,6 +134,10 @@ func testShinzoResident(t *testing.T, legacy bool) {
 				return
 			}
 			e.inv[slot] = nil
+			e.aiActor.resident.shinzoFareUntil = now.Add(-time.Second)
+			if w.shinzoLeg(e) != "" || w.advanceShinzo(e, shinzoFlight) {
+				t.Error("expired fresh acceptance mistaken for legacy")
+			}
 		}
 		w.removeAIActor(e.aiActor)
 	})
@@ -173,7 +183,7 @@ func testShinzoResident(t *testing.T, legacy bool) {
 				return
 			}
 		}
-		if e.floor != 5000 || e.char.Gold != gold-cost {
+		if e.floor != 5000 || e.char.Gold != gold-cost || next.residentQuestFeatherCount(e, fordeFeather) != 0 {
 			t.Fatal("legacy flight missing or charged again")
 		}
 		return

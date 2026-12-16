@@ -119,6 +119,11 @@ func (w *World) shinzoLeg(e *entity) string {
 		if d.script == nil || len(d.script.Steps) == 0 || d.floor != 5000 || playerTrainingFeather(e, d) != 5000 {
 			return ""
 		}
+		if active && !r.shinzoFareUntil.IsZero() {
+			if _, back := w.playerHeldFeather(e, fishingVillage); back == nil {
+				return ""
+			}
+		}
 		if e.pets.freeCount() == 0 || hasShinzoMarefia(e) || w.hasItem(e, 19624) || w.shinzoContactAt(2000, shinzoGrandmaContact) == nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
 			return ""
 		}
@@ -130,7 +135,7 @@ func (w *World) shinzoLeg(e *entity) string {
 			if active && !w.now().Before(r.shinzoFareUntil) {
 				// Older saves may contain only the paid outbound ticket.
 				// Resume that flight without authorizing either purchase.
-				if target == fishingVillage {
+				if target == fishingVillage && r.shinzoFareUntil.IsZero() {
 					continue
 				}
 				return ""
@@ -242,8 +247,10 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		w.saveAIActor(e)
 		return true
 	}
-	if id == shinzoFlight {
-		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil && w.now().Before(e.aiActor.resident.shinzoFareUntil) {
+	// Prepare the return ticket before accepting 69. A fresh acceptance
+	// must never look like an older one-way save after a timeout.
+	if id == shinzoStart {
+		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil {
 			if w.shinzoLeg(e) != id {
 				return false
 			}
@@ -260,8 +267,24 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 			w.saveAIActor(e)
 			return true
 		}
-		e.aiActor.resident.shinzoFareUntil = time.Time{}
-		return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil)
+	}
+	if id == shinzoFlight {
+		if w.shinzoLeg(e) != id {
+			return false
+		}
+		r := e.aiActor.resident
+		_, held := w.playerHeldFeather(e, 5000)
+		if _, back := w.playerHeldFeather(e, fishingVillage); back == nil && !r.shinzoFareUntil.IsZero() {
+			return false
+		}
+		r.shinzoFareUntil = time.Time{}
+		if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil) {
+			return false
+		}
+		if held != nil {
+			r.sharedAssist.task.training.budget = 0
+		}
+		return true
 	}
 	if !w.residentSharedAssistProgram(d.program) {
 		return false
