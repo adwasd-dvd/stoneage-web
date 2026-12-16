@@ -2403,3 +2403,14 @@ test("version picker keeps the offered South Island branch and separates errands
     }
   }
 });
+
+test("manor picker retains departures without chaining the opposite directions", () => {
+  const out = { id: "s2-67903033fafd", native: true, title: "风城 → 火庄（步行）",
+    category: "交通", folder: "庄园交通 › 风城、风庄出发" };
+  const back = { ...out, id: "s2-cb6ade742de4", title: "火庄 → 风城（步行）", folder: "庄园交通 › 火城、火庄出发" };
+  const rows = [out, back, { ...out, id: "old", native: false }, { ...out, id: "assa-e52e9359865f" }];
+  const group = taskChoices(rows).find(g => g.title === "庄园交通");
+  assert.deepEqual([...group.choices], [[out.id, "带路"], [back.id, "带路"]]);
+  assert.equal(group.target, "");
+  assert.deepEqual(filterScriptCatalog([out, back], "火庄", "交通", true, out.folder), [out]);
+});
