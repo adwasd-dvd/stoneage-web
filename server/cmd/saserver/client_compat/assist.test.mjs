@@ -2861,4 +2861,14 @@ test("Yam axe offers a walking round trip alongside the two-feather goal", () =>
   const manual = taskChoices(rows.slice(0, -1)).find(g => g.title === group.title);
   assert.equal(manual.target, "");
   assert.match(manual.hint, /手动对话，无需羽毛/);
+  const onlyGoal = taskChoices([rows.at(-1)]).find(g => g.title === group.title);
+  assert.match(onlyGoal.hint, /羽毛各一张/);
+  assert.doesNotMatch(onlyGoal.hint, /步行|①/);
+  for (const missing of ids.slice(1, 4)) {
+    for (const list of [rows, rows.slice(0, -1)]) {
+      const partial = taskChoices(list.filter(r => r.id !== missing)).find(g => g.title === group.title);
+      assert.match(partial.hint, /步行段不全/);
+      assert.doesNotMatch(partial.hint, /①|②|③|无需羽毛/);
+    }
+  }
 });

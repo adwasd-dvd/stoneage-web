@@ -631,8 +631,13 @@ const taskGroups = [
     hint: "分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "亚姆亚姆的斧头", main: "quest:yam-axe", aliases: "卡坦 霍特尔 马提 送斧 感谢信 改良斧头", ordered: true,
     approach: ["s2-1f6dc5a293e1-p147", "yam-out", "yam-back", "yam-local", "s2-1f6dc5a293e1", "s2-1f6dc5a293e1-p109"],
-    mainHint: "单人从卡坦出发，留 1 格。选目标自动送斧和交信，备霍特尔、卡坦羽毛各一张。没羽毛也可选①②③步行，手动领斧、交斧，再和马提对话拿感谢信，回卡坦交信换改良斧头。巫女店路线可跳过。",
-    hint: "留 1 格。① 在卡坦领斧，② 步行到霍特尔交斧，再和马提对话拿感谢信，③ 步行回卡坦交信换改良斧头。分段只带路，手动对话，无需羽毛。" },
+    routeHint(choices, target) {
+      const start = target ? "单人从卡坦出发，留 1 格。选目标自动送斧和交信，备霍特尔、卡坦羽毛各一张。" : "留 1 格。";
+      if (!this.approach.slice(0, 3).every(id => choices.has(id))) {
+        return start + (choices.size === 1 && target ? "" : "当前步行段不全，可按进度选已有路段，缺段自行前往。交斧后再和马提对话拿感谢信，回卡坦交信。");
+      }
+      return start + "① 在卡坦领斧，② 步行到霍特尔交斧，再和马提对话拿感谢信，③ 步行回卡坦交信换改良斧头。分段只带路，手动对话，无需羽毛。";
+    } },
   { title: "水田家送信", main: "quest:marju-mail", aliases: "马祖 邮寄物 卡伊特 切绳石", ordered: true,
     mainHint: "50 级起，单人从霍特尔村出发，备萨村和霍特尔村羽毛各一张。选目标可接信、穿过迷宫、找卡伊特换切绳石，再回村找马祖领一件随机武器。单选带路只到站。",
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
@@ -767,9 +772,9 @@ export function taskChoices(catalog, handoffs = []) {
     const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
-    const progress = group.handoff === "four-gems" && handoffHint
+    const progress = group.routeHint?.(choices, target) || (group.handoff === "four-gems" && handoffHint
       ? handoffHint + group.hint
-      : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint;
+      : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
       ? "捉鱼可从" + fishStarts.join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (fishStarts.length === choices.size ? "" : "航空委托：" + progress)
