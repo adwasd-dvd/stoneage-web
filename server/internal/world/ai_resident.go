@@ -929,6 +929,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == radishID {
 			return w.residentRadishReady(e) && w.startResidentSharedAssist(e, radishID, radishTitle)
 		}
+		if garunaTask(bid.Quest) {
+			a, v := w.residentOre(e)
+			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
+		}
 		if bid.Quest == janID {
 			a, v := w.residentJan(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: janID, ConfirmTicket: a.Ticket != "", ConfirmItems: a.MaterialIDs}, a.Title, nil)

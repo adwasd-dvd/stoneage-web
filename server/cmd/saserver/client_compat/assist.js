@@ -673,7 +673,8 @@ const taskGroups = [
       "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"],
     hint: "先找帖尼姆接委托，再找巴巴洛领证。三层采矿后回五层换参加证，挑战矿工，再找帖尼姆交权利书。按进度选带路，战斗和交证需手动确认。" },
   { title: "小猪爱情故事 · 加鲁娜矿石", aliases: "卡鲁娜矿石 美鲁娜矿石 加都洛矿石 雪鲁 左恩巴", ordered: true,
-    approach: [...garunaWalks.keys()],
+    goals: ["quest:garuna-bon", "quest:garuna-paru"], approach: [...garunaWalks.keys()],
+    mainHint: "31 级起单人从福村出发。选邦恩达鲁发信，先帮雪鲁找美鲁。选帕鲁发信，先帮左恩巴找加洛。已经见面可另选族长。缺另一种矿石时需 3000 石币。合成后保留贝壳。",
     hint: "31 级起接委托。按当前进度选一段，送信和回信方向相反。到站后手动对话，缺另一种矿石时可花 3000 石币购买。刷新查看下一步。" },
   { title: "迷幻洞窟", aliases: "卡坦 水井 骗子商人 欺骗", ordered: true,
     main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"],
@@ -809,13 +810,15 @@ export function taskChoices(catalog, handoffs = []) {
       for (const id of ids || []) if (available.has(id)) choices.set(id, role);
     };
     if (group.main) add([group.main], group.parts ? "连做" : "目标");
+    add(group.goals, "目标");
     add(group.approach, "带路");
     add(group.parts, "单段");
     add(group.prep, "准备");
     add(group.routes, "带路");
     add(group.finish, "单段");
     if (!choices.size) return [];
-    const target = choices.has(group.main) ? group.main : "";
+    const target = choices.has(group.main) ? group.main : group.goals?.find(id => choices.has(id) &&
+      !catalog.find(e => e.id === id)?.reason) || group.goals?.find(id => choices.has(id)) || "";
     const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
@@ -1696,12 +1699,15 @@ export class FieldAssist {
     const confirmPet = !!chosen.confirmPet;
     if (confirmPet && !confirm("这个任务会向 NPC 交付指定宠物。继续运行？")) return null;
     const heroCampaign = chosen.id === "quest:hero-island-campaign";
+    const garuna = chosen.id === "quest:garuna-bon" || chosen.id === "quest:garuna-paru";
     const confirmItems = chosen.materialIDs ?? [];
     const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:jan-family" && confirmItems.includes(2487)
+      const prompt = garuna
+        ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
+        : chosen.id === "quest:jan-family" && confirmItems.includes(2487)
         ? `未过七楼时会挑战山贼三人组，请先备好战宠。任务将按进度使用以下物品。${materialNames}。确认继续？`
         : dreamDelivery
         ? "开战时不扣道具。战胜守卫后会自动交付，已过守卫则直接交付。仙人会收走背包中全部先见之光，发放一份奖励。确认继续？"
@@ -1719,7 +1725,9 @@ export class FieldAssist {
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(seaPass
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(garuna
+      ? `${chosen.goldBudget === 3000 ? "" : "补领贝壳 1200 石币。"}${chosen.goldBudget === 1200 ? "" : "购买缺少的矿石 3000 石币。"}合计 ${chosen.goldBudget} 石币，确认支付？取消将不启动任务。`
+      : seaPass
       ? `单人通过南岛海底关卡需要支付 ${chosen.goldBudget} 石币。确认出发？取消将不启动脚本。`
       : purchase
       ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
@@ -1734,7 +1742,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass) && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna) && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -2128,7 +2136,7 @@ export class FieldAssist {
       this.render();
       return;
     }
-    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:jan-family") && this.checkpointOffer?.id === message.id) {
+    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb" || message.id === "quest:goaya-mail" || message.id === "quest:jan-family" || message.id === "quest:garuna-bon" || message.id === "quest:garuna-paru") && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {

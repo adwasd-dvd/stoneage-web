@@ -3412,3 +3412,37 @@ test("Jan family refresh drops obsolete fare and challenge before final delivery
   assert.equal(sent[0].goldLimit, 0);
   assert.ok(!sent[0].confirmTicket);
 });
+
+test("Garuna refreshes branch, ore and replacement shell fees before starting", t => {
+  const { assist } = harness();
+  const row = { id: "quest:garuna-bon", title: "加鲁娜矿石 · 邦恩达鲁发信", native: true, category: "任务",
+    goldBudget: 3000, materialIDs: [2500, 2501, 2503, 2504], materials: ["邦恩达鲁的信", "帕鲁的回信", "两种矿石"] };
+  const other = { ...row, id: "quest:garuna-paru", title: "帕鲁发信" };
+  const group = taskChoices([{ ...row, reason: "方向不符" }, other]).find(g => g.title.includes("小猪爱情故事"));
+  assert.equal(group.target, other.id);
+  assert.equal(group.choices.get(row.id), "目标");
+  assert.equal(group.choices.get(other.id), "目标");
+  const checks = catalogChecks(t, assist, row);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, s => !s.includes("确认支付") || yes);
+  for (const goldBudget of [3000, 1200, 4200]) {
+    const offer = { ...row, goldBudget };
+    yes = false;
+    const count = sent.length;
+    assert.equal(assist.startNative(offer), null);
+    assert.equal(sent.length, count);
+    assert.match(prompts.at(-2), /邦恩达鲁发信.*帕鲁的回信.*贝壳保留/);
+    assert.equal(prompts.at(-1).includes("补领贝壳"), goldBudget !== 3000);
+    assert.equal(prompts.at(-1).includes("购买缺少的矿石"), goldBudget !== 1200);
+    yes = true;
+    assist.startNative(offer);
+    assert.equal(sent.at(-1).goldLimit, goldBudget);
+    assist.serverTask = null;
+  }
+  assist.submitNative(row);
+  assist.setCatalog([{ ...row, goldBudget: 0, materialIDs: [2503, 2504], materials: ["两种矿石"] }], [], checks[0]);
+  assert.equal(sent.at(-1).goldLimit, 0);
+  assert.deepEqual(sent.at(-1).confirmItems, [2503, 2504]);
+});

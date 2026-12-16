@@ -12,7 +12,7 @@ import (
 
 func residentExchangeItem(w *World, e *entity, def *data.ItemDef) *Item {
 	item := w.newItem(def)
-	item.QuestReward = e.aiActor != nil && e.aiActor.resident != nil && data.EquipSlot(def.Type) >= 0
+	item.QuestReward = e.aiActor != nil && e.aiActor.resident != nil && (data.EquipSlot(def.Type) >= 0 || def.ID == 2506)
 	return item
 }
 
