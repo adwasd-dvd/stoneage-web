@@ -57,6 +57,8 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 	switch {
 	case !e.eventDone(4):
 		k.Next = "先完成成人礼"
+	case !e.eventNow(p.Event) && !p.EntryReady(e.eventDone) && p.ID == "hekisei-cave":
+		k.Next = "碧青接取前还需完成玄黄、琉璃、深红中的任意一洞"
 	case e.party != nil:
 		k.Next = "先单独行动"
 	case e.char.Level < p.Level:
@@ -64,6 +66,12 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 	default:
 		var step activities.Step
 		if campaign {
+			for _, child := range caveCampaignPlans {
+				if !w.nativeActivityComplete(e, child) && e.char.Level < child.Level {
+					k.Next = fmt.Sprintf("连做中的%s需要 %d 级", child.Title, child.Level)
+					return k
+				}
+			}
 			step = w.playerCaveCampaignStep(e, p)
 		} else if isResident(e) {
 			step, _ = w.residentActivityStep(e, p)
@@ -76,11 +84,22 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 		}
 		k.Phase, k.Next = step.Phase, step.Task
 		c.Action, c.Blocked = step.Target.Action, step.Blocked != ""
+		if k.Phase == "" {
+			k.Phase = "travel"
+		}
 		k.PastExchange = w.observedQuestExchange(p, step)
 		for _, s := range p.Stage {
 			if s.Title == step.Task && learnedStagePhase(p, s, step.Phase) == step.Phase {
 				k.NeedFree = s.FreeBag
 				break
+			}
+		}
+		if c.Action == caveDepartureFeather && step.Phase == "accept" {
+			for _, s := range p.Stage {
+				if s.Phase == "accept" {
+					k.NeedFree = s.FreeBag
+					break
+				}
 			}
 		}
 		if step.BagNeed > 0 {
@@ -102,6 +121,9 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 		for _, floor := range floors {
 			want := caveEntryFeather(p, step, floor)
 			need := want.Need()
+			if flying && floor == p.StartFeather && p.RepeatTripAfter > 0 && !e.eventNow(p.RepeatTripAfter) && !e.eventDone(p.RepeatTripAfter) && !e.eventNow(p.Event) {
+				need = 2
+			}
 			if step.Lack != nil && step.Lack.Name == want.Name {
 				need = max(need, step.Lack.Need())
 			}

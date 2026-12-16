@@ -101,3 +101,37 @@ func TestCaveKnowledgeShared(t *testing.T) {
 		}
 	})
 }
+
+func TestCaveKnowledgeProgress(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "cave-progress")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 90
+		if fact := w.questKnowledgeFor(e, caveCampaignID); !fact.Caves.Blocked || !strings.Contains(fact.Next, "成人礼") {
+			t.Errorf("rite %+v", fact)
+		}
+		e.setEventDone(4)
+		if fact := w.questKnowledgeFor(e, "quest:hekisei-cave"); !fact.Caves.Blocked || !strings.Contains(fact.Next, "任意一洞") {
+			t.Errorf("entry %+v", fact)
+		}
+		for i, p := range caveCampaignPlans {
+			fact := w.questKnowledgeFor(e, caveCampaignID)
+			if !slices.Contains(transNeedEvents, p.Event) || fact.Quest != p.Title || len(fact.Caves.Remaining) != 4-i {
+				t.Errorf("progress %+v", fact)
+			}
+			if i == 0 && (len(fact.Caves.Feathers) != 1 || fact.Caves.Feathers[0].Need != 2) {
+				t.Errorf("repeat trip %+v", fact.Caves)
+			}
+			e.setEventDone(p.Event)
+			if done := w.questKnowledgeFor(e, p.ID); done.Phase != "done" || len(done.Caves.Feathers) != 0 {
+				t.Errorf("single %+v", done)
+			}
+		}
+		e.clearEvent(39)
+		e.clearEvent(46)
+		e.setEventNow(46)
+		if fact := w.questKnowledgeFor(e, caveCampaignID); fact.Quest != caveCampaignPlans[3].Title {
+			t.Errorf("interrupted quest %+v", fact)
+		}
+	})
+}
