@@ -23,6 +23,12 @@ func (w *World) rememberResidentFordeFailure(e *entity) {
 	if loadout == nil {
 		return
 	}
+	r.fordeShortcutLoadout = nil
+	w.rememberFordeLoadout(e, loadout)
+}
+
+func (w *World) rememberFordeLoadout(e *entity, loadout *residentTrainingLoadout) {
+	r := e.aiActor.resident
 	if r.training.known == nil {
 		r.training.known = make(map[int]residentTrainingSample)
 	}
@@ -30,7 +36,6 @@ func (w *World) rememberResidentFordeFailure(e *entity) {
 		UnsafeUntil: w.now(), UnsafeLevel: e.char.Level, UnsafeParty: 1,
 		UnsafeLoadout: loadout,
 	}
-	r.fordeShortcutLoadout = nil
 	w.recordAIProfile(e.aiActor, "路线恢复", "福尔德捷径途中战力不足。先练级、补强装备或战宠，单纯回满状态后暂不再买羽毛重试")
 }
 

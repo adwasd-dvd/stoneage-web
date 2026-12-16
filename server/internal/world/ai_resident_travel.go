@@ -750,14 +750,13 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	// Only the village exit reaches the destination floor where a handback
 	// can continue without waiting out the approach fee cooldown.
 	i := r.nativeRouteStep
-	// A guarded retry must keep its native probe through the entire trip.
-	landed := r.downGuard.probe == nil && r.nativeRouteID == script.ID && script.Approach == "giiru-sea" &&
+	landed := r.nativeRouteID == script.ID && script.Approach == "giiru-sea" &&
 		e.floor == 300 && e.floor == d.floor && i > 0 && i < len(script.Steps) &&
 		script.Steps[i-1].Action == activities.RouteWarp && script.Steps[i-1].Floor == 5000 &&
 		script.Steps[i-1].To == e.floor && script.Steps[i].Floor == e.floor
 	if (r.nativeRouteID != script.ID || landed) && w.startResidentGoalTraining(e, d) {
 		if landed {
-			r.sharedAssist.trainingApproach = true
+			r.sharedAssist.trainingApproach = i
 			r.sharedAssist.fordeLoadout, r.fordeShortcutLoadout = r.fordeShortcutLoadout, nil
 			r.nativeRouteID, r.nativeRouteStep = "", 0
 			r.trainingRoute = nil
@@ -1741,4 +1740,30 @@ func (w *World) recordResidentTravel(e *entity, text string) {
 	r.path, r.trainingRoute = nil, nil
 	w.recordAIProfile(e.aiActor, "赶路", text)
 	w.saveAIActor(e)
+}
+
+// A recoverable pause inside the caves must not turn a paid trip into a
+// new purchase. Never carry the reservation back to a pre-toll floor.
+func (w *World) sharedApproachHandback(e *entity, run *residentSharedAssist, reason assistTaskReason) int {
+	r := e.aiActor.resident
+	if run != currentSharedApproach(e) || r.returning || e.party != nil || r.script != nil {
+		return 0
+	}
+	switch reason {
+	case assistReasonPetHP:
+		if run.fordeLoadout != nil {
+			w.rememberFordeLoadout(e, run.fordeLoadout)
+			run.fordeLoadout = nil
+		}
+		return 0
+	case assistReasonPath, assistReasonBusy, assistReasonOccupied, assistReasonBagFull, assistReasonMissingItem:
+	default:
+		return 0
+	}
+	t := run.task.training
+	step, index, ok := w.nativeTrainingRouteStep(e, t.destination, t.step)
+	if !ok || index < run.trainingApproach || step.Floor != e.floor {
+		return 0
+	}
+	return index
 }

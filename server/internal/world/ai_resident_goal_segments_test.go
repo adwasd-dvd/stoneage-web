@@ -224,6 +224,12 @@ func TestResidentGoalSegmentAndCareScriptShareOneHold(t *testing.T) {
 		w.EnableResidentGoalSegments()
 		e.char.Gold = 100000
 		d := abuSixthFloorDestination(t, w)
+		r.downGuard.probe = &residentRetryProbe{}
+		if w.startResidentGoalTraining(e, d) {
+			t.Error("guarded retry lost after native arrival")
+			return
+		}
+		r.downGuard.probe = nil
 		if !w.startResidentGoalTraining(e, d) || r.sharedAssist == nil || e.assistTask.training.goal == nil {
 			t.Fatal("goal segment did not hold")
 		}

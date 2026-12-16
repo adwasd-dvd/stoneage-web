@@ -1672,10 +1672,11 @@ func TestResidentBuysFordeFeatherAndResumesNativeTrainingRoute(t *testing.T) {
 }
 
 func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *testing.T) {
-	t.Run("clinic", func(t *testing.T) { testFordeFeatherRisk(t, false) })
-	t.Run("shared-defeat", func(t *testing.T) { testFordeFeatherRisk(t, true) })
+	t.Run("clinic", func(t *testing.T) { testFordeFeatherRisk(t, false, false) })
+	t.Run("shared-clinic", func(t *testing.T) { testFordeFeatherRisk(t, true, true) })
+	t.Run("shared-defeat", func(t *testing.T) { testFordeFeatherRisk(t, true, false) })
 }
-func testFordeFeatherRisk(t *testing.T, shared bool) {
+func testFordeFeatherRisk(t *testing.T, shared, clinic bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1720,11 +1721,16 @@ func testFordeFeatherRisk(t *testing.T, shared bool) {
 				t.Errorf("feather handoff failed floor=%d id=%s", e.floor, r.nativeRouteID)
 				return
 			}
-			checkGiiruLoss(t, w, e, route.Destination.Encounter, false)
+			if clinic {
+				pet.HP = 1
+				w.pausePlayerAssistTaskFor(e, assistReasonPetHP, "clinic")
+			} else {
+				checkGiiruLoss(t, w, e, route.Destination.Encounter, false)
+			}
+			w.stepResidentSharedAssist(e)
 			if r.training.known[residentFordeApproachKey].UnsafeLoadout != initial {
 				t.Error("lost feather build")
 			}
-			w.stepResidentSharedAssist(e)
 			e.char.HP = -1
 			e.noenemy = 0
 		} else {

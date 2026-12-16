@@ -625,19 +625,28 @@ func (w *World) observeResidentTrainingPetLoss(e *entity, area *data.EncountArea
 
 // Battle settlement pauses a lost task before recording downs and risk.
 // Only the current goal's outbound leg inherits the native route evidence.
-func residentSharedTrainingApproach(e *entity) *residentSharedAssist {
+func currentSharedApproach(e *entity) *residentSharedAssist {
 	r := e.aiActor.resident
 	run := r.sharedAssist
-	if r.nativeRouteID != "" || run == nil || !run.trainingApproach || run.closed || run.entity != e ||
+	if r.nativeRouteID != "" || run == nil || run.trainingApproach == 0 || run.closed || run.entity != e ||
 		run.task == nil || run.task != e.assistTask {
 		return nil
 	}
 	task := run.task
-	if task.state != "running" && !(task.state == "paused" && task.reason == assistReasonBattleLost) {
-		return nil
-	}
 	t := task.training
 	if t == nil || t.area != 0 || t.destination.script == nil || t.destination.script.ID != run.id {
+		return nil
+	}
+	return run
+}
+
+func residentSharedTrainingApproach(e *entity) *residentSharedAssist {
+	run := currentSharedApproach(e)
+	if run == nil {
+		return nil
+	}
+	task := run.task
+	if task.state != "running" && !(task.state == "paused" && task.reason == assistReasonBattleLost) {
 		return nil
 	}
 	return run
@@ -660,7 +669,7 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	if run := residentSharedTrainingApproach(e); run != nil {
 		// A surviving pet may win after its owner falls. In that case the
 		// task is still running and would otherwise continue the same trip.
-		run.trainingApproach = false
+		run.trainingApproach = 0
 		if run.task.state == "running" {
 			detail := "练级途中" + reason + "，交回计划层"
 			run.lastResult = assistTaskResult{State: assistTaskPaused, Reason: assistReasonAction, Detail: detail}
