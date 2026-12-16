@@ -326,7 +326,7 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 	if path == "" {
 		path = "../activities/imports/script2-pilot.json"
 	}
-	w, _, pid, _, _ := gapPlayer(t, "sig-catalog")
+	w, client, pid, _, _ := gapPlayer(t, "sig-catalog")
 	w.Do(func() {
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
@@ -344,12 +344,37 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 		e.setEventDone(83)
 		e.setEventNow(174)
 		w.giveDrops(e, []int{19714, 19701, 2414}, nil)
-		for range 2 {
-			entry := w.playerTrainingEntry(e, d)
-			if entry.Progress == "" || len(entry.Steps) != 0 || len(entry.Chain) != 0 || !strings.Contains(entry.Purpose, "60045") || !strings.Contains(entry.Purpose, "收走") || strings.Contains(entry.Purpose, "继续") {
-				t.Errorf("obsolete gate or unsafe hint: %+v", entry)
-			}
-			e.setEventDone(82)
-		}
+		w.placeOnFloor(e, 60040, 17, 16, 0)
 	})
+	for stage := range 3 {
+		w.AssistCatalogRequest(pid, 77)
+		w.Do(func() {})
+		seen := false
+		for _, m := range client.take() {
+			catalog, ok := m.(*proto.AssistCatalog)
+			if !ok || catalog.CheckSeq != 77 {
+				continue
+			}
+			for _, entry := range catalog.Scripts {
+				if entry.ID != sigWalk {
+					continue
+				}
+				seen = true
+				if entry.Progress == "" || entry.Reason == "" || entry.StartAnyway || len(entry.Gaps)+len(entry.Maps)+len(entry.Steps)+len(entry.Chain)+len(entry.Missing) != 0 || !strings.Contains(entry.Purpose, "60045") || !strings.Contains(entry.Purpose, "收走") || strings.Contains(entry.Purpose, "继续") || strings.Contains(entry.Purpose, "已备好") || (stage == 2 && !strings.Contains(entry.Purpose, "后续奖励")) {
+					t.Errorf("stage %d obsolete gate or unsafe hint: %+v", stage, entry)
+				}
+			}
+		}
+		if !seen {
+			t.Fatal("missing Sig catalog row")
+		}
+		w.Do(func() {
+			e := w.players[pid]
+			e.setEventDone(82)
+			if stage == 1 {
+				w.takeItems(e, []itemNeed{{ID: 19714, N: 1}}, false)
+				w.giveDrops(e, []int{19715}, nil)
+			}
+		})
+	}
 }

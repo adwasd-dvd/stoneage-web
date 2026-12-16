@@ -155,7 +155,10 @@ func (w *World) sigPreparation(e *entity) string {
 
 func (w *World) sigPreparationStage(e *entity) string {
 	if w.hasItem(e, 19715) {
-		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换或喂食。"
+		if e.eventDone(82) && e.eventDone(83) && e.eventDone(81) && e.eventNow(71) {
+			return "持有后续物品（19715），可带不可思议的贝壳向里拉拉领取后续奖励。交付会收走多种萝卜，请先核对背包。"
+		}
+		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换上等白萝卜。"
 	}
 	if e.eventDone(82) {
 		return ""
@@ -174,6 +177,9 @@ func (w *World) sigPreparationStage(e *entity) string {
 		id = it.ID
 	}
 	if id == sigRadish {
+		if e.eventDone(83) {
+			return ""
+		}
 		return "过门用的白萝卜已备好，不必再喂里拉拉。"
 	}
 	if id >= 19704 {
