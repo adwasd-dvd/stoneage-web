@@ -198,3 +198,76 @@ func TestJOTRestock(t *testing.T) {
 		t.Error("world failed")
 	}
 }
+
+// Use the real logout writer and the same resume_checkpoint command as H5.
+// Logout twice around A3 and once after the last refill, when no flight remains.
+func TestJOTReconnect(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jot-return", 3000, 85, 94)
+	id := int(c.ID)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold = 95, 50000
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		w.Rules.EncounterRate = 0
+		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		w.itemsChanged(e)
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmItems: []int{2552, 13063}, ConfirmGold: true, GoldLimit: 8000})
+	for _, test := range []struct {
+		next, gold int
+		buy        bool
+	}{{4, 50000, true}, {4, 48000, false}, {13, 42000, false}} {
+		w.Do(func() {
+			e := w.players[id]
+			old := w.now
+			defer func() { w.now = old }()
+			now := old()
+			w.now = func() time.Time { return now }
+			for range 14000 {
+				task := e.assistTask
+				if task == nil || task.state != "running" {
+					break
+				}
+				r := task.jot
+				if r.next == test.next && !r.fly && r.buy == test.buy && e.char.Gold == test.gold {
+					return
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.tickPlayerAssistTasks()
+			}
+			t.Errorf("missed checkpoint %+v at %d %d,%d", test, e.floor, e.x, e.y)
+		})
+		if t.Failed() {
+			return
+		}
+		<-w.Leave(id, client)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil || saved.Gold != test.gold {
+			t.Fatalf("saved gold %d %v", saved.Gold, err)
+		}
+		client = &fakeClient{}
+		w.Enter(saved, client)
+		offer := waitAssistCheckpointOffer(t, w, client)
+		if offer == nil || offer.ID != jotA || offer.Step != test.next+1 {
+			t.Fatalf("wrong offer %+v", offer)
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		w.Do(func() {
+			e := w.players[id]
+			task := e.assistTask
+			if task == nil || task.resumed == nil || task.jot.next != test.next || task.jot.buy != test.buy || task.jot.fly || task.goldRemaining != test.gold-42000 || e.char.Gold != test.gold || (w.countItem(e, 13063) == 0) != test.buy {
+				t.Errorf("resume %+v refused or changed payment", test)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	}
+}
