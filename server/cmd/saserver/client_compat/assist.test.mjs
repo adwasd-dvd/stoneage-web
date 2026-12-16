@@ -3189,6 +3189,21 @@ test("C9 offers the actual arrival village route and keeps orders optional", t =
   }
 });
 
+test("doctor II keeps capture and travel separate and leaves the hand-in to the player", () => {
+  const walk = {id:"s2-97af12c2955a", title:"带路到恐龙博士哈鲁", native:true, category:"任务"};
+  const capture = {id:"capture:191", title:"捕捉 Lv.1 贝鲁卡", native:true, category:"抓宠"};
+  const legacy = {id:"assa-5a1fc72d006d", title:"恐龙博士", reason:"未开放", native:false};
+  const rows = [legacy, capture, walk];
+  const group = taskChoices(rows).find(g => g.title === "恐龙博士②");
+  assert.deepEqual([...group.choices], [[walk.id,"带路"], [capture.id,"单段"]]);
+  assert.equal(group.target, "");
+  assert.equal(group.suggested, "");
+  assert.match(group.hint, /手动接.*乌鲁力.*捕获.*停止.*30 级.*核对栏位.*取消/);
+  assert.deepEqual(filterScriptCatalog(rows,"哈鲁 单段","",true),[capture]);
+  assert.deepEqual(filterScriptCatalog(rows,"布克布克 带路","",true),[walk]);
+  assert.ok(!taskChoices([legacy]).some(g => g.title === group.title));
+});
+
 test("the zoo gardener exchange is optional and requires both ingredients", t => {
   const id = "quest:eden-radish-trade";
   const row = { id, native: true, title: "动物园 · 找园丁换上等白萝卜", category: "任务", folder: "版本任务 › 3.0 › 动物园任务",

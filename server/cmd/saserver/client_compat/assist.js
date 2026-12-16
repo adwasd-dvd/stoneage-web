@@ -638,6 +638,9 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "恐龙博士②", aliases: "哈鲁 鲁尼帖斯 贝鲁卡 布克布克 乌鲁力 阿布洞窟", ordered: true,
+    approach: ["s2-97af12c2955a"], parts: ["capture:191"],
+    hint: "完成鲁尼帖斯委托后，从渔村带路到哈鲁，手动接第二项。留一格宠物栏，到乌鲁力村启动抓宠，捕获 1 级贝鲁卡后停止。回渔村，带它出战，在阿布洞窟一、五、六层分段练到 20、25、30 级。再从渔村带路回哈鲁。交宠前核对栏位、名字和等级，选错就取消。确认交付后获得布克布克。" },
   { title: "四宝玉", aliases: "四宝珠 村子的学者 结晶石 风的宝玉 火的宝珠 水的宝珠 地的宝珠 月光的手镯", handoff: "four-gems", ordered: true,
     approach: ["gems-scholar", "gems-karuta", "gems-fish", "gems-dana", "gems-dana-walk", "gems-wind", "gems-gate", "gems-fire", "gems-water", "gems-marina", "s2-a65c5fcf6a58", "gems-earth", "s2-ff933a40e9ef-p970", "s2-a65c5fcf6a58-p1265", "s2-a65c5fcf6a58-p1142", "s2-ff933a40e9ef", "s2-ff933a40e9ef-p1282"],
     hint: "学者要求 60 级，建议留 5 格。按学者位置选路接取或交付。② 奇努伊打风，③④ 福村打火（65 级、成人仪式、单人过门），⑤ 卡鲁它那打水，⑥至⑧ 渔村打地（手动过愿藏桥）。跨村自行备羽毛，到点关闭逃跑、原地遇敌。交四玉和结晶石换月光的手镯。到站找不到学者请刷新。" },
