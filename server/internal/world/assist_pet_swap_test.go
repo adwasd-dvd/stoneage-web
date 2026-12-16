@@ -690,3 +690,37 @@ func TestAssistPetSwapHPBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistManualSwapAfterFall(t *testing.T) {
+	w, _, _ := setup(t)
+	id, active, reserve, ride, _, client := petSwapOwner(t, w, "swapmanual", proto.AssistConfig{PetSwapDown: true})
+	w.PetState(id, reserve, "rest")
+	winWithFallenPet(t, w, id, active, client)
+	w.Do(func() {
+		e := w.players[id]
+		st := &e.assist.petSwap
+		if !w.requestPetState(e, reserve, "battle") || e.pets.Battle != reserve {
+			t.Error("manual replacement failed")
+			return
+		}
+		if w.tickAssistPetSwap(e) || st.fallen != nil || !st.last.IsZero() || e.pets.Battle != reserve || e.pets.Ride != ride {
+			t.Error("manual replacement should clear the pending fall without an automatic swap")
+			return
+		}
+
+		// Returning the 1 HP pet with a healthy standby must not replay the old fall.
+		if !w.requestPetState(e, active, "battle") || !w.requestPetState(e, reserve, "standby") {
+			t.Error("could not restore the original lineup")
+			return
+		}
+		if w.tickAssistPetSwap(e) || !st.last.IsZero() || e.pets.Battle != active || e.pets.Ride != ride {
+			t.Errorf("unexpected swap after manual return: battle=%d ride=%d last=%v", e.pets.Battle, e.pets.Ride, st.last)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during manual replacement")
+	}
+	if pets, ok := findLast[*proto.Pets](client.take()); !ok || pets.Battle != active || pets.Ride != ride || pets.Pets[reserve].State != "standby" {
+		t.Error("missing manual return receipt with original battle, ride and standby pets")
+	}
+}
