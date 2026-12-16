@@ -2872,3 +2872,20 @@ test("Yam axe offers a walking round trip alongside the two-feather goal", () =>
     }
   }
 });
+
+test("SOT D recommends the matching crossing, then shows the confirmed flight cost", () => {
+  const rows = ["sot-d0-to-d1", "sot-d1-to-d2", "quest:sot-D-1"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[2].reason = "可选「报名到第一站」";
+  assert.equal(group().suggested, rows[0].id);
+  rows[2].id = "quest:sot-D-2";
+  rows[2].reason = "可选「第一站到第二站」";
+  assert.equal(group().suggested, rows[1].id);
+  rows[2].reason = "";
+  rows[2].purpose = "消耗一张霍特尔单人羽毛。可选「第一站到第二站」";
+  assert.equal(group().suggested, "");
+  assert.equal(group().hint, rows[2].purpose);
+  rows[2].id = "quest:sot-C-2";
+  assert.equal(group().suggested, "");
+  assert.doesNotMatch(group().hint, /霍特尔/);
+});

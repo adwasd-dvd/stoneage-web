@@ -39,7 +39,7 @@ func sceneryBattleFor(id string) *sceneryBattle {
 	switch id {
 	case mineSceneryID:
 		return mineBattle
-	case katanSceneryID, sotNinthWalk:
+	case katanSceneryID, sotNinthWalk, sotDSecond:
 		return katanBattle
 	}
 	return nil

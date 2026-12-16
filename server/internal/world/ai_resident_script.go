@@ -594,6 +594,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == nil {
 		return "找不到已导入的脚本。"
 	}
+	if !sotDWalkAllowed(e, program.ID) {
+		return sotDStoneHint
+	}
 	if kinzoWrongBank(e, program.ID) {
 		return kinzoStart
 	}

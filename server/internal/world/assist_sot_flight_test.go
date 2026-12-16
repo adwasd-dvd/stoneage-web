@@ -63,7 +63,7 @@ func TestSOTFlight(t *testing.T) {
 				}
 				task := e.assistTask
 				if mode == "stale" {
-					e.inv[w.sotFlightSlot(e, 9)] = nil
+					e.inv[w.sotFlightSlot(e, 0, 9)] = nil
 					w.itemsChanged(e)
 				}
 				if mode == "cargo" {
