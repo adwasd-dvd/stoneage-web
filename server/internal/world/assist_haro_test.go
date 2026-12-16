@@ -118,6 +118,16 @@ func TestHaroRoute(t *testing.T) {
 }
 
 func TestHaroRouteReconnect(t *testing.T) {
+	for _, group := range []bool{false, true} {
+		t.Run(fmt.Sprintf("group=%t", group), func(t *testing.T) { haroReconnect(t, group) })
+	}
+}
+
+func haroReconnect(t *testing.T, group bool) {
+	ticket, cost := 13069, 2000
+	if group {
+		ticket, cost = 13049, 0
+	}
 	w, db, _ := setup(t)
 	c := newChar(t, db, "herb-login", 3100, 81, 70)
 	id := int(c.ID)
@@ -127,6 +137,10 @@ func TestHaroRouteReconnect(t *testing.T) {
 		e.char.Level, e.char.Gold = 95, 5000
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		w.Rules.EncounterRate = 0
+		if group {
+			w.addItem(e.inv, w.newItem(w.game.Items[ticket]))
+			w.itemsChanged(e)
+		}
 	})
 	w.AssistCatalog(id)
 	list, ok := find[*proto.AssistCatalog](client.take())
@@ -139,10 +153,10 @@ func TestHaroRouteReconnect(t *testing.T) {
 			entry = a
 		}
 	}
-	if entry.Reason != "" || entry.Ticket == "" || entry.GoldBudget != 2000 || !sameIntSet(entry.MaterialIDs, []int{2401, 13069}) {
+	if entry.Reason != "" || (entry.Ticket == "") != group || entry.GoldBudget != cost || !sameIntSet(entry.MaterialIDs, []int{2401, ticket}) {
 		t.Fatalf("catalog %+v", entry)
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: haroID, ConfirmTicket: true, ConfirmGold: true, GoldLimit: 2000, ConfirmItems: entry.MaterialIDs})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: haroID, ConfirmTicket: !group, ConfirmGold: !group, GoldLimit: cost, ConfirmItems: entry.MaterialIDs})
 	for _, phase := range []haroPhase{haroRequest, haroReturn, haroDeliver, 0} {
 		exChar(w, id, func(e *entity) {
 			old := w.now
@@ -173,13 +187,13 @@ func TestHaroRouteReconnect(t *testing.T) {
 			t.Fatal("flush")
 		}
 		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
-		if err != nil || saved.Gold != 3000 {
+		if err != nil || saved.Gold != 5000-cost {
 			t.Fatalf("saved gold %d %v", saved.Gold, err)
 		}
 		client = &fakeClient{}
 		w.Enter(saved, client)
 		if phase == 0 {
-			if exCount(w, id, 2427) != 1 || exCount(w, id, 2401) != 0 || exCount(w, id, 13069) != 0 {
+			if exCount(w, id, 2427) != 1 || exCount(w, id, 2401) != 0 || exCount(w, id, ticket) != 0 {
 				t.Fatal("bad final inventory")
 			}
 			return
@@ -191,7 +205,7 @@ func TestHaroRouteReconnect(t *testing.T) {
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 		exChar(w, id, func(e *entity) {
 			task := e.assistTask
-			if task == nil || task.resumed == nil || task.haro != phase || task.goldRemaining != 0 || e.char.Gold != 3000 {
+			if task == nil || task.resumed == nil || task.haro != phase || task.goldRemaining != 0 || e.char.Gold != 5000-cost {
 				t.Errorf("resume phase %d refused or changed payment", phase)
 			}
 		})
