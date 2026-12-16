@@ -104,22 +104,30 @@ func (w *World) restoreWalkGear(e *entity, run *residentScriptRun) {
 	}
 }
 
-// Persist the normal loadout. No equipment pointer or extra save field is
-// needed for the next session to re-evaluate the script's condition.
+// Transactions that replace the inventory cannot retain the exact item
+// instance needed to put a borrowed accessory back after a walk.
+func activeWalkGear(e *entity) walkAccessory {
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return walkAccessory{}
+	}
+	r := e.aiActor.resident
+	if r.startingTransfer != nil && r.startingTransfer.gear.item != nil {
+		return r.startingTransfer.gear
+	}
+	if r.sharedAssist != nil && r.sharedAssist.walkGear.item != nil {
+		return r.sharedAssist.walkGear
+	}
+	if r.script != nil {
+		return r.script.walkGear
+	}
+	return walkAccessory{}
+}
+
+// Persist the normal loadout without changing the active walk.
 func residentSavedInventory(e *entity) *inventory {
-	if r := e.aiActor.resident; r != nil && r.startingTransfer != nil && r.startingTransfer.gear.item != nil {
+	if gear := activeWalkGear(e); gear.item != nil {
 		bag := *e.inv
-		r.startingTransfer.gear.returnToBag(&bag)
-		return &bag
-	}
-	if r := e.aiActor.resident; r != nil && r.sharedAssist != nil && r.sharedAssist.walkGear.item != nil {
-		bag := *e.inv
-		r.sharedAssist.walkGear.returnToBag(&bag)
-		return &bag
-	}
-	if r := e.aiActor.resident; r != nil && r.script != nil && r.script.walkGear.item != nil {
-		bag := *e.inv
-		r.script.walkGear.returnToBag(&bag)
+		gear.returnToBag(&bag)
 		return &bag
 	}
 	return e.inv

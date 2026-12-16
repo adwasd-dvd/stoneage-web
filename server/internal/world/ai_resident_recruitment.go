@@ -154,7 +154,7 @@ func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
 	if _, coming := req.coming[peer]; leader.aiActor != nil || !coming || !w.now().Before(req.until) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
-		!residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
+		activeWalkGear(peer).item != nil || !residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
 		return false
 	}
 	r := peer.aiActor.resident

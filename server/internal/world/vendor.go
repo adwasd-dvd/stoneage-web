@@ -321,6 +321,10 @@ func (w *World) vendorBuy(b *entity, want []int) {
 	if s == nil || s.stall == nil {
 		return
 	}
+	if activeWalkGear(b).item != nil || activeWalkGear(s).item != nil {
+		w.sysMsg(b, "跨村途中暂时无法交易，请稍后再试。", colorYellow)
+		return
+	}
 	tax := max(0, min(100, w.Rules.VendorTax))
 	bought := 0
 	for n, index := range want {

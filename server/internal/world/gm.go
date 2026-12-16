@@ -1061,7 +1061,7 @@ func (w *World) renameResident(gm, target *entity, name string) error {
 	}
 	char := target.char
 	char.Name, char.Floor, char.X, char.Y, char.Dir = name, target.floor, target.x, target.y, target.dir
-	char.Items, char.Pets = target.inv.String(), target.pets.String()
+	char.Items, char.Pets = residentSavedInventory(target).String(), target.pets.String()
 	state := w.aiActorSnapshot(target, char)
 	if w.RecordAIHistory {
 		state.History = appendAIMilestone(state.History, aiActorMilestone{
