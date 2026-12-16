@@ -141,7 +141,8 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
-		"late_receipt", "version_changed", "replaced_script", "zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
+		"run_deadline", "window_end", "late_receipt", "version_changed", "replaced_script",
+		"zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			settled := false
@@ -158,7 +159,8 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				def, price := w.residentScriptFeatherQuote(e, 3000)
 				p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
 				p.ID, p.Code = "negative-receipt", [][]string{{"useitem", item.Name}}
-				if mode == "direct" {
+				expectNegative := mode == "direct" || mode == "window_end"
+				if expectNegative {
 					p.Code = append(p.Code, []string{"useitem", item.Name})
 				}
 				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
@@ -244,10 +246,19 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				case "expired":
 					*now = run.expires
 					w.expireResidentSupplyExperience(e)
-				case "late_receipt":
-					*now = now.Add(residentLedgerResumeWindow + time.Second)
-					run.expires = now.Add(time.Minute)
+				case "run_deadline":
+					reason = "expired"
+					*now = run.expires
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "window_end", "late_receipt":
+					// Keep the script alive to isolate the inclusive receipt window.
+					*now = a.at.Add(residentLedgerResumeWindow)
+					run.expires = now.Add(time.Minute)
+					if mode == "late_receipt" {
+						reason = "expired"
+						*now = now.Add(time.Nanosecond)
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+					}
 				case "version_changed":
 					p.Code[0][1] = "feather:2000"
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
@@ -265,7 +276,7 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				case "unconfirmed_purchase":
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
 				}
-				if mode != "direct" {
+				if !expectNegative {
 					if bank.supply != nil {
 						t.Error("unverified receipt did not release its attempt")
 						return
@@ -300,7 +311,8 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
 				if !a.bought || bank.supply != nil || post.Failed != 1 || post.Succeeded != 0 ||
-					w.aiActors.spotDiag["experience:lead:fail"] != 1 {
+					w.aiActors.spotDiag["experience:lead:fail"] != 1 || !bank.supplyRetry.After(*now) ||
+					w.aiActors.spotDiag["experience:unverified:expired"] != 0 {
 					t.Error("expected exactly one negative receipt")
 					return
 				}
