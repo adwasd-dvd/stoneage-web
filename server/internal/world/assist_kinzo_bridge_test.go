@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -198,7 +199,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			w.placeOnFloor(player, fishingVillage, 91, 90, 0)
 			for _, equip := range []bool{false, true} {
 				w.placeOnFloor(resident, step.Floor, at[0], at[1], 0)
-				checkBridgePause(t, w, resident, now, d, pc, index, equip)
+				checkBridgePause(t, w, resident, now, d, pc, index, equip, to)
 			}
 			continue
 		}
@@ -250,8 +251,8 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 	}
 }
 
-// A retry executes pause itself. Only a fresh run above evaluates ifitem again.
-func checkBridgePause(t *testing.T, w *World, resident *entity, now *time.Time, d residentTrainingDestination, pc, index int, equip bool) {
+// A changed loadout can satisfy the original condition during the wait.
+func checkBridgePause(t *testing.T, w *World, resident *entity, now *time.Time, d residentTrainingDestination, pc, index int, equip bool, to activities.Point) {
 	p, step, at := d.program, d.script.Steps[index], d.script.Steps[index-1].At
 	r := resident.aiActor.resident
 	r.workLedger = &residentWorkLedger{Life: resident.char.ID}
@@ -291,6 +292,24 @@ func checkBridgePause(t *testing.T, w *World, resident *entity, now *time.Time, 
 		*now = deadline
 	}
 	w.stepResidentScript(resident)
+	if equip {
+		for range 40 {
+			if r.script != run || resident.fight != nil || resident.window != nil || (activities.Point{resident.x, resident.y}) == to {
+				break
+			}
+			*now = now.Add(time.Second)
+			resident.stepTokens = StepBurst
+			w.stepResidentScript(resident)
+		}
+		after := w.aiActors.scriptHelp
+		if r.script != run || resident.floor != step.Floor || (activities.Point{resident.x, resident.y}) != to || resident.inv[slot] != item || resident.fight != nil || resident.window != nil || after.Routing.InterpreterChecks != before.Routing.InterpreterChecks || after.Resident.Requested != before.Resident.Requested {
+			t.Errorf("%s late equipment: pc=%d at (%d,%d), want %v", p.ID, run.pc, resident.x, resident.y, to)
+		}
+		if r.script != nil {
+			w.finishResidentScript(resident, "test end", false)
+		}
+		return
+	}
 	after := w.aiActors.scriptHelp
 	if r.script != nil || run.retries != 5 || run.pc != pc+1 || run.help != nil || resident.inv[slot] != item ||
 		after.Routing.InterpreterRetries != before.Routing.InterpreterRetries+4 ||
@@ -298,5 +317,77 @@ func checkBridgePause(t *testing.T, w *World, resident *entity, now *time.Time, 
 		after.Skips.Unsupported != before.Skips.Unsupported+1 ||
 		after.Resident.Requested != before.Resident.Requested {
 		t.Errorf("%s late equip=%t: expected terminal pause without request, active=%t pc=%d retries=%d checks=%d unsupported=%d requested=%d", p.ID, equip, r.script != nil, run.pc, run.retries, after.Routing.InterpreterChecks-before.Routing.InterpreterChecks, after.Skips.Unsupported-before.Skips.Unsupported, after.Resident.Requested-before.Resident.Requested)
+	}
+}
+
+// A late item must not bypass a guard, an unconditional prompt, or jump to
+// a second definition of the label beyond another operation.
+func TestScriptBridgeLateEquip(t *testing.T) {
+	for _, mode := range []string{"guard", "direct-pause", "duplicate", "bag", "removed"} {
+		t.Run(mode, func(t *testing.T) {
+			code := bridgeInstructions(activities.Point{472, 291})
+			switch mode {
+			case "duplicate":
+				code = append(code, []string{"label", "pass"})
+			case "bag":
+				code[0][1] = "1-2"
+			}
+			payload, err := json.Marshal(map[string]any{"Version": 1, "Programs": []activities.Script{{ID: "late-guard", Category: "交通", Code: code}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := t.TempDir() + "/scripts.json"
+			if err := os.WriteFile(path, payload, 0600); err != nil {
+				t.Fatal(err)
+			}
+			scripts, err := activities.LoadScripts(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e := arrivalHunter(t, w, arrivalTarget{floor: 100, x: 472, y: 298})
+				if e == nil {
+					t.Error("missing traveler")
+					return
+				}
+				e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				now := w.now()
+				w.now = func() time.Time { return now }
+				r := e.aiActor.resident
+				w.startResidentScript(e, scripts[0])
+				run := r.script
+				run.acted = true
+				if mode == "direct-pause" {
+					run.pc = 1
+				}
+				w.stepResidentScript(e)
+				if r.script != run || run.pc != 1 || run.retries != 1 || !run.retry.After(now) {
+					t.Error("expected first wait")
+					return
+				}
+				item := w.newItem(w.game.Items[18546])
+				slot := data.SlotDeco2
+				if mode == "bag" {
+					slot = data.EquipSlots
+				}
+				e.inv[slot] = item
+				if mode == "removed" {
+					now = run.retry.Add(-time.Nanosecond)
+					w.stepResidentScript(e)
+					e.inv[slot] = nil
+				}
+				now = run.retry
+				w.stepResidentScript(e)
+				if mode == "guard" {
+					if e.fight == nil || e.fight.room.npc == nil || !residentBridgeGuard(e.fight.room.npc) || r.script != run || !run.bridgeAttempted || run.pc != 3 {
+						t.Error("late equipment bypassed guard or failed to commit challenge")
+					}
+				} else if e.fight != nil || r.script != run || run.pc != 1 || run.retries != 2 || e.x != 472 || e.y != 298 {
+					t.Errorf("unexpected resume pc=%d retries=%d", run.pc, run.retries)
+				}
+			})
+		})
 	}
 }
