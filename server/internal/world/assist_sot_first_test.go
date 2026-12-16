@@ -95,6 +95,25 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
 				w.advanceAssistTask(e, task)
+				if id == sotNinthWalk && task.state == "paused" && task.detail == katanBattle.prompt {
+					guard := w.blockingBridgeGuard(100, 472, 297)
+					if guard == nil || e.fight != nil || e.x != 472 || e.y != 298 {
+						t.Error("wrong challenge pause")
+						return false
+					}
+					w.face(e, guard)
+					w.npcEnemyTalk(e, guard)
+					win := e.window
+					if win == nil || win.seq != seqNpcEnemyStart {
+						t.Error("no bridge challenge")
+						return false
+					}
+					w.npcWindowReply(e.id, guard.id, win.seq, BtnYes, "")
+					if !sotBridgeWin(t, w, e, false) {
+						return false
+					}
+					w.resumePlayerAssistTask(e, task, "继续")
+				}
 				if walk {
 					if !e.eventDone(17) || countItem(e, stone) != 1 || e.char.Gold != gold {
 						t.Error("lost stone, branch or cash in transit")
@@ -136,7 +155,7 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 			t.Error("C2 exchange")
 			return
 		}
-		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk} {
+		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk, sotNinthWalk} {
 			stone = 2577 + i
 			if !run(id) {
 				return
@@ -185,8 +204,8 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[int(c.ID)]
-		if !e.eventDone(17) || countItem(e, 2583) != 1 || countItem(e, 2582) != 0 || w.sotEntry(e).ID != sotPrefix+"C-9" {
-			t.Error("C8 progress lost on reconnect")
+		if !e.eventDone(17) || countItem(e, 2584) != 1 || countItem(e, 2583) != 0 || w.sotEntry(e).ID != sotPrefix+"C-10" {
+			t.Error("C9 progress lost on reconnect")
 		}
 	})
 	if w.Panics() != 0 {
@@ -229,6 +248,9 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
 				w.stepResidentScript(e)
+				if e.fight != nil && (id != sotNinthWalk || !sotBridgeWin(t, w, e, true)) {
+					return false
+				}
 			}
 			if r.script != nil || e.floor != floor || e.x != x || e.y != y || countItem(e, stone) != 1 || e.char.Gold != gold {
 				t.Errorf("assigned walk at %d (%d,%d) %s %s", e.floor, e.x, e.y, msg, e.aiActor.goal)
@@ -284,6 +306,7 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 		}{
 			{sotSeventhWalk, 7, 10915, 53, 10},
 			{sotEighthWalk, 8, 1200, 85, 96},
+			{sotNinthWalk, 9, 1300, 65, 27},
 		} {
 			stone := 2574 + leg.station
 			if !walk(leg.id, stone, leg.floor, leg.x, leg.y) {
@@ -315,6 +338,29 @@ func sotVictory(t *testing.T, w *World, e *entity, resident bool) bool {
 		t.Error("expected native guard battle")
 		return false
 	}
+	resolveSOTFight(w, e, resident)
+	if e.fight != nil || e.floor != 10007 || e.x != 29 || e.y != 37 || countItem(e, 2580) != 1 {
+		t.Errorf("no victory warp at %d (%d,%d)", e.floor, e.x, e.y)
+		return false
+	}
+	return true
+}
+
+func sotBridgeWin(t *testing.T, w *World, e *entity, resident bool) bool {
+	t.Helper()
+	if e.fight == nil || e.fight.room.npc != w.blockingBridgeGuard(100, 472, 297) {
+		t.Error("no bridge fight")
+		return false
+	}
+	resolveSOTFight(w, e, resident)
+	if e.fight != nil || w.blockingBridgeGuard(100, 472, 297) != nil || countItem(e, 2583) != 1 {
+		t.Error("bridge not cleared")
+		return false
+	}
+	t.Log("won bridge challenge")
+	return true
+}
+func resolveSOTFight(w *World, e *entity, resident bool) {
 	for i := 0; i < 100 && e.fight != nil; i++ {
 		f := e.fight
 		if resident {
@@ -329,9 +375,4 @@ func sotVictory(t *testing.T, w *World, e *entity, resident bool) bool {
 		}
 		w.tryResolve(f.room)
 	}
-	if e.fight != nil || e.floor != 10007 || e.x != 29 || e.y != 37 || countItem(e, 2580) != 1 {
-		t.Errorf("no victory warp at %d (%d,%d)", e.floor, e.x, e.y)
-		return false
-	}
-	return true
 }

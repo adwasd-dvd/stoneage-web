@@ -73,15 +73,18 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
-	if b != 0 || next < 2 || next > 8 || e.floor != sotStops[0][next-1].floor {
+	if b != 0 || next < 2 || next > 9 || e.floor != sotStops[0][next-1].floor {
 		return ""
 	}
-	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk}[next]
+	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk, 9: sotNinthWalk}[next]
 	road := w.importedAssistRoutes[id].program
 	if road == nil || road.Unavailable != "" {
 		return ""
 	}
 	title := strings.TrimPrefix(road.Title, "萨岛环岛 SOT-C · ")
+	if next == 9 {
+		return fmt.Sprintf("可选「%s」，无需羽毛。愿藏守桥时请手动挑战，打赢后继续", title)
+	}
 	if next == 6 {
 		return fmt.Sprintf("可选「%s」，无需羽毛。到七层手动挑战查罕三兄弟，过关后刷新答题", title)
 	}
@@ -113,6 +116,16 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	a.Purpose = "单站执行。请先到" + dest + "所在地图，自动走到检查点。跨图请另选带路。"
 	a.Steps = []string{"前往" + dest, action}
 	switch {
+	case b == 0 && next == 9 && w.sotFlightSlot(e) >= 0:
+		it := e.inv[w.sotFlightSlot(e)]
+		kind := "单人"
+		if it.ID == 13052 {
+			kind = "全体"
+		}
+		a.MaterialIDs = append(a.MaterialIDs, it.ID)
+		a.Materials = append(a.Materials, "消耗一张霍特尔"+kind+"羽毛")
+		a.Purpose = "消耗一张霍特尔" + kind + "羽毛飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		a.Steps[0] = "使用霍特尔" + kind + "羽毛，到" + dest
 	case e.floor != s.floor:
 		a.Reason = "请先到" + dest
 		if hint := w.sotWalkHint(e, b, next); hint != "" {
@@ -139,6 +152,22 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	b, next := sotProgress(e)
 	s := sotStops[b][next]
+	if b == 0 && next == 9 && e.floor != s.floor {
+		slot := w.sotFlightSlot(e)
+		if slot < 0 || !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+			w.finishPlayerAssistTask(e, "stopped", "霍特尔羽毛或检查石已变，请重新确认")
+			return
+		}
+		w.itemUse(e, slot, 0)
+		if e.floor != 1300 || e.x != 27 || e.y != 23 {
+			w.finishPlayerAssistTask(e, "stopped", "未能飞到霍特尔村，请核对羽毛和检查石")
+			return
+		}
+		// The flight is spent. A checkpoint or a return to C8 must never
+		// carry authorization to use another feather.
+		t.start.ConfirmItems = []int{2583}
+		return
+	}
 	if b == 0 && next == 6 && e.y >= 39 {
 		guard := sotBattle.guard(w, e, sotBattle.point)
 		if !isResident(e) || !sotGuardian(guard) || !sotBattle.challenge(w, e, guard, &t.sotAttempted) {
@@ -200,7 +229,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		return proto.AssistScript{}, 0
 	}
 	stop := sotStops[b][next]
-	if e.floor != stop.floor || (max(abs(e.x-stop.x), abs(e.y-stop.y)) > 30 && !(b == 0 && next == 6 && w.sotChallengeReady(e))) {
+	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
+	if !local && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && !(b == 0 && next == 9 && w.sotFlightSlot(e) >= 0) {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)
@@ -227,4 +257,27 @@ func sotGuardian(n *entity) bool {
 
 func (w *World) sotChallengeReady(e *entity) bool {
 	return e.floor == 10007 && e.x == 29 && e.y == 40 && e.party == nil && sotGuardian(sotBattle.guard(w, e, sotBattle.point)) && sotBattle.ready(w, e)
+}
+
+// Prefer the single-person feather even if a party feather is earlier in
+// the bag. Residents reserve party feathers for group travel.
+func (w *World) sotFlightSlot(e *entity) int {
+	if e.floor != 1200 || max(abs(e.x-86), abs(e.y-96)) > 2 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) {
+		return -1
+	}
+	for _, id := range []int{13072, 13052} {
+		if id == 13052 && isResident(e) {
+			break
+		}
+		d := w.game.Items[id]
+		if !playerFeatherFits(e, d, 1300) || strings.Join(strings.Fields(d.Argument), " ") != fmt.Sprintf("%d 1300 27 23", boolInt(id == 13052)) {
+			continue
+		}
+		for slot, it := range e.inv[data.EquipSlots:] {
+			if it != nil && it.ID == id {
+				return slot + data.EquipSlots
+			}
+		}
+	}
+	return -1
 }
