@@ -933,6 +933,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if f := bid.freightFiller; f != nil && r.workLedger != nil && w.residentLedgerMode() == residentLedgerOn && !r.workLedger.fromPreviousLife(e) {
 				if b := r.workLedger.block(f.Frame.Key); b != nil && b.Filler == f && b.filling(w.now()) && w.now().Before(b.earnStartUntil) {
 					r.script.freightParent = b.Key
+					w.aiActors.workLedgerStats.FreightFunding.Started++
 				}
 			}
 			w.stepResidentScript(e)

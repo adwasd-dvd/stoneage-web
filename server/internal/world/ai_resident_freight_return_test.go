@@ -1,12 +1,21 @@
 package world
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
 )
+
+func checkFreightFunding(t *testing.T, w *World, started, funded, queued, paid, resumed uint64) {
+	t.Helper()
+	want := residentFreightFundingStats{Started: started, Funded: funded, Queued: queued, Paid: paid, ResumedAfterPayment: resumed}
+	if got := w.aiActors.workLedgerStats.FreightFunding; got != want {
+		t.Errorf("freight funding = %+v, want %+v", got, want)
+	}
+}
 
 func TestResidentFreightFundsFlight(t *testing.T) {
 	for _, mode := range []string{"complete", "expired", "manual"} {
@@ -47,6 +56,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 		}
 		if mode == "manual" {
 			w.startResidentScript(e, &residentFreightScript)
+			checkFreightFunding(t, w, 0, 0, 0, 0, 0)
 			if r.script.freightParent != "" {
 				t.Fatal("manual freight inherited a pending order")
 			}
@@ -67,6 +77,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 				expired = true
 			}
 			if expired && r.sharedAssist == nil {
+				checkFreightFunding(t, w, 1, 1, 1, 0, 0)
 				if bought != 0 || e.char.Gold != 11336 || w.contractItemCount(e, item) != 0 {
 					t.Fatal("expired purchase charged")
 				}
@@ -111,6 +122,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 			}
 		}
 		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
+		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
 		if mode != "complete" || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
 			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
 			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
@@ -173,11 +185,36 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 				break
 			}
 		}
+		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
 		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 1000 || !w.hasItem(e, 2414) || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
 		}
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
+	}
+
+	raw, err := json.Marshal(w.ResidentStatus(1))
+	var status struct {
+		Ledger struct {
+			Funding map[string]uint64 `json:"freight_funding"`
+		} `json:"work_ledger"`
+	}
+	if err != nil || json.Unmarshal(raw, &status) != nil || len(status.Ledger.Funding) != 5 {
+		t.Fatal("missing freight funding status")
+	}
+	for _, key := range []string{"started", "funded", "queued", "paid", "resumed_after_payment"} {
+		if status.Ledger.Funding[key] != 1 {
+			t.Errorf("%s was not counted once", key)
+		}
+	}
+}
+
+func TestResidentFreightFundingNotPersisted(t *testing.T) {
+	res := residentWorkResume{freightFunded: true, freightPaid: true, Key: "script:travel"}
+	raw, err := json.Marshal(res)
+	var restored residentWorkResume
+	if err != nil || json.Unmarshal(raw, &restored) != nil || restored.Key != res.Key || restored.freightPaid || restored.freightFunded {
+		t.Fatal("transient payment evidence crossed a restart")
 	}
 }

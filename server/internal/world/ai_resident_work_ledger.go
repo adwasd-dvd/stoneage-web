@@ -155,6 +155,7 @@ type residentWorkFrame struct {
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
 	freightFunded bool
+	freightPaid   bool // first confirmed supply payment on this in-process resume
 	materialTrip  string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
@@ -273,12 +274,25 @@ func (a *aiActorRoster) pendingResumes() uint64 {
 	return n
 }
 
+// Only freight dispatched for a selected, underfunded script participates.
+// Counters are process-local events, not a cohort or a completion rate.
+// A purchase requires the exact resume on the supply line, so independent
+// spending and orders restored without that link are deliberately excluded.
+type residentFreightFundingStats struct {
+	Started             uint64 `json:"started"`
+	Funded              uint64 `json:"funded"`
+	Queued              uint64 `json:"queued"`
+	Paid                uint64 `json:"paid"`
+	ResumedAfterPayment uint64 `json:"resumed_after_payment"`
+}
+
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
-	Model      residentLedgerPlanStats `json:"model,omitzero"`
-	Mode       string                  `json:"mode"`
-	Interrupts uint64                  `json:"interrupts"` // work pushed on the stack by a detour
-	Resumable  uint64                  `json:"resumable"`  // of those, work the ledger may pick up again
+	FreightFunding residentFreightFundingStats `json:"freight_funding,omitzero"`
+	Model          residentLedgerPlanStats     `json:"model,omitzero"`
+	Mode           string                      `json:"mode"`
+	Interrupts     uint64                      `json:"interrupts"` // work pushed on the stack by a detour
+	Resumable      uint64                      `json:"resumable"`  // of those, work the ledger may pick up again
 	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
 	ResumeInherited uint64 `json:"resume_inherited"`
 	ResumePending   uint64 `json:"resume_pending"`
@@ -957,6 +971,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
 		if res := l.Resume; res != nil && res.Key == work.Key {
 			stats.Resumed++
+			if res.freightFunded && res.freightPaid {
+				stats.FreightFunding.ResumedAfterPayment++
+			}
 			l.Resume = nil
 			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
 		}
@@ -1176,6 +1193,9 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		b := l.block(run.freightParent)
 		if b != nil && b.Reason == residentBlockGold && now.Before(b.earnStartUntil) && !run.entryAt.Before(b.At) &&
 			run.entryGold < b.NeedGold && e.char.Gold >= b.NeedGold {
+			if !b.freightFunded {
+				w.aiActors.workLedgerStats.FreightFunding.Funded++
+			}
 			b.freightFunded = true
 		}
 	}

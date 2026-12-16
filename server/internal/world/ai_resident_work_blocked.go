@@ -487,6 +487,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		return // the same goal is already waiting to be resumed
 	}
 	stats.ResumeQueued++
+	if res.freightFunded {
+		stats.FreightFunding.Queued++
+	}
 	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("缺口已补上，回到%s", frame.Title))
 	if l.Resume != nil {
 		if len(l.ResumeNext) >= residentLedgerStackDepth {
