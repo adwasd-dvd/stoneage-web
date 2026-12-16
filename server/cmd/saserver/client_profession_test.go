@@ -230,6 +230,10 @@ assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
       assert.deepEqual(sent, []);
     }
     hit = "mt-" + target;
+    battle.fighters.get(target).dead = true;
+    professionMenu(battle, ui, {});
+    assert.deepEqual(sent, []);
+    battle.fighters.get(target).dead = false;
     assert.equal(professionMenu(battle, ui, {}), true);
     assert.deepEqual(sent, [["profession", row, 6], "profession"]);
   }
