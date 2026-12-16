@@ -138,5 +138,10 @@ func (w *World) redRexStep(e *entity) (string, string) {
 func (w *World) assistHandoffs(e *entity) []proto.AssistHandoff {
 	a, ah := w.airlineStep(e)
 	r, rh := w.redRexStep(e)
-	return []proto.AssistHandoff{{Group: "airline", Script: a, Hint: ah}, {Group: "red-rex", Script: r, Hint: rh}}
+	out := []proto.AssistHandoff{{Group: "airline", Script: a, Hint: ah}, {Group: "red-rex", Script: r, Hint: rh}}
+	if _, ok := w.importedAssistRoutes["gems-scholar"]; ok {
+		id, hint := w.gemStep(e)
+		out = append(out, proto.AssistHandoff{Group: "four-gems", Script: id, Hint: hint})
+	}
+	return out
 }
