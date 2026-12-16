@@ -2320,3 +2320,19 @@ test("changing characters retires preparation without reusing its sequence", () 
   assist.character("甲");
   assert.equal(assist.preparingRoute, null);
 });
+
+test("catalog finds ticket, hand-in and missing item names without indexing shop directions", () => {
+  const cave = { id: "quest:elemental-caves", title: "四大精灵洞窟连做", ticket: "前往福尔德村的精灵羽毛（按任务进度使用）" };
+  const quest = { id: "quest:offering", title: "献礼", materials: ["青石", "灵石"] };
+  const direct = { id: "stone", title: "灵石" };
+  const entries = [cave, quest, gapEntry, direct];
+  const find = query => filterScriptCatalog(entries, query, "", true).map(e => e.id);
+  assert.deepEqual(find("四大 福尔德"), [cave.id]);
+  assert.deepEqual(find("献礼 青石"), [quest.id]);
+  assert.deepEqual(find("灵石"), [direct.id, quest.id]);
+  assert.deepEqual(find("通行证"), [gapEntry.id]);
+  assert.deepEqual(find("羽毛商人"), []);
+  assert.deepEqual(find("人物等级"), []);
+  const blocked = { ...gapEntry, fillItems: [] };
+  assert.deepEqual(filterScriptCatalog([blocked], "通行证", "", false), []);
+});
