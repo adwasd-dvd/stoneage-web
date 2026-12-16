@@ -259,7 +259,9 @@ func TestFoobaAllBones(t *testing.T) {
 	w, db := setupQuestChains(t)
 	c := newChar(t, db, "fooba-bones", 3305, 11, 14)
 	id := int(c.ID)
-	w.Enter(c, &fakeClient{})
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	moveBeside(w, cl, id, npcAt(t, w, 3305, 12, 14, "乌鲁力的药剂师"))
 	w.Do(func() {
 		e := w.players[id]
 		e.char.Level = 50
