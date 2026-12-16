@@ -355,7 +355,7 @@ func (w *World) newSummonSparring(leader *entity) *aiActorProfile {
 	p.char = c
 	w.initializeAIActorPetCare(p, bag, false)
 	p.petCareInitialized = true
-	chooseAIActorBattlePet(bag, true)
+	chooseAIActorBattlePet(bag, true, &p.char)
 	p.char.Pets = bag.String()
 
 	circuit := p.resident.circuit

@@ -467,8 +467,12 @@ func TestKatanFishDelivery(t *testing.T) {
 		}
 		e.pets.Pets[0] = p
 		e.residentNPC = nil
-		if !w.runResidentScoredAction(e, bid) || e.window != nil || e.residentNPC != nil {
-			t.Fatal("exchange", stage)
+		// Let the scheduler choose the actual delivery without injecting a bid.
+		w.maintainAIActorMount(e)
+		w.improveResidentBattlePet(e)
+		w.stepAIResident(e)
+		if e.window != nil || e.residentNPC != nil || w.countItem(e, 2607) != 1-stage || e.eventDone(35) != (stage == 1) {
+			t.Fatalf("exchange %d goal=%q selected=%q reason=%q", stage, a.goal, residentSelectedBid(a.resident.intent).Quest, a.resident.intent.Reason)
 		}
 		t.Log("after", stage, e.eventNow(35), e.eventDone(35), w.countItem(e, 2607), e.pets.freeCount())
 		if !w.Flush(8 * time.Second) {
