@@ -1330,6 +1330,12 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
 	}
+	// A reload after Bacchus can leave the pet between the usual field
+	// ration trigger (50%) and the quest readiness threshold (65%).
+	if e.floor == 31805 && e.eventNow(27) && !e.eventDone(27) && w.hasItem(e, 2533) &&
+		w.aiActors.adaptiveTraining && w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+		return true
+	}
 	// Shared navigation releases its recovery policy on arrival. Keep the
 	// same care available between stationary battles in the seal maze.
 	if (e.floor >= 30611 && e.floor <= 30619 || e.floor >= 60040 && e.floor <= 60044 || e.floor == 30689 || e.floor >= 30691 && e.floor <= 30699) &&

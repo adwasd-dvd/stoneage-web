@@ -278,12 +278,21 @@ func TestRexResidentReload(t *testing.T) {
 			}
 			return
 		}
+		// Run the field preparation used by stepAIResident before ranking.
+		for attempts := 0; attempts < 8 && w.belowEncounterHP(e, 65); attempts++ {
+			if !w.prepareAIResident(e) {
+				break
+			}
+		}
 		w.chooseResidentIntent(e)
 		bid := residentSelectedBid(e.aiActor.resident.intent)
 		if bid.Quest != rexID || !w.runResidentScoredAction(e, bid) {
 			a, v := w.residentRex(e)
 			hp, _ := w.maxHPMP(e)
 			t.Log(e.char.HP, hp, w.encounterHPReason(e, 65), w.countItem(e, 1507))
+			if pet := w.petAt(e, e.pets.Battle); pet != nil {
+				t.Log(pet.HP, w.petMaxHP(pet))
+			}
 			t.Fatalf("stage %d selected %s %s at %d %d,%d rex %v %s", k, bid.Goal, bid.Quest, e.floor, e.x, e.y, v, a.Reason)
 		}
 		rexAdvance(t, w, e, cp.p, cp.floor)
@@ -532,6 +541,34 @@ func TestRexSpareOreConsent(t *testing.T) {
 		w.advanceAssistTask(e, task)
 		if task.state == "running" || !w.hasItem(e, 2534) || !w.hasItem(e, 2536) || w.hasItem(e, 2535) {
 			t.Error("spent unconfirmed permit")
+		}
+	})
+}
+
+func TestRexFieldPreparation(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 31805, 26, 25)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet := w.petAt(e, e.pets.Battle)
+		pet.HP = w.petMaxHP(pet) * 6 / 10
+		e.setEventNow(27)
+		w.addItem(e.inv, w.newItem(g.Items[2533]))
+		if _, v := w.residentRex(e); v != 0 {
+			t.Error("low HP should not start")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[1507]))
+		if !w.prepareAIResident(e) || w.belowEncounterHP(e, 65) || !w.hasItem(e, 2533) || w.hasItem(e, 1507) {
+			t.Error("expected field ration before hand-in")
+		}
+		if a, v := w.residentRex(e); v <= 0 || !sameIntSet(a.MaterialIDs, []int{2533}) {
+			t.Error("not ready after recovery")
 		}
 	})
 }
