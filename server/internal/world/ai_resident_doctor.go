@@ -36,7 +36,7 @@ func (w *World) doctorNPC() *entity {
 }
 
 func (w *World) residentDoctorChoice(e *entity) residentChoice {
-	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200) || !e.eventDone(15) || e.eventDone(16) || e.char.Level < 30 {
+	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200) || e.eventDone(16) || e.char.Level < 30 {
 		return residentChoice{}
 	}
 	a := e.aiActor
@@ -47,8 +47,11 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: doctorQuest}) {
 		return residentChoice{}
 	}
-	if r.doctorTraining != nil || r.doctorOut != nil {
+	if r.doctorFirst != nil || r.doctorTraining != nil || r.doctorOut != nil {
 		return residentChoice{}
+	}
+	if !e.eventDone(15) {
+		return w.firstDoctorChoice(e)
 	}
 	if e.floor == 200 {
 		if w.planDoctorTraining(e) != nil {
@@ -109,6 +112,9 @@ func (w *World) startResidentDoctor(e *entity) bool {
 	}
 	r := e.aiActor.resident
 	r.nextDoctor = w.now().Add(20 * time.Minute)
+	if !e.eventDone(15) {
+		return w.startFirstDoctor(e)
+	}
 	if e.floor == 200 {
 		d := w.planDoctorTraining(e)
 		slot := w.doctorFeather(e)
@@ -179,6 +185,14 @@ func (o exchangeOffer) matchesDoctor(e, n *entity, b string) bool {
 	}
 	if n != e.residentNPC.doctor || n.floor != 11006 || e.floor != 11006 || o.preview == "" {
 		return false
+	}
+	if e.aiActor.resident.doctorFirst != nil {
+		for key, want := range map[string]string{"EventNo": "15", "TYPE": "ACCEPT", "EVENT": "NOWEV=15&PET>14-74", "DelPet": "PET>14-74*1", "GetRandItem": doctorFirstPool, "EndSetFlg": "15"} {
+			if v, ok := data.ArgField(b, key); !ok || v != want {
+				return false
+			}
+		}
+		return true
 	}
 	for key, want := range map[string]string{"EventNo": "16", "TYPE": "ACCEPT", "EVENT": "ENDEV=15&NOWEV=16&PET>29-191", "DelPet": doctorPayment, "GetPet": "95", "EndSetFlg": "16"} {
 		if v, ok := data.ArgField(b, key); !ok || v != want {

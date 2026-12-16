@@ -98,29 +98,8 @@ func (w *World) stepDoctorOutbound(e *entity) bool {
 	if !w.now().Before(d.until) || e.busy() || e.window != nil || !w.doctorOutboundReady(e) {
 		return stop("去程条件变化，暂停抓捕")
 	}
-	walk := func(goal aiWaypoint) bool {
-		f, x, y := e.floor, e.x, e.y
-		w.walkAIResident(e, goal)
-		if e.floor == f && e.x == x && e.y == y {
-			d.stalls++
-			if d.stalls >= 6 {
-				return stop("去程受阻，暂停抓捕")
-			}
-		} else {
-			d.stalls = 0
-		}
-		return true
-	}
 	if d.leg < len(doctorExitTrail) {
-		leg := doctorExitTrail[d.leg]
-		if e.floor != leg.floor {
-			return stop("偏离去程")
-		}
-		walk(aiWaypoint{x: leg.x, y: leg.y, exitFloor: leg.to})
-		if leg.to != 0 && e.floor == leg.to || leg.to == 0 && e.x == leg.x && e.y == leg.y {
-			d.leg++
-		}
-		return true
+		return w.walkDoctorExit(e, d, stop)
 	}
 	if e.floor != 2000 {
 		return stop("未抵达渔村")
@@ -129,7 +108,7 @@ func (w *World) stepDoctorOutbound(e *entity) bool {
 	if w.doctorFeather(e) < 0 || slot < 0 {
 		goal := aiWaypoint{x: 67, y: 62, radius: 2, counter: true}
 		if !goal.reached(e.x, e.y) {
-			return walk(goal)
+			return w.walkDoctorLeg(e, d, goal, stop)
 		}
 		id, price := 13051, 7500
 		if w.doctorFeather(e) < 0 {
@@ -150,6 +129,32 @@ func (w *World) stepDoctorOutbound(e *entity) bool {
 	r.doctorOut = nil
 	if e.floor != 3300 || !w.startResidentDoctor(e) {
 		return stop("未能在乌鲁力村启动抓捕")
+	}
+	return true
+}
+
+func (w *World) walkDoctorLeg(e *entity, d *doctorOutbound, goal aiWaypoint, stop func(string) bool) bool {
+	f, x, y := e.floor, e.x, e.y
+	w.walkAIResident(e, goal)
+	if e.floor == f && e.x == x && e.y == y {
+		d.stalls++
+		if d.stalls >= 6 {
+			return stop("去程受阻，暂停抓捕")
+		}
+	} else {
+		d.stalls = 0
+	}
+	return true
+}
+
+func (w *World) walkDoctorExit(e *entity, d *doctorOutbound, stop func(string) bool) bool {
+	l := doctorExitTrail[d.leg]
+	if e.floor != l.floor {
+		return stop("偏离去程")
+	}
+	w.walkDoctorLeg(e, d, aiWaypoint{x: l.x, y: l.y, exitFloor: l.to}, stop)
+	if l.to != 0 && e.floor == l.to || l.to == 0 && e.x == l.x && e.y == l.y {
+		d.leg++
 	}
 	return true
 }

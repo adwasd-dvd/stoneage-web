@@ -580,7 +580,7 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
-	if r.marlon != nil {
+	if r.marlon != nil || r.doctorFirst != nil {
 		return nil
 	}
 	// A generic catch on the way to Abu can take the slot reserved for

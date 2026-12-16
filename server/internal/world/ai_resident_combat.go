@@ -208,6 +208,12 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return false
 	}
 	r := e.aiActor.resident
+	if r.doctorOut != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return true
+	}
+	if r.doctorFirst != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return w.doctorFirstEnemy(e) < 0
+	}
 	if r.doctorTraining != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
 		return !w.doctorAtCamp(e, room.practiceArea)
 	}
@@ -221,6 +227,18 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 			task := e.assistTask
 			if shared.entity != e || task == nil || task != shared.task || task.state != "running" {
 				return false
+			}
+			// Reserve the backpack for Abu supplies while searching for the doctor's baby.
+			if c := task.capture; c != nil && c.doctor && ft.b != nil {
+				if c.caught || !c.spot.matchesBattle(ft) {
+					return true
+				}
+				for _, f := range ft.b.F {
+					if f.Alive() && f.Enemy() && f.Level == 1 && f.Seed != nil && f.Seed.Capture && f.Seed.TempNo == c.spot.temp && w.canCapture(e, f) {
+						return false
+					}
+				}
+				return true
 			}
 			_, training := w.playerAssistWildPolicy(e, room.practiceArea)
 			return task.travelEncounter(room.practiceArea, training)

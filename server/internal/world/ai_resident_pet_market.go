@@ -79,6 +79,9 @@ func (w *World) residentPetRoleUsable(e *entity, p *Pet) int {
 }
 
 func (w *World) residentPetSaleProtected(e *entity, slot int) bool {
+	if isResident(e) && e.eventNow(15) && e.pets.Pets[slot] != nil && e.pets.Pets[slot].TempNo == 74 {
+		return true
+	}
 	if isResident(e) && e.eventNow(16) && e.pets.Pets[slot] != nil && e.pets.Pets[slot].TempNo == 191 {
 		return true
 	}

@@ -1104,6 +1104,9 @@ func (w *World) aiBattleCommands(e *entity) {
 		adaptivePvE && w.residentSupportPairNeedsWithdrawal(e, ft)
 	petMayFall := (adaptivePvE || supportingResidentPair) && residentBattlePetMayFall(ft, ft.b.F[ft.slot+5])
 	deferOptionalCapture := petMayFall && (p.resident.script == nil || p.resident.script.entryID == residentCaptureScript.ID)
+	if r := p.resident; r != nil && (r.doctorTraining != nil || r.doctorOut != nil || r.sharedAssist != nil && r.sharedAssist.doctorHome != nil) {
+		deferOptionalCapture = true
+	}
 	// A native group may contain multiple babies. End recruitment as soon as the doctor has one.
 	if t := e.assistTask; t != nil && t.capture != nil && t.capture.doctor && t.capture.caught {
 		deferOptionalCapture = true
@@ -1115,7 +1118,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
-			if baby < 0 && p.resident.marlon == nil {
+			if baby < 0 && p.resident.marlon == nil && p.resident.doctorFirst == nil {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
 					w.residentSeeksRebirthGuardian(e) && p.resident.script == nil {
 					for i, enemy := range ft.b.F {
@@ -1174,6 +1177,9 @@ func (w *World) aiBattleCommands(e *entity) {
 	tiger := -1
 	if adaptivePvE && p.resident.marlon != nil {
 		tiger = w.marlonEnemy(e)
+	}
+	if adaptivePvE && p.resident.doctorFirst != nil {
+		tiger = w.doctorFirstEnemy(e)
 	}
 	protectTiger := tiger >= 0 && target == tiger
 	protectGoldBaby := false
@@ -1300,7 +1306,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		// would be redirected to the remaining capture target.
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
-			(p.resident.marlon != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
+			(p.resident.marlon != nil || p.resident.doctorFirst != nil || p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch)
 		if target < 0 || target == backup || protectTiger || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
