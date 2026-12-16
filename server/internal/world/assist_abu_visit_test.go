@@ -41,12 +41,34 @@ func walkAbu(t *testing.T, w *World, e *entity, id string) bool {
 	return true
 }
 
+func checkAbuRetreat(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	now := w.now()
+	w.now = func() time.Time { return now }
+	for i := 0; i < 60 && e.floor == 10007; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = 2
+		w.stepAIResident(e)
+		if e.fight != nil || e.assistTask != nil {
+			t.Error("unexpected retry or trip")
+			return
+		}
+	}
+	if e.floor != 10006 || e.x != 14 || e.y != 91 || e.aiActor.resident.abuVisit != "" || !e.aiActor.resident.returning || w.hasItem(e, abuWater) {
+		t.Error("retreat", e.floor, e.x, e.y, e.aiActor.resident.abuVisit, e.aiActor.resident.returning)
+	}
+}
 func TestAbuVisitResident(t *testing.T) {
+	for _, mode := range []string{"win", "reload", "loss", "unready"} {
+		t.Run(mode, func(t *testing.T) { testAbuVisitResident(t, mode) })
+	}
+}
+func testAbuVisitResident(t *testing.T, mode string) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("requires catalog")
 	}
-	w, _, _ := setup(t)
+	w, db, g := setup(t)
 	w.Do(func() {
 		e := arrivalHunter(t, w, arrivalTarget{floor: fishingVillage, x: 91, y: 90})
 		w.aiActors.nextTick = w.now().Add(time.Hour)
@@ -73,38 +95,134 @@ func TestAbuVisitResident(t *testing.T) {
 		e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
 		e.char.HP, _ = w.maxHPMP(e)
 		e.char.MP, e.char.Gold = 0, 5000
-		if !walkAbu(t, w, e, abuFromSixth) {
-			t.Log(w.abuAvailable(e), w.needsAbuWater(e, 500), sotBattle.ready(w, e), e.aiActor.resident.lastScript, w.residentTripCommitment(e))
+		_, mp := w.maxHPMP(e)
+		index := w.addItem(e.inv, w.newItem(g.Items[2585]))
+		if index < 0 || w.stepAbuVisit(e, mp) {
+			t.Error("hijacked island tour")
+			return
+		}
+		e.inv[index] = nil
+		slot := e.pets.Battle
+		e.pets.Battle = -1
+		if w.stepAbuVisit(e, mp) {
+			t.Error("no battle pet")
+			return
+		}
+		e.pets.Battle = slot
+		if mode == "win" {
+			w.placeOnFloor(e, 10006, 25, 48, 0)
+			for i := 0; i < 10 && !residentAbuSixthHunt.reached(e.x, e.y); i++ {
+				e.stepTokens = 2
+				w.stepAIResident(e)
+			}
+		}
+		if !walkAbu(t, w, e, abuFromSixth) || e.floor != 10007 || e.x != 29 || e.y != 40 {
+			t.Error("approach")
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("approach failed")
+	}
+	current := w
+	e := w.aiActors.profiles[aiCompanionProfiles].entity
+	reload := func() {
+		t.Helper()
+		if mode != "reload" {
+			return
+		}
+		if !current.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+		next := New(g, db, w.log, 1)
+		t.Cleanup(func() { next.Flush(8 * time.Second); close(next.saves) })
+		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		next.EnableAIResidentExpeditions()
+		p := next.aiActors.profiles[aiCompanionProfiles]
+		e = next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if _, err := next.LoadAIResidentScripts(path); err != nil {
+			t.Fatal(err)
+		}
+		next.Rules.EncounterRate = 0
+		next.rnd = rand.New(rand.NewPCG(1695, 1))
+		current = next
+	}
+	// setup's world is serialized by Do. Restored worlds have no ticker.
+	w.Do(func() {
+		if mode == "unready" {
+			e.pets.Battle = -1
+			checkAbuRetreat(t, w, e)
+			return
+		}
+		if mode == "reload" {
 			return
 		}
 		w.stepAIResident(e)
 		if e.fight == nil || !sotGuardian(e.fight.room.npc) {
-			t.Error("guard", e.floor, e.x, e.y, e.aiActor.resident.abuVisit)
+			t.Error("guard")
+			return
+		}
+		if mode == "loss" {
+			e.fight.b.F[e.fight.slot].HP = 0
+			w.endBattle(e.fight.room, 1)
+			if sotVictoryLanding(e) || w.hasItem(e, abuWater) {
+				t.Error("advanced after loss")
+				return
+			}
+			checkAbuRetreat(t, w, e)
 			return
 		}
 		resolveSOTFight(w, e, true)
-		if !sotVictoryLanding(e) {
-			t.Error("victory")
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("guard failure")
+	}
+	if mode == "loss" || mode == "unready" {
+		return
+	}
+	if mode == "reload" {
+		reload()
+		current.stepAIResident(e)
+		if e.fight == nil || !sotGuardian(e.fight.room.npc) {
+			t.Fatal("no guard after reload", e.floor, e.x, e.y, e.aiActor.resident.abuVisit, e.char.MP)
+		}
+		resolveSOTFight(current, e, true)
+		reload()
+	}
+	var gold int
+	w.Do(func() {
+		if !sotVictoryLanding(e) || !walkAbu(t, current, e, abuToShop) {
+			t.Error("victory", e.floor, e.x, e.y)
 			return
 		}
-		if !walkAbu(t, w, e, abuToShop) {
+		gold = e.char.Gold
+		current.stepAIResident(e)
+		if current.countItem(e, abuWater) != 1 || e.char.Gold != gold-100 {
+			t.Error("water", e.char.Gold, gold, e.char.MP)
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("counter failure")
+	}
+	reload()
+	w.Do(func() {
+		if current.countItem(e, abuWater) != 1 || e.char.Gold != gold-100 || e.aiActor.resident.abuVisit != abuPurchased {
+			t.Error("counter save", current.countItem(e, abuWater), e.char.Gold, e.aiActor.resident.abuVisit)
 			return
 		}
-		gold := e.char.Gold
-		w.stepAIResident(e)
-		if w.countItem(e, abuWater) != 1 || e.char.Gold != gold-100 {
-			t.Error("water", e.char.Gold, gold, e.char.MP, e.aiActor.resident.abuVisit)
-			return
+		mpBefore := e.char.MP
+		if !walkAbu(t, current, e, abuToMarina) || e.floor != 2000 || e.char.Gold != gold-100 || e.aiActor.resident.abuVisit != "" {
+			t.Error("return", e.floor, e.x, e.y, e.aiActor.resident.abuVisit, e.char.Gold, gold)
 		}
-		if !walkAbu(t, w, e, abuToMarina) || e.floor != 2000 || e.char.Gold != gold-100 {
-			t.Error("return")
+		if current.countItem(e, abuWater) != 0 || e.char.MP <= mpBefore {
+			t.Error("did not use the water on the way back", mpBefore, e.char.MP)
 		}
 	})
 	if w.Panics() != 0 {
 		t.Error("panic")
 	}
 }
-
 func TestAbuVisitPlayer(t *testing.T) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {

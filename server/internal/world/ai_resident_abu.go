@@ -3,6 +3,7 @@ package world
 import (
 	"slices"
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 )
@@ -13,7 +14,7 @@ func (w *World) abuAvailable(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil ||
-		a.owner != nil || a.commission.State == "accepted" || a.sparring || r.script != nil || r.sharedAssist != nil || r.returning || r.scriptCheckpoint != nil ||
+		a.owner != nil || a.commission.State == "accepted" || a.sparring || r.script != nil || r.nativeRouteID != "" || r.sharedAssist != nil || r.returning || r.scriptCheckpoint != nil ||
 		r.clinicVisited || r.afterSupply != nil || r.prepTrip != nil || w.residentTripCommitment(e) != "" {
 		return false
 	}
@@ -24,7 +25,6 @@ func (w *World) abuAvailable(e *entity) bool {
 const abuWater, abuPrice = 2400, 100
 
 func (w *World) needsAbuWater(e *entity, maxMP int) bool {
-
 	if e.char.MP < 0 || e.char.MP*2 >= maxMP || !w.residentHasHealingSpirit(e) || w.freeBagSlots(e) < 8 ||
 		w.residentDiscretionaryGold(e)/8 < abuPrice || w.hasItem(e, abuWater) || w.energyShortfall(e, maxMP-e.char.MP) <= 0 {
 		return false
@@ -65,6 +65,9 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 		if !w.hasItem(e, abuWater) {
 			return false
 		}
+		if e.aiActor.resident.abuVisit == abuCounterStop {
+			e.aiActor.resident.abuVisit = abuPurchased
+		}
 		w.recordAIProfile(e.aiActor, "supply", "气力不足，在阿布之泉花 100 石币买了一份阿布的水")
 		w.saveAIActor(e)
 		return true
@@ -75,29 +78,37 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 // Start only the reviewed free walks. A catalog entry with the same name
 // must never turn a supply trip into a different action.
 func (w *World) startAbuWalk(e *entity, id string) bool {
-	d := w.importedAssistRoutes[id]
-	if d.program == nil || !w.residentSharedAssistProgram(d.program) || w.aiActors.scripts[id] != d.program {
+	expected := w.withAbuVisits(nil)
+	if len(expected) != 5 {
 		return false
 	}
-	for _, p := range w.withAbuVisits(nil) {
-		if p.ID == id && experienceSourceVersion(p) == experienceSourceVersion(d.program) {
-			return w.startResidentSharedAssist(e, id, p.Title)
+	for _, p := range expected {
+		d := w.importedAssistRoutes[p.ID]
+		if d.program == nil || !w.residentSharedAssistProgram(d.program) || w.aiActors.scripts[p.ID] != d.program || experienceSourceVersion(p) != experienceSourceVersion(d.program) {
+			return false
 		}
 	}
-	return false
+	d := w.importedAssistRoutes[id]
+	if d.program == nil || !w.startResidentSharedAssist(e, id, d.program.Title) {
+		return false
+	}
+	e.aiActor.resident.sharedAssist.abuTrip = true
+	return true
 }
 
 const (
 	abuGateStop    = "gate"
 	abuChallenged  = "challenged"
 	abuCounterStop = "counter"
+	abuPurchased   = "purchased"
+	abuLeaving     = "retreat"
 )
 
 func (w *World) finishAbuWalk(e *entity, id string) {
 	r := e.aiActor.resident
 	r.abuVisit = ""
 	switch id {
-	case abuFromMarina, abuFromSixth:
+	case abuFromSixth:
 		r.abuVisit = abuGateStop
 	case abuToShop:
 		r.abuVisit = abuCounterStop
@@ -107,16 +118,25 @@ func (w *World) finishAbuWalk(e *entity, id string) {
 
 func (w *World) stepAbuVisit(e *entity, mp int) bool {
 	r := e.aiActor.resident
+	if e.floor != 10007 && r.abuVisit != "" {
+		r.abuVisit = ""
+	}
 	if !w.abuAvailable(e) {
 		return false
 	}
 	if e.floor != 10007 {
-		r.abuVisit = ""
 		// A village resident can shop locally. Only detour from the sixth-floor
 		// hunting spot, and never interrupt practice or a stone delivery.
-		if e.floor != 10006 || e.x != residentAbuSixthHunt.x || e.y != residentAbuSixthHunt.y || r.defeats > 0 ||
+		if e.floor != 10006 || max(abs(e.x-residentAbuSixthHunt.x), abs(e.y-residentAbuSixthHunt.y)) > 5 || r.defeats > 0 ||
 			(abuVisitWalk(r.lastScript) && w.now().Before(r.lastScriptUntil)) || !w.needsAbuWater(e, mp) || !sotBattle.ready(w, e) {
 			return false
+		}
+		if !residentAbuSixthHunt.reached(e.x, e.y) {
+			if w.importedAssistRoutes[abuFromSixth].program == nil || len(w.searchAIResidentPath(e, e.x, e.y, residentAbuSixthHunt, 10)) == 0 {
+				return false
+			}
+			w.walkAIResident(e, residentAbuSixthHunt)
+			return true
 		}
 		return w.startAbuWalk(e, abuFromSixth)
 	}
@@ -132,11 +152,25 @@ func (w *World) stepAbuVisit(e *entity, mp int) bool {
 				return true
 			}
 		}
-		return w.startAbuWalk(e, abuRetreat)
+		// Ordinary guided travel pauses at critical HP. Use the same public
+		// stairs as other resident retreats even when all food is gone.
+		r.abuVisit = abuLeaving
+		fallthrough
+	case r.abuVisit == abuLeaving && e.y >= 40:
+		if !w.walkPublicResidentExit(e, aiWaypoint{x: 41, y: 48, exitFloor: 10006}, "查罕关前撤回阿布六层") {
+			return false
+		}
+		if e.floor == 10006 {
+			r.abuVisit = ""
+			r.lastScript, r.lastScriptUntil = abuRetreat, w.now().Add(20*time.Minute)
+			r.returning = true
+			w.saveAIActor(e)
+		}
+		return true
 	case sotVictoryLanding(e) && r.abuVisit == abuChallenged:
 		return w.startAbuWalk(e, abuToShop)
-	case e.x == 37 && e.y == 24 && r.abuVisit == abuCounterStop:
-		if w.buyAbuWater(e, mp) {
+	case e.x == 37 && e.y == 24 && (r.abuVisit == abuCounterStop || r.abuVisit == abuPurchased):
+		if r.abuVisit == abuCounterStop && w.buyAbuWater(e, mp) {
 			return true
 		}
 		return w.startAbuWalk(e, abuToMarina)

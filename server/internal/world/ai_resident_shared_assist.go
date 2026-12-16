@@ -30,6 +30,7 @@ type residentSharedAssist struct {
 	trainingApproach  int // first cursor after leaving Forde; zero outside this approach
 	fordeLoadout      *residentTrainingLoadout
 	walkGear          walkAccessory
+	abuTrip           bool // autonomous resupply, not a walk assigned by a player
 	doctorHome        *doctorTraining
 	entity            *entity
 	task              *playerAssistTask
@@ -250,7 +251,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
-		if abuVisitWalk(run.id) && run.trainingApproach == 0 {
+		if run.abuTrip {
 			w.finishAbuWalk(e, run.id)
 			return true
 		}
