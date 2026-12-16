@@ -172,3 +172,57 @@ func TestResidentDarkTrial(t *testing.T) {
 		t.Error("panic")
 	}
 }
+
+func TestResidentDarkTrialMazeRejoin(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 30689, 28, 11)
+		for _, event := range []int{4, 69, 70, 71} {
+			e.setEventDone(event)
+		}
+		e.setEventNow(72)
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		w.saveAIActor(e)
+	})
+	if t.Failed() || !w.Flush(8*time.Second) {
+		t.Fatal("flush")
+	}
+	next := New(g, db, slog.Default(), 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := next.LoadAIResidentScripts(path); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	p := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	if e.floor != 30689 || e.x != 28 || e.y != 11 {
+		t.Fatal("lost maze position")
+	}
+	e.noenemy = 1 << 30
+	now := next.now()
+	next.now = func() time.Time { return now }
+	n := next.darkTrialNPC(30689)
+	for i := 0; i < 250 && chebyshev(e, n) > 1; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		next.chooseResidentIntent(e)
+		if !next.stepDarkTrial(e) {
+			t.Fatalf("stuck at %d,%d ready=%v", e.x, e.y, next.darkTrialReady(e))
+		}
+	}
+	if chebyshev(e, n) > 1 || e.eventDone(72) || e.fight != nil {
+		t.Fatalf("wrong destination %d,%d", e.x, e.y)
+	}
+}

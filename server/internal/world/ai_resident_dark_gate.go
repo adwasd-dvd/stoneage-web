@@ -64,7 +64,7 @@ func (w *World) darkTrialReady(e *entity) bool {
 	if w.belowEncounterHP(e, 65) {
 		return false
 	}
-	if e.floor == 30695 || e.x == 12 && (e.y == 33 || e.y == 34) {
+	if e.floor == 30695 || e.floor == 30689 {
 		d := w.importedAssistRoutes[darkTrialMaze]
 		if !w.residentSharedAssistProgram(d.program) || d.floor != 30689 || d.anchor.x != 44 || d.anchor.y != 30 {
 			return false
@@ -90,7 +90,27 @@ func (w *World) stepDarkTrial(e *entity) bool {
 		if e.floor == 30689 && e.x == 12 && (e.y == 34 || e.y == 33) {
 			return w.startResidentSharedAssist(e, darkTrialMaze, "暗之界 · 通过迷宫")
 		}
-		w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
+		goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+		if e.floor == 30689 && len(w.aiResidentPath(e, goal)) == 0 {
+			// A rejoin preserves position but loses the shared route cursor.
+			// Only take a reachable forward exit in the original maze script.
+			for _, step := range slices.Backward(w.importedAssistRoutes[darkTrialMaze].script.Steps) {
+				if step.Action != activities.RouteWarp || step.Floor != e.floor || step.To != e.floor {
+					continue
+				}
+				exit := nativeRouteWaypoint(step)
+				if len(w.aiResidentPath(e, exit)) > 0 {
+					goal = exit
+					break
+				}
+			}
+		}
+		x, y := e.x, e.y
+		w.walkAIResident(e, goal)
+		if e.x == x && e.y == y {
+			r.nextPetQuest = w.now().Add(time.Minute)
+			return false
+		}
 		return true
 	}
 	floor := e.floor
