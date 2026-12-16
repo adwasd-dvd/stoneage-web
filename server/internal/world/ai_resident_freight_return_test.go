@@ -87,9 +87,14 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 				checked = true
 				until := r.nextScriptTrial
 				r.nextScriptTrial, l.Resume.gapTrial = *now, *now
+				if w.freightReceipt(e, p.ID) != nil {
+					t.Error("unrelated dispatch inherited script receipt")
+				}
+				r.dispatchReceipt = residentSelectedBid(r.intent).freightProof
 				if w.supplyResume(e, p) != nil || w.freightReceipt(e, p.ID) != l.Resume {
 					t.Error("cooldown changed receipt or authorization")
 				}
+				r.dispatchReceipt = nil
 				r.nextScriptTrial, l.Resume.gapTrial = until, until
 				other := *p
 				other.ID = "different"
@@ -243,6 +248,9 @@ func TestResidentFreightFundingReceipt(t *testing.T) {
 		w.noteFreightPayment(e, res, 7500)
 		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
 		r.intent.Until = res.Deadline
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.intent.Ranking[0].freightProof = res
 		stale := *res
 		w.noteFreightPayment(e, &stale, 7500)
 		w.noteFreightPayment(e, res, 0)
@@ -293,6 +301,7 @@ func TestResidentFreightFundingWalkIsNotExecution(t *testing.T) {
 		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: bid, Key: "quest:walk"}
 		l.Resume = res
 		bid.fundedDispatch = res
+		bid.freightProof = res
 		r.intent = residentIntent{Goal: "quest", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
 		if w.freightReceipt(e, p.ID) != nil {
 			t.Error("fixed branch inherited dispatch from intent")
@@ -328,6 +337,7 @@ func TestResidentFreightFundingSharedDispatch(t *testing.T) {
 		bid := residentBid{Goal: "script", Script: p.ID}
 		res := &residentWorkResume{freightFunded: true, Deadline: w.now().Add(time.Minute), Bid: bid, Key: "script:" + p.ID}
 		r.workLedger.Resume = res
+		bid.freightProof = res
 		r.intent = residentIntent{Goal: "script", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
 		w.noteFreightPayment(e, res, 7500)
 		if !w.runResidentScoredAction(e, bid) || r.sharedAssist == nil || e.assistTask != r.sharedAssist.task {

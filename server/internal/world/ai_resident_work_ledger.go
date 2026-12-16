@@ -312,11 +312,11 @@ func (w *World) observeFreightDispatch(e *entity, res *residentWorkResume) {
 func (w *World) freightReceipt(e *entity, script string) *residentWorkResume {
 	r := e.aiActor.resident
 	l := r.workLedger
-	if l == nil || l.Resume == nil || !l.Resume.freightFunded || l.Resume.Bid.Script != script || !w.now().Before(l.Resume.Deadline) {
+	if l == nil || l.Resume == nil || r.dispatchReceipt != l.Resume || residentSelectedBid(r.intent).freightProof != l.Resume || !l.Resume.freightFunded || l.Resume.Bid.Script != script || !w.now().Before(l.Resume.Deadline) {
 		return nil
 	}
 	if l.Resume.fundedActivity() {
-		if r.dispatchReceipt == l.Resume && residentSelectedBid(r.intent).fundedDispatch == l.Resume && w.validSupplyResume(e, l.Resume) {
+		if residentSelectedBid(r.intent).fundedDispatch == l.Resume && w.validSupplyResume(e, l.Resume) {
 			return l.Resume
 		}
 	} else if p := w.aiActors.scripts[script]; p != nil && w.freightFundedResume(e, p) {
@@ -332,7 +332,7 @@ func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int
 	r, now := e.aiActor.resident, w.now()
 	l, bid := r.workLedger, residentSelectedBid(r.intent)
 	if l == nil || l.Resume != res || !now.Before(r.intent.Until) || !now.Before(res.Deadline) ||
-		bid.Goal != res.Bid.Goal || bid.Script != res.Bid.Script || bid.Quest != res.Bid.Quest ||
+		bid.freightProof != res || bid.Goal != res.Bid.Goal || bid.Script != res.Bid.Script || bid.Quest != res.Bid.Quest ||
 		res.fundedActivity() && bid.fundedDispatch != res || w.staleFundedActivity(res, now) {
 		return
 	}
@@ -1167,6 +1167,9 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	res.Tries++
 	res.NextTry = now.Add(residentLedgerResumeIntent)
 	bid := res.Bid
+	if res.freightFunded {
+		bid.freightProof = res
+	}
 	if res.fundedActivity() {
 		bid.fundedDispatch = res
 	}

@@ -851,10 +851,10 @@ func residentSelectedBid(intent residentIntent) residentBid {
 func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	r := e.aiActor.resident
 	previousReceipt := r.dispatchReceipt
-	r.dispatchReceipt = bid.fundedDispatch
+	r.dispatchReceipt = bid.freightProof
 	defer func() { r.dispatchReceipt = previousReceipt }()
 	if r.workLedger != nil && r.script == nil && r.sharedAssist == nil {
-		if res := r.workLedger.Resume; res != nil && res.freightPaid && bid.Goal == res.Bid.Goal && bid.Script == res.Bid.Script &&
+		if res := r.workLedger.Resume; res != nil && bid.freightProof == res && res.freightPaid && bid.Goal == res.Bid.Goal && bid.Script == res.Bid.Script &&
 			bid.Quest == res.Bid.Quest && (!res.fundedActivity() || bid.fundedDispatch == res) {
 			defer w.observeFreightDispatch(e, res)
 		}

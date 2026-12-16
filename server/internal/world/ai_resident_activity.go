@@ -224,6 +224,7 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 		r.afterSupply = next
 		return
 	}
+	bid.freightProof = next.freightReceipt
 	w.runResidentScoredAction(e, bid)
 }
 
