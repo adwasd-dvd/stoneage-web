@@ -130,7 +130,7 @@ func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
 }
 
 func sotWalkForBid(id string) string {
-	if len(id) > len(sotPrefix) && id[:len(sotPrefix)] == sotPrefix {
+	if id != "" {
 		for route, leg := range sotFinalLegs {
 			if id == leg.quest {
 				return route

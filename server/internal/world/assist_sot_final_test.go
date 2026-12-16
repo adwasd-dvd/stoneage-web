@@ -220,3 +220,71 @@ func TestSOTDFinal(t *testing.T) {
 		})
 	}
 }
+
+func TestSOTDFinalGuards(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	c := newChar(t, db, "sotguards", 100, 74, 490)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.players[id]
+		for _, item := range []int{2587, 13062} {
+			w.addItem(e.inv, w.newItem(g.Items[item]))
+		}
+		w.itemsChanged(e)
+		cmd := proto.AssistTaskControl{ID: sotPrefix + "D-13", ConfirmItems: []int{2587, 13062}}
+		e.party = &party{}
+		if w.sotDWalkStart(e, sotDPrizeReturn) || w.sotEntry(e).Reason == "" {
+			t.Error("joined party")
+		}
+		e.party = nil
+		task, res := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Errorf("flight %+v", res)
+			return
+		}
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{TempNo: 292}
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "stopped" || e.floor != 100 || countItem(e, 13062) != 1 || countItem(e, 2587) != 1 {
+			t.Error("full pet roster took flight")
+		}
+	})
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 2000, x: 65, y: 58})
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.addItem(e.inv, w.newItem(g.Items[2586]))
+		w.itemsChanged(e)
+		e.aiActor.resident.credit.Principal = 1000
+		e.char.Gold = w.residentProtectedGold(e) + 1999
+		if w.sotReturnEntry(e).ID != "" {
+			t.Error("borrowed principal")
+		}
+		e.char.Gold++
+		if w.sotReturnEntry(e).ID != sotMarinaFinalBuy {
+			t.Error("no shop")
+			return
+		}
+		for _, other := range []string{sotSaFinalBuy, sotPrizeBuy, sotMarinaPurchase} {
+			if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: other, ConfirmGold: true, GoldLimit: 2000}); task != nil {
+				t.Error("wrong village or stage")
+				return
+			}
+		}
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: sotMarinaFinalBuy, ConfirmGold: true, GoldLimit: 1999}); task != nil {
+			t.Error("budget")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("guards")
+	}
+}

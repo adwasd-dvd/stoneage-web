@@ -217,10 +217,13 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 			a.Purpose = "消耗一张" + name + "飞回萨村，步行到领奖处交石。保留羽毛请自行返回萨村。"
 		}
 		a.Steps[0] = "使用" + name + "，到" + dest
-	case b == 1 && next >= 12 && e.floor != s.floor || b == 1 && next == 13 && !nearSOT(e, s, 12) && w.sotFinalReady(sotDPrizeVillage):
+	case b == 1 && next >= 12 && (e.floor != s.floor || next == 13 && !nearSOT(e, s, 12) && w.sotFinalReady(sotDPrizeVillage)):
 		a.Reason = "请先到" + dest
 		if leg := w.sotFinalWalk(e, next); leg.ID != "" {
 			a.Reason = "可选「" + leg.Title + "」，无需羽毛。到站刷新后单独确认。"
+			if next == 13 && w.sotReturnOffer(e).shop != nil {
+				a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
+			}
 		}
 	case b == 1 && next == 7 && e.floor != s.floor:
 		a.Reason = "请单人到第七站附近，或在第六站备好萨村羽毛。"
@@ -295,11 +298,11 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	case next == 0 && w.freeBagSlots(e) < 1:
 		a.Reason = "请留一个道具空位"
 	}
-	if b == 1 && sotPurchaseID(next, e.floor) != "" && e.floor == sotShop(next, e.floor).floor && !w.hasItem(e, sotShop(next, e.floor).item) {
+	if spec := sotShop(next, e.floor); b == 1 && next != 13 && sotPurchaseID(next, e.floor) != "" && e.floor == spec.floor && !w.hasItem(e, spec.item) {
 		if w.sotReturnOffer(e).shop != nil {
 			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
-		} else {
-			a.Reason += "建议先备好回" + sotShop(next, e.floor).village + "的羽毛。"
+		} else if next < 12 {
+			a.Reason += "建议先备好回" + spec.village + "的羽毛。"
 		}
 	}
 	return a
@@ -331,7 +334,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	// A player may have used the feather manually after confirming.
 	// Arrival cancels any remaining authorization to use a feather.
-	if f, ok := sotFlights[[2]int{b, next}]; ok && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
+	if f, ok := sotFlights[[2]int{b, next}]; ok && !(b == 1 && next >= 12) && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
 		t.start.ConfirmItems = []int{2574 + next}
 	}
 	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6 || next == 7 || next == 10 || next >= 12) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
