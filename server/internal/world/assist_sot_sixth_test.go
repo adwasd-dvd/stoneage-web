@@ -44,9 +44,13 @@ func TestSOTDSixth(t *testing.T) {
 			t.Error("swapped authorization")
 			return
 		}
+		orig := n.npc
+		temp := *orig
+		n.npc = &temp
+		defer func() { n.npc = orig }()
 		arg := n.npc.Arg
 		priced := strings.Replace(arg, "MONEY:-1", "MONEY:123", 1)
-		defer func() { n.npc.Arg = arg }()
+
 		n.npc.Arg = priced
 		if w.sotFlightSlot(e, 1, 6) >= 0 || w.sotEntry(e).Reason == "" {
 			t.Error("price change")
@@ -104,11 +108,9 @@ func continueSOTSixth(t *testing.T, w *World, e *entity, path string) {
 	if _, err := w.LoadAIResidentScripts(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, v := w.residentSOT(e); v > 0 {
-		t.Fatal("resident spent group feather")
+	if countItem(e, 13061) != 1 {
+		t.Fatal("lost single feather before sixth")
 	}
-	w.addItem(e.inv, w.newItem(w.game.Items[13061]))
-	w.itemsChanged(e)
 	now := w.now()
 	w.now = func() time.Time { return now }
 	w.Rules.EncounterRate = 0
@@ -133,5 +135,70 @@ func continueSOTSixth(t *testing.T, w *World, e *entity, path string) {
 	if !landed || !joined || !nearSOT(e, sotStops[1][6], 1) || countItem(e, 2581) != 1 || countItem(e, 13041) != 1 || countItem(e, 13061) != 0 || w.sotEntry(e).ID != sotPrefix+"D-7" {
 		r := e.aiActor.resident
 		t.Fatalf("resident mine landed=%t joined=%t at %d %d %d bid=%s last=%s entry=%+v", landed, joined, e.floor, e.x, e.y, residentSelectedBid(r.intent).Quest, r.lastScript, w.sotEntry(e))
+	}
+}
+
+func TestSOTDSixthPriceDrift(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	c := newChar(t, db, "sotprice", 1000, 92, 99)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[id]
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e.char.Level = 90
+		e.char.Gold = 1000
+		w.addItem(e.inv, w.newItem(g.Items[2579]))
+		w.itemsChanged(e)
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: sotDMine}); task != nil {
+			t.Error("wrong stone")
+			return
+		}
+		for _, it := range e.inv {
+			if it != nil && it.ID == 2579 {
+				it.ID = 2580
+			}
+		}
+		w.itemsChanged(e)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.Rules.EncounterRate = 0
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotDMine})
+		if task == nil {
+			t.Errorf("start %+v", res)
+			return
+		}
+		changed := false
+		for i := 0; i < 1800 && task.state == "running"; i++ {
+			if !changed && e.floor == 100 && e.x == 411 && e.y == 339 {
+				n := w.sotMiner(e)
+				if n == nil {
+					t.Error("miner missing")
+					return
+				}
+				orig := n.npc
+				temp := *orig
+				temp.Arg = strings.Replace(temp.Arg, "MONEY:-1", "MONEY:123", 1)
+				n.npc = &temp
+				defer func() { n.npc = orig }()
+				changed = true
+			}
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, task)
+		}
+		if !changed || task.state != "stopped" || e.floor != 100 || e.char.Gold != 1000 || countItem(e, 2580) != 1 || e.window != nil {
+			t.Errorf("changed=%t at %d %d %d %+v", changed, e.floor, e.x, e.y, task.result())
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }

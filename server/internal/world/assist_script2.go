@@ -364,6 +364,9 @@ func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyw
 	if d.program != nil && !sotDWalkAllowed(e, d.program.ID) {
 		return assistReasonUnavailable, sotDStoneHint
 	}
+	if d.program != nil && d.program.ID == sotDMine && !w.sotMineReady(e) {
+		return assistReasonUnavailable, "请单人核对矿工免费入口"
+	}
 	if d.program != nil && kinzoWrongBank(e, d.program.ID) {
 		return assistReasonPath, kinzoStart
 	}

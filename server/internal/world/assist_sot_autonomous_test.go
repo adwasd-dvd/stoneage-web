@@ -35,7 +35,7 @@ func TestSOTDAutonomous(t *testing.T) {
 				case "Sa":
 					items = append(items, 13072, 13061)
 				case "flight":
-					items = append(items, 13072, 13070, 13070)
+					items = append(items, 13072, 13070, 13070, 13061)
 				}
 				for _, id := range items {
 					w.addItem(e.inv, w.newItem(g.Items[id]))
@@ -122,7 +122,7 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 				}
 				for _, n := range []int{13070, 13072, 13061} {
-					if countItem(e, n) != 0 {
+					if countItem(e, n) != boolInt(mode == "flight" && n == 13061) {
 						t.Errorf("unspent %d", n)
 					}
 				}
@@ -146,6 +146,23 @@ func TestSOTDAutonomous(t *testing.T) {
 			}
 			if mode == "flight" {
 				continueSOTSixth(t, next, e, path)
+				if !next.Flush(8 * time.Second) {
+					t.Fatal("D6 flush")
+				}
+				last := New(g, db, w.log, 1)
+				defer close(last.saves)
+				defer last.Flush(8 * time.Second)
+				if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				last.EnableAIResidentExpeditions()
+				a := last.aiActors.profiles[aiCompanionProfiles]
+				restored := last.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+				if !nearSOT(restored, sotStops[1][6], 1) || countItem(restored, 2581) != 1 || countItem(restored, 13041) != 1 || countItem(restored, 13061) != 0 || last.sotEntry(restored).ID != sotPrefix+"D-7" {
+					t.Fatal("D7 reload")
+				}
+			} else if next.sotFlightSlot(e, 1, 6) >= 0 {
+				t.Fatal("group feather selected")
 			}
 		})
 	}
