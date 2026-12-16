@@ -57,11 +57,16 @@ func (w *World) residentManualFitsPet(def *data.ItemDef, pet *Pet) bool {
 }
 
 func (w *World) residentHealingStudent(e *entity, power int, manual *data.ItemDef, eligible func(*Pet) bool) (petSlot, skillSlot int) {
+	return w.residentSkillStudent(e, manual, 50, func(pet *Pet) bool {
+		return (eligible == nil || eligible(pet)) && w.residentPetHealPower(pet) < power
+	})
+}
+
+func (w *World) residentSkillStudent(e *entity, manual *data.ItemDef, loyalty int, eligible func(*Pet) bool) (petSlot, skillSlot int) {
 	petSlot, skillSlot, best := -1, -1, 0
 	for i, pet := range e.pets.Pets {
 		if !w.residentBattlePetAvailable(e, i) || manual != nil && !w.residentManualFitsPet(manual, pet) ||
-			eligible != nil && !eligible(pet) ||
-			w.petLoyalty(e, pet) < 50 || w.residentPetHealPower(pet) >= power {
+			!eligible(pet) || w.petLoyalty(e, pet) < loyalty {
 			continue
 		}
 		value := w.residentBattlePetValue(e, pet)
@@ -112,18 +117,30 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 			e.aiActor.goal = "打开宠物盒"
 			return true
 		}
+		student, field := -1, -1
+		goal := "给战宠学习治疗技能"
 		if power := w.residentPetHealingManual(def); power > 0 {
-			bestSlot, bestSkill := w.residentHealingStudent(e, power, def, nil)
-			if bestSlot >= 0 {
-				win := cannedWindow(e, slot, bestSlot)
-				w.itemWindowReply(e, win, 0, strconv.Itoa(bestSkill))
-				id := data.Atoi(def.Argument)
-				if pet := e.pets.Pets[bestSlot]; pet.Skills[bestSkill] == id {
-					e.aiActor.goal = "给战宠学习治疗技能"
-					w.recordAIProfile(e.aiActor, "宠物学技", fmt.Sprintf("%s用%s学会%s", pet.displayName(), def.Name, w.game.Battle.Skills[id].Name))
-					w.saveAIActor(e)
-					return true
+			student, field = w.residentHealingStudent(e, power, def, nil)
+		} else if def.Field != 1 && def.Target == 1 && (def.Type == data.ItemDish || def.Type == data.ItemOther) && residentRefreshSkill(w.cannedSkill(def)) && e.window == nil {
+			goal = "给战宠学习净化"
+			student, field = w.residentSkillStudent(e, def, residentRefreshLoyalty, func(p *Pet) bool {
+				for _, id := range p.Skills {
+					if id == 592 {
+						return false
+					}
 				}
+				return true
+			})
+		}
+		if student >= 0 {
+			win := cannedWindow(e, slot, student)
+			w.itemWindowReply(e, win, 0, strconv.Itoa(field))
+			id := data.Atoi(def.Argument)
+			if pet := e.pets.Pets[student]; pet.Skills[field] == id {
+				e.aiActor.goal = goal
+				w.recordAIProfile(e.aiActor, "宠物学技", fmt.Sprintf("%s用%s学会%s", pet.displayName(), def.Name, w.game.Battle.Skills[id].Name))
+				w.saveAIActor(e)
+				return true
 			}
 		}
 	}
@@ -268,4 +285,57 @@ func residentCommittedPetHealing(ft *fight, side int) int {
 		}
 	}
 	return amount
+}
+
+// petskill2 592 is an unrestricted team cure. Do not infer eligibility
+// from an item's name or teach restricted variants without species data.
+func residentRefreshSkill(s *data.Skill) bool {
+	return s != nil && s.ID == 592 && s.Func == "PETSKILL_Refresh" && s.Option == "全" &&
+		s.Field == 1 && s.Target == data.MagicTargetAllMySide && s.TrainingCode == "" && s.TrainingCondition == ""
+}
+
+// BATTLE_PetLoyalCheck may redirect a command below 80 loyalty.
+const residentRefreshLoyalty = 80
+
+func residentReadyRefresh(pet *battle.Fighter) *data.Skill {
+	if !pet.Alive() || pet.Loyalty < residentRefreshLoyalty {
+		return nil
+	}
+	switch pet.Status() {
+	case battle.StNone, battle.StPoison, battle.StDeepPoison, battle.StWeaken:
+	default:
+		return nil
+	}
+	for i, s := range pet.Skills {
+		if residentRefreshSkill(s) && pet.ForgottenSkillMask()&(1<<i) == 0 {
+			return s
+		}
+	}
+	return nil
+}
+
+func residentRefreshCommand(ft *fight, pet *battle.Fighter) *battle.Command {
+	s := residentReadyRefresh(pet)
+	if s == nil {
+		return nil
+	}
+	for _, member := range ft.room.members {
+		other := member.fight
+		if other == nil || other == ft || other.rescuePending || other.slot/battle.SideOffset != pet.Side() || other.petCmd == nil ||
+			other.petCmd.Kind != battle.Attack || !residentRefreshSkill(other.petCmd.Skill) {
+			continue
+		}
+		caster := ft.b.F[other.slot+5]
+		// Deep poison can kill a queued caster before its turn, independently
+		// of enemy damage. It can still try to cure itself.
+		if residentReadyRefresh(caster) != nil && caster.Status() != battle.StDeepPoison && !residentBattlePetMayFall(ft, caster) {
+			return nil
+		}
+	}
+	for _, ally := range ft.b.F {
+		if ally.Alive() && ally.Side() == pet.Side() && ally.Status() != battle.StNone {
+			return &battle.Command{Kind: battle.Attack, Target: ally.Slot, Skill: s}
+		}
+	}
+	return nil
 }
