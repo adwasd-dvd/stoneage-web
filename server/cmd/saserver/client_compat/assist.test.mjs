@@ -3669,3 +3669,53 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
     assert.equal(option.title, option.textContent);
   }
 });
+
+test("Cedar bracelet spends a permit only with separate consent", t => {
+  const permit = { id: "quest:forestry-permit", title: "采伐许可证", category: "任务", native: true };
+  const row = { id: "quest:cedar-bracelet", title: "加加伐木 · 换杉的手环", category: "任务", native: true,
+    materialIDs: [2478,2468], materials: ["采伐许可证 1 张","良质的木材 14 份"] };
+  const groups = taskChoices([permit,row]);
+  const first = groups.find(g => g.title === "采伐许可证");
+  assert.equal(first.target, permit.id);
+  assert.equal(first.choices.has(row.id), false);
+  assert.equal(groups.find(g => g.title === "加加伐木").target, row.id);
+  const { assist } = harness();
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /许可证 1 张.*木材 14 份.*手环.*20000.*英雄岛/);
+  accept = true;
+  assist.startNative(row);
+  assert.equal(sent[0].id, row.id);
+  assert.deepEqual(sent[0].confirmItems, [2478,2468]);
+});
+
+test("1.82 folder distinguishes the permit hand-in and native goals from walks", () => {
+  const ids = ["quest:cedar-bracelet", "quest:dragon-spear", "quest:four-gems", "quest:rex-mine",
+    "quest:garuna-bon", "quest:ranch-blue", "quest:sadon", "quest:jan-family", "quest:goaya-mail"];
+  const rows = [...ids, "dragon-flute", "quest:compass-prize"].map(id =>
+    ({ id, title: id, category: "任务", native: true, folder: "版本任务 › 1.82" }));
+  for (const sample of [rows.slice(0,1), rows]) {
+    const folder = taskChoices(sample).find(g => g.title === "1.82 任务");
+    assert.doesNotMatch(folder.hint, /抵达后停下/);
+    assert.equal(folder.target, "");
+    for (const row of sample) {
+      const expected = ids.includes(row.id) ? "目标" : row.id === "dragon-flute" ? "带路" : "单段";
+      assert.equal(folder.choices.get(row.id), expected, row.id);
+    }
+  }
+});
+
+test("Only a successful fresh start retires the same cedar, gems or dragon checkpoint", () => {
+  for (const id of ["quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
+    const { assist } = harness();
+    assist.reportTask({ id, state: "checkpoint", step: 1 });
+    assist.reportTask({ id, state: "stopped", detail: "材料不足" });
+    assert.equal(assist.checkpointOffer?.id, id);
+    assist.reportTask({ id, state: "running" });
+    assert.equal(assist.checkpointOffer, null);
+  }
+});

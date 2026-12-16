@@ -104,6 +104,14 @@ func startGemTest(t *testing.T, w *World, e *entity) bool {
 
 func runGemTest(t *testing.T, w *World, e *entity, until int) int {
 	t.Helper()
+	return runHuntTest(t, w, e, until, 0)
+}
+func runCedarUntil(t *testing.T, w *World, e *entity, wood int) {
+	t.Helper()
+	runHuntTest(t, w, e, 0, wood)
+}
+func runHuntTest(t *testing.T, w *World, e *entity, until, wood int) int {
+	t.Helper()
 	// Seeding after actor/profile creation isolates encounters from setup RNG.
 	w.rnd = rand.New(rand.NewPCG(1569, uint64(e.floor)))
 	task := e.assistTask
@@ -115,7 +123,7 @@ func runGemTest(t *testing.T, w *World, e *entity, until int) int {
 		if task.state != "running" {
 			break
 		}
-		if until != 0 && e.floor == until {
+		if until != 0 && e.floor == until || wood > 0 && w.countItem(e, 2468) == wood {
 			t.Log("checkpoint", e.floor, e.x, e.y, e.char.HP, w.countItem(e, 1507), battles)
 			return guards
 		}
@@ -137,7 +145,7 @@ func runGemTest(t *testing.T, w *World, e *entity, until int) int {
 			w.stepResidentSharedAssist(e)
 		}
 	}
-	if until != 0 || task.state != "done" {
+	if wood > 0 || until != 0 || task.state != "done" {
 		t.Log("supply", e.floor, w.countItem(e, 1507), w.freeBagSlots(e), task.reason)
 		t.Errorf("end %s %s at %d %d,%d fights %d guards %d hp %d", task.state, task.detail, e.floor, e.x, e.y, battles, guards, e.char.HP)
 	}

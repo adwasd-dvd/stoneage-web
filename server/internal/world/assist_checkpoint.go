@@ -46,6 +46,13 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == cedarID:
+		a := w.cedarEntry(e)
+		if a.Reason != "" || !slices.Equal(a.MaterialIDs, task.start.ConfirmItems) {
+			return nil
+		}
+		resume.RouteHash = fmt.Sprintf("cedar:%d", w.countItem(e, 2468))
+		stepTitle = a.Steps[0]
 	case task.gems != nil && dragonChoice(id) != nil:
 		a, trip := w.dragonEntry(e, dragonChoice(id))
 		if trip == nil || a.Reason != "" || !slices.Equal(a.MaterialIDs, task.start.ConfirmItems) {
@@ -342,6 +349,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	var outcome assistTaskResult
 	if len(cp.Assist.Parts) > 0 {
 		task, outcome = w.restartAssistPlan(e, cp)
+	} else if cp.Program == cedarID || cp.Assist.Command.ID == cedarID {
+		if cp.Program != cp.Assist.Command.ID || cp.Assist.RouteHash != fmt.Sprintf("cedar:%d", w.countItem(e, 2468)) || cp.Step != 1 || !slices.Equal(cp.Assist.Command.ConfirmItems, []int{2478, 2468}) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认木材和许可证"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if dragonChoice(cp.Program) != nil || dragonChoice(cp.Assist.Command.ID) != nil {
 		if cp.Program != cp.Assist.Command.ID || cp.Assist.RouteHash != cp.Program || cp.Step != 1 || !slices.Equal(cp.Assist.Command.ConfirmItems, dragonInputs) {
 			clear()
