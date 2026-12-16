@@ -500,6 +500,13 @@ func (w *World) residentFreightLoad(e *entity, clerk *entity, destination *resid
 	slots := w.freeBagSlots(e)
 	if account := e.aiActor.resident.freightAccount; account.LongRoute && account.LongRouteUnits > 0 {
 		slots = min(slots, account.LongRouteUnits)
+	} else if account.ShuttleLegs > 0 && account.StartFlight && w.residentFreightFeatherSlot(e, destination) < 0 {
+		// Short shuttles size each load at the counter. A stack stays in
+		// the bag after takeoff, so reserve space for the local restock.
+		slot := residentFreightFeatherItemSlot(e, residentFreightFeatherID(destination, true))
+		if slot >= 0 && e.inv[slot].count() > 1 {
+			slots--
+		}
 	}
 	switch {
 	case slots <= 0:

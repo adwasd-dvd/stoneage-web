@@ -938,9 +938,13 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 }
 
 func TestResidentFreightShuttleRestocksBothVillages(t *testing.T) {
+	t.Run("stacked prepaid flight", func(t *testing.T) {
+		w, _, _ := setup(t)
+		testResidentFreightShuttleRestocksBothVillages(t, w, true)
+	})
 	t.Run("original", func(t *testing.T) {
 		w, _, _ := setup(t)
-		testResidentFreightShuttleRestocksBothVillages(t, w)
+		testResidentFreightShuttleRestocksBothVillages(t, w, false)
 	})
 	t.Run("fishing area pack", func(t *testing.T) {
 		base, pack := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
@@ -964,11 +968,11 @@ func TestResidentFreightShuttleRestocksBothVillages(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); w.Run(ctx) }()
 		defer func() { cancel(); <-done }()
-		testResidentFreightShuttleRestocksBothVillages(t, w)
+		testResidentFreightShuttleRestocksBothVillages(t, w, false)
 	})
 }
 
-func testResidentFreightShuttleRestocksBothVillages(t *testing.T, w *World) {
+func testResidentFreightShuttleRestocksBothVillages(t *testing.T, w *World, stacked bool) {
 	t.Helper()
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -992,7 +996,15 @@ func testResidentFreightShuttleRestocksBothVillages(t *testing.T, w *World) {
 		w.now = func() time.Time { return now }
 		p.resident.intent.Goal = "freight"
 		plan, _, _ := w.residentFreightShuttlePlan(e, &fishingFreight, &samugirFreight)
-		if plan != (residentFreightShuttle{legs: 10, units: 43, net: 5460}) {
+		if stacked {
+			e.inv[data.ItemSlots-1] = &Item{ID: 13041, Pile: 2}
+			e.char.Gold -= 7500
+			plan, _, _ = w.residentFreightShuttlePlan(e, &fishingFreight, &samugirFreight)
+			if plan.units != 42 || plan.legs < 2 || plan.net != plan.legs*(42*72-2000)-5500 {
+				t.Errorf("wrong prepaid shuttle: %+v", plan)
+				return
+			}
+		} else if plan != (residentFreightShuttle{legs: 10, units: 43, net: 5460}) {
 			t.Errorf("want ten full legs and 5460 net after both travel rates, got %+v", plan)
 			return
 		}
@@ -1013,11 +1025,14 @@ func testResidentFreightShuttleRestocksBothVillages(t *testing.T, w *World) {
 		if !started || e.floor != fishingFreight.floor || e.char.Gold != initialGold+plan.net-4000 ||
 			residentHasFreight(e) || w.residentFreightFeatherSlot(e, &fishingFreight) < 0 ||
 			w.residentFreightFeatherSlot(e, &samugirFreight) < 0 {
-			t.Errorf("want ten deliveries, both next-session feathers and %d cash, got map %d, cash %d, account %+v",
+			t.Errorf("want planned deliveries, both next-session feathers and %d cash, got map %d, cash %d, account %+v",
 				initialGold+plan.net-4000, e.floor, e.char.Gold, p.resident.freightAccount)
 		}
 		next, home, away := w.residentFreightShuttlePlan(e, &fishingFreight, &samugirFreight)
-		if next.legs != 2 || home.def != nil || away.def != nil || next.net != 2192 {
+		if stacked && w.countItem(e, 13041) != 1 {
+			t.Error("only the first flight should consume a group feather")
+		}
+		if next.legs != 2 || home.def != nil || away.def != nil || next.net != 2*(plan.units*72-2000) {
 			t.Errorf("restarting with both feathers should require no startup premium: %+v", next)
 		}
 	})
