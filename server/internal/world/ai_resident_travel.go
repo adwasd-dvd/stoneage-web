@@ -409,6 +409,11 @@ func (w *World) travelAIResident(e *entity) bool {
 			}
 		}
 		if route == abu {
+			// The village training trail ends next to the Samugir approach,
+			// beyond path search range of the fishing village approach.
+			if practice.floor == abu.floor && w.katanTrainee(e, e.pets.Battle) && max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)) <= 12 {
+				waypoints = route.samugir
+			}
 			nearest := waypoints[nearestResidentWaypoint(waypoints, e.x, e.y)]
 			fromKoao := residentAbuFromKoao[nearestResidentWaypoint(residentAbuFromKoao, e.x, e.y)]
 			if d := max(abs(e.x-fromKoao.x), abs(e.y-fromKoao.y)); d <= 55 &&

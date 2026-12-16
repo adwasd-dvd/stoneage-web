@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, now time.Time) {
@@ -35,6 +36,7 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	if w.petAt(e, slot) != p || !w.katanTrainee(e, slot) {
 		t.Fatal("missing trainee after reload")
 	}
+	checkKatanRite(t, w, e)
 	w.Rules.ShareExp = false
 	if w.katanTrainee(e, slot) {
 		t.Fatal("training without shared experience")
@@ -69,7 +71,14 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	}
 	verified := false
 	start, battles := p.Level, 0
-	for step := 0; step < 5000 && p.Level < 25 && e.floor == camp; step++ {
+	visitedClinic, resumed := false, false
+	for step := 0; step < 8000 && p.Level < 25; step++ {
+		if e.floor == 2005 {
+			visitedClinic = true
+		}
+		if e.floor == 10001 && (visitedClinic || camp == fishingOutskirts) {
+			resumed = true
+		}
 		now = now.Add(time.Second)
 		if e.fight != nil {
 			battles++
@@ -119,8 +128,11 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 		w.stepAIResident(e)
 	}
 	t.Log("practice", p.TempNo, "level", start, p.Level, "battles", battles, "remaining", w.countItem(e, 1501), "floor", e.floor, "hp", p.HP)
-	if !checkedOffer || !verified || battles == 0 || p.Level <= start || p.Level > 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
+	if !checkedOffer || !verified || battles == 0 || p.Level != 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
 		t.Fatalf("no safe progress: offer=%t practice XP=%t", checkedOffer, verified)
+	}
+	if (start == 15 || p.TempNo == 222) && !resumed {
+		t.Fatal("missing return to Abu after trail or clinic")
 	}
 	if !w.Flush(8 * time.Second) {
 		t.Fatal("practice flush")
@@ -137,5 +149,34 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	got := bag.Pets[slot]
 	if got == nil || !got.KatanCatch || got.TempNo != p.TempNo || got.Level != p.Level || got.Exp != p.Exp || got.Level == 25 && bag.Battle == slot {
 		t.Fatal("practice not saved")
+	}
+}
+
+// Check the rite boundary on a copy of the actual post-capture roster.
+func checkKatanRite(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	probe, bag := *e, *e.inv
+	probe.inv = &bag
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		bag[i] = nil
+		if i < data.ItemSlots-adultRiteBagSlots {
+			bag[i] = w.newItem(w.game.Items[1501])
+		}
+	}
+	if w.deferRiteForKatan(&probe, "adult-rite") {
+		t.Fatal("enough space for all beads")
+	}
+	bag[data.ItemSlots-adultRiteBagSlots] = w.newItem(w.game.Items[1501])
+	if !w.deferRiteForKatan(&probe, "adult-rite") || w.deferRiteForKatan(&probe, "five-brothers") {
+		t.Fatal("only an unstarted rite should wait")
+	}
+	probe.setEventNow(4)
+	if w.deferRiteForKatan(&probe, "adult-rite") {
+		t.Fatal("interrupted an active rite")
+	}
+	probe.clearEventNow(4)
+	probe.floor = adultRiteHall
+	if w.deferRiteForKatan(&probe, "adult-rite") {
+		t.Fatal("blocked in-hall inventory management")
 	}
 }

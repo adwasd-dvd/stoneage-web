@@ -423,6 +423,9 @@ func (w *World) leaveResidentAdultRite(e *entity) bool {
 }
 
 func (w *World) pursueResidentActivity(e *entity, id string) bool {
+	if w.deferRiteForKatan(e, id) {
+		return false
+	}
 	r := e.aiActor.resident
 	if r.returning || e.busy() || w.now().Before(r.nextPetQuest) {
 		return false
