@@ -85,6 +85,18 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 			return
 		}
 		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+		// Jan now shares this starting village and outranks a new Marlon
+		// request. Check that choice before replaying the next eligible errand.
+		if mode != "home" {
+			if _, rate := w.residentJan(e); rate > 4 {
+				if ranking[0].Quest != janID {
+					t.Errorf("expected Jan before Marlon, got %s", ranking[0].Quest)
+					return
+				}
+				e.setEventDone(21)
+				ranking = w.rankResidentActions(e, w.residentDecisionState(e))
+			}
+		}
 		if ranking[0].Quest != marlonQuest {
 			t.Errorf("unexpected choice %v", ranking[:3])
 			return

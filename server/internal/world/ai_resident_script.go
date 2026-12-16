@@ -123,6 +123,7 @@ type residentScriptRun struct {
 	bridgeAttempted bool
 	toothAssigned   bool // Only an explicit assignment authorizes this one guardian.
 	arrival         *arrivalJob
+	fish            *katanCatch
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string

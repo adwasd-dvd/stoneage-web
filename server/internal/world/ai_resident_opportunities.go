@@ -173,6 +173,11 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 	if w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
 		return false
 	}
+	// Once the requested fish is already owned, do not pay for another
+	// preparation or send a resident back into the cave without a goal.
+	if w.katanWalks[program] && e.eventNow(35) && !residentScriptIsTransport(program) && w.katanTarget(e, program) == nil {
+		return false
+	}
 	// The Qika walk keeps its feather. Reserve its slot before checkout
 	// so that the normal two-slot departure check still passes afterwards.
 	if program.ID == airlineFishPrepared && w.contractItemCount(e, activities.ContractItem{Name: "feather:3400"}) == 0 {
@@ -246,11 +251,14 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			continue // #615: blocked, waiting for its retry time
 		}
 		value := 0.0
-		transport := residentScriptIsTransport(p)
+		fish := w.katanTarget(e, p)
+		transport := fish == nil && residentScriptIsTransport(p)
 		if transport {
 			value, _, _ = w.residentTransportOpportunity(e, p, state)
 		}
 		switch {
+		case fish != nil:
+			value = 3.5
 		case sceneryLevel(p.ID) != 0:
 			// A capped MM cannot gain another level until this specific stop.
 			// Prefer it to optional hunts, below a ready rebirth.
