@@ -515,6 +515,9 @@ func TestJanFamilyTicketChange(t *testing.T) {
 		}
 		e.assistOffer, e.assistCheckpointStored = cp, true
 		w.resumeAssistCheckpoint(e)
+		if e.assistOffer != nil || e.assistCheckpointStored {
+			t.Error("obsolete ticket offer retained")
+		}
 		if e.assistTask != nil || !w.hasItem(e, 13066) || !w.hasItem(e, 13046) || e.eventNow(20) {
 			t.Error("old offer accepted or items changed")
 		}
