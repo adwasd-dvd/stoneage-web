@@ -212,6 +212,9 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
 			t.Fatal("the original task should wait for its one request")
 		}
+		if got := w.aiActors.scriptHelp.Routing; got != (scriptHelpRouting{SharedChecks: 1}) {
+			t.Errorf("poll counted twice: %+v", got)
+		}
 	})
 	facts := nextScriptHelpFacts(t, m)
 	if facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
@@ -686,5 +689,33 @@ func TestScriptHelpResidentSharedHandbackSkips(t *testing.T) {
 				t.Error("world callback incomplete")
 			}
 		})
+	}
+}
+
+func TestScriptHelpPlayerUnavailableRouting(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "help-offline")
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	var pause string
+	w.Do(func() {
+		useTestScriptHelp(w, t.Context())
+		w.aiActors.brain = nil
+		e := w.players[id]
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, "private")
+		pause = e.assistTask.help.pauseID
+	})
+	client.take()
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause + "-old"})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
+	w.Do(func() {
+		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}}) {
+			t.Errorf("unexpected offline help %+v", got)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("recovered panic")
+	}
+	status, _ := find[*proto.AssistHelpStatus](client.take())
+	if status == nil || status.State != "unavailable" {
+		t.Fatalf("no unavailable response %+v", status)
 	}
 }
