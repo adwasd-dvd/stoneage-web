@@ -54,7 +54,13 @@ func (w *World) describeScriptContract(e *entity, p *activities.Script, entry *p
 		return
 	}
 	entry.Contract = "契约" + p.Contract.Status
-	req := playerCatalogRequirements(e, p)
+	// Only compiled native routes can offer a level confirmation. A client
+	// script or plan preview still enforces its combined minimum.
+	requirements := playerScriptRequirements
+	if entry.Native {
+		requirements = playerCatalogRequirements
+	}
+	req := requirements(e, p)
 	entry.Needs = w.contractNeedsText(req)
 	entry.Consumes = w.contractConsumesText(p.Contract.Consumes)
 	entry.Produces = w.contractProducesText(p.Contract.Produces)

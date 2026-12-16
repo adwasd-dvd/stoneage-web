@@ -113,4 +113,12 @@ func TestPlayerMaterialGateLevel(t *testing.T) {
 	if !entry.StartAnyway || len(entry.Gaps) != 1 || entry.Gaps[0].Need != 70 || entry.Gaps[0].Fatal || entry.Reason != "建议 70 级后使用" {
 		t.Fatalf("lost level advice: %+v", entry)
 	}
+	// The same contract without the native executor cannot accept an override.
+	w.Do(func() { delete(w.importedAssistRoutes, p.ID) })
+	raw := gapEntry(t, w, client, id, p.ID)
+	if raw.Native || raw.StartAnyway || raw.Reason != "需要达到 70 级" || !slices.Contains(raw.Needs, "人物等级 ≥ 70") ||
+		!strings.Contains(strings.Join(raw.Missing, " "), "需要 70") || len(raw.Gaps) != 1 || raw.Gaps[0].Need != 70 {
+		t.Fatalf("inconsistent non-native contract: %+v", raw)
+	}
+
 }
