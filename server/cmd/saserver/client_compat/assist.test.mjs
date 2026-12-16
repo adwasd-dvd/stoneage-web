@@ -2872,3 +2872,24 @@ test("Yam axe offers a walking round trip alongside the two-feather goal", () =>
     }
   }
 });
+
+test("manual gate and post-gate walks are distinct and never answer the NPC", () => {
+  for (const [id, name, npc, groupName] of [
+    ["s2-864e072cc5ae", "暗之界", "柯黑穆肯", "精灵王后传 · 天空岛"],
+    ["s2-e1fb0e978102", "伊甸地下通道", "少年", "动物园"],
+  ]) {
+    const rows = [id, id + "-walk828"].map(id => ({ id, category: "任务", title: name, native: true }));
+    const group = taskChoices(rows).find(g => g.title === groupName);
+    assert.equal(group.target, "");
+    assert.equal(group.suggested, "");
+    assert.deepEqual(filterScriptCatalog(rows, name + " 已过门", "任务", true), [rows[1]]);
+    assert.deepEqual(filterScriptCatalog(rows, name + " 找" + npc, "任务", true), [rows[0]]);
+    const { assist } = harness();
+    const commands = [];
+    assist.host.controlTask = c => commands.push(c);
+    assist.reportTask({ id, state: "paused", title: name, detail: "请与" + npc + "对话" });
+    assert.deepEqual(commands, []);
+    assist.toggleTaskPause();
+    assert.deepEqual(commands, [{ action: "resume" }]);
+  }
+});
