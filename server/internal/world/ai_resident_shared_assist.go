@@ -26,6 +26,9 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
+	// Attribution only. The native reservation has already been released.
+	trainingApproach  int // first cursor after leaving Forde; zero outside this approach
+	fordeLoadout      *residentTrainingLoadout
 	walkGear          walkAccessory
 	doctorHome        *doctorTraining
 	entity            *entity
@@ -288,7 +291,13 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		e.assist.stopStationary()
 		w.closeResidentSharedAssist(e.aiActor, run, why+"，交回计划层："+result.Detail)
 	} else {
-		w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail)
+		resumeStep := w.sharedApproachHandback(e, run, result.Reason)
+		if w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail) && resumeStep > 0 {
+			// Resume the already paid leg. Do not reissue a dispatch or fee.
+			r.nativeRouteID, r.nativeRouteStep = run.id, resumeStep
+			r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
+			r.fordeShortcutLoadout = run.fordeLoadout
+		}
 	}
 	return false
 }

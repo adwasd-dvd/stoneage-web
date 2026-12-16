@@ -5,6 +5,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
 )
 
 func trainingOffer(t *testing.T, w *World, e *entity, reason, option string) (*residentWorkLedger, *residentLedgerPlanRequest) {
@@ -27,9 +30,20 @@ func trainingOffer(t *testing.T, w *World, e *entity, reason, option string) (*r
 }
 
 func TestResidentLedgerTrainingSale(t *testing.T) {
+	t.Run("surviving-pet", func(t *testing.T) { testResidentLedgerTrainingSale(t, true, true) })
+	t.Run("native", func(t *testing.T) { testResidentLedgerTrainingSale(t, false, false) })
+	t.Run("shared", func(t *testing.T) { testResidentLedgerTrainingSale(t, true, false) })
+}
+
+func testResidentLedgerTrainingSale(t *testing.T, shared, petWon bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		p, e, _, _ := bagFullResident(t, w)
+		if shared {
+			w.EnableResidentGoalSegments()
+		}
+		protected := e.inv[data.EquipSlots]
+		protected.QuestReward = true
 		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
 		pet := w.petAt(e, e.pets.Battle)
@@ -82,10 +96,81 @@ func TestResidentLedgerTrainingSale(t *testing.T) {
 			t.Errorf("expected route %s, active %s, goal %s", d.script.ID, p.resident.nativeRouteID, p.goal)
 			return
 		}
+		if d.script.Approach == "giiru-sea" {
+			// The resident crosses the sea before the shared script can start.
+			if p.resident.nativeRouteID != d.script.ID || p.resident.nativeRouteStep != -1 || p.resident.sharedAssist != nil {
+				t.Errorf("unexpected approach %+v route=%s step=%d", p.resident.sharedAssist != nil, p.resident.nativeRouteID, p.resident.nativeRouteStep)
+				return
+			}
+			landing, ok := w.game.WarpAt(fishingOutskirts, 666, 235)
+			if !ok || landing.ToFloor != 31401 {
+				t.Error("missing sea entrance")
+				return
+			}
+			w.placeOnFloor(e, landing.ToFloor, landing.ToX, landing.ToY, 0)
+			e.noenemy = 1
+			before := e.char.Gold
+			now := w.now()
+			w.now = func() time.Time { return now }
+			for range 260 {
+				now = now.Add(2 * time.Second)
+				if !w.travelAIResident(e) || p.resident.sharedAssist != nil || e.floor == 31301 {
+					break
+				}
+			}
+			if e.floor != 31301 || p.resident.sharedAssist != nil || before-e.char.Gold != 300 || !now.Before(p.resident.nativeRouteFees[residentRouteFeeKey(d.script)]) {
+				t.Errorf("expected native crossing and toll cooldown, map=%d gold delta=%d goal=%s", e.floor, before-e.char.Gold, p.goal)
+				return
+			}
+			for range 260 {
+				if e.floor == 300 {
+					break
+				}
+				if p.resident.nativeRouteID != d.script.ID || p.resident.sharedAssist != nil {
+					t.Error("paid reservation lost before village exit")
+					return
+				}
+				now = now.Add(2 * time.Second)
+				if !w.travelAIResident(e) {
+					break
+				}
+			}
+			if e.floor != 300 || p.resident.sharedAssist != nil || before-e.char.Gold != 300 {
+				t.Errorf("failed to keep native passage through Forde: map=%d goal=%s", e.floor, p.goal)
+				return
+			}
+			w.travelAIResident(e)
+			if !shared && (p.resident.sharedAssist != nil || p.resident.nativeRouteID != d.script.ID) {
+				t.Error("disabled goal segments changed native travel")
+			}
+		}
+		if shared {
+			if p.resident.nativeRouteID != "" {
+				t.Error("shared route still has a native reservation")
+			}
+			run := p.resident.sharedAssist
+			if run == nil || run.id != d.script.ID || run.task != e.assistTask || run.task.state != "running" {
+				t.Errorf("no running shared route for %s native=%s step=%d goal=%s", d.script.ID, p.resident.nativeRouteID, p.resident.nativeRouteStep, p.goal)
+				return
+			}
+			gold, free := e.char.Gold, w.freeBagSlots(e)
+			if w.startResidentGoalTraining(e, d) || p.resident.sharedAssist != run || e.assistTask != run.task || w.freeBagSlots(e) != free || e.char.Gold != gold {
+				t.Error("repeated dispatch changed the active route or sold twice")
+			}
+		}
+		if !slices.Contains(e.inv[:], protected) || !protected.QuestReward {
+			t.Error("lost protected item during preparation")
+		}
 		w.noteLedgerTrainingRoute(e, d.script.ID)
 		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
 			t.Errorf("route receipt: %+v", stats)
 		}
+		if d.script.Approach != "giiru-sea" {
+			t.Error("expected Giiru approach")
+			return
+		}
+		checkGiiruLoss(t, w, e, d.script.Destination.Encounter, petWon)
+
 	})
 }
 
@@ -212,4 +297,65 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 			t.Errorf("expected supply start only: %+v", s)
 		}
 	})
+}
+
+// Inject a defeat in the field, before the destination. Use the native
+// settlement path so that the task pauses before recording the loss.
+func checkGiiruLoss(t *testing.T, w *World, e *entity, destination int, petWon bool) {
+	t.Helper()
+	r := e.aiActor.resident
+	w.placeOnFloor(e, 300, 324, 384, 0)
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || area.Index == destination {
+		t.Error("need a different en-route encounter")
+		return
+	}
+	if run := r.sharedAssist; run != nil {
+		if residentRiskRouteID(e) != run.id {
+			t.Error("missing shared approach")
+			return
+		}
+		task := e.assistTask
+		e.assistTask = nil
+		if residentRiskRouteID(e) != "" {
+			t.Error("detached task attributed")
+		}
+		e.assistTask = task
+		task.training.area = destination
+		if residentRiskRouteID(e) != "" {
+			t.Error("completed approach attributed")
+		}
+		task.training.area = 0
+	}
+	before := w.residentTrainingLoadout(e)
+	foe := &battle.Fighter{Slot: battle.EnemySlot(0), Name: "练级对照", Level: 52, HP: 800, MaxHP: 800}
+	w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, area)
+	ft := e.fight
+	if ft == nil {
+		t.Error("no battle")
+		return
+	}
+	ft.b.F[ft.slot].HP = 0
+	if petWon {
+		if !ft.b.F[ft.slot+5].Alive() {
+			t.Error("no surviving pet")
+			return
+		}
+		foe.HP = 0
+		w.endBattle(ft.room, 0)
+		if r.sharedAssist != nil || e.assistTask != nil {
+			t.Error("continued shared task after owner fell")
+		}
+	} else {
+		w.endBattle(ft.room, 1)
+	}
+	for _, id := range []int{area.Index, destination} {
+		sample := r.training.known[id]
+		if sample.UnsafeLoadout == nil || *sample.UnsafeLoadout != before || len(w.residentAreaLosses[id]) != 1 || len(r.downGuard.downs[id]) != 1 || !w.residentRecentTrainingDanger(e, sample) || !w.residentSharedTrainingDanger(e, id) {
+			t.Errorf("missing loss area=%d personal=%v shared=%d downs=%d", id, sample.UnsafeLoadout != nil, len(w.residentAreaLosses[id]), len(r.downGuard.downs[id]))
+		}
+	}
+	if residentRiskRouteID(e) != "" || r.nativeRouteID != "" {
+		t.Error("spent evidence survived loss")
+	}
 }
