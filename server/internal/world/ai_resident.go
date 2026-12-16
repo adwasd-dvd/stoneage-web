@@ -290,7 +290,7 @@ func newAIResident(index int) *aiResident {
 
 func (w *World) startAIResident(p *aiActorProfile) {
 	p.nextStep = w.now().Add(4 * time.Second)
-	if w.resumeFreightShopResident(p) || w.resumeDannaClinicResident(p) {
+	if w.resumeFreightShopResident(p) || w.resumeDannaClinicResident(p) || w.resumeSealResident(p) {
 		return
 	}
 	if data.IsFishingArea(p.char.Floor) && w.game.FishingMarket != nil &&

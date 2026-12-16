@@ -119,3 +119,29 @@ func (w *World) advanceSealApproach(e *entity) bool {
 	w.npcWindowReply(e.id, n.id, win.seq, BtnYes, "")
 	return e.floor == 30619
 }
+
+// The generic three-tile spawn can cross a wall in this maze. Starting
+// on a portal, only consider tiles reachable without another warp.
+func (w *World) resumeSealResident(p *aiActorProfile) bool {
+	c := p.char
+	if (c.Floor < 30620 || c.Floor > 30628) && c.Floor != 31301 && c.Floor != 40 || !hasFlag(c.NowEvents, 71) || hasFlag(c.EndEvents, 71) || hasFlag(c.NowEvents, 72) || hasFlag(c.EndEvents, 72) {
+		return false
+	}
+	if _, ok := w.game.WarpAt(c.Floor, c.X, c.Y); !ok {
+		return false
+	}
+	probe := &entity{floor: c.Floor, x: c.X, y: c.Y, aiActor: p}
+	var x, y int
+	path := w.findAIPath(probe, c.X, c.Y, aiWaypoint{}, 3, false, func(tx, ty int) bool {
+		if !w.aiWalkable(c.Floor, tx, ty) {
+			return false
+		}
+		x, y = tx, ty
+		return true
+	})
+	if len(path) > 0 {
+		w.placeAIActor(p, c.Floor, x, y)
+	}
+	// A crowded landing must wait for a free neighbor, not jump a wall.
+	return true
+}

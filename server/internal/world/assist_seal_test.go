@@ -7,27 +7,42 @@ import (
 	"time"
 )
 
-func loadSealLibrary(t *testing.T, w *World) {
+func loadSealLibrary(t *testing.T, w *World, resident bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("requires script library")
 	}
-	if _, err := w.LoadAIResidentScripts(path); err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{sealTunnel, sealFord, sealEntrance} {
-		d := w.importedAssistRoutes[key]
-		if d.script == nil {
-			t.Fatalf("missing %s", key)
+	w.Do(func() {
+		if resident {
+			if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Error(err)
+				return
+			}
+			w.aiActors.profiles[aiCompanionProfiles].suspended = true
+			w.EnableAIResidentExpeditions()
 		}
-		t.Log(key, d.floor, d.anchor.x, d.anchor.y)
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, key := range []string{sealTunnel, sealFord, sealEntrance} {
+			d := w.importedAssistRoutes[key]
+			if d.script == nil {
+				t.Errorf("missing %s", key)
+				return
+			}
+			t.Log(key, d.floor, d.anchor.x, d.anchor.y)
+		}
+		w.Rules.EncounterRate = 0
+	})
+	if t.Failed() {
+		t.FailNow()
 	}
-	w.Rules.EncounterRate = 0
 }
 
 func TestSealPlayer(t *testing.T) {
 	w, db, _ := setup(t)
-	loadSealLibrary(t, w)
+	loadSealLibrary(t, w, false)
 	c := newChar(t, db, "sealplayer", 5000, 45, 41)
 	cl := &fakeClient{}
 	id := int(c.ID)
@@ -78,18 +93,18 @@ func TestResidentSealApproach(t *testing.T) {
 
 func checkSealApproach(t *testing.T, f, x, y int) {
 	w, _, _ := setup(t)
-	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-		t.Fatal(err)
-	}
-	loadSealLibrary(t, w)
-	w.EnableAIResidentExpeditions()
+	loadSealLibrary(t, w, true)
 	w.Do(func() {
 		now := w.now()
 		clock := w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.suspended = false
 		p.char.Floor, p.char.X, p.char.Y = f, x, y
+		if f != 5000 {
+			setFlag(&p.char.NowEvents, 71, true)
+		}
 		w.startAIResident(p)
 		e := p.entity
 		if e == nil || e.floor != f {
@@ -102,7 +117,7 @@ func checkSealApproach(t *testing.T, f, x, y int) {
 		for _, k := range []int{4, 69, 70} {
 			e.setEventDone(k)
 		}
-		if w.sealApproachReady(e) {
+		if f == 5000 && w.sealApproachReady(e) {
 			t.Error("before pet rebirth")
 		}
 		e.setEventNow(71)
