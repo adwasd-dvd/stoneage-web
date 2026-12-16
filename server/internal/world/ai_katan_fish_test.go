@@ -230,6 +230,7 @@ func TestKatanFishResident(t *testing.T) {
 						t.Error("lost catch provenance")
 					}
 					t.Log("reloaded", pet.Name, pet.Level, pet.EnemyID)
+					checkKatanPractice(t, next, e, pet, lib, now)
 					return
 				}
 			}

@@ -1330,6 +1330,11 @@ func (w *World) aiBattleCommands(e *entity) {
 		if adaptivePvE && ft.room.npc == nil && ft.room.onEnd == nil && e.party == nil && w.doctorAtCamp(e, ft.room.practiceArea) {
 			trainee = true
 		}
+		if adaptivePvE && ft.room.npc == nil && ft.room.onEnd == nil && len(ft.room.members) == 1 &&
+			p.goal == residentAbuPetPracticeGoal && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 72 &&
+			e.floor == 10001 && ft.pet == e.pets.Battle && w.katanTrainee(e, ft.pet) {
+			trainee = true
+		}
 		// If the hunter kills the adult first, a queued ordinary attack
 		// would be redirected to the remaining capture target.
 		guardRanch := baby >= 0 && e.assistTask != nil && e.assistTask.ranch != nil

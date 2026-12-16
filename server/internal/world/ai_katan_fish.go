@@ -163,3 +163,31 @@ func (w *World) stepKatanRequest(e *entity) bool {
 	w.saveProgress(e)
 	return true
 }
+
+// Verify the same individual for training and exchange. A species match
+// alone cannot authorize either investment or surrender.
+func (w *World) katanQuestPet(e *entity, slot int) bool {
+	p := w.petAt(e, slot)
+	if !katanProspect(p) || !p.KatanCatch || p.Owner != e.char.ID || p.FreeName != "" ||
+		!w.residentPetRoleAvailable(e, slot) || p.AutoSwap || p.MailItem != nil || len(p.Items) != 0 || p.Trans != 0 || p.Fused != 0 || w.game.Battle == nil {
+		return false
+	}
+	low, high := 15, 17
+	if p.TempNo == 222 || p.TempNo == 223 {
+		low, high = 18, 22
+	}
+	en := w.game.Battle.Enemies[p.EnemyID]
+	return p.GetLevel >= low && p.GetLevel <= high && p.Level >= p.GetLevel && en != nil && en.TempNo == p.TempNo
+}
+
+func (w *World) katanTrainee(e *entity, slot int) bool {
+	p := w.petAt(e, slot)
+	if p == nil || !p.KatanCatch || p.Level >= 25 || petMaxLevel(p) < 25 || !isResident(e) || e.aiActor.owner != nil ||
+		e.aiActor.commission.State == "accepted" || e.assistTask != nil || e.bus != nil || e.party != nil ||
+		!w.aiActors.adaptiveTraining || !w.Rules.ShareExp || w.Rules.EncounterRate <= 0 ||
+		e.aiActor.resident.script != nil || e.aiActor.resident.returning || residentHasFreight(e) ||
+		!e.eventNow(35) || e.eventDone(35) || !w.katanQuestPet(e, slot) {
+		return false
+	}
+	return (p.TempNo <= 222) == w.hasItem(e, 2607)
+}
