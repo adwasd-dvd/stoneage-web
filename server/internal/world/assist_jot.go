@@ -40,6 +40,14 @@ func jotFlight(b, next int) bool {
 	return next == 13 || b == 0 && (next == 4 || next == 5 || next == 11) || b == 1 && next == 12
 }
 
+func jotPendingFlight(b, next, floor, x, y int) bool {
+	if !jotFlight(b, next) {
+		return false
+	}
+	prev := jotRoutes[b][next-1]
+	return floor == prev.floor && max(abs(x-prev.x), abs(y-prev.y)) <= 2
+}
+
 func (w *World) jotTicketValid(id int) bool {
 	d := w.game.Items[id]
 	want := "0 3000 94 97"
@@ -83,8 +91,7 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 	have := preferredQuestFeather(e, 13063, 13043) >= 0
 	r.buy = next == 0 && e.floor == 3000 && !have
 	if jotFlight(b, next) {
-		prev := stops[next-1]
-		r.fly = e.floor == prev.floor && max(abs(e.x-prev.x), abs(e.y-prev.y)) <= 2
+		r.fly = jotPendingFlight(b, next, e.floor, e.x, e.y)
 		r.buy = e.floor == 3000 && !have
 	}
 	if !r.fly && !r.buy {
@@ -121,13 +128,11 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 			a.Reason = "请核对加加村羽毛的返程落点"
 			return a, r
 		}
-		// Preserve existing all-single checkpoints. A mixed itinerary binds
-		// every flight to its exact ticket type and order.
-		if slices.Contains(r.flights, 13043) {
-			a.MaterialIDs = append(a.MaterialIDs, r.flights...)
-		} else {
+		// One explicit authorization per flight, even for identical tickets.
+		a.MaterialIDs = append(a.MaterialIDs, r.flights...)
+		if len(r.flights) == 0 {
 			a.MaterialIDs = append(a.MaterialIDs, 13063)
-		}
+		} // final spare only
 		for i, id := range r.flights {
 			kind := "单人"
 			if id == 13043 {

@@ -486,13 +486,24 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 	} else if cp.Program == jotA || cp.Program == jotB {
 		// No proof and the signup stone share a material prompt. Never let
 		// loss of the stone turn a saved trip into another signup.
-		_, next := jotProgress(e)
-		if cp.Program != cp.Assist.Command.ID || next < 0 || cp.Step != next+1 {
+		entry, run := w.jotEntry(e)
+		cmd := cp.Assist.Command
+		if cp.Program != cmd.ID || entry.ID != cp.Program || run.next < 0 || cp.Step != run.next+1 || jotPendingFlight(run.branch, run.next, cp.Floor, cp.X, cp.Y) != run.fly {
 			clear()
-			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛任务石已改变，请重新核对任务进度"})
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛任务石或返村进度已改变，请重新确认"})
 			return
 		}
-		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+		// Legacy checkpoints named the single feather only once. With the
+		// same stone and side of the flight, the number of uses is unchanged.
+		if len(cmd.ConfirmItems) == 2 && cmd.ConfirmItems[1] == 13063 && len(run.flights) > 1 && !slices.Contains(run.flights, 13043) && cmd.ConfirmItems[0] == entry.MaterialIDs[0] {
+			cmd.ConfirmItems = entry.MaterialIDs
+		}
+		if !slices.Equal(cmd.ConfirmItems, entry.MaterialIDs) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛羽毛已变化，请重新确认"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cmd)
 	} else if sotVerifiedWalk(cp.Assist.Command.ID) || sotVerifiedWalk(cp.Program) {
 		a := cp.Assist
 		d, ok := w.playerTrainingDestination(a.Command.ID)

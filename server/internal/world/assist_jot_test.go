@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -232,6 +233,12 @@ func TestJOTRestock(t *testing.T) {
 // Use the real logout writer and the same resume_checkpoint command as H5.
 // Logout twice around A3 and once after the last refill, when no flight remains.
 func TestJOTReconnect(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { jotReconnect(t, mixed) })
+	}
+}
+
+func jotReconnect(t *testing.T, mixed bool) {
 	w, db, g := setup(t)
 	c := newChar(t, db, "jot-return", 3000, 85, 94)
 	id := int(c.ID)
@@ -243,13 +250,25 @@ func TestJOTReconnect(t *testing.T) {
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		w.Rules.EncounterRate = 0
 		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		if mixed {
+			w.addItem(e.inv, w.newItem(g.Items[13043]))
+		}
 		w.itemsChanged(e)
 	})
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmItems: []int{2552, 13063}, ConfirmGold: true, GoldLimit: 8000})
-	for _, test := range []struct {
+	tickets, budget := []int{2552, 13063, 13063, 13063, 13063}, 8000
+	if mixed {
+		tickets, budget = []int{2552, 13063, 13043, 13063, 13063}, 6000
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmItems: tickets, ConfirmGold: true, GoldLimit: budget})
+	type checkpoint struct {
 		next, gold int
 		buy        bool
-	}{{4, 50000, true}, {4, 48000, false}, {13, 42000, false}} {
+	}
+	checks := []checkpoint{{4, 50000, true}, {4, 48000, false}, {13, 42000, false}}
+	if mixed {
+		checks = []checkpoint{{4, 50000, false}, {5, 50000, true}, {5, 48000, false}, {13, 44000, false}}
+	}
+	for _, test := range checks {
 		w.Do(func() {
 			e := w.players[id]
 			old := w.now
@@ -292,8 +311,10 @@ func TestJOTReconnect(t *testing.T) {
 		w.Do(func() {
 			e := w.players[id]
 			task := e.assistTask
-			if task == nil || task.resumed == nil || task.jot.next != test.next || task.jot.buy != test.buy || task.jot.fly || task.goldRemaining != test.gold-42000 || e.char.Gold != test.gold || (w.countItem(e, 13063) == 0) != test.buy {
+			if task == nil || task.resumed == nil || task.jot.next != test.next || task.jot.buy != test.buy || task.jot.fly || task.goldRemaining != test.gold-(50000-budget) || e.char.Gold != test.gold || (preferredQuestFeather(e, 13063, 13043) < 0) != test.buy {
 				t.Errorf("resume %+v refused or changed payment", test)
+			} else if mixed && test.next == 4 && !slices.Equal(task.jot.flights, []int{13043, 13063, 13063}) {
+				t.Errorf("wrong remaining tickets %v", task.jot.flights)
 			}
 		})
 		if t.Failed() {
@@ -335,4 +356,46 @@ func TestJOTMixedConsent(t *testing.T) {
 			t.Error("changed flight continued")
 		}
 	})
+}
+
+func TestJOTLegacyReturnCheckpoint(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(fmt.Sprint(moved), func(t *testing.T) {
+			w, db, g := setup(t)
+			stop := jotRoutes[0][3]
+			floor, x, y := 3000, 94, 97
+			if moved {
+				floor, x, y = stop.floor, stop.x, stop.y
+			}
+			c := newChar(t, db, "jot-legacy", floor, x, y)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Gold = 6000
+				for _, id := range []int{2555, 13063} {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+				if moved {
+					w.addItem(e.inv, w.newItem(g.Items[13063]))
+				}
+				a, r := w.jotEntry(e)
+				if a.GoldBudget != 6000 || a.Reason != "" || r.fly != moved {
+					t.Errorf("fixture %+v", a)
+					return
+				}
+				cp := w.newScriptCheckpoint(e, jotA, a.Title, 5)
+				cp.Floor, cp.X, cp.Y = 3000, 94, 97
+				cp.Assist = &assistTaskResume{Command: proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmGold: true, GoldLimit: 6000, ConfirmItems: []int{2555, 13063}}}
+				e.assistOffer, e.assistCheckpointStored = cp, true
+				before := e.inv.String()
+				w.resumeAssistCheckpoint(e)
+				if moved {
+					if e.assistTask != nil || e.assistOffer != nil || e.inv.String() != before || e.char.Gold != 6000 {
+						t.Error("legacy offer allowed a repeat flight")
+					}
+				} else if e.assistTask == nil || e.assistTask.resumed == nil || len(e.assistTask.jot.flights) != 3 {
+					t.Error("legitimate legacy return rejected")
+				}
+			})
+		})
+	}
 }
