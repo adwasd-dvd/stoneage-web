@@ -103,9 +103,20 @@ func TestSkyTrialResident(t *testing.T) {
 			if e.floor == 30695 && !healed {
 				approach := w.importedAssistRoutes[darkTrialApproach]
 				delete(w.importedAssistRoutes, darkTrialApproach)
-				if w.darkTrialEligible(e) {
-					t.Error("missing gate approach")
+				// The original portal lands one step before the script anchor.
+				x, y := e.x, e.y
+				for _, at := range []int{44, 45} {
+					e.x, e.y = 28, at
+					if w.darkTrialEligible(e) {
+						t.Errorf("missing gate approach at %d", at)
+					}
+					for _, bid := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+						if bid.Quest == darkTrialQuest {
+							t.Errorf("ranked missing approach at %d", at)
+						}
+					}
 				}
+				e.x, e.y = x, y
 				w.importedAssistRoutes[darkTrialApproach] = approach
 				hp, _ := w.maxHPMP(e)
 				e.char.HP = hp * 60 / 100

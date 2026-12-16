@@ -72,7 +72,7 @@ func (w *World) darkTrialEligible(e *entity) bool {
 	if w.darkTrialNPC(e.floor) == nil {
 		return false
 	}
-	if e.floor == 30695 && e.x == 28 && e.y == 45 && !w.darkApproachAvailable() {
+	if e.floor == 30695 && !w.darkApproachAvailable() {
 		return false
 	}
 	return e.floor == 30670 || w.darkMazeAvailable()
