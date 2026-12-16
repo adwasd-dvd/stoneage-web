@@ -287,6 +287,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	describeManorWalk(d, entry)
 	describeClassicWalk(d, entry)
 	w.describeGaruna(e, entry)
+	w.describeRex(e, entry)
 	if hint := w.sceneryHandoff(d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
