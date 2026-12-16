@@ -1,0 +1,117 @@
+package world
+
+import (
+	"crypto/sha256"
+	"fmt"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const (
+	radishID       = playerQuestPrefix + "eden-white-radish"
+	radishTitle    = "动物园 · 借铲子挖一次白萝卜"
+	gardenerShovel = 19701
+)
+
+func radishEntry() proto.AssistScript {
+	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
+		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次就停，保留铲子和萝卜。",
+		Steps:   []string{"缺铲子时找园丁（171,72）借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定"}}
+}
+
+// Mirrors the shovel and white radish branches of event83_2a and event83_9.
+// A carried vegetable or quest reward can select an earlier dialogue branch.
+func (w *World) radishGap(e *entity) string {
+	switch {
+	case e.floor != 7000:
+		return "请先到伊甸园（地图 7000）"
+	case e.party != nil:
+		return "请单人进行挖萝卜任务"
+	case e.eventDone(82):
+		return "动物园任务已结束"
+	case !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || (!e.eventNow(83) && !e.eventDone(83)):
+		return "请先推进动物园任务，接到园丁相关委托后再来"
+	}
+	for id := 19702; id <= 19715; id++ {
+		if w.hasItem(e, id) {
+			return "已有白萝卜或后续任务物品，请先核对进度，不会自动丢弃"
+		}
+	}
+	if w.freeBagSlots(e) < 1 {
+		return "挖白萝卜需要一个背包空位"
+	}
+	if !w.hasItem(e, gardenerShovel) && w.freeBagSlots(e) < 2 {
+		return "借铲子和挖白萝卜共需两个背包空位"
+	}
+	return ""
+}
+
+func (w *World) stepRadish(e *entity, t *playerAssistTask) {
+	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
+	if reason := w.radishGap(e); reason != "" {
+		stop(reason)
+		return
+	}
+	borrow := !w.hasItem(e, gardenerShovel)
+	route := activities.Route{Floor: 7000, At: activities.Point{176, 73}, Action: "exchange", NPC: "add80/eden1/zoo2/event83_9"}
+	keyword, detail := "", "前往菜地挖一根白萝卜"
+	// Pin the reviewed argument files so a different exchange cannot be accepted.
+	digest := "7b237787258c5568c52f28e645e340a3a6dbaf542d68987e109f9eacc1c4b75b"
+	if borrow {
+		route.At, route.NPC = activities.Point{171, 72}, "add80/eden1/zoo2/event83_2a"
+		keyword, detail = "铲子", "前往园丁处借伯特的铲子"
+		digest = "b97458610fc590034ed3d58754c4a809030bc802d38c9b8f1b01b9d53d13626d"
+	}
+	t.sendStatus(e, "running", detail, false)
+	goal := aiWaypoint{x: route.At[0], y: route.At[1], radius: 1}
+	if !goal.reached(e.x, e.y) {
+		w.walkPlayerAssistRoute(e, t, route, goal)
+		return
+	}
+	n := w.residentActivityNPC(route)
+	if n == nil || fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != digest {
+		stop("园丁或白萝卜的任务配置有变化，请手动确认")
+		return
+	}
+	t.answering = true
+	defer func() { t.answering = false }()
+	w.face(e, n)
+	w.exchangeTalk(e, n, keyword)
+	for range 6 {
+		win := e.window
+		if win == nil || win.npc != n.id {
+			break
+		}
+		if borrow {
+			button := activityReply(activities.Step{Target: route, DialogueType: "exchange"}, 0, win)
+			if button != 0 {
+				w.npcWindowReply(e.id, n.id, win.seq, button, "")
+				continue
+			}
+		}
+		w.dismissWindow(e)
+		break
+	}
+	if borrow {
+		if !w.hasItem(e, gardenerShovel) {
+			stop("未借到伯特的铲子，请核对园丁对话")
+		}
+		return
+	}
+	if w.hasItem(e, 19702) || w.hasItem(e, 19703) {
+		w.finishPlayerAssistTask(e, "done", "已挖到一根白萝卜，铲子和萝卜已保留。请找园丁鉴定。")
+		return
+	}
+	stop("没有取得白萝卜，请检查菜地和任务进度")
+}
+
+func (w *World) residentRadishReady(e *entity) bool {
+	if e.floor != 7000 || !e.eventNow(82) {
+		return false
+	}
+	a := e.aiActor
+	r := a.resident
+	return w.aiActors.adaptiveTraining && a.owner == nil && a.commission.State != "accepted" && !r.returning && r.prepTrip == nil && r.afterSupply == nil && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && !e.busy() && e.window == nil &&
+		!(r.lastScript == radishID && w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: radishID}) && w.radishGap(e) == ""
+}

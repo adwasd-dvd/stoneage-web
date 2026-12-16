@@ -2348,3 +2348,13 @@ test("seal maze directions stay separate from the pool and story gate", () => {
   assert.match(back.hint, /返回大厅/);
   assert.doesNotMatch(back.hint, /水池|打材料|地精灵/);
 });
+
+test("zoo radish is an optional task, never an automatic follow-up to a walk", () => {
+  const id = "quest:eden-white-radish";
+  const row = { id, native: true, title: "动物园 · 借铲子挖一次白萝卜", category: "任务", folder: "版本任务 › 3.0 › 动物园任务" };
+  const groups = taskChoices([row]);
+  const zoo = groups.find(g => g.title === "动物园");
+  assert.equal(zoo.target, "");
+  assert.equal(zoo.choices.get(id), "单段");
+  assert.ok(groups.some(g => g.title === "3.0 任务" && g.choices.has(id)));
+});
