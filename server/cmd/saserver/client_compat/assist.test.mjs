@@ -2956,3 +2956,17 @@ test("Sa flight holds the D4 stone and confirms only the feather as spent", t =>
   assert.doesNotMatch(prompts.at(-1), /检查石|2578/);
   assert.deepEqual(sent.at(-1).confirmItems, [2578,13061]);
 });
+
+test("SOT D5 recommends the matching leg and keeps the flight optional", () => {
+  const rows = ["sot-d4-to-katan", "s2-d920df65e05f-p771", "quest:sot-D-5"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[2].purpose = "只消耗一张卡坦单人羽毛。也可另选「出井到卡坦」步行";
+  assert.equal(group().suggested, "");
+  assert.equal(group().hint, rows[2].purpose);
+  rows[2].reason = "可选「出井到卡坦」";
+  assert.equal(group().suggested, rows[0].id);
+  rows[2].reason = "可选「卡坦村到第五站」";
+  assert.equal(group().suggested, rows[1].id);
+  rows[2].reason = "可选「未知」";
+  assert.equal(group().suggested, "");
+});

@@ -911,12 +911,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if strings.HasPrefix(bid.Quest, sotPrefix) {
 			a, v := w.residentSOT(e)
-			if bid.Quest == sotBridgeQuest {
+			if route := sotWalkForBid(bid.Quest); route != "" {
 				if v <= 0 || a.ID != bid.Quest {
 					return false
 				}
-				w.assignResidentScript(e, sotDFourth)
-				return e.aiActor.resident.script != nil && e.aiActor.resident.script.entryID == sotDFourth
+				w.assignResidentScript(e, route)
+				return e.aiActor.resident.script != nil && e.aiActor.resident.script.entryID == route
 			}
 			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
@@ -1560,6 +1560,12 @@ func (w *World) residentWalkable(e *entity, x, y int) bool {
 }
 
 func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
+	w.walkAIResidentWithWarp(e, goal, nil)
+}
+
+// A script must advance past the exit before its new position and
+// checkpoint are serialized together. Other walks have no cursor.
+func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave func()) {
 	r := e.aiActor.resident
 	// Public shop doors can place arrivals on the very tile that returns them.
 	// Walking off and back on lets the normal movement code activate it.
@@ -1610,6 +1616,9 @@ func (w *World) walkAIResident(e *entity, goal aiWaypoint) {
 	r.path = r.path[1:]
 	r.pathFloor, r.pathX, r.pathY = floor, x, y
 	if e.floor != floor {
+		if beforeSave != nil {
+			beforeSave()
+		}
 		w.saveAIActor(e)
 	}
 }

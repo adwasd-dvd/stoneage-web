@@ -1011,7 +1011,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 					}
 				}
 			}
-			if goal.exitFloor != 0 && w.tryResidentAlternateEntrance(e, step) {
+			if goal.exitFloor != 0 && w.tryResidentAlternateEntrance(e, step, nil) {
 				e.aiActor.nextStep = e.aiActor.pacedStep
 				return true
 			}
