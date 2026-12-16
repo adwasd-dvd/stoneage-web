@@ -17,8 +17,9 @@ func TestMarlonRoundTrip(t *testing.T)          { replayMarlon(t, "complete", tr
 func TestMarlonReloadBeforeHandIn(t *testing.T) { replayMarlon(t, "interrupt", true) }
 func TestMarlonOrdinaryCapture(t *testing.T)    { replayMarlon(t, "complete", false) }
 func TestMarlonRejectedReward(t *testing.T)     { replayMarlon(t, "reject", true) }
+func TestMarlonFromHome(t *testing.T)           { replayMarlon(t, "home", false) }
 func replayMarlon(t *testing.T, mode string, mercy bool) {
-	interrupt := mode != "complete"
+	interrupt := mode == "interrupt" || mode == "reject"
 	t.Helper()
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "marlon.db"))
@@ -40,7 +41,11 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 		w.rnd = rand.New(rand.NewPCG(1283, 1))
 		w.Rules.EncounterRate = 1
 		a := w.aiActors.profiles[aiCompanionProfiles]
-		e := w.placeAIActor(a, 3400, 63, 48)
+		floor, x, y := 3400, 63, 48
+		if mode == "home" {
+			floor, x, y = 2000, 65, 58
+		}
+		e := w.placeAIActor(a, floor, x, y)
 		e.char.Level, e.char.Charm, e.char.Gold = 90, 100, 3000
 		e.char.Vital, e.char.Tgh, e.char.Str, e.char.Dex = 65, 50, 20, 45
 		e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -63,13 +68,25 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		r := a.resident
-		if !w.marlonReady(e) {
+		if mode == "home" {
+			r.circuit = &fishingCircuit
+			e.char.Gold = 50000
+			fillMarlonRoster(w, e, 2)
+			// This outing begins just after the usual village supply check.
+			r.nextGearSupply, r.nextEnergySupply = now.Add(time.Minute), now.Add(time.Minute)
+			// The local shell quest and the adult rite take precedence at home.
+			for _, plan := range residentActivities {
+				if plan.ID == "hero-shell" || plan.ID == "adult-rite" {
+					e.setEventDone(plan.Event)
+				}
+			}
+		} else if !w.marlonReady(e) {
 			t.Errorf("not ready: atk=%d loy=%d slots=%d free=%d hp=%d", w.stats(e).Atk, w.petLoyalty(e, e.pets.Pets[0]), e.pets.freeCount(), w.freeBagSlots(e), e.char.HP)
 			return
 		}
 		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
 		if ranking[0].Quest != marlonQuest {
-			t.Errorf("unexpected choice %s", ranking[0].Quest)
+			t.Errorf("unexpected choice %v", ranking[:3])
 			return
 		}
 		var seen, gotBait, fought, caught bool
@@ -99,8 +116,11 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 				w.improveResidentBattlePet(e)
 				w.stepAIResident(e)
 			}
+			if r.marlonPrep != nil {
+				continue
+			}
 			if !seen && r.marlon == nil {
-				if i == 10 {
+				if mode != "home" && i == 10 || i >= 500 {
 					t.Errorf("no selection, goal=%s intent=%s pos=%d %d,%d", a.goal, r.intent.Goal, e.floor, e.x, e.y)
 					return
 				}
@@ -171,6 +191,9 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 	grapes := 0
 	for i := 2451; i <= 2454; i++ {
 		grapes += next.countItem(e, i)
+	}
+	if mode == "home" && len(e.pets.Pool) != 2 {
+		t.Error("lost deposits after reload")
 	}
 	if interrupt {
 		if e.floor != 3412 || p.resident.marlon != nil || next.startMarlon(e) || grapes != 0 || next.hasItem(e, 2456) {

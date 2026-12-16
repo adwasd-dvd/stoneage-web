@@ -133,6 +133,13 @@ func (w *World) endMarlon(e *entity, reason string) bool {
 	return true
 }
 
+func marlonFirstDoor(hunting bool) aiWaypoint {
+	if hunting {
+		return aiWaypoint{x: 60, y: 40, exitFloor: 200}
+	}
+	return aiWaypoint{x: 59, y: 75, exitFloor: 3412}
+}
+
 func (w *World) stepMarlon(e *entity) bool {
 	trip := e.aiActor.resident.marlon
 	if trip == nil {
@@ -145,10 +152,7 @@ func (w *World) stepMarlon(e *entity) bool {
 	var door aiWaypoint
 	switch e.floor {
 	case 3400:
-		door = aiWaypoint{x: 59, y: 75, exitFloor: 3412}
-		if hunting {
-			door = aiWaypoint{x: 60, y: 40, exitFloor: 200}
-		}
+		door = marlonFirstDoor(hunting)
 	case 200:
 		if hunting {
 			e.aiActor.goal = "寻找马伦的卡特利奴"
