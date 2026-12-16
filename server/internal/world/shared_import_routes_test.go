@@ -45,6 +45,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if exact && len(programs) != len(destinations) {
 		t.Fatalf("got %d batch programs, want %d", len(programs), len(destinations))
 	}
+	if _, dragon := destinations[dragonSpear]; dragon {
+		programs = (&World{game: testWorldGame(t)}).withDragonCaveWalks(programs)
+	}
 	if _, mine := destinations[mineSceneryID]; mine {
 		programs = (&World{game: testWorldGame(t)}).withMineScenery(programs)
 	}
@@ -283,4 +286,36 @@ func TestSealMazeRoutes(t *testing.T) {
 		t.Skip("requires combined script library")
 	}
 	checkSharedRoutes(t, library, map[string]int{sealDescent: 30611, sealReturn: 30619}, false, 200*time.Millisecond)
+}
+
+func classicWalkReplay(t *testing.T, w *World, id, gold int) func(string, int, int, int) {
+	return func(key string, f, x, y int) {
+		t.Helper()
+		if t.Failed() {
+			t.FailNow()
+		}
+		w.Do(func() {
+			e := w.players[id]
+			now := w.now()
+			clock := w.now
+			w.now = func() time.Time { return now }
+			defer func() { w.now = clock }()
+			task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: key})
+			if task == nil {
+				t.Errorf("start %s %+v", key, res)
+				return
+			}
+			for i := 0; i < 4000 && task.state == "running"; i++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				w.advanceAssistTask(e, task)
+			}
+			if task.state != "done" || e.floor != f || e.x != x || e.y != y || e.char.Gold != gold {
+				t.Errorf("%s at %d (%d,%d) %+v", key, e.floor, e.x, e.y, task.result())
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
 }

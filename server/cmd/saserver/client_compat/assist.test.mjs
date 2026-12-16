@@ -2746,6 +2746,19 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
   }
 });
 
+test("Dragon cave keeps all three reward choices manual", () => {
+  const ids = ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
+  const group = taskChoices(rows).find(g => g.title === "龙洞任务");
+  assert.equal(group.target, "");
+  assert.equal(group.suggested, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /4 格.*领龙的魅力之笛.*原地遇敌.*单人过关.*任选一件.*三玉和笛子/);
+  for (const term of ["智能解龙洞", "龙的巢穴", "龙之盔甲", "刚气的龙的玉"]) {
+    assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
+  }
+});
+
 test("Ore certificate is an independent walk with two manual mining stops", () => {
   const ids = ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
