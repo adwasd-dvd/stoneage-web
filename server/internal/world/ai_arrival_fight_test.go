@@ -18,6 +18,16 @@ func TestResidentArrivalCombat(t *testing.T) {
 }
 
 func TestResidentArrivalCombatLostTarget(t *testing.T) {
+	t.Run("escaped", func(t *testing.T) {
+		testArrivalLostTarget(t, func(f *battle.Fighter) { f.Escaped = true })
+	})
+	t.Run("defeated", func(t *testing.T) {
+		testArrivalLostTarget(t, func(f *battle.Fighter) { f.HP = 0 })
+	})
+}
+
+func testArrivalLostTarget(t *testing.T, loseTarget func(*battle.Fighter)) {
+	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
 		target := arrivalTarget{floor: 300, x: 511, y: 93}
@@ -48,7 +58,7 @@ func TestResidentArrivalCombatLostTarget(t *testing.T) {
 			return
 		}
 		// Lose the target after command selection, before turn resolution.
-		baby.Escaped = true
+		loseTarget(baby)
 		// Even a failed roll against the stray would leave the roster unchanged.
 		canCapture := ft.b.CanCapture
 		ft.b.CanCapture = func(actor, target *battle.Fighter) bool {
@@ -64,6 +74,15 @@ func TestResidentArrivalCombatLostTarget(t *testing.T) {
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 			t.Errorf("expected escape and guard, got %+v %+v", ft.cmd, ft.petCmd)
+			return
+		}
+		// Keep the escape check deterministic against the level-one stray.
+		ft.b.F[ft.slot].Luck = 1
+		w.tryResolve(ft.room)
+		if e.fight != nil || !ft.b.F[ft.slot].Escaped || !stray.Alive() || stray.HP != 1 ||
+			run.huntAttempts != 0 || run.huntCaught || e.pets.Pets != before {
+			t.Errorf("expected escape without harming or catching the stray: escaped=%t hp=%d attempts=%d caught=%t",
+				ft.b.F[ft.slot].Escaped, stray.HP, run.huntAttempts, run.huntCaught)
 		}
 	})
 }
