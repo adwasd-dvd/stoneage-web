@@ -124,11 +124,20 @@ func residentMissingRebirthGuardian(e *entity) int {
 	return 0
 }
 
-// Reserve space for the required guardian during a village visit after the four caves.
+// Reserve the same number of slots shown in the player guide. Only a full
+// roster warrants interrupting a trip already in progress.
 func (w *World) prepareResidentGuardianSlot(e *entity) bool {
 	r := e.aiActor.resident
-	if residentMissingRebirthGuardian(e) == 0 || e.char.Level < transMinLevel || e.pets.freeCount() != 0 ||
+	if e.char.Level < transMinLevel ||
 		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) {
+		return false
+	}
+	free := e.pets.freeCount()
+	if free > 0 && (e.char.Trans != len(transGuardians) ||
+		(e.floor != r.circuit.homeFloor && e.floor != r.circuit.villageFloor && e.floor != r.circuit.petShopFloor)) {
+		return false
+	}
+	if free >= len(missingDarkGuardians(e)) {
 		return false
 	}
 	for _, event := range transNeedEvents {
