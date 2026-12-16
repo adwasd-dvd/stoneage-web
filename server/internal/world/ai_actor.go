@@ -1111,7 +1111,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if !deferOptionalCapture && (run == nil || run.arrival == nil) {
 			baby = w.residentCommissionCaptureTarget(e, player)
-			if baby < 0 {
+			if baby < 0 && p.resident.marlon == nil {
 				if e.floor == 32004 && e.party == nil && !ft.room.pvp && ft.room.npc == nil && ft.room.onEnd == nil &&
 					w.residentSeeksRebirthGuardian(e) && p.resident.script == nil {
 					for i, enemy := range ft.b.F {
@@ -1277,7 +1277,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		guardBaby := baby >= 0 && enemies == 2 && target != baby && ft.cmd != nil &&
 			ft.cmd.Kind == battle.Attack && ft.cmd.Target == target &&
 			p.resident.script != nil && p.resident.script.entryID == goldCaptureScriptID && p.resident.script.catch
-		if target < 0 || target == backup || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
+		if target < 0 || target == backup || (baby >= 0 && target == baby && p.resident.marlon != nil) || defend || protectPet || trainee || guardBaby || protectGoldBaby || ft.cmd != nil && (ft.cmd.Kind == battle.Capture || ft.cmd.Kind == battle.PetSwap || ft.cmd.Kind == battle.Escape) {
 			command = battle.Command{Kind: battle.Guard, Target: -1}
 		}
 		if (adaptivePvE || supportingResidentPair) && ft.cmd != nil && (ft.cmd.Kind == battle.Attack || ft.cmd.Kind == battle.Guard ||

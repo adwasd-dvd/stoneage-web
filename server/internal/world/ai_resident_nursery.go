@@ -287,6 +287,9 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return -1
 	}
+	if r.marlon != nil {
+		return w.marlonTarget(e, player)
+	}
 	if ft.babyCaptureAttempts >= 4 && (r.script == nil || r.script.entryID != residentCaptureScript.ID) {
 		return -1
 	}
@@ -326,7 +329,7 @@ func (w *World) residentCaptureMercy(e *entity, target int) *battle.Command {
 	ft := e.fight
 	run := e.aiActor.resident.script
 	pet := ft.b.F[ft.slot+5]
-	if run == nil || !run.catch || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
+	if ((run == nil || !run.catch) && e.aiActor.resident.marlon == nil) || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
 		pet.Loyalty < 80 || pet.Status() != battle.StNone || ft.b.F[target].HP <= 1 {
 		return nil
 	}

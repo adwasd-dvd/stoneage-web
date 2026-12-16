@@ -470,26 +470,28 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 // PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：只有捕获它的人能改名，最多 16 个字节；空字串回到原名。
 func (w *World) PetRename(charID, slot int, name string) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil {
-			return
-		}
-		p := e.pets.Pets[slot]
-		if p.Owner != 0 && p.Owner != e.char.ID {
-			w.sysMsg(e, "无法为宠物命名。", colorYellow)
-			return
-		}
-		if p.Guard {
-			w.sysMsg(e, "家族守护兽无法修改名字！", colorYellow)
-			return
-		}
-		name = strings.TrimSpace(name)
-		if gbkLen(name) > petNameMax || strings.ContainsAny(name, "|\\") {
-			return
-		}
-		p.FreeName = name
-		w.petsChanged(e)
+		w.renamePet(w.players[charID], slot, name)
 	})
+}
+func (w *World) renamePet(e *entity, slot int, name string) {
+	if e == nil || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil {
+		return
+	}
+	p := e.pets.Pets[slot]
+	if p.Owner != 0 && p.Owner != e.char.ID {
+		w.sysMsg(e, "无法为宠物命名。", colorYellow)
+		return
+	}
+	if p.Guard {
+		w.sysMsg(e, "家族守护兽无法修改名字！", colorYellow)
+		return
+	}
+	name = strings.TrimSpace(name)
+	if gbkLen(name) > petNameMax || strings.ContainsAny(name, "|\\") {
+		return
+	}
+	p.FreeName = name
+	w.petsChanged(e)
 }
 
 // PetDrop 是 lssproto_DP（丢出宠物）：放到地上（dropPet），30 秒内丢的人可以捡回来，之后就消失。

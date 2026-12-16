@@ -80,6 +80,11 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 			if w.addPet(e, p) < 0 {
 				continue
 			}
+			if isResident(e) && marlonPet(p) && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 143 {
+				if trip := e.aiActor.resident.marlon; trip != nil && trip.caught == nil && e.floor == 200 && w.now().Before(trip.until) && p.Level == 15 && w.hasItem(e, 2456) {
+					trip.caught = p
+				}
+			}
 			w.recordPlayerAssistCapture(e, t)
 			w.recordAssistGoalCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))

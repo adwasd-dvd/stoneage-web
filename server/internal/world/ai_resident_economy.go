@@ -580,6 +580,9 @@ func (w *World) residentCaptureCommand(e *entity, player *battle.Fighter) *battl
 		ft.babyCaptureAttempts++
 		return &battle.Command{Kind: battle.Capture, Target: target}
 	}
+	if r.marlon != nil {
+		return nil
+	}
 	// A generic catch on the way to Abu can take the slot reserved for
 	// a reliable backup. Directed targets and babies were handled above.
 	if replacing && enemy.Level > 5 && (e.floor == 10006 || w.residentHasBackup(e, residentSafeBattleLoyalty)) {

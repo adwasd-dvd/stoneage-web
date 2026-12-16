@@ -67,6 +67,8 @@ type aiResident struct {
 	nextGearExchange                             time.Time
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
+	marlon                                       *marlonTrip
+	leaveMarlonUntil, nextMarlon                 time.Time
 	babyHuntStarted                              time.Time
 	nextRouteCheck                               time.Time
 	nextCraft, nextPetQuest                      time.Time
@@ -336,6 +338,15 @@ func (w *World) stepAIResident(e *entity) {
 				w.pauseResidentTraining(e)
 			}
 		}()
+	}
+	if r.marlon != nil && w.stepMarlon(e) {
+		return
+	}
+	if !r.leaveMarlonUntil.IsZero() {
+		if e.floor == 3412 && w.now().Before(r.leaveMarlonUntil) && p.owner == nil && e.party == nil && r.script == nil && e.assistTask == nil && !r.returning && w.walkPublicResidentExitWithin(e, aiWaypoint{x: 10, y: 15, exitFloor: 3400}, "离开马伦的家", 0) {
+			return
+		}
+		r.leaveMarlonUntil = time.Time{}
 	}
 	if w.stepCaptureStorage(e) || w.prepareAIResident(e) {
 		return
@@ -867,6 +878,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "craft":
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if bid.Quest == marlonQuest {
+			return w.startMarlon(e)
+		}
 		if res := bid.fundedDispatch; res != nil && (res.Bid.Quest != bid.Quest || res.Bid.Script != bid.Script || !w.validSupplyResume(e, res)) {
 			return false
 		}

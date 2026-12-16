@@ -82,6 +82,7 @@ func (w *World) sendWindow(p, n *entity, kind string, buttons, seq int, text str
 
 type residentNPCResult struct {
 	npc, text, refused string
+	marlon             *entity
 	handIn             *Pet // valid only during the current resident activity dialogue
 }
 
