@@ -3,16 +3,25 @@ package world
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 )
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
-	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "short_after_dispatch", "gap_closed", "need_cleared"} {
+	for _, scenario := range []string{
+		"buy", "other_feather_after_dispatch", "exact_after_dispatch", "reserve_after_dispatch",
+		"no_gold", "wrong_feather", "changed_budget",
+		"capability_disabled", "cooldown_after_quote", "full_bag_after_quote",
+		"full_bag_after_dispatch", "short_after_dispatch", "gap_closed",
+		"gap_closed_after_dispatch", "last_slot_after_dispatch", "need_cleared",
+		"gap_closed_while_walking",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
-			failAfterDispatch := scenario == "full_bag_after_dispatch" || scenario == "short_after_dispatch"
+			filledAfterDispatch := scenario == "gap_closed_while_walking" || scenario == "gap_closed_after_dispatch" || scenario == "last_slot_after_dispatch"
+			failAfterDispatch := scenario == "reserve_after_dispatch" || scenario == "full_bag_after_dispatch" || scenario == "short_after_dispatch"
 			w.Do(func() {
 				e, _, p := ledgerResident(t, w, "on")
 				w.EnableResidentLedgerModel()
@@ -84,7 +93,8 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				before := e.char.Gold
 				bag := e.inv.String()
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
-				if scenario != "buy" && !failAfterDispatch {
+				buy := scenario == "buy" || scenario == "other_feather_after_dispatch" || scenario == "exact_after_dispatch"
+				if !buy && !failAfterDispatch && !filledAfterDispatch {
 					stats := w.aiActors.workLedgerStats.Model
 					wantReason := ledgerStaleReasons{SupplyQuote: 1}
 					if scenario == "need_cleared" {
@@ -98,15 +108,63 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				if !acted || e.char.Gold != before || w.contractItemCount(e, want) != 0 {
 					t.Fatal("dispatch must only start the native supply task")
 				}
-				if scenario == "full_bag_after_dispatch" {
+				switch scenario {
+				case "other_feather_after_dispatch":
+					other := 13061 // destination 1000
+					if c.villageFloor == 1000 {
+						other = 13062 // destination 2000
+					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[other])
+					if w.contractItemCount(e, want) != 0 {
+						t.Fatal("another destination satisfied the supply contract")
+					}
+					defer func() {
+						if w.countItem(e, other) != 1 {
+							t.Error("expected to retain the other feather")
+						}
+					}()
+				case "last_slot_after_dispatch":
 					fillBag()
-					bag = e.inv.String()
-				} else if scenario == "short_after_dispatch" {
 					e.char.Gold = fact.Gold - 1
-					before = e.char.Gold
+					e.inv[data.ItemSlots-1] = w.newItem(w.game.Items[fact.ItemID])
+				case "gap_closed_while_walking":
+					floor, x, y := e.floor, e.x, e.y
+					now := w.now()
+					w.now = func() time.Time { return now }
+					for range 900 {
+						now = now.Add(time.Second)
+						w.stepResidentSharedAssist(e)
+						if e.floor != floor || e.x != x || e.y != y || r.sharedAssist == nil {
+							break
+						}
+					}
+					if (e.floor == floor && e.x == x && e.y == y) || r.sharedAssist == nil ||
+						e.char.Gold != before || e.inv.String() != bag {
+						t.Fatal("expected movement with a pending purchase")
+					}
+					fallthrough
+				case "gap_closed_after_dispatch":
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fact.ItemID])
+				case "full_bag_after_dispatch":
+					fillBag()
+				case "exact_after_dispatch":
+					e.char.Gold = w.residentProtectedGold(e) + fact.Gold
+				case "reserve_after_dispatch":
+					// Paying the quoted price would consume the resident's reserve.
+					e.char.Gold = fact.Gold
+				case "short_after_dispatch":
+					e.char.Gold = w.residentProtectedGold(e) + fact.Gold - 1
 				}
+				before, bag = e.char.Gold, e.inv.String()
 				runResidentSupply(t, w, e)
 				stats := w.aiActors.workLedgerStats.Model
+				if filledAfterDispatch {
+					if r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag || w.contractItemCount(e, want) != 1 ||
+						stats.Dispatched != 1 || stats.Stale != 0 || stats.SupplyFailed != 0 || stats.SuppliesBought != 0 || stats.SupplyGold != 0 {
+						t.Errorf("already supplied: held=%t gold delta=%d bag changed=%t stats=%+v", r.sharedAssist != nil, e.char.Gold-before, e.inv.String() != bag, stats)
+					}
+					return
+				}
 				if failAfterDispatch {
 					if r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag ||
 						stats.Dispatched != 1 || stats.Stale != 0 || stats.SupplyFailed != 1 || stats.SuppliesBought != 0 || stats.SupplyGold != 0 {
@@ -114,7 +172,8 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 					}
 					return
 				}
-				if w.contractItemCount(e, want) != 1 || before-e.char.Gold != fact.Gold || stats.SupplyGold != uint64(fact.Gold) || stats.SuppliesBought != 1 {
+				if r.sharedAssist != nil || stats.Dispatched != 1 || stats.Stale != 0 || stats.SupplyFailed != 0 ||
+					w.contractItemCount(e, want) != 1 || before-e.char.Gold != fact.Gold || stats.SupplyGold != uint64(fact.Gold) || stats.SuppliesBought != 1 {
 					t.Fatalf("native purchase and receipt mismatch: %+v", stats)
 				}
 			})
