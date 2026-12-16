@@ -357,14 +357,18 @@ type ResidentWorkLedgerStats struct {
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
-	Expired        uint64 `json:"expired"`  // detours longer than the limit
-	Overflow       uint64 `json:"overflow"` // frames dropped at the depth limit
-	Started        uint64 `json:"started"`  // short lines opened
-	Completed      uint64 `json:"completed"`
-	Failed         uint64 `json:"failed"`
-	Dropped        uint64 `json:"dropped"`
-	WishChanges    uint64 `json:"wish_changes"`
-	Reviews        uint64 `json:"reviews"`
+	// Classify the new detour, not the interrupted task. Supply is the
+	// default return category and does not imply a specific missing item.
+	ResumeRequeuedSupply  uint64 `json:"resume_requeued_supply"`
+	ResumeRequeuedFullBag uint64 `json:"resume_requeued_full_bag"`
+	Expired               uint64 `json:"expired"`  // detours longer than the limit
+	Overflow              uint64 `json:"overflow"` // frames dropped at the depth limit
+	Started               uint64 `json:"started"`  // short lines opened
+	Completed             uint64 `json:"completed"`
+	Failed                uint64 `json:"failed"`
+	Dropped               uint64 `json:"dropped"`
+	WishChanges           uint64 `json:"wish_changes"`
+	Reviews               uint64 `json:"reviews"`
 	// Blocked goals (phase 2). Blocks counts blocks begun; the average
 	// blocked time is BlockedSeconds / BlockReleases; SwitchedAfterBlock
 	// counts blocks during which the resident went on with another goal.
@@ -1130,6 +1134,12 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 	l.Stack = append(l.Stack, frame)
 	if requeue && frame.Resumable {
 		stats.ResumeRequeued++
+		switch frame.Kind {
+		case "背包":
+			stats.ResumeRequeuedFullBag++
+		case "补给":
+			stats.ResumeRequeuedSupply++
+		}
 	}
 }
 

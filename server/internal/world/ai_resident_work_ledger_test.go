@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 func TestResidentWishesComeFromTheListByPersonality(t *testing.T) {
@@ -626,6 +627,9 @@ func TestResidentWorkLedgerResumeCountersReconcile(t *testing.T) {
 			if r.workLedger.Resume != nil {
 				pending = 1
 			}
+			if s.ResumeRequeued != s.ResumeRequeuedSupply+s.ResumeRequeuedFullBag {
+				t.Fatalf("%s: requeue breakdown %+v", step, s)
+			}
 			if s.ResumeQueued != s.Resumed+s.ResumeFailed+pending {
 				t.Fatalf("%s: queued %d != resumed %d + failed %d + pending %d", step, s.ResumeQueued, s.Resumed, s.ResumeFailed, pending)
 			}
@@ -650,8 +654,21 @@ func TestResidentWorkLedgerResumeCountersReconcile(t *testing.T) {
 		// Interrupted again before the script runs: failed, back on the stack, queued again.
 		detour()
 		check("second detour ends")
-		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeRequeued != 1 || s.Resumed != 0 || r.workLedger.Resume == nil {
+		if s := w.aiActors.workLedgerStats; s.ResumeQueued != 2 || s.ResumeFailed != 1 || s.ResumeRequeued != 1 || s.ResumeRequeuedSupply != 1 || s.Resumed != 0 || r.workLedger.Resume == nil {
 			t.Fatalf("the re-interrupted resume is failed once and queued again: %+v", s)
+		}
+		// The same work is interrupted again, this time with no free bag slot.
+		bag := *e.inv
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if e.inv[i] == nil {
+				e.inv[i] = &Item{ID: 1500}
+			}
+		}
+		detour()
+		*e.inv = bag
+		check("full bag detour ends")
+		if s := w.aiActors.workLedgerStats; s.ResumeRequeuedSupply != 1 || s.ResumeRequeuedFullBag != 1 || s.ResumeRequeued != 2 {
+			t.Fatalf("wrong requeue causes: %+v", s)
 		}
 		w.startResidentScript(e, program)
 		w.observeResidentWorkLedger(e)
@@ -701,7 +718,7 @@ func TestResidentWorkLedgerDefeatDoesNotRequeue(t *testing.T) {
 		r.returning = true
 		w.observeResidentWorkLedger(e)
 		s := w.aiActors.workLedgerStats
-		if s.ResumeFailed != 1 || s.ResumeRequeued != 0 || l.Resume != nil || len(l.Stack) != 1 || l.Stack[0].Resumable {
+		if s.ResumeFailed != 1 || s.ResumeRequeued != 0 || s.ResumeRequeuedFullBag != 0 || s.ResumeRequeuedSupply != 0 || l.Resume != nil || len(l.Stack) != 1 || l.Stack[0].Resumable {
 			t.Fatalf("defeat should fail the resume without requeueing: %+v", s)
 		}
 	})
