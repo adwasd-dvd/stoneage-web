@@ -592,6 +592,14 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 
 // #122: keep the same resident and native quest state across the supply gap.
 func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
+	t.Run("first choice", func(t *testing.T) { checkResidentIslandArrival(t, false) })
+	t.Run("explicit rescue", func(t *testing.T) { checkResidentIslandArrival(t, true) })
+}
+
+func checkResidentIslandArrival(t *testing.T, explicitRescue bool) {
+	t.Helper()
+	rescue := activityPlanByID(t, heroIslandRescuePlan)
+	water := activityPlanByID(t, "hero-water-stone")
 	w, _, game := setup(t)
 	feather := samugirTestFeather(t, game)
 	plan := activityPlanByID(t, "hero-island-entry")
@@ -609,9 +617,9 @@ func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
-		finish := func() {
+		advance := func(stop func() bool) {
 			for range 500 {
-				if p.resident.script == nil {
+				if p.resident.script == nil || (stop != nil && stop()) {
 					return
 				}
 				now = now.Add(time.Second)
@@ -623,7 +631,7 @@ func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
 			t.Error("shell quest did not start")
 			return
 		}
-		finish()
+		advance(nil)
 		if p.resident.script != nil || !e.eventNow(2) || w.exBagEntries(e, 2414) != 1 {
 			t.Errorf("shell failed at %d (%d,%d) history=%v", e.floor, e.x, e.y, p.history)
 			return
@@ -648,13 +656,54 @@ func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
 			t.Error("entry did not start after resupply")
 			return
 		}
-		finish()
+		advance(nil)
 		if p.resident.script != nil || e.floor != 500 || w.exBagEntries(e, 2414) != 1 || w.hasItem(e, feather.ID) {
 			t.Errorf("entry failed at %d (%d,%d) history=%v", e.floor, e.x, e.y, p.history)
+			return
+		}
+		if e.eventNow(63) || e.eventDone(63) {
+			t.Error("entry alone advanced the rescue")
+			return
+		}
+		now = now.Add(3 * time.Second)
+		if !explicitRescue {
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(p.resident.intent)
+			if bid.Goal != "quest" || bid.Quest != water.ID || e.eventNow(63) || e.eventDone(63) || w.exBagEntries(e, 2414) != 1 {
+				t.Errorf("first choice %s/%s: active=%t done=%t shells=%d", bid.Goal, bid.Quest, e.eventNow(63), e.eventDone(63), w.exBagEntries(e, 2414))
+				return
+			}
+			// Ranking keeps one quest. Saving for the water stone can
+			// outrank a rescue that is already possible on this floor.
+			state := w.residentDecisionState(e)
+			opportunity := func(plan activities.Plan, needsGold bool) float64 {
+				step, ok := w.residentActivityStep(e, plan)
+				if !ok || step.Blocked != "" {
+					t.Errorf("%s unavailable: %+v", plan.ID, step)
+					return 0
+				}
+				_, gap := w.residentActivityStartCheck(e, plan, step)
+				if needsGold && (gap == nil || gap.Kind != shortfallGold || gap.Need != 1000 || !w.canBidToEarn(e)) || !needsGold && gap != nil {
+					t.Errorf("%s unexpected start check: %+v", plan.ID, gap)
+				}
+				return w.residentQuestOpportunity(e, plan, step, state).value
+			}
+			if a, b := opportunity(rescue, false), opportunity(water, true); a <= 0 || a >= b {
+				t.Errorf("quest values: rescue %f, water stone %f", a, b)
+			}
+			return
+		}
+		if !w.startResidentActivityScript(e, &residentHeroIslandRescueScript, heroIslandRescuePlan) {
+			t.Errorf("rescue did not start at %d (%d,%d)", e.floor, e.x, e.y)
+			return
+		}
+		advance(func() bool { return e.eventNow(63) || e.eventDone(63) })
+		if e.floor != 5500 || !e.eventNow(63) || e.eventDone(63) || w.exBagEntries(e, 2414) != 1 {
+			t.Errorf("rescue at %d (%d,%d): active=%t done=%t shells=%d history=%v", e.floor, e.x, e.y, e.eventNow(63), e.eventDone(63), w.exBagEntries(e, 2414), p.history)
 		}
 	})
 	// World.Do recovers panics, which would skip the assertions inside it.
 	if n := w.Panics(); n != 0 {
-		t.Fatalf("world recovered %d panics during shell quest and island entry", n)
+		t.Fatalf("world recovered %d panics during shell quest, entry and rescue", n)
 	}
 }
