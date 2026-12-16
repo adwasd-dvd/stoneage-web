@@ -2831,6 +2831,20 @@ test("Meng cave separates the two villagers, keeps the old route as reference an
   assert.match(group.hint, /30 级.*成人仪式.*柯尔克村姑.*霍特尔村姑.*年轻人.*在卡坦有梦德.*挑战悟.*回柯尔克/);
   assert.equal(filterScriptCatalog(rows, "黄色大首饰", "任务", true).length, ids.length);
   assert.equal(filterScriptCatalog(rows, "柯尔克村姑", "任务", true).length, 1);
+  const main = { id: "quest:meng-cave", title: "梦德洞窟", native: true, category: "任务",
+    folder: "版本任务 › 1.82", reason: "请从渔村出发",
+    products: [{ id: 1052, name: "芙雷雅Lv1铠6" }, { id: 2421, name: "勾玉" }, { id: 1357, name: "黄色大首饰" }] };
+  const full = [...rows, main];
+  const combined = taskChoices(full).find(g => g.title === "梦德洞窟");
+  assert.deepEqual([...combined.choices.keys()], [main.id, ...ids]);
+  assert.equal(combined.target, main.id);
+  assert.match(combined.hint, /五格.*11500.*自动挑战/);
+  const search = query => filterScriptCatalog(full, query, "任务", true);
+  assert.deepEqual(search("#1052 #2421 #1357"), [main]);
+  assert.equal(search("黄色大首饰")[0], main);
+  main.products = main.products.slice(1);
+  assert.deepEqual(search("#1052"), []);
+  assert.deepEqual(search("#2421"), [main]);
 });
 
 test("Four gems keeps the scholar location alongside the two level requirements", () => {

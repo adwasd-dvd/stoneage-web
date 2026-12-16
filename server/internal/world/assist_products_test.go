@@ -54,3 +54,61 @@ func TestAssistProductCatalog(t *testing.T) {
 		t.Fatal("catalog panic")
 	}
 }
+
+func TestMengCatalogRemainingRewards(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "meng-gifts", fishingVillage, 91, 90)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	check := func(want ...int) {
+		t.Helper()
+		a := gapEntry(t, w, cl, id, mengID)
+		if len(a.Products) != len(want) {
+			t.Fatalf("want %v, got %v", want, a.Products)
+		}
+		for i, item := range want {
+			if a.Products[i].ID != item || a.Products[i].Name != g.Items[item].Name || slices.Contains(a.MaterialIDs, item) {
+				t.Fatalf("gift %d: products %v materials %v", item, a.Products, a.MaterialIDs)
+			}
+		}
+		w.Do(func() {
+			plan := w.mengEntry(w.players[id])
+			if len(plan.Products) != 0 || !slices.Equal(plan.MaterialIDs, a.MaterialIDs) || plan.GoldBudget != a.GoldBudget {
+				t.Error("catalog affected consent")
+			}
+		})
+	}
+	// Visible even before the character is eligible.
+	check(1052, 2421, 1357)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold = 90, 50000
+		e.inv = &inventory{}
+		e.setEventDone(4)
+		e.setEventNow(9)
+		e.setEventNow(10)
+		e.setEventNow(11)
+		w.addItem(e.inv, w.newItem(g.Items[2419]))
+		w.addItem(e.inv, w.newItem(g.Items[2420]))
+	})
+	check(1052, 2421, 1357)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(g.Items[2419]))
+		e.clearEventNow(11)
+		e.setEventDone(11)
+	})
+	check(2421, 1357)
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		e.clearEventNow(10)
+		e.setEventDone(10)
+		e.setEventDone(12)
+	})
+	check(1357)
+	w.Do(func() { e := w.players[id]; e.clearEventNow(9); e.setEventDone(9) })
+	check()
+}

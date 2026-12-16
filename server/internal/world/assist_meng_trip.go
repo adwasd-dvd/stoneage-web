@@ -66,16 +66,9 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	return a, 6
 }
 
-// Only the ordered three-commission path is automatic. Other valid legacy
-// combinations are left to the individual guides.
-func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
-	a := proto.AssistScript{ID: mengID, Native: true, Title: "梦德洞窟", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从渔村接三村委托，挑战愿藏和悟，向族长取两块保护石，按卡坦、霍特尔、柯尔克顺序回村领奖。", Steps: []string{"三村委托", "盗贼基地七层", "返还保护石并领奖"}}
-	fail := func(s string) (proto.AssistScript, *mengRun) { a.Reason = s; return a, nil }
-	if e.party != nil || e.char.Level < 30 || !e.eventDone(4) {
-		return fail("请单人完成成人仪式并达到30级")
-	}
+func (w *World) mengPhase(e *entity) (int, string) {
 	if e.eventDone(9) {
-		return fail("已领柯尔克谢礼")
+		return 0, "已领柯尔克谢礼"
 	}
 	h, k := w.countItem(e, 2419), w.countItem(e, 2420)
 	phase := 0
@@ -85,21 +78,55 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	case e.eventDone(11) && e.eventNow(9) && e.eventNow(10) && h == 1 && k == 0:
 		phase = 5
 	case e.eventDone(10) || e.eventDone(11) || e.eventDone(12):
-		return fail("请按分段指引核对交件顺序")
+		return 0, "请按分段指引核对交件顺序"
 	case e.eventNow(11) && e.eventNow(10) && e.eventNow(9) && h == 1 && k == 1:
 		phase = 4
 	case h+k != 0:
-		return fail("请核对两块保护石，避免重复交付")
+		return 0, "请核对两块保护石，避免重复交付"
 	case e.eventNow(11) && e.eventNow(10) && e.eventNow(9):
 		phase = 3
 	case e.eventNow(11):
-		return fail("请核对卡坦委托")
+		return 0, "请核对卡坦委托"
 	case e.eventNow(10) && e.eventNow(9):
 		phase = 2
 	case e.eventNow(10):
-		return fail("请核对霍特尔委托")
+		return 0, "请核对霍特尔委托"
 	case e.eventNow(9):
 		phase = 1
+	}
+	return phase, ""
+}
+
+func mengReward(event int) int {
+	return map[int]int{11: 1052, 10: 2421, 9: 1357, 12: 2419}[event]
+}
+
+// Only the three village gifts are final products. The chief's two
+// stones are handed back on the way and must never be advertised as loot.
+func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
+	a := w.mengEntry(e)
+	phase, reason := w.mengPhase(e)
+	if reason == "" {
+		for i, event := range []int{11, 10, 9} {
+			if phase <= 4+i && !e.eventDone(event) {
+				w.addAssistProduct(&a, mengReward(event))
+			}
+		}
+	}
+	return a
+}
+
+// Only the ordered three-commission path is automatic. Other valid legacy
+// combinations are left to the individual guides.
+func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
+	a := proto.AssistScript{ID: mengID, Native: true, Title: "梦德洞窟", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从渔村接三村委托，挑战愿藏和悟，向族长取两块保护石，按卡坦、霍特尔、柯尔克顺序回村领奖。", Steps: []string{"三村委托", "盗贼基地七层", "返还保护石并领奖"}}
+	fail := func(s string) (proto.AssistScript, *mengRun) { a.Reason = s; return a, nil }
+	if e.party != nil || e.char.Level < 30 || !e.eventDone(4) {
+		return fail("请单人完成成人仪式并达到30级")
+	}
+	phase, reason := w.mengPhase(e)
+	if reason != "" {
+		return fail(reason)
 	}
 	m := &mengRun{signature: w.mengHash(e)}
 	f := e.floor
@@ -348,7 +375,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		return
 	}
 	step := activities.Step{Target: r, DialogueEvent: id, DialogueType: r.Action}
-	reward := map[int]int{11: 1052, 10: 2421, 9: 1357, 12: 2419}[id]
+	reward := mengReward(id)
 	before := w.countItem(e, reward)
 	switch r.Action {
 	case "battle":
