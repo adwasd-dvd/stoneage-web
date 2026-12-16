@@ -10,7 +10,7 @@ import (
 )
 
 func TestAssistOccupiedWalk(t *testing.T) {
-	for _, mode := range []string{"clears", "manual", "timeout", "moved", "reset", "late", "npc", "exit"} {
+	for _, mode := range []string{"clears", "manual", "timeout", "moved", "reset", "late", "mixed", "npc", "exit"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, p, now := gapPlayer(t, "waiting")
 			w.Do(func() {
@@ -21,7 +21,7 @@ func TestAssistOccupiedWalk(t *testing.T) {
 					t.Errorf("start %+v", result)
 					return
 				}
-				if mode == "late" {
+				if mode == "late" || mode == "mixed" {
 					for i := 0; i < 10 && len(task.path) != 1; i++ {
 						*now = now.Add(time.Second)
 						e.stepTokens = 2
@@ -44,6 +44,9 @@ func TestAssistOccupiedWalk(t *testing.T) {
 					}
 					return
 				}
+				if mode == "mixed" {
+					w.floors[e.floor][-600] = &entity{kind: "npc", floor: e.floor, x: d.anchor.x, y: d.anchor.y}
+				}
 				if mode == "npc" {
 					block.kind = "npc"
 					block.aiActor = nil
@@ -52,7 +55,7 @@ func TestAssistOccupiedWalk(t *testing.T) {
 				for i := 0; i < 6 && task.state == "running"; i++ {
 					tick()
 				}
-				if mode == "npc" {
+				if mode == "npc" || mode == "mixed" {
 					if task.state != "paused" || task.reason != assistReasonPath || task.resume.auto() {
 						t.Errorf("obstacle %+v", task.result())
 					}
@@ -130,6 +133,23 @@ func TestAssistOccupiedManorReplay(t *testing.T) {
 			t.Errorf("start %+v", res)
 			return
 		}
+		goal := aiWaypoint{x: 46, y: 3, exitFloor: 708}
+		wp := w.game.Warps[6030][[2]int{46, 3}]
+		for _, period := range []string{"M", "A", "N"} {
+			limited := wp
+			limited.Period = period
+			w.game.Warps[6030][[2]int{46, 3}] = limited
+			_, eligible := w.assistWalkOccupancy(e, goal)
+			if eligible {
+				t.Errorf("timed exit %s accepted", period)
+			}
+		}
+		w.game.Warps[6030][[2]int{46, 3}] = wp
+		if !w.waitForAssistTile(e, task, activities.Route{Floor: 6030, To: 708, At: activities.Point{46, 3}, Action: "walk"}, goal) {
+			t.Error("walk exit did not wait")
+			return
+		}
+		w.resumePlayerAssistTask(e, task, "继续")
 		ticks := 0
 		for i := 0; i < 12000; i++ {
 			now = now.Add(200 * time.Millisecond)

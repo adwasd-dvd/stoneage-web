@@ -148,7 +148,7 @@ func (wait *assistTileWait) valid(w *World, e *entity) bool {
 // automatic resume still executes the original step, including its warp.
 func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligible bool) {
 	wp, portal := w.game.WarpAt(e.floor, goal.x, goal.y)
-	if !w.game.Tiles.Walkable(w.game.Floors[e.floor], goal.x, goal.y) || portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || w.warpClosedReason(wp) != "") || w.blockedByGround(e.floor, goal.x, goal.y) {
+	if !w.game.Tiles.Walkable(w.game.Floors[e.floor], goal.x, goal.y) || portal != (goal.exitFloor > 0) || portal && (wp.Free != "" || wp.ToFloor != goal.exitFloor || wp.Period == "M" || wp.Period == "A" || wp.Period == "N") || w.blockedByGround(e.floor, goal.x, goal.y) {
 		return false, false
 	}
 
@@ -157,7 +157,7 @@ func (w *World) assistWalkOccupancy(e *entity, goal aiWaypoint) (occupied, eligi
 			continue
 		}
 		if o.kind != "player" {
-			return false, false
+			return true, false
 		}
 		occupied = true
 	}
@@ -168,11 +168,15 @@ func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activ
 	if !humanAssistWalk(e, task) || task.training == nil || goal.radius != 0 || goal.counter || goal.office || goal.reached(e.x, e.y) {
 		return false
 	}
-	if goal.exitFloor == 0 && route.Action != activities.RouteWalk || goal.exitFloor != 0 && (route.Action != activities.RouteWarp || route.To != goal.exitFloor) {
+	if goal.exitFloor == 0 && route.Action != activities.RouteWalk || goal.exitFloor != 0 && ((route.Action != activities.RouteWarp && route.Action != activities.RouteWalk) || route.To != goal.exitFloor) {
 		return false
 	}
 	occupied, eligible := w.assistWalkOccupancy(e, goal)
-	if !eligible || !occupied {
+	if occupied && !eligible {
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("目标格 (%d,%d) 有障碍，请核对后继续", goal.x, goal.y))
+		return true
+	}
+	if !occupied {
 		return false
 	}
 	// Test access to the last step without ignoring any intervening obstacles.
