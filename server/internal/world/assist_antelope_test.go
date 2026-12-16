@@ -17,7 +17,7 @@ func TestAntelopeWalks(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	checkSharedRoutes(t, path, map[string]int{antelopeDana: 5106, antelopeManager: 31902, antelopeDoor: 31903, antelopeGate: 31903, antelopeStone: 31909, antelopeFirst: 31909, antelopeEye: 31907, antelopeReturn: 31909}, false, 200*time.Millisecond)
+	checkSharedRoutes(t, path, map[string]int{antelopeDana: 5106, antelopeElder: 30600, antelopeManager: 31902, antelopeDoor: 31903, antelopeGate: 31903, antelopeStone: 31909, antelopeFirst: 31909, antelopeEye: 31907, antelopeReturn: 31909}, false, 200*time.Millisecond)
 }
 
 func TestAntelopeKey(t *testing.T) {
@@ -298,6 +298,122 @@ func TestAntelopeEyeBeforeLoan(t *testing.T) {
 					t.Log(v.Text)
 				}
 			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
+	}
+}
+
+func TestAntelopeReward(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mirror int
+		full   bool
+		notice string
+	}{{"original", 2547, false, "领取摩娜西普"}, {"replacement", 2532, false, "不会获得摩娜西普"}, {"full", 2547, true, "宠物栏已满"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "elder", 30600, 15, 11)
+			id := int(c.ID)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			n := npcAt(t, w, 30600, 15, 10, "库伊老爷爷")
+			giveItem(w, id, tc.mirror)
+			w.Do(func() {
+				e := w.players[id]
+				e.setEventDone(4)
+				e.setEventDone(29)
+				e.setEventDone(30)
+				e.setEventNow(54)
+				if tc.full {
+					for i := range e.pets.Pets {
+						e.pets.Pets[i] = w.exDrawPet("355")
+					}
+				}
+				if !strings.Contains(w.antelopeLoanHint(e), tc.notice) {
+					t.Error("catalog hint")
+				}
+			})
+			cl.take()
+			w.Talk(id, n.id)
+			msgs := cl.take()
+			win, ok := find[*proto.NpcWindow](msgs)
+			if !ok || !strings.Contains(win.Text, tc.notice) {
+				t.Errorf("notice %+v", win)
+			}
+			answerWindows(w, cl, id, n, msgs)
+			w.Do(func() {
+				e := w.players[id]
+				t.Logf("finished=%t free=%d mirror=%d", e.eventDone(54), e.pets.freeCount(), countItem(e, tc.mirror))
+				if tc.full {
+					if e.eventDone(54) || countItem(e, tc.mirror) != 1 || e.pets.freeCount() != 0 {
+						t.Error("full bag")
+					}
+					return
+				}
+				if !e.eventDone(54) || countItem(e, tc.mirror) != 0 {
+					t.Error("mirror exchange")
+				}
+				if tc.mirror == 2547 {
+					if e.pets.freeCount() != PetSlots-1 || e.pets.Pets[0] == nil || e.pets.Pets[0].EnemyID != 355 {
+						t.Error("missing reward")
+					}
+				} else if e.pets.freeCount() != PetSlots {
+					t.Error("unexpected reward")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("panic")
+			}
+		})
+	}
+}
+
+func TestAntelopeElderWalkAndDecline(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, _ := setup(t)
+	c := newChar(t, db, "kui", 5000, 45, 41)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	gold := 0
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.players[id]
+		e.setEventDone(4)
+		e.setEventDone(30)
+		e.setEventDone(29)
+		e.setEventNow(54)
+		e.char.Level = 90
+		gold = e.char.Gold
+		w.Rules.EncounterRate = 0
+	})
+	giveItem(w, id, 2532)
+	runAntelopeWalk(t, w, id, gold, antelopeElder, 30600, 15, 11, 0)
+	if t.Failed() {
+		return
+	}
+	n := npcAt(t, w, 30600, 15, 10, "库伊老爷爷")
+	if _, ok := find[*proto.NpcWindow](cl.take()); ok {
+		t.Fatal("walk opened a dialog")
+	}
+	w.Talk(id, n.id)
+	win, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || win.Buttons&BtnNo == 0 || !strings.Contains(win.Text, "不会获得摩娜西普") {
+		t.Fatal("no return warning")
+	}
+	w.NpcWindowReply(id, n.id, win.Seq, BtnNo, "")
+	w.Do(func() {
+		e := w.players[id]
+		if e.eventDone(54) || !e.eventNow(54) || !w.hasItem(e, 2532) || e.pets.freeCount() != PetSlots || e.char.Gold != gold {
+			t.Error("declined return changed progress")
 		}
 	})
 	if w.Panics() != 0 {

@@ -357,6 +357,11 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	buttons, seq := BtnOK, seqExStart
 	out := func() {
 		if found {
+			if seq == seqExAccMain && buttons&BtnYes != 0 && !isResident(p) {
+				if notice := antelopeExchangeNotice(p, n, b); notice != "" {
+					text = notice + "\n" + text
+				}
+			}
 			w.exWindow(p, n, buttons, seq, text, st)
 			if seq == seqExReqMain || seq == seqExAccMain {
 				event, _ := data.ArgField(b, "EventNo")
