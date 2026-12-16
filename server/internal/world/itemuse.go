@@ -730,7 +730,20 @@ func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
 	w.applyWarpItem(e, slot, def)
 }
 
+// CHAR_CheckInItemForWares(charaindex, 0) scans the user only.
+// A manual group flight does not inspect the passengers' cargo.
+func (w *World) rejectWarpWares(e *entity) bool {
+	if !w.hasItemWhere(e, func(d *data.ItemDef) bool { return d.Type == data.ItemWares }) {
+		return false
+	}
+	w.sysMsg(e, "携带货物无法使用。", colorYellow)
+	return true
+}
+
 func (w *World) applyWarpItem(e *entity, slot int, def *data.ItemDef) {
+	if w.rejectWarpWares(e) {
+		return
+	}
 	p := strings.Fields(def.Argument)
 	if len(p) < 4 {
 		return
@@ -754,11 +767,12 @@ func (w *World) applyRecordingWarp(e *entity, slot int, def *data.ItemDef) {
 	if it.Arg != "" {
 		arg, uses = it.Arg, it.Uses
 	}
-	p := strings.Fields(arg)
-	if len(p) < 4 {
+	// ITEM_useWarpForNum parses the stored destination before the
+	// cargo check, then decrements charges only if the check passed.
+	var flag, floor, x, y int
+	if n, _ := fmt.Sscanf(arg, "%d %d %d %d", &flag, &floor, &x, &y); n != 4 || w.rejectWarpWares(e) {
 		return
 	}
-	flg, floor, x, y := p[0], data.Atoi(p[1]), data.Atoi(p[2]), data.Atoi(p[3])
 	if uses--; uses <= 0 {
 		w.useUp(e, slot)
 	} else {
@@ -767,11 +781,11 @@ func (w *World) applyRecordingWarp(e *entity, slot int, def *data.ItemDef) {
 			w.sysMsg(e, "此处无法使用。", colorYellow)
 			return
 		}
-		it.Arg, it.Uses = fmt.Sprintf("%s %d %d %d", flg, e.floor, e.x, e.y), uses
+		it.Arg, it.Uses = fmt.Sprintf("%d %d %d %d", flag, e.floor, e.x, e.y), uses
 		w.sysMsg(e, fmt.Sprintf("飞行纪录点(%s,%d,%d)", name, e.x, e.y), colorYellow)
 	}
 	w.itemsChanged(e)
-	w.warpForAny(e, floor, x, y, data.Atoi(flg) != 0)
+	w.warpForAny(e, floor, x, y, flag != 0)
 }
 
 // ---------------- 体质 ----------------
