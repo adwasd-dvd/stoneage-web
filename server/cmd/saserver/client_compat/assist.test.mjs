@@ -1699,6 +1699,22 @@ test("version handoffs work with a partial library and never select a route for 
   }
 });
 
+test("airline fishing routes are alternatives, independent of the dragon handoff", () => {
+  const ids = ["s2-9e9e6aa16234", "s2-a8e86cb82e2b-walk828", "airline-fish-kuo"];
+  const fish = ids.map(id => ({ id, category: "任务", title: id, native: true })).reverse();
+  const gate = { id: "s2-a56fc31e6126" };
+  const advice = [{ group: "airline", script: gate.id, hint: "去福村抓飞龙" }];
+  const group = rows => taskChoices(rows, advice).find(g => g.handoff === "airline");
+  assert.deepEqual([...group(fish).choices.keys()], ids);
+  assert.match(group(fish).hint, /奇喀喀、萨村、柯奥.*选一条.*宠位.*手动遇敌/);
+  assert.doesNotMatch(group(fish.slice(0, 1)).hint, /萨村|飞龙|奇喀喀/);
+  assert.equal(group(fish).suggested, "");
+  assert.equal(group(fish).target, "");
+  assert.equal(group([...fish, gate]).suggested, gate.id);
+  assert.match(group([...fish, gate]).hint, /捉鱼.*去福村抓飞龙/);
+  assert.equal(filterScriptCatalog(fish, "金飞捉鱼", "任务", true).length, 3);
+});
+
 test("a fish-only library does not direct the player to a missing dragon route", () => {
   const [group] = taskChoices([{ id: "s2-a8e86cb82e2b-walk828", native: true }],
     [{ group: "airline", script: "s2-a56fc31e6126", hint: "请去福村抓飞龙" }]);
