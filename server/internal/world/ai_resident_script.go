@@ -313,7 +313,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run == nil {
 		return false
 	}
-	if !sotDWalkAllowed(e, run.entryID) {
+	if !w.sotDWalkAllowed(e, run.entryID) {
 		w.finishResidentScript(e, sotDStoneHint, false)
 		return false
 	}
@@ -599,7 +599,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == nil {
 		return "找不到已导入的脚本。"
 	}
-	if !sotDWalkAllowed(e, program.ID) {
+	if !w.sotDWalkAllowed(e, program.ID) {
 		return sotDStoneHint
 	}
 	if kinzoWrongBank(e, program.ID) {

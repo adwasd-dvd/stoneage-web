@@ -3027,3 +3027,16 @@ test("SOT D village purchases require the matching stage", () => {
     assert.equal(group().suggested, "");
   }
 });
+
+test("SOT D picks the stone-specific cave walk only at the matching checker", () => {
+  const rows = ["quest:sot-D-8","sot-d7-to-d8","sot-d8-to-d9","s2-d920df65e05f-p1048","s2-43788513dec5-p1015"].map(id => ({id,title:id,native:true,category:"任务",folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[0].reason = "可选「第七站到第八站」";
+  assert.equal(group().suggested, rows[1].id);
+  rows[0].id = "quest:sot-D-9";
+  assert.equal(group().suggested, "");
+  rows[0].reason = "可选「第八站到第九站」";
+  assert.equal(group().suggested, rows[2].id);
+  rows[0].reason = "";
+  assert.equal(group().suggested, "");
+});

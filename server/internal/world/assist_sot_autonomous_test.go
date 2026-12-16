@@ -203,6 +203,7 @@ func TestSOTDAutonomous(t *testing.T) {
 				if !nearSOT(end, sotStops[1][7], 1) || countItem(end, 2582) != 1 || countItem(end, 13041) != 1 || countItem(end, 13061) != 1 || after.sotEntry(end).ID != sotPrefix+"D-8" {
 					t.Fatal("D8 reload")
 				}
+				continueSOTCaves(t, after, end, path)
 			} else if next.sotFlightSlot(e, 1, 6) >= 0 {
 				t.Fatal("group feather selected")
 			}
