@@ -14,11 +14,20 @@ import (
 )
 
 func TestNativeAccountPetDepot(t *testing.T) {
-	t.Run("same character at +20", func(t *testing.T) { testAccountPetDepot(t, true) })
-	t.Run("other character at +21", func(t *testing.T) { testAccountPetDepot(t, false) })
+	for _, tc := range []struct {
+		name          string
+		sameCharacter bool
+		reborn        bool
+	}{
+		{name: "same character at +20", sameCharacter: true},
+		{name: "other character at +21"},
+		{name: "other character at +21 after rebirth", reborn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testAccountPetDepot(t, tc.sameCharacter, tc.reborn) })
+	}
 }
 
-func testAccountPetDepot(t *testing.T, sameCharacter bool) {
+func testAccountPetDepot(t *testing.T, sameCharacter, reborn bool) {
 	t.Helper()
 	w, db, g := setup(t)
 	n := findNPC(t, w, "PetShop", "ps_1003_12_13")
@@ -157,8 +166,28 @@ func testAccountPetDepot(t *testing.T, sameCharacter bool) {
 		if err != nil || check.Gold != borrower.Gold || check.Pets != borrower.Pets {
 			t.Fatalf("refused withdrawal changed the saved borrower: %v", err)
 		}
-		giveItem(w, bid, 20130)
-		w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
+		if reborn {
+			// The depot transaction persists only gold and pets. Load the
+			// exemption from a saved character before trying again.
+			w.Do(func() { w.players[bid].char.Trans = 1 })
+			w.Leave(bid, bc)
+			if !w.Flush(3 * time.Second) {
+				t.Fatal("save queue did not drain before reentry")
+			}
+			borrower, err = db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
+			if err != nil || borrower.Trans != 1 || borrower.Level != 20 || borrower.Gold != 500 {
+				t.Fatalf("expected saved reborn borrower with unchanged level and gold: %v", err)
+			}
+			enterBorrower()
+			w.Do(func() {
+				if w.pickAllPets(w.players[bid]) {
+					t.Error("reborn borrower must not have a ring exemption")
+				}
+			})
+		} else {
+			giveItem(w, bid, 20130)
+			w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
+		}
 	}
 	withdraw()
 	expect(bc, seqPetShopEnd, "希望你再度光临")
@@ -166,6 +195,9 @@ func testAccountPetDepot(t *testing.T, sameCharacter bool) {
 	saved, err = db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if reborn && (saved.Trans != 1 || saved.Level != 20) {
+		t.Fatalf("expected reborn level 20 borrower, got trans=%d level=%d", saved.Trans, saved.Level)
 	}
 	bag = parsePets(saved.Pets)
 	if sameCharacter && (len(bag.Pool) != 1 || bag.Pool[0].Name != "个人寄放") {
