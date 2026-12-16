@@ -436,7 +436,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	if sot {
 		a := w.sotEntry(e)
-		if command.ID == sotReturnPurchase {
+		if isSOTPurchase(command.ID) {
 			a = w.sotReturnEntry(e)
 			if !command.ConfirmGold || command.GoldLimit < sotReturnPrice {
 				return nil, task.rejectStart(e, assistReasonConfirmation, "请确认花 2000 石币补购一张返程羽毛")

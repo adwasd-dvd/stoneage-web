@@ -10,6 +10,8 @@ import (
 const (
 	sotDSeventh       = "sot-d6-via-sa"
 	sotSeventhQuest   = sotPrefix + "D-7-walk"
+	sotStartPurchase  = sotPrefix + "D-1-buy"
+	sotBridgePurchase = sotPrefix + "D-4-buy"
 	sotReturnPurchase = sotPrefix + "D-6-buy"
 	sotReturnPrice    = 2000
 )
@@ -31,11 +33,32 @@ func (w *World) residentSOTSeventhWalk(e *entity) proto.AssistScript {
 	return proto.AssistScript{ID: sotSeventhQuest, Title: "萨岛环岛 D · 萨村到第七站"}
 }
 
-// ⑥ 飞萨 1947–1959. Buy a single return feather before entering
-// the mine. Buying never authorizes travel or the next checkpoint.
+// ⑥ 1–24 and 飞萨 1947–1959. Keep each purchase authorization
+// bound to one stone. A purchase never authorizes flight or exchange.
+func sotPurchaseID(next int) string {
+	switch next {
+	case 1:
+		return sotStartPurchase
+	case 4:
+		return sotBridgePurchase
+	case 6:
+		return sotReturnPurchase
+	}
+	return ""
+}
+func isSOTPurchase(id string) bool {
+	return id == sotStartPurchase || id == sotBridgePurchase || id == sotReturnPurchase
+}
+
 func (w *World) sotReturnOffer(e *entity) residentSupplyPurchase {
 	b, n := sotProgress(e)
-	if b != 1 || n != 6 || e.floor != 1000 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) || w.hasItem(e, 13061) || w.freeBagSlots(e) < 1 || e.char.Gold < sotReturnPrice || isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice || !w.sotSeventhReady() || !w.sotMineReady(e) {
+	if b != 1 || sotPurchaseID(n) == "" || e.floor != 1000 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) || w.hasItem(e, 13061) {
+		return residentSupplyPurchase{}
+	}
+	if w.freeBagSlots(e) < 1 || e.char.Gold < sotReturnPrice || isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {
+		return residentSupplyPurchase{}
+	}
+	if !w.sotMineReady(e) || !w.sotSeventhReady() || n == 4 && !w.sotBridgeAvailable() {
 		return residentSupplyPurchase{}
 	}
 	var shop *entity
@@ -64,12 +87,14 @@ func (w *World) sotReturnEntry(e *entity) proto.AssistScript {
 	if w.sotReturnOffer(e).shop == nil {
 		return proto.AssistScript{}
 	}
-	return proto.AssistScript{ID: sotReturnPurchase, Title: "萨岛环岛 SOT-D · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{"萨姆吉尔单人羽毛 × 1"}, Purpose: "在萨村向少女买一张第六站回村用的单人羽毛，保留检查石。买完刷新再选萨村到坑道。"}
+	_, n := sotProgress(e)
+	return proto.AssistScript{ID: sotPurchaseID(n), Title: "萨岛环岛 SOT-D · 补购返程羽毛", Category: "任务", Folder: "版本任务 › 1.82", Native: true, GoldBudget: sotReturnPrice, Produces: []string{"萨姆吉尔单人羽毛 × 1"}, Purpose: "在萨村向少女买一张后续回村用的单人羽毛，保留检查石。买完刷新再选本站带路。"}
 }
 
 func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
 	offer := w.sotReturnOffer(e)
-	if offer.shop == nil || t.goldRemaining != sotReturnPrice || e.window != nil {
+	_, next := sotProgress(e)
+	if sotPurchaseID(next) != t.start.ID || offer.shop == nil || t.goldRemaining != sotReturnPrice || e.window != nil {
 		w.finishPlayerAssistTask(e, "stopped", "请核对检查石、商店、羽毛和可用余额")
 		return
 	}
@@ -83,5 +108,5 @@ func (w *World) stepSOTReturnPurchase(e *entity, t *playerAssistTask) {
 		w.finishPlayerAssistTask(e, "stopped", "未买到返程羽毛")
 		return
 	}
-	w.finishPlayerAssistTask(e, "done", "已买一张萨姆吉尔单人羽毛，刷新后选萨村到坑道。")
+	w.finishPlayerAssistTask(e, "done", "已买一张萨姆吉尔单人羽毛，刷新后选本站带路。")
 }

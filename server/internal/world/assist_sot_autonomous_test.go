@@ -17,7 +17,7 @@ func TestSOTDAutonomous(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, mode := range []string{"bridge", "Sa", "flight", "wild"} {
+	for _, mode := range []string{"bridge", "Sa", "flight", "wild", "shop"} {
 		t.Run(mode, func(t *testing.T) {
 			// Step the clock explicitly. A concurrent World.Run can deliver its
 			// 300ms ticker between the final handoff and reading the save.
@@ -39,6 +39,8 @@ func TestSOTDAutonomous(t *testing.T) {
 				}
 				if mode == "flight" {
 					e.setEventDone(4)
+				}
+				if mode == "flight" || mode == "shop" {
 					e.char.Gold = 50000
 				}
 				e.char.Level = 90
@@ -48,6 +50,8 @@ func TestSOTDAutonomous(t *testing.T) {
 				switch mode {
 				case "bridge", "wild":
 					items = append(items, 13070)
+				case "shop":
+					items = append(items, 13072)
 				case "Sa":
 					items = append(items, 13072, 13061)
 				case "flight":
@@ -119,7 +123,11 @@ func TestSOTDAutonomous(t *testing.T) {
 					want = append(want, sotDSecond)
 				}
 				want = append(want, sotPrefix+"D-2", sotDThird, sotPrefix+"D-3", sotPrefix+"D-4")
-				if mode == "Sa" {
+				if mode == "shop" {
+					want = append([]string{sotStartPurchase}, want...)
+					want = append(want, sotBridgePurchase)
+				}
+				if mode == "Sa" || mode == "shop" {
 					want = append(want, sotDFourth, sotPrefix+"D-4")
 				}
 				if mode == "flight" {
@@ -138,7 +146,7 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 				}
 				for _, n := range []int{13070, 13072, 13061} {
-					if countItem(e, n) != boolInt(mode == "flight" && n == 13061) {
+					if countItem(e, n) != boolInt((mode == "flight" || mode == "shop") && n == 13061) {
 						t.Errorf("unspent %d", n)
 					}
 				}
@@ -162,7 +170,7 @@ func TestSOTDAutonomous(t *testing.T) {
 			if !nearSOT(e, sotStops[1][5], 1) || next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
 				t.Fatalf("D5 reload at %d (%d,%d) step=%s stone=%d group=%d,%d,%d", e.floor, e.x, e.y, next.sotEntry(e).ID, countItem(e, 2580), countItem(e, 13050), countItem(e, 13052), countItem(e, 13041))
 			}
-			if mode == "flight" {
+			if mode == "flight" || mode == "shop" {
 				continueSOTSixth(t, next, e, path)
 				if !next.Flush(8 * time.Second) {
 					t.Fatal("D6 flush")

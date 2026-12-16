@@ -66,7 +66,8 @@ func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
 // Start the next outdoor walk only from its previous checker. On the
 // shared island floor the destination can be hundreds of tiles away.
 func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
-	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !nearSOT(e, sotStops[1][next-1], 12) {
+	fromShop := next == 1 && e.floor == 1000 && max(abs(e.x-93), abs(e.y-101)) <= 4 && w.hasItem(e, 13061)
+	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !fromShop && !nearSOT(e, sotStops[1][next-1], 12) {
 		return proto.AssistScript{}
 	}
 	id := [...]string{"", sotFirstQuest, sotSecondQuest, sotThirdQuest}[next]
@@ -77,7 +78,11 @@ func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
 	// A resident waiting for a free script slot can wander a few tiles.
 	// Only rejoin a reachable first waypoint near the last checker.
 	goal := [...]aiWaypoint{1: {x: 33, y: 78}, 2: {x: 721, y: 498}, 3: {x: 667, y: 243}}[next]
-	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 48)) == 0 {
+	limit := 48
+	if fromShop {
+		limit = 160
+	}
+	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, limit)) == 0 {
 		return proto.AssistScript{}
 	}
 	switch next {

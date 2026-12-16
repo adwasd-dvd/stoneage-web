@@ -200,7 +200,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		// Keep the stone and the landing together before a new decision
 		// (including an unrelated training recall) can move the actor.
 		switch run.id {
-		case sotPrefix + "D-1", sotPrefix + "D-2", sotPrefix + "D-3", sotPrefix + "D-4", sotPrefix + "D-5", sotPrefix + "D-6", sotPrefix + "D-7", sotReturnPurchase, sotDMine:
+		case sotPrefix + "D-1", sotPrefix + "D-2", sotPrefix + "D-3", sotPrefix + "D-4", sotPrefix + "D-5", sotPrefix + "D-6", sotPrefix + "D-7", sotStartPurchase, sotBridgePurchase, sotReturnPurchase, sotDMine:
 			if id := residentSelectedBid(r.intent).Quest; id == run.id || run.id == sotDMine && id == sotMineQuest {
 				r.intent.Until, r.nextIntent = w.now(), w.now()
 			}

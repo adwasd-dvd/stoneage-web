@@ -190,13 +190,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请单人到柯尔克坑道二层，或在第五站备好萨村羽毛并核对免费入口。"
 		if e.floor == 1000 && w.sotMineReady(e) {
 			a.Reason = "可选「萨村到坑道」，单人免费入坑，到达后刷新。"
-			if !w.hasItem(e, 13061) {
-				if w.sotReturnOffer(e).shop != nil {
-					a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
-				} else {
-					a.Reason += "建议先备好回萨村的羽毛。"
-				}
-			}
+
 		}
 		if e.floor == 10601 && w.sotInsideReady() && e.party == nil && e.bus == nil {
 			a.Reason = "可选「坑道到第六站」，到站刷新后确认答题。"
@@ -261,11 +255,18 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	case next == 0 && w.freeBagSlots(e) < 1:
 		a.Reason = "请留一个道具空位"
 	}
+	if e.floor == 1000 && b == 1 && sotPurchaseID(next) != "" && !w.hasItem(e, 13061) {
+		if w.sotReturnOffer(e).shop != nil {
+			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
+		} else {
+			a.Reason += "建议先备好回萨村的羽毛。"
+		}
+	}
 	return a
 }
 
 func (w *World) stepSOT(e *entity, t *playerAssistTask) {
-	if t.start.ID == sotReturnPurchase {
+	if isSOTPurchase(t.start.ID) {
 		w.stepSOTReturnPurchase(e, t)
 		return
 	}
@@ -401,13 +402,13 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.residentSOTFifthWalk(e)
 	} else if b == 1 && next == 6 {
 		walk = w.residentSOTSixthWalk(e)
-		if e.floor == 1000 && !w.hasItem(e, 13061) {
-			if buy := w.sotReturnEntry(e); buy.ID != "" {
-				walk = buy
-			}
-		}
 	} else if b == 1 && next == 7 {
 		walk = w.residentSOTSeventhWalk(e)
+	}
+	if (bridge || walk.ID != "") && e.floor == 1000 {
+		if buy := w.sotReturnEntry(e); buy.ID != "" {
+			walk = buy
+		}
 	}
 	if walk.ID == "" && !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
@@ -469,7 +470,10 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 		return -1
 	}
 	from := sotStops[b][next-1]
-	if e.floor != from.floor || max(abs(e.x-from.x), abs(e.y-from.y)) > 2 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) {
+	// A later training recall can take a stranded D5 resident back to
+	// the home point. Resume there once supplied, keeping the same stone.
+	home := b == 1 && next == 6 && e.floor == 2006 && !noWarpFloors[e.floor]
+	if (!home && !nearSOT(e, from, 2)) || e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) {
 		return -1
 	}
 	if slot := w.sotFeather(e, f); slot >= 0 {

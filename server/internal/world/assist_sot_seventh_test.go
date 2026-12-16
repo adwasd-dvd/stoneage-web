@@ -128,3 +128,95 @@ func continueSOTSeventh(t *testing.T, w *World, e *entity, path string) {
 		t.Fatalf("resident seventh at %d %d %d bid=%s last=%s entry=%+v", e.floor, e.x, e.y, residentSelectedBid(r.intent).Quest, r.lastScript, w.sotEntry(e))
 	}
 }
+
+func TestSOTDPurchaseGuards(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, _, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 92, y: 99})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[2580]))
+		w.itemsChanged(e)
+		e.aiActor.resident.credit.Principal = 1000
+		e.char.Gold = w.residentProtectedGold(e) + 1999
+		if w.sotReturnEntry(e).ID != "" {
+			t.Error("reserved money")
+		}
+		e.char.Gold++
+		if w.sotReturnEntry(e).ID != sotReturnPurchase {
+			t.Error("budget")
+			return
+		}
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: sotBridgePurchase, ConfirmGold: true, GoldLimit: 2000}); task != nil {
+			t.Error("stale stage")
+			return
+		}
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotReturnPurchase, ConfirmGold: true, GoldLimit: 2000})
+		if task == nil {
+			t.Errorf("buy %+v", res)
+			return
+		}
+		gold := e.char.Gold
+		shop := w.sotReturnOffer(e).shop
+		original := shop.npc
+		other := *original
+		other.Source = "other"
+		shop.npc = &other
+		defer func() { shop.npc = original }()
+		w.advanceAssistTask(e, task)
+		if task.state != "stopped" || e.char.Gold != gold || countItem(e, 13061) != 0 || countItem(e, 2580) != 1 {
+			t.Error("shop changed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestSOTDHomeResume(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, _, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 2006, x: 20, y: 16})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, id := range []int{2580, 13041} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		w.itemsChanged(e)
+		if _, v := w.residentSOT(e); v != 0 {
+			t.Error("group")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13061]))
+		w.itemsChanged(e)
+		a, v := w.residentSOT(e)
+		if v == 0 || a.ID != sotPrefix+"D-6" {
+			t.Errorf("home %+v", a)
+			return
+		}
+		w.chooseResidentIntent(e)
+		if !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
+			t.Error("home dispatch")
+			return
+		}
+		w.advanceAssistTask(e, e.assistTask)
+		if e.floor != 1000 || countItem(e, 13061) != 0 || countItem(e, 13041) != 1 || countItem(e, 2580) != 1 {
+			t.Errorf("home flight %d", e.floor)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
