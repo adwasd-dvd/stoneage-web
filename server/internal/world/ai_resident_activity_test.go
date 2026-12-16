@@ -171,8 +171,14 @@ func TestResidentAdultRiteRestartsWalkingFromReachableCheckpoint(t *testing.T) {
 		p.char.Level = 47
 		e := w.placeAIActor(p, fishingOutskirts, 114, 663)
 		r := p.resident
-		r.activityFloor, r.activityTask = fishingOutskirts, "找仪式审判官接成人礼"
-		r.activityRouteAt, r.activityWaypoint = [2]int{470, 631}, 5
+		plan, found := playerAssistPlan("quest:adult-rite")
+		step, ok := w.residentActivityStep(e, plan)
+		if !found || !ok || step.Target.At != (activities.Point{470, 631}) || len(step.Target.Checkpoints) < 5 {
+			t.Error("missing adult rite approach")
+			return
+		}
+		w.residentActivityWaypoint(e, step)
+		r.activityWaypoint = 5
 		if !w.pursueResidentActivity(e, "adult-rite") || r.activityWaypoint != 0 ||
 			r.destination.x != 146 || r.destination.y != 632 || e.x == 114 && e.y == 663 {
 			t.Errorf("resident should walk toward the village-side checkpoint, got %+v at (%d,%d)", r.destination, e.x, e.y)
@@ -1461,4 +1467,27 @@ func TestResidentRiteClearsFourAlgaeSlots(t *testing.T) {
 			t.Errorf("got %d free slots after clearing four algae", free)
 		}
 	})
+}
+
+func TestResidentActivityChangesApproachToSameExit(t *testing.T) {
+	w := &World{}
+	e := &entity{floor: 300, x: 410, y: 190, aiActor: &aiActorProfile{resident: &aiResident{}}}
+	step := activities.Step{Task: "五兄弟", Target: activities.Route{
+		Floor: 300, At: activities.Point{343, 191}, To: 31701,
+		Checkpoints: []activities.Point{{516, 149}, {473, 125}, {438, 179}, {419, 193}},
+	}}
+	if got := w.residentActivityWaypoint(e, step); got.x != 419 {
+		t.Fatalf("east gate approach: %+v", got)
+	}
+	// An equal-length replacement must also reset an in-range index.
+	step.Target.Checkpoints = []activities.Point{{411, 203}, {381, 187}, {356, 178}, {347, 187}}
+	if got := w.residentActivityWaypoint(e, step); got.x != 411 {
+		t.Fatalf("reused another approach: %+v", got)
+	}
+	e.x, e.y = 348, 187
+	e.aiActor.resident.activityWaypoint = 3
+	step.Target.Checkpoints = []activities.Point{{347, 187}}
+	if got := w.residentActivityWaypoint(e, step); got.exitFloor != 31701 {
+		t.Fatalf("shortened approach: %+v", got)
+	}
 }
