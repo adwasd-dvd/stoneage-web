@@ -569,8 +569,14 @@ const garunaWalks = new Map([
   ["s2-010c8eb04de3-p340", "邦恩达鲁到帕鲁"],
   ["s2-010c8eb04de3-p441", "帕鲁到邦恩达鲁"]
 ]);
+const airlineFish = new Map([
+  ["s2-9e9e6aa16234", "奇喀喀"],
+  ["s2-a8e86cb82e2b-walk828", "萨村"],
+  ["airline-fish-kuo", "柯奥"],
+]);
 function classicWalkLabel(id) {
   if (id === "s2-cba73505bdcd") return "超特级矿证书 · ③ 三层入口到落石";
+  if (airlineFish.has(id)) return "金飞捉鱼 · " + airlineFish.get(id) + "到捉鱼点";
   if (garunaWalks.has(id)) return "加鲁娜矿石 · " + garunaWalks.get(id);
   const gate = banditGates.get(id);
   return gate ? "强恩一族 · " + gate[0] + "（山贼守卫）" : goayaMail.get(id);
@@ -626,7 +632,7 @@ const taskGroups = [
     hint: "先选连做查看进度和缺项。需要单独备料时，选下方的准备脚本。" },
   // Keep handoffs in story order, even if a later route is closer.
   { title: "金飞航空", handoff: "airline", ordered: true, routes: [
-    "s2-a8e86cb82e2b-walk828", "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
+    ...airlineFish.keys(), "s2-a56fc31e6126", "s2-07e5407727dd", "s2-7c9967613968", "s2-c8386b321425",
     "s2-283d64a4835a", "s2-84e84d2df025", "s2-989cc32a8c74"],
     hint: "按进度选一段。抓飞龙后回福村，坐加美航空到米兰达机场，找克拉克拿推荐函。进公司先换捕捉说明书，再核对要交的飞龙。过阵、打老大和交付由你操作。" },
   { title: "红暴任务", handoff: "red-rex", ordered: true, parts: ["quest:hero-island-rescue", "quest:hero-water-stone", "quest:hero-fire-stone"], routes: [
@@ -712,15 +718,21 @@ export function taskChoices(catalog, handoffs = []) {
     const label = target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
-    const fishRoute = "s2-a8e86cb82e2b-walk828";
-    const fishOnly = choices.size === 1 && choices.has(fishRoute);
+    const fishStarts = group.handoff === "airline" ? [...choices.keys()].filter(id => airlineFish.has(id)).map(id => airlineFish.get(id)) : [];
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
     const walk = group.walks?.find(([step, id]) => choices.has(step) && choices.has(id) &&
       catalog.some(e => e.id === step && e.reason?.includes("可选「")));
     const walkHint = walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
-    const hint = walkHint || (target && group.mainHint) || segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
+    const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
+      ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
+      : advice?.hint;
+    const progress = walkHint || (target && group.mainHint) || segments || handoffHint || group.hint;
+    const hint = fishStarts.length
+      ? "捉鱼可从" + fishStarts.join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
+        (fishStarts.length === choices.size ? "" : "航空委托：" + progress)
+      : progress;
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
     return [{ ...group, label, choices, target, suggested, hint }];
   });

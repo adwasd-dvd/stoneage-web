@@ -24,7 +24,7 @@ func flightHint(e *entity) (string, string) {
 		}
 		return "", "到奇努伊（40,79）单人加入加美航空，票价 1000 石币，自己确认登机。"
 	}
-	return "", "请先回福村，再选「福村到乘机点」前往米兰达。"
+	return "", "请先回福村，再前往奇努伊乘坐加美航空去米兰达。"
 }
 
 // Match eden81_2's four PET branches, including renamed pets. The NPC
