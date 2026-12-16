@@ -1,7 +1,6 @@
 package world
 
 import (
-	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -170,8 +169,9 @@ func gemEnd(t *testing.T, w *World, e *entity) {
 }
 
 func TestGemTrip(t *testing.T) {
-	for _, ai := range []bool{false, true} {
-		t.Run(fmt.Sprint(ai), func(t *testing.T) {
+	for _, who := range []string{"player", "resident", "resident-mixed"} {
+		t.Run(who, func(t *testing.T) {
+			ai := who != "player"
 			w, db, _ := setup(t)
 			gemLibrary(t, w)
 			c := newChar(t, db, "gem-trip", 5000, 45, 53)
@@ -196,6 +196,19 @@ func TestGemTrip(t *testing.T) {
 					for w.freeBagSlots(e) > 5 {
 						if w.addItem(e.inv, w.newItem(w.game.Items[1507])) < 0 {
 							t.Error("stock")
+							return
+						}
+					}
+					if who == "resident-mixed" {
+						for i, it := range e.inv {
+							if it != nil && it.ID == 13065 {
+								e.inv[i] = w.newItem(w.game.Items[13045])
+								break
+							}
+						}
+						a, _ := w.gemEntry(e)
+						if !slices.Contains(a.MaterialIDs, 13065) || !slices.Contains(a.MaterialIDs, 13045) {
+							t.Errorf("resident tickets %v %s", a.MaterialIDs, a.Reason)
 							return
 						}
 					}

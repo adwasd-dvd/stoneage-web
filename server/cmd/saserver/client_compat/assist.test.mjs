@@ -3631,6 +3631,10 @@ test("Four gems preserves both return feathers and requires fresh consent", t =>
   accept = true;
   assist.startNative(entry);
   assert.deepEqual(sent[0].confirmItems, entry.materialIDs);
+  const mixed = { ...entry, materialIDs: entry.materialIDs.with(3, 13045), materials: entry.materials.with(3, "福村集体羽毛") };
+  assist.startNative(mixed);
+  assert.match(prompts.at(-1), /福村羽毛.*渔村羽毛.*福村集体羽毛/);
+  assert.deepEqual(sent[1].confirmItems, mixed.materialIDs);
 });
 
 test("Dragon cave requires a specific reward and fresh material confirmation", t => {
