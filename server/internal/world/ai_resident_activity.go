@@ -20,7 +20,7 @@ const mousePlan = "jiajia-mouse"
 
 var residentMouseScript = activities.Script{
 	ID: "native-jiajia-mouse", Title: "加加村 · 偷吃粮食的老鼠", Category: "任务",
-	Purpose: "带不可思议的贝壳找帕尔多，取鼠牙，到村长家打鼠骨，交付后领取随机手环。",
+	Purpose: "建议50级，带不可思议的贝壳找帕尔多，取鼠牙，到村长家打鼠骨，交付后领取随机手环。",
 	Code:    [][]string{{"activity", mousePlan}},
 }
 
@@ -521,7 +521,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	}
 	step, ok := plan.Next(state)
 	if ok && plan.ID == mousePlan && step.Blocked == "" {
-		if !w.hasItem(e, 1697) && !w.hasItem(e, 2414) {
+		if e.aiActor != nil && e.char.Level < 50 && !w.hasItem(e, 1698) {
+			step.Blocked = "居民请到50级再挑战吉比"
+		} else if !w.hasItem(e, 1697) && !w.hasItem(e, 2414) {
 			step.Blocked = "找老鼠前请准备不可思议的贝壳，任务不会消耗贝壳"
 			step.Lack = &activities.ContractItem{ID: 2414, Count: 1}
 		}
@@ -1331,6 +1333,8 @@ func activityReply(step activities.Step, event int, win *npcWindow) int {
 	route := step.Target
 	switch {
 	case route.Action == "battle" && win.seq == seqNpcEnemyStart:
+		return win.buttons & BtnYes
+	case step.PlanID == mousePlan && event == 140 && route.Action == "gate" && route.NPC == "sa60/mouse/mouse1.arg" && win.seq == seqNewWarpMan && win.cost == -1 && (win.event == 1 || win.event == 2):
 		return win.buttons & BtnYes
 	case route.Action == "gate" && win.seq == seqWarpMan && win.cost == -1:
 		return win.buttons & BtnYes

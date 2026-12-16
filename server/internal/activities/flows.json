@@ -11588,7 +11588,7 @@
     "Title": "加加村 · 偷吃粮食的老鼠",
     "Source": "脚本2 6.0 偷吃粮食的老鼠①②③、sa60/mouse、区域966 组1185",
     "Event": 140,
-    "Level": 50,
+    "Level": 1,
     "Item": 1698,
     "Quantity": 1,
     "Solo": true,
@@ -11646,7 +11646,7 @@
         "Title": "到村长家原地遇敌，打吉比取鼠骨",
         "Require": {
           "Active": 140,
-          "Item": 1697
+          "Item": 1697, "ItemCountItem": 1697, "ItemCountMin": 1, "MissingItem": 1698
         },
         "Target": {
           "Action": "encounter",

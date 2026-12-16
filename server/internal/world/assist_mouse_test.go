@@ -78,12 +78,14 @@ func TestJiajiaMouse(t *testing.T) {
 							return
 						}
 						battles++
+						ft.b.F[ft.slot].FixAtk = 10000
 						for _, f := range ft.b.F {
-							if f != nil && !f.Player {
-								f.HP = 0
+							if f != nil && !f.Player && f.HP > 0 {
+								ft.cmd = &battle.Command{Kind: battle.Attack, Target: f.Slot}
+								break
 							}
 						}
-						ft.cmd = &battle.Command{Kind: battle.Guard}
+
 						w.resolveTurn(ft.room)
 						continue
 					}
