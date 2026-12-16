@@ -1330,6 +1330,14 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
 	}
+	// A reload after the bandits loses the shared task's recovery policy.
+	// Cover the gap between ordinary field care and the 65% readiness check.
+	if (e.floor == 20607 || e.floor == 20608) && w.aiActors.adaptiveTraining && e.eventDone(20) &&
+		!e.eventDone(21) && w.belowEncounterHP(e, 65) {
+		if phase, why := w.janProgress(e); why == "" && phase >= janDaughter && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+			return true
+		}
+	}
 	// A reload after Bacchus can leave the pet between the usual field
 	// ration trigger (50%) and the quest readiness threshold (65%).
 	if e.floor == 31805 && e.eventNow(27) && !e.eventDone(27) && w.hasItem(e, 2533) &&
