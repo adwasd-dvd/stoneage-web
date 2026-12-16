@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,6 +151,9 @@ func TestSOTDOutdoor(t *testing.T) {
 			if e == nil {
 				t.Fatal("spawn")
 			}
+			if tc.id == sotDMine && !tc.pause {
+				checkMineRejections(t, w, e, cp)
+			}
 			if tc.id == sotDSeventh {
 				w.aiActors.activeScriptTrials = 6
 				for i := 0; i < 105; i++ {
@@ -187,4 +191,37 @@ func checkMineCursor(t *testing.T, w *World, e *entity) {
 	if cp == nil || cp.Assist == nil || cp.Assist.RouteHash == "" || cp.Step < 2 {
 		t.Fatal("no native cursor")
 	}
+}
+
+func checkMineRejections(t *testing.T, w *World, e *entity, cp *scriptCheckpoint) {
+	t.Helper()
+	r := e.aiActor.resident
+	reject := func(label string, change func(*scriptCheckpoint)) {
+		bad := *cp
+		a := *cp.Assist
+		bad.Assist = &a
+		change(&bad)
+		r.scriptCheckpoint = &bad
+		if w.resumeResidentScript(e) || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil || e.floor != 100 || countItem(e, 2580) != 1 || countItem(e, 13061) != 1 || e.char.Gold != 50000 {
+			t.Fatal(label)
+		}
+	}
+	reject("wrong route", func(c *scriptCheckpoint) { c.Assist.RouteHash = "changed" })
+	reject("wrong step", func(c *scriptCheckpoint) { c.Step++ })
+	reject("position", func(c *scriptCheckpoint) { c.X += 12 })
+	reject("expired", func(c *scriptCheckpoint) { c.SavedAt = w.now().Add(-3 * time.Hour) })
+	e.setEventDone(17)
+	reject("C branch", func(c *scriptCheckpoint) { c.EndEvents = e.char.EndEvents })
+	e.clearEvent(17)
+	n := w.sotMiner(e)
+	if n == nil {
+		t.Fatal("missing miner")
+	}
+	orig := n.npc
+	changed := *orig
+	changed.Arg = strings.Replace(changed.Arg, "MONEY:-1", "MONEY:123", 1)
+	n.npc = &changed
+	defer func() { n.npc = orig }()
+	reject("miner price", func(c *scriptCheckpoint) {})
+	r.scriptCheckpoint = cp
 }

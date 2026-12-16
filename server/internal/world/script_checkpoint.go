@@ -84,7 +84,7 @@ func (cp *scriptCheckpoint) countInterruption(resumed *scriptCheckpoint) {
 	cp.Interruptions = 1
 	if resumed != nil && resumed.Program == cp.Program && resumed.Progress == cp.Progress {
 		// Walking between checkers changes neither experience nor quest flags.
-		if sotDWalkStep(cp.Program) > 0 && (cp.Step != resumed.Step || cp.Floor != resumed.Floor || cp.X != resumed.X || cp.Y != resumed.Y) {
+		if sotWalkCheckpoint(resumed) && (cp.Step != resumed.Step || cp.Floor != resumed.Floor || cp.X != resumed.X || cp.Y != resumed.Y) {
 			return
 		}
 		cp.Interruptions = resumed.Interruptions + 1
@@ -320,7 +320,7 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 	case w.aiActors.activeScriptTrials >= 6:
 		return "", true
 	}
-	if sotDWalkStep(cp.Program) > 0 {
+	if sotWalkCheckpoint(cp) {
 		if why := w.residentSOTCheckpointProblem(e, cp); why != "" {
 			return why, false
 		}

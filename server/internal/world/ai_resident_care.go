@@ -240,6 +240,11 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
 	}
+	// At the north exit even an outdoor resident is close enough to
+	// shop. Resolve the pending walk before leaving its saved position.
+	if e.floor == fishingOutskirts && sotWalkCheckpoint(r.scriptCheckpoint) && w.aiActors.adaptiveTraining && w.residentIslandQuestReady(e) {
+		return false
+	}
 	// A routine equipment trip would leave Marina before the
 	// resident can rank its return ticket, departure or prize. Defer
 	// only while that leg is actionable. Clinic care runs independently.

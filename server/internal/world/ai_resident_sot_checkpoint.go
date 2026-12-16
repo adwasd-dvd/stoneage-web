@@ -29,6 +29,12 @@ func (w *World) residentMineCheckpoint(e *entity) *scriptCheckpoint {
 	return cp
 }
 
+// The Katan walk also exists outside the quest. Only a resident that
+// entered with the D5 stone owes the corresponding branch check.
+func sotWalkCheckpoint(cp *scriptCheckpoint) bool {
+	return cp != nil && (sotDWalkStep(cp.Program) > 0 || cp.Program == sotDFifth && cp.Resident != nil && cp.Resident.EntryItems[2579] == 1 && !hasFlag(cp.EndEvents, 17))
+}
+
 // A roster can place an actor beside a newly occupied tile. Permit
 // only a short connected adjustment, never a jump through a blocked gate.
 func (w *World) residentSOTPosition(e *entity, cp *scriptCheckpoint) bool {
@@ -44,6 +50,11 @@ func (w *World) residentSOTPosition(e *entity, cp *scriptCheckpoint) bool {
 func (w *World) residentSOTCheckpointProblem(e *entity, cp *scriptCheckpoint) string {
 	if e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.bus != nil || e.party != nil || residentHasFreight(e) || !w.sotDWalkAllowed(e, cp.Program) {
 		return sotDStoneHint + "、单人状态和路线出口"
+	}
+	if cp.Floor == 100 && cp.Program == sotDFifth {
+		if b, n := sotProgress(e); b != 1 || n != 5 || !w.sotFifthReady() {
+			return "请核对卡坦出村入口和第五站检查石"
+		}
 	}
 	if !w.residentSOTPosition(e, cp) {
 		return "已离开萨岛断点，请核对检查石并返回上一站"
@@ -103,7 +114,7 @@ func (w *World) waitingSOTSlot(e *entity) bool {
 	if w.aiActors.activeScriptTrials < 6 || !w.residentIslandQuestReady(e) || e.party != nil || e.bus != nil || residentHasFreight(e) {
 		return false
 	}
-	if cp := e.aiActor.resident.scriptCheckpoint; cp != nil && sotDWalkStep(cp.Program) > 0 && cp.Program != sotDMine {
+	if cp := e.aiActor.resident.scriptCheckpoint; sotWalkCheckpoint(cp) && cp.Program != sotDMine {
 		return !cp.expired(w.now(), residentCheckpointMaxAge) && !cp.stalled() && w.residentSOTCheckpointProblem(e, cp) == ""
 	}
 	if !sotVictoryLanding(e) {
