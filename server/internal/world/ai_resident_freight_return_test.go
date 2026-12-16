@@ -161,6 +161,7 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 		w.EnableResidentPacing()
 		p := &residentHeroIslandEntryScript
 		const id = "hero-island-entry"
+		plan := activityPlanByID(t, id)
 		w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
 		w.aiActors.scripts[p.ID] = p
 		w.aiActors.activityScripts = map[string]*activities.Script{id: p}
@@ -187,6 +188,7 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 			t.Fatal("expected freight to fund the hero quest")
 		}
 		var changes []int
+		viaSamugir := false
 		for range 1800 {
 			old := e.char.Gold
 			*now = now.Add(time.Second)
@@ -199,11 +201,18 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 				t.Fatal("resumed during freight")
 			}
 			if e.floor == 1000 && e.char.Gold == 3692 {
+				viaSamugir = true
+			}
+			if e.floor == 500 && r.script == nil {
 				break
 			}
 		}
 		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
-		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 1000 || !w.hasItem(e, 2414) || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
+		outcome := r.scriptExperience[p.ID]
+		if !viaSamugir || !w.nativeActivityComplete(e, plan) || r.script != nil || !outcome.Useful || outcome.InputValue <= 0 || l.Resume != nil {
+			t.Errorf("island via Samugir=%v floor=%d active=%t useful=%t cost=%d resume=%t", viaSamugir, e.floor, r.script != nil, outcome.Useful, outcome.InputValue, l.Resume != nil)
+		}
+		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 500 || e.char.Gold != 3692 || w.exBagEntries(e, 2414) != 1 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
 		}
 	})
