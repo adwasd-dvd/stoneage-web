@@ -216,6 +216,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
+	programs = w.withSealRoutes(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)

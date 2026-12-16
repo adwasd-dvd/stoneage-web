@@ -48,6 +48,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if _, mine := destinations[mineSceneryID]; mine {
 		programs = (&World{game: testWorldGame(t)}).withMineScenery(programs)
 	}
+	if _, seal := destinations[sealDescent]; seal {
+		programs = (&World{game: testWorldGame(t)}).withSealRoutes(programs)
+	}
 	pending := maps.Clone(destinations)
 	for _, p := range programs {
 		if _, ok := pending[p.ID]; !ok {
@@ -260,4 +263,12 @@ func TestImportedScriptEntryCoverage(t *testing.T) {
 				label, main, parts, panel, panelParts, resident, residentParts, shared)
 		})
 	}
+}
+
+func TestSealMazeRoutes(t *testing.T) {
+	library := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if library == "" {
+		t.Skip("requires combined script library")
+	}
+	checkSharedRoutes(t, library, map[string]int{sealDescent: 30611, sealReturn: 30619}, false, 200*time.Millisecond)
 }

@@ -2336,3 +2336,15 @@ test("catalog finds ticket, hand-in and missing item names without indexing shop
   const blocked = { ...gapEntry, fillItems: [] };
   assert.deepEqual(filterScriptCatalog([blocked], "通行证", "", false), []);
 });
+
+test("seal maze directions stay separate from the pool and story gate", () => {
+  const ids = ["s2-4692bcf73b25", "s2-bb076ffd7c36-walk828", "s2-2854421f3e55", "s2-e40d2567176b"];
+  const seal = list => taskChoices(list.map(id => ({ id, native: true }))).find(g => g.title === "封印之间");
+  const group = seal([...ids].reverse());
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.equal(group.target, "");
+  assert.match(group.hint, /水池.*地为界水为凭火为引风为信.*地精灵.*十年前.*天空之岛.*打材料.*返回大厅/);
+  const back = seal(ids.slice(-1));
+  assert.match(back.hint, /返回大厅/);
+  assert.doesNotMatch(back.hint, /水池|打材料|地精灵/);
+});
