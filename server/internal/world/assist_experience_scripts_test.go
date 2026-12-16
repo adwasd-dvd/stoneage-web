@@ -358,10 +358,28 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if w.experienceUsage != want || revised.purchases != 3 || lesson.purchases != 2 {
 			t.Fatalf("automatic revision totals: %+v, revised %d, previous %d", w.experienceUsage, revised.purchases, lesson.purchases)
 		}
-		current := w.now()
-		w.now = func() time.Time { return current.Add(experienceScriptLifetime) }
+		// Purchasing does not extend the proof. At expiry the same shortfall
+		// must use ordinary supply without crediting either lesson.
+		expiry := revised.verified.Add(experienceScriptLifetime)
+		w.now = func() time.Time { return expiry.Add(-time.Nanosecond) }
+		if !w.experienceScriptUsable(revised) {
+			t.Fatal("revision expired before its deadline")
+		}
+		w.now = func() time.Time { return expiry }
 		if w.experienceScriptUsable(revised) {
 			t.Fatal("expired evidence stayed eligible")
+		}
+		e.inv = &inventory{}
+		residentGold = e.char.Gold
+		if !w.prepareResidentScript(e, program, remedy) || e.assistTask == nil || e.assistTask.experienceScript != nil {
+			t.Fatal("expired revision did not fall back to ordinary supply")
+		}
+		runResidentSupply(t, w, e)
+		if e.assistTask != nil || residentGold-e.char.Gold != spec.Price || w.countItem(e, spec.Item) != 1 {
+			t.Fatal("ordinary supply did not settle exactly one purchase after expiry")
+		}
+		if w.experienceUsage != want || revised.purchases != 3 || lesson.purchases != 2 || w.experienceScripts[spec.key()] != revised {
+			t.Fatalf("ordinary supply changed lesson records: %+v, revised %d, previous %d", w.experienceUsage, revised.purchases, lesson.purchases)
 		}
 		if err := w.EnableResidentWorkLedger("shadow"); err != nil || w.experienceScriptByID(revised.program.ID) != nil {
 			t.Fatal("shadow mode exposed an executable lesson")
