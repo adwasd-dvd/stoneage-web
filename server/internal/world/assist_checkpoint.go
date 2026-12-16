@@ -164,7 +164,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		// The player authorized the sequence of stones, not just the first ID.
 		// Narrow the saved confirmation to the held stone and remaining flights.
 		entry, run := w.jotEntry(e)
-		if entry.ID != id || run.next != task.jot.next || entry.GoldBudget > task.goldRemaining {
+		if entry.ID != id || run.next != task.jot.next || !slices.Equal(run.flights, task.jot.flights) || entry.GoldBudget > task.goldRemaining {
 			return nil
 		}
 		step, stepTitle = run.next+1, task.detail

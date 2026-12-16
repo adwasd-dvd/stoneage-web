@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -16,6 +17,7 @@ const jotB = playerQuestPrefix + "jot-b"
 
 type jotRun struct {
 	branch, next, point int
+	flights             []int
 	fly, buy            bool
 }
 
@@ -38,16 +40,27 @@ func jotFlight(b, next int) bool {
 	return next == 13 || b == 0 && (next == 4 || next == 5 || next == 11) || b == 1 && next == 12
 }
 
-func (w *World) jotFeather(e *entity) int {
-	d := w.game.Items[13063]
-	if d != nil && d.UseFunc == "ITEM_useWarp" && strings.Join(strings.Fields(d.Argument), " ") == "0 3000 94 97" {
-		for i, it := range e.inv[data.EquipSlots:] {
-			if it != nil && it.ID == 13063 {
-				return i + data.EquipSlots
-			}
+func (w *World) jotTicketValid(id int) bool {
+	d := w.game.Items[id]
+	want := "0 3000 94 97"
+	if id == 13043 {
+		want = "1 3000 94 97"
+	}
+	return d != nil && d.UseFunc == "ITEM_useWarp" && strings.Join(strings.Fields(d.Argument), " ") == want
+}
+
+// Reserve one return ticket per flight, singles first, then held party
+// tickets. Only single tickets can be bought, including the final spare.
+func (w *World) jotTickets(e *entity, flights int) ([]int, int) {
+	singles, groups := w.countItem(e, 13063), w.countItem(e, 13043)
+	tickets := make([]int, flights)
+	for i := range tickets {
+		tickets[i] = 13063
+		if i >= singles && i < singles+groups {
+			tickets[i] = 13043
 		}
 	}
-	return -1
+	return tickets, max(0, flights+1-singles-groups)
 }
 
 // Reconstruct from the native stone, never from a client-supplied stage.
@@ -58,7 +71,7 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 		ID:       []string{jotA, jotB}[b],
 		Title:    "南岛环岛 · " + []string{"A", "B"}[b],
 		Category: "任务", Folder: "版本任务 › 1.82", Native: true,
-		Purpose: "从加加村报名，答完十二站，交石领奖。单人出发，预留一格宠栏和两格背包。请先确认补货预算才能出发。",
+		Purpose: "从加加村报名，答完十二站，交石领奖。单人出发，预留一格宠栏和两格背包。优先使用单人羽毛，也可用已有加加村集体羽毛。按缺口补买，最后留一根备用。",
 		Steps:   []string{"ＪＯＴ询问台报名", "按任务石继续答题，飞回加加村后缺羽毛才补买", "交最后一颗任务石领取宠物和物品"},
 	}
 	if next < 0 {
@@ -67,7 +80,8 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 	}
 	stops := &jotRoutes[b]
 	stop := &stops[next]
-	have := w.jotFeather(e) >= 0
+	have := preferredQuestFeather(e, 13063, 13043) >= 0
+	r.buy = next == 0 && e.floor == 3000 && !have
 	if jotFlight(b, next) {
 		prev := stops[next-1]
 		r.fly = e.floor == prev.floor && max(abs(e.x-prev.x), abs(e.y-prev.y)) <= 2
@@ -97,27 +111,48 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 	if r.fly {
 		flights++
 	}
-	a.GoldBudget = flights * jotPrice
-	if r.buy {
-		a.GoldBudget += jotPrice
-	}
 	a.MaterialIDs = []int{2552 + max(0, next-1)}
 	a.Materials = []string{"依次交出环岛任务石，最后交石领奖"}
-	if a.GoldBudget > 0 {
-		a.MaterialIDs = append(a.MaterialIDs, 13063)
-		a.Materials = append(a.Materials, fmt.Sprintf("使用加加村单人羽毛 %d 次，飞回后缺货补一根（含最后备用），每根 2000 石币", flights))
+	if flights > 0 || r.buy {
+		var purchases int
+		r.flights, purchases = w.jotTickets(e, flights)
+		a.GoldBudget = purchases * jotPrice
+		if (purchases > 0 || slices.Contains(r.flights, 13063)) && !w.jotTicketValid(13063) || w.countItem(e, 13043) > 0 && !w.jotTicketValid(13043) {
+			a.Reason = "请核对加加村羽毛的返程落点"
+			return a, r
+		}
+		// Preserve existing all-single checkpoints. A mixed itinerary binds
+		// every flight to its exact ticket type and order.
+		if slices.Contains(r.flights, 13043) {
+			a.MaterialIDs = append(a.MaterialIDs, r.flights...)
+		} else {
+			a.MaterialIDs = append(a.MaterialIDs, 13063)
+		}
+		for i, id := range r.flights {
+			kind := "单人"
+			if id == 13043 {
+				kind = "集体"
+			}
+			a.Materials = append(a.Materials, fmt.Sprintf("第 %d 次返村使用加加村%s羽毛 1 根", i+1, kind))
+		}
+		if purchases > 0 {
+			a.Materials = append(a.Materials, fmt.Sprintf("按缺口补买单人羽毛 %d 根，每根 2000 石币，最后留一根备用", purchases))
+		}
 	}
 	slots := 1
-	if next == 0 || r.buy {
+	if next == 0 {
+		slots++
+	}
+	if r.buy {
 		slots++
 	}
 	switch {
-	case e.party != nil || a.GoldBudget > 0 && (residentHasFreight(e) || w.automaticWarpBlocked(e)):
+	case e.party != nil || (flights > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)):
 		a.Reason = "请先离队并交清货物和传送会损失的物品"
 	case e.pets.freeCount() < 1 || w.freeBagSlots(e) < slots:
 		a.Reason = "请预留一格宠栏及任务石、领奖和补货空间"
 	case flights > 0 && !have && !r.buy:
-		a.Reason = "请携带加加村单人羽毛"
+		a.Reason = "请携带加加村单人或集体羽毛"
 	case e.char.Gold < a.GoldBudget:
 		a.Reason = "请备足羽毛补货费用"
 	}
@@ -128,15 +163,22 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 	r := t.jot
 	b, next := jotProgress(e)
 	stop := func(reason string) { w.finishPlayerAssistTask(e, "stopped", reason) }
-	if b != r.branch || next != r.next || e.party != nil || (r.fly || r.buy || t.goldRemaining > 0) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
+	if b != r.branch || next != r.next || e.party != nil || (len(r.flights) > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
 		stop("分线、任务石或携带状态改变，请重新确认环岛任务")
 		return
 	}
+	if len(r.flights) > 0 || r.buy {
+		tickets, cost := w.jotTickets(e, len(r.flights))
+		if !slices.Equal(tickets, r.flights) || cost*jotPrice > t.goldRemaining {
+			stop("羽毛或补货预算已变化，请重新确认")
+			return
+		}
+	}
 	if r.fly {
-		slot := w.jotFeather(e)
+		slot := preferredQuestFeather(e, 13063, 13043)
 		prev := jotRoutes[b][next-1]
-		if slot < 0 || e.floor != prev.floor || max(abs(e.x-prev.x), abs(e.y-prev.y)) > 2 {
-			stop("请在答题点检查单人羽毛")
+		if slot < 0 || len(r.flights) == 0 || e.inv[slot].ID != r.flights[0] || !w.jotTicketValid(r.flights[0]) || e.floor != prev.floor || max(abs(e.x-prev.x), abs(e.y-prev.y)) > 2 {
+			stop("请在答题点重新确认返村羽毛")
 			return
 		}
 		w.itemUse(e, slot, 0)
@@ -144,11 +186,12 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 			stop("未能飞回加加村")
 			return
 		}
+		r.flights = r.flights[1:]
 		r.fly, r.buy = false, true
 		return
 	}
 	if r.buy {
-		if w.jotFeather(e) < 0 {
+		if preferredQuestFeather(e, 13063, 13043) < 0 {
 			if e.floor != 3000 {
 				stop("请回加加村补货")
 				return
@@ -221,7 +264,7 @@ func (w *World) stepJOT(e *entity, t *playerAssistTask) {
 }
 
 func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {
-	if t.goldRemaining < jotPrice || e.char.Gold < jotPrice || e.aiActor != nil && w.residentDiscretionaryGold(e) < jotPrice || w.freeBagSlots(e) < 1 {
+	if !w.jotTicketValid(13063) || t.goldRemaining < jotPrice || e.char.Gold < jotPrice || e.aiActor != nil && w.residentDiscretionaryGold(e) < jotPrice || w.freeBagSlots(e) < 1 {
 		return false
 	}
 	for _, n := range w.floors[3000] {
@@ -237,7 +280,7 @@ func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {
 			return false
 		}
 		t.goldRemaining -= jotPrice
-		return w.jotFeather(e) >= 0
+		return w.countItem(e, 13063) > 0
 	}
 	return false
 }

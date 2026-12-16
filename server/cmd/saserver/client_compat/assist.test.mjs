@@ -4103,3 +4103,18 @@ test("withdrawn ticket offer leaves only a navigation button until its station d
   assert.equal(assist.catalogID, null);
   assert.deepEqual(sent, []);
 });
+
+test("JOT uses the quoted ticket sequence and only asks for the shortfall", t => {
+ const { assist } = harness();
+ const sent = [];
+ assist.host.controlTask = cmd => sent.push(cmd);
+ const prompts = withConfirm(t, () => true);
+ const row = {id:"quest:jot-a", title:"南岛环岛", native:true, materialIDs:[2552,13063,13043,13063,13063], materials:["任务石","单人羽毛","集体羽毛","单人羽毛","单人羽毛"], goldBudget:6000};
+ assist.startNative(row);
+ assert.match(prompts.at(-1), /最后备用.*6000/);
+ assert.deepEqual(sent[0].confirmItems,row.materialIDs);
+ assert.equal(sent[0].goldLimit,6000);
+ assist.startNative({...row, goldBudget:0});
+ assert.match(prompts.at(-1), /集体羽毛/);
+ assert.equal(sent.at(-1).goldLimit,0);
+});

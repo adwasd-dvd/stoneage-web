@@ -12,96 +12,124 @@ import (
 func TestJOTRoute(t *testing.T) {
 	for _, b := range []int{0, 1} {
 		for _, ai := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%d/resident=%t", b, ai), func(t *testing.T) {
-				w, db, g := setup(t)
-				c := newChar(t, db, "route", 3000, 85, 94)
-				if !ai {
-					w.Enter(c, &fakeClient{})
-				}
-				w.Do(func() {
-					e := w.players[int(c.ID)]
-					if ai {
-						if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-							t.Error(err)
-							return
-						}
-						w.EnableAIResidentExpeditions()
-						e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3000, 85, 94)
+			for _, stock := range []string{"single", "mixed", "empty", "full"} {
+				t.Run(fmt.Sprintf("%d/resident=%t/%s", b, ai, stock), func(t *testing.T) {
+					w, db, g := setup(t)
+					c := newChar(t, db, "route", 3000, 85, 94)
+					if !ai {
+						w.Enter(c, &fakeClient{})
 					}
-					w.Rules.EncounterRate = 0
-					e.char.Level, e.char.Gold = 95, 50000
-					e.char.HP, e.char.MP = w.maxHPMP(e)
-					if b == 1 {
-						e.setEventDone(2)
-					}
-					w.addItem(e.inv, w.newItem(g.Items[13063]))
-					w.itemsChanged(e)
-					before := e.pets.freeCount()
-					now := w.now()
-					w.now = func() time.Time { return now }
-					a, _ := w.jotEntry(e)
-					if a.Reason != "" {
-						t.Errorf("%s %v", a.Reason, g.Items[13063].Argument)
-						return
-					}
-					cmd := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: a.GoldBudget}
-					var task *playerAssistTask
-					if ai {
-						w.chooseResidentIntent(e)
-						bid := residentSelectedBid(e.aiActor.resident.intent)
-						if bid.Quest != a.ID || !w.runResidentScoredAction(e, bid) {
-							t.Errorf("resident selected %+v", bid)
-							return
-						}
-						task = e.assistTask
-					} else {
-						noMoney := cmd
-						noMoney.ConfirmGold = false
-						noItems := cmd
-						noItems.ConfirmItems = nil
-						for _, bad := range []proto.AssistTaskControl{noMoney, noItems} {
-							if _, result := w.startAssistTask(e, bad); e.assistTask != nil || e.char.Gold != 50000 || w.hasItem(e, 2552) {
-								t.Errorf("unconfirmed start %+v", result)
+					w.Do(func() {
+						e := w.players[int(c.ID)]
+						if ai {
+							if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+								t.Error(err)
 								return
 							}
+							w.EnableAIResidentExpeditions()
+							e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3000, 85, 94)
 						}
-						var res assistTaskResult
-						task, res = w.startAssistTask(e, cmd)
-						if task == nil {
-							t.Errorf("%+v", res)
+						w.Rules.EncounterRate = 0
+						e.char.Level, e.char.Gold = 95, 50000
+						e.char.HP, e.char.MP = w.maxHPMP(e)
+						if b == 1 {
+							e.setEventDone(2)
+						}
+						flights := 4 - 2*b
+						count := 0
+						if stock != "empty" {
+							w.addItem(e.inv, w.newItem(g.Items[13063]))
+							count++
+						}
+						if stock == "mixed" || stock == "full" {
+							n := 1
+							if stock == "full" {
+								n = flights
+							}
+							for range n {
+								w.addItem(e.inv, w.newItem(g.Items[13043]))
+								count++
+							}
+						}
+						w.itemsChanged(e)
+						before := e.pets.freeCount()
+						now := w.now()
+						w.now = func() time.Time { return now }
+						a, _ := w.jotEntry(e)
+						if a.Reason != "" || a.GoldBudget != (flights+1-count)*2000 {
+							t.Errorf("offer %+v", a)
 							return
 						}
-					}
-					resumed := false
-					for i := 0; i < 14000 && task.state == "running"; i++ {
-						now = now.Add(time.Second)
-						e.stepTokens = 2
-						w.advanceAssistTask(e, task)
+						cmd := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: a.GoldBudget}
+						var task *playerAssistTask
 						if ai {
-							w.stepResidentSharedAssist(e)
-						} else if !resumed && task.jot.buy {
-							w.finishPlayerAssistTask(e, "stopped", "中途停止")
-							entry, _ := w.jotEntry(e)
-							cmd.ConfirmItems, cmd.GoldLimit = entry.MaterialIDs, entry.GoldBudget
+							w.chooseResidentIntent(e)
+							bid := residentSelectedBid(e.aiActor.resident.intent)
+							if bid.Quest != a.ID || !w.runResidentScoredAction(e, bid) {
+								t.Errorf("resident selected %+v", bid)
+								return
+							}
+							task = e.assistTask
+						} else {
+							noMoney := cmd
+							noMoney.ConfirmGold = false
+							noItems := cmd
+							noItems.ConfirmItems = nil
+							badCommands := []proto.AssistTaskControl{noItems}
+							if a.GoldBudget > 0 {
+								badCommands = append(badCommands, noMoney)
+							}
+							if stock == "mixed" {
+								swap := cmd
+								swap.ConfirmItems = append([]int(nil), a.MaterialIDs...)
+								swap.ConfirmItems[1], swap.ConfirmItems[2] = swap.ConfirmItems[2], swap.ConfirmItems[1]
+								badCommands = append(badCommands, swap)
+							}
+							for _, bad := range badCommands {
+								if _, result := w.startAssistTask(e, bad); e.assistTask != nil || e.char.Gold != 50000 || w.hasItem(e, 2552) {
+									t.Errorf("unconfirmed start %+v", result)
+									return
+								}
+							}
 							var res assistTaskResult
 							task, res = w.startAssistTask(e, cmd)
 							if task == nil {
-								t.Errorf("resume %+v", res)
+								t.Errorf("%+v", res)
 								return
 							}
-							resumed = true
 						}
-					}
-					if task.state != "done" || e.pets.freeCount() != before-1 || e.char.Gold != 50000-a.GoldBudget || w.countItem(e, 13063) != 1 || w.hasItem(e, 2564) {
-						t.Errorf("%+v at %d %d,%d gold=%d %+v", task.result(), e.floor, e.x, e.y, e.char.Gold, task.jot)
+						resumed := false
+						for i := 0; i < 14000 && task.state == "running"; i++ {
+							now = now.Add(time.Second)
+							e.stepTokens = 2
+							w.advanceAssistTask(e, task)
+							if ai {
+								w.stepResidentSharedAssist(e)
+							} else if !resumed && task.jot.buy {
+								w.finishPlayerAssistTask(e, "stopped", "中途停止")
+								entry, _ := w.jotEntry(e)
+								cmd.ConfirmItems, cmd.GoldLimit = entry.MaterialIDs, entry.GoldBudget
+								var res assistTaskResult
+								task, res = w.startAssistTask(e, cmd)
+								if task == nil {
+									t.Errorf("resume %+v", res)
+									return
+								}
+								resumed = true
+							}
+						}
+						if task.state != "done" || e.pets.freeCount() != before-1 || e.char.Gold != 50000-a.GoldBudget || w.countItem(e, 13063)+w.countItem(e, 13043) != 1 || w.hasItem(e, 2564) {
+							t.Errorf("%+v at %d %d,%d gold=%d %+v", task.result(), e.floor, e.x, e.y, e.char.Gold, task.jot)
+						}
+					})
+					if !w.Flush(8*time.Second) || w.Panics() != 0 {
+						t.Error("world failed")
 					}
 				})
-				if !w.Flush(8*time.Second) || w.Panics() != 0 {
-					t.Error("world failed")
-				}
-			})
+			}
 		}
 	}
+
 }
 
 func TestJOTRestock(t *testing.T) {
@@ -272,4 +300,39 @@ func TestJOTReconnect(t *testing.T) {
 			return
 		}
 	}
+}
+
+func TestJOTMixedConsent(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jot-mixed", 3000, 85, 94)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 0
+		for range 5 {
+			w.addItem(e.inv, w.newItem(g.Items[13043]))
+		}
+		a, r := w.jotEntry(e)
+		if a.Reason != "" || a.GoldBudget != 0 || len(r.flights) != 4 || len(a.MaterialIDs) != 5 {
+			t.Errorf("offer %+v", a)
+			return
+		}
+		slot := w.addItem(e.inv, w.newItem(g.Items[1528]))
+		if a, _ := w.jotEntry(e); a.Reason == "" {
+			t.Error("cargo allowed on prepaid route")
+		}
+		e.inv[slot] = nil
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs})
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		if w.assistTaskCheckpoint(e, task) != nil {
+			t.Error("changed flight saved")
+		}
+		w.stepJOT(e, task)
+		if e.assistTask != nil || w.countItem(e, 13043) != 5 || w.countItem(e, 13063) != 1 || w.hasItem(e, 2552) {
+			t.Error("changed flight continued")
+		}
+	})
 }

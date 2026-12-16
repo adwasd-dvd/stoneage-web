@@ -639,7 +639,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		if a.ID != command.ID || a.Reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "请重新核对分线："+a.Reason)
 		}
-		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认任务石及羽毛消耗")
 		}
 		if a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
