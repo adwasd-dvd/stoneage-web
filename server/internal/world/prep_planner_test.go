@@ -1158,3 +1158,59 @@ func testResidentVillageCheckout(t *testing.T, mode string) {
 		}
 	})
 }
+
+// The feather bought for a fresh order can also unblock an older quest.
+func TestResidentVillageCheckoutCheckpoint(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, prog := ledgerResident(t, w, "on")
+		r := e.aiActor.resident
+		e.char.Level, e.char.Gold = 110, 100000
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2414])
+		e.setEventNow(2)
+		r.nextGearSupply = now.Add(time.Hour)
+		quest := &residentHeroIslandEntryScript
+		w.aiActors.scripts[quest.ID] = quest
+		run := w.newResidentScriptRun(e, quest, time.Minute)
+		run.activityID = "hero-island-entry"
+		cp := w.residentScriptCheckpoint(e, run, false)
+		if cp == nil {
+			t.Error("missing checkpoint")
+			return
+		}
+		r.scriptCheckpoint = cp
+		if reason, wait := w.residentCheckpointProblem(e, cp); !wait || reason != "" {
+			t.Errorf("checkpoint should be waiting for a feather: %q", reason)
+			return
+		}
+		prog.Floor, prog.Category = fishingVillage, "任务"
+		prog.Code = [][]string{{"delay", "5000"}, {"end"}}
+		prog.Contract = &activities.ScriptContract{Status: activities.ContractPending, Requires: activities.ContractRequires{Items: []activities.ContractItem{{Name: "feather:1000"}}}}
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: prog, anchor: activities.Point{91, 90}, trial: true}}}
+		if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: prog.ID}) || r.sharedAssist == nil {
+			t.Error("missing supply")
+			return
+		}
+		for i := 0; i < 900 && r.sharedAssist != nil; i++ {
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIResident(e)
+		}
+		if e.char.Gold != 92500 || r.scriptCheckpoint != cp || r.afterSupply == nil {
+			t.Error("missing paid order or saved quest")
+			return
+		}
+		if reason, wait := w.residentCheckpointProblem(e, cp); wait || reason != "" {
+			t.Errorf("checkpoint did not become ready: %q", reason)
+			return
+		}
+		w.aiActors.adaptiveTraining = true
+		*now = now.Add(time.Second)
+		w.stepAIResident(e)
+		if r.afterSupply != nil || r.script == nil || r.script.entryID != quest.ID || r.scriptCheckpoint != nil {
+			t.Errorf("wrong handoff: %s pending=%t saved=%t", e.aiActor.goal, r.afterSupply != nil, r.scriptCheckpoint != nil)
+		}
+	})
+}
