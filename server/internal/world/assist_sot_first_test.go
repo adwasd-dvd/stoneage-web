@@ -121,6 +121,10 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 					}
 					if floor != e.floor {
 						t.Logf("%d -> %d (%d,%d) branch C, stone %d", floor, e.floor, e.x, e.y, stone)
+						if floor == 1400 && e.floor == 10402 && (e.x != 25 || e.y != 19) {
+							t.Error("wrong well landing")
+							return false
+						}
 						if floor == 100 && e.floor == 10901 && (e.x != exit.ToX || e.y != exit.ToY) {
 							t.Error("wrong mine landing")
 							return false
@@ -155,7 +159,7 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 			t.Error("C2 exchange")
 			return
 		}
-		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk, sotNinthWalk, sotTenthWalk} {
+		for i, id := range []string{sotThirdWalk, sotFourthWalk, sotFifthWalk, sotSixthWalk, sotSeventhWalk, sotEighthWalk, sotNinthWalk, sotTenthWalk, sotEleventhWalk, sotTwelfthWalk} {
 			stone = 2577 + i
 			if !run(id) {
 				return
@@ -204,8 +208,8 @@ func checkSOTCrossing(t *testing.T, path string, alternate bool) {
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[int(c.ID)]
-		if !e.eventDone(17) || countItem(e, 2585) != 1 || countItem(e, 2584) != 0 || w.sotEntry(e).ID != sotPrefix+"C-11" {
-			t.Error("C10 progress lost on reconnect")
+		if !e.eventDone(17) || countItem(e, 2587) != 1 || countItem(e, 2586) != 0 || w.sotEntry(e).ID != sotPrefix+"C-13" {
+			t.Error("C12 progress lost on reconnect")
 		}
 	})
 	if w.Panics() != 0 {
@@ -240,7 +244,27 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 		walk := func(id string, stone, floor, x, y int) bool {
 			msg := w.assignResidentScript(e, id)
 			r := e.aiActor.resident
-			if r.script == nil {
+			if id == sotEleventhWalk {
+				task := e.assistTask
+				if task == nil || r.sharedAssist == nil {
+					t.Error(msg)
+					return false
+				}
+				landed := false
+				for i := 0; i < 4000 && task.state == "running"; i++ {
+					now = now.Add(300 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.advanceAssistTask(e, task)
+					w.stepResidentSharedAssist(e)
+					if e.floor == 10402 && e.x == 25 && e.y == 19 {
+						landed = true
+					}
+				}
+				if !landed || task.state != "done" {
+					t.Errorf("well at %d (%d,%d) %+v", e.floor, e.x, e.y, task.result())
+					return false
+				}
+			} else if r.script == nil {
 				t.Error(msg)
 				return false
 			}
@@ -308,6 +332,8 @@ func TestSOTResidentWalksFromFifth(t *testing.T) {
 			{sotEighthWalk, 8, 1200, 85, 96},
 			{sotNinthWalk, 9, 1300, 65, 27},
 			{sotTenthWalk, 10, 100, 442, 127},
+			{sotEleventhWalk, 11, 10402, 36, 6},
+			{sotTwelfthWalk, 12, 1400, 109, 81},
 		} {
 			stone := 2574 + leg.station
 			if !walk(leg.id, stone, leg.floor, leg.x, leg.y) {

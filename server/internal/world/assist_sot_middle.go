@@ -9,14 +9,16 @@ import (
 )
 
 const (
-	sotThirdWalk   = "s2-3bb8e4bc7e27-p230"
-	sotFourthWalk  = "sot-c3-to-c4"
-	sotFifthWalk   = "sot-c4-to-c5"
-	sotSixthWalk   = "sot-c5-to-c6"
-	sotSeventhWalk = "sot-c6-to-c7"
-	sotEighthWalk  = "sot-c7-to-c8"
-	sotNinthWalk   = "sot-c8-to-c9"
-	sotTenthWalk   = "sot-c9-to-c10"
+	sotThirdWalk    = "s2-3bb8e4bc7e27-p230"
+	sotFourthWalk   = "sot-c3-to-c4"
+	sotFifthWalk    = "sot-c4-to-c5"
+	sotSixthWalk    = "sot-c5-to-c6"
+	sotSeventhWalk  = "sot-c6-to-c7"
+	sotEighthWalk   = "sot-c7-to-c8"
+	sotNinthWalk    = "sot-c8-to-c9"
+	sotTenthWalk    = "sot-c9-to-c10"
+	sotEleventhWalk = "sot-c10-to-c11"
+	sotTwelfthWalk  = "sot-c11-to-c12"
 )
 
 // Keep the original outdoor start for C5. The cave return reverses the
@@ -42,6 +44,9 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 			Floor:   from.Floor, Anchor: from.Anchor, Entries: []activities.ScriptEntry{{Floor: from.Floor, Anchor: from.Anchor}},
 			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 环岛 SOT-C 步行段及原生出口", Requires: activities.ContractRequires{At: &from}, Produces: activities.ContractProduces{At: &to}},
 			Code:     [][]string{{"waitmap", strconv.Itoa(from.Floor), "3"}, {"set", "自动逃跑", "1"}},
+		}
+		if id == sotEleventhWalk {
+			p.Contract.Requires.Gates = []string{"水井的看守：LV>0"}
 		}
 		for _, pt := range path {
 			op := "walkpos"
@@ -128,6 +133,23 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	add(sotTenthWalk, "第九站到第十站入口", "从霍特尔村到盗贼面前。到达后刷新并确认第十站，才会说暗语进基地", place(1300, 65, 27), place(100, 442, 127), []point{
 		{43, 32, 0}, {26, 46, 0}, {24, 62, 0}, {23, 62, 100},
 		{608, 190, 0}, {578, 175, 0}, {548, 160, 0}, {514, 149, 0}, {479, 139, 0}, {450, 137, 0}, {436, 133, 0}, {436, 128, 0}, {442, 127, 0},
+	}, nil)
+	// Reverse the hideout, then join the original Katan approach. The
+	// well uses the same verified free WarpMan window as the merchant walk.
+	well := place(10402, 36, 6)
+	add(sotEleventhWalk, "第十站到第十一站", "从盗贼大本营出洞，步行至卡坦村，经水井看守免费进入迷幻洞窟", place(11104, 10, 41), well, []point{
+		{7, 3, 11103}, {19, 5, 0}, {30, 6, 0}, {36, 11, 0}, {34, 17, 0}, {15, 17, 0}, {8, 19, 0}, {8, 35, 0}, {11, 37, 11102},
+		{29, 45, 0}, {14, 36, 0}, {3, 12, 0}, {32, 7, 0}, {46, 7, 11101},
+		{51, 8, 0}, {31, 10, 0}, {27, 14, 0}, {21, 26, 0}, {16, 31, 0}, {3, 34, 0}, {3, 58, 0}, {19, 59, 0}, {33, 55, 0}, {33, 28, 100},
+		{436, 128, 0}, {436, 133, 0}, {450, 137, 0}, {479, 139, 0}, {514, 149, 0}, {548, 160, 0}, {524, 191, 0},
+		{476, 191, 0}, {440, 191, 0}, {404, 193, 0}, {362, 193, 0}, {320, 193, 0}, {280, 191, 0}, {261, 181, 0}, {259, 170, 1400},
+		{72, 110, 0}, {74, 104, 0}, {78, 100, 0}, {88, 100, 0}, {98, 97, 0}, {99, 97, 0},
+	}, [][]string{{"talk", "100", "97"}, {"button", "左键"}, {"waitmap", "10402", "3"}, {"walkpos", "25", "18"}, {"walkpos", "29", "9"}, {"walkpos", "36", "6"}, {"end"}})
+	add(sotTwelfthWalk, "第十一站到第十二站", "从迷幻洞窟经商人所在层返回卡坦村", well, place(1400, 109, 81), []point{
+		{31, 8, 0}, {25, 19, 0}, {17, 23, 0}, {15, 29, 0}, {16, 35, 10407},
+		{15, 30, 0}, {23, 21, 0}, {32, 22, 0}, {44, 16, 10408},
+		{25, 23, 0}, {32, 36, 0}, {39, 40, 0}, {42, 40, 1400},
+		{79, 73, 0}, {91, 77, 0}, {98, 81, 0}, {109, 81, 0},
 	}, nil)
 	return programs
 }
