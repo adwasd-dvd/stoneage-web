@@ -491,7 +491,7 @@ func TestQuestChainCrystalDelivery(t *testing.T) {
 	})
 	giveItem(w, id, 19292)
 	giveItem(w, id, 3900)
-	// Roll the native encounters and drops, bypassing travel and combat.
+	// Select a drop-bearing enemy per area and resolve combat without travel.
 	for i := range 4 {
 		if i == 3 {
 			msgs := talkThrough(w, cl, id, pillar)
@@ -521,7 +521,20 @@ func TestQuestChainCrystalDelivery(t *testing.T) {
 					}
 					f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
 					if slices.Contains(f.Drops, 19305+i) {
-						w.giveDrops(e, f.Drops, area)
+						b := battle.New(rng)
+						player := w.playerFighter(e, 0)
+						player.Atk, player.Quick = 10000, 1000
+						player.HP, player.MaxHP = 10000, 10000
+						b.Add(player)
+						b.Add(f)
+						for turn := 0; turn < 10 && f.HP > 0; turn++ {
+							b.Resolve(map[int]battle.Command{player.Slot: {Kind: battle.Attack, Target: f.Slot}})
+						}
+						if f.HP > 0 || f.KilledBy != player.Slot || !slices.Contains(player.Loot, 19305+i) {
+							t.Errorf("enemy %d: hp=%d killer=%d loot=%v", spec.Enemy.ID, f.HP, f.KilledBy, player.Loot)
+							return
+						}
+						w.giveDrops(e, player.Loot, area)
 						return
 					}
 				}
