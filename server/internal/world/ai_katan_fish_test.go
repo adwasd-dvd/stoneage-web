@@ -81,8 +81,8 @@ func TestKatanFishResident(t *testing.T) {
 			if k == nil || k.temp != tc.temp || score <= 0 {
 				t.Fatalf("choice=%s score=%v", p.ID, score)
 			}
-			// A name alone is not a match. Conversely a renamed match in
-			// storage or the active slot must suppress duplicate hunting.
+			// An unknown owner in storage or a matching carried fish blocks
+			// capture. A name alone is not a species match.
 			e.pets.Pets[2] = &Pet{TempNo: tc.temp, Owner: e.char.ID, Level: 25, HP: 10}
 			if !w.residentPetSaleProtected(e, 2) || w.residentFusionSpare(e, 2) {
 				t.Fatal("eligible fish offered for disposal")
@@ -95,7 +95,7 @@ func TestKatanFishResident(t *testing.T) {
 			spare := &Pet{TempNo: tc.temp, Level: 25, FreeName: "留用"}
 			e.pets.Pool = append(e.pets.Pool, spare)
 			if w.katanTarget(e, p) != nil {
-				t.Error("stored target ignored")
+				t.Error("unknown owner in storage ignored")
 			}
 			spare.EventPet = true
 			if w.katanTarget(e, p) == nil {
