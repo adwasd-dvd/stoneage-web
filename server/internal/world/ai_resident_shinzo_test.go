@@ -70,7 +70,7 @@ func TestResidentShinzo(t *testing.T) {
 		e.setEventNow(2)
 		w.addItem(e.inv, w.newItem(w.game.Items[2414]))
 		offer := w.playerFeatherOffer(e, 5000)
-		cost = offer.good.price
+		cost = offer.good.price + w.playerFeatherOffer(e, 2000).good.price
 		if cost <= 0 {
 			t.Error("no offer")
 			return
@@ -148,6 +148,15 @@ func TestResidentShinzo(t *testing.T) {
 		t.Fatal("repeat purchase allowed")
 	}
 	e.inv[slot] = held
+	backSlot, back := next.playerHeldFeather(e, 2000)
+	if back == nil {
+		t.Fatal("return feather missing after rejoin")
+	}
+	e.inv[backSlot] = nil
+	if next.shinzoLeg(e) != "" {
+		t.Fatal("repeat return purchase allowed")
+	}
+	e.inv[backSlot] = back
 	var fought bool
 	expected := gold - cost
 	for range 3000 {
@@ -177,8 +186,37 @@ func TestResidentShinzo(t *testing.T) {
 			t.Fatal("double charged")
 		}
 	}
-	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != "" {
-		t.Errorf("incomplete at %d %d,%d fought=%v", e.floor, e.x, e.y, fought)
+	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != shinzoGrandma {
+		t.Fatalf("incomplete at %d %d,%d fought=%v slots=%d pets=%d remaining=%s", e.floor, e.x, e.y, fought, next.freeBagSlots(e), e.pets.freeCount(), e.aiActor.resident.shinzoFareUntil.Sub(now))
+	}
+	saved := e.pets.Pets
+	for i := range e.pets.Pets {
+		e.pets.Pets[i] = &Pet{TempNo: 1}
+	}
+	if next.shinzoLeg(e) != "" {
+		t.Fatal("full pets allowed")
+	}
+	e.pets.Pets = saved
+	inv := *e.inv
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if e.inv[i] == nil {
+			e.inv[i] = next.newItem(next.game.Items[13043])
+		}
+	}
+	if next.shinzoLeg(e) != "" {
+		t.Fatal("full bag allowed")
+	}
+	*e.inv = inv
+	for range 600 {
+		if e.eventDone(70) {
+			break
+		}
+		if !advance(next) {
+			return
+		}
+	}
+	if e.floor != 2000 || !e.eventDone(70) || !hasShinzoMarefia(e) || next.countItem(e, 19624) != 1 || e.char.Gold != expected || next.shinzoLeg(e) != "" {
+		t.Fatalf("claim failed %d (%d,%d) done=%v gold=%d expected=%d", e.floor, e.x, e.y, e.eventDone(70), e.char.Gold, expected)
 	}
 }
 

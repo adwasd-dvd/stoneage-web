@@ -29,17 +29,26 @@ var shinzoContacts = map[int]shinzoContact{
 	30607: {7, 9, "里昂蛙王", "ExChangeMan", "file:add80/king/event69_6", "0077146df89354be60c292f08f90f66d75ab5810ad4de75b8eedd70104702d85"},
 }
 
+var shinzoGrandmaContact = shinzoContact{49, 47, "愿藏的祖母", "ExChangeMan", "file:king/event69_7", "0f764c3dbb66d228718f1172a96b018f4099f25a3b728bf47cd4e5c1f6c55dd3"}
+
 func (w *World) shinzoNPC(floor int) *entity {
 	c, ok := shinzoContacts[floor]
 	if !ok {
 		return nil
 	}
+	return w.shinzoContactAt(floor, c)
+}
+
+func (w *World) shinzoContactAt(floor int, c shinzoContact) *entity {
 	var found *entity
 	for _, n := range w.floors[floor] {
 		if n.npc == nil || n.hidden() || n.x != c.x || n.y != c.y {
 			continue
 		}
-		if found != nil || n.name != c.name || n.npc.Function != c.fn || !slices.Contains(n.npc.Args, c.file) || fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != c.hash {
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
+		// The older NPC file differs only in four necklace messages.
+		oldText := c == shinzoGrandmaContact && hash == "a8f0fead6071585bbc868c34c6cde5892532c73d323f5eed003d354abbb95009"
+		if found != nil || n.name != c.name || n.npc.Function != c.fn || !slices.Contains(n.npc.Args, c.file) || hash != c.hash && !oldText {
 			return nil
 		}
 		found = n
@@ -73,6 +82,17 @@ func (w *World) shinzoLeg(e *entity) string {
 		if w.hasItem(e, 19621) || w.hasItem(e, 19622) || w.hasItem(e, 19623) {
 			return ""
 		}
+		if e.floor == 5000 || e.floor == fishingVillage {
+			if !w.shinzoGrandmaReady(e) {
+				return ""
+			}
+			if e.floor == 5000 {
+				if _, held := w.playerHeldFeather(e, fishingVillage); held == nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) || noWarpFloors[e.floor] {
+					return ""
+				}
+			}
+			return shinzoGrandma
+		}
 		if e.floor == 30602 || e.floor == 30601 || e.floor == 30606 || e.floor == 30600 ||
 			e.floor == 300 && e.x >= 260 && e.x <= 295 && e.y >= 282 && e.y <= 420 {
 			return shinzoExit
@@ -99,19 +119,26 @@ func (w *World) shinzoLeg(e *entity) string {
 		if d.script == nil || len(d.script.Steps) == 0 || d.floor != 5000 || playerTrainingFeather(e, d) != 5000 {
 			return ""
 		}
-		if _, item := w.playerHeldFeather(e, 5000); item == nil {
-			// An active quest without a ticket may be a return after a paid
-			// crossing. Only a fresh acceptance can authorize a new purchase.
+		if e.pets.freeCount() == 0 || hasShinzoMarefia(e) || w.hasItem(e, 19624) || w.shinzoContactAt(2000, shinzoGrandmaContact) == nil || residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+			return ""
+		}
+		slots, budget := w.freeBagSlots(e), w.residentDiscretionaryGold(e)
+		for _, target := range []int{fishingVillage, 5000} {
+			if _, held := w.playerHeldFeather(e, target); held != nil {
+				continue
+			}
 			if active && !w.now().Before(r.shinzoFareUntil) {
 				return ""
 			}
-			offer := w.playerFeatherOffer(e, 5000)
-			if w.freeBagSlots(e) == 0 || offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+			offer := w.playerFeatherOffer(e, target)
+			if offer.shop == nil || slots < 1 || offer.good.price > budget {
 				return ""
 			}
+			slots--
+			budget -= offer.good.price
 		}
 		// Do not spend a ticket on a missing route or an unsafe solo fight.
-		for _, key := range []string{shinzoStart, shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade, shinzoExit} {
+		for _, key := range []string{shinzoStart, shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade, shinzoExit, shinzoGrandma} {
 			if !w.residentSharedAssistProgram(w.importedAssistRoutes[key].program) {
 				return ""
 			}
@@ -198,7 +225,36 @@ func (w *World) stepShinzo(e *entity) bool {
 
 func (w *World) advanceShinzo(e *entity, id string) bool {
 	d := w.importedAssistRoutes[id]
+	if id == shinzoGrandma && e.floor == 5000 {
+		slot, item := w.playerHeldFeather(e, fishingVillage)
+		if item == nil || w.shinzoLeg(e) != id {
+			return false
+		}
+		w.useWarp(e, slot, w.itemDef(item))
+		if e.floor != fishingVillage {
+			return false
+		}
+		w.saveAIActor(e)
+		return true
+	}
 	if id == shinzoFlight {
+		if _, held := w.playerHeldFeather(e, fishingVillage); held == nil {
+			if w.shinzoLeg(e) != id {
+				return false
+			}
+			offer := w.playerFeatherOffer(e, fishingVillage)
+			goal := residentCounter(offer.shop)
+			if !goal.reached(e.x, e.y) {
+				x, y := e.x, e.y
+				w.walkAIResident(e, goal)
+				return x != e.x || y != e.y
+			}
+			if !w.buyActivityShopItem(e, offer) {
+				return false
+			}
+			w.saveAIActor(e)
+			return true
+		}
 		e.aiActor.resident.shinzoFareUntil = time.Time{}
 		return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil)
 	}
@@ -207,6 +263,9 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 	}
 	if e.floor == d.floor || e.floor == 30607 && w.hasItem(e, 19622) {
 		n := w.shinzoNPC(e.floor)
+		if id == shinzoGrandma {
+			n = w.shinzoContactAt(fishingVillage, shinzoGrandmaContact)
+		}
 		if n == nil {
 			return false
 		}
@@ -243,7 +302,13 @@ func (w *World) talkShinzo(e, n *entity) bool {
 	step := activities.Step{DialogueType: "exchange", Target: activities.Route{Action: "exchange"}}
 	switch floor {
 	case 2000:
-		step.DialogueType, step.DialogueEvent = "request", 69
+		if finishing {
+			if !w.shinzoGrandmaReady(e) || n != w.shinzoContactAt(fishingVillage, shinzoGrandmaContact) {
+				return false
+			}
+		} else {
+			step.DialogueType, step.DialogueEvent = "request", 69
+		}
 	case 30602:
 		if w.hasItem(e, 19623) {
 			step.DialogueType, step.DialogueEvent = "request", 70
@@ -283,6 +348,13 @@ func (w *World) talkShinzo(e, n *entity) bool {
 	if floor == 30605 {
 		return e.fight != nil
 	}
+	if floor == 2000 && finishing {
+		if !e.eventDone(70) || !w.hasItem(e, 19624) || !hasShinzoMarefia(e) {
+			return false
+		}
+		w.saveAIActor(e)
+		return true
+	}
 	if floor == 2000 && e.eventNow(69) {
 		e.aiActor.resident.shinzoFareUntil = w.now().Add(time.Minute)
 		w.saveAIActor(e)
@@ -296,4 +368,14 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		return true
 	}
 	return false
+}
+
+func hasShinzoMarefia(e *entity) bool {
+	return slices.ContainsFunc(e.pets.Pets[:], func(p *Pet) bool { return p != nil && p.TempNo == 718 })
+}
+
+func (w *World) shinzoGrandmaReady(e *entity) bool {
+	return e.eventDone(4) && e.eventDone(69) && e.eventNow(70) && !e.eventDone(70) &&
+		e.pets.freeCount() > 0 && w.freeBagSlots(e) > 0 && !hasShinzoMarefia(e) && !w.hasItem(e, 19624) &&
+		w.residentSharedAssistProgram(w.importedAssistRoutes[shinzoGrandma].program) && w.shinzoContactAt(fishingVillage, shinzoGrandmaContact) != nil
 }

@@ -95,6 +95,7 @@ func TestShinzoJourney(t *testing.T) {
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
 			if e.inv[i] == nil {
 				e.inv[i] = w.newItem(w.game.Items[13045])
+				w.addItem(e.inv, w.newItem(w.playerFeatherOffer(e, 2000).good.def))
 				return
 			}
 		}
@@ -225,6 +226,62 @@ func TestShinzoJourney(t *testing.T) {
 	})
 	panel(shinzoExit, "祖母")
 	walk(shinzoExit, 5000, 45, 41)
+	gold = 50000
+	w.Do(func() { w.players[id].char.Gold = gold })
+	panel(shinzoGrandma, "使用渔村羽毛")
+	entry := gapEntry(t, w, cl, id, shinzoGrandma)
+	if !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return g.Kind == "return_hub" }) {
+		t.Fatalf("no return action: %s %+v", entry.Reason, entry.Gaps)
+	}
+	plan := func(action, key string) *proto.AssistPlanResult {
+		cl.take()
+		w.AssistPlan(id, proto.AssistPlanReq{Parts: []string{shinzoGrandma}, Action: action, PlanID: key})
+		r, ok := find[*proto.AssistPlanResult](cl.take())
+		if !ok || r.Gap != "" {
+			t.Fatalf("hub %s: %+v", action, r)
+		}
+		return r
+	}
+	quote := plan("hub", "").Preview
+	if !strings.Contains(quote.Title, "祖母") || quote.GoldBudget != 0 || quote.Ticket == "" {
+		t.Fatalf("quote %+v", quote)
+	}
+	w.Do(func() {
+		if w.players[id].char.Gold != gold {
+			t.Error("preview spent money")
+		}
+	})
+	if !plan("confirm-hub", quote.ID).Started {
+		t.Fatal("no return")
+	}
+	gold -= quote.GoldBudget
+	w.Do(func() {
+		e := w.players[id]
+		clock := w.now
+		now := clock()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		for i := 0; i < 400 && e.assistTask != nil; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if e.char.Gold != gold || e.floor != 2000 || e.assistTask != nil || e.eventDone(70) {
+			t.Errorf("return %d %d", e.floor, e.char.Gold)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	walk(shinzoGrandma, 2000, 48, 48)
+	talk("event69_7", 2000, 49, 47)
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventDone(70) || !hasShinzoMarefia(e) || w.countItem(e, 19624) != 1 {
+			t.Error("missing quest rewards")
+		}
+	})
+	panel(shinzoGrandma, "已完成领取")
 }
 
 // A helper may be left in the original room, or travel with the winner.
