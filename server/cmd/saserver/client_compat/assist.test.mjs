@@ -3467,7 +3467,7 @@ test("Jan family separates battle, hand-ins and optional return fare from the pa
   const rows = [id, "s2-9b69bcbb7767"].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" }));
   const group = taskChoices(rows).find(g => g.title === "强恩一族");
   assert.equal(group.target, id);
-  assert.match(group.hint, /挑战山贼三人组/);
+  assert.match(group.hint, /挑战山贼三人组.*奇喀喀村集体羽毛/);
   assert.equal(group.choices.get(rows[1].id), "带路");
   const { assist } = harness();
   const sent = [];
@@ -3487,6 +3487,11 @@ test("Jan family separates battle, hand-ins and optional return fare from the pa
   assert.equal(sent.at(-1).goldLimit, 2000);
   assert.ok(sent.at(-1).confirmTicket);
   assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
+  accepted = 1;
+  assist.startNative({ id, native: true, materialIDs: [13046, 2488], materials: ["奇喀喀村集体羽毛", "给双亲的信"] });
+  assert.match(prompts.at(-1), /集体羽毛/);
+  assert.deepEqual(sent.at(-1).confirmItems, [13046, 2488]);
+  assert.ok(!sent.at(-1).confirmTicket && !sent.at(-1).goldLimit);
   accepted = 1;
   assist.startNative({ id, native: true, materialIDs: [2488], materials: ["给双亲的信"] });
   assert.doesNotMatch(prompts.at(-1), /山贼|羽毛|发饰/);

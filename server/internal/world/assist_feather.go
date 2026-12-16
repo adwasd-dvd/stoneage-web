@@ -92,3 +92,18 @@ func (w *World) usePlayerTrainingFeather(e *entity, task *playerAssistTask, step
 	w.itemsChanged(e)
 	task.sendStatus(e, "running", fmt.Sprintf("已购买一件精灵的羽毛 · %d 石币", offer.good.price), false)
 }
+
+// For solo quests with one return flight, prefer the single ticket even
+// when the party ticket is earlier in the bag. Callers check the landing.
+func preferredQuestFeather(e *entity, singleID, groupID int) int {
+	group := -1
+	for i, it := range e.inv[data.EquipSlots:] {
+		if it != nil && it.ID == singleID {
+			return i + data.EquipSlots
+		}
+		if it != nil && it.ID == groupID && group < 0 {
+			group = i + data.EquipSlots
+		}
+	}
+	return group
+}

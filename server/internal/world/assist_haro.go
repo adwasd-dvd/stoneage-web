@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"sa/server/internal/activities"
-	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -39,16 +38,7 @@ var haroAscent = map[int]activities.Route{
 func haroInVillage(e *entity) bool { return e.floor == 3100 || e.floor == 3110 }
 
 func (w *World) haroFeather(e *entity) int {
-	group := -1
-	for i, it := range e.inv[data.EquipSlots:] {
-		if it != nil && it.ID == 13069 {
-			return i + data.EquipSlots
-		}
-		if it != nil && it.ID == 13049 && group < 0 {
-			group = i + data.EquipSlots
-		}
-	}
-	return group
+	return preferredQuestFeather(e, 13069, 13049)
 }
 
 // Only the single ticket is sold by the approved 2000-stone offer.

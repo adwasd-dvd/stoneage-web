@@ -84,12 +84,14 @@ func (w *World) janNPC(i int) *entity {
 }
 
 func janFeather(e *entity) int {
-	for i, it := range e.inv[data.EquipSlots:] {
-		if it != nil && it.ID == 13066 {
-			return data.EquipSlots + i
-		}
+	return preferredQuestFeather(e, 13066, 13046)
+}
+
+func janTicket(e *entity) int {
+	if slot := janFeather(e); slot >= 0 {
+		return e.inv[slot].ID
 	}
-	return -1
+	return 13066
 }
 
 func (w *World) janProgress(e *entity) (janPhase, string) {
@@ -158,7 +160,7 @@ func (w *World) janProgress(e *entity) (janPhase, string) {
 	}
 	if p < janFinish && janFeather(e) < 0 {
 		if !village {
-			return 0, "请准备奇喀喀村单人羽毛"
+			return 0, "请准备奇喀喀村单人或集体羽毛"
 		}
 		if e.char.Gold < janFare {
 			return 0, "请备好购买单人羽毛的 2000 石币"
@@ -174,7 +176,7 @@ func (w *World) janProgress(e *entity) (janPhase, string) {
 func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
 	p, why := w.janProgress(e)
 	a := proto.AssistScript{ID: janID, Title: "强恩一族", Folder: "版本任务 › 1.82", Category: "任务", Native: true, Reason: why,
-		Purpose: "单人从奇喀喀村出发，三道口令后挑战山贼三人组。备好战宠，预留三格。", Steps: []string{"向吉德的朋友取花，找吉德和儿子", "走过三道口令，挑战山贼三人组", "向强恩夫妻问话，送发饰，转告决定，领取随机奖励", "取信，使用奇喀喀单人羽毛回村交信，领取卡娜的木笛"}}
+		Purpose: "单人从奇喀喀村出发，三道口令后挑战山贼三人组。备好战宠，预留三格。", Steps: []string{"向吉德的朋友取花，找吉德和儿子", "走过三道口令，挑战山贼三人组", "向强恩夫妻问话，送发饰，转告决定，领取随机奖励", "取信，使用奇喀喀羽毛回村交信，领取卡娜的木笛"}}
 	if why != "" {
 		return a, p
 	}
@@ -189,7 +191,11 @@ func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
 		add(2487, "将「母亲的发饰」1 件交给沙拉")
 	}
 	if p < janFinish {
-		add(13066, "使用奇喀喀村单人羽毛 1 根")
+		if janTicket(e) == 13046 {
+			add(13046, "使用奇喀喀村集体羽毛 1 根")
+		} else {
+			add(13066, "使用奇喀喀村单人羽毛 1 根")
+		}
 		if janFeather(e) < 0 {
 			a.Ticket = "奇喀喀村单人羽毛"
 			a.GoldBudget = janFare
@@ -273,8 +279,17 @@ func (w *World) stepJan(e *entity, t *playerAssistTask) {
 	}
 	t.sendStatus(e, "running", [...]string{"", "向吉德的朋友取花", "交花给吉德", "向儿子取发饰", "上山过三关，挑战山贼后找强恩", "询问妻子，找沙拉送发饰", "向强恩转告决定", "再找妻子、沙拉，领取回信", "使用羽毛回村", "向吉德交信"}[p], false)
 	if p < janFinish {
-		d := w.game.Items[13066]
-		if d == nil || d.UseFunc != "ITEM_useWarp" || strings.Join(strings.Fields(d.Argument), " ") != "0 3400 63 48" {
+		id := janTicket(e)
+		if countIntValue(t.start.ConfirmItems, id) != 1 {
+			stop("返程羽毛已改变，请重新确认")
+			return
+		}
+		want := "0 3400 63 48"
+		if id == 13046 {
+			want = "1 3400 63 48"
+		}
+		d := w.game.Items[id]
+		if d == nil || d.UseFunc != "ITEM_useWarp" || strings.Join(strings.Fields(d.Argument), " ") != want {
 			stop("返程羽毛已变化")
 			return
 		}

@@ -139,7 +139,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.jan != nil:
 		entry, phase := w.janEntry(e)
-		if phase != task.jan.phase || entry.GoldBudget > task.goldRemaining || entry.Reason != "" {
+		if phase != task.jan.phase || entry.GoldBudget > task.goldRemaining || entry.Reason != "" || phase < janFinish && countIntValue(task.start.ConfirmItems, janTicket(e)) != 1 {
 			return nil
 		}
 		step, stepTitle = int(phase), task.detail
@@ -458,8 +458,8 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == janID || cp.Assist.Command.ID == janID {
-		phase, _ := w.janProgress(e)
-		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) {
+		entry, phase := w.janEntry(e)
+		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) || !sameIntSet(cp.Assist.Command.ConfirmItems, entry.MaterialIDs) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "强恩任务或持有物已改变，请重新确认"})
 			return
