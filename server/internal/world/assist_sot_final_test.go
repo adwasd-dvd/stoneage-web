@@ -261,6 +261,10 @@ func TestSOTDFinalGuards(t *testing.T) {
 	})
 	w.Do(func() {
 		e := arrivalHunter(t, w, arrivalTarget{floor: 2000, x: 65, y: 58})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.addItem(e.inv, w.newItem(g.Items[2586]))
 		w.itemsChanged(e)
@@ -271,7 +275,7 @@ func TestSOTDFinalGuards(t *testing.T) {
 		}
 		e.char.Gold++
 		if w.sotReturnEntry(e).ID != sotMarinaFinalBuy {
-			t.Error("no shop")
+			t.Errorf("no shop, spendable %d route %s", w.residentDiscretionaryGold(e), w.sotFinalWalk(e, 12).ID)
 			return
 		}
 		for _, other := range []string{sotSaFinalBuy, sotPrizeBuy, sotMarinaPurchase} {
