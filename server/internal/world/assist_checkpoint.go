@@ -50,7 +50,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	case id == radishID:
 		stepTitle = task.detail
 		if task.radishPicked {
-			step = 3
+			step, stepTitle = 3, radishReturnTitle
 		} else if w.hasItem(e, gardenerShovel) {
 			step = 2
 		}
@@ -251,7 +251,11 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		return
 	}
 	e.assistOffer = cp
-	detail := cp.prompt()
+	view := *cp
+	if view.Program == radishID && view.Step == 3 {
+		view.StepTitle = radishReturnTitle
+	}
+	detail := view.prompt()
 	if cp.stalled() {
 		detail += fmt.Sprintf("（已连续中断 %d 次没有进展）", cp.Interruptions)
 	}

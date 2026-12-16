@@ -105,7 +105,7 @@ func TestEdenRadish(t *testing.T) {
 							w.stepResidentSharedAssist(e)
 						} else if !resumed && task.radishPicked {
 							cp := w.assistTaskCheckpoint(e, task)
-							if cp == nil || cp.Step != 3 {
+							if cp == nil || cp.Step != 3 || cp.StepTitle != radishReturnTitle {
 								t.Error("return checkpoint missing")
 								return
 							}
@@ -128,7 +128,7 @@ func TestEdenRadish(t *testing.T) {
 								e.floor = 7000
 								e.party = nil
 							}
-							if row := w.radishEntry(e); !strings.Contains(row.Reason, "断点栏点「继续」") || !strings.Contains(row.Progress, "返程") {
+							if row := w.radishEntry(e); !strings.Contains(row.Purpose, "保留背包中的白萝卜") || strings.Contains(row.Purpose, "再挖") || !strings.Contains(row.Reason, "断点栏点「继续」") || !strings.Contains(row.Progress, "返程") {
 								t.Errorf("return checkpoint: %+v", row)
 							}
 							if normal, _ := w.startAssistTask(e, cmd); normal != nil || e.assistOffer != cp {
@@ -595,6 +595,12 @@ func TestEdenRadishCatalogSpace(t *testing.T) {
 		e.setEventDone(81)
 		e.setEventNow(82)
 		e.setEventNow(83)
+		e.assistOffer = &scriptCheckpoint{Program: radishID, Step: 3}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19702])
+		if row := w.radishEntry(e); strings.Contains(row.Purpose, "再挖") || !strings.Contains(row.Purpose, "保留背包中的白萝卜") || !strings.Contains(row.Reason, "继续") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
+			t.Error("ordinary carrot must stay until the return trip ends")
+		}
+		e.assistOffer = nil
 		for i := data.EquipSlots; i < len(e.inv)-1; i++ {
 			e.inv[i] = w.newItem(g.Items[12093])
 		}
