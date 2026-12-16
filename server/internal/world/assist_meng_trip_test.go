@@ -343,38 +343,51 @@ func TestMengProtectCargo(t *testing.T) {
 }
 
 func TestMengPausedMoveCannotAddFlight(t *testing.T) {
-	w, db, _ := setup(t)
-	gemLibrary(t, w)
-	c := newChar(t, db, "paused", 1400, 71, 77)
-	id := int(c.ID)
-	w.Enter(c, &fakeClient{})
-	exChar(w, id, func(e *entity) {
-		e.char.Level = 30
-		e.setEventDone(4)
-		for i := 9; i <= 11; i++ {
-			e.setEventNow(i)
+	for _, spent := range []bool{false, true} {
+		w, db, _ := setup(t)
+		gemLibrary(t, w)
+		c := newChar(t, db, "paused", 1400, 71, 77)
+		id := int(c.ID)
+		w.Enter(c, &fakeClient{})
+		exChar(w, id, func(e *entity) {
+			e.char.Level = 30
+			e.setEventDone(4)
+			for i := 9; i <= 11; i++ {
+				e.setEventNow(i)
+			}
+			for _, v := range []int{2419, 2420, 13062, 13070, 13052} {
+				w.addItem(e.inv, w.newItem(w.game.Items[v]))
+			}
+			if spent {
+				w.placeOnFloor(e, 11107, 24, 7, 0)
+				w.addItem(e.inv, w.newItem(w.game.Items[13070]))
+			}
+			if !mengStart(t, w, e) {
+				return
+			}
+			task := e.assistTask
+			if spent {
+				w.stepMeng(e, task)
+				if e.floor != 1400 || w.countItem(e, 13070) != 1 {
+					t.Error("first flight")
+					return
+				}
+			}
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "暂停")
+			if task.state != "paused" || w.assistTaskCheckpoint(e, task) == nil {
+				t.Error("valid paused route")
+				return
+			}
+			w.placeOnFloor(e, 100, 260, 176, 0)
+			if a := w.mengEntry(e); a.Reason != "" || len(a.MaterialIDs) != 5 || a.MaterialIDs[0] != 13070 {
+				t.Error("expected extra flight", a.Reason)
+			}
+			if w.assistTaskCheckpoint(e, task) != nil || !w.hasItem(e, 13070) {
+				t.Error("checkpoint expanded consent")
+			}
+		})
+		if w.Panics() != 0 {
+			t.Fatal("panic")
 		}
-		for _, v := range []int{2419, 2420, 13062, 13070, 13052} {
-			w.addItem(e.inv, w.newItem(w.game.Items[v]))
-		}
-		if !mengStart(t, w, e) {
-			return
-		}
-		task := e.assistTask
-		w.pausePlayerAssistTaskFor(e, assistReasonPath, "暂停")
-		if task.state != "paused" || w.assistTaskCheckpoint(e, task) == nil {
-			t.Error("valid paused route")
-			return
-		}
-		w.placeOnFloor(e, 100, 260, 176, 0)
-		if a := w.mengEntry(e); a.Reason != "" || len(a.MaterialIDs) != 5 || a.MaterialIDs[0] != 13070 {
-			t.Error("expected extra flight", a.Reason)
-		}
-		if w.assistTaskCheckpoint(e, task) != nil || !w.hasItem(e, 13070) {
-			t.Error("checkpoint expanded consent")
-		}
-	})
-	if w.Panics() != 0 {
-		t.Fatal("panic")
 	}
 }
