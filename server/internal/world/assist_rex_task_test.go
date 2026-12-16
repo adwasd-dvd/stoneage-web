@@ -480,6 +480,11 @@ func TestRexWinWithoutDeed(t *testing.T) {
 				return
 			}
 			rexBattle(w, e)
+			if !w.battleScreenOpen(e) {
+				t.Error("missing settlement screen")
+				return
+			}
+			w.battleDone(e, e.battleScreenSeq)
 			w.advanceAssistTask(e, task)
 			if task.state == "running" || w.hasItem(e, 2533) || w.hasItem(e, 2535) || e.eventDone(27) || !e.eventNow(27) {
 				t.Errorf("missing drop %+v", task.result())
