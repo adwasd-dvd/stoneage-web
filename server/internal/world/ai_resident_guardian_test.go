@@ -105,6 +105,15 @@ func TestResidentGuardianEncounter(t *testing.T) {
 					ft.b.F[third.Slot] = third
 				}
 				f.HP = f.MaxHP
+				old := w.Rules.NoEscapeFloors
+				w.Rules.NoEscapeFloors = []int{floor}
+				w.aiBattleCommands(e)
+				if w.residentGuardianTarget(e, ft) >= 0 || ft.cmd == nil || ft.cmd.Kind == battle.Escape {
+					t.Error("no-escape floor intercepted")
+					return
+				}
+				w.Rules.NoEscapeFloors = old
+				ft.cmd, ft.petCmd = nil, nil
 				w.aiBattleCommands(e)
 				if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 					t.Errorf("unsafe pack player=%+v pet=%+v", ft.cmd, ft.petCmd)

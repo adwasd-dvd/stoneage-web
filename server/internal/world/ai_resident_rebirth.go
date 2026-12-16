@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"sa/server/internal/activities"
@@ -249,6 +250,9 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		return false
 	}
 	if seeking && w.guardianAvailableHere(e) {
+		if slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+			return false
+		}
 		// Guard orders are unreliable below the battle loyalty threshold.
 		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < 80 {
 			return false
@@ -310,7 +314,7 @@ func (w *World) guardianAvailableHere(e *entity) bool {
 // An incidental encounter while walking onto a capture floor can still
 // carry the travel goal. Only the missing guardian overrides that escape.
 func (w *World) residentGuardianTarget(e *entity, ft *fight) int {
-	if e.floor < 32001 || e.floor >= spiritKingFloor || e.party != nil || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
+	if e.floor < 32001 || e.floor >= spiritKingFloor || slices.Contains(w.Rules.NoEscapeFloors, e.floor) || e.party != nil || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
 		len(ft.room.members) != 1 || e.aiActor.resident.script != nil || e.aiActor.resident.sharedAssist != nil || e.aiActor.resident.returning || !w.residentSeeksRebirthGuardian(e) || !w.guardianAvailableHere(e) {
 		return -1
 	}
