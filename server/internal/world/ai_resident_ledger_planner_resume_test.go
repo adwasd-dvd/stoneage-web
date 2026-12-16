@@ -8,6 +8,12 @@ import (
 )
 
 func TestResidentLedgerPlannerSuppliesMissingFeatherAndContinuesScript(t *testing.T) {
+	t.Run("purchase", func(t *testing.T) { testPlannerFlight(t, false) })
+	t.Run("supplied_while_walking", func(t *testing.T) { testPlannerFlight(t, true) })
+}
+
+func testPlannerFlight(t *testing.T, suppliedWhileWalking bool) {
+	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
@@ -125,14 +131,29 @@ func TestResidentLedgerPlannerSuppliesMissingFeatherAndContinuesScript(t *testin
 		if block.Filler == nil {
 			fillersClosed = 0
 		}
+		wantDebit, wantBought := price, uint64(1)
+		if suppliedWhileWalking {
+			x, y := e.x, e.y
+			for range 120 {
+				step()
+				if e.x != x || e.y != y || r.sharedAssist == nil {
+					break
+				}
+			}
+			if (e.x == x && e.y == y) || r.sharedAssist == nil || e.char.Gold != gold || w.contractItemCount(e, missing) != 0 {
+				t.Fatal("expected movement before the purchase")
+			}
+			w.addItem(e.inv, w.newItem(awayDef))
+			wantDebit, wantBought = 0, 0
+		}
 		for range 120 {
 			if l.Resume != nil {
 				break
 			}
 			step()
 		}
-		if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold != gold-price {
-			t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d (fillers=%d, queued=%d)", price, count, gold-e.char.Gold, stats.Fillers, stats.ResumeQueued)
+		if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold != gold-wantDebit {
+			t.Fatalf("expected one feather and a debit of %d, got count=%d debit=%d (fillers=%d, queued=%d)", wantDebit, count, gold-e.char.Gold, stats.Fillers, stats.ResumeQueued)
 		}
 		if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key ||
 			stats.FillersClosed != fillersClosed || stats.ResumeQueued != 1 || stats.Resumed != 0 {
@@ -176,9 +197,12 @@ func TestResidentLedgerPlannerSuppliesMissingFeatherAndContinuesScript(t *testin
 			step()
 		}
 		if x := l.find(residentTierShort, key); x == nil || x.ID != entryID || x.Status != residentWorkActive ||
-			w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != 0 || e.char.Gold != gold-price ||
+			w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != 0 || e.char.Gold != gold-wantDebit ||
 			stats.ResumeQueued != 1 || stats.Resumed != 1 || stats.ResumeFailed != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
-			t.Fatalf("expected one debit, one consumption and one resume of the original entry: stats=%+v", stats)
+			t.Fatalf("expected correct spending, one consumption and one resume of the original entry: stats=%+v", stats)
+		}
+		if m := stats.Model; m.SuppliesBought != wantBought || m.SupplyGold != uint64(wantDebit) || m.SupplyFailed != 0 || r.sharedAssist != nil {
+			t.Fatalf("unexpected supply settlement: %+v", m)
 		}
 		fromQueue, fromCurrent := resumed.Sub(queued), resumed.Sub(current)
 		const window = 600 * time.Second // Both #689 windows include the deadline.
