@@ -2984,3 +2984,33 @@ test("SOT D6 recommends the matching leg and keeps the flight optional", () => {
   rows[2].reason = "可选「未知」";
   assert.equal(group().suggested, "");
 });
+
+test("SOT D6 offers one optional purchase before the mine, D7 selects the south road", () => {
+  const rows = ["quest:sot-D-6-buy", "sot-d5-to-mine", "sot-d6-via-sa", "quest:sot-D-6"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[3].reason = "可选「补购返程羽毛」。可选「萨村到坑道」";
+  assert.equal(group().suggested, rows[0].id);
+  rows[3].reason = "可选「萨村到坑道」";
+  assert.equal(group().suggested, rows[1].id);
+  rows[3].id = "quest:sot-D-7";
+  assert.equal(group().suggested, "");
+  rows[3].reason = "可选「萨村到第七站」";
+  assert.equal(group().suggested, rows[2].id);
+});
+
+test("SOT D6 purchase requires consent and does not authorize a flight", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  const row = {id:"quest:sot-D-6-buy", native:true, goldBudget:2000, produces:["萨姆吉尔单人羽毛 × 1"]};
+  assist.startNative(row);
+  assert.equal(sent.length, 0);
+  allow = true;
+  assist.startNative(row);
+  assert.match(prompts.at(-1), /单人羽毛.*2000/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].goldLimit, 2000);
+  assert.equal(sent[0].confirmTicket, false);
+});

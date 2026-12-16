@@ -39,6 +39,7 @@ func TestSOTDAutonomous(t *testing.T) {
 				}
 				if mode == "flight" {
 					e.setEventDone(4)
+					e.char.Gold = 50000
 				}
 				e.char.Level = 90
 				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
@@ -175,8 +176,24 @@ func TestSOTDAutonomous(t *testing.T) {
 				last.EnableAIResidentExpeditions()
 				a := last.aiActors.profiles[aiCompanionProfiles]
 				restored := last.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
-				if !nearSOT(restored, sotStops[1][6], 1) || countItem(restored, 2581) != 1 || countItem(restored, 13041) != 1 || countItem(restored, 13061) != 0 || last.sotEntry(restored).ID != sotPrefix+"D-7" {
-					t.Fatal("D7 reload")
+				if !nearSOT(restored, sotStops[1][6], 1) || countItem(restored, 2581) != 1 || countItem(restored, 13041) != 1 || countItem(restored, 13061) != 1 || restored.char.Gold != e.char.Gold || last.sotEntry(restored).ID != sotPrefix+"D-7" {
+					t.Fatalf("D7 reload single=%d gold=%d", countItem(restored, 13061), restored.char.Gold)
+				}
+				continueSOTSeventh(t, last, restored, path)
+				if !last.Flush(8 * time.Second) {
+					t.Fatal("D7 flush")
+				}
+				after := New(g, db, w.log, 1)
+				defer close(after.saves)
+				defer after.Flush(8 * time.Second)
+				if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				after.EnableAIResidentExpeditions()
+				saved := after.aiActors.profiles[aiCompanionProfiles]
+				end := after.placeAIActor(saved, saved.char.Floor, saved.char.X, saved.char.Y)
+				if !nearSOT(end, sotStops[1][7], 1) || countItem(end, 2582) != 1 || countItem(end, 13041) != 1 || countItem(end, 13061) != 0 || after.sotEntry(end).ID != sotPrefix+"D-8" {
+					t.Fatal("D8 reload")
 				}
 			} else if next.sotFlightSlot(e, 1, 6) >= 0 {
 				t.Fatal("group feather selected")

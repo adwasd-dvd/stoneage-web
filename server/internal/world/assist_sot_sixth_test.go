@@ -114,6 +114,7 @@ func continueSOTSixth(t *testing.T, w *World, e *entity, path string) {
 	now := w.now()
 	w.now = func() time.Time { return now }
 	w.Rules.EncounterRate = 0
+	gold := e.char.Gold
 	landed, joined := false, false
 	for tick := 0; tick < 2400; tick++ {
 		now = now.Add(300 * time.Millisecond)
@@ -132,7 +133,7 @@ func continueSOTSixth(t *testing.T, w *World, e *entity, path string) {
 			break
 		}
 	}
-	if !landed || !joined || !nearSOT(e, sotStops[1][6], 1) || countItem(e, 2581) != 1 || countItem(e, 13041) != 1 || countItem(e, 13061) != 0 || w.sotEntry(e).ID != sotPrefix+"D-7" {
+	if !landed || !joined || !nearSOT(e, sotStops[1][6], 1) || countItem(e, 2581) != 1 || countItem(e, 13041) != 1 || countItem(e, 13061) != 1 || e.char.Gold != gold-2000 || w.sotEntry(e).ID != sotPrefix+"D-7" {
 		r := e.aiActor.resident
 		t.Fatalf("resident mine landed=%t joined=%t at %d %d %d bid=%s last=%s entry=%+v", landed, joined, e.floor, e.x, e.y, residentSelectedBid(r.intent).Quest, r.lastScript, w.sotEntry(e))
 	}

@@ -146,6 +146,12 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.MaterialIDs = append(a.MaterialIDs, it.ID)
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
+		if b == 1 && next == 7 {
+			a.Purpose = "只消耗一张" + name + "飞回萨村，保留检查石。刷新后选萨村到第七站。"
+			a.Materials = []string{name}
+			a.Steps = []string{"使用" + name, "在萨村刷新并选择带路"}
+			return a
+		}
 		if b == 1 && next == 6 {
 			a.Purpose = "只消耗一张" + name + "飞回萨村，保留检查石。刷新后选萨村到坑道，免费入坑。"
 			a.Materials = []string{name}
@@ -175,10 +181,22 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 			a.Purpose = "消耗一张" + name + "飞回萨村，步行到领奖处交石。保留羽毛请自行返回萨村。"
 		}
 		a.Steps[0] = "使用" + name + "，到" + dest
+	case b == 1 && next == 7 && e.floor != s.floor:
+		a.Reason = "请单人到第七站附近，或在第六站备好萨村羽毛。"
+		if e.floor == 1000 && w.sotSeventhReady() && e.party == nil && e.bus == nil {
+			a.Reason = "可选「萨村到第七站」，到站刷新后确认答题。"
+		}
 	case b == 1 && next == 6 && e.floor != s.floor:
 		a.Reason = "请单人到柯尔克坑道二层，或在第五站备好萨村羽毛并核对免费入口。"
 		if e.floor == 1000 && w.sotMineReady(e) {
 			a.Reason = "可选「萨村到坑道」，单人免费入坑，到达后刷新。"
+			if !w.hasItem(e, 13061) {
+				if w.sotReturnOffer(e).shop != nil {
+					a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
+				} else {
+					a.Reason += "建议先备好回萨村的羽毛。"
+				}
+			}
 		}
 		if e.floor == 10601 && w.sotInsideReady() && e.party == nil && e.bus == nil {
 			a.Reason = "可选「坑道到第六站」，到站刷新后确认答题。"
@@ -247,6 +265,10 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 }
 
 func (w *World) stepSOT(e *entity, t *playerAssistTask) {
+	if t.start.ID == sotReturnPurchase {
+		w.stepSOTReturnPurchase(e, t)
+		return
+	}
 	a := w.sotEntry(e)
 	if a.ID != t.start.ID || a.Reason != "" {
 		w.finishPlayerAssistTask(e, "stopped", "请重新检查萨岛分线和检查石。"+a.Reason)
@@ -263,7 +285,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	if f, ok := sotFlights[[2]int{b, next}]; ok && e.floor == f.floor && len(t.start.ConfirmItems) > 1 {
 		t.start.ConfirmItems = []int{2574 + next}
 	}
-	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+	if b == 1 && (next == 2 || next == 4 || next == 5 || next == 6 || next == 7) && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
 		w.finishPlayerAssistTask(e, "stopped", "羽毛或检查石已变，请重新确认")
 		return
 	}
@@ -290,6 +312,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		// The flight is spent. A checkpoint or a return to the departure point must never
 		// carry authorization to use another feather.
 		t.start.ConfirmItems = []int{2574 + next}
+		if b == 1 && next == 7 {
+			w.finishPlayerAssistTask(e, "done", "已回萨村，保留检查石。刷新后选萨村到第七站。")
+			return
+		}
 		if b == 1 && next == 6 {
 			w.finishPlayerAssistTask(e, "done", "已回萨村，保留检查石。刷新后选萨村到坑道。")
 			return
@@ -375,6 +401,13 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.residentSOTFifthWalk(e)
 	} else if b == 1 && next == 6 {
 		walk = w.residentSOTSixthWalk(e)
+		if e.floor == 1000 && !w.hasItem(e, 13061) {
+			if buy := w.sotReturnEntry(e); buy.ID != "" {
+				walk = buy
+			}
+		}
+	} else if b == 1 && next == 7 {
+		walk = w.residentSOTSeventhWalk(e)
 	}
 	if walk.ID == "" && !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
@@ -416,6 +449,7 @@ type sotFlight struct {
 }
 
 var sotFlights = map[[2]int]sotFlight{
+	{1, 7}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
 	{1, 6}:  {"萨姆吉尔", 13061, 13041, 1000, 92, 99},
 	{1, 5}:  {"卡坦", 13070, 13050, 1400, 74, 104},
 	{1, 4}:  {"卡坦", 13070, 13050, 1400, 74, 104},
@@ -431,7 +465,7 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	if !ok {
 		return -1
 	}
-	if b == 1 && (next == 2 && !w.sotHotelExitReady() || next == 4 && !w.sotWellReady(e) || next == 5 && !w.sotFifthReady() || next == 6 && !w.sotMineReady(e)) {
+	if b == 1 && (next == 2 && !w.sotHotelExitReady() || next == 4 && !w.sotWellReady(e) || next == 5 && !w.sotFifthReady() || next == 6 && !w.sotMineReady(e) || next == 7 && !w.sotSeventhReady()) {
 		return -1
 	}
 	from := sotStops[b][next-1]
