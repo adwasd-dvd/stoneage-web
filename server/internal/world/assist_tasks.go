@@ -76,6 +76,7 @@ const (
 	assistReasonUnknownTask  assistTaskReason = "unknown_task"
 	assistReasonTaskActive   assistTaskReason = "task_active"
 	assistReasonBusy         assistTaskReason = "busy"
+	assistReasonOccupied     assistTaskReason = "occupied_tile"
 	assistReasonConfirmation assistTaskReason = "confirmation_required"
 	assistReasonBudget       assistTaskReason = "insufficient_budget"
 	assistReasonPlayerHP     assistTaskReason = "player_hp"
@@ -671,7 +672,10 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 		}
 	}
 	task.help.clearPause()
-	task.path, task.hasRoute = nil, false
+	task.path = nil
+	if task.resume.tile == nil || !task.resume.tile.valid(w, e) {
+		task.hasRoute = false
+	}
 	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
 		task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
@@ -764,6 +768,11 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 
 // advanceAssistTask is one executor tick for one character.
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && task.resume.tile != nil && !task.resume.tile.valid(w, e) {
+		task.resume = assistResumeCondition{}
+		task.sendStatus(e, "paused", "等候已结束，请核对位置后手动继续", true)
+		return
+	}
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
 		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
 		return
@@ -1155,6 +1164,9 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 			}
 		}
 		if len(task.path) == 0 {
+			if w.waitForAssistTile(e, task, route, goal) {
+				return
+			}
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("无法走到 (%d,%d)，可手动绕过障碍后继续", goal.x, goal.y))
 			return
 		}
@@ -1162,6 +1174,10 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	// A player can move onto the last cell after the path was cached.
+	if goal.x == nx && goal.y == ny && w.waitForAssistTile(e, task, route, goal) {
+		return
+	}
 	// A guard can return while following a cached path.
 	if task.training != nil {
 		if b := task.training.sceneryBattle(); b != nil && b.guard(w, e, activities.Point{nx, ny}) != nil {
