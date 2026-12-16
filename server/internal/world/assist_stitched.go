@@ -64,10 +64,6 @@ func (w *World) describeScriptContract(e *entity, p *activities.Script, entry *p
 	entry.Needs = w.contractNeedsText(req)
 	entry.Consumes = w.contractConsumesText(p.Contract.Consumes)
 	entry.Produces = w.contractProducesText(p.Contract.Produces)
-	entry.Products = nil
-	for _, item := range p.Contract.Produces.Items {
-		w.addAssistProduct(entry, item.ID)
-	}
 	entry.Missing = nil
 	for _, s := range w.contractShortfalls(e, req) {
 		entry.Missing = append(entry.Missing, s.Detail)

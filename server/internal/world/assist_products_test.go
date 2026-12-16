@@ -17,6 +17,8 @@ func TestAssistProductCatalog(t *testing.T) {
 	for key, item := range map[string]int{
 		"quest:forestry-permit": 2478, "quest:hero-kamei-pole": 2432, cedarID: 2481, gemsID: 2765,
 		"quest:dragon-spear": 2460, "quest:dragon-mail": 2461, "quest:dragon-robe": 2462,
+		radishTradeID: 19704, haroID: 2427, goayaMailID: 1206, janID: 2489,
+		sadonID: 2450, rexID: 2527, garunaBon: 2506, garunaParu: 2506,
 		"quest:shinku-cave": 2707, "quest:hero-wind-stone": 18559,
 	} {
 		a := gapEntry(t, w, cl, id, key)
@@ -33,13 +35,19 @@ func TestAssistProductCatalog(t *testing.T) {
 		p.Contract.Produces.Events = []int{2432}
 		a := proto.AssistScript{}
 		w.describeScriptContract(w.players[id], p, &a)
+		if len(a.Products) != 0 {
+			t.Error("search metadata in plan preview")
+		}
+		w.addCatalogContractProducts(&a, p)
 		if len(a.Products) != 1 || a.Products[0].ID != 2478 {
 			t.Errorf("contract products %v", a.Products)
 		}
+		a = proto.AssistScript{}
 		p.Contract.Produces.Items = nil
 		w.describeScriptContract(w.players[id], p, &a)
+		w.addCatalogContractProducts(&a, p)
 		if len(a.Products) != 0 {
-			t.Error("stale product")
+			t.Error("event as product")
 		}
 	})
 	if w.Panics() != 0 {

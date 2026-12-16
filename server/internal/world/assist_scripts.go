@@ -23,6 +23,23 @@ func (w *World) addAssistProduct(entry *proto.AssistScript, id int) {
 	entry.Products = append(entry.Products, proto.AssistProduct{ID: id, Name: def.Name})
 }
 
+// Keep search metadata out of plan previews, which are compared on confirmation.
+func (w *World) addCatalogContractProducts(entry *proto.AssistScript, script *activities.Script) {
+	if entry.Contract == "" || script.Contract == nil {
+		return
+	}
+	for _, item := range script.Contract.Produces.Items {
+		w.addAssistProduct(entry, item.ID)
+	}
+}
+
+// Native scripts without an activity plan. Only index fixed hand-in rewards,
+// not a random draw or a possible intermediate drop.
+var fixedCatalogProducts = map[string]int{
+	cedarID: 2481, gemsID: 2765, radishTradeID: 19704, haroID: 2427, goayaMailID: 1206,
+	janID: 2489, sadonID: 2450, rexID: 2527, garunaBon: 2506, garunaParu: 2506,
+}
+
 func (w *World) AssistCatalog(charID int) {
 	w.AssistCatalogRequest(charID, 0)
 }
@@ -38,15 +55,15 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		bon, _ := w.oreEntry(e, garunaBon)
 		paru, _ := w.oreEntry(e, garunaParu)
 		gems, _ := w.gemEntry(e)
-		w.addAssistProduct(&gems, 2765)
-		cedar := w.cedarEntry(e)
-		w.addAssistProduct(&cedar, 2481)
 		sadon, _ := w.sadonEntry(e)
 		rex, _ := w.rexEntry(e)
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, cedar, w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
+		for i := range entries {
+			w.addAssistProduct(&entries[i], fixedCatalogProducts[entries[i].ID])
+		}
 		for i := range dragonRewards {
 			a, _ := w.dragonEntry(e, &dragonRewards[i])
 			w.addAssistProduct(&a, dragonRewards[i].item)
@@ -132,6 +149,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 					entry.Folder = script.Folder
 				}
 				entry.Maps = w.playerScriptMapNames(script)
+				w.addCatalogContractProducts(&entry, script)
 				entries = append(entries, entry)
 				continue
 			}
@@ -166,6 +184,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 					}
 				}
 			}
+			w.addCatalogContractProducts(&entry, script)
 			entries = append(entries, entry)
 		}
 		for _, destination := range residentTrainingDestinations {
