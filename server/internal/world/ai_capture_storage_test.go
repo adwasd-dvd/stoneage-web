@@ -8,7 +8,7 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
-	for _, scenario := range []string{"resume", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
+	for _, scenario := range []string{"resume", "refilled-after-deposit", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
 	}
 }
@@ -71,6 +71,27 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 		}
 		if r.captureStorage == nil || r.captureStorage.pet != pet {
 			t.Error("expected pending trip for slot 4")
+			return
+		}
+		if scenario == "refilled-after-deposit" {
+			cost := petPoolCost(e)
+			for i := 0; i < 110 && r.captureStorage != nil && len(e.pets.Pool) == 0; i++ {
+				*now = now.Add(time.Second)
+				w.stepCaptureStorage(e)
+			}
+			if r.captureStorage == nil || r.script != nil || e.pets.free() != slot ||
+				len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-cost {
+				t.Error("expected one paid deposit before the return trip")
+				return
+			}
+			replacement := *pet
+			replacement.Owner = e.char.ID
+			e.pets.Pets[slot] = &replacement
+			roster := e.pets.Pets
+			if w.stepCaptureStorage(e) || r.captureStorage != nil || r.script != nil ||
+				e.pets.Pets != roster || len(e.pets.Pool) != 1 || e.pets.Pool[0] != pet || e.char.Gold != 100000-cost {
+				t.Error("refilled roster must cancel departure without another deposit or charge")
+			}
 			return
 		}
 		if scenario == "free-in-shop" {
