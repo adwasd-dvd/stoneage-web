@@ -25,9 +25,41 @@ func (run *residentScriptRun) walkTarget(floor int, op string, a []string) (acti
 	return point, ok
 }
 
+func (run *residentScriptRun) confirmedExitFloor() int {
+	var destination int
+	for _, line := range run.script.Code[run.pc+1 : min(run.pc+10, len(run.script.Code))] {
+		if len(line) == 0 || line[0] == "delay" {
+			continue
+		}
+		switch line[0] {
+		case "waitmap":
+			destination = scriptNumber(scriptArg(line, 1))
+		case "wait":
+			if scriptArg(line, 1) == "地图" {
+				destination = scriptNumber(scriptArg(line, 2))
+			}
+		}
+		break
+	}
+	return destination
+}
+
 func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
 	point, ok := run.walkTarget(e.floor, op, a)
 	floor := w.game.Floors[e.floor]
+	if q := run.help; q != nil && q.choice == "walking" && q.plan.Checkpoint.TargetFloor != 0 {
+		// Bind every move to the original entrance. A relocation, different
+		// landing or a newly conditional door invalidates this recovery.
+		cp := q.plan.Checkpoint
+		landing, valid := w.interpreterLanding(e, run, point)
+		if !ok || !valid || q.from != (assistRoutePoint{e.floor, e.x, e.y}) ||
+			run.residentScriptFrame != run.retryFrame || cp.Action != op || cp.Target != point ||
+			cp.Floor != e.floor || q.plan.landing != landing || q.ledger != e.aiActor.resident.workLedger ||
+			q.ledger.fromPreviousLife(e) || !w.residentLedgerPlannerEnabled() {
+			w.blockResidentScript(e, run, run.retryReason)
+			return true
+		}
+	}
 	if !ok || floor == nil || !floor.In(point[0], point[1]) {
 		// Old scripts start in the village after returning to the record point; this server can land inside the elder's house.
 		r := e.aiActor.resident
@@ -46,21 +78,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 	goal := aiWaypoint{x: point[0], y: point[1]}
 	var landing activities.Point
 	if warp, ok := w.game.WarpAt(e.floor, goal.x, goal.y); ok {
-		var destination int
-		for _, line := range run.script.Code[run.pc+1 : min(run.pc+10, len(run.script.Code))] {
-			if len(line) == 0 || line[0] == "delay" {
-				continue
-			}
-			switch line[0] {
-			case "waitmap":
-				destination = scriptNumber(scriptArg(line, 1))
-			case "wait":
-				if scriptArg(line, 1) == "地图" {
-					destination = scriptNumber(scriptArg(line, 2))
-				}
-			}
-			break
-		}
+		destination := run.confirmedExitFloor()
 		if warp.Free != "" {
 			goal.office = op == "chmap"
 			var allowed bool
@@ -123,6 +141,14 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 	before, x, y := e.floor, e.x, e.y
 	p := e.aiActor
 	advanceExit := func() {
+		if q := run.help; q != nil && q.choice == "walking" {
+			if q.plan.Checkpoint.TargetFloor != 0 && q.plan.landing == (assistRoutePoint{e.floor, e.x, e.y}) {
+				q.stats.Advanced++
+				run.help = nil
+			} else {
+				run.handBackInterpreterHelp()
+			}
+		}
 		run.lastFloor = 0
 		run.stagnant = 0
 		run.advance()
@@ -137,7 +163,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		return true
 	}
 	if e.x != x || e.y != y {
-		if q := run.help; q != nil && q.choice == "walking" && goal.reached(e.x, e.y) {
+		if q := run.help; q != nil && q.choice == "walking" && (goal.exitFloor != 0 || goal.reached(e.x, e.y)) {
 			q.from = assistRoutePoint{e.floor, e.x, e.y}
 		}
 		run.stagnant = 0
@@ -149,7 +175,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		return true
 	}
 	if p.nextStep.After(w.now()) && !p.nextStep.Equal(p.pacedStep) {
-		if goal.exitFloor != 0 {
+		if goal.exitFloor != 0 && run.help == nil {
 			step := activities.Step{Target: activities.Route{Floor: before, At: point, To: goal.exitFloor, Action: "walk"}}
 			if w.tryResidentAlternateEntrance(e, step, advanceExit) {
 				p.nextStep = p.pacedStep
