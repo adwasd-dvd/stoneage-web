@@ -19,12 +19,15 @@ func TestPendingFreightLife(t *testing.T) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		r := p.resident
 		r.circuit = &fishingCircuit
-		e := w.placeAIActor(p, 1011, 13, 12)
+		// Restore a server-start snapshot. A voluntary logout would discard
+		// the wares and is deliberately prohibited by residentCanPause.
+		p.char.Floor, p.char.X, p.char.Y = 1011, 13, 12
+		e := &entity{floor: 1011, x: 13, y: 12, aiActor: p, inv: &inventory{}}
 		now := time.Unix(saEra+3700, 0)
 		clock := w.now
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
-		e.char.Level, e.char.Gold, e.char.HP, e.char.MP, e.noenemy = 65, 600000, -1, 100, 1<<30
+		p.char.Level, p.char.Gold, p.char.HP, p.char.MP = 65, 600000, -1, 100
 		for i := range 10 {
 			e.inv[data.EquipSlots+i] = w.newItem(w.game.Items[2405])
 		}
@@ -34,31 +37,42 @@ func TestPendingFreightLife(t *testing.T) {
 			t.Error("fixture no longer isolated")
 			return
 		}
-		w.saveAIActor(e)
-		w.removeAIActor(p)
+		p.char.Items = e.inv.String()
 		w.startAIResident(p)
 		e = p.entity
 		if e == nil || e.floor != 1011 || len(w.aiResidentPath(e, samugirFreight.out)) == 0 || w.countItem(e, 2405) != 10 || r.freightAccount.Deposit != 80 || e.char.Gold != 600000 {
-			t.Error("lost cargo or invalid re-entry")
+			if e == nil {
+				t.Errorf("no spawn saved=%d %d %d", p.char.Floor, p.char.X, p.char.Y)
+			} else {
+				t.Errorf("entry %d (%d,%d) path=%v count=%d deposit=%d gold=%d", e.floor, e.x, e.y, w.aiResidentPath(e, samugirFreight.out), w.countItem(e, 2405), r.freightAccount.Deposit, e.char.Gold)
+			}
 			return
+		}
+		if w.residentCanPause(p) {
+			t.Error("would lose cargo on logout")
 		}
 		e.noenemy = 1 << 30
 		if _, n := w.residentFreightOffer(e, w.freightClerk(&samugirFreight), &fishingFreight); n != 0 {
 			t.Error("offered new business")
 		}
 
+		_, good, margin := w.residentFreightQuote(w.freightClerk(&samugirFreight), &fishingFreight)
+		delivered := false
 		for i := 0; i < 900+saDay/2; i++ {
 			now = now.Add(2 * time.Second)
 			e.stepTokens = StepBurst
 			w.stepAIResident(e)
-			if i < 6 || i%500 == 0 {
-				t.Log(i, e.floor, e.x, e.y, p.goal, w.countItem(e, 2405), r.returning)
+			if !residentHasFreight(e) && !delivered {
+				if e.floor != fishingFreight.floor || e.char.Gold != 600000+10*(good.price+margin) || r.freightAccount.Cargo != 0 {
+					t.Errorf("invalid settlement floor=%d gold=%d", e.floor, e.char.Gold)
+				}
+				delivered = true
 			}
 			if p.resident != r {
 				break
 			}
 		}
-		if p.resident == r || p.resident.livelihood.Generation != 2 || residentHasFreight(e) {
+		if !delivered || p.resident == r || p.resident.livelihood.Generation != 2 || residentHasFreight(e) {
 			t.Errorf("failed at %d (%d,%d) goal=%s cargo=%d", e.floor, e.x, e.y, p.goal, w.countItem(e, 2405))
 		}
 	})

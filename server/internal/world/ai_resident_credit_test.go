@@ -1059,7 +1059,7 @@ func TestResidentCanEarnWithoutLoanAndProtectsClinicCash(t *testing.T) {
 			t.Error("a newly created resident dispatched long-haul freight before it could travel safely")
 		}
 		e.char.Level = 8
-		now := time.Unix(saEra+3700,0)
+		now := time.Unix(saEra+3700, 0)
 		w.now = func() time.Time { return now }
 		for range 24 {
 			if residentCargoSlot(e, &fishingFreight) >= 0 {
@@ -1131,6 +1131,11 @@ func TestResidentCanBorrowOnlyTheClinicShortfallNearby(t *testing.T) {
 }
 
 func TestResidentFundsProfitableFreightAndRepaysExistingLender(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { testFreightAdvance(t, false) })
+	t.Run("retiring", func(t *testing.T) { testFreightAdvance(t, true) })
+}
+
+func testFreightAdvance(t *testing.T, retire bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
@@ -1147,17 +1152,28 @@ func TestResidentFundsProfitableFreightAndRepaysExistingLender(t *testing.T) {
 		lender.char.Gold = 1000
 		borrower.char.Gold, borrower.char.Level, borrower.char.HP = 12, 45, -1
 		bp.resident.credit = residentCredit{Lender: lp.key, Principal: 22, Purpose: "治疗耐久"}
-		now := time.Unix(saEra+3700,0)
+		now := time.Unix(saEra+3700, 0)
 		w.now = func() time.Time { return now }
 		source, target := w.freightClerk(&fishingFreight), w.freightClerk(&samugirFreight)
 		_, good, margin := w.residentFreightQuote(source, &samugirFreight)
 		reserve := w.residentCashReserve(borrower)
 		stake := 3 * good.price
 		advance := reserve + stake - 12
+		if retire {
+			bp.resident.livelihood = &residentLivelihood{Generation: 1, Reincarnate: &residentReincarnation{}}
+			if w.offerResidentFreightCredit(borrower) || bp.resident.credit.Principal != 22 || borrower.char.Gold != 12 || lender.char.Gold != 1000 {
+				t.Error("retiring borrower obtained new credit")
+				return
+			}
+			bp.resident.livelihood.Reincarnate = nil
+		}
 		if !w.offerResidentFreightCredit(borrower) || borrower.char.Gold != reserve+stake ||
 			lender.char.Gold != 1000-advance || bp.resident.credit.Principal != advance+22 {
 			t.Error("a nearby existing lender should advance only cargo and protected reserve, preserving old principal")
 			return
+		}
+		if retire {
+			bp.resident.livelihood.Reincarnate = &residentReincarnation{}
 		}
 		for range 150 {
 			now = now.Add(2 * time.Second)

@@ -138,8 +138,17 @@ func (w *World) residentWorkRoute(e *entity, compare bool) (source, target *resi
 	return
 }
 
+// A funded order predating the elimination must still be allowed to
+// consume its earmarked stake and repay the lender. Never grant new credit.
+func (r *aiResident) pendingFreightRetirement() bool {
+	return r.livelihood != nil && r.livelihood.Reincarnate != nil && r.credit.FreightStake == 0
+}
+
 func (w *World) residentPickupRoute(e *entity, compare bool) (source, target *residentFreightStop, backhaul bool, reason string) {
 	r := e.aiActor.resident
+	if r.pendingFreightRetirement() {
+		return nil, nil, false, "等待投胎，先结清已有货物"
+	}
 	if r.freightAccount.LongRoute {
 		return nil, nil, false, "正在执行其他货运路线"
 	}
@@ -396,6 +405,12 @@ func (w *World) leaveResidentFreight(e *entity, stop *residentFreightStop) {
 	exit := stop.out
 	if !exit.reached(e.x, e.y) && (r.destination != exit || len(r.path) == 0) &&
 		len(w.aiResidentPath(e, exit)) == 0 && !w.now().Before(r.nextTravel) {
+		for _, other := range w.warpTiles(e.floor, stop.circuit.villageFloor) {
+			if other != exit && (other.reached(e.x, e.y) || len(w.aiResidentPath(e, other)) > 0) {
+				w.walkAIResident(e, other)
+				return
+			}
+		}
 		r.nextTravel = w.now().Add(30 * time.Second)
 		if w.returnHome(e) {
 			w.recordResidentTravel(e, "柜台旁走不通，使用返回记录点")
@@ -485,7 +500,7 @@ func (w *World) residentFreightOffer(e *entity, clerk *entity, destination *resi
 }
 
 func (w *World) residentFreightLoad(e *entity, clerk *entity, destination *residentFreightStop) (index, count int, reason string) {
-	if life := e.aiActor.resident.livelihood; life != nil && life.Reincarnate != nil {
+	if e.aiActor.resident.pendingFreightRetirement() {
 		return 0, 0, "等待投胎，先结清已有货物"
 	}
 	i, good, margin := w.residentFreightQuote(clerk, destination)
@@ -688,11 +703,17 @@ func (w *World) resumeFreightShopResident(p *aiActorProfile) bool {
 			continue
 		}
 		probe := &entity{floor: c.Floor, aiActor: p}
+		exits := w.warpTiles(c.Floor, stop.circuit.villageFloor)
 		try := func(x, y int) bool {
-			if !w.aiWalkable(c.Floor, x, y) || len(w.searchAIResidentPath(probe, x, y, stop.out, 0)) == 0 {
+			if !w.aiWalkable(c.Floor, x, y) {
 				return false
 			}
-			return w.placeAIActor(p, c.Floor, x, y) != nil
+			for _, door := range exits {
+				if len(w.findAIResidentPath(probe, x, y, door, 0, false)) > 0 {
+					return w.placeAIActor(p, c.Floor, x, y) != nil
+				}
+			}
+			return false
 		}
 		for _, at := range [][2]int{{c.X, c.Y}, {stop.out.x, stop.out.y}} {
 			for radius := 0; radius <= 3; radius++ {
