@@ -157,3 +157,76 @@ func TestSOTDTenth(t *testing.T) {
 		})
 	}
 }
+
+// A village restart must not repeat the flight or the purchase. Use
+// the saves produced by the two shared tasks, without a test-side save.
+func TestSOTDTenthVillageReload(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 10912, x: 35, y: 5})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e.char.Level = 90
+		e.char.Gold = 50000
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, id := range []int{2584, 13042, 13062} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		w.itemsChanged(e)
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.chooseResidentIntent(e)
+		if residentSelectedBid(e.aiActor.resident.intent).Quest != sotPrefix+"D-10" || !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
+			t.Error("flight")
+			return
+		}
+		w.advanceAssistTask(e, e.assistTask)
+		w.stepResidentSharedAssist(e)
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("flight")
+	}
+	for phase, want := range []string{sotMarinaPurchase, sotMarinaQuest} {
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("save timeout")
+		}
+		w = New(g, db, w.log, 1)
+		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Fatal(err)
+		}
+		if e.floor != 2000 || countItem(e, 2584) != 1 || countItem(e, 13042) != 1 || countItem(e, 13062) != phase || e.char.Gold != 50000-2000*phase {
+			t.Fatalf("phase %d floor %d gold %d single %d", phase, e.floor, e.char.Gold, countItem(e, 13062))
+		}
+		w.chooseResidentIntent(e)
+		if bid := residentSelectedBid(e.aiActor.resident.intent); bid.Quest != want || !w.stepResidentSelectedSkill(e) {
+			t.Fatalf("phase %d got %s want %s", phase, bid.Quest, want)
+		}
+		if phase == 1 {
+			if e.aiActor.resident.script == nil || e.aiActor.resident.script.entryID != sotDMarina {
+				t.Fatal("walk after purchase")
+			}
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for tick := 0; tick < 60 && e.assistTask != nil; tick++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, e.assistTask)
+			w.stepResidentSharedAssist(e)
+		}
+	}
+}

@@ -148,6 +148,11 @@ func continueSOTCaves(t *testing.T, w *World, e *entity, path string) {
 			if task := e.assistTask; task != nil {
 				w.advanceAssistTask(e, task)
 			}
+			if fly && step == 10 && tick < 24 {
+				r := e.aiActor.resident
+				a, v := w.residentSOT(e)
+				t.Logf("D10 tick %d %d %d %d ready %t offer %v %v prev %v %v last %s returning %t script %t shared %t task %t gold %d", tick, e.floor, e.x, e.y, w.residentIslandQuestReady(e), a, v, r.intent.Goal, residentSelectedBid(r.intent).Quest, r.lastScript, r.returning, r.script != nil, r.sharedAssist != nil, e.assistTask != nil, e.char.Gold)
+			}
 			w.stepAIResident(e)
 			if script := e.aiActor.resident.script; script != nil && script.entryID == walk {
 				seen = true
