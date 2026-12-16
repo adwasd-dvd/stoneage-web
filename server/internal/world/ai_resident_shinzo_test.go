@@ -11,10 +11,11 @@ import (
 )
 
 func TestResidentShinzo(t *testing.T) {
-	t.Run("roundtrip", func(t *testing.T) { testShinzoResident(t, false) })
-	t.Run("legacyOutbound", func(t *testing.T) { testShinzoResident(t, true) })
+	t.Run("roundtrip", func(t *testing.T) { testShinzoResident(t, false, false) })
+	t.Run("lostReturn", func(t *testing.T) { testShinzoResident(t, false, true) })
+	t.Run("legacyOutbound", func(t *testing.T) { testShinzoResident(t, true, false) })
 }
-func testShinzoResident(t *testing.T, legacy bool) {
+func testShinzoResident(t *testing.T, legacy, lost bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -127,7 +128,7 @@ func testShinzoResident(t *testing.T, legacy bool) {
 				e.inv[slot] = w.newItem(w.game.Items[13043])
 			}
 		}
-		if legacy {
+		if legacy || lost {
 			slot, item := w.playerHeldFeather(e, 2000)
 			if item == nil {
 				t.Error("no return ticket")
@@ -138,6 +139,9 @@ func testShinzoResident(t *testing.T, legacy bool) {
 			if w.shinzoLeg(e) != "" || w.advanceShinzo(e, shinzoFlight) {
 				t.Error("expired fresh acceptance mistaken for legacy")
 			}
+		}
+		if legacy {
+			delete(e.aiActor.resident.milestones, shinzoPrepared)
 		}
 		w.removeAIActor(e.aiActor)
 	})
@@ -156,6 +160,12 @@ func testShinzoResident(t *testing.T, legacy bool) {
 	}
 	p := next.aiActors.profiles[aiCompanionProfiles]
 	e = next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	if lost {
+		if _, ok := e.aiActor.resident.milestones[shinzoPrepared]; !ok || !e.eventNow(69) || next.shinzoLeg(e) != "" || next.advanceShinzo(e, shinzoFlight) || next.residentQuestFeatherCount(e, fordeFeather) != 1 || e.char.Gold != gold-cost {
+			t.Fatal("lost return ticket authorized a flight or charge after rejoin")
+		}
+		return
+	}
 	if !e.eventNow(69) || next.shinzoLeg(e) != shinzoFlight || next.residentQuestFeatherCount(e, fordeFeather) != 1 {
 		t.Fatalf("rejoin active=%v leg=%s tickets=%d position=%d %d,%d gold=%d returning=%v busy=%v low=%v cd=%v", e.eventNow(69), next.shinzoLeg(e), next.residentQuestFeatherCount(e, fordeFeather), e.floor, e.x, e.y, e.char.Gold, e.aiActor.resident.returning, e.busy(), next.belowEncounterHP(e, 65), e.aiActor.resident.nextPetQuest.Sub(now))
 	}
@@ -174,6 +184,9 @@ func testShinzoResident(t *testing.T, legacy bool) {
 	if legacy {
 		if back != nil {
 			t.Fatal("unexpected return ticket")
+		}
+		if !advance(next) || e.assistTask == nil || e.assistTask.training.budget != 0 {
+			t.Fatal("legacy flight must not authorize any spending")
 		}
 		for range 300 {
 			if e.floor == 5000 {

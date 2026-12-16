@@ -11,8 +11,9 @@ import (
 )
 
 const (
-	shinzoQuest  = "king-find-shinzo"
-	shinzoFlight = "assa-58506317abd9"
+	shinzoPrepared = "travel:shinzo-return-prepared"
+	shinzoQuest    = "king-find-shinzo"
+	shinzoFlight   = "assa-58506317abd9"
 )
 
 type shinzoContact struct {
@@ -119,7 +120,8 @@ func (w *World) shinzoLeg(e *entity) string {
 		if d.script == nil || len(d.script.Steps) == 0 || d.floor != 5000 || playerTrainingFeather(e, d) != 5000 {
 			return ""
 		}
-		if active && !r.shinzoFareUntil.IsZero() {
+		_, prepared := r.milestones[shinzoPrepared]
+		if active && prepared {
 			if _, back := w.playerHeldFeather(e, fishingVillage); back == nil {
 				return ""
 			}
@@ -135,7 +137,7 @@ func (w *World) shinzoLeg(e *entity) string {
 			if active && !w.now().Before(r.shinzoFareUntil) {
 				// Older saves may contain only the paid outbound ticket.
 				// Resume that flight without authorizing either purchase.
-				if target == fishingVillage && r.shinzoFareUntil.IsZero() {
+				if target == fishingVillage && !prepared {
 					continue
 				}
 				return ""
@@ -274,9 +276,7 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 		}
 		r := e.aiActor.resident
 		_, held := w.playerHeldFeather(e, 5000)
-		if _, back := w.playerHeldFeather(e, fishingVillage); back == nil && !r.shinzoFareUntil.IsZero() {
-			return false
-		}
+
 		r.shinzoFareUntil = time.Time{}
 		if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil) {
 			return false
@@ -384,6 +384,9 @@ func (w *World) talkShinzo(e, n *entity) bool {
 		return true
 	}
 	if floor == 2000 && e.eventNow(69) {
+		// Zero points. Remember the prepared trip across restarts so a lost
+		// return ticket cannot make this look like an old one-way save.
+		w.awardResidentMilestone(e, shinzoPrepared, 0)
 		e.aiActor.resident.shinzoFareUntil = w.now().Add(time.Minute)
 		w.saveAIActor(e)
 		return true
