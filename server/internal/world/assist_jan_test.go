@@ -1,0 +1,343 @@
+package world
+
+import (
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
+)
+
+func TestJanFamily(t *testing.T) {
+	for _, ai := range []bool{false, true} {
+		t.Run(fmt.Sprint(ai), func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "jan", 3400, 63, 48)
+			cl := &fakeClient{}
+			if !ai {
+				w.Enter(c, cl)
+			}
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				if ai {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3400, 63, 48)
+				}
+				w.Rules.EncounterRate = 0
+				e.char.Level, e.char.Gold = 95, 50000
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				now, clock := w.now(), w.now
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				a, _ := w.janEntry(e)
+				if ai {
+					w.chooseResidentIntent(e)
+					bid := residentSelectedBid(e.aiActor.resident.intent)
+					if bid.Quest != janID || !w.runResidentScoredAction(e, bid) {
+						t.Errorf("bid %s %s", bid.Goal, bid.Quest)
+						return
+					}
+				} else if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: 2000}); task == nil {
+					t.Errorf("start %+v", out)
+					return
+				}
+				task := e.assistTask
+				fights := 0
+				for range 4000 {
+					if task.state != "running" {
+						break
+					}
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.advanceAssistTask(e, task)
+					if e.fight != nil {
+						fights++
+						resolveSOTFight(w, e, ai)
+					}
+					if ai {
+						w.stepResidentSharedAssist(e)
+					}
+				}
+				if task.state != "done" || !e.eventDone(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || fights != 1 || e.char.Gold != 48000 {
+					t.Errorf("state %+v detail %s at %d %d,%d phase %+v goal %+v fights %d gold %d", task.result(), task.detail, e.floor, e.x, e.y, task.jan, task.goal, fights, e.char.Gold)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Error("panic")
+			}
+		})
+	}
+}
+
+func janEndCheck(t *testing.T, w *World, e *entity, gold int) {
+	t.Helper()
+	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
+		t.Errorf("settlement gold=%d prize=%d flute=%d", e.char.Gold, w.janPrizes(e), w.countItem(e, 2489))
+	}
+	if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: []int{2488}}); task != nil {
+		t.Error("duplicate delivery")
+	}
+}
+
+func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
+	t.Helper()
+	task := e.assistTask
+	now, clock := w.now(), w.now
+	w.now = func() time.Time { return now }
+	defer func() { w.now = clock }()
+	for range 3000 {
+		if task.state != "running" {
+			break
+		}
+		if task.jan.phase == until && (floor == 0 || floor == e.floor) {
+			return
+		}
+		now = now.Add(time.Second)
+		e.stepTokens = 2
+		if isResident(e) {
+			w.advanceAssistTask(e, task)
+			w.stepResidentSharedAssist(e)
+		} else {
+			w.tickPlayerAssistTasks()
+		}
+		if e.fight != nil {
+			resolveSOTFight(w, e, isResident(e))
+		}
+	}
+	if until != 0 || task.state != "done" {
+		t.Errorf("expected %v %d at %d %d,%d %+v %+v", until, floor, e.floor, e.x, e.y, task.jan, task.result())
+	}
+}
+
+func TestJanFamilyPlayerLogin(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jan-login", 3400, 63, 48)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		e.char.Level, e.char.Gold = 95, 5000
+		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		for w.freeBagSlots(e) > 2 {
+			w.addItem(e.inv, w.newItem(g.Items[1206]))
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: janID, ConfirmItems: []int{2486, 2487, 13066, 2488}})
+	for _, cp := range []struct {
+		p     janPhase
+		floor int
+	}{{janAccept, 0}, {janOrnament, 0}, {janClimb, 20605}, {janDaughter, 0}, {janReward, 0}, {janLetter, 0}, {janHome, 0}, {janFinish, 0}, {0, 0}} {
+		exChar(w, id, func(e *entity) {
+			if e.assistTask == nil {
+				t.Error("lost run")
+				return
+			}
+			janAdvance(t, w, e, cp.p, cp.floor)
+		})
+		if t.Failed() {
+			return
+		}
+		<-w.Leave(id, cl)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl = &fakeClient{}
+		w.Enter(saved, cl)
+		if cp.p == 0 {
+			exChar(w, id, func(e *entity) { janEndCheck(t, w, e, 5000) })
+			return
+		}
+		offer := waitAssistCheckpointOffer(t, w, cl)
+		if offer == nil || offer.ID != janID || offer.Step != int(cp.p) {
+			t.Fatalf("offer %v %+v", cp, offer)
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		exChar(w, id, func(e *entity) {
+			a, _ := w.janEntry(e)
+			if task := e.assistTask; task == nil || task.resumed == nil || task.jan.phase != cp.p || task.goldRemaining != 0 || !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
+				t.Errorf("resume phase %v", cp)
+			}
+		})
+	}
+}
+
+func TestJanFamilyResidentReload(t *testing.T) {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "jan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for k, cp := range []struct {
+		p     janPhase
+		floor int
+	}{{janClimb, 20604}, {janLetter, 0}, {janFinish, 0}, {0, 0}, {0, 0}} {
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
+		w.rnd = rand.New(rand.NewPCG(1527, 1))
+		w.Rules.EncounterRate = 0
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		if k == 0 {
+			e := w.placeAIActor(profile, 3400, 63, 48)
+			pet := w.petAt(e, e.pets.Battle)
+			if pet == nil {
+				t.Fatal("starter")
+			}
+			for e.char.Level < 90 {
+				if w.gainExp(e, g.Battle.NextLevelExp(e.char.Level)) != 1 {
+					t.Fatal("level")
+				}
+			}
+			for pet.Level < 90 {
+				if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
+					t.Fatal("pet level")
+				}
+			}
+			pet.HP = w.petMaxHP(pet)
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.char.Gold = 50000
+		} else {
+			w.startAIResident(profile)
+		}
+		e := profile.entity
+		if e == nil {
+			t.Fatal("resident missing")
+		}
+		if k == 4 {
+			janEndCheck(t, w, e, 48000)
+			if _, v := w.residentJan(e); v != 0 {
+				t.Error("completed quest reconsidered")
+			}
+			return
+		}
+		w.chooseResidentIntent(e)
+		bid := residentSelectedBid(e.aiActor.resident.intent)
+		if bid.Quest != janID || !w.runResidentScoredAction(e, bid) {
+			a, v := w.residentJan(e)
+			t.Fatalf("stage %d selected %s %s at %d %d,%d jan %v %s", k, bid.Goal, bid.Quest, e.floor, e.x, e.y, v, a.Reason)
+		}
+		janAdvance(t, w, e, cp.p, cp.floor)
+		if t.Failed() {
+			return
+		}
+		w.saveAIActor(e)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+	}
+}
+
+func TestJanFamilyGuards(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jan-guards", 3400, 63, 47)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 2000
+		a, _ := w.janEntry(e)
+		cmd := proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare}
+		reject := func(in proto.AssistTaskControl) {
+			if task, _ := w.startAssistTask(e, in); task != nil || e.char.Gold != 2000 || w.hasItem(e, 13066) || w.hasItem(e, 2486) {
+				t.Errorf("unsafe start %+v", in)
+			}
+		}
+		bad := cmd
+		bad.ConfirmItems = []int{2488}
+		reject(bad)
+		bad = cmd
+		bad.GoldLimit--
+		reject(bad)
+		bad = cmd
+		bad.ConfirmTicket = false
+		reject(bad)
+		e.party = &party{slots: [partyMax]*entity{e, {}}}
+		reject(cmd)
+		e.party = nil
+		for w.freeBagSlots(e) > 0 {
+			w.addItem(e.inv, w.newItem(g.Items[1206]))
+		}
+		reject(cmd)
+	})
+}
+
+func TestJanFamilyPasswords(t *testing.T) {
+	for i, word := range []string{"红色月亮的光芒", "蓝色山脉即力量", "白色之风即速度"} {
+		t.Run(word, func(t *testing.T) {
+			w, db, _ := setup(t)
+			var n *entity
+			w.Do(func() { n = w.janNPC(janRedGate + i) })
+			if n == nil {
+				t.Fatal("missing gate")
+			}
+			c, cl := besideNPC(t, w, db, "gate", n)
+			id := int(c.ID)
+			exChar(w, id, func(e *entity) { w.face(e, n) })
+			w.Chat(id, "near", "错误口令", 0, 3)
+			if _, ok := find[*proto.EnterFloor](cl.take()); ok {
+				t.Error("wrong password accepted")
+			}
+			exChar(w, id, func(e *entity) { e.party = &party{slots: [partyMax]*entity{e}} })
+			w.Chat(id, "near", word, 0, 3)
+			if _, ok := find[*proto.EnterFloor](cl.take()); ok {
+				t.Error("party accepted")
+			}
+			exChar(w, id, func(e *entity) {
+				e.party = nil
+				if e.window != nil {
+					w.dismissWindow(e)
+				}
+				w.face(e, n)
+			})
+			w.Chat(id, "near", word, 0, 3)
+			if ef, ok := find[*proto.EnterFloor](cl.take()); !ok || ef.Floor != 20605+i {
+				t.Error("password rejected")
+			}
+		})
+	}
+}
+
+func TestJanFamilyLoss(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jan-loss", 20607, 28, 31)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.setEventNow(20)
+		w.addItem(e.inv, w.newItem(g.Items[2487]))
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		a, _ := w.janEntry(e)
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs})
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		w.stepJan(e, task)
+		if e.fight == nil {
+			t.Error("no battle")
+			return
+		}
+		resolveSOTFight(w, e, false)
+		if e.fight != nil || task.reason != assistReasonBattleLost || !e.eventNow(20) || e.eventDone(20) || w.janPrizes(e) != 0 || !w.hasItem(e, 2487) || !w.hasItem(e, 13066) {
+			t.Errorf("lost battle %+v", task.result())
+		}
+	})
+}
