@@ -2703,7 +2703,7 @@ test("SOT C1 offers a separate walk from the village without auto-answering C2",
 });
 
 test("SOT C recommends only the walk for this stone until arrival", () => {
-  const roads = ["sot-c1-to-c2", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5"];
+  const roads = ["sot-c1-to-c2", "s2-3bb8e4bc7e27-p230", "sot-c3-to-c4", "sot-c4-to-c5", "sot-c5-to-c6"];
   for (const [i, id] of roads.entries()) {
     const step = "quest:sot-C-" + (i + 2);
     const rows = [step, ...roads].map(id => ({id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82"}));
@@ -2713,6 +2713,11 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
     assert.equal(group().suggested, id);
     assert.equal(group().choices.get(id), "带路");
     assert.equal(group().hint, rows[0].reason);
+    if (step === "quest:sot-C-6") {
+      rows[0].reason = "请手动挑战查罕三兄弟";
+      assert.equal(group().suggested, "");
+      assert.equal(group().hint, rows[0].reason);
+    }
     rows[0].reason = "";
     assert.equal(group().suggested, "");
     assert.doesNotMatch(group().hint, /无需羽毛/);

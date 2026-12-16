@@ -11,6 +11,7 @@ import (
 const (
 	sotThirdWalk  = "s2-3bb8e4bc7e27-p230"
 	sotFourthWalk = "sot-c3-to-c4"
+	sotSixthWalk  = "sot-c5-to-c6"
 	sotFifthWalk  = "sot-c4-to-c5"
 )
 
@@ -33,7 +34,7 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 		}
 		p := &activities.Script{
 			ID: id, Title: "萨岛环岛 SOT-C · " + title, Category: "任务", Folder: "版本任务 › 1.82",
-			Purpose: "仅带路，" + description + "。无需羽毛。先答题换石，到站刷新后另选下一站答题。",
+			Purpose: "仅带路，" + description + "。无需羽毛。先答题换石，到达后刷新看下一站提示。",
 			Floor:   from.Floor, Anchor: from.Anchor, Entries: []activities.ScriptEntry{{Floor: from.Floor, Anchor: from.Anchor}},
 			Contract: &activities.ScriptContract{Status: activities.ContractPending, Evidence: "脚本2 环岛 SOT-C 步行段及原生出口", Requires: activities.ContractRequires{At: &from}, Produces: activities.ContractProduces{At: &to}},
 			Code:     [][]string{{"waitmap", strconv.Itoa(from.Floor), "3"}, {"set", "自动逃跑", "1"}},
@@ -72,5 +73,20 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	add(sotFifthWalk, "第四站出村到第五站", "从玛丽娜丝村步行到盗贼的洞窟", marina, place(10703, 42, 45), []point{
 		{79, 103, 0}, {77, 87, 0}, {76, 65, 0}, {76, 46, 0}, {72, 36, 0}, {74, 34, 100},
 	}, road.Code)
+	// Reverse C5's cave exits and join the original Abu approach on the
+	// island. Use only native movement, including the fourth floor.
+	add(sotSixthWalk, "第五站到第六站关前", "从盗贼的洞窟返回萨伊那斯，走到阿布的洞窟七层（29,40）。请手动挑战北面的查罕三兄弟，胜利过关后再选第六站答题", place(10703, 42, 45), place(10007, 29, 40), []point{
+		{57, 41, 0}, {72, 35, 0}, {69, 12, 0}, {64, 3, 10702},
+		{40, 31, 0}, {23, 28, 0}, {8, 19, 0}, {20, 11, 0}, {22, 3, 10701},
+		{25, 22, 0}, {39, 31, 0}, {45, 46, 0}, {63, 57, 0}, {76, 67, 100},
+		{157, 419, 0}, {185, 371, 0}, {191, 365, 10001},
+		{32, 16, 0}, {24, 39, 0}, {25, 42, 10002},
+		{30, 42, 0}, {41, 37, 0}, {40, 24, 0}, {35, 6, 0}, {21, 9, 0}, {8, 18, 10003},
+		{27, 31, 0}, {37, 31, 0}, {44, 20, 0}, {45, 10, 0}, {36, 3, 10004},
+		{26, 27, 0}, {23, 29, 0}, {24, 33, 10005},
+		{35, 28, 0}, {32, 37, 0}, {20, 33, 0}, {19, 26, 10006},
+		{19, 9, 0}, {22, 41, 0}, {28, 60, 0}, {37, 74, 0}, {31, 84, 0}, {14, 91, 10007},
+		{35, 48, 0}, {29, 40, 0},
+	}, nil)
 	return programs
 }
