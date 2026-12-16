@@ -129,6 +129,36 @@ func TestHekiseiStackConfirmation(t *testing.T) {
 			t.Error("stale departure consumed the last ticket")
 		}
 		e := w.players[int(c.ID)]
+		// The free slot count stays the same, but flying no longer frees a slot.
+		for _, id := range []string{caveCampaignID, "quest:hekisei-cave"} {
+			prepare(e)
+			const second = data.ItemSlots - 2
+			e.inv[data.EquipSlots].Pile = 1
+			e.inv[second] = w.newItem(g.Items[13046])
+			task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: id, Action: "start", ConfirmTicket: true})
+			if task == nil || task.state != "running" {
+				t.Errorf("%s split tickets should allow departure: %+v", id, result)
+				return
+			}
+			if !e.inv.mergePile(second, data.EquipSlots, w.inventoryPileLimit(e)) {
+				t.Error("cannot restack tickets")
+				return
+			}
+			e.inv[second] = w.newItem(g.Items[1568])
+			w.stepPlayerAssistTask(e, task)
+			if task.state != "paused" || e.floor != fishingVillage || w.countItem(e, 13046) != 2 || w.freeBagSlots(e) != 1 {
+				t.Errorf("%s restacked tickets: %s floor=%d tickets=%d", id, task.state, e.floor, w.countItem(e, 13046))
+				return
+			}
+			e.inv[second] = nil
+			w.resumePlayerAssistTask(e, task, "整理背包后继续")
+			w.stepPlayerAssistTask(e, task)
+			if e.floor != 3400 || w.freeBagSlots(e) != 2 || w.countItem(e, 13046) != 1 || w.countItem(e, 13045) != 1 {
+				t.Errorf("%s resumed departure: floor=%d slots=%d tickets=%d", id, e.floor, w.freeBagSlots(e), w.countItem(e, 13046))
+			}
+			w.cancelAssistTask(e, task)
+			w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		}
 		for _, id := range []string{caveCampaignID, "quest:hekisei-cave"} {
 			prepare(e)
 			e.inv[data.ItemSlots-2] = nil
