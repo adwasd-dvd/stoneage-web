@@ -582,7 +582,19 @@ const gemWalkLabels = new Map([
   ["s2-ff933a40e9ef", "备选 · 福村（50,31）到巫女"],
   ["s2-ff933a40e9ef-p1282", "备选 · 达那到巫女"],
 ]);
+const manualGateRoutes = new Map([
+  ["s2-864e072cc5ae", ["暗之界 · 找柯黑穆肯过门，再走迷宫",
+    "从暗之界（28,45）出发。先完成成人礼和四位守护的挑战，推进到柯黑穆肯的考验。脚本在门口暂停，亲自与柯黑穆肯（31,15）对话。到地图 30689（12,34）再点「继续」，到站后手动挑战。"]],
+  ["s2-864e072cc5ae-walk828", ["暗之界 · 已过门，前往柯黑穆肯挑战处",
+    "已在地图 30689 且没有待续脚本时，从（12,33）带路到挑战处。若刚通过守门对话，点原脚本的「继续」即可。"]],
+  ["s2-e1fb0e978102", ["伊甸地下通道 · 找少年过门，再到席格",
+    "从地下通道（17,16）出发，带好咬过的白萝卜。脚本在门口暂停，亲自与少年（21,10）对话。到地图 60041（3,29）再点「继续」。若到 60045，请先核对任务进度。到站后手动找席格。"]],
+  ["s2-e1fb0e978102-walk828", ["伊甸地下通道 · 已过门，前往席格",
+    "已在地图 60041 且没有待续脚本时，从（6,30）带路到席格。若刚通过少年对话，点原脚本的「继续」即可。"]],
+]);
+
 function classicWalkLabel(id) {
+  if (manualGateRoutes.has(id)) return manualGateRoutes.get(id)[0];
   if (id === "s2-1f6dc5a293e1-p147") return "亚姆亚姆的斧头 · ① 卡坦领斧或交信";
   if (id === "s2-1f6dc5a293e1") return "亚姆亚姆的斧头 · 备选 · 霍特尔到巫女处";
   if (id === "s2-1f6dc5a293e1-p109") return "亚姆亚姆的斧头 · 备选 · 从巫女店到马提";
@@ -692,7 +704,7 @@ const taskGroups = [
       "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"],
     routes: ["s2-67642837bffc", "s2-439915c9a12b-walk828", "s2-47740723ff42-walk828",
       "s2-96fa283747f4-walk828", "s2-864e072cc5ae-walk828"],
-    hint: "进入对应区域再选带路。到守护者附近后手动挑战，暗之界请先过门。" },
+    hint: "进入对应区域再选带路。暗之界按是否已过门选起点，脚本暂停时由你对话。到守护者附近后手动挑战。" },
   { title: "封印之间", routes: ["s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
       "s2-2854421f3e55", "s2-e40d2567176b"],
     hints: ["到地图 40 水池旁说「地为界水为凭火为引风为信」。", "穿过入口迷宫后，单人找地精灵（21,15）。确认她请你帮助十年前的地震才进大厅，若提到天空之岛请先核对任务进度。",
@@ -1926,6 +1938,8 @@ export class FieldAssist {
       const filtered = this.catalogSelect.value !== chosen.id ? "当前选择在筛选结果之外" : "";
       const duplicate = this.catalog.some((entry) => entry.id !== chosen.id && entry.title === chosen.title);
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
+      const handoff = manualGateRoutes.get(chosen.id);
+      if (handoff) lines.push(handoff[1]);
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);
