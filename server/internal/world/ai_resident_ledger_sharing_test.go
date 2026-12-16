@@ -142,7 +142,7 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
 		"run_deadline", "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt", "version_changed", "replaced_script",
-		"zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
+		"consumed_replaced_script", "zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			settled := false
@@ -239,6 +239,9 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					w.noteResidentSupplyExperiencePurchase(e, a, remedy.supplyLine(), price)
 					w.addItem(e.inv, w.newItem(def))
 				}
+				consumeFeather := func() bool {
+					return w.countItem(e, def.ID) == 1 && w.takeItems(e, []itemNeed{{ID: def.ID, N: 1}}, false) && w.countItem(e, def.ID) == 0
+				}
 				var reason string
 				switch mode {
 				case "interrupted", "bought_without_step":
@@ -254,11 +257,9 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					// The receipt window includes its endpoint, but the run deadline does not.
 					*now = a.at.Add(residentLedgerResumeWindow)
 					run.expires = now.Add(time.Minute)
-					if mode == "consumed_at_end" || mode == "consumed_deadline" || mode == "consumed_late" {
-						if w.countItem(e, def.ID) != 1 || !w.takeItems(e, []itemNeed{{ID: def.ID, N: 1}}, false) || w.countItem(e, def.ID) != 0 {
-							t.Error("expected to consume exactly one purchased feather")
-							return
-						}
+					if (mode == "consumed_at_end" || mode == "consumed_deadline" || mode == "consumed_late") && !consumeFeather() {
+						t.Error("expected to consume exactly one purchased feather")
+						return
 					}
 					if mode == "consumed_deadline" {
 						run.expires = *now
@@ -285,7 +286,11 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				case "version_changed":
 					p.Code[0][1] = "feather:2000"
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
-				case "replaced_script":
+				case "replaced_script", "consumed_replaced_script":
+					if mode == "consumed_replaced_script" && !consumeFeather() {
+						t.Error("expected to consume exactly one purchased feather before reload")
+						return
+					}
 					// Reloading identical code preserves the revision but retires the run's script.
 					reason = "changed_script"
 					reloaded := *p
