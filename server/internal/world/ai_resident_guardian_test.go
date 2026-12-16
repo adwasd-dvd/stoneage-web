@@ -88,3 +88,74 @@ func TestResidentGuardianEncounter(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentGuardianFifthCaptureProgress(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 32012, 12, 12)
+		if e == nil {
+			t.Error("no resident")
+			return
+		}
+		e.char.Level, e.char.Trans, e.char.Points, e.char.Charm, e.char.HP = 120, 4, 0, 80, -1
+		e.char.Vital, e.char.Dex = 200, 200
+		e.inv = &inventory{}
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		p.goal = guardianHuntGoal
+		for i, want := range transGuardians {
+			if residentMissingRebirthGuardian(e) != want {
+				t.Errorf("expected guardian index %d", i)
+				return
+			}
+			for tries := 0; tries < 12 && residentMissingRebirthGuardian(e) == want; tries++ {
+				var f *battle.Fighter
+				for _, id := range g.Battle.Groups[754].Enemies {
+					if d := g.Battle.Enemies[id]; d != nil && d.TempNo == want {
+						f = enemyFighter(w, d, d.LvMin, battle.EnemySlot(0))
+						break
+					}
+				}
+				if f == nil {
+					t.Error("no guardian")
+					return
+				}
+				f.HP, f.Tactics = 1, "gu:1"
+				w.startBattleEncounter(e, []*battle.Fighter{f}, nil, nil, g.Battle.AreaAt(e.floor, e.x, e.y))
+				if e.fight == nil {
+					t.Error("battle did not start")
+					return
+				}
+				for range 30 {
+					if e.fight == nil {
+						break
+					}
+					w.aiBattleCommands(e)
+					w.tryResolve(e.fight.room)
+				}
+				if e.fight != nil {
+					t.Error("battle did not end")
+					return
+				}
+			}
+			k := w.questKnowledgeFor(e, darkChainID)
+			if e.pets.Pets[i] == nil || e.pets.Pets[i].TempNo != want || len(k.Dark.Missing) != 3-i || k.Dark.FreePets != 4-i {
+				t.Errorf("capture %d inventory did not match knowledge: %+v", i, k.Dark)
+				return
+			}
+		}
+		if w.residentSeeksRebirthGuardian(e) || e.char.Trans != 4 || w.guardianAvailableHere(e) {
+			t.Error("did not stop after four captures")
+		}
+	})
+}
