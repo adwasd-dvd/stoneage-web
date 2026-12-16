@@ -17,19 +17,20 @@ import (
 func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 	for _, tc := range []struct {
 		name, pack  string
-		interruptAt int // remaining legs at paid pickup, zero for an uninterrupted trip
+		interruptAt []int // remaining legs at successive paid pickups
 		stocked     int
 	}{
-		{"original data", "", 0, 0},
-		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 0},
-		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 1},
-		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 2},
-		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 3, 2},
-		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 1, 2},
+		{"original data", "", nil, 0},
+		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 0},
+		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 1},
+		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 2},
+		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{3}, 2},
+		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2},
+		{"stacked group feathers and both second-round pickups interrupted", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := os.Getenv("STONEAGE_TEST_DATA")
-			if base == "" || tc.interruptAt != 0 && tc.pack == "" {
+			if base == "" || len(tc.interruptAt) > 0 && tc.pack == "" {
 				t.Skip("set the original and fishing-area data directories")
 			}
 			game, err := data.Load(base)
@@ -56,7 +57,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 	}
 }
 
-func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
+func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Error(err)
@@ -126,13 +127,13 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
 		t.Errorf("the remote resident should choose the high-yield script and return to the fishing village: %+v", bid)
 		return
 	}
-	reloaded := false
+	reloads := 0
 	totals := map[int]int{}
 	for range 3000 {
 		now = now.Add(time.Second)
 		e.stepTokens = 2
 		remaining := p.resident.freightAccount.ShuttleLegs
-		if interruptAt != 0 && !reloaded && remaining == interruptAt && p.resident.freightAccount.Cargo != 0 {
+		if reloads < len(interruptAt) && remaining == interruptAt[reloads] && p.resident.freightAccount.Cargo != 0 {
 			destination := &jiajiaShuttleAway
 			if remaining%2 == 1 {
 				destination = &jiajiaShuttleHome
@@ -158,7 +159,7 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
 				return
 			}
 			p.resident.freightAccount, p.resident.script = restored.FreightAccount, nil
-			reloaded = true
+			reloads++
 		}
 		if p.resident.script != nil {
 			w.stepResidentScript(e)
@@ -174,7 +175,10 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
 			totals[e.floor]++
 		}
 	}
-	if interruptAt == 1 {
+	if reloads != len(interruptAt) {
+		t.Errorf("restored %d paid shipments, expected interruptions at %v", reloads, interruptAt)
+	}
+	if reloads > 0 && interruptAt[reloads-1] == 1 {
 		// A late continuation after the final sale must not start a new trip.
 		if w.stepResidentJiajiaFreight(e) || p.resident.freightAccount != (residentFreightAccount{}) ||
 			w.countItem(e, jiajiaShuttleHome.cargo) != 0 || w.countItem(e, jiajiaShuttleAway.cargo) != 0 {
@@ -185,7 +189,7 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
 		t.Error("the first flight did not consume the stocked group feather")
 	}
 	want := initial + net - 4000
-	if (interruptAt != 0 && !reloaded) || e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||
+	if e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||
 		residentHasFreight(e) || p.resident.freightAccount.LongRoute ||
 		w.residentFreightFeatherSlot(e, &jiajiaShuttleHome) < 0 || w.residentFreightFeatherSlot(e, &jiajiaShuttleAway) < 0 {
 		t.Errorf("expected four settled deliveries, cash %d and stocked return feathers; got floor %d, cash %d, account %+v",
