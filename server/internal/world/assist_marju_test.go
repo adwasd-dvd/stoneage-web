@@ -245,3 +245,40 @@ func TestMarjuResidentSave(t *testing.T) {
 		t.Errorf("reloaded at %d stage %+v", e.floor, s)
 	}
 }
+
+func TestMarjuReturnConsent(t *testing.T) {
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "return-mail", 119, 96, 88)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 50
+		e.setEventDone(37)
+		e.setEventNow(38)
+		for _, item := range []int{2697, 13072} {
+			w.addItem(e.inv, w.newItem(w.game.Items[item]))
+		}
+		w.itemsChanged(e)
+	})
+	w.AssistCatalog(id)
+	catalog, ok := findLast[*proto.AssistCatalog](cl.take())
+	if !ok || !slices.ContainsFunc(catalog.Scripts, func(s proto.AssistScript) bool {
+		return s.ID == playerQuestPrefix+marjuPlan && s.Progress != "" && s.Ticket == "" && len(s.MaterialIDs) == 0 && s.Folder == "版本任务 › 1.82" && s.Reason == ""
+	}) {
+		t.Fatal("return trip should only request a ticket at the flight")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: playerQuestPrefix + marjuPlan, ConfirmTicket: true})
+		if task == nil {
+			t.Errorf("return unavailable %+v", res)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "paused" || task.ticketPrompt == "" || e.floor != 119 || !w.hasItem(e, 13072) {
+			t.Error("unbound flight confirmation accepted")
+		}
+	})
+}

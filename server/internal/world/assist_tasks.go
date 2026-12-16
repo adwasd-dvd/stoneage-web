@@ -143,6 +143,12 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+	if plan.ID == marjuPlan && e.eventDone(37) {
+		return nil
+	}
+	if plan.ID == yamPlan && e.eventDone(3) {
+		return []int{2423}
+	}
 	if playerAssistReclaimingWindStone(e, plan) {
 		return nil
 	}
