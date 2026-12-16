@@ -7,6 +7,9 @@ import (
 )
 
 func (run *residentScriptRun) huntTarget(foe *battle.Fighter) bool {
+	if run != nil && run.arrival != nil && run.fish != nil {
+		return run.fish.matches(foe)
+	}
 	if run == nil || foe == nil || foe.Level != 1 {
 		return false
 	}
@@ -38,7 +41,7 @@ func (w *World) commandArrivalCapture(e *entity, run *residentScriptRun, player 
 		return true
 	}
 	ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
-	if !run.isPatrolEncounter(room.practiceArea) || run.huntCaught || e.aiActor.resident.returning || player.HP*2 < player.MaxHP ||
+	if !w.katanHuntValid(e, run) || !run.isPatrolEncounter(room.practiceArea) || run.huntCaught || e.aiActor.resident.returning || player.HP*2 < player.MaxHP ||
 		e.pets.free() < 0 || ft.babyCaptureAttempts >= 4 || residentBattlePetMayFall(ft, pet) {
 		return true
 	}
@@ -74,6 +77,10 @@ func (w *World) commandArrivalCapture(e *entity, run *residentScriptRun, player 
 			ft.petCmd = mercy
 			return true
 		}
+	}
+	if run.fish != nil && battle.CaptureRate(player, baby) <= 1 && player.NormalMelee() && ft.b.Turn < 8 {
+		ft.cmd = &battle.Command{Kind: battle.Attack, Target: baby.Slot}
+		return true
 	}
 	if battle.CaptureRate(player, baby) > 1 {
 		ft.cmd = &battle.Command{Kind: battle.Capture, Target: baby.Slot}

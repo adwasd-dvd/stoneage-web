@@ -17,6 +17,7 @@ const (
 // Pin the reviewed walk before attaching a purchase prerequisite.
 // Changed imports retain their own instructions without the new offer.
 func (w *World) withAirlineFish(programs []*activities.Script) []*activities.Script {
+	w.katanWalks = make(map[*activities.Script]bool)
 	if w.game == nil {
 		return programs
 	}
@@ -38,6 +39,7 @@ func (w *World) withAirlineFish(programs []*activities.Script) []*activities.Scr
 			c.Requires.Items = append(slices.Clone(c.Requires.Items), activities.ContractItem{Name: "feather:3400"})
 			c.Evidence = "脚本2 金飞任务之捉鱼（奇喀喀）行至奇，缺一买一，终点停止"
 			programs = append(programs, &q)
+			w.katanWalks[p], w.katanWalks[&q] = true, true
 			break
 		}
 	}
@@ -51,11 +53,16 @@ func (w *World) withAirlineFish(programs []*activities.Script) []*activities.Scr
 		sam := *programs[i]
 		sam.Purpose = "萨村出发，预留宠位。到 10201（7,7）手动捕捉 18–22 级加克拉、加格，练至 25 级再找卡坦。"
 		programs[i] = &sam
+		w.katanWalks[&sam] = true
 	}
+	before := len(programs)
 	add := w.classicWalkBuilder(&programs, "金飞捉鱼 · ", "脚本2 金飞任务之捉鱼2（萨村或柯奥），柯奥起步")
 	add(airlineFishKuo, "柯奥到捉鱼点，手动捕捉 18–22 级加克拉、加格，练至 25 级再找卡坦", 1100, []classicWalkPoint{
 		{48, 95, 0}, {51, 97, 0}, {56, 97, 0}, {59, 95, 0}, {61, 92, 0}, {64, 90, 0}, {67, 87, 0}, {69, 83, 0}, {73, 77, 0}, {77, 75, 0}, {81, 72, 0}, {85, 68, 0}, {87, 64, 0}, {92, 63, 0}, {95, 62, 0}, {96, 62, 10201},
 		{7, 6, 0}, {7, 7, 0},
 	})
+	if len(programs) > before && w.katanWalks[programs[i]] {
+		w.katanWalks[programs[before]] = true
+	}
 	return programs
 }

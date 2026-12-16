@@ -1022,6 +1022,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == jotA || bid.Quest == jotB {
 			return w.startResidentJOT(e, bid.Quest)
 		}
+		if bid.Quest == katanFishQuest {
+			return w.stepKatanRequest(e)
+		}
 		if bid.Quest == marlonQuest {
 			if e.floor != 3400 && e.floor != 3412 {
 				return w.beginMarlonDeparture(e)
@@ -1134,7 +1137,14 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return w.beginCaptureStorage(e, program)
 			}
 			objective := ""
-			if residentScriptIsTransport(program) {
+			fish := w.katanTarget(e, program)
+			if fish != nil {
+				if why := w.arrivalTargetDeparture(e, fish.arrivalTarget); why != "" {
+					w.blockResidentWork(e, "script:"+program.ID, residentBlockPetWeak, why, residentWorkNeed{})
+					return false
+				}
+			}
+			if fish == nil && residentScriptIsTransport(program) {
 				_, _, objective = w.residentTransportOpportunity(e, program, w.residentDecisionState(e))
 				if objective == "" {
 					return false
@@ -1181,7 +1191,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 				return true
 			}
 			// Verified field jobs need the resident interpreter to keep the battle goal after the last walk.
-			if (objective == "" || isSeaPass(program.ID) || program.ID == officeWalkID || isDreamGuide(program.ID)) && w.residentUsesSharedExecutor(e, program) {
+			if fish == nil && (objective == "" || isSeaPass(program.ID) || program.ID == officeWalkID || isDreamGuide(program.ID)) && w.residentUsesSharedExecutor(e, program) {
 				// One assist (#532): a program the shared executor runs
 				// goes through its internal entry, as on the human panel.
 				if !w.startResidentSharedAssist(e, program.ID, program.Title) {
@@ -1201,6 +1211,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			w.startResidentScript(e, program)
 			run := e.aiActor.resident.script
 			run.travelQuest = objective
+			if fish != nil {
+				run.fish = fish
+				run.battleChosen = true
+			}
 			if !w.equipVillageWalk(e, program, run) {
 				w.finishResidentScript(e, "交通所需首饰不可用", false)
 				return false

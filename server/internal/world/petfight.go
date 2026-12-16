@@ -100,7 +100,7 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 				if p.Level == 1 && p.CommissionID == 0 && ft.backupCaptureAttempts == 0 {
 					e.aiActor.resident.freshCapture = p
 				}
-				if run := e.aiActor.resident.script; p.GetLevel == 1 && run.huntTarget(t) {
+				if run := e.aiActor.resident.script; run.huntTarget(t) && (p.GetLevel == 1 || run.fish != nil && p.TempNo == run.fish.temp && p.GetLevel == t.Level && p.CommissionID == 0) {
 					run.huntCaught = true
 				}
 			}

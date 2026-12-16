@@ -1,0 +1,126 @@
+package world
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/battle"
+)
+
+// Event 35 takes one fish from each site per exchange. The receipt
+// selects the second pair. The airline's event 81 takes dragons instead.
+type katanCatch struct {
+	arrivalTarget
+	temp, low, high, area int
+}
+
+func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
+	if !w.katanWalks[p] || !e.eventNow(35) || e.eventDone(35) || !isResident(e) || e.aiActor.owner != nil ||
+		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || e.aiActor.commission.State == "accepted" ||
+		e.pets.free() < 0 || residentHasFreight(e) {
+		return nil
+	}
+	second := w.hasItem(e, 2607)
+	var j katanCatch
+	switch p.ID {
+	case airlineFishPrepared, airlineFishQika:
+		j = katanCatch{arrivalTarget{floor: 200, x: 174, y: 781, pet: "邦恩吉"}, 224, 15, 17, 163}
+		if second {
+			j.temp, j.pet = 221, "克邦凯斯"
+		}
+	case airlineFishSam, airlineFishKuo:
+		j = katanCatch{arrivalTarget{floor: 10201, x: 7, y: 7, pet: "加格"}, 223, 18, 22, 203}
+		if second {
+			j.temp, j.pet = 222, "加克拉"
+		}
+	default:
+		return nil
+	}
+	// A renamed, protected or stored fish is still owned. Never replace
+	// it automatically or treat the display name as an identity.
+	for _, pet := range e.pets.Pets {
+		if pet != nil && pet.TempNo == j.temp {
+			return nil
+		}
+	}
+	for _, pet := range e.pets.Pool {
+		if pet != nil && pet.TempNo == j.temp {
+			return nil
+		}
+	}
+	return &j
+}
+
+func (k *katanCatch) matches(f *battle.Fighter) bool {
+	return f != nil && f.Seed != nil && f.Seed.TempNo == k.temp && f.Seed.Capture && f.Level >= k.low && f.Level <= k.high
+}
+
+func (w *World) katanHuntValid(e *entity, run *residentScriptRun) bool {
+	k := run.fish
+	if k == nil {
+		return true
+	}
+	current := w.katanTarget(e, run.script)
+	return current != nil && *current == *k && k.at(e) && run.entryID == run.script.ID &&
+		run.patrolEncounter != nil && run.patrolEncounter.Index == k.area && run.patrolEncounter.Floor == k.floor && w.now().Before(run.expires)
+}
+
+const katanFishQuest = "katan-fish"
+
+// Accept the first request only when the wandering collector is actually
+// nearby. Never click through a cancellation or an exchange on a later visit.
+func (w *World) katanRequest(e *entity) *entity {
+	if e.floor != 100 || !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventNow(35) || e.eventDone(35) || w.hasItem(e, 2607) ||
+		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || !isResident(e) || e.aiActor.owner != nil ||
+		e.aiActor.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil ||
+		e.char.Level < 25 || e.char.Charm < 30 || e.pets.freeCount() < 2 || w.freeBagSlots(e) < 1 || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) {
+		return nil
+	}
+	r := e.aiActor.resident
+	if r.script != nil || r.returning || r.sharedAssist != nil || r.afterSupply != nil || r.prepTrip != nil || w.now().Before(r.nextPetQuest) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: katanFishQuest}) {
+		return nil
+	}
+	n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})
+	if n == nil || max(abs(e.x-n.x), abs(e.y-n.y)) > 12 ||
+		fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "b1f9430dccc0b21ea406546903a05d2cf7bdf0db6483cb7771f5c00d0961ee9a" ||
+		w.residentScriptStartDistance(e, aiWaypoint{x: n.x, y: n.y, radius: 1}) < 0 {
+		return nil
+	}
+	return n
+}
+
+func (w *World) stepKatanRequest(e *entity) bool {
+	n := w.katanRequest(e)
+	if n == nil {
+		return false
+	}
+	at := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	if !at.reached(e.x, e.y) {
+		w.walkAIResident(e, at)
+		return true
+	}
+	result := e.captureResidentNPC()
+	defer func() { e.window = nil; e.residentNPC = nil }()
+	w.talkNPC(e, n)
+	step := activities.Step{DialogueType: "request", DialogueEvent: 35, Target: activities.Route{Action: "exchange"}}
+	for range 6 {
+		win := e.window
+		if result.refused != "" || win == nil || win.npc != n.id || (win.seq != seqExReqMain && win.seq != seqExReqThank) {
+			break
+		}
+		button := activityReply(step, 35, win)
+		if button == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, button, "")
+	}
+	if !e.eventNow(35) {
+		e.aiActor.resident.nextPetQuest = w.now().Add(time.Minute)
+		return false
+	}
+	w.recordAIProfile(e.aiActor, "卡坦委托", "先找加格和邦恩吉，各练到 25 级")
+	w.saveProgress(e)
+	return true
+}
