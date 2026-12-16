@@ -542,7 +542,7 @@ const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "
 
 // Group only known server IDs. A shortcut selects a target, never starts a
 // script or supplies consent. A route is not a substitute for a missing quest.
-const compassParts = ["quest:compass-guardians", "quest:compass-summit"];
+const compassParts = ["quest:compass-guardians", "quest:compass-summit", "quest:compass-prize"];
 // Original packs mostly supply walks. Native replacements can finish a whole
 // quest or a single step, even when they share the same version folder.
 const sotLines = [
@@ -723,7 +723,7 @@ const taskGroups = [
     finish: ["quest:dream-deliver-1", "quest:dream-deliver-2", "quest:dream-deliver-3"],
     hint: "先带路到老人处。成人礼后，前三次送信可选领取先见之光，需留一格。已有道具可直接去洞口。日间从老人处直达守卫，夜间分两段带路。两条路线都停在守卫前。日夜均可按送信次数选挑战，开战时不扣道具，胜后仙人会收走背包中全部先见之光。已过守卫可继续交付。买羽毛请自行操作。" },
   { title: "方位之祀", aliases: "方位之祠 勾玉", approach: ["s2-163beb2c0536-walk874"], parts: compassParts,
-    hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。"] },
+    hints: ["从福村带路到三楼。", "三楼和六楼各交四种勾玉，到九楼停止。", "九楼战后对话领玉。到十楼后由你决定是否向石像兑奖。", "十楼可另外交四种勾玉各一枚，随机获得一件物品。"] },
   { title: "成人仪式", main: "quest:adult-rite" },
   { title: "四大精灵洞窟", main: "quest:elemental-caves", aliases: "四大洞 四洞",
     parts: ["quest:genou-cave", "quest:ruri-cave", "quest:shinku-cave", "quest:hekisei-cave"],
@@ -1736,7 +1736,11 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:sadon"
+      const prompt = chosen.id === "quest:compass-prize"
+        ? `十楼石像将收走${materialNames}，随机给一件物品。取消可保留勾玉。确认兑奖？`
+        : chosen.id === "quest:compass-guardians"
+        ? `三楼、六楼过门时各消耗一套勾玉（${materialNames}）。每种只带一枚。十楼兑奖另行确认。继续？`
+        : chosen.id === "quest:sadon"
         ? `将挑战尚未取回传家宝的盗贼。老人会收走清单中每种物品的全部副本。确认交出${materialNames}，换取秘药？`
         : chosen.id === "quest:rex-mine"
         ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`

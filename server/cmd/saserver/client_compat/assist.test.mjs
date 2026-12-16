@@ -3571,3 +3571,27 @@ test("sixth rebirth links only to an available native rescue when requested", ()
   }
   assert.deepEqual(relatedScriptChoices("quest:adult-rite", [hero], handoff), []);
 });
+
+test("compass prize requires separate consent and can be declined", t => {
+  const entry = { id: "quest:compass-prize", native: true, category: "任务", title: "十楼石像兑奖",
+    materialIDs: [2528, 2529, 2530, 2531], materials: ["地", "水", "火", "风"] };
+  const group = taskChoices([entry]).find(g => g.title === "方位之祀");
+  assert.equal(group.target, "");
+  assert.equal(group.choices.get(entry.id), "单段");
+  assert.match(group.hint, /十楼.*随机/);
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = true;
+  const prompts = withConfirm(t, () => accept);
+  assist.startNative({ ...entry, id: "quest:compass-guardians" });
+  assert.match(prompts.at(-1), /三楼、六楼.*另行确认/);
+  accept = false;
+  assert.equal(assist.startNative(entry), null);
+  assert.equal(sent.length, 1);
+  assert.match(prompts.at(-1), /地.*水.*火.*风.*随机.*取消/);
+  accept = true;
+  assist.startNative(entry);
+  assert.equal(sent.at(-1).id, entry.id);
+  assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
+});
