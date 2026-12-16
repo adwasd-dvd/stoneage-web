@@ -151,7 +151,7 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		if w.countItem(e, 19623) == 0 && w.countItem(e, 19622) > 0 {
 			hint = "还没有黑玉，先在这里与蛙王对话，用金珠换黑玉。"
 		}
-		if w.countItem(e, 19623) == 0 && w.countItem(e, 19622) == 0 {
+		if e.floor == 30607 && !e.eventNow(69) && w.countItem(e, 19623) == 0 && w.countItem(e, 19622) == 0 {
 			hint = "帮打者无需换玉。走到新藏处后可用⑦步行出洞。"
 		}
 	case shinzoExit:
@@ -164,15 +164,31 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		}
 	case shinzoReturn:
 		title, hint = "备用 · 从地图 30605 返回新藏处", "带黑玉找新藏（47,23）对话。"
-		if w.countItem(e, 19623) == 0 {
-			hint = "帮打者留在战前地图时，先走回新藏处，再选⑦步行回福村。"
+		if !e.eventNow(69) && w.countItem(e, 19623) == 0 {
+			if e.floor != 30605 {
+				hint = "帮打者可从战前地图走回新藏处，再选⑦出洞。"
+			} else {
+				hint = "帮打者留在战前地图时，先走回新藏处，再选⑦步行回福村。"
+			}
+		} else if w.countItem(e, 19623) == 0 {
+			hint = "尚未取得黑玉。若要完成委托，先持金珠挑战蛙王，胜利后换黑玉。"
 		}
 	case shinzoHelp:
 		title, hint = "帮打 · 进洞直达里昂蛙王", "跳过新藏，帮打者到蛙王旁加入持金珠者的队伍。自己做任务请先找新藏领金珠。"
 	default:
 		return
 	}
-	if entry.ID != shinzoStart && entry.ID != shinzoHelp && entry.ID != shinzoExit && entry.ID != shinzoJade && !e.eventNow(69) && !e.eventDone(69) {
+	if entry.ID == shinzoReturn || entry.ID == shinzoJade {
+		if e.eventNow(70) && !e.eventDone(69) {
+			hint = "已交黑玉，再和新藏对话一次，完成委托后再出洞。"
+		} else if e.eventDone(69) {
+			hint = "委托已完成，回到新藏处后选⑦步行回福村。"
+		}
+		if e.isFollower() {
+			hint += " 跟队时由队长带路，单独出发请先离队。"
+		}
+	}
+	if entry.ID != shinzoReturn && entry.ID != shinzoStart && entry.ID != shinzoHelp && entry.ID != shinzoExit && entry.ID != shinzoJade && !e.eventNow(69) && !e.eventDone(69) {
 		hint = "成人礼后先到渔村找祖父（50,48）接委托。" + hint
 	}
 	entry.Title = "找新藏 · " + title

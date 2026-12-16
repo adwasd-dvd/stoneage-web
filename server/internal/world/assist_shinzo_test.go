@@ -80,7 +80,7 @@ func TestShinzoJourney(t *testing.T) {
 		t.Fatal("missing", key)
 	}
 	panel(shinzoGate, "缺护身符")
-	panel(shinzoJade, "帮打者无需换玉")
+	panel(shinzoJade, "交黑玉后")
 	panel(shinzoHelp, "帮打")
 	walk(shinzoStart, 2000, 50, 49)
 	talk("event69_3", 2000, 50, 48)
@@ -215,6 +215,7 @@ func TestShinzoJourney(t *testing.T) {
 		t.Fatal("jade not turned in")
 	}
 
+	panel(shinzoJade, "已交黑玉，再和新藏")
 	panel(shinzoExit, "再和新藏")
 	talk("event69_4", 30602, 47, 23)
 	w.Do(func() {
@@ -252,6 +253,11 @@ func TestShinzoHelperExit(t *testing.T) {
 				}
 				e := w.players[id]
 				e.char.Level = 100
+				entry := proto.AssistScript{ID: tc.key}
+				w.describeShinzo(e, &entry)
+				if !strings.Contains(entry.Purpose, "帮打") || strings.Contains(entry.Purpose, "接委托") {
+					t.Errorf("helper hint: %s", entry.Purpose)
+				}
 				gold, bag = e.char.Gold, e.inv.String()
 				w.Rules.EncounterRate = 0
 			})
