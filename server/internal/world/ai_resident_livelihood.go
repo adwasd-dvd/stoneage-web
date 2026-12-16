@@ -418,7 +418,7 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	}
 	bag := parsePets(fresh.Pets)
 	fresh.Items = inv.String()
-	chooseAIActorBattlePet(bag, true)
+	chooseAIActorBattlePet(bag, true, &fresh)
 	fresh.Pets = bag.String()
 
 	successor := newAIResident(r.index)

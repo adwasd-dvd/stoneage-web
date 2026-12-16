@@ -528,7 +528,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 			}
 		}
-		chooseAIActorBattlePet(bag, p.resident != nil)
+		chooseAIActorBattlePet(bag, p.resident != nil, &p.char)
 		p.char.Pets = bag.String()
 		roster.profiles = append(roster.profiles, p)
 	}

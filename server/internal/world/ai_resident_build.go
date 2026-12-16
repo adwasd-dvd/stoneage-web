@@ -41,6 +41,12 @@ func (w *World) residentPetFit(e *entity, pet *Pet) int {
 }
 
 func (w *World) residentBattlePetAvailable(e *entity, slot int) bool {
+	return w.residentPetRoleAvailable(e, slot) && !(isResident(e) && katanAtTarget(&e.char, w.petAt(e, slot)))
+}
+
+// A resting quest fish must still pass the ordinary status checks for
+// delivery, even though it is no longer eligible for combat.
+func (w *World) residentPetRoleAvailable(e *entity, slot int) bool {
 	pet := w.petAt(e, slot)
 	return pet != nil && !pet.incubating() && pet.CommissionID == 0 && slot != e.pets.Ride && e.pets.Standby&(1<<slot) == 0 &&
 		!pet.Away && !pet.Guard && (!pet.EventPet || residentHumanDragon(pet.TempNo)) &&
@@ -60,6 +66,9 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 }
 
 func (w *World) improveResidentBattlePet(e *entity) {
+	if w.restKatanFish(e) {
+		w.publishPets(e)
+	}
 	r := e.aiActor.resident
 	if r.doctorTraining != nil && e.party == nil && e.aiActor.owner == nil && w.game.Battle != nil {
 		// Between rolls the scheduler also chooses a battle pet. Keep
