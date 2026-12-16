@@ -564,12 +564,45 @@ func checkCrystalDelivery(t *testing.T, optionalCount int) {
 		wantItems(t, w, id, "crystal drop", map[int]int{19305 + i: 1})
 	}
 	wantItems(t, w, id, "before complete delivery", map[int]int{19304: optionalCount})
+	// Keep the direct delivery case and exercise a retry with all seven items.
+	var occupied [PetSlots]*Pet
+	if optionalCount == 1 {
+		exChar(w, id, func(e *entity) {
+			for i := range occupied {
+				occupied[i] = &Pet{Name: "占位"}
+			}
+			e.pets.Pets = occupied
+		})
+		msgs := talkThrough(w, cl, id, pillar)
+		if !slices.ContainsFunc(msgs, func(msg proto.Message) bool {
+			win, ok := msg.(*proto.NpcWindow)
+			return ok && strings.Contains(win.Text, "宠物已满")
+		}) {
+			t.Fatal("missing full pet roster response")
+		}
+		wantItems(t, w, id, "full pet roster", map[int]int{19292: 1, 3900: 1, 19304: 1, 19305: 1, 19306: 1, 19307: 1, 19308: 1})
+		exChar(w, id, func(e *entity) {
+			if !e.eventDone(178) || e.eventDone(180) || e.pets.Pets != occupied {
+				t.Error("full roster changed quest flags or pets")
+			}
+			e.pets.Pets[0] = nil
+		})
+	}
 	for visit := range 2 {
 		talkThrough(w, cl, id, pillar)
 		wantItems(t, w, id, "crystal delivery", map[int]int{19292: 0, 3900: 0, 19304: 0, 19305: 0, 19306: 0, 19307: 0, 19308: 0})
 		exChar(w, id, func(e *entity) {
 			if e.eventDone(178) || !e.eventDone(180) {
 				t.Errorf("visit %d: wrong crystal quest flags", visit+1)
+			}
+			if optionalCount == 1 && visit == 0 {
+				// Leave space on the next visit so capacity cannot mask a duplicate.
+				for i := 1; i < PetSlots; i++ {
+					if e.pets.Pets[i] != occupied[i] {
+						t.Errorf("delivery replaced pet in slot %d", i)
+					}
+					e.pets.Pets[i] = nil
+				}
 			}
 			if pet := e.pets.Pets[0]; pet == nil || pet.EnemyID != 2547 || e.pets.freeCount() != PetSlots-1 {
 				t.Errorf("visit %d: expected exactly one spirit from enemy 2547", visit+1)
