@@ -448,3 +448,36 @@ func TestResidentProgramItemsFieldDropAfterReload(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentDeliveryItemsBetweenGoals(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3400, 59, 65)
+		for _, id := range []int{2424, 2425, 2426, 2486, 2487, 2488} {
+			def := g.Items[id]
+			if def == nil {
+				t.Errorf("missing delivery item %d", id)
+				continue
+			}
+			slot := w.addItem(e.inv, w.newItem(def))
+			if slot < 0 {
+				t.Error("full fixture")
+				return
+			}
+			if !residentReservesQuestItem(e, id) || !w.residentProtectedItem(def) || w.residentJunk(e, slot) != nil {
+				t.Errorf("delivery item %d unprotected between goals", id)
+			}
+			e.inv[slot] = nil
+		}
+		for _, id := range []int{1206, 2489, 2490, 2491, 2492, 2493, 2494} {
+			if deliveryQuestItem(id) {
+				t.Errorf("final reward %d reserved for hand-in", id)
+			}
+		}
+	})
+}

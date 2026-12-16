@@ -38,7 +38,17 @@ func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan || i
 const yamPlan = "yam-axe"
 
 func deliveryQuestItem(id int) bool {
-	return id == 2446 || id == 2447 || id == 2449 || id == 2416 || id == 2423 || id == 2687 || id == 2697
+	// A resident may be between goals after reconnecting. Keep hand-ins
+	// even before the next scoring pass, but leave final rewards usable.
+	switch id {
+	case 2424, 2425, 2426: // Goaya flower and both letters
+		return true
+	case 2486, 2487, 2488: // Jan family introduction, hair ornament and reply
+		return true
+	case 2446, 2447, 2449, 2416, 2423, 2687, 2697:
+		return true
+	}
+	return false
 }
 
 var residentYamScript = activities.Script{
