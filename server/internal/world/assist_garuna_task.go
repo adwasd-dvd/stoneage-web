@@ -154,10 +154,14 @@ func (w *World) oreProgress(e *entity, id string) (oreTrip, string) {
 	if !hasOther {
 		r.budget = garunaOrePrice
 	}
-	if e.eventDone(mail) && !shell {
+	// A lost shell can only be bought back after returning the reply.
+	if met && !shell {
 		r.budget += garunaShellPrice
 	}
 	slots := 1 // room for the product before ExChangeMan removes ingredients
+	if met && !shell {
+		slots++
+	}
 	if !hasOther {
 		slots++
 	}
@@ -173,8 +177,6 @@ func (w *World) oreProgress(e *entity, id string) (oreTrip, string) {
 			return r, "请找原委托人补回贝壳"
 		}
 		r.stage, r.npc, r.event = oreMeet, partner, intro
-	case !e.eventDone(mail) && !shell:
-		return r, "请带回不可思议的贝壳"
 	case !e.eventDone(mail) && !e.eventNow(mail):
 		r.stage, r.npc, r.event, r.request = oreTake, chief, mail, true
 	case !e.eventDone(mail):
@@ -187,7 +189,6 @@ func (w *World) oreProgress(e *entity, id string) (oreTrip, string) {
 			r.stage, r.npc, r.event = oreReply, chief, mail
 		}
 	case !shell:
-		slots++
 		r.stage, r.npc, r.event, r.request, r.cost = oreShell, giver, -1, true, garunaShellPrice
 	case !hasOther:
 		r.stage, r.npc, r.event, r.request, r.cost = oreBuy, seller, -1, true, garunaOrePrice

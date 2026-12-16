@@ -330,3 +330,35 @@ func TestGarunaOwnOre(t *testing.T) {
 		})
 	}
 }
+
+func TestGarunaLostShellBeforeMail(t *testing.T) {
+	for _, id := range []string{garunaBon, garunaParu} {
+		w, db, _ := setup(t)
+		c := newChar(t, db, "missing", 5000, 45, 53)
+		w.Enter(c, &fakeClient{})
+		exChar(w, int(c.ID), func(e *entity) {
+			w.Rules.EncounterRate = 0
+			e.char.Level, e.char.Gold = 31, 4200
+			e.setEventDone(23)
+			a, r := w.oreEntry(e, id)
+			if a.Reason != "" || a.GoldBudget != 4200 || r.stage != oreTake {
+				t.Errorf("unexpected offer %+v", a)
+				return
+			}
+			cmd := proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: 3000}
+			if task, _ := w.startAssistTask(e, cmd); task != nil {
+				t.Error("accepted stale budget")
+				return
+			}
+			cmd.GoldLimit = 4200
+			if task, out := w.startAssistTask(e, cmd); task == nil {
+				t.Error(out)
+				return
+			}
+			advanceOre(t, w, e, 0)
+			if w.countItem(e, 2506) != 1 || w.countItem(e, 2414) != 1 || e.char.Gold != 0 {
+				t.Errorf("wrong lost shell result %s", id)
+			}
+		})
+	}
+}
