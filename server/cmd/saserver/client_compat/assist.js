@@ -1043,8 +1043,10 @@ function searchedItemRoles(entry, ids) {
   for (const id of ids) {
     const roles = [];
     if (entry.products?.some(p => p.id === id)) roles.push("获得");
-    if (entry.materialIDs?.includes(id)) roles.push("用料");
-    if (entry.fillItems?.includes(id)) roles.push("补购");
+    // Supply scripts use materialIDs to confirm the shopping list.
+    const listed = entry.materialIDs?.includes(id);
+    if (listed && !isSupplyOrder(entry.id)) roles.push("用料");
+    if (entry.fillItems?.includes(id) || (listed && isSupplyOrder(entry.id))) roles.push("补购");
     if (roles.length) labels.push(roles.join("、") + " #" + id);
   }
   return labels;
