@@ -296,6 +296,16 @@ func TestSOTDBridgeRecovery(t *testing.T) {
 	if _, v := next.residentSOT(e); v > 0 {
 		t.Fatal("full slots")
 	}
+	now := next.now()
+	next.now = func() time.Time { return now }
+	for i := 0; i < 30 && max(abs(e.x-92), abs(e.y-99)) <= 4; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		next.walkAIResident(e, aiWaypoint{x: 97, y: 121})
+	}
+	if max(abs(e.x-92), abs(e.y-99)) <= 4 || e.floor != 1000 {
+		t.Fatalf("still at landing (%d,%d)", e.x, e.y)
+	}
 	next.aiActors.activeScriptTrials = 0
 	next.chooseResidentIntent(e)
 	bid := residentSelectedBid(e.aiActor.resident.intent)

@@ -326,7 +326,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
 	thief := sotThiefLeg(b, next) && (atSOTThief(e) || e.floor >= 11101 && e.floor <= stop.floor)
 	hotel := b == 1 && next == 2 && e.floor == 1300 && w.sotHotelExitReady()
-	bridge := b == 1 && next == 4 && e.floor == 1000 && max(abs(e.x-92), abs(e.y-99)) <= 4 && e.party == nil && e.bus == nil && w.aiActors.activeScriptTrials < 6 && w.sotBridgeAvailable() && w.sotWellReady(e)
+	bridge := b == 1 && next == 4 && w.sotBridgeReady(e)
 	well := b == 1 && next == 4 && (e.floor == 1400 || e.floor == 10402)
 	if !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
@@ -394,6 +394,18 @@ func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	}
 	return -1
 }
+
+// The village is safe to walk in. A resident waiting for a free script
+// slot can drift off the landing tile. Check the path to the first walk
+// target instead of requiring it to stay beside the feather landing.
+func (w *World) sotBridgeReady(e *entity) bool {
+	if e.floor != 1000 || e.party != nil || e.bus != nil || w.aiActors.activeScriptTrials >= 6 || !w.sotBridgeAvailable() || !w.sotWellReady(e) {
+		return false
+	}
+	goal := aiWaypoint{x: 97, y: 121}
+	return goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) > 0
+}
+
 func (w *World) sotBridgeAvailable() bool {
 	p := w.importedAssistRoutes[sotDFourth].program
 	return p != nil && p.Unavailable == ""
