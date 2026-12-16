@@ -27,6 +27,7 @@ func TestManorWalks(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
 		resident := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2000, 65, 58)
 		clock, now := w.now, w.now()
 		defer func() { w.now = clock }()
@@ -110,8 +111,8 @@ func TestManorWalks(t *testing.T) {
 				if !ai && paused != routeNeedsPlayer(d.script) {
 					t.Error("manual pause missing")
 				}
-				if ai && e.aiActor.resident.script != nil {
-					t.Errorf("%s resident still running", p.ID)
+				if ai && (e.aiActor.resident.script != nil || !historyHas(e, "脚本结束", p.Title)) {
+					t.Errorf("%s resident did not complete", p.ID)
 				}
 				if e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 					t.Errorf("%s ai=%v stopped %d (%d,%d)", p.ID, ai, e.floor, e.x, e.y)

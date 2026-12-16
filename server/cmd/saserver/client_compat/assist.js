@@ -645,7 +645,7 @@ export function taskChoices(catalog, handoffs = []) {
       const goal = roles.has("目标");
       const mixed = goal || roles.has("单段");
       const label = title + (mixed || title === "抓宠带路" ? "（" : "（带路 ") + choices.size + "）";
-      const hint = mixed ? [
+      const hint = title === "庄园交通" ? "按出发地点和目的地选择一条路线。请核对起点坐标，伊甸庄途中会暂停询问是否换训兽戒指。" : mixed ? [
         goal && "选「目标」按任务进度继续。",
         roles.has("单段") && "选「单段」只做这一步。",
         roles.has("带路") && "选「带路」只走对应路段。",
@@ -663,6 +663,7 @@ function packFolder(entry) {
   const version = folder.match(/^(?:版本任务|石器时代1\.82→7\.5任务) › (\d+\.\d+)(?:任务)?(?= › |$)/u);
   if (version) return ["任务", version[1] + " 任务", ...folder.split(" › ").slice(2)];
   if (/^(?:玛蕾菲雅 › |带MM看风景脚本)/u.test(folder)) return ["MM", folder.replace(/^玛蕾菲雅 › /u, "")];
+  if (entry.category === "交通" && folder.startsWith("庄园交通 › ")) return ["交通", ...folder.split(" › ")];
   if (/^8\.0无毛交通/u.test(folder)) return ["交通", "8.0 无毛交通", ...folder.split(" › ").slice(1)];
   if (entry.category === "抓宠" && /^(?:捕捉脚本|捉宠|捉骑宠)(?: › |$)/u.test(folder)) return ["抓宠", "抓宠带路", ...folder.split(" › ").slice(1)];
 }
