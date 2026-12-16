@@ -108,8 +108,7 @@ func (w *World) skyPathReady(e *entity, start int) bool {
 			return false
 		}
 	}
-	d := w.importedAssistRoutes[darkTrialApproach]
-	return w.residentSharedAssistProgram(d.program) && d.floor == 30695 && d.anchor.x == 31 && d.anchor.y == 16 && w.darkMazeAvailable() && w.darkTrialNPC(30695) != nil
+	return w.darkApproachAvailable() && w.darkMazeAvailable() && w.darkTrialNPC(30695) != nil
 }
 
 func (w *World) skyEligible(e *entity) bool {

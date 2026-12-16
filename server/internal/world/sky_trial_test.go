@@ -101,6 +101,12 @@ func TestSkyTrialResident(t *testing.T) {
 				continue
 			}
 			if e.floor == 30695 && !healed {
+				approach := w.importedAssistRoutes[darkTrialApproach]
+				delete(w.importedAssistRoutes, darkTrialApproach)
+				if w.darkTrialEligible(e) {
+					t.Error("missing gate approach")
+				}
+				w.importedAssistRoutes[darkTrialApproach] = approach
 				hp, _ := w.maxHPMP(e)
 				e.char.HP = hp * 60 / 100
 				w.addItem(e.inv, w.newItem(w.game.Items[2187]))
@@ -155,5 +161,34 @@ func TestSkyTrialPlayer(t *testing.T) {
 		giveItem(w, id, 19641+i)
 		walk := classicWalkReplay(t, w, id, gold)
 		walk(s.onward, 30692+i, s.anchor[0], s.anchor[1])
+	}
+}
+
+func TestSkyTrialRingChain(t *testing.T) {
+	w, db, _ := setup(t)
+	loadSealLibrary(t, w, false)
+	c := newChar(t, db, "wind", 30699, 17, 14)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	w.Do(func() { e := w.players[id]; e.char.Level = 135; e.noenemy = 1 << 30 })
+	req := proto.AssistPlanReq{Parts: []string{skyStages[3].onward, darkTrialApproach}, Action: "preview"}
+	send := func() *proto.AssistPlanResult {
+		cl.take()
+		w.AssistPlan(id, req)
+		res, ok := find[*proto.AssistPlanResult](cl.take())
+		if !ok || res.Gap != "" {
+			t.Fatalf("plan %+v", res)
+		}
+		return res
+	}
+	preview := send().Preview
+	if !strings.Contains(strings.Join(preview.Needs, ""), "错过戒指") {
+		t.Fatalf("missing warning %+v", preview)
+	}
+	req.Action = "confirm"
+	req.PlanID = preview.ID
+	if !send().Started {
+		t.Fatal("confirmed exit blocked")
 	}
 }

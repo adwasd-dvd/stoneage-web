@@ -279,6 +279,15 @@ func (w *World) previewAssistScriptParts(e *entity, parts []string) (plan assist
 	endStep := 0
 	for i, id := range parts {
 		part := byID[id]
+		if warning := w.skyRingWarning(e, id); warning != "" {
+			if e.aiActor != nil {
+				plan.Gap = warning
+				return
+			}
+			// Both manual and suggested chains show Needs before confirmation.
+			// A changed inventory invalidates the saved preview.
+			plan.Preview.Needs = append([]string{warning}, plan.Preview.Needs...)
+		}
 		if gap := validateAssistPlanScript(id, byID, seen, 0); gap != "" {
 			plan.Gap = gap
 			return

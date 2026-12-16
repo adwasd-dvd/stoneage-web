@@ -1794,7 +1794,7 @@ export class FieldAssist {
         return;
       }
       const proceed = [dreamEntrance, dreamDay].includes(target.id) ? dreamHandoff : "确认连做？";
-      if (!confirm(preparationText(target) + `\n\n先运行${legs.map(e => "「" + scriptLabel(e) + "」").join(" → ")}到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
+      if (!confirm([preparationText(target), ...(preview.needs ?? [])].filter(Boolean).join("\n") + `\n\n先运行${legs.map(e => "「" + scriptLabel(e) + "」").join(" → ")}到达起点，再自动运行「${scriptLabel(target)}」。\n无需支付石币。${proceed}`)) return;
       this.pendingParts = parts;
       this.host.takeMovement();
       this.host.planScripts({ action: "confirm", parts, planId: preview.id });

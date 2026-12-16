@@ -47,6 +47,11 @@ func (w *World) darkTrialReady(e *entity) bool {
 	return w.darkTrialEligible(e) && (e.floor == 30670 || !w.belowEncounterHP(e, 65))
 }
 
+func (w *World) darkApproachAvailable() bool {
+	d := w.importedAssistRoutes[darkTrialApproach]
+	return w.residentSharedAssistProgram(d.program) && d.floor == 30695 && d.anchor.x == 31 && d.anchor.y == 16
+}
+
 func (w *World) darkMazeAvailable() bool {
 	d := w.importedAssistRoutes[darkTrialMaze]
 	return w.residentSharedAssistProgram(d.program) && d.floor == 30689 && d.anchor.x == 44 && d.anchor.y == 30
@@ -65,6 +70,9 @@ func (w *World) darkTrialEligible(e *entity) bool {
 		return false
 	}
 	if w.darkTrialNPC(e.floor) == nil {
+		return false
+	}
+	if e.floor == 30695 && e.x == 28 && e.y == 45 && !w.darkApproachAvailable() {
 		return false
 	}
 	return e.floor == 30670 || w.darkMazeAvailable()
