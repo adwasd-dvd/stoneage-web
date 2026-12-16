@@ -72,6 +72,13 @@ func testResidentGiiruSharedArrival(t *testing.T, level, areaIndex, lastCave int
 						t.Error("missed native resume")
 					}
 					t.Log("arrived", areaIndex, e.char.Gold)
+					if areaIndex == 478 {
+						task.training.area = areaIndex
+						w.markResidentTrainingRisk(e, area, 1, nil, "人物倒下")
+						if e.assistTask != nil || p.resident.sharedAssist != nil {
+							t.Error("continued training after owner fell at destination")
+						}
+					}
 					return
 				}
 				w.tickPlayerAssistTasks()

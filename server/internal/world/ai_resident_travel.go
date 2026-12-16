@@ -1751,6 +1751,7 @@ func (w *World) sharedApproachHandback(e *entity, run *residentSharedAssist, rea
 	}
 	switch reason {
 	case assistReasonPetHP:
+		r.returning, r.clinicVisited = true, false
 		if run.fordeLoadout != nil {
 			w.rememberFordeLoadout(e, run.fordeLoadout)
 			run.fordeLoadout = nil

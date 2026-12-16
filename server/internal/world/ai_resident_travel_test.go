@@ -1728,6 +1728,9 @@ func testFordeFeatherRisk(t *testing.T, shared, clinic bool) {
 				checkGiiruLoss(t, w, e, route.Destination.Encounter, false)
 			}
 			w.stepResidentSharedAssist(e)
+			if clinic && !r.returning {
+				t.Error("expected clinic return after handback")
+			}
 			if r.training.known[residentFordeApproachKey].UnsafeLoadout != initial {
 				t.Error("lost feather build")
 			}
