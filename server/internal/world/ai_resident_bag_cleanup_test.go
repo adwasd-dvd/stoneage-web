@@ -472,6 +472,15 @@ func TestResidentDeliveryItemsBetweenGoals(t *testing.T) {
 			if !residentReservesQuestItem(e, id) || !w.residentProtectedItem(def) || w.residentJunk(e, slot) != nil {
 				t.Errorf("delivery item %d unprotected between goals", id)
 			}
+			if w.aiTradeItem(e, slot) != nil || w.bagJunk(e, slot, nil) != nil {
+				t.Errorf("delivery item %d can be offered or sold for space", id)
+			}
+			if id == 2424 {
+				player := &entity{inv: e.inv}
+				if w.aiTradeItem(player, slot) == nil {
+					t.Error("ordinary player policy changed for moonflower")
+				}
+			}
 			e.inv[slot] = nil
 		}
 		for _, id := range []int{1206, 2489, 2490, 2491, 2492, 2493, 2494} {

@@ -81,7 +81,7 @@ func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 	if slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return nil
 	}
-	if isResident(e) && reservedZooItem(e, e.inv[slot].ID) {
+	if isResident(e) && (reservedZooItem(e, e.inv[slot].ID) || mailHandIn(e.inv[slot].ID)) {
 		return nil
 	}
 	d := w.itemDef(e.inv[slot])
