@@ -51,6 +51,15 @@ func (w *World) gemMedicine(e *entity) (residentSupplyPurchase, int) {
 	return residentSupplyPurchase{}, 0
 }
 
+// Price and evaluate the remaining quest from the return point. The
+// scholar can move while the resident is walking to the hospital.
+func (w *World) canResumeEarthGem(e *entity) bool {
+	probe := *e
+	probe.floor, probe.x, probe.y = 100, 629, 373
+	entry, trip := w.gemEntry(&probe)
+	return trip != nil && entry.Reason == ""
+}
+
 func (w *World) stepGemRestock(e *entity) bool {
 	p := e.aiActor
 	r := p.resident
@@ -79,7 +88,7 @@ func (w *World) stepGemRestock(e *entity) bool {
 		residentHasFreight(e) || r.scriptCheckpoint != nil || r.doctorFirst != nil || r.doctorOut != nil || r.doctorTraining != nil ||
 		r.script != nil || r.sharedAssist != nil || r.prepTrip != nil || r.afterSupply != nil || r.returning ||
 		e.assistTask != nil || r.jiajiaCrystalRetreat != nil || !e.eventNow(45) || w.gemInventoryGap(e) != "" ||
-		w.hasItem(e, 2760) || !w.hasItem(e, 13065) {
+		w.hasItem(e, 2760) {
 		return stop("委托或行程变化")
 	}
 	for _, id := range []int{2761, 2762, 2763, 2764} {
@@ -97,7 +106,7 @@ func (w *World) stepGemRestock(e *entity) bool {
 		if !w.residentHuntEquipped(e) || w.gemDoses(e) >= 2 || w.residentDownBlocked(e, 56) || w.residentSharedTrainingDanger(e, 56) {
 			return false
 		}
-		if _, qty := w.gemMedicine(e); qty == 0 {
+		if _, qty := w.gemMedicine(e); qty == 0 || !w.canResumeEarthGem(e) {
 			return false
 		}
 		trip = &residentGemRestock{Until: now.Add(45 * time.Minute)}
@@ -187,6 +196,9 @@ func (w *World) stepGemRestock(e *entity) bool {
 			return fail("战宠尚未恢复")
 		}
 	case 6:
+		if !w.canResumeEarthGem(e) {
+			return fail("请先核对学者位置和交付羽毛")
+		}
 		o, qty := w.gemMedicine(e)
 		if w.gemDoses(e) < 2 {
 			if qty == 0 {
@@ -203,7 +215,7 @@ func (w *World) stepGemRestock(e *entity) bool {
 			w.recordAIProfile(p, "四宝玉补给", "在霍特尔医院购买耐久力回复药")
 		}
 	case len(gemSupplyRoad) - 1:
-		if !w.residentHuntReady(e, 1) || w.belowEncounterHP(e, 65) {
+		if !w.canResumeEarthGem(e) || !w.residentHuntReady(e, 1) || w.belowEncounterHP(e, 65) {
 			return stop("整备后仍不适合继续")
 		}
 		r.gemRestock = nil

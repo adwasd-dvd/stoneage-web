@@ -16,6 +16,10 @@ func TestGemHospital(t *testing.T)           { gemSupplyReplay(t, true, false) }
 func TestGemHospitalContinuous(t *testing.T) { gemSupplyReplay(t, true, true) }
 func gemSupplyReplay(t *testing.T, buy, continuous bool) {
 	paid := 0
+	feather := 13065
+	if continuous {
+		feather = 13064
+	}
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "supply.db"))
 	if err != nil {
@@ -37,8 +41,15 @@ func gemSupplyReplay(t *testing.T, buy, continuous bool) {
 			e := w.placeAIActor(p, 100, 629, 373)
 			equipGemTraveller(t, w, e)
 			e.setEventNow(45)
+			if continuous {
+				n := w.gemScholarNow()
+				w.exWarpNpc(n, n.npc.Arg)
+				if n.floor != 4000 {
+					t.Fatal("unexpected first scholar move", n.floor)
+				}
+			}
 			for slot, it := range e.inv {
-				if it != nil && (it.ID == 13064 || it.ID == 13062 || it.ID == 13065 && w.countItem(e, 13065) > 1) {
+				if it != nil && ((it.ID == 13064 || it.ID == 13062 || it.ID == 13065) && (it.ID != feather || w.countItem(e, feather) > 1)) {
 					e.inv[slot] = nil
 				}
 			}
@@ -81,7 +92,7 @@ func gemSupplyReplay(t *testing.T, buy, continuous bool) {
 		if e == nil || (!buy || i == 1) && e.floor != 100 || !e.eventNow(45) || w.countItem(e, 1507) != 0 || w.hasItem(e, 2760) {
 			t.Fatal("wrong saved progress")
 		}
-		for _, id := range []int{13065, 2761, 2762, 2763, 2764} {
+		for _, id := range []int{feather, 2761, 2762, 2763, 2764} {
 			if w.countItem(e, id) != 1 {
 				t.Fatalf("lost item %d", id)
 			}
@@ -241,6 +252,71 @@ func TestGemHospitalGuards(t *testing.T) {
 			if !w.hasItem(e, id) {
 				t.Error("lost required item", id)
 			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestGemHospitalScholar(t *testing.T) {
+	w, _, g := setup(t)
+	gemLibrary(t, w)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 100, 629, 373)
+		equipGemTraveller(t, w, e)
+		e.setEventNow(45)
+		for i, it := range e.inv {
+			if it != nil && (it.ID == 1507 || it.ID == 13064 || it.ID == 13062 || it.ID == 13065) {
+				e.inv[i] = nil
+			}
+		}
+		for _, id := range []int{2761, 2762, 2763, 2764, 13065} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		n := w.gemScholarNow()
+		for range 50 {
+			if n.floor == 4000 || n.floor == 2000 {
+				break
+			}
+			w.exWarpNpc(n, n.npc.Arg)
+		}
+		if n.floor != 4000 && n.floor != 2000 {
+			t.Error("scholar fixture")
+			return
+		}
+		if w.stepGemRestock(e) {
+			t.Error("wrong feather")
+			return
+		}
+		for i, it := range e.inv {
+			if it != nil && it.ID == 13065 {
+				e.inv[i] = nil
+			}
+		}
+		dest := n.floor
+		id := map[int]int{4000: 13064, 2000: 13062}[dest]
+		w.addItem(e.inv, w.newItem(g.Items[id]))
+		if !w.stepGemRestock(e) {
+			t.Error("valid feather refused", id)
+			return
+		}
+		for range 50 {
+			if n.floor != dest {
+				break
+			}
+			w.exWarpNpc(n, n.npc.Arg)
+		}
+		w.placeOnFloor(e, 1305, 15, 16, 0)
+		p.resident.gemRestock.Step = 6
+		if !w.stepGemRestock(e) || !p.resident.gemRestock.ExitOnly || e.char.Gold != 50000 || w.hasItem(e, 1501) || !w.hasItem(e, id) {
+			t.Error("spent after scholar moved")
 		}
 	})
 	if w.Panics() != 0 {
