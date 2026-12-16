@@ -2,7 +2,8 @@
 
 export interface AssistPetVitals { name: string; level: number; hp: number; maxHp: number; }
 export interface AssistHandoff { group: string; script: string; hint: string; }
-export interface AssistScript { id: string; folder: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; progress: string; maps: string[]; }
+export interface AssistProduct { id: number; name: string; }
+export interface AssistScript { id: string; folder: string; title: string; category: string; purpose: string; reason: string; steps: string[]; native: boolean; confirmPet: boolean; materialIDs: number[]; materials: string[]; goldBudget: number; ticket: string; craft: string; rebirth: string; missing: string[]; contract: string; needs: string[]; consumes: string[]; produces: string[]; products?: AssistProduct[]; chain: AssistChainStep[]; gaps: AssistGap[]; fillItems: number[]; fillGold: number; fillOrder: string[]; startAnyway: boolean; progress: string; maps: string[]; }
 export interface AssistGap { kind: string; name: string; need: number; have: number; remedy: string; buyable: boolean; fatal: boolean; }
 export interface AssistChainStep { id: string; title: string; route: string; state: string; detail: string; }
 export interface CharSummary { id: number; name: string; sprite: number; face: number; level: number; hp: number; atk: number; def: number; agi: number; charm: number; dp: number; attrs: number[]; logins: number; hometown: number; }
@@ -175,6 +176,7 @@ export type S2CType = S2C["t"];
 const SCHEMA: Record<string, [string, string][]> = {
   AssistPetVitals: [["name","s"],["level","i"],["hp","i"],["maxHp","i"]],
   AssistHandoff: [["group","s"],["script","s"],["hint","s"]],
+  AssistProduct: [["id","i"],["name","s"]],
   AssistScript: [["id","s"],["folder","s"],["title","s"],["category","s"],["purpose","s"],["reason","s"],["steps","a"],["native","b"],["confirmPet","b"],["materialIDs","a"],["materials","a"],["goldBudget","i"],["ticket","s"],["craft","s"],["rebirth","s"],["missing","a"],["contract","s"],["needs","a"],["consumes","a"],["produces","a"],["chain","A:AssistChainStep"],["gaps","A:AssistGap"],["fillItems","a"],["fillGold","i"],["fillOrder","a"],["startAnyway","b"],["progress","s"],["maps","a"]],
   AssistGap: [["kind","s"],["name","s"],["need","i"],["have","i"],["remedy","s"],["buyable","b"],["fatal","b"]],
   AssistChainStep: [["id","s"],["title","s"],["route","s"],["state","s"],["detail","s"]],

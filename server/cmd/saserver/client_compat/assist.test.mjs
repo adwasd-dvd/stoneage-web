@@ -3748,3 +3748,21 @@ test("Hero Island keeps the permit and fishing pole tied to their respective sto
   assert.deepEqual(targets(permit, [rows[5], { id: water, native: false }]), [bracelet]);
   assert.match(relatedScriptChoices(permit, rows)[0].label, /留证.*涛之圣石/);
 });
+
+test("item searches rank declared sources before spending and buying without guessing IDs from prose", () => {
+  const permit = { id: "quest:forestry-permit", native: true, category: "任务", title: "办证", reason: "尚未到村",
+    products: [{ id: 2478, name: "采伐许可证" }] };
+  const spend = { id: "quest:cedar-bracelet", native: true, category: "任务", title: "伐木", materialIDs: [2478, 2468],
+    materials: ["采伐许可证"], products: [{ id: 2481, name: "杉的手环" }] };
+  const buy = { id: "buy", title: "购买", fillItems: [2478] };
+  const other = { id: "old", title: "地点", maps: ["2478"], produces: ["任务进度 #2478"], purpose: "报价 2478 石币" };
+  const search = q => filterScriptCatalog([other, buy, spend, permit], q, "", true);
+  assert.deepEqual(search("＃２４７８"), [permit, buy, spend]);
+  assert.deepEqual(search("采伐许可证")[0], permit);
+  assert.deepEqual(search("#2481 #2478"), [spend]);
+  assert.deepEqual(search("#247"), []);
+  assert.deepEqual(search("杉的手环"), [spend]);
+  assert.deepEqual(search("英雄岛 准备 #2478"), [permit]);
+  assert.deepEqual(search("英雄岛 目标 #2478"), []);
+  assert.deepEqual(spend.materialIDs, [2478, 2468]);
+});

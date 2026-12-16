@@ -3,8 +3,9 @@
   "types": {
     "AssistPetVitals": [["name", "string"], ["level", "int"], ["hp", "int"], ["maxHp", "int"]],
     "AssistHandoff": [["group", "string"], ["script", "string"], ["hint", "string"]],
+    "AssistProduct": [["id", "int"], ["name", "string"]],
     "AssistScript": [["id", "string"], ["folder", "string"], ["title", "string"], ["category", "string"], ["purpose", "string"], ["reason", "string"], ["steps", "string[]"], ["native", "bool"], ["confirmPet", "bool"], ["materialIDs", "int[]"], ["materials", "string[]"], ["goldBudget", "int"], ["ticket", "string"], ["craft", "string"], ["rebirth", "string"], ["missing", "string[]"], ["contract", "string"],
-      ["needs", "string[]"], ["consumes", "string[]"], ["produces", "string[]"], ["chain", "AssistChainStep[]"],
+      ["needs", "string[]"], ["consumes", "string[]"], ["produces", "string[]"], ["products", "AssistProduct[]?"], ["chain", "AssistChainStep[]"],
       ["gaps", "AssistGap[]"], ["fillItems", "int[]"], ["fillGold", "int"], ["fillOrder", "string[]"], ["startAnyway", "bool"], ["progress", "string"], ["maps", "string[]"]],
     "AssistGap": [["kind", "string"], ["name", "string"], ["need", "int"], ["have", "int"], ["remedy", "string"], ["buyable", "bool"], ["fatal", "bool"]],
     "AssistChainStep": [["id", "string"], ["title", "string"], ["route", "string"], ["state", "string"], ["detail", "string"]],

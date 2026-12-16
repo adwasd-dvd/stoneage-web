@@ -10,6 +10,19 @@ import (
 	"sa/server/internal/proto"
 )
 
+// Script outputs are search hints only. Never include them in the items
+// the player authorizes a quest to spend.
+func (w *World) addAssistProduct(entry *proto.AssistScript, id int) {
+	if id <= 0 {
+		return
+	}
+	def := w.game.Items[id]
+	if def == nil || def.Name == "" || slices.ContainsFunc(entry.Products, func(p proto.AssistProduct) bool { return p.ID == id }) {
+		return
+	}
+	entry.Products = append(entry.Products, proto.AssistProduct{ID: id, Name: def.Name})
+}
+
 func (w *World) AssistCatalog(charID int) {
 	w.AssistCatalogRequest(charID, 0)
 }
@@ -25,14 +38,18 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		bon, _ := w.oreEntry(e, garunaBon)
 		paru, _ := w.oreEntry(e, garunaParu)
 		gems, _ := w.gemEntry(e)
+		w.addAssistProduct(&gems, 2765)
+		cedar := w.cedarEntry(e)
+		w.addAssistProduct(&cedar, 2481)
 		sadon, _ := w.sadonEntry(e)
 		rex, _ := w.rexEntry(e)
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, cedar, w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
 		for i := range dragonRewards {
 			a, _ := w.dragonEntry(e, &dragonRewards[i])
+			w.addAssistProduct(&a, dragonRewards[i].item)
 			entries = append(entries, a)
 		}
 		if leg := w.sotCHotelOnlyEntry(e); leg.ID != "" {
@@ -77,6 +94,8 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry.Folder = "版本任务 › 6.0"
 				entry.Purpose = residentMouseScript.Purpose
 			}
+			w.addAssistProduct(&entry, plan.Reward.Item)
+			w.addAssistProduct(&entry, plan.CompletionItem)
 			entry.MaterialIDs = w.playerAssistSpendItems(e, plan)
 			for _, itemID := range entry.MaterialIDs {
 				if item := w.game.Items[itemID]; item != nil {
