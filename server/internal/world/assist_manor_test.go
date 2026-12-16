@@ -47,9 +47,15 @@ func TestManorWalks(t *testing.T) {
 				if ai {
 					e = resident
 				}
+				other := resident
+				if ai {
+					other = w.players[int(c.ID)]
+				}
+				w.warpTo(other, 3006, 20, 17)
 				w.warpTo(e, p.Floor, p.Anchor[0], p.Anchor[1])
 				e.char.Level = 140
 				e.char.HP, e.char.MP = w.maxHPMP(e)
+				paused := false
 				var task *playerAssistTask
 				if ai {
 					w.startResidentScript(e, p)
@@ -71,6 +77,10 @@ func TestManorWalks(t *testing.T) {
 						e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 						w.stepResidentScript(e)
 					} else {
+						if task.state == "paused" && task.reason == assistReasonUser && !paused && routeNeedsPlayer(d.script) {
+							paused = true
+							w.resumePlayerAssistTask(e, task, "继续")
+						}
 						if task.state != "running" {
 							break
 						}
@@ -79,6 +89,13 @@ func TestManorWalks(t *testing.T) {
 				}
 				if !ai && task.state != "done" {
 					t.Errorf("%s %+v", p.ID, task.result())
+					w.cancelAssistTask(e, task)
+				}
+				if !ai && paused != routeNeedsPlayer(d.script) {
+					t.Error("manual pause missing")
+				}
+				if ai && e.aiActor.resident.script != nil {
+					t.Errorf("%s resident still running", p.ID)
 				}
 				if e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 					t.Errorf("%s ai=%v stopped %d (%d,%d)", p.ID, ai, e.floor, e.x, e.y)
