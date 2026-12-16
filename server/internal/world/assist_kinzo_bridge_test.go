@@ -197,9 +197,28 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			w.startResidentScript(resident, p)
 			run := resident.aiActor.resident.script
 			run.pc, run.acted = pc, true
-			w.stepResidentScript(resident)
-			if resident.aiActor.resident.script != run || !run.retry.After(*now) || run.pc != pc+1 || run.retryReason != "脚本要求在中途暂停并等待额外准备" || run.retries != 1 || resident.fight != nil || resident.window != nil || resident.floor != step.Floor || resident.inv[slot] != item || (activities.Point{resident.x, resident.y}) != at {
-				t.Errorf("%s resident missing equipment: pc=%d retry=%d reason=%q", p.ID, run.pc, run.retries, run.retryReason)
+			// Check both edges of each wait before the fifth failure can request help.
+			stillPaused := func(attempt int, deadline time.Time) bool {
+				return resident.aiActor.resident.script == run && run.pc == pc+1 &&
+					run.retryReason == "脚本要求在中途暂停并等待额外准备" &&
+					run.retries == attempt && run.retry.Equal(deadline) &&
+					resident.fight == nil && resident.window == nil && resident.floor == step.Floor &&
+					resident.inv[slot] == item && (activities.Point{resident.x, resident.y}) == at
+			}
+			for attempt := 1; attempt <= 4; attempt++ {
+				deadline := now.Add(time.Duration(attempt) * time.Second)
+				w.stepResidentScript(resident)
+				if !stillPaused(attempt, deadline) {
+					t.Errorf("%s expected pause %d at pc %d until %v, got pc=%d retry=%d until=%v reason=%q", p.ID, attempt, pc+1, deadline, run.pc, run.retries, run.retry, run.retryReason)
+					break
+				}
+				*now = deadline.Add(-time.Nanosecond)
+				w.stepResidentScript(resident)
+				if !stillPaused(attempt, deadline) {
+					t.Errorf("%s pause %d changed before deadline: pc=%d retry=%d", p.ID, attempt, run.pc, run.retries)
+					break
+				}
+				*now = deadline
 			}
 			if resident.aiActor.resident.script != nil {
 				w.finishResidentScript(resident, "test end", false)
