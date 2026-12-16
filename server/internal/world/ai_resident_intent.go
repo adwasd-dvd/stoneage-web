@@ -448,6 +448,16 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if choice := w.residentDoctorChoice(e); choice.value > bestQuest.value {
 		bestQuestID, bestQuest = doctorQuest, choice
 	}
+	if bestQuest.value < 3.6 && e.floor == 100 && e.eventNow(35) {
+		if d := w.planKatanDelivery(e); d != nil {
+			bestQuestID = katanDeliveryQuest
+			bestQuest = residentChoice{"quest", "向卡坦交付本次委托的两只 25 级恐龙", 3.6}
+		}
+	}
+	if bestQuest.value < 3.5 && w.katanRequest(e) != nil {
+		bestQuestID = katanFishQuest
+		bestQuest = residentChoice{"quest", "向附近的卡坦接取收集四种鱼的委托", 3.5}
+	}
 	if bestQuest.value > 0 {
 		choices = append(choices, bestQuest)
 	}

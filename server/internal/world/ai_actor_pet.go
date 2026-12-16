@@ -13,13 +13,13 @@ func (e *entity) isAIActorPet() bool {
 	return e.kind == "pet" && e.ground == nil
 }
 
-func chooseAIActorBattlePet(bag *petBag, keepMarefia bool) {
+func chooseAIActorBattlePet(bag *petBag, resident bool, owner *store.Character) {
 	available := func(i int) bool {
 		if i < 0 || i >= PetSlots || i == bag.Ride {
 			return false
 		}
 		p := bag.Pets[i]
-		return p != nil && p.CommissionID == 0 && !p.Away && p.HP > 0 && (!keepMarefia || !residentKeepsMarefia(p))
+		return p != nil && p.CommissionID == 0 && !p.Away && p.HP > 0 && (!resident || !residentKeepsMarefia(p) && !katanAtTarget(owner, p))
 	}
 	if available(bag.Battle) {
 		return
@@ -67,7 +67,7 @@ func (w *World) syncAIActorPet(e *entity) {
 		w.removeAIActorPet(e)
 		return
 	}
-	chooseAIActorBattlePet(e.pets, p.resident != nil)
+	chooseAIActorBattlePet(e.pets, p.resident != nil, &e.char)
 	if e.pets.Battle < 0 {
 		w.removeAIActorPet(e)
 		return
@@ -113,7 +113,7 @@ func (w *World) stepAIActorPet(e *entity) {
 func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, withMount bool) {
 	profile.char.Charm = min(100, profile.char.Charm+data.InitialCharm)
 	e := &entity{char: profile.char, inv: parseInventory(profile.char.Items), pets: bag}
-	chooseAIActorBattlePet(bag, profile.resident != nil)
+	chooseAIActorBattlePet(bag, profile.resident != nil, &profile.char)
 	if i := bag.Battle; i >= 0 {
 		if p := bag.Pets[i]; w.petLoyalty(e, p) < 85 {
 			p.addVariableAI((85 - w.petLoyalty(e, p)) * 100)
@@ -164,10 +164,10 @@ func (w *World) maintainAIActorMount(e *entity) {
 	}
 	keepMarefia := e.aiActor.resident != nil
 	if !keepMarefia || !w.aiActors.adaptiveTraining {
-		chooseAIActorBattlePet(e.pets, keepMarefia)
+		chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 	}
 	canRide := func(p *Pet) bool {
-		return p != nil && p.CommissionID == 0 && !p.Away && (!keepMarefia || !residentKeepsMarefia(p)) &&
+		return p != nil && p.CommissionID == 0 && !p.Away && (!keepMarefia || !residentKeepsMarefia(p) && !katanAtTarget(&e.char, p)) &&
 			p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
 	}
 	dismounted := false
@@ -187,7 +187,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 			dismounted = true
 			current = -1
 			if !keepMarefia || !w.aiActors.adaptiveTraining {
-				chooseAIActorBattlePet(e.pets, keepMarefia)
+				chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 			}
 		}
 	}

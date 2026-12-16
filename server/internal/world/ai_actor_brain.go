@@ -141,6 +141,8 @@ type actorObservation struct {
 	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
 	NearbyScripts []residentScriptBrief  `json:"nearbyScripts,omitempty"`
 	Decision      *residentDecisionFacts `json:"decision,omitempty"`
+
+	QuestKnowledge *questKnowledge `json:"questKnowledge,omitempty"`
 	// Ledger is the resident's work ledger (#615), sent only when it is on.
 	Ledger            *residentWorkLedgerBrief     `json:"ledger,omitempty"`
 	LedgerPlanGaps    []residentLedgerPlanGapBrief `json:"ledgerPlanGaps,omitempty"`
@@ -164,6 +166,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 	o.Points = e.char.Points
 	o.BagSlots, o.BagFree = data.BagSlots, w.freeBagSlots(e)
 	if r := p.resident; r != nil {
+		o.QuestKnowledge = w.currentQuestKnowledge(e)
 		o.PlayStyle = r.disposition.Style
 		personality := r.disposition.Personality
 		o.Personality = &personality

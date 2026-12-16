@@ -307,11 +307,17 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 	if m.aiActor != nil {
 		r := m.aiActor.resident
 		if r == nil || !w.aiActors.adaptiveTraining {
-			chooseAIActorBattlePet(m.pets, r != nil)
+			chooseAIActorBattlePet(m.pets, r != nil, &m.char)
 		} else if !m.aiActor.inSceneryBattle && (r.script == nil || !r.script.battleChosen) && !w.selectResidentBrudePet(m, room.npc) {
 			r.petChoiceRoom = room // choose for this battle's area, not the tile the resident joins from (#652)
 			w.improveResidentBattlePet(m)
 			r.petChoiceRoom = nil
+		}
+		if !room.pvp && room.npc == nil && room.onEnd == nil {
+			w.restGuardianOffering(m)
+		}
+		if w.restKatanFish(m) {
+			w.publishPets(m)
 		}
 		w.removeAIActorPet(m)
 	}
@@ -1151,6 +1157,7 @@ func (w *World) endMember(e *entity, win int) string {
 		w.sendInventory(e)
 	}
 	w.settleRide(e, ft)
+	w.restKatanFish(e)
 	if p.HP <= 0 && !pvp && !ft.b.NoRisk && !p.Flown { // 被击飞的走 UltimateExtra 那一套（afterTurn），不再算普通倒下
 		// BATTLE_NormalDeadExtra（只有 P_vs_E）：玩家倒下魅力 CH_FIX_PLAYERDEAD（10 级以下减半）
 		div := 1

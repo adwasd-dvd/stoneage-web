@@ -217,7 +217,7 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		}
 	})
 	facts := nextScriptHelpFacts(t, m)
-	if facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
+	if !facts.PathReachableNow || facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
 		t.Fatalf("wrong route facts: %+v", facts)
 	}
 	m.reply <- `{"goal":"retry"}`
@@ -240,6 +240,9 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		}
 		if r.sharedAssistHandback.reason != assistReasonPath || r.sharedAssistHandback.id != task.training.destination.program.ID {
 			t.Error("planner did not receive the original route failure")
+		}
+		if got := w.aiActors.scriptHelp.ResidentPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, Retry: 1}) {
+			t.Errorf("resident route choices %+v", got)
 		}
 		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
 			t.Errorf("retry handback %+v", got)
@@ -718,4 +721,84 @@ func TestScriptHelpPlayerUnavailableRouting(t *testing.T) {
 	if status == nil || status.State != "unavailable" {
 		t.Fatalf("no unavailable response %+v", status)
 	}
+}
+
+func TestScriptHelpQuestKnowledge(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "jade")
+	w.Do(func() {
+		e := w.players[id]
+		task := &playerAssistTask{reason: assistReasonNPC}
+		task.plan.ID = "adult-rite"
+		p, _ := playerAssistPlan("quest:adult-rite")
+		for _, s := range p.Stage {
+			if s.Phase == "submit" {
+				ref, ok := learnedActivityForStep(p, activities.Step{Phase: s.Phase, Task: s.Title, Target: s.Target})
+				if !ok {
+					t.Error("missing submission fixture")
+					return
+				}
+				w.learnedJourneys = map[string]learnedAssistRoute{"only-submit": {Activity: &ref}}
+			}
+		}
+		before := w.assistHelpPlan(e, task)
+		if k := before.QuestKnowledge; k == nil || k.Phase != "accept" || k.PastExchange {
+			t.Errorf("initial %+v", k)
+		}
+		e.setEventNow(4)
+		collect := w.assistHelpPlan(e, task)
+		if k := collect.QuestKnowledge; k == nil || k.Phase != "collect" || k.NeedFree != 15 || before.matches(collect) {
+			t.Errorf("collection %+v", k)
+		}
+		e.inv[data.EquipSlots] = &Item{ID: 2417}
+		partial := w.assistHelpPlan(e, task)
+		if k := partial.QuestKnowledge; k == nil || k.Phase != "partial" || k.Jade != 1 || len(partial.Options) != 2 || collect.matches(partial) {
+			t.Errorf("partial %+v", k)
+		}
+		e.clearEventNow(4)
+		if k := w.questKnowledgeFor(e, "adult-rite"); k == nil || k.Phase != "unconfirmed" || k.PastExchange {
+			t.Errorf("one jade without event %+v", k)
+		}
+		for i := range 15 {
+			e.inv[data.EquipSlots+i] = &Item{ID: 2417}
+		}
+		if k := w.questKnowledgeFor(e, "adult-rite"); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.summary(), "接取记录") {
+			t.Errorf("missing event %+v", k)
+		}
+		e.setEventDone(4)
+		if k := w.questKnowledgeFor(e, "quest:adult-rite"); k == nil || k.Phase != "done" {
+			t.Errorf("done %+v", k)
+		}
+		if w.questKnowledgeFor(e, "other") != nil {
+			t.Error("unrelated quest got advice")
+		}
+	})
+}
+
+func TestScriptHelpLongWalk(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "long-walk")
+	w.Do(func() {
+		e := w.players[id]
+		task := &playerAssistTask{reason: assistReasonPath, hasRoute: true}
+		task.help.attempts = 1
+		task.route.Floor = e.floor
+		for x := 10; x < 30; x += 3 {
+			for y := 10; y < 130; y += 7 {
+				goal := aiWaypoint{x: x, y: y}
+				if len(w.aiResidentPath(e, goal)) <= 60 {
+					continue
+				}
+				task.goal = goal
+				p := w.assistHelpPlan(e, task)
+				if !p.PathReachableNow || len(p.Options) != 3 {
+					t.Errorf("no long retry %+v", p)
+				}
+				task.route.Floor++
+				if stale := w.assistHelpPlan(e, task); stale.PathReachableNow || len(stale.Options) != 2 || p.matches(stale) {
+					t.Errorf("wrong map %+v", stale)
+				}
+				return
+			}
+		}
+		t.Error("fixture needs a reachable distant waypoint")
+	})
 }

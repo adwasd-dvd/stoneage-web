@@ -29,6 +29,8 @@ const (
 type Pet struct {
 	fruitEffect addExp // Session-only. _PET_ADD_EXP is disabled, so this never boosts XP.
 
+	// Only a resident capture on the reviewed event 35 hunt may be surrendered automatically.
+	KatanCatch   bool   `json:"katanCatch,omitempty"`
 	CommissionID int64  `json:"commissionId,omitempty"`
 	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
 	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID

@@ -180,6 +180,7 @@ type World struct {
 	importedAssistRoutes map[string]residentTrainingDestination
 	scriptContracts      map[string]*scriptContractTally // measured runs per program contract
 	assistPrograms       []*activities.Script
+	katanWalks           map[*activities.Script]bool
 	RecordAIHistory      bool // Record milestones for the running game server.
 
 	experienceScripts        map[string]*experienceScript

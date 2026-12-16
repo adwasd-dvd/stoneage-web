@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -14,6 +15,17 @@ import (
 )
 
 const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
+
+// Only the interpreter can supply a checked cross-map landing. A prior
+// failed attempt is distinct from the fresh route check in this request.
+const verifiedExitPrompt = assistHelpPrompt + " 本次是公开固定入口。failure 和 attempts 是暂停前的历史记录。暂停后引擎已核对入口、脚本下一层、落点和当前可走路线。若 options 含 retry 且没有其他明确阻碍，选 retry 让引擎复验并尝试原入口。仍有冲突才选 check，无法安全继续选 keep。"
+
+func (p assistHelpPlan) prompt() string {
+	if p.landing.Floor > 0 && p.Checkpoint.TargetFloor == p.landing.Floor && p.PathReachableNow && slices.Contains(p.Options, "retry") {
+		return verifiedExitPrompt
+	}
+	return assistHelpPrompt
+}
 
 const assistHelpDeadline = 8 * time.Second
 const aiModelKindScriptHelp = "script_help"
@@ -30,25 +42,40 @@ type assistHelpCheckpoint struct {
 }
 
 type assistHelpFacts struct {
-	Checkpoint assistHelpCheckpoint `json:"checkpoint"`
-	Failure    assistTaskReason     `json:"failure"`
-	Map        int                  `json:"map"`
-	At         activities.Point     `json:"at"`
-	Attempts   int                  `json:"attempts"`
-	Item       string               `json:"item,omitempty"`
-	Need       int                  `json:"need,omitempty"`
-	Have       int                  `json:"have,omitempty"`
-	FillGold   int                  `json:"fillGold,omitempty"`
-	Options    []string             `json:"options"`
+	QuestKnowledge   *questKnowledge      `json:"questKnowledge,omitempty"`
+	PathRecheck      string               `json:"pathRecheck,omitempty"`
+	PathReachableNow bool                 `json:"pathReachableNow,omitempty"`
+	LearnedPath      bool                 `json:"learnedPath,omitempty"`
+	Checkpoint       assistHelpCheckpoint `json:"checkpoint"`
+	Failure          assistTaskReason     `json:"failure"`
+	Map              int                  `json:"map"`
+	At               activities.Point     `json:"at"`
+	Attempts         int                  `json:"attempts"`
+	Item             string               `json:"item,omitempty"`
+	Need             int                  `json:"need,omitempty"`
+	Have             int                  `json:"have,omitempty"`
+	FillGold         int                  `json:"fillGold,omitempty"`
+	Options          []string             `json:"options"`
 }
 
 type assistHelpPlan struct {
 	assistHelpFacts
-	items []int
-	shop  *entity
+	landing      assistRoutePoint // interpreter-only native exit snapshot
+	retryFeather string           // destination key, never a purchase quote
+	items        []int
+	shop         *entity
 }
 
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
+	if p.retryFeather != other.retryFeather || p.landing != other.landing {
+		return false
+	}
+	if p.retryFeather != "" && p.FillGold == 0 && other.FillGold == 0 {
+		p.Have = min(p.Have, p.Need)
+		other.Have = min(other.Have, other.Need)
+	}
+	p.QuestKnowledge = p.QuestKnowledge.forRecheck()
+	other.QuestKnowledge = other.QuestKnowledge.forRecheck()
 	return p.shop == other.shop && slices.Equal(p.items, other.items) && reflect.DeepEqual(p.assistHelpFacts, other.assistHelpFacts)
 }
 
@@ -110,13 +137,31 @@ type scriptHelpRouting struct {
 	SharedChecks             uint64 `json:"shared_checks,omitempty"`
 }
 
+type sharedPathChoices struct {
+	WithRetry    interpreterChoiceCounts `json:"with_retry,omitzero"`
+	WithoutRetry interpreterChoiceCounts `json:"without_retry,omitzero"`
+}
+
+func (s *ScriptHelpStatus) pathChoices(e *entity, p assistHelpPlan) *interpreterChoiceCounts {
+	g := &s.PlayerPaths
+	if e.aiActor != nil {
+		g = &s.ResidentPaths
+	}
+	if slices.Contains(p.Options, "retry") {
+		return &g.WithRetry
+	}
+	return &g.WithoutRetry
+}
+
 type ScriptHelpStatus struct {
-	Routing     scriptHelpRouting  `json:"routing,omitzero"`
-	SharedSkips scriptHelpSkips    `json:"shared_assist_skips,omitzero"`
-	Choices     interpreterChoices `json:"interpreter_choices,omitzero"`
-	Skips       scriptHelpSkips    `json:"interpreter_skips,omitzero"`
-	Player      ScriptHelpStats    `json:"player"`
-	Resident    ScriptHelpStats    `json:"resident"`
+	PlayerPaths   sharedPathChoices  `json:"player_paths,omitzero"`
+	ResidentPaths sharedPathChoices  `json:"resident_paths,omitzero"`
+	Routing       scriptHelpRouting  `json:"routing,omitzero"`
+	SharedSkips   scriptHelpSkips    `json:"shared_assist_skips,omitzero"`
+	Choices       interpreterChoices `json:"interpreter_choices,omitzero"`
+	Skips         scriptHelpSkips    `json:"interpreter_skips,omitzero"`
+	Player        ScriptHelpStats    `json:"player"`
+	Resident      ScriptHelpStats    `json:"resident"`
 }
 
 type assistHelpRequest struct {
@@ -217,7 +262,7 @@ func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 // detail can contain NPC dialogue or other free text.
 func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan {
 	p := assistHelpPlan{assistHelpFacts: assistHelpFacts{
-		Checkpoint: task.help.checkpoint, Failure: task.reason,
+		QuestKnowledge: w.assistQuestKnowledge(e, task), Checkpoint: task.help.checkpoint, Failure: task.reason,
 		Map: e.floor, At: activities.Point{e.x, e.y}, Attempts: task.help.attempts, Options: []string{"keep", "check"},
 	}}
 	if s := task.gap; s != nil {
@@ -228,6 +273,9 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			return p
 		}
 		if shortfall.Have >= s.Need {
+			if p.QuestKnowledge != nil && p.QuestKnowledge.Caves != nil && strings.HasPrefix(s.Item.Name, "feather:") {
+				p.retryFeather = s.Item.Name
+			}
 			p.Options = append(p.Options, "retry")
 		} else if p.Attempts == 1 {
 			_, order := w.playerGaps(e, []scriptShortfall{shortfall}, nil)
@@ -238,10 +286,21 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			}
 		}
 	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
-		!e.busy() && !e.isFollower() && e.window == nil && len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 60)) > 0 {
-		p.Options = append(p.Options, "retry")
+		!e.busy() && !e.isFollower() && e.window == nil {
+		w.offerPathRetry(e, task.goal, &p)
 	}
 	return p
+}
+
+// The executing walkers use aiResidentPath. Check the same learned
+// approaches and visited-node cap here, without a shorter distance limit.
+func (w *World) offerPathRetry(e *entity, goal aiWaypoint, p *assistHelpPlan) {
+	p.LearnedPath = len(w.learnedAssistPath(e, goal)) > 0
+	p.PathReachableNow = p.LearnedPath || len(w.searchAIResidentPath(e, e.x, e.y, goal, 0)) > 0
+	if p.PathReachableNow {
+		p.PathRecheck = "暂停后已从当前位置重新规划出通往原目标的路线，入口资格仍需核对。重试只恢复原步骤，仍需通过原生校验。"
+		p.Options = append(p.Options, "retry")
+	}
 }
 
 func (w *World) residentAssistHelpBudget(e *entity, task *playerAssistTask) int {
@@ -307,6 +366,9 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 		return false
 	}
 	s := &task.help
+	if q.plan.Failure == assistReasonPath {
+		w.aiActors.scriptHelp.pathChoices(e, q.plan).Requested++
+	}
 	s.unresolved = q.stats
 	s.request = q
 	s.calls++
@@ -383,7 +445,7 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
-		reply := askActorModel(ctx, brain, assistHelpPrompt, q.plan.assistHelpFacts)
+		reply := askActorModel(ctx, brain, q.plan.prompt(), q.plan.assistHelpFacts)
 		timedOut := deadline.Err() != nil
 		if w.aiContext.Err() != nil {
 			return
@@ -422,6 +484,17 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				q.stats.Selected++
 			}
 		}
+		if q.plan.Failure == assistReasonPath && w.aiActors != nil && q.stats != nil {
+			counts := w.aiActors.scriptHelp.pathChoices(e, q.plan)
+			switch choice {
+			case "retry":
+				counts.Retry++
+			case "check":
+				counts.Check++
+			case "keep":
+				counts.Keep++
+			}
+		}
 		q.choice = choice
 		switch choice {
 		case "fill":
@@ -434,8 +507,14 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				detail = "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
+				if q.plan.PathReachableNow {
+					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
+				}
 			case assistReasonNPC:
 				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
+				if k := q.plan.QuestKnowledge; k != nil {
+					detail = k.summary()
+				}
 			}
 		}
 	}

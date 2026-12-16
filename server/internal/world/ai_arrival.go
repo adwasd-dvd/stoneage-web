@@ -12,6 +12,7 @@ import (
 // Arrival is an in-memory continuation of a solo resident run. Never infer a
 // destination from a translated title, or repeat a hunt after a reconnect.
 type arrivalJob struct {
+	fish *katanCatch
 	arrivalTarget
 	before, beforeSecond int
 	need, received       int
@@ -34,11 +35,14 @@ func (w *World) arrivalSpace(e *entity, t arrivalTarget) bool {
 
 func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	t, ok := arrivalFor(run.script)
+	if run.fish != nil {
+		t, ok = run.fish.arrivalTarget, true
+	}
 	if !ok || run.entryID != run.script.ID || run.travelQuest != "" || run.activityID != "" ||
 		!w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
 		return false
 	}
-	j := &arrivalJob{arrivalTarget: t}
+	j := &arrivalJob{arrivalTarget: t, fish: run.fish}
 	run.arrival = j
 	if !t.at(e) || e.party != nil || e.bus != nil || e.assistTask != nil || residentHasFreight(e) || !w.arrivalSpace(e, t) ||
 		w.encounterBlocked(e) || run.casualtyCost > 0 {
@@ -49,13 +53,16 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 		w.setArrivalMaterials(e, run)
 	}
 	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
-	if area == nil || area.ProbMax <= 0 || !w.arrivalLoadout(e, run) {
+	run.patrolEncounter = area
+	if area == nil || area.ProbMax <= 0 || !w.katanHuntValid(e, run) || !w.arrivalLoadout(e, run) {
 		w.finishResidentScript(e, "到站后怪群或战力不合适，暂缓采猎", false)
 		return true
 	}
-	run.patrolEncounter = area
 	run.protect, run.escapeEncounters, run.catch = false, false, t.pet != ""
 	run.catchNames, run.catchLevel = t.pet, 1
+	if run.fish != nil {
+		run.catchLevel = 0
+	}
 	run.assistNext = time.Time{}
 	run.expires = w.now().Add(4 * time.Minute)
 	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
@@ -115,6 +122,9 @@ func (w *World) arrivalLoadout(e *entity, run *residentScriptRun) bool {
 
 func (j *arrivalJob) goal(w *World) string {
 	if j.pet != "" {
+		if j.fish != nil {
+			return fmt.Sprintf("卡坦委托 · 捕捉 Lv.%d–%d %s ×1", j.fish.low, j.fish.high, j.pet)
+		}
 		return "捕捉 Lv.1 " + j.pet + " ×1"
 	}
 	name := func(id int) string {
@@ -193,7 +203,7 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 	case !w.now().Before(run.expires) || run.huntBattles >= 12:
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 		w.rememberPartialArrival(e, run)
-	case !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
+	case !w.katanHuntValid(e, run) || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
 		w.game.Battle == nil || w.Rules.EncounterRate <= 0 || !run.isPatrolEncounter(w.game.Battle.AreaAt(e.floor, e.x, e.y)) ||
 		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
@@ -246,6 +256,10 @@ func (w *World) arrivalDeparture(e *entity, p *activities.Script) string {
 	if !ok || w.Rules.EncounterRate <= 0 {
 		return ""
 	}
+	return w.arrivalTargetDeparture(e, t)
+}
+
+func (w *World) arrivalTargetDeparture(e *entity, t arrivalTarget) string {
 	if !w.arrivalSpace(e, t) {
 		return "空位不足或目标区禁止逃跑"
 	}

@@ -177,6 +177,8 @@ func residentCheckpointExclusion(run *residentScriptRun) string {
 		return "组队状态无法续接"
 	case run.craftTask != nil:
 		return "制作订单无法续接"
+	case run.fish != nil:
+		return "卡坦捉鱼需按当前委托重新选鱼"
 	case run.arrival != nil:
 		return "到站后的行动无法续接"
 	case run.entryID == residentCaptureScript.ID:

@@ -119,7 +119,7 @@ func TestResidentQualityPlansAndEarnedItems(t *testing.T) {
 		bag := &petBag{Battle: 0, Ride: -1}
 		bag.Pets[0] = &Pet{TempNo: transPetRebel, Level: 79, HP: 20}
 		bag.Pets[1] = &Pet{TempNo: 2, Level: 15, HP: 20}
-		chooseAIActorBattlePet(bag, true)
+		chooseAIActorBattlePet(bag, true, &e.char)
 		if bag.Battle != 1 {
 			t.Error("resident did not reserve its level-79 Marefia")
 		}
