@@ -3993,3 +3993,62 @@ test("catalog picker explains each searched item role without changing the order
   assert.equal(options.length, 1);
   assert.doesNotMatch(options[0].textContent, /#2478/);
 });
+
+test("SOT links are limited to native offers for the exact line and station", () => {
+  const row = id => ({ id, native: true, title: id, category: "任务" });
+  for (const suffix of ["C-9-buy-hotel", "C-9-buy-sa", "C-9-buy-katan", "D-1-buy", "D-4-buy",
+    "D-6-buy", "D-7-buy", "D-10-buy", "D-12-buy", "D-12-buy-sa", "D-13-buy"]) {
+    const order = row("quest:sot-" + suffix);
+    const step = row(order.id.split("-buy")[0]);
+    const rows = [step, order, row("quest:sot-C-9-hotel"), row(step.id + "-buy-old"),
+      row(step.id === "quest:sot-D-1" ? "quest:sot-D-10-buy" : "quest:sot-D-1-buy")];
+    assert.deepEqual(relatedScriptChoices(step.id, rows).map(link => link.target), [order.id]);
+    assert.deepEqual(relatedScriptChoices(order.id, rows).map(link => link.target), [step.id]);
+    assert.deepEqual(relatedScriptChoices(step.id, [step, { ...order, native: false }]), []);
+    assert.deepEqual(relatedScriptChoices(order.id, [order, { ...step, reason: "尚未开放给真人" }]), []);
+  }
+});
+
+test("withdrawn ticket offer leaves only a navigation button until its station disappears", t => {
+  const old = globalThis.document;
+  const picker = () => ({ value: "", replaceChildren() {}, append() {}, setAttribute() {} });
+  globalThis.document = { createElement: tag => ({ ...picker(), tag }), createDocumentFragment: picker };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  const { assist } = harness();
+  const buttons = [], sent = [];
+  const step = { id: "quest:sot-C-9", native: true, title: "第九站", category: "任务" };
+  const buy = { ...step, id: step.id + "-buy-hotel", title: "补购", produces: ["霍特尔单人羽毛 × 1"], goldBudget: 2000 };
+  const other = { ...step, id: "quest:sot-D-9" };
+  Object.assign(assist, { catalogID: step.id, page: "script", panel: { hidden: false }, message: {},
+    catalogSelect: { ...picker(), options: [step, buy, other].map(row => ({ value: row.id })) },
+    taskPicker: picker(), taskHint: {}, catalogSearch: picker(), catalogCategory: picker(), catalogFolder: picker(),
+    catalogCount: {}, showUnavailable: { checked: true }, manualRoute: picker(), render() {}, setFirstPart() {},
+    catalogDetails: { replaceChildren() { buttons.length = 0; }, append(node) { if (node.tag === "button") buttons.push(node); } } });
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.setCatalog([step, buy]);
+  assert.match(buttons[0].textContent, /可选补购.*霍特尔/);
+  buttons[0].onclick();
+  assert.equal(assist.catalogID, buy.id);
+  assert.equal(buttons.length, 1);
+  assist.beginPreparation(buy.id, "检查中");
+  const seq = assist.checkingTarget.checkSeq;
+  assist.setCatalog([step]);
+  assert.equal(assist.catalogID, null);
+  assert.equal(assist.checkingTarget, null);
+  assert.equal(buttons.length, 1);
+  assert.match(buttons[0].textContent, /返回本站.*第九站/);
+  const stale = buttons[0];
+  assist.setCatalog([step, buy], [], seq);
+  assert.equal(assist.catalogID, null);
+  buttons[0].onclick();
+  assert.equal(assist.catalogID, step.id);
+  assist.setCatalog([step, buy]);
+  assist.selectCatalogScript(buy.id);
+  assist.setCatalog([step]);
+  assert.equal(buttons.length, 1);
+  assist.setCatalog([other]);
+  assert.equal(buttons.length, 0);
+  stale.onclick();
+  assert.equal(assist.catalogID, null);
+  assert.deepEqual(sent, []);
+});
