@@ -583,8 +583,17 @@ func TestResidentTakesSafeWildCaptureOpportunity(t *testing.T) {
 		target.HP, target.Seed.Capture, target.Seed.Get, target.Seed.LimitLevel = 1, true, 90, 0
 		e.char.Charm = 100
 		w.startBattleWith(e, []*battle.Fighter{target}, nil, nil)
+		ft := e.fight
+		player := ft.b.F[ft.slot]
+		before := p.resident.nextCapture
+		player.HP = (player.MaxHP+1)/2 - 1
+		if cmd := w.residentCaptureCommand(e, player); cmd != nil || p.resident.nextCapture != before {
+			t.Errorf("one HP below half: command=%+v, cooldown changed=%t", cmd, p.resident.nextCapture != before)
+			return
+		}
+		player.HP++
 		w.aiBattleCommands(e)
-		if e.fight.cmd == nil || e.fight.cmd.Kind != battle.Capture ||
+		if e.fight.cmd == nil || e.fight.cmd.Kind != battle.Capture || e.fight.cmd.Target != target.Slot ||
 			e.fight.petCmd == nil || e.fight.petCmd.Kind != battle.Guard {
 			t.Errorf("expected capture and guarding pet, got %+v and %+v", e.fight.cmd, e.fight.petCmd)
 		}
