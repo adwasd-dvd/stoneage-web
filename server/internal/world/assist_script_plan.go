@@ -79,6 +79,33 @@ func (e *entity) activeScriptPlanProgress() (AssistScriptPlanReceipt, bool) {
 	return e.assistTask.planReceipt()
 }
 
+// A handback records a past interruption, not current activity or permission
+// to resume. Keep free-form executor details out of the read model.
+type scriptPlanHandback struct {
+	ScriptID                    string
+	Completed, Total, RouteStep int
+	Reason                      assistTaskReason
+	At                          time.Time
+}
+
+func (e *entity) lastScriptPlanHandback() (scriptPlanHandback, bool) {
+	if e.aiActor == nil || e.aiActor.resident == nil {
+		return scriptPlanHandback{}, false
+	}
+	h := &e.aiActor.resident.sharedAssistHandback
+	if h.planEntity != e || h.planTask == nil {
+		return scriptPlanHandback{}, false
+	}
+	r, ok := h.planTask.planReceipt()
+	if !ok {
+		return scriptPlanHandback{}, false
+	}
+	return scriptPlanHandback{
+		ScriptID: r.ScriptID, Completed: r.Completed, Total: r.Total,
+		RouteStep: r.RouteStep, Reason: h.reason, At: h.at,
+	}, true
+}
+
 // AssistScriptPlanProgress reads the receipt for the player's active chain.
 func (w *World) AssistScriptPlanProgress(charID int) (receipt AssistScriptPlanReceipt, ok bool) {
 	w.Do(func() {
