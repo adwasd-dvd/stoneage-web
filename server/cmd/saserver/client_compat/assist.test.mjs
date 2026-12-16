@@ -2719,6 +2719,18 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
   }
 });
 
+test("Ore certificate is an independent walk with two manual mining stops", () => {
+  const ids = ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
+  const group = taskChoices(rows).find(g => g.title === "超特级矿证书");
+  assert.equal(group.target, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /自行购买.*单人入坑.*关闭逃跑.*第二处.*5 块.*确认数量/);
+  for (const term of ["金虎打矿", "柯尔克矿坑", "超特级采石权利书", "采石鉴定书"]) {
+    assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
+  }
+});
+
 test("Golden antelope groups walks by task order, separate from supply and automatic quests", () => {
   const ids = ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();

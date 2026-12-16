@@ -570,12 +570,16 @@ const garunaWalks = new Map([
   ["s2-010c8eb04de3-p441", "帕鲁到邦恩达鲁"]
 ]);
 function classicWalkLabel(id) {
+  if (id === "s2-cba73505bdcd") return "超特级矿证书 · ③ 三层入口到落石";
   if (garunaWalks.has(id)) return "加鲁娜矿石 · " + garunaWalks.get(id);
   const gate = banditGates.get(id);
   return gate ? "强恩一族 · " + gate[0] + "（山贼守卫）" : goayaMail.get(id);
 }
 const taskGroups = [
   ...sotLines,
+  { title: "超特级矿证书", aliases: "萨村 金虎打矿 超特级采石权利书 柯尔克矿坑 超特级矿石 采石鉴定书 落石", ordered: true,
+    approach: ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"],
+    hint: "建议留 5 格，矿坑有小偷。① 萨村出发，在柜台自行购买超特级采石权利书，往南两格找入口（412,339）。② 单人入坑后上三层。③ 到落石，关闭逃跑，自行战斗和对话。④ 到第二处继续打矿。⑤ 集齐 5 块超特级矿石后去五层，确认数量再换采石鉴定书。" },
   { title: "黄金羚羊", aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
     approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
     hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。⑥ 找哈恩的使者。⑦ 选（8,9）的使者，确认消耗真实之眼。⑧ 找精灵之木领衣服。保留原镜，补借的镜子不能换宠。" },

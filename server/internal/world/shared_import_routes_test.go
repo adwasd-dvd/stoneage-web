@@ -51,6 +51,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if _, antelope := destinations[antelopeManager]; antelope {
 		programs = (&World{game: testWorldGame(t)}).withAntelopeWalks(programs)
 	}
+	if _, ore := destinations[mineRockWalk]; ore {
+		programs = (&World{game: testWorldGame(t)}).withMineWalks(programs)
+	}
 	if _, rex := destinations[rexDig]; rex {
 		programs = (&World{game: testWorldGame(t)}).withRexWalks(programs)
 	}
