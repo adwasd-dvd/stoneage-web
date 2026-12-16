@@ -54,8 +54,11 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 			if plan.PathReachableNow {
 				plan.PathRecheck = "已核对脚本下一层和本服开放入口，当前位置可走到原入口。重试仍按原生规则过图。"
 			}
-		} else if op == "walkpos" && !warp && !e.busy() && e.window == nil && e.party == nil &&
-			!goal.reached(e.x, e.y) {
+		} else if op == "walkpos" && !warp && !goal.reached(e.x, e.y) {
+			plan.plainWalk = true
+			if e.busy() || e.window != nil || e.party != nil {
+				break
+			}
 			w.offerPathRetry(e, goal, &plan)
 			if plan.PathReachableNow {
 				plan.PathRecheck = plainWalkRecheck
@@ -146,7 +149,9 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 		case "check":
 			counts.Check++
 			detail = "核对目标格、过图入口和路线条件后再试"
-			if q.plan.Failure == assistReasonNPC {
+			if q.plan.plainWalk {
+				detail = q.plan.walkCheckDetail()
+			} else if q.plan.Failure == assistReasonNPC {
 				detail = "核对 NPC 对话、窗口按钮和任务前置后再试"
 			}
 		case "retry":
