@@ -3238,7 +3238,7 @@ test("the zoo gardener exchange is optional and requires both ingredients", t =>
   assist.setCatalog([row]);
   assert.equal(prompts.length, 0);
   assist.setCatalog([blocked], [], checks[0]);
-  assist.prepareTarget(blocked);
+  assert.equal(warnings.length, 1);
   assert.match(warnings.at(-1), /12093/);
   assert.equal(prompts.length, 0);
   assert.equal(sent.length, 0);
