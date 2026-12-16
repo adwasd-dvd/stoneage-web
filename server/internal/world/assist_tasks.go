@@ -268,6 +268,8 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
 			}
+		case "sig-flag-start", "sig-flag-stop":
+			w.controlSigHunt(e, task, command.Action == "sig-flag-start")
 		case "fill":
 			// Buy what is missing through the resupply script, then start
 			// the entry, or continue the task paused on the gap.
@@ -840,6 +842,10 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 
 // advanceAssistTask is one executor tick for one character.
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && task.reason == sigHunting {
+		w.tickSigHunt(e, task)
+		return
+	}
 	if task.state == "paused" && task.resume.tile != nil && !task.resume.tile.valid(w, e) {
 		task.resume = assistResumeCondition{}
 		task.sendStatus(e, "paused", "等候已结束，请核对位置后手动继续", true)

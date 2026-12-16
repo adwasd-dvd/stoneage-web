@@ -596,9 +596,9 @@ const manualGateRoutes = new Map([
   ["s2-864e072cc5ae-walk828", ["暗之界 · 已过门，前往柯黑穆肯挑战处",
     "已在地图 30689 且没有待续脚本时，从（12,33）带路到挑战处。若刚通过守门对话，点原脚本的「继续」即可。"]],
   ["s2-e1fb0e978102", ["伊甸地下通道 · 找少年过门，再到席格",
-    "从地下通道（17,16）出发，带好咬过的白萝卜。脚本在门口暂停，亲自与少年（21,10）对话。到地图 60041（3,29）再点「继续」。若到 60045，请先核对任务进度。到站后手动找席格。"]],
+    "从地下通道（17,16）出发，带好咬过的白萝卜。脚本在门口暂停，亲自与少年（21,10）对话。到地图 60041（3,29）再点「继续」。若直接到 60045，请先核对任务进度。"]],
   ["s2-e1fb0e978102-walk828", ["伊甸地下通道 · 已过门，前往席格",
-    "已在地图 60041 且没有待续脚本时，从（6,30）带路到席格。若刚通过少年对话，点原脚本的「继续」即可。"]],
+    "已在地下通道前三层可从当前层续走到席格。若刚通过少年对话，要续走请用原脚本。"]],
 ]);
 
 function classicWalkLabel(id) {
@@ -737,7 +737,7 @@ const taskGroups = [
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
     hint: "从塔姆塔姆村单人出发。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
-  { title: "动物园", parts: ["quest:eden-white-radish"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "s2-b7eeccf1f04b"] },
+  { title: "动物园", aliases: "伊甸地下通道 席格 拉斯基 黑色的旗", parts: ["quest:eden-white-radish"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "sig-return-for-flag", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
     "s2-ecae96cced88", "s2-8435b20d0ee5", "s2-f69120f869c8", "s2-c519c02a6f7e",
@@ -1226,6 +1226,9 @@ export class FieldAssist {
         this.message.textContent = error.message;
       }
     };
+    this.sigButton = element("button", "原地打旗", controls, { type: "button" });
+    this.sigButton.hidden = true;
+    this.sigButton.onclick = () => this.toggleSigHunt();
     this.panelPause = element("button", "暂停", controls, { type: "button" });
     this.panelPause.onclick = this.pauseButton.onclick;
     this.panelStop = element("button", "停止", controls, { type: "button" });
@@ -2023,6 +2026,18 @@ export class FieldAssist {
     this.render();
   }
 
+  sigHuntAction() {
+    if (this.serverTask?.state !== "paused") return "";
+    if (this.serverTask.pauseKind === "sig_flag") return "sig-flag-start";
+    if (this.serverTask.pauseKind === "sig_hunting") return "sig-flag-stop";
+    return "";
+  }
+
+  toggleSigHunt() {
+    const action = this.sigHuntAction();
+    if (action) this.host.controlTask({ action });
+  }
+
   waitingForTile() {
     return this.serverTask?.state === "paused" && this.serverTask.pauseKind === "occupied_tile" && !!this.serverTask.resume;
   }
@@ -2809,6 +2824,11 @@ export class FieldAssist {
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
     this.scriptHelp?.show(this.serverTask?.helpId);
+    if (this.sigButton) {
+      const action = this.sigHuntAction();
+      this.sigButton.hidden = !action;
+      this.sigButton.textContent = action === "sig-flag-stop" ? "停止打旗" : "原地打旗";
+    }
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;

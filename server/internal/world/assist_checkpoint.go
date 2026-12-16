@@ -70,6 +70,12 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
+		// Recheck the gate landing after reconnect. The encounter itself is
+		// opt-in and must never be restarted by a checkpoint.
+		if (task.reason == sigWaiting || task.reason == sigHunting) && resume.TrainingStep > 0 {
+			step--
+			resume.TrainingStep--
+		}
 		if t := task.training; t.strictOrder && (len(t.chain) > 1 || routeNeedsPlayer(t.destination.script)) {
 			if len(t.chain) > 1 {
 				for _, segment := range t.chain {
