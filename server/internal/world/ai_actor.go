@@ -487,7 +487,10 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				w.backfillAIProfile(p, bag)
 			}
 		}
-		if bd := w.game.Battle; bag.freeCount() == PetSlots && bd != nil {
+		// An empty carried roster is valid after storage or an exchange.
+		// A replacement bag would also erase stored pets and ride licences.
+		// New generations receive their own starter in the succession path.
+		if bd := w.game.Battle; saved == "" && !imported && bag.freeCount() == PetSlots && bd != nil {
 			if enemy := bd.Enemies[template.pet]; enemy != nil && bd.Temps[enemy.TempNo] != nil {
 				bag = parsePets(w.StarterPetBag(template.pet, p.char.ID))
 				w.recordAIProfile(p, "初始配置", "发放模板出生宠 "+bag.Pets[0].Name)
