@@ -120,6 +120,23 @@ func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 				t.Errorf("expected native crossing and toll cooldown, map=%d gold delta=%d goal=%s", e.floor, before-e.char.Gold, p.goal)
 				return
 			}
+			for range 260 {
+				if e.floor == 300 {
+					break
+				}
+				if p.resident.nativeRouteID != d.script.ID || p.resident.sharedAssist != nil {
+					t.Error("paid reservation lost before village exit")
+					return
+				}
+				now = now.Add(2 * time.Second)
+				if !w.travelAIResident(e) {
+					break
+				}
+			}
+			if e.floor != 300 || p.resident.sharedAssist != nil || before-e.char.Gold != 300 {
+				t.Errorf("failed to keep native passage through Forde: map=%d goal=%s", e.floor, p.goal)
+				return
+			}
 			w.travelAIResident(e)
 			if !shared && (p.resident.sharedAssist != nil || p.resident.nativeRouteID != d.script.ID) {
 				t.Error("disabled goal segments changed native travel")

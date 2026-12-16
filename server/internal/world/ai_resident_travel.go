@@ -746,11 +746,13 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	}
 	r := e.aiActor.resident
 	script := d.script
-	// Keep sea fitness checks, pet changes and the toll cooldown in the
-	// native approach. Hand over only the first step after the paid gate.
+	// Keep the paid reservation through the sea passage and Forde.
+	// Only the village exit reaches the destination floor where a handback
+	// can continue without waiting out the approach fee cooldown.
 	i := r.nativeRouteStep
 	landed := r.nativeRouteID == script.ID && script.Approach == "giiru-sea" &&
-		i > 0 && i < len(script.Steps) && script.Steps[i-1].Action == activities.RouteGate &&
+		e.floor == 300 && e.floor == d.floor && i > 0 && i < len(script.Steps) &&
+		script.Steps[i-1].Action == activities.RouteWarp && script.Steps[i-1].Floor == 5000 &&
 		script.Steps[i-1].To == e.floor && script.Steps[i].Floor == e.floor
 	if (r.nativeRouteID != script.ID || landed) && w.startResidentGoalTraining(e, d) {
 		if landed {
