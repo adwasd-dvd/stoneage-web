@@ -222,7 +222,7 @@ func TestSOTDOutdoor(t *testing.T) {
 
 func checkMineCursor(t *testing.T, w *World, e *entity) {
 	t.Helper()
-	cp := w.residentMineCheckpoint(e)
+	cp := w.residentSOTGateCheckpoint(e)
 	if cp == nil || cp.Assist == nil || cp.Assist.RouteHash == "" || cp.Step < 2 {
 		t.Fatal("no native cursor")
 	}

@@ -314,6 +314,10 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run == nil {
 		return false
 	}
+	if step := sotCWalkStep(run.entryID); step > 0 && hasFlag(run.entryEvents, 17) && run.entryItems[2574+step] == 1 && !sotCHolds(e, step) {
+		w.finishResidentScript(e, "请核对萨岛 C 线检查石和单人状态", false)
+		return false
+	}
 	if !w.sotDWalkAllowed(e, run.entryID) {
 		w.finishResidentScript(e, sotDStoneHint, false)
 		return false

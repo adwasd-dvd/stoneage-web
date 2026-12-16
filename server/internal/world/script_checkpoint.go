@@ -385,8 +385,8 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		w.handBackResidentScript(e, cp, now)
 		return false
 	}
-	if cp.Program == sotDMine {
-		return w.resumeResidentMine(e, cp)
+	if cp.Program == sotDMine || cp.Program == sotEleventhWalk && cp.Assist != nil {
+		return w.resumeResidentSOTGate(e, cp)
 	}
 	problem, wait := w.residentCheckpointProblem(e, cp)
 	if wait {

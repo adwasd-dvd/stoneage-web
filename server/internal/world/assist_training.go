@@ -325,6 +325,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	if task.sotWellJourney && !sotCHolds(e, 11) {
+		w.finishPlayerAssistTask(e, "stopped", "请重新核对萨岛 C 线第十一站检查石和单人状态")
+		return
+	}
 	if d.program != nil && !w.sotDWalkAllowed(e, d.program.ID) {
 		w.finishPlayerAssistTask(e, "stopped", sotDStoneHint)
 		return

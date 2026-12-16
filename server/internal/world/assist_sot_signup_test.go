@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,11 +16,20 @@ import (
 )
 
 func TestSOTDRegistration(t *testing.T) {
+	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
+}
+func TestSOTCRegistration(t *testing.T) {
+	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload"})
+}
+func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
+	t.Helper()
+	prizeID := [...]string{sotPrefix + "C-13", sotPrefix + "D-13"}[branch]
+
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, mode := range []string{"flight", "walk", "shop", "wild", "growth"} {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			g := testWorldGame(t)
 			dir := t.TempDir()
@@ -58,6 +68,13 @@ func TestSOTDRegistration(t *testing.T) {
 			} else if mode != "walk" {
 				items = append(items, 13070, 13070, 13072, 13062)
 			}
+			if branch == 0 {
+				e.setEventDone(17)
+				items = []int{13061, 13041, 13042}
+				if mode == "flight" {
+					items = append(items, 13072)
+				}
+			}
 			if mode == "wild" {
 				w.Rules.EncounterRate = 1
 			}
@@ -73,13 +90,14 @@ func TestSOTDRegistration(t *testing.T) {
 			}
 			w.itemsChanged(e)
 			r := e.aiActor.resident
-			if mode == "flight" {
+			if mode == "flight" && branch == 1 {
 				checkSOTRegistrationGuards(t, w, e)
 			}
 			last := ""
 			stage := 0
 			wild := 0
 			clinic := false
+			reloaded := map[int]bool{}
 			for i := 0; i < 24000; i++ {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
@@ -96,7 +114,7 @@ func TestSOTDRegistration(t *testing.T) {
 					if a.start.ID == clinicCareScript.ID {
 						clinic = true
 					}
-					if a.start.ID == sotPrefix+"D-13" && e.floor == 2000 {
+					if a.start.ID == prizeID && e.floor == sotStops[branch][13].floor {
 						// Simulate shutdown before the next resident tick, and a roster
 						// pause on the same boundary. Neither may lose the claim marker.
 						prize := runSOTPrize(t, w, e, mode != "flight" && mode != "shop")
@@ -113,8 +131,15 @@ func TestSOTDRegistration(t *testing.T) {
 						}
 						p := nw.aiActors.profiles[aiCompanionProfiles]
 						nw.startAIResident(p)
-						checkDPrize(t, nw, p.entity, prize)
-						if _, ok := p.resident.milestones[sotDCompleted]; !ok {
+						if branch == 1 {
+							checkDPrize(t, nw, p.entity, prize)
+						} else {
+							restored := p.entity
+							if b, step := sotProgress(restored); b != 0 || step != 0 || restored.floor != 1000 || countItem(restored, 13061) != 0 || countItem(restored, prize.item) != 1 || restored.pets.Pets[prize.slot] == nil || restored.pets.Pets[prize.slot].EnemyID != prize.enemy {
+								t.Fatal("C claim")
+							}
+						}
+						if _, ok := p.resident.milestones[sotCompleted(branch)]; !ok {
 							t.Fatal("missing completion on reload")
 						}
 						if mode == "wild" && wild == 0 {
@@ -125,10 +150,17 @@ func TestSOTDRegistration(t *testing.T) {
 								t.Fatal("spent party feather")
 							}
 						}
-						if mode == "growth" && !clinic {
+						if branch == 1 && mode == "growth" && !clinic {
 							t.Fatal("clinic not exercised")
 						}
-						if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
+						if mode == "reload" && (!reloaded[2] || !reloaded[11] || w.aiActors.scriptResume.Resumed == 0) {
+							t.Fatal("missing reload")
+						}
+						if branch == 0 {
+							if p.entity.char.Gold != 50000 || countItem(p.entity, 13072) > 0 {
+								t.Fatal("unexpected spend or unused flight")
+							}
+						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
 						}
 						t.Logf("wild=%d", wild)
@@ -140,7 +172,7 @@ func TestSOTDRegistration(t *testing.T) {
 				}
 				w.stepAIResident(e)
 				b, n := sotProgress(e)
-				if b != 1 || n < stage || n > stage+1 {
+				if b != branch || n < stage || n > stage+1 {
 					t.Fatalf("stage %d -> %d", stage, n)
 				}
 				stage = n
@@ -150,10 +182,39 @@ func TestSOTDRegistration(t *testing.T) {
 				} else if r.script != nil {
 					id = r.script.entryID
 				}
+				if mode == "reload" && (stage == 2 || stage == 11) && !reloaded[stage] && id == sotCWalks[stage] && e.floor == 100 {
+					w.saveAIActor(e)
+					if !w.Flush(8 * time.Second) {
+						t.Fatal("flush")
+					}
+					w = makeWorld()
+					defer close(w.saves)
+					defer w.Flush(8 * time.Second)
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Fatal(err)
+					}
+					w.EnableAIResidentExpeditions()
+					if _, err := w.LoadAIResidentScripts(path); err != nil {
+						t.Fatal(err)
+					}
+					p := w.aiActors.profiles[aiCompanionProfiles]
+					cp := p.resident.scriptCheckpoint
+					if cp == nil || cp.Program != id || cp.Floor != 100 {
+						t.Fatalf("no C%d checkpoint", stage)
+					}
+					w.startAIResident(p)
+					e = p.entity
+					r = p.resident
+					if e == nil || !sotCHolds(e, stage) {
+						t.Fatal("reload lost stone")
+					}
+					reloaded[stage] = true
+					continue
+				}
 				if id != "" && id != last {
 					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)
 					last = id
-					if id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
+					if !slices.Contains(sotCWalks[:], id) && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
 						break
 					}
 				}
@@ -191,7 +252,7 @@ func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
 	w.game = original
 	*e.inv = savedBag
 	e.setEventDone(17)
-	check("C not ready", false)
+	check("not D", false)
 	e.clearEvent(17)
 	saved := e.char.Gold
 	e.char.Gold = w.residentProtectedGold(e) + 5*sotReturnPrice - 1

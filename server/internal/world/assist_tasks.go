@@ -14,6 +14,7 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	sotWellJourney          bool // Resident started the C11 well walk with its matching stone.
 	ranch                   *ranchTrip
 	radishPicked            bool
 	haro                    haroPhase
