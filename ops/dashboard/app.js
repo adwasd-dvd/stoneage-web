@@ -341,6 +341,17 @@ function signedBehaviorPoints(value) {
   return (value > 0 ? "+" : "−") + (amount === "0" ? "<0.01" : amount);
 }
 
+function residentCareer(actor) {
+  // A live successor can supersede a saved predecessor still awaiting rebirth.
+  const livelihood = actor?.Human ? null : actor?.Livelihood || actor?.aiLivelihood;
+  const pending = livelihood?.reincarnate;
+  const cause = ["末尾淘汰", "负分淘汰"].includes(pending?.cause) ? pending.cause : "";
+  const due = Date.parse(livelihood?.due || "");
+  const status = pending ? [cause, "待投胎"].filter(Boolean).join(" · ")
+    : due > 0 ? "生计观察 · " + stamp(Math.floor(due / 1000)) + "复核" : "正常";
+  return { livelihood, pending: Boolean(pending), observing: !pending && due > 0, status };
+}
+
 function residentTableRow(actor) {
   const map = actor.Map || actor.Floor || null;
   const position = map == null || actor.X == null || actor.Y == null ? map : map + " (" + actor.X + ", " + actor.Y + ")";
@@ -349,16 +360,16 @@ function residentTableRow(actor) {
   const health = actor.HP == null ? null : actor.HP + "/" + actor.MaxHP + " · " + actor.MP + "/" + actor.MaxMP;
   const rate = actor.aiTrainingRate;
   const { total } = residentPointLedger(actor);
-  const livelihood = actor.Livelihood || actor.aiLivelihood;
+  const { livelihood, pending, observing } = residentCareer(actor);
   const generation = Number.isInteger(livelihood?.generation) && livelihood.generation > 0 ? livelihood.generation : null;
   // Compact markers (#525): a negative balance, or a career under 生计观察 (recovery guidance, not a cull).
-  const marks = [total != null && total < 0 ? "负分" : null, Date.parse(livelihood?.due || "") > 0 ? "生计观察" : null]
+  const marks = [total != null && total < 0 ? "负分" : null, observing ? "生计观察" : null]
     .filter(Boolean);
   const totalText = total?.toFixed(1) ?? (actor.Human ? null : "待更新");
   const values = [actor.Name, actor.Level, actor.Trans, generation, rate, total, actor.BehaviorRate, actor.BehaviorChange, actor.Gold,
     map == null ? null : [String(map), actor.X, actor.Y], action || null,
     health == null ? null : [actor.HP, actor.MP], actor.BattlePet || null, actor.aiMount || null];
-  const cells = [actor.Level, actor.Trans, generation == null ? null : "第 " + generation + " 世", rate?.toFixed(1),
+  const cells = [actor.Level, actor.Trans, generation == null ? null : "第 " + generation + " 世" + (pending ? " · 待投胎" : ""), rate?.toFixed(1),
     marks.length && totalText ? totalText + " · " + marks.join(" · ") : totalText,
     signedBehaviorPoints(actor.BehaviorRate),
     actor.BehaviorChange == null && actor.BehaviorRate != null ? "尚无变动" : signedBehaviorPoints(actor.BehaviorChange),
@@ -706,13 +717,12 @@ function renderGameHistory() {
     ["现金", number(actor.Gold)], ["诊费预留", number(actor.CashReserve)],
     ["未还本金", number(actor.Debt)], ["可支配", number(actor.Spendable)],
   ]));
-  const livelihood = actor?.Livelihood || actor?.aiLivelihood;
+  const { livelihood, status } = residentCareer(actor);
   if (livelihood) {
-    const due = Date.parse(livelihood.due || "");
     rows.unshift(actorFields("居民生涯", [
       ["当前生涯", "第 " + number(livelihood.generation) + " 次"],
       ["本生涯最高行为分", number(livelihood.best)],
-      ["状态", due > 0 ? "生计观察 · " + stamp(Math.floor(due / 1000)) + "复核" : "正常"],
+      ["状态", status],
     ]));
   }
   if (actor) rows.unshift(actorFields("家族与声望", [
@@ -1098,7 +1108,12 @@ function renderLiveActorDetail(actor) {
   const characterGrid = node("div", null, "profile-grid");
   characterGrid.append(...savedCharacterDetails(actor));
   character.append(node("summary", "角色资料"), characterGrid);
-  history.append(historyHead, character, simulationHistory.root);
+  history.append(historyHead);
+  const career = residentCareer(actor);
+  if (career.pending) {
+    history.append(node("p", career.status + "。当前世代尚未结束。未交货、未还款或仍在组队等情况都可能推迟投胎。"));
+  }
+  history.append(character, simulationHistory.root);
   view.replaceChildren(title, grid, history);
   simulationHistory.update(liveArchiveSource + "/" + actor.Profile, actor.History, "暂无履历");
 }
