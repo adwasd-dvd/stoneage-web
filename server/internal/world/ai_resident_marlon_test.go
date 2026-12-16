@@ -159,7 +159,14 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 		e := w.placeAIActor(a, 3412, 14, 15)
 		e.char.Level, e.char.Charm = 90, 100
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		e.pets.Battle, e.pets.Ride = -1, -1
+		e.pets.Battle, e.pets.Ride = 0, -1
+		pet0 := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 65, battle.EnemySlot(0)), e.char.ID)
+		e.pets.Pets[0] = pet0
+		pet0.HP, pet0.VariableAI = w.petMaxHP(pet0), 10000
+		if w.marlonReady(e) {
+			t.Error("no mercy skill")
+		}
+		pet0.Skills[0] = 626
 		r := a.resident
 		if !w.marlonReady(e) {
 			t.Error("fixture not eligible")
@@ -186,9 +193,13 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 		}
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		old := *e.inv
-		for w.freeBagSlots(e) > 0 {
+		for w.freeBagSlots(e) > 1 {
 			w.addItem(e.inv, w.newItem(g.Items[1959]))
 		}
+		if w.startMarlon(e) {
+			t.Error("only one slot before bait")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[1959]))
 		if w.marlonReady(e) {
 			t.Error("full inventory")
 		}
@@ -210,7 +221,7 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 		}
 		for _, mode := range []string{"commission", "named", "standing", "battle", "ride", "away", "dead", "expired"} {
 			*pet = copyPet
-			e.pets.Battle, e.pets.Ride = -1, -1
+			e.pets.Battle, e.pets.Ride = 0, -1
 			e.pets.Standby = 0
 			r.marlon = &marlonTrip{until: w.now().Add(time.Minute), caught: pet}
 			switch mode {
@@ -236,6 +247,54 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 			if r.marlon != nil || before != e.pets.String() {
 				t.Errorf("failed to protect %s", mode)
 			}
+		}
+	})
+}
+
+func TestMarlonHealAndProgressBoundary(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(a, 200, 242, 940)
+		e.char.Level, e.char.Charm = 90, 100
+		e.char.Vital, e.char.Tgh, e.char.Str, e.char.Dex = 65, 50, 20, 45
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 65, battle.EnemySlot(0)), e.char.ID)
+		pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
+		pet.Skills[0], pet.Skills[1] = 626, 602
+		e.pets.Pets[0], e.pets.Battle, e.pets.Ride = pet, 0, -1
+		// A pet removal callback inside the dialogue must not publish a
+		// snapshot before the reward callback.
+		w.saveAIActor(e)
+		before := a.char.Pets
+		result := e.captureResidentNPC()
+		result.marlon = &entity{floor: 3412}
+		e.pets.Pets[0] = nil
+		w.petsChanged(e)
+		if a.char.Pets != before {
+			t.Error("published intermediate inventory")
+		}
+		e.residentNPC = nil
+		w.saveProgress(e)
+		if a.char.Pets == before {
+			t.Error("save did not resume")
+		}
+		e.pets.Pets[0] = pet
+		w.addItem(e.inv, w.newItem(g.Items[2456]))
+		a.resident.marlon = &marlonTrip{until: w.now().Add(time.Minute)}
+		tiger := enemyFighter(w, g.Battle.Enemies[539], 15, battle.EnemySlot(0))
+		w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, g.Battle.AreaAt(200, e.x, e.y))
+		ft := e.fight
+		player, partner := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
+		player.HP, partner.HP = player.MaxHP*3/4, partner.MaxHP*3/4
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Guard || ft.petCmd == nil || ft.petCmd.Skill != g.Battle.Skills[602] {
+			t.Errorf("expected guard with group heal, got %v %v", ft.cmd, ft.petCmd)
 		}
 	})
 }

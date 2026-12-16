@@ -93,7 +93,20 @@ func (w *World) marlonReady(e *entity) bool {
 	if caught != nil {
 		return found && w.countItem(e, 2456) == 0
 	}
-	return e.pets.freeCount() >= 2 && w.countItem(e, 2456) <= 1
+	bait := w.countItem(e, 2456)
+	if e.pets.freeCount() < 2 || bait > 1 || (bait == 0 && w.freeBagSlots(e) < 2) {
+		return false
+	}
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.petLoyalty(e, pet) < 80 {
+		return false
+	}
+	for _, id := range pet.Skills {
+		if skill := w.game.Battle.Skills[id]; skill != nil && skill.Func == "PETSKILL_ShowMercy" && skill.Field != 2 {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *World) startMarlon(e *entity) bool {
@@ -182,9 +195,16 @@ func (w *World) visitMarlon(e *entity, trip *marlonTrip) bool {
 		return true
 	}
 	result := e.captureResidentNPC()
-	defer func() { e.window = nil; e.residentNPC = nil }()
+	defer func() {
+		e.window = nil
+		e.residentNPC = nil
+		if result.marlon != nil {
+			w.saveProgress(e)
+		}
+	}()
 	step := activities.Step{DialogueType: "request", Target: activities.Route{Action: "exchange"}}
 	if trip.caught != nil {
+		result.marlon = n
 		for i, pet := range e.pets.Pets {
 			if pet == trip.caught {
 				w.renamePet(e, i, marlonPetName)
@@ -194,7 +214,6 @@ func (w *World) visitMarlon(e *entity, trip *marlonTrip) bool {
 			return w.endMarlon(e, "改名失败，保留宠物")
 		}
 		result.handIn = trip.caught
-		result.marlon = n
 		step.DialogueType = "exchange"
 	}
 	w.talkNPC(e, n)
