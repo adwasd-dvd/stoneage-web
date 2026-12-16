@@ -286,11 +286,28 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 						t.Error("equipped route unavailable before selection")
 						return
 					}
-					bid := residentBid{Goal: "script", Script: program.ID}
+					// A poor training result makes this training route worth trying.
+					p.resident.training.latest = &residentTrainingScore{PerMinute: 0.5}
+					rankRoute := func() residentBid {
+						for _, bid := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+							if bid.Goal == "script" && bid.Script == program.ID {
+								return bid
+							}
+						}
+						return residentBid{}
+					}
+					bid := rankRoute()
+					if bid.Script == "" {
+						t.Error("equipped route missing from resident ranking")
+						return
+					}
 					e.inv[data.SlotDeco2], e.inv[tc.slot] = nil, item
 					if w.runResidentScoredAction(e, bid) || p.resident.script != nil || p.resident.sharedAssist != nil || e.assistTask != nil {
 						t.Error("stale bid started a script after unequipping")
 						return
+					}
+					if rankRoute().Script != "" {
+						t.Error("unequipped route still in resident ranking")
 					}
 					if e.floor != program.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.inv[tc.slot] != item || e.inv[data.SlotDeco2] != nil {
 						t.Error("stale bid moved resident or changed accessory")
