@@ -575,6 +575,20 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		p.resident.intent.Goal = "freight"
+		p.char.Gold = initialGold
+		// Read new entries after each step. Two full loads exceed the history limit.
+		const deposit, payout = data.BagSlots * 8, data.BagSlots * 80
+		prefix := fmt.Sprintf("收款 %d、保证金 %d、交通成本 0，净收益 %+d 石币 · ", payout, deposit, payout-deposit)
+		var seq, debits, receipts, settlements int
+		if n := len(p.history); n > 0 {
+			seq = p.history[n-1].Seq
+		}
+		checkSettlements := func(legs int) {
+			t.Helper()
+			if settlements != legs || debits != legs*deposit || receipts != legs*payout || e.char.Gold != initialGold-debits+receipts {
+				t.Errorf("after %d legs: settlements=%d deposits=%d receipts=%d balance=%d", legs, settlements, debits, receipts, e.char.Gold)
+			}
+		}
 		var sawOutboundDelivery, sawReturnLoad bool
 		for range 2200 {
 			now = now.Add(2 * time.Second)
@@ -583,9 +597,30 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 				t.Errorf("freight stalled at map %d (%d,%d)", e.floor, e.x, e.y)
 				return
 			}
+			for _, event := range p.history {
+				if event.Seq <= seq {
+					continue
+				}
+				seq = event.Seq
+				switch event.Kind {
+				case "石币流水":
+					switch {
+					case strings.HasPrefix(event.Text, "向长毛象快递购买"):
+						debits -= event.GoldDelta
+					case strings.HasPrefix(event.Text, "向长毛象快递出售"):
+						receipts += event.GoldDelta
+					}
+				case "货运结算":
+					settlements++
+					if !strings.HasPrefix(event.Text, prefix) {
+						t.Errorf("unexpected settlement %q", event.Text)
+					}
+				}
+			}
 			if !sawOutboundDelivery && e.floor == samugirFreight.floor && !residentHasFreight(e) &&
 				w.aiActorSnapshot(e, e.char).FreightAccount.ReturnClerk == samugirFreight.floor {
 				sawOutboundDelivery = true
+				checkSettlements(1)
 			}
 			if e.floor == samugirFreight.floor && w.countItem(e, fishingFreight.cargo) == data.BagSlots {
 				sawReturnLoad = true
@@ -594,6 +629,7 @@ func TestResidentFreightLoadsBothDirectionsWithoutFeather(t *testing.T) {
 				break
 			}
 		}
+		checkSettlements(2)
 		want := initialGold + 2*data.BagSlots*72
 		if !sawOutboundDelivery || !sawReturnLoad || e.char.Gold != want || p.resident.freightAccount.ReturnClerk != 0 {
 			t.Errorf("wanted two native deliveries and balance %d; got outbound %t, return load %t, balance %d at map %d",
