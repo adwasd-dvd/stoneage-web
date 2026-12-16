@@ -105,6 +105,8 @@ func testResidentTransfer(t *testing.T, pause assistTaskReason) {
 		w.observeResidentWorkLedger(e)
 		w.observeResidentWorkLedger(e)
 		if pause != "" {
+			w.EnableResidentLedgerModel()
+			r.workLedger.planner.assist = run
 			if pause == assistReasonBattleLost {
 				r.defeats = 2
 				r.returning = true
@@ -120,12 +122,12 @@ func testResidentTransfer(t *testing.T, pause assistTaskReason) {
 			w.observeResidentWorkLedger(e)
 			x := r.workLedger.find(residentTierShort, "quest:goaya")
 			if pause == assistReasonWarpTime {
-				if x == nil || x.Failures != 0 || x.Status != residentWorkPaused || r.sharedAssist != nil || e.inv[data.EquipSlots] != item {
+				if r.workLedger.planner.assist != nil || r.workLedger.planner.recentFailure != "" || w.aiActors.workLedgerStats.Model.AssistFailed != 0 || x == nil || x.Failures != 0 || x.Status != residentWorkPaused || r.sharedAssist != nil || e.inv[data.EquipSlots] != item {
 					t.Errorf("unsettled gate pause %+v", x)
 				}
 				return
 			}
-			if x == nil || x.Failures != 1 || x.Status != residentWorkWaiting || r.workLedger.block("quest:goaya") == nil || r.lastScript != grant.first.ID || r.sharedAssist != nil || e.inv[data.EquipSlots] != item || e.eventDone(6) {
+			if r.workLedger.planner.assist != nil || r.workLedger.planner.recentFailure == "" || w.aiActors.workLedgerStats.Model.AssistFailed != 1 || x == nil || x.Failures != 1 || x.Status != residentWorkWaiting || r.workLedger.block("quest:goaya") == nil || r.lastScript != grant.first.ID || r.sharedAssist != nil || e.inv[data.EquipSlots] != item || e.eventDone(6) {
 				t.Errorf("loss not handed back: entry=%+v last=%s", x, r.lastScript)
 			}
 			return

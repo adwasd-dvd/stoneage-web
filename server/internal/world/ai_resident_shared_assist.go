@@ -359,16 +359,19 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	now := w.now()
 	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
 		completed := run.lastResult.State == assistTaskCompleted
+		// A transfer may stop for a closed gate or a human taking over.
+		// Keep the model's failure context consistent with the quest ledger.
+		failed := !completed && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
 		if completed {
 			l.planner.queue(ledgerPlanCompleted, now)
-		} else {
+		} else if failed {
 			l.planner.recentFailure = residentLedgerShort(why)
 		}
 		if l.planner.assist == run {
 			l.planner.assist = nil
 			if completed {
 				w.aiActors.workLedgerStats.Model.AssistCompleted++
-			} else {
+			} else if failed {
 				w.aiActors.workLedgerStats.Model.AssistFailed++
 			}
 		}
