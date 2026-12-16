@@ -64,7 +64,7 @@ func (w *World) planKatanDelivery(e *entity) *katanDelivery {
 			continue
 		}
 		if seen[index] || d.offer.pets[i] != p || !p.KatanCatch || p.Owner != e.char.ID || p.FreeName != "" ||
-			!w.residentBattlePetAvailable(e, i) || i == e.pets.Battle || p.AutoSwap || p.MailItem != nil || len(p.Items) != 0 || p.Trans != 0 || p.Fused != 0 {
+			!w.residentPetRoleAvailable(e, i) || i == e.pets.Battle || p.AutoSwap || p.MailItem != nil || len(p.Items) != 0 || p.Trans != 0 || p.Fused != 0 {
 			return nil
 		}
 		low, high := 15, 17

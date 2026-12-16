@@ -7,6 +7,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/battle"
+	"sa/server/internal/store"
 )
 
 // Event 35 takes one fish from each site per exchange. The receipt
@@ -20,6 +21,31 @@ type katanCatch struct {
 // pet can never meet that condition and must not block another catch.
 func katanProspect(p *Pet) bool {
 	return p != nil && p.TempNo >= 221 && p.TempNo <= 224 && !p.EventPet && p.Level >= 1 && p.Level <= 25
+}
+
+// PET=25 is an equality check. Reserve only this resident's verified
+// captures while event 35 is active. Never cap or discard earned XP.
+func katanAtTarget(c *store.Character, p *Pet) bool {
+	return p != nil && p.KatanCatch && p.Owner == c.ID && p.Level == 25 && katanProspect(p) && hasFlag(c.NowEvents, 35) && !hasFlag(c.EndEvents, 35)
+}
+
+// Enforce the same selection rule after normal settlement and at battle
+// entry, including scripts which already picked a slot. The caller handles
+// publication with the rest of its role or battle changes.
+func (w *World) restKatanFish(e *entity) bool {
+	if !isResident(e) {
+		return false
+	}
+	changed := false
+	if katanAtTarget(&e.char, w.petAt(e, e.pets.Ride)) {
+		w.dismount(e)
+		changed = true
+	}
+	if katanAtTarget(&e.char, w.petAt(e, e.pets.Battle)) {
+		e.pets.Battle = -1
+		changed = true
+	}
+	return changed
 }
 
 func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
