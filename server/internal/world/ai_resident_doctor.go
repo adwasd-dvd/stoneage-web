@@ -1,6 +1,8 @@
 package world
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"time"
 
 	"sa/server/internal/activities"
@@ -31,12 +33,23 @@ func doctorRecruit(e *entity, p *Pet) bool {
 		!p.EventPet && p.MailItem == nil && len(p.Items) == 0 && !p.AutoSwap && p.Trans == 0 && p.Fused == 0 && !p.incubating()
 }
 
+// ArgField is a substring lookup, even in dialogue. Pin the complete
+// reviewed event15_1 for unattended requests and hand-ins. A changed
+// script needs review before the resident may spend or surrender a pet.
+func reviewedDoctor(n *entity) bool {
+	return n != nil && n.npc != nil && fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "8fb8e3ba2c404be94fb2e6e59bc53ec7f91f9098d5f16217abb72472631314c6"
+}
+
 func (w *World) doctorNPC() *entity {
-	return w.residentActivityNPC(activities.Route{Floor: 11006, At: activities.Point{11, 11}, Action: "exchange", NPC: "sainasu/event/event15_1"})
+	n := w.residentActivityNPC(activities.Route{Floor: 11006, At: activities.Point{11, 11}, Action: "exchange", NPC: "sainasu/event/event15_1"})
+	if !reviewedDoctor(n) {
+		return nil
+	}
+	return n
 }
 
 func (w *World) residentDoctorChoice(e *entity) residentChoice {
-	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200) || !e.eventDone(15) || e.eventDone(16) || e.char.Level < 30 {
+	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200) || e.eventDone(16) || e.char.Level < 30 {
 		return residentChoice{}
 	}
 	a := e.aiActor
@@ -47,8 +60,11 @@ func (w *World) residentDoctorChoice(e *entity) residentChoice {
 		w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: doctorQuest}) {
 		return residentChoice{}
 	}
-	if r.doctorTraining != nil || r.doctorOut != nil {
+	if r.doctorFirst != nil || r.doctorTraining != nil || r.doctorOut != nil {
 		return residentChoice{}
+	}
+	if !e.eventDone(15) {
+		return w.firstDoctorChoice(e)
 	}
 	if e.floor == 200 {
 		if w.planDoctorTraining(e) != nil {
@@ -109,6 +125,9 @@ func (w *World) startResidentDoctor(e *entity) bool {
 	}
 	r := e.aiActor.resident
 	r.nextDoctor = w.now().Add(20 * time.Minute)
+	if !e.eventDone(15) {
+		return w.startFirstDoctor(e)
+	}
 	if e.floor == 200 {
 		d := w.planDoctorTraining(e)
 		slot := w.doctorFeather(e)
@@ -177,8 +196,16 @@ func (o exchangeOffer) matchesDoctor(e, n *entity, b string) bool {
 	if e.residentNPC == nil || e.residentNPC.doctor == nil {
 		return true
 	}
-	if n != e.residentNPC.doctor || n.floor != 11006 || e.floor != 11006 || o.preview == "" {
+	if !reviewedDoctor(n) || n != e.residentNPC.doctor || n.floor != 11006 || e.floor != 11006 || o.preview == "" {
 		return false
+	}
+	if e.aiActor.resident.doctorFirst != nil {
+		for key, want := range map[string]string{"EventNo": "15", "TYPE": "ACCEPT", "EVENT": "NOWEV=15&PET>14-74", "DelPet": "PET>14-74*1", "GetRandItem": doctorFirstPool, "EndSetFlg": "15"} {
+			if v, ok := data.ArgField(b, key); !ok || v != want {
+				return false
+			}
+		}
+		return true
 	}
 	for key, want := range map[string]string{"EventNo": "16", "TYPE": "ACCEPT", "EVENT": "ENDEV=15&NOWEV=16&PET>29-191", "DelPet": doctorPayment, "GetPet": "95", "EndSetFlg": "16"} {
 		if v, ok := data.ArgField(b, key); !ok || v != want {

@@ -85,6 +85,11 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 					trip.caught = p
 				}
 			}
+			if isResident(e) && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 47 && e.floor == 100 && e.eventNow(15) && p.TempNo == 74 && p.Level >= 15 && p.CommissionID == 0 && e.party == nil && ft.room.npc == nil && !ft.room.pvp && ft.room.onEnd == nil && len(ft.room.members) == 1 {
+				if trip := e.aiActor.resident.doctorFirst; trip != nil && trip.caught == nil && w.now().Before(trip.until) {
+					trip.caught = p
+				}
+			}
 			w.recordPlayerAssistCapture(e, t, p)
 			w.recordAssistGoalCapture(e, t)
 			w.recordResidentPetAcquisition(e, p, "捕获", fmt.Sprintf("战斗中捕获 %s · Lv.%d", p.displayName(), p.Level))

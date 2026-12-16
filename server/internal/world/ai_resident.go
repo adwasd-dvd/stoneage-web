@@ -68,6 +68,7 @@ type aiResident struct {
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
 	marlon                                       *marlonTrip
+	doctorFirst                                  *doctorFirstTrip
 	doctorTraining                               *doctorTraining
 	doctorOut                                    *doctorOutbound
 	doctorPet                                    *Pet
@@ -322,7 +323,7 @@ func (w *World) stepAIResident(e *entity) {
 	if w.feedResidentEgg(e) {
 		return
 	}
-	if w.stepDoctorOutbound(e) || w.stepDoctorTraining(e) {
+	if w.stepFirstDoctor(e) || w.stepDoctorOutbound(e) || w.stepDoctorTraining(e) {
 		return
 	}
 	if r.clinicVisited && w.walkResidentDannaClinicExit(e) {

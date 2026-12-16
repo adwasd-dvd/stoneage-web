@@ -282,6 +282,9 @@ func (w *World) marlonEnemy(e *entity) int {
 // Marlon can collect the player-owned catch during its own dialogue.
 func residentHandInIdentity(e *entity, pet *Pet, slot int) bool {
 	if e.residentNPC.doctor != nil {
+		if trip := e.aiActor.resident.doctorFirst; trip != nil {
+			return trip.caught == pet && e.eventNow(15) && !e.eventDone(15) && pet.TempNo == 74 && pet.GetLevel >= 15 && pet.Level >= 15 && pet.Owner == e.char.ID && pet.FreeName == "" && pet.HP > 0 && slot != e.pets.Battle
+		}
 		return doctorRecruit(e, pet) && pet.Level >= 30 && slot != e.pets.Battle
 	}
 	n := e.residentNPC.marlon

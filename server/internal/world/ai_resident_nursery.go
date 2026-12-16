@@ -157,6 +157,9 @@ func (w *World) residentAreaOffersBaby(e *entity, area data.EncountArea, temp in
 }
 
 func (w *World) residentAreaOffersCapture(e *entity, area data.EncountArea, temp int, babyOnly bool) bool {
+	return w.residentAreaOffersLevel(e, area, temp, babyOnly, 0)
+}
+func (w *World) residentAreaOffersLevel(e *entity, area data.EncountArea, temp int, babyOnly bool, minLevel int) bool {
 	if area.ProbMax <= 0 {
 		return false
 	}
@@ -169,7 +172,7 @@ func (w *World) residentAreaOffersCapture(e *entity, area data.EncountArea, temp
 		}
 		for j, id := range group.Enemies {
 			enemy := bd.Enemies[id]
-			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || babyOnly && enemy.LvMin != 1 || enemy.PetFlag == 0 {
+			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || babyOnly && enemy.LvMin != 1 || minLevel > 0 && enemy.LvMax < minLevel || enemy.PetFlag == 0 {
 				continue
 			}
 			ready := true
@@ -287,6 +290,12 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return -1
 	}
+	if r.doctorFirst != nil {
+		if ft.babyCaptureAttempts >= 4 {
+			return -1
+		}
+		return w.doctorFirstEnemy(e)
+	}
 	if r.marlon != nil {
 		return w.marlonTarget(e, player)
 	}
@@ -329,7 +338,7 @@ func (w *World) residentCaptureMercy(e *entity, target int) *battle.Command {
 	ft := e.fight
 	run := e.aiActor.resident.script
 	pet := ft.b.F[ft.slot+5]
-	if ((run == nil || !run.catch) && e.aiActor.resident.marlon == nil) || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
+	if ((run == nil || !run.catch) && e.aiActor.resident.marlon == nil && e.aiActor.resident.doctorFirst == nil) || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
 		pet.Loyalty < 80 || pet.Status() != battle.StNone || ft.b.F[target].HP <= 1 {
 		return nil
 	}
