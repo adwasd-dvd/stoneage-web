@@ -12,7 +12,7 @@ const mineID = playerQuestPrefix + "mine-certificate"
 type mineRun struct {
 	ore              int
 	book, challenged bool
-	initiatingRock   *entity
+	rock             *entity
 }
 
 func mineReserved(i int) bool { return i == 2471 || i == 2474 || i == 2477 }
@@ -35,7 +35,7 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 	switch {
 	case e.party != nil:
 		a.Reason = "请单人入坑"
-	case e.floor != 1000 && e.floor != 100 && (e.floor < 10601 || e.floor > 10605):
+	case e.floor != 1006 && e.floor != 1000 && e.floor != 100 && (e.floor < 10601 || e.floor > 10605):
 		a.Reason = "请从萨村出发"
 	case w.hasItem(e, 2474):
 		a.Reason = "已持有采石鉴定书"
@@ -56,7 +56,7 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 }
 func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	if e.floor != 1000 && e.floor != 100 && (e.floor < 10601 || e.floor > 10605) || !w.residentIslandQuestReady(e) {
+	if e.floor != 1000 && e.floor != 100 && !(e.floor == 1006 && w.hasItem(e, 2477)) && (e.floor < 10601 || e.floor > 10605) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
 	r := e.aiActor.resident
@@ -150,6 +150,8 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 		return false
 	}
 	switch e.floor {
+	case 1006:
+		w.mineWalk(e, t, 1006, []classicWalkPoint{{10, 20, 1000}})
 	case 1000, 100:
 		if e.floor == 1000 || max(abs(e.x-411), abs(e.y-337)) > 6 {
 			w.mineWalk(e, t, 1000, mineShop)
@@ -217,9 +219,9 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 					w.pausePlayerAssistUntil(e, w.encounterHPReason(e, 65), "请恢复体力再挑战落石", assistResumeCondition{encounterHP: 65})
 					return
 				}
-				m.initiatingRock = rock
+				m.rock = rock
 				w.mineTalk(e, t, rock, "battle")
-				m.initiatingRock = nil
+
 				if e.fight == nil || e.fight.room.npc != rock {
 					stop("未能挑战落石")
 					return

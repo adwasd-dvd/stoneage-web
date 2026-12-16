@@ -27,6 +27,18 @@ func TestMineTrip(t *testing.T) {
 				e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 85, 100)
 			}
 			equipGemTraveller(t, w, e)
+			if !ai {
+				for w.freeBagSlots(e) > 6 {
+					if w.addItem(e.inv, w.newItem(w.game.Items[1507])) < 0 {
+						t.Error("bag setup")
+						return
+					}
+				}
+				if w.freeBagSlots(e) != 6 {
+					t.Error("need exactly six free slots")
+					return
+				}
+			}
 			if !mineStart(t, w, e) {
 				return
 			}
@@ -271,6 +283,8 @@ func TestMineRock(t *testing.T) {
 						return
 					}
 				case "defeat":
+					e.char.Elder = -1
+					e.char.Hometown = 0
 					e.char.Level = 1
 					e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 1, 1, 1, 1
 					e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -285,9 +299,16 @@ func TestMineRock(t *testing.T) {
 						return
 					}
 					e.char.HP, e.char.MP = w.maxHPMP(e)
+					if task.mine.challenged {
+						t.Error("challenge still locked")
+						return
+					}
+					e.char.Level = 125
+					e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 600, 600, 600, 600
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					gold := e.char.Gold
 					w.resumePlayerAssistTask(e, task, "整备后继续")
-					w.stepMine(e, task)
-					if task.state != "running" || e.fight == nil || e.fight.room.npc != n {
+					if runHuntTest(t, w, e, 0, 2471, 1) != 1 || e.char.Gold != gold {
 						t.Errorf("cannot retry %+v", task.result())
 					}
 					return
@@ -314,6 +335,20 @@ func TestMineRock(t *testing.T) {
 					}
 					if e.fight == nil || e.fight.room.npc != n {
 						t.Error("ignored returned rock")
+						return
+					}
+					for w.freeBagSlots(e) > 5 {
+						w.addItem(e.inv, w.newItem(w.game.Items[1507]))
+					}
+					if len(w.giveDrops(e, []int{1235}, nil)) != 0 || w.freeBagSlots(e) != 5 {
+						t.Error("lost reserved ore slot")
+					}
+					rexBattle(w, e)
+					if task.mine.rock != nil || w.freeBagSlots(e) != 5 {
+						t.Error("rock settlement")
+					}
+					if len(w.giveDrops(e, []int{1235}, nil)) != 1 {
+						t.Error("reserved outside rock")
 					}
 				} else if task.state != "stopped" || e.fight != nil || w.hasItem(e, 2471) {
 					t.Error("passed blocked rock", task.state)
