@@ -166,3 +166,69 @@ func TestPendingFreightAdmissionSaturated(t *testing.T) {
 		}
 	})
 }
+
+// Both shops have a walkable island behind the service counter. A player
+// standing on the default exit must not strand a loaded courier or force
+// an otherwise valid saved position to change.
+func TestPendingFreightCounterDoors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		shop, dest *residentFreightStop
+		x, y       int
+		trapped    bool
+	}{
+		{"samugir island", &samugirFreight, &fishingFreight, 13, 12, true},
+		{"samugir customer", &samugirFreight, &fishingFreight, 13, 15, false},
+		{"fishing island", &fishingFreight, &samugirFreight, 18, 17, true},
+		{"fishing customer", &fishingFreight, &samugirFreight, 16, 18, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "visitor", tc.shop.floor, tc.shop.out.x, tc.shop.out.y)
+			w.Enter(c, &fakeClient{})
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				p.resident.circuit = tc.dest.circuit
+				p.char.Floor, p.char.X, p.char.Y = tc.shop.floor, tc.x, tc.y
+				inv := &inventory{}
+				inv[data.EquipSlots] = w.newItem(w.game.Items[tc.dest.cargo])
+				p.char.Items = inv.String()
+				visitor := w.players[int(c.ID)]
+				if visitor == nil || visitor.floor != tc.shop.floor || !tc.shop.out.reached(visitor.x, visitor.y) {
+					t.Error("default exit not occupied")
+					return
+				}
+				w.startAIResident(p)
+				e := p.entity
+				if e == nil || e.floor != tc.shop.floor || tc.trapped == (e.x == tc.x && e.y == tc.y) {
+					t.Error("wrong placement")
+					return
+				}
+				if len(w.aiResidentPath(e, tc.shop.out)) != 0 {
+					t.Error("occupied door offered")
+					return
+				}
+				clock := w.now
+				now := time.Unix(saEra+3700, 0)
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				for i := 0; i < 20 && e.floor == tc.shop.floor; i++ {
+					now = now.Add(2 * time.Second)
+					e.stepTokens = StepBurst
+					w.residentDeliveryStep(e)
+				}
+				if e.floor != tc.shop.circuit.villageFloor || w.countItem(e, tc.dest.cargo) != 1 || visitor.floor != tc.shop.floor || !tc.shop.out.reached(visitor.x, visitor.y) {
+					t.Errorf("exit failed at %d (%d,%d)", e.floor, e.x, e.y)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
