@@ -738,6 +738,9 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	if t := e.assistTask; t != nil && t.ranch != nil && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == t.ranch {
+		w.dismissWindow(e)
+	}
 	if e.window != nil && e.window.npc == 0 && (e.window.seq == fiveBrothersRewardSeq || e.window.seq == fiveBrothersConfirmSeq) {
 		w.dismissWindow(e)
 	}
@@ -861,6 +864,9 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		task.transitVehicle = nil
 	}
 	if task.ranch != nil && task.ranch.offered && !task.ranch.certified && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == task.ranch {
+		if !w.now().Before(task.ranch.until) {
+			w.finishPlayerAssistTask(e, "stopped", "换证确认超时，保留宠物")
+		}
 		return
 	}
 	if task.ranch == nil && task.haro == 0 && task.start.ID != radishID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {

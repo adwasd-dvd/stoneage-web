@@ -1910,6 +1910,14 @@ test("blue ranch captures only a permitted adult and keeps the separate walks", 
   const options = assist.battleOptions(wild);
   assert.deepEqual([...options.capture.targets], [17]);
   const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠"), wild.fighters[2]].map(f => [f.slot, f]));
+  fighters.set(16, fighter(16, "伴怪", 1));
+  const mixed = round(options, mercy, { fighters });
+  assert.equal(mixed.target, 16);
+  assert.deepEqual(mixed.pet, [-1, -1]);
+  const guard = { id: 2, slot: 1, field: 0 };
+  const pet = { name: "战宠", loyalty: 100, atk: 50, skills: [attack, guard, mercy] };
+  assert.deepEqual(round(options, mercy, { fighters, pet }).pet, [1, 5]);
+  fighters.delete(16);
   const result = round(options, mercy, { fighters });
   assert.equal(result.kind, "capture");
   assert.equal(result.target, 17);

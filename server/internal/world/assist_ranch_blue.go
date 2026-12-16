@@ -12,6 +12,7 @@ import (
 )
 
 const ranchID = playerQuestPrefix + "ranch-blue"
+const ranchWorn = "请将蓝手环从装备栏放回背包，再继续牧场任务"
 const ranchTitle = "卡鲁它那牧场 · 蓝手环打工"
 
 type ranchTrip struct {
@@ -22,8 +23,8 @@ type ranchTrip struct {
 
 func ranchEntry() proto.AssistScript {
 	return proto.AssistScript{ID: ranchID, Title: ranchTitle, Category: "任务", Folder: "版本任务 › 1.82", Native: true,
-		Purpose:     "30 级单人从牧场起步。备三个道具空位、一个宠物空位，推荐带会手下留情的战宠。抓一只材料克克洛斯，核对栏位后亲自确认交宠，换一张证明领 450 石币。重登后已有宠物请手动换证。",
-		MaterialIDs: []int{2589}, Materials: []string{"一张调教证明书（向场主换 450 石币）"}}
+		Purpose:     "30 级单人从牧场起步。备三个道具空位、一个宠物空位，推荐带会手下留情的战宠。抓一只材料克克洛斯，核对栏位后亲自确认交宠，换一张证明领 450 石币。重登后已有宠物请手动换证。已持证明可凭介绍信补领蓝手环再领薪。",
+		MaterialIDs: []int{2589}, Materials: []string{"一张调查证明书（向场主换 450 石币）"}}
 }
 
 func ranchItem(id int) bool { return id >= 2589 && id <= 2596 }
@@ -59,20 +60,26 @@ func (w *World) ranchGap(e *entity, t *ranchTrip) string {
 	if found != (t.caught != nil && !t.certified) {
 		return "捕获对象已变化，停止换证"
 	}
+	// NPC_EventItemCheck scans only the bag. The encounter selector also
+	// sees equipment, so never mistake an equipped ring for a lost one.
 	letter, blue := w.countItem(e, 2593) > 0, w.countItem(e, 2596) > 0
-	if t.certified {
-		if !blue || e.floor != 201 {
-			return "请带一张证明和蓝手环回到牧场"
-		}
+	if !blue && w.hasItem(e, 2596) {
+		return ranchWorn
+	}
+	// 2596 disappears on logout. The letter and certificate persist.
+	if t.certified && !blue && !letter {
+		return "请带打工介绍信补领蓝手环，保留证明书"
+	}
+	if t.certified && blue && e.floor == 201 {
 		return ""
 	}
 	if found && (!letter || !blue) {
 		return "缺介绍信或蓝手环，保留捕获宠"
 	}
-	if !found && (e.pets.freeCount() < 1 || w.Rules.EncounterRate <= 0) {
+	if !t.certified && !found && (e.pets.freeCount() < 1 || w.Rules.EncounterRate <= 0) {
 		return "请留一个宠物空位并确认可以遇敌"
 	}
-	if w.freeBagSlots(e) < 1+boolInt(!letter)+boolInt(!blue) {
+	if w.freeBagSlots(e) < boolInt(!t.certified)+boolInt(!letter)+boolInt(!blue) {
 		return "请为介绍信、蓝手环和证明留出空位"
 	}
 	switch e.floor {
@@ -86,7 +93,7 @@ func (w *World) ranchGap(e *entity, t *ranchTrip) string {
 			return "请携带介绍信进洞"
 		}
 	case 20903:
-		if !blue || !letter {
+		if !letter {
 			return "缺蓝手环或介绍信"
 		}
 	default:
@@ -184,6 +191,10 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 		return
 	}
 	if why := w.ranchGap(e, t); why != "" {
+		if why == ranchWorn && !isResident(e) {
+			w.pausePlayerAssistTaskFor(e, assistReasonUser, why)
+			return
+		}
 		stop(why)
 		return
 	}
@@ -192,12 +203,13 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 		route := activities.Route{Floor: e.floor, At: activities.Point{x, y}, To: to, Action: "walk"}
 		w.walkPlayerAssistRoute(e, task, route, aiWaypoint{x: x, y: y, exitFloor: to, radius: radius})
 	}
+	returning := t.caught != nil || t.certified && w.hasItem(e, 2596)
 	var s ranchStop
 	title := ""
 	switch e.floor {
 	case 201:
 		switch {
-		case t.certified:
+		case t.certified && returning:
 			s, title = ranchOwner, "向牧场主人领取 450 石币"
 		case t.caught != nil:
 			s, title = ranchIssuer, "请核对本次捕获宠的栏位，确认后换证领工钱"
@@ -208,13 +220,13 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 			return
 		}
 	case 200:
-		if t.caught != nil {
-			walk(328, 660, 201, 0, "带材料克克洛斯回牧场")
+		if returning {
+			walk(328, 660, 201, 0, "返回牧场")
 			return
 		}
 		s, title = ranchDoor, "找长男进入材料洞窟"
 	case 20901:
-		if t.caught != nil {
+		if returning {
 			walk(0, 8, 200, 0, "离开材料洞窟")
 			return
 		}
@@ -224,8 +236,8 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 			s, title = ranchBlueDoor, "凭蓝手环上楼"
 		}
 	case 20903:
-		if t.caught != nil {
-			walk(28, 24, 20901, 0, "已捕获材料克克洛斯，返回洞口")
+		if returning || !w.hasItem(e, 2596) {
+			walk(28, 24, 20901, 0, "返回洞口")
 			return
 		}
 		if e.x != 27 || e.y != 20 {

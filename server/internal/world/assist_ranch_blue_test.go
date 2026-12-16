@@ -142,7 +142,7 @@ func TestRanchBlueTrip(t *testing.T) {
 
 func TestRanchBlueConsent(t *testing.T) {
 	w, db := setupQuestChains(t)
-	for i, change := range []string{"decline", "battle", "ride", "rename", "swap", "second", "old-proof", "stopped", "timeout", "full", "restart", "standby", "wallet", "gear", "rare", "auto"} {
+	for i, change := range []string{"decline", "battle", "ride", "rename", "swap", "second", "old-proof", "stopped", "timeout", "full", "restart", "standby", "wallet", "gear", "rare", "auto", "expired"} {
 		c := newChar(t, db, "protect"+change, 201, 17, 15)
 		id := int(c.ID)
 		cl := &fakeClient{}
@@ -208,6 +208,12 @@ func TestRanchBlueConsent(t *testing.T) {
 				before = 1
 			case "stopped":
 				w.finishPlayerAssistTask(e, "stopped", "已取消")
+			case "expired":
+				trip.until = w.now()
+				w.advanceAssistTask(e, task)
+				if e.window != nil || e.assistTask != nil {
+					t.Error("expired offer still open")
+				}
 			case "timeout":
 				trip.until = w.now()
 			case "auto":
@@ -280,16 +286,62 @@ func TestRanchBlueLogin(t *testing.T) {
 				t.Errorf("start %s %v", state, res)
 				return
 			}
-			w.advanceAssistTask(e, task)
 			if state == "certificate" {
+				if w.hasItem(e, 2596) || !w.hasItem(e, 2593) || !w.hasItem(e, 2589) {
+					t.Errorf("wrong logout items %v", residentScriptItemCounts(e))
+					return
+				}
+				clock, now := w.now, w.now()
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				visited := false
+				w.Rules.EncounterRate = 0
+				for i := 0; i < 600 && task.state == "running"; i++ {
+					now = now.Add(time.Second)
+					e.stepTokens = 2
+					if e.floor == 20903 {
+						t.Error("repeat hunt")
+						return
+					}
+					if e.floor == 20901 && w.hasItem(e, 2596) {
+						visited = true
+					}
+					w.advanceAssistTask(e, task)
+				}
+				if !visited || e.pets.freeCount() != PetSlots {
+					t.Errorf("no wristband replacement %v", task.result())
+				}
 				if task.state != "done" || e.char.Gold != 450 || w.hasItem(e, 2589) {
 					t.Errorf("pay %v gold %d", task.result(), e.char.Gold)
 				}
-			} else if task.state != "running" || w.countItem(e, 2593) != 1 || task.goal.exitFloor != 200 {
+			} else if w.advanceAssistTask(e, task); task.state != "running" || w.countItem(e, 2593) != 1 || task.goal.exitFloor != 200 {
 				t.Errorf("letter %v goal %v", task.result(), task.goal)
 			}
 		})
 	}
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
+}
+func TestRanchBlueWornRing(t *testing.T) {
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "blue-worn", 201, 17, 24)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level = 50
+		for _, id := range []int{2593, 2589} {
+			w.addItem(e.inv, w.newItem(w.game.Items[id]))
+		}
+		ring := w.game.Items[2596]
+		slot := w.autoEquipSlot(e, ring)
+		e.inv[slot] = w.newItem(ring)
+		w.itemsChanged(e)
+		ctrl := proto.AssistTaskControl{ID: ranchID, ConfirmItems: []int{2589}}
+		if task, res := w.startAssistTask(e, ctrl); task != nil || res.Detail != ranchWorn || !w.hasItem(e, 2593) {
+			t.Errorf("worn ring %+v", res)
+		}
+	})
 	if w.Panics() != 0 {
 		t.Error("world panic")
 	}

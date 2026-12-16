@@ -256,6 +256,11 @@ let screen         = { frame() {} };`,
     }
     if (captureTarget) {
       const guard = c.pet.skills.find((skill) => skill.field !== 2 && skill.id === 2);
+      // A second normal hit on the last companion can retarget the ranch catch.
+      if (other && capture.taskID === "quest:ranch-blue" && enemies.length === 2) {
+        out.pet = guard ? [guard.slot, petF.slot] : [-1, -1];
+        return out;
+      }
       const attack = other && out.kind === "attack" && c.pet.skills.find((skill) => skill.field !== 2 &&
         (skill.func === "PETSKILL_NormalAttack" || skill.id === 1));
       if (attack) out.pet = [attack.slot, out.target];
