@@ -481,6 +481,13 @@ func TestQuestChainAlchemyPill(t *testing.T) {
 }
 
 func TestQuestChainCrystalDelivery(t *testing.T) {
+	// spirit30026_11_14.arg deletes 19304 on delivery but does not require it.
+	t.Run("without_19304", func(t *testing.T) { checkCrystalDelivery(t, 0) })
+	t.Run("with_19304", func(t *testing.T) { checkCrystalDelivery(t, 1) })
+}
+
+func checkCrystalDelivery(t *testing.T, optionalCount int) {
+	t.Helper()
 	w, db := setupQuestChains(t)
 	pillar := findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
 	c, cl := besideNPC(t, w, db, "crystal", pillar)
@@ -491,14 +498,18 @@ func TestQuestChainCrystalDelivery(t *testing.T) {
 	})
 	giveItem(w, id, 19292)
 	giveItem(w, id, 3900)
+	if optionalCount == 1 {
+		giveItem(w, id, 19304)
+	}
 	// Select a drop-bearing enemy per area and resolve combat without travel.
 	for i := range 4 {
 		if i == 3 {
+			wantItems(t, w, id, "before incomplete delivery", map[int]int{19304: optionalCount})
 			msgs := talkThrough(w, cl, id, pillar)
 			if win, ok := find[*proto.NpcWindow](msgs); !ok || !strings.Contains(win.Text, "还需要集满") {
 				t.Fatal("missing incomplete crystal response")
 			}
-			wantItems(t, w, id, "missing yellow crystal", map[int]int{19292: 1, 3900: 1, 19305: 1, 19306: 1, 19307: 1, 19308: 0})
+			wantItems(t, w, id, "missing yellow crystal", map[int]int{19292: 1, 3900: 1, 19304: optionalCount, 19305: 1, 19306: 1, 19307: 1, 19308: 0})
 			exChar(w, id, func(e *entity) {
 				if !e.eventDone(178) || e.eventDone(180) {
 					t.Error("incomplete crystals advanced the quest")
@@ -552,9 +563,10 @@ func TestQuestChainCrystalDelivery(t *testing.T) {
 		})
 		wantItems(t, w, id, "crystal drop", map[int]int{19305 + i: 1})
 	}
+	wantItems(t, w, id, "before complete delivery", map[int]int{19304: optionalCount})
 	for visit := range 2 {
 		talkThrough(w, cl, id, pillar)
-		wantItems(t, w, id, "crystal delivery", map[int]int{19292: 0, 3900: 0, 19305: 0, 19306: 0, 19307: 0, 19308: 0})
+		wantItems(t, w, id, "crystal delivery", map[int]int{19292: 0, 3900: 0, 19304: 0, 19305: 0, 19306: 0, 19307: 0, 19308: 0})
 		exChar(w, id, func(e *entity) {
 			if e.eventDone(178) || !e.eventDone(180) {
 				t.Errorf("visit %d: wrong crystal quest flags", visit+1)
