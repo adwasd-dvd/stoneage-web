@@ -89,6 +89,7 @@ func (w *World) applyLedgerTraining(e *entity, l *residentWorkLedger, offered *r
 	stats := &w.aiActors.workLedgerStats.Model
 	fresh := w.ledgerTrainingQuote(e, l, best, state)
 	if fresh == nil || *fresh != *offered || fresh.fact.Option == "" {
+		stats.StaleAfterCallback.TrainingQuote++
 		stats.Stale++
 		return false
 	}

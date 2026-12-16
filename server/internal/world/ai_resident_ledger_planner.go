@@ -39,7 +39,26 @@ func (events residentLedgerPlanEvents) label() string {
 	return strings.Join(labels, "、")
 }
 
+// First failing check wins. A callback may carry an empty or invalid reply;
+// its arrival only indicates that the model worker has returned.
+type ledgerStaleReasons struct {
+	Event         uint64 `json:"event"`
+	Floor         uint64 `json:"floor"`
+	Life          uint64 `json:"life"`
+	Goal          uint64 `json:"goal"`
+	IntentUntil   uint64 `json:"intent_until"`
+	Busy          uint64 `json:"busy"`
+	Wish          uint64 `json:"wish"`
+	Action        uint64 `json:"action"`
+	SupplyNeed    uint64 `json:"supply_need"`
+	SupplyQuote   uint64 `json:"supply_quote"`
+	TrainingQuote uint64 `json:"training_quote"`
+}
+
 type residentLedgerPlanStats struct {
+	StaleBeforeCallback ledgerStaleReasons `json:"stale_before_callback"`
+	StaleAfterCallback  ledgerStaleReasons `json:"stale_after_callback"`
+
 	TrainingOffers       uint64 `json:"training_offers"`
 	TrainingPreparations uint64 `json:"training_preparations"`
 	TrainingRouteStarts  uint64 `json:"training_route_starts"`
@@ -295,18 +314,36 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 	p := &l.planner
 	stats := &w.aiActors.workLedgerStats.Model
 	if q := p.pending; q != nil {
-		switch {
-		case !now.Before(q.deadline) || q.timedOut:
+		if !now.Before(q.deadline) || q.timedOut {
 			p.pending = nil
 			stats.Timeout++
-		case p.events != 0 || q.floor != e.floor || q.lifeLevel != e.char.Level || q.lifeTrans != e.char.Trans ||
-			q.goal != residentLedgerBid(residentSelectedBid(r.intent)) || !q.intentUntil.Equal(r.intent.Until) || !w.residentLedgerPlanReady(e, l):
-			p.pending = nil
-			stats.Stale++
+			return false
+		}
+		reasons := &stats.StaleBeforeCallback
+		if q.replied {
+			reasons = &stats.StaleAfterCallback
+		}
+		switch {
+		case p.events != 0:
+			reasons.Event++
+		case q.floor != e.floor:
+			reasons.Floor++
+		case q.lifeLevel != e.char.Level || q.lifeTrans != e.char.Trans:
+			reasons.Life++
+		case q.goal != residentLedgerBid(residentSelectedBid(r.intent)):
+			reasons.Goal++
+		case !q.intentUntil.Equal(r.intent.Until):
+			reasons.IntentUntil++
+		case !w.residentLedgerPlanReady(e, l):
+			reasons.Busy++
 		case q.replied:
 			p.pending = nil
 			return w.applyResidentLedgerPlan(e, l, q)
+		default:
+			return false
 		}
+		p.pending = nil
+		stats.Stale++
 		return false
 	}
 	if p.events == 0 || now.Before(p.next) || !w.residentLedgerPlanReady(e, l) {
@@ -467,6 +504,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	if id, wish := strings.CutPrefix(q.reply, "wish/"); wish {
 		at := slices.IndexFunc(l.Wishes, func(w residentWish) bool { return w.ID == id && w.Weight > 0 })
 		if at < 0 || !l.residentLedgerPlanWishAllowed(id) || q.blocked && w.residentLedgerPlanWishBid(e, l, id, ranking, state) < 0 {
+			stats.StaleAfterCallback.Wish++
 			stats.Stale++
 			return false
 		}
@@ -491,6 +529,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 			return residentLedgerBid(bid).option() == q.reply && w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state)
 		})
 		if i < 0 {
+			stats.StaleAfterCallback.Action++
 			stats.Stale++
 			return false
 		}

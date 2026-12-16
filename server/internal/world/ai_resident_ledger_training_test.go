@@ -56,6 +56,9 @@ func TestResidentLedgerTrainingSale(t *testing.T) {
 			t.Error("changed item dispatched")
 			return
 		}
+		if stats.Stale != 2 || stats.StaleAfterCallback != (ledgerStaleReasons{TrainingQuote: 2}) {
+			t.Errorf("changed training prerequisites: %+v", stats)
+		}
 		item.QuestReward = false
 		if !w.applyResidentLedgerPlan(e, l, q) || stats.TrainingPreparations != 1 {
 			t.Errorf("no sale: %+v", stats)

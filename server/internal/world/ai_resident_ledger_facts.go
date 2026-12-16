@@ -184,12 +184,14 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	stats := &w.aiActors.workLedgerStats.Model
 	b := l.block(offered.fact.Work)
 	if b == nil || !b.blocked(w.now()) || b.Reason != residentBlockItem || b.NeedCount <= 0 || !w.residentLedgerPlanReady(e, l) {
+		stats.StaleAfterCallback.SupplyNeed++
 		stats.Stale++
 		return false
 	}
 	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 	current := w.ledgerSupplyQuote(e, b, safe)
 	if !current.at.Equal(offered.at) || current.fact != offered.fact || current.remedy.npc != offered.remedy.npc {
+		stats.StaleAfterCallback.SupplyQuote++
 		stats.Stale++
 		return false
 	}
