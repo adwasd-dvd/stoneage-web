@@ -5,6 +5,8 @@ import (
 	"math/rand/v2"
 	"testing"
 	"time"
+
+	"sa/server/internal/battle"
 )
 
 func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, now time.Time) {
@@ -54,19 +56,55 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 		}
 		*p = saved
 	}
+	if p.Level == 15 {
+		if w.residentBabyForPractice(e) != -1 || w.residentPetPracticeOffer(e) != slot {
+			t.Fatal("quest practice must be limited to the supervised route")
+		}
+		r := e.aiActor.resident
+		r.practicePet = &Pet{}
+		if w.residentPetPracticeOffer(e) != -1 {
+			t.Fatal("displaced existing trainee")
+		}
+		r.practicePet = nil
+		e.pets.Battle = -1
+		if w.residentPetPracticeOffer(e) != -1 || w.residentBabyForPractice(e) != -1 {
+			t.Fatal("swapped reserve fish into training")
+		}
+		e.pets.Battle = slot
+	}
+	area := 72
+	if camp == fishingOutskirts {
+		_, trail := w.residentPetPracticeAnchor(e, p.Level)
+		if trail == nil {
+			t.Fatal("missing village practice area")
+		}
+		area = trail.Index
+	}
+	verified := false
 	start, battles := p.Level, 0
 	for step := 0; step < 5000 && p.Level < 25 && e.floor == camp; step++ {
 		now = now.Add(time.Second)
 		if e.fight != nil {
 			battles++
+			before, xp := p.Level, p.Exp
+			practiced := false
 			for turn := 0; e.fight != nil && turn < 80; turn++ {
 				now = now.Add(time.Second)
 				ft := e.fight
 				w.aiBattleCommands(e)
+				if ft.pet == slot && ft.room.practiceArea != nil && ft.room.practiceArea.Index == area {
+					if camp == fishingOutskirts && e.aiActor.resident.practicePet == p ||
+						camp == 10001 && e.aiActor.goal == residentAbuPetPracticeGoal && ft.petCmd != nil && ft.petCmd.Kind == battle.Guard {
+						practiced = true
+					}
+				}
 				w.resolveTurn(ft.room)
 			}
 			if e.fight != nil {
 				t.Fatal("battle did not settle")
+			}
+			if practiced && (p.Level > before || p.Exp > xp) {
+				verified = true
 			}
 			continue
 		}
@@ -76,7 +114,7 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 		w.stepAIResident(e)
 	}
 	t.Log("practice", p.TempNo, "level", start, p.Level, "battles", battles, "remaining", w.countItem(e, 1501), "floor", e.floor, "hp", p.HP)
-	if battles == 0 || p.Level <= start || p.Level > 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
+	if !verified || battles == 0 || p.Level <= start || p.Level > 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
 		t.Fatal("no safe progress")
 	}
 	if !w.Flush(8 * time.Second) {

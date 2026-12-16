@@ -382,9 +382,6 @@ func (w *World) residentBabyForPractice(e *entity) int {
 		if active {
 			minHP = 50
 		}
-		if w.katanTrainee(e, slot) && pet.Level == 15 && pet.HP*100 >= w.petMaxHP(pet)*minHP && w.petLoyalty(e, pet) >= 50 {
-			return slot
-		}
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
 		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
@@ -418,12 +415,8 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
-	if pet != nil && pet.KatanCatch && pet.Level == 15 {
-		for i, p := range e.pets.Pets {
-			if p == pet && w.katanTrainee(e, i) {
-				return 16
-			}
-		}
+	if pet != nil && pet.Level == 15 && pet == w.petAt(e, e.pets.Battle) && w.katanTrainee(e, e.pets.Battle) {
+		return 16
 	}
 	if doctorRecruit(e, pet) {
 		return min(30, petMaxLevel(pet))
@@ -577,6 +570,21 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 		return -1
 	}
 	slot := w.residentBabyForPractice(e)
+	// Keep ordinary trainees first. Only extend the supervised village
+	// route for a fish already in battle, never a wild encounter swap.
+	if slot < 0 {
+		active := e.pets.Battle
+		pet := w.petAt(e, active)
+		if pet != nil && pet.Level == 15 && (r.practicePet == nil || r.practicePet == pet) && w.katanTrainee(e, active) {
+			minHP := 75
+			if r.practicePet == pet && e.floor == fishingOutskirts {
+				minHP = 50
+			}
+			if pet.HP*100 >= w.petMaxHP(pet)*minHP && w.petLoyalty(e, pet) >= 50 {
+				slot = active
+			}
+		}
+	}
 	if slot < 0 {
 		return -1
 	}
