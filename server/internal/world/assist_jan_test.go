@@ -316,28 +316,76 @@ func TestJanFamilyPasswords(t *testing.T) {
 	}
 }
 
-func TestJanFamilyLoss(t *testing.T) {
-	w, db, g := setup(t)
-	c := newChar(t, db, "jan-loss", 20607, 28, 31)
-	w.Enter(c, &fakeClient{})
-	exChar(w, int(c.ID), func(e *entity) {
-		e.setEventNow(20)
-		w.addItem(e.inv, w.newItem(g.Items[2487]))
-		w.addItem(e.inv, w.newItem(g.Items[13066]))
-		a, _ := w.janEntry(e)
-		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs})
-		if task == nil {
-			t.Error(out)
-			return
-		}
-		w.stepJan(e, task)
-		if e.fight == nil {
-			t.Error("no battle")
-			return
-		}
-		resolveSOTFight(w, e, false)
-		if e.fight != nil || task.reason != assistReasonBattleLost || !e.eventNow(20) || e.eventDone(20) || w.janPrizes(e) != 0 || !w.hasItem(e, 2487) || !w.hasItem(e, 13066) {
-			t.Errorf("lost battle %+v", task.result())
-		}
-	})
+func TestJanFamilyRetry(t *testing.T) {
+	for _, reason := range []string{"defeat", "logout"} {
+		t.Run(reason, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "jan-retry", 20607, 28, 31)
+			cl := &fakeClient{}
+			id := int(c.ID)
+			w.Enter(c, cl)
+			exChar(w, id, func(e *entity) {
+				w.Rules.EncounterRate = 0
+				e.char.Gold = 5000
+				e.setEventNow(20)
+				w.addItem(e.inv, w.newItem(g.Items[2487]))
+				w.addItem(e.inv, w.newItem(g.Items[13066]))
+				a, _ := w.janEntry(e)
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs})
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				w.stepJan(e, task)
+				if e.fight == nil {
+					t.Error("no battle")
+					return
+				}
+				if reason == "defeat" {
+					resolveSOTFight(w, e, false)
+					if e.fight != nil || task.state != "paused" || task.reason != assistReasonBattleLost {
+						t.Errorf("lost battle %+v", task.result())
+					}
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			action := "resume"
+			if reason == "logout" {
+				<-w.Leave(id, cl)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("flush")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cl = &fakeClient{}
+				w.Enter(saved, cl)
+				offer := waitAssistCheckpointOffer(t, w, cl)
+				if offer == nil || offer.ID != janID || offer.Step != int(janClimb) {
+					t.Fatalf("offer %+v", offer)
+				}
+				action = "resume_checkpoint"
+			}
+			exChar(w, id, func(e *entity) {
+				if e.fight != nil || !e.eventNow(20) || e.eventDone(20) || w.janPrizes(e) != 0 || !w.hasItem(e, 2487) || !w.hasItem(e, 13066) {
+					t.Error("interruption changed settlement")
+				}
+				e.char.Level = 95
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: action, ID: janID})
+			exChar(w, id, func(e *entity) {
+				if e.assistTask == nil || e.assistTask.state != "running" {
+					t.Error("no resumed task")
+					return
+				}
+				janAdvance(t, w, e, 0, 0)
+				janEndCheck(t, w, e, 5000)
+			})
+		})
+	}
 }

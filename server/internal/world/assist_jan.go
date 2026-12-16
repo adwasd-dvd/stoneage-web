@@ -211,7 +211,7 @@ func (w *World) residentJan(e *entity) (proto.AssistScript, float64) {
 	return a, 5.5
 }
 
-// Walk hints from s2-47d27aa1b764. Staircases use the loaded map tiles.
+// Walk hints from s2-9b69bcbb7767. Staircases use the loaded map tiles.
 var janPath = map[int][]activities.Point{
 	200:   {{148, 991}, {168, 982}, {189, 977}, {206, 959}, {229, 954}, {247, 957}, {266, 973}, {285, 964}, {289, 945}, {282, 932}},
 	20601: {{6, 44}, {11, 26}, {25, 26}, {39, 32}, {46, 17}},
