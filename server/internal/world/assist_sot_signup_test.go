@@ -1,0 +1,225 @@
+package world
+
+import (
+	"io"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/store"
+)
+
+func TestSOTDRegistration(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, mode := range []string{"flight", "walk", "shop", "wild", "growth"} {
+		t.Run(mode, func(t *testing.T) {
+			g := testWorldGame(t)
+			dir := t.TempDir()
+			if strings.Contains(dir, "#") {
+				t.Fatal("ambiguous SQLite path")
+			}
+			db, err := store.OpenSQLite(filepath.Join(dir, "signup.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			now := time.Now()
+			makeWorld := func() *World {
+				w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+				w.now = func() time.Time { return now }
+				w.Rules.EncounterRate = 0
+				w.rnd = rand.New(rand.NewPCG(1489, 1))
+				w.updateFeatureNPCs()
+				return w
+			}
+			w := makeWorld()
+			defer close(w.saves)
+			defer w.Flush(8 * time.Second)
+			e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Fatal(err)
+			}
+			e.char.Level = 90
+			e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.char.Gold = 50000
+			e.setEventDone(4)
+			items := []int{13061, 13041, 13042}
+			if mode == "shop" {
+				items = []int{13041, 13042}
+			} else if mode != "walk" {
+				items = append(items, 13070, 13070, 13072, 13062)
+			}
+			if mode == "wild" {
+				w.Rules.EncounterRate = 1
+			}
+			if mode == "growth" {
+				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 140, 62, 90, 70
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				pet := w.petAt(e, e.pets.Battle)
+				pet.Vital, pet.Str, pet.Dex = 9000, 13000, 7000
+				pet.HP = w.petMaxHP(pet)
+			}
+			for _, id := range items {
+				w.addItem(e.inv, w.newItem(g.Items[id]))
+			}
+			w.itemsChanged(e)
+			r := e.aiActor.resident
+			if mode == "flight" {
+				checkSOTRegistrationGuards(t, w, e)
+			}
+			last := ""
+			stage := 0
+			wild := 0
+			clinic := false
+			for i := 0; i < 24000; i++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				if e.fight != nil {
+					if e.fight.room.npc == nil {
+						wild++
+					}
+					resolveSOTFight(w, e, true)
+					if e.fight != nil || r.defeats > 0 {
+						t.Fatal("battle")
+					}
+				}
+				if a := e.assistTask; a != nil {
+					if a.start.ID == clinicCareScript.ID {
+						clinic = true
+					}
+					if a.start.ID == sotPrefix+"D-13" && e.floor == 2000 {
+						prize := finishSOTPrize(t, w, e)
+						if stage != 13 || prize.enemy == 0 || !w.Flush(8*time.Second) {
+							t.Fatal("prize")
+						}
+						nw := makeWorld()
+						defer close(nw.saves)
+						if err := nw.LoadAIActors(t.Context(), 1, 1); err != nil {
+							t.Fatal(err)
+						}
+						p := nw.aiActors.profiles[aiCompanionProfiles]
+						nw.startAIResident(p)
+						checkDPrize(t, nw, p.entity, prize)
+						if _, ok := p.resident.milestones[sotDCompleted]; !ok {
+							t.Fatal("missing completion on reload")
+						}
+						if mode == "wild" && wild == 0 {
+							t.Fatal("no encounters")
+						}
+						for _, id := range []int{13041, 13042} {
+							if countItem(p.entity, id) != 1 {
+								t.Fatal("spent party feather")
+							}
+						}
+						if mode == "growth" && !clinic {
+							t.Fatal("clinic not exercised")
+						}
+						if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
+							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
+						}
+						t.Logf("wild=%d", wild)
+						return
+					}
+					if !residentPacesTask(e, a) {
+						w.advanceAssistTask(e, a)
+					}
+				}
+				w.stepAIResident(e)
+				b, n := sotProgress(e)
+				if b != 1 || n < stage || n > stage+1 {
+					t.Fatalf("stage %d -> %d", stage, n)
+				}
+				stage = n
+				id := ""
+				if a := e.assistTask; a != nil {
+					id = a.start.ID
+				} else if r.script != nil {
+					id = r.script.entryID
+				}
+				if id != "" && id != last {
+					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)
+					last = id
+					if id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
+						break
+					}
+				}
+			}
+			t.Fatalf("stalled %d at %d %d,%d last=%s goal=%s", stage, e.floor, e.x, e.y, r.lastScript, e.aiActor.goal)
+		})
+	}
+}
+
+func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	r := e.aiActor.resident
+	check := func(name string, want bool) {
+		t.Helper()
+		a, v := w.residentSOT(e)
+		if (v > 0 && a.ID == sotDSignup) != want {
+			t.Fatalf("%s registration %s value %g", name, a.ID, v)
+		}
+	}
+	check("prepared", true)
+	e.setEventDone(17)
+	check("C not ready", false)
+	e.clearEvent(17)
+	saved := e.char.Gold
+	e.char.Gold = w.residentProtectedGold(e) + 5*sotReturnPrice - 1
+	check("cash reserve", false)
+	e.char.Gold++
+	check("exact budget", true)
+	r.credit.Principal++
+	check("loan", false)
+	r.credit.Principal--
+	e.char.Gold = saved
+	w.aiActors.activeScriptTrials = 6
+	check("full", false)
+	w.aiActors.activeScriptTrials = 0
+	w.aiActors.nextSOTSignup = w.now().Add(time.Minute)
+	check("previous registration", false)
+	w.aiActors.nextSOTSignup = time.Time{}
+	r.lastScript, r.lastScriptUntil = sotDSignup, w.now().Add(time.Minute)
+	check("retry", false)
+	r.lastScript, r.lastScriptUntil = "", time.Time{}
+	r.scriptCheckpoint = &scriptCheckpoint{Program: sotDMine}
+	check("suspended walk", false)
+	r.scriptCheckpoint = nil
+	old := w.aiActors.scripts[sotDGate]
+	delete(w.aiActors.scripts, sotDGate)
+	check("missing guard approach", false)
+	w.aiActors.scripts[sotDGate] = old
+	pet := w.petAt(e, e.pets.Battle)
+	hp := pet.HP
+	pet.HP = 1
+	check("injury", false)
+	pet.HP = hp
+	pets := e.pets.Pets
+	for i := range e.pets.Pets {
+		if e.pets.Pets[i] == nil {
+			e.pets.Pets[i] = pet
+		}
+	}
+	check("pet capacity", false)
+	e.pets.Pets = pets
+	bag := *e.inv
+	for w.freeBagSlots(e) > 1 {
+		if w.addItem(e.inv, w.newItem(w.game.Items[13041])) < 0 {
+			t.Fatal("bag")
+		}
+	}
+	check("bag", false)
+	*e.inv = bag
+	check("restored", true)
+	w.awardResidentMilestone(e, sotDCompleted, 0)
+	check("already completed", false)
+	delete(r.milestones, sotDCompleted)
+	check("fresh trip", true)
+}

@@ -75,6 +75,7 @@ type aiActorRoster struct {
 	bbs                                                   *residentBBS // resident forum (#525); nil when off
 	ruleDecisions, modelDecisions, acceptedModelDecisions uint64
 	activeScriptTrials                                    int
+	nextSOTSignup                                         time.Time
 	scriptResume                                          residentScriptResumeStats // #657
 	expeditions                                           bool
 	adaptiveTraining                                      bool
