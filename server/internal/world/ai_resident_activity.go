@@ -17,9 +17,19 @@ const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
 const heroFourStonesPlan = "hero-four-stones"
 
+const marjuPlan = "marju-mail"
+
+var residentMarjuScript = activities.Script{
+	ID: "native-marju-mail", Title: "霍特尔村 · 水田家送信", Category: "任务",
+	Purpose: "50 级起单人从霍特尔村找马祖接信。备萨村、霍特尔村羽毛各一张，穿过三层迷宫找卡伊特拿切绳石，再回村领取随机武器。",
+	Code:    [][]string{{"activity", marjuPlan}},
+}
+
+func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan }
+
 const yamPlan = "yam-axe"
 
-func yamQuestItem(id int) bool { return id == 2416 || id == 2423 }
+func deliveryQuestItem(id int) bool { return id == 2416 || id == 2423 || id == 2687 || id == 2697 }
 
 var residentYamScript = activities.Script{
 	ID: "native-yam-axe", Title: "卡坦村 · 亚姆亚姆的斧头", Category: "任务",
@@ -533,9 +543,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
-	if ok && plan.ID == yamPlan && step.Blocked == "" {
+	if ok && deliveryPlan(plan.ID) && step.Blocked == "" {
 		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
-			step.Blocked = "亚姆亚姆的斧头任务对话不匹配，请核对后继续"
+			step.Blocked = plan.Title + "任务对话不匹配，请核对后继续"
 		}
 		// Native DelItem takes every copy, including equipped axes.
 		for _, id := range plan.Reward.SpendItems {
@@ -546,7 +556,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 				}
 			}
 			if count > 1 {
-				step.Blocked = "交付会收走同类道具，请只携带一份斧头和信"
+				step.Blocked = "交付会收走同类道具，请只携带一份要交付的物品"
 			}
 		}
 	}
@@ -1291,6 +1301,18 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		}
 		// Only confirm reviewed exchanges, including the no-event cake replacement.
 		switch route.NPC {
+		case "extra/event/marju":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "413c8688be12bb4eb1a0506e27ed4e87216e2f7f279b73bad4f7eb579753cc7a" {
+				continue
+			}
+		case "extra/event/marju01":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "836f059554a75db9721e92b5486857735a31bee4a8571ba23bea234c4c884016" {
+				continue
+			}
+		case "genout/wpm_120_19_15":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "dc3a9247bb00024db9eaf1eafc3d4524377870cb38e36cc28133ee5b549685e8" {
+				continue
+			}
 		case "sainasu/event/event03_1":
 			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "5dc966612e8b8062dd031be1d6dec05658247c40aca9c9063c0f64631b0e2fc7" {
 				continue

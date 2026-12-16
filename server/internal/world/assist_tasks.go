@@ -52,7 +52,7 @@ type playerAssistTask struct {
 	confirmCaveFeather      bool
 	confirmHekiseiSpace     bool
 	confirmTravelTicket     bool
-	yamTicketTo             int
+	deliveryTicketTo        int
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
@@ -199,7 +199,7 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 	id, title := task.identity()
 	status := &proto.AssistTaskStatus{ProtectPoint: protect, ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
 	if state == "paused" {
-		// During a capture or Yam delivery pause RouteHash identifies this particular
+		// During a capture or delivery pause RouteHash identifies this particular
 		// ticket prompt. Checkpoint messages use their own route fingerprint.
 		status.RouteHash = task.ticketPrompt
 		status.PauseKind = string(task.reason)
@@ -279,11 +279,11 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 					}
 					task.rebirth.approval = command.ConfirmRebirth
 				}
-				if command.ConfirmTicket && (task.capture != nil || task.plan.ID == yamPlan) && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
+				if command.ConfirmTicket && (task.capture != nil || deliveryPlan(task.plan.ID)) && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
 					task.sendStatus(e, "paused", task.detail, true)
 					return
 				}
-				if command.ConfirmTicket && ((task.capture == nil && task.plan.ID != yamPlan) || task.ticket != "") {
+				if command.ConfirmTicket && ((task.capture == nil && !deliveryPlan(task.plan.ID)) || task.ticket != "") {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
 					if task.training != nil {
@@ -628,7 +628,7 @@ func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason s
 func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.ticket = ticket
-		if task.capture != nil || task.plan.ID == yamPlan {
+		if task.capture != nil || deliveryPlan(task.plan.ID) {
 			task.ticketPrompt = rand.Text()
 		}
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, reason)
@@ -976,9 +976,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.usePlayerCaveDeparture(e, task, route.To)
 			return
 		}
-		if task.plan.ID == yamPlan && task.yamTicketTo != route.To {
+		if deliveryPlan(task.plan.ID) && task.deliveryTicketTo != route.To {
 			task.confirmTravelTicket = false
-			task.yamTicketTo = route.To
+			task.deliveryTicketTo = route.To
 		}
 		if !task.confirmTravelTicket {
 			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
@@ -990,7 +990,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		// The delivery and return flights have separate one-ticket prompts.
-		if task.plan.ID == yamPlan {
+		if deliveryPlan(task.plan.ID) {
 			task.confirmTravelTicket = false
 		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)
