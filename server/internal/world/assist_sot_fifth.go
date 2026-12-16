@@ -51,15 +51,3 @@ func (w *World) residentSOTFifthWalk(e *entity) proto.AssistScript {
 	}
 	return proto.AssistScript{}
 }
-
-func sotWalkForBid(id string) string {
-	switch id {
-	case sotBridgeQuest:
-		return sotDFourth
-	case sotOutQuest:
-		return sotDOut
-	case sotFifthQuest:
-		return sotDFifth
-	}
-	return ""
-}

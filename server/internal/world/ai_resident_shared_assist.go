@@ -200,7 +200,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		// The next leg starts beside the checker. Retire only the completed
 		// bid so normal scoring can consider a flight before walking away.
 		landedKatan := run.id == sotPrefix+"D-5" && e.floor == 1400
-		if (landedKatan || run.id == sotPrefix+"D-4" || run.id == sotPrefix+"C-12" || run.id == sotPrefix+"D-1" || run.id == sotPrefix+"D-3") && residentSelectedBid(r.intent).Quest == run.id {
+		if (landedKatan || run.id == sotPrefix+"D-4" || run.id == sotPrefix+"C-12" || run.id == sotPrefix+"D-1" || run.id == sotPrefix+"D-2" || run.id == sotPrefix+"D-3") && residentSelectedBid(r.intent).Quest == run.id {
 			r.intent.Until, r.nextIntent = w.now(), w.now()
 		}
 		if run.doctorHome != nil {

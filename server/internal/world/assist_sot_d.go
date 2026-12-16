@@ -1,8 +1,14 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
 
 const (
+	sotFirstQuest  = sotPrefix + "D-1-walk"
+	sotSecondQuest = sotPrefix + "D-2-walk"
+	sotThirdQuest  = sotPrefix + "D-3-walk"
 	sotBridgeQuest = sotPrefix + "D-4-bridge"
 	sotDFirst      = "sot-d0-to-d1"
 	sotDSecond     = "sot-d1-to-d2"
@@ -51,4 +57,46 @@ func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
 	}
 	route := activities.Route{Floor: 1300, At: activities.Point{23, 61}, To: 100, Action: "walk"}
 	w.walkPlayerAssistRoute(e, t, route, aiWaypoint{x: 23, y: 61, exitFloor: 100})
+}
+
+// Start the next outdoor walk only from its previous checker. On the
+// shared island floor the destination can be hundreds of tiles away.
+func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
+	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !nearSOT(e, sotStops[1][next-1], 4) {
+		return proto.AssistScript{}
+	}
+	id := [...]string{"", sotFirstQuest, sotSecondQuest, sotThirdQuest}[next]
+	p := w.importedAssistRoutes[sotWalkForBid(id)].program
+	if p == nil || p.Unavailable != "" || w.aiActors.scripts[p.ID] != p {
+		return proto.AssistScript{}
+	}
+	switch next {
+	case 2:
+		if w.sotFlightSlot(e, 1, 2) >= 0 || !w.sotBridgeCanPass(e) {
+			return proto.AssistScript{}
+		}
+	case 3:
+		if w.sotThief() == nil {
+			return proto.AssistScript{}
+		}
+	}
+	return proto.AssistScript{ID: id, Title: p.Title}
+}
+
+func sotWalkForBid(id string) string {
+	switch id {
+	case sotFirstQuest:
+		return sotDFirst
+	case sotSecondQuest:
+		return sotDSecond
+	case sotThirdQuest:
+		return sotDThird
+	case sotBridgeQuest:
+		return sotDFourth
+	case sotOutQuest:
+		return sotDOut
+	case sotFifthQuest:
+		return sotDFifth
+	}
+	return ""
 }

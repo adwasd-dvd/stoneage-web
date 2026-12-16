@@ -337,7 +337,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 // Resume a held stone locally. Do not enroll a resident until the whole
 // cross-map journey can be planned, or send it across the open island.
 func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
-	if !w.residentIslandQuestReady(e) || residentHasFreight(e) {
+	if !w.residentIslandQuestReady(e) || residentHasFreight(e) || e.party != nil || e.bus != nil {
 		return proto.AssistScript{}, 0
 	}
 	b, next := sotProgress(e)
@@ -351,7 +351,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	bridge := b == 1 && next == 4 && w.sotBridgeReady(e)
 	well := b == 1 && next == 4 && (e.floor == 1400 || e.floor == 10402)
 	var walk proto.AssistScript
-	if b == 1 && next == 5 {
+	if b == 1 && next <= 3 {
+		walk = w.residentSOTOpening(e, next)
+	} else if b == 1 && next == 5 {
 		walk = w.residentSOTFifthWalk(e)
 	}
 	if walk.ID == "" && !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
