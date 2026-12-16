@@ -48,3 +48,66 @@ func sotCHolds(e *entity, step int) bool {
 	b, n := sotProgress(e)
 	return b == 0 && n == step && e.party == nil && e.bus == nil && !residentHasFreight(e)
 }
+
+const sotCClinic = sotPrefix + "C-9-clinic"
+
+func (w *World) sotCClinicNurse() *entity {
+	for _, n := range w.floors[1205] {
+		if n.npc != nil && !n.hidden() && n.x == 13 && n.y == 7 && n.npc.Function == "WindowHealer" && n.name == "柯尔克的护士" && n.npc.Source == "genout/shop_m.create" {
+			return n
+		}
+	}
+	return nil
+}
+
+// C6 can leave an otherwise ready resident too hurt to challenge the
+// bridge guard. Rejoin the previous checker using Kuruku's own hospital.
+func (w *World) sotCClinicAvailable(e *entity) bool {
+	if e.floor == 1205 {
+		return true
+	}
+	if e.floor != 1200 || w.sotFlightSlot(e, 0, 9) >= 0 {
+		return false
+	}
+	if w.sotBridgeCanPass(e) {
+		return !nearSOT(e, sotStops[0][8], 4)
+	}
+	n := w.sotCClinicNurse()
+	if n == nil || !w.residentClinicCanTreatOnFloor(e, 1205) {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	pet := w.petAt(e, e.pets.Battle)
+	return e.char.HP >= 0 && e.char.HP*10 < hp*9 || pet != nil && pet.HP*10 < w.petMaxHP(pet)*9
+}
+
+func (w *World) stepSOTCClinic(e *entity) bool {
+	r := e.aiActor.resident
+	if e.floor == 1200 && w.sotBridgeCanPass(e) {
+		goal := aiWaypoint{x: 85, y: 96}
+		if len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) == 0 {
+			return false
+		}
+		e.aiActor.goal = "回到柯尔克检查站继续环岛"
+		w.walkAIResident(e, goal)
+		if nearSOT(e, sotStops[0][8], 4) {
+			r.intent.Until, r.nextIntent = w.now(), w.now()
+		}
+		return true
+	}
+	if e.floor == 1205 {
+		if n := w.sotCClinicNurse(); n != nil && !w.sotBridgeCanPass(e) && w.residentClinicCanTreatOnFloor(e, 1205) {
+			goal := residentCounter(n)
+			if goal.reached(e.x, e.y) {
+				w.residentClinic(e)
+				return true
+			}
+			if len(w.aiResidentPath(e, goal)) > 0 {
+				w.walkAIResident(e, goal)
+				return true
+			}
+		}
+		return w.walkPublicResidentExit(e, aiWaypoint{x: 10, y: 16, exitFloor: 1200}, "离开柯尔克医院")
+	}
+	return e.floor == 1200 && w.walkPublicResidentExit(e, aiWaypoint{x: 61, y: 50, exitFloor: 1205}, "挑战愿藏前先去柯尔克医院")
+}

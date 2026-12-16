@@ -630,6 +630,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对南岛关卡、单人状态及 300 石币通行费，已暂停付款")
 					return
 				}
+			} else if d.program != nil && d.program.ID == sotEleventhWalk && w.sotWellGate(e) != npc {
+				w.finishPlayerAssistTask(e, "stopped", "请核对水井免费入口和落点")
+				return
 			} else if d.program != nil && d.program.ID == sotDMine && w.sotMiner(e) != npc {
 				w.finishPlayerAssistTask(e, "stopped", "矿工免费入口已变化")
 				return
@@ -638,6 +641,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				return
 			}
 			w.usePlayerTrainingGate(e, task, npc, step.To)
+			if task.sotWellJourney && e.floor == 10402 && e.x == 25 && e.y == 19 {
+				w.saveAIActor(e)
+			}
 			if isSeaPass(d.script.ID) && e.floor == step.To && d.anchor.reached(e.x, e.y) {
 				w.finishPlayerAssistTask(e, "done", "已到站")
 			}

@@ -92,6 +92,8 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			r := e.aiActor.resident
 			if mode == "flight" && branch == 1 {
 				checkSOTRegistrationGuards(t, w, e)
+			} else if mode == "flight" && branch == 0 {
+				checkSOTCRegistration(t, w, e)
 			}
 			last := ""
 			stage := 0
@@ -157,7 +159,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 							t.Fatal("missing reload")
 						}
 						if branch == 0 {
-							if p.entity.char.Gold != 50000 || countItem(p.entity, 13072) > 0 {
+							if mode != "growth" && p.entity.char.Gold != 50000 || countItem(p.entity, 13072) > 0 {
 								t.Fatal("unexpected spend or unused flight")
 							}
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
@@ -208,6 +210,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					if e == nil || !sotCHolds(e, stage) {
 						t.Fatal("reload lost stone")
 					}
+					checkSOTCResumeGuards(t, w, e, cp, stage)
 					reloaded[stage] = true
 					continue
 				}
@@ -219,7 +222,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					}
 				}
 			}
-			t.Fatalf("stalled %d at %d %d,%d last=%s goal=%s", stage, e.floor, e.x, e.y, r.lastScript, e.aiActor.goal)
+			t.Fatalf("stalled %d at %d %d,%d last=%s goal=%s hp=%d pet=%d ready=%t", stage, e.floor, e.x, e.y, r.lastScript, e.aiActor.goal, e.char.HP, w.petAt(e, e.pets.Battle).HP, w.sotBridgeCanPass(e))
 		})
 	}
 }
@@ -308,4 +311,73 @@ func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
 	check("already completed", false)
 	delete(r.milestones, sotDCompleted)
 	check("fresh trip", true)
+}
+
+func checkSOTCRegistration(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	check := func(name string, want bool) {
+		t.Helper()
+		a, v := w.residentSOT(e)
+		if (v > 0 && a.ID == sotCSignup) != want {
+			t.Fatalf("C %s: %s value %g", name, a.ID, v)
+		}
+	}
+	check("ready", true)
+	slot := w.sotFeather(e, sotFlights[[2]int{0, 13}])
+	feather := e.inv[slot]
+	e.inv[slot] = nil
+	check("party ticket only", false)
+	e.inv[slot] = feather
+	enter := w.aiActors.scripts[sotEleventhWalk]
+	delete(w.aiActors.scripts, sotEleventhWalk)
+	check("well missing", false)
+	w.aiActors.scripts[sotEleventhWalk] = enter
+	w.awardResidentMilestone(e, sotCCompleted, 0)
+	check("already claimed", false)
+	delete(e.aiActor.resident.milestones, sotCCompleted)
+	check("restored", true)
+}
+
+func checkSOTCResumeGuards(t *testing.T, w *World, e *entity, cp *scriptCheckpoint, stage int) {
+	t.Helper()
+	if !sotWalkCheckpoint(cp) || w.residentSOTCheckpointProblem(e, cp) != "" {
+		t.Fatal("unusable C checkpoint")
+	}
+	original := *e.inv
+	for slot, it := range e.inv {
+		if it != nil && it.ID == 2574+stage {
+			e.inv[slot] = nil
+		}
+	}
+	if w.residentSOTCheckpointProblem(e, cp) == "" {
+		t.Fatal("resumed without stone")
+	}
+	*e.inv = original
+	if stage != 11 {
+		return
+	}
+	if cp.Assist == nil {
+		t.Fatal("missing gate cursor")
+	}
+	r := e.aiActor.resident
+	reject := func(label string, c scriptCheckpoint) {
+		t.Helper()
+		r.scriptCheckpoint = &c
+		if w.resumeResidentScript(e) || r.scriptCheckpoint != nil || e.assistTask != nil || r.sharedAssist != nil || !sotCHolds(e, 11) {
+			t.Fatal(label)
+		}
+	}
+	bad := *cp
+	cursor := *cp.Assist
+	cursor.RouteHash = "stale"
+	bad.Assist = &cursor
+	reject("stale route", bad)
+	n := w.sotWellGate(e)
+	saved := n.npc
+	changed := *saved
+	changed.Arg = "MONEY:10|" + saved.Arg
+	n.npc = &changed
+	defer func() { n.npc = saved }()
+	reject("paid well", *cp)
+	r.scriptCheckpoint = cp
 }

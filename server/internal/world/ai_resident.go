@@ -932,6 +932,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if strings.HasPrefix(bid.Quest, sotPrefix) {
 			a, v := w.residentSOT(e)
+			if bid.Quest == sotCClinic {
+				return v > 0 && a.ID == sotCClinic && w.stepSOTCClinic(e)
+			}
 			if bid.Quest == sotHomeExit && v > 0 && a.ID == sotHomeExit {
 				_, step := sotProgress(e)
 				door, ok := w.residentSOTHomeExit(e, step)

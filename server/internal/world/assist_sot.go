@@ -472,6 +472,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	if next <= 0 {
 		return proto.AssistScript{}, 0
 	}
+	if b == 0 && next == 9 && w.sotCClinicAvailable(e) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotCClinic}) {
+		return proto.AssistScript{ID: sotCClinic, Title: "萨岛环岛 · 柯尔克治疗及返回检查站"}, 5.5
+	}
 	if b == 1 && e.floor == fishingElderHouse {
 		if _, ok := w.residentSOTHomeExit(e, next); ok && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotHomeExit}) {
 			return proto.AssistScript{ID: sotHomeExit, Title: "萨岛环岛 · 休整后出门续走"}, 5.5
