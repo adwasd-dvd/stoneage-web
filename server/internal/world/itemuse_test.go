@@ -856,3 +856,57 @@ func TestItemWarpManualLuggage(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestItemWarpRecordingLuggage(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "record", 10, 60)
+	id := int(c.ID)
+	d := itemByFunc(t, g, "ITEM_useWarpForNum", "0 ")
+	if d.Uses < 2 || !strings.HasPrefix(d.Argument, "0 ") {
+		t.Fatal("expected native single recording ticket")
+	}
+	slot := bagSlot(w, id, d)
+	luggage := bagSlot(w, id, g.Items[1528])
+	var before string
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 100, 600, 450, 0)
+		e.inv[slot].Arg = "0 invalid 2 3"
+		e.inv[slot].Uses = 2
+	})
+	cl.take()
+	w.ItemUse(id, slot, 0)
+	if strings.Contains(fmtMsgs(cl.take()), "携带货物无法使用。") {
+		t.Error("malformed record must fail before luggage check")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot].Uses != 2 || e.inv[slot].Arg != "0 invalid 2 3" {
+			t.Error("malformed record changed")
+		}
+		e.inv[slot] = w.newItem(d)
+		before = e.inv.String()
+	})
+	w.ItemUse(id, slot, 0)
+	if !strings.Contains(fmtMsgs(cl.take()), "携带货物无法使用。") {
+		t.Error("missing refusal")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 100 || e.inv[slot] == nil || e.inv.String() != before || e.inv[luggage] == nil {
+			t.Error("lost charge or cargo")
+		}
+		e.inv[luggage] = nil
+	})
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		it := e.inv[slot]
+		if it == nil || it.Arg != "0 100 600 450" || it.Uses != d.Uses-1 || e.floor != data.Atoi(strings.Fields(d.Argument)[1]) {
+			t.Error("native recording failed after unloading", it, e.floor)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
