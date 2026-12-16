@@ -574,6 +574,10 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "暴龙之路 · 采矿权之争", aliases: "阿斯玛鲁矿石 阿斯玛鲁原石 阿斯马尔原石 矿工巴卡斯", ordered: true,
+    approach: ["s2-2634425c03e1", "rex-dana-mine", "s2-b4b6788d6e37", "s2-b4b6788d6e37-p346",
+      "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"],
+    hint: "先找帖尼姆接委托，再找巴巴洛领证。三层采矿后回五层换参加证，挑战矿工，再找帖尼姆交权利书。按进度选带路，战斗和交证需手动确认。" },
   { title: "小猪爱情故事 · 加鲁娜矿石", aliases: "卡鲁娜矿石 美鲁娜矿石 加都洛矿石 雪鲁 左恩巴", ordered: true,
     approach: [...garunaWalks.keys()],
     hint: "31 级起接委托。按当前进度选一段，送信和回信方向相反。到站后手动对话，缺另一种矿石时可花 3000 石币购买。刷新查看下一步。" },

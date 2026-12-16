@@ -2637,3 +2637,16 @@ test("Fooba antidote offers the full quest without turning the capture walk into
   assert.match(group.hint, /背包.*全部同种骨头.*麻痹解药/);
   assert.ok(filterScriptCatalog(rows, "果实鸡尾酒", "任务", true).some(r => r.id === ids[0]));
 });
+
+test("Rex mine separates outbound, gathering, return and ticket handoff", () => {
+  const ids = ["s2-2634425c03e1", "rex-dana-mine", "s2-b4b6788d6e37", "s2-b4b6788d6e37-p346",
+    "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
+  const group = taskChoices(rows).find(g => g.title.includes("暴龙之路"));
+  assert.equal(group.target, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.label, /仅带路/);
+  for (const term of ["采矿权之争", "阿斯玛鲁原石", "阿斯马尔原石", "巴卡斯"]) {
+    assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
+  }
+});

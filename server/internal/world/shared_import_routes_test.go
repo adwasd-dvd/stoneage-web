@@ -48,6 +48,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if _, mine := destinations[mineSceneryID]; mine {
 		programs = (&World{game: testWorldGame(t)}).withMineScenery(programs)
 	}
+	if _, rex := destinations[rexDig]; rex {
+		programs = (&World{game: testWorldGame(t)}).withRexWalks(programs)
+	}
 	if _, seal := destinations[sealDescent]; seal {
 		programs = (&World{game: testWorldGame(t)}).withSealRoutes(programs)
 	}
