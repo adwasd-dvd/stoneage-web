@@ -5,9 +5,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/store"
@@ -224,7 +226,10 @@ func TestKatanFishResident(t *testing.T) {
 					if !next.residentPetSaleProtected(&probe, 2) || next.residentFusionSpare(&probe, 2) {
 						t.Error("lost protection on reload")
 					}
-					t.Log("reloaded", pet.Name, pet.Level)
+					if !pet.KatanCatch {
+						t.Error("lost catch provenance")
+					}
+					t.Log("reloaded", pet.Name, pet.Level, pet.EnemyID)
 					return
 				}
 			}
@@ -292,5 +297,256 @@ func TestKatanFishRequest(t *testing.T) {
 			return
 		}
 		t.Errorf("no bid, top=%s %s", ranking[0].Goal, ranking[0].Quest)
+	})
+}
+
+// The walk/capture test checks the persisted origin separately. Start
+// here at the collector with the exact levels required by the NPC.
+func TestKatanFishDelivery(t *testing.T) {
+	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if lib == "" {
+		t.Skip("requires imported scripts")
+	}
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "katan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for stage := 0; stage <= 2; stage++ {
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.saves)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.LoadAIResidentScripts(lib); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.adaptiveTraining = true
+		w.Rules.EncounterRate = 1
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})
+		if n == nil {
+			t.Fatal("missing collector")
+		}
+		e := w.placeAIActor(a, 100, n.x+1, n.y)
+		if stage == 0 {
+			prepareSharedAssistResident(w, e)
+			e.char.Level, e.char.Charm = 80, 90
+			// Keep three unrelated pets throughout. A completely empty
+			// roster receives a starter at login, and a full roster must still
+			// admit the reward after the two selected slots have been released.
+			e.pets.Pets = [PetSlots]*Pet{}
+			for i := 2; i < PetSlots; i++ {
+				e.pets.Pets[i] = w.petFromEnemy(g.Battle.Enemies[93])
+				e.pets.Pets[i].FreeName = "留用"
+			}
+			e.setEventNow(35)
+		}
+		for i := 2; i < PetSlots; i++ {
+			if p := e.pets.Pets[i]; p == nil || p.FreeName != "留用" {
+				t.Fatal("lost unrelated pet", stage, i)
+			}
+		}
+		if stage == 2 {
+			if !e.eventDone(35) || w.hasItem(e, 2607) || w.stepKatanDelivery(e) || e.pets.freeCount() != 1 {
+				t.Fatal("final reload")
+			}
+			for _, p := range e.pets.Pets[:2] {
+				if p != nil && (p.TempNo != 171 || p.Level != 1 || p.EnemyID != 93 || p.KatanCatch) {
+					t.Fatal("wrong reward")
+				}
+			}
+			return
+		}
+		if !e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != stage || e.pets.freeCount() != 2 {
+			t.Fatal("stage", stage, e.eventNow(35), e.eventDone(35), w.countItem(e, 2607), w.hasItem(e, 2607), e.pets.freeCount())
+		}
+		for i, temp := range [2]int{223 - stage*2, 224 - stage*2} {
+			p := w.petFromEnemy(enemyOfTemp(t, g, temp))
+			p.KatanCatch, p.Level, p.GetLevel, p.Owner = true, 25, 16, e.char.ID
+			if temp == 223 || temp == 222 {
+				p.GetLevel = 19
+			}
+			e.pets.Pets[i] = p
+		}
+		d := w.planKatanDelivery(e)
+		if d == nil {
+			t.Fatalf("no plan stage=%d near=%v reward=%+v", stage, w.nearKatan(e, katanDeliveryQuest) != nil, g.Battle.Enemies[93])
+		}
+		var bid residentBid
+		for _, b := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+			if b.Quest == katanDeliveryQuest {
+				bid = b
+				break
+			}
+		}
+		if bid.Quest == "" {
+			t.Fatal("no ranked exchange")
+		}
+		p := e.pets.Pets[0]
+		for name, change := range map[string]func(*Pet){
+			"old save":    func(p *Pet) { p.KatanCatch = false },
+			"event":       func(p *Pet) { p.EventPet = true },
+			"over":        func(p *Pet) { p.Level++ },
+			"under":       func(p *Pet) { p.Level-- },
+			"named":       func(p *Pet) { p.FreeName = "留用" },
+			"mail":        func(p *Pet) { p.MailItem = &Item{ID: 1501} },
+			"guard":       func(p *Pet) { p.Guard = true },
+			"commission":  func(p *Pet) { p.CommissionID = 1 },
+			"auto":        func(p *Pet) { p.AutoSwap = true },
+			"other owner": func(p *Pet) { p.Owner++ },
+			"gear":        func(p *Pet) { p.Items = []*Item{{ID: 1501}} },
+		} {
+			saved := *p
+			change(p)
+			if w.runResidentScoredAction(e, bid) {
+				t.Fatal("stale bid", name)
+			}
+			*p = saved
+		}
+		spare := e.pets.Pets[2]
+		dup := *p
+		e.pets.Pets[2] = &dup
+		if w.stepKatanDelivery(e) {
+			t.Fatal("duplicate")
+		}
+		e.pets.Pets[2] = spare
+		e.pets.Battle = 0
+		if w.stepKatanDelivery(e) {
+			t.Fatal("active")
+		}
+		e.pets.Battle = -1
+		e.pets.Ride = 0
+		if w.stepKatanDelivery(e) {
+			t.Fatal("mount")
+		}
+		e.pets.Ride = -1
+		e.pets.Standby = 1
+		if w.stepKatanDelivery(e) {
+			t.Fatal("standby")
+		}
+		e.pets.Standby = 0
+		if stage == 0 {
+			inv := *e.inv
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(g.Items[1501])
+			}
+			if w.stepKatanDelivery(e) {
+				t.Fatal("full inventory")
+			}
+			*e.inv = inv
+		}
+		if stage == 1 {
+			slot := data.EquipSlot(g.Items[2607].Type)
+			e.inv[slot] = w.newItem(g.Items[2607])
+			if w.stepKatanDelivery(e) {
+				t.Fatal("extra worn receipt")
+			}
+			e.inv[slot] = nil
+		}
+		result := e.captureResidentNPC()
+		result.katan = d
+		w.talkNPC(e, n)
+		if e.window == nil || e.window.seq != seqExAccMain {
+			t.Fatal("offer", result.refused)
+		}
+		w.npcWindowReply(e.id, n.id, e.window.seq, BtnYes, "")
+		if e.window == nil || e.window.seq != seqExAccThankNew {
+			t.Fatal("confirm", result.refused)
+		}
+		e.pets.Pets[0] = &dup
+		w.npcWindowReply(e.id, n.id, e.window.seq, BtnOK, "")
+		if result.refused == "" || e.pets.Pets[0] != &dup || e.pets.Pets[1] == nil || w.countItem(e, 2607) != stage || e.eventDone(35) {
+			t.Fatal("replacement accepted")
+		}
+		e.pets.Pets[0] = p
+		e.residentNPC = nil
+		if !w.runResidentScoredAction(e, bid) || e.window != nil || e.residentNPC != nil {
+			t.Fatal("exchange", stage)
+		}
+		t.Log("after", stage, e.eventNow(35), e.eventDone(35), w.countItem(e, 2607), e.pets.freeCount())
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+	}
+}
+
+func TestKatanFishPlayerExchange(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "seimu/event/event02_1")
+	if n == nil {
+		t.Fatal("missing")
+	}
+
+	c := newChar(t, db, "fish35", n.floor, n.x+1, n.y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	w.Do(func() {
+		p := w.players[id]
+		w.placeOnFloor(p, n.floor, n.x+1, n.y, 2)
+		p.setEventNow(35)
+		p.char.Level = 80
+	})
+	for k, pair := range [][2]int{{223, 224}, {221, 222}} {
+		for _, a := range pair {
+			givePet(t, w, id, enemyOfTemp(t, g, a), 25)
+		}
+		cl.take()
+		offer, _ := exTalk(w, cl, id, n)
+		if offer == nil || !strings.Contains(offer.Text, "交出以下 2 只") {
+			t.Fatalf("offer %d %+v", k, offer)
+		}
+		if !strings.Contains(offer.Text, "Lv25") || !strings.Contains(offer.Text, "第") {
+			t.Fatal("missing preview")
+		}
+		if k == 0 {
+			exReply(w, cl, id, n, offer, BtnNo)
+			w.Do(func() {
+				if w.countItem(w.players[id], 2607) != 0 {
+					t.Error("cancel consumed fish")
+				}
+			})
+			offer, _ = exTalk(w, cl, id, n)
+			if offer == nil || !strings.Contains(offer.Text, "交出以下 2 只") {
+				t.Fatal("cancel changed offer")
+			}
+		}
+		win, _ := exReply(w, cl, id, n, offer, BtnYes)
+		if win == nil || win.Seq == offer.Seq {
+			t.Fatal("no reply")
+		}
+		exReply(w, cl, id, n, win, BtnOK)
+		w.Do(func() {
+			p := w.players[id]
+			t.Log(k, p.eventNow(35), p.eventDone(35), w.countItem(p, 2607), p.pets.freeCount())
+			if (k == 0) != (w.countItem(p, 2607) == 1) {
+				t.Error("token")
+			}
+		})
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, &fakeClient{})
+	w.Do(func() {
+		p := w.players[id]
+		if !p.eventDone(35) || w.hasItem(p, 2607) {
+			t.Error("flag")
+		}
+		for _, pet := range p.pets.Pets {
+			if pet != nil && pet.TempNo == 171 && pet.Level == 1 && pet.EnemyID == 93 {
+				t.Log("reward", pet.Name)
+				return
+			}
+		}
+		t.Error("no 93")
 	})
 }
