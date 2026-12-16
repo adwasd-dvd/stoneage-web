@@ -596,7 +596,7 @@ const sotLines = [
 const replacesCheckpoint = new Set([
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
-  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet"
+  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate"
 ]);
 const versionRoles = new Map([
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
@@ -713,7 +713,9 @@ const taskGroups = [
     routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力出发，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
-  { title: "超特级矿证书", aliases: "萨村 金虎打矿 超特级采石权利书 柯尔克矿坑 超特级矿石 采石鉴定书 落石", ordered: true,
+  { title: "超特级矿证书", main: "quest:mine-certificate",
+    mainHint: "萨村单人出发，空包预留 6 格。缺权利书时先确认 1000 石币。打落石、找矿工、到第二矿点打齐五块，去五层换一张鉴定书。已有矿石可续跑，八块以上请手动鉴定。下方五段只带路。",
+    aliases: "萨村 金虎打矿 超特级采石权利书 柯尔克矿坑 超特级矿石 采石鉴定书 落石", ordered: true,
     approach: ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"],
     hint: "建议留 5 格，矿坑有小偷。① 萨村出发，在柜台自行购买超特级采石权利书，往南两格找入口（412,339）。② 单人入坑后上三层。③ 到落石，关闭逃跑，自行战斗和对话。④ 到第二处继续打矿。⑤ 集齐 5 块超特级矿石后去五层，确认数量再换采石鉴定书。" },
   { title: "黄金羚羊", aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
@@ -1778,7 +1780,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:cedar-bracelet"
+      const prompt = chosen.id === "quest:mine-certificate"
+        ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
+        : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
         : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
         ? `${chosen.title}。单人领笛打三玉，过关后自动交出${materialNames}。三种奖励只能选一件，确认继续？`
@@ -1812,7 +1816,9 @@ export class FieldAssist {
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(garuna
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mine-certificate"
+      ? `在矿坑柜台购买一本超特级采石权利书，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      : garuna
       ? `${chosen.goldBudget === 3000 ? "" : "补领贝壳 1200 石币。"}${chosen.goldBudget === 1200 ? "" : "购买缺少的矿石 3000 石币。"}合计 ${chosen.goldBudget} 石币，确认支付？取消将不启动任务。`
       : seaPass
       ? `单人通过南岛海底关卡需要支付 ${chosen.goldBudget} 石币。确认出发？取消将不启动脚本。`
@@ -1829,7 +1835,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna) && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mine-certificate") && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -3160,7 +3166,8 @@ export class FieldAssist {
     const flee = !!(pve && message.wild && !message.noEscape && (
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
-    const train = pve && message.wild && working && message.assistTraining;
+    const rock = working && task.id === "quest:mine-certificate" && message.event && !message.watch && !message.pvp;
+    const train = working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 

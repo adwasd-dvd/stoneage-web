@@ -12,7 +12,7 @@ import (
 )
 
 func TestHeroMiningReservesTheLastSlotForAnOutstandingOre(t *testing.T) {
-	for _, mode := range []string{"player-assist", "resident-assist", "manual"} {
+	for _, mode := range []string{"player-assist", "resident-assist", "certificate", "manual"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, game := setup(t)
 			c := newChar(t, db, "hero-ore-slot-"+mode, 10603, 41, 24)
@@ -30,8 +30,12 @@ func TestHeroMiningReservesTheLastSlotForAnOutstandingOre(t *testing.T) {
 					plan, _ := playerAssistPlan("quest:hero-water-stone")
 					e.assistTask = &playerAssistTask{plan: plan, state: "running"}
 				}
-				e.setEventNow(64)
-				e.setEventNow(55)
+				if mode == "certificate" {
+					e.assistTask = &playerAssistTask{state: "running", mine: &mineRun{book: true}}
+				} else {
+					e.setEventNow(64)
+					e.setEventNow(55)
+				}
 				for range heroMiningOreTarget - 1 {
 					w.addItem(e.inv, w.newItem(game.Items[heroMiningOre]))
 				}
