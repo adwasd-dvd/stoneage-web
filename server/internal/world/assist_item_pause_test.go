@@ -52,23 +52,24 @@ func TestScript2EquipmentPause(t *testing.T) {
 
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
 	for _, tc := range []struct {
-		name                    string
-		slot                    int
-		loginBefore, loginAfter bool
+		name                          string
+		slot                          int
+		loginBefore, loginAfter, ring bool
 	}{
-		{"same session", data.SlotDeco1, false, false},
-		{"relogin", data.SlotDeco1, false, true},
-		{"second slot relogin", data.SlotDeco2, false, true},
-		{"equip after relogin", data.SlotDeco1, true, false},
-		{"second slot between logins", data.SlotDeco2, true, true},
+		{"same session", data.SlotDeco1, false, false, false},
+		{"relogin", data.SlotDeco1, false, true, false},
+		{"second slot relogin", data.SlotDeco2, false, true, false},
+		{"equip after relogin", data.SlotDeco1, true, false, false},
+		{"second slot between logins", data.SlotDeco2, true, true, false},
+		{"second slot beside ring between logins", data.SlotDeco2, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkEquipmentResume(t, tc.slot, tc.loginBefore, tc.loginAfter)
+			checkEquipmentResume(t, tc.slot, tc.loginBefore, tc.loginAfter, tc.ring)
 		})
 	}
 }
 
-func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter bool) {
+func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, ring bool) {
 	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
@@ -85,6 +86,9 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter b
 		w.loadScript2AssistRoutes(w.assistPrograms)
 		w.players[id].char.Level = w.game.Items[18546].Level
 		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[18546])
+		if ring {
+			w.players[id].inv[data.SlotDeco1] = w.newItem(w.game.Items[20130])
+		}
 		w.itemsChanged(w.players[id]) // Persist the bag even when logout precedes ItemUse.
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: p.ID})
@@ -106,6 +110,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter b
 	if t.Failed() {
 		return
 	}
+	var savedRing *Item
 	relogin := func(loginSlot int) {
 		var account int64
 		w.Do(func() { account = w.players[id].char.AccountID })
@@ -126,6 +131,12 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter b
 			e.noenemy = 1 << 30
 			for range 5 {
 				tick(e)
+			}
+			if ring {
+				savedRing = e.inv[data.SlotDeco1]
+				if savedRing == nil || savedRing.ID != 20130 {
+					t.Error("login lost the first accessory")
+				}
 			}
 			item = e.inv[loginSlot]
 			empty := data.EquipSlots
@@ -160,7 +171,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter b
 		if loginBefore {
 			waiting = e.assistTask == nil && e.assistOffer != nil && e.assistOffer.Program == p.ID && e.assistOffer.Step == 2
 		}
-		if !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
+		if (ring && e.inv[data.SlotDeco1] != savedRing) || !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
 			t.Error("equipping resumed the walk without confirmation")
 		}
 	})
@@ -200,6 +211,9 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter b
 	w.Do(func() {
 		e := w.players[id]
 		tick(e)
+		if e.inv[equipSlot] != item || (ring && e.inv[data.SlotDeco1] != savedRing) {
+			t.Error("confirmation changed equipped accessories")
+		}
 		if task.state != "done" || e.assistTask != nil {
 			t.Error("final confirmation did not finish the original task")
 		}
