@@ -485,7 +485,7 @@ function confirmAttempt(entry) {
 }
 
 function scriptAvailability(entry) {
-  if (entry.id === "quest:eden-radish-trade" && entry.progress) return { rank: 2, label: "查看准备条件" };
+  if (gardenLinks.has(entry.id) && entry.progress && entry.reason) return { rank: 2, label: "查看准备条件" };
   if (!entry.reason) return { rank: 0, label: "可运行" };
   if (entry.fillItems?.length) return { rank: 1, label: "可先补齐" };
   if (entry.id === "native-dark-rebirth" && entry.startAnyway) return { rank: 1, label: "启动后先暂停补齐" };
@@ -520,6 +520,18 @@ export function rebirthChoices(id, catalog) {
   return (rebirthLinks.get(id) || []).filter(([, target]) => catalog.some(e => e.id === target))
     .map(([role, target]) => ({ target, label: role + " · 查看" + rebirthSteps.get(target)[1] }));
 }
+// These are independent actions. Digging can yield the wrong quality.
+const gardenLinks = new Map([
+  ["quest:eden-radish-trade", { target: "quest:eden-white-radish", label: "查看挖白萝卜的条件" }],
+  ["quest:eden-white-radish", { target: "quest:eden-radish-trade", label: "查看园丁兑换条件" }],
+]);
+
+export function relatedScriptChoices(id, catalog) {
+  const link = gardenLinks.get(id);
+  if (link && catalog.some(row => row.id === link.target && row.native)) return [link];
+  return rebirthChoices(id, catalog);
+}
+
 const rebirthOrder = [...rebirthSteps.keys()];
 const catalogGroups = ["转生", "任务", "MM", "交通", "抓宠", "素材", "练级", "料理合成", "养宠", "赚钱与补给", "其他", "旧版参考"];
 
@@ -1664,7 +1676,7 @@ export class FieldAssist {
   }
 
   submitNative(chosen) {
-    if (chosen.reason || chosen.fillItems?.length || confirmsMaterials(chosen)) return this.checkTarget(chosen);
+    if (chosen.reason || chosen.fillItems?.length || confirmsMaterials(chosen) || gardenLinks.has(chosen.id)) return this.checkTarget(chosen);
     return this.startNative(chosen);
   }
 
@@ -1693,6 +1705,7 @@ export class FieldAssist {
       this.host.planScripts({ action: "prepare", parts: [chosen.id], checkSeq: this.preparingRoute.checkSeq });
       return;
     }
+    if (chosen.id === "quest:eden-white-radish") return alert(text);
     alert(text + "\n请按提示准备好，再点运行。已保留当前目标。");
   }
 
@@ -2036,7 +2049,7 @@ export class FieldAssist {
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);
-      for (const { target, label } of rebirthChoices(chosen.id, this.catalog)) {
+      for (const { target, label } of relatedScriptChoices(chosen.id, this.catalog)) {
         const link = element("button", label, this.catalogDetails, { type: "button" });
         link.onclick = () => this.selectCatalogScript(target);
       }

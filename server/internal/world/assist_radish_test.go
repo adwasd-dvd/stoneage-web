@@ -42,6 +42,9 @@ func TestEdenRadish(t *testing.T) {
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 					gold := e.char.Gold
 					cmd := proto.AssistTaskControl{ID: radishID}
+					if row := w.radishEntry(e); row.Progress == "" || !strings.Contains(row.Reason, "委托") {
+						t.Errorf("missing quest shown as ready: %+v", row)
+					}
 					if task, _ := w.startAssistTask(e, cmd); task != nil {
 						t.Error("started without quest")
 						return
@@ -50,6 +53,9 @@ func TestEdenRadish(t *testing.T) {
 					e.setEventDone(81)
 					e.setEventNow(82)
 					e.setEventNow(83)
+					if row := w.radishEntry(e); row.Reason != "" || row.Progress != "" {
+						t.Errorf("ready dig: %+v", row)
+					}
 					if at[0] == 184 {
 						w.addItem(e.inv, w.newItem(g.Items[gardenerShovel]))
 					}
@@ -87,6 +93,12 @@ func TestEdenRadish(t *testing.T) {
 							return
 						}
 					}
+					checkReturn := func() {
+						row := w.radishEntry(e)
+						if !strings.Contains(row.Reason, "正在返回") || strings.Contains(row.Purpose+w.sigPreparation(e), "再挖") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") {
+							t.Errorf("active return: %+v", row)
+						}
+					}
 					resumed := false
 					for i := 0; i < 500 && task.state == "running"; i++ {
 						now = now.Add(time.Second)
@@ -98,13 +110,34 @@ func TestEdenRadish(t *testing.T) {
 						if ai {
 							w.stepResidentSharedAssist(e)
 						} else if !resumed && task.radishPicked {
+							checkReturn()
 							cp := w.assistTaskCheckpoint(e, task)
-							if cp == nil || cp.Step != 3 {
+							if cp == nil || cp.Step != 3 || cp.StepTitle != radishReturnTitle {
 								t.Error("return checkpoint missing")
 								return
 							}
 							w.finishPlayerAssistTask(e, "stopped", "test reconnect")
 							e.assistOffer = cp
+							for _, away := range []bool{true, false} {
+								if away {
+									e.floor = 1000
+								} else {
+									e.party = &party{slots: [partyMax]*entity{e}}
+								}
+								if row := w.radishEntry(e); !strings.Contains(row.Reason, "单人回到伊甸园") || !strings.Contains(row.Reason, "继续") {
+									t.Errorf("missing return conditions: %+v", row)
+								}
+								w.resumeAssistCheckpoint(e)
+								if e.assistTask != nil || e.assistOffer != cp {
+									t.Error("blocked return consumed checkpoint")
+									return
+								}
+								e.floor = 7000
+								e.party = nil
+							}
+							if row := w.radishEntry(e); !strings.Contains(row.Purpose, "保留背包中的白萝卜") || strings.Contains(row.Purpose, "再挖") || !strings.Contains(row.Reason, "断点栏点「继续」") || !strings.Contains(row.Progress, "返程") {
+								t.Errorf("return checkpoint: %+v", row)
+							}
 							if normal, _ := w.startAssistTask(e, cmd); normal != nil || e.assistOffer != cp {
 								t.Error("ordinary start borrowed return checkpoint")
 								return
@@ -115,6 +148,7 @@ func TestEdenRadish(t *testing.T) {
 								t.Error("did not resume return")
 								return
 							}
+							checkReturn()
 							resumed = true
 						}
 					}
@@ -127,6 +161,9 @@ func TestEdenRadish(t *testing.T) {
 					}
 					if e.assistOffer != nil {
 						t.Error("return checkpoint still offered")
+					}
+					if strings.Contains(task.detail, "完成园丁返程后") {
+						t.Error("stale advice on arrival")
 					}
 					if ai {
 						for _, id := range []int{gardenerShovel, 19702, 19703} {
@@ -557,4 +594,55 @@ func TestEdenRadishTradeReservation(t *testing.T) {
 			t.Error("red radish permanently reserved")
 		}
 	})
+}
+
+func TestEdenRadishCatalogSpace(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "radish-bag", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventNow(83)
+		e.assistOffer = &scriptCheckpoint{Program: radishID, Step: 3, StepTitle: "去挖"}
+		if !strings.Contains(e.assistOffer.prompt(), radishReturnTitle) || strings.Contains(e.assistOffer.prompt(), "去挖") {
+			t.Error("stale return title")
+		}
+		offer := e.assistOffer
+		e.assistOffer = nil
+		e.assistTask = &playerAssistTask{state: "running", radishPicked: true}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19702])
+		if row := w.radishEntry(e); !strings.Contains(row.Reason, "正在返回") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
+			t.Error("active ordinary return")
+		}
+		e.assistTask.state = "paused"
+		if row := w.radishEntry(e); !strings.Contains(row.Reason, "返程已暂停") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
+			t.Error("paused ordinary return")
+		}
+		e.assistTask = nil
+		e.assistOffer = offer
+		if row := w.radishEntry(e); strings.Contains(row.Purpose, "再挖") || !strings.Contains(row.Purpose, "保留背包中的白萝卜") || !strings.Contains(row.Reason, "继续") || strings.Contains(w.radishTradeEntry(e).Reason, "移出") || strings.Contains(w.sigPreparation(e), "再挖") {
+			t.Error("ordinary carrot must stay until the return trip ends")
+		}
+		e.assistOffer = nil
+		for i := data.EquipSlots; i < len(e.inv)-1; i++ {
+			e.inv[i] = w.newItem(g.Items[12093])
+		}
+		if a := w.radishEntry(e); a.Progress == "" || !strings.Contains(a.Reason, "两个背包空位") {
+			t.Errorf("one empty slot without shovel: %+v", a)
+		}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[gardenerShovel])
+		if a := w.radishEntry(e); a.Progress != "" || a.Reason != "" {
+			t.Errorf("one empty slot with shovel: %+v", a)
+		}
+		e.inv[len(e.inv)-1] = w.newItem(g.Items[12093])
+		if a := w.radishEntry(e); a.Progress == "" || !strings.Contains(a.Reason, "一个背包空位") {
+			t.Errorf("full: %+v", a)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }
