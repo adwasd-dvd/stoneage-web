@@ -54,6 +54,15 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 	}
 	return a
 }
+
+func mineEastOfRock(e *entity) bool {
+	return e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
+}
+
+func (w *World) mineRock() *entity {
+	return w.mineNPC(&entity{floor: 10603}, 42, 24, "6e2a3bb192a6bd6c23cc3fde4a8e1ff3c6c98deaf3fe174affaa606ca1edfd2a")
+}
+
 func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
 	if e.floor != 1000 && e.floor != 100 && !(e.floor == 1006 && w.hasItem(e, 2477)) && (e.floor < 10601 || e.floor > 10605) || !w.residentIslandQuestReady(e) {
@@ -76,6 +85,17 @@ func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	}
 	if e.floor == 100 && !w.hasItem(e, 2477) && w.countItem(e, 2471) == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
 		return none, 0
+	}
+	// Area 239 covers the ore hunt, not the five enemies blocking entry.
+	// Check before committing to the trip, even with a permit in hand.
+	if e.floor != 10603 || w.countItem(e, 2471) == 0 || mineEastOfRock(e) {
+		rock := w.mineRock()
+		if rock == nil || !w.npcEnemyValid(rock) {
+			return none, 0
+		}
+		if (e.floor != 10603 || !rock.hidden()) && w.guardAttackRisk(e, rock, "落石") != "" {
+			return none, 0
+		}
 	}
 	return a, 5
 }
@@ -192,9 +212,9 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 	case 10603:
 		// A restart or the native revival timer can put the rock back
 		// between the worker and the second stop, even after the gift.
-		east := e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
+		east := mineEastOfRock(e)
 		if k == 0 || east {
-			rock := w.mineNPC(e, 42, 24, "6e2a3bb192a6bd6c23cc3fde4a8e1ff3c6c98deaf3fe174affaa606ca1edfd2a")
+			rock := w.mineRock()
 			if rock == nil {
 				stop("请核对落石")
 				return
