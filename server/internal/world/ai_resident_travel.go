@@ -746,7 +746,16 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	}
 	r := e.aiActor.resident
 	script := d.script
-	if r.nativeRouteID != script.ID && w.startResidentGoalTraining(e, d) {
+	// The sea approach reserves the route ID before reaching its first
+	// scripted floor. Pass the reservation to the shared executor only
+	// after the crossing; never restart an already advanced route.
+	landed := r.nativeRouteID == script.ID && r.nativeRouteStep == -1 &&
+		script.Approach == "giiru-sea" && len(script.Steps) > 0 && e.floor == script.Steps[0].Floor
+	if (r.nativeRouteID != script.ID || landed) && w.startResidentGoalTraining(e, d) {
+		if landed {
+			r.nativeRouteID, r.nativeRouteStep = "", 0
+			r.trainingRoute = nil
+		}
 		return true
 	}
 	if e.floor == d.floor {

@@ -94,10 +94,26 @@ func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 			t.Errorf("expected route %s, active %s, goal %s", d.script.ID, p.resident.nativeRouteID, p.goal)
 			return
 		}
+		if d.script.Approach == "giiru-sea" {
+			// The resident crosses the sea before the shared script can start.
+			if p.resident.nativeRouteID != d.script.ID || p.resident.nativeRouteStep != -1 || p.resident.sharedAssist != nil {
+				t.Errorf("unexpected approach %+v route=%s step=%d", p.resident.sharedAssist != nil, p.resident.nativeRouteID, p.resident.nativeRouteStep)
+				return
+			}
+			entry := d.script.Steps[0]
+			w.placeOnFloor(e, entry.Floor, entry.At[0], entry.At[1], 0)
+			w.travelAIResident(e)
+			if !shared && (p.resident.sharedAssist != nil || p.resident.nativeRouteID != d.script.ID) {
+				t.Error("disabled goal segments changed native travel")
+			}
+		}
 		if shared {
+			if p.resident.nativeRouteID != "" {
+				t.Error("shared route still has a native reservation")
+			}
 			run := p.resident.sharedAssist
 			if run == nil || run.id != d.script.ID || run.task != e.assistTask || run.task.state != "running" {
-				t.Errorf("no running shared route for %s", d.script.ID)
+				t.Errorf("no running shared route for %s native=%s step=%d goal=%s", d.script.ID, p.resident.nativeRouteID, p.resident.nativeRouteStep, p.goal)
 				return
 			}
 			gold, free := e.char.Gold, w.freeBagSlots(e)
