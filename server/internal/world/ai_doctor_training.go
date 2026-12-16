@@ -128,6 +128,14 @@ func (w *World) doctorPurchase(e *entity, d *doctorTraining, x, y, id, count, pr
 	if !goal.reached(e.x, e.y) {
 		return w.walkDoctor(e, d, goal)
 	}
+	if w.buyDoctorGoods(e, x, y, id, count, price) {
+		d.leg++
+		return true
+	}
+	return w.endDoctorTraining(e, "商店或余款变化，停止采购")
+}
+
+func (w *World) buyDoctorGoods(e *entity, x, y, id, count, price int) bool {
 	for _, n := range w.floors[e.floor] {
 		if n.npc == nil || n.hidden() || n.x != x || n.y != y || n.npc.Function != "ItemShop" {
 			continue
@@ -141,12 +149,11 @@ func (w *World) doctorPurchase(e *entity, d *doctorTraining, x, y, id, count, pr
 				continue
 			}
 			if w.shopBuy(e, n, fmt.Sprintf("%d|%d", i+1, count)) {
-				d.leg++
 				return true
 			}
 		}
 	}
-	return w.endDoctorTraining(e, "商店或余款变化，停止采购")
+	return false
 }
 
 func (w *World) stepDoctorTraining(e *entity) bool {

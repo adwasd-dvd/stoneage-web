@@ -367,6 +367,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	p.resident.doctorTraining = nil
+	p.resident.doctorOut = nil
 	p.resident.doctorPet = nil
 	p.resident.afterSupply = nil
 	p.resident.prepTrip = nil
