@@ -44,10 +44,10 @@ func (w *World) withSigReturn(programs []*activities.Script) []*activities.Scrip
 func (w *World) describeSig(e *entity, entry *proto.AssistScript) {
 	switch entry.ID {
 	case sigReturn:
-		entry.Purpose = "在席格面前才发现缺旗，可返回第三层（34,33）。原地遇敌打不良少年，拿到黑色的旗后关闭原地遇敌，选「已过门，前往席格」。"
+		entry.Purpose = "在席格面前才发现缺旗，可返回第三层（34,33）。留一格背包，关闭自动逃跑，原地遇敌打不良少年，拿到黑色的旗后关闭原地遇敌，选「已过门，前往席格」。"
 		return
 	case sigWalk:
-		entry.Purpose = "从伊甸地下通道出发，带咬过的白萝卜（19714），自己与少年（21,10）交谈进 60041。"
+		entry.Purpose = "从伊甸地下通道出发，带咬过的白萝卜（19714），自己与少年（21,10）交谈进 60041。" + w.sigPreparation(e)
 	case sigMaze:
 		entry.Purpose = "已过少年关卡，从地下通道前三层（60041–60043）续走到席格。"
 	default:

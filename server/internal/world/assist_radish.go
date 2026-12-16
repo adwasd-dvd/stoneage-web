@@ -14,9 +14,9 @@ const (
 	gardenerShovel = 19701
 )
 
-func radishEntry() proto.AssistScript {
+func (w *World) radishEntry(e *entity) proto.AssistScript {
 	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
-		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。",
+		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。" + w.sigPreparation(e),
 		Steps:   []string{"缺铲子时按园丁当前位置借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定", "返回园丁身边，自行决定是否对话"}}
 }
 
@@ -88,7 +88,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	if t.radishPicked {
-		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。")
+		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。"+w.sigPreparation(e))
 		return
 	}
 	actual := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
@@ -137,4 +137,47 @@ func (w *World) residentRadishReady(e *entity) bool {
 	r := a.resident
 	return w.aiActors.adaptiveTraining && a.owner == nil && a.commission.State != "accepted" && !r.returning && r.prepTrip == nil && r.afterSupply == nil && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && !e.busy() && e.window == nil &&
 		!(r.lastScript == radishID && w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: radishID}) && w.radishGap(e) == ""
+}
+
+// The first two exchanges in event83_1a destroy quest items before the
+// feeding branches are reached. Read the bag only, never discard for a player.
+func (w *World) sigPreparation(e *entity) string {
+	if e.eventDone(83) || e.eventDone(82) {
+		return ""
+	}
+	if !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || !e.eventNow(83) {
+		return "请先接到寻找拉斯基的委托。"
+	}
+	if w.hasItem(e, sigRadish) {
+		return "过门用的白萝卜已备好，不必再喂里拉拉。"
+	}
+	for id := 19704; id < sigRadish; id++ {
+		if !w.hasItem(e, id) {
+			continue
+		}
+		for _, extra := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+			if w.hasItem(e, extra) {
+				return "先别找里拉拉！请自行收好伯特的铲子、普通白萝卜和红萝卜，否则可能损失任务道具。"
+			}
+		}
+		if !w.hasItem(e, 2414) {
+			return "找里拉拉前请带上不可思议的贝壳（2414）。"
+		}
+		if id == 19711 && !w.hasItem(e, 19716) {
+			return "下一步先打凶悍的格尔希洛，拿到项圈（19716）再找里拉拉。"
+		}
+		if id == 19713 && !w.hasItem(e, 19717) {
+			return "下一步先打不良少年，拿到黑色的服（19717）再找里拉拉。"
+		}
+		return fmt.Sprintf("当前白萝卜编号 %d。找会移动的里拉拉说「啦啦」，每次喂完再看进度，直到编号 19714。", id)
+	}
+	const exchange = "用白萝卜（19703）和柯奥产的红萝卜（12093）找园丁说「啦啦」，换上等白萝卜。"
+	const risk = "喂里拉拉前先收好铲子和多余萝卜，以免损失道具。"
+	if w.hasItem(e, 19703) && w.hasItem(e, 12093) {
+		return "材料已齐。" + exchange + risk
+	}
+	if w.hasItem(e, 19702) && !w.hasItem(e, 19703) {
+		return "这根白萝卜（19702）不能换。" + exchange + risk
+	}
+	return exchange + risk
 }

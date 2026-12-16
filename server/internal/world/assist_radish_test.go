@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -168,4 +169,50 @@ func TestEdenRadishLateLogout(t *testing.T) {
 			t.Errorf("program %s stored=%t error=%v", program, raw != "", err)
 		}
 	}
+}
+
+func TestEdenRadishPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "guide", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventNow(83)
+		for _, tc := range []struct {
+			ids  []int
+			want string
+		}{
+			{nil, "12093"}, {[]int{19702}, "不能换"}, {[]int{19703, 12093}, "材料已齐"},
+			{[]int{19704, 19701, 2414}, "先别"}, {[]int{19711, 12090, 2414}, "先别"}, {[]int{19704}, "贝壳"},
+			{[]int{19704, 2414}, "啦啦"}, {[]int{19711, 2414}, "项圈"}, {[]int{19711, 2414, 19716}, "啦啦"},
+			{[]int{19713, 2414}, "黑色的服"}, {[]int{19713, 2414, 19717}, "啦啦"}, {[]int{19714, 19701}, "已备好"},
+		} {
+			for i := range e.inv {
+				e.inv[i] = nil
+			}
+			for i, id := range tc.ids {
+				e.inv[i] = w.newItem(g.Items[id])
+			}
+			gate := proto.AssistScript{ID: sigWalk}
+			w.describeSig(e, &gate)
+			for _, s := range []string{gate.Purpose, w.radishEntry(e).Purpose} {
+				if !strings.Contains(s, tc.want) {
+					t.Errorf("%v: missing %q in %q", tc.ids, tc.want, s)
+				}
+			}
+			for _, id := range tc.ids {
+				if !w.hasItem(e, id) {
+					t.Errorf("consumed %d", id)
+				}
+			}
+		}
+		back := proto.AssistScript{ID: sigReturn}
+		w.describeSig(e, &back)
+		if !strings.Contains(back.Purpose, "留一格背包，关闭自动逃跑") {
+			t.Error(back.Purpose)
+		}
+	})
 }

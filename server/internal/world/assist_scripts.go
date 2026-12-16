@@ -23,7 +23,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e), w.darkChainEntry(e)}
 		jot, _ := w.jotEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), radishEntry(), herb, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), herb, ranchEntry())
 		if buy := w.sotReturnEntry(e); buy.ID != "" {
 			entries = append(entries, buy)
 		}
