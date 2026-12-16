@@ -1,0 +1,215 @@
+package world
+
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+)
+
+func trainingOffer(t *testing.T, w *World, e *entity, reason, option string) (*residentWorkLedger, *residentLedgerPlanRequest) {
+	t.Helper()
+	if err := w.EnableResidentWorkLedger("on"); err != nil {
+		t.Error(err)
+		return nil, nil
+	}
+	w.EnableResidentLedgerModel()
+	w.blockResidentWork(e, "goal:train", reason, "训练受阻", residentWorkNeed{})
+	l := e.aiActor.resident.workLedger
+	state := w.residentDecisionState(e)
+	best := w.residentLedgerPlanRanking(e, state)[0]
+	q := w.ledgerTrainingQuote(e, l, best, state)
+	if q == nil || q.fact.Option != option {
+		t.Errorf("expected %s, got %+v; best=%s HP=%d gold=%d reserve=%d ready=%t", option, q, best.Goal, state.HP, state.Gold, state.Reserve, w.residentLedgerPlanReady(e, l))
+		return l, nil
+	}
+	return l, &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, training: q}
+}
+
+func TestResidentLedgerTrainingSale(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e, _, _ := bagFullResident(t, w)
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 53, 10000
+		pet.HP = w.petMaxHP(pet)
+		l, q := trainingOffer(t, w, e, residentBlockNoSpot, ledgerSellJunk)
+		if q == nil {
+			return
+		}
+		stats := &w.aiActors.workLedgerStats.Model
+		if w.freeBagSlots(e) != 0 || p.resident.sharedAssist != nil {
+			t.Error("preview changed inventory or started task")
+			return
+		}
+		w.aiActors.ledgerPlanner = false
+		if w.applyResidentLedgerPlan(e, l, q) || p.resident.sharedAssist != nil {
+			t.Error("disabled model dispatched")
+			return
+		}
+		w.EnableResidentLedgerModel()
+		item := q.training.items[0]
+		item.QuestReward = true
+		if w.applyResidentLedgerPlan(e, l, q) || p.resident.sharedAssist != nil {
+			t.Error("changed item dispatched")
+			return
+		}
+		if stats.Stale != 2 || stats.StaleAfterCallback != (ledgerStaleReasons{TrainingQuote: 2}) {
+			t.Errorf("changed training prerequisites: %+v", stats)
+		}
+		item.QuestReward = false
+		if !w.applyResidentLedgerPlan(e, l, q) || stats.TrainingPreparations != 1 {
+			t.Errorf("no sale: %+v", stats)
+			return
+		}
+		runResidentSupply(t, w, e)
+		if stats.TrainingRouteStarts != 0 || !l.planner.training.sold || w.freeBagSlots(e) != q.training.fact.Recoverable {
+			t.Errorf("sale failed or counted early: %+v, slots=%d", stats, w.freeBagSlots(e))
+			return
+		}
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		d, ok := w.inspectResidentNativeTraining(w.residentDecisionProbe(e), nil)
+		if !ok || d.script.ID != q.training.route {
+			t.Error("sale did not open promised route")
+			return
+		}
+		probe := w.residentDecisionProbe(e)
+		w.placeOnFloor(e, probe.floor, probe.x, probe.y, 0)
+		w.travelAIResident(e)
+		if stats.TrainingRouteStarts != 1 {
+			t.Errorf("expected route %s, active %s, goal %s", d.script.ID, p.resident.nativeRouteID, p.goal)
+			return
+		}
+		w.noteLedgerTrainingRoute(e, d.script.ID)
+		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
+			t.Errorf("route receipt: %+v", stats)
+		}
+	})
+}
+
+func TestResidentLedgerTrainingPet(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		r := p.resident
+		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold, e.char.Points = 53, -1, 100, 50000, 0
+		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 39, 10000
+		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
+		pet.HP = w.petMaxHP(pet)
+		pet.Exp = w.game.Battle.NextLevelExp(pet.Level) - 1
+		now := w.now()
+		w.now = func() time.Time { return now }
+		loadout := w.residentTrainingLoadout(e)
+		r.training.known = map[int]residentTrainingSample{-31401: {UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}, 478: {UnsafeUntil: now, UnsafeLevel: e.char.Level, UnsafeLoadout: &loadout}}
+		l, q := trainingOffer(t, w, e, residentBlockPetWeak, ledgerRaisePet)
+		if q == nil {
+			return
+		}
+		stats := &w.aiActors.workLedgerStats.Model
+		pet.HP = 1
+		if w.applyResidentLedgerPlan(e, l, q) || r.abuPracticeTarget != 0 {
+			t.Error("unsafe practice accepted")
+			return
+		}
+		pet.HP = w.petMaxHP(pet)
+		if !w.applyResidentLedgerPlan(e, l, q) || stats.TrainingPetLevels != 0 || r.abuPracticeTarget != 40 {
+			t.Errorf("practice not committed: %+v", stats)
+			return
+		}
+		// Recommitting the same plan cannot inherit the original receipt.
+		w.commitResidentAbuPractice(e, q.training.practice)
+		if l.planner.training != nil {
+			t.Error("replacement inherited stale receipt")
+			return
+		}
+		r.abuPracticeTarget, r.abuPracticePet, r.abuPracticeRoute = 0, nil, ""
+		r.abuPracticeRouteUntil = time.Time{}
+		if !w.applyResidentLedgerPlan(e, l, q) {
+			t.Error("fresh commitment rejected")
+			return
+		}
+		e.noenemy = 1
+		start := now
+		for range 600 {
+			now = now.Add(time.Second)
+			p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			if e.fight != nil {
+				room := e.fight.room
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+			} else if pet.Level < 40 && !r.returning {
+				if e.floor == 10006 {
+					e.noenemy = 0
+				}
+				if !w.stepResidentCommittedAbuPractice(e) {
+					_, reason := w.inspectResidentAbuPetPractice(e, false)
+					t.Errorf("no step: %s - target %d floor %d (%d,%d) %s", reason, r.abuPracticeTarget, e.floor, e.x, e.y, p.goal)
+					return
+				}
+			} else {
+				break
+			}
+		}
+		t.Logf("native practice %v, %d battles", now.Sub(start), w.battleSeq)
+		if pet.Level < 40 || stats.TrainingPetLevels != 1 || stats.TrainingRouteStarts != 0 {
+			t.Errorf("practice at %d level %d, %+v", e.floor, pet.Level, stats)
+		}
+	})
+}
+
+func TestResidentLedgerTrainingModelRequest(t *testing.T) {
+	w, _, _ := setup(t)
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
+	var e *entity
+	w.Do(func() {
+		w.UseAIDialogue(t.Context())
+		_, actor, _, _ := bagFullResident(t, w)
+		e = actor
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 53, 10000
+		pet.HP = w.petMaxHP(pet)
+		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
+		l, q := trainingOffer(t, w, e, residentBlockNoSpot, ledgerSellJunk)
+		if q == nil {
+			return
+		}
+		l.Wishes = []residentWish{{ID: "collector", Weight: 65}}
+		w.observeResidentWorkLedger(e)
+		w.stepResidentLedgerPlanner(e)
+	})
+	if t.Failed() {
+		return
+	}
+	select {
+	case input := <-model.input:
+		if input.LedgerPlanFacts == nil || input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
+			t.Fatalf("training options %+v", input.Options)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no model request")
+	}
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		w.stepResidentLedgerPlanner(e)
+		s := w.aiActors.workLedgerStats.Model
+		if s.TrainingOffers != 1 || s.TrainingPreparations != 1 || s.TrainingRouteStarts != 0 || e.aiActor.resident.sharedAssist == nil {
+			t.Errorf("expected supply start only: %+v", s)
+		}
+	})
+}

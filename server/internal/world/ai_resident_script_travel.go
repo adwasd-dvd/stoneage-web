@@ -85,6 +85,9 @@ func (w *World) residentScriptApproach(e *entity, target int, routes []activitie
 func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason string) {
 	p, r := e.aiActor, e.aiActor.resident
 	r.nextPetQuest = w.now().Add(time.Minute)
+	if r.script != nil {
+		r.script.blockedAt = w.now()
+	}
 	p.goal = step.Plan + " · " + reason
 	if w.now().Before(r.nextActivityReview) {
 		return
@@ -96,7 +99,7 @@ func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason 
 	r.review = label
 }
 
-func (w *World) tryResidentAlternateEntrance(e *entity, step activities.Step) bool {
+func (w *World) tryResidentAlternateEntrance(e *entity, step activities.Step, beforeSave func()) bool {
 	target := step.Target
 	original, ok := w.game.WarpAt(target.Floor, target.At[0], target.At[1])
 	if !ok || original.Free != "" || original.ToFloor != target.To {
@@ -119,7 +122,7 @@ func (w *World) tryResidentAlternateEntrance(e *entity, step activities.Step) bo
 		r := e.aiActor.resident
 		r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, e.floor, e.x, e.y
 		r.activityDetour = residentActivityDetour{floor: target.Floor, at: target.At, goal: goal}
-		w.walkAIResident(e, goal)
+		w.walkAIResidentWithWarp(e, goal, beforeSave)
 		return true
 	}
 	return false

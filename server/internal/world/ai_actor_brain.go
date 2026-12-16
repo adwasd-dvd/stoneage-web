@@ -141,6 +141,11 @@ type actorObservation struct {
 	ActiveScript  *residentScriptBrief   `json:"activeScript,omitempty"`
 	NearbyScripts []residentScriptBrief  `json:"nearbyScripts,omitempty"`
 	Decision      *residentDecisionFacts `json:"decision,omitempty"`
+	// Ledger is the resident's work ledger (#615), sent only when it is on.
+	Ledger            *residentWorkLedgerBrief     `json:"ledger,omitempty"`
+	LedgerPlanGaps    []residentLedgerPlanGapBrief `json:"ledgerPlanGaps,omitempty"`
+	LedgerPlanFacts   *residentLedgerPlanningFacts `json:"ledgerPlanFacts,omitempty"`
+	LedgerPlanFailure string                       `json:"ledgerPlanFailure,omitempty"`
 }
 
 func (w *World) actorObservation(e *entity) actorObservation {
@@ -181,7 +186,7 @@ func (w *World) actorObservation(e *entity) actorObservation {
 	if i := e.pets.Ride; i >= 0 && e.pets.Pets[i] != nil {
 		o.Mount = fmt.Sprintf("%s（%d 级）", e.pets.Pets[i].Name, e.pets.Pets[i].Level)
 	}
-	o.CanHealAlly = w.recoveryItemSlot(e.inv) >= 0
+	o.CanHealAlly = w.recoveryItemSlot(e) >= 0
 	return o
 }
 
@@ -309,7 +314,7 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 			if stall.count > 0 {
 				w.recordResidentStallReview(p, reason, d)
 				now := w.now()
-				if !stall.ongoing(e, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
+				if !w.residentStallCurrent(e, &stall, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
 					return
 				}
 			}
@@ -355,6 +360,10 @@ func (w *World) askAIActor(ctx context.Context, brain *AIActorBrain, instruction
 	if input.ActiveScript != nil || len(input.NearbyScripts) > 0 {
 		instructions += "\nactiveScript 和 nearbyScripts 给出脚本用途。legacyNotes 来自旧脚本说明，实际资格以本服角色状态和原生任务提示为准。"
 	}
+	return askActorModel(ctx, brain, instructions, input)
+}
+
+func askActorModel(ctx context.Context, brain *AIActorBrain, instructions string, input any) actorDecision {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	raw, _ := json.Marshal(input)
@@ -457,14 +466,34 @@ func (w *World) residentRecoverySlot(e *entity, health, combat bool) int {
 }
 
 func (w *World) residentRecoverySlotFor(e *entity, health, combat bool, missing int) int {
+	return w.recoverySlotForChoice(e, health, combat, missing, "", false)
+}
+
+func (w *World) recoverySlotForChoice(e *entity, health, combat bool, missing int, key string, excludeHP bool) int {
 	best, bestPriority := -1, -1
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		d := w.itemDef(e.inv[slot])
 		if d == nil || d.UseFunc != "ITEM_useRecovery" || (combat && d.Field == 2) || (!combat && d.Field == 1) {
 			continue
 		}
+		// Marlon's bait is also a 5 HP recovery item. Reserve it for the
+		// capture while this resident is on the expedition.
+		if d.ID == 2456 && isResident(e) && e.aiActor.resident.marlon != nil {
+			continue
+		}
+		if key == "" && w.reserveHaroHerb(e, d.ID) {
+			continue
+		}
+		if key != "" && fieldMedicineKey(e.inv[slot], d, health) != key {
+			continue
+		}
 		body := strings.Contains(d.Argument, "体")
 		full := !combat && strings.Contains(d.Argument, "全")
+		// The field executor applies every effect, including HP when
+		// a mixed potion is selected for energy recovery.
+		if excludeHP && (body || full) {
+			continue
+		}
 		if (health && !body && !full) || (!health && ((combat && body) || (!isEnergyRecovery(d) && !full))) {
 			continue
 		}
@@ -560,9 +589,17 @@ func (w *World) residentBattleMagic(e *entity, player *battle.Fighter, target, e
 	return attack
 }
 
-func (w *World) recoveryItemSlot(inv *inventory) int {
+// jaruga/event/event01_1 and add80/eden2/salt/salt86_01 both consume
+// Haro's herb. The latter also replaces a lost 20122 after event 87.
+// Only automatic selection skips it. A manual use or exact medicine
+// choice still follows ITEM_useRecovery.
+func (w *World) reserveHaroHerb(e *entity, id int) bool {
+	return id == 2401 && (e.eventNow(1) || e.eventNow(87) || e.eventDone(87) && !w.hasItem(e, 20122))
+}
+
+func (w *World) recoveryItemSlot(e *entity) int {
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if isBattleRecovery(w.itemDef(inv[i])) {
+		if d := w.itemDef(e.inv[i]); isBattleRecovery(d) && !w.reserveHaroHerb(e, d.ID) {
 			return i
 		}
 	}
@@ -571,7 +608,7 @@ func (w *World) recoveryItemSlot(inv *inventory) int {
 
 func (w *World) companionHealingCommand(e *entity) *battle.Command {
 	p := e.aiActor
-	slot := w.recoveryItemSlot(e.inv)
+	slot := w.recoveryItemSlot(e)
 	if slot < 0 || (p.tactic != "balanced" && p.tactic != "support") || e.party == nil {
 		return nil
 	}

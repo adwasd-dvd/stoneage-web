@@ -87,7 +87,9 @@ func TestPlayerAssistRunsReviewedImportedRoutes(t *testing.T) {
 						t.Error("missing native feather offer")
 						return
 					}
-					if spec.targetFloor == 3300 {
+					if spec.targetFloor == 1100 {
+						e.inv[data.EquipSlots] = w.newItem(w.game.Items[13068])
+					} else if spec.targetFloor == 3300 {
 						e.inv[data.EquipSlots] = w.newItem(offer.good.def)
 					} else {
 						featherPrice = offer.good.price
@@ -181,6 +183,33 @@ func TestPlayerAssistRunsReviewedImportedRoutes(t *testing.T) {
 			})
 			if w.Panics() != 0 {
 				t.Error("route panicked")
+			}
+		})
+	}
+}
+
+func TestLegacyFlightRejectsChangedSource(t *testing.T) {
+	for _, variant := range []string{"wrong row", "different use", "extra step", "different map", "other script"} {
+		t.Run(variant, func(t *testing.T) {
+			code := featherPurchaseSteps("精灵的羽毛")
+			code[14] = []string{"buy", "2", "1"}
+			code = append(code, []string{"waitmap", "1100", "3", "s"}, []string{"end"})
+			p := &activities.Script{ID: "assa-300c71770c6d", Category: "任务", Floor: fishingVillage, Anchor: activities.Point{64, 58}, Code: code}
+			switch variant {
+			case "wrong row":
+				code[14][1] = "9"
+			case "different use":
+				code[16][1] = "other"
+			case "extra step":
+				p.Code = append(code, []string{"buy", "1", "1"})
+			case "different map":
+				code[17][1] = "3400"
+			case "other script":
+				p.ID = "quest"
+			}
+			normalizeLegacyFlight(p)
+			if p.StartFeather != 0 || p.Category != "任务" || strings.HasPrefix(p.Code[14][1], "feather:") {
+				t.Fatal("rewrote changed flight")
 			}
 		})
 	}

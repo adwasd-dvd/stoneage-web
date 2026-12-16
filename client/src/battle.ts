@@ -16,7 +16,7 @@ import { ANIM, findAction, type AnimAction, type Assets } from "./assets.ts";
 import { sfx, setSfx } from "./audio.ts";
 import type { BattleEvent, BattleFighter, InvItem, PetInfo, S2CBattleEnd, S2CBattleJoin, S2CBattleStart, S2CBattleTurn, S2CInventory, S2CPets } from "./proto.gen.ts";
 import { fillDefaults } from "./proto.gen.ts";
-import { battleItems } from "./items.ts";
+import { battleItems, EQUIP_SLOTS } from "./items.ts";
 import { NOT_SUMMED, jointRunner, jointTotals, type JointActor } from "./joint.ts";
 import { captureRunner } from "./capture.ts";
 import { album } from "./album.ts";
@@ -220,6 +220,7 @@ export interface BattleHost {
   sendPet(skill: number, target: number): void; // 宠物的指令（lssproto_B "W|技能|目标"，-1 为什么也不做）
   pets(): S2CPets | null;
   inventory(): S2CInventory;
+  itemLevel(): number;
   chat(text: string, color: string): void;
   auto(): boolean; // 是否开着自动战斗
   aiSettings(): AiSettings; // 战斗设定（ai.ts）
@@ -247,6 +248,7 @@ export class BattleScreen {
   private deadline = 0;          // 本回合倒数结束的时刻
   private selecting = false;     // 选目标中
   private itemMenu = false;      // 道具选单（BattleButtonItem）
+  private itemPage = 0;
   // 上回合按的按钮（battleButtonBak2：攻击 / 捕捉下回合直接选目标、咒术直接开窗口）与宠物选好的技能格（battleWazaTargetBak）。
   // 原版只记在这一场里；这里存进 localStorage（sa.battle.<角色名>），下一场战斗也沿用
   private mem = { lastButton: "attack", petSkill: -1 };
@@ -567,6 +569,20 @@ export class BattleScreen {
         steps.push(this.waitStep(1, () => { a.dir = a.homeDir(); }));
         break;
       }
+      case "equip":
+        // BN changes the appearance when this action plays, including in replays.
+        steps.push(this.waitStep(350, (now) => {
+          if (!e.equipment) return;
+          this.showSkill("装备 " + e.skill, now);
+          a.f.sprite = e.sprite;
+          a.f.fallSprite = e.equipment.fallSprite ?? 0;
+          a.f.ranged = !!e.equipment.ranged;
+          a.f.maxHp = e.maxHp;
+          a.f.maxMp = e.equipment.maxMp ?? 0;
+          a.hp = e.hp;
+          a.mp = e.actorMp;
+        }));
+        break;
       case "vary":
         // 暗月变身：放出效果后换图（变回来时也一样）
         steps.push(this.waitStep(600, (now) => {
@@ -1383,6 +1399,11 @@ export class BattleScreen {
     const p = this.host.pets();
     const info = p?.pets.find((x) => x.slot === p.battle);
     if (!a || a.dead || a.gone || !info) return null;
+    // GMSV char.c sends a battle-only skill list based on current fighter HP.
+    if (a.hp > a.f.maxHp / 2 && info.skills.some(s => s.name === "浴血狂袭")) {
+      const skills = info.skills.map(s => s.name === "浴血狂袭" ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
+      return { a, info: { ...info, skills } };
+    }
     return { a, info };
   }
 
@@ -1522,7 +1543,7 @@ export class BattleScreen {
     if (this.magicItem) this.magicTarget(this.magicItem);
     else if (this.itemPick) this.itemTarget(this.itemPick);
     else if (this.selecting) this.selectTarget();
-    if (this.itemMenu) this.itemList();
+    else if (this.itemMenu) this.itemList();
     if (this.magicMenu) this.magicWindow();
     if (this.petChange) this.petChangeWindow();
   }
@@ -1688,18 +1709,27 @@ export class BattleScreen {
     this.afterPlayer("magic");
   }
 
-  /** 战斗中的道具选单：列出能在战斗中用的回复道具，点一下对自己使用（单人战斗没有其他队友）；右键关闭 */
+  /** 与背包共用三页槽位，按原格号提交。取消选目标时保留当前页。 */
   private itemList() {
     const ui = this.host.ui;
     if (ui.mouse.rightClicked) { this.itemMenu = false; return; }
-    const list = battleItems(this.host.inventory());
+    const first = EQUIP_SLOTS + this.itemPage * 15;
+    const list = battleItems(this.host.inventory()).filter(it => it.slot >= first && it.slot < first + 15 && !(this.pvp && this.itemPage > 0 && it.equip >= 0));
     const w = 4, h = Math.max(2, Math.ceil((list.length * 22 + 50) / 48)), x = 520, y = 120;
     ui.window(x, y, w, h, "bitem-wnd");
-    ui.text(x + 20, y + 16, "使用道具：", FONT.YELLOW);
-    if (list.length === 0) ui.text(x + 20, y + 44, "没有可以使用的道具。", FONT.WHITE);
-    list.slice(0, 10).forEach((it, i) => {
-      const label = it.pile > 1 ? `${it.name} ×${it.pile}` : it.name;
-      if (ui.text(x + 20, y + 44 + i * 22, label, FONT.WHITE, `bitem-${it.slot}`)) {
+    ui.text(x + 20, y + 16, "使用道具", FONT.YELLOW);
+    for (let page = 0; page < 3; page++) {
+      const active = page === this.itemPage;
+      if (ui.text(x + 92 + page * 51, y + 16, "第" + (page + 1) + "页", active ? FONT.AQUA : FONT.WHITE, "bitem-page-" + page)) {
+        this.itemPage = page;
+      }
+    }
+    if (list.length === 0) ui.text(x + 20, y + 44, "本页没有可用的道具。", FONT.WHITE);
+    list.forEach((it, i) => {
+      const label = it.equip >= 0 ? "装备 " + it.name : it.pile > 1 ? `${it.name} ×${it.pile}` : it.name;
+      const locked = it.level > this.host.itemLevel();
+      if (ui.text(x + 20, y + 44 + i * 22, label, locked ? FONT.RED : FONT.WHITE, `bitem-${it.slot}`)) {
+        if (locked) return;
         this.itemMenu = false; this.lastButton = "item";
         if (it.target % 100 === 0) this.submitItem(it.slot, this.me); // 只能对自己：直接送出
         else this.itemPick = it;
@@ -1828,7 +1858,13 @@ export class BattleScreen {
     // 右键：回到技能窗口
     if (ui.mouse.rightClicked) { this.petSkill = -1; this.petSelecting = false; this.petWnd = true; return; }
     if (this.petWnd) this.petWindow(pet.info);
-    else if (this.petSelecting && skill) this.petTarget(skill.target);
+    else if (this.petSelecting && skill) {
+      if (skill.func === "PETSKILL_Combined" && [T_ALLMYSIDE, T_ALLOTHERSIDE, T_ALL].includes(skill.target)) {
+        this.chooseTarget(skill.target, false, (to) => this.sendPet(this.petSkill, to), () => {
+          this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+        });
+      } else this.petTarget(skill.target);
+    }
   }
 
   /** BattleButtonWaza 的技能窗口：MakeWindowDisp(364, 41, 272, 348) 在 800 模式下平移到 (444, 101) */
@@ -1860,6 +1896,13 @@ export class BattleScreen {
 
   /** 宠物技能的选目标：按技能的目标种类决定哪些人可以点（全体类的点任何一个都行）；右键取消在 petMenu 处理 */
   private petTarget(type: number) {
+    // PETSKILL_TARGET_ONE_ROW / ONE_ROW_ALL use the four magic row numbers.
+    if (type === 8 || type === 11) {
+      this.chooseTarget(M_ONE_ROW, false, (row) => this.sendPet(this.petSkill, row), () => {
+        this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+      });
+      return;
+    }
     const ui = this.host.ui, me = this.me, pet = me + 5;
     let wy = 416;
     if (ui.mouse.y > 400) wy = 4;

@@ -156,6 +156,7 @@ function renderLiveMetrics() {
     ...(host ? [host] : []),
     ...(usage ? [usage] : []),
     ...spendFunnelCards(live.spend_funnel),
+    ...workBlockCards(live.work_blocks),
     ...(hasRates ? [
       metricCard("居民走步", displayRate("moves_per_second") + " 步/秒", "所有居民合计，每走一格计一步。"),
       metricCard("居民战斗回合", displayRate("rounds_per_second") + " 回合/秒", "纯居民队伍合计，一场战斗通常有多个回合。"),
@@ -172,6 +173,9 @@ function spendFunnelCards(f) {
   const none = f.model_none || {};
   const lives = (group) => ["life_1", "life_2", "life_3_10", "life_11_plus"]
     .map((key, i) => ["第 1 世", "第 2 世", "第 3–10 世", "11 世以后"][i] + " " + number(group?.[key] || 0)).join(" · ");
+  const blocks = (group) => [["pets_full", "宠物栏满"], ["bag_full", "背包满"], ["budget", "分数或预算不够"],
+    ["cooldown", "冷却中"], ["life_cap", "本世已满"], ["taken", "本世换过"], ["unusable", "用不上"], ["other", "其他"]]
+    .filter(([key]) => group?.[key]).map(([key, label]) => label + " " + number(group[key])).join(" · ") || "无";
   const noneTotal = ["rank_risk", "not_needed", "save", "no_fit", "other"].reduce((t, k) => t + (none[k] || 0), 0);
   return [
     metricCard("行为分兑换", number(f.exchanged || 0) + " 次",
@@ -187,6 +191,43 @@ function spendFunnelCards(f) {
       " · 候选不合适 " + number(none.no_fit || 0) + " · 其他 " + number(none.other || 0)),
     metricCard("按第几世", "兑换 " + number(f.exchanged || 0) + " 次",
       "考虑：" + lives(f.considered_by_life) + "；兑换：" + lives(f.exchanged_by_life)),
+    metricCard("没有候选的原因", number(f.no_candidates || 0) + " 次",
+      "宠物：" + blocks(f.no_candidates_pet) + "；道具：" + blocks(f.no_candidates_item) +
+      "。按离兑换最近的那一条被哪项检查拦下统计。宠物栏满时先寄放闲置宠物：" + number(f.room_queued || 0) +
+      " 次，寄放成功 " + number(f.room_stored || 0) + " · 放弃 " + number(f.room_dropped || 0) +
+      "。预算保底：抬高预算 " + number(f.floor_raised || 0) + " 次，靠保底换到 " + number(f.floor_exchanged || 0) + " 次"),
+  ];
+}
+
+function plannerCards(p) {
+  if (!p) return [];
+  const reporting = p.model_lines === p.lines ? "" : "仅 " + p.model_lines + "/" + p.lines + " 条线路上报调用。";
+  const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
+    reporting + "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
+  const o = p.outcomes;
+  if (!o) return [calls, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
+  return [calls, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+    coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
+    " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
+    " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
+}
+
+// Residents' blocked goals (#615 ledger phase 2): aggregate counts summed over lines.
+function workBlockCards(b) {
+  if (!b) return [];
+  const r = b.by_reason || {};
+  const names = [["no_spot", "没有合适的练级点"], ["pet_weak", "宠物素质不够"], ["gold", "缺钱"], ["item", "缺道具"],
+    ["quest_location", "任务接不上"], ["route", "路线走不通"]];
+  const share = b.switched_share == null ? "—" : Math.round(b.switched_share * 100) + "%";
+  const average = b.average_blocked_minutes == null ? "—" : b.average_blocked_minutes + " 分钟";
+  return [
+    metricCard("居民受阻目标", number(b.blocks || 0) + " 次",
+      names.map(([key, label]) => label + " " + number(r[key] || 0)).join(" · ") + "（台账 " + (b.mode || "—") + "）"),
+    metricCard("受阻后的去向", "改做别的 " + share,
+      "平均受阻 " + average + "（已结束 " + number(b.block_releases || 0) + " 次）· 补缺目标 " + number(b.fillers || 0) +
+      " 个，按时补上 " + number(b.fillers_closed || 0) + " 个"),
+    ...plannerCards(b.planner),
   ];
 }
 
@@ -315,6 +356,17 @@ function signedBehaviorPoints(value) {
   return (value > 0 ? "+" : "−") + (amount === "0" ? "<0.01" : amount);
 }
 
+function residentCareer(actor) {
+  // A live successor can supersede a saved predecessor still awaiting rebirth.
+  const livelihood = actor?.Human ? null : actor?.Livelihood || actor?.aiLivelihood;
+  const pending = livelihood?.reincarnate;
+  const cause = ["末尾淘汰", "负分淘汰"].includes(pending?.cause) ? pending.cause : "";
+  const due = Date.parse(livelihood?.due || "");
+  const status = pending ? [cause, "待投胎"].filter(Boolean).join(" · ")
+    : due > 0 ? "生计观察 · " + stamp(Math.floor(due / 1000)) + "复核" : "正常";
+  return { livelihood, pending: Boolean(pending), observing: !pending && due > 0, status };
+}
+
 function residentTableRow(actor) {
   const map = actor.Map || actor.Floor || null;
   const position = map == null || actor.X == null || actor.Y == null ? map : map + " (" + actor.X + ", " + actor.Y + ")";
@@ -323,16 +375,16 @@ function residentTableRow(actor) {
   const health = actor.HP == null ? null : actor.HP + "/" + actor.MaxHP + " · " + actor.MP + "/" + actor.MaxMP;
   const rate = actor.aiTrainingRate;
   const { total } = residentPointLedger(actor);
-  const livelihood = actor.Livelihood || actor.aiLivelihood;
+  const { livelihood, pending, observing } = residentCareer(actor);
   const generation = Number.isInteger(livelihood?.generation) && livelihood.generation > 0 ? livelihood.generation : null;
   // Compact markers (#525): a negative balance, or a career under 生计观察 (recovery guidance, not a cull).
-  const marks = [total != null && total < 0 ? "负分" : null, Date.parse(livelihood?.due || "") > 0 ? "生计观察" : null]
+  const marks = [total != null && total < 0 ? "负分" : null, observing ? "生计观察" : null]
     .filter(Boolean);
   const totalText = total?.toFixed(1) ?? (actor.Human ? null : "待更新");
   const values = [actor.Name, actor.Level, actor.Trans, generation, rate, total, actor.BehaviorRate, actor.BehaviorChange, actor.Gold,
     map == null ? null : [String(map), actor.X, actor.Y], action || null,
     health == null ? null : [actor.HP, actor.MP], actor.BattlePet || null, actor.aiMount || null];
-  const cells = [actor.Level, actor.Trans, generation == null ? null : "第 " + generation + " 世", rate?.toFixed(1),
+  const cells = [actor.Level, actor.Trans, generation == null ? null : "第 " + generation + " 世" + (pending ? " · 待投胎" : ""), rate?.toFixed(1),
     marks.length && totalText ? totalText + " · " + marks.join(" · ") : totalText,
     signedBehaviorPoints(actor.BehaviorRate),
     actor.BehaviorChange == null && actor.BehaviorRate != null ? "尚无变动" : signedBehaviorPoints(actor.BehaviorChange),
@@ -354,7 +406,35 @@ function compareResidentValues(a, b, direction) {
   return direction * (typeof a === "number" && typeof b === "number" ? a - b : residentCollator.compare(a, b));
 }
 
+function renderActivityPhases(live) {
+  const box = el("activity-phases");
+  if (!box) return;
+  box.replaceChildren();
+  box.hidden = !live;
+  if (!live) return;
+  const phases = live.activity_phases;
+  if (!phases) {
+    box.append(node("span", "暂无完整的在线活动统计"));
+    return;
+  }
+  box.append(node("span", "当前活动 · 每人只计一次，未判定不代表空闲"));
+  const labels = { route: "跑图", battle: "战斗", dialogue: "对话", trading: "交易",
+    supply: "补给护理", waiting: "等待或暂停", script: "执行脚本", unknown: "未判定" };
+  for (const [group, title] of [["humans", "真人"], ["residents", "居民"]]) {
+    const row = node("div", null, "phase-row");
+    row.append(node("strong", title));
+    for (const [key, label] of Object.entries(labels)) {
+      const count = phases[group][key];
+      const cell = node("span", label);
+      cell.append(node("b", count, count ? "occupied" : ""));
+      row.append(cell);
+    }
+    box.append(row);
+  }
+}
+
 function renderGameSaves() {
+  renderActivityPhases(data.game?.live);
   const game = data.game;
   const residents = game?.residents || [];
   const live = game?.live;
@@ -618,6 +698,7 @@ function renderGameHistory() {
   const container = el("game-history");
   if (!container.contains(gameHistory.root)) container.append(gameHistory.root);
   gameHistory.update(actor?.Profile, actor?.History, actor ? "等待游戏服写入履历" : "暂无角色");
+  renderCareerBooks(actor);
   const overview = el("game-history-profile");
   const stats = el("game-history-stats");
   stats.hidden = !actor;
@@ -647,40 +728,16 @@ function renderGameHistory() {
       ["空跑", score.dry ? "是" : "否"],
     ]));
   }
-  if (actor) {
-    const ledger = residentPointLedger(actor);
-    rows.push(actorFields("行为分明细", [
-      ["合计", ledger.total?.toFixed(1) ?? "待更新"],
-      ["过去 5 分钟平均", signedBehaviorPoints(actor.BehaviorRate) + " 分/分钟"],
-      ["最近一次变动", signedBehaviorPoints(actor.BehaviorChange) +
-        (actor.BehaviorChangeAt ? " · " + stamp(actor.BehaviorChangeAt) : "")],
-      ...(ledger.fromDecision ? [["统计时间", "最近一次决策时"]] : []),
-      ["战斗与练级", ledger.train.toFixed(1)],
-      ["互助", number(ledger.aid)],
-      ["交易", number(ledger.trade)],
-      ["里程碑（任务、宠物、合成、知识等）", number(ledger.milestones)],
-      ["兑换支出", ledger.spent ? "−" + number(ledger.spent) : "0"],
-      ...(actor.ScoreBook ? [
-        ["新规则（起步 500）本生涯加分", number(actor.ScoreBook.earned)],
-        ["新规则本生涯扣分", actor.ScoreBook.lost ? "−" + number(actor.ScoreBook.lost) : "0"],
-        ["上次加分", actor.ScoreBook.lastEarn ? stamp(Date.parse(actor.ScoreBook.lastEarn) / 1000) : "—"],
-        ...(actor.ScoreBook.legacy != null ? [["旧分（重置时存档）", number(actor.ScoreBook.legacy)]] : []),
-      ] : []),
-      ...(Object.keys(actor.BehaviorExchanges || {}).length ? [["本生涯兑换次数",
-        Object.entries(actor.BehaviorExchanges).map(([tier, count]) => tier + " × " + count).join("，")]] : []),
-    ]));
-  }
   if (actor?.CashReserve != null) rows.unshift(actorFields("石币预算", [
     ["现金", number(actor.Gold)], ["诊费预留", number(actor.CashReserve)],
     ["未还本金", number(actor.Debt)], ["可支配", number(actor.Spendable)],
   ]));
-  const livelihood = actor?.Livelihood || actor?.aiLivelihood;
+  const { livelihood, status } = residentCareer(actor);
   if (livelihood) {
-    const due = Date.parse(livelihood.due || "");
     rows.unshift(actorFields("居民生涯", [
       ["当前生涯", "第 " + number(livelihood.generation) + " 次"],
       ["本生涯最高行为分", number(livelihood.best)],
-      ["状态", due > 0 ? "生计观察 · " + stamp(Math.floor(due / 1000)) + "复核" : "正常"],
+      ["状态", status],
     ]));
   }
   if (actor) rows.unshift(actorFields("家族与声望", [
@@ -1066,7 +1123,12 @@ function renderLiveActorDetail(actor) {
   const characterGrid = node("div", null, "profile-grid");
   characterGrid.append(...savedCharacterDetails(actor));
   character.append(node("summary", "角色资料"), characterGrid);
-  history.append(historyHead, character, simulationHistory.root);
+  history.append(historyHead);
+  const career = residentCareer(actor);
+  if (career.pending) {
+    history.append(node("p", career.status + "。当前世代尚未结束。未交货、未还款或仍在组队等情况都可能推迟投胎。"));
+  }
+  history.append(character, simulationHistory.root);
   view.replaceChildren(title, grid, history);
   simulationHistory.update(liveArchiveSource + "/" + actor.Profile, actor.History, "暂无履历");
 }

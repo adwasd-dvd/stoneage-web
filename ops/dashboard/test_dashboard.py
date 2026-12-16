@@ -27,6 +27,56 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "saserver-ai.db"
+            keys = ["ai-player:v1:1:a", "ai-player:v1:1:b"]
+            entry = {"kind": "pet", "grade": "B", "at": 88, "id": 32, "price": 60,
+                     "before": 580, "after": 520, "private": "omit"}
+            ledger = {"spent": 60, "counts": {"pet:B": 1}, "entries": [entry],
+                      "score": {"start": 500, "points": 80, "earned": 90, "lost": 10}}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (keys[0], json.dumps({"aiBehaviorLedger": ledger})),
+                    (keys[1], json.dumps({"aiHistory": [{"kind": "行为分兑换", "text": "暂不换"}]}))])
+                db.commit()
+            (root / "unified-world").touch()
+            work = {"interrupted": "待接回", "blocked": [{"reason": "缺道具"}]}
+            residents = [{"Profile": keys[1], "Mount": ""}, {"Profile": keys[0], "Mount": "", "WorkLedger": work}]
+            status = {"updated": int(time.time()), "lines": [{"residents": residents}]}
+            (root / "resident-world.json").write_text(json.dumps(status))
+            other, actor = dashboard.game_world(path)["residents"]
+            self.assertEqual(actor["WorkLedger"], work)
+            self.assertEqual(actor["TotalPoints"], 520)
+            self.assertEqual(actor["ScoreBook"]["start"], 500)
+            self.assertEqual(actor["BehaviorExchanges"], {"pet:B": 1})
+            self.assertEqual(actor["ExchangeReceipts"][0]["after"], 520)
+            self.assertNotIn("private", actor["ExchangeReceipts"][0])
+            self.assertEqual(other["ExchangeReceipts"], [])
+            self.assertNotIn("WorkLedger", other)
+
+    def test_live_spending_never_overlays_an_older_saved_balance(self):
+        saved = {"TotalPoints": 520, "BehaviorSpent": 0, "BehaviorExchanges": {}, "ExchangeReceipts": []}
+        live = {"Mount": "", "BehaviorSpent": 100, "BehaviorExchanges": {"pet:B": 1},
+                "BehaviorScore": {"balance": 420, "earned": 25, "lost": 5}}
+        actor = dashboard.resident_snapshot(saved, live)
+        self.assertEqual((actor["TotalPoints"], actor["BehaviorSpent"], actor["BehaviorExchanges"]), (520, 0, {}))
+        fresh = dashboard.resident_snapshot({}, live)
+        self.assertEqual((fresh["TotalPoints"], fresh["BehaviorSpent"], fresh["BehaviorSource"]), (420, 100, "live"))
+        self.assertEqual(fresh["ScoreBook"]["earned"], 25)
+        self.assertNotIn("ExchangeReceipts", fresh)
+
+    def test_receipts_are_bounded_newest_first_and_distinguish_pet_ids(self):
+        entries = [dict(kind="item", id=12, at=i, price=1, before=10, after=9) for i in range(6)]
+        entries.extend([dict(entries[0], kind="pet", at=6), None, {"kind": "item"}, dict(entries[0], price=10**400)])
+        receipts = dashboard.exchange_receipts({"entries": entries}, {12: "羽毛"})
+        self.assertEqual([r["at"] for r in receipts], [6, 5, 4, 3, 2])
+        self.assertNotIn("name", receipts[0])
+        self.assertEqual(receipts[1]["name"], "羽毛")
+        self.assertEqual(dashboard.exchange_receipts({"entries": "bad"}, {}), [])
+
     def test_model_budget_alert_uses_the_cross_line_total(self):
         # #622 review: two lines at $25 each are $50 a month, over the $40 budget.
         lines = [{"model_usage": {"cost_today_usd": 0.8, "projected_month_usd": 25.0, "usage_spike": False}}
@@ -80,6 +130,15 @@ class DashboardTest(unittest.TestCase):
             with patch.object(dashboard, "game_saves", return_value=saved):
                 game = dashboard.game_world(root / "saserver-ai.db")
                 self.assertEqual(game["live"]["lines"][0]["humans"], 1)
+                self.assertIsNone(game["live"]["activity_phases"])
+                counts = dict.fromkeys(dashboard.PHASE_KEYS, 0)
+                status["lines"][0]["activity_phases"] = {
+                    "humans": dict(counts, route=1), "residents": dict(counts, waiting=1), "private": "secret"}
+                live.write_text(json.dumps(status))
+                game = dashboard.game_world(root / "saserver-ai.db")
+                self.assertNotIn("secret", json.dumps(game))
+                self.assertNotIn("activity_phases", game["live"]["lines"][0])
+                self.assertEqual(game["live"]["activity_phases"]["residents"]["waiting"], 1)
                 self.assertEqual(game["residents"][0]["X"], 20)
                 self.assertEqual(game["residents"][0]["History"], [{"kind": "升级"}])
                 status["updated"] -= 30
@@ -88,14 +147,29 @@ class DashboardTest(unittest.TestCase):
                 self.assertNotIn("live", game)
                 self.assertEqual(game["residents"][0]["X"], 10)
 
+    def test_activity_phases_require_complete_counts(self):
+        zero = dict.fromkeys(dashboard.PHASE_KEYS, 0)
+        phases = {"humans": dict(zero, battle=1, private=99), "residents": zero}
+        line = {"humans": 1, "residents": None, "activity_phases": phases}
+        self.assertEqual(dashboard.activity_phases([line, line]),
+                         {"humans": dict(zero, battle=2), "residents": zero})
+        for invalid in (None, {}, dict(phases, residents={}), dict(phases, humans=None)):
+            self.assertIsNone(dashboard.activity_phases([line, dict(line, activity_phases=invalid)]))
+        for value in (True, -1, 0, 2, "1", 1.0):
+            phases["humans"]["battle"] = value
+            self.assertIsNone(dashboard.activity_phases([line]))
+
     def test_spend_funnel_sums_fixed_keys_across_lines(self):
         lines = [
             {"spend_funnel": {"asked_model": 3, "exchanged": 1, "fallback": True, "free text": 9,
                               "considered": {"total": 5, "rank_risk": 2, "某人": 7},
                               "model_none": {"rank_risk": 1, "other": 1, "raw reply": 4},
-                              "exchanged_by_life": {"life_3_10": 1}}},
+                              "exchanged_by_life": {"life_3_10": 1},
+                              "no_candidates_pet": {"pets_full": 4, "budget": 1, "a name": 3},
+                              "no_candidates_item": {"bag_full": 2, "unusable": True}}},
             {"spend_funnel": {"asked_model": 2, "exchanged": -4, "considered": "bad",
-                              "model_none": {"save": 2}}},
+                              "model_none": {"save": 2}, "no_candidates_pet": {"pets_full": 1},
+                              "no_candidates_item": "bad"}},
             {"humans": 0},
         ]
         funnel = dashboard.spend_funnel(lines)
@@ -107,6 +181,10 @@ class DashboardTest(unittest.TestCase):
                                                 "surplus": 0, "rank_risk": 2})
         self.assertEqual(funnel["model_none"], {"rank_risk": 1, "not_needed": 0, "save": 2, "no_fit": 0, "other": 1})
         self.assertEqual(funnel["exchanged_by_life"]["life_3_10"], 1)
+        self.assertEqual(funnel["no_candidates_pet"], {"pets_full": 5, "bag_full": 0, "budget": 1, "cooldown": 0,
+                                                       "life_cap": 0, "taken": 0, "unusable": 0, "other": 0, "none": 0})
+        self.assertEqual(funnel["no_candidates_item"]["bag_full"], 2)
+        self.assertEqual(funnel["no_candidates_item"]["unusable"], 0)
         self.assertIsNone(dashboard.spend_funnel([{"humans": 1}]))
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -117,6 +195,73 @@ class DashboardTest(unittest.TestCase):
                 game = dashboard.game_world(root / "saserver-ai.db")
             self.assertEqual(game["live"]["spend_funnel"]["exchanged"], 2)
             self.assertNotIn("spend_funnel", game["live"]["lines"][0])
+
+    def test_model_script_outcomes_mixed_versions(self):
+        old = dict(calls=5, dispatched=2, changed=4, completed=3, script_failed=1, private="secret")
+        line = lambda m: {"work_ledger": {"model": m}}
+        self.assertIsNone(dashboard.work_blocks([line({})])["planner"])
+        self.assertIsNone(dashboard.work_blocks([line(old)])["planner"]["outcomes"])
+        row = dict.fromkeys(dashboard.SCRIPT_OUTCOMES, 0)
+        new = dict(old, script_outcomes=dict(row, useful=2, private="secret"))
+        bad = dict(old, script_outcomes=dict(row, useful=True))
+        total = dashboard.work_blocks([line(old), line(new), line(new), line(bad)])["planner"]
+        self.assertEqual(total["calls"], 20)
+        self.assertEqual((total["lines"], total["outcome_lines"]), (4, 2))
+        self.assertEqual(total["outcomes"], dict(row, useful=4))
+        self.assertNotIn("secret", json.dumps(total))
+        self.assertNotIn("script_failed", total)
+        partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
+        self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
+
+    def test_work_blocks_sum_across_lines(self):
+        lines = [
+            {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,
+                             "switched_after_block": 3, "fillers": 1, "fillers_closed": 1,
+                             "blocked_by_reason": {"quest_location": 3, "gold": 1, "某人": 9}}},
+            {"work_ledger": {"mode": "on", "blocks": 0, "block_releases": 1, "blocked_seconds": "bad"}},
+            {"humans": 0},
+        ]
+        total = dashboard.work_blocks(lines)
+        self.assertEqual(total["blocks"], 4)
+        self.assertEqual(total["blocked_seconds"], 1500)
+        self.assertEqual(total["by_reason"], {"no_spot": 0, "pet_weak": 0, "gold": 1, "item": 0,
+                                              "quest_location": 3, "route": 0})
+        self.assertEqual(total["average_blocked_minutes"], round(1500 / 60 / 3, 1))
+        self.assertEqual(total["switched_share"], 0.75)
+        self.assertEqual(total["mode"], "on")
+        self.assertIsNone(dashboard.work_blocks([{"humans": 1}]))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "unified-world").touch()
+            (root / "resident-world.json").write_text(json.dumps({"updated": int(time.time()), "lines": [
+                {"humans": 0, "residents": [], "work_ledger": {"blocks": 2}}]}))
+            with patch.object(dashboard, "game_saves", return_value={"residents": []}):
+                game = dashboard.game_world(root / "saserver-ai.db")
+            self.assertEqual(game["live"]["work_blocks"]["blocks"], 2)
+            self.assertNotIn("work_ledger", game["live"]["lines"][0])
+
+    def test_spend_funnel_block_split_and_room_sum_across_lines(self):
+        lines = [
+            {"spend_funnel": {"no_candidates": 3, "room_queued": 2, "room_stored": 1, "floor_raised": 4, "floor_exchanged": 1,
+                              "no_candidates_pet": {"pets_full": 2, "budget": 1},
+                              "no_candidates_item": {"bag_full": 1, "unusable": 2}}},
+            {"spend_funnel": {"no_candidates": 2, "room_queued": 1, "room_dropped": 1, "floor_raised": 2,
+                              "no_candidates_pet": {"pets_full": 1, "none": 1},
+                              "no_candidates_item": {"budget": 2}}},
+            {"spend_funnel": {"no_candidates": 1, "no_candidates_pet": {"cooldown": 1},
+                              "no_candidates_item": {"taken": 1, "free text": 5}}},
+        ]
+        funnel = dashboard.spend_funnel(lines)
+        self.assertEqual(funnel["no_candidates"], 6)
+        self.assertEqual((funnel["room_queued"], funnel["room_stored"], funnel["room_dropped"]), (3, 1, 1))
+        self.assertEqual((funnel["floor_raised"], funnel["floor_exchanged"]), (6, 1))
+        self.assertEqual(funnel["no_candidates_pet"], {"pets_full": 3, "bag_full": 0, "budget": 1, "cooldown": 1,
+                                                       "life_cap": 0, "taken": 0, "unusable": 0, "other": 0, "none": 1})
+        self.assertEqual(funnel["no_candidates_item"], {"pets_full": 0, "bag_full": 1, "budget": 2, "cooldown": 0,
+                                                        "life_cap": 0, "taken": 1, "unusable": 2, "other": 0, "none": 0})
+        # Each line's reasons add up to that line's no_candidates, and so do the sums.
+        self.assertEqual(sum(funnel["no_candidates_pet"].values()), funnel["no_candidates"])
+        self.assertEqual(sum(funnel["no_candidates_item"].values()), funnel["no_candidates"])
 
     def test_game_financial_interactions_keep_offline_freight_and_filter_event_kinds(self):
         with TemporaryDirectory() as directory:
@@ -407,7 +552,7 @@ class DashboardTest(unittest.TestCase):
                 ])
             forum = dashboard.resident_forum(path, now)
         self.assertTrue(forum["available"])
-        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "交易", "组队", "求助", "闲聊"])
+        self.assertEqual([b["name"] for b in forum["boards"]], ["练级情报", "任务攻略", "交易", "组队", "求助", "闲聊"])
         train = forum["boards"][0]
         self.assertEqual((train["count"], [p["id"] for p in train["posts"]]), (2, [3, 1]))
         first, second = train["posts"]
@@ -427,6 +572,62 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((second["points"], second["score"]), (0, "支持 0，反对 0，本帖不计分"))
         self.assertEqual(forum["totals"], {"posts": 2, "adopted": 2, "good": 1, "poor": 0, "fail": 1})
         self.assertTrue(all(b["count"] == 0 for b in forum["boards"][1:]))
+
+    def test_resident_forum_shows_event_posts(self):
+        now = 1_800_000_000
+        stall = {"v": 1, "id": 7, "line": 1, "board": "trade", "author": "ai-player:v1:1:reef", "authorName": "礁芽·AI",
+                 "created": now - 600, "event": {"kind": "stall", "floor": 2000, "floorName": "渔村", "x": 50, "y": 60,
+                                                 "level": 21, "until": now - 500, "items": [
+                                                     {"name": "石斧", "price": 120}, {"name": "乌力", "price": 300, "pet": True},
+                                                     "bad", {"price": 1}]}}
+        team = {"v": 1, "id": 8, "line": 1, "board": "team", "authorName": "甲", "created": now - 60,
+                "event": {"kind": "pair", "floorName": "渔村外", "x": 1, "y": 2, "level": 20, "levelMin": 19,
+                          "levelMax": 20, "party": 2, "until": "never"}}
+        odd = {"id": 9, "board": "help", "created": now, "event": {"kind": ["x"], "target": "<b>", "items": {"a": 1}}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "saserver-ai.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                for key, post in (("trade:000", stall), ("team:000", team), ("help:000", odd)):
+                    db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:" + key, json.dumps(post, ensure_ascii=False)))
+            forum = dashboard.resident_forum(path, now)
+        boards = {board["id"]: board for board in forum["boards"]}
+        trade, = boards["trade"]["posts"]
+        self.assertEqual((trade["title"], trade["stale"], trade["event"], trade["summary"]),
+                         ("渔村 (50,60) · 摆摊出售", True, True, ""))
+        self.assertEqual(trade["facts"], ["发帖时 Lv21", "石斧 120 石币", "宠物 乌力 300 石币"])
+        pair, = boards["team"]["posts"]
+        self.assertEqual((pair["title"], pair["facts"], pair["stale"]),
+                         ("渔村外 (1,2) · 组成 2 人练级队", ["发帖时 Lv20", "队员 Lv19–20"], False))
+        self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
+        self.assertNotIn("ai-player:", json.dumps(forum))
+
+    def test_resident_forum_experience_is_anonymous_and_versioned(self):
+        now = 1_800_000_000
+        post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
+                "adoptions": [{"readerName": "private-reader"}], "succeeded": 1,
+                "experience": {"itemName": "精灵羽毛", "floorName": "渔村", "shopFloorName": "渔村",
+                               "minCost": 7500, "maxCost": 7500,
+                               "key": {"version": 1, "revision": "a" * 64, "program": "route-feather",
+                                       "step": 3, "levelBand": 3, "count": 1}}}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:experience:001", json.dumps(post)))
+            forum = dashboard.resident_forum(path, now)
+        guide, = next(board["posts"] for board in forum["boards"] if board["id"] == "experience")
+        self.assertEqual(guide["author"], "匿名居民")
+        self.assertEqual(guide["experienceStatus"], "单次实绩，待独立复验")
+        self.assertIn("实测花费 7,500–7,500 石币", guide["facts"])
+        self.assertNotIn("private-", json.dumps(guide))
+        post["succeeded"], post["experience"]["reliable"] = 2, True
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "两名以上居民独立验证")
+        post["failed"] = 2
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "多次复验失败")
+        self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
+        post["experience"]["key"]["version"] = 0
+        self.assertTrue(dashboard.bbs_view(post, now)["stale"])
 
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000
@@ -581,6 +782,29 @@ class DashboardTest(unittest.TestCase):
 
 
 class ResidentStoryTest(unittest.TestCase):
+    def test_cooperation_matches_exact_milestones_without_peer_or_private_text(self):
+        events = [{"at": 1, "kind": "组队", "text": "响应第 1 级召集并在渔村入队"},
+                  {"at": 2, "kind": "私信", "text": "响应玩家邀请，加入练级队"},
+                  {"at": 3, "kind": "陪玩", "text": "陪真人玩满 30 分钟 · 行为分 +20"},
+                  {"at": 4, "kind": "组队", "text": "响应玩家邀请，加入练级队", "peer": "private"},
+                  {"at": 5, "kind": "学习", "text": "跟随真人走过原生公共路线，获胜并得到经验后记入共用路线"},
+                  {"at": 6, "kind": "陪练生成", "text": "为 Lv.12 真人召集临时生成，用完收回"},
+                  {"at": 7, "kind": "陪练回队", "text": "原真人在等待期内再次召集，同一陪练回来会合"}]
+        data = dashboard.resident_story(events)["cooperation"]
+        self.assertEqual(data["counts"], dict(joined=1, learned=1, created=1, returned=1))
+        self.assertEqual(data["recent"][-1], {"at": 4, "action": "joined"})
+        self.assertNotIn("private", json.dumps(data))
+        many = dashboard.resident_story([dict(events[3], at=i) for i in range(18)])["cooperation"]
+        self.assertEqual(many["counts"], {"joined": 18})
+        self.assertEqual([e["at"] for e in many["recent"]], list(range(17, 7, -1)))
+
+    def test_human_interactions_exposes_only_daily_totals(self):
+        score = {"day": "2026-12-13", "peers": {"human:3": 5, "human:9": 2, "human:0": 7,
+                 "human:19": True, "human:90": -1, "human:private": 3, "ai-player:v1:x": 98}}
+        self.assertEqual(dashboard.human_interactions(score),
+                         {"day": "2026-12-13", "characters": 2, "events": 7})
+        self.assertIsNone(dashboard.human_interactions({}))
+
     def test_rebirth_drops_curve_at_rebirth_time(self):
         events = [
             {"at": 100, "kind": "存档基线", "text": "开始记录履历 · Lv.101 · 0 转 · 原存档宠物：甲"},
@@ -610,15 +834,20 @@ class RosterColumnsTest(unittest.TestCase):
             self.skipTest("node unavailable")
         source = (here / "app.js").read_text()
         pieces = [re.search(r"\nfunction %s\(.*?\n}\n" % name, source, re.S).group(0)
-                  for name in ("residentPointLedger", "signedBehaviorPoints", "residentTableRow")]
-        script = "const activityLabels = {};\n" + "".join(pieces) + """
+                  for name in ("residentPointLedger", "signedBehaviorPoints", "residentCareer", "residentTableRow")]
+        script = "const activityLabels = {}, stamp = () => '时间';\n" + "".join(pieces) + """
 const rows = [
   {Name: "a", TotalPoints: -3, aiLivelihood: {generation: 3, due: "2026-01-01T00:00:00Z"}},
   {Name: "b", TotalPoints: 520, aiLivelihood: {generation: 1}},
   {Name: "c", Human: true},
   {Name: "d", TotalPoints: 640, aiLivelihood: {generation: 2, due: "2026-01-01T00:00:00Z"}},
-].map(residentTableRow);
-console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.cells}))));
+  {aiLivelihood: {generation: 1, reincarnate: {cause: "末尾淘汰", lastWords: "secret"}}},
+  {Livelihood: {generation: 2}, aiLivelihood: {generation: 1, reincarnate: {cause: "末尾淘汰"}}},
+  {Human: true, aiLivelihood: {generation: 1, reincarnate: {cause: "末尾淘汰"}}},
+  {Livelihood: {generation: 2, due: "2026-01-01T00:00:00Z", reincarnate: {cause: "负分淘汰"}}},
+  {Livelihood: {generation: 3, reincarnate: {cause: "secret"}}},
+].map(actor => ({...residentTableRow(actor), status: residentCareer(actor).status}));
+console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.cells, status: row.status}))));
 """
         out = json.loads(subprocess.check_output([node, "-e", script], text=True))
         columns = head.count("<th ")
@@ -632,6 +861,15 @@ console.log(JSON.stringify(rows.map((row) => ({values: row.values, cells: row.ce
         self.assertIsNone(out[2]["values"][3])
         # A positive balance can still be under 生计观察; no cull wording, no 负分.
         self.assertEqual(out[3]["cells"][4], "640.0 · 生计观察")
+        self.assertEqual(out[3]["status"], "生计观察 · 时间复核")
+        self.assertEqual(out[4]["cells"][2], "第 1 世 · 待投胎")
+        self.assertEqual(out[4]["status"], "末尾淘汰 · 待投胎")
+        self.assertEqual(out[5]["cells"][2], "第 2 世")
+        self.assertEqual(out[5]["status"], "正常")
+        self.assertIsNone(out[6]["cells"][2])
+        self.assertEqual(out[7]["status"], "负分淘汰 · 待投胎")
+        self.assertNotIn("生计观察", out[7]["cells"][4])
+        self.assertEqual(out[8]["status"], "待投胎")
 
 
 if __name__ == "__main__":

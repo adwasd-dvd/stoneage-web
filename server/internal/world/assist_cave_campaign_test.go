@@ -86,7 +86,7 @@ func TestPlayerCaveCampaignCompletesNativeSubflows(t *testing.T) {
 		e.char.HP = -1
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
-	play := func(untilFirstCave bool) {
+	play := func(stopEvent int) {
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: caveCampaignID, ConfirmTicket: true})
 		w.Do(func() {
 			e := w.players[id]
@@ -96,7 +96,7 @@ func TestPlayerCaveCampaignCompletesNativeSubflows(t *testing.T) {
 			var task *playerAssistTask
 			for range 30000 {
 				now = now.Add(time.Second)
-				if e.assistTask == nil || e.assistTask.state != "running" || untilFirstCave && e.eventDone(42) {
+				if e.assistTask == nil || e.assistTask.state != "running" || stopEvent != 0 && e.eventDone(stopEvent) {
 					break
 				}
 				task = e.assistTask
@@ -117,7 +117,7 @@ func TestPlayerCaveCampaignCompletesNativeSubflows(t *testing.T) {
 				}
 				w.tickPlayerAssistTasks()
 			}
-			if untilFirstCave && e.eventDone(42) || !untilFirstCave && task != nil && task.state == "done" {
+			if stopEvent != 0 && e.eventDone(stopEvent) || stopEvent == 0 && task != nil && task.state == "done" {
 				return
 			}
 			state, detail := "", ""
@@ -128,7 +128,7 @@ func TestPlayerCaveCampaignCompletesNativeSubflows(t *testing.T) {
 				e.floor, e.x, e.y, e.char.HP, state, detail, e.char.NowEvents, e.char.EndEvents)
 		})
 	}
-	play(true)
+	play(42)
 	if t.Failed() {
 		return
 	}
@@ -136,7 +136,16 @@ func TestPlayerCaveCampaignCompletesNativeSubflows(t *testing.T) {
 	if entry := campaignEntry(); entry.Reason != "" || !slices.Contains(entry.Steps, "玄黄洞窟（已完成）") {
 		t.Fatalf("completed native step is not resumable: %+v", entry)
 	}
-	play(false)
+	play(caveCampaignPlans[2].Event)
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	want := []string{"玄黄洞窟（已完成）", "琉璃洞窟（已完成）", "深红洞窟（已完成）", "碧青洞窟"}
+	if entry := campaignEntry(); entry.Reason != "" || !slices.Equal(entry.Steps, want) {
+		t.Fatalf("only the water cave should remain: %+v", entry)
+	}
+	play(0)
 	w.Do(func() {
 		e := w.players[id]
 		for _, plan := range caveCampaignPlans {

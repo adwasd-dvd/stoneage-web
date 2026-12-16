@@ -280,7 +280,7 @@ func (b *Battle) transformLimit(f *Fighter, c Command) Command {
 func (b *Battle) transformTick(f *Fighter, ev *[]Event) {
 	if f.fox > 0 && b.Turn-f.fox > 2 {
 		f.fox, f.Sprite = 0, f.foxSave
-		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+		f.Atk, f.Def, f.Quick = f.modifiedAttack(), f.modifiedDefense(), f.modifiedQuick()
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: Vary, Target: -1, Guardian: -1, Sprite: f.Sprite, HP: f.HP, Status: f.Status()})
 	}
 	if f.Player && f.Pig > 0 {
@@ -299,7 +299,7 @@ func (b *Battle) firekill(f *Fighter, c Command, ev *[]Event) {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: None, Target: -1, HP: f.HP, Status: f.Status(), Guardian: -1})
 		return
 	}
-	f.Atk = f.FixAtk * 8 / 10
+	f.Atk = f.modifiedAttack() * 8 / 10
 	first := len(*ev)
 	e, _ := b.attackOnce(f, t, attackOpts{name: c.Skill.Name, noCounter: true, noBarrier: true, encloseHit: true}, false)
 	*ev = append(*ev, e)

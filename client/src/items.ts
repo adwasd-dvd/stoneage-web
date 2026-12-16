@@ -23,6 +23,13 @@ const MIX = { MERGE: 1, COOK: 2, ALCHEMIST: 9, INSLAY: 10, FIX: 11 };
 const MIX_LABEL: Record<number, string> = { 1: "合成", 2: "料理", 9: "精炼", 10: "精工", 11: "修复" };
 // 技能编号（pet_skillinfo.h）→ 标记种类
 const MIX_SKILL: Record<number, number> = { 200: MIX.MERGE, 201: MIX.COOK, 202: MIX.ALCHEMIST, 572: MIX.INSLAY, 540: MIX.FIX, 664: MIX.FIX };
+function mixKind(skill: PetSkill): number | undefined {
+  const kind = MIX_SKILL[skill.id];
+  // 8.5 also uses 664 for repair. In this pack it is a battle attack.
+  if (kind === MIX.FIX && (skill.field === 1 || (skill.func && skill.func !== "PETSKILL_Fixitem"))) return undefined;
+  return kind;
+}
+
 const ITEM_FLAG = { MIX: 2, COOKING: 4, METAL: 8, JEWEL: 16, FIX: 32 };
 
 // 拼图（_ITEM_JIGSAW，menu.cpp SetJigsaw / CheckJigsaw，原版是状态窗口的第 4 页）：双击底板打开（没拼满的小底板或大底板），
@@ -99,6 +106,7 @@ export class ItemWindow {
   inv: S2CInventory = { t: "Inventory", gold: 0, items: [] };
   private wndNo = 0;     // itemWndNo：0 道具、1 咒术、2 选对象
   private jujutu = -1;   // jujutuNo：选好要对别人用的咒术（装备位）
+  private pendingItem?: InvItem;
   private itemNo = -1;   // itemNo：选好要对别人用的道具（道具栏格位）
   // 丢石币（itemWndDropGold / Inc / Cnt）：按住 + / − 时每帧加减 inc，每 30 帧 inc ×5（1 起，最多 10000）
   private dropGold = 0;
@@ -192,11 +200,11 @@ export class ItemWindow {
    * 全体类的在地图上没有反应。目标栏 100 以上表示可以对倒下的人用（%100 才是种类）。
    */
   private useItem(it: InvItem) {
-    if (it.field === 1) return;
+    if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;
     if (it.image >= 25150 && it.image <= 25240) { this.useJigsaw(it); return; }
     const t = it.target % 100;
     if (t === 0) this.host.use(it.slot, 0);
-    else if (t === 1) { this.itemNo = it.slot; this.jujutu = -1; this.wndNo = 2; }
+    else if (t === 1) { this.pendingItem = it; this.itemNo = it.slot; this.jujutu = -1; this.wndNo = 2; }
   }
 
   item(slot: number): InvItem | undefined { return this.inv.items.find((i) => i.slot === slot); }
@@ -319,7 +327,7 @@ export class ItemWindow {
   // ---------------- 加工 / 料理 / 精炼 / 精工 / 修复 ----------------
 
   private hasSkill(...ids: number[]): boolean {
-    return this.host.petList().some((p) => p.skills.some((s) => ids.includes(s.id))); // CheckPetSkill：任何一只宠物有就行
+    return this.host.petList().some((p) => p.skills.some((s) => ids.includes(s.id) && mixKind(s) !== undefined)); // CheckPetSkill：任何一只宠物有就行
   }
 
   /** 右键标记 / 取消（menu.cpp MOUSE_RIGHT_CRICK 的 mixFlag 处理） */
@@ -352,7 +360,7 @@ export class ItemWindow {
    * 宠物窗口技能页点了地图技能：同种的标记有 2 个以上就开始合成，回传 true；否则回传 false（由宠物窗口打开道具窗口）。
    */
   startMix(pet: PetInfo, sk: PetSkill): boolean {
-    const kind = MIX_SKILL[sk.id];
+    const kind = mixKind(sk);
     if (kind === undefined || this.anim) return false;
     const slots = [...this.mix.entries()].filter(([, f]) => f === kind).map(([s]) => s).sort((a, b) => a - b);
     if (slots.length < 2) return false;
@@ -509,7 +517,11 @@ export class ItemWindow {
       if (!ui.text(x + 25, r.y, r.name, FONT.WHITE, `select-${r.target}`)) return;
       if (this.itemNo >= 0) {
         // 道具：送出后关掉选对象的窗口，回到道具窗口（lssproto_ID_send）
-        this.host.use(this.itemNo, r.target);
+        const current = this.item(this.itemNo);
+        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.necklaceId === this.pendingItem.necklaceId && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
+          this.host.use(this.itemNo, r.target);
+        }
+        this.pendingItem = undefined;
         this.itemNo = -1; this.wndNo = 0;
         return;
       }
@@ -629,12 +641,13 @@ export class ItemWindow {
       ui.text(wx + 244, wy + 355 + 24, "…", FONT.YELLOW);
     }
     if (pe >= 0) ui.bottomLine = this.petPage ? "双击装到宠物身上，也可以拖到宠物的装备栏。" : "双击切到宠物装备栏。";
+    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";
     else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";
   }
 }
 
-/** 战斗中可以用的道具（回复类、不是地图专用） */
+/** 战斗中可以用的道具（可用道具或可穿戴装备，排除地图专用） */
 export function battleItems(inv: S2CInventory): InvItem[] {
-  return inv.items.filter((i) => i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2);
+  return inv.items.filter((i) => i.slot >= EQUIP_SLOTS && (i.usable || i.equip >= 0) && i.field !== 2);
 }
 

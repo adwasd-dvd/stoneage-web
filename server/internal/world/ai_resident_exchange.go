@@ -14,7 +14,7 @@ import (
 // upgrade and the recipient cannot afford normal shopping.
 func (w *World) stepResidentGearExchange(e *entity) bool {
 	r, now := e.aiActor.resident, w.now()
-	if e.floor != r.circuit.villageFloor || e.party != nil || e.fs&fsTrade == 0 || now.Before(r.nextGearExchange) {
+	if activeWalkGear(e).item != nil || e.floor != r.circuit.villageFloor || e.party != nil || e.fs&fsTrade == 0 || now.Before(r.nextGearExchange) {
 		return false
 	}
 	r.nextGearExchange = now.Add(2 * time.Minute)
@@ -22,7 +22,7 @@ func (w *World) stepResidentGearExchange(e *entity) bool {
 	var offer, counter int
 	for _, other := range w.floors[e.floor] {
 		if other == e || other.aiActor == nil || other.aiActor.resident == nil || other.party != nil ||
-			other.busy() || other.hidden() || other.fs&fsTrade == 0 || chebyshev(e, other) > 1 ||
+			other.busy() || activeWalkGear(other).item != nil || other.hidden() || other.fs&fsTrade == 0 || chebyshev(e, other) > 1 ||
 			peer != nil && other.id >= peer.id {
 			continue
 		}

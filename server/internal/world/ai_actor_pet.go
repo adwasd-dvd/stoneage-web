@@ -74,7 +74,7 @@ func (w *World) syncAIActorPet(e *entity) {
 	}
 	pet := e.pets.Pets[e.pets.Battle]
 	o := p.petFollower
-	if o != nil && o.floor == e.floor && o.sprite == pet.Sprite && o.name == pet.displayName() && o.level == pet.Level {
+	if o != nil && o.floor == e.floor && o.sprite == w.petSprite(pet) && o.name == pet.displayName() && o.level == pet.Level {
 		return
 	}
 	w.removeAIActorPet(e)
@@ -85,7 +85,7 @@ func (w *World) syncAIActorPet(e *entity) {
 			continue
 		}
 		w.groundSeq++
-		o = &entity{id: groundIDBase + w.groundSeq, kind: "pet", name: pet.displayName(), sprite: pet.Sprite,
+		o = &entity{id: groundIDBase + w.groundSeq, kind: "pet", name: pet.displayName(), sprite: w.petSprite(pet),
 			level: pet.Level, floor: e.floor, x: x, y: y, dir: e.dir}
 		p.petFollower = o
 		w.addToFloor(o)
@@ -122,7 +122,7 @@ func (w *World) initializeAIActorPetCare(profile *aiActorProfile, bag *petBag, w
 	if withMount && bag.Battle >= 0 && w.game.Ride != nil && w.game.Battle != nil {
 		var chosen *Pet
 		for i, p := range bag.Pets {
-			if i != bag.Battle && p != nil && !p.Away && p.Trans == 0 && w.mountSprite(e, p.Sprite) != 0 {
+			if i != bag.Battle && p != nil && !p.Away && p.Trans == 0 && w.mountSprite(e, w.petSprite(p)) != 0 {
 				chosen = p
 				break
 			}
@@ -205,7 +205,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 	}
 	if e.pets.Battle >= 0 {
 		for i, pet := range e.pets.Pets {
-			if i == current || i == e.pets.Battle || !canRide(pet) {
+			if i == current || i == e.pets.Battle || doctorRecruit(e, pet) || !canRide(pet) {
 				continue
 			}
 			value := pet.Dex

@@ -136,3 +136,38 @@ func TestProfessionPhysicalMagicAppliesAntiMagicGear(t *testing.T) {
 		t.Fatalf("through: plain %d, reduced %d, want about %d", plain.Damage, reduced.Damage, want)
 	}
 }
+
+// At rank 10, THROUGH scales the already truncated power by 90% and 70%.
+// Replay the physical rolls separately to keep both rounding steps observable.
+func TestProfessionThroughAntiMagicPerTarget(t *testing.T) {
+	for _, gear := range [][2]int{{0, 0}, {35, 50}} {
+		b, rolls := New(rnd(11)), New(rnd(11))
+		a := &Fighter{Slot: 0, Level: 1, Player: true, HP: 100, Atk: 500, Luck: 101}
+		b.Add(a)
+		var want [2]int
+		for i, slot := range []int{15, 10} {
+			d := &Fighter{Slot: slot, Level: 1, Player: true, HP: 5000, guard: true}
+			d.Suit.MagicReduction = gear[i]
+			b.Add(d)
+			rolls.randi(1, 100)   // magic avoidance
+			rolls.randi(1, 10000) // critical hit, guaranteed for this seed
+			raw := rolls.criDamage(a, d)
+			keep, rate := 100-gear[i], 90-20*i
+			want[i] = (raw * keep / 100) * rate / 100
+			if gear[i] != 0 && want[i] == (raw * rate / 100) * keep / 100 {
+				t.Fatalf("slot %d: raw damage %d does not distinguish reduction order", slot, raw)
+			}
+		}
+		var events []Event
+		b.useProfessionSkill(a, Command{Target: 10, ProfessionSkill: &data.ProfessionSkill{ID: 39}, ProfessionRank: 10}, &events)
+		if len(events) != 2 {
+			t.Fatalf("gear %v: got %d impacts", gear, len(events))
+		}
+		for i, slot := range []int{15, 10} {
+			e := events[i]
+			if e.Target != slot || e.Result != MagicDamage || e.Damage != want[i] || b.F[slot].HP != 5000-want[i] {
+				t.Errorf("gear %v slot %d: want %d damage, got %+v", gear, slot, want[i], e)
+			}
+		}
+	}
+}

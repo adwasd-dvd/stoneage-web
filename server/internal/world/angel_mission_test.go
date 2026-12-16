@@ -420,10 +420,11 @@ func collectAngelEarthTeeth(t *testing.T, w *World, heroID int, client *fakeClie
 func handInAngelTrophy(t *testing.T, w *World, heroID int, npc *entity, client *fakeClient) {
 	t.Helper()
 	confirmAngelDialogue(t, w, heroID, npc, client, seqExAccMain)
-	if win, _ := find[*proto.NpcWindow](client.take()); win == nil || win.Seq != seqExAccThankNew {
+	win, _ := find[*proto.NpcWindow](client.take())
+	if win == nil || win.Buttons != BtnOK {
 		t.Fatalf("NPC %s did not open the settlement confirmation: %+v", npc.name, win)
 	}
-	w.NpcWindowReply(heroID, npc.id, seqExAccThankNew, BtnOK, "")
+	w.NpcWindowReply(heroID, npc.id, win.Seq, BtnOK, "")
 }
 
 func confirmAngelDialogue(t *testing.T, w *World, heroID int, npc *entity, client *fakeClient, sequence int) {
@@ -431,11 +432,15 @@ func confirmAngelDialogue(t *testing.T, w *World, heroID int, npc *entity, clien
 	w.Talk(heroID, npc.id)
 	for range 8 {
 		win, _ := find[*proto.NpcWindow](client.take())
-		if win == nil || win.Seq != sequence {
+		valid := false
+		exChar(w, heroID, func(e *entity) {
+			valid = win != nil && e.window != nil && e.window.seq == sequence && e.window.clientSeq() == win.Seq
+		})
+		if !valid {
 			t.Fatalf("NPC %s did not open dialogue %d: %+v", npc.name, sequence, win)
 		}
 		if win.Buttons&BtnYes != 0 {
-			w.NpcWindowReply(heroID, npc.id, sequence, BtnYes, "")
+			w.NpcWindowReply(heroID, npc.id, win.Seq, BtnYes, "")
 			if sequence == seqExReqMain {
 				if ack, _ := find[*proto.NpcWindow](client.take()); ack != nil && ack.Buttons&BtnOK != 0 {
 					w.NpcWindowReply(heroID, npc.id, ack.Seq, BtnOK, "")
@@ -443,7 +448,7 @@ func confirmAngelDialogue(t *testing.T, w *World, heroID int, npc *entity, clien
 			}
 			return
 		}
-		w.NpcWindowReply(heroID, npc.id, sequence, BtnNext, "")
+		w.NpcWindowReply(heroID, npc.id, win.Seq, BtnNext, "")
 	}
 	t.Fatalf("NPC %s never reached the confirmation page", npc.name)
 }
@@ -740,6 +745,29 @@ func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
 	briefing, _ := find[*proto.ChatMsg](angelClient.take())
 	if briefing == nil || !strings.Contains(briefing.Text, missions[2].Detail) {
 		t.Fatalf("expected the angel's own token to present the assigned mission: %+v", briefing)
+	}
+	// A counterpart token cannot bypass admission or carry an active visit out.
+	for _, inside := range []int{int(hero.ID), id} {
+		w.Do(func() {
+			visitor := w.players[inside]
+			w.placeOnFloor(visitor, ticketFloor, 143, 134, 2)
+			visitor.ticketStart = w.now().Unix()
+			visitor.ticketEnd = visitor.ticketStart + 180
+		})
+		angelClient.take()
+		w.ItemUse(id, len(bag)-1, 0)
+		msg, ok := find[*proto.ChatMsg](angelClient.take())
+		if !ok || !strings.Contains(msg.Text, "无法传送") {
+			t.Fatal("missing timed map refusal")
+		}
+		w.Do(func() {
+			visitor := w.players[inside]
+			a := w.players[id]
+			if (a.floor == ticketFloor) != (inside == id) || visitor.ticketEnd != visitor.ticketStart+180 || a.inv[len(bag)-1] == nil || a.inv[len(bag)-1].AngelMissionID != m.ID {
+				t.Error("token crossed the ticket boundary or changed the visit")
+			}
+			w.placeOnFloor(visitor, h.Floor, h.X, h.Y, 2)
+		})
 	}
 	w.Do(func() {
 		angelEntity, heroEntity := w.players[id], w.players[int(hero.ID)]

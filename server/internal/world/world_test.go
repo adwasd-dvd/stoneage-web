@@ -50,6 +50,11 @@ var gameOnce struct {
 
 func setup(t *testing.T) (*World, store.Store, *data.Game) {
 	t.Helper()
+	return setupWithGame(t, testWorldGame(t))
+}
+
+func testWorldGame(t *testing.T) *data.Game {
+	t.Helper()
 	dir := os.Getenv("STONEAGE_TEST_DATA")
 	if dir == "" {
 		dir = "../../../gamedata"
@@ -61,15 +66,20 @@ func setup(t *testing.T) (*World, store.Store, *data.Game) {
 	if gameOnce.err != nil {
 		t.Fatal(gameOnce.err)
 	}
+	return gameOnce.g
+}
+
+func setupWithGame(t *testing.T, g *data.Game) (*World, store.Store, *data.Game) {
+	t.Helper()
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "w.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := New(gameOnce.g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	w := New(g, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	go w.Run(ctx)
 	t.Cleanup(func() { cancel(); db.Close() })
-	return w, db, gameOnce.g
+	return w, db, g
 }
 
 func newChar(t *testing.T, db store.Store, name string, floor, x, y int) store.Character {

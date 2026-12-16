@@ -55,6 +55,9 @@ func (m *residentTradeMerit) settled(receipt string, direction bool, now time.Ti
 }
 
 func aiTradePartners(player, actor *entity) bool {
+	if activeWalkGear(player).item != nil || activeWalkGear(actor).item != nil {
+		return false
+	}
 	if p := actor.aiActor; p.owner != nil {
 		return p.owner == player && player.isLeader() && actor.party == player.party
 	}
@@ -76,6 +79,9 @@ func (w *World) requestCompanionTrade(player *entity) {
 
 func (w *World) aiTradeItem(e *entity, slot int) *data.ItemDef {
 	if slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
+		return nil
+	}
+	if isResident(e) && (reservedZooItem(e, e.inv[slot].ID) || mailHandIn(e.inv[slot].ID) || rexReserved(e.inv[slot].ID) || garunaReserved(e, e.inv[slot])) {
 		return nil
 	}
 	d := w.itemDef(e.inv[slot])
@@ -290,7 +296,7 @@ func (w *World) persistAITrade(player, actor *tradeSide, playerInv, actorInv *in
 	}
 	receipt := ""
 	if offer := t.aiPet; offer != nil {
-		useful = fmt.Sprintf(" · 出售试养宠物「%s」Lv.%d", offer.pet.displayName(), offer.pet.Level)
+		useful = fmt.Sprintf(" · 出售闲置宠物「%s」Lv.%d", offer.pet.displayName(), offer.pet.Level)
 		if state.TradeMerit != nil && w.aiActors.adaptiveTraining {
 			receipt = fmt.Sprintf("pet:%d/%v", offer.pet.TempNo, offer.pet.Born)
 			tradePoints = state.TradeMerit.settled(receipt, true, w.now())

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -135,7 +136,10 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 			r.nextCharmCare = w.now().Add(3 * time.Minute)
 		}
 	case careSupply:
-		if result.State != assistTaskCompleted {
+		if result.State == assistTaskCompleted && run.afterSupply != nil {
+			run.afterSupply.until = w.now().Add(30 * time.Second)
+			r.afterSupply = run.afterSupply
+		} else if result.State != assistTaskCompleted {
 			r.nextSupplyRetry = w.now().Add(2 * time.Minute)
 			if s := task.care.supply; s != nil && s.onFail != nil {
 				s.onFail(w, e, result.Detail)
@@ -149,22 +153,43 @@ func (w *World) stepResidentCare(e *entity, run *residentSharedAssist) bool {
 	return used
 }
 
+// Check readiness before reserving a trial as well as before starting the run.
+func (r *aiResident) canStartSupply(now time.Time) bool {
+	return r.sharedAssist == nil && !now.Before(r.nextSupplyRetry)
+}
+
 // holdResidentSupply runs the shared resupply script (supply_scripts.go) for
 // an order the resident's planner decided. onBought follows each purchase
 // and onFail a run that did not finish, after the resident's own notes.
 func (w *World) holdResidentSupply(e *entity, lines []supplyLine, goal string,
-	onBought func(w *World, e *entity, line supplyLine, spent int), onFail func(w *World, e *entity, detail string)) bool {
+	onBought func(w *World, e *entity, line supplyLine, spent int), onFail func(w *World, e *entity, detail string), source ...*activities.Script) bool {
 	r, now := e.aiActor.resident, w.now()
-	if r.sharedAssist != nil || len(lines) == 0 || now.Before(r.nextSupplyRetry) {
+	if len(lines) == 0 || !r.canStartSupply(now) {
 		return false
 	}
-	r.pendingSupply = &playerAssistSupply{lines: lines, onFail: onFail,
+	var program *activities.Script
+	if w.experienceLearningEnabled() && len(lines) == 1 && lines[0].category == supplyItem {
+		if len(source) > 0 {
+			program = source[0]
+		} else {
+			program = w.experienceSupplySource(e, lines[0])
+		}
+	}
+	supply := &playerAssistSupply{lines: lines, onFail: onFail,
 		onBought: func(w *World, e *entity, line supplyLine, spent int) {
+			w.noteFreightPayment(e, line.freightReceipt, spent)
 			w.noteResidentSupplyBought(e, line, spent)
+			if program != nil {
+				w.noteExperiencePurchase(e, program, line, spent)
+			}
 			if onBought != nil {
 				onBought(w, e, line, spent)
 			}
 		}}
+	if program != nil && w.startResidentExperienceSupply(e, program, supply, goal) {
+		return true
+	}
+	r.pendingSupply = supply
 	run, result := w.holdResidentAssist(e, proto.AssistTaskControl{ID: villageSupplyScript.ID, ConfirmGold: true,
 		GoldLimit: w.residentDiscretionaryGold(e)}, villageSupplyScript.Title)
 	r.pendingSupply = nil
@@ -215,6 +240,27 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
 	}
+	// At the north exit even an outdoor resident is close enough to
+	// shop. Resolve the pending walk before leaving its saved position.
+	if e.floor == fishingOutskirts && sotWalkCheckpoint(r.scriptCheckpoint) && w.aiActors.adaptiveTraining && w.residentIslandQuestReady(e) {
+		return false
+	}
+	// A routine equipment trip would leave Marina before the
+	// resident can rank its return ticket, departure or prize. Defer
+	// only while that leg is actionable. Clinic care runs independently.
+	if e.floor == fishingVillage {
+		b, next := sotProgress(e)
+		if b == 0 && (next == 4 || next == 5) {
+			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotPrefix+"C-4" || a.ID == sotCWalkQuest(5)) {
+				return false
+			}
+		}
+		if b == 1 && (next == 10 || next >= 12) {
+			if a, value := w.residentSOT(e); value > 0 && (a.ID == sotMarinaPurchase || a.ID == sotMarinaQuest || next >= 12) {
+				return false
+			}
+		}
+	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
 	var categories []supplyCategory
@@ -242,7 +288,15 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	default:
 		return false
 	}
-	lines := w.supplyOrder(e, c, categories, w.residentDiscretionaryGold(e))
+	budget := w.residentDiscretionaryGold(e)
+	// Resupply runs before the selected skill. Leave its fare intact when
+	// a replenished script can start here.
+	if script := w.residentGapScript(e); script != nil && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Script == script.ID {
+		if start, ok := w.residentScriptStart(e, script); ok && start.reached(e.x, e.y) {
+			budget = min(budget, max(0, e.char.Gold-script.Requirements().Gold))
+		}
+	}
+	lines := w.supplyOrder(e, c, categories, budget)
 	if len(lines) == 0 {
 		return false
 	}

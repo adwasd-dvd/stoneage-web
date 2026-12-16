@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/rand"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,8 +14,23 @@ import (
 const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
+	sotWellJourney          bool // Resident started the C11 well walk with its matching stone.
+	ranch                   *ranchTrip
+	radishPicked            bool
+	ore                     *oreTrip
+	rex                     rexPhase
+	rexChallenged           bool
+	jan                     *janRun
+	mail                    mailPhase
+	haro                    haroPhase
+	jot                     *jotRun
+	sot                     bool
+	sotAttempted            bool
+	lastProtection          bool
+	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
 	plan                    activities.Plan
+	fiveBrothersReward      int // selected menu row, 1-based
 	caveCampaign            bool
 	heroCampaign            bool
 	training                *playerAssistTraining
@@ -31,6 +47,7 @@ type playerAssistTask struct {
 	residentFieldRecovery   fieldRecovery
 	encounterRecovery       encounterRecoveryState
 	ticket                  string
+	ticketPrompt            string
 	route                   activities.Route
 	hasRoute                bool
 	waypoint                int
@@ -42,11 +59,16 @@ type playerAssistTask struct {
 	residentUntil           time.Time
 	answering               bool
 	confirmCaveFeather      bool
+	confirmHekiseiSpace     bool
 	confirmTravelTicket     bool
+	deliveryTicketTo        int
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
-	after                   *gapFollowUp // a fill order: what continues when it ends
+	after                   *gapFollowUp            // a fill order: what continues when it ends
+	start                   proto.AssistTaskControl // the start request, kept for a checkpoint (#659)
+	resumed                 *scriptCheckpoint       // the checkpoint this task continues
+	help                    assistHelpState
 }
 
 type assistTaskState string
@@ -65,6 +87,7 @@ const (
 	assistReasonUnknownTask  assistTaskReason = "unknown_task"
 	assistReasonTaskActive   assistTaskReason = "task_active"
 	assistReasonBusy         assistTaskReason = "busy"
+	assistReasonOccupied     assistTaskReason = "occupied_tile"
 	assistReasonConfirmation assistTaskReason = "confirmation_required"
 	assistReasonBudget       assistTaskReason = "insufficient_budget"
 	assistReasonPlayerHP     assistTaskReason = "player_hp"
@@ -75,6 +98,7 @@ const (
 	assistReasonBagFull      assistTaskReason = "bag_full"
 	assistReasonPath         assistTaskReason = "path_unreachable"
 	assistReasonBattleLost   assistTaskReason = "battle_lost"
+	assistReasonNPC          assistTaskReason = "npc_condition"
 	assistReasonAction       assistTaskReason = "action_required"
 	assistReasonStopped      assistTaskReason = "stopped"
 	assistReasonFailed       assistTaskReason = "execution_failed"
@@ -127,6 +151,12 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+	if plan.ID == marjuPlan && e.eventDone(37) {
+		return nil
+	}
+	if plan.ID == yamPlan && e.eventDone(3) {
+		return []int{2423}
+	}
 	if playerAssistReclaimingWindStone(e, plan) {
 		return nil
 	}
@@ -159,38 +189,36 @@ func playerAssistPlan(id string) (activities.Plan, bool) {
 }
 
 func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force bool) {
-	if !force && task.state == state && task.detail == detail {
+	protect := false
+	if t := task.training; state == "running" && t != nil && t.destination.script != nil {
+		route := t.destination.script
+		if t.step >= len(route.Steps) || t.area != 0 {
+			protect = route.ProtectDestination
+		} else if t.step >= 0 {
+			protect = route.Steps[t.step].ProtectPoint
+		}
+	}
+	if !force && task.state == state && task.detail == detail && task.lastProtection == protect {
 		return
 	}
+	task.lastProtection = protect
 	task.state, task.detail = state, detail
 	if state == "running" || state == "done" {
 		task.reason = ""
 	}
 	if state != "paused" {
-		task.ticket = ""
+		task.ticket, task.ticketPrompt = "", ""
 		task.resume = assistResumeCondition{}
 		task.gap, task.gapView = nil, gapView{}
 	}
-	id, title := playerQuestPrefix+task.plan.ID, task.plan.Title
-	if task.caveCampaign {
-		id, title = caveCampaignID, caveCampaignTitle
-	} else if task.heroCampaign {
-		id, title = heroCampaignID, heroCampaignTitle
-	} else if task.capture != nil {
-		id, title = task.capture.spot.assistID(), "捕捉 Lv.1 "+task.capture.name
-	} else if task.training != nil {
-		id, title = playerTrainingID(task.training.destination), task.training.destination.name
-	} else if task.rebirth != nil {
-		id, title = residentRebirthScript.ID, residentRebirthScript.Title
-	} else if task.care != nil {
-		script := careScriptFor(task.care.kind)
-		id, title = script.ID, script.Title
-	} else if task.journey != nil {
-		id, title = task.journey.ID, task.journey.Title
-	}
-	status := &proto.AssistTaskStatus{ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
+	id, title := task.identity()
+	status := &proto.AssistTaskStatus{ProtectPoint: protect, ID: id, Title: title, State: state, Detail: detail, Ticket: task.ticket}
 	if state == "paused" {
+		// During a capture or delivery pause RouteHash identifies this particular
+		// ticket prompt. Checkpoint messages use their own route fingerprint.
+		status.RouteHash = task.ticketPrompt
 		status.PauseKind = string(task.reason)
+		status.HelpID = task.help.pauseID
 		if task.resume.auto() {
 			status.Resume = "满足条件后自动继续：" + task.resume.describe()
 		}
@@ -200,6 +228,33 @@ func (task *playerAssistTask) sendStatus(e *entity, state, detail string, force 
 		}
 	}
 	e.client.Send(status)
+}
+
+// identity is the catalog id and title the panel knows the task by.
+func (task *playerAssistTask) identity() (id, title string) {
+	id, title = playerQuestPrefix+task.plan.ID, task.plan.Title
+	if task.caveCampaign {
+		id, title = caveCampaignID, caveCampaignTitle
+	} else if task.heroCampaign {
+		id, title = heroCampaignID, heroCampaignTitle
+	} else if task.capture != nil {
+		id, title = task.capture.spot.assistID(), "捕捉 Lv.1 "+task.capture.name
+	} else if task.training != nil {
+		id, title = playerTrainingID(task.training.destination), task.training.destination.name
+	} else if task.rebirth != nil {
+		if task.rebirth.chain {
+			return darkChainID, darkChainTitle
+		}
+		id, title = residentRebirthScript.ID, residentRebirthScript.Title
+	} else if task.experienceScript != nil {
+		id, title = task.experienceScript.program.ID, task.experienceScript.program.Title
+	} else if task.care != nil {
+		script := careScriptFor(task.care.kind)
+		id, title = script.ID, script.Title
+	} else if task.journey != nil {
+		id, title = task.journey.ID, task.journey.Title
+	}
+	return id, title
 }
 
 func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
@@ -218,6 +273,8 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
 			}
+		case "sig-flag-start", "sig-flag-stop":
+			w.controlSigHunt(e, task, command.Action == "sig-flag-start")
 		case "fill":
 			// Buy what is missing through the resupply script, then start
 			// the entry, or continue the task paused on the gap.
@@ -233,7 +290,17 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
 		case "resume":
 			if task != nil && task.state == "paused" {
-				if command.ConfirmTicket {
+				if task.rebirth != nil && task.rebirth.chain && task.reason == darkConsent {
+					if command.ConfirmRebirth == "" || command.ConfirmRebirth != task.detail {
+						return
+					}
+					task.rebirth.approval = command.ConfirmRebirth
+				}
+				if command.ConfirmTicket && (task.capture != nil || deliveryPlan(task.plan.ID)) && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
+					task.sendStatus(e, "paused", task.detail, true)
+					return
+				}
+				if command.ConfirmTicket && ((task.capture == nil && !deliveryPlan(task.plan.ID)) || task.ticket != "") {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
 					if task.training != nil {
@@ -247,6 +314,12 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			}
 		case "stop":
 			w.cancelAssistTask(e, task)
+		case "resume_checkpoint":
+			w.resumeAssistCheckpoint(e)
+		case "discard_checkpoint":
+			w.discardAssistCheckpoint(e)
+		case "checkpoint":
+			w.noteAssistRoute(e, command.ID, command.Step, command.RouteHash)
 		}
 	})
 }
@@ -272,6 +345,24 @@ func (w *World) startAssistTask(e *entity, command proto.AssistTaskControl) (*pl
 // startAssistTaskGoal also runs a training destination as a goal segment
 // (assist_goal.go). A program's own goal takes precedence.
 func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition) (*playerAssistTask, assistTaskResult) {
+	return w.startAssistTaskDestination(e, command, goal, nil)
+}
+
+func (w *World) startAssistTaskDestination(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination) (*playerAssistTask, assistTaskResult) {
+	return w.startAssistDestinationAt(e, command, goal, planned, assistFreshStart)
+}
+
+type assistStartMode uint8
+
+const (
+	assistFreshStart assistStartMode = iota
+	assistPaidCrossing
+	assistRadishReturn
+	assistSOTWalkResume
+)
+
+func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
+	paidCrossing := mode == assistPaidCrossing
 	if e == nil || w.players[e.id] != e || e.aiActor != nil && e.aiActor.resident == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnavailable, Detail: "角色无法启动辅助"}
 	}
@@ -281,21 +372,179 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	if e.aiActor != nil {
 		command.GoldLimit = max(0, min(command.GoldLimit, w.residentDiscretionaryGold(e)))
 	}
-	plan, quest := playerAssistPlan(command.ID)
-	destination, training := w.playerTrainingDestination(command.ID)
-	spot, name, capture := w.playerCaptureDestination(command.ID)
-	journey, learned := w.learnedJourneys[command.ID]
-	learned = learned && journey.Practice == nil
-	rebirth := command.ID == residentRebirthScript.ID
-	caveCampaign := command.ID == caveCampaignID
-	heroCampaign := command.ID == heroCampaignID
-	care := careScriptKind(command.ID)
-	if !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 {
+	var experience *experienceScript
+	var plan activities.Plan
+	var destination residentTrainingDestination
+	var spot babyHuntSpot
+	var name string
+	var journey learnedAssistRoute
+	var care careKind
+	var quest, training, capture, learned, rebirth, caveCampaign, heroCampaign bool
+	if planned != nil {
+		destination, training = *planned, true
+	} else {
+		plan, quest = playerAssistPlan(command.ID)
+		destination, training = w.playerTrainingDestination(command.ID)
+		spot, name, capture = w.playerCaptureDestination(command.ID)
+		journey, learned = w.learnedJourneys[command.ID]
+		learned = learned && journey.Practice == nil
+		rebirth = command.ID == residentRebirthScript.ID || (command.ID == darkChainID && e.aiActor == nil)
+		caveCampaign = command.ID == caveCampaignID
+		heroCampaign = command.ID == heroCampaignID
+		care = careScriptKind(command.ID)
+		experience = w.experienceScriptByID(command.ID)
+	}
+	ore := planned == nil && garunaTask(command.ID)
+	rex := planned == nil && command.ID == rexID
+	jan := planned == nil && command.ID == janID
+	mail := planned == nil && command.ID == goayaMailID
+	haro := planned == nil && command.ID == haroID
+	sot := planned == nil && strings.HasPrefix(command.ID, sotPrefix)
+	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
+	radish := planned == nil && (command.ID == radishID || command.ID == radishTradeID)
+	ranch := planned == nil && command.ID == ranchID
+	if !ranch && !ore && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
-	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign,
+	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || ranch || sot || jot || ore || rex || jan || mail || haro || radish, training)}
+	if ranch {
+		task.plan = activities.Plan{ID: "ranch-blue", Title: ranchTitle, Solo: true, EscapeWild: true}
+		if !isResident(e) && !sameIntSet(command.ConfirmItems, []int{2589}) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认以一张调查证明书领工钱")
+		}
+		task.ranch = &ranchTrip{until: w.now().Add(45 * time.Minute), certified: w.countItem(e, 2589) == 1}
+		if why := w.ranchGap(e, task.ranch); why != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, why)
+		}
+	}
+	if radish && command.ID == radishTradeID {
+		task.plan = activities.Plan{ID: "eden-radish-trade", Title: radishTradeTitle, EscapeWild: true, Solo: true}
+		if why := w.radishTradeGap(e); why != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, why)
+		}
+		if !sameIntSet(command.ConfirmItems, []int{19703, 12093}) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认消耗白萝卜（19703）和柯奥产的红萝卜（12093）各一根。")
+		}
+	} else if radish {
+		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
+		if mode == assistRadishReturn {
+			if !w.hasWhiteRadish(e) || e.floor != 7000 || e.party != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "请携带白萝卜单人回到伊甸园")
+			}
+			task.radishPicked = true
+		} else if reason := w.radishGap(e); reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
+		}
+	}
+	if ore {
+		a, r := w.oreEntry(e, command.ID)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对送信方向和矿石")
+		}
+		if a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget) {
+			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认矿石和贝壳费用")
+		}
+		task.plan = activities.Plan{ID: command.ID[len(playerQuestPrefix):], Title: a.Title, Solo: true, EscapeWild: true}
+		task.ore = &r
+		task.goldRemaining = a.GoldBudget
+	}
+	if rex {
+		a, p := w.rexEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对采矿证、矿石、参加证和权利书")
+		}
+		task.plan = activities.Plan{ID: "rex-mine", Title: a.Title, Event: 27, Solo: true, EscapeWild: true}
+		task.rex = p
+	}
+	if jan {
+		a, p := w.janEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对花、发饰、返村羽毛和信件")
+		}
+		if a.GoldBudget > 0 && (!command.ConfirmTicket || !command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
+			return nil, task.rejectStart(e, assistReasonBudget, "请确认购买单人羽毛的费用")
+		}
+		task.plan = activities.Plan{ID: "jan-family", Title: a.Title, Event: 21, Solo: true, EscapeWild: true}
+		task.jan = &janRun{phase: p}
+		task.goldRemaining = a.GoldBudget
+	}
+	if mail {
+		a, p := w.goayaMailEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认送信要交出的物品")
+		}
+		task.plan = activities.Plan{ID: "goaya-mail", Title: a.Title, Event: 8, EscapeWild: true, Solo: true}
+		task.mail = p
+	}
+	if haro {
+		a, phase := w.haroEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !w.haroReady(phase) {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "请检查草药任务数据")
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认香草及返程羽毛消耗")
+		}
+		if a.GoldBudget > 0 && (!command.ConfirmTicket || !command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
+			return nil, task.rejectStart(e, assistReasonBudget, "请确认购买羽毛的费用")
+		}
+		task.plan = activities.Plan{ID: "haro-herb", Title: a.Title, Event: 1, EscapeWild: true, Solo: true}
+		task.haro, task.goldRemaining = phase, a.GoldBudget
+	}
+	if sot {
+		a := w.sotEntry(e)
+		if command.ID == sotCHotelOnly {
+			a = w.sotCHotelOnlyEntry(e)
+		}
+		if isSOTPurchase(command.ID) {
+			a = w.sotReturnEntry(e)
+			if !command.ConfirmGold || command.GoldLimit < sotReturnPrice {
+				return nil, task.rejectStart(e, assistReasonConfirmation, "请确认花 2000 石币补购一张返程羽毛")
+			}
+			task.goldRemaining = a.GoldBudget
+		}
+		if command.ID != a.ID {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "萨岛检查石或分线已变，请刷新脚本")
+		}
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认交出当前萨岛检查石")
+		}
+		task.plan = activities.Plan{ID: a.ID[len(playerQuestPrefix):], Title: a.Title, EscapeWild: true, Solo: true}
+		task.sot = true
+	}
+	if jot {
+		a, r := w.jotEntry(e)
+		if a.ID != command.ID || a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "请重新核对分线："+a.Reason)
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认任务石及羽毛消耗")
+		}
+		if a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
+			return nil, task.rejectStart(e, assistReasonBudget, "请确认羽毛补货预算")
+		}
+		task.plan = activities.Plan{ID: a.ID[len(playerQuestPrefix):], Title: a.Title, EscapeWild: true, Solo: true}
+		task.jot, task.goldRemaining = &r, a.GoldBudget
+	}
 	if heroCampaign {
 		entry := w.playerHeroCampaignEntry(e)
 		switch {
@@ -313,6 +562,11 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 			return nil, task.rejectStart(e, assistReasonBudget, "请先确认并备足剩余原生航线的石币费用")
 		}
 	}
+	if experience != nil {
+		if outcome := w.startExperienceSupply(e, task, command); outcome.State != "" {
+			return nil, outcome
+		}
+	}
 	if care != 0 {
 		if outcome := w.startCareTask(e, task, care, command); outcome.State != "" {
 			return nil, outcome
@@ -320,7 +574,8 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	}
 	if caveCampaign {
 		entry := w.playerCaveCampaignEntry(e)
-		if entry.Reason != "" {
+		task.confirmHekiseiSpace = e.aiActor == nil && command.StartAnyway && entry.StartAnyway && entry.Reason == hekiseiStackAdvice
+		if entry.Reason != "" && !(entry.StartAnyway && command.StartAnyway && e.aiActor == nil) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, entry.Reason)
 		}
 	}
@@ -332,17 +587,19 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	}
 	if capture {
 		task.capture = &playerAssistCapture{spot: spot, name: name}
-		if reason := w.playerCaptureBlock(e, spot); reason != "" {
-			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
+		if code, reason := w.playerCaptureCheck(e, spot, command.StartAnyway); code != "" {
+			return nil, task.rejectStart(e, code, reason)
 		}
 		if needs := captureNeeds[spot.temp]; len(needs) > 0 && !sameIntSet(command.ConfirmItems, needs) {
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认捕捉时会消耗的原生道具")
 		}
 		if approach, ok := w.playerCaptureApproach(e, spot); ok {
-			task.training = &playerAssistTraining{destination: approach, step: -1, confirmTicket: command.ConfirmTicket}
+			task.training = &playerAssistTraining{destination: approach, step: -1, confirmTicket: command.ConfirmTicket && playerTrainingTicket(e, approach) != 20593}
 		}
 	}
-	if rebirth {
+	if rebirth && command.ID == darkChainID {
+		task.rebirth = &playerAssistRebirth{from: e.char.Trans, chain: true}
+	} else if rebirth {
 		task.rebirth = &playerAssistRebirth{from: e.char.Trans, pets: characterRebirthPets(e)}
 		entry := w.playerAssistRebirthEntry(e)
 		if entry.Reason != "" {
@@ -354,7 +611,18 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	}
 	if training {
 		var budget int
-		if destination.script != nil && command.ConfirmGold {
+		if !paidCrossing && destination.script != nil && isSeaPass(destination.script.ID) {
+			if !command.ConfirmGold || command.GoldLimit < seaPassFare {
+				return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认通行费 300 石币")
+			}
+			if e.char.Gold < seaPassFare {
+				return nil, task.rejectStart(e, assistReasonBudget, "通行费需要 300 石币")
+			}
+			if e.party != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, "请先离队，关卡仅允许单人通行")
+			}
+		}
+		if !paidCrossing && destination.script != nil && command.ConfirmGold {
 			budget = destination.script.TravelBudget
 			if playerTrainingFeather(e, destination) > 0 || destination.craft != nil {
 				budget = max(0, min(command.GoldLimit, e.char.Gold))
@@ -364,8 +632,36 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 			budget = min(budget, command.GoldLimit)
 		}
 		task.training = &playerAssistTraining{destination: destination, step: -1, budget: budget, confirmTicket: command.ConfirmTicket}
-		if code, detail := w.script2StartBlock(e, destination, command.StartAnyway && e.aiActor == nil); code != "" {
+		manual := routeNeedsPlayer(destination.script)
+		if manual && e.aiActor != nil && !w.residentTransferPausesReady(e, planned) && (planned != nil || !w.residentEquipmentRoute(e, destination.program)) {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "这条路线需要玩家手动继续")
+		}
+		// Even if already at the destination, never jump past a manual handoff.
+		if planned != nil || manual {
+			task.training.strictOrder = true
+			task.training.step = 0
+		}
+		// A verified checkpoint resumes in place. New C9 detours and late D walks must
+		// begin at their original departure.
+		if p := destination.program; p != nil && sotVerifiedWalk(p.ID) && mode != assistSOTWalkResume && !w.sotDWalkStart(e, p.ID) {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "请从对应检查站、村庄或查罕胜利落点开始带路")
+		}
+		anyway := command.StartAnyway && e.aiActor == nil && planned == nil && goal == nil
+		if code, detail := w.script2StartBlock(e, destination, anyway); !paidCrossing && code != "" {
 			return nil, task.rejectStart(e, code, detail)
+		}
+		if anyway && playerSpaceAdvice(e, destination) && w.freeBagSlots(e) < destination.script.MinFreeBag {
+			task.training.destination = destination.withoutSpaceAdvice()
+		}
+		if e.aiActor == nil && planned == nil && e.char.Level < destination.level {
+			if !w.playerRouteLevelAdvice(e, destination) || goal != nil {
+				return nil, task.rejectStart(e, assistReasonUnavailable, w.playerTrainingBlock(e, destination))
+			}
+			if !anyway {
+				return nil, task.rejectStart(e, assistReasonConfirmation, w.playerTrainingBlock(e, destination))
+			}
+			// Later ticks recheck this private copy, including location and supplies.
+			task.training.destination.level = 0
 		}
 		if destination.program != nil && destination.program.Goal != nil {
 			goal = destination.program.Goal
@@ -379,7 +675,7 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 			}
 			task.training.goal = w.newAssistGoal(e, *goal)
 		}
-		if destination.program != nil {
+		if destination.program != nil && (planned == nil || w.aiActorsScript(destination.program.ID) == destination.program) {
 			task.training.entryAt, task.training.entryGold, task.training.entryItems = w.now(), e.char.Gold, residentScriptItemCounts(e)
 		}
 		if destination.craft != nil && (!command.ConfirmCraft ||
@@ -392,6 +688,21 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 	}
 	if spendItems := w.playerAssistSpendItems(e, plan); quest && len(spendItems) > 0 && !sameIntSet(command.ConfirmItems, spendItems) {
 		return nil, task.rejectStart(e, assistReasonConfirmation, "请先确认任务会消耗列出的关键材料")
+	}
+	if quest && !w.nativeActivityComplete(e, plan) {
+		if questApproachOnly(e, plan) {
+			p := w.questWalkPreview(e, plan)
+			if !command.StartAnyway || !p.ready {
+				return nil, task.rejectStart(e, assistReasonUnavailable, p.reason)
+			}
+		}
+		// A route that cannot be continued past the next door is not started (#660).
+		if step, ok := w.playerActivityStep(e, plan); ok && step.Blocked == "" {
+			task.confirmHekiseiSpace = e.aiActor == nil && command.StartAnyway && !questApproachOnly(e, plan) && w.hekiseiStackShortfall(e, plan, step)
+			if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
+				return nil, task.rejectStart(e, assistReasonUnavailable, blocked)
+			}
+		}
 	}
 	if quest {
 		quote := w.playerAssistQuestGoldQuote(e, plan)
@@ -410,6 +721,17 @@ func (w *World) startAssistTaskGoal(e *entity, command proto.AssistTaskControl, 
 		task.residentFieldRecovery.setEncounterThresholds(40, 80)
 	}
 	e.assist.stopStationary()
+	task.start = command
+	// Only a successful start supersedes an unanswered same-task offer.
+	if (radish || haro || mail || jan || rex || ore) && e.aiActor == nil {
+		e.supersededLoginProgram = command.ID
+		if e.assistOffer != nil && e.assistOffer.Program == command.ID {
+			w.discardAssistCheckpoint(e)
+		}
+	}
+	if e.aiActor == nil && (e.assistOffer == nil || e.assistOffer.Program != task.start.ID) {
+		e.assistOffer = nil // a different task replaces the unanswered offer
+	}
 	e.assistTask = task
 	w.dropResidentDecisionQuestion(e)
 	task.sendStatus(e, "running", "读取角色的任务进度", true)
@@ -429,6 +751,9 @@ func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason s
 func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.ticket = ticket
+		if task.capture != nil || deliveryPlan(task.plan.ID) {
+			task.ticketPrompt = rand.Text()
+		}
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, reason)
 	}
 }
@@ -454,12 +779,16 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 	if task := e.assistTask; task != nil && task.state == "paused" && code == assistReasonUser && task.resume.auto() {
 		// The player's own pause takes over an automatic one, so the task no
 		// longer continues by itself when the old condition clears.
+		task.help.clearPause()
 		task.reason, task.resume = code, assistResumeCondition{}
 		task.sendStatus(e, "paused", reason, true)
 		return
 	}
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.reason = code
+		if task.capture != nil && task.training != nil {
+			task.training.confirmTicket = false
+		}
 		if !task.residentUntil.IsZero() {
 			if task.answering {
 				e.window = nil
@@ -467,15 +796,35 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 			w.finishPlayerAssistTask(e, "stopped", reason)
 			return
 		}
+		delete(w.assistWalks, e)
 		task.path = nil
 		task.resume = pause.resume
 		w.pauseAssistGoal(task)
+		w.noteAssistHelpPause(e, task)
 		task.sendStatus(e, "paused", reason, false)
 	}
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
-	task.path, task.hasRoute = nil, false
+	if task.radishPicked && task.reason == assistReasonUser {
+		if gap := radishResumeGap(e); gap != "" {
+			task.sendStatus(e, "paused", gap, true)
+			return
+		}
+	}
+	if task.training != nil {
+		if task.detail == toothPrompt && task.training.atToothGuard() {
+			return
+		}
+		if b := task.training.sceneryBattle(); b != nil && task.detail == b.prompt && (e.fight != nil || b.guard(w, e, b.point) != nil) {
+			return
+		}
+	}
+	task.help.clearPause()
+	task.path = nil
+	if task.resume.tile == nil || !task.resume.tile.valid(w, e) {
+		task.hasRoute = false
+	}
 	w.resumeAssistGoal(e, task)
 	if task.capture != nil {
 		task.capture.startedAt, task.nextEncounter = time.Time{}, time.Time{}
@@ -484,10 +833,26 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 }
 
 func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
+	if t := e.assistTask; t != nil && t.ranch != nil && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == t.ranch {
+		w.dismissWindow(e)
+	}
+	if e.window != nil && e.window.npc == 0 && (e.window.seq == fiveBrothersRewardSeq || e.window.seq == fiveBrothersConfirmSeq) {
+		w.dismissWindow(e)
+	}
+	delete(w.assistWalks, e)
 	if task := e.assistTask; task != nil {
+		task.help.clearPause()
 		task.practice.restore(w, e)
 		if state == "stopped" && task.reason == "" {
 			task.reason = assistReasonFailed
+		}
+		if _, cross := villageCrossings[task.start.ID]; cross && state == "done" && e.aiActor == nil && task.training != nil && task.training.budget == 0 {
+			if err := w.finishPaidCrossing(e); err != nil {
+				w.pausePlayerAssistTaskFor(e, assistReasonPath, "已到村，终点存档未完成，保留已付费断点。请稍后点继续。")
+				return
+			}
+			e.assistCheckpointStored = false
+			e.assistOffer = nil
 		}
 		if t := task.training; state == "done" && t != nil && t.destination.program != nil && t.entryItems != nil {
 			minutes := w.now().Sub(t.entryAt).Minutes()
@@ -499,9 +864,30 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 			}
 		}
 		task.sendStatus(e, state, reason, true)
+		if _, ok := villageCrossings[task.start.ID]; ok && e.aiActor == nil && e.assistCheckpointStored && e.assistOffer == nil {
+			w.discardAssistCheckpoint(e)
+		}
 		e.assistTask = nil
 		if task.after != nil {
+			if original := task.after.resume; isResident(e) && original != nil {
+				spent := task.care.supply.spent
+				if t := original.training; t != nil {
+					t.budget = max(0, t.budget-spent)
+					if t.goal != nil && t.goal.cond.Gold > 0 {
+						t.goal.spent += spent
+					}
+				} else {
+					original.goldRemaining = max(0, original.goldRemaining-spent)
+				}
+				w.recordAIProfile(e.aiActor, "脚本求助补给回执", reason)
+			}
 			w.afterGapFill(e, task.after, state, reason)
+			if q := task.after.help; q != nil && q.stats != nil && task.care.supply.spent == q.plan.FillGold {
+				q.stats.Executed++
+				if original := task.after.resume; state == "done" && e.assistTask == original && original.state == "running" {
+					original.help.progress = q
+				}
+			}
 		}
 		if !task.residentUntil.IsZero() {
 			if state == "done" {
@@ -516,6 +902,7 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 func (w *World) tickPlayerAssistTasks() {
 	for _, e := range w.players {
 		if task := e.assistTask; task != nil && !residentPacesTask(e, task) {
+			delete(w.assistWalks, e)
 			w.advanceAssistTask(e, task)
 		}
 	}
@@ -533,6 +920,15 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 
 // advanceAssistTask is one executor tick for one character.
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
+	if task.state == "paused" && task.reason == sigHunting {
+		w.tickSigHunt(e, task)
+		return
+	}
+	if task.state == "paused" && task.resume.tile != nil && !task.resume.tile.valid(w, e) {
+		task.resume = assistResumeCondition{}
+		task.sendStatus(e, "paused", "等候已结束，请核对位置后手动继续", true)
+		return
+	}
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
 		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
 		return
@@ -566,12 +962,54 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.ranch != nil && task.ranch.offered && !task.ranch.certified && e.window != nil && e.window.exchange != nil && e.window.exchange.ranch == task.ranch {
+		if !w.now().Before(task.ranch.until) {
+			w.finishPlayerAssistTask(e, "stopped", "换证确认超时，保留宠物")
+		}
+		return
+	}
+	if task.ranch == nil && task.ore == nil && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.ranch != nil {
+		w.stepRanch(e, task)
+		return
+	}
+	if task.start.ID == radishID || task.start.ID == radishTradeID {
+		w.stepRadish(e, task)
+		return
+	}
+	if task.ore != nil {
+		w.stepOre(e, task)
+		return
+	}
+	if task.rex != 0 {
+		w.stepRex(e, task)
+		return
+	}
+	if task.jan != nil {
+		w.stepJan(e, task)
+		return
+	}
+	if task.mail != 0 {
+		w.stepGoayaMail(e, task)
+		return
+	}
+	if task.haro != 0 {
+		w.stepHaro(e, task)
+		return
+	}
+	if task.sot {
+		w.stepSOT(e, task)
+		return
+	}
+	if task.jot != nil {
+		w.stepJOT(e, task)
 		return
 	}
 	if task.capture != nil {
@@ -617,6 +1055,15 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			task.plan = plan
 			task.hasRoute, task.path = false, nil
 		}
+		if e.eventDone(4) && task.start.StartAnyway && questApproachOnly(e, plan) {
+			maxHP, _ := w.maxHPMP(e)
+			if below := max(35, e.assist.healHP); e.char.HP >= 0 && e.char.HP*100 < maxHP*below {
+				w.pausePlayerAssistTask(e, "人物体力不足，回复后继续四大洞窟")
+				return
+			}
+			w.stepQuestApproach(e, task)
+			return
+		}
 		step = w.playerCaveCampaignStep(e, plan)
 		if step.Blocked == "" {
 			maxHP, _ := w.maxHPMP(e)
@@ -629,6 +1076,9 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 			}
 		}
 	} else {
+		if w.stepQuestApproach(e, task) {
+			return
+		}
 		var ok bool
 		step, ok = w.playerActivityStep(e, task.plan)
 		if !ok {
@@ -640,7 +1090,18 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 }
 
 func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step activities.Step) {
+	if step.Blocked == "" && step.Target.Action == fiveBrothersRewardAction {
+		if task.fiveBrothersReward == 0 {
+			w.openFiveBrothersRewards(e)
+			return
+		}
+		step = fiveBrothersRewards[task.fiveBrothersReward-1].apply(step)
+	}
 	step = w.protectPlayerQuestFeather(e, step)
+	if !task.confirmHekiseiSpace && w.hekiseiStackShortfall(e, task.plan, step) {
+		step.Blocked = "碧青接任务需要两格空位，叠放的羽毛使用后仍占一格。请再腾一格后继续。"
+	}
+	task.help.target = step.Target
 	if step.Blocked != "" {
 		if step.Blocked == activities.WaitForDaylightReason {
 			task.retryAt = w.now().Add(10 * time.Second)
@@ -681,6 +1142,10 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.usePlayerCaveDeparture(e, task, route.To)
 			return
 		}
+		if deliveryPlan(task.plan.ID) && task.deliveryTicketTo != route.To {
+			task.confirmTravelTicket = false
+			task.deliveryTicketTo = route.To
+		}
 		if !task.confirmTravelTicket {
 			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
 			return
@@ -690,7 +1155,11 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
-		w.useWarp(e, slot, w.itemDef(item))
+		// The delivery and return flights have separate one-ticket prompts.
+		if deliveryPlan(task.plan.ID) {
+			task.confirmTravelTicket = false
+		}
+		w.useAssistHelpFeather(e, task, slot, item, route.To)
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}
@@ -771,7 +1240,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 	case "exchange", "gate", "battle", "heal-pets", "charm-pet":
 		npc := w.residentActivityNPC(route)
 		if npc == nil {
-			w.pausePlayerAssistTask(e, "当前地图找不到该步骤的原生 NPC")
+			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "当前地图找不到该步骤的原生 NPC")
 			return
 		}
 		goal := aiWaypoint{x: npc.x, y: npc.y, radius: 1}
@@ -806,6 +1275,26 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if strings.HasPrefix(plan.ID, "dream-deliver-") {
+		switch {
+		case !e.eventNow(plan.Event):
+			return "请先向村中的老人领取先见之光，再选择对应次数的送信任务"
+		case !w.hasItem(e, 2603):
+			return "缺少先见之光，请先找村中的老人"
+		default:
+			return "请先按日间或夜间路线到达守卫前。战胜后可在仙人一侧继续交付"
+		}
+	}
+	if plan.ID == "dream-light" {
+		switch {
+		case !e.eventDone(4):
+			return "自动领取前三次委托需要完成成人礼。其他委托请直接与村中的老人对话"
+		case e.eventDone(32) && e.eventDone(33) && e.eventDone(34):
+			return "前三次送信已完成，后续委托请直接与村中的老人对话"
+		default:
+			return "请先运行梦幻洞窟带路，到村中的老人面前再领取先见之光"
+		}
+	}
 	if e.char.Level < plan.Level {
 		return fmt.Sprintf("需要达到 %d 级", plan.Level)
 	}
@@ -829,27 +1318,34 @@ func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string 
 }
 
 func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route activities.Route, goal aiWaypoint) {
+	w.walkPlayerAssistRouteStep(e, task, route, goal, nil)
+}
+
+func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, route activities.Route, end aiWaypoint, onWarp func()) {
+	nextStep := func() { w.walkPlayerAssistRouteStep(e, task, route, end, onWarp) }
+	paced := humanAssistWalk(e, task)
+	if paced {
+		if at := e.lastStep.Add(w.assistWalkGap()); w.now().Before(at) {
+			w.queueAssistWalk(e, task, at, nextStep)
+			return
+		}
+	}
 	if route.Floor != e.floor {
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "角色所在地图与路线不符")
 		return
 	}
-	points := make([]aiWaypoint, 0, len(route.Checkpoints)+1)
-	for _, point := range route.Checkpoints {
-		radius := 2
-		if route.ExactCheckpoints {
-			radius = 0
-		}
-		points = append(points, aiWaypoint{x: point[0], y: point[1], radius: radius})
+	if route.Mobile && len(route.Checkpoints) > 0 {
+		route.At = activities.Point{end.x, end.y}
 	}
-	points = append(points, goal)
+	points := questRouteWaypoints(route, end)
 	if !task.hasRoute || !samePlayerAssistRoute(route, task.route) {
 		task.hasRoute, task.route = true, route
-		task.waypoint = nearestResidentWaypoint(points, e.x, e.y)
+		task.waypoint = w.questStartWaypoint(e, route, points, end)
 	}
 	for task.waypoint < len(points)-1 && points[task.waypoint].reached(e.x, e.y) {
 		task.waypoint++
 	}
-	goal = points[task.waypoint]
+	goal := points[task.waypoint]
 	if task.goal != goal || task.pathFloor != e.floor || task.pathX != e.x || task.pathY != e.y || len(task.path) == 0 {
 		task.goal = goal
 		task.path = w.aiResidentPath(e, goal)
@@ -866,33 +1362,82 @@ func (w *World) walkPlayerAssistRoute(e *entity, task *playerAssistTask, route a
 			}
 		}
 		if len(task.path) == 0 {
+			if w.waitForAssistTile(e, task, route, goal) {
+				return
+			}
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("无法走到 (%d,%d)，可手动绕过障碍后继续", goal.x, goal.y))
 			return
 		}
 	}
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
-	w.movePlayer(e, x, y, dir)
-	if e.floor == floor && (e.x != x || e.y != y) {
-		e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
+	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	// A player can move onto the last cell after the path was cached.
+	if goal.x == nx && goal.y == ny && w.waitForAssistTile(e, task, route, goal) {
+		return
 	}
+	// A guard can return while following a cached path.
+	if task.training != nil {
+		if b := task.training.sceneryBattle(); b != nil && b.guard(w, e, activities.Point{nx, ny}) != nil {
+			w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
+			return
+		}
+	}
+	if w.blockingBridgeGuard(floor, nx, ny) != nil {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+		return
+	}
+	warp, portal := w.game.WarpAt(floor, nx, ny)
+	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		w.pauseAssistForWarpTime(e, reason+"，开放后可继续")
+		return
+	}
+	if goal.office && (portal || goal.reached(nx, ny)) {
+		var allowed bool
+		warp, allowed = w.scriptExit(e, warp, goal.exitFloor)
+		if !portal || !goal.reached(nx, ny) || !allowed || warp.Free == "" {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "林务局入口条件变化，请核对单人状态、任务进度和命令书")
+			return
+		}
+	}
+	w.movePlayer(e, x, y, dir)
 	if e.floor != floor || e.x != x || e.y != y {
-		task.path = task.path[1:]
-		task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
+		landed := portal && goal.x == nx && goal.y == ny && warp.ToFloor == e.floor && warp.ToX == e.x && warp.ToY == e.y
+		task.helpMoved(e, route, goal, assistRoutePoint{floor, x, y}, landed)
+		if portal && paced {
+			task.path = nil
+		} else {
+			task.path = task.path[1:]
+			task.pathFloor, task.pathX, task.pathY = e.floor, e.x, e.y
+		}
+		if e.floor == floor && !(portal && paced) {
+			e.client.Send(&proto.ObjMove{ID: e.id, X: e.x, Y: e.y, Dir: e.dir})
+		}
+		if portal && onWarp != nil {
+			onWarp()
+		}
+		if paced && !portal && (task.waypoint < len(points)-1 || !end.reached(e.x, e.y)) && e.fight == nil &&
+			(task.training == nil || w.game.Battle == nil ||
+				w.game.Battle.AreaAt(floor, x, y) == w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
+			w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), nextStep)
+		}
+	} else if paced {
+		// A newly blocked step is corrected by movePlayer. Replan on the
+		// regular actor tick instead of retrying the same step at walk speed.
+		task.path = nil
 	}
 }
 
 func samePlayerAssistRoute(a, b activities.Route) bool {
 	return a.Floor == b.Floor && a.To == b.To && a.At == b.At && a.Action == b.Action && a.NPC == b.NPC &&
-		slices.Equal(a.Checkpoints, b.Checkpoints)
+		a.FallbackCheckpoints == b.FallbackCheckpoints && slices.Equal(a.Checkpoints, b.Checkpoints)
 }
 
-func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
-	task.answering = true
-	result := e.captureResidentNPC()
-	defer func() { task.answering = false; e.residentNPC = nil }()
+func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activities.Step, npc *entity, result *residentNPCResult) {
 	w.face(e, npc)
-	if step.Target.Action == "gate" && step.Target.Keyword != "" {
+	if task.plan.ID == foobaPlan && step.Target.Action == "exchange" && step.Target.Keyword != "" {
+		w.exchangeTalk(e, npc, step.Target.Keyword)
+	} else if step.Target.Action == "gate" && step.Target.Keyword != "" {
 		w.warpmanTalk(e, npc, step.Target.Keyword)
 	} else {
 		w.talkNPC(e, npc)
@@ -908,27 +1453,34 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 			break
 		}
 	}
+}
+
+func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
+	task.answering = true
+	result := e.captureResidentNPC()
+	defer func() { task.answering = false; e.residentNPC = nil }()
+	w.runAssistDialogue(e, task, step, npc, result)
 	w.continueHeroRuuTrainingAfterRecruitment(e, task.plan, step)
 	next, ok := w.nativeActivityStep(e, task.plan)
 	progressed := e.fight != nil || w.nativeActivityComplete(e, task.plan) || ok && (next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target))
 	if progressed && result.refused == "" {
 		if e.window != nil && e.window.npc == npc.id {
-			e.window = nil
+			w.dismissWindow(e)
 		}
 		task.retryAt = w.now().Add(700 * time.Millisecond)
 		return
 	}
 	if win := e.window; win != nil {
 		// Let the player read or handle a reply which is outside the reviewed task path.
-		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.seq, Kind: win.kind, Text: win.text, Buttons: win.buttons})
-		w.pausePlayerAssistTask(e, result.describe("请手动处理 NPC 对话后继续"))
+		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.clientSeq(), Kind: win.kind, Text: win.text, Buttons: win.buttons})
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理 NPC 对话后继续"))
 		return
 	}
 	if e.fight != nil || w.nativeActivityComplete(e, task.plan) {
 		return
 	}
 	if result.refused != "" || ok && next.Task == step.Task && samePlayerAssistRoute(next.Target, step.Target) {
-		w.pausePlayerAssistTask(e, result.describe("NPC 对话结束，任务仍在同一步"))
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("NPC 对话结束，任务仍在同一步"))
 		return
 	}
 	task.retryAt = w.now().Add(700 * time.Millisecond)

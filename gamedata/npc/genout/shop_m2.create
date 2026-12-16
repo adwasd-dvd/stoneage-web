@@ -551,18 +551,6 @@ dir=5
 ignoreinvincible=1
 enemy=npcgen_mugon
 }
-#line 191
-{
-floorid=3203
-borncorner=18,14,18,14
-time=0
-createnum=1
-graphicname=100336
-name=±´¶÷´ïË¹
-dir=5
-ignoreinvincible=1
-enemy=npcgen_mugon
-}
 #line 194
 {
 floorid=3203

@@ -55,7 +55,24 @@ func TestPetTemplatesCarryDefaultSkills(t *testing.T) {
 		{1222, "乐多", []int{1, 2, 659, 618}},
 		// Templates 1190-1209 had no skills at all.
 		{1190, "艾克夫", []int{1, 2, 609, 610, 611}},
+		{1191, "艾恩克", []int{1, 2, 609, 610, 611}},
+		{1192, "艾美", []int{1, 2, 609, 610, 611}},
+		{1193, "艾茵", []int{1, 2, 609, 610, 611}},
+		{1194, "帕鲁吉", []int{1, 2}},
+		{1195, "尼玛吉", []int{1, 2}},
+		{1196, "威尔吉", []int{1, 2}},
+		{1197, "比斯吉", []int{1, 2}},
 		{1198, "布里斯卡", []int{1, 2}},
+		{1199, "邦斯卡", []int{1, 2}},
+		{1200, "奥斯卡", []int{1, 2}},
+		{1201, "斯斯卡", []int{1, 2}},
+		{1202, "塔塔拉", []int{1, 2}},
+		{1203, "吉姆拉", []int{1, 2}},
+		{1204, "伊弗拉", []int{1, 2}},
+		{1205, "欧拉欧拉", []int{1, 2}},
+		{1206, "安古力", []int{1, 2}},
+		{1207, "裘尼", []int{1, 2}},
+		{1208, "卡卡力", []int{1, 2}},
 		{1209, "亚瑟力", []int{1, 2}},
 		// Wild pets get guard; skills only this server has stay.
 		{1, "乌力", []int{1, 2}},
@@ -88,11 +105,6 @@ func TestPetTemplatesCarryDefaultSkills(t *testing.T) {
 			if def := skills[s]; def == nil || names[s] != "" && strings.TrimSpace(def.Name) != names[s] {
 				t.Errorf("%s skill %d is %+v, want %s", tc.name, s, def, names[s])
 			}
-		}
-	}
-	for id := 1190; id <= 1209; id++ {
-		if tp := temps[id]; tp == nil || !slices.Contains(tp.Skills[:], 1) || !slices.Contains(tp.Skills[:], 2) {
-			t.Errorf("template %d lacks attack or guard: %+v", id, tp)
 		}
 	}
 }

@@ -91,6 +91,9 @@ func (w *World) commitResidentVendorSale(buyer, seller, buyerAfter, sellerAfter 
 		return false
 	}
 	for i, e := range before {
+		if raw[i] != "" {
+			e.aiActor.resident.listedSince = clonedListingTimes(e, after[i].inv)
+		}
 		e.char, e.inv, e.pets = after[i].char, after[i].inv, after[i].pets
 		if p := e.aiActor; raw[i] != "" {
 			s := snapshots[i]
@@ -132,6 +135,19 @@ func (w *World) openResidentVendor(e *entity) bool {
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
+	if len(w.residentVendorStock(e)) == 0 {
+		r.nextVendorOpen = now.Add(8 * time.Minute)
+		return false
+	}
+	if w.residentStallCapReached(e) {
+		return false // 摊位已满，不为摆摊白跑
+	}
+	if ok, walking := w.stepResidentToStallSpot(e); walking {
+		return true // 先走到离传送点、NPC 和窄道远一点的空地（#658）
+	} else if !ok {
+		r.nextVendorOpen = now.Add(2 * time.Minute)
+		return false
+	}
 	r.nextVendorOpen = now.Add(8 * time.Minute)
 	active := 0
 	for _, other := range w.floors[e.floor] {
@@ -165,6 +181,10 @@ func (w *World) openResidentVendor(e *entity) bool {
 	r.vendorUntil = now.Add(90 * time.Second)
 	e.aiActor.goal = "摆摊出售闲置宠物和装备"
 	w.recordAIProfile(e.aiActor, "摆摊", fmt.Sprintf("开张，挂出 %d 项商品", len(e.stall.entries)))
+	if event := w.residentBBSStallEvent(e); event != nil {
+		event.Until = r.vendorUntil.Unix()
+		w.postResidentBBSEvent(e, residentBBSBoardTrade, event)
+	}
 	w.saveAIActor(e)
 	return true
 }

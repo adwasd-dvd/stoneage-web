@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
@@ -185,6 +186,11 @@ func (w *World) warpmanOpen(p, n *entity) {
 			return
 		}
 		text, cost = fill(msg, 0), -1
+		if n.floor == 31910 && n.x == 8 && n.y == 9 && !isResident(p) {
+			if del, _ := data.ArgField(arg, "DelItem"); del == "2548*1" {
+				text = "确认将消耗一个真实之眼。\n" + text
+			}
+		}
 	} else if pay, ok := data.ArgField(arg, "PayMsg"); ok {
 		quoted, charge, payable := warpmanPayQuote(p, arg, pay)
 		if !payable {
@@ -240,6 +246,11 @@ func (w *World) newWarpmanOpen(p, n *entity, talk string) {
 	blocks := strings.Split(n.npc.Arg, "OVER")
 	for i, b := range blocks {
 		if !strings.Contains(b, "TALKEVENT") {
+			continue
+		}
+		// The seal pool repeats one phrase for two stages. For a return
+		// visit, let the second block check its own party and FREE rules.
+		if i == 1 && n.floor == 40 && talk == sealPhrase && p.eventDone(71) && !p.eventNow(71) && w.shinzoContactAt(40, sealContacts[40]) == n {
 			continue
 		}
 		if rt := w.checkWarpMsg(p, n, b, talk); rt > 1 {
@@ -319,16 +330,37 @@ func (w *World) warpmanReply(p, n *entity, win *npcWindow, button int) {
 		w.sendWindow(p, n, "message", BtnOK, seqWarpManErr, npcText(msg))
 		return
 	}
+	manualCrossing := false
+	var seaID string
+	if p.assistTask != nil && p.assistTask.answering && p.assistTask.training != nil && p.assistTask.training.destination.script != nil {
+		seaID = p.assistTask.training.destination.script.ID
+	}
+	// A player may answer the reviewed gate manually while the assist is
+	// waiting. Persist the same spent budget and onward cursor in that case.
+	if task := p.assistTask; seaID == "" && p.aiActor == nil && task != nil && task.training != nil && task.training.budget == seaPassFare {
+		if cross, ok := villageCrossings[task.start.ID]; ok && seaPasses[cross.pass].matchesGate(n) {
+			seaID = task.start.ID
+			manualCrossing = true
+		}
+	}
+	sea := isSeaPass(seaID)
+	if sea && (win.cost != seaPassFare || !w.seaPassReplyAllowed(p, n, seaID, manualCrossing) || !w.canPaySeaPass(p, seaID)) {
+		return
+	}
 	var residentToll string
 	if win.cost > 0 && p.aiActor != nil && p.aiActor.resident != nil {
 		residentToll = residentTrainingTollKey(n)
-		if residentToll != "" && w.now().Before(p.aiActor.resident.nativeRouteFees[residentToll]) {
+		if residentToll != "" && residentGatePaid(p.aiActor.resident.nativeRouteFees, residentToll, w.now()) {
 			p.refuseResidentNPC("近期已付过这段通行费，先在附近练级或补给")
 			return
 		}
 	}
 	if !w.runEventAction(p, arg) {
 		p.refuseResidentNPC("无法完成通行所需的交付，请检查石币、道具和宠物栏")
+		return
+	}
+	if sea {
+		w.settleSeaPass(p, n, seaID)
 		return
 	}
 	if win.cost > 0 {
@@ -526,6 +558,9 @@ func (w *World) freeWarpDest(e *entity, warp data.Warp) (int, int, int) {
 func (w *World) warpByArg(p *entity, arg string) {
 	if spec, ok := data.ArgField(arg, "WARP"); ok {
 		if pt := w.randomWarpPoint(spec); pt != [3]int{} {
+			if pt[0] == ticketFloor && !w.admitWithTicket(p, pt[1], pt[2]) {
+				return
+			}
 			w.warpTo(p, pt[0], pt[1], pt[2])
 		}
 	}
@@ -583,7 +618,11 @@ func (w *World) windowmanOpen(p, n *entity, no int) {
 	if def.Type == data.WinTypeSelect {
 		kind = "select"
 	}
-	w.sendWindow(p, n, kind, def.Buttons, def.No+100, def.Message)
+	text := def.Message
+	if n.npc.Function == "Familyman" {
+		text = familyHelpText(def.No, text)
+	}
+	w.sendWindow(p, n, kind, def.Buttons, def.No+100, text)
 }
 
 // windowmanReply 是 NPC_WindowmanWindowTalked：选单按回传的行号（第 n 行是第 n 个 selected），其余按按钮找到按钮处理，
@@ -742,7 +781,11 @@ const (
 )
 
 func (w *World) saHour() int {
-	secs := w.now().Unix() - saEra
+	return saHourAt(w.now())
+}
+
+func saHourAt(at time.Time) int {
+	secs := at.Unix() - saEra
 	return int(((secs%saDay)+saDay)%saDay) * 1024 / saDay
 }
 

@@ -38,7 +38,7 @@ func (w *World) residentProtectedItem(def *data.ItemDef) bool {
 		return false
 	}
 	keep := w.residentProgramItems()
-	return keep.ids[def.ID] || keep.names[def.Name]
+	return ranchItem(def.ID) || radishQuestItem(def.ID) || deliveryQuestItem(def.ID) || mouseQuestItem(def.ID) || keep.ids[def.ID] || keep.names[def.Name]
 }
 
 type residentItemKeep struct {
@@ -48,7 +48,7 @@ type residentItemKeep struct {
 }
 
 // residentProgramItems collects, once per loaded program set, every item a
-// program requires, consumes or produces, every item name its code uses,
+// program requires, consumes or produces, every item name and recipe item ID its code uses,
 // and every plan's quest items.
 func (w *World) residentProgramItems() *residentItemKeep {
 	a := w.aiActors
@@ -76,6 +76,18 @@ func (w *World) residentProgramItems() *residentItemKeep {
 				add(c.Produces.Items)
 			}
 			for _, line := range s.Code {
+				// Match prepareScriptCraft: output, eligible pet templates, materials.
+				// Other numeric operands can be slots, quantities or coordinates.
+				if len(line) >= 5 && (line[0] == "craft_ready" || line[0] == "craft_process") {
+					for i, arg := range line[1:] {
+						if i == 1 {
+							continue
+						}
+						if id := scriptNumber(arg); id > 0 {
+							k.ids[id] = true
+						}
+					}
+				}
 				for _, field := range line {
 					for _, token := range strings.FieldsFunc(field, func(r rune) bool {
 						return r == ' ' || r == ',' || r == '|' || r == '=' || r == ':' || r == '：' || r == '，'
@@ -122,7 +134,7 @@ func (w *World) residentProgramItems() *residentItemKeep {
 // throws away.
 func (w *World) residentJunk(e *entity, slot int) *data.ItemDef {
 	item := e.inv[slot]
-	if item == nil || item.QuestReward || item.Merged {
+	if item == nil || item.QuestReward || item.Merged || reservedZooItem(e, item.ID) || rexReserved(item.ID) || garunaReserved(e, item) {
 		return nil
 	}
 	def := w.itemDef(item)
@@ -229,6 +241,9 @@ func (w *World) residentHomeJunkOffer(e *entity) (residentShopOffer, aiWaypoint)
 
 // sellResidentJunk sells one junk pile at the counter the resident stands at.
 func (w *World) sellResidentJunk(e *entity) bool {
+	if e.aiActor.resident.script != nil {
+		return false
+	}
 	offer := w.residentJunkOffer(e, e.floor, true)
 	if offer.shop == nil {
 		return false
@@ -271,12 +286,13 @@ func (w *World) dropResidentItems(e *entity, slots []int) []string {
 // the home shops pay less than that for. Costly goods no home shop buys stay:
 // they are worth something elsewhere. With unsold set, only the junk no home
 // shop buys at all.
+// Town cleanup and its resupply forecast must leave paths open.
 func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 	type pile struct{ slot, value int }
 	var piles []pile
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.residentJunk(e, slot)
-		if def == nil || def.Cost >= residentFieldKeepValue {
+		if def == nil || def.Cost >= residentFieldKeepValue || (unsold && def.BlocksWalk && !def.VanishDrop) {
 			continue
 		}
 		value := w.residentHomeJunkPrice(e, def) * e.inv[slot].count()
@@ -381,28 +397,36 @@ func (w *World) residentListable(e *entity, slot int) (*data.ItemDef, int, bool)
 }
 
 // residentListingOpen reports a listable item still inside its deadline.
-// The clock starts the first time the resident considers listing it; the
-// clocks of items that left the bag are dropped.
+// Stock previews and shop evaluations do not count as listings.
 func (w *World) residentListingOpen(e *entity, slot int) bool {
 	if _, _, ok := w.residentListable(e, slot); !ok {
 		return false
 	}
-	r, now := e.aiActor.resident, w.now()
-	if r.listedSince == nil {
-		r.listedSince = map[*Item]time.Time{}
-	}
+	since, listed := e.aiActor.resident.listedSince[e.inv[slot]]
+	return !listed || w.now().Sub(since) < residentListingDeadline
+}
+
+// Only accepted gear entries start a clock. Reopening a stall keeps it.
+func (w *World) recordResidentListings(e *entity) {
+	r := e.aiActor.resident
 	for item := range r.listedSince {
 		if !slices.Contains(e.inv[data.EquipSlots:], item) {
 			delete(r.listedSince, item)
 		}
 	}
-	item := e.inv[slot]
-	since, ok := r.listedSince[item]
-	if !ok {
-		since = now
-		r.listedSince[item] = since
+	now := w.now()
+	for _, v := range e.stall.entries {
+		if v.kind != 0 {
+			continue
+		}
+		item := e.inv[v.slot]
+		if r.listedSince == nil {
+			r.listedSince = make(map[*Item]time.Time)
+		}
+		if _, listed := r.listedSince[item]; !listed {
+			r.listedSince[item] = now
+		}
 	}
-	return now.Sub(since) < residentListingDeadline
 }
 
 // residentListingHeld keeps gear inside its listing window away from the
@@ -418,4 +442,79 @@ func (w *World) residentListingHeld(e *entity, slot int) bool {
 func (w *World) residentHasHomeJunkSale(e *entity) bool {
 	offer, _ := w.residentHomeJunkOffer(e)
 	return offer.shop != nil
+}
+
+// clonedListingTimes follows retained items across a transaction copy.
+// Call after removing outgoing gear and before filling vacated slots.
+func clonedListingTimes(e *entity, inv *inventory) map[*Item]time.Time {
+	if !isResidentVendorActor(e) || len(e.aiActor.resident.listedSince) == 0 {
+		return nil
+	}
+	clocks := make(map[*Item]time.Time)
+	for slot, old := range e.inv {
+		if since, ok := e.aiActor.resident.listedSince[old]; ok && inv[slot] != nil {
+			clocks[inv[slot]] = since
+		}
+	}
+	return clocks
+}
+
+// stackResidentMaterials frees space before resorting to sales or field drops.
+// Leave partial stacks alone unless the entire source fits. This also avoids
+// cycling between the same two slots on subsequent decisions.
+func (w *World) stackResidentMaterials(e *entity) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.busy() || e.party != nil ||
+		e.assistTask != nil || e.assistOffer != nil {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.captureStorage != nil ||
+		r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil ||
+		r.freightAccount.ShuttleLegs > 0 || residentHasFreight(e) {
+		return false
+	}
+	target := residentFieldJunkFree
+	if residentInTown(e) {
+		target = residentTownJunkFree
+	}
+	needed := target - w.freeBagSlots(e)
+	if needed <= 0 {
+		return false
+	}
+	limit := w.inventoryPileLimit(e)
+	if limit < 2 {
+		return false
+	}
+	freed := 0
+	for from := data.EquipSlots; from < data.ItemSlots && freed < needed; from++ {
+		it := e.inv[from]
+		if it == nil || it.count() >= limit || *it != (Item{ID: it.ID, Pile: it.Pile, Dur: it.Dur}) {
+			continue
+		}
+		def := w.itemDef(it)
+		if def == nil || !def.CanPile || def.DropAtLogout || def.UseFunc != "" ||
+			(def.Type != data.ItemDish && def.Type != data.ItemOther) ||
+			strings.HasPrefix(def.Name, "*") || w.residentProtectedItem(def) {
+			continue
+		}
+		for to := data.EquipSlots; to < from; to++ {
+			dst := e.inv[to]
+			if dst == nil || dst == it || dst.ID != it.ID || dst.count()+it.count() > limit {
+				continue
+			}
+			other := *dst
+			other.Pile = it.Pile
+			if other == *it && e.inv.mergePile(from, to, limit) {
+				freed++
+				break
+			}
+		}
+	}
+	if freed == 0 {
+		return false
+	}
+	w.itemsChanged(e)
+	w.recordAIProfile(e.aiActor, "整理背包", fmt.Sprintf("合并相同材料，腾出 %d 格", freed))
+	w.saveAIActor(e)
+	return true
 }

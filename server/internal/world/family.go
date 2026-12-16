@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -77,11 +78,23 @@ type family struct {
 	Sprite     int                    `json:"sprite"` // 守护精灵：0 光明、1 黑暗
 	Adv        int                    `json:"adv"`    // 冒险（FM_FIX_FMADV）
 	Feed       int                    `json:"feed"`   // 饲育（FM_FIX_FMFEED）
-	PK         int                    `json:"pk"`     // 家族战（没有做，永远 0）
+	PK         int                    `json:"pk"`     // 普通家族 PK 声望
 	Gold       int                    `json:"gold"`   // 家族共同帐户 fmgold
 	Memos      []string               `json:"memos,omitempty"`
 	Created    int64                  `json:"created"`
 	Members    [fmMaxMember]*fmMember `json:"members"`
+	offer      *leaderOffer           // 让位双方都在线时才有效，不存档
+}
+
+type leaderOffer struct {
+	leader, candidate int64
+	number            string
+}
+
+func (fm *family) cancelLeaderOffer(id int64) {
+	if o := fm.offer; o != nil && (o.leader == id || o.candidate == id) {
+		fm.offer = nil
+	}
 }
 
 func (f *family) leader() *fmMember { return f.Members[0] }
@@ -158,20 +171,20 @@ func (f *family) recount() {
 
 // Families 是所有线路共用的家族资料（原版 AC 的 family 与 fmpoint，以及 gmsv 的 familyMemberIndex）。
 type Families struct {
-	mu      sync.Mutex
-	db      store.Store
-	log     *slog.Logger
-	list    map[int]*family
-	byChar  map[int64]*family
-	manors  [len(manorTable)]manorState
-	fmsMemo []string         // 家族之间留言板
-	online  map[int64]*World // 在线的角色 → 所在的线路
-	worlds  []*World         // 共用这份家族资料的所有线路（星球频道等跨线路广播用）
-	change  map[int64]int64  // 族长让位：被问的人 → 族长（CHAR_WORKLEADERCHANGE）
-	saves   chan func()
-	ranking []*family      // 综合声望排行（按 total 由高到低），famRank 时重排
-	wars    map[int]*fmWar // 家族对战的排程（fmwar.go），kv "fmwars"
-	warHome map[int]*World // 哪条线路在管这场（不存档）
+	mu        sync.Mutex
+	db        store.Store
+	log       *slog.Logger
+	list      map[int]*family
+	byChar    map[int64]*family
+	manors    [len(manorTable)]manorState
+	fmsMemo   []string         // 家族之间留言板
+	online    map[int64]*World // 在线的角色 → 所在的线路
+	worlds    []*World         // 共用这份家族资料的所有线路（星球频道等跨线路广播用）
+	nextOffer uint32           // H5 以 Number 回传让位窗口的编号
+	saves     chan func()
+	ranking   []*family      // 综合声望排行（按 total 由高到低），famRank 时重排
+	wars      map[int]*fmWar // 家族对战的排程（fmwar.go），kv "fmwars"
+	warHome   map[int]*World // 哪条线路在管这场（不存档）
 }
 
 type manorState struct {
@@ -182,7 +195,7 @@ type manorState struct {
 // NewFamilies 读出全部家族（开机时 AC 读 data/family）。
 func NewFamilies(db store.Store, log *slog.Logger) *Families {
 	f := &Families{db: db, log: log, list: map[int]*family{}, byChar: map[int64]*family{},
-		online: map[int64]*World{}, change: map[int64]int64{}, saves: make(chan func(), 4096)}
+		online: map[int64]*World{}, saves: make(chan func(), 4096)}
 	go func() {
 		for s := range f.saves {
 			s()
@@ -318,8 +331,15 @@ func (f *Families) resync(id int64, leave bool) {
 
 // newID 是最小的空号（ACAddFM）。
 func (f *Families) newID() int {
+nextID:
 	for i := 1; i <= fmMaxNum; i++ {
 		if f.list[i] == nil {
+			// The host line can still be counting participants until its next tick.
+			for _, x := range f.wars {
+				if x.Flag >= warChallenge && x.Flag <= warFighting && (x.Host == i || x.Guest == i) {
+					continue nextID
+				}
+			}
 			return i
 		}
 	}
@@ -389,7 +409,7 @@ type famView struct {
 	Name    string
 	Duty    int
 	Sprite  int
-	Floor   int // 占有的庄园的族长家（1041 / 2031 / 3031 / 4031），没有为 0
+	Floor   int // 占有的庄园的族长家，没有为 0
 	Manor   int // 占有的庄园（0 起），没有为 -1
 	Channel int // 0 家族频道，5 族长广播，没有家族为 -1
 }
@@ -448,8 +468,17 @@ func (w *World) famSync(e *entity) {
 		}
 		e.client.Send(&proto.Flags{Flags: e.fs})
 	}
+	// 装备精灵的显示耗气随家族守护精灵折扣变化。
+	checkCosts := e.inv != nil && (old.Index != v.Index || old.Sprite != v.Sprite)
+	var before [data.EquipSlots]int
+	if checkCosts {
+		before = w.equippedMagicCosts(e)
+	}
 	e.fm = v
 	e.client.Send(&proto.FamilyStatus{Index: v.Index, Name: v.Name, Duty: v.Duty, Channel: v.Channel, Sprite: v.Sprite})
+	if checkCosts && before != w.equippedMagicCosts(e) {
+		w.sendInventory(e)
+	}
 	w.refreshManorRide(e, old)
 	if v.Name != old.Name {
 		for _, o := range w.floors[e.floor] {
@@ -515,7 +544,7 @@ func (w *World) famLogin(e *entity) {
 	if m.Duty != fmDutyLeader {
 		w.clearGuard(e)
 	} else if !hasGuard(e) {
-		w.sysMsg(e, "\n家族守护兽消失了！\n请立刻再选定一只守护兽，\n否则家族在七天之後会消失唷！\n", colorRed)
+		w.sysMsg(e, "\n家族守护兽消失了！\n请从家族管理员的家族列表进入自己的家族，重新指定守护兽。\n", colorRed)
 	}
 	w.famSync(e)
 }
@@ -544,8 +573,8 @@ func (w *World) famLogout(e *entity) {
 	if f.online[e.char.ID] == w {
 		delete(f.online, e.char.ID)
 	}
-	delete(f.change, e.char.ID)
 	if fm, _, m := w.fmOf(e); fm != nil {
+		fm.cancelLeaderOffer(e.char.ID)
 		m.Level, m.Fame, m.Momentum = e.char.Level, e.char.Fame, e.fmc.Momentum
 		f.save(fm)
 	}
@@ -586,12 +615,21 @@ var fmAdvTbl = []int{0, 1, 1, 0, 10, 5, 0, 0, 30, 0, 0, 0, 68, 68, 0, 15, 120, 9
 
 // addFMAdv 是 AddFMAdv：任何人都得到个人声望，正式族人另外加到家族的冒险声望。
 func (w *World) addFMAdv(e *entity, bit int) {
+	if w.creditFMAdv(e, bit) {
+		w.saveProgress(e)
+	}
+}
+
+// Exchange NPCs save the character after all end and cleanup flags.
+// Family totals still use the normal membership and locking checks.
+func (w *World) creditFMAdv(e *entity, bit int) bool {
 	if bit < 0 || bit >= len(fmAdvTbl) || fmAdvTbl[bit] <= 0 {
-		return
+		return false
 	}
 	v := fmAdvTbl[bit]
-	w.earnFame(e, v)
+	e.creditFame(v)
 	w.famFame(e, v, 0)
+	return true
 }
 
 // fmMessage 送一个没有 NPC 的文字窗口（OK 按钮，回传不处理）。

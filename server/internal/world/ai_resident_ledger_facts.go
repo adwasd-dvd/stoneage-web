@@ -1,0 +1,227 @@
+package world
+
+import (
+	"slices"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+// These are current-world quotes. An empty option means the gap is evidence
+// for planning or script revision only. Contract outputs describe expectations.
+type residentLedgerPlanningFacts struct {
+	Training   *residentTrainingFact      `json:"trainingPreparation,omitempty"`
+	Encounters bool                       `json:"encountersEnabled"`
+	DropRate   float64                    `json:"dropRate"`
+	ExpRate    float64                    `json:"expRate"`
+	BattleGold int                        `json:"battleGold"`
+	GoldGaps   []residentLedgerGoldFact   `json:"goldGaps,omitempty"`
+	Supply     []residentLedgerSupplyFact `json:"itemSupply,omitempty"`
+	Scripts    []residentLedgerScriptFact `json:"scripts,omitempty"`
+}
+
+type residentLedgerGoldFact struct {
+	Work   string `json:"work"`
+	Need   int    `json:"need"`
+	Forage bool   `json:"forageAvailable"`
+}
+
+type residentLedgerScriptFact struct {
+	ID       string                       `json:"id"`
+	Executor string                       `json:"executor"`
+	Status   string                       `json:"contractStatus"`
+	Requires activities.ContractRequires  `json:"requires"`
+	Consumes *activities.ContractConsumes `json:"consumes,omitempty"`
+	Missing  []scriptShortfallKind        `json:"missing,omitempty"`
+	Produces *activities.ContractProduces `json:"expectedProduces,omitempty"`
+}
+
+type residentLedgerSupplyFact struct {
+	Work    string                   `json:"work"`
+	Item    activities.ContractItem  `json:"item"`
+	Have    int                      `json:"have"`
+	Need    int                      `json:"need"`
+	Option  string                   `json:"option,omitempty"`
+	Method  residentScriptRemedyKind `json:"method,omitempty"`
+	Use     string                   `json:"nativeUse,omitempty"`
+	ItemID  int                      `json:"sourceItemID,omitempty"`
+	Count   int                      `json:"sourceCount,omitempty"`
+	Floor   int                      `json:"sourceFloor,omitempty"`
+	Gold    int                      `json:"gold"`
+	Failure string                   `json:"failure,omitempty"`
+}
+
+// Retain the native shop handle to detect a changed source on reply.
+type residentLedgerSupplyQuote struct {
+	at     time.Time
+	fact   residentLedgerSupplyFact
+	remedy residentScriptRemedy
+}
+
+func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) residentLedgerSupplyQuote {
+	have := w.contractItemCount(e, b.NeedItem)
+	q := residentLedgerSupplyQuote{at: b.At, fact: residentLedgerSupplyFact{Work: b.Key, Item: b.NeedItem, Have: have, Need: b.NeedCount}}
+	if have >= b.NeedCount {
+		q.fact.Failure = "gap_closed"
+		return q
+	}
+	if !safe || residentHasFreight(e) {
+		q.fact.Failure = "safety_or_budget_priority"
+		return q
+	}
+	s := itemShortfall(b.NeedItem, have)
+	s.Need = b.NeedCount
+	remedy, ok := w.itemRemedy(e, s, w.residentRemedySource(e))
+	if !ok {
+		q.fact.Failure = "no_reachable_affordable_source"
+		if w.freeBagSlots(e) < s.Need-s.Have {
+			q.fact.Failure = "bag_space_or_source"
+		}
+		return q
+	}
+	if remedy.kind == remedyBuy {
+		q.fact.ItemID, q.fact.Use = remedy.good.def.ID, remedy.good.def.UseFunc
+		q.fact.Gold = remedy.count * remedy.good.price
+		q.fact.Count = remedy.count
+		c, side := w.supplyCircuit(e)
+		lines := []supplyLine{remedy.supplyLine()}
+		if w.now().Before(e.aiActor.resident.nextSupplyRetry) || w.supplyStartBlock(e, c, side, lines) != "" ||
+			len(w.contractShortfalls(e, supplyOrderContract(lines).Requires)) > 0 {
+			q.fact.Failure = "supply_unavailable"
+			return q
+		}
+	} else {
+		q.fact.Count = min(s.Need-have, w.poolItemCount(e, s.Item))
+	}
+	q.fact.Option, q.fact.Method, q.fact.Floor = "action/supply/"+b.Key, remedy.kind, remedy.npc.floor
+	q.remedy = remedy
+	return q
+}
+
+func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {
+	l := e.aiActor.resident.workLedger
+	return l != nil && slices.ContainsFunc(l.Blocked, func(b residentWorkBlock) bool {
+		return (reason == "" || b.Reason == reason) &&
+			b.blocked(w.now()) && !w.residentWorkGapClosed(e, &b)
+	})
+}
+
+func (w *World) residentLedgerForageAvailable(e *entity, state residentDecisionState) bool {
+	return (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.residentForageAvailable(e, state.HP)
+}
+
+func (w *World) residentLedgerPlanRanking(e *entity, state residentDecisionState) *[13]residentBid {
+	ranking := w.rankResidentActions(e, state)
+	// The ordinary scorer offers emergency foraging only below its own
+	// reserve threshold. A recorded script gold requirement can be higher.
+	if w.residentLedgerActiveBlock(e, residentBlockGold) && w.residentLedgerForageAvailable(e, state) &&
+		!slices.ContainsFunc(ranking[:], func(b residentBid) bool { return b.Goal == "forage" }) {
+		if i := slices.IndexFunc(ranking[:], func(b residentBid) bool { return b.Goal == "" }); i > 0 {
+			ranking[i] = residentBid{Goal: "forage", Rate: 1, Reason: "在安全的原生遇敌区采猎，补充口粮并筹措石币"}
+		}
+	}
+	return ranking
+}
+
+func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, ranking *[13]residentBid, state residentDecisionState) (*residentLedgerPlanningFacts, map[string]residentLedgerSupplyQuote) {
+	facts := &residentLedgerPlanningFacts{Encounters: w.Rules.EncounterRate > 0, DropRate: w.Rules.DropRate, ExpRate: w.Rules.ExpRate, BattleGold: w.Rules.BattleGold}
+	quotes := make(map[string]residentLedgerSupplyQuote)
+	var scripts []string
+	for _, b := range l.Blocked {
+		if !b.blocked(w.now()) {
+			continue
+		}
+		scripts = append(scripts, b.Bid.Script)
+		if b.Reason == residentBlockGold && b.NeedGold > e.char.Gold {
+			facts.GoldGaps = append(facts.GoldGaps, residentLedgerGoldFact{Work: b.Key, Need: b.NeedGold, Forage: slices.ContainsFunc(ranking[:], func(b residentBid) bool {
+				return b.Goal == "forage" && w.residentLedgerPlanBidAllowed(e, b, ranking[0], state)
+			})})
+		}
+		if b.Reason == residentBlockItem && b.NeedCount > 0 {
+			safe := residentLedgerPlanSafe(ranking[0], state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+			q := w.ledgerSupplyQuote(e, &b, safe)
+			facts.Supply = append(facts.Supply, q.fact)
+			if q.fact.Option != "" {
+				quotes[q.fact.Option] = q
+			}
+		}
+	}
+	for _, bid := range ranking {
+		scripts = append(scripts, bid.Script)
+	}
+	slices.Sort(scripts)
+	for _, id := range slices.Compact(scripts) {
+		p := w.aiActors.scripts[id]
+		if p == nil {
+			continue
+		}
+		fact := residentLedgerScriptFact{ID: id, Executor: "resident", Status: "unknown", Requires: p.Requirements()}
+		switch {
+		case p.Unavailable != "" || p.Goal != nil && !w.aiActors.goalSegments:
+			fact.Executor = "unavailable"
+		case w.residentUsesSharedExecutor(e, p):
+			fact.Executor = "shared_assist"
+		case p.Goal != nil:
+			fact.Executor = "unavailable"
+		}
+		if p.Contract != nil {
+			if p.Contract.Status != "" {
+				fact.Status = p.Contract.Status
+			}
+			fact.Consumes, fact.Produces = &p.Contract.Consumes, &p.Contract.Produces
+		}
+		for _, gap := range w.scriptShortfalls(e, p) {
+			if !slices.Contains(fact.Missing, gap.Kind) {
+				fact.Missing = append(fact.Missing, gap.Kind)
+			}
+		}
+		facts.Scripts = append(facts.Scripts, fact)
+	}
+	return facts, quotes
+}
+
+func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offered residentLedgerSupplyQuote, best residentBid, state residentDecisionState) bool {
+	stats := &w.aiActors.workLedgerStats.Model
+	b := l.block(offered.fact.Work)
+	if b == nil || !b.blocked(w.now()) || b.Reason != residentBlockItem || b.NeedCount <= 0 || !w.residentLedgerPlanReady(e, l) {
+		stats.StaleAfterCallback.SupplyNeed++
+		stats.Stale++
+		return false
+	}
+	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+	current := w.ledgerSupplyQuote(e, b, safe)
+	if !current.at.Equal(offered.at) || current.fact != offered.fact || current.remedy.npc != offered.remedy.npc {
+		stats.StaleAfterCallback.SupplyQuote++
+		stats.Stale++
+		return false
+	}
+	r := current.remedy
+	if r.kind == remedyBuy {
+		if w.holdResidentSupply(e, []supplyLine{r.supplyLine()}, "台账规划 · 补给",
+			func(w *World, _ *entity, _ supplyLine, spent int) {
+				w.aiActors.workLedgerStats.Model.SupplyGold += uint64(spent)
+				w.aiActors.workLedgerStats.Model.SuppliesBought++
+			},
+			func(w *World, _ *entity, _ string) {
+				w.aiActors.workLedgerStats.Model.SupplyFailed++
+				l.planner.recentFailure = "supply_failed"
+			}) {
+			stats.Dispatched++
+			return true
+		}
+	} else if goal := residentCounter(r.npc); !goal.reached(e.x, e.y) {
+		w.walkAIResident(e, goal)
+		stats.Dispatched++
+		return true
+	} else {
+		w.face(e, r.npc)
+		if w.withdrawResidentPoolItem(e, r.shortfall) {
+			stats.Dispatched++
+			stats.SuppliesWithdrawn++
+			return true
+		}
+	}
+	stats.DispatchFailed++
+	l.planner.recentFailure = "supply_dispatch_failed"
+	return false
+}

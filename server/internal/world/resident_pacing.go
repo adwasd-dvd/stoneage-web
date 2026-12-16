@@ -141,11 +141,15 @@ func (w *World) residentHumanArrived() {
 func (w *World) adjustResidentAdmission() (total, paused int) {
 	p := w.residentPace
 	var candidates, resting []*aiActorProfile
+	pending := map[string]bool{}
 	for _, actor := range w.aiActors.profiles {
 		if actor.resident == nil {
 			continue
 		}
 		total++
+		if life := actor.resident.livelihood; life != nil && life.Reincarnate != nil {
+			pending[actor.key] = true
+		}
 		if actor.suspended {
 			resting = append(resting, actor)
 		} else if w.residentCanPause(actor) {
@@ -186,14 +190,49 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	default:
 		p.headroomSamples, p.pressureSamples, p.emergencySamples = 0, 0, 0
 	}
+	// Rotate all queued obligations, including solo careers, so an odd
+	// number of available slots cannot permanently split a repayment pair.
+	var queue [][2]string
+	ranks := map[string]int{}
+	if len(pending) > 0 {
+		for _, a := range w.aiActors.profiles {
+			if a.resident == nil {
+				continue
+			}
+			d := a.resident.credit
+			if d.Principal > 0 && d.Lender != "" && (pending[a.key] || pending[d.Lender]) {
+				queue = append(queue, [2]string{a.key, d.Lender})
+				ranks[a.key], ranks[d.Lender] = 0, 0
+			}
+		}
+		for _, a := range w.aiActors.profiles {
+			if _, paired := ranks[a.key]; !paired && pending[a.key] {
+				queue = append(queue, [2]string{a.key, a.key})
+			}
+		}
+		turn := int(w.now().Unix() / int64(residentAdmissionGrowCooldown/time.Second))
+		for i, pair := range queue {
+			priority := len(queue) - (i+len(queue)-turn%len(queue))%len(queue)
+			for _, key := range pair {
+				ranks[key] = max(ranks[key], priority)
+			}
+		}
+	}
+	prioritized := len(p.admissionPriority) > 0 || len(pending) > 0
+	rank := func(a *aiActorProfile) int {
+		if p.admissionPriority[a.key] != 0 {
+			return len(queue) + 1
+		}
+		return ranks[a.key]
+	}
 	paused = len(resting)
 	active := total - paused
 	switch {
 	case active > p.admissionLimit:
 		w.rnd.Shuffle(len(candidates), func(i, j int) { candidates[i], candidates[j] = candidates[j], candidates[i] })
-		if len(p.admissionPriority) > 0 {
+		if prioritized {
 			slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int {
-				return cmp.Compare(p.admissionPriority[a.key], p.admissionPriority[b.key])
+				return cmp.Compare(rank(a), rank(b))
 			})
 		}
 		for _, actor := range candidates[:min(len(candidates), active-p.admissionLimit)] {
@@ -201,30 +240,25 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 			w.removeAIActor(actor)
 			paused++
 		}
-	case active == p.admissionLimit && len(p.admissionPriority) > 0:
-		for _, waiting := range resting {
-			if p.admissionPriority[waiting.key] == 0 {
-				continue
-			}
-			for len(candidates) > 0 {
-				last := len(candidates) - 1
-				donor := candidates[last]
-				candidates = candidates[:last]
-				if p.admissionPriority[donor.key] != 0 {
-					continue
-				}
-				donor.suspended = true
-				w.removeAIActor(donor)
-				waiting.suspended = false
-				waiting.nextStep = w.now()
+	case active == p.admissionLimit && prioritized:
+		// Match highest priority waiters with lowest priority pausable actors.
+		slices.SortStableFunc(resting, func(a, b *aiActorProfile) int { return cmp.Compare(rank(b), rank(a)) })
+		slices.SortStableFunc(candidates, func(a, b *aiActorProfile) int { return cmp.Compare(rank(a), rank(b)) })
+		for i, waiting := range resting {
+			if i >= len(candidates) || rank(candidates[i]) >= rank(waiting) {
 				break
 			}
+			donor := candidates[i]
+			donor.suspended = true
+			w.removeAIActor(donor)
+			waiting.suspended = false
+			waiting.nextStep = w.now()
 		}
 	case active < p.admissionLimit:
 		now := w.now()
-		if len(p.admissionPriority) > 0 {
+		if prioritized {
 			slices.SortStableFunc(resting, func(a, b *aiActorProfile) int {
-				return cmp.Compare(p.admissionPriority[b.key], p.admissionPriority[a.key])
+				return cmp.Compare(rank(b), rank(a))
 			})
 		}
 		for i, actor := range resting[:min(len(resting), p.admissionLimit-active)] {
@@ -274,6 +308,8 @@ func (w *World) residentCanPause(actor *aiActorProfile) bool {
 }
 
 type ResidentWorldStatus struct {
+	ActivityPhases activityPhases `json:"activity_phases"`
+
 	Name              string  `json:"name"`
 	Humans            int     `json:"humans"`
 	Speed             float64 `json:"speed"`
@@ -305,6 +341,9 @@ type ResidentWorldStatus struct {
 	StallProposals    uint64  `json:"stall_proposals"`
 	// ModelUsage counts model calls and tokens per kind, in total and for
 	// the current UTC day (#608).
+	Arrivals          ArrivalStats               `json:"arrivals"`
+	SupplyExperience  experienceScriptStatus     `json:"supply_experience"`
+	ScriptHelp        ScriptHelpStatus           `json:"script_help"`
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
 	ExchangesToday    map[string]int             `json:"exchanges_today,omitempty"`
@@ -313,12 +352,17 @@ type ResidentWorldStatus struct {
 	Residents         []ResidentStatus           `json:"residents"`
 	HumanPlayers      []HumanPlayerStatus        `json:"human_players,omitempty"`
 
+	// ScriptResume counts script checkpoints kept, resumed, dropped and
+	// handed back (#657).
+	ScriptResume residentScriptResumeStats `json:"script_resume"`
 	// WaitEscalations counts wait-cap escalations for the dashboard (#523).
 	WaitEscalations ResidentWaitEscalations `json:"wait_escalations"`
 	// Decisions counts training decision points (#523, #530 phase 5).
 	Decisions ResidentDecisionStats `json:"decisions"`
 	// PetFusion counts residents' fusion events, aggregate only (#584).
 	PetFusion ResidentFusionMetrics `json:"pet_fusion"`
+	// WorkLedger counts ledger bookings and resumes, aggregate only (#615).
+	WorkLedger *ResidentWorkLedgerStats `json:"work_ledger,omitempty"`
 	// MeasuredSpots counts why settled training windows did or did not
 	// yield a measured spot, aggregate only (#525).
 	MeasuredSpots map[string]uint64 `json:"measured_spots,omitempty"`
@@ -365,6 +409,7 @@ type ResidentStatus struct {
 	PetOffer                                                       *residentPetMarketStatus         `json:",omitempty"`
 	EncounterRecovery                                              *residentEncounterRecoveryStatus `json:",omitempty"`
 	PetFusion                                                      *residentFusionStatus            `json:",omitempty"`
+	WorkLedger                                                     *residentWorkLedgerBrief         `json:",omitempty"` // #615
 }
 
 type residentTrainingWaitStatus struct {
@@ -441,9 +486,13 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			StallProposals: w.aiActors.stallProposals, StallModelMetered: w.aiActors.stallModelMetered,
 			StallInputTokens: w.aiActors.stallModelInput, StallOutputTokens: w.aiActors.stallModelOutput,
 			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
-			PetFusion:     w.aiActors.fusion.snapshot(),
-			MeasuredSpots: w.aiActors.spotDiagSnapshot(),
-			Summons:       w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
+			ScriptResume:     w.aiActors.scriptResume,
+			ScriptHelp:       w.aiActors.scriptHelp,
+			SupplyExperience: experienceScriptStatus{Enabled: w.experienceLearningEnabled(), Usage: w.experienceUsage},
+			Arrivals:         w.aiActors.arrivals,
+			PetFusion:        w.aiActors.fusion.snapshot(),
+			MeasuredSpots:    w.aiActors.spotDiagSnapshot(),
+			Summons:          w.aiActors.summons, SparringResidents: len(w.aiActors.sparring),
 		}
 		status.SpendFunnel = w.aiActors.spendFunnel
 		if q := w.aiActors.exchangeQuota; q != nil {
@@ -454,6 +503,11 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 		}
 		status.WaitEscalations.ByReason = maps.Clone(w.aiActors.waitEscalations.ByReason)
 		status.Decisions = w.aiActors.decisions.clone()
+		if w.residentLedgerMode() != residentLedgerOff {
+			stats := w.aiActors.workLedgerStats
+			stats.ResumePending = w.aiActors.pendingResumes()
+			status.WorkLedger = &stats
+		}
 		wall := time.Now()
 		if elapsed := wall.Sub(p.sampleAt).Seconds(); p.sampleMode == mode && elapsed > 0 {
 			status.ActionsPerSecond = float64(p.actions-p.sampleActions) / elapsed
@@ -473,6 +527,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			if e.fight != nil {
 				player.Activity = "战斗"
 			}
+			status.ActivityPhases.Humans.observe(e, nil, false)
 			status.HumanPlayers = append(status.HumanPlayers, player)
 		}
 		for _, actor := range w.aiActors.profiles {
@@ -494,6 +549,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			if w.residentFusionOn() {
 				s.PetFusion = w.residentFusionStatusFor(e)
 			}
+			s.WorkLedger = w.residentWorkLedgerBrief(e)
 			s.Spendable = max(0, s.Gold-s.CashReserve-s.Debt)
 			if b := actor.resident.ledger.Score; b != nil {
 				s.BehaviorScore = &ResidentScoreStatus{Balance: b.balance() - actor.resident.ledger.Spent, Earned: b.Earned, Lost: b.Lost,
@@ -570,6 +626,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			if slot := e.pets.Battle; slot >= 0 && e.pets.Pets[slot] != nil {
 				s.BattlePet = e.pets.Pets[slot].displayName()
 			}
+			status.ActivityPhases.Residents.observe(e, &s, actor.resident.script == nil)
 			status.Residents = append(status.Residents, s)
 		}
 	})

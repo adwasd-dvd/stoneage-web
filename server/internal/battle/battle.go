@@ -205,10 +205,11 @@ type Fighter struct {
 	fox, foxSave            int       // 媚惑术：变成小狐狸的回合（0 没有）、原来的形象
 	imprecate               [3][2]int // 咒 / 恩 / 祝：每回合的量、剩下的次数（item.go）
 	// skill2.go 的持续效果
-	dizzy                 int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
-	skillDuck, duckP      int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
-	dexTurns, dexP        int // 束缚 / 风之吹息（MYSKILLDEX）：剩下的回合、敏捷加减（耐力的 %）
+	dizzy            int // 晕眩（憾甲一击，CHAR_WORKDIZZY）：剩下的行动次数，> 0 不能行动
+	skillDuck, duckP int // 闪避术（MYSKILLDUCK / DUCKPOWER）：剩下的回合、自动闪避的机率
+	// GMSV shares MYSKILLSTR/TGH/DEX between pet magic and professions.
 	professionModifiers   [3]professionModifier
+	appliedModifiers      [3]int // captured at stat refresh, before the action ticks timers
 	professionDuck        bool
 	professionChaos       bool
 	encloseRank           int
@@ -220,6 +221,7 @@ type Fighter struct {
 	professionTrapTurns   int
 	professionTrapDamage  int
 	professionIceLoss     int
+	iceLossThisTurn       int // Freeze the modifier applied by statusSeq until the next turn.
 	forgottenSkills       uint8
 	professionWormCaster  *Fighter
 	professionWard        professionWard
@@ -300,6 +302,7 @@ const (
 	Stun       Kind = "stun"   // 因麻痹/睡眠/石化不能行动
 	NoGuard    Kind = "noguard"
 	UseItem    Kind = "item"
+	Equip      Kind = "equip"   // BN: successful change of equipment
 	Capture    Kind = "capture" // 捕获（BATTLE_Capture），OK 表示成功
 	Disobey    Kind = "disobey" // 宠物不听指令（BATTLE_PetLoyalCheck 的 "BX"），之后照改过的行动做
 	Leave      Kind = "leave"   // 宠物忠诚度太低逃走（BATTLE_LostEscape），回到主人身边休息
@@ -318,6 +321,7 @@ const (
 )
 
 type Command struct {
+	CaptureOnly     *Fighter `json:"-"` // Directed hunts must not retarget a vanished or replaced enemy.
 	Kind            Kind
 	Target          int
 	Skill           *data.Skill // 敌人使用的技能（nil 为普通行动）
@@ -328,7 +332,8 @@ type Command struct {
 
 	// 使用道具（item.go）：道具的 usefunc、参数、名字、在道具栏的格位，以及道具带的咒术（光镜守的种类）
 	ItemFunc, ItemArg, ItemName string
-	ItemSlot                    int
+	ItemSlot, ItemID            int
+	EquipGuard                  string `json:"-"` // selected equipment instance, including binding
 	ItemMagic                   *data.Magic
 	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
 
@@ -362,6 +367,11 @@ const (
 	Reflected Result = "reflect"
 	Trapped   Result = "trap"
 )
+
+type EquipmentChange struct {
+	MaxMP, FallSprite int
+	Ranged            bool
+}
 
 // Event 是回合中按顺序发生的一个行动，客户端照此播放动画。
 type Event struct {
@@ -399,6 +409,7 @@ type Event struct {
 	// 能力变化（Kind StatChange）
 	Stat, StatVal int
 
+	Equipment       *EquipmentChange
 	Recoil          *NeedleRecoil // Additional damage dealt to the attacker by 针刺外皮.
 	ActorWakeStatus *int          // BM for a sleeping attacker injured by a redirected hit.
 	// 道具用掉了（item.go，不送给客户端）：Consume 一个、ConsumeAll 整叠
@@ -433,6 +444,8 @@ type Battle struct {
 	NoRisk            bool // Original dojo mode suppresses death penalties and pet kill loyalty.
 	DuelPointBattle   bool // PvE with ENEMY_DUELPOINT, using DP in place of experience
 	waitingRescuers   [Slots]*Fighter
+	// OnEquip rechecks the selected slot at the actual action, after control and knockout checks.
+	OnEquip func(*Fighter, Command) bool
 	// OnKnockout runs equipped revival before the action's victory check. It returns restored HP and the item name.
 	OnKnockout func(*Fighter) (int, string)
 	// CanCapture 是捕获前世界层的检查（BATTLE_CaptureItemCheck 的必要道具、宠物栏有空位），nil 为都可以
@@ -594,6 +607,40 @@ func (b *Battle) Over() (bool, int) {
 	return false, -1
 }
 
+// Compute the loss on the complete stat before rounding, including temporary bonuses.
+func fixedStatLoss(value, percent int) int { return value - value*(100-percent)/100 }
+
+func (f *Fighter) applyTurnIceLoss() {
+	if f.iceLossThisTurn > 0 {
+		delta := fixedStatLoss(f.modifiedQuick(), f.iceLossThisTurn)
+		f.Quick -= delta
+		// BATTLE_StatusSeq also writes WORKFIXDEX for later actions this round.
+		f.appliedModifiers[professionQuickMod] -= delta
+	}
+}
+
+// These correspond to WORKFIX* after Other_DefcharWorkInt. Keep the
+// permanent base intact and exclude subsequent per-command adjustments.
+func (f *Fighter) modifiedAttack() int  { return f.FixAtk + f.appliedModifiers[professionAttackMod] }
+func (f *Fighter) modifiedDefense() int { return f.FixDef + f.appliedModifiers[professionDefenseMod] }
+func (f *Fighter) modifiedQuick() int   { return f.FixQuick + f.appliedModifiers[professionQuickMod] }
+
+// Equipment can change mid-round. Recompute ongoing modifiers without
+// advancing their timers a second time or reordering the current round.
+func (f *Fighter) refreshWorkingStats() {
+	f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
+	if f.status[StFear] > 0 {
+		f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
+	}
+	f.applyProfessionModifiers()
+	if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
+		f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
+	}
+	if f.status[StDrunk] > 0 {
+		f.Quick /= 2
+	}
+}
+
 // Resolve 执行一回合。刚参战的救援战位计入存活，这一轮暂不行动，也不可被选为目标。
 func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Event {
 	for _, slot := range waitingRescueSlots {
@@ -622,23 +669,13 @@ func (b *Battle) Resolve(cmds map[int]Command, waitingRescueSlots ...int) []Even
 		if f.entwineRound != 0 {
 			f.FixQuick, f.entwineRound = f.entwineBaseQuick, 0
 		}
-		// 每回合把工作值恢复成基本值（技能的加减只在当回合有效）；酒醉时速度减半
-		f.Atk, f.Def, f.Quick = f.FixAtk, f.FixDef, f.FixQuick
-		if f.status[StFear] > 0 {
-			f.Atk, f.Def, f.Quick = f.Atk*9/10, f.Def*9/10, f.Quick*8/10
-		}
 		f.professionHit, f.professionChaos = 0, false
+		f.iceLossThisTurn = 0
 		if f.professionAimTurns > 0 {
 			// ITEM_equipEffect also applies this working value to the skill timer.
 			f.professionAimTurns += f.FixDef * f.HitBonus / 100
 		}
-		f.applyProfessionModifiers()
-		if f.status[StWeaken] > 0 { // 虚弱：攻防速 ×0.8（Other_DefcharWorkInt）
-			f.Atk, f.Def, f.Quick = f.Atk*8/10, f.Def*8/10, f.Quick*8/10
-		}
-		if f.status[StDrunk] > 0 {
-			f.Quick /= 2
-		}
+		f.refreshWorkingStats()
 		f.guard, f.duckMod, f.ctrMod = false, 0, 0
 		var c Command
 		switch {
@@ -821,11 +858,6 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	if f.professionWard.turns > 0 && f.status[StWeaken] == 0 && f.status[StBarrier] == 0 {
 		f.professionWard.turns--
 	}
-	if f.dexTurns > 0 {
-		if f.dexTurns--; f.dexTurns == 0 {
-			f.dexP = 0
-		}
-	}
 	for i := 1; i < stCount; i++ {
 		if f.status[i] <= 0 {
 			continue
@@ -844,7 +876,8 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 		}
 		switch i {
 		case StIceArrow:
-			f.Quick -= f.FixQuick - f.FixQuick*(100-f.professionIceLoss)/100
+			f.iceLossThisTurn = f.professionIceLoss
+			f.applyTurnIceLoss()
 			f.showProfessionModifier(40, -f.professionIceLoss, ev)
 		case StEncloseBurn:
 			b.tickEncloseBurn(f, ev)
@@ -917,7 +950,7 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 		return
 	case f.charge == 0:
 		f.charge = -1
-		f.Atk = f.FixAtk + int(float64(f.FixAtk)*float64(f.chargeP)*0.01)
+		f.Atk = f.modifiedAttack() + int(float64(f.modifiedAttack())*float64(f.chargeP)*0.01)
 		b.attackSeq(f, c.Target, attackOpts{name: "突击", encloseHit: true}, ev)
 		return
 	case f.hidden:
@@ -968,6 +1001,11 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case PetSwap:
 		b.petSwap(f, c, ev)
 	case Capture:
+		if c.CaptureOnly != nil && (!b.canTargetSlot(f, c.Target) || b.F[c.Target] != c.CaptureOnly) {
+			base.Kind = None
+			*ev = append(*ev, base)
+			return
+		}
 		b.capture(f, c.Target, ev)
 	default:
 		e := base
@@ -1090,7 +1128,7 @@ func (b *Battle) attackSeq(a *Fighter, target int, o attackOpts, ev *[]Event) {
 		if n == 0 && o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
 			// GMSV uses FIXSTR for the new working attack and leaves the
 			// first blow's counter eligibility in place.
-			a.Atk = a.FixAtk + a.FixAtk/5
+			a.Atk = a.modifiedAttack() + a.modifiedAttack()/5
 			followUp, _ := b.attackOnce(a, t, o, false)
 			*ev = append(*ev, followUp)
 		}
@@ -1151,7 +1189,7 @@ func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event)
 			// arrow has an 80% follow-up on the same entry, with the working attack
 			// set to FIXSTR * 1.2 for the rest of the volley.
 			if o.retrace && e.Result == Dodge && b.randi(1, 100) < 80 {
-				a.Atk = a.FixAtk + a.FixAtk/5
+				a.Atk = a.modifiedAttack() + a.modifiedAttack()/5
 				followUp, _ := b.attackOnce(a, t, o, false)
 				*ev = append(*ev, followUp)
 			}
@@ -1176,9 +1214,13 @@ func (b *Battle) bowAttackSeq(a *Fighter, target int, o attackOpts, ev *[]Event)
 	}
 }
 
+func (b *Battle) canTargetSlot(a *Fighter, slot int) bool {
+	return slot >= 0 && slot < Slots && b.F[slot].Alive() && !b.F[slot].hidden && slot != a.Slot
+}
+
 // pickTarget：指定的目标还在就打它，否则改打对方随机一个（BATTLE_TargetAdjust / BATTLE_DefaultAttacker）。
 func (b *Battle) pickTarget(a *Fighter, slot int) *Fighter {
-	if slot >= 0 && slot < Slots && b.F[slot].Alive() && !b.F[slot].hidden && slot != a.Slot {
+	if b.canTargetSlot(a, slot) {
 		return b.F[slot]
 	}
 	cand := b.targetable(1 - a.Side())
@@ -1578,7 +1620,7 @@ func (b *Battle) duck(a, d *Fighter, mod int) bool {
 	if d.skillDuck > 0 && b.Rnd.IntN(100) <= d.duckP {
 		return true
 	}
-	at, df := float64(a.Quick+a.dexBonus()), float64(d.Quick+d.dexBonus())
+	at, df := float64(a.Quick), float64(d.Quick)
 	luck := 0.0
 	if d.Player {
 		luck = float64(d.Luck)
@@ -1703,7 +1745,7 @@ func (b *Battle) damageWithDefense(a, d *Fighter, fixedDefense bool, offenseElem
 		defense *= 2
 	}
 	if fixedDefense {
-		defense = float64(d.FixDef)
+		defense = float64(d.modifiedDefense())
 	}
 	defense = a.PhysicalEquipment.adjustDefense(defense)
 	var dmg int
@@ -1855,6 +1897,14 @@ func attrRemainder(attr [4]int) int {
 // It rotates their properties to the elements that counter them.
 func counterAttributes(other [4]int) [4]int {
 	return [4]int{other[1], other[2], other[3], other[0]}
+}
+
+// AttrFactor is BATTLE_AttrCalc's multiplier for a normal hit from a side
+// with attack elements on a side with defense elements (地水火风 0..100),
+// without battle properties or field elements. Planning estimates use it.
+func AttrFactor(attack, defense [4]int) float64 {
+	const scale = 10000
+	return float64(attrAdjustN(attack, max(0, attrRemainder(attack)), defense, max(0, attrRemainder(defense)), scale)) / scale
 }
 
 // attrAdjustN applies BATTLE_AttrCalc. The physical property callback may

@@ -731,7 +731,7 @@ var magicRows = map[int]int{303: 26, 311: 26, 317: 26, 321: 26, 323: 26, 305: 20
 //
 //	PETSKILL_AttackMagic       参数 "magic N"（预设 313），一排的打目标那一排、全体的打目标那一方
 //	                           （原版宠物对敌人用一排的魔法时会算成己方那一排，这里照目标那一方算）
-//	PETSKILL_Combined          "综合法|N|id1|…"：随机一个 magic.txt 的咒术；回复、净化、守护类对自己这一方用
+//	PETSKILL_Combined          "综合法|N|id1|…"：随机一个 magic.txt 的咒术；宠物的全体范围由技能决定，不能按抽到的魔法换边
 //	PETSKILL_Nocast / Barrier / Weaken / MagicStatusChange   参数同咒术；敌人用时原版只打到选的那一个人
 func (b *Battle) skillMagic(f *Fighter, s *data.Skill, target int) (Command, bool) {
 	var m *data.Magic
@@ -754,16 +754,25 @@ func (b *Battle) skillMagic(f *Fighter, s *data.Skill, target int) (Command, boo
 			}
 		}
 	case "PETSKILL_Combined":
-		p := strings.Split(s.Option, "|")
-		if len(p) < 3 {
+		ids := s.CombinedMagicPool()
+		if len(ids) == 0 {
 			return Command{}, false
-		}
-		ids := p[2:]
-		if n := data.Atoi(p[1]); n > 0 && n < len(ids) {
-			ids = ids[:n]
 		}
 		if m = b.Magics[data.Atoi(ids[b.randi(0, len(ids)-1)])]; m == nil {
 			return Command{}, false
+		}
+		// 8.5 sends a side before the draw (including the enemy heal in 627).
+		// Older clients sent a fighter slot. Resolve both from the skill.
+		if f.Pet {
+			switch s.Target {
+			case data.MagicTargetAllMySide, data.MagicTargetAllOtherSide:
+				target = skillTargets(f, s, target)
+			case data.MagicTargetAll:
+				target = 22
+			case data.MagicTargetMyself:
+				target = f.Slot
+			}
+			break
 		}
 		switch m.Func {
 		case "MAGIC_Recovery", "MAGIC_OtherRecovery", "MAGIC_StatusRecovery", "MAGIC_MagicDef", "MAGIC_Ressurect", "MAGIC_ResAndDef":

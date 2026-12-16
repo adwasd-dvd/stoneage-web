@@ -76,7 +76,15 @@ func TestCharm(t *testing.T) {
 	n := findFn(t, w, "Charm")
 	c, cl := besideNPC(t, w, db, "pretty", n)
 	id := int(c.ID)
-	w.Do(func() { e := w.players[id]; e.char.Level, e.char.Charm, e.char.Gold = 3, 60, 100 })
+	slot := givePet(t, w, id, petByTemp(t, w.game, 193), 3)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Charm, e.char.Gold = 3, 60, 100
+		p := e.pets.Pets[slot]
+		p.ModAI, p.VariableAI = 100, 0
+	})
+	w.PetState(id, slot, "standby")
+	cl.take()
 	w.Talk(id, n.id)
 	win, _ := find[*proto.NpcWindow](cl.take())
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "2")
@@ -86,7 +94,11 @@ func TestCharm(t *testing.T) {
 		t.Fatalf("应报价 %d：%+v", cost, win)
 	}
 	w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "")
-	if win, _ := find[*proto.NpcWindow](cl.take()); win == nil || !strings.Contains(win.Text, "钱不够") {
+	refused := cl.take()
+	if _, ok := find[*proto.Pets](refused); ok {
+		t.Fatal("余额不足不应改变宠物")
+	}
+	if win, _ := find[*proto.NpcWindow](refused); win == nil || !strings.Contains(win.Text, "钱不够") {
 		t.Fatal("钱不够应拒绝")
 	}
 	w.Do(func() { w.players[id].char.Gold = 1000 })
@@ -95,7 +107,11 @@ func TestCharm(t *testing.T) {
 	w.NpcWindowReply(id, n.id, win.Seq, 0, "2")
 	win, _ = find[*proto.NpcWindow](cl.take())
 	w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "")
-	cl.take()
+	replies := cl.take()
+	pets, ok := find[*proto.Pets](replies)
+	if !ok || len(pets.Pets) != 1 || pets.Pets[0].State != "standby" || pets.Pets[0].Loyalty != 71 {
+		t.Fatalf("美容后应同步待宠忠诚 71，收到 %+v", pets)
+	}
 	var charm, gold int
 	w.Do(func() { e := w.players[id]; charm, gold = e.char.Charm, e.char.Gold })
 	if charm != 65 || gold != 1000-cost {

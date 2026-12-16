@@ -1,0 +1,146 @@
+package world
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+// Exercise a native flight on the same resident hold before and after the
+// supply detour. Resuming alone cannot prove that the flight happened.
+func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
+	for _, mode := range []string{"ok", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+		t.Run(mode, func(t *testing.T) {
+			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
+			<-w.Leave(id, client)
+			var m scriptHelpModel
+			var e *entity
+			var task *playerAssistTask
+			const startingGold = 100000
+			step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
+			item := activities.ContractItem{Name: "feather:3000", Count: 1}
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.aiActors.nextTick = now.Add(time.Hour)
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				p.resident.circuit, p.resident.doorOffset = w.fishingResidentCircuit(), 0
+				e = w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
+				prepareSharedAssistResident(w, e)
+				e.char.Gold = startingGold
+				w.aiActors.workLedger = residentLedgerOn
+				w.aiActors.adaptiveTraining = true
+				if mode != "model-off" {
+					w.EnableResidentLedgerModel()
+				}
+				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				m = useTestScriptHelp(w, t.Context())
+				task = &playerAssistTask{state: "running", goldRemaining: 10000, confirmTravelTicket: true}
+				task.plan.ID = "test-feather-flight"
+				e.assistTask = task
+				p.resident.sharedAssist = &residentSharedAssist{entity: e, task: task, id: task.plan.ID, startedAt: *now}
+				w.stepPlayerNativeActivity(e, task, step)
+				if task.reason != assistReasonMissingItem || task.gap == nil {
+					t.Errorf("no native missing feather pause: %+v", task.result())
+					return
+				}
+				held := w.stepResidentSharedAssist(e)
+				if mode == "model-off" {
+					if held || task.help.calls != 0 {
+						t.Errorf("planner model OFF but held=%t calls=%d", held, task.help.calls)
+					}
+					return
+				}
+				if !held {
+					t.Error("diagnosis not requested")
+				}
+			})
+			if t.Failed() || mode == "model-off" {
+				return
+			}
+			facts := nextScriptHelpFacts(t, m)
+			if facts.FillGold <= 0 || !slices.Contains(facts.Options, "fill") || facts.Checkpoint.TargetFloor != 3000 || facts.Have != 0 || facts.Need != 1 {
+				t.Fatalf("bad facts %+v", facts)
+			}
+			w.Do(func() {
+				q := task.help.request
+				if q.ledger != e.aiActor.resident.workLedger || !w.now().Before(q.deadline) {
+					t.Error("invalid request")
+				}
+				switch mode {
+				case "expired":
+					*now = now.Add(assistHelpDeadline)
+				case "ledger-replaced":
+					e.aiActor.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				case "off-before-reply":
+					w.aiActors.ledgerPlanner = false
+				}
+			})
+			m.reply <- `{"goal":"fill"}`
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			w.Do(func() {
+				fill := e.assistTask
+				if mode != "ok" && mode != "blocked" {
+					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
+						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
+					}
+					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
+					if mode == "expired" {
+						want = ScriptHelpStats{Requested: 1, Timeout: 1, Handback: 1}
+					}
+					if got := w.aiActors.scriptHelp.Resident; got != want {
+						t.Errorf("got %+v want %+v", got, want)
+					}
+					return
+				}
+				if fill == nil || fill.after == nil || fill.after.resume != task {
+					t.Error("no dispatch")
+					return
+				}
+				for range 180 {
+					if e.assistTask == task {
+						break
+					}
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if !w.stepResidentSharedAssist(e) {
+						t.Error("unexpected handback during fill")
+						return
+					}
+					w.tickPlayerAssistTasks()
+				}
+				if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-facts.FillGold || w.contractItemCount(e, item) != 1 || e.floor != fishingVillage || e.x != program.Anchor[0] || e.y != program.Anchor[1] {
+					t.Errorf("did not return to native checkpoint: %+v gold %d at %d/%d/%d", task.result(), e.char.Gold, e.floor, e.x, e.y)
+					return
+				}
+				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
+				if got := w.aiActors.scriptHelp.Resident; got != want {
+					t.Errorf("before flight %+v", got)
+				}
+				if mode == "blocked" {
+					task.confirmTravelTicket = false
+				}
+				w.stepPlayerNativeActivity(e, task, step)
+				if mode == "blocked" {
+					if task.state != "paused" || task.help.progress != nil || w.aiActors.scriptHelp.Resident != want {
+						t.Error("blocked flight credited")
+					}
+					return
+				}
+				want.Advanced++
+				if w.aiActors.scriptHelp.Resident != want || task.help.progress != nil {
+					t.Errorf("flight %+v", w.aiActors.scriptHelp)
+				}
+				if e.floor != 3000 || w.contractItemCount(e, item) != 0 || e.char.Gold != startingGold-facts.FillGold || task.help.calls != 1 {
+					t.Errorf("flight not verified floor=%d gold=%d item=%d", e.floor, e.char.Gold, w.contractItemCount(e, item))
+					return
+				}
+				t.Logf("options=%v calls=%d gold=%d destination=%d consumed=1", facts.Options, task.help.calls, startingGold-e.char.Gold, e.floor)
+			})
+		})
+	}
+}

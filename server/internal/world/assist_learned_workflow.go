@@ -254,6 +254,9 @@ func (w *World) currentLearnedWorkflowLeg(e *entity, plan activities.Plan, legs 
 	if step.Blocked != "" {
 		return -1, -1, step, step.Blocked
 	}
+	if step.Target.Action == fiveBrothersRewardAction {
+		return -1, -1, step, ""
+	}
 	guard := step.Target.Action == "battle"
 	gate := step.Target.Action == "gate"
 	action, eligible := learnedActivityForStep(plan, step)
@@ -337,7 +340,11 @@ func (w *World) playerLearnedWorkflowEntry(e *entity, route learnedAssistRoute) 
 	addTravel(approach)
 	for _, leg := range route.Workflow {
 		addTravel(leg.Travel)
-		entry.Steps = append(entry.Steps, leg.Action.Task)
+		if isFiveBrothersRewardLeg(leg.Action) {
+			entry.Steps = append(entry.Steps, "选择五兄弟任务奖励")
+		} else {
+			entry.Steps = append(entry.Steps, leg.Action.Task)
+		}
 	}
 	for i, ticket := range tickets {
 		if count := ticketCounts[ticket]; count > 1 {
@@ -394,7 +401,7 @@ func (w *World) stepPlayerLearnedSubplanWalk(e *entity, task *playerAssistTask, 
 	if move.Through == move.To && !w.aiWalkable(e.floor, move.Through.X, move.Through.Y) {
 		return false
 	}
-	w.stepPlayerLearnedMove(e, task, move, "沿居民路线 · "+step.Task)
+	w.stepPlayerLearnedTrace(e, task, bestWalk, "沿居民路线 · "+step.Task)
 	return true
 }
 
@@ -436,7 +443,7 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 			if travel.Entrance.To > 0 && travel.Entrance.To != travel.Entrance.Floor {
 				detail = "沿居民的入口路线前往" + w.assistFloorName(travel.Entrance.To)
 			}
-			w.stepPlayerLearnedMove(e, task, travel.Trace[at], detail)
+			w.stepPlayerLearnedTrace(e, task, travel.Trace[at:], detail)
 		} else if travel.EncounterItem != 0 {
 			task.plan = plan
 			task.sendStatus(e, "running", step.Task, false)
@@ -470,6 +477,11 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
+	if step.Target.Action == fiveBrothersRewardAction {
+		task.plan = plan
+		w.stepPlayerNativeActivity(e, task, step)
+		return
+	}
 	leg := legs[i]
 	if leg.MobileContact != nil && w.stepPlayerLearnedMobile(e, task, plan, step, *leg.MobileContact, at >= 0, true) {
 		return
@@ -485,7 +497,7 @@ func (w *World) stepPlayerLearnedWorkflow(e *entity, task *playerAssistTask) {
 			return
 		}
 		detail := fmt.Sprintf("%s · 第 %d / %d 步", step.Task, i+1, len(legs))
-		w.stepPlayerLearnedMove(e, task, move, detail)
+		w.stepPlayerLearnedTrace(e, task, leg.Trace[at:], detail)
 		return
 	}
 	if leg.GuardArrival != nil {

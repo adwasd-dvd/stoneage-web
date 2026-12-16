@@ -151,7 +151,9 @@ func TestResidentStaleDangerReportHoldsAfterAFreshLossOnTheFloor(t *testing.T) {
 		lower, _ := staleDangerAreas(t, w, e)
 		var neighbour *data.EncountArea
 		for i := range w.game.Battle.Areas {
-			if area := &w.game.Battle.Areas[i]; area.Floor == lower.Floor && area.Index != lower.Index {
+			// A neighbour about as strong: not clearly stronger than lower (#633).
+			if area := &w.game.Battle.Areas[i]; area.Floor == lower.Floor && area.Index != lower.Index &&
+				w.residentAreaMonsterLevel(e, area) < w.residentAreaMonsterLevel(e, lower)+residentFreshLossWeakerMargin {
 				neighbour = area
 				break
 			}
@@ -174,6 +176,87 @@ func TestResidentStaleDangerReportHoldsAfterAFreshLossOnTheFloor(t *testing.T) {
 		r.training.known[-lower.Floor] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Minute)}
 		if !w.residentTrainingAreaDanger(e, lower, stale) {
 			t.Error("a fresh loss at the floor's entrance should keep the old report in force")
+		}
+	})
+}
+
+// TestResidentStaleDangerReportLiftsBelowAFreshLoss: after a fresh loss at a
+// strong area, an area of the same floor whose monsters are clearly weaker is
+// the lower spot to retreat to (#633), so its old report lifts as usual.
+func TestResidentStaleDangerReportLiftsBelowAFreshLoss(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		e.char.Level = 70
+		var weak, strong *data.EncountArea
+		for i := range w.game.Battle.Areas {
+			a := &w.game.Battle.Areas[i]
+			if a.ZOrder <= 0 || a.ProbMax <= 0 {
+				continue
+			}
+			monster := w.residentAreaMonsterLevel(e, a)
+			if monster <= 0 || monster > e.char.Level {
+				continue
+			}
+			for j := range w.game.Battle.Areas {
+				b := &w.game.Battle.Areas[j]
+				if b.Floor == a.Floor && b.Index != a.Index && b.ProbMax > 0 &&
+					w.residentAreaMonsterLevel(e, b) >= monster+residentFreshLossWeakerMargin {
+					weak, strong = a, b
+					break
+				}
+			}
+			if weak != nil {
+				break
+			}
+		}
+		if weak == nil {
+			t.Skip("the test data has no floor with a clearly weaker area")
+		}
+		loadout := w.residentTrainingLoadout(e)
+		stale := residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-24 * time.Hour), UnsafeLevel: 70, UnsafeParty: 1}
+		fresh := residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Minute), UnsafeLevel: 70, UnsafeParty: 1}
+		r := e.aiActor.resident
+		r.training.known = map[int]residentTrainingSample{weak.Index: stale, strong.Index: fresh}
+		if w.residentTrainingAreaDanger(e, weak, stale) {
+			t.Error("a clearly weaker area should stay open after a fresh loss at a stronger one")
+		}
+		if !w.residentTrainingAreaDanger(e, strong, fresh) {
+			t.Error("the area just lost at stays closed")
+		}
+		r.training.known[-weak.Floor] = residentTrainingSample{UnsafeLoadout: &loadout, UnsafeUntil: now.Add(-time.Minute)}
+		if !w.residentTrainingAreaDanger(e, weak, stale) {
+			t.Error("a fresh loss without a known area still closes the whole floor")
+		}
+	})
+}
+
+// TestResidentSeaPassageReportExpiresLikeAnAreaReport: the sea passage
+// report used to close the Giiru routes until the loadout improved (#633).
+func TestResidentSeaPassageReportExpiresLikeAnAreaReport(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		e.char.Level, e.char.Charm = 60, 100
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 55, 10000
+		pet.HP = w.petMaxHP(pet)
+		sea := &residentDungeons[2]
+		area := w.game.Battle.AreaAt(sea.floor, sea.hunt.x, sea.hunt.y)
+		if area == nil || w.residentAreaMonsterLevel(e, area) > e.char.Level {
+			t.Skip("the sea passage area is missing or above the character")
+		}
+		loadout := w.residentTrainingLoadout(e)
+		r := e.aiActor.resident
+		r.training.known = map[int]residentTrainingSample{-sea.floor: {UnsafeLoadout: &loadout,
+			UnsafeUntil: now.Add(-time.Hour), UnsafeLevel: 60, UnsafeParty: 1}}
+		if w.residentReadyForSea(e) {
+			t.Fatal("a fresh sea report should still close the passage")
+		}
+		r.training.known[-sea.floor] = residentTrainingSample{UnsafeLoadout: &loadout,
+			UnsafeUntil: now.Add(-residentDangerReportLifetime - time.Minute), UnsafeLevel: 60, UnsafeParty: 1}
+		if !w.residentReadyForSea(e) {
+			t.Error("a sea report older than the lifetime should no longer close the passage")
 		}
 	})
 }

@@ -154,7 +154,7 @@ func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
 	if _, coming := req.coming[peer]; leader.aiActor != nil || !coming || !w.now().Before(req.until) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
-		!residentRecruiterPresent(leader) || w.recoveryItemSlot(peer.inv) >= 0 {
+		activeWalkGear(peer).item != nil || !residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
 		return false
 	}
 	r := peer.aiActor.resident
@@ -391,12 +391,14 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 	if w.stepRecruitmentMedicineShop(peer) {
 		return true
 	}
-	if peer.aiActor.medic && w.recoveryItemSlot(peer.inv) < 0 &&
+	if peer.aiActor.medic && w.recoveryItemSlot(peer) < 0 &&
 		w.residentDiscretionaryGold(peer) == 0 && leader.aiActor == nil && chebyshev(peer, leader) <= 3 {
 		if r.recruitmentFundsUntil.IsZero() {
 			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
 			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
 			w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
+			w.postResidentBBSEvent(peer, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Floor: peer.floor,
+				X: peer.x, Y: peer.y, Target: "回复药", Until: r.recruitmentFundsUntil.Unix()})
 		}
 		return w.now().Before(r.recruitmentFundsUntil)
 	}
@@ -404,7 +406,7 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 }
 
 func (w *World) stepRecruitmentMedicineShop(peer *entity) bool {
-	if !peer.aiActor.medic || w.recoveryItemSlot(peer.inv) >= 0 || w.freeBagSlots(peer) == 0 {
+	if !peer.aiActor.medic || w.recoveryItemSlot(peer) >= 0 || w.freeBagSlots(peer) == 0 {
 		return false
 	}
 	var shops []*entity

@@ -1,0 +1,212 @@
+package world
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const goayaMailID = playerQuestPrefix + "goaya-mail"
+
+type mailPhase int
+
+const (
+	mailStart mailPhase = iota + 1
+	mailFlower
+	mailDeliver
+	mailReply
+	mailReturn
+)
+
+// Reviewed event07n.create and event07_1..3. Delivery and reply are separate conversations.
+var mailStops = [...]struct {
+	floor, x, y  int
+	file, digest string
+}{
+	{20401, 14, 10, "jaruga/event/event07_1", "737985d9a2c443dd19e570f440597201d7786774549b347c8ba2486c4c5f947b"},
+	{20404, 44, 13, "jaruga/event/event07_3", "18dfa61766544a70998bbe897a3eee1fc55362235b58b93274a3786d56d6cae9"},
+	{20406, 36, 34, "jaruga/event/event07_2", "8f69ed76f6b2fdb6486225d24608f3898a64630280bd2cb0b7627b7af530f6d0"},
+}
+
+func (w *World) mailNPC(i int) *entity {
+	s := mailStops[i]
+	var found *entity
+	for _, n := range w.floors[s.floor] {
+		if n.npc == nil || n.hidden() || n.x != s.x || n.y != s.y || !slices.Contains(n.npc.Args, "file:"+s.file) {
+			continue
+		}
+		if found != nil || n.npc.Function != "ExChangeMan" || fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != s.digest {
+			return nil
+		}
+		found = n
+	}
+	return found
+}
+
+// Each pair is the two ends of one bidirectional staircase, starting on 1F.
+var mailStairs = [...][2][2]int{
+	{{42, 10}, {42, 10}}, {{12, 7}, {14, 5}}, {{46, 31}, {6, 35}}, {{20, 7}, {12, 29}}, {{38, 9}, {23, 34}},
+}
+
+func (w *World) mailReady() bool {
+	for i := range mailStops {
+		if w.mailNPC(i) == nil {
+			return false
+		}
+	}
+	for i, pair := range mailStairs {
+		for j, at := range pair {
+			wp := w.game.Warps[20401+i+j][at]
+			if wp.ToFloor != 20402+i-j || [2]int{wp.ToX, wp.ToY} != pair[1-j] || wp.Free != "" || wp.Period != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (w *World) mailProgress(e *entity) (mailPhase, string) {
+	switch {
+	case e.eventDone(8):
+		return 0, "回信已经交付"
+	case e.party != nil:
+		return 0, "请单人进行哥亚山送信"
+	case e.floor < 20401 || e.floor > 20406 || e.char.Level < 1:
+		return 0, "请先到哥亚山一至六层"
+	case !w.hasItem(e, 2414):
+		return 0, "请带上不可思议的贝壳"
+	}
+	letter, flower, reply := w.countItem(e, 2425), w.countItem(e, 2424), w.countItem(e, 2426)
+	var phase mailPhase
+	switch {
+	case !e.eventDone(7) && !e.eventNow(8) && reply == 0:
+		switch {
+		case !e.eventNow(7) && letter == 0 && flower == 0:
+			phase = mailStart
+		case e.eventNow(7) && letter == 1 && flower == 0:
+			phase = mailFlower
+		case e.eventNow(7) && letter == 1 && flower == 1:
+			phase = mailDeliver
+		}
+	case e.eventDone(7) && !e.eventNow(7) && letter == 0 && flower == 0:
+		if !e.eventNow(8) && reply == 0 {
+			phase = mailReply
+		}
+		if e.eventNow(8) && reply == 1 {
+			phase = mailReturn
+		}
+	}
+	if phase == 0 {
+		return 0, "请核对两封信、月光花和任务进度"
+	}
+	if w.freeBagSlots(e) < [...]int{0, 2, 1, 0, 1, 1}[phase] {
+		return 0, "请为信、月光花或手环预留背包空间"
+	}
+	return phase, ""
+}
+
+func (w *World) goayaMailEntry(e *entity) (proto.AssistScript, mailPhase) {
+	phase, reason := w.mailProgress(e)
+	if reason == "" && !w.mailReady() {
+		reason = "哥亚山楼梯或送信对话已变化"
+	}
+	a := proto.AssistScript{ID: goayaMailID, Title: "哥亚山送信", Category: "任务", Folder: "版本任务 › 1.82", Native: true, Reason: reason,
+		Purpose: "单人带不可思议的贝壳上山送信，贝壳保留，出发前留两格背包。", Steps: []string{"一层向乌力斯凯领信", "四层取月光花", "六层向乌力美交花和信，再交谈取回信", "回一层交回信领取红玉的手环"},
+		MaterialIDs: []int{2426}, Materials: []string{"交出乌力美的信 1 封"}}
+	if phase < mailReply {
+		a.MaterialIDs = []int{2425, 2424, 2426}
+		a.Materials = []string{"交出乌力斯凯的信和月光花各 1 件", a.Materials[0]}
+	}
+	return a, phase
+}
+
+func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
+	if e.floor < 20401 || e.floor > 20406 || !w.residentIslandQuestReady(e) {
+		return proto.AssistScript{}, 0
+	}
+	a, p := w.goayaMailEntry(e)
+	r := e.aiActor.resident
+	if a.Reason != "" || r.lastScript == a.ID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: a.ID}) {
+		return a, 0
+	}
+	if p == mailStart {
+		if !e.eventDone(6) {
+			return a, 0
+		}
+		return a, 4.5
+	}
+	return a, 5.5
+}
+
+func (w *World) stepGoayaMail(e *entity, t *playerAssistTask) {
+	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
+	p, reason := w.mailProgress(e)
+	if reason != "" {
+		stop(reason)
+		return
+	}
+	if p != t.mail {
+		stop("送信进度已变化，请重新确认")
+		return
+	}
+	t.sendStatus(e, "running", [...]string{"", "一层领信", "四层取月光花", "六层交花和信", "再次与乌力美交谈取回信", "回一层交回信"}[p], false)
+	i := [...]int{0, 0, 1, 2, 2, 0}[p]
+	s := mailStops[i]
+	if e.floor != s.floor {
+		j := 0
+		if e.floor > s.floor {
+			j = 1
+		}
+		at := mailStairs[e.floor-20401-j][j]
+		to := e.floor + 1 - 2*j
+		if !w.mailReady() {
+			stop("送信路线已变化")
+			return
+		}
+		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: e.floor, At: at, To: to}, aiWaypoint{x: at[0], y: at[1], exitFloor: to})
+		return
+	}
+	n := w.mailNPC(i)
+	if n == nil {
+		stop("送信对话已变化")
+		return
+	}
+	r := activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: s.file}
+	goal := aiWaypoint{x: s.x, y: s.y, radius: 1}
+	if !goal.reached(e.x, e.y) {
+		w.walkPlayerAssistRoute(e, t, r, goal)
+		return
+	}
+	step := activities.Step{Target: r, DialogueType: "exchange", DialogueEvent: 7}
+	if p == mailStart || p == mailReply {
+		step.DialogueType = "request"
+	}
+	if p >= mailReply {
+		step.DialogueEvent = 8
+	}
+	before, shell := w.countItem(e, 1206), w.countItem(e, 2414)
+	t.answering = true
+	result := e.captureResidentNPC()
+	defer func() { t.answering = false; e.residentNPC = nil }()
+	w.runAssistDialogue(e, t, step, n, result)
+	if e.window != nil && e.window.npc == n.id {
+		w.dismissWindow(e)
+	}
+	if result.refused != "" || w.countItem(e, 2414) != shell {
+		stop(result.describe("送信未受理"))
+		return
+	}
+	if p == mailReturn && e.eventDone(8) && !e.eventNow(8) && !w.hasItem(e, 2426) && w.countItem(e, 1206) == before+1 {
+		w.finishPlayerAssistTask(e, "done", "已交回信，获得红玉的手环")
+		return
+	}
+	next, _ := w.mailProgress(e)
+	if next != p+1 {
+		stop("送信未按预期推进，请检查任务和背包")
+		return
+	}
+	t.mail = next
+}

@@ -27,6 +27,8 @@ const (
 
 // Pet 是宠物栏里的一只宠物。Vital/Str/Tgh/Dex 是原版内部值（不像角色的点数，宠物的是成长次数 × 成长率，不一定是 100 的倍数）。
 type Pet struct {
+	fruitEffect addExp // Session-only. _PET_ADD_EXP is disabled, so this never boosts XP.
+
 	CommissionID int64  `json:"commissionId,omitempty"`
 	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
 	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
@@ -70,7 +72,7 @@ type Pet struct {
 	// 宠物融合（petfusion 包，#584）：Fused 是 CHAR_FUSIONBEIT（1 = 宠物蛋或融合宠）；Egg 是还没孵化的蛋，旧存档都没有
 	Fused int     `json:"fused,omitempty"`
 	Egg   *PetEgg `json:"egg,omitempty"`
-	// AutoSwap 是宠物窗口的"自动换宠"勾选（#623）：辅助只会派出勾选了的宠物
+	// 保留旧档标记和居民新捕宠物的保护条件。真人自动换宠现在依据待命状态。
 	AutoSwap bool `json:"autoSwap,omitempty"`
 }
 
@@ -296,7 +298,7 @@ func (w *World) petFighter(e *entity, idx, slot int) *battle.Fighter {
 	for i := range attr {
 		attr[i] = max(0, min(100, p.Attr[i]+attr[i]))
 	}
-	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: p.Sprite, Level: p.Level,
+	f := &battle.Fighter{Slot: slot, Name: p.displayName(), Sprite: w.petSprite(p), Level: p.Level,
 		HP: max(0, min(p.HP, d.HP)), MaxHP: d.HP, Atk: d.Atk, Def: d.Def, Quick: d.Quick, Attr: attr, Parry: d.Parry, Sequence: d.Sequence,
 		PhysicalEquipment: d.PhysicalEquipment,
 		Base:              [4]float64{float64(p.Vital), float64(p.Str), float64(p.Tgh), float64(p.Dex)},
@@ -338,18 +340,17 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 	if w.game.Battle != nil {
 		next = max(0, w.game.Battle.NextLevelExp(p.Level))
 	}
-	info := proto.PetInfo{Slot: i, Name: p.Name, FreeName: p.FreeName, Sprite: p.Sprite, Level: p.Level, Exp: p.Exp,
+	info := proto.PetInfo{Slot: i, Name: p.Name, FreeName: p.FreeName, Sprite: w.petSprite(p), Level: p.Level, Exp: p.Exp,
 		NextExp: next, HP: max(0, min(p.HP, d.HP)), MaxHp: d.HP, Atk: d.Atk, Def: d.Def, Agi: d.Quick,
 		Loyalty: w.petLoyalty(e, p), Attrs: p.Attr[:], Trans: p.Trans, MaxSkill: p.Slot, Skills: []proto.PetSkill{},
 		State: e.pets.state(i), CanRename: (p.Owner == 0 || p.Owner == e.char.ID) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
-		Rideable: e.pets.Ride == i || w.mountSprite(e, p.Sprite) != 0}
+		Rideable: e.pets.Ride == i || w.mountSprite(e, w.petSprite(p)) != 0}
 	if p.Fused > 0 {
 		info.Fused = true // 融合宠与宠物蛋（#584）
 	}
-	info.AutoSwap = p.AutoSwap
 	if p.incubating() {
 		info.Egg = &proto.PetEgg{Feeds: p.Egg.Feeds, Wait: int(max(0, petfusion.FeedWait(p.Egg.Last, w.now().Unix()))),
 			Nutrient: slices.Clone(p.Egg.Nutrient[:])}
@@ -366,7 +367,12 @@ func (w *World) sendPets(e *entity) {
 	msg := &proto.Pets{Battle: e.pets.Battle, Ride: e.pets.Ride, Pets: []proto.PetInfo{}}
 	for i, p := range e.pets.Pets {
 		if p != nil {
-			msg.Pets = append(msg.Pets, w.petInfo(e, i))
+			info := w.petInfo(e, i)
+			if e.aiActor == nil {
+				info.Marefia = petIsMarefia(p)
+				info.FeedGuard = necklaceTargetGuard(i, p)
+			}
+			msg.Pets = append(msg.Pets, info)
 		}
 	}
 	e.client.Send(msg)
@@ -374,10 +380,16 @@ func (w *World) sendPets(e *entity) {
 
 // petsChanged：宠物栏变了，序列化、通知并存档。
 func (w *World) petsChanged(e *entity) {
+	w.publishPets(e)
+	w.saveProgress(e)
+}
+
+// publishPets refreshes the serialized roster and clients. When a single
+// exchange also changes inventory its caller saves both in one snapshot.
+func (w *World) publishPets(e *entity) {
 	e.char.Pets = e.pets.String()
 	w.sendPets(e)
 	w.partyUpdate(e)
-	w.saveProgress(e)
 }
 
 // addPet 放进第一个空格，返回格位，满了回 -1。
@@ -453,6 +465,11 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 		if b.Pets[slot].HP <= 0 {
 			break
 		}
+		// Two manual selections can arrive between assist ticks. Retire the
+		// previous fighter's fall as soon as a replacement takes the slot.
+		if e.aiActor == nil && e.assist.petSwap.fallen != b.Pets[slot] {
+			e.assist.petSwap.fallen = nil
+		}
 		b.Battle = slot
 		b.Standby &^= bit
 		ok = true
@@ -461,44 +478,31 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 	return ok
 }
 
-// PetAutoSwap is the pet window's "自动换宠" checkbox (#623): only pets ticked
-// here may be sent out by the shared assist. The flag stays with the pet.
-func (w *World) PetAutoSwap(charID, slot int, allow bool) {
-	w.Do(func() {
-		e := w.players[charID]
-		if e == nil {
-			return
-		}
-		if p := w.petAt(e, slot); p != nil && p.AutoSwap != allow {
-			p.AutoSwap = allow
-			w.petsChanged(e)
-		}
-	})
-}
-
 // PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：只有捕获它的人能改名，最多 16 个字节；空字串回到原名。
 func (w *World) PetRename(charID, slot int, name string) {
 	w.Do(func() {
-		e := w.players[charID]
-		if e == nil || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil {
-			return
-		}
-		p := e.pets.Pets[slot]
-		if p.Owner != 0 && p.Owner != e.char.ID {
-			w.sysMsg(e, "无法为宠物命名。", colorYellow)
-			return
-		}
-		if p.Guard {
-			w.sysMsg(e, "家族守护兽无法修改名字！", colorYellow)
-			return
-		}
-		name = strings.TrimSpace(name)
-		if gbkLen(name) > petNameMax || strings.ContainsAny(name, "|\\") {
-			return
-		}
-		p.FreeName = name
-		w.petsChanged(e)
+		w.renamePet(w.players[charID], slot, name)
 	})
+}
+func (w *World) renamePet(e *entity, slot int, name string) {
+	if e == nil || slot < 0 || slot >= PetSlots || e.pets.Pets[slot] == nil {
+		return
+	}
+	p := e.pets.Pets[slot]
+	if p.Owner != 0 && p.Owner != e.char.ID {
+		w.sysMsg(e, "无法为宠物命名。", colorYellow)
+		return
+	}
+	if p.Guard {
+		w.sysMsg(e, "家族守护兽无法修改名字！", colorYellow)
+		return
+	}
+	name = strings.TrimSpace(name)
+	if gbkLen(name) > petNameMax || strings.ContainsAny(name, "|\\") {
+		return
+	}
+	p.FreeName = name
+	w.petsChanged(e)
 }
 
 // PetDrop 是 lssproto_DP（丢出宠物）：放到地上（dropPet），30 秒内丢的人可以捡回来，之后就消失。

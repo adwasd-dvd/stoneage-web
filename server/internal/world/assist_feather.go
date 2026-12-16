@@ -65,7 +65,7 @@ func (w *World) usePlayerTrainingFeather(e *entity, task *playerAssistTask, step
 	}
 	offer := w.playerFeatherOffer(e, step.To)
 	if offer.shop == nil {
-		w.pausePlayerAssistTask(e, "找不到出售这条路线羽毛的原生商店")
+		w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.To)}, "找不到出售这条路线羽毛的原生商店")
 		return
 	}
 	if offer.good.price > t.budget {

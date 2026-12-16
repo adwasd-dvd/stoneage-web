@@ -77,12 +77,80 @@ func ItemRecovery(arg string) (kind string, amount int) {
 	}
 }
 
+// ChikulaRecovery decodes the persistent-in-session effect for both entry points.
+func ChikulaRecovery(arg string) (hp, mp int) {
+	kind, raw, ok := strings.Cut(arg, ":")
+	amount, err := strconv.Atoi(raw)
+	if !ok || err != nil || amount <= 0 {
+		return 0, 0
+	}
+	switch kind {
+	case "hp":
+		return amount, 0
+	case "mp":
+		return 0, amount
+	}
+	return 0, 0
+}
+
 func (b *Battle) useItem(f *Fighter, c Command, ev *[]Event) {
 	none := func() {
 		*ev = append(*ev, Event{Actor: f.Slot, Kind: UseItem, Target: -1, Guardian: -1, Skill: c.ItemName, HP: f.HP, Status: f.Status()})
 	}
+	if c.EquipGuard != "" {
+		if !f.Player || c.Target != f.Slot || b.OnEquip == nil || !b.OnEquip(f, c) {
+			none()
+			return
+		}
+		// battle.c BATTLE_COM_ITEM: BN changes the actor image, no BJ or consumption.
+		*ev = append(*ev, Event{Actor: f.Slot, Kind: Equip, Target: f.Slot, Guardian: -1,
+			Skill: c.ItemName, Sprite: f.Sprite, HP: f.HP, ActorHP: f.HP, MaxHP: f.MaxHP,
+			ActorMP: f.MP, Status: f.Status(), Equipment: &EquipmentChange{
+				MaxMP: f.MaxMP, FallSprite: f.BaseSprite, Ranged: !f.NormalMelee(),
+			}})
+		return
+	}
 	arg := c.ItemArg
 	switch c.ItemFunc {
+	case "ITEM_HeroToken":
+		if c.Target != f.Slot {
+			none()
+			return
+		}
+		// Reusable. The world checks the mission binding before broadcasting.
+		event := b.itemEvent(f, f, c, MagicHit, sprStatus)
+		event.ActorMP = f.MP
+		*ev = append(*ev, event)
+	case "ITEM_petFollow":
+		// PET_dropPetFollow refuses during battle. The world sends the reason
+		// for the owner's active pet without dropping it or consuming the item.
+		none()
+	case "ITEM_useEffectTohelos":
+		if c.Target != f.Slot {
+			none()
+			return
+		}
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })
+	case "ITEM_timeticket", "ITEM_WaterWordStatus":
+		// The world checks these session effects before confirming consumption.
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })
+	case "ITEM_Addexp":
+		// Only the owner or their own fielded pet. The server resolves battle
+		// slots to fighters, never to global character indices.
+		if c.Target != f.Slot && (c.Target != f.Slot+5 || c.Target >= Slots || b.F[c.Target] == nil || b.F[c.Target].Escaped || b.F[c.Target].Flown) {
+			none()
+			if b.Notice != nil {
+				b.Notice(f.Slot, "只能为自己或自己的宠物使用！")
+			}
+			return
+		}
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, b.F[c.Target], c, MagicHit, sprStatus)) })
+	case "ITEM_ChikulaStone":
+		if hp, mp := ChikulaRecovery(arg); hp == 0 && mp == 0 {
+			none()
+			return
+		}
+		b.itemEvents(f, c, ev, func() { *ev = append(*ev, b.itemEvent(f, f, c, MagicHit, sprStatus)) })
 	case "ITEM_useRecovery":
 		kind, p := ItemRecovery(arg)
 		if kind == "" {
@@ -286,3 +354,36 @@ func (b *Battle) tickImprecate(f *Fighter, ev *[]Event) {
 
 // Regen 是咒 / 恩 / 祝每回合的增减（BD）：Damage 是 HP 的变化、MPDamage 是 MP 的变化（可以是负的）。
 const Regen Kind = "regen"
+
+// ChangeEquipment copies only gear-derived values. Never replace the live
+// fighter, its mount, accumulated damage, statuses or pending actions.
+func (f *Fighter) ChangeEquipment(next *Fighter) {
+	f.MaxHP, f.MaxMP = next.MaxHP, next.MaxMP
+	f.HP, f.MP = min(f.HP, f.MaxHP), min(f.MP, f.MaxMP)
+	f.Attr, f.Luck, f.Charm = next.Attr, next.Luck, next.Charm
+	f.PhysicalEquipment, f.Suit = next.PhysicalEquipment, next.Suit
+	f.HitBonus, f.Parry, f.Sequence = next.HitBonus, next.Parry, next.Sequence
+	f.EquippedMagic, f.PickAllPets = next.EquippedMagic, next.PickAllPets
+	copy(f.Resist[StPoison:StConfusion+1], next.Resist[StPoison:StConfusion+1])
+	f.Weapon, f.AttackMin, f.AttackMax = next.Weapon, next.AttackMin, next.AttackMax
+	f.ProfessionWeaponBonus = next.ProfessionWeaponBonus
+	f.BaseSprite = next.BaseSprite
+	if f.Pig > 0 {
+		f.Weapon = data.ItemFist
+	} else if f.Ride != nil && f.Ride.Fell {
+		f.Sprite = f.BaseSprite
+	} else {
+		f.Sprite = next.Sprite
+	}
+
+	// Resolve adds these reductions back at the start of the next turn.
+	f.FixAtk = next.Atk - f.instigateRestore[0]
+	f.FixDef = next.Def - f.instigateRestore[1] - f.scapegoatDefRestore
+	f.FixQuick = next.Quick - f.instigateRestore[2] - f.encloseQuickRestore
+	if f.entwineRound != 0 {
+		f.FixQuick += next.Quick - f.entwineBaseQuick
+		f.entwineBaseQuick = next.Quick
+	}
+	f.refreshWorkingStats()
+	f.applyTurnIceLoss()
+}

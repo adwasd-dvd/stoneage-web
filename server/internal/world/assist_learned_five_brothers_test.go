@@ -108,6 +108,10 @@ func checkPlayerLearnedFiveBrothers(t *testing.T, residentWorld *World, resident
 				defer func() { w.now = clock }()
 				guards := make(map[*battleRoom]bool)
 				for range route.walkSteps() + 650 {
+					if e.window != nil && e.window.seq == fiveBrothersRewardSeq {
+						w.npcWindowReply(e.id, 0, fiveBrothersRewardSeq, 0, "1")
+						w.npcWindowReply(e.id, 0, fiveBrothersConfirmSeq, BtnYes, "")
+					}
 					if e.assistTask == nil || e.assistTask.state != "running" {
 						break
 					}
@@ -127,7 +131,7 @@ func checkPlayerLearnedFiveBrothers(t *testing.T, residentWorld *World, resident
 					w.tickPlayerAssistTasks()
 				}
 				if e.assistTask != nil || !e.eventDone(28) || !e.eventDone(31) || len(guards) != 1 || w.hasItem(e, 2507) ||
-					w.hasItem(e, feather) != resume || w.hasItem(e, 2517) || w.exBagEntries(e, 2525) != 1 {
+					w.hasItem(e, feather) != resume || w.hasItem(e, 2517) || w.exBagEntries(e, 2518) != 1 {
 					detail := ""
 					if e.assistTask != nil {
 						detail = e.assistTask.detail
@@ -137,12 +141,12 @@ func checkPlayerLearnedFiveBrothers(t *testing.T, residentWorld *World, resident
 				}
 				rewards := 0
 				for _, pet := range e.pets.Pets {
-					if pet != nil && pet.EnemyID == 481 {
+					if pet != nil && pet.TempNo == 91 {
 						rewards++
 					}
 				}
 				if rewards != 1 {
-					t.Errorf("native Yellow Dragon rewards = %d, want 1", rewards)
+					t.Errorf("selected native dragon rewards = %d, want 1", rewards)
 				}
 			})
 		})

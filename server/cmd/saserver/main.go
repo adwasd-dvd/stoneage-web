@@ -331,6 +331,15 @@ func main() {
 				if os.Getenv("STONEAGE_AI_DANGER_RETRY") == "1" {
 					w.EnableResidentDangerRetry()
 				}
+				// The resident work ledger (#615): off by default; shadow
+				// keeps the books only, on also resumes interrupted work.
+				if err := w.EnableResidentWorkLedger(os.Getenv("STONEAGE_AI_LEDGER")); err != nil {
+					log.Error("居民台账开关无效", "err", err)
+					os.Exit(1)
+				}
+				if os.Getenv("STONEAGE_AI_LEDGER_MODEL") == "on" {
+					w.EnableResidentLedgerModel()
+				}
 				if path := os.Getenv("STONEAGE_AI_RESIDENT_SCRIPT_CATALOG"); path != "" {
 					if entrances, err := w.LoadResidentScriptTravel(path); err != nil {
 						log.Warn("旧脚本的路线入口加载失败", "err", err)
@@ -352,6 +361,9 @@ func main() {
 			}
 
 			loadResidentScripts(w, log)
+			if os.Getenv("STONEAGE_AI_EXPERIENCE_SCRIPTS") == "1" {
+				w.EnableExperienceScripts()
+			}
 			w.LoadAssistJourneys(id)
 
 			if families == nil {
@@ -359,9 +371,12 @@ func main() {
 			}
 			w.ShareFamilies(families)
 			lines = append(lines, &server.Line{ID: id, Group: gname, Name: n, World: w})
-			wg.Add(1)
-			go func() { w.Run(ctx); wg.Done() }()
 		}
+	}
+	// Restore scheduled family battles only after all candidate lines are registered.
+	for _, line := range lines {
+		wg.Add(1)
+		go func() { defer wg.Done(); line.World.Run(ctx) }()
 	}
 	log.Info("线路已启动", "count", len(lines))
 	if path := os.Getenv("STONEAGE_AI_WORLD_STATUS"); unifiedWorld && path != "" {
@@ -388,7 +403,7 @@ func main() {
 	mux.Handle("/ws", &server.Server{Lines: lines, Store: db, Log: log, Origins: cfg.Origins, MaxChars: cfg.MaxChars, GMs: gms,
 		StarterPets: cfg.StarterPets})
 
-	mux.Handle("/assets/", gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)}))))
+	mux.Handle("/assets/", cacheAtlas(gzipped(http.StripPrefix("/assets/", http.FileServer(noListing{http.Dir(cfg.Assets)})))))
 	// 客户端页面与脚本要求每次校验（no-cache），改完代码刷新即生效；资源文件不变，交给浏览器缓存
 	clientFiles := gzipped(clientFieldCompatibility(http.FileServer(noListing{http.Dir(cfg.Client)}), os.DirFS(cfg.Client)))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

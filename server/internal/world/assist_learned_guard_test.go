@@ -156,6 +156,8 @@ func TestResidentLearnsNativeRuriGuard(t *testing.T) {
 		w.Do(func() {
 			e := w.players[id]
 			started := false
+			tick, restore := assistReplayClock(w, e)
+			defer restore()
 			for range assistTraceLimit + 70 {
 				if e.assistTask == nil || e.assistTask.state != "running" {
 					break
@@ -166,7 +168,7 @@ func TestResidentLearnsNativeRuriGuard(t *testing.T) {
 					continue
 				}
 				e.stepTokens = 2
-				w.tickPlayerAssistTasks()
+				tick()
 			}
 			if !started || e.fight != nil || e.eventDone(39) || w.exBagEntries(e, 2701) != 0 {
 				t.Error("guard playback did not preserve the original battle and cave reward boundary")
@@ -196,12 +198,14 @@ func TestResidentLearnsNativeRuriGuard(t *testing.T) {
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: workflow.ID, Action: "start"})
 	w.Do(func() {
 		e := w.players[id]
+		tick, restore := assistReplayClock(w, e)
+		defer restore()
 		for range assistTraceLimit {
 			if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
 				break
 			}
 			e.stepTokens = 2
-			w.tickPlayerAssistTasks()
+			tick()
 		}
 		if e.fight == nil {
 			t.Error("combined workflow did not reach the native guard")

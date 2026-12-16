@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"sa/server/internal/activities"
@@ -34,6 +35,7 @@ var babyHuntSpots = [...]babyHuntSpot{
 }
 
 type playerAssistCapture struct {
+	doctor    bool
 	spot      babyHuntSpot
 	name      string
 	startedAt time.Time
@@ -101,15 +103,81 @@ func (w *World) playerCaptureApproach(e *entity, spot babyHuntSpot) (residentTra
 		return residentTrainingDestination{}, false
 	}
 	d, ok := w.importedAssistRoutes[goldCaveAssistImportID]
-	return d, ok && d.script != nil && d.floor == spot.floor && d.script.IncludesFloor(e.floor)
+	if !ok || d.script == nil || d.floor != spot.floor || !d.script.IncludesFloor(e.floor) {
+		return residentTrainingDestination{}, false
+	}
+	// Bind the alternate airport ticket to this run only. The script uses
+	// a name shared by two tickets, so compare the actual landing as well.
+	if e.aiActor == nil && playerTrainingTicket(e, d) == 20148 && !w.hasItem(e, 20148) && w.hasItem(e, 20593) && w.goldCaptureTeamTicket() {
+		route := *d.script
+		route.Steps = slices.Clone(route.Steps)
+		route.Steps[0].Item = 20593
+		d.script = &route
+	}
+	// The capture prompt covers the approach only up to its displayed level.
+	// Keep harder requirements and the shared route intact.
+	if d.level <= spot.minLevel && w.playerRouteLevelAdvice(e, d) {
+		d.level = 0
+	}
+	return d, true
+}
+
+func (w *World) goldCaptureTeamTicket() bool {
+	single, team := w.game.Items[20148], w.game.Items[20593]
+	if single == nil || team == nil || single.Name != team.Name || !validAssistTicket(single, 7000) || !validAssistTicket(team, 7000) {
+		return false
+	}
+	a, b := strings.Fields(single.Argument), strings.Fields(team.Argument)
+	return a[0] == "0" && b[0] == "1" && slices.Equal(a[1:], b[1:])
+}
+
+func (w *World) playerCaptureGaps(e *entity, spot babyHuntSpot) entryGaps {
+	var g entryGaps
+	add := func(id int) {
+		if id != 0 && !w.hasItem(e, id) {
+			g.missing = append(g.missing, itemShortfall(activities.ContractItem{ID: id, Name: w.itemDefName(id)}, 0))
+		}
+	}
+	if approach, ok := w.playerCaptureApproach(e, spot); ok {
+		add(playerTrainingTicket(e, approach))
+	}
+	for _, id := range captureNeeds[spot.temp] {
+		add(id)
+	}
+	if len(g.missing) == 0 || e.aiActor != nil {
+		return g
+	}
+	// Check that buying just these items would clear every mandatory gate.
+	// Never roll real items or mutate the bag while rendering a catalog.
+	preview, bag := *e, *e.inv
+	preview.inv = &bag
+	for _, gap := range g.missing {
+		if w.addItem(&bag, &Item{ID: gap.Item.ID}) < 0 {
+			return g
+		}
+	}
+	code, _ := w.playerCaptureCheck(&preview, spot, false)
+	g.fillable = code == ""
+	return g
 }
 
 func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) proto.AssistScript {
 	village := w.game.Floors[spot.villageExit().Floor]
 	outdoors := w.game.Floors[spot.floor]
 	entry := proto.AssistScript{ID: spot.assistID(), Title: "捕捉 Lv.1 " + name, Category: "抓宠", Native: true,
-		Purpose: "捕获指定的 1 级野宠并在入栏后停止", Reason: w.playerCaptureBlock(e, spot),
+		Purpose:     "捕获指定的 1 级野宠并在入栏后停止",
 		MaterialIDs: slices.Clone(captureNeeds[spot.temp])}
+	code, detail := w.playerCaptureCheck(e, spot, false)
+	entry.Reason = detail
+	if approach, ok := w.playerCaptureApproach(e, spot); ok && e.party == nil && e.pets.freeCount() > 0 {
+		if ticket := playerTrainingTicket(e, approach); ticket > 0 && !w.hasItem(e, ticket) {
+			entry.Reason = "出发前请准备" + w.itemDefName(ticket)
+		}
+	}
+	if code == assistReasonConfirmation {
+		entry.StartAnyway = true
+		entry.Gaps = []proto.AssistGap{{Kind: string(shortfallLevelLow), Name: detail, Have: e.char.Level, Need: spot.minLevel, Remedy: "可确认后尝试，沿途遇敌和捕捉仍按原规则处理"}}
+	}
 	for _, id := range entry.MaterialIDs {
 		entry.Materials = append(entry.Materials, w.itemDefName(id)+" ×1")
 	}
@@ -121,7 +189,11 @@ func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) pr
 		if approach, ok := w.playerCaptureApproach(e, spot); ok {
 			departure = "沿已核对的原生路线进入" + outdoors.Name
 			if ticket := playerTrainingTicket(e, approach); ticket != 0 {
-				entry.Ticket = w.itemDefName(ticket)
+				if ticket == 20593 {
+					departure += "，使用团体机票前会单独询问"
+				} else {
+					entry.Ticket = w.itemDefName(ticket)
+				}
 			}
 		}
 		entry.Steps = []string{departure,
@@ -132,15 +204,28 @@ func (w *World) playerCaptureEntry(e *entity, spot babyHuntSpot, name string) pr
 	return entry
 }
 
+func (w *World) playerCaptureCheck(e *entity, spot babyHuntSpot, confirmed bool) (assistTaskReason, string) {
+	if reason := w.playerCaptureBlock(e, spot); reason != "" {
+		return assistReasonUnavailable, reason
+	}
+	if e.char.Level < spot.minLevel {
+		if e.aiActor != nil {
+			return assistReasonUnavailable, fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
+		}
+		if !confirmed {
+			return assistReasonConfirmation, fmt.Sprintf("抓宠路线建议 %d 级，当前 %d 级", spot.minLevel, e.char.Level)
+		}
+	}
+	return "", ""
+}
+
+// Check mandatory prerequisites before offering a level override.
 func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 	if e.party != nil {
 		return "抓宠脚本需要单独行动"
 	}
 	if e.pets.freeCount() == 0 {
 		return "请留出一个宠物栏空位"
-	}
-	if e.char.Level < spot.minLevel {
-		return fmt.Sprintf("达到 %d 级后可启用此抓宠路线", spot.minLevel)
 	}
 	exit := spot.villageExit()
 	if approach, ok := w.playerCaptureApproach(e, spot); ok {
@@ -179,7 +264,7 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 
 func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 	run := task.capture
-	if reason := w.playerCaptureBlock(e, run.spot); reason != "" {
+	if _, reason := w.playerCaptureCheck(e, run.spot, task.start.StartAnyway); reason != "" {
 		w.pausePlayerAssistTask(e, reason)
 		return
 	}
@@ -192,7 +277,8 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 	}
 	spot := run.spot
 	if approach, ok := w.playerCaptureApproach(e, spot); ok {
-		if task.training == nil {
+		// Rebind after a ticket swap, never carrying consent across ticket IDs.
+		if task.training == nil || playerTrainingTicket(e, approach) != playerTrainingTicket(e, task.training.destination) {
 			task.training = &playerAssistTraining{destination: approach, step: -1}
 		}
 		w.stepPlayerAssistTraining(e, task)
@@ -242,10 +328,13 @@ func (spot babyHuntSpot) matchesBattle(ft *fight) bool {
 		area != nil && area.Floor == spot.floor && area.Index == spot.area
 }
 
-func (w *World) recordPlayerAssistCapture(e *entity, target *battle.Fighter) {
+func (w *World) recordPlayerAssistCapture(e *entity, target *battle.Fighter, pet *Pet) {
 	if task := e.assistTask; task != nil && task.capture != nil &&
 		task.capture.spot.matchesBattle(e.fight) && target.Level == 1 &&
 		target.Seed != nil && target.Seed.TempNo == task.capture.spot.temp {
+		if !task.capture.caught && task.capture.doctor {
+			w.bindDoctorCatch(e, pet)
+		}
 		task.capture.caught = true
 	}
 }

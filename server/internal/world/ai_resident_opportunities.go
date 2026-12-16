@@ -16,6 +16,17 @@ const residentScriptStartRadius = 12
 // Automatic trials need self-contained instructions. Keep scripts with
 // unresolved client menu positions available for explicit playtesting.
 func residentScriptTrialReady(p *activities.Script) bool {
+	return residentTrialInstructions(p, false)
+}
+
+func residentTrialInstructions(p *activities.Script, allowPause bool) bool {
+	// Imported capture directions remain available to players. Only offer a
+	// resident an independent hunt when the arrival has a verified target.
+	if p.Category == "抓宠" && strings.HasPrefix(p.Folder, "捕捉脚本 › ") {
+		if _, ok := arrivalFor(p); !ok {
+			return false
+		}
+	}
 	if p.Unavailable != "" || p.Category == activities.SegmentCategory || p.Category == activities.StitchedCategory && p.Goal == nil {
 		// A segment runs inside its composite, or when assigned or planned.
 		// A stitched script is a choice for the human panel: residents
@@ -25,6 +36,10 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	}
 	for _, instruction := range p.Code {
 		switch scriptArg(instruction, 0) {
+		case "pause":
+			if !allowPause {
+				return false
+			}
 		case "review", "input", "petmail":
 			// Pet mail needs a chosen correspondent and risks the pet.
 			return false
@@ -41,8 +56,87 @@ func residentScriptTrialReady(p *activities.Script) bool {
 	return true
 }
 
-func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
+// A replenished script may retry only during its original cooldown.
+// A later failure installs a new cooldown, even for the same script.
+func (w *World) residentGapScript(e *entity) *activities.Script {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return nil
+	}
 	r, now := e.aiActor.resident, w.now()
+	l := r.workLedger
+	if l == nil || l.Resume == nil || l.fromPreviousLife(e) || !now.Before(r.lastScriptUntil) {
+		return nil
+	}
+	res := l.Resume
+	if res.Key != "script:"+r.lastScript || !res.gapCooldown.Equal(r.lastScriptUntil) ||
+		!res.gapTrial.Equal(r.nextScriptTrial) || !now.Before(res.Deadline) || w.residentWorkBlocked(e, res.Bid) {
+		return nil
+	}
+	return w.aiActors.scripts[r.lastScript]
+}
+
+// A booked item filler uses the script's preparation path during the
+// interrupted run's cooldown. Once the item is held, only a queued resume
+// can let that run start early.
+func (w *World) residentScriptItemFiller(e *entity, program *activities.Script, now time.Time) bool {
+	l := e.aiActor.resident.workLedger
+	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	key := "script:" + program.ID
+	b := l.block(key)
+	return b != nil && b.Reason == residentBlockItem && b.NeedCount > 0 &&
+		b.filling(now) && b.Filler.Key == key && !w.residentWorkGapClosed(e, b) &&
+		len(w.scriptShortfalls(e, program)) != 0
+}
+
+func (w *World) residentItemContinuation(e *entity, p *activities.Script) *residentItemCheckpoint {
+	if w.residentLedgerMode() != residentLedgerOn {
+		return nil
+	}
+	l := e.aiActor.resident.workLedger
+	if l == nil || l.fromPreviousLife(e) {
+		return nil
+	}
+	now := w.now()
+	if b := l.block("script:" + p.ID); b != nil && b.checkpoint.valid(e, p, now) && w.residentScriptItemFiller(e, p, now) {
+		return b.checkpoint
+	}
+	if w.residentGapScript(e) == p && l.Resume.checkpoint.valid(e, p, now) {
+		return l.Resume.checkpoint
+	}
+	return nil
+}
+
+func (w *World) freightFundedResume(e *entity, p *activities.Script) bool {
+	r := e.aiActor.resident
+	l := r.workLedger
+	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.Resume == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	res, now := l.Resume, w.now()
+	return res.freightFunded && r.lastScript == residentFreightScript.ID &&
+		res.Key == "script:"+p.ID && res.Bid.Goal == "script" && res.Bid.Script == p.ID && res.gapCooldown.Equal(r.lastScriptUntil) &&
+		res.gapTrial.Equal(r.nextScriptTrial) && now.Before(res.Deadline) && now.Before(r.intent.Until) &&
+		r.intent.Goal == "script" && residentSelectedBid(r.intent).Script == p.ID && r.freightAccount.Cargo == 0 && !residentHasFreight(e) &&
+		!w.residentWorkBlocked(e, res.Bid)
+}
+
+func (w *World) residentScriptReady(e *entity, program *activities.Script) bool {
+	return w.residentScriptReadyWithSpace(e, program, 2)
+}
+func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
+	// These legs require the quest bid's stone, location and battle checks.
+	if sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
+		return false
+	}
+	r, now := e.aiActor.resident, w.now()
+	if level := sceneryLevel(program.ID); level != 0 && !w.residentSceneryReady(e, program, level) {
+		return false
+	}
+	if t, ok := arrivalFor(program); ok && !w.arrivalSpace(e, t) && w.captureStorageSlot(e, program) < 0 {
+		return false
+	}
 	if program == &residentRebirthScript && w.residentRebirthNPC(e) == nil {
 		return false
 	}
@@ -57,13 +151,30 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 		return false
 	}
 	if r.script != nil || r.returning || e.party != nil || e.char.Level < max(10, program.AutoMinLevel) ||
-		now.Before(r.nextScriptTrial) || w.aiActors.activeScriptTrials >= 6 ||
-		program.Unavailable != "" || program.ID == r.lastScript && now.Before(r.lastScriptUntil) ||
-		w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
+		w.aiActors.activeScriptTrials >= 6 ||
+		program.Unavailable != "" {
+		return false
+	}
+	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
+	if same || now.Before(r.nextScriptTrial) {
+		if !same {
+			if !w.freightFundedResume(e, program) && (!w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0) {
+				return false
+			}
+		} else if c := w.residentItemContinuation(e, program); c != nil {
+			if w.residentGapScript(e) == program && len(w.contractShortfalls(e, program.Requirements())) != 0 {
+				return false
+			}
+		} else if !w.residentScriptItemFiller(e, program, now) &&
+			(w.residentGapScript(e) != program || len(w.scriptShortfalls(e, program)) != 0) {
+			return false
+		}
+	}
+	if w.residentScriptOnHold(program.ID, e.floor) || !w.residentScriptTripReady(e, program) {
 		return false
 	}
 	hp, mp := w.maxHPMP(e)
-	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2) {
+	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < free) {
 		return false
 	}
 	return true
@@ -74,12 +185,23 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 	if !w.residentScriptReady(e, program) {
 		return best, false
 	}
+	if w.residentItemContinuation(e, program) != nil {
+		return aiWaypoint{x: e.x, y: e.y}, true
+	}
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if entry.program != program || !entry.trial {
+		if entry.program != program || !(entry.trial || w.residentEquipmentRoute(e, entry.program) || w.canStartVillageWalk(e, entry.program)) {
 			continue
 		}
 		at := aiWaypoint{x: entry.anchor[0], y: entry.anchor[1], radius: residentScriptStartRadius}
-		if d := w.residentScriptStartDistance(e, at); d >= 0 && (distance < 0 || d < distance) {
+		d := w.residentScriptStartDistance(e, at)
+		// The usual 44-tile offer filter can exclude a village entrance even
+		// when the actual walk back to the booked script fits the 50-step limit.
+		if d < 0 && w.materialResume(e, program) && max(abs(e.x-at.x), abs(e.y-at.y)) > 44 {
+			if path := w.searchAIResidentPath(e, e.x, e.y, at, 50); len(path) > 0 {
+				d = at.radius + len(path)
+			}
+		}
+		if d >= 0 && (distance < 0 || d < distance) {
 			best, distance = at, d
 		}
 	}
@@ -110,17 +232,24 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 	var skippedWhy *scriptShortfall
 	rebirthReady := w.fixedResidentReadyForRebirth(e)
 	for _, entry := range w.aiActors.scriptStarts[e.floor] {
-		if !entry.trial || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
+		if !(entry.trial || w.residentEquipmentRoute(e, entry.program) || w.canStartVillageWalk(e, entry.program)) || (rebirthReady && residentUnrelatedActivityScript(entry.program)) || max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 44 ||
 			!w.residentScriptReady(e, entry.program) {
 			continue
 		}
 		p := entry.program
+		if w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+			continue // #615: blocked, waiting for its retry time
+		}
 		value := 0.0
 		transport := residentScriptIsTransport(p)
 		if transport {
 			value, _, _ = w.residentTransportOpportunity(e, p, state)
 		}
 		switch {
+		case sceneryLevel(p.ID) != 0:
+			// A capped MM cannot gain another level until this specific stop.
+			// Prefer it to optional hunts, below a ready rebirth.
+			value = 3
 		case p == &residentRebirthScript:
 			value = 4.5
 			if e.char.Level >= residentRebirthTarget(e) {
@@ -140,7 +269,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 				value = 1.7
 			}
 		case p.Category == "抓宠":
-			if e.pets.freeCount() > 1 && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
+			if _, verified := arrivalFor(p); (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
 				value = 1.6
 			}
 		case p.Category == "料理":
@@ -155,7 +284,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			}
 		case p.Category == "宠物转生":
 			if state.PetLevel >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70) &&
-				strings.Contains(residentMarefiaPlan(e), "79 级 MM") {
+				residentHasReadyMarefia(e) {
 				value = 1.7
 			}
 		case p.Category == "日常" || p.Category == "跑环":
@@ -187,11 +316,17 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		}
 		value -= float64(min(distance, residentScriptStartRadius))/20 +
 			float64(max(0, distance-residentScriptStartRadius))/40 + .04*float64(max(0, p.RunMinutes-5))
-		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil {
-			if skipped == nil || value > skippedScore {
-				skipped, skippedScore, skippedWhy = p, value, blocked
+		if _, blocked := w.residentScriptPreparation(e, p); blocked != nil && !(blocked.Kind == shortfallPetSlot && w.captureStorageSlot(e, p) >= 0) {
+			if blocked.Kind == shortfallGold {
+				if !w.canBidToEarn(e) {
+					continue
+				}
+			} else {
+				if skipped == nil || value > skippedScore {
+					skipped, skippedScore, skippedWhy = p, value, blocked
+				}
+				continue
 			}
-			continue
 		}
 		if value > score || value == score && best != nil && p.ID < best.ID {
 			best, score = p, value

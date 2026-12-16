@@ -10,11 +10,17 @@ import (
 )
 
 type playerAssistRebirth struct {
-	from int
-	pets []*Pet
+	chain    bool
+	approval string
+	from     int
+	pets     []*Pet
 }
 
 func (w *World) characterRebirthQualification(e *entity) string {
+	return w.rebirthRequirements(e, false)
+}
+
+func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 	if e.char.Trans >= transMax {
 		return "已达到原生转生上限"
 	}
@@ -34,7 +40,17 @@ func (w *World) characterRebirthQualification(e *entity) string {
 	if transVillage(e) < 0 {
 		return "请先取得原生村庄记录点"
 	}
-	if status, detail := w.transRequirements(e); status != e.char.Trans {
+	if status, detail := w.transRequirements(e); status != e.char.Trans && !(allowCapture && residentMissingRebirthGuardian(e) != 0) {
+		if e.char.Trans == transMax-1 {
+			if transFindPet(e, transSixPetOK) < 0 {
+				return "请带上二转长老宠（乌力乌力、凯比、克克尔或威伯）"
+			}
+			pending := pendingSixthQuests(e)
+			if len(pending) > 0 {
+				return "六转还需完成" + strings.Join(pending, "、")
+			}
+			return detail
+		}
 		if detail == "" {
 			detail = "请准备本次所需的守护兽和原生转生资格"
 		}
@@ -105,7 +121,9 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 	step := activities.Step{Task: "前往吉鲁岛西侧"}
 	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
 		step.Target = activities.Route{Floor: e.floor, To: 5000, Action: "feather"}
-		if w.questFeatherWouldDiscardItems(e) {
+		if residentHasFreight(e) {
+			step.Blocked = freightFeatherAdvice
+		} else if w.questFeatherWouldDiscardItems(e) {
 			step.Blocked = "羽毛飞行会移除其他任务物品，请先手动处理后再继续人物转生"
 		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
@@ -114,6 +132,10 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 	}
 	if e.floor == 5000 {
 		step.Target = activities.Route{Floor: e.floor, At: activities.Point{57, 23}, To: 300, Action: "walk"}
+		return step, true
+	}
+	if leg, ok := w.darkDannaLeg(e); ok {
+		step.Target = leg
 		return step, true
 	}
 	route := residentNativeRouteByID("giiru-forde-training")
@@ -213,18 +235,47 @@ func (w *World) playerAssistRebirthEntry(e *entity) proto.AssistScript {
 	return entry
 }
 
+// Use the same ordering in the picker and on the first tick. Missing
+// guardians are allowed before the scripted capture floors.
+func (w *World) rebirthPauseReason(e *entity, chain bool) string {
+	if chain {
+		if hint := guardianStop(e); hint != "" {
+			return hint
+		}
+	}
+	if reason := w.rebirthRequirements(e, chain); reason != "" {
+		return reason
+	}
+	if e.char.Points > 0 {
+		return "请先分配剩余的属性点"
+	}
+	return ""
+}
+
+func (w *World) darkDepartureReason(e *entity) string {
+	if reason := w.rebirthPauseReason(e, true); reason != "" {
+		return reason
+	}
+	if e.floor == spiritKingFloor {
+		_, reason := w.characterRebirthReadiness(e)
+		return reason
+	}
+	_, step, reason := w.playerRebirthApproach(e)
+	if reason != "" {
+		return reason
+	}
+	return w.protectPlayerQuestFeather(e, step).Blocked
+}
+
 func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 	rebirth := task.rebirth
-	if e.char.Trans != rebirth.from || !slices.Equal(characterRebirthPets(e), rebirth.pets) {
+	defer func() { rebirth.approval = "" }()
+	if e.char.Trans != rebirth.from || (!rebirth.chain && !slices.Equal(characterRebirthPets(e), rebirth.pets)) {
 		w.finishPlayerAssistTask(e, "stopped", "本次转生的等级或交付宠物已变更，请重新确认")
 		return
 	}
-	if reason := w.characterRebirthQualification(e); reason != "" {
+	if reason := w.rebirthPauseReason(e, rebirth.chain); reason != "" {
 		w.pausePlayerAssistTask(e, reason)
-		return
-	}
-	if e.char.Points > 0 {
-		w.pausePlayerAssistTask(e, "请先分配剩余的属性点")
 		return
 	}
 	if e.floor != spiritKingFloor {
@@ -260,6 +311,9 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 		if !w.passRebirthGate(e, npc) {
 			w.pausePlayerAssistTask(e, "守门人未放行，请核对组队状态和通行条件")
 		}
+		return
+	}
+	if rebirth.chain && !w.confirmDarkRebirth(e, task) {
 		return
 	}
 	if !w.runCharacterRebirthDialogue(e, npc) {

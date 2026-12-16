@@ -17,8 +17,16 @@ func scriptPoint(args []string) (activities.Point, bool) {
 	return activities.Point{x, y}, ex == nil && ey == nil && x >= 0 && y >= 0
 }
 
-func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
+func (run *residentScriptRun) walkTarget(floor int, op string, a []string) (activities.Point, bool) {
 	point, ok := scriptPoint(a)
+	if run.pc == 7 && floor == 5106 && op == "walkpos" && point == (activities.Point{18, 17}) && danaChildDetour(run.script) {
+		point = activities.Point{19, 17}
+	}
+	return point, ok
+}
+
+func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
+	point, ok := run.walkTarget(e.floor, op, a)
 	floor := w.game.Floors[e.floor]
 	if !ok || floor == nil || !floor.In(point[0], point[1]) {
 		// Old scripts start in the village after returning to the record point; this server can land inside the elder's house.
@@ -53,7 +61,20 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 			}
 			break
 		}
-		if warp.Free != "" || destination != warp.ToFloor {
+		if warp.Free != "" {
+			goal.office = op == "chmap"
+			var allowed bool
+			warp, allowed = w.scriptExit(e, warp, destination)
+			if !goal.office || !allowed {
+				w.retryResidentScript(e, "条件入口未确认，请核对单人状态、任务进度和所需道具", "")
+				return true
+			}
+		}
+		if reason := w.warpClosedReason(warp); reason != "" {
+			run.retry, run.retryReason = w.now().Add(15*time.Second), reason
+			return true
+		}
+		if destination != warp.ToFloor {
 			w.retryResidentScript(e, "入口没有与本服原生传送一致的下一层确认", "")
 			return true
 		}
@@ -64,35 +85,74 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		return true
 	}
 	if goal.exitFloor == 0 && goal.reached(e.x, e.y) {
+		if q := run.help; q != nil && q.choice == "walking" {
+			// External movement or a cursor change cannot earn model credit.
+			if run.residentScriptFrame == run.retryFrame && q.plan.Map == e.floor &&
+				q.plan.Checkpoint.Target == point && q.from == (assistRoutePoint{e.floor, e.x, e.y}) {
+				q.stats.Advanced++
+				run.help = nil
+			} else {
+				run.handBackInterpreterHelp()
+			}
+		}
 		run.lastPoint, run.lastFloor = point, e.floor
 		run.advance()
 		return false
 	}
+	// Pathfinding treats a visible player as an obstacle. Wait for the
+	// actual tile to clear, never advance the cursor or bypass a portal.
+	if goal.exitFloor == 0 && run.help == nil && w.residentDeadlineRoute(run.script) && w.playerOnScriptTarget(e.floor, point) {
+		now := w.now()
+		if run.occupiedSince.IsZero() {
+			run.occupiedSince = now
+		}
+		if now.Sub(run.occupiedSince) >= 30*time.Second {
+			run.occupiedPaused = true
+			if run.casualtyCost == 0 && w.suspendExpiredTransport(e, run) {
+				return true
+			}
+			w.finishResidentScript(e, "途经点仍有玩家停留，稍后再走", false)
+			return true
+		}
+		run.retry, run.retryReason = now.Add(2*time.Second), "等待玩家离开目标格"
+		run.stagnant = 0
+		return true
+	}
+	run.occupiedSince = time.Time{}
 	run.returnedHome = false
 	before, x, y := e.floor, e.x, e.y
 	p := e.aiActor
-	w.walkAIResident(e, goal)
-	if before != e.floor || goal.exitFloor == before && (e.x != x || e.y != y) &&
-		max(abs(x-goal.x), abs(y-goal.y)) == 1 && (activities.Point{e.x, e.y} == landing) {
+	advanceExit := func() {
 		run.lastFloor = 0
 		run.stagnant = 0
 		run.advance()
+	}
+	w.walkAIResidentWithWarp(e, goal, advanceExit)
+	if before != e.floor {
+		return true
+	}
+	if goal.exitFloor == before && (e.x != x || e.y != y) &&
+		max(abs(x-goal.x), abs(y-goal.y)) == 1 && (activities.Point{e.x, e.y} == landing) {
+		advanceExit()
 		return true
 	}
 	if e.x != x || e.y != y {
+		if q := run.help; q != nil && q.choice == "walking" && goal.reached(e.x, e.y) {
+			q.from = assistRoutePoint{e.floor, e.x, e.y}
+		}
 		run.stagnant = 0
 		run.acted = true
+		// Keep the final move on this loop while verifying a helped step.
+		if run.help == nil {
+			w.queueResidentRouteWalk(e, run, goal)
+		}
 		return true
 	}
 	if p.nextStep.After(w.now()) && !p.nextStep.Equal(p.pacedStep) {
 		if goal.exitFloor != 0 {
 			step := activities.Step{Target: activities.Route{Floor: before, At: point, To: goal.exitFloor, Action: "walk"}}
-			if w.tryResidentAlternateEntrance(e, step) {
+			if w.tryResidentAlternateEntrance(e, step, advanceExit) {
 				p.nextStep = p.pacedStep
-				if e.floor != before {
-					run.lastFloor, run.stagnant = 0, 0
-					run.advance()
-				}
 				return true
 			}
 		}
@@ -470,6 +530,10 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if isSeaPass(script.ID) {
+		d := w.importedAssistRoutes[script.ID]
+		return d.program == script && e.floor == script.Floor && e.party == nil && w.canPaySeaPass(e, script.ID)
+	}
 	if d, ok := w.importedAssistRoutes[script.ID]; ok && d.craft != nil && d.craft.remote != nil {
 		quote, reason := w.playerCraftQuote(e, d)
 		return reason == "" && quote <= w.residentDiscretionaryGold(e)
@@ -521,7 +585,8 @@ func (w *World) featherOffer(e *entity, floor int, wanted string, budget int, ac
 }
 
 // Automatic recovery accepts the switch followed by optional HP, pet HP, MP,
-// medicine and spirit settings. Percentages follow the player settings.
+// medicine and spirit settings. After pause and resume, an optional ride HP
+// overrides the shared pet threshold, including 0 to disable routine mount care.
 func basicResidentFieldRecovery() fieldRecovery {
 	return fieldRecovery{healHP: 65, petHP: 70, mp: 25, medicine: true, spirits: true}
 }
@@ -537,7 +602,7 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	default:
 		return fieldRecovery{}, false
 	}
-	if (len(args) != 6 && len(args) != 8) || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
+	if (len(args) != 6 && len(args) != 8 && len(args) != 9) || args[4] != "0" && args[4] != "1" || args[5] != "0" && args[5] != "1" {
 		return fieldRecovery{}, false
 	}
 	var thresholds [3]int
@@ -550,7 +615,7 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 	}
 	recovery := fieldRecovery{healHP: thresholds[0], petHP: thresholds[1], mp: thresholds[2],
 		medicine: args[4] == "1", spirits: args[5] == "1"}
-	if len(args) == 8 {
+	if len(args) >= 8 {
 		pause, pauseErr := strconv.Atoi(args[6])
 		resume, resumeErr := strconv.Atoi(args[7])
 		if pauseErr != nil || resumeErr != nil || pause < 0 || pause > 99 ||
@@ -558,6 +623,13 @@ func residentScriptRecovery(args []string) (fieldRecovery, bool) {
 			return fieldRecovery{}, false
 		}
 		recovery.setEncounterThresholds(pause, resume)
+	}
+	if len(args) == 9 {
+		rideHP, err := strconv.Atoi(args[8])
+		if err != nil || rideHP < 0 || rideHP > 95 {
+			return fieldRecovery{}, false
+		}
+		recovery.separateRideHP, recovery.rideHP = true, rideHP
 	}
 	return recovery, true
 }
@@ -604,8 +676,12 @@ func (w *World) residentScriptSetting(e *entity, run *residentScriptRun, args []
 		}
 		return false
 	case "自动恢复", "自动补血":
-		recovery, ok := residentScriptRecovery(args[1:])
-		if !ok {
+		settings := args[1:]
+		if len(args) == 13 {
+			settings = args[1:10]
+		}
+		recovery, ok := residentScriptRecovery(settings)
+		if !ok || len(args) == 13 && !w.bindRecoveryChoices(e, &recovery, args[10:]) {
 			return true
 		}
 		run.recovery = &recovery
@@ -915,4 +991,13 @@ func (w *World) residentScriptPatrol(e *entity, run *residentScriptRun) {
 			return
 		}
 	}
+}
+
+func (w *World) playerOnScriptTarget(floor int, point activities.Point) bool {
+	for _, other := range w.players {
+		if other.aiActor == nil && other.floor == floor && other.x == point[0] && other.y == point[1] && !other.hidden() {
+			return true
+		}
+	}
+	return false
 }

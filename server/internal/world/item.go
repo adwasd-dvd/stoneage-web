@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -155,6 +156,26 @@ func (w *World) playerEquipSlot(e *entity, def *data.ItemDef) int {
 		}
 	}
 	return slot
+}
+
+// autoEquipSlot follows CHAR_ItemUse. Explicit moves still use canEquip
+// against the requested slot, including its same-type restriction.
+func (w *World) autoEquipSlot(e *entity, def *data.ItemDef) int {
+	slot := w.playerEquipSlot(e, def)
+	if slot != data.SlotDeco1 {
+		return slot
+	}
+	first, second := w.itemDef(e.inv[slot]), w.itemDef(e.inv[data.SlotDeco2])
+	switch {
+	case first != nil && first.Type == def.Type:
+		return slot
+	case second != nil && second.Type == def.Type:
+		return data.SlotDeco2
+	case first != nil && second == nil:
+		return data.SlotDeco2
+	default:
+		return slot
+	}
 }
 
 type equipmentCombatBonuses struct {
@@ -333,8 +354,17 @@ func (w *World) weapon(e *entity) *data.ItemDef {
 	return nil
 }
 
+// The whole bag can be cloned during unrelated trades. Track the item
+// definition rather than object identity, and turn off when it leaves.
+func (w *World) checkMicrophone(e *entity) {
+	if e.microphone != 0 && !w.hasItem(e, e.microphone) {
+		e.microphone = 0
+	}
+}
+
 func (w *World) sendInventory(e *entity) {
-	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}}
+	w.checkMicrophone(e)
+	msg := &proto.Inventory{Gold: e.char.Gold, Items: []proto.InvItem{}, DropCounts: append([]int(nil), e.dropCounts...)}
 	for i, it := range e.inv {
 		if it == nil {
 			continue
@@ -344,8 +374,18 @@ func (w *World) sendInventory(e *entity) {
 			continue
 		}
 		x := invItem(i, it, def)
+		if e.aiActor == nil {
+			x.Guard = it.dropGuard()
+			if def.UseFunc == "ITEM_useOtherEditBase" && i >= data.EquipSlots {
+				mods := necklaceMods(it)
+				x.Necklace = mods[:]
+				x.NecklaceID = necklaceID(it)
+			}
+		}
 		if i >= data.EquipSlots {
-			x.Equip = w.playerEquipSlot(e, def)
+			x.Equip = w.autoEquipSlot(e, def)
+			x.FieldHPKey = fieldMedicineKey(it, def, true)
+			x.FieldMPKey = fieldMedicineKey(it, def, false)
 		} else if offhandWeapon(i, def) {
 			x.Equip = i
 		}
@@ -354,6 +394,7 @@ func (w *World) sendInventory(e *entity) {
 		}
 		// 装备着的道具带的咒术（CHAR_makeStatusString 的 "J"：精灵窗口列出的内容）
 		if m, mp := w.equipMagic(e, i); m != nil {
+			x.FieldSpiritKey = w.fieldSpiritKey(it, m)
 			x.Magic, x.MagicMemo, x.MagicMp, x.MagicField, x.MagicTarget, x.MagicDead, x.MagicFunc, x.MagicOption = m.Name, m.Comment, mp, m.Field, m.Target, m.Dead, m.Func, m.Option
 		}
 		msg.Items = append(msg.Items, x)
@@ -370,6 +411,12 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 		Level: def.Level, Pile: it.count(), Type: def.Type, Field: def.Field, Target: def.Target,
 		Usable: def.UseFunc != "" && (def.Type == data.ItemOther || def.Type == data.ItemDish), Equip: data.EquipSlot(def.Type),
 		Params: itemParams(def, it, 100), Damage: itemDamage(def, it), Merged: it.Merged, Alch: "杂", Jigsaw: jigsawArg(it, def)}
+	if def.UseFunc == "ITEM_LoverSelectUser" && it.Arg != "" {
+		x.Target = 0
+	}
+	if def.Field != 2 && (def.UseFunc == "ITEM_useRessurect" || def.UseFunc == "ITEM_ResAndDef") {
+		x.BattleRecovery = "revive"
+	}
 	if def.UseFunc == "ITEM_useRecovery" && def.Field != 2 {
 		x.BattleRecovery, x.BattleRecoveryAmount = battle.ItemRecovery(def.Argument)
 	}
@@ -378,6 +425,12 @@ func invItem(slot int, it *Item, def *data.ItemDef) proto.InvItem {
 	}
 	if it.Memo != "" {
 		x.Memo = it.Memo
+	}
+	if def.UseFunc == "ITEM_Gold" {
+		x.Memo = "超额作废，满额时仍消耗一件。" + x.Memo
+	}
+	if def.UseFunc == "ITEM_useEffectTohelos" && def.Argument == "-80|100" {
+		x.Memo = "战斗自用会消耗整格，遇敌率修正为零。"
 	}
 	for _, f := range []struct {
 		on  bool
@@ -450,14 +503,26 @@ func itemDur(def *data.ItemDef, it *Item) int {
 
 // itemsChanged：道具或装备变了，存档并通知（装备会影响能力值）。
 func (w *World) itemsChanged(e *entity) {
+	w.syncItems(e, false)
+}
+
+// Charm changes also affect the loyalty shown for every carried pet.
+func (w *World) syncItems(e *entity, charmChanged bool) {
+	w.publishItems(e, charmChanged)
+	w.saveProgress(e)
+}
+
+func (w *World) publishItems(e *entity, charmChanged bool) {
 	e.char.Items = e.inv.String()
 	w.checkMetamo(e) // 脱下衣服就变回来
 	w.updateSprite(e)
 	w.sendInventory(e)
-	if e.pets != nil && w.game.Ride != nil {
+	if charmChanged && e.pets != nil {
+		w.sendPets(e)
+	} else if e.pets != nil && w.game.Ride != nil {
 		for _, pet := range e.pets.Pets {
 			if pet != nil {
-				if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, pet.Sprite); sprite > 0 {
+				if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, w.petSprite(pet)); sprite > 0 {
 					w.sendPets(e)
 					break
 				}
@@ -465,7 +530,6 @@ func (w *World) itemsChanged(e *entity) {
 		}
 	}
 	w.sendStatus(e)
-	w.saveProgress(e)
 }
 
 // updateSprite：形象变了就告诉看得到的人（CHAR_sendCToArroundCharacter）。
@@ -570,9 +634,29 @@ func (w *World) inventoryPileLimit(e *entity) int {
 	return max(0, limit)
 }
 
+// mergePile moves as many units as fit between matching stackable bag items.
+// The caller checks the item definition and sends the inventory update.
+func (inv *inventory) mergePile(from, to, limit int) bool {
+	it, other := inv[from], inv[to]
+	if it.count() >= limit || other.count() >= limit {
+		return false
+	}
+	n := min(limit-other.count(), it.count())
+	other.Pile = other.count() + n
+	it.Pile = it.count() - n
+	if it.Pile <= 0 {
+		inv[from] = nil
+	}
+	return true
+}
+
 // ItemMove 移动道具：道具栏之间交换或叠加；拖到装备位就是装备，从装备位拖回道具栏就是卸下。
 // to 为 -1 时自动处理：道具栏里的装备品装上去，装备位上的卸到第一个空格。
 func (w *World) ItemMove(charID, from, to int) {
+	w.CheckedItemMove(charID, from, to, "")
+}
+
+func (w *World) CheckedItemMove(charID, from, to int, guard string) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil || e.busy() || from < 0 || from >= data.ItemSlots || to < -1 || to >= data.ItemSlots || from == to {
@@ -580,7 +664,7 @@ func (w *World) ItemMove(charID, from, to int) {
 		}
 		inv := e.inv
 		it := inv[from]
-		if it == nil {
+		if it == nil || (guard != "" && it.dropGuard() != guard) {
 			return
 		}
 		if to == -1 {
@@ -601,12 +685,9 @@ func (w *World) ItemMove(charID, from, to int) {
 				if def == nil {
 					return
 				}
-				to = w.playerEquipSlot(e, def)
+				to = w.autoEquipSlot(e, def)
 				if to < 0 {
 					return
-				}
-				if to == data.SlotDeco1 && inv[to] != nil && inv[data.SlotDeco2] == nil {
-					to = data.SlotDeco2
 				}
 			}
 		}
@@ -636,13 +717,7 @@ func (w *World) ItemMove(charID, from, to int) {
 		if other != nil && other.ID == it.ID && from >= data.EquipSlots && to >= data.EquipSlots {
 			if def := w.game.Items[it.ID]; def != nil && def.CanPile {
 				limit := w.inventoryPileLimit(e)
-				if it.count() < limit && other.count() < limit {
-					n := min(limit-other.count(), it.count())
-					other.Pile = other.count() + n
-					it.Pile = it.count() - n
-					if it.Pile <= 0 {
-						inv[from] = nil
-					}
+				if inv.mergePile(from, to, limit) {
 					w.itemsChanged(e)
 					return
 				}
@@ -688,10 +763,7 @@ func (w *World) recovery(arg string) (hp, mp, charm int, full bool) {
 func (w *World) ItemMoveLocked(e *entity, from int) {
 	it := e.inv[from]
 	def := w.game.Items[it.ID]
-	to := w.playerEquipSlot(e, def)
-	if to == data.SlotDeco1 && e.inv[to] != nil && e.inv[data.SlotDeco2] == nil {
-		to = data.SlotDeco2
-	}
+	to := w.autoEquipSlot(e, def)
 	if err := w.canEquip(e, it, to); err != nil {
 		w.itemMsg(e, err.Error())
 		return
@@ -727,4 +799,17 @@ func (w *World) StarterItems() string {
 	}
 	inv[data.EquipSlots] = it
 	return inv.String()
+}
+
+// A stack loses one unit per drop. Check its remaining count separately
+// so the same guard covers the other properties throughout a batch.
+func (it *Item) dropGuard() string {
+	copy := *it
+	copy.Pile = 0
+	b, err := json.Marshal(copy)
+	if err != nil {
+		return ""
+	}
+	digest := sha256.Sum256(b)
+	return fmt.Sprintf("%x", digest[:16])
 }

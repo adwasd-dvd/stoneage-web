@@ -10,6 +10,10 @@ import (
 )
 
 func (w *World) healingSpirit(e *entity, missing, mp int, combat, other, economical bool) (slot, cost int, magic *data.Magic) {
+	return w.healingSpiritChoice(e, missing, mp, combat, other, economical, "")
+}
+
+func (w *World) healingSpiritChoice(e *entity, missing, mp int, combat, other, economical bool, key string) (slot, cost int, magic *data.Magic) {
 	best := -1
 	if !economical {
 		best = math.MinInt
@@ -19,6 +23,9 @@ func (w *World) healingSpirit(e *entity, missing, mp int, combat, other, economi
 		m, price := w.equipMagic(e, i)
 		if !recoverySpirit(m) || price > mp || combat && m.Field == 2 || !combat && m.Field == 1 ||
 			other && m.Func != "MAGIC_OtherRecovery" {
+			continue
+		}
+		if key != "" && w.fieldSpiritKey(e.inv[i], m) != key {
 			continue
 		}
 		heal := argNum(" "+m.Option, " ", 0)

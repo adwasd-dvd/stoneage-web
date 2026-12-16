@@ -73,6 +73,9 @@ func (w *World) residentKeepsRecoverySpirit(e *entity, slot int, def *data.ItemD
 }
 
 func residentReservesQuestItem(e *entity, item int) bool {
+	if reservedZooItem(e, item) || deliveryQuestItem(item) || mouseQuestItem(item) {
+		return true
+	}
 	for _, plan := range residentActivities {
 		if plan.Item == item && plan.Quantity > 0 && e.eventNow(plan.Event) {
 			return true
@@ -285,7 +288,7 @@ func fillsResidentBasicGear(e *entity, def *data.ItemDef) bool {
 }
 
 func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
-	if !e.aiActor.medic || w.recoveryItemSlot(e.inv) >= 0 {
+	if !e.aiActor.medic || w.recoveryItemSlot(e) >= 0 {
 		return false
 	}
 	seller, best := w.aiMedicineOffer(e, shops)

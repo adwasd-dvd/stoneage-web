@@ -11,6 +11,7 @@ import (
 )
 
 const residentSafeBattleLoyalty = 20
+const residentReliableBackupLoyalty = 45
 
 func residentPetFoodLoyalty(def *data.ItemDef) int {
 	if def == nil || def.UseFunc != "ITEM_useRecovery" || def.Field == 1 || def.Target == 0 {
@@ -64,33 +65,53 @@ func (w *World) useResidentRideLicence(e *entity) bool {
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.itemDef(e.inv[slot])
-		if def == nil || def.UseFunc != "ITEM_useLearnRideCode" || def.Field == 1 {
-			continue
-		}
-		args := strings.Split(def.Argument, "|")
-		code, ok := strings.CutPrefix(args[0], "RIDE_PET")
-		licence := data.Atoi(code)
-		if !ok || code == "" || len(args) < 2 || args[1] == "" || licence < 0 || licence >= 96 ||
-			len(args) > 2 && e.char.Trans < data.Atoi(args[2]) {
-			continue
-		}
-		mask := uint32(1) << (licence % 32)
-		if e.pets.Licence[licence/32]&mask != 0 {
-			continue
-		}
-		bag := *e.pets
-		bag.Licence[licence/32] |= mask
-		probe := *e
-		probe.pets = &bag
-		for _, pet := range e.pets.Pets {
-			if pet != nil && pet.Trans == 0 && !pet.Away &&
-				w.mountSprite(e, pet.Sprite) == 0 && w.mountSprite(&probe, pet.Sprite) != 0 {
-				w.learnRideItem(e, slot, def)
-				return true
-			}
+		if w.residentRideLicencePet(e, def) != nil {
+			w.learnRideItem(e, slot, def)
+			return true
 		}
 	}
 	return false
+}
+
+// residentRideLicenceItem reports the licence bit a riding permit teaches.
+func residentRideLicenceItem(def *data.ItemDef) (licence int, ok bool) {
+	if def == nil || def.UseFunc != "ITEM_useLearnRideCode" || def.Field == 1 {
+		return 0, false
+	}
+	args := strings.Split(def.Argument, "|")
+	code, ok := strings.CutPrefix(args[0], "RIDE_PET")
+	licence = data.Atoi(code)
+	if !ok || code == "" || len(args) < 2 || args[1] == "" || licence < 0 || licence >= 96 {
+		return 0, false
+	}
+	return licence, true
+}
+
+// residentRideLicencePet returns a held pet that this permit would make
+// mountable, or nil when the resident could not use the permit now.
+func (w *World) residentRideLicencePet(e *entity, def *data.ItemDef) *Pet {
+	licence, ok := residentRideLicenceItem(def)
+	if !ok || w.game.Ride == nil {
+		return nil
+	}
+	if args := strings.Split(def.Argument, "|"); len(args) > 2 && e.char.Trans < data.Atoi(args[2]) {
+		return nil
+	}
+	mask := uint32(1) << (licence % 32)
+	if e.pets.Licence[licence/32]&mask != 0 {
+		return nil
+	}
+	bag := *e.pets
+	bag.Licence[licence/32] |= mask
+	probe := *e
+	probe.pets = &bag
+	for _, pet := range e.pets.Pets {
+		if pet != nil && pet.Trans == 0 && !pet.Away &&
+			w.mountSprite(e, w.petSprite(pet)) == 0 && w.mountSprite(&probe, w.petSprite(pet)) != 0 {
+			return pet
+		}
+	}
+	return nil
 }
 
 // A weak temporary substitute should not keep a resident hunting trivial
@@ -294,16 +315,18 @@ func (w *World) residentPetFoodOffer(e *entity) residentSupplyPurchase {
 
 // Restore enough charm to make replacement captures and weaker reserve pets
 // practical. Once the roster has a reliable pet, stop spending on charm.
+
 func (w *World) residentNeedsReplacementPet(e *entity) bool {
-	if e.char.Level < 30 {
-		return false
-	}
+	return e.char.Level >= 30 && !w.residentHasBackup(e, residentReliableBackupLoyalty)
+}
+
+func (w *World) residentHasBackup(e *entity, loyalty int) bool {
 	for i, pet := range e.pets.Pets {
-		if w.residentBattlePetAvailable(e, i) && pet.Level*2 >= e.char.Level && w.petLoyalty(e, pet) >= 45 {
-			return false
+		if w.residentBattlePetAvailable(e, i) && pet.Level*2 >= e.char.Level && w.petLoyalty(e, pet) >= loyalty {
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func (w *World) residentCanRecruitBackup(e *entity) bool {
@@ -321,7 +344,8 @@ func (w *World) residentCanRecruitBackup(e *entity) bool {
 		return false
 	}
 	threshold, eligible := w.residentBackupRecruitmentThreshold(e)
-	return eligible && (threshold == 0 || w.residentAbuOffersUpgrade(e, threshold))
+	return eligible && (threshold == 0 && !w.residentHasBackup(e, residentSafeBattleLoyalty) ||
+		w.residentAbuOffersUpgrade(e, threshold))
 }
 
 func (w *World) residentBackupStorageSlot(e *entity) int {
@@ -352,6 +376,14 @@ func (w *World) residentBackupStorageSlot(e *entity) int {
 		}
 		if fit := w.residentPetFit(e, pet); chosen < 0 || fit < weakest {
 			chosen, weakest = i, fit
+		}
+	}
+	if chosen >= 0 && w.residentHasBackup(e, residentSafeBattleLoyalty) {
+		// Test the proposed free slot before paying to store a pet.
+		probe, bag := *e, *e.pets
+		bag.Pets[chosen], probe.pets = nil, &bag
+		if !w.residentAbuOffersUpgrade(&probe, 0) {
+			return -1
 		}
 	}
 	return chosen
@@ -416,7 +448,7 @@ func (w *World) residentUsefulCharmTreatment(e *entity) bool {
 		}
 		for i, pet := range e.pets.Pets {
 			if w.residentBattlePetAvailable(e, i) && pet.Level*2 >= e.char.Level &&
-				w.petLoyalty(&probe, pet) >= 45 {
+				w.petLoyalty(&probe, pet) >= residentReliableBackupLoyalty {
 				return true
 			}
 		}

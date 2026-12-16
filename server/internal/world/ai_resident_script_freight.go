@@ -34,10 +34,11 @@ func (w *World) stepResidentFreightScript(e *entity, run *residentScriptRun) boo
 	carried := residentHasFreight(e)
 	floor, x, y, gold := e.floor, e.x, e.y, e.char.Gold
 	var acted bool
+	var reason string
 	if carried {
 		acted = w.residentDeliveryStep(e)
 	} else if w.now().Sub(run.entryAt) < residentFreightPickupWindow {
-		acted = w.stepResidentFreightWork(e, true)
+		acted, reason = w.tryResidentFreightPickup(e, true)
 	}
 	if run.freightResult != nil {
 		r.intent, r.nextIntent = residentIntent{}, time.Time{}
@@ -45,18 +46,36 @@ func (w *World) stepResidentFreightScript(e *entity, run *residentScriptRun) boo
 		return true
 	}
 	if !acted {
-		r.intent, r.nextIntent = residentIntent{}, time.Time{}
-		reason := "已无可揽的货，重新比较生计机会"
 		if carried {
-			reason = "当前位置接不上交付路线，已揽货物继续保留"
-		} else if w.now().Sub(run.entryAt) >= residentFreightPickupWindow {
-			reason = "未能及时揽货，释放本次货运名额"
+			r.intent, r.nextIntent = residentIntent{}, time.Time{}
+			w.finishResidentScript(e, "当前位置接不上交付路线，已揽货物继续保留", false)
+		} else {
+			if reason == "" {
+				reason = "未能及时揽货，释放本次货运名额"
+			}
+			w.pauseResidentPickup(e, run, reason)
 		}
-		w.finishResidentScript(e, reason, false)
 		return true
 	}
 	if e.floor != floor || e.x != x || e.y != y || e.char.Gold != gold {
 		run.stagnant = 0
 	}
 	return true
+}
+
+func (run *residentScriptRun) pendingFreightPickup(e *entity) bool {
+	return run.entryID == residentFreightScript.ID && run.freightResult == nil && !residentHasFreight(e) && e.aiActor.resident.freightAccount.Cargo == 0
+}
+
+func (w *World) pauseResidentPickup(e *entity, run *residentScriptRun, reason string) {
+	r := e.aiActor.resident
+	r.intent, r.nextIntent = residentIntent{}, time.Time{}
+	// Release the planned trips as well as the script slot. Purchased
+	// feathers stay in the bag. Never discard cargo or a pending stake.
+	if account := &r.freightAccount; account.ShuttleLegs > 0 && !account.LongRoute && run.pendingFreightPickup(e) && r.credit.FreightStake == 0 {
+		account.ShuttleLegs, account.StartFlight = 0, false
+		w.saveAIActor(e)
+	}
+	run.freightPickupPaused = true
+	w.finishResidentScript(e, reason+"，重新比较生计机会", false)
 }

@@ -78,7 +78,7 @@ func TestScriptContractCheckerListsStructuredShortfalls(t *testing.T) {
 		e.pets = &petBag{Battle: -1, Ride: -1}
 		pass := game.Items[2422]
 		req := activities.ContractRequires{CharLevel: 40, MaxLevel: 0, Gold: 500, Events: []int{4}, FreeBag: 99, FreePetSlots: 6,
-			Items: []activities.ContractItem{{ID: pass.ID, Name: pass.Name, Count: 2}},
+			Items: []activities.ContractItem{{ID: pass.ID, Count: 2}},
 			Pet:   &activities.ContractPet{Level: 20},
 			// The gate repeats the level and quest conditions and adds one more.
 			Gates: []string{"守门人：LV>64&ENDEV=4&GOLD>99999"}}
@@ -92,7 +92,8 @@ func TestScriptContractCheckerListsStructuredShortfalls(t *testing.T) {
 		for _, s := range got {
 			switch s.Kind {
 			case shortfallItem:
-				if s.Reason != assistReasonMissingItem || s.Have != 0 || s.Need != 2 || s.Item.ID != 2422 {
+				if s.Reason != assistReasonMissingItem || s.Have != 0 || s.Need != 2 || s.Item.ID != 2422 ||
+					s.Item.Name != "" || !strings.Contains(s.Detail, pass.Name) || !strings.Contains(s.Detail, "2422") {
 					t.Errorf("item shortfall = %+v", s)
 				}
 			case shortfallGold:
@@ -136,88 +137,79 @@ func TestScriptContractCheckerListsStructuredShortfalls(t *testing.T) {
 	})
 }
 
-// findShopFloor finds an ordinary shop and the first item it sells that the
-// test can afford, on a floor that also has an item storage counter.
-func findShopFloor(w *World) (*entity, shopGood, *entity) {
-	var shop *entity
-	var good shopGood
-	for _, floor := range []int{1000, 2000, 3000, 4000, 5000, 7000, 7012} {
-		var pool *entity
-		shop = nil
-		for _, n := range w.floors[floor] {
-			if n.npc == nil || n.hidden() {
-				continue
+// The Samugir shop and the storage counter are in different buildings.
+// Start each contract at its own counter so preparation has no travel gap.
+func TestResidentPreparesMissingItemFromShopOrStorage(t *testing.T) {
+	const id, gold = 1402, 100000
+	for _, stored := range []bool{false, true} {
+		fn, key, action, paid := "ItemShop", "ss_1002_18_15", remedyBuy, 500
+		if stored {
+			fn, key, action, paid = "PoolItemShop", "pis_1009_14_13", remedyWithdraw, 0
+		}
+		t.Run(fn, func(t *testing.T) {
+			w, _, game := setup(t)
+			floor, x, y := 1002, 18, 15
+			if stored {
+				floor, x, y = 1009, 14, 13
 			}
-			if n.npc.Function == "PoolItemShop" && pool == nil {
-				pool = n
-			}
-			if ordinaryAIShop(n) && shop == nil {
-				for _, g := range w.npcShopGoods(n) {
-					if g.price > 0 && g.price < 1000 && g.fame <= 0 {
-						shop, good = n, g
+			var n *entity
+			w.Do(func() {
+				for _, candidate := range w.floors[floor] {
+					npc := candidate.npc
+					if candidate.x == x && candidate.y == y && npc != nil && npc.Function == fn && !candidate.hidden() &&
+						(strings.Contains(npc.Arg, key) || strings.Contains(strings.Join(npc.Args, "|"), key)) {
+						n = candidate
 						break
 					}
 				}
+			})
+			if n == nil {
+				t.Fatalf("missing %s at %d (%d,%d)", key, floor, x, y)
 			}
-		}
-		if shop != nil && pool != nil {
-			return shop, good, pool
-		}
+			def := game.Items[id]
+			if def == nil {
+				t.Fatal("missing Samugir red earring")
+			}
+			w.Do(func() {
+				e := contractTestResident(t, w, n.floor, n.x, n.y+1)
+				e.inv = &inventory{}
+				e.char.Gold, e.char.Level, e.char.Pool = gold, 30, ""
+				if stored {
+					e.char.Pool = poolString([]*Item{w.newItem(def)})
+				}
+				item := activities.ContractItem{ID: id, Name: def.Name}
+				p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
+				remedies, blocked := w.residentScriptPreparation(e, p)
+				if blocked != nil || len(remedies) != 1 || remedies[0].kind != action || remedies[0].npc != n {
+					t.Errorf("expected %v at %s, got %+v blocked %+v", action, key, remedies, blocked)
+					return
+				}
+				if stored {
+					for range 40 {
+						if w.countItem(e, id) > 0 || !w.prepareResidentScript(e, p, remedies[0]) {
+							break
+						}
+						e.stepTokens, e.aiActor.nextStep = StepBurst, time.Time{}
+					}
+				} else {
+					if !w.prepareResidentScript(e, p, remedies[0]) {
+						t.Error("could not start shared supply script")
+						return
+					}
+					runResidentSupply(t, w, e)
+				}
+				if w.countItem(e, id) != 1 || len(parsePool(e.char.Pool)) != 0 || e.char.Gold != gold-paid || !historyHas(e, "脚本准备", def.Name) {
+					t.Errorf("count=%d pool=%q gold=%d", w.countItem(e, id), e.char.Pool, e.char.Gold)
+				}
+				if more, blocked := w.residentScriptPreparation(e, p); len(more) != 0 || blocked != nil {
+					t.Errorf("prepared contract still reports %+v %+v", more, blocked)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic during preparation")
+			}
+		})
 	}
-	return nil, shopGood{}, nil
-}
-
-func TestResidentPreparesMissingItemFromShopOrStorage(t *testing.T) {
-	w, _, _ := setup(t)
-	w.Do(func() {
-		shop, good, pool := findShopFloor(w)
-		if shop == nil {
-			t.Skip("no floor with both an ordinary shop and an item storage counter")
-		}
-		e := contractTestResident(t, w, shop.floor, shop.x, shop.y+1)
-		e.inv = &inventory{}
-		e.char.Gold, e.char.Level = 1000000, 30
-		item := activities.ContractItem{ID: good.def.ID, Name: good.def.Name}
-		p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
-
-		remedies, blocked := w.residentScriptPreparation(e, p)
-		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyBuy || remedies[0].npc != shop {
-			t.Fatalf("expected to buy at the shop: %+v blocked %+v", remedies, blocked)
-		}
-		for range 40 {
-			if w.countItem(e, good.def.ID) > 0 || !w.prepareResidentScript(e, p, remedies[0]) {
-				break
-			}
-			e.stepTokens, e.aiActor.nextStep = StepBurst, time.Time{}
-		}
-		if w.countItem(e, good.def.ID) != 1 || e.char.Gold != 1000000-good.price || !historyHas(e, "脚本准备", good.def.Name) {
-			t.Errorf("resident did not buy the missing item: count %d gold %d", w.countItem(e, good.def.ID), e.char.Gold)
-		}
-		if remedies, blocked := w.residentScriptPreparation(e, p); len(remedies) != 0 || blocked != nil {
-			t.Errorf("prepared program still reports %+v %+v", remedies, blocked)
-		}
-
-		// The same item kept in storage is withdrawn before anything is bought.
-		e.inv = &inventory{}
-		e.char.Pool = poolString([]*Item{w.newItem(good.def)})
-		w.removeAIActor(e.aiActor)
-		e = contractTestResident(t, w, pool.floor, pool.x, pool.y+1)
-		e.inv = &inventory{}
-		e.char.Pool = poolString([]*Item{w.newItem(good.def)})
-		remedies, blocked = w.residentScriptPreparation(e, p)
-		if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyWithdraw {
-			t.Fatalf("expected to withdraw from storage: %+v blocked %+v", remedies, blocked)
-		}
-		for range 40 {
-			if w.countItem(e, good.def.ID) > 0 || !w.prepareResidentScript(e, p, remedies[0]) {
-				break
-			}
-			e.stepTokens, e.aiActor.nextStep = StepBurst, time.Time{}
-		}
-		if w.countItem(e, good.def.ID) != 1 || len(parsePool(e.char.Pool)) != 0 || !historyHas(e, "脚本准备", "取回") {
-			t.Errorf("resident did not withdraw the stored item: count %d pool %q", w.countItem(e, good.def.ID), e.char.Pool)
-		}
-	})
 }
 
 func TestResidentSkipsUnpreparableScriptWithReason(t *testing.T) {
@@ -531,6 +523,23 @@ func TestAssistPanelChecksImportedProgramBeforeStart(t *testing.T) {
 	})
 }
 
+func TestPlayerScriptMapNamesIncludeMapWaitsWithTimeout(t *testing.T) {
+	w := &World{game: &data.Game{Floors: map[int]*data.Floor{
+		1000: {Name: "萨姆吉尔村"},
+		2000: {Name: "玛丽娜丝渔村"},
+		3000: {Name: "加加村"},
+	}}}
+	script := &activities.Script{
+		Floor:   1000,
+		Entries: []activities.ScriptEntry{{Floor: 1000}, {Floor: 2000}},
+		Code:    [][]string{{"waitmap", "1000"}, {"waitmap", "3000", "3", "入口"}, {"waitmap", "?"}},
+	}
+	want := []string{"萨姆吉尔村", "玛丽娜丝渔村", "加加村"}
+	if got := w.playerScriptMapNames(script); !slices.Equal(got, want) {
+		t.Fatalf("map names = %v, want %v", got, want)
+	}
+}
+
 func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -543,6 +552,21 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 		byID := map[string]*activities.Script{}
 		for _, p := range programs {
 			byID[p.ID] = p
+		}
+		// Automated NPC replies must be verified free gates. Four reviewed
+		// composites instead wait for the player to cross the gate.
+		hasFreeGate := func(p *activities.Script) bool {
+			d, ok := w.importedAssistRoutes[p.ID]
+			if !ok {
+				return false
+			}
+			return slices.ContainsFunc(d.script.Steps, func(step activities.NativeRouteStep) bool {
+				if step.Action != activities.RouteGate {
+					return false
+				}
+				_, _, ok := w.script2GateNPC(step, p.Requirements().Gates)
+				return ok
+			})
 		}
 		opened, composites := 0, 0
 		for _, p := range programs {
@@ -559,8 +583,26 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 				t.Fatal(err)
 			}
 			hasNPC := slices.ContainsFunc(code, func(line []string) bool { return stepIsNPC(line) })
-			if ok == hasNPC {
-				t.Errorf("%s: a composite opens to the panel exactly when none of its segments talks to an NPC", p.ID)
+			handoff, manual := script2Handoffs[p.ID]
+			if manual && ok {
+				pauses := 0
+				for _, step := range w.importedAssistRoutes[p.ID].script.Steps {
+					if step.Action == activities.RouteGate {
+						t.Errorf("%s: automated gate instead of manual handoff", p.ID)
+					}
+					if step.Action == activities.RoutePause && step.To > 0 {
+						pauses++
+						if step.Floor != handoff.floor || step.To != handoff.to || step.At != handoff.landing || step.SkipPauseIfEquipped != nil {
+							t.Errorf("%s: unexpected handoff: %+v", p.ID, step)
+						}
+					}
+				}
+				if pauses != 1 {
+					t.Errorf("%s: expected one verified manual gate, got %d", p.ID, pauses)
+				}
+			}
+			if ok != (!hasNPC || hasFreeGate(p) || manual) {
+				t.Errorf("%s: unexpected panel access for a composite", p.ID)
 			}
 			if code[len(code)-1][0] != "end" || slices.ContainsFunc(code[:len(code)-1], func(line []string) bool { return line[0] == "end" }) {
 				t.Errorf("%s: segments' own ends must fold into one final end", p.ID)
@@ -568,8 +610,8 @@ func TestScript2PilotOpensWalkOnlyProgramsToThePanel(t *testing.T) {
 			for _, id := range p.Segments {
 				if seg := byID[id]; seg == nil || seg.Contract == nil || seg.Category != activities.SegmentCategory {
 					t.Errorf("%s: segment %s without a contract", p.ID, id)
-				} else if _, open := w.importedAssistRoutes[id]; open == slices.ContainsFunc(seg.Code, stepIsNPC) {
-					t.Errorf("%s: a walking segment opens to the panel, a talking one does not", id)
+				} else if _, open := w.importedAssistRoutes[id]; open != (!slices.ContainsFunc(seg.Code, stepIsNPC) || hasFreeGate(seg)) {
+					t.Errorf("%s: unexpected panel access for segment", id)
 				}
 			}
 		}

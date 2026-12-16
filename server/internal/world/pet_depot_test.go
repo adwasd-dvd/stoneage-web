@@ -14,21 +14,49 @@ import (
 )
 
 func TestNativeAccountPetDepot(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		sameCharacter bool
+		reborn        bool
+	}{
+		{name: "same character at +20", sameCharacter: true},
+		{name: "other character at +21"},
+		{name: "other character at +21 after rebirth", reborn: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testAccountPetDepot(t, tc.sameCharacter, tc.reborn) })
+	}
+}
+
+func testAccountPetDepot(t *testing.T, sameCharacter, reborn bool) {
+	t.Helper()
 	w, db, g := setup(t)
 	n := findNPC(t, w, "PetShop", "ps_1003_12_13")
 	depositor, dc := besideNPC(t, w, db, "仓库存入者", n)
 	other, oc := besideNPC(t, w, db, "其他账号", n)
 	ctx := t.Context()
-	borrower, err := db.CreateCharacter(ctx, store.Character{AccountID: depositor.AccountID, Name: "仓库领取者",
-		Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20})
-	if err != nil {
-		t.Fatal(err)
-	}
+	did := int(depositor.ID)
+	var borrower store.Character
+	var bid int
 	bc := &fakeClient{}
-	w.Enter(borrower, bc)
-	w.Do(func() { w.placeOnFloor(w.players[int(borrower.ID)], n.floor, n.x+1, n.y, 2) })
-	bc.take()
-	did, bid := int(depositor.ID), int(borrower.ID)
+	enterBorrower := func() {
+		bid = int(borrower.ID)
+		w.Enter(borrower, bc)
+		w.Do(func() { w.placeOnFloor(w.players[bid], n.floor, n.x+1, n.y, 2) })
+		bc.take()
+	}
+	if !sameCharacter {
+		// Keep the second character online while the first deposits.
+		var err error
+		borrower, err = db.CreateCharacter(ctx, store.Character{AccountID: depositor.AccountID, Name: "仓库领取者",
+			Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20, Gold: 500})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if borrower.Gold != 500 {
+			t.Fatal("withdrawal fee check requires a funded borrower")
+		}
+		enterBorrower()
+	}
 
 	expect := func(cl *fakeClient, seq int, phrase string) {
 		t.Helper()
@@ -46,7 +74,11 @@ func TestNativeAccountPetDepot(t *testing.T) {
 		expect(cl, seqPetDepotMenu, "公共仓库")
 	}
 
-	slot := givePet(t, w, did, petEnemy(t, g, 1), 41)
+	petLevel := 41
+	if sameCharacter {
+		petLevel = 40
+	}
+	slot := givePet(t, w, did, petEnemy(t, g, 1), petLevel)
 	w.Do(func() {
 		e := w.players[did]
 		e.char.Level, e.char.Gold = 20, 1000
@@ -96,6 +128,16 @@ func TestNativeAccountPetDepot(t *testing.T) {
 	reply(int(other.ID), seqPetDepotMenu, 0, "2")
 	expect(oc, seqPetDepotGet, "请选择")
 
+	if sameCharacter {
+		borrower = saved
+		enterBorrower()
+	}
+	w.Do(func() {
+		e := w.players[bid]
+		if e.char.Level != 20 || e.char.Trans != 0 || w.pickAllPets(e) {
+			t.Error("expected a level 20 character without a pet level exemption")
+		}
+	})
 	withdraw := func() {
 		t.Helper()
 		open(bid, bc)
@@ -105,10 +147,48 @@ func TestNativeAccountPetDepot(t *testing.T) {
 		expect(bc, seqPetDepotAskGet, "共享宠物")
 		reply(bid, seqPetDepotAskGet, BtnYes, "")
 	}
-	withdraw()
-	expect(bc, seqPetShopEnd, "无法照顾")
-	giveItem(w, bid, 20130)
-	w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
+	if !sameCharacter {
+		withdraw()
+		expect(bc, seqPetShopEnd, "无法照顾")
+		w.Do(func() {
+			e := w.players[bid]
+			if e.char.Gold != borrower.Gold || e.pets.freeCount() != len(e.pets.Pets) {
+				t.Error("refused withdrawal changed the online borrower")
+			}
+		})
+		if !w.Flush(3 * time.Second) {
+			t.Fatal("save queue did not drain after refusal")
+		}
+		if after, err := db.GetPetDepot(ctx, depositor.AccountID); err != nil || after != raw {
+			t.Fatalf("refused withdrawal changed the shared depot: %v", err)
+		}
+		check, err := db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
+		if err != nil || check.Gold != borrower.Gold || check.Pets != borrower.Pets {
+			t.Fatalf("refused withdrawal changed the saved borrower: %v", err)
+		}
+		if reborn {
+			// The depot transaction persists only gold and pets. Load the
+			// exemption from a saved character before trying again.
+			w.Do(func() { w.players[bid].char.Trans = 1 })
+			w.Leave(bid, bc)
+			if !w.Flush(3 * time.Second) {
+				t.Fatal("save queue did not drain before reentry")
+			}
+			borrower, err = db.GetCharacter(ctx, borrower.AccountID, borrower.ID)
+			if err != nil || borrower.Trans != 1 || borrower.Level != 20 || borrower.Gold != 500 {
+				t.Fatalf("expected saved reborn borrower with unchanged level and gold: %v", err)
+			}
+			enterBorrower()
+			w.Do(func() {
+				if w.pickAllPets(w.players[bid]) {
+					t.Error("reborn borrower must not have a ring exemption")
+				}
+			})
+		} else {
+			giveItem(w, bid, 20130)
+			w.ItemMove(bid, data.EquipSlots, data.SlotDeco1)
+		}
+	}
 	withdraw()
 	expect(bc, seqPetShopEnd, "希望你再度光临")
 
@@ -116,9 +196,19 @@ func TestNativeAccountPetDepot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pet := parsePets(saved.Pets).Pets[0]
-	if saved.Gold != borrower.Gold || pet == nil || pet.Level != 41 || pet.FreeName != "共享宠物" {
-		t.Fatal("the other character must receive the same pet without a withdrawal fee")
+	if reborn && (saved.Trans != 1 || saved.Level != 20) {
+		t.Fatalf("expected reborn level 20 borrower, got trans=%d level=%d", saved.Trans, saved.Level)
+	}
+	bag = parsePets(saved.Pets)
+	if sameCharacter && (len(bag.Pool) != 1 || bag.Pool[0].Name != "个人寄放") {
+		t.Fatal("withdrawal changed the personal pool")
+	}
+	pet := bag.Pets[0]
+	if bag.freeCount() != len(bag.Pets)-1 || saved.Gold != borrower.Gold || pet == nil || pet.Level != petLevel || pet.FreeName != "共享宠物" {
+		t.Fatal("the character must receive the same pet without a withdrawal fee")
+	}
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world recovered %d panics during depot test", n)
 	}
 	if raw, err := db.GetPetDepot(ctx, depositor.AccountID); err != nil || raw != "[]" {
 		t.Fatal("withdrawn pet is still present in the depot")
@@ -174,42 +264,4 @@ func TestNativeAccountPetDepotFullAndPaged(t *testing.T) {
 	}
 	w.NpcWindowReply(charID, n.id, seqPetDepotGet, 0, "5")
 	window(seqPetDepotAskGet, "仓库宠物30")
-}
-
-// The pet window lists warehouse pets read-only (#623): depot and shop pool,
-// nothing in the bag or the saved depot changes.
-func TestPetDepotViewIsReadOnly(t *testing.T) {
-	w, db, g := setup(t)
-	char, client := petOwner(t, w, db, "仓库查看者", 30, 100)
-	id := int(char.ID)
-	slot := givePet(t, w, id, petByTemp(t, g, 193), 20)
-	stored := &Pet{Name: "仓库虎", FreeName: "存放的", Level: 7, Sprite: 100001, HP: 5}
-	raw, _ := json.Marshal([]*Pet{stored})
-	if err := db.CommitPetDepot(t.Context(), char, "", string(raw)); err != nil {
-		t.Fatal(err)
-	}
-	w.Do(func() { w.players[id].pets.Pool = []*Pet{{Name: "寄放虎", Level: 3}} })
-	client.take()
-	before := ""
-	w.Do(func() { before = w.players[id].pets.String() })
-
-	w.PetDepotView(id)
-	msg, ok := find[*proto.PetDepot](client.take())
-	if !ok || len(msg.Pets) != 2 {
-		t.Fatalf("expected depot and pool pets, got %+v", msg)
-	}
-	if d := msg.Pets[0]; d.Kind != "depot" || d.Name != "存放的" || d.Level != 7 {
-		t.Fatalf("depot entry = %+v", d)
-	}
-	if d := msg.Pets[1]; d.Kind != "pool" || d.Name != "寄放虎" || d.Level != 3 {
-		t.Fatalf("pool entry = %+v", d)
-	}
-	after := ""
-	w.Do(func() { after = w.players[id].pets.String() })
-	if after != before || w.players[id].pets.Pets[slot] == nil {
-		t.Fatal("viewing the warehouse changed the pet bag")
-	}
-	if now, _ := db.GetPetDepot(t.Context(), char.AccountID); now != string(raw) {
-		t.Fatal("viewing the warehouse changed the saved depot")
-	}
 }

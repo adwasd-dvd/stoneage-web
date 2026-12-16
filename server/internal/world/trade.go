@@ -326,11 +326,12 @@ func (w *World) receiveTradePiles(recipient *entity, inv *inventory, items []*It
 // tradeSwap 是 TRADE_CheckTradeList + TRADE_HandleTrade：检查空间后一次换完。
 func (w *World) tradeSwap(t *trade) bool {
 	a, b := t.sides[0], t.sides[1]
-	if !tradeIntact(a) || !tradeIntact(b) {
+	if activeWalkGear(a.e).item != nil || activeWalkGear(b.e).item != nil || !tradeIntact(a) || !tradeIntact(b) {
 		return false
 	}
 	invA, invB := cloneInventory(a.e.inv), cloneInventory(b.e.inv)
 	fromA, fromB := tradeTake(invA, a.items), tradeTake(invB, b.items)
+	clocksA, clocksB := clonedListingTimes(a.e, invA), clonedListingTimes(b.e, invB)
 	ok := true
 	short := func(side, other *tradeSide, what string) {
 		w.sysMsg(side.e, "交易後"+what, colorYellow)
@@ -375,6 +376,12 @@ func (w *World) tradeSwap(t *trade) bool {
 		} else if !w.persistAITrade(a, b, invA, invB, &bagA, &bagB) {
 			return false
 		}
+	}
+	if clocksA != nil {
+		a.e.aiActor.resident.listedSince = clocksA
+	}
+	if clocksB != nil {
+		b.e.aiActor.resident.listedSince = clocksB
 	}
 	*a.e.inv, *b.e.inv, *a.e.pets, *b.e.pets = *invA, *invB, bagA, bagB
 	if a.gold != b.gold {

@@ -189,6 +189,12 @@ func (n *entity) changesPassengerAppearance() bool {
 
 // The transport party determines the temporary appearance. The character's
 // saved base appearance stays available when the passenger leaves.
+// CHAR_CHECKJOINENEMY checks the party leader, even on routes that
+// leave the passenger's appearance unchanged.
+func (e *entity) isPassenger() bool {
+	return e.isFollower() && e.party.leader() != nil && e.party.leader().bus != nil
+}
+
 func (e *entity) passengerSprite() int {
 	if !e.isFollower() {
 		return 0
@@ -318,6 +324,7 @@ func (w *World) busBoard(p, n *entity) {
 	if b.stone > 0 {
 		p.noteResidentGold("乘坐" + n.name)
 		p.char.Gold -= b.stone
+		w.sendInventory(p) // H5 reads the fare balance from Inventory.Gold.
 		w.sendStatus(p)
 		w.sysMsg(p, fmt.Sprintf("支付了%d Stone！", b.stone), colorYellow)
 		w.saveProgress(p)

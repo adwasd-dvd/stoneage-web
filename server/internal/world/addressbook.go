@@ -485,7 +485,7 @@ func (w *World) deliverPetMail(owner int64, p *Pet, to int64, date, text string)
 		w.sysMsg(o, "英雄战场不得寄送道具！", colorWhite)
 		return false
 	}
-	msg := &proto.MailRecv{Index: i, Date: date, Text: text, PetSprite: p.Sprite, PetLevel: p.Level, PetName: p.displayName(), ItemImage: -1}
+	msg := &proto.MailRecv{Index: i, Date: date, Text: text, PetSprite: w.petSprite(p), PetLevel: p.Level, PetName: p.displayName(), ItemImage: -1}
 	if it := p.MailItem; it != nil {
 		if def := w.game.Items[it.ID]; def != nil {
 			msg.ItemImage = def.Image

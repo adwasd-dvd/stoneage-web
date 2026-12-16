@@ -1,0 +1,140 @@
+package world
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Reconcile 玩家资料库 and 居民脚本攻略 with flows.json, guardianStop and
+// transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
+// These notes are for readers only. They never grant eligibility or consent.
+const (
+	sixthPrep    = "六转另需完成英雄岛前传「寻找失踪的孙女」（任务日志称萨姆吉尔任务）、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
+	shardWarning = "每次转生都会收走背包里全部魔界之门碎片，确认前核对交付宠物。"
+)
+
+var sixthQuestNames = map[int]string{63: "英雄岛前传 · 寻找失踪的孙女", 136: "泪之石", 175: "雷尔上段", 176: "雷尔下段"}
+
+func pendingSixthQuests(e *entity) []string {
+	var pending []string
+	for _, ev := range transSixEvents {
+		if !e.eventDone(ev) {
+			pending = append(pending, sixthQuestNames[ev])
+		}
+	}
+	return pending
+}
+
+func (w *World) rebirthDeliveryNote(e *entity) string {
+	if e.char.Trans == transMax-1 {
+		parts := []string{"六转准备"}
+		if pending := pendingSixthQuests(e); len(pending) > 0 {
+			parts = append(parts, "待完成 "+strings.Join(pending, "、"))
+		} else {
+			parts = append(parts, "四项前置任务已完成")
+		}
+		if slot := transFindPet(e, transSixPetOK); slot < 0 {
+			parts = append(parts, "缺二转长老宠（乌力乌力、凯比、克克尔或威伯）")
+		} else {
+			parts = append(parts, fmt.Sprintf("二转长老宠在宠物栏第 %d 格", slot+1))
+		}
+		n := w.countItem(e, transShard)
+		shards := fmt.Sprintf("背包魔界之门碎片 %d/15", n)
+		if n < 15 {
+			shards += fmt.Sprintf("，还差 %d 个", 15-n)
+		}
+		return strings.Join(append(parts, shards), " · ") + "。" + shardWarning
+	}
+	return shardWarning
+}
+
+var rebirthGuide = []residentGuideExcerpt{
+	{Title: "01 成人仪式", Text: "30 级起，可从渔村出发找仪式审判官。领 15 个仪玉前留 15 格背包，交回后接「四大精灵洞窟连做」。"},
+	{Title: "02 四大精灵洞窟", Text: "先完成成人礼，单独行动。按玄黄、琉璃、深红、碧青的进度补做，出发前核对当前洞窟所需的羽毛。四洞完成后接「漆黑洞穴连做」。"},
+	{Title: "03 漆黑洞穴连做", Text: "人物转生需 80 级并完成四洞。可从吉鲁岛西侧入洞。一至五转可在漆黑 6 楼手动遇敌。缺守护兽时连做在 8 楼暂停，错过可去 12 楼补抓。一至四转依次交地、水、火、风守护兽，五转各一只。留足宠物空位。连做已含精灵王对话。"},
+	{Title: "人物转生 · 交付前", Text: "已备齐交付宠物可选「精灵王人物转生」。先分配属性点，最终守门人前离队。" + sixthPrep + shardWarning},
+}
+
+func rebirthGuideFor(o actorObservation) []residentGuideExcerpt {
+	if o.Message != "" {
+		return rebirthTopic(o.Message)
+	}
+	if o.ActiveScript != nil {
+		return rebirthTopic(o.ActiveScript.Title)
+	}
+	if o.Career != nil && o.Career.Name == "六转后的冒险" {
+		return nil
+	}
+	if notes := rebirthTopic(o.Goal + " " + o.Reason); len(notes) > 0 {
+		return notes
+	}
+	for _, s := range o.NearbyScripts {
+		if notes := rebirthTopic(s.Title); len(notes) > 0 {
+			return notes
+		}
+	}
+	if o.Career != nil {
+		return rebirthTopic(o.Career.Name)
+	}
+	return nil
+}
+
+func rebirthTopic(text string) []residentGuideExcerpt {
+	has := func(words ...string) bool {
+		for _, word := range words {
+			if strings.Contains(text, word) {
+				return true
+			}
+		}
+		return false
+	}
+	// Match explicit character subjects, or a character stage preceding
+	// a pet prerequisite. A later bare 转生 can still refer to the pet.
+	petAt := len(text)
+	for _, word := range []string{"宠物转生", "宠转", "宠物一转", "宠物二转", "宠物能转生", "宠物怎么转生", "宠物能否转生", "宠物可以转生"} {
+		if i := strings.Index(text, word); i >= 0 && i < petAt {
+			petAt = i
+		}
+	}
+	petTopic := petAt < len(text)
+	character := has("人物", "角色")
+	if petTopic && !character {
+		prefix := text[:petAt]
+		for _, stage := range []string{"转生", "一转", "二转", "三转", "四转", "五转", "六转", "6转", "6 转"} {
+			if strings.Contains(prefix, stage) {
+				character = true
+				break
+			}
+		}
+	}
+	// Short labels are ambiguous inside longer map names, e.g. 帕拉火洞窟.
+	shortCave := false
+	subject := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(text), "请问"))
+	for _, alias := range []string{"红洞", "蓝洞", "地洞", "风洞", "水洞", "火洞", "黑洞"} {
+		if strings.HasPrefix(subject, alias) {
+			shortCave = true
+			break
+		}
+	}
+	switch {
+	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
+		return nil
+	case petTopic && !character:
+		return []residentGuideExcerpt{{Title: "宠物转生", Text: "宠物最多转生两次，已一转还可再转一次。目标宠物要达到 80 级、解除骑乘，融合宠不能转。另需核对玛蕾菲雅与任务资格。"}}
+	case has("六转", "6转", "6 转"):
+		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
+	case petTopic:
+		return []residentGuideExcerpt{{Title: "人物和宠物转生", Text: "人物一至五转需要对应守护兽，无需先做宠物转生。六转才要求一只指定的二转长老宠。"}, rebirthGuide[2], rebirthGuide[3]}
+	case character && has("一转", "二转", "三转", "四转", "五转", "转生"):
+		return rebirthGuide[2:]
+	case shortCave && strings.HasPrefix(subject, "黑洞") || has("漆黑洞穴", "漆黑洞窟", "漆黑的洞窟", "转生守护兽", "人物转生", "转生用宠", "漆黑守护兽") || has("守护兽") && has("转生", "漆黑", "一转", "二转", "三转", "四转", "五转"):
+		return rebirthGuide[2:]
+	case shortCave || has("四大精灵洞", "四大洞", "四洞", "风之洞窟", "地之洞窟", "火之洞窟", "水之洞窟", "风之竖琴", "大地之羽", "碧青", "碧清", "玄黄", "琉璃洞", "深红洞"):
+		return rebirthGuide[1:3]
+	case has("成人礼", "成人仪式", "成年礼"):
+		return rebirthGuide[:2]
+	case has("转生"):
+		return rebirthGuide[1:]
+	}
+	return nil
+}

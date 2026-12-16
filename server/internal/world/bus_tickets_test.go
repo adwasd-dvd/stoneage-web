@@ -54,6 +54,13 @@ func TestTransportTicketAdmissionAndCollection(t *testing.T) {
 					t.Error("cargo must still prevent admission")
 				}
 				p.inv[first+2] = nil
+				p.char.Gold = 16
+				client.take()
+				w.busBoard(p, &vehicle)
+				if _, sent := find[*proto.Inventory](client.take()); sent || p.party != nil || p.char.Gold != 16 {
+					t.Error("insufficient fare must not charge, board or refresh inventory")
+				}
+				p.char.Gold = 100
 				w.busBoard(p, &vehicle)
 				w.busTalk(p, &vehicle)
 				if p.party == nil || p.party.leader() != &vehicle || p.char.Gold != 83 ||

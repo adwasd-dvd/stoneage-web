@@ -32,6 +32,23 @@ func TestBattleRecoveryOwnSideTarget(t *testing.T) {
 	}
 }
 
+func TestInventoryReportsBattleRevival(t *testing.T) {
+	for _, fn := range []string{"ITEM_useRessurect", "ITEM_ResAndDef"} {
+		def := &data.ItemDef{Field: 1, UseFunc: fn, Target: 101}
+		for _, field := range []int{0, 1, 2} {
+			def.Field = field
+			want := "revive"
+			if field == 2 {
+				want = ""
+			}
+			item := invItem(data.EquipSlots, &Item{Memo: "普通道具"}, def)
+			if item.BattleRecovery != want || item.Target != 101 {
+				t.Errorf("%s field %d: got %q target %d", fn, field, item.BattleRecovery, item.Target)
+			}
+		}
+	}
+}
+
 func TestInventoryReportsNativeBattleRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		field, amount int

@@ -190,6 +190,15 @@ func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScor
 	if cost == 0 {
 		return
 	}
+	if run := r.sharedAssist; run != nil && run.entity == e && run.transferObjective != "" && (outcome.Deaths > 0 || outcome.Defeats > 0) {
+		// A surviving pet can win after its owner falls. End the transfer
+		// before another world tick, even if no battle_lost pause was sent.
+		run.lastResult = assistTaskResult{State: assistTaskPaused, Reason: assistReasonBattleLost, Detail: "赶路战损，交回任务"}
+		if outcome.Deaths > 0 {
+			r.returning = true
+		}
+		w.cancelResidentSharedAssist(e, run, "赶路战损，交回任务")
+	}
 	r.training.points -= float64(cost)
 	if b := r.ledger.Score; b != nil {
 		now := w.now()
@@ -304,7 +313,15 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 		return
 	}
 	r := e.aiActor.resident
-	if run := r.script; run != nil && run.entryID == residentCaptureScript.ID {
+	if run := r.script; run != nil && run.arrival != nil && run.isPatrolEncounter(e.fight.room.practiceArea) {
+		run.huntBattles++
+		for _, foe := range enemies {
+			if run.huntTarget(foe) && foe.Seed != nil && foe.Seed.Capture {
+				run.huntSightings++
+				break
+			}
+		}
+	} else if run != nil && run.entryID == residentCaptureScript.ID {
 		target := w.game.Battle.AreaAt(run.entryFloor, run.huntAnchor.x, run.huntAnchor.y)
 		if e.floor != run.entryFloor || target == nil || target.Index != area {
 			run.huntTravelBattles++
@@ -323,6 +340,7 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 	case trial.start.IsZero():
 		w.bumpSpotDiag("battles_no_window")
 		w.bumpSpotDiag("no_window:" + string(residentActivityOf(e)))
+		w.observeResidentBBSFieldBattle(e, area, enemies)
 		return
 	case trial.area != area:
 		w.bumpSpotDiag("battles_other_area")

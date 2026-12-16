@@ -1,0 +1,424 @@
+package world
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func TestResidentSupplyExperienceSharesOriginalStep(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 2, true)
+		w.EnableAIResidentExpeditions()
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		a, b := residents[0], residents[1]
+		aProfile, bProfile := a.aiActor, b.aiActor
+		bProfile.suspended = true
+		w.removeAIActor(bProfile)
+		w.warpForAny(a, fishingVillage, 91, 90, false)
+		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+		w.EnableExperienceScripts()
+		runResidentLedgerFlight(t, w, a, now, program, true, false)
+		finishExperienceIntegrationFlight(w, a, now)
+		if len(w.experienceScripts) != 1 {
+			t.Fatal("the same source flight did not publish the M catalogue version")
+		}
+		// Keep the source version valid while an independent resident adopts.
+		*now = now.Add(time.Second)
+		if len(w.aiActors.bbs.posts) != 1 {
+			t.Fatalf("expected one guide, got %d; tried=%d passed=%d failed=%d", len(w.aiActors.bbs.posts), w.aiActors.spotDiag["experience:trial:exploration"], w.aiActors.spotDiag["experience:exploration:good"], w.aiActors.spotDiag["experience:exploration:fail"])
+		}
+		post := w.aiActors.bbs.posts[0]
+		if post.Experience == nil || post.Experience.Reliable || post.Succeeded != 1 ||
+			w.aiActors.spotDiag["experience:exploration:good"] != 1 {
+			t.Fatal("one actual step should publish a single, unverified result")
+		}
+		raw, err := json.Marshal(post)
+		if err != nil || strings.Contains(string(raw), aProfile.key) || strings.Contains(string(raw), a.name) {
+			t.Fatal("stored guide exposed author information")
+		}
+		key := post.Experience.Key
+		stale := key
+		stale.Revision = "previous script version"
+		if w.residentSupplyExperiencePost(stale, *now) != nil ||
+			w.residentSupplyExperiencePost(key, now.Add(residentBBSFresh)) != nil {
+			t.Fatal("stale version or expired experience could be matched")
+		}
+		aProfile.suspended = true
+		w.removeAIActor(aProfile)
+		bProfile.suspended = false
+		b = w.placeAIActor(bProfile, fishingVillage, 91, 90)
+		if b == nil {
+			t.Error("second resident could not enter the fixture")
+			return
+		}
+		b.char.Level = a.char.Level
+		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+		runResidentLedgerFlight(t, w, b, now, program, true, false)
+		finishExperienceIntegrationFlight(w, b, now)
+		if len(w.experienceScripts) != 1 {
+			t.Fatal("independent adoption should not duplicate the generated version")
+		}
+		for _, lesson := range w.experienceScripts {
+			if lesson.purchases != 1 {
+				t.Fatal("BBS adoption did not run the shared M script version")
+			}
+		}
+		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
+			w.aiActors.spotDiag["experience:shared:good"] != 1 {
+			t.Fatalf("expected an independent adoption and no duplicate guide: good=%d shared=%d",
+				post.Succeeded, w.aiActors.spotDiag["experience:shared:good"])
+		}
+		w.recordResidentSupplyWitness(b, post, ResidentBBSResultGood, 1)
+		if post.Succeeded != 2 {
+			t.Fatal("duplicate feedback counted twice")
+		}
+		w.recordResidentSupplyWitness(b, post, ResidentBBSResultFail, 0)
+		if post.Experience.Reliable || post.Succeeded != 1 || post.Failed != 1 {
+			t.Fatal("failure should replace the previous result and downgrade the guide")
+		}
+	})
+}
+
+func TestResidentSupplyExperienceRequiresCurrentAffordableMissingItem(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		p.Code = [][]string{{"useitem", "feather:3000"}}
+		def, price := w.residentScriptFeatherQuote(e, 3000)
+		e.char.Gold = 0
+		remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: def, price: price}}
+		if got := w.planResidentSupplyExperience(e, p, remedy); got != nil {
+			t.Fatal("experience bypassed current budget")
+		}
+		e.char.Gold = 100000
+		if got := w.planResidentSupplyExperience(e, p, remedy); got != nil {
+			t.Fatal("experience bypassed original checkpoint eligibility")
+		}
+		if len(w.aiActors.bbs.posts) != 0 || w.aiActors.spotDiag["experience:trial:exploration"] != 0 {
+			t.Fatalf("ineligible attempt at simulated tick %d", now.Unix())
+		}
+	})
+}
+
+func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
+	w, _, _ := setup(t)
+	var residents []*entity
+	w.Do(func() {
+		var now *time.Time
+		residents, now = bbsResidents(t, w, 2, true)
+		w.publishResidentBBS(&ResidentBBSPost{Board: residentExperienceBoard, Created: now.Unix(), Succeeded: 3, Failed: 2, Experience: &residentSupplyExperiencePost{}})
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("post was not saved")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		post := w.aiActors.bbs.posts[0]
+		for _, e := range residents {
+			w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, 1)
+			if post.Failed != 2 || post.Succeeded != 3 || post.Experience.Reliable {
+				t.Fatalf("withdrawn guide changed after reload: good=%d failed=%d reliable=%t", post.Succeeded, post.Failed, post.Experience.Reliable)
+			}
+		}
+	})
+}
+
+func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
+		"run_deadline", "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt", "version_changed", "replaced_script",
+		"zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			settled := false
+			w.Do(func() {
+				residents, now := bbsResidents(t, w, 1, true)
+				e := residents[0]
+				if err := w.EnableResidentWorkLedger("on"); err != nil {
+					t.Error(err)
+					return
+				}
+				w.warpForAny(e, fishingVillage, 91, 90, false)
+				e.inv, e.char.Gold = &inventory{}, 100000
+				item := activities.ContractItem{Name: "feather:3000", Count: 1}
+				def, price := w.residentScriptFeatherQuote(e, 3000)
+				p := contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}})
+				p.ID, p.Code = "negative-receipt", [][]string{{"useitem", item.Name}}
+				expectNegative := mode == "direct" || mode == "window_end"
+				if expectNegative {
+					p.Code = append(p.Code, []string{"useitem", item.Name})
+				}
+				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+				w.observeResidentWorkLedger(e)
+				r := e.aiActor.resident
+				run := &residentScriptRun{script: p, expires: now.Add(time.Minute)}
+				key := "script:" + p.ID
+				r.workLedger.Blocked = []residentWorkBlock{{
+					Key: key, Reason: residentBlockItem, NeedItem: item, NeedCount: 1,
+					Filler:     &residentWorkFiller{Key: key, Until: now.Add(time.Minute)},
+					checkpoint: &residentItemCheckpoint{run: run, floor: e.floor},
+				}}
+				remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: def, price: price}}
+				bank := r.decision.experienceFor(e)
+				plan := w.planResidentSupplyExperience(e, p, remedy)
+				if plan == nil {
+					t.Error("missing eligible trial")
+					return
+				}
+				post := &ResidentBBSPost{ID: 1, Board: residentExperienceBoard, Created: now.Unix(),
+					Experience: &residentSupplyExperiencePost{Key: plan.key, MaxCost: price}}
+				w.aiActors.bbs.posts = []*ResidentBBSPost{post}
+				// Even an eligible first line cannot prove a single useitem
+				// step when bought in bulk or as a cross-village fare (#683).
+				if mode == "batch" || mode == "fare" {
+					lines := []residentScriptRemedy{remedy}
+					if mode == "batch" {
+						lines = append(lines, remedy)
+					}
+					if !w.prepareResidentSupply(e, p, lines, mode == "batch") {
+						t.Error("expected the supply order to start")
+						return
+					}
+					if bank.supply != nil || bank.supplyTries != 0 || post.Failed != 0 || post.Succeeded != 0 {
+						t.Error("unrelated purchase registered a single-step trial")
+						return
+					}
+					settled = true
+					return
+				}
+				e.assistTask = &playerAssistTask{}
+				if w.prepareResidentScript(e, p, remedy) || !r.nextSupplyRetry.After(*now) {
+					t.Error("expected the executor to refuse the order")
+					return
+				}
+				if w.aiActors.spotDiag["experience:unverified:not_started"] != 1 ||
+					post.Failed != 0 || post.Succeeded != 0 || bank.supply != nil ||
+					bank.supplyTries != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() {
+					t.Error("refused order changed experience")
+					return
+				}
+				e.assistTask, r.nextSupplyRetry = nil, time.Time{}
+				if mode == "supply_incomplete" {
+					if !w.prepareResidentScript(e, p, remedy) || bank.supply == nil {
+						t.Error("expected accepted order")
+						return
+					}
+					fail := r.sharedAssist.task.care.supply.onFail
+					fail(w, e, "interrupted")
+					fail(w, e, "duplicate")
+					if bank.supply != nil || post.Failed != 0 || post.Succeeded != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+						w.aiActors.spotDiag["experience:unverified:supply_incomplete"] != 1 {
+						t.Error("missing or duplicate incomplete outcome")
+						return
+					}
+					settled = true
+					return
+				}
+				a := w.planResidentSupplyExperience(e, p, remedy)
+				if a == nil {
+					t.Error("missing eligible trial")
+					return
+				}
+				w.registerResidentSupplyExperience(a, true)
+				if mode != "interrupted" && mode != "expired" && mode != "unconfirmed_purchase" {
+					w.noteResidentSupplyExperiencePurchase(e, a, remedy.supplyLine(), price)
+					w.addItem(e.inv, w.newItem(def))
+				}
+				var reason string
+				switch mode {
+				case "interrupted", "bought_without_step":
+					w.failResidentSupplyRun(e, run)
+				case "expired":
+					*now = run.expires
+					w.expireResidentSupplyExperience(e)
+				case "run_deadline":
+					reason = "expired"
+					*now = run.expires
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt":
+					// The receipt window includes its endpoint, but the run deadline does not.
+					*now = a.at.Add(residentLedgerResumeWindow)
+					run.expires = now.Add(time.Minute)
+					if mode == "consumed_at_end" || mode == "consumed_deadline" || mode == "consumed_late" {
+						if w.countItem(e, def.ID) != 1 || !w.takeItems(e, []itemNeed{{ID: def.ID, N: 1}}, false) || w.countItem(e, def.ID) != 0 {
+							t.Error("expected to consume exactly one purchased feather")
+							return
+						}
+					}
+					if mode == "consumed_deadline" {
+						run.expires = *now
+						reason = "expired"
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+					}
+					if mode == "consumed_at_end" {
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+						memory := bank.supplyMemory[a.key]
+						if bank.supply != nil || !memory.purchased || !memory.progressed || !bank.supplyRetry.IsZero() ||
+							post.Succeeded != 1 || post.Failed != 0 || post.Experience.Reliable ||
+							w.aiActors.spotDiag["experience:lead:good"] != 1 || w.aiActors.spotDiag["experience:unverified:expired"] != 0 {
+							t.Error("expected one successful witness at the inclusive deadline")
+						}
+						settled = true
+						return
+					}
+					if mode == "late_receipt" || mode == "consumed_late" {
+						reason = "expired"
+						*now = now.Add(time.Nanosecond)
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+					}
+				case "version_changed":
+					p.Code[0][1] = "feather:2000"
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "replaced_script":
+					// Reloading identical code preserves the revision but retires the run's script.
+					reason = "changed_script"
+					reloaded := *p
+					w.aiActors.scripts[p.ID] = &reloaded
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "zero_before":
+					reason = "unmatched_item"
+					w.settleResidentSupplyStep(e, run, def.ID, 0)
+				case "wrong_item":
+					w.settleResidentSupplyStep(e, run, def.ID+1, 1)
+				case "unconfirmed_purchase":
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				}
+				if !expectNegative {
+					if bank.supply != nil {
+						t.Error("unverified receipt did not release its attempt")
+						return
+					}
+					w.failResidentSupplyRun(e, run)
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+					if reason != "" && w.aiActors.spotDiag["experience:unverified:"+reason] != 1 {
+						t.Errorf("expected exactly one unverified receipt for %s", reason)
+					}
+					if bank.supply != nil || bank.supplyTries != 1 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+						post.Failed != 0 || post.Succeeded != 0 || post.Experience.Reliable ||
+						w.aiActors.spotDiag["experience:lead:fail"] != 0 || w.aiActors.spotDiag["experience:lead:good"] != 0 {
+						t.Errorf("unverified trial affected the guide: failed=%d good=%d", post.Failed, post.Succeeded)
+						return
+					}
+					settled = true
+					return
+				}
+				// Neither another run of the same script nor another use of
+				// the same item in this run owns the pending receipt.
+				other := *run
+				w.settleResidentSupplyStep(e, &other, def.ID, 1)
+				run.pc++
+				w.settleResidentSupplyStep(e, run, def.ID, 1)
+				run.pc--
+				if bank.supply != a || !a.bought || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+					post.Failed != 0 || post.Succeeded != 0 {
+					t.Error("unrelated receipt changed the pending trial or guide")
+					return
+				}
+				// The original step returned without consuming the purchased item.
+				w.settleResidentSupplyStep(e, run, def.ID, 1)
+				w.settleResidentSupplyStep(e, run, def.ID, 1)
+				if !a.bought || bank.supply != nil || post.Failed != 1 || post.Succeeded != 0 ||
+					w.aiActors.spotDiag["experience:lead:fail"] != 1 || !bank.supplyRetry.After(*now) ||
+					w.aiActors.spotDiag["experience:unverified:expired"] != 0 {
+					t.Error("expected exactly one negative receipt")
+					return
+				}
+				settled = true
+			})
+			if !settled || w.Panics() != 0 {
+				t.Fatal("receipt check did not finish cleanly")
+			}
+		})
+	}
+}
+
+func TestResidentSupplyReliabilityAfterReload(t *testing.T) {
+	w, _, _ := setup(t)
+	var residents []*entity
+	var id int
+	w.Do(func() {
+		var now *time.Time
+		residents, now = bbsResidents(t, w, 4, true)
+		post := &ResidentBBSPost{Board: residentExperienceBoard, Created: now.Unix(), Experience: &residentSupplyExperiencePost{}}
+		w.publishResidentBBS(post)
+		id = post.ID
+		for _, e := range residents[:2] {
+			w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, 1)
+		}
+		if !post.Experience.Reliable || post.Succeeded != 2 {
+			t.Error("two independent successes should establish trust before reload")
+		}
+	})
+	checkWorld := func(stage string) {
+		t.Helper()
+		if n := w.Panics(); n != 0 || t.Failed() {
+			t.Fatalf("%s: supply guide verification stopped (%d world panics)", stage, n)
+		}
+	}
+	checkWorld("initial witnesses")
+	if !w.Flush(time.Minute) {
+		t.Fatal("guide was not saved")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		post := w.residentBBSPost(id)
+		if post == nil || post.Experience == nil {
+			t.Error("missing reloaded guide")
+			return
+		}
+		// Historical totals survive, but anonymous votes cannot prove independence.
+		check := func(stage string, failed int, reliable bool) {
+			t.Helper()
+			if post.Succeeded != 2 || post.Failed != failed || post.Experience.Reliable != reliable {
+				t.Errorf("%s: good=%d failed=%d reliable=%t", stage, post.Succeeded, post.Failed, post.Experience.Reliable)
+			}
+		}
+		check("reload", 0, false)
+		w.recordResidentSupplyWitness(residents[0], post, ResidentBBSResultGood, 1)
+		check("first witness", 0, false)
+		w.recordResidentSupplyWitness(residents[0], post, ResidentBBSResultGood, 1)
+		check("duplicate", 0, false)
+		w.recordResidentSupplyWitness(residents[1], post, ResidentBBSResultGood, 1)
+		check("independent success", 0, true)
+		w.recordResidentSupplyWitness(residents[1], post, ResidentBBSResultFail, 0)
+		check("revised verdict", 1, false)
+		w.recordResidentSupplyWitness(residents[2], post, ResidentBBSResultGood, 1)
+		check("two current successes, one failure", 1, true)
+		w.recordResidentSupplyWitness(residents[3], post, ResidentBBSResultFail, 0)
+		check("two current successes, two failures", 2, false)
+	})
+	checkWorld("revised witnesses")
+	if !w.Flush(time.Minute) {
+		t.Fatal("revised guide was not saved")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		post := w.residentBBSPost(id)
+		if post == nil || post.Experience == nil || post.Succeeded != 2 || post.Failed != 2 || post.Experience.Reliable {
+			t.Error("reloading must preserve both failures without restoring trust")
+		}
+	})
+	checkWorld("second reload")
+}

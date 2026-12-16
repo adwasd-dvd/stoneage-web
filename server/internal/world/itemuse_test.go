@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -99,6 +100,57 @@ func TestSkillCanned(t *testing.T) {
 		e := w.players[id]
 		if e.pets.Pets[ps].Skills[1] != sk.ID || e.inv[slot] != nil {
 			t.Errorf("技能应在第 2 栏、道具消失：%v", e.pets.Pets[ps].Skills)
+		}
+	})
+}
+
+// Start with the angel reward already in the bag. This checks the current
+// manual path independently of the reward draw and regional trainer rules.
+func TestSkillCannedAngelMercy(t *testing.T) {
+	w, db, g := setup(t)
+	def := g.Items[2386]
+	if sk := w.cannedSkill(def); sk == nil || sk.ID != 626 || sk.Func != "PETSKILL_ShowMercy" {
+		t.Fatal("expected the Show Mercy manual")
+	}
+	c, cl := petOwner(t, w, db, "canmercy", 10, 60)
+	id := int(c.ID)
+	ps := givePet(t, w, id, enemyOfTemp(t, g, 1), 5)
+	slot := bagSlot(w, id, def)
+	w.Do(func() {
+		w.players[id].pets.Pets[ps].Skills[1] = -1
+	})
+	open := func() int {
+		t.Helper()
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.Kind != "petskillslot" || win.Text != strconv.Itoa(ps) {
+			t.Fatal("missing skill slot picker for the selected pet")
+		}
+		return win.Seq
+	}
+	seq := open()
+	w.NpcWindowReply(id, 0, seq, 0, "-1")
+	w.Do(func() {
+		e := w.players[id]
+		if w.countItem(e, 2386) != 1 || e.pets.Pets[ps].Skills[1] != -1 {
+			t.Error("cancel changed the manual or skill")
+		}
+	})
+	seq = open()
+	var learned string
+	w.NpcWindowReply(id, 0, seq, 0, "1")
+	w.Do(func() {
+		e := w.players[id]
+		if w.countItem(e, 2386) != 0 || e.pets.Pets[ps].Skills[1] != 626 {
+			t.Error("expected one manual consumed and Show Mercy in the second slot")
+		}
+		learned = e.pets.String()
+	})
+	w.NpcWindowReply(id, 0, seq, 0, "0")
+	w.Do(func() {
+		if w.players[id].pets.String() != learned {
+			t.Error("replayed confirmation changed the pet")
 		}
 	})
 }
@@ -307,4 +359,403 @@ func TestMetamo(t *testing.T) {
 	if !strings.Contains(fmtMsgs(cl.take()), "变身失效了。") {
 		t.Error("应说变身失效了")
 	}
+}
+
+func TestProfessionPointItem(t *testing.T) {
+	w, db, g := setup(t)
+	def := g.Items[24161]
+	if def == nil || def.UseFunc != "ITEM_AddPRSkillPoint" || def.Argument != "5" {
+		t.Fatal("expected skill point item 24161 (+5)")
+	}
+	c, cl := petOwner(t, w, db, "pointitem", 10, 60)
+	id := int(c.ID)
+	slot := bagSlot(w, id, def)
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] == nil || e.char.ProfessionPoints != 0 {
+			t.Error("unemployed character spent the item or gained points")
+		}
+		e.char.Profession = professionFighter
+		w.useProfessionPoints(e, slot, def.Argument)
+		if e.inv[slot] == nil || e.char.ProfessionPoints != 0 {
+			t.Error("unmigrated profession must keep the item")
+		}
+		e.char.Profession = professionNone
+		w.joinProfession(e, professionFighter)
+		for _, arg := range []string{"", "5x", "0", "-1", "9223372036854775807"} {
+			w.useProfessionPoints(e, slot, arg)
+			if e.inv[slot] == nil || e.char.ProfessionPoints != 1 {
+				t.Errorf("invalid argument %q changed state", arg)
+			}
+		}
+	})
+	cl.take()
+	w.ItemUse(id, slot, 0)
+	w.ItemUse(id, slot, 0)
+	if strings.Count(fmtMsgs(cl.take()), "增加5点职业技能点数。") != 1 {
+		t.Error("expected one +5 message")
+	}
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ProfessionPoints != 6 || !hasFlag(saved.EndEvents, legacyProfessionSkillsEvent) || parseInventory(saved.Items)[slot] != nil {
+		t.Error("expected +5 and one item consumed after reload")
+	}
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, &fakeClient{})
+	w.Do(func() {
+		e := w.players[id]
+		if e.char.ProfessionPoints != 6 || e.inv[slot] != nil {
+			t.Error("relogin lost points or restored item")
+		}
+	})
+}
+
+func TestProfessionPercentItem(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "skillpercent", 80, 60)
+	id := int(c.ID)
+	for num, arg := range map[int]string{24160: "50", 26058: "1"} {
+		if def := g.Items[num]; def == nil || def.UseFunc != "ITEM_AddPRSkillPercent" || def.Argument != arg {
+			t.Fatalf("unexpected profession item %d: %+v", num, def)
+		}
+	}
+	slot := bagSlot(w, id, g.Items[26058])
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] == nil {
+			t.Error("unemployed character spent item")
+		}
+		e.char.Profession = professionFighter
+	})
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.inv[slot] == nil {
+			t.Error("unmigrated character spent item")
+		}
+		e.char.Profession = professionNone
+		w.joinProfession(e, professionFighter)
+	})
+	for _, raw := range []string{
+		"[", "null", "[{}]", `[{"ID":23}]`, `[{"ID":23,"Proficiency":null}]`,
+		`[{"ID":23,"Proficiency":9999},{"ID":24,"Proficiency":-1}]`,
+		`[{"ID":23,"id":24,"Proficiency":1099}]`,
+		`[{"ID":23,"ID":24,"Proficiency":1099}]`,
+		`[{"ID":23,"Proficiency":1099,"Proficiency":0}]`,
+		"[" + strings.Repeat(`{"ID":23,"Proficiency":1000},`, maxProfessionSkills) + `{"ID":24,"Proficiency":1000}]`,
+	} {
+		w.Do(func() { w.players[id].char.ProfessionSkills = raw })
+		w.ItemUse(id, slot, 0)
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[slot] == nil || e.char.ProfessionSkills != raw {
+				t.Errorf("invalid record %q spent item or changed skills", raw)
+			}
+		})
+	}
+	w.Do(func() {
+		e := w.players[id]
+		game := *w.game
+		game.ProfessionSkills = map[int]data.ProfessionSkill{23: {ID: 23, Class: professionFighter, Use: 1, MP: 7}}
+		w.game = &game
+		e.char.ProfessionSkills = `[{"ID":23,"Proficiency":1099},{"ID":24,"Proficiency":9999},{"ID":25,"Proficiency":10000}]`
+	})
+	for _, tc := range []struct{ num, value, rank int }{{26058, 1199, 1}, {24160, 6199, 6}} {
+		if tc.num == 24160 {
+			slot = bagSlot(w, id, g.Items[tc.num])
+		}
+		cl.take()
+		w.ItemUse(id, slot, 0)
+		w.ItemUse(id, slot, 0)
+		if strings.Count(fmtMsgs(cl.take()), "所有职业技能熟练度上升") != 1 {
+			t.Error("expected one success message")
+		}
+		flushSaves(w)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf(`[{"ID":23,"Proficiency":%d},{"ID":24,"Proficiency":10000},{"ID":25,"Proficiency":10000}]`, tc.value)
+		if saved.ProfessionSkills != want || saved.ProfessionPoints != 1 || parseInventory(saved.Items)[slot] != nil {
+			t.Fatalf("item %d saved %s", tc.num, saved.ProfessionSkills)
+		}
+		w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			if e.char.ProfessionSkills != want || e.inv[slot] != nil {
+				t.Error("relogin changed skills or restored item")
+				return
+			}
+			_, use, ok := w.activeProfessionSkill(e, learnedProfessionSkills(e)[0])
+			if !ok || use.Rank != tc.rank {
+				t.Errorf("expected active attack rank %d, got %+v", tc.rank, use)
+			}
+		})
+	}
+	for _, raw := range []string{"", "[]", `[{"ID":23,"Proficiency":10000}]`} {
+		w.Do(func() { w.players[id].char.ProfessionSkills = raw })
+		slot = bagSlot(w, id, g.Items[24160])
+		w.ItemUse(id, slot, 0)
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[slot] != nil || e.char.ProfessionSkills != raw {
+				t.Errorf("expected consumption without gain for %q", raw)
+			}
+		})
+	}
+}
+
+func TestSkillCannedSelection(t *testing.T) {
+	for _, scenario := range []string{"moved manual", "replaced pet", "changed skill", "away", "cancel and delayed answer"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, db, g := setup(t)
+			c, cl := petOwner(t, w, db, "canselect", 80, 100)
+			id := int(c.ID)
+			ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+			other := givePet(t, w, id, petEnemy(t, g, 1), 5)
+			slot := bagSlot(w, id, g.Items[1751])
+			second := bagSlot(w, id, g.Items[1752])
+			open := func(slot int) int {
+				t.Helper()
+				cl.take()
+				w.ItemUse(id, slot, ps+1)
+				m, ok := find[*proto.NpcWindow](cl.take())
+				if !ok || m.Kind != "petskillslot" {
+					t.Fatal("no skill selection")
+				}
+				return m.Seq
+			}
+			seq := open(slot)
+			firstID, secondID := 1751, 1752
+			var current int
+			switch scenario {
+			case "moved manual":
+				w.ItemMove(id, slot, second)
+				firstID, secondID = secondID, firstID
+			case "replaced pet":
+				w.Do(func() { b := w.players[id].pets; b.Pets[ps], b.Pets[other] = b.Pets[other], b.Pets[ps] })
+			case "changed skill":
+				w.Do(func() { w.players[id].pets.Pets[ps].Skills[1] = 613 })
+			case "away":
+				w.Do(func() { w.players[id].pets.Pets[ps].Away = true })
+			case "cancel and delayed answer":
+				w.NpcWindowReply(id, 0, seq, 0, "-1")
+				current = open(second)
+			}
+			var before string
+			w.Do(func() { before = w.players[id].pets.String() })
+			w.NpcWindowReply(id, 0, seq, 0, "1")
+			w.Do(func() {
+				e := w.players[id]
+				if e.inv[slot] == nil || e.inv[slot].ID != firstID || e.inv[second] == nil || e.inv[second].ID != secondID || e.pets.String() != before {
+					t.Error("stale response changed manual or pet")
+				}
+			})
+			if current != 0 {
+				w.NpcWindowReply(id, 0, current, 0, "1")
+				w.NpcWindowReply(id, 0, current, 0, "0")
+				w.Do(func() {
+					e := w.players[id]
+					if e.inv[slot] == nil || e.inv[second] != nil || e.pets.Pets[ps].Skills[1] != 607 || e.pets.Pets[ps].Skills[0] == 607 {
+						t.Error("current answer failed or replayed")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestSkillCannedUnavailable(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "cannot", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	for _, num := range []int{26360, 26361, 26362} {
+		def := g.Items[num]
+		if def == nil || g.Battle.Skills[data.Atoi(def.Argument)] != nil {
+			t.Fatalf("check missing skill fixture %d", num)
+		}
+		slot := bagSlot(w, id, def)
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		msgs := cl.take()
+		if _, ok := find[*proto.NpcWindow](msgs); ok || !strings.Contains(fmtMsgs(msgs), "未消耗") {
+			t.Errorf("%d missing refusal", num)
+		}
+		w.Do(func() {
+			if it := w.players[id].inv[slot]; it == nil || it.ID != num {
+				t.Error("manual lost")
+			}
+		})
+	}
+}
+
+func TestSkillCannedCombinedMissingMagic(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "book", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	for num := 18887; num <= 18898; num++ {
+		def := g.Items[num]
+		if def == nil || def.Argument != strconv.Itoa(800+num-18887) {
+			t.Fatalf("book %d changed", num)
+		}
+		var original *Item
+		w.Do(func() {
+			e := w.players[id]
+			e.pets.Pets[ps].Skills[1] = 2
+			original = w.newItem(def)
+			e.inv[42] = original
+		})
+		cl.take()
+		w.ItemUse(id, 42, ps+1)
+		msgs := cl.take()
+		if _, ok := find[*proto.NpcWindow](msgs); ok || !strings.Contains(fmtMsgs(msgs), "未消耗") {
+			t.Errorf("%d: expected refusal", num)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if e.inv[42] != original || e.pets.Pets[ps].Skills[1] != 2 {
+				t.Errorf("%d changed slot", num)
+			}
+		})
+	}
+}
+
+func TestSkillCannedCombinedPool(t *testing.T) {
+	skill := &data.Skill{ID: 800, Func: "PETSKILL_Combined"}
+	book := &data.ItemDef{UseFunc: "ITEM_useSkillCanned", Argument: "800"}
+	w := &World{game: &data.Game{Battle: &data.BattleData{Skills: map[int]*data.Skill{800: skill}, Magics: map[int]*data.Magic{21: {ID: 21}}}}}
+	for _, tc := range []struct {
+		option string
+		want   bool
+	}{
+		{"综合法|1|470|21", false}, {"综合法|2|470|21", true}, {"综合法|1|21", true}, {"综合法|3|470", false}, {"综合法|0|21", true}, {"综合法|1", false},
+	} {
+		skill.Option = tc.option
+		if (w.cannedSkill(book) != nil) != tc.want {
+			t.Errorf("unexpected eligibility for %s", tc.option)
+		}
+	}
+}
+
+func TestSkillCannedCombinedRecheckAndRetry(t *testing.T) {
+	game := *testWorldGame(t)
+	book := *game.Battle
+	book.Magics = maps.Clone(book.Magics)
+	game.Battle = &book
+	w, db, g := setupWithGame(t, &game)
+	c, cl := petOwner(t, w, db, "retrybook", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	slot := bagSlot(w, id, g.Items[18887])
+	w.Do(func() { w.players[id].pets.Pets[ps].Skills[1] = 2 })
+	for _, remove := range []bool{true, false} {
+		// Simulate a partial table, then a missing dependency at confirmation.
+		w.Do(func() { book.Magics[470] = &data.Magic{ID: 470, Func: "MAGIC_Recovery"} })
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		win, ok := find[*proto.NpcWindow](cl.take())
+		if !ok || win.Kind != "petskillslot" {
+			t.Fatal("expected selection")
+		}
+		if remove {
+			w.Do(func() { delete(book.Magics, 470) })
+		}
+		w.NpcWindowReply(id, 0, win.Seq, 0, "1")
+		if remove && !strings.Contains(fmtMsgs(cl.take()), "未消耗") {
+			t.Error("missing refusal")
+		}
+		w.Do(func() {
+			e := w.players[id]
+			got := e.pets.Pets[ps].Skills[1]
+			it := e.inv[slot]
+			if remove {
+				if got != 2 || it == nil || it.ID != 18887 {
+					t.Error("lost manual or original skill")
+				}
+			} else if got != 800 || it != nil {
+				t.Error("retry failed")
+			}
+		})
+	}
+}
+
+func TestSkillCannedUnregistered(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := petOwner(t, w, db, "unavailable", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	for _, num := range []int{21594, 21626, 21627} {
+		def := g.Items[num]
+		if def == nil || g.Battle.Skills[data.Atoi(def.Argument)] == nil {
+			t.Fatalf("expected defined skill for %d", num)
+		}
+		slot := bagSlot(w, id, def)
+		var before string
+		w.Do(func() { before = w.players[id].pets.String() })
+		cl.take()
+		w.ItemUse(id, slot, ps+1)
+		msgs := cl.take()
+		if _, ok := find[*proto.NpcWindow](msgs); ok || !strings.Contains(fmtMsgs(msgs), "未消耗") {
+			t.Errorf("no refusal for %d", num)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if it := e.inv[slot]; it == nil || it.ID != num || e.pets.String() != before {
+				t.Errorf("changed pet or book for %d", num)
+			}
+		})
+	}
+}
+
+func TestSkillCannedCallbackChanged(t *testing.T) {
+	game := *testWorldGame(t)
+	book := *game.Battle
+	book.Skills = maps.Clone(book.Skills)
+	game.Battle = &book
+	w, db, g := setupWithGame(t, &game)
+	c, cl := petOwner(t, w, db, "recheck", 80, 100)
+	id := int(c.ID)
+	ps := givePet(t, w, id, petEnemy(t, g, 1), 5)
+	slot := bagSlot(w, id, g.Items[1751])
+	cl.take()
+	w.ItemUse(id, slot, ps+1)
+	win, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || win.Kind != "petskillslot" {
+		t.Fatal("expected selection")
+	}
+	var before string
+	w.Do(func() {
+		before = w.players[id].pets.String()
+		changed := *book.Skills[609]
+		changed.Func = "PETSKILL_Relifeact"
+		book.Skills[609] = &changed
+	})
+	w.NpcWindowReply(id, 0, win.Seq, 0, "1")
+	if !strings.Contains(fmtMsgs(cl.take()), "未消耗") {
+		t.Error("missing refusal")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if it := e.inv[slot]; it == nil || it.ID != 1751 || e.pets.String() != before {
+			t.Error("changed pet or book")
+		}
+	})
 }

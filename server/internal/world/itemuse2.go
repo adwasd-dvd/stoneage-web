@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -35,8 +36,20 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 		w.useLuck(e, slot, def)
 	case "ITEM_Gold":
 		n := data.Atoi(def.Argument)
-		e.char.Gold = min(maxGold(e.char.Trans), e.char.Gold+n)
-		w.sysMsg(e, fmt.Sprintf("你的石币增加%dS", n), colorYellow)
+		// ITEM_Gold consumes one even at the limit. Only the amount that
+		// fits is credited, unlike CHAR_AddGold's bank overflow for boxes.
+		room := maxGold(e.char.Trans) - e.char.Gold
+		if room < 0 || n <= 0 {
+			w.sysMsg(e, "当前无法领取石币，道具未消耗。", colorYellow)
+			return
+		}
+		gain := min(room, n)
+		e.char.Gold += gain
+		if gain < n {
+			w.sysMsg(e, fmt.Sprintf("已达石币携带上限，实际到账%dS，超出%dS作废。已消耗一件。", gain, n-gain), colorYellow)
+		} else {
+			w.sysMsg(e, fmt.Sprintf("你的石币增加%dS", gain), colorYellow)
+		}
 		w.useUp(e, slot)
 		w.itemsChanged(e)
 	case "ITEM_AddFame":
@@ -108,27 +121,49 @@ func (w *World) tickPig(e *entity, minute bool) {
 	c.Pig -= 10
 }
 
+// Validate the full pool before drawing. Keep repeated IDs as separate tickets.
+func (w *World) petBoxEnemies(def *data.ItemDef) []*data.Enemy {
+	if def == nil || def.UseFunc != "ITEM_MysteriousGift" || def.Field == 1 || w.game.Battle == nil {
+		return nil
+	}
+	parts := strings.Split(def.Argument, "|")
+	n, err := strconv.Atoi(parts[0])
+	count := min(n, 20)
+	if err != nil || count <= 0 || len(parts) <= count {
+		return nil
+	}
+	enemies := make([]*data.Enemy, 0, count)
+	for _, id := range parts[1 : count+1] {
+		num, err := strconv.Atoi(id)
+		if err != nil || num <= 0 {
+			return nil
+		}
+		enemy := w.game.Battle.Enemies[num]
+		if enemy == nil || w.game.Battle.Temps[enemy.TempNo] == nil || enemy.LvMin > enemy.LvMax {
+			return nil
+		}
+		enemies = append(enemies, enemy)
+	}
+	return enemies
+}
+
 func (w *World) mysteriousGift(e *entity, slot int, def *data.ItemDef) {
-	p := strings.Split(def.Argument, "|")
-	n := min(20, data.Atoi(p[0]), len(p)-1)
-	if n <= 0 || w.game.Battle == nil {
+	enemies := w.petBoxEnemies(def)
+	if len(enemies) == 0 {
+		w.sysMsg(e, "宠物礼物内容无法确认，未消耗。", colorYellow)
 		return
 	}
 	if e.pets.free() < 0 {
 		w.sysMsg(e, "宠物已满！！", colorYellow)
 		return
 	}
-	en := w.game.Battle.Enemies[data.Atoi(p[1+w.rnd.IntN(n)])]
-	if en == nil {
-		return
-	}
-	pet := w.petFromEnemy(en)
+	pet := w.petFromEnemy(enemies[w.rnd.IntN(len(enemies))])
+	pet.bindMarefiaOwner(e.char.ID)
 	w.addPet(e, pet)
 	w.recordAIProfile(e.aiActor, "道具领宠", "使用 "+def.Name+" 获得 "+pet.Name)
 	w.sysMsg(e, "拿到"+pet.Name, colorYellow)
 	w.useUp(e, slot)
-	w.petsChanged(e)
-	w.itemsChanged(e)
+	w.feedChanged(e)
 }
 
 func (w *World) useLuck(e *entity, slot int, def *data.ItemDef) {
@@ -216,16 +251,24 @@ func (w *World) redSocks(e *entity, slot int, def *data.ItemDef) {
 	w.giveGift(e, present[k])
 }
 
-// redSocksNew 是 ITEM_useMaxRedSocksNew："N|道具编号|…"：先用掉整叠，再随机给其中一样。
+// ITEM_useMaxRedSocksNew consumes the whole slot. Validate every entry
+// before drawing so a missing definition cannot eat the box or change odds.
 func (w *World) redSocksNew(e *entity, slot int, def *data.ItemDef) {
-	p := strings.Split(def.Argument, "|")
-	n := min(20, data.Atoi(p[0]), len(p)-1)
-	e.inv[slot] = nil
-	if n <= 0 {
-		w.itemsChanged(e)
+	rewards, ok := w.boxRewards(def.Argument, 20, false)
+	if !ok {
+		w.sysMsg(e, "礼包内容无法确认，未消耗。", colorYellow)
 		return
 	}
-	w.giveGift(e, data.Atoi(p[1+w.rnd.IntN(n)]))
+	reward := rewards[w.rnd.IntN(len(rewards))]
+	next := *e.inv
+	next[slot] = nil
+	if w.addItem(&next, w.newItem(reward)) < 0 {
+		w.sysMsg(e, "礼物置放栏位错误，未消耗。", colorWhite)
+		return
+	}
+	*e.inv = next
+	w.sysMsg(e, "拿到"+reward.Name, colorYellow)
+	w.itemsChanged(e)
 }
 
 // giveGift：礼物（ITEM_makeItemAndRegist + CHAR_addItemSpecificItemIndex）；放不下时袜子照样没了。

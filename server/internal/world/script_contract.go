@@ -70,7 +70,7 @@ func (w *World) scriptShortfalls(e *entity, p *activities.Script) []scriptShortf
 		out = append(out, scriptShortfall{Kind: shortfallStart, Reason: assistReasonPath, Need: floor,
 			Detail: "请先到起点地图「" + w.assistFloorName(floor) + "」"})
 	}
-	return append(out, w.contractShortfalls(e, p.Requirements())...)
+	return append(out, w.contractShortfalls(e, departureRequirements(e, p))...)
 }
 
 // contractShortfalls lists every unmet requirement, each with a structured
@@ -96,7 +96,15 @@ func (w *World) contractShortfalls(e *entity, req activities.ContractRequires) [
 	}
 	for _, item := range req.Items {
 		if have := w.contractItemCount(e, item); have < item.Need() {
-			add(itemShortfall(item, have))
+			gap := itemShortfall(item, have)
+			// Keep the original ID-only requirement for matching and supply planning.
+			if item.ID > 0 && item.Name == "" {
+				if def := w.game.Items[item.ID]; def != nil && def.Name != "" {
+					item.Name = fmt.Sprintf("%s（道具 %d）", def.Name, item.ID)
+					gap.Detail = itemShortfall(item, have).Detail
+				}
+			}
+			add(gap)
 		}
 	}
 	if req.Gold > 0 && e.char.Gold < req.Gold {

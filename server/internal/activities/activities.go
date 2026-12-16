@@ -60,7 +60,7 @@ type Stage struct {
 
 type Requirement struct {
 	Active, Finished, NotActive, NotFinished, MissingItem int
-	NotFinishedEvents                                     []int
+	FinishedEvents, NotFinishedEvents                     []int
 	ActiveEvents                                          []int
 	Items, MissingItems                                   []int
 	TimeSections                                          []int
@@ -87,6 +87,7 @@ type Route struct {
 	PracticePet            int
 	Checkpoints            []Point
 	ExactCheckpoints       bool
+	FallbackCheckpoints    bool `json:",omitempty"` // optional detour only if the destination cannot be reached directly
 	Mobile, Counter        bool
 	Solo                   bool
 	ApproachGuard          string
@@ -124,6 +125,8 @@ type Step struct {
 	// Lack is the item a blocked step is short of, when that is why it is
 	// blocked; the panel names it and where to get it (#636).
 	Lack *ContractItem
+	// BagNeed is the free bag slots a step blocked on bag space needs (#660).
+	BagNeed int
 }
 
 // Plans decodes the bundled, reviewed procedures. It returns a fresh copy so
@@ -169,6 +172,12 @@ func (p Plan) Next(s State) (Step, bool) {
 				return step, true
 			}
 		}
+		if stage.Subplan != "" && stage.Target.Floor == 0 {
+			// A prerequisite quest with no place of its own (#660): when it
+			// cannot continue from here, neither can this plan. Its empty
+			// target is not a destination to travel to.
+			return Step{}, false
+		}
 		route := stage.Target
 		if route.Floor != s.Floor {
 			var found bool
@@ -198,17 +207,20 @@ func (p Plan) Next(s State) (Step, bool) {
 			step.Blocked = fmt.Sprintf("需要 %d 格宠物栏空位，当前 %d 格", petSlots, s.FreePets)
 		case s.FreeBag < stage.FreeBag && !(p.ID == "hekisei-cave" && stage.Phase == "accept" && route.Action == "feather" && route.To == stage.Target.Floor && s.FreeBag+1 >= stage.FreeBag):
 			step.Blocked = fmt.Sprintf("需要 %d 格道具栏空位，当前 %d 格", stage.FreeBag, s.FreeBag)
+			step.BagNeed = stage.FreeBag
 		}
 		if step.Blocked == "" && stage.Phase == "accept" {
 			for _, floor := range p.EntryFeathers {
 				if s.HasFeather == nil || !s.HasFeather(floor) {
 					step.Blocked = fmt.Sprintf("需要先准备飞往地图 %d 的羽毛", floor)
+					step.Lack = &ContractItem{Name: fmt.Sprintf("feather:%d", floor)}
 					break
 				}
 			}
 		}
 		if step.Blocked == "" && route.Action == "feather" && (s.HasFeather == nil || !s.HasFeather(route.To)) {
 			step.Blocked = fmt.Sprintf("需要飞往地图 %d 的羽毛", route.To)
+			step.Lack = &ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}
 		}
 		return step, true
 	}
@@ -261,6 +273,7 @@ func (r Requirement) matches(s State) bool {
 		(r.Finished == 0 || s.EventFinished != nil && s.EventFinished(r.Finished)) &&
 		(r.NotActive == 0 || s.EventActive != nil && !s.EventActive(r.NotActive)) &&
 		(r.NotFinished == 0 || s.EventFinished != nil && !s.EventFinished(r.NotFinished)) &&
+		!slices.ContainsFunc(r.FinishedEvents, func(event int) bool { return s.EventFinished == nil || !s.EventFinished(event) }) &&
 		!slices.ContainsFunc(r.NotFinishedEvents, func(event int) bool { return s.EventFinished == nil || s.EventFinished(event) }) &&
 		(r.MissingItem == 0 || s.HasItem != nil && !s.HasItem(r.MissingItem)) &&
 		!slices.ContainsFunc(r.MissingItems, func(item int) bool { return s.HasItem == nil || s.HasItem(item) }) &&

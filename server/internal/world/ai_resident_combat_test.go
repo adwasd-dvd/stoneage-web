@@ -49,14 +49,15 @@ func TestResidentUsesDamageAndProtectsPetsInCombat(t *testing.T) {
 		fightingPet.HP = 1
 		savedPlayer := *player
 		player.HP, player.MaxHP, player.MP = 7000, 10000, 100
-		for _, def := range g.Items {
-			m := g.Battle.Magics[def.MagicID]
-			if recoverySpirit(m) && m.Field != 2 && m.Func == "MAGIC_OtherRecovery" && data.EquipSlot(def.Type) >= 0 && def.MagicMP <= player.MP {
-				e.inv[data.EquipSlot(def.Type)] = w.newItem(def)
-				break
-			}
+		// Item 1002 heals 65 for 8 MP. Picking a random spirit can cost
+		// 40 MP for only 28 missing HP, which the resident correctly declines.
+		spirit := g.Items[1002]
+		if spirit == nil || data.EquipSlot(spirit.Type) < 0 {
+			t.Error("missing healing equipment 1002")
+			return
 		}
-		if cmd := w.residentBattleSpirit(e, player); cmd == nil || cmd.Target != fightingPet.Slot {
+		e.inv[data.EquipSlot(spirit.Type)] = w.newItem(spirit)
+		if cmd := w.residentBattleSpirit(e, player); cmd == nil || cmd.Kind != battle.Magic || cmd.MP != 8 || cmd.Target != fightingPet.Slot {
 			t.Errorf("safe rider at 70 percent should heal a threatened pet: %+v", cmd)
 		}
 		for i := range data.EquipSlots {

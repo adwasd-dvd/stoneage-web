@@ -103,6 +103,10 @@ type Store interface {
 	CreateCharacterWithPets(ctx context.Context, c Character, initialPets func(owner int64) string) (Character, error)
 	DeleteCharacter(ctx context.Context, accountID, charID int64) error
 	GetCharacter(ctx context.Context, accountID, charID int64) (Character, error)
+	SaveItemPassage(ctx context.Context, charID int64, items string, floor, x, y, dir int) error
+	SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error
+	FinishPaidCrossing(ctx context.Context, charID int64, floor, x, y, dir int, key string) error
+	SavePaidCrossing(ctx context.Context, charID int64, gold, floor, x, y, dir int, key, checkpoint string) error
 	SavePosition(ctx context.Context, charID int64, floor, x, y, dir int) error
 	AddLogin(ctx context.Context, charID int64) error    // 登录次数 +1（角色选择界面显示）
 	SaveProgress(ctx context.Context, c Character) error // 战斗、升级、加点、回复之后保存等级与各项数值
@@ -505,6 +509,58 @@ func (s *sqliteStore) GetCharacter(ctx context.Context, accountID, charID int64)
 		return Character{}, ErrNotFound
 	}
 	return c, err
+}
+
+// savePassage keeps the update tentative until the driver reports success.
+// In particular, cancellation during ExecContext must not mask an already
+// committed movement. Commit decides the outcome once it has started.
+func (s *sqliteStore) savePassage(ctx context.Context, key, checkpoint, query string, args ...any) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return sql.ErrNoRows
+	}
+	if key != "" {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, checkpoint); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Clearing the paid cursor without persisting the destination could leave
+// the player at an older position with no way to continue after a crash.
+func (s *sqliteStore) FinishPaidCrossing(ctx context.Context, charID int64, floor, x, y, dir int, key string) error {
+	if key == "" {
+		return errors.New("missing paid crossing key")
+	}
+	return s.savePassage(ctx, key, "", "UPDATE characters SET floor=?, x=?, y=?, dir=? WHERE id=? AND deleted=0", floor, x, y, dir, charID)
+}
+
+func (s *sqliteStore) SavePaidCrossing(ctx context.Context, charID int64, gold, floor, x, y, dir int, key, checkpoint string) error {
+	if key == "" || checkpoint == "" {
+		return errors.New("missing paid crossing checkpoint")
+	}
+	return s.savePassage(ctx, key, checkpoint, "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=? AND deleted=0", gold, floor, x, y, dir, charID)
+}
+
+func (s *sqliteStore) SaveItemPassage(ctx context.Context, charID int64, items string, floor, x, y, dir int) error {
+	return s.savePassage(ctx, "", "", "UPDATE characters SET items=?, floor=?, x=?, y=?, dir=? WHERE id=? AND deleted=0", items, floor, x, y, dir, charID)
+}
+
+func (s *sqliteStore) SavePaidPassage(ctx context.Context, charID int64, gold, floor, x, y, dir int) error {
+	return s.savePassage(ctx, "", "", "UPDATE characters SET gold=?, floor=?, x=?, y=?, dir=? WHERE id=?", gold, floor, x, y, dir, charID)
 }
 
 func (s *sqliteStore) SavePosition(ctx context.Context, charID int64, floor, x, y, dir int) error {

@@ -13,6 +13,7 @@ type residentQuestFare struct {
 	offer         residentSupplyPurchase
 	cost          int
 	needsBagSpace bool
+	goldGap       *scriptShortfall
 }
 
 // Quote every missing feather before committing to the first purchase.
@@ -70,8 +71,19 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		if w.residentQuestFeatherCount(e, wanted) >= required[floor] {
 			continue
 		}
+		if w.holdHeroEntryFare(e, plan, wanted) {
+			return residentQuestFare{}, false
+		}
 		offer := w.residentFeatherOffer(e, e.floor, wanted, budget-quote.cost)
 		if offer.shop == nil {
+			// Sold here but not affordable: earning the fare becomes the
+			// quest's prerequisite goal instead of waiting (#683).
+			if full := w.residentFeatherOffer(e, e.floor, wanted, maxGold(e.char.Trans)); full.shop != nil {
+				// The spendable amount is clamped to zero. Rebuild the
+				// full target so reaching it actually covers the quote.
+				target := w.residentProtectedGold(e) + 500 + quote.cost + full.good.price
+				return residentQuestFare{cost: quote.cost + full.good.price, goldGap: &scriptShortfall{Kind: shortfallGold, Have: e.char.Gold, Need: target, Detail: plan.Title + "：羽毛与路费不足"}}, false
+			}
 			return residentQuestFare{}, false
 		}
 		if quote.offer.shop == nil {
@@ -85,7 +97,14 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		bag = max(bag, step.FreeBag)
 	}
 	if plan.ID == "hekisei-cave" && !e.eventNow(plan.Event) && featherRoute && step.Target.To == plan.StartFeather {
-		bag-- // The outbound feather is consumed before the quest giver needs two slots.
+		if w.hekiseiStackedFeather(e, plan.StartFeather) {
+			if w.freeBagSlots(e) < missing+bag {
+				// Do not trigger the spare-item disposal path for this new restriction.
+				return residentQuestFare{}, false
+			}
+		} else {
+			bag--
+		}
 	}
 	// The first Genou feather is used before any quest items are collected.
 	if plan.ID == "genou-cave" && (!e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) || featherRoute && step.Target.To == plan.StartFeather) {
@@ -153,6 +172,10 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		return true
 	}
 	quote, ok := w.residentQuestTravelQuote(e, plan)
+	if quote.goldGap != nil {
+		w.commitResidentGoldGap(e, plan.Title, quote.goldGap)
+		return false
+	}
 	if !ok && quote.needsBagSpace && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && (e.char.Trans > 0 || plan.ID == "genou-cave" && e.eventNow(plan.Event)) && e.floor == fishingVillage {
 		slot := w.residentSpareRiteSupply(e)
 		if slot < 0 {
@@ -194,6 +217,12 @@ func (w *World) stepResidentQuestTravel(e *entity, plan activities.Plan) bool {
 		w.face(e, shop)
 		if !w.shopBuyUnits(e, shop, good, 1, good.price, true) {
 			return false
+		}
+		if res := r.dispatchReceipt; res != nil && res.Bid.Quest == plan.ID && w.freightReceipt(e, res.Bid.Script) == res {
+			w.noteFreightPayment(e, res, good.price)
+		}
+		if plan.ID == "hero-island-entry" {
+			p.resident.rememberHeroFare(w.now().Add(20 * time.Minute))
 		}
 		w.recordAIProfile(p, "任务补给", fmt.Sprintf("为%s向%s买羽毛，实付 %d 石币", plan.Title, shop.name, good.price))
 		w.itemsChanged(e)

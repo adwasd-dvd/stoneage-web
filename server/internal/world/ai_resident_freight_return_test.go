@@ -1,0 +1,471 @@
+package world
+
+import (
+	"encoding/json"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+)
+
+func checkFreightFunding(t *testing.T, w *World, started, funded, queued, paid, resumed uint64) {
+	t.Helper()
+	want := residentFreightFundingStats{Started: started, SettledAtTarget: funded, Queued: queued, Paid: paid, ResumedAfterPayment: resumed}
+	if got := w.aiActors.workLedgerStats.FreightFunding; got != want {
+		t.Errorf("freight funding = %+v, want %+v", got, want)
+	}
+}
+
+func TestResidentFreightFundsFlight(t *testing.T) {
+	for _, mode := range []string{"complete", "experience", "expired", "manual"} {
+		t.Run(mode, func(t *testing.T) { testFreightFundsFlight(t, mode) })
+	}
+}
+func testFreightFundsFlight(t *testing.T, mode string) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		*now = time.Unix(saEra+3700, 0)
+		w.EnableResidentPacing()
+		w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
+		r := e.aiActor.resident
+		r.circuit = w.fishingResidentCircuit()
+		r.nextGearSupply = now.Add(time.Hour)
+		e.inv = &inventory{}
+		const initial = 7000
+		e.char.Gold, e.noenemy = initial, 1
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		item := activities.ContractItem{Name: "feather:3000", Count: 1}
+		offer := w.residentFeatherOffer(e, e.floor, item.Name, 100000)
+		price := offer.good.price
+		p.Title, p.Category, p.Floor = "飞往加加村", "任务", e.floor
+		p.Code = [][]string{{"useitem", item.Name}, {"delay", "30000"}, {"end"}}
+		p.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
+		w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: p, anchor: activities.Point{e.x, e.y}, trial: true}}}
+		var wantPurchases uint64
+		if mode == "experience" {
+			w.EnableExperienceScripts()
+			spec := experienceScriptSpec{Source: p.ID, SourceVersion: experienceSourceVersion(p),
+				Floor: e.floor, X: offer.shop.x, Y: offer.shop.y, Destination: 3000, Item: offer.good.def.ID, Price: price}
+			w.settleExperienceDraft(e, &residentScriptRun{script: p, experienceDraft: &experienceScriptDraft{
+				spec: spec, purchased: *now, life: e.char.ID, trans: e.char.Trans,
+			}})
+			wantPurchases = 1
+		}
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "script", Script: p.ID}
+		r.intent = residentIntent{Goal: "script", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+		if w.runResidentScoredAction(e, bid) {
+			t.Fatal("started without fare")
+		}
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		b := l.block("script:" + p.ID)
+		if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
+			t.Fatalf("missing freight bid: %+v intent=%s", b, r.intent.Goal)
+		}
+		if mode == "manual" {
+			w.startResidentScript(e, &residentFreightScript)
+			checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+			if r.script.freightParent != "" {
+				t.Fatal("manual freight inherited a pending order")
+			}
+			return
+		}
+		expired := false
+		start := *now
+		var changes []int
+		var funded, bought time.Duration
+		checked := false
+		for range 1800 {
+			old, floor := e.char.Gold, e.floor
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIActors(*now, true, true, false)
+			if mode == "expired" && checked && r.sharedAssist != nil && r.sharedAssist.care == careSupply && !expired {
+				r.intent.Until = *now
+				expired = true
+			}
+			if expired && r.sharedAssist == nil {
+				checkFreightFunding(t, w, 1, 1, 1, 0, 0)
+				if bought != 0 || e.char.Gold != 11336 || w.contractItemCount(e, item) != 0 {
+					t.Fatal("expired purchase charged")
+				}
+				return
+			}
+			if !checked && w.freightFundedResume(e, p) {
+				checked = true
+				until := r.nextScriptTrial
+				r.nextScriptTrial, l.Resume.gapTrial = *now, *now
+				if w.freightReceipt(e, p.ID) != nil {
+					t.Error("unrelated dispatch inherited script receipt")
+				}
+				r.dispatchReceipt = residentSelectedBid(r.intent).freightProof
+				if w.supplyResume(e, p) != nil || w.freightReceipt(e, p.ID) != l.Resume {
+					t.Error("cooldown changed receipt or authorization")
+				}
+				r.dispatchReceipt = nil
+				r.nextScriptTrial, l.Resume.gapTrial = until, until
+				other := *p
+				other.ID = "different"
+				if w.freightFundedResume(e, &other) {
+					t.Fatal("unrelated program")
+				}
+				r.nextScriptTrial = r.nextScriptTrial.Add(time.Second)
+				if w.freightFundedResume(e, p) {
+					t.Fatal("new cooldown")
+				}
+				r.nextScriptTrial = r.nextScriptTrial.Add(-time.Second)
+				deadline := l.Resume.Deadline
+				l.Resume.Deadline = *now
+				if w.freightFundedResume(e, p) {
+					t.Fatal("expired resume")
+				}
+				l.Resume.Deadline = deadline
+			}
+			if e.char.Gold < w.residentProtectedGold(e) {
+				t.Fatal("spent protected cash")
+			}
+			if e.char.Gold != old {
+				if old == 4648 && e.char.Gold == 8168 {
+					if e.char.Gold < b.NeedGold || r.script != nil {
+						t.Error("expected first receipt to cross the threshold and settle the script")
+					}
+					checkFreightFunding(t, w, 1, 1, 1, 0, 0)
+				}
+				changes = append(changes, e.char.Gold-old)
+				if funded == 0 && e.char.Gold >= price+w.residentProtectedGold(e) {
+					funded = now.Sub(start)
+				}
+				if old-e.char.Gold == price {
+					bought = now.Sub(start)
+					checkFreightFunding(t, w, 1, 1, 1, 1, 0)
+					if r.script != nil {
+						t.Error("source script already running at checkout")
+					}
+				}
+			}
+			if e.char.Gold != old || e.floor != floor {
+				t.Logf("%s floor=%d gold=%d delta=%d goal=%s cargo=%d reserve=%d", now.Sub(start), e.floor, e.char.Gold, e.char.Gold-old, e.aiActor.goal, r.freightAccount.Cargo, w.residentCashReserve(e))
+			}
+			if e.floor == 3000 {
+				break
+			}
+		}
+		t.Logf("funded=%s bought=%s flight/stop=%s changes=%v", funded, bought, now.Sub(start), changes)
+		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
+		if got := w.experienceUsage.Resident.Purchased; got != wantPurchases {
+			t.Errorf("experience purchases = %d, want %d", got, wantPurchases)
+		}
+		if (mode != "complete" && mode != "experience") || !checked || e.floor != 3000 || residentHasFreight(e) || r.freightAccount.Cargo != 0 || price != 7500 ||
+			!slices.Equal(changes, []int{-2000, -352, 3520, -352, 3520, -price}) ||
+			w.contractItemCount(e, item) != 0 || !historyHas(e, "脚本开始", p.Title) || w.aiActors.workLedgerStats.Resumed != 1 {
+			t.Errorf("expected a settled round trip and one funded flight: floor=%d gold=%d goal=%s resumed=%d", e.floor, e.char.Gold, e.aiActor.goal, w.aiActors.workLedgerStats.Resumed)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+// No injected income: the village controller delivers both loads before
+// funding the selected native quest and buying its Samugir feather.
+func TestResidentFreightFundsHeroEntry(t *testing.T) {
+	t.Run("held shell", func(t *testing.T) { testFreightHero(t, false, false) })
+	t.Run("earn shell", func(t *testing.T) { testFreightHero(t, true, false) })
+}
+func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t, false, true) }
+
+func testFreightHero(t *testing.T, earnShell, delayed bool) {
+	t.Helper()
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, _ := ledgerResident(t, w, "on")
+		*now = time.Unix(saEra+3700, 0)
+		w.EnableResidentPacing()
+		p := &residentHeroIslandEntryScript
+		const id = "hero-island-entry"
+		plan := activityPlanByID(t, id)
+		w.aiActors.scripts[residentFreightScript.ID] = &residentFreightScript
+		w.aiActors.scripts[p.ID] = p
+		w.aiActors.activityScripts = map[string]*activities.Script{id: p}
+		r := e.aiActor.resident
+		r.circuit = w.fishingResidentCircuit()
+		r.nextGearSupply = now.Add(time.Hour)
+		e.inv = &inventory{}
+		if !earnShell {
+			w.addItem(e.inv, w.newItem(game.Items[2414]))
+			e.setEventNow(2)
+		}
+		e.setEventDone(4) // otherwise the resident prioritizes the adult rite
+		e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 85, 10000
+		pet.HP = w.petMaxHP(pet)
+		if earnShell {
+			e.char.Hometown = 1
+			if e.eventNow(2) || w.hasItem(e, 2414) || !w.startResidentActivityScript(e, &residentHeroShellScript, "hero-shell") {
+				t.Error("shell start")
+				return
+			}
+			for i := 0; i < 500 && r.script != nil; i++ {
+				*now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepResidentScript(e)
+			}
+			if r.script != nil || !e.eventNow(2) || w.exBagEntries(e, 2414) != 1 || e.char.Gold != 7000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+				t.Errorf("shell floor=%d gold=%d event=%v shells=%d", e.floor, e.char.Gold, e.eventNow(2), w.exBagEntries(e, 2414))
+				return
+			}
+			*now = now.Add(4 * time.Minute)
+		}
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "quest", Quest: id, Script: p.ID}
+		r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+		w.runResidentScoredAction(e, bid)
+		if delayed {
+			rescue, rate := w.aiActors.residentRescue, w.Rules.EncounterRate
+			w.aiActors.residentRescue, w.Rules.EncounterRate = false, 0
+			w.observeResidentWorkLedger(e)
+			w.aiActors.residentRescue, w.Rules.EncounterRate = rescue, rate
+			*now = now.Add(residentBlockFillerGap - time.Second)
+			w.observeResidentWorkLedger(e)
+			if block := r.workLedger.block("script:" + p.ID); block == nil || !block.Fill || block.Filler != nil {
+				t.Errorf("expected initial search without an order and no early retry: %+v", block)
+				return
+			}
+			*now = now.Add(time.Second)
+		}
+		w.observeResidentWorkLedger(e)
+		l := r.workLedger
+		b := l.block("script:" + p.ID)
+		if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" {
+			t.Error("expected freight to fund the hero quest")
+			return
+		}
+		var changes []int
+		viaSamugir := false
+		for range 1800 {
+			old := e.char.Gold
+			*now = now.Add(time.Second)
+			e.stepTokens = 2
+			w.stepAIActors(*now, true, true, false)
+			if old != e.char.Gold {
+				changes = append(changes, e.char.Gold-old)
+			}
+			if (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) && l.Resume != nil {
+				t.Error("resumed during freight")
+				return
+			}
+			if e.floor == 1000 && e.char.Gold == 3692 {
+				viaSamugir = true
+			}
+			if e.floor == 500 && r.script == nil {
+				break
+			}
+		}
+		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
+		outcome := r.scriptExperience[p.ID]
+		if !viaSamugir || !w.nativeActivityComplete(e, plan) || r.script != nil || !outcome.Useful || outcome.InputValue <= 0 || l.Resume != nil {
+			t.Errorf("island via Samugir=%v floor=%d active=%t useful=%t cost=%d resume=%t", viaSamugir, e.floor, r.script != nil, outcome.Useful, outcome.InputValue, l.Resume != nil)
+		}
+		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 500 || e.char.Gold != 3692 || w.exBagEntries(e, 2414) != 1 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
+			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+
+	raw, err := json.Marshal(w.ResidentStatus(1))
+	var status struct {
+		Ledger struct {
+			Funding map[string]uint64 `json:"freight_funding"`
+		} `json:"work_ledger"`
+	}
+	if err != nil || json.Unmarshal(raw, &status) != nil || len(status.Ledger.Funding) != 5 {
+		t.Fatal("missing freight funding status")
+	}
+	for _, key := range []string{"started", "settled_at_target", "queued", "paid", "resumed_after_payment"} {
+		if status.Ledger.Funding[key] != 1 {
+			t.Errorf("%s was not counted once", key)
+		}
+	}
+}
+
+func TestResidentFreightFundingNotPersisted(t *testing.T) {
+	res := residentWorkResume{freightFunded: true, freightPaid: true, Key: "script:travel"}
+	raw, err := json.Marshal(res)
+	var restored residentWorkResume
+	if err != nil || json.Unmarshal(raw, &restored) != nil || restored.Key != res.Key || restored.freightPaid || restored.freightFunded {
+		t.Fatal("transient payment evidence crossed a restart")
+	}
+}
+
+func TestResidentFreightFundingReceipt(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		r.intent = residentIntent{Goal: "script", Until: *now, Ranking: &[13]residentBid{res.Bid}}
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.intent.Until = res.Deadline
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.intent.Ranking[0].freightProof = res
+		stale := *res
+		w.noteFreightPayment(e, &stale, 7500)
+		w.noteFreightPayment(e, res, 0)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		w.noteFreightPayment(e, res, 7500)
+		w.noteFreightPayment(e, res, 7500)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("no running script")
+		}
+		r.sharedAssist = &residentSharedAssist{id: p.ID, entity: e, task: &playerAssistTask{}}
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("detached executor")
+		}
+		e.assistTask = r.sharedAssist.task
+		if !w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("missed shared executor")
+		}
+		r.sharedAssist.closed = true
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("closed shared executor")
+		}
+		r.sharedAssist = nil
+		e.assistTask = nil
+		r.script = &residentScriptRun{entryID: "other"}
+		if w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("other program")
+		}
+		r.script.entryID = p.ID
+		if w.paidFreightScriptRunning(e, res, res.Deadline) {
+			t.Error("expired resume")
+		}
+		if !w.paidFreightScriptRunning(e, res, *now) {
+			t.Error("missing live receipt")
+		}
+	})
+}
+
+func TestResidentFreightFundingWalkIsNotExecution(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		l := r.workLedger
+		w.aiActors.activityScripts = map[string]*activities.Script{"walk": p}
+		bid := residentBid{Goal: "quest", Quest: "walk", Script: p.ID}
+		res := &residentWorkResume{freightFunded: true, Deadline: now.Add(time.Minute), Bid: bid, Key: "quest:walk"}
+		l.Resume = res
+		bid.fundedDispatch = res
+		bid.freightProof = res
+		r.intent = residentIntent{Goal: "quest", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		if w.freightReceipt(e, p.ID) != nil {
+			t.Error("fixed branch inherited dispatch from intent")
+		}
+		w.noteFreightPayment(e, res, 7500)
+		r.activity = activityQuest
+		w.observeResidentWorkLedger(e)
+		if l.Resume != nil {
+			t.Error("walk did not settle quest")
+		}
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+		if w.runResidentScoredAction(e, bid) {
+			t.Error("walk revived an invalidated order")
+		}
+		w.observeResidentWorkLedger(e)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingSharedDispatch(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		profile, e, p := sharedAssistResidentFixture(t, w)
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Error(err)
+			return
+		}
+		r := profile.resident
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "script", Script: p.ID}
+		res := &residentWorkResume{freightFunded: true, Deadline: w.now().Add(time.Minute), Bid: bid, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		bid.freightProof = res
+		r.intent = residentIntent{Goal: "script", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		w.noteFreightPayment(e, res, 7500)
+		if !w.runResidentScoredAction(e, bid) || r.sharedAssist == nil || e.assistTask != r.sharedAssist.task {
+			t.Error("shared dispatch failed")
+			return
+		}
+		w.observeResidentWorkLedger(e)
+		w.observeResidentWorkLedger(e)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 1)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingImmediateEnd(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		res := &residentWorkResume{freightFunded: true, freightPaid: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		w.startResidentScript(e, p)
+		w.stepResidentScript(e)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.dispatchReceipt = res
+		w.startResidentScript(e, p)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 1)
+		w.stepResidentScript(e)
+		r.dispatchReceipt = nil
+		checkFreightFunding(t, w, 0, 0, 0, 0, 1)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingSearchBounds(t *testing.T) {
+	now := time.Unix(saEra+3700, 0)
+	g := &residentEarnGoal{For: residentLedgerQuestTitle("shinku-cave"), Target: 8100, Until: now.Add(time.Hour)}
+	b := residentWorkBlock{Fill: true, Reason: residentBlockGold, earnQuest: "shinku-cave", NeedGold: g.Target, earnStartUntil: g.Until, fundSearches: 1, nextFundSearch: now}
+	if !b.searchDue(g, now) || b.searchDue(nil, now) || b.searchDue(g, g.Until) || b.searchDue(g, now.Add(-1)) {
+		t.Fatal("invalid savings window")
+	}
+	other := *g
+	other.For = residentLedgerQuestTitle("hero-island-entry")
+	if b.searchDue(&other, now) {
+		t.Fatal("replaced goal retried")
+	}
+	b.Filler = &residentWorkFiller{}
+	if b.searchDue(g, now) {
+		t.Fatal("rebooked an existing order")
+	}
+	b.Filler = nil
+	b.fundSearches = residentBlockFillerTries
+	if b.searchDue(g, now) {
+		t.Fatal("exceeded search budget")
+	}
+}

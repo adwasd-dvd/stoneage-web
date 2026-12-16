@@ -441,9 +441,16 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 		born += " · 新手礼物：" + strings.Join(gifts, "、")
 	}
 	history := appendAIMilestone(slices.Clone(retired.History), aiActorMilestone{At: now.Unix(), Kind: "新生涯", Text: born})
+	// The work ledger reviews the ended life before the wishes carry over (#615).
+	if ledger, lesson := w.reincarnateResidentWorkLedger(e, successor.disposition, fmt.Sprintf("%s:career:%d", p.key, generation), fresh.ID); ledger != nil {
+		successor.workLedger = ledger
+		if lesson != "" {
+			history = appendAIMilestone(history, aiActorMilestone{At: now.Unix(), Kind: "台账", Text: lesson})
+		}
+	}
 	next := aiActorSave{Character: fresh, Goal: "开始新生涯", History: history, PetCareInitialized: true,
 		Disposition: &successor.disposition, Livelihood: successor.livelihood, BehaviorScore: successor.behaviorScore,
-		BehaviorLedger: successor.ledger.clone()}
+		BehaviorLedger: successor.ledger.clone(), WorkLedger: successor.workLedger.clone()}
 	archiveJSON, err := json.Marshal(retired)
 	if err != nil {
 		return false
@@ -474,6 +481,11 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	p.retiring = true
 	w.removeAIActor(p)
 	p.retiring = false
+	// Only settle discarded attempts after the replacement succeeds.
+	// With the ledger off, the successor retains the previous ledger.
+	if w.residentLedgerMode() != residentLedgerOff {
+		w.aiActors.workLedgerStats.ResumeFailed += r.workLedger.pendingResumes()
+	}
 	p.char, p.resident, p.history, p.goal = fresh, successor, history, next.Goal
 	p.petCareInitialized = true
 	p.nextStep, p.pacedStep = now.Add(3*time.Second), time.Time{}

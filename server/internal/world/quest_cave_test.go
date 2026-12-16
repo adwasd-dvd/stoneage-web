@@ -1002,8 +1002,18 @@ func testDarkCaveBossAssistRoute(t *testing.T, activity string, program *activit
 }
 
 func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
+	t.Run("prepared", func(t *testing.T) { testDarkRoute(t, false, fishingVillage) })
+	t.Run("catch on route", func(t *testing.T) { testDarkRoute(t, true, fishingVillage) })
+	t.Run("Danna", func(t *testing.T) { testDarkRoute(t, true, 5106) })
+}
+
+func testDarkRoute(t *testing.T, chain bool, start int) {
 	w, db, game := setup(t)
-	c := newChar(t, db, "rebirth-cave-chain", fishingVillage, 54, 92)
+	x, y := 54, 92
+	if start == 5106 {
+		x, y = 20, 36
+	}
+	c := newChar(t, db, "rebirth-cave-chain", start, x, y)
 	c.Level, c.Points = 80, 0
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -1021,6 +1031,9 @@ func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 		for _, event := range transNeedEvents {
 			e.setEventDone(event)
 		}
+		if chain {
+			return
+		}
 		w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
 		entry := w.playerAssistRebirthEntry(e)
 		if entry.Reason != "" || entry.Rebirth == "" {
@@ -1031,8 +1044,44 @@ func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: confirmation, ConfirmTicket: true})
 	clock, now := w.now, w.now()
+	runUntilPause := func(limit int) {
+		w.Do(func() {
+			w.now = func() time.Time { return now }
+			defer func() { w.now = clock }()
+			e := w.players[id]
+			for range limit {
+				if e.assistTask == nil || e.assistTask.state != "running" || e.fight != nil {
+					break
+				}
+				now = now.Add(time.Second)
+				w.tickPlayerAssistTasks()
+			}
+		})
+	}
+	if chain {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: darkChainID, Action: "start", ConfirmTicket: true})
+		runUntilPause(3600)
+		exChar(w, id, func(e *entity) {
+			if e.floor != 32008 || e.assistTask == nil || e.assistTask.state != "paused" || !strings.Contains(e.assistTask.detail, "地守护兽") {
+				t.Errorf("expected capture handoff at floor 8, floor=%d task=%+v", e.floor, e.assistTask)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+		runUntilPause(2)
+		exChar(w, id, func(e *entity) {
+			if e.assistTask == nil || e.assistTask.state != "paused" {
+				t.Error("missing guardian skipped")
+			}
+			w.addPet(e, w.petFromEnemy(game.Battle.Enemies[1373]))
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	} else {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: residentRebirthScript.ID, Action: "start", ConfirmRebirth: confirmation, ConfirmTicket: true})
+	}
 	for _, bossFloor := range []int{32010, 32020} {
 		w.Do(func() {
 			w.now = func() time.Time { return now }
@@ -1059,17 +1108,29 @@ func TestPlayerRebirthChainsDarkCaveActivities(t *testing.T) {
 		cl.take()
 		npcEnemyWin(t, w, id, cl)
 	}
-	w.Do(func() {
-		w.now = func() time.Time { return now }
-		defer func() { w.now = clock }()
-		e := w.players[id]
-		for range 100 {
-			if e.assistTask == nil || e.assistTask.state != "running" {
-				break
+	runUntilPause(100)
+	if chain {
+		exChar(w, id, func(e *entity) {
+			if e.assistTask == nil || e.assistTask.reason != darkConsent || e.char.Trans != 0 {
+				t.Error("missing final approval")
+				return
 			}
-			now = now.Add(time.Second)
-			w.tickPlayerAssistTasks()
+			confirmation = e.assistTask.detail
+		})
+		if t.Failed() {
+			return
 		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmRebirth: "stale"})
+		runUntilPause(2)
+		exChar(w, id, func(e *entity) {
+			if e.char.Trans != 0 || e.assistTask == nil || e.assistTask.state != "paused" {
+				t.Error("stale approval accepted")
+			}
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmRebirth: confirmation})
+		runUntilPause(5)
+	}
+	exChar(w, id, func(e *entity) {
 		if e.assistTask != nil || e.char.Trans != 1 || e.char.Level != 1 || e.floor == spiritKingFloor {
 			t.Errorf("expected rebirth and village arrival, got floor=%d trans=%d level=%d", e.floor, e.char.Trans, e.char.Level)
 		}

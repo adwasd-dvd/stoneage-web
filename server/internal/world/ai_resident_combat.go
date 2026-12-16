@@ -182,16 +182,83 @@ func (w *World) selectResidentBrudePet(e, npc *entity) bool {
 	return true
 }
 
+func (w *World) soloGoldHunt(e *entity, room *battleRoom) bool {
+	if e.aiActor == nil || e.aiActor.owner != nil || e.aiActor.resident == nil || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
+		return false
+	}
+	run := e.aiActor.resident.script
+	return run != nil && run.entryID == goldCaptureScriptID && run.catch && run.catchLevel == 1 && run.catchNames == "斑尼迪克" &&
+		!run.battleChosen && run.patrolFloor == e.floor && room != nil && room.practiceArea != nil && !room.pvp && room.npc == nil && room.onEnd == nil &&
+		e.party == nil && len(room.members) <= 1 && w.game.Battle != nil &&
+		room.practiceArea == w.game.Battle.AreaAt(e.floor, run.patrolPoint[0], run.patrolPoint[1])
+}
+
+func (w *World) goldHuntTargetPresent(e *entity, enemies []*battle.Fighter) bool {
+	for _, foe := range enemies {
+		if foe.Alive() && foe.Enemy() && foe.Seed != nil && foe.Seed.TempNo == 812 && foe.Level == 1 && foe.Seed.Capture && w.canCapture(e, foe) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	room := ft.room
 	if room.npc != nil || room.onEnd != nil || room.pvp || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
 	}
+	r := e.aiActor.resident
+	if r.doctorOut != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return true
+	}
+	if r.doctorFirst != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return w.doctorFirstEnemy(e) < 0
+	}
+	if r.doctorTraining != nil && e.party == nil && len(room.members) == 1 && room.practiceArea != nil {
+		return !w.doctorAtCamp(e, room.practiceArea)
+	}
+	// A successful escape removes the actor from its party. Never impose
+	// the solo script default on another player's or resident's group.
+	if r.sharedAssist != nil || r.script != nil {
+		if e.party != nil || len(room.members) > 1 || room.practiceArea == nil {
+			return false
+		}
+		if shared := r.sharedAssist; shared != nil {
+			task := e.assistTask
+			if shared.entity != e || task == nil || task != shared.task || task.state != "running" {
+				return false
+			}
+			if task.ranch != nil {
+				return w.ranchEnemy(e) < 0
+			}
+			// Reserve the backpack for Abu supplies while searching for the doctor's baby.
+			if c := task.capture; c != nil && c.doctor && ft.b != nil {
+				if c.caught || !c.spot.matchesBattle(ft) {
+					return true
+				}
+				for _, f := range ft.b.F {
+					if f.Alive() && f.Enemy() && f.Level == 1 && f.Seed != nil && f.Seed.Capture && f.Seed.TempNo == c.spot.temp && w.canCapture(e, f) {
+						return false
+					}
+				}
+				return true
+			}
+			_, training := w.playerAssistWildPolicy(e, room.practiceArea)
+			return task.travelEncounter(room.practiceArea, training)
+		}
+	}
+	// The resident is here to catch the named Lv.1, not to train.
+	if w.soloGoldHunt(e, room) && ft.b != nil {
+		return !w.goldHuntTargetPresent(e, ft.b.F[:])
+	}
 	if strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") && w.residentSeeksRebirthGuardian(e) ||
 		strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
 		return true
 	}
-	r := e.aiActor.resident
+	if r.script != nil && r.script.arrival != nil && r.script.isPatrolEncounter(room.practiceArea) {
+		// The route's escape setting ends at the destination.
+		return false
+	}
 	if practice := r.training.fordePractice; practice != nil && room.practiceArea != nil {
 		return practice.walkingBack || e.floor != practice.door.exitFloor || room.practiceArea.Index != practice.encounter
 	}
@@ -205,15 +272,34 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 		return true
 	}
 	if run := r.script; run != nil {
-		if !run.escapeEncounters {
+		if !run.escapeEncounters || run.isPatrolEncounter(room.practiceArea) {
 			return false
+		}
+		if run.script != nil && run.pc >= 0 && run.pc < len(run.script.Code) {
+			switch scriptArg(run.script.Code[run.pc], 0) {
+			case "encounter", "waitbattle":
+				return false
+			}
+		}
+		if run.entryID == residentCaptureScript.ID {
+			target := w.game.Battle.AreaAt(run.entryFloor, run.huntAnchor.x, run.huntAnchor.y)
+			return target == nil || e.floor != run.entryFloor || target.Index != room.practiceArea.Index
+		}
+		if run.catch && run.catchNames != "" && run.catchNames != "0" && ft.b != nil {
+			names := strings.Split(run.catchNames, "|")
+			for _, foe := range ft.b.F {
+				if foe.Alive() && foe.Enemy() && foe.Seed != nil && foe.Seed.Capture &&
+					(run.catchLevel <= 0 || foe.Level == run.catchLevel) && slices.Contains(names, foe.Name) && w.canCapture(e, foe) {
+					return false
+				}
+			}
 		}
 		for _, plan := range residentActivities {
 			if plan.ID == run.activityID {
 				return !w.nativeActivityNeedsEncounter(e, plan, room.practiceArea)
 			}
 		}
-		return !run.isPatrolEncounter(room.practiceArea)
+		return true
 	}
 	if r.returning && e.party == nil && room.practiceArea != nil &&
 		w.residentRecentTrainingDanger(e, r.training.known[room.practiceArea.Index]) {

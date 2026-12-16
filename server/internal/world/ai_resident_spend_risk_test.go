@@ -49,8 +49,9 @@ func TestResidentScoreTrendSplitsTheLastDay(t *testing.T) {
 // spendRiskFixture ranks n residents: profile i has a balance of 500+10i.
 // Profile 0 lost 20 to the stall charge in the last day and earned nothing.
 func spendRiskFixture(t *testing.T, n int) (*World, []*aiActorProfile, *time.Time) {
-	w, profiles, now := eliminationFixture(t, n)
-	w.Do(func() {
+	// Block background decisions in the same world command that creates the
+	// actors. A tick before the score setup used to arm the spend cooldown.
+	return initEliminationFixture(t, n, func(w *World, profiles []*aiActorProfile, now time.Time) {
 		w.aiActors.nextTick = now.Add(time.Hour) // no background steps
 		for i, p := range profiles {
 			b := newResidentScoreBook(now.Add(-48*time.Hour), 20, 0, 0)
@@ -63,7 +64,16 @@ func spendRiskFixture(t *testing.T, n int) (*World, []*aiActorProfile, *time.Tim
 		b.book(now.Add(-time.Hour), scoreStall, -10)
 		b.Points = 0
 	})
-	return w, profiles, now
+}
+
+func TestResidentSpendFixtureFirstTick(t *testing.T) {
+	w, profiles, now := spendRiskFixture(t, 8)
+	w.Do(func() {
+		w.tickAIActors()
+		if now.Before(profiles[0].resident.nextBehaviorSpend) || w.aiActors.spendFunnel.Considered.Total != 0 {
+			t.Error("background decision before the spend test")
+		}
+	})
 }
 
 func TestResidentSpendRiskRanksAndTriggers(t *testing.T) {
@@ -144,7 +154,7 @@ func TestResidentSpendBudgetLoosensOneStepUnderRankRisk(t *testing.T) {
 		for _, c := range []struct {
 			disposition  int
 			plain, loose float64
-		}{{0, 25, 50}, {1, 25, 50}, {2, 50, 100}, {3, 500, 500}, {4, 500, 500}} {
+		}{{0, 30, 50}, {1, 30, 50}, {2, 50, 100}, {3, 500, 500}, {4, 500, 500}} { // 5% of 500 is 25, raised to the 30-point floor (#531)
 			r.disposition.Risk = c.disposition
 			plain, _ := w.residentSpendBudgetFor(e, residentSpendRisk{})
 			loose, temper := w.residentSpendBudgetFor(e, risk)
@@ -206,7 +216,8 @@ func TestResidentSpendRuleFixesTheShortfallUnderRankRisk(t *testing.T) {
 			t.Fatalf("funnel after a rule exchange: %+v", f)
 		}
 		last := r.ledger.Entries[len(r.ledger.Entries)-1]
-		if last.Kind != "item" || last.ID != placeholderExperienceItem || last.Decider != "规则" || !strings.Contains(last.Trigger, "排名靠后") {
+		if power, _ := residentExperienceItem(w.game.Items[last.ID]); last.Kind != "item" || power <= 0 || last.Price > 50 ||
+			last.Decider != "规则" || !strings.Contains(last.Trigger, "排名靠后") {
 			t.Fatalf("stalled earning is fixed by an experience item within the loosened budget: %+v", last)
 		}
 		// With experience items already held there is no direct fix: no exchange.
@@ -335,7 +346,7 @@ func TestResidentSpendRuleRunsWhenTheModelHasNoCall(t *testing.T) {
 		f := w.aiActors.spendFunnel
 		last := p.resident.ledger.Entries
 		if f.ModelBusy != 1 || f.AskedModel != 0 || f.Fallback != 1 || f.Exchanged != 1 || len(last) != 1 ||
-			last[0].ID != placeholderExperienceItem || last[0].Decider != "规则" || last[0].Price > 50 {
+			!residentExperienceKind(w.game.Items[last[0].ID]) || last[0].Decider != "规则" || last[0].Price > 50 {
 			t.Fatalf("a full pool runs the rule within the loosened budget: %+v %+v", f, last)
 		}
 		// No direct fit: nothing is spent.

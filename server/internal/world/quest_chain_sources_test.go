@@ -4,13 +4,16 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -406,4 +409,204 @@ func TestQuestChainHarleyLetter(t *testing.T) {
 	wantItems(t, w, id, "咍罗山的医生", map[int]int{1982: 1, 1983: 0, 1984: 1})
 	talkThrough(w, cl, id, harley)
 	wantItems(t, w, id, "哈尔利 reward", map[int]int{1982: 0, 1984: 0, 1985: 1})
+}
+
+func TestQuestChainCrystalEncounters(t *testing.T) {
+	w, _ := setupQuestChains(t)
+	for i := range 4 {
+		area := w.game.Battle.AreaAt(30022+i, 10, 10)
+		if area == nil || area.Index != 1086+i {
+			t.Fatalf("missing crystal area on %d", 30022+i)
+		}
+		for _, hasAmber := range []bool{false, true} {
+			who := battle.EncounterCharacter{HasItem: func(id int) bool { return hasAmber && id == 3900 }}
+			rng := rand.New(rand.NewPCG(542, 1))
+			found := false
+			for range 32 {
+				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, who) {
+					if spec.Enemy.ID == 2548+i {
+						found = true
+					}
+				}
+			}
+			if found != hasAmber {
+				t.Errorf("area %d with item 3900=%t: crystal enemy present=%t", area.Index, hasAmber, found)
+			}
+		}
+	}
+}
+
+func TestQuestChainAlchemyPill(t *testing.T) {
+	w, db := setupQuestChains(t)
+	refiner := npcAt(t, w, 1997, 17, 25, "药丸提炼师")
+	c, cl := besideNPC(t, w, db, "pill", refiner)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) { e.char.Level, e.char.Gold = 30, 1000 })
+	giveItem(w, id, 1586)
+	itemChange(t, w, cl, id, refiner, 2)
+	wantItems(t, w, id, "missing algae", map[int]int{1586: 1, 1571: 0, 1551: 0})
+	exChar(w, id, func(e *entity) {
+		if e.char.Gold != 1000 {
+			t.Errorf("charged without algae: %d", e.char.Gold)
+		}
+		// Exercise the encounter, drop roll and bag delivery without playing combat.
+		area := w.game.Battle.AreaAt(20801, 34, 61)
+		if area == nil {
+			t.Error("missing algae area")
+			return
+		}
+		rng := rand.New(rand.NewPCG(542, 2))
+		for range 1024 {
+			for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+				if spec.Enemy.ID != 540 {
+					continue
+				}
+				f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+				if slices.Contains(f.Drops, 1571) {
+					w.giveDrops(e, f.Drops, area)
+					return
+				}
+			}
+		}
+		t.Error("enemy 540 never dropped algae")
+	})
+	wantItems(t, w, id, "algae drop", map[int]int{1586: 1, 1571: 1, 1551: 0})
+	itemChange(t, w, cl, id, refiner, 2)
+	wantItems(t, w, id, "level two pill", map[int]int{1586: 0, 1571: 0, 1551: 1})
+	exChar(w, id, func(e *entity) {
+		if e.char.Gold != 0 {
+			t.Errorf("remaining gold: %d", e.char.Gold)
+		}
+	})
+}
+
+func TestQuestChainCrystalDelivery(t *testing.T) {
+	// spirit30026_11_14.arg deletes 19304 on delivery but does not require it.
+	t.Run("without_19304", func(t *testing.T) { checkCrystalDelivery(t, 0) })
+	t.Run("with_19304", func(t *testing.T) { checkCrystalDelivery(t, 1) })
+}
+
+func checkCrystalDelivery(t *testing.T, optionalCount int) {
+	t.Helper()
+	w, db := setupQuestChains(t)
+	pillar := findNPC(t, w, "ExChangeMan", "spirit30026_11_14.arg")
+	c, cl := besideNPC(t, w, db, "crystal", pillar)
+	id := int(c.ID)
+	exChar(w, id, func(e *entity) {
+		e.char.Level = 80
+		e.setEventDone(178)
+	})
+	giveItem(w, id, 19292)
+	giveItem(w, id, 3900)
+	if optionalCount == 1 {
+		giveItem(w, id, 19304)
+	}
+	// Select a drop-bearing enemy per area and resolve combat without travel.
+	for i := range 4 {
+		if i == 3 {
+			wantItems(t, w, id, "before incomplete delivery", map[int]int{19304: optionalCount})
+			msgs := talkThrough(w, cl, id, pillar)
+			if win, ok := find[*proto.NpcWindow](msgs); !ok || !strings.Contains(win.Text, "还需要集满") {
+				t.Fatal("missing incomplete crystal response")
+			}
+			wantItems(t, w, id, "missing yellow crystal", map[int]int{19292: 1, 3900: 1, 19304: optionalCount, 19305: 1, 19306: 1, 19307: 1, 19308: 0})
+			exChar(w, id, func(e *entity) {
+				if !e.eventDone(178) || e.eventDone(180) {
+					t.Error("incomplete crystals advanced the quest")
+				}
+				if e.pets.freeCount() != PetSlots {
+					t.Error("incomplete crystals awarded a pet")
+				}
+			})
+		}
+		area := w.game.Battle.AreaAt(30022+i, 10, 10)
+		if area == nil {
+			t.Fatalf("missing crystal area on %d", 30022+i)
+		}
+		exChar(w, id, func(e *entity) {
+			rng := rand.New(rand.NewPCG(542, uint64(i+3)))
+			for range 1024 {
+				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+					if spec.Enemy.ID != 2548+i {
+						continue
+					}
+					f := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+					if slices.Contains(f.Drops, 19305+i) {
+						b := battle.New(rng)
+						player := w.playerFighter(e, 0)
+						player.Atk, player.Quick = 10000, 1000
+						player.HP, player.MaxHP = 10000, 10000
+						b.Add(player)
+						b.Add(f)
+						for turn := 0; turn < 10 && f.HP > 0; turn++ {
+							b.Resolve(map[int]battle.Command{player.Slot: {Kind: battle.Attack, Target: f.Slot}})
+						}
+						if f.HP > 0 || f.KilledBy != player.Slot || !slices.Contains(player.Loot, 19305+i) {
+							t.Errorf("enemy %d: hp=%d killer=%d loot=%v", spec.Enemy.ID, f.HP, f.KilledBy, player.Loot)
+							return
+						}
+						over, winner := b.Over()
+						if !over || winner != 0 {
+							t.Errorf("crystal fight not won: over=%t winner=%d", over, winner)
+							return
+						}
+						room := &battleRoom{b: b, members: []*entity{e}, practiceArea: area}
+						e.fight = &fight{room: room, b: b, slot: player.Slot, pet: -1}
+						if result := w.endMember(e, winner); result != "win" || e.fight != nil {
+							t.Errorf("crystal fight settlement: result=%q active=%t", result, e.fight != nil)
+						}
+						return
+					}
+				}
+			}
+			t.Errorf("no crystal drop in area %d", area.Index)
+		})
+		wantItems(t, w, id, "crystal drop", map[int]int{19305 + i: 1})
+	}
+	wantItems(t, w, id, "before complete delivery", map[int]int{19304: optionalCount})
+	// Keep the direct delivery case and exercise a retry with all seven items.
+	var occupied [PetSlots]*Pet
+	if optionalCount == 1 {
+		exChar(w, id, func(e *entity) {
+			for i := range occupied {
+				occupied[i] = &Pet{Name: "占位"}
+			}
+			e.pets.Pets = occupied
+		})
+		msgs := talkThrough(w, cl, id, pillar)
+		if !slices.ContainsFunc(msgs, func(msg proto.Message) bool {
+			win, ok := msg.(*proto.NpcWindow)
+			return ok && strings.Contains(win.Text, "宠物已满")
+		}) {
+			t.Fatal("missing full pet roster response")
+		}
+		wantItems(t, w, id, "full pet roster", map[int]int{19292: 1, 3900: 1, 19304: 1, 19305: 1, 19306: 1, 19307: 1, 19308: 1})
+		exChar(w, id, func(e *entity) {
+			if !e.eventDone(178) || e.eventDone(180) || e.pets.Pets != occupied {
+				t.Error("full roster changed quest flags or pets")
+			}
+			e.pets.Pets[0] = nil
+		})
+	}
+	for visit := range 2 {
+		talkThrough(w, cl, id, pillar)
+		wantItems(t, w, id, "crystal delivery", map[int]int{19292: 0, 3900: 0, 19304: 0, 19305: 0, 19306: 0, 19307: 0, 19308: 0})
+		exChar(w, id, func(e *entity) {
+			if e.eventDone(178) || !e.eventDone(180) {
+				t.Errorf("visit %d: wrong crystal quest flags", visit+1)
+			}
+			if optionalCount == 1 && visit == 0 {
+				// Leave space on the next visit so capacity cannot mask a duplicate.
+				for i := 1; i < PetSlots; i++ {
+					if e.pets.Pets[i] != occupied[i] {
+						t.Errorf("delivery replaced pet in slot %d", i)
+					}
+					e.pets.Pets[i] = nil
+				}
+			}
+			if pet := e.pets.Pets[0]; pet == nil || pet.EnemyID != 2547 || e.pets.freeCount() != PetSlots-1 {
+				t.Errorf("visit %d: expected exactly one spirit from enemy 2547", visit+1)
+			}
+		})
+	}
 }

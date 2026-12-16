@@ -14,10 +14,41 @@ import (
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
-var clientModuleURL = regexp.MustCompile(`(main\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|assist\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
+//go:embed client_compat/necklace.js
+var clientNecklace []byte
+
+//go:embed client_compat/lazy_assets.js
+var lazyAssets []byte
+
+var clientModuleURL = regexp.MustCompile(`(main\.js|assets\.js|renderer\.js|pets\.js|petshop\.js|family\.js|items\.js|menus\.js|field\.js|fieldpanel\.js|field-upstream\.js|profession_battle\.js|battle\.js|aismart\.js|aisetting\.js|assist\.js|assist_help\.js|assist\.css|battle_recovery\.js)(\?v=[A-Za-z0-9]+)?(["'])`)
 
 // Keep the shipped client assets intact and serve the field compatibility changes from the server.
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
+	// On the metered tunnel use the shipped client's on-demand image and
+	// animation chunks. Leave custom asset roots and other hosts on the bulk index.
+	assets := patchClientScript(client, "dist/assets.js",
+		`try { await this.loadIndex(progress); }`, `this.lazy = this.root === "/assets/" && location.hostname.endsWith(".cpolar.cn") &&
+      new URLSearchParams(location.search).get("index") !== "full";
+    if (this.lazy) { this.queue = new AssetQueue(); return; }
+    try { await this.loadIndex(progress); }`,
+		"fetch(`${this.root}images/${String(c).padStart(4, \"0\")}.json`).then((r) => r.json())",
+		"loadAssetJSON(this, `${this.root}images/${String(c).padStart(4, \"0\")}.json`, c)",
+		"fetch(`${this.root}anim/${id}.json`).then((r) => r.json())",
+		"loadAssetJSON(this, `${this.root}anim/${id}.json`)",
+		`if (chunk === null) return null;`, `if (chunk === null) {
+      if (this.mapPriority != null) this.queue.promote(c, this.mapPriority);
+      return null;
+    }`,
+		`if (s) { s.used = this.frameNo;`, `if (s) {
+      if (!s.tex && this.mapPriority != null) this.queue.promote(key, this.mapPriority);
+      s.used = this.frameNo;`,
+		`this.load(this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then`, `this.load(loadAtlas(this, set, page, key).then`)
+	if assets != nil {
+		assets = append(assets, lazyAssets...)
+	}
+	renderer := patchClientScript(client, "dist/renderer.js",
+		`async loadTexture(url        , indexed         )`, `async loadTexture(url, indexed, signal)`,
+		`const res = await fetch(url);`, `const res = await fetch(url, {signal});`)
 	main := patchClientScript(client, "dist/main.js",
 		`  enterGame(id) {
     if (!app.net) return;
@@ -109,6 +140,101 @@ function saProgress(now) {
   openPetMenu(now, pet) {
     this.petMenuAt = now;
     const s = pet.info.skills.find((x) => x.slot === this.petSkill);`)
+	// Backport BattleScreen.myPet to the shipped client. Leave the pet roster intact.
+	if !bytes.Contains(battle, []byte(`info.skills.some(s => s.name === "浴血狂袭")`)) {
+		battle = replaceClientScript(battle, `    return { a, info };`, `    if (a.hp > a.f.maxHp / 2 && info.skills.some(s => s.name === "浴血狂袭")) {
+      const skills = info.skills.map(s => s.name === "浴血狂袭" ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
+      return { a, info: { ...info, skills } };
+    }
+    return { a, info };`)
+	}
+	// Source builds already have the three pages. Only adapt the old ten-row menu.
+	if bytes.Contains(battle, []byte("list.slice(0, 10).forEach((it, i) => {")) {
+		battle = replaceClientScript(battle,
+			`import { battleItems }`, `import { battleItems, EQUIP_SLOTS }`,
+			`itemMenu = false;      // 道具选单（BattleButtonItem）`, `itemMenu = false;      // 道具选单（BattleButtonItem）
+  itemPage = 0;`,
+			`    const list = battleItems(this.host.inventory());`, `    const first = EQUIP_SLOTS + this.itemPage * 15;
+    const list = battleItems(this.host.inventory()).filter(it => it.slot >= first && it.slot < first + 15);`,
+			`    ui.text(x + 20, y + 16, "使用道具：", FONT.YELLOW);
+    if (list.length === 0) ui.text(x + 20, y + 44, "没有可以使用的道具。", FONT.WHITE);
+    list.slice(0, 10).forEach((it, i) => {`, `    ui.text(x + 20, y + 16, "使用道具", FONT.YELLOW);
+    for (let page = 0; page < 3; page++) {
+      const active = page === this.itemPage;
+      if (ui.text(x + 92 + page * 51, y + 16, "第" + (page + 1) + "页", active ? FONT.AQUA : FONT.WHITE, "bitem-page-" + page)) {
+        this.itemPage = page;
+      }
+    }
+    if (list.length === 0) ui.text(x + 20, y + 44, "本页没有可用的道具。", FONT.WHITE);
+    list.forEach((it, i) => {`,
+			`    if (this.itemMenu) this.itemList();`, `    else if (this.itemMenu) this.itemList();`)
+	}
+
+	// v0.2.3 predates the manual item level gates in menu.cpp and battlemenu.cpp.
+	items, _ := fs.ReadFile(client, "dist/items.js")
+	if bytes.Contains(items, []byte(`if (it.field === 1) return;`)) {
+		items = replaceClientScript(items, `if (it.field === 1) return;`, `if (it.field === 1 || (this.host.trans() === 0 && this.host.level() < it.level)) return;`)
+	}
+	// Keep v0.2.3 in step with items.ts when 664 is the battle-only AttackCrazed.
+	if bytes.Contains(items, []byte(`const kind = MIX_SKILL[sk.id];`)) {
+		if patched := replaceClientScript(items,
+			`const ITEM_FLAG`, `function mixKind(skill) {
+  const kind = MIX_SKILL[skill.id];
+  // 8.5 also uses 664 for repair. In this pack it is a battle attack.
+  if (kind === MIX.FIX && (skill.field === 1 || (skill.func && skill.func !== "PETSKILL_Fixitem"))) return undefined;
+  return kind;
+}
+
+const ITEM_FLAG`,
+			`ids.includes(s.id)`, `ids.includes(s.id) && mixKind(s) !== undefined`,
+			`const kind = MIX_SKILL[sk.id];`, `const kind = mixKind(sk);`); patched != nil {
+			items = patched
+		}
+	}
+	// In this world ItemUse on the angel necklace opens the mission action.
+	if !bytes.Contains(items, []byte(`    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";`)) {
+		items = bytes.Replace(items, []byte(`    else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";`), []byte(`    else if (it.id === 2884) ui.bottomLine = it.slot < EQUIP_SLOTS ? "双击卸下信物。" : "双击使用信物，拖到饰品栏装备。";
+    else if (it.equip >= 0 || it.usable) ui.bottomLine = it.usable ? "双击使用。" : "双击装备，也可以拖到装备栏。";`), 1)
+	}
+	if bytes.Contains(battle, []byte(`if (ui.text(x + 20, y + 44 + i * 22, label, FONT.WHITE,`)) {
+		updatedMain := replaceClientScript(main, `        myAtk: () => selfStatus?.atk ?? 10,`, `        itemLevel: () => selfStatus?.trans ? Infinity : selfStatus?.level ?? 1,
+        myAtk: () => selfStatus?.atk ?? 10,`)
+		updatedBattle := replaceClientScript(battle,
+			`if (ui.text(x + 20, y + 44 + i * 22, label, FONT.WHITE,`, `const locked = it.level > this.host.itemLevel();
+      if (ui.text(x + 20, y + 44 + i * 22, label, locked ? FONT.RED : FONT.WHITE,`,
+			`        this.itemMenu = false; this.lastButton`, `        if (locked) return;
+        this.itemMenu = false; this.lastButton`)
+		if updatedMain != nil && updatedBattle != nil {
+			main, battle = updatedMain, updatedBattle
+		}
+	}
+
+	// Expose equipment only together with the matching BN replay handler.
+	if bytes.Contains(items, []byte(`i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2`)) {
+		withEquipment := replaceClientScript(battle,
+			`it.slot >= first && it.slot < first + 15);`, `it.slot >= first && it.slot < first + 15 && !(this.pvp && this.itemPage > 0 && it.equip >= 0));`,
+			`const label = it.pile > 1 ?`, `const label = it.equip >= 0 ? "装备 " + it.name : it.pile > 1 ?`,
+			`      case "vary":`, `      case "equip":
+        // BN changes the appearance when this action plays, including in replays.
+        steps.push(this.waitStep(350, (now) => {
+          if (!e.equipment) return;
+          this.showSkill("装备 " + e.skill, now);
+          a.f.sprite = e.sprite;
+          a.f.fallSprite = e.equipment.fallSprite ?? 0;
+          a.f.ranged = !!e.equipment.ranged;
+          a.f.maxHp = e.maxHp;
+          a.f.maxMp = e.equipment.maxMp ?? 0;
+          a.hp = e.hp;
+          a.mp = e.actorMp;
+        }));
+        break;
+      case "vary":`)
+		if withEquipment != nil {
+			battle = withEquipment
+			items = bytes.Replace(items, []byte(`i.slot >= EQUIP_SLOTS && i.usable && i.field !== 2`), []byte(`i.slot >= EQUIP_SLOTS && (i.usable || i.equip >= 0) && i.field !== 2`), 1)
+		}
+	}
+
 	smart := patchClientScript(client, "dist/aismart.js",
 		`  if (!meF || meF.hp <= 0) { out.kind = "skip"; return out; }`,
 		`  if (!meF) { out.kind = "skip"; return out; }
@@ -125,6 +251,37 @@ function saProgress(now) {
 	main = patchBattleDone(main)
 	main, battle, smart = patchFieldAssist(main, battle, smart)
 	battle = patchQuickReplay(battle)
+	// v0.2.3 sends one fighter instead of the row for pet targets 8 and 11.
+	aiSetting, _ := fs.ReadFile(client, "dist/aisetting.js")
+	if !bytes.Contains(battle, []byte(`this.chooseTarget(M_ONE_ROW,`)) {
+		rowBattle := replaceClientScript(battle, `    const ui = this.host.ui, me = this.me, pet = me + 5;`, `    if (type === 8 || type === 11) {
+      this.chooseTarget(M_ONE_ROW, false, (row) => this.sendPet(this.petSkill, row), () => {
+        this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+      });
+      return;
+    }
+    const ui = this.host.ui, me = this.me, pet = me + 5;`)
+		rowSmart := replaceClientScript(smart, `    case 6: return single(false, true);`, `    case 6: return single(false, true);
+    case 8: case 11: {
+      const slot = single(true, true);
+      return slot < 0 ? -1 : [26, 25, 23, 24][Math.floor(slot / 5)];
+    }`)
+		rowSetting := replaceClientScript(aiSetting, `    case 6: return ["auto", "owner", "enemy"];`, `    case 6: return ["auto", "owner", "enemy"];
+    case 8: case 11: return ["enemy", "owner", "self"];`)
+		if rowBattle != nil && rowSmart != nil && rowSetting != nil {
+			battle, smart, aiSetting = rowBattle, rowSmart, rowSetting
+		}
+	}
+	// v0.2.3 passes a single slot even for whole-side Combined spells.
+	if combined := replaceClientScript(battle, `    else if (this.petSelecting && skill) this.petTarget(skill.target);`, `    else if (this.petSelecting && skill) {
+      if (skill.func === "PETSKILL_Combined" && [T_ALLMYSIDE, T_ALLOTHERSIDE, T_ALL].includes(skill.target)) {
+        this.chooseTarget(skill.target, false, (to) => this.sendPet(this.petSkill, to), () => {
+          this.petSkill = -1; this.petSelecting = false; this.petWnd = true;
+        });
+      } else this.petTarget(skill.target);
+    }`); combined != nil {
+		battle = combined
+	}
 	menus := patchClientScript(client, "dist/menus.js",
 		`"    战斗设定  ", "sys-ai")) { this.systemOpen = false; this.ai.show(this.host.status?.name ?? ""); }`,
 		`"    辅助设置  ", "sys-ai")) { this.systemOpen = false; this.host.assistSettings(); }`,
@@ -149,13 +306,27 @@ export function saveSettings() {`,
 		battle = capture
 	}
 	main = patchBattleSelectMenus(main)
+	main, items = patchNecklace(main, items)
+	family := patchClientScript(client, "dist/family.js",
+		`400: "卡鲁它那"`, `400: "卡鲁它那", 700: "伊甸", 708: "塔耳塔", 702: "尼克斯", 705: "弗烈顿", 704: "亚伊欧", 7600: "瑞尔亚斯"`,
+		`W = 5, H = 7, x = this.x0(W), y = this.y0(H);
+    ui.window(x, y, W, H, "fm-points")`, `W = 6, H = 8, x = this.x0(W), y = this.y0(H);
+    ui.window(x, y, W, H, "fm-points")`,
+		`this.lines.slice(0, 4).forEach`, `this.lines.slice(0, 10).forEach`,
+	)
+	family, menus = patchFamilyBank(family, menus)
+	family = patchFamilySchedule(family)
+	main, menus, pets := patchPetWindow(client, main, menus)
+	// Match the canned skill return button when closing the slot picker with Escape.
+	petshop, _ := fs.ReadFile(client, "dist/petshop.js")
+	petshop = bytes.Replace(petshop, []byte(`if (esc) { this.close(); return; }`), []byte(`if (esc) { if (this.canned) send("-1"); this.close(); return; }`), 1)
 	index, _ := fs.ReadFile(client, "index.html")
 	if bytes.Contains(main, []byte("import { FieldAssist }")) {
 		index = bytes.Replace(index, []byte("</head>"),
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, panel, menus, clientFieldFix, battle, smart, clientAssistJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, assets, renderer, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -163,13 +334,21 @@ export function saveSettings() {`,
 		return clientModuleURL.ReplaceAll(body, []byte("${1}?v="+version+"${3}"))
 	}
 	scripts := map[string][]byte{
+		"/dist/renderer.js":          renderer,
+		"/dist/assets.js":            assets,
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
+		"/dist/items.js":             stamp(items),
+		"/dist/petshop.js":           stamp(petshop),
+		"/dist/pets.js":              stamp(pets),
 		"/dist/menus.js":             stamp(menus),
+		"/dist/family.js":            stamp(family),
 		"/dist/fieldpanel.js":        stamp(panel),
 		"/dist/battle.js":            stamp(battle),
 		"/dist/aismart.js":           stamp(smart),
-		"/dist/assist.js":            clientAssistJS,
+		"/dist/aisetting.js":         stamp(aiSetting),
+		"/dist/assist.js":            stamp(clientAssistJS),
+		"/dist/assist_help.js":       clientAssistHelpJS,
 		"/dist/battle_recovery.js":   clientBattleRecovery,
 		"/dist/profession_battle.js": clientProfessionBattle,
 	}
@@ -243,4 +422,62 @@ func patchBattleDone(main []byte) []byte {
 		return hello
 	}
 	return patched
+}
+
+// #623 moved pet management to the assist panel. The older shipped bundle
+// still requests the retired depot list on every Ctrl+P. Update the three
+// modules together so a different build never loses a host callback it uses.
+func patchPetWindow(client fs.FS, main, menus []byte) ([]byte, []byte, []byte) {
+	pets, _ := fs.ReadFile(client, "dist/pets.js")
+	if !bytes.Contains(pets, []byte("this.host.requestDepot();")) {
+		return main, menus, pets
+	}
+	updatedPets := replaceClientScript(pets,
+		`this.manage = new PetManage(host);`, "",
+		`this.host.requestDepot();`, "",
+		`this.ext.x = 540;`, `this.ext.x = 280;`,
+		`this.manage.frame(rects);`, "")
+	updatedMenus := replaceClientScript(menus,
+		`      autoSwap: (s, a) => host.petAutoSwap(s, a), depot: () => host.depot(), requestDepot: () => host.petDepotReq(),
+      notice: (t) => host.chat(t, FONT.YELLOW),`, "")
+	updatedMain := replaceClientScript(main,
+		`    c.on("PetDepot", (m) => { petDepot = m.pets ?? []; });`, "",
+		`    petAutoSwap: (slot, allow) => app.net?.send({ t: "PetAutoSwap", slot, allow }),
+    petDepotReq: () => { petDepot = null; app.net?.send({ t: "PetDepotReq" }); }, // 换角色后不留上一个角色的仓库
+    depot: () => petDepot,`, "")
+	if updatedPets == nil || updatedMenus == nil || updatedMain == nil {
+		return main, menus, pets
+	}
+	updatedPets = regexp.MustCompile(`(?m)^import \{ PetManage \} from "\./petmanage\.js[^"]*";$`).ReplaceAll(updatedPets, nil)
+	updatedMain = regexp.MustCompile(`(?m)^let petDepot += null; // .*?$`).ReplaceAll(updatedMain, nil)
+	return updatedMain, updatedMenus, updatedPets
+}
+
+// Keep both bag entry points in sync with main.ts and items.ts.
+func patchNecklace(main, items []byte) ([]byte, []byte) {
+	updated := replaceClientScript(main, `itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),`, `itemUse: useFieldItem,`)
+	chooser := replaceClientScript(items, `this.itemNo = it.slot;`, `this.pendingItem = it; this.itemNo = it.slot;`, `this.host.use(this.itemNo, r.target);`, `const current = this.item(this.itemNo);
+        if (current && this.pendingItem && current.guard === this.pendingItem.guard && current.necklaceId === this.pendingItem.necklaceId && current.id === this.pendingItem.id && current.pile === this.pendingItem.pile) {
+          this.host.use(this.itemNo, r.target);
+        }
+        this.pendingItem = undefined;`)
+	if updated == nil || chooser == nil {
+		return main, items
+	}
+	updated = bytes.Replace(updated, []byte(`itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),`), []byte(`itemUse: (slot, target, guard) => useFieldItem(slot, target, guard, true),`), 1)
+	return append(append(updated, '\n'), clientNecklace...), chooser
+}
+
+// Only the metered client's versioned atlas requests opt in. Leave the
+// unversioned URLs and alternate asset providers on their original policy.
+var atlasPath = regexp.MustCompile(`^/assets/pages/(i8|rgba)/[0-9]{5}\.webp$`)
+var atlasRevision = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+func cacheAtlas(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atlasPath.MatchString(r.URL.Path) && atlasRevision.MatchString(r.URL.Query().Get("atlas")) {
+			w.Header().Set("Cache-Control", "private, max-age=86400")
+		}
+		next.ServeHTTP(w, r)
+	})
 }

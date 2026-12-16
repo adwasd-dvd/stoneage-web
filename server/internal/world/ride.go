@@ -27,6 +27,24 @@ func learnRide(e *entity) int {
 	return RidePetLevel
 }
 
+// loginPets drops only a retired riding assignment when loading an old
+// character with the rewired equipment table. The same pet may still fight.
+// Do not dismount on missing data, unequipped gear or a lost licence.
+func (w *World) loginPets(raw string) *petBag {
+	b := parsePets(raw)
+	if b.Ride < 0 || w.game.Ride == nil {
+		return b
+	}
+	switch sprite := b.Pets[b.Ride].Sprite; sprite {
+	case 100307, 100348, 100360:
+		if code, image := w.game.Ride.EquipmentRide(100000, 104052); code == "Cd" && image == 104053 && !w.game.Ride.Rideable(sprite) {
+			b.Ride = -1
+			b.RideInlaySprite = 0
+		}
+	}
+	return b
+}
+
 // rideSprite 是骑着时的形象（FamilyRideFunction 回传的 rideGraNo），没在骑时为 0。
 func (w *World) rideSprite(e *entity) int {
 	if e.pets == nil || e.pets.Ride < 0 || w.game.Ride == nil {
@@ -36,11 +54,11 @@ func (w *World) rideSprite(e *entity) int {
 	if p == nil {
 		return 0
 	}
-	if sprite := w.mountSprite(e, p.Sprite); sprite != 0 {
+	if sprite := w.mountSprite(e, w.petSprite(p)); sprite != 0 {
 		return sprite
 	}
 	// GMSV leaves the current riding image in place if equipment changes after mounting.
-	_, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite)
+	_, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, w.petSprite(p))
 	if sprite == e.pets.RideInlaySprite {
 		return sprite
 	}
@@ -49,7 +67,7 @@ func (w *World) rideSprite(e *entity) int {
 
 // mountSprite resolves FamilyRideFunction in Lua table order.
 func (w *World) mountSprite(e *entity, petSprite int) int {
-	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence[0]); s != 0 {
+	if s := w.game.Ride.Sprite(e.char.Sprite, w.weaponSprite(e), petSprite, e.pets.Licence); s != 0 {
 		return s
 	}
 	if i := w.game.Ride.ManorIndex(petSprite); i >= 0 && w.canRideManorPet(e, i) {
@@ -94,8 +112,8 @@ func (w *World) refreshManorRide(e *entity, old famView) {
 		return
 	}
 	pet := w.petAt(e, e.pets.Ride)
-	if pet != nil && w.game.Ride.ManorIndex(pet.Sprite) >= 0 {
-		if w.mountSprite(e, pet.Sprite) == 0 {
+	if pet != nil && w.game.Ride.ManorIndex(w.petSprite(pet)) >= 0 {
+		if w.mountSprite(e, w.petSprite(pet)) == 0 {
 			w.dismount(e)
 			w.petsChanged(e)
 			return
@@ -175,10 +193,10 @@ func (w *World) requestPetRide(e *entity, slot int) bool {
 		w.sysMsg(e, "【系统提示】由于["+p.displayName()+"]已经转生，所以无法骑乘。", colorRed)
 		return false
 	}
-	if w.mountSprite(e, p.Sprite) == 0 {
-		if w.game.Ride.ManorIndex(p.Sprite) >= 0 {
+	if w.mountSprite(e, w.petSprite(p)) == 0 {
+		if w.game.Ride.ManorIndex(w.petSprite(p)) >= 0 {
 			w.sysMsg(e, "需要加入符合条件的庄园家族，或学习这只宠物的骑乘书。", colorYellow)
-		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, w.petSprite(p)); sprite > 0 {
 			w.sysMsg(e, "需要穿戴镶有对应宝石的精工装备。", colorYellow)
 		}
 		return false
@@ -199,7 +217,7 @@ func (w *World) setMountedPet(e *entity, slot int) {
 
 func (w *World) mountPetKeepingBattle(e *entity, slot int) {
 	e.pets.Ride = slot
-	e.pets.RideInlaySprite = w.inlayMountSprite(e, e.pets.Pets[slot].Sprite)
+	e.pets.RideInlaySprite = w.inlayMountSprite(e, w.petSprite(e.pets.Pets[slot]))
 	e.pets.Standby &^= 1 << slot // lssproto_SPET：骑着的宠物不待命
 	w.updateSprite(e)
 	w.petsChanged(e)
@@ -212,7 +230,7 @@ func (w *World) rideInfo(e *entity, p *Pet) string {
 }
 
 func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
-	if !w.game.Ride.Rideable(p.Sprite) || p.Egg != nil {
+	if !w.game.Ride.Rideable(w.petSprite(p)) || p.Egg != nil {
 		return "no"
 	}
 	var need []string
@@ -228,16 +246,16 @@ func (w *World) rideRequirements(e *entity, p *Pet, checkLoyalty bool) string {
 	if p.Trans > 0 {
 		need = append(need, "转生过的宠物不能骑")
 	}
-	if w.mountSprite(e, p.Sprite) == 0 {
-		if mi := w.game.Ride.ManorIndex(p.Sprite); mi >= 0 {
+	if w.mountSprite(e, w.petSprite(p)) == 0 {
+		if mi := w.game.Ride.ManorIndex(w.petSprite(p)); mi >= 0 {
 			if !w.canRideManorPet(e, mi) {
 				need = append(need, "符合条件的庄园家族，或这只宠物的骑乘书")
 			} else {
 				need = append(need, "你的人物形象骑不了这只")
 			}
-		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, p.Sprite); sprite > 0 {
+		} else if _, sprite := w.game.Ride.EquipmentRide(e.char.Sprite, w.petSprite(p)); sprite > 0 {
 			need = append(need, "穿戴镶有对应宝石的精工装备")
-		} else if i := w.game.Ride.LicenceIndex(p.Sprite); i >= 0 && e.pets.Licence[0]&(1<<i) == 0 {
+		} else if i := w.game.Ride.LicenceIndex(w.petSprite(p)); i >= 0 && e.pets.Licence[i/32]&(1<<(i%32)) == 0 {
 			need = append(need, "先用这种宠物的骑乘书学会")
 		} else {
 			need = append(need, "你的人物形象骑不了这只（颜色不合）")
@@ -284,6 +302,8 @@ func (w *World) learnRideItem(e *entity, slot int, def *data.ItemDef) {
 	if name != "" { // 原版只有参数写了宠物名时才说、才收走道具
 		w.sysMsg(e, fmt.Sprintf("学习了新的骑宠 (%s)。", name), colorYellow)
 		e.inv[slot] = nil
+		// Include the newly learned licence in the first save that removes the book.
+		e.char.Pets = e.pets.String()
 		w.itemsChanged(e)
 	}
 	w.petsChanged(e)

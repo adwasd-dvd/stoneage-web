@@ -261,7 +261,7 @@ func (w *World) charmReply(p, n *entity, seq, button int, sel string) {
 		p.noteResidentGold("向" + n.name + "购买魅力服务")
 		c.Gold -= cost
 		c.Charm = min(100, c.Charm+5) // CHARMHEAL
-		w.itemsChanged(p)             // 金钱、状态、存档
+		w.syncItems(p, true)          // 金钱、状态、存档
 		w.sendWindow(p, n, "message", BtnOK, seqCharmEnd, charmTitle+"\n\n 　嗯,这样你的魅力就上升罗！\n\n"+charmLine(c.Sprite))
 	}
 }

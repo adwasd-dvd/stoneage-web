@@ -341,6 +341,9 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 		freeBefore := e.pets.freeCount()
 		now := w.now()
 		w.now = func() time.Time { return now }
+		// Try recalling once with the first answer sheet and once with the
+		// wisdom crystal, then continue the same journey after each refusal.
+		pending := []int{2507, 2517}
 		for range 1400 {
 			if e.eventDone(31) && e.floor == 300 {
 				break
@@ -352,19 +355,38 @@ func TestResidentFiveBrothersActivityWalksWholeRoute(t *testing.T) {
 				w.tryResolve(room)
 				continue
 			}
+			if len(pending) > 0 && w.hasItem(e, pending[0]) {
+				id := pending[0]
+				count, active, done := w.countItem(e, id), e.eventNow(31), e.eventDone(31)
+				floor, x, y := e.floor, e.x, e.y
+				if block := w.tryReturnHome(e); block != returnHomeProtectedItem ||
+					e.floor != floor || e.x != x || e.y != y || count == 0 || w.countItem(e, id) != count ||
+					e.eventNow(31) != active || e.eventDone(31) != done {
+					t.Errorf("recall with quest item %d must be blocked in place without losing it, got %v", id, block)
+					return
+				}
+				pending = pending[1:]
+			}
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.pursueResidentActivity(e, "five-brothers")
 		}
-		if !e.eventDone(31) || e.floor != 300 || w.exBagEntries(e, 2525) != 1 || e.pets.freeCount() != freeBefore-1 {
+		if len(pending) != 0 {
+			t.Errorf("did not exercise recall with quest items %v", pending)
+		}
+		reward, claimed := claimedFiveBrothersReward(w, e)
+		if !e.eventDone(31) || e.floor != 300 || !claimed || e.pets.freeCount() != freeBefore-1 {
 			t.Errorf("five brothers flow stalled: floor=%d (%d,%d) done=%v crystal=%d reward=%d free pets=%d (before %d) target=%+v goal=%s",
-				e.floor, e.x, e.y, e.eventDone(31), w.exBagEntries(e, 2517), w.exBagEntries(e, 2525), e.pets.freeCount(), freeBefore, p.resident.destination, p.goal)
+				e.floor, e.x, e.y, e.eventDone(31), w.exBagEntries(e, 2517), w.exBagEntries(e, reward.item), e.pets.freeCount(), freeBefore, p.resident.destination, p.goal)
 			return
 		}
 		slot := w.residentBabyForPractice(e)
-		if slot < 0 || e.pets.Pets[slot].EnemyID != 481 || e.pets.Pets[slot].GetLevel != 0 {
+		if slot < 0 || e.pets.Pets[slot].TempNo != reward.petTemplate || e.pets.Pets[slot].GetLevel != 0 {
 			t.Error("the native quest reward was not eligible for safe pet practice")
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("five brothers journey intercepted %d world panics", n)
+	}
 }
 
 func TestResidentResumesFiveBrothersFromVillageWithCrystal(t *testing.T) {
@@ -415,6 +437,11 @@ func testResidentResumesFiveBrothersWithCrystal(t *testing.T, floor, x, y int) {
 			t.Fatal("quest travel must not remove another quest item")
 		}
 		e.inv[data.EquipSlots+1] = nil
+		e.char.Gold = 0
+		if _, ok := w.residentQuestTravelQuote(e, plan); ok || p.resident.earnGoal != nil || historyHas(e, "攒钱目标", plan.Title) {
+			t.Error("quoting an unaffordable trip must not commit a goal")
+		}
+		e.char.Gold = 15000
 		fare, ok := w.residentQuestTravelQuote(e, plan)
 		if !ok || fare.cost != 7500 || fare.offer.shop == nil || fare.offer.shop.floor != floor {
 			t.Fatalf("the active trial should quote a native feather bought locally: amount=%d admitted=%t", fare.cost, ok)
@@ -587,8 +614,9 @@ func TestResidentFiveBrothersPaysForNativeDeparture(t *testing.T) {
 				break
 			}
 		}
+		_, claimed := claimedFiveBrothersReward(w, e)
 		if !wild || !guardian || !e.eventDone(31) || e.floor != 300 || e.char.Gold != 7500 || !visited[5000] || !visited[30108] ||
-			w.exBagEntries(e, 2525) != 1 || e.pets.freeCount() != freeBefore-1 {
+			!claimed || e.pets.freeCount() != freeBefore-1 {
 			t.Errorf("paid route stalled: map %d at (%d,%d), goal %s, gold %d, visited %v, wild %v, guardian %v, done %v",
 				e.floor, e.x, e.y, p.goal, e.char.Gold, visited, wild, guardian, e.eventDone(31))
 			for _, line := range p.history {

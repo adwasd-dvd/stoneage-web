@@ -2,6 +2,7 @@ package world
 
 import (
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -77,6 +78,12 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	if heroGuideQuestion(o.Message) {
+		return []residentGuideExcerpt{{Title: heroCampaignTitle, Text: heroGuideBranches}}
+	}
+	if notes := rebirthGuideFor(o); len(notes) > 0 {
+		return notes
+	}
 	if len(b.guide) == 0 {
 		return nil
 	}
@@ -154,4 +161,57 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 		top = append(top, result.excerpt)
 	}
 	return top
+}
+
+// Never infer the speaker's progress from the answering resident.
+const heroGuideBranches = "到英雄岛后，前传没做完就先帮老爷爷寻找失踪的孙女，完成后再找玛丽娜丝接四圣石委托。"
+
+// A bare follow-up may refer to the previous clause in this message.
+// Match the entire question so a new destination or goal keeps its own reply.
+var heroGuideFollowup = regexp.MustCompile(
+	`^(?:我(?:已|已经|刚|刚刚)?把?)?(?:英雄岛前传|寻找失踪的孙女|四颗?圣石(?:委托)?|英雄岛连做)` +
+		`(?:组队)?(?:已经|刚刚|刚)?(?:做完|做过|完成|接到|接|交完|交|过|跑完)了?[，,。]\s*` +
+		`(?:那我|那|我)?(?:下一步|接下来|然后)(?:该|要)?` +
+		`(?:去哪里|去哪儿?|去?找谁|怎么走|怎么办|怎么做|怎么接|呢)[呢呀啊吗]?[？?。！!]*$`)
+
+// Exclude a question about another action, not a party condition such
+// as “不组队的话该去哪”.
+var heroOtherAction = regexp.MustCompile(`(?:怎么|如何|去哪儿?|去哪里|在哪儿?|在哪里)(?:去|能|可以)?(?:组队|转宠|抓|捕捉)`)
+
+func heroGuideQuestion(text string) bool {
+	if strings.ContainsAny(text, "，,。") && heroGuideFollowup.MatchString(strings.TrimSpace(text)) {
+		return true
+	}
+	for _, part := range strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("。！？!?；;，,\n", r) }) {
+		if !strings.Contains(part, "英雄岛前传") && !strings.Contains(part, "寻找失踪的孙女") && !strings.Contains(part, "四圣石") && !strings.Contains(part, "四颗圣石") && !strings.Contains(part, "英雄岛连做") {
+			continue
+		}
+		if len(rebirthTopic(part)) > 0 || strings.Contains(part, "练级") {
+			continue
+		}
+		if heroOtherAction.MatchString(part) {
+			continue
+		}
+		for _, word := range []string{"怎么走", "怎么去", "怎么做", "怎么接", "怎么过", "怎么跑", "去哪", "在哪", "找谁", "下一步", "接下来", "攻略", "路线", "带路"} {
+			if strings.Contains(part, word) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Send the directory step only to the asker, never into the public chat,
+// the resident's history, or the model's previousExchange.
+func (w *World) showHeroGuide(player, actor *entity, color int) {
+	next := heroGuideBranches
+	if player.inv != nil {
+		entry := w.playerHeroCampaignEntry(player)
+		if entry.Purpose != "" {
+			next = entry.Purpose
+		} else if player.eventDone(64) {
+			next = "四圣石委托已完成。"
+		}
+	}
+	w.sysMsg(player, actor.name+"告诉你：打开辅助脚本「"+heroCampaignTitle+"」。"+next, color)
 }

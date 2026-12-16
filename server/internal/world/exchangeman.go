@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -62,7 +63,71 @@ const (
 // exState 是原版记在玩家身上的工作值：key 是 KeyWord 说对的那一段（CHAR_WORKSHOPRELEVANT，段号 + 1，0 为没有），
 // page 是分页（CHAR_WORKSHOPRELEVANTTRD：(段号 + 1) × 100 + 第几页；_NEWEVENT 的交换道谢直接从 0 数页）。
 // 窗口打开时记在 npcWindow 的 cost / event，回传时取回。
-type exState struct{ key, page int }
+type exState struct {
+	key, page int
+	offer     *exchangeOffer
+}
+
+// A confirmation belongs to one EventEnd block and one EVENT alternative.
+// Pet identity is local to the open window. A replacement in the same slot
+// or an extra matching pet must not change the hand-in after the offer.
+type exchangeOffer struct {
+	ranch        *ranchTrip
+	block, group int
+	pets         [PetSlots]*Pet
+	freeNames    [PetSlots]string
+	preview      string
+}
+
+func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
+	offer := exchangeOffer{block: k, group: g}
+	if t := p.assistTask; t != nil && t.ranch != nil && t.ranch.offered && ranchIssuer.matches(n) {
+		offer.ranch = t.ranch
+	}
+	if spec, ok := data.ArgField(b, "DelPet"); ok {
+		slots, _ := exPetSlots(p, n, b, spec, exGroup(b, g))
+		if len(slots) > 0 {
+			offer.preview = fmt.Sprintf("确定将交出以下 %d 只宠物：", len(slots))
+		}
+		for _, i := range slots {
+			pet := p.pets.Pets[i]
+			offer.pets[i] = pet
+			offer.freeNames[i] = pet.FreeName
+			// Snapshot what the player saw. A rename may leave the same
+			// pointers in the same slots and still invalidate confirmation.
+			name := strings.Join(strings.Fields(pet.displayName()), " ")
+			offer.preview += fmt.Sprintf("\n第%d栏  %s  Lv%d", i+1, name, pet.Level)
+		}
+	}
+	return offer
+}
+
+// Compare the real DelPet selection with the task's intended recruit.
+// NPC rewards have Owner 0. Do not sacrifice another pet or its equipment.
+func (o exchangeOffer) safeResidentHandIn(p *entity) bool {
+	if !isResident(p) || o.preview == "" {
+		return true
+	}
+	if p.residentNPC == nil || p.residentNPC.handIn == nil {
+		return false
+	}
+	if task := p.assistTask; task != nil && task.ranch != nil && task.ranch != o.ranch {
+		return false
+	}
+	selected := 0
+	for i, pet := range o.pets {
+		if pet == nil {
+			continue
+		}
+		selected++
+		if pet != p.residentNPC.handIn || pet.Away || pet.Guard || pet.CommissionID != 0 || pet.EventPet ||
+			!residentHandInIdentity(p, pet, i) || pet.MailItem != nil || len(pet.Items) != 0 || pet.AutoSwap ||
+			pet.Trans != 0 || pet.Fused != 0 || pet.incubating() || i == p.pets.Ride || p.pets.Standby&(1<<i) != 0 {
+			return false
+		}
+	}
+	return selected == 1
+}
 
 // exchangeTalk 是 NPC_ExChangeManTalked；talk 是对着 NPC 说的话（点选时为空，KeyWord 段要说对才成立）。
 // 要和 NPC 面对面（2 格内）或站在旁边面向它。
@@ -97,9 +162,16 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			}
 			st.key = k + 1
 		}
-		if w.exEventCheck(p, b, n) < 0 {
+		group := w.exEventCheck(p, b, n)
+		if group < 0 {
 			continue
 		}
+		offer := currentExchangeOffer(p, n, k, b, group)
+		if !w.validRanchOffer(p, n, &offer) || !offer.matchesDoctor(p, n, b) || !offer.matchesMarlon(p, n, b) || !offer.safeResidentHandIn(p) {
+			p.refuseResidentNPC("任务交宠对象不明确或受到保护，已停止交付")
+			return
+		}
+		st.offer = &offer
 		typ, _ := data.ArgField(b, "TYPE")
 		switch {
 		case strings.Contains(typ, "REQUEST"): // NPC_RequestMain：已经接下的问要不要放弃，否则说明委托
@@ -113,7 +185,7 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 			w.exMsgDisp(p, n, exAccept, st)
 			return
 		case strings.Contains(typ, "MESSAGE"):
-			w.exMessage(p, n, b, evNo, st)
+			w.exMessage(p, n, b, evNo, group, st)
 			return
 		case strings.Contains(typ, "CLEAN"): // NPC_CleanMain
 			w.exMsgDisp(p, n, exCleanMain, st)
@@ -129,7 +201,7 @@ func (w *World) exTypeCheck(p, n *entity, talk string) {
 // exMessage 是 NPC_TypeCheck 的 MESSAGE：有 NomalMsg 的先交换（NPC_AcceptDel）再用说的；有 NomalWindowMsg 的交换后用窗口显示
 // （"是"按钮）。写了 NomalWindowMsg1 的是分页，先显示第一页（"下一页"），到最后一页才交换（NPC_MsgDisp 99）。
 // 交换成功后设"进行中"，传送 NPC，按 EndSetFlg / CleanFlg 设旗标。
-func (w *World) exMessage(p, n *entity, b string, evNo int, st exState) {
+func (w *World) exMessage(p, n *entity, b string, evNo, group int, st exState) {
 	msg, say := data.ArgField(b, "NomalMsg")
 	if !say {
 		var ok bool
@@ -141,7 +213,7 @@ func (w *World) exMessage(p, n *entity, b string, evNo int, st exState) {
 			return
 		}
 	}
-	if !w.exAcceptDel(p, n, st) {
+	if !w.exAcceptDel(p, n, st, b, group) {
 		return
 	}
 	if evNo != -1 {
@@ -165,7 +237,7 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 		p.refuseResidentNPC("离任务 NPC 太远，无法确认交换")
 		return
 	}
-	st := exState{key: win.cost, page: win.event}
+	st := exState{key: win.cost, page: win.event, offer: win.exchange}
 	// 下一页 / 上一页：页数加减一后显示 num
 	turn := func(num int) {
 		switch button {
@@ -222,16 +294,36 @@ func (w *World) exchangeReply(p, n *entity, win *npcWindow, button int, _ string
 
 // exWindow 发文字窗口（参数里写成两个字的 \n 是换行），并把 exState 记在窗口上。
 func (w *World) exWindow(p, n *entity, buttons, seq int, text string, st exState) {
-	w.sendWindow(p, n, "message", buttons, seq, npcText(text))
+	kind := "message"
+	text = npcText(text)
+	if st.offer != nil && st.offer.preview != "" && (seq == seqExReqMain || seq == seqExAccMain) && buttons&BtnYes != 0 {
+		text = st.offer.preview + "\n\n" + text
+		// H5 drawNpcWindow clips after eight 40-column rows. Reserve
+		// the wide dialog whenever any line might need wrapping.
+		lines := strings.Split(text, "\n")
+		if len(lines) > 8 || slices.ContainsFunc(lines, func(line string) bool { return gbkLen(line) > 40 }) {
+			kind = "widemessage"
+		}
+	}
+	// Keep the original script stage for resident and assist decisions, but
+	// bind a client reply to one displayed page, including the final OK.
+	if st.offer != nil && st.offer.preview != "" && (seq == seqExReqMain || seq == seqExAccMain || seq == seqExAccThankNew) {
+		wire := w.nextWindowSeq()
+		w.sendWindow(p, n, kind, buttons, wire, text)
+		p.window.seq, p.window.wireSeq = seq, wire
+	} else {
+		w.sendWindow(p, n, kind, buttons, seq, text)
+	}
 	p.window.cost, p.window.event = st.key, st.page
+	p.window.exchange = st.offer
 }
 
 // exMsgDisp 是 NPC_MsgDisp：分页的几种（22、55、66、82）用 page 记的段，其余重新选段（exSelect）。
 // 原版在一段都不成立时会拿最后一段、参数里找不到对应文字时会发出没初始化的字串；这里都不发窗口。
 func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	var (
-		k, evNo int
-		b       string
+		k, evNo, group int
+		b              string
 	)
 	switch num {
 	case exReqThankPage, exReqPage, exAccPage, exAccThankPage:
@@ -242,7 +334,19 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		b = blocks[k]
 	default:
 		var ok bool
-		if k, b, evNo, _, ok = w.exSelect(p, n, st.key); !ok {
+		// A time gate may change during a reply. Settle and update flags from
+		// this same selection, without selecting again inside the transaction.
+		k, b, evNo, group, ok = w.exSelect(p, n, st.key)
+		switch num {
+		case exAccThanks, exAccDone, exThanks, exStartPage, exEndStop, exCleanDone:
+			if st.offer != nil && (!ok || !w.validRanchOffer(p, n, st.offer) || *st.offer != currentExchangeOffer(p, n, k, b, group) || !st.offer.matchesDoctor(p, n, b) || !st.offer.matchesMarlon(p, n, b) || !st.offer.safeResidentHandIn(p)) {
+				const msg = "任务条件已变化，请重新交谈。"
+				p.refuseResidentNPC(msg)
+				w.sysMsg(p, msg, colorYellow)
+				return
+			}
+		}
+		if !ok {
 			return
 		}
 	}
@@ -253,6 +357,11 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	buttons, seq := BtnOK, seqExStart
 	out := func() {
 		if found {
+			if seq == seqExAccMain && buttons&BtnYes != 0 && !isResident(p) {
+				if notice := antelopeExchangeNotice(p, n, b); notice != "" {
+					text = notice + "\n" + text
+				}
+			}
 			w.exWindow(p, n, buttons, seq, text, st)
 			if seq == seqExReqMain || seq == seqExAccMain {
 				event, _ := data.ArgField(b, "EventNo")
@@ -270,7 +379,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 	case exEndStop:
 		// 放弃委托：收回接下时给的道具（NPC_EventAdd 模式 1），清掉"进行中"，魅力减 1
 		if field("EndStopMsg"); found {
-			w.exEventAdd(p, n, 1, st)
+			w.exEventAdd(p, n, 1, st, b, group)
 			p.clearEventNow(evNo)
 			if p.char.Charm > 0 {
 				p.char.Charm--
@@ -280,7 +389,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		}
 	case exThanks:
 		if field("ThanksMsg"); found {
-			if !w.exEventAdd(p, n, 0, st) {
+			if !w.exEventAdd(p, n, 0, st, b, group) {
 				return
 			}
 			p.setEventNow(evNo)
@@ -329,7 +438,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 		}
 	case exAccDone:
 		if _, ok := data.ArgField(b, "ThanksMsg"); ok {
-			if !w.exAcceptDel(p, n, st) {
+			if !w.exAcceptDel(p, n, st, b, group) {
 				return
 			}
 			w.exEndFlags(p, b, evNo)
@@ -374,7 +483,7 @@ func (w *World) exMsgDisp(p, n *entity, num int, st exState) {
 			break
 		}
 		// 最后一页：交换、设旗标、传送 NPC，窗口换成"是"
-		if !w.exAcceptDel(p, n, st) {
+		if !w.exAcceptDel(p, n, st, b, group) {
 			return
 		}
 		if evNo != -1 {
@@ -454,7 +563,7 @@ func (w *World) exEndFlags(p *entity, b string, evNo int) {
 		}
 		for _, f := range strings.Split(s, ",") {
 			if n := data.Atoi(f); !p.eventDone(n) {
-				w.addFMAdv(p, n) // NPC_EventSetFlg：第一次做完才给
+				w.creditFMAdv(p, n) // NPC_EventSetFlg：第一次做完才给
 			}
 			p.setEventDone(data.Atoi(f))
 		}
@@ -660,60 +769,44 @@ func lsSection(hour int) int {
 
 // ---------------- 交出与拿到 ----------------
 
-// exItemRoom 是 NPC_ItemFullCheck：要拿到的道具（GetItem 的个数，GetRandItem 算一格）放不放得下。DelItem 交出的会空出位子：
-// 写了个数的按个数算，只写编号的按道具栏里那种有几件算（原版内层回圈借用了外层的计数，数完第一个只写编号的就不再往下看）；
-// EVDEL 按成立的那组条件里的 ITEM，NotDel 列出的不交出、不算。mode 1（放弃委托）不检查拿到的部分。
+// Parse the same token for capacity checks, validation and delivery.
+// In particular, non-numeric text must never become item 0 via atoi.
+func exFixedItem(tok string) (id, count int, ok bool) {
+	raw, qty, star := strings.Cut(tok, "*")
+	id, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || id < 0 {
+		return 0, 0, false
+	}
+	if !star {
+		return id, 1, true
+	}
+	count, err = strconv.Atoi(strings.TrimSpace(qty))
+	return id, count, err == nil && count > 0 && count <= data.BagSlots
+}
+
+// NPC_ItemFullCheck. When space is tight, simulate the actual hand-in:
+// partial stacks and equipped items do not free bag slots.
 func (w *World) exItemRoom(p *entity, b string, mode int, group string) bool {
+	if mode != 0 {
+		return true
+	}
 	need := 0
-	if spec, ok := data.ArgField(b, "DelItem"); ok {
-		if strings.Contains(spec, "EVDEL") {
-			notDel, hasNot := data.ArgField(b, "NotDel")
-			for _, part := range strings.Split(group, "&") {
-				if !strings.Contains(part, "ITEM") {
-					continue
-				}
-				v := exAfterEq(part)
-				id, k, star := strings.Cut(v, "*")
-				if hasNot && exListed(notDel, data.Atoi(id)) {
-					continue
-				}
-				if star {
-					need -= data.Atoi(k)
-				} else {
-					need -= w.exBagEntries(p, data.Atoi(v))
-				}
-			}
-		} else {
-			for _, tok := range strings.Split(spec, ",") {
-				if _, k, ok := strings.Cut(tok, "*"); ok {
-					need -= data.Atoi(k)
-					continue
-				}
-				need -= w.exBagEntries(p, data.Atoi(tok))
-				break
-			}
-		}
+	if _, ok := data.ArgField(b, "GetRandItem"); ok {
+		need++
 	}
-	randCnt := 0
-	if _, ok := data.ArgField(b, "GetRandItem"); ok && mode == 0 {
-		randCnt = 1
-		if need == 0 && w.freeBagSlots(p) == 0 {
-			return false
-		}
-	}
-	if spec, ok := data.ArgField(b, "GetItem"); ok && mode == 0 {
+	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		for _, tok := range strings.Split(spec, ",") {
-			if _, k, ok := strings.Cut(tok, "*"); ok {
-				need += data.Atoi(k)
-			} else {
-				need++
+			if _, count, valid := exFixedItem(tok); valid {
+				need += count
 			}
 		}
-		if w.freeBagSlots(p) < need+randCnt {
-			return false
-		}
 	}
-	return true
+	if w.freeBagSlots(p) >= need {
+		return true
+	}
+	next := &entity{inv: cloneInventory(p.inv), client: nopClient{}}
+	w.exDelItems(next, b, group)
+	return w.freeBagSlots(next) >= need
 }
 
 // exAfterEq：条件 "ITEM=…" / "ITEM!=…" 第一个 "=" 之后到下一个 "=" 之前的部分。
@@ -837,10 +930,43 @@ func (w *World) exDelItems(p *entity, b, group string) bool {
 	return w.exDelItem(p, spec, brk)
 }
 
-// exRandItem 是 NPC_RandItemGet：GetRandItem 的编号里随机给一个（原版 rand()%n、0 换成 n，各个机会相同），说"收下了某某"。
-func (w *World) exRandItem(p *entity, spec string) bool {
+// NPC_RandItemGet draws one position. Keep duplicates and blanks in the
+// pool, but do not let atoi("") silently substitute item 0 (a small axe).
+func (w *World) exDrawItem(spec string) *data.ItemDef {
 	ids := strings.Split(spec, ",")
-	def := w.game.Items[data.Atoi(ids[w.rnd.IntN(len(ids))])]
+	id, err := strconv.Atoi(strings.TrimSpace(ids[w.rnd.IntN(len(ids))]))
+	if err != nil || id < 0 {
+		return nil
+	}
+	return w.game.Items[id]
+}
+
+// Validate the selected reward before taking any money, pets or items.
+func (w *World) exPrepareRewards(p *entity, b string) (*data.ItemDef, bool) {
+	invalid := func() (*data.ItemDef, bool) {
+		const msg = "本次奖励无效，未扣除物品或石币，请重新兑换。"
+		p.refuseResidentNPC(msg)
+		w.sysMsg(p, msg, colorYellow)
+		return nil, false
+	}
+	if spec, ok := data.ArgField(b, "GetItem"); ok {
+		for _, tok := range strings.Split(spec, ",") {
+			if id, _, valid := exFixedItem(tok); !valid || w.game.Items[id] == nil {
+				return invalid()
+			}
+		}
+	}
+	spec, has := data.ArgField(b, "GetRandItem")
+	if !has {
+		return nil, true
+	}
+	if def := w.exDrawItem(spec); def != nil {
+		return def, true
+	}
+	return invalid()
+}
+
+func (w *World) exGiveRandom(p *entity, def *data.ItemDef) bool {
 	if def == nil || w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
 		return false
 	}
@@ -851,13 +977,13 @@ func (w *World) exRandItem(p *entity, spec string) bool {
 // exAddItems 是 NPC_EventAddItem："编号*个数" 给那么多个，只写编号的给一个，每个说"拿到某某。"；不明的编号或放不下就停（回 false）。
 func (w *World) exAddItems(p *entity, spec string) (ok, changed bool) {
 	for _, tok := range strings.Split(spec, ",") {
-		id, n := tok, 1
-		if s, k, star := strings.Cut(tok, "*"); star {
-			id, n = s, data.Atoi(k)
+		id, n, valid := exFixedItem(tok)
+		def := w.game.Items[id]
+		if !valid || def == nil {
+			return false, changed
 		}
 		for j := 0; j < n; j++ {
-			def := w.game.Items[data.Atoi(id)]
-			if def == nil || w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
+			if w.addItem(p.inv, residentExchangeItem(w, p, def)) < 0 {
 				return false, changed
 			}
 			w.sysMsg(p, "拿到"+def.Name+"。", colorWhite)
@@ -870,12 +996,7 @@ func (w *World) exAddItems(p *entity, spec string) (ok, changed bool) {
 // exEventAdd 是 NPC_EventAdd：mode 0 是接下委托（交出 DelItem、付 DelStone、拿到 GetItem / GetRandItem），
 // mode 1 是放弃委托（GetItem 给过的收回；照原版 DelItem 与 DelStone 也照样执行）。放不下显示 ItemFullMsg，钱不够显示 StoneLessMsg。
 // 原版 DelItem:EVDEL 在这里读的是没初始化的缓冲区，这里按成立的那组条件处理（数据里 EVDEL 只出现在 ACCEPT）。
-func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
-	_, b, _, g, ok := w.exSelect(p, n, st.key)
-	if !ok {
-		p.refuseResidentNPC("确认委托时，NPC 要求未满足")
-		return false
-	}
+func (w *World) exEventAdd(p, n *entity, mode int, st exState, b string, g int) bool {
 	group := exGroup(b, g)
 	if !w.exItemRoom(p, b, mode, group) {
 		w.exMsgDisp(p, n, exItemFull, st)
@@ -886,6 +1007,14 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 	if pay && p.char.Gold-cost < 0 {
 		w.exMsgDisp(p, n, exStoneLess, st)
 		return false
+	}
+	var reward *data.ItemDef
+	if mode == 0 {
+		var ok bool
+		reward, ok = w.exPrepareRewards(p, b)
+		if !ok {
+			return false
+		}
 	}
 	changed := false
 	defer func() {
@@ -903,21 +1032,17 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 		w.sysMsg(p, fmt.Sprintf("付出%d的stone。", cost), colorWhite)
 		changed = true
 	}
-	randSpec, hasRand := data.ArgField(b, "GetRandItem")
-	randDone := false
+	if reward != nil {
+		if !w.exGiveRandom(p, reward) {
+			return false
+		}
+		changed = true
+	}
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		if mode == 0 {
-			slots := len(strings.Split(spec, ","))
-			if hasRand {
-				slots++
-			}
-			if w.freeBagSlots(p) < slots {
+			if w.freeBagSlots(p) < len(strings.Split(spec, ",")) {
 				w.exMsgDisp(p, n, exItemFull, st)
 				return false
-			}
-			if hasRand {
-				randDone = true
-				changed = w.exRandItem(p, randSpec) || changed
 			}
 			ok, add := w.exAddItems(p, spec)
 			changed = changed || add
@@ -928,13 +1053,6 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 			changed = w.exDelItem(p, spec, strings.Contains(b, "Break")) || changed
 		}
 	}
-	if hasRand && !randDone && mode == 0 {
-		if w.freeBagSlots(p) == 0 {
-			w.exMsgDisp(p, n, exItemFull, st)
-			return false
-		}
-		changed = w.exRandItem(p, randSpec) || changed
-	}
 	if spec, ok := data.ArgField(b, "DelPet"); ok && mode == 0 && !w.exDelPets(p, n, b, spec, group) {
 		return false
 	}
@@ -943,12 +1061,7 @@ func (w *World) exEventAdd(p, n *entity, mode int, st exState) bool {
 
 // exAcceptDel 是 NPC_AcceptDel（mode 0）：先检查放不放得下（ItemFullMsg）、钱够不够付 DelStone（StoneLessMsg）、
 // 拿到 GetStone 会不会超过身上的上限（StoneFullMsg），然后拿到石币、交出 DelItem、付钱、拿到 GetRandItem 与 GetItem。
-func (w *World) exAcceptDel(p, n *entity, st exState) bool {
-	_, b, _, g, ok := w.exSelect(p, n, st.key)
-	if !ok {
-		p.refuseResidentNPC("确认交换时，NPC 要求未满足")
-		return false
-	}
+func (w *World) exAcceptDel(p, n *entity, st exState, b string, g int) bool {
 	group := exGroup(b, g)
 	if !w.exItemRoom(p, b, 0, group) {
 		w.exMsgDisp(p, n, exItemFull, st)
@@ -969,11 +1082,11 @@ func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 	if handled, ok := w.exAngelExchange(p, n, b); handled {
 		return ok
 	}
-	if spec, ok := data.ArgField(b, "DelPet"); ok && !w.exDelPets(p, n, b, spec, group) {
+	reward, ok := w.exPrepareRewards(p, b)
+	if !ok {
 		return false
 	}
-	if spec, ok := data.ArgField(b, "GetPet"); ok && !w.exGetPet(p, spec, 1) {
-		w.exMsgDisp(p, n, exPetFull, st)
+	if !w.exAcceptPets(p, n, st, b, group) {
 		return false
 	}
 	if get {
@@ -985,13 +1098,17 @@ func (w *World) exAcceptDel(p, n *entity, st exState) bool {
 		p.char.Gold -= cost
 		w.sysMsg(p, fmt.Sprintf("付出%d的stone。", cost), colorWhite)
 	}
-	if spec, ok := data.ArgField(b, "GetRandItem"); ok {
-		w.exRandItem(p, spec)
+	if reward != nil && !w.exGiveRandom(p, reward) {
+		return false
 	}
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		w.exAddItems(p, spec)
 	}
-	w.itemsChanged(p) // 道具、石币、能力值都重新送一次并存档
+	if st.offer != nil && st.offer.ranch != nil && w.countItem(p, 2589) == 1 {
+		st.offer.ranch.certified = true
+	}
+	// Each caller saves after setting the corresponding event flags.
+	w.publishItems(p, false)
 	return true
 }
 

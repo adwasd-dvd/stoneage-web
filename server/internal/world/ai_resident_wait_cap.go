@@ -274,13 +274,17 @@ func (w *World) stepResidentWaitCap(e *entity) bool {
 	if !waiting {
 		return false
 	}
+	remedyAfter, alternativeAfter, modelAfter := w.aiActors.waitCap.thresholds()
+	elapsed := now.Sub(c.since)
+	if elapsed >= remedyAfter {
+		// #615: the ledger books "no training spot" as a blocked goal.
+		w.blockResidentWork(e, "goal:train", residentBlockNoSpot, c.reason, residentWorkNeed{})
+	}
 	// The training decision point takes the ladder for its two reasons while
 	// it has untried options (ai_resident_decision.go).
 	if handled, acted := w.stepResidentTrainingDecision(e, c, now); handled {
 		return acted
 	}
-	remedyAfter, alternativeAfter, modelAfter := w.aiActors.waitCap.thresholds()
-	elapsed := now.Sub(c.since)
 	if elapsed < remedyAfter {
 		return false
 	}
@@ -444,6 +448,9 @@ func (w *World) residentWaitAlternatives(e *entity) []residentBid {
 		switch bid.Goal {
 		case "", "train", "explore", "rest", "team", "build":
 			continue
+		}
+		if w.residentWorkBlocked(e, bid) {
+			continue // #615: blocked, waiting for its retry time
 		}
 		bids = append(bids, bid)
 	}

@@ -112,6 +112,9 @@ func TestTransportWithFishingAreaData(t *testing.T) {
 			if p.party == nil || p.party.leader() != vehicle || p.char.Gold != 5000-tc.fare {
 				t.Fatalf("boarding failed or charged an incorrect fare, balance %d", p.char.Gold)
 			}
+			if inv, ok := find[*proto.Inventory](client.take()); !ok || inv.Gold != 5000-tc.fare {
+				t.Fatalf("missing or stale fare balance: %+v", inv)
+			}
 			var extra *entity
 			var record data.Hometown
 			if tc.channel == "party" {

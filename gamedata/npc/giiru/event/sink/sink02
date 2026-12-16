@@ -11,7 +11,7 @@ EventNo:40
 TYPE:ACCEPT
 EVENT:LV>0&NOWEV=40&ENDEV=4&ITEM=2706
 AcceptMsg:\n\n使用了不死鸟的羽毛控制住了深红的洞窟！
-ThanksMsg:\n手持不死鸟羽毛的人，即被视为[征服火者]，带着[火之羽]才能成为守护未来的火之守护者。
+ThanksMsg:\n手持不死鸟羽毛的人，即被视为[征服火者]，带着[火的羽毛饰品]才能成为守护未来的火之守护者。
 ItemFullMsg:所拥有的东西太多，没有带在身上，东西减少后再来这里吧
 DelItem:2706
 GetItem:2707

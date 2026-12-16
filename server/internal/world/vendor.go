@@ -194,6 +194,9 @@ func (w *World) vendorSet(e *entity, title string, kinds, slots, prices []int) {
 		return
 	}
 	e.stall = st
+	if isResidentVendorActor(e) {
+		w.recordResidentListings(e)
+	}
 	e.clearAction()
 	w.sysMsg(e, "开始摆摊。再按一次摆摊钮可以修改内容或收摊。", colorYellow)
 	w.broadcastMark(e)
@@ -275,7 +278,7 @@ func (w *World) vendorEntries(s *entity) []proto.VendorEntry {
 			if p == nil {
 				continue
 			}
-			x.Name, x.Level, x.Sprite = p.Name, p.Level, p.Sprite
+			x.Name, x.Level, x.Sprite = p.Name, p.Level, w.petSprite(p)
 			if p.FreeName != "" {
 				x.Name = p.FreeName + "（" + p.Name + "）"
 			}
@@ -316,6 +319,10 @@ func (w *World) vendorDetail(b *entity, index int) {
 func (w *World) vendorBuy(b *entity, want []int) {
 	s := b.buying
 	if s == nil || s.stall == nil {
+		return
+	}
+	if activeWalkGear(b).item != nil || activeWalkGear(s).item != nil {
+		w.sysMsg(b, "跨村途中暂时无法交易，请稍后再试。", colorYellow)
 		return
 	}
 	tax := max(0, min(100, w.Rules.VendorTax))

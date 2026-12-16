@@ -11,14 +11,37 @@ import (
 )
 
 func (w *World) AssistCatalog(charID int) {
+	w.AssistCatalogRequest(charID, 0)
+}
+
+func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 	w.Do(func() {
 		e := w.players[charID]
 		if e == nil {
 			return
 		}
-		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e)}
+		entries := []proto.AssistScript{w.playerAssistRebirthEntry(e), w.darkChainEntry(e)}
+		jot, _ := w.jotEntry(e)
+		bon, _ := w.oreEntry(e, garunaBon)
+		paru, _ := w.oreEntry(e, garunaParu)
+		rex, _ := w.rexEntry(e)
+		jan, _ := w.janEntry(e)
+		mail, _ := w.goayaMailEntry(e)
+		herb, _ := w.haroEntry(e)
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, rex, jan, bon, paru, ranchEntry())
+		if leg := w.sotCHotelOnlyEntry(e); leg.ID != "" {
+			entries = append(entries, leg)
+		}
+		if buy := w.sotReturnEntry(e); buy.ID != "" {
+			entries = append(entries, buy)
+		}
 		entries = append(entries, w.playerCaveCampaignEntry(e), w.playerHeroCampaignEntry(e))
 		entries = append(entries, w.playerCareEntry(e, careClinic), w.playerCareEntry(e, careCharm), w.playerSupplyEntry(e))
+		if w.experienceLearningEnabled() {
+			for _, script := range w.experienceScripts {
+				entries = append(entries, w.experienceScriptEntry(e, script))
+			}
+		}
 		for _, journey := range w.learnedJourneys {
 			if journey.Practice == nil {
 				entries = append(entries, w.playerJourneyEntry(e, journey))
@@ -32,10 +55,30 @@ func (w *World) AssistCatalog(charID int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == foobaPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentFoobaScript.Purpose
+			}
+			if plan.ID == marjuPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentMarjuScript.Purpose
+			}
+			if plan.ID == yamPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentYamScript.Purpose
+			}
+			if plan.ID == mousePlan {
+				entry.Folder = "版本任务 › 6.0"
+				entry.Purpose = residentMouseScript.Purpose
+			}
 			entry.MaterialIDs = w.playerAssistSpendItems(e, plan)
 			for _, itemID := range entry.MaterialIDs {
 				if item := w.game.Items[itemID]; item != nil {
-					entry.Materials = append(entry.Materials, item.Name)
+					name := item.Name
+					if plan.ID == foobaPlan {
+						name += "（至少十根，会收走全部同种骨头）"
+					}
+					entry.Materials = append(entry.Materials, name)
 				} else {
 					entry.Materials = append(entry.Materials, fmt.Sprintf("道具 %d", itemID))
 				}
@@ -55,7 +98,16 @@ func (w *World) AssistCatalog(charID int) {
 				continue
 			}
 			if route, ok := w.importedAssistRoutes[ref]; ok {
-				entries = append(entries, w.playerTrainingEntry(e, route))
+				entry := w.playerTrainingEntry(e, route)
+				if ref == "s2-77647c455111" {
+					entry.Title = "伊甸园 · 旧路线到（146,142）"
+					entry.Purpose = "仅带路，园丁会移动。挖白萝卜请选「动物园 · 借铲子挖一次白萝卜」。"
+				}
+				if entry.Folder == "" {
+					entry.Folder = script.Folder
+				}
+				entry.Maps = w.playerScriptMapNames(script)
+				entries = append(entries, entry)
 				continue
 			}
 			if len(script.Code) == 1 && len(script.Code[0]) == 2 && script.Code[0][0] == "activity" {
@@ -63,8 +115,15 @@ func (w *World) AssistCatalog(charID int) {
 					continue
 				}
 			}
-			entry := proto.AssistScript{ID: ref, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry := proto.AssistScript{ID: ref, Folder: script.Folder, Title: script.Title, Category: script.Category, Purpose: script.Purpose}
+			entry.Maps = w.playerScriptMapNames(script)
 			entry.Steps, entry.Reason = w.playerScriptSteps(e, script)
+			// A compiled client route has no server start command. Offer the
+			// level warning only after all other entry and command checks.
+			if script.Contract == nil && len(entry.Steps) > 0 && e.char.Level < script.AutoMinLevel {
+				entry.Reason = fmt.Sprintf("建议达到 %d 级，当前 %d 级", script.AutoMinLevel, e.char.Level)
+				entry.StartAnyway = true
+			}
 			if script.Contract != nil {
 				// Not yet runnable by the panel (NPC dialogue): still show the
 				// contract check the residents use, and why the panel does
@@ -91,7 +150,39 @@ func (w *World) AssistCatalog(charID int) {
 			entries = append(entries, w.playerTrainingEntry(e, campaign))
 		}
 		for i := range entries {
+			// A post-Sig entry is guidance only. Do not regenerate the old
+			// route's preflight, material offers or chain on the outgoing panel.
+			if id := entries[i].ID; sigGateRoute(id) && w.sigGatePast(e) {
+				old := entries[i]
+				entries[i] = proto.AssistScript{ID: id, Title: "伊甸地下通道 · 席格后续进度", Folder: old.Folder, Category: old.Category, Native: old.Native, Reason: "此段已过，请按后续剧情提示操作"}
+				w.describeSig(e, &entries[i])
+				continue
+			}
 			w.describeEntryGaps(e, &entries[i])
+			w.describeAssistHub(e, &entries[i])
+			entry := &entries[i]
+			switch entry.ID {
+			case "quest:adult-rite":
+				entry.Purpose = rebirthGuide[0].Text
+			case caveCampaignID:
+				entry.Purpose += "。" + rebirthGuide[1].Text
+			case darkChainID:
+				entry.Reason = w.darkDepartureReason(e)
+				entry.StartAnyway = entry.Reason != "" && e.char.Trans < transMax
+				if e.char.Trans >= transMax-1 {
+					entry.Purpose = "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内接续，连做包含精灵王对话。" + w.rebirthDeliveryNote(e)
+					entry.Steps[1] = "核对二转长老宠、任务进度与碎片"
+				} else {
+					entry.Purpose += " " + rebirthGuide[2].Text + w.rebirthDeliveryNote(e)
+				}
+			case residentRebirthScript.ID:
+				entry.Purpose += "。从吉鲁岛西侧或洞内接续。" + w.rebirthDeliveryNote(e)
+				if e.char.Trans < transMax-1 {
+					entry.Purpose += "缺守护兽可改选「漆黑洞穴连做」。"
+				} else {
+					entry.Steps[0] = "核对四洞、二转长老宠、碎片和剩余属性点"
+				}
+			}
 		}
 		slices.SortFunc(entries, func(a, b proto.AssistScript) int {
 			if (a.Reason == "") != (b.Reason == "") {
@@ -105,7 +196,7 @@ func (w *World) AssistCatalog(charID int) {
 			}
 			return strings.Compare(a.Title, b.Title)
 		})
-		e.client.Send(&proto.AssistCatalog{Scripts: entries})
+		e.client.Send(&proto.AssistCatalog{CheckSeq: checkSeq, Scripts: entries, Handoffs: w.assistHandoffs(e)})
 	})
 }
 
@@ -115,21 +206,37 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Ticket = "前往" + w.assistFloorName(2000) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && plan.ID == heroFourStonesPlan && entry.GoldBudget > 0 {
 		entry.Ticket = "前往" + w.assistFloorName(1000) + "的精灵羽毛（消耗 1 张）"
-	} else if ok && step.Target.Action == "feather" {
+	} else if ok && step.Target.Action == "feather" && !deliveryPlan(plan.ID) {
+		// Deliveries request consent at the flight itself, bound to a single prompt.
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||
 		plan.RepeatTripAfter > 0 && w.playerCaveCanDepart(e, plan)) {
 		entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
 	}
+	deliveryStarted := plan.ID == marjuPlan && (e.eventNow(37) || e.eventDone(37)) ||
+		plan.ID == yamPlan && (e.eventNow(3) || e.eventDone(3))
+	if (deliveryStarted || plan.Event > 0 && e.eventNow(plan.Event)) && !w.nativeActivityComplete(e, plan) {
+		// A quest the character has taken stays on the panel even while it
+		// cannot continue from here (#660).
+		entry.Progress = "已接下任务，进度保存在角色身上"
+	}
 	switch {
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
+	case questApproachOnly(e, plan):
+		p := w.questWalkPreview(e, plan)
+		entry.Reason, entry.StartAnyway = p.reason, p.ready
 	case !ok:
 		entry.Reason = w.playerAssistUnavailable(e, plan)
+		entry.StartAnyway = plan.ID == "dream-light" || strings.HasPrefix(plan.ID, "dream-deliver-")
 	case step.Blocked != "":
 		entry.Reason = step.Blocked
+		entry.StartAnyway = plan.ID == "dream-light" && step.BagNeed > 0
 	default:
 		entry.Purpose = step.Task
+		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
+			entry.Reason = blocked // the route ahead cannot be continued (#660)
+		}
 	}
 }
 
@@ -165,6 +272,32 @@ func playerAssistPlanDisplayStepsNested(plan activities.Plan, ancestors map[stri
 	return steps
 }
 
+// playerScriptMapNames indexes maps even when the client cannot run a program
+// from its current location and therefore receives no executable steps.
+func (w *World) playerScriptMapNames(script *activities.Script) []string {
+	var names []string
+	add := func(floor int) {
+		if floor <= 0 {
+			return
+		}
+		name := w.assistFloorName(floor)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	add(script.Floor)
+	for _, entry := range script.Entries {
+		add(entry.Floor)
+	}
+	for _, command := range script.Code {
+		if len(command) >= 2 && command[0] == "waitmap" {
+			floor, _ := strconv.Atoi(command[1])
+			add(floor)
+		}
+	}
+	return names
+}
+
 func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]string, string) {
 	if script.Unavailable != "" {
 		return nil, script.Unavailable
@@ -172,7 +305,7 @@ func (w *World) playerScriptSteps(e *entity, script *activities.Script) ([]strin
 	if script.StartFeather != 0 || script.StartItem != "" {
 		return nil, "该脚本的启程道具流程暂只供居民使用"
 	}
-	if e.char.Level < script.AutoMinLevel {
+	if script.Contract != nil && e.char.Level < script.AutoMinLevel {
 		return nil, fmt.Sprintf("需要达到 %d 级", script.AutoMinLevel)
 	}
 	for _, id := range script.RequiredItems {

@@ -21,13 +21,17 @@ type residentIntent struct {
 }
 
 type residentBid struct {
-	Goal    string                `json:"goal,omitempty"`
-	Reason  string                `json:"reason,omitempty"`
-	Rate    float64               `json:"rate"`
-	Quest   string                `json:"quest,omitempty"`
-	Script  string                `json:"script,omitempty"`
-	Base    *float64              `json:"base,omitempty"`
-	Factors []residentScoreFactor `json:"factors,omitempty"`
+	transfer       *residentTransfer
+	freightProof   *residentWorkResume   // observation only, never a spend authorization
+	fundedDispatch *residentWorkResume   // Only on the applied quest intent, never on the stored bid.
+	freightFiller  *residentWorkFiller   // only on a dispatched earning bid
+	Goal           string                `json:"goal,omitempty"`
+	Reason         string                `json:"reason,omitempty"`
+	Rate           float64               `json:"rate"`
+	Quest          string                `json:"quest,omitempty"`
+	Script         string                `json:"script,omitempty"`
+	Base           *float64              `json:"base,omitempty"`
+	Factors        []residentScoreFactor `json:"factors,omitempty"`
 }
 
 const residentGuide = `公开攻略：渔村村外开荒，12级左右可试柯奥山，20级后可试阿布洞窟，海洞先找队友并确认通行。低耐久先吃肉，野外迷路或需要回村补给时，先用免费的「返回记录点」回已记录的村庄。携带货物或限制回城的任务物品、战斗中、作为队员时可能无法返回；保留物品，确认羽毛可用且落点合适，或沿已知道路步行回村。有货可回村出售。抓到的宠先比较能力和成长，有任务可以领宠，有加工技能和材料才做装备。先自用，闲置品可出售，交换优先缺的补给和装备。成年礼、五兄弟、MM和转生各有路线，任一条都可作为阶段目标。评分：练级看经验/分钟，有经验的胜场和升级加分，死亡和倒宠扣分，安全撤退只计耗时。帮助队友、完成任务、培养主力和有用的交易加分。转生时可选择快转或留点，六转140级才一起核算时间和基础点。`
@@ -169,12 +173,27 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// A king victory and the wind-room exit both change the active quest
+	// before the previous decision expires. Rerank at the actual landing.
+	if e.floor == 30691 || e.floor == 30695 {
+		quest := residentSelectedBid(r.intent).Quest
+		if e.floor == 30691 && quest == sealHuntQuest && w.skyEligible(e) ||
+			e.floor == 30695 && quest == skyQuest && w.darkTrialReady(e) {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	if (!r.intent.Until.IsZero() && now.Before(r.intent.Until)) || now.Before(r.nextIntent) || r.returning {
 		return
 	}
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
+	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
+		w.residentLedgerPlanReady(e, r.workLedger) {
+		if i := w.residentLedgerPlanWishBid(e, r.workLedger, r.workLedger.residentLedgerPlanPreferredWish(), ranking, state); i > 0 {
+			promoteResidentLedgerBid(ranking, i)
+		}
+	}
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
 	}
@@ -273,7 +292,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
-			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) {
+			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) ||
+				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 				continue
 			}
 			if program := w.aiActors.activityScripts[plan.ID]; program != nil {
@@ -283,8 +303,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			var bid residentChoice
 			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
+					continue // the route ahead has a gap nothing fills (#660)
+				}
 				bid = w.residentQuestOpportunity(e, plan, step, state)
-			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok {
+			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
 				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
 				}}, state)
@@ -295,6 +318,97 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				bestQuestID, bestQuest = plan.ID, bid
 			}
 		}
+	}
+	if bestQuest.value < 3.4 && r.marlonPrep == nil {
+		if _, ok := w.planMarlonDeparture(e); ok {
+			bestQuestID = marlonQuest
+			bestQuest = residentChoice{"quest", "备好两格宠栏和奇喀喀村羽毛，前往马伦家", 3.4}
+		}
+	}
+	if (e.floor == 3400 || e.floor == 3412) && r.marlon == nil && w.marlonReady(e) {
+		value := 4.0
+		if w.hasItem(e, 2456) {
+			value += 1.5
+		}
+		if value > bestQuest.value {
+			bestQuestID = marlonQuest
+			bestQuest = residentChoice{"quest", "奇喀喀附近有马伦委托，捕获专用宠换属性葡萄", value}
+		}
+	}
+	if bestQuest.value < 5 {
+		if id := w.shinzoLeg(e); id != "" {
+			score := 5.0
+			if !e.eventNow(69) {
+				score = 3.2
+			}
+			if bestQuest.value < score {
+				bestQuestID = shinzoQuest
+				bestQuest = residentChoice{"quest", "找新藏 · " + w.importedAssistRoutes[id].name, score}
+			}
+		}
+	}
+	if bestQuest.value < 5 && w.sealHuntReady(e) {
+		bestQuestID = sealHuntQuest
+		bestQuest = residentChoice{"quest", "封印之间 · 收集材料与穿戴灵力护铠", 5}
+	}
+	if bestQuest.value < 5 && w.sealApproachReady(e) {
+		bestQuestID = sealQuest
+		bestQuest = residentChoice{"quest", "封印之间 · 前往精灵王大厅", 5}
+	}
+	if bestQuest.value < 5 && w.sigReady(e) {
+		bestQuestID = sigQuest
+		bestQuest = residentChoice{"quest", "伊甸地下通道 · 黑色的旗与拉斯基", 5}
+	}
+	if bestQuest.value < 5 && w.skyEligible(e) && !w.belowEncounterHP(e, 65) {
+		bestQuestID = skyQuest
+		bestQuest = residentChoice{"quest", "天空之岛 · 四界守护与戒指", 5}
+	}
+	if bestQuest.value < 5 && w.darkTrialReady(e) {
+		bestQuestID = darkTrialQuest
+		bestQuest = residentChoice{"quest", "完成暗之界柯黑穆肯的考验", 5}
+	}
+	if bestQuest.value < 4.1 && w.residentRanchReady(e) {
+		bestQuestID = ranchID
+		bestQuest = residentChoice{"quest", ranchTitle, 4.1}
+	}
+	if bestQuest.value < 4.2 && w.residentRadishTradeReady(e) {
+		bestQuestID = radishTradeID
+		bestQuest = residentChoice{"quest", radishTradeTitle, 4.2}
+	}
+	if bestQuest.value < 4 && w.residentRadishReady(e) {
+		bestQuestID = radishID
+		bestQuest = residentChoice{"quest", radishTitle, 4}
+	}
+	if a, v := w.residentOre(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if a, v := w.residentRex(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if a, v := w.residentJan(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if a, v := w.residentGoayaMail(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if a, v := w.residentHaro(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if entry, value := w.residentSOT(e); value > bestQuest.value {
+		bestQuestID = entry.ID
+		bestQuest = residentChoice{"quest", entry.Title, value}
+	}
+	if entry, value := w.residentJOT(e); value > bestQuest.value {
+		bestQuestID = entry.ID
+		bestQuest = residentChoice{"quest", entry.Title + "，沿途答题换宠物和物品", value}
+	}
+	if choice := w.residentDoctorChoice(e); choice.value > bestQuest.value {
+		bestQuestID, bestQuest = doctorQuest, choice
 	}
 	if bestQuest.value > 0 {
 		choices = append(choices, bestQuest)
@@ -348,9 +462,17 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if !readyToTrain && state.Spendable < state.Reserve && w.residentForageAvailable(e, state.HP) {
 		choices = append(choices, residentChoice{"forage", "用村口低风险的原生遇敌攒肉，留作口粮，多余的回村卖钱", 2.4})
 	}
-	if program, value := w.residentScriptOffer(e, state); program != nil {
+	program, value := w.residentScriptOffer(e, state)
+	transfer, rate := w.residentTransferOffer(e, state)
+	if transfer != nil && rate > value {
+		scriptID = transfer.last.ID
+		choices = append(choices, residentChoice{"script", transfer.first.Title + " → " + transfer.last.Title + "，继续" + residentLedgerQuestTitle(transfer.objective), rate})
+	} else if program != nil {
 		scriptID = program.ID
 		reason := fmt.Sprintf("「%s」 · %s", program.Title, program.Purpose)
+		if level := sceneryLevel(program.ID); level != 0 {
+			reason = fmt.Sprintf("MM 已到 %d 级上限，走「%s」到景点对话", level, program.Title)
+		}
 		if residentScriptIsTransport(program) {
 			_, note, _ := w.residentTransportOpportunity(e, program, state)
 			reason += " · " + note
@@ -465,6 +587,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "script" {
 			bid.Script = scriptID
+			if transfer != nil && rate > value {
+				bid.transfer = transfer
+			}
 		}
 		if choice.goal == "forage" && w.residentForageScriptReady(e) {
 			bid.Script = residentForageScript.ID
@@ -492,6 +617,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			bid.Factors = append(bid.Factors, residentScoreFactor{label, delta})
 		}
+		if factor, ok := w.residentEarnFactor(e, choice.goal); ok {
+			bid.Factors = append(bid.Factors, factor)
+		}
 		if preference := r.disposition.scoreAdjustment(choice.goal); preference != 0 {
 			bid.Factors = append(bid.Factors, residentScoreFactor{"性格偏好", preference})
 		}
@@ -501,6 +629,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		ranking[i] = bid
 	}
 	slices.SortStableFunc(ranking[:len(choices)], func(a, b residentBid) int { return cmp.Compare(b.Rate, a.Rate) })
+	w.deferBlockedResidentBids(e, ranking) // #615
 	if w.fixedResidentLeveling(e) {
 		needsSupport := w.residentTrainingSupportNeed(e) != nil
 		count := 0
@@ -645,6 +774,9 @@ func (w *World) residentSocialStep(e *entity) bool {
 	peer.aiActor.resident.nextSocial = now.Add(8 * time.Minute)
 	w.attachCompanion(e, peer.aiActor)
 	e.fs |= fsParty
+	if e.party != nil && slices.Contains(e.party.slots[:], peer) {
+		w.postResidentBBSEvent(e, residentBBSBoardTeam, residentBBSPartyEvent(ResidentBBSEventPair, e, peer))
+	}
 	r.residentTeamUntil = now.Add(5 * time.Minute)
 	r.residentTeamTravelUntil = now.Add(30 * time.Minute)
 	if fordePractice != nil {

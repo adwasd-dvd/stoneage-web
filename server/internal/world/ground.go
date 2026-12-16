@@ -115,14 +115,33 @@ func (w *World) putGround(floor, x, y int, kind, name string, sprite int, g *gro
 
 // ItemDrop 是 lssproto_DI_recv → CHAR_DropItem：一次只丢一个（堆叠的只拿出一个）。
 func (w *World) ItemDrop(charID, slot int) {
+	w.CheckedItemDrop(charID, slot, "", 0)
+}
+
+// Legacy manual requests carry only the slot. The assist queue also
+// supplies the item fingerprint and the expected count before this drop.
+func (w *World) CheckedItemDrop(charID, slot int, guard string, expected int) {
 	w.Do(func() {
 		if e := w.players[charID]; e != nil {
-			w.dropItem(e, slot)
+			if guard != "" || expected != 0 {
+				if guard == "" || expected <= 0 || slot < data.EquipSlots || slot >= data.ItemSlots {
+					return
+				}
+				it := e.inv[slot]
+				if it == nil || it.count() != expected || it.dropGuard() != guard {
+					return
+				}
+			}
+			w.dropWithReceipt(e, slot, guard != "")
 		}
 	})
 }
 
 func (w *World) dropItem(e *entity, slot int) {
+	w.dropWithReceipt(e, slot, false)
+}
+
+func (w *World) dropWithReceipt(e *entity, slot int, checked bool) {
 	if e.busy() || slot < 0 || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return
 	}
@@ -132,6 +151,15 @@ func (w *World) dropItem(e *entity, slot int) {
 		return
 	}
 	take := func() *Item {
+		if def.UseFunc == "ITEM_useMic" {
+			e.microphone = 0
+		} // ITEM_dropMic, only on successful removal
+		if checked {
+			if e.dropCounts == nil {
+				e.dropCounts = make([]int, data.ItemSlots)
+			}
+			e.dropCounts[slot]++
+		}
 		if it.count() > 1 {
 			it.Pile = it.count() - 1
 			one := *it
@@ -234,16 +262,21 @@ func (w *World) regroundView(o *entity) {
 	}
 }
 
-// dropPet 是 _PET_dropPet：把第 slot 格的宠物放到地上（骑着的、绑定的不行；出战的改为没有出战）。
-func (w *World) dropPet(e *entity, slot int) {
+// Riding and binding apply to the pet even when planning a trip.
+func petDropRestriction(e *entity, slot int) string {
 	p := e.pets.Pets[slot]
 	switch {
 	case e.pets.Ride == slot:
-		w.sysMsg(e, "骑乘中的宠物无法丢出！", colorYellow)
-		return
+		return "骑乘中的宠物无法丢出！"
 	case strings.HasPrefix(p.Name, "*") || strings.HasPrefix(p.FreeName, "*"):
-		w.sysMsg(e, "绑定宠物无法丢出！", colorYellow)
-		return
+		return "绑定宠物无法丢出！"
+	}
+	return ""
+}
+
+func (w *World) petDropBlock(e *entity, slot int) string {
+	if reason := petDropRestriction(e, slot); reason != "" {
+		return reason
 	}
 	// _DROPCHECK2：周围 21×21 里地上的东西或角色超过 80 个
 	things, chars := 0, 0
@@ -257,9 +290,18 @@ func (w *World) dropPet(e *entity, slot int) {
 		}
 	}
 	if things > 80 || chars > 80 {
-		w.sysMsg(e, "这里已经太拥挤了，不能再丢了。", colorYellow)
+		return "这里已经太拥挤了，不能再丢了。"
+	}
+	return ""
+}
+
+// dropPet 是 _PET_dropPet：把第 slot 格的宠物放到地上（骑着的、绑定的不行；出战的改为没有出战）。
+func (w *World) dropPet(e *entity, slot int) {
+	if msg := w.petDropBlock(e, slot); msg != "" {
+		w.sysMsg(e, msg, colorYellow)
 		return
 	}
+	p := e.pets.Pets[slot]
 	x, y, ok := w.dropTile(e, true, "item", "gold", "pet", "char")
 	if !ok {
 		x, y = e.x, e.y
@@ -269,7 +311,7 @@ func (w *World) dropPet(e *entity, slot int) {
 	}
 	e.pets.Pets[slot] = nil
 	e.pets.Standby &^= 1 << slot
-	w.putGround(e.floor, x, y, "pet", p.displayName(), p.Sprite, &ground{pet: p, owner: e.char.ID})
+	w.putGround(e.floor, x, y, "pet", p.displayName(), w.petSprite(p), &ground{pet: p, owner: e.char.ID})
 	w.petsChanged(e)
 }
 

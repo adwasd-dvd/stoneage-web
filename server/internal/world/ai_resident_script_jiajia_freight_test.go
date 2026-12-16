@@ -1,7 +1,6 @@
 package world
 
 import (
-	"context"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -17,14 +16,20 @@ import (
 func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 	for _, tc := range []struct {
 		name, pack  string
-		interrupted bool
+		interruptAt []int // remaining legs at successive paid pickups
+		stocked     int
 	}{
-		{"original data", "", false},
-		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), true},
+		{"original data", "", nil, 0},
+		{"live fishing area with interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 0},
+		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 1},
+		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{4}, 2},
+		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{3}, 2},
+		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{1}, 2},
+		{"stacked group feathers and both second-round pickups interrupted", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), []int{2, 1}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := os.Getenv("STONEAGE_TEST_DATA")
-			if base == "" || tc.interrupted && tc.pack == "" {
+			if base == "" || len(tc.interruptAt) > 0 && tc.pack == "" {
 				t.Skip("set the original and fishing-area data directories")
 			}
 			game, err := data.Load(base)
@@ -42,16 +47,18 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 			}
 			defer db.Close()
 			w := New(game, db, slog.Default(), 1)
-			ctx, cancel := context.WithCancel(t.Context())
-			done := make(chan struct{})
-			go func() { defer close(done); w.Run(ctx) }()
-			defer func() { cancel(); <-done }()
-			w.Do(func() { testJiajiaFreight(t, w, tc.interrupted) })
+			// Drive successive worlds synchronously so the old one cannot tick or
+			// save over the reloaded profile after the handoff.
+			defer close(w.saves)
+			testJiajiaFreight(t, w, tc.interruptAt, tc.stocked)
+			if !w.Flush(5 * time.Second) {
+				t.Error("initial world saves did not finish")
+			}
 		})
 	}
 }
 
-func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
+func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 	t.Helper()
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Error(err)
@@ -68,7 +75,7 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 	e := w.placeAIActor(p, samugirCircuit.villageFloor, 12, 12)
 	e.char.Hometown, e.char.Elder, e.char.Level, e.char.HP, e.noenemy = 1, -1, 35, -1, 1
 	e.inv = &inventory{}
-	now := w.now()
+	now := time.Unix(saEra+3700, 0)
 	w.now = func() time.Time { return now }
 	reserve := w.residentCashReserve(e)
 	e.char.Gold = reserve + 12039
@@ -82,8 +89,35 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 	const fullCash = 12145
 	e.char.Gold = reserve + fullCash
 	initial := e.char.Gold
+	units, net := 43, 9720
+	if stocked > 1 {
+		units, net = 42, 9180
+	}
+	if stocked > 0 {
+		// A previous trip already paid for the first flight. Keep exactly
+		// the cash needed for the remaining purchases and deposits.
+		e.inv[data.ItemSlots-1] = &Item{ID: 13043, Pile: stocked}
+		// The last pickup checks room before the final local restock.
+		// A home feather bought before departure already frees 2,000.
+		for _, tc := range []struct {
+			home *Item
+			room int
+		}{{nil, net + 5500}, {&Item{ID: 13062}, net + 7500}} {
+			e.inv[data.EquipSlots] = tc.home
+			e.char.Gold = maxGold(e.char.Trans) - 1 - tc.room
+			if fit, _, _ := w.residentFreightShuttlePlan(e, &jiajiaShuttleHome, &jiajiaShuttleAway); fit.legs != 4 || fit.units != units {
+				t.Errorf("prepaid flight should fit with room %d: %+v", tc.room, fit)
+			}
+			e.char.Gold++
+			if capped, _, _ := w.residentFreightShuttlePlan(e, &jiajiaShuttleHome, &jiajiaShuttleAway); capped.legs != 0 {
+				t.Errorf("prepaid flight would exceed room %d: %+v", tc.room-1, capped)
+			}
+		}
+		e.inv[data.EquipSlots] = nil
+		e.char.Gold = initial - 7500
+	}
 	plan, travel := w.residentJiajiaFreightReady(e)
-	if plan != (residentFreightShuttle{legs: 4, units: 43, net: 9720}) || travel != 120 {
+	if plan != (residentFreightShuttle{legs: 4, units: units, net: net}) || travel != 120 {
 		t.Errorf("expected a funded native trip plus return to the fishing village: %+v, travel %d", plan, travel)
 		return
 	}
@@ -94,26 +128,79 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 		t.Errorf("the remote resident should choose the high-yield script and return to the fishing village: %+v", bid)
 		return
 	}
-	reloaded := false
+	// Each handoff drains the previous world before reading the same database.
+	var reloaded []*World
+	defer func() {
+		for _, world := range reloaded {
+			if !world.Flush(5 * time.Second) {
+				t.Error("reloaded world saves did not finish")
+			}
+			close(world.saves)
+		}
+	}()
+	reload := func() {
+		t.Helper()
+		w.saveAIActor(e)
+		if !w.Flush(5 * time.Second) {
+			t.Fatal("freight state was not saved")
+		}
+		w = New(w.game, w.db, slog.Default(), 1)
+		reloaded = append(reloaded, w)
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		p = w.aiActors.profiles[aiCompanionProfiles]
+		e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if e == nil {
+			t.Fatal("cannot place reloaded actor")
+		}
+	}
+	reloads := 0
 	totals := map[int]int{}
 	for range 3000 {
 		now = now.Add(time.Second)
 		e.stepTokens = 2
 		remaining := p.resident.freightAccount.ShuttleLegs
-		if interrupted && !reloaded && p.resident.freightAccount.Cargo == jiajiaShuttleAway.cargo {
-			state := w.aiActorSnapshot(e, e.char)
-			raw, err := json.Marshal(state)
-			if err != nil {
-				t.Error(err)
+		if reloads < len(interruptAt) && remaining == interruptAt[reloads] && p.resident.freightAccount.Cargo != 0 {
+			destination := &jiajiaShuttleAway
+			if remaining%2 == 1 {
+				destination = &jiajiaShuttleHome
+			}
+			account := p.resident.freightAccount
+			if account.Cargo != destination.cargo || account.Deposit != 15*account.Units || account.Units != units || w.countItem(e, account.Cargo) != account.Units {
+				t.Errorf("expected a paid shipment before interruption, got %+v", account)
 				return
 			}
-			var restored aiActorSave
-			if err := json.Unmarshal(raw, &restored); err != nil {
-				t.Error(err)
-				return
+			if remaining == 1 {
+				old := e
+				reload()
+				if p.resident.script != nil || p.resident.freightAccount != account ||
+					e.floor != old.floor || e.x != old.x || e.y != old.y || e.char.Gold != old.char.Gold ||
+					w.countItem(e, account.Cargo) != units {
+					t.Errorf("paid return changed after SQLite reload: %+v", p.resident.freightAccount)
+					return
+				}
+				e.noenemy = 1
+			} else {
+				state := w.aiActorSnapshot(e, e.char)
+				raw, err := json.Marshal(state)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				var restored aiActorSave
+				if err := json.Unmarshal(raw, &restored); err != nil {
+					t.Error(err)
+					return
+				}
+				if restored.FreightAccount != account {
+					t.Errorf("freight receipt changed on reload: got %+v, want %+v", restored.FreightAccount, account)
+					return
+				}
+				p.resident.freightAccount, p.resident.script = restored.FreightAccount, nil
 			}
-			p.resident.freightAccount, p.resident.script = restored.FreightAccount, nil
-			reloaded = true
+			reloads++
 		}
 		if p.resident.script != nil {
 			w.stepResidentScript(e)
@@ -129,8 +216,30 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted bool) {
 			totals[e.floor]++
 		}
 	}
-	want := initial + 9720 - 4000
-	if (interrupted && !reloaded) || e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||
+	if reloads != len(interruptAt) {
+		t.Errorf("restored %d paid shipments, expected interruptions at %v", reloads, interruptAt)
+	}
+	if reloads > 0 && interruptAt[reloads-1] == 1 {
+		checkSettled := func(stage string) {
+			t.Helper()
+			if p.resident.freightAccount != (residentFreightAccount{}) || residentHasFreight(e) ||
+				e.char.Gold != initial+net-4000 || e.floor != jiajiaShuttleHome.floor {
+				t.Errorf("%s: floor %d, cash %d, account %+v", stage, e.floor, e.char.Gold, p.resident.freightAccount)
+			}
+			if w.stepResidentJiajiaFreight(e) || p.resident.freightAccount != (residentFreightAccount{}) ||
+				w.countItem(e, jiajiaShuttleHome.cargo) != 0 || w.countItem(e, jiajiaShuttleAway.cargo) != 0 {
+				t.Errorf("%s: late continuation left an active route or cargo: %+v", stage, p.resident.freightAccount)
+			}
+		}
+		checkSettled("after final sale")
+		reload()
+		checkSettled("after SQLite reload")
+	}
+	if stocked > 0 && w.countItem(e, 13043) != stocked-1 {
+		t.Error("the first flight did not consume the stocked group feather")
+	}
+	want := initial + net - 4000
+	if e.floor != jiajiaShuttleHome.floor || e.char.Gold != want ||
 		residentHasFreight(e) || p.resident.freightAccount.LongRoute ||
 		w.residentFreightFeatherSlot(e, &jiajiaShuttleHome) < 0 || w.residentFreightFeatherSlot(e, &jiajiaShuttleAway) < 0 {
 		t.Errorf("expected four settled deliveries, cash %d and stocked return feathers; got floor %d, cash %d, account %+v",

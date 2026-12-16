@@ -94,7 +94,7 @@ func (w *World) residentFreightFeatherShop(village int) *entity {
 
 func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreightStop) (residentFreightShuttle, shopGood, shopGood) {
 	r := e.aiActor.resident
-	if r.credit.FreightStake > 0 || r.freightAccount.ShuttleLegs > 0 ||
+	if r.pendingFreightRetirement() || r.credit.FreightStake > 0 || r.freightAccount.ShuttleLegs > 0 ||
 		w.residentFreightFeatherShop(home.circuit.villageFloor) == nil || w.residentFreightFeatherShop(away.circuit.villageFloor) == nil {
 		return residentFreightShuttle{}, shopGood{}, shopGood{}
 	}
@@ -106,6 +106,7 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 	}
 	budget, slots := w.residentDiscretionaryGold(e), w.freeBagSlots(e)
 	homeCost, firstCost := homeFeather.price, foreignFeather.price
+	headroom := maxGold(e.char.Trans) - 1 - e.char.Gold
 	if w.residentFreightFeatherSlot(e, home) >= 0 {
 		budget, slots = budget+homeCost, slots+1
 		homeFeather = shopGood{}
@@ -113,6 +114,17 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 	if w.residentFreightFeatherSlot(e, away) >= 0 {
 		firstCost = awayFeather.price
 		budget, slots = budget+firstCost, slots+1
+		foreignFeather = shopGood{}
+	} else if slot := residentFreightFeatherItemSlot(e, foreignFeather.def.ID); slot >= 0 {
+		// Count the prepaid first flight at the same price as a new one.
+		// Leave room for the saved purchase before the last restock:
+		// cargo capacity is checked before buying the next local feather.
+		headroom -= firstCost - homeFeather.price // zero home price if already stocked
+		budget += firstCost
+		// Only the last feather frees a slot for the destination restock.
+		if e.inv[slot].count() == 1 {
+			slots++
+		}
 		foreignFeather = shopGood{}
 	}
 	_, outgoing, outMargin := w.residentFreightQuote(w.freightClerk(home), away)
@@ -122,7 +134,7 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 		road = 0 // This route crosses islands and uses both villages' feather stores.
 	}
 	plan := planResidentFreightShuttle(
-		budget, slots, maxGold(e.char.Trans)-1-e.char.Gold,
+		budget, slots, headroom,
 		firstCost, road,
 		residentFreightShuttleLeg{outgoing.price, outMargin, homeCost},
 		residentFreightShuttleLeg{incoming.price, inMargin, awayFeather.price},
@@ -163,7 +175,7 @@ func (w *World) startResidentFreightShuttle(e *entity, home, away *residentFreig
 	}
 	account := &e.aiActor.resident.freightAccount
 	account.ShuttleLegs = plan.legs
-	account.StartFlight = foreign.def != nil
+	account.StartFlight = w.residentFreightFeatherSlot(e, away) < 0
 	if home == &jiajiaShuttleHome && away == &jiajiaShuttleAway {
 		account.LongRoute = true
 		account.LongRouteUnits = plan.units
@@ -175,7 +187,7 @@ func (w *World) startResidentFreightShuttle(e *entity, home, away *residentFreig
 
 func (w *World) restockResidentShuttleFeather(e *entity, stop *residentFreightStop) bool {
 	r := e.aiActor.resident
-	if r.freightAccount.ShuttleLegs == 0 || w.residentFreightFeatherSlot(e, stop) >= 0 {
+	if r.pendingFreightRetirement() || r.freightAccount.ShuttleLegs == 0 || w.residentFreightFeatherSlot(e, stop) >= 0 {
 		return false
 	}
 	shop := w.residentFreightFeatherShop(stop.circuit.villageFloor)

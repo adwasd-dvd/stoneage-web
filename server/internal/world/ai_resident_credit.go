@@ -271,6 +271,9 @@ func (w *World) offerResidentCraftCredit(borrower *entity) bool {
 
 func (w *World) offerResidentFreightCredit(borrower *entity) bool {
 	r, now := borrower.aiActor.resident, w.now()
+	if r.livelihood != nil && r.livelihood.Reincarnate != nil {
+		return false
+	}
 	if borrower.char.Level < 20 || now.Before(r.nextFreightCredit) || r.script != nil ||
 		r.credit.Relay || r.credit.Purpose != "" && r.credit.Purpose != "治疗耐久" {
 		return false
@@ -302,6 +305,10 @@ func (w *World) offerResidentFreightCredit(borrower *entity) bool {
 			continue
 		}
 		p := peer.aiActor
+		// An outstanding receivable also blocks the lender's next career.
+		if life := p.resident.livelihood; life != nil && life.Reincarnate != nil {
+			continue
+		}
 		if r.credit.Principal > 0 && r.credit.Lender != p.key ||
 			r.credit.Principal == 0 && p.resident.disposition.Style != "经商" && p.resident.familiarity(borrower.aiActor.key) < 2 {
 			continue
@@ -418,8 +425,8 @@ func (w *World) settleResidentCredit(lender, borrower *entity, amount int, relay
 	lc.Gold, bc.Gold = lc.Gold-amount, bc.Gold+amount
 	lc.Floor, lc.X, lc.Y, lc.Dir = lender.floor, lender.x, lender.y, lender.dir
 	bc.Floor, bc.X, bc.Y, bc.Dir = borrower.floor, borrower.x, borrower.y, borrower.dir
-	lc.Items, lc.Pets = lender.inv.String(), lender.pets.String()
-	bc.Items, bc.Pets = borrower.inv.String(), borrower.pets.String()
+	lc.Items, lc.Pets = residentSavedInventory(lender).String(), lender.pets.String()
+	bc.Items, bc.Pets = residentSavedInventory(borrower).String(), borrower.pets.String()
 	lenderSave, borrowerSave := w.aiActorSnapshot(lender, lc), w.aiActorSnapshot(borrower, bc)
 	borrowerSave.Credit = terms
 	if amount > 0 && lenderSave.Credit.Principal > 0 && lenderSave.Credit.Relay && !relay {

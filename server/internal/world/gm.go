@@ -626,12 +626,25 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		case lv <= p.Level:
 			reply("%s 已经 %d 级了（只能往上升）", p.displayName(), p.Level)
 		default:
-			ups := 0
-			for p.Level < lv && w.game.Battle.NextLevelExp(p.Level) > 0 {
-				ups += w.petGainExp(e, p, max(0, w.game.Battle.NextLevelExp(p.Level)-p.Exp))
+			limit := petMaxLevel(p)
+			start := p.Level
+			for p.Level < min(lv, limit) {
+				next := w.game.Battle.NextLevelExp(p.Level)
+				if next <= 0 || w.petGainExp(e, p, max(0, next-p.Exp)) == 0 {
+					break
+				}
 			}
-			w.petsChanged(e)
-			reply("%s 升了 %d 级，现在 %d 级", p.displayName(), ups, p.Level)
+			if p.Level > start {
+				w.petsChanged(e)
+			}
+			switch {
+			case p.Level >= lv:
+				reply("%s 升了 %d 级，现在 %d 级", p.displayName(), p.Level-start, p.Level)
+			case p.Level >= limit:
+				reply("%s 现在 %d 级，已达等级上限 %d", p.displayName(), p.Level, limit)
+			default:
+				reply("%s 现在 %d 级，经验不足以继续升级", p.displayName(), p.Level)
+			}
 		}
 	case "/petai": // /petai 格位 [变动值]：设定宠物的忠诚度变动值（CHAR_VARIABLEAI，预设 10000 = 忠诚度 +100）
 		slot, v := num(1, 0, PetSlots-1), battle.MaxVariableAI
@@ -662,12 +675,18 @@ func (w *World) gmCommand(e *entity, text string) bool {
 		}
 		unlock := w.famLock()
 		x := w.warOf(id)
+		if (mode == "prepare" || mode == "fight" || mode == "end" || mode == "clear") && !w.handlesWar(id) {
+			hint := w.warLineHint(id)
+			unlock()
+			reply("%s", hint)
+			return true
+		}
 		now := w.now().Unix()
 		switch mode {
 		case "prepare":
-			if x.Flag == warNone || x.Flag == warDone {
+			if x.Flag == warNone || x.Flag == warDone || x.Flag == warPrepare || x.Flag == warFighting {
 				unlock()
-				reply("对战场 %d 没有排程，先去约战。", id)
+				reply("对战场 %d 当前不能切换至准备阶段。", id)
 				return true
 			}
 			x.Flag, x.At, x.last = warScheduled, now, -1
@@ -700,6 +719,7 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			return usage()
 		}
 		w.saveWars()
+		x = w.warOf(id)
 		info := fmt.Sprintf("对战场 %d：flag %d，%s vs %s，at %s，prepare %d 分，win %d", id, x.Flag, x.HostName, x.GuestName, time.Unix(x.At, 0).Format("01-02 15:04"), x.Prepare, x.Win)
 		unlock()
 		reply("%s", info)
@@ -1041,7 +1061,7 @@ func (w *World) renameResident(gm, target *entity, name string) error {
 	}
 	char := target.char
 	char.Name, char.Floor, char.X, char.Y, char.Dir = name, target.floor, target.x, target.y, target.dir
-	char.Items, char.Pets = target.inv.String(), target.pets.String()
+	char.Items, char.Pets = residentSavedInventory(target).String(), target.pets.String()
 	state := w.aiActorSnapshot(target, char)
 	if w.RecordAIHistory {
 		state.History = appendAIMilestone(state.History, aiActorMilestone{
@@ -1094,7 +1114,7 @@ func (w *World) gmFamily(e *entity, what string, n int) string {
 				w.fam.saveKV("manors", w.fam.manors)
 				w.resyncFamily(fm)
 			}
-		} else if n < len(manorTable) {
+		} else if n < manorApplications {
 			w.claimManor(fm, n)
 		}
 	case "gold":

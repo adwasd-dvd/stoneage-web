@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,9 +17,61 @@ const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
 const heroFourStonesPlan = "hero-four-stones"
 
+const foobaPlan = "fooba-antidote"
+
+var residentFoobaScript = activities.Script{
+	ID: "native-fooba-antidote", Title: "多多村 · 逃走的呼拔拔", Category: "任务",
+	Purpose: "从多多村出发，备乌鲁力羽毛和十一格背包。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
+	Code:    [][]string{{"activity", foobaPlan}},
+}
+
+const marjuPlan = "marju-mail"
+
+var residentMarjuScript = activities.Script{
+	ID: "native-marju-mail", Title: "霍特尔村 · 水田家送信", Category: "任务",
+	Purpose: "50 级起单人从霍特尔村找马祖接信。备萨村、霍特尔村羽毛各一张，穿过三层迷宫找卡伊特拿切绳石，再回村领取随机武器。",
+	Code:    [][]string{{"activity", marjuPlan}},
+}
+
+func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan || id == foobaPlan }
+
+const yamPlan = "yam-axe"
+
+// Keep hand-ins between goals even before a reconnected resident scores
+// the next task. The bracelet, flute and random rewards are not hand-ins.
+func mailHandIn(id int) bool {
+	switch id {
+	case 2424, 2425, 2426: // Goaya flower and both letters
+		return true
+	case 2486, 2487, 2488: // Chikaka flower, mother's hair ornament and reply
+		return true
+	}
+	return false
+}
+
+func deliveryQuestItem(id int) bool {
+	return mailHandIn(id) || id == 2446 || id == 2447 || id == 2449 || id == 2416 || id == 2423 || id == 2687 || id == 2697
+}
+
+var residentYamScript = activities.Script{
+	ID: "native-yam-axe", Title: "卡坦村 · 亚姆亚姆的斧头", Category: "任务",
+	Purpose: "从卡坦村出发，备好霍特尔村和卡坦村羽毛各一张。送斧给马提，带回感谢信换改良斧头。",
+	Code:    [][]string{{"activity", yamPlan}},
+}
+
+const mousePlan = "jiajia-mouse"
+
+func mouseQuestItem(id int) bool { return id == 1696 || id == 1750 || id == 1697 || id == 1698 }
+
+var residentMouseScript = activities.Script{
+	ID: "native-jiajia-mouse", Title: "加加村 · 偷吃粮食的老鼠", Category: "任务",
+	Purpose: "建议50级，带不可思议的贝壳找帕尔多，取鼠牙，到村长家打鼠骨，交付后领取随机手环。",
+	Code:    [][]string{{"activity", mousePlan}},
+}
+
 var residentHekiseiScript = activities.Script{
 	ID: "native-hekisei-cave", Title: "碧青洞窟", Category: "任务",
-	Purpose: "取群青之水、打深蓝色石头，经贤者合成水晶并领取水之戒指",
+	Purpose: "取群青的水、打深蓝色石头，经贤者合成水晶并领取水的戒指",
 	Code:    [][]string{{"activity", "hekisei-cave"}},
 }
 
@@ -130,6 +183,107 @@ func residentCanRunActivityWithParty(e *entity, id string) bool {
 }
 
 func (w *World) startResidentActivityScript(e *entity, program *activities.Script, id string) bool {
+	return w.tryResidentActivityScript(e, program, id, true)
+}
+
+// A paid preparation belongs to the quest that requested it. Offer that
+// quest one fresh readiness check, never a second shopping trip.
+type residentActivityReturn struct {
+	freightReceipt *residentWorkResume // observation only
+	freightResume  *residentWorkResume
+	origin         int
+	fare           *residentScriptRemedy // outbound quote, cleared before flight
+	entity         *entity
+	program        *activities.Script
+	id             string
+	until          time.Time
+}
+
+func (w *World) resumeSuppliedActivity(e *entity) {
+	r := e.aiActor.resident
+	next := r.afterSupply
+	r.afterSupply = nil
+	if next == nil || next.entity != e || !w.now().Before(next.until) || r.script != nil || r.returning || e.busy() || e.assistTask != nil || r.sharedAssist != nil {
+		return
+	}
+	if w.aiActors.activeScriptTrials >= 6 || w.fixedResidentReadyForRebirth(e) && !residentRebirthCavePlan(next.id) {
+		return
+	}
+	bid := residentBid{Goal: "quest", Quest: next.id}
+	if next.id == "" {
+		bid = residentBid{Goal: "script", Script: next.program.ID}
+		// The outbound feather itself frees one slot. The trip planner
+		// still requires room for the entire order before authorizing flight.
+		free := 2
+		if next.fare != nil {
+			free = 1
+		}
+		if w.aiActors.scripts[bid.Script] != next.program || !w.residentScriptReadyWithSpace(e, next.program, free) {
+			return
+		}
+	}
+	if w.residentWorkBlocked(e, bid) {
+		return
+	}
+	if next.fare != nil {
+		w.flyForSuppliedTrip(e, next)
+		return
+	}
+	if next.id != "" {
+		if res := next.freightResume; res != nil && (!w.validSupplyResume(e, res) || res.Bid.Quest != next.id || w.aiActors.scripts[res.Bid.Script] != next.program) {
+			return
+		}
+		if res := next.freightReceipt; res != nil && res.freightPaid && res.Bid.Quest == next.id && res.Bid.Script == next.program.ID {
+			previous := r.dispatchReceipt
+			r.dispatchReceipt = res
+			defer func() { r.dispatchReceipt = previous }()
+		}
+		w.tryResidentActivityScript(e, next.program, next.id, false)
+		return
+	}
+	// Use the normal executor selection and entrance walk, but never place
+	// a new order for a different shortage under the previous authorization.
+	if w.residentItemContinuation(e, next.program) != nil {
+		return
+	}
+	if e.floor != next.origin {
+		c := r.circuit
+		if e.floor != c.villageFloor {
+			return
+		}
+		door, why := supplyLeg(e, c, r.doorOffset, next.origin)
+		if c.homeFloor == next.origin {
+			door = c.returnHome[r.doorOffset]
+			why = ""
+		}
+		if why != "" || door.exitFloor != next.origin {
+			return
+		}
+		warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+		if !ok || warp.Free != "" || warp.ToFloor != next.origin {
+			return
+		}
+		w.walkAIResident(e, door)
+		r.afterSupply = next
+		return
+	}
+	if missing, blocked := w.residentScriptPreparation(e, next.program); blocked != nil || len(missing) != 0 {
+		return
+	}
+	start, ok := w.residentScriptStart(e, next.program)
+	if !ok {
+		return
+	}
+	if !start.reached(e.x, e.y) {
+		w.walkAIResident(e, start)
+		r.afterSupply = next
+		return
+	}
+	bid.freightProof = next.freightReceipt
+	w.runResidentScoredAction(e, bid)
+}
+
+func (w *World) tryResidentActivityScript(e *entity, program *activities.Script, id string, prepare bool) bool {
 	if !residentCanRunActivityWithParty(e, id) || w.residentActivityCoolingAfterDeath(e, program) {
 		return false
 	}
@@ -141,11 +295,35 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 		if !ok || step.Blocked != "" || w.now().Before(e.aiActor.resident.nextPetQuest) {
 			return false
 		}
+		// Check the whole way to the quest's next action before starting
+		// (#660): prepare a gap the shared planner can fill, and leave the
+		// quest to the decision layer when nothing fills it.
+		if remedies, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil {
+			w.commitResidentGoldGap(e, plan.Title, blocked)
+			w.noteResidentScriptSkip(e, program, blocked)
+			return false
+		} else if len(remedies) > 0 {
+			if !prepare {
+				return false
+			}
+			r := e.aiActor.resident
+			previous := r.sharedAssist
+			if remedies[0].kind == remedyTrip {
+				return w.startQuestTrip(e, program, id, remedies[0])
+			}
+			started := w.prepareResidentScriptRemedies(e, program, remedies)
+			if run := r.sharedAssist; started && run != nil && run != previous && run.care == careSupply && remedies[0].kind == remedyBuy {
+				run.afterSupply = &residentActivityReturn{entity: e, program: program, id: id,
+					freightResume: run.task.care.supply.lines[0].freightResume, freightReceipt: run.task.care.supply.lines[0].freightReceipt}
+			}
+			return started
+		}
 		r := e.aiActor.resident
+		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
 		w.startResidentScript(e, program)
-		r.script.escapeEncounters = plan.EscapeWild
+		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
 		if minutes <= 0 {
 			minutes = min(20, max(5, plan.Reward.Minutes+5))
@@ -153,6 +331,24 @@ func (w *World) startResidentActivityScript(e *entity, program *activities.Scrip
 		r.script.expires = w.now().Add(time.Duration(minutes) * time.Minute)
 		w.stepResidentScript(e)
 		return true
+	}
+	return false
+}
+
+// residentActivityRouteGap reports a ready native quest whose route ahead
+// has a gap nothing fills (#660): it is neither started nor walked.
+func (w *World) residentActivityRouteGap(e *entity, id string) bool {
+	for _, plan := range residentActivities {
+		if plan.ID != id {
+			continue
+		}
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Blocked != "" {
+			return false
+		}
+		_, blocked := w.residentActivityStartCheck(e, plan, step)
+		w.commitResidentGoldGap(e, plan.Title, blocked)
+		return blocked != nil
 	}
 	return false
 }
@@ -207,6 +403,9 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		return false
 	}
 	for _, p := range residentActivities {
+		if id == "" && p.ID == "dream-light" {
+			continue
+		}
 		if id != "" && p.ID != id || !residentCanRunActivityWithParty(e, p.ID) {
 			continue
 		}
@@ -272,7 +471,7 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 		// Compare the resident's readiness before it spends time on the dungeon approach.
 		step.Blocked = w.residentQuestTrialBlock(e, plan)
 	}
-	return step, ok
+	return w.protectPlayerQuestFeather(e, step), ok
 }
 
 func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
@@ -289,6 +488,25 @@ func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.
 	return w.nativeActivityStepWithSubplan(e, plan, true)
 }
 
+func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {
+	if plan.ID != "hekisei-cave" || step.Phase != "accept" || step.Target.Action != "feather" || step.Target.To != plan.StartFeather {
+		return step
+	}
+	for _, floor := range plan.EntryFeathers {
+		want := caveEntryFeather(plan, step, floor)
+		if w.residentQuestFeatherCount(e, want.Name) < want.Need() {
+			step.Lack = &want
+			step.Blocked = fmt.Sprintf("前往%s的羽毛需备%d张，出发后仍要留一张", w.assistFloorName(floor), want.Need())
+			return step
+		}
+	}
+	if w.freeBagSlots(e) < 1 || w.hekiseiStackShortfall(e, plan, step) {
+		step.BagNeed = 2
+		step.Blocked = "碧青接任务需要两格空位，叠放的羽毛使用后仍占一格"
+	}
+	return step
+}
+
 func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, allowSubplan bool) (activities.Step, bool) {
 	state := activities.State{
 		TimeSection: lsSection(w.saHour()),
@@ -297,7 +515,13 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		FreeBag: w.freeBagSlots(e), FreePets: e.pets.freeCount(), Items: w.exBagEntries(e, plan.Item),
 		Started: e.eventNow(plan.Event), Complete: w.nativeActivityComplete(e, plan),
 		EventActive: e.eventNow, EventFinished: e.eventDone,
-		HasItem:   func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		HasItem: func(item int) bool {
+			// GROUP_APPEARBYITEMID checks equipped items as well as bag items.
+			if plan.ID == foobaPlan && item == 2447 {
+				return w.hasItem(e, item)
+			}
+			return w.exBagEntries(e, item) > 0
+		},
 		CountItem: func(item int) int { return w.countItem(e, item) },
 		LevelOfPet: func(enemy int) int {
 			return activityPracticePetLevel(e, enemy)
@@ -347,6 +571,82 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if ok && deliveryPlan(plan.ID) && step.Blocked == "" {
+		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = plan.Title + "任务对话不匹配，请核对后继续"
+		}
+		if plan.ID == foobaPlan {
+			// The pharmacist accepts ten or more and takes all copies.
+			if step.Blocked == "" && step.Phase != "submit" {
+				need := 10 - w.countItem(e, 2446)
+				if !w.hasItem(e, 2447) {
+					need++
+				}
+				if w.freeBagSlots(e) < need {
+					step.Blocked = fmt.Sprintf("请为竖琴和剩余骨头留出 %d 格道具栏", need)
+					step.BagNeed = need
+				}
+			}
+		} else {
+			// Native DelItem takes every copy, including equipped axes.
+			for _, id := range plan.Reward.SpendItems {
+				count := 0
+				for _, it := range e.inv {
+					if it != nil && it.ID == id {
+						count += it.count()
+					}
+				}
+				if count > 1 {
+					step.Blocked = "交付会收走同类道具，请只携带一份要交付的物品"
+				}
+			}
+		}
+	}
+	if ok && plan.ID == mousePlan && step.Blocked == "" {
+		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = "未找到匹配的加加村任务对话，请核对 NPC 后继续"
+		} else if e.aiActor != nil && e.char.Level < 50 && !w.hasItem(e, 1698) {
+			step.Blocked = "居民请到50级再挑战吉比"
+		} else if !w.hasItem(e, 1697) && !w.hasItem(e, 2414) {
+			step.Blocked = "找老鼠前请准备不可思议的贝壳，任务不会消耗贝壳"
+			step.Lack = &activities.ContractItem{ID: 2414, Count: 1}
+		}
+		if w.countItem(e, 1696) > 1 || w.countItem(e, 1750) > 1 || (w.hasItem(e, 1696) && w.hasItem(e, 1750)) {
+			step.Blocked = "请先整理重复的大福，只带一份再继续"
+			step.Lack = nil
+		}
+	}
+	if ok && e.aiActor != nil && step.Blocked == "" {
+		step = w.checkResidentHekiseiDeparture(e, plan, step)
+	}
+	if ok && plan.ID == "compass-guardians" && step.Blocked == "" && step.Target.Action == "gate" {
+		// The native password gate removes all copies of each required gem.
+		for _, item := range plan.Reward.SpendItems {
+			if w.countItem(e, item) != 1 {
+				step.Blocked = "石像会收走全部同类勾玉，请每种只携带一枚再继续"
+				break
+			}
+		}
+	}
+	if ok && plan.ID == "lumberjack-office" && step.Blocked == "" {
+		// Both DelItem operations remove every copy, including equipped items.
+		item := 20214
+		if e.floor == fishingVillage || step.Target.Action == "feather" {
+			item = 20198
+		}
+		count := 0
+		for _, it := range e.inv {
+			if it != nil && it.ID == item {
+				count += it.count()
+			}
+		}
+		if count != 1 {
+			step.Blocked = "林务局交付会收走同类道具，请只携带一份所需材料"
+		}
+	}
+	if ok && step.Blocked == "" && step.Target.Action == fiveBrothersRewardAction && e.aiActor != nil && e.aiActor.resident != nil {
+		step = w.residentFiveBrothersReward(e).apply(step)
+	}
 	if ok && plan.ID == "dark-cave-entry" {
 		goal := aiWaypoint{x: step.Target.At[0], y: step.Target.At[1], radius: 1}
 		if !goal.reached(e.x, e.y) && len(w.aiResidentPath(e, goal)) == 0 {
@@ -666,6 +966,11 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		return true
 	}
 	if route.Action == "feather" {
+		// Recheck the inventory in case a quest item arrived after planning.
+		if safe := w.protectPlayerQuestFeather(e, w.checkResidentHekiseiDeparture(e, plan, step)); safe.Blocked != "" {
+			w.residentActivityBlocked(e, step, safe.Blocked)
+			return false
+		}
 		name := fmt.Sprintf("feather:%d", route.To)
 		slot, item := w.residentScriptNamedItem(e, name)
 		if item == nil || residentHasFreight(e) {
@@ -718,7 +1023,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 					}
 				}
 			}
-			if goal.exitFloor != 0 && w.tryResidentAlternateEntrance(e, step) {
+			if goal.exitFloor != 0 && w.tryResidentAlternateEntrance(e, step, nil) {
 				e.aiActor.nextStep = e.aiActor.pacedStep
 				return true
 			}
@@ -818,8 +1123,13 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	}
 	if !goal.reached(e.x, e.y) {
 		if len(route.Checkpoints) > 0 {
+			// A mobile contact can change while we walk. Key the route
+			// cursor by the live contact, without changing the quest.
+			if route.Mobile {
+				step.Target.At = activities.Point{goal.x, goal.y}
+			}
 			waypoint := w.residentActivityWaypoint(e, step)
-			if waypoint.exitFloor == 0 && (waypoint.x != route.At[0] || waypoint.y != route.At[1]) {
+			if waypoint.exitFloor == 0 && (waypoint.x != step.Target.At[0] || waypoint.y != step.Target.At[1]) {
 				goal = waypoint
 			}
 		}
@@ -881,6 +1191,19 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		if w.prepareResidentGuardPets(e) {
 			return true
 		}
+		if dreamGuard(n) {
+			if reason := w.dreamGuardRisk(e, n); reason != "" {
+				if w.equipResidentLoot(e) {
+					return true
+				}
+				w.residentActivityBlocked(e, step, reason)
+				r.returning, r.clinicVisited = true, false
+				if r.script != nil {
+					w.finishResidentScript(e, reason, false)
+				}
+				return true
+			}
+		}
 		if reason := w.residentQuestTrialBlock(e, plan); reason != "" {
 			helpers = w.residentBrudeHelpers(e, n, 1)
 			if len(helpers) == 0 {
@@ -900,6 +1223,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	r.brudeWaitUntil = time.Time{}
 	r.nextPetQuest = w.now().Add(2 * time.Second)
 	result := e.captureResidentNPC()
+	result.handIn = residentActivityHandIn(e, plan, step)
 	defer func() {
 		e.residentNPC = nil
 		e.window = nil
@@ -939,7 +1263,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 		}
 	}
-	if route.Action == "gate" && route.Keyword != "" {
+	if plan.ID == foobaPlan && route.Action == "exchange" && route.Keyword != "" {
+		w.face(e, n)
+		w.exchangeTalk(e, n, route.Keyword)
+	} else if route.Action == "gate" && route.Keyword != "" {
 		w.face(e, n)
 		w.warpmanTalk(e, n, route.Keyword)
 	} else {
@@ -1017,7 +1344,51 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		if !route.Mobile && (n.x != route.At[0] || n.y != route.At[1]) {
 			continue
 		}
+		// Only confirm reviewed exchanges, including the no-event cake replacement.
+		switch route.NPC {
+		case "sainasu/event/nevent02_4":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "3c815d781e58ae177f05f858354dbd3c47af1a5455397479a7b37f43e9bcb4ef" {
+				continue
+			}
+		case "sainasu/event/nevent02_2":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "54391aaff40edeefe320f73278dc34710cdcc54fe0ca63df63409b5fca57c744" {
+				continue
+			}
+		case "extra/event/marju":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "413c8688be12bb4eb1a0506e27ed4e87216e2f7f279b73bad4f7eb579753cc7a" {
+				continue
+			}
+		case "extra/event/marju01":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "836f059554a75db9721e92b5486857735a31bee4a8571ba23bea234c4c884016" {
+				continue
+			}
+		case "genout/wpm_120_19_15":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "dc3a9247bb00024db9eaf1eafc3d4524377870cb38e36cc28133ee5b549685e8" {
+				continue
+			}
+		case "sainasu/event/event03_1":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "5dc966612e8b8062dd031be1d6dec05658247c40aca9c9063c0f64631b0e2fc7" {
+				continue
+			}
+		case "sainasu/event/event03_2":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "cd4d23dfb1dd9305a8e12eea529e24445c2d55f899a331f4ece10b30cb73fafe" {
+				continue
+			}
+		case "sa60/mouse/mouse1.arg":
+			if n.npc.Function == "WarpMan" && slices.Contains(n.npc.Args, "file:"+route.NPC) && fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "d043a9644a8aca5f97bed63ba5c177a1e3ae05ca4c951ae465794926cd828cfd" && route.Action == "gate" {
+				return n
+			}
+			continue
+		case "sa60/mouse/mouse2.arg":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "2eac094271e0c512830bd74b43c514a33fd61b7d06fe9acb873fdcd92c055093" {
+				continue
+			}
+		}
 		switch route.Action {
+		case "donation-trainer":
+			if n.npc.Function == "NPC_FreePetSkill" && slices.Contains(n.npc.Args, "file:freeshop/freeshop05.arg") {
+				return n
+			}
 		case "heal-pets":
 			if n.npc.Function == "WindowHealer" {
 				return n
@@ -1084,6 +1455,8 @@ func activityReply(step activities.Step, event int, win *npcWindow) int {
 	switch {
 	case route.Action == "battle" && win.seq == seqNpcEnemyStart:
 		return win.buttons & BtnYes
+	case step.PlanID == mousePlan && event == 140 && route.Action == "gate" && route.NPC == "sa60/mouse/mouse1.arg" && win.seq == seqNewWarpMan && win.cost == -1 && (win.event == 1 || win.event == 2):
+		return win.buttons & BtnYes
 	case route.Action == "gate" && win.seq == seqWarpMan && win.cost == -1:
 		return win.buttons & BtnYes
 	case route.Action == "exchange":
@@ -1139,7 +1512,10 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 	points = append(points, exit)
 	if r.activityFloor != e.floor || r.activityTask != step.Task || r.activityRouteAt != route.At {
 		r.activityFloor, r.activityTask, r.activityRouteAt = e.floor, step.Task, route.At
-		r.activityWaypoint = nearestResidentWaypoint(points, e.x, e.y)
+		if route.Mobile {
+			exit.radius = 1
+		}
+		r.activityWaypoint = w.questStartWaypoint(e, route, points, exit)
 	}
 	if at := r.activityWaypoint; at < len(points)-1 && points[at].reached(e.x, e.y) {
 		r.activityWaypoint++

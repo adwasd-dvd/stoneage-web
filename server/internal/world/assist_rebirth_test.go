@@ -426,3 +426,186 @@ func TestFixedResidentReadyForRebirthSkipsHeroDetour(t *testing.T) {
 		}
 	})
 }
+
+// The guardian-space recall from training shares the campaign recall interval
+// (#681). A native refusal (a return-restricted item) must not use up the
+// interval, a recall that happens must, and once the interval has run out the
+// resident is recalled again and deposits the idle pet.
+func TestResidentGuardianSlotRecallIsSpaced(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingVillage, 60, 50)
+		r := p.resident
+		e.char.Level, e.char.Trans, e.char.Gold = 103, 2, 62668
+		for _, event := range transNeedEvents {
+			e.setEventDone(event)
+		}
+		for i, kind := range []int{244, 192, 272, 903, 94} {
+			for _, enemy := range game.Battle.Enemies {
+				if enemy.TempNo == kind {
+					e.pets.Pets[i] = w.petFromEnemy(enemy)
+					break
+				}
+			}
+		}
+		e.pets.Battle, e.pets.Ride = 3, 1
+		e.pets.Pets[4].Owner = e.char.ID
+		if e.pets.freeCount() != 0 || residentMissingRebirthGuardian(e) == 0 {
+			t.Fatal("fixture needs a full pet bag and a missing guardian")
+		}
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		home := w.elderPos(e).Floor
+
+		// Native refusal: a return-restricted item keeps it in the field.
+		def := game.Items[2517]
+		if def == nil || !def.DropAtLogout {
+			t.Fatal("fixture needs an original return-restricted item")
+		}
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		e.inv[data.EquipSlots] = w.newItem(def)
+		if w.prepareResidentGuardianSlot(e) || e.floor != fishingOutskirts {
+			t.Fatalf("recalled while carrying a return-restricted item: floor=%d", e.floor)
+		}
+		if !r.campaignRecallRetry.IsZero() {
+			t.Fatal("a refused recall used up the recall interval")
+		}
+		e.inv[data.EquipSlots] = nil
+
+		// Recall happens and starts the interval.
+		if !w.prepareResidentGuardianSlot(e) || e.floor != home {
+			t.Fatalf("no recall for guardian space: floor=%d", e.floor)
+		}
+		if !r.campaignRecallRetry.Equal(now.Add(residentCampaignRecallRetry)) {
+			t.Fatalf("recall interval = %v, want %v", r.campaignRecallRetry.Sub(now), residentCampaignRecallRetry)
+		}
+
+		// Back in the field within the interval: no second recall.
+		w.placeOnFloor(e, fishingOutskirts, 114, 662, 0)
+		now = now.Add(residentCampaignRecallRetry - time.Second)
+		if w.prepareResidentGuardianSlot(e) || e.floor != fishingOutskirts {
+			t.Fatalf("recalled again within the interval: floor=%d", e.floor)
+		}
+
+		// Interval over: recalled, then deposits the idle Bangino natively.
+		now = now.Add(time.Second)
+		if !w.prepareResidentGuardianSlot(e) || e.floor != home {
+			t.Fatalf("no recall after the interval: floor=%d", e.floor)
+		}
+		clerk := w.residentPetStorageClerk(e)
+		w.placeOnFloor(e, clerk.floor, clerk.x+1, clerk.y, 0)
+		if !w.prepareResidentGuardianSlot(e) || e.pets.Pets[4] != nil || poolFree(e) != 1 || e.pets.Pool[0].TempNo != 94 {
+			t.Errorf("deposit after the interval failed: free=%d stored=%d", e.pets.freeCount(), len(e.pets.Pool))
+		}
+	})
+}
+
+func TestDarkChainTwelfthFloorGuardianSelection(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "dark-chain-handoff", 32012, 12, 12)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		for i, name := range []string{"地", "水", "火", "风"} {
+			e.char.Trans = i
+			if hint := guardianStop(e); !strings.Contains(hint, name+"守护兽") {
+				t.Errorf("turn %d: %s", i+1, hint)
+			}
+		}
+		e.char.Trans = 4
+		e.pets.Pets[0] = &Pet{TempNo: 693}
+		e.pets.Pets[1] = &Pet{TempNo: 694, Away: true}
+		if hint := guardianStop(e); !strings.Contains(hint, "水、火、风") || !strings.Contains(hint, "需 3 个") {
+			t.Error(hint)
+		}
+		e.pets.Pets[1].Away = false
+		e.pets.Pets[2] = &Pet{TempNo: 695}
+		e.pets.Pets[3] = &Pet{TempNo: 696}
+		if hint := guardianStop(e); hint != "" {
+			t.Error(hint)
+		}
+		e.char.Trans = 5
+		e.pets.Pets[0] = nil
+		if hint := guardianStop(e); hint != "" {
+			t.Error("sixth rebirth has its own requirements", hint)
+		}
+	})
+}
+
+func TestSixthCatalogPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "six-prep", 1000, 86, 98)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	elder := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+	elder.Trans = 1
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Trans = 5
+		e.setEventDone(175)
+		w.addPet(e, elder)
+		for i := 0; i < 14; i++ {
+			e.inv[data.EquipSlots+i] = w.newItem(g.Items[transShard])
+		}
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[transShard])})
+	})
+	check := func(link bool, want, avoid []string) {
+		t.Helper()
+		client.take()
+		w.AssistCatalog(id)
+		catalog, _ := find[*proto.AssistCatalog](client.take())
+		if catalog == nil {
+			t.Fatal("missing catalog")
+		}
+		seen := map[string]bool{}
+		for _, a := range catalog.Scripts {
+			if a.ID == "quest:hero-island-rescue" && a.Native {
+				seen[a.ID] = true
+			}
+			if a.ID != darkChainID && a.ID != residentRebirthScript.ID {
+				continue
+			}
+			seen[a.ID] = true
+			for _, s := range want {
+				if !strings.Contains(a.Purpose, s) {
+					t.Errorf("missing %s: %s", s, a.Purpose)
+				}
+			}
+			for _, s := range avoid {
+				if strings.Contains(a.Purpose, s) {
+					t.Errorf("unexpected %s: %s", s, a.Purpose)
+				}
+			}
+		}
+		found := false
+		for _, h := range catalog.Handoffs {
+			if h.Group == "sixth-rescue" && h.Script == "quest:hero-island-rescue" {
+				found = true
+			}
+		}
+		if found != link || len(seen) != 3 {
+			t.Fatalf("link %t rows %v", found, seen)
+		}
+	}
+	check(true, []string{"寻找失踪的孙女", "泪之石", "雷尔下段", "缺二转长老宠", "14/15", "还差 1 个", shardWarning}, []string{"雷尔上段"})
+	w.Do(func() {
+		e := w.players[id]
+		elder.Trans = 2
+		for _, ev := range transSixEvents {
+			e.setEventDone(ev)
+		}
+		for i := 14; i < 16; i++ {
+			e.inv[data.EquipSlots+i] = w.newItem(g.Items[transShard])
+		}
+	})
+	check(false, []string{"四项前置任务已完成", "二转长老宠在宠物栏第 1 格", "16/15", shardWarning}, []string{"待完成", "还差", "缺二转"})
+	w.Do(func() { e := w.players[id]; e.char.Trans = 4; setFlag(&e.char.EndEvents, 63, false) })
+	check(false, []string{shardWarning}, []string{"六转准备", "16/15"})
+}

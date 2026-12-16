@@ -29,7 +29,7 @@ func (w *World) residentWantsBaby(e *entity, temp, sprite int) bool {
 			continue
 		}
 		if dragon && residentHumanDragon(pet.TempNo) && pet.GetLevel == 1 ||
-			!dragon && w.mountSprite(e, pet.Sprite) != 0 && pet.GetLevel == 1 {
+			!dragon && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.GetLevel == 1 {
 			if !measuredResidentGrowth(pet) {
 				return false
 			}
@@ -157,6 +157,9 @@ func (w *World) residentAreaOffersBaby(e *entity, area data.EncountArea, temp in
 }
 
 func (w *World) residentAreaOffersCapture(e *entity, area data.EncountArea, temp int, babyOnly bool) bool {
+	return w.residentAreaOffersLevel(e, area, temp, babyOnly, 0)
+}
+func (w *World) residentAreaOffersLevel(e *entity, area data.EncountArea, temp int, babyOnly bool, minLevel int) bool {
 	if area.ProbMax <= 0 {
 		return false
 	}
@@ -169,7 +172,7 @@ func (w *World) residentAreaOffersCapture(e *entity, area data.EncountArea, temp
 		}
 		for j, id := range group.Enemies {
 			enemy := bd.Enemies[id]
-			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || babyOnly && enemy.LvMin != 1 || enemy.PetFlag == 0 {
+			if enemy == nil || group.Probs[j] <= 0 || enemy.TempNo != temp || babyOnly && enemy.LvMin != 1 || minLevel > 0 && enemy.LvMax < minLevel || enemy.PetFlag == 0 {
 				continue
 			}
 			ready := true
@@ -284,8 +287,17 @@ func (w *World) residentBabyTarget(e *entity, player *battle.Fighter) int {
 	r, ft := e.aiActor.resident, e.fight
 	if !w.aiActors.adaptiveTraining || r.returning || ft.room.pvp ||
 		ft.room.npc != nil || ft.room.onEnd != nil || len(ft.room.members) != 1 ||
-		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentCaptureMinimumSlots(r) {
+		player.HP*2 < player.MaxHP || e.pets.freeCount() < residentDirectedCaptureMinimumSlots(r) {
 		return -1
+	}
+	if r.doctorFirst != nil {
+		if ft.babyCaptureAttempts >= 4 {
+			return -1
+		}
+		return w.doctorFirstEnemy(e)
+	}
+	if r.marlon != nil {
+		return w.marlonTarget(e, player)
 	}
 	if ft.babyCaptureAttempts >= 4 && (r.script == nil || r.script.entryID != residentCaptureScript.ID) {
 		return -1
@@ -326,7 +338,7 @@ func (w *World) residentCaptureMercy(e *entity, target int) *battle.Command {
 	ft := e.fight
 	run := e.aiActor.resident.script
 	pet := ft.b.F[ft.slot+5]
-	if run == nil || !run.catch || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
+	if ((run == nil || !run.catch) && e.aiActor.resident.marlon == nil && e.aiActor.resident.doctorFirst == nil && (e.assistTask == nil || e.assistTask.ranch == nil)) || ft.pet < 0 || ft.petCmd != nil || !pet.Alive() ||
 		pet.Loyalty < 80 || pet.Status() != battle.StNone || ft.b.F[target].HP <= 1 {
 		return nil
 	}
@@ -371,7 +383,7 @@ func (w *World) residentBabyForPractice(e *entity) int {
 			minHP = 50
 		}
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
-		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP || w.petLoyalty(e, pet) < 50 {
 			continue
@@ -380,7 +392,7 @@ func (w *World) residentBabyForPractice(e *entity) int {
 		if pet.Level >= target || slot == e.pets.Battle && !active && target == 6 {
 			continue
 		}
-		if active {
+		if active || doctorRecruit(e, pet) {
 			return slot
 		}
 		if target == 6 {
@@ -403,6 +415,9 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	if doctorRecruit(e, pet) {
+		return min(30, petMaxLevel(pet))
+	}
 	// The four issued horse year-beasts are explicit campaign investments.
 	// First reach Lv16, then continue to a practical Lv25 milestone even if a
 	// veteran currently wins. Once a supervised session is underway, keep the
@@ -425,7 +440,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
 	}
-	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, pet.Sprite) != 0 && pet.Trans == 0 {
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
 		return 16
 	}
 	growth := w.petExt(pet)
@@ -696,6 +711,7 @@ func (w *World) stepResidentCommittedAbuPractice(e *entity) bool {
 	if !active || pet.Level >= r.abuPracticeTarget {
 		r.abuPracticeRoute, r.abuPracticeRouteUntil, r.abuPracticeTarget = "", time.Time{}, 0
 		r.abuPracticePet = nil
+		r.clearLedgerPetPractice()
 		if r.intent.Goal == "pet" {
 			r.intent, r.nextIntent = residentIntent{}, time.Time{}
 		}
@@ -720,6 +736,7 @@ func (w *World) commitResidentAbuPractice(e *entity, plan residentAbuPractice) {
 	pet := w.petAt(e, e.pets.Battle)
 	renewed := r.abuPracticeTarget == plan.target && r.abuPracticePet == pet &&
 		(plan.nextRoute == nil || r.abuPracticeRoute == plan.nextRoute.ID)
+	r.clearLedgerPetPractice()
 	r.abuPracticeTarget, r.abuPracticePet = plan.target, pet
 	r.abuPracticeRouteUntil = w.now().Add(35 * time.Minute)
 	switch {
@@ -760,7 +777,9 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	}
 	investing := w.residentTrainingSupportNeed(e) != nil ||
 		r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle)
-	recovering := recoverHere || r.training.gateLayover || r.abuPracticeTarget > 0 && r.abuPracticeRoute == ""
+	// Ordinary pet investment can coexist with an available character route.
+	// Committing it must not turn it into an emergency fallback on the next tick.
+	recovering := recoverHere || r.training.gateLayover || r.abuPracticeTarget > 0 && r.abuPracticeRoute == "" && !r.abuPracticeInvestment
 	if e.char.Level > 60 && !investing && !recovering {
 		return residentAbuPractice{}, "人物已超过常规补练等级，当前也没有补练需求"
 	}

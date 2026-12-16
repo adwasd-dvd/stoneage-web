@@ -680,3 +680,94 @@ func TestPlayerAssistExchangesFiveMineOresForNativeCertificate(t *testing.T) {
 		t.Fatal(failure)
 	}
 }
+
+func TestPlayerAssistRebirthGuide(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "guide-panel", fishingVillage, 101, 81)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	elder := enemyPet(t, w, petEnemy(t, w.game, 2).ID, 100, c.ID)
+	for _, trans := range []int{0, 5} {
+		w.Do(func() {
+			e := w.players[id]
+			e.char.Trans = trans
+			e.char.Level = 79
+			if trans == 5 {
+				e.char.Level = 100
+				e.char.SavePoints = 1
+				for _, ev := range transNeedEvents {
+					e.setEventDone(ev)
+				}
+
+				elder.Trans = 2
+				w.addPet(e, elder)
+				for i := range 15 {
+					e.inv[data.EquipSlots+i] = w.newItem(w.game.Items[transShard])
+				}
+				if reason := w.rebirthRequirements(e, true); !strings.Contains(reason, "寻找失踪的孙女") {
+					t.Error(reason)
+				}
+				for _, ev := range []int{63, 136, 175} {
+					e.setEventDone(ev)
+				}
+				if reason := w.rebirthRequirements(e, true); !strings.Contains(reason, "雷尔下段") {
+					t.Error(reason)
+				}
+			}
+		})
+		w.AssistCatalog(id)
+		want := map[string]string{"quest:adult-rite": "15 格", caveCampaignID: "完成成人礼", darkChainID: "12 楼", residentRebirthScript.ID: "全部魔界之门碎片"}
+		if trans == 5 {
+			want[darkChainID] = "二转长老宠在宠物栏第 1 格"
+		}
+		for _, packet := range client.take() {
+			if list, ok := packet.(*proto.AssistCatalog); ok {
+				for _, row := range list.Scripts {
+					if trans == 0 && row.ID == darkChainID && (!strings.Contains(row.Reason, "80") || !row.StartAnyway) {
+						t.Error(row)
+					}
+					if trans == 5 && row.ID == darkChainID && (!strings.Contains(row.Reason, "雷尔下段") || !row.StartAnyway) {
+						t.Error(row)
+					}
+					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) && strings.Contains(row.Reason+row.Purpose+strings.Join(row.Steps, ""), "守护兽") {
+						t.Error(row)
+					}
+					if match, ok := want[row.ID]; ok && strings.Contains(row.Purpose, match) {
+						delete(want, row.ID)
+					}
+					if row.ID == darkChainID && strings.Contains(row.Purpose, "六转准备") != (trans == 5) {
+						t.Error(row.Purpose)
+					}
+					if trans == 5 && (row.ID == darkChainID || row.ID == residentRebirthScript.ID) &&
+						(!strings.Contains(row.Purpose, "待完成 雷尔下段") || strings.Contains(row.Purpose, "雷尔上段") || !strings.Contains(row.Purpose, "15/15") || !strings.Contains(row.Purpose, shardWarning)) {
+						t.Error(row.Purpose)
+					}
+				}
+			}
+		}
+		if len(want) > 0 {
+			t.Fatal(want)
+		}
+	}
+	w.Do(func() {
+		e := w.players[id]
+		e.setEventDone(176)
+		e.char.Points = 1
+		if reason := w.darkDepartureReason(e); !strings.Contains(reason, "属性点") {
+			t.Error(reason)
+		}
+		e.char.Trans = 0
+		e.char.Points = 0
+		if reason := w.rebirthPauseReason(e, true); reason != "" {
+			t.Error(reason)
+		}
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[13065])
+		e.inv[data.ItemSlots-1] = w.newItem(w.game.Items[fishingFreight.cargo])
+		if reason := w.darkDepartureReason(e); reason != freightFeatherAdvice {
+			t.Error(reason)
+		}
+
+	})
+
+}

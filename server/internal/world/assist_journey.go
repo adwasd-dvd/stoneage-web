@@ -304,7 +304,11 @@ func (w *World) playerJourneyEntry(e *entity, route learnedAssistRoute) proto.As
 		if route.MobileContact != nil {
 			entry.Purpose = "按原生任务进度寻找 NPC 当前所在位置，完成此步骤后停止"
 		}
-		entry.Steps = append(entry.Steps, action.Task)
+		if isFiveBrothersRewardLeg(*action) {
+			entry.Steps = append(entry.Steps, "选择五兄弟任务奖励")
+		} else {
+			entry.Steps = append(entry.Steps, action.Task)
+		}
 		if entry.Reason == "" {
 			_, _, entry.Reason = w.playerLearnedActivityStep(e, *action, route.Guard)
 		}
@@ -326,9 +330,18 @@ func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
 		return
 	}
 	if action := route.Activity; action != nil {
+		if isFiveBrothersRewardLeg(*action) && e.eventDone(31) {
+			w.finishPlayerAssistTask(e, "done", "原生任务步骤已完成")
+			return
+		}
 		plan, step, reason := w.playerLearnedActivityStep(e, *action, route.Guard)
 		if reason != "" {
 			w.pausePlayerAssistTask(e, reason)
+			return
+		}
+		if step.Target.Action == fiveBrothersRewardAction {
+			task.plan = plan
+			w.stepPlayerNativeActivity(e, task, step)
 			return
 		}
 		if route.MobileContact != nil && w.stepPlayerLearnedMobile(e, task, plan, step, *route.MobileContact, at >= 0, false) {
@@ -351,7 +364,33 @@ func (w *World) stepPlayerJourney(e *entity, task *playerAssistTask) {
 		w.stepPlayerLearnedJoin(e, task, route.Trace[0].From)
 		return
 	}
-	w.stepPlayerLearnedMove(e, task, route.Trace[at], fmt.Sprintf("前往终点 · %d / %d 步", at, len(route.Trace)))
+	w.stepPlayerLearnedTrace(e, task, route.Trace[at:], fmt.Sprintf("前往终点 · %d / %d 步", at, len(route.Trace)))
+}
+
+// Replay an already validated trace segment, then let the actor tick
+// arbitrate the next segment or interaction.
+func (w *World) stepPlayerLearnedTrace(e *entity, task *playerAssistTask, trace []assistRouteMove, detail string) {
+	move := trace[0]
+	if move.From != (assistRoutePoint{e.floor, e.x, e.y}) {
+		return
+	}
+	if humanAssistWalk(e, task) {
+		if at := e.lastStep.Add(w.assistWalkGap()); w.now().Before(at) {
+			w.queueAssistWalk(e, task, at, func() { w.stepPlayerLearnedTrace(e, task, trace, detail) })
+			return
+		}
+	}
+	w.stepPlayerLearnedMove(e, task, move, detail)
+	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	if len(trace) > 1 && !portal && e.fight == nil && move.To == (assistRoutePoint{e.floor, e.x, e.y}) {
+		w.queueAssistWalk(e, task, e.lastStep.Add(w.assistWalkGap()), func() {
+			next := trace[1].Through
+			_, portal := w.game.WarpAt(next.Floor, next.X, next.Y)
+			if portal || w.aiWalkable(next.Floor, next.X, next.Y) {
+				w.stepPlayerLearnedTrace(e, task, trace[1:], detail)
+			}
+		})
+	}
 }
 
 func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move assistRouteMove, detail string) {
@@ -360,7 +399,11 @@ func (w *World) stepPlayerLearnedMove(e *entity, task *playerAssistTask, move as
 		w.pausePlayerAssistTask(e, "原生地图或入口已变更，请等待路线重新验证")
 		return
 	}
-	_, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	warp, portal := w.game.WarpAt(move.Through.Floor, move.Through.X, move.Through.Y)
+	if reason := w.warpClosedReason(warp); portal && reason != "" {
+		w.pausePlayerAssistTaskFor(e, assistReasonUser, reason+"，开放后可继续")
+		return
+	}
 	if !portal && !w.aiWalkable(e.floor, move.Through.X, move.Through.Y) {
 		w.pausePlayerAssist(e, assistPause{kind: assistReasonPath, reason: "前方暂时走不过去，障碍移开后可继续"})
 		return

@@ -15,9 +15,10 @@ import { BattleScreen } from "./battle.ts";
 import { Shop } from "./shop.ts";
 import { PetSkillShop, drawPetFusion, drawPetSelect } from "./petshop.ts";
 import { noteEggs } from "./petfusion.ts";
+import { closesWindow, leftWindowSpot, openServerWindow, type WindowSpot } from "./serverwindow.ts";
 import { loadAi } from "./ai.ts";
 import { AiMemory } from "./aismart.ts";
-import type { AddressEntry, DepotPet, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
+import type { AddressEntry, CharSummary, GmEntry, GmItem, PartyMember, QuestEntry, S2CBattleEnd, S2CFamilyStatus, S2CGmDetail, S2CInventory, S2CNpcWindow, S2CPets, S2CStatus, ServerGroup } from "./proto.gen.ts";
 
 const params = new URLSearchParams(location.search);
 const ASSETS = params.get("assets") ?? "/assets/";
@@ -83,6 +84,22 @@ function updatePalette(now: number, floorPalette: number) {
 type Modal = { kind: "msg"; lines: string[]; then?: () => void } | { kind: "yesno"; text: string; then: (yes: boolean) => void }
   | { kind: "npc"; win: S2CNpcWindow; lines: string[] } | { kind: "shop" } | { kind: "petskill" };
 let modal: Modal | null = null;
+// 服务端窗口打开时人物所在格；走开两格、换地图、进战斗就关（照原版，见 serverwindow.ts）
+let modalAt: WindowSpot | null = null;
+function serverWindowOpen(): boolean { return modal?.kind === "npc" || modal?.kind === "shop" || modal?.kind === "petskill"; }
+function noteServerWindowSpot() {
+  const s = field?.self;
+  modalAt = field && s ? { floor: field.floor, x: s.x, y: s.y } : null;
+}
+function closeServerWindow() {
+  if (!serverWindowOpen()) return;
+  shop.close(); petSkillShop.close(); modal = null; modalAt = null;
+}
+function closeServerWindowIfLeft() {
+  const s = field?.self;
+  if (!serverWindowOpen() || !modalAt || !field || !s) return;
+  if (leftWindowSpot(modalAt, { floor: field.floor, x: s.x, y: s.y })) closeServerWindow();
+}
 
 // 道具店（shop.ts）：回传照 NPC 窗口的 NpcWindowReply，data 是原版的字串
 const BAG_SLOTS = 45, EQUIP_SLOTS = 9;
@@ -109,6 +126,7 @@ function wrap(text: string, max = 36): string[] {
 }
 
 function drawModal() {
+  closeServerWindowIfLeft();
   // 输入框是 DOM 元素：窗口关掉（或换成别的窗口）就拿掉
   if (npcInput && !(modal?.kind === "npc" && (modal.win.kind === "wideinput" || modal.win.kind === "input"))) { npcInput.remove(); npcInput = null; }
   if (!modal) return;
@@ -299,7 +317,6 @@ const app: App = {
     c.on("FamilyMsg", (m) => familyWnd()?.onMsg(m.text));
     c.on("FamilyStatus", (m) => { familyStatus = m; const w = familyWnd(); if (w) w.status = m; });
     c.on("Status", (m) => { selfStatus = m; });
-    c.on("PetDepot", (m) => { petDepot = m.pets ?? []; });
     c.on("Inventory", (m) => { inventory = m; if (screen instanceof FieldScreen) screen.setInventory(m); });
     c.on("Pets", (m) => { noteEggs(m.pets ?? [], performance.now()); pets = m; if (screen instanceof FieldScreen) screen.setPets(m); });
     c.on("PetSkillResult", (m) => { if (screen instanceof FieldScreen) screen.menus.items.mixResult(m.ok); });
@@ -337,6 +354,7 @@ const app: App = {
     c.on("BattleJoin", (m) => battle?.join(m));
     // 战斗：遇敌时切到战斗画面，打完回到原来的地图画面
     c.on("BattleStart", (m) => {
+      closeServerWindow(); // 原版回到地图画面时 initOpenServerWindow 清掉窗口；进战斗前就关，战斗中不留着
       // 恶魔宝石可能在上一场的动画播完前开启下一场。
       // 已收到服务端战斗结果时，先结束旧画面，接住新场次的指令与回合。
       if (battle && !battle.finishIfEnded()) return;
@@ -367,6 +385,7 @@ const app: App = {
     names: () => settings.names,
         aiSettings: () => loadAi(selfStatus?.name ?? ""),
         aiMemory: () => aiMemory(selfStatus?.name ?? ""),
+        itemLevel: () => selfStatus?.trans ? Infinity : selfStatus?.level ?? 1,
         myAtk: () => selfStatus?.atk ?? 10,
         place: () => [field?.floor ?? -1, field?.self?.x ?? 0, field?.self?.y ?? 0],
         finish: (end) => {
@@ -401,15 +420,22 @@ const app: App = {
     c.on("BattleEnd", (m) => battle?.onEnd(m)); // 结果等最后一回合播完、离开战斗画面（finish）才显示
     // 村民：说一句话（原版 CHAR_talkToCli，显示在聊天栏并冒头顶气泡）；告示牌：弹窗显示全文
     c.on("NpcWindow", (m) => {
+      if (m.kind === "close") {
+        // 服务端替人物按了按钮（辅助脚本）：原版点了按钮窗口就关
+        const open = openServerWindow(modal?.kind, { npc: modal?.kind === "npc" ? modal.win : null, shop: shop.win, petskill: petSkillShop.win });
+        if (closesWindow(open, m)) closeServerWindow();
+        return;
+      }
       shop.close();
       if (familyWnd()?.onWindow(m)) { modal = null; return; }
-      if (m.kind === "petskillshop") { petSkillShop.show(m); if (petSkillShop.open) modal = { kind: "petskill" }; return; }
-      if (m.kind === "petskillslot") { petSkillShop.showSlots(m); modal = { kind: "petskill" }; return; }
+      if (m.kind === "petskillshop") { petSkillShop.show(m); if (petSkillShop.open) { modal = { kind: "petskill" }; noteServerWindowSpot(); } return; }
+      if (m.kind === "petskillslot") { petSkillShop.showSlots(m); modal = { kind: "petskill" }; noteServerWindowSpot(); return; }
       petSkillShop.close();
       npcInput?.remove(); npcInput = null; // 传言板翻页、留言后重发的窗口重新建输入框
+      noteServerWindowSpot();
       modal = { kind: "npc", win: m, lines: npcWindowLines(m.text) };
     });
-    c.on("ShopWindow", (m) => { shop.show(m); modal = { kind: "shop" }; });
+    c.on("ShopWindow", (m) => { shop.show(m); modal = { kind: "shop" }; noteServerWindowSpot(); });
     c.on("NpcTalk", (m) => {
       if (m.window) { app.message(m.text); return; }
       chat(`${m.name}：${m.text}`, FONT.AQUA);
@@ -458,7 +484,6 @@ function stopStayEncounter() {
 }
 let selfStatus: S2CStatus | null = null;
 let inventory: S2CInventory = { t: "Inventory", gold: 0, items: [] };
-let petDepot: DepotPet[] | null = null; // 仓库宠物（只读，PetDepot）
 let pets: S2CPets | null = null; // 宠物栏（原版 pet[5] 与 pc.battlePetNo）
 // 组队（原版 party[5] 与 partyModeFlag）：0 是队长，空位是 null；etcFlag 是 FS 开关
 const party: (PartyMember | null)[] = [null, null, null, null, null];
@@ -590,7 +615,7 @@ class FieldScreen implements Screen {
     returnHome: () => app.net?.send({ t: "ReturnHome" }),
     statUp: (stat) => app.net?.send({ t: "StatUp", stat }),
     itemMove: (from, to) => app.net?.send({ t: "ItemMove", from, to }),
-    itemUse: (slot, target) => app.net?.send({ t: "ItemUse", slot, target }),
+    itemUse: useFieldItem,
     magicUse: (slot, target) => { audio.se(100); app.net?.send({ t: "MagicUse", slot, target }); },
     dropGold: (amount) => app.net?.send({ t: "GoldDrop", amount }),
     itemDrop: (slot, name) => app.confirm(`要丢掉${name}吗？`, (yes) => { if (yes) app.net?.send({ t: "ItemDrop", slot }); }),
@@ -599,9 +624,6 @@ class FieldScreen implements Screen {
     petState: (slot, state) => app.net?.send({ t: "PetState", slot, state }),
     petRename: (slot, name) => app.net?.send({ t: "PetRename", slot, name }),
     petRide: (slot) => app.net?.send({ t: "PetRide", slot }),
-    petAutoSwap: (slot, allow) => app.net?.send({ t: "PetAutoSwap", slot, allow }),
-    petDepotReq: () => { petDepot = null; app.net?.send({ t: "PetDepotReq" }); }, // 换角色后不留上一个角色的仓库
-    depot: () => petDepot,
     // _DROPPETWND：丢出前先问（原版 CG_DROPWND 上的"确定要丢出你的宠物吗？"），骑着的、绑定的由服务端拒绝；丢出的宠物放在地上
     petDrop: (slot) => app.confirm("确定要丢出你的宠物吗？", (yes) => { if (yes) app.net?.send({ t: "PetDrop", slot }); }),
     canvas,
@@ -1068,3 +1090,45 @@ function applyCursor() { canvas.style.cursor = settings.smoothCursor ? "auto" : 
 
 // 调试与自动化测试入口
 (globalThis as any).sa = { app, ui, get field() { return field; }, get battle() { return battle; }, get screen() { return screen; }, assets, renderer, shop, audio };
+
+function useFieldItem(slot: number, target: number, expected?: string, assistPanel = false) {
+  const item = inventory.items.find(i => i.slot === slot);
+  if (expected && item?.guard !== expected) return;
+  if (!item?.necklace) {
+    app.net?.send({ t: "ItemUse", slot, target, guard: expected });
+    return;
+  }
+  const pet = pets?.pets.find(p => p.slot + 1 === target);
+  const token = target === 0 ? "self" : pet?.feedGuard;
+  if (!token || !item.guard || !item.necklaceId) return;
+  const { guard: identity, necklaceId, pile } = item;
+  const guard = [identity, necklaceId, pile, token].join(":");
+  const send = () => {
+    const current = inventory.items.find(i => i.slot === slot);
+    const selected = pets?.pets.find(p => p.slot + 1 === target);
+    if (!current || current.guard !== identity || current.necklaceId !== necklaceId || current.pile !== pile ||
+        (target !== 0 && selected?.feedGuard !== token)) {
+      app.message("项链或目标已变化，请重新选择。");
+      return;
+    }
+    app.net?.send({ t: "ItemUse", slot, target, guard });
+  };
+  let warning = "";
+  if (!pet?.marefia) warning = "非MM，无增长";
+  else if (pet.level >= 74) warning = "已达74级，无增长";
+  else {
+    const mods = item.necklace;
+    const delta = mods.map((mod, i) => {
+      const old = pet.ext.alloc[i];
+      return Math.min(50, Math.max(0, old + mod)) - old;
+    });
+    if (delta.some(x => x < 0)) warning = "成长会降低";
+    else if (!delta.some(x => x > 0)) warning = "成长不会增加";
+    else if (delta.some((x, i) => x < mods[i])) warning = "部分已满";
+  }
+  if (!warning) return send();
+  const text = warning + "，仍消耗？";
+  if (assistPanel) {
+    if (window.confirm(text)) send();
+  } else app.confirm(text, yes => { if (yes) send(); });
+}

@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"sa/server/internal/data"
@@ -116,6 +117,14 @@ func transVillageArg(arg string, village int, key string) string {
 
 // ---------------- 对话 ----------------
 
+// Legacy quest and gift rewards did not record a captor. Only recover
+// unassigned Marefia in the holder's bag, including pets retrieved from storage.
+func (pet *Pet) bindMarefiaOwner(holder int64) {
+	if pet.Owner == 0 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
+		pet.Owner = holder
+	}
+}
+
 // transTalk 是 NPC_TransmigrationTalked：身上有自己的 79 级玛蕾菲雅就是宠物转生，否则是人物转生。
 func (w *World) transTalk(p, n *entity) {
 	marefia := 0
@@ -136,6 +145,10 @@ func (w *World) transTalk(p, n *entity) {
 			w.sysMsg(p, "清除你身上非法玛雷菲雅", colorRed)
 			return
 		case pet.Level == 79:
+			if pet.Owner == 0 {
+				pet.bindMarefiaOwner(p.char.ID)
+				w.petsChanged(p)
+			}
 			if pet.Owner != p.char.ID {
 				w.sysMsg(p, "你身上的玛雷菲雅，并不是你的啊！", colorWhite)
 				return
@@ -148,6 +161,7 @@ func (w *World) transTalk(p, n *entity) {
 		w.sysMsg(p, "你怎会有那麽多玛雷菲雅呢？", colorWhite)
 	case marefia == 1:
 		w.sendWindow(p, n, "message", BtnNext, seqPetTransStart, transMsg(petTransSegment(n.npc.Arg), "mainmsg"))
+		p.window.petTrans = &petTransOffer{marefia: w.marefia(p, 0), step: seqPetTransStart}
 	default:
 		w.transOpen(p, n)
 	}
@@ -241,6 +255,10 @@ func transFindPet(p *entity, ok func(*Pet) bool) int {
 
 // transReply 是 NPC_TransmigrationWindowTalked。
 func (w *World) transReply(p, n *entity, win *npcWindow, button int, input string) {
+	if win.petTrans != nil {
+		w.petTransReply(p, n, win, button, input)
+		return
+	}
 	switch win.seq {
 	case seqTransStart:
 		if button == BtnNext {
@@ -281,8 +299,6 @@ func (w *World) transReply(p, n *entity, win *npcWindow, button int, input strin
 				}
 			}
 		}
-	case seqPetTransStart, seqPetTransSelect, seqPetTransSelPet, seqPetTransMain1:
-		w.petTransReply(p, n, win, button, input)
 	}
 }
 
@@ -310,7 +326,7 @@ func (w *World) transYesMsg(p, n *entity, tensei, k int) {
 // 身上道具栏（CHAR_getItemIndex 0..CHAR_MAXITEMHAVE）里的碎片全部 CHAR_DelItem，不碰寄放仓库（CHAR_POOLITEM）；
 // 只有第 6 转的条件（同文件 686-694）才要求带 15 个。owner 12-09 决定照原版（#83），一至五转也收走。
 // GM 的 trans 指令（char/chatmagic.c:5418 CHAR_CHAT_DEBUG_Trans）不走这里，原版也不收碎片。
-func (w *World) transmigrate(p *entity, arg string, village int) bool {
+func (w *World) transmigrate(p *entity, arg string, village int) (completed bool) {
 	c := &p.char
 	next := c.Trans + 1
 	levelBefore := c.Level
@@ -324,6 +340,15 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	if !w.transDelPets(p, c.Trans) {
 		return false
 	}
+	// takeItems 扣碎片、transFlags 加声望都会排存档，此时等级、宠物和任务还没同步。
+	// 以下在同一次世界操作内完成，保留客户端通知，只在最后排完整的进度快照。
+	p.inTransmigration = true
+	defer func() {
+		p.inTransmigration = false
+		if completed {
+			w.saveProgress(p)
+		}
+	}()
 	w.takeItems(p, []itemNeed{{ID: transShard, All: true}}, false)
 	c.Trans = next
 	w.transReset(p)
@@ -340,7 +365,6 @@ func (w *World) transmigrate(p *entity, arg string, village int) bool {
 	if p.aiActor != nil && w.awardResidentMilestone(p, fmt.Sprintf("character-rebirth:%d", next), 35) {
 		w.recordAIProfile(p.aiActor, "转生", fmt.Sprintf("Lv.%d 完成人物第 %d 转 · +35 行为分", levelBefore, next))
 	}
-	w.saveProgress(p)
 	return true
 }
 
@@ -468,40 +492,78 @@ func (w *World) transFlags(p *entity) {
 
 // ---------------- 宠物转生 ----------------
 
+// Only valid for this conversation. Remember the MM offered at the start,
+// the selection list and the target name actually shown for confirmation.
+type petTransOffer struct {
+	step    int
+	marefia *Pet
+	pets    [PetSlots]*Pet
+	slot    int
+	name    string
+}
+
 func (w *World) petTransReply(p, n *entity, win *npcWindow, button int, input string) {
 	seg := petTransSegment(n.npc.Arg)
 	cancel := func() { w.sendWindow(p, n, "message", BtnOK, seqPetTransEnd, transMsg(seg, "cancelmsg")) }
-	switch win.seq {
+	offer := win.petTrans
+	stale := func() {
+		const msg = "宠物信息已变化，请重新与精灵王交谈。"
+		p.refuseResidentNPC(msg)
+		w.sendWindow(p, n, "message", BtnOK, seqPetTransEnd, msg)
+	}
+	switch offer.step {
 	case seqPetTransStart:
 		if button != BtnNext {
 			return
 		}
-		if w.marefia(p, 0) == nil || !w.petTransCheck(p) {
+		if offer.marefia == nil || w.marefia(p, 0) != offer.marefia || !w.petTransCheck(p) {
 			w.sendWindow(p, n, "message", BtnOK, seqPetTransEnd, transMsg(seg, "failmsg"))
 			return
 		}
 		w.sendWindow(p, n, "message", BtnYesNo, seqPetTransSelect, transMsg(seg, "selectmsg"))
+		offer.step = seqPetTransSelect
+		p.window.petTrans = offer
 	case seqPetTransSelect:
 		if button != BtnYes {
 			cancel()
 			return
 		}
-		w.sendWindow(p, n, "petselect", BtnCancel, seqPetTransSelPet, transMsg(seg, "setpetmsg"))
+		if w.marefia(p, 0) != offer.marefia {
+			stale()
+			return
+		}
+		offer.pets = p.pets.Pets
+		offer.step = seqPetTransSelPet
+		w.sendWindow(p, n, "petselect", BtnCancel, w.nextWindowSeq(), transMsg(seg, "setpetmsg"))
+		p.window.petTrans = offer
 	case seqPetTransSelPet:
-		i := data.Atoi(strings.TrimSpace(input)) - 1
-		if button == BtnCancel || i < 0 || i >= PetSlots || p.pets.Pets[i] == nil {
+		number, err := strconv.Atoi(strings.TrimSpace(input))
+		if button != 0 || err != nil || number < 1 || number > PetSlots {
 			cancel()
 			return
 		}
-		text := fmt.Sprintf("\n是[%s]没错吧？ \n\n %s", p.pets.Pets[i].displayName(), transMsg(seg, "transmsg"))
-		w.sendWindow(p, n, "message", BtnYesNo, seqPetTransMain1, text)
-		p.window.pet = i
+		i := number - 1
+		if offer.pets[i] == nil || p.pets.Pets[i] != offer.pets[i] || w.marefia(p, 0) != offer.marefia {
+			stale()
+			return
+		}
+		offer.slot = i
+		offer.name = offer.pets[i].displayName()
+		offer.step = seqPetTransMain1
+		text := fmt.Sprintf("\n是[%s]没错吧？ \n\n %s", offer.name, transMsg(seg, "transmsg"))
+		w.sendWindow(p, n, "message", BtnYesNo, w.nextWindowSeq(), text)
+		p.window.petTrans = offer
 	case seqPetTransMain1:
 		if button != BtnYes {
 			cancel()
 			return
 		}
-		w.sendWindow(p, n, "message", BtnOK, seqPetTransEnd, w.petTransmigrate(p, win.pet, seg))
+		pet := p.pets.Pets[offer.slot]
+		if pet == nil || pet != offer.pets[offer.slot] || pet.displayName() != offer.name || w.marefia(p, 0) != offer.marefia {
+			stale()
+			return
+		}
+		w.sendWindow(p, n, "message", BtnOK, seqPetTransEnd, w.petTransmigrate(p, offer.slot, seg))
 	}
 }
 
@@ -618,6 +680,8 @@ func (w *World) petTransmigrate(p *entity, slot int, seg string) string {
 		}
 	}
 	p.setEventNow(71)
+	// petsChanged 会先排进度存档，不能让已转生的宠物和旧背包一起落盘。
+	p.char.Items = p.inv.String()
 	w.petsChanged(p)
 	w.itemsChanged(p)
 	w.flushQuests(p)

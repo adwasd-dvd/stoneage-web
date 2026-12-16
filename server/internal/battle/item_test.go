@@ -86,3 +86,15 @@ func TestBattleItems(t *testing.T) {
 		t.Error("魅力道具在战斗中没有作用、不用掉")
 	}
 }
+
+func TestFruitAfterPetFlown(t *testing.T) {
+	b, p, _ := itemBattle()
+	pet := player(5)
+	b.Add(pet)
+	pet.Flown = true
+	var ev []Event
+	b.useItem(p, Command{Kind: UseItem, ItemFunc: "ITEM_Addexp", Target: 5}, &ev)
+	if len(ev) != 1 || ev[0].Consume || ev[0].Target != -1 {
+		t.Fatal("fruit used after pet was knocked out of battle")
+	}
+}

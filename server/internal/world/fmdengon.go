@@ -2,7 +2,7 @@ package world
 
 // 家族布告栏（npc_fmdengon.c，_FM_MODIFY：窗口都不带 NPC，也能从家族选单的"家族布告栏"（FM D）打开）：
 // 家族成员列表（WN 18）、家族留言（WN 19）、家族之间留言板（WN 20）、申请家族据点（WN 21）、家族之间强者表（WN 22 / 23 / 42 / 43）、
-// 庄园占据时间表。庄园族战没有做，族战时间表永远是空的。
+// 庄园占据时间表与庄园族战时间表。
 
 import (
 	"fmt"
@@ -23,6 +23,8 @@ const (
 	seqFmDPTop      = 377
 	seqFmDPMe       = 378
 	seqFmDPSelect   = 379
+	seqManorFirst   = 380
+	seqManorLast    = 381
 )
 
 const fmNotMember = "              『警       告』\n 抱歉！你不是家族人员，不得使用公布栏。"
@@ -48,12 +50,20 @@ func (w *World) fmDengonTalk(p *entity) {
 
 // fmWindowReply 是 NPC_FmDengonWindowTalked（itemWindowReply 按编号转来）。回传 false 表示不是家族的窗口。
 func (w *World) fmWindowReply(e *entity, win *npcWindow, button int, data string) bool {
-	if win.seq < seqFmDengon || win.seq > seqFmDPSelect {
+	if win.seq < seqFmDengon || win.seq > seqManorLast {
 		return false
 	}
 	defer w.famLock()()
 	fm, _, m := w.fmOf(e)
 	switch win.seq {
+	case seqManorFirst:
+		if button == BtnNext {
+			w.showManorCalendar(e, true)
+		}
+	case seqManorLast:
+		if button == BtnPrev {
+			w.showManorCalendar(e, false)
+		}
 	case seqFmSelect:
 		w.fmSelect(e, fm, m, data)
 	case seqFmMessage2:
@@ -142,8 +152,8 @@ func (w *World) fmSelect(e *entity, fm *family, m *fmMember, data string) {
 		w.fmWindow(e, "message", BtnOK, seqFmMessage1, text)
 	case 5:
 		w.fmDPMenu(e)
-	case 6: // 庄园族战时间表（_FM_FMPOINTPK_LIST）：没有庄园争夺战
-		w.fmWindow(e, "widemessage", BtnOK, seqNone, "               『庄园族战时间表』\n\n目前没有排定的庄园族战。")
+	case 6:
+		w.showManorCalendar(e, false)
 	case 7: // 庄园占据时间表（原版是客户端另做的 WN 1020，这里用宽的文字窗口）
 		var sb strings.Builder
 		sb.WriteString("               『庄园占据时间表』\n")
@@ -358,4 +368,47 @@ func (w *World) fmDPSelect(e *entity, mine *family, n int) {
 		sb.WriteString(strconv.Itoa(start) + "\n")
 		w.fmWindow(e, "fmtop30", BtnOK|BtnPrev, seqFmDPMe, sb.String())
 	}
+}
+
+// NPC_FmDengonWindowTalked FM_FMPOINTPK (WN 1021). Read under famLock.
+// H5 wide messages have 17 lines of 58 cells. Do not allocate empty slots.
+func (w *World) showManorCalendar(e *entity, last bool) {
+	start, seq, buttons := 0, seqManorFirst, BtnOK|BtnNext
+	if last {
+		start, seq, buttons = 5, seqManorLast, BtnOK|BtnPrev
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "               『庄园族战时间表』　%d/2", 1+start/5)
+	loc := w.now().Location()
+	label := func(s string, n int) string {
+		return gbkCut(strings.Join(strings.Fields(s), " "), n)
+	}
+	for i := start; i < start+5; i++ {
+		mt := manorTable[i]
+		x := w.fam.wars[i+1]
+		if x == nil || x.Manor != i || x.Flag < warScheduled || x.Flag > warFighting {
+			fmt.Fprintf(&b, "\n%s　无挑战排程", mt.name)
+			continue
+		}
+		state := "已预约"
+		switch x.Flag {
+		case warPrepare:
+			state = "准备中"
+		case warFighting:
+			state = "族战中"
+		}
+		home := w.warHost(i + 1)
+		line := label(home.Name, 22)
+		if home == w {
+			line = "本线 " + line
+		} else {
+			line = "异线 " + line
+		}
+		at := time.Unix(x.At, 0).In(loc)
+		fight := at.Add(time.Duration(x.Prepare) * time.Minute)
+		fmt.Fprintf(&b, "\n%s　%s　%s", mt.name, state, line)
+		fmt.Fprintf(&b, "\n  进场 %s　开战 %s　%d对%d", at.Format("01月02日 15:04"), fight.Format("01月02日 15:04"), warMaxPlayers, warMaxPlayers)
+		fmt.Fprintf(&b, "\n  攻方 %s　守方 %s", label(x.GuestName, 20), label(x.HostName, 20))
+	}
+	w.fmWindow(e, "widemessage", buttons, seq, b.String())
 }

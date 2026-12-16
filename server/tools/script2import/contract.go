@@ -107,6 +107,7 @@ func applyGates(g *data.Game, req *activities.ContractRequires, gates []string) 
 }
 
 func applySteps(req *activities.ContractRequires, use *activities.ContractConsumes, out *activities.ContractProduces, steps [][]string) {
+	req.InferSpace(steps)
 	for _, s := range steps {
 		if len(s) < 2 {
 			continue
@@ -114,10 +115,6 @@ func applySteps(req *activities.ContractRequires, use *activities.ContractConsum
 		switch s[0] {
 		case "useitem":
 			use.Items = appendItem(use.Items, activities.ContractItem{Name: s[1]})
-		case "ifitem":
-			if len(s) >= 4 && (s[2] == "=" || s[2] == "!=") {
-				req.Items = appendItem(req.Items, activities.ContractItem{Name: s[3]})
-			}
 		case "set":
 			if s[1] == "捉宠名称" && len(s) > 2 {
 				for _, name := range strings.FieldsFunc(s[2], func(r rune) bool { return r == '|' || r == ',' }) {
