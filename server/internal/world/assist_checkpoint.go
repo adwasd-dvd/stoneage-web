@@ -45,6 +45,8 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == compassPrizeID:
+		return nil // Reconfirm spending after reconnect.
 	case id == radishTradeID:
 		stepTitle = "用白萝卜（19703）与柯奥产的红萝卜（12093）各一根换上等白萝卜"
 	case id == radishID:

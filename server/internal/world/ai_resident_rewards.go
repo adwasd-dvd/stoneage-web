@@ -146,6 +146,14 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 			}
 		}
 	}
+	// The gates have no event flag. Include the optional final reward
+	// in the value of continuing the climb, without committing to a trade.
+	if (plan.ID == "compass-guardians" || plan.ID == "compass-summit") && e.floor >= 31603 && e.floor <= 31609 {
+		if prize := w.compassRewardValue(e); prize > 0 {
+			value += prize
+			reasons = append(reasons, "十楼随机奖池中有尚未持有的物品")
+		}
+	}
 	distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
 	minutes := float64(max(3, reward.Minutes)) + float64(distance)/30
 	if step.Phase == "submit" {

@@ -933,6 +933,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			a, v := w.residentOre(e)
 			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
 		}
+		if bid.Quest == compassWalk || bid.Quest == compassPrizeID {
+			a, v := w.residentCompass(e)
+			return v > 0 && a.ID == bid.Quest && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
+		}
 		if bid.Quest == sadonID {
 			a, v := w.residentSadon(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: sadonID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
@@ -1333,6 +1337,10 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	if r.review != "" && w.planAIActor(e, r.review) {
 		r.review = ""
+	}
+	// The approach task releases field care at the third floor.
+	if e.floor >= 31603 && e.floor <= 31610 && w.aiActors.adaptiveTraining && w.belowEncounterHP(e, 65) && w.recoverWithAssist(e, basicResidentFieldRecovery()) {
+		return true
 	}
 	// Re-entering the thieves' cave after a reload requires the same
 	// field care as the ongoing expedition, before quest readiness is scored.
