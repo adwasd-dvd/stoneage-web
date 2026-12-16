@@ -380,10 +380,16 @@ func (w *World) sendPets(e *entity) {
 
 // petsChanged：宠物栏变了，序列化、通知并存档。
 func (w *World) petsChanged(e *entity) {
+	w.publishPets(e)
+	w.saveProgress(e)
+}
+
+// publishPets refreshes the serialized roster and clients. When a single
+// exchange also changes inventory its caller saves both in one snapshot.
+func (w *World) publishPets(e *entity) {
 	e.char.Pets = e.pets.String()
 	w.sendPets(e)
 	w.partyUpdate(e)
-	w.saveProgress(e)
 }
 
 // addPet 放进第一个空格，返回格位，满了回 -1。
