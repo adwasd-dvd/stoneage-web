@@ -358,6 +358,10 @@ func TestKatanFishDelivery(t *testing.T) {
 					t.Fatal("wrong reward")
 				}
 			}
+			// Placement itself queues a profile snapshot on the final reload.
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("final reload flush")
+			}
 			return
 		}
 		if !e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != stage || e.pets.freeCount() != 2 {
