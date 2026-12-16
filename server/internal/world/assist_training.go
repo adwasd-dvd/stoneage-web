@@ -325,6 +325,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	t := task.training
 	task.recoveryHold = ""
 	d := t.destination
+	if task.sotWellJourney && !sotCHolds(e, 11) {
+		w.finishPlayerAssistTask(e, "stopped", "请重新核对萨岛 C 线第十一站检查石和单人状态")
+		return
+	}
 	if d.program != nil && !w.sotDWalkAllowed(e, d.program.ID) {
 		w.finishPlayerAssistTask(e, "stopped", sotDStoneHint)
 		return
@@ -626,6 +630,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对南岛关卡、单人状态及 300 石币通行费，已暂停付款")
 					return
 				}
+			} else if d.program != nil && d.program.ID == sotEleventhWalk && w.sotWellGate(e) != npc {
+				w.finishPlayerAssistTask(e, "stopped", "请核对水井免费入口和落点")
+				return
 			} else if d.program != nil && d.program.ID == sotDMine && w.sotMiner(e) != npc {
 				w.finishPlayerAssistTask(e, "stopped", "矿工免费入口已变化")
 				return

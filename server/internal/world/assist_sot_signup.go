@@ -10,6 +10,7 @@ const (
 	sotDCompleted = "sot:completed-D"
 )
 
+func sotCompleted(b int) string { return [...]string{sotCCompleted, sotDCompleted}[b] }
 func (s sotStop) route() activities.Route {
 	return activities.Route{Floor: s.floor, At: activities.Point{s.x, s.y}, Action: "exchange", NPC: "sainasu/event/oev_" + s.key}
 }
@@ -18,24 +19,38 @@ func (s sotStop) route() activities.Route {
 // dialogue exposed by the same NPC when a stone is already in the bag.
 func (w *World) residentSOTDeparture(e *entity) bool {
 	r := e.aiActor.resident
-	if _, done := r.milestones[sotDCompleted]; done || r.scriptCheckpoint != nil || w.aiActors.activeScriptTrials >= 6 ||
+	b, n := sotProgress(e)
+	if _, done := r.milestones[sotCompleted(b)]; done || r.scriptCheckpoint != nil || w.aiActors.activeScriptTrials >= 6 ||
 		!w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" || e.char.Level < 60 ||
 		e.party != nil || e.bus != nil || residentHasFreight(e) || w.residentTrainingFeatherHazard(e) ||
 		e.pets.freeCount() < 1 || w.freeBagSlots(e) < 2 {
 		return false
 	}
-	if b, n := sotProgress(e); b != 1 || n != 0 {
+	if n != 0 {
 		return false
 	}
 	// D4 may fly via Sa. D6 and D7 need independent return tickets.
 	// The village shop offers one replacement at each landing.
-	if !w.sotBridgeCanPass(e) || !sotBattle.ready(w, e) || w.sotThief() == nil ||
-		!w.sotWellReady(e) || !w.sotFifthReady() || !w.sotMineReady(e) || !w.sotSeventhReady() ||
-		!w.sotCaveExits(8) || !w.sotCaveExits(9) || !w.sotThievesExits() {
+	if !w.sotBridgeCanPass(e) || !sotBattle.ready(w, e) || w.sotThief() == nil {
 		return false
 	}
-	if !w.sotTicketPlan(e) {
-		return false
+	if b == 0 {
+		if w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 || w.sotWellGate(e) == nil {
+			return false
+		}
+		for step := 2; step <= 12; step++ {
+			if !w.sotCPathReady(step) {
+				return false
+			}
+		}
+	} else {
+		if !w.sotWellReady(e) || !w.sotFifthReady() || !w.sotMineReady(e) || !w.sotSeventhReady() ||
+			!w.sotCaveExits(8) || !w.sotCaveExits(9) || !w.sotThievesExits() {
+			return false
+		}
+		if !w.sotTicketPlan(e) {
+			return false
+		}
 	}
 	var guard bool
 	for _, n := range w.floors[sotBattle.floor] {
@@ -55,13 +70,15 @@ func (w *World) residentSOTDeparture(e *entity) bool {
 			return false
 		}
 	}
-	for _, id := range []string{sotDFirst, sotDSecond, sotDThird, sotDFourth, sotDOut, sotDFifth, sotDMine, sotDInside, sotDSeventh, sotDEighth, sotDNinth, sotDGate, sotDThieves} {
-		p := w.importedAssistRoutes[id].program
-		if p == nil || p.Unavailable != "" || w.aiActors.scripts[id] != p {
-			return false
+	if b == 1 {
+		for _, id := range []string{sotDFirst, sotDSecond, sotDThird, sotDFourth, sotDOut, sotDFifth, sotDMine, sotDInside, sotDSeventh, sotDEighth, sotDNinth, sotDGate, sotDThieves} {
+			p := w.importedAssistRoutes[id].program
+			if p == nil || p.Unavailable != "" || w.aiActors.scripts[id] != p {
+				return false
+			}
 		}
 	}
-	for i, s := range sotStops[1] {
+	for i, s := range sotStops[b] {
 		npc := w.residentActivityNPC(s.route())
 		if npc == nil {
 			return false

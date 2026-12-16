@@ -7,6 +7,8 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +16,26 @@ import (
 	"sa/server/internal/store"
 )
 
+func TestSOTTrained(t *testing.T) {
+	for _, b := range []int{0, 1} {
+		t.Run(strconv.Itoa(b), func(t *testing.T) { checkSOTSignupTrip(t, b, []string{"trained"}) })
+	}
+}
 func TestSOTDRegistration(t *testing.T) {
+	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
+}
+func TestSOTCRegistration(t *testing.T) {
+	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload"})
+}
+func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
+	t.Helper()
+	prizeID := [...]string{sotPrefix + "C-13", sotPrefix + "D-13"}[branch]
+
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, mode := range []string{"flight", "walk", "shop", "wild", "growth"} {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			g := testWorldGame(t)
 			dir := t.TempDir()
@@ -43,12 +59,39 @@ func TestSOTDRegistration(t *testing.T) {
 			w := makeWorld()
 			defer close(w.saves)
 			defer w.Flush(8 * time.Second)
-			e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
+			var e *entity
+			if mode == "trained" {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				w.EnableAIResidentExpeditions()
+				e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 33, 57)
+				pet := w.petAt(e, e.pets.Battle)
+				if pet == nil {
+					t.Fatal("starter")
+				}
+				for e.char.Level < 90 {
+					if w.gainExp(e, g.Battle.NextLevelExp(e.char.Level)) != 1 {
+						t.Fatal("level")
+					}
+				}
+				for pet.Level < 90 {
+					if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
+						t.Fatal("pet level")
+					}
+				}
+				pet.HP = w.petMaxHP(pet)
+				t.Logf("native stats %d/%d/%d/%d pet %d hp=%d", e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital, pet.EnemyID, pet.HP)
+			} else {
+				e = arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
+			}
 			if _, err := w.LoadAIResidentScripts(path); err != nil {
 				t.Fatal(err)
 			}
-			e.char.Level = 90
-			e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+			if mode != "trained" {
+				e.char.Level = 90
+				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+			}
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			e.char.Gold = 50000
 			e.setEventDone(4)
@@ -57,6 +100,13 @@ func TestSOTDRegistration(t *testing.T) {
 				items = []int{13041, 13042}
 			} else if mode != "walk" {
 				items = append(items, 13070, 13070, 13072, 13062)
+			}
+			if branch == 0 {
+				e.setEventDone(17)
+				items = []int{13061, 13041, 13042}
+				if mode == "flight" || mode == "reload" || mode == "trained" {
+					items = append(items, 13072)
+				}
 			}
 			if mode == "wild" {
 				w.Rules.EncounterRate = 1
@@ -73,16 +123,32 @@ func TestSOTDRegistration(t *testing.T) {
 			}
 			w.itemsChanged(e)
 			r := e.aiActor.resident
-			if mode == "flight" {
+			if mode == "flight" && branch == 1 {
 				checkSOTRegistrationGuards(t, w, e)
+			} else if mode == "flight" && branch == 0 {
+				checkSOTCRegistration(t, w, e)
 			}
 			last := ""
 			stage := 0
 			wild := 0
 			clinic := false
+			freePetCare := false
+			reloaded := map[int]bool{}
 			for i := 0; i < 24000; i++ {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
+				if branch == 0 && mode == "growth" && e.floor == 1205 {
+					hp, _ := w.maxHPMP(e)
+					pet := w.petAt(e, e.pets.Battle)
+					if !clinic {
+						t.Logf("clinic HP=%d/%d pet=%d/%d", e.char.HP, hp, pet.HP, w.petMaxHP(pet))
+						if e.char.HP >= 0 && e.char.HP*10 < hp*9 || pet.HP*10 >= w.petMaxHP(pet)*9 {
+							t.Fatal("expected only battle pet below bridge readiness")
+						}
+						clinic = true
+					}
+					freePetCare = pet.HP == w.petMaxHP(pet) && e.char.Gold == 50000
+				}
 				if e.fight != nil {
 					if e.fight.room.npc == nil {
 						wild++
@@ -96,7 +162,7 @@ func TestSOTDRegistration(t *testing.T) {
 					if a.start.ID == clinicCareScript.ID {
 						clinic = true
 					}
-					if a.start.ID == sotPrefix+"D-13" && e.floor == 2000 {
+					if a.start.ID == prizeID && e.floor == sotStops[branch][13].floor {
 						// Simulate shutdown before the next resident tick, and a roster
 						// pause on the same boundary. Neither may lose the claim marker.
 						prize := runSOTPrize(t, w, e, mode != "flight" && mode != "shop")
@@ -113,8 +179,15 @@ func TestSOTDRegistration(t *testing.T) {
 						}
 						p := nw.aiActors.profiles[aiCompanionProfiles]
 						nw.startAIResident(p)
-						checkDPrize(t, nw, p.entity, prize)
-						if _, ok := p.resident.milestones[sotDCompleted]; !ok {
+						if branch == 1 {
+							checkDPrize(t, nw, p.entity, prize)
+						} else {
+							restored := p.entity
+							if b, step := sotProgress(restored); b != 0 || step != 0 || restored.floor != 1000 || countItem(restored, 13061) != 0 || countItem(restored, prize.item) != 1 || restored.pets.Pets[prize.slot] == nil || restored.pets.Pets[prize.slot].EnemyID != prize.enemy {
+								t.Fatal("C claim")
+							}
+						}
+						if _, ok := p.resident.milestones[sotCompleted(branch)]; !ok {
 							t.Fatal("missing completion on reload")
 						}
 						if mode == "wild" && wild == 0 {
@@ -125,10 +198,17 @@ func TestSOTDRegistration(t *testing.T) {
 								t.Fatal("spent party feather")
 							}
 						}
-						if mode == "growth" && !clinic {
+						if branch == 1 && mode == "growth" && !clinic {
 							t.Fatal("clinic not exercised")
 						}
-						if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
+						if mode == "reload" && (!reloaded[2] || !reloaded[11] || !reloaded[10402] || !reloaded[9] || !reloaded[13]) {
+							t.Fatal("missing reload")
+						}
+						if branch == 0 {
+							if p.entity.char.Gold != 50000 || mode == "growth" && !freePetCare || countItem(p.entity, 13072) > 0 {
+								t.Fatal("unexpected spend or unused flight")
+							}
+						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
 						}
 						t.Logf("wild=%d", wild)
@@ -140,7 +220,7 @@ func TestSOTDRegistration(t *testing.T) {
 				}
 				w.stepAIResident(e)
 				b, n := sotProgress(e)
-				if b != 1 || n < stage || n > stage+1 {
+				if b != branch || n < stage || n > stage+1 {
 					t.Fatalf("stage %d -> %d", stage, n)
 				}
 				stage = n
@@ -150,15 +230,58 @@ func TestSOTDRegistration(t *testing.T) {
 				} else if r.script != nil {
 					id = r.script.entryID
 				}
+				landing := stage == 11 && e.floor == 10402 && e.x == 25 && e.y == 19
+				key := stage
+				if landing {
+					key = 10402
+				}
+				flight := (stage == 9 && e.floor == 1300 || stage == 13 && e.floor == 1000) && id == sotPrefix+"C-"+strconv.Itoa(stage)
+				walk := (stage == 2 || stage == 11) && id == sotCWalks[stage] && (e.floor == 100 || landing)
+				if mode == "reload" && !reloaded[key] && (flight || walk) {
+					if !landing && !flight {
+						w.saveAIActor(e)
+					}
+					if !w.Flush(8 * time.Second) {
+						t.Fatal("flush")
+					}
+					w = makeWorld()
+					defer close(w.saves)
+					defer w.Flush(8 * time.Second)
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Fatal(err)
+					}
+					w.EnableAIResidentExpeditions()
+					if _, err := w.LoadAIResidentScripts(path); err != nil {
+						t.Fatal(err)
+					}
+					p := w.aiActors.profiles[aiCompanionProfiles]
+					cp := p.resident.scriptCheckpoint
+					if walk && (cp == nil || cp.Program != id || cp.Floor != e.floor) {
+						t.Fatalf("no C%d checkpoint", stage)
+					}
+					w.startAIResident(p)
+					e = p.entity
+					r = p.resident
+					if e == nil || !sotCHolds(e, stage) {
+						t.Fatal("reload lost stone")
+					}
+					if walk {
+						checkSOTCResumeGuards(t, w, e, cp, stage)
+					} else if e.floor != sotStops[0][stage].floor || countItem(e, sotFlights[[2]int{0, stage}].single) != 0 {
+						t.Fatal("flight was not saved")
+					}
+					reloaded[key] = true
+					continue
+				}
 				if id != "" && id != last {
 					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)
 					last = id
-					if id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
+					if !slices.Contains(sotCWalks[:], id) && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
 						break
 					}
 				}
 			}
-			t.Fatalf("stalled %d at %d %d,%d last=%s goal=%s", stage, e.floor, e.x, e.y, r.lastScript, e.aiActor.goal)
+			t.Fatalf("stalled %d at %d %d,%d last=%s goal=%s hp=%d pet=%d ready=%t", stage, e.floor, e.x, e.y, r.lastScript, e.aiActor.goal, e.char.HP, w.petAt(e, e.pets.Battle).HP, w.sotBridgeCanPass(e))
 		})
 	}
 }
@@ -191,7 +314,7 @@ func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
 	w.game = original
 	*e.inv = savedBag
 	e.setEventDone(17)
-	check("C not ready", false)
+	check("not D", false)
 	e.clearEvent(17)
 	saved := e.char.Gold
 	e.char.Gold = w.residentProtectedGold(e) + 5*sotReturnPrice - 1
@@ -247,4 +370,117 @@ func checkSOTRegistrationGuards(t *testing.T, w *World, e *entity) {
 	check("already completed", false)
 	delete(r.milestones, sotDCompleted)
 	check("fresh trip", true)
+}
+
+func checkSOTCRegistration(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	check := func(name string, want bool) {
+		t.Helper()
+		a, v := w.residentSOT(e)
+		if (v > 0 && a.ID == sotCSignup) != want {
+			t.Fatalf("C %s: %s value %g", name, a.ID, v)
+		}
+	}
+	check("ready", true)
+	slot := w.sotFeather(e, sotFlights[[2]int{0, 13}])
+	feather := e.inv[slot]
+	e.inv[slot] = nil
+	check("party ticket only", false)
+	e.inv[slot] = feather
+	enter := w.aiActors.scripts[sotEleventhWalk]
+	delete(w.aiActors.scripts, sotEleventhWalk)
+	check("well missing", false)
+	w.aiActors.scripts[sotEleventhWalk] = enter
+	w.awardResidentMilestone(e, sotCCompleted, 0)
+	check("already claimed", false)
+	delete(e.aiActor.resident.milestones, sotCCompleted)
+	check("restored", true)
+}
+
+func checkSOTCResumeGuards(t *testing.T, w *World, e *entity, cp *scriptCheckpoint, stage int) {
+	t.Helper()
+	if !sotWalkCheckpoint(cp) || w.residentSOTCheckpointProblem(e, cp) != "" {
+		t.Fatal("unusable C checkpoint")
+	}
+	original := *e.inv
+	for slot, it := range e.inv {
+		if it != nil && it.ID == 2574+stage {
+			e.inv[slot] = nil
+		}
+	}
+	if w.residentSOTCheckpointProblem(e, cp) == "" {
+		t.Fatal("resumed without stone")
+	}
+	*e.inv = original
+	if stage != 11 {
+		return
+	}
+	if cp.Assist == nil {
+		t.Fatal("missing gate cursor")
+	}
+	r := e.aiActor.resident
+	reject := func(label string, c scriptCheckpoint) {
+		t.Helper()
+		r.scriptCheckpoint = &c
+		if w.resumeResidentScript(e) || r.scriptCheckpoint != nil || e.assistTask != nil || r.sharedAssist != nil || !sotCHolds(e, 11) {
+			t.Fatal(label)
+		}
+	}
+	bad := *cp
+	cursor := *cp.Assist
+	cursor.RouteHash = "stale"
+	bad.Assist = &cursor
+	reject("stale route", bad)
+	n := w.sotWellGate(e)
+	saved := n.npc
+	changed := *saved
+	changed.Arg = "MONEY:10|" + saved.Arg
+	n.npc = &changed
+	defer func() { n.npc = saved }()
+	reject("paid well", *cp)
+	r.scriptCheckpoint = cp
+}
+
+func TestSOTClinicQuote(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 1205, x: 13, y: 8})
+		e.char.Level = 90
+		e.setEventDone(17)
+		w.addItem(e.inv, w.newItem(g.Items[2583]))
+		w.itemsChanged(e)
+		hp, mp := w.maxHPMP(e)
+		e.char.HP, e.char.MP = hp*8/10, mp
+		e.char.Gold = 5000
+		n := w.sotCClinicNurse()
+		if n == nil {
+			t.Error("nurse")
+			return
+		}
+		// A second healer in range must never receive the approved payment.
+		other := *n
+		data := *n.npc
+		data.Args = []string{"10", "3", "3", "2"}
+		other.npc, other.id, other.x = &data, -1505, 14
+		w.floors[1205][other.id] = &other
+		defer delete(w.floors[1205], other.id)
+		e.aiActor.resident.credit.Principal = 4900
+		if health, _ := w.sotCTreatment(e, n); health {
+			t.Error("borrowed funds")
+		}
+		pet := w.petAt(e, e.pets.Battle)
+		pet.HP = w.petMaxHP(pet) / 2
+		e.char.HP = hp * 95 / 100
+		if !w.stepSOTCClinic(e) || e.char.Gold != 5000 || pet.HP != w.petMaxHP(pet) || e.char.HP != hp*95/100 {
+			t.Error("free pet recovery")
+		}
+		e.char.HP = hp * 8 / 10
+		e.aiActor.resident.credit.Principal = 0
+		if !w.stepSOTCClinic(e) || e.char.Gold != 4865 || e.char.HP != -1 || !sotCHolds(e, 9) {
+			t.Errorf("treatment gold=%d hp=%d/%d", e.char.Gold, e.char.HP, hp)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("clinic")
+	}
 }

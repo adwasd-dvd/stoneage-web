@@ -1,6 +1,8 @@
 package world
 
 import (
+	"strings"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
@@ -131,6 +133,13 @@ func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
 
 func sotWalkForBid(id string) string {
 	if id != "" {
+		if strings.HasPrefix(id, sotPrefix+"C-") {
+			for step := 2; step <= 12; step++ {
+				if sotCWalkQuest(step) == id {
+					return sotCWalks[step]
+				}
+			}
+		}
 		for route, leg := range sotFinalLegs {
 			if id == leg.quest {
 				return route

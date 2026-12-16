@@ -99,7 +99,7 @@ func (w *World) sotWalkHint(e *entity, b, next int) string {
 	if b != 0 || next < 2 || next > 12 || e.floor != sotStops[0][next-1].floor {
 		return ""
 	}
-	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk, 9: sotNinthWalk, 10: sotTenthWalk, 11: sotEleventhWalk, 12: sotTwelfthWalk}[next]
+	id := sotCWalks[next]
 	road := w.importedAssistRoutes[id].program
 	if road == nil || road.Unavailable != "" {
 		return ""
@@ -426,7 +426,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	// The native exchange saves synchronously before the resident's next
 	// planner tick. Hold intermediate snapshots until the claim marker,
 	// prize and removal of the last stone can be saved together.
-	claim := next == 13 && b == 1 && isResident(e)
+	claim := next == 13 && isResident(e)
 	if claim {
 		p := e.aiActor
 		previous := p.inSceneryTalk
@@ -438,7 +438,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	branch, after := sotProgress(e)
 	if next == 13 && after == 0 && e.pets.freeCount() == before-1 {
 		if claim {
-			w.awardResidentMilestone(e, sotDCompleted, 0)
+			w.awardResidentMilestone(e, sotCompleted(b), 0)
 		}
 		w.finishPlayerAssistTask(e, "done", "萨岛环岛十二站领奖完成")
 		return
@@ -455,21 +455,25 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成本站。下一站去%s（地图 %d，%d,%d），刷新脚本按检查石继续", dest.area, dest.floor, dest.x, dest.y))
 }
 
-// Only D has an autonomous through route. C can still resume a held stone.
+// Rank a reachable leg from the current stone and event branch.
 func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	if !w.residentIslandQuestReady(e) || residentHasFreight(e) || e.party != nil || e.bus != nil {
 		return proto.AssistScript{}, 0
 	}
 	b, next := sotProgress(e)
-	if next == 0 && b == 1 && nearSOT(e, sotStops[b][0], 30) && !w.now().Before(w.aiActors.nextSOTSignup) {
+	if next == 0 && nearSOT(e, sotStops[b][0], 30) && !w.now().Before(w.aiActors.nextSOTSignup) {
 		r := e.aiActor.resident
+		signup := [...]string{sotCSignup, sotDSignup}[b]
 		goal := aiWaypoint{x: 33, y: 56, radius: 1}
-		if (r.lastScript != sotDSignup || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotDSignup}) && (goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 64)) > 0) && w.residentSOTDeparture(e) {
+		if (r.lastScript != signup || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: signup}) && (goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 64)) > 0) && w.residentSOTDeparture(e) {
 			return w.sotEntry(e), 5.5
 		}
 	}
 	if next <= 0 {
 		return proto.AssistScript{}, 0
+	}
+	if b == 0 && next == 9 && w.sotCClinicAvailable(e) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotCClinic}) {
+		return proto.AssistScript{ID: sotCClinic, Title: "萨岛环岛 · 柯尔克治疗及返回检查站"}, 5.5
 	}
 	if b == 1 && e.floor == fishingElderHouse {
 		if _, ok := w.residentSOTHomeExit(e, next); ok && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotHomeExit}) {
@@ -478,12 +482,19 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	}
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
+	// A native flight saves its landing before the walk to the checker.
+	// A new bid on the arrival map confirms only the stone.
+	if b == 0 && !local && e.floor == stop.floor && (next == 1 && w.sotCPathReady(2) || next == 9 || next == 13) {
+		local = len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: stop.x, y: stop.y, radius: 1}, 160)) > 0
+	}
 	thief := sotThiefLeg(b, next) && (atSOTThief(e) || e.floor >= 11101 && e.floor <= stop.floor)
 	hotel := b == 1 && next == 2 && e.floor == 1300 && w.sotHotelExitReady()
 	bridge := b == 1 && next == 4 && w.sotBridgeReady(e)
 	well := b == 1 && next == 4 && (e.floor == 1400 || e.floor == 10402)
 	var walk proto.AssistScript
-	if b == 1 && next <= 3 {
+	if b == 0 {
+		walk = w.residentSOTCWalk(e, next)
+	} else if b == 1 && next <= 3 {
 		walk = w.residentSOTOpening(e, next)
 	} else if b == 1 && next == 5 {
 		walk = w.residentSOTFifthWalk(e)
