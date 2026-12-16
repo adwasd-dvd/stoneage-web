@@ -181,7 +181,9 @@ func (w *World) resumeSuppliedActivity(e *entity) {
 			return
 		}
 		if res := next.freightReceipt; res != nil && res.freightPaid && res.Bid.Quest == next.id && res.Bid.Script == next.program.ID {
-			defer w.observeFreightDispatch(e, res)
+			previous := r.dispatchReceipt
+			r.dispatchReceipt = res
+			defer func() { r.dispatchReceipt = previous }()
 		}
 		w.tryResidentActivityScript(e, next.program, next.id, false)
 		return

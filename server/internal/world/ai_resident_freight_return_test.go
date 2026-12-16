@@ -352,3 +352,26 @@ func TestResidentFreightFundingSharedDispatch(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestResidentFreightFundingImmediateEnd(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		w.observeResidentWorkLedger(e)
+		r := e.aiActor.resident
+		res := &residentWorkResume{freightFunded: true, freightPaid: true, Deadline: now.Add(time.Minute), Bid: residentBid{Goal: "script", Script: p.ID}, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		w.startResidentScript(e, p)
+		w.stepResidentScript(e)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 0)
+		r.dispatchReceipt = res
+		w.startResidentScript(e, p)
+		checkFreightFunding(t, w, 0, 0, 0, 0, 1)
+		w.stepResidentScript(e)
+		r.dispatchReceipt = nil
+		checkFreightFunding(t, w, 0, 0, 0, 0, 1)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
