@@ -71,23 +71,24 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	}
 	verified := false
 	start, battles := p.Level, 0
-	visitedClinic, resumed := false, false
+	visitedClinic, resumedXP := false, false
 	for step := 0; step < 8000 && p.Level < 25; step++ {
 		if e.floor == 2005 {
 			visitedClinic = true
-		}
-		if e.floor == 10001 && (visitedClinic || camp == fishingOutskirts) {
-			resumed = true
 		}
 		now = now.Add(time.Second)
 		if e.fight != nil {
 			battles++
 			before, xp := p.Level, p.Exp
-			practiced := false
+			practiced, continued := false, false
 			for turn := 0; e.fight != nil && turn < 80; turn++ {
 				now = now.Add(time.Second)
 				ft := e.fight
 				w.aiBattleCommands(e)
+				if ft.pet == slot && e.floor == 10001 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 72 &&
+					(visitedClinic || camp == fishingOutskirts) && ft.petCmd != nil && ft.petCmd.Kind == battle.Guard {
+					continued = true
+				}
 				if ft.pet == slot && ft.room.practiceArea != nil && ft.room.practiceArea.Index == area {
 					if camp == fishingOutskirts && e.aiActor.resident.practicePet == p ||
 						camp == 10001 && e.aiActor.goal == residentAbuPetPracticeGoal && ft.petCmd != nil && ft.petCmd.Kind == battle.Guard {
@@ -98,6 +99,9 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 			}
 			if e.fight != nil {
 				t.Fatal("battle did not settle")
+			}
+			if continued && (p.Level > before || p.Exp > xp) {
+				resumedXP = true
 			}
 			if practiced && (p.Level > before || p.Exp > xp) {
 				verified = true
@@ -131,7 +135,7 @@ func checkKatanPractice(t *testing.T, w *World, e *entity, p *Pet, lib string, n
 	if !checkedOffer || !verified || battles == 0 || p.Level != 25 || p.HP <= 0 || w.countItem(e, 1501) >= 40 {
 		t.Fatalf("no safe progress: offer=%t practice XP=%t", checkedOffer, verified)
 	}
-	if (start == 15 || p.TempNo == 222) && !resumed {
+	if p.TempNo == 221 && start != 15 || (p.TempNo == 221 || p.TempNo == 222) && !resumedXP {
 		t.Fatal("missing return to Abu after trail or clinic")
 	}
 	if !w.Flush(8 * time.Second) {
