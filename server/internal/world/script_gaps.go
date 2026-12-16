@@ -327,6 +327,10 @@ func (w *World) questEntryGaps(e *entity, plan activities.Plan, step activities.
 }
 
 func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
+	return w.entryGapsWithRequirements(e, id, playerScriptRequirements)
+}
+
+func (w *World) entryGapsWithRequirements(e *entity, id string, requirements func(*entity, *activities.Script) activities.ContractRequires) entryGaps {
 	if strings.HasPrefix(id, "capture:") {
 		if spot, _, ok := w.playerCaptureDestination(id); ok {
 			return w.playerCaptureGaps(e, spot)
@@ -344,7 +348,7 @@ func (w *World) playerEntryGaps(e *entity, id string) entryGaps {
 			g.fillable = base == "缺少「"+item.Name+"」"
 		}
 		if d.program != nil {
-			req := playerScriptRequirements(e, d.program)
+			req := requirements(e, d.program)
 			g.spaceAdvice = playerSpaceAdvice(e, d)
 			if g.spaceAdvice && code == assistReasonBagFull {
 				code, base = w.playerTrainingObstruction(e, d.withoutSpaceAdvice())
@@ -429,7 +433,7 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 			}
 		}
 	}
-	g := w.playerEntryGaps(e, entry.ID)
+	g := w.entryGapsWithRequirements(e, entry.ID, playerCatalogRequirements)
 	if len(g.missing) == 0 {
 		return
 	}

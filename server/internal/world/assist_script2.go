@@ -312,6 +312,9 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	}
 	if missing := w.contractShortfalls(e, playerScriptRequirements(e, p)); len(missing) > 0 && entry.Reason == "" {
 		entry.Reason = "缺少条件：" + describeShortfalls(missing)
+		if p.Category == "素材" && p.Contract != nil && len(p.Contract.Requires.Gates) > 0 && slices.Contains(p.Contract.Requires.Events, 4) && !e.eventDone(4) {
+			entry.Reason = "此路线要求先完成成人礼"
+		}
 	}
 	if p.Composite() {
 		entry.Steps = append([]string{fmt.Sprintf("由 %d 个片段组成：%s", len(p.Segments), w.script2SegmentTitles(p))}, entry.Steps...)

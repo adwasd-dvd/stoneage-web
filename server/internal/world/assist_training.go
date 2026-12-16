@@ -182,6 +182,24 @@ func (w *World) playerTrainingObstruction(e *entity, d residentTrainingDestinati
 		return assistReasonUnavailable, "此线路未开启野怪遇敌"
 	}
 	if e.char.Level < d.level {
+		// Requirements also folds in a suggested level. Only describe the
+		// explicit material gate as mandatory, never the merged suggestion.
+		if p := d.program; p != nil && p.Category == "素材" && p.Contract != nil {
+			req := p.Contract.Requires
+			if len(req.Gates) > 0 {
+				missingRite := slices.Contains(req.Events, 4) && !e.eventDone(4)
+				if e.char.Level < req.CharLevel {
+					detail := fmt.Sprintf("此路线要求人物达到 %d 级，当前 %d 级", req.CharLevel, e.char.Level)
+					if missingRite {
+						detail += "，还需完成成人礼"
+					}
+					return assistReasonUnavailable, detail
+				}
+				if missingRite {
+					return assistReasonUnavailable, "此路线要求先完成成人礼"
+				}
+			}
+		}
 		return assistReasonUnavailable, fmt.Sprintf("建议 %d 级后使用", d.level)
 	}
 	if route := d.script; route != nil {
