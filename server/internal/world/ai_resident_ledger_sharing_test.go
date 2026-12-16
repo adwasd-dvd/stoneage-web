@@ -141,7 +141,7 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
-		"run_deadline", "window_end", "late_receipt", "version_changed", "replaced_script",
+		"run_deadline", "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt", "version_changed", "replaced_script",
 		"zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -250,11 +250,34 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					reason = "expired"
 					*now = run.expires
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
-				case "window_end", "late_receipt":
-					// Keep the script alive to isolate the inclusive receipt window.
+				case "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt":
+					// The receipt window includes its endpoint, but the run deadline does not.
 					*now = a.at.Add(residentLedgerResumeWindow)
 					run.expires = now.Add(time.Minute)
-					if mode == "late_receipt" {
+					if mode == "consumed_at_end" || mode == "consumed_deadline" || mode == "consumed_late" {
+						if w.countItem(e, def.ID) != 1 || !w.takeItems(e, []itemNeed{{ID: def.ID, N: 1}}, false) || w.countItem(e, def.ID) != 0 {
+							t.Error("expected to consume exactly one purchased feather")
+							return
+						}
+					}
+					if mode == "consumed_deadline" {
+						run.expires = *now
+						reason = "expired"
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+					}
+					if mode == "consumed_at_end" {
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+						w.settleResidentSupplyStep(e, run, def.ID, 1)
+						memory := bank.supplyMemory[a.key]
+						if bank.supply != nil || !memory.purchased || !memory.progressed || !bank.supplyRetry.IsZero() ||
+							post.Succeeded != 1 || post.Failed != 0 || post.Experience.Reliable ||
+							w.aiActors.spotDiag["experience:lead:good"] != 1 || w.aiActors.spotDiag["experience:unverified:expired"] != 0 {
+							t.Error("expected one successful witness at the inclusive deadline")
+						}
+						settled = true
+						return
+					}
+					if mode == "late_receipt" || mode == "consumed_late" {
 						reason = "expired"
 						*now = now.Add(time.Nanosecond)
 						w.settleResidentSupplyStep(e, run, def.ID, 1)
