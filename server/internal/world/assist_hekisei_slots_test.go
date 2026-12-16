@@ -112,7 +112,38 @@ func TestHekiseiStackConfirmation(t *testing.T) {
 		if s, ok := w.nativeActivityStep(r, plan); !ok || s.Blocked != "" || s.Target.To != 3400 {
 			t.Errorf("resident did not recover: %+v", s)
 		}
+		w.placeOnFloor(r, 300, 100, 100, 0)
+		prepare(r)
+		r.inv[data.ItemSlots-2] = nil
+		ready, ok := w.nativeActivityStep(r, plan)
+		if !ok || ready.Blocked != "" || ready.Target.To != 3400 {
+			t.Errorf("map 300 departure missing: %+v", ready)
+			return
+		}
+		r.inv[data.EquipSlots].Pile = 1
+		r.inv[data.ItemSlots-2] = w.newItem(g.Items[1568])
+		if s, ok := w.nativeActivityStep(r, plan); !ok || s.Lack == nil || s.Lack.Need() != 2 || s.Blocked == "" {
+			t.Errorf("did not reserve the last ticket: %+v", s)
+		}
+		if w.executeResidentActivity(r, plan, ready) || r.floor != 300 || w.countItem(r, 13046) != 1 {
+			t.Error("stale departure consumed the last ticket")
+		}
 		e := w.players[int(c.ID)]
+		for _, id := range []string{caveCampaignID, "quest:hekisei-cave"} {
+			prepare(e)
+			e.inv[data.ItemSlots-2] = nil
+			task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: id, Action: "start", StartAnyway: true, ConfirmTicket: true})
+			if task == nil {
+				t.Errorf("%s should start with two slots", id)
+				return
+			}
+			e.inv[data.ItemSlots-2] = w.newItem(g.Items[1568])
+			w.stepPlayerAssistTask(e, task)
+			if task.state != "paused" || e.floor != fishingVillage || w.countItem(e, 13046) != 2 {
+				t.Errorf("%s reused unrelated consent", id)
+			}
+			w.cancelAssistTask(e, task)
+		}
 		for _, id := range []string{caveCampaignID, "quest:hekisei-cave"} {
 			for _, confirm := range []bool{false, true} {
 				prepare(e)

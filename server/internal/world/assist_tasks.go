@@ -47,6 +47,7 @@ type playerAssistTask struct {
 	residentUntil           time.Time
 	answering               bool
 	confirmCaveFeather      bool
+	confirmHekiseiSpace     bool
 	confirmTravelTicket     bool
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
@@ -396,6 +397,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	if caveCampaign {
 		entry := w.playerCaveCampaignEntry(e)
+		task.confirmHekiseiSpace = e.aiActor == nil && command.StartAnyway && entry.StartAnyway && entry.Reason == hekiseiStackAdvice
 		if entry.Reason != "" && !(entry.StartAnyway && command.StartAnyway && e.aiActor == nil) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, entry.Reason)
 		}
@@ -514,6 +516,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 		// A route that cannot be continued past the next door is not started (#660).
 		if step, ok := w.playerActivityStep(e, plan); ok && step.Blocked == "" {
+			task.confirmHekiseiSpace = e.aiActor == nil && command.StartAnyway && !questApproachOnly(e, plan) && w.hekiseiStackShortfall(e, plan, step)
 			if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
 				return nil, task.rejectStart(e, assistReasonUnavailable, blocked)
 			}
@@ -843,7 +846,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 		step = fiveBrothersRewards[task.fiveBrothersReward-1].apply(step)
 	}
 	step = w.protectPlayerQuestFeather(e, step)
-	if !task.start.StartAnyway && w.hekiseiStackShortfall(e, task.plan, step) {
+	if !task.confirmHekiseiSpace && w.hekiseiStackShortfall(e, task.plan, step) {
 		step.Blocked = "碧青接任务需要两格空位，叠放的羽毛使用后仍占一格。请再腾一格后继续。"
 	}
 	task.help.target = step.Target

@@ -97,7 +97,14 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		bag = max(bag, step.FreeBag)
 	}
 	if plan.ID == "hekisei-cave" && !e.eventNow(plan.Event) && featherRoute && step.Target.To == plan.StartFeather {
-		bag-- // The outbound feather is consumed before the quest giver needs two slots.
+		if w.hekiseiStackedFeather(e, plan.StartFeather) {
+			if w.freeBagSlots(e) < missing+bag {
+				// Do not trigger the spare-item disposal path for this new restriction.
+				return residentQuestFare{}, false
+			}
+		} else {
+			bag--
+		}
 	}
 	// The first Genou feather is used before any quest items are collected.
 	if plan.ID == "genou-cave" && (!e.eventNow(plan.Event) && !e.eventNow(plan.RepeatTripAfter) && !e.eventDone(plan.RepeatTripAfter) || featherRoute && step.Target.To == plan.StartFeather) {
