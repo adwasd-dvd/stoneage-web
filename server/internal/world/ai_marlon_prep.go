@@ -60,10 +60,18 @@ func (w *World) planMarlonDeparture(e *entity) (marlonPreparation, bool) {
 		}
 	}
 	budget := w.residentDiscretionaryGold(e) - need*q.fee
+	// Preview the roster and bag *after* travel. Only a last feather frees its slot.
+	slot, ticket := w.residentScriptNamedItem(e, marlonFeather)
+	q.ticket = ticket
+	if ticket != nil && ticket.count() == 1 {
+		inv := *e.inv
+		inv[slot] = nil
+		landing.inv = &inv
+	}
 	if budget < 0 || !w.marlonReady(&landing) {
 		return q, false
 	}
-	_, q.ticket = w.residentScriptNamedItem(e, marlonFeather)
+
 	def := w.itemDef(q.ticket)
 	if q.ticket == nil {
 		q.offer = w.residentFeatherOffer(e, q.home, marlonFeather, budget)
@@ -90,7 +98,7 @@ func (w *World) marlonApproachOpen(e *entity, q marlonPreparation) bool {
 	landing.floor, landing.x, landing.y = 3400, q.x, q.y
 	door := marlonFirstDoor(w.hasItem(e, 2456))
 	warp, ok := w.game.WarpAt(3400, door.x, door.y)
-	return ok && warp.ToFloor == door.exitFloor && warp.Free == "" && len(w.aiResidentPath(&landing, door)) != 0
+	return ok && !w.blockedByGround(3400, door.x, door.y) && warp.ToFloor == door.exitFloor && warp.Free == "" && len(w.aiResidentPath(&landing, door)) != 0
 }
 
 func (w *World) beginMarlonDeparture(e *entity) bool {

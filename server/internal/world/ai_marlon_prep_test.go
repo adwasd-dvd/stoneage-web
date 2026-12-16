@@ -9,7 +9,7 @@ import (
 )
 
 func TestMarlonPreparation(t *testing.T) {
-	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
+	for _, mode := range []string{"full", "one", "two", "samu", "held", "group", "freed", "two-bag", "stacked", "blocked-counter", "blocked-shop", "blocked-start", "blocked-landing", "blocked-hunt", "short", "pool", "standby", "swapped", "second-short", "timeout", "microphone"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -61,6 +61,20 @@ func TestMarlonPreparation(t *testing.T) {
 					w.addItem(e.inv, w.newItem(g.Items[13066]))
 					ticket = 0
 				}
+				if mode == "two-bag" || mode == "stacked" {
+					for w.freeBagSlots(e) > 2 {
+						w.addItem(e.inv, w.newItem(g.Items[1959]))
+					}
+					if mode == "stacked" {
+						it := w.newItem(g.Items[13066])
+						it.Pile = 2
+						w.addItem(e.inv, it)
+						if w.beginMarlonDeparture(e) {
+							t.Error("counted stacked feather as an empty slot")
+						}
+						return
+					}
+				}
 				q, ok := w.planMarlonDeparture(e)
 				if !ok || q.offer.good.price != ticket {
 					t.Errorf("not ready %d quote %d atk %d", e.floor, q.offer.good.price, w.stats(e).Atk)
@@ -97,9 +111,13 @@ func TestMarlonPreparation(t *testing.T) {
 				for i := 0; i < 600 && r.marlonPrep != nil; i++ {
 					now = now.Add(1600 * time.Millisecond)
 					e.stepTokens = 2
-					if (mode == "blocked-landing" || mode == "blocked-hunt") && w.hasItem(e, 13046) {
-						for _, d := range MOVE {
-							w.blockingGround[[3]int{3400, 63 + d[0], 48 + d[1]}] = 1
+					if (mode == "blocked-landing" || mode == "blocked-hunt") && w.hasItem(e, 13046) ||
+						mode == "blocked-counter" && e.floor == c.petShopFloor ||
+						mode == "blocked-shop" && len(e.pets.Pool) == 2 && e.floor == c.villageFloor {
+						def := g.Items[2844]
+						door := marlonFirstDoor(mode == "blocked-hunt")
+						if !w.blockedByGround(3400, door.x, door.y) {
+							w.putGround(3400, door.x, door.y, "item", def.Name, def.Image, &ground{item: w.newItem(def)})
 						}
 					}
 					if mode == "freed" && e.floor == c.petShopFloor && need > 0 {
@@ -124,6 +142,16 @@ func TestMarlonPreparation(t *testing.T) {
 						}
 					}
 					w.stepAIResident(e)
+				}
+				if mode == "blocked-counter" || mode == "blocked-shop" {
+					n := 0
+					if mode == "blocked-shop" {
+						n = 2
+					}
+					if r.marlon != nil || r.marlonPrep != nil || e.char.Gold != gold-n*fee || len(e.pets.Pool) != n || w.hasItem(e, 13046) {
+						t.Errorf("blocked door caused spending: %s", a.goal)
+					}
+					return
 				}
 				if mode == "blocked-landing" || mode == "blocked-hunt" {
 					if r.marlon != nil || r.marlonPrep != nil || e.floor != c.villageFloor || !w.hasItem(e, 13046) || e.char.Gold != gold-need*fee-ticket {
