@@ -451,6 +451,18 @@ function levelWarning(entry) {
   return entry.gaps?.some((gap) => gap.kind === "level_low") || /等级|\d\s*级/.test(entry.reason);
 }
 
+// For supply orders the IDs lock the shopping list shown in the gold prompt.
+function isSupplyOrder(id) {
+  return /^quest:sot-C-9-buy-(?:hotel|katan|sa)$/.test(id) ||
+    /^quest:sot-D-(?:(?:[1467]|10|12|13)-buy|12-buy-sa)$/.test(id) ||
+    id === "native-village-supply" ||
+    id.startsWith("experience-supply-");
+}
+
+function confirmsMaterials(entry) {
+  return !!entry.materialIDs?.length && !isSupplyOrder(entry.id);
+}
+
 function preparationText(entry) {
   const { gaps } = scriptGapView(entry);
   const lines = gaps.map((g) => [g.name, g.count, g.remedy].filter(Boolean).join(" · "));
@@ -1624,7 +1636,7 @@ export class FieldAssist {
   }
 
   submitNative(chosen) {
-    if (chosen.reason || chosen.fillItems?.length || chosen.id === "quest:eden-radish-trade") return this.checkTarget(chosen);
+    if (chosen.reason || chosen.fillItems?.length || confirmsMaterials(chosen)) return this.checkTarget(chosen);
     return this.startNative(chosen);
   }
 
@@ -1642,7 +1654,7 @@ export class FieldAssist {
     }
     if (chosen.fillItems?.length) return this.startNative(chosen, true);
     if (!chosen.reason) {
-      if (chosen.id === "quest:eden-radish-trade") return this.startNative(chosen);
+      if (confirmsMaterials(chosen)) return this.startNative(chosen);
       if (confirm(`「${scriptLabel(chosen)}」条件已满足，现在运行？`)) return this.startNative(chosen);
       return;
     }
@@ -1674,8 +1686,8 @@ export class FieldAssist {
     const heroCampaign = chosen.id === "quest:hero-island-campaign";
     const confirmItems = chosen.materialIDs ?? [];
     const materialNames = chosen.materials?.length ? chosen.materials.join("、") : confirmItems.map((id) => `道具 ${id}`).join("、");
-    const supplyOrder = /^quest:sot-C-9-buy-(?:hotel|katan|sa)$/.test(chosen.id) || /^quest:sot-D-(?:(?:[1467]|10|12|13)-buy|12-buy-sa)$/.test(chosen.id) || chosen.id === "native-village-supply" || chosen.id.startsWith("experience-supply-"); // confirmItems lock the listed purchases; the gold prompt shows them
-    if (confirmItems.length && !supplyOrder) {
+    const supplyOrder = isSupplyOrder(chosen.id);
+    if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
       const prompt = dreamDelivery
         ? "开战时不扣道具。战胜守卫后会自动交付，已过守卫则直接交付。仙人会收走背包中全部先见之光，发放一份奖励。确认继续？"
