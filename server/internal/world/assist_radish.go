@@ -181,6 +181,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	if t.radishPicked {
+		t.radishPicked = false // The arrival advice must reflect the completed return.
 		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。"+w.sigPreparation(e))
 		return
 	}

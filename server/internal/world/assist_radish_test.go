@@ -162,6 +162,9 @@ func TestEdenRadish(t *testing.T) {
 					if e.assistOffer != nil {
 						t.Error("return checkpoint still offered")
 					}
+					if strings.Contains(task.detail, "完成园丁返程后") {
+						t.Error("stale advice on arrival")
+					}
 					if ai {
 						for _, id := range []int{gardenerShovel, 19702, 19703} {
 							if !w.residentProtectedItem(g.Items[id]) || !residentReservesQuestItem(e, id) {
