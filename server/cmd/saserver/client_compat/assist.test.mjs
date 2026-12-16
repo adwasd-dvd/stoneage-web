@@ -3417,7 +3417,7 @@ test("catalog finds displayed stage names and preparation details; #IDs match on
   const mail = { id: "quest:goaya-mail", title: "哥亚山送信", category: "任务", native: true,
     materialIDs: [2425, 2424, 2426], missing: ["不可思议的贝壳"], reason: "请留两格背包" };
   const supply = { id: "supply", category: "任务", title: "采购", fillItems: [13062],
-    fillOrder: ["渔村巫女"], consumes: ["红珊瑚"], craft: "木柄" };
+    fillOrder: ["渔村羽毛 ×1（渔村的「巫女」，100 石币）"], consumes: ["红珊瑚"], craft: "木柄" };
   const sig = { id: "s2-e1fb0e978102", category: "任务", title: "地下通道", progress: "已过席格" };
   const noise = { id: "map-2426", title: "交通", maps: ["2426"], purpose: "报价 #2426", materialIDs: [12426] };
   const rows = [noise, mail, supply, sig];
@@ -3429,8 +3429,9 @@ test("catalog finds displayed stage names and preparation details; #IDs match on
   assert.deepEqual(find("#242"), []);
   assert.deepEqual(find("#2426 #13062"), []);
   assert.deepEqual(find("2426"), [mail, noise]);
-  for (const term of ["#13062", "渔村巫女", "红珊瑚", "木柄"]) assert.deepEqual(find(term), [supply]);
+  for (const term of ["#13062", "渔村羽毛", "红珊瑚", "木柄"]) assert.deepEqual(find(term), [supply]);
   for (const term of ["席格后续进度", "已过席格"]) assert.deepEqual(find(term), [sig]);
+  assert.deepEqual(find("巫女"), []);
   mail.materialIDs = [2426];
   assert.deepEqual(find("#2424"), []);
   assert.deepEqual(find("#2426"), [mail]);

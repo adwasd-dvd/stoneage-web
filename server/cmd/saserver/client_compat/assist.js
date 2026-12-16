@@ -993,7 +993,12 @@ export function filterScriptCatalog(entries, query, category, showUnavailable, f
       } else {
         const text = normalize([name, entry.id, entry.purpose, ...(entry.maps ?? []), ...(entry.steps ?? []),
           ...(entry.needs ?? []), ...(entry.consumes ?? []), ...(entry.produces ?? []),
-          ...(entry.missing ?? []), ...(entry.fillOrder ?? []), entry.craft, entry.reason, entry.progress,
+          ...(entry.missing ?? []), entry.craft, entry.reason, entry.progress,
+          // fillOrderText appends quantities, directions and prices after the name.
+          ...(entry.fillOrder ?? []).flatMap(line => {
+            const end = line.search(/ ×[0-9]+（/);
+            return end > 0 ? [line.slice(0, end)] : [];
+          }),
           entry.ticket, ...(entry.materials ?? []),
           ...(entry.gaps ?? []).filter(gap => gap.kind === "item").map(gap => gap.name),
           ...(entry.chain ?? []).map((step) => [step.title, step.route].join(" ")),
