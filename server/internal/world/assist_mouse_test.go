@@ -1,7 +1,6 @@
 package world
 
 import (
-	"crypto/sha256"
 	"os"
 	"sa/server/internal/battle"
 	"sa/server/internal/proto"
@@ -36,11 +35,6 @@ func TestJiajiaMouse(t *testing.T) {
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3000, 91, 98)
 				}
 				w.Rules.EncounterRate = 1
-				for _, n := range w.floors[3000] {
-					if n.npc != nil && (n.x == 63 && n.y == 101 || n.x == 119 && n.y == 93) {
-						t.Logf("%d %x", n.x, sha256.Sum256([]byte(n.npc.Arg)))
-					}
-				}
 				e.char.Level = 95
 				e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -55,6 +49,23 @@ func TestJiajiaMouse(t *testing.T) {
 				}
 				w.addItem(e.inv, w.newItem(w.game.Items[2414]))
 				w.itemsChanged(e)
+				s, ok := w.nativeActivityStep(e, plan)
+				if !ok || s.Blocked != "" {
+					t.Errorf("unexpected start %+v", s)
+					return
+				}
+				n := w.residentActivityNPC(s.Target)
+				if n == nil {
+					t.Error("missing farmer")
+					return
+				}
+				arg := n.npc.Arg
+				n.npc.Arg += "|DelItem:2414"
+				changed, _ := w.nativeActivityStep(e, plan)
+				n.npc.Arg = arg
+				if changed.Blocked == "" {
+					t.Error("accepted changed NPC")
+				}
 				var task *playerAssistTask
 				if ai {
 					if !w.tryResidentActivityScript(e, &residentMouseScript, mousePlan, true) {
@@ -109,7 +120,7 @@ func TestJiajiaMouse(t *testing.T) {
 						w.advanceAssistTask(e, task)
 					}
 				}
-				if !e.eventDone(140) || w.countItem(e, 1699)+w.countItem(e, 1700)+w.countItem(e, 1701) != 1 || !w.hasItem(e, 2414) || battles == 0 {
+				if ai && e.aiActor.resident.script != nil || !ai && task.state != "done" || !e.eventDone(140) || w.countItem(e, 1699)+w.countItem(e, 1700)+w.countItem(e, 1701) != 1 || !w.hasItem(e, 2414) || battles == 0 {
 					step, _ := w.nativeActivityStep(e, plan)
 					t.Errorf("at %d (%d,%d), stage %s blocked %s battles=%d inventory=%v", e.floor, e.x, e.y, step.Task, step.Blocked, battles, residentScriptItemCounts(e))
 					if ai {

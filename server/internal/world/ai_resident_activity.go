@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -523,7 +524,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	}
 	step, ok := plan.Next(state)
 	if ok && plan.ID == mousePlan && step.Blocked == "" {
-		if e.aiActor != nil && e.char.Level < 50 && !w.hasItem(e, 1698) {
+		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
+			step.Blocked = "未找到匹配的加加村任务对话，请核对 NPC 后继续"
+		} else if e.aiActor != nil && e.char.Level < 50 && !w.hasItem(e, 1698) {
 			step.Blocked = "居民请到50级再挑战吉比"
 		} else if !w.hasItem(e, 1697) && !w.hasItem(e, 2414) {
 			step.Blocked = "找老鼠前请准备不可思议的贝壳，任务不会消耗贝壳"
@@ -1259,6 +1262,18 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		if !route.Mobile && (n.x != route.At[0] || n.y != route.At[1]) {
 			continue
 		}
+		// Only confirm the reviewed mouse exchanges, including the no-event cake replacement.
+		switch route.NPC {
+		case "sa60/mouse/mouse1.arg":
+			if n.npc.Function == "WarpMan" && slices.Contains(n.npc.Args, "file:"+route.NPC) && fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) == "d043a9644a8aca5f97bed63ba5c177a1e3ae05ca4c951ae465794926cd828cfd" && route.Action == "gate" {
+				return n
+			}
+			continue
+		case "sa60/mouse/mouse2.arg":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "2eac094271e0c512830bd74b43c514a33fd61b7d06fe9acb873fdcd92c055093" {
+				continue
+			}
+		}
 		switch route.Action {
 		case "donation-trainer":
 			if n.npc.Function == "NPC_FreePetSkill" && slices.Contains(n.npc.Args, "file:freeshop/freeshop05.arg") {
@@ -1273,12 +1288,6 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 				return n
 			}
 		case "gate":
-			if route.NPC == "sa60/mouse/mouse1.arg" {
-				if n.npc.Function == "WarpMan" && slices.Contains(n.npc.Args, "file:"+route.NPC) {
-					return n
-				}
-				continue
-			}
 			warp, _ := data.ArgField(n.npc.Arg, "WARP")
 			if n.npc.Function == "WarpMan" && data.Atoi(strings.Split(warp, ",")[0]) == route.To {
 				return n
