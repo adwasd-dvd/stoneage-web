@@ -154,6 +154,11 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 // No injected income: the village controller delivers both loads before
 // funding the selected native quest and buying its Samugir feather.
 func TestResidentFreightFundsHeroEntry(t *testing.T) {
+	t.Run("held shell", func(t *testing.T) { testFreightHero(t, false) })
+	t.Run("earn shell", func(t *testing.T) { testFreightHero(t, true) })
+}
+func testFreightHero(t *testing.T, earnShell bool) {
+	t.Helper()
 	w, _, game := setup(t)
 	w.Do(func() {
 		e, now, _ := ledgerResident(t, w, "on")
@@ -169,14 +174,33 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 		r.circuit = w.fishingResidentCircuit()
 		r.nextGearSupply = now.Add(time.Hour)
 		e.inv = &inventory{}
-		w.addItem(e.inv, w.newItem(game.Items[2414]))
-		e.setEventNow(2)
+		if !earnShell {
+			w.addItem(e.inv, w.newItem(game.Items[2414]))
+			e.setEventNow(2)
+		}
 		e.setEventDone(4) // otherwise the resident prioritizes the adult rite
 		e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 85, 10000
 		pet.HP = w.petMaxHP(pet)
+		if earnShell {
+			e.char.Hometown = 1
+			if e.eventNow(2) || w.hasItem(e, 2414) || !w.startResidentActivityScript(e, &residentHeroShellScript, "hero-shell") {
+				t.Error("shell start")
+				return
+			}
+			for i := 0; i < 500 && r.script != nil; i++ {
+				*now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepResidentScript(e)
+			}
+			if r.script != nil || !e.eventNow(2) || w.exBagEntries(e, 2414) != 1 || e.char.Gold != 7000 || w.residentQuestFeatherCount(e, "feather:1000") != 0 {
+				t.Errorf("shell floor=%d gold=%d event=%v shells=%d", e.floor, e.char.Gold, e.eventNow(2), w.exBagEntries(e, 2414))
+				return
+			}
+			*now = now.Add(4 * time.Minute)
+		}
 		w.observeResidentWorkLedger(e)
 		bid := residentBid{Goal: "quest", Quest: id, Script: p.ID}
 		r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
