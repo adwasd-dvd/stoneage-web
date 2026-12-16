@@ -200,7 +200,15 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 	})
 }
 
+func TestCaptureStorageSelection(t *testing.T) {
+	testCaptureStorageHunt(t, true)
+}
+
 func TestCaptureStorageThroughReload(t *testing.T) {
+	testCaptureStorageHunt(t, false)
+}
+
+func testCaptureStorageHunt(t *testing.T, selectionOnly bool) {
 	const id = "s2-0a4f0100af8b"
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
@@ -251,6 +259,10 @@ func TestCaptureStorageThroughReload(t *testing.T) {
 	residentID := e.char.ID
 	cost := petPoolCost(e)
 	w.observeResidentWorkLedger(e)
+	if selectionOnly {
+		checkCaptureStorageSelection(t, w, e, p)
+		return
+	}
 	if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: id}) || r.captureStorage == nil {
 		t.Fatalf("no deposit trip, slot %d, %v %v", w.captureStorageSlot(e, p), w.arrivalDeparture(e, p), w.scriptShortfalls(e, p))
 	}
@@ -336,4 +348,46 @@ func TestCaptureStorageThroughReload(t *testing.T) {
 	reloaded := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
 	next.observeResidentWorkLedger(reloaded)
 	check(reloaded)
+}
+
+// Select from the entire catalog before isolating the two offers for comparison.
+func checkCaptureStorageSelection(t *testing.T, w *World, e *entity, turtle *activities.Script) {
+	t.Helper()
+	const rival = "s2-032faac2d882" // 加克拉, same village and start as 绿龟
+	r := e.aiActor.resident
+	if r.intent.Goal != "" || r.script != nil || r.captureStorage != nil || e.pets.free() >= 0 {
+		t.Fatal("expected a full roster without an assigned goal")
+	}
+	w.chooseResidentIntent(e)
+	selected := residentSelectedBid(r.intent)
+	if selected.Goal != "quest" || selected.Script == "" || r.intent.Ranking[1].Goal != "script" || r.intent.Ranking[1].Script != rival {
+		t.Fatalf("unexpected village ranking: %+v", r.intent.Ranking)
+	}
+
+	starts := w.aiActors.scriptStarts[e.floor]
+	state := w.residentDecisionState(e)
+	score := func(id string) float64 {
+		t.Helper()
+		defer func() { w.aiActors.scriptStarts[e.floor] = starts }()
+		for _, entry := range starts {
+			if entry.program.ID == id {
+				w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{entry}
+				offer, value := w.residentScriptOffer(e, state)
+				if offer != entry.program || value <= 0 {
+					t.Fatalf("route %s was ineligible", id)
+				}
+				return value
+			}
+		}
+		t.Fatalf("missing village start for %s", id)
+		return 0
+	}
+	a, b := score(turtle.ID), score(rival)
+	if a != b || rival >= turtle.ID {
+		t.Fatalf("expected the smaller script ID to break a tie, turtle %v rival %v", a, b)
+	}
+	if !w.stepResidentSelectedSkill(e) || r.script == nil || r.script.script.ID != selected.Script || r.captureStorage != nil {
+		t.Fatal("expected the selected quest to start without a deposit trip")
+	}
+	t.Logf("turtle and rival scored %v, script offer %s, started quest %s", a, rival, selected.Script)
 }
