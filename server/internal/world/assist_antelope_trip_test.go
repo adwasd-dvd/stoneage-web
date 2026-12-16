@@ -166,6 +166,9 @@ func TestAntelopeResident(t *testing.T) {
 		if e == nil {
 			t.Fatal("missing resident")
 		}
+		if i >= 1 && i <= 3 && !antelopeReserved(e, 13065) {
+			t.Fatal("lost first approach ticket protection")
+		}
 		if i == 6 {
 			antelopeEnd(t, w, e)
 			return
@@ -337,6 +340,35 @@ func TestAntelopeKuiOtherCommission(t *testing.T) {
 		if task.state != "stopped" || w.hasItem(e, 19621) || w.hasItem(e, 2547) || e.eventDone(30) || e.char.Gold != 50000 {
 			t.Error("unrelated commission", task.state, task.detail)
 		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestAntelopeSeparateTickets(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "tickets", 5106, 19, 36)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		antelopeFourSlots(t, w, e)
+		for _, id := range []int{13065, 13065, 13067} {
+			w.addItem(e.inv, w.newItem(w.game.Items[id]))
+		}
+		e.char.Gold = 44000
+		if w.freeBagSlots(e) != 1 || w.antelopeCatalog(e).GoldBudget != 0 {
+			t.Error("tickets")
+			return
+		}
+		if !antelopeStart(t, w, e) {
+			return
+		}
+		runGemTest(t, w, e, 0)
+		antelopeEnd(t, w, e)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")

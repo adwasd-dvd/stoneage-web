@@ -7,6 +7,7 @@ import (
 	"sa/server/internal/proto"
 )
 
+const antelopeTitle = "黄金羚羊"
 const antelopeID = playerQuestPrefix + "golden-antelope"
 
 func antelopeReserved(e *entity, id int) bool {
@@ -14,44 +15,19 @@ func antelopeReserved(e *entity, id int) bool {
 	case 2547, 2532, 2548, 2549:
 		return true
 	case 13065, 13067:
-		return e != nil && (e.eventNow(30) || e.eventNow(54) || e.assistTask != nil && e.assistTask.start.ID == antelopeID)
+		return e != nil && (e.aiActor != nil && e.aiActor.goal == "辅助 · "+antelopeTitle || e.eventNow(30) || e.eventNow(54) || e.assistTask != nil && e.assistTask.start.ID == antelopeID)
 	}
 	return false
 }
 func (w *World) residentAntelope(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
 	active := e.eventNow(30) || e.eventNow(54)
-	// Until the manager opens event 30, resume only on the approach
-	// with the corresponding tickets. Re-evaluate safety and funds below.
-	if !active && w.hasItem(e, 13065) {
+	// The existing saved assist goal survives an expired intent. Only
+	// rescore a first approach if this actor was pursuing the same task.
+	if e.aiActor.goal == "辅助 · "+antelopeTitle && w.hasItem(e, 13065) {
 		switch e.floor {
-		case 30104, 30103, 30105, 5100:
+		case 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
 			active = true
-		case 30201, 30202, 30203, 30204, 30205, 31901, 31902:
-			active = w.hasItem(e, 13067)
-		case 300:
-			active = residentSelectedBid(e.aiActor.resident.intent).Quest == antelopeID
-			// An expired intent can still be re-scored near a known waypoint.
-			if !active {
-				road := "gems-dana-walk"
-				if w.hasItem(e, 13067) && e.y < 235 {
-					road = antelopeManager
-				}
-				for _, l := range w.gemRoad(road) {
-					if l.route.Floor != 300 {
-						continue
-					}
-					for _, pt := range l.route.Checkpoints {
-						if max(abs(e.x-pt[0]), abs(e.y-pt[1])) <= 10 {
-							active = true
-							break
-						}
-					}
-					if active {
-						break
-					}
-				}
-			}
 		}
 	}
 	if !active && e.floor != 5000 && e.floor != 5001 && e.floor != 5106 || !w.residentIslandQuestReady(e) || !w.hasItem(e, 2548) && !e.eventNow(29) && !e.eventDone(29) && (!w.residentHuntReady(e, 1) || w.residentDownBlocked(e, 373) || w.residentSharedTrainingDanger(e, 373)) {
@@ -98,7 +74,7 @@ func antelopeItems(legs []gemLeg) []int {
 	return ids
 }
 func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
-	a := proto.AssistScript{ID: antelopeID, Native: true, Title: "黄金羚羊", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从福村步行去达那，或带福村单人羽毛从达那巫女处出发。按需购买单人羽毛，每根2000。借原镜打真实之眼，交眼领衣，还镜领摩娜西普。", Steps: []string{"调查采石场", "借镜与七层狩猎", "领衣还镜换宠"}}
+	a := proto.AssistScript{ID: antelopeID, Native: true, Title: antelopeTitle, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从福村步行去达那，或带福村单人羽毛从达那巫女处出发。按需购买单人羽毛，每根2000。借原镜打真实之眼，交眼领衣，还镜领摩娜西普。", Steps: []string{"调查采石场", "借镜与七层狩猎", "领衣还镜换宠"}}
 	fail := func(s string) (proto.AssistScript, *gemTrip) { a.Reason = s; return a, nil }
 	if e.eventDone(54) {
 		return fail("已完成还镜")
@@ -170,17 +146,23 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 		}
 		action("walk", "前往羽毛商店", 0, x, y, to)
 	}
-	stock := map[int]int{13065: w.countItem(e, 13065), 13067: w.countItem(e, 13067)}
+	// Match useUp and the executor's bag order, including stacked tickets.
+	stock := map[int][]int{}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if it := e.inv[slot]; it != nil && (it.ID == 13065 || it.ID == 13067) {
+			stock[it.ID] = append(stock[it.ID], it.count())
+		}
+	}
 	buy := func(id, x, y int) {
-		if stock[id] == 0 {
+		if len(stock[id]) == 0 {
 			takeSlot()
 			action("buy", "购买单人羽毛", id, x, y, 0)
 			a.GoldBudget += 2000
-			stock[id]++
+			stock[id] = []int{1}
 		}
 	}
 	ford := func() {
-		if f == 5000 && stock[13065] == 0 {
+		if f == 5000 && len(stock[13065]) == 0 {
 			door(52, 30, 5001)
 		}
 		if f == 5001 {
@@ -189,7 +171,7 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 		}
 	}
 	fly := func(id, to int, name string) {
-		if stock[id] <= 0 || !playerFeatherFits(e, w.game.Items[id], to) {
+		if len(stock[id]) == 0 || !playerFeatherFits(e, w.game.Items[id], to) {
 			a.Reason = "请备好" + name
 			return
 		}
@@ -197,9 +179,10 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 			a.Reason = "请先处理货物和飞行限制"
 			return
 		}
-		stock[id]--
-		if stock[id] == 0 {
+		stock[id][0]--
+		if stock[id][0] == 0 {
 			slots++
+			stock[id] = stock[id][1:]
 		}
 		action("feather", name, id, 0, 0, to)
 	}
@@ -227,10 +210,10 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 	if !e.eventNow(54) {
 		if !e.eventNow(30) {
 			ford()
-			if f == 5000 || f == 30104 || f == 30103 || f == 30105 || f == 300 && (stock[13067] == 0 || e.y >= 235) {
+			if f == 5000 || f == 30104 || f == 30103 || f == 30105 || f == 300 && (len(stock[13067]) == 0 || e.y >= 235) {
 				walk("gems-dana-walk")
 			}
-			if f == 5100 && stock[13067] == 0 {
+			if f == 5100 && len(stock[13067]) == 0 {
 				door(22, 31, 5106)
 			}
 		}
