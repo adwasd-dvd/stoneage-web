@@ -141,7 +141,7 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
-		"late_receipt", "version_changed", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
+		"late_receipt", "version_changed", "replaced_script", "zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			settled := false
@@ -149,7 +149,8 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				residents, now := bbsResidents(t, w, 1, true)
 				e := residents[0]
 				if err := w.EnableResidentWorkLedger("on"); err != nil {
-					t.Fatal(err)
+					t.Error(err)
+					return
 				}
 				w.warpForAny(e, fishingVillage, 91, 90, false)
 				e.inv, e.char.Gold = &inventory{}, 100000
@@ -174,7 +175,8 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				bank := r.decision.experienceFor(e)
 				plan := w.planResidentSupplyExperience(e, p, remedy)
 				if plan == nil {
-					t.Fatal("missing eligible trial")
+					t.Error("missing eligible trial")
+					return
 				}
 				post := &ResidentBBSPost{ID: 1, Board: residentExperienceBoard, Created: now.Unix(),
 					Experience: &residentSupplyExperiencePost{Key: plan.key, MaxCost: price}}
@@ -187,45 +189,55 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 						lines = append(lines, remedy)
 					}
 					if !w.prepareResidentSupply(e, p, lines, mode == "batch") {
-						t.Fatal("expected the supply order to start")
+						t.Error("expected the supply order to start")
+						return
 					}
 					if bank.supply != nil || bank.supplyTries != 0 || post.Failed != 0 || post.Succeeded != 0 {
-						t.Fatal("unrelated purchase registered a single-step trial")
+						t.Error("unrelated purchase registered a single-step trial")
+						return
 					}
+					settled = true
 					return
 				}
 				e.assistTask = &playerAssistTask{}
 				if w.prepareResidentScript(e, p, remedy) || !r.nextSupplyRetry.After(*now) {
-					t.Fatal("expected the executor to refuse the order")
+					t.Error("expected the executor to refuse the order")
+					return
 				}
 				if w.aiActors.spotDiag["experience:unverified:not_started"] != 1 ||
 					post.Failed != 0 || post.Succeeded != 0 || bank.supply != nil ||
 					bank.supplyTries != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() {
-					t.Fatal("refused order changed experience")
+					t.Error("refused order changed experience")
+					return
 				}
 				e.assistTask, r.nextSupplyRetry = nil, time.Time{}
 				if mode == "supply_incomplete" {
 					if !w.prepareResidentScript(e, p, remedy) || bank.supply == nil {
-						t.Fatal("expected accepted order")
+						t.Error("expected accepted order")
+						return
 					}
 					fail := r.sharedAssist.task.care.supply.onFail
 					fail(w, e, "interrupted")
 					fail(w, e, "duplicate")
 					if bank.supply != nil || post.Failed != 0 || post.Succeeded != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
 						w.aiActors.spotDiag["experience:unverified:supply_incomplete"] != 1 {
-						t.Fatal("missing or duplicate incomplete outcome")
+						t.Error("missing or duplicate incomplete outcome")
+						return
 					}
+					settled = true
 					return
 				}
 				a := w.planResidentSupplyExperience(e, p, remedy)
 				if a == nil {
-					t.Fatal("missing eligible trial")
+					t.Error("missing eligible trial")
+					return
 				}
 				w.registerResidentSupplyExperience(a, true)
 				if mode != "interrupted" && mode != "expired" && mode != "unconfirmed_purchase" {
 					w.noteResidentSupplyExperiencePurchase(e, a, remedy.supplyLine(), price)
 					w.addItem(e.inv, w.newItem(def))
 				}
+				var reason string
 				switch mode {
 				case "interrupted", "bought_without_step":
 					w.failResidentSupplyRun(e, run)
@@ -239,6 +251,15 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				case "version_changed":
 					p.Code[0][1] = "feather:2000"
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "replaced_script":
+					// Reloading identical code preserves the revision but retires the run's script.
+					reason = "changed_script"
+					reloaded := *p
+					w.aiActors.scripts[p.ID] = &reloaded
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+				case "zero_before":
+					reason = "unmatched_item"
+					w.settleResidentSupplyStep(e, run, def.ID, 0)
 				case "wrong_item":
 					w.settleResidentSupplyStep(e, run, def.ID+1, 1)
 				case "unconfirmed_purchase":
@@ -246,14 +267,21 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				}
 				if mode != "direct" {
 					if bank.supply != nil {
-						t.Fatal("unverified receipt did not release its attempt")
+						t.Error("unverified receipt did not release its attempt")
+						return
 					}
 					w.failResidentSupplyRun(e, run)
 					w.settleResidentSupplyStep(e, run, def.ID, 1)
-					if bank.supply != nil || bank.supplyTries != 1 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
-						post.Failed != 0 || post.Succeeded != 0 || w.aiActors.spotDiag["experience:lead:fail"] != 0 {
-						t.Fatalf("unverified trial affected the guide: failed=%d good=%d", post.Failed, post.Succeeded)
+					if reason != "" && w.aiActors.spotDiag["experience:unverified:"+reason] != 1 {
+						t.Errorf("expected exactly one unverified receipt for %s", reason)
 					}
+					if bank.supply != nil || bank.supplyTries != 1 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
+						post.Failed != 0 || post.Succeeded != 0 || post.Experience.Reliable ||
+						w.aiActors.spotDiag["experience:lead:fail"] != 0 || w.aiActors.spotDiag["experience:lead:good"] != 0 {
+						t.Errorf("unverified trial affected the guide: failed=%d good=%d", post.Failed, post.Succeeded)
+						return
+					}
+					settled = true
 					return
 				}
 				// Neither another run of the same script nor another use of
@@ -265,19 +293,21 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				run.pc--
 				if bank.supply != a || !a.bought || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() ||
 					post.Failed != 0 || post.Succeeded != 0 {
-					t.Fatal("unrelated receipt changed the pending trial or guide")
+					t.Error("unrelated receipt changed the pending trial or guide")
+					return
 				}
 				// The original step returned without consuming the purchased item.
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
 				w.settleResidentSupplyStep(e, run, def.ID, 1)
 				if !a.bought || bank.supply != nil || post.Failed != 1 || post.Succeeded != 0 ||
 					w.aiActors.spotDiag["experience:lead:fail"] != 1 {
-					t.Fatal("expected exactly one negative receipt")
+					t.Error("expected exactly one negative receipt")
+					return
 				}
 				settled = true
 			})
-			if mode == "direct" && !settled {
-				t.Fatal("original receipt check did not finish")
+			if !settled || w.Panics() != 0 {
+				t.Fatal("receipt check did not finish cleanly")
 			}
 		})
 	}
