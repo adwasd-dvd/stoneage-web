@@ -328,6 +328,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if human.char.Gold != humanGold || e.char.Gold != residentGold || w.countItem(human, spec.Item) != 0 || w.countItem(e, spec.Item) != 0 || w.experienceUsage != want {
 			t.Fatal("stale confirmations changed balances, items or checkout totals")
 		}
+		revisionVerified := revised.verified
 		command.ID = revised.program.ID
 		buyAsPlayer(revised)
 		hold, reply := w.holdResidentAssist(e, command, revised.program.Title)
@@ -360,7 +361,10 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		}
 		// Purchasing does not extend the proof. At expiry the same shortfall
 		// must use ordinary supply without crediting either lesson.
-		expiry := revised.verified.Add(experienceScriptLifetime)
+		if !revised.verified.Equal(revisionVerified) {
+			t.Fatal("purchasing refreshed the revision proof")
+		}
+		expiry := revisionVerified.Add(experienceScriptLifetime)
 		w.now = func() time.Time { return expiry.Add(-time.Nanosecond) }
 		if !w.experienceScriptUsable(revised) {
 			t.Fatal("revision expired before its deadline")
