@@ -12,7 +12,7 @@ const (
 	mengKirk  = mengYouth + "-p968"
 )
 
-// 梦德洞（渔村记录点）. Leave the two village commissions, password,
+// 梦德洞（渔村记录点）. These guides leave commissions, password,
 // guard fights and delivery to the player. No banking, purchases or disposal.
 func (w *World) withMengWalks(programs []*activities.Script) []*activities.Script {
 	if w.game == nil {
@@ -26,6 +26,10 @@ func (w *World) withMengWalks(programs []*activities.Script) []*activities.Scrip
 		}
 	}
 	add := w.classicWalkBuilder(&programs, "梦德洞窟 · ", "脚本2 梦德洞，普通出口和盗贼基地")
+	mengWalkPoints(add)
+	return programs
+}
+func mengWalkPoints(add func(string, string, int, []classicWalkPoint)) {
 	add("meng-marina", "① 渔村到柯尔克村入口", 2000, []classicWalkPoint{
 		{64, 58, 0}, {70, 75, 0}, {79, 80, 0}, {88, 81, 0}, {100, 81, 0}, {107, 81, 0}, {108, 81, 100},
 		{122, 660, 0}, {130, 660, 0}, {128, 573, 0}, {136, 565, 0}, {146, 558, 0}, {156, 552, 0}, {167, 546, 0}, {178, 540, 0}, {187, 532, 0}, {197, 526, 0}, {207, 518, 0}, {217, 510, 0}, {227, 502, 0}, {233, 492, 0}, {240, 482, 0}, {251, 477, 0}, {265, 477, 0}, {277, 473, 0}, {286, 466, 0}, {294, 458, 0}, {304, 452, 0}, {311, 444, 0}, {315, 434, 0}, {318, 429, 0}, {318, 428, 10101},
@@ -61,5 +65,4 @@ func (w *World) withMengWalks(programs []*activities.Script) []*activities.Scrip
 		{22, 42, 0}})
 	add("meng-chief", "⑩ 战胜守卫后找族长拿两块保护石", 11107, []classicWalkPoint{
 		{23, 35, 0}, {24, 27, 0}, {22, 21, 0}, {22, 15, 0}, {24, 9, 0}, {24, 7, 0}})
-	return programs
 }

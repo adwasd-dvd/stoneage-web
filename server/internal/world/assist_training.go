@@ -853,6 +853,9 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 		}
 		return e.party == nil && nativeRouteAvoidsWild(d.script, e.floor, area), !playerAssistTransport(d)
 	}
+	if task.meng != nil {
+		return true, false
+	}
 	if task.mine != nil {
 		if e.floor == 10603 && e.x == 33 && e.y == 10 && area.Index == 239 && e.fight != nil && w.countItem(e, 2471) > 0 && w.countItem(e, 2471) < 5 {
 			for _, f := range e.fight.b.F {
