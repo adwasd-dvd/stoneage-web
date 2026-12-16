@@ -40,7 +40,8 @@ func TestRestoreQuestChainSources(t *testing.T) {
 
 	// Some releases already include the bone-powder givers.
 	wantAdded := len(questChainGroups) + len(questChainDrops)
-	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+	targets := slices.Concat(questChainNPCs, questChainBig5NPCs)
+	for _, want := range targets {
 		if !slices.ContainsFunc(g.NPCs[want.floor], func(n NPC) bool { return n.Name == want.name && n.X == want.x && n.Y == want.y }) {
 			wantAdded++
 		}
@@ -51,6 +52,27 @@ func TestRestoreQuestChainSources(t *testing.T) {
 	}
 	if added != wantAdded {
 		t.Fatalf("restored %d entries, want %d", added, wantAdded)
+	}
+	// A zero added count alone cannot detect duplicate or rewritten NPCs.
+	lookup := func(want questChainNPC) NPC {
+		t.Helper()
+		var found NPC
+		count := 0
+		for _, n := range g.NPCs[want.floor] {
+			if n.Name == want.name && n.X == want.x && n.Y == want.y {
+				found = n
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("%s on %d (%d,%d): got %d NPCs, want one", want.name, want.floor, want.x, want.y, count)
+		}
+		found.Args = slices.Clone(found.Args)
+		return found
+	}
+	first := make(map[questChainNPC]NPC, len(targets))
+	for _, want := range targets {
+		first[want] = lookup(want)
 	}
 	again, err := g.RestoreQuestChainSources(pack)
 	if err != nil || again != 0 {
@@ -84,7 +106,11 @@ func TestRestoreQuestChainSources(t *testing.T) {
 			t.Errorf("%s on %d does not hand out %s", c.name, c.floor, c.item)
 		}
 	}
-	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+	for _, want := range targets {
+		before, after := first[want], lookup(want)
+		if before.Function != after.Function || before.Arg != after.Arg || !slices.Equal(before.Args, after.Args) {
+			t.Errorf("%s on %d (%d,%d): second restore changed NPC function or arguments", want.name, want.floor, want.x, want.y)
+		}
 		f, walkable := g.Floors[want.floor], 0
 		for dx := -1; dx <= 1; dx++ {
 			for dy := -1; dy <= 1; dy++ {
@@ -97,15 +123,38 @@ func TestRestoreQuestChainSources(t *testing.T) {
 			t.Errorf("%s on %d (%d,%d) cannot be approached", want.name, want.floor, want.x, want.y)
 		}
 	}
-	for i, id := range questChainGroups {
-		group := g.Battle.Groups[id]
-		if group == nil || group.AppearItem != 3900 || group.Enemies[0] != 2548+i {
-			t.Errorf("crystal group %d not restored: %+v", id, group)
+	// Check the effective slots after both restores, independently of the
+	// added count. Duplicate slots would change encounter or drop rates.
+	checkSlot := func(kind string, ids, weights []int, id, weight int) {
+		t.Helper()
+		pos := slices.Index(ids, id)
+		if pos < 0 || pos >= len(weights) || weights[pos] != weight || slices.Contains(ids[pos+1:], id) {
+			t.Errorf("want one %s %d with weight %d, got %v / %v", kind, id, weight, ids, weights)
 		}
 	}
-	if e := g.Battle.Enemies[540]; e.ItemProbs[slices.Index(e.Items[:], 1571)] != 20 {
-		t.Errorf("enemy 540 must drop 麻黄藻 at 20 per mille: %v %v", e.Items, e.ItemProbs)
+	checkDrop := func(enemy, item, prob int) {
+		t.Helper()
+		e := g.Battle.Enemies[enemy]
+		if e == nil {
+			t.Fatalf("missing enemy %d", enemy)
+		}
+		checkSlot("drop", e.Items[:], e.ItemProbs[:], item, prob)
 	}
+	for i := range 4 {
+		id := 1339 + i
+		area := g.Battle.AreaAt(30022+i, 10, 10)
+		if area == nil || area.Index != 1086+i {
+			t.Fatalf("missing crystal area %d", 1086+i)
+		}
+		checkSlot("group", area.Groups, area.GroupProbs, id, 20)
+		group := g.Battle.Groups[id]
+		if group == nil || group.AppearItem != 3900 || len(group.Enemies) == 0 || group.Enemies[0] != 2548+i {
+			t.Fatalf("crystal group %d not restored: %+v", id, group)
+		}
+		checkSlot("ore enemy", group.Enemies, group.Probs, 2548+i, 30)
+		checkDrop(2548+i, 19305+i, 50)
+	}
+	checkDrop(540, 1571, 20)
 }
 
 // The Big5 givers are read as simplified Chinese, not as mis-decoded GBK.
