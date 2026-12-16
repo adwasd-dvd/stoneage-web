@@ -222,6 +222,8 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 	switch {
 	case !started:
 		stats.StartFailed++
+		// Keep synchronous costs and rejection counts, but only compare executed choices.
+		return
 	case !full || now.After(a.at.Add(residentDecisionOutcomeAfter+time.Minute)) || w.residentCurrentWork(e).Key != "" || e.assistTask != nil ||
 		w.Rules.ExpRate != a.key.context.expRate:
 		stats.Observed++
