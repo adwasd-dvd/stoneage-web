@@ -256,7 +256,8 @@ func testFreightHero(t *testing.T, earnShell, delayed bool) {
 				changes = append(changes, e.char.Gold-old)
 			}
 			if (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) && l.Resume != nil {
-				t.Fatal("resumed during freight")
+				t.Error("resumed during freight")
+				return
 			}
 			if e.floor == 1000 && e.char.Gold == 3692 {
 				viaSamugir = true
@@ -274,6 +275,9 @@ func testFreightHero(t *testing.T, earnShell, delayed bool) {
 			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
 		}
 	})
+	if t.Failed() {
+		return
+	}
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
 	}
