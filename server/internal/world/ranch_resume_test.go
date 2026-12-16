@@ -35,12 +35,23 @@ func TestRanchResidentRestart(t *testing.T) {
 						return
 					}
 					w.petsChanged(e)
-				case "certificate":
+				case "certificate", "paid":
 					w.addItem(e.inv, w.newItem(w.game.Items[2589]))
-				case "paid":
-					e.char.Gold += 450
 				}
 				w.itemsChanged(e)
+				if state == "paid" {
+					w.EnableAIResidentExpeditions()
+					if !w.startResidentSharedAssist(e, ranchID, ranchTitle) {
+						t.Error("cannot start salary collection")
+						return
+					}
+					task := e.assistTask
+					w.advanceAssistTask(e, task)
+					if task.state != "done" || e.char.Gold != 550 || w.hasItem(e, 2589) {
+						t.Error("initial salary settlement failed")
+						return
+					}
+				}
 				w.saveAIActor(e)
 			})
 			if t.Failed() {
@@ -89,7 +100,40 @@ func TestRanchResidentRestart(t *testing.T) {
 				}
 			case "paid":
 				if e.char.Gold != 550 || next.hasItem(e, 2589) {
-					t.Error("paid state lost")
+					t.Fatal("paid state lost")
+				}
+				var owner *entity
+				for _, n := range next.floors[e.floor] {
+					if ranchOwner.matches(n) {
+						owner = n
+						break
+					}
+				}
+				if owner == nil {
+					t.Fatal("missing owner")
+				}
+				next.face(e, owner)
+				e.captureResidentNPC()
+				next.talkNPC(e, owner)
+				if e.window == nil || e.window.npc != owner.id {
+					t.Fatal("no owner dialogue")
+				}
+				for range 6 {
+					win := e.window
+					if win == nil {
+						break
+					}
+					if win.npc != owner.id {
+						t.Fatal("unexpected dialogue")
+					}
+					button := BtnOK
+					if win.buttons&BtnYes != 0 {
+						button = BtnYes
+					}
+					next.npcWindowReply(e.id, owner.id, win.seq, button, "")
+				}
+				if e.window != nil || e.char.Gold != 550 || next.hasItem(e, 2589) {
+					t.Fatal("revisit failed or salary duplicated")
 				}
 			}
 		})
@@ -191,6 +235,16 @@ func TestRanchCapacity(t *testing.T) {
 		}
 		if w.ranchGap(e, &ranchTrip{}) == "" {
 			t.Error("full bag")
+		}
+		for i := data.EquipSlots; i < data.EquipSlots+2; i++ {
+			e.inv[i] = nil
+		}
+		if why := w.ranchGap(e, &ranchTrip{}); !strings.Contains(why, "空位") {
+			t.Errorf("two slots: %q", why)
+		}
+		e.inv[data.EquipSlots+2] = nil
+		if why := w.ranchGap(e, &ranchTrip{}); why != "" {
+			t.Errorf("three slots: %q", why)
 		}
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
 			e.inv[i] = nil
