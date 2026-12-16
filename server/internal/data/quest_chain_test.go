@@ -2,6 +2,7 @@ package data
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,15 @@ func loadQuestChainGame(t *testing.T) (*Game, string) {
 }
 
 func TestRestoreQuestChainSources(t *testing.T) {
+	checkQuestChainRestore(t, false)
+}
+
+func TestRestoreQuestChainSourcesFullDropsWithIngredient(t *testing.T) {
+	checkQuestChainRestore(t, true)
+}
+
+func checkQuestChainRestore(t *testing.T, fullWithIngredient bool) {
+	t.Helper()
 	g, pack := loadQuestChainGame(t)
 	gives := func(floor int, name, field, item string) bool {
 		for _, n := range g.NPCs[floor] {
@@ -40,6 +50,24 @@ func TestRestoreQuestChainSources(t *testing.T) {
 
 	// Some releases already include the bone-powder givers.
 	wantAdded := len(questChainGroups) + len(questChainDrops)
+	enemy := g.Battle.Enemies[540]
+	if fullWithIngredient {
+		slot := slices.IndexFunc(enemy.Items[:], func(item int) bool { return item <= 0 })
+		if slot < 0 {
+			t.Fatal("expected room to seed 麻黄藻")
+		}
+		enemy.Items[slot], enemy.ItemProbs[slot] = 1571, 20
+		fillQuestChainDrops(enemy)
+		wantAdded--
+	}
+	items, probs := enemy.Items, enemy.ItemProbs
+	checkDrops := func() {
+		t.Helper()
+		current := g.Battle.Enemies[540]
+		if fullWithIngredient && (current.Items != items || current.ItemProbs != probs) {
+			t.Fatalf("existing drops changed: %v / %v", current.Items, current.ItemProbs)
+		}
+	}
 	targets := slices.Concat(questChainNPCs, questChainBig5NPCs)
 	for _, want := range targets {
 		if !slices.ContainsFunc(g.NPCs[want.floor], func(n NPC) bool { return n.Name == want.name && n.X == want.x && n.Y == want.y }) {
@@ -53,6 +81,7 @@ func TestRestoreQuestChainSources(t *testing.T) {
 	if added != wantAdded {
 		t.Fatalf("restored %d entries, want %d", added, wantAdded)
 	}
+	checkDrops()
 	// A zero added count alone cannot detect duplicate or rewritten NPCs.
 	lookup := func(want questChainNPC) NPC {
 		t.Helper()
@@ -79,6 +108,7 @@ func TestRestoreQuestChainSources(t *testing.T) {
 		t.Fatalf("a second restore must add nothing: %d %v", again, err)
 	}
 
+	checkDrops()
 	for _, c := range []struct {
 		floor       int
 		name, field string
@@ -194,4 +224,69 @@ func TestMarinaRequestSellerKeepsCookingRequests(t *testing.T) {
 		}
 	}
 	t.Fatal("Marina request seller missing")
+}
+
+func TestRestoreQuestChainSourcesOccupied(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// Block the last Big5 giver after the regular NPCs have been staged.
+	blocker := NPC{Floor: 3000, X: 112, Y: 65, Name: "占位", Sprite: 100000}
+	g.NPCs[3000] = append(g.NPCs[3000], blocker)
+	checkQuestChainRejection(t, g, pack, "哈尔利 3000 (112,65) 的位置已有别的 NPC")
+	if !slices.ContainsFunc(g.NPCs[3000], func(n NPC) bool {
+		return n.X == blocker.X && n.Y == blocker.Y && n.Name == blocker.Name && showMapNPC(n)
+	}) {
+		t.Error("visible occupant lost after rejection")
+	}
+}
+
+func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	enemy := g.Battle.Enemies[540]
+	if slices.Contains(enemy.Items[:], 1571) {
+		t.Fatal("expected enemy 540 without 麻黄藻")
+	}
+	fillQuestChainDrops(enemy)
+	checkQuestChainRejection(t, g, pack, "敌人 540 没有空的掉落栏")
+}
+
+func fillQuestChainDrops(enemy *Enemy) {
+	for i, item := range enemy.Items {
+		if item <= 0 {
+			enemy.Items[i], enemy.ItemProbs[i] = 2322, i+1
+		}
+	}
+}
+
+func checkQuestChainRejection(t *testing.T, g *Game, pack, reason string) {
+	t.Helper()
+	before := make(map[int][]NPC)
+	for _, want := range slices.Concat(questChainNPCs, questChainBig5NPCs) {
+		if _, ok := before[want.floor]; ok {
+			continue
+		}
+		npcs := slices.Clone(g.NPCs[want.floor])
+		for i := range npcs {
+			npcs[i].Args = slices.Clone(npcs[i].Args)
+		}
+		before[want.floor] = npcs
+	}
+	enemy := g.Battle.Enemies[540]
+	items, probs := enemy.Items, enemy.ItemProbs
+	added, err := g.RestoreQuestChainSources(pack)
+	if added != 0 || err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("expected rejection %q, added=%d err=%v", reason, added, err)
+	}
+	for floor, npcs := range before {
+		if !reflect.DeepEqual(g.NPCs[floor], npcs) {
+			t.Errorf("floor %d NPCs changed despite rejection", floor)
+		}
+	}
+	for _, id := range questChainGroups {
+		if g.Battle.Groups[id] != nil {
+			t.Errorf("group %d installed despite conflict", id)
+		}
+	}
+	if got := g.Battle.Enemies[540]; got == nil || got.Items != items || got.ItemProbs != probs {
+		t.Error("enemy 540 drops changed despite conflict")
+	}
 }
