@@ -576,9 +576,9 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
-  { title: "黄金羚羊", aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普", ordered: true,
-    approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
-    hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。请保留原镜，补借的镜子不能换宠。" },
+  { title: "黄金羚羊", aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
+    approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
+    hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。⑥ 找哈恩的使者。⑦ 选（8,9）的使者，确认消耗真实之眼。⑧ 找精灵之木领衣服。保留原镜，补借的镜子不能换宠。" },
   { title: "暴龙之路 · 采矿权之争", aliases: "阿斯玛鲁矿石 阿斯玛鲁原石 阿斯马尔原石 矿工巴卡斯", ordered: true,
     approach: ["s2-2634425c03e1", "rex-dana-mine", "s2-b4b6788d6e37", "s2-b4b6788d6e37-p346",
       "rex-mine-ore", "rex-mine-return", "s2-2634425c03e1-p314"],

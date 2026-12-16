@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -17,7 +18,7 @@ func TestAntelopeWalks(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	checkSharedRoutes(t, path, map[string]int{antelopeDana: 5106, antelopeElder: 30600, antelopeManager: 31902, antelopeDoor: 31903, antelopeGate: 31903, antelopeStone: 31909, antelopeFirst: 31909, antelopeEye: 31907, antelopeReturn: 31909}, false, 200*time.Millisecond)
+	checkSharedRoutes(t, path, map[string]int{antelopeDana: 5106, antelopeElder: 30600, antelopeHahn: 31909, antelopeTruth: 31910, antelopeTree: 31911, antelopeManager: 31902, antelopeDoor: 31903, antelopeGate: 31903, antelopeStone: 31909, antelopeFirst: 31909, antelopeEye: 31907, antelopeReturn: 31909}, false, 200*time.Millisecond)
 }
 
 func TestAntelopeKey(t *testing.T) {
@@ -244,6 +245,119 @@ func TestAntelopeReturn(t *testing.T) {
 		e := w.players[id]
 		if !e.eventNow(29) || !w.hasItem(e, 2547) {
 			t.Error("return handoff")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	runAntelopeWalk(t, w, id, gold, antelopeHahn, 31909, 11, 4, 0)
+	if t.Failed() {
+		return
+	}
+	talk := func(n *entity) { cl.take(); w.Talk(id, n.id); answerWindows(w, cl, id, n, cl.take()) }
+	talk(npcAt(t, w, 31909, 11, 3, "哈恩的使者"))
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 31910 || countItem(e, 2548) != 1 {
+			t.Errorf("entrance %d eyes %d", e.floor, countItem(e, 2548))
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	runAntelopeWalk(t, w, id, gold, antelopeTruth, 31910, 8, 10, 0)
+	if t.Failed() {
+		return
+	}
+	messenger := npcAt(t, w, 31910, 8, 9, "精灵的使者")
+	cl.take()
+	w.Talk(id, messenger.id)
+	win, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || win.Buttons&BtnNo == 0 || !strings.Contains(win.Text, "消耗一个真实之眼") {
+		t.Fatalf("eye confirmation %+v", win)
+	}
+	w.NpcWindowReply(id, messenger.id, win.Seq, BtnNo, "")
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 31910 || countItem(e, 2548) != 1 {
+			t.Error("declined eye spent")
+		}
+	})
+	talk(messenger)
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 31911 || countItem(e, 2548) != 0 || !w.hasItem(e, 2547) {
+			t.Errorf("messenger %d eyes %d", e.floor, countItem(e, 2548))
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	runAntelopeWalk(t, w, id, gold, antelopeTree, 31911, 8, 6, 0)
+	if t.Failed() {
+		return
+	}
+	tree := npcAt(t, w, 31911, 10, 6, "精灵之木")
+	// Fill only empty slots, then free a single test item to retry.
+	var filled []int
+	w.Do(func() {
+		e := w.players[id]
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if e.inv[i] == nil {
+				filled = append(filled, i)
+				e.inv[i] = w.newItem(w.game.Items[2549])
+			}
+		}
+		if !strings.Contains(w.antelopeMirrorHint(e), "背包已满") {
+			t.Error("no bag hint")
+		}
+	})
+	talk(tree)
+	w.Do(func() {
+		e := w.players[id]
+		if e.eventDone(29) || !e.eventNow(29) || w.hasItem(e, 2551) {
+			t.Error("full bag advanced")
+		}
+		e.inv[filled[0]] = nil
+	})
+	talk(tree)
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventDone(29) || countItem(e, 2551) != 1 || !w.hasItem(e, 2547) {
+			t.Error("clothing reward")
+		}
+		for _, i := range filled[1:] {
+			e.inv[i] = nil
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	giveItem(w, id, 13065)
+	slot := -1
+	w.Do(func() { slot, _ = w.playerHeldFeather(w.players[id], 5000) })
+	if slot < 0 {
+		t.Fatal("missing Ford feather")
+	}
+	w.ItemUse(id, slot, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 5000 || w.hasItem(e, 13065) {
+			t.Errorf("feather at %d", e.floor)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	runAntelopeWalk(t, w, id, gold, antelopeElder, 30600, 15, 11, 0)
+	if t.Failed() {
+		return
+	}
+	talk(npcAt(t, w, 30600, 15, 10, "库伊老爷爷"))
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventDone(54) || w.hasItem(e, 2547) || !w.hasItem(e, 2551) || e.pets.Pets[0] == nil || e.pets.Pets[0].EnemyID != 355 {
+			t.Error("original mirror reward after tree")
 		}
 	})
 	if w.Panics() != 0 {
