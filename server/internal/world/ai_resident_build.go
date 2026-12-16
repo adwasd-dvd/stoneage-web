@@ -61,8 +61,16 @@ func (w *World) residentBattlePetValue(e *entity, pet *Pet) int {
 
 func (w *World) improveResidentBattlePet(e *entity) {
 	r := e.aiActor.resident
-	if room := r.petChoiceRoom; room != nil && !room.pvp && room.npc == nil && room.onEnd == nil && e.party == nil && w.doctorAtCamp(e, room.practiceArea) {
-		return
+	if r.doctorTraining != nil && e.party == nil && e.aiActor.owner == nil && w.game.Battle != nil {
+		// Between rolls the scheduler also chooses a battle pet. Keep
+		// this catch selected during the stationary encounter countdown.
+		if room := r.petChoiceRoom; room == nil {
+			if w.doctorAtCamp(e, w.game.Battle.AreaAt(e.floor, e.x, e.y)) {
+				return
+			}
+		} else if !room.pvp && room.npc == nil && room.onEnd == nil && w.doctorAtCamp(e, room.practiceArea) {
+			return
+		}
 	}
 	if r.practicePet != nil {
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&

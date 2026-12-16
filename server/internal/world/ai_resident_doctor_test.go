@@ -213,38 +213,30 @@ func replayResidentDoctor(t *testing.T, mode string) {
 			if r.doctorTraining == nil {
 				t.Fatal("capture did not hand off to practice")
 			}
+			w.EnableResidentPetSwap()
 			fights, camps := 0, 0
 			for range 20000 {
 				now = now.Add(time.Second)
 				e.stepTokens = 2
-				if ft := e.fight; ft != nil {
-					if d := r.doctorTraining; d != nil && d.atCamp && ft.pet != slot {
+				ft := e.fight
+				if d := r.doctorTraining; d != nil && d.atCamp {
+					if ft != nil && ft.pet != slot {
 						t.Fatal("substituted trainee")
 					}
-					w.aiBattleCommands(e)
-					w.tryResolve(ft.room)
-					if e.fight == nil {
-						fights++
-
+					if ft == nil && p.Level >= doctorTrail[d.leg].level && camps < 3 && p.Level >= []int{20, 25, 30}[camps] {
+						camps++
+						t.Log("camp", e.floor, fights, p.Level, p.Exp, w.countItem(e, 1501))
 					}
-					continue
 				}
-				if r.sharedAssist != nil {
-					w.tickPlayerAssistTasks()
-					w.stepAIResident(e)
-					continue
-				}
-				if r.doctorTraining == nil {
+				if ft == nil && r.sharedAssist == nil && r.doctorTraining == nil {
 					break
 				}
-				if d := r.doctorTraining; d.atCamp && p.Level >= doctorTrail[d.leg].level {
-					camps++
-					t.Log("camp", e.floor, fights, p.Level, p.Exp, w.countItem(e, 1501))
+				w.stepAIActors(now, true, false, false)
+				w.tickConfiguredFieldRecovery()
+				w.tickPlayerAssistTasks()
+				if ft != nil && e.fight == nil {
+					fights++
 				}
-				if d := r.doctorTraining; d.stalls == 5 || d.dry == 7 {
-					t.Log("blocked", d.leg, d.stalls, d.dry, e.floor, e.x, e.y, p.Level, p.Exp, p.HP, e.char.HP)
-				}
-				w.stepAIResident(e)
 			}
 			t.Log("journey", e.floor, e.x, e.y, e.char.Gold, fights, p.Level, p.Exp, p.HP, w.countItem(e, 1501), e.aiActor.goal)
 			if p.Level < 30 || e.floor != 11006 || (e.char.Gold != 6000 && e.char.Gold != 2000) || camps != 3 || fights == 0 || !e.eventDone(16) || e.pets.Pets[other] != old || r.doctorPet != nil {

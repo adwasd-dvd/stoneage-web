@@ -205,7 +205,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 	}
 	if e.pets.Battle >= 0 {
 		for i, pet := range e.pets.Pets {
-			if i == current || i == e.pets.Battle || !canRide(pet) {
+			if i == current || i == e.pets.Battle || doctorRecruit(e, pet) || !canRide(pet) {
 				continue
 			}
 			value := pet.Dex
