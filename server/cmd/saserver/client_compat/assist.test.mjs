@@ -2297,3 +2297,26 @@ test("goal checks time out without losing the selection or authorizing a late ro
   }
   assert.equal(prompts.length, 0);
 });
+
+test("changing characters retires preparation without reusing its sequence", () => {
+  const { assist } = harness();
+  assist.message = {};
+  assist.host.requestCatalog = () => {};
+  const goal = { id: "same" };
+  assist.character("甲");
+  assist.checkTarget(goal);
+  const old = assist.checkingTarget.checkSeq;
+  assist.returningFor = { target: goal.id, route: "hub-1" };
+  assist.character("");
+  assert.equal(assist.checkingTarget, null);
+  assert.equal(assist.returningFor, null);
+  assert.equal(assist.message.textContent, "");
+  assist.character("乙");
+  assist.checkTarget(goal);
+  assert.notEqual(assist.checkingTarget.checkSeq, old);
+  assist.setCatalog([], [], old);
+  assert.ok(assist.checkingTarget);
+  assist.beginPreparation(goal.id, "回村", "hub");
+  assist.character("甲");
+  assert.equal(assist.preparingRoute, null);
+});

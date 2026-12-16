@@ -2427,6 +2427,8 @@ export class FieldAssist {
     this.useChooser = null;
     this.encounterRecovery = null;
     if (this.recruitStatus) this.reportPartyRecruitment({});
+    this.checkingTarget = this.preparingRoute = this.returningFor = null;
+    if (this.message) this.message.textContent = "";
     this.catalogID = undefined;
     if (this.catalogPicker) {
       this.catalogSearch.value = "";
