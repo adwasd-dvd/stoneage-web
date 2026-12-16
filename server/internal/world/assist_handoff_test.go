@@ -23,6 +23,11 @@ func TestAirlineHandoffs(t *testing.T) {
 	check("", "成人仪式")
 	e.setEventDone(4)
 	check(flightStop, "第 2、4 格")
+	e.floor = 1100
+	check("", "先回福村")
+	if _, hint := w.airlineStep(e); strings.Contains(hint, "福村到乘机点") || !strings.Contains(hint, "第 2、4 格") {
+		t.Fatalf("manual return must preserve the pet warning without naming a missing script: %s", hint)
+	}
 	e.floor = 6000
 	e.char.Gold = 900
 	check("", "差 100 石币")
