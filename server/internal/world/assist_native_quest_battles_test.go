@@ -50,8 +50,12 @@ func TestPlayerAssistCompletesNativeElementalCaves(t *testing.T) {
 
 func TestPlayerAssistCompletesNativeFiveBrothers(t *testing.T) {
 	checkPlayerAssistQuestBattles(t, []nativeAssistQuestCase{
+		{id: "five-brothers", floor: 5106, x: 20, y: 36, event: 31, reward: 2525,
+			used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
 		{id: "five-brothers", floor: 5000, x: 45, y: 39, event: 31, reward: 2525,
 			used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
+		{id: "five-brothers", floor: fishingVillage, x: 91, y: 90, event: 31, reward: 2525,
+			feathers: []int{5000}, used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
 		{id: "five-brothers", floor: 2000, x: 91, y: 90, event: 31, reward: 2525,
 			feathers: []int{5000}, used: []int{2517}, guardFloors: []int{31706}, resumeTrial: true},
 	})
@@ -138,6 +142,10 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 		}
 		if tc.resumeTrial {
 			name += "-resume-from-village"
+		} else if tc.id == "five-brothers" && tc.floor == fishingVillage {
+			name += "-fresh-from-village"
+		} else if tc.id == "five-brothers" && tc.floor == 5106 {
+			name += "-danna"
 		}
 		t.Run(name, func(t *testing.T) {
 			w, db, game := setup(t)
@@ -351,6 +359,34 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				}
 				if tc.id == "genou-cave" && !e.eventDone(41) {
 					t.Error("Will's original quest must complete before the goddess reward")
+				}
+			})
+			if tc.id != "five-brothers" || t.Failed() {
+				return
+			}
+			<-w.Leave(id, client)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("player reward flush")
+			}
+			saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Enter(saved, &fakeClient{})
+			w.Do(func() {
+				e := w.players[id]
+				got, ok := claimedFiveBrothersReward(w, e)
+				if !ok || got.item != tc.reward || !e.eventDone(31) || w.hasItem(e, 2517) {
+					t.Error("five brothers proof, crystal or event did not survive login")
+				}
+				count := 0
+				for _, pet := range e.pets.Pets {
+					if pet != nil && pet.EnemyID == 481 && pet.TempNo == 95 && pet.Owner == 0 {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Errorf("expected one Brude reward after login, got %d", count)
 				}
 			})
 		})

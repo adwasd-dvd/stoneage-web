@@ -1462,3 +1462,26 @@ func TestResidentRiteClearsFourAlgaeSlots(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentActivityChangesApproachToSameExit(t *testing.T) {
+	w := &World{}
+	e := &entity{floor: 300, x: 410, y: 190, aiActor: &aiActorProfile{resident: &aiResident{}}}
+	step := activities.Step{Task: "五兄弟", Target: activities.Route{
+		Floor: 300, At: activities.Point{343, 191}, To: 31701,
+		Checkpoints: []activities.Point{{516, 149}, {473, 125}, {438, 179}, {419, 193}},
+	}}
+	if got := w.residentActivityWaypoint(e, step); got.x != 419 {
+		t.Fatalf("east gate approach: %+v", got)
+	}
+	// An equal-length replacement must also reset an in-range index.
+	step.Target.Checkpoints = []activities.Point{{411, 203}, {381, 187}, {356, 178}, {347, 187}}
+	if got := w.residentActivityWaypoint(e, step); got.x != 411 {
+		t.Fatalf("reused another approach: %+v", got)
+	}
+	e.x, e.y = 348, 187
+	e.aiActor.resident.activityWaypoint = 3
+	step.Target.Checkpoints = []activities.Point{{347, 187}}
+	if got := w.residentActivityWaypoint(e, step); got.exitFloor != 31701 {
+		t.Fatalf("shortened approach: %+v", got)
+	}
+}

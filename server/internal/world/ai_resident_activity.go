@@ -492,7 +492,7 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 		}
 	}
 	if e.aiActor != nil && e.aiActor.resident != nil &&
-		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000) {
+		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106) {
 		// Compare the resident's readiness before it spends time on the dungeon approach.
 		step.Blocked = w.residentQuestTrialBlock(e, plan)
 	}
@@ -1535,7 +1535,11 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 		points = append(points, aiWaypoint{x: p[0], y: p[1], radius: radius})
 	}
 	points = append(points, exit)
-	if r.activityFloor != e.floor || r.activityTask != step.Task || r.activityRouteAt != route.At {
+	// Two approaches to the same exit can overlap. A waypoint index
+	// belongs to its checkpoint list, even when the destination is unchanged.
+	if r.activityFloor != e.floor || r.activityTask != step.Task || r.activityRouteAt != route.At ||
+		!slices.Equal(r.activityCheckpoints, route.Checkpoints) || r.activityWaypoint < 0 || r.activityWaypoint >= len(points) {
+		r.activityCheckpoints = slices.Clone(route.Checkpoints)
 		r.activityFloor, r.activityTask, r.activityRouteAt = e.floor, step.Task, route.At
 		if route.Mobile {
 			exit.radius = 1

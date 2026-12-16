@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -168,6 +169,7 @@ type aiResident struct {
 	helpApproachUntil                            time.Time
 	activityFloor, activityWaypoint              int
 	activityRouteAt                              [2]int
+	activityCheckpoints                          []activities.Point
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
