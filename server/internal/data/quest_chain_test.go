@@ -97,15 +97,38 @@ func TestRestoreQuestChainSources(t *testing.T) {
 			t.Errorf("%s on %d (%d,%d) cannot be approached", want.name, want.floor, want.x, want.y)
 		}
 	}
-	for i, id := range questChainGroups {
-		group := g.Battle.Groups[id]
-		if group == nil || group.AppearItem != 3900 || group.Enemies[0] != 2548+i {
-			t.Errorf("crystal group %d not restored: %+v", id, group)
+	// Check the effective slots after both restores, independently of the
+	// added count. Duplicate slots would change encounter or drop rates.
+	checkSlot := func(kind string, ids, weights []int, id, weight int) {
+		t.Helper()
+		pos := slices.Index(ids, id)
+		if pos < 0 || pos >= len(weights) || weights[pos] != weight || slices.Contains(ids[pos+1:], id) {
+			t.Errorf("want one %s %d with weight %d, got %v / %v", kind, id, weight, ids, weights)
 		}
 	}
-	if e := g.Battle.Enemies[540]; e.ItemProbs[slices.Index(e.Items[:], 1571)] != 20 {
-		t.Errorf("enemy 540 must drop 麻黄藻 at 20 per mille: %v %v", e.Items, e.ItemProbs)
+	checkDrop := func(enemy, item, prob int) {
+		t.Helper()
+		e := g.Battle.Enemies[enemy]
+		if e == nil {
+			t.Fatalf("missing enemy %d", enemy)
+		}
+		checkSlot("drop", e.Items[:], e.ItemProbs[:], item, prob)
 	}
+	for i := range 4 {
+		id := 1339 + i
+		area := g.Battle.AreaAt(30022+i, 10, 10)
+		if area == nil || area.Index != 1086+i {
+			t.Fatalf("missing crystal area %d", 1086+i)
+		}
+		checkSlot("group", area.Groups, area.GroupProbs, id, 20)
+		group := g.Battle.Groups[id]
+		if group == nil || group.AppearItem != 3900 || len(group.Enemies) == 0 || group.Enemies[0] != 2548+i {
+			t.Fatalf("crystal group %d not restored: %+v", id, group)
+		}
+		checkSlot("ore enemy", group.Enemies, group.Probs, 2548+i, 30)
+		checkDrop(2548+i, 19305+i, 50)
+	}
+	checkDrop(540, 1571, 20)
 }
 
 // The Big5 givers are read as simplified Chinese, not as mis-decoded GBK.
