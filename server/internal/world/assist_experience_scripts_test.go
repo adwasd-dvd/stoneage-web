@@ -450,6 +450,27 @@ func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {
 		if !slices.ContainsFunc(e.aiActor.history, func(event aiActorMilestone) bool { return event.Kind == "辅助改进建议" }) {
 			t.Fatal("the in-game diagnosis did not record the assistant suggestion")
 		}
+		e.char.Gold = 100000
+		remedy, ok := w.itemRemedy(e, gap, w.residentRemedySource(e))
+		if !ok || w.contractItemCount(e, gap.Item) != 0 {
+			t.Fatal("expected an affordable feather still missing from the bag")
+		}
+		if _, ok := w.experienceSuggestion(e, program.ID, gap); ok {
+			t.Fatal("available supply still reported as a missing capability")
+		}
+		if !w.holdResidentSupply(e, []supplyLine{remedy.supplyLine()}, "补给", nil, nil) {
+			t.Fatal("resident could not start the quoted purchase")
+		}
+		runResidentSupply(t, w, e)
+		if w.contractItemCount(e, gap.Item) != 1 {
+			t.Fatal("expected one feather after checkout")
+		}
+		// A delayed report of the old gap must respect the current inventory
+		// even when the resident can no longer afford another purchase.
+		e.char.Gold = 0
+		if _, ok := w.experienceSuggestion(e, program.ID, gap); ok {
+			t.Fatal("stale shortfall produced a suggestion for an owned feather")
+		}
 		if slices.ContainsFunc(program.Code, func(line []string) bool { return line[0] == "village_supply" }) ||
 			len(w.experienceScripts) != 0 {
 			t.Fatal("diagnostic created or edited executable instructions")
