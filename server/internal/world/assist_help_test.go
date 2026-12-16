@@ -217,7 +217,7 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		}
 	})
 	facts := nextScriptHelpFacts(t, m)
-	if !facts.PathReachableNow || facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
+	if facts.PathRecheck != plainWalkRecheck || !facts.PathReachableNow || facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
 		t.Fatalf("wrong route facts: %+v", facts)
 	}
 	m.reply <- `{"goal":"retry"}`
@@ -542,6 +542,26 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
 		var stats ScriptHelpStats
 		q := &assistHelpRequest{stats: &stats, plan: w.assistHelpPlan(e, task), choice: "retry"}
+		if q.plan.PathRecheck != plainWalkRecheck {
+			t.Errorf("player walk facts: %+v", q.plan)
+		}
+		for _, mutate := range []func(*playerAssistTask){
+			func(a *playerAssistTask) { a.route.To = 200 },
+			func(a *playerAssistTask) { a.help.checkpoint.TargetFloor = 200 },
+			func(a *playerAssistTask) { a.help.checkpoint.Action = "gate" },
+			func(a *playerAssistTask) { a.goal.x-- },
+			func(a *playerAssistTask) { a.goal.exitFloor = 200 },
+		} {
+			other := *task
+			mutate(&other)
+			if w.plainAssistWalk(e, &other, other.help.checkpoint) {
+				t.Error("classified an indirect walk as direct")
+			}
+		}
+		portal := &World{game: &data.Game{Warps: map[int]map[[2]int]data.Warp{e.floor: {to: {ToFloor: 200}}}}}
+		if portal.plainAssistWalk(e, task, task.help.checkpoint) {
+			t.Error("classified a warp as a plain walk")
+		}
 		if !w.applyAssistHelp(e, task, q) {
 			t.Error("no retry")
 			return
