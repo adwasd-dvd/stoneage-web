@@ -156,12 +156,12 @@ func (w *World) sigPreparation(e *entity) string {
 func (w *World) sigPreparationStage(e *entity) string {
 	if w.hasItem(e, 19715) {
 		if e.eventDone(82) && e.eventDone(83) && e.eventDone(81) && e.eventNow(71) {
-			for _, id := range []int{19701, 12090, 12091, 12092, 12093} {
+			for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
 				if w.hasItem(e, id) {
-					return "先别与里拉拉交谈，铲子或红萝卜会导致任务物品（19715）被收走且没有奖励。请先移出这些物品，铲子丢弃即消失。"
+					return "先别与里拉拉交谈！带着不可思议的贝壳时，若同时带铲子、普通白萝卜或红萝卜，确认后会被收走任务物品（19715）且没有奖励。请先移出冲突物品，铲子丢弃即消失。"
 				}
 			}
-			for id := 19702; id <= 19714; id++ {
+			for id := 19704; id <= 19714; id++ {
 				if w.hasItem(e, id) {
 					return "先别交付，其他萝卜可能和 19715 一起被收走。请先核对背包。"
 				}

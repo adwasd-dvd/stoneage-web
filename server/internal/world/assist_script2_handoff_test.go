@@ -349,17 +349,17 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 	for stage := range 4 {
 		w.AssistCatalogRequest(pid, 77)
 		w.Do(func() {})
-		seen := false
+		seen := map[string]bool{}
 		for _, m := range client.take() {
 			catalog, ok := m.(*proto.AssistCatalog)
 			if !ok || catalog.CheckSeq != 77 {
 				continue
 			}
 			for _, entry := range catalog.Scripts {
-				if !sigGateRoute(entry.ID) {
+				if entry.ID != sigWalk && entry.ID != "s2-e1fb0e978102-2" && entry.ID != sigMaze && entry.ID != sigReturn {
 					continue
 				}
-				seen = seen || entry.ID == sigWalk
+				seen[entry.ID] = true
 				if entry.Contract != "" || len(entry.FillItems)+len(entry.Needs)+len(entry.Consumes)+len(entry.Produces) != 0 || entry.FillGold != 0 {
 					t.Errorf("stale contract: %+v", entry)
 				}
@@ -368,7 +368,7 @@ func TestSigTrialLaterCatalog(t *testing.T) {
 				}
 			}
 		}
-		if !seen {
+		if !seen[sigWalk] || !seen["s2-e1fb0e978102-2"] {
 			t.Fatal("missing Sig catalog row")
 		}
 		w.Do(func() {

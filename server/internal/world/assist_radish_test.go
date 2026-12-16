@@ -247,3 +247,32 @@ func TestEdenRadishPreparation(t *testing.T) {
 		}
 	})
 }
+
+func TestEdenRadishRewardRisks(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "reward-risk", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(71)
+		for _, id := range []int{81, 82, 83} {
+			e.setEventDone(id)
+		}
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19715])
+		if s := w.sigPreparation(e); !strings.Contains(s, "贝壳") || strings.Contains(s, "啦啦") {
+			t.Error(s)
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[2414])
+		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093, 19704, 19715} {
+			e.inv[data.EquipSlots+2] = w.newItem(g.Items[id])
+			s := w.sigPreparation(e)
+			if strings.Contains(s, "啦啦") || !strings.Contains(s, "收走") {
+				t.Errorf("%d: %s", id, s)
+			}
+			if id != 19704 && id != 19715 && (!strings.Contains(s, "先别与里拉拉交谈") || !strings.Contains(s, "没有奖励")) {
+				t.Errorf("%d: %s", id, s)
+			}
+		}
+	})
+}
