@@ -27,9 +27,19 @@ func trainingOffer(t *testing.T, w *World, e *entity, reason, option string) (*r
 }
 
 func TestResidentLedgerTrainingSale(t *testing.T) {
+	t.Run("native", func(t *testing.T) { testResidentLedgerTrainingSale(t, false) })
+	t.Run("shared", func(t *testing.T) { testResidentLedgerTrainingSale(t, true) })
+}
+
+func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		p, e, _, _ := bagFullResident(t, w)
+		if shared {
+			w.EnableResidentGoalSegments()
+		}
+		protected := e.inv[len(e.inv)-1]
+		protected.QuestReward = true
 		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
 		pet := w.petAt(e, e.pets.Battle)
@@ -81,6 +91,20 @@ func TestResidentLedgerTrainingSale(t *testing.T) {
 		if stats.TrainingRouteStarts != 1 {
 			t.Errorf("expected route %s, active %s, goal %s", d.script.ID, p.resident.nativeRouteID, p.goal)
 			return
+		}
+		if shared {
+			run := p.resident.sharedAssist
+			if run == nil || run.id != d.script.ID || run.task != e.assistTask || run.task.state != "running" {
+				t.Errorf("no running shared route for %s", d.script.ID)
+				return
+			}
+			gold, free := e.char.Gold, w.freeBagSlots(e)
+			if w.startResidentGoalTraining(e, d) || p.resident.sharedAssist != run || e.assistTask != run.task || w.freeBagSlots(e) != free || e.char.Gold != gold {
+				t.Error("repeated dispatch changed the active route or sold twice")
+			}
+		}
+		if !slices.Contains(e.inv[:], protected) || !protected.QuestReward {
+			t.Error("lost protected item during preparation")
 		}
 		w.noteLedgerTrainingRoute(e, d.script.ID)
 		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
