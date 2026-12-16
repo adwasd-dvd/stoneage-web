@@ -512,6 +512,13 @@ func TestResidentChoosesGoldCaptureResumesAfterFullRoster(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{autonomous: true, fillOnArrival: true, restoreRoom: true})
 }
 
+func TestResidentChoosesGoldCaptureWithMercyAfterFullRoster(t *testing.T) {
+	testResidentGoldCapture(t, goldCaptureCase{
+		autonomous: true, fillOnArrival: true, restoreRoom: true,
+		rolled: true, trainedPet: true, mercy: true,
+	})
+}
+
 func TestResidentChoosesGoldCaptureRetriesAfterFullRosterAndCounter(t *testing.T) {
 	testResidentGoldCapture(t, goldCaptureCase{
 		autonomous: true, fillOnArrival: true, restoreRoom: true,
@@ -856,6 +863,19 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		w.observeResidentWorkLedger(e)
 		checkGoldCaptureCredit(t, e, 0)
 
+		if scenario.rolled && scenario.trainedPet {
+			pet := w.petAt(e, e.pets.Battle)
+			if pet == nil {
+				t.Error("missing battle pet")
+				return
+			}
+			pet.VariableAI = 10000
+			if scenario.mercy {
+				pet.Skills[0] = 626
+			}
+			pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
+			pet.HP = w.petMaxHP(pet)
+		}
 		var baby *battle.Fighter
 		if !scenario.rolled || scenario.fillOnArrival {
 			baby = enemyFighter(w, game.Battle.Enemies[1645], 1, battle.EnemySlot(0))
@@ -877,11 +897,18 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 			}
 			full := e.pets.Pets
 			fullSlots := roster(e)
-			baby.HP, baby.Drops = 1, nil
+			baby.Drops = nil
+			if !scenario.mercy {
+				baby.HP = 1
+			}
 			w.startBattleEncounter(e, []*battle.Fighter{baby}, nil, nil, area)
 			ft := e.fight
 			if ft == nil {
 				t.Error("could not start the full roster encounter")
+				return
+			}
+			if scenario.mercy && (baby.HP <= run.catchHP || w.residentCaptureMercy(e, baby.Slot) == nil) {
+				t.Error("expected an above-threshold target and mercy available with a full roster")
 				return
 			}
 			for range 4 {
@@ -919,19 +946,7 @@ func testResidentGoldCapture(t *testing.T, scenario goldCaptureCase) {
 		}
 		var other *battle.Fighter
 		if scenario.rolled {
-			if scenario.trainedPet {
-				pet := w.petAt(e, e.pets.Battle)
-				if pet == nil {
-					t.Error("missing battle pet")
-					return
-				}
-				pet.VariableAI = 10000
-				if scenario.mercy {
-					pet.Skills[0] = 626
-				}
-				pet.Level, pet.Vital, pet.Str, pet.Dex = 80, 18000, 26000, 20000
-				pet.HP = w.petMaxHP(pet)
-			} else {
+			if !scenario.trainedPet {
 				e.pets.Battle = -1
 			}
 			baby, other = rollGoldCaptureGroup(t, w, e, area, run.catchNames)
