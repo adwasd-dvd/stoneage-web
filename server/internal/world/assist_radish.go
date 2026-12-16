@@ -18,9 +18,38 @@ const (
 	redRadishShop    = "柯奥产的红萝卜（12093）可到地图 1100（59,49）找特产品贩卖员购买，园内红萝卜田挖不到。"
 )
 
+const radishReturnTitle = "保留白萝卜，返回园丁身边"
+
+func radishReturning(e *entity) bool {
+	return e.assistTask != nil && e.assistTask.radishPicked
+}
+
+func (w *World) radishReturnPending(e *entity) bool {
+	cp := e.assistOffer
+	return (radishReturning(e) || (cp != nil && cp.Program == radishID && cp.Step == 3)) && w.hasWhiteRadish(e)
+}
+
 func (w *World) radishEntry(e *entity) proto.AssistScript {
-	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
-		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。" + w.sigPreparation(e),
+	reason, progress := w.radishGap(e), ""
+	if reason != "" {
+		progress = "挖白萝卜 · 准备条件"
+		if w.radishReturnPending(e) {
+			progress = "已挖取 · 返程断点"
+			reason = "无需重挖，请在断点栏点「继续」返回园丁身边。"
+			if radishReturning(e) {
+				progress, reason = "已挖取 · 正在返程", "正在返回园丁身边，请保留白萝卜。"
+				if e.assistTask.state == "paused" {
+					progress, reason = "已挖取 · 返程暂停", "返程已暂停，请保留白萝卜，准备好后点「继续」。"
+				}
+			} else if e.floor != 7000 || e.party != nil {
+				reason = "请先携带白萝卜单人回到伊甸园（7000），再在断点栏点「继续」。"
+			}
+			return proto.AssistScript{ID: radishID, Reason: reason, Progress: progress, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
+				Purpose: "保留背包中的白萝卜，移出后无法继续返程。返回园丁身边后再核对兑换条件。", Steps: []string{radishReturnTitle}}
+		}
+	}
+	return proto.AssistScript{ID: radishID, Reason: reason, Progress: progress, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
+		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。只挖一次，品质随机。园丁兑换需要 19703，普通白萝卜（19702）不能替代。返回园丁身边后保留铲子和萝卜。" + w.sigPreparation(e),
 		Steps:   []string{"缺铲子时按园丁当前位置借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定", "返回园丁身边，自行决定是否对话"}}
 }
 
@@ -51,6 +80,9 @@ func (w *World) radishTradeGap(e *entity) string {
 		}
 	}
 	if w.hasItem(e, 19702) {
+		if w.radishReturnPending(e) {
+			return "普通白萝卜（19702）不能兑换。请保留到返程结束，再整理背包。"
+		}
 		return "请先移出普通白萝卜（19702），要用另一种同名白萝卜（19703）。"
 	}
 	if w.countItem(e, 19703) > 1 || w.countItem(e, 12093) > 1 {
@@ -152,6 +184,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	if t.radishPicked {
+		t.radishPicked = false // The arrival advice must reflect the completed return.
 		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。"+w.sigPreparation(e))
 		return
 	}
@@ -234,6 +267,9 @@ func (w *World) sigPreparation(e *entity) string {
 }
 
 func (w *World) sigPreparationStage(e *entity) string {
+	if w.radishReturnPending(e) {
+		return "先保留白萝卜，完成园丁返程后再核对任务进度。"
+	}
 	if w.hasItem(e, 19715) {
 		if e.eventDone(82) && e.eventDone(83) && e.eventDone(81) && e.eventNow(71) {
 			if !w.hasItem(e, 2414) {

@@ -50,7 +50,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	case id == radishID:
 		stepTitle = task.detail
 		if task.radishPicked {
-			step = 3
+			step, stepTitle = 3, radishReturnTitle
 		} else if w.hasItem(e, gardenerShovel) {
 			step = 2
 		}
