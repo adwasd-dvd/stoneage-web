@@ -551,7 +551,7 @@ func (w *World) exEndFlags(p *entity, b string, evNo int) {
 		}
 		for _, f := range strings.Split(s, ",") {
 			if n := data.Atoi(f); !p.eventDone(n) {
-				w.addFMAdv(p, n) // NPC_EventSetFlg：第一次做完才给
+				w.creditFMAdv(p, n) // NPC_EventSetFlg：第一次做完才给
 			}
 			p.setEventDone(data.Atoi(f))
 		}

@@ -615,12 +615,21 @@ var fmAdvTbl = []int{0, 1, 1, 0, 10, 5, 0, 0, 30, 0, 0, 0, 68, 68, 0, 15, 120, 9
 
 // addFMAdv 是 AddFMAdv：任何人都得到个人声望，正式族人另外加到家族的冒险声望。
 func (w *World) addFMAdv(e *entity, bit int) {
+	if w.creditFMAdv(e, bit) {
+		w.saveProgress(e)
+	}
+}
+
+// Exchange NPCs save the character after all end and cleanup flags.
+// Family totals still use the normal membership and locking checks.
+func (w *World) creditFMAdv(e *entity, bit int) bool {
 	if bit < 0 || bit >= len(fmAdvTbl) || fmAdvTbl[bit] <= 0 {
-		return
+		return false
 	}
 	v := fmAdvTbl[bit]
-	w.earnFame(e, v)
+	e.creditFame(v)
 	w.famFame(e, v, 0)
+	return true
 }
 
 // fmMessage 送一个没有 NPC 的文字窗口（OK 按钮，回传不处理）。

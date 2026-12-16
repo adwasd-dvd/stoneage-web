@@ -589,9 +589,13 @@ const maxPersonalFame = 100_000_000
 // 再更新家族名单上的数字。来源是家族冒险（第一次做完事件时 AddFMAdv）与饲育（宠物 30 级以上升级，petGainExp）。
 // 不能在拿着家族锁的时候调用。
 func (w *World) earnFame(p *entity, fame int) {
+	p.creditFame(fame)
+	w.saveProgress(p)
+	w.famFame(p, 0, 0)
+}
+
+func (p *entity) creditFame(fame int) {
 	p.char.Fame = min(maxPersonalFame, max(0, p.char.Fame+fame))
 	p.fmc.Momentum = min(maxMomentum, max(0, p.fmc.Momentum+fame))
 	p.char.Family = p.fmc.String()
-	w.saveProgress(p)
-	w.famFame(p, 0, 0)
 }

@@ -87,7 +87,7 @@ func TestDoctorExchangeSave(t *testing.T) {
 					}
 					return
 				}
-				if client.onReward != nil || p.eventNow(16) || !p.eventDone(16) || after.EndEvents != p.char.EndEvents || after.NowEvents != p.char.NowEvents || after.Pets != p.pets.String() {
+				if client.onReward != nil || p.eventNow(16) || !p.eventDone(16) || after.Fame != before.Fame+120 || after.EndEvents != p.char.EndEvents || after.NowEvents != p.char.NowEvents || after.Pets != p.pets.String() {
 					t.Error("incomplete exchange snapshot")
 				}
 				roster := parsePets(after.Pets)
@@ -117,6 +117,47 @@ func TestExchangePetDraw(t *testing.T) {
 			if w.exDrawPet(id) != nil {
 				t.Errorf("bad GetPet %q gave a reward", id)
 			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
+	}
+}
+
+// An intermediate save here could leave the player with the new pet and
+// fame but neither the active nor the completed event. Drain the real writer
+// before exAccDone would submit its final character snapshot.
+func TestDoctorFameWaitsForFlags(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "fame", 11006, 11, 12)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		p := w.players[int(c.ID)]
+		read := func() store.Character {
+			if !w.Flush(8 * time.Second) {
+				t.Error("flush")
+				return store.Character{}
+			}
+			got, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Error(err)
+			}
+			return got
+		}
+		p.setEventDone(15)
+		p.setEventNow(16)
+		w.saveProgress(p)
+		before := read()
+		w.exEndFlags(p, "EndSetFlg:16", 16)
+		mid := read()
+		if mid.Fame != before.Fame || mid.NowEvents != before.NowEvents || mid.EndEvents != before.EndEvents {
+			t.Error("fame saved the unfinished exchange")
+		}
+		w.exEndFlags(p, "EndSetFlg:16", 16)
+		w.saveProgress(p)
+		after := read()
+		if after.Fame != before.Fame+120 || after.NowEvents != p.char.NowEvents || after.EndEvents != p.char.EndEvents || !p.eventDone(16) || p.eventNow(16) {
+			t.Error("completion flags or one-time fame missing")
 		}
 	})
 	if w.Panics() != 0 {
