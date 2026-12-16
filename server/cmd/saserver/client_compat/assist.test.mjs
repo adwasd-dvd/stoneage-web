@@ -3865,3 +3865,32 @@ test("nested ingredient navigation returns through each goal and removes stale r
   assist.selectCatalogScript("");
   assert.equal(assist.sourceOrigin(), null);
 });
+
+test("curated material buttons retain the return path and the permit spending warning", t => {
+  const old = globalThis.document;
+  globalThis.document = { createElement: tag => ({ tag, setAttribute() {} }) };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  const catalog = [
+    { id: "quest:cedar-bracelet", native: true, title: "杉的手环", materialIDs: [2478] },
+    { id: "quest:forestry-permit", native: true, title: "办证", products: [{ id: 2478, name: "许可证" }] },
+    { id: "quest:hero-island-campaign", native: true, title: "英雄岛连做" },
+  ];
+  const buttons = [];
+  const assist = Object.assign(Object.create(FieldAssist.prototype), {
+    catalog, catalogSelect: { options: catalog.map(row => ({ value: row.id })) },
+    catalogDetails: { replaceChildren() { buttons.length = 0; }, append(node) { if (node.tag === "button") buttons.push(node); } },
+    manualRoute: { setAttribute() {} }, setFirstPart() {}, render() {},
+  });
+  const click = pattern => {
+    const matches = buttons.filter(button => pattern.test(button.textContent));
+    assert.equal(matches.length, 1, String(pattern));
+    matches[0].onclick();
+  };
+  assist.selectCatalogScript(catalog[0].id);
+  click(/许可证/);
+  click(/英雄岛连做/);
+  click(/返回原目标.*许可证/);
+  click(/返回原目标.*用掉许可证/);
+  assert.equal(assist.catalogID, catalog[0].id);
+  assert.equal(assist.sourcePath, null);
+});

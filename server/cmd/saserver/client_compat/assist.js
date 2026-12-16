@@ -2168,15 +2168,13 @@ export class FieldAssist {
       if (duplicate) element("small", chosen.id, this.catalogDetails);
       const related = relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue);
       if (origin) {
-        const back = element("button", "返回原目标 · " + scriptLabel(origin), this.catalogDetails, { type: "button" });
+        // Keep any warning on a curated link, e.g. trading away a permit.
+        const label = related.find(link => link.target === origin.id)?.label || scriptLabel(origin);
+        const back = element("button", "返回原目标 · " + label, this.catalogDetails, { type: "button" });
         back.onclick = () => this.visitSource(origin.id);
       }
-      for (const { target, label } of related) {
-        if (target === origin?.id) continue;
-        const link = element("button", label, this.catalogDetails, { type: "button" });
-        link.onclick = () => origin ? this.visitSource(target) : this.selectCatalogScript(target);
-      }
-      for (const { target, label } of materialSourceChoices(chosen, this.catalog, related)) {
+      const sources = materialSourceChoices(chosen, this.catalog, related);
+      for (const { target, label } of [...related, ...sources]) {
         if (target === origin?.id) continue;
         const link = element("button", label, this.catalogDetails, { type: "button" });
         link.onclick = () => this.visitSource(target);
