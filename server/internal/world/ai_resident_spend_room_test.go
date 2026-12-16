@@ -81,6 +81,12 @@ func TestResidentPetExchangeStoresTheWeakestIdlePetFirst(t *testing.T) {
 				break
 			}
 		}
+		if box == nil || box.price <= 0 {
+			t.Error("missing priced pet box")
+			return
+		}
+		first, gold, points := e.pets.Pets[0], e.char.Gold, r.netPoints()
+		wantGold := gold - petPoolCost(e)
 		if why := w.residentSpendBlock(e, box, 2000); why != "" {
 			t.Errorf("a full pet list that can make room should not block the offer: %s", why)
 			return
@@ -89,21 +95,38 @@ func TestResidentPetExchangeStoresTheWeakestIdlePetFirst(t *testing.T) {
 			t.Error("the exchange should first go to make room")
 			return
 		}
+		if e.char.Gold != gold || r.netPoints() != points {
+			t.Error("queueing alone must not charge gold or points")
+		}
+		sawStorage := false
 		for i := 0; i < 400 && r.spendRoom != nil; i++ {
 			now = now.Add(time.Second)
 			w.stepResidentSpendRoom(e)
+			if !sawStorage && len(e.pets.Pool) == 1 {
+				sawStorage = true
+				if e.char.Gold != wantGold || r.netPoints() != points || len(r.ledger.Entries) != 0 || r.spendRoom == nil {
+					t.Errorf("storage should charge only the fee: gold=%d points=%v", e.char.Gold, r.netPoints())
+				}
+			}
 		}
 		f := w.aiActors.spendFunnel
-		if r.spendRoom != nil || len(e.pets.Pool) != 1 || e.pets.Pool[0] != stored || f.RoomQueued != 1 || f.RoomStored != 1 {
+		if !sawStorage || f.RoomDropped != 0 || r.spendRoom != nil || len(e.pets.Pool) != 1 || e.pets.Pool[0] != stored || f.RoomQueued != 1 || f.RoomStored != 1 {
 			t.Errorf("floor=%d (%d,%d) pool=%d funnel=%+v goal=%q", e.floor, e.x, e.y, len(e.pets.Pool), f, p.goal)
 			t.Log(p.history)
 			return
 		}
-		if !slices.Contains(e.pets.Pets[:], battle) || !slices.Contains(e.pets.Pets[:], ride) || !slices.Contains(e.pets.Pets[:], practice) {
-			t.Error("the battle, ride and practice pets must stay")
+		if e.pets.Pets[0] != first || !slices.Contains(e.pets.Pets[:], battle) || !slices.Contains(e.pets.Pets[:], ride) || !slices.Contains(e.pets.Pets[:], practice) {
+			t.Error("the first, battle, ride and practice pets must stay")
 		}
 		if len(r.ledger.Entries) != 1 || r.ledger.Entries[0].Box != box.box.ID || w.countItem(e, box.box.ID) != 1 {
 			t.Errorf("the box should be exchanged after making room: %+v", r.ledger.Entries)
+			return
 		}
+		entry := r.ledger.Entries[0]
+		wantPoints := points - float64(box.price)
+		if e.char.Gold != wantGold || r.netPoints() != wantPoints || entry.Before != points || entry.After != wantPoints || entry.Price != float64(box.price) {
+			t.Errorf("exchange gold=%d points=%v entry=%+v, want gold=%d points=%v", e.char.Gold, r.netPoints(), entry, wantGold, wantPoints)
+		}
+		t.Logf("gold %d -> %d, points %v -> %v", gold, e.char.Gold, points, r.netPoints())
 	})
 }
