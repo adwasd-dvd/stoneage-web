@@ -499,6 +499,10 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 		if step.Action == activities.RoutePause && step.To > 0 {
 			if e.floor == step.To && e.x == step.At[0] && e.y == step.At[1] {
 				t.step++
+				// Advance past the manual gate before offering a one-time stop.
+				if step.Floor == 60040 && step.To == 60041 && e.aiActor == nil && !w.hasItem(e, sigFlag) {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, sigHuntHint)
+				}
 			} else {
 				w.pausePlayerAssistTaskFor(e, assistReasonUser, step.Note)
 			}

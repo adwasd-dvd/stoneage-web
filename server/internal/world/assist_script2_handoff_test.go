@@ -232,6 +232,14 @@ func TestScript2ManualGateJourney(t *testing.T) {
 				}
 
 				drive(e, task)
+				if id == sigWalk {
+					if task.state != "paused" || task.training.step != cursor+1 || e.floor != 60041 || !strings.Contains(task.detail, "黑色的旗") {
+						t.Errorf("missing flag stop: %+v", task.result())
+						return
+					}
+					w.resumePlayerAssistTask(e, task, "继续")
+					drive(e, task)
+				}
 				if task.state != "done" || e.floor != d.floor || !d.anchor.reached(e.x, e.y) || e.char.Gold != gold {
 					t.Errorf("after handoff: %d %d,%d %s %s", e.floor, e.x, e.y, task.state, task.detail)
 					return
