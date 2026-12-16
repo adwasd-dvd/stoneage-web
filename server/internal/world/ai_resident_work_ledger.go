@@ -736,6 +736,9 @@ func programCategory(w *World, id string) string {
 }
 
 func residentLedgerQuestTitle(id string) string {
+	if id == skyQuest {
+		return "天空之岛 · 四界守护与戒指"
+	}
 	if id == sealHuntQuest {
 		return "封印之间 · 灵力护铠"
 	}

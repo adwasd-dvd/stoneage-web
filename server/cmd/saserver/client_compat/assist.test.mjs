@@ -3122,3 +3122,13 @@ test("SOT D12 and prize separate flights, village orders and walking", t => {
     assert.deepEqual(cmd.confirmItems,[]);
   }
 });
+
+test("sky guardian walks alternate with each ring-room exit without choosing a battle", () => {
+  const ids = ["s2-67642837bffc", "sky-after-1", "s2-439915c9a12b-walk828", "sky-after-2",
+    "s2-47740723ff42-walk828", "sky-after-3", "s2-96fa283747f4-walk828", "sky-after-4"];
+  const rows = ids.map(id => ({ id, native: true, title: id, category: "任务" })).reverse();
+  const g = taskChoices(rows).find(g => g.title === "精灵王后传 · 天空岛");
+  assert.deepEqual([...g.choices.keys()], ids);
+  assert.equal(g.target, "");
+  assert.match(g.hint, /地精灵.*交谈两次.*羽毛.*手动挑战.*戒指.*宠物空位/);
+});

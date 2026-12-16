@@ -903,6 +903,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == sealQuest {
 			return w.stepSealApproach(e)
 		}
+		if bid.Quest == skyQuest {
+			return w.stepSkyTrial(e)
+		}
 		if bid.Quest == darkTrialQuest {
 			return w.stepDarkTrial(e)
 		}
@@ -1288,7 +1291,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	}
 	// Shared navigation releases its recovery policy on arrival. Keep the
 	// same care available between stationary battles in the seal maze.
-	if e.floor >= 30611 && e.floor <= 30619 && w.belowEncounterHP(e, 65) && w.sealHuntEligible(e) {
+	if (w.sealHuntEligible(e) || w.skyEligible(e)) && w.belowEncounterHP(e, 65) {
 		if w.recoverWithAssist(e, basicResidentFieldRecovery()) {
 			return true
 		}

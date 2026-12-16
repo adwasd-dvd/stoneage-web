@@ -173,6 +173,15 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// A king victory and the wind-room exit both change the active quest
+	// before the previous decision expires. Rerank at the actual landing.
+	if e.floor == 30691 || e.floor == 30695 {
+		quest := residentSelectedBid(r.intent).Quest
+		if e.floor == 30691 && quest == sealHuntQuest && w.skyEligible(e) ||
+			e.floor == 30695 && quest == skyQuest && w.darkTrialReady(e) {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	if (!r.intent.Until.IsZero() && now.Before(r.intent.Until)) || now.Before(r.nextIntent) || r.returning {
 		return
 	}
@@ -345,6 +354,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if bestQuest.value < 5 && w.sealApproachReady(e) {
 		bestQuestID = sealQuest
 		bestQuest = residentChoice{"quest", "封印之间 · 前往精灵王大厅", 5}
+	}
+	if bestQuest.value < 5 && w.skyEligible(e) && !w.belowEncounterHP(e, 65) {
+		bestQuestID = skyQuest
+		bestQuest = residentChoice{"quest", "天空之岛 · 四界守护与戒指", 5}
 	}
 	if bestQuest.value < 5 && w.darkTrialReady(e) {
 		bestQuestID = darkTrialQuest
