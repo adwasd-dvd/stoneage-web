@@ -68,6 +68,7 @@ type aiResident struct {
 	nextCraftCredit                              time.Time
 	nextFreightCredit                            time.Time
 	marlon                                       *marlonTrip
+	marlonPrep                                   *marlonPreparation
 	leaveMarlonUntil, nextMarlon                 time.Time
 	babyHuntStarted                              time.Time
 	nextRouteCheck                               time.Time
@@ -338,6 +339,9 @@ func (w *World) stepAIResident(e *entity) {
 				w.pauseResidentTraining(e)
 			}
 		}()
+	}
+	if r.marlonPrep != nil && w.stepMarlonDeparture(e) {
+		return
 	}
 	if r.marlon != nil && w.stepMarlon(e) {
 		return
@@ -879,6 +883,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		return w.craftResidentEquipment(e)
 	case "quest":
 		if bid.Quest == marlonQuest {
+			if e.floor != 3400 && e.floor != 3412 {
+				return w.beginMarlonDeparture(e)
+			}
 			return w.startMarlon(e)
 		}
 		if res := bid.fundedDispatch; res != nil && (res.Bid.Quest != bid.Quest || res.Bid.Script != bid.Script || !w.validSupplyResume(e, res)) {
