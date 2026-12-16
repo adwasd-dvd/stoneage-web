@@ -103,7 +103,14 @@ func TestPendingFreightAdmission(t *testing.T) {
 			}
 		}
 		wait.resident.livelihood.Reincarnate = nil
-		if w.residentPace.admissionRank(wait) != 0 {
+		wait.suspended = true
+		for _, a := range w.aiActors.profiles {
+			if a != wait {
+				a.suspended = false
+			}
+		}
+		w.adjustResidentAdmission()
+		if !wait.suspended {
 			t.Error("successor retained priority")
 		}
 	})

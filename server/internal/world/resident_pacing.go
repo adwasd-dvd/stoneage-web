@@ -138,18 +138,6 @@ func (w *World) residentHumanArrived() {
 	p.resumeAt = now.Add(residentIdleDelay)
 }
 
-// A queued career change still needs ordinary world ticks to deliver
-// outstanding freight. Never outrank an explicitly pinned resident.
-func (p *residentPacing) admissionRank(a *aiActorProfile) int {
-	if p.admissionPriority[a.key] != 0 {
-		return 2
-	}
-	if life := a.resident.livelihood; life != nil && life.Reincarnate != nil {
-		return 1
-	}
-	return 0
-}
-
 func (w *World) adjustResidentAdmission() (total, paused int) {
 	p := w.residentPace
 	var candidates, resting []*aiActorProfile
@@ -202,51 +190,40 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 	default:
 		p.headroomSamples, p.pressureSamples, p.emergencySamples = 0, 0, 0
 	}
-	// A private repayment requires both parties online. Keep the other
-	// end of each outstanding loan at the same priority until settled.
-	// Rank loan pairs together in stable roster order. Equal ranking of
-	// every borrower and lender could fill every slot with just one side.
-	size := len(w.aiActors.profiles)
-	partners := map[string]int{}
+	// Rotate all queued obligations, including solo careers, so an odd
+	// number of available slots cannot permanently split a repayment pair.
+	var queue [][2]string
+	ranks := map[string]int{}
 	if len(pending) > 0 {
-		// Rotate the first pair once per admission cooldown. An odd
-		// remaining capacity can strand the last partner at the cut even
-		// though several other pairs could yield both of their seats.
-		turn := int(w.now().Unix() / int64(residentAdmissionGrowCooldown/time.Second))
-		pair := 0
-		for _, a := range w.aiActors.profiles {
-			if a.resident != nil && a.resident.credit.Principal > 0 && a.resident.credit.Lender != "" && (pending[a.key] || pending[a.resident.credit.Lender]) {
-				pair++
-			}
-		}
-		offset := turn % max(1, pair)
-		index := 0
 		for _, a := range w.aiActors.profiles {
 			if a.resident == nil {
 				continue
 			}
-			debt := a.resident.credit
-			if debt.Principal > 0 && debt.Lender != "" && (pending[a.key] || pending[debt.Lender]) {
-				priority := size - (index+pair-offset)%pair
-				index++
-				partners[a.key] = max(partners[a.key], priority)
-				partners[debt.Lender] = max(partners[debt.Lender], priority)
+			d := a.resident.credit
+			if d.Principal > 0 && d.Lender != "" && (pending[a.key] || pending[d.Lender]) {
+				queue = append(queue, [2]string{a.key, d.Lender})
+				ranks[a.key], ranks[d.Lender] = 0, 0
+			}
+		}
+		for _, a := range w.aiActors.profiles {
+			if _, paired := ranks[a.key]; !paired && pending[a.key] {
+				queue = append(queue, [2]string{a.key, a.key})
+			}
+		}
+		turn := int(w.now().Unix() / int64(residentAdmissionGrowCooldown/time.Second))
+		for i, pair := range queue {
+			priority := len(queue) - (i+len(queue)-turn%len(queue))%len(queue)
+			for _, key := range pair {
+				ranks[key] = max(ranks[key], priority)
 			}
 		}
 	}
 	prioritized := len(p.admissionPriority) > 0 || len(pending) > 0
 	rank := func(a *aiActorProfile) int {
-		n := p.admissionRank(a)
-		if n == 2 {
-			return size + 2
+		if p.admissionPriority[a.key] != 0 {
+			return len(queue) + 1
 		}
-		if order := partners[a.key]; order != 0 {
-			return order
-		}
-		if n == 1 {
-			return size + 1
-		}
-		return 0
+		return ranks[a.key]
 	}
 	paused = len(resting)
 	active := total - paused
