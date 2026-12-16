@@ -17,6 +17,14 @@ const heroIslandRescuePlan = "hero-island-rescue"
 const heroFireStonePlan = "hero-fire-stone"
 const heroFourStonesPlan = "hero-four-stones"
 
+const foobaPlan = "fooba-antidote"
+
+var residentFoobaScript = activities.Script{
+	ID: "native-fooba-antidote", Title: "多多村 · 逃走的呼拔拔", Category: "任务",
+	Purpose: "从多多村出发，备乌鲁力羽毛和十一格背包。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
+	Code:    [][]string{{"activity", foobaPlan}},
+}
+
 const marjuPlan = "marju-mail"
 
 var residentMarjuScript = activities.Script{
@@ -25,11 +33,13 @@ var residentMarjuScript = activities.Script{
 	Code:    [][]string{{"activity", marjuPlan}},
 }
 
-func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan }
+func deliveryPlan(id string) bool { return id == yamPlan || id == marjuPlan || id == foobaPlan }
 
 const yamPlan = "yam-axe"
 
-func deliveryQuestItem(id int) bool { return id == 2416 || id == 2423 || id == 2687 || id == 2697 }
+func deliveryQuestItem(id int) bool {
+	return id == 2446 || id == 2447 || id == 2449 || id == 2416 || id == 2423 || id == 2687 || id == 2697
+}
 
 var residentYamScript = activities.Script{
 	ID: "native-yam-axe", Title: "卡坦村 · 亚姆亚姆的斧头", Category: "任务",
@@ -493,7 +503,13 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		FreeBag: w.freeBagSlots(e), FreePets: e.pets.freeCount(), Items: w.exBagEntries(e, plan.Item),
 		Started: e.eventNow(plan.Event), Complete: w.nativeActivityComplete(e, plan),
 		EventActive: e.eventNow, EventFinished: e.eventDone,
-		HasItem:   func(item int) bool { return w.exBagEntries(e, item) > 0 },
+		HasItem: func(item int) bool {
+			// GROUP_APPEARBYITEMID checks equipped items as well as bag items.
+			if plan.ID == foobaPlan && item == 2447 {
+				return w.hasItem(e, item)
+			}
+			return w.exBagEntries(e, item) > 0
+		},
 		CountItem: func(item int) int { return w.countItem(e, item) },
 		LevelOfPet: func(enemy int) int {
 			return activityPracticePetLevel(e, enemy)
@@ -547,16 +563,30 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		if step.Target.NPC != "" && w.residentActivityNPC(step.Target) == nil {
 			step.Blocked = plan.Title + "任务对话不匹配，请核对后继续"
 		}
-		// Native DelItem takes every copy, including equipped axes.
-		for _, id := range plan.Reward.SpendItems {
-			count := 0
-			for _, it := range e.inv {
-				if it != nil && it.ID == id {
-					count += it.count()
+		if plan.ID == foobaPlan {
+			// The pharmacist accepts ten or more and takes all copies.
+			if step.Blocked == "" && step.Phase != "submit" {
+				need := 10 - w.countItem(e, 2446)
+				if !w.hasItem(e, 2447) {
+					need++
+				}
+				if w.freeBagSlots(e) < need {
+					step.Blocked = fmt.Sprintf("请为竖琴和剩余骨头留出 %d 格道具栏", need)
+					step.BagNeed = need
 				}
 			}
-			if count > 1 {
-				step.Blocked = "交付会收走同类道具，请只携带一份要交付的物品"
+		} else {
+			// Native DelItem takes every copy, including equipped axes.
+			for _, id := range plan.Reward.SpendItems {
+				count := 0
+				for _, it := range e.inv {
+					if it != nil && it.ID == id {
+						count += it.count()
+					}
+				}
+				if count > 1 {
+					step.Blocked = "交付会收走同类道具，请只携带一份要交付的物品"
+				}
 			}
 		}
 	}
@@ -1221,7 +1251,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			}
 		}
 	}
-	if route.Action == "gate" && route.Keyword != "" {
+	if plan.ID == foobaPlan && route.Action == "exchange" && route.Keyword != "" {
+		w.face(e, n)
+		w.exchangeTalk(e, n, route.Keyword)
+	} else if route.Action == "gate" && route.Keyword != "" {
 		w.face(e, n)
 		w.warpmanTalk(e, n, route.Keyword)
 	} else {
@@ -1301,6 +1334,14 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 		}
 		// Only confirm reviewed exchanges, including the no-event cake replacement.
 		switch route.NPC {
+		case "sainasu/event/nevent02_4":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "3c815d781e58ae177f05f858354dbd3c47af1a5455397479a7b37f43e9bcb4ef" {
+				continue
+			}
+		case "sainasu/event/nevent02_2":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "54391aaff40edeefe320f73278dc34710cdcc54fe0ca63df63409b5fca57c744" {
+				continue
+			}
 		case "extra/event/marju":
 			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "413c8688be12bb4eb1a0506e27ed4e87216e2f7f279b73bad4f7eb579753cc7a" {
 				continue
