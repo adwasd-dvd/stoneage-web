@@ -519,7 +519,7 @@ func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing
 	if after.start != nil && c != nil && e.floor == c.villageFloor && len(order) > 0 {
 		last := order[len(order)-1].shop
 		if d, ok := w.importedAssistRoutes[after.start.ID]; ok && d.script != nil && d.script.IncludesFloor(e.floor) && last != nil && !d.script.IncludesFloor(last.floor) {
-			after.returnTo = &assistRoutePoint{e.floor, e.x, e.y}
+			after.returnTo = &assistRoutePoint{Floor: e.floor}
 		}
 	}
 	task := &playerAssistTask{goldRemaining: max(0, min(command.FillGold, e.char.Gold)), after: &after,

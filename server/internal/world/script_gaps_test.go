@@ -819,6 +819,9 @@ func TestVillageSplitCheckout(t *testing.T) {
 		if e.assistTask == nil || e.assistTask.state != "running" || e.assistTask.training == nil || e.assistTask.training.destination.program != program {
 			t.Errorf("no handoff after %v at %d: %s %s", entry.FillOrder, e.floor, task.state, task.detail)
 		}
+		if e.floor != fishingVillage || (activities.Point{e.x, e.y}) == program.Anchor {
+			t.Errorf("new route must take over on village re-entry, got %d (%d,%d)", e.floor, e.x, e.y)
+		}
 		route := e.assistTask
 		if route != nil && route.training != nil {
 			for range 200 {
