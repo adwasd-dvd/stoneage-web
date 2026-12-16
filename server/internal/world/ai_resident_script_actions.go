@@ -47,16 +47,21 @@ func (run *residentScriptRun) confirmedExitFloor() int {
 func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
 	point, ok := run.walkTarget(e.floor, op, a)
 	floor := w.game.Floors[e.floor]
-	if q := run.help; q != nil && q.choice == "walking" && q.plan.Checkpoint.TargetFloor != 0 {
+	if q := run.help; q != nil && q.choice == "walking" {
 		// Bind every move to the original entrance. A relocation, different
 		// landing or a newly conditional door invalidates this recovery.
 		cp := q.plan.Checkpoint
-		landing, valid := w.interpreterLanding(e, run, point)
+		_, warp := w.game.WarpAt(e.floor, point[0], point[1])
+		valid := !warp && !e.busy() && e.window == nil && e.party == nil
+		if cp.TargetFloor != 0 {
+			landing, open := w.interpreterLanding(e, run, point)
+			valid = open && q.plan.landing == landing
+		}
 		if !ok || !valid || q.from != (assistRoutePoint{e.floor, e.x, e.y}) ||
 			run.residentScriptFrame != run.retryFrame || cp.Action != op || cp.Target != point ||
-			cp.Floor != e.floor || q.plan.landing != landing || q.ledger != e.aiActor.resident.workLedger ||
+			cp.Floor != e.floor || q.ledger == nil || q.ledger != e.aiActor.resident.workLedger ||
 			q.ledger.fromPreviousLife(e) || !w.residentLedgerPlannerEnabled() {
-			w.blockResidentScript(e, run, run.retryReason)
+			w.finishResidentScript(e, "求助后位置或入口条件已变化，请重新核对原路线", false)
 			return true
 		}
 	}
@@ -146,7 +151,8 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 				q.stats.Advanced++
 				run.help = nil
 			} else {
-				run.handBackInterpreterHelp()
+				w.finishResidentScript(e, "入口实际落点变化，请重新核对路线", false)
+				return
 			}
 		}
 		run.lastFloor = 0
@@ -163,7 +169,7 @@ func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string,
 		return true
 	}
 	if e.x != x || e.y != y {
-		if q := run.help; q != nil && q.choice == "walking" && (goal.exitFloor != 0 || goal.reached(e.x, e.y)) {
+		if q := run.help; q != nil && q.choice == "walking" {
 			q.from = assistRoutePoint{e.floor, e.x, e.y}
 		}
 		run.stagnant = 0

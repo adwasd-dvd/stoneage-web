@@ -10,7 +10,7 @@ import (
 )
 
 func TestScriptHelpInterpreterPortal(t *testing.T) {
-	for _, tc := range []string{"chmap", "walkpos", "wrong-floor", "conditional", "closed", "landing-changed", "moved", "changed-en-route", "check"} {
+	for _, tc := range []string{"chmap", "walkpos", "wrong-floor", "conditional", "closed", "limited-open", "landing-changed", "moved", "changed-en-route", "check"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e *entity
@@ -22,7 +22,7 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 			var origin int
 			var start activities.Point
 			positive := tc == "walkpos" || tc == "chmap"
-			blocked := tc == "wrong-floor" || tc == "conditional" || tc == "closed"
+			blocked := tc == "wrong-floor" || tc == "conditional" || tc == "closed" || tc == "limited-open"
 			w.Do(func() {
 				p, actor, _ := sharedAssistResidentFixture(t, w)
 				e = actor
@@ -64,14 +64,17 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 				if tc == "wrong-floor" {
 					wait[1] = itoa(origin)
 				}
-				if tc == "conditional" || tc == "closed" {
+				if tc == "conditional" || tc == "closed" || tc == "limited-open" {
 					d := door
 					if tc == "conditional" {
 						d.Free = "unknown"
 					} else {
 						d.Period = "N"
-						if w.warpClosedReason(d) == "" {
+						if (w.warpClosedReason(d) == "") == (tc == "closed") {
 							d.Period = "M"
+							if tc == "limited-open" && w.warpClosedReason(d) != "" {
+								d.Period = "A"
+							}
 						}
 					}
 					w.game.Warps[origin][pos] = d

@@ -10,7 +10,7 @@ import (
 // instruction. Conditional entrances keep the normal diagnosis-only path.
 func (w *World) interpreterLanding(e *entity, run *residentScriptRun, at activities.Point) (assistRoutePoint, bool) {
 	warp, ok := w.game.WarpAt(e.floor, at[0], at[1])
-	if !ok || warp.Free != "" || warp.ToFloor <= 0 || warp.ToFloor == e.floor ||
+	if !ok || warp.Free != "" || warp.Period != "" || warp.ToFloor <= 0 || warp.ToFloor == e.floor ||
 		run.confirmedExitFloor() != warp.ToFloor || w.warpClosedReason(warp) != "" ||
 		e.busy() || e.window != nil || e.party != nil {
 		return assistRoutePoint{}, false
