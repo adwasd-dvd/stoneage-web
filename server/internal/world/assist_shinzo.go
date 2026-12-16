@@ -8,16 +8,17 @@ import (
 )
 
 const (
-	shinzoExit   = "shinzo-walk-ford"
-	shinzoJade   = "shinzo-jade-return"
-	shinzoStart  = "shinzo-grandfather"
-	shinzoFord   = "shinzo-ford-kui"
-	shinzoShop   = "s2-14c74183f88b"
-	shinzoGate   = shinzoShop + "-p105"
-	shinzoHelp   = shinzoShop + "-p131"
-	shinzoFirst  = "s2-af26f6ab71d3"
-	shinzoBoss   = shinzoFirst + "-p260"
-	shinzoReturn = shinzoFirst + "-p383"
+	shinzoGrandma = "shinzo-grandmother"
+	shinzoExit    = "shinzo-walk-ford"
+	shinzoJade    = "shinzo-jade-return"
+	shinzoStart   = "shinzo-grandfather"
+	shinzoFord    = "shinzo-ford-kui"
+	shinzoShop    = "s2-14c74183f88b"
+	shinzoGate    = shinzoShop + "-p105"
+	shinzoHelp    = shinzoShop + "-p131"
+	shinzoFirst   = "s2-af26f6ab71d3"
+	shinzoBoss    = shinzoFirst + "-p260"
+	shinzoReturn  = shinzoFirst + "-p383"
 )
 
 func (w *World) withShinzoWalks(programs []*activities.Script) []*activities.Script {
@@ -26,6 +27,7 @@ func (w *World) withShinzoWalks(programs []*activities.Script) []*activities.Scr
 	}
 	add := w.classicWalkBuilder(&programs, "找新藏 · ", "精灵王后传，渔村祖父和福村至库伊原生出口")
 	add(shinzoStart, "① 渔村找祖父", 2000, []classicWalkPoint{{64, 58, 0}, {50, 49, 0}})
+	add(shinzoGrandma, "⑧ 渔村找祖母领玛蕾菲雅", 2000, []classicWalkPoint{{64, 58, 0}, {48, 48, 0}})
 	add(shinzoFord, "② 福村找库伊", 5000, fordToKui())
 	for _, p := range programs {
 		if p.ID == shinzoFirst && p.Floor == 30601 && p.Unavailable == "" {
@@ -120,11 +122,21 @@ func (w *World) shinzoJadeWalk(p *activities.Script) []classicWalkPoint {
 func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 	var title, hint string
 	switch entry.ID {
+	case shinzoGrandma:
+		title, hint = "⑧ 渔村找祖母领玛蕾菲雅", "渔村（49,47）找愿藏的祖母，手动领取玛蕾菲雅和项链。留一个宠位和一个道具格。"
+		if e.eventDone(70) {
+			hint = "已完成领取。再访祖母可了解项链镶嵌。"
+		} else if !e.eventDone(69) || !e.eventNow(70) {
+			hint = "先交黑玉并与新藏再对话一次。" + hint
+		} else if e.floor == 5000 {
+			hint = "可先确认使用渔村羽毛，到站后重新选择⑧。" + hint
+		}
 	case shinzoStart:
 		title, hint = "① 渔村找祖父", "成人礼后找祖父（50,48）接下找新藏的委托。接好后可选交通「渔村-福村」，使用福村单人或团体羽毛。"
 		if e.eventNow(69) {
 			hint = "已接委托，不必重复接取。去福尔德村找库伊。"
 		}
+		hint += " 出发前在渔村另备一张渔村羽毛，福村不卖返程羽毛。"
 	case shinzoFord, shinzoShop:
 		title, hint = "② 福村找库伊", "与库伊老爷爷（15,10）对话领护身符，留一个道具空位。"
 		if entry.ID == shinzoShop {
@@ -188,7 +200,7 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 			hint += " 跟队时由队长带路，单独出发请先离队。"
 		}
 	}
-	if entry.ID != shinzoReturn && entry.ID != shinzoStart && entry.ID != shinzoHelp && entry.ID != shinzoExit && entry.ID != shinzoJade && !e.eventNow(69) && !e.eventDone(69) {
+	if entry.ID != shinzoGrandma && entry.ID != shinzoReturn && entry.ID != shinzoStart && entry.ID != shinzoHelp && entry.ID != shinzoExit && entry.ID != shinzoJade && !e.eventNow(69) && !e.eventDone(69) {
 		hint = "成人礼后先到渔村找祖父（50,48）接委托。" + hint
 	}
 	entry.Title = "找新藏 · " + title

@@ -143,7 +143,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		}
 		for i := range entries {
 			w.describeEntryGaps(e, &entries[i])
-			w.describeHekiseiHub(e, &entries[i])
+			w.describeAssistHub(e, &entries[i])
 			entry := &entries[i]
 			switch entry.ID {
 			case "quest:adult-rite":
