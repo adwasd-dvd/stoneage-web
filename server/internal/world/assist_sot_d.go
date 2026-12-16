@@ -29,6 +29,10 @@ func sotDWalkStep(id string) int {
 		return 2
 	case sotDFourth:
 		return 4
+	case sotDEighth:
+		return 8
+	case sotDNinth:
+		return 9
 	case sotDSeventh:
 		return 7
 	case sotDMine:
@@ -41,13 +45,13 @@ func sotDWalkStep(id string) int {
 	return 0
 }
 
-func sotDWalkAllowed(e *entity, id string) bool {
+func (w *World) sotDWalkAllowed(e *entity, id string) bool {
 	step := sotDWalkStep(id)
 	if step == 0 {
 		return true
 	}
 	b, n := sotProgress(e)
-	return b == 1 && step == n
+	return b == 1 && step == n && (step < 8 || e.party == nil && e.bus == nil && w.sotCaveExits(step))
 }
 
 func (w *World) sotHotelExitReady() bool {
@@ -109,6 +113,10 @@ func sotWalkForBid(id string) string {
 		return sotDThird
 	case sotBridgeQuest:
 		return sotDFourth
+	case sotEighthQuest:
+		return sotDEighth
+	case sotNinthQuest:
+		return sotDNinth
 	case sotSeventhQuest:
 		return sotDSeventh
 	case sotMineQuest:
@@ -130,7 +138,7 @@ func (w *World) residentContinuingSOT(e *entity) bool {
 		return false
 	}
 	b, n := sotProgress(e)
-	if b != 1 || n < 1 || n > 7 {
+	if b != 1 || n < 1 || n > 9 {
 		return false
 	}
 	_, v := w.residentSOT(e)

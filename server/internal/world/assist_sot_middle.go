@@ -24,11 +24,15 @@ const (
 // Keep the original outdoor start for C5. The cave return reverses the
 // unguarded exits from C3 and joins the original approach to Marina.
 func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.Script {
-	var road, dRoad *activities.Script
+	var road, dRoad, cave, pit *activities.Script
 	for _, p := range programs {
 		switch p.ID {
 		case "s2-3bb8e4bc7e27-p570":
 			road = p
+		case sotCaveSource:
+			cave = p
+		case sotPitSource:
+			pit = p
 		case sotDInside:
 			dRoad = p
 		}
@@ -80,6 +84,16 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	}
 	place := func(f, x, y int) activities.ContractPlace {
 		return activities.ContractPlace{Floor: f, Anchor: activities.Point{x, y}}
+	}
+	// ⑥ SOT-D 919–1173. Keep the original standalone walks available.
+	// The quest variants start at the previous checker and require its stone.
+	if cave != nil && cave.Unavailable == "" && fmt.Sprintf("%x", experienceSourceVersion(cave)) == "e78dfcc4d41f5d4e14034c01721cd0253f9e9e9bb5c3ffe8417fdd54e5ea0c28" && w.sotCaveExits(8) {
+		add(sotDEighth, "第七站到第八站", "步行进柯奥山的小洞窟，到二层第八站", place(100, 427, 543), place(11002, 27, 43), []point{
+			{423, 540, 0}, {419, 538, 0}, {413, 537, 0}, {409, 537, 0}, {405, 537, 0}, {401, 534, 0}, {397, 529, 0}, {391, 529, 0}, {387, 526, 0}, {384, 531, 0}, {380, 526, 0}, {376, 525, 0}, {372, 524, 0}, {368, 526, 0}, {364, 528, 0}, {361, 531, 0}, {358, 534, 0}, {355, 537, 0}, {352, 541, 0}, {354, 547, 0}, {355, 554, 0}, {356, 561, 0}, {353, 565, 0}, {349, 569, 0}, {345, 573, 0}, {343, 579, 0}, {341, 585, 0}, {339, 591, 0}, {336, 596, 0}, {334, 602, 0}, {331, 607, 0}, {328, 611, 0}, {326, 613, 0}, {324, 615, 0}, {323, 617, 0}, {322, 619, 0}, {322, 621, 0}, {322, 623, 0}, {322, 626, 0}, {322, 629, 0}, {323, 630, 0}, {324, 631, 0}, {326, 632, 0}, {327, 633, 0}, {328, 633, 11001},
+		}, cave.Code[2:])
+	}
+	if pit != nil && pit.Unavailable == "" && fmt.Sprintf("%x", experienceSourceVersion(pit)) == "de2a766675ea0501c4613acbf81b75e5db84575b453296e421d0e74287f5822e" && w.sotCaveExits(9) {
+		add(sotDNinth, "第八站到第九站", "从小洞窟二层出洞，步行到柯尔克的大坑道第九站", place(11002, 27, 43), place(10912, 35, 5), nil, pit.Code[2:])
 	}
 	// ⑥ SOT-D lines 61–107, 117–219, 256–263 and 从萨到愿藏.
 	// Both outdoor checkers are on 100, but the walking route must

@@ -73,6 +73,11 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
+	if b == 1 && (next == 8 || next == 9) {
+		if walk := w.sotCaveWalk(e, next); walk.ID != "" {
+			return "可选「" + walk.Title + "」，无需羽毛。到站刷新后单独确认答题。"
+		}
+	}
 	if b == 1 && next >= 1 && next <= 3 && (next == 1 && e.floor == 1000 || nearSOT(e, sotStops[1][next-1], 4)) {
 		id := []string{"", sotDFirst, sotDSecond, sotDThird}[next]
 		if road := w.importedAssistRoutes[id].program; road != nil && road.Unavailable == "" {
@@ -403,6 +408,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		walk = w.residentSOTSixthWalk(e)
 	} else if b == 1 && next == 7 {
 		walk = w.residentSOTSeventhWalk(e)
+	} else if b == 1 && (next == 8 || next == 9) {
+		walk = w.sotCaveWalk(e, next)
 	}
 	if (bridge || walk.ID != "") && e.floor == 1000 {
 		if buy := w.sotReturnEntry(e); buy.ID != "" && (aiWaypoint{x: 93, y: 101}.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 93, y: 101}, 160)) > 0) {
