@@ -29,6 +29,8 @@ func sotDWalkStep(id string) int {
 		return 2
 	case sotDFourth:
 		return 4
+	case sotDSeventh:
+		return 7
 	case sotDMine:
 		return 6
 	case sotDOut:
@@ -64,7 +66,8 @@ func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
 // Start the next outdoor walk only from its previous checker. On the
 // shared island floor the destination can be hundreds of tiles away.
 func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
-	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !nearSOT(e, sotStops[1][next-1], 12) {
+	village := next == 1 && e.floor == 1000
+	if next < 1 || next > 3 || w.aiActors.activeScriptTrials >= 6 || !village && !nearSOT(e, sotStops[1][next-1], 12) {
 		return proto.AssistScript{}
 	}
 	id := [...]string{"", sotFirstQuest, sotSecondQuest, sotThirdQuest}[next]
@@ -73,9 +76,14 @@ func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
 		return proto.AssistScript{}
 	}
 	// A resident waiting for a free script slot can wander a few tiles.
-	// Only rejoin a reachable first waypoint near the last checker.
+	// In Sa, a resident can also be partway to the shop after a restart.
+	// Outside the village stay near the previous checker.
 	goal := [...]aiWaypoint{1: {x: 33, y: 78}, 2: {x: 721, y: 498}, 3: {x: 667, y: 243}}[next]
-	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 48)) == 0 {
+	limit := 48
+	if village {
+		limit = 160
+	}
+	if !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, limit)) == 0 {
 		return proto.AssistScript{}
 	}
 	switch next {
@@ -101,6 +109,8 @@ func sotWalkForBid(id string) string {
 		return sotDThird
 	case sotBridgeQuest:
 		return sotDFourth
+	case sotSeventhQuest:
+		return sotDSeventh
 	case sotMineQuest:
 		return sotDMine
 	case sotInsideQuest:
@@ -120,7 +130,7 @@ func (w *World) residentContinuingSOT(e *entity) bool {
 		return false
 	}
 	b, n := sotProgress(e)
-	if b != 1 || n < 1 || n > 6 {
+	if b != 1 || n < 1 || n > 7 {
 		return false
 	}
 	_, v := w.residentSOT(e)

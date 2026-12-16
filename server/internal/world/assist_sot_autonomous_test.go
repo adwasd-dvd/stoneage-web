@@ -17,7 +17,7 @@ func TestSOTDAutonomous(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, mode := range []string{"bridge", "Sa", "flight", "wild"} {
+	for _, mode := range []string{"bridge", "Sa", "flight", "wild", "shop"} {
 		t.Run(mode, func(t *testing.T) {
 			// Step the clock explicitly. A concurrent World.Run can deliver its
 			// 300ms ticker between the final handoff and reading the save.
@@ -40,6 +40,9 @@ func TestSOTDAutonomous(t *testing.T) {
 				if mode == "flight" {
 					e.setEventDone(4)
 				}
+				if mode == "flight" || mode == "shop" {
+					e.char.Gold = 50000
+				}
 				e.char.Level = 90
 				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -47,6 +50,8 @@ func TestSOTDAutonomous(t *testing.T) {
 				switch mode {
 				case "bridge", "wild":
 					items = append(items, 13070)
+				case "shop":
+					items = append(items, 13072)
 				case "Sa":
 					items = append(items, 13072, 13061)
 				case "flight":
@@ -118,7 +123,11 @@ func TestSOTDAutonomous(t *testing.T) {
 					want = append(want, sotDSecond)
 				}
 				want = append(want, sotPrefix+"D-2", sotDThird, sotPrefix+"D-3", sotPrefix+"D-4")
-				if mode == "Sa" {
+				if mode == "shop" {
+					want = append([]string{sotStartPurchase}, want...)
+					want = append(want, sotBridgePurchase)
+				}
+				if mode == "Sa" || mode == "shop" {
 					want = append(want, sotDFourth, sotPrefix+"D-4")
 				}
 				if mode == "flight" {
@@ -137,7 +146,7 @@ func TestSOTDAutonomous(t *testing.T) {
 					}
 				}
 				for _, n := range []int{13070, 13072, 13061} {
-					if countItem(e, n) != boolInt(mode == "flight" && n == 13061) {
+					if countItem(e, n) != boolInt((mode == "flight" || mode == "shop") && n == 13061) {
 						t.Errorf("unspent %d", n)
 					}
 				}
@@ -161,7 +170,7 @@ func TestSOTDAutonomous(t *testing.T) {
 			if !nearSOT(e, sotStops[1][5], 1) || next.sotEntry(e).ID != sotPrefix+"D-6" || countItem(e, 2580) != 1 || countItem(e, 13050) != 1 || countItem(e, 13052) != 1 || countItem(e, 13041) != 1 {
 				t.Fatalf("D5 reload at %d (%d,%d) step=%s stone=%d group=%d,%d,%d", e.floor, e.x, e.y, next.sotEntry(e).ID, countItem(e, 2580), countItem(e, 13050), countItem(e, 13052), countItem(e, 13041))
 			}
-			if mode == "flight" {
+			if mode == "flight" || mode == "shop" {
 				continueSOTSixth(t, next, e, path)
 				if !next.Flush(8 * time.Second) {
 					t.Fatal("D6 flush")
@@ -175,8 +184,24 @@ func TestSOTDAutonomous(t *testing.T) {
 				last.EnableAIResidentExpeditions()
 				a := last.aiActors.profiles[aiCompanionProfiles]
 				restored := last.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
-				if !nearSOT(restored, sotStops[1][6], 1) || countItem(restored, 2581) != 1 || countItem(restored, 13041) != 1 || countItem(restored, 13061) != 0 || last.sotEntry(restored).ID != sotPrefix+"D-7" {
-					t.Fatal("D7 reload")
+				if !nearSOT(restored, sotStops[1][6], 1) || countItem(restored, 2581) != 1 || countItem(restored, 13041) != 1 || countItem(restored, 13061) != 1 || restored.char.Gold != e.char.Gold || last.sotEntry(restored).ID != sotPrefix+"D-7" {
+					t.Fatalf("D7 reload single=%d gold=%d", countItem(restored, 13061), restored.char.Gold)
+				}
+				continueSOTSeventh(t, last, restored, path)
+				if !last.Flush(8 * time.Second) {
+					t.Fatal("D7 flush")
+				}
+				after := New(g, db, w.log, 1)
+				defer close(after.saves)
+				defer after.Flush(8 * time.Second)
+				if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				after.EnableAIResidentExpeditions()
+				saved := after.aiActors.profiles[aiCompanionProfiles]
+				end := after.placeAIActor(saved, saved.char.Floor, saved.char.X, saved.char.Y)
+				if !nearSOT(end, sotStops[1][7], 1) || countItem(end, 2582) != 1 || countItem(end, 13041) != 1 || countItem(end, 13061) != 1 || after.sotEntry(end).ID != sotPrefix+"D-8" {
+					t.Fatal("D8 reload")
 				}
 			} else if next.sotFlightSlot(e, 1, 6) >= 0 {
 				t.Fatal("group feather selected")
