@@ -26,6 +26,9 @@ const residentSharedAssistBusyPatience = 2 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
+	// Attribution only. The native reservation has already been released.
+	trainingApproach  bool
+	fordeLoadout      *residentTrainingLoadout
 	walkGear          walkAccessory
 	doctorHome        *doctorTraining
 	entity            *entity

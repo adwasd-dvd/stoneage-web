@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
 
@@ -163,6 +164,12 @@ func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
 			t.Errorf("route receipt: %+v", stats)
 		}
+		if d.script.Approach != "giiru-sea" {
+			t.Error("expected Giiru approach")
+			return
+		}
+		checkGiiruLoss(t, w, e, d.script.Destination.Encounter)
+
 	})
 }
 
@@ -289,4 +296,53 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 			t.Errorf("expected supply start only: %+v", s)
 		}
 	})
+}
+
+// Inject a defeat in the field, before the destination. Use the native
+// settlement path so that the task pauses before recording the loss.
+func checkGiiruLoss(t *testing.T, w *World, e *entity, destination int) {
+	t.Helper()
+	r := e.aiActor.resident
+	w.placeOnFloor(e, 300, 324, 384, 0)
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || area.Index == destination {
+		t.Error("need a different en-route encounter")
+		return
+	}
+	if run := r.sharedAssist; run != nil {
+		if residentRiskRouteID(e) != run.id {
+			t.Error("missing shared approach")
+			return
+		}
+		task := e.assistTask
+		e.assistTask = nil
+		if residentRiskRouteID(e) != "" {
+			t.Error("detached task attributed")
+		}
+		e.assistTask = task
+		task.training.area = destination
+		if residentRiskRouteID(e) != "" {
+			t.Error("completed approach attributed")
+		}
+		task.training.area = 0
+	}
+	before := w.residentTrainingLoadout(e)
+	foe := &battle.Fighter{Slot: battle.EnemySlot(0), Name: "练级对照", Level: 52, HP: 800, MaxHP: 800}
+	w.startBattleEncounter(e, []*battle.Fighter{foe}, nil, nil, area)
+	ft := e.fight
+	if ft == nil {
+		t.Error("no battle")
+		return
+	}
+	ft.b.F[ft.slot].HP = 0
+	w.endBattle(ft.room, 1)
+	for _, id := range []int{area.Index, destination} {
+		sample := r.training.known[id]
+		if sample.UnsafeLoadout == nil || *sample.UnsafeLoadout != before || len(w.residentAreaLosses[id]) != 1 || len(r.downGuard.downs[id]) != 1 || !w.residentRecentTrainingDanger(e, sample) || !w.residentSharedTrainingDanger(e, id) {
+			t.Errorf("missing loss area=%d personal=%v shared=%d downs=%d", id, sample.UnsafeLoadout != nil, len(w.residentAreaLosses[id]), len(r.downGuard.downs[id]))
+		}
+	}
+	if residentRiskRouteID(e) != "" || r.nativeRouteID != "" {
+		t.Error("spent evidence survived loss")
+	}
 }

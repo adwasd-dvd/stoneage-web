@@ -14,7 +14,13 @@ const residentFordeApproachKey = -5000 // floor key, distinct from encounter IDs
 
 func (w *World) rememberResidentFordeFailure(e *entity) {
 	r := e.aiActor.resident
-	if r.fordeShortcutLoadout == nil || r.nativeRouteID == "" {
+	loadout := r.fordeShortcutLoadout
+	if run := residentSharedTrainingApproach(e); run != nil {
+		loadout, run.fordeLoadout = run.fordeLoadout, nil
+	} else if r.nativeRouteID == "" {
+		return
+	}
+	if loadout == nil {
 		return
 	}
 	if r.training.known == nil {
@@ -22,7 +28,7 @@ func (w *World) rememberResidentFordeFailure(e *entity) {
 	}
 	r.training.known[residentFordeApproachKey] = residentTrainingSample{
 		UnsafeUntil: w.now(), UnsafeLevel: e.char.Level, UnsafeParty: 1,
-		UnsafeLoadout: r.fordeShortcutLoadout,
+		UnsafeLoadout: loadout,
 	}
 	r.fordeShortcutLoadout = nil
 	w.recordAIProfile(e.aiActor, "路线恢复", "福尔德捷径途中战力不足。先练级、补强装备或战宠，单纯回满状态后暂不再买羽毛重试")

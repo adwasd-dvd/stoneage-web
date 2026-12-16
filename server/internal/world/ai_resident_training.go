@@ -623,12 +623,43 @@ func (w *World) observeResidentTrainingPetLoss(e *entity, area *data.EncountArea
 	}
 }
 
+// Battle settlement pauses a lost task before recording downs and risk.
+// Only the current goal's outbound leg inherits the native route evidence.
+func residentSharedTrainingApproach(e *entity) *residentSharedAssist {
+	r := e.aiActor.resident
+	run := r.sharedAssist
+	if r.nativeRouteID != "" || run == nil || !run.trainingApproach || run.closed || run.entity != e ||
+		run.task == nil || run.task != e.assistTask {
+		return nil
+	}
+	task := run.task
+	if task.state != "running" && !(task.state == "paused" && task.reason == assistReasonBattleLost) {
+		return nil
+	}
+	t := task.training
+	if t == nil || t.area != 0 || t.destination.script == nil || t.destination.script.ID != run.id {
+		return nil
+	}
+	return run
+}
+
+func residentRiskRouteID(e *entity) string {
+	if run := residentSharedTrainingApproach(e); run != nil {
+		return run.id
+	}
+	return e.aiActor.resident.nativeRouteID
+}
+
 func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, partySize int, loadout *residentTrainingLoadout, reason string) {
 	r := e.aiActor.resident
 	if area == nil {
 		return
 	}
+	route := residentNativeRouteByID(residentRiskRouteID(e))
 	w.rememberResidentFordeFailure(e)
+	if run := residentSharedTrainingApproach(e); run != nil {
+		run.trainingApproach = false
+	}
 	if r.training.known == nil {
 		r.training.known = make(map[int]residentTrainingSample)
 	}
@@ -639,7 +670,7 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	if loadout != nil {
 		loss := residentAreaLoss{at: w.now(), loadout: *loadout, party: partySize}
 		w.shareResidentAreaLoss(area.Index, loss)
-		if route := residentNativeRouteByID(r.nativeRouteID); route != nil && route.Destination.Encounter != area.Index {
+		if route != nil && route.Destination.Encounter != area.Index {
 			w.shareResidentAreaLoss(route.Destination.Encounter, loss)
 		}
 	}
@@ -649,7 +680,7 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	sample.UnsafeLoadout = loadout
 	sample.UnsafePetLoss = reason == residentTrainingPetLoss
 	r.training.known[area.Index] = sample
-	if route := residentNativeRouteByID(r.nativeRouteID); route != nil && route.Destination.Encounter != area.Index {
+	if route != nil && route.Destination.Encounter != area.Index {
 		// A loss en route is evidence against paying for the same journey,
 		// even when none of the destination monsters were reached.
 		failed := r.training.known[route.Destination.Encounter]

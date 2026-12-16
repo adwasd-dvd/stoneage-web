@@ -756,6 +756,8 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 		script.Steps[i-1].To == e.floor && script.Steps[i].Floor == e.floor
 	if (r.nativeRouteID != script.ID || landed) && w.startResidentGoalTraining(e, d) {
 		if landed {
+			r.sharedAssist.trainingApproach = true
+			r.sharedAssist.fordeLoadout, r.fordeShortcutLoadout = r.fordeShortcutLoadout, nil
 			r.nativeRouteID, r.nativeRouteStep = "", 0
 			r.trainingRoute = nil
 		}

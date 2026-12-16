@@ -1672,6 +1672,10 @@ func TestResidentBuysFordeFeatherAndResumesNativeTrainingRoute(t *testing.T) {
 }
 
 func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *testing.T) {
+	t.Run("clinic", func(t *testing.T) { testFordeFeatherRisk(t, false) })
+	t.Run("shared-defeat", func(t *testing.T) { testFordeFeatherRisk(t, true) })
+}
+func testFordeFeatherRisk(t *testing.T, shared bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1700,10 +1704,35 @@ func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *tes
 		if !w.takeResidentFordeFeather(e) || e.floor != 5000 || r.fordeShortcutLoadout == nil {
 			t.Fatal("expected departure using the real feather")
 		}
-		pet.HP = 1
-		w.prepareAIResident(e)
-		if !r.returning || r.training.known[residentFordeApproachKey].UnsafeLoadout == nil {
-			t.Fatal("the forced trip to the clinic should store the original loadout")
+		if shared {
+			w.EnableResidentGoalSegments()
+			e.noenemy = 1
+			route := residentNativeRouteByID(r.nativeRouteID)
+			initial := r.fordeShortcutLoadout
+			for range 250 {
+				now = now.Add(time.Second)
+				w.travelAIResident(e)
+				if r.sharedAssist != nil {
+					break
+				}
+			}
+			if r.sharedAssist == nil || r.nativeRouteID != "" || route == nil || r.fordeShortcutLoadout != nil {
+				t.Errorf("feather handoff failed floor=%d id=%s", e.floor, r.nativeRouteID)
+				return
+			}
+			checkGiiruLoss(t, w, e, route.Destination.Encounter)
+			if r.training.known[residentFordeApproachKey].UnsafeLoadout != initial {
+				t.Error("lost feather build")
+			}
+			w.stepResidentSharedAssist(e)
+			e.char.HP = -1
+			e.noenemy = 0
+		} else {
+			pet.HP = 1
+			w.prepareAIResident(e)
+			if !r.returning || r.training.known[residentFordeApproachKey].UnsafeLoadout == nil {
+				t.Fatal("the forced trip to the clinic should store the original loadout")
+			}
 		}
 		w.travelAIResident(e)
 		w.warpTo(e, fishingVillage, 91, 90)
