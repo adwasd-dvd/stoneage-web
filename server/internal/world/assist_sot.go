@@ -73,10 +73,10 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
-	if b != 0 || next < 2 || next > 10 || e.floor != sotStops[0][next-1].floor {
+	if b != 0 || next < 2 || next > 12 || e.floor != sotStops[0][next-1].floor {
 		return ""
 	}
-	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk, 9: sotNinthWalk, 10: sotTenthWalk}[next]
+	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk, 9: sotNinthWalk, 10: sotTenthWalk, 11: sotEleventhWalk, 12: sotTwelfthWalk}[next]
 	road := w.importedAssistRoutes[id].program
 	if road == nil || road.Unavailable != "" {
 		return ""
