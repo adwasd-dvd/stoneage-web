@@ -2572,3 +2572,21 @@ test("bandit gate search distinguishes both first gate starts and missing stages
   assert.deepEqual(filterScriptCatalog(rows, "蓝色山脉", "任务", true), []);
   assert.deepEqual(filterScriptCatalog(rows, "强恩 白色之风", "任务", true), [rows[2]]);
 });
+
+test("SOT separates the current stone from optional walks and thief detours", () => {
+  for (const [line, walk, other] of [["C", "s2-3bb8e4bc7e27", "D"], ["D", "s2-43788513dec5", "C"]]) {
+    for (let step = -1; step <= 13; step++) {
+      const id = "quest:sot-" + line + "-" + step;
+      const rows = [walk, "s2-a9c9f7b8e829-p1910", "s2-d920df65e05f", id].map(x => ({
+        id: x, title: x, category: "任务", native: true, folder: "版本任务 › 1.82", reason: "请先到指定地图"
+      }));
+      const groups = taskChoices(rows);
+      const group = groups.find(g => g.title === "萨岛环岛 SOT-" + line);
+      assert.equal(group.target, "");
+      assert.deepEqual([...group.choices], [[id, "单段"], [walk, "带路"]]);
+      assert.equal(groups.find(g => g.title === "1.82 任务").choices.get(id), "单段");
+      assert.equal(groups.some(g => g.title.endsWith("SOT-" + other) && g.choices.has(id)), false);
+      assert.deepEqual(filterScriptCatalog(rows, "检查石 单段", "任务", true).map(e => e.id), [id]);
+    }
+  }
+});
