@@ -105,6 +105,7 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 				x, y = p.Anchor[0], p.Anchor[1]
 				w.Rules.EncounterRate = 0
 				if tc.resident {
+					w.RecordAIHistory = true
 					w.aiActors.adaptiveTraining = true
 					e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2000, x, y)
 
