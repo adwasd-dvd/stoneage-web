@@ -47,7 +47,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 			}
 			defer db.Close()
 			w := New(game, db, slog.Default(), 1)
-			// Drive both worlds synchronously so the old one cannot tick or
+			// Drive successive worlds synchronously so the old one cannot tick or
 			// save over the reloaded profile after the handoff.
 			defer close(w.saves)
 			testJiajiaFreight(t, w, tc.interruptAt, tc.stocked)
@@ -128,6 +128,34 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 		t.Errorf("the remote resident should choose the high-yield script and return to the fishing village: %+v", bid)
 		return
 	}
+	// Each handoff drains the previous world before reading the same database.
+	var reloaded []*World
+	defer func() {
+		for _, world := range reloaded {
+			if !world.Flush(5 * time.Second) {
+				t.Error("reloaded world saves did not finish")
+			}
+			close(world.saves)
+		}
+	}()
+	reload := func() {
+		t.Helper()
+		w.saveAIActor(e)
+		if !w.Flush(5 * time.Second) {
+			t.Fatal("freight state was not saved")
+		}
+		w = New(w.game, w.db, slog.Default(), 1)
+		reloaded = append(reloaded, w)
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		p = w.aiActors.profiles[aiCompanionProfiles]
+		e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if e == nil {
+			t.Fatal("cannot place reloaded actor")
+		}
+	}
 	reloads := 0
 	totals := map[int]int{}
 	for range 3000 {
@@ -145,27 +173,9 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 				return
 			}
 			if remaining == 1 {
-				w.saveAIActor(e)
-				if !w.Flush(5 * time.Second) {
-					t.Error("paid return was not saved")
-					return
-				}
 				old := e
-				w = New(w.game, w.db, slog.Default(), 1)
-				defer close(w.saves)
-				defer func() {
-					if !w.Flush(5 * time.Second) {
-						t.Error("reloaded world saves did not finish")
-					}
-				}()
-				w.now = func() time.Time { return now }
-				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-					t.Error(err)
-					return
-				}
-				p = w.aiActors.profiles[aiCompanionProfiles]
-				e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
-				if e == nil || p.resident.script != nil || p.resident.freightAccount != account ||
+				reload()
+				if p.resident.script != nil || p.resident.freightAccount != account ||
 					e.floor != old.floor || e.x != old.x || e.y != old.y || e.char.Gold != old.char.Gold ||
 					w.countItem(e, account.Cargo) != units {
 					t.Errorf("paid return changed after SQLite reload: %+v", p.resident.freightAccount)
@@ -210,11 +220,20 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt []int, stocked int) {
 		t.Errorf("restored %d paid shipments, expected interruptions at %v", reloads, interruptAt)
 	}
 	if reloads > 0 && interruptAt[reloads-1] == 1 {
-		// A late continuation after the final sale must not start a new trip.
-		if w.stepResidentJiajiaFreight(e) || p.resident.freightAccount != (residentFreightAccount{}) ||
-			w.countItem(e, jiajiaShuttleHome.cargo) != 0 || w.countItem(e, jiajiaShuttleAway.cargo) != 0 {
-			t.Errorf("final delivery left an active route or cargo: %+v", p.resident.freightAccount)
+		checkSettled := func(stage string) {
+			t.Helper()
+			if p.resident.freightAccount != (residentFreightAccount{}) || residentHasFreight(e) ||
+				e.char.Gold != initial+net-4000 || e.floor != jiajiaShuttleHome.floor {
+				t.Errorf("%s: floor %d, cash %d, account %+v", stage, e.floor, e.char.Gold, p.resident.freightAccount)
+			}
+			if w.stepResidentJiajiaFreight(e) || p.resident.freightAccount != (residentFreightAccount{}) ||
+				w.countItem(e, jiajiaShuttleHome.cargo) != 0 || w.countItem(e, jiajiaShuttleAway.cargo) != 0 {
+				t.Errorf("%s: late continuation left an active route or cargo: %+v", stage, p.resident.freightAccount)
+			}
 		}
+		checkSettled("after final sale")
+		reload()
+		checkSettled("after SQLite reload")
 	}
 	if stocked > 0 && w.countItem(e, 13043) != stocked-1 {
 		t.Error("the first flight did not consume the stocked group feather")
