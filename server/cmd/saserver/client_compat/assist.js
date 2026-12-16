@@ -444,7 +444,7 @@ export function petTransition(pet, pets, wanted) {
 // the list; so does a script with progress (a quest taken, a campaign partly
 // done), with why it is blocked and what it needs (#660).
 export function catalogListed(entry, showUnavailable) {
-  return (entry.native && forestryLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
+  return (entry.native && preparationLinks.has(entry.id)) || !entry.reason || !!entry.progress || !!entry.fillItems?.length || !!entry.startAnyway || !!showUnavailable;
 }
 
 function levelWarning(entry) {
@@ -526,15 +526,34 @@ const gardenLinks = new Map([
   ["quest:eden-white-radish", { target: "quest:eden-radish-trade", label: "查看园丁兑换条件" }],
 ]);
 
-// The permit can also be kept for Hero Island. Links only select a row.
-const forestryLinks = new Map([
-  ["quest:cedar-bracelet", { target: "quest:forestry-permit", label: "没证？查看采伐许可证办理条件" }],
-  ["quest:forestry-permit", { target: "quest:cedar-bracelet", label: "查看加加伐木换手环（会用掉许可证）" }],
+// These are choices, never a queue. Trading the permit prevents its use for Water.
+const permitSource = { target: "quest:forestry-permit", label: "查看采伐许可证办理条件" };
+const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
+const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
+const preparationLinks = new Map([
+  ["quest:hero-island-campaign", [permitSource, poleSource]],
+  ["quest:hero-water-stone", [permitSource, heroReturn]],
+  ["quest:hero-wind-stone", [poleSource, heroReturn]],
+  ["quest:cedar-bracelet", [permitSource]],
+  ["quest:forestry-permit", [
+    { target: "quest:hero-water-stone", label: "留证给英雄岛 · 查看涛之圣石" },
+    { target: "quest:cedar-bracelet", label: "查看加加伐木换手环（会用掉许可证）" },
+    heroReturn,
+  ]],
+  ["quest:hero-kamei-pole", [
+    { target: "quest:hero-wind-stone", label: "查看岚之圣石与加美训练" },
+    heroReturn,
+  ]],
+]);
+const preparationHints = new Map([
+  ["quest:forestry-permit", "从乌鲁力村找樵夫巴尔办起，到加加村交介绍信领证。涛之圣石要交 30 级迪欧和许可证，准备去英雄岛请留证。"],
+  ["quest:hero-kamei-pole", "白天带曼模竿和超级姆依到渔村（77,109）找钓竿专家。岚之圣石要交 33 级加美和仙人钓竿。"],
 ]);
 
 export function relatedScriptChoices(id, catalog, sixthRescue) {
-  const link = gardenLinks.get(id) ?? forestryLinks.get(id);
-  if (link && catalog.some(row => row.id === link.target && row.native)) return [link];
+  const garden = gardenLinks.get(id);
+  const choices = garden ? [garden] : preparationLinks.get(id);
+  if (choices) return choices.filter(link => catalog.some(row => row.id === link.target && row.native));
   const links = rebirthChoices(id, catalog);
   if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
       sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
@@ -2088,6 +2107,7 @@ export class FieldAssist {
       const lines = [scriptFolder(chosen).join(" › "), scriptAvailability(chosen).label, filtered, maps, chosen.progress, chosen.purpose, chosen.reason];
       const handoff = manualGateHint(chosen);
       if (handoff) lines.push(handoff);
+      if (chosen.native && preparationHints.has(chosen.id)) lines.push(preparationHints.get(chosen.id));
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);
