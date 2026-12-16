@@ -8,11 +8,12 @@ import (
 )
 
 func TestResidentLedgerPlannerSuppliesMissingFeatherAndContinuesScript(t *testing.T) {
-	t.Run("purchase", func(t *testing.T) { testPlannerFlight(t, false) })
-	t.Run("supplied_while_walking", func(t *testing.T) { testPlannerFlight(t, true) })
+	t.Run("purchase", func(t *testing.T) { testPlannerFlight(t, 0) })
+	t.Run("supplied_while_walking", func(t *testing.T) { testPlannerFlight(t, 3000) })
+	t.Run("wrong_feather_while_walking", func(t *testing.T) { testPlannerFlight(t, 2000) })
 }
 
-func testPlannerFlight(t *testing.T, suppliedWhileWalking bool) {
+func testPlannerFlight(t *testing.T, giftFloor int) {
 	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -132,7 +133,8 @@ func testPlannerFlight(t *testing.T, suppliedWhileWalking bool) {
 			fillersClosed = 0
 		}
 		wantDebit, wantBought := price, uint64(1)
-		if suppliedWhileWalking {
+		wantHome := 0
+		if giftFloor != 0 {
 			x, y := e.x, e.y
 			for range 120 {
 				step()
@@ -143,8 +145,20 @@ func testPlannerFlight(t *testing.T, suppliedWhileWalking bool) {
 			if (e.x == x && e.y == y) || r.sharedAssist == nil || e.char.Gold != gold || w.contractItemCount(e, missing) != 0 {
 				t.Fatal("expected movement before the purchase")
 			}
-			w.addItem(e.inv, w.newItem(awayDef))
-			wantDebit, wantBought = 0, 0
+			switch giftFloor {
+			case 3000:
+				w.addItem(e.inv, w.newItem(awayDef))
+				wantDebit, wantBought = 0, 0
+			case 2000:
+				// A fresh start would consume this feather again at pc 1.
+				w.addItem(e.inv, w.newItem(homeDef))
+				wantHome = 1
+				if w.contractItemCount(e, home) != 1 || w.contractItemCount(e, missing) != 0 {
+					t.Fatal("the gift should leave the original flight blocked")
+				}
+			default:
+				t.Fatalf("unexpected gift destination %d", giftFloor)
+			}
 		}
 		for range 120 {
 			if l.Resume != nil {
@@ -197,7 +211,7 @@ func testPlannerFlight(t *testing.T, suppliedWhileWalking bool) {
 			step()
 		}
 		if x := l.find(residentTierShort, key); x == nil || x.ID != entryID || x.Status != residentWorkActive ||
-			w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != 0 || e.char.Gold != gold-wantDebit ||
+			w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != wantHome || e.char.Gold != gold-wantDebit ||
 			stats.ResumeQueued != 1 || stats.Resumed != 1 || stats.ResumeFailed != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
 			t.Fatalf("expected correct spending, one consumption and one resume of the original entry: stats=%+v", stats)
 		}
