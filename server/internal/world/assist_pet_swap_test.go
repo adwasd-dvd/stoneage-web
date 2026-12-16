@@ -851,6 +851,7 @@ func TestAssistDefersFallenPetUntilTradeSettles(t *testing.T) {
 			t.Error("expected pending swap and unsettled gold after one confirmation")
 		}
 	})
+	client.take()
 	w.Trade(peerID, "ok", 0, 0)
 	w.Do(func() {
 		e, buyer := w.players[id], w.players[peerID]
@@ -858,11 +859,16 @@ func TestAssistDefersFallenPetUntilTradeSettles(t *testing.T) {
 		if e.trade != nil || buyer.trade != nil || e.char.Gold != 30 || buyer.char.Gold != 30 {
 			t.Errorf("expected completed trade, balances %d/%d", e.char.Gold, buyer.char.Gold)
 		}
-		if !w.tickAssistPetSwap(e) || w.tickAssistPetSwap(e) || e.pets.Battle != reserve ||
+		// A field recovery tick may already have swapped between Trade and Do.
+		w.tickAssistPetSwap(e)
+		if w.tickAssistPetSwap(e) || e.pets.Battle != reserve ||
 			e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
 			t.Errorf("after settlement: battle=%d ride=%d pending=%t last=%v", e.pets.Battle, e.pets.Ride, st.fallen != nil, st.last)
 		}
 	})
+	if got := strings.Count(fmtMsgs(client.take()), "换上"); got != 1 {
+		t.Errorf("got %d swap notices after settlement, want one", got)
+	}
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
 	}
