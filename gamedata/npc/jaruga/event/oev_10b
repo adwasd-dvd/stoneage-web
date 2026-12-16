@@ -13,7 +13,7 @@ TYPE:MESSAGE
 EVENT:LV>0&ITEM=2561
 NomalWindowMsg:\n正确答案！\n那我就在你的证明石上\n帮你盖上通过第十检查站的证明。\n来！还你！请继续加油。\n下一个检查站好像是在拉多拉的大洞窟喔！
 ItemFullMsg:咦？你的道具太多了\n而不能拿证明石耶....
-KeyWord:卡那
+KeyWord:卡娜
 DelItem:2561
 GetItem:2562
 EventEnd

@@ -121,7 +121,7 @@ func replayJOT(t *testing.T, branch string, ai bool) {
 		returns := []int{3, 4, 10, 12}
 		suffix, end := "", "ed1"
 		if branch == "B" {
-			answers = []string{"卡拉卡利", "在卡坦有梦德", "硬的枪", "美容师", "吉鲁岛", "吉萨拉奇", "布伊比", "卡鲁那", "卡达鲁卡斯", "卡那", "睡眠不足", "卡克尔"}
+			answers = []string{"卡拉卡利", "在卡坦有梦德", "硬的枪", "美容师", "吉鲁岛", "吉萨拉奇", "布伊比", "卡鲁那", "卡达鲁卡斯", "卡娜", "睡眠不足", "卡克尔"}
 			returns = []int{11, 12}
 			suffix, end = "b", "edb"
 		}
@@ -129,6 +129,10 @@ func replayJOT(t *testing.T, branch string, ai bool) {
 		w.now = func() time.Time { return now }
 		for i, word := range answers {
 			name := fmt.Sprintf("%d%s", i+1, suffix)
+			if name == "10b" && (!talk(name, "卡那") || w.countItem(e, 2561) != 1 || w.hasItem(e, 2562)) {
+				t.Error("obsolete B10 answer advanced")
+				return
+			}
 			if name == "4" && (!talk(name, "5000") || w.countItem(e, 2555) != 1 || w.hasItem(e, 2556)) {
 				t.Error("obsolete answer advanced")
 				return
