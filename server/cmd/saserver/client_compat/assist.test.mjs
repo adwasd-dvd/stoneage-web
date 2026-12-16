@@ -2249,3 +2249,48 @@ test("dark chain explains a pause before departure even when a level is missing"
   assert.match(prompts[0], /80 级.*\n启动后会先暂停/);
   assert.doesNotMatch(prompts[0], /可以先出发/);
 });
+
+test("goal checks time out without losing the selection or authorizing a late route", (t) => {
+  const prompts = withConfirm(t, () => true);
+  for (const kind of ["catalog", "start", "return_hub"]) {
+    const { assist } = harness();
+    const target = { id: "goal", title: "去洞口", reason: "起点不符", gaps: [{ kind }] };
+    const calls = [];
+    Object.assign(assist, { catalog: [{ id:"first" }, target], catalogID: target.id,
+      catalogSelect: { value: target.id }, page: "script", message: {} });
+    assist.host.requestCatalog = () => calls.push("catalog");
+    assist.host.planScripts = req => calls.push(req.action);
+    const request = () => kind === "catalog" ? assist.checkTarget(target) : assist.prepareTarget(target);
+    const pending = () => assist.checkingTarget || assist.preparingRoute;
+    const late = () => assist.reportPlan(kind === "return_hub"
+      ? { parts:["goal"], preview:{ id:"hub-1", steps:["回村"], goldBudget:7500 } }
+      : { parts:["first","goal"], preview:{ id:"approved" } });
+    request();
+    pending().until = -1;
+    assist.tick(100);
+    assert.match(assist.message.textContent, /超时.*运行/);
+    assert.ok(!pending());
+    assert.equal(assist.catalogID, target.id);
+    if (kind !== "catalog") late();
+    request();
+    assert.ok(pending());
+    assert.deepEqual(calls, Array(2).fill(({catalog:"catalog", start:"prepare", return_hub:"hub"})[kind]));
+    pending().until = -1;
+    if (kind !== "catalog") late();
+    else assist.tick(101);
+    assert.match(assist.message.textContent, /超时.*运行/);
+    request();
+    assist.message.textContent = "别的提示";
+    pending().until = -1;
+    assist.tick(102);
+    assert.equal(assist.message.textContent, "别的提示");
+    if (kind !== "catalog") {
+      request();
+      assist.expirePreparation(true);
+      assert.match(assist.message.textContent, /目录已刷新.*运行/);
+      late();
+      assert.ok(!pending());
+    }
+  }
+  assert.equal(prompts.length, 0);
+});
