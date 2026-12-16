@@ -20,9 +20,12 @@ func sotDWalkAllowed(e *entity, id string) bool {
 	return b == 1 && (id == sotDFirst && n == 1 || id == sotDSecond && n == 2)
 }
 
-func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
+func (w *World) sotHotelExitReady() bool {
 	exit, ok := w.game.WarpAt(1300, 23, 61)
-	if !ok || exit.Free != "" || exit.ToFloor != 100 || exit.ToX != 621 || exit.ToY != 192 {
+	return ok && exit.Free == "" && exit.ToFloor == 100 && exit.ToX == 621 && exit.ToY == 192
+}
+func (w *World) stepSOTHotelExit(e *entity, t *playerAssistTask) {
+	if !w.sotHotelExitReady() {
 		w.finishPlayerAssistTask(e, "stopped", "霍特尔村出口变化，请手动核对")
 		return
 	}

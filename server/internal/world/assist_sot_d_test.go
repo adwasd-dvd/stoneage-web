@@ -27,14 +27,14 @@ func TestSOTDCrossing(t *testing.T) {
 					w.Enter(c, cl)
 				}
 				w.Do(func() {
-					if _, err := w.LoadAIResidentScripts(path); err != nil {
-						t.Error(err)
-						return
-					}
 					e := w.players[id]
 					if ai {
 						e = arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 33, y: 57})
 						w.addItem(e.inv, w.newItem(g.Items[2575]))
+					}
+					if _, err := w.LoadAIResidentScripts(path); err != nil {
+						t.Error(err)
+						return
 					}
 					if ai || fly {
 						w.addItem(e.inv, w.newItem(g.Items[13052]))
@@ -199,5 +199,69 @@ func TestSOTDCrossing(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSOTDFlightReconnect(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "sotreturn", 100, 726, 500)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, n := range []int{2576, 13052, 13052} {
+			w.addItem(e.inv, w.newItem(g.Items[n]))
+		}
+		w.itemsChanged(e)
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotPrefix + "D-2", ConfirmItems: []int{2576, 13052}})
+		if task == nil {
+			t.Errorf("flight %+v", res)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "running" || e.floor != 1300 || countItem(e, 13052) != 1 || countItem(e, 2576) != 1 {
+			t.Error("group flight")
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("flight failed")
+	}
+	<-w.Leave(id, cl)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	flushSaves(w)
+	w.Do(func() {
+		e := w.players[id]
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || cp.Program != sotPrefix+"D-2" || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{2576}) {
+			t.Error("stale flight checkpoint")
+			return
+		}
+		w.resumeAssistCheckpoint(e)
+		task := e.assistTask
+		if task == nil {
+			t.Error("no resumed task")
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		w.Rules.EncounterRate = 0
+		for i := 0; i < 450 && task.state == "running"; i++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, task)
+		}
+		if task.state != "done" || countItem(e, 13052) != 1 || countItem(e, 2577) != 1 || countItem(e, 2576) != 0 {
+			t.Errorf("resumed %+v", task.result())
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
 	}
 }

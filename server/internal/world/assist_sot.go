@@ -201,6 +201,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		w.stepSOTThief(e, t)
 		return
 	}
+	if b == 1 && next == 2 && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+		w.finishPlayerAssistTask(e, "stopped", "第二站的羽毛或检查石已变，请重新确认")
+		return
+	}
 	if b == 1 && next == 2 && e.floor == 1300 {
 		w.stepSOTHotelExit(e, t)
 		return
@@ -327,6 +331,9 @@ var sotFlights = map[[2]int]struct {
 func (w *World) sotFlightSlot(e *entity, b, next int) int {
 	f, ok := sotFlights[[2]int{b, next}]
 	if !ok {
+		return -1
+	}
+	if b == 1 && !w.sotHotelExitReady() {
 		return -1
 	}
 	from := sotStops[b][next-1]

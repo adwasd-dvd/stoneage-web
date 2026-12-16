@@ -312,6 +312,10 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run == nil {
 		return false
 	}
+	if !sotDWalkAllowed(e, run.entryID) {
+		w.finishResidentScript(e, sotDStoneHint, false)
+		return false
+	}
 	if req := run.recruitment; req != nil {
 		if w.residentRecruitments[e] == req {
 			return true
