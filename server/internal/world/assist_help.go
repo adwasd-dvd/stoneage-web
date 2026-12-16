@@ -143,8 +143,9 @@ const (
 )
 
 type assistHelpState struct {
-	denial     assistHelpDenial
-	unresolved *ScriptHelpStats // survives a failed fill or another pause until handback
+	countedWait bool // per pause, independent of the planner patience deadline
+	denial      assistHelpDenial
+	unresolved  *ScriptHelpStats // survives a failed fill or another pause until handback
 
 	progress        *assistHelpRequest
 	pauseID         string
@@ -159,6 +160,7 @@ type assistHelpState struct {
 func (s *assistHelpState) clearPause() {
 	s.pauseID, s.request, s.progress = "", nil, nil
 	s.denial = assistHelpNone
+	s.countedWait = false
 }
 
 func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHelpCheckpoint {

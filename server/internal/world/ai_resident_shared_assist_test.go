@@ -181,6 +181,12 @@ func TestResidentPlanKeepsSharedAssistWhileSuppliesLast(t *testing.T) {
 		if !w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp.Routing != (scriptHelpRouting{SharedWaits: 1}) {
 			t.Errorf("repeated wait counted: %+v", w.aiActors.scriptHelp)
 		}
+		// The executor resumes and pauses again before the resident polls it.
+		w.resumePlayerAssistTask(e, run.task, "recovered")
+		w.pausePlayerAssistUntil(e, assistReasonPlayerHP, "low HP", assistResumeCondition{encounterHP: 80})
+		if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp.Routing != (scriptHelpRouting{SharedWaits: 2}) {
+			t.Errorf("second pause was lost or counted twice: %+v", w.aiActors.scriptHelp)
+		}
 		if n := residentHistoryCount(p, program.Title); n != 0 {
 			t.Errorf("history written while the task still runs: %d", n)
 		}

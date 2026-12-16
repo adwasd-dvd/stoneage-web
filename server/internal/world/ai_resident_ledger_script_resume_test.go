@@ -130,6 +130,9 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	if item == nil {
 		t.Fatal("the second feather was missing before the interruption")
 	}
+	wantRouting := w.aiActors.scriptHelp.Routing
+	wantRouting.InterpreterRetries += residentScriptRetries - 1
+	wantRouting.InterpreterItemHandbacks++
 	e.inv[slot] = nil
 	gold := e.char.Gold
 	step()
@@ -137,9 +140,6 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 		t.Fatal("the interpreter did not stop on the missing feather")
 	}
 	interrupted := r.script
-	wantRouting := w.aiActors.scriptHelp.Routing
-	wantRouting.InterpreterRetries += residentScriptRetries - 1
-	wantRouting.InterpreterItemHandbacks++
 	for range 30 {
 		if r.script == nil {
 			break
