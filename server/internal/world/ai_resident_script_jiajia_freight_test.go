@@ -25,6 +25,7 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 		{"existing group feather and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 1},
 		{"stacked group feathers and interrupted script", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 4, 2},
 		{"stacked group feathers and interrupted return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 3, 2},
+		{"stacked group feathers and interrupted final return", os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA"), 1, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := os.Getenv("STONEAGE_TEST_DATA")
@@ -171,6 +172,13 @@ func testJiajiaFreight(t *testing.T, w *World, interruptAt int, stocked int) {
 		}
 		if remaining > p.resident.freightAccount.ShuttleLegs {
 			totals[e.floor]++
+		}
+	}
+	if interruptAt == 1 {
+		// A late continuation after the final sale must not start a new trip.
+		if w.stepResidentJiajiaFreight(e) || p.resident.freightAccount != (residentFreightAccount{}) ||
+			w.countItem(e, jiajiaShuttleHome.cargo) != 0 || w.countItem(e, jiajiaShuttleAway.cargo) != 0 {
+			t.Errorf("final delivery left an active route or cargo: %+v", p.resident.freightAccount)
 		}
 	}
 	if stocked > 0 && w.countItem(e, 13043) != stocked-1 {
