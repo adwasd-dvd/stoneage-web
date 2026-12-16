@@ -255,7 +255,7 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		}
 		w.restGuardianOffering(e)
 		// Guard orders are unreliable below the battle loyalty threshold.
-		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < 80 {
+		if pet := w.petAt(e, e.pets.Battle); pet != nil && w.petLoyalty(e, pet) < guardianGuardLoyalty {
 			return false
 		}
 		e.aiActor.goal = guardianHuntGoal
@@ -295,6 +295,10 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 	}
 	return w.executeResidentActivity(e, plan, step)
 }
+
+// battle.loyalCheck only cancels a disobeyed Guard at 40 or above.
+// Below that it can substitute a random skill or attack.
+const guardianGuardLoyalty = 40
 
 const guardianHuntGoal = "寻找本次转生守护兽"
 

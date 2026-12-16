@@ -1223,7 +1223,7 @@ func (w *World) aiBattleCommands(e *entity) {
 		// Never clear escorts with ordinary attacks. Both a player's combo
 		// and a queued pet hit can retarget the wanted guardian.
 		pet := ft.b.F[ft.slot+5]
-		if guardian >= 0 && (pet.Alive() && pet.Loyalty < 80 || deferOptionalCapture || backup != guardian ||
+		if guardian >= 0 && (pet.Alive() && pet.Loyalty < guardianGuardLoyalty || deferOptionalCapture || backup != guardian ||
 			enemies > 1 && battle.CaptureRate(player, ft.b.F[guardian]) < 8) {
 			escapeTravel = true
 		}

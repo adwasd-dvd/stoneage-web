@@ -121,14 +121,17 @@ func TestResidentGuardianEncounter(t *testing.T) {
 				}
 				f.HP = 1
 				partner := ft.b.F[ft.slot+5]
-				partner.Loyalty = 50
+				partner.Loyalty = 39
 				ft.cmd, ft.petCmd = nil, nil
 				w.aiBattleCommands(e)
 				if ft.cmd == nil || ft.cmd.Kind != battle.Escape {
 					t.Error("unreliable pet allowed capture")
 					return
 				}
-				partner.Loyalty = 90
+				partner.Loyalty = 40
+				if floor >= 32008 {
+					partner.Loyalty = 70
+				}
 				ft.cmd, ft.petCmd = nil, nil
 				w.aiBattleCommands(e)
 				if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != f.Slot || ft.cmd.CaptureOnly != f || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
