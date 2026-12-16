@@ -15,6 +15,7 @@ const playerQuestPrefix = "quest:"
 
 type playerAssistTask struct {
 	radishPicked            bool
+	haro                    haroPhase
 	jot                     *jotRun
 	lastProtection          bool
 	experienceScript        *experienceScript
@@ -374,14 +375,15 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		care = careScriptKind(command.ID)
 		experience = w.experienceScriptByID(command.ID)
 	}
+	haro := planned == nil && command.ID == haroID
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
 	radish := planned == nil && command.ID == radishID
-	if !radish && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	if !haro && !radish && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot || radish, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || jot || haro || radish, training)}
 	if radish {
 		task.plan = activities.Plan{ID: "eden-white-radish", Title: radishTitle, EscapeWild: true, Solo: true}
 		if mode == assistRadishReturn {
@@ -392,6 +394,23 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		} else if reason := w.radishGap(e); reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
 		}
+	}
+	if haro {
+		a, phase := w.haroEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !w.haroReady(phase) {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "请检查草药任务数据")
+		}
+		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认香草及返程羽毛消耗")
+		}
+		if a.GoldBudget > 0 && (!command.ConfirmTicket || !command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
+			return nil, task.rejectStart(e, assistReasonBudget, "请确认购买羽毛的费用")
+		}
+		task.plan = activities.Plan{ID: "haro-herb", Title: a.Title, Event: 1, EscapeWild: true, Solo: true}
+		task.haro, task.goldRemaining = phase, a.GoldBudget
 	}
 	if jot {
 		a, r := w.jotEntry(e)
@@ -580,9 +599,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	e.assist.stopStationary()
 	task.start = command
 	// Only a successful start supersedes an unanswered same-task offer.
-	if radish && e.aiActor == nil {
-		e.supersededLoginProgram = radishID
-		if e.assistOffer != nil && e.assistOffer.Program == radishID {
+	if (radish || haro) && e.aiActor == nil {
+		e.supersededLoginProgram = command.ID
+		if e.assistOffer != nil && e.assistOffer.Program == command.ID {
 			w.discardAssistCheckpoint(e)
 		}
 	}
@@ -806,7 +825,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		task.transitVehicle = nil
 	}
-	if task.start.ID != radishID && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.haro == 0 && task.start.ID != radishID && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -816,6 +835,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	}
 	if task.start.ID == radishID {
 		w.stepRadish(e, task)
+		return
+	}
+	if task.haro != 0 {
+		w.stepHaro(e, task)
 		return
 	}
 	if task.jot != nil {
@@ -1235,10 +1258,7 @@ func samePlayerAssistRoute(a, b activities.Route) bool {
 		a.FallbackCheckpoints == b.FallbackCheckpoints && slices.Equal(a.Checkpoints, b.Checkpoints)
 }
 
-func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
-	task.answering = true
-	result := e.captureResidentNPC()
-	defer func() { task.answering = false; e.residentNPC = nil }()
+func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activities.Step, npc *entity, result *residentNPCResult) {
 	w.face(e, npc)
 	if step.Target.Action == "gate" && step.Target.Keyword != "" {
 		w.warpmanTalk(e, npc, step.Target.Keyword)
@@ -1256,6 +1276,13 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 			break
 		}
 	}
+}
+
+func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
+	task.answering = true
+	result := e.captureResidentNPC()
+	defer func() { task.answering = false; e.residentNPC = nil }()
+	w.runAssistDialogue(e, task, step, npc, result)
 	w.continueHeroRuuTrainingAfterRecruitment(e, task.plan, step)
 	next, ok := w.nativeActivityStep(e, task.plan)
 	progressed := e.fight != nil || w.nativeActivityComplete(e, task.plan) || ok && (next.Task != step.Task || !samePlayerAssistRoute(next.Target, step.Target))

@@ -2501,3 +2501,19 @@ test("prepare shows both transfer legs and never reuses a failed confirmation", 
   assert.equal(assist.pendingParts, null);
   assert.equal(assist.message.textContent, "中转方案已变化");
 });
+
+test("Haro herb delivery is a 1.82 goal separate from the summit walk", () => {
+  const id = "quest:haro-herb", walk = "s2-f3bc5f1b10cd";
+  const groups = taskChoices([id, walk].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" })));
+  const herb = groups.find(g => g.title === "塔姆塔姆的草药");
+  assert.equal(herb.target, id);
+  assert.equal(herb.choices.get(walk), "带路");
+  assert.equal(groups.find(g => g.title === "1.82 任务").choices.get(id), "目标");
+  const panel = { render() {}, show() {} };
+  const report = state => FieldAssist.prototype.reportTask.call(panel, { id, state });
+  report("checkpoint");
+  report("stopped");
+  assert.equal(panel.checkpointOffer.id, id);
+  report("running");
+  assert.equal(panel.checkpointOffer, null);
+});

@@ -52,6 +52,13 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		} else if w.hasItem(e, gardenerShovel) {
 			step = 2
 		}
+	case task.haro != 0:
+		entry, phase := w.haroEntry(e)
+		if phase != task.haro || entry.GoldBudget > task.goldRemaining {
+			return nil
+		}
+		step, stepTitle = int(phase), task.detail
+		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.jot != nil:
 		// The player authorized the sequence of stones, not just the first ID.
 		// Narrow the saved confirmation to the held stone and remaining flights.
@@ -269,6 +276,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			mode = assistRadishReturn
 		}
 		task, outcome = w.startAssistDestinationAt(e, cp.Assist.Command, nil, nil, mode)
+	} else if cp.Program == haroID || cp.Assist.Command.ID == haroID {
+		phase, _ := w.haroProgress(e)
+		if cp.Program != cp.Assist.Command.ID || phase == 0 || cp.Step != int(phase) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "草药任务或持有物已改变，请重新确认"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == jotA || cp.Program == jotB {
 		// No proof and the signup stone share a material prompt. Never let
 		// loss of the stone turn a saved trip into another signup.
