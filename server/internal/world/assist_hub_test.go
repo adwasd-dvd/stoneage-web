@@ -198,6 +198,8 @@ func TestShinkuHub(t *testing.T) {
 	}
 	w.Do(func() {
 		e := w.players[id]
+		now := w.now()
+		w.now = func() time.Time { return now }
 		for range 5 {
 			now = now.Add(time.Second)
 			w.tickPlayerAssistTasks()
