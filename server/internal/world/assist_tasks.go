@@ -401,7 +401,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == mengID || command.ID == mineID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -462,7 +462,21 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
 	}
-	if gems && command.ID == mengID {
+	if gems && command.ID == antelopeID {
+		a, trip := w.antelopePlan(e)
+		if a.Reason != "" || trip == nil {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认原镜、真实之眼和羽毛")
+		}
+		if command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget || a.GoldBudget > 0 && !command.ConfirmGold {
+			return nil, task.rejectStart(e, assistReasonBudget, "请核对黄金羚羊羽毛费用")
+		}
+		task.gems = trip
+		task.goldRemaining = a.GoldBudget
+		task.plan = activities.Plan{ID: "golden-antelope", Title: a.Title, Solo: true, EscapeWild: true}
+	} else if gems && command.ID == mengID {
 		a, m := w.mengPlan(e)
 		if a.Reason != "" || m == nil {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
@@ -1090,6 +1104,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		return
 	}
 	if task.gems != nil {
+		if task.start.ID == antelopeID {
+			w.stepAntelope(e, task)
+			return
+		}
 		if d := dragonChoice(task.start.ID); d != nil {
 			w.stepDragon(e, task, d)
 		} else {

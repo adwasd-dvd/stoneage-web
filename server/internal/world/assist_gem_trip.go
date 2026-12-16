@@ -31,10 +31,11 @@ type gemLeg struct {
 	feather int
 }
 type gemTrip struct {
-	held      [5]bool
-	legs      []gemLeg
-	scholar   int
-	attempted bool
+	antelopeState string
+	held          [5]bool
+	legs          []gemLeg
+	scholar       int
+	attempted     bool
 }
 
 func gemReserved(id int) bool { return id >= 2760 && id <= 2764 }
@@ -145,6 +146,7 @@ func (w *World) gemRoad(id string) []gemLeg {
 		}
 		add(id, "去愿藏桥", 100, points)
 	} else {
+		antelopeWalkPoints(add)
 		mengWalkPoints(add)
 		gemWalkPoints(add)
 		dragonWalkPoints(add)
