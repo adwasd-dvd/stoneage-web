@@ -106,6 +106,7 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 	}
 	budget, slots := w.residentDiscretionaryGold(e), w.freeBagSlots(e)
 	homeCost, firstCost := homeFeather.price, foreignFeather.price
+	headroom := maxGold(e.char.Trans) - 1 - e.char.Gold
 	if w.residentFreightFeatherSlot(e, home) >= 0 {
 		budget, slots = budget+homeCost, slots+1
 		homeFeather = shopGood{}
@@ -117,6 +118,9 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 	} else if residentFreightFeatherItemSlot(e, foreignFeather.def.ID) >= 0 {
 		// Count the prepaid first flight at the same price as a new one.
 		// It occupies one of the two slots already reserved by the planner.
+		// Leave room for the saved purchase before the last restock:
+		// cargo capacity is checked before buying the next local feather.
+		headroom -= firstCost
 		budget, slots = budget+firstCost, slots+1
 		foreignFeather = shopGood{}
 	}
@@ -127,7 +131,7 @@ func (w *World) residentFreightShuttlePlan(e *entity, home, away *residentFreigh
 		road = 0 // This route crosses islands and uses both villages' feather stores.
 	}
 	plan := planResidentFreightShuttle(
-		budget, slots, maxGold(e.char.Trans)-1-e.char.Gold,
+		budget, slots, headroom,
 		firstCost, road,
 		residentFreightShuttleLeg{outgoing.price, outMargin, homeCost},
 		residentFreightShuttleLeg{incoming.price, inMargin, awayFeather.price},

@@ -87,7 +87,11 @@ func testJiajiaFreight(t *testing.T, w *World, interrupted, stocked bool) {
 		// A previous trip already paid for the first flight. Keep exactly
 		// the cash needed for the remaining purchases and deposits.
 		e.inv[data.ItemSlots-1] = &Item{ID: 13043}
-		e.char.Gold -= 7500
+		e.char.Gold = maxGold(e.char.Trans) - 1 - 9720
+		if capped, _, _ := w.residentFreightShuttlePlan(e, &jiajiaShuttleHome, &jiajiaShuttleAway); capped.legs != 0 {
+			t.Errorf("prepaid flight would exceed the cash limit: %+v", capped)
+		}
+		e.char.Gold = initial - 7500
 	}
 	plan, travel := w.residentJiajiaFreightReady(e)
 	if plan != (residentFreightShuttle{legs: 4, units: 43, net: 9720}) || travel != 120 {
