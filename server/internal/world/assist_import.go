@@ -11,6 +11,7 @@ import (
 
 type reviewedAssistImport struct {
 	id                 string
+	legacyPosition     string
 	level, targetFloor int
 	encounter, ticket  int
 	ticketFloor        int
@@ -45,6 +46,14 @@ var reviewedAssistImports = []reviewedAssistImport{
 	{id: "assa-e341525a2d93", level: 1, targetFloor: 3100, featherLanding: &activities.Point{81, 70}},
 	{id: "assa-be5b269fdd24", level: 1, targetFloor: 3300, featherLanding: &activities.Point{69, 51}},
 	{id: "assa-46cdd356c515", level: 1, targetFloor: 4000, featherLanding: &activities.Point{66, 55}},
+	{id: "assa-1d470e284715", legacyPosition: "11", level: 1, targetFloor: 3400, featherLanding: &activities.Point{63, 48}},
+	{id: "assa-300c71770c6d", legacyPosition: "2", level: 1, targetFloor: 1100, featherLanding: &activities.Point{48, 91}},
+	{id: "assa-58506317abd9", legacyPosition: "12", level: 1, targetFloor: 5000, featherLanding: &activities.Point{45, 53}},
+	{id: "assa-6a988a8ca6be", legacyPosition: "5", level: 1, targetFloor: 1000, featherLanding: &activities.Point{92, 99}},
+	{id: "assa-5a928d8f0162", legacyPosition: "4", level: 1, targetFloor: 1300, featherLanding: &activities.Point{27, 23}},
+	{id: "assa-eb08a6f71962", legacyPosition: "9", level: 1, targetFloor: 3300, featherLanding: &activities.Point{69, 51}},
+	{id: "assa-ab7daf9bc9ff", legacyPosition: "7", level: 1, targetFloor: 3000, featherLanding: &activities.Point{94, 97}},
+	{id: "assa-67e5eaada633", legacyPosition: "5", level: 1, targetFloor: 1000, featherLanding: &activities.Point{92, 99}},
 }
 
 func (w *World) loadImportedAssistRoutes(programs []*activities.Script) {
@@ -177,12 +186,7 @@ func (w *World) importFeatherDeparture(program *activities.Script, code [][]stri
 	}
 	// These imported scripts select the merchant through fixed dialogue rows.
 	// Match that reviewed pattern, then use the server's current native offer.
-	prefix := [][]string{
-		{"label", "s"}, {"log", "1"}, {"delay", "1000"}, {"waitmap", "2000", "3", "s"}, {"delay", "500"},
-		{"walkpos", "64", "58"}, {"walkpos", "60", "58"}, {"walkpos", "60", "63"}, {"walkpos", "64", "63"},
-		{"walkpos", "67", "63"}, {"w", "67", "63", "A"}, {"waitdlg", "巫女", "1", "s"}, {"button", "1"}, {"delay", "500"},
-		{"buy", wanted, "1"}, {"waititem", "?", wanted, "3", "-1"}, {"useitem", wanted},
-	}
+	prefix := featherPurchaseSteps(wanted)
 	if len(code) <= len(prefix) || !slices.EqualFunc(code[:len(prefix)], prefix, slices.Equal[[]string]) {
 		return nil, false
 	}
@@ -202,4 +206,59 @@ func (w *World) importFeatherDeparture(program *activities.Script, code [][]stri
 func validAssistTicket(def *data.ItemDef, floor int) bool {
 	fields := strings.Fields(def.Argument)
 	return def.Field != 1 && def.UseFunc == "ITEM_useWarp" && len(fields) >= 4 && scriptNumber(fields[1]) == floor
+}
+
+func featherPurchaseSteps(wanted string) [][]string {
+	return [][]string{
+		{"label", "s"}, {"log", "1"}, {"delay", "1000"}, {"waitmap", "2000", "3", "s"}, {"delay", "500"},
+		{"walkpos", "64", "58"}, {"walkpos", "60", "58"}, {"walkpos", "60", "63"}, {"walkpos", "64", "63"},
+		{"walkpos", "67", "63"}, {"w", "67", "63", "A"}, {"waitdlg", "巫女", "1", "s"}, {"button", "1"}, {"delay", "500"},
+		{"buy", wanted, "1"}, {"waititem", "?", wanted, "3", "-1"}, {"useitem", wanted},
+	}
+}
+
+// Only rewrite the reviewed direct flights, keeping every instruction offset.
+// A number in an unrelated quest may describe a completely different shop.
+func normalizeLegacyFlight(p *activities.Script) {
+	if p.Floor != fishingVillage || p.Anchor != (activities.Point{64, 58}) || p.Category != "任务" || p.StartFeather != 0 || p.StartItem != "" || p.Unavailable != "" || p.Composite() || p.Goal != nil || len(p.RequiredItems) != 0 {
+		return
+	}
+	for _, spec := range reviewedAssistImports {
+		if spec.legacyPosition == "" || spec.id != p.ID {
+			continue
+		}
+		wanted := fmt.Sprintf("feather:%d", spec.targetFloor)
+		fixed := featherPurchaseSteps(wanted)
+		old := slices.Clone(fixed)
+		old[14] = []string{"buy", spec.legacyPosition, "1"}
+		wait := "3"
+		if spec.targetFloor == 1300 {
+			wait = "2"
+		}
+		old[15] = []string{"waititem", "?", "精灵的羽毛", wait, "-1"}
+		old[16] = []string{"useitem", "精灵的羽毛"}
+		if spec.targetFloor != 3400 {
+			old = append(old, []string{"waitmap", fmt.Sprint(spec.targetFloor), "3", "s"})
+		}
+		old = append(old, []string{"end"})
+		var indexes []int
+		for i, line := range p.Code {
+			if len(line) == 0 {
+				continue
+			}
+			if len(indexes) >= len(old) || !slices.Equal(line, old[len(indexes)]) {
+				return
+			}
+			indexes = append(indexes, i)
+		}
+		if len(indexes) != len(old) {
+			return
+		}
+		for i := 14; i <= 16; i++ {
+			p.Code[indexes[i]] = fixed[i]
+		}
+		p.Category = "交通"
+		p.StartFeather = spec.targetFloor
+		return
+	}
 }
