@@ -3235,6 +3235,84 @@ test("Goaya mail confirms only remaining deliveries and leaves the pet goal inde
   assert.equal(panel.checkpointOffer, null);
 });
 
+function catalogChecks(t, assist, row) {
+  const id = row.id;
+  const oldDocument = globalThis.document;
+  globalThis.document = { createElement: () => ({ setAttribute() {} }) };
+  t.after(() => { if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument; });
+  const picker = () => ({ value: "", replaceChildren() {}, append() {} });
+  Object.assign(assist, { catalog: [row], catalogID: id, catalogSelect: { value: id }, panel: { hidden: false },
+    page: "script", message: {}, taskPicker: picker(), catalogCategory: picker(), updateFolders() {}, renderCatalog() {} });
+  const checks = [];
+  assist.host.requestCatalog = seq => checks.push(seq);
+  return checks;
+}
+
+test("refresh hand-ins on submit and authorize only the selected stage once", t => {
+  const { assist } = harness();
+  const row = { id: "quest:goaya-mail", title: "哥亚山送信", native: true,
+    materialIDs: [2425, 2424, 2426], materials: ["乌力斯凯的信、月光花", "乌力美的信"] };
+  const reply = { ...row, materialIDs: [2426], materials: ["乌力美的信"] };
+  const checks = catalogChecks(t, assist, row);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assist.submitNative(row);
+  assist.submitNative(row);
+  assert.equal(checks.length, 2);
+  assist.setCatalog([row], [], checks[0]);
+  assist.setCatalog([row]);
+  assert.equal(prompts.length, 0);
+  assist.setCatalog([reply], [], checks[1]);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /乌力美的信/);
+  assert.doesNotMatch(prompts[0], /月光花/);
+  assert.equal(sent.length, 0);
+
+  accept = true;
+  assist.submitNative(reply);
+  assist.catalogSelect.options = [{ value: row.id }];
+  assist.describeCatalog = () => {};
+  assist.selectCatalogScript("");
+  assist.selectCatalogScript(row.id);
+  assist.setCatalog([row], [], checks[2]);
+  assert.equal(prompts.length, 1);
+  assert.equal(sent.length, 0);
+  assist.submitNative(reply);
+  assist.setCatalog([row], [], checks[3]);
+  assist.setCatalog([row], [], checks[3]);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /月光花/);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].confirmItems, [2425, 2424, 2426]);
+});
+
+test("a refreshed reply-only hand-in sends only the remaining letter", t => {
+  const { assist } = harness();
+  const row = { id: "quest:goaya-mail", native: true, materialIDs: [2425, 2424, 2426] };
+  const checks = catalogChecks(t, assist, row);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => true);
+  assist.submitNative(row);
+  assist.setCatalog([{ ...row, materialIDs: [2426] }], [], checks[0]);
+  assert.equal(prompts.length, 1);
+  assert.deepEqual(sent.map(c => c.confirmItems), [[2426]]);
+});
+
+test("supply orders still use their own spending prompt", t => {
+  const { assist } = harness();
+  assist.host.requestCatalog = () => assert.fail("unexpected hand-in check");
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => false);
+  assist.submitNative({ id: "native-village-supply", native: true, materialIDs: [12093], materials: ["红萝卜"], goldBudget: 25 });
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /25/);
+  assert.equal(sent.length, 0);
+});
+
 test("the zoo gardener exchange is optional and requires both ingredients", t => {
   const id = "quest:eden-radish-trade";
   const row = { id, native: true, title: "动物园 · 找园丁换上等白萝卜", category: "任务", folder: "版本任务 › 3.0 › 动物园任务",
@@ -3256,14 +3334,7 @@ test("the zoo gardener exchange is optional and requires both ingredients", t =>
   const warnings = [];
   globalThis.alert = text => warnings.push(text);
   t.after(() => { globalThis.alert = old; });
-  const oldDocument = globalThis.document;
-  globalThis.document = { createElement: () => ({ setAttribute() {} }) };
-  t.after(() => { if (oldDocument === undefined) delete globalThis.document; else globalThis.document = oldDocument; });
-  const picker = () => ({ value: "", replaceChildren() {}, append() {} });
-  Object.assign(assist, { catalog: [row], catalogID: id, catalogSelect: { value: id }, panel: { hidden: false },
-    page: "script", message: {}, taskPicker: picker(), catalogCategory: picker(), updateFolders() {}, renderCatalog() {} });
-  const checks = [];
-  assist.host.requestCatalog = seq => checks.push(seq);
+  const checks = catalogChecks(t, assist, row);
   assist.submitNative(row);
   assert.equal(checks.length, 1);
   assist.setCatalog([row]);

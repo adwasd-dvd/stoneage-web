@@ -42,6 +42,33 @@ func TestResidentFreightDoorWindow(t *testing.T) {
 					return
 				}
 				if mode == "village" || mode == "outskirts" {
+					// Morning starts at SA hour 701. The pickup deadline is exclusive.
+					const openingSecond = (701*saDay + 1023) / 1024
+					opening := time.Unix(saEra+openingSecond, 0)
+					now = opening.Add(-residentFreightPickupWindow)
+					if w.residentFreightScriptReady(e) {
+						t.Error("offered pickup when the door opens exactly at expiry")
+					}
+					gold, floor, x, y := e.char.Gold, e.floor, e.x, e.y
+					if acted, reason := w.tryResidentFreightPickup(e, true); acted || reason != "揽货时限内货站不会开门" || e.char.Gold != gold || e.floor != floor || e.x != x || e.y != y {
+						t.Errorf("pickup at expiry: acted=%v reason=%q", acted, reason)
+					}
+					now = now.Add(time.Nanosecond)
+					if !w.residentFreightScriptReady(e) {
+						t.Error("rejected pickup when the door opens just before expiry")
+					}
+					// A pending pickup keeps its original deadline even on a later tick.
+					r.script = &residentScriptRun{entryID: residentFreightScript.ID, entryAt: now.Add(-time.Nanosecond)}
+					now = now.Add(time.Minute)
+					if acted, reason := w.tryResidentFreightPickup(e, true); acted || reason != "揽货时限内货站不会开门" || e.char.Gold != gold || e.floor != floor || e.x != x || e.y != y {
+						t.Errorf("delayed pickup extended original window: acted=%v reason=%q", acted, reason)
+					}
+					r.script.entryAt = r.script.entryAt.Add(time.Nanosecond)
+					if source, _, _, reason := w.residentPickupOffer(e, true); source != &fishingFreight {
+						t.Errorf("pending pickup with opening before expiry rejected: %q", reason)
+					}
+					r.script = nil
+					now = time.Unix(saEra+3600, 0)
 					if !w.residentFreightScriptReady(e) || w.waitFreightDoor(e, &fishingFreight) {
 						t.Error("distant pickup must be offered near opening without waiting in place")
 					}
