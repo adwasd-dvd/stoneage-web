@@ -113,8 +113,9 @@ func TestHaroHerbChoices(t *testing.T) {
 	if manual >= 0 {
 		w.ItemUse(id, manual, 0)
 		exChar(w, id, func(e *entity) {
-			if e.char.HP <= 1 || w.countItem(e, 2401) != 0 || w.countItem(e, 1501) != 1 {
-				t.Error("manual recovery was blocked or used wrong item")
+			// Even the minimum roll fills this level-one character. Full HP is stored as -1.
+			if e.char.HP != -1 || w.countItem(e, 2401) != 0 || w.countItem(e, 1501) != 1 {
+				t.Errorf("manual use hp=%d herb=%d other=%d", e.char.HP, w.countItem(e, 2401), w.countItem(e, 1501))
 			}
 		})
 	}
