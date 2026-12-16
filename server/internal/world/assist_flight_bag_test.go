@@ -34,52 +34,9 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 					t.Errorf("world panics: %d", n)
 				}
 			})
-			var x, y int
-			w.Do(func() {
-				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-					t.Error(err)
-					return
-				}
-				if _, err := w.LoadAIResidentScripts(catalog); err != nil {
-					t.Error(err)
-					return
-				}
-				p := w.aiActors.scripts[route]
-				if p == nil || p.Floor != 2000 || p.StartFeather != 5000 {
-					t.Error("missing flight")
-					return
-				}
-				x, y = p.Anchor[0], p.Anchor[1]
-				w.Rules.EncounterRate = 0
-			})
-			if t.Failed() {
-				return
-			}
-			var id, peerID int
-			if !tc.resident {
-				c := newChar(t, db, "flight", 2000, x, y)
-				w.Enter(c, client)
-				id = int(c.ID)
-				if tc.party {
-					peer := newChar(t, db, "peer", 2000, x, y)
-					w.Enter(peer, &fakeClient{})
-					peerID = int(peer.ID)
-				}
-			}
-			var e *entity
 			const last = data.ItemSlots - 1
-			w.Do(func() {
-				if tc.resident {
-					w.aiActors.adaptiveTraining = true
-					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2000, x, y)
-				} else {
-					e = w.players[id]
-					if tc.party {
-						peer := w.players[peerID]
-						team := &party{slots: [partyMax]*entity{e, peer}}
-						e.party, peer.party = team, team
-					}
-				}
+			var id, peerID, x, y int
+			fill := func(e *entity) {
 				e.char.Gold = 0
 				// Fill the bag with wrong-destination tickets. A party must also skip a single ticket to the right floor.
 				for slot := data.EquipSlots; slot < last; slot++ {
@@ -89,19 +46,8 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 					e.inv[last-1] = w.newItem(w.game.Items[13065])
 				}
 				e.inv[last] = w.newItem(w.game.Items[tc.ticket])
-				if tc.resident {
-					if msg := w.assignResidentScript(e, route); e.aiActor.resident.script == nil {
-						t.Errorf("assignment: %s", msg)
-					}
-				}
-			})
-			if t.Failed() {
-				return
 			}
-			if !tc.resident {
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: route, ConfirmTicket: true})
-			}
-			w.Do(func() {
+			check := func(e *entity) {
 				clock, now := w.now, w.now()
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
@@ -141,17 +87,73 @@ func TestImportedFlightWithHeldFeathers(t *testing.T) {
 						break
 					}
 				}
-			})
-			if !tc.resident {
-				var state string
-				for _, packet := range client.take() {
-					if status, ok := packet.(*proto.AssistTaskStatus); ok && status.ID == route {
-						state = status.State
+			}
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+					t.Error(err)
+					return
+				}
+				p := w.aiActors.scripts[route]
+				if p == nil || p.Floor != 2000 || p.StartFeather != 5000 {
+					t.Error("missing flight")
+					return
+				}
+				x, y = p.Anchor[0], p.Anchor[1]
+				w.Rules.EncounterRate = 0
+				if tc.resident {
+					w.aiActors.adaptiveTraining = true
+					e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2000, x, y)
+
+					if e == nil {
+						t.Error("resident already present")
+						return
 					}
+					fill(e)
+					if msg := w.assignResidentScript(e, route); e.aiActor.resident.script == nil {
+						t.Errorf("assignment: %s", msg)
+						return
+					}
+					check(e)
 				}
-				if state != "done" {
-					t.Errorf("last flight status %q, want done", state)
+			})
+			if tc.resident || t.Failed() {
+				return
+			}
+
+			c := newChar(t, db, "flight", 2000, x, y)
+			w.Enter(c, client)
+			id = int(c.ID)
+			if tc.party {
+				peer := newChar(t, db, "peer", 2000, x, y)
+				w.Enter(peer, &fakeClient{})
+				peerID = int(peer.ID)
+			}
+
+			w.Do(func() {
+				e := w.players[id]
+				if tc.party {
+					peer := w.players[peerID]
+					team := &party{slots: [partyMax]*entity{e, peer}}
+					e.party, peer.party = team, team
 				}
+
+				fill(e)
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: route, ConfirmTicket: true})
+			w.Do(func() { check(w.players[id]) })
+
+			var state string
+			for _, packet := range client.take() {
+				if status, ok := packet.(*proto.AssistTaskStatus); ok && status.ID == route {
+					state = status.State
+				}
+			}
+			if state != "done" {
+				t.Errorf("last flight status %q, want done", state)
 			}
 		})
 	}
