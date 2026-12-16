@@ -578,6 +578,10 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	e.assist.stopStationary()
 	task.start = command
+	// Only a successful start supersedes an unanswered same-task offer.
+	if radish && e.aiActor == nil && e.assistOffer != nil && e.assistOffer.Program == radishID {
+		w.discardAssistCheckpoint(e)
+	}
 	if e.aiActor == nil && (e.assistOffer == nil || e.assistOffer.Program != task.start.ID) {
 		e.assistOffer = nil // a different task replaces the unanswered offer
 	}

@@ -2358,3 +2358,14 @@ test("zoo radish is an optional task, never an automatic follow-up to a walk", (
   assert.equal(zoo.choices.get(id), "单段");
   assert.ok(groups.some(g => g.title === "3.0 任务" && g.choices.has(id)));
 });
+
+test("a rejected radish start keeps the return offer until a run actually starts", () => {
+  const id = "quest:eden-white-radish";
+  const panel = { render() {}, show() {} };
+  const report = message => FieldAssist.prototype.reportTask.call(panel, message);
+  report({ id, state: "checkpoint" });
+  report({ id, state: "stopped" });
+  assert.equal(panel.checkpointOffer.id, id);
+  report({ id, state: "running" });
+  assert.equal(panel.checkpointOffer, null);
+});

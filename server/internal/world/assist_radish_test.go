@@ -66,6 +66,20 @@ func TestEdenRadish(t *testing.T) {
 						return
 					}
 					task := e.assistTask
+					if !ai {
+						cp := w.assistTaskCheckpoint(e, task)
+						if cp == nil || cp.Step == 3 {
+							t.Error("missing initial checkpoint")
+							return
+						}
+						w.finishPlayerAssistTask(e, "stopped", "simulate logout")
+						e.assistOffer, e.assistCheckpointStored = cp, true
+						task, _ = w.startAssistTask(e, cmd)
+						if task == nil || task.radishPicked || e.assistOffer != nil || e.assistCheckpointStored {
+							t.Error("fresh start retained old checkpoint")
+							return
+						}
+					}
 					resumed := false
 					for i := 0; i < 500 && task.state == "running"; i++ {
 						now = now.Add(time.Second)

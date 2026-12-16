@@ -88,7 +88,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	if t.radishPicked {
-		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，铲子和白萝卜均已保留。请自行决定是否对话。")
+		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。")
 		return
 	}
 	actual := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))

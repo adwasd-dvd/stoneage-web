@@ -1839,6 +1839,9 @@ export class FieldAssist {
       this.render();
       return;
     }
+    if (message.state === "running" && message.id === "quest:eden-white-radish" && this.checkpointOffer?.id === message.id) {
+      this.checkpointOffer = null;
+    }
     if (message.state === "running" || message.state === "paused") {
       // A recoverable pause names the condition that lets it continue by itself.
       this.serverTask = message.state === "paused" && message.resume
