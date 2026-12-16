@@ -526,10 +526,15 @@ const gardenLinks = new Map([
   ["quest:eden-white-radish", { target: "quest:eden-radish-trade", label: "查看园丁兑换条件" }],
 ]);
 
-export function relatedScriptChoices(id, catalog) {
+export function relatedScriptChoices(id, catalog, sixthRescue) {
   const link = gardenLinks.get(id);
   if (link && catalog.some(row => row.id === link.target && row.native)) return [link];
-  return rebirthChoices(id, catalog);
+  const links = rebirthChoices(id, catalog);
+  if ((id === "native-dark-rebirth" || id === "native-character-rebirth") &&
+      sixthRescue?.script === "quest:hero-island-rescue" && catalog.some(row => row.id === sixthRescue.script && row.native)) {
+    links.push({ target: sixthRescue.script, label: sixthRescue.hint });
+  }
+  return links;
 }
 
 const rebirthOrder = [...rebirthSteps.keys()];
@@ -1913,6 +1918,7 @@ export class FieldAssist {
   setCatalog(entries, handoffs = [], checkSeq) {
     if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
     this.catalog = entries;
+    this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
       this.catalogID = entries.find((entry) => !entry.reason && !referenceOnly(entry))?.id ?? null;
@@ -2049,7 +2055,7 @@ export class FieldAssist {
       const gate = banditGates.get(chosen.id);
       if (gate) lines.push("到站后面向守卫，手动说「" + gate[1] + "」过关。");
       if (duplicate) element("small", chosen.id, this.catalogDetails);
-      for (const { target, label } of relatedScriptChoices(chosen.id, this.catalog)) {
+      for (const { target, label } of relatedScriptChoices(chosen.id, this.catalog, this.sixthRescue)) {
         const link = element("button", label, this.catalogDetails, { type: "button" });
         link.onclick = () => this.selectCatalogScript(target);
       }

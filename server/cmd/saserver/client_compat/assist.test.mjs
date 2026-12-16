@@ -3531,3 +3531,16 @@ test("Garuna refreshes branch, ore and replacement shell fees before starting", 
   assert.equal(sent.at(-1).goldLimit, 0);
   assert.deepEqual(sent.at(-1).confirmItems, [2503, 2504]);
 });
+
+test("sixth rebirth links only to an available native rescue when requested", () => {
+  const hero = { id: "quest:hero-island-rescue", native: true };
+  const handoff = { script: hero.id, hint: "六转前置 · 查看寻找失踪的孙女" };
+  for (const id of ["native-dark-rebirth", "native-character-rebirth"]) {
+    assert.deepEqual(relatedScriptChoices(id, [hero], handoff), [{ target: hero.id, label: handoff.hint }]);
+    assert.deepEqual(relatedScriptChoices(id, [hero]), []);
+    assert.deepEqual(relatedScriptChoices(id, [], handoff), []);
+    assert.deepEqual(relatedScriptChoices(id, [{ ...hero, native: false }], handoff), []);
+    assert.deepEqual(relatedScriptChoices(id, [hero], { script: "other" }), []);
+  }
+  assert.deepEqual(relatedScriptChoices("quest:adult-rite", [hero], handoff), []);
+});

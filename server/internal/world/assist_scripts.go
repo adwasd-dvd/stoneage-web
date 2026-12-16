@@ -170,13 +170,13 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry.Reason = w.darkDepartureReason(e)
 				entry.StartAnyway = entry.Reason != "" && e.char.Trans < transMax
 				if e.char.Trans >= transMax-1 {
-					entry.Purpose = "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内接续，连做包含精灵王对话。" + rebirthDeliveryNote(e)
+					entry.Purpose = "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内接续，连做包含精灵王对话。" + w.rebirthDeliveryNote(e)
 					entry.Steps[1] = "核对二转长老宠、任务进度与碎片"
 				} else {
-					entry.Purpose += " " + rebirthGuide[2].Text + rebirthDeliveryNote(e)
+					entry.Purpose += " " + rebirthGuide[2].Text + w.rebirthDeliveryNote(e)
 				}
 			case residentRebirthScript.ID:
-				entry.Purpose += "。从吉鲁岛西侧或洞内接续。" + rebirthDeliveryNote(e)
+				entry.Purpose += "。从吉鲁岛西侧或洞内接续。" + w.rebirthDeliveryNote(e)
 				if e.char.Trans < transMax-1 {
 					entry.Purpose += "缺守护兽可改选「漆黑洞穴连做」。"
 				} else {

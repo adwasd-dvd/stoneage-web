@@ -537,3 +537,75 @@ func TestDarkChainTwelfthFloorGuardianSelection(t *testing.T) {
 		}
 	})
 }
+
+func TestSixthCatalogPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "six-prep", 1000, 86, 98)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	id := int(c.ID)
+	elder := enemyPet(t, w, petEnemy(t, g, 2).ID, 100, c.ID)
+	elder.Trans = 1
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Trans = 5
+		e.setEventDone(175)
+		w.addPet(e, elder)
+		for i := 0; i < 14; i++ {
+			e.inv[data.EquipSlots+i] = w.newItem(g.Items[transShard])
+		}
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[transShard])})
+	})
+	check := func(link bool, want, avoid []string) {
+		t.Helper()
+		client.take()
+		w.AssistCatalog(id)
+		catalog, _ := find[*proto.AssistCatalog](client.take())
+		if catalog == nil {
+			t.Fatal("missing catalog")
+		}
+		seen := map[string]bool{}
+		for _, a := range catalog.Scripts {
+			if a.ID == "quest:hero-island-rescue" && a.Native {
+				seen[a.ID] = true
+			}
+			if a.ID != darkChainID && a.ID != residentRebirthScript.ID {
+				continue
+			}
+			seen[a.ID] = true
+			for _, s := range want {
+				if !strings.Contains(a.Purpose, s) {
+					t.Errorf("missing %s: %s", s, a.Purpose)
+				}
+			}
+			for _, s := range avoid {
+				if strings.Contains(a.Purpose, s) {
+					t.Errorf("unexpected %s: %s", s, a.Purpose)
+				}
+			}
+		}
+		found := false
+		for _, h := range catalog.Handoffs {
+			if h.Group == "sixth-rescue" && h.Script == "quest:hero-island-rescue" {
+				found = true
+			}
+		}
+		if found != link || len(seen) != 3 {
+			t.Fatalf("link %t rows %v", found, seen)
+		}
+	}
+	check(true, []string{"寻找失踪的孙女", "泪之石", "雷尔下段", "缺二转长老宠", "14/15", "还差 1 个", shardWarning}, []string{"雷尔上段"})
+	w.Do(func() {
+		e := w.players[id]
+		elder.Trans = 2
+		for _, ev := range transSixEvents {
+			e.setEventDone(ev)
+		}
+		for i := 14; i < 16; i++ {
+			e.inv[data.EquipSlots+i] = w.newItem(g.Items[transShard])
+		}
+	})
+	check(false, []string{"四项前置任务已完成", "二转长老宠在宠物栏第 1 格", "16/15", shardWarning}, []string{"待完成", "还差", "缺二转"})
+	w.Do(func() { e := w.players[id]; e.char.Trans = 4; setFlag(&e.char.EndEvents, 63, false) })
+	check(false, []string{shardWarning}, []string{"六转准备", "16/15"})
+}
