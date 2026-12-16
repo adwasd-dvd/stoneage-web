@@ -124,7 +124,7 @@ func (w *World) advanceSealApproach(e *entity) bool {
 // saved tile is a portal or occupied, allow only one legal step away.
 func (w *World) resumeSealResident(p *aiActorProfile) bool {
 	c := p.char
-	if (c.Floor < 30620 || c.Floor > 30628) && c.Floor != 31301 && c.Floor != 40 {
+	if (c.Floor < 30611 || c.Floor > 30628) && c.Floor != 31301 && c.Floor != 40 {
 		return false
 	}
 	if !hasFlag(c.NowEvents, 71) || hasFlag(c.EndEvents, 71) || hasFlag(c.NowEvents, 72) || hasFlag(c.EndEvents, 72) {
