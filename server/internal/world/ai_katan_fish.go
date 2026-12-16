@@ -194,3 +194,11 @@ func (w *World) katanTrainee(e *entity, slot int) bool {
 	}
 	return (p.TempNo <= 222) == w.hasItem(e, 2607)
 }
+
+// The rite gives all fifteen beads at once (jaruga/event/event04_2).
+// Avoid diverting an active trainee to a hall where the resident cannot
+// collect them. Leave existing rites and in-hall bag management alone.
+func (w *World) deferRiteForKatan(e *entity, id string) bool {
+	return id == "adult-rite" && e.floor != adultRiteHall && !e.eventNow(4) && !e.eventDone(4) &&
+		e.eventNow(35) && w.katanTrainee(e, e.pets.Battle) && w.freeBagSlots(e) < adultRiteBagSlots
+}
