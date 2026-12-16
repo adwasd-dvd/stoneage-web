@@ -29,6 +29,13 @@ func (w *World) radishReturnPending(e *entity) bool {
 	return (radishReturning(e) || (cp != nil && cp.Program == radishID && cp.Step == 3)) && w.hasWhiteRadish(e)
 }
 
+func radishResumeGap(e *entity) string {
+	if e.floor != 7000 || e.party != nil {
+		return "返程已暂停，请保留白萝卜，单人回到伊甸园（7000）后点「继续」。"
+	}
+	return ""
+}
+
 func (w *World) radishEntry(e *entity) proto.AssistScript {
 	reason, progress := w.radishGap(e), ""
 	if reason != "" {
@@ -40,6 +47,9 @@ func (w *World) radishEntry(e *entity) proto.AssistScript {
 				progress, reason = "已挖取 · 正在返程", "正在返回园丁身边，请保留白萝卜。"
 				if e.assistTask.state == "paused" {
 					progress, reason = "已挖取 · 返程暂停", "返程已暂停，请保留白萝卜，准备好后点「继续」。"
+					if gap := radishResumeGap(e); gap != "" {
+						reason = gap
+					}
 				}
 			} else if e.floor != 7000 || e.party != nil {
 				reason = "请先携带白萝卜单人回到伊甸园（7000），再在断点栏点「继续」。"

@@ -1,10 +1,16 @@
 package world
 
 import (
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/store"
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
@@ -192,4 +198,142 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			t.Errorf("trip=%v at %d/%d/%d gold=%d pool=%d goal=%s", r.captureStorage != nil, e.floor, e.x, e.y, e.char.Gold, len(e.pets.Pool), e.aiActor.goal)
 		}
 	})
+}
+
+func TestCaptureStorageThroughReload(t *testing.T) {
+	const id = "s2-0a4f0100af8b"
+	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if catalog == "" {
+		t.Skip("requires the generated script catalog")
+	}
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "storage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	open := func() *World {
+		w := New(g, db, slog.Default(), 1)
+		t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
+		return w
+	}
+	w := open()
+	e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 86, y: 98})
+	if e == nil {
+		return
+	}
+	if _, err := w.LoadAIResidentScripts(catalog); err != nil {
+		t.Fatal(err)
+	}
+	w.aiActors.workLedger = residentLedgerOn
+	p := w.aiActors.scripts[id]
+	if p == nil {
+		t.Fatal("missing green turtle route")
+	}
+	r := e.aiActor.resident
+	r.circuit = &samugirCircuit
+	w.aiActors.adaptiveTraining = true
+	now := w.now()
+	w.now = func() time.Time { return now }
+	e.char.Gold, e.char.MP = 100000, 1000
+	e.char.Str, e.char.Vital, e.char.Tgh = 600, 600, 600
+	for i, pet := range e.pets.Pets {
+		if pet == nil {
+			pet = w.petFromEnemy(g.Battle.Enemies[95])
+			pet.Owner, pet.Level, pet.HP = e.char.ID, 1, 20
+			pet.TempNo, pet.Rare, pet.LimitLevel = 95, 0, 0
+			e.pets.Pets[i] = pet
+		}
+	}
+	e.pets.Standby = 14
+	stored := e.pets.Pets[4]
+	stored.Level = 2 // Distinguish the deposit without protecting it with a nickname.
+	residentID := e.char.ID
+	cost := petPoolCost(e)
+	w.observeResidentWorkLedger(e)
+	if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: id}) || r.captureStorage == nil {
+		t.Fatalf("no deposit trip, slot %d, %v %v", w.captureStorageSlot(e, p), w.arrivalDeparture(e, p), w.scriptShortfalls(e, p))
+	}
+	for range 110 {
+		if r.captureStorage == nil {
+			break
+		}
+		now = now.Add(time.Second)
+		w.stepCaptureStorage(e)
+	}
+	if r.captureStorage != nil || r.script == nil || r.script.script != p || e.pets.free() != 4 || len(e.pets.Pool) != 1 || e.pets.Pool[0] != stored || e.char.Gold != 100000-cost {
+		t.Fatalf("deposit or resume failed at %d/%d/%d: %s", e.floor, e.x, e.y, e.aiActor.goal)
+	}
+	w.observeResidentWorkLedger(e)
+	run := r.script
+	w.Rules.EncounterRate = 1
+	w.rnd = rand.New(rand.NewPCG(836, 1))
+	for range 3000 {
+		now = now.Add(200 * time.Millisecond)
+		e.stepTokens = 2
+		e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		if e.fight != nil {
+			w.aiBattleCommands(e)
+			w.tryResolve(e.fight.room)
+			continue
+		}
+		w.stepResidentScript(e)
+		if r.script != run || run.arrival != nil {
+			break
+		}
+	}
+	if r.script != run || run.arrival == nil || !run.arrival.at(e) {
+		t.Fatalf("travel ended at %d/%d/%d: %s", e.floor, e.x, e.y, r.review)
+	}
+	if x := r.workLedger.find(residentTierShort, "script:"+id); x == nil || x.Successes != 0 || x.Status == residentWorkDone || e.pets.free() != 4 {
+		t.Fatalf("expected an open hunt without credit at arrival: %+v", x)
+	}
+	// Use the stationary encounter sequence from TestArrivalStationary.
+	w.rnd = rand.New(rand.NewPCG(763, 10))
+	for range 25 {
+		now = now.Add(10 * time.Second)
+		w.stepResidentScript(e)
+		if r.script != run {
+			break
+		}
+		for turn := 0; turn < 20 && e.fight != nil; turn++ {
+			w.aiBattleCommands(e)
+			w.tryResolve(e.fight.room)
+		}
+	}
+	w.observeResidentWorkLedger(e)
+	if r.script != nil || w.aiActors.arrivals.Caught != 1 {
+		t.Fatalf("capture failed: %+v %s", w.aiActors.arrivals, r.review)
+	}
+	check := func(e *entity) {
+		t.Helper()
+		pet := e.pets.Pets[4]
+		if e.char.ID != residentID || pet == nil || pet.Name != "绿龟" || pet.Level != 1 || len(e.pets.Pool) != 1 || e.pets.Pool[0] == nil || e.pets.Pool[0].Level != 2 || e.pets.Pool[0].TempNo != stored.TempNo {
+			t.Fatal("expected the turtle and the deposited pet")
+		}
+		r := e.aiActor.resident
+		if r.workLedger == nil {
+			t.Fatal("missing work ledger")
+		}
+		points := r.milestones["pet-acquired:"+strconv.Itoa(pet.TempNo)]
+		x := r.workLedger.find(residentTierShort, "script:"+id)
+		if x == nil || x.Successes != 1 || x.Status != residentWorkDone || points != 3 {
+			t.Fatalf("credit mismatch: %+v points %d", x, points)
+		}
+	}
+	check(e)
+	w.saveAIActor(e)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("save did not flush")
+	}
+	next := open()
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	next.aiActors.workLedger = residentLedgerOn
+	a := next.aiActors.profiles[aiCompanionProfiles]
+	reloaded := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	next.observeResidentWorkLedger(reloaded)
+	check(reloaded)
 }

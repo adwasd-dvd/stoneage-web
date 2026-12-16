@@ -806,6 +806,12 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 }
 
 func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail string) {
+	if task.radishPicked && task.reason == assistReasonUser {
+		if gap := radishResumeGap(e); gap != "" {
+			task.sendStatus(e, "paused", gap, true)
+			return
+		}
+	}
 	if task.training != nil {
 		if task.detail == toothPrompt && task.training.atToothGuard() {
 			return

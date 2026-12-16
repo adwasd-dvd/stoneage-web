@@ -284,6 +284,19 @@ func TestRestoreQuestChainSourcesMissingAppearItem(t *testing.T) {
 	checkQuestChainRejection(t, g, pack, "参考包缺少遇敌组 1339")
 }
 
+func TestRestoreQuestChainSourcesMismatchedDrop(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	item := g.Items[1571]
+	if item == nil || item.Name != "麻黄藻" {
+		t.Fatal("expected 麻黄藻 before changing its image")
+	}
+	// Keep the ingredient ID, name and type intact to isolate the image check.
+	changed := *item
+	changed.Image++
+	g.Items[1571] = &changed
+	checkQuestChainRejection(t, g, pack, "敌人 540 的掉落 1571 与参考包对不上")
+}
+
 func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[540]

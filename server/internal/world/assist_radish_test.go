@@ -149,6 +149,28 @@ func TestEdenRadish(t *testing.T) {
 								return
 							}
 							checkReturn()
+							w.pausePlayerAssist(e, assistPause{kind: assistReasonUser, reason: "已暂停"})
+							for _, away := range []bool{true, false} {
+								if away {
+									e.floor = 1000
+								} else {
+									e.party = &party{slots: [partyMax]*entity{e}}
+								}
+								row := w.radishEntry(e)
+								w.resumePlayerAssistTask(e, task, "继续")
+								if task.state != "paused" || task.reason != assistReasonUser || e.assistTask != task || !task.radishPicked || !w.hasWhiteRadish(e) || !strings.Contains(row.Reason, "单人回到伊甸园") || row.Reason != task.detail {
+									t.Errorf("lost paused return: %+v %s", row, task.detail)
+									return
+								}
+								e.floor = 7000
+								e.party = nil
+							}
+							w.resumePlayerAssistTask(e, task, "继续")
+							if task.state != "running" || e.assistTask != task {
+								t.Error("return did not resume")
+								return
+							}
+							checkReturn()
 							resumed = true
 						}
 					}
