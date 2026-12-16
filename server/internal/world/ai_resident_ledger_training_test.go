@@ -30,11 +30,12 @@ func trainingOffer(t *testing.T, w *World, e *entity, reason, option string) (*r
 }
 
 func TestResidentLedgerTrainingSale(t *testing.T) {
-	t.Run("native", func(t *testing.T) { testResidentLedgerTrainingSale(t, false) })
-	t.Run("shared", func(t *testing.T) { testResidentLedgerTrainingSale(t, true) })
+	t.Run("surviving-pet", func(t *testing.T) { testResidentLedgerTrainingSale(t, true, true) })
+	t.Run("native", func(t *testing.T) { testResidentLedgerTrainingSale(t, false, false) })
+	t.Run("shared", func(t *testing.T) { testResidentLedgerTrainingSale(t, true, false) })
 }
 
-func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
+func testResidentLedgerTrainingSale(t *testing.T, shared, petWon bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		p, e, _, _ := bagFullResident(t, w)
@@ -168,7 +169,7 @@ func testResidentLedgerTrainingSale(t *testing.T, shared bool) {
 			t.Error("expected Giiru approach")
 			return
 		}
-		checkGiiruLoss(t, w, e, d.script.Destination.Encounter)
+		checkGiiruLoss(t, w, e, d.script.Destination.Encounter, petWon)
 
 	})
 }
@@ -300,7 +301,7 @@ func TestResidentLedgerTrainingModelRequest(t *testing.T) {
 
 // Inject a defeat in the field, before the destination. Use the native
 // settlement path so that the task pauses before recording the loss.
-func checkGiiruLoss(t *testing.T, w *World, e *entity, destination int) {
+func checkGiiruLoss(t *testing.T, w *World, e *entity, destination int, petWon bool) {
 	t.Helper()
 	r := e.aiActor.resident
 	w.placeOnFloor(e, 300, 324, 384, 0)
@@ -335,7 +336,19 @@ func checkGiiruLoss(t *testing.T, w *World, e *entity, destination int) {
 		return
 	}
 	ft.b.F[ft.slot].HP = 0
-	w.endBattle(ft.room, 1)
+	if petWon {
+		if !ft.b.F[ft.slot+5].Alive() {
+			t.Error("no surviving pet")
+			return
+		}
+		foe.HP = 0
+		w.endBattle(ft.room, 0)
+		if r.sharedAssist != nil || e.assistTask != nil {
+			t.Error("continued shared task after owner fell")
+		}
+	} else {
+		w.endBattle(ft.room, 1)
+	}
 	for _, id := range []int{area.Index, destination} {
 		sample := r.training.known[id]
 		if sample.UnsafeLoadout == nil || *sample.UnsafeLoadout != before || len(w.residentAreaLosses[id]) != 1 || len(r.downGuard.downs[id]) != 1 || !w.residentRecentTrainingDanger(e, sample) || !w.residentSharedTrainingDanger(e, id) {

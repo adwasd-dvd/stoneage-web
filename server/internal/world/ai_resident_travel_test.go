@@ -1720,7 +1720,7 @@ func testFordeFeatherRisk(t *testing.T, shared bool) {
 				t.Errorf("feather handoff failed floor=%d id=%s", e.floor, r.nativeRouteID)
 				return
 			}
-			checkGiiruLoss(t, w, e, route.Destination.Encounter)
+			checkGiiruLoss(t, w, e, route.Destination.Encounter, false)
 			if r.training.known[residentFordeApproachKey].UnsafeLoadout != initial {
 				t.Error("lost feather build")
 			}

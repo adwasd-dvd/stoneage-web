@@ -181,7 +181,7 @@ func (w *World) residentRetryProbeBreak(e *entity) string {
 	// fields: setting off (the route is chosen on a later step), on a
 	// native route to the target or a walk to a spot in it, or training
 	// inside the target area (arrival zeroes the walk target).
-	if route := residentNativeRouteByID(residentRiskRouteID(e)); route != nil {
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
 		if route.Destination.Encounter != probe.area {
 			return "route to another target"
 		}
@@ -247,7 +247,7 @@ func (w *World) residentRetryDownIsProbe(e *entity, area *data.EncountArea) bool
 	if probe == nil || bd == nil {
 		return false
 	}
-	if route := residentNativeRouteByID(residentRiskRouteID(e)); route != nil {
+	if route := residentNativeRouteByID(r.nativeRouteID); route != nil {
 		return route.Destination.Encounter == probe.area
 	}
 	if area != nil && area.Index == probe.area {

@@ -658,7 +658,14 @@ func (w *World) markResidentTrainingRisk(e *entity, area *data.EncountArea, part
 	route := residentNativeRouteByID(residentRiskRouteID(e))
 	w.rememberResidentFordeFailure(e)
 	if run := residentSharedTrainingApproach(e); run != nil {
+		// A surviving pet may win after its owner falls. In that case the
+		// task is still running and would otherwise continue the same trip.
 		run.trainingApproach = false
+		if run.task.state == "running" {
+			detail := "练级途中" + reason + "，交回计划层"
+			run.lastResult = assistTaskResult{State: assistTaskPaused, Reason: assistReasonAction, Detail: detail}
+			w.cancelResidentSharedAssist(e, run, detail)
+		}
 	}
 	if r.training.known == nil {
 		r.training.known = make(map[int]residentTrainingSample)

@@ -750,7 +750,8 @@ func (w *World) travelResidentNativeRoute(e *entity, d residentTrainingDestinati
 	// Only the village exit reaches the destination floor where a handback
 	// can continue without waiting out the approach fee cooldown.
 	i := r.nativeRouteStep
-	landed := r.nativeRouteID == script.ID && script.Approach == "giiru-sea" &&
+	// A guarded retry must keep its native probe through the entire trip.
+	landed := r.downGuard.probe == nil && r.nativeRouteID == script.ID && script.Approach == "giiru-sea" &&
 		e.floor == 300 && e.floor == d.floor && i > 0 && i < len(script.Steps) &&
 		script.Steps[i-1].Action == activities.RouteWarp && script.Steps[i-1].Floor == 5000 &&
 		script.Steps[i-1].To == e.floor && script.Steps[i].Floor == e.floor
