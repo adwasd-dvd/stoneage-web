@@ -136,6 +136,51 @@ func TestResidentPetDownsStayLocalToEachArea(t *testing.T) {
 	}
 }
 
+func TestResidentPetDownsExpireAtWindowBoundary(t *testing.T) {
+	w, _, game := setup(t)
+	checked := false
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		clock := w.now
+		defer func() { w.now = clock }()
+		now := clock()
+		w.now = func() time.Time { return now }
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 300, 356, 178)
+		area := game.Battle.AreaAt(300, 356, 178)
+		if e == nil || area == nil {
+			t.Error("fixture needs a resident in the Danna encounter area")
+			return
+		}
+
+		// The first down expires exactly as the third arrives. The second
+		// is still inside the window when the fourth arrives a second later.
+		w.noteResidentPetDown(e, area)
+		now = now.Add(2 * time.Second)
+		w.noteResidentPetDown(e, area)
+		now = now.Add(residentPetDownBlockWindow - 2*time.Second)
+		w.noteResidentPetDown(e, area)
+		if w.residentDownBlocked(e, area.Index) || w.aiActors.decisions.PetDownBlocks != 0 {
+			t.Error("counted a down exactly one window old")
+		}
+		now = now.Add(time.Second)
+		w.noteResidentPetDown(e, area)
+		if !w.residentPetDownBlocked(e, area.Index) || w.aiActors.decisions.PetDownBlocks != 1 {
+			t.Error("three unexpired pet downs should close the area once")
+		}
+		now = now.Add(residentDownBlockCooldown)
+		if w.residentDownBlocked(e, area.Index) {
+			t.Error("area still closed at the cooldown deadline")
+		}
+		checked = true
+	})
+	if n := w.Panics(); n != 0 || !checked {
+		t.Fatalf("window check completed=%t, recovered panics=%d", checked, n)
+	}
+}
+
 // TestResidentPetDownsOutsideTheWindowDoNotClose keeps the count to downs
 // close together.
 func TestResidentPetDownsOutsideTheWindowDoNotClose(t *testing.T) {
