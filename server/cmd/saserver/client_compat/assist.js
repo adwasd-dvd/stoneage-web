@@ -541,6 +541,7 @@ const versionRoles = new Map([
   ["katan-well-merchant", "目标"],
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
+  ["quest:eden-radish-trade", "单段"],
   ["quest:jiajia-mouse", "目标"],
   ["quest:haro-herb", "目标"], ["quest:jot-a", "目标"], ["quest:jot-b", "目标"],
 ]);
@@ -750,7 +751,7 @@ const taskGroups = [
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
     hint: "从塔姆塔姆村单人出发。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
-  { title: "动物园", aliases: "伊甸地下通道 席格 拉斯基 黑色的旗", parts: ["quest:eden-white-radish"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "sig-return-for-flag", "s2-b7eeccf1f04b"] },
+  { title: "动物园", aliases: "伊甸地下通道 席格 拉斯基 黑色的旗", parts: ["quest:eden-white-radish", "quest:eden-radish-trade"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "sig-return-for-flag", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
     "s2-ecae96cced88", "s2-8435b20d0ee5", "s2-f69120f869c8", "s2-c519c02a6f7e",
@@ -2089,7 +2090,7 @@ export class FieldAssist {
       this.render();
       return;
     }
-    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:haro-herb") && this.checkpointOffer?.id === message.id) {
+    if (message.state === "running" && (message.id === "quest:eden-white-radish" || message.id === "quest:eden-radish-trade" || message.id === "quest:haro-herb") && this.checkpointOffer?.id === message.id) {
       this.checkpointOffer = null;
     }
     if (message.state === "running" || message.state === "paused") {

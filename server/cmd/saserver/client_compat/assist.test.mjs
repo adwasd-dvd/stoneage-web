@@ -3188,3 +3188,29 @@ test("C9 offers the actual arrival village route and keeps orders optional", t =
     assert.deepEqual(cmd.confirmItems,[]);
   }
 });
+
+test("the zoo gardener exchange is optional and requires both ingredients", t => {
+  const id = "quest:eden-radish-trade";
+  const row = { id, native: true, title: "动物园 · 找园丁换上等白萝卜", category: "任务", folder: "版本任务 › 3.0 › 动物园任务",
+    materialIDs: [19703, 12093], materials: ["白萝卜（19703）一根", "柯奥产的红萝卜（12093）一根"] };
+  const groups = taskChoices([row]);
+  for (const name of ["动物园", "3.0 任务"]) {
+    const group = groups.find(g => g.title === name);
+    assert.equal(group.choices.get(id), "单段");
+    assert.equal(group.target, "");
+  }
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  assist.startNative(row);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /19703.*12093/);
+  yes = true;
+  assist.startNative(row);
+  assert.deepEqual(sent.at(-1).confirmItems, [19703, 12093]);
+  const panel = { render() {}, show() {} };
+  for (const state of ["checkpoint", "running"]) FieldAssist.prototype.reportTask.call(panel, { id, state });
+  assert.equal(panel.checkpointOffer, null);
+});
