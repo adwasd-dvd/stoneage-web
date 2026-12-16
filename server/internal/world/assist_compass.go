@@ -34,8 +34,6 @@ func (w *World) compassPrizeEntry(e *entity) proto.AssistScript {
 		a.Reason = "请先到方位之祀十楼"
 	case e.party != nil:
 		a.Reason = "请单人兑奖"
-	case w.freeBagSlots(e) < 1:
-		a.Reason = "请为奖励留一个道具空位"
 	}
 	for id := 2528; id <= 2531; id++ {
 		d := w.game.Items[id]

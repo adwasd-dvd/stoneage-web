@@ -252,8 +252,9 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 	if !e.eventNow(45) {
 		need++
 	}
-	if w.freeBagSlots(e) < max(1, need) {
-		a.Reason = fmt.Sprintf("请至少留 %d 格背包空位", max(1, need))
+	// The exchange itself releases the five input slots before awarding the bracelet.
+	if w.freeBagSlots(e) < need {
+		a.Reason = fmt.Sprintf("请至少留 %d 格背包空位", need)
 	}
 	used := map[int]int{}
 	for _, l := range trip.legs {
@@ -432,8 +433,8 @@ func (w *World) stepGems(e *entity, t *playerAssistTask) {
 			stop("学者位置变化，请重新确认")
 			return
 		}
-		if w.freeBagSlots(e) < 1 {
-			stop("请为学者的奖励留一格")
+		if r.Action == "request" && w.freeBagSlots(e) < 1 {
+			stop("请为结晶石留一格")
 			return
 		}
 		step.Target.Action = "exchange"

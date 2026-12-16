@@ -418,3 +418,56 @@ func TestGemBridgeLoss(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+// ExChangeMan releases the four or five inputs before giving the prize.
+func TestGemFullBagHandIn(t *testing.T) {
+	for _, job := range []string{gemsID, compassPrizeID} {
+		t.Run(job, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "full-hand", 6000, 58, 45)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Level = 70
+				ids := []int{2760, 2761, 2762, 2763, 2764}
+				if job == gemsID {
+					e.setEventNow(45)
+				} else {
+					w.placeOnFloor(e, 31610, 25, 26, 0)
+					ids = []int{2528, 2529, 2530, 2531}
+				}
+				for _, id := range ids {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+				for i := data.EquipSlots; i < data.ItemSlots; i++ {
+					if e.inv[i] == nil {
+						e.inv[i] = w.newItem(g.Items[1507])
+					}
+				}
+				before := w.countItem(e, 1507)
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: job, ConfirmItems: ids})
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				for range 4 {
+					if task.state == "running" {
+						w.advanceAssistTask(e, task)
+					}
+				}
+				if task.state != "done" || w.countItem(e, 1507) != before || w.freeBagSlots(e) != len(ids)-1 {
+					t.Errorf("unexpected hand-in %+v slots %d", task.result(), w.freeBagSlots(e))
+				}
+				if job == gemsID {
+					if !e.eventDone(45) || w.countItem(e, 2765) != 1 {
+						t.Error("missing bracelet")
+					}
+				} else {
+					checkCompassPrize(t, w, e)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}
