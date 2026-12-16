@@ -2614,3 +2614,16 @@ test("Katan well groups the merchant walk with both original legs", () => {
   assert.match(legacy.label, /仅带路/);
   assert.doesNotMatch(legacy.hint, /直达商人/);
 });
+
+test("Garuna groups both titles and keeps the two chief directions distinct", () => {
+  const ids = ["s2-48dfa15251f0", "s2-48dfa15251f0-p751", "s2-48dfa15251f0-p263", "s2-010c8eb04de3", "s2-010c8eb04de3-p340", "s2-010c8eb04de3-p441"];
+  const rows = ids.map(id => ({ id, title: id, category: "任务", native: true, reason: "请先到起点" })).reverse();
+  const group = taskChoices(rows).find(g => g.title.includes("小猪爱情故事"));
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.equal(group.target, "");
+  assert.match(group.label, /仅带路/);
+  assert.match(group.hint, /手动.*3000/);
+  for (const query of ["卡鲁娜矿石", "加鲁娜矿石", "小猪爱情故事"]) {
+    assert.equal(filterScriptCatalog(rows, query, "任务", true).length, 6);
+  }
+});
