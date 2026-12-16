@@ -1,0 +1,183 @@
+package world
+
+import (
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+func TestResidentShinzo(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	var e *entity
+	var now time.Time
+	const gold = 50000
+	var cost int
+	load := func(w *World) {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now = w.now()
+		w.now = func() time.Time { return now }
+		w.rnd = rand.New(rand.NewPCG(1471, 2))
+		w.Rules.EncounterRate = 0
+	}
+	advance := func(w *World) bool {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		r := e.aiActor.resident
+		if task := e.assistTask; task != nil {
+			w.advanceAssistTask(e, task)
+			w.stepResidentSharedAssist(e)
+			return true
+		}
+		w.chooseResidentIntent(e)
+		bid := residentSelectedBid(r.intent)
+		if bid.Quest != shinzoQuest || !w.stepResidentSelectedSkill(e) || r.nextPetQuest.After(now) {
+			t.Errorf("stopped at %d %d,%d active=%v next=%s selected=%s/%s goal=%s last=%s", e.floor, e.x, e.y, e.eventNow(69), w.shinzoLeg(e), bid.Goal, bid.Quest, e.aiActor.goal, r.lastScript)
+			return false
+		}
+		return true
+	}
+	w.Do(func() {
+		load(w)
+		if t.Failed() {
+			return
+		}
+		e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2000, 64, 58)
+		e.char.Level = 100
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 3500, 3500, 600, 1400
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.char.Gold = gold
+		if w.shinzoLeg(e) != "" {
+			t.Error("missing adulthood")
+		}
+		e.setEventDone(4)
+		// The original shell quest can stay active after obtaining its reward.
+		e.setEventNow(2)
+		w.addItem(e.inv, w.newItem(w.game.Items[2414]))
+		offer := w.playerFeatherOffer(e, 5000)
+		cost = offer.good.price
+		if cost <= 0 {
+			t.Error("no offer")
+			return
+		}
+		e.char.Gold = cost
+		if w.shinzoLeg(e) != "" {
+			t.Error("spending reserve")
+		}
+		e.char.Gold = gold
+		strong := e.char
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 30, 30, 50, 30
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		if w.shinzoLeg(e) != "" {
+			t.Error("unsafe departure")
+		}
+		e.char = strong
+		gate := w.shinzoNPC(30606)
+		orig := gate.npc
+		replacement := *orig
+		replacement.Arg += "|MONEY:1"
+		gate.npc = &replacement
+		if w.shinzoLeg(e) != "" {
+			t.Error("should not depart with a changed gate")
+		}
+		gate.npc = orig
+		if w.stepShinzo(e) {
+			t.Error("no intent")
+		}
+		for range 500 {
+			if !advance(w) {
+				return
+			}
+			if _, item := w.playerHeldFeather(e, 5000); item != nil {
+				break
+			}
+		}
+		if !e.eventNow(69) || e.floor != 2000 || e.char.Gold != gold-cost || w.residentQuestFeatherCount(e, fordeFeather) != 1 {
+			t.Errorf("no purchase %d %d cost %d", e.floor, e.char.Gold, cost)
+			return
+		}
+		// Fill the remaining slots before logout. Flying frees the ticket slot.
+		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+			if e.inv[slot] == nil {
+				e.inv[slot] = w.newItem(w.game.Items[13043])
+			}
+		}
+		w.removeAIActor(e.aiActor)
+	})
+	if t.Failed() {
+		return
+	}
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush failed")
+	}
+	next := New(g, db, slog.Default(), 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	load(next)
+	if t.Failed() {
+		return
+	}
+	p := next.aiActors.profiles[aiCompanionProfiles]
+	e = next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+	if !e.eventNow(69) || next.shinzoLeg(e) != shinzoFlight || next.residentQuestFeatherCount(e, fordeFeather) != 1 {
+		t.Fatalf("rejoin active=%v leg=%s tickets=%d position=%d %d,%d gold=%d returning=%v busy=%v low=%v cd=%v", e.eventNow(69), next.shinzoLeg(e), next.residentQuestFeatherCount(e, fordeFeather), e.floor, e.x, e.y, e.char.Gold, e.aiActor.resident.returning, e.busy(), next.belowEncounterHP(e, 65), e.aiActor.resident.nextPetQuest.Sub(now))
+	}
+	// A return to the village with event 69 but no ticket must not
+	// purchase again, even with plenty of money and a free bag slot.
+	slot, held := next.playerHeldFeather(e, 5000)
+	if held == nil {
+		t.Fatal("missing held feather")
+	}
+	e.inv[slot] = nil
+	if next.shinzoLeg(e) != "" || e.char.Gold != gold-cost {
+		t.Fatal("repeat purchase allowed")
+	}
+	e.inv[slot] = held
+	var fought bool
+	expected := gold - cost
+	for range 3000 {
+		if e.fight != nil {
+			if e.char.Gold != expected {
+				t.Fatal("unexpected travel expense")
+			}
+			fought = true
+			for i := 0; i < 100 && e.fight != nil; i++ {
+				now = now.Add(time.Second)
+				room := e.fight.room
+				next.aiBattleCommands(e)
+				next.resolveTurn(room)
+			}
+			expected = e.char.Gold // native combat rewards may change the balance
+			if e.floor != 30607 {
+				t.Fatalf("battle ended at %d", e.floor)
+			}
+		}
+		if e.eventNow(70) {
+			break
+		}
+		if !advance(next) {
+			return
+		}
+		if e.char.Gold != expected {
+			t.Fatal("double charged")
+		}
+	}
+	if !fought || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != "" {
+		t.Errorf("incomplete at %d %d,%d fought=%v", e.floor, e.x, e.y, fought)
+	}
+}

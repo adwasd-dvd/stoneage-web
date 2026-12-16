@@ -326,6 +326,18 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuest = residentChoice{"quest", "奇喀喀附近有马伦委托，捕获专用宠换属性葡萄", value}
 		}
 	}
+	if bestQuest.value < 5 {
+		if id := w.shinzoLeg(e); id != "" {
+			score := 5.0
+			if !e.eventNow(69) {
+				score = 3.2
+			}
+			if bestQuest.value < score {
+				bestQuestID = shinzoQuest
+				bestQuest = residentChoice{"quest", "找新藏 · " + w.importedAssistRoutes[id].name, score}
+			}
+		}
+	}
 	if bestQuest.value < 5 && w.darkTrialReady(e) {
 		bestQuestID = darkTrialQuest
 		bestQuest = residentChoice{"quest", "完成暗之界柯黑穆肯的考验", 5}

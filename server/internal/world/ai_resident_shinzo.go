@@ -1,0 +1,274 @@
+package world
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
+)
+
+const (
+	shinzoQuest  = "king-find-shinzo"
+	shinzoFlight = "assa-58506317abd9"
+)
+
+type shinzoContact struct {
+	x, y                 int
+	name, fn, file, hash string
+}
+
+var shinzoContacts = map[int]shinzoContact{
+	2000:  {50, 48, "愿藏的祖父", "ExChangeMan", "file:king/event69_3", "0aeff1ace8d5b4dd6acadc61ac4c961979894ef5ec33cd468cc86edd38059134"},
+	30600: {15, 10, "库伊老爷爷", "ExChangeMan", "file:king/event69_1", "55ac1d8b1daf75e0b784c6c269528643915fc4f60fdae9ff772e1b59f5c7fe4b"},
+	30606: {29, 9, "卡卡金宝", "WarpMan", "file:king/event69_2", "85cf4270f86f54f7de4649ed44c568cf90f74688fb169fc52aa9f1502756f21f"},
+	30602: {47, 23, "新藏", "ExChangeMan", "file:king/event69_4", "3d9cf2027fa07d436b030835930afe341d17eec726cd52ed0b7e8431694b1479"},
+	30605: {7, 9, "里昂蛙王", "NPCEnemy", "file:add80/king/event69_5.arg", "8b827f81ed1b4ee54d85938f24921838205f8637dbb2797a3e9e8d9bd40b0017"},
+	30607: {7, 9, "里昂蛙王", "ExChangeMan", "file:add80/king/event69_6", "0077146df89354be60c292f08f90f66d75ab5810ad4de75b8eedd70104702d85"},
+}
+
+func (w *World) shinzoNPC(floor int) *entity {
+	c, ok := shinzoContacts[floor]
+	if !ok {
+		return nil
+	}
+	var found *entity
+	for _, n := range w.floors[floor] {
+		if n.npc == nil || n.hidden() || n.x != c.x || n.y != c.y {
+			continue
+		}
+		if found != nil || n.name != c.name || n.npc.Function != c.fn || !slices.Contains(n.npc.Args, c.file) || fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != c.hash {
+			return nil
+		}
+		found = n
+	}
+	return found
+}
+
+// Derive the next leg from the native event and inventory, including after rejoin.
+func (w *World) shinzoLeg(e *entity) string {
+	switch e.floor {
+	case 2000, 5000, 300, 30600, 30601, 30602, 30603, 30604, 30605, 30606, 30607:
+	default:
+		return ""
+	}
+	a := e.aiActor
+	r := a.resident
+	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil ||
+		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || w.now().Before(r.nextPetQuest) ||
+		!e.eventDone(4) || e.eventDone(69) || e.eventDone(70) || e.eventNow(70) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: shinzoQuest}) {
+		return ""
+	}
+	active := e.eventNow(69)
+	if !active && (e.floor != 2000 || w.fixedResidentReadyForRebirth(e)) {
+		return ""
+	}
+	amulet, bead, jade := w.hasItem(e, 19621), w.hasItem(e, 19622), w.hasItem(e, 19623)
+	if bead && jade {
+		return ""
+	}
+	switch e.floor {
+	case 2000:
+		if bead || jade || w.belowEncounterHP(e, 65) {
+			return ""
+		}
+		d := w.importedAssistRoutes[shinzoFlight]
+		if d.script == nil || len(d.script.Steps) == 0 || d.floor != 5000 || playerTrainingFeather(e, d) != 5000 {
+			return ""
+		}
+		if _, item := w.playerHeldFeather(e, 5000); item == nil {
+			// An active quest without a ticket may be a return after a paid
+			// crossing. Only a fresh acceptance can authorize a new purchase.
+			if active && !w.now().Before(r.shinzoFareUntil) {
+				return ""
+			}
+			offer := w.playerFeatherOffer(e, 5000)
+			if w.freeBagSlots(e) == 0 || offer.shop == nil || offer.good.price > w.residentDiscretionaryGold(e) {
+				return ""
+			}
+		}
+		// Do not spend a ticket on a missing route or an unsafe solo fight.
+		for _, key := range []string{shinzoStart, shinzoFord, shinzoGate, shinzoFirst, shinzoBoss, shinzoJade} {
+			if !w.residentSharedAssistProgram(w.importedAssistRoutes[key].program) {
+				return ""
+			}
+		}
+		for floor := range shinzoContacts {
+			if w.shinzoNPC(floor) == nil {
+				return ""
+			}
+		}
+		boss := w.shinzoNPC(30605)
+		if boss == nil || !w.npcEnemyValid(boss) || w.guardAttackRisk(e, boss, boss.name) != "" {
+			return ""
+		}
+		if active {
+			return shinzoFlight
+		}
+		return shinzoStart
+	case 5000:
+		if !bead && !jade && (amulet || w.freeBagSlots(e) > 0) {
+			return shinzoFord
+		}
+	case 300:
+		// Only resume in the corridor between Ford and the cave.
+		if !bead && !jade && e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
+			if amulet {
+				return shinzoGate
+			}
+			return shinzoFord
+		}
+	case 30600:
+		if !bead && !jade {
+			if amulet {
+				return shinzoGate
+			}
+			if w.freeBagSlots(e) > 0 {
+				return shinzoFord
+			}
+		}
+	case 30606:
+		if amulet && !bead && !jade {
+			return shinzoGate
+		}
+	case 30601:
+		if !amulet && !bead && !jade && w.freeBagSlots(e) > 0 {
+			return shinzoFirst
+		}
+	case 30602, 30603, 30604:
+		if jade {
+			return shinzoJade
+		}
+		if bead {
+			return shinzoBoss
+		}
+		if e.floor == 30602 && w.freeBagSlots(e) > 0 {
+			return shinzoFirst
+		}
+	case 30605:
+		if bead {
+			return shinzoBoss
+		}
+	case 30607:
+		if bead || jade {
+			return shinzoJade
+		}
+	}
+	return ""
+}
+
+func (w *World) stepShinzo(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).Quest != shinzoQuest {
+		return false
+	}
+	id := w.shinzoLeg(e)
+	if id == "" {
+		return false
+	}
+	if w.advanceShinzo(e, id) {
+		return true
+	}
+	r.nextPetQuest = w.now().Add(3 * time.Minute)
+	return false
+}
+
+func (w *World) advanceShinzo(e *entity, id string) bool {
+	d := w.importedAssistRoutes[id]
+	if id == shinzoFlight {
+		e.aiActor.resident.shinzoFareUntil = time.Time{}
+		return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: id, ConfirmTicket: true}, d.name, nil)
+	}
+	if !w.residentSharedAssistProgram(d.program) {
+		return false
+	}
+	if e.floor == d.floor || e.floor == 30607 && w.hasItem(e, 19622) {
+		n := w.shinzoNPC(e.floor)
+		if n == nil {
+			return false
+		}
+		if chebyshev(e, n) > 1 {
+			x, y := e.x, e.y
+			w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
+			return e.x != x || e.y != y
+		}
+		return w.talkShinzo(e, n)
+	}
+	// Rejoin an interrupted walk at the next exit on the current floor.
+	if e.floor != d.program.Floor {
+		for _, s := range d.script.Steps {
+			if s.Floor == e.floor && s.Action == activities.RouteWarp {
+				x, y, f := e.x, e.y, e.floor
+				w.walkAIResident(e, nativeRouteWaypoint(s))
+				return e.x != x || e.y != y || e.floor != f
+			}
+		}
+		return false
+	}
+	if r := e.aiActor.resident; r.lastScript == id && w.now().Before(r.lastScriptUntil) {
+		return false
+	}
+	return w.startResidentSharedAssist(e, id, d.name)
+}
+
+func (w *World) talkShinzo(e, n *entity) bool {
+	floor := e.floor
+	step := activities.Step{DialogueType: "exchange", Target: activities.Route{Action: "exchange"}}
+	switch floor {
+	case 2000:
+		step.DialogueType, step.DialogueEvent = "request", 69
+	case 30602:
+		if w.hasItem(e, 19623) {
+			step.DialogueType, step.DialogueEvent = "request", 70
+		}
+	case 30605:
+		if w.belowEncounterHP(e, 65) || !w.npcEnemyValid(n) || w.npcEnemyBusy(n) {
+			return false
+		}
+		if why := w.guardAttackRisk(e, n, n.name); why != "" {
+			w.recordAIProfile(e.aiActor, "暂缓挑战", why)
+			return false
+		}
+		step.Target.Action = "battle"
+	}
+	result := e.captureResidentNPC()
+	defer func() { e.window = nil; e.residentNPC = nil }()
+	w.face(e, n)
+	w.talkNPC(e, n)
+	for range 10 {
+		win := e.window
+		if win == nil || win.npc != n.id || result.refused != "" {
+			break
+		}
+		button := 0
+		if floor == 30606 {
+			if win.seq == seqWarpMan && win.cost == -1 && win.buttons == BtnYesNo {
+				button = BtnYes
+			}
+		} else {
+			button = activityReply(step, 69, win)
+		}
+		if button == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, button, "")
+	}
+	if floor == 30605 {
+		return e.fight != nil
+	}
+	if floor == 2000 && e.eventNow(69) {
+		e.aiActor.resident.shinzoFareUntil = w.now().Add(time.Minute)
+		w.saveAIActor(e)
+		return true
+	}
+	if floor == 30600 && w.hasItem(e, 19621) ||
+		floor == 30606 && e.floor == 30601 && !w.hasItem(e, 19621) ||
+		floor == 30602 && (w.hasItem(e, 19622) || e.eventNow(70)) ||
+		floor == 30607 && w.hasItem(e, 19623) && !w.hasItem(e, 19622) {
+		w.saveAIActor(e)
+		return true
+	}
+	return false
+}
