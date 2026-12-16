@@ -30,7 +30,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
 		for i := range dragonRewards {
 			a, _ := w.dragonEntry(e, &dragonRewards[i])
 			entries = append(entries, a)

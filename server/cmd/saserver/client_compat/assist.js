@@ -757,7 +757,10 @@ const taskGroups = [
     approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
     mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
-  { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证" },
+  { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
+    hint: "领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
+  { title: "加加伐木", main: "quest:cedar-bracelet", aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
+    hint: "单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
   { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
@@ -1739,7 +1742,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
+      const prompt = chosen.id === "quest:cedar-bracelet"
+        ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
+        : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
         ? `${chosen.title}。单人领笛打三玉，过关后自动交出${materialNames}。三种奖励只能选一件，确认继续？`
         : chosen.id === "quest:four-gems"
         ? `单人跨岛，沿途使用所列羽毛，挑战守桥的愿藏，遇到目标怪时战斗。学者会收走全部同编号的四玉和结晶石，换月光的手镯。确认消耗：${materialNames}？`

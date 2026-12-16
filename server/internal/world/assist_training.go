@@ -853,6 +853,16 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 		}
 		return e.party == nil && nativeRouteAvoidsWild(d.script, e.floor, area), !playerAssistTransport(d)
 	}
+	if task.start.ID == cedarID {
+		if e.floor == 200 && area.Index == 88 && e.fight != nil && w.countItem(e, 2468) < 14 {
+			for _, f := range e.fight.b.F {
+				if f != nil && f.Enemy() && f.Seed != nil && f.Seed.EnemyID == 563 {
+					return false, true
+				}
+			}
+		}
+		return true, false
+	}
 	if task.gems != nil {
 		hunt := task.gems.hunt(e, area)
 		return !hunt, hunt

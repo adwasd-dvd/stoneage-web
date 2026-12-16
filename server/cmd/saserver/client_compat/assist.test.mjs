@@ -3669,3 +3669,26 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
     assert.equal(option.title, option.textContent);
   }
 });
+
+test("Cedar bracelet spends a permit only with separate consent", t => {
+  const permit = { id: "quest:forestry-permit", title: "采伐许可证", category: "任务", native: true };
+  const row = { id: "quest:cedar-bracelet", title: "加加伐木 · 换杉的手环", category: "任务", native: true,
+    materialIDs: [2478,2468], materials: ["采伐许可证 1 张","良质的木材 14 份"] };
+  const groups = taskChoices([permit,row]);
+  const first = groups.find(g => g.title === "采伐许可证");
+  assert.equal(first.target, permit.id);
+  assert.equal(first.choices.has(row.id), false);
+  assert.equal(groups.find(g => g.title === "加加伐木").target, row.id);
+  const { assist } = harness();
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /许可证 1 张.*木材 14 份.*手环.*20000.*英雄岛/);
+  accept = true;
+  assist.startNative(row);
+  assert.equal(sent[0].id, row.id);
+  assert.deepEqual(sent[0].confirmItems, [2478,2468]);
+});
