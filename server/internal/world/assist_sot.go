@@ -73,15 +73,18 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
-	if b != 0 || next < 2 || next > 9 || e.floor != sotStops[0][next-1].floor {
+	if b != 0 || next < 2 || next > 10 || e.floor != sotStops[0][next-1].floor {
 		return ""
 	}
-	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk, 9: sotNinthWalk}[next]
+	id := [...]string{2: sotFirstWalk, 3: sotThirdWalk, 4: sotFourthWalk, 5: sotFifthWalk, 6: sotSixthWalk, 7: sotSeventhWalk, 8: sotEighthWalk, 9: sotNinthWalk, 10: sotTenthWalk}[next]
 	road := w.importedAssistRoutes[id].program
 	if road == nil || road.Unavailable != "" {
 		return ""
 	}
 	title := strings.TrimPrefix(road.Title, "萨岛环岛 SOT-C · ")
+	if next == 10 {
+		return fmt.Sprintf("可选「%s」，无需羽毛。到盗贼旁刷新并确认第十站，再说暗语进基地", title)
+	}
 	if next == 9 {
 		return fmt.Sprintf("可选「%s」，无需羽毛。愿藏守桥时请手动挑战，打赢后继续", title)
 	}
@@ -126,6 +129,23 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Materials = append(a.Materials, "消耗一张霍特尔"+kind+"羽毛")
 		a.Purpose = "消耗一张霍特尔" + kind + "羽毛飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
 		a.Steps[0] = "使用霍特尔" + kind + "羽毛，到" + dest
+	case b == 0 && next == 10 && e.floor != s.floor:
+		a.Purpose = "单人从萨伊那斯（442,127）向东对盗贼说「在卡坦有梦德」，经基地四层答题换石。"
+		if e.floor == 100 {
+			a.Steps = append([]string{"向盗贼说暗语进基地"}, a.Steps...)
+		}
+		if e.party != nil || e.bus != nil {
+			a.Reason = "请单人步行前往盗贼的大本营"
+		} else if e.floor == 100 && atSOTThief(e) {
+			if w.sotThief() == nil {
+				a.Reason = "盗贼入口配置已变化，请手动核对"
+			}
+		} else if e.floor < 11101 || e.floor > 11103 {
+			a.Reason = "请先到萨伊那斯（442,127）面向盗贼"
+			if hint := w.sotWalkHint(e, b, next); hint != "" {
+				a.Reason += "。" + hint
+			}
+		}
 	case e.floor != s.floor:
 		a.Reason = "请先到" + dest
 		if hint := w.sotWalkHint(e, b, next); hint != "" {
@@ -152,6 +172,10 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	b, next := sotProgress(e)
 	s := sotStops[b][next]
+	if b == 0 && next == 10 && e.floor != s.floor {
+		w.stepSOTThief(e, t)
+		return
+	}
 	if b == 0 && next == 9 && e.floor != s.floor {
 		slot := w.sotFlightSlot(e)
 		if slot < 0 || !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
@@ -230,7 +254,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	}
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
-	if !local && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && !(b == 0 && next == 9 && w.sotFlightSlot(e) >= 0) {
+	thief := b == 0 && next == 10 && (atSOTThief(e) || e.floor >= 11101 && e.floor <= 11104)
+	if !local && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && !(b == 0 && next == 9 && w.sotFlightSlot(e) >= 0) {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)
