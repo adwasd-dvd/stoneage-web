@@ -766,3 +766,31 @@ func TestAssistRapidManualSwapAfterFall(t *testing.T) {
 		t.Fatal("world panicked during rapid manual replacement")
 	}
 }
+
+func TestAssistDefersFallenPetUntilWindowCloses(t *testing.T) {
+	w, _, _ := setup(t)
+	id, active, reserve, ride, now, client := petSwapOwner(t, w, "swapwindow", proto.AssistConfig{PetSwapDown: true})
+	w.Do(func() { w.players[id].assist.petSwap.last = *now })
+	winWithFallenPet(t, w, id, active, client)
+	w.Do(func() {
+		e := w.players[id]
+		st := &e.assist.petSwap
+		last := *now
+		*now = last.Add(petSwapCooldown)
+		e.window = &npcWindow{}
+		for range 2 {
+			if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride ||
+				st.fallen != e.pets.Pets[active] || !st.last.Equal(last) {
+				t.Errorf("open window: battle=%d ride=%d pending=%t last=%v", e.pets.Battle, e.pets.Ride, st.fallen != nil, st.last)
+			}
+		}
+		e.window = nil
+		if !w.tickAssistPetSwap(e) || w.tickAssistPetSwap(e) || e.pets.Battle != reserve ||
+			e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+			t.Errorf("closed window: battle=%d ride=%d pending=%t last=%v", e.pets.Battle, e.pets.Ride, st.fallen != nil, st.last)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during deferred replacement")
+	}
+}
