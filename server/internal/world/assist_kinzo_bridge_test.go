@@ -162,6 +162,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 		if !ok || matches != (slot != data.EquipSlots) || target != line[4] {
 			t.Errorf("%s resident interpreter slot %d", p.ID, slot)
 		}
+		playerItem := player.inv[slot]
 		task := &playerAssistTask{state: "running", training: &playerAssistTraining{strictOrder: true, destination: d, step: index}}
 		player.assistTask = task
 		w.stepPlayerAssistTraining(player, task)
@@ -170,11 +171,14 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			if step.Floor == 200 {
 				want++
 			}
-			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != want || player.fight != nil || player.inv[slot] == nil {
+			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != want || player.fight != nil || player.inv[slot] != playerItem || player.window != nil || player.floor != step.Floor || (activities.Point{player.x, player.y}) != at {
 				t.Errorf("%s slot %d expected manual pause at %d, got %s at %d", p.ID, slot, want, task.state, task.training.step)
 			}
 			player.assistTask = nil
 			if guard != nil {
+				if task.detail != bridgePrompt || guard.sprite != sprite || w.blockingBridgeGuard(100, 472, 297) != guard {
+					t.Errorf("%s slot %d lost closed guard or prompt: %q", p.ID, slot, task.detail)
+				}
 				// Model a bridge already open after another party's victory.
 				// Keep the closed-bridge check above separate from item gating.
 				guard.sprite = timeManHidden
@@ -184,7 +188,7 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			}
 		}
 		if slot == data.EquipSlots {
-			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != index+1 || player.fight != nil || player.window != nil || (activities.Point{player.x, player.y}) != at {
+			if task.state != "paused" || task.reason != assistReasonUser || task.resume.auto() || task.training.step != index+1 || player.fight != nil || player.window != nil || player.floor != step.Floor || player.inv[slot] != playerItem || (activities.Point{player.x, player.y}) != at {
 				t.Errorf("%s unequipped player did not stop at equipment gate", p.ID)
 			}
 			player.assistTask = nil
@@ -194,13 +198,16 @@ func checkLibraryBridge(t *testing.T, w *World, player, resident *entity, now *t
 			run := resident.aiActor.resident.script
 			run.pc, run.acted = pc, true
 			w.stepResidentScript(resident)
-			if resident.aiActor.resident.script != run || !run.retry.After(*now) || run.pc != pc+1 || run.retryReason != "脚本要求在中途暂停并等待额外准备" || run.retries != 1 || resident.fight != nil || resident.window != nil || resident.inv[slot] != item || (activities.Point{resident.x, resident.y}) != at {
+			if resident.aiActor.resident.script != run || !run.retry.After(*now) || run.pc != pc+1 || run.retryReason != "脚本要求在中途暂停并等待额外准备" || run.retries != 1 || resident.fight != nil || resident.window != nil || resident.floor != step.Floor || resident.inv[slot] != item || (activities.Point{resident.x, resident.y}) != at {
 				t.Errorf("%s resident missing equipment: pc=%d retry=%d reason=%q", p.ID, run.pc, run.retries, run.retryReason)
 			}
 			if resident.aiActor.resident.script != nil {
 				w.finishResidentScript(resident, "test end", false)
 			}
 			continue
+		}
+		if task.state != "running" || task.training.step != index+1 || player.inv[slot] != playerItem || player.fight != nil || player.window != nil {
+			t.Errorf("%s slot %d equipped player failed to bypass pause", p.ID, slot)
 		}
 		// Map 200 has a walkable tile beside the guard. Map 100 is open here.
 		for _, e := range []*entity{player, resident} {
