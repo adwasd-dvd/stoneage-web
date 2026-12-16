@@ -64,6 +64,15 @@ func TestResidentArrivalCombatLostTarget(t *testing.T) {
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
 			t.Errorf("expected escape and guard, got %+v %+v", ft.cmd, ft.petCmd)
+			return
+		}
+		// Keep the escape check deterministic against the level-one stray.
+		ft.b.F[ft.slot].Luck = 1
+		w.tryResolve(ft.room)
+		if e.fight != nil || !ft.b.F[ft.slot].Escaped || !stray.Alive() || stray.HP != 1 ||
+			run.huntAttempts != 0 || run.huntCaught || e.pets.Pets != before {
+			t.Errorf("expected escape without harming or catching the stray: escaped=%t hp=%d attempts=%d caught=%t",
+				ft.b.F[ft.slot].Escaped, stray.HP, run.huntAttempts, run.huntCaught)
 		}
 	})
 }
