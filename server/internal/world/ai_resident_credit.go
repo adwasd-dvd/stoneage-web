@@ -421,8 +421,8 @@ func (w *World) settleResidentCredit(lender, borrower *entity, amount int, relay
 	lc.Gold, bc.Gold = lc.Gold-amount, bc.Gold+amount
 	lc.Floor, lc.X, lc.Y, lc.Dir = lender.floor, lender.x, lender.y, lender.dir
 	bc.Floor, bc.X, bc.Y, bc.Dir = borrower.floor, borrower.x, borrower.y, borrower.dir
-	lc.Items, lc.Pets = lender.inv.String(), lender.pets.String()
-	bc.Items, bc.Pets = borrower.inv.String(), borrower.pets.String()
+	lc.Items, lc.Pets = residentSavedInventory(lender).String(), lender.pets.String()
+	bc.Items, bc.Pets = residentSavedInventory(borrower).String(), borrower.pets.String()
 	lenderSave, borrowerSave := w.aiActorSnapshot(lender, lc), w.aiActorSnapshot(borrower, bc)
 	borrowerSave.Credit = terms
 	if amount > 0 && lenderSave.Credit.Principal > 0 && lenderSave.Credit.Relay && !relay {
