@@ -2538,6 +2538,7 @@ test("Goaya separates the pet quest from mail and shares only the access walks",
   assert.equal(group("哥亚山领宠").target, ids[0]);
   assert.deepEqual([...group("哥亚山领宠").choices.keys()], ids.slice(0, 2));
   assert.equal(group("哥亚山送信").target, "");
+  assert.match(group("哥亚山送信").hint, /再对话一次取回信/);
   assert.deepEqual([...group("哥亚山送信").choices.keys()], ids.slice(1));
   assert.deepEqual(filterScriptCatalog(rows, "哥亚山送花 带路", "任务", true), rows.slice(1));
   assert.deepEqual(filterScriptCatalog(rows, "送信 六楼", "任务", true), [rows[3]]);
@@ -2547,6 +2548,7 @@ test("bandit gate search distinguishes both first gate starts and missing stages
   const ids = ["s2-9b69bcbb7767", "s2-47d27aa1b764", "s2-9b69bcbb7767-p242"];
   const rows = ids.map(id => ({ id, title: "山贼守卫", category: "任务", native: true }));
   const group = taskChoices([...rows].reverse()).find(g => g.title === "强恩一族");
+  assert.match(group.hint, /单人面对守卫.*下一段起点/);
   assert.match(group.hint, /给沙拉送发饰.*向强恩转告.*再找沙拉拿信.*交给吉德/);
   assert.equal(group.target, "");
   assert.deepEqual([...group.choices.keys()], ids);
