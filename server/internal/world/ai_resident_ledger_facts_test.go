@@ -9,9 +9,10 @@ import (
 )
 
 func TestResidentLedgerPlanningSupply(t *testing.T) {
-	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "short_after_dispatch", "gap_closed", "need_cleared"} {
+	for _, scenario := range []string{"buy", "no_gold", "wrong_feather", "changed_budget", "capability_disabled", "cooldown_after_quote", "full_bag_after_quote", "full_bag_after_dispatch", "short_after_dispatch", "gap_closed", "gap_closed_after_dispatch", "need_cleared"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, _ := setup(t)
+			filledAfterDispatch := scenario == "gap_closed_after_dispatch"
 			failAfterDispatch := scenario == "full_bag_after_dispatch" || scenario == "short_after_dispatch"
 			w.Do(func() {
 				e, _, p := ledgerResident(t, w, "on")
@@ -84,7 +85,7 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				before := e.char.Gold
 				bag := e.inv.String()
 				acted := w.applyResidentLedgerSupply(e, l, quotes[fact.Option], best, w.residentDecisionState(e))
-				if scenario != "buy" && !failAfterDispatch {
+				if scenario != "buy" && !failAfterDispatch && !filledAfterDispatch {
 					stats := w.aiActors.workLedgerStats.Model
 					wantReason := ledgerStaleReasons{SupplyQuote: 1}
 					if scenario == "need_cleared" {
@@ -98,7 +99,10 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				if !acted || e.char.Gold != before || w.contractItemCount(e, want) != 0 {
 					t.Fatal("dispatch must only start the native supply task")
 				}
-				if scenario == "full_bag_after_dispatch" {
+				if filledAfterDispatch {
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[fact.ItemID])
+					bag = e.inv.String()
+				} else if scenario == "full_bag_after_dispatch" {
 					fillBag()
 					bag = e.inv.String()
 				} else if scenario == "short_after_dispatch" {
@@ -107,6 +111,13 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 				}
 				runResidentSupply(t, w, e)
 				stats := w.aiActors.workLedgerStats.Model
+				if filledAfterDispatch {
+					if r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag || w.contractItemCount(e, want) != 1 ||
+						stats.Dispatched != 1 || stats.Stale != 0 || stats.SupplyFailed != 0 || stats.SuppliesBought != 0 || stats.SupplyGold != 0 {
+						t.Errorf("already supplied: held=%t gold delta=%d bag changed=%t stats=%+v", r.sharedAssist != nil, e.char.Gold-before, e.inv.String() != bag, stats)
+					}
+					return
+				}
 				if failAfterDispatch {
 					if r.sharedAssist != nil || e.char.Gold != before || e.inv.String() != bag ||
 						stats.Dispatched != 1 || stats.Stale != 0 || stats.SupplyFailed != 1 || stats.SuppliesBought != 0 || stats.SupplyGold != 0 {
