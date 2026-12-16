@@ -47,11 +47,17 @@ func (r residentScriptRemedy) prepScore(budget int) float64 {
 // those within the budget. cheapest is the option with the least gold, so
 // a caller that can afford none knows how much gold to earn.
 func choosePrep(options []residentScriptRemedy, budget int) (best, cheapest residentScriptRemedy, ok bool) {
+	return choosePrepWithin(options, budget, budget)
+}
+
+// The spending limit protects later lines without changing how much the
+// character values a minute of travel.
+func choosePrepWithin(options []residentScriptRemedy, budget, limit int) (best, cheapest residentScriptRemedy, ok bool) {
 	for _, o := range options {
 		if cheapest.kind == "" || o.gold < cheapest.gold || o.gold == cheapest.gold && o.minutes < cheapest.minutes {
 			cheapest = o
 		}
-		if o.gold > budget {
+		if o.gold > limit {
 			continue
 		}
 		if !ok || o.prepScore(budget) < best.prepScore(budget) {
@@ -78,15 +84,43 @@ func (w *World) villagePrepOrder(e *entity, src remedySource, missing []scriptSh
 		if gap.Kind != shortfallItem {
 			return prepOrder{}
 		}
-		choices := w.itemOptions(e, gap, src)
-		for _, o := range choices {
-			if o.kind == remedyWithdraw && w.poolItemCount(e, gap.Item) < o.count {
-				return prepOrder{}
+		options = append(options, w.itemOptions(e, gap, src))
+	}
+	order := pricePrepOrder(options, src.budget)
+	if !w.accountPrepWithdrawals(e, &order) {
+		return prepOrder{}
+	}
+	return order
+}
+
+// drawItem transfers a whole stack into one slot in storage order.
+func (w *World) accountPrepWithdrawals(e *entity, order *prepOrder) bool {
+	var pool []*Item
+	for _, line := range order.lines {
+		if line.kind != remedyWithdraw {
+			continue
+		}
+		if pool == nil {
+			pool = parsePool(e.char.Pool)
+		}
+		order.slots -= line.count
+		left := line.count
+		for i, item := range pool {
+			if item == nil || !contractItemMatches(w.itemDef(item), line.shortfall.Item) {
+				continue
+			}
+			order.slots++
+			left -= item.count()
+			pool[i] = nil
+			if left <= 0 {
+				break
 			}
 		}
-		options = append(options, choices)
+		if left > 0 {
+			return false
+		}
 	}
-	return pricePrepOrder(options, src.budget)
+	return true
 }
 
 func pricePrepOrder(options [][]residentScriptRemedy, budget int) prepOrder {
@@ -107,10 +141,11 @@ func pricePrepOrder(options [][]residentScriptRemedy, budget int) prepOrder {
 	for i, choices := range options {
 		cheap := order.lines[i]
 		remaining -= cheap.gold
-		best, _, ok := choosePrep(choices, budget-remaining)
+		best, _, ok := choosePrepWithin(choices, budget, budget-remaining)
 		if !ok || (best.kind != remedyBuy && best.kind != remedyWithdraw) {
 			return prepOrder{}
 		}
+		order.slots += best.count - cheap.count
 		order.lines[i] = best
 		order.gold += best.gold - cheap.gold
 		budget -= best.gold

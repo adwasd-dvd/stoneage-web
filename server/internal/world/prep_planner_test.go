@@ -980,6 +980,15 @@ func TestPreparationOrderBudget(t *testing.T) {
 			t.Errorf("bag should come first: %+v", gap)
 		}
 		e.inv = &inventory{}
+		stored := w.newItem(game.Items[1402])
+		stored.Pile = 2
+		e.char.Pool = poolString([]*Item{stored})
+		withdraw := residentScriptRemedy{kind: remedyWithdraw, count: 2, shortfall: itemShortfall(activities.ContractItem{ID: 1402, Count: 2}, 0)}
+		mixed := pricePrepOrder([][]residentScriptRemedy{{withdraw}, remedies[:1], remedies[1:2]}, 0)
+		if !w.accountPrepWithdrawals(e, &mixed) || mixed.slots != 3 || mixed.gold != remedies[0].gold+remedies[1].gold || w.poolItemCount(e, withdraw.shortfall.Item) != 2 {
+			t.Errorf("stacked withdrawal: %+v", mixed)
+		}
+		e.char.Pool = ""
 		e.inv[data.EquipSlots] = w.newItem(remedies[1].good.def)
 		e.char.Gold = 0
 		_, gap = w.residentScriptPreparation(e, program)
@@ -1032,6 +1041,11 @@ func TestPrepOrderReservesLaterLines(t *testing.T) {
 		if order.gold != want || len(order.lines) != 3 || order.lines[0].gold != want-200 {
 			t.Errorf("budget %d: %+v", budget, order)
 		}
+	}
+	fast, slow, last := near, far, far
+	fast.gold, slow.gold, last.gold = 600, 400, 7500
+	if got := pricePrepOrder([][]residentScriptRemedy{{fast, slow}, {last}}, 10000); got.gold != 8100 {
+		t.Errorf("reserving cash changed travel scoring: %+v", got)
 	}
 	middle := residentScriptRemedy{kind: remedyBuy, gold: 125, count: 1, minutes: 2.5}
 	options[0] = append(options[0], middle)
