@@ -130,25 +130,38 @@ func continueSOTCaves(t *testing.T, w *World, e *entity, path string) {
 	t.Helper()
 	fly := countItem(e, 13062) > 0
 	gold := e.char.Gold
-	for _, step := range []int{8, 9, 10} {
+	for _, step := range []int{8, 9, 10, 11} {
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Fatal(err)
 		}
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		walk := map[int]string{8: sotDEighth, 9: sotDNinth, 10: sotDTenth}[step]
+		walk := map[int]string{8: sotDEighth, 9: sotDNinth, 10: sotDTenth, 11: sotDThieves}[step]
 		if step == 10 && fly {
 			walk = sotDMarina
 		}
-		seen := false
+		seen, approached, won := false, false, false
 		for tick := 0; tick < 3000; tick++ {
 			now = now.Add(300 * time.Millisecond)
 			e.stepTokens = StepBurst
 			if task := e.assistTask; task != nil {
 				w.advanceAssistTask(e, task)
 			}
+			if step == 11 && e.fight != nil {
+				if !approached || won || !sotGuardian(e.fight.room.npc) {
+					t.Fatal("challenge order")
+				}
+				resolveSOTFight(w, e, true)
+				if !sotVictoryLanding(e) || countItem(e, 2585) != 1 {
+					t.Fatal("no victory")
+				}
+				won = true
+			}
 			w.stepAIResident(e)
+			if script := e.aiActor.resident.script; script != nil && script.entryID == sotDGate {
+				approached = true
+			}
 			if script := e.aiActor.resident.script; script != nil && script.entryID == walk {
 				seen = true
 			}
@@ -156,7 +169,7 @@ func continueSOTCaves(t *testing.T, w *World, e *entity, path string) {
 				break
 			}
 		}
-		if !seen || !nearSOT(e, sotStops[1][step], 1) || countItem(e, 2575+step) != 1 {
+		if step == 11 && !won || !seen || !nearSOT(e, sotStops[1][step], 1) || countItem(e, 2575+step) != 1 {
 			r := e.aiActor.resident
 			t.Fatalf("D%d seen=%t at %d %d %d bid=%s last=%s entry=%+v", step, seen, e.floor, e.x, e.y, residentSelectedBid(r.intent).Quest, r.lastScript, w.sotEntry(e))
 		}
