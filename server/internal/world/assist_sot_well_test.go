@@ -67,7 +67,8 @@ func TestSOTDWell(t *testing.T) {
 						var task *playerAssistTask
 						if ai {
 							if walk {
-								if e.aiActor.resident.script == nil {
+								w.chooseResidentIntent(e)
+								if residentSelectedBid(e.aiActor.resident.intent).Quest != sotBridgeQuest || !w.stepResidentSelectedSkill(e) || e.aiActor.resident.script == nil {
 									t.Error("no autonomous bridge walk")
 									return false
 								}
@@ -194,5 +195,111 @@ func TestSOTDWell(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestSOTDWellChangesBeforeFlight(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "wellguard", 11103, 44, 16)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		for _, n := range []int{2578, 13070} {
+			w.addItem(e.inv, w.newItem(g.Items[n]))
+		}
+		w.itemsChanged(e)
+		gate := w.sotWellGate(e)
+		if gate == nil {
+			t.Error("missing guard")
+			return
+		}
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotPrefix + "D-4", ConfirmItems: []int{2578, 13070}})
+		if task == nil {
+			t.Errorf("start %+v", res)
+			return
+		}
+		orig := gate.npc
+		copyGate := *orig
+		copyGate.Arg = "MONEY:10|" + orig.Arg
+		gate.npc = &copyGate
+		defer func() { gate.npc = orig }()
+		gold := e.char.Gold
+		w.advanceAssistTask(e, task)
+		if task.state != "stopped" || e.char.Gold != gold || e.floor != 11103 || countItem(e, 2578) != 1 || countItem(e, 13070) != 1 {
+			t.Errorf("changed gate %+v", task.result())
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
+	}
+}
+
+func TestSOTDBridgeRecovery(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, g := setup(t)
+	w.Do(func() {
+		e := arrivalHunter(t, w, arrivalTarget{floor: 11103, x: 44, y: 16})
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		for _, id := range []int{2578, 13061, 13041} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		w.itemsChanged(e)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		a := w.sotEntry(e)
+		if len(a.Materials) != 1 || a.Materials[0] != "萨姆吉尔单人羽毛" {
+			t.Errorf("cost %+v", a)
+			return
+		}
+		w.chooseResidentIntent(e)
+		if residentSelectedBid(e.aiActor.resident.intent).Quest != sotPrefix+"D-4" || !w.stepResidentSelectedSkill(e) || e.assistTask == nil {
+			t.Error("flight choice")
+			return
+		}
+		w.advanceAssistTask(e, e.assistTask)
+		w.stepResidentSharedAssist(e)
+		if e.floor != 1000 || countItem(e, 13061) != 0 {
+			t.Error("flight")
+			return
+		}
+		w.saveAIActor(e)
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("departure failed")
+	}
+	flushSaves(w)
+	next := New(g, db, w.log, 1)
+	defer close(next.saves)
+	defer next.Flush(8 * time.Second)
+	if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	next.EnableAIResidentExpeditions()
+	if _, err := next.LoadAIResidentScripts(path); err != nil {
+		t.Fatal(err)
+	}
+	a := next.aiActors.profiles[aiCompanionProfiles]
+	e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if e.floor != 1000 || countItem(e, 2578) != 1 || countItem(e, 13041) != 1 || countItem(e, 13061) != 0 {
+		t.Fatal("landing not saved")
+	}
+	next.aiActors.activeScriptTrials = 6
+	if _, v := next.residentSOT(e); v > 0 {
+		t.Fatal("full slots")
+	}
+	next.aiActors.activeScriptTrials = 0
+	next.chooseResidentIntent(e)
+	bid := residentSelectedBid(e.aiActor.resident.intent)
+	if bid.Quest != sotBridgeQuest || !next.stepResidentSelectedSkill(e) || e.aiActor.resident.script == nil {
+		t.Fatalf("restart choice %+v", bid)
 	}
 }

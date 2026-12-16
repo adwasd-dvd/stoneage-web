@@ -211,8 +211,12 @@ func TestSOTDCrossing(t *testing.T) {
 }
 
 func TestSOTDFlightReconnect(t *testing.T) {
+	t.Run("Hotel", func(t *testing.T) { checkSOTLanding(t, 100, 726, 500, 1300, 2576, 13052, sotPrefix+"D-2") })
+	t.Run("Katan", func(t *testing.T) { checkSOTLanding(t, 11103, 44, 16, 1400, 2578, 13050, sotPrefix+"D-4") })
+}
+func checkSOTLanding(t *testing.T, from, x, y, to, stone, feather int, name string) {
 	w, db, g := setup(t)
-	c := newChar(t, db, "sotreturn", 100, 726, 500)
+	c := newChar(t, db, "sotreturn", from, x, y)
 	id := int(c.ID)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -220,17 +224,17 @@ func TestSOTDFlightReconnect(t *testing.T) {
 		e := w.players[id]
 		e.char.Level = 90
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		for _, n := range []int{2576, 13052, 13052} {
+		for _, n := range []int{stone, feather, feather} {
 			w.addItem(e.inv, w.newItem(g.Items[n]))
 		}
 		w.itemsChanged(e)
-		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotPrefix + "D-2", ConfirmItems: []int{2576, 13052}})
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: name, ConfirmItems: []int{stone, feather}})
 		if task == nil {
 			t.Errorf("flight %+v", res)
 			return
 		}
 		w.advanceAssistTask(e, task)
-		if task.state != "running" || e.floor != 1300 || countItem(e, 13052) != 1 || countItem(e, 2576) != 1 {
+		if task.state != "running" || e.floor != to || countItem(e, feather) != 1 || countItem(e, stone) != 1 {
 			t.Error("group flight")
 		}
 	})
@@ -247,7 +251,7 @@ func TestSOTDFlightReconnect(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		cp := e.assistOffer
-		if cp == nil || cp.Assist == nil || cp.Program != sotPrefix+"D-2" || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{2576}) {
+		if cp == nil || cp.Assist == nil || cp.Program != name || !sameIntSet(cp.Assist.Command.ConfirmItems, []int{stone}) {
 			t.Error("stale flight checkpoint")
 			return
 		}
@@ -265,7 +269,7 @@ func TestSOTDFlightReconnect(t *testing.T) {
 			e.stepTokens = StepBurst
 			w.advanceAssistTask(e, task)
 		}
-		if task.state != "done" || countItem(e, 13052) != 1 || countItem(e, 2577) != 1 || countItem(e, 2576) != 0 {
+		if task.state != "done" || countItem(e, feather) != 1 || countItem(e, stone+1) != 1 || countItem(e, stone) != 0 {
 			t.Errorf("resumed %+v", task.result())
 		}
 	})

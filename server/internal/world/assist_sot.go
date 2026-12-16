@@ -150,7 +150,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 			a.Purpose = "消耗一张" + name + "飞到卡坦村，免费下井，经迷幻洞窟到虚伪的洞窟答题换石。"
 			if f.floor == 1000 {
 				a.Purpose = "本段只消耗一张" + name + "飞回萨村，保留检查石。刷新后选萨村到卡坦带路，过桥再下井。"
-				a.Materials[0] = "保留检查石，带到卡坦后再交"
+				a.Materials = []string{name} // Keep the stone in ConfirmItems, but do not list it as spent.
 				a.Steps = []string{"使用" + name, "在萨村刷新并选择带路"}
 				return a
 			}
@@ -326,11 +326,15 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
 	thief := sotThiefLeg(b, next) && (atSOTThief(e) || e.floor >= 11101 && e.floor <= stop.floor)
 	hotel := b == 1 && next == 2 && e.floor == 1300 && w.sotHotelExitReady()
+	bridge := b == 1 && next == 4 && e.floor == 1000 && max(abs(e.x-92), abs(e.y-99)) <= 4 && e.party == nil && e.bus == nil && w.aiActors.activeScriptTrials < 6 && w.sotBridgeAvailable() && w.sotWellReady(e)
 	well := b == 1 && next == 4 && (e.floor == 1400 || e.floor == 10402)
-	if !local && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
+	if !local && !bridge && !well && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0
 	}
 	a := w.sotEntry(e)
+	if bridge {
+		a = proto.AssistScript{ID: sotBridgeQuest, Title: "萨岛环岛 D · 萨村到卡坦"}
+	}
 	r := e.aiActor.resident
 	if a.Reason != "" || r.lastScript == a.ID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: a.ID}) {
 		return proto.AssistScript{}, 0

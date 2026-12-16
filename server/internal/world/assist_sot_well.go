@@ -46,7 +46,7 @@ func (w *World) stepSOTWell(e *entity, t *playerAssistTask) {
 	defer func() { t.answering = false }()
 	w.face(e, n)
 	w.talkNPC(e, n)
-	if win := e.window; win != nil && win.npc == n.id && win.seq == seqWarpMan && win.buttons&BtnYes != 0 && win.cost == 0 {
+	if win := e.window; win != nil && win.npc == n.id && win.seq == seqWarpMan && win.buttons&BtnYes != 0 && win.cost == -1 {
 		w.npcWindowReply(e.id, n.id, win.seq, BtnYes, "")
 	}
 	if e.floor != 10402 || e.x != 25 || e.y != 19 {

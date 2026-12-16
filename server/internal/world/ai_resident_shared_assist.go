@@ -196,12 +196,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 		}
 		w.closeResidentSharedAssist(e.aiActor, run, why)
-		if run.id == sotPrefix+"D-4" && e.floor == 1000 && sotDWalkAllowed(e, sotDFourth) {
-			w.assignResidentScript(e, sotDFourth)
-		}
+		landedSa := run.id == sotPrefix+"D-4" && e.floor == 1000 && sotDWalkAllowed(e, sotDFourth)
 		// The next leg starts beside the checker. Retire only the completed
 		// bid so normal scoring can consider a flight before walking away.
-		if (run.id == sotPrefix+"C-12" || run.id == sotPrefix+"D-1" || run.id == sotPrefix+"D-3") && residentSelectedBid(r.intent).Quest == run.id {
+		if (landedSa || run.id == sotPrefix+"C-12" || run.id == sotPrefix+"D-1" || run.id == sotPrefix+"D-3") && residentSelectedBid(r.intent).Quest == run.id {
 			r.intent.Until, r.nextIntent = w.now(), w.now()
 		}
 		if run.doctorHome != nil {
