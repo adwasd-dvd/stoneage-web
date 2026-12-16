@@ -1,11 +1,14 @@
 package world
 
 import (
+	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/proto"
 )
 
@@ -14,7 +17,7 @@ func TestAntelopeWalks(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	checkSharedRoutes(t, path, map[string]int{antelopeDana: 5106, antelopeManager: 31902, antelopeDoor: 31903, antelopeGate: 31903, antelopeStone: 31909}, false, 200*time.Millisecond)
+	checkSharedRoutes(t, path, map[string]int{antelopeDana: 5106, antelopeManager: 31902, antelopeDoor: 31903, antelopeGate: 31903, antelopeStone: 31909, antelopeFirst: 31909, antelopeEye: 31907, antelopeReturn: 31909}, false, 200*time.Millisecond)
 }
 
 func TestAntelopeKey(t *testing.T) {
@@ -40,28 +43,7 @@ func TestAntelopeKey(t *testing.T) {
 		gold = e.char.Gold
 		w.Rules.EncounterRate = 0
 	})
-	run := func(key string, f, x, y, keys int) {
-		w.Do(func() {
-			e := w.players[id]
-			now := w.now()
-			clock := w.now
-			w.now = func() time.Time { return now }
-			defer func() { w.now = clock }()
-			task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: key})
-			if task == nil {
-				t.Errorf("start %s %+v", key, res)
-				return
-			}
-			for i := 0; i < 4000 && task.state == "running"; i++ {
-				now = now.Add(300 * time.Millisecond)
-				e.stepTokens = StepBurst
-				w.advanceAssistTask(e, task)
-			}
-			if task.state != "done" || e.floor != f || e.x != x || e.y != y || e.char.Gold != gold || countItem(e, 2549) != keys {
-				t.Errorf("%s at %d (%d,%d) keys=%d %+v", key, e.floor, e.x, e.y, countItem(e, 2549), task.result())
-			}
-		})
-	}
+	run := func(key string, f, x, y, keys int) { runAntelopeWalk(t, w, id, gold, key, f, x, y, keys) }
 	hint := func(want string) {
 		w.Do(func() {
 			entry := proto.AssistScript{ID: antelopeDoor}
@@ -99,10 +81,169 @@ func TestAntelopeKey(t *testing.T) {
 		return
 	}
 	talk(gate)
+	keys := 0
 	w.Do(func() {
 		e := w.players[id]
+		keys = countItem(e, 2549)
 		if e.floor != 31904 || e.x != 7 || e.y != 3 || e.char.Gold != gold {
 			t.Errorf("gate at %d (%d,%d)", e.floor, e.x, e.y)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	run(antelopeFirst, 31909, 10, 10, keys)
+	if t.Failed() {
+		return
+	}
+	talk(npcAt(t, w, 31909, 10, 8, "精灵之石"))
+	w.Do(func() {
+		if !w.players[id].eventNow(54) {
+			t.Error("event 54 not started")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
+	}
+}
+
+func TestAntelopeMirrors(t *testing.T) {
+	for _, mirror := range []int{0, 2532, 2547} {
+		w, db, g := setup(t)
+		c := newChar(t, db, "mirror", 30600, 14, 10)
+		id := int(c.ID)
+		cl := &fakeClient{}
+		w.Enter(c, cl)
+		w.Do(func() {
+			e := w.players[id]
+			e.setEventDone(4)
+			e.setEventNow(54)
+			if mirror == 2532 {
+				e.setEventDone(30)
+			} else {
+				e.setEventNow(30)
+			}
+			if !strings.Contains(w.antelopeMirrorHint(e), "缺心性之镜") {
+				t.Error("missing mirror hint")
+			}
+		})
+		if mirror != 0 {
+			talkThrough(w, cl, id, npcAt(t, w, 30600, 15, 10, "库伊老爷爷"))
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if mirror != 0 && (!w.hasItem(e, mirror) || !strings.Contains(w.antelopeMirrorHint(e), "原地遇敌")) {
+				t.Errorf("mirror %d not acquired", mirror)
+				return
+			}
+			area := g.Battle.AreaAt(31907, 22, 25)
+			if area == nil {
+				t.Error("missing area")
+				return
+			}
+			rng := rand.New(rand.NewPCG(42, 91))
+			hits := 0
+			drops := rand.New(rand.NewPCG(13, 23))
+			for range 256 {
+				for _, s := range battle.PickEnemies(g.Battle, area, rng, w.encounterCharacter(e)) {
+					if s.Enemy.ID == 1060 {
+						hits++
+						if !slices.Contains(battle.NewEnemy(s, battle.EnemySlot(0), g.Battle.Skills, drops).Drops, 2548) {
+							t.Error("messenger missing eye in default loot")
+							return
+						}
+					}
+				}
+			}
+			t.Logf("mirror %d messenger appearances %d", mirror, hits)
+			if (hits > 0) != (mirror != 0) {
+				t.Errorf("mirror %d hits %d", mirror, hits)
+			}
+		})
+		if w.Panics() != 0 {
+			t.Fatal("panic")
+		}
+	}
+}
+
+func runAntelopeWalk(t *testing.T, w *World, id, gold int, key string, f, x, y, keys int) {
+	w.Do(func() {
+		e := w.players[id]
+		now := w.now()
+		clock := w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: key})
+		if task == nil {
+			t.Errorf("start %s %+v", key, res)
+			return
+		}
+		for i := 0; i < 4000 && task.state == "running"; i++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, task)
+		}
+		if task.state != "done" || e.floor != f || e.x != x || e.y != y || e.char.Gold != gold || countItem(e, 2549) != keys {
+			t.Errorf("%s at %d (%d,%d) keys=%d %+v", key, e.floor, e.x, e.y, countItem(e, 2549), task.result())
+		}
+	})
+}
+
+// Rejoin the second visit after borrowing the mirror. Seed the inventory
+// separately from the encounter test; walking itself must not award loot.
+func TestAntelopeReturn(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, _ := setup(t)
+	c := newChar(t, db, "returner", 31904, 7, 3)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	var gold int
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.players[id]
+		e.setEventDone(4)
+		e.setEventDone(30)
+		e.setEventNow(54)
+		e.char.Level = 90
+		gold = e.char.Gold
+		w.Rules.EncounterRate = 0
+	})
+	giveItem(w, id, 2547)
+	runAntelopeWalk(t, w, id, gold, antelopeEye, 31907, 22, 25, 0)
+	if t.Failed() {
+		return
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if w.hasItem(e, 2548) || !strings.Contains(w.antelopeMirrorHint(e), "原地遇敌") {
+			t.Error("expected manual encounter")
+		}
+	})
+	giveItem(w, id, 2548)
+	w.Do(func() {
+		if !strings.Contains(w.antelopeMirrorHint(w.players[id]), "选⑤") {
+			t.Error("missing return hint")
+		}
+	})
+	runAntelopeWalk(t, w, id, gold, antelopeReturn, 31909, 10, 10, 0)
+	if t.Failed() {
+		return
+	}
+	n := npcAt(t, w, 31909, 10, 8, "精灵之石")
+	cl.take()
+	w.Talk(id, n.id)
+	answerWindows(w, cl, id, n, cl.take())
+	w.Do(func() {
+		e := w.players[id]
+		if !e.eventNow(29) || !w.hasItem(e, 2547) {
+			t.Error("return handoff")
 		}
 	})
 	if w.Panics() != 0 {
