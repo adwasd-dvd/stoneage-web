@@ -175,11 +175,11 @@ func (w *World) stepDreamTrip(e *entity, t *playerAssistTask) {
 			return
 		}
 		m.passed = true
-		w.dreamTalk(e, t, "dream-deliver-"+itoa(event-31), "913fa84c1654417392d69b0d986a5e609abd9e27492c7120919817063e3e9c51")
+		w.dreamTalk(e, t, fmt.Sprintf("dream-deliver-%d", event-31), "913fa84c1654417392d69b0d986a5e609abd9e27492c7120919817063e3e9c51")
 		return
 	}
 	if e.x == 33 && e.y == 42 {
-		w.dreamTalk(e, t, "dream-deliver-"+itoa(event-31), dreamGuardDigest)
+		w.dreamTalk(e, t, fmt.Sprintf("dream-deliver-%d", event-31), dreamGuardDigest)
 		return
 	}
 	if e.floor == 42 {
