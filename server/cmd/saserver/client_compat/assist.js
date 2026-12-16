@@ -927,7 +927,7 @@ export function taskChoices(catalog, handoffs = []) {
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
     const progress = group.routeHint?.(choices, target) || (group.handoff === "four-gems" && handoffHint
-      ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好单人羽毛、战宠和回复药。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
+      ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
       ? "捉鱼可从" + fishStarts.join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +

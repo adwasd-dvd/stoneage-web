@@ -153,7 +153,7 @@ func (w *World) gemRoad(id string) []gemLeg {
 }
 
 func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
-	a := proto.AssistScript{ID: gemsID, Title: "四宝玉", Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: "学者 60 级可接。火珠洞口须 65 级且已成人。单人备战宠、回复药和所列单人羽毛，辅助不会买羽毛、丢弃物品或放弃委托。", Reason: w.gemInventoryGap(e)}
+	a := proto.AssistScript{ID: gemsID, Title: "四宝玉", Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: "学者 60 级可接。火珠洞口须 65 级且已成人。单人备战宠、回复药和所列羽毛（优先单人，不足时可用同村集体羽毛），辅助不会买羽毛、丢弃物品或放弃委托。", Reason: w.gemInventoryGap(e)}
 	if a.Reason != "" {
 		return a, nil
 	}
@@ -281,7 +281,8 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 		a.Reason = fmt.Sprintf("请至少留 %d 格背包空位", need)
 	}
 	used := map[int]int{}
-	for _, l := range trip.legs {
+	for i := range trip.legs {
+		l := &trip.legs[i]
 		if len(a.Steps) == 0 || a.Steps[len(a.Steps)-1] != l.title {
 			a.Steps = append(a.Steps, l.title)
 		}
@@ -292,12 +293,26 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 			a.Reason = blocked
 			return a, nil
 		}
+		// Reserve each flight separately, including repeat visits to the same village.
+		available := func(id int) bool {
+			return id > 0 && playerFeatherFits(e, w.game.Items[id], l.route.To) && w.countItem(e, id) > used[id]
+		}
+		kind := "单人羽毛"
+		if !available(l.feather) {
+			group := map[int]int{5000: 13045, 4000: 13044, 2000: 13042}[l.route.To]
+			if available(group) {
+				l.feather = group
+				kind = "集体羽毛"
+			} else {
+				kind = "羽毛（单人或集体）"
+				if a.Reason == "" {
+					a.Reason = "缺少" + w.assistFloorName(l.route.To) + "羽毛，请按行程备齐单人或集体羽毛，重复到访需多根"
+				}
+			}
+		}
 		used[l.feather]++
 		a.MaterialIDs = append(a.MaterialIDs, l.feather)
-		a.Materials = append(a.Materials, w.assistFloorName(l.route.To)+"单人羽毛 1 根")
-		if !playerFeatherFits(e, w.game.Items[l.feather], l.route.To) || w.countItem(e, l.feather) < used[l.feather] {
-			a.Reason = "请备齐所列单人羽毛，福村往返可能需要多根"
-		}
+		a.Materials = append(a.Materials, w.assistFloorName(l.route.To)+kind+" 1 根")
 	}
 	for id := 2760; id <= 2764; id++ {
 		if w.game.Items[id] == nil {
@@ -403,7 +418,7 @@ func (w *World) stepGems(e *entity, t *playerAssistTask) {
 				return
 			}
 		}
-		stop("缺少已确认的单人羽毛")
+		stop("缺少已确认的羽毛，请重新确认行程")
 		return
 	case "walk", "encounter":
 		w.stepJadeRoute(e, t, 2760)

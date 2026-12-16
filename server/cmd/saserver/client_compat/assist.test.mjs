@@ -2854,6 +2854,8 @@ test("Four gems keeps the scholar location alongside the two level requirements"
   const group = taskChoices(rows, advice).find(g => g.title === "四宝玉");
   assert.equal(group.target, "");
   assert.equal(group.suggested, "gems-fish");
+  const guide = taskChoices([...rows, { id:"quest:four-gems", native:true, category:"任务", title:"四宝玉" }], advice).find(g => g.title === "四宝玉");
+  assert.match(guide.hint, /单人.*同村集体羽毛/);
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.hint, /学者在渔村.*60 级.*5 格.*65 级.*成人仪式.*愿藏桥.*四玉和结晶石/);
   assert.equal(taskChoices(rows.filter(r => r.id !== "gems-fish"), advice).find(g => g.title === "四宝玉").suggested, "");
