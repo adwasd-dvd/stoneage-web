@@ -89,12 +89,15 @@ func TestPendingFreightAdmission(t *testing.T) {
 		for range 15 {
 			w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{resident: &aiResident{}})
 		}
-		wait := &aiActorProfile{suspended: true, resident: &aiResident{livelihood: &residentLivelihood{Reincarnate: &residentReincarnation{}}}}
+		lender := w.aiActors.profiles[len(w.aiActors.profiles)-1]
+		lender.key = "lender"
+		wait := &aiActorProfile{key: "borrower", suspended: true, resident: &aiResident{livelihood: &residentLivelihood{Reincarnate: &residentReincarnation{}}}}
 		w.aiActors.profiles = append(w.aiActors.profiles, wait)
+		wait.resident.credit = residentCredit{Lender: lender.key, Principal: 30}
 		w.EnableResidentPacing(pinned.key)
 		for range 3 {
 			total, paused := w.adjustResidentAdmission()
-			if wait.suspended || pinned.suspended || total-paused != 16 {
+			if wait.suspended || pinned.suspended || lender.suspended || total-paused != 16 {
 				t.Error("lost priority or exceeded cap")
 			}
 		}
