@@ -154,9 +154,10 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	freightFunded bool
-	freightPaid   bool // first confirmed supply payment on this in-process resume
-	materialTrip  string
+	freightReported bool
+	freightFunded   bool
+	freightPaid     bool // first confirmed supply payment on this in-process resume
+	materialTrip    string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
@@ -182,7 +183,6 @@ type residentWorkLifeEnd struct {
 }
 
 type residentWorkLedger struct {
-	paidFreight *residentWorkResume // observation only, never used for dispatch
 	Wishes      []residentWish      `json:"wishes"`
 	WishChanged time.Time           `json:"wishChanged,omitzero"`
 	Reviewed    time.Time           `json:"reviewed,omitzero"`
@@ -247,7 +247,6 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 			c.Blocked[i].Filler = &filler
 		}
 	}
-	c.paidFreight = nil
 	c.current = residentWorkItem{}
 	c.planner = residentLedgerPlanState{}
 	return &c
@@ -297,22 +296,13 @@ func (w *World) paidFreightScriptRunning(r *aiResident, res *residentWorkResume,
 		r.sharedAssist != nil && !r.sharedAssist.closed && r.sharedAssist.id == res.Bid.Script)
 }
 
-// The ledger can settle a quest on its approach walk. Keep checking
-// the same funded intent for an actual executor, including shared assists
-// whose ledger key names the script instead of its parent quest.
+// Observe the executor before normal bookkeeping. A walk can settle a
+// quest key without starting the script. Once the resume is gone its
+// authority has ended: never attribute a later dispatch to that payment.
 func (w *World) observeFreightPayment(r *aiResident, l *residentWorkLedger, now time.Time) {
-	res := l.paidFreight
-	if res == nil {
-		return
-	}
-	if !now.Before(res.Deadline) || w.staleFundedActivity(res, now) ||
-		l.Resume != res && (l.Resume != nil || !res.fundedActivity() || residentSelectedBid(r.intent).fundedDispatch != res || !now.Before(r.intent.Until)) {
-		l.paidFreight = nil
-		return
-	}
-	if w.paidFreightScriptRunning(r, res, now) {
+	if res := l.Resume; res != nil && !res.freightReported && w.paidFreightScriptRunning(r, res, now) {
 		w.aiActors.workLedgerStats.FreightFunding.ResumedAfterPayment++
-		l.paidFreight = nil
+		res.freightReported = true
 	}
 }
 
@@ -345,7 +335,6 @@ func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int
 		res.fundedActivity() && bid.fundedDispatch != res || w.staleFundedActivity(res, now) {
 		return
 	}
-	l.paidFreight = res
 	res.freightPaid = true
 	w.aiActors.workLedgerStats.FreightFunding.Paid++
 }

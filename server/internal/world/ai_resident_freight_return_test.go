@@ -112,6 +112,12 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 				t.Fatal("spent protected cash")
 			}
 			if e.char.Gold != old {
+				if old == 4648 && e.char.Gold == 8168 {
+					if e.char.Gold < b.NeedGold || r.script != nil {
+						t.Error("expected first receipt to cross the threshold and settle the script")
+					}
+					checkFreightFunding(t, w, 1, 1, 1, 0, 0)
+				}
 				changes = append(changes, e.char.Gold-old)
 				if funded == 0 && e.char.Gold >= price+w.residentProtectedGold(e) {
 					funded = now.Sub(start)
@@ -270,7 +276,7 @@ func TestResidentFreightFundingReceipt(t *testing.T) {
 	})
 }
 
-func TestResidentFreightFundingWalkToShared(t *testing.T) {
+func TestResidentFreightFundingWalkIsNotExecution(t *testing.T) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, p := ledgerResident(t, w, "on")
@@ -290,7 +296,36 @@ func TestResidentFreightFundingWalkToShared(t *testing.T) {
 			t.Error("walk did not settle quest")
 		}
 		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
-		r.sharedAssist = &residentSharedAssist{id: p.ID, task: &playerAssistTask{}}
+		if w.runResidentScoredAction(e, bid) {
+			t.Error("walk revived an invalidated order")
+		}
+		w.observeResidentWorkLedger(e)
+		checkFreightFunding(t, w, 0, 0, 0, 1, 0)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFreightFundingSharedDispatch(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		profile, e, p := sharedAssistResidentFixture(t, w)
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Error(err)
+			return
+		}
+		r := profile.resident
+		w.observeResidentWorkLedger(e)
+		bid := residentBid{Goal: "script", Script: p.ID}
+		res := &residentWorkResume{freightFunded: true, Deadline: w.now().Add(time.Minute), Bid: bid, Key: "script:" + p.ID}
+		r.workLedger.Resume = res
+		r.intent = residentIntent{Goal: "script", Until: res.Deadline, Ranking: &[13]residentBid{bid}}
+		w.noteFreightPayment(e, res, 7500)
+		if !w.runResidentScoredAction(e, bid) || r.sharedAssist == nil || e.assistTask != r.sharedAssist.task {
+			t.Error("shared dispatch failed")
+			return
+		}
 		w.observeResidentWorkLedger(e)
 		w.observeResidentWorkLedger(e)
 		checkFreightFunding(t, w, 0, 0, 0, 1, 1)
