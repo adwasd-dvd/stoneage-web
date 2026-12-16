@@ -53,13 +53,27 @@ func TestJiajiaFreightBalancesNativeCounters(t *testing.T) {
 func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked int, autoSave bool) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "jiajia.db")
+	now := time.Unix(saEra+3700, 0)
 	openWorld := func() *World {
 		t.Helper()
 		db, err := store.OpenSQLite(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return New(game, db, slog.Default(), 1)
+		w := New(game, db, slog.Default(), 1)
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			close(w.saves)
+			db.Close()
+			t.Fatal(err)
+		}
+		w.aiActors.residentRescue = true
+		w.aiActors.scripts = map[string]*activities.Script{
+			residentJiajiaFreightScript.ID: &residentJiajiaFreightScript,
+			residentFreightScript.ID:       &residentFreightScript,
+		}
+		w.RecordAIHistory = true
+		return w
 	}
 	w := openWorld()
 	// Only the current world owns the file and its save queue.
@@ -81,23 +95,11 @@ func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked
 			closeWorld()
 		}
 	}()
-	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-		t.Error(err)
-		return
-	}
-	w.aiActors.residentRescue = true
-	w.aiActors.scripts = map[string]*activities.Script{
-		residentJiajiaFreightScript.ID: &residentJiajiaFreightScript,
-		residentFreightScript.ID:       &residentFreightScript,
-	}
-	w.RecordAIHistory = true
 	p := w.aiActors.profiles[aiCompanionProfiles]
 	p.resident.circuit = &fishingCircuit
 	e := w.placeAIActor(p, samugirCircuit.villageFloor, 12, 12)
 	e.char.Hometown, e.char.Elder, e.char.Level, e.char.HP, e.noenemy = 1, -1, 35, -1, 1
 	e.inv = &inventory{}
-	now := time.Unix(saEra+3700, 0)
-	w.now = func() time.Time { return now }
 	reserve := w.residentCashReserve(e)
 	e.char.Gold = reserve + 12039
 	if plan, _ := w.residentJiajiaFreightReady(e); plan.legs != 0 {
@@ -159,10 +161,6 @@ func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked
 		wantAccount := p.resident.freightAccount
 		closeWorld()
 		w = openWorld()
-		w.now = func() time.Time { return now }
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Fatal(err)
-		}
 		p = w.aiActors.profiles[aiCompanionProfiles]
 		// Placement can save again and clear a stale receipt for empty cargo.
 		if p.resident.freightAccount != wantAccount {
@@ -224,7 +222,14 @@ func testJiajiaFreight(t *testing.T, game *data.Game, interruptAt []int, stocked
 			}
 			reloads++
 		}
-		if p.resident.script != nil {
+		if autoSave && reloads > 0 {
+			// After a paid reload only the world actor tick may
+			// resume the route. Stop before it can choose a new job.
+			if !p.resident.freightAccount.LongRoute && p.resident.script == nil {
+				break
+			}
+			w.tickAIActors()
+		} else if p.resident.script != nil {
 			w.stepResidentScript(e)
 		} else if p.resident.freightAccount.LongRoute {
 			if !w.residentDeliveryStep(e) {

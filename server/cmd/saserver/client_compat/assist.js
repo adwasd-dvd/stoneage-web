@@ -612,7 +612,7 @@ const sotLines = [
 const replacesCheckpoint = new Set([
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
-  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate"
+  "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave"
 ]);
 const versionRoles = new Map([
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
@@ -829,7 +829,9 @@ const taskGroups = [
   { title: "马伦的红虎", aliases: "红虎任务智能版 奇喀喀 卡特利奴 加特力奴", ordered: true,
     routes: ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
     hint: "从奇喀喀（60,50）出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
-  { title: "梦德洞窟", aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
+  { title: "梦德洞窟", main: "quest:meng-cave",
+    mainHint: "30 级完成成人仪式，单人从渔村出发。保留五格，按需买三张羽毛（最多 11500 石币），自动挑战愿藏和悟、交还保护石并回柯尔克领奖。分段带路需手动交互。",
+    aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
     routes: ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local"],
     hint: "30 级并完成成人仪式，建议留 4 格。先后找柯尔克村姑、霍特尔村姑和卡坦年轻人接委托。愿藏桥手动过。面对盗贼说「在卡坦有梦德」，进基地后到七层挑战悟。胜后找族长拿两块保护石。自行回卡坦和霍特尔分别交还，再回柯尔克领谢礼。可备三村羽毛，脚本不自动购买。" },
   { title: "黑蛙王 · 找新藏", aliases: "精灵王后传 渔村 愿藏的祖父 福尔德村 库伊老爷爷 护身符 卡卡金宝 金珠 里昂蛙王 黑玉 祖母 玛蕾菲雅 项链", ordered: true,
@@ -1818,7 +1820,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:mine-certificate"
+      const prompt = chosen.id === "quest:meng-cave"
+        ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
+        : chosen.id === "quest:mine-certificate"
         ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
         : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
@@ -1854,7 +1858,9 @@ export class FieldAssist {
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mine-certificate"
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:meng-cave"
+      ? `按缺口补买羽毛（渔村和卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      : chosen.id === "quest:mine-certificate"
       ? `在矿坑柜台购买一本超特级采石权利书，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : garuna
       ? `${chosen.goldBudget === 3000 ? "" : "补领贝壳 1200 石币。"}${chosen.goldBudget === 1200 ? "" : "购买缺少的矿石 3000 石币。"}合计 ${chosen.goldBudget} 石币，确认支付？取消将不启动任务。`
@@ -1873,7 +1879,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mine-certificate") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:meng-cave" || chosen.id === "quest:mine-certificate") && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -3247,7 +3253,7 @@ export class FieldAssist {
     const flee = !!(pve && message.wild && !message.noEscape && (
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
-    const rock = working && task.id === "quest:mine-certificate" && message.event && !message.watch && !message.pvp;
+    const rock = working && (task.id === "quest:mine-certificate" || task.id === "quest:meng-cave") && message.event && !message.watch && !message.pvp;
     const train = working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
