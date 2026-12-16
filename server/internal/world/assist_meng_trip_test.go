@@ -272,3 +272,51 @@ func TestMengBusy(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestMengProtectCargo(t *testing.T) {
+	for _, ai := range []bool{false, true} {
+		for _, item := range []int{2609, 2704} {
+			w, db, _ := setup(t)
+			gemLibrary(t, w)
+			c := newChar(t, db, "cargo", 11107, 24, 7)
+			id := int(c.ID)
+			w.Enter(c, &fakeClient{})
+			exChar(w, id, func(e *entity) {
+				if ai {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 11107, 24, 7)
+					equipGemTraveller(t, w, e)
+					removeMengFeather(e)
+				} else {
+					e.char.Level = 30
+				}
+				e.setEventDone(4)
+				for i := 9; i <= 11; i++ {
+					e.setEventNow(i)
+				}
+				for _, v := range []int{2419, 2420, 13062, 13070, 13052} {
+					w.addItem(e.inv, w.newItem(w.game.Items[v]))
+				}
+				if !mengStart(t, w, e) {
+					return
+				}
+				task := e.assistTask
+				w.addItem(e.inv, w.newItem(w.game.Items[item]))
+				if w.mengEntry(e).Reason == "" {
+					t.Error("unsafe flight offered")
+				}
+				w.stepMeng(e, task)
+				if task.state != "stopped" || e.floor != 11107 || !w.hasItem(e, item) || !w.hasItem(e, 13070) {
+					t.Error("unsafe warp", item, task.state, e.floor)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		}
+	}
+}

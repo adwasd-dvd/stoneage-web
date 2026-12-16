@@ -118,13 +118,17 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		if f == to {
 			return
 		}
+		if reason := w.protectPlayerQuestFeather(e, activities.Step{Target: activities.Route{Action: "feather", To: to}}).Blocked; reason != "" {
+			a.Reason = reason
+			return
+		}
 		if !playerFeatherFits(e, w.game.Items[id], to) {
 			a.Reason = "请核对返程羽毛资料"
 			return
 		}
 		a.Materials = append(a.Materials, name)
 		a.MaterialIDs = append(a.MaterialIDs, id)
-		action("fly", name, id, 0, 0, to)
+		action("feather", name, id, 0, 0, to)
 	}
 	if phase <= 5 || f == 1300 {
 		buy(13062, 2000, 67, 62, 2000)
@@ -237,6 +241,14 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		stop("请重新确认梦德路线")
 		return
 	}
+	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+		for _, leg := range m.legs {
+			if leg.route.Action == "feather" {
+				stop(w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked)
+				return
+			}
+		}
+	}
 	t.sendStatus(e, "running", l.title, false)
 	if w.tickFieldRecovery(e) {
 		return
@@ -278,7 +290,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		t.goldRemaining -= cost
 		next()
 		return
-	case "fly":
+	case "feather":
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
 			it := e.inv[i]
 			if it != nil && it.ID == id && playerFeatherFits(e, w.itemDef(it), r.To) {
