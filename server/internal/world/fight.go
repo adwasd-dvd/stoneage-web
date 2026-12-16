@@ -371,6 +371,11 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 			msg.AssistEscape = false
 		}
 	}
+	// Only the specific rock dialogue started by this task can opt an event
+	// battle into automatic attacks. Ordinary event battles stay manual.
+	if task := m.assistTask; msg.Event && !msg.Pvp && task != nil && task.state == "running" && task.mine != nil && task.mine.initiatingRock == m.fight.room.npc {
+		msg.AssistTraining = true
+	}
 	msg.ProfessionSkills = w.professionBattleOptions(m)
 	for _, f := range b.F {
 		if f != nil && !f.Escaped && !f.Flown {

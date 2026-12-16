@@ -3742,3 +3742,17 @@ test("Mine certificate confirms five ore and a separate purchase, retaining manu
   assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[2471], 1000], [[2471], 0]]);
   assert.equal(prompts.length, 5);
 });
+
+test("Mine rock auto attacks require the server signal and a running certificate task", () => {
+  const { assist } = harness();
+  const event = { event: true, assistTraining: true };
+  assist.serverTask = { id: "quest:mine-certificate", state: "running" };
+  assert.equal(assist.battleOptions(event).train, true);
+  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
+    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
+  }
+  assist.serverTask.state = "paused";
+  assert.ok(!assist.battleOptions(event).train);
+  assist.serverTask = { id: "quest:cedar-bracelet", state: "running" };
+  assert.ok(!assist.battleOptions(event).train);
+});

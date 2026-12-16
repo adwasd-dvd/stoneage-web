@@ -12,6 +12,7 @@ const mineID = playerQuestPrefix + "mine-certificate"
 type mineRun struct {
 	ore              int
 	book, challenged bool
+	initiatingRock   *entity
 }
 
 func mineReserved(i int) bool { return i == 2471 || i == 2474 || i == 2477 }
@@ -216,7 +217,9 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 					w.pausePlayerAssistUntil(e, w.encounterHPReason(e, 65), "请恢复体力再挑战落石", assistResumeCondition{encounterHP: 65})
 					return
 				}
+				m.initiatingRock = rock
 				w.mineTalk(e, t, rock, "battle")
+				m.initiatingRock = nil
 				if e.fight == nil || e.fight.room.npc != rock {
 					stop("未能挑战落石")
 					return

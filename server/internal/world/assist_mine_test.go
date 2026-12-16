@@ -244,7 +244,8 @@ func TestMineRock(t *testing.T) {
 			c := newChar(t, db, "miner", 10603, 41, 24)
 			other := newChar(t, db, "other", 10603, 41, 25)
 			id := int(c.ID)
-			w.Enter(c, &fakeClient{})
+			cl := &fakeClient{}
+			w.Enter(c, cl)
 			w.Enter(other, &fakeClient{})
 			n := npcAt(t, w, 10603, 42, 24, "落石")
 			exChar(w, id, func(e *entity) {
@@ -308,6 +309,9 @@ func TestMineRock(t *testing.T) {
 				}
 				w.stepMine(e, task)
 				if mode == "returned" {
+					if start, ok := find[*proto.BattleStart](cl.take()); !ok || !start.Event || !start.AssistTraining || start.AssistEscape {
+						t.Error("missing mine event combat signal")
+					}
 					if e.fight == nil || e.fight.room.npc != n {
 						t.Error("ignored returned rock")
 					}

@@ -1756,7 +1756,7 @@ export class FieldAssist {
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
       const prompt = chosen.id === "quest:mine-certificate"
-        ? `将单人入坑，按进度挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
+        ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
         : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
         : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
@@ -3140,7 +3140,8 @@ export class FieldAssist {
     const flee = !!(pve && message.wild && !message.noEscape && (
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
-    const train = pve && message.wild && working && message.assistTraining;
+    const rock = working && task.id === "quest:mine-certificate" && message.event && !message.watch && !message.pvp;
+    const train = working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }
 
