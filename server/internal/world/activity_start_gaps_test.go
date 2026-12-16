@@ -592,14 +592,17 @@ func TestAssistClosesTheShopWindowOnThePlayersScreen(t *testing.T) {
 
 // #122: keep the same resident and native quest state across the supply gap.
 func TestResidentEarnsShellAndEntersHeroIslandAfterResupply(t *testing.T) {
-	t.Run("save for water stone then choose rescue", func(t *testing.T) { checkResidentIslandArrival(t, false, 0) })
-	t.Run("water stone routes to rescue", func(t *testing.T) { checkResidentIslandArrival(t, false, 3692) })
-	t.Run("explicit rescue", func(t *testing.T) { checkResidentIslandArrival(t, true, 0) })
+	t.Run("save for water stone then choose rescue", func(t *testing.T) { checkResidentIslandArrival(t, false, 0, 1000) })
+	// This healthy resident keeps 80 gold in reserve.
+	t.Run("one short after reserve", func(t *testing.T) { checkResidentIslandArrival(t, false, 1079, 1080) })
+	t.Run("exact fare after reserve", func(t *testing.T) { checkResidentIslandArrival(t, false, 1080, 0) })
+	t.Run("water stone routes to rescue", func(t *testing.T) { checkResidentIslandArrival(t, false, 3692, 0) })
+	t.Run("explicit rescue", func(t *testing.T) { checkResidentIslandArrival(t, true, 0, 0) })
 }
 
-// Hold the route and character fixed while varying initial cash. The paid
+// Hold the route and character fixed while varying initial cash. The 3692 gold
 // case uses the balance from the freight fixture, not a second cash grant.
-func checkResidentIslandArrival(t *testing.T, explicitRescue bool, gold int) {
+func checkResidentIslandArrival(t *testing.T, explicitRescue bool, gold, wantTarget int) {
 	t.Helper()
 	rescue := activityPlanByID(t, heroIslandRescuePlan)
 	water := activityPlanByID(t, "hero-water-stone")
@@ -678,7 +681,11 @@ func checkResidentIslandArrival(t *testing.T, explicitRescue bool, gold int) {
 				t.Errorf("first choice %s/%s: active=%t done=%t shells=%d", bid.Goal, bid.Quest, e.eventNow(63), e.eventDone(63), w.exBagEntries(e, 2414))
 				return
 			}
-			if gold > 0 {
+			if (gold == 1079 || gold == 1080) && w.residentDiscretionaryGold(e) != gold-80 {
+				t.Errorf("unexpected spendable balance %d for %d gold", w.residentDiscretionaryGold(e), gold)
+				return
+			}
+			if wantTarget == 0 {
 				// The water stone plan has rescue as a subplan before event 63.
 				if !w.runResidentScoredAction(e, bid) || p.resident.script == nil || p.resident.script.entryID != residentHeroWaterStoneScript.ID {
 					t.Error("funded water stone did not start")
@@ -695,7 +702,7 @@ func checkResidentIslandArrival(t *testing.T, explicitRescue bool, gold int) {
 						return 0
 					}
 					_, gap := w.residentActivityStartCheck(e, plan, step)
-					if needsGold && (gap == nil || gap.Kind != shortfallGold || gap.Need != 1000 || !w.canBidToEarn(e)) || !needsGold && gap != nil {
+					if needsGold && (gap == nil || gap.Kind != shortfallGold || gap.Need != wantTarget || !w.canBidToEarn(e)) || !needsGold && gap != nil {
 						t.Errorf("%s unexpected start check: %+v", plan.ID, gap)
 					}
 					return w.residentQuestOpportunity(e, plan, step, state).value
@@ -703,12 +710,12 @@ func checkResidentIslandArrival(t *testing.T, explicitRescue bool, gold int) {
 				if a, b := opportunity(rescue, false), opportunity(water, true); a <= 0 || a >= b {
 					t.Errorf("quest values: rescue %f, water stone %f", a, b)
 				}
-				if w.runResidentScoredAction(e, bid) || p.resident.script != nil || e.char.Gold != 0 || e.eventNow(63) || e.eventDone(63) {
+				if w.runResidentScoredAction(e, bid) || p.resident.script != nil || e.char.Gold != gold || e.eventNow(63) || e.eventDone(63) {
 					t.Error("unfunded water stone started or changed rescue state")
 					return
 				}
 				goal := p.resident.earnGoal
-				if goal == nil || goal.For != water.Title || goal.Target != 1000 || w.canBidToEarn(e) {
+				if goal == nil || goal.For != water.Title || goal.Target != wantTarget || w.canBidToEarn(e) {
 					t.Error("missing water stone savings goal")
 					return
 				}
