@@ -250,6 +250,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
+		if run.id == wellRouteID && run.trainingApproach == 0 {
+			return w.leaveWellCounter(e)
+		}
 		if run.id == officeWalkID && residentSelectedBid(r.intent).Script == run.id {
 			if program := w.aiActors.scripts[run.id]; program != nil && w.transportArrived(e, program) {
 				w.resumeTravelObjective(e, "lumberjack-office", false)
