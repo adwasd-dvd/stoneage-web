@@ -221,11 +221,21 @@ func TestGemHospitalGuards(t *testing.T) {
 		if w.stepGemRestock(e) {
 			t.Error("retry loop")
 		}
-		w.placeOnFloor(e, 1305, 17, 17, 0)
+		w.placeOnFloor(e, 1305, 15, 16, 0)
 		e.char.Gold = 0
 		r.gemRestock = &residentGemRestock{Step: 6, Until: w.now().Add(time.Minute)}
-		if w.stepGemRestock(e) || e.char.Gold != 0 || w.hasItem(e, 1501) {
+		if !w.stepGemRestock(e) || !r.gemRestock.ExitOnly || e.char.Gold != 0 || w.hasItem(e, 1501) {
 			t.Error("purchased after funds changed")
+			return
+		}
+		for range 35 {
+			e.stepTokens = StepBurst
+			if !w.stepGemRestock(e) {
+				break
+			}
+		}
+		if e.floor != 1300 || r.gemRestock == nil || r.gemRestock.Step >= 0 || e.char.Gold != 0 || w.hasItem(e, 1501) {
+			t.Errorf("failed hospital exit %d %d %d %+v", e.floor, e.x, e.y, r.gemRestock)
 		}
 		for _, id := range []int{2761, 2762, 2763, 2764, 13065} {
 			if !w.hasItem(e, id) {

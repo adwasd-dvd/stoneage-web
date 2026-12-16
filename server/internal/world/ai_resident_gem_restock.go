@@ -5,8 +5,9 @@ import "time"
 // This detour stays on the earth gem side of the bridge. A negative
 // step is a cooldown, not an active journey.
 type residentGemRestock struct {
-	Step  int
-	Until time.Time
+	Step     int
+	ExitOnly bool
+	Until    time.Time
 }
 
 type gemSupplyStop struct {
@@ -106,6 +107,21 @@ func (w *World) stepGemRestock(e *entity) bool {
 	if trip.Step >= len(gemSupplyRoad) {
 		return stop("补给超时")
 	}
+	// On a failed treatment or purchase, walk out of the clinic before
+	// handing control back. Never take the field leg without provisions.
+	if trip.ExitOnly && trip.Step != 7 {
+		return stop("未补齐，已结束补给行程")
+	}
+	fail := func(why string) bool {
+		if e.floor == 1305 && (trip.Step == 5 || trip.Step == 6) {
+			trip.Step, trip.ExitOnly = 7, true
+			r.path = nil
+			w.recordAIProfile(p, "四宝玉补给", why+"，先离开医院")
+			w.saveAIActor(e)
+			return true
+		}
+		return stop(why)
+	}
 	point := gemSupplyRoad[trip.Step]
 	if e.floor != point.floor {
 		return stop("所在地图已变动")
@@ -125,7 +141,7 @@ func (w *World) stepGemRestock(e *entity) bool {
 		} else {
 			path := w.findAIPath(e, e.x, e.y, goal, 40, true, valid)
 			if len(path) == 0 {
-				return stop("药师柜台受阻")
+				return fail("药师柜台受阻")
 			}
 			goal = aiWaypoint{x: e.x, y: e.y}
 			for _, d := range path {
@@ -144,12 +160,14 @@ func (w *World) stepGemRestock(e *entity) bool {
 		if !goal.reached(e.x, e.y) && (r.destination != goal || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y || len(r.path) == 0) {
 			path := w.findAIResidentPath(e, e.x, e.y, goal, 180, true)
 			if len(path) == 0 {
-				return stop("补给路线受阻")
+				return fail("补给路线受阻")
 			}
 			r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, e.floor, e.x, e.y
 		}
 		p.goal = "四宝玉 · 前往霍特尔医院补给"
-		if trip.Step > 6 {
+		if trip.ExitOnly {
+			p.goal = "四宝玉 · 补给未完成，离开医院"
+		} else if trip.Step > 6 {
 			p.goal = "四宝玉 · 返回地宝玉点"
 		}
 		w.walkAIResidentWithWarp(e, goal, func() { trip.Step++ })
@@ -166,20 +184,20 @@ func (w *World) stepGemRestock(e *entity) bool {
 			}
 		}
 		if w.petsHurt(e) {
-			return stop("战宠尚未恢复")
+			return fail("战宠尚未恢复")
 		}
 	case 6:
 		o, qty := w.gemMedicine(e)
 		if w.gemDoses(e) < 2 {
 			if qty == 0 {
-				return stop("药品、石币或背包不足")
+				return fail("药品、石币或背包不足")
 			}
 			w.face(e, o.shop)
 			if chebyshev(e, o.shop) > 1 && !faceToFace(o.shop, e, 2) {
-				return stop("请面对药师柜台")
+				return fail("请面对药师柜台")
 			}
 			if !w.shopBuyUnits(e, o.shop, o.good, qty, o.good.price, true) {
-				return stop("购药失败")
+				return fail("购药失败")
 			}
 			w.itemsChanged(e)
 			w.recordAIProfile(p, "四宝玉补给", "在霍特尔医院购买耐久力回复药")
