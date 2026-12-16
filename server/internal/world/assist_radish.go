@@ -57,11 +57,11 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 	route := activities.Route{Floor: 7000, At: activities.Point{176, 73}, Action: "exchange", NPC: "add80/eden1/zoo2/event83_9"}
 	keyword, detail := "", "前往菜地挖一根白萝卜"
 	// Pin the reviewed argument files so a different exchange cannot be accepted.
-	digest := "7b237787258c5568c52f28e645e340a3a6dbaf542d68987e109f9eacc1c4b75b"
+	digest := "62437515c87db6f587391940a09b24d2d46463fa9087bb23384231f19bc4db29"
 	if borrow {
 		route.At, route.NPC = activities.Point{171, 72}, "add80/eden1/zoo2/event83_2a"
 		keyword, detail = "铲子", "前往园丁处借伯特的铲子"
-		digest = "b97458610fc590034ed3d58754c4a809030bc802d38c9b8f1b01b9d53d13626d"
+		digest = "5ea519176b071aca714ab2c904f1f8e2d06357fd8e904e3933cf340cf7855314"
 	}
 	t.sendStatus(e, "running", detail, false)
 	goal := aiWaypoint{x: route.At[0], y: route.At[1], radius: 1}
@@ -70,7 +70,12 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	n := w.residentActivityNPC(route)
-	if n == nil || fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != digest {
+	var actual string
+	if n != nil {
+		actual = fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
+	}
+	// The original table differs from the packaged gardener only in AcceptMsg text.
+	if actual != digest && !(borrow && actual == "05b3e3d0456e09d74f2d82f50281b7917de494f9f5fb499bcd81a3df75e7fa29") {
 		stop("园丁或白萝卜的任务配置有变化，请手动确认")
 		return
 	}
