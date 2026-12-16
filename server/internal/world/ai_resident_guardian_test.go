@@ -226,3 +226,38 @@ func TestResidentGuardianFifthCaptureProgress(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentGuardianStationaryAfterSelection(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, 32008, 12, 12)
+		if e == nil {
+			t.Error("resident missing")
+			return
+		}
+		e.char.Level, e.char.Trans, e.char.HP, e.char.Charm = 105, 4, 100, 80
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		e.inv = &inventory{}
+		for _, ev := range transNeedEvents {
+			e.setEventDone(ev)
+		}
+		pet := w.petFromEnemy(g.Battle.Enemies[1481])
+		pet.Level, pet.VariableAI = 105, 10000
+		pet.HP = w.petMaxHP(pet)
+		e.pets.Pets[4] = pet
+		e.pets.Pets[0] = w.petFromEnemy(g.Battle.Enemies[1373])
+		w.maintainAIActorMount(e)
+		e.pets.Battle = 0
+		if !w.approachResidentRebirth(e) || p.goal != guardianHuntGoal || e.pets.Battle == 0 || e.assist.nextEncounter.IsZero() {
+			t.Errorf("hunt did not resume: battle=%d travel=%d", e.pets.Battle, w.residentQuestTravelPet(e))
+		}
+	})
+}
