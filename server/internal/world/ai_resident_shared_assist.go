@@ -212,7 +212,6 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			w.saveAIActor(e)
 			return true
-
 		}
 		if run.doctorHome != nil {
 			w.finishDoctorReturn(e, run.doctorHome)

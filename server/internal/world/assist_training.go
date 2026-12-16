@@ -641,9 +641,6 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				return
 			}
 			w.usePlayerTrainingGate(e, task, npc, step.To)
-			if task.sotWellJourney && e.floor == 10402 && e.x == 25 && e.y == 19 {
-				w.saveAIActor(e)
-			}
 			if isSeaPass(d.script.ID) && e.floor == step.To && d.anchor.reached(e.x, e.y) {
 				w.finishPlayerAssistTask(e, "done", "已到站")
 			}

@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+
 	"sa/server/internal/proto"
 )
 
@@ -54,6 +55,10 @@ const sotCClinic = sotPrefix + "C-9-clinic"
 func (w *World) sotCClinicNurse() *entity {
 	for _, n := range w.floors[1205] {
 		if n.npc != nil && !n.hidden() && n.x == 13 && n.y == 7 && n.npc.Function == "WindowHealer" && n.name == "柯尔克的护士" && n.npc.Source == "genout/shop_m.create" {
+			level, hp, mp := healerRates(n)
+			if level != 10 || hp != 1.5 || mp != 3 {
+				return nil
+			}
 			return n
 		}
 	}

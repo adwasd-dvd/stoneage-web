@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			if branch == 0 {
 				e.setEventDone(17)
 				items = []int{13061, 13041, 13042}
-				if mode == "flight" {
+				if mode == "flight" || mode == "reload" {
 					items = append(items, 13072)
 				}
 			}
@@ -155,11 +156,11 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 						if branch == 1 && mode == "growth" && !clinic {
 							t.Fatal("clinic not exercised")
 						}
-						if mode == "reload" && (!reloaded[2] || !reloaded[11] || w.aiActors.scriptResume.Resumed == 0) {
+						if mode == "reload" && (!reloaded[2] || !reloaded[11] || !reloaded[10402] || !reloaded[9] || !reloaded[13]) {
 							t.Fatal("missing reload")
 						}
 						if branch == 0 {
-							if mode != "growth" && p.entity.char.Gold != 50000 || countItem(p.entity, 13072) > 0 {
+							if mode != "growth" && p.entity.char.Gold != 50000 || mode == "growth" && p.entity.char.Gold != 49865 || countItem(p.entity, 13072) > 0 {
 								t.Fatal("unexpected spend or unused flight")
 							}
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
@@ -184,8 +185,17 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				} else if r.script != nil {
 					id = r.script.entryID
 				}
-				if mode == "reload" && (stage == 2 || stage == 11) && !reloaded[stage] && id == sotCWalks[stage] && e.floor == 100 {
-					w.saveAIActor(e)
+				landing := stage == 11 && e.floor == 10402 && e.x == 25 && e.y == 19
+				key := stage
+				if landing {
+					key = 10402
+				}
+				flight := (stage == 9 && e.floor == 1300 || stage == 13 && e.floor == 1000) && id == sotPrefix+"C-"+strconv.Itoa(stage)
+				walk := (stage == 2 || stage == 11) && id == sotCWalks[stage] && (e.floor == 100 || landing)
+				if mode == "reload" && !reloaded[key] && (flight || walk) {
+					if !landing && !flight {
+						w.saveAIActor(e)
+					}
 					if !w.Flush(8 * time.Second) {
 						t.Fatal("flush")
 					}
@@ -201,7 +211,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					}
 					p := w.aiActors.profiles[aiCompanionProfiles]
 					cp := p.resident.scriptCheckpoint
-					if cp == nil || cp.Program != id || cp.Floor != 100 {
+					if walk && (cp == nil || cp.Program != id || cp.Floor != e.floor) {
 						t.Fatalf("no C%d checkpoint", stage)
 					}
 					w.startAIResident(p)
@@ -210,8 +220,12 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					if e == nil || !sotCHolds(e, stage) {
 						t.Fatal("reload lost stone")
 					}
-					checkSOTCResumeGuards(t, w, e, cp, stage)
-					reloaded[stage] = true
+					if walk {
+						checkSOTCResumeGuards(t, w, e, cp, stage)
+					} else if e.floor != sotStops[0][stage].floor || countItem(e, sotFlights[[2]int{0, stage}].single) != 0 {
+						t.Fatal("flight was not saved")
+					}
+					reloaded[key] = true
 					continue
 				}
 				if id != "" && id != last {

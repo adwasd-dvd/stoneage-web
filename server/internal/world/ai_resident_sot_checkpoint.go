@@ -29,11 +29,22 @@ func (w *World) residentSOTGateCheckpoint(e *entity) *scriptCheckpoint {
 	}
 	t := run.task.training
 	d := t.destination
-	if d.program == nil || d.program.ID != run.id || d.script == nil || t.step < 0 || t.step >= len(d.script.Steps) || d.script.Steps[t.step].Floor != e.floor {
+	if d.program == nil || d.program.ID != run.id || d.script == nil || t.step < 0 || t.step >= len(d.script.Steps) {
 		return nil
 	}
-	cp := w.newScriptCheckpoint(e, run.id, run.title, t.step+1)
-	cp.Assist = &assistTaskResume{TrainingStep: t.step, RouteHash: assistPlanRouteHash(d)}
+	i := t.step
+	// WarpMan saves the landing inside the dialogue, just before the
+	// executor advances. On this exact landing save the next walk, never
+	// a replay of the gate or the old floor's cursor.
+	step := d.script.Steps[i]
+	if run.task.sotWellJourney && run.task.answering && step.Action == activities.RouteGate && step.Floor == 1400 && step.To == 10402 && e.floor == 10402 && e.x == 25 && e.y == 19 {
+		i++
+	}
+	if i >= len(d.script.Steps) || d.script.Steps[i].Floor != e.floor {
+		return nil
+	}
+	cp := w.newScriptCheckpoint(e, run.id, run.title, i+1)
+	cp.Assist = &assistTaskResume{TrainingStep: i, RouteHash: assistPlanRouteHash(d)}
 	cp.countInterruption(run.task.resumed)
 	return cp
 }

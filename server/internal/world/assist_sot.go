@@ -482,8 +482,10 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	}
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
-	if b == 0 && next == 1 && nearSOT(e, sotStops[0][0], 4) && w.sotCPathReady(2) {
-		local = true
+	// A native flight saves its landing before the walk to the checker.
+	// A new bid on the arrival map confirms only the stone.
+	if b == 0 && !local && e.floor == stop.floor && (next == 1 && w.sotCPathReady(2) || next == 9 || next == 13) {
+		local = len(w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: stop.x, y: stop.y, radius: 1}, 160)) > 0
 	}
 	thief := sotThiefLeg(b, next) && (atSOTThief(e) || e.floor >= 11101 && e.floor <= stop.floor)
 	hotel := b == 1 && next == 2 && e.floor == 1300 && w.sotHotelExitReady()
