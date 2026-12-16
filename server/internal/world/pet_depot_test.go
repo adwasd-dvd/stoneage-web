@@ -39,9 +39,12 @@ func testAccountPetDepot(t *testing.T, sameCharacter bool) {
 		// Keep the second character online while the first deposits.
 		var err error
 		borrower, err = db.CreateCharacter(ctx, store.Character{AccountID: depositor.AccountID, Name: "仓库领取者",
-			Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20})
+			Floor: depositor.Floor, X: depositor.X, Y: depositor.Y, Sprite: depositor.Sprite, Level: 20, Gold: 500})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if borrower.Gold != 500 {
+			t.Fatal("withdrawal fee check requires a funded borrower")
 		}
 		enterBorrower()
 	}
