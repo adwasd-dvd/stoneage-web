@@ -8,7 +8,7 @@ import (
 )
 
 func TestCaptureStorageTrip(t *testing.T) {
-	for _, scenario := range []string{"resume", "free-en-route", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
+	for _, scenario := range []string{"resume", "free-en-route", "free-in-shop", "replaced-script", "swapped", "standby", "alternate", "short-by-one", "pool-full", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testCaptureStorageTrip(t, scenario) })
 	}
 }
@@ -73,7 +73,19 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			t.Error("expected pending trip for slot 4")
 			return
 		}
-		if scenario == "free-en-route" {
+		if scenario == "free-in-shop" {
+			for i := 0; i < 110 && r.captureStorage != nil && e.floor != r.circuit.petShopFloor; i++ {
+				*now = now.Add(time.Second)
+				w.stepCaptureStorage(e)
+			}
+			if e.floor != r.circuit.petShopFloor || r.captureStorage == nil || r.script != nil ||
+				e.pets.free() >= 0 || e.pets.Pets[slot] != pet || len(e.pets.Pool) != 0 || e.char.Gold != 100000 {
+				t.Error("expected to enter the shop with a full roster before depositing")
+				return
+			}
+		}
+		vacancy := scenario == "free-en-route" || scenario == "free-in-shop"
+		if vacancy {
 			// A different slot opened before the clerk could take the selected pet.
 			e.pets.Pets[3] = nil
 		} else if scenario != "resume" {
@@ -113,10 +125,14 @@ func testCaptureStorageTrip(t *testing.T, scenario string) {
 			*now = now.Add(time.Second)
 			w.stepCaptureStorage(e)
 		}
-		if r.script == nil || r.script.entryID != p.ID {
+		if r.script == nil || r.script.entryID != p.ID || r.script.script != p {
 			t.Errorf("goal lost at %d/%d: %s", e.x, e.y, e.aiActor.goal)
 		}
-		if scenario == "free-en-route" {
+		if vacancy {
+			active := r.script
+			if w.stepCaptureStorage(e) || r.script != active {
+				t.Error("finished trip must not restart the script")
+			}
 			if r.captureStorage != nil || e.floor != 1000 || e.pets.Pets != roster || len(e.pets.Pool) != 0 || e.char.Gold != gold {
 				t.Error("existing vacancy must allow departure without storing or charging")
 			}
