@@ -31,6 +31,7 @@ type assistHelpCheckpoint struct {
 
 type assistHelpFacts struct {
 	QuestKnowledge   *questKnowledge      `json:"questKnowledge,omitempty"`
+	PathRecheck      string               `json:"pathRecheck,omitempty"`
 	PathReachableNow bool                 `json:"pathReachableNow,omitempty"`
 	LearnedPath      bool                 `json:"learnedPath,omitempty"`
 	Checkpoint       assistHelpCheckpoint `json:"checkpoint"`
@@ -260,16 +261,20 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 		}
 	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
 		!e.busy() && !e.isFollower() && e.window == nil {
-		// Mirror aiResidentPath, including learned approaches and the normal
-		// visited-node cap. A fixed 60-step cut-off hid valid long routes.
-		p.LearnedPath = len(w.learnedAssistPath(e, task.goal)) > 0
-		p.PathReachableNow = p.LearnedPath || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) > 0
-		if !p.PathReachableNow {
-			return p
-		}
-		p.Options = append(p.Options, "retry")
+		w.offerPathRetry(e, task.goal, &p)
 	}
 	return p
+}
+
+// The executing walkers use aiResidentPath. Check the same learned
+// approaches and visited-node cap here, without a shorter distance limit.
+func (w *World) offerPathRetry(e *entity, goal aiWaypoint, p *assistHelpPlan) {
+	p.LearnedPath = len(w.learnedAssistPath(e, goal)) > 0
+	p.PathReachableNow = p.LearnedPath || len(w.searchAIResidentPath(e, e.x, e.y, goal, 0)) > 0
+	if p.PathReachableNow {
+		p.PathRecheck = "原步骤曾报告无法到达，暂停后已从当前位置重新找到通往原目标的路线。重试只恢复原步骤，仍需通过原生校验。"
+		p.Options = append(p.Options, "retry")
+	}
 }
 
 func (w *World) residentAssistHelpBudget(e *entity, task *playerAssistTask) int {
@@ -476,8 +481,14 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				detail = "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
+				if q.plan.PathReachableNow {
+					detail = "重新寻路已找到通往原目标的路线，可从原步骤继续。"
+				}
 			case assistReasonNPC:
 				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
+				if k := q.plan.QuestKnowledge; k != nil {
+					detail = k.summary()
+				}
 			}
 		}
 	}

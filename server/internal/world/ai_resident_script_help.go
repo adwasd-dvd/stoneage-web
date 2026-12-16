@@ -17,8 +17,9 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 	line := run.script.Code[run.pc]
 	op := scriptArg(line, 0)
 	plan := assistHelpPlan{assistHelpFacts: assistHelpFacts{
-		Checkpoint: assistHelpCheckpoint{Script: run.script.ID, Step: run.pc, Action: op, Floor: e.floor},
-		Map:        e.floor, At: activities.Point{e.x, e.y}, Attempts: run.retries, Options: []string{"keep", "check"},
+		QuestKnowledge: w.questKnowledgeFor(e, run.activityID),
+		Checkpoint:     assistHelpCheckpoint{Script: run.script.ID, Step: run.pc, Action: op, Floor: e.floor},
+		Map:            e.floor, At: activities.Point{e.x, e.y}, Attempts: run.retries, Options: []string{"keep", "check"},
 	}}
 	switch op {
 	case "button", "talk", "w", "npc_keyword", "waitdlg":
@@ -33,8 +34,8 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 		goal := aiWaypoint{x: point[0], y: point[1]}
 		_, warp := w.game.WarpAt(e.floor, goal.x, goal.y)
 		if op == "walkpos" && !warp && !e.busy() && e.window == nil && e.party == nil &&
-			!goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 60)) > 0 {
-			plan.Options = append(plan.Options, "retry")
+			!goal.reached(e.x, e.y) {
+			w.offerPathRetry(e, goal, &plan)
 		}
 	default:
 		return assistHelpPlan{}, false

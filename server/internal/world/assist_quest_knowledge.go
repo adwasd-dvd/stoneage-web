@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -87,4 +88,17 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		return w.questKnowledgeFor(e, "adult-rite")
 	}
 	return nil
+}
+
+func (k questKnowledge) summary() string {
+	if k.Phase == "done" || k.Phase == "partial" {
+		return k.Next
+	}
+	if k.Level < k.RequiredLevel {
+		return fmt.Sprintf("%s脚本要求 %d 级，当前 %d 级。", k.Quest, k.RequiredLevel, k.Level)
+	}
+	if k.FreeBag < k.NeedFree {
+		return fmt.Sprintf("%s前需 %d 格背包空位，当前 %d 格，还差 %d 格。", k.Next, k.NeedFree, k.FreeBag, k.NeedFree-k.FreeBag)
+	}
+	return k.Next + "。"
 }
