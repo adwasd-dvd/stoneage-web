@@ -8,13 +8,15 @@ import (
 )
 
 const (
-	sigReturn   = "sig-return-for-flag"
-	sigQuest    = "eden-sig-trial"
-	sigWalk     = "s2-e1fb0e978102"
-	sigMaze     = sigWalk + "-walk828"
-	sigFlag     = 19718
-	sigRadish   = 19714
-	sigHuntHint = "席格要求黑色的旗。请在地下通道前三层（60041–60043）留一格背包，关闭自动逃跑，原地遇敌打不良少年。拿旗后关闭原地遇敌。点「继续」只带路，不会自动挑战。"
+	sigReturn                    = "sig-return-for-flag"
+	sigQuest                     = "eden-sig-trial"
+	sigWalk                      = "s2-e1fb0e978102"
+	sigMaze                      = sigWalk + "-walk828"
+	sigFlag                      = 19718
+	sigRadish                    = 19714
+	sigHuntHint                  = "席格要求黑色的旗。请留一格背包，在辅助面板点「原地打旗」遇敌，拿旗后自动停。点「继续」仅带路，不会自动挑战。"
+	sigWaiting  assistTaskReason = "sig_flag"
+	sigHunting  assistTaskReason = "sig_hunting"
 )
 
 var sigGate = shinzoContact{21, 10, "少年", "WarpMan", "file:add80/eden1/zoo2/event83_17", "39b58e94cd54b3ffd17779905110cdf2328b41e11603aa601327432797d4d968"}
@@ -47,12 +49,16 @@ func (w *World) describeSig(e *entity, entry *proto.AssistScript) {
 	case sigWalk:
 		entry.Purpose = "从伊甸地下通道出发，带咬过的白萝卜（19714），自己与少年（21,10）交谈进 60041。"
 	case sigMaze:
-		entry.Purpose = "已过少年关卡，从 60041 到席格。"
+		entry.Purpose = "已过少年关卡，从地下通道前三层（60041–60043）续走到席格。"
 	default:
 		return
 	}
 	if !w.hasItem(e, sigFlag) {
-		entry.Purpose += " " + sigHuntHint
+		if entry.ID == sigWalk {
+			entry.Purpose += " " + sigHuntHint
+		} else {
+			entry.Purpose += " 请先在前三层原地遇敌打不良少年，拿到黑色的旗后再启动。"
+		}
 	} else {
 		entry.Purpose += " 已有黑色的旗，途中可以逃跑。"
 	}
@@ -190,4 +196,53 @@ func (w *World) advanceSigTrial(e *entity) bool {
 		return true
 	}
 	return floor == 60044 && e.fight != nil
+}
+
+// This optional encounter loop belongs to the paused task, never to the
+// character's persistent hunt configuration. Resume or stop ends it.
+func (w *World) controlSigHunt(e *entity, t *playerAssistTask, start bool) {
+	if t == nil || t.state != "paused" || e.aiActor != nil {
+		return
+	}
+	if start && t.reason == sigWaiting {
+		t.reason = sigHunting
+		t.nextEncounter = w.now().Add(10 * time.Second)
+		w.tickSigHunt(e, t)
+	} else if !start && t.reason == sigHunting {
+		t.reason = sigWaiting
+		t.sendStatus(e, "paused", sigHuntHint, true)
+	}
+}
+
+func (w *World) tickSigHunt(e *entity, t *playerAssistTask) {
+	var why string
+	switch {
+	case w.hasItem(e, sigFlag):
+		t.reason = assistReasonUser
+		t.sendStatus(e, "paused", "已拿到黑色的旗，已停止遇敌。点「继续」前往席格。", true)
+		return
+	case e.floor != 60041 || e.x != 3 || e.y != 29:
+		why = "请回到地下通道入口（3,29）再打旗"
+	case e.party != nil || e.bus != nil:
+		why = "请先离队并下车再打旗"
+	case w.freeBagSlots(e) == 0:
+		why = "背包已满，请留一格放黑色的旗"
+	case w.belowEncounterHP(e, 65):
+		why = "请先将人物、战宠和骑宠的耐久恢复至 65% 再打旗"
+	case e.stay || e.assist.hunt != "":
+		why = "请先关闭其他遇敌模式"
+	case w.game.Battle == nil || w.Rules.EncounterRate <= 0 || w.encounterBlocked(e):
+		why = "当前无法遇敌，请检查避敌状态"
+	default:
+		if area := w.game.Battle.AreaAt(e.floor, e.x, e.y); area == nil || area.Index != 805 || area.ProbMax <= 0 {
+			why = "此处无法打旗"
+		}
+	}
+	if why != "" {
+		t.reason = sigWaiting
+		t.sendStatus(e, "paused", why, true)
+		return
+	}
+	t.sendStatus(e, "paused", "正在原地遇敌打黑色的旗。拿旗后会停下，也可点「停止打旗」。", false)
+	w.assistStationary(e, &t.nextEncounter)
 }

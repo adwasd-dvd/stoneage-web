@@ -237,6 +237,30 @@ func TestScript2ManualGateJourney(t *testing.T) {
 						t.Errorf("missing flag stop: %+v", task.result())
 						return
 					}
+					e.noenemy = 0
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					w.controlSigHunt(e, task, true)
+					if task.reason != sigHunting {
+						t.Errorf("hunt rejected: %+v", task.result())
+						return
+					}
+					if cp := w.assistTaskCheckpoint(e, task); cp == nil || cp.Assist == nil || cp.Assist.TrainingStep != cursor || cp.Step != cursor+1 {
+						t.Error("hunt checkpoint lost the landing")
+						return
+					}
+					w.controlSigHunt(e, task, false)
+					if task.reason != sigWaiting {
+						t.Error("stop did not retain flag prompt")
+						return
+					}
+					w.controlSigHunt(e, task, true)
+					w.giveDrops(e, []int{sigFlag}, nil)
+					w.tickPlayerAssistTasks()
+					if task.reason != assistReasonUser || task.state != "paused" || task.training.step != cursor+1 {
+						t.Errorf("hunt not stopped: %+v", task.result())
+						return
+					}
+					e.noenemy = 1 << 30
 					w.resumePlayerAssistTask(e, task, "继续")
 					drive(e, task)
 				}

@@ -5,6 +5,8 @@ import (
 	"math/rand/v2"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestSigTrialResident(t *testing.T) {
@@ -150,4 +152,40 @@ func TestSigTrialBacktrack(t *testing.T) {
 	walk(sigReturn, 60043, 34, 33)
 	giveItem(w, id, sigFlag)
 	walk(sigMaze, 60044, 6, 7)
+}
+
+func TestSigTrialHuntButton(t *testing.T) {
+	w, client, id, _, now := gapPlayer(t, "sig-hunt")
+	loadSealLibrary(t, w, false)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 60041, 3, 29, 0)
+		e.char.Level = 135
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.noenemy = 0
+		w.Rules.EncounterRate = 1
+		task, result := w.startAssistTask(e, proto.AssistTaskControl{ID: sigMaze})
+		if task == nil {
+			t.Errorf("fixture %v", result)
+			return
+		}
+		w.pausePlayerAssistTaskFor(e, sigWaiting, sigHuntHint)
+	})
+	if t.Failed() {
+		return
+	}
+	client.take()
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "sig-flag-start"})
+	status, ok := findLast[*proto.AssistTaskStatus](client.take())
+	if !ok || status.PauseKind != string(sigHunting) {
+		t.Fatalf("hunt not armed %+v", status)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		*now = now.Add(11 * time.Second)
+		w.tickPlayerAssistTasks()
+		if e.fight == nil || e.assistTask.state != "paused" || e.assist.hunt != "" {
+			t.Error("expected a task-scoped encounter")
+		}
+	})
 }

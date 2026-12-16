@@ -1226,6 +1226,9 @@ export class FieldAssist {
         this.message.textContent = error.message;
       }
     };
+    this.sigButton = element("button", "原地打旗", controls, { type: "button" });
+    this.sigButton.hidden = true;
+    this.sigButton.onclick = () => this.toggleSigHunt();
     this.panelPause = element("button", "暂停", controls, { type: "button" });
     this.panelPause.onclick = this.pauseButton.onclick;
     this.panelStop = element("button", "停止", controls, { type: "button" });
@@ -2023,6 +2026,18 @@ export class FieldAssist {
     this.render();
   }
 
+  sigHuntAction() {
+    if (this.serverTask?.state !== "paused") return "";
+    if (this.serverTask.pauseKind === "sig_flag") return "sig-flag-start";
+    if (this.serverTask.pauseKind === "sig_hunting") return "sig-flag-stop";
+    return "";
+  }
+
+  toggleSigHunt() {
+    const action = this.sigHuntAction();
+    if (action) this.host.controlTask({ action });
+  }
+
   waitingForTile() {
     return this.serverTask?.state === "paused" && this.serverTask.pauseKind === "occupied_tile" && !!this.serverTask.resume;
   }
@@ -2809,6 +2824,11 @@ export class FieldAssist {
     this.stopButton.hidden = !mode;
     this.panelStatus.textContent = this.summary.textContent;
     this.scriptHelp?.show(this.serverTask?.helpId);
+    if (this.sigButton) {
+      const action = this.sigHuntAction();
+      this.sigButton.hidden = !action;
+      this.sigButton.textContent = action === "sig-flag-stop" ? "停止打旗" : "原地打旗";
+    }
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
