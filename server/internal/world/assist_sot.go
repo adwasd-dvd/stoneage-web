@@ -73,10 +73,13 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
-	if b == 1 && (next == 1 || next == 2) && nearSOT(e, sotStops[1][next-1], 4) {
-		id := []string{"", sotDFirst, sotDSecond}[next]
+	if b == 1 && next >= 1 && next <= 3 && nearSOT(e, sotStops[1][next-1], 4) {
+		id := []string{"", sotDFirst, sotDSecond, sotDThird}[next]
 		if road := w.importedAssistRoutes[id].program; road != nil && road.Unavailable == "" {
 			hint := "可选「" + strings.TrimPrefix(road.Title, "萨岛环岛 SOT-D · ") + "」，无需羽毛。"
+			if next == 3 {
+				return hint + "到盗贼门前刷新，再确认暗语进三层答题"
+			}
 			if next == 2 {
 				hint += "愿藏守桥时请手动挑战，打赢后继续。"
 			}
@@ -156,8 +159,11 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		}
 	case b == 1 && next == 2 && nearSOT(e, sotStops[1][1], 4):
 		a.Reason = "从第一站回萨村换出口，或带上霍特尔羽毛。" + w.sotWalkHint(e, b, next)
-	case b == 0 && next == 10 && e.floor != s.floor:
-		a.Purpose = "单人从萨伊那斯（442,127）向东对盗贼说「在卡坦有梦德」，经基地四层答题换石。"
+	case sotThiefLeg(b, next) && e.floor != s.floor:
+		a.Purpose = "单人从萨伊那斯（442,127）向东对盗贼说「在卡坦有梦德」，进入基地四层答题换石。"
+		if b == 1 {
+			a.Purpose = "单人从萨伊那斯（442,127）向东对盗贼说「在卡坦有梦德」，进入基地三层答题换石。"
+		}
 		if e.floor == 100 {
 			a.Steps = append([]string{"向盗贼说暗语进基地"}, a.Steps...)
 		}
@@ -167,7 +173,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 			if w.sotThief() == nil {
 				a.Reason = "盗贼入口配置已变化，请手动核对"
 			}
-		} else if e.floor < 11101 || e.floor > 11103 {
+		} else if e.floor < 11101 || e.floor >= s.floor {
 			a.Reason = "请先到萨伊那斯（442,127）面向盗贼"
 			if hint := w.sotWalkHint(e, b, next); hint != "" {
 				a.Reason += "。" + hint
@@ -197,7 +203,7 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 	}
 	b, next := sotProgress(e)
 	s := sotStops[b][next]
-	if b == 0 && next == 10 && e.floor != s.floor {
+	if sotThiefLeg(b, next) && e.floor != s.floor {
 		w.stepSOTThief(e, t)
 		return
 	}
@@ -292,7 +298,7 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	}
 	stop := sotStops[b][next]
 	local := e.floor == stop.floor && max(abs(e.x-stop.x), abs(e.y-stop.y)) <= 30
-	thief := b == 0 && next == 10 && (atSOTThief(e) || e.floor >= 11101 && e.floor <= 11104)
+	thief := sotThiefLeg(b, next) && (atSOTThief(e) || e.floor >= 11101 && e.floor <= stop.floor)
 	hotel := b == 1 && next == 2 && e.floor == 1300 && w.sotHotelExitReady()
 	if !local && !hotel && !thief && !(b == 0 && next == 6 && w.sotChallengeReady(e)) && w.sotFlightSlot(e, b, next) < 0 {
 		return proto.AssistScript{}, 0

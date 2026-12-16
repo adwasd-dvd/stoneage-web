@@ -2910,3 +2910,12 @@ test("SOT D recommends the matching crossing, then shows the confirmed flight co
   assert.equal(group().suggested, "");
   assert.doesNotMatch(group().hint, /霍特尔/);
 });
+
+test("SOT D stops before the password and only suggests the walk from D2", () => {
+  const rows = ["sot-d2-to-d3", "quest:sot-D-3"].map(id => ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[1].reason = "可选「第二站到盗贼入口」";
+  assert.equal(group().suggested, rows[0].id);
+  rows[1].reason = "";
+  assert.equal(group().suggested, "");
+});
