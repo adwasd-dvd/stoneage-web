@@ -196,6 +196,23 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(game["live"]["spend_funnel"]["exchanged"], 2)
             self.assertNotIn("spend_funnel", game["live"]["lines"][0])
 
+    def test_model_script_outcomes_mixed_versions(self):
+        old = dict(calls=5, dispatched=2, changed=4, completed=3, script_failed=1, private="secret")
+        line = lambda m: {"work_ledger": {"model": m}}
+        self.assertIsNone(dashboard.work_blocks([line({})])["planner"])
+        self.assertIsNone(dashboard.work_blocks([line(old)])["planner"]["outcomes"])
+        row = dict.fromkeys(dashboard.SCRIPT_OUTCOMES, 0)
+        new = dict(old, script_outcomes=dict(row, useful=2, private="secret"))
+        bad = dict(old, script_outcomes=dict(row, useful=True))
+        total = dashboard.work_blocks([line(old), line(new), line(new), line(bad)])["planner"]
+        self.assertEqual(total["calls"], 20)
+        self.assertEqual((total["lines"], total["outcome_lines"]), (4, 2))
+        self.assertEqual(total["outcomes"], dict(row, useful=4))
+        self.assertNotIn("secret", json.dumps(total))
+        self.assertNotIn("script_failed", total)
+        partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
+        self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
+
     def test_work_blocks_sum_across_lines(self):
         lines = [
             {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,

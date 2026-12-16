@@ -1241,14 +1241,40 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		} else if !complete && !beforeAttempt && !strings.HasPrefix(reason, "先处理补给") {
 			l.planner.recentFailure = residentLedgerShort(reason)
 		}
-		if l.planner.script == run || l.planner.dispatching.Goal != "" &&
-			residentBidWorkKey(residentBid{Goal: l.planner.dispatching.Goal, Quest: l.planner.dispatching.Quest, Script: l.planner.dispatching.Script}) == key {
-			l.planner.script = nil
-			w.aiActors.workLedgerStats.Model.ScriptNetGold += int64(e.char.Gold - run.entryGold)
+		// Only the bound run, or a new live run ending inside dispatch,
+		// can settle a receipt. A matching task name alone is insufficient.
+		d := l.planner.dispatching
+		synchronous := d.Goal != "" && r.script == run && run != l.planner.beforeDispatch &&
+			residentBidWorkKey(residentBid{Goal: d.Goal, Quest: d.Quest, Script: d.Script}) == key
+		if !run.ledgerOutcomeNoted && (l.planner.script == run || synchronous) {
+			run.ledgerOutcomeNoted = true
+			if l.planner.script == run {
+				l.planner.script = nil
+			}
+			stats := &w.aiActors.workLedgerStats.Model
+			stats.ScriptNetGold += int64(e.char.Gold - run.entryGold)
+			// Preserve the historical counters for old readers.
 			if complete && useful {
-				w.aiActors.workLedgerStats.Model.ScriptCompleted++
+				stats.ScriptCompleted++
 			} else if !beforeAttempt {
-				w.aiActors.workLedgerStats.Model.ScriptFailed++
+				stats.ScriptFailed++
+			}
+			outcome := &stats.ScriptOutcomes
+			switch {
+			case complete && useful:
+				outcome.Useful++
+			case complete:
+				outcome.NoProgress++
+			case beforeAttempt:
+				outcome.BeforeAttempt++
+			case run.deaths > 0:
+				outcome.Defeat++
+			case strings.HasPrefix(reason, "先处理补给"):
+				outcome.SupplyPause++
+			case residentBlockReasonFor(reason) != "":
+				outcome.Blocked++
+			default:
+				outcome.Interrupted++
 			}
 		}
 	}

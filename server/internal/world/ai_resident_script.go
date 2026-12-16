@@ -127,6 +127,7 @@ type residentScriptRun struct {
 	residentScriptFrame
 	entryID                    string
 	ledgerPlanNoted            bool
+	ledgerOutcomeNoted         bool
 	recruitment                *residentRecruitment
 	travelQuest                string
 	walkGear                   walkAccessory

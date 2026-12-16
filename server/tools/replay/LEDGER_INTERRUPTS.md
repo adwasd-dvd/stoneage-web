@@ -22,3 +22,33 @@ disagree with that status, the runner writes `failure.json` with
 Check the shutdown interval before retrying in a fresh directory. A mismatch
 alone cannot establish timing as its cause. Never discard trailing events to
 make the counters agree.
+
+## Reading planner outcomes (#1410)
+
+Use deltas of a single line's `work_ledger.model` within one server process.
+Reset the observation window on restart. The fields `changed`, `completed`,
+`life`, `blocked` and `reviews` count **triggers** for planning calls. Several
+can apply to one call. A level milestone, new pet or change in available
+money can trigger `changed`. A completed quest can trigger `completed`.
+Neither number establishes a model decision or a rescue.
+
+`dispatched` includes non-script actions. For model-dispatched script runs,
+each attributed end receipt increments one field in `script_outcomes`.
+An absent object on older builds means no breakdown is available.
+
+| Field | Meaning |
+| --- | --- |
+| useful | Completed with observed progress under the script's own criteria |
+| no_progress | Completed without verified progress |
+| before_attempt | Paused for occupancy, a cancelled pickup or an arrival without an attempt |
+| supply_pause | Interrupted for supplies |
+| defeat | Ended after a recorded defeat |
+| blocked | Stopped with a recognized work blocker |
+| interrupted | Other incomplete execution with no reliable outcome classification |
+
+`script_completed` preserves the useful count. The historical `script_failed`
+includes no_progress, supply_pause, defeat, blocked and interrupted.
+Do not interpret it as the number of failed attempts. Repeated receipts for
+one run cannot establish multiple outcomes. These aggregates contain no
+resident names, instructions or dialogue. Use a paired comparison before
+claiming the planner caused an improvement.

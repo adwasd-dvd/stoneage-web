@@ -1119,6 +1119,27 @@ WORK_BLOCK_COUNTS = ("blocks", "block_releases", "blocked_seconds", "switched_af
 WORK_BLOCK_REASONS = ("no_spot", "pet_weak", "gold", "item", "quest_location", "route")
 
 
+PLANNER_COUNTS = ("calls", "dispatched", "changed", "completed")
+SCRIPT_OUTCOMES = ("useful", "no_progress", "before_attempt", "supply_pause", "defeat", "blocked", "interrupted")
+
+
+def planner_totals(reported, line_count):
+    # Only aggregate a complete set of known counters for each reporting line.
+    def valid(row, fields):
+        return isinstance(row, dict) and all(type(row.get(k)) is int and row[k] >= 0 for k in fields)
+
+    models = [s["model"] for s in reported if valid(s.get("model"), PLANNER_COUNTS)]
+    if not models:
+        return None
+    total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
+    outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
+    total["lines"] = line_count
+    total["model_lines"] = len(models)
+    total["outcome_lines"] = len(outcomes)
+    total["outcomes"] = {k: sum(o[k] for o in outcomes) for k in SCRIPT_OUTCOMES} if outcomes else None
+    return total
+
+
 def work_blocks(lines):
     """Sums the residents' blocked-goal counters (#615); None when no line keeps a ledger."""
     reported = [line["work_ledger"] for line in lines if isinstance(line.get("work_ledger"), dict)]
@@ -1128,6 +1149,7 @@ def work_blocks(lines):
     parts = [s.get("blocked_by_reason") if isinstance(s.get("blocked_by_reason"), dict) else {} for s in reported]
     total["by_reason"] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in WORK_BLOCK_REASONS}
     total["mode"] = "/".join(sorted({str(s.get("mode", "")) for s in reported}))
+    total["planner"] = planner_totals(reported, len(lines))
     total["average_blocked_minutes"] = (round(total["blocked_seconds"] / 60 / total["block_releases"], 1)
                                         if total["block_releases"] else None)
     total["switched_share"] = round(total["switched_after_block"] / total["blocks"], 3) if total["blocks"] else None
