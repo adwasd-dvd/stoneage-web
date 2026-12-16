@@ -25,6 +25,15 @@ func loadQuestChainGame(t *testing.T) (*Game, string) {
 }
 
 func TestRestoreQuestChainSources(t *testing.T) {
+	checkQuestChainRestore(t, false)
+}
+
+func TestRestoreQuestChainSourcesFullDropsWithIngredient(t *testing.T) {
+	checkQuestChainRestore(t, true)
+}
+
+func checkQuestChainRestore(t *testing.T, fullWithIngredient bool) {
+	t.Helper()
 	g, pack := loadQuestChainGame(t)
 	gives := func(floor int, name, field, item string) bool {
 		for _, n := range g.NPCs[floor] {
@@ -41,6 +50,24 @@ func TestRestoreQuestChainSources(t *testing.T) {
 
 	// Some releases already include the bone-powder givers.
 	wantAdded := len(questChainGroups) + len(questChainDrops)
+	enemy := g.Battle.Enemies[540]
+	if fullWithIngredient {
+		slot := slices.IndexFunc(enemy.Items[:], func(item int) bool { return item <= 0 })
+		if slot < 0 {
+			t.Fatal("expected room to seed 麻黄藻")
+		}
+		enemy.Items[slot], enemy.ItemProbs[slot] = 1571, 20
+		fillQuestChainDrops(enemy)
+		wantAdded--
+	}
+	items, probs := enemy.Items, enemy.ItemProbs
+	checkDrops := func() {
+		t.Helper()
+		current := g.Battle.Enemies[540]
+		if fullWithIngredient && (current.Items != items || current.ItemProbs != probs) {
+			t.Fatalf("existing drops changed: %v / %v", current.Items, current.ItemProbs)
+		}
+	}
 	targets := slices.Concat(questChainNPCs, questChainBig5NPCs)
 	for _, want := range targets {
 		if !slices.ContainsFunc(g.NPCs[want.floor], func(n NPC) bool { return n.Name == want.name && n.X == want.x && n.Y == want.y }) {
@@ -54,6 +81,7 @@ func TestRestoreQuestChainSources(t *testing.T) {
 	if added != wantAdded {
 		t.Fatalf("restored %d entries, want %d", added, wantAdded)
 	}
+	checkDrops()
 	// A zero added count alone cannot detect duplicate or rewritten NPCs.
 	lookup := func(want questChainNPC) NPC {
 		t.Helper()
@@ -80,6 +108,7 @@ func TestRestoreQuestChainSources(t *testing.T) {
 		t.Fatalf("a second restore must add nothing: %d %v", again, err)
 	}
 
+	checkDrops()
 	for _, c := range []struct {
 		floor       int
 		name, field string
@@ -216,12 +245,16 @@ func TestRestoreQuestChainSourcesFullDrops(t *testing.T) {
 	if slices.Contains(enemy.Items[:], 1571) {
 		t.Fatal("expected enemy 540 without 麻黄藻")
 	}
+	fillQuestChainDrops(enemy)
+	checkQuestChainRejection(t, g, pack, "敌人 540 没有空的掉落栏")
+}
+
+func fillQuestChainDrops(enemy *Enemy) {
 	for i, item := range enemy.Items {
 		if item <= 0 {
 			enemy.Items[i], enemy.ItemProbs[i] = 2322, i+1
 		}
 	}
-	checkQuestChainRejection(t, g, pack, "敌人 540 没有空的掉落栏")
 }
 
 func checkQuestChainRejection(t *testing.T, g *Game, pack, reason string) {
