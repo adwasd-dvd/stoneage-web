@@ -325,7 +325,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		entry.StartAnyway = false
 		return
 	}
-	if gate, ok := script2Handoffs[p.ID]; ok {
+	if gate, ok := script2Handoffs[p.ID]; ok && !(p.ID == sigWalk && w.sigGatePast(e)) {
 		entry.Purpose += fmt.Sprintf(" 到%s处需亲自对话，过关后点「继续」。", gate.name)
 	}
 	if missing := w.contractShortfalls(e, playerScriptRequirements(e, p)); len(missing) > 0 && entry.Reason == "" {

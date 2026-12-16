@@ -142,14 +142,14 @@ func (w *World) residentRadishReady(e *entity) bool {
 // The first two exchanges in event83_1a destroy quest items before the
 // feeding branches are reached. Read the bag only, never discard for a player.
 func (w *World) sigPreparation(e *entity) string {
+	if w.hasItem(e, 19715) {
+		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换或喂食。"
+	}
 	if e.eventDone(82) {
 		return ""
 	}
 	if !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || (!e.eventNow(83) && !e.eventDone(83)) {
 		return "请先接到寻找拉斯基的委托。"
-	}
-	if w.hasItem(e, 19715) {
-		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换或喂食。"
 	}
 	id := 0
 	for _, it := range e.inv {
@@ -176,6 +176,9 @@ func (w *World) sigPreparation(e *entity) string {
 		if !w.hasItem(e, 2414) {
 			return "找里拉拉前请带上不可思议的贝壳（2414）。"
 		}
+		if (id == 19711 && w.countItem(e, 19716) > 1) || (id == 19713 && w.countItem(e, 19717) > 1) {
+			return "先别喂食，任务材料可能整批扣除，请只带一份所需的项圈或黑色的服。"
+		}
 		if id == 19711 && !w.hasItem(e, 19716) {
 			return "下一步先打凶悍的格尔希洛，拿到项圈（19716）再找里拉拉。"
 		}
@@ -183,6 +186,9 @@ func (w *World) sigPreparation(e *entity) string {
 			return "下一步先打不良少年，拿到黑色的服（19717）再找里拉拉。"
 		}
 		return fmt.Sprintf("当前白萝卜编号 %d。找会移动的里拉拉说「啦啦」，每次喂完重新打开脚本页查看进度，直到编号 19714。", id)
+	}
+	if w.countItem(e, 12093) > 1 {
+		return "先别兑换！柯奥产的红萝卜（12093）会整批扣除，请只带一根。"
 	}
 	const exchange = "用白萝卜（19703）和柯奥产的红萝卜（12093）找园丁说「啦啦」，换上等白萝卜。"
 	const risk = "换完先别喂里拉拉，请重新打开脚本页核对铲子和多余萝卜。"
