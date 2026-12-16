@@ -176,6 +176,18 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 		if w.stepResidentSharedAssist(e) || e.aiActor.resident.sharedAssist != nil {
 			t.Fatal("blocked chain failed to return control to resident planning")
 		}
+		if active, ok := e.activeScriptPlanProgress(); ok {
+			t.Fatalf("returned chain still active: %+v", active)
+		}
+		want := scriptPlanHandback{ScriptID: second.ID, Completed: 1, Total: 2,
+			RouteStep: receipt.RouteStep, Reason: assistReasonPath, At: now}
+		if last, ok := e.lastScriptPlanHandback(); !ok || last != want {
+			t.Fatalf("handback = %+v, want %+v", last, want)
+		}
+		other := &entity{aiActor: e.aiActor}
+		if _, ok := other.lastScriptPlanHandback(); ok {
+			t.Fatal("another entity inherited the interruption")
+		}
 		allow := func(string) bool { return true }
 		if w.resumeResidentAssistScriptPlan(e, task, allow) {
 			t.Fatal("resumed from the wrong floor")
@@ -186,6 +198,9 @@ func TestAssistScriptPlanResidentAuthorizationAndFailure(t *testing.T) {
 		}
 		if !w.resumeResidentAssistScriptPlan(e, task, allow) || e.assistTask != task || task.training.step != cursor {
 			t.Fatal("resident did not resume the original execution cursor")
+		}
+		if _, ok := e.lastScriptPlanHandback(); ok {
+			t.Fatal("resume left a stale handback")
 		}
 		visited := false
 		for range 100 {
