@@ -2,8 +2,10 @@ package world
 
 import (
 	"math/rand/v2"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 )
@@ -12,6 +14,19 @@ import (
 // bait through a capture. Select the encounter from the real group table;
 // travel and weakening the target are outside this test.
 func TestClassicTigerBaitAndDelivery(t *testing.T) {
+	replayTiger(t, "")
+}
+
+func TestMarlonWalks(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	checkSharedRoutes(t, path, map[string]int{"marlon-house": 3412, "marlon-exit": 3400, marlonVillage: 3400, "marlon-field": 200, "marlon-return": 3412}, false, 200*time.Millisecond)
+	replayTiger(t, path)
+}
+
+func replayTiger(t *testing.T, path string) {
 	w, db, g := setup(t)
 	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
 	c, cl := besideNPC(t, w, db, "tigercatch", n)
@@ -35,6 +50,18 @@ func TestClassicTigerBaitAndDelivery(t *testing.T) {
 			t.Error("resident sees tiger without bait")
 		}
 	})
+	var gold int
+	if path != "" {
+		exChar(w, id, func(p *entity) {
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Error(err)
+			}
+			w.Rules.EncounterRate = 0
+			w.placeOnFloor(p, 3400, 60, 50, 0)
+			gold = p.char.Gold
+		})
+		classicWalkReplay(t, w, id, gold)("marlon-house", 3412, 14, 15)
+	}
 	request, _ := exTalk(w, cl, id, n)
 	if request == nil {
 		t.Fatal("no bait request")
@@ -42,6 +69,19 @@ func TestClassicTigerBaitAndDelivery(t *testing.T) {
 	exFinish(w, cl, id, n, request)
 	if exCount(w, id, 2456) != 1 {
 		t.Fatal("expected one bait")
+	}
+	if path != "" {
+		walk := classicWalkReplay(t, w, id, gold)
+		walk("marlon-exit", 3400, 59, 72)
+		walk(marlonVillage, 3400, 58, 49)
+		walk("marlon-field", 200, 298, 928)
+		exChar(w, id, func(p *entity) {
+			if a := g.Battle.AreaAt(p.floor, p.x, p.y); a == nil || a.Index != 143 {
+				t.Error("wrong tiger area")
+			} else {
+				area = *a
+			}
+		})
 	}
 	slot := battle.EnemySlot(0)
 	ready := false
@@ -81,6 +121,9 @@ func TestClassicTigerBaitAndDelivery(t *testing.T) {
 	})
 	if t.Failed() {
 		return
+	}
+	if path != "" {
+		classicWalkReplay(t, w, id, gold)("marlon-return", 3412, 14, 15)
 	}
 	w.PetRename(id, 0, "加特力奴")
 	cl.take()
