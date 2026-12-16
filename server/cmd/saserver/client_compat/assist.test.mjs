@@ -2746,6 +2746,19 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
   }
 });
 
+test("Sadon offers two village starts and a separate rejoin with footprints", () => {
+  const ids = ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"];
+  const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
+  const group = taskChoices(rows).find(g => g.title === "萨顿家秘药");
+  assert.equal(group.target, "");
+  assert.equal(group.suggested, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /16 级.*4 格.*柯奥或萨村.*足迹.*渔村.*手动挑战.*三宝和足迹/);
+  for (const term of ["萨顿家的秘药", "盗贼们的足迹", "小阵", "铁壁的小守", "咪雅"]) {
+    assert.equal(filterScriptCatalog(rows, term, "任务", true).length, ids.length);
+  }
+});
+
 test("Dragon cave keeps all three reward choices manual", () => {
   const ids = ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
