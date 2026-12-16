@@ -50,26 +50,31 @@ func TestScript2EquipmentPause(t *testing.T) {
 	}
 }
 
+type equipmentResumeCase struct {
+	name                          string
+	slot, ringSlot                int
+	loginBefore, loginAfter, drag bool
+}
+
 func TestScript2EquipmentPauseResumeWalk(t *testing.T) {
-	for _, tc := range []struct {
-		name                          string
-		slot                          int
-		loginBefore, loginAfter, ring bool
-	}{
-		{"same session", data.SlotDeco1, false, false, false},
-		{"relogin", data.SlotDeco1, false, true, false},
-		{"second slot relogin", data.SlotDeco2, false, true, false},
-		{"equip after relogin", data.SlotDeco1, true, false, false},
-		{"second slot between logins", data.SlotDeco2, true, true, false},
-		{"second slot beside ring between logins", data.SlotDeco2, true, true, true},
+	for _, tc := range []equipmentResumeCase{
+		{name: "same session", slot: data.SlotDeco1},
+		{name: "relogin", slot: data.SlotDeco1, loginAfter: true},
+		{name: "second slot relogin", slot: data.SlotDeco2, loginAfter: true, drag: true},
+		{name: "equip after relogin", slot: data.SlotDeco1, loginBefore: true},
+		{name: "second slot between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, drag: true},
+		{name: "second slot beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ringSlot: data.SlotDeco1, drag: true},
+		{name: "double click beside ring between logins", slot: data.SlotDeco2, loginBefore: true, loginAfter: true, ringSlot: data.SlotDeco1},
+		{name: "double click with ring in second slot between logins", slot: data.SlotDeco1, loginBefore: true, loginAfter: true, ringSlot: data.SlotDeco2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkEquipmentResume(t, tc.slot, tc.loginBefore, tc.loginAfter, tc.ring)
+			checkEquipmentResume(t, tc)
 		})
 	}
 }
 
-func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, ring bool) {
+func checkEquipmentResume(t *testing.T, tc equipmentResumeCase) {
+	equipSlot, loginBefore, loginAfter, ringSlot := tc.slot, tc.loginBefore, tc.loginAfter, tc.ringSlot
 	w, client, id, p, now := gapPlayer(t, "equip-resume")
 	to := p.Contract.Produces.At.Anchor
 	tick := func(e *entity) {
@@ -77,6 +82,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 		e.stepTokens = StepBurst
 		w.tickPlayerAssistTasks()
 	}
+	var savedRing *Item
 	w.Do(func() {
 		p.Code = [][]string{
 			{"ifitem", "104-105", "LIKE", "*太阳神*", "next"}, {"pause", "检查装备"}, {"label", "next"},
@@ -86,8 +92,9 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 		w.loadScript2AssistRoutes(w.assistPrograms)
 		w.players[id].char.Level = w.game.Items[18546].Level
 		w.players[id].inv[data.EquipSlots] = w.newItem(w.game.Items[18546])
-		if ring {
-			w.players[id].inv[data.SlotDeco1] = w.newItem(w.game.Items[20130])
+		if ringSlot != 0 {
+			savedRing = w.newItem(w.game.Items[20130])
+			w.players[id].inv[ringSlot] = savedRing
 		}
 		w.itemsChanged(w.players[id]) // Persist the bag even when logout precedes ItemUse.
 	})
@@ -110,7 +117,6 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 	if t.Failed() {
 		return
 	}
-	var savedRing *Item
 	relogin := func(loginSlot int) {
 		var account int64
 		w.Do(func() { account = w.players[id].char.AccountID })
@@ -132,10 +138,10 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 			for range 5 {
 				tick(e)
 			}
-			if ring {
-				savedRing = e.inv[data.SlotDeco1]
+			if ringSlot != 0 {
+				savedRing = e.inv[ringSlot]
 				if savedRing == nil || savedRing.ID != 20130 {
-					t.Error("login lost the first accessory")
+					t.Error("login lost the ring")
 				}
 			}
 			item = e.inv[loginSlot]
@@ -153,7 +159,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 		relogin(data.EquipSlots)
 	}
 	// Neither dragging nor double-clicking acknowledges the prompt.
-	if equipSlot == data.SlotDeco2 {
+	if tc.drag {
 		w.ItemMove(id, data.EquipSlots, equipSlot)
 	} else {
 		w.ItemUse(id, data.EquipSlots, 0)
@@ -171,7 +177,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 		if loginBefore {
 			waiting = e.assistTask == nil && e.assistOffer != nil && e.assistOffer.Program == p.ID && e.assistOffer.Step == 2
 		}
-		if (ring && e.inv[data.SlotDeco1] != savedRing) || !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
+		if (ringSlot != 0 && e.inv[ringSlot] != savedRing) || !waiting || (activities.Point{e.x, e.y}) != p.Anchor {
 			t.Error("equipping resumed the walk without confirmation")
 		}
 	})
@@ -203,7 +209,8 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 			tick(e)
 		}
 		if e.assistTask != task || task.state != "paused" || task.training.step != 3 ||
-			(activities.Point{e.x, e.y}) != to || e.inv[equipSlot] != item {
+			(activities.Point{e.x, e.y}) != to || e.inv[equipSlot] != item ||
+			(ringSlot != 0 && e.inv[ringSlot] != savedRing) {
 			t.Errorf("expected arrival prompt with equipment intact, got %s step %d at %d,%d", task.state, task.training.step, e.x, e.y)
 		}
 	})
@@ -211,7 +218,7 @@ func checkEquipmentResume(t *testing.T, equipSlot int, loginBefore, loginAfter, 
 	w.Do(func() {
 		e := w.players[id]
 		tick(e)
-		if e.inv[equipSlot] != item || (ring && e.inv[data.SlotDeco1] != savedRing) {
+		if e.inv[equipSlot] != item || (ringSlot != 0 && e.inv[ringSlot] != savedRing) {
 			t.Error("confirmation changed equipped accessories")
 		}
 		if task.state != "done" || e.assistTask != nil {
@@ -228,14 +235,16 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 		slot        int
 		finalPrompt bool
 		ring        bool
+		unequip     bool
 	}{
-		{"equipped", data.SlotDeco1, false, false},
-		{"second slot", data.SlotDeco2, false, false},
-		{"bag", data.EquipSlots, false, false},
-		{"ring and bag", data.EquipSlots, false, true},
-		{"ring and second slot", data.SlotDeco2, false, true},
-		{"later prompt", data.SlotDeco1, true, false},
-		{"second slot with later prompt", data.SlotDeco2, true, false},
+		{"equipped", data.SlotDeco1, false, false, false},
+		{"second slot", data.SlotDeco2, false, false, false},
+		{"bag", data.EquipSlots, false, false, false},
+		{"ring and bag", data.EquipSlots, false, true, false},
+		{"unequipped after selection", data.EquipSlots, false, true, true},
+		{"ring and second slot", data.SlotDeco2, false, true, false},
+		{"later prompt", data.SlotDeco1, true, false, false},
+		{"second slot with later prompt", data.SlotDeco2, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -270,6 +279,29 @@ func TestScript2EquipmentPauseResident(t *testing.T) {
 					}()
 				}
 				w.aiActors.scriptStarts[e.floor][0].trial = residentScriptTrialReady(program)
+				if tc.unequip {
+					// The plan was eligible before the accessory returned to the bag.
+					e.inv[data.SlotDeco2], e.inv[tc.slot] = item, nil
+					if _, ready := w.residentScriptStart(e, program); !ready || !w.residentUsesSharedExecutor(e, program) {
+						t.Error("equipped route unavailable before selection")
+						return
+					}
+					bid := residentBid{Goal: "script", Script: program.ID}
+					e.inv[data.SlotDeco2], e.inv[tc.slot] = nil, item
+					if w.runResidentScoredAction(e, bid) || p.resident.script != nil || p.resident.sharedAssist != nil || e.assistTask != nil {
+						t.Error("stale bid started a script after unequipping")
+						return
+					}
+					if e.floor != program.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.inv[tc.slot] != item || e.inv[data.SlotDeco2] != nil {
+						t.Error("stale bid moved resident or changed accessory")
+						return
+					}
+					defer func() {
+						if e.inv[data.SlotDeco2] != nil {
+							t.Error("rejected route filled the vacated accessory slot")
+						}
+					}()
+				}
 				_, ready := w.residentScriptStart(e, program)
 				if (tc.slot == data.SlotDeco1 || tc.slot == data.SlotDeco2) && !tc.finalPrompt {
 					if !ready || !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) || p.resident.sharedAssist == nil {
