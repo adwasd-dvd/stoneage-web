@@ -52,10 +52,45 @@ export class Field extends UpstreamField {
     this.lastSpawn = this.lastEffectFrame = null;
   }
 
+  // Upstream scans a square larger than the screen. Check actual sprite
+  // bounds so tall buildings can still draw with their anchor off screen.
+  mapQuad(number, x, y) {
+    const a = this.assets;
+    if (!a.lazy) return super.mapQuad(number, x, y);
+    const id = a.tile(number);
+    if (id === undefined) return null;
+    a.mapPriority = 1;
+    try {
+      const e = a.image(id);
+      if (!e || e.page < 0) return null;
+      const left = Math.round(x + e.ox), top = Math.round(y + e.oy);
+      if (left >= this.screenW || top >= this.screenH || left + e.w <= 0 || top + e.h <= 0) {
+        // Only remember one nearby, missing page for this frame. Never
+        // build a speculative backlog when the player moves or changes maps.
+        if (!this.nearby && left < this.screenW + 128 && top < this.screenH + 128 &&
+            left + e.w > -128 && top + e.h > -128 && !a.pages.has(e.set + "/" + e.page)) {
+          this.nearby = e;
+        }
+        return null;
+      }
+      if (Math.abs(x - this.screenW / 2) <= 96 && Math.abs(y - this.screenH / 2) <= 96) a.mapPriority = 0;
+      return super.imageQuad(id, x, y);
+    } finally {
+      a.mapPriority = undefined;
+    }
+  }
+
   // map.cpp mapEffectHalloweenProc / mapEffectDirHosei. Switching EF
   // changes new spawns only. Existing sprites finish their own animation.
   build(now, width, height, labels) {
+    this.screenW = width;
+    this.screenH = height;
+    this.nearby = null;
     const out = super.build(now, width, height, labels);
+    if (this.nearby && !this.assets.pending && now >= (this.nextWarm ?? 0)) {
+      this.assets.page(this.nearby.set, this.nearby.page);
+      this.nextWarm = now + 1500;
+    }
     if (!this.self || (!this.fallingAnimation && !this.fallingSprites.length)) return out;
     const dt = Math.max(0, now - (this.lastEffectFrame ?? now)) * 60 / 1000;
     this.lastEffectFrame = now;

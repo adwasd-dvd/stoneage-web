@@ -29,13 +29,20 @@ func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
 	assets := patchClientScript(client, "dist/assets.js",
 		`try { await this.loadIndex(progress); }`, `this.lazy = this.root === "/assets/" && location.hostname.endsWith(".cpolar.cn") &&
       new URLSearchParams(location.search).get("index") !== "full";
-    if (this.lazy) return;
+    if (this.lazy) { this.queue = new AssetQueue(); return; }
     try { await this.loadIndex(progress); }`,
 		"fetch(`${this.root}images/${String(c).padStart(4, \"0\")}.json`).then((r) => r.json())",
-		"loadAssetJSON(this.lazy, `${this.root}images/${String(c).padStart(4, \"0\")}.json`)",
+		"loadAssetJSON(this, `${this.root}images/${String(c).padStart(4, \"0\")}.json`, c)",
 		"fetch(`${this.root}anim/${id}.json`).then((r) => r.json())",
-		"loadAssetJSON(this.lazy, `${this.root}anim/${id}.json`)",
-		`this.load(this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then`, `this.load(loadAssetPart(this.lazy, signal => this.renderer.loadTexture(this.pageUrl(set, page), set === 0, signal)).then`)
+		"loadAssetJSON(this, `${this.root}anim/${id}.json`)",
+		`if (chunk === null) return null;`, `if (chunk === null) {
+      if (this.mapPriority != null) this.queue.promote(c, this.mapPriority);
+      return null;
+    }`,
+		`if (s) { s.used = this.frameNo;`, `if (s) {
+      if (!s.tex && this.mapPriority != null) this.queue.promote(key, this.mapPriority);
+      s.used = this.frameNo;`,
+		`this.load(this.renderer.loadTexture(this.pageUrl(set, page), set === 0).then`, `this.load(loadAtlas(this, set, page, key).then`)
 	if assets != nil {
 		assets = append(assets, lazyAssets...)
 	}
@@ -459,4 +466,18 @@ func patchNecklace(main, items []byte) ([]byte, []byte) {
 	}
 	updated = bytes.Replace(updated, []byte(`itemUse: (slot, target, guard) => app.net?.send({ t: "ItemUse", slot, target, guard }),`), []byte(`itemUse: (slot, target, guard) => useFieldItem(slot, target, guard, true),`), 1)
 	return append(append(updated, '\n'), clientNecklace...), chooser
+}
+
+// Only the metered client's versioned atlas requests opt in. Leave the
+// unversioned URLs and alternate asset providers on their original policy.
+var atlasPath = regexp.MustCompile(`^/assets/pages/(i8|rgba)/[0-9]{5}\.webp$`)
+var atlasRevision = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+func cacheAtlas(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atlasPath.MatchString(r.URL.Path) && atlasRevision.MatchString(r.URL.Query().Get("atlas")) {
+			w.Header().Set("Cache-Control", "private, max-age=86400")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
