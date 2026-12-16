@@ -155,8 +155,8 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 			q.from = assistRoutePoint{e.floor, e.x, e.y}
 			run.backtrack = false
 			e.aiActor.resident.path = nil
-			w.executeResidentScriptLine(e, run, q.plan.Checkpoint.Action, run.script.Code[run.pc][1:])
-			return e.aiActor.resident.script == run
+			run.retry = now
+			return true
 		}
 	}
 	w.recordAIProfile(e.aiActor, "脚本求助回执", detail)

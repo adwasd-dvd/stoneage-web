@@ -47,24 +47,6 @@ func (run *residentScriptRun) confirmedExitFloor() int {
 func (w *World) walkResidentScript(e *entity, run *residentScriptRun, op string, a []string) bool {
 	point, ok := run.walkTarget(e.floor, op, a)
 	floor := w.game.Floors[e.floor]
-	if q := run.help; q != nil && q.choice == "walking" {
-		// Bind every move to the original entrance. A relocation, different
-		// landing or a newly conditional door invalidates this recovery.
-		cp := q.plan.Checkpoint
-		_, warp := w.game.WarpAt(e.floor, point[0], point[1])
-		valid := !warp && !e.busy() && e.window == nil && e.party == nil
-		if cp.TargetFloor != 0 {
-			landing, open := w.interpreterLanding(e, run, point)
-			valid = open && q.plan.landing == landing
-		}
-		if !ok || !valid || q.from != (assistRoutePoint{e.floor, e.x, e.y}) ||
-			run.residentScriptFrame != run.retryFrame || cp.Action != op || cp.Target != point ||
-			cp.Floor != e.floor || q.ledger == nil || q.ledger != e.aiActor.resident.workLedger ||
-			q.ledger.fromPreviousLife(e) || !w.residentLedgerPlannerEnabled() {
-			w.finishResidentScript(e, "求助后位置或入口条件已变化，请重新核对原路线", false)
-			return true
-		}
-	}
 	if !ok || floor == nil || !floor.In(point[0], point[1]) {
 		// Old scripts start in the village after returning to the record point; this server can land inside the elder's house.
 		r := e.aiActor.resident

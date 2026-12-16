@@ -10,7 +10,7 @@ import (
 )
 
 func TestScriptHelpInterpreterPortal(t *testing.T) {
-	for _, tc := range []string{"chmap", "walkpos", "wrong-floor", "conditional", "closed", "limited-open", "landing-changed", "moved", "changed-en-route", "check"} {
+	for _, tc := range []string{"adjacent", "chmap", "walkpos", "wrong-floor", "conditional", "closed", "limited-open", "landing-changed", "moved", "changed-en-route", "check"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e *entity
@@ -21,7 +21,7 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 			var pos [2]int
 			var origin int
 			var start activities.Point
-			positive := tc == "walkpos" || tc == "chmap"
+			positive := tc == "adjacent" || tc == "walkpos" || tc == "chmap"
 			blocked := tc == "wrong-floor" || tc == "conditional" || tc == "closed" || tc == "limited-open"
 			w.Do(func() {
 				p, actor, _ := sharedAssistResidentFixture(t, w)
@@ -44,7 +44,11 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 						continue
 					}
 					pos, door = at, d
-					for _, dir := range path[:len(path)-3] {
+					steps := 3
+					if tc == "adjacent" {
+						steps = 1
+					}
+					for _, dir := range path[:len(path)-steps] {
 						e.x += MOVE[dir][0]
 						e.y += MOVE[dir][1]
 					}
@@ -60,6 +64,9 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 				if tc == "walkpos" {
 					op = tc
 					wait = []string{"wait", "地图", itoa(door.ToFloor)}
+				}
+				if tc == "adjacent" {
+					wait[1] = "0" + wait[1]
 				}
 				if tc == "wrong-floor" {
 					wait[1] = itoa(origin)
@@ -120,8 +127,23 @@ func TestScriptHelpInterpreterPortal(t *testing.T) {
 				}
 				stats := w.aiActors.scriptHelp.Resident
 				if positive {
+					if run.observedFloor != door.ToFloor {
+						t.Error("arrival bookkeeping stale")
+					}
 					if stats != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}) || run.pc != 1 || e.floor != door.ToFloor || e.x != door.ToX || e.y != door.ToY || run.help != nil {
 						t.Errorf("did not cross exact exit: %+v pc=%d floor=%d want=%d", stats, run.pc, e.floor, door.ToFloor)
+					}
+					if tc == "adjacent" {
+						for range 3 {
+							if e.aiActor.resident.script == nil {
+								break
+							}
+							now = now.Add(time.Second)
+							w.stepResidentScript(e)
+						}
+						if run.pc < 3 {
+							t.Errorf("did not continue after crossing pc=%d", run.pc)
+						}
 					}
 				} else if stats.Advanced != 0 || stats.Handback != 1 || run.pc != 0 || e.floor != origin || (tc != "moved" && tc != "changed-en-route" && stats.Executed != 0) {
 					t.Errorf("unsafe recovery %+v pc=%d floor=%d", stats, run.pc, e.floor)

@@ -364,7 +364,14 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return false
 	}
 	if run.help != nil && run.help.choice != "walking" {
-		return w.stepInterpreterHelp(e, run)
+		if !w.stepInterpreterHelp(e, run) {
+			return false
+		}
+		if run.help.choice != "walking" {
+			return true
+		}
+		// A retry may cross the map on its very first move. Dispatch it
+		// below, under the same map/NPC bookkeeping as every other step.
 	}
 	if run.arrival != nil {
 		return w.stepArrival(e, run)
