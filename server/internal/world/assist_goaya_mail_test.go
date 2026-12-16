@@ -235,11 +235,30 @@ func TestGoayaMailReject(t *testing.T) {
 		cmd.ConfirmItems = []int{2426}
 		reject("partial consent")
 		cmd.ConfirmItems = []int{2425, 2424, 2426}
+		e.party = &party{slots: [partyMax]*entity{e, {}}}
+		reject("party leader")
+		e.party = nil
 		n := w.mailNPC(2)
 		arg := n.npc.Arg
 		n.npc.Arg += " "
 		reject("changed NPC")
 		n.npc.Arg = arg
+		task, out := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Errorf("solo start %+v", out)
+			return
+		}
+		e.party = &party{slots: [partyMax]*entity{e, {}}}
+		w.stepGoayaMail(e, task)
+		e.party = nil
+		if task.state != "stopped" || e.assistTask != nil || e.eventNow(7) || w.hasItem(e, 2425) {
+			t.Error("party formed before exchange")
+		}
+		e.setEventNow(7)
+		if phase, _ := w.mailProgress(e); phase != 0 {
+			t.Error("missing letter accepted")
+		}
+		e.clearEventNow(7)
 		for w.freeBagSlots(e) > 0 {
 			w.addItem(e.inv, w.newItem(g.Items[1206]))
 		}

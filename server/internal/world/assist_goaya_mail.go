@@ -67,10 +67,13 @@ func (w *World) mailReady() bool {
 	}
 	return true
 }
+
 func (w *World) mailProgress(e *entity) (mailPhase, string) {
 	switch {
 	case e.eventDone(8):
 		return 0, "回信已经交付"
+	case e.party != nil:
+		return 0, "请单人进行哥亚山送信"
 	case e.floor < 20401 || e.floor > 20406 || e.char.Level < 1:
 		return 0, "请先到哥亚山一至六层"
 	case !w.hasItem(e, 2414):
@@ -104,6 +107,7 @@ func (w *World) mailProgress(e *entity) (mailPhase, string) {
 	}
 	return phase, ""
 }
+
 func (w *World) goayaMailEntry(e *entity) (proto.AssistScript, mailPhase) {
 	phase, reason := w.mailProgress(e)
 	if reason == "" && !w.mailReady() {
@@ -118,6 +122,7 @@ func (w *World) goayaMailEntry(e *entity) (proto.AssistScript, mailPhase) {
 	}
 	return a, phase
 }
+
 func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
 	if e.floor < 20401 || e.floor > 20406 || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
@@ -135,6 +140,7 @@ func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
 	}
 	return a, 5.5
 }
+
 func (w *World) stepGoayaMail(e *entity, t *playerAssistTask) {
 	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
 	p, reason := w.mailProgress(e)
