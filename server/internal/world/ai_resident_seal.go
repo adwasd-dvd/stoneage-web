@@ -21,9 +21,9 @@ func describeSealWalk(e *entity, entry *proto.AssistScript) {
 		if entry.ID == sealTunnel {
 			entry.Title = "封印之间 · ① 海底通道中途续走到水池"
 		}
-		entry.Purpose = "仅带路，途中不买羽毛。到水池旁离队说「" + sealPhrase + "」。"
+		entry.Purpose = "仅带路，途中不买羽毛。到水池旁离队，面向东北方的水池（10,9）说「" + sealPhrase + "」。"
 		if !e.eventNow(71) && !e.eventDone(71) {
-			entry.Purpose += " 首次进入前先完成精灵王宠物转生。"
+			entry.Purpose += " 首次进入前先完成成人礼、找新藏、领玛蕾菲雅和精灵王宠物转生。"
 		}
 	case sealEntrance:
 		entry.Title = "封印之间 · ② 入口迷宫到地精灵所在层"

@@ -248,6 +248,11 @@ func (w *World) newWarpmanOpen(p, n *entity, talk string) {
 		if !strings.Contains(b, "TALKEVENT") {
 			continue
 		}
+		// The seal pool repeats one phrase for two stages. For a return
+		// visit, let the second block check its own party and FREE rules.
+		if i == 1 && n.floor == 40 && talk == sealPhrase && p.eventDone(71) && !p.eventNow(71) && w.shinzoContactAt(40, sealContacts[40]) == n {
+			continue
+		}
 		if rt := w.checkWarpMsg(p, n, b, talk); rt > 1 {
 			return
 		} else if rt != 0 {

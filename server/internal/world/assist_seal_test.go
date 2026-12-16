@@ -51,6 +51,7 @@ func TestSealPlayer(t *testing.T) {
 	})
 	walk := classicWalkReplay(t, w, id, gold)
 	walk(sealFord, 40, 9, 10)
+	w.Do(func() { w.face(w.players[id], w.shinzoContactAt(40, sealContacts[40])) })
 	w.Chat(id, "near", sealPhrase, 0, 3)
 	w.Do(func() {
 		if e := w.players[id]; e.floor != 30621 {
@@ -87,7 +88,14 @@ func checkSealApproach(t *testing.T, f, x, y int) {
 		clock := w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
-		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], f, x, y)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.char.Floor, p.char.X, p.char.Y = f, x, y
+		w.startAIResident(p)
+		e := p.entity
+		if e == nil || e.floor != f {
+			t.Error("failed to spawn on saved floor")
+			return
+		}
 		e.char.Level = 100
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		gold := e.char.Gold
@@ -119,9 +127,10 @@ func checkSealApproach(t *testing.T, f, x, y int) {
 				if !rejoined && f == 5000 && e.floor == 30624 && e.x == 7 && e.y == 42 {
 					profile := e.aiActor
 					w.removeAIActor(profile)
-					e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
-					if e == nil || e.floor != 30624 || e.x != 7 || e.y != 42 || e.assistTask != nil {
-						t.Error("rejoin did not preserve the landing")
+					w.startAIResident(profile)
+					e = profile.entity
+					if e == nil || e.floor != 30624 || e.x == 7 && e.y == 42 || e.assistTask != nil {
+						t.Error("rejoin did not move off the portal on the same floor")
 						return
 					}
 					rejoined = true
@@ -152,4 +161,42 @@ func checkSealApproach(t *testing.T, f, x, y int) {
 			t.Errorf("wrong stop %d %d,%d", e.floor, e.x, e.y)
 		}
 	})
+}
+
+func TestSealPoolRevisit(t *testing.T) {
+	for _, state := range []string{"active", "done", "missing72", "missing70"} {
+		t.Run(state, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "sealvisit", 40, 9, 10)
+			cl := &fakeClient{}
+			id := int(c.ID)
+			w.Enter(c, cl)
+			w.Do(func() {
+				e := w.players[id]
+				for _, k := range []int{4, 69, 71} {
+					e.setEventDone(k)
+				}
+				if state != "missing70" {
+					e.setEventDone(70)
+				}
+				if state == "done" {
+					e.setEventDone(72)
+				} else if state != "missing72" {
+					e.setEventNow(72)
+				}
+				w.face(e, w.shinzoContactAt(40, sealContacts[40]))
+			})
+			w.Chat(id, "near", sealPhrase, 0, 3)
+			w.Do(func() {
+				e := w.players[id]
+				if state == "active" || state == "done" {
+					if e.floor != 30621 || e.x != 25 || e.y != 22 {
+						t.Errorf("revisit stopped %d (%d,%d)", e.floor, e.x, e.y)
+					}
+				} else if e.floor != 40 {
+					t.Errorf("missing requirements accepted")
+				}
+			})
+		})
+	}
 }
