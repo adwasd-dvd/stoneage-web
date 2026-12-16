@@ -40,6 +40,8 @@ func TestSealArmourPlayer(t *testing.T) {
 	hint(sealReturn, "1层地之宝石")
 	giveItem(w, id, sealArmour)
 	hint(sealReturn, "先穿上")
+	w.Do(func() { e := w.players[id]; w.ItemMoveLocked(e, sealArmourSlot(e)) })
+	hint(sealReturn, "剧情进度不符")
 }
 
 func TestSealArmourResident(t *testing.T) {
@@ -58,7 +60,6 @@ func TestSealArmourResident(t *testing.T) {
 		for range 26 {
 			w.addItem(e.inv, w.newItem(w.game.Items[2187]))
 		}
-		e.assist.fieldRecovery = fieldRecovery{medicine: true, healHP: 65, petHP: 65}
 		e.char.Level = 100
 		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 3500, 3500, 1400, 1400
 		e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -101,7 +102,7 @@ func TestSealArmourResident(t *testing.T) {
 					t.Error("unsafe hunt while injured")
 					return
 				}
-				if !w.tickFieldRecovery(e) {
+				if !w.prepareAIResident(e) {
 					t.Errorf("field recovery unavailable after %d battles, %d rests", battles, rest)
 					return
 				}

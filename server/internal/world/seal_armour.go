@@ -65,6 +65,8 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 	switch {
 	case slot >= data.EquipSlots:
 		hint = "护铠还在背包，先穿上再挑战黑暗精灵王（19,20）。"
+	case slot >= 0 && !sealStoryActive(e):
+		hint = "已穿灵力护铠，但剧情进度不符。请核对成人礼、找新藏、领玛蕾菲雅与精灵王宠物转生，避免战胜后错过天空之岛。"
 	case slot >= 0:
 		hint = "已穿灵力护铠，可在大厅挑战黑暗精灵王（19,20）。"
 	case e.eventDone(123):
@@ -82,15 +84,23 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 	entry.Purpose += " " + hint
 }
 
+func sealStoryActive(e *entity) bool {
+	return e.eventDone(4) && e.eventDone(69) && e.eventDone(70) && e.eventNow(71) && !e.eventDone(71) && !e.eventNow(72) && !e.eventDone(72)
+}
+
 func (w *World) sealHuntReady(e *entity) bool {
+	return w.sealHuntEligible(e) && !w.belowEncounterHP(e, 65)
+}
+
+func (w *World) sealHuntEligible(e *entity) bool {
 	if e.floor < 30611 || e.floor > 30619 {
 		return false
 	}
 	a := e.aiActor
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil ||
-		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || w.now().Before(r.nextPetQuest) || w.belowEncounterHP(e, 65) ||
-		!e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || !e.eventNow(71) || e.eventDone(71) || e.eventNow(72) || e.eventDone(72) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sealHuntQuest}) {
+		r.returning || r.prepTrip != nil || r.afterSupply != nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil || w.now().Before(r.nextPetQuest) ||
+		!sealStoryActive(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sealHuntQuest}) {
 		return false
 	}
 	if sealArmourSlot(e) < 0 {
