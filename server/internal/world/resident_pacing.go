@@ -274,6 +274,8 @@ func (w *World) residentCanPause(actor *aiActorProfile) bool {
 }
 
 type ResidentWorldStatus struct {
+	ActivityPhases activityPhases `json:"activity_phases"`
+
 	Name              string  `json:"name"`
 	Humans            int     `json:"humans"`
 	Speed             float64 `json:"speed"`
@@ -491,6 +493,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			if e.fight != nil {
 				player.Activity = "战斗"
 			}
+			status.ActivityPhases.Humans.observe(e, nil, false)
 			status.HumanPlayers = append(status.HumanPlayers, player)
 		}
 		for _, actor := range w.aiActors.profiles {
@@ -589,6 +592,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			if slot := e.pets.Battle; slot >= 0 && e.pets.Pets[slot] != nil {
 				s.BattlePet = e.pets.Pets[slot].displayName()
 			}
+			status.ActivityPhases.Residents.observe(e, &s, actor.resident.script == nil)
 			status.Residents = append(status.Residents, s)
 		}
 	})

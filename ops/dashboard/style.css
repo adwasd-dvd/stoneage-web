@@ -286,3 +286,17 @@ footer { color: var(--faint); margin-top: 17px; font-size: 11px; }
 .cooperation { margin-bottom: 20px; }
 .cooperation .book-tags:not(:empty), .cooperation > p { margin-bottom: 6px; }
 .cooperation .book-line strong { color: var(--muted); font-weight: 400; font-size: 12px; }
+
+#activity-phases { padding: 0 18px 14px; color: var(--muted); font-size: 13px; }
+.phase-row { display: grid; grid-template-columns: 4em repeat(8, 1fr); gap: 6px 12px; margin-top: 9px; }
+.phase-row strong { color: var(--text); }
+.phase-row span { display: flex; justify-content: space-between; gap: 4px; }
+.phase-row b { font-variant-numeric: tabular-nums; }
+.phase-row .occupied { color: var(--mint); }
+@media (max-width: 1100px) {
+  .phase-row { grid-template-columns: repeat(4, 1fr); }
+  .phase-row strong { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .phase-row { grid-template-columns: repeat(2, 1fr); }
+}

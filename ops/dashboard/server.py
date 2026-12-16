@@ -1166,6 +1166,32 @@ def resident_snapshot(saved, live):
     return actor
 
 
+PHASE_KEYS = ("battle", "waiting", "trading", "supply", "dialogue", "route", "script", "unknown")
+
+
+def activity_phases(lines):
+    """Return complete, fixed-key counts only. Older snapshots have no phases."""
+    if not lines:
+        return None
+    totals = {group: dict.fromkeys(PHASE_KEYS, 0) for group in ("humans", "residents")}
+    for line in lines:
+        phases = line.get("activity_phases")
+        if not isinstance(phases, dict):
+            return None
+        for group, population in (("humans", line.get("humans")), ("residents", len(line["residents"] or []))):
+            counts = phases.get(group)
+            if not isinstance(counts, dict) or type(population) is not int:
+                return None
+            for key in PHASE_KEYS:
+                n = counts.get(key)
+                if type(n) is not int or n < 0:
+                    return None
+                totals[group][key] += n
+            if sum(counts[key] for key in PHASE_KEYS) != population:
+                return None
+    return totals
+
+
 def game_world(path):
     game = dict(game_saves(path))
     game["financial_interactions"] = resident_financial_interactions(path, game["residents"])
@@ -1178,14 +1204,15 @@ def game_world(path):
         return game
     profiles = {actor["Profile"]: actor for actor in game["residents"]}
     game["live"] = {"updated": live["updated"], "lines": [
-        {**{k: v for k, v in line.items() if k not in ("residents", "spend_funnel", "work_ledger")},
-         "resident_count": len(line["residents"])}
+        {**{k: v for k, v in line.items() if k not in ("residents", "spend_funnel", "work_ledger", "activity_phases")},
+         "resident_count": len(line["residents"] or [])}
         for line in live["lines"]
-    ], "spend_funnel": spend_funnel(live["lines"]), "work_blocks": work_blocks(live["lines"]),
+    ], "activity_phases": activity_phases(live["lines"]),
+        "spend_funnel": spend_funnel(live["lines"]), "work_blocks": work_blocks(live["lines"]),
         "model_usage_total": model_usage_total(live["lines"])}
     game["residents"] = [
         resident_snapshot(profiles.get(actor["Profile"], {}), actor)
-        for line in live["lines"] for actor in line["residents"]
+        for line in live["lines"] for actor in (line["residents"] or [])
     ]
     return game
 
