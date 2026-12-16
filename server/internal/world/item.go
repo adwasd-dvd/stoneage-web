@@ -508,6 +508,11 @@ func (w *World) itemsChanged(e *entity) {
 
 // Charm changes also affect the loyalty shown for every carried pet.
 func (w *World) syncItems(e *entity, charmChanged bool) {
+	w.publishItems(e, charmChanged)
+	w.saveProgress(e)
+}
+
+func (w *World) publishItems(e *entity, charmChanged bool) {
 	e.char.Items = e.inv.String()
 	w.checkMetamo(e) // 脱下衣服就变回来
 	w.updateSprite(e)
@@ -525,7 +530,6 @@ func (w *World) syncItems(e *entity, charmChanged bool) {
 		}
 	}
 	w.sendStatus(e)
-	w.saveProgress(e)
 }
 
 // updateSprite：形象变了就告诉看得到的人（CHAR_sendCToArroundCharacter）。

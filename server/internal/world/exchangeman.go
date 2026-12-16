@@ -1074,11 +1074,7 @@ func (w *World) exAcceptDel(p, n *entity, st exState, b string, g int) bool {
 	if !ok {
 		return false
 	}
-	if spec, ok := data.ArgField(b, "DelPet"); ok && !w.exDelPets(p, n, b, spec, group) {
-		return false
-	}
-	if spec, ok := data.ArgField(b, "GetPet"); ok && !w.exGetPet(p, spec, 1) {
-		w.exMsgDisp(p, n, exPetFull, st)
+	if !w.exAcceptPets(p, n, st, b, group) {
 		return false
 	}
 	if get {
@@ -1096,7 +1092,8 @@ func (w *World) exAcceptDel(p, n *entity, st exState, b string, g int) bool {
 	if spec, ok := data.ArgField(b, "GetItem"); ok {
 		w.exAddItems(p, spec)
 	}
-	w.itemsChanged(p) // 道具、石币、能力值都重新送一次并存档
+	// Each caller saves after setting the corresponding event flags.
+	w.publishItems(p, false)
 	return true
 }
 
