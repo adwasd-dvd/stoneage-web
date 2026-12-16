@@ -230,6 +230,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withGemWalks(programs)
 	programs = w.withMengWalks(programs)
 	programs = w.withMarlonWalks(programs)
+	programs = w.withYamWalks(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
 	w.loadScript2AssistRoutes(programs)
