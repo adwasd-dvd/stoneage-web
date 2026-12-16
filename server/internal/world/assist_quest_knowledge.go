@@ -25,7 +25,7 @@ type questKnowledge struct {
 // 居民脚本攻略 §成人礼, flows.json and jaruga/event/event04_{1,2}.
 // The messenger requires NOWEV=4 AND no jade, not merely fewer than 15.
 func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
-	if strings.TrimPrefix(id, playerQuestPrefix) != "adult-rite" || e.char == nil || e.inv == nil {
+	if strings.TrimPrefix(id, playerQuestPrefix) != "adult-rite" || e.inv == nil {
 		return nil
 	}
 	p, ok := playerAssistPlan(playerQuestPrefix + "adult-rite")
