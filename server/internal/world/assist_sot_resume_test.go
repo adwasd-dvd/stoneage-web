@@ -84,8 +84,24 @@ func TestSOTDOutdoor(t *testing.T) {
 			tick := func() {
 				now = now.Add(300 * time.Millisecond)
 				e.stepTokens = StepBurst
-				if e.fight != nil && !sotBridgeWin(t, w, e, true) {
-					t.Fatal("bridge")
+				if e.fight != nil {
+					n := e.fight.room.npc
+					if n != nil && n == w.blockingBridgeGuard(100, 472, 297) {
+						if (tc.step != 2 && tc.step != 4) || !sotBridgeWin(t, w, e, true) {
+							t.Fatalf("unexpected bridge %d (%d,%d)", e.floor, e.x, e.y)
+						}
+					} else {
+						name := "wild"
+						if n != nil {
+							name = n.name
+						}
+						t.Logf("encounter %s on %d (%d,%d) active=%s", name, e.floor, e.x, e.y, e.aiActor.resident.lastScript)
+						floor := e.floor
+						resolveSOTFight(w, e, true)
+						if e.fight != nil || e.floor != floor || e.char.HP == 0 || countItem(e, stone) != 1 {
+							t.Fatal("encounter interrupted route")
+						}
+					}
 				}
 				if task := e.assistTask; task != nil {
 					w.advanceAssistTask(e, task)
@@ -97,6 +113,9 @@ func TestSOTDOutdoor(t *testing.T) {
 				return r.script != nil && r.script.entryID == tc.id || r.sharedAssist != nil && r.sharedAssist.id == tc.id
 			}
 			if tc.id == sotDThieves {
+				if w.residentSOTPosition(e, &scriptCheckpoint{Floor: 10007, X: 29, Y: 40}) || !w.residentSOTPosition(e, &scriptCheckpoint{Floor: 10007, X: 29, Y: 36}) {
+					t.Fatal("guard must separate positions")
+				}
 				w.aiActors.activeScriptTrials = 6
 				for i := 0; i < 105; i++ {
 					tick()

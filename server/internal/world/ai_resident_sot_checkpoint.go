@@ -44,7 +44,7 @@ func (w *World) residentSOTPosition(e *entity, cp *scriptCheckpoint) bool {
 	if e.x == cp.X && e.y == cp.Y {
 		return true
 	}
-	return len(w.findAIResidentPath(e, cp.X, cp.Y, aiWaypoint{x: e.x, y: e.y}, 5, false)) > 0
+	return len(w.searchAIResidentPath(e, cp.X, cp.Y, aiWaypoint{x: e.x, y: e.y}, 5)) > 0
 }
 
 func (w *World) residentSOTCheckpointProblem(e *entity, cp *scriptCheckpoint) string {
