@@ -109,7 +109,13 @@ func testResidentTransfer(t *testing.T, pause assistTaskReason) {
 				r.defeats = 2
 				r.returning = true
 			}
-			w.pausePlayerAssistTaskFor(e, pause, "中断")
+			if pause == assistReasonBattleLost {
+				var loss residentTrainingScore
+				loss.battle(0, 0, 0, "win", true)
+				w.chargeResidentBattleLoss(e, loss)
+			} else {
+				w.pausePlayerAssistTaskFor(e, pause, "中断")
+			}
 			w.stepResidentSharedAssist(e)
 			w.observeResidentWorkLedger(e)
 			x := r.workLedger.find(residentTierShort, "quest:goaya")

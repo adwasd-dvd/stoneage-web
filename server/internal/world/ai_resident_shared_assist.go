@@ -424,6 +424,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 	if run == nil {
 		return
 	}
+	before := run.task.result()
 	if e := run.entity; e != nil {
 		w.cancelResidentAssistHelpFill(e, run.task)
 		if e.assistTask == run.task {
@@ -431,6 +432,9 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		}
 	}
 	run.lastResult = run.task.result()
+	if run.transferObjective != "" && before.Reason == assistReasonBattleLost {
+		run.lastResult = before
+	}
 	w.closeResidentSharedAssist(p, run, "居民下线，辅助任务结束")
 }
 

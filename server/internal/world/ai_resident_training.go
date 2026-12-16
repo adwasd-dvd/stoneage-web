@@ -190,6 +190,15 @@ func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScor
 	if cost == 0 {
 		return
 	}
+	if run := r.sharedAssist; run != nil && run.entity == e && run.transferObjective != "" && (outcome.Deaths > 0 || outcome.Defeats > 0) {
+		// A surviving pet can win after its owner falls. End the transfer
+		// before another world tick, even if no battle_lost pause was sent.
+		run.lastResult = assistTaskResult{State: assistTaskPaused, Reason: assistReasonBattleLost, Detail: "赶路战损，交回任务"}
+		if outcome.Deaths > 0 {
+			r.returning = true
+		}
+		w.cancelResidentSharedAssist(e, run, "赶路战损，交回任务")
+	}
 	r.training.points -= float64(cost)
 	if b := r.ledger.Score; b != nil {
 		now := w.now()
