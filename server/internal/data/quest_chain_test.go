@@ -297,6 +297,19 @@ func TestRestoreQuestChainSourcesMismatchedDrop(t *testing.T) {
 	checkQuestChainRejection(t, g, pack, "敌人 540 的掉落 1571 与参考包对不上")
 }
 
+func TestRestoreQuestChainSourcesMissingLastGroupEnemy(t *testing.T) {
+	g, pack := loadQuestChainGame(t)
+	// Group 1342 still has enemy 2555, but its first weighted slot is missing.
+	if g.Battle.Enemies[2551] == nil || g.Battle.Enemies[2555] == nil {
+		t.Fatal("expected both enemies in the last group before removal")
+	}
+	delete(g.Battle.Enemies, 2551)
+	checkQuestChainRejection(t, g, pack, "遇敌组 1342 的敌人本服没有")
+	if g.Battle.Enemies[2551] != nil {
+		t.Error("missing enemy 2551 installed despite rejection")
+	}
+}
+
 func TestRestoreQuestChainSourcesMismatchedGroupEnemyLevel(t *testing.T) {
 	g, pack := loadQuestChainGame(t)
 	enemy := g.Battle.Enemies[2548]
