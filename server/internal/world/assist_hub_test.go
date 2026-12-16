@@ -237,7 +237,13 @@ func TestHekiseiHubLastSlot(t *testing.T) {
 	cl := &fakeClient{}
 	w.Enter(c, cl)
 	id := int(c.ID)
-	for _, target := range []string{hekiseiQuestID, caveCampaignID} {
+	for _, tc := range []struct {
+		target              string
+		acceptAfterPurchase bool
+	}{
+		{hekiseiQuestID, false}, {caveCampaignID, false}, {caveCampaignID, true},
+	} {
+		target := tc.target
 		w.Do(func() {
 			e := w.players[id]
 			e.char.Level, e.char.Gold, e.char.HP, e.noenemy = 90, 7500, -1, 1<<30
@@ -267,6 +273,21 @@ func TestHekiseiHubLastSlot(t *testing.T) {
 		}
 		w.Do(func() {
 			e := w.players[id]
+			if tc.acceptAfterPurchase {
+				w.tickPlayerAssistTasks()
+				if _, item := w.playerHeldFeather(e, fishingVillage); item == nil || e.char.Gold != 0 {
+					t.Error("expected paid ticket before flight")
+					return
+				}
+				plan, _ := playerAssistPlan(hekiseiQuestID)
+				e.setEventNow(plan.Event)
+				w.tickPlayerAssistTasks()
+				_, item := w.playerHeldFeather(e, fishingVillage)
+				if e.floor != 1000 || item == nil || e.assistTask != nil || e.char.Gold != 0 {
+					t.Error("progress changed: must stop and keep ticket")
+				}
+				return
+			}
 			for range 6 {
 				w.tickPlayerAssistTasks()
 			}
