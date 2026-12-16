@@ -1,0 +1,420 @@
+package world
+
+import (
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
+)
+
+func gemLibrary(t *testing.T, w *World) {
+	t.Helper()
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("requires original script library")
+	}
+	if _, err := w.LoadAIResidentScripts(path); err != nil {
+		t.Fatal(err)
+	}
+	w.rnd = rand.New(rand.NewPCG(1569, 1))
+	w.Rules.EncounterRate = 1
+}
+
+func equipGemTraveller(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	w.rnd = rand.New(rand.NewPCG(1569, 2))
+	e.char.Gold = 50000
+	if isResident(e) {
+		// StarterPetBag seeds a separate RNG. Generate the same starter
+		// from its native template with a reproducible roll for the long trip.
+		bd := w.game.Battle
+		enemy := bd.Enemies[e.aiActor.starterPet]
+		spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
+		pet := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(1569, 3))), e.char.ID)
+		e.pets.Pets[e.pets.Battle] = pet
+		for pet.Level < 125 {
+			if w.petGainExp(e, pet, w.game.Battle.NextLevelExp(pet.Level)) != 1 {
+				t.Error("pet")
+				return
+			}
+		}
+		pet.HP = w.petMaxHP(pet)
+		for e.char.Level < 125 {
+			if w.gainExp(e, w.game.Battle.NextLevelExp(e.char.Level)) != 1 {
+				t.Error("level")
+				return
+			}
+		}
+		for _, id := range []int{1948, 1944, 1950} {
+			d := w.game.Items[id]
+			slot := data.EquipSlot(d.Type)
+			it := w.newItem(d)
+			if err := w.canEquip(e, it, slot); err != nil {
+				t.Error(err)
+				return
+			}
+			e.inv[slot] = it
+		}
+	} else {
+		e.char.Level = 125
+		e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+	}
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	e.setEventDone(4)
+	rexSupplies(w, e)
+	if isResident(e) {
+		for range 20 {
+			w.addItem(e.inv, w.newItem(w.game.Items[1507]))
+		}
+	}
+	for _, item := range []int{13065, 13065, 13064, 13062} {
+		w.addItem(e.inv, w.newItem(w.game.Items[item]))
+	}
+}
+
+func startGemTest(t *testing.T, w *World, e *entity) bool {
+	t.Helper()
+
+	a, trip := w.gemEntry(e)
+	if a.Reason != "" || trip == nil {
+		t.Errorf("offer %+v", a)
+		return false
+	}
+	if isResident(e) {
+		w.chooseResidentIntent(e)
+		bid := residentSelectedBid(e.aiActor.resident.intent)
+		if bid.Quest != gemsID || !w.runResidentScoredAction(e, bid) {
+			t.Errorf("bid %+v", bid)
+			return false
+		}
+	} else if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: gemsID, ConfirmItems: a.MaterialIDs}); task == nil {
+		t.Error(out)
+		return false
+	}
+	return true
+}
+
+func runGemTest(t *testing.T, w *World, e *entity, until int) int {
+	t.Helper()
+	// Seeding after actor/profile creation isolates encounters from setup RNG.
+	w.rnd = rand.New(rand.NewPCG(1569, uint64(e.floor)))
+	task := e.assistTask
+	battles, guards := 0, 0
+	now, clock := w.now(), w.now
+	defer func() { w.now = clock }()
+	w.now = func() time.Time { return now }
+	for range 20000 {
+		if task.state != "running" {
+			break
+		}
+		if until != 0 && e.floor == until {
+			t.Log("checkpoint", e.floor, e.x, e.y, e.char.HP, w.countItem(e, 1507), battles)
+			return guards
+		}
+		now = now.Add(11 * time.Second)
+		e.stepTokens = StepBurst
+		if isResident(e) {
+			w.advanceAssistTask(e, task)
+		} else {
+			w.tickPlayerAssistTasks()
+		}
+		if e.fight != nil {
+			battles++
+			if e.fight.room.npc != nil {
+				guards++
+			}
+			rexBattle(w, e)
+		}
+		if isResident(e) {
+			w.stepResidentSharedAssist(e)
+		}
+	}
+	if until != 0 || task.state != "done" {
+		t.Log("supply", e.floor, w.countItem(e, 1507), w.freeBagSlots(e), task.reason)
+		t.Errorf("end %s %s at %d %d,%d fights %d guards %d hp %d", task.state, task.detail, e.floor, e.x, e.y, battles, guards, e.char.HP)
+	}
+	return guards
+}
+
+func gemEnd(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	if !e.eventDone(45) || w.countItem(e, 2765) != 1 || e.char.Gold != 50000 {
+		t.Errorf("end %d gold %d", e.floor, e.char.Gold)
+	}
+	for _, id := range []int{13062, 13064, 13065, 2760, 2761, 2762, 2763, 2764} {
+		if w.hasItem(e, id) {
+			t.Errorf("retained %d", id)
+		}
+	}
+	if a, _ := w.gemEntry(e); a.Reason == "" {
+		t.Error("repeat")
+	}
+}
+
+func TestGemTrip(t *testing.T) {
+	for _, ai := range []bool{false, true} {
+		t.Run(fmt.Sprint(ai), func(t *testing.T) {
+			w, db, _ := setup(t)
+			gemLibrary(t, w)
+			c := newChar(t, db, "gem-trip", 5000, 45, 53)
+			if !ai {
+				w.Enter(c, &fakeClient{})
+			}
+			w.Do(func() {
+				e := w.players[int(c.ID)]
+				if ai {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5000, 45, 53)
+				}
+				equipGemTraveller(t, w, e)
+				if ai {
+					body := e.inv[data.SlotBody]
+					e.inv[data.SlotBody] = nil
+					if _, score := w.residentGems(e); score != 0 {
+						t.Error("bid without armor")
+					}
+					e.inv[data.SlotBody] = body
+				}
+				if startGemTest(t, w, e) {
+					if runGemTest(t, w, e, 0) != 1 {
+						t.Error("expected one bridge challenge")
+					}
+					gemEnd(t, w, e)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}
+
+func TestGemLogin(t *testing.T) {
+	w, db, _ := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-login", 5000, 45, 53)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, id, func(e *entity) {
+		equipGemTraveller(t, w, e)
+		if startGemTest(t, w, e) {
+			runGemTest(t, w, e, 30305)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl = &fakeClient{}
+	w.Enter(saved, cl)
+	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != gemsID || cp.State != "checkpoint" {
+		t.Fatalf("checkpoint %+v", cp)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || e.assistTask.resumed == nil || w.countItem(e, 13065) != 1 || w.countItem(e, 2763) != 1 {
+			t.Error("missing gem or changed flight")
+			return
+		}
+		runGemTest(t, w, e, 0)
+		gemEnd(t, w, e)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestGemResidentReload(t *testing.T) {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "gem.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for i, until := range []int{30306, 4000, 2000, 0, 0} {
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
+		gemLibrary(t, w)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		if i == 0 {
+			equipGemTraveller(t, w, w.placeAIActor(p, 5000, 45, 53))
+		} else {
+			w.startAIResident(p)
+		}
+		e := p.entity
+		if e == nil {
+			t.Fatal("missing actor")
+		}
+		if i == 4 {
+			gemEnd(t, w, e)
+			return
+		}
+		if !startGemTest(t, w, e) {
+			return
+		}
+		runGemTest(t, w, e, until)
+		if t.Failed() {
+			return
+		}
+		for slot, it := range e.inv {
+			if it != nil && gemReserved(it.ID) && (!residentReservesQuestItem(e, it.ID) || w.residentJunk(e, slot) != nil || w.aiTradeItem(e, slot) != nil || w.bagJunk(e, slot, nil) != nil) {
+				t.Fatalf("unprotected gem %d", it.ID)
+			}
+		}
+		w.saveAIActor(e)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+	}
+}
+
+func TestGemSafety(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-safe", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		e.char.Level = 64
+		if a, _ := w.gemEntry(e); a.Reason == "" {
+			t.Error("fire gate")
+		}
+		e.char.Level = 65
+		a, _ := w.gemEntry(e)
+		if a.Reason != "" {
+			t.Error(a.Reason)
+			return
+		}
+		for _, ids := range [][]int{nil, a.MaterialIDs[1:]} {
+			if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: gemsID, ConfirmItems: ids}); task != nil {
+				t.Error("partial confirmation")
+				return
+			}
+		}
+		e.inv[0] = w.newItem(g.Items[2760])
+		if a, _ := w.gemEntry(e); a.Reason == "" {
+			t.Error("equipped")
+		}
+		e.inv[0] = nil
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			if e.inv[i] == nil {
+				e.inv[i] = w.newItem(g.Items[1507])
+			}
+		}
+		if a, _ := w.gemEntry(e); a.Reason == "" {
+			t.Error("full bag")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestGemDeliveryChange(t *testing.T) {
+	for _, mode := range []string{"duplicate", "missing", "move", "moveBeforeFlight"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "gem-delivery", 6000, 58, 45)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Level = 60
+				e.setEventNow(45)
+				for id := 2760; id <= 2764; id++ {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+				if mode == "moveBeforeFlight" {
+					w.placeOnFloor(e, 100, 629, 373, 0)
+					w.addItem(e.inv, w.newItem(g.Items[13065]))
+				}
+				if !startGemTest(t, w, e) {
+					return
+				}
+				task := e.assistTask
+				switch mode {
+				case "duplicate":
+					w.addItem(e.inv, w.newItem(g.Items[2760]))
+				case "missing":
+					for i, it := range e.inv {
+						if it != nil && it.ID == 2763 {
+							e.inv[i] = nil
+							break
+						}
+					}
+				default:
+					n := w.gemScholarNow()
+					w.exWarpNpc(n, n.npc.Arg)
+				}
+				for range 3 {
+					if task.state == "running" {
+						w.advanceAssistTask(e, task)
+					}
+				}
+				if task.state != "stopped" || !e.eventNow(45) || !w.hasItem(e, 2764) || w.hasItem(e, 2765) || mode == "moveBeforeFlight" && w.countItem(e, 13065) != 1 || mode == "duplicate" && w.countItem(e, 2760) != 2 {
+					t.Errorf("unexpected delivery %+v", task.result())
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}
+
+// A deliberately unprepared traveller resumes on the south bank.
+// This loss test supplies earlier progress, unlike the full trips above.
+func TestGemBridgeLoss(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-defeat", 100, 472, 298)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Level = 65
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.setEventNow(45)
+		for _, id := range []int{2761, 2762, 2763, 2764, 13065} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		if !startGemTest(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		for range 5 {
+			w.advanceAssistTask(e, task)
+			if e.fight != nil {
+				rexBattle(w, e)
+				break
+			}
+		}
+		if task.state != "paused" || task.reason != assistReasonBattleLost || w.hasItem(e, 2760) || w.hasItem(e, 2765) || !e.eventNow(45) || w.countItem(e, 13065) != 1 {
+			t.Errorf("loss %+v floor %d hp %d", task.result(), e.floor, e.char.HP)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}

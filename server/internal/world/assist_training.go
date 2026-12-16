@@ -853,6 +853,10 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 		}
 		return e.party == nil && nativeRouteAvoidsWild(d.script, e.floor, area), !playerAssistTransport(d)
 	}
+	if task.gems != nil {
+		hunt := task.gems.hunt(e, area)
+		return !hunt, hunt
+	}
 	if task.rex != 0 {
 		mine := task.rex == rexMining && area.Floor == 31803 && area.Index == 358 && !w.hasItem(e, 2534)
 		return !mine, mine

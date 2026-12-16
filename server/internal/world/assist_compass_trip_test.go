@@ -26,6 +26,7 @@ func TestCompassTrip(t *testing.T) {
 		w.placeOnFloor(e, 5000, 47, 32, 0)
 		w.rnd = rand.New(rand.NewPCG(1565, 1))
 		w.Rules.EncounterRate = 1
+		e.noenemy = 0 // gapPlayer normally suppresses wild battles.
 		rexSupplies(w, e)
 		e.char.Level = 100
 		e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600

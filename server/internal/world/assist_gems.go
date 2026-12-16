@@ -12,8 +12,8 @@ const (
 	gemScholar = "s2-ff933a40e9ef-p970"
 )
 
-// 四宝玉全智能版（福村记录点）. Leave travel between villages,
-// shopping, conversations, encounters and the guarded bridge to players.
+// 四宝玉全智能版（福村记录点）. These separate walks stop before
+// action. Only the explicitly confirmed trip handles travel and hand-in.
 func (w *World) withGemWalks(programs []*activities.Script) []*activities.Script {
 	if w.game == nil {
 		return programs
@@ -26,6 +26,11 @@ func (w *World) withGemWalks(programs []*activities.Script) []*activities.Script
 		}
 	}
 	add := w.classicWalkBuilder(&programs, "四宝玉 · ", "脚本2 四宝玉全智能版，按普通出口步行")
+	gemWalkPoints(add)
+	return programs
+}
+
+func gemWalkPoints(add func(string, string, int, []classicWalkPoint)) {
 	add("gems-scholar", "① 福村到奇努伊学者，领结晶石或交四玉", 5000, []classicWalkPoint{
 		{45, 53, 0}, {45, 32, 0}, {45, 21, 0}, {46, 18, 31301},
 		{10, 14, 0}, {12, 16, 0}, {12, 22, 0}, {12, 25, 0}, {10, 27, 0}, {9, 29, 0}, {10, 32, 0}, {12, 32, 0}, {14, 31, 0}, {17, 30, 0}, {22, 31, 0}, {23, 33, 0}, {24, 35, 0}, {24, 44, 0}, {23, 48, 0}, {21, 48, 0}, {21, 52, 0}, {21, 56, 0}, {19, 59, 0}, {17, 63, 0}, {17, 69, 0}, {18, 71, 0}, {20, 72, 0}, {20, 74, 0}, {23, 84, 0}, {23, 91, 0}, {22, 94, 0}, {22, 97, 0}, {22, 110, 0}, {20, 111, 0}, {19, 112, 0}, {17, 111, 0}, {10, 111, 0}, {5, 111, 0}, {5, 109, 0}, {6, 108, 0}, {7, 105, 0}, {9, 105, 0}, {10, 103, 40},
@@ -72,7 +77,6 @@ func (w *World) withGemWalks(programs []*activities.Script) []*activities.Script
 		{450, 221, 0}, {454, 216, 0}, {456, 210, 0}, {458, 205, 0}, {460, 199, 0}, {463, 194, 0}, {467, 191, 0}, {471, 187, 0}, {475, 183, 0}, {481, 181, 0}, {485, 178, 0}, {490, 177, 0}, {492, 177, 0}, {495, 174, 0}, {498, 171, 0}, {499, 168, 0}, {499, 167, 5100},
 		{39, 46, 0}, {38, 40, 0}, {38, 35, 0}, {38, 32, 0}, {41, 31, 0}, {43, 31, 5105},
 		{3, 22, 0}, {6, 22, 0}, {9, 21, 0}, {12, 18, 0}, {13, 15, 0}, {14, 12, 0}, {14, 8, 0}, {14, 5, 0}, {14, 4, 0}})
-	return programs
 }
 
 // Snapshot at catalog refresh. The scholar moves when another traveller
