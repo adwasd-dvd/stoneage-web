@@ -295,20 +295,20 @@ func (w *World) stepSOT(e *entity, t *playerAssistTask) {
 		return
 	}
 	a := w.sotEntry(e)
-	if a.ID != t.start.ID || a.Reason != "" && !(a.ID == sotPrefix+"D-11" && t.sotAttempted && sotVictoryLanding(e)) {
-		w.finishPlayerAssistTask(e, "stopped", "请重新检查萨岛分线和检查石。"+a.Reason)
-		return
-	}
-	b, next := sotProgress(e)
-	s := sotStops[b][next]
-	if b == 1 && next == 11 && t.sotAttempted {
-		if sotVictoryLanding(e) {
+	if t.sotAttempted && t.start.ID == sotPrefix+"D-11" {
+		if a.ID == t.start.ID && sotVictoryLanding(e) {
 			w.finishPlayerAssistTask(e, "done", "已通过查罕三兄弟，保留检查石")
 		} else {
 			w.finishPlayerAssistTask(e, "stopped", "未到胜利落点，保留检查石")
 		}
 		return
 	}
+	if a.ID != t.start.ID || a.Reason != "" {
+		w.finishPlayerAssistTask(e, "stopped", "请重新检查萨岛分线和检查石。"+a.Reason)
+		return
+	}
+	b, next := sotProgress(e)
+	s := sotStops[b][next]
 	if sotThiefLeg(b, next) && e.floor != s.floor {
 		w.stepSOTThief(e, t)
 		return

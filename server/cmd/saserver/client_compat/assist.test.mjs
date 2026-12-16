@@ -3067,3 +3067,18 @@ test("SOT D10 distinguishes mine walk, confirmed flight, village restock and Abu
   assert.equal(sent[0].confirmTicket,false);
   assert.equal(sent[0].goldLimit,2000);
 });
+
+test("SOT D11 suggests separate walks and leaves the guard battle to the player", () => {
+  const rows = ["quest:sot-D-11", "sot-d10-to-guard", "sot-guard-to-d11"].map(id =>
+    ({id, title:id, native:true, category:"任务", folder:"版本任务 › 1.82"}));
+  const group = () => taskChoices(rows).find(g => g.title === "萨岛环岛 SOT-D");
+  rows[0].reason = "可选「第十站到查罕关前」，无需羽毛。";
+  assert.equal(group().suggested, rows[1].id);
+  rows[0].reason = "请在阿布七层（29,40）向北手动挑战查罕三兄弟。";
+  assert.equal(group().suggested, "");
+  assert.match(group().hint, /手动挑战/);
+  rows[0].reason = "可选「查罕关后到第十一站」，无需羽毛。";
+  assert.equal(group().suggested, rows[2].id);
+  rows[0].reason = "";
+  assert.equal(group().suggested, "");
+});

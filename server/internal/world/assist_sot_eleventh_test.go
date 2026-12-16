@@ -82,6 +82,9 @@ func TestSOTDEleventh(t *testing.T) {
 			cave := proto.AssistTaskControl{ID: sotDThieves}
 			if phase == 0 {
 				reject(cave)
+				e.setEventDone(17)
+				reject(proto.AssistTaskControl{ID: sotDGate})
+				e.clearEvent(17)
 				if !strings.Contains(w.sotEntry(e).Reason, "第十站到查罕关前") || !run(proto.AssistTaskControl{ID: sotDGate}) {
 					t.Errorf("approach %+v", w.sotEntry(e))
 					return
@@ -117,4 +120,97 @@ func TestSOTDEleventh(t *testing.T) {
 		reload()
 	}
 	w.Do(func() { checkSOTCaveSave(t, w, w.players[id], 11) })
+}
+
+func TestSOTDEleventhGuard(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, mode := range []string{"loss", "reload"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, g := setup(t)
+			w.Do(func() {
+				e := arrivalHunter(t, w, arrivalTarget{floor: 10007, x: 29, y: 40})
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				e.char.Level = 90
+				e.char.Str, e.char.Tgh, e.char.Dex, e.char.Vital = 600, 600, 600, 600
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				w.addItem(e.inv, w.newItem(g.Items[2585]))
+				w.itemsChanged(e)
+				if w.sotDWalkStart(e, sotDThieves) {
+					t.Error("bypass")
+				}
+				slot := e.pets.Battle
+				e.pets.Battle = -1
+				if _, v := w.residentSOT(e); v > 0 {
+					t.Error("unprepared resident")
+				}
+				e.pets.Battle = slot
+				w.stepAIResident(e)
+				task := e.assistTask
+				if task == nil || task.start.ID != sotPrefix+"D-11" {
+					t.Errorf("challenge not selected %s", residentSelectedBid(e.aiActor.resident.intent).Quest)
+					return
+				}
+				w.advanceAssistTask(e, task)
+				if e.fight == nil || !sotGuardian(e.fight.room.npc) {
+					t.Error("no guard battle")
+					return
+				}
+				if mode == "loss" {
+					e.fight.b.F[e.fight.slot].HP = 0
+					w.endBattle(e.fight.room, 1)
+				} else {
+					resolveSOTFight(w, e, true)
+				}
+				if e.assistTask != nil {
+					w.advanceAssistTask(e, task)
+				}
+				w.stepResidentSharedAssist(e)
+				if countItem(e, 2585) != 1 || countItem(e, 2586) != 0 || e.fight != nil {
+					t.Error("stone or battle")
+				}
+				if mode == "loss" {
+					if task.state == "done" || w.sotDWalkStart(e, sotDThieves) || sotVictoryLanding(e) {
+						t.Error("advanced after loss")
+					}
+				} else if task.state != "done" || !sotVictoryLanding(e) {
+					t.Errorf("victory %+v", task.result())
+				}
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("guard")
+			}
+			if mode == "loss" {
+				return
+			}
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("save timeout")
+			}
+			next := New(g, db, w.log, 1)
+			defer close(next.saves)
+			defer next.Flush(8 * time.Second)
+			if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			next.EnableAIResidentExpeditions()
+			p := next.aiActors.profiles[aiCompanionProfiles]
+			e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+			if _, err := next.LoadAIResidentScripts(path); err != nil {
+				t.Fatal(err)
+			}
+			if !sotVictoryLanding(e) || countItem(e, 2585) != 1 {
+				t.Fatal("victory not saved")
+			}
+			next.stepAIResident(e)
+			if script := e.aiActor.resident.script; script == nil || script.entryID != sotDThieves {
+				t.Error("no post-victory walk")
+			}
+		})
+	}
 }
