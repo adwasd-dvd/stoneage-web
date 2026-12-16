@@ -216,6 +216,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
+	programs = w.withWellRoute(programs)
 	programs = w.withSealRoutes(programs)
 	w.assistPrograms = programs
 	w.loadImportedAssistRoutes(programs)
@@ -642,9 +643,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
-				if program.ID == "s2-a92af8604141-maze874" || program.ID == "s2-dde9cbd97260-day874" {
+				if isDreamGuide(program.ID) || program.ID == wellRouteID {
 					if !w.startResidentSharedAssist(e, program.ID, program.Title) {
-						return "梦幻洞窟带路未启动，请确认居民在所选路线的起点。"
+						return program.Title + "未启动，请确认居民在所选路线的起点。"
 					}
 					return "已安排居民试跑：" + program.Title
 				}
