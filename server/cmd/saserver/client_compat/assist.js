@@ -770,7 +770,7 @@ const taskGroups = [
   { title: "迷幻洞窟", aliases: "卡坦 水井 骗子商人 欺骗", ordered: true,
     main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"], routes: ["katan-well-return"],
     routeHint: (choices, target) => choices.has("katan-well-return") ?
-      (target ? "选目标经水井到商人旁停止，买卖由你决定。" : "") + "在商人旁可另选「从商人旁步行返回卡坦村」，走东南出口，无需羽毛。" : "",
+      (target ? "选目标经水井到商人旁停止，买卖由你决定。" : "") + (choices.has("s2-a9a418f43ec5-p27") ? "已进井可直接选洞内段。" : "") + "在商人旁可另选「从商人旁步行返回卡坦村」，走东南出口，无需羽毛。" : "",
     mainHint: "从卡坦村出发可选经水井直达商人。已进井可直接选洞内段。到商人旁停止，买卖由你决定。",
     hint: "分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "亚姆亚姆的斧头", main: "quest:yam-axe", aliases: "卡坦 霍特尔 马提 送斧 感谢信 改良斧头", ordered: true,

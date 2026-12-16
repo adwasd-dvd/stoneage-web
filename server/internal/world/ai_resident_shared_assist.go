@@ -250,7 +250,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
-		if run.id == wellRouteID && run.afterSupply == nil && run.trainingApproach == 0 {
+		if run.id == wellRouteID && run.trainingApproach == 0 {
 			return w.leaveWellCounter(e)
 		}
 		if run.id == officeWalkID && residentSelectedBid(r.intent).Script == run.id {

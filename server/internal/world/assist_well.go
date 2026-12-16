@@ -71,7 +71,8 @@ func (w *World) leaveWellCounter(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || a.owner != nil || a.commission.State == "accepted" || r.script != nil || r.sharedAssist != nil || r.returning ||
-		e.floor != 10408 || e.x != 28 || e.y != 25 || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.assistTask != nil || residentHasFreight(e) {
+		a.sparring || r.clinicVisited || r.afterSupply != nil || r.prepTrip != nil || w.residentTripCommitment(e) != "" ||
+		e.floor != 10408 || e.x != 28 || e.y != 25 || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.assistTask != nil {
 		return false
 	}
 	if _, stone := sotProgress(e); stone != 0 {

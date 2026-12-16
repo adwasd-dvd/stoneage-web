@@ -14,11 +14,11 @@ func TestWellRoute(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, role := range []string{"player", "resident", "tour", "changed"} {
+	for _, role := range []string{"player", "resident", "tour", "supply", "prep", "meeting", "changed"} {
 		t.Run(role, func(t *testing.T) {
 			w, db, _ := setup(t)
 			c := newChar(t, db, "well", 1400, 74, 102)
-			resident := role == "resident" || role == "tour"
+			resident := role != "player" && role != "changed"
 			client := &fakeClient{}
 			if !resident {
 				w.Enter(c, client)
@@ -102,6 +102,17 @@ func TestWellRoute(t *testing.T) {
 					e.stepTokens = 2
 					w.advanceAssistTask(e, task)
 					if resident {
+						if task.state == "done" {
+							r := e.aiActor.resident
+							switch role {
+							case "supply":
+								r.afterSupply = &residentActivityReturn{}
+							case "prep":
+								r.prepTrip = &residentPrepTrip{}
+							case "meeting":
+								r.brudeHelpTarget = 1
+							}
+						}
 						w.stepResidentSharedAssist(e)
 					}
 					if e.floor == 10402 && e.x == 25 && e.y == 19 {
@@ -118,8 +129,11 @@ func TestWellRoute(t *testing.T) {
 				} else if !sawLanding || task.state != "done" || e.floor != 10408 || e.x != 28 || e.y != 25 {
 					t.Errorf("landing %v at %d %d,%d %+v", sawLanding, e.floor, e.x, e.y, task.result())
 				}
-				if role == "tour" && (e.assistTask != nil || e.aiActor.resident.sharedAssist != nil || !w.hasItem(e, 2585)) {
-					t.Error("took over a tour")
+				if resident && role != "resident" {
+					r := e.aiActor.resident
+					if e.assistTask != nil || r.sharedAssist != nil || role == "tour" && !w.hasItem(e, 2585) || role == "supply" && r.afterSupply == nil || role == "prep" && r.prepTrip == nil || role == "meeting" && r.brudeHelpTarget != 1 {
+						t.Errorf("took over pending work: %s", role)
+					}
 				}
 				if role == "resident" && !t.Failed() {
 					if e.assistTask == nil || e.assistTask.start.ID != wellReturnID {
