@@ -2,10 +2,12 @@ package world
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -168,4 +170,115 @@ func TestEdenRadishLateLogout(t *testing.T) {
 			t.Errorf("program %s stored=%t error=%v", program, raw != "", err)
 		}
 	}
+}
+
+func TestEdenRadishPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "guide", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(71)
+		e.setEventDone(81)
+		e.setEventNow(82)
+		e.setEventNow(83)
+		for _, tc := range []struct {
+			ids  []int
+			want string
+		}{
+			{[]int{19704, 19713, 2414}, "多根"}, {[]int{19704, 19713, 2414, 19717}, "多根"}, {[]int{19715, 12093, 19703}, "不要再次"}, {[]int{19703, 19703}, "多根"},
+			{[]int{19703, 12093, 12093}, "整批扣除"}, {nil, "12093"}, {[]int{19702}, "移出背包再挖"}, {[]int{19703, 12093}, "材料已齐"},
+			{[]int{19704, 19701, 2414}, "丢弃即消失"}, {[]int{19711, 12090, 2414}, "先别"}, {[]int{19704}, "贝壳"},
+			{[]int{19704, 2414}, "啦啦"}, {[]int{19711, 2414}, "项圈"}, {[]int{19711, 2414, 19716}, "啦啦"},
+			{[]int{19713, 2414}, "黑色的服"}, {[]int{19713, 2414, 19717}, "啦啦"}, {[]int{19714, 19701}, "已备好"},
+		} {
+			for i := range e.inv {
+				e.inv[i] = nil
+			}
+			for i, id := range tc.ids {
+				e.inv[i+data.EquipSlots] = w.newItem(g.Items[id])
+			}
+			gate := proto.AssistScript{ID: sigWalk}
+			w.describeSig(e, &gate)
+			for _, s := range []string{gate.Purpose, w.radishEntry(e).Purpose} {
+				if !strings.Contains(s, tc.want) {
+					t.Errorf("%v: missing %q in %q", tc.ids, tc.want, s)
+				}
+			}
+			for _, id := range tc.ids {
+				if !w.hasItem(e, id) {
+					t.Errorf("consumed %d", id)
+				}
+			}
+		}
+		back := proto.AssistScript{ID: sigReturn}
+		w.describeSig(e, &back)
+		if !strings.Contains(back.Purpose, "留一格背包，关闭自动逃跑") {
+			t.Error(back.Purpose)
+		}
+		for i := range e.inv {
+			e.inv[i] = nil
+		}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19703])
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[12093])
+		e.inv[data.EquipSlots+1].Pile = 2
+		if s := w.sigPreparation(e); !strings.Contains(s, "整批扣除") {
+			t.Error(s)
+		}
+
+		d := residentTrainingDestination{program: &activities.Script{ID: sigWalk}}
+		e.setEventDone(83)
+		mixed := proto.AssistScript{ID: sigWalk}
+		w.describeScript2Entry(e, d, &mixed)
+		if !strings.Contains(mixed.Purpose, "整批扣除") {
+			t.Error(mixed.Purpose)
+		}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19715])
+		for _, want := range []string{"19715", "19715", "60045"} {
+			report := proto.AssistScript{ID: sigWalk, Steps: []string{"请继续"}}
+			w.describeScript2Entry(e, d, &report)
+			if len(report.Steps) != 0 || report.Progress == "" || !strings.Contains(report.Purpose, want) || strings.Contains(report.Purpose, "19714") || strings.Contains(report.Purpose, "继续") || strings.Contains(report.Purpose, "挑战") {
+				t.Error(report.Purpose)
+			}
+			if e.eventDone(82) {
+				e.setEventNow(174)
+			}
+			e.setEventDone(82)
+		}
+	})
+}
+
+func TestEdenRadishRewardRisks(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "reward-risk", 7000, 146, 144)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.setEventNow(71)
+		for _, id := range []int{81, 82, 83} {
+			e.setEventDone(id)
+		}
+		e.inv = &inventory{}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[19715])
+		if s := w.sigPreparation(e); !strings.Contains(s, "贝壳") || strings.Contains(s, "啦啦") {
+			t.Error(s)
+		}
+		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+			e.inv[data.EquipSlots+2] = w.newItem(g.Items[id])
+			if s := w.sigPreparation(e); !strings.Contains(s, "请先准备不可思议的贝壳") || strings.Contains(s, "没有奖励") || strings.Contains(s, "啦啦") {
+				t.Errorf("%d without shell: %s", id, s)
+			}
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[2414])
+		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093, 19704, 19715} {
+			e.inv[data.EquipSlots+2] = w.newItem(g.Items[id])
+			s := w.sigPreparation(e)
+			if strings.Contains(s, "啦啦") || !strings.Contains(s, "收走") {
+				t.Errorf("%d: %s", id, s)
+			}
+			if id != 19704 && id != 19715 && (!strings.Contains(s, "先别与里拉拉交谈") || !strings.Contains(s, "没有奖励")) {
+				t.Errorf("%d: %s", id, s)
+			}
+		}
+	})
 }

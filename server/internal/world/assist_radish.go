@@ -14,9 +14,9 @@ const (
 	gardenerShovel = 19701
 )
 
-func radishEntry() proto.AssistScript {
+func (w *World) radishEntry(e *entity) proto.AssistScript {
 	return proto.AssistScript{ID: radishID, Title: radishTitle, Category: "任务", Folder: "版本任务 › 3.0 › 动物园任务", Native: true,
-		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。",
+		Purpose: "伊甸园内单人出发，先推进动物园剧情。留两格背包，已有伯特的铲子只需一格。挖一次后带回园丁身边，保留铲子和萝卜。" + w.sigPreparation(e),
 		Steps:   []string{"缺铲子时按园丁当前位置借铲子", "到白萝卜（176,73）挖取，品质由原生任务决定", "返回园丁身边，自行决定是否对话"}}
 }
 
@@ -88,7 +88,7 @@ func (w *World) stepRadish(e *entity, t *playerAssistTask) {
 		return
 	}
 	if t.radishPicked {
-		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。")
+		w.finishPlayerAssistTask(e, "done", "已回到园丁身边，未交付白萝卜。请自行决定是否对话。"+w.sigPreparation(e))
 		return
 	}
 	actual := fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg)))
@@ -137,4 +137,100 @@ func (w *World) residentRadishReady(e *entity) bool {
 	r := a.resident
 	return w.aiActors.adaptiveTraining && a.owner == nil && a.commission.State != "accepted" && !r.returning && r.prepTrip == nil && r.afterSupply == nil && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && !e.busy() && e.window == nil &&
 		!(r.lastScript == radishID && w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: radishID}) && w.radishGap(e) == ""
+}
+
+// The first two exchanges in event83_1a destroy quest items before the
+// feeding branches are reached. Read the bag only, never discard for a player.
+func (w *World) sigPreparation(e *entity) string {
+	hint := w.sigPreparationStage(e)
+	if w.hasItem(e, 2414) {
+		for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+			if w.hasItem(e, id) {
+				return "注意：带着贝壳和铲子、普通白萝卜或红萝卜中的任一件与里拉拉交谈，可能被收走任务物品。" + hint
+			}
+		}
+	}
+	return hint
+}
+
+func (w *World) sigPreparationStage(e *entity) string {
+	if w.hasItem(e, 19715) {
+		if e.eventDone(82) && e.eventDone(83) && e.eventDone(81) && e.eventNow(71) {
+			if !w.hasItem(e, 2414) {
+				return "手上有 19715，请先准备不可思议的贝壳（2414），备好后重新打开脚本页核对其他物品。"
+			}
+			for _, id := range []int{19701, 19702, 19703, 12090, 12091, 12092, 12093} {
+				if w.hasItem(e, id) {
+					return "先别与里拉拉交谈！带着不可思议的贝壳时，若同时带铲子、普通白萝卜或红萝卜，确认后会被收走任务物品（19715）且没有奖励。请先移出冲突物品，铲子丢弃即消失。"
+				}
+			}
+			for id := 19704; id <= 19714; id++ {
+				if w.hasItem(e, id) {
+					return "先别交付，其他萝卜可能和 19715 一起被收走。请先核对背包。"
+				}
+			}
+			if w.countItem(e, 19715) != 1 {
+				return "先别交付，携带多份 19715 会被整批收走。"
+			}
+			return "可向里拉拉说「啦啦」领取后续奖励，交付会收走 19715，换取 19719。"
+		}
+		return "已有后续任务物品（19715），请先核对剧情，不要再次兑换上等白萝卜。"
+	}
+	if e.eventDone(82) {
+		return ""
+	}
+	if !e.eventNow(71) || !e.eventDone(81) || !e.eventNow(82) || (!e.eventNow(83) && !e.eventDone(83)) {
+		return "请先接到寻找拉斯基的委托。"
+	}
+	id := 0
+	for _, it := range e.inv {
+		if it == nil || it.ID < 19702 || it.ID > sigRadish {
+			continue
+		}
+		if id != 0 || it.Pile > 1 {
+			return "有多根白萝卜，先别交付或喂食，可能同时损失多根。请先核对并保留当前进度。"
+		}
+		id = it.ID
+	}
+	if id == sigRadish {
+		if e.eventDone(83) {
+			return ""
+		}
+		return "过门用的白萝卜已备好，不必再喂里拉拉。"
+	}
+	if id >= 19704 {
+		if w.hasItem(e, gardenerShovel) {
+			return fmt.Sprintf("先别找里拉拉！保留当前白萝卜（%d）。伯特的铲子不能寄存，确认不再挖取后可手动丢弃铲子，丢弃即消失。处理后重新打开脚本页核对。", id)
+		}
+		for extra := 12090; extra <= 12093; extra++ {
+			if w.hasItem(e, extra) {
+				return "先别找里拉拉！请先把红萝卜移出背包，否则可能损失任务道具。"
+			}
+		}
+		if !w.hasItem(e, 2414) {
+			return "找里拉拉前请带上不可思议的贝壳（2414）。"
+		}
+		if (id == 19711 && w.countItem(e, 19716) > 1) || (id == 19713 && w.countItem(e, 19717) > 1) {
+			return "先别喂食，任务材料可能整批扣除，请只带一份所需的项圈或黑色的服。"
+		}
+		if id == 19711 && !w.hasItem(e, 19716) {
+			return "下一步先打凶悍的格尔希洛，拿到项圈（19716）再找里拉拉。"
+		}
+		if id == 19713 && !w.hasItem(e, 19717) {
+			return "下一步先打不良少年，拿到黑色的服（19717）再找里拉拉。"
+		}
+		return fmt.Sprintf("当前白萝卜编号 %d。找会移动的里拉拉说「啦啦」，每次喂完重新打开脚本页查看进度，直到编号 19714。", id)
+	}
+	if w.countItem(e, 12093) > 1 {
+		return "先别兑换！柯奥产的红萝卜（12093）会整批扣除，请只带一根。"
+	}
+	const exchange = "用白萝卜（19703）和柯奥产的红萝卜（12093）找园丁说「啦啦」，换上等白萝卜。"
+	const risk = "换完先别喂里拉拉，请重新打开脚本页核对铲子和多余萝卜。"
+	if w.hasItem(e, 19703) && w.hasItem(e, 12093) {
+		return "材料已齐。" + exchange + risk
+	}
+	if w.hasItem(e, 19702) && !w.hasItem(e, 19703) {
+		return "这根白萝卜（19702）不能换。先把它移出背包再挖，保留铲子，目标是白萝卜（19703）。不要拿去喂里拉拉。"
+	}
+	return exchange + risk
 }

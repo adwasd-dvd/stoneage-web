@@ -294,6 +294,14 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	w.describeSealArmour(e, entry)
 	w.describeSky(e, entry)
 	w.describeSig(e, entry)
+	// Later zoo stages no longer use the original three-part gate contract.
+	if sigGateRoute(p.ID) && w.sigGatePast(e) {
+		if entry.Reason != "" {
+			entry.Reason = "当前为后续剧情，请按进度提示操作"
+		}
+		entry.Maps = nil
+		return
+	}
 	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
 		entry.Reason, entry.StartAnyway = warning, true
 	}

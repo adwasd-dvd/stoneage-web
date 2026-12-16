@@ -41,13 +41,33 @@ func (w *World) withSigReturn(programs []*activities.Script) []*activities.Scrip
 	return programs
 }
 
+func sigGateRoute(id string) bool {
+	return id == sigWalk || id == sigMaze || id == sigReturn || id == sigWalk+"-2"
+}
+
+func (w *World) sigGatePast(e *entity) bool {
+	return e.eventDone(83) || e.eventDone(82) || w.hasItem(e, 19715)
+}
+
 func (w *World) describeSig(e *entity, entry *proto.AssistScript) {
+	if sigGateRoute(entry.ID) && w.sigGatePast(e) {
+		entry.Progress = "已过席格关卡或持有后续物品"
+		entry.Steps = nil
+		entry.Purpose = "不必重跑席格路线。"
+		if e.eventDone(83) && e.eventNow(174) {
+			entry.Purpose = "请手动与少年（21,10）交谈直达 60045，不用启动此脚本。"
+		}
+		if hint := w.sigPreparation(e); hint != "" {
+			entry.Purpose += " " + hint
+		}
+		return
+	}
 	switch entry.ID {
 	case sigReturn:
-		entry.Purpose = "在席格面前才发现缺旗，可返回第三层（34,33）。原地遇敌打不良少年，拿到黑色的旗后关闭原地遇敌，选「已过门，前往席格」。"
+		entry.Purpose = "在席格面前才发现缺旗，可返回第三层（34,33）。留一格背包，关闭自动逃跑，原地遇敌打不良少年，拿到黑色的旗后关闭原地遇敌，选「已过门，前往席格」。"
 		return
 	case sigWalk:
-		entry.Purpose = "从伊甸地下通道出发，带咬过的白萝卜（19714），自己与少年（21,10）交谈进 60041。"
+		entry.Purpose = "从伊甸地下通道出发，带咬过的白萝卜（19714），自己与少年（21,10）交谈进 60041。" + w.sigPreparation(e)
 	case sigMaze:
 		entry.Purpose = "已过少年关卡，从地下通道前三层（60041–60043）续走到席格。"
 	default:
