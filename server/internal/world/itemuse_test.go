@@ -759,3 +759,43 @@ func TestSkillCannedCallbackChanged(t *testing.T) {
 		}
 	})
 }
+
+func TestItemWarpAutomaticPassenger(t *testing.T) {
+	w, db, g := setup(t)
+	a, _ := petOwner(t, w, db, "leader", 50, 60)
+	b, _ := petOwner(t, w, db, "follower", 50, 60)
+	group := itemByFunc(t, g, "ITEM_useWarp", "1 2000 ")
+	slot := bagSlot(w, int(a.ID), group)
+	recording := itemByFunc(t, g, "ITEM_useWarpForNum", " ")
+	saved := bagSlot(w, int(a.ID), recording)
+	w.Do(func() {
+		leader, member := w.players[int(a.ID)], w.players[int(b.ID)]
+		w.placeOnFloor(leader, 100, 600, 450, 1)
+		w.placeOnFloor(member, 100, 601, 450, 3)
+		w.joinPartyMain(member, leader)
+		member.inv[data.EquipSlots+10] = &Item{ID: 2704}
+		if member.party == nil {
+			t.Error("party")
+			return
+		}
+		leader.inv[saved].Arg = group.Argument
+		leader.inv[saved].Uses = 2
+		w.useWarpForNum(leader, saved, recording)
+		if leader.inv[saved] == nil || leader.inv[saved].Uses != 2 || leader.inv[saved].Arg != group.Argument {
+			t.Error("recording changed")
+		}
+		w.useWarp(leader, slot, group)
+		w.itemUse(leader, slot, 0)
+		if leader.floor != 100 || member.floor != 100 || leader.inv[slot] == nil || !w.hasItem(member, 2704) {
+			t.Error("passenger lost quest item")
+		}
+		member.inv[data.EquipSlots+10] = nil
+		w.useWarp(leader, slot, group)
+		if leader.floor != 2000 || member.floor != 2000 || leader.inv[slot] != nil {
+			t.Error("safe flight blocked")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}

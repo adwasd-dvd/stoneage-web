@@ -115,12 +115,18 @@ func (w *World) CheckedItemUse(charID, slot, target int, guard string) {
 				return
 			}
 		}
-		w.itemUse(e, slot, target)
+		w.applyFieldItem(e, slot, target, true)
 	})
 }
 
 // itemUse 是 ItemUse 在世界循环里的本体；居民喂宠物蛋（#584）也走这里，规则和玩家一样。
 func (w *World) itemUse(e *entity, slot, target int) {
+	w.applyFieldItem(e, slot, target, false)
+}
+
+// Only an explicit field command may trigger ITEM_useWarp's destructive
+// side effect. Scripted item use and direct route calls share the guard.
+func (w *World) applyFieldItem(e *entity, slot, target int, manual bool) {
 	if e == nil || e.busy() || slot < data.EquipSlots || slot >= data.ItemSlots || e.inv[slot] == nil {
 		return
 	}
@@ -238,13 +244,21 @@ func (w *World) itemUse(e *entity, slot, target int) {
 	case "ITEM_Addexp":
 		w.useAddExp(e, slot, def, pet)
 	case "ITEM_useWarp":
-		w.useWarp(e, slot, def)
+		if manual {
+			w.applyWarpItem(e, slot, def)
+		} else {
+			w.useWarp(e, slot, def)
+		}
 	case "ITEM_petFollow":
 		if pet != nil { // 对自己用：原版找不到那只宠物，什么都不做
 			w.usePetFollow(e, def, target-1)
 		}
 	case "ITEM_useWarpForNum":
-		w.useWarpForNum(e, slot, def)
+		if manual {
+			w.applyRecordingWarp(e, slot, def)
+		} else {
+			w.useWarpForNum(e, slot, def)
+		}
 	case "ITEM_ChikulaStone":
 		if w.activateChikulaStone(e, def.Argument) {
 			w.useUp(e, slot)
@@ -689,7 +703,34 @@ func (w *World) warpForAny(e *entity, floor, x, y int, carryParty bool) bool {
 	return true
 }
 
+// Internal travel never discards a quest microphone, including one
+// carried by a passenger. Only warpForAny decides who actually moves.
+func (w *World) automaticWarpWouldDiscardItems(e *entity) bool {
+	if w.questFeatherWouldDiscardItems(e) {
+		return true
+	}
+	if e.party != nil {
+		for _, member := range e.party.slots[1:] {
+			if member != nil && member.fight == nil && w.questFeatherWouldDiscardItems(member) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func (w *World) useWarpForNum(e *entity, slot int, def *data.ItemDef) {
+	if !w.automaticWarpWouldDiscardItems(e) {
+		w.applyRecordingWarp(e, slot, def)
+	}
+}
 func (w *World) useWarp(e *entity, slot int, def *data.ItemDef) {
+	if w.automaticWarpWouldDiscardItems(e) {
+		return
+	}
+	w.applyWarpItem(e, slot, def)
+}
+
+func (w *World) applyWarpItem(e *entity, slot int, def *data.ItemDef) {
 	p := strings.Fields(def.Argument)
 	if len(p) < 4 {
 		return
@@ -707,7 +748,7 @@ var warpRecordFloors = map[int]string{100: "萨伊那斯", 200: "加鲁卡", 300
 
 // useWarpForNum 是 ITEM_useWarpForNum：次数（道具的 damagebreak）减一；用完时道具消失，否则在能记录的楼层把现在的位置记成下一次的地点；
 // 然后飞到原来记录的地点（次数在传送前就扣了，飞不成也一样）。
-func (w *World) useWarpForNum(e *entity, slot int, def *data.ItemDef) {
+func (w *World) applyRecordingWarp(e *entity, slot int, def *data.ItemDef) {
 	it := e.inv[slot]
 	arg, uses := def.Argument, def.Uses
 	if it.Arg != "" {

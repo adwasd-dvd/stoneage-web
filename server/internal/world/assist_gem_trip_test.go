@@ -220,6 +220,11 @@ func TestGemTrip(t *testing.T) {
 }
 
 func TestGemLogin(t *testing.T) {
+	for _, hazard := range []bool{false, true} {
+		t.Run(fmt.Sprint(hazard), func(t *testing.T) { gemLogin(t, hazard) })
+	}
+}
+func gemLogin(t *testing.T, hazard bool) {
 	w, db, _ := setup(t)
 	gemLibrary(t, w)
 	c := newChar(t, db, "gem-login", 5000, 45, 53)
@@ -247,6 +252,23 @@ func TestGemLogin(t *testing.T) {
 	w.Enter(saved, cl)
 	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != gemsID || cp.State != "checkpoint" {
 		t.Fatalf("checkpoint %+v", cp)
+	}
+	if hazard {
+		exChar(w, id, func(e *entity) {
+			if w.addItem(e.inv, w.newItem(w.game.Items[2704])) < 0 {
+				t.Error("no room")
+			}
+		})
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		exChar(w, id, func(e *entity) {
+			if e.assistTask != nil || !w.hasItem(e, 2704) || w.countItem(e, 13065) != 1 || e.floor != 30305 {
+				t.Error("unsafe resume")
+			}
+		})
+		if w.Panics() != 0 {
+			t.Fatal("panic")
+		}
+		return
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	exChar(w, id, func(e *entity) {
@@ -487,5 +509,52 @@ func TestGemFullBagHandIn(t *testing.T) {
 				t.Fatal("panic")
 			}
 		})
+	}
+}
+
+func TestGemFlightHazards(t *testing.T) {
+	for _, ai := range []bool{false, true} {
+		for _, item := range []int{2609, 2704, fishingFreight.cargo} {
+			w, db, _ := setup(t)
+			gemLibrary(t, w)
+			c := newChar(t, db, "hazard", 5000, 45, 53)
+			id := int(c.ID)
+			if !ai {
+				w.Enter(c, &fakeClient{})
+			}
+			w.Do(func() {
+				e := w.players[id]
+				if ai {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5000, 45, 53)
+				}
+				equipGemTraveller(t, w, e)
+				if !startGemTest(t, w, e) {
+					return
+				}
+				task := e.assistTask
+				if w.addItem(e.inv, w.newItem(w.game.Items[item])) < 0 {
+					t.Error("no room for protected item")
+					return
+				}
+				if a, _ := w.gemEntry(e); a.Reason == "" {
+					t.Error("offered unsafe flight", item)
+				}
+				if !ai && w.assistTaskCheckpoint(e, task) != nil {
+					t.Error("unsafe checkpoint")
+				}
+				w.stepGems(e, task)
+				if task.state != "stopped" || e.floor != 5000 || !w.hasItem(e, item) || w.countItem(e, 13065) != 2 || e.char.Gold != 50000 {
+					t.Error("unsafe departure", item, task.state, e.floor)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		}
 	}
 }

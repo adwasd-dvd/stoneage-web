@@ -276,6 +276,10 @@ func (w *World) gemEntry(e *entity) (proto.AssistScript, *gemTrip) {
 		if l.feather == 0 {
 			continue
 		}
+		if blocked := w.protectPlayerQuestFeather(e, activities.Step{Target: l.route}).Blocked; blocked != "" {
+			a.Reason = blocked
+			return a, nil
+		}
 		used[l.feather]++
 		a.MaterialIDs = append(a.MaterialIDs, l.feather)
 		a.Materials = append(a.Materials, w.assistFloorName(l.route.To)+"单人羽毛 1 根")
@@ -337,6 +341,14 @@ func (w *World) stepGems(e *entity, t *playerAssistTask) {
 	if len(trip.legs) == 0 {
 		stop("请核对四宝玉进度")
 		return
+	}
+	if residentHasFreight(e) || w.questFeatherWouldDiscardItems(e) {
+		for _, leg := range trip.legs {
+			if leg.feather != 0 {
+				stop(w.protectPlayerQuestFeather(e, activities.Step{Target: leg.route}).Blocked)
+				return
+			}
+		}
 	}
 	l := trip.legs[0]
 	r := l.route
