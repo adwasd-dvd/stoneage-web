@@ -11773,5 +11773,40 @@
         "Target": {"Action": "exchange", "Floor": 1400, "At": [69, 89], "NPC": "sainasu/event/event03_2"}
       }
     ]
+  },
+  {
+    "ID": "marju-mail",
+    "Title": "霍特尔村 · 水田家送信",
+    "Source": "脚本2 1.82 水田家、extra/event/marju、marju01、genout/wpm_120_19_15",
+    "Event": 38, "Level": 50, "Item": 2687, "Quantity": 1,
+    "Solo": true, "RequirementPhases": true, "EscapeWild": true,
+    "EntryFeathers": [1000, 1300], "RunMinutes": 45,
+    "Reward": {"SpendItems": [2687], "Unlock": "取得切绳石并回村领取随机谢礼", "Minutes": 12},
+    "Stage": [
+      {
+        "Phase": "accept", "Title": "在霍特尔村向马祖领取邮寄物", "FreeBag": 1, "DialogueEvent": 37,
+        "Require": {"Floor": 1300, "NotFinished": 37, "NotActive": 37, "MissingItems": [2687, 2697]},
+        "Target": {"Action": "exchange", "Floor": 1300, "At": [70, 51], "NPC": "extra/event/marju"}
+      },
+      {
+        "Phase": "collect", "Title": "穿过水田迷宫，把邮寄物交给卡伊特", "DialogueType": "request",
+        "Require": {"Active": 37, "NotFinished": 37, "Item": 2687, "MissingItem": 2697},
+        "Target": {"Action": "exchange", "Floor": 119, "At": [97, 88], "NPC": "extra/event/marju01"},
+        "Travel": [
+          {"Floor": 1300, "To": 1000, "Action": "feather"},
+          {"Floor": 1000, "At": [49, 117], "To": 100, "Action": "walk"},
+          {"Floor": 100, "At": [549, 637], "Checkpoints": [[609, 527], [576, 565], [559, 617]], "To": 120, "Action": "walk"},
+          {"Floor": 120, "At": [19, 15], "To": 122, "Action": "gate", "NPC": "genout/wpm_120_19_15"},
+          {"Floor": 122, "At": [289, 168], "To": 118, "Action": "walk"},
+          {"Floor": 118, "At": [13, 8], "To": 119, "Action": "walk"}
+        ]
+      },
+      {
+        "Phase": "submit", "Title": "回霍特尔村向马祖领取谢礼",
+        "Require": {"Finished": 37},
+        "Target": {"Action": "exchange", "Floor": 1300, "At": [70, 51], "NPC": "extra/event/marju"},
+        "Travel": [{"Floor": 119, "To": 1300, "Action": "feather"}]
+      }
+    ]
   }
 ]

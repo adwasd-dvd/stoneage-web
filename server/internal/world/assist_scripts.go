@@ -44,6 +44,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == marjuPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentMarjuScript.Purpose
+			}
 			if plan.ID == yamPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentYamScript.Purpose
@@ -175,13 +179,16 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Ticket = "前往" + w.assistFloorName(2000) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && plan.ID == heroFourStonesPlan && entry.GoldBudget > 0 {
 		entry.Ticket = "前往" + w.assistFloorName(1000) + "的精灵羽毛（消耗 1 张）"
-	} else if ok && step.Target.Action == "feather" {
+	} else if ok && step.Target.Action == "feather" && !deliveryPlan(plan.ID) {
+		// Deliveries request consent at the flight itself, bound to a single prompt.
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||
 		plan.RepeatTripAfter > 0 && w.playerCaveCanDepart(e, plan)) {
 		entry.Ticket = "前往" + w.assistFloorName(plan.StartFeather) + "的精灵羽毛"
 	}
-	if plan.Event > 0 && e.eventNow(plan.Event) && !w.nativeActivityComplete(e, plan) {
+	deliveryStarted := plan.ID == marjuPlan && (e.eventNow(37) || e.eventDone(37)) ||
+		plan.ID == yamPlan && (e.eventNow(3) || e.eventDone(3))
+	if (deliveryStarted || plan.Event > 0 && e.eventNow(plan.Event)) && !w.nativeActivityComplete(e, plan) {
 		// A quest the character has taken stays on the panel even while it
 		// cannot continue from here (#660).
 		entry.Progress = "已接下任务，进度保存在角色身上"

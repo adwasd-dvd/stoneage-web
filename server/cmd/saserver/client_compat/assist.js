@@ -564,7 +564,8 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
-  { title: "水田家送信", aliases: "马祖 邮寄物 卡伊特", ordered: true,
+  { title: "水田家送信", main: "quest:marju-mail", aliases: "马祖 邮寄物 卡伊特 切绳石", ordered: true,
+    mainHint: "50 级起，单人从霍特尔村出发，备萨村和霍特尔村羽毛各一张。选目标可接信、穿过迷宫、找卡伊特换切绳石，再回村找马祖领一件随机武器。单选带路只到站。",
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
     hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
   { title: "逃走的呼拔拔", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
@@ -682,7 +683,7 @@ export function taskChoices(catalog, handoffs = []) {
     const fishOnly = choices.size === 1 && choices.has(fishRoute);
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
-    const hint = segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
+    const hint = (target && group.mainHint) || segments || (fishOnly ? "从萨村出发，抵达后请手动捉鱼。" : advice?.hint || group.hint);
     const suggested = advice && choices.has(advice.script) ? advice.script : "";
     return [{ ...group, label, choices, target, suggested, hint }];
   });
