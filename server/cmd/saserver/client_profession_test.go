@@ -224,6 +224,7 @@ assert.deepEqual(sent, [["profession", 0, 4], "profession"]);
     battle.sent = false;
     battle.me = me;
     sent.length = 0;
+    // Current H5 filtering only. The server accepts allied rows (#567).
     for (hit of ["battle-profession", "profession-pick-6", "mt-" + me, "mt-" + (me + 5)]) {
       professionMenu(battle, ui, {});
       assert.deepEqual(sent, []);

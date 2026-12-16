@@ -37,6 +37,17 @@ func TestProfessionConvoluteUsesNativeRowsAndWorkingAttack(t *testing.T) {
 			t.Fatalf("incorrect native selection: %+v", use)
 		}
 
+		// Unlike single attacks, a row can include the caster (#567).
+		own, other := 26, 25
+		if tc.caster == 10 {
+			own, other = 23, 24
+		}
+		b.Add(&Fighter{Slot: tc.caster + 5, Pet: true, HP: 500})
+		if !b.ValidProfessionTarget(caster, own, use) || !b.ValidProfessionTarget(caster, other, use) ||
+			b.ValidProfessionTarget(caster, caster.Slot, use) {
+			t.Fatalf("caster %d: expected own rows %d and %d, not a direct slot", tc.caster, own, other)
+		}
+
 		var events []Event
 		b.useProfessionSkill(caster, Command{Target: tc.row, ProfessionSkill: &skill, ProfessionRank: use.Rank}, &events)
 		got := make([]int, 0, len(events))
