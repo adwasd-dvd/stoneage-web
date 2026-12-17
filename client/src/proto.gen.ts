@@ -10,6 +10,7 @@ export interface CharSummary { id: number; name: string; sprite: number; face: n
 export interface LineInfo { id: number; name: string; online: number; }
 export interface ServerGroup { name: string; lines: LineInfo[]; }
 export interface ObjInfo { transport: boolean; blocksWalk: boolean; id: number; kind: string; name: string; sprite: number; x: number; y: number; dir: number; level: number; leader: boolean; battle: number; help: boolean; action: number; family: string; trade: boolean; vendor: string; mind: number; nameColor: number; }
+export interface LandingView { x1: number; y1: number; x2: number; y2: number; tiles: number[]; objs: number[]; walk: string; }
 export interface NpcPos { name: string; x: number; y: number; }
 export interface VendorEntry { index: number; kind: number; slot: number; price: number; name: string; pile: number; image: number; level: number; sprite: number; }
 export interface BattleFighter { slot: number; name: string; sprite: number; level: number; hp: number; maxHp: number; mp: number; maxMp: number; rideName: string; rideLevel: number; rideHp: number; rideMaxHp: number; fallSprite: number; boundary: number; pet?: boolean; captureDenied: boolean; ranged: boolean; }
@@ -149,7 +150,7 @@ export interface S2CCharListResult { t: "CharListResult"; chars: CharSummary[]; 
 export interface S2CCharCreateResult { t: "CharCreateResult"; ok: boolean; message: string; id: number; }
 export interface S2CSelf { t: "Self"; id: number; name: string; sprite: number; }
 export interface S2CStatus { t: "Status"; name: string; face: number; level: number; exp: number; nextExp: number; hp: number; maxHp: number; mp: number; maxMp: number; atk: number; def: number; agi: number; charm: number; dp: number; vital: number; str: number; tgh: number; dex: number; attrs: number[]; hometown: number; trans: number; nameColor: number; points: number; detail: string[]; professionFieldSkills?: ProfessionFieldSkill[]; }
-export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; }
+export interface S2CEnterFloor { t: "EnterFloor"; floor: number; name: string; palette: number; width: number; height: number; x: number; y: number; dir: number; step: number; mapVer: string; landing?: LandingView; }
 export interface S2CMapData { t: "MapData"; floor: number; x1: number; y1: number; x2: number; y2: number; tiles: number[]; objs: number[]; walk: string; ver: string; }
 export interface S2CNpcList { t: "NpcList"; floor: number; npcs: NpcPos[]; }
 export interface S2CPosCorrect { t: "PosCorrect"; x: number; y: number; dir: number; }
@@ -184,6 +185,7 @@ const SCHEMA: Record<string, [string, string][]> = {
   LineInfo: [["id","i"],["name","s"],["online","i"]],
   ServerGroup: [["name","s"],["lines","A:LineInfo"]],
   ObjInfo: [["transport","b"],["blocksWalk","b"],["id","i"],["kind","s"],["name","s"],["sprite","i"],["x","i"],["y","i"],["dir","i"],["level","i"],["leader","b"],["battle","i"],["help","b"],["action","i"],["family","s"],["trade","b"],["vendor","s"],["mind","i"],["nameColor","i"]],
+  LandingView: [["x1","i"],["y1","i"],["x2","i"],["y2","i"],["tiles","a"],["objs","a"],["walk","s"]],
   NpcPos: [["name","s"],["x","i"],["y","i"]],
   VendorEntry: [["index","i"],["kind","i"],["slot","i"],["price","i"],["name","s"],["pile","i"],["image","i"],["level","i"],["sprite","i"]],
   BattleFighter: [["slot","i"],["name","s"],["sprite","i"],["level","i"],["hp","i"],["maxHp","i"],["mp","i"],["maxMp","i"],["rideName","s"],["rideLevel","i"],["rideHp","i"],["rideMaxHp","i"],["fallSprite","i"],["boundary","i"],["captureDenied","b"],["ranged","b"]],
