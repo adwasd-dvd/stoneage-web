@@ -101,6 +101,14 @@ func (w *World) north34StoredFare(e *entity) bool {
 	if !e.eventDone(9) || !e.eventDone(13) || !w.hasItem(e, 2474) || !w.hasItem(e, 2450) || e.eventDone(5) {
 		return false
 	}
+	switch w.elderPos(e).Floor {
+	case 2006, 7119, 7203, 7305, 7407:
+	default:
+		return false
+	}
+	if _, next := sotProgress(e); next != 0 {
+		return false
+	}
 	// Keep enough to buy both legs of the intervening axe trip.
 	if isResident(e) && w.residentDiscretionaryGold(e) < 3*sotReturnPrice {
 		return false

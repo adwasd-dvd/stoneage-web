@@ -17,7 +17,7 @@ func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home i
 	cl.take()
 	w.AssistCatalog(id)
 	catalog, ok := findLast[*proto.AssistCatalog](cl.take())
-	want := "四城取渔村"
+	want := "四城取渔村单人羽毛，萨村票已在背包"
 	if home == 2006 {
 		want = "从渔村记录点步行"
 	}
@@ -231,7 +231,7 @@ func TestNorth34FlowerPurchase(t *testing.T) {
 		}
 		w.EnableAIResidentExpeditions()
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 92, 99)
-		e.char.Level, e.char.Hometown, e.char.SavePoints = 60, 1, 1
+		e.char.Level, e.char.Hometown, e.char.SavePoints, e.char.Elder = 60, 1, 1, -1
 		e.setEventDone(9)
 		e.setEventDone(13)
 		e.setEventNow(37)
@@ -246,6 +246,20 @@ func TestNorth34FlowerPurchase(t *testing.T) {
 			t.Error("spent axe reserve")
 		}
 		e.char.Gold++
+		e.char.Hometown, e.char.SavePoints = 0, 3
+		if w.buyMarjuShellFare(e) {
+			t.Error("wrong record")
+		}
+		e.char.Hometown = 1
+		slot := w.addItem(e.inv, w.newItem(g.Items[2585]))
+		if slot < 0 {
+			t.Error("stone")
+			return
+		}
+		if w.buyMarjuShellFare(e) {
+			t.Error("island tour")
+		}
+		e.inv[slot] = nil
 		e.char.Pool = poolString([]*Item{marina, w.newItem(g.Items[13061])})
 		if w.buyMarjuShellFare(e) {
 			t.Error("duplicate stored fare")
@@ -255,4 +269,44 @@ func TestNorth34FlowerPurchase(t *testing.T) {
 			t.Error("ticket", e.char.Gold, reserve, w.shellFlowerEligibility(e))
 		}
 	})
+}
+
+func TestNorth34FlowerMailLanding(t *testing.T) {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "mail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := New(g, db, slog.Default(), 1)
+	defer func() { w.Flush(8 * time.Second); close(w.saves) }()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	gemLibrary(t, w)
+	w.EnableAIResidentExpeditions()
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	p.resident.disposition.Style = "做任务"
+	p.resident.disposition.Risk = 0
+	e := w.placeAIActor(p, 1300, 69, 51)
+	e.char.Level, e.char.Hometown, e.char.SavePoints, e.char.Elder = 70, 1, 3, -1
+	e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+	levelTripPet(t, w, e, 70)
+	w.petAt(e, e.pets.Battle).VariableAI = 10000
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	for _, n := range []int{4, 9, 10, 11, 12, 13} {
+		e.setEventDone(n)
+	}
+	for _, id := range []int{2474, 2450, 13061, 13072} {
+		w.addItem(e.inv, w.newItem(g.Items[id]))
+	}
+	rexSupplies(w, e)
+	e.char.Gold = 48000
+	pool := poolString([]*Item{w.newItem(g.Items[13062])})
+	e.char.Pool = pool
+	w.itemsChanged(e)
+	finishNorthMail(t, w, e)
+	if e.floor != 1300 || !e.eventDone(38) || e.char.Gold != 46000 || e.char.Pool != pool || w.countItem(e, 13061) != 1 || !w.hasItem(e, 2697) {
+		t.Error("mail landing", e.floor, e.char.Gold, residentScriptItemCounts(e))
+	}
 }

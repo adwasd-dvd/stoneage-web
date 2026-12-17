@@ -43,7 +43,16 @@ func (w *World) flowerTransfer(e *entity) (southDeparturePlan, string) {
 		if w.freeBagSlots(&probe) < 1 {
 			return none, "到渔村后需留一格领贝壳。"
 		}
-		return w.flowerOffer(&probe, trip), "四城取渔村和萨村单人羽毛，先飞渔村。"
+		hint := "四城出发，两张单人羽毛已备好，先飞渔村。"
+		switch {
+		case !w.hasItem(e, 13062) && !w.hasItem(e, 13061):
+			hint = "四城取渔村和萨村单人羽毛，先飞渔村。"
+		case !w.hasItem(e, 13062):
+			hint = "四城取渔村单人羽毛，萨村票已在背包，先飞渔村。"
+		case !w.hasItem(e, 13061):
+			hint = "四城取萨村单人羽毛，渔村票已在背包，先飞渔村。"
+		}
+		return w.flowerOffer(&probe, trip), hint
 	case 2006:
 		door = w.northRecordExit(&origin)
 		if door.exitFloor == 0 {
