@@ -1121,8 +1121,30 @@ def bbs_experience_post(post, now):
     }
 
 
+def bbs_supply_event(event):
+    # ResidentBBSEvent tags match regardless of case. Check every spelling
+    # before selecting a renderer, including a conflicting stall kind.
+    if not isinstance(event, dict):
+        return event
+    pairs = getattr(event, "pairs", event.items())
+    if not any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
+        return event
+    fields = ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level")
+    names = {field.casefold(): field for field in fields}
+    supply = {}
+    for key, value in pairs:
+        name = names.get(key.casefold())
+        # Go folds one rune at a time, never a ligature into two letters.
+        if name is None or len(key) != len(name):
+            continue
+        if name in supply:
+            raise ValueError("ambiguous supply request")
+        supply[name] = value
+    return supply
+
+
 def bbs_view(post, now):
-    training, event = post.get("training"), post.get("event")
+    training, event = post.get("training"), bbs_supply_event(post.get("event"))
     # Supply requests must never fall through to training or stall rendering.
     if isinstance(event, dict) and event.get("kind") == "supplies":
         if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
