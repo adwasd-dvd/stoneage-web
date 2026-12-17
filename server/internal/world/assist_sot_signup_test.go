@@ -151,6 +151,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					t.Fatal("no signup trip", a.ID, v)
 				}
 			}
+			approached := false
 			last := ""
 			stage := 0
 			wild := 0
@@ -245,7 +246,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
 						}
-						if mode == "north" && (p.entity.char.Gold != 40000 || !w.hasItem(p.entity, 2448) || !w.hasItem(p.entity, 2415)) {
+						if mode == "north" && (!approached || p.entity.char.Gold != 40000 || !w.hasItem(p.entity, 2448) || !w.hasItem(p.entity, 2415)) {
 							t.Fatal("north award", p.entity.char.Gold)
 						}
 						t.Logf("wild=%d", wild)
@@ -327,6 +328,9 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 					}
 					reloaded[key] = true
 					continue
+				}
+				if id == sotApproach {
+					approached = true
 				}
 				if id != "" && id != last {
 					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)

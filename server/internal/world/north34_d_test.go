@@ -1,8 +1,11 @@
 package world
 
 import (
+	"os"
 	"strings"
 	"testing"
+
+	"sa/server/internal/proto"
 )
 
 func northDPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload func()) {
@@ -74,4 +77,69 @@ func checkNorthSignupGuards(t *testing.T, w *World, e *entity) {
 		t.Fatal("held stone")
 	}
 	e.inv[slot] = nil
+}
+
+func TestNorthDApproach(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("requires catalog")
+	}
+	w, db, g := setup(t)
+	c := newChar(t, db, "sotentry", 2000, 65, 58)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		d := w.importedAssistRoutes[sotApproach]
+		if d.program == nil {
+			t.Error("missing transfer")
+			return
+		}
+		control := proto.AssistTaskControl{ID: sotApproach}
+		reject := func() {
+			t.Helper()
+			if a := w.playerTrainingEntry(e, d); a.StartAnyway || a.Reason == "" {
+				t.Error("unblocked panel", a)
+			}
+			if task, _ := w.startAssistTask(e, control); task != nil {
+				t.Error("unblocked request")
+			}
+		}
+		slot := w.addItem(e.inv, w.newItem(g.Items[2575]))
+		if slot < 0 {
+			t.Error("no stone")
+			return
+		}
+		reject()
+		if !w.hasItem(e, 2575) {
+			t.Error("withdrew")
+		}
+		e.inv[slot] = nil
+		w.placeOnFloor(e, 2000, 66, 58, 0)
+		reject()
+		w.placeOnFloor(e, 2000, 65, 58, 0)
+		changed := d
+		cp := *d.program
+		cp.Code = cp.Code[:len(cp.Code)-1]
+		changed.program = &cp
+		w.importedAssistRoutes[sotApproach] = changed
+		reject()
+		w.importedAssistRoutes[sotApproach] = d
+		if a := w.sotEntry(e); a.ID != sotDSignup || !strings.Contains(a.Purpose, sotBranchHint) {
+			t.Error("branch", a)
+		}
+		if k := w.sotKnowledge(e, sotDSignup); k == nil || !strings.Contains(k.Next, sotApproachTitle) {
+			t.Error("signup facts", k)
+		}
+		task, res := w.startAssistTask(e, control)
+		if task == nil {
+			t.Error("approach", res)
+			return
+		}
+		if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Next != sotApproachHint {
+			t.Error("walk facts", k)
+		}
+	})
 }
