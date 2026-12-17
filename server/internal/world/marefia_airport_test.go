@@ -64,6 +64,13 @@ func TestResidentMarefiaAirport(t *testing.T) {
 				r := p.resident
 				if start == 6000 {
 					checkAirportBoarding(t, w, e, plane, m)
+					other := *m
+					other.Level, other.LimitLevel = 30, 30
+					e.pets.Pets[1] = &other
+					if pet, leg := w.residentMarefiaLeg(e); pet != m || leg != mmAirportFare {
+						t.Error("unrelated capped MM blocked airport", leg)
+					}
+					e.pets.Pets[1] = nil
 				}
 				if start == 2006 {
 					i := w.airportFeatherSlot(e)

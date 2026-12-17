@@ -30,7 +30,9 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	if pick := w.pickSceneryPet(e, 30, 4000, true); pick.pet != nil {
-		return w.residentKaluLeg(e, pick.pet)
+		if m, leg := w.residentKaluLeg(e, pick.pet); leg != "" {
+			return m, leg
+		}
 	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
 	d := w.importedAssistRoutes[mmAirportWalk]
