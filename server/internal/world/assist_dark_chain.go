@@ -43,6 +43,7 @@ func (w *World) darkChainEntry(e *entity) proto.AssistScript {
 		entry.Purpose += fmt.Sprintf(" 本次缺%s守护兽，建议留 %d 个宠物空位（当前 %d 个）。", strings.Join(missing, "、"), len(missing), e.pets.freeCount()) + guardianSpaceHint(e, len(missing))
 	}
 	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
+		entry.Purpose += " " + w.darkDepartureHint(e)
 		entry.Ticket = "前往" + w.assistFloorName(5000) + "的精灵羽毛（消耗 1 张）"
 	}
 	return entry

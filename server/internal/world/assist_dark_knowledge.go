@@ -1,6 +1,9 @@
 package world
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Only public requirements and the actor's own readiness. Do not include
 // pet names, slot identities, NPC replies or any approval token.
@@ -50,6 +53,13 @@ func (w *World) darkKnowledgeFor(e *entity) *questKnowledge {
 		k.Next = "先分配剩余属性点"
 		return k
 	}
+	if e.floor != 5000 && w.playerAtCaveDeparture(e) && !noWarpFloors[e.floor] {
+		k.Phase, k.Next = "departure", w.darkDepartureHint(e)
+		if d.Reserve > 0 {
+			k.Next = guardianSpaceHint(e, len(d.Missing)) + k.Next
+		}
+		return k
+	}
 	if len(d.Missing) > 0 {
 		d.SpawnHere = w.guardianAvailableHere(e)
 		k.Phase = "guardians"
@@ -85,4 +95,39 @@ func (w *World) darkKnowledgeFor(e *entity) *questKnowledge {
 		k.Phase, k.Next = "entry", "从吉鲁岛西侧接入漆黑洞窟"
 	}
 	return k
+}
+
+// Only called at a feather departure. Match the route's blockers before
+// quoting a local shop. A quote never approves purchase or flight.
+func (w *World) darkDepartureHint(e *entity) string {
+	step, _ := w.playerRebirthTravel(e)
+	if e.party != nil {
+		return "请单独行动后继续人物转生"
+	}
+	if step.Lack == nil {
+		if step.Blocked != "" {
+			return step.Blocked
+		}
+		return "已有福尔德羽毛，单人或全体均可，飞抵后从吉鲁岛西侧入洞。"
+	}
+	const need = "缺福尔德羽毛，单人或全体均可。"
+	if w.freeBagSlots(e) == 0 {
+		return need + "先腾出 1 格背包空间。"
+	}
+	var offer residentSupplyPurchase
+	budget := e.char.Gold
+	if isResident(e) {
+		offer = w.residentFeatherOffer(e, e.floor, fordeFeather, maxGold(e.char.Trans))
+		budget = w.residentDiscretionaryGold(e)
+	} else {
+		offer = w.playerFeatherOffer(e, 5000)
+	}
+	if offer.shop == nil {
+		return need + "请先备票，或自行到福尔德村再继续。"
+	}
+	hint := need + fmt.Sprintf("本地「%s」有售，%d 石币。", offer.shop.name, offer.good.price)
+	if budget < offer.good.price {
+		return hint + "可用石币不足，先筹款或取回已有羽毛。"
+	}
+	return hint
 }
