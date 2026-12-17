@@ -139,12 +139,28 @@ func TestResidentGuideCaveAliases(t *testing.T) {
 
 func TestResidentGuidePetSteps(t *testing.T) {
 	b := &AIActorBrain{}
-	for _, msg := range []string{"想给宠物转生，怎么办？", "宠物如何转生", "怎样转宠", "有了79级玛蕾菲雅之后呢？", "玛雷菲雅 79 级下一步去哪"} {
+	for _, msg := range []string{"想给宠物转生，怎么办？", "宠物如何转生", "人物80级了，怎样转宠", "有了79级玛蕾菲雅之后呢？", "玛雷菲雅 79 级下一步去哪"} {
 		got := b.residentGuideFor(actorObservation{Message: msg, ActiveScript: &residentScriptBrief{Title: "漆黑洞窟"}})
-		for _, want := range []string{"成人礼", "找新藏", "祖母", "只认 401", "精灵王（31,28）", "交出玛蕾菲雅", "清除背包", "解除骑乘", "移除"} {
+		if len(got) != 1 || strings.Contains(got[0].Text, "找新藏") == strings.Contains(msg, "79") {
+			t.Fatal(msg, got)
+		}
+		for _, want := range []string{"只认401", "精灵王（31,28）", "交出玛蕾菲雅", "清除背包", "解除骑乘", "移除"} {
 			if len(got) != 1 || !strings.Contains(got[0].Text, want) {
 				t.Fatalf("%s missing %s: %v", msg, want, got)
 			}
+		}
+	}
+}
+
+func TestResidentGuidePetBoundary(t *testing.T) {
+	for _, s := range []string{"六转宠物要乌力乌力吗", "人物一转要先做宠物转生吗", "角色转生与宠物转生有什么区别"} {
+		if petRebirthAnswer(s) != "" {
+			t.Fatal(s)
+		}
+	}
+	for _, s := range []string{petRebirthStart, petRebirthNext, petRebirthCost} {
+		if len([]rune(s)) > MaxChatRunes {
+			t.Fatal(s)
 		}
 	}
 }
