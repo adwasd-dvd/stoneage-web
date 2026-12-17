@@ -49,34 +49,37 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 		return "未在指定景点，未解除 MM 上限", false, false
 	}
-	if program.ID == mmKatanFromCamp {
-		// A crowd blocks a legal drop temporarily. Keep the same pet and budget.
-		defer func() { e.aiActor.resident.katanTalk = *talk }()
-		for slot, m := range e.pets.Pets {
-			if !w.sceneryPetAvailable(e, slot, level) || m.TempNo != transPetRebel {
-				continue
-			}
+	stop := e.aiActor.resident.sceneryStop(e.floor)
+	resuming := talk == stop.talk || program.ID == mmKelFromCamp && (talk.crowded > 0 || talk.tries > 0)
+	pick := w.pickSceneryPet(e, level, d.floor, resuming)
+	crowded := false
+	if stop.id == program.ID {
+		defer func() { *stop.talk = *talk }()
+		if pick.pet != nil {
 			_, _, room := w.sceneryDropPosition(e)
-			if (!room || w.petDropBlock(e, slot) != "") && (talk.pet == nil || talk.pet == m) {
-				talk.pet = m
-				talk.crowded++
-				return "卡坦周围拥挤，暂缓放宠", false, talk.crowded < katanCrowdLimit
+			crowded = !room || w.petDropBlock(e, pick.slot) != ""
+			// A deferred Kel visit needs the same task evidence as a wake-up.
+			if crowded && program.ID == mmKelFromCamp && !resuming {
+				pick = w.pickSceneryPet(e, level, d.floor, true)
 			}
-			break
 		}
 	}
-	pet, _ := w.residentSceneryPet(e, level, d.floor)
+	pet := pick.pet
 	if pet == nil || talk.pet != nil && talk.pet != pet {
 		return "请核对本人 MM 和附近空位，未解除上限", false, false
 	}
 	talk.pet = pet
+	if crowded {
+		talk.crowded++
+		return stop.name + "周围拥挤，暂缓放宠", false, talk.crowded < sceneryCrowdLimit
+	}
 	talk.tries++
-	detail, raised = w.residentSceneryArrival(e, program, level)
+	detail, raised = w.talkToSceneryPet(e, program, level, pick)
 	if raised {
 		return detail, true, false
 	}
 	if detail == "" {
 		return "对话条件有变，未解除 MM 上限", false, false
 	}
-	return detail, false, talk.tries < 6
+	return detail, false, talk.tries < sceneryTalkLimit
 }

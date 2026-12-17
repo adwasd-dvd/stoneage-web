@@ -18,11 +18,12 @@ const (
 )
 
 type aiResident struct {
-	katanTalk       sceneryTalk
-	katanNearbyWake bool
-	abuVisit        string    // independent spring stops, never authorize a tour battle
-	shinzoFareUntil time.Time // single-use permission from a fresh acceptance, never persisted
-	experienceDraft *experienceScriptDraft
+	katanTalk        sceneryTalk
+	kelTalk          sceneryTalk
+	sceneryWakeFloor int
+	abuVisit         string    // independent spring stops, never authorize a tour battle
+	shinzoFareUntil  time.Time // single-use permission from a fresh acceptance, never persisted
+	experienceDraft  *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
@@ -330,16 +331,21 @@ func (w *World) stepAIResident(e *entity) {
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
 	w.checkResidentRetryProbe(e)
-	before := r.katanTalk.crowded
+	floor := e.floor
+	stop := r.sceneryStop(floor)
+	before := 0
+	if stop.talk != nil {
+		before = stop.talk.crowded
+	}
 	held := w.stepResidentSharedAssist(e) || e.assistTask != nil
-	if e.floor == 1400 {
+	if stop.talk != nil && floor == e.floor {
 		if !held {
-			held = w.resumeKatanTalk(e)
+			held = w.resumeSceneryTalk(e)
 		}
 		// Give the landing one last observation before a training recall,
 		// including a walk that releases shared assist on this tick.
-		if before < katanCrowdLimit && r.katanTalk.crowded >= katanCrowdLimit {
-			p.nextStep = w.now().Add(katanLastObservation)
+		if before < sceneryCrowdLimit && stop.talk.crowded >= sceneryCrowdLimit {
+			p.nextStep = w.now().Add(sceneryLastObservation)
 			return
 		}
 	}
