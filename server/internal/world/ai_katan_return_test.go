@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ func TestKatanFishReturn(t *testing.T) {
 		t.Skip("requires imported scripts")
 	}
 	g := testWorldGame(t)
-	for _, mode := range []string{"healthy", "critical"} {
+	for _, mode := range []string{"healthy", "encounter", "critical"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "return.db"))
@@ -43,8 +44,12 @@ func TestKatanFishReturn(t *testing.T) {
 				w.Rules.EncounterRate = 1
 				a := w.aiActors.profiles[aiCompanionProfiles]
 				e := w.placeAIActor(a, 10001, 40, 7)
-				// Suppress random encounters, but keep the native bridge guard.
 				prepareSharedAssistResident(w, e)
+				if mode == "encounter" {
+					e.noenemy = 0
+					w.rnd = rand.New(rand.NewPCG(234, 224))
+					w.Rules.ShareExp = true
+				}
 				e.char.Level, e.char.Charm = 80, 90
 				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 70, 95, 65, 65
 				e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -73,9 +78,16 @@ func TestKatanFishReturn(t *testing.T) {
 				done := make(chan struct{})
 				go func() { defer close(done); w.Run(ctx) }()
 				outside, near, returned, home, delivered := false, false, false, false, false
+				wild := false
 				for range 5000 {
 					time.Sleep(300 * time.Millisecond)
 					w.Do(func() {
+						if mode == "encounter" && e.floor == 100 && e.fight != nil && e.fight.room.npc == nil {
+							wild = true
+							if e.fight.pet == 0 || e.fight.pet == 1 {
+								t.Error("quest fish in battle")
+							}
+						}
 						returned = returned || a.resident.returning
 						home = e.floor == a.resident.circuit.homeFloor
 						if e.floor == 100 {
@@ -104,6 +116,9 @@ func TestKatanFishReturn(t *testing.T) {
 						t.Fatal("expected retreat", e.floor, a.goal, residentHistory(e))
 					}
 					return
+				}
+				if mode == "encounter" && !wild {
+					t.Error("no wild encounter")
 				}
 				if returned || !outside || !near || !delivered {
 					t.Fatalf("stopped at %d (%d,%d) goal=%s intent=%s returning=%v entered=%v", e.floor, e.x, e.y, a.goal, a.resident.intent.Goal, returned, near)
