@@ -217,20 +217,29 @@ func (w *World) experienceScriptUsable(s *experienceScript) bool {
 // A previous flight is evidence about this purchase only. The current
 // script independently established its own destination, budget and return
 // path before asking. Never infer that the two quests are interchangeable.
-func (w *World) priorFeatherFlight(e *entity, line supplyLine) bool {
+func (w *World) addFeatherHistory(e *entity, line supplyLine, facts *assistHelpFacts) {
 	if !w.experienceLearningEnabled() || line.category != supplyItem || line.need != 1 || line.count != 1 || line.shop == nil || line.shop.floor != e.floor || line.good.def == nil || !strings.HasPrefix(line.item.Name, "feather:") {
-		return false
+		return
 	}
+	// Different sources may disagree. Keep each category independent of
+	// iteration order and never expose a stale price or source identity.
 	for _, lesson := range w.experienceScripts {
 		s := lesson.spec
-		if s.Floor != e.floor || s.X != line.shop.x || s.Y != line.shop.y || s.Item != line.good.def.ID || s.Price != line.good.price || line.item.Name != "feather:"+strconv.Itoa(s.Destination) || !w.experienceScriptUsable(lesson) {
+		if s.Floor != e.floor || s.X != line.shop.x || s.Y != line.shop.y || s.Item != line.good.def.ID || line.item.Name != "feather:"+strconv.Itoa(s.Destination) {
+			continue
+		}
+		if !w.experienceScriptUsable(lesson) {
+			facts.FeatherNeedsRecheck = "有待重新验证的同柜台羽毛记录，不可作为购买依据。"
+			continue
+		}
+		if s.Price != line.good.price {
+			facts.FeatherPriceConflict = "有同柜台羽毛历史价格与现价冲突，仅以当前 fillGold 为准。"
 			continue
 		}
 		if current, ok := w.experienceScriptOrder(s); ok && current.shop == line.shop {
-			return true
+			facts.PriorFeatherFlight = "历史记录中，曾在同一柜台按相同报价购入一张相同羽毛，飞抵目的地并完成当时的脚本。当前背包仍缺一张。"
 		}
 	}
-	return false
 }
 
 func (w *World) experienceScriptEntry(e *entity, s *experienceScript) proto.AssistScript {
