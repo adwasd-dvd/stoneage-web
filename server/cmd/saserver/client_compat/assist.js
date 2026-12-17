@@ -546,7 +546,9 @@ const preparationLinks = new Map([
   ["quest:hero-water-stone", [permitSource, heroReturn]],
   ["quest:hero-wind-stone", [poleSource, heroReturn]],
   ["quest:cedar-bracelet", [permitSource, { target: "quest:fooba-antidote", label: "查看逃走的呼拔拔（从加加出发需两张乌鲁力羽毛）" }]],
-  ["quest:fooba-father", [{ target: "quest:marlon-flight", label: "查看马伦的红虎（从乌鲁力持羽毛飞奇喀喀）" }]],
+  ["quest:fooba-father", [
+    { target: "quest:fooba-antidote", label: "查看呼拔拔制药（已有麻痹解药可直接送药，父亲只收一份）" },
+    { target: "quest:marlon-flight", label: "查看马伦的红虎（从乌鲁力持羽毛飞奇喀喀）" }]],
   ["quest:fooba-antidote", [{ target: "quest:fooba-father", label: "查看送药给小孩的父亲（会用掉一份解药）" }]],
   ["quest:forestry-permit", [
     { target: "quest:hero-water-stone", label: "留证给英雄岛 · 查看涛之圣石" },
@@ -801,7 +803,7 @@ const taskGroups = [
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
     hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
   { title: "逃走的呼拔拔", main: "quest:fooba-antidote", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
-    mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。留 11 个道具空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
+    mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。从零开始留 11 格，已有竖琴或骨头只需留剩余空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
     hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
   { title: "送药给小孩的父亲", main: "quest:fooba-father", aliases: "呼拔拔 麻痹解药 阿萨Lv3鸣子",

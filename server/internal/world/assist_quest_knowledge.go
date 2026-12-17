@@ -35,8 +35,8 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.ranchKnowledge(e, nil)
 	}
 	switch name {
-	case "forestry-permit":
-		return w.forestryKnowledge(e)
+	case "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
+		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":
 		return w.cedarKnowledge(e, nil)
 	}
@@ -360,30 +360,70 @@ func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge 
 	return k
 }
 
-// A permit can be earned again after it is spent. Event 18 alone does
-// not prove that the character still has one.
-func (w *World) forestryKnowledge(e *entity) *questKnowledge {
-	plan, ok := playerAssistPlan(playerQuestPrefix + "forestry-permit")
+// Only reviewed native plans reach this adapter. Use current items and
+// landing state, since old event flags may outlive the permit or medicine.
+func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
+	plan, ok := playerAssistPlan(playerQuestPrefix + name)
 	if !ok || e.pets == nil {
 		return nil
 	}
 	k := &questKnowledge{Quest: plan.Title, RequiredLevel: plan.Level, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
 	if w.nativeActivityComplete(e, plan) {
-		k.Phase, k.Next = "done", "已领采伐许可证，办证到此结束。英雄岛涛之圣石需要这张证，交给赛尚换手环会消耗它"
+		k.Phase = "done"
+		switch name {
+		case "forestry-permit":
+			k.Next = "已领采伐许可证，办证到此结束。英雄岛涛之圣石需要这张证，交给赛尚换手环会消耗它"
+		case foobaPlan:
+			k.Next = "已有麻痹解药。想换阿萨Lv3鸣子可另选送药给小孩的父亲，会消耗一份解药"
+			if w.hasItem(e, 1264) {
+				k.Next = "已有阿萨Lv3鸣子和麻痹解药，保留剩余解药，无需重复送药"
+			}
+		case foobaFatherPlan:
+			k.Next = "已有阿萨Lv3鸣子，无需重复送药"
+		case marlonFlightID:
+			k.Next = "已到奇喀喀村，接下来选第一段找马伦，无需再次用羽毛"
+		}
 		return k
 	}
 	step, ok := w.playerActivityStep(e, plan)
-	switch {
-	case !ok:
-		k.Phase, k.Next = "unconfirmed", "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"
-	case step.Blocked != "":
+	if !ok || step.Blocked != "" {
 		k.Phase, k.Next, k.NeedFree = "unconfirmed", step.Blocked, step.BagNeed
-	case step.Target.Action == "feather" && step.Target.To == 3300:
-		k.Phase, k.Next = "departure", "核对乌鲁力村羽毛后出发，另留加加村羽毛送介绍信"
-	case step.Target.Action == "feather" && step.Target.To == 3000:
-		k.Phase, k.Next = "delivery", "核对加加村羽毛，保留介绍信交给赛尚领证"
-	default:
-		k.Phase, k.Next = step.Phase, step.Task
+		if !ok {
+			switch name {
+			case "forestry-permit":
+				k.Next = "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"
+			case foobaFatherPlan:
+				k.Next = "请核对麻痹解药和所在位置，缺药可先查看逃走的呼拔拔制药任务"
+			default:
+				k.Next = "请核对任务起点和所需道具"
+			}
+		}
+		if name == foobaPlan {
+			progress := w.foobaProgress(e)
+			if !strings.HasPrefix(k.Next, progress) {
+				k.Next = progress + "。" + k.Next
+			}
+		}
+		return k
+	}
+	k.Phase, k.Next = step.Phase, step.Task
+	switch name {
+	case "forestry-permit":
+		if step.Target.Action == "feather" {
+			switch step.Target.To {
+			case 3300:
+				k.Phase, k.Next = "departure", "核对乌鲁力村羽毛后出发，另留加加村羽毛送介绍信"
+			case 3000:
+				k.Phase, k.Next = "delivery", "核对加加村羽毛，保留介绍信交给赛尚领证"
+			}
+		}
+	case foobaPlan:
+		k.Next = w.foobaProgress(e) + "。" + step.Task
+		if step.Phase != "submit" {
+			k.NeedFree = w.foobaSpace(e)
+		}
+	case marlonFlightID:
+		k.Next = "从乌鲁力村或药剂师家用一张奇喀喀羽毛，单人或集体均可。先留一个宠物空位和一个背包空位"
 	}
 	return k
 }

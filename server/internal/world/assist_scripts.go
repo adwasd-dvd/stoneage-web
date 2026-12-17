@@ -310,6 +310,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 			entry.Reason = blocked // the route ahead cannot be continued (#660)
 		}
 	}
+	if plan.ID == foobaPlan && !w.nativeActivityComplete(e, plan) {
+		entry.Purpose = w.foobaProgress(e) + "。" + entry.Purpose
+	}
 }
 
 func playerAssistPlanDisplaySteps(plan activities.Plan) []string {

@@ -207,6 +207,9 @@ func TestFoobaRejoin(t *testing.T) {
 		if s, ok := w.nativeActivityStep(e, plan); !ok || s.Blocked != "" || s.Target.Encounter != 138 || !w.hasItem(e, 2447) || w.countItem(e, 2446) != 4 {
 			t.Errorf("after login %+v", s)
 		}
+		if k := w.questKnowledgeFor(e, foobaPlan); k == nil || k.NeedFree != 6 || !strings.Contains(k.Next, "还需 6 根") {
+			t.Errorf("login knowledge %+v", k)
+		}
 	})
 }
 
@@ -242,6 +245,9 @@ func TestFoobaResidentSave(t *testing.T) {
 	if s, ok := next.residentActivityStep(e, plan); !ok || s.Blocked != "" || s.Target.Encounter != 138 || !next.hasItem(e, 2447) || next.countItem(e, 2446) != 4 {
 		t.Errorf("reloaded at %d stage %+v", e.floor, s)
 	}
+	if k := next.questKnowledgeFor(e, playerQuestPrefix+foobaPlan); k == nil || k.NeedFree != 6 || !strings.Contains(k.Next, "还需 6 根") {
+		t.Errorf("resident guide %+v", k)
+	}
 }
 
 func TestFoobaEquipmentAndBag(t *testing.T) {
@@ -258,9 +264,16 @@ func TestFoobaEquipmentAndBag(t *testing.T) {
 		if s, ok := w.nativeActivityStep(e, plan); !ok || s.Blocked == "" || s.BagNeed != 11 {
 			t.Errorf("need eleven slots %+v", s)
 		}
+		before := w.questKnowledgeFor(e, foobaPlan)
+		if before == nil || before.NeedFree != 11 || !strings.Contains(before.Next, "还差 1 格") {
+			t.Errorf("gap %+v", before)
+		}
 		def := w.game.Items[2447]
 		slot := w.autoEquipSlot(e, def)
 		e.inv[slot] = w.newItem(def)
+		if k := w.questKnowledgeFor(e, foobaPlan); k == nil || k.NeedFree != 10 || k.Phase == "unconfirmed" {
+			t.Errorf("equipped %+v", k)
+		}
 		w.itemsChanged(e)
 		if s, ok := w.nativeActivityStep(e, plan); !ok || s.Blocked != "" || s.Phase != "collect" {
 			t.Errorf("equipped harp %+v", s)
@@ -278,8 +291,31 @@ func TestFoobaAllBones(t *testing.T) {
 	w.Do(func() {
 		e := w.players[id]
 		e.char.Level = 50
-		for range 11 {
+		for range 10 {
 			w.addItem(e.inv, w.newItem(w.game.Items[2446]))
+		}
+		probe := &playerAssistTask{}
+		probe.plan.ID = foobaPlan
+		field, bag := *e, *e.inv
+		field.inv = &bag
+		field.floor, field.x, field.y = 200, 668, 652
+		blocked := w.assistHelpPlan(&field, probe)
+		w.addItem(field.inv, w.newItem(w.game.Items[2446]))
+		changed := w.assistHelpPlan(&field, probe)
+		if k := changed.QuestKnowledge; k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "11 根") || blocked.matches(changed) {
+			t.Errorf("blocked hand-in %+v", k)
+		}
+		before := w.assistHelpPlan(e, probe)
+		w.addItem(e.inv, w.newItem(w.game.Items[2446]))
+		plan, _ := playerAssistPlan(playerQuestPrefix + foobaPlan)
+		var entry proto.AssistScript
+		w.describeAssistQuestStep(e, plan, &entry)
+		if entry.Reason != "" || !strings.Contains(entry.Purpose, "11 根") {
+			t.Errorf("catalog %s %s", entry.Purpose, entry.Reason)
+		}
+		after := w.assistHelpPlan(e, probe)
+		if k := after.QuestKnowledge; k == nil || k.Phase != "submit" || !strings.Contains(k.Next, "11 根") || !strings.Contains(k.Next, "全部") || before.matches(after) {
+			t.Errorf("changed hand-in %+v", k)
 		}
 		w.itemsChanged(e)
 		ctrl := proto.AssistTaskControl{ID: playerQuestPrefix + foobaPlan}
@@ -320,6 +356,9 @@ func TestFoobaFatherOneDose(t *testing.T) {
 		if _, ok := w.nativeActivityStep(e, plan); ok {
 			t.Error("requested medicine without antidote")
 		}
+		if k := w.questKnowledgeFor(e, foobaFatherPlan); k == nil || !strings.Contains(k.Next, "制药") {
+			t.Errorf("missing dose %+v", k)
+		}
 		for range 2 {
 			w.addItem(e.inv, w.newItem(w.game.Items[2449]))
 		}
@@ -354,6 +393,11 @@ func TestFoobaFatherOneDose(t *testing.T) {
 		}
 		if _, ok := w.nativeActivityStep(e, plan); ok {
 			t.Error("repeated hand-in")
+		}
+		for _, id := range []string{foobaPlan, foobaFatherPlan} {
+			if k := w.questKnowledgeFor(e, id); k == nil || k.Phase != "done" || !strings.Contains(k.Next, "无需重复送药") {
+				t.Errorf("completed %+v", k)
+			}
 		}
 	})
 }
