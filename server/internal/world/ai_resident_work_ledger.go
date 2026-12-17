@@ -1065,19 +1065,14 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	if !r.returning && l.wasReturning {
 		w.popResidentWork(e, l, now)
 	}
-	// Check the original entry before a same-key start can replace it.
-	// Evicted entries and pre-start funding frames may legitimately
-	// have no entry. A missed handback is not a failed script attempt.
+	// Inspect before a same-key start can replace the original entry.
+	// Evicted and pre-start frames may legitimately have no entry.
+	// Keep the slot occupied until newly filled gaps have joined the queue.
+	closed, stale := false, false
 	if res := l.Resume; res != nil {
-		if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
-			stats.ResumeMisses.Closed++
-			stats.ResumeFailed++
-			l.Resume = nil
-		} else if !now.Before(res.Deadline) || w.staleFundedActivity(res, now) {
-			stats.ResumeMisses.stale(res, now)
-			w.failResidentWorkResume(l, *res, "打断后没能接回")
-			l.Resume = nil
-		}
+		x := l.entry(res.Entry)
+		closed = x != nil && residentWorkClosed(x.Status)
+		stale = !now.Before(res.Deadline) || w.staleFundedActivity(res, now)
 	}
 	if work.Key != "" && !r.returning {
 		x := l.find(residentTierShort, work.Key)
@@ -1097,7 +1092,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			}
 		}
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
-		if res := l.Resume; res != nil && res.Key == work.Key {
+		if res := l.Resume; res != nil && res.Key == work.Key && !closed && !stale {
 			stats.Resumed++
 			l.Resume = nil
 			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
@@ -1105,6 +1100,18 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	}
 	l.current = work
 	w.releaseResidentWorkBlocks(e, l, work)
+	if res := l.Resume; res != nil && (closed || stale) {
+		if closed {
+			stats.ResumeMisses.Closed++
+		} else {
+			stats.ResumeMisses.stale(res, now)
+			if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) && (r.returning || work.Key != res.Key) {
+				x.Status, x.Pause = residentWorkWaiting, "打断后没能接回"
+			}
+		}
+		stats.ResumeFailed++
+		l.Resume = nil
+	}
 	if res := l.Resume; res != nil && mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
 		res.Tries < residentLedgerResumeTries && !now.Before(res.NextTry) &&
 		!(r.intent.Goal == res.Bid.Goal && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == res.Bid.Quest &&
