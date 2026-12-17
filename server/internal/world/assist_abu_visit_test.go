@@ -147,7 +147,7 @@ func testAbuVisitResident(t *testing.T, mode string) {
 				w.stepResidentScript(e)
 			}
 			if r.abuVisit != abuFromMarina {
-				t.Error("offer", e.eventDone(2), w.hasItem(e, 2415), w.elderPos(e), w.abuAvailable(e), w.needsAbuWater(e, mp), sotBattle.ready(w, e), r.lastScript)
+				t.Error("offer", e.eventDone(2), w.hasItem(e, 2415), w.elderPos(e), w.residentSupplyWalkReady(e), w.needsAbuWater(e, mp), sotBattle.ready(w, e), r.lastScript)
 				return
 			}
 			_, maxMP := w.maxHPMP(e)

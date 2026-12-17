@@ -6,25 +6,35 @@ import (
 	"strings"
 )
 
+// A possible output of native pet processing. Inputs are spent even on a miss.
+type CraftExample struct {
+	Target         int    `json:"target"`
+	Name           string `json:"name"`
+	Inputs         []int  `json:"inputs"`
+	Random         bool   `json:"random"`
+	ConsumesInputs bool   `json:"consumesInputs"`
+}
+
 // MaterialFact describes a reviewed source, never an instruction to buy.
 type MaterialFact struct {
-	Source      string `json:"source"`
-	ItemID      int    `json:"itemId"`
-	Name        string `json:"name"`
-	Memo        string `json:"memo"`
-	SkillID     int    `json:"skillId"`
-	Ingredient  string `json:"ingredient"`
-	Value       int    `json:"ingredientValue"`
-	ShopFloor   int    `json:"shopFloor"`
-	ShopX       int    `json:"shopX"`
-	ShopY       int    `json:"shopY"`
-	UnitGold    int    `json:"unitGold"`
-	Route       string `json:"route"`
-	ReturnRoute string `json:"returnRoute"`
+	Example     CraftExample `json:"example"`
+	Source      string       `json:"source"`
+	ItemID      int          `json:"itemId"`
+	Name        string       `json:"name"`
+	Memo        string       `json:"memo"`
+	SkillID     int          `json:"skillId"`
+	Ingredient  string       `json:"ingredient"`
+	Value       int          `json:"ingredientValue"`
+	ShopFloor   int          `json:"shopFloor"`
+	ShopX       int          `json:"shopX"`
+	ShopY       int          `json:"shopY"`
+	UnitGold    int          `json:"unitGold"`
+	Route       string       `json:"route"`
+	ReturnRoute string       `json:"returnRoute"`
 }
 
 func wellHerb() MaterialFact {
-	return MaterialFact{Source: "8801-reference", ItemID: 11950, Name: "双子草", Memo: "混乱的成分 1", SkillID: 200, Ingredient: "混乱", Value: 10, ShopFloor: 10408, ShopX: 28, ShopY: 24, UnitGold: 26, Route: wellRouteID, ReturnRoute: wellReturnID}
+	return MaterialFact{Example: CraftExample{Target: wellAxe, Name: "合成斧头1", Inputs: []int{11800, 11820, 11950}, Random: true, ConsumesInputs: true}, Source: "8801-reference", ItemID: 11950, Name: "双子草", Memo: "混乱的成分 1", SkillID: 200, Ingredient: "混乱", Value: 10, ShopFloor: 10408, ShopX: 28, ShopY: 24, UnitGold: 26, Route: wellRouteID, ReturnRoute: wellReturnID}
 }
 
 func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
@@ -40,7 +50,7 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return residentGuideExcerpt{Title: "阿布之泉 · 阿布的水", Text: fmt.Sprintf("渔村（65,58）可带路到七层。挑战查罕胜利后，到地图 10007（37,24）面东说「%s」。阿布的水 #2400 参考单价 %d 石币，回复约 100 气力。购买可跳过，保留仙尼亚的花。", abuPassword, abuPrice)}, true
 	case "#11950", "双子草", "双子草在哪买", "双子草哪里买", "双子草多少钱", "双子草有什么用", "迷幻洞窟怎么去":
 		f := wellHerb()
-		return residentGuideExcerpt{Title: "迷幻洞窟 · 双子草", Text: fmt.Sprintf("从卡坦村走水井免费入洞，商人（地图 %d，%d,%d）出售%s #%d，参考单价 %d 石币。可供宠物加工（%s %d），加工会消耗材料。送斧后可跳过。需要才买，留一格，商人旁可步行回卡坦。", f.ShopFloor, f.ShopX, f.ShopY, f.Name, f.ItemID, f.UnitGold, f.Ingredient, f.Value)}, true
+		return residentGuideExcerpt{Title: "迷幻洞窟 · 双子草", Text: fmt.Sprintf("从卡坦村走水井免费入洞，商人（地图 %d，%d,%d）出售%s #%d，参考单价 %d 石币。可供宠物加工（%s %d），配长青苔的石 11800、骨的碎片 11820 可尝试合成斧头1（3003），结果随机，加工会消耗材料。送斧后可跳过。需要才买，留一格，商人旁可步行回卡坦。", f.ShopFloor, f.ShopX, f.ShopY, f.Name, f.ItemID, f.UnitGold, f.Ingredient, f.Value)}, true
 	}
 	return travelGuide(question)
 }
@@ -53,6 +63,24 @@ func (w *World) wellHint(e *entity) string {
 	if w.hasItem(e, f.ItemID) {
 		return "已有双子草，保留即可，无需重复购买。商人旁可步行返回卡坦。"
 	}
+	offer := w.wellOffer(e)
+	if offer.shop == nil {
+		return "未确认柜台报价。" + skip
+	}
+	g := offer.good
+	hint := fmt.Sprintf("双子草当前单价 %d 石币，按需手动购买，需一格。", g.price)
+	if w.freeBagSlots(e) == 0 {
+		hint += "背包已满。"
+	}
+	if e.char.Gold < g.price {
+		hint += "石币不足。"
+	}
+	return hint + skip
+}
+
+func (w *World) wellOffer(e *entity) residentSupplyPurchase {
+	f := wellHerb()
+	var offer residentSupplyPurchase
 	for _, n := range w.floors[f.ShopFloor] {
 		if n.npc == nil || n.hidden() || n.x != f.ShopX || n.y != f.ShopY || n.npc.Function != "ItemShop" || !slices.Contains(n.npc.Args, "file:genout/ss_10408_28_24") {
 			continue
@@ -61,17 +89,13 @@ func (w *World) wellHint(e *entity) string {
 			if g.def == nil || g.def.ID != f.ItemID || g.def.Name != f.Name || g.price <= 0 || g.fame > 0 {
 				continue
 			}
-			hint := fmt.Sprintf("双子草当前单价 %d 石币，按需手动购买，需一格。", g.price)
-			if w.freeBagSlots(e) == 0 {
-				hint += "背包已满。"
+			if offer.shop != nil {
+				return residentSupplyPurchase{}
 			}
-			if e.char.Gold < g.price {
-				hint += "石币不足。"
-			}
-			return hint + skip
+			offer = residentSupplyPurchase{shop: n, good: g}
 		}
 	}
-	return "未确认柜台报价。" + skip
+	return offer
 }
 
 func wellWalk(id string) bool { return id == wellRouteID || id == wellReturnID }

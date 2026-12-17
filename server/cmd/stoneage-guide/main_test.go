@@ -147,7 +147,7 @@ func TestGuideMaterialsCatalog(t *testing.T) {
 		t.Fatal(buf.String())
 	}
 	f := got.Records[0]
-	if f.Source != "8801-reference" || f.ItemID != 11950 || f.UnitGold != 26 || f.ShopFloor != 10408 || f.Route != "katan-well-merchant" || f.ReturnRoute != "katan-well-return" {
+	if f.Source != "8801-reference" || f.Example.Target != 3003 || !f.Example.Random || !f.Example.ConsumesInputs || len(f.Example.Inputs) != 3 || f.Example.Inputs[2] != 11950 || f.ItemID != 11950 || f.UnitGold != 26 || f.ShopFloor != 10408 || f.Route != "katan-well-merchant" || f.ReturnRoute != "katan-well-return" {
 		t.Error(f)
 	}
 }

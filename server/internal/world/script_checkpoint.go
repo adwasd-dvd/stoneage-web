@@ -388,7 +388,7 @@ func (w *World) resumeResidentScript(e *entity) bool {
 	}
 	now := w.now()
 	if abuVisitWalk(cp.Program) || cp.WalkPurpose != "" {
-		return w.resumeAbuWalk(e, cp)
+		return w.resumeResidentSupplyWalk(e, cp)
 	}
 	if cp.stalled() {
 		r.scriptCheckpoint = nil

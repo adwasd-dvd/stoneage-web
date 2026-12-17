@@ -10,7 +10,7 @@ import (
 
 // The seventh-floor spring is a password shop. Keep it out of the
 // ordinary shop search and use the same one-bottle order as the visitor.
-func (w *World) abuAvailable(e *entity) bool {
+func (w *World) residentSupplyWalkReady(e *entity) bool {
 	a := e.aiActor
 	r := a.resident
 	if !w.aiActors.adaptiveTraining || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil ||
@@ -34,7 +34,7 @@ func (w *World) needsAbuWater(e *entity, maxMP int) bool {
 }
 
 func (w *World) buyAbuWater(e *entity, maxMP int) bool {
-	if e.floor != 10007 || !w.abuAvailable(e) || e.aiActor.resident.defeats > 0 || !w.needsAbuWater(e, maxMP) {
+	if e.floor != 10007 || !w.residentSupplyWalkReady(e) || e.aiActor.resident.defeats > 0 || !w.needsAbuWater(e, maxMP) {
 		return false
 	}
 	n := w.abuCounter(e)
@@ -144,7 +144,7 @@ func (w *World) stepAbuVisit(e *entity, mp int) bool {
 	if e.floor != 10007 && r.abuVisit != "" {
 		r.abuVisit = ""
 	}
-	if !w.abuAvailable(e) {
+	if !w.residentSupplyWalkReady(e) {
 		return false
 	}
 	if e.floor != 10007 {

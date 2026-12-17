@@ -55,14 +55,14 @@ func (w *World) offerNorthAbu(e *entity) {
 		return
 	}
 	_, mp := w.maxHPMP(e)
-	if w.elderPos(e).Floor == 2006 && w.abuAvailable(e) && w.needsAbuWater(e, mp) && r.defeats == 0 && sotBattle.ready(w, e) {
+	if w.elderPos(e).Floor == 2006 && w.residentSupplyWalkReady(e) && w.needsAbuWater(e, mp) && r.defeats == 0 && sotBattle.ready(w, e) {
 		r.abuVisit = abuFromMarina
 	}
 }
 
 func (w *World) stepNorthAbu(e *entity, mp int) bool {
 	r := e.aiActor.resident
-	if _, next := jotProgress(e); next != 0 || w.elderPos(e).Floor != 2006 || !w.abuAvailable(e) {
+	if _, next := jotProgress(e); next != 0 || w.elderPos(e).Floor != 2006 || !w.residentSupplyWalkReady(e) {
 		return false
 	}
 	if !w.northAbuStage(e) || !e.eventDone(2) || !w.hasItem(e, 2415) || r.defeats > 0 {

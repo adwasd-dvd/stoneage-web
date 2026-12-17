@@ -692,6 +692,11 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 	selected := residentSelectedBid(r.intent)
 	intentLive := r.intent.Goal != "" && w.now().Before(r.intent.Until)
 	if run := r.sharedAssist; run != nil {
+		// The two well walks belong to the same equipment decision. Neither
+		// leg is an independent order that the ledger may re-dispatch.
+		if run.wellCraft {
+			return residentWorkItem{}
+		}
 		if quest := run.transferObjective; quest != "" {
 			// Re-score from the current location after interruption. A transport
 			// receipt must never authorize resuming the last leg in isolation.

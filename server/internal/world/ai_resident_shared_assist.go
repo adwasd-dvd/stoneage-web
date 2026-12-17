@@ -32,6 +32,7 @@ type residentSharedAssist struct {
 	trainingApproach  int // first cursor after leaving Forde; zero outside this approach
 	fordeLoadout      *residentTrainingLoadout
 	walkGear          walkAccessory
+	wellCraft         bool
 	abuTrip           bool // autonomous resupply, not a walk assigned by a player
 	doctorHome        *doctorTraining
 	entity            *entity
@@ -137,9 +138,9 @@ func (w *World) holdResidentAssistAt(e *entity, command proto.AssistTaskControl,
 	r.sharedAssistHandback.yamReplan = false
 	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
-	// Only an accepted replacement can retire a pending Abu walk. In
+	// Only an accepted replacement can retire a pending supply walk. In
 	// particular, a new guide must not inherit an older supply decision.
-	if cp := r.scriptCheckpoint; abuVisitWalk(run.id) && cp != nil && abuVisitWalk(cp.Program) {
+	if cp := r.scriptCheckpoint; cp != nil && (abuVisitWalk(run.id) && abuVisitWalk(cp.Program) || wellWalk(run.id) && wellWalk(cp.Program)) {
 		r.scriptCheckpoint = nil
 		r.abuVisit = ""
 	}
@@ -303,6 +304,12 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			w.finishAbuWalk(e, run.id)
 			return true
+		}
+		if run.wellCraft && run.id == wellRouteID {
+			return w.finishWellShopping(e)
+		}
+		if run.wellCraft && run.id == wellReturnID {
+			return w.finishWellCraft(e)
 		}
 		if run.id == wellRouteID && run.trainingApproach == 0 {
 			return w.leaveWellCounter(e)
@@ -490,6 +497,14 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		kind = "辅助交回"
 	}
 	w.recordAIProfile(p, kind, run.title+" · "+why)
+	if run.wellCraft {
+		// Do not delay unrelated work or signal two separate script completions.
+		if l := r.workLedger; l != nil && l.planner.assist == run {
+			l.planner.assist = nil
+		}
+		r.lastScriptUntil = time.Time{}
+		return
+	}
 	now := w.now()
 	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
 		completed := run.lastResult.State == assistTaskCompleted
