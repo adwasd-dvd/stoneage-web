@@ -239,7 +239,7 @@ func TestHeroWaterStoneTitanHandoffProtectsSpareCertificates(t *testing.T) {
 			t.Errorf("one certificate should be eligible for Titan hand-in: %+v", step)
 		}
 		w.addItem(e.inv, w.newItem(game.Items[2474]))
-		if step, ok := w.nativeActivityStep(e, plan); !ok || !strings.Contains(step.Blocked, "只携带一份采石鉴定书") {
+		if step, ok := w.nativeActivityStep(e, plan); !ok || !strings.Contains(step.Blocked, "只携带一份采石鉴定书") || !strings.Contains(step.Blocked, "不要丢弃") {
 			t.Errorf("the script must protect a spare certificate from the native all-items hand-in: %+v", step)
 		}
 	})
@@ -385,4 +385,40 @@ func TestResidentHeroWaterStoneTitanRechecksSpareCertificate(t *testing.T) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world panics: %d", n)
 	}
+}
+
+func TestHeroMaterialAdvice(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "hero-storage", 5532, 31, 14)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		for _, id := range []int{2474, 2478} {
+			if !strings.Contains(w.heroMaterialAdvice(e, id), "缺少") {
+				t.Error("missing material")
+			}
+			first, second := w.newItem(game.Items[id]), w.newItem(game.Items[id])
+			e.inv[0] = first
+			if !strings.Contains(w.heroMaterialAdvice(e, id), "卸下") {
+				t.Error("equipment")
+			}
+			e.inv[0] = nil
+			e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = first, second
+			gold := e.char.Gold
+			got := w.heroMaterialAdvice(e, id)
+			t.Logf("item=%d %s", id, got)
+			if !strings.Contains(got, "不要丢弃") || strings.Contains(got, "寄存多余材料") != poolable(game.Items[id]) {
+				t.Errorf("advice %s", got)
+			}
+			if e.inv[data.EquipSlots] != first || e.inv[data.EquipSlots+1] != second || e.char.Gold != gold || e.char.Pool != "" {
+				t.Error("consultation mutated state")
+			}
+			e.char.Pool = poolString(slices.Repeat([]*Item{first}, itemPoolLimit(e)))
+			if !strings.Contains(w.heroMaterialAdvice(e, id), "暂停") {
+				t.Error("no room")
+			}
+			e.char.Pool = ""
+			e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = nil, nil
+		}
+	})
 }

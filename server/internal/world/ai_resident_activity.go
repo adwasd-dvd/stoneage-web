@@ -778,7 +778,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
 	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Phase == "submit" && step.Target.NPC == "poru/team02" && !w.singleHeroMaterial(e, 2478) {
-		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证"
+		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证" + w.heroMaterialAdvice(e, 2478)
 	}
 	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
 		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
@@ -791,7 +791,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
 			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
 		case !w.singleHeroMaterial(e, 2474):
-			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书"
+			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书" + w.heroMaterialAdvice(e, 2474)
 		}
 	}
 	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
@@ -1654,6 +1654,25 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 		r.activityWaypoint++
 	}
 	return points[r.activityWaypoint]
+}
+
+// Guidance only. Storage fees and consent remain with the normal shop.
+func (w *World) heroMaterialAdvice(e *entity, id int) string {
+	for _, it := range e.inv[:data.EquipSlots] {
+		if it != nil && it.ID == id {
+			return "。装备栏也会被收走，先卸下再清点，不要丢弃"
+		}
+	}
+	if w.countItem(e, id) == 0 {
+		return "。背包缺少材料，先核对寄存或补齐再继续"
+	}
+	if !poolable(w.game.Items[id]) {
+		return "。该材料无法寄放，暂停交付并保留多余材料，不要丢弃"
+	}
+	if len(parsePool(e.char.Pool)) >= itemPoolLimit(e) {
+		return "。寄放店已满，先暂停交付，保留多余材料，不要丢弃"
+	}
+	return "。请先到道具寄放店核对费用，寄存多余材料，背包只留一份再交。不能寄存就暂停，不要丢弃"
 }
 
 // The two native pet exchanges use bare DelItem, including equipment slots.

@@ -71,7 +71,7 @@ func waterStoneHelp(t *testing.T, choice string) {
 		select {
 		case raw := <-m.input:
 			var o actorObservation
-			if err := json.Unmarshal([]byte(raw), &o); err != nil || o.QuestKnowledge == nil || !strings.Contains(o.QuestKnowledge.Next, "只携带一份采石鉴定书") {
+			if err := json.Unmarshal([]byte(raw), &o); err != nil || o.QuestKnowledge == nil || !strings.Contains(o.QuestKnowledge.Next, "只携带一份采石鉴定书") || !strings.Contains(o.QuestKnowledge.Next, "不要丢弃") {
 				t.Fatalf("wrong review: %v %+v", err, o.QuestKnowledge)
 			}
 		case <-time.After(2 * time.Second):
