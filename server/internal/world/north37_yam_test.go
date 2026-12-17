@@ -8,7 +8,7 @@ import (
 )
 
 func TestNorth37YamRoad(t *testing.T) {
-	for _, name := range []string{"walk", "fly", "back", "return", "resident", "reload", "resident-flight"} {
+	for _, name := range []string{"walk", "fly", "back", "return", "resident", "reload", "resident-flight", "low-gold", "resident-reserve"} {
 		t.Run(name, func(t *testing.T) {
 			w, db, _ := setup(t)
 			gemLibrary(t, w)
@@ -20,7 +20,7 @@ func TestNorth37YamRoad(t *testing.T) {
 			w.Enter(c, &fakeClient{})
 			exChar(w, int(c.ID), func(e *entity) {
 				w := w
-				if name == "resident" || name == "reload" || name == "resident-flight" {
+				if name == "resident" || name == "reload" || name == "resident-flight" || name == "resident-reserve" {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
 						return
@@ -35,7 +35,7 @@ func TestNorth37YamRoad(t *testing.T) {
 					e.setEventDone(i)
 				}
 				ids := []int{2474, 2477, 13041, 13052, 13050, 2415, 2697}
-				if name == "fly" || name == "resident-flight" {
+				if name == "fly" || name == "resident-flight" || name == "low-gold" || name == "resident-reserve" {
 					ids = append(ids, 13070, 13072)
 				}
 				if f == 1400 {
@@ -49,7 +49,19 @@ func TestNorth37YamRoad(t *testing.T) {
 				for _, i := range ids {
 					w.addItem(e.inv, w.newItem(w.game.Items[i]))
 				}
+				preserve := name == "low-gold" || name == "resident-reserve"
+				if preserve {
+					e.char.Gold = 1999
+					if isResident(e) {
+						e.char.Gold = 2000
+					}
+				}
+				startGold := e.char.Gold
 				a := w.yamTripEntry(e)
+				if preserve && (a.GoldBudget != 0 || len(a.MaterialIDs) != 0) {
+					t.Error("spending reserved fare")
+					return
+				}
 				if a.Reason != "" {
 					t.Error(a.Reason)
 					return
@@ -70,7 +82,7 @@ func TestNorth37YamRoad(t *testing.T) {
 					runGemTest(t, w, e, 0)
 					return !t.Failed()
 				}
-				if isResident(e) {
+				if isResident(e) && !preserve {
 					gold := e.char.Gold
 					e.char.Gold = a.GoldBudget - 1
 					if _, v := w.residentYamTrip(e); v != 0 {
@@ -120,6 +132,9 @@ func TestNorth37YamRoad(t *testing.T) {
 				}
 				if name == "fly" || name == "resident-flight" {
 					want += 2000
+				}
+				if preserve {
+					want = startGold
 				}
 				if e.char.Gold != want || w.hasItem(e, 13061) {
 					t.Error("cost", e.char.Gold)
@@ -250,5 +265,132 @@ func TestNorth37YamConsent(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestNorth37YamPlayerResume(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "yamlogin", 10605, 40, 36)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, id, func(e *entity) {
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		for _, i := range []int{2474, 13070, 13072} {
+			w.addItem(e.inv, w.newItem(g.Items[i]))
+		}
+		if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: yamTripID, ConfirmItems: []int{13070}, GoldLimit: 2000, ConfirmGold: true}); task == nil {
+			t.Error(out)
+			return
+		}
+		runGemTest(t, w, e, 1400)
+		if w.hasItem(e, 13070) {
+			t.Error("flight not spent")
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("start")
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl = &fakeClient{}
+	w.Enter(saved, cl)
+	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != yamTripID {
+		t.Fatal("missing checkpoint")
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || len(e.assistTask.start.ConfirmItems) != 0 {
+			t.Error("spent ticket confirmed twice")
+			return
+		}
+		runGemTest(t, w, e, 0)
+		if e.char.Gold != 48000 || w.countItem(e, 13070) != 1 || w.countItem(e, 13072) != 1 {
+			t.Error("replacement")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestNorth37YamIslandReload(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		host, db, g := setup(t)
+		var now time.Time
+		for i := 0; i < 2; i++ {
+			w := New(g, db, host.log, 1)
+			defer close(w.saves)
+			defer w.Flush(8 * time.Second)
+			if i == 1 {
+				w.now = func() time.Time { return now }
+			}
+			if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			gemLibrary(t, w)
+			w.EnableAIResidentExpeditions()
+			p := w.aiActors.profiles[aiCompanionProfiles]
+			if i == 0 {
+				f, x, y := 10605, 40, 36
+				if back {
+					f, x, y = 1400, 69, 90
+				}
+				e := w.placeAIActor(p, f, x, y)
+				equipGemTraveller(t, w, e)
+				removeAntelopeFeather(e)
+				for _, event := range []int{4, 9, 10, 11, 12, 38} {
+					e.setEventDone(event)
+				}
+				w.addItem(e.inv, w.newItem(g.Items[2474]))
+				if back {
+					e.setEventDone(3)
+					e.setEventDone(5)
+					w.addItem(e.inv, w.newItem(g.Items[2448]))
+				}
+			} else {
+				w.startAIResident(p)
+			}
+			e := p.entity
+			if e == nil {
+				t.Fatal("no resident")
+			}
+			if i == 1 && (residentYamRoad(e) == nil || residentMarjuRoad(e) != nil) {
+				t.Fatal("missing or crossed route")
+			}
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(p.resident.intent)
+			if bid.Quest != yamTripID || !w.runResidentScoredAction(e, bid) {
+				t.Fatalf("bid %v at %d %d,%d %s %s", back, e.floor, e.x, e.y, bid.Quest, w.yamTripEntry(e).Reason)
+			}
+			if i == 0 {
+				runGemTest(t, w, e, 100)
+				now = p.resident.intent.Until.Add(time.Hour)
+				w.now = func() time.Time { return now }
+				if snap := w.aiActorSnapshot(e, e.char); snap.Intent != nil || snap.YamRoad == nil {
+					t.Fatal("expired road")
+				}
+				p.suspended = true
+				w.releaseResidentSharedAssist(p)
+				p.suspended = false
+				w.saveAIActor(e)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("save")
+				}
+			} else {
+				runGemTest(t, w, e, 0)
+				if residentYamRoad(e) != nil || back && (e.floor != 1000 || e.char.Gold != 50000) || !back && (e.floor != 1400 || e.char.Gold != 46000) {
+					t.Fatal("wrong finish")
+				}
+			}
+		}
 	}
 }

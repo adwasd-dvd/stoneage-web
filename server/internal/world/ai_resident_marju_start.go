@@ -10,18 +10,26 @@ import (
 // The walk outlasts the decision that started it. Only remember the exact
 // stop on the island, never an old purchase authorization or a task handle.
 func residentMarjuRoad(e *entity) *assistRoutePoint {
+	return residentRoadStop(e, marjuApproachID, e.aiActor.resident.marjuRoad)
+}
+
+func residentYamRoad(e *entity) *assistRoutePoint {
+	return residentRoadStop(e, yamTripID, e.aiActor.resident.yamRoad)
+}
+
+func residentRoadStop(e *entity, id string, saved *assistRoutePoint) *assistRoutePoint {
 	if e.floor != 100 {
 		return nil
 	}
 	r := e.aiActor.resident
 	at := assistRoutePoint{e.floor, e.x, e.y}
 	if run := r.sharedAssist; run != nil {
-		if run.id == marjuApproachID && run.entity == e && e.assistTask == run.task && run.task.result().State == assistTaskRunning {
+		if run.id == id && run.entity == e && e.assistTask == run.task && run.task.result().State == assistTaskRunning {
 			return &at
 		}
 		return nil
 	}
-	if r.marjuRoad != nil && *r.marjuRoad == at {
+	if saved != nil && *saved == at {
 		return &at
 	}
 	return nil

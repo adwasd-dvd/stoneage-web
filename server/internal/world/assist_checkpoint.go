@@ -68,6 +68,14 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.RouteHash = w.antelopeHash(e)
 		resume.Command.ConfirmItems = antelopeItems(task.gems.legs)
 		stepTitle = a.Steps[0]
+	case id == yamTripID:
+		a := w.yamTripEntry(e)
+		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.yamTripHash(e) || !slices.Equal(task.meng.remainingItems(), a.MaterialIDs) {
+			return nil
+		}
+		resume.RouteHash = task.meng.signature
+		resume.Command.ConfirmItems = task.meng.remainingItems()
+		stepTitle = a.Steps[0]
 	case id == mengID:
 		a := w.mengEntry(e)
 		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.mengHash(e) || !slices.Equal(task.meng.remainingItems(), a.MaterialIDs) {
@@ -424,6 +432,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || e.floor == 31706 || cp.Assist.RouteHash != w.antelopeHash(e) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认黄金羚羊委托与羽毛"})
+			return
+		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+	} else if cp.Program == yamTripID || cp.Assist.Command.ID == yamTripID {
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.yamTripHash(e) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认送斧行程和单人票"})
 			return
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)

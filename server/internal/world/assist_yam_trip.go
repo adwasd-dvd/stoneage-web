@@ -17,7 +17,7 @@ func (w *World) yamTripHash(e *entity) string {
 // North 37, 3846–4008. Keep the actual axe and letter exchanges in
 // yamPlan. These legs only reach the issuer or leave after the award.
 func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
-	a := proto.AssistScript{ID: yamTripID, Title: "矿坑换证后 · 去卡坦送斧", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从矿坑出发。备有霍特尔及卡坦单人票可直飞，否则出矿坑挑战愿藏过桥。缺送斧用票时在当地各买一张，每张 2000 石币。抵达后另选亚姆亚姆的斧头。", Steps: []string{"前往卡坦村", "备齐送斧的两张单人票"}}
+	a := proto.AssistScript{ID: yamTripID, Title: "矿坑换证后 · 去卡坦送斧", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从矿坑出发。备齐两村单人票且能补回用票时可直飞，否则步行过愿藏桥，遇守卫要战斗。缺送斧用票时在当地各买一张，每张 2000 石币。抵达后另选亚姆亚姆的斧头。", Steps: []string{"前往卡坦村", "备齐送斧的两张单人票"}}
 	fail := func(s string) (proto.AssistScript, *mengRun) { a.Reason = s; return a, nil }
 	back := e.eventDone(5)
 	if back {
@@ -96,10 +96,13 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 		add("arrive", "已带改良斧回萨村", 0, 0, 0, 0)
 	} else {
 		if f >= 10601 && f <= 10605 {
-			if hot && kat > 0 {
-				if !flight(13070, 1400, "卡坦单人羽毛") {
-					return fail(automaticWarpAdvice)
-				}
+			// Walking preserves the last Katan fare for the letter if a
+			// replacement would dip into the resident's reserve.
+			available := e.char.Gold
+			if isResident(e) {
+				available = w.residentDiscretionaryGold(e)
+			}
+			if hot && kat > 0 && (kat > 1 || available >= sotReturnPrice) && flight(13070, 1400, "卡坦单人羽毛") {
 				kat--
 			} else {
 				for _, p := range []classicWalkPoint{{11, 4, 10604}, {4, 3, 10603}, {7, 3, 10602}, {7, 41, 10601}, {28, 49, 100}} {
@@ -196,7 +199,7 @@ func (w *World) residentYamTrip(e *entity) (proto.AssistScript, float64) {
 	}
 	// On the shared island map only resume an actual Yam departure.
 	// A mining certificate alone does not make unrelated travel part of this trip.
-	if e.floor == 100 && residentSelectedBid(e.aiActor.resident.intent).Quest != yamTripID {
+	if e.floor == 100 && residentYamRoad(e) == nil {
 		return none, 0
 	}
 	r := e.aiActor.resident

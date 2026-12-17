@@ -4558,3 +4558,27 @@ test("Samugir Meng departure confirms both flights per village and the replaceme
   assert.deepEqual(sent[0].confirmItems, row.materialIDs);
   assert.equal(sent[0].goldLimit, 6000);
 });
+
+test("Yam approach confirms personal fare and exact replacement cost, and only trains on a signalled guard", t => {
+  const row = { id: "quest:yam-trip", title: "去卡坦送斧", category: "任务", native: true,
+    materials: ["卡坦单人羽毛"], materialIDs: [13070], goldBudget: 2000 };
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let buy = false;
+  const prompts = withConfirm(t, text => !text.includes("石币") || buy);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /卡坦单人羽毛/);
+  assert.match(prompts[1], /2000.*取消将不启动/);
+  buy = true;
+  assist.startNative(row);
+  assert.deepEqual(sent[0].confirmItems, [13070]);
+  assert.equal(sent[0].goldLimit, 2000);
+  assist.serverTask = { id: row.id, state: "running" };
+  const event = { event: true, assistTraining: true };
+  assert.equal(assist.battleOptions(event).train, true);
+  for (const change of [{ watch: true }, { pvp: true }, { assistTraining: false }]) {
+    assert.ok(!assist.battleOptions({ ...event, ...change }).train);
+  }
+});

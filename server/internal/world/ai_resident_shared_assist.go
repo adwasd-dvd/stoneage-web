@@ -527,6 +527,9 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		switch run.id {
 		case antelopeID:
 			run.admissionPause = antelopeFirstApproach(e)
+		case yamTripID:
+			p.resident.yamRoad = residentYamRoad(e)
+			run.admissionPause = true
 		case marjuApproachID:
 			p.resident.marjuRoad = residentMarjuRoad(e)
 			run.admissionPause = true
