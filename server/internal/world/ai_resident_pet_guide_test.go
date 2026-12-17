@@ -279,3 +279,17 @@ func TestMarefiaFollowupSubject(t *testing.T) {
 		t.Fatal("unrelated reply")
 	}
 }
+
+func TestMarefiaAcquisitionAndQuestLimits(t *testing.T) {
+	for _, q := range []string{"祖母领宠？", "玛蕾菲雅", "不做任务怎么再拿MM"} {
+		hits := (&AIActorBrain{}).QueryGuide(q)
+		if len(hits) == 0 {
+			t.Fatal(q)
+		}
+		for _, fact := range []string{"免任务再拿一只玛蕾菲雅：可以", "有宠物包并留一个宠位", "24800", "24818", "普通1级宠", "开包不补任务进度", "一代找祖母不能重领", "二代水晶柱每轮限领一次", "宠物转生不重置"} {
+			if !strings.Contains(hits[0].Excerpt, fact) {
+				t.Errorf("%s missing %s", q, fact)
+			}
+		}
+	}
+}
