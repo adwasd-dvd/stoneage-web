@@ -46,6 +46,8 @@ const wait = (n, sent) => ({routing:{shared_budget_waits:n, shared_budget_sent:s
 const fill = {...preview, guide:{requested:1, advanced:0, fill:1}};
 const retry = {...done, guide:{...done.guide, retry:1, executed:1}};
 const checks = {...idle, requested:3, valid:2, guide:{requested:3, advanced:0, keep:1, check:1}};
+const skips = {already_asked:0, disabled:0, ledger:0, cooldown:0, expired:0,
+  unsupported:0, provider:0, planning:0, busy:0, shared_budget:0, actor_budget:0};
 const offered = {requested:1, keep:0, check:0, retry:1};
 const diagnosis = {requested:2, keep:1, check:1, retry:0};
 const both = {with_retry:offered, without_retry:diagnosis};
@@ -124,10 +126,28 @@ console.log(JSON.stringify([
     // The only selected action cannot belong to the non-guide requests.
     line({...preview, requested:2, guide:{requested:1, advanced:0, keep:1}}, done),
   ]),
+  scriptHelpCards([
+    line(idle, idle, {shared_assist_skips:{...skips, cooldown:2, call_limit:1},
+      interpreter_skips:{...skips, expired:3, busy:1}}),
+    line(idle, idle, {shared_assist_skips:{...skips, cooldown:1, ledger:2}}),
+    line(idle, idle, {shared_assist_skips:{...skips, disabled:true, cooldown:8},
+      interpreter_skips:{...skips, planning:-1}}),
+    line(idle, idle, {shared_assist_skips:{cooldown:9},
+      interpreter_skips:{...skips, busy:1.5}}),
+    line(idle, idle, {shared_assist_skips:{...skips, call_limit:null}}),
+    line(idle, null, {shared_assist_skips:{...skips, ledger:9}}),
+  ]),
 ]));
 """
-        (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+        (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("共享辅助（2/6 线）其他跳过（台账不可用 2，冷却中 3）", skipped)
+        self.assertIn("共享辅助（1/6 线）达到求助次数上限 1 次", skipped)
+        self.assertIn("解释器（1/6 线）其他跳过（脚本过期 3，决策队列已满 1）", skipped)
+        self.assertIn("已报线路未发起", skipped)
+        self.assertNotIn("引擎执行", skipped)
+        self.assertNotIn("其他跳过", person + waiting)
+        self.assertNotIn("求助次数上限", person + waiting)
         self.assertIn("解释器求助前（2/7 线）自动重试 3 次，缺物交回 1 次，检查求助条件 2 次", routed)
         self.assertIn("共享辅助求助前（2/7 线）等开门 1 次，暂停等待 2 次，未分类交回 3 次，检查求助条件 5 次", routed)
         self.assertIn("同一暂停可先等待再检查", routed)

@@ -309,10 +309,25 @@ function scriptHelpCards(lines) {
     ).map(({routing: r}) => ({waits: r.shared_budget_waits, sent: r.shared_budget_sent ?? 0}));
     if (waits.length) parts.push("共享辅助" + coverage(waits) + "等额度 " + sum(waits, "waits") +
       " 次，等待后发出 " + sum(waits, "sent") + " 次");
+    const reasons = [
+      ["already_asked", "已求助"], ["disabled", "规划未启用"], ["ledger", "台账不可用"],
+      ["cooldown", "冷却中"], ["expired", "脚本过期"], ["unsupported", "不支持求助"],
+      ["provider", "模型服务不可用"], ["planning", "正在规划"], ["busy", "决策队列已满"],
+    ];
     for (const [key, label] of [["shared_assist_skips", "共享辅助"], ["interpreter_skips", "解释器"]]) {
       const skips = reports.map(h => h[key]).filter(s => count(s?.shared_budget) && count(s.actor_budget));
       if (skips.length) parts.push(label + coverage(skips) + "额度跳过（共享 " +
         sum(skips, "shared_budget") + "，个人 " + sum(skips, "actor_budget") + "）");
+      // The original reasons include explicit zeros. Newer call_limit
+      // omits zero, so only count lines that actually reported it.
+      const details = skips.filter(s => reasons.every(([field]) => count(s[field])) &&
+        (s.call_limit === undefined || count(s.call_limit)));
+      const active = reasons.filter(([field]) => details.some(s => s[field] > 0));
+      if (active.length) parts.push(label + coverage(details) + "其他跳过（" +
+        active.map(([field, name]) => name + " " + sum(details, field)).join("，") + "）");
+      const limited = details.filter(s => s.call_limit > 0);
+      if (limited.length) parts.push(label + coverage(limited) + "达到求助次数上限 " +
+        sum(limited, "call_limit") + " 次");
     }
     return routing + (parts.length ? parts.join("。") + "。等待和跳过不计为求助失败。" : "");
   }
