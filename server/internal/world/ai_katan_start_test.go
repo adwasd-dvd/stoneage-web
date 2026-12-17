@@ -14,6 +14,12 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
+	testKatanFishStart(t, false)
+}
+
+func TestKatanSamAfterFirstCatch(t *testing.T) { testKatanFishStart(t, true) }
+
+func testKatanFishStart(t *testing.T, pair bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -72,10 +78,35 @@ func TestKatanFishStart(t *testing.T) {
 						purchased = true
 					}
 				}
-				finished = hunt != nil && e.fight == nil && (hunt.huntCaught || a.resident.script != hunt)
+				finished = hunt != nil && e.fight == nil && (hunt.huntCaught && !pair || a.resident.script != hunt)
 			})
 			if finished {
 				break
+			}
+		}
+		var sam *residentScriptRun
+		if pair && finished {
+			w.Do(func() {
+				// Isolate the second walk from transfer, cooldown and bid selection.
+				if !hunt.huntCaught {
+					return
+				}
+				w.warpTo(e, 1000, 92, 99)
+				a.resident.nextScriptTrial = time.Time{}
+				a.resident.returning = false
+				if a.resident.script != nil || !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: airlineFishSam}) {
+					t.Errorf("cannot start Sam: active=%v", a.resident.script != nil)
+					return
+				}
+				sam = a.resident.script
+			})
+			for i := 0; sam != nil && i < 4000; i++ {
+				time.Sleep(300 * time.Millisecond)
+				stop := false
+				w.Do(func() { stop = e.fight == nil && (sam.huntCaught || a.resident.script != sam) })
+				if stop {
+					break
+				}
 			}
 		}
 		cancel()
@@ -86,6 +117,16 @@ func TestKatanFishStart(t *testing.T) {
 		if w.Panics() != 0 || !purchased || !finished || !hunt.huntCaught || hunt.huntAttempts < 1 {
 			t.Fatalf("floor=%d goal=%s intent=%s gold=%d purchased=%v hunt=%v finished=%v panics=%d", e.floor, a.goal, a.resident.intent.Goal, e.char.Gold, purchased, hunt != nil, finished, w.Panics())
 		}
+		if pair {
+			if sam == nil || sam.entryID != airlineFishSam {
+				t.Fatal("missing Sam run")
+			}
+			t.Logf("Sam elapsed=%v floor=%d travel=%d battles=%d sightings=%d attempts=%d caught=%t", w.now().Sub(sam.entryAt), e.floor, sam.huntTravelBattles, sam.huntBattles, sam.huntSightings, sam.huntAttempts, sam.huntCaught)
+			if !sam.huntCaught || sam.huntAttempts < 1 || sam.huntBattles < 1 || e.fight != nil || e.floor != 10201 {
+				t.Logf("pos=%d,%d pc=%d duration=%v elapsed=%v active=%t", e.x, e.y, sam.pc, sam.expires.Sub(sam.entryAt), w.now().Sub(sam.entryAt), a.resident.script == sam)
+				t.Fatal("second catch incomplete")
+			}
+		}
 		next := New(g, db, slog.Default(), 1)
 		defer close(next.fam.saves)
 		defer close(next.saves)
@@ -95,14 +136,24 @@ func TestKatanFishStart(t *testing.T) {
 		}
 		p := next.aiActors.profiles[aiCompanionProfiles]
 		e = next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
-		if e == nil || !e.eventNow(35) || next.hasItem(e, 2607) || e.pets.freeCount() != PetSlots-1 {
+		want := []int{224}
+		if pair {
+			want = append(want, 223)
+		}
+		if e == nil || !e.eventNow(35) || next.hasItem(e, 2607) || e.pets.freeCount() != PetSlots-len(want) {
 			t.Fatal("invalid stage after reload")
 		}
-		for _, fish := range e.pets.Pets {
-			if fish != nil && fish.TempNo == 224 && fish.KatanCatch && fish.Owner == e.char.ID {
-				return
+		for _, temp := range want {
+			found := false
+			for _, fish := range e.pets.Pets {
+				if fish != nil && fish.TempNo == temp && fish.KatanCatch && fish.Owner == e.char.ID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("missing marked fish %d after reload", temp)
 			}
 		}
-		t.Fatal("missing marked 邦恩吉 after reload")
 	})
 }
