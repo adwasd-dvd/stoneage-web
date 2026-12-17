@@ -2,7 +2,9 @@ package world
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"path/filepath"
+	"sa/server/internal/battle"
 	"slices"
 	"strings"
 
@@ -30,7 +32,7 @@ type materialReference struct {
 }
 
 // Check the native encounter at the exact tile, including area priority.
-// Omit conditional groups and items from other enemies in the same zone.
+// Use the same selection rules as the server, including random replacements.
 func materialAt(g *data.Game, id int, t arrivalTarget) (materialSource, bool) {
 	if g == nil || g.Battle == nil || id <= 0 || g.Items[id] == nil || g.Items[id].Name == "" {
 		return materialSource{}, false
@@ -40,23 +42,14 @@ func materialAt(g *data.Game, id int, t arrivalTarget) (materialSource, bool) {
 	if f == nil || !g.Tiles.Walkable(f, t.x, t.y) || a == nil || a.ProbMax <= 0 {
 		return materialSource{}, false
 	}
-	for i, gid := range a.Groups {
-		group := g.Battle.Groups[gid]
-		if group == nil || a.GroupProbs[i] <= 0 || group.AppearItem > 0 || group.HideItem > 0 {
-			continue
-		}
-		for j, eid := range group.Enemies {
-			foe := g.Battle.Enemies[eid]
-			if foe == nil || group.Probs[j] <= 0 {
-				continue
-			}
-			temp := g.Battle.Temps[foe.TempNo]
-			if temp == nil || temp.Name == "" {
-				continue
-			}
-			for k, drop := range foe.Items {
-				if drop == id && foe.ItemProbs[k] > 0 {
-					return materialSource{ID: id, Name: g.Items[id].Name, Enemy: temp.Name, Map: f.Name, Floor: f.ID, X: t.x, Y: t.y}, true
+	// A recorded positive draw is evidence for the default encounter
+	// state only. Do not infer a drop from an unselectable group slot.
+	rng := rand.New(rand.NewPCG(763, uint64(a.Index)))
+	for range 512 {
+		for _, spawn := range battle.PickEnemies(g.Battle, a, rng, battle.EncounterCharacter{}) {
+			for k, drop := range spawn.Enemy.Items {
+				if drop == id && spawn.Enemy.ItemProbs[k] > 0 && spawn.Temp.Name != "" {
+					return materialSource{ID: id, Name: g.Items[id].Name, Enemy: spawn.Temp.Name, Map: f.Name, Floor: f.ID, X: t.x, Y: t.y}, true
 				}
 			}
 		}
@@ -124,7 +117,7 @@ func (b *AIActorBrain) materialAnswer(question string) []residentGuideExcerpt {
 	var notes []residentGuideExcerpt
 	for _, id := range ids {
 		s := b.materialGuide[id]
-		notes = append(notes, residentGuideExcerpt{Title: s.Name + " · 素材来源", Text: fmt.Sprintf("%s（地图 %d，坐标 %d，%d）可遇到%s，有机会掉落%s（道具 %d）。出发前先查寄存和背包空位。", s.Map, s.Floor, s.X, s.Y, s.Enemy, s.Name, id)})
+		notes = append(notes, residentGuideExcerpt{Title: s.Name + " · 素材来源", Text: fmt.Sprintf("%s（地图 %d，坐标 %d，%d）通常可遇到%s，有机会掉落%s（道具 %d）。任务状态可能改变遇敌，出发前先查寄存和背包空位。", s.Map, s.Floor, s.X, s.Y, s.Enemy, s.Name, id)})
 	}
 	return notes
 }
@@ -149,14 +142,15 @@ func (w *World) materialForGap(e *entity, b *residentWorkBlock) *materialReferen
 
 // The offline guide also accepts partial data packs. Only load battle
 // and map data when the question names a material with a known source.
-func (b *AIActorBrain) LoadMaterialQuestion(root, question string) {
+func (b *AIActorBrain) LoadMaterialQuestion(root, pack, question string) bool {
+	b.materialGuide = nil
 	name := materialQuestion(question)
 	if name == "" {
-		return
+		return false
 	}
 	items, err := data.LoadItems(root)
 	if err != nil {
-		return
+		return false
 	}
 	for id, d := range items {
 		if d == nil || d.Name != name {
@@ -174,19 +168,40 @@ func (b *AIActorBrain) LoadMaterialQuestion(root, question string) {
 				continue
 			}
 		}
+		if pack != "" {
+			g, err := data.Load(root)
+			if err != nil || g.ApplyFishingArea(pack) != nil {
+				return false
+			}
+			if _, err = g.RestoreHighLevelLoot(pack); err != nil {
+				return false
+			}
+			if _, err = g.RestoreVerifiedCaptureAreas(pack); err != nil {
+				return false
+			}
+			if _, err = g.RestoreQuestChainSources(pack); err != nil {
+				return false
+			}
+			g.ApplyTrainingEconomy()
+			b.LoadMaterialGuide(g)
+			return len(b.materialAnswer(question)) > 0
+		}
 		battle, err := data.LoadBattle(root)
 		if err != nil {
-			return
+			return false
 		}
 		floors, _, err := data.LoadFloors(filepath.Join(root, "map"))
 		if err != nil {
-			return
+			return false
 		}
 		tiles, err := data.LoadMapSet(filepath.Join(root, "map", "mapset.txt"))
 		if err != nil {
-			return
+			return false
 		}
-		b.LoadMaterialGuide(&data.Game{Items: items, Battle: battle, Floors: floors, Tiles: tiles})
-		return
+		g := &data.Game{Items: items, Battle: battle, Floors: floors, Tiles: tiles}
+		g.ApplyTrainingEconomy()
+		b.LoadMaterialGuide(g)
+		return len(b.materialAnswer(question)) > 0
 	}
+	return false
 }

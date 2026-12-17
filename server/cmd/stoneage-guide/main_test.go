@@ -341,3 +341,20 @@ func TestGuideMaterialQuestion(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestGuideRestoredMaterial(t *testing.T) {
+	root, ref := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if root == "" || ref == "" {
+		t.Skip("requires source and reference packs")
+	}
+	env := func(k string) string {
+		return map[string]string{"STONEAGE_GUIDE_DATA": root, "STONEAGE_GUIDE_REFERENCE": ref}[k]
+	}
+	var out bytes.Buffer
+	if err := query([]string{"--answer", "哪里打麻黄藻"}, env, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "道具 1571") {
+		t.Fatal(out.String())
+	}
+}

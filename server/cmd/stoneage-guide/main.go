@@ -97,8 +97,8 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 	}
 	var brain world.AIActorBrain
 	if root := getenv("STONEAGE_GUIDE_DATA"); root != "" {
-		brain.LoadMaterialQuestion(root, question)
-		if brain.LoadMarefiaGuide(data.LoadPetTalk(filepath.Join(root, "npc"))) == 0 {
+		material := brain.LoadMaterialQuestion(root, getenv("STONEAGE_GUIDE_REFERENCE"), question)
+		if !material && brain.LoadMarefiaGuide(data.LoadPetTalk(filepath.Join(root, "npc"))) == 0 {
 			return fmt.Errorf("STONEAGE_GUIDE_DATA 中没有 MM 解限资料")
 		}
 	}
