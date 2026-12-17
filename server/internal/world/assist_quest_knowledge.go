@@ -97,10 +97,14 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 }
 
 // Imported multi-command scripts have no activityID. Only bind reviewed
-// quest entries, never a title, destination or a transient called script.
+// quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
 	switch id {
+	case "assa-2a151398db0c", "assa-16f84ffaed51":
+		return caveCampaignID
+	case "assa-b56fcaf57f55": // Wind harp, events 41 and 42
+		return "genou-cave"
 	case "assa-32f1609ed750":
 		return darkChainID
 	case "assa-114cadd8aeaf":
@@ -120,7 +124,40 @@ func (run *residentScriptRun) questGuideID() string {
 	if darkKnowledgeID(run.entryID) {
 		return run.entryID
 	}
-	return importedQuestGuide(run.entryID)
+	id := importedQuestGuide(run.entryID)
+	if id != caveCampaignID {
+		return id
+	}
+	// A legacy campaign can enter a different cave than the native planner
+	// would pick. Keep its innermost reviewed stage across transport calls.
+	if guide := campaignFrameGuide(run.script); guide != "" {
+		return guide
+	}
+	for i := len(run.stack) - 1; i >= 0; i-- {
+		if guide := campaignFrameGuide(run.stack[i].script); guide != "" {
+			return guide
+		}
+	}
+	return id
+}
+
+func campaignFrameGuide(p *activities.Script) string {
+	if p == nil {
+		return ""
+	}
+	switch p.ID {
+	case "assa-1c76024fa10f":
+		return "genou-cave"
+	case "assa-07330a6304a9":
+		return "ruri-cave"
+	case "assa-fb7fb4b839f0":
+		return "shinku-cave"
+	}
+	switch id := importedQuestGuide(p.ID); id {
+	case "genou-cave", "ruri-cave", "shinku-cave", "hekisei-cave":
+		return id
+	}
+	return ""
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
