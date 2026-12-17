@@ -968,6 +968,85 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 	}
 }
 
+func prepareTigerTraining(w *World, e *entity) {
+	e.char.Sprite, e.char.Level, e.char.Gold = 100015, 60, 1000
+	e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
+	spare := w.petAt(e, 1)
+	spare.Level = 50
+	spare.HP = w.petMaxHP(spare)
+}
+
+// Follow the reef training cursor from the cave landing, keeping the normal
+// opportunity cooldown. Suppress random battles to isolate the route itself.
+func TestResidentTigerReefWalk(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		p, e := readyCaptureResident(t, w, true)
+		spot, _, ok := w.playerCaptureDestination("capture:192")
+		route := residentNativeRouteByID("jaruga-namida-reef-training")
+		if !ok || spot.area != 147 || route == nil {
+			t.Error("missing tiger or reef route")
+			return
+		}
+		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
+			return s.Action == activities.RouteWarp && s.To == spot.floor
+		})
+		if i < 0 {
+			t.Error("no cave exit")
+			return
+		}
+		exit := route.Steps[i]
+		warp, ok := game.WarpAt(exit.Floor, exit.At[0], exit.At[1])
+		if !ok || warp.ToFloor != spot.floor {
+			t.Error("incorrect cave exit")
+			return
+		}
+		w.warpTo(e, spot.floor, warp.ToX, warp.ToY)
+		prepareTigerTraining(w, e)
+		w.Rules.EncounterRate, e.noenemy = 1, 1
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		r := p.resident
+		r.intent = residentIntent{Goal: "train", Until: now.Add(4 * time.Minute)}
+		w.startResidentNativeRoute(e, route, i+1)
+		area := game.Battle.AreaAt(spot.floor, spot.x, spot.y)
+		if area == nil || area.Index != spot.area || e.x != warp.ToX || e.y != warp.ToY {
+			t.Error("missing tiger area or incorrect landing")
+			return
+		}
+		nearest, checks := 10000, 0
+		for tick := 0; tick < 2000 && e.floor == spot.floor; tick++ {
+			// Dynamic offers can target the near edge, not just the fixed
+			// destination. Bound the distance to every tile in the rectangle.
+			dx := abs(e.x - clamp(e.x, area.X1, area.X2))
+			dy := abs(e.y - clamp(e.y, area.Y1, area.Y2))
+			nearest = min(nearest, max(dx, dy))
+			prev := r.nextCaptureOpportunity
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+			if r.nextCaptureOpportunity.After(prev) {
+				checks++
+			}
+			if r.nativeRouteID != route.ID || r.nativeRouteFailures != 0 || r.nativeRouteCaptureStop || r.script != nil || e.fight != nil {
+				t.Errorf("diverted step=%d at (%d,%d) checks=%d nearest=%d goal=%s", r.nativeRouteStep, e.x, e.y, checks, nearest, p.goal)
+				return
+			}
+		}
+		t.Logf("reef floor=%d step=%d checks=%d nearest=%d goal=%s", e.floor, r.nativeRouteStep, checks, nearest, p.goal)
+		if nearest <= 24 {
+			t.Error("entered the 24-tile detour range of the tiger area")
+		}
+		if e.floor != 817 || checks < 2 {
+			t.Error("incomplete reef approach")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during reef walk")
+	}
+}
+
 // Start off the ordinary Namida path, at or near the tiger anchor. Exercise the
 // opportunity and handback separately from reaching this area naturally.
 func TestResidentTigerRouteStop(t *testing.T) {
@@ -1043,12 +1122,7 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 			window = 2 * time.Minute
 		}
 		w.warpTo(e, spot.floor, x0, y0)
-		e.char.Sprite, e.char.Level = 100015, 60
-		e.char.Gold = 1000
-		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
-		spare := w.petAt(e, 1)
-		spare.Level = 50
-		spare.HP = w.petMaxHP(spare)
+		prepareTigerTraining(w, e)
 		if finish == "edge" {
 			w.Rules.EncounterRate = 1
 			e.noenemy = 0
