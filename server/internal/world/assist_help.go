@@ -350,6 +350,8 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			w.offerPathRetry(e, task.goal, &p)
 			if p.PathReachableNow && p.plainWalk {
 				p.PathRecheck = plainWalkRecheck
+			} else if p.PathReachableNow && w.sadonApproachConfirmed(e, task, p) {
+				p.PathRecheck = sadonApproachRecheck
 			}
 		}
 	}
@@ -613,6 +615,8 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
 				if q.plan.plainWalk {
 					detail = q.plan.walkCheckDetail()
+				} else if q.plan.PathRecheck == sadonApproachRecheck {
+					detail = "已找到走近老人萨顿的路线，请核对接取条件后继续。"
 				} else if q.plan.PathReachableNow {
 					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
 				}

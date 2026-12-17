@@ -89,3 +89,18 @@ func (w *World) sadonKnowledge(e *entity, a proto.AssistScript, p sadonPhase) *q
 	}
 	return k
 }
+
+const sadonApproachRecheck = "暂停前寻路失败。暂停后已核实老人萨顿在原坐标，接取条件满足，已重新找到到他身旁的路。这是同地图步行，不涉及过图。retry 只恢复走近萨顿的原步骤，到达后仍由引擎复核接取条件。"
+
+func (w *World) sadonApproachConfirmed(e *entity, t *playerAssistTask, p assistHelpPlan) bool {
+	k := p.QuestKnowledge
+	if t.start.ID != sadonID || t.sadon != sadonBegin || k == nil || k.Phase != "accept" || e.fight != nil || t.sadonBattle {
+		return false
+	}
+	n := w.sadonNPC(0)
+	if n == nil || n.floor != e.floor || t.route.NPC != sadonPeople[0].file || t.route.Action != "exchange" || t.route.To != 0 || t.route.At[0] != n.x || t.route.At[1] != n.y {
+		return false
+	}
+	goal := aiWaypoint{x: n.x, y: n.y, radius: 1}
+	return t.goal == goal && !goal.reached(e.x, e.y) && p.Checkpoint == w.assistHelpCheckpoint(e, t)
+}
