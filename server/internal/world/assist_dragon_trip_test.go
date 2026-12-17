@@ -13,7 +13,12 @@ import (
 
 func dragonEnd(t *testing.T, w *World, e *entity, d *dragonReward) {
 	t.Helper()
-	if !e.eventDone(17) || w.countItem(e, d.item) != 1 || e.char.Gold != 50000 {
+	dragonSettlement(t, w, e, d, 50000)
+}
+
+func dragonSettlement(t *testing.T, w *World, e *entity, d *dragonReward, gold int) {
+	t.Helper()
+	if !e.eventDone(17) || w.countItem(e, d.item) != 1 || e.char.Gold != gold {
 		t.Errorf("end %d %s gold %d", e.floor, d.name, e.char.Gold)
 	}
 	for _, id := range dragonInputs {
