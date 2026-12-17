@@ -681,6 +681,7 @@ class DashboardTest(unittest.TestCase):
             dict(event, kind="stall"),
             dict(event, Aid="joined", aid="funded"),
             dict(event, aidClosed=False, AidClosed=True),
+            dict(Kind="supplies", Until=200, **{"\ufb02oorName": "private-ligature"}),
         ]
         with TemporaryDirectory() as directory:
             path = Path(directory) / "forum.db"
@@ -694,8 +695,8 @@ class DashboardTest(unittest.TestCase):
         self.assertNotIn("private-", json.dumps(forum))
         self.assertNotIn("12345", json.dumps(forum))
         posts = next(b["posts"] for b in forum["boards"] if b["id"] == "help")
-        self.assertEqual({p["id"]: p["aidStatus"] for p in posts}, {1: "求助已结束", 2: "已收到支援"})
-        self.assertTrue(all("渔村" in p["title"] for p in posts))
+        self.assertEqual({p["id"]: p["aidStatus"] for p in posts}, {1: "求助已结束", 2: "已收到支援", 6: "等待支援"})
+        self.assertTrue(all("渔村" in p["title"] for p in posts if p["id"] != 6))
 
     def test_resident_forum_experience_requires_valid_conditions(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,

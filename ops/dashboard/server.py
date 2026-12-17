@@ -1134,7 +1134,8 @@ def bbs_supply_event(event):
     supply = {}
     for key, value in pairs:
         name = names.get(key.casefold())
-        if name is None:
+        # Go folds one rune at a time, never a ligature into two letters.
+        if name is None or len(key) != len(name):
             continue
         if name in supply:
             raise ValueError("ambiguous supply request")
