@@ -490,7 +490,17 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
-		if *travel != q.fact.TravelQuote || (q.fact.featherHistory != (featherHistory{}) && w.featherHistoryFor(e, line) != q.fact.featherHistory) {
+		if *travel != q.fact.TravelQuote {
+			return false
+		}
+		// An empty local history is also a snapshot. A trip from another
+		// floor could not see this counter's lessons when it was quoted.
+		if q.run == nil || q.originFloor == e.floor {
+			_, _, history := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
+			if history != q.fact.featherHistory {
+				return false
+			}
+		} else if q.fact.featherHistory != (featherHistory{}) {
 			return false
 		}
 	} else if q.fact.TravelQuote != (TravelFact{}) {

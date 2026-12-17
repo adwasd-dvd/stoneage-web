@@ -684,21 +684,22 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					lesson.spec = original
 					block.checkpoint = saved
 					line = q.remedy.supplyLine()
-					line.ledgerOrder = &q
 					// Model the registered trial while checking the counter, then
 					// restore the pre-dispatch state for the real planner call.
-					checkout := func() bool {
+					checkout := func(q residentLedgerSupplyQuote) bool {
+						line.ledgerOrder = &q
 						bank := q.attempt.bank
 						prior := bank.supply
 						bank.supply = q.attempt
 						defer func() { bank.supply = prior }()
 						return w.validLedgerCheckout(b, line)
 					}
-					if !checkout() {
+					if !checkout(q) {
 						t.Fatal("valid interrupted order rejected")
 					}
 					lesson.spec.X++
-					if w.ledgerSupplyQuote(b, block, true).fact.featherHistory != (featherHistory{}) {
+					empty := w.ledgerSupplyQuote(b, block, true)
+					if empty.fact.featherHistory != (featherHistory{}) || !checkout(empty) {
 						t.Fatal("unrelated shop cited")
 					}
 					lesson.spec.X--
@@ -707,10 +708,16 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					if conflict.FeatherPriceConflict == "" || conflict.PriorFeatherFlight != "" || conflict.Gold != q.fact.Gold || conflict.PriorStep != q.fact.PriorStep {
 						t.Fatal("price disagreement changed the current quote or forum evidence")
 					}
+					if checkout(empty) {
+						t.Error("first conflicting fare did not invalidate the old order")
+					}
 					lesson.spec.Price--
 					verified := lesson.verified
 					lesson.verified = w.now().Add(-experienceScriptLifetime)
-					if checkout() {
+					if checkout(empty) {
+						t.Error("first unverified flight did not invalidate the old order")
+					}
+					if checkout(q) {
 						t.Fatal("expired interrupted evidence accepted at checkout")
 					}
 					expired := w.ledgerSupplyQuote(b, block, true).fact
