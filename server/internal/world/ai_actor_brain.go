@@ -211,6 +211,24 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	if brain == nil || p.planning || w.now().Before(p.nextPlan) {
 		return false
 	}
+	activityReview := strings.HasPrefix(reason, "任务排查｜")
+	var ticket *activityReviewTicket
+	if r := p.resident; activityReview && r != nil {
+		// Interpreter failures share the prefix, but survive script exit and
+		// have no native ticket. Only revalidate the matching native episode.
+		if a := r.activityReview; a != nil && a.label == reason {
+			if a.sent || !w.reviewStillCurrent(e, a) {
+				if r.review == reason {
+					r.review = ""
+				}
+				if !a.sent {
+					r.activityReview = nil
+				}
+				return false
+			}
+			ticket = a
+		}
+	}
 	select {
 	case brain.decisions <- struct{}{}:
 	default:
@@ -281,14 +299,12 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		input.Options = []string{"train", "explore", "rest"}
 	}
 	instructions := AIActorPlanPrompt
-	activityReview := strings.HasPrefix(reason, "任务排查｜")
-	var ticket *activityReviewTicket
-	if activityReview && p.resident != nil {
-		if a := p.resident.activityReview; a != nil && !a.sent && a.label == reason {
-			ticket = a
-			a.sent = true
-			w.aiActors.activityReviews.Requested++
-		}
+	if ticket != nil {
+		ticket.sent = true
+		w.aiActors.activityReviews.Requested++
+		// Reviews may originate outside an interpreter run. Never substitute
+		// an unrelated ledger objective for the blocked activity.
+		input.QuestKnowledge = w.questKnowledgeFor(e, ticket.guideID())
 	}
 	if stall.count > 0 {
 		input.Stall = w.residentStallFacts(e, stall)
