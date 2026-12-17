@@ -20,7 +20,15 @@ const (
 	rexSwap
 	rexDuel
 	rexFinish
+	// Never persisted. Keep the existing checkpoint step numbers stable.
+	rexFlight
 )
+
+const rexFeather = 13067
+
+func (w *World) rexFlightSlot(e *entity) (int, string) {
+	return w.singleQuestFlightSlot(e, rexFeather, 5106, "0 5106 20 36", "达那", "，或自行前往达那村")
+}
 
 var rexSteps = [...]string{"", "向帖尼姆接委托", "找巴巴洛领采矿证", "三层遇敌取得阿斯玛鲁矿石", "回五层换参加证", "挑战矿工巴卡斯", "把权利书交给帖尼姆换入场证"}
 
@@ -36,7 +44,8 @@ func (w *World) rexProgress(e *entity) (rexPhase, string) {
 	if e.char.Level < 30 {
 		return 0, "请达到 30 级"
 	}
-	if e.floor != 5106 && e.floor != 5100 && e.floor != 300 && (e.floor < 31801 || e.floor > 31805) {
+	fromGaruna := e.floor == 31205 && hasGarunaProduct(e) && !e.eventNow(27)
+	if !fromGaruna && e.floor != 5106 && e.floor != 5100 && e.floor != 300 && (e.floor < 31801 || e.floor > 31805) {
 		return 0, "请先前往达那村或阿斯玛鲁矿山"
 	}
 	permit, ore, ticket, deed := w.countItem(e, 2536), w.countItem(e, 2534), w.countItem(e, 2535), w.countItem(e, 2533)
@@ -73,6 +82,12 @@ func (w *World) rexProgress(e *entity) (rexPhase, string) {
 	if w.freeBagSlots(e) < slots {
 		return 0, fmt.Sprintf("请预留 %d 格背包", slots)
 	}
+	if fromGaruna {
+		if _, why := w.rexFlightSlot(e); why != "" {
+			return 0, why
+		}
+		return rexFlight, ""
+	}
 	return p, ""
 }
 
@@ -82,6 +97,14 @@ func (w *World) rexEntry(e *entity) (proto.AssistScript, rexPhase) {
 	if why != "" {
 		return a, 0
 	}
+	remaining := p
+	if p == rexFlight {
+		a.MaterialIDs = []int{rexFeather}
+		a.Materials = []string{"达那村单人羽毛 1 张"}
+		a.Steps = append([]string{"用单人羽毛飞往达那村，保留贝壳和卡鲁娜矿石"}, a.Steps...)
+		a.Purpose = "从卡鲁娜矿坑飞往达那村。" + a.Purpose
+		remaining = rexAccept
+	}
 	for _, m := range []struct {
 		until rexPhase
 		id    int
@@ -90,7 +113,7 @@ func (w *World) rexEntry(e *entity) (proto.AssistScript, rexPhase) {
 		if m.id == 2536 && p == rexSwap && !w.hasItem(e, 2536) {
 			continue
 		}
-		if p <= m.until {
+		if remaining <= m.until {
 			a.MaterialIDs = append(a.MaterialIDs, m.id)
 			a.Materials = append(a.Materials, m.name)
 		}
@@ -99,7 +122,7 @@ func (w *World) rexEntry(e *entity) (proto.AssistScript, rexPhase) {
 }
 
 func (w *World) residentRex(e *entity) (proto.AssistScript, float64) {
-	nearby := e.floor == 5106 || e.floor == 5100 || e.floor >= 31801 && e.floor <= 31805
+	nearby := e.floor == 31205 && hasGarunaProduct(e) || e.floor == 5106 || e.floor == 5100 || e.floor >= 31801 && e.floor <= 31805
 	if !nearby && !(e.floor == 300 && e.eventNow(27)) || e.char.Level < 65 || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
@@ -108,7 +131,7 @@ func (w *World) residentRex(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" || r.lastScript == rexID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: rexID}) {
 		return a, 0
 	}
-	if p == rexAccept {
+	if p == rexAccept || p == rexFlight {
 		return a, 4.5
 	}
 	return a, 5.5
@@ -200,6 +223,20 @@ func (w *World) stepRex(e *entity, t *playerAssistTask) {
 	}
 	if p != t.rex {
 		stop("采矿进度变化，请重新确认")
+		return
+	}
+	if p == rexFlight {
+		slot, why := w.rexFlightSlot(e)
+		if why != "" {
+			stop(why)
+			return
+		}
+		w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+		if e.floor != 5106 {
+			stop("未到达达那村，请核对飞行条件")
+			return
+		}
+		t.rex = rexAccept
 		return
 	}
 	t.sendStatus(e, "running", rexSteps[p], false)

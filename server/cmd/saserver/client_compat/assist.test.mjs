@@ -2793,8 +2793,15 @@ test("Rex mine asks for the remaining hand-ins and keeps admission separate", t 
   assert.equal(assist.startNative(entry), null);
   assert.equal(sent.length, 0);
   assert.match(prompts.at(-1), /挑战矿工巴卡斯.*采矿证.*矿石.*参加证.*权利书.*入场证即停/);
+  const flight = { ...entry, materialIDs: [13067, ...entry.materialIDs], materials: ["达那村单人羽毛 1 张", ...entry.materials] };
+  assert.equal(assist.startNative(flight), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /先消耗一张达那村单人羽毛.*保留贝壳.*挑战矿工巴卡斯/);
   accept = true;
+  assist.startNative(flight);
+  assert.deepEqual(sent.at(-1).confirmItems, flight.materialIDs);
   assist.startNative(entry);
+  assert.doesNotMatch(prompts.at(-1), /羽毛/);
   assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
   assist.startNative({ id, native: true, materialIDs: [2533], materials: ["权利书"] });
   assert.doesNotMatch(prompts.at(-1), /挑战|参加证|采矿证/);

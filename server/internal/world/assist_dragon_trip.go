@@ -6,7 +6,6 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
-	"strings"
 )
 
 type dragonReward struct {
@@ -78,22 +77,8 @@ func (w *World) dragonFlightSlot(e *entity, id int) (int, string) {
 	if id == dragonJajaFeather {
 		dest, landing, village, alternative = 3000, "0 3000 94 97", "加加村", ""
 	}
-	route := activities.Route{Floor: e.floor, Action: "feather", To: dest}
-	if why := w.protectPlayerQuestFeather(e, activities.Step{Target: route}).Blocked; why != "" {
-		return -1, why
-	}
-	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		if it := e.inv[slot]; it != nil && it.ID == id {
-			d := w.itemDef(it)
-			if playerFeatherFits(e, d, dest) && strings.Join(strings.Fields(d.Argument), " ") == landing {
-				return slot, ""
-			}
-			return -1, "请核对" + village + "单人羽毛落点"
-		}
-	}
-	return -1, "请备一张" + village + "单人羽毛" + alternative
+	return w.singleQuestFlightSlot(e, id, dest, landing, village, alternative)
 }
-
 func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *gemTrip) {
 	a := proto.AssistScript{ID: d.id, Title: "龙洞任务 · 换" + d.name, Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: "乌鲁力村单人出发，持笛打三玉，过七楼守卫。三种奖励只能选一件，确认后将交出三玉和笛子换" + d.name + "。", Reason: w.dragonGap(e)}
 	if a.Reason != "" {
