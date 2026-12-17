@@ -587,6 +587,12 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		}
 		q.choice = choice
 		switch choice {
+		case "keep":
+			// A verified next step is useful even when the model declines to retry.
+			// Retain the pause and all normal authorization checks.
+			if k := q.plan.QuestKnowledge; k != nil && task.shinzoGuide() != "" {
+				detail += " " + k.summary()
+			}
 		case "fill":
 			state, confirmable = "preview", true
 			if e.aiActor == nil {

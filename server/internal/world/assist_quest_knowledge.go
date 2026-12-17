@@ -31,6 +31,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if shinzoGuideID(name) {
+		return w.shinzoKnowledge(e, name)
+	}
 	if full := playerQuestPrefix + name; full == dragonReturnID || dragonChoice(full) != nil {
 		return w.dragonKnowledge(e, full)
 	}
@@ -127,6 +130,9 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
+	if shinzoGuideID(id) {
+		return id
+	}
 	switch id {
 	case "assa-2a151398db0c", "assa-16f84ffaed51":
 		return caveCampaignID
@@ -188,7 +194,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "") {
+	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident

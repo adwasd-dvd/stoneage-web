@@ -45,6 +45,14 @@ func testShinzoResident(t *testing.T, legacy, lost bool) {
 		e.stepTokens = StepBurst
 		r := e.aiActor.resident
 		if task := e.assistTask; task != nil {
+			if shinzoGuideID(task.start.ID) {
+				k := w.actorObservation(e).QuestKnowledge
+				if k == nil || k.Quest != "精灵王后传 · 找新藏" || k.Next == "" {
+					t.Errorf("missing model context %s", task.start.ID)
+					return false
+				}
+			}
+
 			w.advanceAssistTask(e, task)
 			w.stepResidentSharedAssist(e)
 			return true
