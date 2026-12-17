@@ -401,3 +401,45 @@ func TestResidentBBSDeferredTrainingVoteAge(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSUnsettledConflictSurvivesRingWrite(t *testing.T) {
+	w, db, _ := setup(t)
+	var author *entity
+	var now *time.Time
+	var id int
+	w.Do(func() {
+		actors, clock := bbsResidents(t, w, 1, true)
+		author, now = actors[0], clock
+		w.EnableResidentScoreV2()
+		p := bbsScoredPost(t, w, author, 7)
+		id = p.ID
+		p.Support = 1
+		w.saveResidentBBSPost(p)
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("flush")
+	}
+	if err := db.PutKV(t.Context(), residentBBSKey(1, residentBBSBoardTrain, 1), fmt.Sprintf(`{"line":1,"id":%d,"training":false}`, id)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		w.Do(func() {
+			if err := w.EnableResidentBBS(); err != nil {
+				t.Fatal(err)
+			}
+			bbs := w.aiActors.bbs
+			if !bbs.conflictedIDs[id] || bbs.pending[author.aiActor.key] {
+				t.Fatal("conflict lost on reload")
+			}
+			*now = now.Add(residentBBSFresh + time.Minute)
+			bbs.nextSeq[residentBBSBoardTrain] = residentBBSRing
+			p := bbsTrainingPost(w, fishingOutskirts, 8, 0, 0, 20, 2)
+			if p.Seq != residentBBSRing+2 {
+				t.Fatal("expected first free slot", p.Seq)
+			}
+		})
+		if !w.Flush(time.Minute) {
+			t.Fatal("flush")
+		}
+	}
+}

@@ -279,6 +279,29 @@ func (w *World) EnableResidentBBS() error {
 		post.Experience.Reliable = false
 		bbs.posts = append(bbs.posts, post)
 	}
+	// A ring write must not turn a conflicting pair into apparently
+	// independent evidence on the next reload. Votes can outlive freshness:
+	// preserve both slots until repaired when a vote is still outstanding.
+	for _, p := range bbs.posts {
+		if !bbs.conflictedIDs[p.ID] || p.Board != residentBBSBoardTrain || p.Training == nil {
+			continue
+		}
+		until := time.Unix(p.Created, 0).Add(residentBBSFresh)
+		if p.Scored && p.target() != p.Points {
+			until = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+		}
+		if !w.now().Before(until) {
+			continue
+		}
+		if bbs.protectedSlots == nil {
+			bbs.protectedSlots = make(map[string]time.Time)
+		}
+		for _, key := range slots[p.ID] {
+			if until.After(bbs.protectedSlots[key]) {
+				bbs.protectedSlots[key] = until
+			}
+		}
+	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
 	bbs.markUnsettled(w.now())
 	roster.bbs = bbs
