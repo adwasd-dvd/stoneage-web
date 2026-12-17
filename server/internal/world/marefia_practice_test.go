@@ -756,6 +756,19 @@ func testFirstPractice(t *testing.T, walk bool) {
 				return
 			}
 		}
+		// An injured spirit can answer with a health hint instead of EVENTRUN25.
+		if spirit.HP*100 < w.petMaxHP(spirit)*60 {
+			slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(spirit)-spirit.HP)
+			if slot < 0 {
+				t.Error("no medicine left for MM")
+				return
+			}
+			w.itemUse(e, slot, 1)
+			if spirit.HP*100 < w.petMaxHP(spirit)*60 {
+				t.Error("MM still hurt")
+				return
+			}
+		}
 		if k := w.sceneryKnowledge(e, mmKelFromCamp); k == nil || k.Phase != "travel" || k.SceneryFloor != 1200 {
 			t.Error("missing Kel guide")
 		}
