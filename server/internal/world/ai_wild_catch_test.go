@@ -237,6 +237,43 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		if nextWorld.petAt(reloaded, slot) != got || got.Owner != reloaded.char.ID || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID || got.GetLevel != p.GetLevel {
 			t.Errorf("lost capture or changed provenance in slot %d after alternate practice", slot)
 		}
+
+		// Follow ordinary resident actions through the trip back to the
+		// clinic. Do not restore HP or select a trainee on the test's behalf.
+		wounded := got.HP
+		healed := false
+		for step := 0; step < 2500; step++ {
+			at = at.Add(time.Second)
+			if ft := reloaded.fight; ft != nil {
+				if ft.pet == slot {
+					if !healed || nextWorld.petAt(reloaded, slot) != got ||
+						got.Owner != reloaded.char.ID || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID ||
+						got.GetLevel != p.GetLevel || !ft.b.F[ft.slot+5].Alive() {
+						t.Errorf("capture re-entered without verified recovery or identity in slot %d", slot)
+					}
+					t.Logf("returned to battle step=%d floor=%d slot=%d practice=%t", step, reloaded.floor, slot, r.practicePet == got)
+					return
+				}
+				nextWorld.aiBattleCommands(reloaded)
+				nextWorld.resolveTurn(ft.room)
+				continue
+			}
+			floor, before := reloaded.floor, got.HP
+			reloaded.stepTokens = StepBurst
+			nextWorld.maintainAIActorMount(reloaded)
+			nextWorld.improveResidentBattlePet(reloaded)
+			nextWorld.stepAIResident(reloaded)
+			if !healed && got.HP != wounded {
+				if floor != fishingClinic || before != wounded || got.HP <= before ||
+					got.HP != nextWorld.petMaxHP(got) || nextWorld.petAt(reloaded, slot) != got {
+					t.Errorf("unexpected recovery on floor %d: %d -> %d", floor, before, got.HP)
+					return
+				}
+				healed = true
+				t.Logf("clinic step=%d hp=%d->%d", step, before, got.HP)
+			}
+		}
+		t.Errorf("capture did not return to battle: healed=%t floor=%d fighter=%d", healed, reloaded.floor, reloaded.pets.Battle)
 	})
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("wild catch recovered %d world panics", n)
