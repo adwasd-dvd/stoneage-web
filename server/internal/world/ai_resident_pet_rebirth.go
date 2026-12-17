@@ -1,6 +1,9 @@
 package world
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +32,7 @@ var petBlessingKing = shinzoContact{31, 28, "精灵王", "Transmigration", "file
 type petBlessing struct {
 	king                             *entity
 	target, mm                       *Pet
-	slot, trans                      int
+	slot, materialSlot, trans        int
 	targetTemplate, materialTemplate int
 	name                             string
 }
@@ -94,7 +97,16 @@ func (w *World) petBlessingAdvice(e *entity) string {
 }
 
 func (w *World) residentPetBlessing(e *entity) *petBlessing {
-	if e.floor != spiritKingFloor || !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
+	if e.floor != spiritKingFloor {
+		return nil
+	}
+	return w.residentBlessingCandidate(e, nil)
+}
+
+// A cave script may check its travellers while running. This check never
+// authorizes an exchange. The king requires a fresh bid after the last fight.
+func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *petBlessing {
+	if !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
 		return nil
 	}
 	a := e.aiActor
@@ -102,7 +114,7 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	if a.owner != nil || a.entity != e || a.sparring || a.retiring || a.suspended ||
 		a.meeting != nil || a.commission.State == "accepted" ||
 		e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.char.HP == 0 || e.assistTask != nil ||
-		r.script != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil ||
+		r.script != run || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil ||
 		r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
 		return nil
@@ -139,14 +151,14 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 			}
 		}
 	}
-	if outsideKingRoom(e) && (kingGateIncomplete(e) || w.shinzoContactAt(e.floor, petBlessingGate) == nil) {
+	if (e.floor != spiritKingFloor || outsideKingRoom(e)) && (kingGateIncomplete(e) || w.shinzoContactAt(spiritKingFloor, petBlessingGate) == nil) {
 		return nil
 	}
-	n := w.shinzoContactAt(e.floor, petBlessingKing)
+	n := w.shinzoContactAt(spiritKingFloor, petBlessingKing)
 	if n == nil {
 		return nil
 	}
-	return &petBlessing{king: n, target: p, mm: m, slot: slot, trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
+	return &petBlessing{king: n, target: p, mm: m, slot: slot, materialSlot: slices.Index(e.pets.Pets[:], m), trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
 }
 
 // Native windows own the actual exchange, including the final identity check,
@@ -203,4 +215,55 @@ func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
 	r.intent.Until, r.nextIntent = w.now(), w.now()
 	w.saveAIActor(e)
 	return true
+}
+
+// A checkpoint can resume a walk, never a trade. Compare both persisted
+// pet records and slots, including same-template pets with different stats.
+// No names or raw pet records go into the checkpoint.
+func (b *petBlessing) caveStamp() string {
+	if b == nil {
+		return ""
+	}
+	raw, err := json.Marshal([2]*Pet{b.target, b.mm})
+	if err != nil {
+		return "invalid"
+	}
+	return fmt.Sprintf("%d/%d/%x", b.slot, b.materialSlot, sha256.Sum256(raw))
+}
+
+func (run *residentScriptRun) bindCavePets(pair *petBlessing) {
+	run.cavePets = pair
+	run.battleChosen, run.mountChosen = true, true
+}
+
+func (b *petBlessing) stillTravelling(e *entity) bool {
+	return e.pets != nil && e.pets.Battle == b.slot && e.pets.Pets[b.slot] == b.target &&
+		e.pets.Pets[b.materialSlot] == b.mm && b.target.TempNo == b.targetTemplate && b.mm.TempNo == b.materialTemplate &&
+		b.target.Trans == b.trans && b.target.displayName() == b.name
+}
+
+// The optional leveling campaign normally hunts character guardians first.
+// Leave an eligible pet trip on the shared cave maps to normal scoring.
+func (w *World) residentOnPetCaveTrip(e *entity) bool {
+	if e.floor != 300 && (e.floor < 32001 || e.floor > spiritKingFloor) {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.script != nil {
+		return r.script.cavePets != nil
+	}
+	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" {
+		return true
+	}
+	return e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil &&
+		(e.floor != 300 || w.canReachPetCaveEntrance(e))
+}
+
+func (w *World) canReachPetCaveEntrance(e *entity) bool {
+	plan, ok := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
+	if !ok {
+		return false
+	}
+	step, ok := w.nativeActivityStep(e, plan)
+	return ok && step.Blocked == ""
 }

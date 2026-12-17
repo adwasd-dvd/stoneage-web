@@ -118,6 +118,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
 	occupiedPaused  bool
 	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
@@ -321,6 +322,12 @@ func (w *World) stepResidentScript(e *entity) bool {
 	run := r.script
 	if run == nil {
 		return false
+	}
+	// Check even on the boss landing where a completed leg has no next step.
+	if run.cavePets != nil && !run.cavePets.stillTravelling(e) {
+		r.nextPetQuest = now.Add(residentCampaignRecallRetry)
+		w.finishResidentScript(e, "转宠途中同行宠物已变化，停止本次行程", false)
+		return true
 	}
 	if step := sotCWalkStep(run.entryID); step > 0 && hasFlag(run.entryEvents, 17) && run.entryItems[2574+step] == 1 && !sotCHolds(e, step) {
 		w.finishResidentScript(e, "请核对萨岛 C 线检查石和单人状态", false)
@@ -833,6 +840,9 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	// Retire only the scored leg we actually finished, so the next normal
 	// decision can exchange the stone before leaving the checker.
 	if complete && sotWalkForBid(residentSelectedBid(r.intent).Quest) == run.entryID && run.entryID != "" {
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
+	if complete && run.cavePets != nil {
 		r.intent.Until, r.nextIntent = w.now(), w.now()
 	}
 	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {

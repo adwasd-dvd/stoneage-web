@@ -359,7 +359,17 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
+		var pair *petBlessing
+		if residentRebirthCavePlan(id) && hasMatureMarefia(e) {
+			pair = w.residentBlessingCandidate(e, nil)
+			if pair == nil {
+				return false
+			}
+		}
 		w.startResidentScript(e, program)
+		if pair != nil {
+			r.script.bindCavePets(pair)
+		}
 		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
 		if minutes <= 0 {
@@ -400,6 +410,15 @@ func (w *World) resolveResidentActivityDeadline(e *entity, run *residentScriptRu
 		}
 		step, ok := w.residentActivityStep(e, plan)
 		done := w.nativeActivityComplete(e, plan)
+		// At normal cadence the maze alone takes nearly all 45 minutes.
+		// Allow one more leg budget only after measurable forward progress.
+		if run.cavePets != nil && !run.activityGrace && ok && step.Blocked == "" && !done &&
+			e.floor > run.entryFloor && (plan.ID == "dark-cave-maze" && e.floor >= 32006 || plan.ID == "dark-cave-upper" && e.floor >= 32016) {
+			run.activityGrace = true
+			run.expires = w.now().Add(time.Duration(plan.RunMinutes) * time.Minute)
+			w.recordAIProfile(e.aiActor, "脚本续跑", plan.Title+" · 已通过前半程，继续转宠行程")
+			return true
+		}
 		freshStage := e.char.NowEvents != run.entryActive || e.char.EndEvents != run.entryEvents
 		if !run.activityGrace && ok && step.Blocked == "" && step.Target.Floor == e.floor &&
 			(done || step.Target.Action == "exchange" && (step.Phase == "submit" || step.Phase == "collect" && freshStage)) {
@@ -440,6 +459,10 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 		return false
 	}
 	for _, p := range residentActivities {
+		// A full script roster cannot fall back to a walk without a pair.
+		if residentRebirthCavePlan(p.ID) && r.script == nil && hasMatureMarefia(e) {
+			continue
+		}
 		if id == "" && p.ID == "dream-light" {
 			continue
 		}
@@ -503,6 +526,19 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 	}
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
+		var run *residentScriptRun
+		if isResident(e) {
+			run = e.aiActor.resident.script
+		}
+		if run != nil && run.cavePets != nil {
+			if live := w.residentBlessingCandidate(e, run); live == nil || *live != *run.cavePets {
+				step.Blocked = "转宠条件或同行宠物已变化，请重新核对"
+			}
+			return step, true
+		}
+		if run == nil && e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil {
+			return step, true
+		}
 		step.Blocked = w.characterRebirthQualification(e)
 		if step.Blocked == "" && plan.ID == "dark-cave-entry" && e.char.Level < residentRebirthTarget(e) {
 			step.Blocked = "尚未达到居民计划转生的等级"
@@ -1305,7 +1341,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			w.recordAIProfile(e.aiActor, "补给", "守关战前耐久不足，先撤回治疗")
 			return true
 		}
-		if w.prepareResidentGuardPets(e) {
+		if w.prepareResidentGuardPets(e) || r.script != nil && r.script.cavePets != nil && !r.script.cavePets.stillTravelling(e) {
 			return true
 		}
 		if dreamGuard(n) {

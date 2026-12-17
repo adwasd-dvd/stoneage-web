@@ -1122,6 +1122,10 @@ func (w *World) returnResidentForTraining(e *entity) {
 		e.bus != nil || e.busy() || e.party != nil || noWarpFloors[e.floor] || now.Before(r.nextTravel) {
 		return
 	}
+	// Do not turn a wait for a cave script slot into a guardian hunt or a recall.
+	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.residentOnPetCaveTrip(e) {
+		return
+	}
 	// A training fallback can be invoked while the fixed resident is still
 	// following the native rebirth route. Try that step before buying another trip.
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.floor >= 32001 && e.floor <= 32020 &&
