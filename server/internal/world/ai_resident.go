@@ -930,7 +930,11 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.startResidentDoctor(e)
 		}
 		if bid.Quest == ranchID {
-			return w.residentRanchReady(e) && w.startResidentSharedAssist(e, ranchID, ranchTitle)
+			if !w.residentRanchReady(e) {
+				return false
+			}
+			a := w.ranchEntry(e)
+			return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: ranchID, ConfirmItems: a.MaterialIDs, ConfirmTicket: a.Ticket != ""}, ranchTitle, nil)
 		}
 		if bid.Quest == radishTradeID {
 			return w.residentRadishTradeReady(e) && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: radishTradeID, ConfirmItems: []int{19703, 12093}}, radishTradeTitle, nil)

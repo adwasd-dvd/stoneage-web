@@ -535,7 +535,7 @@ const preparationLinks = new Map([
   ["quest:goaya-mail", [
     { target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" },
     { target: "quest:jan-family", label: "查看强恩一族（交回信后可从一层飞往奇喀喀村）" },
-    { target: "quest:ranch-blue", label: "查看牧场打工（需自行前往卡鲁它那牧场）" },
+    { target: "quest:ranch-blue", label: "查看牧场打工（哥亚山交回信后可持羽毛飞卡鲁它那，再步行入场）" },
   ]],
   ["quest:goaya", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（需随身带贝壳，不消耗）" }]],
   ["quest:hero-island-campaign", [permitSource, poleSource]],
@@ -799,7 +799,7 @@ const taskGroups = [
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
     hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
   { title: "卡鲁它那牧场", main: "quest:ranch-blue",
-    mainHint: "蓝手环打工。30 级起单人从牧场出发，备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
+    mainHint: "蓝手环打工。30 级起单人可从卡鲁它那村步行入场，或在牧场出发，备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
     aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },

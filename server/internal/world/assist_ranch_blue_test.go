@@ -13,13 +13,22 @@ import (
 )
 
 func TestRanchBlueTrip(t *testing.T) {
-	for _, role := range []string{"player", "resident"} {
+	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail"} {
 		t.Run(role, func(t *testing.T) {
 			w, db := setupQuestChains(t)
-			c := newChar(t, db, "blue", 201, 11, 23)
-			ai := role == "resident"
+			floor, x, y := 201, 11, 23
+			if strings.HasSuffix(role, "-village") {
+				floor, x, y = 4000, 66, 55
+			}
+			if strings.HasSuffix(role, "-mail") {
+				floor, x, y = 20401, 14, 11
+			}
+			c := newChar(t, db, "blue", floor, x, y)
+			ai := strings.HasPrefix(role, "resident")
+			cl := &fakeClient{}
+			paid := 0
 			if !ai {
-				w.Enter(c, &fakeClient{})
+				w.Enter(c, cl)
 			}
 			var mercy *data.Skill
 			for _, s := range w.game.Battle.Skills {
@@ -46,7 +55,7 @@ func TestRanchBlueTrip(t *testing.T) {
 						return
 					}
 					w.EnableAIResidentExpeditions()
-					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 201, 11, 23)
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
 				}
 				w.Rules.EncounterRate = 1
 				e.char.Level, e.char.Charm = 120, 100
@@ -56,6 +65,37 @@ func TestRanchBlueTrip(t *testing.T) {
 				e.pets.Battle = w.addPet(e, pet)
 				pet.Skills[0], pet.VariableAI = mercy.ID, 10000
 				w.petsChanged(e)
+				if floor != 201 {
+					e.setEventDone(6)
+					e.setEventDone(7)
+					if floor == 20401 {
+						if w.ranchEntry(e).Reason == "" {
+							t.Error("flight without mail")
+						}
+						e.setEventDone(8)
+						if w.ranchEntry(e).Reason == "" {
+							t.Error("flight without ticket")
+						}
+					}
+					for _, id := range []int{1206, 2414, 2427} {
+						w.addItem(e.inv, w.newItem(w.game.Items[id]))
+					}
+					if floor == 20401 {
+						id := 13064
+						if ai {
+							id = 13044
+						}
+						w.addItem(e.inv, w.newItem(w.game.Items[id]))
+						if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: ranchID, ConfirmTicket: true, ConfirmItems: []int{2589, map[int]int{13044: 13064, 13064: 13044}[id]}}); task != nil {
+							t.Error("changed ticket")
+							return
+						}
+					}
+					if a := w.ranchEntry(e); a.Reason != "" {
+						t.Errorf("entry: %s", a.Reason)
+						return
+					}
+				}
 				if ai {
 					ranked := w.rankResidentActions(e, w.residentDecisionState(e))
 					if len(ranked) == 0 || ranked[0].Quest != ranchID || !w.runResidentScoredAction(e, ranked[0]) {
@@ -68,7 +108,14 @@ func TestRanchBlueTrip(t *testing.T) {
 						t.Error("no consent")
 						return
 					}
-					ctrl.ConfirmItems = []int{2589}
+					ctrl.ConfirmItems = w.ranchEntry(e).MaterialIDs
+					if floor == 20401 {
+						if task, _ := w.startAssistTask(e, ctrl); task != nil || !w.hasItem(e, 13064) {
+							t.Error("unconfirmed flight")
+							return
+						}
+						ctrl.ConfirmTicket = true
+					}
 					if task, res := w.startAssistTask(e, ctrl); task == nil {
 						t.Errorf("start %+v", res)
 						return
@@ -133,10 +180,50 @@ func TestRanchBlueTrip(t *testing.T) {
 				}
 				t.Log(floors, turns, confirmed)
 
-				if !slices.Equal(floors, []int{201, 200, 20901, 20903, 20901, 200, 201}) || turns == 0 || task.state != "done" || confirmed != boolInt(!ai) || gold < 0 || e.char.Gold != gold+450 || w.hasItem(e, 2589) || !w.hasItem(e, 2596) || !w.hasItem(e, 2593) {
+				want := []int{201, 200, 20901, 20903, 20901, 200, 201}
+				if floor != 201 {
+					want = append([]int{4000, 200}, want...)
+					if floor == 20401 {
+						want = append([]int{20401}, want...)
+					}
+					if w.hasItem(e, 13044) || w.hasItem(e, 13064) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
+						t.Error("wrong ticket or lost earlier reward")
+					}
+				}
+				if !slices.Equal(floors, want) || turns == 0 || task.state != "done" || confirmed != boolInt(!ai) || gold < 0 || e.char.Gold != gold+450 || w.hasItem(e, 2589) || !w.hasItem(e, 2596) || !w.hasItem(e, 2593) {
 					t.Errorf("at %d %d,%d task %v bag %v gold %d->%d", e.floor, e.x, e.y, task.result(), residentScriptItemCounts(e), gold, e.char.Gold)
 				}
+				paid = e.char.Gold
+				if ai && floor == 20401 {
+					w.saveAIActor(e)
+				}
 			})
+			if floor == 20401 && !t.Failed() {
+				check := func(w *World, e *entity) {
+					if e.floor != 201 || e.char.Gold != paid || w.hasItem(e, 13044) || w.hasItem(e, 13064) || w.hasItem(e, 2589) || !w.hasItem(e, 2593) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
+						t.Errorf("settlement changed after reload %d %d %v", e.floor, e.char.Gold, residentScriptItemCounts(e))
+					}
+				}
+				if ai {
+					flushSaves(w)
+					next := New(w.game, db, w.log, 1)
+					defer close(next.saves)
+					defer next.Flush(8 * time.Second)
+					if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Fatal(err)
+					}
+					a := next.aiActors.profiles[aiCompanionProfiles]
+					check(next, next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y))
+				} else {
+					<-w.Leave(int(c.ID), cl)
+					saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					w.Enter(saved, &fakeClient{})
+					exChar(w, int(c.ID), func(e *entity) { check(w, e) })
+				}
+			}
 			if w.Panics() != 0 {
 				t.Error("world panic")
 			}

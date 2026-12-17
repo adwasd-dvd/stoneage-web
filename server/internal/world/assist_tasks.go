@@ -428,10 +428,14 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || gems || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
 	if ranch {
 		task.plan = activities.Plan{ID: "ranch-blue", Title: ranchTitle, Solo: true, EscapeWild: true}
-		if !isResident(e) && !sameIntSet(command.ConfirmItems, []int{2589}) {
-			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认以一张调查证明书领工钱")
+		task.ranch = w.newRanchTrip(e)
+		task.ranch.until = w.now().Add(45 * time.Minute)
+		if !isResident(e) || task.ranch.ticket != 0 {
+			a := w.ranchEntry(e)
+			if !sameIntSet(command.ConfirmItems, a.MaterialIDs) || task.ranch.ticket != 0 && !command.ConfirmTicket {
+				return nil, task.rejectStart(e, assistReasonConfirmation, "请核对调查证明书和本次入场所需羽毛")
+			}
 		}
-		task.ranch = &ranchTrip{until: w.now().Add(45 * time.Minute), certified: w.countItem(e, 2589) == 1}
 		if why := w.ranchGap(e, task.ranch); why != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, why)
 		}
