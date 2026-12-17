@@ -10,9 +10,10 @@ import (
 // A short visit to the village item counter. Keep the original purpose,
 // never a permission to spend after the inventory or ledger has changed.
 type residentStockTrip struct {
-	program *activities.Script // nil for a gate hunting trip
-	until   time.Time
-	leaving bool
+	program   *activities.Script // nil for a gate hunting trip
+	until     time.Time
+	leaving   bool
+	cancelled bool
 }
 
 type residentStockPlan struct {
@@ -27,7 +28,7 @@ var stockExit = aiWaypoint{x: 10, y: 26, exitFloor: fishingVillage}
 
 func (w *World) stockEligible(e *entity) bool {
 	r := e.aiActor.resident
-	return w.aiActors.adaptiveTraining && w.residentLedgerMode() == residentLedgerOn && r.circuit != nil && r.circuit.villageFloor == fishingVillage && (e.floor == fishingVillage || e.floor == 2009) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && e.assistTask == nil && !e.busy() && !residentHasFreight(e) && !w.now().Before(r.stockRetry)
+	return w.aiActors.adaptiveTraining && w.residentLedgerMode() == residentLedgerOn && r.circuit != nil && r.circuit.villageFloor == fishingVillage && (e.floor == fishingVillage || e.floor == 2009) && !r.returning && r.script == nil && r.scriptCheckpoint == nil && r.captureStorage == nil && r.prepTrip == nil && r.pendingSupply == nil && r.afterSupply == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && e.assistTask == nil && !e.busy() && !residentHasFreight(e) && !w.now().Before(r.stockRetry)
 }
 
 func (w *World) stockCounter(e *entity) (*entity, *entity) {
@@ -183,7 +184,7 @@ func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStoc
 	out.inv = &bag
 	out.char.Gold -= plan.fee
 	if p != nil {
-		if len(w.scriptShortfalls(out, p)) != 0 {
+		if len(w.scriptShortfalls(out, p)) != 0 || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
 			return no, false
 		}
 	} else {
@@ -226,10 +227,17 @@ func (w *World) stepResidentStock(e *entity) bool {
 	if t == nil {
 		return false
 	}
-	if !w.stockEligible(e) || !w.now().Before(t.until) {
+	if t.cancelled {
+		if e.floor == 2009 && !e.busy() && e.party == nil && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && w.now().Before(t.until) {
+			e.aiActor.goal = "寄放条件变化，返回渔村重新安排"
+			w.walkAIResident(e, stockExit)
+			return true
+		}
 		r.stockTrip = nil
-		r.stockRetry = w.now().Add(5 * time.Minute)
-		return false
+		return true
+	}
+	if !w.stockEligible(e) || !w.now().Before(t.until) {
+		return w.cancelResidentStock(e)
 	}
 	if t.leaving {
 		if e.floor == 2009 {
@@ -248,13 +256,7 @@ func (w *World) stepResidentStock(e *entity) bool {
 	}
 	plan, ok := w.planResidentStock(e, t.program)
 	if !ok {
-		r.stockTrip = nil
-		r.stockRetry = w.now().Add(5 * time.Minute)
-		if e.floor == 2009 {
-			w.walkAIResident(e, stockExit)
-			return true
-		}
-		return false
+		return w.cancelResidentStock(e)
 	}
 	e.aiActor.goal = fmt.Sprintf("整理背包 · 寄放%d格，取回%d格，费用%d石币", len(plan.deposit), len(plan.withdraw), plan.fee)
 	if e.floor == fishingVillage {
@@ -273,17 +275,21 @@ func (w *World) stepResidentStock(e *entity) bool {
 	pool := parsePool(e.char.Pool)
 	if len(plan.deposit) > 0 {
 		if w.poolItem(e, plan.clerk, plan.deposit[0], pool) != "" {
-			r.stockTrip = nil
-			r.stockRetry = w.now().Add(5 * time.Minute)
-			return false
+			return w.cancelResidentStock(e)
 		}
 	} else if !w.drawItem(e, plan.withdraw[0], pool) {
-		r.stockTrip = nil
-		r.stockRetry = w.now().Add(5 * time.Minute)
-		return false
+		return w.cancelResidentStock(e)
 	}
 	w.recordAIProfile(e.aiActor, "道具寄放店", e.aiActor.goal)
 	w.saveAIActor(e)
 	t.leaving = len(plan.deposit)+len(plan.withdraw) == 1
 	return true
+}
+
+func (w *World) cancelResidentStock(e *entity) bool {
+	r := e.aiActor.resident
+	r.stockRetry = w.now().Add(5 * time.Minute)
+	r.stockTrip.cancelled = true
+	r.stockTrip.until = w.now().Add(45 * time.Second)
+	return w.stepResidentStock(e)
 }

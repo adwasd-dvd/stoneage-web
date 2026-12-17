@@ -80,7 +80,7 @@ func (r residentScriptRemedy) describe() string {
 // residentScriptPreparation lists the remedies for a program's shortfalls in
 // order, or the first shortfall that has none.
 func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
-	if e.floor == fishingVillage && (e.char.Pool != "" || w.freeBagSlots(e) < p.Requirements().FreeBag) {
+	if e.floor == fishingVillage && (e.char.Pool != "" || p.Requirements().FreeBag > 0 && w.freeBagSlots(e) < max(2, p.Requirements().FreeBag)) {
 		if plan, ok := w.planResidentStock(e, p); ok {
 			return []residentScriptRemedy{{kind: remedyStock, npc: plan.clerk, gold: plan.fee}}, nil
 		}

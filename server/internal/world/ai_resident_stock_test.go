@@ -22,6 +22,7 @@ func TestResidentStock(t *testing.T) {
 				e.inv = &inventory{}
 				for i := data.EquipSlots; i < data.ItemSlots; i++ {
 					e.inv[i] = w.newItem(game.Items[11899])
+					e.inv[i].Pile = w.inventoryPileLimit(e)
 					e.inv[i].QuestReward = i >= data.EquipSlots+5
 				}
 				var p *activities.Script
@@ -32,6 +33,8 @@ func TestResidentStock(t *testing.T) {
 						w.aiActors.scripts = map[string]*activities.Script{}
 					}
 					w.aiActors.scripts[p.ID] = p
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: p, anchor: activities.Point{91, 90}, trial: true}}}
 					e.char.Pool = poolString([]*Item{w.newItem(game.Items[1568])})
 				case "no budget":
 					e.char.Gold = w.residentProtectedGold(e)
@@ -48,6 +51,7 @@ func TestResidentStock(t *testing.T) {
 				case "protected":
 					r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{NeedItem: activities.ContractItem{ID: 11899}, NeedCount: 10})
 				}
+				total := w.countItem(e, 11899)
 				gold, bag, pool := e.char.Gold, e.inv.String(), e.char.Pool
 				plan, ok := w.planResidentStock(e, p)
 				if gold != e.char.Gold || bag != e.inv.String() || pool != e.char.Pool {
@@ -64,6 +68,9 @@ func TestResidentStock(t *testing.T) {
 					t.Fatalf("missing plan clerk=%v spare=%d budget=%d", clerk != nil, w.stockSpare(e, nil), w.residentDiscretionaryGold(e))
 				}
 				if p != nil {
+					if !w.residentScriptReady(e, p) {
+						t.Fatal("storage blocked by preflight")
+					}
 					offers, blocked := w.residentScriptPreparation(e, p)
 					if blocked != nil || len(offers) != 1 || offers[0].kind != remedyStock || !w.prepareResidentScriptRemedies(e, p, offers) {
 						t.Fatal("missed stock remedy")
@@ -88,11 +95,17 @@ func TestResidentStock(t *testing.T) {
 					}
 					return
 				}
+				if w.countItem(e, 11899)+w.poolItemCount(e, activities.ContractItem{ID: 11899}) != total {
+					t.Fatal("lost material")
+				}
 				if e.char.Gold != gold-plan.fee || w.freeBagSlots(e) != 2 || len(parsePool(e.char.Pool)) != len(plan.deposit) {
 					t.Fatalf("bad inventory free=%d pool=%d gold=%d fee=%d floor=%d goal=%s", w.freeBagSlots(e), len(parsePool(e.char.Pool)), e.char.Gold, plan.fee, e.floor, e.aiActor.goal)
 				}
 				if kind == "forage" && e.floor != fishingOutskirts {
 					t.Fatalf("did not hunt: %d %s", e.floor, e.aiActor.goal)
+				}
+				if kind == "withdraw" && r.afterSupply == nil && r.script == nil {
+					t.Fatal("did not resume script")
 				}
 				if kind == "withdraw" && (e.floor != fishingVillage || w.countItem(e, 1568) != 1 || len(w.scriptShortfalls(e, p)) != 0) {
 					t.Fatal("departure not restored")
