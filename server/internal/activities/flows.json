@@ -4418,6 +4418,7 @@
   {
     "ID": "goaya",
     "Reward": {
+      "SpendItems": [2414],
       "Pets": [
         "特洛昆",
         "呼拔拔"
@@ -4445,6 +4446,7 @@
           "NPC": "EventNo:6"
         },
         "Travel": [
+          {"Floor": 3110, "To": 4000, "Action": "feather", "Solo": true},
           {
             "Floor": 4000,
             "At": [

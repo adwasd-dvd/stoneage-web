@@ -83,6 +83,10 @@ func (w *World) mailApproach(e *entity) (activities.Route, bool) {
 		return activities.Route{}, false
 	}
 	routes := plan.Stage[0].Travel
+	// Only the pet quest can fly from the herb recipient's house.
+	if len(routes) > 0 && routes[0].Floor == 3110 && routes[0].To == 4000 && routes[0].Action == "feather" {
+		routes = routes[1:]
+	}
 	if len(routes) != 2 || routes[0].Floor != 4000 || routes[0].To != 200 || routes[1].Floor != 200 || routes[1].To != 20401 {
 		return activities.Route{}, false
 	}
@@ -189,7 +193,10 @@ func (w *World) goayaMailEntry(e *entity) (proto.AssistScript, mailPhase) {
 }
 
 func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
-	if e.floor < 20401 || e.floor > 20406 || !w.residentIslandQuestReady(e) {
+	// The pet script can finish just outside the first floor. mailProgress
+	// also validates the entrance radius, shell and current walking route.
+	atExit := e.floor == 200 && e.eventDone(6) && max(abs(e.x-98), abs(e.y-425)) <= 32
+	if !atExit && (e.floor < 20401 || e.floor > 20406) || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
 	a, p := w.goayaMailEntry(e)
