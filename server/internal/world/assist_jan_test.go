@@ -629,7 +629,7 @@ func TestJanGoayaTickets(t *testing.T) {
 }
 
 func TestJanRanchDeparture(t *testing.T) {
-	for _, change := range []string{"other-source", "certificate", "cargo", "lost-introduction"} {
+	for _, change := range []string{"other-source", "single", "five", "ten", "twenty", "cargo", "lost-introduction"} {
 		t.Run(change, func(t *testing.T) {
 			w, db, g := setup(t)
 			c := newChar(t, db, "jan-ranch", 201, 17, 24)
@@ -652,8 +652,8 @@ func TestJanRanchDeparture(t *testing.T) {
 				switch change {
 				case "other-source":
 					e.floor = 20401
-				case "certificate":
-					add(2589)
+				case "single", "five", "ten", "twenty":
+					add(map[string]int{"single": 2589, "five": 2590, "ten": 2591, "twenty": 2592}[change])
 				case "cargo":
 					add(2704)
 				case "lost-introduction":

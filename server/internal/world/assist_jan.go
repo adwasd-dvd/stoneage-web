@@ -184,7 +184,12 @@ func (w *World) janDepartureFloor(e *entity) int {
 	case 201:
 		// The blue bracelet disappears on logout. The introduction survives,
 		// but never take a resident away with a certificate still to cash.
-		if w.countItem(e, 2593) > 0 && !w.hasItem(e, 2589) {
+		for proof := 2589; proof <= 2592; proof++ {
+			if w.hasItem(e, proof) {
+				return 0
+			}
+		}
+		if w.countItem(e, 2593) > 0 {
 			return e.floor
 		}
 	}

@@ -438,7 +438,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	// With both flights ready after the reply, ranch first keeps both routes open.
+	// Prefer ranch when both flights are ready. Recheck bag space and fare after payroll.
 	if a, v := w.residentJan(e); v > bestQuest.value && !(e.floor == 20401 && bestQuestID == ranchID) {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
