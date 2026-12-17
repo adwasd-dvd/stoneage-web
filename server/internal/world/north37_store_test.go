@@ -179,6 +179,26 @@ func TestNorth37StoreReturn(t *testing.T) {
 					if gap, _ := w.samugirMineGap(e); gap != 2 {
 						t.Error("stack still occupies a slot", gap)
 					}
+					e.inv[ticket].Pile = 1
+					for _, certificate := range []bool{false, true} {
+						e.char.Gold = 1049
+						extra := -1
+						if certificate {
+							e.char.Gold = 50000
+							extra = w.addItem(e.inv, w.newItem(g.Items[2474]))
+						}
+						k := w.questKnowledgeFor(e, samugirStoreID)
+						task := &playerAssistTask{state: "running", start: proto.AssistTaskControl{ID: samugirStoreID, ConfirmItems: []int{13061}}, plan: activities.Plan{ID: "samugir-store"}}
+						e.assistTask = task
+						w.stepSamugirStore(e, task)
+						if k.Phase != "prepare" || e.assistTask != nil || e.floor != 1200 || !w.hasItem(e, 13061) {
+							t.Errorf("invalid flight certificate=%v: %+v", certificate, k)
+							return
+						}
+						if extra >= 0 {
+							e.inv[extra] = nil
+						}
+					}
 					e.inv[ticket] = nil
 					e.char.Gold = 1049
 					if k := w.questKnowledgeFor(e, samugirStoreID); k == nil || k.Phase != "prepare" || !strings.Contains(k.Next, "暂不寄放") {

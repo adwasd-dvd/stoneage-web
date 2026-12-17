@@ -85,6 +85,15 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 		stop("羽毛变化，请重新确认")
 		return
 	}
+	slot := -1
+	if isResident(e) {
+		var ok bool
+		slot, ok = w.residentStoreSlot(e)
+		if !ok {
+			stop("采矿准备条件变化")
+			return
+		}
+	}
 	if len(a.MaterialIDs) > 0 {
 		slot := residentFreightFeatherItemSlot(e, 13061)
 		if slot < 0 {
@@ -109,14 +118,7 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 		return
 	}
 	t.sendStatus(e, "running", a.Steps[1], false)
-	slot := -1
 	if isResident(e) {
-		var ok bool
-		slot, ok = w.residentStoreSlot(e)
-		if !ok {
-			stop("采矿准备条件变化")
-			return
-		}
 		if slot < 0 {
 			if e.floor == 1009 {
 				w.mineWalk(e, t, 1009, []classicWalkPoint{{10, 25, 1000}})
@@ -272,7 +274,11 @@ func (w *World) samugirStoreKnowledge(e *entity, a proto.AssistScript) *questKno
 		k.Next += "到柜台自行逐件确认寄放，每件 50 石币。"
 	}
 	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 {
-		k.Next += "请先核对已有鉴定书或多证进度。"
+		if isResident(e) {
+			k.Phase, k.Next = "prepare", "已有鉴定书或达到多证档，停止返村寄放。"
+		} else {
+			k.Next += "请先核对已有鉴定书或多证进度。"
+		}
 		return k
 	}
 	need, budget := w.samugirMineGap(e)
