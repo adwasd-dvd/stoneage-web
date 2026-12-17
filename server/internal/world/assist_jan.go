@@ -312,12 +312,18 @@ func (w *World) janPrizes(e *entity) int {
 	return total
 }
 
+var janSteps = [...]string{"", "向吉德的朋友取花", "交花给吉德", "向儿子取发饰", "上山过三关，挑战山贼后找强恩", "询问妻子，找沙拉送发饰", "向强恩转告决定", "再找妻子、沙拉，领取回信", "使用羽毛回村", "向吉德交信"}
+
+func (w *World) janDepartureMatches(e *entity, t *playerAssistTask, a proto.AssistScript, p janPhase) bool {
+	return janFromGoaya(e) && p == janFlower && a.Reason == "" && slices.Equal(a.MaterialIDs, t.start.ConfirmItems) && a.GoldBudget == t.goldRemaining && (!isResident(e) || w.residentDiscretionaryGold(e) >= a.GoldBudget)
+}
+
 func (w *World) stepJan(e *entity, t *playerAssistTask) {
 	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
 	j := t.jan
 	if j.fromGoaya {
 		a, p := w.janEntry(e)
-		if !janFromGoaya(e) || p != janFlower || a.Reason != "" || !slices.Equal(a.MaterialIDs, t.start.ConfirmItems) || a.GoldBudget != t.goldRemaining || isResident(e) && w.residentDiscretionaryGold(e) < a.GoldBudget {
+		if !w.janDepartureMatches(e, t, a, p) {
 			stop("去程羽毛或返程费用已变化，请重新确认")
 			return
 		}
@@ -347,7 +353,7 @@ func (w *World) stepJan(e *entity, t *playerAssistTask) {
 		}
 		j.challenged = false
 	}
-	t.sendStatus(e, "running", [...]string{"", "向吉德的朋友取花", "交花给吉德", "向儿子取发饰", "上山过三关，挑战山贼后找强恩", "询问妻子，找沙拉送发饰", "向强恩转告决定", "再找妻子、沙拉，领取回信", "使用羽毛回村", "向吉德交信"}[p], false)
+	t.sendStatus(e, "running", janSteps[p], false)
 	if p < janFinish {
 		id := janTicket(e)
 		if countIntValue(t.start.ConfirmItems, id) != 1 {

@@ -34,6 +34,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
 	}
+	if name == "jan-family" {
+		return w.janKnowledge(e, nil)
+	}
 	if name == "goaya-mail" {
 		return w.mailKnowledge(e)
 	}
@@ -291,5 +294,62 @@ func (w *World) mailKnowledge(e *entity) *questKnowledge {
 		k.Next = fmt.Sprintf("先到卡鲁它那村（71,97）找玛丽娜丝的商人免费领取 %d 枚贝壳，再%s", n, step.next)
 	}
 	k.Next += "，保留贝壳"
+	return k
+}
+
+// Requote the trip from the current bag. The Goaya quote already subtracts
+// the outbound feather, even when both flights use the same item ID.
+func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge {
+	if e.inv == nil {
+		return nil
+	}
+	a, p := w.janEntry(e)
+	k := &questKnowledge{Quest: a.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed", Next: a.Reason}
+	if e.eventDone(21) {
+		k.Phase, k.Next = "done", "已向吉德交信"
+		return k
+	}
+	if a.Reason != "" {
+		if e.floor == 20401 && !e.eventDone(8) && !e.eventNow(20) && !e.eventDone(20) && e.party == nil {
+			k.Next = "从哥亚山一层出发请先交回信，也可自行到奇喀喀村开始"
+		}
+		return k
+	}
+	from := janFromGoaya(e)
+	if task != nil {
+		j := task.jan
+		if j.phase != p || j.fromGoaya != from || from && !w.janDepartureMatches(e, task, a, p) {
+			k.Next = "请重新核对强恩任务进度和去返程羽毛"
+			return k
+		}
+		if j.challenged && (e.floor != 20607 || e.x != 36 || e.y != 31) {
+			k.Next = "请先确认山贼挑战结果，未通过时先整备"
+			return k
+		}
+		if !from && p < janFinish && (countIntValue(task.start.ConfirmItems, janTicket(e)) != 1 || a.GoldBudget > task.goldRemaining || isResident(e) && w.residentDiscretionaryGold(e) < a.GoldBudget) {
+			k.Next = "返程羽毛或费用已变化，请重新确认"
+			return k
+		}
+	}
+	if !from && p < janFinish && !w.janFeatherValid(janTicket(e)) {
+		k.Next = "请核对奇喀喀村返程羽毛落点"
+		return k
+	}
+	k.Phase = [...]string{"", "flower", "accept", "ornament", "climb", "daughter", "reward", "letter", "home", "finish"}[p]
+	k.Next = janSteps[p]
+	if from {
+		k.Phase, k.Next = "flight", "去程用一根单人或集体羽毛飞往奇喀喀村"
+		if a.GoldBudget == 0 {
+			k.Next += "，另有返程羽毛，无需购买"
+		}
+	}
+	if a.GoldBudget > 0 {
+		buy := fmt.Sprintf("核对后在奇喀喀村（63,46）花 %d 石币买一根返程羽毛", a.GoldBudget)
+		if from {
+			k.Next += "，到村后" + buy
+		} else {
+			k.Next = buy + "，再" + k.Next
+		}
+	}
 	return k
 }
