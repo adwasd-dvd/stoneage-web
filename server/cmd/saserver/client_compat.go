@@ -299,6 +299,7 @@ export function saveSettings() {`,
 		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
+	battle = patchNeedleRecoil(battle)
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}

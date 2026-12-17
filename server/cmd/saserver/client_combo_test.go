@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"sa/server/internal/proto"
 )
 
 func TestClientPlaysJointComboTogether(t *testing.T) {
@@ -142,12 +144,13 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 }
 
 func TestClientNeedleRecoil(t *testing.T) {
-	// The shipped v0.2.3 client lacks recoil playback. Track parity in #1705.
-	node, err := exec.LookPath("node")
+	msg, err := proto.Encode(&proto.BattleTurn{Turn: 1, Events: []proto.BattleEvent{{
+		Kind: "attack", Actor: 0, Target: 10, Guardian: -1, Result: "normal", Damage: 12, PetDamage: 16, HP: 88, RideHp: 34, ActorHp: 90,
+		Recoil: &proto.NeedleRecoil{Damage: 10, PetDamage: 4, Fall: true},
+	}}})
 	if err != nil {
-		t.Skip("Node is needed for the client check")
+		t.Fatal(err)
 	}
-	withGeneratedClient(t, node, func(t *testing.T, node, dir string) {
-		runJointComboHarness(t, node, dir, "client_compat/battle_needle.mjs")
-	})
+	t.Setenv("NEEDLE_TURN", string(msg))
+	runServedBattleScript(t, "client_compat/battle_needle.mjs")
 }
