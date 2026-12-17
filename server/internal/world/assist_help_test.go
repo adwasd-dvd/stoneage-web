@@ -72,6 +72,11 @@ func TestScriptHelpPlayerFlightNeedsFreshConsentAfterFill(t *testing.T) {
 	checkPlayerHelpPreview(t, "mixed-flight-expired")
 }
 
+func TestScriptHelpPlayerNewForumFareInvalidatesPreview(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	checkPlayerHelpPreview(t, "new-forum-fare")
+}
+
 func TestScriptHelpPlayerFordeFlightMixedHistory(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	checkPlayerHelpPreview(t, "forde")
@@ -86,10 +91,12 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
 	}
 	expired := scenario == "mixed-flight-expired"
-	flight := scenario == "mixed-flight" || expired || scenario == "forde"
+	newFare := scenario == "new-forum-fare"
+	flight := newFare || scenario == "mixed-flight" || expired || scenario == "forde"
 	mixedHistory := scenario != "walk"
 	step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
 	var price int
+	var lesson *experienceScript
 	if mixedHistory {
 		if scenario == "forde" {
 			step.Target.To = 5000
@@ -98,7 +105,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Player.WithFeatherProof = 1
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
-			lesson := publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
+			lesson = publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
 			addAlternativeFeatherRecords(w, lesson)
 			if scenario == "forde" {
 				seedForumFare(w, w.players[id], lesson)
@@ -232,8 +239,45 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			t.Fatal("an older preview must never approve the current quote")
 		}
 	})
+	if newFare {
+		w.Do(func() {
+			e := w.players[id]
+			q := original.help.request
+			seedForumFare(w, e, lesson)
+			fresh := w.assistHelpPlan(e, original)
+			if !w.now().Before(q.deadline) || facts.ForumFareWarning != "" || fresh.ForumFareWarning == "" {
+				t.Fatal("expected a new forum caution during a valid preview")
+			}
+			fresh.ForumFareWarning = ""
+			if !q.plan.matches(fresh) {
+				t.Fatal("something besides the forum caution changed")
+			}
+		})
+	}
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
+	if newFare {
+		w.Do(func() {
+			e := w.players[id]
+			if e.assistTask != original || original.state != "paused" || original.help.pauseID != pause ||
+				original.help.request != nil || e.char.Gold != 100000 || w.contractItemCount(e, item) != 0 {
+				t.Fatal("stale consent must leave the original pause intact and unspent")
+			}
+			if got := w.aiActors.scriptHelp.Player; got != want.Player {
+				t.Fatalf("stale consent changed execution counters: %+v", got)
+			}
+		})
+		stale := 0
+		for _, msg := range client.take() {
+			if status, ok := msg.(*proto.AssistHelpStatus); ok && status.PauseID == pause && status.State == "stale" {
+				stale++
+			}
+		}
+		if stale != 1 {
+			t.Fatalf("duplicate confirmation produced %d stale responses, want one", stale)
+		}
+		return
+	}
 	w.Do(func() {
 		e := w.players[id]
 		for range 600 {
