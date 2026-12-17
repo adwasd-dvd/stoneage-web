@@ -1029,6 +1029,9 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		}
 		return true
 	}
+	if w.freeBagSlots(e) < 2 && w.startResidentStock(e, nil) {
+		return true
+	}
 	var checks []residentStallAttempt
 	optionsExhausted, trialAvailable, saleOpensRoute := false, false, false
 	if !now.Before(t.gateRecheck) {

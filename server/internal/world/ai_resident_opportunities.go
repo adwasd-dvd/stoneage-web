@@ -190,8 +190,15 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 		free++
 	}
 	hp, mp := w.maxHPMP(e)
-	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < free) {
+	if program != &residentRebirthScript && (e.char.HP >= 0 && e.char.HP*4 < hp*3 || e.char.MP*2 < mp) {
 		return false
+	}
+	if program != &residentRebirthScript && w.freeBagSlots(e) < free {
+		if free != 2 || e.floor != fishingVillage || (program.Requirements().FreeBag == 0 && e.char.Pool == "") {
+			return false
+		}
+		_, ok := w.planResidentStock(e, program)
+		return ok
 	}
 	return true
 }
