@@ -290,7 +290,15 @@ func (w *World) dropResidentItems(e *entity, slots []int) []string {
 func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 	type pile struct{ slot, value int }
 	var piles []pile
+	// Exchange sets must keep their last copy even if the corresponding
+	// script is absent from the currently loaded library.
+	for _, slot := range w.surplusExchangeSlots(e) {
+		piles = append(piles, pile{slot, 0})
+	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if it := e.inv[slot]; it != nil && residentExchangeDrop(it.ID) {
+			continue
+		}
 		def := w.residentJunk(e, slot)
 		if def == nil || def.Cost >= residentFieldKeepValue || (unsold && def.BlocksWalk && !def.VanishDrop) {
 			continue
