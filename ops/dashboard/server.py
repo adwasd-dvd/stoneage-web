@@ -891,7 +891,8 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
-    ("experience", "任务攻略", "居民在原步骤使用补给道具后的背包变化。数量未减少时，任务结果仍待核对。请先确认版本、地点和当前报价。"),
+    ("experience", "任务攻略", "这里只记录居民在原步骤使用补给道具后的背包变化。独立确认指历史记录，重载后需重新复验。"
+     "仅凭这些记录无法判断模型是否采用攻略、任务是否推进。请先确认版本、地点和当前报价。"),
     ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
     ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
     ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
@@ -1094,7 +1095,7 @@ def bbs_experience_post(post, now):
     elif unchanged or not consumed:
         status = "尚未确认消耗"
     elif exp.get("reliable") is True and consumed >= 2:
-        status = "至少两名居民独立确认道具消耗"
+        status = "至少两名居民曾独立确认道具消耗"
     elif consumed == 1:
         status = "一次消耗记录，待复验"
     else:
