@@ -101,7 +101,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 									t.Error("first generation selected second generation trip")
 								}
 								pet.TempNo = 401
-							} else if level == 15 || level == 25 {
+							} else if level == 10 || level == 15 || level == 25 {
 								pet.TempNo = 401
 								if w.residentScriptReady(e, w.aiActors.scripts[s.ID]) {
 									t.Error("second generation should not use this first-generation route")

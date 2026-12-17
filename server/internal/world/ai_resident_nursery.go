@@ -562,15 +562,28 @@ var residentPetSamugirTrail = []aiWaypoint{
 	{x: 497, y: 364}, {x: 463, y: 398}, {x: 429, y: 430}, {x: 395, y: 461}, residentPetTrailAnchor,
 }
 
-func (r *aiResident) petPracticeTrail() []aiWaypoint {
-	if r.circuit.villageFloor == samugirCircuit.villageFloor {
+// A Samugir resident can receive the spirit in Marinas. Use the
+// nearby nursery until the two trails meet, without changing home.
+func (w *World) practiceCircuit(e *entity, pet *Pet) *aiResidentCircuit {
+	home := e.aiActor.resident.circuit
+	if home.villageFloor == samugirCircuit.villageFloor && (e.floor == fishingVillage || e.floor == fishingOutskirts && e.x < residentPetTrailAnchor.x) && w.residentFirstMarefia(e, pet) {
+		return &fishingCircuit
+	}
+	return home
+}
+
+func (c *aiResidentCircuit) petPracticeTrail() []aiWaypoint {
+	if c.villageFloor == samugirCircuit.villageFloor {
 		return residentPetSamugirTrail
 	}
 	return residentPetMarinusTrail
 }
 
 func (w *World) residentPetPracticeAnchor(e *entity, petLevel int) (aiWaypoint, *data.EncountArea) {
-	circuit := e.aiActor.resident.circuit
+	return w.practiceAnchorForCircuit(e, petLevel, e.aiActor.resident.circuit)
+}
+
+func (w *World) practiceAnchorForCircuit(e *entity, petLevel int, circuit *aiResidentCircuit) (aiWaypoint, *data.EncountArea) {
 	anchor := circuit.training[e.aiActor.resident.doorOffset]
 	maxEnemyLevel := 5
 	if petLevel >= 6 {
@@ -625,7 +638,7 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
-	if (e.floor != fishingOutskirts && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
+	if (e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
 		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
@@ -654,8 +667,12 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
 		return -1
 	}
+	circuit = w.practiceCircuit(e, e.pets.Pets[slot])
+	if e.floor == fishingVillage && circuit.villageFloor != fishingVillage {
+		return -1
+	}
 	level := e.pets.Pets[slot].Level
-	anchor, area := w.residentPetPracticeAnchor(e, level)
+	anchor, area := w.practiceAnchorForCircuit(e, level, circuit)
 	radius := 18
 	if level >= 6 {
 		radius = 120
@@ -664,7 +681,7 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 		return -1
 	}
 	if e.floor == fishingOutskirts && max(abs(e.x-anchor.x), abs(e.y-anchor.y)) > radius {
-		if level < residentPetTrailLevel || !slices.ContainsFunc(r.petPracticeTrail(), func(step aiWaypoint) bool {
+		if level < residentPetTrailLevel || !slices.ContainsFunc(circuit.petPracticeTrail(), func(step aiWaypoint) bool {
 			return max(abs(e.x-step.x), abs(e.y-step.y)) <= 65
 		}) {
 			return -1
@@ -706,17 +723,17 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	}
 	e.aiActor.goal = label
 	markResidentActivity(e, activityPetPractice)
-	circuit, side := r.circuit, r.doorOffset
+	circuit, side := w.practiceCircuit(e, pet), r.doorOffset
 	switch e.floor {
 	case circuit.homeFloor:
 		w.walkAIResident(e, circuit.leaveHome[side])
 	case circuit.villageFloor:
 		w.walkAIResident(e, circuit.leaveVillage[side])
 	default:
-		anchor, area := w.residentPetPracticeAnchor(e, pet.Level)
+		anchor, area := w.practiceAnchorForCircuit(e, pet.Level, circuit)
 		if here := w.game.Battle.AreaAt(e.floor, e.x, e.y); here == nil || here.Index != area.Index {
 			if pet.Level >= residentPetTrailLevel {
-				trail := r.petPracticeTrail()
+				trail := circuit.petPracticeTrail()
 				index := slices.Index(trail, r.destination)
 				if index < 0 || max(abs(e.x-trail[index].x), abs(e.y-trail[index].y)) > 90 {
 					index = nearestResidentWaypoint(trail, e.x, e.y)
