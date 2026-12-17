@@ -1311,3 +1311,99 @@ func TestScriptHelpBudgetWake(t *testing.T) {
 		})
 	}
 }
+
+func TestScriptHelpPlayerForumIndependentUse(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, client, id, _, _ := gapPlayer(t, "peer-feather")
+	var task *playerAssistTask
+	var post *ResidentBBSPost
+	var pause string
+	var model scriptHelpModel
+	w.Do(func() {
+		author, clock, source := ledgerResident(t, w, "on")
+		lesson := publishLedgerFlightUsing(t, w, author, clock, source, "feather:5000")
+		e := w.players[id]
+		post = seedForumFare(w, e, lesson)
+		post.ID = 1
+		post.Experience.MinCost = post.Experience.MaxCost
+		post.Experience.Reliable = true
+		post.Succeeded = 2
+		witnesses := map[string]string{"private-a": ResidentBBSResultGood, "private-b": ResidentBBSResultGood}
+		w.aiActors.bbs.experienceWitnesses = map[int]map[string]string{1: witnesses}
+		model = useTestScriptHelp(w, t.Context())
+		task = &playerAssistTask{state: "running", confirmTravelTicket: true, goldRemaining: 10000}
+		task.plan.ID = "test-player-flight"
+		e.assistTask = task
+		w.stepPlayerNativeActivity(e, task, activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 5000}})
+		pause = task.help.pauseID
+		plan := w.assistHelpPlan(e, task)
+		if plan.ForumFeatherUse != forumFeatherUseNote || strings.Contains(task.detail, forumFeatherUseNote) || plan.FillGold != lesson.spec.Price {
+			t.Fatalf("expected only live help to include consumption: %+v", plan)
+		}
+		check := func(reason string) {
+			fresh := w.assistHelpPlan(e, task)
+			if fresh.ForumFeatherUse != "" || fresh.matches(plan) || fresh.FillGold != plan.FillGold || strings.Join(fresh.Options, ",") != strings.Join(plan.Options, ",") {
+				t.Errorf("bad evidence filter: %s", reason)
+			}
+		}
+		delete(witnesses, "private-b")
+		check("lost witness")
+		witnesses["private-b"] = ResidentBBSResultGood
+		post.Experience.Reliable = false
+		check("reload")
+		post.Experience.Reliable = true
+		post.Experience.Key.LevelBand++
+		check("level")
+		post.Experience.Key.LevelBand--
+		post.Experience.Key.Step++
+		check("different step")
+		post.Experience.Key.Step--
+		old := post.Created
+		post.Created = w.now().Add(-residentBBSFresh).Unix()
+		check("expired")
+		post.Created = old
+		alt := *post
+		alt.ID = 2
+		x := *post.Experience
+		alt.Experience = &x
+		posts := w.aiActors.bbs.posts
+		for _, order := range [][]*ResidentBBSPost{{post, &alt}, {&alt, post}} {
+			w.aiActors.bbs.posts = order
+			x.MinCost--
+			check("different price")
+			x.MinCost++
+			alt.Failed = 1
+			check("disputed")
+			alt.Failed = 0
+		}
+		w.aiActors.bbs.posts = posts
+	})
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
+	facts := nextScriptHelpFacts(t, model)
+	encoded, err := json.Marshal(facts)
+	if err != nil || facts.ForumFeatherUse != forumFeatherUseNote || strings.Contains(string(encoded), "private-") {
+		t.Fatal("missing or private evidence")
+	}
+	model.reply <- `{"goal":"fill"}`
+	waitActorCondition(t, w, func() bool { return task.help.request != nil && task.help.request.choice == "fill" })
+	preview := ""
+	for _, msg := range client.take() {
+		if status, ok := msg.(*proto.AssistHelpStatus); ok && status.State == "preview" && status.PauseID == pause {
+			if strings.Count(status.Detail, forumFeatherUseNote) != 1 || strings.Contains(status.Detail, "private-") || !strings.Contains(status.Detail, fmt.Sprintf("最多支付 %d 石币", facts.FillGold)) {
+				t.Fatal("incomplete preview")
+			}
+			preview = status.PreviewID
+		}
+	}
+	if preview == "" {
+		t.Fatal("no preview")
+	}
+	w.Do(func() { post.Failed = 2; post.Experience.Reliable = false })
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview})
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != task || task.state != "paused" || task.help.request != nil || e.char.Gold != 100000 || w.assistHelpPlan(e, task).ForumFeatherUse != "" || w.aiActors.scriptHelp.Player.Executed != 0 {
+			t.Fatal("withdrawn report authorized payment")
+		}
+	})
+}

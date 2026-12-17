@@ -216,30 +216,39 @@ func (w *World) travelReferenceFor(f *TravelFact) *travelReferenceNotes {
 
 // travelKnowledgeFor only describes a shop line selected by the caller.
 // Keep personal receipts and forum claims tied to their original script step.
-func (w *World) travelKnowledgeFor(e *entity, line supplyLine, need, have int) (*TravelFact, *travelReferenceNotes, featherHistory, string) {
+func (w *World) travelKnowledgeFor(e *entity, line supplyLine, need, have int) (*TravelFact, *travelReferenceNotes, featherHistory, forumFeatherEvidence) {
 	quote := line.travelQuote()
 	var history featherHistory
 	if quote != nil && need == 1 && have == 0 {
 		history = w.featherHistoryFor(e, line)
 	}
-	return quote, w.travelReferenceFor(quote), history, w.forumFareWarning(e, quote, line, need, have)
+	return quote, w.travelReferenceFor(quote), history, w.forumFeatherEvidence(e, quote, line, need, have)
 }
 
-// Native waypoints have no interpreter PC. Share a price warning only,
-// never a recommendation, quest outcome, witness or historical quote.
-func (w *World) nativeTravelKnowledge(f *assistHelpFacts, e *entity, line supplyLine, need, have int) {
-	f.TravelQuote, f.Reference, f.featherHistory, f.ForumFareWarning = w.travelKnowledgeFor(e, line, need, have)
+// The cached pause text can include a price warning. Only live help
+// previews can revalidate a positive peer report at confirmation.
+func (w *World) nativeTravelKnowledge(f *assistHelpFacts, e *entity, line supplyLine, need, have int) bool {
+	var forum forumFeatherEvidence
+	f.TravelQuote, f.Reference, f.featherHistory, forum = w.travelKnowledgeFor(e, line, need, have)
+	f.ForumFareWarning = forum.warning
+	return forum.sharedUse && f.FeatherPriceConflict == "" && f.FeatherNeedsRecheck == ""
 }
 
-// Only share the discrepancy across scripts. Attribution and success still
-// require an exact match with the interrupted program and step.
-func (w *World) forumFareWarning(e *entity, q *TravelFact, line supplyLine, need, have int) string {
+type forumFeatherEvidence struct {
+	warning   string
+	sharedUse bool
+}
+
+// Cross-script evidence is limited to consumption, not arrival, quest
+// success, attribution or purchase authority. Conflicts win in either order.
+func (w *World) forumFeatherEvidence(e *entity, q *TravelFact, line supplyLine, need, have int) forumFeatherEvidence {
 	if q == nil || need != 1 || have != 0 || line.count != 1 || e.floor != q.ShopFloor || !w.residentSupplySharingEnabled() {
-		return ""
+		return forumFeatherEvidence{}
 	}
 	now := w.now()
+	var shared, disputed bool
 	for _, post := range w.aiActors.bbs.posts {
-		if post.Board != residentExperienceBoard || post.Experience == nil || !post.supplyPriceDiffers(q.UnitGold) {
+		if post.Board != residentExperienceBoard || post.Experience == nil {
 			continue
 		}
 		age := now.Sub(time.Unix(post.Created, 0))
@@ -257,9 +266,24 @@ func (w *World) forumFareWarning(e *entity, q *TravelFact, line supplyLine, need
 		if scriptArg(op, 0) != "useitem" || scriptArg(op, 1) != line.item.Name || residentSupplyRevision(source) != k.Revision {
 			continue
 		}
-		return "论坛有本地图同款羽毛的不同实付记录，请以当前柜台报价为准"
+		if post.supplyPriceDiffers(q.UnitGold) {
+			return forumFeatherEvidence{warning: "论坛有本地图同款羽毛的不同实付记录，请以当前柜台报价为准"}
+		}
+		if post.Failed > 0 {
+			disputed = true
+		}
+		if e.aiActor != nil || post.ID <= 0 || !x.Reliable || post.Succeeded < 2 || post.Failed != 0 {
+			continue
+		}
+		good := 0
+		for witness, result := range w.aiActors.bbs.experienceWitnesses[post.ID] {
+			if witness != "" && result == ResidentBBSResultGood {
+				good++
+			}
+		}
+		shared = shared || good >= 2
 	}
-	return ""
+	return forumFeatherEvidence{sharedUse: shared && !disputed}
 }
 
 func (post *ResidentBBSPost) supplyPriceDiffers(quote int) bool {

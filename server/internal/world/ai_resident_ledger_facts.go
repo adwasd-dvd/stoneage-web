@@ -211,12 +211,12 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 		}
 		// Snapshot the current offer by value so callback equality also
 		// checks the landing, seller location and single/group semantics.
-		travel, notes, history, warning := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
+		travel, notes, history, forum := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
 		if travel != nil {
 			q.fact.TravelQuote = *travel
 			q.reference = notes
 			q.fact.featherHistory = history
-			q.fact.ForumFareWarning = warning
+			q.fact.ForumFareWarning = forum.warning
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
@@ -561,8 +561,8 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		// An empty local history is also a snapshot. A trip from another
 		// floor could not see this counter's lessons when it was quoted.
 		if q.run == nil || q.originFloor == e.floor {
-			_, _, history, warning := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
-			if history != q.fact.featherHistory || warning != q.fact.ForumFareWarning {
+			_, _, history, forum := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
+			if history != q.fact.featherHistory || forum.warning != q.fact.ForumFareWarning {
 				return false
 			}
 		} else if q.fact.featherHistory != (featherHistory{}) || q.fact.ForumFareWarning != "" {
