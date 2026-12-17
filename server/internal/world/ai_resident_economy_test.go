@@ -554,6 +554,25 @@ func TestResidentEconomyUsesNativeMarketAndPetShop(t *testing.T) {
 	})
 }
 
+func wildCaptureTarget(t *testing.T, w *World, game *data.Game) *battle.Fighter {
+	t.Helper()
+	var candidate *data.Enemy
+	for _, enemy := range game.Battle.Enemies {
+		if enemy.PetFlag != 0 && enemy.LvMin <= 5 && len(captureNeeds[enemy.TempNo]) == 0 {
+			if candidate == nil || enemy.ID < candidate.ID {
+				candidate = enemy
+			}
+		}
+	}
+	if candidate == nil {
+		t.Error("release must contain a native capturable enemy")
+		return nil
+	}
+	target := enemyFighter(w, candidate, 2, battle.EnemySlot(0))
+	target.HP, target.Seed.Capture, target.Seed.Get, target.Seed.LimitLevel = 1, true, 90, 0
+	return target
+}
+
 func TestResidentTakesSafeWildCaptureOpportunity(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -567,20 +586,10 @@ func TestResidentTakesSafeWildCaptureOpportunity(t *testing.T) {
 			t.Error("could not place resident")
 			return
 		}
-		var candidate *data.Enemy
-		for _, enemy := range game.Battle.Enemies {
-			if enemy.PetFlag != 0 && enemy.LvMin <= 5 && len(captureNeeds[enemy.TempNo]) == 0 {
-				if candidate == nil || enemy.ID < candidate.ID {
-					candidate = enemy
-				}
-			}
-		}
-		if candidate == nil {
-			t.Error("release must contain a native capturable enemy")
+		target := wildCaptureTarget(t, w, game)
+		if target == nil {
 			return
 		}
-		target := enemyFighter(w, candidate, 2, battle.EnemySlot(0))
-		target.HP, target.Seed.Capture, target.Seed.Get, target.Seed.LimitLevel = 1, true, 90, 0
 		e.char.Charm = 100
 		w.startBattleWith(e, []*battle.Fighter{target}, nil, nil)
 		ft := e.fight
@@ -596,6 +605,58 @@ func TestResidentTakesSafeWildCaptureOpportunity(t *testing.T) {
 		if e.fight.cmd == nil || e.fight.cmd.Kind != battle.Capture || e.fight.cmd.Target != target.Slot ||
 			e.fight.petCmd == nil || e.fight.petCmd.Kind != battle.Guard {
 			t.Errorf("expected capture and guarding pet, got %+v and %+v", e.fight.cmd, e.fight.petCmd)
+		}
+	})
+}
+
+func TestResidentDefersWildCaptureForThreatenedPet(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+		if e == nil {
+			t.Error("could not place resident")
+			return
+		}
+		target := wildCaptureTarget(t, w, game)
+		if target == nil {
+			return
+		}
+		e.char.Charm, e.char.Gold = 100, 0
+		w.startBattleWith(e, []*battle.Fighter{target}, nil, nil)
+		ft := e.fight
+		pet := ft.b.F[ft.slot+5]
+		if !pet.Alive() {
+			t.Error("missing battle pet")
+			return
+		}
+		pet.HP, pet.MaxHP, pet.Def = 100, 100, 30
+		target.Atk = 230
+		if !residentBattlePetMayFall(ft, pet) {
+			t.Error("expected lethal pressure")
+			return
+		}
+		before := p.resident.nextCapture
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind == battle.Capture || p.resident.nextCapture != before {
+			t.Errorf("dangerous capture: %+v, cooldown changed=%t", ft.cmd, p.resident.nextCapture != before)
+			return
+		}
+		// Compare decisions before resolving the turn. Only the enemy attack changes.
+		ft.cmd, ft.petCmd = nil, nil
+		target.Atk = 5
+		if residentBattlePetMayFall(ft, pet) {
+			t.Error("threat still lethal")
+			return
+		}
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.cmd.Target != target.Slot || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard || !p.resident.nextCapture.After(w.now()) {
+			t.Errorf("safe choice: %+v pet=%+v cooldown=%v", ft.cmd, ft.petCmd, p.resident.nextCapture)
 		}
 	})
 }
