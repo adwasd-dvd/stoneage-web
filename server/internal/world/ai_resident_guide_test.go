@@ -164,3 +164,29 @@ func TestResidentGuidePetBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentGuideForestryPermit(t *testing.T) {
+	b := new(AIActorBrain)
+	for _, q := range []string{"乌鲁力办证", "南岛怎么取票办证", "英雄岛要的采伐许可证怎么领", "采伐许可证", "伐木许可证在哪领"} {
+		hits := b.QueryGuide(q)
+		if len(hits) != 1 || hits[0].Source != "本版内置攻略" {
+			t.Fatalf("%s: %+v", q, hits)
+		}
+		for _, term := range []string{"15级", "巴尔（60,75）", "水壶", "石斧", "介绍信", "赛尚（114,69）", "道具寄放店", "加加村羽毛", "留2格", "折断的斧头", "15格", "16格", "14份", "消耗证", "年轻人（46,55）"} {
+			if !strings.Contains(hits[0].Excerpt, term) {
+				t.Fatalf("%s lacks %s", q, term)
+			}
+		}
+	}
+	active := &residentScriptBrief{Title: residentForestryPermitScript.Title}
+	if got := b.residentGuideFor(actorObservation{ActiveScript: active}); len(got) != 1 || got[0].Text != permitGuide {
+		t.Fatal(got)
+	}
+	for _, q := range []string{"去乌鲁力", "南岛交通", "办完采伐许可证后，涛之圣石怎么领", "乌鲁力办证后怎么去英雄岛", "已有采伐许可证，怎么去英雄岛", "拿到采伐许可证后去英雄岛", "办证", "成人仪式"} {
+		for _, note := range b.residentGuideFor(actorObservation{Message: q, ActiveScript: active}) {
+			if note.Text == permitGuide {
+				t.Fatal(q)
+			}
+		}
+	}
+}

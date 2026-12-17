@@ -86,6 +86,9 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 	if notes := rebirthGuideFor(o); len(notes) > 0 {
 		return notes
 	}
+	if permitGuideQuestion(o) {
+		return []residentGuideExcerpt{{Title: "南岛 · 采伐许可证", Text: permitGuide}}
+	}
 	if len(b.guide) == 0 {
 		return nil
 	}
@@ -243,3 +246,29 @@ func (b *AIActorBrain) QueryGuide(question string) []GuideHit {
 	}
 	return hits
 }
+
+// Source: forestry-permit in flows.json, cedarGap and South Island route 35.
+// Keep the original chain's preparation separate from a single permit.
+const permitGuide = "本服「采伐许可证」15级起。初办到乌鲁力村找樵夫巴尔（60,75）领委托书。向哈恩领水壶，找科巴尔特取水，回哈恩处换石斧，留2格交巴尔拿介绍信和折断的斧头，再交加加村赛尚（114,69）领证。重办先找乌鲁力年轻人（46,55）重开委托。" +
+	"用羽毛赶路时，没到乌鲁力才需去乌鲁力的羽毛，另留加加村羽毛。若票已寄存，先在道具寄放店取。" +
+	"南岛第35稿从渔村或伊甸四城记录点起步，原稿建议留15格，居民自动连做伐木起步需16格。单人收集14份良质的木材换手环会消耗证。英雄岛涛之圣石要用这张证，想留证就停在领证。"
+
+func permitGuideQuestion(o actorObservation) bool {
+	text := o.Message
+	if text == "" {
+		if o.ActiveScript != nil {
+			text = o.ActiveScript.Title
+		} else {
+			text = o.Goal + " " + o.Reason
+		}
+	}
+	named := strings.Contains(text, "采伐许可证") || strings.Contains(text, "伐木许可证")
+	if strings.Contains(text, "英雄岛") || strings.Contains(text, "涛之圣石") {
+		// Mixed topics are only safe when the permit is the explicit object
+		// of the final question, not a completed step before the stone.
+		return heroPermitQuestion.MatchString(strings.TrimSpace(text))
+	}
+	return named || (strings.Contains(text, "办证") && (strings.Contains(text, "乌鲁力") || strings.Contains(text, "南岛") || strings.Contains(text, "伐木")))
+}
+
+var heroPermitQuestion = regexp.MustCompile(`^(?:请问)?(?:英雄岛)?(?:涛之圣石)?(?:要的|需要的|所需的|的)?(?:采伐|伐木)许可证(?:怎么领|在哪领|怎么办理)[呢吗？?！!。]*$`)
