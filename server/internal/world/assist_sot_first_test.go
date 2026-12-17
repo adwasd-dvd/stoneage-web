@@ -497,6 +497,7 @@ func resolveSOTFight(w *World, e *entity, resident bool) {
 				}
 			}
 		}
+		skipPlayerPetTurn(e)
 		w.tryResolve(f.room)
 	}
 }

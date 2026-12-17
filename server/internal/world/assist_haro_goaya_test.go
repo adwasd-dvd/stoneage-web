@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -16,16 +17,16 @@ import (
 // South Island collections 35 and 38 disagree on dropping the charm.
 // Keep it through the actual flight, pet exchange and reply on one character.
 func TestHaroGoaya(t *testing.T) {
-	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon", "resident-dragon"} {
+	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon", "resident-dragon", "player-dragon"} {
 		t.Run(kind, func(t *testing.T) {
 			ai := strings.HasPrefix(kind, "resident")
-			dragon := kind == "resident-dragon"
+			dragon := strings.HasSuffix(kind, "-dragon")
 			marlon := dragon || kind == "resident-marlon"
 			fare := janFare * boolInt(!marlon)
 			afterJan := 50000 - fare
 			fooba := marlon || strings.HasSuffix(kind, "-fooba")
 			cedar := fooba || strings.HasSuffix(kind, "-cedar")
-			if ai && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+			if (ai || dragon) && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 				t.Skip("set STONEAGE_SCRIPT_TEST_DATA")
 			}
 			var w *World
@@ -95,6 +96,16 @@ func TestHaroGoaya(t *testing.T) {
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3100, 81, 70)
 					e.aiActor.resident.disposition.Style = "养宠"
 				}
+				if dragon && !ai {
+					if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+						t.Error(err)
+						return
+					}
+					pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 125, battle.EnemySlot(0)), e.char.ID)
+					pet.VariableAI, pet.HP = 10000, w.petMaxHP(pet)
+					e.pets.Pets[0], e.pets.Battle = pet, 0
+					w.petsChanged(e)
+				}
 				freePets = e.pets.freeCount()
 				w.Rules.EncounterRate = 0
 				if dragon {
@@ -105,6 +116,14 @@ func TestHaroGoaya(t *testing.T) {
 						if w.gainExp(e, g.Battle.NextLevelExp(e.char.Level)) != 1 {
 							t.Error("level")
 							return
+						}
+					}
+					if !ai {
+						for i := 0; e.char.Points > 0; i++ {
+							if !spendStatPoint(e, i%4) {
+								t.Error("allocate")
+								return
+							}
 						}
 					}
 				} else {
@@ -403,8 +422,12 @@ func TestHaroGoaya(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				w.Enter(saved, &fakeClient{})
+				cl = &fakeClient{}
+				w.Enter(saved, cl)
 				exChar(w, id, func(e *entity) { settled(w, e) })
+				if dragon && !t.Failed() {
+					continuePlayerSouth(t, w, db, cl, c, prize, freePets-1, afterJan+20000)
+				}
 				return
 			}
 			if !w.Flush(8 * time.Second) {
@@ -633,5 +656,137 @@ func continueSouthDragon(t *testing.T, w *World, e *entity, db store.Store, priz
 		if actor.floor != 3000 || actor.x != 94 || actor.y != 97 || next.hasItem(actor, dragonJajaFeather) || next.hasItem(actor, dragonUliFeather) {
 			t.Fatal("wrong return")
 		}
+	}
+}
+
+func continuePlayerSouth(t *testing.T, w *World, db store.Store, cl *fakeClient, c store.Character, prize, free, gold int) {
+	t.Helper()
+	id := int(c.ID)
+	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
+	var roster [PetSlots]int
+	slot := -1
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		w.rnd = rand.New(rand.NewPCG(1275, 2))
+		slot = e.pets.free()
+		for i, p := range e.pets.Pets {
+			if p != nil {
+				roster[i] = p.TempNo
+			}
+		}
+		if e.pets.Battle != 0 || e.pets.Pets[0] == nil || e.pets.Pets[0].Skills[0] != 626 || e.pets.Pets[1] == nil {
+			t.Error("missing battle pet or Goaya reward")
+		}
+	})
+	if slot != 2 || t.Failed() {
+		t.Fatal("missing earlier pets")
+	}
+	deliverTiger(t, w, cl, id, n, data.EncountArea{}, gold, true, 13046, slot)
+	if t.Failed() {
+		return
+	}
+	reload := func() {
+		<-w.Leave(id, cl)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl = &fakeClient{}
+		w.Enter(saved, cl)
+		exChar(w, id, func(e *entity) {
+			checkSouthRewards(t, w, e, prize, free, gold)
+			if e.pets.Pets[0] == nil || e.pets.Pets[0].Skills[0] != 626 {
+				t.Error("lost mercy skill")
+			}
+			for i, no := range roster {
+				pet := e.pets.Pets[i]
+				if no == 0 && pet != nil || no != 0 && (pet == nil || pet.TempNo != no) {
+					t.Errorf("changed pet slot %d", i)
+				}
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+	reload()
+	d := &dragonRewards[0]
+	exChar(w, id, func(e *entity) {
+		if e.floor != 3412 || w.countItem(e, dragonUliFeather) != 1 || w.countItem(e, dragonJajaFeather) != 1 {
+			t.Error("missing final flights")
+			return
+		}
+		for _, item := range dragonInputs {
+			if w.hasItem(e, item) {
+				t.Errorf("unexpected dragon input %d", item)
+				return
+			}
+		}
+		w.Rules.EncounterRate = 1
+		e.assist.fieldRecovery = basicResidentFieldRecovery()
+		if dragonStart(t, w, e, d) {
+			runGemTest(t, w, e, 3300)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	reload()
+	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != d.id {
+		t.Fatalf("checkpoint %+v", cp)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || e.assistTask.resumed == nil || w.hasItem(e, dragonUliFeather) {
+			t.Error("missing resumed trip")
+			return
+		}
+		runGemTest(t, w, e, 20807)
+		for _, item := range dragonInputs {
+			if w.countItem(e, item) != 1 {
+				t.Errorf("missing %d", item)
+				return
+			}
+		}
+		runGemTest(t, w, e, 0)
+		dragonSettlement(t, w, e, d, gold)
+	})
+	if t.Failed() {
+		return
+	}
+	reload()
+	exChar(w, id, func(e *entity) {
+		dragonSettlement(t, w, e, d, gold)
+		if e.floor != 20807 || w.countItem(e, dragonJajaFeather) != 1 {
+			t.Error("expected seven-floor handoff")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	a := gapEntry(t, w, cl, id, dragonReturnID)
+	if a.Reason != "" || len(a.MaterialIDs) != 1 || a.MaterialIDs[0] != dragonJajaFeather {
+		t.Fatalf("return %+v", a)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: a.ID, ConfirmItems: a.MaterialIDs})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil {
+			t.Error("no return")
+			return
+		}
+		runGemTest(t, w, e, 0)
+	})
+	reload()
+	exChar(w, id, func(e *entity) {
+		dragonSettlement(t, w, e, d, gold)
+		if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, dragonJajaFeather) {
+			t.Error("wrong return")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
 	}
 }
