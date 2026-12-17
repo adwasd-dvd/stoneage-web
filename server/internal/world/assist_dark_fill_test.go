@@ -53,6 +53,9 @@ func TestDarkFeatherFill(t *testing.T) {
 			t.Errorf("offer %s %+v", original.detail, original.gapView)
 		}
 		p := w.assistHelpPlan(e, original)
+		if q := p.TravelQuote; q == nil || q.Source != "current-quote" || !q.Group || q.ItemID != 13045 || q.Destination != 5000 || q.UnitGold != p.FillGold {
+			t.Errorf("missing current Ford offer %+v", q)
+		}
 		if p.QuestKnowledge == nil || p.FillGold != 7500 || !slices.Contains(p.Options, "fill") {
 			t.Errorf("missing help context: %v %v", p.Options, p.Item)
 		}

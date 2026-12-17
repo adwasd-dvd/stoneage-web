@@ -141,3 +141,13 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
   assert.equal(find("MM").length, doc.marefia.length + 2);
   assert.throws(() => gameGuideRows({ ...doc, marefia: [{ ...doc.marefia[0], floor: -1 }] }));
 });
+
+test("Ford tickets distinguish departure shops and share a landing", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q);
+  assert.deepEqual(find("福尔德羽毛在哪买？").map(r => r.items[0]), [13045, 13065]);
+  assert.deepEqual(find("福村全体羽毛"), find("#13045"));
+  assert.deepEqual(find("福尔德村单体羽毛"), find("#13065"));
+  assert.match(find("#13045")[0].text, /渔村地图 2000.*7500.*5000（45,53）/);
+  assert.match(find("#13065")[0].text, /福尔德村内地图 5001.*2000.*5000（45,53）/);
+});

@@ -22,7 +22,7 @@
 |---|---|---|
 |marefia|marefia <游戏数据目录>|按 generation（1、2）和 level（实际等级与当前上限）筛选全部匹配项。floor 为地图，nextLimit 为对话成功后的上限，freeBag 为建议预留道具格数，action 为主人操作说明。此数组可缺省。|
 |darkCave|dark-cave|漆黑洞窟十层、二十层固定首领战。layer 是楼层，floor 与 x、y 是 NPC 出生中心。enemies 按原版配置顺序给出敌人编号和等级。landingFloor、landingX、landingY 是战胜落点。旧版目录可缺省。|
-|travel|travel|单人羽毛的物品编号、柜台位置、参考单价与落点|
+|travel|travel|单人和集体羽毛的物品编号、柜台位置、参考单价与落点。搜「福尔德羽毛」比较渔村集体票与村内单人票，使用前按脚本核对队伍和费用|
 |storage|storage|普通寄放和账号仓库的容量、计费依据与限制。counterOrDefault 的 baseGold 是缺省费用|
 |materials|materials|材料、柜台和加工示例。加工有消耗，结果不保证|
 |brothers|brothers|智慧晶石五选一，成长数值仅供参考|
