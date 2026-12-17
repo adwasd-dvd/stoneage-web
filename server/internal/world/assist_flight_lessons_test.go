@@ -23,6 +23,7 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 		e, clock, p := ledgerResident(t, w, "on")
 		lesson := publishLedgerFlightUsing(t, w, e, clock, p, "feather:5000")
 		actor, source, spec, verified, key = e, p, lesson.spec, lesson.verified, w.flightLessonKey()
+		w.saveFlightLessons()
 	})
 	if !w.Flush(time.Minute) {
 		t.Fatal("save timeout")
@@ -40,6 +41,12 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 	restored := fresh.experienceScriptByID(spec.version())
 	if restored == nil || !fresh.experienceScriptUsable(restored) || !restored.verified.Equal(verified) || fresh.experienceUsage != (experienceScriptUsage{}) || len(restored.program.Code) != 1 || restored.program.Code[0][0] != "village_supply" {
 		t.Fatal("did not restore a fixed order with original lifetime")
+	}
+	if old, err := db.GetKV(t.Context(), key); err != nil || old != "" {
+		t.Fatal("stale proof could survive a failed shutdown write")
+	}
+	if err := db.PutKV(t.Context(), key, raw); err != nil {
+		t.Fatal(err)
 	}
 	w.Do(func() {
 		w.experienceScripts = nil
@@ -67,6 +74,7 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 		}
 		w.noteExperienceCheckout(lesson, actor, false)
 		w.noteExperienceCheckout(lesson, actor, false)
+		w.saveFlightLessons()
 	})
 	if !w.Flush(time.Minute) {
 		t.Fatal("rejection save timeout")
@@ -80,7 +88,10 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &original); err != nil {
 		t.Fatal(err)
 	}
-	check := func(label string) {
+	check := func(label, fixture string) {
+		if err := db.PutKV(t.Context(), key, fixture); err != nil {
+			t.Fatal(err)
+		}
 		t.Helper()
 		fresh.experienceScripts = nil
 		fresh.loadFlightLessons()
@@ -89,18 +100,21 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 		}
 	}
 	fresh.aiActors.line = 2
-	check("different line")
+	check("different line", raw)
 	fresh.aiActors.line = 1
 	fresh.experienceScriptsEnabled = false
-	check("disabled")
+	check("disabled", raw)
 	fresh.experienceScriptsEnabled = true
 	fresh.now = func() time.Time { return verified.Add(experienceScriptLifetime) }
-	check("expired")
+	check("expired", raw)
 	fresh.now = func() time.Time { return verified.Add(time.Hour) }
 	changed := *source
 	changed.Code = [][]string{{"end"}}
 	fresh.aiActors.scripts[source.ID] = &changed
-	check("source changed")
+	check("source changed", raw)
+	changed = *source
+	changed.SourceLines = []int{123, 125}
+	check("source line mapping changed", raw)
 	fresh.aiActors.scripts[source.ID] = source
 	for label, mutate := range map[string]func(*flightLessonRecord){
 		"new price":       func(r *flightLessonRecord) { r.Spec.Price++; r.Quote.UnitGold++ },
@@ -112,9 +126,9 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 		row := original[spec.key()]
 		mutate(&row)
 		body, err := json.Marshal(map[string]flightLessonRecord{spec.key(): row})
-		if err != nil || db.PutKV(t.Context(), key, string(body)) != nil {
+		if err != nil {
 			t.Fatal("fixture write")
 		}
-		check(label)
+		check(label, string(body))
 	}
 }

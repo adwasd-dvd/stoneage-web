@@ -373,6 +373,7 @@ func (w *World) Run(ctx context.Context) {
 				w.save(e)
 				w.saveProgress(e)
 			}
+			w.saveFlightLessons()
 			// 等存档队列写完再退出
 			done := make(chan struct{})
 			w.saves <- func() { close(done) }

@@ -74,7 +74,8 @@ func experienceSourceVersion(p *activities.Script) [32]byte {
 		Entries             []activities.ScriptEntry
 		Requires            activities.ContractRequires
 		Code                [][]string
-	}{p.ID, p.StartFeather, p.Floor, p.StartItem, p.RequiredItems, p.Entries, p.Requirements(), p.Code})
+		SourceLines         []int
+	}{p.ID, p.StartFeather, p.Floor, p.StartItem, p.RequiredItems, p.Entries, p.Requirements(), p.Code, p.SourceLines})
 	return sha256.Sum256(body)
 }
 
@@ -184,7 +185,6 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 		if quote := line.travelQuote(); quote != nil {
 			prior.quote = *quote
 		}
-		w.saveFlightLessons()
 		w.experienceUsage.Reverified++
 		return
 	}
@@ -204,8 +204,8 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 		w.experienceUsage.Revised++
 	}
 	w.experienceScripts[key] = w.flightLesson(d.spec, line, run.script, w.now())
-	w.saveFlightLessons()
 }
+
 func (w *World) flightLesson(spec experienceScriptSpec, line supplyLine, source *activities.Script, verified time.Time) *experienceScript {
 	contract := supplyOrderContract([]supplyLine{line})
 	contract.Evidence = "原生柜台实付、羽毛消耗、原脚本完成（单次证据）"
@@ -415,10 +415,7 @@ func (w *World) noteExperienceCheckout(s *experienceScript, e *entity, paid bool
 		counts.Purchased++
 		s.purchases++
 		if isResident(e) {
-			if s.residentFailures != 0 {
-				s.residentFailures = 0
-				w.saveFlightLessons()
-			}
+			s.residentFailures = 0
 		}
 		return
 	}
@@ -426,7 +423,6 @@ func (w *World) noteExperienceCheckout(s *experienceScript, e *entity, paid bool
 	s.failures++
 	if isResident(e) {
 		s.residentFailures++
-		w.saveFlightLessons()
 	}
 }
 

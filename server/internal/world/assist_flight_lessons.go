@@ -23,6 +23,9 @@ func (w *World) flightLessonKey() string {
 	return fmt.Sprintf("resident-flight-lessons:v1:%d:%t", w.aiActors.line, w.game.FishingMarket != nil)
 }
 
+// Write only after the world has stopped taking commands. The previous
+// snapshot was consumed before use, so a crash or failed shutdown write
+// loses optional advice without reviving an earlier withdrawn order.
 func (w *World) saveFlightLessons() {
 	key := w.flightLessonKey()
 	if key == "" {
@@ -61,6 +64,10 @@ func (w *World) loadFlightLessons() {
 		return
 	}
 	if raw == "" {
+		return
+	}
+	if err := w.db.PutKV(ctx, key, ""); err != nil {
+		w.log.Warn("无法清除上次补给经验，本次不恢复", "error", err)
 		return
 	}
 	var records map[string]flightLessonRecord
