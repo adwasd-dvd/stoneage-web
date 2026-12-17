@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -514,6 +515,38 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 				t.Fatal("changed group semantics accepted")
 			}
 			block := l.block(q.fact.Work)
+			if destination == 3000 {
+				// Fill the witness table, then let an uncounted resident
+				// invalidate a pending choice without gaining a vote.
+				table := w.aiActors.bbs.experienceWitnesses
+				original := table[post.ID]
+				full := make(map[string]string)
+				for i := 0; i < residentBBSRing; i++ {
+					full[strconv.Itoa(i)] = ResidentBBSResultGood
+				}
+				table[post.ID] = full
+				post.Succeeded, post.Experience.Reliable = residentBBSRing, true
+				offer := w.ledgerSupplyQuote(b, block, true)
+				extra := &entity{aiActor: &aiActorProfile{key: "extra"}}
+				w.recordResidentSupplyWitness(extra, post, ResidentBBSResultGood, travel.UnitGold)
+				if !w.revisitableSupply(offer) || !offer.sameGuide(w.ledgerSupplyQuote(b, block, true)) {
+					t.Fatal("same price invalidated a full guide")
+				}
+				w.recordResidentSupplyWitness(extra, post, ResidentBBSResultGood, travel.UnitGold+1)
+				fresh := w.ledgerSupplyQuote(b, block, true)
+				if len(full) != residentBBSRing || full["extra"] != "" || post.Succeeded != residentBBSRing ||
+					post.Experience.MaxCost != travel.UnitGold+1 || fresh.fact.PriorStep != "" ||
+					!strings.Contains(fresh.fact.ForumCaution, "异价") || w.revisitableSupply(fresh) {
+					t.Fatal("overflow receipt lost its price or gained a vote")
+				}
+				if w.applyResidentLedgerSupply(b, l, offer, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) ||
+					w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 || q.attempt.bank.supplyTries != 0 {
+					t.Fatal("stale full guide authorized a trial")
+				}
+				before++
+				table[post.ID] = original
+				post.Succeeded, post.Experience.Reliable, post.Experience.MaxCost = 1, false, travel.UnitGold
+			}
 			if history {
 				if len(w.experienceScripts) != 1 || q.fact.PriorFeatherFlight == "" || q.fact.featherHistory != w.featherHistoryFor(b, order[0]) {
 					t.Fatal("player and planner flight history diverged")

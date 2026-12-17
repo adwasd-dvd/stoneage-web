@@ -244,19 +244,20 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 	}
 	// Deduplicate by resident, including across rebirth in the same world.
 	prior := witnesses[e.aiActor.key]
-	if prior == "" && len(witnesses) >= residentBBSRing {
-		return
-	}
-	// A repeat witness still disproves a single-price claim.
-	if prior == result && (result != ResidentBBSResultGood ||
-		(paid >= post.Experience.MinCost && paid <= post.Experience.MaxCost)) {
-		return
-	}
-	witnesses[e.aiActor.key] = result
-	if result == ResidentBBSResultGood {
+	// Even a witness we cannot retain can disprove the quoted price.
+	wider := result == ResidentBBSResultGood &&
+		(paid < post.Experience.MinCost || paid > post.Experience.MaxCost)
+	if wider {
 		post.Experience.MinCost = min(post.Experience.MinCost, paid)
 		post.Experience.MaxCost = max(post.Experience.MaxCost, paid)
 	}
+	if prior == result || (prior == "" && len(witnesses) >= residentBBSRing) {
+		if wider {
+			w.saveResidentBBSPost(post)
+		}
+		return
+	}
+	witnesses[e.aiActor.key] = result
 	good, failed := 0, 0
 	for _, outcome := range witnesses {
 		if outcome == ResidentBBSResultGood {
