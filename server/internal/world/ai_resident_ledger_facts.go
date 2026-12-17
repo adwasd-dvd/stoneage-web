@@ -45,19 +45,41 @@ type residentSupplyOption struct {
 	Resume    *residentSupplyResumeFact `json:"resumeCandidate,omitempty"`
 }
 
+type ledgerQuestOverrun struct {
+	Option  string `json:"option"`
+	Seconds int    `json:"estimatedQuestSeconds"`
+}
+
 type residentSupplyResumeFact struct {
-	Program   string `json:"scriptID"`
-	Step      int    `json:"interruptedUseItemStep"`
-	Floor     int    `json:"interruptionMap"`
-	Seconds   int    `json:"checkoutSecondsLeft"`
-	Remaining int    `json:"discretionaryGoldAfterPurchase"`
-	Unchanged int    `json:"forumUsesWithoutConsumption,omitempty"`
+	Overrun   *ledgerQuestOverrun `json:"questMayMissCheckout,omitempty"`
+	Program   string              `json:"scriptID"`
+	Step      int                 `json:"interruptedUseItemStep"`
+	Floor     int                 `json:"interruptionMap"`
+	Seconds   int                 `json:"checkoutSecondsLeft"`
+	Remaining int                 `json:"discretionaryGoldAfterPurchase"`
+	Unchanged int                 `json:"forumUsesWithoutConsumption,omitempty"`
+}
+
+// Only compare a quest that survived ranking and is actually offered.
+// This is a time risk, not a veto or a promise of automatic resumption.
+func (facts *residentLedgerPlanningFacts) compareQuestWindow(bid residentBid) {
+	if bid.Goal != "quest" || bid.Quest == "" || bid.questSeconds <= 0 {
+		return
+	}
+	for _, s := range facts.Supply {
+		if r := s.Resume; r != nil && s.Option != "" && bid.questSeconds >= r.Seconds {
+			r.Overrun = &ledgerQuestOverrun{Option: residentLedgerBid(bid).option(), Seconds: bid.questSeconds}
+		}
+	}
 }
 
 func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable int) residentSupplyOption {
 	option := residentSupplyOption{residentLedgerSupplyFact: q.fact, Reference: q.reference}
 	if a := q.attempt; a != nil {
 		until := a.run.expires
+		if q.resumeUntil.Before(until) {
+			until = q.resumeUntil
+		}
 		if b.RetryAfter.Before(until) {
 			until = b.RetryAfter
 		}
@@ -91,7 +113,8 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
-	reference *travelReferenceNotes
+	resumeUntil time.Time // display only; checkout independently checks the live cooldown
+	reference   *travelReferenceNotes
 	// Checkout must stay bound to the interrupted step even when the
 	// optional forum trial is disabled, cooling down or out of attempts.
 	originFloor int
@@ -156,6 +179,7 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 				return q
 			}
 			q.originFloor = c.floor
+			q.resumeUntil = e.aiActor.resident.lastScriptUntil
 			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
 		}
 		// Snapshot the current offer by value so callback equality also

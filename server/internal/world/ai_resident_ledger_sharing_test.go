@@ -1047,6 +1047,12 @@ func TestResidentSupplyFirstTrialFacts(t *testing.T) {
 				t.Error("replacement inherited reply")
 			}
 			b.checkpoint.run = run
+			r.lastScriptUntil = now.Add(7 * time.Second)
+			narrow := w.ledgerSupplyQuote(e, b, true)
+			if hint := narrow.modelOption(b, w.residentDiscretionaryGold(e)).Resume; hint == nil || hint.Seconds != 7 || !q.sameGuide(narrow) {
+				t.Error("cooldown missing from checkout window")
+			}
+			r.lastScriptUntil = until
 			retry := b.RetryAfter
 			b.RetryAfter = now.Add(12 * time.Second)
 			current := w.ledgerSupplyQuote(e, b, true)
@@ -1147,6 +1153,9 @@ func TestResidentSharedFlightModelChoice(t *testing.T) {
 			t.Fatal("missing flight offer in model request")
 		}
 		f := input.LedgerPlanFacts.Supply[0]
+		if f.Resume == nil || f.Resume.Overrun == nil || f.Resume.Overrun.Seconds <= f.Resume.Seconds || !slices.Contains(input.Options, f.Resume.Overrun.Option) || !strings.HasPrefix(f.Resume.Overrun.Option, "action/quest/") {
+			t.Fatalf("missing estimated overrun for competing quest: %+v, options=%v", f.Resume, input.Options)
+		}
 		t.Logf("flight options=%v scored=%t gaps=%d prior=%q resume=%+v", input.Options, input.ScoredOptions != nil, len(input.LedgerPlanGaps), f.PriorStep, f.Resume)
 		if len(input.Options) <= 2 || input.Options[0] != "keep" || !slices.Contains(input.Options, f.Option) ||
 			input.ScoredOptions == nil || len(input.LedgerPlanGaps) == 0 ||
@@ -1314,5 +1323,29 @@ func TestResidentSharedFlightAttribution(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestResidentLedgerQuestWindow(t *testing.T) {
+	facts := residentLedgerPlanningFacts{Supply: []residentSupplyOption{
+		{residentLedgerSupplyFact: residentLedgerSupplyFact{Option: "pay"}, Resume: &residentSupplyResumeFact{Seconds: 60}},
+		{residentLedgerSupplyFact: residentLedgerSupplyFact{Option: "other"}, Resume: &residentSupplyResumeFact{Seconds: 90}},
+		{Resume: &residentSupplyResumeFact{Seconds: 5}},
+		{},
+	}}
+	for _, bid := range []residentBid{
+		{Goal: "quest", Quest: "short", questSeconds: 59},
+		{Goal: "quest", Quest: "unknown"},
+		{Goal: "script", Quest: "not-a-quest", questSeconds: 120},
+	} {
+		facts.compareQuestWindow(bid)
+		if facts.Supply[0].Resume.Overrun != nil {
+			t.Fatal("spurious overrun")
+		}
+	}
+	facts.compareQuestWindow(residentBid{Goal: "quest", Quest: "timed", questSeconds: 60})
+	got := facts.Supply[0].Resume.Overrun
+	if got == nil || got.Option != "action/quest/timed/" || got.Seconds != 60 || facts.Supply[1].Resume.Overrun != nil || facts.Supply[2].Resume.Overrun != nil {
+		t.Fatal("estimate not scoped to the matching window")
 	}
 }
