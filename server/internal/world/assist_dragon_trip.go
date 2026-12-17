@@ -220,6 +220,12 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 			return none, 0
 		}
 	}
+	return w.residentDragonHunt(e)
+}
+
+// Evaluate the hunt after the caller has checked the departure and commitments.
+func (w *World) residentDragonHunt(e *entity) (proto.AssistScript, float64) {
+	none := proto.AssistScript{}
 	r := e.aiActor.resident
 	if dragonChoice(r.lastScript) != nil && w.now().Before(r.lastScriptUntil) {
 		return none, 0
