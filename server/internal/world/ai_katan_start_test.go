@@ -216,7 +216,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 				// Continue the resident loop without moving, treating or
 				// switching the reserve. Its first fight need not be at Abu.
 				healed, settled := false, false
-				switched, practiced := false, false
+				switched, practiced, outside := false, false, false
 				for step := 0; step < 8500; step++ {
 					now = now.Add(time.Second)
 					if ft := e.fight; ft != nil {
@@ -260,12 +260,25 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 					next.improveResidentBattlePet(e)
 					// Separate the ordinary pet picker from the sea departure
 					// inside stepAIResident. Only the latter sets seaPetPrepUntil.
+					if outside && (next.petAt(e, 0) != first || next.petAt(e, 1) != second || next.hasItem(e, 2607)) {
+						t.Fatal("delivery pair or receipt changed before resident interaction")
+					}
 					active, prep := e.pets.Battle, p.resident.seaPetPrepUntil
 					next.stepAIResident(e)
-					if practiced && floor == 10001 && e.floor == fishingOutskirts &&
+					if !outside && practiced && floor == 10001 && e.floor == fishingOutskirts &&
 						next.petAt(e, 0) == first && next.petAt(e, 1) == second &&
 						katanAtTarget(&e.char, first) && katanAtTarget(&e.char, second) {
+						outside = true
 						t.Logf("left Abu with both marked catches at level 25 step=%d", step)
+					}
+					if outside && next.hasItem(e, 2607) {
+						t.Logf("receipt step=%d floor=%d", step, e.floor)
+						if floor != 100 || e.floor != 100 || next.countItem(e, 2607) != 1 ||
+							next.petAt(e, 0) != nil || next.petAt(e, 1) != nil ||
+							next.petAt(e, 2) != other || !next.Flush(8*time.Second) {
+							t.Fatal("unexpected delivery or flush failure")
+						}
+						checkKatanReceipt(t, next, e, false)
 						return
 					}
 					if !switched && settled && active == 1 && e.pets.Battle == 2 {
@@ -288,7 +301,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 						t.Logf("clinic step=%d reserve=%d->%d", step, before, second.HP)
 					}
 				}
-				t.Fatalf("missing trained pair exit: healed=%t settled=%t switched=%t practiced=%t floor=%d levels=%d/%d", healed, settled, switched, practiced, e.floor, first.Level, second.Level)
+				t.Fatalf("missing delivery: outside=%t healed=%t settled=%t switched=%t practiced=%t floor=%d levels=%d/%d", outside, healed, settled, switched, practiced, e.floor, first.Level, second.Level)
 			}
 			// Restore only HP. Leave loyalty at the wild catch value.
 			loyalty := next.petLoyalty(e, second)
@@ -311,34 +324,11 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 
 func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib string, stored bool) {
 	t.Helper()
-	reload := func(w *World) *entity {
-		t.Helper()
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Fatal(err)
-		}
-		a := w.aiActors.profiles[aiCompanionProfiles]
-		e := w.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
-		if e == nil || e.char.ID != trained.char.ID || !e.eventNow(35) || e.eventDone(35) {
-			t.Fatal("lost resident or first delivery stage")
-		}
-		if stored {
-			checkStoredFish(t, e, 224)
-		}
-		// Practice can add unrelated wild catches. Preserve their original slots.
-		for i := 2; i < PetSlots; i++ {
-			before, got := practice.petAt(trained, i), w.petAt(e, i)
-			if before == nil || got == nil || before.TempNo != got.TempNo || before.Owner != got.Owner ||
-				before.EnemyID != got.EnemyID || before.GetLevel != got.GetLevel || got.KatanCatch {
-				t.Fatalf("unexpected companion in slot %d", i)
-			}
-		}
-		return e
-	}
 	w := New(practice.game, practice.db, slog.Default(), 1)
 	defer close(w.fam.saves)
 	defer close(w.saves)
 	defer w.Flush(8 * time.Second)
-	e := reload(w)
+	e := reloadKatanResident(t, practice, trained, stored, w)
 	if _, err := w.LoadAIResidentScripts(lib); err != nil {
 		t.Fatal(err)
 	}
@@ -386,12 +376,41 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 	if w.Panics() != 0 || !outside || !near || !delivered {
 		t.Fatalf("return at %d (%d,%d) goal=%q outside=%v near=%v delivered=%v panics=%d free=%d", e.floor, e.x, e.y, e.aiActor.goal, outside, near, delivered, w.Panics(), w.freeBagSlots(e))
 	}
+	checkKatanReceipt(t, practice, trained, stored)
+}
+
+func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool) {
+	t.Helper()
 	after := New(practice.game, practice.db, slog.Default(), 1)
 	defer close(after.fam.saves)
 	defer close(after.saves)
 	defer after.Flush(8 * time.Second)
-	e = reload(after)
+	e := reloadKatanResident(t, practice, trained, stored, after)
 	if after.countItem(e, 2607) != 1 || e.pets.freeCount() != 2 {
 		t.Fatal("incorrect receipt or roster after delivery")
 	}
+}
+
+func reloadKatanResident(t *testing.T, practice *World, trained *entity, stored bool, w *World) *entity {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	a := w.aiActors.profiles[aiCompanionProfiles]
+	e := w.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if e == nil || e.char.ID != trained.char.ID || !e.eventNow(35) || e.eventDone(35) {
+		t.Fatal("lost resident or first delivery stage")
+	}
+	if stored {
+		checkStoredFish(t, e, 224)
+	}
+	// Practice can add unrelated wild catches. Preserve their original slots.
+	for i := 2; i < PetSlots; i++ {
+		before, got := practice.petAt(trained, i), w.petAt(e, i)
+		if before == nil || got == nil || before.TempNo != got.TempNo || before.Owner != got.Owner ||
+			before.EnemyID != got.EnemyID || before.GetLevel != got.GetLevel || got.KatanCatch {
+			t.Fatalf("unexpected companion in slot %d", i)
+		}
+	}
+	return e
 }
