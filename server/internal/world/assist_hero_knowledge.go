@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -24,7 +25,8 @@ const fourGuide = "接四圣石委托后，带岩、涛、炎、岚之圣石各�
 const shellGuide = "80级起，按登记的记录点核对弥生和日美子的委托。若需要花，先找日美子领花，再交弥生换不可思议的贝壳。"
 const entryGuide = "80级起，带不可思议的贝壳找黑乌力免费进入英雄岛。"
 
-func heroStageGuide(text string) (residentGuideExcerpt, bool) {
+func heroStageGuides(text string) []residentGuideExcerpt {
+	var hits []residentGuideExcerpt
 	for _, g := range []residentGuideExcerpt{
 		{Title: "岚之圣石", Text: windGuide + poleGuide},
 		{Title: "炎之圣石", Text: fireGuide},
@@ -34,10 +36,14 @@ func heroStageGuide(text string) (residentGuideExcerpt, bool) {
 		{Title: "四圣石交付", Text: fourGuide},
 	} {
 		if strings.Contains(text, g.Title) {
-			return g, true
+			hits = append(hits, g)
 		}
 	}
-	return residentGuideExcerpt{}, false
+	// Later mentions usually state the requested destination after prior progress.
+	slices.SortFunc(hits, func(a, b residentGuideExcerpt) int {
+		return strings.LastIndex(text, b.Title) - strings.LastIndex(text, a.Title)
+	})
+	return hits
 }
 
 func (w *World) heroGuideGap(e *entity, plan activities.Plan) string {

@@ -102,3 +102,41 @@ func TestHeroGuideQueries(t *testing.T) {
 		}
 	}
 }
+
+func TestHeroHelpMultipleStages(t *testing.T) {
+	b := &AIActorBrain{}
+	for _, q := range []string{"已有岚之圣石，炎之圣石怎么拿", "已有炎之圣石，岚之圣石怎么拿", "有仙人钓竿，涛之圣石怎么领"} {
+		hits := b.QueryGuide(q)
+		if len(hits) != 2 || hits[0].Section == hits[1].Section {
+			t.Error(q, hits)
+		}
+	}
+}
+
+func TestHeroFireKeyApprovalChanged(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "changed-key", 5541, 44, 8)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		w.placeOnFloor(e, 5541, 44, 8, e.dir)
+		e.char.Level = 80
+		e.setEventDone(63)
+		e.setEventNow(64)
+		w.addItem(e.inv, w.newItem(g.Items[18562]))
+		p, _ := playerAssistPlan(playerQuestPrefix + heroFireStonePlan)
+		step, ok := w.nativeActivityStep(e, p)
+		if !ok || step.Target.NPC != "poru/mary12" || step.Blocked != "" {
+			t.Error(step)
+			return
+		}
+		task := &playerAssistTask{state: "running", plan: p}
+		task.start.ID = playerQuestPrefix + p.ID
+		task.start.ConfirmItems = []int{18561}
+		e.assistTask = task
+		w.answerPlayerAssistNPC(e, task, step, w.residentActivityNPC(step.Target))
+		if task.state != "paused" || task.reason != assistReasonConfirmation || !w.hasItem(e, 18562) || w.hasItem(e, 18558) {
+			t.Error("new key must require fresh approval")
+		}
+	})
+}
