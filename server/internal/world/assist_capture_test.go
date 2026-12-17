@@ -825,6 +825,8 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 1
 		spot, _, ok := w.playerCaptureDestination("capture:192")
 		if !ok || spot.floor != 200 || spot.area != 147 {
 			t.Error("missing yellow tiger destination")
@@ -835,7 +837,27 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 			if route.ID != "jaruga-namida-training" {
 				continue
 			}
-			var e *entity
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, spot.x, spot.y)
+			if e == nil {
+				t.Error("missing resident")
+				return
+			}
+			// Isolate mount search with a compatible appearance and one
+			// starter, as in TestResidentLooksForCompatibleWildMountAndKeepsPetInBag.
+			starter := w.petAt(e, e.pets.Battle)
+			if starter == nil {
+				t.Error("missing starter")
+				return
+			}
+			e.char.Sprite, e.char.Level, e.char.Charm, e.char.HP = 100015, 60, 100, -1
+			e.pets = &petBag{Pets: [PetSlots]*Pet{starter}, Battle: 0, Ride: -1}
+			control, name := w.residentWildMountOffer(e)
+			if name == "" || e.aiActor.resident.mountHunt.temp != spot.temp || !control.reached(e.x, e.y) {
+				t.Errorf("missing dynamic tiger at anchor: %q, wants=%v, ride=%d, areas=%d", name, w.residentWantsBaby(e, 192, 100328), w.mountSprite(e, 100328), len(w.aiActors.training[e.floor]))
+				return
+			}
+			landed := false
+			offers, tigers, stops := 0, 0, 0
 			walks, tiles, nearest := 0, 0, 10000
 			for _, step := range route.Steps {
 				if step.Action == activities.RouteWarp && step.To == spot.floor {
@@ -844,13 +866,14 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 						t.Error("missing cave exit")
 						return
 					}
-					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, warp.ToX, warp.ToY)
+					e.x, e.y = warp.ToX, warp.ToY
+					landed = true
 					continue
 				}
 				if step.Floor != spot.floor || step.Action != activities.RouteWalk {
 					continue
 				}
-				if e == nil {
+				if !landed {
 					t.Error("missing cave landing")
 					return
 				}
@@ -860,6 +883,17 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 					if stay := w.residentCaptureStopDuration(e, anchor); stay != 0 {
 						t.Errorf("unexpected tiger stop at %d,%d: %v", e.x, e.y, stay)
 						return
+					}
+					// Probe each tile independently of the 12-second cache.
+					e.aiActor.resident.mountHunt = residentMountHunt{}
+					if at, name := w.residentWildMountOffer(e); name != "" {
+						offers++
+						if e.aiActor.resident.mountHunt.temp == spot.temp {
+							tigers++
+							if w.residentCaptureStopDuration(e, at) > 0 {
+								stops++
+							}
+						}
 					}
 					nearest = min(nearest, max(abs(e.x-anchor.x), abs(e.y-anchor.y)))
 					e.x += MOVE[dir][0]
@@ -872,7 +906,11 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 				}
 				walks++
 			}
+			t.Logf("dynamic=%d tiger=%d stops=%d", offers, tigers, stops)
 			t.Logf("walks=%d moves=%d nearest=%d", walks, tiles, nearest)
+			if tigers != 0 || stops != 0 {
+				t.Error("unexpected dynamic tiger along Namida approach")
+			}
 			if walks != 29 || tiles == 0 || w.residentCaptureStopDuration(e, anchor) != 0 {
 				t.Error("incomplete or diverted Namida approach")
 			}
