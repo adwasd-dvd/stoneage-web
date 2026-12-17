@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"path/filepath"
 	"testing"
 	"time"
@@ -269,6 +270,8 @@ func TestResidentAbuBackupLoyaltyReload(t *testing.T) {
 			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], 10006, 25+i, 50)
 			if pass == 0 {
 				e.char.Level, e.char.Charm, e.char.HP = 55, tc.charm, -1
+				e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 40, 62, 75, 95
+				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.inv = &inventory{}
 				e.pets = &petBag{Battle: 0, Ride: -1}
 				e.pets.Pets[0] = petFromFighter(enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0)), e.char.ID)
@@ -281,9 +284,56 @@ func TestResidentAbuBackupLoyaltyReload(t *testing.T) {
 			if need, can := w.residentNeedsReplacementPet(e), w.residentCanRecruitBackup(e); need != (tc.loyalty < 45) || can {
 				t.Errorf("pass %d loyalty %d: needs replacement=%t, can recruit=%t", pass, tc.loyalty, need, can)
 			}
+			if pass == 1 {
+				checkReloadedBackupEncounter(t, w, e, tc.loyalty)
+			}
 		}
 		if !w.Flush(8 * time.Second) {
 			t.Fatal("flush")
 		}
+	}
+}
+
+func checkReloadedBackupEncounter(t *testing.T, w *World, e *entity, loyalty int) {
+	t.Helper()
+	p := e.pets.Pets[0]
+	w.chooseResidentIntent(e)
+	intent := e.aiActor.resident.intent
+	if intent.Ranking == nil || intent.Goal != "pet" || w.residentAbuPetPractice(e).target <= p.Level {
+		t.Fatalf("loyalty %d: expected practice, got %q (%s)", loyalty, intent.Goal, intent.Reason)
+	}
+	area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	if area == nil || area.Index != 78 {
+		t.Fatalf("not in Abu recruitment area at %d,%d", e.x, e.y)
+	}
+	// Match the native encounter and combat streams across loyalty bands.
+	w.rnd = rand.New(rand.NewPCG(47, 1))
+	w.startBattle(e, area)
+	ft := e.fight
+	if ft == nil || ft.pet != 0 {
+		t.Fatal("no encounter with the reloaded pet")
+	}
+	ft.b.Rnd = rand.New(rand.NewPCG(1, 1))
+	commands, captures := 0, 0
+	for e.fight == ft && commands < 40 {
+		w.aiBattleCommands(e)
+		if ft.cmd == nil {
+			t.Fatal("missing AI command")
+		}
+		commands++
+		if ft.cmd.Kind == battle.Capture {
+			captures++
+		}
+		w.resolveTurn(ft.room)
+	}
+	// A reliable pet leaves ordinary captures enabled. Count those separately
+	// from attempts to recruit a replacement.
+	added := PetSlots - 1 - e.pets.freeCount()
+	t.Logf("loyalty %d goal %s commands %d captures %d backup attempts %d added %d", loyalty, intent.Goal, commands, captures, ft.backupCaptureAttempts, added)
+	if e.fight != nil || commands == 0 || ft.backupCaptureAttempts != 0 || e.pets.Pets[0] != p {
+		t.Errorf("loyalty %d: expected completed encounter without replacing the active pet", loyalty)
+	}
+	if loyalty < residentReliableBackupLoyalty && (captures != 0 || added != 0) {
+		t.Errorf("loyalty %d: unexpected capture with a usable backup", loyalty)
 	}
 }
