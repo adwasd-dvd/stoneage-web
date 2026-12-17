@@ -1126,6 +1126,8 @@ def bbs_view(post, now):
     if isinstance(event, dict) and event.get("kind") == "supplies":
         if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
             raise ValueError("malformed supply request")
+        # Only training posts can have trial results or reader details.
+        post = dict(post, adopted=0, succeeded=0, poor=0, failed=0, adoptions=[])
     if post.get("board") == "experience":
         return bbs_experience_post(post, now)
     # A misfiled anonymous guide must never expose names or count as training.
