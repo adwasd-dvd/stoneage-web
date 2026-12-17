@@ -129,6 +129,7 @@ func activityStepNumber(plan activities.Plan, step activities.Step) int {
 // program at the line it stopped: the call stack, the variables, the switches
 // set by earlier lines and the entry measurements its outcome is judged by.
 type residentScriptResume struct {
+	CavePair              string                  `json:"cavePair,omitempty"`
 	Frames                []scriptCheckpointFrame `json:"frames"` // outermost first, the running frame last
 	Vars                  map[string]string       `json:"vars,omitempty"`
 	ActivityID            string                  `json:"activity,omitempty"`
@@ -223,7 +224,7 @@ func (w *World) residentScriptCheckpoint(e *entity, run *residentScriptRun, desc
 	cp.StepTitle = stepTitle
 	cp.countInterruption(run.resumed)
 	cp.Resident = &residentScriptResume{Frames: frames, Vars: maps.Clone(run.vars),
-		ActivityID: run.activityID, TravelQuest: run.travelQuest,
+		CavePair: run.cavePets.caveStamp(), ActivityID: run.activityID, TravelQuest: run.travelQuest,
 		RemainingSeconds: max(0, int(run.expires.Sub(w.now())/time.Second)),
 		EntryFloor:       run.entryFloor, EntryGold: run.entryGold, EntryRebirth: run.entryRebirth,
 		EntryEvents: run.entryEvents, EntryActive: run.entryActive, EntryAt: run.entryAt,
@@ -344,6 +345,12 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 	if entry := w.aiActors.scripts[cp.Program]; entry == nil || entry.Unavailable != "" {
 		return "脚本已不再可用", false
 	}
+	if residentRebirthCavePlan(resume.ActivityID) {
+		// The character path must not silently replace a pet trip or vice versa.
+		if resume.CavePair == "invalid" || resume.CavePair != w.residentBlessingCandidate(e, nil).caveStamp() {
+			return "转宠行程的目标宠或 MM 已变化", false
+		}
+	}
 	if resume.ActivityID != "" {
 		// A native quest continues from the character's own quest flags,
 		// so a changed flag only moves it to the next native step.
@@ -421,8 +428,8 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		run.vars = maps.Clone(resume.Vars)
 	}
 	run.activityID, run.travelQuest = resume.ActivityID, resume.TravelQuest
-	if residentRebirthCavePlan(run.activityID) && hasMatureMarefia(e) {
-		run.cavePets = w.residentBlessingCandidate(e, nil)
+	if residentRebirthCavePlan(run.activityID) && resume.CavePair != "" {
+		run.bindCavePets(w.residentBlessingCandidate(e, nil))
 	}
 	run.entryFloor, run.entryGold, run.entryRebirth = resume.EntryFloor, resume.EntryGold, resume.EntryRebirth
 	run.entryEvents, run.entryActive, run.entryAt = resume.EntryEvents, resume.EntryActive, resume.EntryAt

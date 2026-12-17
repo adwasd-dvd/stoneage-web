@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,11 @@ import (
 )
 
 func TestResidentPetCaveJourney(t *testing.T) {
+	for _, gap := range []time.Duration{aiTickGap, time.Second} {
+		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap) })
+	}
+}
+func testResidentPetCave(t *testing.T, gap time.Duration) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
 	en := petEnemy(t, g, 2)
@@ -61,13 +67,47 @@ func TestResidentPetCaveJourney(t *testing.T) {
 		w.now = func() time.Time { return now }
 		fights := 0
 		last := 0
-		changed := false
+		changed, resumed, grace := false, false, false
 		prev := ""
 
 		for i := 0; i < 12000 && !e.eventNow(71); i++ {
 			activity := ""
 			if r := p.resident.script; r != nil {
 				activity = r.activityID
+				if r.activityGrace {
+					grace = true
+				}
+				if gap == time.Second && !resumed && e.floor == 32006 && r.cavePets != nil {
+					w.removeAIActor(p)
+					raw, err := json.Marshal(p.resident.scriptCheckpoint)
+					var cp scriptCheckpoint
+					if err != nil || json.Unmarshal(raw, &cp) != nil || cp.Resident == nil || cp.Resident.CavePair == "" {
+						t.Error("missing cave checkpoint")
+						return
+					}
+					p.resident.scriptCheckpoint = &cp
+					e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+					if e == nil || e.pets.Pets[2] == pet {
+						t.Error("failed to rebuild roster")
+						return
+					}
+					pet, m = e.pets.Pets[2], e.pets.Pets[1]
+					m.Str++
+					if why, _ := w.residentCheckpointProblem(e, &cp); !strings.Contains(why, "已变化") {
+						t.Error("accepted changed MM", why)
+					}
+					m.Str--
+					pet.Dex++
+					if why, _ := w.residentCheckpointProblem(e, &cp); !strings.Contains(why, "已变化") {
+						t.Error("accepted changed target", why)
+					}
+					pet.Dex--
+					if why, wait := w.residentCheckpointProblem(e, &cp); why != "" || wait {
+						t.Error("cannot resume", why, wait)
+						return
+					}
+					resumed = true
+				}
 				if !changed && r.cavePets != nil && e.floor == 32002 {
 					plan, _ := playerAssistPlan(playerQuestPrefix + activity)
 					if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked != "" {
@@ -114,11 +154,14 @@ func TestResidentPetCaveJourney(t *testing.T) {
 				}
 			}
 			e.stepTokens = StepBurst
-			now = now.Add(aiTickGap)
+			now = now.Add(gap)
 			w.stepAIActors(now, true, false, false)
 			if e.floor != 300 && (e.floor < 32001 || e.floor > 32021) {
 				break
 			}
+		}
+		if gap == time.Second && (!resumed || !grace || w.aiActors.scriptResume.Resumed == 0) {
+			t.Errorf("missing checkpoint or grace %v %v %+v", resumed, grace, w.aiActors.scriptResume)
 		}
 		if !changed || fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
 			t.Errorf("stalled %d (%d,%d) fights=%d goal=%q quest=%q script=%v battle=%d ride=%d advice=%s", e.floor, e.x, e.y, fights, p.goal, residentSelectedBid(p.resident.intent).Quest, p.resident.script != nil, e.pets.Battle, e.pets.Ride, w.petBlessingAdvice(e))

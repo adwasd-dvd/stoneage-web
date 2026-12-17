@@ -1,6 +1,9 @@
 package world
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,7 +32,7 @@ var petBlessingKing = shinzoContact{31, 28, "精灵王", "Transmigration", "file
 type petBlessing struct {
 	king                             *entity
 	target, mm                       *Pet
-	slot, trans                      int
+	slot, materialSlot, trans        int
 	targetTemplate, materialTemplate int
 	name                             string
 }
@@ -155,7 +158,7 @@ func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *pe
 	if n == nil {
 		return nil
 	}
-	return &petBlessing{king: n, target: p, mm: m, slot: slot, trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
+	return &petBlessing{king: n, target: p, mm: m, slot: slot, materialSlot: slices.Index(e.pets.Pets[:], m), trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
 }
 
 // Native windows own the actual exchange, including the final identity check,
@@ -212,4 +215,29 @@ func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
 	r.intent.Until, r.nextIntent = w.now(), w.now()
 	w.saveAIActor(e)
 	return true
+}
+
+// A checkpoint can resume a walk, never a trade. Compare both persisted
+// pet records and slots, including same-template pets with different stats.
+// No names or raw pet records go into the checkpoint.
+func (b *petBlessing) caveStamp() string {
+	if b == nil {
+		return ""
+	}
+	raw, err := json.Marshal([2]*Pet{b.target, b.mm})
+	if err != nil {
+		return "invalid"
+	}
+	return fmt.Sprintf("%d/%d/%x", b.slot, b.materialSlot, sha256.Sum256(raw))
+}
+
+func (run *residentScriptRun) bindCavePets(pair *petBlessing) {
+	run.cavePets = pair
+	run.battleChosen, run.mountChosen = true, true
+}
+
+func (b *petBlessing) stillTravelling(e *entity) bool {
+	return e.pets != nil && e.pets.Battle == b.slot && e.pets.Pets[b.slot] == b.target &&
+		e.pets.Pets[b.materialSlot] == b.mm && b.target.TempNo == b.targetTemplate && b.mm.TempNo == b.materialTemplate &&
+		b.target.Trans == b.trans && b.target.displayName() == b.name
 }

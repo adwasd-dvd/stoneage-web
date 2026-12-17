@@ -323,6 +323,12 @@ func (w *World) stepResidentScript(e *entity) bool {
 	if run == nil {
 		return false
 	}
+	// Check even on the boss landing where a completed leg has no next step.
+	if run.cavePets != nil && !run.cavePets.stillTravelling(e) {
+		r.nextPetQuest = now.Add(residentCampaignRecallRetry)
+		w.finishResidentScript(e, "转宠途中同行宠物已变化，停止本次行程", false)
+		return true
+	}
 	if step := sotCWalkStep(run.entryID); step > 0 && hasFlag(run.entryEvents, 17) && run.entryItems[2574+step] == 1 && !sotCHolds(e, step) {
 		w.finishResidentScript(e, "请核对萨岛 C 线检查石和单人状态", false)
 		return false
