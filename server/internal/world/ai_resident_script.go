@@ -881,16 +881,46 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	w.blockResidentScript(e, run, reason)
 }
 
+// Only the public failure category, location and stage facts survive script
+// exit for model review. Never send command operands or NPC dialogue.
+type residentScriptReview struct {
+	Event     string          `json:"event"`
+	Guide     *questKnowledge `json:"questKnowledge,omitempty"`
+	life      int64
+	trans     int
+	protected bool
+}
+
+func (w *World) scriptReviewSnapshot(e *entity, run *residentScriptRun, reason string) *residentScriptReview {
+	action := "脚本指令"
+	if run.pc >= 0 && run.pc < len(run.script.Code) {
+		switch op := scriptArg(run.script.Code[run.pc], 0); op {
+		case "activity", "walkpos", "chmap", "waitmap", "button", "talk", "w", "npc_keyword", "waitdlg", "useitem", "call":
+			action = op
+		}
+	}
+	category := residentBlockReasonFor(reason)
+	if category == "" {
+		category = "未分类"
+	}
+	a := &residentScriptReview{
+		Event: fmt.Sprintf("任务排查｜第 %d 行 [%s]｜地图 %d (%d,%d)｜连续五次：%s", run.script.Line(run.pc), action, e.floor, e.x, e.y, category),
+		life:  e.char.ID, trans: e.char.Trans,
+	}
+	if id := run.questGuideID(); id != "" {
+		a.Guide = w.questKnowledgeFor(e, id)
+		if plan, ok := playerAssistPlan(playerQuestPrefix + strings.TrimPrefix(id, playerQuestPrefix)); ok && plan.ID == heroWaterStonePlan {
+			step, ok := w.residentActivityStep(e, plan)
+			a.protected = ok && step.ProtectedHandIn
+		}
+	}
+	return a
+}
+
 func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason string) {
 	r, now := e.aiActor.resident, w.now()
-	var instruction string
-	if run.pc >= 0 && run.pc < len(run.script.Code) {
-		line := run.script.Code[run.pc]
-		instruction = strings.Join(line[:min(4, len(line))], " ")
-	}
-	label := fmt.Sprintf("任务排查｜%s [%s] 第 %d 行 [%s]｜地图 %d (%d,%d)｜连续五次：%s",
-		run.script.Title, run.script.ID, run.script.Line(run.pc), instruction, e.floor, e.x, e.y, reason)
-	w.recordAIProfile(e.aiActor, "脚本卡关", label)
+	review := w.scriptReviewSnapshot(e, run, reason)
+	w.recordAIProfile(e.aiActor, "脚本卡关", run.script.Title+" · "+review.Event)
 	w.shareResidentScriptFailure(e, run, reason)
 	previous := r.scriptExperience[run.entryID]
 	w.rememberResidentScriptOutcome(e, false)
@@ -900,7 +930,7 @@ func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason st
 			w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
 		}
 		w.aiActors.scriptReviews[run.retryFrame] = now.Add(20 * time.Minute)
-		r.review = label
+		r.review, r.scriptReview = review.Event, review
 	}
 	w.finishResidentScript(e, reason, false)
 	// Leave a repeatedly blocked route through the same record-point action

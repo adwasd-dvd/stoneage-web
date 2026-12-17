@@ -229,6 +229,17 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 			ticket = a
 		}
 	}
+	var history *residentScriptReview
+	if r := p.resident; activityReview && ticket == nil && r != nil && r.scriptReview != nil && r.scriptReview.Event == reason {
+		history = r.scriptReview
+		if history.life != e.char.ID || history.trans != e.char.Trans {
+			r.scriptReview = nil
+			if r.review == reason {
+				r.review = ""
+			}
+			return false
+		}
+	}
 	select {
 	case brain.decisions <- struct{}{}:
 	default:
@@ -269,10 +280,16 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	p.planning = true
 	p.nextPlan = now.Add(aiPlanInterval)
-	floor, input := e.floor, w.actorObservation(e)
-	input.Reason = reason
+	floor := e.floor
+	var input actorObservation
+	if history == nil {
+		input = w.actorObservation(e)
+		input.Reason = reason
+	}
 	var currentIntent residentIntent
-	if p.resident != nil && w.aiActors.adaptiveTraining {
+	if history != nil {
+		p.resident.scriptReview = nil
+	} else if p.resident != nil && w.aiActors.adaptiveTraining {
 		currentIntent = p.resident.intent
 		w.aiActors.modelDecisions++
 		input.Options = w.residentOptions(e)
@@ -317,7 +334,12 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	go func() {
 		defer func() { <-brain.decisions }()
 		ctx, usage := WithDialogueTokenUsage(w.aiContext)
-		d := w.askAIActor(ctx, brain, instructions, input)
+		var d actorDecision
+		if history != nil {
+			d = askActorModel(ctx, brain, "仅排查已结束的脚本。根据失败现场及本服任务条件，返回 JSON 对象，diagnosis 为一条可核实的中文原因。证据不足请说明，不建议处置宠物或物品。", history)
+		} else {
+			d = w.askAIActor(ctx, brain, instructions, input)
+		}
 		if w.aiContext.Err() != nil {
 			return
 		}
@@ -332,11 +354,16 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			p.planning = false
+			if history != nil && (p.resident == nil || history.life != e.char.ID || history.trans != e.char.Trans) {
+				return
+			}
 			if activityReview {
 				// The model can still choose a scored goal. For protected
 				// exchanges retain only the verified rule, even on late replies.
-				if ticket != nil && ticket.conditions.protectedHandIn {
-					d.Reason = "交付暂停，先核对任务宠和材料。" + ticket.blocked
+				if history != nil && history.protected || ticket != nil && ticket.conditions.protectedHandIn {
+					if ticket != nil {
+						d.Reason = "交付暂停，先核对任务宠和材料。" + ticket.blocked
+					}
 					if strings.TrimSpace(d.Diagnosis) != "" {
 						d.Diagnosis = "本服交付保护生效，未采用模型处置建议"
 					}
@@ -348,6 +375,9 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 					w.recordAIProfile(p, "任务排查", reason+" · "+string(diagnosis[:min(160, len(diagnosis))]))
 					w.saveAIActor(e)
 				}
+			}
+			if history != nil {
+				return
 			}
 			if stall.count > 0 {
 				if a := stall.waitReceipt; a != nil {

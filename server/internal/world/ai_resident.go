@@ -131,6 +131,7 @@ type aiResident struct {
 	criticalSince                                time.Time
 	lastProgress                                 time.Time
 	review                                       string
+	scriptReview                                 *residentScriptReview
 	activityReview                               *activityReviewTicket
 	resupplied                                   bool
 	clinicVisited                                bool
