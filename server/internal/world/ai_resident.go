@@ -1286,10 +1286,15 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			run.travelQuest = objective
 			if fish != nil {
 				run.fish = fish
-				// At world tick speed the Qika walk can outlast the default
-				// trial. Use the long-route allowance only for a verified hunt.
-				if (program.ID == airlineFishPrepared || program.ID == airlineFishQika) && residentScriptDuration(program) == 5*time.Minute {
-					run.expires = run.entryAt.Add(10 * time.Minute)
+				// Verified hunts can outlast a five-minute trial at world tick speed.
+				if residentScriptDuration(program) == 5*time.Minute {
+					switch program.ID {
+					case airlineFishPrepared, airlineFishQika:
+						run.expires = run.entryAt.Add(10 * time.Minute)
+					case airlineFishSam:
+						// Cross the field and Kuo before hunting in the cave.
+						run.expires = run.entryAt.Add(15 * time.Minute)
+					}
 				}
 				run.battleChosen = true
 			}
