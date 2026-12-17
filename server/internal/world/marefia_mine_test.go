@@ -11,12 +11,12 @@ import (
 )
 
 func TestMarefiaMineChallenge(t *testing.T) {
-	checkSceneryChallenge(t, mineSceneryID, "sb_hag.arg", 5000, 45, 51, 31201, 23, 40, 0)
+	checkSceneryChallenge(t, mineSceneryID, "sb_hag.arg", 5000, 45, 51, 31201, 23, 40, 0, false)
 }
 func TestMarefiaKatanChallenge(t *testing.T) {
-	checkSceneryChallenge(t, katanSceneryID, "sb_ganzo.arg", 1000, 93, 101, 1400, 72, 107, 0)
+	checkSceneryChallenge(t, katanSceneryID, "sb_ganzo.arg", 1000, 93, 101, 1400, 72, 107, 0, false)
 }
-func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy, enemy int) {
+func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy, enemy int, chain bool) {
 	t.Helper()
 	gate := sceneryBattleFor(idRoute)
 	level := kinzoCrossing(idRoute)
@@ -64,9 +64,13 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 				return
 			}
 		}
-		if idRoute == katanSceneryID {
+		if idRoute == katanSceneryID || chain {
 			var result assistTaskResult
-			task, result = w.startAssistScriptPlan(e, []string{idRoute}, true, nil, 0)
+			parts := []string{idRoute}
+			if chain {
+				parts = []string{"s2-6c710877dbd0", idRoute}
+			}
+			task, result = w.startAssistScriptPlan(e, parts, true, nil, 0)
 			if task == nil {
 				t.Errorf("chain: %+v", result)
 			}
@@ -160,7 +164,7 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 		}
 		cl = &fakeClient{}
 		w.Enter(saved, cl)
-		if offer := waitAssistCheckpointOffer(t, w, cl); offer == nil || offer.ID != idRoute {
+		if offer := waitAssistCheckpointOffer(t, w, cl); offer == nil || offer.ID != task.start.ID {
 			t.Fatal("missing south checkpoint", offer)
 		}
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
@@ -285,7 +289,9 @@ func TestMarefiaMineCachedPath(t *testing.T) {
 
 func TestMarefiaKinzoChallenge(t *testing.T) {
 	for _, enemy := range []int{1479, 2547} {
-		checkSceneryChallenge(t, kinzoTrips[0].fullID(), "sb_kinzo.arg", 3000, 94, 97, 20301, 281, 126, enemy)
-		checkSceneryChallenge(t, kinzoTrips[1].fullID(), "sb_kinzo.arg", 3000, 94, 97, 3300, 45, 67, enemy)
+		checkSceneryChallenge(t, kinzoTrips[0].fullID(), "sb_kinzo.arg", 3000, 94, 97, 20301, 281, 126, enemy, false)
+		checkSceneryChallenge(t, kinzoTrips[1].fullID(), "sb_kinzo.arg", 3000, 94, 97, 3300, 45, 67, enemy, false)
 	}
+	checkSceneryChallenge(t, kinzoTrips[0].fullID(), "sb_kinzo.arg", 3000, 63, 97, 20301, 281, 126, 2547, true)
+	checkSceneryChallenge(t, kinzoTrips[1].fullID(), "sb_kinzo.arg", 3000, 63, 97, 3300, 45, 67, 2547, true)
 }
