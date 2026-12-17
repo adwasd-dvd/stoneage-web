@@ -175,10 +175,10 @@ func drawAfterFirstDeposit(t *testing.T, w *World, cl *fakeClient, id, clerk int
 	w.NpcWindowReply(id, clerk, menu.Seq, 0, "2")
 	for _, ticket := range tickets {
 		draw, ok := find[*proto.ShopWindow](cl.take())
-		if !ok || draw.Seq != seqPoolDraw || len(draw.Items) < 2 || draw.Items[1].Name != w.game.Items[ticket].Name {
+		if !ok || draw.Seq != seqPoolDraw || draw.Mode != "draw" || len(draw.Items) < 2 || draw.Items[1].Slot != 2 || draw.Items[1].Name != w.game.Items[ticket].Name {
 			t.Fatalf("missing %d in draw list", ticket)
 		}
-		w.NpcWindowReply(id, clerk, draw.Seq, 0, "2")
+		w.NpcWindowReply(id, clerk, draw.Seq, 0, strconv.Itoa(draw.Items[1].Slot))
 	}
 	cl.take()
 	w.NpcWindowReply(id, clerk, seqPoolDraw, 0, "0")
@@ -247,6 +247,9 @@ func TestNorthPoolDeparture(t *testing.T) {
 				}
 			}
 			exChar(w, id, check)
+			if w.Panics() != 0 {
+				t.Fatal("panic during departure or reload")
+			}
 			<-w.Leave(id, cl)
 			if !w.Flush(8 * time.Second) {
 				t.Fatal("save")
@@ -257,6 +260,9 @@ func TestNorthPoolDeparture(t *testing.T) {
 			}
 			w.Enter(saved, &fakeClient{})
 			exChar(w, id, check)
+			if w.Panics() != 0 {
+				t.Fatal("panic during departure or reload")
+			}
 		})
 	}
 }
