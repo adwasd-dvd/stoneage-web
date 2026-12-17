@@ -140,7 +140,7 @@ func TestResidentSupplyWithdrawalSurvivesReload(t *testing.T) {
 
 func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for _, mode := range []string{"direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
+	for _, mode := range []string{"personal", "old", "other_step", "direct", "batch", "fare", "interrupted", "expired", "bought_without_step",
 		"run_deadline", "window_end", "consumed_at_end", "consumed_deadline", "consumed_late", "late_receipt", "version_changed", "replaced_script",
 		"consumed_replaced_script", "zero_before", "wrong_item", "unconfirmed_purchase", "supply_incomplete"} {
 		t.Run(mode, func(t *testing.T) {
@@ -244,6 +244,26 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				}
 				var reason string
 				switch mode {
+				case "personal", "old", "other_step":
+					a.source, a.post = "personal", 0
+					post.Experience.MinCost = price
+					w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, price)
+					if mode == "old" {
+						post.Created = now.Add(-residentBBSFresh).Unix()
+					}
+					if mode == "other_step" {
+						post.Experience.Key.Step++
+					}
+					w.settleResidentSupplyStep(e, run, def.ID, 1)
+					if mode == "personal" {
+						if post.Failed != 1 || post.Succeeded != 0 || w.aiActors.spotDiag["experience:personal:fail"] != 1 {
+							t.Error("personal counterexample missing or credited to forum")
+						}
+					} else if post.Failed != 0 || post.Succeeded != 1 {
+						t.Error("counterexample attached to unrelated guide")
+					}
+					settled = true
+					return
 				case "interrupted", "bought_without_step":
 					w.failResidentSupplyRun(e, run)
 				case "expired":
@@ -499,7 +519,10 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 			if q.attempt.bank.supplyTries != 0 {
 				t.Fatal("quote counted as a trial")
 			}
-			post.Experience.MaxCost++
+			w.recordResidentSupplyWitness(a, post, ResidentBBSResultGood, q.fact.Gold+1)
+			if post.Succeeded != 1 || post.Experience.Reliable || post.Experience.MaxCost != q.fact.Gold+1 {
+				t.Error("same witness price change lost or counted twice")
+			}
 			if stale := w.ledgerSupplyQuote(b, block, true); !strings.Contains(stale.fact.ForumCaution, "异价") || stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
 				t.Fatal("changed price cited")
 			}

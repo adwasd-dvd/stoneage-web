@@ -206,21 +206,24 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 	}
 	w.bumpSpotDiag("experience:" + a.source + ":" + result)
 	post := w.residentBBSPost(a.post)
-	if post != nil && !now.Before(time.Unix(post.Created, 0).Add(residentBBSFresh)) {
+	if post != nil && (post.Experience == nil || post.Experience.Key != a.key ||
+		now.Unix() < post.Created || !now.Before(time.Unix(post.Created, 0).Add(residentBBSFresh))) {
 		post = nil
 	}
-	if progressed && post == nil {
+	// Attribution and evidence are separate. A personal retry can correct
+	// the existing guide without becoming a forum adoption.
+	if post == nil && (progressed || a.post == 0) {
 		post = w.residentSupplyExperiencePost(a.key, now)
-		if post == nil && !w.residentBBSLineBusy(now) {
-			payload := &residentSupplyExperiencePost{Key: a.key, FloorName: w.assistFloorName(a.key.Floor),
-				ShopFloorName: w.assistFloorName(a.key.ShopFloor), MinCost: a.paid, MaxCost: a.paid}
-			if def := w.game.Items[a.key.Item]; def != nil {
-				payload.ItemName = def.Name
-			}
-			post = &ResidentBBSPost{Board: residentExperienceBoard, AuthorName: "匿名居民", Created: now.Unix(),
-				Succeeded: 1, Experience: payload}
-			w.publishResidentBBS(post)
+	}
+	if progressed && post == nil && !w.residentBBSLineBusy(now) {
+		payload := &residentSupplyExperiencePost{Key: a.key, FloorName: w.assistFloorName(a.key.Floor),
+			ShopFloorName: w.assistFloorName(a.key.ShopFloor), MinCost: a.paid, MaxCost: a.paid}
+		if def := w.game.Items[a.key.Item]; def != nil {
+			payload.ItemName = def.Name
 		}
+		post = &ResidentBBSPost{Board: residentExperienceBoard, AuthorName: "匿名居民", Created: now.Unix(),
+			Succeeded: 1, Experience: payload}
+		w.publishResidentBBS(post)
 	}
 	if post == nil || post.Experience == nil {
 		return
@@ -239,7 +242,13 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 		bbs.experienceWitnesses[post.ID] = witnesses
 	}
 	// Deduplicate by resident, including across rebirth in the same world.
-	if witnesses[e.aiActor.key] == result || len(witnesses) >= residentBBSRing && witnesses[e.aiActor.key] == "" {
+	prior := witnesses[e.aiActor.key]
+	if prior == "" && len(witnesses) >= residentBBSRing {
+		return
+	}
+	// A repeat witness still disproves a single-price claim.
+	if prior == result && (result != ResidentBBSResultGood ||
+		(paid >= post.Experience.MinCost && paid <= post.Experience.MaxCost)) {
 		return
 	}
 	witnesses[e.aiActor.key] = result
