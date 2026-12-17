@@ -94,13 +94,17 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		}
 		return "", progress + sceneryAdvice(m.TempNo, m.Level, floor, next)
 	}
-	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 {
+	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 && e.floor != 5540 {
 		id, hint := flightHint(e)
 		return id, progress + hint
 	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
 	for _, p := range w.assistPrograms {
-		if sceneryLevel(p.ID) != m.Level || p.Floor != e.floor {
+		if sceneryLevel(p.ID) != m.Level {
+			continue
+		}
+		route := w.importedAssistRoutes[p.ID].script
+		if p.Floor != e.floor && (route == nil || !route.IncludesFloor(e.floor)) {
 			continue
 		}
 		k := w.sceneryKnowledge(e, p.ID)

@@ -274,6 +274,10 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		byID[p.ID] = p
 	}
 	for _, p := range programs {
+		// Residents reach this spot through their own risk-scored practice bid.
+		if p.ID == mmKelPractice {
+			continue
+		}
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
 			approved := *p
 			approved.Code = [][]string{{"craft_route"}}

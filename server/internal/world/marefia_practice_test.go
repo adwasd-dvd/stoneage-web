@@ -1057,7 +1057,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		e.char.Gold = 1500
 		w.placeOnFloor(e, 5000, 47, 29, 0)
 	})
-	runStep := func(want string) {
+	runStep := func(want string, stopAt int) {
 		t.Helper()
 		w.Do(func() {
 			e := w.players[id]
@@ -1084,8 +1084,11 @@ func testFirstPractice(t *testing.T, walk bool) {
 				now = now.Add(time.Second)
 				e.stepTokens = StepBurst
 				w.tickPlayerAssistTasks()
+				if stopAt != 0 && e.floor == stopAt {
+					return
+				}
 			}
-			if task.result().State != assistTaskCompleted {
+			if stopAt != 0 || task.result().State != assistTaskCompleted {
 				t.Error(task.result(), e.floor, e.x, e.y)
 			}
 		})
@@ -1093,7 +1096,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.FailNow()
 		}
 	}
-	runStep(flightStop)
+	runStep(flightStop, 0)
 	var plane *entity
 	w.Do(func() {
 		e := w.players[id]
@@ -1132,7 +1135,21 @@ func testFirstPractice(t *testing.T, walk bool) {
 	if t.Failed() {
 		return
 	}
-	runStep("s2-2716f66b1dc2")
+	runStep("s2-2716f66b1dc2", 5540)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		if e := w.players[id]; e.floor != 5540 || e.char.Gold != 500 {
+			t.Error("lost island progress", e.floor, e.char.Gold)
+		}
+	})
+	runStep("s2-2716f66b1dc2", 0)
 	w.Do(func() {
 		e := w.players[id]
 		spirit = e.pets.Pets[0]
