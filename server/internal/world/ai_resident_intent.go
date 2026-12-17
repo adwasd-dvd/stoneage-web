@@ -13,11 +13,13 @@ import (
 )
 
 type residentIntent struct {
-	Goal    string                 `json:"goal"`
-	Reason  string                 `json:"reason"`
-	Until   time.Time              `json:"until"`
-	Ranking *[13]residentBid       `json:"ranking,omitempty"`
-	State   *residentDecisionState `json:"state,omitempty"`
+	// Retain only a non-spending activity, never old bids or authorizations.
+	AfterCraft string                 `json:"afterCraft,omitempty"`
+	Goal       string                 `json:"goal"`
+	Reason     string                 `json:"reason"`
+	Until      time.Time              `json:"until"`
+	Ranking    *[13]residentBid       `json:"ranking,omitempty"`
+	State      *residentDecisionState `json:"state,omitempty"`
 }
 
 type residentBid struct {
@@ -89,7 +91,11 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 	if ranking != nil {
 		duration = 30 * time.Second
 	}
-	r.intent = residentIntent{Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
+	after := ""
+	if goal == "craft" && ranking != nil && (r.intent.Goal == "train" || r.intent.Goal == "explore") && residentSelectedBid(residentIntent{Goal: goal, Ranking: ranking}).Recipe == wellAxe {
+		after = r.intent.Goal
+	}
+	r.intent = residentIntent{AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
 	if changed {
 		w.recordAIProfile(e.aiActor, "打算", fmt.Sprintf("%s · %s", residentIntentName(goal), reason))
 	}

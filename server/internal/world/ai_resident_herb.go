@@ -90,24 +90,38 @@ func (w *World) wellAxeOfferReady(e *entity) bool {
 	return o.shop != nil && o.good.price == wellHerb().UnitGold
 }
 
-func (w *World) wellCraftRoutesReady() bool {
+func (w *World) wellReturnReady() bool {
 	exit, ok := w.game.WarpAt(10408, 42, 40)
 	if !ok || exit.Free != "" || exit.Period != "" || exit.ToFloor != 1400 || exit.ToX != 79 || exit.ToY != 70 {
 		return false
 	}
-	out, back := w.importedAssistRoutes[wellRouteID], w.importedAssistRoutes[wellReturnID]
-	if !w.residentSharedAssistProgram(out.program) || !w.residentSharedAssistProgram(back.program) || w.aiActors.scripts[wellRouteID] != out.program || w.aiActors.scripts[wellReturnID] != back.program {
+	back := w.importedAssistRoutes[wellReturnID]
+	expected := w.appendWellReturn(nil)
+	return len(expected) == 1 && w.residentSharedAssistProgram(back.program) && w.aiActors.scripts[wellReturnID] == back.program && experienceSourceVersion(back.program) == experienceSourceVersion(expected[0])
+}
+func (w *World) wellCraftRoutesReady() bool {
+	out := w.importedAssistRoutes[wellRouteID]
+	if !w.wellReturnReady() || !w.residentSharedAssistProgram(out.program) || w.aiActors.scripts[wellRouteID] != out.program {
 		return false
 	}
 	if w.aiActors.scripts[wellEntrance] == nil || w.aiActors.scripts[wellInside] == nil {
 		return false
 	}
 	expected := w.withWellRoute([]*activities.Script{w.aiActors.scripts[wellEntrance], w.aiActors.scripts[wellInside]})
-	return len(expected) == 4 && experienceSourceVersion(out.program) == experienceSourceVersion(expected[2]) && experienceSourceVersion(back.program) == experienceSourceVersion(expected[3])
+	return len(expected) == 4 && experienceSourceVersion(out.program) == experienceSourceVersion(expected[2])
 }
 
 func (w *World) wellCraftChoice(e *entity) (scriptCraftPreparation, bool) {
 	if e.floor != 1400 {
+		return scriptCraftPreparation{}, false
+	}
+	r := e.aiActor.resident
+	switch r.intent.Goal {
+	case "", "train", "explore", "craft":
+	default:
+		return scriptCraftPreparation{}, false
+	}
+	if w.residentWorkResumePending(e) || w.residentLedgerMode() == residentLedgerOn && r.workLedger != nil && r.workLedger.current.Key != "" {
 		return scriptCraftPreparation{}, false
 	}
 	p, ok := w.wellAxePlan(e)
@@ -159,6 +173,12 @@ func (w *World) makeWellAxe(e *entity, p scriptCraftPreparation) {
 	outcome := w.scriptCraftOutcome(e, before, []string{"11800", "11820", "11950"})
 	w.recordAIProfile(e.aiActor, "制作", "尝试加工合成斧头1 · "+outcome)
 	w.equipResidentLoot(e)
+	// Return to prior training only when current health, pet, supplies and
+	// other commitments still allow it. Otherwise let the planner reassess.
+	prior := r.intent.AfterCraft
+	if (prior == "train" || prior == "explore") && !w.residentWorkResumePending(e) && !w.residentWorkBlocked(e, residentBid{Goal: prior}) && w.residentDecisionState(e).canResumeTraining() {
+		w.setResidentIntent(e, prior, "加工结束，接着"+residentIntentName(prior))
+	}
 }
 
 // Install the free return leg before paying. The inventory save caused by

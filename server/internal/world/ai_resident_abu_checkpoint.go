@@ -103,6 +103,15 @@ func (w *World) resumeResidentSupplyWalk(e *entity, cp *scriptCheckpoint) bool {
 		}
 		w.aiActors.scriptResume.Dropped++
 		w.recordAIProfile(e.aiActor, "断点失效", label+" · "+why)
+		// An invalid order can never buy or craft. At the verified counter
+		// an idle resident can still choose the reviewed free exit afresh.
+		if well && w.wellCraftSelected(e) {
+			r.intent.Until, r.nextIntent = w.now(), w.now()
+		}
+		if well && w.wellReturnReady() && w.residentSupplyWalkReady(e) && w.leaveWellCounter(e) {
+			r.sharedAssist.wellCraft = true
+			return true
+		}
 		return false
 	}
 	auto := cp.WalkPurpose == abuSupplyWalk
@@ -115,7 +124,16 @@ func (w *World) resumeResidentSupplyWalk(e *entity, cp *scriptCheckpoint) bool {
 	}
 	a := cp.Assist
 	d := w.importedAssistRoutes[cp.Program]
-	if a == nil || cp.Resident != nil || (well && !w.wellCraftRoutesReady() || !well && !w.abuRoutesReady()) || d.script == nil || d.program == nil || a.RouteHash == "" || a.RouteHash != assistPlanRouteHash(d) {
+	var ready bool
+	switch cp.Program {
+	case wellRouteID:
+		ready = w.wellCraftRoutesReady()
+	case wellReturnID:
+		ready = w.wellReturnReady()
+	default:
+		ready = w.abuRoutesReady()
+	}
+	if a == nil || cp.Resident != nil || !ready || d.script == nil || d.program == nil || a.RouteHash == "" || a.RouteHash != assistPlanRouteHash(d) {
 		return reject("路线已变化")
 	}
 	i := a.TrainingStep

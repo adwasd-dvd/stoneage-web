@@ -92,6 +92,11 @@ func TestWellAxeTrip(t *testing.T) {
 // Interrupt before the free gate, in the cave, during shop handoff and
 // immediately after payment. Each new world uses only the flushed save.
 func TestWellAxeReload(t *testing.T) {
+	for _, mode := range []string{"normal", "outboundChanged", "expired", "lostMaterial"} {
+		t.Run(mode, func(t *testing.T) { checkWellAxeReload(t, mode) })
+	}
+}
+func checkWellAxeReload(t *testing.T, mode string) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("requires scripts")
@@ -99,6 +104,12 @@ func TestWellAxeReload(t *testing.T) {
 	w, db, g := setup(t)
 	w.Do(func() {
 		e := herbFixture(t, w)
+		w.aiActors.workLedger = residentLedgerOn
+		w.observeResidentWorkLedger(e)
+		e.aiActor.resident.intent = residentIntent{Goal: "train", Until: w.now().Add(-time.Second)}
+		for range 2 {
+			w.addItem(e.inv, w.newItem(g.Items[1235]))
+		}
 		w.stepAIResident(e)
 		if e.assistTask == nil || e.assistTask.start.ID != wellRouteID {
 			t.Error("departure")
@@ -117,6 +128,7 @@ func TestWellAxeReload(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.EnableAIResidentExpeditions()
+		n.aiActors.workLedger = residentLedgerOn
 		p := n.aiActors.profiles[aiCompanionProfiles]
 		e := n.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 		if _, err := n.LoadAIResidentScripts(path); err != nil {
@@ -126,15 +138,39 @@ func TestWellAxeReload(t *testing.T) {
 		now := n.now()
 		n.now = func() time.Time { return now }
 		r := p.resident
+		if stage == "home" {
+			switch mode {
+			case "outboundChanged":
+				delete(n.aiActors.scripts, wellEntrance)
+			case "expired":
+				r.scriptCheckpoint.SavedAt = now.Add(-3 * time.Hour)
+			case "lostMaterial":
+				for i, it := range e.inv {
+					if it != nil && it.ID == 11820 {
+						e.inv[i] = nil
+					}
+				}
+			}
+		}
 		if stage == "saved" {
-			if e.floor != 1400 || e.char.Gold != 4974 || r.craftExperience[residentCraftKey(wellAxe, 112)].Attempts != 1 || r.scriptCheckpoint != nil {
+			attempts := 1
+			if mode == "expired" || mode == "lostMaterial" {
+				attempts = 0
+				if !n.hasItem(e, 11950) {
+					t.Fatal("lost herb")
+				}
+			}
+			if attempts == 1 && r.intent.Goal != "train" {
+				t.Fatal("training not resumed", r.intent.Goal, n.residentDecisionState(e))
+			}
+			if e.floor != 1400 || e.char.Gold != 4974 || r.craftExperience[residentCraftKey(wellAxe, 112)].Attempts != attempts || r.scriptCheckpoint != nil {
 				t.Fatal("saved", e.floor, e.char.Gold, r.craftExperience)
 			}
 			return
 		}
 		cp := r.scriptCheckpoint
 		n.stepAIResident(e)
-		if r.sharedAssist == nil || !r.sharedAssist.wellCraft || e.assistTask == nil || e.assistTask.resumed != cp {
+		if r.sharedAssist == nil || !r.sharedAssist.wellCraft || e.assistTask == nil || e.assistTask.resumed != cp && !(stage == "home" && mode == "expired") {
 			t.Fatal(stage, "resume", cp, e.floor, e.x, e.y, e.char.Gold, r.intent.Goal, n.aiActors.scriptResume)
 		}
 		reached := false
@@ -149,6 +185,10 @@ func TestWellAxeReload(t *testing.T) {
 				break
 			}
 			n.stepResidentSharedAssist(e)
+			n.observeResidentWorkLedger(e)
+			if r.workLedger == nil || r.workLedger.current.Key != "" || now.Before(r.nextScriptTrial) {
+				t.Fatal("procurement replaced resident work", stage, r.nextScriptTrial)
+			}
 			if stage == "paid" && r.sharedAssist != nil && r.sharedAssist.id == wellReturnID || stage == "home" && r.sharedAssist == nil && e.floor == 1400 {
 				reached = true
 				break

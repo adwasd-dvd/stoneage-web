@@ -497,6 +497,14 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		kind = "辅助交回"
 	}
 	w.recordAIProfile(p, kind, run.title+" · "+why)
+	if run.wellCraft {
+		// Do not delay unrelated work or signal two separate script completions.
+		if l := r.workLedger; l != nil && l.planner.assist == run {
+			l.planner.assist = nil
+		}
+		r.lastScriptUntil = time.Time{}
+		return
+	}
 	now := w.now()
 	if l := r.workLedger; w.residentLedgerPlannerEnabled() && l != nil && p.entity == run.entity && !l.fromPreviousLife(run.entity) {
 		completed := run.lastResult.State == assistTaskCompleted
