@@ -7,7 +7,8 @@ import (
 
 // equipInBattle runs at BATTLE_COM_ITEM, not at selection or after the
 // round. Later attacks must see the new defenses and wear the new gear.
-func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, guard string) bool {
+func (w *World) equipInBattle(e *entity, f *battle.Fighter, c battle.Command) bool {
+	from, guard := c.ItemSlot, c.EquipGuard
 	if e == nil || e.fight == nil || e.fight.b.F[e.fight.slot] != f || !f.Alive() || f.Flown || from < data.EquipSlots || from >= data.ItemSlots {
 		return false
 	}
@@ -24,6 +25,9 @@ func (w *World) equipInBattle(e *entity, f *battle.Fighter, from int, guard stri
 		return false
 	}
 	to := w.autoEquipSlot(e, def)
+	if c.EquipVacancy != 0 && (to < 0 || c.EquipVacancy != 1<<to || e.inv[to] != nil) {
+		return false
+	}
 	if err := w.canEquip(e, selected, to); err != nil {
 		w.itemMsg(e, err.Error())
 		return false

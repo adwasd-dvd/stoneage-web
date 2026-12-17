@@ -1340,6 +1340,9 @@ func (w *World) aiBattleCommands(e *entity) {
 		} else if command.Kind == battle.Capture && adaptivePvE && p.resident.doctorFirst != nil {
 			w.lockDoctorCapture(e, &command, p.resident.doctorFirst.huntArea())
 		}
+		if adaptivePvE && ft.brokenGear != 0 && command.Kind == battle.Attack && !canFinish && !petMayFall && !pairWithdraws && !withdrawFromTraining && protected < 0 && guardian < 0 && tiger < 0 && baby < 0 && backup < 0 {
+			w.residentReplaceBrokenGear(e, player, &command)
+		}
 		ft.cmd = &command
 	}
 	if pet := ft.b.F[ft.slot+5]; ft.pet >= 0 && pet.Alive() && ft.petCmd == nil {

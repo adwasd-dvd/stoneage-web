@@ -108,6 +108,7 @@ type fight struct {
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
 	equipped     bool
 	itemsDirty   bool
+	brokenGear   int  // vacant equipment slots from wear in this fight
 	petsDirty    bool // 宠物身上的道具磨损了（_TAKE_ITEMDAMAGE_FOR_PET）
 	dp           int  // PvP 这场的 DP 增减（CHAR_WORKGETEXP）
 	dead         bool // PvP 倒下时算过 DP 了（CHAR_ISDIE）
@@ -324,7 +325,7 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 	b := room.b
 	if b.OnEquip == nil {
 		b.OnEquip = func(f *battle.Fighter, c battle.Command) bool {
-			return w.equipInBattle(room.member(f.Slot), f, c.ItemSlot, c.EquipGuard)
+			return w.equipInBattle(room.member(f.Slot), f, c)
 		}
 	}
 	if b.OnProfessionPractice == nil {
