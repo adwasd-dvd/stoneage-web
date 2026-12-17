@@ -26,13 +26,17 @@ func TestKatanGuide(t *testing.T) {
 	}
 }
 func TestKatanGuidePrivate(t *testing.T) {
+	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if lib == "" {
+		t.Skip("requires imported scripts")
+	}
 	w, db, g := setup(t)
 	c := newChar(t, db, "fishguide", 1000, 47, 82)
 	cl := &fakeClient{}
 	id := int(c.ID)
 	w.Enter(c, cl)
 	w.Do(func() {
-		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		if _, err := w.LoadAIResidentScripts(lib); err != nil {
 			t.Error(err)
 		}
 	})
