@@ -552,9 +552,18 @@ func TestResidentSupplyExperiencePersonalReceipt(t *testing.T) {
 			l := e.aiActor.resident.workLedger
 			block := l.block(q.fact.Work)
 			quote := func() residentLedgerSupplyQuote { return w.ledgerSupplyQuote(e, block, true) }
+			// A new life can still consult the board, never the old personal receipt.
+			dp := &e.aiActor.resident.decision
+			e.char.Trans++
+			fresh := quote()
+			e.char.Trans--
+			dp.experience = a.bank
+			if fresh.fact.PersonalStep != "" || fresh.attempt == nil || fresh.attempt.bank == a.bank || q.sameGuide(fresh) {
+				t.Error("prior life supplied personal evidence")
+			}
 			post.Failed = 2
 			conflict := quote()
-			if conflict.fact.PersonalStep != q.fact.PersonalStep || !strings.Contains(conflict.fact.ForumCaution, "撤回") || conflict.fact.PriorStep != "" || conflict.attempt.post != 0 {
+			if conflict.fact.PersonalStep != q.fact.PersonalStep || !strings.Contains(conflict.fact.ForumCaution, "暂不采信") || conflict.fact.PriorStep != "" || conflict.attempt.post != 0 {
 				t.Errorf("missing contrary evidence: %+v", conflict.fact)
 			}
 			post.Failed = 0
@@ -571,7 +580,7 @@ func TestResidentSupplyExperiencePersonalReceipt(t *testing.T) {
 			m.progressed = false
 			a.bank.supplyMemory[a.key] = m
 			negative := quote()
-			if !strings.Contains(negative.fact.PersonalStep, "未见消耗") || !strings.Contains(negative.fact.PersonalStep, "不同") || negative.fact.Gold != q.fact.Gold || negative.fact.PriorStep != "" {
+			if !strings.Contains(negative.fact.PersonalStep, "数量未减少") || !strings.Contains(negative.fact.PersonalStep, "不同") || negative.fact.Gold != q.fact.Gold || negative.fact.PriorStep != "" {
 				t.Errorf("wrong private receipt: %+v", negative.fact)
 			}
 			m = q.memory

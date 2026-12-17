@@ -122,7 +122,7 @@ func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
 	a := q.attempt
 	if m, ok := a.bank.recentSupply(a.key, a.at); ok {
 		q.memory = m
-		q.fact.PersonalStep = "本人上次在同版同一步补给后使用了该道具，未见消耗。"
+		q.fact.PersonalStep = "本人上次在同版同一步补给后使用了该道具，背包数量未减少。"
 		if m.progressed {
 			q.fact.PersonalStep = "本人上次在同版同一步补给并消耗了该道具。"
 		}
@@ -135,9 +135,9 @@ func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
 		return
 	}
 	if post.Failed > 0 {
-		q.fact.ForumCaution = "同版同一步有使用后未消耗的记录，不能据此认定任务失败。"
+		q.fact.ForumCaution = "同版同一步有使用后背包数量未减少的记录，不能据此认定任务失败。"
 		if post.Failed >= 2 {
-			q.fact.ForumCaution += "该经验已撤回。"
+			q.fact.ForumCaution += "此类记录已有多次，暂不采信该攻略。"
 		}
 	}
 	if post.Succeeded > 0 && (post.Experience.MinCost != a.quote || post.Experience.MaxCost != a.quote) {
