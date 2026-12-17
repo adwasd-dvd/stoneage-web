@@ -9,6 +9,11 @@ import (
 // transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
 // These notes are for readers only. They never grant eligibility or consent.
 const (
+	petRebirthGuide = "人物达到 80 级并完成成人礼。到渔村找祖父（50,48）接「找新藏」，击败里昂蛙王，交黑玉后再和新藏对话，回渔村找祖母（49,47）领玛蕾菲雅。" +
+		"已有自己的 79 级玛蕾菲雅就只带这一只玛蕾菲雅，别练过 79 级，超出时精灵王会将它移除。一转可用模板 718 或 401，二转只认 401。" +
+		"另带要转的宠物，至少 80 级、解除骑乘、未融合、不能是玛蕾菲雅。去漆黑洞窟地下 20 楼找精灵王（31,28），选目标宠物，核对名字再确认。" +
+		"成功会交出玛蕾菲雅，目标宠物回到 1 级，最多转生两次。灵石不是开启宠转的条件，但成功会清除背包中对应的灵石和灵项链。"
+
 	sixthPrep    = "六转另需完成英雄岛前传「寻找失踪的孙女」（任务日志称萨姆吉尔任务）、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
 	shardWarning = "每次转生都会收走背包里全部魔界之门碎片，确认前核对交付宠物。"
 )
@@ -91,7 +96,7 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	// Match explicit character subjects, or a character stage preceding
 	// a pet prerequisite. A later bare 转生 can still refer to the pet.
 	petAt := len(text)
-	for _, word := range []string{"宠物转生", "宠转", "宠物一转", "宠物二转", "宠物能转生", "宠物怎么转生", "宠物能否转生", "宠物可以转生"} {
+	for _, word := range []string{"宠物转生", "宠转", "宠物一转", "宠物二转", "宠物能转生", "宠物怎么转生", "宠物能否转生", "宠物可以转生", "转宠", "宠物如何转生", "宠物要怎么转生", "宠物的转生", "宠物能不能转生"} {
 		if i := strings.Index(text, word); i >= 0 && i < petAt {
 			petAt = i
 		}
@@ -119,8 +124,8 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	switch {
 	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
-	case petTopic && !character:
-		return []residentGuideExcerpt{{Title: "宠物转生", Text: "宠物最多转生两次，已一转还可再转一次。目标宠物要达到 80 级、解除骑乘，融合宠不能转。另需核对玛蕾菲雅与任务资格。"}}
+	case !character && (petTopic || has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && has("之后", "然后", "下一步", "接下来", "转生")):
+		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthGuide}}
 	case has("六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
 	case petTopic:
