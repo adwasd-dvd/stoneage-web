@@ -86,6 +86,9 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 	if notes := rebirthGuideFor(o); len(notes) > 0 {
 		return notes
 	}
+	if permitGuideQuestion(o) {
+		return []residentGuideExcerpt{{Title: "南岛 · 采伐许可证", Text: permitGuide}}
+	}
 	if len(b.guide) == 0 {
 		return nil
 	}
@@ -242,4 +245,23 @@ func (b *AIActorBrain) QueryGuide(question string) []GuideHit {
 		hits = append(hits, GuideHit{Source: source, Section: note.Title, Excerpt: note.Text})
 	}
 	return hits
+}
+
+// Source: forestry-permit in flows.json, cedarGap and South Island route 35.
+// Keep the original chain's preparation separate from a single permit.
+const permitGuide = "本服「采伐许可证」15级起。初办到乌鲁力村找樵夫巴尔（60,75）领委托书。向哈恩领水壶，找科巴尔特取水，回哈恩处换石斧，交巴尔拿介绍信，再交加加村赛尚（114,69）领证。" +
+	"用羽毛赶路时，没到乌鲁力才需去乌鲁力的羽毛，另留加加村羽毛。若票已寄存，先在道具寄放店取。" +
+	"南岛第35稿从渔村或伊甸四城记录点起步，连做伐木前建议留15格道具栏。英雄岛涛之圣石要用这张证，交木材换手环会消耗证，想留证就停在领证。"
+
+func permitGuideQuestion(o actorObservation) bool {
+	text := o.Message
+	if text == "" {
+		if o.ActiveScript != nil {
+			text = o.ActiveScript.Title
+		} else {
+			text = o.Goal + " " + o.Reason
+		}
+	}
+	return strings.Contains(text, "采伐许可证") || strings.Contains(text, "伐木许可证") ||
+		(strings.Contains(text, "办证") && (strings.Contains(text, "乌鲁力") || strings.Contains(text, "南岛") || strings.Contains(text, "伐木")))
 }
