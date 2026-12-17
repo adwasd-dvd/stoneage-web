@@ -1375,6 +1375,10 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			helper.aiActor.resident.brudeHelpUntil = time.Time{}
 		}
 	}
+	if plan.ID == "five-brothers" && step.DialogueEvent == 31 && e.floor == 31706 && e.eventDone(31) {
+		// The old decision predates the reward. Let the next ranking include it.
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
 	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedActivityArrival = route.To

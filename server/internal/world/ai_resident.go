@@ -332,6 +332,12 @@ func (w *World) stepAIResident(e *entity) {
 	if w.feedResidentEgg(e) {
 		return
 	}
+	// After the crystal exchange a training recall during NPC cooldown
+	// would leave the reward room before the onward trip can be scored.
+	if w.aiActors.adaptiveTraining && e.floor == 31706 && antelopeAfterBrothers(e) && !r.returning && r.script == nil && w.now().Before(r.nextPetQuest) {
+		p.nextStep = r.nextPetQuest
+		return
+	}
 	if w.stepFirstDoctor(e) || w.stepDoctorOutbound(e) || w.stepDoctorTraining(e) {
 		return
 	}
