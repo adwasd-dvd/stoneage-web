@@ -75,7 +75,7 @@ func TestResidentLedgerExperienceMeasuresExecutionOnce(t *testing.T) {
 		w.executeResidentDecision(e, c, end, p, 0, "model", "")
 		r.training.known[42] = residentTrainingSample{
 			MeasuredAt: end.Add(5 * time.Minute), Minutes: 3, ExpRate: w.Rules.ExpRate,
-			Spot: &residentPracticeSpot{XPPerMinute: 10},
+			Spot: &residentPracticeSpot{XPPerMinute: 10}, Base: &residentPracticeBase{XPPerMinute: 10, Pace: key.context.pace},
 		}
 		w.settleResidentDecision(e, end.Add(residentDecisionOutcomeAfter), false)
 		outcomes := r.decision.experience.model[key].recent
@@ -174,6 +174,70 @@ func TestResidentLedgerExperienceDiscardsPreviousLifeReply(t *testing.T) {
 		e.char.ID++
 		if w.continueResidentDecision(e, &r.waitCap, *clock) || r.decision.pending != nil || len(runs) != 0 {
 			t.Fatal("a prior-life reply must be discarded before running an option")
+		}
+	})
+}
+
+func TestResidentLedgerExperienceUsesTrainingBase(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, clock, _ := decisionResident(t, w, "")
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		p := &residentDecisionPending{options: testOptions(100, 95, map[string]int{}), diag: testDiagnosis()}
+		control := w.residentFallbackChoice(p.options, p.diag)
+		model := 1 - control
+		ctx := w.residentExperienceContext(e, p)
+		speed := w.residentIdleSpeed(*clock)
+		bank := e.aiActor.resident.decision.experienceFor(e)
+		key := residentExperienceKey{ctx, residentExperienceOption(p.options[model])}
+		settle := func(which int, source string, base *residentPracticeBase, paid float64) {
+			a := w.beginResidentExperience(e, p, p.options[which], source, *clock)
+			spot := &residentPracticeSpot{XPPerMinute: paid}
+			e.aiActor.resident.training.known = map[int]residentTrainingSample{
+				max(1, a.area): {MeasuredAt: clock.Add(5 * time.Minute), Minutes: 3, ExpRate: w.Rules.ExpRate, Spot: spot, Base: base},
+			}
+			*clock = clock.Add(residentDecisionOutcomeAfter)
+			w.finishResidentExperience(e, a, *clock, true, true)
+			if spot.XPPerMinute != paid {
+				t.Fatal("changed actual payout")
+			}
+		}
+		normal := &residentPracticeBase{Pace: speed, XPPerMinute: 10}
+		weaker := &residentPracticeBase{Pace: speed, XPPerMinute: 9}
+		for range residentExperienceWindow {
+			settle(control, "rule", normal, 10)
+			settle(model, "model", weaker, 90)
+		}
+		if w.reuseResidentExperience(e, p, ctx) >= 0 {
+			t.Error("tenfold payout promoted a weaker route")
+		}
+		for range residentExperienceWindow {
+			settle(model, "model", normal, 100)
+		}
+		if bank.model[key].totals().xp != bank.control[residentExperienceKey{ctx, ctx.control}].totals().xp || w.reuseResidentExperience(e, p, ctx) != model {
+			t.Error("same underlying XP must be comparable at 1x and 10x")
+		}
+		stats := &w.residentDecisionStats().Experience
+		before := *stats
+		previous := bank.model[key].last
+		for _, base := range []*residentPracticeBase{nil, {XPPerMinute: 10}, {Pace: speed + 1, XPPerMinute: 10}, {Pace: speed}} {
+			settle(model, "model", base, 100)
+		}
+		// Same endpoint speed does not make a mixed interval comparable.
+		oldPace := w.residentPace
+		w.residentPace = &residentPacing{hostLimit: speed, forumChanged: clock.Add(time.Minute)}
+		settle(model, "model", normal, 100)
+		w.residentPace = &residentPacing{hostLimit: speed + 1}
+		changed := w.residentExperienceContext(e, p)
+		if changed.pace == ctx.pace || w.reuseResidentExperience(e, p, changed) >= 0 {
+			t.Error("reused history at another pace")
+		}
+		w.residentPace = oldPace
+		if stats.Observed != before.Observed+5 || stats.Failed != before.Failed || bank.model[key].last != previous {
+			t.Error("incomparable samples should only be observed")
 		}
 	})
 }

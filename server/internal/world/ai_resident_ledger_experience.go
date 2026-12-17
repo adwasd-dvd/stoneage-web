@@ -26,7 +26,7 @@ func residentExperienceLifeOf(e *entity) residentExperienceLife {
 
 type residentExperienceContext struct {
 	goal, reason, gaps, menu, control string
-	floor, levelBand                  int
+	floor, levelBand, pace            int
 	remote                            bool
 	expRate                           float64
 }
@@ -47,7 +47,7 @@ func (w *World) residentExperienceContext(e *entity, p *residentDecisionPending)
 	return residentExperienceContext{
 		goal: residentExperienceTrainingGoal, reason: p.diag.Reason, gaps: strings.Join(gaps, "\x01"),
 		menu: strings.Join(menu, "\x01"), control: residentExperienceOption(p.options[control]),
-		floor: e.floor, levelBand: (e.char.Level - 1) / 5, remote: p.diag.Remote, expRate: w.Rules.ExpRate,
+		floor: e.floor, pace: w.residentIdleSpeed(w.now()), levelBand: (e.char.Level - 1) / 5, remote: p.diag.Remote, expRate: w.Rules.ExpRate,
 	}
 }
 
@@ -225,27 +225,35 @@ func (w *World) finishResidentExperience(e *entity, a *residentExperienceAttempt
 		// Keep synchronous costs and rejection counts, but only compare executed choices.
 		return
 	case !full || now.After(a.at.Add(residentDecisionOutcomeAfter+time.Minute)) || w.residentCurrentWork(e).Key != "" || e.assistTask != nil ||
-		w.Rules.ExpRate != a.key.context.expRate:
+		w.Rules.ExpRate != a.key.context.expRate || w.stableBBSPace(a.at, now, a.key.context.pace) == 0:
 		stats.Observed++
 		return
 	default:
 		// A settled personal encounter sample contains battle XP. A route
 		// launch, an inherited/shared sample, and quest XP cannot prove progress.
+		unverified := false
 		for area, sample := range r.training.known {
 			end := sample.MeasuredAt
 			minutes := time.Duration(sample.Minutes * float64(time.Minute))
 			if area <= 0 || a.area != 0 && area != a.area || sample.Shared || sample.Avoid ||
 				sample.Spot == nil || sample.Spot.XPPerMinute <= 0 || minutes < time.Minute ||
 				!end.After(a.at) || end.After(a.at.Add(residentDecisionOutcomeAfter)) ||
-				end.Add(-minutes).Before(a.at) || sample.ExpRate != a.key.context.expRate {
+				end.Add(-minutes).Before(a.at) {
+				continue
+			}
+			// Compare the same pre-bonus battle receipts as the forum. A
+			// payout alone cannot separate the route from a temporary buff.
+			if sample.ExpRate != a.key.context.expRate || sample.Base == nil ||
+				sample.Base.Pace != a.key.context.pace || sample.Base.XPPerMinute <= 0 {
+				unverified = true
 				continue
 			}
 			result.progressed = true
-			result.xpPerHour = max(result.xpPerHour, sample.Spot.XPPerMinute*sample.Minutes/residentDecisionOutcomeAfter.Hours())
+			result.xpPerHour = max(result.xpPerHour, sample.Base.XPPerMinute*sample.Minutes/residentDecisionOutcomeAfter.Hours())
 		}
 		if result.progressed {
 			stats.Progressed++
-		} else if e.char.Level != a.level || e.char.Exp != a.exp {
+		} else if unverified || e.char.Level != a.level || e.char.Exp != a.exp {
 			// Progress occurred, but the available receipts could also be
 			// from another route or a quest. Keep this as observation.
 			stats.Observed++
