@@ -1,0 +1,89 @@
+package world
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// TravelFact identifies a fare by both item and destination. Public references
+// are offline. Only an existing server quote can supply a current offer.
+type TravelFact struct {
+	Source      string `json:"source"`
+	ItemID      int    `json:"itemId"`
+	Destination int    `json:"destination"`
+	Village     string `json:"village,omitempty"`
+	LandingX    int    `json:"landingX"`
+	LandingY    int    `json:"landingY"`
+	Group       bool   `json:"group"`
+	ShopFloor   int    `json:"shopFloor"`
+	ShopX       int    `json:"shopX"`
+	ShopY       int    `json:"shopY"`
+	Seller      string `json:"seller,omitempty"`
+	UnitGold    int    `json:"unitGold"`
+}
+
+func travelFact(id int, arg string, floor, x, y, gold int) *TravelFact {
+	f := strings.Fields(arg)
+	if len(f) != 4 || (f[0] != "0" && f[0] != "1") || id <= 0 || floor <= 0 || gold <= 0 {
+		return nil
+	}
+	var at [3]int
+	for i, v := range f[1:] {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return nil
+		}
+		at[i] = n
+	}
+	if at[0] == 0 {
+		return nil
+	}
+	return &TravelFact{ItemID: id, Destination: at[0], LandingX: at[1], LandingY: at[2], Group: f[0] == "1", ShopFloor: floor, ShopX: x, ShopY: y, UnitGold: gold}
+}
+
+// TravelReferences reuses the reviewed replacement counters. It cannot
+// inspect a player, determine stock or grant permission to buy or fly.
+func TravelReferences() []TravelFact {
+	out := make([]TravelFact, 0, 4)
+	for _, s := range []sotFeatherShop{sotShop(9, 1000), sotShop(12, 2000), sotShop(9, 1400), sotShop(9, 1302)} {
+		if f := travelFact(s.item, s.argument, s.floor, s.x, s.y, sotReturnPrice); f != nil {
+			f.Source, f.Village, f.Seller = "8801-reference", s.village, s.name
+			out = append(out, *f)
+		}
+	}
+	return out
+}
+
+var travelAliases = strings.NewReplacer("萨村", "萨姆吉尔", "渔村", "玛丽娜丝", "玛丽娜斯", "玛丽娜丝", "霍村", "霍特尔")
+
+func travelGuide(question string) (residentGuideExcerpt, bool) {
+	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
+	if !strings.Contains(q, "羽毛") && !strings.HasPrefix(q, "#") {
+		return residentGuideExcerpt{}, false
+	}
+	q = travelAliases.Replace(q)
+	for _, f := range TravelReferences() {
+		name := f.Village
+		switch q {
+		case "#" + strconv.Itoa(f.ItemID), name + "羽毛", name + "单人羽毛", name + "羽毛在哪买", name + "羽毛哪里买", name + "羽毛多少钱", name + "单人羽毛在哪买":
+			return residentGuideExcerpt{Title: name + "单人羽毛", Text: fmt.Sprintf("道具 #%d，%s（地图 %d，%d,%d）出售，参考单价 %d 石币。单人飞到%s（地图 %d，%d,%d）。请以当前柜台和角色可用条件为准。", f.ItemID, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, f.UnitGold, name, f.Destination, f.LandingX, f.LandingY)}, true
+		}
+	}
+	return residentGuideExcerpt{}, false
+}
+
+// Project only the already selected shop line, never the offline price or
+// player inventory. The caller owns affordability, eligibility and consent.
+func (line supplyLine) travelQuote() *TravelFact {
+	d, n := line.good.def, line.shop
+	if n == nil || !residentTravelFeather(d) || line.count <= 0 || line.good.fame > 0 {
+		return nil
+	}
+	f := travelFact(d.ID, d.Argument, n.floor, n.x, n.y, line.good.price)
+	if f == nil || !validAssistTicket(d, f.Destination) || line.item.Name != "feather:"+strconv.Itoa(f.Destination) {
+		return nil
+	}
+	f.Source = "current-quote"
+	return f
+}

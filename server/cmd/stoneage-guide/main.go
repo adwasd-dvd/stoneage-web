@@ -12,6 +12,15 @@ import (
 )
 
 func query(args []string, getenv func(string) string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "--catalog" {
+		if len(args) != 2 || args[1] != "travel" {
+			return fmt.Errorf("用法：stoneage-guide --catalog travel")
+		}
+		return json.NewEncoder(out).Encode(struct {
+			Schema  string             `json:"schema"`
+			Records []world.TravelFact `json:"records"`
+		}{"stoneage.travel.v1", world.TravelReferences()})
+	}
 	direct := len(args) > 0 && args[0] == "--answer"
 	if direct {
 		args = args[1:]
