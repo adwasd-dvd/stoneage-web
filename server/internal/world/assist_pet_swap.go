@@ -328,7 +328,7 @@ func (w *World) petSwapReason(e *entity, st *petSwapState, current *Pet) string 
 // and a carried pet does (#610, #617). It returns that pet's slot and the
 // area, or -1.
 func (w *World) residentQualitySwap(e *entity, st *petSwapState, current *Pet) (int, int) {
-	if !st.quality || current == nil || e.aiActor == nil || e.aiActor.resident == nil || w.game.Battle == nil ||
+	if !st.quality || current == nil || w.keepKatanTrainee(e) || e.aiActor == nil || e.aiActor.resident == nil || w.game.Battle == nil ||
 		w.now().Sub(st.judged) < petSwapCooldown || w.residentPetSwapHolds(e) {
 		return -1, -1
 	}

@@ -21,7 +21,7 @@ func TestKatanFishReturn(t *testing.T) {
 		t.Skip("requires imported scripts")
 	}
 	g := testWorldGame(t)
-	for _, mode := range []string{"healthy", "encounter", "critical"} {
+	for _, mode := range []string{"healthy", "encounter", "critical", "relay"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "return.db"))
@@ -45,7 +45,7 @@ func TestKatanFishReturn(t *testing.T) {
 				a := w.aiActors.profiles[aiCompanionProfiles]
 				e := w.placeAIActor(a, 10001, 40, 7)
 				prepareSharedAssistResident(w, e)
-				if mode == "encounter" {
+				if mode == "encounter" || mode == "relay" {
 					e.noenemy = 0
 					w.rnd = rand.New(rand.NewPCG(234, 224))
 					w.Rules.ShareExp = true
@@ -71,6 +71,35 @@ func TestKatanFishReturn(t *testing.T) {
 				keeper.HP = w.petMaxHP(keeper)
 				e.pets.Battle = 2
 				e.pets.Pool = append(e.pets.Pool, &Pet{TempNo: 224, HP: 100, Name: "邦恩吉", Level: 25, Owner: e.char.ID, FreeName: "旧伙伴"})
+				var trainee *Pet
+				if mode == "relay" {
+					w.EnableResidentPetSwap()
+					trainee = petFromFighter(enemyFighter(w, enemyOfTemp(t, g, 223), 20, 15), e.char.ID)
+					trainee.KatanCatch, trainee.GetLevel = true, 20
+					e.pets.Pets[1] = trainee
+					// Keep room for native drops. A full bag triggers a trip to sell them.
+					for range 6 {
+						w.addItem(e.inv, w.newItem(g.Items[1501]))
+					}
+					trainee.HP = w.petMaxHP(trainee)
+					trainee.addVariableAI((100 - w.petLoyalty(e, trainee)) * 100)
+					trainee.FreeName = "保留"
+					if slot, _ := w.katanRelay(e); slot != -1 {
+						t.Fatal("selected renamed partner")
+					}
+					trainee.FreeName = ""
+					e.pets.Standby = 1 << 1
+					if slot, _ := w.katanRelay(e); slot != -1 {
+						t.Fatal("selected standby partner")
+					}
+					e.pets.Standby = 0
+					health := trainee.HP
+					trainee.HP = 1
+					if slot, _ := w.katanRelay(e); slot != -1 {
+						t.Fatal("selected injured trainee")
+					}
+					trainee.HP = health
+				}
 				if mode == "critical" {
 					e.char.HP = 1
 				}
@@ -78,10 +107,17 @@ func TestKatanFishReturn(t *testing.T) {
 				done := make(chan struct{})
 				go func() { defer close(done); w.Run(ctx) }()
 				outside, near, returned, home, delivered := false, false, false, false, false
-				wild := false
-				for range 5000 {
+				wild, trained := false, false
+				steps := 5000
+				if mode == "relay" {
+					steps = 20000
+				}
+				for range steps {
 					time.Sleep(300 * time.Millisecond)
 					w.Do(func() {
+						if mode == "relay" && e.floor == 10001 && e.fight != nil && e.fight.pet == 1 {
+							trained = true
+						}
 						if mode == "encounter" && e.floor == 100 && e.fight != nil && e.fight.room.npc == nil {
 							wild = true
 							if e.fight.pet == 0 || e.fight.pet == 1 {
@@ -116,6 +152,9 @@ func TestKatanFishReturn(t *testing.T) {
 						t.Fatal("expected retreat", e.floor, a.goal, residentHistory(e))
 					}
 					return
+				}
+				if mode == "relay" && (!trained || trainee.Level != 25) {
+					t.Errorf("relay trained=%t level=%d battle=%d", trained, trainee.Level, e.pets.Battle)
 				}
 				if mode == "encounter" && !wild {
 					t.Error("no wild encounter")
