@@ -90,6 +90,7 @@ type residentLedgerSupplyFact struct {
 type residentLedgerSupplyQuote struct {
 	// Checkout must stay bound to the interrupted step even when the
 	// optional forum trial is disabled, cooling down or out of attempts.
+	originFloor  int
 	run          *residentScriptRun
 	pc           int
 	revision     string
@@ -153,6 +154,7 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 				q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
 				return q
 			}
+			q.originFloor = c.floor
 			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
@@ -227,7 +229,7 @@ func (w *World) plannerSupplyExperience(e *entity, b *residentWorkBlock, r resid
 func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bool {
 	a, b := q.attempt, other.attempt
 	if a == nil || b == nil {
-		return a == b && q.run == other.run && q.pc == other.pc && q.revision == other.revision && q.levelBand == other.levelBand
+		return a == b && q.originFloor == other.originFloor && q.run == other.run && q.pc == other.pc && q.revision == other.revision && q.levelBand == other.levelBand
 	}
 	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
@@ -453,7 +455,7 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	if l == nil || l.fromPreviousLife(e) || l.Resume != nil || len(l.ResumeNext) != 0 || line.shop != q.remedy.npc || line.good.def == nil || line.good.def.ID != q.fact.ItemID || line.good.price != q.remedy.good.price || line.count != q.fact.Count || q.fact.Gold > w.residentDiscretionaryGold(e) || (a != nil && a.quote > w.residentDiscretionaryGold(e)/10) {
 		return false
 	}
-	if line.category != supplyItem || line.item.Name != q.fact.Item.Name || line.item.ID != q.fact.Item.ID || line.item.Need() != q.fact.Item.Need() || line.need != q.remedy.supplyLine().need || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != q.fact.Floor {
+	if line.category != supplyItem || line.item.Name != q.fact.Item.Name || line.item.ID != q.fact.Item.ID || line.item.Need() != q.fact.Item.Need() || line.need != q.remedy.supplyLine().need || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != q.fact.Floor || e.floor != q.fact.Floor {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
@@ -467,8 +469,11 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	if b == nil || !b.blocked(now) || !b.At.Equal(q.at) || b.Reason != residentBlockItem || b.NeedCount != q.fact.Need || b.NeedItem != q.fact.Item || x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) {
 		return false
 	}
+	// A village shop can be on another floor. At checkout the resident
+	// must be at the quoted shop, while the original return floor stays
+	// bound to the checkpoint. Resume still requires returning there.
 	p := w.aiActors.scripts[b.Bid.Script]
-	if p == nil || p.Unavailable != "" || b.checkpoint == nil || b.checkpoint.run != q.run || !b.checkpoint.valid(e, p, now) || q.run.pc != q.pc || residentSupplyRevision(p) != q.revision || (e.char.Level-1)/5 != q.levelBand {
+	if p == nil || p.Unavailable != "" || b.checkpoint == nil || b.checkpoint.run != q.run || b.checkpoint.floor != q.originFloor || q.run.script != p || !now.Before(q.run.expires) || q.run.pc != q.pc || residentSupplyRevision(p) != q.revision || (e.char.Level-1)/5 != q.levelBand {
 		return false
 	}
 	if a == nil {
