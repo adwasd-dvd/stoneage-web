@@ -43,7 +43,7 @@ func TestResidentLedgerBuysMissingFeatherAndContinuesScript(t *testing.T) {
 		w.Do(func() {
 			e, now, program := ledgerResident(t, w, "on")
 			w.EnableExperienceScripts()
-			runResidentLedgerFlight(t, w, e, now, program, true, false, true)
+			runResidentLedgerFlight(t, w, e, now, program, true, false, nil)
 			finishExperienceIntegrationFlight(w, e, now)
 			if len(w.experienceScripts) != 1 {
 				t.Fatal("the planner-dispatched purchase did not publish a validated script")
@@ -60,7 +60,7 @@ func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
 	})
 }
 
-func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, away, returnToPoint bool, throughPlanner ...bool) {
+func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, away, returnToPoint bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Helper()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
@@ -177,7 +177,7 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 		}
 	}
 	var fillersClosed uint64 = 1
-	if len(throughPlanner) > 0 && throughPlanner[0] {
+	if len(throughPlanner) > 0 {
 		w.EnableResidentLedgerModel()
 		// The ordinary filler already had an opportunity. A fresh quote
 		// can now close this same episode through the shared executor.
@@ -192,6 +192,9 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 		ranking := w.residentLedgerPlanRanking(e, state)
 		facts, quotes := w.residentLedgerPlanFacts(e, l, ranking, state)
 		option := facts.Supply[0].Option
+		if check := throughPlanner[0]; check != nil {
+			check(quotes[option])
+		}
 		q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
 		if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
 			t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())

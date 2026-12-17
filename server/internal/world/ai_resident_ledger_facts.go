@@ -37,25 +37,27 @@ type residentLedgerScriptFact struct {
 }
 
 type residentLedgerSupplyFact struct {
-	Work    string                   `json:"work"`
-	Item    activities.ContractItem  `json:"item"`
-	Have    int                      `json:"have"`
-	Need    int                      `json:"need"`
-	Option  string                   `json:"option,omitempty"`
-	Method  residentScriptRemedyKind `json:"method,omitempty"`
-	Use     string                   `json:"nativeUse,omitempty"`
-	ItemID  int                      `json:"sourceItemID,omitempty"`
-	Count   int                      `json:"sourceCount,omitempty"`
-	Floor   int                      `json:"sourceFloor,omitempty"`
-	Gold    int                      `json:"gold"`
-	Failure string                   `json:"failure,omitempty"`
+	Work      string                   `json:"work"`
+	Item      activities.ContractItem  `json:"item"`
+	Have      int                      `json:"have"`
+	Need      int                      `json:"need"`
+	Option    string                   `json:"option,omitempty"`
+	Method    residentScriptRemedyKind `json:"method,omitempty"`
+	Use       string                   `json:"nativeUse,omitempty"`
+	ItemID    int                      `json:"sourceItemID,omitempty"`
+	Count     int                      `json:"sourceCount,omitempty"`
+	Floor     int                      `json:"sourceFloor,omitempty"`
+	Gold      int                      `json:"gold"`
+	PriorStep string                   `json:"priorSamePriceStep,omitempty"`
+	Failure   string                   `json:"failure,omitempty"`
 }
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
-	at     time.Time
-	fact   residentLedgerSupplyFact
-	remedy residentScriptRemedy
+	at      time.Time
+	fact    residentLedgerSupplyFact
+	remedy  residentScriptRemedy
+	attempt *residentSupplyExperienceAttempt
 }
 
 func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) residentLedgerSupplyQuote {
@@ -95,7 +97,48 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 	}
 	q.fact.Option, q.fact.Method, q.fact.Floor = "action/supply/"+b.Key, remedy.kind, remedy.npc.floor
 	q.remedy = remedy
+	if remedy.kind == remedyBuy {
+		q.attempt = w.plannerSupplyExperience(e, b, remedy)
+		if a := q.attempt; a != nil && a.post != 0 {
+			post := w.residentBBSPost(a.post)
+			if post != nil && post.Experience != nil && post.Succeeded > 0 && post.Failed == 0 && post.Experience.MinCost == a.quote && post.Experience.MaxCost == a.quote {
+				q.fact.PriorStep = "论坛线索：同版同一步曾按现价补给并消耗该道具，尚待独立复验。"
+				if post.Experience.Reliable {
+					q.fact.PriorStep = "论坛经验：同版同一步按现价补给并消耗该道具，已有多名居民独立验证。"
+				}
+			} else {
+				// A purchase can still be tested, but it cannot be credited to
+				// a forum suggestion that the planner never received.
+				a.source, a.post = "exploration", 0
+			}
+		}
+	}
 	return q
+}
+
+func (w *World) plannerSupplyExperience(e *entity, b *residentWorkBlock, r residentScriptRemedy) *residentSupplyExperienceAttempt {
+	p := w.aiActors.scripts[b.Bid.Script]
+	if p == nil || b.Key != "script:"+p.ID || !b.checkpoint.valid(e, p, w.now()) || b.NeedCount != 1 {
+		return nil
+	}
+	a := w.supplyExperienceAt(e, p, r, b.checkpoint)
+	if a == nil {
+		return nil
+	}
+	wanted := scriptArg(p.Code[a.run.pc], 1)
+	if wanted == "" || !scriptItemMatches(r.good.def, r.good.def.Name, wanted) {
+		return nil
+	}
+	return a
+}
+
+// Bind any advice quoting a guide to its original run, edition and post.
+func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bool {
+	if q.fact.PriorStep == "" {
+		return true
+	}
+	a, b := q.attempt, other.attempt
+	return a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
 
 func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {
@@ -190,22 +233,31 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	}
 	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 	current := w.ledgerSupplyQuote(e, b, safe)
-	if !current.at.Equal(offered.at) || current.fact != offered.fact || current.remedy.npc != offered.remedy.npc {
+	if !current.at.Equal(offered.at) || current.fact != offered.fact || !offered.sameGuide(current) || current.remedy.npc != offered.remedy.npc {
 		stats.StaleAfterCallback.SupplyQuote++
 		stats.Stale++
 		return false
 	}
 	r := current.remedy
 	if r.kind == remedyBuy {
-		if w.holdResidentSupply(e, []supplyLine{r.supplyLine()}, "台账规划 · 补给",
-			func(w *World, _ *entity, _ supplyLine, spent int) {
+		var started bool
+		started = w.holdResidentSupply(e, []supplyLine{r.supplyLine()}, "台账规划 · 补给",
+			func(w *World, e *entity, line supplyLine, spent int) {
+				w.noteResidentSupplyExperiencePurchase(e, current.attempt, line, spent)
 				w.aiActors.workLedgerStats.Model.SupplyGold += uint64(spent)
 				w.aiActors.workLedgerStats.Model.SuppliesBought++
 			},
-			func(w *World, _ *entity, _ string) {
+			func(w *World, e *entity, _ string) {
+				// A synchronous refusal is counted below as a dispatch failure.
+				if !started {
+					return
+				}
+				w.abandonResidentSupplyExperience(e, current.attempt, "supply_incomplete")
 				w.aiActors.workLedgerStats.Model.SupplyFailed++
 				l.planner.recentFailure = "supply_failed"
-			}) {
+			})
+		w.registerResidentSupplyExperience(current.attempt, started)
+		if started {
 			stats.Dispatched++
 			return true
 		}
