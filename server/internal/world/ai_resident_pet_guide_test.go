@@ -43,6 +43,24 @@ func TestResidentPetGuide(t *testing.T) {
 			t.Error(reply)
 		}
 		for _, near := range []bool{false, true} {
+			const q = "人物二转需要再领玛蕾菲雅吗"
+			if near {
+				w.chatLocked(player.id, "near", q, colorWhite, 10)
+			} else {
+				w.aiActorTell(player, resident, q, colorWhite)
+			}
+			var messages string
+			for _, ev := range client.take() {
+				if m, ok := ev.(*proto.ChatMsg); ok {
+					messages += m.Text
+				}
+			}
+			if !strings.Contains(messages, marefiaCharacter) {
+				t.Error(messages)
+			}
+			player.nextResidentReply = time.Time{}
+		}
+		for _, near := range []bool{false, true} {
 			client.take()
 			observer.take()
 			if near {
@@ -73,18 +91,21 @@ func TestResidentPetGuide(t *testing.T) {
 
 func TestResidentGuideMarefia(t *testing.T) {
 	b := &AIActorBrain{}
-	for _, q := range []string{"人物转生后怎么再领二代玛蕾菲雅", "宠物二转怎么再领二代玛蕾菲雅", "二代玛蕾菲雅怎么重复获取？", "MM宠物包", "能不做任务再拿玛雷菲雅吗"} {
+	for _, q := range []string{"人物转生后怎么再拿二代玛蕾菲雅", "宠物二转怎么再拿二代玛蕾菲雅", "人物转生后怎么再领二代玛蕾菲雅", "宠物二转怎么再领二代玛蕾菲雅", "二代玛蕾菲雅怎么重复获取？", "MM宠物包", "能不做任务再拿玛雷菲雅吗"} {
 		notes := b.residentGuideFor(actorObservation{Message: q})
 		if len(notes) != 1 || notes[0].Text != marefiaBox+marefiaRepeat || petRebirthAnswer(q) != notes[0].Text {
 			t.Error(q, notes)
 		}
 	}
-	for _, q := range []string{"人物二转需要再领玛蕾菲雅吗", "角色五转需要再领玛蕾菲雅吗", "六转需要再领玛蕾菲雅吗", "四洞要再领玛蕾菲雅吗"} {
-		if notes := rebirthTopic(q); len(notes) == 0 || petRebirthAnswer(q) != "" {
+	for _, q := range []string{"人物二转需要再领玛蕾菲雅吗", "角色五转需要再领玛蕾菲雅吗", "六转需要再领玛蕾菲雅吗"} {
+		if notes := rebirthTopic(q); len(notes) == 0 || petRebirthAnswer(q) != marefiaCharacter {
 			t.Error(q, notes)
 		}
 	}
-	for _, text := range []string{marefiaBox, marefiaRepeat} {
+	if petRebirthAnswer("四洞要再领玛蕾菲雅吗") != "" {
+		t.Error("four caves")
+	}
+	for _, text := range []string{marefiaBox, marefiaRepeat, marefiaCharacter} {
 		if len([]rune(text)) > MaxChatRunes {
 			t.Error("too long")
 		}

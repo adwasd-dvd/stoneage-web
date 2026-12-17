@@ -9,8 +9,10 @@ import (
 // transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
 // These notes are for readers only. They never grant eligibility or consent.
 const (
+	marefiaCharacter = "人物转生不用再领玛蕾菲雅。请先寄存79级玛蕾菲雅，带着它见精灵王会进入宠转对话。人物一至五转要对应守护兽，六转另需指定二转长老宠和碎片。"
+
 	marefiaBox    = "已有玛蕾菲雅宠物包，留一个宠位就能开。两包同名，看说明区分一代（24800）和二代（24818），每包一只普通1级宠。开包不会补任务进度，找精灵王转宠仍要完成成人礼、找新藏和祖母领宠。"
-	marefiaRepeat = "祖母发一代，补项链不等于再领宠。二代要推进灵体任务，人物至少80级，到水晶柱交火的守护、绿珀石和绿蓝红黄四种水晶石。同一轮领过不能只补材料再领，人物转生后要重新满足灵体任务条件。"
+	marefiaRepeat = "人物转生保留祖母领宠记录，补项链不等于再领一代。二代要推进灵体任务，人物至少80级，到水晶柱交火的守护、绿珀石和绿蓝红黄四种水晶石。同一轮不能重复领，宠物转生不重置。人物转生后要重新满足灵体任务条件。"
 
 	petRebirthStart = "宠转先完成成人礼。到渔村找祖父（50,48）接「找新藏」，找新藏领金珠，击败里昂蛙王，用金珠换黑玉，交还新藏后再对话一次，回渔村找祖母（49,47）领玛蕾菲雅。到上限按代数和等级去对应地图，放出对话再收回，逐段解锁至79级。"
 	petRebirthNext  = "玛蕾菲雅必须停在79级！超过79级见精灵王会被移除。只带一只自己的玛蕾菲雅。一转可用模板718或401，二转只认401。到漆黑洞窟地下20楼找精灵王（31,28）。"
@@ -138,9 +140,10 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	switch {
 	// Asking how to get another MM after rebirth differs from asking
 	// whether the next character rebirth requires an MM.
-	case acquiringMM && has("怎么再领", "如何再领", "怎么重新", "如何重新", "去哪再领", "哪里再领", "怎么重复", "如何重复", "怎么领", "怎么获取", "怎么获得"):
+	case acquiringMM && (character || has("六转", "6转", "6 转")) && has("需要", "要不要", "必须", "要再领", "要再拿", "前置") && !has("怎么", "如何", "哪里", "去哪"):
+		return []residentGuideExcerpt{{Title: "人物转生与玛蕾菲雅", Text: marefiaCharacter}}
+	case acquiringMM && has("怎么", "如何", "哪里", "去哪", "怎样", "哪儿"):
 		return marefiaNotes
-
 	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
 	case !character && !has("六转", "6转", "6 转", "三转", "四转", "五转") && has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && (petTopic || has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
@@ -170,6 +173,9 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 // Keep the irreversible hand-in and the level cap literal even if the model is offline.
 func petRebirthAnswer(text string) string {
 	notes := rebirthTopic(text)
+	if len(notes) == 1 && notes[0].Text == marefiaCharacter {
+		return marefiaCharacter
+	}
 	if len(notes) != 1 || (notes[0].Title != "宠物转生" && notes[0].Title != "玛蕾菲雅领取") {
 		return ""
 	}
@@ -177,6 +183,10 @@ func petRebirthAnswer(text string) string {
 }
 
 func (w *World) showPetRebirthGuide(player, actor *entity, color int, answer string) {
+	if answer == marefiaCharacter {
+		w.sysMsg(player, actor.name+"告诉你："+answer, color)
+		return
+	}
 	if answer == marefiaBox+marefiaRepeat {
 		w.sysMsg(player, actor.name+"告诉你："+marefiaBox, color)
 		w.sysMsg(player, actor.name+"告诉你："+marefiaRepeat, color)
