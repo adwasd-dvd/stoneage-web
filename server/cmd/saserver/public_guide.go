@@ -11,16 +11,17 @@ import (
 // Keep the wire types restricted to the public stoneage-guide exports.
 func registerPublicGuide(mux *http.ServeMux) {
 	body, err := json.Marshal(struct {
-		Growth    []world.PetGrowthFact  `json:"growth"`
-		Katan     []world.KatanFishFact  `json:"katan"`
-		Schema    string                 `json:"schema"`
-		Travel    []world.TravelFact     `json:"travel"`
-		Storage   []world.StorageFact    `json:"storage"`
-		Materials []world.MaterialFact   `json:"materials"`
-		Brothers  []world.BrothersFact   `json:"brothers"`
-		JOT       []world.JOTStopFact    `json:"jot"`
-		SOT       []world.IslandStopFact `json:"sot"`
-	}{world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
+		GrowthAliases []world.PetGrowthAlias `json:"growthAliases"`
+		Growth        []world.PetGrowthFact  `json:"growth"`
+		Katan         []world.KatanFishFact  `json:"katan"`
+		Schema        string                 `json:"schema"`
+		Travel        []world.TravelFact     `json:"travel"`
+		Storage       []world.StorageFact    `json:"storage"`
+		Materials     []world.MaterialFact   `json:"materials"`
+		Brothers      []world.BrothersFact   `json:"brothers"`
+		JOT           []world.JOTStopFact    `json:"jot"`
+		SOT           []world.IslandStopFact `json:"sot"`
+	}{world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
 	mux.HandleFunc("/guide/v1/catalog.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

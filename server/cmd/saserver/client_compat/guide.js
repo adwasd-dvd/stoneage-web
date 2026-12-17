@@ -44,11 +44,15 @@ export function gameGuideRows(doc) {
         south ? "quest:jot-" + r.line.toLowerCase() : "quest:sot-" + r.line + "-" + r.step, r.step ? [r.requiredStone] : []);
     }
   }
+  const aliases = new Map((doc.growthAliases ?? []).map(a => [a.pet, a]));
   for (const r of doc.growth ?? []) {
     const values = [r.referenceHpGrowth, r.referenceAttackGrowth, r.referenceDefenseGrowth, r.referenceSpeedGrowth];
     if (!r.pet || !values.every(v => Number.isFinite(v) && v > 0)) throw new Error("invalid growth");
+    const alias = aliases.get(r.pet);
+    const album = alias ? `图鉴第 ${alias.albumNumber} 号「${alias.albumName}」。` : "";
     add("宠物成长 · " + r.pet,
-      `参考体力 ${values[0]}，攻击 ${values[1]}，防御 ${values[2]}，敏捷 ${values[3]}。按宠名查表，个体成长可能不同。`, null);
+      `${album}参考体力 ${values[0]}，攻击 ${values[1]}，防御 ${values[2]}，敏捷 ${values[3]}。按宠名查表，个体成长可能不同。`, null);
+    if (alias) rows[rows.length - 1].albumName = alias.albumName;
   }
   return rows;
 }
@@ -59,7 +63,7 @@ export function filterGameGuide(rows, query) {
   if (compact.endsWith("成长") && !normalized.includes("#")) {
     const names = compact.slice(0, -2).split("和");
     if (names.length > 2) return [];
-    const pair = names.map(name => rows.find(r => r.title === "宠物成长 · " + name));
+    const pair = names.map(name => rows.find(r => r.title === "宠物成长 · " + name || r.albumName === name));
     if (pair.every(Boolean)) return [...new Set(pair)];
     if (names.length === 2) return [];
   }

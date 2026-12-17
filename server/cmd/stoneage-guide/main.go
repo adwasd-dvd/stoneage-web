@@ -15,9 +15,10 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "--catalog" {
 		if len(args) == 2 && args[1] == "growth" {
 			return json.NewEncoder(out).Encode(struct {
-				Schema  string                `json:"schema"`
-				Records []world.PetGrowthFact `json:"records"`
-			}{"stoneage.growth.v1", world.PetGrowthReferences()})
+				Schema        string                 `json:"schema"`
+				GrowthAliases []world.PetGrowthAlias `json:"growthAliases"`
+				Records       []world.PetGrowthFact  `json:"records"`
+			}{"stoneage.growth.v1", world.PetGrowthAliases(), world.PetGrowthReferences()})
 		}
 		if len(args) == 2 && args[1] == "katan" {
 			return json.NewEncoder(out).Encode(struct {

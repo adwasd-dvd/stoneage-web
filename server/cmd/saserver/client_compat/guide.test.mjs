@@ -96,3 +96,20 @@ test("compare growth by exact reference name, never arm a script or infer a loca
   assert.equal(filterGameGuide(rows, "乌力斯坦和未知成长").length, 0);
   assert.throws(() => gameGuideRows({ ...doc, growth: [{pet:"乌力乌力"}] }));
 });
+
+test("album names and printed references resolve to the same growth row", () => {
+  const rows = gameGuideRows(doc);
+  const older = gameGuideRows({ ...doc, growthAliases: undefined });
+  assert.equal(doc.growthAliases.length, 4);
+  for (const {pet, albumName, albumNumber} of doc.growthAliases) {
+    const [original] = filterGameGuide(rows, pet + "成长");
+    assert.ok(original.text.includes("图鉴第 " + albumNumber + " 号「" + albumName + "」"));
+    assert.deepEqual(filterGameGuide(rows, albumName + "成长"), [original]);
+    assert.deepEqual(filterGameGuide(rows, albumName + "和" + pet + "成长"), [original]);
+    assert.equal(filterGameGuide(older, pet + "成长").length, 1);
+    assert.equal(filterGameGuide(older, albumName + "成长").length, 0);
+  }
+  assert.equal(filterGameGuide(rows, "布依伦斯和拉可洛斯成长").length, 2);
+  assert.equal(filterGameGuide(rows, "风魔兽成长").length, 0);
+  assert.equal(filterGameGuide(rows, "#187").length, 0);
+});
