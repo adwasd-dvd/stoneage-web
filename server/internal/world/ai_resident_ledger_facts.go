@@ -345,6 +345,20 @@ func (old residentLedgerSupplyQuote) widerForumRange(current residentLedgerSuppl
 	return old.sameGuide(current)
 }
 
+// Bind even an empty history when this counter was in scope at dispatch.
+// Pre-start purchases on another floor do not consult local lessons.
+func (q *residentLedgerSupplyQuote) localFlight(floor int) bool {
+	return q.fact.TravelQuote.Source == "current-quote" && q.fact.Floor == floor && q.fact.Need == 1 && q.fact.Have == 0
+}
+
+func (q *residentLedgerSupplyQuote) checkoutLine(floor int) supplyLine {
+	line := q.remedy.supplyLine()
+	if q.run != nil || q.localFlight(floor) {
+		line.ledgerOrder = q
+	}
+	return line
+}
+
 func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offered residentLedgerSupplyQuote, best residentBid, state residentDecisionState) bool {
 	stats := &w.aiActors.workLedgerStats.Model
 	b := l.block(offered.fact.Work)
@@ -366,10 +380,7 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	r := current.remedy
 	if r.kind == remedyBuy {
 		var started bool
-		line := r.supplyLine()
-		if current.run != nil || current.fact.featherHistory != (featherHistory{}) {
-			line.ledgerOrder = &current
-		}
+		line := current.checkoutLine(e.floor)
 		started = w.holdResidentSupply(e, []supplyLine{line}, "台账规划 · 补给",
 			func(w *World, e *entity, line supplyLine, spent int) {
 				w.noteLedgerFlight(e, current, spent)
@@ -490,7 +501,17 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
-		if *travel != q.fact.TravelQuote || (q.fact.featherHistory != (featherHistory{}) && w.featherHistoryFor(e, line) != q.fact.featherHistory) {
+		if *travel != q.fact.TravelQuote {
+			return false
+		}
+		// An empty local history is also a snapshot. A trip from another
+		// floor could not see this counter's lessons when it was quoted.
+		if q.run == nil || q.originFloor == e.floor {
+			_, _, history := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
+			if history != q.fact.featherHistory {
+				return false
+			}
+		} else if q.fact.featherHistory != (featherHistory{}) {
 			return false
 		}
 	} else if q.fact.TravelQuote != (TravelFact{}) {
@@ -503,7 +524,7 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	// Pre-start shortages have no interrupted step. They can still cite a
 	// flight, so require the same live shortage and evidence at payment.
 	if q.run == nil {
-		return b.checkpoint == nil && q.attempt == nil && q.fact.featherHistory != (featherHistory{}) && q.fact.TravelQuote.Source == "current-quote"
+		return b.checkpoint == nil && q.attempt == nil && q.localFlight(e.floor)
 	}
 	// A village shop can be on another floor. At checkout the resident
 	// must be at the quoted shop, while the original return floor stays
