@@ -383,6 +383,9 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
 	if d.program != nil && d.program.ID == mmKelPractice {
+		if e.aiActor != nil {
+			return assistReasonUnavailable, "居民根据战力和补给自行选择练宠地点。"
+		}
 		if id, hint := w.marefiaJourney(e); id != mmKelPractice {
 			return assistReasonUnavailable, hint
 		}

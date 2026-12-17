@@ -95,6 +95,22 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return "", progress + sceneryAdvice(m.TempNo, m.Level, floor, next)
 	}
 	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 && e.floor != 5540 {
+		if e.floor == 31301 || e.floor == 40 {
+			d := w.importedAssistRoutes[flightStop]
+			if d.script != nil && d.script.IncludesFloor(e.floor) {
+				if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); ok {
+					return flightStop, progress + "继续走到奇努伊乘机点，单人确认登机。"
+				}
+			}
+		}
+		if e.floor == 10103 {
+			if e.party != nil || residentHasFreight(e) || w.automaticWarpBlocked(e) || noWarpFloors[e.floor] {
+				return "", progress + "先检查队伍、货物和传送限制，暂勿使用羽毛。"
+			}
+			if def := w.game.Items[13065]; w.hasItem(e, 13065) && def != nil && def.UseFunc == "ITEM_useWarp" && def.Argument == "0 5000 45 53" && def.Field != 1 {
+				return "", progress + "可手动使用福尔德单人羽毛（13065），到福村后继续前往乘机点。"
+			}
+		}
 		id, hint := flightHint(e)
 		return id, progress + hint
 	}
@@ -104,7 +120,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			continue
 		}
 		route := w.importedAssistRoutes[p.ID].script
-		if p.Floor != e.floor && (route == nil || !route.IncludesFloor(e.floor)) {
+		// A shared map alone does not establish that a route is reachable.
+		resumeAirport := p.ID == "s2-2716f66b1dc2" && e.floor == 5540 && route != nil && route.IncludesFloor(e.floor)
+		if p.Floor != e.floor && !resumeAirport {
 			continue
 		}
 		k := w.sceneryKnowledge(e, p.ID)

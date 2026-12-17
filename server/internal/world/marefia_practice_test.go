@@ -724,6 +724,9 @@ func testFirstPractice(t *testing.T, walk bool) {
 		w.healPets(e)
 		e.char.HP = w.stats(e).MaxHP
 		w.Rules.EncounterRate = 0
+		if step, hint := w.marefiaJourney(e); step != mmKatanFromCamp {
+			t.Error("camp start", step, hint)
+		}
 		if k := w.sceneryKnowledge(e, mmKatanFromCamp); k == nil || k.Phase != "travel" {
 			t.Error("missing Katan advice")
 		}
@@ -1049,13 +1052,27 @@ func testFirstPractice(t *testing.T, walk bool) {
 	if t.Failed() {
 		return
 	}
-	// Stage the transfer to Ford and enough cash for one ticket.
+	// Supply a solo feather and fare. The player explicitly uses the item.
+	var feather int
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
 		w.healPets(e)
 		e.char.Gold = 1500
-		w.placeOnFloor(e, 5000, 47, 29, 0)
+		feather = w.addItem(e.inv, w.newItem(g.Items[13065]))
+		if step, hint := w.marefiaJourney(e); feather < 0 || step != "" || !strings.Contains(hint, "13065") {
+			t.Error("feather", feather, step, hint)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.ItemUse(id, feather, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 5000 || e.x != 45 || e.y != 53 || w.hasItem(e, 13065) {
+			t.Error("Ford landing", e.floor, e.x, e.y)
+		}
 	})
 	runStep := func(want string, stopAt int) {
 		t.Helper()
@@ -1096,6 +1113,10 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.FailNow()
 		}
 	}
+	runStep(flightStop, 31301)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	runStep(flightStop, 40)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 	runStep(flightStop, 0)
 	var plane *entity
 	w.Do(func() {
