@@ -245,9 +245,22 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if !w.Flush(8 * time.Second) {
 					t.Fatal("interrupted flush")
 				}
-				e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+				w.startAIResident(profile)
+				e = profile.entity
+				if e == nil {
+					t.Fatal("wake missing")
+				}
 				if r.katanTalk.pet != nil || !w.resumeKatanTalk(e) || r.katanTalk.crowded != 1 {
 					t.Fatal("roster wake lost pending Katan talk", e.floor, e.x, e.y)
+				}
+				w.RecordAIHistory = true
+				for range katanCrowdLimit - 2 {
+					if !w.resumeKatanTalk(e) {
+						t.Fatal("stopped before crowd limit")
+					}
+				}
+				if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) || len(profile.history) == 0 || profile.history[len(profile.history)-1].Kind != "卡坦解限未完成" {
+					t.Fatal("crowd timeout unrecorded")
 				}
 				w.removeAIActor(profile)
 				if !w.Flush(8 * time.Second) {

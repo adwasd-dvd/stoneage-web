@@ -138,7 +138,11 @@ func (w *World) resumeKatanTalk(e *entity) bool {
 		return false
 	}
 	program := w.importedAssistRoutes[mmKatanFromCamp].program
-	_, raised, retry := w.trySceneryTalk(e, program, &r.katanTalk)
+	detail, raised, retry := w.trySceneryTalk(e, program, &r.katanTalk)
+	if !retry && !raised && (r.katanTalk.tries == 6 || r.katanTalk.crowded == katanCrowdLimit) {
+		w.recordAIProfile(e.aiActor, "卡坦解限未完成", detail)
+		w.saveAIActor(e)
+	}
 	if raised {
 		w.saveAIActor(e)
 	}
