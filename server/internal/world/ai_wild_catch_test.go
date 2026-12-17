@@ -19,6 +19,7 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		}
 		w.EnableAIResidentExpeditions()
 		a := w.aiActors.profiles[aiCompanionProfiles]
+		seedWildCatchStarters(w, a)
 		e := w.placeAIActor(a, fishingOutskirts, 118, 663)
 		if e == nil {
 			t.Error("could not place resident")
@@ -298,4 +299,23 @@ func TestOrdinaryWildCatch(t *testing.T) {
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("wild catch recovered %d world panics", n)
 	}
+}
+
+// StarterPetBag uses its own random source. Re-roll only the initial
+// roster before placement, keeping the native templates, slots and loyalty.
+func seedWildCatchStarters(w *World, a *aiActorProfile) {
+	bag := parsePets(a.char.Pets)
+	bd := w.game.Battle
+	rnd := rand.New(rand.NewPCG(1, 1))
+	for i, p := range bag.Pets {
+		if p == nil {
+			continue
+		}
+		enemy := bd.Enemies[p.EnemyID]
+		spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: p.Level}
+		pet := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(i), bd.Skills, rnd), p.Owner)
+		pet.VariableAI = p.VariableAI
+		bag.Pets[i] = pet
+	}
+	a.char.Pets = bag.String()
 }
