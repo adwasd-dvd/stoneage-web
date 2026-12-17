@@ -2285,9 +2285,39 @@ func TestResidentDecisionSeparatesPersonalPayout(t *testing.T) {
 		if opt.GainPerHour != 35 || opt.XPPerHour != 90 || w.residentExpectedXP(opt) != 90 {
 			t.Fatalf("payout leaked into ranking: %+v", opt)
 		}
+		e.char.Exp = 0
+		r := e.aiActor.resident
+		a := &residentDecisionActive{kind: kind, at: *now, measureAt: now.Add(residentDecisionOutcomeAfter), level: e.char.Level, trans: e.char.Trans, pace: pace}
+		r.decision.active = a
+		a.observePractice(42, *now, now.Add(3*time.Minute), &residentPracticeBase{Pace: pace, Score: 5, XPPerMinute: 10})
+		e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) * 9 / 10
+		*now = a.measureAt
+		w.settleResidentDecision(e, *now, false)
+		if w.aiActors.decisions.OutlierOutcomes != 1 || w.trainingReturnFor(kind).count != 3 || w.trainingReturnFor(kind).xpPerHour != 90 {
+			t.Fatal("actual outlier changed verified training evidence")
+		}
 		w.residentPace = &residentPacing{hostLimit: pace + 1}
 		if w.trainingReturnFor(kind).count != 0 {
 			t.Fatal("mixed idle speeds")
+		}
+	})
+}
+
+func TestResidentDecisionPendingPaceChange(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "off")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		r := e.aiActor.resident
+		runs := map[string]int{}
+		pace := w.residentIdleSpeed(*now)
+		for _, replied := range []bool{true, false} {
+			opts := testOptions(100, 95, runs)
+			r.decision.pending = &residentDecisionPending{pace: pace, started: now.Add(-residentDecisionModelTimeout), options: opts, diag: testDiagnosis(), asked: true, replied: replied}
+			w.residentPace = &residentPacing{hostLimit: pace + 1}
+			if w.continueResidentDecision(e, &r.waitCap, *now) || r.decision.pending != nil || len(runs) != 0 {
+				t.Fatal("ran old pace choice after speed changed")
+			}
 		}
 	})
 }
