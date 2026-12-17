@@ -616,6 +616,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			if w.residentLedgerPlanBidAllowed(e, bid, ranking[0], state) {
 				q.options = append(q.options, residentLedgerBid(bid).option())
 				input.ScoredOptions[n] = bid
+				input.LedgerPlanFacts.compareQuestWindow(bid)
 				n++
 			}
 		}

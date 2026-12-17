@@ -23,6 +23,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	questSeconds    int    // World-only estimate for the selected native quest.
 	airportLeg      string // Live departure only.
 	practiceFeather *Item  // Only the carried ticket selected by this live bid.
 	trainee         *Pet   // Live MM bid only. Re-evaluate after reload or pet replacement.
@@ -379,6 +380,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		{"explore", exploreReason, exploreRate},
 	}
 	bestQuest := residentChoice{goal: "quest"}
+	var timedID string
+	var timedChoice residentChoice
+	var timedSeconds int
 	bestQuestID := ""
 	blessing := w.residentPetBlessing(e)
 	if blessing != nil {
@@ -401,18 +405,19 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 			}
 			var bid residentChoice
+			var seconds int
 			if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
 				if _, blocked := w.residentActivityStartCheck(e, plan, step); blocked != nil && (blocked.Kind != shortfallGold || !w.canBidToEarn(e)) {
 					continue // the route ahead has a gap nothing fills (#660)
 				}
-				bid = w.residentQuestOpportunity(e, plan, step, state)
+				bid, seconds = w.timedQuestOpportunity(e, plan, step, state)
 				// A just-completed transfer may keep its chosen commission
 				// within the same half-point margin as scored advice.
 				if plan.ID == shellFlowerPlan && bid.value > 0 && e.floor == 2000 && w.northFlowerReady(e) && w.hasItem(e, 13061) && residentSelectedBid(r.intent).Quest == flowerDeparture {
 					bid.value += 0.5
 				}
 			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
-				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
+				bid, seconds = w.timedQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
 				}}, state)
 				bid.value -= .2 + min(.6, .6*float64(quote.cost)/float64(max(1, state.Spendable)))
@@ -420,6 +425,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			}
 			if bid.value > bestQuest.value {
 				bestQuestID, bestQuest = plan.ID, bid
+				timedID, timedChoice, timedSeconds = plan.ID, bid, seconds
 			}
 		}
 	}
@@ -833,6 +839,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "quest" {
 			bid.Quest = bestQuestID
+			// A later specialist bid can replace the scored quest.
+			if bestQuestID == timedID && choice == timedChoice {
+				bid.questSeconds = timedSeconds
+			}
 			if bestQuestID == petBlessingQuest {
 				bid.blessing = blessing
 			}

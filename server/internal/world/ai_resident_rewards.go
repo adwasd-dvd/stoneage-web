@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"sa/server/internal/activities"
@@ -84,10 +85,16 @@ func (w *World) residentRewardGearValue(e *entity, def *data.ItemDef, state resi
 }
 
 func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) residentChoice {
+	bid, _ := w.timedQuestOpportunity(e, plan, step, state)
+	return bid
+}
+
+// Return the scoring estimate directly so the planner never parses localized text.
+func (w *World) timedQuestOpportunity(e *entity, plan activities.Plan, step activities.Step, state residentDecisionState) (residentChoice, int) {
 	// Dream Light is a handoff. Until the delivery route is available,
 	// picking it up alone must not attract residents or score travel.
 	if plan.ID == "dream-light" {
-		return residentChoice{}
+		return residentChoice{}, 0
 	}
 	reward := plan.Reward
 	rewardTemp := 0
@@ -211,7 +218,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		reasons = append(reasons, "自备乌鲁力和加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
 	return residentChoice{"quest", fmt.Sprintf("%s · %s · 预计还需 %.1f 分钟", plan.Title, strings.Join(reasons, "，"), minutes),
-		max(0, min(6, value/minutes))}
+		max(0, min(6, value/minutes))}, int(math.Round(minutes * 60))
 }
 
 // A selected native exchange identifies its reward by template. An imported
