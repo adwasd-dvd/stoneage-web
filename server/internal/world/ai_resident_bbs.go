@@ -492,21 +492,39 @@ func roundTenth(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
 func (w *World) residentBBSLineBusy(now time.Time) bool {
 	count := 0
 	for _, post := range w.aiActors.bbs.posts {
-		if now.Sub(time.Unix(post.Created, 0)) < time.Hour {
+		if age := now.Sub(time.Unix(post.Created, 0)); age >= 0 && age < time.Hour {
 			count++
 		}
 	}
 	return count >= residentBBSLineHourly
 }
 
+// trainingReport checks the shared evidence before ranking, deduplication
+// or credit. Reload sorts by ID and publication appends in ID order. A
+// duplicate ID cannot safely identify which author should receive a receipt.
+func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
+	posts := bbs.posts
+	p := posts[i]
+	x := p.Training
+	if p.Board != residentBBSBoardTrain || x == nil || p.Event != nil || p.Experience != nil ||
+		p.ID <= 0 || p.Author == "" || p.Created <= 0 || p.Created > now.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh ||
+		x.LevelMin < 1 || x.LevelMin > x.LevelMax || x.Party < 1 || x.Pace <= 0 || x.BaseXPPerMinute <= 0 ||
+		i > 0 && posts[i-1].ID == p.ID || i+1 < len(posts) && posts[i+1].ID == p.ID {
+		return nil
+	}
+	return p
+}
+
 // residentBBSDuplicate reports whether a recent post already covers this
 // spot, party size and level band.
 func (w *World) residentBBSDuplicate(author string, intel *ResidentBBSTraining, now time.Time) bool {
-	for _, post := range w.aiActors.bbs.posts {
-		old := post.Training
-		if old == nil || old.BaseXPPerMinute <= 0 || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
+	bbs := w.aiActors.bbs
+	for i := range bbs.posts {
+		post := bbs.trainingReport(i, now)
+		if post == nil || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
 			continue
 		}
+		old := post.Training
 		if old.Floor == intel.Floor && old.Area == intel.Area && old.Party == intel.Party &&
 			old.LevelMin-2 <= intel.LevelMax && intel.LevelMin <= old.LevelMax+2 {
 			return true
@@ -526,16 +544,18 @@ func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPos
 	if !w.residentBBSEnabled() || e.aiActor == nil {
 		return nil
 	}
-	party := 1
-	if e.isLeader() {
-		party = len(w.battleMembers(e))
-	}
+	party := w.residentBBSPartySize(e)
 	now, level := w.now(), e.char.Level
 	pace := w.residentIdleSpeed(now)
 	var out []*ResidentBBSPost
-	for _, post := range w.aiActors.bbs.posts {
+	bbs := w.aiActors.bbs
+	for i := range bbs.posts {
+		post := bbs.trainingReport(i, now)
+		if post == nil {
+			continue
+		}
 		t := post.Training
-		if t == nil || t.Pace <= 0 || t.Pace != pace || t.BaseXPPerMinute <= 0 || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
+		if t.Pace != pace || t.Floor != floor || post.Author == e.aiActor.key ||
 			level < t.LevelMin-2 || level > t.LevelMax+2 || t.Party != party ||
 			post.Failed >= 2 && post.Failed > post.Succeeded {
 			continue
@@ -586,8 +606,16 @@ func residentBBSResult(post *ResidentBBSTraining, window residentBBSWindow) stri
 // reader counts once per post, also after its detail row rolled off or a
 // reload; a later result replaces its earlier one in the totals.
 func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSWindow) bool {
-	post := w.residentBBSPost(id)
-	if post == nil || post.Training == nil || e.aiActor == nil || post.Author == e.aiActor.key {
+	if !w.residentBBSEnabled() || e.aiActor == nil {
+		return false
+	}
+	bbs := w.aiActors.bbs
+	i, ok := slices.BinarySearchFunc(bbs.posts, id, func(p *ResidentBBSPost, id int) int { return cmp.Compare(p.ID, id) })
+	if !ok {
+		return false
+	}
+	post := bbs.trainingReport(i, w.now())
+	if post == nil || post.Author == e.aiActor.key {
 		return false
 	}
 	// Conditions can change after selection. A mixed or unknown pace
