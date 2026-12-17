@@ -13,7 +13,7 @@ func TestResidentPetBlessing(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		enemy, trans int
-	}{{"first", 1479, 0}, {"second", 2547, 1}, {"second-material-first", 2547, 0}, {"reload-gate", 1479, 0}} {
+	}{{"first", 1479, 0}, {"second", 2547, 1}, {"second-material-first", 2547, 0}, {"reload-gate", 1479, 0}, {"wake-gate", 2547, 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
@@ -132,7 +132,7 @@ func TestResidentPetBlessing(t *testing.T) {
 					m.TempNo = old
 				}
 				p.resident.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: "dark-cave-upper"}}}
-				crossed := false
+				crossed, woke := false, false
 				for range 80 {
 					if e.eventNow(71) {
 						break
@@ -140,6 +140,16 @@ func TestResidentPetBlessing(t *testing.T) {
 					e.stepTokens = StepBurst
 					w.stepAIActors(now, true, false, false)
 					crossed = crossed || e.floor == spiritKingFloor && e.x == 32 && e.y == 47
+					if crossed && tc.name == "wake-gate" && !woke {
+						w.removeAIActor(p)
+						e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+						if e == nil || e.pets.Pets[2] == target || p.resident.intent.Goal != "" || now.Before(p.resident.nextIntent) {
+							t.Error("stale intent on wake")
+							return
+						}
+						target = e.pets.Pets[2]
+						woke = true
+					}
 					if crossed && tc.name == "reload-gate" {
 						w.removeAIActor(p)
 						return

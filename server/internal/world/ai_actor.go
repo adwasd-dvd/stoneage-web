@@ -742,7 +742,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		inv: parseInventory(c.Items), pets: w.loginPets(c.Pets), magic: parseMagic(c.Magic),
 		addExp: parseAddExp(c.AddExp), book: parseAddressBook(c.AddressBook), fs: fsTell | fsTrade,
 		stepTokens: StepBurst}
-	if p.resident != nil {
+	if r := p.resident; r != nil {
+		// Roster wake-up reuses the profile but loginPets replaced both pets.
+		if residentSelectedBid(r.intent).Quest == petBlessingQuest {
+			r.intent, r.nextIntent = residentIntent{}, time.Time{}
+		}
 		e.fs |= fsCard
 	}
 	for _, pet := range e.pets.Pets {
