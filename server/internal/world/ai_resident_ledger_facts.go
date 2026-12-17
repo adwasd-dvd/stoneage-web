@@ -21,9 +21,10 @@ type residentLedgerPlanningFacts struct {
 }
 
 type residentLedgerGoldFact struct {
-	Work   string `json:"work"`
-	Need   int    `json:"need"`
-	Forage bool   `json:"forageAvailable"`
+	Work      string `json:"work"`
+	Need      int    `json:"need"`
+	Shortfall int    `json:"shortfall"`
+	Forage    bool   `json:"forageAvailable"`
 }
 
 type residentLedgerScriptFact struct {
@@ -276,8 +277,8 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 			continue
 		}
 		scripts = append(scripts, b.Bid.Script)
-		if b.Reason == residentBlockGold && b.NeedGold > e.char.Gold {
-			facts.GoldGaps = append(facts.GoldGaps, residentLedgerGoldFact{Work: b.Key, Need: b.NeedGold, Forage: slices.ContainsFunc(ranking[:], func(b residentBid) bool {
+		if target, gap := b.goldGap(e.char.Gold); gap > 0 {
+			facts.GoldGaps = append(facts.GoldGaps, residentLedgerGoldFact{Work: b.Key, Need: target, Shortfall: gap, Forage: slices.ContainsFunc(ranking[:], func(b residentBid) bool {
 				return b.Goal == "forage" && w.residentLedgerPlanBidAllowed(e, b, ranking[0], state)
 			})})
 		}

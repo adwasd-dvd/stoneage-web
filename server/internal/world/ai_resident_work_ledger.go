@@ -1762,7 +1762,7 @@ func (w *World) residentWorkLedgerBrief(e *entity) *residentWorkLedgerBrief {
 		top := l.Stack[len(l.Stack)-1]
 		b.Interrupted = top.Title + "（因" + top.Kind + "暂停）"
 	}
-	b.Blocked = w.residentWorkBlockBriefs(l)
+	b.Blocked = w.residentWorkBlockBriefs(l, e.char.Gold)
 	return b
 }
 

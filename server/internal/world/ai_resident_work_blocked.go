@@ -986,13 +986,24 @@ func (w *World) noteResidentWorkSkip(e *entity, p *activities.Script, s *scriptS
 // Model view.
 
 type residentWorkBlockBrief struct {
-	Title   string `json:"title"`
-	Reason  string `json:"reason"`
-	RetryIn int    `json:"retryInMinutes"`
-	Filling string `json:"filling,omitempty"`
+	Title         string `json:"title"`
+	Reason        string `json:"reason"`
+	RetryIn       int    `json:"retryInMinutes"`
+	Filling       string `json:"filling,omitempty"`
+	GoldTarget    int    `json:"goldTarget,omitempty"`
+	GoldShortfall int    `json:"goldShortfall,omitempty"`
 }
 
-func (w *World) residentWorkBlockBriefs(l *residentWorkLedger) []residentWorkBlockBrief {
+// NeedGold is the target balance used by residentWorkGapClosed. Do not
+// subtract the spending reserve again. Zero target means no known price.
+func (b *residentWorkBlock) goldGap(balance int) (target, shortfall int) {
+	if b.Reason != residentBlockGold || b.NeedGold <= 0 {
+		return 0, 0
+	}
+	return b.NeedGold, max(0, b.NeedGold-balance)
+}
+
+func (w *World) residentWorkBlockBriefs(l *residentWorkLedger, balance int) []residentWorkBlockBrief {
 	now := w.now()
 	var out []residentWorkBlockBrief
 	for i := range l.Blocked {
@@ -1002,6 +1013,10 @@ func (w *World) residentWorkBlockBriefs(l *residentWorkLedger) []residentWorkBlo
 		}
 		brief := residentWorkBlockBrief{Title: b.Title, Reason: residentBlockReasonNames[b.Reason],
 			RetryIn: int((b.RetryAfter.Sub(now) + time.Minute - 1) / time.Minute)}
+		brief.GoldTarget, brief.GoldShortfall = b.goldGap(balance)
+		if brief.GoldTarget > 0 && brief.GoldShortfall == 0 {
+			continue
+		}
 		if b.filling(now) {
 			brief.Filling = b.Filler.Bid.Reason
 		}

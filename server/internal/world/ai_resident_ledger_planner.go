@@ -561,6 +561,9 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		if !b.blocked(now) {
 			continue
 		}
+		if target, gap := b.goldGap(e.char.Gold); target > 0 && gap == 0 {
+			continue
+		}
 		item := ""
 		if b.NeedCount > 0 {
 			item = b.NeedItem.Label()
