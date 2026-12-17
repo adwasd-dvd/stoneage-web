@@ -583,16 +583,21 @@ func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall,
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
 	task.gap = &s
 	task.gapView = gapView{gaps: []proto.AssistGap{gaps[0].view(w)}}
-	if e.aiActor == nil && task.plan.ID == "ruri-cave" && s.Item.Name == "feather:3400" {
-		id, _ := task.identity()
-		if note := w.ruriTravelSpaceAdvice(e, id); note != "" {
-			task.gapView.gaps[0].Remedy += "。" + note
-		}
-	}
+	task.gapView.gaps[0].Remedy = w.taskItemRemedy(e, task, s, gaps[0].remedy)
 	if order != nil {
 		task.gapView.fillItems, task.gapView.fillGold, task.gapView.fillOrder = supplyConfirmItems(order), supplyOrderTotal(order), w.fillOrderText(order)
 	}
 	task.detail = detail + "。" + gaps[0].remedy
+}
+
+func (w *World) taskItemRemedy(e *entity, task *playerAssistTask, s scriptShortfall, remedy string) string {
+	if e.aiActor == nil && task.plan.ID == "ruri-cave" && s.Item.Name == "feather:3400" {
+		id, _ := task.identity()
+		if note := w.ruriTravelSpaceAdvice(e, id); note != "" {
+			return remedy + "。" + note
+		}
+	}
+	return remedy
 }
 
 type gapView struct {
