@@ -405,7 +405,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 	starter, investment := -1, -1
 	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
-		active := pet != nil && pet == e.aiActor.resident.practicePet && e.floor == fishingOutskirts
+		active := pet != nil && pet == e.aiActor.resident.practicePet && (e.floor == fishingOutskirts || e.floor == 10103 && pet.LimitLevel == 25)
 		// Start with a healthy baby. Keep an ongoing supervised session
 		// through ordinary chip damage, with recovery between fights.
 		minHP := 75
@@ -456,6 +456,9 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
+	if m.LimitLevel == 25 {
+		return "带玛蕾菲雅练到 25 级，准备去米兰达机场看风景"
+	}
 	if m.LimitLevel == 20 {
 		return "带玛蕾菲雅练到 20 级，准备去柯尔克看风景"
 	}
@@ -476,6 +479,10 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 	switch pet.LimitLevel {
 	case 10:
 		if pet.Level < 1 {
+			return false
+		}
+	case 25:
+		if !kelPracticeStage(e, pet) {
 			return false
 		}
 	case 15, 20:
@@ -672,7 +679,8 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
-	if (e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
+	kel := e.floor == 1200 || e.floor == 10103
+	if (!kel && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
 		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
@@ -700,6 +708,13 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 	hp, _ := w.maxHPMP(e)
 	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
 		return -1
+	}
+	if kel {
+		pet := e.pets.Pets[slot]
+		if pet.LimitLevel != 25 || !w.residentMarefiaTrainee(e, pet) || !w.kelPracticeReady(e, slot) {
+			return -1
+		}
+		return slot
 	}
 	circuit = w.practiceCircuit(e, e.pets.Pets[slot])
 	if (e.floor == 1000 || e.floor == fishingVillage) && e.floor != circuit.villageFloor {
@@ -763,6 +778,15 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	e.aiActor.goal = label
 	markResidentActivity(e, activityPetPractice)
 	circuit, side := w.practiceCircuit(e, pet), r.doorOffset
+	if trainee != nil && pet.LimitLevel == 25 {
+		if e.floor == 1200 {
+			w.walkAIResident(e, kelPracticeExit)
+			return true
+		}
+		w.beginResidentPractice(e, slot)
+		w.walkResidentPracticeArea(e, kelPracticeAnchor, 81)
+		return true
+	}
 	switch e.floor {
 	case circuit.homeFloor:
 		w.walkAIResident(e, circuit.leaveHome[side])
@@ -787,19 +811,24 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 			w.walkAIResident(e, anchor)
 			return true
 		}
-		if r.practicePet != pet || e.pets.Battle != slot {
-			if e.pets.Battle != slot {
-				r.previousBattlePet = w.petAt(e, e.pets.Battle)
-			}
-			r.practicePet, e.pets.Battle = pet, slot
-			w.petsChanged(e)
-		}
+		w.beginResidentPractice(e, slot)
 		if pet.TempNo >= 901 && pet.TempNo <= 904 && w.useResidentYearBeastExperienceBean(e) {
 			return true
 		}
 		w.walkResidentPracticeArea(e, anchor, area.Index)
 	}
 	return true
+}
+
+func (w *World) beginResidentPractice(e *entity, slot int) {
+	r, pet := e.aiActor.resident, e.pets.Pets[slot]
+	if r.practicePet != pet || e.pets.Battle != slot {
+		if e.pets.Battle != slot {
+			r.previousBattlePet = w.petAt(e, e.pets.Battle)
+		}
+		r.practicePet, e.pets.Battle = pet, slot
+		w.petsChanged(e)
+	}
 }
 
 const noviceExperienceBean = 26143 // 新手豆

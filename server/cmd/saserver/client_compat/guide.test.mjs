@@ -130,6 +130,10 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
   const find = q => filterGameGuide(rows, q);
   assert.equal(gameGuideRows({ ...doc, marefia: undefined }).length, rows.length - doc.marefia.length);
   assert.deepEqual(find("一代 MM 15级").map(r => r.marefia.floor), [1400]);
+  if (doc.marefia.some(r => r.generation === 1 && r.level === 20)) {
+    assert.match(find("一代MM20")[0].text, /49,26.*10103.*43,43.*25 级/);
+    assert.ok(find("二代MM20").every(r => !r.text.includes("10103")));
+  }
   const first = find("一代MM15")[0];
   assert.match(first.text, /13061.*2609.*愿藏桥.*365,440/);
   assert.equal(doc.travel.find(t => t.itemId === first.marefia.practice.soloItem).destination, 1000);
