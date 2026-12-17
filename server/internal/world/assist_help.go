@@ -605,6 +605,9 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				} else if q.plan.PathReachableNow {
 					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
 				}
+				if k := q.plan.QuestKnowledge; task.mail != 0 && k != nil {
+					detail = k.summary() + " " + detail
+				}
 			case assistReasonNPC:
 				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
 				if k := q.plan.QuestKnowledge; k != nil {

@@ -31,6 +31,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if name == "goaya-mail" {
+		return w.mailKnowledge(e)
+	}
 	if darkKnowledgeID(name) {
 		return w.darkKnowledgeFor(e)
 	}
@@ -213,4 +216,30 @@ func (k questKnowledge) summary() string {
 		return fmt.Sprintf("%s前需 %d 格背包空位，当前 %d 格，还差 %d 格。", k.Next, k.NeedFree, k.FreeBag, k.NeedFree-k.FreeBag)
 	}
 	return k.Next + "。"
+}
+
+// mailStage only returns engine-authored text. Never forward a dialogue
+// result or the free-form detail attached to a paused task.
+func (w *World) mailKnowledge(e *entity) *questKnowledge {
+	k := &questKnowledge{Quest: "哥亚山送信", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed"}
+	p, reason := w.mailStage(e)
+	if reason != "" {
+		k.Next = reason
+		if e.eventDone(8) {
+			k.Phase = "done"
+		}
+		return k
+	}
+	if !w.mailReady() {
+		k.Next = "哥亚山楼梯或送信对话已变化，请核对路线"
+		return k
+	}
+	step := mailStages[p]
+	k.Phase, k.Next, k.NeedFree = step.phase, step.next, step.free
+	if n := w.mailPickup(e); n > 0 {
+		k.NeedFree += n
+		k.Next = fmt.Sprintf("先到卡鲁它那村（71,97）找玛丽娜丝的商人免费领取 %d 枚贝壳，再%s", n, step.next)
+	}
+	k.Next += "，保留贝壳"
+	return k
 }

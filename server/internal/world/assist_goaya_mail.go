@@ -113,7 +113,7 @@ func (w *World) mailPickup(e *entity) int {
 	return 1
 }
 
-func (w *World) mailProgress(e *entity) (mailPhase, string) {
+func (w *World) mailStage(e *entity) (mailPhase, string) {
 	switch {
 	case e.eventDone(8):
 		return 0, "回信已经交付"
@@ -162,7 +162,28 @@ func (w *World) mailProgress(e *entity) (mailPhase, string) {
 	if phase == 0 {
 		return 0, "请核对两封信、月光花和任务进度"
 	}
-	need := [...]int{0, 2, 1, 0, 1, 1}[phase]
+	return phase, ""
+}
+
+// Both the runner and the guide use the same event and item checks, even
+// when the next exchange is blocked by the number of free slots.
+var mailStages = [...]struct {
+	phase, next string
+	free        int
+}{
+	mailStart:   {"accept", "一层向乌力斯凯领信", 2},
+	mailFlower:  {"flower", "四层取月光花", 1},
+	mailDeliver: {"deliver", "六层向乌力美交花和信", 0},
+	mailReply:   {"reply", "再次与乌力美交谈取回信", 1},
+	mailReturn:  {"return", "回一层交回信领取红玉的手环", 1},
+}
+
+func (w *World) mailProgress(e *entity) (mailPhase, string) {
+	phase, reason := w.mailStage(e)
+	if reason != "" {
+		return 0, reason
+	}
+	need := mailStages[phase].free
 	if n := w.mailPickup(e); n > 0 && w.freeBagSlots(e) < need+n {
 		return 0, fmt.Sprintf("请留 %d 格背包（含商人免费发放的 %d 枚贝壳）", need+n, n)
 	}
@@ -255,7 +276,7 @@ func (w *World) stepGoayaMail(e *entity, t *playerAssistTask) {
 		w.walkPlayerAssistRoute(e, t, r, aiWaypoint{x: r.At[0], y: r.At[1], exitFloor: r.To})
 		return
 	}
-	t.sendStatus(e, "running", [...]string{"", "一层领信", "四层取月光花", "六层交花和信", "再次与乌力美交谈取回信", "回一层交回信"}[p], false)
+	t.sendStatus(e, "running", mailStages[p].next, false)
 	i := [...]int{0, 0, 1, 2, 2, 0}[p]
 	s := mailStops[i]
 	if e.floor != s.floor {
