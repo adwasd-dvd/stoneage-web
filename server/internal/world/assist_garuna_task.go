@@ -12,6 +12,7 @@ import (
 const (
 	garunaBon        = playerQuestPrefix + "garuna-bon"
 	garunaParu       = playerQuestPrefix + "garuna-paru"
+	garunaFeather    = 13065
 	garunaOrePrice   = 3000
 	garunaShellPrice = 1200
 )
@@ -30,6 +31,7 @@ const (
 )
 
 type oreTrip struct {
+	fromKui bool
 	stage   garunaStage
 	npc     int // giiru/event/garunaev number
 	event   int
@@ -91,8 +93,11 @@ func (w *World) oreNPC(i int) *entity {
 	return found
 }
 
+func (w *World) garunaFlightSlot(e *entity) (int, string) {
+	return w.singleQuestFlightSlot(e, garunaFeather, 5000, "0 5000 45 53", "福尔德", "，或自行前往福村")
+}
 func oreArea(f int) bool {
-	return f == 5000 || f == 300 || f >= 31001 && f <= 31003 || f >= 31101 && f <= 31103 || f >= 31201 && f <= 31205
+	return f == 30600 || f == 5000 || f == 300 || f >= 31001 && f <= 31003 || f >= 31101 && f <= 31103 || f >= 31201 && f <= 31205
 }
 
 // The introduction and the letter use independent event pairs. The two
@@ -138,6 +143,16 @@ func (w *World) oreProgress(e *entity, id string) (oreTrip, string) {
 		}
 	}
 	hasEarned, hasOther := w.hasItem(e, earned), w.hasItem(e, missing)
+	// The original collection flies back from Kui only after returning the mirror.
+	if e.floor == 30600 {
+		if !e.eventDone(54) || met || e.eventNow(intro) || hasEarned && hasOther {
+			return r, "请先还镜领宠，已有矿区进度请从福村继续"
+		}
+		if _, why := w.garunaFlightSlot(e); why != "" {
+			return r, why
+		}
+		r.fromKui = true
+	}
 	// Both partners also accept a direct hand-in without either clan event.
 	if hasEarned && hasOther && shell && !e.eventNow(intro) && !e.eventNow(mail) {
 		if w.freeBagSlots(e) < 1 {
@@ -216,6 +231,11 @@ func (w *World) oreEntry(e *entity, id string) (proto.AssistScript, oreTrip) {
 		Purpose: "31 级起单人从福村出发，送信并带回回信。合成卡鲁娜矿石，保留贝壳。", Steps: []string{"领取贝壳，去矿坑五层见面", "向所选族长接信，送给另一位族长并带回回信", "缺另一块矿石时购买，返回矿坑合成"}}
 	if why != "" {
 		return a, r
+	}
+	if r.fromKui {
+		a.MaterialIDs = []int{garunaFeather}
+		a.Materials = []string{"福尔德村单人羽毛 1 张"}
+		a.Steps = append([]string{"从库伊家飞回福尔德村"}, a.Steps...)
 	}
 	for _, item := range []int{letter, reply, 2503, 2504} {
 		if item == letter && r.stage > oreSend || item == reply && r.stage > oreReply {
@@ -318,6 +338,21 @@ func (w *World) stepOre(e *entity, t *playerAssistTask) {
 	}
 	if r != *t.ore || r.budget != t.goldRemaining {
 		stop("委托或费用发生变化，请重新确认")
+		return
+	}
+	if r.fromKui {
+		slot, why := w.garunaFlightSlot(e)
+		if why != "" {
+			stop(why)
+			return
+		}
+		w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+		if e.floor != 5000 {
+			stop("未到达福尔德村，请核对飞行条件")
+			return
+		}
+		t.ore.fromKui = false
+		t.start.ConfirmItems = slices.DeleteFunc(slices.Clone(t.start.ConfirmItems), func(id int) bool { return id == garunaFeather })
 		return
 	}
 	s := oreNPCs[r.npc]

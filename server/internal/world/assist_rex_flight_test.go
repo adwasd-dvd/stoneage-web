@@ -8,10 +8,15 @@ import (
 	"time"
 )
 
-func TestRexFromGaruna(t *testing.T) {
+func TestRexFromGaruna(t *testing.T)       { replayGarunaRex(t, false) }
+func TestGarunaAfterAntelope(t *testing.T) { replayGarunaRex(t, true) }
+func replayGarunaRex(t *testing.T, fromKui bool) {
 	for _, ai := range []bool{false, true} {
 		t.Run(fmt.Sprint(ai), func(t *testing.T) {
 			w, db, g := setup(t)
+			if fromKui {
+				gemLibrary(t, w)
+			}
 			c := newChar(t, db, "ore-mine", 5000, 45, 53)
 			id := int(c.ID)
 			cl := &fakeClient{}
@@ -27,22 +32,48 @@ func TestRexFromGaruna(t *testing.T) {
 					}
 					w.EnableAIResidentExpeditions()
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5000, 45, 53)
-					pet := w.petAt(e, e.pets.Battle)
-					for pet.Level < 90 {
-						if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
-							t.Error("pet")
-							return
-						}
-					}
-					pet.HP = w.petMaxHP(pet)
 				}
-				w.Rules.EncounterRate = 0
-				e.char.Level, e.char.Gold = 95, 50000
-				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
-				e.char.HP, e.char.MP = w.maxHPMP(e)
-				rexSupplies(w, e)
-				w.addItem(e.inv, w.newItem(g.Items[rexFeather]))
+				if fromKui {
+					equipGemTraveller(t, w, e)
+					removeAntelopeFeather(e)
+					for _, ticket := range []int{13065, 13065, 13065, 13067, 13067} {
+						w.addItem(e.inv, w.newItem(g.Items[ticket]))
+					}
+					if !antelopeStart(t, w, e) {
+						return
+					}
+					runGemTest(t, w, e, 0)
+					if t.Failed() {
+						return
+					}
+					if e.floor != 30600 || !e.eventDone(54) || !w.hasItem(e, 2551) || w.countItem(e, 13065) != 1 || w.countItem(e, 13067) != 1 {
+						t.Errorf("antelope %d items %v", e.floor, residentScriptItemCounts(e))
+						return
+					}
+					w.Rules.EncounterRate = 0
+				} else {
+					if ai {
+						pet := w.petAt(e, e.pets.Battle)
+						for pet.Level < 90 {
+							if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
+								t.Error("pet")
+								return
+							}
+						}
+						pet.HP = w.petMaxHP(pet)
+					}
+					w.Rules.EncounterRate = 0
+					e.char.Level, e.char.Gold = 95, 50000
+					e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					rexSupplies(w, e)
+					w.addItem(e.inv, w.newItem(g.Items[rexFeather]))
+				}
 				now, clock := w.now(), w.now
+				// runGemTest restores the clock after simulating hours of battle.
+				if now.Before(e.battleScreenUntil) {
+					now = e.battleScreenUntil
+				}
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				start := func(a proto.AssistScript) bool {
@@ -59,7 +90,12 @@ func TestRexFromGaruna(t *testing.T) {
 					}
 					return true
 				}
-				ore, _ := w.oreEntry(e, garunaBon)
+				now = now.Add(4 * time.Minute)
+				ore, trip := w.oreEntry(e, garunaBon)
+				if trip.fromKui != fromKui || ore.Reason != "" {
+					t.Error(ore.Reason)
+					return
+				}
 				if !start(ore) {
 					return
 				}
@@ -97,6 +133,9 @@ func TestRexFromGaruna(t *testing.T) {
 				rexAdvance(t, w, e, 0, 0)
 				rexEndCheck(t, w, e, 47000)
 				checkOreResult(t, w, e, garunaBon)
+				if fromKui {
+					antelopeEndGold(t, w, e, 47000)
+				}
 			})
 			if !ai && !t.Failed() && w.Panics() == 0 {
 				<-w.Leave(id, cl)
@@ -122,6 +161,9 @@ func TestRexFromGaruna(t *testing.T) {
 					rexAdvance(t, w, e, 0, 0)
 					rexEndCheck(t, w, e, 47000)
 					checkOreResult(t, w, e, garunaBon)
+					if fromKui {
+						antelopeEndGold(t, w, e, 47000)
+					}
 				})
 			}
 			if w.Panics() != 0 {
@@ -221,6 +263,106 @@ func TestRexFlightGuards(t *testing.T) {
 					t.Error("flight consent leaked or lost inventory")
 				}
 			})
+		})
+	}
+}
+
+func TestGarunaKuiFlight(t *testing.T) {
+	for _, change := range []string{"group", "cargo", "progress", "reload"} {
+		t.Run(change, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "kui-flight", 30600, 15, 11)
+			id := int(c.ID)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			exChar(w, id, func(e *entity) {
+				e.char.Level, e.char.Gold = 95, 50000
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				add := func(id int) { w.addItem(e.inv, w.newItem(g.Items[id])) }
+				add(13045)
+				if change != "group" {
+					add(13065)
+					if a, _ := w.oreEntry(e, garunaParu); a.Reason == "" {
+						t.Error("missing mirror reward")
+					}
+				}
+				e.setEventDone(54)
+				if change == "group" {
+					if a, _ := w.oreEntry(e, garunaParu); a.Reason == "" {
+						t.Error("accepted group feather")
+					}
+					add(13065)
+				}
+				a, r := w.oreEntry(e, garunaParu)
+				if a.Reason != "" || !r.fromKui || a.GoldBudget != 3000 || !sameIntSet(a.MaterialIDs, []int{13065, 2499, 2502, 2503, 2504}) {
+					t.Errorf("%s %v %d", a.Reason, a.MaterialIDs, a.GoldBudget)
+					return
+				}
+				cmd := proto.AssistTaskControl{ID: a.ID, ConfirmItems: []int{2499, 2502, 2503, 2504}, ConfirmGold: true, GoldLimit: a.GoldBudget}
+				if task, _ := w.startAssistTask(e, cmd); task != nil {
+					t.Error("missing consent")
+					return
+				}
+				cmd.ConfirmItems = a.MaterialIDs
+				task, out := w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				if w.assistTaskCheckpoint(e, task) != nil {
+					t.Error("persisted pending flight")
+				}
+				slot, why := w.garunaFlightSlot(e)
+				if why != "" {
+					t.Error(why)
+					return
+				}
+				switch change {
+				case "group":
+					e.inv[slot] = nil
+				case "cargo":
+					add(2609)
+				case "progress":
+					e.setEventNow(24)
+				}
+				w.stepOre(e, task)
+				if !w.hasItem(e, 13045) || e.char.Gold != 50000 {
+					t.Error("spent group ticket or gold")
+				}
+				if change == "reload" {
+					if e.floor != 5000 || e.x != 45 || e.y != 53 || w.hasItem(e, 13065) || w.assistTaskCheckpoint(e, task) == nil || len(a.MaterialIDs) != 5 {
+						t.Error("landing or checkpoint")
+					}
+					return
+				}
+				if task.state != "stopped" || e.floor != 30600 || change != "group" && !w.hasItem(e, 13065) {
+					t.Error("unexpected flight")
+				}
+			})
+			if change == "reload" && !t.Failed() && w.Panics() == 0 {
+				<-w.Leave(id, cl)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("flush")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cl = &fakeClient{}
+				w.Enter(saved, cl)
+				if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != garunaParu {
+					t.Fatalf("checkpoint %+v", cp)
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+				exChar(w, id, func(e *entity) {
+					if task := e.assistTask; task == nil || task.resumed == nil || task.ore == nil || task.ore.fromKui || !sameIntSet(task.start.ConfirmItems, []int{2499, 2502, 2503, 2504}) || !w.hasItem(e, 13045) || w.hasItem(e, 13065) {
+						t.Error("flight consent on resume")
+					}
+				})
+			}
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
 		})
 	}
 }

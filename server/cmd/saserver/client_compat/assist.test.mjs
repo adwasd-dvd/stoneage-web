@@ -3641,6 +3641,28 @@ test("catalog finds displayed stage names and preparation details; #IDs match on
   assert.deepEqual(find("#2426"), [mail]);
 });
 
+test("Garuna confirms the single Ford feather from Kui in either direction", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, s => !s.includes("单人羽毛") || yes);
+  for (const [branch, letter, reply] of [["bon", 2500, 2501], ["paru", 2499, 2502]]) {
+    const row = { id: "quest:garuna-" + branch, title: "加鲁娜矿石", native: true, category: "任务",
+      goldBudget: 3000, materialIDs: [13065, letter, reply, 2503, 2504], materials: ["福尔德村单人羽毛", "信件", "两种矿石"] };
+    const before = sent.length;
+    yes = false;
+    assert.equal(assist.startNative(row), null);
+    assert.equal(sent.length, before);
+    assert.match(prompts.at(-1), /先使用一张单人羽毛飞回福尔德村/);
+    yes = true;
+    assist.startNative(row);
+    assert.deepEqual(sent.at(-1).confirmItems, row.materialIDs);
+    assert.equal(sent.at(-1).goldLimit, 3000);
+    assist.serverTask = null;
+  }
+});
+
 test("Garuna refreshes branch, ore and replacement shell fees before starting", t => {
   const { assist } = harness();
   const row = { id: "quest:garuna-bon", title: "加鲁娜矿石 · 邦恩达鲁发信", native: true, category: "任务",
