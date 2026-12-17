@@ -1058,11 +1058,21 @@ def bbs_experience_post(post, now):
     created = post.get("created")
     if type(created) is not int or not 0 < created <= now:
         created = 0
+    # The producer records a one-based step and quantity, and a zero-based
+    # level band. Keep historical observations without guessing prerequisites.
+    def condition(field, minimum):
+        value = key.get(field)
+        return value if type(value) is int and minimum <= value < 1 << 63 else None
+
+    step, count, band = condition("step", 1), condition("count", 1), condition("levelBand", 0)
     version = key.get("version")
     stale = (not created or now - created >= BBS_FRESH or
              type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
+    elif None in (step, count, band):
+        stale = True
+        status = "攻略适用条件不完整，暂不采信"
     elif unchanged >= 2:
         status = "多条记录显示数量未减少，暂不采信"
     elif unchanged and consumed:
@@ -1075,11 +1085,12 @@ def bbs_experience_post(post, now):
         status = "一次消耗记录，待复验"
     else:
         status = "待独立复验"
-    minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
+    step_text = f"第 {step} 步" if step is not None else "步号未知"
+    levels = f"{5 * band + 1}–{5 * band + 5}" if band is not None else "未知"
     low, high = exp.get("minCost"), exp.get("maxCost")
     facts = [
-        f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
-        f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
+        f"脚本 {key.get('program') or '未知'} {step_text} · 版本 {revision}",
+        f"{exp.get('floorName') or '未知地图'} · 样本等级 {levels}",
         f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
     ]
     # Version 1 records a single purchase within residentSupplyExperienceBudget.
@@ -1089,7 +1100,7 @@ def bbs_experience_post(post, now):
             facts.append("历史成交价不一，购买前请核对柜台报价")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
-        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{bbs_int(key.get('count'))}",
+        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{count or '未知'}",
         "facts": facts,
         "stale": stale, "event": False, "experienceStatus": status, "adopted": 0,
         "results": {"good": 0, "poor": 0, "fail": 0},

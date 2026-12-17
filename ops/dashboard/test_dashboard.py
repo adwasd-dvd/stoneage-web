@@ -645,6 +645,23 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn("private", str(view))
             self.assertNotIn("12345", str(view))
 
+    def test_resident_forum_experience_requires_valid_conditions(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0)
+        post = dict(board="experience", created=100, succeeded=2, experience=dict(reliable=True, key=key))
+        valid = dashboard.bbs_view(post, 101)
+        self.assertFalse(valid["stale"])
+        self.assertIn("样本等级 1–5", valid["facts"][1])
+        self.assertEqual(valid["experienceStatus"], "至少两名居民独立确认道具消耗")
+        for field, marker in (("step", "步号未知"), ("count", "×未知"), ("levelBand", "样本等级 未知")):
+            for bad in (None, True, "2", 1.5, 2**63, -1 if field == "levelBand" else 0):
+                with self.subTest(field=field, value=bad):
+                    post["experience"]["key"] = {**key, field: bad}
+                    view = dashboard.bbs_view(post, 101)
+                    self.assertTrue(view["stale"])
+                    self.assertEqual(view["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                    self.assertIn(marker, " ".join([view["title"], *view["facts"]]))
+                    self.assertEqual(view["supplyRecords"], valid["supplyRecords"])
+
     def test_resident_forum_experience_is_anonymous_and_versioned(self):
         now = 1_800_000_000
         post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
