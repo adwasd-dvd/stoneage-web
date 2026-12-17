@@ -38,7 +38,7 @@ func TestResidentBBSRaisesUntriedRouteUtility(t *testing.T) {
 		}
 		// The resident's own fresh measurement takes precedence.
 		e.aiActor.resident.training.known = map[int]residentTrainingSample{route.Destination.Encounter: {
-			Level: 54, Score: 2, Minutes: 3, MeasuredAt: *now, Until: now.Add(10 * time.Minute)}}
+			Level: 54, Score: 2, Base: &residentPracticeBase{Score: 2, XPPerMinute: 300, Pace: 1}, Minutes: 3, MeasuredAt: *now, Until: now.Add(10 * time.Minute)}}
 		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
 			t.Fatalf("own sample should win over a post, got %.2f", got)
 		}
@@ -48,6 +48,10 @@ func TestResidentBBSRaisesUntriedRouteUtility(t *testing.T) {
 		e.aiActor.resident.training.known[route.Destination.Encounter] = own
 		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
 			t.Fatalf("personal bonus in travel utility %.2f", got)
+		}
+		own.Base.Score = -1
+		if _, ok := w.residentNativeRouteUtility(e, d); ok {
+			t.Fatal("paid route allowed on personal bonus alone")
 		}
 		// A post most readers failed on is no longer an input.
 		e.aiActor.resident.training.known = nil

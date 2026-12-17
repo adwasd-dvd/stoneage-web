@@ -725,7 +725,7 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 		return 0, false
 	}
 	if sample.Minutes >= 2 && now.Sub(sample.MeasuredAt) < 45*time.Minute &&
-		abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) && sample.Score <= 0 {
+		abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) && sample.locationScore() <= 0 {
 		return 0, false
 	}
 	if local := w.game.Battle.AreaAt(e.floor, e.x, e.y); local != nil && w.residentTrainingSpotAllowed(e, local) {

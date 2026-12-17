@@ -59,17 +59,13 @@ type residentAbuSoloProof struct {
 	At    time.Time
 }
 
-// Rank locations on pre-multiplier progress. A legacy spot without a raw
-// measurement can retain a loss, but cannot claim a positive advantage.
-// Non-spot diagnostics (such as dry windows) have no comparable XP.
+// No positive location advantage from mixed windows or legacy payouts.
+// Keep negative evidence so an unprofitable trip stays discouraged.
 func (s residentTrainingSample) locationScore() float64 {
-	if s.Base != nil {
+	if s.Base != nil && s.Base.Pace > 0 {
 		return s.Base.Score
 	}
-	if s.Spot != nil && !s.MeasuredAt.IsZero() {
-		return min(0, s.Score)
-	}
-	return s.Score
+	return min(0, s.Score)
 }
 
 // rateOneXP converts XP measured in this sample back to expRate 1, so a
@@ -501,11 +497,6 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	score := trial.outcome.settle(elapsed)
 	trial.points += score.PerMinute*max(1, score.Elapsed) + float64(score.CasualtyCost)
 	trial.latest = &score
-	trial.latestLocation = nil
-	if trial.forumYield.base() > 0 {
-		base := trial.forumYield.score(score, elapsed)
-		trial.latestLocation = &base
-	}
 	if trial.known == nil {
 		trial.known = make(map[int]residentTrainingSample)
 	}
@@ -553,10 +544,19 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 			sample.AbuSolo = previous.abuSoloProof()
 		}
 	}
+	// Keep dry-window costs, but never rank a mixed window by its payout.
+	comparison := score
+	if trial.exp > 0 || trial.spotXP > 0 || score.Experience > 0 {
+		comparison = residentTrainingScore{Elapsed: score.Elapsed, PerMinute: min(0, score.PerMinute)}
+	}
 	if bbsWindow.baseXP > 0 && elapsed > 0 {
 		pace := w.stableBBSPace(bbsWindow.started, now, bbsWindow.pace)
+		if pace > 0 {
+			comparison = trial.forumYield.score(score, elapsed)
+		}
 		sample.Base = &residentPracticeBase{XPPerMinute: bbsWindow.baseXP / max(1, bbsWindow.minutes), Score: bbsWindow.score, Pace: pace}
 	}
+	trial.latestLocation = &comparison
 	sample.Shared = sample.Base != nil && sample.Base.Pace > 0 && sample.Base.Score > 0 &&
 		elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
 		e.aiActor.resident.disposition.Sociability >= 2

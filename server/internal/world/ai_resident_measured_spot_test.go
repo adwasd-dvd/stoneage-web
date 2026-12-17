@@ -477,6 +477,16 @@ func TestResidentPracticePaceChangesBetweenBattles(t *testing.T) {
 		if sample.Base == nil || sample.Base.Pace != 0 || sample.Shared || tr.latestShare != nil || len(w.aiActors.practiceReports) != 0 {
 			t.Fatalf("shared a mixed window %+v", sample)
 		}
+		if sample.locationScore() > 0 || tr.latestLocation.PerMinute > 0 {
+			t.Fatal("pace transition increased location utility")
+		}
+		if _, _, src := w.residentAreaGain(e, w.game.Battle.AreaAt(e.floor, e.x, e.y)); src == "measured" {
+			t.Fatal("mixed pace in area ranking")
+		}
+		sample.Spot, sample.Base = nil, nil
+		if sample.locationScore() > 0 {
+			t.Fatal("mixed party retained personal bonus")
+		}
 		checked = true
 	})
 	if !checked || w.Panics() != 0 {
