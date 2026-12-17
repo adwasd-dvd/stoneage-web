@@ -903,7 +903,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	e.assist.stopStationary()
 	task.start = command
 	// Only a successful start supersedes an unanswered same-task offer.
-	if (gems || radish || haro || mail || jan || sadon || rex || ore) && e.aiActor == nil {
+	if (gems || command.ID == playerQuestPrefix+marjuPlan || radish || haro || mail || jan || sadon || rex || ore) && e.aiActor == nil {
 		e.supersededLoginProgram = command.ID
 		if e.assistOffer != nil && e.assistOffer.Program == command.ID {
 			w.discardAssistCheckpoint(e)
@@ -1410,7 +1410,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
 			return
 		}
-		slot, item := w.residentScriptNamedItem(e, fmt.Sprintf("feather:%d", route.To))
+		slot, item := w.residentScriptNamedItem(e, w.activityFeatherName(e, task.plan.ID, route.To))
 		if item == nil {
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return

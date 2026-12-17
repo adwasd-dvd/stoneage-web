@@ -37,6 +37,9 @@ func north37Player(t *testing.T, flower bool) {
 		removeAntelopeFeather(e)
 		e.dir = 5
 		e.char.SavePoints = 2
+		for _, item := range []int{13041, 13042} {
+			w.addItem(e.inv, w.newItem(g.Items[item]))
+		}
 		for _, i := range []int{13066, 13070, 13062, 13061} {
 			e.char.Pool = poolString(append(parsePool(e.char.Pool), w.newItem(g.Items[i])))
 		}
@@ -102,7 +105,32 @@ func north37Player(t *testing.T, flower bool) {
 			cmd.ConfirmGold = true
 			cmd.GoldLimit = 2000
 		}
-		w.AssistTaskControl(id, cmd)
+		if key == marjuPlan {
+			initial := cmd
+			initial.ConfirmGold, initial.GoldLimit = true, 2000
+			w.AssistTaskControl(id, initial)
+			reload()
+			waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+			exChar(w, id, func(e *entity) {
+				cp := e.assistOffer
+				if cp == nil || cp.Assist == nil || cp.Program != cmd.ID || cp.Assist.Command.ConfirmGold || cp.Assist.Command.GoldLimit != 0 {
+					t.Error("saved optional payment")
+					return
+				}
+				if !pay {
+					cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = true, 2000
+					w.resumeAssistCheckpoint(e)
+					if e.assistTask == nil || e.assistTask.goldRemaining != 0 {
+						t.Error("stale payment")
+					}
+				}
+			})
+			if pay {
+				w.AssistTaskControl(id, cmd)
+			}
+		} else {
+			w.AssistTaskControl(id, cmd)
+		}
 		tickets := 0
 		for range 3 {
 			var prompt string
@@ -166,6 +194,9 @@ func checkNorth37End(t *testing.T, w *World, e *entity, flower, delivered bool) 
 	if e.eventDone(2) != delivered || w.countItem(e, 2415) != boolInt(delivered) || w.hasItem(e, 2414) {
 		t.Errorf("shell exchange %v %v %d", e.eventDone(2), delivered, e.floor)
 	}
+	if !isResident(e) && (w.countItem(e, 13041) != 1 || w.countItem(e, 13042) != 1) {
+		t.Error("used group ticket")
+	}
 	pool := parsePool(e.char.Pool)
 	if !e.eventDone(37) || !e.eventDone(38) || w.hasItem(e, 2687) || w.countItem(e, 2697) != 1 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 || e.floor != floor || e.char.Gold != gold || w.hasItem(e, 13070) || w.countItem(e, 13061) != boolInt(flower && !delivered) || w.hasItem(e, 13072) || w.countItem(e, 13062) != boolInt(!delivered) || len(pool) != 1 || pool[0].ID != 13066 {
 		t.Errorf("result %d %d,%d gold=%d items=%v", e.floor, e.x, e.y, e.char.Gold, residentScriptItemCounts(e))
@@ -183,6 +214,9 @@ func checkMarjuApproach(t *testing.T, w *World, e *entity) {
 	e.char.Gold = 50000
 	bag := *e.inv
 	e.inv[residentFreightFeatherItemSlot(e, 13061)] = nil
+	if i := residentFreightFeatherItemSlot(e, 13041); i >= 0 {
+		e.inv[i] = nil
+	}
 	if w.marjuApproachEntry(e).Reason == "" {
 		t.Error("no Samugir ticket")
 	}

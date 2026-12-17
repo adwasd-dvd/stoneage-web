@@ -4069,7 +4069,7 @@ test("1.82 folder distinguishes the permit hand-in and native goals from walks",
 });
 
 test("Only a successful fresh start retires the same cedar, gems or dragon checkpoint", () => {
-  for (const id of ["quest:marju-approach", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
+  for (const id of ["quest:marju-approach", "quest:marju-mail", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
     const { assist } = harness();
     assist.reportTask({ id, state: "checkpoint", step: 1 });
     assist.reportTask({ id, state: "stopped", detail: "材料不足" });

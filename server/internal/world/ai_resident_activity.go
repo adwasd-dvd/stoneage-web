@@ -1085,26 +1085,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			w.residentActivityBlocked(e, step, safe.Blocked)
 			return false
 		}
-		name := fmt.Sprintf("feather:%d", route.To)
-		// Keep group tickets when the solo route has a matching personal ticket.
-		if isResident(e) && e.party == nil {
-			fare := 0
-			switch {
-			case plan.ID == "forestry-permit" && route.To == 3000:
-				fare = 13063
-			case plan.ID == shellFlowerPlan && route.To == 2000:
-				fare = 13062
-			case (plan.ID == marjuPlan || plan.ID == shellFlowerPlan) && route.To == 1000:
-				fare = 13061
-			case plan.ID == marjuPlan && route.To == 1300:
-				fare = 13072
-			}
-			if fare != 0 {
-				if i := residentFreightFeatherItemSlot(e, fare); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), route.To) {
-					name = fmt.Sprint(i - data.EquipSlots + 1)
-				}
-			}
-		}
+		name := w.activityFeatherName(e, plan.ID, route.To)
 		slot, item := w.residentScriptNamedItem(e, name)
 		if item == nil || residentHasFreight(e) {
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
@@ -1709,4 +1690,28 @@ func (w *World) singleHeroMaterial(e *entity, id int) bool {
 		}
 	}
 	return w.countItem(e, id) == 1
+}
+
+// A solo trip should use its personal ticket even when a group ticket
+// occupies an earlier slot. Keep the native fallback for other routes.
+func (w *World) activityFeatherName(e *entity, plan string, to int) string {
+	if e.party == nil {
+		fare := 0
+		switch {
+		case isResident(e) && plan == "forestry-permit" && to == 3000:
+			fare = 13063
+		case plan == shellFlowerPlan && to == 2000:
+			fare = 13062
+		case (plan == marjuPlan || plan == shellFlowerPlan) && to == 1000:
+			fare = 13061
+		case plan == marjuPlan && to == 1300:
+			fare = 13072
+		}
+		if fare != 0 {
+			if i := residentFreightFeatherItemSlot(e, fare); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), to) {
+				return fmt.Sprint(i - data.EquipSlots + 1)
+			}
+		}
+	}
+	return fmt.Sprintf("feather:%d", to)
 }

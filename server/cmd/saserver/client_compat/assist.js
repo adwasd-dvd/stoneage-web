@@ -644,7 +644,7 @@ const sotLines = [
 // Mirror the tasks that retire a pending same-ID login checkpoint only
 // after a fresh start succeeds on the server.
 const replacesCheckpoint = new Set([
-  "quest:marju-approach",
+  "quest:marju-approach", "quest:marju-mail",
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"

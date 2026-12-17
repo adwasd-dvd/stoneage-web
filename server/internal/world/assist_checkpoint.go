@@ -229,6 +229,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			step, stepTitle = activityStepNumber(task.plan, current), current.Task
 		}
 	}
+	if id == playerQuestPrefix+marjuPlan {
+		resume.Command.ConfirmGold, resume.Command.GoldLimit = false, 0
+	}
 	if task.training == nil && resume.Command.ConfirmGold {
 		resume.Command.GoldLimit = max(0, min(resume.Command.GoldLimit, task.goldRemaining))
 	}
@@ -366,7 +369,7 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，但角色已不在原处，需要时请从头开始", cp.Title, cp.Step))
 		return
 	}
-	if cp.Assist.Command.ID == marjuApproachID {
+	if cp.Assist.Command.ID == marjuApproachID || cp.Assist.Command.ID == playerQuestPrefix+marjuPlan {
 		// An unanswered login offer may be saved again on logout.
 		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = false, 0
 	}
@@ -589,7 +592,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			}
 		}
 		command := cp.Assist.Command
-		if command.ID == marjuApproachID {
+		if command.ID == marjuApproachID || command.ID == playerQuestPrefix+marjuPlan {
 			// Older checkpoints can still carry the original approval.
 			command.ConfirmGold, command.GoldLimit = false, 0
 		}
