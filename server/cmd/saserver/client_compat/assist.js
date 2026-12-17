@@ -1940,7 +1940,7 @@ export class FieldAssist {
         : chosen.id === "quest:sadon"
         ? `将挑战尚未取回传家宝的盗贼。老人会收走清单中每种物品的全部副本。确认交出${materialNames}，换取秘药？`
         : chosen.id === "quest:rex-mine"
-        ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
+        ? `${confirmItems.includes(13067) ? "先消耗一张达那村单人羽毛飞往达那村，保留贝壳与卡鲁娜矿石。" : ""}${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度使用或交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
         : garuna
         ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
         : chosen.id === "quest:jan-family" && confirmItems.includes(2487)

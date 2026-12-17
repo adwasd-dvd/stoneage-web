@@ -599,6 +599,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
 		}
 		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+			if p == rexFlight {
+				return nil, task.rejectStart(e, assistReasonConfirmation, "请核对达那村单人羽毛和采矿材料")
+			}
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对采矿证、矿石、参加证和权利书")
 		}
 		task.plan = activities.Plan{ID: "rex-mine", Title: a.Title, Event: 27, Solo: true, EscapeWild: true}

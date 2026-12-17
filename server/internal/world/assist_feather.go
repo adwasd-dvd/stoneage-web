@@ -107,3 +107,21 @@ func preferredQuestFeather(e *entity, singleID, groupID int) int {
 	}
 	return group
 }
+
+// Check the exact single-use village feather and its landing, not just its name.
+func (w *World) singleQuestFlightSlot(e *entity, id, dest int, landing, village, alternative string) (int, string) {
+	route := activities.Route{Floor: e.floor, Action: "feather", To: dest}
+	if why := w.protectPlayerQuestFeather(e, activities.Step{Target: route}).Blocked; why != "" {
+		return -1, why
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if it := e.inv[slot]; it != nil && it.ID == id {
+			d := w.itemDef(it)
+			if playerFeatherFits(e, d, dest) && strings.Join(strings.Fields(d.Argument), " ") == landing {
+				return slot, ""
+			}
+			return -1, "请核对" + village + "单人羽毛落点"
+		}
+	}
+	return -1, "请备一张" + village + "单人羽毛" + alternative
+}
