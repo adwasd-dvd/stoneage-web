@@ -365,7 +365,7 @@ func (w *World) startResidentExperienceSupply(e *entity, p *activities.Script, s
 		}
 		command := proto.AssistTaskControl{ID: s.program.ID, ConfirmGold: true, GoldLimit: spec.Price, ConfirmItems: []int{spec.Item}}
 		if run, _ := w.holdResidentAssist(e, command, s.program.Title); run != nil {
-			run.task.care.supply.lines[0].revisit = line.revisit
+			run.task.care.supply.lines[0].ledgerOrder = line.ledgerOrder
 			run.task.care.supply.lines[0].freightResume = line.freightResume
 			run.task.care.supply.lines[0].freightReceipt = line.freightReceipt
 			run.task.care.supply.onBought = supply.onBought
