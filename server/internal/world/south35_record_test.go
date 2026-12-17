@@ -6,18 +6,25 @@ import (
 	"time"
 
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 // Manuscript 35: buy in Jaja (1009), deposit (1057), return to
-// the record point after the seventh floor (171, 2529), draw (2532).
+// the record point after the seventh floor (171, 2529), draw (2532). Keep the Karuta ticket on deposit until the second return.
 func TestSouth35RecordReturn(t *testing.T) {
 	if os.Getenv("STONEAGE_SHARED_TEST_LIBRARY") == "" {
 		t.Skip("requires scripts")
 	}
 	w, db, g := setup(t)
-	c := newChar(t, db, "jajarecord", 3000, 94, 95)
+	account, err := db.CreateAccount(t.Context(), "jajarecord", "pw", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := db.CreateCharacter(t.Context(), store.Character{AccountID: account.ID, Name: "jajarecord", Sprite: 100000, Level: 1, Hometown: 1, Floor: 3000, X: 94, Y: 95})
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := int(c.ID)
-	c.Elder, c.Hometown = -1, 1
 	cl := &fakeClient{}
 	w.Enter(c, cl)
 	at := func(x, y int, fn string) int {
@@ -43,6 +50,7 @@ func TestSouth35RecordReturn(t *testing.T) {
 		w.Rules.EncounterRate = 1
 		equipGemTraveller(t, w, e)
 		removeAntelopeFeather(e)
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13064])})
 		w.addItem(e.inv, w.newItem(g.Items[13071]))
 		e.dir = 3
 	})
@@ -91,7 +99,7 @@ func TestSouth35RecordReturn(t *testing.T) {
 	reward := &dragonRewards[0]
 	exChar(w, id, func(e *entity) {
 		pool := parsePool(e.char.Pool)
-		if e.floor != 3300 || len(pool) != 1 || pool[0].ID != 13063 || w.hasItem(e, 13063) || e.char.Gold != 47950 {
+		if e.floor != 3300 || len(pool) != 2 || pool[0].ID != 13064 || pool[1].ID != 13063 || w.hasItem(e, 13063) || e.char.Gold != 47950 {
 			t.Errorf("before hunt %d %d %d", e.floor, len(pool), e.char.Gold)
 			return
 		}
@@ -110,45 +118,59 @@ func TestSouth35RecordReturn(t *testing.T) {
 	if t.Failed() || w.Panics() != 0 {
 		t.Fatal("dragon")
 	}
-	w.ReturnHome(id)
-	exChar(w, id, func(e *entity) {
-		if e.floor != 2006 || e.x != 20 || e.y != 16 || w.hasItem(e, 13063) {
-			t.Error("return to fishing record")
+	reload := func() {
+		t.Helper()
+		<-w.Leave(id, cl)
+		if !w.Flush(8*time.Second) || w.Panics() != 0 {
+			t.Fatal("persistence")
 		}
-	})
-	<-w.Leave(id, cl)
-	flushSaves(w)
-	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
-	if err != nil {
-		t.Fatal(err)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
 	}
-	w.Enter(saved, cl)
-	exChar(w, id, func(e *entity) {
-		if e.floor != 2006 {
-			t.Errorf("home %d", e.floor)
-			return
-		}
-		south35Walk(w, e, fishingCircuit.leaveHome[0])
-		if e.floor == 2000 {
-			south35Walk(w, e, aiWaypoint{x: 73, y: 103, exitFloor: 2009})
-		}
-		if e.floor == 2009 {
-			south35Walk(w, e, aiWaypoint{x: 16, y: 34})
-		}
-		if e.floor != 2009 || e.x != 16 || e.y != 34 {
-			t.Errorf("withdraw approach %d %d,%d", e.floor, e.x, e.y)
-		}
-		e.dir = 5
-	})
-	draw := at(17, 34, "PoolItemShop")
-	w.Talk(id, draw)
-	w.NpcWindowReply(id, draw, seqPoolStart, 0, "2")
-	w.NpcWindowReply(id, draw, seqPoolDraw, 0, "1")
-	w.NpcWindowReply(id, draw, seqPoolDraw, 0, "0")
-	w.NpcWindowReply(id, draw, seqPoolStart, 0, "4")
+	drawAtRecord := func(slot string) {
+		t.Helper()
+		w.ReturnHome(id)
+		exChar(w, id, func(e *entity) {
+			if e.floor != 2006 || e.x != 20 || e.y != 16 || w.hasItem(e, 13063) {
+				t.Error("return to fishing record")
+			}
+		})
+		reload()
+		exChar(w, id, func(e *entity) {
+			if e.floor != 2006 {
+				t.Errorf("home %d", e.floor)
+				return
+			}
+			south35Walk(w, e, fishingCircuit.leaveHome[0])
+			if e.floor == 2000 {
+				south35Walk(w, e, aiWaypoint{x: 73, y: 103, exitFloor: 2009})
+			}
+			if e.floor == 2009 {
+				south35Walk(w, e, aiWaypoint{x: 16, y: 34})
+			}
+			if e.floor != 2009 || e.x != 16 || e.y != 34 {
+				t.Errorf("withdraw approach %d %d,%d", e.floor, e.x, e.y)
+			}
+			e.dir = 5
+		})
+		draw := at(17, 34, "PoolItemShop")
+		w.Talk(id, draw)
+		w.NpcWindowReply(id, draw, seqPoolStart, 0, "2")
+		w.NpcWindowReply(id, draw, seqPoolDraw, 0, slot)
+		w.NpcWindowReply(id, draw, seqPoolDraw, 0, "0")
+		w.NpcWindowReply(id, draw, seqPoolStart, 0, "4")
+	}
+	karutaStored := func(e *entity) bool {
+		pool := parsePool(e.char.Pool)
+		return len(pool) == 1 && pool[0].ID == 13064 && !w.hasItem(e, 13064)
+	}
+	drawAtRecord("2")
 	use(3000)
 	exChar(w, id, func(e *entity) {
-		if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, 13063) || len(parsePool(e.char.Pool)) != 0 {
+		if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, 13063) || !karutaStored(e) {
 			t.Errorf("arrival %d %d,%d", e.floor, e.x, e.y)
 			return
 		}
@@ -164,19 +186,74 @@ func TestSouth35RecordReturn(t *testing.T) {
 			t.Error("herb")
 		}
 	})
-	<-w.Leave(id, cl)
-	if !w.Flush(8*time.Second) || w.Panics() != 0 {
-		t.Fatal("persistence")
-	}
-	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.Enter(saved, &fakeClient{})
+	reload()
 	exChar(w, id, func(e *entity) {
 		dragonSettlement(t, w, e, reward, 45950)
-		if !e.eventDone(1) || w.countItem(e, 2427) != 1 || w.hasItem(e, 13063) || len(parsePool(e.char.Pool)) != 0 {
+		if !e.eventDone(1) || w.countItem(e, 2427) != 1 || w.hasItem(e, 13063) || !karutaStored(e) {
 			t.Error("saved rewards")
 		}
 	})
+
+	// Manuscript 35, lines 202–231 and 2980–3010.
+	drawAtRecord("1")
+	use(4000)
+	exChar(w, id, func(e *entity) {
+		if e.floor != 4000 || len(parsePool(e.char.Pool)) != 0 || w.hasItem(e, 13064) || e.char.Gold != 45950 {
+			t.Error("flight to Karuta")
+			return
+		}
+		south35Walk(w, e, aiWaypoint{x: 68, y: 58})
+		e.dir = 3
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	var before int
+	shop = at(68, 57, "ItemShop")
+	w.Talk(id, shop)
+	w.NpcWindowReply(id, shop, seqShopStart, 0, "1")
+	w.NpcWindowReply(id, shop, seqShopBuy, 0, "1|1")
+	reload()
+	exChar(w, id, func(e *entity) {
+		if w.countItem(e, 13064) != 1 || e.char.Gold != 43950 || len(parsePool(e.char.Pool)) != 0 {
+			t.Error("replacement fare")
+			return
+		}
+		w.Rules.EncounterRate = 0
+		before = e.pets.freeCount()
+		if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:goaya", ConfirmItems: []int{2414}, ConfirmTicket: true}); task == nil {
+			t.Error(out)
+			return
+		}
+		runGemTest(t, w, e, 0)
+		if !e.eventDone(6) || e.pets.freeCount() != before-1 || w.countItem(e, 13064) != 1 || e.char.Gold != 43950 {
+			t.Errorf("pet floor=%d gold=%d free=%d tickets=%d", e.floor, e.char.Gold, e.pets.freeCount(), w.countItem(e, 13064))
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	reload()
+	exChar(w, id, func(e *entity) {
+		if !e.eventDone(6) || e.pets.freeCount() != before-1 || w.countItem(e, 13064) != 1 || e.char.Gold != 43950 {
+			t.Error("saved Goaya reward")
+			return
+		}
+		if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}}); task == nil {
+			t.Error(out)
+			return
+		}
+		runGemTest(t, w, e, 0)
+		checkMailReward(t, w, e)
+	})
+	reload()
+	exChar(w, id, func(e *entity) {
+		checkMailReward(t, w, e)
+		if e.floor != 20401 || e.pets.freeCount() != before-1 || w.countItem(e, 13064) != 1 || e.char.Gold != 43950 {
+			t.Errorf("saved mail floor=%d gold=%d", e.floor, e.char.Gold)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }
