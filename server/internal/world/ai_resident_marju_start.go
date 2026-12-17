@@ -105,6 +105,12 @@ func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) south
 	if need != 0 {
 		return w.southPoolApproach(e, need, missing, float64(plan.Reward.Minutes), value)
 	}
+	// On this exact island stop the trip was already underway. Give it
+	// the same priority as an in-progress Katan delivery, still allowing
+	// other needs to win. First departures compete at their original value.
+	if e.floor == 100 && value > 0 {
+		value = max(value, 3.6)
+	}
 	return southDeparturePlan{value: value}
 }
 
