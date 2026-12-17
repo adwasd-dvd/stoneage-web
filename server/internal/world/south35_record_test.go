@@ -1,10 +1,14 @@
 package world
 
 import (
+	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -50,7 +54,12 @@ func TestSouth35RecordReturn(t *testing.T) {
 		w.Rules.EncounterRate = 1
 		equipGemTraveller(t, w, e)
 		removeAntelopeFeather(e)
-		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13064])})
+		pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 125, battle.EnemySlot(0)), e.char.ID)
+		pet.Skills[0], pet.VariableAI, pet.HP = 626, 10000, w.petMaxHP(pet)
+		e.pets.Pets[0], e.pets.Battle = pet, 0
+		e.char.Charm = 100
+		w.petsChanged(e)
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13064]), w.newItem(g.Items[13066])})
 		w.addItem(e.inv, w.newItem(g.Items[13071]))
 		e.dir = 3
 	})
@@ -91,7 +100,7 @@ func TestSouth35RecordReturn(t *testing.T) {
 		var slot int
 		exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, dest) })
 		if slot < 0 {
-			t.Fatal("missing feather")
+			t.Fatalf("missing feather to %d panics %d", dest, w.Panics())
 		}
 		w.ItemUse(id, slot, 0)
 	}
@@ -99,7 +108,7 @@ func TestSouth35RecordReturn(t *testing.T) {
 	reward := &dragonRewards[0]
 	exChar(w, id, func(e *entity) {
 		pool := parsePool(e.char.Pool)
-		if e.floor != 3300 || len(pool) != 2 || pool[0].ID != 13064 || pool[1].ID != 13063 || w.hasItem(e, 13063) || e.char.Gold != 47950 {
+		if e.floor != 3300 || len(pool) != 3 || pool[0].ID != 13064 || pool[1].ID != 13066 || pool[2].ID != 13063 || w.hasItem(e, 13063) || e.char.Gold != 47950 {
 			t.Errorf("before hunt %d %d %d", e.floor, len(pool), e.char.Gold)
 			return
 		}
@@ -130,7 +139,7 @@ func TestSouth35RecordReturn(t *testing.T) {
 		}
 		w.Enter(saved, cl)
 	}
-	drawAtRecord := func(slot string) {
+	drawAtRecord := func(slots ...string) {
 		t.Helper()
 		w.ReturnHome(id)
 		exChar(w, id, func(e *entity) {
@@ -159,15 +168,17 @@ func TestSouth35RecordReturn(t *testing.T) {
 		draw := at(17, 34, "PoolItemShop")
 		w.Talk(id, draw)
 		w.NpcWindowReply(id, draw, seqPoolStart, 0, "2")
-		w.NpcWindowReply(id, draw, seqPoolDraw, 0, slot)
+		for _, slot := range slots {
+			w.NpcWindowReply(id, draw, seqPoolDraw, 0, slot)
+		}
 		w.NpcWindowReply(id, draw, seqPoolDraw, 0, "0")
 		w.NpcWindowReply(id, draw, seqPoolStart, 0, "4")
 	}
 	karutaStored := func(e *entity) bool {
 		pool := parsePool(e.char.Pool)
-		return len(pool) == 1 && pool[0].ID == 13064 && !w.hasItem(e, 13064)
+		return len(pool) == 2 && pool[0].ID == 13064 && pool[1].ID == 13066 && !w.hasItem(e, 13064)
 	}
-	drawAtRecord("2")
+	drawAtRecord("3")
 	use(3000)
 	exChar(w, id, func(e *entity) {
 		if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, 13063) || !karutaStored(e) {
@@ -176,11 +187,21 @@ func TestSouth35RecordReturn(t *testing.T) {
 		}
 		a, _ := w.haroEntry(e)
 		cmd := proto.AssistTaskControl{ID: haroID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: 2000}
-		if task, out := w.startAssistTask(e, cmd); task == nil {
+		task, out := w.startAssistTask(e, cmd)
+		if task == nil {
 			t.Error(out)
 			return
 		}
 		runGemTest(t, w, e, 0)
+		hints := 0
+		for _, msg := range cl.take() {
+			if chat, ok := msg.(*proto.ChatMsg); ok && strings.Contains(chat.Text, "寄放的奇喀喀羽毛") {
+				hints++
+			}
+		}
+		if hints != 1 || !strings.Contains(task.detail, "奇喀喀") {
+			t.Errorf("hint %s", task.detail)
+		}
 		dragonSettlement(t, w, e, reward, 45950)
 		if !e.eventDone(1) || !w.hasItem(e, 2427) || w.hasItem(e, 13069) {
 			t.Error("herb")
@@ -195,10 +216,10 @@ func TestSouth35RecordReturn(t *testing.T) {
 	})
 
 	// Manuscript 35, lines 202–231 and 2980–3010.
-	drawAtRecord("1")
+	drawAtRecord("1", "1")
 	use(4000)
 	exChar(w, id, func(e *entity) {
-		if e.floor != 4000 || len(parsePool(e.char.Pool)) != 0 || w.hasItem(e, 13064) || e.char.Gold != 45950 {
+		if e.floor != 4000 || w.countItem(e, 13066) != 1 || len(parsePool(e.char.Pool)) != 0 || w.hasItem(e, 13064) || e.char.Gold != 45950 {
 			t.Error("flight to Karuta")
 			return
 		}
@@ -253,7 +274,75 @@ func TestSouth35RecordReturn(t *testing.T) {
 			t.Errorf("saved mail floor=%d gold=%d", e.floor, e.char.Gold)
 		}
 	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	var slot int
+	exChar(w, id, func(e *entity) {
+		clock := w.now
+		now := clock()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		w.Rules.EncounterRate = 1
+		a := w.ranchEntry(e)
+		if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: ranchID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true}); task == nil {
+			t.Error(out)
+			return
+		}
+		runRanchPayroll(t, w, e, &now, 20401, g.Battle.Skills[626])
+		if t.Failed() {
+			return
+		}
+		a, _ = w.janEntry(e)
+		cmd := proto.AssistTaskControl{ID: janID, ConfirmTicket: true, ConfirmItems: a.MaterialIDs, GoldLimit: 2000}
+		if task, _ := w.startAssistTask(e, cmd); task != nil || w.countItem(e, 13066) != 1 || e.char.Gold != 44400 {
+			t.Error("unconfirmed Jan")
+			return
+		}
+		cmd.ConfirmGold = true
+		if task, out := w.startAssistTask(e, cmd); task == nil {
+			t.Error(out)
+			return
+		}
+		now = janAdvance(t, w, e, 0, 0)
+		janCheckTickets(t, w, e, 42400, 0)
+		slot = e.pets.free()
+		base := clock
+		offset := now.Sub(base())
+		clock = func() time.Time { return base().Add(offset) }
+		w.Rules.EncounterRate = 0
+		w.rnd = rand.New(rand.NewPCG(1275, 2))
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("payroll to Jan")
+	}
+	cl.take()
+	classicWalkReplay(t, w, id, 42400)("marlon-jan", 3400, 60, 50)
+	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
+	cl.take()
+	deliverTiger(t, w, cl, id, n, data.EncountArea{}, 42400, true, 0, slot, true)
+	reload()
+	exChar(w, id, func(e *entity) {
+		janCheckTickets(t, w, e, 42400, 0)
+		checkSouthCarry(t, w, e, before)
+	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
+	}
+}
+
+func checkSouthCarry(t *testing.T, w *World, e *entity, before int) {
+	t.Helper()
+	grapes := 0
+	for i := 2451; i <= 2454; i++ {
+		grapes += w.countItem(e, i)
+	}
+	if grapes != 1 || e.pets.freeCount() != before-1 || w.hasItem(e, 2456) || w.hasItem(e, 2589) || w.hasItem(e, 13064) || len(parsePool(e.char.Pool)) != 0 {
+		t.Error("Marlon settlement")
+	}
+	for _, id := range []int{1206, 2414, 2427, 2593} {
+		if countItem(e, id) != 1 {
+			t.Errorf("lost item %d", id)
+		}
 	}
 }
