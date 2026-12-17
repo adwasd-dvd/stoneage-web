@@ -1,0 +1,197 @@
+package world
+
+import (
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestResidentMarefiaAirport(t *testing.T) {
+	for _, tc := range []struct {
+		start      int
+		disconnect bool
+	}{{6000, false}, {5000, false}, {2006, false}, {6000, true}} {
+		start := tc.start
+		t.Run(fmt.Sprint(start, "-disconnect-", tc.disconnect), func(t *testing.T) {
+			w, db, g := setup(t)
+			loadSealLibrary(t, w, true)
+			w.Do(func() {
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				w.rnd = rand.New(rand.NewPCG(2087, 1))
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				for _, o := range w.aiActors.profiles {
+					o.suspended = true
+				}
+				p.suspended = false
+				w.aiActors.adaptiveTraining = true
+				x, y := 40, 79
+				if start == 2006 {
+					x, y = 20, 16
+				}
+				if start == 5000 {
+					x, y = 45, 53
+				}
+				e := w.placeAIActor(p, start, x, y)
+				prepareSharedAssistResident(w, e)
+				e.char.Level, e.char.Gold, e.char.Charm, e.char.Points = 90, 50000, 100, 0
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				for j := 0; j < 10; j++ {
+					w.addItem(e.inv, w.newItem(g.Items[1506]))
+				}
+				if start == 2006 {
+					w.addItem(e.inv, w.newItem(g.Items[13065]))
+				}
+				e.setEventDone(4)
+				e.setEventDone(69)
+				e.setEventDone(70)
+				w.addItem(e.inv, w.newItem(g.Items[19624]))
+				e.pets = parsePets("")
+				v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+				v.HP, v.VariableAI = w.petMaxHP(v), 10000
+				e.pets.Pets[2], e.pets.Battle = v, 2
+				m := w.petFromEnemy(g.Battle.Enemies[1479])
+				m.bindMarefiaOwner(e.char.ID)
+				m.Level, m.LimitLevel, m.VariableAI = 25, 25, 10000
+				m.HP = w.petMaxHP(m)
+				e.pets.Pets[0] = m
+				w.publishPets(e)
+				plane, _ := w.mirandaPlane()
+				r := p.resident
+				if start == 6000 {
+					checkAirportBoarding(t, w, e, plane, m)
+				}
+				if start == 2006 {
+					i := w.airportFeatherSlot(e)
+					if i < 0 {
+						t.Error("missing feather")
+						return
+					}
+					b := residentBid{Goal: "pet", trainee: m, airportLeg: mmAirportFeather, practiceFeather: e.inv[i]}
+					e.inv[i] = w.newItem(g.Items[13065])
+					if w.takeResidentAirportLeg(e, b) || e.floor != start {
+						t.Error("swapped ticket")
+					}
+				}
+				last := -1
+				for i := 0; i < 1450 && m.LimitLevel == 25; i++ {
+					now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if last != e.floor {
+						_, leg := w.residentAirportLeg(e)
+						t.Log(start, i, e.floor, e.x, e.y, e.char.Gold, leg, p.goal, r.intent.Goal, r.intent.Reason, e.party != nil)
+						last = e.floor
+					}
+					w.tickBuses()
+					w.tickPlayerAssistTasks()
+					w.stepAIActors(now, true, false, false)
+					if tc.disconnect && e.floor == 999 {
+						if e.party == nil || e.party.leader() != plane || e.char.Gold != 49000 {
+							t.Error("not a paid passenger")
+						}
+						w.removeAIActor(p)
+						t.Log("offloaded", e.floor, e.x, e.y)
+						return
+					}
+				}
+				if tc.disconnect || w.hasItem(e, 13065) || e.floor != 5542 || m.LimitLevel != 30 || e.pets.Battle != 2 || e.char.Gold != 49000 {
+					t.Error("arrival", start, e.floor, e.x, e.y, m.LimitLevel, e.char.Gold, e.pets.Battle, p.goal, r.intent.Reason)
+					return
+				}
+				w.removeAIActor(p)
+			})
+			if t.Failed() {
+				return
+			}
+			flushSaves(w)
+			last := New(g, db, slog.Default(), 1)
+			defer close(last.saves)
+			defer last.Flush(8 * time.Second)
+			if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			p := last.aiActors.profiles[aiCompanionProfiles]
+			e := last.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+			if tc.disconnect {
+				if e.floor != fishingElderHouse || e.char.Gold != 49000 || !last.now().Before(p.resident.nativeRouteFees[mmAirportFare]) || e.pets.Pets[0] == nil || e.pets.Pets[0].LimitLevel != 25 {
+					t.Error("disconnect", e.floor, e.char.Gold, p.resident.nativeRouteFees[mmAirportFare])
+				}
+				if _, err := last.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+					t.Fatal(err)
+				}
+				last.EnableAIResidentExpeditions()
+				// Project a return to the station after the native logout fallback.
+				last.placeOnFloor(e, 6000, 40, 79, 0)
+				if _, leg := last.residentAirportLeg(e); leg != "" {
+					t.Error("fare repeated after reload", leg)
+				}
+				until := p.resident.nativeRouteFees[mmAirportFare]
+				last.now = func() time.Time { return until.Add(time.Second) }
+				if _, leg := last.residentAirportLeg(e); leg != mmAirportFare {
+					t.Error("no retry after hold", leg)
+				}
+				return
+			}
+			if m := e.pets.Pets[0]; m == nil || m.Owner != e.char.ID || m.Level != 25 || m.LimitLevel != 30 || m.TempNo != transPetRebel || e.floor != 5542 || e.pets.Battle != 2 || !last.hasItem(e, 19624) || e.char.Gold != 49000 {
+				t.Error("lost airport progress")
+			}
+		})
+	}
+}
+
+func checkAirportBoarding(t *testing.T, w *World, e *entity, plane *entity, m *Pet) {
+	t.Helper()
+	r := e.aiActor.resident
+	bid := residentBid{Goal: "pet", trainee: m, airportLeg: mmAirportFare}
+	reject := func(label string) {
+		t.Helper()
+		gold := e.char.Gold
+		if w.takeResidentAirportLeg(e, bid) || e.char.Gold != gold || e.party != nil || !r.nativeRouteFees[mmAirportFare].IsZero() {
+			t.Error("unsafe boarding", label)
+		}
+	}
+	m.TempNo = transPetRebl2
+	reject("generation")
+	m.TempNo = transPetRebel
+	m.Owner++
+	reject("owner")
+	m.Owner--
+	m.LimitLevel = 30
+	reject("cap")
+	m.LimitLevel = 25
+	copyPet := *m
+	e.pets.Pets[0] = &copyPet
+	reject("swapped")
+	e.pets.Pets[0] = m
+	gold := e.char.Gold
+	e.char.Gold = w.residentProtectedGold(e) + 999
+	reject("reserve")
+	e.char.Gold = gold
+	r.credit.Principal = gold - 999
+	reject("debt")
+	r.credit.Principal = 0
+	r.downGuard.noteFloorDown(5540, w.now())
+	reject("recent loss")
+	delete(r.downGuard.floorDowns, 5540)
+	if _, leg := w.residentAirportLeg(e); leg != mmAirportFare {
+		t.Error("missing live fare", leg)
+	}
+	plane.bus.stone++
+	reject("fare changed")
+	plane.bus.stone--
+	plane.bus.mode = 1
+	r.airportWaitUntil = w.now().Add(-time.Second)
+	reject("wait expired")
+	r.airportWaitUntil = time.Time{}
+	plane.bus.mode = 0
+	if i := w.addItem(e.inv, w.newItem(w.game.Items[2402])); i >= 0 {
+		reject("denied item")
+		e.inv[i] = nil
+	} else {
+		t.Error("missing denied item")
+	}
+}

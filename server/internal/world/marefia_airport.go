@@ -1,0 +1,178 @@
+package world
+
+import (
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+)
+
+const (
+	mmAirportFeather = "mm-airport-ford"
+	mmAirportWalk    = "s2-2716f66b1dc2"
+	mmAirportFare    = "mm-airport-25"
+)
+
+// The pet bid authorizes one leg only. Never recover spending authority
+// from a saved intent: the live pet and departure must still match.
+func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
+	switch e.floor {
+	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542:
+	default:
+		return nil, ""
+	}
+	p := e.aiActor
+	if p == nil || p.owner != nil || p.resident == nil || w.aiActors == nil || !w.aiActors.expeditions || e.pets == nil || e.inv == nil || e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil {
+		return nil, ""
+	}
+	r := p.resident
+	if r.script != nil || r.sharedAssist != nil || r.returning || r.defeats > 0 || w.residentTripCommitment(e) != "" || w.residentWorkBlocked(e, residentBid{Goal: "pet"}) {
+		return nil, ""
+	}
+	m := w.pickSceneryPet(e, 25, 5542, true).pet
+	d := w.importedAssistRoutes[mmAirportWalk]
+	if m == nil || m.TempNo != transPetRebel || !w.airportRouteReady(e, mmAirportWalk, 5543, 5542) {
+		return nil, ""
+	}
+	hp, mp := w.maxHPMP(e)
+	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2 {
+		return nil, ""
+	}
+	if e.floor == 5543 || e.floor == 5540 || e.floor == 5542 {
+		if e.floor != 5543 {
+			if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok {
+				return nil, ""
+			}
+		}
+		if !w.residentScriptReady(e, d.program) {
+			return nil, ""
+		}
+		return m, mmAirportWalk
+	}
+	if w.now().Before(r.nativeRouteFees[mmAirportFare]) || w.residentDiscretionaryGold(e) < 1000 || w.automaticWarpBlocked(e) {
+		return nil, ""
+	}
+	n, ready := w.mirandaPlane()
+	if n == nil || n.bus.stone != 1000 || e.char.Level < n.bus.level || len(n.bus.allow) > 0 {
+		return nil, ""
+	}
+	for _, id := range n.bus.deny {
+		if w.hasItem(e, id) {
+			return nil, ""
+		}
+	}
+	if e.floor != 6000 {
+		if !w.airportRouteReady(e, flightStop, 5000, 6000) {
+			return nil, ""
+		}
+		if e.floor == fishingElderHouse || e.floor == fishingVillage {
+			if w.airportFeatherSlot(e) < 0 {
+				return nil, ""
+			}
+			return m, mmAirportFeather
+		}
+		if e.floor != 5000 {
+			if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[flightStop], -1); !ok {
+				return nil, ""
+			}
+		}
+		return m, flightStop
+	}
+	if !w.residentPathReaches(e, airportPlatform, 32) {
+		return nil, ""
+	}
+	if (!ready || n.party != nil && n.party.free() < 0) && !r.airportWaitUntil.IsZero() && !w.now().Before(r.airportWaitUntil) {
+		return nil, ""
+	}
+	return m, mmAirportFare
+}
+
+// Both walks are free. Reject changed contracts and recent losses before
+// consuming a feather or exposing a resident to another fare.
+func (w *World) airportRouteReady(e *entity, id string, from, to int) bool {
+	d := w.importedAssistRoutes[id]
+	if d.program == nil || d.program.ID != id || d.program.Floor != from || d.floor != to || d.script == nil || d.script.TravelBudget != 0 || d.program.Unavailable != "" || e.char.Level < max(10, d.program.AutoMinLevel) {
+		return false
+	}
+	if w.residentScriptOnHold(id, from) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: id}) {
+		return false
+	}
+	for _, step := range d.script.Steps {
+		if w.residentFreshOwnDownOnFloor(e, step.Floor) {
+			return false
+		}
+	}
+	return true
+}
+
+var airportPlatform = aiWaypoint{x: 40, y: 78, radius: 1}
+
+func (w *World) mirandaPlane() (*entity, bool) {
+	return w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
+}
+
+func (w *World) takeResidentAirportLeg(e *entity, bid residentBid) bool {
+	m, leg := w.residentAirportLeg(e)
+	if m == nil || m != bid.trainee || leg != bid.airportLeg {
+		return false
+	}
+	if leg == mmAirportFeather {
+		i := w.airportFeatherSlot(e)
+		if i < 0 || bid.practiceFeather != e.inv[i] {
+			return false
+		}
+		w.itemUse(e, i, 0)
+		if e.floor != 5000 {
+			return false
+		}
+		w.recordResidentTravel(e, "带一代 MM 使用已有福尔德单人羽毛，前往奇努伊乘机点")
+		return true
+	}
+	if leg != mmAirportFare {
+		return w.startResidentSharedAssist(e, leg, bid.Reason)
+	}
+	if !airportPlatform.reached(e.x, e.y) {
+		path := w.searchAIResidentPath(e, e.x, e.y, airportPlatform, 32)
+		if len(path) == 0 || w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
+			return false
+		}
+		w.movePlayer(e, e.x, e.y, path[0])
+		return true
+	}
+	n, ready := w.mirandaPlane()
+	if !ready || n.party != nil && n.party.free() < 0 {
+		r := e.aiActor.resident
+		if r.airportWaitUntil.IsZero() {
+			r.airportWaitUntil = w.now().Add(residentWaitRemedyAfter)
+		}
+		e.aiActor.goal = "等加美航空到站"
+		return true
+	}
+	// busBoard saves immediately after charging. Include the existing retry
+	// hold in that snapshot, and release it if the native NPC refuses us.
+	w.rememberResidentRouteFee(e, leg)
+	if _, reason := w.boardActivityVehicle(e, n, w.residentDiscretionaryGold(e)); reason != "" {
+		delete(e.aiActor.resident.nativeRouteFees, leg)
+		return false
+	}
+	e.aiActor.resident.airportWaitUntil = time.Time{}
+	e.aiActor.goal = "乘加美航空前往米兰达"
+	w.recordResidentTravel(e, "支付 1000 石币乘加美航空，带一代 MM 去米兰达机场看风景")
+	return true
+}
+
+func (w *World) airportFeatherSlot(e *entity) int {
+	if noWarpFloors[e.floor] || !w.aiWalkable(5000, 45, 53) {
+		return -1
+	}
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		item := e.inv[i]
+		if item == nil || item.ID != 13065 || item.QuestReward || item.Merged {
+			continue
+		}
+		if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == "0 5000 45 53" && d.Field != 1 {
+			return i
+		}
+	}
+	return -1
+}

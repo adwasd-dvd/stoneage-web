@@ -547,7 +547,14 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	end.now = func() time.Time { return now }
 	end.healPets(arrived)
 	arrived.char.HP = end.stats(arrived).MaxHP
+	// Pack the onward solo feather with the Kel supplies, keeping room for drops.
+	if end.addItem(arrived.inv, end.newItem(end.game.Items[13065])) < 0 {
+		t.Fatal("no room for airport feather")
+	}
 	for range 15 {
+		if end.freeBagSlots(arrived) <= 5 {
+			break
+		}
 		end.addItem(arrived.inv, end.newItem(end.game.Items[1506]))
 	}
 	mm := arrived.pets.Pets[mmSlot]
@@ -604,6 +611,102 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if q := e.pets.Pets[mmSlot]; e.floor != home.Floor || e.x != home.X || e.y != home.Y || q == nil || q.Level != 25 || q.LimitLevel != 25 || q.TempNo != transPetRebel || q.Owner != e.char.ID || e.pets.Battle != 2 || !last.hasItem(e, 19624) || !strings.Contains(last.residentMarefiaPlan(e), "5542") {
 		t.Fatal("lost resident 25/25")
 	}
+	if _, err := last.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	last.EnableAIResidentExpeditions()
+	for _, o := range last.aiActors.profiles {
+		o.suspended = o != done
+	}
+	if !last.hasItem(e, 13065) {
+		t.Fatal("lost carried flight feather")
+	}
+	last.healPets(e)
+	e.char.HP, e.char.MP = last.maxHPMP(e)
+	last.Rules.EncounterRate = 0
+	now = last.now()
+	last.now = func() time.Time { return now }
+	gold := e.char.Gold
+	mm = e.pets.Pets[mmSlot]
+	t.Log("airport departure", e.floor, e.x, e.y, gold, last.residentDiscretionaryGold(e), last.freeBagSlots(e), done.resident.intent.Goal)
+	restarts := []int{31301, 40, 6000, 5540, 5542}
+	prev := -1
+	for i := 0; i < 2200 && mm.LimitLevel == 25; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		last.tickBuses()
+		last.tickPlayerAssistTasks()
+		// Drop the running controller, including at the last step before the
+		// native conversation. Recovery must come from the same saved character.
+		if len(restarts) > 0 && e.floor == restarts[0] && (e.floor != 6000 || e.x == 40 && e.y == 79) && (e.floor != 5542 || e.x == 31 && e.y == 22) {
+			from, x, y, cash := e.floor, e.x, e.y, e.char.Gold
+			last.removeAIActor(done)
+			if !last.Flush(8 * time.Second) {
+				t.Fatal("airport flush")
+			}
+			last = New(end.game, end.db, slog.Default(), 1)
+			defer close(last.saves)
+			defer last.Flush(8 * time.Second)
+			last.now = func() time.Time { return now }
+			if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := last.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+				t.Fatal(err)
+			}
+			last.EnableAIResidentExpeditions()
+			last.Rules.EncounterRate = 0
+			done = last.aiActors.profiles[aiCompanionProfiles]
+			for _, o := range last.aiActors.profiles {
+				o.suspended = o != done
+			}
+			if from == 6000 {
+				last.placeAIActor(last.aiActors.profiles[0], from, x, y)
+			}
+			last.startAIResident(done)
+			e = done.entity
+			if e == nil || e.floor != from || from == 6000 && e.x == x && e.y == y || e.char.Gold != cash || e.pets.Battle != 2 || !last.hasItem(e, 19624) {
+				t.Fatal("airport wake", from)
+			}
+			mm = e.pets.Pets[mmSlot]
+			if mm == nil || mm.Owner != e.char.ID || mm.Level != 25 || mm.LimitLevel != 25 || mm.TempNo != transPetRebel {
+				t.Fatal("airport pet", from)
+			}
+			t.Log("airport wake", from, x, y, e.x, e.y, cash)
+			restarts = restarts[1:]
+		}
+		last.stepAIActors(now, true, false, false)
+		if e.floor == 5000 {
+			gold = e.char.Gold
+		}
+		if prev != e.floor {
+			prev = e.floor
+			t.Log("airport leg", i, e.floor, e.x, e.y, last.freeBagSlots(e), e.char.Gold)
+		}
+	}
+	if len(restarts) != 0 || mm.LimitLevel != 30 || e.floor != 5542 || gold-e.char.Gold != 1000 || last.hasItem(e, 13065) || !last.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[mmSlot] != mm {
+		t.Fatal("airport handoff", e.floor, e.x, e.y, mm.LimitLevel, gold-e.char.Gold, done.goal, done.resident.intent.Reason)
+	}
+	last.removeAIActor(done)
+	if !last.Flush(8 * time.Second) {
+		t.Fatal("final airport flush")
+	}
+	saved := New(end.game, end.db, slog.Default(), 1)
+	defer close(saved.saves)
+	defer saved.Flush(8 * time.Second)
+	if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	final := saved.aiActors.profiles[aiCompanionProfiles]
+	saved.startAIResident(final)
+	re := final.entity
+	if re == nil || re.floor != 5542 || re.char.Gold != gold-1000 || re.pets.Battle != 2 || !saved.hasItem(re, 19624) {
+		t.Fatal("lost airport arrival")
+	}
+	if m := re.pets.Pets[mmSlot]; m == nil || m.TempNo != transPetRebel || m.Owner != re.char.ID || m.Level != 25 || m.LimitLevel != 30 {
+		t.Fatal("lost 25/30 after airport")
+	}
+
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
