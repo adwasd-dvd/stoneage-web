@@ -73,7 +73,7 @@ func (w *World) karutaDeparture(e *entity, state residentDecisionState) karutaTr
 	}
 	// The general preparation check stops at unknown doors. Before
 	// spending a ticket or gold, require both public entrances to be open.
-	if _, ok := w.mailApproach(&probe); !ok {
+	if !w.karutaRouteOpen(&probe, plan) {
 		return none
 	}
 	step, ok := w.residentActivityStep(&probe, plan)
@@ -185,4 +185,29 @@ func (w *World) ranchFare(e *entity, state residentDecisionState) (residentSuppl
 		}
 	}
 	return offer, ranchWorkValue/2 - .2 - .6*float64(offer.good.price)/float64(max(1, state.Spendable)) - float64(steps)/30
+}
+
+// mailApproach covers the outbound gates. With no shells the resident
+// must also walk back to the village merchant before submitting event 6.
+func (w *World) karutaRouteOpen(e *entity, plan activities.Plan) bool {
+	if _, ok := w.mailApproach(e); !ok {
+		return false
+	}
+	for _, stage := range plan.Stage {
+		if stage.Phase == "collect" && w.countItem(e, 2414) > 0 {
+			continue
+		}
+		if w.residentActivityNPC(stage.Target) == nil {
+			return false
+		}
+		if stage.Phase == "collect" {
+			for _, r := range stage.Travel {
+				gate, ok := w.game.WarpAt(r.Floor, r.At[0], r.At[1])
+				if !ok || r.Action != "walk" || gate.ToFloor != r.To || gate.Free != "" || gate.Period != "" {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }

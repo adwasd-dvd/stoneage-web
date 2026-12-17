@@ -549,6 +549,16 @@ func checkKarutaGuards(t *testing.T, w *World, e *entity) {
 
 func checkKarutaDoor(t *testing.T, w *World, e *entity) {
 	t.Helper()
+	plan, _ := playerAssistPlan("quest:goaya")
+	youth := w.residentActivityNPC(plan.Stage[0].Target)
+	if youth == nil {
+		t.Fatal("missing reference NPC")
+	}
+	delete(w.floors[20401], youth.id)
+	if w.stepKarutaDeparture(e) {
+		t.Fatal("accepted missing Goaya youth")
+	}
+	w.floors[20401][youth.id] = youth
 	original := w.game
 	game := *original
 	game.Warps = maps.Clone(game.Warps)
