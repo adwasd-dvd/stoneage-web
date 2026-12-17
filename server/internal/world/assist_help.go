@@ -329,7 +329,7 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				p.retryFeather = s.Item.Name
 			}
 			p.Options = append(p.Options, "retry")
-		} else if p.Attempts == 1 {
+		} else if p.Attempts == 1 && w.rebirthFillAllowed(e, task) {
 			_, order := w.playerGaps(e, []scriptShortfall{shortfall}, nil)
 			if gold := supplyOrderTotal(order); gold > 0 && w.assistHelpCanReturn(e, order[0].shop) &&
 				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {

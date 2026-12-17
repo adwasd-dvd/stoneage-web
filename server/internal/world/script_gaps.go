@@ -510,6 +510,9 @@ type gapFollowUp struct {
 // The order must be the one the panel showed and the player confirmed (the
 // items, counts and total), and it never spends more than that total.
 func (w *World) startGapFill(e *entity, command proto.AssistTaskControl, missing []scriptShortfall, pet *activities.ContractPet, after gapFollowUp) (*playerAssistTask, string) {
+	if !w.rebirthFillAllowed(e, after.resume) {
+		return nil, "转生出发条件已变化，请继续原任务重新检查"
+	}
 	_, order := w.playerGaps(e, missing, pet)
 	switch {
 	case len(missing) == 0:
@@ -641,6 +644,12 @@ func (w *World) fillPausedGap(e *entity, task *playerAssistTask, command proto.A
 		return
 	}
 	if _, why := w.startGapFill(e, command, []scriptShortfall{s}, nil, gapFollowUp{resume: task}); why != "" {
+		if !w.rebirthFillAllowed(e, task) {
+			task.gap, task.gapView = nil, gapView{}
+			task.help.clearPause()
+			task.sendStatus(e, "paused", why, true)
+			return
+		}
 		w.setTaskGap(e, task, s, why)
 		task.sendStatus(e, "paused", task.detail, true)
 	}

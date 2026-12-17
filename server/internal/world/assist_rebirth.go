@@ -127,6 +127,9 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 			step.Blocked = "羽毛飞行会移除其他任务物品，请先手动处理后再继续人物转生"
 		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
+			if e.aiActor == nil {
+				step.Lack = &activities.ContractItem{Name: fordeFeather}
+			}
 		}
 		return step, true
 	}
@@ -194,6 +197,7 @@ func (w *World) playerRebirthApproach(e *entity) (activities.Plan, activities.St
 	}
 	if step, ok := w.playerRebirthTravel(e); ok {
 		if e.party != nil {
+			step.Lack = nil
 			step.Blocked = "请单独行动后继续人物转生"
 		}
 		return activities.Plan{ID: "rebirth-travel"}, step, step.Blocked
@@ -280,7 +284,7 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 	}
 	if e.floor != spiritKingFloor {
 		plan, step, reason := w.playerRebirthApproach(e)
-		if reason != "" {
+		if reason != "" && !(plan.ID == "rebirth-travel" && step.Lack != nil) {
 			w.pausePlayerAssistTask(e, reason)
 			return
 		}
@@ -321,4 +325,16 @@ func (w *World) stepPlayerAssistRebirth(e *entity, task *playerAssistTask) {
 		return
 	}
 	w.finishPlayerAssistTask(e, "done", fmt.Sprintf("已完成人物第 %d 转 · 等级 %d", e.char.Trans, e.char.Level))
+}
+
+// A player or a delayed help reply may accept a quote after departure conditions changed.
+func (w *World) rebirthFillAllowed(e *entity, task *playerAssistTask) bool {
+	if task == nil || task.rebirth == nil || task.plan.ID != "rebirth-travel" {
+		return true
+	}
+	if e.floor != task.help.target.Floor || e.char.Trans != task.rebirth.from || w.rebirthPauseReason(e, task.rebirth.chain) != "" {
+		return false
+	}
+	_, step, _ := w.playerRebirthApproach(e)
+	return step.Lack != nil && step.Lack.Name == fordeFeather
 }
