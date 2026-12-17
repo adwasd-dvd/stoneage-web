@@ -209,6 +209,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		}
 		interrupted := false
 		injured := false
+		bridgeWound := false
 		for i := 0; i < 11000 && spirit.LimitLevel != 20; i++ {
 			if e.fight != nil {
 				room := e.fight.room
@@ -226,6 +227,10 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 						w.tryResolve(room)
 					}
 				}
+			}
+			if tc.visitor && !bridgeWound && guards == 0 && e.floor == 100 && e.x == 472 && e.y == 298 {
+				e.char.HP = w.stats(e).MaxHP * 85 / 100
+				bridgeWound = true
 			}
 			if fixed && !injured && spirit.Level == 15 && e.floor == 100 && e.pets.Battle == 2 {
 				veteranPet := w.petAt(e, 2)
@@ -287,7 +292,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 		}
-		if fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+		if tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
 		}
 		w.removeAIActor(profile)

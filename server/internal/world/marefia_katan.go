@@ -94,7 +94,10 @@ func (w *World) prepareKatanCrossing(e *entity, m *Pet) bool {
 	if d.program == nil || max(abs(e.x-d.program.Anchor[0]), abs(e.y-d.program.Anchor[1])) > 44 {
 		return false
 	}
-	if !w.aiActors.expeditions || e.follow != nil || e.bus != nil || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) || w.fixedResidentLeveling(e) || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+	return w.recoverKatanTeam(e, m)
+}
+func (w *World) recoverKatanTeam(e *entity, m *Pet) bool {
+	if e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.owner != nil || e.party != nil || e.busy() || e.window != nil || !w.aiActors.expeditions || e.follow != nil || e.bus != nil || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) || w.fixedResidentLeveling(e) || !w.residentBattlePetAvailable(e, e.pets.Battle) {
 		return false
 	}
 	if pet, _ := w.residentSceneryPet(e, 15, 1400); pet == nil || pet.TempNo != transPetRebel || m != nil && pet != m {
