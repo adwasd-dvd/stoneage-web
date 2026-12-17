@@ -68,6 +68,10 @@ func TestScriptHelpPlayerNativeFlightMixedFeatherHistory(t *testing.T) {
 	checkPlayerHelpPreview(t, "mixed-flight")
 }
 
+func TestScriptHelpPlayerFlightNeedsFreshConsentAfterFill(t *testing.T) {
+	checkPlayerHelpPreview(t, "mixed-flight-expired")
+}
+
 func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	t.Helper()
 	w, client, id, program, now := gapPlayer(t, "private-player")
@@ -76,7 +80,8 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1},
 		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
 	}
-	flight := scenario == "mixed-flight"
+	expired := scenario == "mixed-flight-expired"
+	flight := scenario == "mixed-flight" || expired
 	mixedHistory := scenario != "walk"
 	step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
 	var price int
@@ -193,6 +198,23 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		if flight {
 			if e.floor != step.Target.Floor || (activities.Point{e.x, e.y}) != program.Anchor {
 				t.Fatalf("purchase did not return to departure: %d/%d/%d", e.floor, e.x, e.y)
+			}
+			if expired {
+				// Simulate lost travel consent after the separately approved purchase.
+				original.confirmTravelTicket = false
+				w.stepPlayerNativeActivity(e, original, step)
+				if e.assistTask != original || original.state != "paused" || original.reason != assistReasonConfirmation ||
+					original.ticket == "" || original.confirmTravelTicket || w.assistHelpCheckpoint(e, original) != facts.Checkpoint {
+					t.Fatalf("expected fresh consent at the original flight checkpoint: %+v", original.result())
+				}
+				if e.floor != step.Target.Floor || (activities.Point{e.x, e.y}) != program.Anchor ||
+					w.contractItemCount(e, item) != 1 || e.char.Gold != 100000-price {
+					t.Fatal("unapproved flight changed departure, ticket or gold")
+				}
+				if got := w.aiActors.scriptHelp; got != want || original.help.calls != 1 {
+					t.Fatalf("confirmation pause changed help counts: %+v calls=%d", got, original.help.calls)
+				}
+				return
 			}
 			w.stepPlayerNativeActivity(e, original, step)
 			if e.floor != step.Target.To || w.contractItemCount(e, item) != 0 ||
