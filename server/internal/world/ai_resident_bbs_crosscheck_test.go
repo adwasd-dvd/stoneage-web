@@ -446,7 +446,8 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var approaching, entered bool
 	seen := make(map[assistRoutePoint]bool)
 	callsAfterWin := w.aiActors.workLedgerStats.Model.Calls
-	for range 600 {
+	afterWin := *now
+	for range 2400 {
 		beforeHP := pet.HP
 		activeBefore, stepBefore := r.nativeRouteID == routeID, r.nativeRouteStep
 		x, y, inBattle := e.x, e.y, e.fight != nil
@@ -566,6 +567,7 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 			switch {
 			case e.floor != fishingOutskirts:
 				entered = e.floor == sea.floor
+				t.Logf("first approach changed floor %d -> %d after win at %v", floorBefore, e.floor, now.Sub(afterWin))
 				approaching = false
 			case !active:
 				approaching = false
@@ -600,13 +602,17 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		if activated && (active || activeBefore) && (active != activeBefore || stepBefore != r.nativeRouteStep || floorBefore != e.floor) {
 			t.Logf("at %v active=%t step=%d floor=%d", elapsed, active, r.nativeRouteStep, e.floor)
 		}
-		if activated && !inBattle && e.fight != nil && e.floor == floor {
+		if activated && !foughtAtTarget && !inBattle && e.fight != nil && e.floor == floor {
 			if spot := w.game.Battle.AreaAt(e.floor, e.x, e.y); spot != nil && spot.Index == area {
 				foughtAtTarget = true
+				t.Logf("new battle at original area %d/%d after win at %v", floor, area, now.Sub(afterWin))
 			}
 		}
 		// A retained area ID or a new intent alone does not indicate a restart.
 		if trial.start.After(start) && sameTarget() {
+			if !reopened {
+				t.Logf("original training window restarted after win at %v", now.Sub(afterWin))
+			}
 			reopened = true
 			if trial.outcome.Wins > 0 && trial.spotXP > 0 {
 				won = true
@@ -618,8 +624,8 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
 	t.Logf("last move=%v final active=%t step=%d floor=%d in battle=%t new battle at target=%t", lastMove, r.nativeRouteID == routeID, r.nativeRouteStep, e.floor, e.fight != nil, foughtAtTarget)
 	t.Logf("first sea approach: distance start/min/last=%d/%d/%d moves=%d revisits=%d sea trace matches=%d closer than previous and start=%d entered=%t", initial, closest, last, moves, repeats, traced, closer, entered)
-	if !entered && closer == 0 {
-		t.Error("expected sea approach movement with a matching trace and a closer position")
+	if !entered || closer == 0 {
+		t.Error("expected trace-matched progress toward the sea entrance and entry into floor 31401")
 	}
 	if !reentered || !activated || !moved {
 		t.Error("expected movement on the original route after returning to the outskirts")
