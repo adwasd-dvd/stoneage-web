@@ -4783,3 +4783,19 @@ test("MM journey offers only the live native step, including stops without a run
   }
   assert.ok(!taskChoices(rows).some(g => g.handoff === "marefia"));
 });
+
+test("MM refreshes on fare payment and disband even if landing preceded disband", async () => {
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  assert.ok(main.includes('c.on("PartyResult", (m) => { if (m.ok) assist.questProgressChanged(m);'));
+  const title = "MM · 按进度继续";
+  let requests = 0;
+  const assist = Object.assign(Object.create(FieldAssist.prototype), {
+    host: { requestCatalog: () => requests++ }, panel: {hidden:false}, page:"script",
+    taskOptions:[{title, handoff:"marefia"}], taskPicker:{value:title}
+  });
+  for (const message of [{t:"Inventory", gold:1500}, {t:"Inventory", gold:500}, {t:"PartyResult", request:0, ok:true}]) {
+    assist.questProgressChanged(message);
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
+  assert.equal(requests, 3);
+});

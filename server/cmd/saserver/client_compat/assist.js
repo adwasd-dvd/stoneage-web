@@ -3148,7 +3148,7 @@ export class FieldAssist {
       const key = message.t === "Pets" ? "progressPets" : "progressItems";
       const stamp = message.t === "Pets"
         ? (message.pets ?? []).map(p => [p.slot, p.sprite, p.level, p.state, p.guard, p.hp > 0].join("/")).join(",")
-        : (message.items ?? []).map(i => [i.slot, i.id, i.pile].join("/")).join(",");
+        : [message.gold, ...(message.items ?? []).map(i => [i.slot, i.id, i.pile].join("/"))].join(",");
       if (this[key] === stamp) return;
       this[key] = stamp;
     }
