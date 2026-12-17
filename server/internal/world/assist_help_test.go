@@ -938,3 +938,56 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptHelpCheckStage(t *testing.T) {
+	w, cl, id, program, _ := gapPlayer(t, "guide-check")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 90
+		e.inv = &inventory{}
+		check := func(task *playerAssistTask, change func(), state string, want ...string) {
+			e.assistTask = task
+			task.state = "paused"
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			if change != nil {
+				change()
+			}
+			w.settleAssistHelp(e, task, q, "check", false)
+			for _, m := range cl.take() {
+				msg, ok := m.(*proto.AssistHelpStatus)
+				if !ok {
+					continue
+				}
+				if msg.State != state || msg.PreviewID != "" || task.state != "paused" || task.help.request != nil {
+					t.Errorf("unexpected check result %+v", msg)
+				}
+				for _, s := range want {
+					if !strings.Contains(msg.Detail, s) {
+						t.Errorf("missing %s in %s", s, msg.Detail)
+					}
+				}
+				return
+			}
+			t.Error("missing check receipt")
+		}
+		task := &playerAssistTask{reason: assistReasonAction}
+		check(task, nil, "kept", "保留当前暂停")
+		task.plan.ID = "adult-rite"
+		e.inv[data.EquipSlots] = &Item{ID: 2417}
+		check(task, nil, "kept", "接取记录", "保留仪玉")
+		e.inv[data.EquipSlots] = nil
+		e.setEventDone(4)
+		for _, p := range caveCampaignPlans[:3] {
+			e.setEventDone(p.Event)
+		}
+		walk := &playerAssistTask{reason: assistReasonPath, hasRoute: true, caveCampaign: true}
+		to := program.Contract.Produces.At.Anchor
+		walk.route = activities.Route{Floor: e.floor, Action: activities.RouteWalk, At: to}
+		walk.goal = aiWaypoint{x: to[0], y: to[1]}
+		walk.help.checkpoint = w.assistHelpCheckpoint(e, walk)
+		walk.help.attempts = 2
+		check(walk, nil, "kept", "5000", "单人或集体", fmt.Sprintf("（%d，%d）", to[0], to[1]))
+		check(walk, func() { e.setEventDone(caveCampaignPlans[3].Event) }, "stale", "重新诊断")
+	})
+}
