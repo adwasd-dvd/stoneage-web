@@ -152,16 +152,16 @@ func TestNorth37SadonChoices(t *testing.T) {
 		if _, v := w.residentSadon(e); v > 0 {
 			t.Error("unrelated arrival")
 		}
-		for _, i := range []int{2, 9, 10, 11, 12, 37, 38} {
+		for _, i := range []int{2, 4, 37, 38} {
 			e.setEventDone(i)
 		}
-		for _, i := range []int{2415, 2697} {
+		for _, i := range []int{2415, 2697, 13061, 13072} {
 			w.addItem(e.inv, w.newItem(g.Items[i]))
 		}
 		r := e.aiActor.resident
 		r.disposition.Style = "做任务"
 		if _, v := w.residentMeng(e); v != 5 {
-			t.Error("qualified quest preference", v)
+			t.Error("qualified quest preference", v, w.mengEntry(e).Reason, w.north37MengGuardsReady(e))
 		}
 		r.disposition.Style = "冲级"
 		if _, v := w.residentMeng(e); v >= 5 {
@@ -171,6 +171,9 @@ func TestNorth37SadonChoices(t *testing.T) {
 		w.addItem(e.inv, w.newItem(g.Items[2477]))
 		if _, v := w.residentMeng(e); v >= 5 {
 			t.Error("paid mining displaced")
+		}
+		for _, event := range []int{9, 10, 11, 12} {
+			e.setEventDone(event)
 		}
 		e.setEventDone(3)
 		e.setEventDone(5)

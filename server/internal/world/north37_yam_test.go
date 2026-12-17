@@ -147,6 +147,20 @@ func TestNorth37YamRoad(t *testing.T) {
 				if e.floor != 1000 || !w.hasItem(e, 2448) {
 					t.Error("landing")
 				}
+				if name == "resident-flight" || name == "resident" {
+					x, y := 50, 117
+					if name == "resident-flight" {
+						x, y = 92, 99
+					}
+					if e.x != x || e.y != y {
+						t.Error("arrival", e.x, e.y)
+						return
+					}
+					north37Continue(t, w, e, 14)
+					if !e.eventDone(13) || !w.hasItem(e, 2450) {
+						t.Error("missing Sadon reward")
+					}
+				}
 			})
 			if w.Panics() != 0 {
 				t.Fatal("panic")
