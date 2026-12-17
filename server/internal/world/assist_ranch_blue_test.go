@@ -155,6 +155,12 @@ func TestRanchBlueTrip(t *testing.T) {
 					}
 				}
 				task := e.assistTask
+				if ai {
+					if k := w.currentQuestKnowledge(e); k == nil || k.Quest != ranchTitle || k.Phase == "unconfirmed" {
+						t.Errorf("resident ranch guide: %+v", k)
+						return
+					}
+				}
 				var floors []int
 				confirmed, turns := 0, 0
 				gold := -1
@@ -207,6 +213,10 @@ func TestRanchBlueTrip(t *testing.T) {
 						continue
 					}
 					if task.ranch.certified && gold < 0 {
+						if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "settle" {
+							t.Errorf("settle: %+v", k)
+							return
+						}
 						gold = e.char.Gold
 					}
 					w.advanceAssistTask(e, task)
@@ -293,11 +303,20 @@ func TestRanchBlueConsent(t *testing.T) {
 			trip := &ranchTrip{caught: pet, until: w.now().Add(time.Minute)}
 			task := &playerAssistTask{start: cmd, state: "running", ranch: trip}
 			e.assistTask = task
+			guideBefore := w.assistHelpPlan(e, task)
+			if k := guideBefore.QuestKnowledge; k == nil || k.Phase != "exchange" {
+				t.Errorf("verified catch: %+v", k)
+			}
+
 			w.advanceAssistTask(e, task)
 			win := e.window
 			if win == nil || win.seq != seqExAccMain || win.exchange == nil || win.exchange.ranch != trip {
 				t.Errorf("%s missing offer %v", change, task.result())
 				return
+			}
+			after := w.assistHelpPlan(e, task)
+			if k := after.QuestKnowledge; k == nil || k.Phase != "unconfirmed" || guideBefore.matches(after) {
+				t.Errorf("pending confirmation: %+v", k)
 			}
 			button := BtnYes
 			if change == "decline" {
@@ -402,6 +421,9 @@ func TestRanchBlueLogin(t *testing.T) {
 			e := w.players[id]
 			task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: ranchID, ConfirmItems: []int{2589}})
 			if state == "catch" {
+				if k := w.questKnowledgeFor(e, ranchID); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "寄存") {
+					t.Errorf("unknown catch: %+v", k)
+				}
 				if task != nil || e.pets.freeCount() != PetSlots-1 || w.hasItem(e, 2589) {
 					t.Errorf("reused catch %v", res)
 				}
@@ -412,6 +434,9 @@ func TestRanchBlueLogin(t *testing.T) {
 				return
 			}
 			if state == "certificate" {
+				if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "restore" {
+					t.Errorf("restore: %+v", k)
+				}
 				if w.hasItem(e, 2596) || !w.hasItem(e, 2593) || !w.hasItem(e, 2589) {
 					t.Errorf("wrong logout items %v", residentScriptItemCounts(e))
 					return

@@ -343,7 +343,7 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 			walk(27, 20, 0, 0, "前往蓝手环捕捉区域")
 			return
 		}
-		if isResident(e) && (w.residentDownBlocked(e, 401) || task.encounterRecovery.paused && task.encounterRecovery.reason == "no_recovery") {
+		if w.ranchCaptureUnsafe(e, task) {
 			stop("捕捉区域有风险或缺少补给，先撤回")
 			return
 		}
@@ -463,4 +463,8 @@ func (w *World) validRanchOffer(e, n *entity, o *exchangeOffer) bool {
 		return false
 	}
 	return slices.Contains(o.pets[:], t.caught)
+}
+
+func (w *World) ranchCaptureUnsafe(e *entity, task *playerAssistTask) bool {
+	return isResident(e) && (w.residentDownBlocked(e, 401) || task != nil && task.encounterRecovery.paused && task.encounterRecovery.reason == "no_recovery")
 }

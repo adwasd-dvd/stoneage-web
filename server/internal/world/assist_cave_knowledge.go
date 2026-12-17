@@ -26,6 +26,9 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
+	if t.ranch != nil {
+		return w.ranchKnowledge(e, t)
+	}
 	if t.rebirth != nil {
 		return w.questKnowledgeFor(e, darkChainID)
 	}

@@ -31,6 +31,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if name == "ranch-blue" {
+		return w.ranchKnowledge(e, nil)
+	}
 	if name == "goaya-mail" {
 		return w.mailKnowledge(e)
 	}
@@ -216,6 +219,53 @@ func (k questKnowledge) summary() string {
 		return fmt.Sprintf("%s前需 %d 格背包空位，当前 %d 格，还差 %d 格。", k.Next, k.NeedFree, k.FreeBag, k.NeedFree-k.FreeBag)
 	}
 	return k.Next + "。"
+}
+
+// Only the live task can establish catch provenance. A ledger reference
+// can recover the durable certificate but never authorize a pet exchange.
+func (w *World) ranchKnowledge(e *entity, task *playerAssistTask) *questKnowledge {
+	if e.inv == nil || e.pets == nil {
+		return nil
+	}
+	var t *ranchTrip
+	if task == nil {
+		t = w.newRanchTrip(e)
+	} else {
+		t = task.ranch
+	}
+	k := &questKnowledge{Quest: ranchTitle, Level: e.char.Level, RequiredLevel: 30, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed"}
+	if task != nil && !w.now().Before(t.until) {
+		k.Next = "牧场打工超时，请保留宠物和证明，核对进度"
+		return k
+	}
+	if gap := w.ranchGap(e, t); gap != "" {
+		k.Next = gap
+		return k
+	}
+	blue := w.countItem(e, 2596) > 0
+	switch {
+	case t.entering && e.floor == 20401:
+		k.Phase, k.Next = "flight", "交回信后核对卡鲁它那村羽毛，单人或集体一根，飞抵后步行入场"
+	case t.entering && e.floor != 201:
+		k.Phase, k.Next = "enter", "从卡鲁它那村南门步行至牧场"
+	case t.certified && blue:
+		k.Phase, k.Next = "settle", "保留蓝手环，向牧场主人交调查证明书领 450 石币，无需再抓宠"
+	case t.certified:
+		k.Phase, k.Next = "restore", "保留调查证明书，凭打工介绍信找材料洞窟管理员补领蓝手环，无需再抓宠"
+	case t.offered:
+		k.Next = "换证尚未完成，保留宠物，核对确认窗口和实际进度"
+	case t.caught != nil:
+		k.Phase, k.Next = "exchange", "带本轮捕获的克克洛斯返回牧场，核对栏位后再确认换证"
+	case w.countItem(e, 2593) == 0:
+		k.Phase, k.Next = "letter", "向牧场主人领取打工介绍信，预留一个宠物空位"
+	case !blue:
+		k.Phase, k.Next = "ring", "找长男进入材料洞窟，凭打工介绍信领取蓝手环"
+	case w.ranchCaptureUnsafe(e, task):
+		k.Next = "捕捉区域有风险或缺少补给，先撤回"
+	default:
+		k.Phase, k.Next = "capture", "凭蓝手环上楼，到捕捉区（27,20）捕获一只 25 至 27 级克克洛斯"
+	}
+	return k
 }
 
 // mailStage only returns engine-authored text. Never forward a dialogue
