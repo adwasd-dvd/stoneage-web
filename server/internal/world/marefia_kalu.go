@@ -37,6 +37,13 @@ func (w *World) residentKaluLeg(e *entity, m *Pet) (*Pet, string) {
 	if m.TempNo != transPetRebel || m.EnemyID != 1479 || !w.marefiaRouteReady(e, mmKaluWalk, 3000, 4000) {
 		return nil, ""
 	}
+	// Both generations share the native 30-level dialogue. Do not spend
+	// a ticket if the ordinary arrival could select a different spirit.
+	for slot, other := range e.pets.Pets {
+		if other != m && w.sceneryPetAvailable(e, slot, 30) {
+			return nil, ""
+		}
+	}
 	d := w.importedAssistRoutes[mmKaluWalk]
 	if e.floor == 3000 || e.floor == 200 || e.floor == 4000 {
 		if !w.residentScriptReadyWithSpace(e, d.program, 0) {

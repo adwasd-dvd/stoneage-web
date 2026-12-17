@@ -245,6 +245,13 @@ func TestResidentMarefiaKaluDeparture(t *testing.T) {
 		}
 		m.TempNo = transPetRebl2
 		e.setEventDone(180)
+		other := *m
+		other.TempNo = transPetRebel
+		e.pets.Pets[1] = &other
+		check("")
+		e.pets.Pets[0], e.pets.Pets[1] = &other, m
+		check("")
+		e.pets.Pets[0], e.pets.Pets[1] = m, nil
 		check("")
 		m.TempNo = transPetRebel
 		m.LimitLevel = 35
