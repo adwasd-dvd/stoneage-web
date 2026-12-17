@@ -6,12 +6,19 @@
 
 图鉴与旧攻略用字有差异时，可用任一名称搜索。例如「霍尔克和缪娜成长」。HTTP 目录和 `--catalog growth` 顶层的可选数组 `growthAliases` 用 `pet` 对应原记录，`albumName` 为图鉴名称，`albumNumber` 为游戏显示的编号（从 1 开始）。旧版无此字段时按原名检索。同一行只计一次。相簿编号不能用作宠物模板编号或交付依据。
 
+## 玛蕾菲雅看风景
+
+版本看板归在 P2（2.5）。搜索「一代 MM 15级」「二代MM25」「玛蕾菲雅65级」或到附近频道询问「二代 MM 25 级去哪看风景？」。查询以当前等级为准。宠物必须达到这一级上限，先由主人放到面前，对话后收回并核对新的上限。只听到伤势提示时先恢复。65 级需留三个道具空位。二代 25 级有两处可选，在 5578 可能要再次对话。
+
+公开目录提供景点资料。当前角色能否出发、路线、任务状态、战宠和补给要在游戏内另行确认。到站不会自动给玩家提升上限。79 级转宠另有条件。
+
 ## 外部工具
 
 向游戏网页所在的服务请求 `GET /guide/v1/catalog.json`。支持 HEAD，可独立读取，无需登录。使用固定路径，不附带账号、关键词、存档或会话凭据。服务未开放跨域浏览器读取。响应为 UTF-8 JSON，顶层 `schema` 为 `stoneage.guide.v1`。非成功响应、未知版本或资料缺失时停止使用，保留普通脚本入口。客户端只在首次展开时加载，服务更新后请刷新页面。
 
 |字段|对应的 stoneage-guide --catalog 参数|说明|
 |---|---|---|
+|marefia|marefia <游戏数据目录>|按 generation（1、2）和 level（实际等级与当前上限）筛选全部匹配项。floor 为地图，nextLimit 为对话成功后的上限，freeBag 为建议预留道具格数，action 为主人操作说明。此数组可缺省。|
 |darkCave|dark-cave|漆黑洞窟十层、二十层固定首领战。layer 是楼层，floor 与 x、y 是 NPC 出生中心。enemies 按原版配置顺序给出敌人编号和等级。landingFloor、landingX、landingY 是战胜落点。旧版目录可缺省。|
 |travel|travel|单人羽毛的物品编号、柜台位置、参考单价与落点|
 |storage|storage|普通寄放和账号仓库的容量、计费依据与限制。counterOrDefault 的 baseGold 是缺省费用|
@@ -37,4 +44,16 @@ def south_stops(origin, stone):
         raise ValueError("不支持的知识库版本")
     return [(r["line"], r["floor"], r["x"], r["y"])
             for r in guide["jot"] if r.get("requiredStone") == stone]
+```
+
+
+离线查询使用本服游戏数据目录，命令 `stoneage-guide --catalog marefia ./gamedata` 读取其中的 `npc/pettalk` 文件，输出 `stoneage.marefia.v1`。HTTP 目录使用开服时加载的同一份规则。标准数据有一代 14 条、二代 15 条，79 级无升限记录。以下 Python 代码对已读入的 HTTP 目录 `doc` 保留同级的所有候选。
+
+```python
+if doc.get("schema") != "stoneage.guide.v1":
+    raise ValueError("目录版本不匹配")
+options = [row for row in doc.get("marefia", [])
+           if row["generation"] == 2 and row["level"] == 25]
+for row in options:
+    print(row["floor"], row["nextLimit"], row["action"])
 ```

@@ -1,10 +1,11 @@
 package world
 
 import (
-	"sa/server/internal/proto"
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestMarefiaReferences(t *testing.T) {

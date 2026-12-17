@@ -68,7 +68,12 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 	for i, template := range []int{transPetRebel, transPetRebl2} {
 		for seg := range strings.SplitSeq(talk[template], "OVER") {
 			l, f, n := sceneryStep(seg, 0)
-			if l == 0 || l%5 != 0 || n != min(79, l+5) {
+			if l == 0 || l%5 != 0 || n != min(79, l+5) || f > 2147483647 {
+				continue
+			}
+			// Do not publish stock bag advice for a modified reward table.
+			items, _ := data.ArgField(seg, "AddItem")
+			if l == 65 && items != "19688,19688,19688" || l != 65 && items != "" {
 				continue
 			}
 			row := MarefiaFact{Generation: i + 1, Level: l, Floor: f, NextLimit: n, Action: sceneryAdvice(template, l, f, n)}
