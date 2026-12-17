@@ -634,6 +634,25 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					t.Fatal("stale full guide authorized a trial")
 				}
 				before++
+				// A wider range can invalidate a decision even when both
+				// warnings shown to the planner remain word-for-word identical.
+				w.recordResidentSupplyWitness(extra, post, ResidentBBSResultFail, travel.UnitGold)
+				mixed := w.ledgerSupplyQuote(b, block, true)
+				if !strings.Contains(mixed.fact.ForumCaution, "数量未减少") || !strings.Contains(mixed.fact.ForumCaution, "异价") ||
+					mixed.fact.PriorStep != "" || mixed.attempt == nil || mixed.attempt.post != 0 || w.revisitableSupply(mixed) {
+					t.Fatal("combined warnings lost or credited as a recommendation")
+				}
+				w.recordResidentSupplyWitness(extra, post, ResidentBBSResultGood, travel.UnitGold+2)
+				wider := w.ledgerSupplyQuote(b, block, true)
+				if mixed.fact != wider.fact || mixed.sameGuide(wider) || post.Failed != 1 || post.Succeeded != residentBBSRing {
+					t.Fatal("range change should alter evidence alone, without gaining votes")
+				}
+				if w.applyResidentLedgerSupply(b, l, mixed, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) ||
+					w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 || q.attempt.bank.supplyTries != 0 {
+					t.Fatal("unchanged warnings authorized a stale trial")
+				}
+				before++
+				post.Failed, post.Experience.failedFloor = 0, 0
 				table[post.ID] = original
 				post.Succeeded, post.Experience.Reliable, post.Experience.MaxCost = 1, false, travel.UnitGold
 			}
