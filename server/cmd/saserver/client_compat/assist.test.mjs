@@ -4350,3 +4350,22 @@ test("ranch flight requires separate ticket consent", t => {
   assert.equal(sent[0].confirmTicket, true);
   assert.deepEqual(sent[0].confirmItems, ranch.materialIDs);
 });
+
+test("Fooba keeps the father's reward separate from making the antidote", t => {
+  const medicine = { id: "quest:fooba-antidote", category: "任务", native: true, title: "逃走的呼拔拔" };
+  const father = { id: "quest:fooba-father", category: "任务", native: true, title: "送药给小孩的父亲", materialIDs: [2449] };
+  assert.match(relatedScriptChoices("quest:cedar-bracelet", [medicine])[0].label, /两张乌鲁力/);
+  assert.equal(relatedScriptChoices(medicine.id, [father])[0].target, father.id);
+  assert.ok(taskChoices([medicine, father]).some(g => g.target === father.id));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  assist.startNative(father);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /一份麻痹解药.*阿萨Lv3鸣子/);
+  accept = true;
+  assist.startNative(father);
+  assert.deepEqual(sent[0].confirmItems, [2449]);
+});

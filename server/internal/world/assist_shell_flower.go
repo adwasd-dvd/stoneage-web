@@ -49,6 +49,9 @@ func (w *World) shellFlowerBlock(e *entity) string {
 // Event 2 can end with either reward. Hero island checks the shell itself,
 // including on return trips after the rescue and after the four stones.
 func (w *World) residentQuestFinished(e *entity, plan activities.Plan) bool {
+	if plan.ID == foobaPlan && w.hasItem(e, 1264) {
+		return true
+	}
 	if plan.ID == "hero-shell" {
 		return w.nativeActivityComplete(e, plan)
 	}

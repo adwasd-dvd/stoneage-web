@@ -11982,8 +11982,15 @@
     "Stage": [
       {
         "Phase": "accept", "Title": "向吉萨拉奇说果实鸡尾酒领取竖琴", "DialogueEvent": -1, "DialogueType": "exchange",
-        "Require": {"Floor": 3200, "MissingItem": 2447, "ItemCountItem": 2446, "ItemCountBelow": 10},
-        "Target": {"Action": "exchange", "Floor": 3200, "At": [85, 53], "NPC": "sainasu/event/nevent02_4", "Keyword": "果实鸡尾酒"}
+        "Require": {"MissingItem": 2447, "ItemCountItem": 2446, "ItemCountBelow": 10},
+        "Target": {"Action": "exchange", "Floor": 3200, "At": [85, 53], "NPC": "sainasu/event/nevent02_4", "Keyword": "果实鸡尾酒"},
+        "Travel": [
+          {"Floor": 3000, "To": 3300, "Action": "feather"},
+          {"Floor": 3305, "At": [11, 15], "To": 3300, "Action": "walk"},
+          {"Floor": 3300, "At": [73, 45], "To": 200, "Action": "walk"},
+          {"Floor": 200, "At": [510, 496], "To": 3200, "Action": "walk", "StartRadius": 28,
+           "Checkpoints": [[551,743],[552,729],[555,710],[555,696],[559,685],[559,677],[550,673],[536,673],[527,663],[523,639],[521,612],[521,587],[510,565],[494,548],[487,526],[493,506],[507,497]]}
+        ]
       },
       {
         "Phase": "collect", "Title": "携带竖琴前往加鲁卡收集十根逃走呼拔拔的骨",
@@ -12000,6 +12007,19 @@
           {"Floor": 3200, "To": 3300, "Action": "feather"},
           {"Floor": 3300, "At": [59, 45], "To": 3305, "Action": "walk"}
         ]
+      }
+    ]
+  },
+  {
+    "ID": "fooba-father", "Title": "逃走的呼拔拔 · 送药给小孩的父亲",
+    "Source": "1.82 合集 38、sainasu/event/nevent02_3",
+    "CompletionItem": 1264, "Level": 1, "Solo": true, "RequirementPhases": true,
+    "Reward": {"SpendItems": [2449], "Item": 1264, "Minutes": 2},
+    "Stage": [
+      {
+        "Phase": "submit", "Title": "交一份麻痹解药，换阿萨Lv3鸣子", "DialogueEvent": -1,
+        "Require": {"Floor": 3305, "Item": 2449},
+        "Target": {"Action": "exchange", "Floor": 3305, "At": [15, 14], "NPC": "sainasu/event/nevent02_3"}
       }
     ]
   }

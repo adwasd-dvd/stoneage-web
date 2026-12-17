@@ -245,7 +245,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return imported, nil
 	}
 	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
-		&residentCaptureScript, &residentFoobaScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript, &residentShellFlowerScript,
+		&residentCaptureScript, &residentFoobaScript, &residentFoobaFatherScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript, &residentShellFlowerScript,
 		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentHeroFireStoneScript, &residentHeroFourStonesScript,
 		&residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)

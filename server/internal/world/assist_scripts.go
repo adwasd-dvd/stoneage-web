@@ -110,6 +110,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentFoobaScript.Purpose
 			}
+			if plan.ID == foobaFatherPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentFoobaFatherScript.Purpose
+			}
 			if plan.ID == marjuPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentMarjuScript.Purpose

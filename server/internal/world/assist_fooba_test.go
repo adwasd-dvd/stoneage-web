@@ -1,8 +1,10 @@
 package world
 
 import (
+	"math/rand/v2"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,14 +13,20 @@ import (
 )
 
 func TestFoobaAntidote(t *testing.T) {
-	for _, role := range []string{"player", "resident"} {
+	for _, role := range []string{"player", "resident", "player-cedar", "resident-cedar"} {
 		t.Run(role, func(t *testing.T) {
 			w, db := setupQuestChains(t)
-			c := newChar(t, db, "fooba", 3200, 84, 53)
+			cedar := strings.HasSuffix(role, "-cedar")
+			floor, x, y := 3200, 84, 53
+			if cedar {
+				floor, x, y = 3000, 113, 70
+			}
+			cl := &fakeClient{}
+			c := newChar(t, db, "fooba", floor, x, y)
 			id := int(c.ID)
-			ai := role == "resident"
+			ai := strings.HasPrefix(role, "resident")
 			if !ai {
-				w.Enter(c, &fakeClient{})
+				w.Enter(c, cl)
 			}
 			plan, ok := playerAssistPlan(playerQuestPrefix + foobaPlan)
 			if !ok {
@@ -43,7 +51,7 @@ func TestFoobaAntidote(t *testing.T) {
 					}
 					w.EnableAIResidentExpeditions()
 
-					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3200, 84, 53)
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
 					// A prepared expedition, not a level-one starter pet.
 					for _, pet := range e.pets.Pets {
 						if pet != nil {
@@ -57,6 +65,19 @@ func TestFoobaAntidote(t *testing.T) {
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				w.addItem(e.inv, w.newItem(w.game.Items[13071]))
+				if cedar {
+					w.rnd = rand.New(rand.NewPCG(1744, 1))
+					if step, ok := w.nativeActivityStep(e, plan); !ok || step.Blocked == "" {
+						t.Error("spent the return ticket")
+					}
+					e.char.Gold = 68000
+					for _, id := range []int{1, 6, 7, 8, 18, 19, 20, 21, 22} {
+						e.setEventDone(id)
+					}
+					for _, id := range []int{2481, 2414, 2484, 2489, 2427, 1206, 13071} {
+						w.addItem(e.inv, w.newItem(w.game.Items[id]))
+					}
+				}
 				w.itemsChanged(e)
 				n := w.residentActivityNPC(plan.Stage[0].Target)
 				if n == nil || n.npc.Name != "吉萨拉奇" {
@@ -67,14 +88,14 @@ func TestFoobaAntidote(t *testing.T) {
 				n.npc.Arg += "|DelItem:2447"
 				changed, _ := w.nativeActivityStep(e, plan)
 				n.npc.Arg = original
-				if changed.Blocked == "" {
+				if !cedar && changed.Blocked == "" {
 					t.Error("unreviewed exchange")
 				}
 
 				if ai {
 					r := w.rankResidentActions(e, w.residentDecisionState(e))
 					if r[0].Quest != foobaPlan || !w.runResidentScoredAction(e, r[0]) {
-						t.Errorf("not chosen %+v", r[0])
+						t.Errorf("not chosen %+v, reward=%v", r[0], w.residentQuestOpportunity(e, plan, changed, w.residentDecisionState(e)))
 						return
 					}
 				} else {
@@ -93,7 +114,7 @@ func TestFoobaAntidote(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			var floors []int
+			floors := []int{floor}
 			tickets, encounters := 0, 0
 			for part := 0; part < 4; part++ {
 				var prompt string
@@ -144,14 +165,18 @@ func TestFoobaAntidote(t *testing.T) {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
 			}
 			w.Do(func() {
-				if !slices.Equal(floors, []int{3200, 200, 3300, 3305}) || encounters == 0 {
+				want := []int{3200, 200, 3300, 3305}
+				if cedar {
+					want = append([]int{3000, 3300, 200}, want...)
+				}
+				if !slices.Equal(floors, want) || encounters == 0 {
 					t.Errorf("floors %v encounters %d", floors, encounters)
 				}
 				t.Log(floors, encounters)
 				if _, ok := w.nativeActivityStep(e, plan); ok {
 					t.Error("completed task offered again")
 				}
-				if !w.hasItem(e, 2447) || w.hasItem(e, 2446) || w.countItem(e, 2449) != 1 || (!ai && (task.state != "done" || tickets != 1)) || ai && e.aiActor.resident.script != nil {
+				if !w.hasItem(e, 2447) || w.hasItem(e, 2446) || w.countItem(e, 2449) != 1 || (!ai && (task.state != "done" || tickets != 1+boolInt(cedar))) || ai && e.aiActor.resident.script != nil {
 					step, _ := w.nativeActivityStep(e, plan)
 					t.Errorf("floor %d %d,%d step %s blocked %s inv %v", e.floor, e.x, e.y, step.Task, step.Blocked, residentScriptItemCounts(e))
 					if ai {
@@ -161,6 +186,81 @@ func TestFoobaAntidote(t *testing.T) {
 					}
 				}
 			})
+			if cedar && !t.Failed() {
+				verify := func(w *World, e *entity) {
+					t.Helper()
+					if e.floor != 3305 || w.hasItem(e, 2449) || w.hasItem(e, 2446) || w.hasItem(e, 13071) || e.char.Gold != 68000 {
+						t.Errorf("wrong father settlement floor=%d gold=%d", e.floor, e.char.Gold)
+					}
+					for _, id := range []int{1264, 2447, 2481, 2414, 2484, 2489, 2427, 1206} {
+						if countItem(e, id) != 1 {
+							t.Errorf("expected one %d", id)
+						}
+					}
+				}
+				w.Do(func() {
+					now = now.Add(4 * time.Minute)
+					if ai {
+						w.chooseResidentIntent(e)
+						b := residentSelectedBid(e.aiActor.resident.intent)
+						if b.Quest != foobaFatherPlan || !w.runResidentScoredAction(e, b) {
+							t.Errorf("expected father got %s/%s", b.Goal, b.Quest)
+							return
+						}
+					} else {
+						cmd := proto.AssistTaskControl{ID: playerQuestPrefix + foobaFatherPlan}
+						if run, _ := w.startAssistTask(e, cmd); run != nil || !w.hasItem(e, 2449) {
+							t.Error("unconfirmed hand-in")
+							return
+						}
+						cmd.ConfirmItems = []int{2449}
+						if run, out := w.startAssistTask(e, cmd); run == nil {
+							t.Error(out)
+							return
+						}
+					}
+					for range 100 {
+						now = now.Add(time.Second)
+						if ai {
+							if e.aiActor.resident.script == nil {
+								break
+							}
+							w.stepResidentScript(e)
+						} else {
+							if e.assistTask == nil || e.assistTask.state != "running" {
+								break
+							}
+							w.advanceAssistTask(e, e.assistTask)
+						}
+					}
+					verify(w, e)
+					if ai {
+						w.saveAIActor(e)
+					}
+				})
+				if t.Failed() {
+					return
+				}
+				if ai {
+					flushSaves(w)
+					next := New(w.game, db, w.log, 1)
+					defer close(next.saves)
+					defer next.Flush(8 * time.Second)
+					if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Fatal(err)
+					}
+					p := next.aiActors.profiles[aiCompanionProfiles]
+					verify(next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y))
+				} else {
+					<-w.Leave(id, cl)
+					saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					w.Enter(saved, cl)
+					exChar(w, id, func(e *entity) { verify(w, e) })
+				}
+			}
 			if w.Panics() != 0 {
 				t.Error("world panic")
 			}
@@ -289,6 +389,58 @@ func TestFoobaAllBones(t *testing.T) {
 		}
 		if run.state != "done" || w.countItem(e, 2446) != 0 || w.countItem(e, 2449) != 1 {
 			t.Errorf("all bones %+v inv %v", run.result(), residentScriptItemCounts(e))
+		}
+	})
+}
+
+func TestFoobaFatherOneDose(t *testing.T) {
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "fooba-dose", 3305, 15, 15)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	plan, ok := playerAssistPlan(playerQuestPrefix + foobaFatherPlan)
+	if !ok {
+		t.Fatal("missing father")
+	}
+	exChar(w, id, func(e *entity) {
+		if _, ok := w.nativeActivityStep(e, plan); ok {
+			t.Error("requested medicine without antidote")
+		}
+		for range 2 {
+			w.addItem(e.inv, w.newItem(w.game.Items[2449]))
+		}
+		w.itemsChanged(e)
+		n := w.residentActivityNPC(plan.Stage[0].Target)
+		if n == nil || n.npc.Name != "小孩的父亲" {
+			t.Error("wrong contact")
+			return
+		}
+		original := n.npc.Arg
+		n.npc.Arg = strings.Replace(original, "2449*1", "2449*2", 1)
+		step, _ := w.nativeActivityStep(e, plan)
+		n.npc.Arg = original
+		if step.Blocked == "" {
+			t.Error("unreviewed exchange")
+		}
+	})
+	a := gapEntry(t, w, cl, id, playerQuestPrefix+foobaFatherPlan)
+	if a.Reason != "" || !slices.Equal(a.MaterialIDs, []int{2449}) {
+		t.Fatalf("catalog %v %s", a.MaterialIDs, a.Reason)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: a.ID, ConfirmItems: a.MaterialIDs})
+	exChar(w, id, func(e *entity) {
+		for range 10 {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			w.advanceAssistTask(e, e.assistTask)
+		}
+		if w.countItem(e, 2449) != 1 || countItem(e, 1264) != 1 {
+			t.Errorf("expected one dose left and one prize %v", residentScriptItemCounts(e))
+		}
+		if _, ok := w.nativeActivityStep(e, plan); ok {
+			t.Error("repeated hand-in")
 		}
 	})
 }
