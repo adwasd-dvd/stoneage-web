@@ -100,6 +100,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				continue
 			}
 			row := MarefiaFact{Generation: i + 1, Level: l, Floor: f, NextLimit: n, Action: sceneryAdvice(template, l, f, n)}
+			if kinzoDestination(l, f) {
+				row.Action += kinzoAdvice
+			}
 			if template == transPetRebel && l == 15 && f == 1400 && n == 20 {
 				row.Practice = samugirPractice()
 				row.Action += row.Practice.publicAdvice()
@@ -173,6 +176,9 @@ func sceneryLevel(id string) int {
 	case "s2-43befbcd4f6b":
 		return 75
 	default:
+		if level := kinzoCrossing(id); level != 0 {
+			return level
+		}
 		return kinzoLevel(id)
 	}
 }
@@ -265,6 +271,9 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
 		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAdvice(pet.TempNo, level, d.floor, next))
+		if kinzoCrossing(id) != 0 && e.floor != d.floor {
+			k.Next += "近藏在场时，停在桥北面南对话，打赢后继续。"
+		}
 		if campScenery(id) {
 			k.Next += "若只听到伤势提示且上限未变，请先恢复后再对话。"
 		}

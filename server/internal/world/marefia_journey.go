@@ -144,17 +144,23 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
 	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
+	if kinzoDestination(m.Level, floor) {
+		hint = kinzoAdvice
+	}
 	for _, p := range w.assistPrograms {
 		if sceneryLevel(p.ID) != m.Level {
 			continue
 		}
 		route := w.importedAssistRoutes[p.ID].script
+		if kinzoLevel(p.ID) != 0 && kinzoWrongBank(e, p.ID) {
+			continue
+		}
 		// A shared map alone does not establish that a route is reachable.
-		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200) && route != nil && route.IncludesFloor(e.floor)
+		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route != nil && route.IncludesFloor(e.floor)
 		if p.Floor != e.floor && !resume {
 			continue
 		}
-		if resume {
+		if resume || kinzoLevel(p.ID) != 0 {
 			if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[p.ID], -1); !ok {
 				continue
 			}

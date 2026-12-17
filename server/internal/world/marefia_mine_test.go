@@ -19,6 +19,7 @@ func TestMarefiaKatanChallenge(t *testing.T) {
 func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy int) {
 	t.Helper()
 	gate := sceneryBattleFor(idRoute)
+	level := kinzoCrossing(idRoute)
 	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
 	if path == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
@@ -39,6 +40,26 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 		if _, err := w.LoadAIResidentScripts(path); err != nil {
 			t.Error(err)
 			return
+		}
+		if level != 0 {
+			e.char.Level = 80
+			e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 90, 65, 60, 40
+			e.char.Charm = 100
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			v := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[1], 80, 10), e.char.ID)
+			v.HP, v.VariableAI = w.petMaxHP(v), 10000
+			e.pets.Pets[2], e.pets.Battle = v, 2
+			m := w.petFromEnemy(w.game.Battle.Enemies[1479])
+			m.bindMarefiaOwner(e.char.ID)
+			m.Level, m.LimitLevel = level, level
+			m.HP = w.petMaxHP(m)
+			e.pets.Pets[0] = m
+			e.setEventDone(70)
+			w.addItem(e.inv, w.newItem(w.game.Items[19624]))
+			if step, hint := w.marefiaJourney(e); step != idRoute {
+				t.Error("Jaja departure", step, hint)
+				return
+			}
 		}
 		if idRoute == katanSceneryID {
 			var result assistTaskResult
@@ -70,6 +91,11 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 			if task.state != "paused" || task.detail != gate.prompt || e.fight != nil || e.floor != gate.floor || e.x != gate.approach[0] || e.y != gate.approach[1] {
 				t.Errorf("blocked route at %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
 			}
+			if level != 0 {
+				if step, hint := w.marefiaJourney(e); step != idRoute {
+					t.Error("north bank", step, hint)
+				}
+			}
 			w.face(e, n)
 		})
 		if t.Failed() {
@@ -81,7 +107,27 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 	cl.take()
 	talkYes(t, w, id, cl, n)
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
-	npcEnemyWin(t, w, id, cl)
+	if level == 0 {
+		npcEnemyWin(t, w, id, cl)
+	} else {
+		for turn := 0; turn < 60; turn++ {
+			target, skill := -1, -1
+			w.Do(func() {
+				if e := w.players[id]; e.fight != nil {
+					target, skill = trainingAim(e)
+				}
+			})
+			if target < 0 {
+				break
+			}
+			w.BattleCommand(id, "attack", target, -1)
+			w.BattlePetCommand(id, skill, target)
+			cl.take()
+		}
+		if !n.hidden() {
+			t.Fatal("Kinzo still guarding")
+		}
+	}
 	w.Do(func() {
 		if task.state != "paused" {
 			t.Error("mid-battle resume bypassed manual handoff")
@@ -93,6 +139,38 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 		e := w.players[id]
 		if task.state != "done" || e.floor != to || e.x != dx || e.y != dy {
 			t.Errorf("after victory %d (%d,%d): %+v", e.floor, e.x, e.y, task.result())
+		}
+	})
+	if level == 0 || t.Failed() {
+		return
+	}
+	var spirit *Pet
+	var dir int
+	w.Do(func() {
+		e := w.players[id]
+		spirit = e.pets.Pets[0]
+		var ok bool
+		dir, ok = walkableStep(w.game, w.game.Floors[to], dx, dy)
+		e.dir = dir
+		if !ok || spirit.LimitLevel != level {
+			t.Error("arrival must not raise the cap by itself")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	talkAtGrowthStation(t, w, cl, id, spirit, level, to, dx, dy, dir)
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if m := e.pets.Pets[0]; e.floor != to || e.pets.Battle != 2 || m == nil || m.Owner != c.ID || m.Level != level || m.LimitLevel != level+5 || !w.hasItem(e, 19624) {
+			t.Error("lost Kinzo arrival", level)
 		}
 	})
 }
@@ -166,4 +244,9 @@ func TestMarefiaMineCachedPath(t *testing.T) {
 			t.Error("cached move missed guard revival")
 		}
 	})
+}
+
+func TestMarefiaKinzoChallenge(t *testing.T) {
+	checkSceneryChallenge(t, kinzoTrips[0].fullID(), "sb_kinzo.arg", 3000, 94, 97, 20301, 281, 126)
+	checkSceneryChallenge(t, kinzoTrips[1].fullID(), "sb_kinzo.arg", 3000, 94, 97, 3300, 45, 67)
 }

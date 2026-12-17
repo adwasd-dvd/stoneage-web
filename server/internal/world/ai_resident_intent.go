@@ -812,6 +812,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				reason = "使用已有加加村单人羽毛，带一代 MM 步行去卡鲁它那"
 			case mmAirportWalk:
 				reason = "下机后带一代 MM 到机场看风景"
+			default:
+				reason = fmt.Sprintf("带 %d 级 MM 经近藏桥去看风景", trainee.Level)
 			}
 		}
 		choices = append(choices, residentChoice{"pet", reason, rate})

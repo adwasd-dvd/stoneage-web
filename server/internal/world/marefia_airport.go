@@ -34,6 +34,9 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 			return m, leg
 		}
 	}
+	if m, leg := w.residentKinzoLeg(e); leg != "" {
+		return m, leg
+	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
 	d := w.importedAssistRoutes[mmAirportWalk]
 	if m == nil || m.TempNo != transPetRebel || !w.marefiaRouteReady(e, mmAirportWalk, 5543, 5542) {

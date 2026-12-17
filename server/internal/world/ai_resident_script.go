@@ -221,6 +221,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = withKakScenery(programs)
 	programs = w.withMMFlight(withBlueScenery(programs))
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
+	programs = w.withKinzoCrossings(programs)
 	programs = w.withMineScenery(programs)
 	beforeScenery := len(programs)
 	programs = w.withKatanScenery(programs)

@@ -61,6 +61,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 			action = "已到站"
 		}
 		hint := sceneryAdvice(pet.TempNo, pet.Level, floor, next)
+		if kinzoDestination(pet.Level, floor) && floor != e.floor {
+			hint += kinzoAdvice
+		}
 		return fmt.Sprintf("MM 卡在 %d 级，%s%s地图 %d，%s", pet.Level, action, w.floorName(floor), floor, hint)
 	}
 	if katanReturn {
