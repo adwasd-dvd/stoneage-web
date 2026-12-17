@@ -99,7 +99,9 @@ func TestDragonTrip(t *testing.T) {
 		})
 	}
 }
-func TestDragonResidentReload(t *testing.T) {
+func TestDragonResidentReload(t *testing.T) { replayDragonResident(t, false) }
+func TestDragonAfterTiger(t *testing.T)     { replayDragonResident(t, true) }
+func replayDragonResident(t *testing.T, afterTiger bool) {
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "dragon.db"))
 	if err != nil {
@@ -118,7 +120,17 @@ func TestDragonResidentReload(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		if i == 0 {
-			equipGemTraveller(t, w, w.placeAIActor(p, 3300, 69, 51))
+			if afterTiger {
+				e := w.placeAIActor(p, 3400, 63, 48)
+				equipGemTraveller(t, w, e)
+				w.addItem(e.inv, w.newItem(g.Items[dragonUliFeather]))
+				if _, v := w.residentDragon(e); v > 0 {
+					t.Error("unrelated errand")
+				}
+				w.addItem(e.inv, w.newItem(g.Items[2451]))
+			} else {
+				equipGemTraveller(t, w, w.placeAIActor(p, 3300, 69, 51))
+			}
 		} else {
 			w.startAIResident(p)
 		}
@@ -127,6 +139,9 @@ func TestDragonResidentReload(t *testing.T) {
 			t.Fatal("missing actor")
 		}
 		if i == 4 {
+			if afterTiger && (w.hasItem(e, dragonUliFeather) || !w.hasItem(e, 2451)) {
+				t.Error("ticket or grape")
+			}
 			dragonEnd(t, w, e, d)
 			return
 		}
@@ -137,6 +152,9 @@ func TestDragonResidentReload(t *testing.T) {
 			a, v := w.residentDragon(e)
 			t.Errorf("bid %+v offer %+v %f", bid, a, v)
 			return
+		}
+		if i == 0 && afterTiger {
+			runGemTest(t, w, e, 3300)
 		}
 		runGemTest(t, w, e, until)
 		if t.Failed() {
@@ -265,5 +283,57 @@ func TestDragonDefeat(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestDragonTicketGuard(t *testing.T) {
+	for _, change := range []string{"group", "cargo", "full"} {
+		t.Run(change, func(t *testing.T) {
+			w, db, g := setup(t)
+			gemLibrary(t, w)
+			c := newChar(t, db, "dragon-guard", 3412, 14, 15)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				equipGemTraveller(t, w, e)
+				d := &dragonRewards[0]
+				w.addItem(e.inv, w.newItem(g.Items[13051]))
+				if a, _ := w.dragonEntry(e, d); a.Reason == "" {
+					t.Error("accepted group ticket")
+				}
+				w.addItem(e.inv, w.newItem(g.Items[dragonUliFeather]))
+				if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: d.id, ConfirmItems: dragonInputs, ConfirmTicket: true}); task != nil {
+					t.Error("stale approval")
+					return
+				}
+				if !dragonStart(t, w, e, d) {
+					return
+				}
+				task := e.assistTask
+				if w.assistTaskCheckpoint(e, task) != nil {
+					t.Error("stored flight approval")
+				}
+				slot, why := w.dragonTicket(e)
+				if why != "" {
+					t.Error(why)
+					return
+				}
+				switch change {
+				case "group":
+					e.inv[slot] = nil
+				case "cargo":
+					w.addItem(e.inv, w.newItem(g.Items[2609]))
+				case "full":
+					for i := data.EquipSlots; i < data.ItemSlots; i++ {
+						if e.inv[i] == nil {
+							e.inv[i] = w.newItem(g.Items[1507])
+						}
+					}
+				}
+				w.stepDragon(e, task, d)
+				if e.floor != 3412 || !w.hasItem(e, 13051) || change != "group" && !w.hasItem(e, dragonUliFeather) || task.state == "running" {
+					t.Errorf("unsafe departure floor %d state %s", e.floor, task.state)
+				}
+			})
+		})
 	}
 }

@@ -65,6 +65,7 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				prepareFoobaReturn(t, w, p, &now)
+				w.addItem(p.inv, w.newItem(g.Items[dragonUliFeather]))
 				pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 65, battle.EnemySlot(0)), p.char.ID)
 				pet.Skills[0], pet.VariableAI, pet.HP = 626, 10000, w.petMaxHP(pet)
 				p.pets.Pets[1], p.pets.Battle = pet, 1
@@ -236,6 +237,41 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 		if grapes != 1 || w.countItem(p, 2455) != 0 || w.countItem(p, 2456) != 0 || p.pets.freeCount() != PetSlots-boolInt(fromFooba) {
 			t.Error("expected one grape and no pet, mushroom or bait on reload")
 		}
+		if fromFooba && dragonStart(t, w, p, &dragonRewards[0]) {
+			runGemTest(t, w, p, 3300)
+			checkFoobaReturn(t, w, p)
+			if w.hasItem(p, dragonUliFeather) || p.floor != 3300 {
+				t.Error("dragon flight")
+			}
+		}
+	})
+	if !fromFooba || t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl = &fakeClient{}
+	w.Enter(saved, cl)
+	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != dragonRewards[0].id {
+		t.Fatalf("missing dragon checkpoint %+v", cp)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(p *entity) {
+		if p.assistTask == nil || p.assistTask.resumed == nil || w.hasItem(p, dragonUliFeather) {
+			t.Error("flight resume")
+			return
+		}
+		runHuntTest(t, w, p, 0, 2505, 1)
+		if !w.hasItem(p, 2505) {
+			t.Error("missing flute")
+		}
+		checkFoobaReturn(t, w, p)
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"strings"
 )
 
 type dragonReward struct {
@@ -62,12 +63,35 @@ func (w *World) dragonGap(e *entity) string {
 	return ""
 }
 
+const dragonUliFeather = 13071
+
+func dragonDeparture(floor int) bool { return floor == 3412 || floor == 3400 }
+
+// Bind the confirmation to the single ticket and the original landing tile.
+// Recheck cargo and inventory immediately before consuming it.
+func (w *World) dragonTicket(e *entity) (int, string) {
+	route := activities.Route{Floor: e.floor, Action: "feather", To: 3300}
+	if why := w.protectPlayerQuestFeather(e, activities.Step{Target: route}).Blocked; why != "" {
+		return -1, why
+	}
+	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
+		if it := e.inv[slot]; it != nil && it.ID == dragonUliFeather {
+			d := w.itemDef(it)
+			if playerFeatherFits(e, d, 3300) && strings.Join(strings.Fields(d.Argument), " ") == "0 3300 69 51" {
+				return slot, ""
+			}
+			return -1, "请核对乌鲁力单人羽毛落点"
+		}
+	}
+	return -1, "请备一张乌鲁力单人羽毛，或从乌鲁力村出发"
+}
+
 func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *gemTrip) {
 	a := proto.AssistScript{ID: d.id, Title: "龙洞任务 · 换" + d.name, Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: "乌鲁力村单人出发，持笛打三玉，过七楼守卫。三种奖励只能选一件，确认后将交出三玉和笛子换" + d.name + "。", Reason: w.dragonGap(e)}
 	if a.Reason != "" {
 		return a, nil
 	}
-	if e.floor != 3300 && (e.floor != 200 || e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) && (e.floor < 20801 || e.floor > 20807) {
+	if !dragonDeparture(e.floor) && e.floor != 3300 && (e.floor != 200 || e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) && (e.floor < 20801 || e.floor > 20807) {
 		a.Reason = "请从乌鲁力村出发"
 		return a, nil
 	}
@@ -99,6 +123,16 @@ func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *ge
 	}
 	talk := func(f, x, y int, action, title string) {
 		trip.legs = append(trip.legs, gemLeg{title: title, route: activities.Route{Floor: f, At: activities.Point{x, y}, Action: action}})
+	}
+	if dragonDeparture(e.floor) {
+		if _, why := w.dragonTicket(e); why != "" {
+			a.Reason = why
+			return a, nil
+		}
+		a.Purpose = "先消耗一张乌鲁力单人羽毛。" + a.Purpose
+		a.MaterialIDs = append(a.MaterialIDs, dragonUliFeather)
+		a.Materials = append(a.Materials, "乌鲁力单人羽毛 1 张")
+		trip.legs = append(trip.legs, gemLeg{title: "使用单人羽毛飞往乌鲁力村", route: activities.Route{Floor: e.floor, To: 3300, Action: "feather"}, feather: dragonUliFeather})
 	}
 	road("dragon-flute")
 	if !trip.held[3] {
@@ -150,11 +184,17 @@ func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *ge
 
 func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	if e.floor != 3300 && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
+	if !dragonDeparture(e.floor) && e.floor != 3300 && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
 	if e.floor == 200 && (e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) {
 		return none, 0
+	}
+	if dragonDeparture(e.floor) {
+		// Do not redirect other village errands or interrupt a tiger delivery.
+		if e.aiActor.resident.marlon != nil || !(w.hasItem(e, 2451) || w.hasItem(e, 2452) || w.hasItem(e, 2453) || w.hasItem(e, 2454)) {
+			return none, 0
+		}
 	}
 	r := e.aiActor.resident
 	if dragonChoice(r.lastScript) != nil && w.now().Before(r.lastScriptUntil) {
@@ -217,7 +257,11 @@ func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
 		stop("请重新核对龙洞路线")
 		return
 	}
+	need := 0
 	for i, id := range dragonInputs {
+		if !w.hasItem(e, id) {
+			need++
+		}
 		if trip.held[i] && !w.hasItem(e, id) {
 			stop("龙之玉或笛子已移出，请重新确认")
 			return
@@ -231,6 +275,26 @@ func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
 	}
 	if policy, state := e.fieldRecoveryPolicy(); state.paused {
 		w.pausePlayerAssistUntil(e, state.pauseTrigger, "请先恢复体力", assistResumeCondition{encounterHP: policy.resumeAt})
+		return
+	}
+	if r.Action == "feather" {
+		slot, why := w.dragonTicket(e)
+		if why != "" {
+			stop(why)
+			return
+		}
+		if w.freeBagSlots(e) < need {
+			stop("请核对龙洞背包空位")
+			return
+		}
+		w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+		if e.floor != r.To {
+			stop("羽毛未送达，请核对飞行条件")
+			return
+		}
+		// After landing only the four exchange items remain authorized.
+		t.start.ConfirmItems = t.start.ConfirmItems[:len(dragonInputs)]
+		trip.advance()
 		return
 	}
 	if r.Action == "walk" || r.Action == "encounter" {

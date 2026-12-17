@@ -4374,3 +4374,20 @@ test("Fooba keeps the father's reward separate from making the antidote", t => {
   assist.startNative(father);
   assert.deepEqual(sent[0].confirmItems, [2449]);
 });
+
+test("Dragon departure confirms the Uli feather before the exchange", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const entry = { id: "quest:dragon-spear", title: "龙之枪", native: true, materialIDs: [2457, 2458, 2459, 2505, 13071] };
+  assist.startNative(entry);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /龙之枪.*消耗 1 张乌鲁力单人羽毛.*三玉和龙之魅笛/);
+  accept = true;
+  assist.startNative(entry);
+  assert.deepEqual(sent.at(-1).confirmItems, entry.materialIDs);
+  assist.startNative({ ...entry, materialIDs: entry.materialIDs.slice(0, 4) });
+  assert.doesNotMatch(prompts.at(-1), /羽毛/);
+});

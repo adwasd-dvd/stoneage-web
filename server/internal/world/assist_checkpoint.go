@@ -88,6 +88,10 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.RouteHash = fmt.Sprintf("cedar:%d", w.countItem(e, 2468))
 		stepTitle = a.Steps[0]
 	case task.gems != nil && dragonChoice(id) != nil:
+		// Never persist approval to fly. Request a fresh confirmation before departure.
+		if dragonDeparture(e.floor) {
+			return nil
+		}
 		a, trip := w.dragonEntry(e, dragonChoice(id))
 		if trip == nil || a.Reason != "" || !slices.Equal(a.MaterialIDs, task.start.ConfirmItems) {
 			return nil
