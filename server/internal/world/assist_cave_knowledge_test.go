@@ -55,7 +55,7 @@ func TestCaveKnowledgeShared(t *testing.T) {
 				}
 				r.sharedAssist = &residentSharedAssist{id: caveCampaignID}
 				l.current = w.residentCurrentWork(e)
-				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != caveCampaignTitle {
+				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title {
 					t.Errorf("missing live campaign: %+v", fact)
 				}
 				r.sharedAssist = nil

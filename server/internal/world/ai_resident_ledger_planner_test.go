@@ -145,10 +145,11 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				p.char.Level = 8
 				peer = w.placeAIActor(p, fishingOutskirts, 634, 492)
 				if name == "quest_knowledge" {
-					w.setResidentIntent(e, "quest", "rule")
-					r := e.aiActor.resident
-					r.activity = activityQuest
-					r.intent.Ranking = &[13]residentBid{{Goal: "quest", Quest: "adult-rite"}}
+					ranking := &[13]residentBid{{Goal: "quest", Quest: "adult-rite"}}
+					if !w.setResidentIntentRanking(e, "quest", "rule", ranking, nil) {
+						t.Error("failed to set quest intent")
+					}
+					e.aiActor.resident.activity = activityQuest
 				} else {
 					w.setResidentIntent(e, "explore", "rule")
 				}
