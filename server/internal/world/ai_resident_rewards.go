@@ -168,6 +168,11 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		minutes *= 1.5
 		reasons = append(reasons, "计入挑战风险")
 	}
+	if plan.ID == "forestry-permit" && step.Phase == "accept" && step.Target.To == 3300 && w.cedarAfterJan(e) {
+		// Split the value of the wood job over preparation and collection.
+		value += minutes * (cedarWorkValue / 2)
+		reasons = append(reasons, "自备乌鲁力和加加羽毛，领证后可伐木换手环和 20000 石币")
+	}
 	return residentChoice{"quest", fmt.Sprintf("%s · %s · 预计还需 %.1f 分钟", plan.Title, strings.Join(reasons, "，"), minutes),
 		max(0, min(6, value/minutes))}
 }

@@ -3514,6 +3514,8 @@ test("Goaya reply offers independent destinations and counts both Jan flights", 
   const links = relatedScriptChoices("quest:goaya-mail", [trip, ranch]);
   assert.deepEqual(links.map(link => link.target), [trip.id, ranch.id]);
   assert.match(links[1].label, /交回信后.*羽毛.*步行/);
+  const permit = { id: "quest:forestry-permit", native: true };
+  assert.match(relatedScriptChoices(trip.id, [permit])[0].label, /乌鲁力村.*加加羽毛/);
   const { assist } = harness();
   const sent = [];
   assist.host.controlTask = cmd => sent.push(cmd);

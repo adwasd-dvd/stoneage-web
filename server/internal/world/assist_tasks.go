@@ -310,11 +310,11 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 					}
 					task.rebirth.approval = command.ConfirmRebirth
 				}
-				if command.ConfirmTicket && (task.capture != nil || deliveryPlan(task.plan.ID)) && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
+				if command.ConfirmTicket && task.requiresTicketPrompt() && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
 					task.sendStatus(e, "paused", task.detail, true)
 					return
 				}
-				if command.ConfirmTicket && ((task.capture == nil && !deliveryPlan(task.plan.ID)) || task.ticket != "") {
+				if command.ConfirmTicket && (!task.requiresTicketPrompt() || task.ticket != "") {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
 					if task.training != nil {
@@ -881,6 +881,10 @@ func (task *playerAssistTask) rejectStart(e *entity, reason assistTaskReason, de
 	return task.result()
 }
 
+func (task *playerAssistTask) requiresTicketPrompt() bool {
+	return task.capture != nil || deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit"
+}
+
 func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason string) {
 	w.pausePlayerAssistForTicket(e, "前往"+w.assistFloorName(destination)+"的精灵羽毛（消耗 1 张）", reason)
 }
@@ -888,7 +892,7 @@ func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason s
 func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.ticket = ticket
-		if task.capture != nil || deliveryPlan(task.plan.ID) {
+		if task.requiresTicketPrompt() {
 			task.ticketPrompt = rand.Text()
 		}
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, reason)
@@ -1334,8 +1338,8 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
-		// The delivery and return flights have separate one-ticket prompts.
-		if deliveryPlan(task.plan.ID) {
+		// Approving the first flight does not authorize the next destination.
+		if task.requiresTicketPrompt() {
 			task.confirmTravelTicket = false
 		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)
