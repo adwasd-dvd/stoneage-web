@@ -531,7 +531,9 @@ const permitSource = { target: "quest:forestry-permit", label: "查看采伐许�
 const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
-  ["quest:jan-family", [{ target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
+  ["quest:jan-family", [
+    { target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在奇喀喀村可直接开始）" },
+    { target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
   ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
   ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" }]],
   ["quest:goaya-mail", [
