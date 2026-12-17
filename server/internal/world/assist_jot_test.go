@@ -509,3 +509,48 @@ func TestJOTPreparation(t *testing.T) {
 		t.Fatal("incomplete preparation")
 	}
 }
+
+func TestJOTRemovedSpare(t *testing.T) {
+	w, db, g := setup(t)
+	stop := jotRoutes[0][12]
+	c := newChar(t, db, "jot-spare", stop.floor, stop.x, stop.y)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 5000
+		for _, id := range []int{2564, 13063, 13043} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		a, r := w.jotEntry(e)
+		if a.Reason != "" || !r.fly || a.GoldBudget != 0 {
+			t.Errorf("offer %+v", a)
+			return
+		}
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs})
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		w.stepJOT(e, task)
+		w.stepJOT(e, task)
+		k := w.assistQuestKnowledge(e, task)
+		slot := preferredQuestFeather(e, 13063, 13043)
+		if e.floor != 3000 || task.jot.buy || k == nil || k.Phase != "route" || slot < 0 || e.inv[slot].ID != 13043 {
+			t.Errorf("return %+v", k)
+			return
+		}
+		e.inv[slot] = nil
+		k = w.assistQuestKnowledge(e, task)
+		if k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "备用羽毛") {
+			t.Errorf("missing spare %+v", k)
+		}
+		w.stepJOT(e, task)
+		if task.state != "stopped" || !w.hasItem(e, 2564) || e.char.Gold != 5000 || w.hasItem(e, 13063) {
+			t.Errorf("changed consent %+v", task.result())
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("incomplete spare check")
+	}
+}

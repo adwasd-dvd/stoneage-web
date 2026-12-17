@@ -205,6 +205,11 @@ func (w *World) jotRunGap(e *entity, t *playerAssistTask) (int, string) {
 		return 0, "分线、任务石或携带状态改变，请重新确认环岛任务"
 	}
 	if len(r.flights) == 0 && !r.buy {
+		// A fresh start here would quote a spare. Never silently skip it
+		// or reopen a completed purchase under the previous consent.
+		if next == 13 && e.floor == 3000 && preferredQuestFeather(e, 13063, 13043) < 0 {
+			return 0, "备用羽毛已移出，请重新确认补货"
+		}
 		return 0, ""
 	}
 	tickets, cost := w.jotTickets(e, len(r.flights))
