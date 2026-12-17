@@ -268,26 +268,32 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 	return a, 5
 }
 
-func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
-	trip := t.gems
-	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
+func (w *World) dragonTripCheck(e *entity, trip *gemTrip) (int, string) {
 	if why := w.dragonGap(e); why != "" {
-		stop(why)
-		return
+		return 0, why
 	}
 	if len(trip.legs) == 0 || trip.legs[0].route.Floor != e.floor {
-		stop("请重新核对龙洞路线")
-		return
+		return 0, "请重新核对龙洞路线"
 	}
 	need := 0
 	for i, id := range dragonInputs {
 		if !w.hasItem(e, id) {
+			if trip.held[i] {
+				return 0, "龙之玉或笛子已移出，请重新确认"
+			}
 			need++
 		}
-		if trip.held[i] && !w.hasItem(e, id) {
-			stop("龙之玉或笛子已移出，请重新确认")
-			return
-		}
+	}
+	return need, ""
+}
+
+func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
+	trip := t.gems
+	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
+	need, why := w.dragonTripCheck(e, trip)
+	if why != "" {
+		stop(why)
+		return
 	}
 	l := trip.legs[0]
 	r := l.route
