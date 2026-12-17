@@ -425,7 +425,12 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 	}
 	var gift, caught *Pet
 	shellStep, mengStep := -1, -1
-	const steps = 600
+	steps := 600
+	var meng *residentSharedAssist
+	deepStep, releaseStep := -1, -1
+	if noGift {
+		steps = 3600
+	}
 	for step := 0; step < steps; step++ {
 		now = now.Add(time.Second)
 		if ft := e.fight; ft != nil {
@@ -454,6 +459,21 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 			}
 		}
 		if noGift {
+			// stepAIResident observes shared tasks. The world actor tick
+			// separately advances their executor, including the Meng trip.
+			w.tickPlayerAssistTasks()
+			if meng != nil {
+				if e.floor == prepared.Floor || e.floor == sam.Floor {
+					t.Fatalf("returned to a hunt start at step=%d floor=%d", step, e.floor)
+				}
+				if r.sharedAssist == meng && e.floor == 11107 && deepStep < 0 {
+					deepStep = step
+				}
+				if r.sharedAssist != meng && releaseStep < 0 {
+					releaseStep = step
+					t.Logf("Meng floor 11107 step=%d handback=%d floor=%d state=%v", deepStep, step, e.floor, meng.lastResult.State)
+				}
+			}
 			if run := r.script; run != nil {
 				if w.katanWalks[run.script] {
 					t.Fatalf("unexpected fish walk %q at step=%d", run.entryID, step)
@@ -464,6 +484,7 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 			}
 			if run := r.sharedAssist; mengStep < 0 && run != nil && run.id == mengID {
 				mengStep = step
+				meng = run
 				a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
 				t.Logf("shell=%d meng=%d floor=%d starts=%d/%d", shellStep, mengStep, e.floor, prepared.Floor, sam.Floor)
 				if shellStep < 0 || shellStep >= mengStep || r.script != nil || e.floor != 2000 || e.floor == prepared.Floor || e.floor == sam.Floor {
@@ -493,8 +514,8 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 	if noGift {
 		a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
 		t.Logf("no gift after %d steps: floor=%d goal=%q free=%d", steps, e.floor, e.aiActor.goal, e.pets.freeCount())
-		if mengStep < 0 {
-			t.Fatal("Meng assist never started")
+		if mengStep < 0 || deepStep <= mengStep || releaseStep <= deepStep || !meng.closed {
+			t.Fatalf("incomplete Meng trip start=%d depth=%d release=%d", mengStep, deepStep, releaseStep)
 		}
 		if w.Panics() != 0 || a == nil || b == nil || a.temp != 221 || b.temp != 222 {
 			t.Fatalf("control targets %v %v panics=%d", a, b, w.Panics())
