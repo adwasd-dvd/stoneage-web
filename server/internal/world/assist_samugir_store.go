@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -165,7 +166,7 @@ func (w *World) residentStoreSlot(e *entity) (int, bool) {
 		}
 		it := e.inv[slot]
 		def := w.itemDef(it)
-		if !poolable(def) || it.Name != "" || it.Merged || it.Inlay != "" || it.Magic != nil || it.Memo != "" || it.InlaidDamage != nil || it.AngelMissionID != 0 || it.Arg != "" || it.Used != 0 || it.Uses != 0 || it.Crush != 0 {
+		if !plainPoolItem(it, def) {
 			continue
 		}
 		if target := residentGearSlot(e, def, w.residentItemValue); target >= 0 && (!it.QuestReward || e.inv[target] == nil || w.residentItemValue(e.inv[target]) <= w.residentItemValue(it)) {
@@ -301,4 +302,9 @@ func (w *World) samugirStoreKnowledge(e *entity, a proto.AssistScript) *questKno
 		k.Next += fmt.Sprintf("购买采石权利书另留 %d 石币。", budget)
 	}
 	return k
+}
+
+func plainPoolItem(it *Item, def *data.ItemDef) bool {
+	return poolable(def) && it.Name == "" && !it.Merged && it.Inlay == "" && it.Magic == nil && it.Memo == "" &&
+		it.InlaidDamage == nil && it.AngelMissionID == 0 && it.Arg == "" && it.Used == 0 && it.Uses == 0 && it.Crush == 0
 }

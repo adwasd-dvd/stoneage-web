@@ -27,7 +27,9 @@ func north34Resident(t *testing.T, onward bool) {
 				t.Helper()
 				first := w == nil
 				if !first {
-					w.saveAIActor(e)
+					if e.floor != 1100 {
+						w.saveAIActor(e)
+					}
 					if !w.Flush(8 * time.Second) {
 						t.Fatal("save")
 					}
@@ -80,9 +82,12 @@ func north34Resident(t *testing.T, onward bool) {
 			}
 			extra := 0
 			if onward {
+				w.petAt(e, e.pets.Battle).VariableAI = 10000
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+				e.char.HP, e.char.MP = w.maxHPMP(e)
 				ids := []int{13062, 13068}
 				if home != 2006 {
-					ids = append(ids, 13062)
+					ids = append([]int{13062}, ids...)
 				}
 				extra = len(ids)
 				for _, id := range ids {
@@ -165,7 +170,9 @@ func north34Resident(t *testing.T, onward bool) {
 			}
 			checkSadonDepartureGuards(t, w, e)
 			if w.planSadonDeparture(e).value <= 0 {
-				t.Fatal("no Sadon plan", e.floor, w.freeBagSlots(e), w.residentReadyForDangerRetry(e), w.residentIslandQuestReady(e))
+				pet := w.petAt(e, e.pets.Battle)
+				hp, _ := w.maxHPMP(e)
+				t.Fatal("no Sadon plan", e.floor, e.char.HP, hp, pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet), w.freeBagSlots(e), w.residentReadyForDangerRetry(e), w.residentIslandQuestReady(e))
 			}
 			advance(sadonDeparture, func() bool { return w.hasItem(e, 13062) })
 			advance(sadonDeparture, func() bool { return w.hasItem(e, 13068) })
@@ -288,6 +295,9 @@ func checkSadonDepartureGuards(t *testing.T, w *World, e *entity) {
 	e.char.Pool = poolString([]*Item{pool[0], pool[2]})
 	reject("missing Marina ticket")
 	e.char.Pool = original
+	e.clearEvent(11)
+	reject("missing reward")
+	e.setEventDone(11)
 	e.setEventDone(13)
 	reject("already delivered")
 	e.clearEvent(13)
@@ -299,4 +309,55 @@ func checkSadonDepartureGuards(t *testing.T, w *World, e *entity) {
 	}
 	reject("four free before withdrawing both tickets")
 	*e.inv = bag
+}
+
+// A legacy arrival can still carry the two outbound tickets. Respect
+// protected cash and put away only those tickets, at the native counter.
+func TestNorth34SpareTickets(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "kaospare", 2009, 16, 34)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(_ *entity) {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		gemLibrary(t, w)
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2009, 16, 34)
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		for _, id := range []int{4, 9, 10, 11, 12} {
+			e.setEventDone(id)
+		}
+		for _, id := range []int{2474, 13072, 13070, 13041} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13062]), w.newItem(g.Items[13068])})
+		before := e.char.Pool
+		e.char.Gold = w.residentProtectedGold(e) + 99
+		if w.stepSadonDeparture(e) || e.char.Pool != before {
+			t.Error("spent protected gold")
+		}
+		e.char.Gold = 50000
+		slot := residentFreightFeatherItemSlot(e, 13070)
+		e.inv[slot].Name = "private"
+		if w.stepSadonDeparture(e) || e.char.Pool != before {
+			t.Error("renamed ticket")
+		}
+		e.inv[slot].Name = ""
+		for i, gold := range []int{50000, 49950, 49950, 49900, 49900} {
+			if !w.stepSadonDeparture(e) || e.char.Gold != gold {
+				t.Error("step", i, e.floor, e.char.Gold)
+				return
+			}
+		}
+		pool := parsePool(e.char.Pool)
+		if e.floor != 1100 || len(pool) != 2 || pool[0].ID != 13072 || pool[1].ID != 13070 || !w.hasItem(e, 13041) || !w.hasItem(e, 13062) || w.hasItem(e, 13068) {
+			t.Error("exchange")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
 }
