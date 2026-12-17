@@ -130,3 +130,21 @@ func TestGuideTravelCatalog(t *testing.T) {
 		t.Fatal("catalog")
 	}
 }
+
+func TestGuideMaterialsCatalog(t *testing.T) {
+	var buf bytes.Buffer
+	if err := query([]string{"--catalog", "materials"}, nil, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema  string
+		Records []world.MaterialFact
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || got.Schema != "stoneage.materials.v1" || len(got.Records) != 1 {
+		t.Fatal(buf.String())
+	}
+	f := got.Records[0]
+	if f.Source != "8801-reference" || f.ItemID != 11950 || f.UnitGold != 26 || f.ShopFloor != 10408 || f.Route != "katan-well-merchant" || f.ReturnRoute != "katan-well-return" {
+		t.Error(f)
+	}
+}

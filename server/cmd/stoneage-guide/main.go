@@ -13,8 +13,14 @@ import (
 
 func query(args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "--catalog" {
+		if len(args) == 2 && args[1] == "materials" {
+			return json.NewEncoder(out).Encode(struct {
+				Schema  string               `json:"schema"`
+				Records []world.MaterialFact `json:"records"`
+			}{"stoneage.materials.v1", world.MaterialReferences()})
+		}
 		if len(args) != 2 || args[1] != "travel" {
-			return fmt.Errorf("用法：stoneage-guide --catalog travel")
+			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials")
 		}
 		return json.NewEncoder(out).Encode(struct {
 			Schema  string             `json:"schema"`

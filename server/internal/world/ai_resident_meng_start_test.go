@@ -217,6 +217,13 @@ func north34Resident(t *testing.T, onward, mail bool) {
 			}
 			reload()
 			checkNorthAxe(t, w, e, 42950)
+			checkNorthWell(t, w, e)
+			if !t.Failed() {
+				reload()
+				if e.floor != 1400 || e.char.Gold != 42950 || w.hasItem(e, 11950) || !w.hasItem(e, 2448) {
+					t.Error("resident changed on return")
+				}
+			}
 		})
 	}
 }

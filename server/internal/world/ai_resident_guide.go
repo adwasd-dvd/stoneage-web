@@ -80,7 +80,7 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
-	if note, ok := travelGuide(o.Message); ok {
+	if note, ok := publicGameGuide(o.Message); ok {
 		return []residentGuideExcerpt{note}
 	}
 	// Follow-up searches may retain only the pet name. Surface both

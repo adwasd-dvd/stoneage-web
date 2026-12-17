@@ -34,6 +34,11 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if name == wellRouteID || name == wellReturnID {
+		if d := w.importedAssistRoutes[name]; d.program != nil {
+			return &questKnowledge{Quest: d.program.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "route", Next: d.program.Purpose + " " + w.wellHint(e)}
+		}
+	}
 	if sceneryLevel(name) != 0 {
 		return w.sceneryKnowledge(e, name)
 	}
@@ -154,6 +159,9 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
+	if id == wellRouteID || id == wellReturnID {
+		return id
+	}
 	if shinzoGuideID(id) || sceneryLevel(id) != 0 {
 		return id
 	}
