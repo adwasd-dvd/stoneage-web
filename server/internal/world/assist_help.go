@@ -342,11 +342,7 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
 				if len(order) == 1 {
-					p.TravelQuote = order[0].travelQuote()
-					p.Reference = w.travelReferenceFor(p.TravelQuote)
-				}
-				if len(order) == 1 && p.Need == 1 && p.Have == 0 {
-					p.featherHistory = w.featherHistoryFor(e, order[0])
+					p.TravelQuote, p.Reference, p.featherHistory = w.travelKnowledgeFor(e, order[0], p.Need, p.Have)
 				}
 			}
 		}
