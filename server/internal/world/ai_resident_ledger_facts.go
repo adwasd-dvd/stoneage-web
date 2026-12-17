@@ -57,13 +57,14 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
-	at          time.Time
-	fact        residentLedgerSupplyFact
-	remedy      residentScriptRemedy
-	attempt     *residentSupplyExperienceAttempt
-	memory      residentSupplyMemory
-	warningPost int
-	detour      bool // automatic re-entry requires corroboration even at the counter
+	at           time.Time
+	fact         residentLedgerSupplyFact
+	remedy       residentScriptRemedy
+	attempt      *residentSupplyExperienceAttempt
+	memory       residentSupplyMemory
+	warningPost  int
+	warningCount int  // two and three counterexamples share the same public warning
+	detour       bool // automatic re-entry requires corroboration even at the counter
 }
 
 func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) residentLedgerSupplyQuote {
@@ -145,7 +146,7 @@ func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
 		q.fact.ForumCaution += "论坛记录存在异价，以本次报价为准。"
 	}
 	if q.fact.ForumCaution != "" {
-		q.warningPost = post.ID
+		q.warningPost, q.warningCount = post.ID, post.Failed
 	}
 	if a.post != 0 {
 		if post.ID == a.post && post.Succeeded > 0 && q.fact.ForumCaution == "" {
@@ -183,7 +184,7 @@ func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bo
 		return true
 	}
 	a, b := q.attempt, other.attempt
-	return q.memory == other.memory && q.warningPost == other.warningPost && a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
+	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
 
 func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {

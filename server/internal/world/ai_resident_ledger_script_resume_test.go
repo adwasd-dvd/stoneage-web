@@ -430,7 +430,7 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk, experience bool) {
 
 func TestResidentLedgerDirectCheckout(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for _, mode := range []string{"counterexample", "experience", "expired"} {
+	for _, mode := range []string{"counterexample", "experience", "expired", "another counterexample"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			checked := false
@@ -447,19 +447,26 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 				runResidentLedgerFlightTo(t, w, e, now, p, 5000, true, false, nil)
 				finishExperienceIntegrationFlight(w, e, now)
 				post := w.aiActors.bbs.posts[0]
+				if mode == "another counterexample" {
+					post.Failed = 2
+				}
 				*now = now.Add(20 * time.Minute)
 				w.warpForAny(e, fishingVillage, 91, 90, false)
 				w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
 				runResidentLedgerFlightPlan(t, w, e, now, p, 5000, true, false, "", func(run *residentScriptRun) {
+					task := e.aiActor.resident.sharedAssist.task
+					if (task.experienceScript != nil) != (mode == "experience") || task.care.supply.lines[0].ledgerOrder == nil {
+						t.Error("wrong route or missing order at checkout")
+					}
 					if mode == "expired" {
 						run.expires = *now
 					} else {
-						post.Failed = 1
+						post.Failed++
 					}
 					checked = true
 				}, func(q residentLedgerSupplyQuote) {
-					if q.fact.PersonalStep == "" || q.fact.ForumCaution != "" {
-						t.Error("missing clean personal evidence")
+					if q.fact.PersonalStep == "" || (q.fact.ForumCaution != "") != (mode == "another counterexample") {
+						t.Error("unexpected initial evidence")
 					}
 				})
 				stats := w.aiActors.workLedgerStats
