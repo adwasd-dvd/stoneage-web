@@ -9,7 +9,7 @@ import (
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -145,6 +145,10 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			return "", progress + hint
 		}
 		return "", progress + sceneryAdvice(m.TempNo, m.Level, floor, next)
+	}
+	if m.Level == 60 && floor == 31901 || m.Level == 65 && floor == 30703 {
+		id, hint := w.mmCaveRoad(e, m.Level, floor)
+		return id, progress + hint
 	}
 	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 && e.floor != 5540 {
 		if e.floor == 31301 || e.floor == 40 {

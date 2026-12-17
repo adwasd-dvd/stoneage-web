@@ -45,6 +45,10 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if exact && len(programs) != len(destinations) {
 		t.Fatalf("got %d batch programs, want %d", len(programs), len(destinations))
 	}
+	if destinations[mmQuarryFull] != 0 || destinations[mmDoorFull] != 0 {
+		w, _, _ := setup(t)
+		w.Do(func() { programs = w.withMMCaveRoads(w.withGemWalks(programs)) })
+	}
 	if _, ok := destinations[mmKelFromCamp]; ok {
 		programs = (&World{game: testWorldGame(t)}).withKelFromCamp(programs)
 	}
@@ -117,6 +121,10 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				player := w.players[playerID]
 				playerGold, playerItems = player.char.Gold, residentScriptItemCounts(player)
 				player.noenemy = 1 << 30
+				if p.ID == mmQuarryFull || p.ID == mmDoorFull {
+					player.char.Level = 65
+					player.setEventDone(4)
+				}
 				if p.ID == mineSceneryID {
 					for _, n := range w.floors[31204] {
 						if n.name == "走失的格鲁西斯" {
@@ -166,6 +174,10 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 				w.leave(player)
 				resident := contractTestResident(t, w, p.Floor, p.Anchor[0], p.Anchor[1])
 				prepareSharedAssistResident(w, resident)
+				if p.ID == mmQuarryFull || p.ID == mmDoorFull {
+					resident.char.Level = 65
+					resident.setEventDone(4)
+				}
 				if _, err := w.LoadAIResidentScripts(library); err != nil {
 					t.Error(err)
 					return
@@ -195,6 +207,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					resident.pets.Pets[2] = trainee
 				}
 				gold, items := resident.char.Gold, residentScriptItemCounts(resident)
+				if p.ID == mmDoorFull {
+					items[19688] += 3
+				}
 				profile := resident.aiActor
 				active := w.aiActors.activeScriptTrials
 				if reply := w.assignResidentScript(resident, p.ID); profile.resident.script == nil {

@@ -105,7 +105,7 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			}
 			if template == transPetRebel && l == 15 && f == 1400 && n == 20 {
 				row.Practice = samugirPractice()
-				row.Action += row.Practice.publicAdvice()
+				row.Action += row.Practice.publicAdvice(n)
 			}
 			if template == transPetRebel && l == 20 && f == 1200 && n == 25 {
 				row.Action += kelPracticeAdvice
@@ -115,11 +115,15 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			}
 			if template == transPetRebel && ((l == 30 && f == 4000 && n == 35) || (l == 35 && f == 20301 && n == 40)) {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
-				row.Action += row.Practice.publicAdvice()
+				row.Action += row.Practice.publicAdvice(n)
 			}
 			if trip := fordTripFor(n); template == transPetRebel && trip != nil && f == trip.previous() && l == n-5 {
-				row.Practice = MarefiaPractice{SoloItem: 13065, ReturnSoloItem: trip.item, Floor: 30104, X: fordAnchor.x, Y: fordAnchor.y}
-				row.Action += row.Practice.publicAdvice()
+				site := trip.site()
+				row.Practice = MarefiaPractice{SoloItem: site.item, ReturnSoloItem: trip.item, Floor: site.floor, X: site.anchor.x, Y: site.anchor.y}
+				row.Action += trip.publicAdvice()
+			}
+			if l == 60 && f == 31901 || l == 65 && f == 30703 {
+				row.Action = mmGateAdvice + row.Action
 			}
 			if l == 65 {
 				row.FreeBag = 3
@@ -177,9 +181,9 @@ func sceneryLevel(id string) int {
 		return 55
 	case mmKaluWalk:
 		return 30
-	case "s2-fd2538a07c3b":
+	case mmQuarry, mmQuarryFull:
 		return 60
-	case "s2-8dcb8360e7ed":
+	case mmDoor, mmDoorFull:
 		return 65
 	case "s2-43befbcd4f6b":
 		return 75

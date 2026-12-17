@@ -67,12 +67,10 @@ func (r MarefiaPractice) advice(flight string) string {
 	return fmt.Sprintf("一代 MM 解限后可回萨村。%s步行过愿藏桥前检查太阳神首饰和战力。可到地图 %d（%d,%d）附近练到 20 级。", flight, r.Floor, r.X, r.Y)
 }
 
-func (r MarefiaPractice) publicAdvice() string {
-	if r.SoloItem == 13065 {
-		for i := range fordTrips {
-			if fordTrips[i].item == r.ReturnSoloItem {
-				return fordTrips[i].publicAdvice()
-			}
+func (r MarefiaPractice) publicAdvice(next int) string {
+	if r.SoloItem == 13065 || r.SoloItem == 13067 {
+		if trip := fordTripFor(next); trip != nil && trip.item == r.ReturnSoloItem {
+			return trip.publicAdvice()
 		}
 		return ""
 	}

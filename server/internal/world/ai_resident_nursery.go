@@ -456,6 +456,9 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
+	if m.LimitLevel == 60 || m.LimitLevel == 65 {
+		return fordTripFor(m.LimitLevel).training()
+	}
 	if m.LimitLevel == 50 {
 		return "带玛蕾菲雅练到 50 级，准备去森林洞窟"
 	}
@@ -500,7 +503,7 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 		if !poruPracticeStage(e, pet) {
 			return false
 		}
-	case 45, 50, 55:
+	case 45, 50, 55, 60, 65:
 		if !fordTraining(e, pet) {
 			return false
 		}
@@ -702,7 +705,7 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
-	field := e.floor == 30104 || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
+	field := mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
 	if (!field && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
@@ -816,7 +819,8 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	}
 	if trainee != nil && fordTraining(e, pet) {
 		w.beginResidentPractice(e, slot)
-		w.walkResidentPracticeArea(e, fordAnchor, 392)
+		site := fordTripFor(pet.LimitLevel).site()
+		w.walkResidentPracticeArea(e, site.anchor, site.area)
 		return true
 	}
 	if trainee != nil && kelPracticeStage(e, pet) {

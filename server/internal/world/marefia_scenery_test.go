@@ -94,6 +94,7 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 		want[k.fullID()] = k.level + 5
 	}
 
+	want[mmQuarryFull], want[mmDoorFull] = 65, 70
 	for id, c := range sceneryCases {
 		want[id] = c.next
 	}
@@ -131,6 +132,7 @@ func TestMarefiaSceneryRoutes(t *testing.T) {
 	}
 	floors := map[string]int{mmKelFromCamp: 1200, mmSamugir: 1000, mmKakUru: 3400, mmKakDodo: 3400, mmKakBridge: 3400, "mm-mine-70": 31201, "s2-cef88f7328b6": 300}
 
+	floors[mmQuarryFull], floors[mmDoorFull] = 31901, 30703
 	for id, c := range sceneryCases {
 		floors[id] = c.floor
 	}
