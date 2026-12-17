@@ -73,6 +73,9 @@ func sotProgress(e *entity) (branch, next int) {
 }
 
 func (w *World) sotWalkHint(e *entity, b, next int) string {
+	if next == 0 && e.floor == 2000 && w.sotApproachReady() {
+		return "可选「" + sotApproachTitle + "」。" + sotApproachHint
+	}
 	if b == 1 && next == 10 {
 		if walk := w.sotAbuWalk(e); walk.ID != "" {
 			return "可选「" + walk.Title + "」，无需羽毛。到站刷新后确认答题。"
@@ -153,6 +156,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Progress = fmt.Sprintf("%s 线第 %d/12 站 · %s", line, next, dest)
 	}
 	a.Purpose = "单站执行。请先到" + dest + "所在地图，自动走到检查点。跨图请另选带路。"
+	if next == 0 {
+		a.Purpose += sotBranchHint
+	}
 	a.Steps = []string{"前往" + dest, action}
 	slot := w.sotFlightSlot(e, b, next)
 	switch {
@@ -499,6 +505,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		return proto.AssistScript{}, 0
 	}
 	b, next := sotProgress(e)
+	if b == 1 && next == 0 && e.floor == 2000 && !w.now().Before(w.aiActors.nextSOTSignup) {
+		return w.residentNorthSignup(e)
+	}
 	if next == 0 && nearSOT(e, sotStops[b][0], 30) && !w.now().Before(w.aiActors.nextSOTSignup) {
 		r := e.aiActor.resident
 		signup := [...]string{sotCSignup, sotDSignup}[b]

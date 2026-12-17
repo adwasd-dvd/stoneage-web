@@ -21,6 +21,7 @@ func TestSOTTrained(t *testing.T) {
 		t.Run(strconv.Itoa(b), func(t *testing.T) { checkSOTSignupTrip(t, b, []string{"trained"}) })
 	}
 }
+func TestNorthDResident(t *testing.T) { checkSOTSignupTrip(t, 1, []string{"north"}) }
 func TestSOTDRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
 }
@@ -96,7 +97,12 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			e.char.Gold = 50000
 			e.setEventDone(4)
 			items := []int{13061, 13041, 13042}
-			if mode == "shop" {
+			if mode == "north" {
+				items = []int{13041, 13042, 2448, 2474, 2415, abuWater}
+				for _, n := range []int{2, 5, 9, 13, 38} {
+					e.setEventDone(n)
+				}
+			} else if mode == "shop" {
 				items = []int{13041, 13042}
 			} else if mode != "walk" {
 				items = append(items, 13070, 13070, 13072, 13062)
@@ -131,6 +137,19 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				checkSOTRegistrationGuards(t, w, e)
 			} else if mode == "flight" && branch == 0 {
 				checkSOTCRegistration(t, w, e)
+			}
+			if mode == "north" {
+				w.placeOnFloor(e, 10007, 37, 24, 0)
+				r.abuVisit = abuPurchased
+				if !walkAbu(t, w, e, abuToMarina) {
+					t.Fatal("marina")
+				}
+				now = w.now()
+				w.now = func() time.Time { return now }
+				checkNorthSignupGuards(t, w, e)
+				if a, v := w.residentSOT(e); v <= 0 || a.ID != sotApproachQuest {
+					t.Fatal("no signup trip", a.ID, v)
+				}
 			}
 			last := ""
 			stage := 0
@@ -226,6 +245,9 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
 						}
+						if mode == "north" && (p.entity.char.Gold != 40000 || !w.hasItem(p.entity, 2448) || !w.hasItem(p.entity, 2415)) {
+							t.Fatal("north award", p.entity.char.Gold)
+						}
 						t.Logf("wild=%d", wild)
 						return
 					}
@@ -309,7 +331,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				if id != "" && id != last {
 					t.Logf("step=%d stage=%d floor=%d at=%d,%d coins=%d %s", i, n, e.floor, e.x, e.y, e.char.Gold, id)
 					last = id
-					if !slices.Contains(sotCWalks[:], id) && id != sotCSa && id != sotCKatan && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
+					if id != sotApproach && !slices.Contains(sotCWalks[:], id) && id != sotCSa && id != sotCKatan && id != clinicCareScript.ID && !strings.HasPrefix(id, sotPrefix) && sotDWalkStep(id) == 0 && id != sotDFifth && id != sotDInside {
 						break
 					}
 				}

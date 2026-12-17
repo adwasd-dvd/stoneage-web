@@ -24,6 +24,7 @@ func TestGuideQuery(t *testing.T) {
 	for _, tt := range []struct{ q, source, text string }{
 		{"宠物转生怎么做", "本版内置攻略", "精灵王"},
 		{"#2400", "本版内置攻略", "参考单价 100 石币"},
+		{"萨岛环岛怎么选线？", "本版内置攻略", "三龙任务走 C 线"},
 		{"能不做任务再拿玛雷菲雅吗", "本版内置攻略", "24818"},
 		{"四大精灵洞窟", "本版内置攻略", "碧青"},
 		{"骑乘", "玩家资料库", "练习骑乘"},
@@ -147,5 +148,25 @@ func TestGuideMaterialsCatalog(t *testing.T) {
 	f := got.Records[0]
 	if f.Source != "8801-reference" || f.ItemID != 11950 || f.UnitGold != 26 || f.ShopFloor != 10408 || f.Route != "katan-well-merchant" || f.ReturnRoute != "katan-well-return" {
 		t.Error(f)
+	}
+}
+
+func TestGuideSOTCatalog(t *testing.T) {
+	var out bytes.Buffer
+	if err := query([]string{"--catalog", "sot"}, func(string) string { t.Fatal("unexpected source"); return "" }, &out); err != nil {
+		t.Fatal(err)
+	}
+	var catalog struct {
+		Schema  string
+		Records []world.IslandStopFact
+	}
+	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil || catalog.Schema != "stoneage.sot.v1" || len(catalog.Records) != 28 {
+		t.Fatal(err, out.String())
+	}
+	for i, r := range catalog.Records {
+		step := i % 14
+		if r.Line != []string{"C", "D"}[i/14] || r.Step != step || r.Floor <= 0 || r.Area == "" || step > 0 && r.Stone != 2574+step || step == 0 && (r.Stone != 0 || r.X != 33 || r.Y != 56 || r.Floor != 1000) || step == 13 && (r.Action != "领奖" || r.Floor != []int{1000, 2000}[i/14]) {
+			t.Fatal(i, r)
+		}
 	}
 }

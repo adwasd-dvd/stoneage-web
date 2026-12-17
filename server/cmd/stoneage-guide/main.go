@@ -13,6 +13,12 @@ import (
 
 func query(args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "--catalog" {
+		if len(args) == 2 && args[1] == "sot" {
+			return json.NewEncoder(out).Encode(struct {
+				Schema  string                 `json:"schema"`
+				Records []world.IslandStopFact `json:"records"`
+			}{"stoneage.sot.v1", world.IslandReferences()})
+		}
 		if len(args) == 2 && args[1] == "materials" {
 			return json.NewEncoder(out).Encode(struct {
 				Schema  string               `json:"schema"`
@@ -20,7 +26,7 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 			}{"stoneage.materials.v1", world.MaterialReferences()})
 		}
 		if len(args) != 2 || args[1] != "travel" {
-			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials")
+			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials|sot")
 		}
 		return json.NewEncoder(out).Encode(struct {
 			Schema  string             `json:"schema"`

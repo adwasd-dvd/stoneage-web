@@ -42,6 +42,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 			return &questKnowledge{Quest: residentShellFlowerScript.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: hint + "交出贝壳后需重新取得才能进入英雄岛。"}
 		}
 	}
+	if name == sotApproach && w.sotApproachReady() {
+		return &questKnowledge{Quest: sotApproachTitle, Phase: "route", Next: sotApproachHint, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	}
 	if abuVisitWalk(name) {
 		for _, route := range w.withAbuVisits(nil) {
 			if route.ID != name || w.importedAssistRoutes[name].program == nil {
@@ -248,7 +251,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
+	if t := e.assistTask; t != nil && (t.start.ID == sotApproach || abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
@@ -842,7 +845,7 @@ func (w *World) sotKnowledge(e *entity, id string) *questKnowledge {
 		k.Next += "。本段先用一张" + f.name + kind + "羽毛"
 	case n == 0:
 		k.Phase, k.NeedFree = "signup", 1
-		k.Next += "。报名领取检查石"
+		k.Next += "。报名领取检查石。" + sotBranchHint
 	case n == 13:
 		k.Phase = "prize"
 		k.Next += "。留一格宠栏，交最后一颗检查石领奖"

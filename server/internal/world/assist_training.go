@@ -125,6 +125,14 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 			entry.Steps = append([]string{"跨村采购「" + material.Name + "」，再回萨姆吉尔工坊"}, entry.Steps...)
 		}
 	}
+	if d.program != nil && d.program.ID == sotApproach {
+		entry.Purpose = sotApproachHint
+		if reason := w.sotApproachBlock(e); reason != "" {
+			entry.Reason = reason
+			entry.StartAnyway = false
+			return entry
+		}
+	}
 	if reason := w.abuDepartureReason(e, d.program); reason != "" {
 		entry.Reason = reason
 		entry.StartAnyway = false

@@ -263,6 +263,13 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	// A free return to the registrar can compete with other goals before
+	// optional gear shopping moves the resident away. Keep energy care.
+	if gearDue && e.floor == fishingVillage && r.lastScript == abuToMarina {
+		if a, v := w.residentSOT(e); v > 0 && a.ID == sotApproachQuest {
+			gearDue = false
+		}
+	}
 	// Do not divert a selected flower transfer to the gear shop between
 	// the village entrance and the counter. Energy and clinic care still run.
 	if gearDue && e.floor == fishingVillage && residentSelectedBid(r.intent).Quest == flowerDeparture && w.northFlowerReady(e) && w.residentIslandQuestReady(e) && w.shellFlowerEligibility(e) == "" && (w.hasItem(e, 13061) || w.planFlowerDeparture(e).value > 0) {

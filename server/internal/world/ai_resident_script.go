@@ -230,6 +230,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withMineWalks(programs)
 	programs = w.withSOTFirstWalk(programs)
 	programs = w.withSOTMiddleWalks(programs)
+	programs = w.withSOTApproach(programs)
 	programs = w.withSealRoutes(programs)
 	programs = w.withSkyLinks(programs)
 	programs = w.withSigReturn(programs)
@@ -690,7 +691,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
-				if isDreamGuide(program.ID) || abuVisitWalk(program.ID) || program.ID == wellRouteID || program.ID == wellReturnID || program.ID == sotEleventhWalk || program.ID == sotDMine {
+				if program.ID == sotApproach || isDreamGuide(program.ID) || abuVisitWalk(program.ID) || program.ID == wellRouteID || program.ID == wellReturnID || program.ID == sotEleventhWalk || program.ID == sotDMine {
 					if !w.startResidentSharedAssist(e, program.ID, program.Title) {
 						return program.Title + "未启动，请确认居民在所选路线的起点。"
 					}
