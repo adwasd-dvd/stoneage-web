@@ -11,7 +11,9 @@ import (
 	"sa/server/internal/store"
 )
 
-func TestNorth37Player(t *testing.T) {
+func TestNorth37Player(t *testing.T)       { north37Player(t, false) }
+func TestNorth37FlowerPlayer(t *testing.T) { north37Player(t, true) }
+func north37Player(t *testing.T, flower bool) {
 	w, db, g := setup(t)
 	gemLibrary(t, w)
 	c := newChar(t, db, "north37", 2009, 16, 34)
@@ -34,6 +36,10 @@ func TestNorth37Player(t *testing.T) {
 		equipGemTraveller(t, w, e)
 		removeAntelopeFeather(e)
 		e.dir = 5
+		e.char.SavePoints = 2
+		for _, item := range []int{13041, 13042} {
+			w.addItem(e.inv, w.newItem(g.Items[item]))
+		}
 		for _, i := range []int{13066, 13070, 13062, 13061} {
 			e.char.Pool = poolString(append(parsePool(e.char.Pool), w.newItem(g.Items[i])))
 		}
@@ -92,56 +98,107 @@ func TestNorth37Player(t *testing.T) {
 		t.Fatal("approach")
 	}
 	reload()
-	plan, _ := playerAssistPlan(playerQuestPrefix + marjuPlan)
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + marjuPlan, ConfirmItems: plan.Reward.SpendItems})
-	tickets := 0
-	for range 3 {
-		var prompt string
-		exChar(w, id, func(e *entity) {
-			task := e.assistTask
-			if task == nil {
-				t.Error("no mail task")
-				return
-			}
-			now, clock := w.now(), w.now
-			defer func() { w.now = clock }()
-			w.now = func() time.Time { return now }
-			for range 9000 {
-				now = now.Add(time.Second)
-				e.stepTokens = StepBurst
-				if e.fight != nil {
-					ft := e.fight
-					ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
-					w.resolveTurn(ft.room)
-					continue
-				}
-				if task.state != "running" {
-					prompt = task.ticketPrompt
-					break
-				}
-				w.advanceAssistTask(e, task)
-			}
-		})
-		if prompt == "" {
-			break
+	run := func(key string, pay bool) {
+		plan, _ := playerAssistPlan(playerQuestPrefix + key)
+		cmd := proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + key, ConfirmItems: plan.Reward.SpendItems}
+		if pay {
+			cmd.ConfirmGold = true
+			cmd.GoldLimit = 2000
 		}
-		tickets++
-		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
+		if key == marjuPlan {
+			initial := cmd
+			initial.ConfirmGold, initial.GoldLimit = true, 2000
+			w.AssistTaskControl(id, initial)
+			reload()
+			waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+			exChar(w, id, func(e *entity) {
+				cp := e.assistOffer
+				if cp == nil || cp.Assist == nil || cp.Program != cmd.ID || cp.Assist.Command.ConfirmGold || cp.Assist.Command.GoldLimit != 0 {
+					t.Error("saved optional payment")
+					return
+				}
+				if !pay {
+					cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = true, 2000
+					w.resumeAssistCheckpoint(e)
+					if e.assistTask == nil || e.assistTask.goldRemaining != 0 {
+						t.Error("stale payment")
+					}
+				}
+			})
+			if pay {
+				w.AssistTaskControl(id, cmd)
+			}
+		} else {
+			w.AssistTaskControl(id, cmd)
+		}
+		tickets := 0
+		for range 3 {
+			var prompt string
+			exChar(w, id, func(e *entity) {
+				task := e.assistTask
+				if task == nil {
+					t.Error("no mail task")
+					return
+				}
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				for range 9000 {
+					now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if e.fight != nil {
+						ft := e.fight
+						ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+						w.resolveTurn(ft.room)
+						continue
+					}
+					if task.state != "running" {
+						prompt = task.ticketPrompt
+						break
+					}
+					w.advanceAssistTask(e, task)
+				}
+			})
+			if prompt == "" {
+				break
+			}
+			tickets++
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
+		}
+		if tickets != 2 {
+			t.Errorf("confirmations %d", tickets)
+		}
+		reload()
+
 	}
-	if tickets != 2 {
-		t.Errorf("confirmations %d", tickets)
+	run(marjuPlan, flower)
+	exChar(w, id, func(e *entity) { checkNorth37End(t, w, e, flower, false) })
+	if flower && !t.Failed() {
+		run(shellFlowerPlan, false)
+		exChar(w, id, func(e *entity) { checkNorth37End(t, w, e, true, true) })
 	}
-	reload()
-	exChar(w, id, func(e *entity) { checkNorth37End(t, w, e) })
 	if w.Panics() != 0 {
 		t.Fatal("panic")
 	}
 }
 
-func checkNorth37End(t *testing.T, w *World, e *entity) {
+func checkNorth37End(t *testing.T, w *World, e *entity, flower, delivered bool) {
 	t.Helper()
+	gold, floor := 48000, 1300
+	if flower {
+		gold -= 2000
+	}
+	if delivered {
+		floor = 1000
+	}
+	if e.eventDone(2) != delivered || w.countItem(e, 2415) != boolInt(delivered) || w.hasItem(e, 2414) {
+		t.Errorf("shell exchange %v %v %d", e.eventDone(2), delivered, e.floor)
+	}
+	if !isResident(e) && (w.countItem(e, 13041) != 1 || w.countItem(e, 13042) != 1) {
+		t.Error("used group ticket")
+	}
 	pool := parsePool(e.char.Pool)
-	if !e.eventDone(37) || !e.eventDone(38) || w.hasItem(e, 2687) || w.countItem(e, 2697) != 1 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 || e.floor != 1300 || e.char.Gold != 48000 || w.hasItem(e, 13070) || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 13062) != 1 || len(pool) != 1 || pool[0].ID != 13066 {
+	if !e.eventDone(37) || !e.eventDone(38) || w.hasItem(e, 2687) || w.countItem(e, 2697) != 1 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 || e.floor != floor || e.char.Gold != gold || w.hasItem(e, 13070) || w.countItem(e, 13061) != boolInt(flower && !delivered) || w.hasItem(e, 13072) || w.countItem(e, 13062) != boolInt(!delivered) || len(pool) != 1 || pool[0].ID != 13066 {
 		t.Errorf("result %d %d,%d gold=%d items=%v", e.floor, e.x, e.y, e.char.Gold, residentScriptItemCounts(e))
 	}
 }
@@ -157,6 +214,9 @@ func checkMarjuApproach(t *testing.T, w *World, e *entity) {
 	e.char.Gold = 50000
 	bag := *e.inv
 	e.inv[residentFreightFeatherItemSlot(e, 13061)] = nil
+	if i := residentFreightFeatherItemSlot(e, 13041); i >= 0 {
+		e.inv[i] = nil
+	}
 	if w.marjuApproachEntry(e).Reason == "" {
 		t.Error("no Samugir ticket")
 	}
@@ -168,14 +228,20 @@ func checkMarjuApproach(t *testing.T, w *World, e *entity) {
 	*e.inv = bag
 }
 
-func TestNorth37Resident(t *testing.T) {
+func TestNorth37Resident(t *testing.T)       { north37Resident(t, false) }
+func TestNorth37FlowerResident(t *testing.T) { north37Resident(t, true) }
+func north37Resident(t *testing.T, flower bool) {
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "marju.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for stage := 0; stage <= 7; stage++ {
+	first := 0
+	if flower {
+		first = 6
+	}
+	for stage := first; stage <= 7+boolInt(flower); stage++ {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -186,10 +252,28 @@ func TestNorth37Resident(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		w.RecordAIHistory = true
 		p := w.aiActors.profiles[aiCompanionProfiles]
-		if stage == 0 {
+		if stage == first && flower {
+			// At Katan this resident prefers exploring. Verify the handoff
+			// from the actual issuer with a prepared battle pet and both records.
+			e := w.placeAIActor(p, 1300, 69, 51)
+			e.char.Level, e.char.SavePoints = 70, 3
+			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Level, pet.VariableAI = 70, 10000
+			pet.HP = w.petMaxHP(pet)
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			e.setEventDone(4)
+			e.char.Gold = 48000
+			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13066])})
+			for _, i := range []int{13061, 13062, 13072, 2474} {
+				w.addItem(e.inv, w.newItem(g.Items[i]))
+			}
+			w.itemsChanged(e)
+		} else if stage == 0 {
 			e := w.placeAIActor(p, 2009, 16, 34)
 			equipGemTraveller(t, w, e)
 			removeAntelopeFeather(e)
+			e.char.SavePoints = 3
 			for _, i := range []int{13066, 13070, 13062, 13061} {
 				e.char.Pool = poolString(append(parsePool(e.char.Pool), w.newItem(g.Items[i])))
 			}
@@ -221,11 +305,11 @@ func TestNorth37Resident(t *testing.T) {
 		if !w.hasItem(e, 2474) {
 			t.Fatal("lost earlier certificate")
 		}
-		if stage == 7 {
+		if stage == 7+boolInt(flower) {
 			if w.countItem(e, 13041) != 1 || w.countItem(e, 13052) != 1 {
 				t.Fatal("spent group fare")
 			}
-			checkNorth37End(t, w, e)
+			checkNorth37End(t, w, e, flower, flower)
 			return
 		}
 		if stage < 6 {
@@ -238,6 +322,11 @@ func TestNorth37Resident(t *testing.T) {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(e.aiActor.resident.intent)
 			if bid.Quest != marjuApproachID || !w.runResidentScoredAction(e, bid) {
+				for _, v := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+					if v.Goal != "" {
+						t.Log(v.Goal, v.Quest, v.Rate)
+					}
+				}
 				t.Fatalf("stage %d bid %s %s %f", stage, bid.Quest, bid.Reason, bid.Rate)
 			}
 			if stage < 3 && len(parsePool(e.char.Pool)) != 3-stage {
@@ -283,18 +372,28 @@ func TestNorth37Resident(t *testing.T) {
 				}
 			}
 		} else {
-			// Earlier party tickets must not displace either prepared personal ticket.
-			for _, pair := range [][2]int{{13061, 13041}, {13072, 13052}} {
-				slot := residentFreightFeatherItemSlot(e, pair[0])
-				if slot < 0 || w.addItem(e.inv, e.inv[slot]) <= slot {
-					t.Fatal("fare setup")
+			want := marjuPlan
+			if stage == 6 {
+				// Earlier party tickets must not displace either prepared personal ticket.
+				for _, pair := range [][2]int{{13061, 13041}, {13072, 13052}} {
+					slot := residentFreightFeatherItemSlot(e, pair[0])
+					if slot < 0 || w.addItem(e.inv, e.inv[slot]) <= slot {
+						t.Fatal("fare setup")
+					}
+					e.inv[slot] = w.newItem(g.Items[pair[1]])
 				}
-				e.inv[slot] = w.newItem(g.Items[pair[1]])
+			} else {
+				want = shellFlowerPlan
 			}
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(e.aiActor.resident.intent)
-			if bid.Quest != marjuPlan || !w.runResidentScoredAction(e, bid) {
-				t.Fatalf("mail bid %s %s", bid.Quest, bid.Reason)
+			if bid.Quest != want || !w.runResidentScoredAction(e, bid) {
+				for _, v := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+					if v.Goal != "" {
+						t.Log(v.Goal, v.Quest, v.Rate)
+					}
+				}
+				t.Fatalf("stage %d mail bid %s %s reason=%s", stage, bid.Quest, bid.Reason, w.shellFlowerBlock(e))
 			}
 			now := w.now()
 			start := now
@@ -323,11 +422,50 @@ func TestNorth37Resident(t *testing.T) {
 					t.Log(h.Kind, h.Text)
 				}
 			}
-			checkNorth37End(t, w, e)
+			checkNorth37End(t, w, e, flower, stage == 7)
 		}
 		w.saveAIActor(e)
 		if !w.Flush(8 * time.Second) {
 			t.Fatal("save")
 		}
 	}
+}
+
+func TestNorth37FlowerFare(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "shellfare", 1300, 69, 51)
+	c.Level, c.Hometown, c.Gold = 60, 1, 2000
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		w.addItem(e.inv, w.newItem(g.Items[13061]))
+		if w.marjuShellFare(e) {
+			t.Error("no Marina ticket")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13062]))
+		w.addItem(e.inv, w.newItem(g.Items[13072]))
+		if !w.marjuShellFare(e) {
+			t.Errorf("no quote %s", w.shellFlowerEligibility(e))
+		}
+		e.char.Gold--
+		if w.marjuShellFare(e) {
+			t.Error("insufficient funds")
+		}
+		e.char.Gold++
+		e.char.Hometown = 0
+		if w.marjuShellFare(e) {
+			t.Error("missing record point")
+		}
+		e.char.Hometown = 1
+		bag := *e.inv
+		w.addItem(e.inv, w.newItem(g.Items[2552]))
+		if w.marjuShellFare(e) {
+			t.Error("island stone")
+		}
+		*e.inv = bag
+		w.addItem(e.inv, w.newItem(g.Items[13061]))
+		if w.marjuShellFare(e) {
+			t.Error("already prepared")
+		}
+	})
 }

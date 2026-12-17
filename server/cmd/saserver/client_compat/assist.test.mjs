@@ -4069,7 +4069,7 @@ test("1.82 folder distinguishes the permit hand-in and native goals from walks",
 });
 
 test("Only a successful fresh start retires the same cedar, gems or dragon checkpoint", () => {
-  for (const id of ["quest:marju-approach", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
+  for (const id of ["quest:marju-approach", "quest:marju-mail", "quest:meng-cave", "quest:mine-certificate", "quest:cedar-bracelet", "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"]) {
     const { assist } = harness();
     assist.reportTask({ id, state: "checkpoint", step: 1 });
     assist.reportTask({ id, state: "stopped", detail: "材料不足" });
@@ -4521,4 +4521,20 @@ test("Marju approach only pays for a missing Hottar return ticket after consent"
   assist.startNative({ ...row, goldBudget: 0 });
   assert.deepEqual(sent.map(c => [c.confirmGold, c.goldLimit]), [[true, 2000], [false, 0]]);
   assert.equal(prompts.length, 2);
+});
+
+test("Marju mail can decline the optional Samugir ticket and still deliver", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  const row = { id: "quest:marju-mail", title: "水田家送信", category: "任务", native: true, goldBudget: 2000 };
+  assist.startNative(row);
+  allow = true;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmGold, c.goldLimit]), [[false, 0], [true, 2000], [false, 0]]);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /萨村.*2000.*贝壳换花.*仍会送信/);
 });

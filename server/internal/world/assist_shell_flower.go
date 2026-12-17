@@ -13,6 +13,15 @@ var residentShellFlowerScript = activities.Script{
 // Event 2 also covers the reverse journey. The item alone is not evidence
 // of a request from Yayoi: several other NPCs give the same shell.
 func (w *World) shellFlowerBlock(e *entity) string {
+	if reason := w.shellFlowerEligibility(e); reason != "" {
+		return reason
+	}
+	if isResident(e) && !w.hasItem(e, 2414) && !w.hasItem(e, 13061) {
+		return "备好单人萨姆吉尔羽毛后再接送花委托"
+	}
+	return ""
+}
+func (w *World) shellFlowerEligibility(e *entity) string {
 	if _, next := jotProgress(e); next != 0 {
 		return "请先完成南岛环岛，途中交贝壳会改变答题路线"
 	}
@@ -38,9 +47,6 @@ func (w *World) shellFlowerBlock(e *entity) string {
 		ore := e.eventNow(23) || e.eventNow(24) || e.eventNow(25) || e.eventNow(26) || w.hasItem(e, 2503) || w.hasItem(e, 2504)
 		if island || goaya || ore || e.eventNow(140) || w.hasItem(e, 19715) {
 			return "保留贝壳供入岛或其他委托使用"
-		}
-		if !w.hasItem(e, 2414) && !w.hasItem(e, 13061) {
-			return "备好单人萨姆吉尔羽毛后再接送花委托"
 		}
 	}
 	return ""
@@ -85,4 +91,36 @@ func (w *World) heroShellRecoveryBlock(e *entity) string {
 		return "保留现有花需两组记录点（萨姆吉尔或卡鲁它那、玛丽娜丝或加加），登记后再找弥生恢复贝壳委托"
 	}
 	return ""
+}
+
+// North 37 buys the next Samugir ticket on the first landing (lines
+// 307–316). Marina's 2000-stone ticket goes to Marina, not Samugir.
+func (w *World) marjuShellFare(e *entity) bool {
+	if e.party != nil || e.char.Gold < sotReturnPrice || !w.hasItem(e, 13062) || e.eventDone(2) || e.eventNow(2) || e.eventDone(37) || e.eventDone(38) || w.hasItem(e, 2414) {
+		return false
+	}
+	if isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {
+		return false
+	}
+	switch e.floor {
+	case 1300:
+		if w.countItem(e, 13061) != 1 {
+			return false
+		}
+	case 1000:
+		if !e.eventNow(37) || !w.hasItem(e, 2687) || w.hasItem(e, 13061) || w.freeBagSlots(e) < 1 {
+			return false
+		}
+	default:
+		return false
+	}
+	return w.shellFlowerEligibility(e) == "" && w.sotReplacement(e, sotShop(9, 1000)).shop != nil
+}
+
+func (w *World) buyMarjuShellFare(e *entity) bool {
+	if e.floor != 1000 || !w.marjuShellFare(e) {
+		return false
+	}
+	offer := w.sotReplacement(e, sotShop(9, 1000))
+	return offer.shop != nil && residentCounter(offer.shop).reached(e.x, e.y) && w.buyActivityShopItem(e, offer)
 }
