@@ -1,8 +1,11 @@
 package world
 
 import (
-	"sa/server/internal/data"
+	"strings"
 	"testing"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 func TestDarkCavePublicGuide(t *testing.T) {
@@ -14,15 +17,25 @@ func TestDarkCavePublicGuide(t *testing.T) {
 	}
 	w, _, g := setup(t)
 	w.Do(func() {
+		before, after := g.Floors[32020], g.Floors[32021]
+		if before == nil || after == nil || before.Name != after.Name || !strings.Contains(before.Name, "20") {
+			t.Error("recheck post-battle floor label")
+		}
 		for i, f := range DarkCaveReferences() {
 			plan, ok := playerAssistPlan(playerQuestPrefix + []string{"dark-cave-maze", "dark-cave-upper"}[i])
-			if !ok || len(plan.Stage) != 1 {
+			var battles []activities.Route
+			for _, stage := range plan.Stage {
+				if stage.Target.Action == "battle" {
+					battles = append(battles, stage.Target)
+				}
+			}
+			if !ok || len(battles) != 1 {
 				t.Error("missing boss plan", f)
 				continue
 			}
-			route := plan.Stage[0].Target
+			route := battles[0]
 			n := w.residentActivityNPC(route)
-			if n == nil || n.name != f.NPC || route.Floor != f.Floor || route.At[0] != f.X || route.At[1] != f.Y || route.To != f.LandingFloor || f.Floor != 32000+f.Layer {
+			if n == nil || n.name != f.NPC || n.npc.X != f.X || n.npc.Y != f.Y || route.Floor != f.Floor || route.At[0] != f.X || route.At[1] != f.Y || route.To != f.LandingFloor || f.Floor != 32000+f.Layer {
 				t.Error("boss route changed", f, n == nil)
 				continue
 			}
