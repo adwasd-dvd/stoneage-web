@@ -23,7 +23,7 @@ export function play(events, fighters = [0, 1, 5, 10].map(fighter)) {
   const at = (slot) => screen.fighters.get(slot);
   const home = (a) => Math.hypot(a.x - a.homeX, a.y - a.homeY) < 1;
   const near = (a, t) => Math.hypot(a.x - t.homeX, a.y - t.homeY) < 120;
-  const hits = [], popups = [];
+  const hits = [], popups = [], applied = [];
   const snapshot = (actor, final) => {
     const t = at(10);
     return { actor, final, now, hp: t.hp, knocked: !!t.motion,
@@ -31,6 +31,7 @@ export function play(events, fighters = [0, 1, 5, 10].map(fighter)) {
   };
   const applyHit = screen.applyHit, hitMark = screen.hitMark, popup = screen.popup;
   screen.applyHit = function (e, ...rest) {
+    applied.push(e);
     const r = applyHit.call(this, e, ...rest);
     if (e.joint > 0) hits.push(snapshot(e.actor, true));
     return r;
@@ -49,5 +50,5 @@ export function play(events, fighters = [0, 1, 5, 10].map(fighter)) {
     tick(1);
   }
   tick(1200); // let knockback, walk-back and falls settle
-  return { hits, popups, at, home };
+  return { hits, popups, at, home, applied };
 }
