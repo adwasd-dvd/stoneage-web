@@ -34,7 +34,11 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					t.Error(err)
 					return
 				}
+				p := w.aiActors.profiles[aiCompanionProfiles+residents-1]
 				if withProof {
+					// Publishing steps the whole roster. Keep the recipient offline
+					// until the author has finished the source script.
+					p.suspended = true
 					w.EnableAIResidentExpeditions()
 					w.aiActors.workLedger = residentLedgerOn
 					w.aiActors.nextTick = now.Add(24 * time.Hour)
@@ -43,6 +47,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					source = &activities.Script{ID: "flight-source", Title: "羽毛旅行", Category: "交通"}
 					w.aiActors.scripts = map[string]*activities.Script{source.ID: source}
 					lesson := publishLedgerFlight(t, w, author, now, source)
+					p.suspended = false
 					price = lesson.spec.Price
 					// Restore the requesting resident's controllable clock.
 					*now = w.now()
@@ -50,9 +55,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				w.aiActors.nextTick = now.Add(time.Hour)
 				w.RecordAIHistory = true
-				p := w.aiActors.profiles[aiCompanionProfiles+residents-1]
 				p.resident.circuit, p.resident.doorOffset = w.fishingResidentCircuit(), 0
 				e = w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
+				if e == nil {
+					t.Error("recipient was already online before the flight")
+					return
+				}
 				prepareSharedAssistResident(w, e)
 				e.char.Gold = startingGold
 				w.aiActors.workLedger = residentLedgerOn
