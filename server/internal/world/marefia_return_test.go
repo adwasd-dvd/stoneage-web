@@ -32,6 +32,17 @@ func TestResidentMarefiaReturnChecks(t *testing.T) {
 			}
 		}
 		reject("no quest")
+		// Player-facing help follows the native cap, not the autonomous admission policy.
+		player := *e
+		player.aiActor = nil
+		for _, level := range []int{15, 17, 19, 20} {
+			m.Level = level
+			k := w.sceneryKnowledge(&player, mmKatanFromCamp)
+			if k == nil || strings.Contains(k.Next, "愿藏桥") != (level < 20) {
+				t.Error("player without necklace", level, k)
+			}
+		}
+		m.Level = 17
 		e.setEventDone(70)
 		reject("no necklace")
 		if strings.Contains(w.residentMarefiaPlan(e), "愿藏桥") {

@@ -278,7 +278,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	var crowded, unavailable, raised, katanReturn bool
 	var alternate int
 	for slot, p := range e.pets.Pets {
-		if level == 15 && d.floor == 1400 && w.katanPracticeStage(e, p) {
+		if level == 15 && d.floor == 1400 && katanPracticeStage(e, p) {
 			katanReturn = true
 		}
 		if p == nil || p.Owner != e.char.ID || p.Away || p.Level != level || (p.TempNo != transPetRebel && p.TempNo != transPetRebl2) {

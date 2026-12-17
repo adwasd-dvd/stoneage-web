@@ -96,6 +96,7 @@ func (w *World) katanReturnAdvice(e *entity) string {
 	return samugirPractice().advice(flight)
 }
 
-func (w *World) katanPracticeStage(e *entity, pet *Pet) bool {
-	return e.floor == 1400 && pet != nil && !pet.Away && pet.Owner == e.char.ID && pet.TempNo == transPetRebel && pet.EnemyID == 1479 && pet.Level >= 15 && pet.Level < 20 && pet.LimitLevel == 20 && e.eventDone(70) && w.hasItem(e, 19624)
+// Native players may raise the cap without the resident campaign prerequisites.
+func katanPracticeStage(e *entity, pet *Pet) bool {
+	return e.floor == 1400 && pet != nil && !pet.Away && pet.Owner == e.char.ID && pet.TempNo == transPetRebel && pet.Level >= 15 && pet.Level < 20 && pet.LimitLevel == 20
 }

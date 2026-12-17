@@ -40,7 +40,7 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 			continue
 		}
 		growing = true
-		if w.katanPracticeStage(e, pet) {
+		if katanPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
 			katanReturn = true
 		}
 		if pet.Level != pet.LimitLevel {
