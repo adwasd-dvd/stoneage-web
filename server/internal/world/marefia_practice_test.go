@@ -278,7 +278,12 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				w.EnableAIResidentExpeditions()
 				profile = w.aiActors.profiles[aiCompanionProfiles]
 				r = profile.resident
-				e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+				occupant := w.putGround(1400, 72, 107, "pet", "", 0, &ground{pet: w.petFromEnemy(g.Battle.Enemies[1])})
+				w.startAIResident(profile)
+				e = profile.entity
+				if e == nil || e.x == 72 && e.y == 107 {
+					t.Fatal("expected alternate landing")
+				}
 				spirit = nil
 				for _, m := range e.pets.Pets {
 					if m != nil && m.TempNo == transPetRebel {
@@ -288,8 +293,19 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if spirit == nil || spirit.LimitLevel != 15 || e.floor != 1400 {
 					t.Fatal("lost pending arrival")
 				}
-				for range 6 {
+				x, y := e.x, e.y
+				for range 3 {
+					if !w.resumeKatanTalk(e) || e.x != x || e.y != y || spirit.LimitLevel != 15 {
+						t.Fatal("did not hold displaced landing", x, y, e.x, e.y, spirit.LimitLevel)
+					}
+				}
+				w.removeGround(occupant)
+				for range 18 {
+					e.stepTokens = StepBurst
 					w.stepAIResident(e)
+					if spirit.LimitLevel == 20 && (e.x != 72 || e.y != 107) {
+						t.Fatal("raised away from landing")
+					}
 					if spirit.LimitLevel == 20 {
 						break
 					}
