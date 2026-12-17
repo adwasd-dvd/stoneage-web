@@ -10,6 +10,18 @@ import (
 
 const petBlessingQuest = "king-pet-blessing"
 
+var petBlessingGate = shinzoContact{31, 51, "守门人", "WarpMan", "file:genout/wpm_32021_31_51", "bae1f0baec8e3060945137663029ed49493b947fab1b45d9b0ead94e7f3c2292"}
+
+func outsideKingRoom(e *entity) bool { return e.floor == spiritKingFloor && e.y > 51 }
+func kingGateIncomplete(e *entity) bool {
+	for _, id := range transNeedEvents {
+		if !e.eventDone(id) {
+			return true
+		}
+	}
+	return false
+}
+
 var petBlessingKing = shinzoContact{31, 28, "精灵王", "Transmigration", "file:giiru/event/sikkoku/ten.arg", "93652e0748cc845082f6913d178b1a988d9b815fb530f124024feb18f35d1a80"}
 
 // Keep these identities only on the live bid. A restored ledger entry, a
@@ -81,7 +93,7 @@ func (w *World) petBlessingAdvice(e *entity) string {
 }
 
 func (w *World) residentPetBlessing(e *entity) *petBlessing {
-	if e.floor != spiritKingFloor || e.y > 51 || !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
+	if e.floor != spiritKingFloor || !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
 		return nil
 	}
 	a := e.aiActor
@@ -89,13 +101,13 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	if a.owner != nil || a.entity != e || a.sparring || a.retiring || a.suspended || a.meeting != nil || a.commission.State == "accepted" || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil || r.script != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil || r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
 		return nil
 	}
-	if w.petBlessingAdvice(e) != "" {
+	if w.now().Before(r.nextPetQuest) || w.petBlessingAdvice(e) != "" {
 		return nil
 	}
 	slot := e.pets.Battle
 	p := w.petAt(e, slot)
 	m := w.marefia(e, p.Trans)
-	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) || p.KatanCatch || p.LimitLevel > 0 || p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) || slices.Contains(transElderPets, p.TempNo) || m.HP <= 0 || m.incubating() {
+	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) || p.KatanCatch || p.LimitLevel > 0 || p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) || m.HP <= 0 || m.incubating() {
 		return nil
 	}
 	for i, pet := range e.pets.Pets {
@@ -117,6 +129,9 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 			}
 		}
 	}
+	if outsideKingRoom(e) && (kingGateIncomplete(e) || w.shinzoContactAt(e.floor, petBlessingGate) == nil) {
+		return nil
+	}
 	n := w.shinzoContactAt(e.floor, petBlessingKing)
 	if n == nil {
 		return nil
@@ -136,10 +151,17 @@ func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
 		return false
 	}
 	n := b.king
+	if outsideKingRoom(e) {
+		n = w.shinzoContactAt(e.floor, petBlessingGate)
+	}
 	if chebyshev(e, n) > 1 {
 		x, y := e.x, e.y
 		w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
 		return x != e.x || y != e.y
+	}
+	if outsideKingRoom(e) {
+		defer func() { e.window = nil }()
+		return w.passRebirthGate(e, n)
 	}
 	w.face(e, n)
 	w.talkNPC(e, n)

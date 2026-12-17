@@ -22,7 +22,7 @@ func TestResidentPetBlessing(t *testing.T) {
 			w.Do(func() {
 				p := w.aiActors.profiles[aiCompanionProfiles]
 				p.suspended = false
-				e := w.placeAIActor(p, spiritKingFloor, 31, 32)
+				e := w.placeAIActor(p, spiritKingFloor, 29, 57)
 				e.char.Level, e.char.Points = 100, 0
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.pets = parsePets("")
@@ -39,8 +39,12 @@ func TestResidentPetBlessing(t *testing.T) {
 						t.Errorf("allowed %s", label)
 					}
 				}
+				check("missing cave events")
+				for _, flag := range transNeedEvents {
+					e.setEventDone(flag)
+				}
 				if w.residentPetBlessing(e) == nil {
-					t.Errorf("not ready %q king=%v pet=%v busy=%v suspended=%v", w.petBlessingAdvice(e), w.shinzoContactAt(e.floor, petBlessingKing) == n, w.residentBattlePetAvailable(e, 2), e.busy(), p.suspended)
+					t.Errorf("not ready %q king=%v pet=%v busy=%v suspended=%v gate=%v limit=%d", w.petBlessingAdvice(e), w.shinzoContactAt(e.floor, petBlessingKing) == n, w.residentBattlePetAvailable(e, 2), e.busy(), p.suspended, w.shinzoContactAt(e.floor, petBlessingGate) != nil, target.LimitLevel)
 					return
 				}
 				e.pets.Pets[3] = &Pet{TempNo: 718, Level: 1}
@@ -71,12 +75,14 @@ func TestResidentPetBlessing(t *testing.T) {
 				check("companion")
 				p.owner = nil
 				if tc.trans == 1 {
+					e.setEventDone(71)
 					m.TempNo = 718
 					check("generation")
 					if !strings.Contains(w.residentMarefiaPlan(e), "二代") || !strings.Contains(w.shinzoKnowledge(e, shinzoQuest).Next, "二代") {
 						t.Error("missing generation hint")
 					}
 					m.TempNo = 401
+					e.clearEvent(71)
 				}
 				now := w.now()
 				w.now = func() time.Time { return now }
@@ -92,17 +98,19 @@ func TestResidentPetBlessing(t *testing.T) {
 					t.Error("stale identity")
 				}
 				e.pets.Pets[2] = target
-				for range 40 {
+				crossed := false
+				for range 80 {
 					if e.eventNow(71) {
 						break
 					}
 					e.stepTokens = StepBurst
-					w.chooseResidentIntent(e)
-					if !w.stepResidentSelectedSkill(e) {
-						t.Errorf("stalled %d,%d quest=%s plan=%s", e.x, e.y, residentSelectedBid(p.resident.intent).Quest, w.residentMarefiaPlan(e))
-						return
-					}
+					w.stepAIResident(e)
+					crossed = crossed || e.floor == spiritKingFloor && e.x == 32 && e.y == 47
 					now = now.Add(time.Second)
+				}
+				if !crossed || !e.eventNow(71) {
+					t.Errorf("stalled %d %d,%d quest=%s plan=%s goal=%s", e.floor, e.x, e.y, residentSelectedBid(p.resident.intent).Quest, w.residentMarefiaPlan(e), p.goal)
+					return
 				}
 				if !e.eventNow(71) || target.Trans != tc.trans+1 || target.Level != 1 || e.pets.Pets[1] != nil || e.char.Trans != 0 || w.stepPetBlessing(e, bid) {
 					t.Errorf("bad exchange %v %d %d", e.eventNow(71), target.Trans, target.Level)
