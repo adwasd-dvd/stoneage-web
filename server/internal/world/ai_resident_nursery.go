@@ -385,7 +385,11 @@ func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *bat
 			return nil
 		}
 	}
-	slot := w.residentBabyForPractice(e)
+	// Only a supervised practice bid extends MM past ordinary trial age.
+	if r.practicePet != nil && r.practicePet == w.petAt(e, ft.pet) && w.residentFirstMarefia(e, r.practicePet) {
+		return nil
+	}
+	slot := w.residentTrainee(e, false)
 	if slot < 0 || slot == ft.pet {
 		return nil
 	}
@@ -394,6 +398,10 @@ func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *bat
 }
 
 func (w *World) residentBabyForPractice(e *entity) int {
+	return w.residentTrainee(e, true)
+}
+
+func (w *World) residentTrainee(e *entity, supervised bool) int {
 	starter, investment := -1, -1
 	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
@@ -411,10 +419,14 @@ func (w *World) residentBabyForPractice(e *entity) int {
 			continue
 		}
 		target := w.residentPetPracticeTarget(e, pet)
+		first := w.residentFirstMarefia(e, pet)
+		if first && !supervised {
+			target = 6
+		}
 		if pet.Level >= target || slot == e.pets.Battle && !active && target == 6 {
 			continue
 		}
-		if active || doctorRecruit(e, pet) || w.residentFirstMarefia(e, pet) {
+		if active || doctorRecruit(e, pet) || supervised && first {
 			return slot
 		}
 		if target == 6 {

@@ -23,6 +23,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	trainee        *Pet // Live MM bid only. Re-evaluate after reload or pet replacement.
 	blessing       *petBlessing
 	Recipe         int `json:"recipe,omitempty"`
 	transfer       *residentTransfer
@@ -689,6 +690,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 	}
 	deposit := w.residentBackupStorageSlot(e)
+	var trainee *Pet
 	practice := w.residentPetPracticeOffer(e)
 	abuPractice := w.residentAbuPetPractice(e)
 	captureScriptReady := abuPractice.target == 0 && deposit < 0 && w.residentCaptureScriptReady(e)
@@ -752,8 +754,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		// Compete as a pet bid. Don't attach a nearby capture script to this goal.
 		if practice >= 0 && w.residentFirstMarefia(e, e.pets.Pets[practice]) {
+			trainee = e.pets.Pets[practice]
 			reason, rate = firstMarefiaPracticeGoal, 6
-			captureScriptReady = false
 		}
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}
@@ -807,6 +809,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "pet" && fusionBid {
 			bid.Script = residentFusionScript.ID
+		} else if choice.goal == "pet" && trainee != nil {
+			bid.trainee = trainee
 		} else if choice.goal == "pet" && hunt != "" && captureScriptReady {
 			bid.Script = residentCaptureScript.ID
 			bid.Reason += "，附近可寻找 Lv.1 " + hunt
