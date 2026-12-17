@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/proto"
 )
 
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
@@ -59,6 +60,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	}
 	switch name {
 	case "meng-cave":
+		if t := e.assistTask; t != nil && t.start.ID == mengID && t.meng != nil {
+			return w.mengKnowledge(e, proto.AssistScript{Title: t.plan.Title})
+		}
 		return w.mengKnowledge(e, w.mengEntry(e))
 	case "sadon":
 		a, p := w.sadonEntry(e)

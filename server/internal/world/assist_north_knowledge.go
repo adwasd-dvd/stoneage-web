@@ -38,9 +38,20 @@ func (w *World) mengKnowledge(e *entity, a proto.AssistScript) *questKnowledge {
 		case e.eventDone(13):
 			k.Next = "梦德和萨顿均已交付。"
 		case w.hasItem(e, 2474) && !e.eventDone(37) && !e.eventNow(37) && !e.eventDone(38) && !w.hasItem(e, 2687):
-			k.Next = "梦德已领奖，已有采石鉴定书。北岛十连可回记录点备渔村、柯奥单人羽毛，飞到柯奥后留四格接萨顿。"
+			k.Next = "北岛十连备选路线需渔村、柯奥单人羽毛，飞到柯奥后留四格接萨顿。"
+			home, block := w.checkReturnHome(e)
+			switch {
+			case e.party != nil:
+				k.Next += "请先单独行动。"
+			case block != returnHomeAllowed:
+				k.Next += block.message()
+			case home.Floor != 2006 && home.Floor != 7407 && home.Floor != 7119 && home.Floor != 7203 && home.Floor != 7305:
+				k.Next += "当前记录点不在渔村或伊甸四城，请先核对路线。"
+			default:
+				k.Next += "回记录点前请核对寄放余票和费用。"
+			}
 		case e.eventDone(38) && w.hasItem(e, 2415) && !w.hasItem(e, 2474) && w.countItem(e, 2471) < 8:
-			k.Next = "梦德已领奖，北岛六连可选回萨村寄放，再核对超特级矿证书。"
+			k.Next = "北岛六连后续路线为回萨村寄放，再核对超特级矿证书。"
 		default:
 			k.Next = "梦德三村均已领奖。"
 		}

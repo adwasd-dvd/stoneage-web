@@ -61,6 +61,16 @@ func TestNorthKnowledge(t *testing.T) {
 	})
 	check(mengID, "done", "柯奥单人羽毛")
 	exChar(w, id, func(e *entity) {
+		w.addItem(e.inv, w.newItem(g.Items[1528]))
+		if _, block := w.checkReturnHome(e); block != returnHomeCargo {
+			t.Error("missing cargo guard")
+		} else {
+			if k := w.questKnowledgeFor(e, mengID); !strings.Contains(k.Next, block.message()) {
+				t.Error(k)
+			}
+		}
+	})
+	exChar(w, id, func(e *entity) {
 		e.inv = &inventory{}
 		e.setEventDone(38)
 		w.addItem(e.inv, w.newItem(g.Items[2415]))
