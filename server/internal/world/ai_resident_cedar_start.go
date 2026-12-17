@@ -10,14 +10,14 @@ import (
 // action from actual inventory so a restart needs no new trip cursor.
 const cedarDeparture = "cedar-departure"
 
-type cedarStartPlan struct {
+type southDeparturePlan struct {
 	door  aiWaypoint
 	draw  residentScriptRemedy
 	value float64
 }
 
-func (w *World) planCedarDeparture(e *entity) cedarStartPlan {
-	var none cedarStartPlan
+func (w *World) planCedarDeparture(e *entity) southDeparturePlan {
+	var none southDeparturePlan
 	switch e.floor {
 	case 2000, 2009, 7407, 7119, 7203, 7305:
 	default:
@@ -61,10 +61,18 @@ func (w *World) planCedarDeparture(e *entity) cedarStartPlan {
 	if w.freeBagSlots(e) < 16+missing || !w.cedarJobReady(e) {
 		return none
 	}
-	plan := cedarStartPlan{value: cedarWorkValue}
+	plan := southDeparturePlan{value: cedarWorkValue}
 	if need == 0 {
 		return plan
 	}
+	return w.southPoolApproach(e, need, missing, 32, plan.value)
+}
+
+// Recheck the actual door and counter every step. The quoted plan never
+// holds an inventory slot across a map transition or a save.
+func (w *World) southPoolApproach(e *entity, need, missing int, minutes, value float64) southDeparturePlan {
+	var none southDeparturePlan
+	plan := southDeparturePlan{value: value}
 	probe := *e
 	distance := 0
 	if e.floor == 2000 {
@@ -92,7 +100,7 @@ func (w *World) planCedarDeparture(e *entity) cedarStartPlan {
 			distance += steps
 		}
 		// Use the permit reward estimate and travel rate from residentQuestOpportunity.
-		plan.value *= 32 / (32 + float64(distance)/30 + float64(missing)*prepMinutesWithdraw)
+		plan.value *= minutes / (minutes + float64(distance)/30 + float64(missing)*prepMinutesWithdraw)
 		if e.floor == probe.floor {
 			item := activities.ContractItem{ID: need, Name: w.game.Items[need].Name}
 			plan.draw = residentScriptRemedy{kind: remedyWithdraw, npc: n, count: 1,

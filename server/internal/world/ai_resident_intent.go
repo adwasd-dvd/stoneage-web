@@ -371,9 +371,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = darkTrialQuest
 		bestQuest = residentChoice{"quest", "完成暗之界柯黑穆肯的考验", 5}
 	}
-	if bestQuest.value < 4.1 && w.residentRanchReady(e) {
+	if bestQuest.value < ranchWorkValue && w.residentRanchReady(e) {
 		bestQuestID = ranchID
-		bestQuest = residentChoice{"quest", ranchTitle, 4.1}
+		bestQuest = residentChoice{"quest", ranchTitle, ranchWorkValue}
 	}
 	if bestQuest.value < 4.2 && w.residentRadishTradeReady(e) {
 		bestQuestID = radishTradeID
@@ -415,6 +415,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	if _, ticketBid := w.jajaReturnOffer(e, state); ticketBid.value > bestQuest.value {
 		bestQuestID, bestQuest = jajaReturnTicket, ticketBid
+	}
+	if trip := w.karutaDeparture(e, state); trip.value > bestQuest.value {
+		bestQuestID, bestQuest = karutaDepartureID, residentChoice{"quest", trip.reason, trip.value}
 	}
 	if plan := w.planCedarDeparture(e); plan.value > bestQuest.value {
 		bestQuestID = cedarDeparture

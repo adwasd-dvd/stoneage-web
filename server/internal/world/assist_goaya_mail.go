@@ -225,7 +225,7 @@ func (w *World) canPlanGoayaMail(e *entity) bool {
 	}
 	slot, ticket := w.playerHeldFeather(e, 4000)
 	shells := w.countItem(e, 2414)
-	if ticket == nil || shells == 1 {
+	if (e.floor != 4000 && ticket == nil) || shells == 1 {
 		return false
 	}
 	probe, bag := *e, *e.inv
@@ -239,7 +239,9 @@ func (w *World) canPlanGoayaMail(e *entity) bool {
 			bag[i] = &it
 		}
 	}
-	spend(slot)
+	if e.floor != 4000 {
+		spend(slot)
+	}
 	if shells == 0 {
 		if w.hasItem(e, 2414) || w.mailContact(mailMerchant) == nil || w.freeBagSlots(&probe) < 2 {
 			return false
