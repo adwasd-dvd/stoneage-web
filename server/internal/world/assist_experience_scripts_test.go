@@ -70,7 +70,7 @@ func publishLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, prog
 		w.stepAIActors(n, true, true, false)
 	}
 	if len(w.experienceScripts) != 1 {
-		t.Fatalf("native purchase, feather consumption and original completion published %d versions", len(w.experienceScripts))
+		t.Fatalf("native purchase, feather consumption and original completion published %d versions (floor=%d draft=%t script=%t resume=%t held=%t)", len(w.experienceScripts), e.floor, r.experienceDraft != nil, r.script != nil, r.workLedger.Resume != nil, r.sharedAssist != nil)
 	}
 	var lesson *experienceScript
 	for _, published := range w.experienceScripts {

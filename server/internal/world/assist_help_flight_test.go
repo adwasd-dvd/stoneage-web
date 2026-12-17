@@ -29,6 +29,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				residents := 1
 				if withProof {
 					residents++
+					w.UseAIDialogue(t.Context())
 				}
 				if err := w.LoadAIActors(t.Context(), 1, residents); err != nil {
 					t.Error(err)
@@ -39,12 +40,14 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					// Publishing steps the whole roster. Keep the recipient offline
 					// until the author has finished the source script.
 					p.suspended = true
+					w.RecordAIHistory = true
+					w.Rules.EncounterRate = 12
 					w.EnableAIResidentExpeditions()
 					w.aiActors.workLedger = residentLedgerOn
 					w.aiActors.nextTick = now.Add(24 * time.Hour)
 					author := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 91, 90)
 					author.char.Level, author.char.HP = 50, -1
-					source = &activities.Script{ID: "flight-source", Title: "羽毛旅行", Category: "交通"}
+					source = &activities.Script{ID: "ledger-test", Title: "测试练级", Category: "练级"}
 					w.aiActors.scripts = map[string]*activities.Script{source.ID: source}
 					lesson := publishLedgerFlight(t, w, author, now, source)
 					p.suspended = false
