@@ -483,6 +483,11 @@ func runFoobaFather(t *testing.T, w *World, e *entity, now *time.Time) {
 // the starting floor before dispatch so this transition is also checked.
 func runFoobaTrip(t *testing.T, w *World, e *entity, id, floor int, task *playerAssistTask, now *time.Time) {
 	t.Helper()
+	replayFoobaTrip(t, w, e, id, floor, task, now, w.Do)
+}
+
+func replayFoobaTrip(t *testing.T, w *World, e *entity, id, floor int, task *playerAssistTask, now *time.Time, do func(func())) {
+	t.Helper()
 	plan, ok := playerAssistPlan(playerQuestPrefix + foobaPlan)
 	if !ok {
 		t.Fatal("missing plan")
@@ -493,7 +498,7 @@ func runFoobaTrip(t *testing.T, w *World, e *entity, id, floor int, task *player
 	tickets, encounters := 0, 0
 	for part := 0; part < 4; part++ {
 		var prompt string
-		w.Do(func() {
+		do(func() {
 			for i := 0; i < 9000; i++ {
 				if len(floors) == 0 || floors[len(floors)-1] != e.floor {
 					floors = append(floors, e.floor)
@@ -539,7 +544,7 @@ func runFoobaTrip(t *testing.T, w *World, e *entity, id, floor int, task *player
 		tickets++
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
 	}
-	w.Do(func() {
+	do(func() {
 		want := []int{3200, 200, 3300, 3305}
 		if cedar {
 			want = append([]int{3000, 3300, 200}, want...)
