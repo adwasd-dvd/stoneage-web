@@ -34,15 +34,16 @@ func (w *World) resumeSceneryTalk(e *entity) bool {
 	if !w.aiActors.expeditions || stop.talk == nil || !stop.near(e.x, e.y) || stop.talk.tries >= sceneryTalkLimit ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || r.returning || r.script != nil || r.sharedAssist != nil ||
 		e.aiActor.owner != nil || e.follow != nil || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 ||
-		residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		residentHasFreight(e) {
 		return false
 	}
 	d := w.importedAssistRoutes[stop.id]
 	if d.program == nil || d.program.ID != stop.id || d.floor != e.floor || d.anchor.x != stop.x || d.anchor.y != stop.y {
 		return false
 	}
-	m, _ := w.sceneryCandidate(e, sceneryLevel(stop.id), e.floor, false)
-	if m == nil || (m.TempNo == transPetRebl2 && !e.eventDone(180)) || stop.talk.pet != nil && m != stop.talk.pet {
+	pick := w.pickSceneryPet(e, sceneryLevel(stop.id), e.floor, true)
+	m := pick.pet
+	if m == nil || stop.talk.pet != nil && m != stop.talk.pet {
 		return false
 	}
 	if e.x != stop.x || e.y != stop.y {
@@ -52,8 +53,7 @@ func (w *World) resumeSceneryTalk(e *entity) bool {
 	// Reopen a timed-out drop only when both native restrictions have cleared.
 	// Health hints retain their own attempt limit.
 	if stop.talk.crowded >= sceneryCrowdLimit {
-		m, _ := w.residentSceneryPet(e, sceneryLevel(stop.id), e.floor)
-		if m == nil || m != stop.talk.pet {
+		if w.petDropBlock(e, pick.slot) != "" {
 			return false
 		}
 		if _, _, ok := w.sceneryDropPosition(e); !ok {

@@ -116,6 +116,8 @@ func TestResidentMarefiaKelCrowd(t *testing.T) {
 		if w.resumeSceneryTalk(e) {
 			t.Error("missing second generation quest")
 		}
+		unearned := *m
+		e.pets.Pets[0] = &unearned
 		m.TempNo = transPetRebel
 		r := p.resident
 		r.katanTalk.tries = sceneryTalkLimit
@@ -149,7 +151,7 @@ func TestResidentMarefiaKelCrowd(t *testing.T) {
 			t.Error("wrong MM after crowd")
 		}
 		e.pets.Pets[2] = m
-		if !w.resumeSceneryTalk(e) || m.LimitLevel != 25 || w.resumeSceneryTalk(e) || r.katanTalk.tries != sceneryTalkLimit {
+		if !w.resumeSceneryTalk(e) || m.LimitLevel != 25 || w.resumeSceneryTalk(e) || unearned.LimitLevel != 20 || r.katanTalk.tries != sceneryTalkLimit {
 			t.Error("clearance or repeat", m.LimitLevel)
 		}
 	})
@@ -226,6 +228,45 @@ func TestResidentMarefiaKelHealthHints(t *testing.T) {
 		}
 		if w.resumeSceneryTalk(e) || p.resident.kelTalk.tries != sceneryTalkLimit {
 			t.Error("unbounded retries")
+		}
+	})
+}
+
+func TestResidentMarefiaKelDelayed(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 1200, 48, 37)
+		prepareSharedAssistResident(w, e)
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.Owner, m.Level, m.LimitLevel = e.char.ID, 20, 20
+		m.HP = w.petMaxHP(m)
+		second := *m
+		second.TempNo = transPetRebl2
+		e.pets.Pets[0], e.pets.Pets[2] = &second, m
+		e.setEventDone(70)
+		w.addItem(e.inv, w.newItem(g.Items[19624]))
+		program := w.importedAssistRoutes[mmKelFromCamp].program
+		var talk sceneryTalk
+		var blocked []*entity
+		for _, d := range MOVE {
+			blocked = append(blocked, w.putGround(1200, e.x+d[0], e.y+d[1], "gold", "", 0, &ground{gold: 1}))
+		}
+		if _, raised, retry := w.trySceneryTalk(e, program, &talk); raised || !retry || talk.pet != m {
+			t.Error("wrong deferred pet")
+		}
+		for _, o := range blocked {
+			w.removeGround(o)
+		}
+		bag := e.inv
+		e.inv = &inventory{}
+		if _, raised, retry := w.trySceneryTalk(e, program, &talk); raised || retry || m.LimitLevel != 20 || second.LimitLevel != 20 {
+			t.Error("continued without necklace")
+		}
+		e.inv = bag
+		if _, raised, retry := w.trySceneryTalk(e, program, &talk); !raised || retry || m.LimitLevel != 25 || second.LimitLevel != 20 {
+			t.Error("did not talk to selected pet")
 		}
 	})
 }

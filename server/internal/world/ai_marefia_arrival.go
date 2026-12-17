@@ -10,12 +10,20 @@ import (
 // the actual owner's capped pet before attempting the separate conversation.
 func (w *World) residentSceneryArrival(e *entity, program *activities.Script, level int) (string, bool) {
 	d := w.importedAssistRoutes[program.ID]
+	pick := w.pickSceneryPet(e, level, d.floor, false)
+	return w.talkToSceneryPet(e, program, level, pick)
+}
+
+// Use the validated candidate throughout the same world tick. A fresh
+// first-slot search here could select an ineligible pet during recovery.
+func (w *World) talkToSceneryPet(e *entity, program *activities.Script, level int, pick sceneryPick) (string, bool) {
+	d := w.importedAssistRoutes[program.ID]
 	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y ||
 		e.aiActor.owner != nil || e.busy() || e.party != nil || e.bus != nil || e.window != nil || e.follow != nil || e.assistTask != nil || e.char.HP == 0 {
 		return "", false
 	}
-	pet, next := w.residentSceneryPet(e, level, d.floor)
-	if pet == nil {
+	pet, next := pick.pet, pick.next
+	if pet == nil || e.pets.Pets[pick.slot] != pet || w.petDropBlock(e, pick.slot) != "" {
 		return "", false
 	}
 	if level == 65 && w.freeBagSlots(e) < 3 {
@@ -74,23 +82,33 @@ func (w *World) sceneryPetAvailable(e *entity, slot, level int) bool {
 
 // Recheck at dispatch and again on arrival. No pet slot or identity is cached.
 func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int) {
-	return w.sceneryCandidate(e, level, destination, e.floor == destination)
-}
-func (w *World) sceneryCandidate(e *entity, level, destination int, checkDrop bool) (*Pet, int) {
-	for slot, pet := range e.pets.Pets {
-		if !w.sceneryPetAvailable(e, slot, level) {
-			continue
-		}
-		if checkDrop && w.petDropBlock(e, slot) != "" {
-			continue
-		}
-		floor, next := w.marefiaScenery(pet.TempNo, level, destination)
-		if floor != destination || next <= level {
-			continue
-		}
-		return pet, next
+	pick := w.pickSceneryPet(e, level, destination, false)
+	if pick.pet != nil && e.floor == destination && w.petDropBlock(e, pick.slot) != "" {
+		return nil, 0
 	}
-	return nil, 0
+	return pick.pet, pick.next
+}
+
+type sceneryPick struct {
+	pet        *Pet
+	slot, next int
+}
+
+// Only an interrupted task needs quest evidence. Ordinary native visits
+// still use the pet dialogue rules, including for a gifted spirit.
+func (w *World) pickSceneryPet(e *entity, level, destination int, resuming bool) sceneryPick {
+	if resuming && (!e.eventDone(70) || !w.hasItem(e, 19624)) {
+		return sceneryPick{}
+	}
+	for slot, pet := range e.pets.Pets {
+		if !w.sceneryPetAvailable(e, slot, level) || resuming && pet.TempNo == transPetRebl2 && !e.eventDone(180) {
+			continue
+		}
+		if floor, next := w.marefiaScenery(pet.TempNo, level, destination); floor == destination && next > level {
+			return sceneryPick{pet, slot, next}
+		}
+	}
+	return sceneryPick{}
 }
 
 func (w *World) residentSceneryReady(e *entity, program *activities.Script, level int) bool {
