@@ -320,6 +320,27 @@ func promoteResidentLedgerBid(ranking *[13]residentBid, i int) {
 	ranking[0] = bid
 }
 
+// A fresh plan for this map would be discarded on the next step. Keep
+// the event queued without spending a call. Require actual movement so
+// a blocked door or an abandoned path cannot keep delaying the planner.
+func (w *World) ledgerExitNext(e *entity, oldX, oldY int) bool {
+	r := e.aiActor.resident
+	if (e.x == oldX && e.y == oldY) || len(r.path) != 1 || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y {
+		return false
+	}
+	goal := r.destination
+	if goal.exitFloor == 0 || goal.exitFloor == e.floor {
+		return false
+	}
+	if r.path[0] < 0 || r.path[0] >= len(MOVE) {
+		return false
+	}
+	delta := MOVE[r.path[0]]
+	x, y := e.x+delta[0], e.y+delta[1]
+	warp, ok := w.game.WarpAt(e.floor, x, y)
+	return ok && goal.reached(x, y) && w.waypointExit(e, warp, goal) && !w.blockedByGround(e.floor, x, y)
+}
+
 func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 	if !w.residentLedgerPlannerEnabled() {
 		return false
