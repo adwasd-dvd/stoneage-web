@@ -1070,14 +1070,29 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
 			t.Fatal("missing practice departure", trip.cap, leg)
 		}
-		// A missing return feather must not strand the resident. At 55 the
-		// outbound and return tickets are the same item.
-		partial, bag := *e, *e.inv
-		partial.inv = &bag
+		// The pet can be reclaimed today but would be too high after training.
+		under := *e
+		under.char.Level, under.char.Trans = trip.cap-21, 0
+		if !w.canCareForPet(&under, m) || w.fordReturnReady(&under, &trip, m) {
+			t.Fatal("unsafe future pickup", trip.cap)
+		}
+		// Losing the onward route between scoring and ticket use invalidates the bid.
 		out := w.airportFeatherSlot(e)
 		if out < 0 {
 			t.Fatal("missing outbound ticket")
 		}
+		bid := residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: e.inv[out]}
+		route := w.importedAssistRoutes[trip.walk]
+		delete(w.importedAssistRoutes, trip.walk)
+		accepted := w.takeResidentMarefiaLeg(e, bid)
+		w.importedAssistRoutes[trip.walk] = route
+		if accepted || e.inv[out] != bid.practiceFeather || e.floor == 5000 {
+			t.Fatal("spent outbound ticket without return route", trip.cap)
+		}
+		// A missing return feather must not strand the resident. At 55 the
+		// outbound and return tickets are the same item.
+		partial, bag := *e, *e.inv
+		partial.inv = &bag
 		for i, it := range bag {
 			if it != nil && it.ID == trip.item {
 				if i == out {
@@ -1092,8 +1107,24 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if w.airportFeatherSlot(&partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
 			t.Fatal("missing return ticket", trip.cap)
 		}
+		woke := false
 		visited, trained, departed = false, false, false
 		for i := 0; i < 26000 && m.LimitLevel == trip.cap; i++ {
+			if !woke && e.floor == 30104 && m.Level == trip.cap && e.fight == nil {
+				if e.pets.Battle != slot {
+					t.Fatal("lost trainee before save")
+				}
+				w, e = reloadPracticeResident(t, w, e, &now)
+				if e == nil || e.floor != 30104 || e.pets.Battle != slot || e.aiActor.resident.practicePet != nil {
+					t.Fatal("lost capped stop")
+				}
+				m = e.pets.Pets[slot]
+				if m == nil || m.Level != trip.cap || m.LimitLevel != trip.cap || w.countItem(e, trip.item) != 1 {
+					t.Fatal("missing return", trip.cap)
+				}
+				woke = true
+				t.Log("wake", trip.cap, e.aiActor.resident.intent.Goal, e.char.HP, e.char.MP)
+			}
 			if e.floor == trip.dest {
 				visited = true
 			}
@@ -1123,7 +1154,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
-		if !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+		if !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
 			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
 		}
 		w, e = reloadPracticeResident(t, w, e, &now)

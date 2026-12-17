@@ -168,7 +168,7 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		landing := afterPracticeFlight(e, ticket, 5000, 45, 53)
 		// At 55 the same village ticket is needed twice. Check the bag
 		// after the first use so the remaining ticket is a distinct use.
-		if trip.cap > 45 && trip.ticket(w, &landing) < 0 {
+		if trip.cap > 45 && !w.fordReturnReady(&landing, trip, m) {
 			return nil, ""
 		}
 		if w.practiceLandingReady(&landing, d) {
@@ -180,6 +180,25 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		}
 	}
 	return nil, ""
+}
+
+// Inspect the actual post-flight inventory before the first ticket is
+// committed. Only a copy is checked against the native pickup limit.
+func (w *World) fordReturnReady(landing *entity, trip *fordTrip, m *Pet) bool {
+	grown := *m
+	grown.Level = trip.cap
+	if !w.canCareForPet(landing, &grown) {
+		return false
+	}
+	slot := trip.ticket(w, landing)
+	if slot < 0 || !w.aiWalkable(trip.start, trip.x, trip.y) || !w.marefiaRouteReady(landing, trip.walk, trip.start, trip.dest) {
+		return false
+	}
+	if f, next := w.marefiaScenery(transPetRebel, trip.cap, trip.dest); f != trip.dest || next != trip.cap+5 {
+		return false
+	}
+	at := afterPracticeFlight(landing, slot, trip.start, trip.x, trip.y)
+	return w.practiceLandingReady(&at, w.importedAssistRoutes[trip.walk])
 }
 
 // The scheduler chooses a battle pet before field care. A hard hit can
@@ -349,4 +368,38 @@ func (t *fordTrip) publicAdvice() string {
 
 func fordDepartureFloor(floor int) bool {
 	return floor == 3300 || floor == 21201 || floor == 20105 || floor == fishingElderHouse || floor == fishingVillage
+}
+
+// A wake between the last fight and the return flight has no practice
+// pointer. Reconstruct a viable reserve from the saved team, without
+// restoring spending authority or relying on the old battle slot number.
+func (w *World) restoreFordVeteran(e *entity) bool {
+	if e.floor != 30104 || e.aiActor.owner != nil || e.pets == nil || e.inv == nil {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.practicePet != nil || r.petChoiceRoom != nil || r.intent.Goal != "" && r.intent.Goal != "pet" {
+		return false
+	}
+	slot, m, block := journeyPet(e)
+	if block != "" || m == nil || slot != e.pets.Battle || m.Level != m.LimitLevel || fordTripFor(m.Level) == nil {
+		return false
+	}
+	veteran := w.fordVeteran(e, m)
+	if veteran == nil {
+		return false
+	}
+	for i, p := range e.pets.Pets {
+		if p != veteran {
+			continue
+		}
+		at := residentWithBattlePet(e, i)
+		if pick, leg := w.residentMarefiaLeg(at); pick != m || leg != fordTripFor(m.Level).leg {
+			return false
+		}
+		e.pets.Battle = i
+		w.petsChanged(e)
+		return true
+	}
+	return false
 }
