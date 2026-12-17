@@ -174,6 +174,7 @@ type aiResident struct {
 	activityTask                                 string
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
+	katanRoad                                    []aiWaypoint
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	captureStorage                               *captureStorageTrip
 	startingTransfer                             *residentTransfer
@@ -537,6 +538,9 @@ func (w *World) stepAIResident(e *entity) {
 				}
 			}
 		}
+	}
+	if w.aiActors.adaptiveTraining && r.scriptCheckpoint == nil && w.stepKatanReturn(e) {
+		return
 	}
 	if w.aiActors.adaptiveTraining && r.script == nil && !e.eventDone(4) {
 		if e.floor == adultRiteHall && e.char.Level >= 30 && !r.returning && e.party == nil && w.now().Before(r.nextPetQuest) {

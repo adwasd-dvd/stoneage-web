@@ -114,7 +114,18 @@ func (w *World) katanRequest(e *entity) *entity {
 }
 
 func (w *World) nearKatan(e *entity, quest string) *entity {
-	if e.floor != 100 || !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventDone(35) ||
+	if e.floor != 100 {
+		return nil
+	}
+	n := w.katanContact(e, quest)
+	if n == nil || max(abs(e.x-n.x), abs(e.y-n.y)) > 12 || w.residentScriptStartDistance(e, aiWaypoint{x: n.x, y: n.y, radius: 1}) < 0 {
+		return nil
+	}
+	return n
+}
+
+func (w *World) katanContact(e *entity, quest string) *entity {
+	if !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventDone(35) ||
 		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || !isResident(e) || e.aiActor.owner != nil ||
 		e.aiActor.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil ||
 		e.char.Level < 25 || e.char.Charm < 30 || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) {
@@ -125,9 +136,8 @@ func (w *World) nearKatan(e *entity, quest string) *entity {
 		return nil
 	}
 	n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})
-	if n == nil || max(abs(e.x-n.x), abs(e.y-n.y)) > 12 ||
-		fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "b1f9430dccc0b21ea406546903a05d2cf7bdf0db6483cb7771f5c00d0961ee9a" ||
-		w.residentScriptStartDistance(e, aiWaypoint{x: n.x, y: n.y, radius: 1}) < 0 {
+	if n == nil ||
+		fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "b1f9430dccc0b21ea406546903a05d2cf7bdf0db6483cb7771f5c00d0961ee9a" {
 		return nil
 	}
 	return n
