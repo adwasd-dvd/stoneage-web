@@ -3,6 +3,9 @@ package world
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestResidentPetCaveJourney(t *testing.T) {
@@ -123,5 +126,85 @@ func TestResidentPetCaveJourney(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+// Use the player's separate route buttons, never the character confirmation.
+// As in the shared route tests, resolve each real boss encounter as a win.
+func TestPlayerPetCaveJourney(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "pet-cave", 300, 157, 209)
+	c.Level = 80
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	en := petEnemy(t, g, 2)
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.pets = parsePets("")
+		pet, m := w.petFromEnemy(en), w.petFromEnemy(g.Battle.Enemies[1479])
+		pet.Owner, pet.Level = e.char.ID, 100
+		m.Owner, m.Level = e.char.ID, 79
+		e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = pet, m, 2
+		for _, f := range []int{4, 69, 70, 39, 40, 42, 46} {
+			e.setEventDone(f)
+		}
+	})
+	for _, leg := range []struct {
+		id            string
+		boss, landing int
+	}{{"dark-cave-entry", 0, 32001}, {"dark-cave-maze", 32010, 32011}, {"dark-cave-upper", 32020, 32021}} {
+		key := playerQuestPrefix + leg.id
+		w.Do(func() {
+			e := w.players[id]
+			plan, ok := playerAssistPlan(key)
+			k := w.questKnowledgeFor(e, key)
+			if !ok || k == nil || !strings.Contains(k.Next, plan.Title) || w.playerAssistRebirthEntry(e).Reason == "" {
+				t.Errorf("wrong guide %s %+v", key, k)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start"})
+		w.Do(func() {
+			e := w.players[id]
+			now, clock := w.now(), w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for range 3600 {
+				if e.fight != nil || e.assistTask == nil || e.assistTask.state != "running" {
+					break
+				}
+				now = now.Add(time.Second)
+				w.tickPlayerAssistTasks()
+			}
+			if leg.boss > 0 && (e.floor != leg.boss || e.fight == nil) {
+				t.Errorf("%s stopped before boss %d at %d", key, leg.boss, e.floor)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		if leg.boss > 0 {
+			cl.take()
+			npcEnemyWin(t, w, id, cl)
+		}
+		w.Do(func() {
+			e := w.players[id]
+			if task := e.assistTask; task != nil {
+				clock := w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return task.retryAt.Add(time.Second) }
+				w.tickPlayerAssistTasks()
+			}
+			if e.floor != leg.landing || e.assistTask != nil || e.char.Trans != 0 || e.eventNow(71) || e.pets.Pets[1] == nil || e.pets.Pets[2].Trans != 0 {
+				t.Errorf("unexpected landing %s at %d", key, e.floor)
+			}
+		})
+		if t.Failed() {
+			return
+		}
 	}
 }
