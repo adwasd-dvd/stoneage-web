@@ -56,7 +56,8 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 			if !w.sceneryPetAvailable(e, slot, level) || m.TempNo != transPetRebel {
 				continue
 			}
-			if w.petDropBlock(e, slot) != "" && (talk.pet == nil || talk.pet == m) {
+			_, _, room := w.sceneryDropPosition(e)
+			if (!room || w.petDropBlock(e, slot) != "") && (talk.pet == nil || talk.pet == m) {
 				talk.pet = m
 				talk.crowded++
 				return "卡坦周围拥挤，暂缓放宠", false, talk.crowded < katanCrowdLimit

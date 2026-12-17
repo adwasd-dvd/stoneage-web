@@ -19,6 +19,7 @@ const (
 
 type aiResident struct {
 	katanTalk       sceneryTalk
+	katanNearbyWake bool
 	abuVisit        string    // independent spring stops, never authorize a tour battle
 	shinzoFareUntil time.Time // single-use permission from a fresh acceptance, never persisted
 	experienceDraft *experienceScriptDraft
@@ -329,10 +330,20 @@ func (w *World) stepAIResident(e *entity) {
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
 	w.checkResidentRetryProbe(e)
-	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
-		return
+	before := r.katanTalk.crowded
+	held := w.stepResidentSharedAssist(e) || e.assistTask != nil
+	if e.floor == 1400 {
+		if !held {
+			held = w.resumeKatanTalk(e)
+		}
+		// Give the landing one last observation before a training recall,
+		// including a walk that releases shared assist on this tick.
+		if before < katanCrowdLimit && r.katanTalk.crowded >= katanCrowdLimit {
+			p.nextStep = w.now().Add(katanLastObservation)
+			return
+		}
 	}
-	if e.floor == 1400 && w.resumeKatanTalk(e) {
+	if held {
 		return
 	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
@@ -1961,6 +1972,9 @@ func (w *World) findAIResidentPath(e *entity, startX, startY int, goal aiWaypoin
 }
 
 func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool, match func(int, int) bool) []int {
+	return w.findAIPathWithin(e, startX, startY, goal, maxSteps, avoidOccupants, match, nil)
+}
+func (w *World) findAIPathWithin(e *entity, startX, startY int, goal aiWaypoint, maxSteps int, avoidOccupants bool, match, allowed func(int, int) bool) []int {
 	f := w.game.Floors[e.floor]
 	if f == nil || !f.In(startX, startY) {
 		return nil
@@ -2027,7 +2041,7 @@ func (w *World) findAIPath(e *entity, startX, startY int, goal aiWaypoint, maxSt
 				continue
 			}
 			point := y*f.W + x
-			if seen[point] == mark {
+			if seen[point] == mark || allowed != nil && !allowed(x, y) {
 				continue
 			}
 			if terrain[point] == residentTileUnknown {

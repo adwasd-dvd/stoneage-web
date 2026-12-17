@@ -202,9 +202,11 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		}
 		guards, fights := 0, 0
 		viaVillage := false
-		if tc.visitor {
+		var crowd []*entity
+		cleared := false
+		if tc.visitor || fixed {
 			for range 81 {
-				w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
+				crowd = append(crowd, w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1}))
 			}
 		}
 		interrupted := false
@@ -236,6 +238,15 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				veteranPet := w.petAt(e, 2)
 				veteranPet.HP = w.petMaxHP(veteranPet) * 85 / 100
 				injured = true
+			}
+			if fixed && !cleared && r.katanTalk.crowded == katanCrowdLimit {
+				if r.sharedAssist != nil || !profile.nextStep.Equal(now.Add(15*time.Second)) || spirit.LimitLevel != 15 {
+					t.Fatal("shared timeout missing final observation", profile.nextStep.Sub(now))
+				}
+				for _, o := range crowd {
+					w.removeGround(o)
+				}
+				cleared = true
 			}
 			if tc.visitor && r.katanTalk.crowded == 7 && !interrupted {
 				if r.sharedAssist == nil || spirit.LimitLevel != 15 {
@@ -278,7 +289,21 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				w.EnableAIResidentExpeditions()
 				profile = w.aiActors.profiles[aiCompanionProfiles]
 				r = profile.resident
-				e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+				occupant := w.putGround(1400, 72, 107, "pet", "", 0, &ground{pet: w.petFromEnemy(g.Battle.Enemies[1])})
+				w.startAIResident(profile)
+				e = profile.entity
+				if e == nil || e.x == 72 && e.y == 107 {
+					t.Fatal("expected alternate landing")
+				}
+				w.removeAIActor(profile)
+				if !w.Flush(8*time.Second) || profile.char.X == 72 && profile.char.Y == 107 {
+					t.Fatal("fallback position not saved")
+				}
+				w.startAIResident(profile)
+				e = profile.entity
+				if e == nil {
+					t.Fatal("second wake missing")
+				}
 				spirit = nil
 				for _, m := range e.pets.Pets {
 					if m != nil && m.TempNo == transPetRebel {
@@ -288,12 +313,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if spirit == nil || spirit.LimitLevel != 15 || e.floor != 1400 {
 					t.Fatal("lost pending arrival")
 				}
-				for range 6 {
-					w.stepAIResident(e)
-					if spirit.LimitLevel == 20 {
-						break
-					}
-				}
+				testDisplacedKatan(t, w, e, spirit, occupant)
 				interrupted = true
 				break
 			}
@@ -305,7 +325,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 		}
-		if tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
 		}
 		w.removeAIActor(profile)
@@ -650,4 +670,76 @@ func TestResidentMarefiaPracticeConditions(t *testing.T) {
 			t.Error("foreign spirit")
 		}
 	})
+}
+
+func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant *entity) {
+	t.Helper()
+	x, y := e.x, e.y
+	spirit.Owner++
+	if w.resumeKatanTalk(e) {
+		t.Fatal("foreign pet held a displaced landing")
+	}
+	spirit.Owner--
+	for range katanCrowdLimit {
+		w.stepAIResident(e)
+		if e.x != x || e.y != y || spirit.LimitLevel != 15 {
+			t.Fatal("did not hold displaced landing", x, y, e.x, e.y, spirit.LimitLevel)
+		}
+	}
+	if !e.aiActor.nextStep.After(w.now()) || w.resumeKatanTalk(e) {
+		t.Fatal("occupied landing held indefinitely")
+	}
+	w.removeGround(occupant)
+	// The direct diagonal is taken by another resident. The alternate path
+	// is open, but a crowd at the fallback tile would prevent a drop there.
+	direct := w.searchAIResidentPath(e, x, y, aiWaypoint{x: 72, y: 107}, 6)
+	if len(direct) == 0 {
+		t.Fatal("missing direct route")
+	}
+	first := MOVE[direct[0]]
+	blocker := &entity{id: -2101, client: nopClient{}, visible: map[int]bool{}, kind: "player", floor: 1400, x: x + first[0], y: y + first[1], aiActor: &aiActorProfile{resident: &aiResident{}}}
+	w.floors[1400][blocker.id] = blocker
+	defer delete(w.floors[1400], blocker.id)
+	for range 81 {
+		w.putGround(1400, x-10, y, "gold", "", 0, &ground{gold: 1})
+	}
+	e.aiActor.nextStep = w.now()
+
+	for range 6 {
+		e.stepTokens = StepBurst
+		w.stepAIResident(e)
+		if e.x == blocker.x && e.y == blocker.y || spirit.LimitLevel != 15 || max(abs(e.x-x), abs(e.y-y)) != 1 {
+			t.Fatal("expected one walk step before talk", x, y, e.x, e.y)
+		}
+		x, y = e.x, e.y
+		if x == 72 && y == 107 {
+			break
+		}
+	}
+	if x != 72 || y != 107 {
+		t.Fatal("did not walk back to landing", x, y)
+	}
+	var objects []*entity
+	for _, m := range MOVE {
+		objects = append(objects, w.putGround(1400, x+m[0], y+m[1], "gold", "", 0, &ground{gold: 1}))
+	}
+	for range katanCrowdLimit {
+		w.stepAIResident(e)
+		if spirit.LimitLevel != 15 {
+			t.Fatal("no drop tile")
+		}
+	}
+	if !e.aiActor.nextStep.After(w.now()) || w.resumeKatanTalk(e) {
+		t.Fatal("blocked drop held indefinitely")
+	}
+	for _, o := range objects {
+		w.removeGround(o)
+	}
+	for range 6 {
+		w.stepAIResident(e)
+		if spirit.LimitLevel == 20 {
+			return
+		}
+	}
+	t.Fatal("clearing the landing did not reopen the conversation")
 }
