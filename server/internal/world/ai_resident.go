@@ -651,14 +651,9 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		if l := r.workLedger; l != nil && l.planner.revisit != nil && w.residentLedgerPlannerEnabled() && !l.fromPreviousLife(e) &&
-			!w.now().Before(r.intent.Until) && !w.now().Before(r.nextIntent) && w.residentLedgerPlanReady(e, l) {
-			state := w.residentDecisionState(e)
-			if w.revisitLedgerSupply(e, l, w.rankResidentActions(e, state)[0], state) {
-				return
-			}
+		if w.chooseResidentIntent(e) {
+			return
 		}
-		w.chooseResidentIntent(e)
 		// Settle a pending decision before acting. For a new request, let
 		// the native action take its step first: it may cross a map or
 		// start a script, invalidating a plan before the model even runs.

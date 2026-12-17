@@ -346,10 +346,12 @@ func finishExperienceIntegrationFlight(w *World, e *entity, now *time.Time) {
 }
 
 func TestResidentLedgerRevisitAfterQuest(t *testing.T) {
-	t.Run("resume", func(t *testing.T) { testLedgerQuestDetour(t, false) })
-	t.Run("expired on walk", func(t *testing.T) { testLedgerQuestDetour(t, true) })
+	t.Run("experience checkout", func(t *testing.T) { testLedgerQuestDetour(t, false, true) })
+	t.Run("experience expired on walk", func(t *testing.T) { testLedgerQuestDetour(t, true, true) })
+	t.Run("resume", func(t *testing.T) { testLedgerQuestDetour(t, false, false) })
+	t.Run("expired on walk", func(t *testing.T) { testLedgerQuestDetour(t, true, false) })
 }
-func testLedgerQuestDetour(t *testing.T, expireOnWalk bool) {
+func testLedgerQuestDetour(t *testing.T, expireOnWalk, experience bool) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -357,6 +359,9 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk bool) {
 		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
 			return
+		}
+		if experience {
+			w.EnableExperienceScripts()
 		}
 		p.RunMinutes = 5
 		runResidentLedgerFlight(t, w, e, now, p, true, false, nil)
@@ -404,6 +409,9 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk bool) {
 		stats := w.aiActors.workLedgerStats
 		if expireOnWalk {
 			return
+		}
+		if experience && w.experienceUsage.Resident.Purchased != 1 {
+			t.Errorf("expected one experience checkout: %+v", w.experienceUsage)
 		}
 		if stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 || stats.Model.Dispatched != 1 || stats.Resumed != 1 || e.aiActor.resident.workLedger.planner.revisit != nil {
 			t.Errorf("native resumption attributed to planner or not consumed: %+v", stats.Model)

@@ -399,7 +399,7 @@ func (w *World) validLedgerRevisit(e *entity, line supplyLine) bool {
 	if l == nil || l.fromPreviousLife(e) || l.Resume != nil || len(l.ResumeNext) != 0 || line.shop != q.remedy.npc || line.good.def.ID != a.key.Item || line.good.price != a.quote || line.count != 1 || a.quote > w.residentDiscretionaryGold(e)/10 {
 		return false
 	}
-	if line.category != supplyItem || line.item != q.fact.Item || line.need != 1 || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != a.key.ShopFloor {
+	if line.category != supplyItem || line.item.Name != q.fact.Item.Name || line.item.ID != q.fact.Item.ID || line.item.Need() != q.fact.Item.Need() || line.need != 1 || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != a.key.ShopFloor {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
