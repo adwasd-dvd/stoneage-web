@@ -975,6 +975,44 @@ func TestResidentTigerRouteStop(t *testing.T) {
 	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, "forced") })
 	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, "timed") })
 	t.Run("caught", func(t *testing.T) { checkTigerRouteStop(t, true, "caught") })
+	t.Run("native", func(t *testing.T) { checkTigerRouteStop(t, true, "native") })
+}
+
+// Select a reproducible encounter without charging search time to the stop.
+func startTigerEncounter(t *testing.T, w *World, e *entity, area *data.EncountArea, native bool) *battle.Fighter {
+	t.Helper()
+	src := rand.NewPCG(192, 147)
+	rng := rand.New(src)
+	for draw := 1; draw <= 1000; draw++ {
+		before := *src
+		group := battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e))
+		for i, spec := range group {
+			if spec.Temp.TempNo != 192 || spec.Level != 1 {
+				continue
+			}
+			if !native {
+				// Isolate handback from damage rolls in the one-HP control.
+				tiger := battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+				tiger.HP = 1
+				w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, area)
+				return tiger
+			}
+			// Replay the same draw through normal encounter creation.
+			w.rnd = rand.New(&before)
+			w.startBattle(e, area)
+			if e.fight == nil {
+				return nil
+			}
+			tiger := e.fight.room.b.F[battle.EnemySlot(i)]
+			if tiger == nil || tiger.Seed == nil || tiger.Seed.TempNo != 192 || tiger.Level != 1 || tiger.HP != tiger.MaxHP || tiger.HP <= 1 {
+				t.Errorf("unexpected native target at draw %d slot %d", draw, i)
+				return nil
+			}
+			t.Logf("draw=%d group=%d hp=%d", draw, len(group), tiger.HP)
+			return tiger
+		}
+	}
+	return nil
 }
 
 func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
@@ -1023,30 +1061,17 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 		var captured *Pet
 		slot := e.pets.free()
 		switch finish {
-		case "caught":
-			// Isolate the handback from search time and damage rolls. Use the
-			// first native level-one tiger from the area, alone at one HP.
+		case "caught", "native":
 			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area == nil || area.Index != 147 {
 				t.Error("missing native tiger area")
 				return
 			}
-			rng := rand.New(rand.NewPCG(192, 147))
-			var tiger *battle.Fighter
-			for draw := 0; draw < 1000 && tiger == nil; draw++ {
-				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
-					if spec.Temp.TempNo == 192 && spec.Level == 1 {
-						tiger = battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
-						break
-					}
-				}
-			}
+			tiger := startTigerEncounter(t, w, e, area, finish == "native")
 			if tiger == nil {
-				t.Error("no level-one tiger")
+				t.Error("missing level-one tiger encounter")
 				return
 			}
-			tiger.HP = 1
-			w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, area)
 			for turn := 0; turn < 5 && e.fight != nil; turn++ {
 				now = now.Add(time.Second)
 				w.aiBattleCommands(e)
