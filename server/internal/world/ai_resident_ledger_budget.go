@@ -18,25 +18,36 @@ func ledgerGapOf(b *residentWorkBlock) ledgerGapIdentity {
 	return ledgerGapIdentity{b.At, residentLedgerPlanBlock{b.Since, b.Reason, b.NeedGold, b.NeedCount}, b.NeedItem}
 }
 
-type ledgerBudgetRetry struct {
+type ledgerGapRetry struct {
+	afterMove       bool
+	level, trans    int
 	gaps            map[string]ledgerGapIdentity
 	refresh         *forumPriceRefresh
 	until, deadline time.Time
 }
 
 func (p *residentLedgerPlanState) clearQueuedPlan() {
-	p.events, p.triggers, p.refresh, p.budgetRetry = 0, nil, nil, nil
+	p.events, p.triggers, p.refresh, p.gapRetry = 0, nil, nil, nil
 }
 
-func (r *ledgerBudgetRetry) valid(w *World, e *entity, l *residentWorkLedger, now time.Time) bool {
+func (r *ledgerGapRetry) valid(w *World, e *entity, l *residentWorkLedger, now time.Time) bool {
 	if !now.Before(r.until) || now.After(r.deadline) {
 		return false
 	}
+	if r.afterMove && (e.char.Level != r.level || e.char.Trans != r.trans) {
+		return false
+	}
+	// Drop resolved identities before transferring a trigger to a pending
+	// request. An unrelated block must not revive a previously closed gap.
 	for key, gap := range r.gaps {
 		b := l.block(key)
 		if b != nil && b.blocked(now) && ledgerGapOf(b) == gap && !w.residentWorkGapClosed(e, b) {
-			return true
+			continue
 		}
+		delete(r.gaps, key)
+	}
+	if len(r.gaps) > 0 {
+		return true
 	}
 	if f := r.refresh; f != nil {
 		return w.forumRefreshValid(e, l.block("script:"+f.key.Program), f)
