@@ -330,19 +330,21 @@ func (w *World) stepAIResident(e *entity) {
 	r.activity = ""
 	// The retry probe is checked before any controller can take over.
 	w.checkResidentRetryProbe(e)
-	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
-		return
-	}
+	before := r.katanTalk.crowded
+	held := w.stepResidentSharedAssist(e) || e.assistTask != nil
 	if e.floor == 1400 {
-		before := r.katanTalk.crowded
-		if w.resumeKatanTalk(e) {
-			return
+		if !held {
+			held = w.resumeKatanTalk(e)
 		}
-		// Give the landing one last observation before a training recall.
+		// Give the landing one last observation before a training recall,
+		// including a walk that releases shared assist on this tick.
 		if before < katanCrowdLimit && r.katanTalk.crowded >= katanCrowdLimit {
 			p.nextStep = w.now().Add(15 * time.Second)
 			return
 		}
+	}
+	if held {
+		return
 	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
 	// use and the 2.5-hour penalty does not wait (#584).

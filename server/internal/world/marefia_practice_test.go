@@ -202,9 +202,11 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		}
 		guards, fights := 0, 0
 		viaVillage := false
-		if tc.visitor {
+		var crowd []*entity
+		cleared := false
+		if tc.visitor || fixed {
 			for range 81 {
-				w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
+				crowd = append(crowd, w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1}))
 			}
 		}
 		interrupted := false
@@ -236,6 +238,15 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				veteranPet := w.petAt(e, 2)
 				veteranPet.HP = w.petMaxHP(veteranPet) * 85 / 100
 				injured = true
+			}
+			if fixed && !cleared && r.katanTalk.crowded == katanCrowdLimit {
+				if r.sharedAssist != nil || !profile.nextStep.Equal(now.Add(15*time.Second)) || spirit.LimitLevel != 15 {
+					t.Fatal("shared timeout missing final observation", profile.nextStep.Sub(now))
+				}
+				for _, o := range crowd {
+					w.removeGround(o)
+				}
+				cleared = true
 			}
 			if tc.visitor && r.katanTalk.crowded == 7 && !interrupted {
 				if r.sharedAssist == nil || spirit.LimitLevel != 15 {
@@ -314,7 +325,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 		}
-		if tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
 		}
 		w.removeAIActor(profile)
