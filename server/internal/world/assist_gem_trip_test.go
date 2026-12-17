@@ -342,6 +342,9 @@ func TestGemResidentReload(t *testing.T) {
 		if !startGemTest(t, w, e) {
 			return
 		}
+		if k := w.currentQuestKnowledge(e); k == nil || k.Phase != e.assistTask.gems.legs[0].route.Action || k.NeedFree != []int{5, 3, 2, 1}[i] || !strings.Contains(k.Next, "月光的手镯") {
+			t.Fatalf("resident guide %+v", k)
+		}
 		runGemTest(t, w, e, until)
 		if t.Failed() {
 			return
@@ -433,6 +436,9 @@ func TestGemDeliveryChange(t *testing.T) {
 				default:
 					n := w.gemScholarNow()
 					w.exWarpNpc(n, n.npc.Arg)
+				}
+				if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || k.Next == "" {
+					t.Errorf("changed delivery guide %+v", k)
 				}
 				for range 3 {
 					if task.state == "running" {
@@ -623,11 +629,91 @@ func TestGemMixedFeathers(t *testing.T) {
 			return
 		}
 		if startGemTest(t, w, e) {
+			for slot, it := range e.inv {
+				if it == nil || it.ID != 13045 {
+					continue
+				}
+				e.inv[slot] = w.newItem(g.Items[13065])
+				if k := w.assistQuestKnowledge(e, e.assistTask); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "已确认") {
+					t.Errorf("replaced group ticket %+v", k)
+				}
+				e.inv[slot] = it
+				break
+			}
 			runGemTest(t, w, e, 0)
 			gemEnd(t, w, e)
 		}
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestGemPreparationList(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-list", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		slot := -1
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			it := e.inv[i]
+			if it != nil && (it.ID == 13065 || it.ID == 13064 || it.ID == 13062) {
+				slot = i
+				e.inv[i] = nil
+			}
+			if e.inv[i] == nil {
+				e.inv[i] = w.newItem(g.Items[1507])
+			}
+		}
+		a, _ := w.gemEntry(e)
+		for _, part := range []string{"还差 5 格", w.assistFloorName(5000) + " 2 根", w.assistFloorName(4000) + " 1 根", w.assistFloorName(2000) + " 1 根"} {
+			if !strings.Contains(a.Reason, part) {
+				t.Errorf("missing %q in %q", part, a.Reason)
+			}
+		}
+		if k := w.questKnowledgeFor(e, gemsID); k == nil || k.Next != a.Reason || k.Phase != "unconfirmed" {
+			t.Errorf("prep guide %+v", k)
+		}
+		if slot < 0 {
+			return
+		}
+		e.inv[slot] = w.newItem(g.Items[13045])
+		a, _ = w.gemEntry(e)
+		if !strings.Contains(a.Reason, w.assistFloorName(5000)+" 1 根") || w.countItem(e, 13045) != 1 {
+			t.Errorf("partial ticket %s", a.Reason)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("preparation check incomplete")
+	}
+}
+
+func TestGemManualRequest(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-manual", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		if !startGemTest(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		before := w.assistQuestKnowledge(e, task)
+		e.setEventNow(45)
+		w.addItem(e.inv, w.newItem(g.Items[2764]))
+		after := w.assistQuestKnowledge(e, task)
+		if before == nil || before.Phase == "unconfirmed" || after == nil || after.Phase != "unconfirmed" || after.Next != "委托已变化，请核对结晶石" || w.countItem(e, 2764) != 1 {
+			t.Errorf("manual request %+v -> %+v", before, after)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("manual request check incomplete")
 	}
 }

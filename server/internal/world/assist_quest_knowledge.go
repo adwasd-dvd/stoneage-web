@@ -34,6 +34,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if full := playerQuestPrefix + name; full == dragonReturnID || dragonChoice(full) != nil {
 		return w.dragonKnowledge(e, full)
 	}
+	if playerQuestPrefix+name == gemsID {
+		return w.gemKnowledge(e)
+	}
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
 	}
@@ -511,5 +514,68 @@ func (w *World) dragonKnowledge(e *entity, id string) *questKnowledge {
 		k.Next += "。待办：" + strings.Join(missing, "、")
 	}
 	k.Next += "。七楼交三玉和笛子，三选一换" + d.name
+	return k
+}
+
+// Active trips retain the confirmed ticket types and the exact corridor.
+// Only a fresh start can substitute a different feather for the same village.
+func (w *World) gemKnowledge(e *entity) *questKnowledge {
+	k := &questKnowledge{Quest: "四宝玉", Phase: "unconfirmed", Level: e.char.Level, RequiredLevel: 60, FreeBag: w.freeBagSlots(e)}
+	var trip *gemTrip
+	if t := e.assistTask; t != nil && t.start.ID == gemsID && t.gems != nil {
+		trip = t.gems
+		if k.Next = w.gemTripGap(e, trip); k.Next != "" {
+			return k
+		}
+	} else {
+		a, plan := w.gemEntry(e)
+		if a.Reason != "" || plan == nil {
+			k.Next = a.Reason
+			return k
+		}
+		trip = plan
+	}
+	n := w.gemScholarNow()
+	if n == nil || n.floor != trip.scholar {
+		k.Next = "学者位置改变，请重新确认行程"
+		return k
+	}
+	used := map[int]int{}
+	for _, leg := range trip.legs {
+		if leg.route.Action == "request" && e.eventNow(45) {
+			k.Next = "委托已变化，请核对结晶石"
+			return k
+		}
+		if leg.route.Action == "request" || leg.route.Action == "submit" {
+			if leg.route.At[0] != n.x || leg.route.At[1] != n.y {
+				k.Next = "学者位置变化，请重新确认"
+				return k
+			}
+		}
+		if leg.feather == 0 {
+			continue
+		}
+		used[leg.feather]++
+		if w.countItem(e, leg.feather) < used[leg.feather] || !playerFeatherFits(e, w.game.Items[leg.feather], leg.route.To) {
+			k.Next = "缺少已确认的" + w.assistFloorName(leg.route.To) + "羽毛，请重新确认行程"
+			return k
+		}
+	}
+	l := trip.legs[0]
+	k.Phase, k.Next = l.route.Action, l.title
+	var pending []string
+	if !w.hasItem(e, 2764) {
+		pending = append(pending, "结晶石")
+	}
+	for _, site := range gemSites {
+		if !w.hasItem(e, site.item) {
+			pending = append(pending, site.name+"宝玉")
+		}
+	}
+	k.NeedFree = len(pending)
+	if len(pending) > 0 {
+		k.Next += "。尚缺" + strings.Join(pending, "、")
+	}
+	k.Next += "。到" + w.assistFloorName(trip.scholar) + "找学者交四玉和结晶石换月光的手镯"
 	return k
 }
