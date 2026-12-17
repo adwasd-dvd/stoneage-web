@@ -57,7 +57,16 @@ const interpreter = {activity:diagnosis, npc:diagnosis, path_without_retry:diagn
 const timeout = {...idle, requested:1, timeout:1, handback:1};
 const entry = (player, player_offers, player_attempts) =>
   line(player, idle, {routing:{player_offers, player_attempts}});
+const route = (routing, resident = idle) => line(idle, resident, {routing});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    route({interpreter_retries:3, interpreter_item_handbacks:1}),
+    route({interpreter_checks:2}),
+    route({shared_checks:5}),
+    route({interpreter_checks:null, interpreter_retries:9}),
+    route({interpreter_item_handbacks:-1}),
+    route({interpreter_checks:1}, {}),
+  ]),
   scriptHelpCards([entry(idle, 1, 2), entry(idle, 2), line(idle, idle, wait(1))]),
   scriptHelpCards([entry(done, 1, 2), entry(done, 1), entry(done, 1, 0),
     entry(idle, 1, null), entry(idle, false, 2), entry(idle, 0, 1), entry({}, 1, 1)]),
@@ -116,8 +125,12 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+        (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("解释器求助前（2/6 线）自动重试 3 次，缺物交回 1 次，检查求助条件 2 次", routed)
+        self.assertIn("已报线路未发起", routed)
+        self.assertNotIn("引擎执行", routed)
+        self.assertNotIn("解释器求助前", viewer + other)
         self.assertIn("可求助停点（2/3 线）3 次，尝试 2 次，发出请求 0 次", before)
         self.assertIn("未发起", before)
         self.assertNotIn("可求助停点", other)

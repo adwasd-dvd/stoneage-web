@@ -276,10 +276,20 @@ function scriptHelpCards(lines) {
       sum(entries, "offers") + " 次，尝试 " + sum(entries, "attempts") + " 次，发出请求 " +
       sum(entries, "requested") + " 次。同一停点可多次尝试。" : "";
   }
-  function residentBudget() {
+  function residentEntry() {
     const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
     const parts = [];
     const coverage = rows => "（" + rows.length + "/" + lines.length + " 线）";
+    // retryResidentScript counts these branches before asking for help.
+    // All three arrived together and omit zero, independently of shared routing.
+    const fields = ["interpreter_retries", "interpreter_item_handbacks", "interpreter_checks"];
+    const routes = reports.map(h => h.routing)
+      .filter(r => fields.some(k => r?.[k] !== undefined))
+      .map(r => ({interpreter_retries: 0, interpreter_item_handbacks: 0, interpreter_checks: 0, ...r}))
+      .filter(r => fields.every(k => count(r[k])));
+    const routing = routes.length ? "解释器求助前" + coverage(routes) + "自动重试 " +
+      sum(routes, "interpreter_retries") + " 次，缺物交回 " + sum(routes, "interpreter_item_handbacks") +
+      " 次，检查求助条件 " + sum(routes, "interpreter_checks") + " 次。以上不计为模型调用。" : "";
     // Routing omits individual zero counters. A reported wait establishes
     // support for this pair, but unrelated routing fields do not.
     const waits = reports.filter(({routing: r, resident}) =>
@@ -294,13 +304,13 @@ function scriptHelpCards(lines) {
       if (skips.length) parts.push(label + coverage(skips) + "额度跳过（共享 " +
         sum(skips, "shared_budget") + "，个人 " + sum(skips, "actor_budget") + "）");
     }
-    return parts.length ? parts.join("。") + "。等待和跳过不计为求助失败。" : "";
+    return routing + (parts.length ? parts.join("。") + "。等待和跳过不计为求助失败。" : "");
   }
   return [["player", "真人"], ["resident", "居民"]].map(([key, label]) => {
     const rows = lines.map(line => line.script_help?.[key]).filter(complete);
     const title = label + "脚本求助";
     const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。" +
-      (key === "resident" ? residentBudget() : playerEntry());
+      (key === "resident" ? residentEntry() : playerEntry());
     if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
     if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
 
