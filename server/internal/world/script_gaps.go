@@ -591,6 +591,13 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 // when the resupply script can buy it, the order the pause offers.
 func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall, detail string) {
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
+	if e.aiActor == nil && len(order) == 1 && s.Need == 1 && s.Have == 0 {
+		if quote := order[0].travelQuote(); quote != nil {
+			facts := assistHelpFacts{TravelQuote: quote}
+			w.addFeatherHistory(e, order[0], &facts)
+			gaps[0].remedy += facts.playerFeatherNote()
+		}
+	}
 	task.gap = &s
 	task.gapView = gapView{gaps: []proto.AssistGap{gaps[0].view(w)}}
 	task.gapView.gaps[0].Remedy = w.taskItemRemedy(e, task, s, gaps[0].remedy)

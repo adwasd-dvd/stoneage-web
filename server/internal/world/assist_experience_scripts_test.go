@@ -14,6 +14,11 @@ import (
 // Publish through the native interpreter, including checkout and resumption.
 func publishLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script) *experienceScript {
 	t.Helper()
+	return publishLedgerFlightUsing(t, w, e, now, program, "feather:3000")
+}
+
+func publishLedgerFlightUsing(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, feather string) *experienceScript {
+	t.Helper()
 	w.EnableExperienceScripts()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
@@ -21,7 +26,7 @@ func publishLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, prog
 	_, e.char.MP = w.maxHPMP(e)
 	r.nextGearSupply = now.Add(time.Hour)
 	program.Floor = e.floor
-	item := activities.ContractItem{Name: "feather:3000", Count: 1}
+	item := activities.ContractItem{Name: feather, Count: 1}
 	program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
 	program.Code = [][]string{{"useitem", item.Name}, {"end"}}
 	w.aiActors.scriptStarts = map[int][]residentScriptEntry{
@@ -576,6 +581,14 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 		fresh := w.assistHelpPlan(e, task)
 		if fresh.PriorFeatherFlight != "" || !slices.Equal(plan.Options, fresh.Options) || plan.matches(fresh) {
 			t.Fatal("invalid proof or changed authority")
+		}
+		if !isResident(e) {
+			paused := &playerAssistTask{}
+			w.setTaskGap(e, paused, gap, "缺票")
+			remedy := paused.gapView.gaps[0].Remedy
+			if strings.Contains(remedy, "居民曾按现价") || strings.Contains(remedy, "待复验") != (fresh.FeatherNeedsRecheck != "") || strings.Contains(remedy, "不同价格") != (fresh.FeatherPriceConflict != "") || paused.gapView.fillGold != line.good.price {
+				t.Errorf("invalid history in paused remedy %q", remedy)
+			}
 		}
 		*lesson = original
 		w.experienceScriptsEnabled = true

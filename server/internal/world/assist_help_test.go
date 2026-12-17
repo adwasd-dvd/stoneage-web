@@ -72,6 +72,10 @@ func TestScriptHelpPlayerFlightNeedsFreshConsentAfterFill(t *testing.T) {
 	checkPlayerHelpPreview(t, "mixed-flight-expired")
 }
 
+func TestScriptHelpPlayerFordeFlightMixedHistory(t *testing.T) {
+	checkPlayerHelpPreview(t, "forde")
+}
+
 func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	t.Helper()
 	w, client, id, program, now := gapPlayer(t, "private-player")
@@ -81,16 +85,19 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
 	}
 	expired := scenario == "mixed-flight-expired"
-	flight := scenario == "mixed-flight" || expired
+	flight := scenario == "mixed-flight" || expired || scenario == "forde"
 	mixedHistory := scenario != "walk"
 	step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
 	var price int
 	if mixedHistory {
-		item = activities.ContractItem{Name: "feather:3000", Count: 1}
+		if scenario == "forde" {
+			step.Target.To = 5000
+		}
+		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
-			lesson := publishLedgerFlight(t, w, author, clock, source)
+			lesson := publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
 			addAlternativeFeatherRecords(w, lesson)
 			// Publishing runs the resident interpreter before the player asks.
 			routing := w.aiActors.scriptHelp.Routing
@@ -129,6 +136,33 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		w.pausePlayerAssistForItem(e, item, "private failure detail")
 		pause = original.help.pauseID
 	})
+	checkHistory := func(detail string) {
+		t.Helper()
+		for _, hint := range []string{"居民曾按现价购票并飞抵", "另有不同价格", "待复验"} {
+			if strings.Contains(detail, hint) != mixedHistory {
+				t.Fatalf("history mismatch %q: %s", hint, detail)
+			}
+		}
+		if mixedHistory && (!strings.Contains(detail, fmt.Sprintf("落点地图 %d", step.Target.To)) || strings.Contains(detail, "other-price") || strings.Contains(detail, fmt.Sprint(price+1))) {
+			t.Fatalf("wrong destination or exposed history: %s", detail)
+		}
+	}
+	w.Do(func() {
+		if len(original.gapView.gaps) != 1 || original.help.calls != 0 || w.players[id].char.Gold != 100000 {
+			t.Error("pause must be available before help or purchase")
+		}
+	})
+	var paused *proto.AssistTaskStatus
+	for _, msg := range client.take() {
+		if status, ok := msg.(*proto.AssistTaskStatus); ok && status.State == "paused" && status.HelpID == pause {
+			paused = status
+		}
+	}
+	if paused == nil || len(paused.Gaps) != 1 {
+		t.Fatal("missing player pause")
+	}
+	checkHistory(paused.Gaps[0].Remedy)
+	checkHistory(paused.Detail)
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
 	facts := nextScriptHelpFacts(t, m)
@@ -156,6 +190,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	if preview == nil || preview.PreviewID == "" || strings.Contains(preview.Detail, "private") {
 		t.Fatalf("expected server-rendered confirmation: %+v", preview)
 	}
+	checkHistory(preview.Detail)
 	if !strings.Contains(preview.Detail, fmt.Sprintf("最多支付 %d 石币", facts.FillGold)) {
 		t.Fatalf("preview missing the quoted limit: %s", preview.Detail)
 	}
