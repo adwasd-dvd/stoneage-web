@@ -358,12 +358,15 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail(reason)
 		})
 	case "useitem":
+		flight := w.takeLedgerFlight(e, run, scriptArg(a, 0))
 		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
 		if !w.residentScriptUseItem(e, a) {
 			return fail("找不到道具，或其用途需要单独核对")
 		}
 		w.settleResidentSupplyStep(e, run, itemID, before)
-		return native()
+		native()
+		w.confirmLedgerFlight(e, run, flight)
+		return true
 	case "chpet":
 		if !w.residentScriptChangePet(e, run, a) {
 			return fail("宠物不存在或尚未满足出战、骑乘条件")
