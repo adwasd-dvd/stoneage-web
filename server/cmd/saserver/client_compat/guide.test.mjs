@@ -22,6 +22,8 @@ test("public snapshot, exact numbers and branch ambiguity", () => {
   assert.equal(find("未收录的随机名字").length, 0);
   assert.throws(() => gameGuideRows({ ...doc, schema: "stoneage.guide.v2" }));
   assert.throws(() => gameGuideRows({ ...doc, jot: null }));
+  assert.throws(() => gameGuideRows({ ...doc, jot: [] }));
+  assert.throws(() => gameGuideRows({ ...doc, jot: [{ ...doc.jot[1], flowerDone: true }] }));
 });
 
 test("guide loads on demand, retries, and only selects a current entry", async t => {
@@ -43,7 +45,7 @@ test("guide loads on demand, retries, and only selects a current entry", async t
     return { ok: true, json: async () => doc };
   });
   const assist = { catalog: [{ id: "quest:jot-b" }], selectCatalogScript(id) { visits.push(id); return true; }, catalogSelect: { focus() {} } };
-  const refresh = attachGameGuide(root, assist);
+  const guide = attachGameGuide(root, assist);
   const panel = root.children[0];
   const [,input,status,list] = panel.children;
   assert.equal(requests, 0);
@@ -52,7 +54,7 @@ test("guide loads on demand, retries, and only selects a current entry", async t
   assert.match(status.textContent, /重试/);
   await panel.ontoggle();
   input.value = "#2561";
-  input.oninput();
+  input.oninput({ stopPropagation() {} });
   assert.equal(requests, 2);
   assert.equal(list.children.length, 2);
   assert.equal(list.children[0].children.length, 2);
@@ -65,8 +67,11 @@ test("guide loads on demand, retries, and only selects a current entry", async t
   button.onclick();
   assert.deepEqual(visits, []);
   assist.catalog = [{ id: "quest:jot-b" }];
-  refresh();
+  guide.refresh();
   list.children[1].children[2].onclick();
   assert.deepEqual(visits, ["quest:jot-b"]);
   assert.equal(panel.open, false);
+  guide.clear();
+  assert.equal(input.value, "");
+  assert.equal(list.children.length, 0);
 });

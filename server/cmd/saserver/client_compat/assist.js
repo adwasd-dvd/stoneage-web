@@ -1376,7 +1376,7 @@ export class FieldAssist {
     const route = this.routeFields = this.pages.get("script").section;
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
-    this.refreshGuide = attachGameGuide(picker, this);
+    this.gameGuide = attachGameGuide(picker, this);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
     this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
     this.taskPicker.onchange = () => {
@@ -1508,6 +1508,7 @@ export class FieldAssist {
     panel.onchange = () => this.readProfile();
     panel.onsubmit = (event) => {
       event.preventDefault();
+      if (this.page === "script" && this.gameGuide?.panel.open) return;
       this.readProfile();
       try {
         if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
@@ -2192,7 +2193,7 @@ export class FieldAssist {
     }
     if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
-    this.refreshGuide?.();
+    this.gameGuide?.refresh();
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -3122,6 +3123,7 @@ export class FieldAssist {
     this.resumeError = "";
     this.checkpointOffer = null;
     this.key = key;
+    this.gameGuide?.clear();
     this.serverTask = null;
     this.drops = null;
     this.dropStatus = "";
@@ -3293,14 +3295,15 @@ export class FieldAssist {
     this.panelPause.hidden = this.pauseButton.hidden;
     this.panelPause.textContent = this.pauseButton.textContent;
     this.panelStop.hidden = this.stopButton.hidden;
-    this.startButton.hidden = !!mode || !["general", "script"].includes(this.page);
+    const readingGuide = this.page === "script" && this.gameGuide?.panel.open;
+    this.startButton.hidden = !!mode || !!readingGuide || !["general", "script"].includes(this.page);
     const chosen = this.page === "script" ? this.catalog?.find((entry) => entry.id === this.catalogID) : null;
     const selected = !!chosen && this.catalogSelect.value === chosen.id;
     this.startButton.disabled = this.page === "script" && this.catalogID !== "" &&
       !selected;
     this.startButton.textContent = this.page !== "script" ? "开始遇敌" : chosen && (chosen.fillItems?.length || chosen.reason && !chosen.startAnyway) ? "运行并检查条件" : chosen?.reason && chosen.startAnyway ? "仍然开始" : "运行脚本";
     const pausedFill = this.serverTask?.state === "paused" && !!this.serverTask.fillItems?.length;
-    this.fillButton.hidden = !pausedFill && (!!mode || !selected || !chosen.fillItems?.length);
+    this.fillButton.hidden = !pausedFill && (!!mode || readingGuide || !selected || !chosen.fillItems?.length);
     this.fillButton.textContent = pausedFill ? "补齐后继续" : "先补齐再开始";
     this.pickPoint.disabled = !!mode || this.selectingPoint;
     this.setPoint.disabled = this.appendPoint.disabled = !this.selected || !!mode;

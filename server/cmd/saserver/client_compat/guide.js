@@ -2,7 +2,7 @@
 // snapshot crosses HTTP. Searches and matches against this character stay local.
 export function gameGuideRows(doc) {
   if (doc?.schema !== "stoneage.guide.v1" ||
-      !["travel", "storage", "materials", "brothers", "jot", "sot"].every(k => Array.isArray(doc[k]))) {
+      !["travel", "storage", "materials", "brothers", "jot", "sot"].every(k => Array.isArray(doc[k]) && doc[k].length > 0)) {
     throw new Error("unsupported guide");
   }
   const rows = [];
@@ -29,6 +29,8 @@ export function gameGuideRows(doc) {
   }
   for (const [south, stops] of [[true, doc.jot], [false, doc.sot]]) {
     for (const r of stops) {
+      if (south && r.flowerDone !== (r.line === "B")) throw new Error("invalid branch");
+      if (r.step && !Number.isInteger(r.requiredStone)) throw new Error("invalid stone");
       if (!(south ? ["A", "B"] : ["C", "D"]).includes(r.line) || !Number.isInteger(r.step) || r.step < 0 || r.step > 13) throw new Error("invalid stop");
       const stage = r.step === 0 ? "报名" : r.step === 13 ? "领奖" : "第" + r.step + "站";
       const line = south ? (r.flowerDone ? "已送花" : "未完成送花") : (r.line === "C" ? "已完成三龙" : "未完成三龙");
@@ -81,8 +83,11 @@ export function attachGameGuide(picker, assist) {
     more.hidden = hits.length <= limit;
   }
   more.onclick = () => { limit += 5; render(); };
-  input.oninput = () => { limit = 5; render(); };
+  // Do not let the surrounding form persist a profile while searching.
+  input.oninput = event => { event.stopPropagation(); limit = 5; render(); };
+  input.onchange = event => event.stopPropagation();
   panel.ontoggle = async () => {
+    assist.render?.();
     if (!panel.open || loading) return;
     if (rows) return render();
     loading = true;
@@ -101,5 +106,13 @@ export function attachGameGuide(picker, assist) {
       loading = false;
     }
   };
-  return render;
+  return {
+    panel, refresh: render,
+    clear() {
+      panel.open = false;
+      input.value = "";
+      limit = 5;
+      list.replaceChildren();
+    },
+  };
 }
