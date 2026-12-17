@@ -4602,3 +4602,47 @@ test("Yam checkpoint asks again for the remaining fare without replaying the fli
   assert.equal(sent[0].goldLimit, 2000);
   assert.equal(sent[0].confirmItems?.length ?? 0, 0);
 });
+
+test("Marju checkpoint rejects a stale quote and starts once after fresh consent", t => {
+  const { assist } = harness();
+  const row = { id: "quest:marju-approach", title: "马祖备票", native: true, category: "任务", goldBudget: 2000 };
+  const sent = [];
+  let requests = 0, allow = false;
+  assist.host.requestCatalog = () => requests++;
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const prompts = withConfirm(t, () => allow);
+  assist.catalog = [{ ...row, goldBudget: 0 }];
+  assist.reportTask({ id: row.id, state: "checkpoint", step: 2 });
+  assert.equal(requests, 1);
+  assert.throws(() => assist.resumeCheckpoint(0), /读取当前票款/);
+  assist.setCatalog([row]);
+  assert.equal(assist.resumeCheckpoint(1), null);
+  assert.equal(sent.length, 0);
+  assert.equal(assist.checkpointOffer.id, row.id);
+  allow = true;
+  assist.resumeCheckpoint(2);
+  assist.resumeCheckpoint(3);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /霍特尔.*2000/);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, "start");
+  assert.equal(sent[0].goldLimit, 2000);
+  assert.equal(sent[0].confirmGold, true);
+  assist.reportTask({ id: row.id, state: "running" });
+  assert.equal(assist.checkpointOffer, null);
+});
+
+test("Marju checkpoint preserves free delivery and never rebills an owned ticket", t => {
+  const prompts = withConfirm(t, () => false);
+  for (const id of ["quest:marju-mail", "quest:marju-approach"]) {
+    const { assist } = harness();
+    const sent = [];
+    assist.host.controlTask = cmd => sent.push(cmd);
+    assist.reportTask({ id, state: "checkpoint", step: 2 });
+    assist.setCatalog([{ id, title: "马祖", native: true, category: "任务", goldBudget: id === "quest:marju-mail" ? 2000 : 0 }]);
+    assist.resumeCheckpoint(0);
+    assert.deepEqual(sent.map(c => [c.action, c.id, c.confirmGold, c.goldLimit]), [["start", id, false, 0]]);
+  }
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /萨村.*仍会送信/);
+});

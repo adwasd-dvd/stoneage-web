@@ -643,6 +643,7 @@ const sotLines = [
 }));
 // Mirror the tasks that retire a pending same-ID login checkpoint only
 // after a fresh start succeeds on the server.
+const marjuCheckpoint = id => id === "quest:marju-approach" || id === "quest:marju-mail";
 const replacesCheckpoint = new Set([
   "quest:marju-approach", "quest:marju-mail", "quest:yam-trip",
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
@@ -2155,6 +2156,7 @@ export class FieldAssist {
     }
     if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
+    this.preMarjuCatalog = null;
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -2475,6 +2477,12 @@ export class FieldAssist {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
       this.checkpointOffer = message;
+      // Login clears the old payment approval. Wait for a new catalog
+      // before asking about a compulsory fare or an optional return ticket.
+      if (!message.route && marjuCheckpoint(message.id)) {
+        this.preMarjuCatalog = this.catalog;
+        this.host.requestCatalog?.();
+      }
       this.render();
       return;
     }
@@ -2506,9 +2514,9 @@ export class FieldAssist {
   resumeCheckpoint(now) {
     const offer = this.checkpointOffer;
     if (!offer || this.run || this.serverTask) return null;
-    if (!offer.route && offer.id === "quest:yam-trip") {
+    if (!offer.route && (offer.id === "quest:yam-trip" || marjuCheckpoint(offer.id))) {
       const entry = this.catalog?.find(item => item.id === offer.id);
-      if (!entry) {
+      if (!entry || (marjuCheckpoint(offer.id) && this.catalog === this.preMarjuCatalog)) {
         this.host.requestCatalog?.();
         throw new Error("正在读取当前票款，请稍后再点「继续」");
       }
