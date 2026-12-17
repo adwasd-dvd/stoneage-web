@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"sa/server/internal/data"
 )
 
 func TestPublicGuideHTTP(t *testing.T) {
 	mux := http.NewServeMux()
-	registerPublicGuide(mux)
+	registerPublicGuide(mux, guidePetTalk())
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	var original string
@@ -73,7 +75,7 @@ func TestClientPublicGuide(t *testing.T) {
 	}
 	files := os.DirFS(dir)
 	mux := http.NewServeMux()
-	registerPublicGuide(mux)
+	registerPublicGuide(mux, guidePetTalk())
 	mux.Handle("/", clientFieldCompatibility(http.FileServerFS(files), files))
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -96,5 +98,15 @@ func TestClientPublicGuide(t *testing.T) {
 	cmd.Env = append(os.Environ(), "STONEAGE_GUIDE_URL="+srv.URL, "STONEAGE_ASSIST_MODULES="+tmp)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, output)
+	}
+}
+
+func guidePetTalk() map[int]string {
+	if dir := os.Getenv("STONEAGE_TEST_DATA"); dir != "" {
+		return data.LoadPetTalk(filepath.Join(dir, "npc"))
+	}
+	return map[int]string{
+		718: "EVENTRUN27:|PET:LV=15|FLOOR:1400|LimitLevel:20|TalkMsg:privateOVER",
+		401: "EVENTRUN23:|PET:LV=25|FLOOR:5578|LimitLevel:30|OVER|EVENTRUN24:|PET:LV=25|FLOOR:5577|LimitLevel:30|OVER",
 	}
 }

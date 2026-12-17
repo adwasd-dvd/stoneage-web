@@ -6,13 +6,26 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"sa/server/internal/data"
 
 	"sa/server/internal/world"
 )
 
 func query(args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "--catalog" {
+		if len(args) == 3 && args[1] == "marefia" && args[2] != "" {
+			records := world.MarefiaReferences(data.LoadPetTalk(filepath.Join(args[2], "npc")))
+			if len(records) == 0 {
+				return fmt.Errorf("游戏数据目录中没有 MM 解限资料")
+			}
+			return json.NewEncoder(out).Encode(struct {
+				Schema  string              `json:"schema"`
+				Records []world.MarefiaFact `json:"records"`
+			}{"stoneage.marefia.v1", records})
+		}
 		if len(args) == 2 && args[1] == "dark-cave" {
 			return json.NewEncoder(out).Encode(struct {
 				Schema  string               `json:"schema"`
@@ -68,7 +81,7 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 			}{"stoneage.materials.v1", world.MaterialReferences()})
 		}
 		if len(args) != 2 || args[1] != "travel" {
-			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials|sot|storage|brothers|jot|katan|growth|dark-cave")
+			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials|sot|storage|brothers|jot|katan|growth|dark-cave|marefia <游戏数据目录>")
 		}
 		return json.NewEncoder(out).Encode(struct {
 			Schema  string             `json:"schema"`

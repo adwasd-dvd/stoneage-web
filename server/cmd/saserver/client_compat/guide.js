@@ -56,6 +56,17 @@ export function gameGuideRows(doc) {
         south ? "quest:jot-" + r.line.toLowerCase() : "quest:sot-" + r.line + "-" + r.step, r.step ? [r.requiredStone] : []);
     }
   }
+  for (const r of doc.marefia ?? []) {
+    if (![1, 2].includes(r.generation) || !Number.isInteger(r.level) || r.level < 10 || r.level > 75 ||
+        r.level % 5 || r.nextLimit !== Math.min(79, r.level + 5) || !Number.isSafeInteger(r.floor) ||
+        r.floor <= 0 || r.freeBag !== (r.level === 65 ? 3 : 0) || typeof r.action !== "string" || !r.action.trim()) {
+      throw new Error("invalid marefia");
+    }
+    const generation = r.generation === 1 ? "一代" : "二代";
+    add(`${generation} MM · ${r.level} 级看风景 · 地图 ${r.floor}`,
+      `玛蕾菲雅等级和上限均为 ${r.level} 时，${r.action}`, null);
+    rows[rows.length - 1].marefia = r;
+  }
   const aliases = new Map((doc.growthAliases ?? []).map(a => [a.pet, a]));
   for (const r of doc.growth ?? []) {
     const values = [r.referenceHpGrowth, r.referenceAttackGrowth, r.referenceDefenseGrowth, r.referenceSpeedGrowth];
@@ -72,6 +83,15 @@ export function gameGuideRows(doc) {
 export function filterGameGuide(rows, query) {
   const normalized = query.normalize("NFKC").trim().toLowerCase();
   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  // Match the current cap separately from the new cap and map numbers.
+  const mm = compact.replace(/玛[蕾雷]菲[雅亚]/gu, "mm")
+    .match(/^(一代|二代)?mm(一代|二代)?(\d{1,2})?级?(?:看风景|解限)?$/u);
+  if (mm) {
+    const gen = mm[1] || mm[2];
+    if (mm[1] && mm[2] && mm[1] !== mm[2]) return [];
+    return rows.filter(({ marefia: r }) => r && (!gen || r.generation === (gen === "一代" ? 1 : 2)) &&
+      (!mm[3] || r.level === Number(mm[3])));
+  }
   if (compact.endsWith("成长") && !normalized.includes("#")) {
     const names = compact.slice(0, -2).split("和");
     if (names.length > 2) return [];

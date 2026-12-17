@@ -259,3 +259,34 @@ func TestGuideDarkCave(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestGuideMarefia(t *testing.T) {
+	root := t.TempDir()
+	args := []string{"--catalog", "marefia", root}
+	var out bytes.Buffer
+	if query(args, os.Getenv, &out) == nil || out.Len() != 0 {
+		t.Fatal("missing files must not produce a catalog")
+	}
+	dir := filepath.Join(root, "npc", "pettalk")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{
+		"pettalk.menu": "PETTEMPNO:pet.arg,718END\n",
+		"pet.arg":      "EVENTRUN27:\nPET:LV=15\nFLOOR:1400\nLimitLevel:20\nTalkMsg:privateOVER\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := query(args, os.Getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Schema  string
+		Records []world.MarefiaFact
+	}
+	if json.Unmarshal(out.Bytes(), &result) != nil || result.Schema != "stoneage.marefia.v1" || len(result.Records) != 1 || result.Records[0].Floor != 1400 || strings.Contains(out.String(), "private") {
+		t.Fatal(out.String())
+	}
+}

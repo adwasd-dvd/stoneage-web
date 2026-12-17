@@ -9,8 +9,9 @@ import (
 
 // Built once, without a World, account, model, external guide or save store.
 // Keep the wire types restricted to the public stoneage-guide exports.
-func registerPublicGuide(mux *http.ServeMux) {
+func registerPublicGuide(mux *http.ServeMux, talk map[int]string) {
 	body, err := json.Marshal(struct {
+		Marefia       []world.MarefiaFact    `json:"marefia,omitempty"`
 		DarkCave      []world.DarkCaveFact   `json:"darkCave"`
 		GrowthAliases []world.PetGrowthAlias `json:"growthAliases"`
 		Growth        []world.PetGrowthFact  `json:"growth"`
@@ -22,7 +23,7 @@ func registerPublicGuide(mux *http.ServeMux) {
 		Brothers      []world.BrothersFact   `json:"brothers"`
 		JOT           []world.JOTStopFact    `json:"jot"`
 		SOT           []world.IslandStopFact `json:"sot"`
-	}{world.DarkCaveReferences(), world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
+	}{world.MarefiaReferences(talk), world.DarkCaveReferences(), world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
 	mux.HandleFunc("/guide/v1/catalog.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

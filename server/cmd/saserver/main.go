@@ -386,7 +386,7 @@ func main() {
 	go func() { wg.Wait(); close(worldDone) }()
 
 	mux := http.NewServeMux()
-	registerPublicGuide(mux)
+	registerPublicGuide(mux, game.PetTalk)
 	// GM 账号：还没注册的名字提醒一下（注册时会保留给管理员，别人注册不走）；对外监听时再提醒一次
 	for name := range gms {
 		if ok, err := db.AccountExists(ctx, name); err == nil && !ok {
