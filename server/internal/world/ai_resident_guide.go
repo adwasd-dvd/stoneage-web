@@ -80,6 +80,9 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	if g, ok := heroStageGuide(o.Message); ok {
+		return []residentGuideExcerpt{g}
+	}
 	if heroGuideQuestion(o.Message) {
 		return []residentGuideExcerpt{{Title: heroCampaignTitle, Text: heroGuideBranches}}
 	}

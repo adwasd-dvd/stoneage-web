@@ -800,10 +800,22 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.Blocked = "两种钓竿材料均有堆叠，交付不会腾出空格，请先留出一个道具栏空位"
 	}
 
+	if ok && step.Blocked == "" && plan.ID == heroFireStonePlan && step.Target.NPC == "poru/mary12" {
+		for _, id := range []int{18562, 18561} {
+			if w.hasItem(e, id) {
+				if !w.singleHeroMaterial(e, id) {
+					step.Blocked = "考古家会收走全部同类钥匙，请只携带一把对应钥匙"
+				}
+				break
+			}
+		}
+	}
 	if ok && step.Blocked == "" && plan.ID == heroWindStonePlan {
 		switch {
 		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !hasSingleHeroPetToHandIn(e, "PET=33-721", 1482):
 			step.Blocked = "请只携带一只符合交付条件的 33 级任务加美"
+		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !w.singleHeroMaterial(e, 2432):
+			step.Blocked = "爱丽儿部队队长会收走全部仙人钓竿，请只携带一根"
 		case step.PlanID == plan.ID && step.Target.NPC == "sainasu/event/nevent01_2":
 			step.Blocked = "请先准备曼模竿和超级姆依，并确认能到达渔村钓竿专家"
 		}

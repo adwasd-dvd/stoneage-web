@@ -47,6 +47,13 @@ func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowl
 	if t.caveCampaign {
 		return w.questKnowledgeFor(e, caveCampaignID)
 	}
+	if t.heroCampaign && heroGuidePlan(t.plan.ID) {
+		plan, ok := w.nextHeroCampaignPlan(e)
+		if !ok || plan.ID != t.plan.ID {
+			return nil
+		}
+		return w.activityPlanKnowledge(e, plan)
+	}
 	return w.questKnowledgeFor(e, t.plan.ID)
 }
 
