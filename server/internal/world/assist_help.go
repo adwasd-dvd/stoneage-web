@@ -159,6 +159,7 @@ type interpreterChoiceCounts struct {
 }
 
 type interpreterChoices struct {
+	Activity  interpreterChoiceCounts `json:"activity,omitzero"`
 	NPC       interpreterChoiceCounts `json:"npc,omitzero"`
 	Path      interpreterChoiceCounts `json:"path_without_retry,omitzero"`
 	Retryable interpreterChoiceCounts `json:"path_with_retry,omitzero"`
