@@ -42,7 +42,7 @@ const (
 	ledgerPlanChanged
 	ledgerPlanBlocked
 	ledgerPlanReview
-	ledgerPlanBudgetRetry
+	ledgerPlanGapRetry
 	ledgerPlanForumRefresh // internal until rechecked at dispatch
 )
 
@@ -109,6 +109,8 @@ type residentLedgerPlanStats struct {
 	Blocked               uint64  `json:"blocked"`
 	Reviews               uint64  `json:"reviews"`
 	BudgetWaits           uint64  `json:"budget_waits,omitempty"`
+	FloorRechecksQueued   uint64  `json:"floor_rechecks_queued,omitempty"`
+	FloorRechecksSent     uint64  `json:"floor_rechecks_sent,omitempty"`
 	BudgetSent            uint64  `json:"budget_sent,omitempty"`
 	Budget                uint64  `json:"budget"`
 	Timeout               uint64  `json:"timeout"`
@@ -132,7 +134,7 @@ type residentLedgerPlanStats struct {
 
 type residentLedgerPlanState struct {
 	triggers                   map[string]ledgerGapIdentity
-	budgetRetry                *ledgerBudgetRetry
+	gapRetry                   *ledgerGapRetry
 	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
 	training                   *residentTrainingReceipt
@@ -167,6 +169,7 @@ type residentLedgerPlanBlock struct {
 }
 
 type residentLedgerPlanRequest struct {
+	afterMove                   *ledgerGapRetry
 	blocked                     bool
 	training                    *residentTrainingQuote
 	deadline                    time.Time
@@ -429,6 +432,12 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 			reasons.Event++
 		case q.floor != e.floor:
 			reasons.Floor++
+			// Keep only the original block identities. Drop the old reply,
+			// choices and quotes even if the actor returns to this map.
+			if check := q.afterMove; check != nil && p.next.Before(check.until) && check.valid(w, e, l, now) {
+				p.gapRetry, p.events = check, ledgerPlanGapRetry
+				stats.FloorRechecksQueued++
+			}
 		case q.lifeLevel != e.char.Level || q.lifeTrans != e.char.Trans:
 			reasons.Life++
 		case q.goal != residentLedgerBid(residentSelectedBid(r.intent)):
@@ -474,8 +483,8 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	default:
 		return
 	}
-	events := w.ledgerDispatchEvents(e, l) &^ ledgerPlanBudgetRetry
-	retry := p.budgetRetry
+	events := w.ledgerDispatchEvents(e, l) &^ ledgerPlanGapRetry
+	retry := p.gapRetry
 	if retry != nil && retry.valid(w, e, l, now) {
 		events |= ledgerPlanBlocked
 	} else {
@@ -497,12 +506,12 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		stats.Budget++
 		// One chance per original blockage. Only a new trigger can arm
 		// another wait, even if somebody else used the predicted slot.
-		wait := ledgerBudgetRetry{gaps: p.triggers, refresh: p.refresh, until: p.until, deadline: now.Add(30 * time.Second)}
+		wait := ledgerGapRetry{gaps: p.triggers, refresh: p.refresh, until: p.until, deadline: now.Add(30 * time.Second)}
 		p.clearQueuedPlan()
 		if events&ledgerPlanBlocked != 0 && (len(wait.gaps) > 0 || wait.refresh != nil) {
 
 			if at.After(now) && !at.After(wait.deadline) && at.Before(wait.until) && wait.valid(w, e, l, now) {
-				p.events, p.next, p.budgetRetry = ledgerPlanBudgetRetry, at, &wait
+				p.events, p.next, p.gapRetry = ledgerPlanGapRetry, at, &wait
 				stats.BudgetWaits++
 			}
 		}
@@ -511,14 +520,27 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	brain.spendModelBudget(now, pool)
 	actor.planning = true
 	if retry != nil {
-		stats.BudgetSent++
+		if retry.afterMove {
+			stats.FloorRechecksSent++
+		} else {
+			stats.BudgetSent++
+		}
+	}
+	// A retry has no fresh triggers of its own, so repeated crossings
+	// cannot create a chain of new requests.
+	var afterMove *ledgerGapRetry
+	if len(p.triggers) > 0 {
+		check := &ledgerGapRetry{afterMove: true, level: e.char.Level, trans: e.char.Trans, gaps: p.triggers, until: p.until, deadline: p.until}
+		if check.valid(w, e, l, now) {
+			afterMove = check
+		}
 	}
 	p.clearQueuedPlan()
 	p.next = now.Add(residentLedgerPlanGap)
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)
 	q := &residentLedgerPlanRequest{
-		blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
+		afterMove: afterMove, blocked: events&ledgerPlanBlocked != 0, deadline: now.Add(residentLedgerPlanDeadline), floor: e.floor, lifeLevel: e.char.Level, lifeTrans: e.char.Trans,
 		goal: residentLedgerBid(residentSelectedBid(actor.resident.intent)), intentUntil: actor.resident.intent.Until, options: []string{"keep"},
 	}
 	input := w.actorObservation(e)

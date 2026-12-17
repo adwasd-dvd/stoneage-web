@@ -1078,7 +1078,7 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 			}
 		}
 		w.stepResidentLedgerPlanner(e)
-		if l.planner.budgetRetry == nil || len(l.planner.budgetRetry.gaps) != 0 {
+		if l.planner.gapRetry == nil || len(l.planner.gapRetry.gaps) != 0 {
 			t.Fatal("expected forum-only budget wait")
 		}
 		post.Failed = 2

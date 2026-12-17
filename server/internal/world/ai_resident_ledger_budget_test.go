@@ -69,7 +69,7 @@ func TestResidentLedgerBudgetRetry(t *testing.T) {
 					}
 					return
 				}
-				if !p.next.Equal(due) || p.events != ledgerPlanBudgetRetry || stats.BudgetWaits != 1 {
+				if !p.next.Equal(due) || p.events != ledgerPlanGapRetry || stats.BudgetWaits != 1 {
 					t.Fatalf("missing wait: %v %v", p.next, p.events)
 				}
 				*clock = due.Add(-time.Nanosecond)
@@ -99,7 +99,7 @@ func TestResidentLedgerBudgetRetry(t *testing.T) {
 					b.planningCalls[0] = due.Add(-aiModelWindow)
 				}
 				w.stepResidentLedgerPlanner(e)
-				if p.events != 0 || p.budgetRetry != nil || stats.BudgetWaits != 1 || exchange != b.exchangeCalls || (stats.Calls == 1) != sent || (stats.BudgetSent == 1) != (sent && mode != "concurrent") {
+				if p.events != 0 || p.gapRetry != nil || stats.BudgetWaits != 1 || exchange != b.exchangeCalls || (stats.Calls == 1) != sent || (stats.BudgetSent == 1) != (sent && mode != "concurrent") {
 					t.Fatalf("bad retry: %+v", stats)
 				}
 				if mode == "concurrent" && (stats.Completed != 1 || stats.Blocked != 0) {
