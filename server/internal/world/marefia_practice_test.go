@@ -168,6 +168,92 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		} else if !strings.Contains(next.residentMarefiaPlan(e), "1000") {
 			t.Error("lost destination")
 		}
+		if !tc.walk {
+			continue
+		}
+		w = next
+		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		if fixed {
+			w.EnableFixedResidentLevelingCampaign()
+		}
+		for _, o := range w.aiActors.profiles {
+			o.suspended = true
+		}
+		profile.suspended = false
+		w.Rules.EncounterRate = 1
+		w.Rules.ShareExp = true
+		w.rnd = rand.New(rand.NewPCG(2097, 1))
+		now := w.now()
+		w.now = func() time.Time { return now }
+		var spirit *Pet
+		for _, m := range e.pets.Pets {
+			if m != nil && m.TempNo == transPetRebel {
+				spirit = m
+			}
+		}
+		r := profile.resident
+
+		if spirit == nil {
+			t.Fatal("missing MM")
+		}
+		guards, fights := 0, 0
+		viaVillage := false
+		for i := 0; i < 11000 && spirit.LimitLevel != 20; i++ {
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc != nil {
+					guards++
+					if !viaVillage || e.floor != 100 || e.x != 472 || e.y != 298 || room.npc.name != "坏心眼的愿藏" || spirit.Level != 15 || spirit.LimitLevel != 15 || e.pets.Battle != 2 {
+						t.Fatal("unexpected crossing", tc, room.npc.name, e.floor, e.x, e.y, e.pets.Battle)
+					}
+				} else if w.petAt(e, e.pets.Battle) == spirit {
+					fights++
+				}
+				for turn := 0; turn < 80 && e.fight != nil; turn++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+			if e.floor == 1000 && spirit.Level == 15 && spirit.LimitLevel == 15 {
+				viaVillage = true
+			}
+			e.stepTokens = StepBurst
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+		}
+		if guards != 1 || fights == 0 || r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
+		}
+		w.removeAIActor(profile)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("Katan flush")
+		}
+		after := New(g, db, slog.Default(), 1)
+		defer close(after.saves)
+		defer after.Flush(8 * time.Second)
+		if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		p := after.aiActors.profiles[aiCompanionProfiles]
+		landed := after.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if landed.floor != 1400 || landed.x != 72 || landed.y != 107 || !after.hasItem(landed, 19624) || landed.pets.Battle != 2 || landed.pets.Pets[2] == nil || landed.pets.Pets[2].TempNo != veteran {
+			t.Fatal("lost Katan arrival", tc)
+		}
+		found := false
+		for _, m := range landed.pets.Pets {
+			if m != nil && m.TempNo == transPetRebel && m.Owner == landed.char.ID && m.Level == 15 && m.LimitLevel == 20 {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("lost Katan cap", tc)
+		}
 
 	}
 }

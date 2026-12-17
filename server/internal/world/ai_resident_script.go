@@ -222,9 +222,12 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withMMFlight(withBlueScenery(programs))
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
+	beforeScenery := len(programs)
 	programs = w.withKatanScenery(programs)
 	programs = w.withSamugirScenery(programs)
-	programs = w.withKatanFromCamp(programs)
+	if len(programs) == beforeScenery+2 {
+		programs = w.withKatanFromCamp(programs)
+	}
 	// The public way out remains valid when a source walk is missing.
 	programs = w.appendWellReturn(w.withWellRoute(programs))
 	programs = w.withAbuVisits(programs)
