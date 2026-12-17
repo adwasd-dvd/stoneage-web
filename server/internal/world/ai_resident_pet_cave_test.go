@@ -19,16 +19,19 @@ var petCaveStarts = map[string]petCaveStart{
 func TestResidentPetCaveJourney(t *testing.T) {
 	for _, gap := range []time.Duration{aiTickGap, time.Second} {
 		for name, start := range petCaveStarts {
-			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start, false) })
+			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start, false, false) })
 		}
 	}
 }
 func TestResidentPetCaveFare(t *testing.T) {
 	for _, gap := range []time.Duration{aiTickGap, time.Second} {
-		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap, petCaveStarts["fish"], true) })
+		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap, petCaveStarts["fish"], true, false) })
 	}
 }
-func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, buy bool) {
+func TestResidentPetCaveFundedResume(t *testing.T) {
+	testResidentPetCave(t, aiTickGap, petCaveStarts["fish"], true, true)
+}
+func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, buy, resume bool) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
 	en := petEnemy(t, g, 2)
@@ -112,6 +115,32 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 				return
 			}
 			e.char.Gold = 50000
+			if resume {
+				if err := w.EnableResidentWorkLedger("on"); err != nil {
+					t.Error(err)
+					return
+				}
+				l := w.ensureResidentWorkLedger(e)
+				frame := residentWorkFrame{Key: residentLedgerQuestKey + entry.ID, Title: entry.Title, At: w.now(), Resumable: true, Bid: residentBid{Goal: "quest", Quest: entry.ID}}
+				w.queueResidentGapResume(e, l, frame, w.now(), residentBlockGold)
+				if l.Resume == nil || l.Resume.Key != frame.Key {
+					t.Error("missing funded resume")
+					return
+				}
+				original := *l.Resume
+				for _, mutate := range []func(*residentWorkResume){
+					func(r *residentWorkResume) { r.Bid.Quest = "other"; r.Key = residentBidWorkKey(r.Bid) },
+					func(r *residentWorkResume) { r.Bid.Script = "other" },
+					func(r *residentWorkResume) { r.Key = "quest:other" },
+					func(r *residentWorkResume) { r.Deadline = w.now() },
+				} {
+					mutate(l.Resume)
+					if _, ok := w.residentQuestTravelQuote(e, entry); ok {
+						t.Error("unrelated or stale resume allowed fare")
+					}
+					*l.Resume = original
+				}
+			}
 			quote, ok := w.residentQuestTravelQuote(e, entry)
 			if !ok || quote.offer.shop == nil || quote.cost <= 0 || quote.cost != quote.offer.good.price {
 				t.Error("missing live quote", ok, quote.cost)

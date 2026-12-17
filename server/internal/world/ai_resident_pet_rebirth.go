@@ -103,6 +103,19 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	return w.residentBlessingCandidate(e, nil)
 }
 
+// Only the active ledger owns the resident's next action. A native
+// dark-cave entry resume needs this very check to quote its fare and
+// travel. Never extend that exception to the king's separate exchange.
+func (w *World) blessingResumeConflict(e *entity) bool {
+	l := e.aiActor.resident.workLedger
+	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.Resume == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	res := l.Resume
+	return e.floor == spiritKingFloor || res.Bid.Goal != "quest" || res.Bid.Quest != "dark-cave-entry" ||
+		res.Bid.Script != "" || res.Key != residentBidWorkKey(res.Bid) || !w.now().Before(res.Deadline)
+}
+
 // A cave script may check its travellers while running. This check never
 // authorizes an exchange. The king requires a fresh bid after the last fight.
 func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *petBlessing {
@@ -115,7 +128,7 @@ func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *pe
 		a.meeting != nil || a.commission.State == "accepted" ||
 		e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.char.HP == 0 || e.assistTask != nil ||
 		r.script != run || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil ||
-		r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) ||
+		w.blessingResumeConflict(e) || residentHasFreight(e) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
 		return nil
 	}
