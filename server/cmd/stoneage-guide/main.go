@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"sa/server/internal/data"
-
 	"sa/server/internal/world"
 )
 

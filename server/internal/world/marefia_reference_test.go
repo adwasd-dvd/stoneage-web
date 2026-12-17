@@ -73,3 +73,20 @@ func TestMarefiaGuideNearby(t *testing.T) {
 	}
 	t.Fatal("missing generation-specific reply")
 }
+
+func TestMarefiaUnsupportedTalk(t *testing.T) {
+	const rule = "EVENTRUN27:|FREE:LV>0|PET:LV=15|FLOOR:1400|LimitLevel:20"
+	for _, bad := range []string{
+		strings.Replace(rule, "FREE:LV>0|", "", 1),
+		strings.Replace(rule, "FREE:LV>0", "FREE:LV>60", 1),
+		strings.Replace(rule, "FLOOR:1400", "FLOOR:!1400", 1),
+		rule + "|RandItem:1",
+		rule + "|AddItem:1",
+		rule + "|TalkMsg:private|DelItem:123",
+		"EVENTRUN7:|FREE:LV>0|PET:LV=65|FLOOR:30703|LimitLevel:70",
+	} {
+		if rows := MarefiaReferences(map[int]string{718: bad}); len(rows) != 0 {
+			t.Error("unsupported rule", bad)
+		}
+	}
+}

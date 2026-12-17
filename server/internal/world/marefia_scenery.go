@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"sa/server/internal/activities"
-	"sa/server/internal/data"
 )
 
 // Only report explicit level-cap steps in ptalk01/06. The second generation
@@ -32,24 +31,52 @@ func (w *World) marefiaScenery(template, level, here int) (floor, next int) {
 // Keep the dialogue order for resident planning, including both second-
 // generation destinations at 25. Never treat a negative FLOOR hint as a goal.
 func sceneryStep(seg string, wanted int) (level, floor, next int) {
-	if !strings.Contains(seg, "EVENTRUN") {
+	// Accept only the documented ptalk01/06 rule shape. A new prerequisite
+	// or side effect must not turn into unconditional public travel advice.
+	seg = strings.Trim(seg, "|")
+	tag, rest, ok := strings.Cut(seg, "|")
+	if !ok || !strings.HasPrefix(tag, "EVENTRUN") || !strings.HasSuffix(tag, ":") {
 		return
 	}
-	cond, _ := data.ArgField(seg, "PET")
-	value, ok := strings.CutPrefix(cond, "LV=")
+	if id, err := strconv.Atoi(tag[len("EVENTRUN") : len(tag)-1]); err != nil || id < 0 {
+		return
+	}
+	rest, ok = strings.CutPrefix(rest, "FREE:LV>0|PET:LV=")
 	if !ok {
 		return
 	}
-	l, err := strconv.Atoi(value)
-	if err != nil || l < 10 || l >= 79 || wanted != 0 && l != wanted || strconv.Itoa(l) != value {
+	levelText, rest, ok := strings.Cut(rest, "|FLOOR:")
+	if !ok {
 		return
 	}
-	dest, _ := data.ArgField(seg, "FLOOR")
-	capText, _ := data.ArgField(seg, "LimitLevel")
-	if f, n := data.Atoi(dest), data.Atoi(capText); f > 0 && n > l {
-		return l, f, n
+	l, err := strconv.Atoi(levelText)
+	if err != nil || l < 10 || l > 75 || l%5 != 0 || wanted != 0 && l != wanted || strconv.Itoa(l) != levelText {
+		return
 	}
-	return
+	floorText, rest, ok := strings.Cut(rest, "|LimitLevel:")
+	if !ok {
+		return
+	}
+	f, err := strconv.Atoi(floorText)
+	if err != nil || f <= 0 || f > 2147483647 || strconv.Itoa(f) != floorText {
+		return
+	}
+	capText, rest, _ := strings.Cut(rest, "|")
+	n := min(79, l+5)
+	if capText != strconv.Itoa(n) {
+		return
+	}
+	if l == 65 {
+		items, tail, _ := strings.Cut(rest, "|")
+		if items != "AddItem:19688,19688,19688" {
+			return
+		}
+		rest = tail
+	}
+	if rest != "" && (!strings.HasPrefix(rest, "TalkMsg:") || strings.Contains(rest, "|")) {
+		return
+	}
+	return l, f, n
 }
 
 // Only numeric facts and fixed instructions are public. No dialogue text,
@@ -68,12 +95,7 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 	for i, template := range []int{transPetRebel, transPetRebl2} {
 		for seg := range strings.SplitSeq(talk[template], "OVER") {
 			l, f, n := sceneryStep(seg, 0)
-			if l == 0 || l%5 != 0 || n != min(79, l+5) || f > 2147483647 {
-				continue
-			}
-			// Do not publish stock bag advice for a modified reward table.
-			items, _ := data.ArgField(seg, "AddItem")
-			if l == 65 && items != "19688,19688,19688" || l != 65 && items != "" {
+			if l == 0 {
 				continue
 			}
 			row := MarefiaFact{Generation: i + 1, Level: l, Floor: f, NextLimit: n, Action: sceneryAdvice(template, l, f, n)}
@@ -238,9 +260,6 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		if hint := w.mmFlightBlock(e, id); e.floor != d.floor && hint != "" {
 			k.Phase, k.Next = "gate", hint
 			return k
-		}
-		if d.floor == 5578 {
-			k.Next += "若上限未变，请再对话。"
 		}
 		if k.FreeBag < k.NeedFree {
 			k.Phase = "bag"

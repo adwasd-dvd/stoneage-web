@@ -106,7 +106,7 @@ func guidePetTalk() map[int]string {
 		return data.LoadPetTalk(filepath.Join(dir, "npc"))
 	}
 	return map[int]string{
-		718: "EVENTRUN27:|PET:LV=15|FLOOR:1400|LimitLevel:20|TalkMsg:privateOVER",
-		401: "EVENTRUN23:|PET:LV=25|FLOOR:5578|LimitLevel:30|OVER|EVENTRUN24:|PET:LV=25|FLOOR:5577|LimitLevel:30|OVER",
+		718: "EVENTRUN27:|FREE:LV>0|PET:LV=15|FLOOR:1400|LimitLevel:20|TalkMsg:privateOVER",
+		401: "EVENTRUN23:|FREE:LV>0|PET:LV=25|FLOOR:5578|LimitLevel:30|OVER|EVENTRUN24:|FREE:LV>0|PET:LV=25|FLOOR:5577|LimitLevel:30|OVER",
 	}
 }

@@ -273,7 +273,7 @@ func TestGuideMarefia(t *testing.T) {
 	}
 	for name, body := range map[string]string{
 		"pettalk.menu": "PETTEMPNO:pet.arg,718END\n",
-		"pet.arg":      "EVENTRUN27:\nPET:LV=15\nFLOOR:1400\nLimitLevel:20\nTalkMsg:privateOVER\n",
+		"pet.arg":      "EVENTRUN27:\nFREE:LV>0\nPET:LV=15\nFLOOR:1400\nLimitLevel:20\nTalkMsg:privateOVER\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
