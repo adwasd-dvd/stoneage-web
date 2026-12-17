@@ -206,3 +206,22 @@ func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
 	}
 	return w.prepareResidentFieldRecovery(e, hp, hurt, e.char.MP*2 < mp, true)
 }
+
+// On the departure tick the normal strength ranking can immediately put a
+// well-grown MM back in battle. Keep a fit veteran for this handoff only.
+func (w *World) keepBlueVeteran(e *entity) bool {
+	if e.floor != 30104 && e.floor != 3400 || e.party != nil || e.aiActor.owner != nil || e.aiActor.resident.petChoiceRoom != nil ||
+		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || e.aiActor.resident.intent.Goal != "pet" {
+		return false
+	}
+	slot, m, block := journeyPet(e)
+	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || m.Level != 45 || m.LimitLevel != 45 || slot == e.pets.Battle ||
+		!w.residentBattlePetAvailable(e, e.pets.Battle) || !e.eventDone(70) || !w.hasItem(e, 19624) || !e.eventDone(4) || e.char.Level < 65 {
+		return false
+	}
+	if e.floor == 30104 && (w.blueTicket(e) < 0 || w.kelFlightBlocked(e)) {
+		return false
+	}
+	veteran := e.pets.Pets[e.pets.Battle]
+	return veteran.HP*2 >= w.petMaxHP(veteran) && w.petLoyalty(e, veteran) >= residentSafeBattleLoyalty
+}

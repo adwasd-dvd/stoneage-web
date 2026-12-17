@@ -1031,10 +1031,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				t.Fatal("spent supplies without energy recovery")
 			}
 		}
-		if low && !departed && i%2 == 0 && e.floor == 30104 {
-			_, leg := w.residentMarefiaLeg(e)
-			t.Log("before blue", i, e.char.HP, e.char.MP, m.HP, e.pets.Battle, w.countItem(e, 1506), w.countItem(e, 1513), e.aiActor.goal, leg)
-		}
 		visited = visited || e.floor == 21201
 		if e.floor == 3400 {
 			if m.Level != 45 || e.pets.Battle != 2 {
@@ -1056,12 +1052,13 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 	}
-	if !low || w.hasItem(e, 1513) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || e.pets.Battle != 2 || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+	if !low || w.hasItem(e, 1513) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
 	}
-	stop := e.floor
+	// The resident can freely choose its battle pet again after the trip.
+	stop, battle := e.floor, e.pets.Battle
 	w, e = reloadPracticeResident(t, w, e, &now)
-	if e == nil || e.floor != stop || e.pets.Battle != 2 || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+	if e == nil || e.floor != stop || e.pets.Battle != battle || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("lost blue stop")
 	}
 	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
