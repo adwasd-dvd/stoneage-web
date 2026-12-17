@@ -35,8 +35,9 @@ type Pet struct {
 	TempNo       int    `json:"temp"`  // CHAR_PETID：敌人模板编号
 	EnemyID      int    `json:"enemy"` // CHAR_PETENEMYID
 	Name         string `json:"name"`
-	FreeName     string `json:"free,omitempty"` // CHAR_USERPETNAME：主人取的名字
-	Owner        int64  `json:"owner"`          // 捕获它的角色（CHAR_CDKEY；只有原主人能改名）
+	FreeName     string `json:"free,omitempty"`    // CHAR_USERPETNAME：主人取的名字
+	Owner        int64  `json:"owner"`             // CHAR_OWNERCDKEY，归属和任务判定
+	NameKey      *int64 `json:"nameKey,omitempty"` // nil = legacy, 0 = unlocked
 	Sprite       int    `json:"sprite"`
 	Level        int    `json:"lv"`
 	Exp          int    `json:"exp"`
@@ -345,7 +346,7 @@ func (w *World) petInfo(e *entity, i int) proto.PetInfo {
 	info := proto.PetInfo{Slot: i, Name: p.Name, FreeName: p.FreeName, Sprite: w.petSprite(p), Level: p.Level, Exp: p.Exp,
 		NextExp: next, HP: max(0, min(p.HP, d.HP)), MaxHp: d.HP, Atk: d.Atk, Def: d.Def, Agi: d.Quick,
 		Loyalty: w.petLoyalty(e, p), Attrs: p.Attr[:], Trans: p.Trans, MaxSkill: p.Slot, Skills: []proto.PetSkill{},
-		State: e.pets.state(i), CanRename: (p.Owner == 0 || p.Owner == e.char.ID) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
+		State: e.pets.state(i), CanRename: p.nameAllowed(e) && !p.Guard, Items: w.petItems(p), Guard: p.Guard,
 		Ext: w.petExt(p), RideInfo: w.rideInfo(e, p),
 
 		// 骑乘钮：这个角色骑得上这只宠物才出现（原客户端按自己的人物与骑宠对照表决定；四色老虎要同色、证书骑宠要学过）
@@ -491,7 +492,7 @@ func (w *World) renamePet(e *entity, slot int, name string) {
 		return
 	}
 	p := e.pets.Pets[slot]
-	if p.Owner != 0 && p.Owner != e.char.ID {
+	if !p.nameAllowed(e) {
 		w.sysMsg(e, "无法为宠物命名。", colorYellow)
 		return
 	}
@@ -503,7 +504,7 @@ func (w *World) renamePet(e *entity, slot int, name string) {
 	if gbkLen(name) > petNameMax || strings.ContainsAny(name, "|\\") {
 		return
 	}
-	p.FreeName = name
+	p.setNickname(e, name)
 	w.petsChanged(e)
 }
 
