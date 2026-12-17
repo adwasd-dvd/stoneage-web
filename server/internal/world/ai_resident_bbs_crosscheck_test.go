@@ -124,6 +124,11 @@ func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 		_, e0, _, _ := bagFullResident(t, w)
 		e = e0
 		if limitSale {
+			// Match the Giiru journey combat fixture for the bridge guard.
+			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 72, 110, 72, 75
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Str, pet.Tgh = 9000, 6500
+			e.noenemy = 1
 			// Leave only the two piles needed for the quoted route sellable.
 			for _, item := range e.inv[data.EquipSlots+2:] {
 				item.QuestReward = true
@@ -226,6 +231,67 @@ func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 		if limitSale {
 			if free != slots || r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
 				t.Error("expected the quoted route to start once")
+				return
+			}
+			dest := residentNativeRouteByID(routeID).Destination
+			trial := &r.training
+			for range 1800 {
+				now = now.Add(2 * time.Second)
+				if e.fight != nil {
+					w.aiBattleCommands(e)
+					w.tryResolve(e.fight.room)
+					continue
+				}
+				if now.Before(e.aiActor.nextStep) {
+					continue
+				}
+				w.stepAIResident(e)
+				if !trial.start.IsZero() && trial.assigned && trial.area == dest.Encounter && trial.floor == dest.Floor {
+					break
+				}
+			}
+			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+			if e.floor != dest.Floor || area == nil || area.Index != dest.Encounter || trial.start.IsZero() ||
+				!trial.assigned || trial.area != dest.Encounter || trial.floor != dest.Floor || stats.TrainingRouteStarts != 1 {
+				t.Errorf("no quoted training window: floor=%d pos=%d,%d route=%s step=%d goal=%s trial=%d/%d starts=%d",
+					e.floor, e.x, e.y, r.nativeRouteID, r.nativeRouteStep, e.aiActor.goal, trial.floor, trial.area, stats.TrainingRouteStarts)
+				return
+			}
+			// Restore wild encounters only after the journey, as in testResidentGiiruJourney.
+			if w.aiActors.spotDiag[spotMeasured] != 0 || trial.known[dest.Encounter].Spot != nil || trial.spotXP != 0 || e.fight != nil {
+				t.Error("expected arrival before the first training battle")
+				return
+			}
+			start := trial.start
+			e.noenemy = 0
+			for range 170 {
+				now = now.Add(time.Second)
+				if e.fight != nil {
+					w.aiBattleCommands(e)
+					w.tryResolve(e.fight.room)
+					if e.fight == nil {
+						break
+					}
+				} else if !now.Before(e.aiActor.nextStep) {
+					w.stepAIResident(e)
+				}
+			}
+			xp := trial.spotXP
+			if trial.start != start || trial.area != dest.Encounter || trial.floor != dest.Floor ||
+				e.fight != nil || xp <= 0 || trial.outcome.Wins != 1 {
+				t.Errorf("expected first training win in the original window: xp=%d wins=%d goal=%s", xp, trial.outcome.Wins, e.aiActor.goal)
+				return
+			}
+			// Settle the partial window at a controlled pause after at least one minute.
+			if now.Sub(start) < time.Minute {
+				now = start.Add(time.Minute)
+			}
+			w.pauseResidentTraining(e)
+			sample := trial.known[dest.Encounter]
+			t.Logf("floor=%d area=%d xp=%d minutes=%v measured=%d", sample.Floor, dest.Encounter, xp, sample.Minutes, w.aiActors.spotDiag[spotMeasured])
+			if sample.Floor != dest.Floor || sample.Spot == nil || sample.Spot.XPPerMinute != float64(xp)/now.Sub(start).Minutes() ||
+				w.aiActors.spotDiag[spotMeasured] != 1 || stats.TrainingRouteStarts != 1 {
+				t.Errorf("expected one measured window at the quoted destination: sample=%+v diag=%v", sample, w.aiActors.spotDiag)
 			}
 		} else if free <= slots || r.nativeRouteID == "" || r.nativeRouteID == routeID || stats.TrainingRouteStarts != 0 {
 			t.Error("expected additional sales and a different route without credit for the quote")
