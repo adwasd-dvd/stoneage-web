@@ -233,3 +233,70 @@ func TestResidentTransportRequiresAReachableQuestAtArrival(t *testing.T) {
 		t.Fatal("world recovered panic during script selection")
 	}
 }
+
+// Same-name variants exist for all five native rewards. Neither a different
+// sprite nor a shared sprite can establish that two templates are identical.
+func TestResidentFiveBrothersTemplateValue(t *testing.T) {
+	w, _, g := setup(t)
+	plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers")
+	if !ok || len(plan.Reward.Pets) != len(fiveBrothersRewards) {
+		t.Fatal("missing reward pool")
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 31706, 32, 5)
+		e.pets = parsePets("")
+		state := residentDecisionState{Level: 50, PetLevel: 50, PetHP: 100, HP: 100}
+		step := activities.Step{Target: activities.Route{At: activities.Point{e.x, e.y}}}
+		baseline := w.residentQuestOpportunity(e, plan, step, state)
+		selected := w.residentFiveBrothersReward(e)
+		for _, r := range fiveBrothersRewards {
+			original := g.Battle.Temps[r.petTemplate]
+			if original == nil || original.Name != r.pet {
+				t.Errorf("invalid reward %v", r)
+				continue
+			}
+			names := []string{r.pet}
+			e.pets.Pets[0] = nil
+			empty := w.residentQuestPetValue(e, names, r.petTemplate, state)
+			variants := 0
+			for id, alt := range g.Battle.Temps {
+				if alt.Name != r.pet || id == r.petTemplate {
+					continue
+				}
+				variants++
+				pet := &Pet{TempNo: id, Name: alt.Name, Level: 50, Sprite: alt.Image}
+				e.pets.Pets[0] = pet
+				if got := w.residentQuestPetValue(e, names, r.petTemplate, state); got != empty {
+					t.Errorf("variant %d reduced value: %v vs %v", id, got, empty)
+				}
+				if exact, other := rewardPetAlternative(e, names, r.petTemplate, alt.Name, id, 1); exact || other {
+					t.Errorf("false market or wild substitute %d", id)
+				}
+				if r == selected {
+					seen := w.residentQuestOpportunity(e, plan, step, state)
+					if seen.value != baseline.value || seen.reason != baseline.reason {
+						t.Errorf("variant %d changed real plan: %+v vs %+v", id, seen, baseline)
+					}
+				}
+			}
+			if variants == 0 {
+				t.Errorf("missing same-name fixture for %s", r.pet)
+			}
+			e.pets.Pets[0] = &Pet{TempNo: r.petTemplate, Name: r.pet, FreeName: "旧伙伴", Level: 50}
+			if got := w.residentQuestPetValue(e, names, r.petTemplate, state); got >= empty {
+				t.Errorf("no penalty for true duplicate %s", r.pet)
+			}
+			if exact, _ := rewardPetAlternative(e, names, r.petTemplate, r.pet, r.petTemplate, 1); !exact {
+				t.Error("lost actual alternative", r.pet)
+			}
+			if exact, _ := rewardPetAlternative(e, names, 0, r.pet, 0, 1); !exact {
+				t.Error("lost script estimate", r.pet)
+			}
+		}
+	})
+}
