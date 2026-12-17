@@ -157,10 +157,20 @@ func antelopeLoginFlights(t *testing.T, mixed bool) {
 }
 func TestAntelopeResident(t *testing.T) {
 	for _, mixed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed) })
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed, "", 0) })
 	}
 }
-func antelopeResidentFlights(t *testing.T, mixed bool) {
+func TestAntelopeAdmission(t *testing.T) {
+	for _, action := range []string{"suspend", "cancel", "other"} {
+		t.Run(action, func(t *testing.T) { antelopeResidentFlights(t, false, action, 300) })
+	}
+	for _, floor := range []int{5001, 5000, 300, 5106} {
+		t.Run(fmt.Sprintf("readmit-%d", floor), func(t *testing.T) { antelopeResidentFlights(t, false, "readmit", floor) })
+	}
+}
+
+func antelopeResidentFlights(t *testing.T, mixed bool, action string, pauseFloor int) {
+	var paidGold int
 	gold := 44000
 	if mixed {
 		gold = 50000
@@ -196,6 +206,18 @@ func antelopeResidentFlights(t *testing.T, mixed bool) {
 		if e == nil {
 			t.Fatal("missing resident")
 		}
+		if i == 1 && action != "" {
+			if e.floor != 300 || e.char.Gold != paidGold || w.countItem(e, 13065) != 1 {
+				t.Fatalf("reload floor=%d gold=%d tickets=%d", e.floor, e.char.Gold, w.countItem(e, 13065))
+			}
+			if action == "cancel" || action == "other" {
+				w.chooseResidentIntent(e)
+				if antelopeReserved(e, 13065) || residentSelectedBid(p.resident.intent).Quest == antelopeID {
+					t.Fatal("unrelated or cancelled approach reclaimed")
+				}
+				return
+			}
+		}
 		if i >= 1 && i <= 3 && !antelopeReserved(e, 13065) {
 			t.Fatal("lost first approach ticket protection")
 		}
@@ -203,10 +225,29 @@ func antelopeResidentFlights(t *testing.T, mixed bool) {
 			antelopeEndGold(t, w, e, gold)
 			return
 		}
-		if !antelopeStart(t, w, e) {
+		if i == 0 && action == "readmit" && pauseFloor == 5000 {
+			// Force the real fallback branch after an unavailable first choice.
+			r := p.resident
+			r.nextIntent = w.now().Add(30 * time.Second)
+			r.intent = residentIntent{Goal: "script", Until: r.nextIntent, Ranking: &[13]residentBid{
+				{Goal: "script", Script: "unavailable"}, {Goal: "quest", Quest: antelopeID},
+			}}
+			if !w.stepResidentSelectedSkill(e) || r.sharedAssist == nil || r.sharedAssist.id != antelopeID || residentSelectedBid(r.intent).Quest == antelopeID {
+				t.Fatal("missing fallback")
+			}
+		} else if !antelopeStart(t, w, e) {
 			return
 		}
-		if until < 0 {
+		if i == 0 && action == "readmit" {
+			switch pauseFloor {
+			case 5001:
+				runHuntTest(t, w, e, 0, 13065, 1)
+			case 5106:
+				runHuntTest(t, w, e, 0, 13067, 1)
+			default:
+				runGemTest(t, w, e, pauseFloor)
+			}
+		} else if until < 0 {
 			runGemTest(t, w, e, -until)
 		} else if until > 0 {
 			runHuntTest(t, w, e, 0, until, 1)
@@ -224,7 +265,41 @@ func antelopeResidentFlights(t *testing.T, mixed bool) {
 				t.Fatal("unprotected material")
 			}
 		}
-		w.saveAIActor(e)
+		if i == 0 && action != "" {
+			if e.floor != pauseFloor || !w.residentCanPause(p) || e.eventNow(30) || e.eventNow(54) || w.countItem(e, 13065) != 1 || p.goal != "辅助 · "+antelopeTitle {
+				t.Fatalf("ineligible pause at %d, goal=%q, tickets=%d", e.floor, p.goal, w.countItem(e, 13065))
+			}
+			paidGold = e.char.Gold
+			if action == "cancel" && !w.cancelResidentSharedAssist(e, p.resident.sharedAssist, "cancel") {
+				t.Fatal("cancel failed")
+			}
+			if action == "other" {
+				p.goal = "另一项任务"
+			}
+			if action == "readmit" {
+				// A previous, unrelated script left a future cooldown timestamp.
+				p.resident.lastScriptUntil = w.now().Add(time.Minute)
+			}
+			p.suspended = true
+			w.removeAIActor(p)
+			if action == "other" && p.goal != "另一项任务" {
+				t.Fatal("other goal overwritten")
+			}
+			if action == "readmit" {
+				p.suspended = false
+				w.startAIResident(p)
+				if w.now().Before(p.resident.nextIntent) || w.now().Before(p.resident.intent.Until) {
+					t.Fatal("old selection still live")
+				}
+				if p.entity == nil || !antelopeReserved(p.entity, 13065) || !antelopeStart(t, w, p.entity) || p.entity.char.Gold != paidGold || w.countItem(p.entity, 13065) != 1 {
+					t.Fatal("same profile failed to resume with original ticket")
+				}
+				return
+			}
+			t.Logf("after %s: goal=%q gold=%d", action, p.goal, paidGold)
+		} else {
+			w.saveAIActor(e)
+		}
 		if !w.Flush(8 * time.Second) {
 			t.Fatal("flush")
 		}

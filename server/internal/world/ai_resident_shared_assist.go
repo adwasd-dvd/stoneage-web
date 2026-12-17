@@ -42,6 +42,7 @@ type residentSharedAssist struct {
 	startedAt         time.Time
 	pausedAt          time.Time
 	closed            bool
+	admissionPause    bool
 	afterSupply       *residentActivityReturn
 	lastResult        assistTaskResult
 }
@@ -391,6 +392,20 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 	if r.sharedAssist == run {
 		r.sharedAssist = nil
 	}
+	if run.admissionPause {
+		// Keep only the saved goal. The next admission must score a new
+		// route and check its budget, never revive the stopped task handle.
+		if l := r.workLedger; l != nil && l.planner.assist == run {
+			l.planner.assist = nil
+		}
+		if r.lastScript == run.id {
+			r.lastScriptUntil = time.Time{}
+		}
+		// The running quest may have been a fallback, not the top bid.
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+		w.recordAIProfile(p, "辅助暂停", run.title+" · 等待居民名额")
+		return
+	}
 	if run.care != 0 {
 		// A care run cut off by leaving was not a visit: no history, no
 		// script-trial delay, and the planner may start it again.
@@ -476,6 +491,10 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		return
 	}
 	before := run.task.result()
+	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && run.id == antelopeID &&
+		before.State == assistTaskRunning && antelopeFirstApproach(e) {
+		run.admissionPause = true
+	}
 	if run.entity != nil {
 		if cp := w.residentSOTGateCheckpoint(run.entity); cp != nil {
 			p.resident.scriptCheckpoint = cp

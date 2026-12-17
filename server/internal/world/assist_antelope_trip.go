@@ -19,17 +19,23 @@ func antelopeReserved(e *entity, id int) bool {
 	}
 	return false
 }
+
+// Before the survey is accepted there is no native event to resume from.
+// Only a previously selected approach with its return ticket is resumable.
+func antelopeFirstApproach(e *entity) bool {
+	if e.aiActor.goal != "辅助 · "+antelopeTitle || e.eventNow(30) || e.eventNow(54) || e.eventDone(30) || e.eventDone(54) || preferredQuestFeather(e, 13065, 13045) < 0 {
+		return false
+	}
+	switch e.floor {
+	case 5000, 5001, 5106, 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
+		return true
+	}
+	return false
+}
+
 func (w *World) residentAntelope(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	active := e.eventNow(30) || e.eventNow(54)
-	// The existing saved assist goal survives an expired intent. Only
-	// rescore a first approach if this actor was pursuing the same task.
-	if e.aiActor.goal == "辅助 · "+antelopeTitle && preferredQuestFeather(e, 13065, 13045) >= 0 {
-		switch e.floor {
-		case 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
-			active = true
-		}
-	}
+	active := e.eventNow(30) || e.eventNow(54) || antelopeFirstApproach(e)
 	if !active && e.floor != 5000 && e.floor != 5001 && e.floor != 5106 || !w.residentIslandQuestReady(e) || !w.hasItem(e, 2548) && !e.eventNow(29) && !e.eventDone(29) && (!w.residentHuntReady(e, 1) || w.residentDownBlocked(e, 373) || w.residentSharedTrainingDanger(e, 373)) {
 		return none, 0
 	}
