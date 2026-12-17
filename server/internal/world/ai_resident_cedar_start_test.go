@@ -650,6 +650,17 @@ func checkJanPoolGuards(t *testing.T, w *World, e *entity) {
 	if wants() {
 		t.Error("no Jan deposit")
 	}
+	one := w.newItem(w.game.Items[13066])
+	stack := w.newItem(w.game.Items[13066])
+	stack.Pile = 2
+	e.char.Pool = poolString([]*Item{stack, one})
+	if wants() {
+		t.Error("would draw entire stack")
+	}
+	e.char.Pool = poolString([]*Item{one, stack})
+	if !wants() {
+		t.Error("single ticket before stack")
+	}
 	e.char.Pool = pool
 	for _, id := range []int{13066, 13046, 2486, 2402} {
 		w.addItem(e.inv, w.newItem(w.game.Items[id]))

@@ -230,9 +230,21 @@ func (w *World) janPoolDraw(e *entity) residentScriptRemedy {
 	default:
 		return none
 	}
-	if janFeather(e) >= 0 || w.poolItemCount(e, activities.ContractItem{ID: 13066}) < 1 || !w.janFeatherValid(13066) ||
+	if janFeather(e) >= 0 || !w.janFeatherValid(13066) ||
 		w.freeBagSlots(e) < 7 || w.residentDiscretionaryGold(e) < 2000+janFare ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: janID}) {
+		return none
+	}
+	// drawItem moves the entire first matching slot. Never take a
+	// stack when the itinerary calls for one outbound ticket.
+	var ticket *Item
+	for _, it := range parsePool(e.char.Pool) {
+		if it != nil && it.ID == 13066 {
+			ticket = it
+			break
+		}
+	}
+	if ticket == nil || ticket.count() != 1 {
 		return none
 	}
 	probe := *e
