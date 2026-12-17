@@ -57,7 +57,27 @@ func nextScriptHelpFacts(t *testing.T, m scriptHelpModel) assistHelpFacts {
 }
 
 func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
+	checkPlayerHelpPreview(t, false)
+}
+
+func TestScriptHelpPlayerPreviewMixedFeatherHistory(t *testing.T) {
+	checkPlayerHelpPreview(t, true)
+}
+
+func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
+	t.Helper()
 	w, client, id, program, now := gapPlayer(t, "private-player")
+	var price int
+	if mixedHistory {
+		w.Do(func() {
+			author, clock, source := ledgerResident(t, w, "on")
+			lesson := publishLedgerFlight(t, w, author, clock, source)
+			addAlternativeFeatherRecords(w, lesson)
+			price = lesson.spec.Price
+			*now = w.now()
+			w.now = func() time.Time { return *now }
+		})
+	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
 	var original *playerAssistTask
 	var m scriptHelpModel
@@ -78,6 +98,10 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 	if facts.Failure != assistReasonMissingItem || facts.Need != 1 || facts.Have != 0 || facts.FillGold <= 0 {
 		t.Fatalf("missing item facts: %+v", facts)
 	}
+	if mixedHistory && (facts.PriorFeatherFlight == "" || facts.FeatherPriceConflict == "" ||
+		facts.FeatherNeedsRecheck == "" || facts.FillGold != price) {
+		t.Fatalf("expected three history categories and the current quote: %+v", facts)
+	}
 	m.reply <- `{"goal":"fill","reply":"private model text"}`
 	waitActorCondition(t, w, func() bool {
 		return original.help.request != nil && original.help.request.choice == "fill"
@@ -90,6 +114,9 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 	}
 	if preview == nil || preview.PreviewID == "" || strings.Contains(preview.Detail, "private") {
 		t.Fatalf("expected server-rendered confirmation: %+v", preview)
+	}
+	if !strings.Contains(preview.Detail, fmt.Sprintf("最多支付 %d 石币", facts.FillGold)) {
+		t.Fatalf("preview missing the quoted limit: %s", preview.Detail)
 	}
 	w.Do(func() {
 		e := w.players[id]
@@ -122,6 +149,9 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 		if e.assistTask != original || original.state != "running" || e.char.Gold != 100000-facts.FillGold ||
 			w.contractItemCount(e, villageFeather) != 1 {
 			t.Fatal("the original script should resume after exactly one purchase")
+		}
+		if got := w.aiActors.scriptHelp.Player; got.Executed != 1 || got.Advanced != 0 {
+			t.Fatalf("purchase should resume without crediting progress: %+v", got)
 		}
 		for range 60 {
 			if e.assistTask == nil {
