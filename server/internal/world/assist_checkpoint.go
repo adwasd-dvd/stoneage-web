@@ -238,6 +238,10 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 			step, stepTitle = activityStepNumber(task.plan, current), current.Task
 		}
 	}
+	if id == playerQuestPrefix+"dark-cave-entry" {
+		// The ticket covers one departure, never another session.
+		resume.Command.ConfirmTicket = false
+	}
 	if id == playerQuestPrefix+marjuPlan {
 		resume.Command.ConfirmGold, resume.Command.GoldLimit = false, 0
 	}
@@ -616,6 +620,9 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			}
 		}
 		command := cp.Assist.Command
+		if command.ID == playerQuestPrefix+"dark-cave-entry" {
+			command.ConfirmTicket = false // also ignore approvals saved by older builds
+		}
 		if command.ID == marjuApproachID || command.ID == playerQuestPrefix+marjuPlan {
 			// Older checkpoints can still carry the original approval.
 			command.ConfirmGold, command.GoldLimit = false, 0

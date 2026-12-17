@@ -270,6 +270,16 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 			gearDue = false
 		}
 	}
+	// Let a ready pair compete for a departure before an optional
+	// gear shop takes the resident off the village map.
+	if gearDue && e.floor == c.villageFloor && e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil {
+		if trip, ok := w.petCaveTravel(e); ok && trip.Target.Action == "feather" {
+			entry, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
+			if _, canBuy := w.residentQuestTravelQuote(e, entry); trip.Blocked == "" || canBuy {
+				gearDue = false
+			}
+		}
+	}
 	// Do not divert a selected flower transfer to the gear shop between
 	// the village entrance and the counter. Energy and clinic care still run.
 	if gearDue && e.floor == fishingVillage && residentSelectedBid(r.intent).Quest == flowerDeparture && w.northFlowerReady(e) && w.residentIslandQuestReady(e) && w.shellFlowerEligibility(e) == "" && (w.hasItem(e, 13061) || w.planFlowerDeparture(e).value > 0) {

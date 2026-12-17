@@ -245,7 +245,6 @@ func (b *petBlessing) stillTravelling(e *entity) bool {
 // The optional leveling campaign normally hunts character guardians first.
 // Leave an eligible pet trip on the shared cave maps to normal scoring.
 func (w *World) residentOnPetCaveTrip(e *entity) bool {
-
 	r := e.aiActor.resident
 	if r.script != nil {
 		return r.script.cavePets != nil
@@ -260,7 +259,9 @@ func (w *World) residentOnPetCaveTrip(e *entity) bool {
 		return true
 	}
 	step, ok := w.petCaveTravel(e)
-	return ok && step.Blocked == ""
+	// Missing fare belongs to this trip. A guardian hunt must not
+	// buy the same ticket without the quest budget and slot checks.
+	return ok && (step.Blocked == "" || step.Lack != nil && step.Lack.Name == fordeFeather)
 }
 
 func (w *World) canReachPetCaveEntrance(e *entity) bool {

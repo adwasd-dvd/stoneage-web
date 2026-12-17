@@ -24,7 +24,9 @@ func TestResidentPetCaveJourney(t *testing.T) {
 	}
 }
 func TestResidentPetCaveFare(t *testing.T) {
-	testResidentPetCave(t, aiTickGap, petCaveStarts["fish"], true)
+	for _, gap := range []time.Duration{aiTickGap, time.Second} {
+		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap, petCaveStarts["fish"], true) })
+	}
 }
 func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, buy bool) {
 	w, _, g := setup(t)
@@ -98,6 +100,9 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 		if buy {
 			e.inv = &inventory{}
 			e.char.Gold = 0
+			if !w.residentOnPetCaveTrip(e) {
+				t.Error("missing fare handed to guardian campaign")
+			}
 			if quote, ok := w.residentQuestTravelQuote(e, entry); ok || quote.goldGap == nil {
 				t.Error("missing budget guard", ok, quote.cost, p.resident.circuit.villageFloor)
 				return
@@ -379,4 +384,80 @@ func testPlayerPetCave(t *testing.T, start petCaveStart) {
 			return
 		}
 	}
+}
+
+func TestPlayerPetCaveTicketReload(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "pet-cave-ticket", fishingVillage, 54, 92)
+	c.Level = 80
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	en := petEnemy(t, g, 2)
+	key := playerQuestPrefix + "dark-cave-entry"
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		e.pets = parsePets("")
+		pet, m := w.petFromEnemy(en), w.petFromEnemy(g.Battle.Enemies[1479])
+		pet.Owner, pet.Level = e.char.ID, 100
+		m.Owner, m.Level = e.char.ID, 79
+		e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = pet, m, 2
+		for _, f := range []int{4, 69, 70, 39, 40, 42, 46} {
+			e.setEventDone(f)
+		}
+		for _, item := range []int{13065, 13065, 13062} {
+			w.addItem(e.inv, w.newItem(g.Items[item]))
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmTicket: true})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.floor != 5000 || w.countItem(e, 13065) != 1 || e.assistTask == nil {
+			t.Error("first flight", e.floor, w.countItem(e, 13065))
+			return
+		}
+		w.pausePlayerAssistTask(e, "pause for return trip")
+		slot, item := w.playerHeldFeather(e, fishingVillage)
+		if item == nil {
+			t.Error("return ticket")
+			return
+		}
+		w.useWarp(e, slot, w.itemDef(item))
+		if e.floor != fishingVillage {
+			t.Error("return failed")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	if !w.Flush(5 * time.Second) {
+		t.Fatal("save")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := &fakeClient{}
+	w.Enter(saved, again)
+	if offer := waitAssistCheckpointOffer(t, w, again); offer == nil || offer.State != "checkpoint" {
+		t.Fatal("missing checkpoint", offer)
+	}
+	w.Do(func() {
+		cp := w.players[id].assistOffer
+		if cp.Assist.Command.ConfirmTicket {
+			t.Error("saved approval")
+		}
+		cp.Assist.Command.ConfirmTicket = true // simulate legacy snapshot
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	w.Do(func() {
+		e := w.players[id]
+		w.tickPlayerAssistTasks()
+		if e.assistTask == nil || e.assistTask.ticketPrompt == "" || e.floor != fishingVillage || w.countItem(e, 13065) != 1 {
+			t.Error("restored ticket authorization", e.floor)
+		}
+	})
 }
