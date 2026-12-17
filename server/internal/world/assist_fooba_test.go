@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/battle"
 	"sa/server/internal/proto"
 )
@@ -69,6 +70,21 @@ func TestFoobaAntidote(t *testing.T) {
 					w.rnd = rand.New(rand.NewPCG(1744, 1))
 					if step, ok := w.nativeActivityStep(e, plan); !ok || step.Blocked == "" {
 						t.Error("spent the return ticket")
+					}
+					if ai {
+						r := e.aiActor.resident
+						home := r.circuit
+						circuit := *home
+						circuit.villageFloor = 3000
+						r.circuit = &circuit
+						if _, ok := w.residentQuestTravelQuote(e, plan); ok || w.stepResidentQuestTravel(e, plan) {
+							t.Error("offered a one-ticket departure")
+						}
+						r.circuit = home
+						flight := &activities.Script{StartFeather: 3300}
+						if _, _, objective := w.residentTransportOpportunity(e, flight, w.residentDecisionState(e)); objective == foobaPlan {
+							t.Error("transport counted ticket twice")
+						}
 					}
 					e.char.Gold = 68000
 					for _, id := range []int{1, 6, 7, 8, 18, 19, 20, 21, 22} {

@@ -68,6 +68,10 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 		if !ok || step.Blocked != "" || w.residentQuestFinished(e, plan) {
 			continue
 		}
+		// The projected arrival still carries the ticket consumed en route.
+		if plan.ID == foobaPlan && step.Phase == "accept" && p.StartFeather == 3300 && w.residentQuestFeatherCount(e, "feather:3300") < 2 {
+			continue
+		}
 		if p.StartFeather == 0 && !w.walkQuestReady(&after, plan, step) {
 			continue
 		}
