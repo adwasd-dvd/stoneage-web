@@ -591,6 +591,28 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 				if !w.revisitableSupply(offer) || !offer.sameGuide(w.ledgerSupplyQuote(b, block, true)) {
 					t.Fatal("same price invalidated a full guide")
 				}
+				for range 2 {
+					w.recordResidentSupplyWitness(extra, post, ResidentBBSResultFail, travel.UnitGold)
+				}
+				warned := w.ledgerSupplyQuote(b, block, true)
+				if post.Failed != 1 || post.Succeeded != residentBBSRing || len(full) != residentBBSRing ||
+					full["extra"] != "" || warned.fact.PriorStep != "" || w.revisitableSupply(warned) ||
+					!strings.Contains(warned.fact.ForumCaution, "数量未减少") {
+					t.Fatal("anonymous non-consumption lost or counted as independent retries")
+				}
+				if w.applyResidentLedgerSupply(b, l, offer, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) ||
+					w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 || q.attempt.bank.supplyTries != 0 {
+					t.Fatal("anonymous non-consumption did not invalidate pending guide")
+				}
+				before++
+				known := &entity{aiActor: &aiActorProfile{key: "0"}}
+				w.recordResidentSupplyWitness(known, post, ResidentBBSResultFail, travel.UnitGold)
+				w.recordResidentSupplyWitness(known, post, ResidentBBSResultGood, travel.UnitGold)
+				if post.Failed != 1 {
+					t.Fatal("known witness correction erased anonymous caution")
+				}
+				// Restore the clean guide for the independent price check.
+				post.Failed, post.Experience.failedFloor = 0, 0
 				w.recordResidentSupplyWitness(extra, post, ResidentBBSResultGood, travel.UnitGold+1)
 				fresh := w.ledgerSupplyQuote(b, block, true)
 				if len(full) != residentBBSRing || full["extra"] != "" || post.Succeeded != residentBBSRing ||

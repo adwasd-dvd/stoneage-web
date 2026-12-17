@@ -30,8 +30,8 @@ type residentSupplyExperienceKey struct {
 }
 
 type residentSupplyExperiencePost struct {
-	// Anonymous totals at load time. Witness identities stay in memory only.
-	loadedGood, loadedFailed int
+	// Anonymous evidence floors. Witness identities stay in memory only.
+	goodFloor, failedFloor   int
 	Key                      residentSupplyExperienceKey `json:"key"`
 	FloorName                string                      `json:"floorName"`
 	ShopFloorName            string                      `json:"shopFloorName"`
@@ -251,7 +251,18 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 		post.Experience.MinCost = min(post.Experience.MinCost, paid)
 		post.Experience.MaxCost = max(post.Experience.MaxCost, paid)
 	}
-	if prior == result || (prior == "" && len(witnesses) >= residentBBSRing) {
+	overflow := prior == "" && len(witnesses) >= residentBBSRing
+	if overflow && result == ResidentBBSResultFail {
+		// We can prove one non-consumption, but cannot distinguish
+		// independent reports from retries without retaining identities.
+		post.Experience.failedFloor = max(post.Experience.failedFloor, 1)
+		if post.Failed == 0 {
+			post.Failed = 1
+			w.saveResidentBBSPost(post)
+		}
+		return
+	}
+	if prior == result || overflow {
 		if wider {
 			w.saveResidentBBSPost(post)
 		}
@@ -268,8 +279,8 @@ func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, re
 	}
 	// Witnesses may overlap across restarts. Keep the previous totals as
 	// floors, but require fresh independent successes before trusting a guide.
-	post.Succeeded = max(post.Experience.loadedGood, good)
-	post.Failed = max(post.Experience.loadedFailed, failed)
+	post.Succeeded = max(post.Experience.goodFloor, good)
+	post.Failed = max(post.Experience.failedFloor, failed)
 	post.Experience.Reliable = good >= 2 && post.Failed < 2
 	w.saveResidentBBSPost(post)
 }
