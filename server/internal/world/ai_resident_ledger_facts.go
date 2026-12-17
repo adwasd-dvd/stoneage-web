@@ -51,13 +51,14 @@ type ledgerQuestOverrun struct {
 }
 
 type residentSupplyResumeFact struct {
-	Overrun   *ledgerQuestOverrun `json:"questMayMissCheckout,omitempty"`
-	Program   string              `json:"scriptID"`
-	Step      int                 `json:"interruptedUseItemStep"`
-	Floor     int                 `json:"interruptionMap"`
-	Seconds   int                 `json:"checkoutSecondsLeft"`
-	Remaining int                 `json:"discretionaryGoldAfterPurchase"`
-	Unchanged int                 `json:"forumUsesWithoutConsumption,omitempty"`
+	DeferredQuestSeconds int                 `json:"deferredQuestEstimateSeconds,omitempty"`
+	Overrun              *ledgerQuestOverrun `json:"questMayMissCheckout,omitempty"`
+	Program              string              `json:"scriptID"`
+	Step                 int                 `json:"interruptedUseItemStep"`
+	Floor                int                 `json:"interruptionMap"`
+	Seconds              int                 `json:"checkoutSecondsLeft"`
+	Remaining            int                 `json:"discretionaryGoldAfterPurchase"`
+	Unchanged            int                 `json:"forumUsesWithoutConsumption,omitempty"`
 }
 
 // Only compare a quest that survived ranking and is actually offered.
@@ -71,6 +72,32 @@ func (facts *residentLedgerPlanningFacts) compareQuestWindow(bid residentBid) {
 			r.Overrun = &ledgerQuestOverrun{Option: residentLedgerBid(bid).option(), Seconds: bid.questSeconds}
 		}
 	}
+}
+
+// A first peer report cannot authorize automatic checkout after a detour.
+// When the only alternative would likely outlast this local ticket offer,
+// ask about the interruption first. Keep still hands control to native rules.
+func (w *World) focusLedgerFlight(q *residentLedgerPlanRequest, input *actorObservation) {
+	facts := input.LedgerPlanFacts
+	if !q.blocked || len(q.options) != 3 || len(q.supply) != 1 || len(facts.Supply) != 1 || q.training != nil {
+		return
+	}
+	s := facts.Supply[0]
+	r := s.Resume
+	if r == nil || r.Overrun == nil || r.Seconds <= 0 || q.options[1] != s.Option || q.options[2] != r.Overrun.Option {
+		return
+	}
+	offer, ok := q.supply[s.Option]
+	if !ok || offer.run == nil || offer.attempt == nil || offer.attempt.source != "shared" ||
+		s.PriorStep == "" || s.PersonalStep != "" || s.ForumCaution != "" || s.ForumFareWarning != "" ||
+		s.FeatherPriceConflict != "" || s.FeatherNeedsRecheck != "" || w.revisitableSupply(offer) ||
+		!offer.localFlight(q.floor) || s.Count != 1 || s.Use != "ITEM_useWarp" || s.Gold <= 0 {
+		return
+	}
+	r.DeferredQuestSeconds = r.Overrun.Seconds
+	r.Overrun = nil
+	input.ScoredOptions = nil
+	q.options = q.options[:2:2]
 }
 
 func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable int) residentSupplyOption {

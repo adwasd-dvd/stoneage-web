@@ -1153,12 +1153,10 @@ func TestResidentSharedFlightModelChoice(t *testing.T) {
 			t.Fatal("missing flight offer in model request")
 		}
 		f := input.LedgerPlanFacts.Supply[0]
-		if f.Resume == nil || f.Resume.Overrun == nil || f.Resume.Overrun.Seconds <= f.Resume.Seconds || !slices.Contains(input.Options, f.Resume.Overrun.Option) || !strings.HasPrefix(f.Resume.Overrun.Option, "action/quest/") {
-			t.Fatalf("missing estimated overrun for competing quest: %+v, options=%v", f.Resume, input.Options)
+		if f.Resume == nil || f.Resume.Overrun != nil || f.Resume.DeferredQuestSeconds <= f.Resume.Seconds {
+			t.Fatalf("missing deferred quest estimate: %+v, options=%v", f.Resume, input.Options)
 		}
-		t.Logf("flight options=%v scored=%t gaps=%d prior=%q resume=%+v", input.Options, input.ScoredOptions != nil, len(input.LedgerPlanGaps), f.PriorStep, f.Resume)
-		if len(input.Options) <= 2 || input.Options[0] != "keep" || !slices.Contains(input.Options, f.Option) ||
-			input.ScoredOptions == nil || len(input.LedgerPlanGaps) == 0 ||
+		if !slices.Equal(input.Options, []string{"keep", f.Option}) || input.ScoredOptions != nil || len(input.LedgerPlanGaps) == 0 ||
 			f.Resume == nil || f.Resume.Program != "ledger-share-test" || f.Resume.Step != 3 ||
 			!strings.Contains(f.PriorStep, "待独立复验") || f.ForumCaution != "" ||
 			f.TravelQuote.Destination != 5000 || f.TravelQuote.UnitGold != f.Gold || f.Count != 1 {
@@ -1348,4 +1346,60 @@ func TestResidentLedgerQuestWindow(t *testing.T) {
 	if got == nil || got.Option != "action/quest/timed/" || got.Seconds != 60 || facts.Supply[1].Resume.Overrun != nil || facts.Supply[2].Resume.Overrun != nil {
 		t.Fatal("estimate not scoped to the matching window")
 	}
+}
+
+func TestResidentLedgerFlightFocus(t *testing.T) {
+	withSharedFlightGuide(t, 50, 5000, false, func(w *World, _, b *entity, now *time.Time, program *activities.Script) {
+		runResidentLedgerFlightPlan(t, w, b, now, program, 5000, true, false, "", nil, func(offer residentLedgerSupplyQuote) {
+			l := b.aiActor.resident.workLedger
+			post := w.aiActors.bbs.posts[0]
+			for _, mode := range []string{"review", "short", "other-shop", "price", "reliable", "extra", "other-gap", "no-window", "no-trial", "focused"} {
+				f := offer.modelOption(l.block(offer.fact.Work), w.residentDiscretionaryGold(b))
+				q := residentLedgerPlanRequest{blocked: true, floor: b.floor, options: []string{"keep", f.Option, "action/quest/adult-rite/"}}
+				facts := &residentLedgerPlanningFacts{Supply: []residentSupplyOption{f}}
+				input := actorObservation{LedgerPlanFacts: facts, ScoredOptions: new([13]residentBid)}
+				bid := residentBid{Goal: "quest", Quest: "adult-rite", questSeconds: 686}
+				testOffer := offer
+				switch mode {
+				case "review":
+					q.blocked = false
+				case "short":
+					bid.questSeconds = 10
+				case "other-shop":
+					q.floor++
+				case "price":
+					facts.Supply[0].ForumFareWarning = "异价"
+				case "reliable":
+					post.Experience.Reliable = true
+				case "extra":
+					q.options = append(q.options, "wish/test")
+				case "other-gap":
+					facts.Supply = append(facts.Supply, residentSupplyOption{})
+				case "no-window":
+					f.Resume.Seconds = 0
+				case "no-trial":
+					testOffer.attempt = nil
+				}
+				q.supply = map[string]residentLedgerSupplyQuote{f.Option: testOffer}
+				facts.compareQuestWindow(bid)
+				w.focusLedgerFlight(&q, &input)
+				post.Experience.Reliable = false
+				if mode != "focused" {
+					if len(q.options) < 3 || input.ScoredOptions == nil || f.Resume.DeferredQuestSeconds != 0 {
+						t.Errorf("suppressed alternative: %s", mode)
+					}
+					continue
+				}
+				if len(q.options) != 2 || f.Resume.DeferredQuestSeconds != 686 {
+					t.Fatal("missing focused decision")
+				}
+				gold := b.char.Gold
+				for _, q.reply = range []string{"keep", "action/quest/adult-rite/"} {
+					if w.applyResidentLedgerPlan(b, l, &q) || b.char.Gold != gold || b.aiActor.resident.sharedAssist != nil || offer.attempt.bank.supply != nil {
+						t.Fatal("decline or unavailable action started payment")
+					}
+				}
+			}
+		})
+	})
 }
