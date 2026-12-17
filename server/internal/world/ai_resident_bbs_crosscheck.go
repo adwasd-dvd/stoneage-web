@@ -41,10 +41,13 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 	}
 	posts := w.aiActors.bbs.posts
 	for i := len(posts) - 1; i >= 0; i-- {
-		p := posts[i]
+		p := w.aiActors.bbs.trainingReport(i, now)
+		if p == nil {
+			continue
+		}
 		x := p.Training
-		if p.Board != residentBBSBoardTrain || x == nil || x.Floor != t.floor || x.Area != t.area || x.Party != t.party || x.Pace != t.pace ||
-			x.BaseXPPerMinute <= 0 || t.levelMin < x.LevelMin-2 || t.levelMax > x.LevelMax+2 || p.Created >= t.first.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh {
+		if x.Floor != t.floor || x.Area != t.area || x.Party != t.party || x.Pace != t.pace ||
+			t.levelMin < x.LevelMin-2 || t.levelMax > x.LevelMax+2 || p.Created >= t.first.Unix() {
 			continue
 		}
 		if p.Author == actor.key || p.Readers[actor.key] != "" || p.CrossChecks[actor.key] != "" || len(p.CrossChecks) >= residentBBSRing {
@@ -72,7 +75,7 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *activities.NativeRoute) {
 	dest := route.Destination
 	post, ok := w.residentBBSTrainingIntel(e, dest.Floor, dest.Encounter)
-	if !ok || post.Board != residentBBSBoardTrain || post.Training.Pace <= 0 || post.Training.Pace != w.residentIdleSpeed(w.now()) || post.Created > w.now().Unix() {
+	if !ok {
 		return
 	}
 	var close, lower, higher int
