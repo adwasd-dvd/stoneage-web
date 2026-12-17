@@ -4225,3 +4225,16 @@ test("Haru's first assignment selects only the eligible north island catch", () 
     assert.equal(result.target, 17);
   }
 });
+
+test("Haru hunt can keep the Katan feather without accepting a flight", t => {
+  const { assist } = harness();
+  const sent = [], answers = [false, false, false, true, true];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  withConfirm(t, () => answers.shift());
+  assist.serverTask = { id: "capture:74", state: "paused", ticket: "卡坦羽毛", routeHash: "one" };
+  assist.toggleTaskPause();
+  assert.equal(sent.length, 0);
+  assist.toggleTaskPause();
+  assist.toggleTaskPause();
+  assert.deepEqual(sent, [{ action: "doctor-walk", routeHash: "one" }, { action: "resume", confirmTicket: true, routeHash: "one" }]);
+});

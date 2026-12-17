@@ -736,7 +736,7 @@ function classicWalkLabel(id) {
 const taskGroups = [
   ...sotLines,
   { title: "恐龙博士①", aliases: "哈鲁 鲁尼帖斯 卡坦 愿藏 北岛", parts: ["capture:74"],
-    hint: "渔村出发，持卡坦单人羽毛会询问飞行，否则步行至愿藏桥，手动挑战后继续。也可在卡坦启动。只捕获 15–16 级鲁尼帖斯。回渔村搜哈鲁带路，交付前核对宠物栏位和等级。" },
+    hint: "渔村出发，持卡坦单人羽毛可选飞行或步行，无票步行至愿藏桥，手动挑战后继续。也可在卡坦启动。只捕获 15–16 级鲁尼帖斯。回渔村搜哈鲁带路，交付前核对宠物栏位和等级。" },
   { title: "恐龙博士②", aliases: "哈鲁 鲁尼帖斯 贝鲁卡 布克布克 乌鲁力 阿布洞窟", ordered: true,
     approach: ["s2-97af12c2955a"], parts: ["capture:191"],
     hint: "完成鲁尼帖斯委托后，从渔村带路到哈鲁，手动接第二项。留一格宠物栏，到乌鲁力村启动抓宠，捕获 1 级贝鲁卡后停止。回渔村，带它出战，在阿布洞窟一、五、六层分段练到 20、25、30 级。再从渔村带路回哈鲁。交宠前核对栏位、名字和等级，选错就取消。确认交付后获得布克布克。" },
@@ -2364,7 +2364,15 @@ export class FieldAssist {
         if (!prompt || !confirm(prompt)) return;
         command.confirmRebirth = prompt;
       }
-      if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
+      if (ticket && this.serverTask.id === "capture:74") {
+        if (!routeHash) return;
+        if (confirm(`使用「${ticket}」飞到卡坦村？取消后可以选择步行。`)) {
+          command.confirmTicket = true;
+        } else if (confirm("保留羽毛，从渔村步行到愿藏桥？需要手动挑战守卫。取消则保持暂停。")) {
+          command.action = "doctor-walk";
+        } else return;
+        command.routeHash = routeHash;
+      } else if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
         command.confirmTicket = true;
         if (routeHash) command.routeHash = routeHash;
       }

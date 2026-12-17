@@ -640,7 +640,11 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 				w.sysMsg(e, "大魔王使出定身法，定定定定定定把你定在战斗里。", colorYellow)
 				c.Kind = battle.Guard
 			}
-		case battle.Attack, battle.Guard, battle.None, battle.Capture:
+		case battle.Attack, battle.Guard, battle.None:
+		case battle.Capture:
+			if task := e.assistTask; task != nil && task.state == "running" && task.capture != nil && task.capture.spot == doctorKatanSpot && doctorKatanSpot.matchesBattle(e.fight) {
+				w.lockDoctorCapture(e, &c, 46)
+			}
 
 		case battle.Profession:
 			c = w.prepareProfessionCommand(e, item, target)

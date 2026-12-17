@@ -36,9 +36,18 @@ type doctorApproach struct {
 
 func (w *World) doctorHuntEntry(e *entity) proto.AssistScript {
 	a := proto.AssistScript{ID: doctorKatanSpot.assistID(), Title: doctorHuntTitle, Native: true, Category: "抓宠", Folder: "版本任务 › 1.82", Purpose: "从渔村步行过愿藏桥，或用一张卡坦单人羽毛。抓到符合哈鲁委托的鲁尼帖斯即停，交宠由你决定。",
-		Steps: []string{"留一个宠物空位，解除避敌。备有卡坦单人羽毛会先询问是否飞行，也可在卡坦村启动。", "步行到桥前需手动挑战愿藏。到北岛（475,178）只抓 15 或 16 级，建议带会手下留情的战宠。", "回渔村搜索哈鲁，带一格空背包。交付会收走第一只合格宠物，请核对栏位，选错就取消。"}}
+		Steps: []string{"留一个宠物空位，解除避敌。可飞时持卡坦单人羽毛可选飞行或步行，也可在卡坦村启动。", "步行到桥前需手动挑战愿藏。到北岛（475,178）只抓 15 或 16 级，建议带会手下留情的战宠。", "回渔村搜索哈鲁，带一格空背包。交付会收走第一只合格宠物，请核对栏位，选错就取消。"}}
 	_, a.Reason = w.playerCaptureCheck(e, doctorKatanSpot, false)
 	return a
+}
+
+func (w *World) doctorMarinaExit() bool {
+	warp, ok := w.game.WarpAt(2000, 74, 34)
+	return ok && warp.Free == "" && warp.ToFloor == 100 && warp.ToX == 79 && warp.ToY == 615
+}
+
+func (w *World) doctorFlightReady(e *entity) bool {
+	return e.floor == 2000 && w.doctorKatanTicket(e) >= 0 && !w.questFeatherWouldDiscardItems(e) && !residentHasFreight(e) && w.doctorKatanOpen(e)
 }
 
 func (w *World) doctorHuntBlock(e *entity) string {
@@ -50,14 +59,7 @@ func (w *World) doctorHuntBlock(e *entity) string {
 	}
 	switch e.floor {
 	case 2000:
-		if w.hasItem(e, 13070) {
-			if w.doctorKatanTicket(e) < 0 || w.questFeatherWouldDiscardItems(e) || residentHasFreight(e) {
-				return "请检查卡坦单人羽毛和限制飞行的物品"
-			}
-			if !w.doctorKatanOpen(e) {
-				return "卡坦村出口或抓宠点不可用"
-			}
-		} else if warp, ok := w.game.WarpAt(2000, 74, 34); !ok || warp.Free != "" || warp.ToFloor != 100 || warp.ToX != 79 || warp.ToY != 615 {
+		if !w.doctorFlightReady(e) && !w.doctorMarinaExit() {
 			return "渔村北门不可用"
 		}
 	case 1400:
@@ -78,7 +80,7 @@ func (w *World) doctorHuntBlock(e *entity) string {
 }
 
 func (w *World) newDoctorApproach(e *entity) *doctorApproach {
-	a := &doctorApproach{flight: e.floor == 2000 && w.doctorKatanTicket(e) >= 0, exit: e.floor}
+	a := &doctorApproach{flight: w.doctorFlightReady(e), exit: e.floor}
 	if e.floor == 1400 || a.flight {
 		a.road = doctorKatanRoad
 	} else if e.floor == 2000 {
@@ -101,7 +103,7 @@ func (w *World) stepDoctorApproach(e *entity, t *playerAssistTask) bool {
 	a := t.capture.approach
 	if a.flight {
 		slot := w.doctorKatanTicket(e)
-		if e.floor != 2000 || slot < 0 {
+		if !w.doctorFlightReady(e) || slot < 0 {
 			w.pausePlayerAssistTask(e, "出发地或卡坦羽毛已变化，请重新启动")
 			return true
 		}
@@ -125,6 +127,10 @@ func (w *World) stepDoctorApproach(e *entity, t *playerAssistTask) bool {
 		}
 		at := activities.Point{71, 116}
 		if e.floor == 2000 {
+			if !w.doctorMarinaExit() {
+				w.pausePlayerAssistTask(e, "渔村北门不可用")
+				return true
+			}
 			at = activities.Point{74, 34}
 		}
 		r := activities.Route{Floor: e.floor, At: at, To: 100, Action: "walk"}

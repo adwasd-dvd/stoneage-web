@@ -280,6 +280,13 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
 			}
+		case "doctor-walk":
+			if task != nil && task.state == "paused" && task.capture != nil && task.capture.approach != nil && task.capture.approach.flight && e.floor == 2000 &&
+				task.ticketPrompt != "" && task.ticketPrompt == command.RouteHash && !command.ConfirmTicket {
+				task.capture.approach = &doctorApproach{exit: 2000, road: doctorMarinaRoad}
+				task.confirmTravelTicket = false
+				w.resumePlayerAssistTask(e, task, "保留羽毛，改从渔村步行到愿藏桥")
+			}
 		case "sig-flag-start", "sig-flag-stop":
 			w.controlSigHunt(e, task, command.Action == "sig-flag-start")
 		case "fill":

@@ -13,7 +13,7 @@ import (
 )
 
 func TestDoctorTrail(t *testing.T) {
-	for _, mode := range []string{"walk", "flight"} {
+	for _, mode := range []string{"walk", "flight", "keep"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			c := newChar(t, db, "north", 2000, 65, 58)
@@ -44,8 +44,19 @@ func TestDoctorTrail(t *testing.T) {
 				e.setEventNow(15)
 				w.addItem(e.inv, w.newItem(w.game.Items[13062]))
 				w.itemsChanged(e)
-				if mode == "flight" {
+				if mode != "walk" {
 					w.addItem(e.inv, w.newItem(w.game.Items[13070]))
+				}
+				if mode == "keep" {
+					slot := w.addItem(e.inv, w.newItem(w.game.Items[2609]))
+					if slot < 0 {
+						t.Error("no slot")
+						return
+					}
+					if w.newDoctorApproach(e).flight || w.doctorHuntBlock(e) != "" {
+						t.Error("unsafe flight or lost walking choice")
+					}
+					e.inv[slot] = nil
 				}
 				entry := w.doctorHuntEntry(e)
 				if entry.Reason != "" || entry.ID != "capture:74" {
@@ -58,7 +69,7 @@ func TestDoctorTrail(t *testing.T) {
 					t.Error(r)
 					return
 				}
-				if mode == "flight" {
+				if mode != "walk" {
 					now = now.Add(time.Second)
 					w.tickPlayerAssistTasks()
 					key = task.ticketPrompt
@@ -70,14 +81,24 @@ func TestDoctorTrail(t *testing.T) {
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("start")
 			}
-			if mode == "flight" {
+			if mode != "walk" {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: "stale"})
 				w.Do(func() {
 					if task.state != "paused" {
 						t.Error("stale consent")
 					}
 				})
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: key})
+				if mode == "keep" {
+					w.AssistTaskControl(id, proto.AssistTaskControl{Action: "doctor-walk", RouteHash: "stale"})
+					w.Do(func() {
+						if task.state != "paused" {
+							t.Error("stale walk")
+						}
+					})
+					w.AssistTaskControl(id, proto.AssistTaskControl{Action: "doctor-walk", RouteHash: key})
+				} else {
+					w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: key})
+				}
 			}
 			w.Do(func() {
 				e := w.players[id]
@@ -109,7 +130,7 @@ func TestDoctorTrail(t *testing.T) {
 					}
 					w.tickPlayerAssistTasks()
 				}
-				if task.capture.startedAt.IsZero() || e.floor != 100 || e.x != 475 || e.y != 178 || w.hasItem(e, 13070) || challenge != (mode == "walk") {
+				if task.capture.startedAt.IsZero() || e.floor != 100 || e.x != 475 || e.y != 178 || w.hasItem(e, 13070) != (mode == "keep") || challenge != (mode != "flight") {
 					t.Error("arrival", e.floor, e.x, e.y, task.state, task.detail, challenge, task.capture.approach.next, e.fight != nil, e.char.HP, e.pets.Battle)
 					return
 				}
@@ -156,6 +177,15 @@ func TestDoctorTrail(t *testing.T) {
 					t.Error("unexpected group", yes, no)
 					return
 				}
+				for _, foe := range e.fight.b.F {
+					if foe.Alive() && foe.Enemy() && foe.Level < 15 {
+						cmd := battle.Command{Kind: battle.Capture, Target: foe.Slot}
+						w.lockDoctorCapture(e, &cmd, 46)
+						if cmd.Kind == battle.Capture {
+							t.Error("underlevel capture")
+						}
+					}
+				}
 				for range 160 {
 					ft := e.fight
 					if ft == nil {
@@ -173,6 +203,11 @@ func TestDoctorTrail(t *testing.T) {
 									ft.petCmd = &battle.Command{Kind: battle.Attack, Skill: mercy, Target: foe.Slot}
 								} else {
 									ft.cmd = &battle.Command{Kind: battle.Capture, Target: foe.Slot}
+									w.lockDoctorCapture(e, ft.cmd, 46)
+									if ft.cmd.CaptureOnly != foe {
+										t.Error("missing slot protection")
+										return
+									}
 								}
 								break
 							}

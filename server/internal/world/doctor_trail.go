@@ -2,6 +2,7 @@ package world
 
 import (
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 )
 
@@ -54,3 +55,17 @@ var doctorKatanTrail = func() []aiWaypoint {
 	}
 	return trail
 }()
+
+// An ordinary capture can retarget when the selected enemy leaves the
+// field. A directed hunt must never spend the last pet slot that way.
+func (w *World) lockDoctorCapture(e *entity, cmd *battle.Command, area int) {
+	ft := e.fight
+	if ft.room.practiceArea != nil && ft.room.practiceArea.Index == area && cmd.Target >= 0 && cmd.Target < len(ft.b.F) {
+		f := ft.b.F[cmd.Target]
+		if f.Alive() && f.Enemy() && f.Seed != nil && f.Seed.TempNo == 74 && f.Level >= 15 && (area != 46 || f.Level <= 16) && w.offerCapture(e, ft.b.F[ft.slot], f) {
+			cmd.CaptureOnly = f
+			return
+		}
+	}
+	*cmd = battle.Command{Kind: battle.Guard, Target: -1}
+}
