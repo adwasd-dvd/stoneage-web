@@ -521,6 +521,10 @@ func TestDreamTripOccupiedGuard(t *testing.T) {
 						t.Error("shared start")
 						return
 					}
+					if err := w.EnableResidentWorkLedger("on"); err != nil {
+						t.Error(err)
+						return
+					}
 					w.EnableResidentLedgerModel()
 					w.observeResidentWorkLedger(e)
 					r := e.aiActor.resident
