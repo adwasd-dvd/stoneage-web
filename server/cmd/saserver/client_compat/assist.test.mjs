@@ -3513,7 +3513,7 @@ test("Goaya reply offers independent destinations and counts both Jan flights", 
   const ranch = { id: "quest:ranch-blue", native: true };
   const links = relatedScriptChoices("quest:goaya-mail", [trip, ranch]);
   assert.deepEqual(links.map(link => link.target), [trip.id, ranch.id]);
-  assert.match(links[1].label, /自行前往/);
+  assert.match(links[1].label, /交回信后.*羽毛.*步行/);
   const { assist } = harness();
   const sent = [];
   assist.host.controlTask = cmd => sent.push(cmd);
@@ -4332,4 +4332,19 @@ test("Haru hunt can keep the Katan feather without accepting a flight", t => {
   assist.toggleTaskPause();
   assist.toggleTaskPause();
   assert.deepEqual(sent, [{ action: "doctor-walk", routeHash: "one" }, { action: "resume", confirmTicket: true, routeHash: "one" }]);
+});
+
+test("ranch flight requires separate ticket consent", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  const answers = [true, false, true, true];
+  withConfirm(t, () => answers.shift());
+  const ranch = { id: "quest:ranch-blue", native: true, materialIDs: [2589, 13064], materials: ["调查证明书", "单人羽毛"], ticket: "前往卡鲁它那村的单人羽毛 1 根" };
+  assist.startNative(ranch);
+  assert.equal(sent.length, 0);
+  assist.startNative(ranch);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].confirmTicket, true);
+  assert.deepEqual(sent[0].confirmItems, ranch.materialIDs);
 });
