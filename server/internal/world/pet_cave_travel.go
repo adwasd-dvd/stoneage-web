@@ -1,6 +1,10 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"strings"
+
+	"sa/server/internal/activities"
+)
 
 const residentDarkApproachMinutes = 45
 
@@ -34,7 +38,7 @@ func (w *World) petCaveDepartureHint(e *entity) string {
 		return "请先单独到吉鲁岛西侧，靠近守卫（103,228）再核对入洞路线。"
 	}
 	if step.Blocked != "" {
-		return step.Blocked
+		return strings.TrimRight(step.Blocked, "。") + "。"
 	}
 	if step.Target.Action == "feather" {
 		return "选「漆黑洞窟入洞」，确认消耗 1 张福尔德村羽毛，再步行到吉鲁岛西侧。"

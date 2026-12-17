@@ -35,6 +35,9 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 	w.Do(func() {
 		w.Rules.EncounterRate = 0
 		p := w.aiActors.profiles[aiCompanionProfiles]
+		for _, other := range w.aiActors.profiles {
+			other.suspended = true
+		}
 		p.suspended = false
 		if gap == time.Second {
 			p.key = "ai-player:v1:1:reef"
@@ -239,9 +242,6 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 			e.stepTokens = StepBurst
 			now = now.Add(gap)
 			w.stepAIActors(now, true, false, false)
-			if buy && i < 90 {
-				t.Log("bid", i, p.goal, e.pets.Battle, w.pendingCavePair(e), residentSelectedBid(p.resident.intent).Quest, p.resident.intent.Until.Sub(now), e.char.Gold)
-			}
 			if e.floor != start.floor && e.floor != 300 && e.floor != 5000 && e.floor != 5100 && (e.floor < 30201 || e.floor > 32021) {
 				break
 			}
