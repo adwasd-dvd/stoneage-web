@@ -184,6 +184,20 @@ function scriptHelpCards(lines) {
     return rows.length ? label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
       sum(rows, requests) + "，越过原步 " + sum(rows, advances) + "。" : "";
   }
+  function returnDetails(rows, key) {
+    // A timeout cannot be a validated choice. Handback can follow execution,
+    // but advancing the original step clears the outstanding request.
+    function describeCount(field, excluded, label, verb) {
+      const reports = rows.filter(r => count(r[field]) && r[field] <= r.requested - r[excluded]);
+      if (!reports.some(r => r.requested)) return "";
+      return label + "（" + reports.length + "/" + lines.length + " 线）请求 " +
+        sum(reports, "requested") + "，" + verb + " " + sum(reports, field) + "。";
+    }
+    const timeout = describeCount("timeout", "valid", "诊断超时", "超时");
+    if (key !== "resident") return timeout;
+    const handback = describeCount("handback", "advanced", "交回台账", "交回");
+    return timeout + handback + (timeout && handback ? "超时与交回可能重叠。" : "");
+  }
   function guideDetails(rows) {
     // These five counters arrived together with omitempty. Without at least
     // one of them, an older report is indistinguishable from all zeros.
@@ -291,7 +305,7 @@ function scriptHelpCards(lines) {
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
-      "。仅预览不计执行。" + knowledge + guideDetails(rows) + choiceDetails(key));
+      "。仅预览不计执行。" + returnDetails(rows, key) + knowledge + guideDetails(rows) + choiceDetails(key));
   });
 }
 

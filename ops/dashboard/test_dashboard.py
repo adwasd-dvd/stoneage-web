@@ -54,7 +54,15 @@ const history = (row, advanced) => ({...row, with_feather_proof:1,
   ...(advanced ? {advanced_with_feather_proof:advanced} : {}),
   guide:{...row.guide, exchange_requested:1, exchange_advanced:advanced}});
 const interpreter = {activity:diagnosis, npc:diagnosis, path_without_retry:diagnosis, path_with_retry:offered};
+const timeout = {...idle, requested:1, timeout:1, handback:1};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(timeout, timeout),
+    line({...preview, timeout:0}, {...preview, handback:1}),
+    line(done, {...done, timeout:1, handback:1}),
+    line({...idle, timeout:null}, {...idle, timeout:false, handback:-1}),
+    line(idle, {...idle, timeout:0, handback:0}),
+  ]),
   scriptHelpCards([
     line(done, {...done, requested:9, valid:9, advanced:0},
       {interpreter_choices:interpreter, resident_paths:{without_retry:diagnosis}}),
@@ -103,8 +111,14 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+        (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("诊断超时（2/5 线）请求 2，超时 1", human_timeout)
+        self.assertIn("诊断超时（2/5 线）请求 1，超时 1", returned)
+        self.assertNotIn("交回台账", human_timeout)
+        self.assertIn("交回台账（3/5 线）请求 2，交回 2", returned)
+        self.assertIn("超时与交回可能重叠", returned)
+        self.assertNotIn("诊断超时", idle + missing + player + resident)
         self.assertNotIn("解释器", player_card)
         for label in ("解释器活动", "解释器路径未提供重试", "共享辅助路径未提供重试"):
             self.assertIn(label + "（1/7 线）请求 2，复核后维持 1、检查 1。", interpreter)
