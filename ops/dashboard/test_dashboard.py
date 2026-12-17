@@ -672,6 +672,31 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((post["adopted"], post["adoptions"]), (0, []))
         self.assertEqual(post["results"], {"good": 0, "poor": 0, "fail": 0})
 
+    def test_resident_forum_reads_supply_event_fields_without_exposing_stall_data(self):
+        event = dict(Kind="supplies", Until=200, FloorName="渔村",
+                     items=[dict(name="private-item", price=12345)])
+        rows = [
+            dict(event, AidClosed=True),
+            dict(event, Aid="funded"),
+            dict(event, kind="stall"),
+            dict(event, Aid="joined", aid="funded"),
+            dict(event, aidClosed=False, AidClosed=True),
+        ]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (f"bbs:post:1:help:{i}", json.dumps(dict(id=i, board="help", event=row,
+                        adoptions=[dict(readerName="private-reader")])))
+                    for i, row in enumerate(rows, 1)])
+            forum = dashboard.resident_forum(path, now=130)
+        self.assertNotIn("private-", json.dumps(forum))
+        self.assertNotIn("12345", json.dumps(forum))
+        posts = next(b["posts"] for b in forum["boards"] if b["id"] == "help")
+        self.assertEqual({p["id"]: p["aidStatus"] for p in posts}, {1: "求助已结束", 2: "已收到支援"})
+        self.assertTrue(all("渔村" in p["title"] for p in posts))
+
     def test_resident_forum_experience_requires_valid_conditions(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
                    floor=100, shopFloor=100, item=42)
