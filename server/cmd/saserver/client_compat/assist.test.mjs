@@ -4770,3 +4770,16 @@ test("same-map NPC exchanges refresh the visible quest once without starting an 
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(requests, 2);
 });
+
+test("MM journey offers only the live native step, including stops without a runnable route", () => {
+  const rows = [{id:"mm-journey-kel-practice", native:true}, {id:"old", native:true}, {id:"local"}];
+  const pick = script => taskChoices(rows, [{group:"marefia", script, hint:"核对上限"}]).find(g => g.handoff === "marefia");
+  assert.deepEqual([...pick(rows[0].id).choices.keys()], [rows[0].id]);
+  assert.equal(pick("old").target, "old");
+  assert.match(pick("local").hint, /缺少建议路线/);
+  for (const id of ["", undefined, "local", "missing"]) {
+    assert.equal(pick(id).choices.size, 0);
+    assert.equal(pick(id).target, "");
+  }
+  assert.ok(!taskChoices(rows).some(g => g.handoff === "marefia"));
+});

@@ -1034,6 +1034,14 @@ export function taskChoices(catalog, handoffs = []) {
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
     return [{ ...group, label, choices, target, suggested, hint }];
   });
+  const journey = handoffs.find(h => h.group === "marefia");
+  if (journey) {
+    const title = "MM · 按进度继续";
+    const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
+    const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
+    fixed.push({ title, label: title, handoff: "marefia", target, hint,
+      choices: new Map(target ? [[target, "下一步"]] : []) });
+  }
   fixed.push(...northIslandChoices(catalog));
   // A source folder contains alternatives, never an automatic chain.
   const folders = new Map();
@@ -1520,6 +1528,11 @@ export class FieldAssist {
       try {
         if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
+        if (this.page === "script" && this.taskOptions.some(g => g.title === this.taskPicker.value && g.handoff === "marefia")) {
+          if (chosen?.native) this.checkTarget(chosen);
+          else this.host.requestCatalog?.();
+          return;
+        }
         if (this.page === "script" && chosen?.native) {
           this.submitNative(chosen);
           return;
@@ -2315,6 +2328,7 @@ export class FieldAssist {
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
+    if (group?.handoff === "marefia") this.catalogID = entries[0]?.id || null;
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
     const pending = this.checkingTarget || this.preparingRoute;
@@ -3128,12 +3142,12 @@ export class FieldAssist {
   // quest, bag and pet updates and keep the normal confirmation flow intact.
   questProgressChanged(message) {
     const visible = () => this.page === "script" && !this.panel.hidden &&
-      this.taskOptions.some(g => g.title === this.taskPicker.value && ["shinzo", "sky", "seal"].includes(g.handoff));
+      this.taskOptions.some(g => g.title === this.taskPicker.value && ["shinzo", "sky", "seal", "marefia"].includes(g.handoff));
     if (!visible()) { this.progressPets = this.progressItems = null; return; }
     if (message?.t === "Pets" || message?.t === "Inventory") {
       const key = message.t === "Pets" ? "progressPets" : "progressItems";
       const stamp = message.t === "Pets"
-        ? (message.pets ?? []).map(p => [p.slot, p.sprite].join("/")).join(",")
+        ? (message.pets ?? []).map(p => [p.slot, p.sprite, p.level, p.state, p.guard, p.hp > 0].join("/")).join(",")
         : (message.items ?? []).map(i => [i.slot, i.id, i.pile].join("/")).join(",");
       if (this[key] === stamp) return;
       this[key] = stamp;

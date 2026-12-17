@@ -1,0 +1,118 @@
+package world
+
+import (
+	"fmt"
+
+	"sa/server/internal/activities"
+)
+
+const mmKelPractice = "mm-journey-kel-practice"
+
+func (w *World) withMarefiaJourney(programs []*activities.Script) []*activities.Script {
+	n := len(programs)
+	w.classicWalkBuilder(&programs, "MM · ", "柯尔克解限后从村内进入坑道第三层，抵达练宠点停止")(mmKelPractice, "20–24 级 · 柯尔克到坑道练宠点", 1200, []classicWalkPoint{
+		{48, 37, 0}, {kelPracticeExit.x, kelPracticeExit.y, kelPracticeExit.exitFloor}, {kelPracticeAnchor.x, kelPracticeAnchor.y, 0},
+	})
+	if len(programs) > n {
+		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+	}
+	return programs
+}
+
+func journeyPet(e *entity) (int, *Pet, string) {
+	var m *Pet
+	slot := -1
+	for i, p := range e.pets.Pets {
+		if p == nil || (p.TempNo != transPetRebel && p.TempNo != transPetRebl2) || p.Owner != e.char.ID {
+			continue
+		}
+		if m != nil {
+			return -1, nil, "有多只本人的 MM，请按目标宠物手选原分段。"
+		}
+		slot, m = i, p
+	}
+	if m != nil && (m.Away || m.Guard || m.HP <= 0 || m.CommissionID != 0 || m.MailItem != nil) {
+		return -1, nil, "请先收回本人 MM，检查体力、守护、委托和邮件状态。"
+	}
+	return slot, m, ""
+}
+
+// Rebuild from native pet state. A finished walk is never evidence of a cap change.
+func (w *World) marefiaJourney(e *entity) (string, string) {
+	if e.pets == nil || e.inv == nil {
+		return "", "请先读取宠物和背包。"
+	}
+	slot, m, block := journeyPet(e)
+	if block != "" {
+		return "", block
+	}
+	for id := range e.visible {
+		if o := w.floors[e.floor][id]; o != nil && o.ground != nil && o.ground.owner == e.char.ID {
+			if p := o.ground.pet; p != nil && p.Owner == e.char.ID && (p.TempNo == transPetRebel || p.TempNo == transPetRebl2) {
+				return "", "本人 MM 已放出。点它对话，确认上限并收回后再继续。"
+			}
+		}
+	}
+	if m == nil {
+		if e.eventDone(70) {
+			return "", "已领过 MM，请先带上本人的玛蕾菲雅。"
+		}
+		return w.shinzoHandoff(e)
+	}
+	progress := fmt.Sprintf("MM %d/%d · ", m.Level, m.LimitLevel)
+	if m.Level >= 79 {
+		return "", progress + w.petCaveAdvice(e)
+	}
+	if e.floor == 999 || e.party != nil && e.party.leader() != nil && e.party.leader().bus != nil {
+		return "", progress + "请等航班到站。"
+	}
+	if m.Level < m.LimitLevel {
+		switch {
+		case kelPracticeStage(e, m):
+			if e.floor == 1200 && w.importedAssistRoutes[mmKelPractice].script != nil {
+				return mmKelPractice, progress + kelPracticeAdvice
+			}
+			return "", progress + kelPracticeAdvice
+		case katanPracticeStage(e, m):
+			return "", progress + w.katanReturnAdvice(e)
+		}
+		return "", progress + fmt.Sprintf("请带这只 MM 练到 %d 级后再看风景。", m.LimitLevel)
+	}
+	floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)
+	if floor == 0 || next <= m.Level || m.Level != m.LimitLevel {
+		return "", progress + "请核对宠物等级上限和当前对话。"
+	}
+	if !w.sceneryPetAvailable(e, slot, m.Level) {
+		return "", progress + "请先检查 MM 是否可放出，解除占用后继续。"
+	}
+	if m.Level == 65 && w.freeBagSlots(e) < 3 {
+		return "", progress + "先留三个道具空位接花。"
+	}
+	if floor == e.floor {
+		if hint := w.petDropBlock(e, slot); hint != "" {
+			return "", progress + hint
+		}
+		return "", progress + sceneryAdvice(m.TempNo, m.Level, floor, next)
+	}
+	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 {
+		id, hint := flightHint(e)
+		return id, progress + hint
+	}
+	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
+	for _, p := range w.assistPrograms {
+		if sceneryLevel(p.ID) != m.Level || p.Floor != e.floor {
+			continue
+		}
+		k := w.sceneryKnowledge(e, p.ID)
+		if k == nil {
+			continue
+		}
+		if k.Phase == "gate" {
+			hint = k.Next
+		}
+		if k.Phase == "travel" {
+			return p.ID, progress + k.Next
+		}
+	}
+	return "", progress + hint
+}
