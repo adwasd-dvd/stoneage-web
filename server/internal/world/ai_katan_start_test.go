@@ -14,18 +14,22 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
-	testKatanFishStart(t, false, false)
+	testKatanFishStart(t, false, false, false)
 }
 
 func TestKatanSamAfterFirstCatch(t *testing.T) {
-	testKatanFishStart(t, true, false)
+	testKatanFishStart(t, true, false, false)
 }
 
 func TestKatanSamWithStoredCompanion(t *testing.T) {
-	testKatanFishStart(t, true, true)
+	testKatanFishStart(t, true, true, false)
 }
 
-func testKatanFishStart(t *testing.T, pair, stored bool) {
+func TestKatanSamFirstFieldCare(t *testing.T) {
+	testKatanFishStart(t, true, false, true)
+}
+
+func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -187,6 +191,29 @@ func testKatanFishStart(t *testing.T, pair, stored bool) {
 			}
 			if slot, _ := next.katanRelay(e); slot != -1 {
 				t.Fatal("injured reserve was ready for practice")
+			}
+			if observeCare {
+				// Follow the same post-battle tick as checkKatanPractice, without
+				// healing the reserve or requesting a change of fighter.
+				other := next.petAt(e, 2)
+				if other == nil || next.petLoyalty(e, second) != 60 || second.HP*4 >= 3*next.petMaxHP(second) {
+					t.Fatal("missing injured relay fixture")
+				}
+				hp, reserveHP, meds := other.HP, second.HP, next.countItem(e, 1501)
+				now := next.now().Add(time.Second)
+				next.now = func() time.Time { return now }
+				e.stepTokens = StepBurst
+				next.maintainAIActorMount(e)
+				next.improveResidentBattlePet(e)
+				slots := next.residentRecoveryPetSlots(e)
+				next.stepAIResident(e)
+				left := next.countItem(e, 1501)
+				t.Logf("care: candidates=%v battle=%d slot2=%d->%d reserve=%d->%d medicine=%d->%d", slots, e.pets.Battle, hp, other.HP, reserveHP, second.HP, meds, left)
+				if slots[0] != 2 || slots[1] == 1 || e.pets.Battle != 2 || next.petAt(e, 2) != other ||
+					other.HP <= hp || next.petAt(e, 1) != second || second.HP != reserveHP || left != meds-1 {
+					t.Fatal("first field care no longer reproduces the injured relay gap")
+				}
+				return
 			}
 			// Restore only HP. Leave loyalty at the wild catch value.
 			loyalty := next.petLoyalty(e, second)
