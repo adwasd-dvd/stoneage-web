@@ -73,6 +73,17 @@ func TestResidentNegotiatesTrainingPartyInGame(t *testing.T) {
 		if w.setResidentIntent(a, "craft", "没有材料") {
 			t.Error("resident should reject an unavailable action")
 		}
+		// The ordinary intent may still say train while waiting for a flight.
+		// Neither an active courier nor a hero can leave with another team.
+		q.angelHandoff = true
+		if w.residentSocialPeer(a) != nil {
+			t.Error("recruited courier before token handoff")
+		}
+		q.angelHandoff, q.angelJourney = false, true
+		if w.residentSocialPeer(a) != nil {
+			t.Error("recruited hero on a mission")
+		}
+		q.angelJourney = false
 		if !w.setResidentIntent(a, "team", "附近有人，试试一起练") || !w.residentSocialStep(a) {
 			t.Error("resident should announce and negotiate a party")
 			return

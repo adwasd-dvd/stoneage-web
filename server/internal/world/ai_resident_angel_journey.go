@@ -633,8 +633,7 @@ func (w *World) recruitResidentEarthFangPeer(leader *entity) bool {
 	bestDistance, bestLevel := ViewRadius+1, 0
 	for _, candidate := range w.floors[leader.floor] {
 		distance := chebyshev(leader, candidate)
-		if distance > ViewRadius || distance > bestDistance || !residentSupportPeerAvailable(leader, candidate) ||
-			candidate.aiActor.angelHandoff || candidate.aiActor.angelJourney {
+		if distance > ViewRadius || distance > bestDistance || !residentSupportPeerAvailable(leader, candidate) {
 			continue
 		}
 		hp, _ := w.maxHPMP(candidate)
