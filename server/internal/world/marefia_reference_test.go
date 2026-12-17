@@ -34,6 +34,9 @@ func TestMarefiaReferences(t *testing.T) {
 				r := rows[0]
 				rows = rows[1:]
 				dest, next := w.marefiaScenery(template, level, floor)
+				if strings.Contains(r.Action, kelReturnAdvice) != (gen == 0 && (level == 30 || level == 35)) {
+					t.Error("wrong cave advice", r)
+				}
 				if strings.Contains(r.Action, kinzoAdvice) != (level == 35 || level == 40) {
 					t.Error("wrong crossing", r)
 				}

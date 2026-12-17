@@ -212,10 +212,20 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
+	// A cap raise invalidates the previous scenery bid. A spent ticket
+	// and the end of the approach likewise hand control back to the planner.
+	if (e.floor == 4000 || e.floor == 20301) && (r.intent.Goal == "pet" || r.intent.Goal == "explore" || r.intent.Goal == "train") && residentSelectedBid(r.intent).marefiaLeg != mmKelFeather {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
+	if e.floor == 1000 && residentSelectedBid(r.intent).marefiaLeg == mmKelFeather {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// After a reload the saved trip can outlive the cap increase.
 	if (e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -798,6 +808,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			trainee = journeyPetCandidate
 			rate = 6
 			switch leg {
+			case mmKelFeather:
+				reason = "使用已有萨村单人羽毛，带一代 MM 去坑道练级"
+			case mmKelReturn:
+				reason = "带一代 MM 从萨村去柯尔克坑道练级"
 			case mmAirportFeather:
 				reason = "使用已有福尔德单人羽毛，带一代 MM 前往乘机点"
 			case flightStop:
@@ -876,6 +890,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
 				bid.marefiaLeg = leg
+				if leg == mmKelFeather {
+					if i := w.samugirPracticeTicket(e); i >= 0 {
+						bid.practiceFeather = e.inv[i]
+					}
+				}
 				if leg == mmKaluDirect || leg == mmKaluViaJaja {
 					if _, i := w.kaluFeather(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]

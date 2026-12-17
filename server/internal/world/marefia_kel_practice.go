@@ -1,11 +1,21 @@
 package world
 
+const mmKelReturn = "mm-journey-kel-return"
+const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，可用萨村单人羽毛（13061），从萨村到柯尔克坑道 10103（43,43）练至当前上限。备好人宠补给，满级后可用加加村单人羽毛（13063）接过桥路线。"
+
+func kelReturnStage(e *entity, p *Pet) bool {
+	return p != nil && !p.Away && p.Owner == e.char.ID && p.TempNo == transPetRebel && (p.LimitLevel == 35 || p.LimitLevel == 40) && p.Level >= p.LimitLevel-5 && p.Level < p.LimitLevel
+}
+
 var kelPracticeExit = aiWaypoint{x: 49, y: 26, exitFloor: 10103}
 var kelPracticeAnchor = aiWaypoint{x: 43, y: 43}
 
 const kelPracticeAdvice = "一代 MM 解限后，可从柯尔克（49,26）进坑道 10103，在（43,43）附近练到 25 级。敌人约 23–26 级，先核对战力和补给。"
 
 func kelPracticeStage(e *entity, pet *Pet) bool {
+	if e.floor == 10103 && kelReturnStage(e, pet) {
+		return true
+	}
 	return (e.floor == 1200 || e.floor == 10103) && pet != nil && !pet.Away && pet.Owner == e.char.ID && pet.TempNo == transPetRebel && pet.Level >= 20 && pet.Level < 25 && pet.LimitLevel == 25
 }
 
@@ -54,4 +64,49 @@ func (w *World) fieldPracticeReady(e *entity, slot int) bool {
 	}
 	probe.char.Level = pet.Level
 	return w.residentTrainingAreaFitsWithin(&probe, area, 16, 20)
+}
+
+const mmKelFeather = "mm-journey-kel-feather"
+
+// Before spending a ticket, apply the nursery's checks as if already
+// standing at the practice point. Do not switch pets during the journey.
+func (w *World) residentKelReturn(e *entity) (*Pet, string) {
+	switch e.floor {
+	case 10103:
+		if max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 10 {
+			return nil, ""
+		}
+	case 4000, 20301, 1000, 100, 10101, 10102:
+	default:
+		return nil, ""
+	}
+	slot, m, block := journeyPet(e)
+	if block != "" || !kelReturnStage(e, m) || m.EnemyID != 1479 || !e.eventDone(70) || !w.hasItem(e, 19624) || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return nil, ""
+	}
+	hp, mp := w.maxHPMP(e)
+	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.residentRecoverySlotFor(e, true, false, 1) < 0 || !w.marefiaRouteReady(e, mmKelReturn, 1000, 10103) {
+		return nil, ""
+	}
+	at := *e
+	at.floor, at.x, at.y = 10103, kelPracticeAnchor.x, kelPracticeAnchor.y
+	if w.residentPetPracticeOffer(&at) != slot {
+		return nil, ""
+	}
+	d := w.importedAssistRoutes[mmKelReturn]
+	if e.floor == 4000 || e.floor == 20301 {
+		landing := *e
+		landing.floor, landing.x, landing.y = 1000, 92, 99
+		if _, _, ok := w.nativeTrainingRouteStep(&landing, d, -1); !ok {
+			return nil, ""
+		}
+		if noWarpFloors[e.floor] || residentHasFreight(e) || w.automaticWarpBlocked(e) || w.samugirPracticeTicket(e) < 0 || !w.aiWalkable(1000, 92, 99) {
+			return nil, ""
+		}
+		return m, mmKelFeather
+	}
+	if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok {
+		return nil, ""
+	}
+	return m, mmKelReturn
 }
