@@ -1,0 +1,158 @@
+package world
+
+import (
+	"log/slog"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+	"sa/server/internal/data"
+	"sa/server/internal/store"
+)
+
+func TestCedarDeparture(t *testing.T) {
+	for _, at := range [][4]int{{2000, 62, 58, 1}, {2000, 62, 58, 2}, {2000, 62, 58}, {7407, 25, 6}, {7119, 19, 9}, {7203, 8, 12}, {7305, 20, 10}} {
+		t.Run(strconv.Itoa(at[0])+[]string{"", "-rite", "-meng"}[at[3]], func(t *testing.T) {
+			g := testWorldGame(t)
+			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "departure.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			load := func() *World {
+				w := New(g, db, slog.Default(), 1)
+				t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				w.EnableAIResidentExpeditions()
+				gemLibrary(t, w)
+				return w
+			}
+			w := load()
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], at[0], at[1], at[2])
+			e.char.Level, e.char.Gold, e.char.Charm = 125, 50000, 100
+			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 350, 200, 200, 250
+			for _, i := range []int{1948, 1944, 1950} {
+				it := w.newItem(w.game.Items[i])
+				slot := data.EquipSlot(w.game.Items[i].Type)
+				if err := w.canEquip(e, it, slot); err != nil {
+					t.Error(err)
+					return
+				}
+				e.inv[slot] = it
+			}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			pet := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[307], 125, battle.EnemySlot(0)), e.char.ID)
+			pet.Skills[0], pet.VariableAI, pet.HP = 626, 10000, w.petMaxHP(pet)
+			e.pets.Pets[0], e.pets.Battle = pet, 0
+			w.petsChanged(e)
+
+			w.Rules.EncounterRate = 1
+			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13066]), w.newItem(g.Items[13071])})
+			if w.planCedarDeparture(e).value > 0 {
+				t.Error("missing Jaja")
+			}
+			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13066]), w.newItem(g.Items[13071]), w.newItem(g.Items[13063])})
+			if at[0] == 2000 && at[3] != 1 {
+				e.setEventDone(4) // The unfinished rite takes precedence in the fishing village.
+			}
+			if at[0] == 2000 && at[3] == 0 {
+				for _, id := range []int{9, 10, 11, 12} {
+					e.setEventDone(id)
+				}
+			}
+			if w.planCedarDeparture(e).value <= 0 {
+				t.Fatal("no departure candidate")
+			}
+			if at[3] != 0 {
+				before := e.char.Pool
+				w.stepAIResident(e)
+				if e.char.Pool != before || residentSelectedBid(e.aiActor.resident.intent).Quest == cedarDeparture {
+					t.Error("overrode earlier work")
+				}
+				if at[3] == 2 && residentSelectedBid(e.aiActor.resident.intent).Quest != mengID {
+					t.Errorf("expected Meng, got %s", e.aiActor.goal)
+				}
+				if at[3] == 1 && (!strings.HasPrefix(e.aiActor.goal, "成人礼 · ") || e.x == at[1] && e.y == at[2]) {
+					t.Errorf("expected rite, got %s", e.aiActor.goal)
+				}
+				return
+			}
+			floor := e.floor
+			if floor == 2000 {
+				floor = 2009
+			}
+			entities := w.floors[floor]
+			w.floors[floor] = nil
+			if w.planCedarDeparture(e).value > 0 {
+				t.Error("no counter")
+			}
+			w.floors[floor] = entities
+			bag := *e.inv
+			for i := data.EquipSlots; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(g.Items[1507])
+			}
+			if w.planCedarDeparture(e).value > 0 {
+				t.Error("full bag")
+			}
+			*e.inv = bag
+			e.char.Gold = maxGold(e.char.Trans) - cedarPay
+			if w.planCedarDeparture(e).value > 0 {
+				t.Error("no room for payment")
+			}
+			e.char.Gold = 50000
+			now := w.now()
+			w.now = func() time.Time { return now }
+			selected := false
+			reloaded := false
+			for range 200 {
+				now = now.Add(time.Second)
+				e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				b := residentSelectedBid(e.aiActor.resident.intent)
+				selected = selected || b.Quest == cedarDeparture
+				if !reloaded && w.hasItem(e, 13071) && !w.hasItem(e, 13063) {
+					if !w.Flush(8 * time.Second) {
+						t.Fatal("save")
+					}
+					w = load()
+					w.now = func() time.Time { return now }
+					p := w.aiActors.profiles[aiCompanionProfiles]
+					w.startAIResident(p)
+					e = p.entity
+					if e == nil || w.countItem(e, 13071) != 1 || len(parsePool(e.char.Pool)) != 2 {
+						t.Fatal("ticket reload")
+					}
+					reloaded = true
+					continue
+				}
+				if b.Quest == "forestry-permit" && e.floor == 3300 && e.aiActor.resident.script != nil {
+					if !selected || !reloaded {
+						t.Error("missing departure decision")
+					}
+					pool := parsePool(e.char.Pool)
+					if len(pool) != 1 || pool[0].ID != 13066 || w.hasItem(e, 13071) || w.countItem(e, 13063) != 1 || e.char.Gold != 50000 {
+						t.Error("ticket accounting")
+					}
+					now = advancePermit(t, w, e, w.now())
+					if !e.eventDone(18) || !w.hasItem(e, 2478) || w.hasItem(e, 13063) || e.floor != 3000 {
+						t.Fatalf("no permit at %d %v", e.floor, residentScriptItemCounts(e))
+					}
+					now = now.Add(time.Minute)
+					if cedarStart(t, w, e) {
+						runGemTest(t, w, e, 0)
+						cedarEnd(t, w, e)
+					}
+					return
+				}
+			}
+			b := residentSelectedBid(e.aiActor.resident.intent)
+			t.Errorf("stuck %d %d,%d %s %s %s %.2f", e.floor, e.x, e.y, b.Goal, b.Quest, e.aiActor.goal, w.planCedarDeparture(e).value)
+		})
+	}
+}

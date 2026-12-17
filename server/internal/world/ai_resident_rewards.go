@@ -193,11 +193,11 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 			reasons = append(reasons, reason)
 		}
 	}
-	// At the woodcutter the resident can begin locally. Credit only a
+	// From the feather landing or beside Baal, credit only a
 	// feasible logging job and rank it again once the permit is earned.
-	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && distance <= 1 && w.canPlanCedar(e) {
+	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && (distance <= 1 || e.x == 69 && e.y == 51) && w.canPlanCedar(e) {
 		value = max(value, minutes*cedarWorkValue)
-		reasons = append(reasons, "已到巴尔身边，持加加羽毛，领证后可伐木换手环和 20000 石币")
+		reasons = append(reasons, "已到乌鲁力村，持加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
 	if plan.ID == "forestry-permit" && step.Phase == "accept" && step.Target.To == 3300 && w.cedarAfterJan(e) {
 		// Split the value of the wood job over preparation and collection.
