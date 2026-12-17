@@ -381,6 +381,7 @@ const (
 	assistPaidCrossing
 	assistRadishReturn
 	assistSOTWalkResume
+	assistResidentWalkResume
 )
 
 func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskControl, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*playerAssistTask, assistTaskResult) {
@@ -837,7 +838,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 				return nil, task.rejectStart(e, assistReasonUnavailable, reason)
 			}
 		}
-		if reason := w.abuDepartureReason(e, destination.program); reason != "" {
+		if reason := w.abuDepartureReason(e, destination.program); reason != "" && (mode != assistResidentWalkResume || !isResident(e)) {
 			return nil, task.rejectStart(e, assistReasonUnavailable, reason)
 		}
 		if p := destination.program; p != nil && sotVerifiedWalk(p.ID) && mode != assistSOTWalkResume && !w.sotDWalkStart(e, p.ID) {
