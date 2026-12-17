@@ -89,18 +89,19 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		}
 		e.char.Level = 15
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		// Select the practice goal, then let regular practice movement roll
-		// the next encounter and battle entry choose the actual fighter.
-		state := w.residentDecisionState(e)
-		ranking := w.rankResidentActions(e, state)
-		i := slices.IndexFunc(ranking[:], func(b residentBid) bool { return b.Goal == "pet" })
-		if i < 0 {
-			t.Error("missing pet bid")
+		// With the original empty purse, gathering supplies outranks practice.
+		// Change cash alone before letting the resident choose its own intent.
+		poor := w.rankResidentActions(e, w.residentDecisionState(e))
+		i := slices.IndexFunc(poor[:], func(b residentBid) bool { return b.Goal == "pet" })
+		if poor[0].Goal != "forage" || i <= 0 || poor[0].Rate <= poor[i].Rate {
+			t.Errorf("low cash: gold=%d winner=%s practice rank=%d", e.char.Gold, poor[0].Goal, i)
 			return
 		}
-		promoteResidentLedgerBid(ranking, i)
-		if !w.setResidentIntentRanking(e, "pet", ranking[0].Reason, ranking, &state) {
-			t.Error("practice goal unavailable")
+		e.char.Gold = 1000
+		w.chooseResidentIntent(e)
+		intent := a.resident.intent
+		if intent.Goal != "pet" || intent.Ranking == nil || intent.Ranking[0].Goal != "pet" {
+			t.Errorf("funded resident chose %q instead of practice", intent.Goal)
 			return
 		}
 		now := w.now()
