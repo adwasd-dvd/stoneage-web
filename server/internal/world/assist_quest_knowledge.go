@@ -10,6 +10,8 @@ import (
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
 // or a ledger title. A prior exchange is evidence, not current permission.
 type questKnowledge struct {
+	SceneryLevel  int            `json:"sceneryLevel,omitempty"`
+	SceneryFloor  int            `json:"sceneryFloor,omitempty"`
 	Dark          *darkKnowledge `json:"dark,omitempty"`
 	Caves         *caveKnowledge `json:"caves,omitempty"`
 	Quest         string         `json:"quest"`
@@ -31,6 +33,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if sceneryLevel(name) != 0 {
+		return w.sceneryKnowledge(e, name)
+	}
 	if shinzoGuideID(name) {
 		return w.shinzoKnowledge(e, name)
 	}
@@ -130,7 +135,7 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
-	if shinzoGuideID(id) {
+	if shinzoGuideID(id) || sceneryLevel(id) != 0 {
 		return id
 	}
 	switch id {
@@ -194,7 +199,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "") {
+	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
@@ -230,7 +235,7 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 }
 
 func (k questKnowledge) summary() string {
-	if k.Dark != nil {
+	if k.Dark != nil || k.SceneryLevel > 0 {
 		return k.Next
 	}
 	if k.Caves != nil {

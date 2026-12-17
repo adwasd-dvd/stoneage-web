@@ -590,7 +590,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		case "keep":
 			// A verified next step is useful even when the model declines to retry.
 			// Retain the pause and all normal authorization checks.
-			if k := q.plan.QuestKnowledge; k != nil && task.shinzoGuide() != "" {
+			if k := q.plan.QuestKnowledge; k != nil && (task.shinzoGuide() != "" || task.sceneryGuide() != "") {
 				detail += " " + k.summary()
 			}
 		case "fill":

@@ -298,7 +298,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
 		entry.Reason, entry.StartAnyway = warning, true
 	}
-	if hint := w.sceneryHandoff(d); hint != "" {
+	if hint := w.sceneryInstruction(e, d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
 			entry.Title = title

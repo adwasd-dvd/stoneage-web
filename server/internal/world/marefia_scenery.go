@@ -116,3 +116,85 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	}
 	return fmt.Sprintf("MM 达到 %d 级上限时，%s", level, sceneryAction(next))
 }
+
+// A registered sightseeing walk can also be used just for travel. Report
+// readiness without changing the route contract or authorizing a pet action.
+func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
+	level := sceneryLevel(id)
+	d := w.importedAssistRoutes[id]
+	if level == 0 || d.program == nil || d.program.ID != id || sceneryEndLevel(d.program) != level || d.floor <= 0 || e.pets == nil || e.inv == nil {
+		return nil
+	}
+	hint := w.sceneryHandoff(d)
+	if hint == "" {
+		return nil
+	}
+	k := &questKnowledge{SceneryLevel: level, SceneryFloor: d.floor, Quest: fmt.Sprintf("玛蕾菲雅 · %d 级看风景", level), Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	if level == 65 {
+		k.NeedFree = 3
+	}
+	if pet, next := w.residentSceneryPet(e, level, d.floor); pet != nil {
+		gen := "一代"
+		if pet.TempNo == transPetRebl2 {
+			gen = "二代"
+		}
+		k.Phase = "travel"
+		where := fmt.Sprintf("前往地图 %d", d.floor)
+		if e.floor == d.floor {
+			k.Phase = "at-scenery"
+			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
+		}
+		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAction(next))
+		if k.FreeBag < k.NeedFree {
+			k.Phase = "bag"
+			k.Next = fmt.Sprintf("看风景接花还差 %d 个道具空位。", k.NeedFree-k.FreeBag) + k.Next
+		}
+		return k
+	}
+	k.Phase = "prepare"
+	k.Next = "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。" + hint
+	for _, p := range e.pets.Pets {
+		if p == nil || p.Owner != e.char.ID || p.Away || p.Level != level || (p.TempNo != transPetRebel && p.TempNo != transPetRebl2) {
+			continue
+		}
+		if p.LimitLevel > level {
+			k.Phase = "raised"
+			k.Next = fmt.Sprintf("本人这只 %d 级 MM 的上限已是 %d 级，无需重复解锁。", level, p.LimitLevel)
+			k.NeedFree = 0
+			continue
+		}
+		if p.LimitLevel != level {
+			continue
+		}
+		floor, next := w.marefiaScenery(p.TempNo, level, e.floor)
+		if floor != 0 && next > level && floor != d.floor && p.TempNo == transPetRebl2 {
+			k.Phase = "other-map"
+			k.Next = fmt.Sprintf("这条路线只适用于一代 MM。二代 MM 的 %d 级景点在地图 %d。", level, floor)
+			if level == 25 {
+				k.Next = "这条路线只适用于一代 MM。二代 MM 请去飞龙场（地图 5577 或 5578），在 5578 对话后若上限未变，请再对话。"
+			}
+			break
+		}
+	}
+	return k
+}
+
+func (w *World) sceneryInstruction(e *entity, d residentTrainingDestination) string {
+	if d.program != nil && sceneryLevel(d.program.ID) > 0 && w.importedAssistRoutes[d.program.ID].program == d.program {
+		if k := w.sceneryKnowledge(e, d.program.ID); k != nil {
+			return k.Next
+		}
+	}
+	return w.sceneryHandoff(d)
+}
+
+func (t *playerAssistTask) sceneryGuide() string {
+	if t.training == nil || len(t.training.chain) != 0 || t.training.goal != nil {
+		return ""
+	}
+	p := t.training.destination.program
+	if p == nil || p.ID != t.start.ID || sceneryLevel(p.ID) == 0 {
+		return ""
+	}
+	return p.ID
+}
