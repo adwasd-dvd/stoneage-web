@@ -13,14 +13,15 @@ import (
 )
 
 func TestRanchBlueTrip(t *testing.T) {
-	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail"} {
+	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan"} {
 		t.Run(role, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			floor, x, y := 201, 11, 23
 			if strings.HasSuffix(role, "-village") {
 				floor, x, y = 4000, 66, 55
 			}
-			if strings.HasSuffix(role, "-mail") {
+			jan := strings.HasSuffix(role, "-jan")
+			if jan || strings.HasSuffix(role, "-mail") {
 				floor, x, y = 20401, 14, 11
 			}
 			c := newChar(t, db, "blue", floor, x, y)
@@ -74,6 +75,13 @@ func TestRanchBlueTrip(t *testing.T) {
 						w.addItem(e.inv, w.newItem(w.game.Items[1206]))
 					}
 					if floor == 20401 {
+						if jan {
+							e.char.Gold = 50000
+							w.addItem(e.inv, w.newItem(w.game.Items[13066]))
+							if ai {
+								w.addItem(e.inv, w.newItem(w.game.Items[13046]))
+							}
+						}
 						id := 13064
 						if ai {
 							id = 13044
@@ -237,13 +245,53 @@ func TestRanchBlueTrip(t *testing.T) {
 					t.Errorf("at %d %d,%d task %v bag %v gold %d->%d", e.floor, e.x, e.y, task.result(), residentScriptItemCounts(e), gold, e.char.Gold)
 				}
 				paid = e.char.Gold
+				if jan && !t.Failed() {
+					if ai {
+						for range 10 {
+							now = now.Add(800 * time.Millisecond)
+							e.stepTokens = 2
+							w.maintainAIActorMount(e)
+							w.improveResidentBattlePet(e)
+							w.stepAIResident(e)
+							if e.assistTask != nil {
+								break
+							}
+						}
+						if e.assistTask == nil || e.assistTask.start.ID != janID || residentSelectedBid(e.aiActor.resident.intent).Quest != janID {
+							t.Errorf("after payroll %d goal=%s selected=%s last=%s", e.floor, e.aiActor.goal, residentSelectedBid(e.aiActor.resident.intent).Quest, e.aiActor.resident.lastScript)
+							return
+						}
+					} else {
+						a, _ := w.janEntry(e)
+						if a.Reason != "" || a.GoldBudget != 2000 || !strings.Contains(a.Purpose, "牧场") {
+							t.Errorf("quote %+v", a)
+							return
+						}
+						ctrl := proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, GoldLimit: a.GoldBudget}
+						if task, _ := w.startAssistTask(e, ctrl); task != nil || !w.hasItem(e, 13066) {
+							t.Error("unapproved purchase")
+							return
+						}
+						ctrl.ConfirmGold = true
+						if task, res := w.startAssistTask(e, ctrl); task == nil {
+							t.Errorf("flight %+v", res)
+							return
+						}
+						paid -= 2000
+					}
+					janAdvance(t, w, e, 0, 0)
+					janCheckTickets(t, w, e, paid, 0)
+				}
 				if ai && floor == 20401 {
 					w.saveAIActor(e)
 				}
 			})
 			if floor == 20401 && !t.Failed() {
 				check := func(w *World, e *entity) {
-					if e.floor != 201 || e.char.Gold != paid || w.hasItem(e, 13044) || w.hasItem(e, 13064) || w.hasItem(e, 2589) || !w.hasItem(e, 2593) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
+					if jan {
+						janCheckTickets(t, w, e, paid, 0)
+					}
+					if (!jan && e.floor != 201) || (jan && e.floor != 3406 && e.floor != 3400) || e.char.Gold != paid || w.hasItem(e, 13044) || w.hasItem(e, 13064) || w.hasItem(e, 2589) || !w.hasItem(e, 2593) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
 						t.Errorf("settlement changed after reload %d %d %v", e.floor, e.char.Gold, residentScriptItemCounts(e))
 					}
 				}

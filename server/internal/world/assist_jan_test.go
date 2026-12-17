@@ -627,3 +627,46 @@ func TestJanGoayaTickets(t *testing.T) {
 		})
 	}
 }
+
+func TestJanRanchDeparture(t *testing.T) {
+	for _, change := range []string{"other-source", "certificate", "cargo", "lost-introduction"} {
+		t.Run(change, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "jan-ranch", 201, 17, 24)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Gold = janFare
+				e.setEventDone(8)
+				add := func(id int) int { return w.addItem(e.inv, w.newItem(g.Items[id])) }
+				add(13066)
+				if a, _ := w.janEntry(e); a.Reason == "" {
+					t.Error("accepted without introduction")
+				}
+				letter := add(2593)
+				a, _ := w.janEntry(e)
+				task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare})
+				if task == nil || w.assistTaskCheckpoint(e, task) != nil {
+					t.Errorf("unexpected start %+v", out)
+					return
+				}
+				switch change {
+				case "other-source":
+					e.floor = 20401
+				case "certificate":
+					add(2589)
+				case "cargo":
+					add(2704)
+				case "lost-introduction":
+					e.inv[letter] = nil
+				}
+				if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "unconfirmed" {
+					t.Errorf("stale advice %+v", k)
+				}
+				w.stepJan(e, task)
+				if task.state == "running" || e.floor == 3400 || !w.hasItem(e, 13066) || e.char.Gold != janFare {
+					t.Error("stale departure")
+				}
+			})
+		})
+	}
+}

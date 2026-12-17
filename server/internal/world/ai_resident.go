@@ -191,6 +191,7 @@ type aiResident struct {
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
+	janDepartureUntil                            time.Time
 	haroDepartureUntil                           time.Time
 	activityDetour                               residentActivityDetour
 	fusion                                       residentFusionPlan

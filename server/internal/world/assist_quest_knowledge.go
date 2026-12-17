@@ -347,10 +347,11 @@ func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge 
 		}
 		return k
 	}
-	from := janFromGoaya(e)
+	departure := w.janDepartureFloor(e)
+	from := departure != 0
 	if task != nil {
 		j := task.jan
-		if j.phase != p || j.fromGoaya != from || from && !w.janDepartureMatches(e, task, a, p) {
+		if j.phase != p || j.departureFloor != departure || from && !w.janDepartureMatches(e, task, a, p) {
 			k.Next = "请重新核对强恩任务进度和去返程羽毛"
 			return k
 		}
