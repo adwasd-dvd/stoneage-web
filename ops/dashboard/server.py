@@ -1074,13 +1074,16 @@ def bbs_experience_post(post, now):
     def guide_text(value):
         return value if isinstance(value, str) and value.strip() else None
 
+    # Match the v1 cost range checked by game_knowledge.go before sharing a quote.
+    low, high = exp.get("minCost"), exp.get("maxCost")
+    cost_valid = type(low) is int and type(high) is int and 0 <= low <= high <= 10_000
     program = guide_text(key.get("program"))
     version = key.get("version")
     stale = (not created or now - created >= BBS_FRESH or
              type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
-    elif not ids_valid or None in (program, step, count, band):
+    elif not ids_valid or not cost_valid or None in (program, step, count, band):
         stale = True
         status = "攻略适用条件不完整，暂不采信"
     elif unchanged >= 2:
@@ -1097,14 +1100,12 @@ def bbs_experience_post(post, now):
         status = "待独立复验"
     step_text = f"第 {step} 步" if step is not None else "步号未知"
     levels = f"{5 * band + 1}–{5 * band + 5}" if band is not None else "未知"
-    low, high = exp.get("minCost"), exp.get("maxCost")
     facts = [
         f"脚本 {program or '未知'} {step_text} · 版本 {revision}",
         f"{guide_text(exp.get('floorName')) or '未知地图'} · 样本等级 {levels}",
         f"在 {guide_text(exp.get('shopFloorName')) or '对应地图'} 的原生商店补给后，用于原任务",
     ]
-    # Version 1 records a single purchase within residentSupplyExperienceBudget.
-    if type(low) is int and type(high) is int and 0 <= low <= high <= 10_000:
+    if cost_valid:
         facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
         if low < high:
             facts.append("历史成交价不一，购买前请核对柜台报价")

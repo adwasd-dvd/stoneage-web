@@ -648,7 +648,7 @@ class DashboardTest(unittest.TestCase):
     def test_resident_forum_experience_requires_valid_conditions(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
                    floor=100, shopFloor=100, item=42)
-        post = dict(board="experience", created=100, succeeded=2, experience=dict(reliable=True, key=key))
+        post = dict(board="experience", created=100, succeeded=2, experience=dict(reliable=True, key=key, minCost=0, maxCost=0))
         valid = dashboard.bbs_view(post, 101)
         self.assertFalse(valid["stale"])
         self.assertIn("样本等级 1–5", valid["facts"][1])
@@ -683,7 +683,7 @@ class DashboardTest(unittest.TestCase):
     def test_resident_forum_experience_does_not_stringify_nested_fields(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
                    floor=100, shopFloor=100, item=42)
-        exp = dict(key=key, reliable=True, itemName=["private-item"],
+        exp = dict(key=key, reliable=True, minCost=0, maxCost=0, itemName=["private-item"],
                    floorName={"author": "private-name"}, shopFloorName=["private-shop"])
         post = dict(board="experience", created=100, succeeded=2, experience=exp)
         view = dashboard.bbs_view(post, 101)
@@ -729,19 +729,21 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "至少两名居民独立确认道具消耗")
         warning = "历史成交价不一，购买前请核对柜台报价"
         self.assertNotIn(warning, guide["facts"])
-        for low in (None, True, "invalid", -1, 7501):
-            post["experience"]["minCost"] = low
-            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
-            self.assertNotIn(warning, facts)
-            self.assertNotIn("实测花费", facts)
-        post["experience"]["minCost"] = 7000
-        for high in (10_001, 10**20):
-            post["experience"]["maxCost"] = high
-            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
-            self.assertNotIn(warning, facts)
-            self.assertNotIn("实测花费", facts)
-        post["experience"]["maxCost"] = 10_000
-        self.assertIn(warning, dashboard.bbs_view(post, now)["facts"])
+        for low, high in ((None, 7500), (True, 7500), ("invalid", 7500), (-1, 7500),
+                          (7501, 7500), (0, False), (0, 1.0), (7000, 10_001), (7000, 10**20)):
+            with self.subTest(low=low, high=high):
+                exp = dict(post["experience"], minCost=low, maxCost=high)
+                invalid = dashboard.bbs_view(dict(post, experience=exp), now)
+                facts = " ".join(invalid["facts"])
+                self.assertNotIn(warning, facts)
+                self.assertNotIn("实测花费", facts)
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                self.assertEqual(invalid["supplyRecords"], {"consumed": 2, "unchanged": 0})
+        post["experience"].update(minCost=7000, maxCost=10_000)
+        boundary = dashboard.bbs_view(post, now)
+        self.assertFalse(boundary["stale"])
+        self.assertIn(warning, boundary["facts"])
         post["experience"]["maxCost"] = 7500
         varied = dashboard.bbs_view(post, now)
         self.assertIn("实测花费 7,000–7,500 石币", varied["facts"])
