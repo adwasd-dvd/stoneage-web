@@ -468,6 +468,12 @@ func (w *World) dragonKnowledge(e *entity, id string) *questKnowledge {
 	d := dragonChoice(id)
 	a, trip := w.dragonEntry(e, d)
 	k.Quest, k.Next = a.Title, a.Reason
+	if t := e.assistTask; t != nil && t.start.ID == id && t.gems != nil {
+		if _, why := w.dragonTripCheck(e, t.gems); why != "" {
+			k.Next = why
+			return k
+		}
+	}
 	if trip == nil {
 		return k
 	}

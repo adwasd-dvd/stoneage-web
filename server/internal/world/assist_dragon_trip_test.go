@@ -292,6 +292,9 @@ func TestDragonHandIn(t *testing.T) {
 							break
 						}
 					}
+					if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "已移出，请重新确认") {
+						t.Errorf("removed jade guide %+v", k)
+					}
 				case "party":
 					e.party = &party{}
 				}
