@@ -73,10 +73,15 @@ func (w *World) shinzoLeg(e *entity) string {
 	}
 	if e.eventNow(70) {
 		if !e.eventDone(69) {
-			if e.floor == 30602 && e.eventNow(69) && !w.hasItem(e, 19623) {
+			// event69_1/2 allow a replacement amulet after handing in
+			// the jade, before the second conversation completes event 69.
+			if !e.eventNow(69) || w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+				return ""
+			}
+			if e.floor == 30602 && !w.hasItem(e, 19621) {
 				return shinzoJade
 			}
-			return ""
+			return w.shinzoApproach(e, w.hasItem(e, 19621))
 		}
 		// The backyard and the road to Ford are disconnected parts of 300.
 		// Never send a resident back through the house from the village road.
@@ -168,34 +173,9 @@ func (w *World) shinzoLeg(e *entity) string {
 			return shinzoFlight
 		}
 		return shinzoStart
-	case 5000:
-		if !bead && !jade && (amulet || w.freeBagSlots(e) > 0) {
-			return shinzoFord
-		}
-	case 300:
-		// Only resume in the corridor between Ford and the cave.
-		if !bead && !jade && e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
-			if amulet {
-				return shinzoGate
-			}
-			return shinzoFord
-		}
-	case 30600:
+	case 5000, 300, 30600, 30606, 30601:
 		if !bead && !jade {
-			if amulet {
-				return shinzoGate
-			}
-			if w.freeBagSlots(e) > 0 {
-				return shinzoFord
-			}
-		}
-	case 30606:
-		if amulet && !bead && !jade {
-			return shinzoGate
-		}
-	case 30601:
-		if !amulet && !bead && !jade && w.freeBagSlots(e) > 0 {
-			return shinzoFirst
+			return w.shinzoApproach(e, amulet)
 		}
 	case 30602, 30603, 30604:
 		if jade {
@@ -308,7 +288,7 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 	if e.floor != d.program.Floor {
 		for _, s := range d.script.Steps {
 			if s.Floor == e.floor && s.Action == activities.RouteWarp {
-				if id == shinzoExit && e.floor == 300 && (s.To == 5000) != (e.y >= 290) {
+				if id == shinzoExit && e.floor == 300 && (s.To == 30600) != shinzoRearYard(e) {
 					continue
 				}
 				x, y, f := e.x, e.y, e.floor
@@ -434,4 +414,51 @@ func (w *World) shinzoHelperReturning(e *entity, run *residentSharedAssist) bool
 		return run.id == shinzoJade
 	}
 	return false
+}
+
+// Shared route toward Shinzo. After handing in the jade there is no
+// new bead to receive, so the conversation needs no extra bag slot.
+func (w *World) shinzoApproach(e *entity, amulet bool) string {
+	switch e.floor {
+	case 5000:
+		if amulet || w.freeBagSlots(e) > 0 {
+			return shinzoFord
+		}
+	case 300:
+		// Only resume in the corridor between Ford and the cave.
+		if e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
+			// Map 300 has two disconnected sides of Kui's house.
+			// Reuse one exit step, then choose again in the house.
+			if shinzoRearYard(e) {
+				if amulet {
+					return shinzoGate
+				}
+				return shinzoExit
+			}
+			return shinzoFord
+		}
+	case 30600:
+		if amulet {
+			return shinzoGate
+		}
+		if w.freeBagSlots(e) > 0 {
+			return shinzoFord
+		}
+	case 30606:
+		if amulet {
+			return shinzoGate
+		}
+		return shinzoExit
+	case 30601:
+		if !amulet && (e.eventNow(70) || w.freeBagSlots(e) > 0) {
+			return shinzoFirst
+		}
+	}
+	return ""
+}
+
+// Map 300's cave landing and back door share a small enclosed yard.
+// The village road also extends north of the front door at (266,294).
+func shinzoRearYard(e *entity) bool {
+	return e.floor == 300 && e.x >= 264 && e.x <= 266 && e.y >= 284 && e.y <= 287
 }

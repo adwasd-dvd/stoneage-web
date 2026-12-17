@@ -4732,3 +4732,41 @@ test("sky advice waits for the ring and only locates listed exits", () => {
   assert.equal(pick("sky-after-1", "去水之界").suggested, "sky-after-1");
   assert.match(pick("sky-after-2", "去火之界").hint, /缺少建议路线/);
 });
+
+test("shinzo progress waits for the second conversation and keeps helper routes separate", () => {
+  const rows = ["shinzo-jade-return", "shinzo-walk-ford", "s2-14c74183f88b-p131"].map(id => ({id, native:true}));
+  const pick = (script, hint) => taskChoices(rows, [{group:"shinzo", script, hint}]).find(g => g.handoff === "shinzo");
+  assert.equal(pick("", "再和新藏对话").suggested, "");
+  assert.equal(pick("", "再和新藏对话").hint, "再和新藏对话");
+  assert.equal(pick("shinzo-walk-ford", "出洞").suggested, "shinzo-walk-ford");
+  assert.match(pick("shinzo-grandmother", "领宠").hint, /缺少建议路线/);
+});
+
+test("same-map NPC exchanges refresh the visible quest once without starting an action", async () => {
+  const main = readFileSync(join(modules, "main.js"), "utf8");
+  for (const t of ["QuestLog", "Inventory", "Pets"]) {
+    assert.ok(main.includes('c.on("' + t + '", (m) => { assist.questProgressChanged(m);'));
+  }
+  let requests = 0;
+  const assist = Object.assign(Object.create(FieldAssist.prototype), {
+    host: { requestCatalog: () => requests++ }, panel: {hidden:false}, page:"script",
+    taskOptions:[{title:"找新藏", handoff:"shinzo"}], taskPicker:{value:"找新藏"}
+  });
+  const bag = {t:"Inventory", items:[{slot:8, id:19623, pile:1}]};
+  assist.questProgressChanged(bag);
+  assist.questProgressChanged({t:"QuestLog"});
+  assist.questProgressChanged({t:"Pets", pets:[]});
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 1);
+  assist.questProgressChanged(bag);
+  assert.equal(assist.progressTimer, null);
+  assist.questProgressChanged({t:"Inventory", items:[]});
+  assert.ok(assist.progressTimer);
+  assist.panel.hidden = true;
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 1);
+  Object.assign(assist, {cancelPoint() {}, syncView() {}, toggle: {setAttribute() {}}});
+  assist.togglePanel(true);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 2);
+});

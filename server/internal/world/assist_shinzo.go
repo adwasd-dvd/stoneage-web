@@ -153,7 +153,9 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		hint += " 每人单独进洞，进洞后再组队。"
 	case shinzoFirst:
 		title, hint = "④ 进洞找新藏", "找新藏（47,23）领取金珠后再去挑战蛙王。"
-		if w.countItem(e, 19622) > 0 {
+		if e.eventNow(70) && !e.eventDone(69) || w.hasItem(e, 19623) {
+			hint = w.shinzoKnowledge(e, shinzoFirst).Next
+		} else if w.countItem(e, 19622) > 0 {
 			hint = "已有金珠，可去挑战里昂蛙王。"
 		}
 	case shinzoBoss:

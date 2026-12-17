@@ -28,7 +28,7 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		case !e.eventNow(70) || jade || bead || w.hasItem(e, 19621):
 			k.Phase, k.Next = "unconfirmed", "委托与领宠进度不一致，先核对新藏对话和任务物品。"
 		case e.floor != 5000 && e.floor != fishingVillage:
-			k.Phase, k.Next = "return", "已完成新藏委托，经福村回渔村找祖母，领取前预留一个宠位和一个道具格"
+			k.Phase, k.Next = "return", "已完成新藏委托，出洞后经福村回渔村找祖母，领取前预留一个宠位和一个道具格"
 		case hasShinzoMarefia(e) || w.hasItem(e, 19624):
 			k.Phase, k.Next = "unconfirmed", "已有一代玛蕾菲雅或项链，请核对领取进度，不要重复领取。"
 		case e.pets.freeCount() == 0:
@@ -43,7 +43,7 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 				}
 			}
 		}
-	case e.eventNow(70) && !e.eventNow(69) || bead && jade:
+	case e.eventNow(70) && (!e.eventNow(69) || bead || jade) || bead && jade:
 		k.Phase, k.Next = "unconfirmed", "请核对委托进度与金珠、黑玉，暂勿交付。"
 	case !e.eventNow(69):
 		k.Phase, k.Next = "accept", "到渔村（50,48）找愿藏的祖父接委托，出发前备好返程渔村羽毛"
@@ -81,4 +81,84 @@ func (t *playerAssistTask) shinzoGuide() string {
 		return t.start.ID
 	}
 	return ""
+}
+
+// Do not infer that a player is doing the quest from a helper route.
+// Only suggest an available walk. Native exchanges and fights stay manual.
+func (w *World) shinzoHandoff(e *entity) (string, string) {
+	if e.inv == nil || w.importedAssistRoutes[shinzoFirst].script == nil {
+		return "", ""
+	}
+	guide := shinzoQuest
+	if e.assistTask != nil && e.assistTask.shinzoGuide() != "" {
+		guide = e.assistTask.shinzoGuide()
+	}
+	if (e.floor == 30607 || e.floor == 30605 || e.floor == 30602 && !e.eventNow(69)) && !w.hasItem(e, 19622) && !w.hasItem(e, 19623) && !e.eventNow(70) && !e.eventDone(69) && guide != shinzoHelp {
+		guide = shinzoJade
+	}
+	k := w.shinzoKnowledge(e, guide)
+	if k.FreeBag < k.NeedFree {
+		return "", k.summary()
+	}
+	hint := k.Next
+	id := ""
+	switch k.Phase {
+	case "accept":
+		if e.floor == fishingVillage {
+			id = shinzoStart
+		}
+	case "gate", "amulet", "bead", "confirm":
+		if e.floor == fishingVillage {
+			return "", "先备好渔村返程羽毛，再选交通「渔村-福村」。" + hint
+		}
+		id = w.shinzoApproach(e, w.hasItem(e, 19621))
+		if id == shinzoExit {
+			// The resident executes just the next portal. The full player
+			// exit walk would pass through the house without stopping.
+			door := "从后院经后门（266,287）进入库伊家。"
+			if e.floor == 30606 {
+				door = "先从洞口（0,6）回到后院。" + door
+			}
+			return "", door + hint
+		}
+		if e.floor == 5001 && k.Phase == "amulet" {
+			id = shinzoShop
+		}
+		if e.floor == 30600 && k.Phase == "amulet" || e.floor == 30606 || e.floor == 30602 {
+			id = ""
+		}
+		if e.eventNow(70) && !e.eventDone(69) && k.Phase != "confirm" {
+			hint = "已交黑玉，还需再和新藏对话。" + hint
+		}
+	case "battle":
+		if e.floor == 30602 {
+			id = shinzoBoss
+		}
+	case "jade", "helper-return":
+		switch e.floor {
+		case 30607:
+			id = shinzoJade
+		case 30605:
+			id = shinzoReturn
+		case 30602:
+			if k.Phase == "helper-return" {
+				id = shinzoExit
+			}
+		}
+	case "return":
+		if e.floor == 30602 {
+			id = shinzoExit
+		}
+	case "grandma":
+		if e.floor == fishingVillage {
+			id = shinzoGrandma
+		}
+	}
+	if id != "" {
+		d := w.importedAssistRoutes[id]
+		if d.script == nil || !d.script.IncludesFloor(e.floor) {
+			id = ""
+		}
+	}
+	return id, hint
 }
