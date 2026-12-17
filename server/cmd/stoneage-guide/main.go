@@ -1,0 +1,40 @@
+// Command stoneage-guide prints public reference excerpts without starting a world.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"sa/server/internal/world"
+)
+
+func query(args []string, getenv func(string) string, out io.Writer) error {
+	question := strings.TrimSpace(strings.Join(args, " "))
+	if question == "" {
+		return fmt.Errorf("用法：stoneage-guide '游戏问题'")
+	}
+	var brain world.AIActorBrain
+	sources := []string{"本版内置攻略"}
+	for i, key := range []string{"STONEAGE_AI_RESIDENT_GUIDE", "STONEAGE_AI_RESIDENT_SCRIPT_GUIDE"} {
+		if path := getenv(key); path != "" {
+			if err := brain.LoadResidentGuide(path, i == 1); err != nil {
+				return fmt.Errorf("%s 加载失败：%w", key, err)
+			}
+			sources = append(sources, []string{"玩家资料库", "旧版脚本攻略"}[i])
+		}
+	}
+	return json.NewEncoder(out).Encode(struct {
+		Sources []string         `json:"sources"`
+		Hits    []world.GuideHit `json:"hits"`
+	}{sources, brain.QueryGuide(question)})
+}
+
+func main() {
+	if err := query(os.Args[1:], os.Getenv, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

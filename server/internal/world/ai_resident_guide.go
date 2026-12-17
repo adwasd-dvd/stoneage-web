@@ -10,9 +10,10 @@ import (
 const residentGuideExcerptRunes = 300
 
 type residentGuideExcerpt struct {
-	Title  string `json:"section"`
-	Text   string `json:"excerpt"`
-	legacy bool
+	Title    string `json:"section"`
+	Text     string `json:"excerpt"`
+	legacy   bool
+	document bool
 }
 
 // LoadResidentGuide adds a public reference before the shared brain starts.
@@ -24,6 +25,7 @@ func (b *AIActorBrain) LoadResidentGuide(path string, legacy bool) error {
 	excerpts := indexResidentGuide(string(raw))
 	for i := range excerpts {
 		excerpts[i].legacy = legacy
+		excerpts[i].document = true
 	}
 	b.guide = append(b.guide, excerpts...)
 	return nil
@@ -214,4 +216,30 @@ func (w *World) showHeroGuide(player, actor *entity, color int) {
 		}
 	}
 	w.sysMsg(player, actor.name+"告诉你：打开辅助脚本「"+heroCampaignTitle+"」。"+next, color)
+}
+
+// GuideHit is public reference material, never evidence of a character's state.
+type GuideHit struct {
+	Source  string `json:"source"`
+	Section string `json:"section"`
+	Excerpt string `json:"excerpt"`
+}
+
+// QueryGuide uses the same selection and ordering as a resident answering a player.
+func (b *AIActorBrain) QueryGuide(question string) []GuideHit {
+	hits := []GuideHit{}
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return hits
+	}
+	for _, note := range b.residentGuideFor(actorObservation{Message: question}) {
+		source := "本版内置攻略"
+		if note.legacy {
+			source = "旧版脚本攻略"
+		} else if note.document {
+			source = "玩家资料库"
+		}
+		hits = append(hits, GuideHit{Source: source, Section: note.Title, Excerpt: note.Text})
+	}
+	return hits
 }
