@@ -12,9 +12,13 @@ import (
 )
 
 func query(args []string, getenv func(string) string, out io.Writer) error {
+	direct := len(args) > 0 && args[0] == "--answer"
+	if direct {
+		args = args[1:]
+	}
 	question := strings.TrimSpace(strings.Join(args, " "))
 	if question == "" {
-		return fmt.Errorf("用法：stoneage-guide '游戏问题'")
+		return fmt.Errorf("用法：stoneage-guide [--answer] '游戏问题'")
 	}
 	var brain world.AIActorBrain
 	sources := []string{"本版内置攻略"}
@@ -26,10 +30,25 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 			sources = append(sources, []string{"玩家资料库", "旧版脚本攻略"}[i])
 		}
 	}
+	hits := brain.QueryGuide(question)
+	if direct {
+		if len(hits) == 0 {
+			_, err := fmt.Fprintln(out, "本服公开攻略未命中，请核实后再操作。")
+			return err
+		}
+		for _, hit := range hits {
+			for _, part := range hit.AnswerParts() {
+				if _, err := fmt.Fprintf(out, "【%s · %s】\n%s\n", part.Section, part.Source, part.Excerpt); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
 	return json.NewEncoder(out).Encode(struct {
 		Sources []string         `json:"sources"`
 		Hits    []world.GuideHit `json:"hits"`
-	}{sources, brain.QueryGuide(question)})
+	}{sources, hits})
 }
 
 func main() {
