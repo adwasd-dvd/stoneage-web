@@ -52,9 +52,10 @@ func TestPublicGuideHTTP(t *testing.T) {
 		}
 		var got struct {
 			Schema                                         string
+			DarkCave                                       []json.RawMessage
 			Travel, Materials, Storage, Brothers, JOT, SOT []json.RawMessage
 		}
-		if json.Unmarshal(raw, &got) != nil || got.Schema != "stoneage.guide.v1" || len(got.Travel) < 4 || len(got.Materials) < 1 || len(got.Storage) != 4 || len(got.Brothers) != 5 || len(got.JOT) != 28 || len(got.SOT) != 28 {
+		if json.Unmarshal(raw, &got) != nil || got.Schema != "stoneage.guide.v1" || len(got.DarkCave) != 2 || len(got.Travel) < 4 || len(got.Materials) < 1 || len(got.Storage) != 4 || len(got.Brothers) != 5 || len(got.JOT) != 28 || len(got.SOT) != 28 {
 			t.Fatal("missing public records")
 		}
 	}

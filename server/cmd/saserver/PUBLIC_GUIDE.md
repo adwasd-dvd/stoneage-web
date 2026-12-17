@@ -12,6 +12,7 @@
 
 |字段|对应的 stoneage-guide --catalog 参数|说明|
 |---|---|---|
+|darkCave|dark-cave|漆黑洞窟十层、二十层固定首领战。layer 是楼层，floor 与 x、y 是 NPC 出生中心。enemies 按原版配置顺序给出敌人编号和等级。landingFloor、landingX、landingY 是战胜落点。旧版目录可缺省。|
 |travel|travel|单人羽毛的物品编号、柜台位置、参考单价与落点|
 |storage|storage|普通寄放和账号仓库的容量、计费依据与限制。counterOrDefault 的 baseGold 是缺省费用|
 |materials|materials|材料、柜台和加工示例。加工有消耗，结果不保证|

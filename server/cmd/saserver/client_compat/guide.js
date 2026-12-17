@@ -23,6 +23,18 @@ export function gameGuideRows(doc) {
       `地图 ${r.shopFloor}（${r.shopX},${r.shopY}），参考价 ${r.unitGold} 石币。可尝试加工${r.example.name}，会消耗材料。路线仅带路。`,
       r.route === "katan-well-merchant" ? r.route : null, [r.itemId]);
   }
+  for (const r of doc.darkCave ?? []) {
+    const upper = r.layer === 20;
+    if ((!upper && r.layer !== 10) || r.floor !== 32000 + r.layer ||
+        !Array.isArray(r.enemies) || !r.enemies.length ||
+        !r.enemies.every(e => Number.isInteger(e.level) && e.level > 0)) throw new Error("invalid cave encounter");
+    const highest = Math.max(...r.enemies.map(e => e.level));
+    add("漆黑洞窟 · 第" + r.layer + "层 · " + r.npc,
+      `地图 ${r.floor}（${r.x},${r.y}）附近，共 ${r.enemies.length} 名敌人，最高 ${highest} 级。${r.preparation}` +
+      `胜利后到地图 ${r.landingFloor}（${r.landingX},${r.landingY}）。` +
+      (upper ? "战后仍显示地下 20 楼，请核对地图编号。" : "") + "人物转生和 MM 转宠共用此战。",
+      upper ? "quest:dark-cave-upper" : "quest:dark-cave-maze");
+  }
   for (const r of doc.katan ?? []) {
     add("卡坦捉鱼 · 第" + r.stage + "批 · " + r.pet,
       `地图 ${r.floor}（${r.x},${r.y}）野生 ${r.minLevel}–${r.maxLevel} 级。卡坦只收恰好 ${r.deliverLevel} 级的普通宠。先交第一批换凭证 #2607，再交第二批和凭证。改名也会被选中，保留的宠物先寄放。`, null, [2607]);

@@ -241,3 +241,21 @@ func TestGuideGrowth(t *testing.T) {
 		t.Fatal("growth catalog")
 	}
 }
+
+func TestGuideDarkCave(t *testing.T) {
+	var out bytes.Buffer
+	if err := query([]string{"--catalog", "dark-cave"}, nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Schema  string
+		Records []world.DarkCaveFact
+	}
+	if json.Unmarshal(out.Bytes(), &doc) != nil || doc.Schema != "stoneage.dark-cave.v1" || len(doc.Records) != 2 || doc.Records[1].LandingFloor != 32021 || len(doc.Records[0].Enemies) != 5 {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := query([]string{"--answer", "帖拉所伊朵多少级？"}, func(string) string { return "" }, &out); err != nil || !strings.Contains(out.String(), "最高 120 级") {
+		t.Fatal(err, out.String())
+	}
+}

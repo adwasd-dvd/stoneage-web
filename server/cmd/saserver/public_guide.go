@@ -11,6 +11,7 @@ import (
 // Keep the wire types restricted to the public stoneage-guide exports.
 func registerPublicGuide(mux *http.ServeMux) {
 	body, err := json.Marshal(struct {
+		DarkCave      []world.DarkCaveFact   `json:"darkCave"`
 		GrowthAliases []world.PetGrowthAlias `json:"growthAliases"`
 		Growth        []world.PetGrowthFact  `json:"growth"`
 		Katan         []world.KatanFishFact  `json:"katan"`
@@ -21,7 +22,7 @@ func registerPublicGuide(mux *http.ServeMux) {
 		Brothers      []world.BrothersFact   `json:"brothers"`
 		JOT           []world.JOTStopFact    `json:"jot"`
 		SOT           []world.IslandStopFact `json:"sot"`
-	}{world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
+	}{world.DarkCaveReferences(), world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
 	mux.HandleFunc("/guide/v1/catalog.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

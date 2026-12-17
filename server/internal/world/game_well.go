@@ -44,6 +44,9 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	if note, ok := petGrowthGuide(q); ok {
 		return note, true
 	}
+	if note, ok := darkCaveGuide(q); ok {
+		return note, true
+	}
 	if note, ok := katanPublicGuide(q); ok {
 		return note, true
 	}
