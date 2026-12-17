@@ -117,9 +117,6 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			if plan.ID == foobaPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentFoobaScript.Purpose
-				if !w.nativeActivityComplete(e, plan) {
-					entry.Purpose = w.foobaProgress(e) + "。" + entry.Purpose
-				}
 			}
 			if plan.ID == foobaFatherPlan {
 				entry.Folder = "版本任务 › 1.82"
@@ -312,6 +309,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
 			entry.Reason = blocked // the route ahead cannot be continued (#660)
 		}
+	}
+	if plan.ID == foobaPlan && !w.nativeActivityComplete(e, plan) {
+		entry.Purpose = w.foobaProgress(e) + "。" + entry.Purpose
 	}
 }
 

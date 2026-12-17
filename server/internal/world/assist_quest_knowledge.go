@@ -398,6 +398,12 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 				k.Next = "请核对任务起点和所需道具"
 			}
 		}
+		if name == foobaPlan {
+			progress := w.foobaProgress(e)
+			if !strings.HasPrefix(k.Next, progress) {
+				k.Next = progress + "。" + k.Next
+			}
+		}
 		return k
 	}
 	k.Phase, k.Next = step.Phase, step.Task

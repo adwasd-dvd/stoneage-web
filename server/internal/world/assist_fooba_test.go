@@ -296,8 +296,23 @@ func TestFoobaAllBones(t *testing.T) {
 		}
 		probe := &playerAssistTask{}
 		probe.plan.ID = foobaPlan
+		field, bag := *e, *e.inv
+		field.inv = &bag
+		field.floor, field.x, field.y = 200, 668, 652
+		blocked := w.assistHelpPlan(&field, probe)
+		w.addItem(field.inv, w.newItem(w.game.Items[2446]))
+		changed := w.assistHelpPlan(&field, probe)
+		if k := changed.QuestKnowledge; k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "11 根") || blocked.matches(changed) {
+			t.Errorf("blocked hand-in %+v", k)
+		}
 		before := w.assistHelpPlan(e, probe)
 		w.addItem(e.inv, w.newItem(w.game.Items[2446]))
+		plan, _ := playerAssistPlan(playerQuestPrefix + foobaPlan)
+		var entry proto.AssistScript
+		w.describeAssistQuestStep(e, plan, &entry)
+		if entry.Reason != "" || !strings.Contains(entry.Purpose, "11 根") {
+			t.Errorf("catalog %s %s", entry.Purpose, entry.Reason)
+		}
 		after := w.assistHelpPlan(e, probe)
 		if k := after.QuestKnowledge; k == nil || k.Phase != "submit" || !strings.Contains(k.Next, "11 根") || !strings.Contains(k.Next, "全部") || before.matches(after) {
 			t.Errorf("changed hand-in %+v", k)
