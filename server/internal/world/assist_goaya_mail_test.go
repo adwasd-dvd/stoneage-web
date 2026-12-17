@@ -1,7 +1,6 @@
 package world
 
 import (
-	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -11,8 +10,10 @@ import (
 )
 
 func TestGoayaMail(t *testing.T) {
-	for _, ai := range []bool{false, true} {
-		t.Run(fmt.Sprint(ai), func(t *testing.T) {
+	for _, name := range []string{"player", "resident", "resident-with-flower-request"} {
+		t.Run(name, func(t *testing.T) {
+			ai := name != "player"
+			flower := name == "resident-with-flower-request"
 			w, db, g := setup(t)
 			c := newChar(t, db, "mail", 20401, 12, 14)
 			cl := &fakeClient{}
@@ -31,6 +32,17 @@ func TestGoayaMail(t *testing.T) {
 				}
 				w.Rules.EncounterRate = 0
 				e.char.Level, e.char.Gold = 95, 50000
+				if flower {
+					// An expedition-ready resident below the island training threshold
+					// already has Yayoi's shell and has completed the pet quest.
+					e.char.Level, e.char.SavePoints = 65, 3
+					e.setEventDone(6)
+					e.setEventNow(2)
+					w.addItem(e.inv, w.newItem(g.Items[2414]))
+					if why := w.shellFlowerBlock(e); why != "" {
+						t.Errorf("flower blocked before starting the letter: %s", why)
+					}
+				}
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
@@ -84,7 +96,11 @@ func TestGoayaMail(t *testing.T) {
 			if !ai || t.Failed() {
 				return
 			}
-			for _, phase := range []mailPhase{mailReply, 0} {
+			phases := []mailPhase{mailReply, 0}
+			if flower {
+				phases = []mailPhase{mailReply, mailReturn, 0}
+			}
+			for i, phase := range phases {
 				if !w.Flush(8*time.Second) || w.Panics() != 0 {
 					t.Fatal("world failed")
 				}
@@ -102,6 +118,12 @@ func TestGoayaMail(t *testing.T) {
 				if e == nil {
 					t.Fatal("resident missing")
 				}
+				if flower {
+					why := next.shellFlowerBlock(e)
+					if !e.eventNow(2) || (why == "") != (phase == 0) {
+						t.Errorf("mail phase %d, flower request %v, shell guard %q", phase, e.eventNow(2), why)
+					}
+				}
 				if phase == 0 {
 					checkMailReward(t, next, e)
 					if _, v := next.residentGoayaMail(e); v != 0 {
@@ -112,7 +134,7 @@ func TestGoayaMail(t *testing.T) {
 				if a, p := next.goayaMailEntry(e); p != phase || a.Reason != "" || !sameIntSet(a.MaterialIDs, []int{2426}) {
 					t.Fatalf("lost reply phase %v %+v", p, a)
 				}
-				runMailBid(t, next, e, 0)
+				runMailBid(t, next, e, phases[i+1])
 				w = next
 			}
 		})

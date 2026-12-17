@@ -32,7 +32,9 @@ func (w *World) shellFlowerBlock(e *entity) string {
 		// Preserve travel and other hand-ins even when this offer wins a new bid.
 		// Black Uli still requires a shell for training trips after event 64.
 		island := e.char.Level >= 80 || e.eventNow(63) || e.eventDone(63) || e.eventNow(64) || !canRecoverShellWithFlower(e)
-		goaya := e.eventNow(6) || e.eventNow(7)
+		// Both collecting the reply (event07_2) and handing it in
+		// (event07_1) require the shell, even between events 7 and 8.
+		goaya := e.eventNow(6) || e.eventNow(7) || e.eventNow(8) || (e.eventDone(7) && !e.eventDone(8))
 		ore := e.eventNow(23) || e.eventNow(24) || e.eventNow(25) || e.eventNow(26) || w.hasItem(e, 2503) || w.hasItem(e, 2504)
 		if island || goaya || ore || e.eventNow(140) || w.hasItem(e, 19715) {
 			return "保留贝壳供入岛或其他委托使用"
