@@ -423,13 +423,13 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 		// the same trip once the resident skips the gift decision.
 		r.ledger.GiftStage = nil
 	}
-	var gift, caught *Pet
+	var gift, caught, wild *Pet
 	shellStep, mengStep := -1, -1
 	steps := 600
 	var meng *residentSharedAssist
 	deepStep, releaseStep := -1, -1
 	if noGift {
-		steps = 3600
+		steps = 3800
 	}
 	for step := 0; step < steps; step++ {
 		now = now.Add(time.Second)
@@ -437,6 +437,15 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 			w.aiBattleCommands(e)
 			capture := ft.cmd != nil && ft.cmd.Kind == battle.Capture
 			w.resolveTurn(ft.room)
+			if noGift && w.petAt(e, 0) != nil {
+				wild = w.petAt(e, 0)
+				if releaseStep < 0 || step <= releaseStep || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil ||
+					e.floor != 100 || r.script != nil || r.sharedAssist != nil || wild.TempNo != 1 || wild.EnemyID != 140 ||
+					wild.GetLevel != 1 || wild.Owner != e.char.ID || wild.KatanCatch {
+					t.Fatalf("unexpected first capture step=%d floor=%d species=%d enemy=%d", step, e.floor, wild.TempNo, wild.EnemyID)
+				}
+				t.Logf("first wild capture step=%d floor=%d species=%d goal=%q", step, e.floor, wild.TempNo, e.aiActor.goal)
+			}
 			if caught == nil && w.petAt(e, 1) != nil {
 				caught = w.petAt(e, 1)
 				if gift == nil || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || caught.TempNo != 3 || caught.EnemyID != 143 {
@@ -494,9 +503,17 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 					t.Fatal("unexpected second hunt state at Meng departure")
 				}
 			}
-			if r.ledger.GiftStage != nil || e.pets.freeCount() != 2 || w.petAt(e, 0) != nil || w.petAt(e, 1) != nil ||
+			wantFree := 2
+			if wild != nil {
+				wantFree--
+			}
+			if r.ledger.GiftStage != nil || e.pets.freeCount() != wantFree || w.petAt(e, 0) != wild || w.petAt(e, 1) != nil ||
 				!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 {
 				t.Fatalf("control changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
+			}
+			// Evaluate second-hunt eligibility at the first occupied slot.
+			if wild != nil {
+				break
 			}
 			continue
 		}
@@ -513,7 +530,9 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 	}
 	if noGift {
 		a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
-		t.Logf("no gift after %d steps: floor=%d goal=%q free=%d", steps, e.floor, e.aiActor.goal, e.pets.freeCount())
+		if wild == nil {
+			t.Fatalf("no wild capture within %d steps", steps)
+		}
 		if mengStep < 0 || deepStep <= mengStep || releaseStep <= deepStep || !meng.closed {
 			t.Fatalf("incomplete Meng trip start=%d depth=%d release=%d", mengStep, deepStep, releaseStep)
 		}
