@@ -154,7 +154,6 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	// Prefer a usable pet on this route (above), then one blocked only
 	// by crowding, then an alternate destination. Never let bag order
 	// turn a different pet's completed step into advice to repeat it.
-	k.NeedFree = 0
 	var crowded, unavailable, raised bool
 	var alternate int
 	for slot, p := range e.pets.Pets {
@@ -190,6 +189,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	case unavailable:
 		k.Phase, k.Next = "unavailable", "达到当前上限的 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
 	case raised:
+		k.NeedFree = 0
 		k.Phase, k.Next = "raised", fmt.Sprintf("本人携带的 %d 级 MM 已提高上限，无需重复解锁。", level)
 	default:
 		k.Phase, k.Next = "prepare", "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。"+hint

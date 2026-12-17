@@ -90,8 +90,13 @@ func TestMarefiaKnowledge(t *testing.T) {
 				for range 81 {
 					objects = append(objects, w.putGround(e.floor, e.x, e.y, "gold", "", 0, &ground{}))
 				}
-				if got := w.currentQuestKnowledge(e); got.Phase != "crowded" || strings.Contains(got.Next, "放在面前") {
+				if got := w.currentQuestKnowledge(e); got.Phase != "crowded" || got.NeedFree != 3 || !strings.Contains(got.Next, "还差 2") || strings.Contains(got.Next, "放在面前") {
 					t.Errorf("crowded %+v", got)
+				}
+				before := w.assistHelpPlan(e, task)
+				e.inv[data.EquipSlots] = nil
+				if before.matches(w.assistHelpPlan(e, task)) {
+					t.Error("stale crowd and bag guidance")
 				}
 				for _, o := range objects {
 					w.removeGround(o)
