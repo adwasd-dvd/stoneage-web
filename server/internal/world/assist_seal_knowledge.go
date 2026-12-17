@@ -31,18 +31,11 @@ func (w *World) sealGuide(e *entity) (string, *questKnowledge) {
 	if !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) || (!revisit && !sealStoryActive(e)) {
 		return stop("prepare", "先核对成人礼、找新藏、领玛蕾菲雅与精灵王宠物转生进度。带路不能代替前置。")
 	}
+	if e.floor == 30691 && e.eventNow(71) && !e.eventDone(71) && !e.eventDone(72) {
+		return skyArrival(e, k)
+	}
 	if e.party != nil {
 		return stop("party", "封印剧情需单人操作，先核对队伍状态再刷新。")
-	}
-	if e.floor == 30691 && e.eventNow(71) && !e.eventDone(71) && !e.eventDone(72) {
-		if !e.eventNow(72) {
-			return stop("island", "已到天空之岛，先找地精灵玛蕾菲雅（85,66）接委托，再交谈一次领羽毛。")
-		}
-		k.NeedFree = 1
-		if k.FreeBag == 0 {
-			return stop("space", "先整理一格背包，再找地精灵玛蕾菲雅（85,66）领羽毛。")
-		}
-		return stop("feather", "再找地精灵玛蕾菲雅（85,66）领羽毛，随后查看天空岛任务。")
 	}
 	if id := sealApproachRoute(e); id != "" {
 		if id == sealEntrance {

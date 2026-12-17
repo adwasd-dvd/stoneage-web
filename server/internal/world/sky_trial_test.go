@@ -212,8 +212,8 @@ func TestSkyTrialKnowledge(t *testing.T) {
 	w.Enter(c, &fakeClient{})
 	w.Do(func() {
 		e := w.players[id]
-		original := e.floor
-		defer func() { e.floor = original }()
+		floor, x, y := e.floor, e.x, e.y
+		defer func() { e.floor, e.x, e.y = floor, x, y }()
 		check := func(floor int, script, phase, text string) {
 			e.floor = floor
 			got, k := w.skyGuide(e)
@@ -233,9 +233,11 @@ func TestSkyTrialKnowledge(t *testing.T) {
 		}
 		check(30691, "", "prepare", "前置")
 		prepareSealGuide(e)
+		e.party = &party{slots: [partyMax]*entity{e}}
 		check(30691, "", "island", "接委托")
 		e.setEventNow(72)
 		check(30691, "", "feather", "领羽毛")
+		e.party = nil
 		e.setEventDone(71)
 		e.clearEventNow(71)
 		for i, s := range skyStages {
@@ -244,6 +246,8 @@ func TestSkyTrialKnowledge(t *testing.T) {
 			if k := w.questKnowledgeFor(e, importedQuestGuide(s.onward)); k == nil || k.Phase != "ring" {
 				t.Errorf("missing help for %s", s.onward)
 			}
+			task := &playerAssistTask{start: proto.AssistTaskControl{ID: s.onward}}
+			before := w.assistHelpPlan(e, task)
 			saved := e.inv
 			e.inv = cloneInventory(saved)
 			for j := 0; j < len(e.inv) && w.freeBagSlots(e) > 0; j++ {
@@ -253,8 +257,28 @@ func TestSkyTrialKnowledge(t *testing.T) {
 			e.inv = saved
 			w.addItem(e.inv, w.newItem(g.Items[19641+i]))
 			check(30696+i, s.onward, "route", s.next+"之界")
+			if before.QuestKnowledge == nil || before.matches(w.assistHelpPlan(e, task)) {
+				t.Errorf("stale help for %s", s.onward)
+			}
 		}
 		check(30695, "", "dark", "31,15")
+		e.clearEvent(69)
+		check(30695, "", "prepare", "前置")
+		e.setEventDone(69)
+		e.x, e.y = 12, 34
+		e.assistTask = &playerAssistTask{start: proto.AssistTaskControl{ID: skyGateWalk}}
+		check(30689, "", "resume", "继续")
+		e.assistTask = nil
+		check(30689, darkTrialMaze, "route", "46,29")
+		e.x, e.y = 44, 30
+		check(30689, "", "maze", "手动挑战")
+		check(30670, "", "pet", "邦达霍恩")
+		pets := *e.pets
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{}
+		}
+		check(30670, "", "pet-space", "空位")
+		*e.pets = pets
 		e.setEventDone(72)
 		e.clearEventNow(72)
 		check(30691, "", "done", "已完成")
