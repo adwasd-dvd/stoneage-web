@@ -104,7 +104,7 @@ func (w *World) residentActivityBlocked(e *entity, step activities.Step, reason 
 	w.recordAIProfile(p, "任务卡关", label)
 	r.review = label
 	r.activityReview = &activityReviewTicket{label: label, planID: step.PlanID, task: step.Task, phase: step.Phase, blocked: step.Blocked,
-		life: e.char.ID, trans: e.char.Trans, run: r.script, deadline: r.nextActivityReview}
+		conditions: w.activityReviewConditions(e, step), life: e.char.ID, trans: e.char.Trans, run: r.script, deadline: r.nextActivityReview}
 	if r.script != nil {
 		r.activityReview.frame = r.script.residentScriptFrame
 	}

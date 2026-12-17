@@ -25,6 +25,35 @@ type activityReviewTicket struct {
 	frame                        residentScriptFrame
 	deadline                     time.Time
 	sent, accepted               bool
+	conditions                   reviewConditions
+}
+
+// Execution failures (e.g. an unaffordable shop offer) can leave
+// Step.Blocked empty. Invalidate on changed inputs, never replay the action.
+type reviewConditions struct {
+	action, npc            string
+	at                     activities.Point
+	floor, to, item        int
+	available, free, price int
+	shop                   bool
+}
+
+func (w *World) activityReviewConditions(e *entity, step activities.Step) reviewConditions {
+	t := step.Target
+	c := reviewConditions{action: t.Action, npc: t.NPC, at: t.At, floor: t.Floor, to: t.To, item: t.Item}
+	if step.Blocked != "" {
+		return c
+	}
+	c.available = w.residentDiscretionaryGold(e)
+	c.free = w.freeBagSlots(e)
+	if t.Action == "buy" {
+		offer := w.activityShopOffer(t)
+		c.shop = offer.shop != nil
+		c.price = offer.good.price
+	} else if t.Action == "charm-pet" {
+		c.price = w.heroPracticeCharmQuote(e)
+	}
+	return c
 }
 
 const activityReviewWindow = 6 * time.Minute
@@ -61,7 +90,7 @@ func (w *World) reviewStillCurrent(e *entity, a *activityReviewTicket) bool {
 		return false
 	}
 	step, ok := w.residentActivityStep(e, plan)
-	return ok && a.sameStep(step) && a.blocked == step.Blocked
+	return ok && a.sameStep(step) && a.blocked == step.Blocked && a.conditions == w.activityReviewConditions(e, step)
 }
 
 // Only observe an actual native action on the blocked stage. Changes while

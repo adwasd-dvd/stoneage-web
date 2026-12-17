@@ -301,3 +301,40 @@ func TestActivityReviewBeforeDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestActivityReviewShopBudgetChanged(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 100, 412, 338)
+		e.char.Level = 80
+		e.char.Gold = 0
+		e.setEventNow(55)
+		e.setEventNow(64)
+		e.setEventDone(63)
+		pet := w.petFromEnemy(game.Battle.Enemies[1483])
+		w.addPet(e, pet)
+		useTestScriptHelp(w, t.Context())
+		plan, _ := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Target.Action != "buy" || step.Blocked != "" {
+			t.Errorf("expected mine shop, got %+v", step)
+			return
+		}
+		w.residentActivityBlocked(e, step, "找不到权利书柜台或可支配石币不足")
+		a := p.resident.activityReview
+		if !w.reviewStillCurrent(e, a) {
+			t.Error("queued purchase changed prematurely")
+		}
+		e.char.Gold = 100000
+		if w.planAIActor(e, a.label) || p.resident.review != "" || p.resident.activityReview != nil || w.aiActors.activityReviews.Requested != 0 || e.char.Gold != 100000 || w.hasItem(e, 2477) {
+			t.Error("stale purchase review dispatched or modified inventory")
+		}
+	})
+}
