@@ -68,10 +68,10 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 
 func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Helper()
-	runResidentLedgerFlightPlan(t, w, e, now, program, destination, away, returnToPoint, "", throughPlanner...)
+	runResidentLedgerFlightPlan(t, w, e, now, program, destination, away, returnToPoint, "", false, throughPlanner...)
 }
 
-func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, throughPlanner ...func(residentLedgerSupplyQuote)) {
+func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, expireOnWalk bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Helper()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
@@ -223,6 +223,24 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 			fillersClosed = 0
 		}
 	}
+	if expireOnWalk {
+		for range 100 {
+			if r.sharedAssist != nil {
+				break
+			}
+			step()
+		}
+		if r.sharedAssist == nil || r.sharedAssist.care != careSupply || r.sharedAssist.task.care.supply.lines[0].revisit == nil || e.char.Gold != gold {
+			t.Error("expected bound supply before checkout")
+			return
+		}
+		interrupted.expires = *now
+		runResidentSupply(t, w, e)
+		if e.char.Gold != gold || w.contractItemCount(e, missing) != 0 || stats.ResumeQueued != 0 || r.decision.experience.supply != nil || l.planner.revisit != nil {
+			t.Error("expired detour paid, resumed or remained armed")
+		}
+		return
+	}
 	for range 120 {
 		if l.Resume != nil {
 			break
@@ -328,6 +346,10 @@ func finishExperienceIntegrationFlight(w *World, e *entity, now *time.Time) {
 }
 
 func TestResidentLedgerRevisitAfterQuest(t *testing.T) {
+	t.Run("resume", func(t *testing.T) { testLedgerQuestDetour(t, false) })
+	t.Run("expired on walk", func(t *testing.T) { testLedgerQuestDetour(t, true) })
+}
+func testLedgerQuestDetour(t *testing.T, expireOnWalk bool) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -342,7 +364,7 @@ func TestResidentLedgerRevisitAfterQuest(t *testing.T) {
 		*now = now.Add(20 * time.Minute)
 		w.warpForAny(e, fishingVillage, 91, 90, false)
 		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
-		runResidentLedgerFlightPlan(t, w, e, now, p, 3000, true, false, "action/quest/adult-rite/", func(offer residentLedgerSupplyQuote) {
+		runResidentLedgerFlightPlan(t, w, e, now, p, 3000, true, false, "action/quest/adult-rite/", expireOnWalk, func(offer residentLedgerSupplyQuote) {
 			l := e.aiActor.resident.workLedger
 			b := l.block(offer.fact.Work)
 			if !w.revisitableSupply(offer) || b == nil {
@@ -380,6 +402,9 @@ func TestResidentLedgerRevisitAfterQuest(t *testing.T) {
 			b.checkpoint.floor = floor
 		})
 		stats := w.aiActors.workLedgerStats
+		if expireOnWalk {
+			return
+		}
 		if stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 || stats.Model.Dispatched != 1 || stats.Resumed != 1 || e.aiActor.resident.workLedger.planner.revisit != nil {
 			t.Errorf("native resumption attributed to planner or not consumed: %+v", stats.Model)
 		}

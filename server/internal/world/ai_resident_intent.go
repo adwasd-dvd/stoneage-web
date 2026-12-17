@@ -225,9 +225,6 @@ func (w *World) chooseResidentIntent(e *entity) {
 	ranking := w.rankResidentActions(e, state)
 	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
 		w.residentLedgerPlanReady(e, r.workLedger) {
-		if w.revisitLedgerSupply(e, r.workLedger, ranking[0], state) {
-			return
-		}
 		if i := w.residentLedgerPlanWishBid(e, r.workLedger, r.workLedger.residentLedgerPlanPreferredWish(), ranking, state); i > 0 {
 			promoteResidentLedgerBid(ranking, i)
 		}
