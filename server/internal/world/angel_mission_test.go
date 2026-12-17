@@ -151,11 +151,11 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 	})
 	hc.take()
 	handInAngelTrophy(t, w, heroID, carf, hc)
-	m, err = db.FindAngelMission(t.Context(), hero.ID)
+	m, err = db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID})
 	if err != nil || m.State != store.AngelMissionHeroComplete {
 		t.Fatalf("Carf did not settle the mission: %+v, %v", m, err)
 	}
-	count, err := db.AngelHeroCompletions(t.Context(), hero.ID)
+	count, err := db.AngelHeroCompletions(t.Context(), store.AngelMissionActor{ID: hero.ID})
 	if err != nil || count != 1 {
 		t.Fatalf("Carf did not record one completed mission: %d, %v", count, err)
 	}
@@ -197,7 +197,7 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 			}
 		})
 	}
-	m, err = db.FindAngelMission(t.Context(), hero.ID)
+	m, err = db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID})
 	if err != nil || !m.AngelClaimed || !m.HeroClaimed {
 		t.Fatalf("both claims must be persisted: %+v, %v", m, err)
 	}
@@ -219,10 +219,10 @@ func TestAngelMissionEarthCompletionAndReward(t *testing.T) {
 		t.Fatalf("GM query could not find the original account assignment: %+v", info)
 	}
 	w.GmCommand(heroID, "/angelclean "+strconv.FormatInt(m.ID, 10))
-	if cleared, err := db.FindAngelMission(t.Context(), hero.ID); err != nil || cleared.ID != 0 {
+	if cleared, err := db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID}); err != nil || cleared.ID != 0 {
 		t.Fatalf("GM cleanup did not release the assignment: %+v, %v", cleared, err)
 	}
-	if count, err := db.AngelHeroCompletions(t.Context(), hero.ID); err != nil || count != 1 {
+	if count, err := db.AngelHeroCompletions(t.Context(), store.AngelMissionActor{ID: hero.ID}); err != nil || count != 1 {
 		t.Fatalf("clearing an assignment removed its prior completion: %d, %v", count, err)
 	}
 }
@@ -480,7 +480,7 @@ func TestAngelMissionRemainingNativeTurnIns(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().Unix()
-			if err := db.AcceptAngelMission(t.Context(), m.ID, angel.ID, now, now+3600, "[]"); err != nil {
+			if err := db.AcceptAngelMission(t.Context(), m.ID, store.AngelMissionActor{ID: angel.ID}, now, now+3600, "[]"); err != nil {
 				t.Fatal(err)
 			}
 			heroID := int(hero.ID)
@@ -510,7 +510,7 @@ func TestAngelMissionRemainingNativeTurnIns(t *testing.T) {
 					}
 				}
 			})
-			got, err := db.FindAngelMission(t.Context(), hero.ID)
+			got, err := db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID})
 			if err != nil || got.State != store.AngelMissionHeroComplete {
 				t.Fatalf("NPC did not complete mission %d: %+v, %v", c.mission, got, err)
 			}
@@ -567,13 +567,13 @@ func TestAngelMissionAutomaticInvitation(t *testing.T) {
 		}
 	})
 	w.StatUp(int(angel.ID), 0)
-	m, err := db.FindAngelMission(t.Context(), angel.ID)
+	m, err := db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: angel.ID})
 	if err != nil || m.ID != 0 {
 		t.Fatalf("spending a point with more remaining triggered a summons: %+v, %v", m, err)
 	}
 	for range 32 {
 		w.StatUp(int(angel.ID), 0)
-		m, err = db.FindAngelMission(t.Context(), angel.ID)
+		m, err = db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: angel.ID})
 		if err != nil || m.ID != 0 {
 			break
 		}
@@ -611,7 +611,7 @@ func TestAngelMissionConditionsUseAssignedRoleAndBoundToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AcceptAngelMission(t.Context(), offer.ID, angel.ID, 1000, 2000, "[]"); err != nil {
+	if err := db.AcceptAngelMission(t.Context(), offer.ID, store.AngelMissionActor{ID: angel.ID}, 1000, 2000, "[]"); err != nil {
 		t.Fatal(err)
 	}
 	w.Do(func() {
@@ -686,7 +686,7 @@ func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
 	if prompt == nil || prompt.Seq != angelAskSeq || prompt.Buttons != BtnYesNo {
 		t.Fatalf("expected the angel to get the original offer: %+v", prompt)
 	}
-	m, err := db.FindAngelMission(t.Context(), hero.ID)
+	m, err := db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID})
 	if err != nil || m.State != store.AngelMissionOffered || m.Mission != 2 {
 		t.Fatalf("hero should share the pending assignment: %+v, %v", m, err)
 	}
@@ -703,7 +703,7 @@ func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
 	if prompt == nil || prompt.Seq != angelAskSeq {
 		t.Fatal("one free slot should keep the offer open")
 	}
-	m, err = db.FindAngelMission(t.Context(), hero.ID)
+	m, err = db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID})
 	if err != nil || m.State != store.AngelMissionOffered {
 		t.Fatalf("inventory refusal should preserve pending state: %+v, %v", m, err)
 	}
@@ -712,7 +712,7 @@ func TestAngelMissionInvitationAndTokenIssue(t *testing.T) {
 		p.inv[len(p.inv)-2] = nil
 	})
 	w.NpcWindowReply(id, 0, angelAskSeq, BtnYes, "")
-	after, err := db.FindAngelMission(t.Context(), hero.ID)
+	after, err := db.FindAngelMission(t.Context(), store.AngelMissionActor{ID: hero.ID})
 	if err != nil || after.State != store.AngelMissionActive || after.ID != m.ID {
 		t.Fatalf("acceptance did not activate the original offer: %+v, %v", after, err)
 	}

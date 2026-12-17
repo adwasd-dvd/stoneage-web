@@ -82,6 +82,7 @@ func (w *World) startResidentSupportAssembly(e, departure *entity) bool {
 
 func residentSupportPeerAvailable(leader, peer *entity) bool {
 	if peer == leader || peer.aiActor == nil || peer.aiActor.resident == nil || peer.aiActor.owner != nil ||
+		peer.aiActor.angelHandoff || peer.aiActor.angelJourney ||
 		peer.floor != leader.floor || peer.hidden() || peer.busy() || peer.party != nil ||
 		peer.fs&fsTell == 0 || residentHasFreight(peer) {
 		return false

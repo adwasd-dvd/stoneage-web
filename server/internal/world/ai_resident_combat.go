@@ -187,6 +187,27 @@ func (w *World) residentEscapesWildEncounter(e *entity, ft *fight) bool {
 	if room.npc != nil || room.onEnd != nil || room.pvp || slices.Contains(w.Rules.NoEscapeFloors, e.floor) {
 		return false
 	}
+	if e.aiActor.angelCombat == angelTransit {
+		// An automatic escape by the leader dissolves the native party.
+		// On the hunt approach, let the managed party judge ordinary danger.
+		return e.floor != earthApproach || !e.eventNow(earthHunt) ||
+			e.aiActor.resident.returning || !residentOwnTeam(e)
+	}
+	if e.aiActor.angelCombat == angelFangHunt {
+		if w.residentPatrolsEarthFangArea(e) && residentOwnTeam(e) {
+			// Let the expedition use ordinary danger checks. A forced escape
+			// from a ghost-only encounter would disband the leader's party.
+			return false
+		}
+		for _, enemy := range room.b.F {
+			// 魔兽帖尼布 is the source named by the quest. Ghost-only
+			// encounters consume supplies without advancing this objective.
+			if earthFangEnemyInBattle(enemy) {
+				return false
+			}
+		}
+		return true
+	}
 	if strings.HasPrefix(e.aiActor.goal, "前往转生守护兽出没处 · ") && w.residentSeeksRebirthGuardian(e) ||
 		strings.HasPrefix(e.aiActor.goal, "前往精灵王房间 · ") && w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && w.characterRebirthQualification(e) == "" {
 		return true

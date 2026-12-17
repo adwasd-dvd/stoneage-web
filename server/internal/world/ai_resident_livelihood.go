@@ -353,7 +353,7 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	r := p.resident
 	// Wait for the character's own activities and obligations to settle.
 	if r.livelihood.Generation >= 200 || p.owner != nil || e.party != nil || e.busy() || e.bus != nil ||
-		e.fm.Name != "" || r.credit.Principal > 0 || residentHasFreight(e) {
+		e.fm.Name != "" || r.credit.Principal > 0 || residentHasFreight(e) || w.residentAngelMissionPending(e, now) {
 		return false
 	}
 	for _, other := range w.aiActors.profiles {

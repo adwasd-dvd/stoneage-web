@@ -337,7 +337,7 @@ func residentBattleHealthAfterAid(room *battleRoom, target *battle.Fighter) (hp,
 	return target.MaxHP - ownMissing, mountHP, missing
 }
 
-func (w *World) residentBattleAssist(e *entity) *battle.Command {
+func (w *World) residentBattleAssist(e, preferred *entity) *battle.Command {
 	ft := e.fight
 	if w.aiActors == nil || !w.aiActors.adaptiveTraining || len(ft.room.members) < 2 {
 		return nil
@@ -348,10 +348,14 @@ func (w *World) residentBattleAssist(e *entity) *battle.Command {
 		other := member.fight.slot
 		ally := ft.b.F[other]
 		if member == e || member.fight.rescuePending || other/battle.SideOffset != ft.slot/battle.SideOffset ||
-			!ally.Alive() || ally.HP*2 >= ally.MaxHP {
+			!ally.Alive() {
 			continue
 		}
 		hp, _, missing := residentBattleHealthAfterAid(ft.room, ally)
+		if member == preferred && hp*4 < ally.MaxHP*3 {
+			target, deficit = ally, missing
+			break
+		}
 		if hp*2 < ally.MaxHP && (target == nil || hp*target.MaxHP < targetHP*ally.MaxHP) {
 			target, targetHP, deficit = ally, hp, missing
 		}

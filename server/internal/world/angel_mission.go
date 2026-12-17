@@ -19,11 +19,19 @@ const (
 	heroTokenID  = 2885
 )
 
+func (e *entity) angelMissionActor() store.AngelMissionActor {
+	actor := store.AngelMissionActor{ID: e.char.ID}
+	if e.aiActor != nil {
+		actor.Profile = e.aiActor.key
+	}
+	return actor
+}
+
 // angelMissionCondition mirrors NPC_ActionMissionAngelCheck and
 // NPC_ActionMissionHeroCheck. Token instances refer to the persistent
 // assignment, whose row binds both characters and the mission.
 func (w *World) angelMissionCondition(e *entity, name string, mission int) bool {
-	if _, exists := w.game.AngelMissions[mission]; !exists || e.aiActor != nil {
+	if _, exists := w.game.AngelMissions[mission]; !exists {
 		return false
 	}
 	state := store.AngelMissionActive
@@ -35,7 +43,7 @@ func (w *World) angelMissionCondition(e *entity, name string, mission int) bool 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	m, err := w.db.FindAngelMission(ctx, e.char.ID)
+	m, err := w.db.FindAngelMission(ctx, e.angelMissionActor())
 	if err != nil {
 		w.log.Warn("读取天使召唤归属失败", "err", err)
 		return false
@@ -115,6 +123,7 @@ func (w *World) offerAngelMission(angel, hero *entity, missionID int) (store.Ang
 	defer cancel()
 	m, err := w.db.OfferAngelMission(ctx, store.AngelMission{
 		AngelID: angel.char.ID, HeroID: hero.char.ID, Mission: missionID, Deadline: w.now().Add(time.Hour).Unix(),
+		AngelProfile: angel.angelMissionActor().Profile, HeroProfile: hero.angelMissionActor().Profile,
 	}, events)
 	if err != nil {
 		return store.AngelMission{}, err
@@ -123,7 +132,11 @@ func (w *World) offerAngelMission(angel, hero *entity, missionID int) (store.Ang
 		p.char.EndEvents, p.char.NowEvents = events[i].Done, events[i].Now
 		p.questDirty = true
 	}
-	w.showAngelOffer(angel, m)
+	if isAngelResident(angel) {
+		angel.aiActor.angelHandoff = true
+	} else {
+		w.showAngelOffer(angel, m)
+	}
 	w.sysMsg(angel, "精灵正在召唤你。", colorYellow)
 	return m, nil
 }
@@ -142,7 +155,7 @@ func (w *World) resumeAngelOffer(p *entity) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	m, err := w.db.FindAngelMission(ctx, p.char.ID)
+	m, err := w.db.FindAngelMission(ctx, p.angelMissionActor())
 	if err != nil {
 		w.log.Warn("检查待接取的精灵召唤任务失败", "err", err)
 		return
@@ -158,13 +171,14 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	m, err := w.db.FindAngelMission(ctx, p.char.ID)
+	actor := p.angelMissionActor()
+	m, err := w.db.FindAngelMission(ctx, actor)
 	if err != nil || m.ID != id || m.AngelID != p.char.ID || m.State != store.AngelMissionOffered {
 		w.sysMsg(p, "很抱歉，这项精灵召唤已失效。", colorYellow)
 		return
 	}
 	if button == BtnNo {
-		if err := w.db.DeclineAngelMission(ctx, m.ID, p.char.ID); err != nil {
+		if err := w.db.DeclineAngelMission(ctx, m.ID, actor); err != nil {
 			w.log.Warn("谢绝精灵召唤失败", "err", err)
 			w.showAngelOffer(p, m)
 		} else {
@@ -204,7 +218,7 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 		return
 	}
 	now := w.now()
-	if err := w.db.AcceptAngelMission(ctx, m.ID, p.char.ID, now.Unix(), now.Add(mission.Limit).Unix(), next.String()); err != nil {
+	if err := w.db.AcceptAngelMission(ctx, m.ID, actor, now.Unix(), now.Add(mission.Limit).Unix(), next.String()); err != nil {
 		w.sysMsg(p, "暂时无法接受精灵召唤。", colorYellow)
 		w.showAngelOffer(p, m)
 		return
@@ -220,12 +234,12 @@ func (w *World) answerAngelOffer(p *entity, id int64, button int) {
 // assignedAngelToken verifies that the token belongs to the user's current
 // assignment. Either participant may use either token, with different effects.
 func (w *World) assignedAngelToken(e *entity, it *Item) (store.AngelMission, bool) {
-	if it.AngelMissionID == 0 || e.aiActor != nil {
+	if it.AngelMissionID == 0 {
 		return store.AngelMission{}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	m, err := w.db.FindAngelMission(ctx, e.char.ID)
+	m, err := w.db.FindAngelMission(ctx, e.angelMissionActor())
 	return m, err == nil && m.ID == it.AngelMissionID
 }
 
@@ -280,12 +294,12 @@ func (w *World) useAngelMissionToken(e *entity, it *Item) {
 		w.sysMsg(e, "携带登出后消失的道具时无法使用。", colorYellow)
 		return
 	}
-	targetID := m.AngelID
+	targetActor := m.Angel()
 	if asAngel {
-		targetID = m.HeroID
+		targetActor = m.Hero()
 	}
-	target := w.players[int(targetID)]
-	if target == nil || target.floor <= 0 {
+	target := w.players[int(targetActor.ID)]
+	if target == nil || target.floor <= 0 || target.angelMissionActor() != targetActor {
 		w.sysMsg(e, "对方目前不在线上或不在本线路。", colorYellow)
 		return
 	}
@@ -304,20 +318,35 @@ func (w *World) tickAngelSummons() {
 	if len(w.game.AngelMissions) == 0 {
 		return
 	}
+	// Residents get their own opportunity so unattended play cannot consume a
+	// pending invitation for the original human population.
 	period := max(1, w.Rules.AngelPlayerTime)
-	if w.angelNext.IsZero() {
-		w.angelNext = w.started.Add(time.Duration(period) * time.Second)
+	w.tickAngelPopulation(w.humanPlayers(), max(2, w.Rules.AngelPlayerMin), period, period, &w.angelNext, &w.angelReady)
+	if w.aiActors != nil {
+		online := 0
+		for _, p := range w.players {
+			if isAngelResident(p) {
+				online++
+			}
+		}
+		initial, interval := period, period
+		if w.Rules.AngelPlayerTime == 0 {
+			initial, interval = 60, 5000
+		}
+		w.tickAngelPopulation(online, max(0, w.Rules.AngelPlayerMin), initial, interval, &w.residentAngelNext, &w.residentAngelReady)
+	}
+}
+
+func (w *World) tickAngelPopulation(online, minimum, initial, period int, next *time.Time, ready *bool) {
+	if next.IsZero() {
+		*next = w.started.Add(time.Duration(initial) * time.Second)
 	}
 	now := w.now()
-	if now.Before(w.angelNext) {
+	if now.Before(*next) || online <= minimum {
 		return
 	}
-	online := w.humanPlayers()
-	if online <= max(2, w.Rules.AngelPlayerMin) {
-		return
-	}
-	w.angelReady = true
-	w.angelNext = now.Add(time.Duration(min(period/online, 100)) * time.Minute)
+	*ready = true
+	*next = now.Add(time.Duration(min(period/online, 100)) * time.Minute)
 }
 
 func (w *World) tickAngelMissionSweep() {
@@ -341,13 +370,20 @@ func (w *World) tickAngelMissionSweep() {
 // selectAngel follows the random eligibility checks on spending the last
 // attribute point. The mission is chosen only after selecting a hero.
 func (w *World) selectAngel(angel *entity) {
-	if !w.angelReady || angel.aiActor != nil || angel.char.Level < 30 || !angel.eventDone(4) {
+	ready := &w.angelReady
+	resident := isAngelResident(angel)
+	if resident {
+		ready = &w.residentAngelReady
+	} else if angel.aiActor != nil {
+		return
+	}
+	if !*ready || angel.char.Level < 30 || !angel.eventDone(4) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	available := func(p *entity) bool {
-		m, err := w.db.FindAngelMission(ctx, p.char.ID)
+		m, err := w.db.FindAngelMission(ctx, p.angelMissionActor())
 		return err == nil && m.ID == 0
 	}
 	if !available(angel) || w.rnd.IntN(3) == 0 {
@@ -355,7 +391,8 @@ func (w *World) selectAngel(angel *entity) {
 	}
 	var heroes []*entity
 	for _, p := range w.players {
-		if p != angel && p.aiActor == nil && p.char.Level >= 80 && p.eventDone(4) {
+		samePopulation := resident && isAngelResident(p) || !resident && p.aiActor == nil
+		if p != angel && samePopulation && p.char.Level >= 80 && p.eventDone(4) {
 			heroes = append(heroes, p)
 		}
 	}
@@ -388,14 +425,14 @@ func (w *World) selectAngel(angel *entity) {
 	}
 	slices.Sort(missions)
 	if _, err := w.offerAngelMission(angel, hero, missions[w.rnd.IntN(len(missions))]); err == nil {
-		w.angelReady = false
+		*ready = false
 	}
 }
 
 func (w *World) angelHeroCompletions(p *entity) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return w.db.AngelHeroCompletions(ctx, p.char.ID)
+	return w.db.AngelHeroCompletions(ctx, p.angelMissionActor())
 }
 
 func (w *World) angelHeroCountCheck(p *entity, want, flg int, exchange bool) bool {
@@ -425,7 +462,8 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	m, err := w.db.FindAngelMission(ctx, p.char.ID)
+	actor := p.angelMissionActor()
+	m, err := w.db.FindAngelMission(ctx, actor)
 	if err != nil || m.ID == 0 {
 		return true, false
 	}
@@ -449,7 +487,7 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 		}
 		exCleanFlags(&next, b)
 		limit := int64(w.game.AngelMissions[m.Mission].Limit / time.Second)
-		err = w.db.CompleteAngelMission(ctx, m.ID, p.char.ID, w.now().Unix(), limit, next.inv.String(),
+		err = w.db.CompleteAngelMission(ctx, m.ID, actor, w.now().Unix(), limit, next.inv.String(),
 			store.AngelMissionEvents{Done: next.char.EndEvents, Now: next.char.NowEvents})
 	} else {
 		item, claimed := heroTokenID, m.HeroClaimed
@@ -470,7 +508,7 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 		if !taken || !w.exRandItem(&next, rewards) {
 			return true, false
 		}
-		err = w.db.ClaimAngelMissionReward(ctx, m.ID, p.char.ID, next.inv.String())
+		err = w.db.ClaimAngelMissionReward(ctx, m.ID, actor, next.inv.String())
 	}
 	if err != nil {
 		w.log.Warn("精灵召唤结算未保存", "err", err)
@@ -478,6 +516,12 @@ func (w *World) exAngelExchange(p, n *entity, b string) (handled, ok bool) {
 		return true, false
 	}
 	p.inv, p.char.Items = next.inv, next.inv.String()
+	if completes && isAngelResident(p) {
+		p.aiActor.angelJourney = true
+		if angel := w.players[int(m.AngelID)]; angel != nil && isAngelResident(angel) && angel.angelMissionActor() == m.Angel() {
+			angel.aiActor.angelJourney = true
+		}
+	}
 	w.sendInventory(p)
 	return true, true
 }
