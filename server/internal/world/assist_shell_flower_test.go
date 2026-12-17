@@ -25,7 +25,7 @@ func TestShellFlower(t *testing.T) {
 				w.AssistCatalog(id)
 				catalog, ok := findLast[*proto.AssistCatalog](cl.take())
 				if !ok || !slices.ContainsFunc(catalog.Scripts, func(s proto.AssistScript) bool {
-					return s.ID == key && s.Native && slices.Equal(s.MaterialIDs, []int{2414}) && s.Folder == "版本任务 › 1.82"
+					return s.ID == key && strings.Contains(s.Purpose, "英雄岛") && s.Native && slices.Equal(s.MaterialIDs, []int{2414}) && s.Folder == "版本任务 › 1.82"
 				}) {
 					t.Fatal("catalog")
 				}
@@ -315,6 +315,13 @@ func TestShellFlowerResidentReload(t *testing.T) {
 		e.setEventNow(64)
 		check(false)
 		e.setEventDone(64)
+		check(false)
+		e.char.Level = 109
+		check(false)
+		e.clearEvent(63)
+		e.clearEvent(64)
+		e.char.Level = 30
+		e.char.HP, e.char.MP = w.maxHPMP(e)
 		check(true)
 		for _, event := range []int{6, 7, 23, 24, 25, 26, 140} {
 			e.setEventNow(event)
@@ -391,7 +398,16 @@ func TestShellFlowerLostReward(t *testing.T) {
 			}
 		}
 		add := func(id int) int { return w.addItem(e.inv, w.newItem(w.game.Items[id])) }
-		slot := add(2414)
+		slot := add(2415)
+		for home := 0; home < 4; home++ {
+			e.char.Hometown = home
+			if step, ok := w.playerActivityStep(e, hero); !ok || !strings.Contains(step.Blocked, "两组记录点") {
+				t.Error("unsafe recovery", home, step.Blocked)
+			}
+		}
+		e.char.Hometown = 1
+		e.inv[slot] = nil
+		slot = add(2414)
 		hint("反向")
 		e.inv[slot] = nil
 		slot = add(2552)

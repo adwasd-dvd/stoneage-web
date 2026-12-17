@@ -1858,7 +1858,9 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:dream-trip"
+      const prompt = chosen.id === "quest:shell-flower"
+        ? `确认向日美子交出${materialNames}，换取仙尼亚的花？进入英雄岛需要贝壳，交出后需重新取得。`
+        : chosen.id === "quest:dream-trip"
         ? `按进度向老人领光、按时段进洞并挑战卡卡金宝。确认交出${materialNames}？仙人会收走全部同类物品，持有多件时停止。本次只送一趟。先见之光登出会消失，放弃重接可能扣 1 点魅力。`
         : chosen.id === "quest:golden-antelope"
         ? `单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`

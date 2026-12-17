@@ -4183,3 +4183,19 @@ test("Golden antelope confirms both Ford tickets and the Dana group ticket witho
  assert.deepEqual(sent[0].confirmItems,row.materialIDs);
  assert.equal(sent[0].goldLimit,0);
 });
+
+test("shell exchange warns about repeat island trips before consent", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = { id: "quest:shell-flower", native: true, materialIDs: [2414], materials: ["不可思议的贝壳"] };
+  assert.equal(assist.startNative(row), null);
+  assert.match(prompts.at(-1), /日美子.*不可思议的贝壳.*仙尼亚的花.*英雄岛/);
+  assert.equal(sent.length, 0);
+  yes = true;
+  assist.startNative(row);
+  assert.deepEqual(sent.at(-1).confirmItems, [2414]);
+  assert.ok(!sent.at(-1).confirmTicket);
+});

@@ -288,6 +288,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.StartAnyway = plan.ID == "dream-light" && step.BagNeed > 0
 	default:
 		entry.Purpose = step.Task
+		if plan.ID == shellFlowerPlan {
+			entry.Purpose += "。交出贝壳后需重新取得才能进入英雄岛。"
+		}
 		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
 			entry.Reason = blocked // the route ahead cannot be continued (#660)
 		}

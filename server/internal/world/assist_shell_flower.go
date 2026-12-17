@@ -30,10 +30,8 @@ func (w *World) shellFlowerBlock(e *entity) string {
 	}
 	if e.aiActor != nil {
 		// Preserve travel and other hand-ins even when this offer wins a new bid.
-		// Only Yayoi can reset event 2 while the flower is still held.
-		// Her reset needs SP 0/3 and her next request needs SP 1/2.
-		recoverable := (savePointFlag(e, 0) || savePointFlag(e, 3)) && (savePointFlag(e, 1) || savePointFlag(e, 2))
-		island := !e.eventDone(64) && (e.char.Level >= 80 || e.eventNow(63) || e.eventDone(63) || e.eventNow(64) || !recoverable)
+		// Black Uli still requires a shell for training trips after event 64.
+		island := e.char.Level >= 80 || e.eventNow(63) || e.eventDone(63) || e.eventNow(64) || !canRecoverShellWithFlower(e)
 		goaya := e.eventNow(6) || e.eventNow(7)
 		ore := e.eventNow(23) || e.eventNow(24) || e.eventNow(25) || e.eventNow(26) || w.hasItem(e, 2503) || w.hasItem(e, 2504)
 		if island || goaya || ore || e.eventNow(140) || w.hasItem(e, 19715) {
@@ -47,9 +45,9 @@ func (w *World) shellFlowerBlock(e *entity) string {
 }
 
 // Event 2 can end with either reward. Hero island checks the shell itself,
-// including on return trips after the rescue and before the four stones.
+// including on return trips after the rescue and after the four stones.
 func (w *World) residentQuestFinished(e *entity, plan activities.Plan) bool {
-	if plan.ID == "hero-shell" && !e.eventDone(64) {
+	if plan.ID == "hero-shell" {
 		return w.nativeActivityComplete(e, plan)
 	}
 	return e.eventDone(plan.Event)
@@ -68,12 +66,18 @@ func (w *World) flowerRecoveryHint(e *entity) string {
 	return "委托已结束。若花已遗失，请到萨姆吉尔（57,124）找日美子，手动确认重置后再找弥生。"
 }
 
+// Only Yayoi can reset event 2 while the flower is still held.
+// Her reset needs SP 0/3 and her next request needs SP 1/2.
+func canRecoverShellWithFlower(e *entity) bool {
+	return (savePointFlag(e, 0) || savePointFlag(e, 3)) && (savePointFlag(e, 1) || savePointFlag(e, 2))
+}
+
 func (w *World) heroShellRecoveryBlock(e *entity) string {
 	if _, next := jotProgress(e); next != 0 {
 		return "请先完成南岛环岛，重置委托会改变答题路线"
 	}
-	if w.hasItem(e, 2415) && !savePointFlag(e, 0) && !savePointFlag(e, 3) {
-		return "请先登记萨姆吉尔或卡鲁它那记录点，再找弥生恢复贝壳委托，保留现有花"
+	if w.hasItem(e, 2415) && !canRecoverShellWithFlower(e) {
+		return "保留现有花需两组记录点（萨姆吉尔或卡鲁它那、玛丽娜丝或加加），登记后再找弥生恢复贝壳委托"
 	}
 	return ""
 }
