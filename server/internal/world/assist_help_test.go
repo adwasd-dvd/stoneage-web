@@ -57,14 +57,18 @@ func nextScriptHelpFacts(t *testing.T, m scriptHelpModel) assistHelpFacts {
 }
 
 func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
-	checkPlayerHelpPreview(t, false)
+	checkPlayerHelpPreview(t, "walk")
 }
 
 func TestScriptHelpPlayerPreviewMixedFeatherHistory(t *testing.T) {
-	checkPlayerHelpPreview(t, true)
+	checkPlayerHelpPreview(t, "mixed-walk")
 }
 
-func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
+func TestScriptHelpPlayerNativeFlightMixedFeatherHistory(t *testing.T) {
+	checkPlayerHelpPreview(t, "mixed-flight")
+}
+
+func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	t.Helper()
 	w, client, id, program, now := gapPlayer(t, "private-player")
 	item := villageFeather
@@ -72,9 +76,11 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 		Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1},
 		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
 	}
+	flight := scenario == "mixed-flight"
+	mixedHistory := scenario != "walk"
+	step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
 	var price int
 	if mixedHistory {
-		// Inject the published ticket gap into the same walking script.
 		item = activities.ContractItem{Name: "feather:3000", Count: 1}
 		want.Player.WithFeatherProof = 1
 		w.Do(func() {
@@ -90,13 +96,27 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 			w.now = func() time.Time { return *now }
 		})
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	if !flight {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	}
 	var original *playerAssistTask
 	var m scriptHelpModel
 	var pause string
 	w.Do(func() {
 		m = useTestScriptHelp(w, t.Context())
 		e := w.players[id]
+		if flight {
+			// Start at an already authorized native flight, before the missing ticket check.
+			original = &playerAssistTask{state: "running", confirmTravelTicket: true, goldRemaining: 10000}
+			original.plan.ID = "test-player-flight"
+			e.assistTask = original
+			w.stepPlayerNativeActivity(e, original, step)
+			if original.reason != assistReasonMissingItem || original.gap == nil {
+				t.Fatalf("expected native ticket gap: %+v", original.result())
+			}
+			pause = original.help.pauseID
+			return
+		}
 		original = e.assistTask
 		if original == nil {
 			t.Fatal("script did not start")
@@ -109,6 +129,10 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 	facts := nextScriptHelpFacts(t, m)
 	if facts.Failure != assistReasonMissingItem || facts.Need != 1 || facts.Have != 0 || facts.FillGold <= 0 {
 		t.Fatalf("missing item facts: %+v", facts)
+	}
+	if flight && (facts.Checkpoint.Action != "feather" || facts.Checkpoint.TargetFloor != step.Target.To ||
+		facts.Checkpoint.Floor != step.Target.Floor || facts.Checkpoint.Script != original.plan.ID) {
+		t.Fatalf("wrong flight checkpoint: %+v", facts.Checkpoint)
 	}
 	if mixedHistory && (facts.PriorFeatherFlight == "" || facts.FeatherPriceConflict == "" ||
 		facts.FeatherNeedsRecheck == "" || facts.FillGold != price) {
@@ -166,20 +190,31 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 		if got := w.aiActors.scriptHelp.Player; got != want.Player {
 			t.Fatalf("purchase should resume without crediting progress: %+v", got)
 		}
-		for range 60 {
-			if e.assistTask == nil {
-				break
+		if flight {
+			if e.floor != step.Target.Floor || (activities.Point{e.x, e.y}) != program.Anchor {
+				t.Fatalf("purchase did not return to departure: %d/%d/%d", e.floor, e.x, e.y)
 			}
-			*now = now.Add(time.Second)
-			e.stepTokens = StepBurst
-			w.tickPlayerAssistTasks()
+			w.stepPlayerNativeActivity(e, original, step)
+			if e.floor != step.Target.To || w.contractItemCount(e, item) != 0 ||
+				e.char.Gold != 100000-price || original.help.progress != nil || original.help.calls != 1 {
+				t.Fatalf("flight floor=%d tickets=%d gold=%d calls=%d", e.floor, w.contractItemCount(e, item), e.char.Gold, original.help.calls)
+			}
+		} else {
+			for range 60 {
+				if e.assistTask == nil {
+					break
+				}
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
 		}
 		want.Player.Advanced = 1
 		want.Player.AdvancedWithFeatherProof = want.Player.WithFeatherProof
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
 		}
-		if original.result().State != assistTaskCompleted {
+		if !flight && original.result().State != assistTaskCompleted {
 			t.Fatalf("the resumed script must reach its native destination: %+v", original.result())
 		}
 	})
