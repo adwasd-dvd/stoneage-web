@@ -711,7 +711,7 @@ func TestResidentSharedFlightDualCheckpoint(t *testing.T) {
 				diagnosed = f.Option == "" && f.Resume == nil && f.Failure == "stale_checkpoint"
 			}
 			if f.Option == current {
-				valid = f.Resume != nil && f.Resume.Step == 3 && f.Gold == 7500 && f.TravelQuote != nil && f.TravelQuote.Destination == 5000
+				valid = f.Resume != nil && f.Resume.Step == 3 && f.Gold == 7500 && f.TravelQuote.Destination == 5000
 			}
 		}
 		if !valid || !diagnosed {
