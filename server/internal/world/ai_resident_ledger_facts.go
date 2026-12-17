@@ -132,6 +132,7 @@ type residentLedgerSupplyFact struct {
 	Gold             int                      `json:"gold"`
 	TravelQuote      TravelFact               `json:"travelQuote,omitzero"`
 	PersonalStep     string                   `json:"personalStep,omitempty"`
+	ForumFeatherUse  string                   `json:"forumFeatherUse,omitempty"`
 	ForumFareWarning string                   `json:"forumFareWarning,omitempty"`
 	ForumCaution     string                   `json:"forumCaution,omitempty"`
 	PriorStep        string                   `json:"priorSamePriceStep,omitempty"`
@@ -217,6 +218,7 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			q.reference = notes
 			q.fact.featherHistory = history
 			q.fact.ForumFareWarning = forum.warning
+			q.fact.ForumFeatherUse = forum.useNote(history)
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
@@ -562,10 +564,10 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		// floor could not see this counter's lessons when it was quoted.
 		if q.run == nil || q.originFloor == e.floor {
 			_, _, history, forum := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
-			if history != q.fact.featherHistory || forum.warning != q.fact.ForumFareWarning {
+			if history != q.fact.featherHistory || forum.warning != q.fact.ForumFareWarning || forum.useNote(history) != q.fact.ForumFeatherUse {
 				return false
 			}
-		} else if q.fact.featherHistory != (featherHistory{}) || q.fact.ForumFareWarning != "" {
+		} else if q.fact.featherHistory != (featherHistory{}) || q.fact.ForumFareWarning != "" || q.fact.ForumFeatherUse != "" {
 			return false
 		}
 	} else if q.fact.TravelQuote != (TravelFact{}) {

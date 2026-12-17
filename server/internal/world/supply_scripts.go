@@ -553,6 +553,15 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{line.shop.x, line.shop.y}, Action: "buy"}, counter)
 		return
 	}
+	// The script-help decision may precede a walk to the counter.
+	if task.after != nil && task.after.help != nil && task.after.help.plan.ForumFeatherUse != "" {
+		plan := task.after.help.plan
+		var live assistHelpFacts
+		if !w.nativeTravelKnowledge(&live, e, *line, plan.Need, plan.Have) || plan.TravelQuote == nil || *live.TravelQuote != *plan.TravelQuote || live.featherHistory != plan.featherHistory {
+			w.finishPlayerAssistTask(e, "stopped", "羽毛报价或论坛复验已变化，请重新核对")
+			return
+		}
+	}
 	if line.ledgerOrder != nil && !w.validLedgerCheckout(e, *line) {
 		w.finishPlayerAssistTask(e, "stopped", "原步骤或补给条件已变化，停止购买")
 		return

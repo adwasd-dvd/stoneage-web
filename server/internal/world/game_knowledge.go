@@ -231,7 +231,14 @@ func (w *World) nativeTravelKnowledge(f *assistHelpFacts, e *entity, line supply
 	var forum forumFeatherEvidence
 	f.TravelQuote, f.Reference, f.featherHistory, forum = w.travelKnowledgeFor(e, line, need, have)
 	f.ForumFareWarning = forum.warning
-	return forum.sharedUse && f.FeatherPriceConflict == "" && f.FeatherNeedsRecheck == ""
+	return forum.useNote(f.featherHistory) != ""
+}
+
+func (forum forumFeatherEvidence) useNote(history featherHistory) string {
+	if !forum.sharedUse || history.FeatherPriceConflict != "" || history.FeatherNeedsRecheck != "" {
+		return ""
+	}
+	return forumFeatherUseNote
 }
 
 type forumFeatherEvidence struct {
@@ -272,12 +279,13 @@ func (w *World) forumFeatherEvidence(e *entity, q *TravelFact, line supplyLine, 
 		if post.Failed > 0 {
 			disputed = true
 		}
-		if e.aiActor != nil || post.ID <= 0 || !x.Reliable || post.Succeeded < 2 || post.Failed != 0 {
+		if post.ID <= 0 || !x.Reliable || post.Succeeded < 2 || post.Failed != 0 {
 			continue
 		}
 		good := 0
 		for witness, result := range w.aiActors.bbs.experienceWitnesses[post.ID] {
-			if witness != "" && result == ResidentBBSResultGood {
+			// The reader cannot serve as an independent peer.
+			if witness != "" && (e.aiActor == nil || witness != e.aiActor.key) && result == ResidentBBSResultGood {
 				good++
 			}
 		}
