@@ -214,12 +214,19 @@ func (w *World) experienceScriptUsable(s *experienceScript) bool {
 	return p != nil && p.Unavailable == "" && s.spec.SourceVersion == experienceSourceVersion(p)
 }
 
+type featherHistory struct {
+	FeatherPriceConflict string `json:"featherPriceConflict,omitempty"`
+	FeatherNeedsRecheck  string `json:"featherNeedsRecheck,omitempty"`
+	PriorFeatherFlight   string `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
+}
+
 // A previous flight is evidence about this purchase only. The current
 // script independently established its own destination, budget and return
 // path before asking. Never infer that the two quests are interchangeable.
-func (w *World) addFeatherHistory(e *entity, line supplyLine, facts *assistHelpFacts) {
+func (w *World) featherHistoryFor(e *entity, line supplyLine) featherHistory {
+	var facts featherHistory
 	if !w.experienceLearningEnabled() || line.category != supplyItem || line.need != 1 || line.count != 1 || line.shop == nil || line.shop.floor != e.floor || line.good.def == nil || !strings.HasPrefix(line.item.Name, "feather:") {
-		return
+		return facts
 	}
 	// Different sources may disagree. Keep each category independent of
 	// iteration order and never expose a stale price or source identity.
@@ -233,13 +240,14 @@ func (w *World) addFeatherHistory(e *entity, line supplyLine, facts *assistHelpF
 			continue
 		}
 		if s.Price != line.good.price {
-			facts.FeatherPriceConflict = "有同柜台羽毛历史价格与现价冲突，仅以当前 fillGold 为准。"
+			facts.FeatherPriceConflict = "有同柜台羽毛历史价格与现价冲突，仅以本次柜台报价为准。"
 			continue
 		}
 		if current, ok := w.experienceScriptOrder(s); ok && current.shop == line.shop {
 			facts.PriorFeatherFlight = "历史记录中，曾在同一柜台按相同报价购入一张相同羽毛，飞抵目的地并完成当时的脚本。当前背包仍缺一张。"
 		}
 	}
+	return facts
 }
 
 // Render evidence categories only. Historical prices, identities and model

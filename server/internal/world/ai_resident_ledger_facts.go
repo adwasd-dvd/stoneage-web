@@ -68,6 +68,7 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 }
 
 type residentLedgerSupplyFact struct {
+	featherHistory
 	Work         string                   `json:"work"`
 	Item         activities.ContractItem  `json:"item"`
 	Have         int                      `json:"have"`
@@ -156,6 +157,11 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			}
 			q.originFloor = c.floor
 			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
+		}
+		// Keep the cross-script flight separate from same-step forum evidence.
+		// Include it in fact equality so withdrawal invalidates a pending reply.
+		if q.fact.TravelQuote.Source != "" && have == 0 && b.NeedCount == 1 {
+			q.fact.featherHistory = w.featherHistoryFor(e, remedy.supplyLine())
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
@@ -337,7 +343,7 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	if r.kind == remedyBuy {
 		var started bool
 		line := r.supplyLine()
-		if current.run != nil {
+		if current.run != nil || current.fact.featherHistory != (featherHistory{}) {
 			line.ledgerOrder = &current
 		}
 		started = w.holdResidentSupply(e, []supplyLine{line}, "台账规划 · 补给",
@@ -448,7 +454,7 @@ func (w *World) revisitLedgerSupply(e *entity, l *residentWorkLedger, best resid
 // interruption and its evidence there, in addition to the shop's price check.
 func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	q := line.ledgerOrder
-	if !isResident(e) || !w.residentLedgerPlannerEnabled() || q.run == nil || (q.attempt != nil && !w.residentSupplyExperienceCurrent(e, q.attempt)) || e.party != nil || residentHasFreight(e) {
+	if !isResident(e) || !w.residentLedgerPlannerEnabled() || q == nil || (q.attempt != nil && !w.residentSupplyExperienceCurrent(e, q.attempt)) || e.party != nil || residentHasFreight(e) {
 		return false
 	}
 	l, now, a := e.aiActor.resident.workLedger, w.now(), q.attempt
@@ -459,7 +465,7 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
-		if *travel != q.fact.TravelQuote {
+		if *travel != q.fact.TravelQuote || (q.fact.featherHistory != (featherHistory{}) && w.featherHistoryFor(e, line) != q.fact.featherHistory) {
 			return false
 		}
 	} else if q.fact.TravelQuote != (TravelFact{}) {
@@ -468,6 +474,11 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	b, x := l.block(q.fact.Work), l.find(residentTierShort, q.fact.Work)
 	if b == nil || !b.blocked(now) || !b.At.Equal(q.at) || b.Reason != residentBlockItem || b.NeedCount != q.fact.Need || b.NeedItem != q.fact.Item || x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) {
 		return false
+	}
+	// Pre-start shortages have no interrupted step. They can still cite a
+	// flight, so require the same live shortage and evidence at payment.
+	if q.run == nil {
+		return b.checkpoint == nil && q.attempt == nil && q.fact.featherHistory != (featherHistory{}) && q.fact.TravelQuote.Source == "current-quote"
 	}
 	// A village shop can be on another floor. At checkout the resident
 	// must be at the quoted shop, while the original return floor stays

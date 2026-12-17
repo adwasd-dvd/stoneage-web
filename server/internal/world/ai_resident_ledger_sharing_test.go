@@ -448,11 +448,12 @@ func TestResidentSupplyReliabilityAfterReload(t *testing.T) {
 }
 
 func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
-	t.Run("ordinary", func(t *testing.T) { checkPlannerAdoption(t, 3000) })
-	t.Run("forde", func(t *testing.T) { checkPlannerAdoption(t, 5000) })
+	t.Run("ordinary", func(t *testing.T) { checkPlannerAdoption(t, 3000, false) })
+	t.Run("forde", func(t *testing.T) { checkPlannerAdoption(t, 5000, false) })
+	t.Run("shared-flight", func(t *testing.T) { checkPlannerAdoption(t, 5000, true) })
 }
 
-func checkPlannerAdoption(t *testing.T, destination int) {
+func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -469,6 +470,9 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
 		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
 
+		if history {
+			w.EnableExperienceScripts()
+		}
 		runResidentLedgerFlightTo(t, w, a, now, program, destination, true, false, nil)
 		finishExperienceIntegrationFlight(w, a, now)
 
@@ -510,6 +514,74 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 				t.Fatal("changed group semantics accepted")
 			}
 			block := l.block(q.fact.Work)
+			if history {
+				if len(w.experienceScripts) != 1 || q.fact.PriorFeatherFlight == "" || q.fact.featherHistory != w.featherHistoryFor(b, order[0]) {
+					t.Fatal("player and planner flight history diverged")
+				}
+				for _, lesson := range w.experienceScripts {
+					// A different script can reuse the same trip even before it starts.
+					saved := block.checkpoint
+					block.checkpoint = nil
+					original := lesson.spec
+					other := *program
+					other.ID = "other-source"
+					w.aiActors.scripts[other.ID] = &other
+					lesson.spec.Source, lesson.spec.SourceVersion = other.ID, experienceSourceVersion(&other)
+					pre := w.ledgerSupplyQuote(b, block, true)
+					line := pre.remedy.supplyLine()
+					line.ledgerOrder = &pre
+					if pre.fact.PriorFeatherFlight == "" || pre.fact.PriorStep != "" || !w.validLedgerCheckout(b, line) {
+						t.Fatal("pre-start flight from another source unavailable")
+					}
+					lesson.residentFailures = 2
+					if w.validLedgerCheckout(b, line) {
+						t.Fatal("withdrawn pre-start evidence accepted at checkout")
+					}
+					lesson.residentFailures = 0
+					delete(w.aiActors.scripts, other.ID)
+					lesson.spec = original
+					block.checkpoint = saved
+					line = q.remedy.supplyLine()
+					line.ledgerOrder = &q
+					// Model the registered trial while checking the counter, then
+					// restore the pre-dispatch state for the real planner call.
+					checkout := func() bool {
+						bank := q.attempt.bank
+						prior := bank.supply
+						bank.supply = q.attempt
+						defer func() { bank.supply = prior }()
+						return w.validLedgerCheckout(b, line)
+					}
+					if !checkout() {
+						t.Fatal("valid interrupted order rejected")
+					}
+					lesson.spec.X++
+					if w.ledgerSupplyQuote(b, block, true).fact.featherHistory != (featherHistory{}) {
+						t.Fatal("unrelated shop cited")
+					}
+					lesson.spec.X--
+					lesson.spec.Price++
+					conflict := w.ledgerSupplyQuote(b, block, true).fact
+					if conflict.FeatherPriceConflict == "" || conflict.PriorFeatherFlight != "" || conflict.Gold != q.fact.Gold || conflict.PriorStep != q.fact.PriorStep {
+						t.Fatal("price disagreement changed the current quote or forum evidence")
+					}
+					lesson.spec.Price--
+					verified := lesson.verified
+					lesson.verified = w.now().Add(-experienceScriptLifetime)
+					if checkout() {
+						t.Fatal("expired interrupted evidence accepted at checkout")
+					}
+					expired := w.ledgerSupplyQuote(b, block, true).fact
+					if expired.FeatherNeedsRecheck == "" || expired.PriorFeatherFlight != "" {
+						t.Fatal("expired record cited")
+					}
+					if w.applyResidentLedgerSupply(b, l, q, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 {
+						t.Fatal("expired flight still authorized a purchase")
+					}
+					before++
+					lesson.verified = verified
+				}
+			}
 			blocked := w.ledgerSupplyQuote(b, block, false)
 			raw, err := json.Marshal(blocked.fact)
 			if err != nil || strings.Contains(string(raw), "travelQuote") || blocked.fact.Option != "" {
@@ -547,6 +619,9 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 					t.Fatalf("unexpected model input %s", request)
 				}
 				offer := got.LedgerPlanFacts.Supply[0]
+				if (offer.PriorFeatherFlight != "") != history {
+					t.Error("model missing flight history or showed it while disabled")
+				}
 				if offer.Reference == nil || len(offer.Reference.Sections) != 2 || offer.Resume == nil || offer.Resume.Program != program.ID || offer.Resume.Step != q.attempt.key.Step || offer.TravelQuote != travel || offer.PriorStep != "" || !strings.Contains(offer.ForumCaution, "异价") || offer.Option != q.fact.Option {
 					t.Fatalf("incomplete model input %s", request)
 				}
@@ -568,7 +643,11 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 			post.Failed = 0
 		})
 		finishExperienceIntegrationFlight(w, b, now)
-		if len(w.experienceScripts) != 0 || len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable || w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
+		wantLessons := 0
+		if history {
+			wantLessons = 1
+		}
+		if len(w.experienceScripts) != wantLessons || len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable || w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
 			t.Fatal("independent planner adoption did not confirm the original guide")
 		}
 	})

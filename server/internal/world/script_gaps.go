@@ -594,7 +594,7 @@ func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall,
 	if e.aiActor == nil && len(order) == 1 && s.Need == 1 && s.Have == 0 {
 		if quote := order[0].travelQuote(); quote != nil {
 			facts := assistHelpFacts{TravelQuote: quote}
-			w.addFeatherHistory(e, order[0], &facts)
+			facts.featherHistory = w.featherHistoryFor(e, order[0])
 			gaps[0].remedy += facts.playerFeatherNote()
 		}
 	}
