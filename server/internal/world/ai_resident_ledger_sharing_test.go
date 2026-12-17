@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -522,7 +523,7 @@ func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
 	t.Run("shared-flight", func(t *testing.T) { checkPlannerAdoption(t, 5000, true) })
 }
 
-func withSharedFlightGuide(t *testing.T, destination int, history bool, check func(*World, *entity, *entity, *time.Time, *activities.Script)) {
+func withSharedFlightGuide(t *testing.T, level, destination int, history bool, check func(*World, *entity, *entity, *time.Time, *activities.Script)) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -532,6 +533,7 @@ func withSharedFlightGuide(t *testing.T, destination int, history bool, check fu
 			t.Fatal(err)
 		}
 		a, b := residents[0], residents[1]
+		a.char.Level = level
 		aProfile, bProfile := a.aiActor, b.aiActor
 		bProfile.suspended = true
 		w.removeAIActor(bProfile)
@@ -566,7 +568,7 @@ func withSharedFlightGuide(t *testing.T, destination int, history bool, check fu
 func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 	const destination = 5000
 	var checkout *playerAssistTask
-	withSharedFlightGuide(t, destination, true, func(w *World, _, b *entity, now *time.Time, program *activities.Script) {
+	withSharedFlightGuide(t, 20, destination, true, func(w *World, _, b *entity, now *time.Time, program *activities.Script) {
 		post := w.aiActors.bbs.posts[0]
 		if len(w.experienceScripts) != 1 || post.Succeeded != 1 || post.Experience.Reliable {
 			t.Fatal("expected one unconfirmed guide and one flight")
@@ -622,7 +624,7 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 }
 
 func checkPlannerAdoption(t *testing.T, destination int, history bool) {
-	withSharedFlightGuide(t, destination, history, func(w *World, a, b *entity, now *time.Time, program *activities.Script) {
+	withSharedFlightGuide(t, 20, destination, history, func(w *World, a, b *entity, now *time.Time, program *activities.Script) {
 		post := w.aiActors.bbs.posts[0]
 		runResidentLedgerFlightTo(t, w, b, now, program, destination, true, false, func(q residentLedgerSupplyQuote) {
 			if q.attempt == nil || q.attempt.source != "shared" || !strings.Contains(q.fact.PriorStep, "待独立复验") {
@@ -1106,4 +1108,82 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 	if l.planner.events != 0 || e.char.Gold != gold || e.aiActor.resident.sharedAssist != nil {
 		t.Fatal("repeated refresh or dispatched a stale order")
 	}
+}
+
+func TestResidentSharedFlightModelChoice(t *testing.T) {
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/supply/script:ledger-share-test"}`}
+	checkSharedFlightModelChoice(t, model)
+	select {
+	case input := <-model.input:
+		if input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.Supply) != 1 {
+			t.Fatal("missing flight offer in model request")
+		}
+		f := input.LedgerPlanFacts.Supply[0]
+		t.Logf("flight options=%v scored=%t gaps=%d prior=%q resume=%+v", input.Options, input.ScoredOptions != nil, len(input.LedgerPlanGaps), f.PriorStep, f.Resume)
+		if len(input.Options) <= 2 || input.Options[0] != "keep" || !slices.Contains(input.Options, f.Option) ||
+			input.ScoredOptions == nil || len(input.LedgerPlanGaps) == 0 ||
+			f.Resume == nil || f.Resume.Program != "ledger-share-test" || f.Resume.Step != 3 ||
+			!strings.Contains(f.PriorStep, "待独立复验") || f.ForumCaution != "" ||
+			f.TravelQuote.Destination != 5000 || f.TravelQuote.UnitGold != f.Gold || f.Count != 1 {
+			t.Fatal("request lost the original step, witness status or current quote")
+		}
+	default:
+		t.Fatal("flight bypassed the model")
+	}
+}
+
+func checkSharedFlightModelChoice(t *testing.T, model DialogueModel) {
+	t.Helper()
+	withSharedFlightGuide(t, 50, 5000, false, func(w *World, a, b *entity, now *time.Time, program *activities.Script) {
+		post := w.aiActors.bbs.posts[0]
+		runResidentFlightChoice(t, w, b, now, program, 5000, true, false, "", nil, model, func(q residentLedgerSupplyQuote) {
+			if q.attempt == nil || q.attempt.source != "shared" || q.attempt.post != post.ID || post.Succeeded != 1 || post.Experience.Reliable {
+				t.Fatal("expected the first resident's unconfirmed guide")
+			}
+		})
+		finishExperienceIntegrationFlight(w, b, now)
+		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
+			w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
+			t.Fatal("second resident did not confirm the shared guide exactly once")
+		}
+	})
+}
+
+// The fixture runs inside World.Do. Wait for the planner to post its
+// callback before draining the inbox on the world goroutine.
+func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string) bool {
+	t.Helper()
+	brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
+	previous := w.aiActors.brain
+	w.UseAIActorBrain(brain)
+	defer w.UseAIActorBrain(previous)
+
+	gold := e.char.Gold
+	stats := &w.aiActors.workLedgerStats.Model
+	// The first resident enabled planning without a brain. Start this
+	// controlled request after the simulated retry gate opens.
+	l.planner.next = w.now()
+	l.planner.queue(ledgerPlanBlocked, w.now())
+	if w.stepResidentLedgerPlanner(e) || l.planner.pending == nil || stats.Calls != 1 || stats.Blocked != 1 {
+		t.Errorf("expected one pending blocked planner request, calls=%d blocked=%d budget=%d pending=%t", stats.Calls, stats.Blocked, stats.Budget, l.planner.pending != nil)
+		return false
+	}
+	q := l.planner.pending
+	select {
+	case brain.decisions <- struct{}{}:
+		<-brain.decisions
+	case <-time.After(10 * time.Second):
+		t.Error("planner did not release the decision slot")
+		return false
+	}
+	if q.replied || stats.Dispatched != 0 || e.char.Gold != gold {
+		t.Error("planner acted before the world callback")
+		return false
+	}
+	w.drain()
+	if !q.replied || q.reply != option || e.char.Gold != gold || stats.Dispatched != 0 {
+		t.Error("callback did not return the selected offer for revalidation")
+		return false
+	}
+	return w.stepResidentLedgerPlanner(e) && l.planner.pending == nil && stats.Dispatched == 1
 }

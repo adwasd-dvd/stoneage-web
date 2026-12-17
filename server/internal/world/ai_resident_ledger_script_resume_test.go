@@ -73,6 +73,11 @@ func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time
 }
 
 func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), throughPlanner ...func(residentLedgerSupplyQuote)) {
+	t.Helper()
+	runResidentFlightChoice(t, w, e, now, program, destination, away, returnToPoint, detour, invalidate, nil, throughPlanner...)
+}
+
+func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), model DialogueModel, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Cleanup(func() {
 		if w.Panics() != 0 {
 			t.Error("resident flight interrupted by world panic")
@@ -218,7 +223,13 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 			q.blocked, q.reply = true, detour
 			q.options = append(q.options, detour)
 		}
-		if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
+		var started bool
+		if model != nil {
+			started = dispatchSharedFlight(t, w, e, l, model, option)
+		} else {
+			started = option != "" && w.applyResidentLedgerPlan(e, l, q)
+		}
+		if !started {
 			t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
 		}
 		if detour != "" {
