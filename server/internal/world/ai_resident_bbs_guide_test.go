@@ -58,13 +58,17 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 	if err := db.PutKV(t.Context(), residentBBSKey(1, residentExperienceBoard, 18), `{"line":1,"id":14,"failed":2,"event":"invalid"}`); err != nil {
 		t.Fatal(err)
 	}
+	// An intact ID in an unreadable post must not collide with the next publication.
+	if err := db.PutKV(t.Context(), residentBBSKey(1, residentExperienceBoard, 20), `{"line":1,"id":21,"event":"invalid"}`); err != nil {
+		t.Fatal(err)
+	}
 	w.Do(func() {
 		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
 			return
 		}
 		b := w.aiActors.bbs
-		if len(b.posts) != 2 || b.nextID != 16 || b.nextSeq[residentExperienceBoard] != residentBBSRing+1 {
+		if len(b.posts) != 2 || b.nextID != 22 || b.nextSeq[residentExperienceBoard] != residentBBSRing+1 {
 			t.Errorf("posts=%d next=%d seq=%d", len(b.posts), b.nextID, b.nextSeq[residentExperienceBoard])
 		}
 		if p := w.residentBBSPost(5); p == nil || p.Board != "chat" {
@@ -79,9 +83,9 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 			}
 		}
 		b.experienceWitnesses = map[int]map[string]string{1: {"test": ResidentBBSResultGood}}
-		next := guide(16)
+		next := guide(22)
 		w.publishResidentBBS(&next)
-		if w.residentBBSPost(1) != nil || b.experienceWitnesses[1] != nil || w.residentBBSPost(16) != &next {
+		if w.residentBBSPost(1) != nil || b.experienceWitnesses[1] != nil || w.residentBBSPost(22) != &next {
 			t.Error("old guide survived ring slot replacement")
 		}
 	})
@@ -93,7 +97,7 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if w.residentBBSPost(1) != nil || w.residentBBSPost(16) == nil {
+		if w.residentBBSPost(1) != nil || w.residentBBSPost(22) == nil {
 			t.Error("orphan guide returned after restart")
 		}
 	})

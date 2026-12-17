@@ -210,6 +210,7 @@ func (w *World) EnableResidentBBS() error {
 				Line *int `json:"line"`
 			}
 			if json.Unmarshal([]byte(value), &identity) == nil && identity.ID > 0 && identity.Line != nil && *identity.Line == roster.line {
+				bbs.nextID = max(bbs.nextID, identity.ID+1)
 				guides[identity.ID] = nil
 				slots[identity.ID] = append(slots[identity.ID], key)
 			}
