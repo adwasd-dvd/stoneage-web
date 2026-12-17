@@ -1283,3 +1283,36 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 		t.Fatal("world panic")
 	}
 }
+
+// Start inside the earth cave at the guard's arrival tile. This checks the
+// ordinary return warp, independently of choosing or entering the cave.
+func TestResidentTigerEarthExit(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		_, e := readyCaptureResident(t, w, true)
+		prepareTigerTraining(w, e)
+		e.char.Level = 65
+		e.setEventDone(4)
+		e.noenemy = 1
+		w.Rules.EncounterRate = 1
+		w.warpTo(e, 21001, 4, 3)
+		exit := aiWaypoint{x: 4, y: 3, exitFloor: 200}
+		for i := 0; i < 4 && e.floor == 21001; i++ {
+			e.stepTokens = StepBurst
+			w.walkAIResidentWithWarp(e, exit, nil)
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if e.floor != 200 || e.x != 359 || e.y != 671 || area == nil || area.Index != 147 {
+			t.Errorf("unexpected landing %d (%d,%d)", e.floor, e.x, e.y)
+			return
+		}
+		at, name := w.residentBabyHuntOffer(e, 1)
+		stay := w.residentCaptureStopDuration(e, at)
+		if name != "贝鲁伊卡" || stay != 75*time.Second {
+			t.Errorf("exit offer %q at %v for %v", name, at, stay)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during earth cave exit")
+	}
+}
