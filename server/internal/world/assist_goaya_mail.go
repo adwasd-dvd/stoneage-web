@@ -196,7 +196,9 @@ func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
 	// The pet script can finish just outside the first floor. mailProgress
 	// also validates the entrance radius, shell and current walking route.
 	atExit := e.floor == 200 && e.eventDone(6) && max(abs(e.x-98), abs(e.y-425)) <= 32
-	if !atExit && (e.floor < 20401 || e.floor > 20406) || !w.residentIslandQuestReady(e) {
+	// Do not displace an available ranch job when coming through the village.
+	atVillage := e.floor == 4000 && e.eventDone(6) && !e.eventDone(8) && !w.residentRanchReady(e)
+	if !atVillage && !atExit && (e.floor < 20401 || e.floor > 20406) || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
 	a, p := w.goayaMailEntry(e)

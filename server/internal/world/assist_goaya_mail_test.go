@@ -377,3 +377,48 @@ func TestGoayaMailVillage(t *testing.T) {
 		})
 	}
 }
+
+func TestGoayaMailResidentVillage(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 0
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 4000, 72, 97)
+		e.char.Level = 95
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		if _, v := w.residentGoayaMail(e); v != 0 {
+			t.Error("took over before pet quest")
+		}
+		e.setEventDone(6)
+		r := e.aiActor.resident
+		r.returning = true
+		if _, v := w.residentGoayaMail(e); v != 0 {
+			t.Error("interrupted return")
+		}
+		r.returning = false
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for w.freeBagSlots(&probe) > 2 {
+			w.addItem(probe.inv, w.newItem(g.Items[1206]))
+		}
+		if _, v := w.residentGoayaMail(&probe); v != 0 {
+			t.Error("not enough room for shell and mail")
+		}
+		if w.hasItem(e, 2414) || w.hasItem(e, 1206) {
+			t.Error("unexpected starting supplies")
+			return
+		}
+		runMailBid(t, w, e, 0)
+		if t.Failed() {
+			return
+		}
+		checkMailReward(t, w, e)
+		if !e.eventDone(6) || e.floor != 20401 {
+			t.Error("lost pet quest or wrong destination")
+		}
+	})
+}
