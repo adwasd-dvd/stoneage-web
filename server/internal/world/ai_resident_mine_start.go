@@ -19,7 +19,9 @@ func (w *World) planMineDeparture(e *entity) southDeparturePlan {
 	default:
 		return none
 	}
-	if e.party != nil || e.eventNow(37) || w.hasItem(e, 2687) || w.hasItem(e, 2697) ||
+	// The cutting stone stays in the bag even after Marju pays the reward.
+	delivering := !e.eventDone(38) && (e.eventNow(37) || e.eventDone(37) || w.hasItem(e, 2687))
+	if e.party != nil || delivering ||
 		residentHasFreight(e) || !w.residentIslandQuestReady(e) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mineDeparture}) ||
 		(!e.eventDone(4) && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)) {

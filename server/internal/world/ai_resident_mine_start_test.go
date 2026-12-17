@@ -139,6 +139,18 @@ func checkMineDepartureGuards(t *testing.T, w *World, e *entity) {
 		reject("conflict")
 		*e.inv = bag
 	}
+	if w.addItem(e.inv, item(2697)) < 0 {
+		t.Fatal("stone setup")
+	}
+	e.setEventDone(37)
+	reject("return to Marju")
+	e.setEventDone(38)
+	if w.planMineDeparture(e).value <= 0 {
+		t.Fatal("completed mail must not reserve the ticket")
+	}
+	e.clearEvent(37)
+	e.clearEvent(38)
+	*e.inv = bag
 	for w.freeBagSlots(e) > 5 {
 		if w.addItem(e.inv, item(1507)) < 0 {
 			t.Fatal("fill")
