@@ -1289,13 +1289,28 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 func TestResidentTigerEarthExit(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
-		_, e := readyCaptureResident(t, w, true)
+		p, e := readyCaptureResident(t, w, true)
 		prepareTigerTraining(w, e)
 		e.char.Level = 65
 		e.setEventDone(4)
 		e.noenemy = 1
 		w.Rules.EncounterRate = 1
 		w.warpTo(e, 21001, 4, 3)
+		plan, ok := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+		if !ok {
+			t.Error("missing Ruri plan")
+			return
+		}
+		e.setEventNow(39)
+		w.addItem(e.inv, w.newItem(game.Items[2698]))
+		w.addItem(e.inv, w.newItem(game.Items[2699]))
+		step, ok := w.nativeActivityStep(e, plan)
+		if !ok || step.Blocked != "" || step.Target.Action != "walk" || step.Target.To != 21002 {
+			t.Errorf("unexpected Ruri step ok=%v blocked=%q target=%+v", ok, step.Blocked, step.Target)
+			return
+		}
+
+		// The quest goes deeper. Take the reverse warp as a control only.
 		exit := aiWaypoint{x: 4, y: 3, exitFloor: 200}
 		for i := 0; i < 4 && e.floor == 21001; i++ {
 			e.stepTokens = StepBurst
@@ -1310,6 +1325,15 @@ func TestResidentTigerEarthExit(t *testing.T) {
 		stay := w.residentCaptureStopDuration(e, at)
 		if name != "贝鲁伊卡" || stay != 75*time.Second {
 			t.Errorf("exit offer %q at %v for %v", name, at, stay)
+			return
+		}
+		r := p.resident
+		r.intent = residentIntent{Goal: "quest", Until: w.now().Add(4 * time.Minute)}
+		// A quest bypasses the opportunity check before consuming its cooldown.
+		before := r.nextCaptureOpportunity
+		if w.tryResidentCaptureOpportunity(e) || r.script != nil || r.sharedAssist != nil ||
+			r.nativeRouteCaptureStop || !r.nextCaptureOpportunity.Equal(before) {
+			t.Error("capture interrupted quest intent or consumed its cooldown")
 		}
 	})
 	if w.Panics() != 0 {
