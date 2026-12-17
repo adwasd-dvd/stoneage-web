@@ -67,18 +67,11 @@ func TestRanchBlueTrip(t *testing.T) {
 				w.petsChanged(e)
 				if floor != 201 {
 					e.setEventDone(6)
-					e.setEventDone(7)
-					if floor == 20401 {
-						if w.ranchEntry(e).Reason == "" {
-							t.Error("flight without mail")
-						}
-						e.setEventDone(8)
-						if w.ranchEntry(e).Reason == "" {
-							t.Error("flight without ticket")
-						}
-					}
-					for _, id := range []int{1206, 2414, 2427} {
-						w.addItem(e.inv, w.newItem(w.game.Items[id]))
+					w.addItem(e.inv, w.newItem(w.game.Items[2427]))
+					w.addItem(e.inv, w.newItem(w.game.Items[2414]))
+					if floor == 4000 {
+						e.setEventDone(7)
+						w.addItem(e.inv, w.newItem(w.game.Items[1206]))
 					}
 					if floor == 20401 {
 						id := 13064
@@ -86,6 +79,40 @@ func TestRanchBlueTrip(t *testing.T) {
 							id = 13044
 						}
 						w.addItem(e.inv, w.newItem(w.game.Items[id]))
+						if w.ranchEntry(e).Reason == "" {
+							t.Error("flight without mail")
+						}
+						// N05 -> N06: keep the same character, position and inventory.
+						w.Rules.EncounterRate = 0
+						if ai {
+							runMailBid(t, w, e, 0)
+						} else {
+							mail, _ := w.goayaMailEntry(e)
+							if task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: mail.MaterialIDs}); task == nil {
+								t.Errorf("mail: %+v", res)
+								return
+							}
+							for i := 0; i < 2500 && e.assistTask != nil; i++ {
+								now = now.Add(time.Second)
+								e.stepTokens = 2
+								w.tickPlayerAssistTasks()
+							}
+						}
+						w.Rules.EncounterRate = 1
+						if t.Failed() {
+							return
+						}
+						checkMailReward(t, w, e)
+						if t.Failed() || e.floor != 20401 || w.countItem(e, id) != 1 || !w.hasItem(e, 2427) {
+							t.Errorf("handoff at %d: %v", e.floor, residentScriptItemCounts(e))
+							return
+						}
+						probe, bag := *e, *e.inv
+						probe.inv = &bag
+						bag[preferredQuestFeather(e, 13064, 13044)] = nil
+						if !strings.Contains(w.ranchEntry(&probe).Reason, "羽毛") {
+							t.Error("flight without ticket")
+						}
 						if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: ranchID, ConfirmTicket: true, ConfirmItems: []int{2589, map[int]int{13044: 13064, 13064: 13044}[id]}}); task != nil {
 							t.Error("changed ticket")
 							return
