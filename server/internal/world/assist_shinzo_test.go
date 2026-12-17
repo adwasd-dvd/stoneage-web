@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -34,6 +35,16 @@ func TestShinzoJourney(t *testing.T) {
 		gold = e.char.Gold
 		w.Rules.EncounterRate = 0
 	})
+	stage := func(want string) {
+		w.Do(func() {
+			e := w.players[id]
+			task := &playerAssistTask{start: proto.AssistTaskControl{ID: shinzoJade}}
+			k := w.assistHelpPlan(e, task).QuestKnowledge
+			if k == nil || k.Phase != want {
+				t.Errorf("want %s got %+v", want, k)
+			}
+		})
+	}
 	walk := func(key string, f, x, y int) {
 		runAntelopeWalk(t, w, id, gold, key, f, x, y, 0)
 		if t.Failed() {
@@ -149,6 +160,7 @@ func TestShinzoJourney(t *testing.T) {
 	if exCount(w, id, 19622) != 1 {
 		t.Fatal("gold bead missing")
 	}
+	stage("battle")
 	panel(shinzoFirst, "已有金珠")
 	walk(shinzoBoss, 30605, 7, 10)
 	if exCount(w, id, 19622) != 1 {
@@ -193,6 +205,7 @@ func TestShinzoJourney(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	stage("exchange")
 	king := lookup("add80/king/event69_6", 30607, 7, 9)
 	win, _ = exTalk(w, cl, id, king)
 	if win == nil {
@@ -216,6 +229,7 @@ func TestShinzoJourney(t *testing.T) {
 		t.Fatal("jade not turned in")
 	}
 
+	stage("confirm")
 	panel(shinzoJade, "已交黑玉，再和新藏")
 	panel(shinzoExit, "再和新藏")
 	talk("event69_4", 30602, 47, 23)
@@ -224,6 +238,7 @@ func TestShinzoJourney(t *testing.T) {
 			t.Error("missing final dialogue")
 		}
 	})
+	stage("return")
 	panel(shinzoExit, "祖母")
 	walk(shinzoExit, 5000, 45, 41)
 	gold = 50000
@@ -281,6 +296,7 @@ func TestShinzoJourney(t *testing.T) {
 			t.Error("missing quest rewards")
 		}
 	})
+	stage("done")
 	panel(shinzoGrandma, "已完成领取")
 }
 
@@ -340,4 +356,119 @@ func TestShinzoHelperExit(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestShinzoGuide(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "guide", 2000, 64, 58)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.inv = &inventory{}
+		task := &playerAssistTask{start: proto.AssistTaskControl{ID: shinzoGrandma}}
+		check := func(phase string) assistHelpPlan {
+			p := w.assistHelpPlan(e, task)
+			if k := p.QuestKnowledge; k == nil || k.Phase != phase || k.summary() == "" {
+				t.Errorf("want %s got %+v", phase, k)
+			}
+			return p
+		}
+		if importedQuestGuide(shinzoFlight) != "" || w.questKnowledgeFor(e, shinzoFlight) != nil {
+			t.Error("flight alone is not a quest")
+		}
+		check("adult")
+		e.setEventDone(4)
+		check("accept")
+		e.setEventNow(69)
+		check("amulet")
+		w.addItem(e.inv, w.newItem(w.game.Items[19621]))
+		check("gate")
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(w.game.Items[19623]))
+		check("jade")
+		if h := w.questKnowledgeFor(e, importedQuestGuide(shinzoHelp)); h == nil || h.Phase != "helper" {
+			t.Error(h)
+		}
+		e.inv = &inventory{}
+		e.setEventNow(70)
+		before := check("confirm")
+		e.setEventDone(69)
+		ready := check("grandma")
+		if before.matches(ready) {
+			t.Error("stale hand-in suggestion")
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1507])
+		}
+		full := check("grandma")
+		if ready.matches(full) || !strings.Contains(full.QuestKnowledge.summary(), "还差 1 格") {
+			t.Error("bag")
+		}
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{TempNo: 2}
+		}
+		if full.matches(check("pet-space")) {
+			t.Error("pet slots")
+		}
+		e.setEventDone(70)
+		check("done")
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestShinzoPlayerHelp(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	w, db, _ := setup(t)
+	c := newChar(t, db, "private", 30607, 7, 11)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	var m scriptHelpModel
+	w.Do(func() {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		e := w.players[id]
+		e.char.Level = 100
+		e.setEventDone(4)
+		e.setEventNow(69)
+		w.addItem(e.inv, w.newItem(w.game.Items[19622]))
+		m = useTestScriptHelp(w, t.Context())
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: shinzoJade, Action: "start"})
+	var pause string
+	var task *playerAssistTask
+	w.Do(func() {
+		e := w.players[id]
+		task = e.assistTask
+		if task == nil {
+			t.Error("route not started")
+			return
+		}
+		w.pausePlayerAssistTaskFor(e, assistReasonNPC, "private")
+		pause = task.help.pauseID
+	})
+	if pause == "" {
+		t.Fatal("no help offered")
+	}
+	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
+	facts := nextScriptHelpFacts(t, m)
+	if facts.QuestKnowledge == nil || facts.QuestKnowledge.Phase != "exchange" || facts.Checkpoint.Script != shinzoJade || !slices.Equal(facts.Options, []string{"keep", "check"}) {
+		t.Fatalf("unexpected facts %+v", facts)
+	}
+	raw, _ := json.Marshal(facts)
+	t.Logf("synthetic facts %s", raw)
+	m.reply <- `{"goal":"check"}`
+	waitActorCondition(t, w, func() bool { return task.help.request == nil })
+	for _, ev := range cl.take() {
+		if status, ok := ev.(*proto.AssistHelpStatus); ok && strings.Contains(status.Detail, "金珠换黑玉") && status.PreviewID == "" {
+			return
+		}
+	}
+	t.Fatal("missing exchange hint")
 }
