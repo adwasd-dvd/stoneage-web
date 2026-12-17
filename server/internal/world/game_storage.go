@@ -44,8 +44,10 @@ func StorageReferences() []StorageFact {
 func storageGuide(q string) (residentGuideExcerpt, bool) {
 	var pets bool
 	switch q {
-	case "宠物寄放", "寄放宠物", "宠物仓库", "宠物怎么寄放", "宠物寄放多少钱", "宠物怎么取回", "宠物仓库为什么取不出":
+	case "宠物寄放", "寄放宠物", "宠物仓库", "宠物怎么寄放", "宠物寄放多少钱":
 		pets = true
+	case "宠物怎么取回", "宠物仓库为什么取不出", "宠物仓库怎么取回":
+		return residentGuideExcerpt{Title: "宠物取回", Text: "先留空宠位，取回免费。账号宠物仓库不能取回送信中或原名以 * 开头的宠物。还需满足其中一项。人物已转生、宠物等级不超过人物等级加 20、或已穿戴可照顾高等级宠物的装备。普通寄放没有这项等级限制。"}, true
 	case "道具寄放", "寄放道具", "道具仓库", "道具怎么寄放", "道具寄放多少钱", "道具怎么取回":
 	case "寄放", "仓库", "寄放和仓库有什么区别":
 		return residentGuideExcerpt{Title: "寄放和仓库", Text: "普通寄放只供当前角色使用。选择「使用仓库」或「使用宠物仓库」才能在同一真人账号的角色间共享，AI 居民只能用普通寄放。按存入收费，取回免费。可分别查询「宠物寄放」或「道具寄放」。"}, true
@@ -54,13 +56,14 @@ func storageGuide(q string) (residentGuideExcerpt, bool) {
 	}
 	facts := StorageReferences()
 	a, b := facts[2], facts[3]
-	fee := fmt.Sprintf("每件看柜台报价，萨村地图 1009（14,13）参考价 %d 石币，未配置时默认 %d 石币。", villageItemCost, a.BaseGold)
+	fee := fmt.Sprintf("每件看柜台报价，萨村参考 %d 石币。", villageItemCost)
+	restrictions := "先卸下装备。登出或丢弃消失、不可宠邮的道具不能存。取回留空背包格。"
 	if pets {
 		a, b = facts[0], facts[1]
-		fee = fmt.Sprintf("每只收 %d 加人物等级乘 %d 石币，与宠物等级无关。", a.BaseGold, a.PerLevel)
+		fee = fmt.Sprintf("每只收 %d 加人物等级乘 %d 石币。", a.BaseGold, a.PerLevel)
+		restrictions = "骑乘、送信、家族守护兽不能存。取回条件可问「宠物怎么取回」。"
 	}
-
-	return residentGuideExcerpt{Title: a.Name + "与" + b.Name, Text: fmt.Sprintf("角色%s初始 %d 格，每转增加 %d 格，上限 %d 格。%s为同一真人账号共享，固定 %d 格。%s取回免费，取走后后面的条目往前补。%s", a.Name, a.BaseSlots, a.PerTrans, a.MaxSlots, b.Name, b.MaxSlots, fee, b.Restrictions)}, true
+	return residentGuideExcerpt{Title: a.Name + "与" + b.Name, Text: fmt.Sprintf("角色%s %d 格，每转加 %d 格，上限 %d 格。真人同账号共享%s %d 格。%s取回免费。%s", a.Name, a.BaseSlots, a.PerTrans, a.MaxSlots, b.Name, b.MaxSlots, fee, restrictions)}, true
 }
 
 // Only the current character's ordinary pool. Do not query account storage

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
@@ -94,4 +95,40 @@ func TestStorageKnowledge(t *testing.T) {
 			t.Error("protected")
 		}
 	})
+}
+
+func TestStorageNearby(t *testing.T) {
+	for _, question := range []string{"宠物仓库为什么取不出？", "宠物寄放", "道具寄放", "寄放和仓库有什么区别"} {
+		t.Run(question, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "storagechat", 1000, 47, 82)
+			client := &fakeClient{}
+			w.Enter(c, client)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.aiActors.nextTick = w.now().Add(time.Hour)
+				e := w.players[int(c.ID)]
+				w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
+			})
+			want, ok := publicGameGuide(question)
+			if !ok || len([]rune(want.Text)) > MaxChatRunes || strings.Contains(question, "取不出") && !strings.Contains(want.Text, "加 20") {
+				t.Fatal(want)
+			}
+			client.take()
+			w.Chat(int(c.ID), "near", question, 0, 3)
+			var replies []string
+			for _, event := range client.take() {
+				if msg, ok := event.(*proto.ChatMsg); ok && msg.Channel == "near" && msg.FromID != int(c.ID) {
+					replies = append(replies, msg.Text)
+				}
+			}
+			if len(replies) != 1 || replies[0] != want.Text {
+				t.Fatal(replies, want.Text)
+			}
+		})
+	}
 }
