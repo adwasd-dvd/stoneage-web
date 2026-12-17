@@ -166,6 +166,15 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 						return
 					}
 					pet, m = e.pets.Pets[2], e.pets.Pets[1]
+					// A gate opens a two-second NPC cooldown. During that
+					// cooldown the restored checkpoint must wait, not be discarded.
+					if now.Before(p.resident.nextPetQuest) {
+						if why, wait := w.residentCheckpointProblem(e, &cp); why != "" || !wait || p.resident.nextPetQuest.Sub(now) > 2*time.Second {
+							t.Error("bad gate cooldown", why, wait, p.resident.nextPetQuest.Sub(now))
+							return
+						}
+						now = p.resident.nextPetQuest
+					}
 					m.Str++
 					if why, _ := w.residentCheckpointProblem(e, &cp); !strings.Contains(why, "已变化") {
 						t.Error("accepted changed MM", why)
@@ -242,6 +251,18 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 			e.stepTokens = StepBurst
 			now = now.Add(gap)
 			w.stepAIActors(now, true, false, false)
+			if buy && i == 0 {
+				savedNow := now
+				now = p.resident.intent.Until
+				if !w.pendingCavePair(e) {
+					t.Error("pair exposed on intent renewal")
+				}
+				now = now.Add(residentStepGap)
+				if w.pendingCavePair(e) {
+					t.Error("expired intent kept pair locked")
+				}
+				now = savedNow
+			}
 			if e.floor != start.floor && e.floor != 300 && e.floor != 5000 && e.floor != 5100 && (e.floor < 30201 || e.floor > 32021) {
 				break
 			}
