@@ -127,6 +127,7 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if r.sharedAssistHandback.gate != nil {
 		r.sharedAssistHandback = residentSharedAssistHandback{}
 	}
+	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
 	if res := r.dispatchReceipt; res != nil {
 		w.observeFreightDispatch(e, res)
@@ -317,7 +318,14 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		w.closeResidentSharedAssist(e.aiActor, run, why+"，交回计划层："+result.Detail)
 	} else {
 		resumeStep := w.sharedApproachHandback(e, run, result.Reason)
-		if w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail) && resumeStep > 0 {
+		stop := w.expiredYamGuardStop(e, run.task)
+		if !w.cancelResidentSharedAssist(e, run, why+"，交回计划层："+result.Detail) {
+			return false
+		}
+		if stop != nil {
+			r.yamRoad = stop
+		}
+		if resumeStep > 0 {
 			// Resume the already paid leg. Do not reissue a dispatch or fee.
 			r.nativeRouteID, r.nativeRouteStep = run.id, resumeStep
 			r.nativeRouteFailures, r.nativeRouteRetry = 0, time.Time{}
