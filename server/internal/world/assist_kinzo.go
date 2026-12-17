@@ -239,12 +239,7 @@ func (w *World) prepareKinzoCrossing(e *entity, m *Pet) bool {
 	if m == nil || m.Level != m.LimitLevel || (m.Level != 35 && m.Level != 40) || e.char.HP == 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
 		return false
 	}
-	at, bag := *e, *e.pets
-	pet := *bag.Pets[bag.Battle]
-	pet.HP = w.petMaxHP(&pet)
-	bag.Pets[bag.Battle] = &pet
-	at.pets = &bag
-	at.char.HP, _ = w.maxHPMP(e)
+	at := w.healthyKinzoTeam(e)
 	if p, leg := w.residentMarefiaLeg(&at); leg != mmKinzoFeather || p != m {
 		return false
 	}
@@ -264,4 +259,33 @@ func (w *World) kinzoContinuity(e *entity, bid residentBid, state residentDecisi
 		return residentScoreFactor{"有药和回程羽毛，继续当前 MM 陪练可省去往返", 2}, true
 	}
 	return residentScoreFactor{}, false
+}
+
+// Project only health. Never modify the real team or spend a ration until
+// the same guard, quest and combat checks pass with the projected team.
+func (w *World) healthyKinzoTeam(e *entity) entity {
+	at, bag := *e, *e.pets
+	pet := *bag.Pets[bag.Battle]
+	pet.HP = w.petMaxHP(&pet)
+	bag.Pets[bag.Battle] = &pet
+	at.pets = &bag
+	at.char.HP, _ = w.maxHPMP(e)
+
+	return at
+}
+
+func (w *World) recoverKinzoAtBridge(e, guard *entity, program *activities.Script) bool {
+	level := kinzoCrossing(program.ID)
+	if level == 0 || e.aiActor.owner != nil || e.aiActor.resident == nil || e.party != nil || e.busy() || e.window != nil || e.char.HP == 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
+		return false
+	}
+	if !slices.Equal(enemyNo(guard.npc.Arg, 64), kinzoBattle.foes) || !kinzoBattle.validVictory(guard) {
+		return false
+	}
+	at := w.healthyKinzoTeam(e)
+	d := w.importedAssistRoutes[program.ID]
+	if w.pickSceneryPet(e, level, d.floor, true).pet == nil || !w.residentSceneryReady(&at, program, level) {
+		return false
+	}
+	return w.recoverSceneryTeam(e)
 }

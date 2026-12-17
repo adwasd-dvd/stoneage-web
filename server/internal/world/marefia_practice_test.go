@@ -927,12 +927,22 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("missing guard")
 		}
 		fights = 0
+		suppliesBefore := -1
 		jaja := false
 		for tick := 0; tick < 2200 && m.LimitLevel == k.level; tick++ {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
+			// Model chip damage from an encounter just before the guard.
+			// Neither member is below the usual field recovery threshold.
+			if suppliesBefore < 0 && e.floor == 200 && e.x == 479 && e.y == 506 && e.fight == nil {
+				suppliesBefore = w.countItem(e, 1506)
+				hp, _ := w.maxHPMP(e)
+				e.char.HP = hp * 85 / 100
+				veteran := e.pets.Pets[2]
+				veteran.HP = w.petMaxHP(veteran) * 85 / 100
+			}
 			if e.floor == 3000 && w.countItem(e, 13063) == remaining && e.pets.Battle == 2 {
 				jaja = true
 			}
@@ -949,6 +959,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					}
 				}
 			}
+		}
+		if suppliesBefore < 2 || w.countItem(e, 1506) > suppliesBefore-2 {
+			t.Fatal("bridge recovery", suppliesBefore, w.countItem(e, 1506))
 		}
 		if _, won := npcEnemyDied.Load(guard); !won || !guard.hidden() {
 			t.Fatal("no native victory", k.level, fights)
