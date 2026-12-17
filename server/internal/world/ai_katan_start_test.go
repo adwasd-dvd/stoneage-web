@@ -216,9 +216,19 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 				// Continue the resident loop without moving, treating or
 				// switching the reserve. Its first fight need not be at Abu.
 				healed, settled := false, false
-				for step := 0; step < 1500; step++ {
+				switched, practiced := false, false
+				for step := 0; step < 8500; step++ {
 					now = now.Add(time.Second)
 					if ft := e.fight; ft != nil {
+						if switched && !practiced && e.floor == 10001 && ft.room.practiceArea != nil &&
+							ft.room.practiceArea.Index == 72 && ft.pet == 1 {
+							if next.petAt(e, 1) != second || !second.KatanCatch || second.Owner != e.char.ID ||
+								second.Level >= 25 || !ft.b.F[ft.slot+5].Alive() || p.resident.nativeRouteID != "" {
+								t.Fatal("unexpected trainee or unfinished route at Abu")
+							}
+							practiced = true
+							t.Logf("Abu area 72 step=%d level=%d", step, second.Level)
+						}
 						if ft.pet == 1 && !settled {
 							if !healed || next.petAt(e, 1) != second || second.Owner != e.char.ID || !second.KatanCatch || !ft.b.F[ft.slot+5].Alive() {
 								t.Fatal("reserve entered battle without verified clinic recovery and ownership")
@@ -252,7 +262,13 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 					// inside stepAIResident. Only the latter sets seaPetPrepUntil.
 					active, prep := e.pets.Battle, p.resident.seaPetPrepUntil
 					next.stepAIResident(e)
-					if settled && active == 1 && e.pets.Battle == 2 {
+					if practiced && floor == 10001 && e.floor == fishingOutskirts &&
+						next.petAt(e, 0) == first && next.petAt(e, 1) == second &&
+						katanAtTarget(&e.char, first) && katanAtTarget(&e.char, second) {
+						t.Logf("left Abu with both marked catches at level 25 step=%d", step)
+						return
+					}
+					if !switched && settled && active == 1 && e.pets.Battle == 2 {
 						if floor != fishingOutskirts || e.floor != floor || e.fight != nil ||
 							next.petAt(e, 2) != other || next.petAt(e, 1) != second ||
 							!second.KatanCatch || second.Owner != e.char.ID || second.HP <= 0 ||
@@ -262,7 +278,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 							t.Fatal("unexpected switch away from the marked catch")
 						}
 						t.Logf("sea departure step=%d floor=%d reserve=%d/%d loyalty=%d route=%s", step, floor, second.HP, next.petMaxHP(second), next.petLoyalty(e, second), p.resident.nativeRouteID)
-						return
+						switched = true
 					}
 					if !healed && second.HP != reserveHP {
 						if floor != 2005 || before != reserveHP || second.HP != next.petMaxHP(second) || next.countItem(e, 1501) != left {
@@ -272,7 +288,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 						t.Logf("clinic step=%d reserve=%d->%d", step, before, second.HP)
 					}
 				}
-				t.Fatalf("missing post-practice switch: healed=%t settled=%t floor=%d battle=%d", healed, settled, e.floor, e.pets.Battle)
+				t.Fatalf("missing trained pair exit: healed=%t settled=%t switched=%t practiced=%t floor=%d levels=%d/%d", healed, settled, switched, practiced, e.floor, first.Level, second.Level)
 			}
 			// Restore only HP. Leave loyalty at the wild catch value.
 			loyalty := next.petLoyalty(e, second)
