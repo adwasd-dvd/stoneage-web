@@ -150,6 +150,9 @@ func runMailBid(t *testing.T, w *World, e *entity, until mailPhase) {
 		return
 	}
 	task := e.assistTask
+	if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "哥亚山送信" || k.Phase == "unconfirmed" {
+		t.Errorf("missing resident guide %+v", k)
+	}
 	now, clock := w.now(), w.now
 	w.now = func() time.Time { return now }
 	defer func() { w.now = clock }()
@@ -192,6 +195,10 @@ func TestGoayaMailLogin(t *testing.T) {
 					break
 				}
 				if task.mail == phase && (phase != mailStart || e.floor == 200) {
+					k := w.assistHelpPlan(e, task).QuestKnowledge
+					if k == nil || k.Phase != [...]string{"", "accept", "flower", "deliver", "reply", "return"}[phase] || k.NeedFree != [...]int{0, 2, 1, 0, 1, 1}[phase] {
+						t.Errorf("phase %d guide %+v", phase, k)
+					}
 					return
 				}
 				now = now.Add(time.Second)
@@ -419,6 +426,60 @@ func TestGoayaMailResidentVillage(t *testing.T) {
 		checkMailReward(t, w, e)
 		if !e.eventDone(6) || e.floor != 20401 {
 			t.Error("lost pet quest or wrong destination")
+		}
+	})
+}
+
+func TestScriptHelpGoaya(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "help-mail", 4000, 72, 97)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Level = 95
+		e.setEventDone(6)
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}})
+		if task == nil {
+			t.Errorf("start %+v", res)
+			return
+		}
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "private dialogue")
+		before := w.assistHelpPlan(e, task)
+		if k := before.QuestKnowledge; k == nil || k.NeedFree != 3 || !strings.Contains(k.Next, "免费领取 1 枚") || strings.Contains(k.Next, "private dialogue") {
+			t.Errorf("pickup %+v", k)
+		}
+		for w.freeBagSlots(e) > 2 {
+			w.addItem(e.inv, w.newItem(g.Items[1206]))
+		}
+		blocked := w.assistHelpPlan(e, task)
+		if k := blocked.QuestKnowledge; k == nil || !strings.Contains(k.summary(), "还差 1 格") || before.matches(blocked) {
+			t.Errorf("space %+v", k)
+		}
+		q := &assistHelpRequest{plan: blocked, deadline: w.now().Add(time.Second)}
+		task.help.request = q
+		w.settleAssistHelp(e, task, q, "check", false)
+		found := false
+		for _, m := range cl.take() {
+			if msg, ok := m.(*proto.AssistHelpStatus); ok && msg.State == "kept" {
+				found = strings.Contains(msg.Detail, "还差 1 格") && strings.Contains(msg.Detail, "71,97") && !strings.Contains(msg.Detail, "private dialogue")
+			}
+		}
+		if !found || task.state != "paused" || q.previewID != "" {
+			t.Error("missing guide or unexpected resume")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[2414]))
+		held := w.assistHelpPlan(e, task)
+		if k := held.QuestKnowledge; k == nil || k.NeedFree != 2 || strings.Contains(k.Next, "免费领取") || blocked.matches(held) {
+			t.Errorf("held %+v", k)
+		}
+		e.setEventNow(7)
+		invalid := w.assistHelpPlan(e, task)
+		if k := invalid.QuestKnowledge; k == nil || k.Phase != "unconfirmed" || held.matches(invalid) || !strings.Contains(k.summary(), "核对") {
+			t.Errorf("invalid %+v", k)
+		}
+		e.setEventDone(8)
+		if k := w.questKnowledgeFor(e, goayaMailID); k == nil || k.Phase != "done" {
+			t.Errorf("done %+v", k)
 		}
 	})
 }
