@@ -481,7 +481,7 @@ func (w *World) requestPetState(e *entity, slot int, state string) bool {
 	return ok
 }
 
-// PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：只有捕获它的人能改名，最多 16 个字节；空字串回到原名。
+// PetRename 是 lssproto_KN_recv + CHAR_inputUserPetName：昵称锁按起名账号校验，最多 16 个字节。清空或恢复原名后解锁。
 func (w *World) PetRename(charID, slot int, name string) {
 	w.Do(func() {
 		w.renamePet(w.players[charID], slot, name)
