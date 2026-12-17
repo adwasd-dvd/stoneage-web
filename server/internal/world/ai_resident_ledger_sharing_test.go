@@ -373,6 +373,65 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 	}
 }
 
+func TestResidentSupplyOverflowPriceSurvivesReload(t *testing.T) {
+	w, _, _ := setup(t)
+	var residents []*entity
+	var post *ResidentBBSPost
+	key := residentSupplyExperienceKey{Version: residentSupplyExperienceVersion, Program: "overflow", Step: 1}
+	w.Do(func() {
+		var now *time.Time
+		residents, now = bbsResidents(t, w, 2, true)
+		post = &ResidentBBSPost{Board: residentExperienceBoard, Created: now.Unix(),
+			Experience: &residentSupplyExperiencePost{Key: key, MinCost: 10, MaxCost: 10}}
+		w.publishResidentBBS(post)
+		for i := 0; i < residentBBSRing; i++ {
+			e := &entity{aiActor: &aiActorProfile{key: strconv.Itoa(i)}}
+			w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, 10)
+		}
+	})
+	// Drain earlier writes so only the anonymous receipt can persist the new price.
+	if w.Panics() != 0 || !w.Flush(time.Minute) {
+		t.Fatal("failed to save the full guide")
+	}
+	w.Do(func() {
+		w.recordResidentSupplyWitness(residents[0], post, ResidentBBSResultGood, 9)
+	})
+	if w.Panics() != 0 || !w.Flush(time.Minute) {
+		t.Fatal("failed to flush the lower price")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		loaded := w.residentSupplyExperiencePost(key, w.now())
+		if loaded == nil || loaded.ID != post.ID || loaded.Succeeded != residentBBSRing || loaded.Failed != 0 ||
+			loaded.Experience.MinCost != 9 || loaded.Experience.MaxCost != 10 || loaded.Experience.Reliable ||
+			len(w.aiActors.bbs.experienceWitnesses[post.ID]) != 0 {
+			t.Error("reload lost the price range or restored votes as current witnesses")
+			return
+		}
+		for i, e := range residents {
+			w.recordResidentSupplyWitness(e, loaded, ResidentBBSResultGood, 10)
+			if loaded.Experience.Reliable != (i == 1) || loaded.Succeeded != residentBBSRing {
+				t.Errorf("unexpected trust or total after %d fresh witnesses", i+1)
+			}
+		}
+		// Even fresh independent confirmations cannot erase the conflicting price.
+		q := residentLedgerSupplyQuote{attempt: &residentSupplyExperienceAttempt{
+			key: key, bank: &residentDecisionExperience{}, at: w.now(), source: "shared", post: loaded.ID, quote: 10,
+		}}
+		w.addLedgerSupplyEvidence(&q)
+		if !strings.Contains(q.fact.ForumCaution, "异价") || q.fact.PriorStep != "" ||
+			q.attempt.post != 0 || q.attempt.source != "exploration" {
+			t.Error("reverified guide was credited despite the persisted price conflict")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during reload verification")
+	}
+}
+
 func TestResidentSupplyReliabilityAfterReload(t *testing.T) {
 	w, _, _ := setup(t)
 	var residents []*entity
