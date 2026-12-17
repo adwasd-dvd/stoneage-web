@@ -542,6 +542,10 @@ func (w *World) gemKnowledge(e *entity) *questKnowledge {
 	}
 	used := map[int]int{}
 	for _, leg := range trip.legs {
+		if leg.route.Action == "request" && e.eventNow(45) {
+			k.Next = "委托已变化，请核对结晶石"
+			return k
+		}
 		if leg.route.Action == "request" || leg.route.Action == "submit" {
 			if leg.route.At[0] != n.x || leg.route.At[1] != n.y {
 				k.Next = "学者位置变化，请重新确认"

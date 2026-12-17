@@ -691,3 +691,29 @@ func TestGemPreparationList(t *testing.T) {
 		t.Fatal("preparation check incomplete")
 	}
 }
+
+func TestGemManualRequest(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "gem-manual", 5000, 45, 53)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		if !startGemTest(t, w, e) {
+			return
+		}
+		task := e.assistTask
+		before := w.assistQuestKnowledge(e, task)
+		e.setEventNow(45)
+		w.addItem(e.inv, w.newItem(g.Items[2764]))
+		after := w.assistQuestKnowledge(e, task)
+		if before == nil || before.Phase == "unconfirmed" || after == nil || after.Phase != "unconfirmed" || after.Next != "委托已变化，请核对结晶石" || w.countItem(e, 2764) != 1 {
+			t.Errorf("manual request %+v -> %+v", before, after)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("manual request check incomplete")
+	}
+}
