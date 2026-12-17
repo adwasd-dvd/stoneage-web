@@ -124,9 +124,9 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	switch {
 	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
-	case !character && has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && (petTopic || has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
+	case !character && !has("六转", "6转", "6 转", "三转", "四转", "五转") && has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && (petTopic || has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
 		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthNext + petRebirthCost}}
-	case petTopic && !character:
+	case petTopic && !character && !has("六转", "6转", "6 转", "三转", "四转", "五转"):
 		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthGuide}}
 	case has("六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}

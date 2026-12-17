@@ -153,7 +153,7 @@ func TestResidentGuidePetSteps(t *testing.T) {
 }
 
 func TestResidentGuidePetBoundary(t *testing.T) {
-	for _, s := range []string{"六转宠物要乌力乌力吗", "人物一转要先做宠物转生吗", "角色转生与宠物转生有什么区别"} {
+	for _, s := range []string{"六转要带79级玛蕾菲雅去转生吗？", "宠物转生是6转前置吗", "六转宠物要乌力乌力吗", "人物一转要先做宠物转生吗", "角色转生与宠物转生有什么区别"} {
 		if petRebirthAnswer(s) != "" {
 			t.Fatal(s)
 		}
