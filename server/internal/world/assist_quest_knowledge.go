@@ -295,6 +295,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 }
 
 func (k questKnowledge) summary() string {
+	if k.Dark != nil && k.Dark.GuardianStop != "" && k.Phase == "prepare" {
+		return k.Dark.GuardianStop + " 转生前还需核对以下条件。" + k.Next
+	}
 	if k.Dark != nil || k.SceneryLevel > 0 {
 		return k.Next
 	}

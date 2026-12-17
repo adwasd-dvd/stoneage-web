@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestDarkKnowledgeRequirements(t *testing.T) {
@@ -254,7 +255,7 @@ func TestDarkCavePrerequisiteProgress(t *testing.T) {
 }
 
 func TestDarkChainHelpAtGuardianStop(t *testing.T) {
-	w, _, id, _, _ := gapPlayer(t, "dark-stop")
+	w, client, id, _, _ := gapPlayer(t, "dark-stop")
 	checked := 0
 	w.Do(func() {
 		e := w.players[id]
@@ -277,6 +278,18 @@ func TestDarkChainHelpAtGuardianStop(t *testing.T) {
 				}
 			} else if k.Dark.GuardianStop != task.detail || task.detail != w.darkDepartureReason(e) || !strings.Contains(task.detail, "地守护兽") {
 				t.Errorf("floor %d help disagrees with actual pause %q", floor, task.detail)
+			}
+			q := &assistHelpRequest{plan: before, deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, "check", false)
+			found := false
+			for _, msg := range client.take() {
+				if status, ok := msg.(*proto.AssistHelpStatus); ok && status.State == "kept" {
+					found = strings.HasPrefix(status.Detail, task.detail) && strings.Contains(status.Detail, k.Next)
+				}
+			}
+			if !found || task.state != "paused" || q.previewID != "" {
+				t.Errorf("floor %d check must explain the stop and preserve the pause", floor)
 			}
 			plain := &playerAssistTask{rebirth: &playerAssistRebirth{}}
 			if w.assistHelpPlan(e, plain).QuestKnowledge.Dark.GuardianStop != "" {
