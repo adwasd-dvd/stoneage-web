@@ -25,7 +25,7 @@ func TestMarlonWalks(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	checkSharedRoutes(t, path, map[string]int{"marlon-house": 3412, "marlon-exit": 3400, marlonVillage: 3400, "marlon-field": 200, "marlon-return": 3412}, false, 200*time.Millisecond)
+	checkSharedRoutes(t, path, map[string]int{"marlon-jan": 3400, "marlon-house": 3412, "marlon-exit": 3400, marlonVillage: 3400, "marlon-field": 200, "marlon-return": 3412}, false, 200*time.Millisecond)
 	replayTiger(t, path, false)
 	replayTiger(t, path, true)
 }
@@ -81,7 +81,7 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 			gold = p.char.Gold
 		})
 	}
-	deliverTiger(t, w, cl, id, n, area, gold, path != "", 13066*boolInt(fromFooba), 0)
+	deliverTiger(t, w, cl, id, n, area, gold, path != "", 13066*boolInt(fromFooba), 0, fromFooba)
 	if t.Failed() {
 		return
 	}
@@ -195,11 +195,11 @@ func TestMarlonVillageTicketChange(t *testing.T) {
 
 // Share the real NPC and battle sequence with the South Island replay.
 // A zero ticket starts locally. A nonzero ticket flies from Fooba and
-// requires the player to weaken a healthy tiger with the battle pet.
-func deliverTiger(t *testing.T, w *World, cl *fakeClient, id int, n *entity, area data.EncountArea, gold int, walk bool, ticket, captureSlot int) {
+// the long replays use healthy targets and a battle pet with mercy.
+func deliverTiger(t *testing.T, w *World, cl *fakeClient, id int, n *entity, area data.EncountArea, gold int, walk bool, ticket, captureSlot int, healthy bool) {
 	t.Helper()
 	g := w.game
-	fromFooba := ticket != 0
+
 	if walk {
 		if ticket != 0 {
 			flight := gapEntry(t, w, cl, id, playerQuestPrefix+marlonFlightID)
@@ -284,7 +284,7 @@ func deliverTiger(t *testing.T, w *World, cl *fakeClient, id int, n *entity, are
 				continue
 			}
 			target := battle.NewEnemy(enemies[0], slot, g.Battle.Skills, w.rnd)
-			if !fromFooba {
+			if !healthy {
 				target.HP = 1
 				target.Tactics = "gu:1"
 			} else if target.HP <= 1 {
@@ -299,7 +299,7 @@ func deliverTiger(t *testing.T, w *World, cl *fakeClient, id int, n *entity, are
 	if !ready {
 		t.Fatal("no native tiger encounter")
 	}
-	if fromFooba {
+	if healthy {
 		weakened := false
 		for range 12 {
 			w.BattleCommand(id, string(battle.Guard), -1, -1)
@@ -315,7 +315,7 @@ func deliverTiger(t *testing.T, w *World, cl *fakeClient, id int, n *entity, are
 	}
 	for turn := 0; turn < 20; turn++ {
 		w.BattleCommand(id, "capture", slot, -1)
-		if fromFooba {
+		if healthy {
 			w.BattlePetCommand(id, -1, -1)
 		}
 		var done bool

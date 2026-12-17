@@ -1,6 +1,7 @@
 package world
 
 import (
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -13,14 +14,15 @@ import (
 )
 
 func TestRanchBlueTrip(t *testing.T) {
-	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan"} {
+	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan", "player-marlon", "resident-marlon"} {
 		t.Run(role, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			floor, x, y := 201, 11, 23
 			if strings.HasSuffix(role, "-village") {
 				floor, x, y = 4000, 66, 55
 			}
-			jan := strings.HasSuffix(role, "-jan")
+			marlon := strings.HasSuffix(role, "-marlon")
+			jan := marlon || strings.HasSuffix(role, "-jan")
 			if jan || strings.HasSuffix(role, "-mail") {
 				floor, x, y = 20401, 14, 11
 			}
@@ -28,6 +30,8 @@ func TestRanchBlueTrip(t *testing.T) {
 			ai := strings.HasPrefix(role, "resident")
 			cl := &fakeClient{}
 			paid := 0
+			var roster [PetSlots]int
+			var slot int
 			if !ai {
 				w.Enter(c, cl)
 			}
@@ -57,6 +61,12 @@ func TestRanchBlueTrip(t *testing.T) {
 					}
 					w.EnableAIResidentExpeditions()
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
+				}
+				if marlon && !ai {
+					if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+						t.Error(err)
+						return
+					}
 				}
 				w.Rules.EncounterRate = 1
 				e.char.Level, e.char.Charm = 120, 100
@@ -279,19 +289,78 @@ func TestRanchBlueTrip(t *testing.T) {
 						}
 						paid -= 2000
 					}
-					janAdvance(t, w, e, 0, 0)
+					now = janAdvance(t, w, e, 0, 0)
 					janCheckTickets(t, w, e, paid, 0)
+					if marlon && !t.Failed() {
+						slot = e.pets.free()
+						for i, p := range e.pets.Pets {
+							if p != nil {
+								roster[i] = p.TempNo
+							}
+						}
+						if e.floor != 3406 || slot < 0 || e.pets.freeCount() < 2 {
+							t.Errorf("unexpected finish %d slot %d", e.floor, e.pets.free())
+							return
+						}
+						if ai {
+							probe, actor, r := *e, *e.aiActor, *e.aiActor.resident
+							probe.aiActor, actor.resident = &actor, &r
+							r.followUpUntil = now
+							if w.marlonReady(&probe) {
+								t.Error("expired Jan handoff")
+								return
+							}
+							r.followUpUntil = now.Add(time.Second)
+							r.lastScript = ranchID
+							if w.marlonReady(&probe) {
+								t.Error("unrelated visit")
+								return
+							}
+							w.rnd = rand.New(rand.NewPCG(1283, 1))
+							runMarlonTrip(t, w, e, &now, "jan", true)
+						} else {
+							// Keep the next player walk on the same simulated timeline.
+							base := clock
+							offset := now.Sub(base())
+							clock = func() time.Time { return base().Add(offset) }
+							w.Rules.EncounterRate = 0
+							w.rnd = rand.New(rand.NewPCG(1275, 2))
+						}
+					}
 				}
 				if ai && floor == 20401 {
 					w.saveAIActor(e)
 				}
 			})
 			if floor == 20401 && !t.Failed() {
+				if marlon && !ai {
+					id := int(c.ID)
+					if entry := gapEntry(t, w, cl, id, "marlon-jan"); !entry.Native || entry.Reason != "" {
+						t.Fatalf("missing walk %+v", entry)
+					}
+					classicWalkReplay(t, w, id, paid)("marlon-jan", 3400, 60, 50)
+					n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
+					deliverTiger(t, w, cl, id, n, data.EncountArea{}, paid, true, 0, slot, true)
+				}
 				check := func(w *World, e *entity) {
+					if marlon {
+						grapes := 0
+						for i := 2451; i <= 2454; i++ {
+							grapes += w.countItem(e, i)
+						}
+						for i, p := range e.pets.Pets {
+							if p == nil && roster[i] != 0 || p != nil && roster[i] != p.TempNo {
+								t.Errorf("pet changed at %d", i)
+							}
+						}
+						if grapes != 1 || w.hasItem(e, 2456) || e.floor != map[bool]int{true: 3400, false: 3412}[ai] {
+							t.Errorf("after marlon grapes=%d floor=%d pets=%d", grapes, e.floor, e.pets.free())
+						}
+					}
 					if jan {
 						janCheckTickets(t, w, e, paid, 0)
 					}
-					if (!jan && e.floor != 201) || (jan && e.floor != 3406 && e.floor != 3400) || e.char.Gold != paid || w.hasItem(e, 13044) || w.hasItem(e, 13064) || w.hasItem(e, 2589) || !w.hasItem(e, 2593) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
+					if (!jan && e.floor != 201) || (jan && !marlon && e.floor != 3406) || e.char.Gold != paid || w.hasItem(e, 13044) || w.hasItem(e, 13064) || w.hasItem(e, 2589) || !w.hasItem(e, 2593) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
 						t.Errorf("settlement changed after reload %d %d %v", e.floor, e.char.Gold, residentScriptItemCounts(e))
 					}
 				}

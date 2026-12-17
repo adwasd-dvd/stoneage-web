@@ -287,7 +287,7 @@ func (w *World) residentJan(e *entity) (proto.AssistScript, float64) {
 	}
 	a, p := w.janEntry(e)
 	r := e.aiActor.resident
-	if e.floor == 201 && (r.lastScript != ranchID || !w.now().Before(r.janDepartureUntil)) {
+	if e.floor == 201 && (r.lastScript != ranchID || !w.now().Before(r.followUpUntil)) {
 		return a, 0
 	}
 	if a.Reason != "" || w.residentDiscretionaryGold(e) < a.GoldBudget || r.lastScript == janID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: janID}) {

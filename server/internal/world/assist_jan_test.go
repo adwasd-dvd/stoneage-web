@@ -112,7 +112,7 @@ func janCheckTickets(t *testing.T, w *World, e *entity, gold, spare int) {
 	}
 }
 
-func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
+func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) time.Time {
 	t.Helper()
 	task := e.assistTask
 	now, clock := w.now(), w.now
@@ -123,7 +123,7 @@ func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
 			break
 		}
 		if task.jan.phase == until && (floor == 0 || floor == e.floor) {
-			return
+			return now
 		}
 		now = now.Add(time.Second)
 		e.stepTokens = 2
@@ -140,6 +140,7 @@ func janAdvance(t *testing.T, w *World, e *entity, until janPhase, floor int) {
 	if until != 0 || task.state != "done" {
 		t.Errorf("expected %v %d at %d %d,%d %+v %+v", until, floor, e.floor, e.x, e.y, task.jan, task.result())
 	}
+	return now
 }
 
 func TestJanFamilyPlayerLogin(t *testing.T) {

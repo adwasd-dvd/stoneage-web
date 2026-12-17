@@ -2869,13 +2869,16 @@ test("Marlon keeps the imported village leg and a manual catch before the walk h
   const [prep] = taskChoices([flight]);
   assert.equal(prep.choices.get(flight.id), "准备");
   assert.match(prep.hint, /确认消耗一张奇喀喀羽毛/);
-  const ids = ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"];
+  const ids = ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
   const group = taskChoices(rows).find(g => g.title === "马伦的红虎");
   assert.equal(group.target, "");
   assert.equal(group.suggested, "");
   assert.deepEqual([...group.choices.keys()], ids);
-  assert.match(group.hint, /至少 10 级.*驯兽戒指.*寄存.*领食物.*关闭逃跑.*15 级卡特利奴.*步行返回.*加特力奴.*核对宠物栏位/);
+  const [exit] = relatedScriptChoices("quest:jan-family", rows);
+  assert.equal(exit.target, "marlon-jan");
+  assert.match(exit.label, /吉德家步行.*无需羽毛/);
+  assert.match(group.hint, /吉德家步行.*无需羽毛.*至少 10 级.*驯兽戒指.*寄存.*领食物.*关闭逃跑.*15 级卡特利奴.*步行返回.*加特力奴.*核对宠物栏位/);
   assert.equal(filterScriptCatalog(rows, "加特力奴", "任务", true).length, ids.length);
 });
 

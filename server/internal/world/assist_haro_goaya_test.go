@@ -693,7 +693,7 @@ func continuePlayerSouth(t *testing.T, w *World, db store.Store, cl *fakeClient,
 	if slot != 2 || t.Failed() {
 		t.Fatal("missing earlier pets")
 	}
-	deliverTiger(t, w, cl, id, n, data.EncountArea{}, gold, true, 13046, slot)
+	deliverTiger(t, w, cl, id, n, data.EncountArea{}, gold, true, 13046, slot, true)
 	if t.Failed() {
 		return
 	}

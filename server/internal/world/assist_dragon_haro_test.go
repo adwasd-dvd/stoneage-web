@@ -156,7 +156,7 @@ func TestDragonHaro(t *testing.T) {
 					// No simulated wait or manual choice after landing.
 					probe, actor, resident := *e, *e.aiActor, *e.aiActor.resident
 					probe.aiActor, actor.resident = &actor, &resident
-					resident.haroDepartureUntil = time.Time{}
+					resident.followUpUntil = time.Time{}
 					if _, v := w.residentHaro(&probe); v != 0 {
 						t.Error("unrelated flight")
 					}
