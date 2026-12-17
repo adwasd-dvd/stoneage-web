@@ -633,6 +633,7 @@ const replacesCheckpoint = new Set([
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
 ]);
 const versionRoles = new Map([
+  ["capture:74", "单段"], ["quest:shell-flower", "目标"],
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
   ["katan-well-merchant", "目标"], ["katan-well-return", "带路"],
   ...compassParts.map(id => [id, "单段"]),
@@ -905,6 +906,41 @@ const routeFolders = new Map([
   ["打喂蛋药材料", ["素材", materialHint]],
 ]);
 
+// The original north island menu branches once. Its first and last
+// choices belong to the same assignment and must not auto-chain.
+const northIslandMenu = [
+  ["s2-97af12c2955a", "① 恐龙博士", "带路"],
+  ["quest:sadon", "② 老人的请求", "目标"],
+  ["quest:yam-axe", "③ 亚姆的斧头", "目标"],
+  ["quest:meng-cave", "④ 梦德洞窟", "目标", "梦得"],
+  ["quest:marju-mail", "⑤ 信差马祖", "目标"],
+  ["capture:74", "⑥ 抓宠", "单段"],
+];
+
+function northIslandChoices(catalog) {
+  const available = new Set(catalog.filter(e => e.native && !referenceOnly(e)).map(e => e.id));
+  const choices = new Map(), captions = new Map(), aliases = new Map();
+  const missing = [];
+  for (const [id, name, role, alias = ""] of northIslandMenu) {
+    if (!available.has(id)) {
+      missing.push(name);
+      continue;
+    }
+    choices.set(id, role);
+    captions.set(id, name);
+    aliases.set(id, name + " " + alias);
+  }
+  if (!choices.size) return [];
+  const title = "北岛小任务整合";
+  const hint = [
+    "每次选一项。请先查看出发村、道具和交付条件。",
+    choices.has("s2-97af12c2955a") && "① 从渔村带路到哈鲁。手动接任务或交宠，先核对宠物栏位和等级。",
+    choices.has("capture:74") && "⑥ 抓到 15–16 级鲁尼帖斯后停止。回渔村再找哈鲁。",
+    missing.length && "当前目录缺少 " + missing.join("、") + "。",
+  ].filter(Boolean).join("");
+  return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
+}
+
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
   const fixed = taskGroups.flatMap(group => {
@@ -952,6 +988,7 @@ export function taskChoices(catalog, handoffs = []) {
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
     return [{ ...group, label, choices, target, suggested, hint }];
   });
+  fixed.push(...northIslandChoices(catalog));
   // A source folder contains alternatives, never an automatic chain.
   const folders = new Map();
   for (const entry of catalog) {
@@ -1065,7 +1102,8 @@ function searchTasks(entries, terms, normalize) {
     const title = normalize([group.title, group.aliases].join(" "));
     for (const [id, kind] of group.choices) {
       if (!index.has(id)) index.set(id, []);
-      index.get(id).push({ title, kind, main: group.target === id });
+      const alias = group.entryAliases?.get(id);
+      index.get(id).push({ title: alias ? title + " " + normalize(alias) : title, kind, main: group.target === id });
     }
   }
   return index;
@@ -2187,7 +2225,7 @@ export class FieldAssist {
       const title = group?.rewards?.includes(entry.id) ? "连做 · " + scriptLabel(entry) :
         role === "连做" ? "按进度连做" : scriptLabel(entry);
       const status = scriptAvailability(entry).label;
-      const label = [...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+      const label = [group?.captions?.get(entry.id), ...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
         this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });

@@ -3695,6 +3695,53 @@ test("Dragon cave requires a specific reward and fresh material confirmation", t
   }
 });
 
+test("North Island menu keeps six independent choices in source order without preselecting a task", t => {
+  const ids = ["s2-97af12c2955a", "quest:sadon", "quest:yam-axe", "quest:meng-cave", "quest:marju-mail", "capture:74"];
+  const catalog = [...ids, "quest:shell-flower", "capture:191"].reverse().map(id => ({
+    id, title: id, category: id.startsWith("capture:") ? "抓宠" : "任务", native: true,
+    folder: "版本任务 › 1.82", reason: id === "quest:sadon" ? "请先到柯奥或萨村" : ""
+  }));
+  const title = "北岛小任务整合";
+  const groups = taskChoices(catalog);
+  const group = groups.find(g => g.title === title);
+  assert.equal(group.target, "");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /手动接任务或交宠.*15–16 级鲁尼帖斯/);
+  const version = groups.find(g => g.title === "1.82 任务");
+  assert.equal(version.choices.get("quest:shell-flower"), "目标");
+  for (const [id, role] of group.choices) assert.equal(version.choices.get(id), role);
+  for (const [word, index] of [["带路", 0], ["老人的请求", 1], ["亚姆", 2], ["梦得", 3], ["梦德", 3], ["信差", 4], ["单段", 5]]) {
+    assert.deepEqual(filterScriptCatalog(catalog, title + " " + word, "", true).map(e => e.id), [ids[index]]);
+  }
+  const old = globalThis.document;
+  const options = [];
+  globalThis.document = {
+    createElement: () => ({ setAttribute(key, value) { this[key] = value; } }),
+    createDocumentFragment: () => ({ append(node) { options.push(node); } })
+  };
+  t.after(() => { if (old === undefined) delete globalThis.document; else globalThis.document = old; });
+  const { assist } = harness();
+  assist.host.controlTask = () => assert.fail("unexpected task command");
+  Object.assign(assist, { catalog, taskOptions: groups, taskPicker: { value: title },
+    taskHint: {}, showUnavailable: { checked: true }, catalogSelect: { replaceChildren() {} },
+    catalogCount: {}, describeCatalog() {} });
+  assist.renderCatalog();
+  assert.equal(assist.catalogSelect.value, "");
+  assert.deepEqual(options.map(o => o.value), ids);
+  assert.deepEqual(options.map(o => o.textContent.split(" · ").slice(0, 2).join(" ")), [
+    "① 恐龙博士 带路", "② 老人的请求 目标", "③ 亚姆的斧头 目标", "④ 梦德洞窟 目标", "⑤ 信差马祖 目标", "⑥ 抓宠 单段"
+  ]);
+  assert.match(assist.catalogCount.textContent, /6 项.*5 项/);
+  const prompts = withConfirm(t, () => false);
+  assert.equal(assist.startNative({ ...catalog.find(e => e.id === ids[3]), goldBudget: 11500 }), null);
+  assert.match(prompts[0], /11500/);
+  const partial = taskChoices([{ ...catalog.at(-1), native: false }, { ...catalog.at(-2), reason: "尚未开放给真人" }, catalog.at(-3)])
+    .find(g => g.title === title);
+  assert.deepEqual([...partial.choices.keys()], [ids[2]]);
+  assert.match(partial.hint, /缺少 ① 恐龙博士、② 老人的请求/);
+  assert.equal(partial.target, "");
+});
+
 test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
   const catalog = [["spear","龙之枪"], ["mail","龙之铠"], ["robe","龙之衣"]].map(([key,name]) => ({
     id: "quest:dragon-" + key, title: "龙洞任务 · 换" + name, category: "任务", native: true
