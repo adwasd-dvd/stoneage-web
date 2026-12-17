@@ -49,6 +49,8 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return residentGuideExcerpt{Title: "萨岛环岛 C · 返程", Text: sotBranchHint + "C 线报名领到第一颗检查石后，可在萨村（94,101）向少女补购单人羽毛 13061，参考单价 2000 石币。" + sotCLastFareHint + "第十二站后回萨村（108,28）交石，留一个宠物空位。"}, true
 	case "萨岛环岛", "萨岛环岛怎么报名", "萨岛环岛怎么选线", "萨岛环岛C线", "萨岛环岛D线", "萨岛环岛怎么去", "萨岛环岛检查石":
 		return residentGuideExcerpt{Title: "萨岛环岛 · 报名与分线", Text: sotBranchHint + sotApproachHint + "已有检查石按原路线继续，返回报名处可能退赛。十二站完成后留一个宠物空位，C 线在萨村领奖，D 线在渔村领奖。"}, true
+	case "#20624", "宠物魔术笔", "宠物魔术笔怎么用", "交易来的宠物怎么改名":
+		return residentGuideExcerpt{Title: "宠物魔术笔", Text: "宠物魔术笔 #20624 可解除他人起的昵称限制。用道具选中宠物，成功消耗一支，再到宠物详情改名。已能改名的宠物不用笔。只解锁，不会自动改名或改变转生归属。"}, true
 	case "#2400", "阿布的水", "阿布的水在哪买", "阿布的水多少钱", "阿布的水有什么用", "阿布之泉怎么去":
 		return residentGuideExcerpt{Title: "阿布之泉 · 阿布的水", Text: fmt.Sprintf("渔村（65,58）可带路到七层。挑战查罕胜利后，到地图 10007（37,24）面东说「%s」。阿布的水 #2400 参考单价 %d 石币，回复约 100 气力。购买可跳过，保留仙尼亚的花。", abuPassword, abuPrice)}, true
 	case "#11950", "双子草", "双子草在哪买", "双子草哪里买", "双子草多少钱", "双子草有什么用", "迷幻洞窟怎么去":

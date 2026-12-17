@@ -850,7 +850,7 @@ func (w *World) gmCommand(e *entity, text string) bool {
 			reply("名字太长（最多 16 个字节，中文算 2 个）或有不能用的字")
 		default:
 			old := p.displayName()
-			p.FreeName = name
+			p.setNickname(e, name)
 			w.petsChanged(e)
 			reply("%s 改名为 %s", old, name)
 		}

@@ -419,7 +419,7 @@ func takeTradePets(bag *petBag, slots []int) []*Pet {
 	return out
 }
 
-// tradeGivePets 放进空格，主人改成新主人（CHAR_OWNERCDKEY，所以新主人能改名）。
+// tradeGivePets 放进空格，主人改成新主人（CHAR_OWNERCDKEY），保留独立的昵称权限。
 func (w *World) tradeGivePets(e *entity, pets []*Pet) {
 	giveTradePets(e.pets, e.char.ID, pets)
 }

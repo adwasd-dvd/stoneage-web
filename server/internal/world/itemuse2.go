@@ -18,7 +18,7 @@ import (
 //	ITEM_useNoenemy       驱魔：约 6 分钟不遇敌；ITEM_useEncounter 诱魔：原地每隔几秒遇敌，走动或传送就停
 //	ITEM_useDeathcounter  奇怪的石头 / 恶魔宝石：原地遇敌（石头只在参数的楼层有效，宝石有次数）
 //	ITEM_useMaxRedSocks / New  圣诞袜：随机给一样礼物
-//	ITEM_changePetOwner   原版解除交易来的宠物的改名锁；这里的宠物都是自己的，只说话
+//	ITEM_changePetOwner   只解除宠物的改名锁
 // 乌力化（PETSKILL_BecomePig）的地图部分也在这里：characters.pig 是剩下的秒数。
 
 // pigSprite 是乌力的形象（CHAR_BECOMEPIG_BBI 的预设）。
@@ -86,11 +86,7 @@ func (w *World) useItem2(e *entity, slot int, def *data.ItemDef, pet *Pet) {
 	case "ITEM_WaterWordStatus":
 		w.useWaterBreath(e, slot, def)
 	case "ITEM_changePetOwner":
-		if pet == nil {
-			w.sysMsg(e, "这只能用在宠物身上喔。", colorYellow)
-		} else {
-			w.sysMsg(e, "这只宠物本来就是你的，并不需要使用这个呀。", colorYellow)
-		}
+		w.usePetPen(e, slot, pet)
 	}
 }
 
