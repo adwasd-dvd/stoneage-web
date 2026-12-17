@@ -76,6 +76,9 @@ func (w *World) sadonKnowledge(e *entity, a proto.AssistScript, p sadonPhase) *q
 	switch {
 	case e.eventDone(13):
 		k.Phase = "done"
+		if w.north34Counter(e) {
+			k.Next = "萨顿已交件，下一段可选水田家送信。" + w.north34MailHint(e)
+		}
 	case a.Reason != "":
 		k.Phase = "unconfirmed"
 	case e.assistTask != nil && e.assistTask.start.ID == sadonID && !e.assistTask.sadonMatches(p, a.MaterialIDs, e.fight != nil):
