@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestDarkKnowledgeRequirements(t *testing.T) {
@@ -250,5 +251,60 @@ func TestDarkCavePrerequisiteProgress(t *testing.T) {
 	})
 	if checked != 2 || w.Panics() != 0 {
 		t.Fatal("incomplete progress checks")
+	}
+}
+
+func TestDarkChainHelpAtGuardianStop(t *testing.T) {
+	w, client, id, _, _ := gapPlayer(t, "dark-stop")
+	checked := 0
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Points, e.char.Trans = 100, 0, 0
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		for _, floor := range []int{32008, 32012, 32013, 32009} {
+			w.placeOnFloor(e, floor, 10, 10, 0)
+			task := &playerAssistTask{state: "running", rebirth: &playerAssistRebirth{chain: true}}
+			e.assistTask = task
+			w.stepPlayerAssistRebirth(e, task)
+			before := w.assistHelpPlan(e, task)
+			k := before.QuestKnowledge
+			if task.state != "paused" || k == nil || k.Dark == nil || !strings.Contains(k.Next, "碧青") {
+				t.Errorf("floor %d missing prerequisites or pause", floor)
+				return
+			}
+			if floor == 32009 {
+				if k.Dark.GuardianStop != "" || task.detail != k.Next {
+					t.Error("non-stop floor should only report prerequisites")
+				}
+			} else if k.Dark.GuardianStop != task.detail || task.detail != w.darkDepartureReason(e) || !strings.Contains(task.detail, "地守护兽") {
+				t.Errorf("floor %d help disagrees with actual pause %q", floor, task.detail)
+			}
+			q := &assistHelpRequest{plan: before, deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, "check", false)
+			found := false
+			for _, msg := range client.take() {
+				if status, ok := msg.(*proto.AssistHelpStatus); ok && status.State == "kept" {
+					found = strings.HasPrefix(status.Detail, task.detail) && strings.Contains(status.Detail, k.Next)
+				}
+			}
+			if !found || task.state != "paused" || q.previewID != "" {
+				t.Errorf("floor %d check must explain the stop and preserve the pause", floor)
+			}
+			plain := &playerAssistTask{rebirth: &playerAssistRebirth{}}
+			if w.assistHelpPlan(e, plain).QuestKnowledge.Dark.GuardianStop != "" {
+				t.Error("ordinary rebirth inherited a chain stop")
+			}
+			e.pets.Pets[0] = &Pet{TempNo: transGuardians[0]}
+			after := w.assistHelpPlan(e, task)
+			if before.matches(after) || after.QuestKnowledge.Dark.GuardianStop != "" || after.QuestKnowledge.Next != k.Next || task.rebirth.approval != "" {
+				t.Error("guardian change did not safely refresh help")
+			}
+			e.pets.Pets[0], e.assistTask = nil, nil
+			checked++
+		}
+	})
+	if checked != 4 || w.Panics() != 0 {
+		t.Fatal("incomplete guardian stop checks")
 	}
 }

@@ -8,15 +8,16 @@ import (
 // Only public requirements and the actor's own readiness. Do not include
 // pet names, slot identities, NPC replies or any approval token.
 type darkKnowledge struct {
-	NextRebirth int      `json:"nextRebirth,omitempty"`
-	Missing     []string `json:"missingGuardianElements,omitempty"`
-	FreePets    int      `json:"freePetSlots"`
-	Reserve     int      `json:"extraPetSlotsNeeded,omitempty"`
-	SpawnHere   bool     `json:"firstMissingGuardianSpawnsHere,omitempty"`
-	SixthQuests []string `json:"pendingSixthQuests,omitempty"`
-	NeedsElder  bool     `json:"needsSecondRebirthElder,omitempty"`
-	Shards      int      `json:"allShardsConsumedOnRebirth"`
-	Short       int      `json:"missingShards,omitempty"`
+	GuardianStop string   `json:"playerChainGuardianStop,omitempty"`
+	NextRebirth  int      `json:"nextRebirth,omitempty"`
+	Missing      []string `json:"missingGuardianElements,omitempty"`
+	FreePets     int      `json:"freePetSlots"`
+	Reserve      int      `json:"extraPetSlotsNeeded,omitempty"`
+	SpawnHere    bool     `json:"firstMissingGuardianSpawnsHere,omitempty"`
+	SixthQuests  []string `json:"pendingSixthQuests,omitempty"`
+	NeedsElder   bool     `json:"needsSecondRebirthElder,omitempty"`
+	Shards       int      `json:"allShardsConsumedOnRebirth"`
+	Short        int      `json:"missingShards,omitempty"`
 }
 
 func darkKnowledgeID(id string) bool {

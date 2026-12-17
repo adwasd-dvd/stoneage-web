@@ -45,7 +45,13 @@ func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowl
 		return w.ranchKnowledge(e, t)
 	}
 	if t.rebirth != nil {
-		return w.questKnowledgeFor(e, darkChainID)
+		k := w.questKnowledgeFor(e, darkChainID)
+		// The player chain stops for guardians before checking eligibility.
+		// Keep the immediate stop separate from the king's prerequisites.
+		if t.rebirth.chain && e.aiActor == nil && k != nil && k.Dark != nil {
+			k.Dark.GuardianStop = guardianStop(e)
+		}
+		return k
 	}
 	if t.caveCampaign {
 		return w.questKnowledgeFor(e, caveCampaignID)
