@@ -563,9 +563,9 @@ func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
 // spot, party size and level band.
 func (w *World) residentBBSDuplicate(author string, intel *ResidentBBSTraining, now time.Time) bool {
 	bbs := w.aiActors.bbs
-	for i := range bbs.posts {
-		post := bbs.trainingReport(i, now)
-		if post == nil || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
+	// A mixed pace prevents comparison, but it is still a publication.
+	for i, post := range bbs.posts {
+		if !bbs.validTrainingPost(i, now) || post.Training.BaseXPPerMinute <= 0 || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
 			continue
 		}
 		old := post.Training

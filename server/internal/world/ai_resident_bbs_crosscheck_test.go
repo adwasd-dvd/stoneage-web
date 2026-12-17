@@ -850,3 +850,22 @@ func TestResidentBBSTrainingEvidenceBeforeRanking(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSMixedPaceDedupesWithoutRanking(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 1, true)
+		p := bbsTrainingPost(w, fishingOutskirts, 7, 150, 620, 20, 2)
+		p.Training.Pace = 0
+		*now = now.Add(residentBBSAuthorGap)
+		if !w.residentBBSDuplicate(p.Author, p.Training, *now) {
+			t.Error("mixed pace bypassed deduplication")
+		}
+		if _, ok := w.residentBBSTrainingIntel(actors[0], fishingOutskirts, 7); ok {
+			t.Error("mixed pace used in estimate")
+		}
+		if w.residentBBSDuplicate(p.Author, p.Training, time.Unix(p.Created, 0).Add(residentBBSDedupe)) {
+			t.Error("deduplication did not expire")
+		}
+	})
+}
