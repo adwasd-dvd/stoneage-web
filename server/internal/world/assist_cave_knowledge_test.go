@@ -40,7 +40,7 @@ func TestCaveKnowledgeShared(t *testing.T) {
 				t.Errorf("departure %+v", k)
 				continue
 			}
-			if k.Caves.CounterReference == "" || !strings.Contains(k.summary(), fordCaveReference()) {
+			if k.Caves.CounterReference == "" || !strings.Contains(k.summary(), strings.TrimSuffix(fordCaveReference(), "。")) {
 				t.Errorf("missing counter: %s", k.summary())
 			}
 			if e == resident {

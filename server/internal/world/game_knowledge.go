@@ -117,7 +117,7 @@ func travelGuide(question string) (residentGuideExcerpt, bool) {
 	}
 	q = travelAliases.Replace(q)
 	if caveTicketQuestion(q) {
-		return residentGuideExcerpt{Title: "碧青洞窟 · 福尔德羽毛", Text: "接任务前留两格，备奇喀喀羽毛和福尔德羽毛各一张。若飞去奇喀喀接任务，另备一张奇喀喀羽毛。" + fordCaveReference()}, true
+		return residentGuideExcerpt{Title: "碧青洞窟 · 福尔德羽毛", Text: "接取需65级、完成成人礼及玄黄、琉璃、深红中任意一洞。单独行动，留两格，备奇喀喀羽毛和福尔德羽毛各一张。若飞去奇喀喀接任务，另备一张奇喀喀羽毛。" + fordCaveReference()}, true
 	}
 	for _, suffix := range []string{"在哪买", "哪里买", "多少钱"} {
 		if strings.HasSuffix(q, "羽毛"+suffix) {

@@ -205,7 +205,7 @@ func TestGameTravelCaveCounter(t *testing.T) {
 			t.Error(q, hits)
 			continue
 		}
-		for _, want := range []string{"另备一张奇喀喀", "渔村巫女（2000，67,62）卖集体羽毛 #13045", "福尔德村内巫女（5001，25,12）卖单人羽毛 #13065"} {
+		for _, want := range []string{"65级", "完成成人礼", "任意一洞", "另备一张奇喀喀", "渔村巫女（2000，67,62）卖集体羽毛 #13045", "福尔德村内巫女（5001，25,12）卖单人羽毛 #13065"} {
 			if !strings.Contains(answer.Text, want) {
 				t.Error(q, answer.Text)
 			}
