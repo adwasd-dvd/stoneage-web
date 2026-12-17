@@ -165,22 +165,35 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 
 // The scheduler chooses a battle pet before field care. A hard hit can
 // invalidate the practice bid itself. Preserve the trainee for one recovery
-// action when supplies exist, including right after the last encounter.
+// action while training if the resident has appropriate supplies.
 func (w *World) fordCarePending(e *entity) bool {
 	if e.floor != 30104 || e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
 		return false
 	}
 	r := e.aiActor.resident
 	m := r.practicePet
-	if r.intent.Goal != "pet" || r.script != nil || r.returning || m == nil || m != w.petAt(e, e.pets.Battle) || m.Level < 40 || m.Level > 45 || m.LimitLevel != 45 || m.Owner != e.char.ID || m.EnemyID != 1479 || m.TempNo != transPetRebel || !w.residentBattlePetAvailable(e, e.pets.Battle) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+	if r.intent.Goal != "pet" || r.script != nil || r.returning || m == nil || m != w.petAt(e, e.pets.Battle) ||
+		!w.residentBattlePetAvailable(e, e.pets.Battle) || !w.residentMarefiaTrainee(e, m) {
 		return false
 	}
-	hp, mp := w.maxHPMP(e)
+	hp, _ := w.maxHPMP(e)
 	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
 		return w.residentRecoverySlot(e, true, false) >= 0
 	}
-	if m.HP*4 < w.petMaxHP(m)*3 {
-		return w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP) >= 0
+	return m.HP*4 < w.petMaxHP(m)*3 && w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP) >= 0
+}
+
+// Once the veteran is back, spend a ration for the next leg only if
+// restoring the resident would leave a usable ticket and a viable route.
+func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
+	hurt := e.char.HP > 0 && e.char.HP*4 < hp*3
+	if !hurt && e.char.MP*2 >= mp || e.char.HP == 0 || e.inv == nil || w.blueTicket(e) < 0 {
+		return false
 	}
-	return m.Level == 45 && e.char.MP*2 < mp && w.residentRecoverySlot(e, false, false) >= 0
+	at := *e
+	at.char.HP, at.char.MP = hp, mp
+	if _, leg := w.residentMarefiaLeg(&at); leg != mmBlueTicket {
+		return false
+	}
+	return w.prepareResidentFieldRecovery(e, hp, hurt, e.char.MP*2 < mp, true)
 }

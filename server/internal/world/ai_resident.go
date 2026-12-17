@@ -1573,11 +1573,14 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
+	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
+		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
+	}
+	if e.floor == 30104 && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
+		return true
+	}
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
-	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
-		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, e.char.MP*2 < mp, true)
-	}
 	mmTraining := (e.floor == 30104 || e.floor == 10103) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
 	preparing := w.aiActors.adaptiveTraining && (mmTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)

@@ -1003,7 +1003,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	}
 	m = e.pets.Pets[slot]
 	trained, visited, departed := false, false, false
-	injured, healed := false, false
+	injured, healed, low := false, false, false
 	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
 		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
 		if trained && !injured && m.Level == 44 && e.floor == 30104 && e.fight == nil {
@@ -1012,6 +1012,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		if injured && m.Level == 44 && m.HP*4 >= w.petMaxHP(m)*3 && e.pets.Battle == slot {
 			healed = true
+		}
+		if !low && m.Level == 45 && e.floor == 30104 && e.fight == nil {
+			hp, mp := w.maxHPMP(e)
+			e.char.HP, e.char.MP = hp*60/100, mp*45/100
+			low = true
 		}
 		visited = visited || e.floor == 21201
 		if e.floor == 3400 {
@@ -1034,7 +1039,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 	}
-	if !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || e.pets.Battle != 2 || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+	if !low || w.hasItem(e, 1513) || !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || e.pets.Battle != 2 || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
 	}
 	stop := e.floor
@@ -1083,13 +1088,12 @@ func stageFord(w *World, e *entity) {
 			e.inv[i] = nil
 		}
 	}
-	for _, id := range []int{13065, 13066} {
+	for _, id := range []int{13065, 13066, 1513} {
 		w.addItem(e.inv, w.newItem(w.game.Items[id]))
 	}
-	for range 18 {
+	for range 17 {
 		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
 	}
-
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
