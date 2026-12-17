@@ -214,5 +214,5 @@ func (w *World) ruriTravelSpaceAdvice(e *entity, id string) string {
 	if k == nil || k.Phase != "accept" || k.Caves == nil || k.Caves.Action != caveDepartureFeather || k.Caves.DepartureFreesSlot || k.FreeBag >= k.NeedFree {
 		return ""
 	}
-	return fmt.Sprintf("琉璃接任务需要 %d 格背包空位，当前 %d 格。请在到村接任务前整理背包。", k.NeedFree, k.FreeBag)
+	return fmt.Sprintf("琉璃脚本为领取项链和日记需预留 %d 格背包空位，当前 %d 格。请在到村接任务前整理背包。", k.NeedFree, k.FreeBag)
 }

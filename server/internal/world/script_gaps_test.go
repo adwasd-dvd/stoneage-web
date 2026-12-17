@@ -892,7 +892,7 @@ func TestPausedTaskRuriFill(t *testing.T) {
 		if !ok || status.State != "paused" || len(status.Gaps) != 1 || len(status.FillItems) != 1 || status.FillGold <= 0 {
 			t.Fatalf("pause %+v", status)
 		}
-		if !strings.Contains(status.Gaps[0].Remedy, "琉璃接任务需要 2 格背包空位，当前 1 格") {
+		if !strings.Contains(status.Gaps[0].Remedy, "琉璃脚本为领取项链和日记需预留 2 格背包空位，当前 1 格") {
 			t.Errorf("campaign=%t gaps %+v", campaign, status.Gaps)
 		}
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold})
