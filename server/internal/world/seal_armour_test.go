@@ -138,6 +138,8 @@ func TestSealArmourResident(t *testing.T) {
 		t.Logf("rests=%d battles=%d stone=%v floor=%d armour=%d flags=%v/%v", rest, battles, stone, e.floor, sealArmourSlot(e), e.eventDone(71), e.eventNow(72))
 		if !stone || e.floor != 30691 || !e.eventDone(123) {
 			t.Error("missing natural quest handoff")
+		} else if id, k := w.sealGuide(e); id != "" || k.Phase != "island" || !strings.Contains(k.Next, "85,66") {
+			t.Error("missing island arrival advice", id, k)
 		}
 	})
 }

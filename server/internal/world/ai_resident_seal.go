@@ -83,7 +83,7 @@ func (w *World) stepSealApproach(e *entity) bool {
 	return false
 }
 
-func (w *World) advanceSealApproach(e *entity) bool {
+func sealApproachRoute(e *entity) string {
 	var id string
 	switch e.floor {
 	case 5000:
@@ -93,7 +93,11 @@ func (w *World) advanceSealApproach(e *entity) bool {
 	case 30621, 30622, 30623, 30624, 30625, 30626, 30627, 30628:
 		id = sealEntrance
 	}
-	if id != "" {
+	return id
+}
+
+func (w *World) advanceSealApproach(e *entity) bool {
+	if id := sealApproachRoute(e); id != "" {
 		return w.startResidentSharedAssist(e, id, w.importedAssistRoutes[id].name)
 	}
 	n := w.shinzoContactAt(e.floor, sealContacts[e.floor])
