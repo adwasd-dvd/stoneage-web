@@ -360,7 +360,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	routeDone := !t.strictOrder || t.step >= len(d.script.Steps)
 	if routeDone && transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
 		detail := "已到站"
-		if hint := w.sceneryHandoff(d); hint != "" {
+		if hint := w.sceneryInstruction(e, d); hint != "" {
 			detail += "。" + hint
 		}
 		w.finishPlayerAssistTask(e, "done", detail)

@@ -26,6 +26,9 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
+	if id := t.sceneryGuide(); id != "" {
+		return w.sceneryKnowledge(e, id)
+	}
 	if id := t.shinzoGuide(); id != "" {
 		return w.questKnowledgeFor(e, id)
 	}

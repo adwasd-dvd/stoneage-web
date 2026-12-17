@@ -52,11 +52,19 @@ func (w *World) residentSceneryArrival(e *entity, program *activities.Script, le
 	return "MM 对话暂缓，周围没有空位", false
 }
 
+func (w *World) sceneryPetAvailable(e *entity, slot, level int) bool {
+	pet := e.pets.Pets[slot]
+	if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level != level || pet.LimitLevel != level || pet.Owner != e.char.ID ||
+		pet.Away || pet.Guard || pet.HP <= 0 || pet.CommissionID != 0 || pet.MailItem != nil || petDropRestriction(e, slot) != "" || !w.canCareForPet(e, pet) {
+		return false
+	}
+	return true
+}
+
 // Recheck at dispatch and again on arrival. No pet slot or identity is cached.
 func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int) {
 	for slot, pet := range e.pets.Pets {
-		if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level != level || pet.LimitLevel != level || pet.Owner != e.char.ID ||
-			pet.Away || pet.Guard || pet.HP <= 0 || pet.CommissionID != 0 || pet.MailItem != nil || petDropRestriction(e, slot) != "" || !w.canCareForPet(e, pet) {
+		if !w.sceneryPetAvailable(e, slot, level) {
 			continue
 		}
 		if e.floor == destination && w.petDropBlock(e, slot) != "" {
