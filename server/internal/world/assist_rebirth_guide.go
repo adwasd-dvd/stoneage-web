@@ -14,9 +14,9 @@ const (
 	marefiaBox    = "已有玛蕾菲雅宠物包，留一个宠位就能开。两包同名，看说明区分一代（24800）和二代（24818），每包一只普通1级宠。开包不会补任务进度，找精灵王转宠仍要完成成人礼、找新藏和祖母领宠。"
 	marefiaRepeat = "人物转生保留祖母领宠记录，补项链不等于再领一代。二代要推进灵体任务，人物至少80级，到水晶柱交火的守护、绿珀石和绿蓝红黄四种水晶石。同一轮不能重复领，宠物转生不重置。人物转生后要重新满足灵体任务条件。"
 
-	petRebirthStart = "宠转先完成成人礼。到渔村找祖父（50,48）接「找新藏」，找新藏领金珠，击败里昂蛙王，用金珠换黑玉，交还新藏后再对话一次，回渔村找祖母（49,47）领玛蕾菲雅。到上限按代数和等级去对应地图，放出对话再收回，逐段解锁至79级。"
-	petRebirthNext  = "玛蕾菲雅必须停在79级！超过79级见精灵王会被移除。只带一只自己的玛蕾菲雅。一转可用模板718或401，二转只认401。到漆黑洞窟地下20楼找精灵王（31,28）。"
-	petRebirthCost  = "人物和另一只要转的宠物都至少80级，目标须解除骑乘、未融合且不能是玛蕾菲雅。核对名字再确认。成功会交出玛蕾菲雅，目标回到1级，最多转生两次。灵石非必需，但会清除背包中对应的灵石和灵项链。"
+	petRebirthStart = "人物先完成成人礼。到渔村找祖父（50,48）接「找新藏」，找新藏领金珠，击败里昂蛙王，用金珠换黑玉，交还新藏后再对话一次，回渔村找祖母（49,47）领玛蕾菲雅。玛蕾菲雅到上限按代数和等级去对应地图，放出对话再收回，逐段解锁至79级。"
+	petRebirthNext  = "材料宠：玛蕾菲雅必须停在79级！超过79级见精灵王会被移除。只带一只自己的玛蕾菲雅。一转可用模板718或401，二转只认401（二代）。到漆黑洞窟地下20楼找精灵王（31,28）。"
+	petRebirthCost  = "人物至少80级，须已完成成人礼、新藏任务和祖母领宠。目标宠至少80级，须解除骑乘、未融合且不能是玛蕾菲雅。核对名字再确认。成功会交出玛蕾菲雅，目标宠回到1级，最多转生两次。灵石非必需，但会清除背包中对应的灵石和灵项链。"
 	petRebirthGuide = petRebirthStart + petRebirthNext + petRebirthCost
 
 	sixthPrep    = "六转另需完成英雄岛前传「寻找失踪的孙女」（任务日志称萨姆吉尔任务）、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
@@ -134,7 +134,10 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 			break
 		}
 	}
-	acquiringMM := (has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") || strings.Contains(strings.ToUpper(text), "MM")) &&
+	mentionsMM := has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") || strings.Contains(strings.ToUpper(text), "MM")
+	atCap := mentionsMM && has("79级", "79 级")
+	petOnly := !character && !has("六转", "6转", "6 转", "三转", "四转", "五转")
+	acquiringMM := mentionsMM &&
 		has("重复获取", "重复领", "重新获取", "重新领", "再领", "再拿", "再获得", "宠物包", "不做任务", "不用做任务", "不完成任务", "免任务", "补领", "怎么领", "怎么获得", "怎么获取")
 	marefiaNotes := []residentGuideExcerpt{{Title: "玛蕾菲雅领取", Text: marefiaBox + marefiaRepeat}}
 	switch {
@@ -142,14 +145,23 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	// whether the next character rebirth requires an MM.
 	case acquiringMM && (character || has("六转", "6转", "6 转")) && has("需要", "要不要", "必须", "要再领", "要再拿", "前置") && !has("怎么", "如何", "哪里", "去哪"):
 		return []residentGuideExcerpt{{Title: "人物转生与玛蕾菲雅", Text: marefiaCharacter}}
+	case has("伊甸精灵王", "六转后", "六转以后", "6转后") && !acquiringMM:
+		return nil
+	case petOnly && (petTopic || atCap && has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
+		// A bare acquisition question can mention rebirth only as context.
+		if acquiringMM && !has("消耗", "扣掉", "交出", "找谁", "几级", "多少级", "条件", "精灵王", "去哪转", "怎么转", "下一步", "转完", "怎么做") {
+			return marefiaNotes
+		}
+		answer := petRebirthGuide
+		if atCap {
+			answer = petRebirthNext + petRebirthCost
+		}
+		if acquiringMM {
+			answer += marefiaRepeat
+		}
+		return []residentGuideExcerpt{{Title: "宠物转生", Text: answer}}
 	case acquiringMM && has("怎么", "如何", "哪里", "去哪", "怎样", "哪儿"):
 		return marefiaNotes
-	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
-		return nil
-	case !character && !has("六转", "6转", "6 转", "三转", "四转", "五转") && has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && (petTopic || has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
-		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthNext + petRebirthCost}}
-	case petTopic && !character && !has("六转", "6转", "6 转", "三转", "四转", "五转"):
-		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthGuide}}
 	case has("六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
 	case petTopic:
@@ -192,9 +204,12 @@ func (w *World) showPetRebirthGuide(player, actor *entity, color int, answer str
 		w.sysMsg(player, actor.name+"告诉你："+marefiaRepeat, color)
 		return
 	}
-	if answer == petRebirthGuide {
+	if strings.HasPrefix(answer, petRebirthStart) {
 		w.sysMsg(player, actor.name+"告诉你："+petRebirthStart, color)
 	}
 	w.sysMsg(player, actor.name+"告诉你："+petRebirthNext, color)
 	w.sysMsg(player, actor.name+"告诉你："+petRebirthCost, color)
+	if strings.HasSuffix(answer, marefiaRepeat) {
+		w.sysMsg(player, actor.name+"告诉你："+marefiaRepeat, color)
+	}
 }
