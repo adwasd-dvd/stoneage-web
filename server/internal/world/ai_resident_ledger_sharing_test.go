@@ -668,7 +668,7 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					other := *program
 					other.ID = "other-source"
 					w.aiActors.scripts[other.ID] = &other
-					lesson.spec.Source, lesson.spec.SourceVersion = other.ID, experienceSourceVersion(&other)
+					lesson.spec.Source, lesson.spec.SourceVersion = other.ID, flightLessonVersion(&other)
 					pre := w.ledgerSupplyQuote(b, block, true)
 					line := pre.remedy.supplyLine()
 					line.ledgerOrder = &pre

@@ -46,7 +46,7 @@ func testFreightFundsFlight(t *testing.T, mode string) {
 		var wantPurchases uint64
 		if mode == "experience" {
 			w.EnableExperienceScripts()
-			spec := experienceScriptSpec{Source: p.ID, SourceVersion: experienceSourceVersion(p),
+			spec := experienceScriptSpec{Source: p.ID, SourceVersion: flightLessonVersion(p),
 				Floor: e.floor, X: offer.shop.x, Y: offer.shop.y, Destination: 3000, Item: offer.good.def.ID, Price: price}
 			w.settleExperienceDraft(e, &residentScriptRun{script: p, experienceDraft: &experienceScriptDraft{
 				spec: spec, purchased: *now, life: e.char.ID, trans: e.char.Trans,

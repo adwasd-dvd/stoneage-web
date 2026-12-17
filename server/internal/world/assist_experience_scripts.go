@@ -63,7 +63,19 @@ type experienceScriptDraft struct {
 	checkpoint *residentScriptRun
 }
 
+// This wire format is pinned by reviewed native routes and saved
+// checkpoints. New evidence must not change those existing digests.
 func experienceSourceVersion(p *activities.Script) [32]byte {
+	return scriptSourceDigest(p, nil)
+}
+
+// Flight lessons also bind relative jumps to their exact source lines.
+// Keep the field present even for nil lines to preserve the lesson format.
+func flightLessonVersion(p *activities.Script) [32]byte {
+	return scriptSourceDigest(p, &p.SourceLines)
+}
+
+func scriptSourceDigest(p *activities.Script, lines *[]int) [32]byte {
 	// Only declared source behavior is used. Contract observations and
 	// interpreter caches may change independently of the program.
 	body, _ := json.Marshal(struct {
@@ -74,8 +86,8 @@ func experienceSourceVersion(p *activities.Script) [32]byte {
 		Entries             []activities.ScriptEntry
 		Requires            activities.ContractRequires
 		Code                [][]string
-		SourceLines         []int
-	}{p.ID, p.StartFeather, p.Floor, p.StartItem, p.RequiredItems, p.Entries, p.Requirements(), p.Code, p.SourceLines})
+		SourceLines         *[]int `json:",omitempty"`
+	}{p.ID, p.StartFeather, p.Floor, p.StartItem, p.RequiredItems, p.Entries, p.Requirements(), p.Code, lines})
 	return sha256.Sum256(body)
 }
 
@@ -134,7 +146,7 @@ func (w *World) noteExperiencePurchase(e *entity, p *activities.Script, line sup
 	if err != nil || !contractItemMatches(def, line.item) || !w.hasItem(e, def.ID) {
 		return
 	}
-	s := experienceScriptSpec{Source: p.ID, SourceVersion: experienceSourceVersion(p),
+	s := experienceScriptSpec{Source: p.ID, SourceVersion: flightLessonVersion(p),
 		Floor: e.floor, X: line.shop.x, Y: line.shop.y, Destination: destination, Item: def.ID, Price: spent}
 	if _, ok := w.experienceScriptOrder(s); ok {
 		d := &experienceScriptDraft{spec: s, purchased: w.now(), life: e.char.ID, trans: e.char.Trans}
@@ -157,7 +169,7 @@ func (w *World) experienceFeatherUse(e *entity, run *residentScriptRun, item *It
 		d.checkpoint != nil && d.checkpoint != run || item.ID != d.spec.Item || floor != d.spec.Floor || e.floor != d.spec.Destination ||
 		w.countItem(e, item.ID) >= before || d.life != e.char.ID || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
-		d.spec.SourceVersion != experienceSourceVersion(run.script) {
+		d.spec.SourceVersion != flightLessonVersion(run.script) {
 		return
 	}
 	run.experienceDraft, r.experienceDraft = d, nil
@@ -168,7 +180,7 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	if !w.experienceLearningEnabled() || d == nil || d.life != e.char.ID || d.trans != e.char.Trans ||
 		w.now().Sub(d.purchased) >= experienceProofWindow ||
 		w.aiActors.scripts[d.spec.Source] != run.script || run.script.Unavailable != "" ||
-		d.spec.SourceVersion != experienceSourceVersion(run.script) {
+		d.spec.SourceVersion != flightLessonVersion(run.script) {
 		return
 	}
 	line, ok := w.experienceScriptOrder(d.spec)
@@ -225,7 +237,7 @@ func (w *World) experienceScriptUsable(s *experienceScript) bool {
 		return false
 	}
 	p := w.aiActors.scripts[s.spec.Source]
-	return p != nil && p.Unavailable == "" && s.spec.SourceVersion == experienceSourceVersion(p)
+	return p != nil && p.Unavailable == "" && s.spec.SourceVersion == flightLessonVersion(p)
 }
 
 type featherHistory struct {
