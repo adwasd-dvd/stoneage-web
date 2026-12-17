@@ -40,13 +40,16 @@ func TestCaveKnowledgeShared(t *testing.T) {
 				t.Errorf("departure %+v", k)
 				continue
 			}
+			if k.Caves.CounterReference == "" || !strings.Contains(k.summary(), strings.TrimSuffix(fordCaveReference(), "。")) {
+				t.Errorf("missing counter: %s", k.summary())
+			}
 			if e == resident {
 				l := &residentWorkLedger{Life: e.char.ID}
 				r := e.aiActor.resident
 				r.sharedAssist = &residentSharedAssist{transferObjective: p.ID}
 				l.current = w.residentCurrentWork(e)
 				e.aiActor.resident.workLedger = l
-				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title || len(fact.Caves.Feathers) != 2 {
+				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title || len(fact.Caves.Feathers) != 2 || fact.Caves.CounterReference != k.Caves.CounterReference {
 					t.Errorf("ledger %+v", fact)
 				}
 				r.sharedAssist = &residentSharedAssist{id: "other"}
@@ -68,7 +71,7 @@ func TestCaveKnowledgeShared(t *testing.T) {
 			}
 			ready := w.assistHelpPlan(e, task)
 			k = ready.QuestKnowledge
-			if ready.matches(before) || k.Caves.Blocked || strings.Contains(k.summary(), "还缺") {
+			if k.Caves.CounterReference != "" || ready.matches(before) || k.Caves.Blocked || strings.Contains(k.summary(), "还缺") {
 				t.Errorf("ready %+v", k.Caves)
 			}
 			for _, f := range k.Caves.Feathers {

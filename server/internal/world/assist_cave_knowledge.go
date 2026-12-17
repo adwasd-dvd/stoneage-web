@@ -11,6 +11,7 @@ import (
 // The old player glossary substitutes 漆黑 for 琉璃. Follow the actual
 // campaign and transNeedEvents. A single quest never redirects to a sibling.
 type caveKnowledge struct {
+	CounterReference   string            `json:"counterReference,omitempty"`
 	Remaining          []string          `json:"remaining"`
 	Action             string            `json:"action,omitempty"`
 	Blocked            bool              `json:"blocked"`
@@ -168,7 +169,11 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			if step.Lack != nil && step.Lack.Name == want.Name {
 				need = max(need, step.Lack.Need())
 			}
-			c.Feathers = append(c.Feathers, caveFeatherFact{floor, w.assistFloorName(floor), w.contractItemCount(e, want), need})
+			have := w.contractItemCount(e, want)
+			c.Feathers = append(c.Feathers, caveFeatherFact{floor, w.assistFloorName(floor), have, need})
+			if p.ID == "hekisei-cave" && step.Phase == "accept" && floor == 5000 && have < need {
+				c.CounterReference = fordCaveReference()
+			}
 		}
 		c.StackedDeparture = w.hekiseiStackShortfall(e, p, step)
 		if flying && (p.ID == "hekisei-cave" || p.ID == "ruri-cave") && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
@@ -190,6 +195,9 @@ func (k questKnowledge) caveSummary() string {
 	}
 	if len(missing) > 0 {
 		parts = append(parts, "还缺羽毛 "+strings.Join(missing, "、")+"，单人或集体均可")
+	}
+	if c.CounterReference != "" {
+		parts = append(parts, strings.TrimSuffix(c.CounterReference, "。"))
 	}
 	if c.StackedDeparture {
 		parts = append(parts, hekiseiStackAdvice)

@@ -67,12 +67,58 @@ func TravelReferences() []TravelFact {
 
 var travelAliases = strings.NewReplacer("福尔德村", "福尔德", "福村", "福尔德", "单体羽毛", "单人羽毛", "全体羽毛", "集体羽毛", "萨村", "萨姆吉尔", "渔村", "玛丽娜丝", "玛丽娜斯", "玛丽娜丝", "霍村", "霍特尔")
 
+// Only an explicit cave + ticket question should bypass the campaign guide.
+// A missing travel ticket is not evidence that the player has accepted the quest.
+func caveTicketQuestion(q string) bool {
+	q = strings.ReplaceAll(q, "碧清", "碧青")
+	for _, prefix := range []string{"只差碧青", "碧青洞窟", "碧青", "四大精灵洞窟连做只差碧青"} {
+		if rest, ok := strings.CutPrefix(q, prefix); ok {
+			rest = strings.TrimLeft(rest, "，,、：:")
+			switch rest {
+			case "缺福尔德羽毛", "还缺福尔德羽毛", "缺福尔德羽毛怎么办", "福尔德羽毛", "福尔德羽毛在哪买", "福尔德羽毛哪里买", "缺福尔德羽毛在哪买", "缺福尔德羽毛哪里买":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// A reference may describe the counters but must not quote an offline price
+// to the planner. Only the live purchase path can offer a transaction.
+func fordCounter(f TravelFact, kind string) string {
+	where := "福尔德村内"
+	if f.ShopFloor == fishingVillage {
+		where = "渔村"
+	}
+	return fmt.Sprintf("%s%s（%d，%d,%d）卖%s羽毛 #%d", where, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, kind, f.ItemID)
+}
+
+func fordCaveReference() string {
+	var counters []string
+	for _, f := range TravelReferences() {
+		if f.Destination == 5000 {
+			counters = append(counters, fordCounter(f, f.ticketKind()))
+		}
+	}
+	return "福尔德羽毛任选其一，" + strings.Join(counters, "，") + "。以当前柜台为准。"
+}
+
+func (f TravelFact) ticketKind() string {
+	if f.Group {
+		return "集体"
+	}
+	return "单人"
+}
+
 func travelGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
 	if !strings.Contains(q, "羽毛") && !strings.HasPrefix(q, "#") {
 		return residentGuideExcerpt{}, false
 	}
 	q = travelAliases.Replace(q)
+	if caveTicketQuestion(q) {
+		return residentGuideExcerpt{Title: "碧青洞窟 · 福尔德羽毛", Text: "接取需65级、完成成人礼及玄黄、琉璃、深红中任意一洞。单独行动，留两格，备奇喀喀羽毛和福尔德羽毛各一张。若飞去奇喀喀接任务，另备一张奇喀喀羽毛。" + fordCaveReference()}, true
+	}
 	for _, suffix := range []string{"在哪买", "哪里买", "多少钱"} {
 		if strings.HasSuffix(q, "羽毛"+suffix) {
 			q = strings.TrimSuffix(q, suffix)
@@ -83,10 +129,7 @@ func travelGuide(question string) (residentGuideExcerpt, bool) {
 	var lines []string
 	var landing string
 	for _, f := range TravelReferences() {
-		kind := "单人"
-		if f.Group {
-			kind = "集体"
-		}
+		kind := f.ticketKind()
 		switch q {
 		case "#" + strconv.Itoa(f.ItemID), f.Village + "羽毛", f.Village + kind + "羽毛":
 			title = f.Village + kind + "羽毛"
@@ -95,11 +138,7 @@ func travelGuide(question string) (residentGuideExcerpt, bool) {
 			}
 			if f.Destination == 5000 {
 				landing = fmt.Sprintf("落点为%s（%d，%d,%d）。", f.Village, f.Destination, f.LandingX, f.LandingY)
-				where := "福尔德村内"
-				if f.ShopFloor == fishingVillage {
-					where = "渔村"
-				}
-				lines = append(lines, fmt.Sprintf("%s%s（%d，%d,%d）卖%s羽毛 #%d，参考价 %d 石币。", where, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, kind, f.ItemID, f.UnitGold))
+				lines = append(lines, fmt.Sprintf("%s，参考价 %d 石币。", fordCounter(f, kind), f.UnitGold))
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("道具 #%d，%s（地图 %d，%d,%d）出售，参考单价 %d 石币。%s飞到%s（地图 %d，%d,%d）。", f.ItemID, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, f.UnitGold, kind, f.Village, f.Destination, f.LandingX, f.LandingY))
