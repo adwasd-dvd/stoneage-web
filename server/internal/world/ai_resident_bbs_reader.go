@@ -42,7 +42,7 @@ func (w *World) residentBBSPartySize(e *entity) int {
 // post reports for one encounter area, bounded like a resident's own sample.
 func (w *World) residentBBSEstimate(e *entity, floor, area int) (float64, int, bool) {
 	post, ok := w.residentBBSTrainingIntel(e, floor, area)
-	if !ok {
+	if !ok || post.disputedTrainingGain(e.aiActor.key) {
 		return 0, 0, false
 	}
 	return min(6, max(-5, post.Training.Score)), post.ID, true

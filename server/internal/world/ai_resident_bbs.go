@@ -612,11 +612,24 @@ func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPos
 // residentBBSTrainingIntel returns the best usable post for one encounter
 // area on floor.
 func (w *World) residentBBSTrainingIntel(e *entity, floor, area int) (*ResidentBBSPost, bool) {
-	var best *ResidentBBSPost
+	var best, caution *ResidentBBSPost
 	for _, post := range w.residentBBSTrainingPosts(e, floor) {
-		if post.Training.Area == area && (best == nil || post.Training.Score > best.Training.Score) {
+		if post.Training.Area != area {
+			continue
+		}
+		if post.disputedTrainingGain(e.aiActor.key) {
+			if caution == nil || post.Created > caution.Created {
+				caution = post
+			}
+			continue
+		}
+		if best == nil || post.Training.Score > best.Training.Score {
 			best = post
 		}
+	}
+	// Keep a warning visible to the planner when no usable report remains.
+	if best == nil {
+		best = caution
 	}
 	return best, best != nil
 }
