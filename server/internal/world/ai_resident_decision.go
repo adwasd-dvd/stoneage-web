@@ -814,7 +814,8 @@ func (w *World) learnTrainingReturn(a *residentDecisionActive, now time.Time) {
 	key := trainingReturnKey{a.kind, a.pace}
 	r := w.aiActors.trainingReturns[key]
 	r.count++
-	hours := now.Sub(a.at).Hours()
+	// Busy residents may settle late. Only time inside the receipt window counts.
+	hours := a.measureAt.Sub(a.at).Hours()
 	r.xpPerHour += (a.baseXP/hours - r.xpPerHour) / float64(r.count)
 	r.scorePerHour += (a.baseScore/hours - r.scorePerHour) / float64(r.count)
 	w.aiActors.trainingReturns[key] = r

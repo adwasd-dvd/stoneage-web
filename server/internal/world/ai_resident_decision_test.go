@@ -2296,6 +2296,17 @@ func TestResidentDecisionSeparatesPersonalPayout(t *testing.T) {
 		if w.aiActors.decisions.OutlierOutcomes != 1 || w.trainingReturnFor(kind).count != 3 || w.trainingReturnFor(kind).xpPerHour != 90 {
 			t.Fatal("actual outlier changed verified training evidence")
 		}
+		// A delayed settlement must neither dilute the window nor add later XP.
+		late := &residentDecisionActive{kind: kind, at: *now, measureAt: now.Add(residentDecisionOutcomeAfter), level: e.char.Level, exp: e.char.Exp, trans: e.char.Trans, pace: pace}
+		r.decision.active = late
+		receipt := &residentPracticeBase{Pace: pace, Score: 5, XPPerMinute: 10}
+		late.observePractice(42, *now, now.Add(3*time.Minute), receipt)
+		late.observePractice(42, late.measureAt, late.measureAt.Add(5*time.Minute), receipt)
+		*now = late.measureAt.Add(residentDecisionOutcomeAfter)
+		w.settleResidentDecision(e, *now, false)
+		if got := w.trainingReturnFor(kind); got.count != 4 || got.xpPerHour != 90 || got.scorePerHour != 45 {
+			t.Fatalf("late settlement distorted the original window: %+v", got)
+		}
 		w.residentPace = &residentPacing{hostLimit: pace + 1}
 		if w.trainingReturnFor(kind).count != 0 {
 			t.Fatal("mixed idle speeds")
