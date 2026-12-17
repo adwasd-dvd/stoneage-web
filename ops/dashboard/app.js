@@ -155,6 +155,7 @@ function renderLiveMetrics() {
   detail.replaceChildren(
     ...(host ? [host] : []),
     ...(usage ? [usage] : []),
+    ...scriptHelpCards(lines),
     ...spendFunnelCards(live.spend_funnel),
     ...workBlockCards(live.work_blocks),
     ...(hasRates ? [
@@ -164,6 +165,36 @@ function renderLiveMetrics() {
       metricCard("居民行为调度", displayRate("actions_per_second") + " 次/秒", "派发走路、补给等行动的次数，部分行动会等待或没有进展。"),
     ] : [])
   );
+}
+
+// Process totals from ScriptHelpStats. A preview can stop at selected.
+function scriptHelpCards(lines) {
+  const stages = ["requested", "valid", "selected", "executed", "advanced"];
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const complete = row => stages.every((key, i) =>
+    count(row?.[key]) && (!i || row[key] <= row[stages[i - 1]]));
+  const sum = (rows, key) => number(rows.reduce((n, row) => n + row[key], 0));
+  return [["player", "真人"], ["resident", "居民"]].map(([key, label]) => {
+    const rows = lines.map(line => line.script_help?.[key]).filter(complete);
+    const title = label + "脚本求助";
+    const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。";
+    if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
+    if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
+
+    // Older lines may omit guide altogether. Never infer zero from absence.
+    const guides = rows.filter(({guide: g, requested, advanced}) =>
+      count(g?.requested) && count(g.advanced) && g.requested <= requested &&
+      g.advanced <= Math.min(g.requested, advanced) && advanced - g.advanced <= requested - g.requested
+    ).map(row => row.guide);
+    const knowledge = guides.length
+      ? "携任务攻略（" + guides.length + "/" + lines.length + " 线）请求 " + sum(guides, "requested") +
+        "，越过原步 " + sum(guides, "advanced") + "。携带攻略不代表采纳。"
+      : "暂无完整的任务攻略统计。";
+    return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
+      "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
+      " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
+      "。仅预览不计执行。" + knowledge);
+  });
 }
 
 // Behavior-point spend funnel (#608): aggregate counts summed over lines.

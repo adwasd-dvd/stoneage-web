@@ -27,6 +27,39 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_script_help_cards(self):
+        import re
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node unavailable")
+        source = Path(__file__).with_name("app.js").read_text()
+        self.assertIn("...scriptHelpCards(lines)", source)
+        fn = re.search(r"\nfunction scriptHelpCards\(.*?\n}\n", source, re.S).group()
+        script = "const metricCard = (...parts) => parts.join(' '), number = String;" + fn + """
+const idle = {requested:0, valid:0, selected:0, executed:0, advanced:0};
+const preview = {...idle, requested:1, valid:1, selected:1};
+const done = {...preview, executed:1, advanced:1, guide:{requested:1, advanced:1}};
+const line = (player, resident) => ({script_help:{player, resident}});
+console.log(JSON.stringify([
+  scriptHelpCards([{work_ledger:{model:{calls:10}}}, line(idle)]),
+  scriptHelpCards([line(preview, done), line({...idle, requested:true}, preview),
+    line({...preview, executed:2}, {...done, guide:{requested:1, advanced:0}})]),
+]));
+"""
+        (idle, missing), (player, resident) = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("真人脚本求助 已报线路未发起", idle)
+        self.assertIn("1/2", idle)
+        self.assertIn("居民脚本求助 暂无完整数据", missing)
+        self.assertIn("1/3", player)
+        self.assertIn("选重试或补给 1 · 引擎执行 0 · 越过原步 0", player)
+        self.assertIn("暂无完整的任务攻略统计", player)
+        self.assertIn("请求 3 次", resident)
+        self.assertIn("引擎执行 2 · 越过原步 2", resident)
+        self.assertIn("携任务攻略（1/3 线）请求 1，越过原步 1", resident)
+        self.assertNotIn("%", idle + missing + player + resident)
+
     def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
