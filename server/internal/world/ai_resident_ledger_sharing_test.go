@@ -427,3 +427,72 @@ func TestResidentSupplyReliabilityAfterReload(t *testing.T) {
 	})
 	checkWorld("second reload")
 }
+
+func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 2, true)
+		w.EnableAIResidentExpeditions()
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		a, b := residents[0], residents[1]
+		aProfile, bProfile := a.aiActor, b.aiActor
+		bProfile.suspended = true
+		w.removeAIActor(bProfile)
+		w.warpForAny(a, fishingVillage, 91, 90, false)
+		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
+		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
+
+		runResidentLedgerFlight(t, w, a, now, program, true, false, nil)
+		finishExperienceIntegrationFlight(w, a, now)
+
+		if len(w.aiActors.bbs.posts) != 1 {
+			t.Fatal("planner purchase and resumed use did not publish one guide")
+		}
+		post := w.aiActors.bbs.posts[0]
+		*now = now.Add(time.Second)
+		aProfile.suspended = true
+		w.removeAIActor(aProfile)
+		bProfile.suspended = false
+		b = w.placeAIActor(bProfile, fishingVillage, 91, 90)
+		if b == nil {
+			t.Error("second resident could not enter the fixture")
+			return
+		}
+		b.char.Level = a.char.Level
+		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+
+		runResidentLedgerFlight(t, w, b, now, program, true, false, func(q residentLedgerSupplyQuote) {
+			if q.attempt == nil || q.attempt.source != "shared" || !strings.Contains(q.fact.PriorStep, "待独立复验") {
+				t.Fatalf("missing or overstated step evidence: %+v", q.fact)
+			}
+			l := b.aiActor.resident.workLedger
+			block := l.block(q.fact.Work)
+			if q.attempt.bank.supplyTries != 0 {
+				t.Fatal("quote counted as a trial")
+			}
+			post.Experience.MaxCost++
+			if stale := w.ledgerSupplyQuote(b, block, true); stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
+				t.Fatal("changed price cited")
+			}
+			post.Experience.MaxCost--
+			post.Experience.Reliable = true
+			if !strings.Contains(w.ledgerSupplyQuote(b, block, true).fact.PriorStep, "多名居民") {
+				t.Fatal("verified evidence not distinguished")
+			}
+			post.Experience.Reliable = false
+			post.Failed = 2
+			state := w.residentDecisionState(b)
+			if w.applyResidentLedgerSupply(b, l, q, w.residentLedgerPlanRanking(b, state)[0], state) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != 1 || q.attempt.bank.supplyTries != 0 {
+				t.Fatal("withdrawn evidence led to an order")
+			}
+			post.Failed = 0
+		})
+		finishExperienceIntegrationFlight(w, b, now)
+		if len(w.experienceScripts) != 0 || len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable || w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
+			t.Fatal("independent planner adoption did not confirm the original guide")
+		}
+	})
+}

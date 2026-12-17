@@ -68,12 +68,16 @@ func (w *World) residentSupplySharingEnabled() bool {
 }
 
 func (w *World) planResidentSupplyExperience(e *entity, p *activities.Script, r residentScriptRemedy) *residentSupplyExperienceAttempt {
+	return w.supplyExperienceAt(e, p, r, w.residentItemContinuation(e, p))
+}
+
+// A planner may still repair the original block after the ordinary filler expired.
+func (w *World) supplyExperienceAt(e *entity, p *activities.Script, r residentScriptRemedy, checkpoint *residentItemCheckpoint) *residentSupplyExperienceAttempt {
 	if !w.residentSupplySharingEnabled() || !e.aiActor.resident.canStartSupply(w.now()) || r.kind != remedyBuy || r.good.def == nil || r.npc == nil ||
 		r.count != 1 || r.good.price < 0 || r.good.price > residentSupplyExperienceBudget ||
 		r.good.price > w.residentDiscretionaryGold(e)/10 || w.aiActors.scripts[p.ID] != p {
 		return nil
 	}
-	checkpoint := w.residentItemContinuation(e, p)
 	if checkpoint == nil || checkpoint.run.pc < 0 || checkpoint.run.pc >= len(p.Code) ||
 		scriptArg(p.Code[checkpoint.run.pc], 0) != "useitem" {
 		return nil
@@ -88,11 +92,7 @@ func (w *World) planResidentSupplyExperience(e *entity, p *activities.Script, r 
 	if bank.supply != nil || now.Before(bank.supplyRetry) {
 		return nil
 	}
-	if !now.Before(bank.supplyWindow) {
-		bank.supplyWindow = now.Add(time.Hour)
-		bank.supplyTries = 0
-	}
-	if bank.supplyTries >= residentSupplyExperienceAttempts {
+	if now.Before(bank.supplyWindow) && bank.supplyTries >= residentSupplyExperienceAttempts {
 		return nil
 	}
 	source, postID := "exploration", 0
@@ -126,6 +126,10 @@ func (w *World) registerResidentSupplyExperience(a *residentSupplyExperienceAtte
 	if !started {
 		w.bumpSpotDiag("experience:unverified:not_started")
 		return
+	}
+	if !a.at.Before(a.bank.supplyWindow) {
+		a.bank.supplyWindow = a.at.Add(time.Hour)
+		a.bank.supplyTries = 0
 	}
 	a.bank.supply = a
 	a.bank.supplyTries++
