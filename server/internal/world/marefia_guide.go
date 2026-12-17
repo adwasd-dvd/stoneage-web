@@ -23,7 +23,14 @@ func marefiaQuestion(text string) []string {
 	return mmQuestion.FindStringSubmatch(q)
 }
 
+func NeedsMarefiaGuide(text string) bool { return marefiaQuestion(text) != nil }
+
 func (w *World) publicFieldGuide(text string) (residentGuideExcerpt, bool) {
+	if w.aiActors != nil && w.aiActors.brain != nil {
+		if notes := w.aiActors.brain.materialAnswer(text); len(notes) == 1 {
+			return notes[0], true
+		}
+	}
 	match := marefiaQuestion(text)
 	if match == nil || w.game == nil {
 		return publicGameGuide(text)

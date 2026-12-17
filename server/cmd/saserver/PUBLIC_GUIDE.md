@@ -67,3 +67,9 @@ options = [row for row in doc.get("marefia", [])
 for row in options:
     print(row["floor"], row["nextLimit"], row["action"])
 ```
+
+### 素材在哪里打
+
+在客户端或居民问答里可以问「千年花在哪里打」。命令行用 `stoneage-guide --answer '哪里打麻黄藻'`。将 `STONEAGE_GUIDE_DATA` 指向游戏数据目录。如果服务器启用了渔村参考包，将 `STONEAGE_GUIDE_REFERENCE` 指向同一份参考包，以便查到补回的任务掉落。
+
+回答列出默认任务状态下遇敌抽样核实的地点和怪物。特定事件、携带品或服务器掉落设置可能改变结果。未命中只表示当前资料没有确认来源。台账另外提供居民自己的寄存数量、近期重复获取记录和已派采集路线，这些信息不会出现在公共回答里。

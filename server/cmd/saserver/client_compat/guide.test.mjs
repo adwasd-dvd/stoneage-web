@@ -177,3 +177,14 @@ test("Ford tickets distinguish departure shops and share a landing", () => {
   assert.match(find("#13045")[0].text, /渔村地图 2000.*7500.*5000（45,53）/);
   assert.match(find("#13065")[0].text, /福尔德村内地图 5001.*2000.*5000（45,53）/);
 });
+
+test("material search keeps personal data out of the public route", () => {
+  const row = {name:"千年花", itemID:11899, floor:300, x:155, y:229, map:"吉鲁岛", enemy:"恩摩摩", route:"s2-a242bb33ab36"};
+  if (doc.drops) {
+    assert.deepEqual(doc.drops.find(r => r.itemID === 11899), row);
+    assert.ok(doc.drops.every(r => !("stored" in r || "assignedGatheringScript" in r || "recentRepeatedLocalDrop" in r)));
+  }
+  const rows = gameGuideRows({...doc,drops:[row]});
+  assert.equal(filterGameGuide(rows,"千年花在哪里打？")[0].script,row.route);
+  assert.match(filterGameGuide(rows,"#11899")[0].text,/恩摩摩/);
+});

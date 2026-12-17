@@ -235,6 +235,7 @@ func main() {
 		}
 		actorBrain = dialogues[0].NewActorBrain()
 		actorBrain.LoadMarefiaGuide(game.PetTalk)
+		actorBrain.LoadMaterialGuide(game)
 		if enableAIPlayers {
 			for i, key := range []string{"STONEAGE_AI_RESIDENT_GUIDE", "STONEAGE_AI_RESIDENT_SCRIPT_GUIDE"} {
 				path := os.Getenv(key)
@@ -387,7 +388,7 @@ func main() {
 	go func() { wg.Wait(); close(worldDone) }()
 
 	mux := http.NewServeMux()
-	registerPublicGuide(mux, game.PetTalk)
+	registerPublicGuide(mux, game)
 	// GM 账号：还没注册的名字提醒一下（注册时会保留给管理员，别人注册不走）；对外监听时再提醒一次
 	for name := range gms {
 		if ok, err := db.AccountExists(ctx, name); err == nil && !ok {

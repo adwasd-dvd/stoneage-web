@@ -40,6 +40,7 @@ type residentLedgerScriptFact struct {
 // Keep the countdown out of the executable quote. Time passes while the
 // model is answering, and the world checks the actual deadline on return.
 type residentSupplyOption struct {
+	Material *materialReference `json:"materialReference,omitempty"`
 	residentLedgerSupplyFact
 	Reference *travelReferenceNotes     `json:"publicTravelReference,omitempty"`
 	Resume    *residentSupplyResumeFact `json:"resumeCandidate,omitempty"`
@@ -341,6 +342,10 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 			safe := residentLedgerPlanSafe(ranking[0], state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 			q := w.ledgerSupplyQuote(e, &b, safe)
 			option := q.modelOption(&b, w.residentDiscretionaryGold(e))
+			option.Material = w.materialForGap(e, &b)
+			if ref := option.Material; ref != nil && ref.Assigned != "" {
+				scripts = append(scripts, ref.Assigned)
+			}
 			facts.Supply = append(facts.Supply, option)
 			if q.fact.Option != "" {
 				quotes[q.fact.Option] = q
