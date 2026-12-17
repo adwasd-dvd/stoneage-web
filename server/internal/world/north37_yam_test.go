@@ -1,13 +1,14 @@
 package world
 
 import (
-	"sa/server/internal/proto"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestNorth37YamRoad(t *testing.T) {
-	for _, name := range []string{"walk", "fly", "back", "return", "resident"} {
+	for _, name := range []string{"walk", "fly", "back", "return", "resident", "reload", "resident-flight"} {
 		t.Run(name, func(t *testing.T) {
 			w, db, _ := setup(t)
 			gemLibrary(t, w)
@@ -18,7 +19,8 @@ func TestNorth37YamRoad(t *testing.T) {
 			c := newChar(t, db, "oreyam", f, x, y)
 			w.Enter(c, &fakeClient{})
 			exChar(w, int(c.ID), func(e *entity) {
-				if name == "resident" {
+				w := w
+				if name == "resident" || name == "reload" || name == "resident-flight" {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
 						return
@@ -33,7 +35,7 @@ func TestNorth37YamRoad(t *testing.T) {
 					e.setEventDone(i)
 				}
 				ids := []int{2474, 2477, 13041, 13052, 13050, 2415, 2697}
-				if name == "fly" {
+				if name == "fly" || name == "resident-flight" {
 					ids = append(ids, 13070, 13072)
 				}
 				if f == 1400 {
@@ -41,7 +43,7 @@ func TestNorth37YamRoad(t *testing.T) {
 					e.setEventDone(3)
 					e.setEventDone(5)
 				}
-				if name == "return" {
+				if name == "return" || name == "resident-flight" {
 					ids = append(ids, 13061)
 				}
 				for _, i := range ids {
@@ -58,8 +60,7 @@ func TestNorth37YamRoad(t *testing.T) {
 						w.chooseResidentIntent(e)
 						bid := residentSelectedBid(e.aiActor.resident.intent)
 						if bid.Quest != yamTripID || !w.runResidentScoredAction(e, bid) {
-							_, v := w.residentYamTrip(e)
-							t.Errorf("bid %s floor %d reason %s v %v ready %t window %v busy %v done %t ranks %+v", bid.Goal, e.floor, a.Reason, v, w.residentIslandQuestReady(e), e.window != nil, e.busy(), e.eventDone(5), w.rankResidentActions(e, w.residentDecisionState(e))[0])
+							t.Errorf("bid %s %s in %d: %s", bid.Goal, bid.Quest, e.floor, a.Reason)
 							return false
 						}
 					} else if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, GoldLimit: a.GoldBudget, ConfirmGold: true}); task == nil {
@@ -69,10 +70,43 @@ func TestNorth37YamRoad(t *testing.T) {
 					runGemTest(t, w, e, 0)
 					return !t.Failed()
 				}
+				if isResident(e) {
+					gold := e.char.Gold
+					e.char.Gold = a.GoldBudget - 1
+					if _, v := w.residentYamTrip(e); v != 0 {
+						t.Error("resident overspend")
+					}
+					e.char.Gold = gold
+				}
 				if !trip() {
 					return
 				}
 				if f == 10605 {
+					if name == "reload" {
+						w.saveAIActor(e)
+						if !w.Flush(8 * time.Second) {
+							t.Error("save")
+							return
+						}
+						w = New(w.game, db, w.log, 1)
+						defer close(w.saves)
+						defer w.Flush(8 * time.Second)
+						if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+							t.Error(err)
+							return
+						}
+						gemLibrary(t, w)
+						w.EnableAIResidentExpeditions()
+						a := w.aiActors.profiles[aiCompanionProfiles]
+						w.startAIResident(a)
+						e = a.entity
+						if e == nil || e.floor != 1400 || e.char.Gold != 46000 || w.countItem(e, 13070) != 1 || w.countItem(e, 13072) != 1 {
+							t.Error("reload")
+							return
+						}
+					}
+					clock := w.now
+					defer func() { w.now = clock }()
 					if !playYam(t, w, e) {
 						return
 					}
@@ -84,7 +118,7 @@ func TestNorth37YamRoad(t *testing.T) {
 				if f == 10605 {
 					want -= 4000
 				}
-				if name == "fly" {
+				if name == "fly" || name == "resident-flight" {
 					want += 2000
 				}
 				if e.char.Gold != want || w.hasItem(e, 13061) {
@@ -107,11 +141,11 @@ func TestNorth37YamRoad(t *testing.T) {
 }
 
 func playYam(t *testing.T, w *World, e *entity) bool {
-	now, clock := w.now(), w.now
+	now := w.now()
 	if e.lastStep.After(now) {
 		now = e.lastStep
 	}
-	defer func() { w.now = clock }()
+
 	w.now = func() time.Time { return now }
 	ai := isResident(e)
 	var task *playerAssistTask
@@ -152,6 +186,7 @@ func playYam(t *testing.T, w *World, e *entity) bool {
 			w.advanceAssistTask(e, task)
 		}
 	}
+	now = now.Add(3 * time.Second) // Allow the native dialogue cooldown to expire.
 	if !e.eventDone(5) || !w.hasItem(e, 2448) || !ai && prompts != 2 || w.hasItem(e, 13072) || w.hasItem(e, 13070) {
 		if !ai {
 			t.Log(task.result())

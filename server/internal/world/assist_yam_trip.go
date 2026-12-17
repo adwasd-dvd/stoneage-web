@@ -11,7 +11,7 @@ import (
 const yamTripID = playerQuestPrefix + "yam-trip"
 
 func (w *World) yamTripHash(e *entity) string {
-	return fmt.Sprintf("%s/%d/%d/%d/%t/%t/%t/%t", w.mengHash(e), w.countItem(e, 13061), w.countItem(e, 2474), w.countItem(e, 2448), e.eventNow(3), e.eventDone(3), e.eventNow(5), e.eventDone(5))
+	return fmt.Sprintf("yam:%d/%d/%d/%d/%d/%d/%d/%t/%t/%t/%t", w.countItem(e, 13070), w.countItem(e, 13072), w.countItem(e, 2416), w.countItem(e, 2423), w.countItem(e, 13061), w.countItem(e, 2474), w.countItem(e, 2448), e.eventNow(3), e.eventDone(3), e.eventNow(5), e.eventDone(5))
 }
 
 // North 37, 3846–4008. Keep the actual axe and letter exchanges in
@@ -25,11 +25,14 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.Purpose = "带改良斧和采石鉴定书回萨村。确认使用萨村单人票，缺票步行经愿藏桥，遇守卫要战斗。"
 		a.Steps = []string{"回萨姆吉尔村"}
 	}
+	if e.floor == 100 && (e.x < 240 || e.x > 650 || e.y < 140 || e.y > 510) {
+		return fail("请从矿坑或卡坦附近出发")
+	}
 	if !w.hasItem(e, 2474) {
 		return fail("请先取得采石鉴定书")
 	}
-	if e.party != nil || e.bus != nil {
-		return fail("请单人出发")
+	if e.party != nil || e.bus != nil || residentHasFreight(e) {
+		return fail("请先交货并单人出发")
 	}
 	if back {
 		if !e.eventDone(3) || !w.hasItem(e, 2448) || e.floor != 1400 && e.floor != 100 {
@@ -81,8 +84,7 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 				if len(west) != 3 || len(north) != 2 {
 					return fail("请核对返萨道路")
 				}
-				via := append(west[1].route.Checkpoints[:0:0], north[0].route.Checkpoints...)
-				via = append(via, west[1].route.Checkpoints...)
+				via := slices.Concat(north[0].route.Checkpoints, west[1].route.Checkpoints)
 				slices.Reverse(via)
 				add("walk", "从卡坦绕行到愿藏桥北", 472, 296, 0, 0, via...)
 				if !bridge(296) {
@@ -149,7 +151,13 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 			add("buy", "买卡坦单人票", 75, 102, 0, 13070)
 			a.GoldBudget += sotReturnPrice
 		}
-		if w.freeBagSlots(e)+len(a.MaterialIDs) < 1+a.GoldBudget/sotReturnPrice {
+		free := w.freeBagSlots(e)
+		if len(a.MaterialIDs) > 0 {
+			if k := residentFreightFeatherItemSlot(e, 13070); k >= 0 && e.inv[k].count() == 1 {
+				free++
+			}
+		}
+		if free < 1+a.GoldBudget/sotReturnPrice {
 			return fail("请给单人票和斧头留足空间")
 		}
 		add("walk", "到亚姆亚姆身边", 69, 90, 0, 0)
@@ -186,11 +194,13 @@ func (w *World) residentYamTrip(e *entity) (proto.AssistScript, float64) {
 	if e.floor == 1400 && !e.eventDone(5) && w.hasItem(e, 13070) && w.hasItem(e, 13072) {
 		return none, 0
 	}
-	if e.floor == 100 && (e.y > 500 || e.y < 143 || e.x < 247 || e.x > 646) {
+	// On the shared island map only resume an actual Yam departure.
+	// A mining certificate alone does not make unrelated travel part of this trip.
+	if e.floor == 100 && residentSelectedBid(e.aiActor.resident.intent).Quest != yamTripID {
 		return none, 0
 	}
 	r := e.aiActor.resident
-	if r.lastScript == yamTripID && w.now().Before(r.lastScriptUntil) && !e.eventDone(5) {
+	if r.lastScript == yamTripID && w.now().Before(r.lastScriptUntil) {
 		return none, 0
 	}
 	a := w.yamTripEntry(e)
