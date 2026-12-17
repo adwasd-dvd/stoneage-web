@@ -691,7 +691,7 @@ func TestResidentSupplyFirstTrialFacts(t *testing.T) {
 			saved := run.expires
 			run.expires = *now
 			stale := w.ledgerSupplyQuote(e, b, true)
-			if stale.attempt != nil || stale.fact != q.fact || stale.modelOption(b, 0).Resume != nil || q.sameGuide(stale) || w.applyResidentLedgerSupply(e, l, q, ranking[0], state) {
+			if stale.attempt != nil || stale.fact.Option != "" || stale.fact.Failure != "stale_checkpoint" || stale.modelOption(b, 0).Resume != nil || q.sameGuide(stale) || w.applyResidentLedgerSupply(e, l, q, ranking[0], state) {
 				t.Error("expired trial kept its credentials")
 			}
 			run.expires = saved

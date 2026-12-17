@@ -88,6 +88,12 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
+	// Checkout must stay bound to the interrupted step even when the
+	// optional forum trial is disabled, cooling down or out of attempts.
+	run          *residentScriptRun
+	pc           int
+	revision     string
+	levelBand    int
 	at           time.Time
 	fact         residentLedgerSupplyFact
 	remedy       residentScriptRemedy
@@ -141,6 +147,14 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 	q.fact.Option, q.fact.Method, q.fact.Floor = "action/supply/"+b.Key, remedy.kind, remedy.npc.floor
 	q.remedy = remedy
 	if remedy.kind == remedyBuy {
+		if c := b.checkpoint; c != nil {
+			p := w.aiActors.scripts[b.Bid.Script]
+			if p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
+				q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
+				return q
+			}
+			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
+		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
 			w.addLedgerSupplyEvidence(&q)
@@ -213,7 +227,7 @@ func (w *World) plannerSupplyExperience(e *entity, b *residentWorkBlock, r resid
 func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bool {
 	a, b := q.attempt, other.attempt
 	if a == nil || b == nil {
-		return a == b
+		return a == b && q.run == other.run && q.pc == other.pc && q.revision == other.revision && q.levelBand == other.levelBand
 	}
 	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
@@ -321,7 +335,7 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	if r.kind == remedyBuy {
 		var started bool
 		line := r.supplyLine()
-		if current.attempt != nil {
+		if current.run != nil {
 			line.ledgerOrder = &current
 		}
 		started = w.holdResidentSupply(e, []supplyLine{line}, "台账规划 · 补给",
@@ -432,14 +446,14 @@ func (w *World) revisitLedgerSupply(e *entity, l *residentWorkLedger, best resid
 // interruption and its evidence there, in addition to the shop's price check.
 func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	q := line.ledgerOrder
-	if !isResident(e) || !w.residentLedgerPlannerEnabled() || !w.residentSupplyExperienceCurrent(e, q.attempt) || e.party != nil || residentHasFreight(e) {
+	if !isResident(e) || !w.residentLedgerPlannerEnabled() || q.run == nil || (q.attempt != nil && !w.residentSupplyExperienceCurrent(e, q.attempt)) || e.party != nil || residentHasFreight(e) {
 		return false
 	}
 	l, now, a := e.aiActor.resident.workLedger, w.now(), q.attempt
-	if l == nil || l.fromPreviousLife(e) || l.Resume != nil || len(l.ResumeNext) != 0 || line.shop != q.remedy.npc || line.good.def.ID != a.key.Item || line.good.price != a.quote || line.count != 1 || a.quote > w.residentDiscretionaryGold(e)/10 {
+	if l == nil || l.fromPreviousLife(e) || l.Resume != nil || len(l.ResumeNext) != 0 || line.shop != q.remedy.npc || line.good.def == nil || line.good.def.ID != q.fact.ItemID || line.good.price != q.remedy.good.price || line.count != q.fact.Count || q.fact.Gold > w.residentDiscretionaryGold(e) || (a != nil && a.quote > w.residentDiscretionaryGold(e)/10) {
 		return false
 	}
-	if line.category != supplyItem || line.item.Name != q.fact.Item.Name || line.item.ID != q.fact.Item.ID || line.item.Need() != q.fact.Item.Need() || line.need != 1 || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != a.key.ShopFloor {
+	if line.category != supplyItem || line.item.Name != q.fact.Item.Name || line.item.ID != q.fact.Item.ID || line.item.Need() != q.fact.Item.Need() || line.need != q.remedy.supplyLine().need || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != q.fact.Floor {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
@@ -450,12 +464,15 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		return false
 	}
 	b, x := l.block(q.fact.Work), l.find(residentTierShort, q.fact.Work)
-	if b == nil || !b.blocked(now) || !b.At.Equal(q.at) || b.Reason != residentBlockItem || b.NeedCount != 1 || b.NeedItem != q.fact.Item || x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) {
+	if b == nil || !b.blocked(now) || !b.At.Equal(q.at) || b.Reason != residentBlockItem || b.NeedCount != q.fact.Need || b.NeedItem != q.fact.Item || x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) {
 		return false
 	}
-	p := w.aiActors.scripts[a.key.Program]
-	if p == nil || p.Unavailable != "" || !b.checkpoint.valid(e, p, now) || b.checkpoint.run != a.run || a.run.pc+1 != a.key.Step || residentSupplyRevision(p) != a.key.Revision || (e.char.Level-1)/5 != a.key.LevelBand {
+	p := w.aiActors.scripts[b.Bid.Script]
+	if p == nil || p.Unavailable != "" || b.checkpoint == nil || b.checkpoint.run != q.run || !b.checkpoint.valid(e, p, now) || q.run.pc != q.pc || residentSupplyRevision(p) != q.revision || (e.char.Level-1)/5 != q.levelBand {
 		return false
+	}
+	if a == nil {
+		return !q.detour
 	}
 	copyAttempt := *a
 	copyAttempt.at = now

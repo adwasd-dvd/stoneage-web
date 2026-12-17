@@ -480,3 +480,47 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentLedgerCheckoutWithoutForumTrial(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	for _, mode := range []string{"disabled", "cooldown", "limit", "valid"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checked := false
+			w.Do(func() {
+				e, now, p := ledgerResident(t, w, "on")
+				if mode != "disabled" {
+					if err := w.EnableResidentBBS(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				bank := e.aiActor.resident.decision.experienceFor(e)
+				if mode == "cooldown" {
+					bank.supplyRetry = now.Add(time.Hour)
+				}
+				if mode == "limit" || mode == "valid" {
+					bank.supplyTries = residentSupplyExperienceAttempts
+					bank.supplyWindow = now.Add(time.Hour)
+				}
+				before := bank.supplyTries
+				p.RunMinutes = 5
+				var invalidate func(*residentScriptRun)
+				if mode != "valid" {
+					invalidate = func(run *residentScriptRun) { run.expires = *now }
+				}
+				runResidentLedgerFlightPlan(t, w, e, now, p, 5000, true, false, "", invalidate, func(q residentLedgerSupplyQuote) {
+					if q.attempt != nil {
+						t.Error("unexpected trial")
+					}
+				})
+				if bank.supplyTries != before || bank.supply != nil || len(bank.supplyMemory) != 0 {
+					t.Error("ordinary checkout charged as a trial")
+				}
+				checked = true
+			})
+			if !checked || w.Panics() != 0 {
+				t.Fatal("checkout incomplete")
+			}
+		})
+	}
+}
