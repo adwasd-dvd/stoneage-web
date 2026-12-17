@@ -246,6 +246,7 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 	for key := range p.blocks {
 		if l.block(key) == nil {
 			delete(p.blocks, key)
+			delete(p.triggers, key)
 		}
 	}
 	if events != 0 {
@@ -476,6 +477,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		pool = aiModelPoolStall
 	}
 	if _, full := brain.modelBudgetFull(now, pool); full || !actor.takeModelCall(now) {
+		at := brain.residentBudgetAtLocked(actor, now)
 		<-brain.decisions
 		stats.Budget++
 		// One chance per original blockage. Only a new trigger can arm
@@ -483,7 +485,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		wait := ledgerBudgetRetry{gaps: p.triggers, refresh: p.refresh, until: p.until, deadline: now.Add(30 * time.Second)}
 		p.clearQueuedPlan()
 		if events&ledgerPlanBlocked != 0 && (len(wait.gaps) > 0 || wait.refresh != nil) {
-			at := w.residentHelpBudgetAt(actor, now)
+
 			if at.After(now) && !at.After(wait.deadline) && at.Before(wait.until) && wait.valid(w, e, l, now) {
 				p.events, p.next, p.budgetRetry = ledgerPlanBudgetRetry, at, &wait
 				stats.BudgetWaits++

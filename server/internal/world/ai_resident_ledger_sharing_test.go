@@ -948,7 +948,7 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 	if l.planner.events&ledgerPlanBlocked == 0 {
 		t.Fatal("fixture missing first block")
 	}
-	l.planner.events = 0
+	l.planner.clearQueuedPlan()
 	w.observeResidentLedgerPlanner(e, l, *now)
 	if l.planner.events != 0 || b.forumRefresh.checked {
 		t.Fatal("refresh before cooldown")
@@ -966,7 +966,27 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 		if w.ledgerDispatchEvents(e, l) != ledgerPlanBlocked {
 			t.Fatal("fresh request lost")
 		}
+		// The forum is the only trigger. Withdrawal during the short
+		// budget wait must suppress the request even when a slot opens.
+		original, brain, at := l.planner, w.aiActors.brain, *now
+		held := NewAIDialogue(ledgerPlannerTestModel{input: make(chan actorObservation, 1)}, 0, "", "").NewActorBrain()
+		w.aiActors.brain = held
+		for _, ring := range [][]time.Time{held.stallCalls[:], held.planningCalls[:]} {
+			for i := range ring {
+				ring[i] = now.Add(time.Second - aiModelWindow)
+			}
+		}
+		w.stepResidentLedgerPlanner(e)
+		if l.planner.budgetRetry == nil || len(l.planner.budgetRetry.gaps) != 0 {
+			t.Fatal("expected forum-only budget wait")
+		}
 		post.Failed = 2
+		*now = now.Add(time.Second)
+		w.stepResidentLedgerPlanner(e)
+		if l.planner.pending != nil || l.planner.events != 0 || held.stallCalls[len(held.stallCalls)-1].Equal(*now) {
+			t.Fatal("withdrawn forum consumed slot")
+		}
+		l.planner, w.aiActors.brain, *now = original, brain, at
 		l.planner.events |= ledgerPlanReview
 		if w.ledgerDispatchEvents(e, l) != ledgerPlanReview || l.planner.events != ledgerPlanReview {
 			t.Fatal("withdrawal did not preserve ordinary event")

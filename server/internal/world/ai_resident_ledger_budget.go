@@ -9,12 +9,13 @@ import (
 // Remember only the episodes that actually triggered this request. An
 // unrelated older block must not keep a resolved request alive.
 type ledgerGapIdentity struct {
+	started time.Time
 	episode residentLedgerPlanBlock
 	item    activities.ContractItem
 }
 
 func ledgerGapOf(b *residentWorkBlock) ledgerGapIdentity {
-	return ledgerGapIdentity{residentLedgerPlanBlock{b.Since, b.Reason, b.NeedGold, b.NeedCount}, b.NeedItem}
+	return ledgerGapIdentity{b.At, residentLedgerPlanBlock{b.Since, b.Reason, b.NeedGold, b.NeedCount}, b.NeedItem}
 }
 
 type ledgerBudgetRetry struct {

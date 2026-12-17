@@ -6,7 +6,7 @@ import (
 )
 
 func TestResidentLedgerBudgetRetry(t *testing.T) {
-	for _, mode := range []string{"stall", "personal", "shared", "lost", "closed", "new-gap", "ordinary", "far", "expired", "concurrent", "expired-window", "release"} {
+	for _, mode := range []string{"stall", "personal", "shared", "lost", "closed", "new-gap", "ordinary", "far", "expired", "concurrent", "expired-window", "release", "reblocked", "unrelated", "occupied"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 2), reply: `{"goal":"keep"}`}
@@ -46,6 +46,18 @@ func TestResidentLedgerBudgetRetry(t *testing.T) {
 					due = clock.Add(30 * time.Second)
 					fill(e.aiActor.modelCalls[:], due)
 				}
+				if mode == "occupied" {
+					b.decisions <- struct{}{}
+					if !w.residentHelpBudgetAt(e.aiActor, *clock).IsZero() {
+						t.Fatal("read another line's budget")
+					}
+					w.stepResidentLedgerPlanner(e)
+					<-b.decisions
+					if stats.Calls != 0 || stats.Budget != 0 || p.events == 0 {
+						t.Fatal("charged for occupied planner")
+					}
+					return
+				}
 				before, personal, exchange := b.stallCalls, e.aiActor.modelCalls, b.exchangeCalls
 				w.stepResidentLedgerPlanner(e)
 				if stats.Budget != 1 || stats.Calls != 0 || before != b.stallCalls || personal != e.aiActor.modelCalls || exchange != b.exchangeCalls {
@@ -71,6 +83,10 @@ func TestResidentLedgerBudgetRetry(t *testing.T) {
 					fill(b.stallCalls[:], due.Add(time.Second))
 				case "closed":
 					e.char.Gold++
+				case "reblocked":
+					l.Blocked[0].At = due
+				case "unrelated":
+					l.Blocked[0].Key = "goal:explore"
 				case "release":
 					l.Blocked[0].Released = due
 				case "new-gap":
