@@ -851,6 +851,38 @@ func (w *World) residentJunkSaleOpensRoute(probe *entity) bool {
 	return ok
 }
 
+// A resident waiting for a route can also be short of the cash for a
+// quest. Hunting needs two slots. Check the ordinary market's surplus
+// offers on a copy first; a failed travel check alone never permits a sale.
+func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
+	r := e.aiActor.resident
+	c := r.circuit
+	if e.floor != fishingVillage || e.floor != c.villageFloor || w.freeBagSlots(e) >= 2 || !w.residentLedgerActiveBlock(e, residentBlockGold) ||
+		r.returning || r.script != nil || r.sharedAssist != nil || e.party != nil || residentHasFreight(e) || e.busy() ||
+		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
+		return aiWaypoint{}, false
+	}
+	state := w.residentDecisionState(e)
+	if !w.residentCampaignGoalAllowed(e, state, "market", "", false) || !w.residentCampaignGoalAllowed(e, state, "forage", "", false) {
+		return aiWaypoint{}, false
+	}
+	probe, bag := *e, *e.inv
+	probe.inv = &bag
+	door := c.enterMarket[r.doorOffset]
+	for w.freeBagSlots(&probe) < 2 {
+		offer := w.residentMeatOffer(&probe, c.marketFloor, false)
+		if offer.shop == nil || offer.count != bag[offer.slot].count() || offer.total <= 0 {
+			return aiWaypoint{}, false
+		}
+		if _, ok := w.residentTownSaleETA(e, offer.shop, door); !ok {
+			return aiWaypoint{}, false
+		}
+		probe.char.Gold += offer.total
+		bag[offer.slot] = nil
+	}
+	return door, w.residentLedgerForageAvailable(&probe, state)
+}
+
 func (w *World) stepResidentGateLayover(e *entity) bool {
 	r := e.aiActor.resident
 	t, c, now := &r.training, r.circuit, w.now()
@@ -886,6 +918,16 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		return false
 	}
 	if t.gateTransport.floor != 0 && w.stepResidentGateTransport(e, w.fishingTrainingTransport()) {
+		return true
+	}
+	if door, ok := w.gateForageMarket(e); ok {
+		e.aiActor.goal = "任务缺钱，先去市场卖多余物资，腾出打猎空位"
+		w.walkAIResident(e, door)
+		if e.floor == c.marketFloor {
+			t.gateLayover = false
+			t.gateRest = aiWaypoint{}
+			r.stall = residentStall{}
+		}
 		return true
 	}
 	var checks []residentStallAttempt
@@ -998,7 +1040,10 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 			r.stall.exhausted = optionsExhausted
 		}
 	}
-	const waiting = "在村内准备，等待合适的练级路线"
+	waiting := "在村内准备，等待合适的练级路线"
+	if free := w.freeBagSlots(e); free < 2 && w.residentLedgerActiveBlock(e, residentBlockGold) {
+		waiting = fmt.Sprintf("任务缺钱，打猎需留2格，背包现有%d格空位", free)
+	}
 	if t.gateRest == (aiWaypoint{}) {
 		// Use validated walking tiles away from the door. Vary the target
 		// per resident so an idle crowd does not move to a new choke point.

@@ -171,3 +171,63 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentGateForageMarket(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		r := e.aiActor.resident
+		e.char.Level, e.char.Gold, e.char.HP = 102, 1000, -1
+		w.Rules.DropRate = 1
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(game.Items[1612])
+			e.inv[i].QuestReward = i >= data.EquipSlots+6
+		}
+		r.workLedger = &residentWorkLedger{Life: e.char.ID}
+		if _, ok := w.gateForageMarket(e); ok {
+			t.Fatal("no gold block")
+		}
+		r.workLedger.Blocked = []residentWorkBlock{{Key: "script:gate", Reason: residentBlockGold, NeedGold: 8102, RetryAfter: now.Add(time.Hour)}}
+		e.inv[data.EquipSlots+5].QuestReward = true
+		if _, ok := w.gateForageMarket(e); ok {
+			t.Fatal("selling a single spare cannot enable hunting")
+		}
+		e.inv[data.EquipSlots+5].QuestReward = false
+		before := e.inv.String()
+		if _, ok := w.gateForageMarket(e); !ok || e.inv.String() != before || e.char.Gold != 1000 {
+			t.Fatalf("no safe market plan, available=%v", ok)
+		}
+		for range 120 {
+			e.stepTokens = StepBurst
+			*now = now.Add(time.Second)
+			if e.floor == r.circuit.marketFloor {
+				break
+			}
+			if !w.stepResidentGateLayover(e) {
+				t.Fatal("lost market trip")
+			}
+		}
+		if e.floor != r.circuit.marketFloor || r.training.gateLayover {
+			t.Fatalf("missed shop floor=%d", e.floor)
+		}
+		for range 120 {
+			*now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			if w.freeBagSlots(e) >= 2 {
+				break
+			}
+			if !w.sellResidentMeat(e) {
+				w.stepResidentRuleAction(e)
+			}
+		}
+		if w.freeBagSlots(e) != 2 || e.char.Gold <= 1000 || w.residentMeatOffer(e, e.floor, false).shop != nil {
+			t.Fatalf("expected two sales only free=%d gold=%d", w.freeBagSlots(e), e.char.Gold)
+		}
+		for i := data.EquipSlots + 6; i < data.ItemSlots; i++ {
+			if e.inv[i] == nil || !e.inv[i].QuestReward {
+				t.Fatal("lost protected item")
+			}
+		}
+	})
+}
