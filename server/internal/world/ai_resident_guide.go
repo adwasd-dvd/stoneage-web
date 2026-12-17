@@ -80,17 +80,20 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	stages := heroStageGuides(o.Message)
+	if permitGuideQuestion(o) {
+		stages = append(stages, residentGuideExcerpt{Title: "南岛 · 采伐许可证", Text: permitGuide})
+	} else if strings.Contains(o.Message, "涛之圣石") || (o.Message == "" && o.ActiveScript != nil && o.ActiveScript.Title == residentHeroWaterStoneScript.Title) {
+		stages = append(stages, residentGuideExcerpt{Title: residentHeroWaterStoneScript.Title, Text: waterStoneGuide})
+	}
 	if heroGuideQuestion(o.Message) {
-		return []residentGuideExcerpt{{Title: heroCampaignTitle, Text: heroGuideBranches}}
+		stages = append(stages, residentGuideExcerpt{Title: heroCampaignTitle, Text: heroGuideBranches})
 	}
 	if notes := rebirthGuideFor(o); len(notes) > 0 {
-		return notes
+		return slices.Concat(notes, stages)
 	}
-	if permitGuideQuestion(o) {
-		return []residentGuideExcerpt{{Title: "南岛 · 采伐许可证", Text: permitGuide}}
-	}
-	if strings.Contains(o.Message, "涛之圣石") || (o.Message == "" && o.ActiveScript != nil && o.ActiveScript.Title == residentHeroWaterStoneScript.Title) {
-		return []residentGuideExcerpt{{Title: residentHeroWaterStoneScript.Title, Text: waterStoneGuide}}
+	if len(stages) > 0 {
+		return stages
 	}
 	if len(b.guide) == 0 {
 		return nil

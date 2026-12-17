@@ -54,8 +54,11 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
 	}
+	if heroGuidePlan(name) {
+		return w.activityKnowledge(e, name)
+	}
 	switch name {
-	case heroWaterStonePlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
+	case "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
 		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":
 		return w.cedarKnowledge(e, nil)
@@ -391,12 +394,23 @@ func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge 
 // landing state, since old event flags may outlive the permit or medicine.
 func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 	plan, ok := playerAssistPlan(playerQuestPrefix + name)
-	if !ok || e.pets == nil {
+	if !ok {
 		return nil
 	}
+	return w.activityPlanKnowledge(e, plan)
+}
+
+func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKnowledge {
+	if e.inv == nil || e.pets == nil {
+		return nil
+	}
+	name := plan.ID
 	k := &questKnowledge{Quest: plan.Title, RequiredLevel: plan.Level, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
 	if w.nativeActivityComplete(e, plan) {
 		k.Phase = "done"
+		if heroGuidePlan(name) {
+			k.Next = plan.Title + "阶段已完成，无需重复执行"
+		}
 		switch name {
 		case heroWaterStonePlan:
 			k.Next = "涛之圣石阶段已完成"
@@ -421,6 +435,10 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 	if !ok || step.Blocked != "" {
 		k.Phase, k.Next, k.NeedFree = "unconfirmed", step.Blocked, step.BagNeed
 		if !ok {
+			if heroGuidePlan(name) && name != heroWaterStonePlan {
+				k.Next = w.heroGuideGap(e, plan)
+				return k
+			}
 			switch name {
 			case heroWaterStonePlan:
 				k.Next = "请核对英雄岛前传、四圣石委托和当前所在位置，暂未找到涛之圣石的可行步骤"
@@ -441,12 +459,24 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 		return k
 	}
 	k.Phase, k.Next = step.Phase, step.Task
-	switch name {
-	case heroWaterStonePlan:
+	if heroGuidePlan(name) {
 		k.NeedFree = step.BagNeed
 		if k.Phase == "" {
 			k.Phase = "progress"
 		}
+		switch step.Target.NPC {
+		case "poru/team03":
+			if step.DialogueEvent == 57 && step.DialogueType == "exchange" {
+				k.Next += "。会交出任务加美和仙人钓竿，先核对交付对象"
+			}
+		case "poru/mary01":
+			k.Next += "。" + fourGuide
+		case "poru/mary12":
+			k.Next += "。会消耗对应钥匙，同类只带一把"
+		}
+	}
+	switch name {
+	case heroWaterStonePlan:
 		if step.PlanID == "forestry-permit" {
 			k.Next += "。许可证要留给米兰达，别换手环"
 		}
