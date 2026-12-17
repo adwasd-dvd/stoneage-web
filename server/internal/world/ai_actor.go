@@ -746,6 +746,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.katanTalk = sceneryTalk{}
 		r.kelTalk = sceneryTalk{}
+		r.kinzoTalk = [2]sceneryTalk{}
 		r.sceneryWakeFloor = 0
 		if stop := r.sceneryStop(floor); stop.talk != nil && floor == c.Floor && stop.near(c.X, c.Y) && stop.near(x, y) && (x != stop.x || y != stop.y) {
 			r.sceneryWakeFloor = floor

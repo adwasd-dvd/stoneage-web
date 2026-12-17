@@ -1031,7 +1031,7 @@ func (w *World) resumePlayerAssistTask(e *entity, task *playerAssistTask, detail
 		if task.detail == toothPrompt && task.training.atToothGuard() {
 			return
 		}
-		if b := task.training.sceneryBattle(); b != nil && task.detail == b.prompt && (e.fight != nil || b.guard(w, e, b.point) != nil) {
+		if b := task.training.sceneryBattle(); b != nil && task.detail == b.prompt && (e.fight != nil || !(b == kinzoBattle && e.floor == 200 && e.y > 507) && b.guard(w, e, b.point) != nil) {
 			return
 		}
 	}

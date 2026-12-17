@@ -274,7 +274,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		if kinzoCrossing(id) != 0 && e.floor != d.floor {
 			k.Next += "近藏在场时，停在桥北面南对话，打赢后继续。"
 		}
-		if campScenery(id) {
+		if retryScenery(id) {
 			k.Next += "若只听到伤势提示且上限未变，请先恢复后再对话。"
 		}
 		if hint := w.mmFlightBlock(e, id); e.floor != d.floor && hint != "" {

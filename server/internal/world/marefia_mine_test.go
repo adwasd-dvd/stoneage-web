@@ -11,12 +11,12 @@ import (
 )
 
 func TestMarefiaMineChallenge(t *testing.T) {
-	checkSceneryChallenge(t, mineSceneryID, "sb_hag.arg", 5000, 45, 51, 31201, 23, 40)
+	checkSceneryChallenge(t, mineSceneryID, "sb_hag.arg", 5000, 45, 51, 31201, 23, 40, 0)
 }
 func TestMarefiaKatanChallenge(t *testing.T) {
-	checkSceneryChallenge(t, katanSceneryID, "sb_ganzo.arg", 1000, 93, 101, 1400, 72, 107)
+	checkSceneryChallenge(t, katanSceneryID, "sb_ganzo.arg", 1000, 93, 101, 1400, 72, 107, 0)
 }
-func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy int) {
+func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx, dy, enemy int) {
 	t.Helper()
 	gate := sceneryBattleFor(idRoute)
 	level := kinzoCrossing(idRoute)
@@ -49,7 +49,10 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 			v := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[1], 80, 10), e.char.ID)
 			v.HP, v.VariableAI = w.petMaxHP(v), 10000
 			e.pets.Pets[2], e.pets.Battle = v, 2
-			m := w.petFromEnemy(w.game.Battle.Enemies[1479])
+			if enemy == 2547 {
+				e.setEventDone(180)
+			}
+			m := w.petFromEnemy(w.game.Battle.Enemies[enemy])
 			m.bindMarefiaOwner(e.char.ID)
 			m.Level, m.LimitLevel = level, level
 			m.HP = w.petMaxHP(m)
@@ -133,7 +136,41 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 			t.Error("mid-battle resume bypassed manual handoff")
 		}
 	})
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	if enemy == 2547 {
+		w.Do(func() { w.players[id].stepTokens = StepBurst })
+		w.Move(id, 479, 506, 7)
+		w.Move(id, 479, 507, 7)
+		w.Do(func() {
+			now = now.Add(w.npcEnemyRevivalTime(n) + time.Second)
+			w.npcEnemyLoop(n)
+			if e := w.players[id]; e.y != 508 || n.hidden() {
+				t.Error("south bank", e.x, e.y)
+			}
+		})
+		if t.Failed() {
+			return
+		}
+	}
+	if enemy == 2547 && level == 40 {
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl = &fakeClient{}
+		w.Enter(saved, cl)
+		if offer := waitAssistCheckpointOffer(t, w, cl); offer == nil || offer.ID != idRoute {
+			t.Fatal("missing south checkpoint", offer)
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		w.Do(func() { e := w.players[id]; e.noenemy = 1 << 30; task = e.assistTask })
+		if task == nil {
+			t.Fatal("cannot resume south checkpoint")
+		}
+	} else {
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	}
 	tick()
 	w.Do(func() {
 		e := w.players[id]
@@ -169,7 +206,7 @@ func checkSceneryChallenge(t *testing.T, idRoute, arg string, from, x, y, to, dx
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[id]
-		if m := e.pets.Pets[0]; e.floor != to || e.pets.Battle != 2 || m == nil || m.Owner != c.ID || m.Level != level || m.LimitLevel != level+5 || !w.hasItem(e, 19624) {
+		if m := e.pets.Pets[0]; e.floor != to || e.pets.Battle != 2 || m == nil || m.EnemyID != enemy || m.Owner != c.ID || m.Level != level || m.LimitLevel != level+5 || !w.hasItem(e, 19624) {
 			t.Error("lost Kinzo arrival", level)
 		}
 	})
@@ -247,6 +284,8 @@ func TestMarefiaMineCachedPath(t *testing.T) {
 }
 
 func TestMarefiaKinzoChallenge(t *testing.T) {
-	checkSceneryChallenge(t, kinzoTrips[0].fullID(), "sb_kinzo.arg", 3000, 94, 97, 20301, 281, 126)
-	checkSceneryChallenge(t, kinzoTrips[1].fullID(), "sb_kinzo.arg", 3000, 94, 97, 3300, 45, 67)
+	for _, enemy := range []int{1479, 2547} {
+		checkSceneryChallenge(t, kinzoTrips[0].fullID(), "sb_kinzo.arg", 3000, 94, 97, 20301, 281, 126, enemy)
+		checkSceneryChallenge(t, kinzoTrips[1].fullID(), "sb_kinzo.arg", 3000, 94, 97, 3300, 45, 67, enemy)
+	}
 }

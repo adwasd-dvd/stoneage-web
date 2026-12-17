@@ -152,11 +152,14 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			continue
 		}
 		route := w.importedAssistRoutes[p.ID].script
+		if route == nil || len(route.Steps) == 0 {
+			continue
+		}
 		if kinzoLevel(p.ID) != 0 && kinzoWrongBank(e, p.ID) {
 			continue
 		}
 		// A shared map alone does not establish that a route is reachable.
-		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route != nil && route.IncludesFloor(e.floor)
+		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
 		if p.Floor != e.floor && !resume {
 			continue
 		}

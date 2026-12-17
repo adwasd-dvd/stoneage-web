@@ -485,7 +485,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 			if w.beginArrival(e, run) {
 				return true
 			}
-			if campScenery(run.entryID) && run.script.ID == run.entryID {
+			if retryScenery(run.entryID) && run.script.ID == run.entryID {
 				detail, raised, retry := w.trySceneryTalk(e, run.script, &run.samugir)
 				if retry {
 					return true
