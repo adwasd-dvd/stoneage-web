@@ -593,6 +593,16 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 				}
 			})
 		}
+		// The executor accepted the trial but never got a useitem receipt.
+		// A failed checkout is not evidence against the shared guide.
+		bank := b.aiActor.resident.decision.experience
+		diag := w.aiActors.spotDiag
+		if bank.supplyTries != 1 || diag["experience:trial:shared"] != 1 || diag["experience:unverified:supply_incomplete"] != 1 {
+			t.Errorf("shared checkout: tries=%d shared=%d incomplete=%d", bank.supplyTries, diag["experience:trial:shared"], diag["experience:unverified:supply_incomplete"])
+		}
+		if post.Failed != 0 || diag["experience:shared:fail"] != 0 || len(bank.supplyMemory) != 0 || !bank.supplyRetry.IsZero() {
+			t.Error("unpaid order left negative feedback, personal evidence or failure backoff")
+		}
 		stats := w.aiActors.workLedgerStats
 		if stats.Model.SupplyFailed != 1 {
 			t.Errorf("expected one failed supply, got %d", stats.Model.SupplyFailed)
