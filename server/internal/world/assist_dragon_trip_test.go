@@ -6,6 +6,7 @@ import (
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
+	"strings"
 	"testing"
 	"time"
 )
@@ -62,6 +63,10 @@ func TestDragonTrip(t *testing.T) {
 					w.addItem(e.inv, w.newItem(w.game.Items[dragonJajaFeather]))
 				}
 				if dragonStart(t, w, e, &d) {
+					k := w.assistQuestKnowledge(e, e.assistTask)
+					if k == nil || k.NeedFree != 4 || !strings.Contains(k.Next, d.name) || !strings.Contains(k.Next, "一楼领龙之魅笛") || !strings.Contains(k.Next, "4楼找疾速之龙") {
+						t.Errorf("player guide %+v", k)
+					}
 					runGemTest(t, w, e, until)
 					if until == 0 {
 						dragonEnd(t, w, e, &d)
@@ -183,6 +188,9 @@ func replayDragonResident(t *testing.T, afterTiger bool) {
 				a, v := w.residentDragon(e)
 				t.Fatalf("return bid %+v offer %s %f floor %d", bid, a.Reason, v, e.floor)
 			}
+			if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "return" || !strings.Contains(k.Next, "加加村单人羽毛") {
+				t.Fatalf("return guide %+v", k)
+			}
 			runGemTest(t, w, e, 0)
 			checkDragonReturn(t, w, e, d)
 			w.saveAIActor(e)
@@ -198,6 +206,10 @@ func replayDragonResident(t *testing.T, afterTiger bool) {
 			a, v := w.residentDragon(e)
 			t.Errorf("bid %+v offer %+v %f", bid, a, v)
 			return
+		}
+		k := w.currentQuestKnowledge(e)
+		if k == nil || !strings.Contains(k.Next, d.name) || (k.Phase == "feather") != (i == 0 && afterTiger) || k.NeedFree != []int{4, 3, 1, 0}[i] {
+			t.Fatalf("resident guide %+v", k)
 		}
 		if i == 0 && afterTiger {
 			runGemTest(t, w, e, 3300)
@@ -346,7 +358,14 @@ func TestDragonTicketGuard(t *testing.T) {
 				if a, _ := w.dragonEntry(e, d); a.Reason == "" {
 					t.Error("accepted group ticket")
 				}
+				blocked := w.questKnowledgeFor(e, d.id)
+				if blocked == nil || blocked.Phase != "unconfirmed" || !strings.Contains(blocked.Next, "乌鲁力单人羽毛") {
+					t.Fatalf("ticket guide %+v", blocked)
+				}
 				w.addItem(e.inv, w.newItem(g.Items[dragonUliFeather]))
+				if k := w.questKnowledgeFor(e, d.id); k == nil || *k.forRecheck() == *blocked.forRecheck() || k.Phase != "feather" || !w.hasItem(e, dragonUliFeather) {
+					t.Errorf("flight guide %+v", k)
+				}
 				if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: d.id, ConfirmItems: dragonInputs, ConfirmTicket: true}); task != nil {
 					t.Error("stale approval")
 					return

@@ -31,6 +31,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if full := playerQuestPrefix + name; full == dragonReturnID || dragonChoice(full) != nil {
+		return w.dragonKnowledge(e, full)
+	}
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
 	}
@@ -447,5 +450,49 @@ func (w *World) cedarKnowledge(e *entity, task *playerAssistTask) *questKnowledg
 			k.Phase, k.Next, k.NeedFree = "collect", cedarProgress(wood)+"，在加加村外（548,372）原地遇敌", 14-wood
 		}
 	}
+	return k
+}
+
+// Rebuild from the same entry as the selector. Neither the reward choice
+// nor a previously confirmed flight is permission to take the return trip.
+func (w *World) dragonKnowledge(e *entity, id string) *questKnowledge {
+	k := &questKnowledge{Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed"}
+	if id == dragonReturnID {
+		a := w.dragonReturnEntry(e)
+		k.Quest, k.Next = a.Title, a.Reason
+		if a.Reason == "" {
+			k.Phase, k.Next = "return", "已兑换，返程需单独确认消耗一张加加村单人羽毛，不自动购票"
+		}
+		return k
+	}
+	d := dragonChoice(id)
+	a, trip := w.dragonEntry(e, d)
+	k.Quest, k.Next = a.Title, a.Reason
+	if trip == nil {
+		return k
+	}
+	var missing []string
+	if !trip.held[3] {
+		missing = append(missing, "一楼领龙之魅笛")
+	}
+	for i, site := range dragonSites {
+		if !trip.held[i] {
+			missing = append(missing, fmt.Sprintf("%d楼找%s之龙取玉", site.floor-20800, site.name))
+		}
+	}
+	k.Phase, k.Next = trip.legs[0].route.Action, trip.legs[0].title
+	if k.Phase == "walk" {
+		k.Next = "沿本层路线继续"
+		if to := trip.legs[0].route.To; to >= 20801 && to <= 20807 {
+			k.Next = fmt.Sprintf("前往龙洞%d楼", to-20800)
+		} else if to == 200 {
+			k.Next = "从乌鲁力村出发前往龙洞入口"
+		}
+	}
+	k.NeedFree = len(missing)
+	if k.NeedFree > 0 {
+		k.Next += "。待办：" + strings.Join(missing, "、")
+	}
+	k.Next += "。七楼交三玉和笛子，三选一换" + d.name
 	return k
 }
