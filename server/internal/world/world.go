@@ -1484,6 +1484,12 @@ func (w *World) addToFloor(e *entity) {
 // MAP_appendTailObj puts each entering player after the players already on the tile.
 func (w *World) markTileArrival(e *entity) {
 	if e.kind == "player" {
+		if e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			if stop := r.marjuRoad; stop != nil && *stop != (assistRoutePoint{e.floor, e.x, e.y}) {
+				r.marjuRoad = nil
+			}
+		}
 		w.tileArrivalSeq++
 		e.tileArrival = w.tileArrivalSeq
 	}

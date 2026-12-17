@@ -46,6 +46,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 	resume.Command.Action, resume.Command.FillItems, resume.Command.FillGold = "start", nil, 0
 	step, stepTitle := 1, ""
 	switch {
+	case id == marjuApproachID:
+		// Restart from the current location, never with a prior shop authorization.
+		resume.Command.ConfirmGold, resume.Command.GoldLimit = false, 0
 	case id == dreamTripID:
 		a, event := w.dreamTripEntry(e)
 		if task.dream == nil || a.Reason != "" || event != task.dream.event || task.dream.hasLight != w.hasItem(e, 2603) {
@@ -363,6 +366,10 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，但角色已不在原处，需要时请从头开始", cp.Title, cp.Step))
 		return
 	}
+	if cp.Assist.Command.ID == marjuApproachID {
+		// An unanswered login offer may be saved again on logout.
+		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = false, 0
+	}
 	e.assistOffer = cp
 	detail := cp.prompt()
 	if cp.stalled() {
@@ -581,7 +588,12 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 				return
 			}
 		}
-		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+		command := cp.Assist.Command
+		if command.ID == marjuApproachID {
+			// Older checkpoints can still carry the original approval.
+			command.ConfirmGold, command.GoldLimit = false, 0
+		}
+		task, outcome = w.startAssistTask(e, command)
 	}
 	if task == nil {
 		// Only a task that no longer exists loses its checkpoint. A refused
