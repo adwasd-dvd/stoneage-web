@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -969,28 +971,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if !jaja || fights > 1 || e.floor != k.floor || m.LimitLevel != k.level+5 || e.pets.Battle != 2 || !w.hasItem(e, 13064) {
 			t.Fatal("resident stop", jaja, fights, e.floor, e.x, e.y, e.aiActor.goal, m.LimitLevel, e.pets.Battle)
 		}
-		w.removeAIActor(e.aiActor)
-		if !w.Flush(8 * time.Second) {
-			t.Fatal("save")
-		}
-		w = New(w.game, w.db, slog.Default(), 1)
-		defer close(w.saves)
-		defer w.Flush(8 * time.Second)
-		w.now = func() time.Time { return now }
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
-			t.Fatal(err)
-		}
-		w.EnableAIResidentExpeditions()
-		w.Rules.ShareExp = true
-		actor := w.aiActors.profiles[aiCompanionProfiles]
-		for _, o := range w.aiActors.profiles {
-			o.suspended = o != actor
-		}
-		w.startAIResident(actor)
-		e = actor.entity
+		w, e = reloadPracticeResident(t, w, e, &now)
 		if e == nil || e.floor != k.floor || e.pets.Battle != 2 || w.countItem(e, 13063) != remaining || w.countItem(e, 13061) != remaining || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) {
 			t.Fatal("lost resident stop", k.level)
 		}
@@ -999,6 +980,108 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("lost MM", k.level)
 		}
 	}
+	stageFord(w, e)
+	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
+		t.Fatal("no Ford bid", leg)
+	}
+	oldTicket := w.airportFeatherSlot(e)
+	held := e.inv[oldTicket]
+	e.inv[oldTicket] = w.newItem(w.game.Items[13065])
+	if w.takeResidentMarefiaLeg(e, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: held}) || e.floor != 3300 || !w.hasItem(e, 13065) {
+		t.Fatal("spent replacement ticket")
+	}
+	e.inv[oldTicket] = held
+	empty, inv := *e, *e.inv
+	empty.inv = &inv
+	for i, item := range inv {
+		if item != nil && item.ID == 1506 {
+			inv[i] = nil
+		}
+	}
+	if _, leg := w.residentMarefiaLeg(&empty); leg != "" {
+		t.Fatal("no supplies", leg)
+	}
+	m = e.pets.Pets[slot]
+	trained, visited, departed := false, false, false
+	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
+		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
+		visited = visited || e.floor == 21201
+		if e.floor == 3400 {
+			if m.Level != 45 || e.pets.Battle != 2 {
+				t.Fatal("early crossing")
+			}
+			departed = true
+		}
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+		w.stepAIActors(now, true, false, false)
+		if e.fight != nil {
+			room := e.fight.room
+			for j := 0; j < 80 && e.fight != nil; j++ {
+				w.aiBattleCommands(e)
+				if e.fight != nil {
+					w.tryResolve(room)
+				}
+			}
+		}
+	}
+	if !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || e.pets.Battle != 2 || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
+	}
+	stop := e.floor
+	w, e = reloadPracticeResident(t, w, e, &now)
+	if e == nil || e.floor != stop || e.pets.Battle != 2 || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+		t.Fatal("lost blue stop")
+	}
+	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
+		t.Fatal("lost 45/50")
+	}
+}
+
+func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time) (*World, *entity) {
+	t.Helper()
+	w.removeAIActor(e.aiActor)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("save")
+	}
+	w = New(w.game, w.db, slog.Default(), 1)
+	t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
+
+	w.now = func() time.Time { return *clock }
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	w.Rules.ShareExp = true
+	actor := w.aiActors.profiles[aiCompanionProfiles]
+	for _, o := range w.aiActors.profiles {
+		o.suspended = o != actor
+	}
+	w.startAIResident(actor)
+	e = actor.entity
+	return w, e
+}
+
+// Pre-stage a new loadout at Urulu. No change to pet growth or quest flags.
+func stageFord(w *World, e *entity) {
+	w.healPets(e)
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		if it := e.inv[i]; it != nil && it.ID != 19624 && it.ID != 13064 {
+			e.inv[i] = nil
+		}
+	}
+	for _, id := range []int{13065, 13066} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+	}
+	for range 18 {
+		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
+	}
+
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
@@ -1806,7 +1889,84 @@ func testFirstPractice(t *testing.T, walk bool) {
 			}
 		})
 	}
+	use := func(item int) {
+		w.Do(func() {
+			e := w.players[id]
+			if _, hint := w.marefiaJourney(e); !strings.Contains(hint, fmt.Sprint(item)) {
+				t.Error("flight", hint, e.char.Level, e.eventDone(4))
+			}
+			slot = w.airportFeatherSlot(e)
+			if item == 13066 {
+				slot = w.blueTicket(e)
+			}
+			if slot < 0 {
+				t.Error("ticket", item)
+				return
+			}
+			ticketGuard = e.inv[slot].dropGuard()
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		w.CheckedItemUse(id, slot, 0, ticketGuard)
+	}
+	w.Do(func() { stageFord(w, w.players[id]); w.Rules.EncounterRate = 0 })
+	use(13065)
+	runStep(mmFordWalk, 300)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	runStep(mmFordWalk, 0)
+	w.Do(func() { w.Rules.EncounterRate = 1 })
+	practiceToCap(t, w, cl, id, 45)
+	w.Do(func() { w.Rules.EncounterRate = 0 })
+	w.Do(func() {
+		e := w.players[id]
+		for _, adult := range []bool{true, false} {
+			probe := *e
+			if adult {
+				probe.char.Level = 64
+			} else {
+				probe.clearEvent(4)
+			}
+			if id, hint := w.marefiaJourney(&probe); id != "" || !strings.Contains(hint, "成人礼") || strings.Contains(hint, "13066") {
+				t.Error("bad gate hint", hint)
+			}
+		}
+		checkKelFlightHazard(t, w, e, 2704)
+	})
+	use(13066)
+	runStep(blueSceneryID, 0)
+	w.Do(func() {
+		e := w.players[id]
+		spirit = e.pets.Pets[0]
+		x, y = e.x, e.y
+		d, _ = walkableStep(g, g.Floors[e.floor], x, y)
+		e.dir = d
+	})
+	talkAtGrowthStation(t, w, cl, id, spirit, 45, 21201, x, y, d)
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		pet := e.pets.Pets[0]
+		if e.floor != 21201 || pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 || e.pets.Battle != 2 || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+			t.Error("lost blue stop")
+		}
+	})
+
 }
+
 func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, k kinzoTrip) {
 	t.Helper()
 	var now time.Time

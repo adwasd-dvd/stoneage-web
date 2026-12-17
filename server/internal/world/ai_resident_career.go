@@ -46,6 +46,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		if poruPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
 			poruPractice = true
 		}
+		if fordStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			return fordPublicAdvice
+		}
 		if kelPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
 			if kelReturnStage(e, pet) {
 				return kelReturnAdvice

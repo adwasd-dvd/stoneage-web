@@ -117,6 +117,10 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
 				row.Action += row.Practice.publicAdvice()
 			}
+			if template == transPetRebel && l == 40 && f == 3300 && n == 45 {
+				row.Practice = MarefiaPractice{SoloItem: 13065, ReturnSoloItem: 13066, Floor: 30104, X: fordAnchor.x, Y: fordAnchor.y}
+				row.Action += row.Practice.publicAdvice()
+			}
 			if l == 65 {
 				row.FreeBag = 3
 			}

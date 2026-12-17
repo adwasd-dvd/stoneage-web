@@ -68,6 +68,9 @@ func (r MarefiaPractice) advice(flight string) string {
 }
 
 func (r MarefiaPractice) publicAdvice() string {
+	if r.ReturnSoloItem == 13066 {
+		return fordPublicAdvice
+	}
 	if r.ReturnSoloItem == jajaSoloFeather {
 		return kelReturnAdvice
 	}
