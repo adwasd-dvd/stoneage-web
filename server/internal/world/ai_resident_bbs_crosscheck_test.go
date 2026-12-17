@@ -453,7 +453,10 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var window time.Time
 	var score residentTrainingScore
 	var spotXP int
-	var settled, secondVisit bool
+	var settled, secondHealed bool
+	var secondVisit *residentSharedAssist
+	var settledAt time.Time
+	var intervening int
 	receipt := &bbsSettlementClient{Client: e.client}
 	defer func() { e.client = receipt.Client }()
 	sea := residentDungeonAt(31401)
@@ -469,6 +472,12 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	afterWin := *now
 	for range 2400 {
 		beforeHP := pet.HP
+		wasReturning, beforeVisit := r.returning, r.sharedAssist
+		waitingForClinic := settled && secondVisit == nil
+		if waitingForClinic && e.fight != nil {
+			receipt.end = nil
+			e.client = receipt
+		}
 		activeBefore, stepBefore := r.nativeRouteID == routeID, r.nativeRouteStep
 		x, y, inBattle := e.x, e.y, e.fight != nil
 		rules, calls, floorBefore := w.aiActors.ruleDecisions, w.aiActors.workLedgerStats.Model.Calls, e.floor
@@ -483,6 +492,7 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		// Read settlement before the next resident step can close the window.
 		if rematch != nil && !settled && e.fight != rematch {
 			settled = true
+			settledAt = *now
 			e.client = receipt.Client
 			// Risk settlement can clear assigned and the route before crediting
 			// the still-open window. Check its identity separately.
@@ -505,9 +515,39 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 				t.Error("spot XP does not match return battle receipt")
 			}
 		}
-		if settled && !secondVisit && r.sharedAssist != nil && r.sharedAssist != visit && r.sharedAssist.id == clinicCareScript.ID {
-			secondVisit = true
-			t.Logf("second clinic started after win at %v HP=%d", now.Sub(afterWin), pet.HP)
+		if waitingForClinic {
+			if inBattle {
+				e.client = receipt.Client
+				if receipt.end != nil {
+					intervening++
+					t.Logf("intervening battle +%v result=%s XP=%d pet HP=%d->%d",
+						now.Sub(settledAt), receipt.end.Result, receipt.end.Exp, beforeHP, pet.HP)
+				}
+			}
+			if r.returning != wasReturning {
+				t.Logf("after settlement +%v returning=%t floor=%d pet HP=%d needsClinic=%t",
+					now.Sub(settledAt), r.returning, e.floor, pet.HP, w.residentNeedsTrainingPetClinic(e))
+			}
+		}
+		if settled && secondVisit == nil && r.sharedAssist != nil && r.sharedAssist != visit && r.sharedAssist.id == clinicCareScript.ID {
+			secondVisit = r.sharedAssist
+			t.Logf("second clinic started +%v after settlement: intervening receipts=%d pet HP=%d", now.Sub(settledAt), intervening, pet.HP)
+		}
+		// Free pet care can succeed even when the character cannot pay.
+		// Track the original pet's HP separately from script completion.
+		if secondVisit != nil && beforeVisit == secondVisit {
+			samePet := w.petAt(e, e.pets.Battle) == pet
+			if floorBefore == r.circuit.clinicFloor && samePet && pet.HP > beforeHP {
+				secondHealed = pet.HP == w.petMaxHP(pet)
+				t.Logf("second clinic +%v original pet HP=%d->%d/%d", now.Sub(settledAt), beforeHP, pet.HP, w.petMaxHP(pet))
+			}
+			if r.sharedAssist != secondVisit {
+				state := secondVisit.lastResult.State
+				t.Logf("second clinic ended +%v state=%s samePet=%t healed=%t", now.Sub(settledAt), state, samePet, secondHealed)
+				if state == assistTaskCompleted && samePet && pet.HP != w.petMaxHP(pet) {
+					t.Error("completed second clinic left the original battle pet injured")
+				}
+			}
 		}
 		elapsed := now.Sub(start)
 		if paused == 0 {
