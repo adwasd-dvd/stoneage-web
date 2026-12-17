@@ -176,7 +176,31 @@ func north37Player(t *testing.T, flower bool) {
 	exChar(w, id, func(e *entity) { checkNorth37End(t, w, e, flower, false) })
 	if flower && !t.Failed() {
 		run(shellFlowerPlan, false)
-		exChar(w, id, func(e *entity) { checkNorth37End(t, w, e, true, true) })
+		exChar(w, id, func(e *entity) {
+			checkNorth37End(t, w, e, true, true)
+			if !mengStart(t, w, e) {
+				return
+			}
+			runGemTest(t, w, e, 1302)
+			if w.countItem(e, 13061) != 1 || e.char.Gold != 44000 {
+				t.Error("before shop")
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		reload()
+		waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		exChar(w, id, func(e *entity) {
+			if e.assistTask == nil || e.assistTask.meng == nil || e.assistTask.goldRemaining != 4000 {
+				t.Error("resume Meng")
+				return
+			}
+			runGemTest(t, w, e, 0)
+		})
+		reload()
+		exChar(w, id, func(e *entity) { checkNorth37MengEnd(t, w, e) })
 	}
 	if w.Panics() != 0 {
 		t.Fatal("panic")
@@ -266,7 +290,7 @@ func north37Resident(t *testing.T, flower bool) {
 	if flower {
 		first = 6
 	}
-	for stage := first; stage <= 7+boolInt(flower); stage++ {
+	for stage := first; stage <= 7+2*boolInt(flower); stage++ {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -283,9 +307,9 @@ func north37Resident(t *testing.T, flower bool) {
 			e := w.placeAIActor(p, 1300, 69, 51)
 			e.char.Level, e.char.SavePoints = 70, 3
 			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
-			pet := w.petAt(e, e.pets.Battle)
-			pet.Level, pet.VariableAI = 70, 10000
-			pet.HP = w.petMaxHP(pet)
+			levelTripPet(t, w, e, 70)
+			w.addItem(e.inv, w.newItem(g.Items[1507]))
+			w.petAt(e, e.pets.Battle).VariableAI = 10000
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			e.setEventDone(4)
 			e.char.Gold = 48000
@@ -330,14 +354,25 @@ func north37Resident(t *testing.T, flower bool) {
 		if !w.hasItem(e, 2474) {
 			t.Fatal("lost earlier certificate")
 		}
+		if stage == 9 {
+			checkNorth37MengEnd(t, w, e)
+			return
+		}
 		if stage == 7+boolInt(flower) {
 			if w.countItem(e, 13041) != 1 || w.countItem(e, 13052) != 1 {
 				t.Fatal("spent group fare")
 			}
 			checkNorth37End(t, w, e, flower, flower)
-			return
-		}
-		if stage < 6 {
+			if flower {
+				pet := w.petAt(e, e.pets.Battle)
+				t.Log("after exchange", w.encounterHPReason(e, 65), pet.HP, w.petMaxHP(pet))
+			}
+			if !flower || !mengStart(t, w, e) {
+				return
+			}
+			runGemTest(t, w, e, 0)
+			checkNorth37MengEnd(t, w, e)
+		} else if stage < 6 {
 			if stage == 4 {
 				checkMarjuApproach(t, w, e)
 			}

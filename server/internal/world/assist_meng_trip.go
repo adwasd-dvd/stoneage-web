@@ -40,18 +40,26 @@ func mengReserved(e *entity, id int) bool {
 	switch id {
 	case 2419, 2420:
 		return true
-	case 13070, 13072, 13052, 13062, 1052, 2421:
+	case 13061, 13070, 13072, 13052, 13062, 1052, 2421:
 		return e != nil && (e.eventNow(9) || e.assistTask != nil && e.assistTask.meng != nil)
 	}
 	return false
 }
 func (w *World) mengHash(e *entity) string {
-	return fmt.Sprintf("meng:%t%t%t%t%t%t%t%t/%d/%d/%d/%d/%d/%d", e.eventNow(9), e.eventNow(10), e.eventNow(11), e.eventNow(12), e.eventDone(9), e.eventDone(10), e.eventDone(11), e.eventDone(12), w.countItem(e, 2419), w.countItem(e, 2420), w.countItem(e, 13070), w.countItem(e, 13052), w.countItem(e, 13062), w.countItem(e, 13072))
+	key := fmt.Sprintf("meng:%t%t%t%t%t%t%t%t/%d/%d/%d/%d/%d/%d", e.eventNow(9), e.eventNow(10), e.eventNow(11), e.eventNow(12), e.eventDone(9), e.eventDone(10), e.eventDone(11), e.eventDone(12), w.countItem(e, 2419), w.countItem(e, 2420), w.countItem(e, 13070), w.countItem(e, 13052), w.countItem(e, 13062), w.countItem(e, 13072))
+	// Marina checkpoints predate the Samugir route. Keep their signature
+	// byte-for-byte even if the player also owns an unrelated Samugir fare.
+	// After the last flight neither route needs another ticket.
+	if n := w.countItem(e, 13061); n > 0 && (!e.eventDone(10) || e.floor == 1300) && w.mengFromSamugir(e) {
+		key += fmt.Sprintf("/sa%d", n)
+	}
+	return key
 }
 func (w *World) mengEntry(e *entity) proto.AssistScript { a, _ := w.mengPlan(e); return a }
 func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	if e.floor != 2000 && !e.eventNow(9) || !w.residentIslandQuestReady(e) {
+	sa := e.floor == 1000 && e.eventDone(38) && (w.hasItem(e, 2415) || w.hasItem(e, 2414))
+	if e.floor != 2000 && !sa && !e.eventNow(9) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
 	r := e.aiActor.resident
@@ -93,10 +101,30 @@ func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 	return a
 }
 
+func (w *World) mengFromSamugir(e *entity) bool {
+	// A confirmed return takes precedence even if the player has moved
+	// to a different departure village since collecting both stones.
+	var remaining []int
+	if task := e.assistTask; task != nil && task.meng != nil {
+		remaining = task.meng.remainingItems()
+	} else if cp := e.assistOffer; cp != nil && cp.Assist != nil && cp.Program == mengID {
+		remaining = cp.Assist.Command.ConfirmItems
+	}
+	for _, id := range remaining {
+		if id == 13061 || id == 13062 {
+			return id == 13061
+		}
+	}
+	if e.floor == 1000 || e.floor == 2000 {
+		return e.floor == 1000
+	}
+	return w.hasItem(e, 13061) && (!w.hasItem(e, 13062) || e.eventDone(38) && (w.hasItem(e, 2414) || w.hasItem(e, 2415)))
+}
+
 // Only the ordered three-commission path is automatic. Other valid legacy
 // combinations are left to the individual guides.
 func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
-	a := proto.AssistScript{ID: mengID, Native: true, Title: "梦德洞窟", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从渔村接三村委托，挑战愿藏和悟，向族长取两块保护石，按卡坦、霍特尔、柯尔克顺序回村领奖。", Steps: []string{"三村委托", "盗贼基地七层", "返还保护石并领奖"}}
+	a := proto.AssistScript{ID: mengID, Native: true, Title: "梦德洞窟", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从渔村或萨村接三村委托，步行过桥需挑战愿藏，七层挑战悟，向族长取两块保护石，按卡坦、霍特尔、柯尔克顺序回村领奖。", Steps: []string{"三村委托", "盗贼基地七层", "返还保护石并领奖"}}
 	fail := func(s string) (proto.AssistScript, *mengRun) { a.Reason = s; return a, nil }
 	if e.party != nil || e.char.Level < 30 || !e.eventDone(4) {
 		return fail("请单人完成成人仪式并达到30级")
@@ -148,16 +176,28 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			f = to
 		}
 	}
-	slots := 0
+	// Price replacements against the remaining bag, including slots freed
+	// by outbound flights. A stacked ticket occupies its slot until the last use.
+	sa := w.mengFromSamugir(e)
+	bag := *e.inv
+	probe := *e
+	probe.inv = &bag
 	buy := func(id, shop, x, y, price int) {
-		if w.hasItem(e, id) {
+		if w.countItem(&probe, id) > 0 {
 			return
 		}
 		if f != shop {
 			a.Reason = "请先到对应村庄备齐返程羽毛"
 			return
 		}
-		slots++
+		if sa && w.sotReplacement(e, sotShop(9, shop)).shop == nil {
+			a.Reason = "请核对单人羽毛柜台与售价"
+			return
+		}
+		if w.addItem(&bag, &Item{ID: id, Pile: 1}) < 0 {
+			a.Reason = "请为返程羽毛腾出背包空间"
+			return
+		}
 		a.GoldBudget += price
 		action("buy", "补齐返程羽毛", id, x, y, 0)
 	}
@@ -176,36 +216,75 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.Materials = append(a.Materials, name)
 		a.MaterialIDs = append(a.MaterialIDs, id)
 		action("feather", name, id, 0, 0, to)
+		if slot := residentFreightFeatherItemSlot(&probe, id); slot >= 0 {
+			previewFeatherUse(&bag, slot)
+		} else {
+			a.Reason = "请核对返程羽毛和背包空间"
+		}
 	}
 	if phase <= 5 || f == 1300 {
-		buy(13062, 2000, 67, 62, 2000)
+		if sa {
+			buy(13061, 1000, 94, 101, 2000)
+		} else {
+			buy(13062, 2000, 67, 62, 2000)
+		}
 	}
 	hotter, name := 13052, "霍特尔全队羽毛（单人使用）"
-	if w.hasItem(e, 13072) {
+	if sa || w.hasItem(e, 13072) {
 		hotter, name = 13072, "霍特尔单人羽毛"
 	} else if phase < 5 || phase == 5 && f != 1300 {
 		buy(13052, 2000, 67, 62, 7500)
 	}
-	if phase == 0 && f != 2000 && f != 100 && f != 1200 && (f < 10101 || f > 10103) {
-		return fail("请从渔村出发")
+	if sa && phase >= 2 && (phase < 5 || phase == 5 && f != 1300) && !w.hasItem(e, 13072) {
+		return fail("请先备好霍特尔单人羽毛")
+	}
+	if phase == 0 && f != 1000 && f != 2000 && f != 100 && f != 1200 && (f < 10101 || f > 10103) {
+		return fail("请从渔村或萨村出发")
+	}
+	kirk := func() {
+		if f == 1000 || f == 100 && (sa || e.x > 318) {
+			walk("meng-samugir")
+		} else {
+			walk("meng-marina")
+		}
 	}
 	if phase == 0 {
-		walk("meng-marina")
+		kirk()
 		walk(mengKirk)
 		action("request", "柯尔克村姑", 9, 97, 75, 0)
 	}
 	if phase <= 1 {
-		if f != 1300 {
+		if sa && f == 1200 && w.hasItem(e, 13072) {
+			fly(13072, 1300, "霍特尔单人羽毛")
+		}
+		if f != 1300 && !(sa && f == 1302) {
 			if f != 100 || e.y >= 297 {
 				walk("meng-bridge")
 				action("battle", "愿藏桥", 0, 472, 297, 0)
 			}
 			walk("meng-hotter")
 		}
+		if sa {
+			if f == 1302 || !w.hasItem(&probe, 13072) {
+				if !w.sotCHotelDoors() {
+					return fail("请核对霍特尔商店出入口")
+				}
+				if f != 1302 {
+					action("walk", "进入霍特尔商店", 0, 33, 42, 1302)
+				}
+				buy(13072, 1302, 14, 15, 2000)
+				action("walk", "返回霍特尔村", 0, 15, 21, 1300)
+			}
+			walk("meng-hotter-local")
+		}
 		action("request", "霍特尔村姑", 10, 65, 65, 0)
 	}
 	if phase <= 2 {
-		walk("meng-katan")
+		if sa && f == 1300 && w.hasItem(e, 13070) {
+			fly(13070, 1400, "卡坦单人羽毛")
+		} else {
+			walk("meng-katan")
+		}
 		buy(13070, 1400, 75, 102, 2000)
 		walk(mengYouth)
 		action("request", "卡坦年轻人", 11, 71, 76, 0)
@@ -225,13 +304,18 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		}
 		walk("meng-chief")
 		action("exchange", "梦德族长", 12, 24, 6, 0)
-		slots += 2
+		if w.addItem(&bag, &Item{ID: 2419}) < 0 || w.addItem(&bag, &Item{ID: 2420}) < 0 {
+			return fail("请为两块保护石腾出背包空间")
+		}
 	}
 	if phase == 4 && f != 1400 && !w.hasItem(e, 13070) {
 		return fail("请备齐卡坦羽毛或自行到卡坦")
 	}
 	if phase <= 4 {
 		fly(13070, 1400, "卡坦单人羽毛")
+		if w.freeBagSlots(&probe) < 1 {
+			return fail("请为谢礼腾出背包空间")
+		}
 		walk(mengYouth)
 		action("exchange", "归还卡坦保护石", 11, 71, 76, 0)
 		a.Materials = append(a.Materials, "卡坦保护石")
@@ -239,15 +323,25 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	}
 	if phase <= 5 {
 		fly(hotter, 1300, name)
+		if w.freeBagSlots(&probe) < 1 {
+			return fail("请为谢礼腾出背包空间")
+		}
 		walk("meng-hotter-local")
 		action("exchange", "归还霍特尔保护石", 10, 65, 65, 0)
 		a.Materials = append(a.Materials, "霍特尔保护石")
 		a.MaterialIDs = append(a.MaterialIDs, 2419)
 	}
 	if f == 1300 {
-		fly(13062, 2000, "渔村单人羽毛")
+		if sa {
+			fly(13061, 1000, "萨姆吉尔单人羽毛")
+		} else {
+			fly(13062, 2000, "渔村单人羽毛")
+		}
 	}
-	walk("meng-marina")
+	if w.freeBagSlots(&probe) < 1 {
+		return fail("请为谢礼腾出背包空间")
+	}
+	kirk()
 	walk(mengKirk)
 	action("exchange", "柯尔克谢礼", 9, 97, 75, 0)
 	if a.Reason != "" {
@@ -255,9 +349,6 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	}
 	if e.char.Gold < a.GoldBudget {
 		return fail(fmt.Sprintf("补齐羽毛需要 %d 石币", a.GoldBudget))
-	}
-	if w.freeBagSlots(e) < max(1, slots) {
-		return fail(fmt.Sprintf("请预留 %d 格背包", max(1, slots)))
 	}
 	a.Steps[0] = m.legs[0].title
 	return a, m
@@ -325,6 +416,9 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 			return
 		}
 		o := w.activityShopOffer(activities.Route{Floor: e.floor, At: r.At, NPC: fmt.Sprintf("genout/ss_%d_%d_%d", e.floor, x, y), Item: id})
+		if id == 13061 || id == 13072 {
+			o = w.sotReplacement(e, sotShop(9, e.floor))
+		}
 		cost := 2000
 		if id == 13052 {
 			cost = 7500

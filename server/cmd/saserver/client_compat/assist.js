@@ -1928,7 +1928,7 @@ export class FieldAssist {
         : chosen.id === "quest:golden-antelope"
         ? `${[13067, 13047].includes(confirmItems[0]) && [13065, 13045].includes(confirmItems[1]) ? "先使用一张达那羽毛，保留五兄弟的宠物和饰品。" : ""}单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
         : chosen.id === "quest:meng-cave"
-        ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
+        ? `单人步行过桥时挑战愿藏，七层挑战悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
         ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
         : chosen.id === "quest:fooba-father"
@@ -1974,7 +1974,7 @@ export class FieldAssist {
       : chosen.id === "quest:jot-a" || chosen.id === "quest:jot-b"
       ? `加加村每根单人羽毛 2000 石币，含最后备用。确认最多花 ${chosen.goldBudget} 石币补货？`
       : chosen.id === "quest:meng-cave"
-      ? `按缺口补买羽毛（渔村和卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      ? `按缺口补买羽毛（萨村、渔村、霍特尔、卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:marju-mail"
       ? `送信飞到萨村时，花 ${chosen.goldBudget} 石币买一张单人羽毛，留给后续贝壳换花？取消只跳过购买，仍会送信。`
       : chosen.id === "quest:marju-approach"
