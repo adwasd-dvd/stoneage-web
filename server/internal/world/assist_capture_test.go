@@ -766,7 +766,27 @@ func TestResidentTigerHunt(t *testing.T) {
 			t.Errorf("unexpected offer %q at %+v", offer, anchor)
 			return
 		}
-		// Exercise the resident script path directly, without intent ranking.
+		w.chooseResidentIntent(e)
+		intent := e.aiActor.resident.intent
+		if intent.Ranking == nil {
+			t.Error("missing initial resident decision")
+			return
+		}
+		selected := residentSelectedBid(intent)
+		huntRank := 0
+		for i, bid := range intent.Ranking {
+			if bid.Goal == "pet" && bid.Script == residentCaptureScript.ID {
+				huntRank = i + 1
+				t.Logf("selected=%s rate=%.4f capture rank=%d rate=%.4f", selected.Goal, selected.Rate, huntRank, bid.Rate)
+				break
+			}
+		}
+		if huntRank < 2 || selected.Goal != "train" || e.aiActor.resident.script != nil {
+			t.Errorf("expected training ahead of the available hunt, got %q and hunt rank %d", selected.Goal, huntRank)
+			return
+		}
+
+		// Direct start checks feasibility independently of the training choice.
 		got, ok := w.startResidentCapture(e, false)
 		run := e.aiActor.resident.script
 		if !ok || got != target || run == nil || run.entryID != residentCaptureScript.ID || run.catchNames != target || run.catchLevel != 1 || !run.catch || run.huntAnchor != anchor {
