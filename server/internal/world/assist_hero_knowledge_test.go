@@ -105,7 +105,7 @@ func TestHeroGuideQueries(t *testing.T) {
 
 func TestHeroHelpMultipleStages(t *testing.T) {
 	b := &AIActorBrain{}
-	for _, q := range []string{"已有岚之圣石，炎之圣石怎么拿", "已有炎之圣石，岚之圣石怎么拿", "有仙人钓竿，涛之圣石怎么领"} {
+	for _, q := range []string{"已有岚之圣石，炎之圣石怎么拿", "已有炎之圣石，岚之圣石怎么拿", "有仙人钓竿，涛之圣石怎么领", "涛之圣石怎么拿，四圣石委托怎么接", "四圣石委托怎么接，涛之圣石怎么拿"} {
 		hits := b.QueryGuide(q)
 		if len(hits) != 2 || hits[0].Section == hits[1].Section {
 			t.Error(q, hits)
