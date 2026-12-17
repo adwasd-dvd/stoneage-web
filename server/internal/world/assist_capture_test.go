@@ -969,12 +969,13 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 // Start off the ordinary Namida path, at the tiger anchor. Exercise the
 // opportunity and handback separately from reaching this area naturally.
 func TestResidentTigerRouteStop(t *testing.T) {
-	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false, false) })
-	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, false) })
-	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, true) })
+	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false, "forced") })
+	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, "forced") })
+	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, "timed") })
+	t.Run("caught", func(t *testing.T) { checkTigerRouteStop(t, true, "caught") })
 }
 
-func checkTigerRouteStop(t *testing.T, reachable, timed bool) {
+func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		p, e := readyCaptureResident(t, w, true)
@@ -1016,8 +1017,55 @@ func checkTigerRouteStop(t *testing.T, reachable, timed bool) {
 			t.Errorf("unexpected hunt %q at %v for %v", run.catchNames, run.huntAnchor, remaining)
 			return
 		}
-		if timed {
-			deadline := run.expires
+		deadline := run.expires
+		var captured *Pet
+		slot := e.pets.free()
+		switch finish {
+		case "caught":
+			// Isolate the handback from search time and damage rolls. Use the
+			// first native level-one tiger from the area, alone at one HP.
+			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+			if area == nil || area.Index != 147 {
+				t.Error("missing native tiger area")
+				return
+			}
+			rng := rand.New(rand.NewPCG(192, 147))
+			var tiger *battle.Fighter
+			for draw := 0; draw < 1000 && tiger == nil; draw++ {
+				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+					if spec.Temp.TempNo == 192 && spec.Level == 1 {
+						tiger = battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+						break
+					}
+				}
+			}
+			if tiger == nil {
+				t.Error("no level-one tiger")
+				return
+			}
+			tiger.HP = 1
+			w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, area)
+			for turn := 0; turn < 5 && e.fight != nil; turn++ {
+				now = now.Add(time.Second)
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+			}
+			pet := w.petAt(e, slot)
+			if e.fight != nil || !tiger.Captured || !run.huntCaught || run.huntAttempts == 0 || pet == nil || pet.TempNo != 192 || pet.GetLevel != 1 || pet.Owner != e.char.ID {
+				t.Errorf("capture failed attempts=%d caught=%t", run.huntAttempts, run.huntCaught)
+				return
+			}
+			captured = pet
+			if r.script == run {
+				now = now.Add(time.Second)
+				w.stepAIResident(e)
+			}
+			t.Logf("attempts=%d remaining=%v goal=%s", run.huntAttempts, deadline.Sub(now), p.goal)
+			if !now.Before(deadline) {
+				t.Error("hunt expired")
+				return
+			}
+		case "timed":
 			for now.Before(deadline) {
 				now = now.Add(time.Second)
 				e.stepTokens = StepBurst
@@ -1027,12 +1075,12 @@ func checkTigerRouteStop(t *testing.T, reachable, timed bool) {
 					return
 				}
 			}
-		} else {
+		case "forced":
 			run.expires = w.now()
 			w.stepResidentScript(e)
 		}
 		if r.script != nil || r.nativeRouteID != route.ID || r.nativeRouteStep != i || r.intent.Goal != "train" {
-			t.Error("lost route on expiry")
+			t.Error("lost route after hunt")
 			return
 		}
 		goal := nativeRouteWaypoint(route.Steps[i])
@@ -1053,6 +1101,9 @@ func checkTigerRouteStop(t *testing.T, reachable, timed bool) {
 					t.Errorf("lost resumed walk tick=%d route=%s step=%d goal=%s", tick, r.nativeRouteID, r.nativeRouteStep, p.goal)
 					return
 				}
+			}
+			if captured != nil && w.petAt(e, slot) != captured {
+				t.Error("lost captured tiger during route handback")
 			}
 			t.Logf("walk %s step=%d path=%d from (%d,%d) toward (%d,%d) ended (%d,%d) step=%d", route.ID, i, distance, x, y, goal.x, goal.y, e.x, e.y, r.nativeRouteStep)
 			if (x == e.x && y == e.y) || !goal.reached(e.x, e.y) || r.nativeRouteStep != i+1 {
