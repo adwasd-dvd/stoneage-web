@@ -174,11 +174,19 @@ func testKatanFishStart(t *testing.T, pair bool) {
 			if slot, _ := next.katanRelay(e); slot != -1 {
 				t.Fatal("injured reserve was ready for practice")
 			}
-			// Controlled care isolates selection from the trip to a clinic.
+			// Restore only HP. Leave loyalty at the wild catch value.
+			loyalty := next.petLoyalty(e, second)
 			second.HP = next.petMaxHP(second)
-			second.addVariableAI((100 - next.petLoyalty(e, second)) * 100)
+			if slot, _ := next.katanRelay(e); slot != 1 || next.petLoyalty(e, second) != loyalty {
+				t.Fatal("HP recovery alone did not enable the relay")
+			}
 			if !next.stepKatanReturn(e) || e.pets.Battle != 1 || p.goal != residentAbuPetPracticeGoal {
 				t.Fatalf("relay after care: slot=%d goal=%q", e.pets.Battle, p.goal)
+			}
+			checkKatanPractice(t, next, e, second, lib, next.now())
+			if next.petAt(e, 0) != first || first.Level != 25 || !first.KatanCatch || first.Owner != e.char.ID ||
+				next.petAt(e, 1) != second || second.Owner != e.char.ID || !second.KatanCatch || !e.eventNow(35) {
+				t.Fatal("lost a marked fish or quest stage during second practice")
 			}
 		}
 	})
