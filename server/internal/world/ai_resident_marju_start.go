@@ -12,6 +12,11 @@ import (
 func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) southDeparturePlan {
 	var none southDeparturePlan
 	switch e.floor {
+	case 100:
+		// Only continue an actual approach. Do not divert other island walks.
+		if residentSelectedBid(e.aiActor.resident.intent).Quest != marjuApproachID {
+			return none
+		}
 	case 2009, 1400, 1302, 1300:
 	default:
 		return none

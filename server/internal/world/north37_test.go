@@ -155,7 +155,7 @@ func TestNorth37Resident(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for stage := 0; stage <= 6; stage++ {
+	for stage := 0; stage <= 7; stage++ {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -164,6 +164,7 @@ func TestNorth37Resident(t *testing.T) {
 		}
 		gemLibrary(t, w)
 		w.EnableAIResidentExpeditions()
+		w.RecordAIHistory = true
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		if stage == 0 {
 			e := w.placeAIActor(p, 2009, 16, 34)
@@ -200,11 +201,14 @@ func TestNorth37Resident(t *testing.T) {
 		if !w.hasItem(e, 2474) {
 			t.Fatal("lost earlier certificate")
 		}
-		if stage == 6 {
+		if stage == 7 {
+			if w.countItem(e, 13041) != 1 || w.countItem(e, 13052) != 1 {
+				t.Fatal("spent group fare")
+			}
 			checkNorth37End(t, w, e)
 			return
 		}
-		if stage < 5 {
+		if stage < 6 {
 			if stage == 4 {
 				checkMarjuApproach(t, w, e)
 			}
@@ -223,21 +227,36 @@ func TestNorth37Resident(t *testing.T) {
 				t.Fatal("flight")
 			}
 			if stage == 4 {
+				runGemTest(t, w, e, 100)
+				if e.floor != 100 {
+					t.Fatal("outdoor leg")
+				}
+			}
+			if stage == 5 {
 				runGemTest(t, w, e, 0)
 				if e.floor != 1300 || !w.hasItem(e, 13072) || e.char.Gold != 48000 {
 					t.Fatalf("approach floor %d gold %d", e.floor, e.char.Gold)
 				}
 			}
 		} else {
+			// Earlier party tickets must not displace either prepared personal ticket.
+			for _, pair := range [][2]int{{13061, 13041}, {13072, 13052}} {
+				slot := residentFreightFeatherItemSlot(e, pair[0])
+				if slot < 0 || w.addItem(e.inv, e.inv[slot]) <= slot {
+					t.Fatal("fare setup")
+				}
+				e.inv[slot] = w.newItem(g.Items[pair[1]])
+			}
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(e.aiActor.resident.intent)
 			if bid.Quest != marjuPlan || !w.runResidentScoredAction(e, bid) {
 				t.Fatalf("mail bid %s %s", bid.Quest, bid.Reason)
 			}
 			now := w.now()
+			start := now
 			w.now = func() time.Time { return now }
 			for range 9000 {
-				now = now.Add(time.Second)
+				now = now.Add(residentStepGap)
 				e.stepTokens = StepBurst
 				if e.fight != nil {
 					ft := e.fight
@@ -253,6 +272,12 @@ func TestNorth37Resident(t *testing.T) {
 				}
 				e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 				w.stepResidentScript(e)
+			}
+			t.Log("elapsed", now.Sub(start), "review", e.aiActor.resident.review)
+			if !e.eventDone(38) {
+				for _, h := range p.history[max(0, len(p.history)-4):] {
+					t.Log(h.Kind, h.Text)
+				}
 			}
 			checkNorth37End(t, w, e)
 		}

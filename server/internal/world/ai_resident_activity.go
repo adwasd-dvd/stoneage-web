@@ -1079,11 +1079,21 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			return false
 		}
 		name := fmt.Sprintf("feather:%d", route.To)
-		// A solo forestry trip can have both group and individual tickets.
-		// Use the personal ticket even when the group one is in an earlier slot.
-		if isResident(e) && e.party == nil && plan.ID == "forestry-permit" && route.To == 3000 {
-			if i := residentFreightFeatherItemSlot(e, 13063); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), route.To) {
-				name = fmt.Sprint(i - data.EquipSlots + 1)
+		// Keep group tickets when the solo route has a matching personal ticket.
+		if isResident(e) && e.party == nil {
+			fare := 0
+			switch {
+			case plan.ID == "forestry-permit" && route.To == 3000:
+				fare = 13063
+			case plan.ID == marjuPlan && route.To == 1000:
+				fare = 13061
+			case plan.ID == marjuPlan && route.To == 1300:
+				fare = 13072
+			}
+			if fare != 0 {
+				if i := residentFreightFeatherItemSlot(e, fare); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), route.To) {
+					name = fmt.Sprint(i - data.EquipSlots + 1)
+				}
 			}
 		}
 		slot, item := w.residentScriptNamedItem(e, name)
