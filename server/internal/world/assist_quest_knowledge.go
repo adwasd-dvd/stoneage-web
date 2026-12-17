@@ -517,6 +517,8 @@ func (w *World) dragonKnowledge(e *entity, id string) *questKnowledge {
 		k.Next = "沿本层路线继续"
 		if to := trip.legs[0].route.To; to >= 20801 && to <= 20807 {
 			k.Next = fmt.Sprintf("前往龙洞%d楼", to-20800)
+		} else if to == wuliVillageFloor && e.floor == wuliClinicFloor {
+			k.Next = "从乌鲁力医院步行回村，无需羽毛"
 		} else if to == 200 {
 			k.Next = "从乌鲁力村出发前往龙洞入口"
 		}

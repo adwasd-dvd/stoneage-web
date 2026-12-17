@@ -14,18 +14,22 @@ import (
 )
 
 func TestFoobaAntidote(t *testing.T) {
-	for _, role := range []string{"player", "resident", "player-cedar", "resident-cedar"} {
+	for _, role := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-dragon", "resident-dragon"} {
 		t.Run(role, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			cedar := strings.HasSuffix(role, "-cedar")
+			dragon := strings.HasSuffix(role, "-dragon")
+			ai := strings.HasPrefix(role, "resident")
+			if dragon && !ai {
+				gemLibrary(t, w)
+			}
 			floor, x, y := 3200, 84, 53
-			if cedar {
+			if cedar || dragon {
 				floor, x, y = 3000, 113, 70
 			}
 			cl := &fakeClient{}
 			c := newChar(t, db, "fooba", floor, x, y)
 			id := int(c.ID)
-			ai := strings.HasPrefix(role, "resident")
 			if !ai {
 				w.Enter(c, cl)
 			}
@@ -53,18 +57,31 @@ func TestFoobaAntidote(t *testing.T) {
 					w.EnableAIResidentExpeditions()
 
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
-					// A prepared expedition, not a level-one starter pet.
-					for _, pet := range e.pets.Pets {
-						if pet != nil {
-							pet.Level, pet.Str, pet.Tgh, pet.Vital = 80, 15000, 12000, 10000
-							pet.HP = w.petMaxHP(pet)
+				}
+				if dragon {
+					equipGemTraveller(t, w, e)
+					removeAntelopeFeather(e)
+					// Start with the logging bracelet and both Fooba flights.
+					w.addItem(e.inv, w.newItem(w.game.Items[2481]))
+					w.addItem(e.inv, w.newItem(w.game.Items[13071]))
+					e.setEventDone(18)
+					e.setEventDone(19)
+					w.rnd = rand.New(rand.NewPCG(1744, 1))
+				} else {
+					if ai {
+						// A prepared expedition, not a level-one starter pet.
+						for _, pet := range e.pets.Pets {
+							if pet != nil {
+								pet.Level, pet.Str, pet.Tgh, pet.Vital = 80, 15000, 12000, 10000
+								pet.HP = w.petMaxHP(pet)
+							}
 						}
 					}
+					e.char.Level = 80
+					e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+					e.char.HP, e.char.MP = w.maxHPMP(e)
 				}
 				w.Rules.EncounterRate = 1
-				e.char.Level = 80
-				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
-				e.char.HP, e.char.MP = w.maxHPMP(e)
 				w.addItem(e.inv, w.newItem(w.game.Items[13071]))
 				if cedar {
 					w.rnd = rand.New(rand.NewPCG(1744, 1))
@@ -104,7 +121,7 @@ func TestFoobaAntidote(t *testing.T) {
 				n.npc.Arg += "|DelItem:2447"
 				changed, _ := w.nativeActivityStep(e, plan)
 				n.npc.Arg = original
-				if !cedar && changed.Blocked == "" {
+				if floor == 3200 && changed.Blocked == "" {
 					t.Error("unreviewed exchange")
 				}
 
@@ -131,9 +148,25 @@ func TestFoobaAntidote(t *testing.T) {
 				return
 			}
 			runFoobaTrip(t, w, e, id, floor, task, &now)
-			if cedar && !t.Failed() {
+			if (cedar || dragon) && !t.Failed() {
+				var chosen *dragonReward
+				var actor int64
 				verify := func(w *World, e *entity) {
 					t.Helper()
+					if dragon {
+						if e.char.ID != actor || w.hasItem(e, 2449) || w.hasItem(e, 2446) || w.hasItem(e, 13071) || countItem(e, 2447) != 1 || countItem(e, 1264) != 1 || countItem(e, 2481) != 1 {
+							t.Error("changed Fooba settlement")
+						}
+						if chosen != nil {
+							if e.floor != 20807 {
+								t.Errorf("dragon finish %d", e.floor)
+							}
+							dragonSettlement(t, w, e, chosen, 50000)
+						} else if e.floor != 3305 {
+							t.Error("not at clinic")
+						}
+						return
+					}
 					if e.floor != 3305 || w.hasItem(e, 2449) || w.hasItem(e, 2446) || w.hasItem(e, 13071) || e.char.Gold != 68000 {
 						t.Errorf("wrong father settlement floor=%d gold=%d", e.floor, e.char.Gold)
 					}
@@ -145,8 +178,14 @@ func TestFoobaAntidote(t *testing.T) {
 				}
 				w.Do(func() {
 					now = now.Add(4 * time.Minute)
+					actor = e.char.ID
 					runFoobaFather(t, w, e, &now)
 					verify(w, e)
+					if dragon && !t.Failed() {
+						now = now.Add(4 * time.Minute)
+						chosen = clinicDragon(t, w, e)
+						verify(w, e)
+					}
 					if ai {
 						w.saveAIActor(e)
 					}
@@ -522,4 +561,67 @@ func runFoobaTrip(t *testing.T, w *World, e *entity, id, floor int, task *player
 			}
 		}
 	})
+}
+
+func clinicDragon(t *testing.T, w *World, e *entity) *dragonReward {
+	t.Helper()
+	d := &dragonRewards[0]
+	for i := range dragonRewards {
+		a, trip := w.dragonEntry(e, &dragonRewards[i])
+		if a.Reason != "" || trip == nil || !slices.Equal(a.MaterialIDs, dragonInputs) || trip.legs[0].route.Action != "walk" || trip.legs[0].route.To != 3300 {
+			t.Errorf("clinic offer %s %s %v", a.ID, a.Reason, a.MaterialIDs)
+			return nil
+		}
+	}
+	if k := w.questKnowledgeFor(e, d.id); k == nil || k.Phase != "walk" || !strings.Contains(k.Next, "医院") {
+		t.Errorf("clinic instructions %+v", k)
+	}
+	if isResident(e) {
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for slot, it := range bag {
+			if it != nil && it.ID == 1264 {
+				bag[slot] = nil
+			}
+		}
+		if _, score := w.residentDragon(&probe); score != 0 {
+			t.Error("clinic visitor with no delivery reward")
+		}
+		bag = *e.inv
+		// Only the control can catch a tiger. Leave the actual traveller unchanged.
+		probe.char.Charm = 100
+		pets := *e.pets
+		pets.Ride = -1
+		pet := *pets.Pets[pets.Battle]
+		pet.Skills[0], pet.VariableAI = 626, 10000
+		pets.Pets[pets.Battle] = &pet
+		probe.pets = &pets
+		w.addItem(&bag, w.newItem(w.game.Items[13066]))
+		if _, ok := w.planMarlonDeparture(&probe); !ok {
+			t.Errorf("missing Marlon control: %s loyalty=%d free=%d", w.marlonFlightGap(&probe), w.petLoyalty(&probe, &pet), probe.pets.freeCount())
+		}
+		if _, score := w.residentDragon(&probe); score != 0 {
+			t.Error("interrupted Marlon")
+		}
+
+		w.maintainAIActorMount(e)
+		w.improveResidentBattlePet(e)
+		w.chooseResidentIntent(e)
+		bid := residentSelectedBid(e.aiActor.resident.intent)
+		d = dragonChoice(bid.Quest)
+		if d == nil || !w.runResidentScoredAction(e, bid) {
+			a, v := w.residentDragon(e)
+			t.Errorf("clinic bid %s/%s offer %s %f meds %d hp %d ready %t items %v", bid.Goal, bid.Quest, a.Reason, v, w.gemDoses(e), e.char.HP, w.residentHuntReady(e, 3), residentScriptItemCounts(e))
+			return nil
+		}
+	} else if !dragonStart(t, w, e, d) {
+		return nil
+	}
+	runGemTest(t, w, e, 3300)
+	if e.floor != 3300 {
+		t.Errorf("clinic exit %d", e.floor)
+		return nil
+	}
+	runGemTest(t, w, e, 0)
+	return d
 }
