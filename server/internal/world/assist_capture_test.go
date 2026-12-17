@@ -672,3 +672,52 @@ func checkTigerSearchCost(t *testing.T, w *World, e *entity, area *data.EncountA
 		t.Error("expected both searchable Lv.1 targets and ordinary encounters")
 	}
 }
+
+// Check the local resident planner at the player's hunting spot without
+// the strengthened stats or guaranteed encounter used by the route test.
+func TestResidentTigerHunt(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 1
+		spot, target, ok := w.playerCaptureDestination("capture:192")
+		if !ok || target != "贝鲁伊卡" || spot.minLevel != 18 {
+			t.Errorf("unexpected tiger destination: %+v %q", spot, target)
+			return
+		}
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, spot.x, spot.y)
+		if e == nil {
+			t.Error("missing resident")
+			return
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 147 {
+			t.Error("expected the yellow tiger hunting area")
+			return
+		}
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil || e.char.Level != 1 || e.pets.freeCount() == 0 || !w.residentAreaOffersBaby(e, *area, spot.temp) {
+			t.Error("expected a new resident with a battle pet, room and a native Lv.1 target")
+			return
+		}
+		at := aiWaypoint{x: spot.x, y: spot.y}
+		_, name := w.residentBabyHuntOffer(e, 1)
+		ready := w.residentCaptureAreaReady(e, *area)
+		safe := w.residentCaptureTripReady(e, at)
+		t.Logf("resident=%d pet=%d free=%d area=%v trip=%v offer=%q", e.char.Level, pet.Level, e.pets.freeCount(), ready, safe, name)
+		if ready || safe || name != "" {
+			t.Error("starter should not hunt in area 147")
+		}
+
+		// Isolate the level gate. Keep starter stats and pets unchanged:
+		// this is not a naturally trained level-18 resident.
+		e.char.Level = spot.minLevel
+		if !w.residentCaptureAreaReady(e, *area) || w.residentCaptureTripReady(e, at) {
+			t.Error("meeting the area level check alone should not make this loadout safe")
+		}
+	})
+}
