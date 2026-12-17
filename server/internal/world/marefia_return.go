@@ -30,17 +30,22 @@ func (w *World) katanPracticeReturn(e *entity) (trainee *Pet, ticket int) {
 	// Use only a carried single-person ticket; no purchases, group tickets
 	// or recording feathers. Never automatically discard guarded cargo.
 	if !noWarpFloors[e.floor] && !w.automaticWarpBlocked(e) && w.aiWalkable(1000, 92, 99) {
-		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			item := e.inv[i]
-			if item == nil || item.ID != samugirSoloFeather || item.QuestReward || item.Merged {
-				continue
-			}
-			if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == "0 1000 92 99" && d.Field != 1 {
-				return m, i
-			}
-		}
+		return m, w.samugirPracticeTicket(e)
 	}
 	return m, -1
+}
+
+func (w *World) samugirPracticeTicket(e *entity) int {
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		item := e.inv[i]
+		if item == nil || item.ID != samugirSoloFeather || item.QuestReward || item.Merged {
+			continue
+		}
+		if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == "0 1000 92 99" && d.Field != 1 {
+			return i
+		}
+	}
+	return -1
 }
 
 func (w *World) flyToPractice(e *entity, bid residentBid) bool {
@@ -83,10 +88,14 @@ func (w *World) katanReturnAdvice(e *entity) string {
 	switch {
 	case e.party != nil:
 		flight = "组队时不能使用单人羽毛。"
-	case w.automaticWarpBlocked(e):
+	case residentHasFreight(e) || w.automaticWarpBlocked(e):
 		flight = "当前有传送风险，先检查队伍和携带物，暂勿使用羽毛。"
-	case w.hasItem(e, samugirSoloFeather):
+	case w.samugirPracticeTicket(e) >= 0:
 		flight = fmt.Sprintf("可检查萨村单人羽毛（%d）的使用条件。", samugirSoloFeather)
 	}
 	return samugirPractice().advice(flight)
+}
+
+func (w *World) katanPracticeStage(e *entity, pet *Pet) bool {
+	return e.floor == 1400 && pet != nil && !pet.Away && pet.Owner == e.char.ID && pet.TempNo == transPetRebel && pet.EnemyID == 1479 && pet.Level >= 15 && pet.Level < 20 && pet.LimitLevel == 20 && e.eventDone(70) && w.hasItem(e, 19624)
 }

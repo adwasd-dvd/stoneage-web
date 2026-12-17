@@ -41,6 +41,10 @@ func TestResidentMarefiaReturnChecks(t *testing.T) {
 		check := func(want string) {
 			t.Helper()
 			msg := w.residentMarefiaPlan(e)
+			k := w.sceneryKnowledge(e, mmKatanFromCamp)
+			if k == nil || k.Phase != "raised" || !strings.Contains(k.Next, msg) {
+				t.Error("17/20 script", k, msg)
+			}
 			if !strings.Contains(msg, want) || !strings.Contains(msg, "365,440") || strings.Contains(msg, "13061") != (want == "13061") {
 				t.Error(want, msg)
 			}
@@ -56,16 +60,15 @@ func TestResidentMarefiaReturnChecks(t *testing.T) {
 			t.Error("no valid offer", i)
 			return
 		}
-		for _, id := range []int{2609, 2704, fishingFreight.cargo} {
+		for _, id := range []int{2609, 2704, 1528, fishingFreight.cargo, samugirFreight.cargo} {
 			i := w.addItem(e.inv, &Item{ID: id})
-			if id == 2609 || id == 2704 {
-				check("暂勿使用")
-			}
+			check("暂勿使用")
 			reject("hazard or freight")
 			e.inv[i] = nil
 		}
 		ticket.QuestReward = true
 		reject("reserved")
+		check("愿藏桥")
 		ticket.QuestReward = false
 		owner := m.Owner
 		m.Owner++

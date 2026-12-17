@@ -278,15 +278,15 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	var crowded, unavailable, raised, katanReturn bool
 	var alternate int
 	for slot, p := range e.pets.Pets {
+		if level == 15 && d.floor == 1400 && w.katanPracticeStage(e, p) {
+			katanReturn = true
+		}
 		if p == nil || p.Owner != e.char.ID || p.Away || p.Level != level || (p.TempNo != transPetRebel && p.TempNo != transPetRebl2) {
 			continue
 		}
 		switch {
 		case p.LimitLevel > level:
 			raised = true
-			if level == 15 && d.floor == 1400 && e.floor == 1400 && p.TempNo == transPetRebel && p.LimitLevel == 20 {
-				katanReturn = true
-			}
 		case p.LimitLevel != level:
 			continue
 		case !w.sceneryPetAvailable(e, slot, level):
@@ -331,12 +331,11 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		}
 	case unavailable:
 		k.Phase, k.Next = "unavailable", "达到当前上限的 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
+	case katanReturn:
+		k.Phase, k.Next = "raised", "本人一代 MM 上限已到 20 级，无需重复解锁。"+w.katanReturnAdvice(e)
 	case raised:
 		k.NeedFree = 0
 		k.Phase, k.Next = "raised", fmt.Sprintf("本人携带的 %d 级 MM 已提高上限，无需重复解锁。", level)
-		if katanReturn {
-			k.Next += w.katanReturnAdvice(e)
-		}
 	default:
 		k.Phase, k.Next = "prepare", "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。"+hint
 	}
