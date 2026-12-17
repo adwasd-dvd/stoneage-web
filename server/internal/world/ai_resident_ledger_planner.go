@@ -27,6 +27,7 @@ const (
 	ledgerPlanChanged
 	ledgerPlanBlocked
 	ledgerPlanReview
+	ledgerPlanForumRefresh // internal until rechecked at dispatch
 )
 
 func (events residentLedgerPlanEvents) label() string {
@@ -112,6 +113,7 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
 	training                   *residentTrainingReceipt
 	events                     residentLedgerPlanEvents
@@ -210,12 +212,20 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 
 	// The training ladder records no_spot only after its own wait threshold.
 	// Other blocks qualify after persisting for a minute. Repeated reports of
-	// the same gap in one episode do not produce another request.
+	// the same gap are deduplicated. A changed forum range after a stale
+	// reply gets one check at the normal planning interval.
 	for _, block := range l.Blocked {
 		if !block.blocked(now) || block.Reason != residentBlockNoSpot && now.Sub(block.Since) < time.Minute {
 			continue
 		}
 		key := residentLedgerPlanBlock{block.Since, block.Reason, block.NeedGold, block.NeedCount}
+		if refresh := block.forumRefresh; refresh != nil && !refresh.checked && !now.Before(p.next) && p.pending == nil && w.residentLedgerPlanReady(e, l) {
+			refresh.checked = true
+			if p.blocks[block.Key] == key && w.forumRefreshValid(e, &block, refresh) {
+				p.refresh = refresh
+				events |= ledgerPlanForumRefresh
+			}
+		}
 		if p.blocks[block.Key] != key {
 			if p.blocks == nil {
 				p.blocks = make(map[string]residentLedgerPlanBlock)
@@ -232,6 +242,33 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 	if events != 0 {
 		p.queue(events, now)
 	}
+}
+
+func (w *World) forumRefreshValid(e *entity, b *residentWorkBlock, refresh *forumPriceRefresh) bool {
+	if refresh == nil || b == nil || b.forumRefresh != refresh || !b.blocked(w.now()) || b.Reason != residentBlockItem {
+		return false
+	}
+	state := w.residentDecisionState(e)
+	best := w.residentLedgerPlanRanking(e, state)[0]
+	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+	fresh := w.ledgerSupplyQuote(e, b, safe)
+	return fresh.attempt != nil && fresh.attempt.key == refresh.key && fresh.warning.post == refresh.post && fresh.warning.failed == 0
+}
+
+// A concurrent ordinary event must survive a withdrawal. Keep the separate
+// bit until we actually get a model slot, even when earlier attempts waited.
+func (w *World) ledgerDispatchEvents(e *entity, l *residentWorkLedger) residentLedgerPlanEvents {
+	p := &l.planner
+	events := p.events &^ ledgerPlanForumRefresh
+	if p.events&ledgerPlanForumRefresh != 0 {
+		if p.refresh != nil && w.forumRefreshValid(e, l.block("script:"+p.refresh.key.Program), p.refresh) {
+			events |= ledgerPlanBlocked
+		} else {
+			p.events = events
+			p.refresh = nil
+		}
+	}
+	return events
 }
 
 func (w *World) residentLedgerPlanReady(e *entity, l *residentWorkLedger) bool {
@@ -412,9 +449,14 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	default:
 		return
 	}
+	events := w.ledgerDispatchEvents(e, l)
+	if events == 0 {
+		<-brain.decisions
+		return
+	}
 	stats := &w.aiActors.workLedgerStats.Model
 	pool := aiModelPoolShared
-	if p.events&ledgerPlanBlocked != 0 {
+	if events&ledgerPlanBlocked != 0 {
 		pool = aiModelPoolStall
 	}
 	if _, full := brain.modelBudgetFull(now, pool); full || !actor.takeModelCall(now) {
@@ -425,7 +467,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	}
 	brain.spendModelBudget(now, pool)
 	actor.planning = true
-	events := p.events
+	p.refresh = nil
 	p.events, p.next = 0, now.Add(residentLedgerPlanGap)
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)

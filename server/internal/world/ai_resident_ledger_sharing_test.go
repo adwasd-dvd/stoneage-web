@@ -638,6 +638,7 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 			if w.applyResidentLedgerSupply(b, l, disputed, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 || q.attempt.bank.supplyTries != 0 {
 				t.Fatal("changed forum minimum authorized an old order")
 			}
+			checkForumPriceRefresh(t, w, b, l, block, post, now)
 			before++
 			post.Experience.MinCost = q.fact.Gold
 			post.Experience.MaxCost--
@@ -806,5 +807,61 @@ func TestResidentSupplyFirstTrialFacts(t *testing.T) {
 	})
 	if !checked || w.Panics() != 0 {
 		t.Fatal("first trial incomplete")
+	}
+}
+
+// Replay the scheduler at the cooldown boundary with the original block
+// already observed. No quoted order may be executed by the observer.
+func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLedger, b *residentWorkBlock, post *ResidentBBSPost, now *time.Time) {
+	t.Helper()
+	saved, since, initial, failed, gold := l.planner, b.Since, *now, post.Failed, e.char.Gold
+	defer func() { l.planner = saved; b.Since = since; *now = initial; post.Failed = failed }()
+	if b.forumRefresh == nil {
+		t.Fatal("no refresh after disputed range widened")
+	}
+	b.Since = now.Add(-time.Minute)
+	l.planner = residentLedgerPlanState{next: now.Add(residentLedgerPlanGap)}
+	w.observeResidentLedgerPlanner(e, l, *now)
+	if l.planner.events&ledgerPlanBlocked == 0 {
+		t.Fatal("fixture missing first block")
+	}
+	l.planner.events = 0
+	w.observeResidentLedgerPlanner(e, l, *now)
+	if l.planner.events != 0 || b.forumRefresh.checked {
+		t.Fatal("refresh before cooldown")
+	}
+	*now = l.planner.next
+	// Exercise both the live report and a withdrawal before the retry.
+	if !w.experienceLearningEnabled() {
+		post.Failed = 2
+	}
+	w.observeResidentLedgerPlanner(e, l, *now)
+	if !b.forumRefresh.checked || (l.planner.events == ledgerPlanForumRefresh) != (post.Failed == 0) {
+		t.Fatalf("refresh events=%d failures=%d", l.planner.events, post.Failed)
+	}
+	if post.Failed == 0 {
+		if w.ledgerDispatchEvents(e, l) != ledgerPlanBlocked {
+			t.Fatal("fresh request lost")
+		}
+		post.Failed = 2
+		l.planner.events |= ledgerPlanReview
+		if w.ledgerDispatchEvents(e, l) != ledgerPlanReview || l.planner.events != ledgerPlanReview {
+			t.Fatal("withdrawal did not preserve ordinary event")
+		}
+		l.planner.events = ledgerPlanForumRefresh
+		l.planner.refresh = b.forumRefresh
+		prior := w.aiActors.workLedgerStats.Model.Calls
+		oldBrain := w.aiActors.brain
+		w.aiActors.brain = NewAIDialogue(ledgerPlannerTestModel{input: make(chan actorObservation, 1)}, 0, "", "").NewActorBrain()
+		w.stepResidentLedgerPlanner(e)
+		w.aiActors.brain = oldBrain
+		if l.planner.events != 0 || l.planner.pending != nil || w.aiActors.workLedgerStats.Model.Calls != prior {
+			t.Fatal("withdrawn request consumed model call")
+		}
+	}
+	l.planner.events = 0
+	w.observeResidentLedgerPlanner(e, l, *now)
+	if l.planner.events != 0 || e.char.Gold != gold || e.aiActor.resident.sharedAssist != nil {
+		t.Fatal("repeated refresh or dispatched a stale order")
 	}
 }

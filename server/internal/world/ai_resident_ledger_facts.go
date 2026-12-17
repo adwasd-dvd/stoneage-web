@@ -325,6 +325,26 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 	return facts, quotes
 }
 
+// One new observation per interrupted order. Keep only the evidence key,
+// never a callable order or a reference to the previous script run.
+type forumPriceRefresh struct {
+	key     residentSupplyExperienceKey
+	post    int
+	checked bool
+}
+
+func (old residentLedgerSupplyQuote) widerForumRange(current residentLedgerSupplyQuote) bool {
+	a, b := old.warning, current.warning
+	if a.post == 0 || a.post != b.post || a.failed != 0 || b.failed != 0 ||
+		old.attempt == nil || current.attempt == nil || old.run == nil || old.run != current.run ||
+		!old.at.Equal(current.at) || old.remedy.npc != current.remedy.npc || old.fact != current.fact ||
+		b.minCost > a.minCost || b.maxCost < a.maxCost || a == b {
+		return false
+	}
+	old.warning = b
+	return old.sameGuide(current)
+}
+
 func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offered residentLedgerSupplyQuote, best residentBid, state residentDecisionState) bool {
 	stats := &w.aiActors.workLedgerStats.Model
 	b := l.block(offered.fact.Work)
@@ -336,6 +356,9 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 	current := w.ledgerSupplyQuote(e, b, safe)
 	if !current.at.Equal(offered.at) || current.fact != offered.fact || !offered.sameGuide(current) || current.remedy.npc != offered.remedy.npc {
+		if b.forumRefresh == nil && offered.widerForumRange(current) {
+			b.forumRefresh = &forumPriceRefresh{key: current.attempt.key, post: current.warning.post}
+		}
 		stats.StaleAfterCallback.SupplyQuote++
 		stats.Stale++
 		return false
