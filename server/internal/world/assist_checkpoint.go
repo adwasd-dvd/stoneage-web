@@ -130,7 +130,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		}
 	case task.ore != nil:
 		entry, r := w.oreEntry(e, task.start.ID)
-		if r != *task.ore || r.budget != task.goldRemaining || entry.Reason != "" {
+		if r.fromKui || r != *task.ore || r.budget != task.goldRemaining || entry.Reason != "" {
 			return nil
 		}
 		step, stepTitle = int(r.stage), task.detail
@@ -473,7 +473,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		task, outcome = w.startAssistDestinationAt(e, cp.Assist.Command, nil, nil, mode)
 	} else if garunaTask(cp.Program) || garunaTask(cp.Assist.Command.ID) {
 		a, r := w.oreEntry(e, cp.Program)
-		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(r.stage) || cp.Assist.Command.GoldLimit != r.budget {
+		if r.fromKui || cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(r.stage) || cp.Assist.Command.GoldLimit != r.budget {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "矿石、送信方向或费用有变，请重新确认"})
 			return
