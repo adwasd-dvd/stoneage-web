@@ -554,11 +554,15 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("missing practice after Kel")
 	}
 	checkKelPracticeAdmission(t, end, arrived, mmSlot)
+	home := end.elderPos(arrived)
 	count := 0
 	for i := 0; i < 15000; i++ {
 		if arrived.fight != nil {
 			room := arrived.fight.room
 			if arrived.pets.Battle == mmSlot && profile.resident.intent.Goal == "pet" {
+				if arrived.floor != 10103 || room.practiceArea == nil || room.practiceArea.Index != 81 {
+					t.Fatal("outside Kel encounters")
+				}
 				count++
 			}
 			for turn := 0; turn < 80 && arrived.fight != nil; turn++ {
@@ -576,7 +580,8 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			break
 		}
 	}
-	if arrived.floor != 10103 || count == 0 || mm.Level != 25 || mm.LimitLevel != 25 || arrived.pets.Battle != 2 {
+	// Once training ends the resident can use the usual return to its recorded home.
+	if arrived.floor != home.Floor || arrived.x != home.X || arrived.y != home.Y || count == 0 || mm.Level != 25 || mm.LimitLevel != 25 || arrived.pets.Battle != 2 {
 		t.Fatal("resident cave", count, mm.Level, mm.HP, arrived.char.HP, arrived.floor, arrived.x, arrived.y, profile.goal, arrived.pets.Battle)
 	}
 	t.Log("trained", count)
@@ -595,7 +600,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	}
 	done := last.aiActors.profiles[aiCompanionProfiles]
 	e := last.placeAIActor(done, done.char.Floor, done.char.X, done.char.Y)
-	if q := e.pets.Pets[mmSlot]; e.floor != 10103 || q == nil || q.Level != 25 || q.LimitLevel != 25 || q.TempNo != transPetRebel || q.Owner != e.char.ID || e.pets.Battle != 2 || !last.hasItem(e, 19624) || !strings.Contains(last.residentMarefiaPlan(e), "5542") {
+	if q := e.pets.Pets[mmSlot]; e.floor != home.Floor || e.x != home.X || e.y != home.Y || q == nil || q.Level != 25 || q.LimitLevel != 25 || q.TempNo != transPetRebel || q.Owner != e.char.ID || e.pets.Battle != 2 || !last.hasItem(e, 19624) || !strings.Contains(last.residentMarefiaPlan(e), "5542") {
 		t.Fatal("lost resident 25/25")
 	}
 }
@@ -1246,6 +1251,19 @@ func checkKelPracticeAdmission(t *testing.T, w *World, e *entity, slot int) {
 		t.Fatal("stale bid")
 	}
 	e.pets.Pets[slot] = m
+	guard := &e.aiActor.resident.downGuard
+	old := guard.blocked
+	guard.blocked = map[int]time.Time{81: w.now().Add(time.Hour)}
+	if w.residentPetPracticeOffer(e) >= 0 {
+		t.Fatal("closed area")
+	}
+	guard.blocked = old
+	previous := e.eqRand
+	e.eqRand = 100
+	if w.residentPetPracticeOffer(e) >= 0 {
+		t.Fatal("disabled encounters")
+	}
+	e.eqRand = previous
 	hp := e.char.HP
 	e.char.HP = 1
 	if w.residentPetPracticeOffer(e) >= 0 {

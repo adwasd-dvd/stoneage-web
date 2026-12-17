@@ -26,11 +26,14 @@ func (w *World) kelPracticeReady(e *entity, slot int) bool {
 		return false
 	}
 	area := w.game.Battle.AreaAt(10103, kelPracticeAnchor.x, kelPracticeAnchor.y)
-	if area == nil || area.Index != 81 || w.residentRecentTrainingDanger(e, r.training.known[81]) {
+	if area == nil || area.Index != 81 || w.residentDownBlocked(e, area.Index) || w.residentRecentTrainingDanger(e, r.training.known[81]) {
 		return false
 	}
 	probe := *residentWithBattlePet(e, slot)
 	probe.floor, probe.x, probe.y = 10103, kelPracticeAnchor.x, kelPracticeAnchor.y
+	if w.encounterBlocked(&probe) || probe.eqRand >= 100 {
+		return false
+	}
 	// Sample actual groups with the trainee before switching. Reuse the
 	// native combat risk check without advancing the world's RNG.
 	if (r.practicePet != pet || e.pets.Battle != slot) && !w.residentCaptureTripReady(&probe, kelPracticeAnchor) {
