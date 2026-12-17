@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
@@ -15,10 +16,11 @@ import (
 // South Island collections 35 and 38 disagree on dropping the charm.
 // Keep it through the actual flight, pet exchange and reply on one character.
 func TestHaroGoaya(t *testing.T) {
-	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon"} {
+	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon", "resident-dragon"} {
 		t.Run(kind, func(t *testing.T) {
 			ai := strings.HasPrefix(kind, "resident")
-			marlon := kind == "resident-marlon"
+			dragon := kind == "resident-dragon"
+			marlon := dragon || kind == "resident-marlon"
 			fare := janFare * boolInt(!marlon)
 			afterJan := 50000 - fare
 			fooba := marlon || strings.HasSuffix(kind, "-fooba")
@@ -34,7 +36,7 @@ func TestHaroGoaya(t *testing.T) {
 				w, db, _ = setup(t)
 			}
 			g := w.game
-			spare := 2 * boolInt(fooba)
+			spare := 2*boolInt(fooba) + boolInt(dragon)
 			var chainActor *entity
 			var prize int // The actual random Jan award, carried through delivery and reload.
 			c := newChar(t, db, "south", 3100, 81, 70)
@@ -71,7 +73,7 @@ func TestHaroGoaya(t *testing.T) {
 					t.Error("wrong cedar settlement")
 				}
 				if fooba && prize != 0 {
-					if e.floor != 3305 || w.countItem(e, prize) != 1 || w.hasItem(e, 13071) || w.hasItem(e, 2449) || w.hasItem(e, 2446) || countItem(e, 2447) != 1 || countItem(e, 1264) != 1 {
+					if e.floor != 3305 || w.countItem(e, prize) != 1 || w.countItem(e, 13071) != boolInt(dragon) || w.hasItem(e, 2449) || w.hasItem(e, 2446) || countItem(e, 2447) != 1 || countItem(e, 1264) != 1 {
 						t.Errorf("father settlement %d %v", e.floor, residentScriptItemCounts(e))
 					}
 				} else if e.floor != 3000 || w.countItem(e, 13071) != spare {
@@ -95,8 +97,20 @@ func TestHaroGoaya(t *testing.T) {
 				}
 				freePets = e.pets.freeCount()
 				w.Rules.EncounterRate = 0
-				e.char.Level, e.char.Gold = 95, 50000
-				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+				if dragon {
+					// Train through the normal level-up allocation. The boosted
+					// 95-level fixture is below the resident dragon hunt threshold.
+					e.char.Gold = 50000
+					for e.char.Level < 125 {
+						if w.gainExp(e, g.Battle.NextLevelExp(e.char.Level)) != 1 {
+							t.Error("level")
+							return
+						}
+					}
+				} else {
+					e.char.Level, e.char.Gold = 95, 50000
+					e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+				}
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				tickets := []int{13069, 13064, 13066}
 				if cedar {
@@ -116,6 +130,24 @@ func TestHaroGoaya(t *testing.T) {
 						return
 					}
 					pet.Skills[0] = 626
+				}
+				if dragon {
+					tickets = append(tickets, dragonJajaFeather)
+					for _, id := range []int{1948, 1944, 1950} {
+						it := w.newItem(g.Items[id])
+
+						slot := data.EquipSlot(g.Items[id].Type)
+						if err := w.canEquip(e, it, slot); err != nil {
+							t.Error(err)
+							return
+						}
+						e.inv[slot] = it
+
+					}
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					for range 6 {
+						w.addItem(e.inv, w.newItem(g.Items[1507]))
+					}
 				}
 				for _, ticket := range tickets {
 					w.addItem(e.inv, w.newItem(g.Items[ticket]))
@@ -172,7 +204,7 @@ func TestHaroGoaya(t *testing.T) {
 					w.chooseResidentIntent(e)
 					b := residentSelectedBid(e.aiActor.resident.intent)
 					if b.Quest != "goaya" || !w.runResidentScoredAction(e, b) {
-						t.Error("no goaya selection")
+						t.Errorf("no goaya selection %s %s %s", b.Goal, b.Quest, b.Reason)
 						return
 					}
 					for range 3200 {
@@ -205,7 +237,11 @@ func TestHaroGoaya(t *testing.T) {
 							t.Error("missing main pet")
 							return
 						}
-						for pet.Level < 90 {
+						level := 90
+						if dragon {
+							level = 125
+						}
+						for pet.Level < level {
 							if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
 								t.Error("pet level")
 								return
@@ -254,8 +290,9 @@ func TestHaroGoaya(t *testing.T) {
 						return
 					}
 					e.inv[slot] = nil
-					if w.cedarAfterJan(e) {
-						t.Error("valued wood without onward ticket")
+					// The dragon itinerary has a second Jaja ticket for the trip home.
+					if w.cedarAfterJan(e) != dragon {
+						t.Error("wrong spare ticket")
 					}
 					e.inv[slot] = ticket
 					e.setEventNow(56)
@@ -317,7 +354,7 @@ func TestHaroGoaya(t *testing.T) {
 				} else {
 					permitClock = advancePermit(t, w, e, permitClock)
 				}
-				if e.floor != 3000 || !e.eventDone(18) || !e.eventDone(19) || w.countItem(e, 2478) != 1 || w.countItem(e, 13071) != spare || w.hasItem(e, 13063) || !w.hasItem(e, 2484) {
+				if e.floor != 3000 || !e.eventDone(18) || !e.eventDone(19) || w.countItem(e, 2478) != 1 || w.countItem(e, 13071) != spare || w.countItem(e, 13063) != boolInt(dragon) || !w.hasItem(e, 2484) {
 					t.Errorf("permit at %d %v", e.floor, residentScriptItemCounts(e))
 					return
 				}
@@ -418,7 +455,11 @@ func TestHaroGoaya(t *testing.T) {
 				if saved.char.ID != actor.char.ID {
 					t.Fatal("changed resident")
 				}
-				checkSouthMarlon(t, last, last.placeAIActor(saved, saved.char.Floor, saved.char.X, saved.char.Y), prize, freePets-1, afterJan+20000)
+				traveller := last.placeAIActor(saved, saved.char.Floor, saved.char.X, saved.char.Y)
+				checkSouthMarlon(t, last, traveller, prize, freePets-1, afterJan+20000)
+				if dragon && !t.Failed() {
+					continueSouthDragon(t, last, traveller, db, prize, freePets-1, afterJan+20000)
+				}
 			}
 		})
 	}
@@ -491,6 +532,14 @@ func continueSouthFooba(t *testing.T, w *World, e *entity, id int, now time.Time
 
 func checkSouthMarlon(t *testing.T, w *World, e *entity, prize, freePets, gold int) {
 	t.Helper()
+	if e.floor != 3400 {
+		t.Errorf("expected Marlon return, floor %d", e.floor)
+	}
+	checkSouthRewards(t, w, e, prize, freePets, gold)
+}
+
+func checkSouthRewards(t *testing.T, w *World, e *entity, prize, freePets, gold int) {
+	t.Helper()
 	for _, id := range []int{2414, 1206, 2427, 2489, prize, 2481, 2484, 2447, 1264} {
 		if countItem(e, id) != 1 {
 			t.Errorf("changed earlier reward %d", id)
@@ -500,7 +549,92 @@ func checkSouthMarlon(t *testing.T, w *World, e *entity, prize, freePets, gold i
 	for id := 2451; id <= 2454; id++ {
 		grapes += w.countItem(e, id)
 	}
-	if grapes != 1 || e.floor != 3400 || e.char.Gold != gold || e.pets.freeCount() != freePets || len(e.pets.Pool) != 0 || w.hasItem(e, 13046) || w.hasItem(e, 13066) || w.hasItem(e, 2455) || w.hasItem(e, 2456) {
+	if grapes != 1 || e.char.Gold != gold || e.pets.freeCount() != freePets || len(e.pets.Pool) != 0 || w.hasItem(e, 13046) || w.hasItem(e, 13066) || w.hasItem(e, 2455) || w.hasItem(e, 2456) {
 		t.Errorf("Marlon settlement floor=%d gold=%d free=%d grapes=%d items=%v", e.floor, e.char.Gold, e.pets.freeCount(), grapes, residentScriptItemCounts(e))
+	}
+}
+
+func continueSouthDragon(t *testing.T, w *World, e *entity, db store.Store, prize, free, gold int) {
+	t.Helper()
+	if w.countItem(e, dragonUliFeather) != 1 || w.countItem(e, dragonJajaFeather) != 1 {
+		t.Fatal("missing final flights")
+	}
+	for _, id := range dragonInputs {
+		if w.hasItem(e, id) {
+			t.Fatalf("unexpected dragon input %d", id)
+		}
+	}
+	gemLibrary(t, w)
+	w.EnableAIResidentExpeditions()
+	w.maintainAIActorMount(e)
+	w.improveResidentBattlePet(e)
+	w.chooseResidentIntent(e)
+	bid := residentSelectedBid(e.aiActor.resident.intent)
+	d := dragonChoice(bid.Quest)
+	if d == nil || !w.runResidentScoredAction(e, bid) {
+		a, v := w.residentDragon(e)
+		t.Fatalf("bid %s/%s offer %s %f equipped=%v meds=%d items=%v", bid.Goal, bid.Quest, a.Reason, v, w.residentHuntEquipped(e), w.gemDoses(e), residentScriptItemCounts(e))
+	}
+	runGemTest(t, w, e, 3300)
+	if t.Failed() {
+		return
+	}
+	runGemTest(t, w, e, 20807)
+	if t.Failed() {
+		return
+	}
+	for _, id := range dragonInputs {
+		if w.countItem(e, id) != 1 {
+			t.Fatalf("missing dragon input %d", id)
+		}
+	}
+	runGemTest(t, w, e, 0)
+	dragonSettlement(t, w, e, d, gold)
+	if e.floor != 20807 || w.hasItem(e, dragonUliFeather) || w.countItem(e, dragonJajaFeather) != 1 {
+		t.Fatal("unexpected dragon handoff")
+	}
+	w.saveAIActor(e)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("dragon flush")
+	}
+	for _, home := range []bool{false, true} {
+		next := New(w.game, db, slog.Default(), 1)
+		defer close(next.saves)
+		defer next.Flush(8 * time.Second)
+		gemLibrary(t, next)
+		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		next.EnableAIResidentExpeditions()
+		p := next.aiActors.profiles[aiCompanionProfiles]
+		if p.char.ID != e.char.ID {
+			t.Fatal("different dragon resident")
+		}
+		next.startAIResident(p)
+		actor := p.entity
+		if actor == nil {
+			t.Fatal("missing dragon resident")
+		}
+		checkSouthRewards(t, next, actor, prize, free, gold)
+		dragonSettlement(t, next, actor, d, gold)
+		if !home {
+			if actor.floor != 20807 || next.countItem(actor, dragonJajaFeather) != 1 || next.hasItem(actor, dragonUliFeather) {
+				t.Fatal("missing reward stop")
+			}
+			next.chooseResidentIntent(actor)
+			bid := residentSelectedBid(p.resident.intent)
+			if bid.Quest != dragonReturnID || !next.runResidentScoredAction(actor, bid) {
+				t.Fatalf("unexpected return %s %s", bid.Goal, bid.Quest)
+			}
+			runGemTest(t, next, actor, 0)
+			next.saveAIActor(actor)
+			if !next.Flush(8 * time.Second) {
+				t.Fatal("return flush")
+			}
+		}
+		if actor.floor != 3000 || actor.x != 94 || actor.y != 97 || next.hasItem(actor, dragonJajaFeather) || next.hasItem(actor, dragonUliFeather) {
+			t.Fatal("wrong return")
+		}
+
 	}
 }
