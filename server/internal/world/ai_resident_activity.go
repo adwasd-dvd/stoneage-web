@@ -966,7 +966,7 @@ func (w *World) residentSpareRiteSupply(e *entity) int {
 	seen := make(map[int]bool)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		item := e.inv[i]
-		if item == nil || item.QuestReward || item.Merged || item.count() != 1 {
+		if item == nil || item.QuestReward || item.Merged || item.count() != 1 || w.riteMaterialReserved(e, i) {
 			continue
 		}
 		switch item.ID {
@@ -997,7 +997,7 @@ func (w *World) makeAdultRiteBagSpace(e *entity, step activities.Step) bool {
 		if item == nil || item.QuestReward {
 			continue
 		}
-		if item.ID == 1572 && item.count() == 1 {
+		if item.ID == 1572 && item.count() == 1 && !w.riteMaterialReserved(e, i) {
 			herb = i
 		}
 		if residentMeat(w.itemDef(item)) {

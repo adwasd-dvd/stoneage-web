@@ -134,7 +134,7 @@ func (w *World) residentProgramItems() *residentItemKeep {
 // throws away.
 func (w *World) residentJunk(e *entity, slot int) *data.ItemDef {
 	item := e.inv[slot]
-	if item == nil || item.QuestReward || item.Merged || reservedZooItem(e, item.ID) || item.ID == 2603 || antelopeReserved(e, item.ID) || mengReserved(e, item.ID) || mineReserved(item.ID) || cedarReserved(item.ID) || dragonReserved(item.ID) || gemReserved(item.ID) || compassGem(item.ID) || sadonReserved(e, item.ID) || rexReserved(item.ID) || garunaReserved(e, item) {
+	if item == nil || item.QuestReward || item.Merged || personalMaterial(item.ID) && w.residentLedgerMode() == residentLedgerOn || reservedZooItem(e, item.ID) || item.ID == 2603 || antelopeReserved(e, item.ID) || mengReserved(e, item.ID) || mineReserved(item.ID) || cedarReserved(item.ID) || dragonReserved(item.ID) || gemReserved(item.ID) || compassGem(item.ID) || sadonReserved(e, item.ID) || rexReserved(item.ID) || garunaReserved(e, item) {
 		return nil
 	}
 	def := w.itemDef(item)
@@ -200,6 +200,9 @@ func (w *World) residentJunkOffer(e *entity, floor int, nearby bool) residentSho
 	room := maxGold(e.char.Trans) - 1 - e.char.Gold
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		def := w.residentJunk(e, slot)
+		if def == nil && w.spareGatheringMaterial(e, slot) {
+			def = w.itemDef(e.inv[slot])
+		}
 		if def == nil {
 			continue
 		}
@@ -290,8 +293,7 @@ func (w *World) dropResidentItems(e *entity, slots []int) []string {
 func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 	type pile struct{ slot, value int }
 	var piles []pile
-	// Exchange sets must keep their last copy even if the corresponding
-	// script is absent from the currently loaded library.
+	// Exchange drops have a personal reserve even with no catalog loaded.
 	for _, slot := range w.surplusExchangeSlots(e) {
 		piles = append(piles, pile{slot, 0})
 	}
@@ -300,6 +302,13 @@ func (w *World) residentFieldJunk(e *entity, unsold bool) []int {
 			continue
 		}
 		def := w.residentJunk(e, slot)
+		if def == nil && w.spareGatheringMaterial(e, slot) {
+			d := w.itemDef(e.inv[slot])
+			if w.canReplaceMaterial(e, d.ID) && d.Cost < residentFieldKeepValue && w.residentHomeJunkPrice(e, d) == 0 && !d.BlocksWalk && len(piles) < residentFieldJunkFree-w.freeBagSlots(e) {
+				piles = append(piles, pile{slot, 0})
+			}
+			continue
+		}
 		if def == nil || def.Cost >= residentFieldKeepValue || (unsold && def.BlocksWalk && !def.VanishDrop) {
 			continue
 		}
