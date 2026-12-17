@@ -139,6 +139,7 @@ func TestResidentHeroGuide(t *testing.T) {
 				observer.take()
 				if near {
 					player.nextResidentReply = time.Time{}
+					player.chatAt = w.now().Add(-time.Minute) // Separate questions beyond the chat burst window.
 					w.chatLocked(player.id, "near", q, colorWhite, 10)
 				} else {
 					w.aiActorTell(player, resident, q, colorWhite)
