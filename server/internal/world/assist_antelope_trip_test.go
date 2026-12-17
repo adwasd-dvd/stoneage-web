@@ -266,7 +266,9 @@ func antelopeResidentFlights(t *testing.T, mixed bool, action string) {
 			if action == "readmit" {
 				p.suspended = false
 				w.startAIResident(p)
-				p.resident.intent = residentIntent{}
+				if w.now().Before(p.resident.nextIntent) || w.now().Before(p.resident.intent.Until) {
+					t.Fatal("old selection still live")
+				}
 				if p.entity == nil || !antelopeStart(t, w, p.entity) || p.entity.char.Gold != paidGold || w.countItem(p.entity, 13065) != 1 {
 					t.Fatal("same profile failed to resume with original ticket")
 				}

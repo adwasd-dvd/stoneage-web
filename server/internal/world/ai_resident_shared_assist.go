@@ -401,6 +401,9 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		if r.lastScript == run.id {
 			r.lastScriptUntil = time.Time{}
 		}
+		if residentSelectedBid(r.intent).Quest == run.id {
+			r.intent.Until, r.nextIntent = w.now(), w.now()
+		}
 		w.recordAIProfile(p, "辅助暂停", run.title+" · 等待居民名额")
 		return
 	}
