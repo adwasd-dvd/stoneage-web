@@ -1055,10 +1055,14 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 				e.stepTokens = max(1, e.stepTokens)
 			}
 			script := p.resident.script
-			if script == nil || !script.mountChosen {
+			// A paused pet journey must validate its saved pair before the
+			// generic mount and battle selectors replace either traveller.
+			cp := p.resident.scriptCheckpoint
+			pendingPair := script == nil && cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" && residentRebirthCavePlan(cp.Resident.ActivityID)
+			if !pendingPair && (script == nil || !script.mountChosen) {
 				w.maintainAIActorMount(e)
 			}
-			if roster.adaptiveTraining && (script == nil || !script.battleChosen) {
+			if !pendingPair && roster.adaptiveTraining && (script == nil || !script.battleChosen) {
 				w.improveResidentBattlePet(e)
 			}
 			w.stepAIResident(e)

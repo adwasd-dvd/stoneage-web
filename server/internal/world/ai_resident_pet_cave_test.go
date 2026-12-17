@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -63,12 +64,6 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 		if w.canReachPetCaveEntrance(&east) || strings.Contains(w.petCaveAdvice(&east), "经西侧两道守卫") {
 			t.Error("claimed disconnected east field")
 		}
-		if start.floor == fishingVillage {
-			a, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
-			s, ok := w.residentActivityStep(e, a)
-			_, blocked := w.residentActivityStartCheck(e, a, s)
-			t.Log("departure", ok, s.Blocked, s.Target, blocked, w.residentQuestOpportunity(e, a, s, w.residentDecisionState(e)))
-		}
 		if w.pursueResidentActivity(e, "dark-cave-entry") {
 			t.Error("unbound walk")
 		}
@@ -112,6 +107,7 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 					grace = true
 				}
 				if gap == time.Second && !resumed && e.floor == 32006 && r.cavePets != nil {
+					t.Log("before pause", e.pets.Battle, e.pets.Ride, e.pets.Pets[0] != nil)
 					w.removeAIActor(p)
 					raw, err := json.Marshal(p.resident.scriptCheckpoint)
 					var cp scriptCheckpoint
@@ -161,6 +157,10 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 					e.pets.Pets[1] = m
 					changed = true
 				}
+			}
+			if p.resident.script == nil && w.aiActors.scriptResume.Dropped > 0 {
+				t.Errorf("dropped checkpoint at %d battle=%d ride=%d", e.floor, e.pets.Battle, e.pets.Ride)
+				return
 			}
 			if activity != prev {
 				t.Log(i, "script", activity, e.floor, e.x, e.y, p.goal)
@@ -245,6 +245,35 @@ func testPlayerPetCave(t *testing.T, start petCaveStart) {
 			e := w.players[id]
 			plan, ok := playerAssistPlan(key)
 			k := w.questKnowledgeFor(e, key)
+			if start.floor == fishingVillage && leg.id == "dark-cave-entry" {
+				var entry proto.AssistScript
+				w.describeAssistQuestStep(e, plan, &entry)
+				if !strings.Contains(entry.Ticket, "1 张") {
+					t.Error("no fare", entry.Ticket)
+				}
+				slot, ticket := w.playerHeldFeather(e, 5000)
+				if ticket == nil {
+					t.Error("missing ticket")
+					return
+				}
+				e.inv[slot] = nil
+				if st, ok := w.playerActivityStep(e, plan); !ok || st.Lack == nil || st.Blocked == "" {
+					t.Error("missing ticket not explained")
+				}
+				e.inv[slot] = ticket
+				for _, item := range []int{2609, 2704, fishingFreight.cargo} {
+					e.inv[data.ItemSlots-1] = &Item{ID: item}
+					if st, ok := w.playerActivityStep(e, plan); !ok || st.Blocked == "" || st.Lack != nil {
+						t.Error("unsafe flight", item)
+					}
+				}
+				e.inv[data.ItemSlots-1] = nil
+				e.party = &party{slots: [partyMax]*entity{e}}
+				if st, ok := w.playerActivityStep(e, plan); !ok || st.Blocked == "" {
+					t.Error("party flight")
+				}
+				e.party = nil
+			}
 			if !ok || k == nil || !strings.Contains(k.Next, plan.Title) || w.playerAssistRebirthEntry(e).Reason == "" {
 				t.Errorf("wrong guide %s %+v", key, k)
 			}
@@ -252,7 +281,30 @@ func testPlayerPetCave(t *testing.T, start petCaveStart) {
 		if t.Failed() {
 			return
 		}
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmTicket: start.floor == fishingVillage && leg.id == "dark-cave-entry"})
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start"})
+		if start.floor == fishingVillage && leg.id == "dark-cave-entry" {
+			var prompt string
+			w.Do(func() {
+				e := w.players[id]
+				w.tickPlayerAssistTasks()
+				if e.floor != fishingVillage || !w.hasItem(e, 13065) || e.assistTask == nil || e.assistTask.state != "paused" || e.assistTask.ticketPrompt == "" {
+					t.Error("unconfirmed flight")
+					return
+				}
+				prompt = e.assistTask.ticketPrompt
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "resume", ConfirmTicket: true, RouteHash: "stale"})
+			w.Do(func() {
+				e := w.players[id]
+				if e.floor != fishingVillage || !w.hasItem(e, 13065) || e.assistTask == nil || e.assistTask.state != "paused" {
+					t.Error("stale consent")
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "resume", ConfirmTicket: true, RouteHash: prompt})
+		}
 		w.Do(func() {
 			e := w.players[id]
 			now, clock := w.now(), w.now

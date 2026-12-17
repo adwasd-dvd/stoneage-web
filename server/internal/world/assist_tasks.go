@@ -951,7 +951,7 @@ func (task *playerAssistTask) rejectStart(e *entity, reason assistTaskReason, de
 }
 
 func (task *playerAssistTask) requiresTicketPrompt() bool {
-	return task.capture != nil || deliveryPlan(task.plan.ID) || task.travelTicketTo != 0
+	return task.capture != nil || task.plan.ID == "dark-cave-entry" || deliveryPlan(task.plan.ID) || task.travelTicketTo != 0
 }
 
 func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason string) {
@@ -1451,7 +1451,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		// Approving the first flight does not authorize the next destination.
-		if task.requiresTicketPrompt() || task.plan.ID == "dark-cave-entry" {
+		if task.requiresTicketPrompt() {
 			task.confirmTravelTicket = false
 		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)
