@@ -72,7 +72,7 @@ func (w *World) sotApproachBlock(e *entity, resume bool) string {
 	return ""
 }
 
-func (w *World) residentNorthSignup(e *entity) (proto.AssistScript, float64) {
+func (w *World) residentNorthSignup(e *entity, b int) (proto.AssistScript, float64) {
 	r := e.aiActor.resident
 	if r.lastScript != abuToMarina || !w.now().Before(r.lastScriptUntil) || r.defeats != 0 || !w.northAbuStage(e) || !e.eventDone(2) || !w.hasItem(e, 2415) {
 		return proto.AssistScript{}, 0
@@ -80,7 +80,7 @@ func (w *World) residentNorthSignup(e *entity) (proto.AssistScript, float64) {
 	if _, next := jotProgress(e); next != 0 || w.residentTripCommitment(e) != "" || w.sotApproachBlock(e, false) != "" || !w.residentSOTDeparture(e) {
 		return proto.AssistScript{}, 0
 	}
-	if w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotApproachQuest}) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotDSignup}) {
+	if w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotApproachQuest}) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: [...]string{sotCSignup, sotDSignup}[b]}) {
 		return proto.AssistScript{}, 0
 	}
 	return proto.AssistScript{ID: sotApproachQuest, Title: sotApproachTitle}, 5.5

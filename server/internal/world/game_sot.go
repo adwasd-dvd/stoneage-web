@@ -1,5 +1,6 @@
 package world
 
+const sotCLastFareHint = "萨村羽毛还可用于最后领奖，若只剩一张，可从第八站步行到第九站，过桥可能需挑战愿藏。"
 const sotBranchHint = "已完成龙之巢穴三龙任务走 C 线，未完成走 D 线。D 线领奖不会自动转到 C 线。"
 
 // IslandStopFact exposes public locations, not the player's quest flags.

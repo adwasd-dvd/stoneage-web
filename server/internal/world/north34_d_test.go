@@ -9,20 +9,26 @@ import (
 	"sa/server/internal/proto"
 )
 
-func northDPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload func()) {
+func northIslandPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload func()) {
 	t.Helper()
 	var gold int
+	c := false
 	var pool string
 	exChar(w, id, func(e *entity) {
 		gold, pool = e.char.Gold, e.char.Pool
+		c = e.eventDone(17)
 		if !strings.Contains(w.sotEntry(e).Reason, sotApproachTitle) {
 			t.Error("no signup hint", w.sotEntry(e).Reason)
 		}
 	})
-	buyNorthFare(t, w, cl, id, sotShop(12, 2000), 3)
+	cost := 0
+	if !c {
+		buyNorthFare(t, w, cl, id, sotShop(12, 2000), 3)
+		cost = 6000
+	}
 	exChar(w, id, func(e *entity) {
 		south35Walk(w, e, aiWaypoint{x: 65, y: 58})
-		if !walkAbu(t, w, e, sotApproach) || e.floor != 1000 || e.x != 33 || e.y != 57 || w.hasItem(e, 2575) || e.char.Gold != gold-6000 {
+		if !walkAbu(t, w, e, sotApproach) || e.floor != 1000 || e.x != 33 || e.y != 57 || w.hasItem(e, 2575) || e.char.Gold != gold-cost {
 			t.Error("free walk", e.floor, e.x, e.y)
 		}
 	})
@@ -30,25 +36,37 @@ func northDPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload func())
 		return
 	}
 	reload()
-	buyNorthFare(t, w, cl, id, sotShop(1, 1000), 3)
-	reload()
+	if !c {
+		buyNorthFare(t, w, cl, id, sotShop(1, 1000), 3)
+		cost += 6000
+		reload()
+	}
 	var prize sotPrize
 	exChar(w, id, func(e *entity) {
-		if e.char.Gold != gold-12000 || e.floor != 1000 || e.char.Pool != pool {
+		if e.char.Gold != gold-cost || e.floor != 1000 || e.char.Pool != pool {
 			t.Error("prep", e.floor, e.char.Gold)
 			return
 		}
 		south35Walk(w, e, aiWaypoint{x: 33, y: 57})
-		prize = playD(t, w, e, true)
+		if c {
+			prize = playC(t, w, e)
+			cost += 2000
+		} else {
+			prize = playD(t, w, e, true)
+		}
 	})
 	if t.Failed() || w.Panics() != 0 || prize.enemy == 0 {
-		t.Fatal("D trip")
+		t.Fatal("island trip")
 	}
 	reload()
 	exChar(w, id, func(e *entity) {
-		checkDPrize(t, w, e, prize)
-		if e.char.Gold != gold-12000 || e.char.Pool != pool || !w.hasItem(e, 2448) || !w.hasItem(e, 2415) || !w.hasItem(e, abuWater) || w.hasItem(e, 13061) || w.hasItem(e, 13062) {
-			t.Error("D rewards", e.char.Gold, residentScriptItemCounts(e))
+		if c {
+			checkNorthCPrize(t, w, e, prize)
+		} else {
+			checkDPrize(t, w, e, prize)
+		}
+		if e.char.Gold != gold-cost || e.char.Pool != pool || !w.hasItem(e, 2448) || !w.hasItem(e, 2415) || !w.hasItem(e, abuWater) || w.hasItem(e, 13061) || w.hasItem(e, 13062) {
+			t.Error("island rewards", e.char.Gold, residentScriptItemCounts(e))
 		}
 	})
 }

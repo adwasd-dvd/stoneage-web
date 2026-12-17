@@ -21,6 +21,11 @@ func TestSOTTrained(t *testing.T) {
 		t.Run(strconv.Itoa(b), func(t *testing.T) { checkSOTSignupTrip(t, b, []string{"trained"}) })
 	}
 }
+func TestNorthCResident(t *testing.T) {
+	for _, home := range []int{2006, 7407, 7119, 7203, 7305} {
+		t.Run(strconv.Itoa(home), func(t *testing.T) { checkSOTSignupTripAt(t, 0, []string{"north", "northHeld"}, home) })
+	}
+}
 func TestNorthDResident(t *testing.T) { checkSOTSignupTrip(t, 1, []string{"north"}) }
 func TestSOTDRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 1, []string{"flight", "walk", "shop", "wild", "growth"})
@@ -29,6 +34,10 @@ func TestSOTCRegistration(t *testing.T) {
 	checkSOTSignupTrip(t, 0, []string{"flight", "walk", "wild", "growth", "reload", "katan", "sa"})
 }
 func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
+	t.Helper()
+	checkSOTSignupTripAt(t, branch, modes, 0)
+}
+func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 	t.Helper()
 	prizeID := [...]string{sotPrefix + "C-13", sotPrefix + "D-13"}[branch]
 
@@ -97,7 +106,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			e.char.Gold = 50000
 			e.setEventDone(4)
 			items := []int{13061, 13041, 13042}
-			if mode == "north" {
+			if mode == "north" || mode == "northHeld" {
 				items = []int{13041, 13042, 2448, 2474, 2415, abuWater}
 				for _, n := range []int{2, 5, 9, 13, 38} {
 					e.setEventDone(n)
@@ -107,7 +116,36 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			} else if mode != "walk" {
 				items = append(items, 13070, 13070, 13072, 13062)
 			}
-			if branch == 0 {
+			dragonItem := 0
+			if branch == 0 && (mode == "north" || mode == "northHeld") {
+				e.char.Hometown, e.char.Elder, e.char.SavePoints = 1, -1, 3
+				if home != 2006 {
+					for i, h := range g.Elders {
+						if h.Floor == home {
+							e.char.Elder = i
+							break
+						}
+					}
+				}
+				if w.elderPos(e).Floor != home {
+					t.Fatal("home", w.elderPos(e))
+				}
+				northDragonHandIn(t, w, e)
+				if t.Failed() {
+					return
+				}
+				for _, d := range dragonRewards {
+					if w.hasItem(e, d.item) {
+						dragonItem = d.item
+					}
+				}
+				if dragonItem == 0 {
+					t.Fatal("no dragon reward")
+				}
+				if mode == "northHeld" {
+					items = append(items, 13061)
+				}
+			} else if branch == 0 {
 				e.setEventDone(17)
 				items = []int{13061, 13041, 13042}
 				if mode == "flight" || mode == "reload" || mode == "trained" {
@@ -138,7 +176,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 			} else if mode == "flight" && branch == 0 {
 				checkSOTCRegistration(t, w, e)
 			}
-			if mode == "north" {
+			if mode == "north" || mode == "northHeld" {
 				w.placeOnFloor(e, 10007, 37, 24, 0)
 				r.abuVisit = abuPurchased
 				if !walkAbu(t, w, e, abuToMarina) {
@@ -146,7 +184,16 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 				}
 				now = w.now()
 				w.now = func() time.Time { return now }
-				checkNorthSignupGuards(t, w, e)
+				if branch == 1 {
+					checkNorthSignupGuards(t, w, e)
+				} else if mode == "north" {
+					gold := e.char.Gold
+					e.char.Gold = w.residentProtectedGold(e) + 1999
+					if a, v := w.residentSOT(e); a.ID == sotApproachQuest || v > 0 {
+						t.Fatal("insufficient reserve", a.ID, v)
+					}
+					e.char.Gold = gold
+				}
 				if a, v := w.residentSOT(e); v <= 0 || a.ID != sotApproachQuest {
 					t.Fatal("no signup trip", a.ID, v)
 				}
@@ -234,6 +281,12 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 								t.Fatal("missed ninth detour checkpoint")
 							}
 							want, hotel, katan := 50000, 0, 0
+							if mode == "north" {
+								want -= 2000
+							}
+							if dragonItem != 0 && (!approached || !nw.hasItem(p.entity, dragonItem) || !nw.hasItem(p.entity, 2448) || !nw.hasItem(p.entity, 2415)) {
+								t.Fatal("C lost reward")
+							}
 							switch mode {
 							case "flight", "trained", "reload":
 								want, hotel = 48000-abuSpend, 1
@@ -246,7 +299,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 						} else if mode == "shop" && p.entity.char.Gold != 40000 || mode == "flight" && p.entity.char.Gold != 40000 || mode == "walk" && p.entity.char.Gold != 42000 {
 							t.Fatalf("unexpected remaining gold %d", p.entity.char.Gold)
 						}
-						if mode == "north" && (!approached || p.entity.char.Gold != 40000 || !w.hasItem(p.entity, 2448) || !w.hasItem(p.entity, 2415)) {
+						if branch == 1 && mode == "north" && (!approached || p.entity.char.Gold != 40000 || !w.hasItem(p.entity, 2448) || !w.hasItem(p.entity, 2415)) {
 							t.Fatal("north award", p.entity.char.Gold)
 						}
 						t.Logf("wild=%d", wild)

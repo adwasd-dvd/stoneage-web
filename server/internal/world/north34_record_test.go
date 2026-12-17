@@ -11,9 +11,10 @@ import (
 
 // Manuscript 34 returns to the record point after mining. At the fishing
 // village the shop exit leads straight to the start of the Meng route.
-func TestNorth34Record(t *testing.T)     { north34Record(t, false) }
-func TestNorth34MailPlayer(t *testing.T) { north34Record(t, true) }
-func north34Record(t *testing.T, mail bool) {
+func TestNorth34Record(t *testing.T)     { north34Record(t, false, false) }
+func TestNorth34MailPlayer(t *testing.T) { north34Record(t, true, false) }
+func TestNorth34CPlayer(t *testing.T)    { north34Record(t, true, true) }
+func north34Record(t *testing.T, mail, dragon bool) {
 	for _, at := range []struct{ home, floor, x, y, dir, nx, ny int }{
 		{2006, 2009, 16, 34, 5, 17, 34},
 		{7407, 7407, 16, 6, 3, 16, 4},
@@ -50,6 +51,10 @@ func north34Record(t *testing.T, mail bool) {
 			exChar(w, id, func(e *entity) {
 				equipGemTraveller(t, w, e)
 				removeAntelopeFeather(e)
+				if dragon {
+					northDragonHandIn(t, w, e)
+					w.placeOnFloor(e, at.floor, at.x, at.y, at.dir)
+				}
 				e.dir = at.dir
 				if at.home != 2006 {
 					for k, h := range g.Elders {
@@ -76,6 +81,10 @@ func north34Record(t *testing.T, mail bool) {
 					}
 				}
 			})
+			if dragon {
+				reload()
+				cl.take()
+			}
 			if clerk == 0 {
 				t.Fatal("counter")
 			}
