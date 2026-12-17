@@ -565,7 +565,7 @@ func withSharedFlightGuide(t *testing.T, destination int, history bool, check fu
 
 func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 	const destination = 5000
-	checked := false
+	var checkout *playerAssistTask
 	withSharedFlightGuide(t, destination, true, func(w *World, _, b *entity, now *time.Time, program *activities.Script) {
 		post := w.aiActors.bbs.posts[0]
 		if len(w.experienceScripts) != 1 || post.Succeeded != 1 || post.Experience.Reliable {
@@ -576,7 +576,8 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 			// forum guide stays applicable throughout the purchase.
 			lesson.spec.X++
 			runResidentLedgerFlightPlan(t, w, b, now, program, destination, true, false, "", func(run *residentScriptRun) {
-				line := b.aiActor.resident.sharedAssist.task.care.supply.lines[0]
+				checkout = b.aiActor.resident.sharedAssist.task
+				line := checkout.care.supply.lines[0]
 				order := line.ledgerOrder
 				if order == nil || order.run != run || order.originFloor != b.floor || !w.validLedgerCheckout(b, line) {
 					t.Fatal("expected a payable local order bound to the interruption")
@@ -586,7 +587,6 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 				if w.featherHistoryFor(b, line).FeatherPriceConflict == "" {
 					t.Fatal("missing first local fare conflict")
 				}
-				checked = true
 			}, func(q residentLedgerSupplyQuote) {
 				if q.attempt == nil || q.attempt.source != "shared" || q.fact.PriorStep == "" || q.fact.featherHistory != (featherHistory{}) {
 					t.Fatal("expected shared advice without local flight evidence")
@@ -594,14 +594,20 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 			})
 		}
 		stats := w.aiActors.workLedgerStats
+		if stats.Model.SupplyFailed != 1 {
+			t.Errorf("expected one failed supply, got %d", stats.Model.SupplyFailed)
+		}
 		if stats.Model.Dispatched != 1 || stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 ||
 			stats.Resumed != 0 || stats.Model.FlightsPaid != 0 || stats.Model.FlightsAdvanced != 0 ||
 			post.Succeeded != 1 || post.Experience.Reliable {
 			t.Error("expected a single dispatch without payment, progress or guide confirmation")
 		}
 	})
-	if !checked {
+	if checkout == nil {
 		t.Fatal("checkout not reached")
+	}
+	if checkout.state != "stopped" || checkout.detail != "原步骤或补给条件已变化，停止购买" {
+		t.Errorf("unexpected checkout result: state=%q detail=%q", checkout.state, checkout.detail)
 	}
 }
 
