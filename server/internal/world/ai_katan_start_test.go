@@ -425,11 +425,12 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 	}
 	var first, caught *Pet
 	shellStep, mengStep := -1, -1
+	townStep, poolSize := -1, len(e.pets.Pool)
 	steps := 600
 	var meng *residentSharedAssist
 	deepStep, releaseStep := -1, -1
 	if noGift {
-		steps = 6000
+		steps = 10000
 	}
 	for step := 0; step < steps; step++ {
 		now = now.Add(time.Second)
@@ -525,6 +526,17 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 		if caught == nil {
 			continue
 		}
+		// Distinguish a trip back to town from returning to either hunt
+		// start. Check the pool too, so a full bag alone cannot mask storage.
+		if noGift {
+			if len(e.pets.Pool) != poolSize {
+				t.Fatalf("pool changed at step=%d floor=%d size=%d", step, e.floor, len(e.pets.Pool))
+			}
+			if townStep < 0 && e.floor == 2000 {
+				townStep = step
+				t.Logf("full roster in town step=%d floor=%d circuit=%d shop=%d", step, e.floor, r.circuit.villageFloor, r.circuit.petShopFloor)
+			}
+		}
 		// Keep scheduling after the first full roster to distinguish transient
 		// occupancy from a blocker throughout this bounded observation.
 		if r.ledger.GiftStage != nil || e.pets.freeCount() != 0 || w.petAt(e, 0) != first || w.petAt(e, 1) != caught ||
@@ -532,6 +544,9 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 			w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
 			t.Fatalf("second hunt changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
 		}
+	}
+	if noGift && townStep < 0 {
+		t.Fatal("no town visit after filling the last slot")
 	}
 	if noGift && (mengStep < 0 || deepStep <= mengStep || releaseStep <= deepStep || !meng.closed || first == nil) {
 		t.Fatalf("incomplete Meng trip or first catch start=%d depth=%d release=%d", mengStep, deepStep, releaseStep)
