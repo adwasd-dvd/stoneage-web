@@ -774,20 +774,67 @@ func (w *World) residentDecisionStats() *ResidentDecisionStats {
 	return &w.aiActors.decisions
 }
 
+// Outcomes reports what characters received. Only comparable practice
+// windows contribute to shared estimates used by rules and model options.
+type trainingReturnKey struct {
+	kind string
+	pace int
+}
+type trainingReturn struct {
+	count                   int
+	xpPerHour, scorePerHour float64
+}
+
+func (w *World) trainingReturnFor(kind string) trainingReturn {
+	if w.aiActors == nil || len(w.aiActors.trainingReturns) == 0 {
+		return trainingReturn{}
+	}
+	return w.aiActors.trainingReturns[trainingReturnKey{kind, w.residentIdleSpeed(w.now())}]
+}
+
+func (a *residentDecisionActive) observePractice(area int, start, end time.Time, base *residentPracticeBase) {
+	if a == nil || base == nil || a.pace <= 0 || base.Pace != a.pace || base.XPPerMinute <= 0 ||
+		area <= 0 || a.area != 0 && area != a.area || start.Before(a.at) || end.After(a.measureAt) ||
+		start.Before(a.practiceEnd) || end.Sub(start) < time.Minute {
+		return
+	}
+	a.practiceEnd = end
+	minutes := end.Sub(start).Minutes()
+	a.baseXP += base.XPPerMinute * minutes
+	a.baseScore += base.Score * minutes
+}
+
+func (w *World) learnTrainingReturn(a *residentDecisionActive, now time.Time) {
+	if a.baseXP <= 0 || !residentTrainingOptionKinds[a.kind] || w.stableBBSPace(a.at, now, a.pace) == 0 {
+		return
+	}
+	if w.aiActors.trainingReturns == nil {
+		w.aiActors.trainingReturns = make(map[trainingReturnKey]trainingReturn)
+	}
+	key := trainingReturnKey{a.kind, a.pace}
+	r := w.aiActors.trainingReturns[key]
+	r.count++
+	// Busy residents may settle late. Only time inside the receipt window counts.
+	hours := a.measureAt.Sub(a.at).Hours()
+	r.xpPerHour += (a.baseXP/hours - r.xpPerHour) / float64(r.count)
+	r.scorePerHour += (a.baseScore/hours - r.scorePerHour) / float64(r.count)
+	w.aiActors.trainingReturns[key] = r
+}
+
 // applyResidentDecisionLearning blends the prior with realized outcomes of
 // the same kind, weighting each outcome like one prior.
 func (w *World) applyResidentDecisionLearning(opt *residentDecisionOption) {
 	if !residentTrainingOptionKinds[opt.Kind] {
 		return
 	}
-	stat, ok := w.aiActors.decisions.Outcomes[opt.Kind]
-	if !ok || stat.Count == 0 {
+	stat := w.trainingReturnFor(opt.Kind)
+	if stat.count == 0 {
 		return
 	}
-	n := float64(stat.Count)
-	opt.GainPerHour = (opt.GainPerHour + n*stat.ScorePerHour) / (1 + n)
-	if stat.XPPerHour > 0 && opt.XPPerHour == 0 {
-		opt.XPPerHour = int(stat.XPPerHour)
+	n := float64(stat.count)
+	opt.GainPerHour = (opt.GainPerHour + n*stat.scorePerHour) / (1 + n)
+	if stat.xpPerHour > 0 && opt.XPPerHour == 0 {
+		opt.XPPerHour = int(stat.xpPerHour)
 	}
 	opt.Source = "learned"
 }
@@ -832,12 +879,12 @@ func residentCombatUnsafe(d residentTrainingDiagnosis) bool {
 // XP of its kind like applyResidentDecisionLearning blends the gain.
 func (w *World) residentExpectedXP(o residentDecisionOption) float64 {
 	xp := float64(o.XPPerHour)
-	if stat := w.aiActors.decisions.Outcomes[o.Kind]; stat.Count > 0 {
-		n := float64(stat.Count)
+	if stat := w.trainingReturnFor(o.Kind); stat.count > 0 {
+		n := float64(stat.count)
 		if xp <= 0 {
-			return stat.XPPerHour
+			return stat.xpPerHour
 		}
-		return (xp + n*stat.XPPerHour) / (1 + n)
+		return (xp + n*stat.xpPerHour) / (1 + n)
 	}
 	return xp
 }
@@ -963,6 +1010,7 @@ type residentDecisionFacts struct {
 const residentDecisionPrompt = "居民在等待练级路线，规则已经诊断原因并准备好选项。decision.diagnosis 是逐个练级点未通过的检查（route_level 等级、pet_level 战宠、loyalty 忠诚、hp_supplies 耐久补给、danger 危险战报、reachability 可达、bag_full 背包、gear 装备、xp 经验过低）和汇总缺口 gaps。decision.options 是可执行的选项：gainPerHour 是预计每小时居民评分，xpPerHour 是每小时经验，risk 是风险，source 说明数字来自自己实测、他人实测、估算、以往决策结果还是行动打分；training 为 true 的选项直接去能用的练级区，用来提升等级，其他选项带来石币、任务进度等，这只是说明，不代表优先。只能从 options 的 id 中选一个填入 goal，不要编造新动作。到这一步的选项收益接近，按 personality、playStyle 和 career 中的当前目标选更合这个居民的一项。reason 用一句简短中文说明。输出 JSON 对象，包含 goal 和 reason。"
 
 type residentDecisionPending struct {
+	pace    int
 	started time.Time
 	nextTry time.Time
 	asked   bool
@@ -981,6 +1029,9 @@ type residentDecisionPending struct {
 }
 
 type residentDecisionActive struct {
+	pace, area        int
+	practiceEnd       time.Time
+	baseXP, baseScore float64
 	kind, id          string
 	at, measureAt     time.Time
 	trans, level, exp int
@@ -1095,12 +1146,17 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 		stat.Count++
 		stats.Outcomes[a.kind] = stat
 	}
+	// Outlier describes the character payout only. The battle receipts were
+	// collected independently, before temporary bonuses and quest rewards.
+	if !outcome.Partial && e.char.Trans == a.trans {
+		w.learnTrainingReturn(a, now)
+	}
 	if p := e.aiActor; p != nil && w.RecordAIHistory {
 		text := fmt.Sprintf("%s · %d 分钟 · 经验 %d/小时 · 等级进度 %.1f%%/小时 · 评分 %.1f/小时",
 			a.id, outcome.Minutes, outcome.XPPerHour, outcome.LevelPercentPerHour, outcome.ScorePerHour)
 		switch {
 		case outcome.Outlier:
-			text += " · 跨级或疑似任务奖励，不计入学习"
+			text += " · 跨级或疑似任务奖励，实得不计入均值"
 		case outcome.Partial:
 			text += " · 被新决策提前结束，不计入学习"
 		}
@@ -1194,7 +1250,7 @@ func (w *World) decideResidentTraining(e *entity, c *residentWaitCap, now time.T
 	opts []residentDecisionOption, obvious int) bool {
 	dp := &e.aiActor.resident.decision
 	w.keepResidentLowerTier(e, c, now)
-	pending := &residentDecisionPending{started: now, options: opts, diag: diag, minutes: int(now.Sub(c.since) / time.Minute)}
+	pending := &residentDecisionPending{pace: w.residentIdleSpeed(now), started: now, options: opts, diag: diag, minutes: int(now.Sub(c.since) / time.Minute)}
 	if obvious >= 0 && !residentUrgentFix(diag, opts[obvious]) && !residentDominatesTraining(opts, obvious) {
 		// A fix of about equal worth to a usable training option is not
 		// obvious: the rule or the model weighs the two (#633).
@@ -1249,6 +1305,10 @@ func (w *World) keepResidentLowerTier(e *entity, c *residentWaitCap, now time.Ti
 func (w *World) continueResidentDecision(e *entity, c *residentWaitCap, now time.Time) bool {
 	dp := &e.aiActor.resident.decision
 	pending := dp.pending
+	if pending.pace > 0 && pending.pace != w.residentIdleSpeed(now) {
+		dp.pending = nil
+		return false
+	}
 	// A queued answer is tied to its original life and candidate conditions.
 	if pending.experienceContext.goal != "" && (pending.replied || !now.Equal(pending.started) &&
 		(now.Sub(pending.started) >= residentDecisionModelTimeout || !pending.asked && !now.Before(pending.nextTry))) {
@@ -1415,7 +1475,7 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		// replacement that could not run leaves it to its full window.
 		w.settleResidentDecision(e, now, true)
 		dp.next = now.Add(residentDecisionHold)
-		dp.active = &residentDecisionActive{kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
+		dp.active = &residentDecisionActive{pace: w.residentIdleSpeed(now), area: opt.experienceArea, kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
 			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r), experience: experience}
 	} else {
 		// The option did not take effect now; decide again soon without it,

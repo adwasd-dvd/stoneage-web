@@ -109,6 +109,7 @@ type aiActorRoster struct {
 	workLedgerStats                                       ResidentWorkLedgerStats // #615, aggregate only
 	dangerRetry                                           bool
 	decisions                                             ResidentDecisionStats
+	trainingReturns                                       map[trainingReturnKey]trainingReturn
 	fusion                                                ResidentFusionMetrics // #584, aggregate only
 	warpTiles                                             map[[2]int][]aiWaypoint
 }
