@@ -175,7 +175,8 @@ func drawAfterFirstDeposit(t *testing.T, w *World, cl *fakeClient, id, clerk int
 	w.NpcWindowReply(id, clerk, menu.Seq, 0, "2")
 	for _, ticket := range tickets {
 		draw, ok := find[*proto.ShopWindow](cl.take())
-		if !ok || draw.Seq != seqPoolDraw || draw.Mode != "draw" || len(draw.Items) < 2 || draw.Items[1].Slot != 2 || draw.Items[1].Name != w.game.Items[ticket].Name {
+		if !ok || draw.Seq != seqPoolDraw || draw.Mode != "draw" || len(draw.Items) < 2 ||
+			draw.Items[1].Sealed || draw.Items[1].Slot != 2 || draw.Items[1].Name != w.game.Items[ticket].Name {
 			t.Fatalf("missing %d in draw list", ticket)
 		}
 		w.NpcWindowReply(id, clerk, draw.Seq, 0, strconv.Itoa(draw.Items[1].Slot))
