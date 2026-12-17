@@ -226,3 +226,17 @@ func TestGuideJOT(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestGuideGrowth(t *testing.T) {
+	var b bytes.Buffer
+	if err := query([]string{"--catalog", "growth"}, func(string) string { panic("catalog read environment") }, &b); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema  string
+		Records []world.PetGrowthFact
+	}
+	if json.Unmarshal(b.Bytes(), &got) != nil || got.Schema != "stoneage.growth.v1" || len(got.Records) != 153 || got.Records[0].Pet != "乌力乌力" || strings.Contains(b.String(), "where") {
+		t.Fatal("growth catalog")
+	}
+}
