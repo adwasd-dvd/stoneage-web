@@ -493,7 +493,7 @@ func TestDreamTripLastStepDoor(t *testing.T) {
 }
 
 func TestDreamTripOccupiedGuard(t *testing.T) {
-	for _, mode := range []string{"pause", "move", "resident-timeout", "resident-release"} {
+	for _, mode := range []string{"pause", "move", "recovery", "resident-timeout", "resident-release"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, _ := setup(t)
 			gemLibrary(t, w)
@@ -567,8 +567,29 @@ func TestDreamTripOccupiedGuard(t *testing.T) {
 					}
 					return
 				}
+				if mode == "recovery" {
+					e.assist.fieldRecovery = fieldRecovery{medicine: true, healHP: 95}
+					e.char.HP = 1
+					w.addItem(e.inv, w.newItem(w.game.Items[1500]))
+				}
 				rexBattle(w, other)
 				w.advanceAssistTask(e, task) // Must claim the guard before another player can act.
+				if mode == "recovery" {
+					if e.char.HP <= 1 || task.resume.guard == nil || !task.resume.guard.until.Equal(now.Add(time.Second)) {
+						t.Error("lost original timeout after medicine", task.result(), e.char.HP)
+						return
+					}
+					if !w.npcEnemyBattleIn(other, n) {
+						t.Error("second challenge")
+						return
+					}
+					now = now.Add(time.Second)
+					w.advanceAssistTask(e, task)
+					if task.resume.auto() || task.state != "paused" || e.fight != nil {
+						t.Error("renewed after recovery", task.result())
+					}
+					return
+				}
 				if ai {
 					if e.fight == nil || e.fight.room.npc != n {
 						t.Error("no own battle", task.result())

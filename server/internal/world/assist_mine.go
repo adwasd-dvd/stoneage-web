@@ -154,7 +154,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 		return
 	}
 	m.ore = k
-	if w.tickFieldRecovery(e) {
+	if w.tickGuardRecovery(e, t) {
 		return
 	}
 	if p, s := e.fieldRecoveryPolicy(); s.paused {

@@ -297,7 +297,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		}
 	}
 	t.sendStatus(e, "running", l.title, false)
-	if w.tickFieldRecovery(e) {
+	if w.tickGuardRecovery(e, t) {
 		return
 	}
 	if p, s := e.fieldRecoveryPolicy(); s.paused {

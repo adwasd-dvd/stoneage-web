@@ -212,3 +212,15 @@ func (w *World) waitForAssistGuard(e, n *entity) {
 	g := &assistGuardWait{from: assistRoutePoint{e.floor, e.x, e.y}, npc: n, until: w.now().Add(30 * time.Second)}
 	w.pausePlayerAssistUntil(e, assistReasonGuardBusy, "其他人正在挑战"+n.name+"，原地等候最多 30 秒", assistResumeCondition{guard: g})
 }
+
+// A potion may consume the release tick. Keep the original deadline so a
+// new challenger cannot renew the same wait while the character heals.
+func (w *World) tickGuardRecovery(e *entity, task *playerAssistTask) bool {
+	if !w.tickFieldRecovery(e) {
+		return false
+	}
+	if g := task.releasedGuard; g != nil {
+		w.pausePlayerAssistUntil(e, assistReasonGuardBusy, "补给后继续检查挑战，保留原等候期限", assistResumeCondition{guard: g})
+	}
+	return true
+}

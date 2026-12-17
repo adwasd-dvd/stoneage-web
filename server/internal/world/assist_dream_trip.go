@@ -134,7 +134,7 @@ func (w *World) stepDreamTrip(e *entity, t *playerAssistTask) {
 		stop("请重新核对梦幻洞窟委托和先见之光")
 		return
 	}
-	if w.tickFieldRecovery(e) {
+	if w.tickGuardRecovery(e, t) {
 		return
 	}
 	if p, s := e.fieldRecoveryPolicy(); s.paused {

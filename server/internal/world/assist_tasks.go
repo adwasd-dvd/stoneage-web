@@ -71,6 +71,7 @@ type playerAssistTask struct {
 	confirmTravelTicket     bool
 	travelTicketTo          int
 	marlonTicketID          int
+	releasedGuard           *assistGuardWait      // only during the tick that releases this pause
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
@@ -1111,14 +1112,16 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
 		// Recheck the original battle step under this same world tick.
 		// A competing challenger must not restart the 30-second wait.
-		guard := task.resume.guard != nil
-		if guard && w.now().Before(task.retryAt) {
+		guard := task.resume.guard
+		if guard != nil && w.now().Before(task.retryAt) {
 			return
 		}
 		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
-		if !guard {
+		if guard == nil {
 			return
 		}
+		task.releasedGuard = guard
+		defer func() { task.releasedGuard = nil }()
 	}
 	if task.state != "running" || w.now().Before(task.retryAt) {
 		return
