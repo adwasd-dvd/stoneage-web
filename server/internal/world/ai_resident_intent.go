@@ -173,6 +173,12 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// A saved return bid is obsolete once the resident has room to mine.
+	if e.floor == 1000 && r.sharedAssist == nil && residentSelectedBid(r.intent).Quest == samugirStoreID {
+		if slots, _ := w.mineRequirements(e); w.freeBagSlots(e) >= slots {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	// The approach bid has served its purpose once Marju and both fares are available, even after a reload.
 	if e.floor == 1300 && r.sharedAssist == nil && residentSelectedBid(r.intent).Quest == marjuApproachID && w.hasItem(e, 13072) && w.hasItem(e, 13061) {
 		r.intent.Until, r.nextIntent = now, now
@@ -419,6 +425,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	// and ore deliveries eligible for their normal scores.
 	riteFirst := bestQuestID == "adult-rite" && w.aiActors.adaptiveTraining && e.char.Level >= 60 &&
 		!e.eventDone(4) && !w.residentContinuingSOT(e) && e.floor == 1000 && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)
+	if a, v := w.residentSamugirStore(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
 	if a, v := w.residentMine(e); !riteFirst && v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}

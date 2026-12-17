@@ -417,7 +417,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	dragonReturn := planned == nil && command.ID == dragonReturnID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
@@ -521,6 +521,15 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.meng = m
 		task.goldRemaining = a.GoldBudget
 		task.plan = activities.Plan{ID: "meng-cave", Title: a.Title, Solo: true, EscapeWild: true}
+	} else if gems && command.ID == samugirStoreID {
+		a := w.samugirStoreEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认单人羽毛")
+		}
+		task.plan = activities.Plan{ID: "samugir-store", Title: a.Title, Solo: true, EscapeWild: true}
 	} else if gems && command.ID == marjuApproachID {
 		a := w.marjuApproachEntry(e)
 		if a.Reason != "" {
@@ -1178,7 +1187,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -1204,6 +1213,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	}
 	if task.meng != nil {
 		w.stepMeng(e, task)
+		return
+	}
+	if task.start.ID == samugirStoreID {
+		w.stepSamugirStore(e, task)
 		return
 	}
 	if task.start.ID == marjuApproachID {
