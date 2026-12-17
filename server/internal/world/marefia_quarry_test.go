@@ -52,30 +52,7 @@ func TestMarefiaQuarry(t *testing.T) {
 				}
 			})
 			runStep := marefiaWalkRunner(t, w, id)
-			runStep(mmGateRoad, 0)
-			var gate int
-			w.Do(func() {
-				e := w.players[id]
-				if n := w.mmCaveGate(); n != nil && chebyshev(e, n) == 1 {
-					gate = n.id
-				}
-			})
-			if gate == 0 {
-				t.Fatal("missing gate")
-			}
-			cl.take()
-			w.Talk(id, gate)
-			win, ok := find[*proto.NpcWindow](cl.take())
-			if !ok || win.ID != gate || win.Buttons != BtnYes|BtnNo {
-				t.Fatalf("gate window %+v", win)
-			}
-			w.NpcWindowReply(id, gate, win.Seq, BtnYes, "")
-			w.Do(func() {
-				e := w.players[id]
-				if e.floor != 30301 || e.x != 23 || e.y != 37 {
-					t.Error("gate exit", e.floor, e.x, e.y)
-				}
-			})
+			enterMMGate(t, w, cl, id)
 			relogin := func() {
 				t.Helper()
 				<-w.Leave(id, cl)
@@ -132,4 +109,39 @@ func TestMarefiaQuarry(t *testing.T) {
 			visit()
 		})
 	}
+}
+
+func enterMMGate(t *testing.T, w *World, cl *fakeClient, id int) {
+	t.Helper()
+	runStep := marefiaWalkRunner(t, w, id)
+	// Exercise the manual gate as well as the uninterrupted route.
+	w.Do(func() {
+		if id, hint := w.marefiaJourney(w.players[id]); id != fordTripFor(w.players[id].pets.Pets[0].Level).walk {
+			t.Error(id, hint)
+		}
+	})
+	runStep(mmGateRoad, 0)
+	var gate int
+	w.Do(func() {
+		e := w.players[id]
+		if n := w.mmCaveGate(); n != nil && chebyshev(e, n) == 1 {
+			gate = n.id
+		}
+	})
+	if gate == 0 {
+		t.Fatal("missing gate")
+	}
+	cl.take()
+	w.Talk(id, gate)
+	win, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || win.ID != gate || win.Buttons != BtnYes|BtnNo {
+		t.Fatalf("gate window %+v", win)
+	}
+	w.NpcWindowReply(id, gate, win.Seq, BtnYes, "")
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 30301 || e.x != 23 || e.y != 37 {
+			t.Error("gate exit", e.floor, e.x, e.y)
+		}
+	})
 }

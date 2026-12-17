@@ -1,6 +1,10 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"slices"
+
+	"sa/server/internal/activities"
+)
 
 const (
 	mmQuarry     = "s2-fd2538a07c3b"
@@ -55,10 +59,119 @@ func (w *World) mmCaveRoad(e *entity, level, floor int) (string, string) {
 		return "", mmGateAdvice
 	}
 	if near(w.importedAssistRoutes[mmGateRoad]) {
+		if full := fordTripFor(level).walk; e.floor == 5000 && near(w.importedAssistRoutes[full]) {
+			return full, mmGateAdvice
+		}
 		return mmGateRoad, mmGateAdvice
 	}
 	if e.floor != 5000 && e.floor != 300 && !d.script.IncludesFloor(e.floor) && !w.kelFlightBlocked(e) && w.airportFeatherSlot(e) >= 0 {
 		return "", "可手动使用福尔德单人羽毛（13065）。" + mmGateAdvice
 	}
 	return "", mmGateAdvice
+}
+
+const (
+	mmQuarryFull   = "mm-quarry-60"
+	mmDoorFull     = "mm-door-65"
+	mmQuarryTicket = "mm-quarry-ticket"
+	mmDoorTicket   = "mm-door-ticket"
+)
+
+// Retain the standalone interior walks for a character already through
+// the gate. For a new departure compile a single route from both sources.
+func (w *World) withMMCaveRoads(programs []*activities.Script) []*activities.Script {
+	if w.game == nil || w.mmCaveGate() == nil {
+		return programs
+	}
+	var gate *activities.Script
+	for _, p := range programs {
+		if p.ID == mmGateRoad {
+			gate = p
+		}
+	}
+	if gate == nil || gate.Contract == nil || len(gate.Code) == 0 || gate.Unavailable != "" || !slices.Equal(gate.Code[len(gate.Code)-1], []string{"end"}) {
+		return programs
+	}
+	for _, p := range programs {
+		id, title := mmQuarryFull, "60级 · 福村到吉鲁采石场"
+		if p.ID == mmDoor {
+			id, title = mmDoorFull, "65级 · 福村到门的洞窟"
+		} else if p.ID != mmQuarry {
+			continue
+		}
+		if slices.ContainsFunc(programs, func(s *activities.Script) bool { return s.ID == id || slices.Contains(s.Aliases, id) }) || p.Floor != 30301 || p.Anchor != (activities.Point{23, 34}) || p.Contract == nil || p.Contract.Produces.At == nil || p.Unavailable != "" || p.Goal != nil || p.Composite() {
+			continue
+		}
+		road, err := w.compileScript2Route(p, nil)
+		if err != nil || slices.ContainsFunc(road.Steps, func(s activities.NativeRouteStep) bool {
+			return s.Action != activities.RouteWalk && s.Action != activities.RouteWarp
+		}) {
+			continue
+		}
+		full := *p
+		full.ID, full.Title, full.Purpose = id, "MM · "+title, mmGateAdvice
+		full.SourceLines, full.Aliases = nil, nil
+		full.Floor, full.Anchor, full.Entries = gate.Floor, gate.Anchor, slices.Clone(gate.Entries)
+		c := *p.Contract
+		c.Requires.At = gate.Contract.Requires.At
+		c.Requires.CharLevel = max(c.Requires.CharLevel, 65)
+		c.Requires.Events = append(slices.Clone(c.Requires.Events), 4)
+		c.Requires.Gates = append(slices.Clone(c.Requires.Gates), "守门人：LV>64&ENDEV=4")
+		if id == mmDoorFull {
+			c.Requires.FreeBag = max(3, c.Requires.FreeBag)
+		}
+		c.Evidence = "福村到守门人，原生免费进洞，接 MM 洞内步行段。"
+		full.Contract = &c
+		full.Code = append(slices.Clone(gate.Code[:len(gate.Code)-1]), []string{"talk", "247", "222"}, []string{"button", "左键"}, []string{"waitmap", "30301", "3"})
+		full.Code = append(full.Code, p.Code...)
+		if r, err := w.compileScript2Route(&full, nil); err == nil && r.Destination.Floor == road.Destination.Floor && r.Destination.At == road.Destination.At {
+			programs = append(programs, &full)
+		}
+	}
+	return programs
+}
+
+const mmDanaWalk = "mm-dana-practice"
+
+var mmDanaAnchor = aiWaypoint{x: 29, y: 45}
+
+func (w *World) mmDanaTicket(e *entity) int { return w.marefiaSoloFeather(e, 13067, "0 5106 20 36") }
+
+// Only the public path to the first floor. No brothers' choice or dialogue.
+func (w *World) withDanaPractice(programs []*activities.Script) []*activities.Script {
+	if w.game == nil {
+		return programs
+	}
+	n := len(programs)
+	w.classicWalkBuilder(&programs, "MM · ", "达那商店出口及五兄弟公共步行路，停在一层。")(mmDanaWalk, "60–64 级 · 达那到练宠点", 5106, []classicWalkPoint{
+		{20, 36, 0}, {17, 49, 5100}, {26, 33, 0}, {46, 37, 0}, {50, 38, 300},
+		{514, 150, 0}, {521, 141, 0}, {522, 130, 0}, {518, 119, 0}, {506, 114, 0}, {495, 117, 0}, {485, 122, 0}, {469, 124, 0}, {454, 130, 0}, {439, 133, 0}, {431, 142, 0}, {427, 153, 0}, {417, 155, 0}, {403, 157, 0}, {390, 162, 0}, {378, 168, 0}, {366, 175, 0}, {351, 179, 0}, {339, 185, 0}, {341, 191, 0}, {343, 191, 31701}, {mmDanaAnchor.x, mmDanaAnchor.y, 0}})
+	if len(programs) > n {
+		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+	}
+	return programs
+}
+
+func (w *World) danaPracticeHint(e *entity) (string, string) {
+	const advice = "从达那走到五兄弟洞窟一层 31701（29,45），练到 65 级后留三个空位，换回主战宠，使用福村单人羽毛（13065）。"
+	d := w.importedAssistRoutes[mmDanaWalk]
+	if d.script == nil {
+		return "", "缺少达那练宠路线。"
+	}
+	if e.floor == 31701 && max(abs(e.x-mmDanaAnchor.x), abs(e.y-mmDanaAnchor.y)) <= 2 {
+		return "", advice
+	}
+	if d.script.IncludesFloor(e.floor) {
+		if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); ok {
+			return mmDanaWalk, advice
+		}
+		return "", advice
+	}
+	if w.kelFlightBlocked(e) {
+		return "", kelNoFlight
+	}
+	if w.mmDanaTicket(e) >= 0 && w.airportFeatherSlot(e) >= 0 {
+		return "", "可手动使用达那单人羽毛（13067）。" + advice
+	}
+	return "", advice
 }

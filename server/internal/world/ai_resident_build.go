@@ -81,6 +81,11 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			return
 		}
 	}
+	if e.floor == 31701 && e.aiActor.owner == nil && e.inv != nil && e.pets != nil && e.eventDone(70) && w.hasItem(e, 19624) && w.freeBagSlots(e) < 3 {
+		if _, pet, block := journeyPet(e); block == "" && pet != nil && pet.TempNo == transPetRebel && pet.Level == 65 && pet.LimitLevel == 65 {
+			w.stackResidentBag(e, true)
+		}
+	}
 	if w.restoreFordVeteran(e) {
 		return
 	}

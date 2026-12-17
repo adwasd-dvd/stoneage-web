@@ -18,15 +18,15 @@ const (
 )
 
 type aiResident struct {
-	katanTalk             sceneryTalk
-	kelTalk               sceneryTalk
-	forestTalk, qinuiTalk sceneryTalk
-	blueTalk              sceneryTalk
-	kinzoTalk             [2]sceneryTalk
-	sceneryWakeFloor      int
-	abuVisit              string    // independent spring stops, never authorize a tour battle
-	shinzoFareUntil       time.Time // single-use permission from a fresh acceptance, never persisted
-	experienceDraft       *experienceScriptDraft
+	katanTalk                                   sceneryTalk
+	kelTalk                                     sceneryTalk
+	forestTalk, qinuiTalk, quarryTalk, doorTalk sceneryTalk
+	blueTalk                                    sceneryTalk
+	kinzoTalk                                   [2]sceneryTalk
+	sceneryWakeFloor                            int
+	abuVisit                                    string    // independent spring stops, never authorize a tour battle
+	shinzoFareUntil                             time.Time // single-use permission from a fresh acceptance, never persisted
+	experienceDraft                             *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)
@@ -1590,12 +1590,12 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
 		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
 	}
-	if e.floor == 30104 && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
+	if mmTrainingFloor(e.floor) && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
 		return true
 	}
 	// Keep the normal recovery margin at MM practice sites outside
 	// the usual dungeon circuits.
-	mmTraining := (e.floor == 30104 || e.floor == 10103) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	mmTraining := (mmTrainingFloor(e.floor) || e.floor == 10103) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
 	preparing := w.aiActors.adaptiveTraining && (mmTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4

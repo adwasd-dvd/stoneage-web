@@ -226,7 +226,7 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 		r.intent.Until, r.nextIntent = now, now
 	}
 	b := residentSelectedBid(r.intent)
-	if trip := fordTicketLeg(b.marefiaLeg); e.floor == 5000 && b.marefiaLeg == mmFordTicket || trip != nil && e.floor == trip.start {
+	if trip := fordTicketLeg(b.marefiaLeg); (e.floor == 5000 || e.floor == 5106) && b.marefiaLeg == mmFordTicket || trip != nil && e.floor == trip.start {
 		r.intent.Until, r.nextIntent = now, now
 	}
 	if b.marefiaLeg != mmFordTicket && e.pets != nil && fordDepartureFloor(e.floor) {
@@ -237,9 +237,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 		}
 	}
 	// After a reload the saved trip can outlive the cap increase.
-	if (e.floor == 30104 || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
+	if (mmTrainingFloor(e.floor) || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmDanaWalk || bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -824,11 +824,14 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			switch leg {
 			case mmFordTicket:
 				reason = "使用福村单人羽毛，带 MM 入洞练级"
-			case mmFordWalk:
+				if trainee.LimitLevel == 65 {
+					reason = "使用达那单人羽毛，带 MM 入洞练级"
+				}
+			case mmDanaWalk, mmFordWalk:
 				reason = fordTripFor(trainee.LimitLevel).training()
-			case mmForestTicket, mmQinuiTicket:
+			case mmForestTicket, mmQinuiTicket, mmQuarryTicket, mmDoorTicket:
 				reason = "使用已有单人羽毛，" + fordTicketLeg(leg).advice
-			case forestID, qinuiID:
+			case forestID, qinuiID, mmQuarryFull, mmDoorFull:
 				reason = fordTripFor(trainee.Level).advice
 			case mmBlueTicket:
 				reason = "使用奇喀喀单人羽毛，准备去碧青洞窟"
@@ -938,7 +941,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 						bid.practiceFeather = e.inv[i]
 					}
 				}
-				if leg == mmFordTicket || leg == mmAirportFeather {
+				if leg == mmFordTicket {
+					if i := fordTripFor(trainee.LimitLevel).site().ticket(w, e); i >= 0 {
+						bid.practiceFeather = e.inv[i]
+					}
+				} else if leg == mmAirportFeather {
 					if i := w.airportFeatherSlot(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
 					}

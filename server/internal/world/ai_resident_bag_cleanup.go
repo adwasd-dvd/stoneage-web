@@ -471,6 +471,11 @@ func clonedListingTimes(e *entity, inv *inventory) map[*Item]time.Time {
 // Leave partial stacks alone unless the entire source fits. This also avoids
 // cycling between the same two slots on subsequent decisions.
 func (w *World) stackResidentMaterials(e *entity) bool {
+	return w.stackResidentBag(e, false)
+}
+
+// Only the MM flower stop also packs ordinary recovery meat from practice.
+func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 	if e.aiActor == nil || e.aiActor.resident == nil || e.busy() || e.party != nil ||
 		e.assistTask != nil || e.assistOffer != nil {
 		return false
@@ -500,9 +505,15 @@ func (w *World) stackResidentMaterials(e *entity) bool {
 			continue
 		}
 		def := w.itemDef(it)
-		if def == nil || !def.CanPile || def.DropAtLogout || def.UseFunc != "" ||
-			(def.Type != data.ItemDish && def.Type != data.ItemOther) ||
-			strings.HasPrefix(def.Name, "*") || w.residentProtectedItem(def) {
+		if def == nil || !def.CanPile || def.DropAtLogout || strings.HasPrefix(def.Name, "*") {
+			continue
+		}
+		if packMeat {
+			// Only combine identical plain practice drops. Keep the total quantity.
+			if it.ID != 1238 || !residentMeat(def) {
+				continue
+			}
+		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) || w.residentProtectedItem(def) {
 			continue
 		}
 		for to := data.EquipSlots; to < from; to++ {

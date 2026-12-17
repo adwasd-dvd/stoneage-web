@@ -67,8 +67,11 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 		}
 	}
 	msg := fmt.Sprintf("MM 等级和上限均为 %d 时，%s。%s", level, strings.Join(places, "，"), sceneryAction(next))
+	if level == 60 || level == 65 {
+		msg = mmGateAdvice + msg
+	}
 	if practice.SoloItem != 0 {
-		msg += practice.publicAdvice()
+		msg += practice.publicAdvice(next)
 	}
 	if level == 20 && next == 25 && len(floors[0]) > 0 && floors[0][0] == "1200" {
 		msg += kelPracticeAdvice

@@ -140,3 +140,29 @@ func TestResidentStackBeforeDrop(t *testing.T) {
 		}
 	})
 }
+
+func TestMarefiaFlowerSpace(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 31701, 29, 45)
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(g.Items[1238])
+		}
+		protected := e.inv[data.EquipSlots]
+		protected.QuestReward = true
+		count := w.countItem(e, 1238)
+		if w.stackResidentMaterials(e) || w.freeBagSlots(e) != 0 {
+			t.Error("ordinary packing touched meat")
+		}
+		if !w.stackResidentBag(e, true) || w.freeBagSlots(e) != 3 || w.countItem(e, 1238) != count || e.inv[data.EquipSlots] != protected || protected.count() != 1 {
+			t.Error("flower space or quantity")
+		}
+		for _, it := range e.inv {
+			if it != nil && it.count() > w.inventoryPileLimit(e) {
+				t.Error("overfilled stack")
+			}
+		}
+	})
+}
