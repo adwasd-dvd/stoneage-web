@@ -193,6 +193,11 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
+	if r.intent.Goal == "pet" && r.script == nil && r.sharedAssist == nil {
+		if m := residentSelectedBid(r.intent).trainee; m != nil && m.Level == 10 && m.LimitLevel == 10 {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	// Reconsider completed journeys when their saved intent outlives the trip.
 	if r.sharedAssist == nil && r.script == nil && w.hasItem(e, 2474) {
 		q := residentSelectedBid(r.intent).Quest

@@ -259,6 +259,8 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		switch {
 		case fish != nil:
 			value = 3.5
+		case p.ID == mmSamugir:
+			value = 6
 		case sceneryLevel(p.ID) != 0:
 			// A capped MM cannot gain another level until this specific stop.
 			// Prefer it to optional hunts, below a ready rebirth.

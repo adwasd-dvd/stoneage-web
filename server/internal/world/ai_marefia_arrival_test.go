@@ -3,6 +3,7 @@ package world
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"strings"
 	"testing"
@@ -25,7 +26,8 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	scripts = (&World{game: testWorldGame(t)}).withMineScenery(withKinzoScenery(withBlueScenery(scripts)))
 	scripts = (&World{game: testWorldGame(t)}).withKatanScenery(scripts)
 	scripts = withKakScenery(scripts)
-	levels := map[string]int{mmKakUru: 15, mmKakDodo: 15, mmKakBridge: 15, "mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
+	scripts = (&World{game: testWorldGame(t)}).withSamugirScenery(scripts)
+	levels := map[string]int{mmSamugir: 10, mmKakUru: 15, mmKakDodo: 15, mmKakBridge: 15, "mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
 	for id, c := range sceneryCases {
 		levels[id] = c.level
 	}
@@ -100,7 +102,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 									t.Error("first generation selected second generation trip")
 								}
 								pet.TempNo = 401
-							} else if level == 15 || level == 25 {
+							} else if level == 10 || level == 15 || level == 25 {
 								pet.TempNo = 401
 								if w.residentScriptReady(e, w.aiActors.scripts[s.ID]) {
 									t.Error("second generation should not use this first-generation route")
@@ -338,4 +340,118 @@ func TestResidentMarefiaOfferRechecksAtDispatch(t *testing.T) {
 			t.Error("three free slots should be enough")
 		}
 	})
+}
+
+func TestResidentMarefiaSamugirRetry(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	for _, mode := range []string{"direct", "shared", "blocked", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, g := setup(t)
+			w.Do(func() {
+				e := contractTestResident(t, w, 100, 365, 440)
+				prepareSharedAssistResident(w, e)
+				e.char.Level = 90
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				pet := w.petFromEnemy(g.Battle.Enemies[1479])
+				pet.Owner, pet.Level, pet.LimitLevel = e.char.ID, 10, 10
+				pet.HP = w.petMaxHP(pet)
+				e.pets.Pets[2] = pet
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				w.aiActors.adaptiveTraining = true
+				p := w.aiActors.scripts[mmSamugir]
+				r := e.aiActor.resident
+				if mode == "direct" {
+					if msg := w.assignResidentScript(e, p.ID); r.script == nil {
+						t.Error(msg)
+						return
+					}
+				} else if !w.startResidentSharedAssist(e, p.ID, p.Title) {
+					t.Error("could not start")
+					return
+				}
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				var crowd []*entity
+				attempts := 0
+				for i := 0; i < 1800 && (r.sharedAssist != nil || r.script != nil); i++ {
+					now = now.Add(200 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.tickPlayerAssistTasks()
+					if e.floor == 1000 && e.x == 56 && e.y == 109 && crowd == nil {
+						for _, m := range MOVE {
+							crowd = append(crowd, w.putGround(e.floor, e.x+m[0], e.y+m[1], "gold", "", 0, &ground{gold: 1}))
+						}
+					}
+					var talk *samugirTalk
+					if mode == "direct" {
+						talk = &r.script.samugir
+						w.stepResidentScript(e)
+					} else {
+						talk = &r.sharedAssist.samugir
+						w.stepResidentSharedAssist(e)
+					}
+					if talk.tries > attempts {
+						attempts = talk.tries
+						if attempts == 1 {
+							if len(crowd) == 0 || pet.LimitLevel != 10 || r.script == nil && r.sharedAssist == nil {
+								t.Error("first blocked drop should keep pending")
+								return
+							}
+							if mode != "blocked" {
+								for _, o := range crowd {
+									w.removeGround(o)
+								}
+							}
+							if mode == "shared" {
+								// The first draw chooses the injury line, the second the actual cap.
+								pet.HP = 1
+								for seed := uint64(1); seed < 200; seed++ {
+									rng := rand.New(rand.NewPCG(seed, 2092))
+									if rng.IntN(2) == 1 && rng.IntN(2) == 0 {
+										w.rnd = rand.New(rand.NewPCG(seed, 2092))
+										break
+									}
+								}
+							}
+							if mode == "changed" {
+								replacement := *pet
+								e.pets.Pets[2] = &replacement
+							}
+						}
+					}
+				}
+				if attempts == 0 || r.sharedAssist != nil || r.script != nil {
+					t.Error("no bounded result", attempts)
+					return
+				}
+				success := mode == "direct" || mode == "shared"
+				if (pet.LimitLevel == 15) != success || !success && e.pets.Pets[2].LimitLevel != 10 || mode == "blocked" && attempts != 6 || mode == "shared" && attempts != 3 {
+					t.Error("unexpected retry", attempts, pet.LimitLevel)
+				}
+				hits := 0
+				for _, h := range e.aiActor.history {
+					if !strings.Contains(h.Text, p.Title) {
+						continue
+					}
+					switch h.Kind {
+					case "辅助完成", "辅助结束", "脚本结束":
+						hits++
+						if success != strings.Contains(h.Text, "上限升至 15") || !success && h.Kind == "辅助完成" {
+							t.Error("wrong completion receipt", h.Kind, h.Text)
+						}
+					}
+				}
+				if hits != 1 {
+					t.Error("terminal receipts", hits)
+				}
+			})
+		})
+	}
 }

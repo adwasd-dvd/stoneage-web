@@ -45,6 +45,8 @@ func sceneryAction(next int) string {
 
 func sceneryLevel(id string) int {
 	switch id {
+	case mmSamugir:
+		return 10
 	case katanSceneryID, mmKakUru, mmKakDodo, mmKakBridge:
 		return 15
 	case blueSceneryID:
@@ -120,6 +122,9 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	if floor != d.floor || next == 0 {
 		return ""
 	}
+	if level == 10 {
+		return "仅一代 MM 达到 10 级上限时在此对话，二代请去地图 3000。" + sceneryAction(next)
+	}
 	if level == 15 {
 		return "一代 MM 达到 15 级上限时在此对话，二代请去奇喀喀（地图 3400）。" + sceneryAction(next)
 	}
@@ -157,6 +162,9 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
 		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAction(next))
+		if id == mmSamugir {
+			k.Next += "若只听到伤势提示且上限未变，请先恢复后再对话。"
+		}
 		if hint := w.mmFlightBlock(e, id); e.floor != d.floor && hint != "" {
 			k.Phase, k.Next = "gate", hint
 			return k
