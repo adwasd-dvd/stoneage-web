@@ -41,14 +41,21 @@ class DashboardTest(unittest.TestCase):
 const idle = {requested:0, valid:0, selected:0, executed:0, advanced:0};
 const preview = {...idle, requested:1, valid:1, selected:1};
 const done = {...preview, executed:1, advanced:1, guide:{requested:1, advanced:1}};
-const line = (player, resident) => ({script_help:{player, resident}});
+const line = (player, resident, extra) => ({script_help:{player, resident, ...extra}});
+const wait = (n, sent) => ({routing:{shared_budget_waits:n, shared_budget_sent:sent}});
 console.log(JSON.stringify([
   scriptHelpCards([{work_ledger:{model:{calls:10}}}, line(idle)]),
   scriptHelpCards([line(preview, done), line({...idle, requested:true}, preview),
     line({...preview, executed:2}, {...done, guide:{requested:1, advanced:0}})]),
+  scriptHelpCards([line(idle, idle, {...wait(2),
+    shared_assist_skips:{shared_budget:1, actor_budget:0},
+    interpreter_skips:{shared_budget:0, actor_budget:3}})]),
+  scriptHelpCards([line(idle, done, wait(2, 1)), line(idle, idle, wait(1, 1)),
+    line(idle, done, wait(0, 1)), line(idle, done, wait(3, null)),
+    line(idle, done, {routing:{shared_waits:4}, interpreter_skips:{shared_budget:1}})]),
 ]));
 """
-        (idle, missing), (player, resident) = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        (idle, missing), (player, resident), (human, waiting), (_, mixed) = json.loads(subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("真人脚本求助 已报线路未发起", idle)
         self.assertIn("1/2", idle)
         self.assertIn("居民脚本求助 暂无完整数据", missing)
@@ -59,6 +66,14 @@ console.log(JSON.stringify([
         self.assertIn("引擎执行 2 · 越过原步 2", resident)
         self.assertIn("携任务攻略（1/3 线）请求 1，越过原步 1", resident)
         self.assertNotIn("%", idle + missing + player + resident)
+        self.assertNotIn("额度", human + resident)
+        self.assertIn("已报线路未发起", waiting)
+        self.assertIn("共享辅助（1/1 线）等额度 2 次，等待后发出 0 次", waiting)
+        self.assertIn("共享辅助（1/1 线）额度跳过（共享 1，个人 0）", waiting)
+        self.assertIn("解释器（1/1 线）额度跳过（共享 0，个人 3）", waiting)
+        self.assertIn("不计为求助失败", waiting)
+        self.assertIn("共享辅助（1/5 线）等额度 2 次，等待后发出 1 次", mixed)
+        self.assertNotIn("额度跳过", mixed)
 
     def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
         with TemporaryDirectory() as directory:

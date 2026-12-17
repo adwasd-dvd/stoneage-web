@@ -174,10 +174,31 @@ function scriptHelpCards(lines) {
   const complete = row => stages.every((key, i) =>
     count(row?.[key]) && (!i || row[key] <= row[stages[i - 1]]));
   const sum = (rows, key) => number(rows.reduce((n, row) => n + row[key], 0));
+  function residentBudget() {
+    const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
+    const parts = [];
+    const coverage = rows => "（" + rows.length + "/" + lines.length + " 线）";
+    // Routing omits individual zero counters. A reported wait establishes
+    // support for this pair, but unrelated routing fields do not.
+    const waits = reports.filter(({routing: r, resident}) =>
+      count(r?.shared_budget_waits) &&
+      (r.shared_budget_sent === undefined || (count(r.shared_budget_sent) &&
+        r.shared_budget_sent <= Math.min(r.shared_budget_waits, resident.requested)))
+    ).map(({routing: r}) => ({waits: r.shared_budget_waits, sent: r.shared_budget_sent ?? 0}));
+    if (waits.length) parts.push("共享辅助" + coverage(waits) + "等额度 " + sum(waits, "waits") +
+      " 次，等待后发出 " + sum(waits, "sent") + " 次");
+    for (const [key, label] of [["shared_assist_skips", "共享辅助"], ["interpreter_skips", "解释器"]]) {
+      const skips = reports.map(h => h[key]).filter(s => count(s?.shared_budget) && count(s.actor_budget));
+      if (skips.length) parts.push(label + coverage(skips) + "额度跳过（共享 " +
+        sum(skips, "shared_budget") + "，个人 " + sum(skips, "actor_budget") + "）");
+    }
+    return parts.length ? parts.join("。") + "。等待和跳过不计为求助失败。" : "";
+  }
   return [["player", "真人"], ["resident", "居民"]].map(([key, label]) => {
     const rows = lines.map(line => line.script_help?.[key]).filter(complete);
     const title = label + "脚本求助";
-    const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。";
+    const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。" +
+      (key === "resident" ? residentBudget() : "");
     if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
     if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
 
