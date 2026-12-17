@@ -261,7 +261,7 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Ticket = "前往" + w.assistFloorName(2000) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && plan.ID == heroFourStonesPlan && entry.GoldBudget > 0 {
 		entry.Ticket = "前往" + w.assistFloorName(1000) + "的精灵羽毛（消耗 1 张）"
-	} else if ok && step.Target.Action == "feather" && !deliveryPlan(plan.ID) {
+	} else if ok && step.Target.Action == "feather" && !deliveryPlan(plan.ID) && !(step.PlanID == "forestry-permit" && step.Target.To == 3300) {
 		// Deliveries request consent at the flight itself, bound to a single prompt.
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||

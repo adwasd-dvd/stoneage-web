@@ -237,8 +237,8 @@ func TestHaroGoaya(t *testing.T) {
 				}
 				permitClock = advancePermit(t, w, e, w.now())
 				if !ai {
-					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || e.floor != 3300 || w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
-						t.Error("second ticket not reserved")
+					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || e.floor != 3406 || !w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
+						t.Error("first ticket not reserved")
 						return
 					}
 					token = e.assistTask.ticketPrompt
@@ -248,7 +248,20 @@ func TestHaroGoaya(t *testing.T) {
 				return
 			}
 			if cedar && !ai {
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: "old"})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+				first := token
+				exChar(w, id, func(e *entity) {
+					permitClock = advancePermit(t, w, e, permitClock)
+					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || task.ticketPrompt == first || e.floor != 3300 || w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
+						t.Error("second ticket not reserved")
+						return
+					}
+					token = e.assistTask.ticketPrompt
+				})
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: first})
 				exChar(w, id, func(e *entity) {
 					if e.assistTask == nil || e.assistTask.state != "paused" || !w.hasItem(e, 13063) {
 						t.Error("stale confirmation")

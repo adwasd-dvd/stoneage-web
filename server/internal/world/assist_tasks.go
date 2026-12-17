@@ -842,11 +842,10 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if quest {
-		// Only the current catalog leg may use the initial approval.
+		// The original permit route authorizes only the eventual Jaja flight.
+		// Starting at Gido's house adds a leg with its own in-world prompt.
 		if plan.ID == "forestry-permit" && command.ConfirmTicket {
-			if step, ok := w.playerActivityStep(e, plan); ok && step.Target.Action == "feather" {
-				task.travelTicketTo = step.Target.To
-			}
+			task.travelTicketTo = 3000
 		}
 		quote := w.playerAssistQuestGoldQuote(e, plan)
 		if command.ConfirmGold {
@@ -888,7 +887,7 @@ func (task *playerAssistTask) rejectStart(e *entity, reason assistTaskReason, de
 }
 
 func (task *playerAssistTask) requiresTicketPrompt() bool {
-	return task.capture != nil || deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit"
+	return task.capture != nil || deliveryPlan(task.plan.ID) || task.travelTicketTo != 0
 }
 
 func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason string) {
@@ -1331,7 +1330,10 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.usePlayerCaveDeparture(e, task, route.To)
 			return
 		}
-		if (deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit") && task.travelTicketTo != route.To {
+		// The permit may run as a subplan of the water stone. Once the
+		// new flight is requested, never reuse its approval for a reroute.
+		newLeg := step.PlanID == "forestry-permit" && route.To == 3300
+		if (deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit" || newLeg || task.travelTicketTo != 0) && task.travelTicketTo != route.To {
 			task.confirmTravelTicket = false
 			task.travelTicketTo = route.To
 		}

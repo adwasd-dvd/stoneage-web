@@ -453,3 +453,26 @@ func TestForestryTicketDestinationChange(t *testing.T) {
 		}
 	})
 }
+
+func TestForestrySubplanTicket(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "permit-sub", 3406, 26, 13)
+	c.Level = 80
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		w.addItem(e.inv, w.newItem(w.game.Items[13071]))
+		child, _ := playerAssistPlan("quest:forestry-permit")
+		parent, _ := playerAssistPlan("quest:hero-water-stone")
+		step, ok := w.playerActivityStep(e, child)
+		if !ok || step.Target.To != 3300 || step.PlanID != child.ID {
+			t.Error("missing permit flight")
+			return
+		}
+		task := &playerAssistTask{plan: parent, state: "running", confirmTravelTicket: true}
+		e.assistTask = task
+		w.stepPlayerNativeActivity(e, task, step)
+		if task.state != "paused" || task.travelTicketTo != 3300 || task.ticketPrompt == "" || e.floor != 3406 || !w.hasItem(e, 13071) {
+			t.Error("parent approval spent on child flight")
+		}
+	})
+}
