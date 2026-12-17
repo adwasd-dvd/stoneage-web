@@ -361,3 +361,43 @@ func TestResidentBBSHiddenConflictAfterReload(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentBBSDeferredTrainingVoteAge(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 1, true)
+		w.EnableResidentScoreV2()
+		author := actors[0]
+		p := bbsScoredPost(t, w, author, 7)
+		bbs := w.aiActors.bbs
+		p.Support = 1
+		for _, mode := range []string{"future", "mixed", "wrong-board"} {
+			bad := *p
+			switch mode {
+			case "future":
+				bad.Created = now.Unix() + 1
+			case "mixed":
+				bad.Event = &ResidentBBSEvent{}
+			case "wrong-board":
+				bad.Board = "help"
+			}
+			bbs.posts = []*ResidentBBSPost{&bad}
+			bbs.markUnsettled(*now)
+			if bbs.pending[p.Author] {
+				t.Errorf("%s pending", mode)
+			}
+			bbs.markPending(p.Author)
+			w.settleResidentBBSScore(author)
+			if bad.Points != 10 {
+				t.Errorf("%s settled", mode)
+			}
+		}
+		bbs.posts = []*ResidentBBSPost{p}
+		*now = now.Add(residentBBSFresh + time.Minute)
+		bbs.markUnsettled(*now)
+		w.settleResidentBBSScore(author)
+		if p.Points != 11 {
+			t.Error("valid old votes lost")
+		}
+	})
+}

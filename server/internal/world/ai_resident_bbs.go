@@ -280,7 +280,7 @@ func (w *World) EnableResidentBBS() error {
 		bbs.posts = append(bbs.posts, post)
 	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
-	bbs.markUnsettled()
+	bbs.markUnsettled(w.now())
 	roster.bbs = bbs
 	return nil
 }
@@ -518,13 +518,19 @@ func (bbs *residentBBS) uniquePostID(i int) bool {
 	return id > 0 && !bbs.conflictedIDs[id] && (i == 0 || posts[i-1].ID != id) && (i+1 == len(posts) || posts[i+1].ID != id)
 }
 
-// Check shared evidence before ranking, deduplication or credit.
-func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
+// Historical votes may settle after expiry. A missing pace or base rate
+// on an old post precludes new comparisons, not previously earned votes.
+func (bbs *residentBBS) validTrainingPost(i int, now time.Time) bool {
 	p := bbs.posts[i]
 	x := p.Training
-	if p.Board != residentBBSBoardTrain || x == nil || p.Event != nil || p.Experience != nil ||
-		!bbs.uniquePostID(i) || p.Author == "" || p.Created <= 0 || p.Created > now.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh ||
-		x.LevelMin < 1 || x.LevelMin > x.LevelMax || x.Party < 1 || x.Pace <= 0 || x.BaseXPPerMinute <= 0 {
+	return p.Board == residentBBSBoardTrain && x != nil && p.Event == nil && p.Experience == nil &&
+		bbs.uniquePostID(i) && p.Author != "" && p.Created > 0 && p.Created <= now.Unix() &&
+		x.LevelMin >= 1 && x.LevelMin <= x.LevelMax && x.Party >= 1
+}
+
+func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
+	p := bbs.posts[i]
+	if !bbs.validTrainingPost(i, now) || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh || p.Training.Pace <= 0 || p.Training.BaseXPPerMinute <= 0 {
 		return nil
 	}
 	return p

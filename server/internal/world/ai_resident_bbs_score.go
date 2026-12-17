@@ -184,12 +184,23 @@ func (bbs *residentBBS) markPending(author string) {
 	bbs.pending[author] = true
 }
 
+func (bbs *residentBBS) unsettled(i int, now time.Time) bool {
+	p := bbs.posts[i]
+	if !p.Scored || p.target() == p.Points {
+		return false
+	}
+	if p.Board == residentBBSBoardTrain || p.Training != nil {
+		return bbs.validTrainingPost(i, now)
+	}
+	return bbs.uniquePostID(i)
+}
+
 // markUnsettledResidentBBS marks every author with a scored post whose
 // booked points lag its votes, so a restart that happened while votes
 // waited still books them (settleResidentBBSScore).
-func (bbs *residentBBS) markUnsettled() {
+func (bbs *residentBBS) markUnsettled(now time.Time) {
 	for i, post := range bbs.posts {
-		if post.Scored && post.target() != post.Points && bbs.uniquePostID(i) {
+		if bbs.unsettled(i, now) {
 			bbs.markPending(post.Author)
 		}
 	}
@@ -203,8 +214,9 @@ func (w *World) settleResidentBBSScore(e *entity) {
 	}
 	delete(w.aiActors.bbs.pending, e.aiActor.key)
 	bbs := w.aiActors.bbs
+	now := w.now()
 	for i, post := range bbs.posts {
-		if post.Author == e.aiActor.key && post.Scored && post.target() != post.Points && bbs.uniquePostID(i) {
+		if post.Author == e.aiActor.key && bbs.unsettled(i, now) {
 			w.settleResidentBBSPostScore(e.aiActor, post)
 			w.saveResidentBBSPost(post)
 		}
