@@ -144,12 +144,16 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				p := w.aiActors.profiles[aiCompanionProfiles+1]
 				p.char.Level = 8
 				peer = w.placeAIActor(p, fishingOutskirts, 634, 492)
-				w.setResidentIntent(e, "explore", "rule")
+				if name == "quest_knowledge" {
+					w.setResidentIntent(e, "quest", "rule")
+					r := e.aiActor.resident
+					r.activity = activityQuest
+					r.intent.Ranking = &[13]residentBid{{Goal: "quest", Quest: "adult-rite"}}
+				} else {
+					w.setResidentIntent(e, "explore", "rule")
+				}
 				w.observeResidentWorkLedger(e)
 				l := e.aiActor.resident.workLedger
-				if name == "quest_knowledge" {
-					l.current.Bid = residentBid{Goal: "quest", Quest: "adult-rite"}
-				}
 				l.Wishes = []residentWish{{ID: "rebirth", Weight: 65}, {ID: "helper", Weight: 35}}
 				if name == "blocked_wish" {
 					l.planner.queue(ledgerPlanBlocked, w.now())
@@ -162,6 +166,12 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					if k := input.QuestKnowledge; k == nil || k.Phase != "accept" || k.RequiredLevel != 30 || k.Level != 8 {
 						t.Fatalf("planner missed quest: %+v", k)
 					}
+					w.Do(func() {
+						e.aiActor.resident.intent.Until = w.now()
+						if w.actorObservation(e).QuestKnowledge != nil {
+							t.Error("expired quest still attached to observation")
+						}
+					})
 					return
 				}
 				if input.Ledger == nil || !slices.Contains(input.Options, action) || !slices.Contains(input.Options, "wish/helper") {

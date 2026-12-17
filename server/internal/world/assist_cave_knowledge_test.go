@@ -53,7 +53,15 @@ func TestCaveKnowledgeShared(t *testing.T) {
 				if fact := w.actorObservation(e).QuestKnowledge; fact != nil {
 					t.Errorf("previous quest after switching work: %s", fact.Quest)
 				}
+				r.sharedAssist = &residentSharedAssist{id: caveCampaignID}
+				l.current = w.residentCurrentWork(e)
+				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != caveCampaignTitle {
+					t.Errorf("missing live campaign: %+v", fact)
+				}
 				r.sharedAssist = nil
+				if w.actorObservation(e).QuestKnowledge != nil {
+					t.Error("stopped campaign still attached to observation")
+				}
 			}
 			for _, id := range []int{13046, 13046, 13045} {
 				w.addItem(e.inv, w.newItem(g.Items[id]))
