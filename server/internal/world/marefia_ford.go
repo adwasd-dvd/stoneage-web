@@ -214,6 +214,10 @@ func (w *World) keepBlueVeteran(e *entity) bool {
 		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || e.aiActor.resident.intent.Goal != "pet" {
 		return false
 	}
+	d := w.importedAssistRoutes[blueSceneryID]
+	if w.aiActors == nil || !w.aiActors.expeditions || d.program == nil || d.program.Unavailable != "" || d.script == nil || d.floor != 21201 {
+		return false
+	}
 	slot, m, block := journeyPet(e)
 	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || m.Level != 45 || m.LimitLevel != 45 || slot == e.pets.Battle ||
 		!w.residentBattlePetAvailable(e, e.pets.Battle) || !e.eventDone(70) || !w.hasItem(e, 19624) || !e.eventDone(4) || e.char.Level < 65 {
