@@ -750,6 +750,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			reason = "为打不动的练级路线投资战力 · " + reason
 			rate = max(rate, 4.8)
 		}
+		// Compete as a pet bid. Don't attach a nearby capture script to this goal.
+		if practice >= 0 && w.residentFirstMarefia(e, e.pets.Pets[practice]) {
+			reason, rate = firstMarefiaPracticeGoal, 6
+			captureScriptReady = false
+		}
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}
 	// Fusion is another way to get a pet (#584): it takes the pet goal when

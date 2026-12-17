@@ -414,7 +414,7 @@ func (w *World) residentBabyForPractice(e *entity) int {
 		if pet.Level >= target || slot == e.pets.Battle && !active && target == 6 {
 			continue
 		}
-		if active || doctorRecruit(e, pet) {
+		if active || doctorRecruit(e, pet) || w.residentFirstMarefia(e, pet) {
 			return slot
 		}
 		if target == 6 {
@@ -436,7 +436,19 @@ func (w *World) residentBabyForPractice(e *entity) int {
 	return starter
 }
 
+const firstMarefiaPracticeGoal = "带玛蕾菲雅练到 10 级，准备去萨姆吉尔村看风景"
+
+// Only the owner's first leg after Shinzo. Do not treat a box pet or
+// a traded spirit as permission to interrupt other training plans.
+func (w *World) residentFirstMarefia(e *entity, pet *Pet) bool {
+	return pet != nil && pet.TempNo == transPetRebel && pet.EnemyID == 1479 && pet.LimitLevel == 10 &&
+		pet.Level >= 1 && pet.Level < 10 && pet.Owner == e.char.ID && e.eventDone(70) && w.hasItem(e, 19624) && !w.fixedResidentLeveling(e)
+}
+
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	if w.residentFirstMarefia(e, pet) {
+		return 10
+	}
 	if pet != nil && pet.Level == 15 && pet == w.petAt(e, e.pets.Battle) && w.katanTrainee(e, e.pets.Battle) {
 		return 16
 	}
@@ -642,7 +654,9 @@ func (w *World) stepResidentPetPractice(e *entity) bool {
 	pet := e.pets.Pets[slot]
 	target := w.residentPetPracticeTarget(e, pet)
 	label := "村外带练" + pet.displayName()
-	if target > 6 {
+	if w.residentFirstMarefia(e, pet) {
+		label = firstMarefiaPracticeGoal
+	} else if target > 6 {
 		label = fmt.Sprintf("培养%s到 Lv.%d，准备去阿布继续练", pet.displayName(), target)
 	}
 	if e.aiActor.goal != label {
