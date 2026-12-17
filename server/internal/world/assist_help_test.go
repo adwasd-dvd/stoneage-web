@@ -81,6 +81,10 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson := publishLedgerFlight(t, w, author, clock, source)
 			addAlternativeFeatherRecords(w, lesson)
+			// Publishing runs the resident interpreter before the player asks.
+			routing := w.aiActors.scriptHelp.Routing
+			want.Routing.InterpreterRetries = routing.InterpreterRetries
+			want.Routing.InterpreterItemHandbacks = routing.InterpreterItemHandbacks
 			price = lesson.spec.Price
 			*now = w.now()
 			w.now = func() time.Time { return *now }
