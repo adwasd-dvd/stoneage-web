@@ -9,6 +9,8 @@ import (
 
 const mineID = playerQuestPrefix + "mine-certificate"
 
+var mineSite = activities.Route{Floor: 10603, At: activities.Point{33, 10}, Action: "encounter", Encounter: 239}
+
 type mineRun struct {
 	ore              int
 	book, challenged bool
@@ -57,6 +59,10 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 
 func mineEastOfRock(e *entity) bool {
 	return e.floor == 10603 && e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
+}
+
+func (w *World) mineGate() *entity {
+	return w.mineNPC(&entity{floor: 100}, 412, 339, "e0c96880d91b699a1acee3c1b02cd8e96488f148ca5e7ce8e997b540ef574265")
 }
 
 func (w *World) mineRock() *entity {
@@ -199,7 +205,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 		if !approach(411, 339, 0) {
 			return
 		}
-		n := w.mineNPC(e, 412, 339, "e0c96880d91b699a1acee3c1b02cd8e96488f148ca5e7ce8e997b540ef574265")
+		n := w.mineGate()
 		if n == nil || n.hidden() {
 			stop("请核对入口")
 			return
@@ -272,7 +278,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 				w.mineWalk(e, t, 10603, mineSecond)
 				return
 			}
-			r := activities.Route{Floor: 10603, At: activities.Point{33, 10}, Action: "encounter", Encounter: 239}
+			r := mineSite
 			if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, 239) {
 				stop("请检查驱魔和遇敌设置")
 				return
