@@ -153,6 +153,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				continue
 			}
 			floor, x, y := e.floor, e.x, e.y
+			if id == "five-brothers" && e.floor == 31706 && e.eventDone(31) && w.nativeActivityComplete(e, plan) && w.canDepartBrothers(e) {
+				run.advance()
+				return false
+			}
 			if w.pursueResidentActivity(e, id) {
 				if e.floor != floor || e.x != x || e.y != y || e.fight != nil {
 					run.stagnant = 0

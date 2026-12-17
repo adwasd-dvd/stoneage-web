@@ -508,3 +508,12 @@ func (w *World) stepAntelope(e *entity, t *playerAssistTask) {
 	}
 	next()
 }
+
+// Preview the next decision without the completed script occupying the
+// resident. Keep the normal walking exit if a departure is unavailable.
+func (w *World) canDepartBrothers(e *entity) bool {
+	probe, actor, resident := *e, *e.aiActor, *e.aiActor.resident
+	probe.aiActor, actor.resident, resident.script = &actor, &resident, nil
+	_, score := w.residentAntelope(&probe)
+	return score > 0
+}
