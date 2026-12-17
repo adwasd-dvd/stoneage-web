@@ -110,6 +110,7 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	revisit                    *residentLedgerSupplyQuote
 	training                   *residentTrainingReceipt
 	events                     residentLedgerPlanEvents
 	until, next                time.Time
@@ -441,6 +442,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			}
 		}
 	}
+	p.revisit = nil // A new decision supersedes any earlier detour.
 	p.pending = q
 	input.Options = q.options
 	input.LedgerPlanFailure = p.recentFailure
@@ -572,6 +574,13 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
 	if acted {
 		stats.Dispatched++
+		if q.blocked && bid.Goal == "quest" && len(q.supply) == 1 {
+			for _, offer := range q.supply {
+				if w.revisitableSupply(offer) {
+					l.planner.revisit = &offer
+				}
+			}
+		}
 		if bid.Goal == "team" && party == nil && residentOwnTeam(e) {
 			stats.PartiesFormed++
 		}

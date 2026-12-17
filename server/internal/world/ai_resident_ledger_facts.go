@@ -321,3 +321,69 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	l.planner.recentFailure = "supply_dispatch_failed"
 	return false
 }
+
+// Only a matching personal receipt or independent corroboration merits a
+// second look. A first report is still available to the model as a lead.
+func (w *World) revisitableSupply(offer residentLedgerSupplyQuote) bool {
+	a := offer.attempt
+	if a == nil || offer.fact.ForumCaution != "" {
+		return false
+	}
+	if offer.memory.purchased {
+		return offer.memory.progressed && offer.memory.paid == offer.fact.Gold
+	}
+	post := w.residentBBSPost(a.post)
+	return offer.fact.PriorStep != "" && post != nil && post.Experience != nil && post.Experience.Reliable
+}
+
+// At the next idle scoring turn after a quest detour, reconsider a single
+// proven useitem gap. Never replay a model order or extend the checkpoint.
+func (w *World) revisitLedgerSupply(e *entity, l *residentWorkLedger, best residentBid, state residentDecisionState) bool {
+	old := l.planner.revisit
+	if old == nil || l.planner.pending != nil {
+		return false
+	}
+	l.planner.revisit = nil
+	now := w.now()
+	b := l.block(old.fact.Work)
+	if b == nil || !b.blocked(now) || b.Reason != residentBlockItem || !b.At.Equal(old.at) || !b.Fill || b.filling(now) {
+		return false
+	}
+	program := w.aiActors.scripts[b.Bid.Script]
+	if b.Bid.Goal != "script" || program == nil || program.Unavailable != "" || !b.checkpoint.valid(e, program, now) {
+		return false
+	}
+	x := l.find(residentTierShort, b.Key)
+	if x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) || e.party != nil {
+		return false
+	}
+	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+	fresh := w.ledgerSupplyQuote(e, b, safe)
+	if fresh.fact != old.fact || !old.sameGuide(fresh) || fresh.remedy.npc != old.remedy.npc || !w.revisitableSupply(fresh) {
+		return false
+	}
+	// Never widen a single ticket/item to a batch, sale or another trip.
+	remedies, blocked := w.residentInterruptedPreparation(e, b.checkpoint.run.script)
+	if blocked != nil || len(remedies) != 1 {
+		return false
+	}
+	r := remedies[0]
+	if r.kind != remedyBuy || r.count != 1 || r.npc != fresh.remedy.npc || r.good.def != fresh.remedy.good.def || r.good.price != fresh.fact.Gold {
+		return false
+	}
+	until := b.RetryAfter
+	if b.checkpoint.run.expires.Before(until) {
+		until = b.checkpoint.run.expires
+	}
+	if f := b.Filler; f != nil {
+		if f.Key != b.Key || f.Frame.Entry != x.ID || !f.Frame.Resumable || f.Tries >= residentBlockFillerTries {
+			return false
+		}
+		f.Until = until
+		w.applyResidentWorkFiller(e, b, now)
+	} else {
+		w.bookWorkFiller(e, l, b, now, residentBid{Goal: "script", Script: b.Bid.Script})
+		b.Filler.Until = until
+	}
+	return true
+}

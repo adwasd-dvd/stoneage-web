@@ -68,6 +68,11 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 
 func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Helper()
+	runResidentLedgerFlightPlan(t, w, e, now, program, destination, away, returnToPoint, "", throughPlanner...)
+}
+
+func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, throughPlanner ...func(residentLedgerSupplyQuote)) {
+	t.Helper()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
 	e.char.Gold = 100000
@@ -202,10 +207,19 @@ func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time
 			check(quotes[option])
 		}
 		q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
+		if detour != "" {
+			q.blocked, q.reply = true, detour
+			q.options = append(q.options, detour)
+		}
 		if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
 			t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
 		}
-		if block.Filler == nil {
+		if detour != "" {
+			if l.planner.revisit == nil || e.char.Gold != gold || stats.Model.Dispatched != 1 || stats.Model.SuppliesBought != 0 || r.intent.Goal != "quest" {
+				t.Error("alternative must start first without spending")
+				return
+			}
+		} else if block.Filler == nil {
 			fillersClosed = 0
 		}
 	}
@@ -311,4 +325,63 @@ func finishExperienceIntegrationFlight(w *World, e *entity, now *time.Time) {
 		*now = now.Add(time.Second)
 		w.stepResidentScript(e)
 	}
+}
+
+func TestResidentLedgerRevisitAfterQuest(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		p.RunMinutes = 5
+		runResidentLedgerFlight(t, w, e, now, p, true, false, nil)
+		finishExperienceIntegrationFlight(w, e, now)
+		*now = now.Add(20 * time.Minute)
+		w.warpForAny(e, fishingVillage, 91, 90, false)
+		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+		runResidentLedgerFlightPlan(t, w, e, now, p, 3000, true, false, "action/quest/adult-rite/", func(offer residentLedgerSupplyQuote) {
+			l := e.aiActor.resident.workLedger
+			b := l.block(offer.fact.Work)
+			if !w.revisitableSupply(offer) || b == nil {
+				t.Error("missing known supply")
+				return
+			}
+			check := func(reason string) {
+				t.Helper()
+				l.planner.revisit = &offer
+				state := w.residentDecisionState(e)
+				if w.revisitLedgerSupply(e, l, residentBid{Goal: "quest"}, state) || l.planner.revisit != nil || b.filling(*now) || e.aiActor.resident.sharedAssist != nil {
+					t.Errorf("revisited invalid gap: %s", reason)
+				}
+			}
+			gold := e.char.Gold
+			e.char.Gold = 0
+			check("cash")
+			e.char.Gold = gold
+			run := b.checkpoint.run
+			expiry := run.expires
+			run.expires = *now
+			check("expired")
+			run.expires = expiry
+			title := p.Title
+			p.Title += "改"
+			check("revision")
+			p.Title = title
+			post := w.aiActors.bbs.posts[0]
+			post.Failed = 2
+			check("contradiction")
+			post.Failed = 0
+			floor := b.checkpoint.floor
+			b.checkpoint.floor++
+			check("map")
+			b.checkpoint.floor = floor
+		})
+		stats := w.aiActors.workLedgerStats
+		if stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 || stats.Model.Dispatched != 1 || stats.Resumed != 1 || e.aiActor.resident.workLedger.planner.revisit != nil {
+			t.Errorf("native resumption attributed to planner or not consumed: %+v", stats.Model)
+		}
+	})
 }
