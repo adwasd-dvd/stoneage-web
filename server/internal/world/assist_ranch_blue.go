@@ -38,9 +38,13 @@ func (w *World) newRanchTrip(e *entity) *ranchTrip {
 
 func (w *World) ranchEntry(e *entity) proto.AssistScript {
 	a := proto.AssistScript{ID: ranchID, Title: ranchTitle, Category: "任务", Folder: "版本任务 › 1.82", Native: true,
-		Purpose:     "30 级单人可从卡鲁它那村步行入场，或直接在牧场起步。备三个道具空位、一个宠物空位，推荐带会手下留情的战宠。抓一只材料克克洛斯，核对栏位后亲自确认交宠，换一张证明领 450 石币。重登后已有宠物请手动换证。已持证明可凭介绍信补领蓝手环再领薪。",
+		Purpose:     "首次打工备三个道具空位、一个宠物空位，推荐带会手下留情的战宠。抓一只材料克克洛斯，核对栏位后亲自确认交宠，换一张证明领 450 石币。重登后已有宠物请手动换证。",
 		MaterialIDs: []int{2589}, Materials: []string{"一张调查证明书（向场主换 450 石币）"}}
 	t := w.newRanchTrip(e)
+	if t.certified {
+		a.Purpose = "已有调查证明书，无需再抓宠或预留宠物空位。重登后若蓝手环消失，带打工介绍信补领，再向场主交证明领 450 石币。"
+	}
+	a.Purpose = "30 级起单人从卡鲁它那村步行入场，或在牧场起步。从哥亚山一层出发需先交回信，再用卡鲁它那村羽毛 1 根（单人或集体）。" + a.Purpose
 	if t.entering {
 		a.Reason = w.ranchGap(e, t)
 	}
@@ -117,7 +121,10 @@ func (w *World) ranchGap(e *entity, t *ranchTrip) string {
 				return automaticWarpAdvice
 			}
 			slot := preferredQuestFeather(e, 13064, 13044)
-			if slot < 0 || e.inv[slot].ID != t.ticket {
+			if slot < 0 {
+				return "缺卡鲁它那村羽毛 1 根，单人或集体均可。也可自行到卡鲁它那村步行入场"
+			}
+			if e.inv[slot].ID != t.ticket {
 				return "请核对前往卡鲁它那村的羽毛"
 			}
 			d := w.itemDef(e.inv[slot])
@@ -141,8 +148,8 @@ func (w *World) ranchGap(e *entity, t *ranchTrip) string {
 			}
 		}
 	}
-	if free < boolInt(!t.certified)+boolInt(!letter)+boolInt(!blue) {
-		return "请为介绍信、蓝手环和证明留出空位"
+	if need := boolInt(!t.certified) + boolInt(!letter) + boolInt(!blue); free < need {
+		return fmt.Sprintf("请为介绍信、蓝手环和证明留出空位，背包还差 %d 格", need-free)
 	}
 	switch e.floor {
 	case 201:

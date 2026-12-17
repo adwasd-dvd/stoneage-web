@@ -533,6 +533,7 @@ const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄�
 const preparationLinks = new Map([
   ["quest:jan-family", [{ target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
   ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
+  ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" }]],
   ["quest:goaya-mail", [
     { target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" },
     { target: "quest:jan-family", label: "查看强恩一族（交回信后可从一层飞往奇喀喀村）" },
@@ -804,7 +805,7 @@ const taskGroups = [
   { title: "送药给小孩的父亲", main: "quest:fooba-father", aliases: "呼拔拔 麻痹解药 阿萨Lv3鸣子",
     hint: "在乌鲁力药剂师家交一份麻痹解药换阿萨Lv3鸣子。想留药请勿启动。" },
   { title: "卡鲁它那牧场", main: "quest:ranch-blue",
-    mainHint: "蓝手环打工。30 级起单人可从卡鲁它那村步行入场，或在牧场出发，备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
+    mainHint: "蓝手环打工。30 级起单人可从卡鲁它那村步行入场，或在牧场出发。哥亚山一层交回信后可用卡鲁它那村羽毛（单人或集体）。已有证明可直接走结算流程。首次打工备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
     aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },

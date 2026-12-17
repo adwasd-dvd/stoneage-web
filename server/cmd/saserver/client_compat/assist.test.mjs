@@ -3516,7 +3516,10 @@ test("Goaya reply offers independent destinations and counts both Jan flights", 
   const trip = { id: "quest:jan-family", native: true, materialIDs: [13066, 2486, 2487, 13066, 2488],
     materials: ["去程单人羽毛", "花", "母亲的发饰", "返程单人羽毛", "信"] };
   const ranch = { id: "quest:ranch-blue", native: true };
-  const links = relatedScriptChoices("quest:goaya-mail", [trip, ranch]);
+  const mail = { id: "quest:goaya-mail", native: true };
+  assert.deepEqual(relatedScriptChoices(ranch.id, [ranch]), []);
+  assert.match(relatedScriptChoices(ranch.id, [mail])[0].label, /交回信.*卡鲁它那村可直接步行/);
+  const links = relatedScriptChoices(mail.id, [trip, ranch]);
   assert.deepEqual(links.map(link => link.target), [trip.id, ranch.id]);
   assert.match(links[1].label, /交回信后.*羽毛.*步行/);
   const permit = { id: "quest:forestry-permit", native: true };
