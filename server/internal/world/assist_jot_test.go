@@ -117,6 +117,11 @@ func TestJOTRoute(t *testing.T) {
 							if !seen[r.next] || r.fly {
 								seen[r.next] = true
 								guide := w.currentQuestKnowledge(e)
+								help := w.assistHelpPlan(e, task).QuestKnowledge
+								if help == nil || help.JOT == nil || *help.JOT != jotFact(b, r.next) || guide == nil || guide.JOT == nil || *guide.JOT != *help.JOT {
+									t.Errorf("station %d help=%+v guide=%+v", r.next, help, guide)
+									return
+								}
 								if guide == nil || guide.Phase == "unconfirmed" || !strings.Contains(guide.Next, w.jotProgressText(*r)) || (guide.Phase == "flight") != r.fly {
 									t.Errorf("stage %d %+v", r.next, guide)
 									return
@@ -381,7 +386,7 @@ func TestJOTMixedConsent(t *testing.T) {
 		}
 		e.floor = floor
 		w.addItem(e.inv, w.newItem(g.Items[13063]))
-		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "预算已变化") {
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.JOT != nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "预算已变化") {
 			t.Errorf("changed tickets %+v", k)
 		}
 		if w.assistTaskCheckpoint(e, task) != nil {

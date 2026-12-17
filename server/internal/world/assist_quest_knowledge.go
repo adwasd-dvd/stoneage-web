@@ -11,6 +11,7 @@ import (
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
 // or a ledger title. A prior exchange is evidence, not current permission.
 type questKnowledge struct {
+	JOT           *JOTStopFact   `json:"jot,omitempty"`
 	Storage       *storageStatus `json:"storage,omitempty"`
 	SceneryLevel  int            `json:"sceneryLevel,omitempty"`
 	SceneryFloor  int            `json:"sceneryFloor,omitempty"`
@@ -775,6 +776,8 @@ func (w *World) jotKnowledge(e *entity, id string) *questKnowledge {
 	}
 	k.Quest += " · " + []string{"A", "B"}[r.branch]
 	k.NeedFree = r.slots()
+	station := jotFact(r.branch, r.next)
+	k.JOT = &station
 	k.Phase, k.Next = "route", w.jotProgressText(r)
 	if r.fly {
 		kind := "单人"

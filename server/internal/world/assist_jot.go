@@ -12,6 +12,7 @@ import (
 )
 
 const jotPrice = 2000
+const jotShopX, jotShopY = 94, 94
 const jotA = playerQuestPrefix + "jot-a"
 const jotB = playerQuestPrefix + "jot-b"
 
@@ -171,7 +172,7 @@ func (r jotRun) slots() int {
 }
 
 func (w *World) jotProgressText(r jotRun) string {
-	stop := jotRoutes[r.branch][r.next]
+	stop := jotFact(r.branch, r.next)
 	stage := fmt.Sprintf("第 %d/12 站", r.next)
 	switch r.next {
 	case 0:
@@ -179,7 +180,7 @@ func (w *World) jotProgressText(r jotRun) string {
 	case 13:
 		stage = "十二站已完成，交石领奖"
 	}
-	return fmt.Sprintf("%s · %s（%d，%d）", stage, w.assistFloorName(stop.floor), stop.x, stop.y)
+	return fmt.Sprintf("%s · %s（%d，%d）", stage, w.assistFloorName(stop.Floor), stop.X, stop.Y)
 }
 
 func (w *World) jotPreparation(e *entity, r jotRun, budget int, reason string) string {
@@ -325,7 +326,7 @@ func (w *World) buyJOTFeather(e *entity, t *playerAssistTask) bool {
 		return false
 	}
 	for _, n := range w.floors[3000] {
-		if n.npc == nil || n.hidden() || n.npc.Function != "ItemShop" || n.x != 94 || n.y != 94 {
+		if n.npc == nil || n.hidden() || n.npc.Function != "ItemShop" || n.x != jotShopX || n.y != jotShopY {
 			continue
 		}
 		goods := w.buyerShopGoods(e, n)

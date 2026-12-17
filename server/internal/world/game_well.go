@@ -41,6 +41,9 @@ func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
 
 func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
+	if note, ok := jotGuide(q); ok {
+		return note, true
+	}
 	if note, ok := brothersGuide(q); ok {
 		return note, true
 	}

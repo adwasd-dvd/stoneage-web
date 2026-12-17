@@ -212,3 +212,17 @@ func TestGuideBrothers(t *testing.T) {
 		t.Fatal(b.String())
 	}
 }
+
+func TestGuideJOT(t *testing.T) {
+	var b bytes.Buffer
+	if err := query([]string{"--catalog", "jot"}, func(string) string { panic("catalog read environment") }, &b); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema  string
+		Records []world.JOTStopFact
+	}
+	if json.Unmarshal(b.Bytes(), &got) != nil || got.Schema != "stoneage.jot.v1" || len(got.Records) != 28 || got.Records[13].Floor != 4000 || got.Records[27].Floor != 3000 || strings.Contains(b.String(), "卡娜") || strings.Contains(b.String(), "answer") {
+		t.Fatal(b.String())
+	}
+}
