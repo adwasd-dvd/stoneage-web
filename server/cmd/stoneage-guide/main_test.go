@@ -197,3 +197,18 @@ func TestGuideStorage(t *testing.T) {
 		}
 	}
 }
+
+func TestGuideBrothers(t *testing.T) {
+	var b bytes.Buffer
+	if err := query([]string{"--catalog", "brothers"}, func(string) string { panic("catalog read environment") }, &b); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema  string
+		Choose  int
+		Records []world.BrothersFact
+	}
+	if json.Unmarshal(b.Bytes(), &got) != nil || got.Schema != "stoneage.brothers.v1" || got.Choose != 1 || len(got.Records) != 5 || got.Records[2].Pet != "扬奇洛斯" || got.Records[2].ReferenceHP != 10.485 {
+		t.Fatal(b.String())
+	}
+}

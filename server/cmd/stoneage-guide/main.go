@@ -13,6 +13,17 @@ import (
 
 func query(args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "--catalog" {
+		if len(args) == 2 && args[1] == "brothers" {
+			records := world.BrothersReferences()
+			if len(records) == 0 {
+				return fmt.Errorf("五兄弟兑换资料不完整")
+			}
+			return json.NewEncoder(out).Encode(struct {
+				Schema  string               `json:"schema"`
+				Choose  int                  `json:"choose"`
+				Records []world.BrothersFact `json:"records"`
+			}{"stoneage.brothers.v1", 1, records})
+		}
 		if len(args) == 2 && args[1] == "storage" {
 			return json.NewEncoder(out).Encode(struct {
 				Schema  string              `json:"schema"`
@@ -32,7 +43,7 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 			}{"stoneage.materials.v1", world.MaterialReferences()})
 		}
 		if len(args) != 2 || args[1] != "travel" {
-			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials|sot|storage")
+			return fmt.Errorf("用法：stoneage-guide --catalog travel|materials|sot|storage|brothers")
 		}
 		return json.NewEncoder(out).Encode(struct {
 			Schema  string             `json:"schema"`
