@@ -1,5 +1,13 @@
 package world
 
+// Subset of direct planner flights with a matching forum lead in the
+// selected offer. Co-occurrence does not establish why the model chose it.
+type ledgerForumFlights struct {
+	Paid     uint64 `json:"paid"`
+	Advanced uint64 `json:"advanced"`
+	Promoted uint64 `json:"promoted"`
+}
+
 // Only the planner's direct, paid order on an interrupted run creates a
 // receipt. Do not infer credit from a matching title, a forum trial, or a
 // later rule-based purchase after the model chose another task.
@@ -12,6 +20,7 @@ type ledgerFlightReceipt struct {
 	frame          residentScriptFrame
 	origin         int
 	ticket         *Item
+	forum          *residentSupplyExperienceAttempt
 	travel         TravelFact
 }
 
@@ -35,7 +44,12 @@ func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent i
 		revision: q.revision, frame: q.run.residentScriptFrame, origin: q.originFloor,
 		ticket: item, travel: f.TravelQuote,
 	}
-	w.aiActors.workLedgerStats.Model.FlightsPaid++
+	stats := &w.aiActors.workLedgerStats.Model
+	stats.FlightsPaid++
+	if a := q.attempt; a != nil && a.run == q.run && a.post > 0 && f.PriorStep != "" && f.ForumCaution == "" {
+		q.run.flight.forum = a
+		stats.ForumFlights.Paid++
+	}
 }
 
 // Take once before useitem, even when the native action refuses the item.
@@ -64,5 +78,12 @@ func (w *World) confirmLedgerFlight(e *entity, run *residentScriptRun, f *ledger
 	if f == nil || run.pc != f.frame.pc+1 || e.floor != f.travel.Destination || e.x != f.travel.LandingX || e.y != f.travel.LandingY || w.countItem(e, f.travel.ItemID) != 0 {
 		return
 	}
-	w.aiActors.workLedgerStats.Model.FlightsAdvanced++
+	stats := &w.aiActors.workLedgerStats.Model
+	stats.FlightsAdvanced++
+	if f.forum != nil {
+		stats.ForumFlights.Advanced++
+		if f.forum.promoted {
+			stats.ForumFlights.Promoted++
+		}
+	}
 }

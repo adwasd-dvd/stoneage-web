@@ -621,7 +621,7 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 			t.Errorf("expected one failed supply, got %d", stats.Model.SupplyFailed)
 		}
 		if stats.Model.Dispatched != 1 || stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 ||
-			stats.Resumed != 0 || stats.Model.FlightsPaid != 0 || stats.Model.FlightsAdvanced != 0 ||
+			stats.Resumed != 0 || stats.Model.FlightsPaid != 0 || stats.Model.FlightsAdvanced != 0 || stats.Model.ForumFlights != (ledgerForumFlights{}) ||
 			post.Succeeded != 1 || post.Experience.Reliable {
 			t.Error("expected a single dispatch without payment, progress or guide confirmation")
 		}
@@ -1170,6 +1170,9 @@ func checkSharedFlightModelChoice(t *testing.T, model DialogueModel) {
 			}
 		})
 		finishExperienceIntegrationFlight(w, b, now)
+		if got := w.aiActors.workLedgerStats.Model.ForumFlights; got != (ledgerForumFlights{Paid: 1, Advanced: 1, Promoted: 1}) {
+			t.Errorf("shared flight did not promote its own guide exactly once: %+v", got)
+		}
 		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
 			w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
 			t.Fatal("second resident did not confirm the shared guide exactly once")
@@ -1281,5 +1284,35 @@ func TestResidentSupplyCommonForumFare(t *testing.T) {
 	})
 	if !checked {
 		t.Fatal("missing planner observation")
+	}
+}
+
+func TestResidentSharedFlightAttribution(t *testing.T) {
+	for _, mode := range []string{"corroborated", "different-price", "withdrawn"} {
+		t.Run(mode, func(t *testing.T) {
+			withSharedFlightGuide(t, 50, 5000, false, func(w *World, _, b *entity, now *time.Time, program *activities.Script) {
+				post := w.aiActors.bbs.posts[0]
+				var want ledgerForumFlights
+				switch mode {
+				case "corroborated":
+					w.aiActors.bbs.experienceWitnesses[post.ID]["another-witness"] = ResidentBBSResultGood
+					post.Succeeded, post.Experience.Reliable = 2, true
+					want.Paid, want.Advanced = 1, 1
+				case "different-price":
+					post.Experience.MaxCost++
+				case "withdrawn":
+					post.Failed = 2
+				}
+				runResidentLedgerFlightPlan(t, w, b, now, program, 5000, true, false, "", nil, func(q residentLedgerSupplyQuote) {
+					if (q.fact.PriorStep != "") != (want.Paid == 1) || (q.fact.ForumCaution != "") != (want.Paid == 0) {
+						t.Fatal("unexpected guide status")
+					}
+				})
+				stats := w.aiActors.workLedgerStats.Model
+				if stats.FlightsAdvanced != 1 || stats.ForumFlights != want {
+					t.Errorf("advanced=%d shared=%+v want=%+v", stats.FlightsAdvanced, stats.ForumFlights, want)
+				}
+			})
+		})
 	}
 }
