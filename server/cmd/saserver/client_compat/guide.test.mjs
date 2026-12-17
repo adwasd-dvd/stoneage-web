@@ -113,3 +113,14 @@ test("album names and printed references resolve to the same growth row", () => 
   assert.equal(filterGameGuide(rows, "风魔兽成长").length, 0);
   assert.equal(filterGameGuide(rows, "#187").length, 0);
 });
+
+test("cave battles show destinations and tolerate an older snapshot", () => {
+  const rows = gameGuideRows(doc);
+  assert.equal(gameGuideRows({ ...doc, darkCave: undefined }).length, rows.length - 2);
+  const find = q => filterGameGuide(rows, q);
+  assert.deepEqual(find("MM 转宠").map(r => r.script), ["quest:dark-cave-maze", "quest:dark-cave-upper"]);
+  assert.match(find("漆黑的守护兽")[0].text, /5 名敌人，最高 110 级.*32011（56,36）/);
+  assert.match(find("帖拉所伊朵 32020")[0].text, /10 名敌人，最高 120 级.*32021（29,57）/);
+  assert.equal(find("#32020").length, 0);
+  assert.throws(() => gameGuideRows({ ...doc, darkCave: [{ ...doc.darkCave[0], enemies: [] }] }));
+});
