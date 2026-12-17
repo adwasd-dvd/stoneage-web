@@ -218,3 +218,17 @@ func (w *World) residentYamTrip(e *entity) (proto.AssistScript, float64) {
 func yamRoadWait(t *playerAssistTask) bool {
 	return t.result().State == assistTaskPaused && (t.reason == assistReasonGuardBusy || t.resume.encounterHP > 0 || t.recoveryHold != "")
 }
+
+// Only a timeout at the original guard is resumable. A new bid must
+// still pass the normal cooldown, quest, health and fare checks.
+func (w *World) expiredYamGuardStop(e *entity, task *playerAssistTask) *assistRoutePoint {
+	g := task.resume.guard
+	if g == nil || task.reason != assistReasonGuardBusy || !isResident(e) || e.aiActor.retiring || e.aiActor.entity != e || w.now().Before(g.until) || !g.sameEncounter(w, e) {
+		return nil
+	}
+	run := e.aiActor.resident.sharedAssist
+	if run == nil || run.id != yamTripID || run.task != task || run.closed {
+		return nil
+	}
+	return residentYamRoad(e)
+}

@@ -206,7 +206,11 @@ type assistGuardWait struct {
 }
 
 func (g *assistGuardWait) valid(w *World, e *entity) bool {
-	return w.now().Before(g.until) && e.party == nil && g.from == (assistRoutePoint{e.floor, e.x, e.y}) && w.floors[e.floor][g.npc.id] == g.npc
+	return w.now().Before(g.until) && g.sameEncounter(w, e)
+}
+
+func (g *assistGuardWait) sameEncounter(w *World, e *entity) bool {
+	return e.party == nil && g.from == (assistRoutePoint{e.floor, e.x, e.y}) && g.npc != nil && w.floors[e.floor][g.npc.id] == g.npc
 }
 
 func (w *World) waitForAssistGuard(e, n *entity) {

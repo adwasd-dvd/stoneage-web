@@ -1140,6 +1140,11 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 		return
 	}
 	if task.state == "paused" && task.resume.guard != nil && !task.resume.guard.valid(w, e) {
+		// The resident planner may run after this tick. Let it consume the
+		// expired wait without losing the original guard and position.
+		if w.expiredYamGuardStop(e, task) != nil {
+			return
+		}
 		task.resume = assistResumeCondition{}
 		task.sendStatus(e, "paused", "挑战等候已结束，请核对位置和任务后手动继续", true)
 		return
