@@ -1110,6 +1110,12 @@ def bbs_experience_post(post, now):
         facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
         if low < high:
             facts.append("历史成交价不一，购买前请核对柜台报价")
+    # addLedgerSupplyEvidence withholds PriorStep on either warning.
+    # A price range cannot match any single current quote at both ends.
+    if not stale and (unchanged or (consumed and low < high)):
+        facts.append("台账规划只把这条攻略作为提醒，不作为补给推荐")
+        if unchanged:
+            facts.append("仅凭数量未减少无法判断任务成败")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
         "author": "匿名居民", "title": f"缺少 {guide_text(exp.get('itemName')) or '指定道具'} ×{count or '未知'}",

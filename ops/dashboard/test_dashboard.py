@@ -755,6 +755,24 @@ class DashboardTest(unittest.TestCase):
                 self.assertEqual(invalid["experienceStatus"], "攻略适用条件不完整，暂不采信")
                 self.assertEqual(invalid["supplyRecords"], view["supplyRecords"])
 
+    def test_resident_forum_separates_supply_history_from_planner_cautions(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=100, item=42)
+        guide = dict(key=key, minCost=100, maxCost=100, reliable=True)
+        post = dict(board="experience", created=100, succeeded=2, experience=guide)
+        caution = "台账规划只把这条攻略作为提醒，不作为补给推荐"
+        for high, failed, expected in ((100, 0, 0), (120, 0, 1), (100, 1, 1), (120, 2, 1)):
+            with self.subTest(high=high, failed=failed):
+                sample = dict(post, failed=failed, experience=dict(guide, maxCost=high))
+                view = dashboard.bbs_view(sample, 101)
+                self.assertEqual(view["facts"].count(caution), expected)
+                self.assertEqual(view["supplyRecords"], {"consumed": 2, "unchanged": failed})
+                self.assertEqual("仅凭数量未减少无法判断任务成败" in view["facts"], bool(failed))
+                expired = dashboard.bbs_view(sample, 100 + dashboard.BBS_FRESH)
+                self.assertNotIn(caution, expired["facts"])
+                partial = dict(sample, experience=dict(guide, minCost=None))
+                self.assertNotIn(caution, dashboard.bbs_view(partial, 101)["facts"])
+
     def test_resident_forum_experience_is_anonymous_and_versioned(self):
         now = 1_800_000_000
         post = {"id": 1, "seq": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
