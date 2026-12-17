@@ -128,6 +128,7 @@ func TestCedarDeparture(t *testing.T) {
 			now := w.now()
 			w.now = func() time.Time { return now }
 			selected := false
+			stocked := false
 			reloaded := false
 			for range 200 {
 				now = now.Add(time.Second)
@@ -136,6 +137,9 @@ func TestCedarDeparture(t *testing.T) {
 				w.stepAIResident(e)
 				b := residentSelectedBid(e.aiActor.resident.intent)
 				selected = selected || b.Quest == cedarDeparture
+				if b.Quest == cedarDeparture && e.floor == 3300 && !mixed {
+					checkSouthFareGuards(t, w, e)
+				}
 				if !reloaded && w.hasItem(e, 13071) && !w.hasItem(e, 13063) {
 					if !w.Flush(8 * time.Second) {
 						t.Fatal("save")
@@ -151,13 +155,28 @@ func TestCedarDeparture(t *testing.T) {
 					reloaded = true
 					continue
 				}
+				if e.floor == 3300 && w.countItem(e, 13071) == 2 && !stocked {
+					if b.Quest != southTickets || e.char.Gold != 46000 || !w.Flush(8*time.Second) {
+						t.Fatal("ticket purchase")
+					}
+					w = load()
+					w.now = func() time.Time { return now }
+					p := w.aiActors.profiles[aiCompanionProfiles]
+					w.startAIResident(p)
+					e = p.entity
+					if e == nil || w.countItem(e, 13071) != 2 || e.char.Gold != 46000 || w.stepSouthTickets(e) {
+						t.Fatal("repeat purchase")
+					}
+					stocked = true
+					continue
+				}
 				if b.Quest == "forestry-permit" && e.floor == 3300 && e.aiActor.resident.script != nil {
 					if !selected || !reloaded {
 						t.Error("missing departure decision")
 					}
 					pool := parsePool(e.char.Pool)
-					if len(pool) != 1 || pool[0].ID != 13066 || w.hasItem(e, 13071) || w.countItem(e, 13063) != 1 || e.char.Gold != 50000 {
-						t.Error("ticket accounting")
+					if stocked == mixed || len(pool) != 1 || pool[0].ID != 13066 || w.countItem(e, 13071) != 2*boolInt(stocked) || w.countItem(e, 13063) != 1 || e.char.Gold != 50000-4000*boolInt(stocked) {
+						t.Errorf("ticket accounting gold %d stocked %v pos %d,%d", e.char.Gold, stocked, e.x, e.y)
 					}
 					now = advancePermit(t, w, e, w.now())
 					if !e.eventDone(18) || !w.hasItem(e, 2478) || w.hasItem(e, 13063) || e.floor != 3000 {
@@ -169,7 +188,30 @@ func TestCedarDeparture(t *testing.T) {
 					now = now.Add(time.Minute)
 					if cedarStart(t, w, e) {
 						runGemTest(t, w, e, 0)
-						cedarEnd(t, w, e)
+						if !stocked {
+							cedarEnd(t, w, e)
+						} else {
+							if e.floor != 3000 || w.countItem(e, 2481) != 1 || !w.hasItem(e, 2484) || w.hasItem(e, 2468) || e.char.Gold != 66000 || w.hasItem(e, 2478) || w.countItem(e, 13071) != 2 {
+								t.Error("settlement")
+							}
+							now = e.lastStep.Add(time.Minute)
+							w.maintainAIActorMount(e)
+							w.improveResidentBattlePet(e)
+							w.chooseResidentIntent(e)
+							bid := residentSelectedBid(e.aiActor.resident.intent)
+							if bid.Quest != foobaPlan || !w.runResidentScoredAction(e, bid) {
+								p, _ := playerAssistPlan(playerQuestPrefix + foobaPlan)
+								step, _ := w.residentActivityStep(e, p)
+								state := w.residentDecisionState(e)
+								t.Fatalf("next %s hp %d pet %d/%d blocked %s score %+v", bid.Quest, state.HP, state.PetLevel, state.PetHP, step.Blocked, w.residentQuestOpportunity(e, p, step, state))
+							}
+							replayFoobaTrip(t, w, e, 0, 3000, nil, &now, func(f func()) { f() })
+							now = now.Add(4 * time.Minute)
+							runFoobaFather(t, w, e, &now)
+							if e.floor != 3305 || !w.hasItem(e, 1264) || w.hasItem(e, 2449) || w.hasItem(e, 13071) || e.char.Gold != 66000 {
+								t.Error("father settlement")
+							}
+						}
 					}
 					return
 				}
@@ -178,4 +220,45 @@ func TestCedarDeparture(t *testing.T) {
 			t.Errorf("stuck %d %d,%d %s %s %s %.2f", e.floor, e.x, e.y, b.Goal, b.Quest, e.aiActor.goal, w.planCedarDeparture(e).value)
 		})
 	}
+}
+
+// Revalidate the offer just before committing personal funds.
+func checkSouthFareGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	quote := func() residentSupplyPurchase {
+		offer, _ := w.southTicketOffer(e, w.residentDecisionState(e))
+		return offer
+	}
+	offer := quote()
+	if offer.shop == nil || offer.count != 2 {
+		t.Fatal("missing two-ticket offer")
+	}
+	gold, pool, bag := e.char.Gold, e.char.Pool, *e.inv
+	e.char.Gold = w.residentProtectedGold(e) + 3999
+	if quote().shop != nil {
+		t.Error("spent reserve")
+	}
+	e.char.Gold = gold
+	e.char.Pool = poolString([]*Item{w.newItem(w.game.Items[13071])})
+	if quote().shop != nil {
+		t.Error("ignored stored return ticket")
+	}
+	e.char.Pool = pool
+	delete(w.floors[e.floor], offer.shop.id)
+	if quote().shop != nil {
+		t.Error("closed shop")
+	}
+	w.floors[e.floor][offer.shop.id] = offer.shop
+	for _, id := range []int{18554, 1264, 2405, 2449} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+		if quote().shop != nil {
+			t.Errorf("ignored conflict %d", id)
+		}
+		*e.inv = bag
+	}
+	w.addItem(e.inv, w.newItem(w.game.Items[13071]))
+	if quote().count != 1 {
+		t.Error("missing single top-up")
+	}
+	*e.inv = bag
 }

@@ -195,7 +195,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 	}
 	// From the feather landing or beside Baal, credit only a
 	// feasible logging job and rank it again once the permit is earned.
-	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && (distance <= 1 || e.x == 69 && e.y == 51) && w.canPlanCedar(e) {
+	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && (distance <= 1 || southFeatherStop(e)) && w.canPlanCedar(e) {
 		value = max(value, minutes*cedarWorkValue)
 		reasons = append(reasons, "已到乌鲁力村，持加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
@@ -275,7 +275,13 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 // A prepared resident leaving Jaja can trade the antidote in the same room.
 // Count half the potential follow-up score and rank the actual exchange anew.
 func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, string) {
-	if !w.hasItem(e, 2481) || w.hasItem(e, 1264) || w.residentQuestFeatherCount(e, "feather:3300") < 2 ||
+	if !w.hasItem(e, 2481) || w.residentQuestFeatherCount(e, "feather:3300") < 2 {
+		return 0, ""
+	}
+	return w.foobaRewardOpportunity(e, state)
+}
+func (w *World) foobaRewardOpportunity(e *entity, state residentDecisionState) (float64, string) {
+	if w.hasItem(e, 1264) ||
 		!w.residentIslandQuestReady(e) || state.PetLevel < 60 || w.residentDownBlocked(e, 138) || w.residentSharedTrainingDanger(e, 138) {
 		return 0, ""
 	}
