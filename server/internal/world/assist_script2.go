@@ -283,6 +283,9 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	entry.Category = p.Category
 	describeManorWalk(d, entry)
 	describeClassicWalk(d, entry)
+	if wellWalk(p.ID) {
+		entry.Purpose += " " + w.wellHint(e)
+	}
 	w.describeGaruna(e, entry)
 	w.describeRex(e, entry)
 	if hint := w.mmFlightBlock(e, p.ID); hint != "" {

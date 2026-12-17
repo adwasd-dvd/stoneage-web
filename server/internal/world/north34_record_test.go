@@ -201,7 +201,10 @@ func north34Record(t *testing.T, mail bool) {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + yamPlan, ConfirmItems: []int{2416, 2423}})
 				confirmNorthFlights(t, w, id)
 				reload()
-				exChar(w, id, func(e *entity) { checkNorthAxe(t, w, e, 42950-cost) })
+				exChar(w, id, func(e *entity) { checkNorthAxe(t, w, e, 42950-cost); checkNorthWell(t, w, e) })
+				if !t.Failed() {
+					finishPlayerWell(t, w, id, cl, reload, 42950-cost, at.home == 2006)
+				}
 			}
 			if w.Panics() != 0 {
 				t.Fatal("panic")
