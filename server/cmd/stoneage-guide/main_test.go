@@ -56,3 +56,52 @@ func TestGuideQuery(t *testing.T) {
 		t.Fatal("missing question or unreadable reference must not look like a valid answer")
 	}
 }
+
+func TestDirectGuide(t *testing.T) {
+	empty := func(string) string { return "" }
+	var out bytes.Buffer
+	for _, q := range []string{"已有79级玛蕾菲雅，下一步去哪里？作为材料的这只用掉以后，还能不做任务再拿一只吗？", "我的二代MM已经79级了，准备给另一只宠物二转，去哪找谁、双方几级、什么会被消耗、转完能再领二代吗？", "能不做任务再拿玛雷菲雅吗", "四大精灵洞窟"} {
+		out.Reset()
+		if err := query([]string{"--answer", q}, empty, &out); err != nil {
+			t.Fatal(err)
+		}
+		text := out.String()
+		var b world.AIActorBrain
+		hits := b.QueryGuide(q)
+		if len(hits) == 0 {
+			t.Fatal("missing hit")
+		}
+		var original, shown string
+		for _, h := range hits {
+			original += h.Excerpt
+		}
+		for _, line := range strings.Split(text, "\n") {
+			if !strings.HasPrefix(line, "【") {
+				shown += line
+			}
+		}
+		if shown != original {
+			t.Fatal("changed source", text)
+		}
+		if strings.Contains(q, "79级") {
+			sections := strings.Split(text, "【")
+			if len(sections) != 4 {
+				t.Fatal(text)
+			}
+			for i, want := range [][]string{{"宠物转生", "人物至少80级", "目标宠至少80级", "31,28"}, {"免任务开包", "24800", "24818", "留一个宠位", "开包不补任务进度"}, {"二代任务重领", "人物转生", "火的守护", "绿珀石", "绿蓝红黄四种水晶石"}} {
+				for _, v := range want {
+					if !strings.Contains(sections[i+1], v) {
+						t.Errorf("missing %s in %s", v, sections[i+1])
+					}
+				}
+			}
+		}
+	}
+	out.Reset()
+	if query([]string{"--answer"}, empty, &out) == nil || out.Len() != 0 {
+		t.Fatal("empty query")
+	}
+	if err := query([]string{"--answer", "从未收录的问题"}, empty, &out); err != nil || !strings.Contains(out.String(), "未命中") {
+		t.Fatal(err, out.String())
+	}
+}
