@@ -34,6 +34,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if full := playerQuestPrefix + name; full == dragonReturnID || dragonChoice(full) != nil {
 		return w.dragonKnowledge(e, full)
 	}
+	if full := playerQuestPrefix + name; full == jotA || full == jotB {
+		return w.jotKnowledge(e, full)
+	}
 	if playerQuestPrefix+name == gemsID {
 		return w.gemKnowledge(e)
 	}
@@ -577,5 +580,79 @@ func (w *World) gemKnowledge(e *entity) *questKnowledge {
 		k.Next += "。尚缺" + strings.Join(pending, "、")
 	}
 	k.Next += "。到" + w.assistFloorName(trip.scholar) + "找学者交四玉和结晶石换月光的手镯"
+	return k
+}
+
+func (w *World) jotKnowledge(e *entity, id string) *questKnowledge {
+	if e.pets == nil {
+		return nil
+	}
+	k := &questKnowledge{Quest: "南岛环岛", Phase: "unconfirmed", Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	var r jotRun
+	var budget int
+	if t := e.assistTask; t != nil && t.jot != nil {
+		if t.start.ID != id {
+			return nil
+		}
+		r = *t.jot
+		budget, k.Next = w.jotRunGap(e, t)
+		if k.Next != "" {
+			return k
+		}
+		if r.fly && (!jotPendingFlight(r.branch, r.next, e.floor, e.x, e.y) || len(r.flights) == 0 || !w.jotTicketValid(r.flights[0])) {
+			k.Next = "请在答题点重新确认返村羽毛"
+			return k
+		}
+		if r.buy && preferredQuestFeather(e, 13063, 13043) >= 0 {
+			r.buy = false
+		}
+		if r.buy && e.floor != 3000 {
+			k.Next = "请回加加村补货"
+			return k
+		}
+		if !r.fly && !r.buy {
+			stop := jotRoutes[r.branch][r.next]
+			floor := stop.floor
+			if r.point < len(stop.path) {
+				floor = stop.path[r.point].floor
+			}
+			if floor != e.floor {
+				k.Next = "已离开环岛路线，请按任务石重新开始"
+				return k
+			}
+		}
+		if k.Next = w.jotPreparation(e, r, budget, ""); k.Next != "" {
+			return k
+		}
+	} else {
+		entry, planned := w.jotEntry(e)
+		if entry.ID != id {
+			return nil
+		}
+		if entry.Reason != "" {
+			k.Next = entry.Reason
+			return k
+		}
+		r, budget = planned, entry.GoldBudget
+	}
+	if e.aiActor != nil && budget > w.residentDiscretionaryGold(e) {
+		k.Next = "扣除保留资金后不足以支付羽毛补货费用，请先补足可用石币"
+		return k
+	}
+	k.Quest += " · " + []string{"A", "B"}[r.branch]
+	k.NeedFree = r.slots()
+	k.Phase, k.Next = "route", w.jotProgressText(r)
+	if r.fly {
+		kind := "单人"
+		if r.flights[0] == 13043 {
+			kind = "集体"
+		}
+		k.Phase, k.Next = "flight", "先用加加村"+kind+"羽毛返村，再前往"+k.Next
+	} else if r.buy {
+		k.Phase, k.Next = "restock", "先在加加村补一根单人羽毛，再前往"+k.Next
+	}
+	if budget > 0 {
+		k.Next += fmt.Sprintf("。剩余行程含备用需补买 %d 根，共 %d 石币", budget/jotPrice, budget)
+	}
 	return k
 }

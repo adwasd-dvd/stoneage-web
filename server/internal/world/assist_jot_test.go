@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,8 +100,31 @@ func TestJOTRoute(t *testing.T) {
 								return
 							}
 						}
+						k := w.currentQuestKnowledge(e)
+						want := 2
+						if stock == "empty" {
+							want = 3
+						}
+						if k == nil || k.NeedFree != want || !strings.Contains(k.Next, "报名") || (k.Phase == "restock") != (stock == "empty") || !strings.Contains(a.Purpose, fmt.Sprintf("%d 格背包", want)) {
+							t.Errorf("start guide %+v %+v", a, k)
+							return
+						}
+						seen := [14]bool{}
+						returns := 0
 						resumed := false
 						for i := 0; i < 14000 && task.state == "running"; i++ {
+							r := task.jot
+							if !seen[r.next] || r.fly {
+								seen[r.next] = true
+								guide := w.currentQuestKnowledge(e)
+								if guide == nil || guide.Phase == "unconfirmed" || !strings.Contains(guide.Next, w.jotProgressText(*r)) || (guide.Phase == "flight") != r.fly {
+									t.Errorf("stage %d %+v", r.next, guide)
+									return
+								}
+								if r.fly {
+									returns++
+								}
+							}
 							now = now.Add(time.Second)
 							e.stepTokens = 2
 							w.advanceAssistTask(e, task)
@@ -118,6 +142,9 @@ func TestJOTRoute(t *testing.T) {
 								}
 								resumed = true
 							}
+						}
+						if slices.Contains(seen[:], false) || returns != flights {
+							t.Errorf("coverage %v flights %d", seen, returns)
 						}
 						if task.state != "done" || e.pets.freeCount() != before-1 || e.char.Gold != 50000-a.GoldBudget || w.countItem(e, 13063)+w.countItem(e, 13043) != 1 || w.hasItem(e, 2564) {
 							t.Errorf("%+v at %d %d,%d gold=%d %+v", task.result(), e.floor, e.x, e.y, e.char.Gold, task.jot)
@@ -347,7 +374,16 @@ func TestJOTMixedConsent(t *testing.T) {
 			t.Error(out)
 			return
 		}
+		floor := e.floor
+		e.floor = 5000
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "已离开") {
+			t.Errorf("off route %+v", k)
+		}
+		e.floor = floor
 		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "预算已变化") {
+			t.Errorf("changed tickets %+v", k)
+		}
 		if w.assistTaskCheckpoint(e, task) != nil {
 			t.Error("changed flight saved")
 		}
@@ -439,4 +475,37 @@ func TestJOTCurrentPendingFlight(t *testing.T) {
 			t.Error("new pending flight was refused")
 		}
 	})
+}
+
+func TestJOTPreparation(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "jot-prep", 3000, 85, 94)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 500
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{}
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(g.Items[1507])
+		}
+		for _, diff := range []string{"9500", "5500"} {
+			entry, _ := w.jotEntry(e)
+			for _, part := range []string{"宠栏还差 1 格", "背包需 3 格，还差 3 格", "还差 " + diff + " 石币"} {
+				if !strings.Contains(entry.Reason, part) {
+					t.Errorf("missing %q in %s", part, entry.Reason)
+				}
+			}
+			k := w.questKnowledgeFor(e, entry.ID)
+			if k == nil || k.Phase != "unconfirmed" || k.Next != entry.Reason {
+				t.Errorf("prep guide %+v", k)
+			}
+			e.setEventDone(2)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("incomplete preparation")
+	}
 }
