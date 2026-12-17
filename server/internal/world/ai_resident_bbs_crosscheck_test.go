@@ -104,6 +104,61 @@ func TestResidentBBSPassingEligibility(t *testing.T) {
 	})
 }
 
+func TestResidentBBSTrainingAdoptionFacts(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 2, true)
+		reader, witness := actors[0], actors[1]
+		reader.char.Level, witness.char.Level = 54, 54
+		route := residentNativeRouteByID("giiru-danna-training")
+		d := route.Destination
+		post := bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 54, 3)
+		post.Training.XPPerMinute = 2000
+		*now = now.Add(10 * time.Minute)
+		post.CrossChecks = map[string]string{witness.aiActor.key: "higher"}
+		quote := func() string {
+			var q residentTrainingQuote
+			w.trainingCrossChecks(reader, &q, route)
+			return q.fact.Forum
+		}
+		if !strings.Contains(quote(), "高于两倍 1 人") {
+			t.Fatal("missing passing sample")
+		}
+		trial := bbsWindow(d.Encounter, 54, 90)
+		trial.floor = d.Floor
+		trial.started = now.Add(-3 * time.Minute)
+		trial.xp = 10 * trial.baseXP
+		if !w.recordResidentBBSAdoption(witness, post.ID, trial) || post.Poor != 1 || len(post.CrossChecks) != 0 {
+			t.Fatal("expected low base rate despite personal boost")
+		}
+		if fact := quote(); !strings.Contains(fact, "采信实测") || !strings.Contains(fact, "不足一半 1 人") || strings.Contains(fact, "2000") || strings.Contains(fact, "高于两倍 1 人") {
+			t.Errorf("lost or duplicated adoption: %q", fact)
+		}
+		trial.baseXP = trial.xp
+		if !w.recordResidentBBSAdoption(witness, post.ID, trial) {
+			t.Fatal("expected updated result")
+		}
+		post.CrossChecks[witness.aiActor.key] = "higher"
+		post.Readers[reader.aiActor.key] = ResidentBBSResultFail
+		post.Readers[post.Author] = ResidentBBSResultPoor
+		post.Readers["private-unknown"] = "unknown"
+		if fact := quote(); !strings.Contains(fact, "达到原帖一半以上 1 人，不足一半 0 人，遇险 0 人") || strings.Contains(fact, "顺路") || strings.Contains(fact, "private") {
+			t.Errorf("incorrect aggregate: %q", fact)
+		}
+		*now = now.Add(residentBBSFresh)
+		if quote() != "" {
+			t.Error("expired result")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentBBSAdoptionPlanner(t *testing.T) {
+	checkPassingPlanner(t, passingScenario{withdraw: true, adopted: true})
+}
+
 func TestResidentBBSPassingPlanner(t *testing.T) {
 	checkPassingPlanner(t, passingScenario{withdraw: true})
 }
@@ -115,7 +170,7 @@ func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
 	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, passingScenario{}) })
 }
 
-type passingScenario struct{ withdraw, limitSale, deadline, autonomous bool }
+type passingScenario struct{ withdraw, limitSale, deadline, autonomous, adopted bool }
 
 func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 	t.Helper()
@@ -164,6 +219,9 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 		original = bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 55, 0)
 		original.Training.Pace = 1
 		original.CrossChecks = map[string]string{"private-reader": "lower"}
+		if scenario.adopted {
+			original.Readers = map[string]string{"private-reader": ResidentBBSResultFail}
+		}
 		l.planner.events = ledgerPlanBlocked
 		w.askResidentLedgerPlanner(e, l, w.now())
 		if l.planner.pending == nil {
@@ -181,7 +239,11 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 		}
 		slots = obs.LedgerPlanFacts.Training.Recoverable
 		raw, _ := json.Marshal(obs.LedgerPlanFacts)
-		if !strings.Contains(string(raw), "低于一半 1 人") || strings.Contains(string(raw), "private-reader") || len(obs.Options) != 2 || obs.Options[1] != ledgerSellJunk {
+		expected := "低于一半 1 人"
+		if scenario.adopted {
+			expected = "遇险 1 人"
+		}
+		if !strings.Contains(string(raw), expected) || strings.Contains(string(raw), "private-reader") || len(obs.Options) != 2 || obs.Options[1] != ledgerSellJunk {
 			t.Errorf("unexpected model input or options %s %v", raw, obs.Options)
 		}
 	case <-time.After(3 * time.Second):
@@ -192,7 +254,11 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 		stats := &w.aiActors.workLedgerStats.Model
 		r := e.aiActor.resident
 		if scenario.withdraw {
-			original.CrossChecks = nil
+			if scenario.adopted {
+				original.Readers["private-reader"] = ResidentBBSResultPoor
+			} else {
+				original.CrossChecks = nil
+			}
 			if w.stepResidentLedgerPlanner(e) || stats.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || r.sharedAssist != nil {
 				t.Error("old advice dispatched after evidence changed")
 			}
