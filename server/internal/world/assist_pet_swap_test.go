@@ -936,19 +936,36 @@ func tradeStandbyAfterFall(t *testing.T, peerStandby bool) {
 
 func TestAssistToggleAfterFall(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		config proto.AssistConfig
+		name    string
+		config  proto.AssistConfig
+		reorder bool
 	}{
-		{"swap off", proto.AssistConfig{PetSwapDown: true}},
-		{"down off", proto.AssistConfig{PetSwap: true}},
+		{"swap off", proto.AssistConfig{PetSwapDown: true}, false},
+		{"down off", proto.AssistConfig{PetSwap: true}, false},
+		{"change order while off", proto.AssistConfig{PetSwapDown: true}, true},
+		{"clear order while off", proto.AssistConfig{PetSwap: true}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w, _, _ := setup(t)
+			w, _, game := setup(t)
 			on := proto.AssistConfig{PetSwap: true, PetSwapDown: true}
 			id, active, reserve, ride, now, client := petSwapOwner(t, w, "swaptoggle", on)
 			w.PetState(id, reserve, "rest")
 			winWithFallenPet(t, w, id, active, client)
 			w.ConfigureAssist(id, tc.config)
+			want := reserve
+			if tc.reorder {
+				higher := givePet(t, w, id, petByTemp(t, game, 193), 22)
+				off := tc.config
+				off.PetSwapOrder = []int{reserve, higher}
+				if off.PetSwap {
+					want = higher // Clearing the list restores automatic ranking.
+				} else {
+					off.PetSwapOrder = []int{higher, reserve}
+					on.PetSwapOrder = []int{reserve, higher}
+				}
+				w.ConfigureAssist(id, off)
+				w.PetState(id, higher, "standby")
+			}
 			w.PetState(id, reserve, "standby")
 			w.Do(func() {
 				e := w.players[id]
@@ -965,11 +982,11 @@ func TestAssistToggleAfterFall(t *testing.T) {
 				// A periodic tick may already have acted after ConfigureAssist.
 				w.tickAssistPetSwap(e)
 				st := &e.assist.petSwap
-				if e.pets.Battle != reserve || e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+				if e.pets.Battle != want || e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
 					t.Error("expected the pending swap and cooldown on re-enable")
 				}
 				*now = now.Add(petSwapCooldown)
-				if w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride {
+				if w.tickAssistPetSwap(e) || e.pets.Battle != want || e.pets.Ride != ride {
 					t.Error("the same fall triggered a second swap")
 				}
 			})
