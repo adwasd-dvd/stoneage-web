@@ -833,7 +833,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		// A verified checkpoint resumes in place. New C9 detours and late D walks must
 		// begin at their original departure.
 		if p := destination.program; p != nil && p.ID == sotApproach {
-			if reason := w.sotApproachBlock(e); reason != "" {
+			if reason := w.sotApproachBlock(e, mode == assistSOTWalkResume); reason != "" {
 				return nil, task.rejectStart(e, assistReasonUnavailable, reason)
 			}
 		}

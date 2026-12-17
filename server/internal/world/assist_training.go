@@ -127,7 +127,7 @@ func (w *World) playerTrainingEntry(e *entity, d residentTrainingDestination) pr
 	}
 	if d.program != nil && d.program.ID == sotApproach {
 		entry.Purpose = sotApproachHint
-		if reason := w.sotApproachBlock(e); reason != "" {
+		if reason := w.sotApproachBlock(e, false); reason != "" {
 			entry.Reason = reason
 			entry.StartAnyway = false
 			return entry

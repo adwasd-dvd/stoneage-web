@@ -59,11 +59,11 @@ func (w *World) sotApproachReady() bool {
 	return w.sotApproachGates() && w.sotApproachSource == experienceSourceVersion(d.program)
 }
 
-func (w *World) sotApproachBlock(e *entity) string {
+func (w *World) sotApproachBlock(e *entity, resume bool) string {
 	if _, n := sotProgress(e); n != 0 {
 		return "已有检查石，请按原路线继续，不要重新报名。"
 	}
-	if e.floor != 2000 || e.x != 65 || e.y != 58 {
+	if !resume && (e.floor != 2000 || e.x != 65 || e.y != 58) {
 		return "请从渔村（65,58）出发。"
 	}
 	if !w.sotApproachReady() {
@@ -77,7 +77,7 @@ func (w *World) residentNorthSignup(e *entity) (proto.AssistScript, float64) {
 	if r.lastScript != abuToMarina || !w.now().Before(r.lastScriptUntil) || r.defeats != 0 || !w.northAbuStage(e) || !e.eventDone(2) || !w.hasItem(e, 2415) {
 		return proto.AssistScript{}, 0
 	}
-	if _, next := jotProgress(e); next != 0 || w.residentTripCommitment(e) != "" || w.sotApproachBlock(e) != "" || !w.residentSOTDeparture(e) {
+	if _, next := jotProgress(e); next != 0 || w.residentTripCommitment(e) != "" || w.sotApproachBlock(e, false) != "" || !w.residentSOTDeparture(e) {
 		return proto.AssistScript{}, 0
 	}
 	if w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotApproachQuest}) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotDSignup}) {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/proto"
 )
@@ -73,7 +74,7 @@ func checkNorthSignupGuards(t *testing.T, w *World, e *entity) {
 		t.Fatal("stone")
 	}
 	reject()
-	if w.sotApproachBlock(e) == "" || !w.hasItem(e, 2575) || e.char.Gold != gold {
+	if w.sotApproachBlock(e, false) == "" || !w.hasItem(e, 2575) || e.char.Gold != gold {
 		t.Fatal("held stone")
 	}
 	e.inv[slot] = nil
@@ -141,5 +142,96 @@ func TestNorthDApproach(t *testing.T) {
 		if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Next != sotApproachHint {
 			t.Error("walk facts", k)
 		}
+	})
+}
+
+func TestNorthDOutdoorReload(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("requires catalog")
+	}
+	w, db, g := setup(t)
+	c := newChar(t, db, "sotroad", 2000, 65, 58)
+	id := int(c.ID)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	advance := func(e *entity, task *playerAssistTask, stop bool) {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 2500 && task.state == "running"; i++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, task)
+			if stop && e.floor == 100 && e.x > 260 {
+				return
+			}
+		}
+		if stop || task.state != "done" || e.floor != 1000 || e.x != 33 || e.y != 57 || w.hasItem(e, 2575) {
+			t.Error("walk", stop, e.floor, e.x, e.y, task.result())
+		}
+	}
+	exChar(w, id, func(e *entity) {
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.Rules.EncounterRate = 0
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotApproach})
+		if task == nil {
+			t.Error(res)
+			return
+		}
+		advance(e, task, true)
+	})
+	if t.Failed() {
+		return
+	}
+	<-w.Leave(id, cl)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	flushSaves(w)
+	exChar(w, id, func(e *entity) {
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || cp.Assist.RouteHash == "" || cp.Program != sotApproach || e.floor != 100 {
+			t.Error("no checkpoint")
+			return
+		}
+		for _, mode := range []string{"position", "hash", "stone", "step"} {
+			bad := *cp
+			a := *cp.Assist
+			bad.Assist = &a
+			slot := -1
+			switch mode {
+			case "position":
+				bad.X++
+			case "hash":
+				a.RouteHash = "old"
+			case "stone":
+				slot = w.addItem(e.inv, w.newItem(g.Items[2575]))
+			case "step":
+				bad.Step++
+			}
+			e.assistOffer = &bad
+			w.resumeAssistCheckpoint(e)
+			if e.assistTask != nil || e.assistOffer != nil {
+				t.Error("unsafe resume", mode)
+				return
+			}
+			if slot >= 0 {
+				e.inv[slot] = nil
+			}
+		}
+		e.assistOffer = cp
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask == nil {
+			t.Error("no resume")
+			return
+		}
+		advance(e, e.assistTask, false)
 	})
 }
