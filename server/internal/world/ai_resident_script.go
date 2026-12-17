@@ -962,6 +962,8 @@ func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason st
 	}
 }
 
+const residentScriptDeathHold = 25 * time.Minute
+
 func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 	r, now := e.aiActor.resident, w.now()
 	id := r.script.entryID
@@ -990,7 +992,7 @@ func (w *World) rememberResidentScriptOutcome(e *entity, useful bool) {
 	}
 	outcome := w.observeResidentScriptOutcome(e)
 	if outcome.Deaths > 0 {
-		duration, useful = 25*time.Minute, false
+		duration, useful = residentScriptDeathHold, false
 	}
 	outcome.Until, outcome.Useful = now.Add(duration), useful
 	// A later free arrival may replace this result. Keep the paid

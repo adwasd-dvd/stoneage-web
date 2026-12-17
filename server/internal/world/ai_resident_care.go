@@ -272,7 +272,7 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	// Let a ready pair compete for a departure before an optional
 	// gear shop takes the resident off the village map.
-	if gearDue && e.floor == c.villageFloor && e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil {
+	if gearDue && e.floor == c.villageFloor && e.pets != nil && hasMatureMarefia(e) && !w.petCaveRetryHeld(e, "dark-cave-entry") && w.residentBlessingCandidate(e, nil) != nil {
 		if trip, ok := w.petCaveTravel(e); ok && trip.Target.Action == "feather" {
 			entry, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
 			if _, canBuy := w.residentQuestTravelQuote(e, entry); trip.Blocked == "" || canBuy {

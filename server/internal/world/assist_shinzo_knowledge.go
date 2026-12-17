@@ -188,5 +188,11 @@ func (w *World) petCaveAdvice(e *entity) string {
 			next = w.petCaveDepartureHint(e)
 		}
 	}
+	if e.floor != spiritKingFloor {
+		if e.floor < 32011 || e.floor > 32020 {
+			next += "十层有 5 名敌人，最高 110 级。"
+		}
+		next += "二十层有 10 名敌人，最高 120 级。先补满人宠体力，检查装备和补给。"
+	}
 	return next + "主战宠符合转宠基本条件。找精灵王（31,28）本人核名确认。将交出 MM、清除对应灵石和灵项链，目标宠回到 1 级。"
 }

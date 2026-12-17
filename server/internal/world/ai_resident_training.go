@@ -230,6 +230,17 @@ func (w *World) chargeResidentBattleLoss(e *entity, outcome residentTrainingScor
 	}
 	if r.script != nil {
 		r.script.deaths += outcome.Deaths
+		// Save before the next decision. A defeated run cannot checkpoint,
+		// and the bounded experience table may not have room for it.
+		if outcome.Deaths > 0 && r.script.cavePets != nil && residentRebirthCavePlan(r.script.activityID) {
+			if r.nativeRouteFees == nil {
+				r.nativeRouteFees = make(map[string]time.Time)
+			}
+			key := petCaveHoldPrefix + r.script.activityID
+			if until := w.now().Add(residentScriptDeathHold); until.After(r.nativeRouteFees[key]) {
+				r.nativeRouteFees[key] = until
+			}
+		}
 		r.script.casualtyCost += cost
 	}
 	if !r.training.start.IsZero() {
