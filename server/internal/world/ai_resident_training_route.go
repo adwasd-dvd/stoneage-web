@@ -860,7 +860,7 @@ func (w *World) residentJunkSaleOpensRoute(probe *entity) bool {
 func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	r := e.aiActor.resident
 	c := r.circuit
-	if w.residentLedgerMode() != residentLedgerOn || e.floor != fishingVillage || e.floor != c.villageFloor || w.freeBagSlots(e) >= 2 || !w.residentLedgerActiveBlock(e, residentBlockGold) ||
+	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || w.freeBagSlots(e) >= 2 || !w.residentLedgerActiveBlock(e, residentBlockGold) ||
 		r.returning || r.script != nil || r.sharedAssist != nil || e.party != nil || residentHasFreight(e) || e.busy() ||
 		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
 		return aiWaypoint{}, false
@@ -876,12 +876,14 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	probe, bag := *e, *e.inv
 	probe.inv = &bag
 	door := c.enterMarket[r.doorOffset]
-	inside, ok := w.gateArrival(e, door, c.marketFloor)
-	if !ok {
-		return aiWaypoint{}, false
-	}
-	if !door.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, door, 85)) == 0 {
-		return aiWaypoint{}, false
+	arrival := *e
+	inside := &arrival
+	if e.floor == fishingVillage {
+		var ok bool
+		inside, ok = w.gateArrival(e, door, c.marketFloor)
+		if !ok || (!door.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, door, 85)) == 0) {
+			return aiWaypoint{}, false
+		}
 	}
 	for w.freeBagSlots(&probe) < 2 {
 		offer := w.residentMeatOffer(&probe, c.marketFloor, false)
@@ -924,7 +926,7 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 
 func (w *World) gateArrival(e *entity, door aiWaypoint, floor int) (*entity, bool) {
 	warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
-	if !ok || warp.ToFloor != floor {
+	if !ok || warp.ToFloor != floor || !w.waypointExit(e, warp, door) || w.warpClosedReason(warp) != "" {
 		return nil, false
 	}
 	probe := *e
@@ -932,23 +934,42 @@ func (w *World) gateArrival(e *entity, door aiWaypoint, floor int) (*entity, boo
 	return &probe, true
 }
 
+// Take priority over ordinary shop auto-sales. Recheck the remaining
+// itinerary on every step and leave on a failed sale or changed demand.
+func (w *World) stepGateSale(e *entity) bool {
+	r := e.aiActor.resident
+	if r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil || r.nativeRouteID != "" || e.party != nil || residentHasFreight(e) || e.busy() || w.residentClinicBeforeMarket(e) {
+		r.gateForageUntil = time.Time{}
+		return false
+	}
+	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.freeBagSlots(e) < 2 {
+		if _, ok := w.gateForageMarket(e); ok {
+			offer := w.residentMeatOffer(e, e.floor, false)
+			counter := residentCounter(offer.shop)
+			if !counter.reached(e.x, e.y) {
+				e.aiActor.goal = "去柜台出售多余物资"
+				w.walkAIResident(e, counter)
+				return true
+			}
+			if nearby := w.residentMeatOffer(e, e.floor, true); nearby == offer && w.sellResidentMeat(e) {
+				return true
+			}
+		}
+		r.gateSaleStopped = true
+	}
+	e.aiActor.goal = "结束市场行程，返回村内"
+	w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
+	if !w.now().Before(r.gateForageUntil) || (e.floor != r.circuit.marketFloor && r.gateSaleStopped) {
+		r.gateForageUntil = time.Time{}
+	}
+	return true
+}
+
 // Only keep the handoff while the original cash gap remains. A new
 // assignment, failed sale or expired window returns control to the planner.
 func (w *World) resumeGateForage(e *entity) bool {
 	r := e.aiActor.resident
 	if w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.residentLedgerActiveBlock(e, residentBlockGold) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
-		if e.floor == r.circuit.marketFloor {
-			if w.freeBagSlots(e) >= 2 {
-				e.aiActor.goal = "卖出余料，出村打猎"
-				w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
-				return true
-			}
-			if shop := w.residentMeatOffer(e, e.floor, false).shop; shop != nil && !w.residentClinicBeforeMarket(e) {
-				e.aiActor.goal = "去柜台出售多余物资"
-				w.walkAIResident(e, residentCounter(shop))
-				return true
-			}
-		}
 		if (e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {
 			return true
 		}
@@ -998,6 +1019,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		e.aiActor.goal = "任务缺钱，先去市场卖多余物资，腾出打猎空位"
 		w.walkAIResident(e, door)
 		if e.floor == c.marketFloor {
+			r.gateSaleStopped = false
 			r.gateForageUntil = now.Add(3 * time.Minute)
 			t.gateLayover = false
 			t.gateRest = aiWaypoint{}

@@ -133,6 +133,7 @@ type aiResident struct {
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
 	gateForageUntil                              time.Time
+	gateSaleStopped                              bool
 	returning                                    bool
 	defeats                                      int
 	criticalSince                                time.Time
@@ -402,6 +403,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		r.leaveMarlonUntil = time.Time{}
+	}
+	if !r.gateForageUntil.IsZero() && e.floor == r.circuit.marketFloor && w.stepGateSale(e) {
+		return
 	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.prepareAIResident(e) {
 		return

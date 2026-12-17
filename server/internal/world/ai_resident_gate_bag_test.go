@@ -173,6 +173,11 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 }
 
 func TestResidentGateForageMarket(t *testing.T) {
+	for _, scenario := range []string{"hunt", "gap closed", "partial pile", "shadow", "lost exit"} {
+		t.Run(scenario, func(t *testing.T) { testGateForageMarket(t, scenario) })
+	}
+}
+func testGateForageMarket(t *testing.T, scenario string) {
 	w, _, game := setup(t)
 	w.Do(func() {
 		e, now, _ := waitCapResident(t, w, false)
@@ -196,6 +201,8 @@ func TestResidentGateForageMarket(t *testing.T) {
 			t.Fatal("selling a single spare cannot enable hunting")
 		}
 		e.inv[data.EquipSlots+5].QuestReward = false
+		e.inv[data.EquipSlots+6].QuestReward = false
+		e.inv[data.EquipSlots+7].QuestReward = false
 		before := e.inv.String()
 		w.aiActors.workLedger = residentLedgerShadow
 		if _, ok := w.gateForageMarket(e); ok {
@@ -237,6 +244,37 @@ func TestResidentGateForageMarket(t *testing.T) {
 		if e.floor != r.circuit.marketFloor || r.training.gateLayover {
 			t.Fatalf("missed shop floor=%d", e.floor)
 		}
+		if scenario != "hunt" {
+			switch scenario {
+			case "gap closed":
+				r.workLedger.Blocked[0].NeedGold = 1001
+			case "partial pile":
+				for j := data.EquipSlots + 1; j < data.EquipSlots+8; j++ {
+					e.inv[j].QuestReward = true
+				}
+				e.inv[data.EquipSlots].Pile = 8
+			case "shadow":
+				w.aiActors.workLedger = residentLedgerShadow
+			case "lost exit":
+				c.leaveVillage[r.doorOffset] = aiWaypoint{}
+			}
+			for range 100 {
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				if e.floor != c.marketFloor {
+					break
+				}
+			}
+			want := 0
+			if scenario == "gap closed" {
+				want = 1
+			}
+			if e.floor != fishingVillage || w.freeBagSlots(e) != want || (want == 0 && e.char.Gold != 1000) {
+				t.Fatalf("failed to stop sale floor=%d slots=%d gold=%d", e.floor, w.freeBagSlots(e), e.char.Gold)
+			}
+			return
+		}
 		for range 120 {
 			*now = now.Add(time.Second)
 			e.stepTokens = StepBurst
@@ -248,7 +286,7 @@ func TestResidentGateForageMarket(t *testing.T) {
 				t.Fatalf("lost plan floor=%d goal=%s returning=%v busy=%v route=%s slots=%d defeats=%d hp=%d", e.floor, e.aiActor.goal, r.returning, e.busy(), r.nativeRouteID, w.freeBagSlots(e), r.defeats, e.char.HP)
 			}
 		}
-		if w.freeBagSlots(e) != 2 || e.char.Gold <= 1000 || w.residentMeatOffer(e, e.floor, false).shop != nil {
+		if w.freeBagSlots(e) != 2 || e.char.Gold <= 1000 || w.residentMeatOffer(e, e.floor, false).shop == nil {
 			t.Fatalf("expected two sales only free=%d gold=%d", w.freeBagSlots(e), e.char.Gold)
 		}
 		for range 120 {
@@ -265,7 +303,10 @@ func TestResidentGateForageMarket(t *testing.T) {
 		if e.floor != fishingOutskirts || e.aiActor.goal != "打猎攒口粮和补给钱" {
 			t.Fatalf("missed hunting trip %d %s until=%v blocked=%v", e.floor, e.aiActor.goal, r.gateForageUntil.Sub(*now), w.residentLedgerActiveBlock(e, residentBlockGold))
 		}
-		for i := data.EquipSlots + 6; i < data.ItemSlots; i++ {
+		if w.freeBagSlots(e) != 2 {
+			t.Fatal("sold beyond two free slots")
+		}
+		for i := data.EquipSlots + 8; i < data.ItemSlots; i++ {
 			if e.inv[i] == nil || !e.inv[i].QuestReward {
 				t.Fatal("lost protected item")
 			}
