@@ -62,6 +62,7 @@ func (w *World) katanFishHint(e *entity) string {
 		return "先在地图100找移动的卡坦接捉鱼委托。金飞航空公司另收飞龙。"
 	}
 	second := w.exItemCheck(e, 2607, exEq)
+	var notes []string
 	count := 0
 	for i, it := range e.inv {
 		if it == nil || it.ID != 2607 {
@@ -69,10 +70,10 @@ func (w *World) katanFishHint(e *entity) string {
 		}
 		count += it.count()
 		if i < data.EquipSlots || count > 1 {
-			return "捕获证明2607已装备或有多件。请先核对，交付时同号凭证可能一并收走。"
+			notes = append(notes, "捕获证明2607已装备或有多件。请先核对，交付时同号凭证可能一并收走。")
+			break
 		}
 	}
-	var notes []string
 	if second {
 		notes = append(notes, "第二批，交付还会收走背包凭证2607。")
 	} else {

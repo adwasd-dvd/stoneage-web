@@ -1141,10 +1141,10 @@ function scriptLabel(entry) {
 // Index the actual picker, including version folders and shared travel legs.
 // Keep the task name and the role together: a standalone goal can also be
 // preparation for a different quest.
-function searchTasks(entries, terms, normalize) {
+function searchTasks(entries, terms, normalize, taskOptions) {
   const index = new Map();
   if (!terms.length) return index;
-  for (const group of taskChoices(entries)) {
+  for (const group of taskOptions ?? taskChoices(entries)) {
     const title = normalize([group.title, group.aliases].join(" "));
     for (const [id, kind] of group.choices) {
       if (!index.has(id)) index.set(id, []);
@@ -1180,12 +1180,12 @@ function searchedItemRoles(entry, ids) {
   return labels;
 }
 
-export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "") {
+export function filterScriptCatalog(entries, query, category, showUnavailable, folder = "", taskOptions) {
   const normalize = (text) => text.normalize("NFKC").toLowerCase();
   const terms = normalize(query).trim().split(/\s+/u).filter(Boolean);
   // A #number matches only an explicit item ID, never a map, price or script hash.
   const itemTerms = terms.filter(isItemTerm);
-  const memberships = searchTasks(entries, terms, normalize);
+  const memberships = searchTasks(entries, terms, normalize, taskOptions);
   const roleTerm = terms.length > 1 && terms.find(term => ["准备", "带路", "目标", "单段", "连做"].includes(term));
   const score = new Map();
   return entries.filter((entry) => {
@@ -2286,7 +2286,7 @@ export class FieldAssist {
         return ids.indexOf(a.id) - ids.indexOf(b.id);
       })
       : filterScriptCatalog(this.catalog, this.catalogSearch.value,
-      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value);
+      this.catalogCategory.value, this.showUnavailable.checked, this.catalogFolder.value, this.taskOptions);
     // Task groups ignore the search box. A map or price alone is never an item role.
     const itemIDs = new Set(group ? [] : this.catalogSearch.value.normalize("NFKC").split(/\s+/u)
       .filter(isItemTerm).map(itemTermID).filter(id => id > 0));

@@ -4698,6 +4698,9 @@ test("personal Katan hint separates fish walks from the airline dragon exchange"
   const airline = groups.find(g => g.handoff === "airline");
   assert.equal(fish.suggested, "");
   assert.equal(fish.choices.size, 4);
+  const search = q => filterScriptCatalog(rows, q, "", true, "", groups).map(r => r.id);
+  assert.deepEqual(new Set(search("卡坦捉鱼")), new Set(fish.choices.keys()));
+  assert.deepEqual(search("金飞航空"), [rows[4].id]);
   assert.match(fish.hint, /第二批凭证2607.*2000/);
   assert.doesNotMatch(fish.hint, /交付飞龙/);
   assert.deepEqual([...airline.choices.keys()], [rows[4].id]);
