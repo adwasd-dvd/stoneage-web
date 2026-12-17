@@ -56,11 +56,11 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 		}
 		return detail
 	}
-	for _, pet := range e.pets.Pets {
+	for slot, pet := range e.pets.Pets {
 		// The native conversation can branch to pet rebirth or remove an
 		// over-levelled Marefia. Only start the character conversation.
 		if pet != nil && pet.Level >= 79 && (pet.TempNo == transPetRebel || pet.TempNo == transPetRebl2) {
-			return "请先将 79 级或以上的玛蕾菲雅寄放，再进行人物转生"
+			return w.marefiaStorageHint(e, slot)
 		}
 	}
 	return ""

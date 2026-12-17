@@ -81,7 +81,7 @@ func poolable(def *data.ItemDef) bool {
 
 // CHAR_getCharPoolItemIndexElement unlocks four slots per reincarnation.
 func itemPoolLimit(p *entity) int {
-	return min(maxPoolItems, 10+4*max(0, p.char.Trans))
+	return min(maxPoolItems, itemBaseSlots+itemTransSlots*max(0, p.char.Trans))
 }
 
 func (w *World) freeBagSlots(p *entity) int {

@@ -188,6 +188,9 @@ func TestNorth37StoreReturn(t *testing.T) {
 							extra = w.addItem(e.inv, w.newItem(g.Items[2474]))
 						}
 						k := w.questKnowledgeFor(e, samugirStoreID)
+						if k.Storage == nil || k.Storage.ID != "item-pool" || k.Storage.Gold != 50 || k.Storage.Affordable != (w.residentDiscretionaryGold(e) >= 50) {
+							t.Errorf("resident storage facts %+v", k)
+						}
 						task := &playerAssistTask{state: "running", start: proto.AssistTaskControl{ID: samugirStoreID, ConfirmItems: []int{13061}}, plan: activities.Plan{ID: "samugir-store"}}
 						e.assistTask = task
 						w.stepSamugirStore(e, task)

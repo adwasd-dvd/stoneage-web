@@ -171,3 +171,29 @@ func TestGuideSOTCatalog(t *testing.T) {
 		}
 	}
 }
+
+func TestGuideStorage(t *testing.T) {
+	var b bytes.Buffer
+	if err := query([]string{"--catalog", "storage"}, func(string) string { panic("catalog read local files") }, &b); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema  string
+		Records []world.StorageFact
+	}
+	if json.Unmarshal(b.Bytes(), &got) != nil || got.Schema != "stoneage.storage.v1" || len(got.Records) != 4 {
+		t.Fatal(b.String())
+	}
+	for i, id := range []string{"pet-pool", "pet-depot", "item-pool", "item-depot"} {
+		r := got.Records[i]
+		if r.ID != id || r.MaxSlots != []int{15, 30, 30, 50}[i] || r.WithdrawGold != 0 || r.Scope != []string{"character", "humanAccount"}[i%2] {
+			t.Fatal(r)
+		}
+	}
+	for question, want := range map[string]string{"寄放和仓库有什么区别？": "AI 居民只能用普通寄放", "宠物寄放多少钱": "人物等级乘 4", "道具仓库": "每件看柜台报价"} {
+		b.Reset()
+		if err := query([]string{"--answer", question}, func(string) string { return "" }, &b); err != nil || !strings.Contains(b.String(), want) {
+			t.Fatal(err, b.String())
+		}
+	}
+}

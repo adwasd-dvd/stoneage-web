@@ -13,7 +13,7 @@ const samugirStoreID = playerQuestPrefix + "samugir-store"
 
 func (w *World) samugirClerk() *entity {
 	for _, n := range w.floors[1009] {
-		if n.x == 14 && n.y == 13 && n.npc != nil && n.npc.Function == "PoolItemShop" && n.npc.Source == "genout/shop_m.create" && !n.hidden() && poolCost(n.npc.Arg) == 50 {
+		if n.x == 14 && n.y == 13 && n.npc != nil && n.npc.Function == "PoolItemShop" && n.npc.Source == "genout/shop_m.create" && !n.hidden() && poolCost(n.npc.Arg) == villageItemCost {
 			return n
 		}
 	}
@@ -46,7 +46,7 @@ func (w *World) samugirReturnRoad(f int) (activities.Route, bool) {
 }
 
 func (w *World) samugirStoreEntry(e *entity) proto.AssistScript {
-	a := proto.AssistScript{ID: samugirStoreID, Title: "梦德领奖后 · 回萨村寄放", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从柯尔克村出发，有萨村单人羽毛时确认使用一张，否则步行。保留团票。到柜台后请自行逐件寄放，每件 50 石币。出店可另选超特级矿证书。", Steps: []string{"回萨村", "到寄放柜台"}}
+	a := proto.AssistScript{ID: samugirStoreID, Title: "梦德领奖后 · 回萨村寄放", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从柯尔克村出发，有萨村单人羽毛时确认使用一张，否则步行。保留团票。到柜台后请自行逐件寄放，先核对报价。出店可另选超特级矿证书。", Steps: []string{"回萨村", "到寄放柜台"}}
 	switch {
 	case !e.eventDone(9) || !e.eventDone(10) || !e.eventDone(11) || !e.eventDone(12):
 		a.Reason = "请先完成梦德三村领奖"
@@ -148,7 +148,7 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 // unfamiliar save, or put away an equipment upgrade.
 func (w *World) residentStoreSlot(e *entity) (int, bool) {
 	need, budget := w.samugirMineGap(e)
-	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 || w.residentDiscretionaryGold(e) < budget+max(0, need)*50 {
+	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 || w.residentDiscretionaryGold(e) < budget+max(0, need)*villageItemCost {
 		return -1, false
 	}
 	if need <= 0 {
@@ -221,7 +221,7 @@ func (w *World) residentSamugirStore(e *entity) (proto.AssistScript, float64) {
 	}
 	for slot >= 0 {
 		bag[slot] = nil
-		probe.char.Gold -= 50
+		probe.char.Gold -= villageItemCost
 		slot, ok = w.residentStoreSlot(&probe)
 		if !ok {
 			return none, 0
@@ -258,6 +258,11 @@ func (w *World) samugirStoreKnowledge(e *entity, a proto.AssistScript) *questKno
 	if a.Reason != "" {
 		return k
 	}
+	k.Storage = w.ordinaryItemStorage(e, w.samugirClerk())
+	if k.Storage == nil {
+		k.Next = "请核对寄放资料和柜台。"
+		return k
+	}
 	switch {
 	case e.floor == 1009 && e.x == 14 && e.y == 14:
 		k.Phase, k.Next = "counter", "已到萨村寄放柜台。"
@@ -272,7 +277,15 @@ func (w *World) samugirStoreKnowledge(e *entity, a proto.AssistScript) *questKno
 		k.Phase, k.Next = "walk", "步行回萨村，保留团票。"
 	}
 	if !isResident(e) {
-		k.Next += "到柜台自行逐件确认寄放，每件 50 石币。"
+		k.Next += fmt.Sprintf("普通寄放剩 %d 格，每件 %d 石币。", k.Storage.Free, k.Storage.Gold)
+		switch {
+		case k.Storage.Free == 0:
+			k.Next += "寄放已满，请先取回。"
+		case !k.Storage.Affordable:
+			k.Next += "石币不足。"
+		default:
+			k.Next += "到柜台自行逐件确认寄放。"
+		}
 	}
 	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 {
 		if isResident(e) {
@@ -288,13 +301,13 @@ func (w *World) samugirStoreKnowledge(e *entity, a proto.AssistScript) *questKno
 		if !ok {
 			k.Phase, k.Next = "prepare", "先核对可寄奖励、仓库容量和可用石币，暂不寄放。"
 		} else if slot >= 0 {
-			k.Next += fmt.Sprintf("只补采矿缺口，下一件寄放「%s」，每件 50 石币。", w.itemDef(e.inv[slot]).Name)
+			k.Next += fmt.Sprintf("只补采矿缺口，下一件寄放「%s」，每件 %d 石币。", w.itemDef(e.inv[slot]).Name, k.Storage.Gold)
 		} else if e.floor == 1009 || e.floor == 1000 {
 			k.Phase, k.Next = "ready", "无需再寄放，在萨村店外重新选择采矿。"
 		}
 	}
 	if need > 0 {
-		k.Next += fmt.Sprintf("若接超特级矿证书，还需腾 %d 格，逐件寄放预计 %d 石币。", need, need*50)
+		k.Next += fmt.Sprintf("若接超特级矿证书，还需腾 %d 格，逐件寄放预计 %d 石币。", need, need*villageItemCost)
 	} else if k.Phase != "ready" {
 		k.Next += "采矿空位已够。"
 	}

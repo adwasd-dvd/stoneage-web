@@ -46,7 +46,7 @@ func petShopMsg(n *entity, key string) string {
 }
 
 // poolLimit：能寄放的数量是 转生次数×2 + 5（NPC_getDrawPet）。
-func poolLimit(e *entity) int { return min(PoolPetMax, e.char.Trans*2+5) }
+func poolLimit(e *entity) int { return min(PoolPetMax, e.char.Trans*petTransSlots+petBaseSlots) }
 
 // poolFree 是 CHAR_getCharPoolPetElement：寄放栏的第一个空位，满了回 -1。
 func poolFree(e *entity) int {
@@ -268,7 +268,7 @@ func (w *World) petAt(e *entity, i int) *Pet {
 }
 
 // petPoolCost 是 NPC_GETPOOLCOST：寄放一只要 50 + 等级 × 4（参数的 pool_cost 原版没有用到）。
-func petPoolCost(e *entity) int { return 50 + e.char.Level*4 }
+func petPoolCost(e *entity) int { return petBaseCost + e.char.Level*petLevelCost }
 
 // petSellCost 是 NPC_GetCost：((等级² − 捕获时等级²) × 10 + 等级 × 10) × 稀有度倍率（0→1、1→5、2→8），
 // 转生过的宠物捕获等级那一项固定为 10；再乘店的倍率（special_pet 列出的形象用 special_rate），
