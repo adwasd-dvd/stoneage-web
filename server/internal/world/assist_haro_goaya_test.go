@@ -2,6 +2,7 @@ package world
 
 import (
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"testing"
 	"time"
@@ -158,6 +159,23 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				now = now.Add(4 * time.Minute)
+				if cedar {
+					w.rnd = rand.New(rand.NewPCG(1527, 1))
+					if ai {
+						pet := w.petAt(e, e.pets.Battle)
+						if pet == nil {
+							t.Error("missing main pet")
+							return
+						}
+						for pet.Level < 90 {
+							if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
+								t.Error("pet level")
+								return
+							}
+						}
+						pet.HP = w.petMaxHP(pet)
+					}
+				}
 				a, phase := w.janEntry(e)
 				if phase != janFlower || a.Reason != "" || a.GoldBudget != janFare || countIntValue(a.MaterialIDs, 13066) != 2 || e.char.Gold != 50000 {
 					t.Errorf("jan departure at %d: %s, items %v cost %d", e.floor, a.Reason, a.MaterialIDs, a.GoldBudget)
@@ -189,7 +207,7 @@ func TestHaroGoaya(t *testing.T) {
 				}
 				if ai {
 					if !w.cedarAfterJan(e) {
-						t.Errorf("not ready island=%v battle=%v hero=%v bag=%d cooldown=%s", w.residentIslandQuestReady(e), w.cedarBattleReady(e), w.cedarHeroNeedsPermit(e), w.freeBagSlots(e), e.aiActor.resident.nextPetQuest.Sub(w.now()))
+						t.Errorf("not ready island=%v battle=%v hero=%v bag=%d cooldown=%s hp=%s", w.residentIslandQuestReady(e), w.cedarBattleReady(e), w.cedarHeroNeedsPermit(e), w.freeBagSlots(e), e.aiActor.resident.nextPetQuest.Sub(w.now()), w.encounterHPReason(e, 65))
 						return
 					}
 					slot, ticket := w.playerHeldFeather(e, 3000)
