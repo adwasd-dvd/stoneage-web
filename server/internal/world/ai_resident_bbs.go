@@ -202,7 +202,20 @@ func (w *World) EnableResidentBBS() error {
 	expires := make(map[int]time.Time)
 	for key, value := range raw {
 		var post ResidentBBSPost
-		if json.Unmarshal([]byte(value), &post) != nil || post.ID <= 0 || post.Line != roster.line {
+		if json.Unmarshal([]byte(value), &post) != nil {
+			// A malformed payload can still identify a conflicting copy.
+			// Never use partially decoded fields as a receipt.
+			var identity struct {
+				ID   int  `json:"id"`
+				Line *int `json:"line"`
+			}
+			if json.Unmarshal([]byte(value), &identity) == nil && identity.ID > 0 && identity.Line != nil && *identity.Line == roster.line {
+				guides[identity.ID] = nil
+				slots[identity.ID] = append(slots[identity.ID], key)
+			}
+			continue
+		}
+		if post.ID <= 0 || post.Line != roster.line {
 			continue
 		}
 		slots[post.ID] = append(slots[post.ID], key)

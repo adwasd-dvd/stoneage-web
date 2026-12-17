@@ -41,7 +41,7 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 	conflict := guide(6)
 	conflict.Experience.MinCost = 1
 	put(13, conflict)
-	put(14, guide(7)) // orphan copy without the live slot
+	put(19, guide(7)) // orphan copy without the live slot
 	mixed = guide(8)
 	mixed.Training = &ResidentBBSTraining{}
 	put(8, mixed)
@@ -54,6 +54,10 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 	mixed = guide(15)
 	mixed.Failed, mixed.Event = 2, &ResidentBBSEvent{}
 	put(16, mixed)
+	put(14, guide(14))
+	if err := db.PutKV(t.Context(), residentBBSKey(1, residentExperienceBoard, 18), `{"line":1,"id":14,"failed":2,"event":"invalid"}`); err != nil {
+		t.Fatal(err)
+	}
 	w.Do(func() {
 		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
