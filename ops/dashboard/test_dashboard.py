@@ -784,7 +784,7 @@ class DashboardTest(unittest.TestCase):
         now = int(time.time())
         training = {"board": "train", "id": 1, "training": {"floorName": "渔村外"},
                     "created": now, "succeeded": 1, "adopted": 1}
-        guide = {"board": "experience", "id": 2, "created": now, "succeeded": 2, "failed": 1,
+        guide = {"board": "experience", "line": 1, "id": 2, "created": now, "succeeded": 2, "failed": 1,
                  "authorName": "private-author", "experience": {"reliable": True,
                  "key": {"version": 1, "revision": "a" * 64, "program": "supply"}}}
         older = dict(guide, id=3, created=now - dashboard.BBS_FRESH, failed=2)
@@ -809,6 +809,29 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((board["count"], len(board["posts"])), (2, 1))
         self.assertEqual(board["posts"][0]["supplyRecords"], {"consumed": 2, "unchanged": 1})
         self.assertEqual(dashboard.bbs_view(older, now)["experienceStatus"], "攻略已过期或版本不可用")
+
+    def test_resident_forum_checks_guide_origin_before_pagination(self):
+        guide = dict(board="experience", id=7, line=1, created=90, succeeded=2,
+                     experience={"key": {}, "reliable": True})
+        rows = [("bbs:post:1:experience:001", guide),
+                ("bbs:post:2:experience:001", dict(guide, line=2, created=91))]
+        bad = [dict(line=value) for value in (2, True, "1", 1.0, None)]
+        bad.extend(dict(id=value) for value in ("8", 8.5, True, 0, -1, 2**63))
+        for slot, fields in enumerate(bad, 2):
+            rows.append((f"bbs:post:1:experience:{slot:03}", dict(guide, created=99, **fields)))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [(k, json.dumps(v)) for k, v in rows])
+            with patch.object(dashboard, "BBS_PAGE", 1):
+                forum = dashboard.resident_forum(path, 100)
+        board = next(b for b in forum["boards"] if b["id"] == "experience")
+        self.assertEqual(board["count"], 2)
+        self.assertEqual(forum["totals"]["posts"], 2)
+        self.assertEqual(forum["supplyRecords"], {"consumed": 4, "unchanged": 0})
+        visible, = board["posts"]
+        self.assertEqual((visible["line"], visible["id"]), (2, 7))
 
     def test_resident_forum_rejects_misfiled_anonymous_guides(self):
         guide = dict(id=1, board="train", created=100, authorName="hidden-author",
