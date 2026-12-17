@@ -132,6 +132,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.mailKnowledge(e)
 	}
 	if darkKnowledgeID(name) {
+		if name != darkChainID && name != residentRebirthScript.ID && e.pets != nil && hasMatureMarefia(e) {
+			return &questKnowledge{Quest: "漆黑洞窟 · 宠物转生", Phase: "pet-approach", Level: e.char.Level, RequiredLevel: transMinLevel, FreeBag: w.freeBagSlots(e), Next: w.petCaveAdvice(e)}
+		}
 		return w.darkKnowledgeFor(e)
 	}
 	if name != "adult-rite" {

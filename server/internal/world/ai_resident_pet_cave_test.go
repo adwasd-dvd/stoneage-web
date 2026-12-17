@@ -3,7 +3,6 @@ package world
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestResidentPetCaveJourney(t *testing.T) {
@@ -30,12 +29,66 @@ func TestResidentPetCaveJourney(t *testing.T) {
 			t.Error("unexpected prerequisites", w.characterRebirthQualification(e), w.petBlessingAdvice(e))
 			return
 		}
+		entry, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
+		check := func(why string) {
+			if st, ok := w.residentActivityStep(e, entry); ok && st.Blocked == "" {
+				t.Errorf("allowed %s", why)
+			}
+		}
+		e.clearEvent(42)
+		check("missing cave")
+		e.setEventDone(42)
+		e.char.Level = 79
+		check("level")
+		e.char.Level = 80
+		m.Owner++
+		check("borrowed MM")
+		m.Owner--
+		e.pets.Pets[1] = nil
+		check("missing MM")
+		e.pets.Pets[1] = m
+		if k := w.questKnowledgeFor(e, entry.ID); k == nil || k.Dark != nil || !strings.Contains(k.Next, entry.Title) {
+			t.Error("wrong cave guide", k)
+		}
+		if k := w.questKnowledgeFor(e, darkChainID); k == nil || k.Dark == nil {
+			t.Error("lost character guide")
+		}
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
 		fights := 0
 		last := 0
-		for i := 0; i < 6500 && !e.eventNow(71); i++ {
+		changed := false
+		prev := ""
+
+		for i := 0; i < 12000 && !e.eventNow(71); i++ {
+			activity := ""
+			if r := p.resident.script; r != nil {
+				activity = r.activityID
+				if !changed && r.cavePets != nil && e.floor == 32002 {
+					plan, _ := playerAssistPlan(playerQuestPrefix + activity)
+					if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked != "" {
+						t.Error("missing ongoing route", step.Blocked)
+						return
+					}
+					copyPet := *pet
+					e.pets.Pets[2] = &copyPet
+					if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+						t.Error("allowed switched target")
+					}
+					e.pets.Pets[2] = pet
+					e.pets.Pets[1] = nil
+					if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" {
+						t.Error("allowed missing MM")
+					}
+					e.pets.Pets[1] = m
+					changed = true
+				}
+			}
+			if activity != prev {
+				t.Log(i, "script", activity, e.floor, e.x, e.y, p.goal)
+				prev = activity
+			}
 			if last != e.floor {
 				last = e.floor
 				t.Log(i, last, e.x, e.y, p.goal)
@@ -58,13 +111,13 @@ func TestResidentPetCaveJourney(t *testing.T) {
 				}
 			}
 			e.stepTokens = StepBurst
-			now = now.Add(time.Second)
+			now = now.Add(aiTickGap)
 			w.stepAIActors(now, true, false, false)
 			if e.floor != 300 && (e.floor < 32001 || e.floor > 32021) {
 				break
 			}
 		}
-		if fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
+		if !changed || fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
 			t.Errorf("stalled %d (%d,%d) fights=%d goal=%q quest=%q script=%v battle=%d ride=%d advice=%s", e.floor, e.x, e.y, fights, p.goal, residentSelectedBid(p.resident.intent).Quest, p.resident.script != nil, e.pets.Battle, e.pets.Ride, w.petBlessingAdvice(e))
 		}
 	})

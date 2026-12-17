@@ -421,6 +421,9 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		run.vars = maps.Clone(resume.Vars)
 	}
 	run.activityID, run.travelQuest = resume.ActivityID, resume.TravelQuest
+	if residentRebirthCavePlan(run.activityID) && hasMatureMarefia(e) {
+		run.cavePets = w.residentBlessingCandidate(e, nil)
+	}
 	run.entryFloor, run.entryGold, run.entryRebirth = resume.EntryFloor, resume.EntryGold, resume.EntryRebirth
 	run.entryEvents, run.entryActive, run.entryAt = resume.EntryEvents, resume.EntryActive, resume.EntryAt
 	if resume.EntryItems != nil {

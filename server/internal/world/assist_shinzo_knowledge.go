@@ -22,27 +22,7 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 	case e.eventDone(70):
 		k.Phase, k.Next = "done", "已完成祖母领宠步骤，补领项链不会再发一只玛蕾菲雅。"
 		if hasMatureMarefia(e) {
-			if reason := w.petBlessingAdvice(e); reason != "" {
-				k.Next += reason
-			} else {
-				if outsideKingRoom(e) || e.floor != spiritKingFloor {
-					if kingGateIncomplete(e) {
-						k.Next += "先完成四洞，守门人会检查通关进度。"
-					} else {
-						switch {
-						case e.floor == 300:
-							k.Next += "选「漆黑洞窟入洞」，单人经西侧两道守卫（103,228）、（108,225）。"
-						case e.floor >= 32001 && e.floor <= 32010:
-							k.Next += "选「漆黑洞窟迷宫」，挑战漆黑的守护兽。"
-						case e.floor >= 32011 && e.floor <= 32020:
-							k.Next += "选「漆黑洞窟深处」，单人过门，挑战帖拉所伊朵。"
-						default:
-							k.Next += "到漆黑洞窟底层后单人找守门人（31,51）。"
-						}
-					}
-				}
-				k.Next += "主战宠符合转宠基本条件。找精灵王（31,28）本人核名确认。将交出 MM、清除对应灵石和灵项链，目标宠回到 1 级。"
-			}
+			k.Next += w.petCaveAdvice(e)
 		}
 	case !e.eventDone(4):
 		k.Phase, k.Next = "adult", "先完成成人礼，再到渔村找愿藏的祖父"
@@ -184,4 +164,29 @@ func (w *World) shinzoHandoff(e *entity) (string, string) {
 		}
 	}
 	return id, hint
+}
+
+// The individual legs are shared. The character campaign also captures
+// guardians and can rebirth the character, so never suggest it here.
+func (w *World) petCaveAdvice(e *entity) string {
+	if reason := w.petBlessingAdvice(e); reason != "" {
+		return reason
+	}
+	next := ""
+	if outsideKingRoom(e) || e.floor != spiritKingFloor {
+		if kingGateIncomplete(e) {
+			return "先完成四洞，守门人会检查通关进度。"
+		}
+		switch {
+		case e.floor == 300:
+			next = "选「漆黑洞窟入洞」，单人经西侧两道守卫（103,228）、（108,225）。"
+		case e.floor >= 32001 && e.floor <= 32010:
+			next = "选「漆黑洞窟迷宫」，挑战漆黑的守护兽。"
+		case e.floor >= 32011 && e.floor <= 32020:
+			next = "选「漆黑洞窟深处」，单人过门，挑战帖拉所伊朵。"
+		default:
+			next = "到漆黑洞窟底层后单人找守门人（31,51）。"
+		}
+	}
+	return next + "主战宠符合转宠基本条件。找精灵王（31,28）本人核名确认。将交出 MM、清除对应灵石和灵项链，目标宠回到 1 级。"
 }
