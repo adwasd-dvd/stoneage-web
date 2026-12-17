@@ -195,6 +195,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	now := w.now()
 	if r.intent.Goal == "pet" && r.script == nil && r.sharedAssist == nil {
 		if m := residentSelectedBid(r.intent).trainee; m != nil && m.Level == m.LimitLevel {
+			if m.Level == 15 && w.prepareKatanCrossing(e, m) {
+				return true
+			}
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}

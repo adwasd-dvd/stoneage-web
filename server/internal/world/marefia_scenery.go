@@ -47,7 +47,7 @@ func sceneryLevel(id string) int {
 	switch id {
 	case mmSamugir:
 		return 10
-	case katanSceneryID, mmKakUru, mmKakDodo, mmKakBridge:
+	case mmKatanFromCamp, katanSceneryID, mmKakUru, mmKakDodo, mmKakBridge:
 		return 15
 	case blueSceneryID:
 		return 45

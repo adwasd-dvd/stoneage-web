@@ -44,3 +44,67 @@ func (w *World) withKatanScenery(programs []*activities.Script) []*activities.Sc
 	}
 	return append(programs, &p)
 }
+
+const mmKatanFromCamp = "mm-katan-from-camp-15"
+
+// Keep both shorter walks available. A return through Samugir is only
+// travel here, so its Lv10 pet dialogue must not run between segments.
+func (w *World) withKatanFromCamp(programs []*activities.Script) []*activities.Script {
+	var home, road *activities.Script
+	for _, s := range programs {
+		if s.ID == mmKatanFromCamp || slices.Contains(s.Aliases, mmKatanFromCamp) {
+			return programs
+		}
+		switch s.ID {
+		case mmSamugir:
+			home = s
+		case katanSceneryID:
+			road = s
+		}
+	}
+	if home == nil || road == nil || home.Unavailable != "" || road.Unavailable != "" || home.Contract == nil || road.Contract == nil || home.Floor != 100 || home.Anchor != (activities.Point{365, 440}) || road.Floor != 1000 || road.Anchor != (activities.Point{93, 101}) || len(home.Code) == 0 || !slices.Equal(home.Code[len(home.Code)-1], []string{"end"}) {
+		return programs
+	}
+	s := *road
+	s.ID, s.Aliases, s.SourceLines = mmKatanFromCamp, nil, nil
+	s.Floor, s.Anchor, s.Entries = home.Floor, home.Anchor, slices.Clone(home.Entries)
+	s.Title = "MM · 一代 15 级 · 练宠地经萨村到卡坦 · 到景点"
+	s.Purpose = "先回萨村，再过愿藏桥去卡坦。遇到愿藏须手动挑战，打赢后继续。"
+	s.Code = append(slices.Clone(home.Code[:len(home.Code)-1]), []string{"walkpos", "93", "101"})
+	s.Code = append(s.Code, road.Code...)
+	c := *road.Contract
+	c.Requires.At = home.Contract.Requires.At
+	c.Status, c.Evidence = activities.ContractPending, "复用练宠地返萨村及愿藏桥至卡坦两段路"
+	s.Contract = &c
+	route, err := w.compileScript2Route(&s, nil)
+	if err != nil || route.Destination.Floor != 1400 || route.Destination.At != (activities.Point{72, 107}) {
+		return programs
+	}
+	return append(programs, &s)
+}
+
+// Preserve the normal 90% danger gate. A resident just finishing practice
+// can still be below it even when ordinary field recovery has stopped.
+func (w *World) prepareKatanCrossing(e *entity, m *Pet) bool {
+	if e.floor != fishingOutskirts || e.party != nil || e.busy() || e.aiActor.owner != nil || e.aiActor.resident.returning || e.assistTask != nil || e.window != nil {
+		return false
+	}
+	d := w.importedAssistRoutes[mmKatanFromCamp]
+	if d.program == nil || max(abs(e.x-d.program.Anchor[0]), abs(e.y-d.program.Anchor[1])) > 44 {
+		return false
+	}
+	if pet, _ := w.residentSceneryPet(e, 15, 1400); pet != m {
+		return false
+	}
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP <= 0 || e.char.HP*10 >= hp*9 {
+		return false
+	}
+	slot := w.residentRecoverySlotFor(e, true, false, hp-e.char.HP)
+	if slot < 0 {
+		return false
+	}
+	before := e.char.HP
+	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
+	return e.char.HP < 0 || e.char.HP > before
+}

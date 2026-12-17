@@ -224,6 +224,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
 	programs = w.withSamugirScenery(programs)
+	programs = w.withKatanFromCamp(programs)
 	// The public way out remains valid when a source walk is missing.
 	programs = w.appendWellReturn(w.withWellRoute(programs))
 	programs = w.withAbuVisits(programs)
