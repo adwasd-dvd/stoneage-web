@@ -84,7 +84,7 @@ func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *ge
 	if a.Reason != "" {
 		return a, nil
 	}
-	if !dragonDeparture(e.floor) && e.floor != 3300 && (e.floor != 200 || e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) && (e.floor < 20801 || e.floor > 20807) {
+	if !dragonDeparture(e.floor) && !fromUli(e.floor) && (e.floor != 200 || e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) && (e.floor < 20801 || e.floor > 20807) {
 		a.Reason = "请从乌鲁力村出发"
 		return a, nil
 	}
@@ -126,6 +126,10 @@ func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *ge
 		a.MaterialIDs = append(a.MaterialIDs, dragonUliFeather)
 		a.Materials = append(a.Materials, "乌鲁力单人羽毛 1 张")
 		trip.legs = append(trip.legs, gemLeg{title: "使用单人羽毛飞往乌鲁力村", route: activities.Route{Floor: e.floor, To: 3300, Action: "feather"}, feather: dragonUliFeather})
+	}
+	if e.floor == wuliClinicFloor {
+		a.Purpose = "从乌鲁力医院步行出村，无需羽毛。" + a.Purpose
+		trip.legs = append(trip.legs, gemLeg{title: "走出乌鲁力医院", route: activities.Route{Floor: wuliClinicFloor, At: activities.Point{11, 15}, To: wuliVillageFloor, Action: "walk"}})
 	}
 	road("dragon-flute")
 	if !trip.held[3] {
@@ -191,11 +195,22 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 		}
 		return a, 6
 	}
-	if !dragonDeparture(e.floor) && e.floor != 3300 && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
+	if !dragonDeparture(e.floor) && !fromUli(e.floor) && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
 	if e.floor == 200 && (e.x < 420 || e.x > 530 || e.y < 720 || e.y > 790) {
 		return none, 0
+	}
+	if e.floor == wuliClinicFloor {
+		// Only extend a completed Fooba delivery. Keep an existing Marlon
+		// plan or an eligible departure with the dedicated village ticket.
+		r := e.aiActor.resident
+		if !w.hasItem(e, 1264) || !w.hasItem(e, 2447) || w.hasItem(e, 2449) || r.marlon != nil || r.marlonPrep != nil {
+			return none, 0
+		}
+		if q, ok := w.planMarlonDeparture(e); ok && w.marlonApproachOpen(e, q) {
+			return none, 0
+		}
 	}
 	if dragonDeparture(e.floor) {
 		// Do not redirect other village errands or interrupt a tiger delivery.
