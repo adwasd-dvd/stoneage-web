@@ -130,7 +130,7 @@ func TestMarefiaPlayerHelp(t *testing.T) {
 		t.Skip("set script library")
 	}
 	const key = "s2-2716f66b1dc2"
-	for _, choice := range []string{"keep", "check", "stale"} {
+	for _, choice := range []string{"keep", "check", "stale", "npc"} {
 		t.Run(choice, func(t *testing.T) {
 			w, db, g := setup(t)
 			var floor, x, y int
@@ -181,7 +181,11 @@ func TestMarefiaPlayerHelp(t *testing.T) {
 				if task == nil {
 					return
 				}
-				w.pausePlayerAssistTaskFor(e, assistReasonPath, "synthetic")
+				reason := assistReasonPath
+				if choice == "npc" {
+					reason = assistReasonNPC
+				}
+				w.pausePlayerAssistTaskFor(e, reason, "synthetic")
 				pause = task.help.pauseID
 			})
 			if pause == "" {
@@ -195,6 +199,12 @@ func TestMarefiaPlayerHelp(t *testing.T) {
 			raw, _ := json.Marshal(facts)
 			t.Logf("scenery facts %s", raw)
 			reply := choice
+			if choice == "npc" {
+				reply = "check"
+				if !strings.HasPrefix(facts.QuestKnowledge.Next, "请先核对通关员") {
+					t.Error("lost NPC condition")
+				}
+			}
 			if choice == "stale" {
 				w.Do(func() { w.players[id].pets.Pets[1].TempNo = 718 })
 				reply = "check"
@@ -210,6 +220,9 @@ func TestMarefiaPlayerHelp(t *testing.T) {
 				if status, ok := ev.(*proto.AssistHelpStatus); ok && status.State != "pending" {
 					if choice == "stale" && status.State == "stale" && !strings.Contains(status.Detail, "5578") {
 						return
+					}
+					if choice == "npc" && !strings.HasPrefix(status.Detail, "请先核对通关员") {
+						t.Error("lost NPC receipt")
 					}
 					if choice != "stale" && strings.Contains(status.Detail, "5578") && status.PreviewID == "" {
 						return
