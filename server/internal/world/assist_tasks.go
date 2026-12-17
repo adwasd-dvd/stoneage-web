@@ -68,7 +68,7 @@ type playerAssistTask struct {
 	confirmCaveFeather      bool
 	confirmHekiseiSpace     bool
 	confirmTravelTicket     bool
-	deliveryTicketTo        int
+	travelTicketTo          int
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
@@ -310,11 +310,11 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 					}
 					task.rebirth.approval = command.ConfirmRebirth
 				}
-				if command.ConfirmTicket && (task.capture != nil || deliveryPlan(task.plan.ID)) && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
+				if command.ConfirmTicket && task.requiresTicketPrompt() && task.ticket != "" && (task.ticketPrompt == "" || command.RouteHash != task.ticketPrompt) {
 					task.sendStatus(e, "paused", task.detail, true)
 					return
 				}
-				if command.ConfirmTicket && ((task.capture == nil && !deliveryPlan(task.plan.ID)) || task.ticket != "") {
+				if command.ConfirmTicket && (!task.requiresTicketPrompt() || task.ticket != "") {
 					task.confirmCaveFeather = true
 					task.confirmTravelTicket = true
 					if task.training != nil {
@@ -842,6 +842,11 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if quest {
+		// The original permit route authorizes only the eventual Jaja flight.
+		// Starting at Gido's house adds a leg with its own in-world prompt.
+		if plan.ID == "forestry-permit" && command.ConfirmTicket {
+			task.travelTicketTo = 3000
+		}
 		quote := w.playerAssistQuestGoldQuote(e, plan)
 		if command.ConfirmGold {
 			task.goldRemaining = max(0, min(command.GoldLimit, quote, e.char.Gold))
@@ -881,6 +886,10 @@ func (task *playerAssistTask) rejectStart(e *entity, reason assistTaskReason, de
 	return task.result()
 }
 
+func (task *playerAssistTask) requiresTicketPrompt() bool {
+	return task.capture != nil || deliveryPlan(task.plan.ID) || task.travelTicketTo != 0
+}
+
 func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason string) {
 	w.pausePlayerAssistForTicket(e, "前往"+w.assistFloorName(destination)+"的精灵羽毛（消耗 1 张）", reason)
 }
@@ -888,7 +897,7 @@ func (w *World) pausePlayerAssistForFeather(e *entity, destination int, reason s
 func (w *World) pausePlayerAssistForTicket(e *entity, ticket, reason string) {
 	if task := e.assistTask; task != nil && task.state == "running" {
 		task.ticket = ticket
-		if task.capture != nil || deliveryPlan(task.plan.ID) {
+		if task.requiresTicketPrompt() {
 			task.ticketPrompt = rand.Text()
 		}
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, reason)
@@ -1321,9 +1330,12 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.usePlayerCaveDeparture(e, task, route.To)
 			return
 		}
-		if deliveryPlan(task.plan.ID) && task.deliveryTicketTo != route.To {
+		// The permit may run as a subplan of the water stone. Once the
+		// new flight is requested, never reuse its approval for a reroute.
+		newLeg := step.PlanID == "forestry-permit" && route.To == 3300
+		if (deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit" || newLeg || task.travelTicketTo != 0) && task.travelTicketTo != route.To {
 			task.confirmTravelTicket = false
-			task.deliveryTicketTo = route.To
+			task.travelTicketTo = route.To
 		}
 		if !task.confirmTravelTicket {
 			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
@@ -1334,8 +1346,8 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.pausePlayerAssistForItem(e, activities.ContractItem{Name: fmt.Sprintf("feather:%d", route.To)}, "缺少到目的地的羽毛")
 			return
 		}
-		// The delivery and return flights have separate one-ticket prompts.
-		if deliveryPlan(task.plan.ID) {
+		// Approving the first flight does not authorize the next destination.
+		if task.requiresTicketPrompt() {
 			task.confirmTravelTicket = false
 		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)

@@ -415,3 +415,64 @@ func TestHeroCampaignOffersLetterFeatherBeforeShell(t *testing.T) {
 		}
 	})
 }
+
+func TestForestryTicketDestinationChange(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "permit-change", 3300, 59, 74)
+	c.Level = 80
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	var token string
+	exChar(w, id, func(e *entity) {
+		e.setEventDone(18)
+		e.setEventDone(19)
+		for _, item := range []int{2467, 13063, 13071} {
+			w.addItem(e.inv, w.newItem(w.game.Items[item]))
+		}
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:forestry-permit"})
+		if task == nil {
+			t.Error(out)
+			return
+		}
+		advancePermit(t, w, e, w.now())
+		token = task.ticketPrompt
+		if task.state != "paused" || token == "" || task.travelTicketTo != 3000 || !w.warpForAny(e, 3406, 26, 13, false) {
+			t.Errorf("setup %v at %d", task.result(), e.floor)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+	exChar(w, id, func(e *entity) {
+		advancePermit(t, w, e, w.now().Add(time.Minute))
+		task := e.assistTask
+		if e.floor != 3406 || !w.hasItem(e, 13071) || !w.hasItem(e, 13063) || task == nil || task.state != "paused" || task.ticketPrompt == "" || task.ticketPrompt == token || task.travelTicketTo != 3300 {
+			t.Errorf("old consent after reroute at %d", e.floor)
+		}
+	})
+}
+
+func TestForestrySubplanTicket(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "permit-sub", 3406, 26, 13)
+	c.Level = 80
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		w.addItem(e.inv, w.newItem(w.game.Items[13071]))
+		child, _ := playerAssistPlan("quest:forestry-permit")
+		parent, _ := playerAssistPlan("quest:hero-water-stone")
+		step, ok := w.playerActivityStep(e, child)
+		if !ok || step.Target.To != 3300 || step.PlanID != child.ID {
+			t.Error("missing permit flight")
+			return
+		}
+		task := &playerAssistTask{plan: parent, state: "running", confirmTravelTicket: true}
+		e.assistTask = task
+		w.stepPlayerNativeActivity(e, task, step)
+		if task.state != "paused" || task.travelTicketTo != 3300 || task.ticketPrompt == "" || e.floor != 3406 || !w.hasItem(e, 13071) {
+			t.Error("parent approval spent on child flight")
+		}
+	})
+}

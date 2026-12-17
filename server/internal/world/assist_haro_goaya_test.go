@@ -2,6 +2,7 @@ package world
 
 import (
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"testing"
 	"time"
@@ -12,9 +13,10 @@ import (
 // South Island collections 35 and 38 disagree on dropping the charm.
 // Keep it through the actual flight, pet exchange and reply on one character.
 func TestHaroGoaya(t *testing.T) {
-	for _, kind := range []string{"player", "resident"} {
+	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar"} {
 		t.Run(kind, func(t *testing.T) {
-			ai := kind == "resident"
+			ai := kind == "resident" || kind == "resident-cedar"
+			cedar := kind == "player-cedar" || kind == "resident-cedar"
 			if ai && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 				t.Skip("set STONEAGE_SCRIPT_TEST_DATA")
 			}
@@ -26,13 +28,32 @@ func TestHaroGoaya(t *testing.T) {
 				w.Enter(c, cl)
 			}
 			freePets := 0
-			check := func(w *World, e *entity) {
+			check := func(w *World, e *entity, gold int) {
 				t.Helper()
 				if e.pets.freeCount() != freePets-1 || !e.eventDone(1) || !e.eventDone(6) || w.countItem(e, 2427) != 1 || w.hasItem(e, 13064) || w.hasItem(e, 13069) || w.hasItem(e, 2401) {
 					t.Errorf("wrong settlement floor=%d charm=%d gold=%d", e.floor, w.countItem(e, 2427), e.char.Gold)
 				}
-				checkMailReward(t, w, e)
-				janEndCheck(t, w, e, 48000)
+				if gold == 48000 {
+					checkMailReward(t, w, e)
+				} else {
+					// A resident can equip the earlier bracelet during the permit trip.
+					if !e.eventDone(7) || !e.eventDone(8) || e.eventNow(7) || e.eventNow(8) || w.countItem(e, 2414) != 1 || countItem(e, 1206) != 1 || w.hasItem(e, 2424) || w.hasItem(e, 2425) || w.hasItem(e, 2426) {
+						t.Errorf("mail changed: done=%v/%v active=%v/%v shell=%d bracelet=%d", e.eventDone(7), e.eventDone(8), e.eventNow(7), e.eventNow(8), w.countItem(e, 2414), countItem(e, 1206))
+					}
+				}
+				janEndCheck(t, w, e, gold)
+			}
+			token := ""
+			var permitClock time.Time
+			settled := func(w *World, e *entity) {
+				if !cedar {
+					check(w, e, 48000)
+					return
+				}
+				check(w, e, 68000)
+				if e.floor != 3000 || w.countItem(e, 2481) != 1 || w.hasItem(e, 2478) || w.hasItem(e, 2468) || !w.hasItem(e, 2484) {
+					t.Error("wrong cedar settlement")
+				}
 			}
 			w.Do(func() {
 				e := w.players[id]
@@ -54,7 +75,11 @@ func TestHaroGoaya(t *testing.T) {
 				e.char.Level, e.char.Gold = 95, 50000
 				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				for _, ticket := range []int{13069, 13064, 13066} {
+				tickets := []int{13069, 13064, 13066}
+				if cedar {
+					tickets = append(tickets, 13071, 13063)
+				}
+				for _, ticket := range tickets {
 					w.addItem(e.inv, w.newItem(g.Items[ticket]))
 				}
 				now, clock := w.now(), w.now
@@ -134,6 +159,23 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				now = now.Add(4 * time.Minute)
+				if cedar {
+					w.rnd = rand.New(rand.NewPCG(1527, 1))
+					if ai {
+						pet := w.petAt(e, e.pets.Battle)
+						if pet == nil {
+							t.Error("missing main pet")
+							return
+						}
+						for pet.Level < 90 {
+							if w.petGainExp(e, pet, g.Battle.NextLevelExp(pet.Level)) != 1 {
+								t.Error("pet level")
+								return
+							}
+						}
+						pet.HP = w.petMaxHP(pet)
+					}
+				}
 				a, phase := w.janEntry(e)
 				if phase != janFlower || a.Reason != "" || a.GoldBudget != janFare || countIntValue(a.MaterialIDs, 13066) != 2 || e.char.Gold != 50000 {
 					t.Errorf("jan departure at %d: %s, items %v cost %d", e.floor, a.Reason, a.MaterialIDs, a.GoldBudget)
@@ -151,7 +193,106 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				janAdvance(t, w, e, 0, 0)
-				check(w, e)
+				check(w, e, 48000)
+				if !cedar {
+					if ai {
+						w.saveAIActor(e)
+					}
+					return
+				}
+				now = now.Add(time.Hour)
+				if e.floor != 3406 {
+					t.Errorf("Jan ended at %d", e.floor)
+					return
+				}
+				if ai {
+					if !w.cedarAfterJan(e) {
+						t.Errorf("not ready island=%v battle=%v hero=%v bag=%d cooldown=%s hp=%s", w.residentIslandQuestReady(e), w.cedarBattleReady(e), w.cedarHeroNeedsPermit(e), w.freeBagSlots(e), e.aiActor.resident.nextPetQuest.Sub(w.now()), w.encounterHPReason(e, 65))
+						return
+					}
+					slot, ticket := w.playerHeldFeather(e, 3000)
+					if ticket == nil {
+						t.Error("missing Jaja ticket")
+						return
+					}
+					e.inv[slot] = nil
+					if w.cedarAfterJan(e) {
+						t.Error("valued wood without onward ticket")
+					}
+					e.inv[slot] = ticket
+					e.setEventNow(56)
+					if w.cedarAfterJan(e) {
+						t.Error("hero permit reserved")
+					}
+					e.clearEventNow(56)
+					w.chooseResidentIntent(e)
+					b := residentSelectedBid(e.aiActor.resident.intent)
+					if b.Quest != "forestry-permit" || !w.runResidentScoredAction(e, b) {
+						t.Errorf("expected permit got %s/%s", b.Goal, b.Quest)
+						return
+					}
+				} else if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:forestry-permit", ConfirmTicket: true}); task == nil {
+					t.Error(out)
+					return
+				}
+				permitClock = advancePermit(t, w, e, w.now())
+				if !ai {
+					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || e.floor != 3406 || !w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
+						t.Error("first ticket not reserved")
+						return
+					}
+					token = e.assistTask.ticketPrompt
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			if cedar && !ai {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+				first := token
+				exChar(w, id, func(e *entity) {
+					permitClock = advancePermit(t, w, e, permitClock)
+					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || task.ticketPrompt == first || e.floor != 3300 || w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
+						t.Error("second ticket not reserved")
+						return
+					}
+					token = e.assistTask.ticketPrompt
+				})
+				if t.Failed() {
+					return
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: first})
+				exChar(w, id, func(e *entity) {
+					if e.assistTask == nil || e.assistTask.state != "paused" || !w.hasItem(e, 13063) {
+						t.Error("stale confirmation")
+					}
+				})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+			}
+			w.Do(func() {
+				if !cedar {
+					return
+				}
+				e := w.players[id]
+				if ai {
+					e = w.aiActors.profiles[aiCompanionProfiles].entity
+				} else {
+					permitClock = advancePermit(t, w, e, permitClock)
+				}
+				if e.floor != 3000 || !e.eventDone(18) || !e.eventDone(19) || w.countItem(e, 2478) != 1 || w.hasItem(e, 13071) || w.hasItem(e, 13063) || !w.hasItem(e, 2484) {
+					t.Errorf("permit at %d %v", e.floor, residentScriptItemCounts(e))
+					return
+				}
+				clock := w.now
+				now := permitClock.Add(4 * time.Minute)
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				w.Rules.EncounterRate = 1
+				if !cedarStart(t, w, e) {
+					return
+				}
+				runGemTest(t, w, e, 0)
+				settled(w, e)
 				if ai {
 					w.saveAIActor(e)
 				}
@@ -166,7 +307,7 @@ func TestHaroGoaya(t *testing.T) {
 					t.Fatal(err)
 				}
 				w.Enter(saved, &fakeClient{})
-				exChar(w, id, func(e *entity) { check(w, e) })
+				exChar(w, id, func(e *entity) { settled(w, e) })
 				return
 			}
 			if !w.Flush(8 * time.Second) {
@@ -179,7 +320,32 @@ func TestHaroGoaya(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := next.aiActors.profiles[aiCompanionProfiles]
-			check(next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y))
+			settled(next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y))
 		})
 	}
+}
+
+func advancePermit(t *testing.T, w *World, e *entity, now time.Time) time.Time {
+	t.Helper()
+	clock := w.now
+	defer func() { w.now = clock }()
+	w.now = func() time.Time { return now }
+	for range 6200 {
+		now = now.Add(time.Second)
+		if isResident(e) {
+			if e.aiActor.resident.script == nil {
+				return now
+			}
+			if !now.Before(e.aiActor.nextStep) {
+				w.stepResidentScript(e)
+			}
+		} else {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				return now
+			}
+			w.tickPlayerAssistTasks()
+		}
+	}
+	t.Error("permit timeout")
+	return now
 }

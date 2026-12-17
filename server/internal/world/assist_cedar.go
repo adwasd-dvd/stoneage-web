@@ -10,6 +10,7 @@ import (
 
 const cedarID = playerQuestPrefix + "cedar-bracelet"
 const cedarPay = 20000
+const cedarWorkValue = 5.0
 
 func cedarReserved(id int) bool { return id == 2478 || id == 2468 || id == 2467 }
 
@@ -60,6 +61,28 @@ func (w *World) cedarHeroNeedsPermit(e *entity) bool {
 	return !e.eventDone(56) && (e.eventNow(56) || e.eventNow(64) || e.eventNow(67) || e.eventDone(55) || e.eventDone(63) || w.hasItem(e, 18554))
 }
 
+// Only value the follow-up when the resident can fund both flights from
+// its own bag. The permit is earned first and its use is ranked again in Jaja.
+func (w *World) cedarAfterJan(e *entity) bool {
+	if e.floor != 3406 || !e.eventDone(22) || e.eventDone(18) || e.party != nil ||
+		!w.residentIslandQuestReady(e) || w.cedarHeroNeedsPermit(e) || w.hasItem(e, 2478) || w.hasItem(e, 2467) ||
+		w.hasItem(e, 2468) || w.freeBagSlots(e) < 16 || e.char.Gold+cedarPay >= maxGold(e.char.Trans) ||
+		w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: cedarID}) {
+		return false
+	}
+	for _, name := range []string{"feather:3300", "feather:3000"} {
+		if _, item := w.residentScriptNamedItem(e, name); item == nil {
+			return false
+		}
+	}
+	return w.cedarBattleReady(e)
+}
+
+func (w *World) cedarBattleReady(e *entity) bool {
+	pet := w.petAt(e, e.pets.Battle)
+	return pet != nil && pet.HP > 0 && !w.residentDownBlocked(e, 88) && !w.residentSharedTrainingDanger(e, 88)
+}
+
 func (w *World) residentCedar(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
 	if e.floor != 3000 && e.floor != 200 || !w.hasItem(e, 2478) || !w.residentIslandQuestReady(e) || w.cedarHeroNeedsPermit(e) {
@@ -76,11 +99,10 @@ func (w *World) residentCedar(e *entity) (proto.AssistScript, float64) {
 	if w.countItem(e, 2468) == 14 {
 		return a, 6
 	}
-	pet := w.petAt(e, e.pets.Battle)
-	if pet == nil || pet.HP <= 0 || w.residentDownBlocked(e, 88) || w.residentSharedTrainingDanger(e, 88) {
+	if !w.cedarBattleReady(e) {
 		return none, 0
 	}
-	return a, 5
+	return a, cedarWorkValue
 }
 
 func (w *World) stepCedar(e *entity, t *playerAssistTask) {
