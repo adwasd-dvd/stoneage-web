@@ -522,7 +522,7 @@ func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
 	t.Run("shared-flight", func(t *testing.T) { checkPlannerAdoption(t, 5000, true) })
 }
 
-func checkPlannerAdoption(t *testing.T, destination int, history bool) {
+func withSharedFlightGuide(t *testing.T, destination int, history bool, check func(*World, *entity, *entity, *time.Time, *activities.Script)) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -548,7 +548,6 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 		if len(w.aiActors.bbs.posts) != 1 {
 			t.Fatal("planner purchase and resumed use did not publish one guide")
 		}
-		post := w.aiActors.bbs.posts[0]
 		*now = now.Add(time.Second)
 		aProfile.suspended = true
 		w.removeAIActor(aProfile)
@@ -560,7 +559,55 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 		}
 		b.char.Level = a.char.Level
 		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+		check(w, a, b, now, program)
+	})
+}
 
+func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
+	const destination = 5000
+	checked := false
+	withSharedFlightGuide(t, destination, true, func(w *World, _, b *entity, now *time.Time, program *activities.Script) {
+		post := w.aiActors.bbs.posts[0]
+		if len(w.experienceScripts) != 1 || post.Succeeded != 1 || post.Experience.Reliable {
+			t.Fatal("expected one unconfirmed guide and one flight")
+		}
+		for _, lesson := range w.experienceScripts {
+			// The flight initially belongs to another counter. The shared
+			// forum guide stays applicable throughout the purchase.
+			lesson.spec.X++
+			runResidentLedgerFlightPlan(t, w, b, now, program, destination, true, false, "", func(run *residentScriptRun) {
+				line := b.aiActor.resident.sharedAssist.task.care.supply.lines[0]
+				order := line.ledgerOrder
+				if order == nil || order.run != run || order.originFloor != b.floor || !w.validLedgerCheckout(b, line) {
+					t.Fatal("expected a payable local order bound to the interruption")
+				}
+				lesson.spec.X--
+				lesson.spec.Price++
+				if w.featherHistoryFor(b, line).FeatherPriceConflict == "" {
+					t.Fatal("missing first local fare conflict")
+				}
+				checked = true
+			}, func(q residentLedgerSupplyQuote) {
+				if q.attempt == nil || q.attempt.source != "shared" || q.fact.PriorStep == "" || q.fact.featherHistory != (featherHistory{}) {
+					t.Fatal("expected shared advice without local flight evidence")
+				}
+			})
+		}
+		stats := w.aiActors.workLedgerStats
+		if stats.Model.Dispatched != 1 || stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 ||
+			stats.Resumed != 0 || stats.Model.FlightsPaid != 0 || stats.Model.FlightsAdvanced != 0 ||
+			post.Succeeded != 1 || post.Experience.Reliable {
+			t.Error("expected a single dispatch without payment, progress or guide confirmation")
+		}
+	})
+	if !checked {
+		t.Fatal("checkout not reached")
+	}
+}
+
+func checkPlannerAdoption(t *testing.T, destination int, history bool) {
+	withSharedFlightGuide(t, destination, history, func(w *World, a, b *entity, now *time.Time, program *activities.Script) {
+		post := w.aiActors.bbs.posts[0]
 		runResidentLedgerFlightTo(t, w, b, now, program, destination, true, false, func(q residentLedgerSupplyQuote) {
 			if q.attempt == nil || q.attempt.source != "shared" || !strings.Contains(q.fact.PriorStep, "待独立复验") {
 				t.Fatalf("missing or overstated step evidence: %+v", q.fact)
