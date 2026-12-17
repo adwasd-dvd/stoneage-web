@@ -215,19 +215,33 @@ func (w *World) residentKinzoDeparture(e *entity) *Pet {
 	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || m.Level != m.LimitLevel || (m.Level != 35 && m.Level != 40) {
 		return nil
 	}
-	if w.kelFlightBlocked(e) || w.jajaFeather(e) < 0 || !w.aiWalkable(3000, 94, 97) {
+	ticket := w.jajaFeather(e)
+	if w.kelFlightBlocked(e) || ticket < 0 || !w.aiWalkable(3000, 94, 97) {
 		return nil
 	}
 	if !w.residentBattlePetAvailable(e, e.pets.Battle) || w.petAt(e, e.pets.Battle) == m {
 		return nil
 	}
-	at := *e
+	// Validate the state after landing, including the ticket just consumed.
+	at, inv := *e, *e.inv
+	at.inv = &inv
+	if inv[ticket].count() == 1 {
+		inv[ticket] = nil
+	} else {
+		left := *inv[ticket]
+		left.Pile--
+		inv[ticket] = &left
+	}
 	at.floor, at.x, at.y = 3000, 94, 97
 	pick, leg := w.residentKinzoLeg(&at)
 	if pick != m || kinzoCrossing(leg) != m.Level {
 		return nil
 	}
-	route := w.importedAssistRoutes[leg].script
+	d := w.importedAssistRoutes[leg]
+	if reason, _ := w.script2StartBlock(&at, d, false); reason != "" {
+		return nil
+	}
+	route := d.script
 	if len(route.Steps) == 0 || route.Steps[0].Floor != at.floor || !w.residentPathReaches(&at, nativeRouteWaypoint(route.Steps[0]), 50) {
 		return nil
 	}
@@ -270,7 +284,6 @@ func (w *World) healthyKinzoTeam(e *entity) entity {
 	bag.Pets[bag.Battle] = &pet
 	at.pets = &bag
 	at.char.HP, _ = w.maxHPMP(e)
-
 	return at
 }
 

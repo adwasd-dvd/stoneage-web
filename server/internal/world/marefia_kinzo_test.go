@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 func TestResidentMarefiaKinzo(t *testing.T) {
@@ -276,7 +278,17 @@ func TestResidentMarefiaKinzoFeather(t *testing.T) {
 			t.Error("recover before spending")
 		}
 		check(mmKinzoFeather)
-		first := &w.importedAssistRoutes[kinzoTrips[0].fullID()].script.Steps[0]
+		d := w.importedAssistRoutes[kinzoTrips[0].fullID()]
+		req := &d.program.Contract.Requires
+		saved := req.Items
+		// The last ticket cannot also satisfy a new requirement at the landing.
+		req.Items = []activities.ContractItem{{ID: 13063, Count: 1}}
+		check("")
+		req.Items = saved
+		if w.countItem(e, 13063) != 1 {
+			t.Error("preflight spent ticket")
+		}
+		first := &d.script.Steps[0]
 		old := first.At
 		first.At[0] = -1
 		check("")
