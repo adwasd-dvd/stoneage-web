@@ -439,10 +439,11 @@ func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPos
 		party = len(w.battleMembers(e))
 	}
 	now, level := w.now(), e.char.Level
+	pace := w.residentIdleSpeed(now)
 	var out []*ResidentBBSPost
 	for _, post := range w.aiActors.bbs.posts {
 		t := post.Training
-		if t == nil || t.BaseXPPerMinute <= 0 || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
+		if t == nil || t.Pace <= 0 || t.Pace != pace || t.BaseXPPerMinute <= 0 || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
 			level < t.LevelMin-2 || level > t.LevelMax+2 || t.Party != party ||
 			post.Failed >= 2 && post.Failed > post.Succeeded {
 			continue
@@ -495,6 +496,11 @@ func residentBBSResult(post *ResidentBBSTraining, window residentBBSWindow) stri
 func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSWindow) bool {
 	post := w.residentBBSPost(id)
 	if post == nil || post.Training == nil || e.aiActor == nil || post.Author == e.aiActor.key {
+		return false
+	}
+	// Conditions can change after selection. A mixed or unknown pace
+	// gives no comparable result, including for the failure counters.
+	if post.Training.Pace <= 0 || post.Training.Pace != w.stableBBSPace(window.started, w.now(), window.pace) {
 		return false
 	}
 	adoption := ResidentBBSAdoption{Reader: e.aiActor.key, ReaderName: e.name, At: w.now().Unix(), Level: window.level,

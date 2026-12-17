@@ -35,7 +35,7 @@ func bbsResidents(t *testing.T, w *World, n int, enable bool) ([]*entity, *time.
 }
 
 func bbsWindow(area int, level int, xpPerMinute float64) residentBBSWindow {
-	return residentBBSWindow{floor: fishingOutskirts, area: area, x: 150, y: 620, party: 1, level: level,
+	return residentBBSWindow{pace: 1, started: time.Date(2026, 12, 9, 11, 57, 0, 0, time.UTC), floor: fishingOutskirts, area: area, x: 150, y: 620, party: 1, level: level,
 		baseXP: xpPerMinute * 3, xp: xpPerMinute * 3, minutes: 3, score: 1.5, battles: 5, monsters: []string{"乌力"}}
 }
 
