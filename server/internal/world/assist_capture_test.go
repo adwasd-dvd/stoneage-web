@@ -370,6 +370,9 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 				if fromFlight && (task != captureTask || task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
 					t.Error("the capture must leave the flight stage and use exactly one native ticket")
 				}
+				if tc.id == "capture:192" {
+					checkTigerSearchCost(t, w, e, area)
+				}
 				// Find a reproducible native rare spawn without replacing the enemy table.
 				seedFound := false
 				for seed := uint64(1); seed <= 10000 && !seedFound; seed++ {
@@ -599,4 +602,536 @@ func TestResidentDirectedCaptureUsesNativeMercy(t *testing.T) {
 			t.Errorf("the resident did not capture the weakened native baby, remaining HP=%d", baby.HP)
 		}
 	})
+}
+
+// Sample complete groups before the route test selects a guaranteed spawn.
+// Count encounters, not individual enemies, capture attempts or walking time.
+func checkTigerSearchCost(t *testing.T, w *World, e *entity, area *data.EncountArea) {
+	t.Helper()
+	if e.floor != 200 || area.Index != 147 {
+		t.Errorf("unexpected 贝鲁伊卡 hunting area %d/%d", e.floor, area.Index)
+		return
+	}
+	const draws = 10000
+	rng := rand.New(rand.NewPCG(192, 147))
+	stats := rand.New(rand.NewPCG(147, 192))
+	who := w.encounterCharacter(e)
+	hits, mixed, maxLevel, longest, misses := 0, 0, 0, 0, 0
+	// Compare with the 12-battle ceiling in stepArrival. This is a
+	// benchmark only: capture:192 is a player task, not an arrival job.
+	// Exclude the incomplete tail from the non-overlapping windows.
+	const budget = 12
+	var seen [draws / budget]bool
+	for draw := range draws {
+		group := battle.PickEnemies(w.game.Battle, area, rng, who)
+		if len(group) == 0 {
+			t.Error("empty native encounter at the yellow tiger destination")
+			return
+		}
+		targets := 0
+		for i, spec := range group {
+			if spec.Temp.TempNo != 192 || spec.Level != 1 {
+				maxLevel = max(maxLevel, spec.Level)
+				continue
+			}
+			foe := battle.NewEnemy(spec, battle.EnemySlot(i), w.game.Battle.Skills, stats)
+			if foe.Name != "贝鲁伊卡" || foe.Seed == nil || !foe.Seed.Capture || !w.canCapture(e, foe) {
+				t.Error("Lv.1 贝鲁伊卡 failed the native capture prerequisites")
+				return
+			}
+			targets++
+		}
+		if targets == 0 {
+			misses++
+			longest = max(longest, misses)
+			continue
+		}
+		if window := draw / budget; window < len(seen) {
+			seen[window] = true
+		}
+		misses = 0
+		hits++
+		if targets < len(group) {
+			mixed++
+		}
+	}
+	t.Logf("native groups=%d target=%d mixed=%d misses=%d longest miss streak=%d max non-target level=%d",
+		draws, hits, mixed, draws-hits, longest, maxLevel)
+	withTarget := 0
+	for _, found := range seen {
+		if found {
+			withTarget++
+		}
+	}
+	t.Logf("budget=%d complete windows=%d with target=%d without target=%d excluded groups=%d",
+		budget, len(seen), withTarget, len(seen)-withTarget, draws%budget)
+	if withTarget == 0 || withTarget == len(seen) || withTarget > hits {
+		t.Error("expected both successful and empty search windows within the encounter sample")
+	}
+	if hits == 0 || hits == draws {
+		t.Error("expected both searchable Lv.1 targets and ordinary encounters")
+	}
+}
+
+// Check the local resident planner at the player's hunting spot without
+// the strengthened stats or guaranteed encounter used by the route test.
+func TestResidentTigerHunt(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 1
+		spot, target, ok := w.playerCaptureDestination("capture:192")
+		if !ok || target != "贝鲁伊卡" || spot.minLevel != 18 {
+			t.Errorf("unexpected tiger destination: %+v %q", spot, target)
+			return
+		}
+		seedWildCatchStarters(w, w.aiActors.profiles[aiCompanionProfiles])
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, spot.x, spot.y)
+		if e == nil {
+			t.Error("missing resident")
+			return
+		}
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil || area.Index != 147 {
+			t.Error("expected the yellow tiger hunting area")
+			return
+		}
+		pet := w.petAt(e, e.pets.Battle)
+		if pet == nil || e.char.Level != 1 || pet.Level != 1 || e.pets.freeCount() == 0 || !w.residentAreaOffersBaby(e, *area, spot.temp) {
+			t.Error("expected a new resident with a battle pet, room and a native Lv.1 target")
+			return
+		}
+		at := aiWaypoint{x: spot.x, y: spot.y}
+		_, name := w.residentBabyHuntOffer(e, 1)
+		ready := w.residentCaptureAreaReady(e, *area)
+		safe := w.residentCaptureTripReady(e, at)
+		t.Logf("resident=%d pet=%d free=%d area=%v trip=%v offer=%q", e.char.Level, pet.Level, e.pets.freeCount(), ready, safe, name)
+		if ready || safe || name != "" {
+			t.Error("starter should not hunt in area 147")
+		}
+
+		// Isolate the level gate. Keep starter stats and pets unchanged:
+		// this is not a naturally trained level-18 resident.
+		e.char.Level = spot.minLevel
+		if !w.residentCaptureAreaReady(e, *area) || w.residentCaptureTripReady(e, at) {
+			t.Error("meeting the area level check alone should not make this loadout safe")
+		}
+
+		// Inject only XP and recovery at the destination. Use resident point
+		// allocation and pet growth, without simulating the training trip.
+		e.char.Level = 1
+		w.rnd = rand.New(rand.NewPCG(192, 147))
+		w.aiActors.scripts = map[string]*activities.Script{residentCaptureScript.ID: &residentCaptureScript}
+		for level := 2; level <= 60; level++ {
+			need := game.Battle.NextLevelExp(level - 1)
+			if w.gainExp(e, need-e.char.Exp) != 1 || w.petGainExp(e, pet, need-pet.Exp) != 1 {
+				t.Errorf("failed to reach level %d", level)
+				return
+			}
+		}
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet.HP = w.petMaxHP(pet)
+		if !w.residentCaptureTripReady(e, at) || !w.residentCaptureScriptReady(e) {
+			t.Error("expected a rested level-60 pair ready for area 147")
+			return
+		}
+		var spare *Pet
+		for _, p := range e.pets.Pets {
+			if p != nil && p != pet {
+				spare = p
+				break
+			}
+		}
+		if spare == nil || spare.Level != 1 || spare.Born == nil || spare.GetLevel != 1 || spare.EventPet {
+			t.Error("expected an untrained second starter")
+			return
+		}
+		for level := 2; level <= 6; level++ {
+			if w.petGainExp(e, spare, game.Battle.NextLevelExp(level-1)-spare.Exp) != 1 {
+				t.Errorf("second starter failed to reach level %d", level)
+				return
+			}
+			if level == 5 {
+				if _, offer := w.residentBabyHuntOffer(e, 1); offer != "" {
+					t.Error("hunt offered before the second starter had five growth samples")
+					return
+				}
+			}
+		}
+		anchor, offer := w.residentBabyHuntOffer(e, 1)
+		if offer != target || anchor.x != spot.x || anchor.y != spot.y {
+			t.Errorf("unexpected offer %q at %+v", offer, anchor)
+			return
+		}
+		w.chooseResidentIntent(e)
+		intent := e.aiActor.resident.intent
+		if intent.Ranking == nil {
+			t.Error("missing initial resident decision")
+			return
+		}
+		selected := residentSelectedBid(intent)
+		huntRank := 0
+		for i, bid := range intent.Ranking {
+			if bid.Goal == "pet" && bid.Script == residentCaptureScript.ID {
+				huntRank = i + 1
+				t.Logf("selected=%s rate=%.4f capture rank=%d rate=%.4f", selected.Goal, selected.Rate, huntRank, bid.Rate)
+				break
+			}
+		}
+		if huntRank < 2 || selected.Goal != "train" || e.aiActor.resident.script != nil {
+			t.Errorf("expected training ahead of the available hunt, got %q and hunt rank %d", selected.Goal, huntRank)
+			return
+		}
+
+		// Check the opportunity before a training route has been picked.
+		// A new retry deadline distinguishes this from an early eligibility exit.
+		r := e.aiActor.resident
+		now := w.now()
+		if r.nativeRouteID != "" || r.trainingRoute != nil || !now.Before(intent.Until) || now.Before(r.nextCaptureOpportunity) {
+			t.Error("expected active training with no route or capture cooldown")
+			return
+		}
+		if w.tryResidentCaptureOpportunity(e) || !r.nextCaptureOpportunity.After(now) || r.script != nil || r.intent.Goal != "train" {
+			t.Errorf("expected a checked but declined hunt, goal=%q retry=%v", r.intent.Goal, r.nextCaptureOpportunity.Sub(now))
+			return
+		}
+
+		// Direct start checks feasibility independently of the training choice.
+		got, ok := w.startResidentCapture(e, false)
+		run := e.aiActor.resident.script
+		if !ok || got != target || run == nil || run.entryID != residentCaptureScript.ID || run.catchNames != target || run.catchLevel != 1 || !run.catch || run.huntAnchor != anchor {
+			t.Errorf("missing Lv.1 hunt for %q (started=%v target=%q)", target, ok, got)
+		}
+	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("resident hunt recorded %d world panics", n)
+	}
+}
+
+// The three Namida training routes share this approach. Trace the resident
+// path from the cave landing to the warp via the herb exchange.
+// A hunt offered at the tiger anchor need not be reachable during training.
+func TestResidentTigerNamidaApproach(t *testing.T) {
+	routes, err := activities.NativeRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.EncounterRate = 1
+		spot, _, ok := w.playerCaptureDestination("capture:192")
+		if !ok || spot.floor != 200 || spot.area != 147 {
+			t.Error("missing yellow tiger destination")
+			return
+		}
+		anchor := aiWaypoint{x: spot.x, y: spot.y}
+		for _, route := range routes {
+			if route.ID != "jaruga-namida-training" {
+				continue
+			}
+			seedWildCatchStarters(w, w.aiActors.profiles[aiCompanionProfiles])
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, spot.x, spot.y)
+			if e == nil {
+				t.Error("missing resident")
+				return
+			}
+			// Isolate mount search with a compatible appearance and one
+			// starter, as in TestResidentLooksForCompatibleWildMountAndKeepsPetInBag.
+			starter := w.petAt(e, e.pets.Battle)
+			if starter == nil {
+				t.Error("missing starter")
+				return
+			}
+			e.char.Sprite, e.char.Level, e.char.Charm, e.char.HP = 100015, 60, 100, -1
+			e.pets = &petBag{Pets: [PetSlots]*Pet{starter}, Battle: 0, Ride: -1}
+			control, name := w.residentWildMountOffer(e)
+			if name == "" || e.aiActor.resident.mountHunt.temp != spot.temp || !control.reached(e.x, e.y) {
+				t.Errorf("missing dynamic tiger at anchor: %q, wants=%v, ride=%d, areas=%d", name, w.residentWantsBaby(e, 192, 100328), w.mountSprite(e, 100328), len(w.aiActors.training[e.floor]))
+				return
+			}
+			landed := false
+			offers, tigers, stops := 0, 0, 0
+			walks, tiles, nearest := 0, 0, 10000
+			probe := func() {
+				if stay := w.residentCaptureStopDuration(e, anchor); stay != 0 {
+					t.Errorf("unexpected tiger stop at %d,%d: %v", e.x, e.y, stay)
+					return
+				}
+				// Probe each tile independently of the 12-second cache.
+				e.aiActor.resident.mountHunt = residentMountHunt{}
+				if at, name := w.residentWildMountOffer(e); name != "" {
+					offers++
+					if e.aiActor.resident.mountHunt.temp == spot.temp {
+						tigers++
+						if w.residentCaptureStopDuration(e, at) > 0 {
+							stops++
+						}
+					}
+				}
+				nearest = min(nearest, max(abs(e.x-anchor.x), abs(e.y-anchor.y)))
+			}
+			approach, shore, exit := 0, 0, 0
+			for _, step := range route.Steps {
+				if step.Action == activities.RouteWarp && step.To == spot.floor {
+					warp, ok := game.WarpAt(step.Floor, step.At[0], step.At[1])
+					if !ok {
+						t.Error("missing cave exit")
+						return
+					}
+					e.x, e.y = warp.ToX, warp.ToY
+					landed = true
+					probe()
+					continue
+				}
+				if step.Floor != spot.floor {
+					continue
+				}
+				if !landed {
+					t.Error("missing cave landing")
+					return
+				}
+				goal := nativeRouteWaypoint(step)
+				var fisher *entity
+				switch step.Action {
+				case activities.RouteWalk:
+					walks++
+				case activities.RouteCollect:
+					approach = tiles
+					fisher = w.routeHerbFisher(step)
+					if fisher == nil || !w.needsRouteHerb(e, step) {
+						t.Error("missing herb exchange")
+						return
+					}
+					goal.radius = 1
+				case activities.RouteWarp:
+					warp, ok := game.WarpAt(step.Floor, goal.x, goal.y)
+					if !ok || step.To != 817 || warp.ToFloor != step.To || w.countItem(e, waterBreathHerb) != 1 {
+						t.Error("missing supplied underwater entrance")
+						return
+					}
+				default:
+					t.Errorf("unexpected step %v", step.Action)
+					return
+				}
+				for _, dir := range w.aiResidentPath(e, goal) {
+					e.x += MOVE[dir][0]
+					e.y += MOVE[dir][1]
+					tiles++
+					// Stepping on the warp immediately leaves the tiger map.
+					if step.Action == activities.RouteWarp && goal.reached(e.x, e.y) {
+						break
+					}
+					probe()
+					if fisher != nil && residentCounter(fisher).reached(e.x, e.y) {
+						break
+					}
+				}
+				if fisher != nil {
+					if !residentCounter(fisher).reached(e.x, e.y) || !w.collectResidentRouteHerb(e, route.Title, step) || w.countItem(e, waterBreathHerb) != 1 {
+						t.Errorf("no herb at %d,%d", e.x, e.y)
+						return
+					}
+					shore = tiles - approach
+					probe() // Re-evaluate the same position with the herb.
+				} else if !goal.reached(e.x, e.y) {
+					t.Errorf("unreachable waypoint %v", step.At)
+					return
+				}
+				if step.Action == activities.RouteWarp {
+					exit = tiles - approach - shore
+					break
+				}
+			}
+			t.Logf("dynamic=%d tiger=%d stops=%d", offers, tigers, stops)
+			t.Logf("walks=%d approach=%d shore=%d exit=%d nearest=%d", walks, approach, shore, exit, nearest)
+			if tigers != 0 || stops != 0 {
+				t.Error("unexpected dynamic tiger along Namida approach")
+			}
+			if walks != 29 || approach == 0 || shore == 0 || exit == 0 {
+				t.Error("incomplete or diverted Namida approach")
+			}
+			return
+		}
+		t.Error("missing Namida route")
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during route search")
+	}
+}
+
+// Start off the ordinary Namida path, at the tiger anchor. Exercise the
+// opportunity and handback separately from reaching this area naturally.
+func TestResidentTigerRouteStop(t *testing.T) {
+	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false, "forced") })
+	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, "forced") })
+	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, "timed") })
+	t.Run("caught", func(t *testing.T) { checkTigerRouteStop(t, true, "caught") })
+}
+
+func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := readyCaptureResident(t, w, true)
+		spot, target, ok := w.playerCaptureDestination("capture:192")
+		route := residentNativeRouteByID("jaruga-namida-reef-training")
+		if !ok || target != "贝鲁伊卡" || spot.area != 147 || route == nil {
+			t.Error("missing tiger or training route")
+			return
+		}
+		w.warpTo(e, spot.floor, spot.x, spot.y)
+		e.char.Sprite, e.char.Level = 100015, 60
+		e.char.Gold = 1000
+		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
+		spare := w.petAt(e, 1)
+		spare.Level = 50
+		spare.HP = w.petMaxHP(spare)
+		e.noenemy = 1
+		r := p.resident
+		r.intent = residentIntent{Goal: "train", Until: w.now().Add(4 * time.Minute)}
+		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
+			return s.Floor == spot.floor && s.Action == activities.RouteWalk &&
+				(!reachable || s.At == (activities.Point{477, 729}))
+		})
+		if i < 0 {
+			t.Error("no training waypoint")
+			return
+		}
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		w.startResidentNativeRoute(e, route, i)
+		at, name := w.residentBabyHuntOffer(e, 1)
+		if name != target || at.x != spot.x || at.y != spot.y || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
+			t.Errorf("missing tiger stop: offer=%q at=%v ready=%v goal=%q", name, at, w.residentCaptureTripReady(e, at), p.goal)
+			return
+		}
+		run := r.script
+		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining != 75*time.Second {
+			t.Errorf("unexpected hunt %q at %v for %v", run.catchNames, run.huntAnchor, remaining)
+			return
+		}
+		deadline := run.expires
+		var captured *Pet
+		slot := e.pets.free()
+		switch finish {
+		case "caught":
+			// Isolate the handback from search time and damage rolls. Use the
+			// first native level-one tiger from the area, alone at one HP.
+			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+			if area == nil || area.Index != 147 {
+				t.Error("missing native tiger area")
+				return
+			}
+			rng := rand.New(rand.NewPCG(192, 147))
+			var tiger *battle.Fighter
+			for draw := 0; draw < 1000 && tiger == nil; draw++ {
+				for _, spec := range battle.PickEnemies(w.game.Battle, area, rng, w.encounterCharacter(e)) {
+					if spec.Temp.TempNo == 192 && spec.Level == 1 {
+						tiger = battle.NewEnemy(spec, battle.EnemySlot(0), w.game.Battle.Skills, rng)
+						break
+					}
+				}
+			}
+			if tiger == nil {
+				t.Error("no level-one tiger")
+				return
+			}
+			tiger.HP = 1
+			w.startBattleEncounter(e, []*battle.Fighter{tiger}, nil, nil, area)
+			for turn := 0; turn < 5 && e.fight != nil; turn++ {
+				now = now.Add(time.Second)
+				w.aiBattleCommands(e)
+				w.tryResolve(e.fight.room)
+			}
+			pet := w.petAt(e, slot)
+			if e.fight != nil || !tiger.Captured || !run.huntCaught || run.huntAttempts == 0 || pet == nil || pet.TempNo != 192 || pet.GetLevel != 1 || pet.Owner != e.char.ID {
+				t.Errorf("capture failed attempts=%d caught=%t", run.huntAttempts, run.huntCaught)
+				return
+			}
+			captured = pet
+			if r.script == run {
+				now = now.Add(time.Second)
+				w.stepAIResident(e)
+			}
+			t.Logf("attempts=%d remaining=%v goal=%s", run.huntAttempts, deadline.Sub(now), p.goal)
+			if !now.Before(deadline) {
+				t.Error("hunt expired")
+				return
+			}
+		case "timed":
+			for now.Before(deadline) {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				if e.fight != nil || run.huntCaught || now.Before(deadline) && (r.script != run || r.nativeRouteID != route.ID || r.nativeRouteStep != i) {
+					t.Errorf("early handback remaining=%v goal=%s step=%d", deadline.Sub(now), p.goal, r.nativeRouteStep)
+					return
+				}
+			}
+		case "forced":
+			run.expires = w.now()
+			w.stepResidentScript(e)
+		}
+		if r.script != nil || r.nativeRouteID != route.ID || r.nativeRouteStep != i || r.intent.Goal != "train" {
+			t.Error("lost route after hunt")
+			return
+		}
+		goal := nativeRouteWaypoint(route.Steps[i])
+		if reachable {
+			x, y := e.x, e.y
+			// The local path detours around terrain. Allow one decision per
+			// tile, even when the waypoint is much closer in a straight line.
+			distance := len(w.aiResidentPath(e, goal))
+			if goal.reached(x, y) || distance == 0 {
+				t.Error("expected a reachable waypoint outside the stop")
+				return
+			}
+			for tick := 0; tick < distance && r.nativeRouteStep == i; tick++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				if r.script != nil || r.sharedAssist != nil || r.nativeRouteID != route.ID || r.nativeRouteFailures != 0 || e.floor != spot.floor {
+					t.Errorf("lost resumed walk tick=%d route=%s step=%d goal=%s", tick, r.nativeRouteID, r.nativeRouteStep, p.goal)
+					return
+				}
+			}
+			if captured != nil && w.petAt(e, slot) != captured {
+				t.Error("lost captured tiger during route handback")
+			}
+			t.Logf("walk %s step=%d path=%d from (%d,%d) toward (%d,%d) ended (%d,%d) step=%d", route.ID, i, distance, x, y, goal.x, goal.y, e.x, e.y, r.nativeRouteStep)
+			if (x == e.x && y == e.y) || !goal.reached(e.x, e.y) || r.nativeRouteStep != i+1 {
+				t.Errorf("did not cross the original waypoint goal=%s fight=%t path=%d", p.goal, e.fight != nil, len(r.path))
+			}
+			return
+		}
+		// The first walk on this map is far outside the hunt area.
+		// Handing the cursor back should trigger a real navigation retry,
+		// not count the preserved cursor as a successful walk.
+		if goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) != 0 || r.nativeRouteFailures != 0 {
+			t.Error("expected a distant checkpoint with no local path")
+			return
+		}
+		x, y := e.x, e.y
+		e.stepTokens = StepBurst
+		w.stepAIResident(e)
+		if r.script != nil || r.sharedAssist != nil || r.nativeRouteID != route.ID || r.nativeRouteStep != i ||
+			r.nativeRouteFailures != 1 || !r.nativeRouteRetry.After(w.now()) ||
+			e.floor != spot.floor || e.x != x || e.y != y {
+			t.Errorf("resume (%d,%d) -> (%d,%d) route=%s step=%d want=%d goal=%s failures=%d", x, y, e.x, e.y, r.nativeRouteID, r.nativeRouteStep, i, p.goal, r.nativeRouteFailures)
+			return
+		}
+		t.Logf("retry %s step=%d from (%d,%d) to (%d,%d)", route.ID, i, x, y, goal.x, goal.y)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
 }
