@@ -100,7 +100,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				}
 				if m != nil && (m.Level != last || m.Level == 10) {
 					last = m.Level
-					if last == 1 && (!w.residentFirstMarefia(e, m) || w.residentPetPracticeTarget(e, m) != 10) {
+					if last == 1 && (!w.residentMarefiaTrainee(e, m) || w.residentPetPracticeTarget(e, m) != 10) {
 						t.Error("wrong first leg")
 						return
 					}
@@ -122,7 +122,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					}
 					if !ready && last == 10 && e.pets.Battle == 2 && e.fight == nil {
 						floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)
-						if !training || battles == 0 || m.LimitLevel != 10 || floor != 1000 || next != 15 || !strings.Contains(w.residentMarefiaPlan(e), "1000") || w.residentFirstMarefia(e, m) || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
+						if !training || battles == 0 || m.LimitLevel != 10 || floor != 1000 || next != 15 || !strings.Contains(w.residentMarefiaPlan(e), "1000") || w.residentMarefiaTrainee(e, m) || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
 							t.Error("bad handoff", battles, w.residentMarefiaPlan(e))
 							return
 						}
@@ -334,24 +334,24 @@ func TestResidentMarefiaPracticeConditions(t *testing.T) {
 		e.inv = &inventory{}
 		m := w.petFromEnemy(g.Battle.Enemies[1479])
 		m.bindMarefiaOwner(e.char.ID)
-		if w.residentFirstMarefia(e, m) {
+		if w.residentMarefiaTrainee(e, m) {
 			t.Error("a gift alone is not a quest")
 		}
 		e.setEventDone(70)
-		if w.residentFirstMarefia(e, m) {
+		if w.residentMarefiaTrainee(e, m) {
 			t.Error("missing necklace")
 		}
 		w.addItem(e.inv, w.newItem(g.Items[19624]))
-		if !w.residentFirstMarefia(e, m) {
+		if !w.residentMarefiaTrainee(e, m) {
 			t.Error("eligible after campaign")
 		}
 		e.char.Level = 69
-		if !w.fixedResidentLeveling(e) || w.residentFirstMarefia(e, m) {
+		if !w.fixedResidentLeveling(e) || w.residentMarefiaTrainee(e, m) {
 			t.Error("fixed campaign interrupted")
 		}
 		e.char.Level = 70
 		m.Owner++
-		if w.residentFirstMarefia(e, m) {
+		if w.residentMarefiaTrainee(e, m) {
 			t.Error("foreign spirit")
 		}
 	})
