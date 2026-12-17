@@ -209,3 +209,82 @@ func TestScriptHelpPlayerCannotSpendStallReserve(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptHelpMapWait(t *testing.T) {
+	for _, tc := range []string{"check", "late", "retry"} {
+		t.Run(tc, func(t *testing.T) {
+			w, _, _ := setup(t)
+			var e *entity
+			var run *residentScriptRun
+			var m scriptHelpModel
+			w.Do(func() {
+				p, actor, _ := sharedAssistResidentFixture(t, w)
+				e = actor
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.aiActors.workLedger = residentLedgerOn
+				w.aiActors.adaptiveTraining = true
+				w.EnableResidentLedgerModel()
+				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				m = useTestScriptHelp(w, t.Context())
+				line := []string{"waitmap", "500", "1", "private"}
+				if tc == "late" {
+					line = []string{"wait", "地图", "500", "1", "private"}
+				}
+				w.startResidentScript(e, &activities.Script{ID: "s2-map-wait", Title: "private", Category: "任务", Code: [][]string{line, {"delay", "10000"}}})
+				run = p.resident.script
+				for _, bad := range [][]string{{"wait", "道具", "500"}, {"waitmap", "99999999"}, {"waitmap", "0500"}, {"waitmap", "10006"}, {"waitmap", "private"}, {"waitmap"}} {
+					run.script.Code[0] = bad
+					if _, ok := w.interpreterPlan(e, run); ok {
+						t.Errorf("accepted %v", bad)
+					}
+				}
+				run.script.Code[0] = line
+				for range residentScriptRetries {
+					w.executeResidentScriptLine(e, run, line[0], line[1:])
+					now = now.Add(2 * time.Second)
+					w.executeResidentScriptLine(e, run, line[0], line[1:])
+					now = now.Add(4 * time.Second)
+				}
+				if run.help == nil || run.pc != 0 {
+					t.Fatal("expected pending diagnosis")
+				}
+			})
+			facts := nextScriptHelpFacts(t, m)
+			if facts.Checkpoint.TargetFloor != 500 || facts.Checkpoint.Action != "waitmap" || facts.PathReachableNow || !slices.Equal(facts.Options, []string{"keep", "check"}) {
+				t.Fatal(facts)
+			}
+			if tc == "late" {
+				w.Do(func() {
+					e.floor = 500
+					if !w.stepResidentScript(e) || run.pc != 1 || run.help != nil {
+						t.Error("expected normal arrival")
+					}
+				})
+			}
+			reply := "check"
+			if tc == "retry" {
+				reply = "retry"
+			}
+			m.reply <- "{\"goal\":\"" + reply + "\"}"
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			w.Do(func() {
+				w.stepResidentScript(e)
+				got := w.aiActors.scriptHelp.Resident
+				if got.Requested != 1 || got.Selected != 0 || got.Executed != 0 || got.Advanced != 0 {
+					t.Error(got)
+				}
+				if tc == "late" {
+					if e.aiActor.resident.script != run || run.pc != 1 || got.Valid != 0 || got.Handback != 0 {
+						t.Error("late decision changed script", got)
+					}
+				} else if e.aiActor.resident.script != nil || run.pc != 0 || (got.Valid == 1) != (tc == "check") {
+					t.Error("wrong diagnosis", got)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
