@@ -757,7 +757,7 @@ const taskGroups = [
     hint: "16 级起可接，至少留 4 格。对手最高 40 级且带宠，请带战宠和回复药。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，选目标会依次挑战，单选带路则停下后手动挑战。⑦ 步行回柯奥交三宝和足迹换秘药。多余的请先寄存，已穿戴的先卸下。" },
   { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
     rewards: ["quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"],
-    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力出发，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
+    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力出发，或在奇喀喀村、马伦家使用乌鲁力单人羽毛，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
   { title: "超特级矿证书", main: "quest:mine-certificate",
@@ -1923,7 +1923,7 @@ export class FieldAssist {
         : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
         : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
-        ? `${chosen.title}。单人领笛打三玉，过关后自动交出${materialNames}。三种奖励只能选一件，确认继续？`
+        ? `${chosen.title}。${confirmItems.includes(13071) ? "先消耗 1 张乌鲁力单人羽毛。" : ""}单人领笛打三玉，过关后自动交出${(chosen.materials?.length ? chosen.materials : confirmItems.map(id => "道具 " + id)).filter((_, i) => confirmItems[i] !== 13071).join("、")}。三种奖励只能选一件，确认继续？`
         : chosen.id === "quest:four-gems"
         ? `单人跨岛，沿途使用所列羽毛，挑战守桥的愿藏，遇到目标怪时战斗。学者会收走全部同编号的四玉和结晶石，换月光的手镯。确认消耗：${materialNames}？`
         : chosen.id === "quest:compass-prize"
