@@ -15,22 +15,23 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
-	testKatanFishStart(t, false, false, false)
+	testKatanFishStart(t, false, false, false, false)
 }
 
 func TestKatanSamAfterFirstCatch(t *testing.T) {
-	testKatanFishStart(t, true, false, false)
+	testKatanFishStart(t, true, false, false, false)
 }
 
 func TestKatanSamWithStoredCompanion(t *testing.T) {
-	testKatanFishStart(t, true, true, false)
+	testKatanFishStart(t, true, true, false, false)
 }
 
 func TestKatanSamFirstFieldCare(t *testing.T) {
-	testKatanFishStart(t, true, false, true)
+	t.Run("pending", func(t *testing.T) { testKatanFishStart(t, true, false, true, false) })
+	t.Run("noGift", func(t *testing.T) { testKatanFishStart(t, true, false, true, true) })
 }
 
-func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
+func testKatanFishStart(t *testing.T, pair, stored, observeCare, noGift bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -279,7 +280,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 							next.petAt(e, 2) != other || !next.Flush(8*time.Second) {
 							t.Fatal("unexpected delivery or flush failure")
 						}
-						checkKatanReceipt(t, next, e, false, lib)
+						checkKatanReceipt(t, next, e, false, lib, noGift)
 						return
 					}
 					if !switched && settled && active == 1 && e.pets.Battle == 2 {
@@ -377,10 +378,10 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 	if w.Panics() != 0 || !outside || !near || !delivered {
 		t.Fatalf("return at %d (%d,%d) goal=%q outside=%v near=%v delivered=%v panics=%d free=%d", e.floor, e.x, e.y, e.aiActor.goal, outside, near, delivered, w.Panics(), w.freeBagSlots(e))
 	}
-	checkKatanReceipt(t, practice, trained, stored, "")
+	checkKatanReceipt(t, practice, trained, stored, "", false)
 }
 
-func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool, lib string) {
+func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool, lib string, noGift bool) {
 	t.Helper()
 	after := New(practice.game, practice.db, slog.Default(), 1)
 	defer close(after.fam.saves)
@@ -391,13 +392,13 @@ func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bo
 		t.Fatal("incorrect receipt or roster after delivery")
 	}
 	if lib != "" {
-		checkKatanSecondHunt(t, after, e, lib)
+		checkKatanSecondHunt(t, after, e, lib, noGift)
 	}
 }
 
 // Follow the field-care resident after reloading the first receipt. Leave
 // travel, script selection and the two newly free slots to the resident.
-func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
+func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift bool) {
 	t.Helper()
 	if _, err := w.LoadAIResidentScripts(lib); err != nil {
 		t.Fatal(err)
@@ -414,6 +415,14 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	now := w.now()
 	w.now = func() time.Time { return now }
 	r := e.aiActor.resident
+	if noGift {
+		if r.ledger.GiftStage == nil {
+			t.Fatal("no pending gift")
+		}
+		// Change only the pending award. The same seed need not produce
+		// the same trip once the resident skips the gift decision.
+		r.ledger.GiftStage = nil
+	}
 	var gift, caught *Pet
 	const steps = 600
 	for step := 0; step < steps; step++ {
@@ -443,6 +452,13 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 				t.Logf("gift step=%d floor=%d species=%d", step, e.floor, gift.TempNo)
 			}
 		}
+		if noGift {
+			if r.ledger.GiftStage != nil || e.pets.freeCount() != 2 || w.petAt(e, 0) != nil || w.petAt(e, 1) != nil ||
+				!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 {
+				t.Fatalf("control changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
+			}
+			continue
+		}
 		if caught == nil {
 			continue
 		}
@@ -453,6 +469,14 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 			w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
 			t.Fatalf("second hunt changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
 		}
+	}
+	if noGift {
+		a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
+		t.Logf("no gift after %d steps: floor=%d goal=%q free=%d", steps, e.floor, e.aiActor.goal, e.pets.freeCount())
+		if w.Panics() != 0 || a == nil || b == nil || a.temp != 221 || b.temp != 222 {
+			t.Fatalf("control targets %v %v panics=%d", a, b, w.Panics())
+		}
+		return
 	}
 	if caught == nil || w.Panics() != 0 {
 		t.Fatalf("missing full roster or callback failure: free=%d panics=%d", e.pets.freeCount(), w.Panics())
