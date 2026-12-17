@@ -498,7 +498,8 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 		stats.FreightFunding.Queued++
 	}
 	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("缺口已补上，回到%s", frame.Title))
-	if l.Resume != nil {
+	// An expired head may already be settled before this observation releases gaps.
+	if l.Resume != nil || len(l.ResumeNext) > 0 {
 		if len(l.ResumeNext) >= residentLedgerStackDepth {
 			stats.ResumeMisses.QueueFull++
 			w.failResidentWorkResume(l, l.ResumeNext[0], "接回排队过多")

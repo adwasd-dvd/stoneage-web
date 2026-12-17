@@ -941,7 +941,7 @@ func TestResidentWorkLedgerResumeQueueOrder(t *testing.T) {
 		l.Resume = &residentWorkResume{Key: "A", Deadline: *now}
 		l.ResumeNext = []residentWorkResume{{Key: "B"}}
 		e.char.Gold = 100
-		l.Blocked = []residentWorkBlock{{Key: "C", Reason: residentBlockGold, NeedGold: 50, At: *now, RetryAfter: now.Add(time.Minute), Filler: &residentWorkFiller{Frame: residentWorkFrame{Key: "C", At: *now, Resumable: true}}}}
+		l.Blocked = []residentWorkBlock{{Key: "C", Reason: residentBlockGold, NeedGold: 50, At: *now, RetryAfter: now.Add(time.Minute), Filler: &residentWorkFiller{Frame: residentWorkFrame{Entry: 901, Key: "C", At: *now, Resumable: true}}}}
 		w.observeResidentWorkLedger(e)
 		if l.Resume == nil || l.Resume.Key != "B" || len(l.ResumeNext) != 1 || l.ResumeNext[0].Key != "C" || w.aiActors.workLedgerStats.ResumeMisses.Deadline != 1 {
 			t.Fatal("a fresh fill overtook the waiting resume")
