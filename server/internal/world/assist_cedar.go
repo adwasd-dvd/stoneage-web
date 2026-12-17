@@ -71,21 +71,32 @@ func (w *World) cedarHeroNeedsPermit(e *entity) bool {
 // Only value the follow-up when the resident can fund both flights from
 // its own bag. The permit is earned first and its use is ranked again in Jaja.
 func (w *World) cedarAfterJan(e *entity) bool {
-	if e.floor != 3406 || !e.eventDone(22) || e.eventDone(18) || e.party != nil ||
+	if e.floor != 3406 || !e.eventDone(22) {
+		return false
+	}
+	_, ticket := w.residentScriptNamedItem(e, "feather:3300")
+	return ticket != nil && w.canPlanCedar(e)
+}
+
+func (w *World) canPlanCedar(e *entity) bool {
+	if e.eventDone(18) || e.party != nil ||
 		!w.residentIslandQuestReady(e) || w.cedarHeroNeedsPermit(e) || w.hasItem(e, 2478) || w.hasItem(e, 2467) ||
 		w.hasItem(e, 2468) || w.freeBagSlots(e) < 16 || e.char.Gold+cedarPay >= maxGold(e.char.Trans) ||
 		w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: cedarID}) {
 		return false
 	}
-	for _, name := range []string{"feather:3300", "feather:3000"} {
-		if _, item := w.residentScriptNamedItem(e, name); item == nil {
-			return false
-		}
-	}
-	return w.cedarBattleReady(e)
+	_, ticket := w.residentScriptNamedItem(e, "feather:3000")
+	return ticket != nil && w.cedarBattleReady(e)
 }
 
+var cedarSite = activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
+
 func (w *World) cedarBattleReady(e *entity) bool {
+	probe := *e
+	probe.floor, probe.x, probe.y = cedarSite.Floor, cedarSite.At[0], cedarSite.At[1]
+	if !w.activityEncounterEnabled(&probe, cedarSite) {
+		return false
+	}
 	pet := w.petAt(e, e.pets.Battle)
 	return pet != nil && pet.HP > 0 && !w.residentDownBlocked(e, 88) && !w.residentSharedTrainingDanger(e, 88)
 }
@@ -145,7 +156,7 @@ func (w *World) stepCedar(e *entity, t *playerAssistTask) {
 			walk(200, activities.Point{56, 118}, activities.Point{90, 94}, activities.Point{60, 115})
 			return
 		}
-		r := activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
+		r := cedarSite
 		if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, 88) {
 			stop("请检查驱魔与遇敌设置")
 			return

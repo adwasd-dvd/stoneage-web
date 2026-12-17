@@ -14,9 +14,10 @@ import (
 )
 
 func TestRanchBlueTrip(t *testing.T) {
-	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan", "player-marlon", "resident-marlon"} {
+	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan", "player-marlon", "resident-marlon", "player-south35", "resident-south35"} {
 		t.Run(role, func(t *testing.T) {
-			marlon := strings.HasSuffix(role, "-marlon")
+			full := strings.HasSuffix(role, "-south35")
+			marlon := full || strings.HasSuffix(role, "-marlon")
 			if marlon && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 				t.Skip("Marlon requires the village walk library")
 			}
@@ -30,7 +31,11 @@ func TestRanchBlueTrip(t *testing.T) {
 			if jan || strings.HasSuffix(role, "-mail") {
 				floor, x, y = 20401, 14, 11
 			}
-			c := newChar(t, db, "blue", floor, x, y)
+			start := floor
+			if full {
+				start, x, y = 3300, 60, 74
+			}
+			c := newChar(t, db, "blue", start, x, y)
 			ai := strings.HasPrefix(role, "resident")
 			cl := &fakeClient{}
 			paid := 0
@@ -49,11 +54,15 @@ func TestRanchBlueTrip(t *testing.T) {
 				t.Fatal("mercy")
 			}
 			enemy := petEnemy(t, w.game, 1)
-			w.Do(func() {
-				clock, now := w.now, w.now()
+			var e *entity
+			var now time.Time
+			var earlier south35Rewards
+			prepare := func() {
+				clock := w.now
+				now = w.now()
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
-				e := w.players[int(c.ID)]
+				e = w.players[int(c.ID)]
 				if ai {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
@@ -151,6 +160,20 @@ func TestRanchBlueTrip(t *testing.T) {
 						return
 					}
 				}
+			}
+			if full {
+				e, now, earlier = runSouth35ToMail(t, w, int(c.ID), ai)
+			} else {
+				w.Do(prepare)
+			}
+			if t.Failed() || w.Panics() != 0 || e == nil {
+				t.Fatal("ranch preparation")
+			}
+			w.Do(func() {
+				clock := w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				w.Rules.EncounterRate = 1
 				if ai {
 					ranked := w.rankResidentActions(e, w.residentDecisionState(e))
 					if len(ranked) == 0 || ranked[0].Quest != ranchID || !w.runResidentScoredAction(e, ranked[0]) {
@@ -291,7 +314,9 @@ func TestRanchBlueTrip(t *testing.T) {
 							t.Errorf("flight %+v", res)
 							return
 						}
-						paid -= 2000
+					}
+					if !ai || full {
+						paid -= janFare
 					}
 					now = janAdvance(t, w, e, 0, 0)
 					janCheckTickets(t, w, e, paid, 0)
@@ -309,6 +334,24 @@ func TestRanchBlueTrip(t *testing.T) {
 						if ai {
 							probe, actor, r := *e, *e.aiActor, *e.aiActor.resident
 							probe.aiActor, actor.resident = &actor, &r
+							if !full {
+								// Keep both branches available during the same decision window.
+								bag := *e.inv
+								probe.inv = &bag
+								for _, id := range []int{13071, 13063} {
+									w.addItem(&bag, w.newItem(w.game.Items[id]))
+								}
+								if !w.marlonReady(&probe) || !w.cedarAfterJan(&probe) {
+									t.Error("expected both post-Jan choices")
+									return
+								}
+								first := w.rankResidentActions(&probe, w.residentDecisionState(&probe))[0]
+								if first.Quest != marlonQuest && first.Quest != "forestry-permit" {
+									t.Errorf("unexpected choice %s", first.Quest)
+									return
+								}
+								t.Log("both departures ready", first.Quest)
+							}
 							r.followUpUntil = now
 							if w.marlonReady(&probe) {
 								t.Error("expired Jan handoff")
@@ -347,6 +390,22 @@ func TestRanchBlueTrip(t *testing.T) {
 					deliverTiger(t, w, cl, id, n, data.EncountArea{}, paid, true, 0, slot, true)
 				}
 				check := func(w *World, e *entity) {
+					if full {
+						for _, item := range []int{2481, 2484, 2447, 1264, earlier.dragon, 2427} {
+							if countItem(e, item) != 1 {
+								t.Errorf("missing earlier reward %d", item)
+							}
+						}
+						for _, ticket := range []int{13063, 13071, 13069, 13064, 13066} {
+							if w.hasItem(e, ticket) {
+								t.Errorf("unused ticket %d", ticket)
+							}
+						}
+						earlier.checkPets(t, e)
+						if paid != 68450 || !e.eventDone(1) || !e.eventDone(7) || !e.eventDone(6) || !e.eventDone(8) || !e.eventDone(17) || !e.eventDone(18) || !e.eventDone(19) {
+							t.Errorf("eight stage balance %d", paid)
+						}
+					}
 					if marlon {
 						grapes := 0
 						for i := 2451; i <= 2454; i++ {
