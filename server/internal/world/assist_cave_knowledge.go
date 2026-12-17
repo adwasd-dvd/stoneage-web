@@ -140,7 +140,7 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			c.Feathers = append(c.Feathers, caveFeatherFact{floor, w.assistFloorName(floor), w.contractItemCount(e, want), need})
 		}
 		c.StackedDeparture = w.hekiseiStackShortfall(e, p, step)
-		if flying && p.ID == "hekisei-cave" && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
+		if flying && (p.ID == "hekisei-cave" || p.ID == "ruri-cave") && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
 			_, ticket := w.playerHeldFeather(e, step.Target.To)
 			c.DepartureFreesSlot = ticket != nil && ticket.count() == 1
 		}
