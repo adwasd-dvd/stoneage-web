@@ -912,6 +912,30 @@ class DashboardTest(unittest.TestCase):
                     visible, = boards["experience"]["posts"]
                     self.assertEqual((visible["line"], visible["id"]), (1, 1))
 
+    def test_resident_forum_matches_go_post_field_case(self):
+        guide = dict(board="experience", line=1, created=90, succeeded=2,
+                     experience=dict(reliable=True, minCost=1, maxCost=1,
+                                     key=dict(version=1, revision="a" * 64, program="supply",
+                                              step=1, levelBand=0, count=1, floor=1, shopFloor=2, item=3)))
+        rows = [("experience:001", dict(guide, id=1, seq=1, Failed=2)),
+                ("experience:002", dict(guide, id=2, seq=2)),
+                ("chat:002", dict(board="chat", ID=2, Line=1, seq=2, created=90)),
+                ("train:003", dict(board="train", id=3, line=1, seq=3, created=90,
+                                   authorName="hidden-author", Experience=guide["experience"])),
+                ("experience:004", dict(guide, id=4, seq=4, failed=2, FAILED=None))]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)",
+                               [("bbs:post:1:" + k, json.dumps(v)) for k, v in rows])
+            forum = dashboard.resident_forum(path, now=100)
+        self.assertNotIn("hidden-author", json.dumps(forum))
+        self.assertEqual(forum["supplyRecords"], {"consumed": 2, "unchanged": 2})
+        post, = next(b["posts"] for b in forum["boards"] if b["id"] == "experience")
+        self.assertEqual(post["id"], 1)
+        self.assertIn("暂不采信", post["experienceStatus"])
+
     def test_resident_forum_rejects_misfiled_anonymous_guides(self):
         guide = dict(id=1, board="train", created=100, authorName="hidden-author",
                      adoptions=[{"readerName": "hidden-reader"}], adopted=2, succeeded=2,

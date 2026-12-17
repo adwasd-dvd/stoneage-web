@@ -1162,6 +1162,26 @@ def bbs_view(post, now):
     return view
 
 
+def bbs_post_fields(raw):
+    # Go's encoding/json matches ResidentBBSPost tags case-insensitively.
+    # Fold only the envelope fields used to identify and vet guides. Do not
+    # rewrite nested maps such as reader IDs. Mixed spellings are ambiguous:
+    # reserve the ID for conflict detection but never render the row.
+    fields = {"line", "id", "seq", "board", "created", "experience", "training", "event", "succeeded", "failed"}
+    post = {}
+    ambiguous = False
+    for name, value in raw.items():
+        folded = name.casefold()
+        if folded in fields:
+            name = folded
+            if name in post:
+                ambiguous = True
+                if value is None and name in ("line", "id"):
+                    continue  # JSON null leaves Go scalar fields unchanged.
+        post[name] = value
+    return post, ambiguous
+
+
 def resident_forum(path, now=None):
     """Read resident forum posts from the game database without writing."""
     now = int(now if now is not None else time.time())
@@ -1180,6 +1200,7 @@ def resident_forum(path, now=None):
                 post = json.loads(raw)
                 if not isinstance(post, dict):
                     continue
+                post, ambiguous = bbs_post_fields(post)
                 board = post.get("board")
                 line, post_id = post.get("line"), post.get("id")
                 # EnableResidentBBS reserves IDs across all boards on a line,
@@ -1188,7 +1209,7 @@ def resident_forum(path, now=None):
                         type(line) is int and -(1 << 63) <= line < 1 << 63 and
                         storage_key.startswith(f"bbs:post:{line}:")):
                     identity = (line, post_id)
-                    if board != "experience":
+                    if ambiguous or board != "experience":
                         guides[identity] = None
                     else:
                         seq = post.get("seq", 0)
@@ -1203,7 +1224,7 @@ def resident_forum(path, now=None):
                             guides[identity] = None
                         if storage_key == f"bbs:post:{line}:experience:{seq % BBS_RING:03}":
                             live_guides[identity] = bbs_view(post, now)
-                if board != "experience" and board in posts and bbs_int(post_id) > 0:
+                if not ambiguous and board != "experience" and board in posts and bbs_int(post_id) > 0:
                     posts[board].append(bbs_view(post, now))
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
