@@ -79,7 +79,7 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	r.nextPublicReply = now.Add(12 * time.Second)
 	if heroQuestion {
 		w.replyInNearbyConversation(player, reply, heroGuideBranches)
-		w.showHeroGuide(player, reply, colorWhite)
+		w.showHeroGuide(player, reply, colorWhite, text)
 		return
 	}
 	if petAnswer != "" {

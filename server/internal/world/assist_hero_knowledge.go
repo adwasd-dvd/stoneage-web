@@ -28,6 +28,7 @@ const entryGuide = "80级起，带不可思议的贝壳找黑乌力免费进入�
 func heroStageGuides(text string) []residentGuideExcerpt {
 	var hits []residentGuideExcerpt
 	for _, g := range []residentGuideExcerpt{
+		{Title: "涛之圣石", Text: waterStoneGuide},
 		{Title: "岚之圣石", Text: windGuide + poleGuide},
 		{Title: "炎之圣石", Text: fireGuide},
 		{Title: "仙人钓竿", Text: poleGuide},
