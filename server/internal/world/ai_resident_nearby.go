@@ -27,7 +27,8 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		strings.Contains(text, "嗨") || strings.Contains(text, "你们好") || strings.Contains(text, "嘿")
 	orderInquiry := text == "约见" || text == "查询委托" || text == "取消委托" || text == "交货" || text == "领取委托"
 	heroQuestion := heroGuideQuestion(text)
-	question := heroQuestion || text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
+	petAnswer := petRebirthAnswer(text)
+	question := heroQuestion || petAnswer != "" || text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
 		strings.Contains(text, "一起练级") || strings.Contains(text, "组队") || strings.Contains(text, "交换名片") ||
 		strings.Contains(text, "帮我") || strings.Contains(text, "石币") || strings.Contains(text, "给你的钱") ||
 		strings.HasSuffix(text, "吗") || strings.HasSuffix(text, "么")
@@ -79,6 +80,11 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	if heroQuestion {
 		w.replyInNearbyConversation(player, reply, heroGuideBranches)
 		w.showHeroGuide(player, reply, colorWhite)
+		return
+	}
+	if petAnswer != "" {
+		w.showPetRebirthGuide(player, reply, colorWhite, petAnswer)
+		conversation.reply = petAnswer
 		return
 	}
 	if message := w.residentCommissionReply(player, reply, conversation, text); message != "" {

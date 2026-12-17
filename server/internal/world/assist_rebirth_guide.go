@@ -9,6 +9,11 @@ import (
 // transRequirements. Encounter group 754 also exists on 6F. Only 8F/12F are scripted stops.
 // These notes are for readers only. They never grant eligibility or consent.
 const (
+	petRebirthStart = "宠转先完成成人礼。到渔村找祖父（50,48）接「找新藏」，找新藏领金珠，击败里昂蛙王，用金珠换黑玉，交还新藏后再对话一次，回渔村找祖母（49,47）领玛蕾菲雅。到上限按代数和等级去对应地图，放出对话再收回，逐段解锁至79级。"
+	petRebirthNext  = "玛蕾菲雅必须停在79级！超过79级见精灵王会被移除。只带一只自己的玛蕾菲雅。一转可用模板718或401，二转只认401。到漆黑洞窟地下20楼找精灵王（31,28）。"
+	petRebirthCost  = "人物和另一只要转的宠物都至少80级，目标须解除骑乘、未融合且不能是玛蕾菲雅。核对名字再确认。成功会交出玛蕾菲雅，目标回到1级，最多转生两次。灵石非必需，但会清除背包中对应的灵石和灵项链。"
+	petRebirthGuide = petRebirthStart + petRebirthNext + petRebirthCost
+
 	sixthPrep    = "六转另需完成英雄岛前传「寻找失踪的孙女」（任务日志称萨姆吉尔任务）、泪之石和雷尔任务（含两段），带至少 15 个魔界之门碎片和一只二转长老宠（乌力乌力、凯比、克克尔或威伯）。"
 	shardWarning = "每次转生都会收走背包里全部魔界之门碎片，确认前核对交付宠物。"
 )
@@ -91,13 +96,21 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	// Match explicit character subjects, or a character stage preceding
 	// a pet prerequisite. A later bare 转生 can still refer to the pet.
 	petAt := len(text)
-	for _, word := range []string{"宠物转生", "宠转", "宠物一转", "宠物二转", "宠物能转生", "宠物怎么转生", "宠物能否转生", "宠物可以转生"} {
+	for _, word := range []string{"宠物转生", "宠转", "宠物一转", "宠物二转", "宠物能转生", "宠物怎么转生", "宠物能否转生", "宠物可以转生", "怎样转宠", "怎么转宠", "去哪转宠", "如何转宠", "宠物如何转生", "宠物要怎么转生", "宠物的转生", "宠物能不能转生"} {
 		if i := strings.Index(text, word); i >= 0 && i < petAt {
 			petAt = i
 		}
 	}
 	petTopic := petAt < len(text)
-	character := has("人物", "角色")
+	// Ignore a level stated as context, but retain any other character subject.
+	subjectText := text
+	if petTopic {
+		for _, level := range []string{"人物80级", "人物 80 级", "角色80级", "角色 80 级"} {
+			subjectText = strings.ReplaceAll(subjectText, level, "")
+		}
+	}
+	character := strings.Contains(subjectText, "人物") || strings.Contains(subjectText, "角色") ||
+		subjectText != text && has("区别", "前置", "一转", "二转", "三转", "四转", "五转", "六转", "6转", "6 转")
 	if petTopic && !character {
 		prefix := text[:petAt]
 		for _, stage := range []string{"转生", "一转", "二转", "三转", "四转", "五转", "六转", "6转", "6 转"} {
@@ -119,8 +132,10 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	switch {
 	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
-	case petTopic && !character:
-		return []residentGuideExcerpt{{Title: "宠物转生", Text: "宠物最多转生两次，已一转还可再转一次。目标宠物要达到 80 级、解除骑乘，融合宠不能转。另需核对玛蕾菲雅与任务资格。"}}
+	case !character && !has("六转", "6转", "6 转", "三转", "四转", "五转") && has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && (petTopic || has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
+		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthNext + petRebirthCost}}
+	case petTopic && !character && !has("六转", "6转", "6 转", "三转", "四转", "五转"):
+		return []residentGuideExcerpt{{Title: "宠物转生", Text: petRebirthGuide}}
 	case has("六转", "6转", "6 转"):
 		return []residentGuideExcerpt{{Title: "人物六转", Text: "80 级并完成四洞后，从吉鲁岛西侧或漆黑洞内前往精灵王。六转不用补抓守护兽。"}, rebirthGuide[3]}
 	case petTopic:
@@ -137,4 +152,21 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return rebirthGuide[1:]
 	}
 	return nil
+}
+
+// Keep the irreversible hand-in and the level cap literal even if the model is offline.
+func petRebirthAnswer(text string) string {
+	notes := rebirthTopic(text)
+	if len(notes) != 1 || notes[0].Title != "宠物转生" {
+		return ""
+	}
+	return notes[0].Text
+}
+
+func (w *World) showPetRebirthGuide(player, actor *entity, color int, answer string) {
+	if answer == petRebirthGuide {
+		w.sysMsg(player, actor.name+"告诉你："+petRebirthStart, color)
+	}
+	w.sysMsg(player, actor.name+"告诉你："+petRebirthNext, color)
+	w.sysMsg(player, actor.name+"告诉你："+petRebirthCost, color)
 }

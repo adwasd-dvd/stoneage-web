@@ -901,6 +901,12 @@ func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 		w.showHeroGuide(player, actor, color)
 		return
 	}
+	if actor.aiActor.resident != nil {
+		if answer := petRebirthAnswer(text); answer != "" {
+			w.showPetRebirthGuide(player, actor, color, answer)
+			return
+		}
+	}
 	if !w.modelAIActorTell(player, actor, text, color) {
 		w.ruleAIActorReply(player, actor, text, color)
 	}
