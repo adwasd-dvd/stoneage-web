@@ -141,7 +141,7 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		if p.Level < level || p.Level == level && p.Exp <= exp {
 			t.Errorf("no practice gain: level/exp %d/%d -> %d/%d", level, exp, p.Level, p.Exp)
 		}
-		w.saveAIActor(e)
+		// Wait for endMember to persist the result without forcing another save.
 		if !w.Flush(8 * time.Second) {
 			t.Error("practice save did not flush")
 			return
@@ -149,6 +149,12 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		nextWorld := New(g, db, w.log, 1)
 		defer close(nextWorld.fam.saves)
 		defer close(nextWorld.saves)
+		// Placement queues another snapshot against the same test database.
+		defer func() {
+			if !nextWorld.Flush(8 * time.Second) {
+				t.Error("reloaded resident save did not flush")
+			}
+		}()
 		if err := nextWorld.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
 			return
