@@ -135,11 +135,14 @@ func TestOrdinaryWildCatch(t *testing.T) {
 			w.resolveTurn(next.room)
 		}
 		if e.fight != nil || w.petAt(e, slot) != p || p.Owner != e.char.ID {
-			t.Errorf("practice battle active=%t captured pet retained=%t", e.fight != nil, w.petAt(e, slot) == p)
+			t.Errorf("practice battle active=%t captured pet retained=%t owner=%v want=%v", e.fight != nil, w.petAt(e, slot) == p, p.Owner, e.char.ID)
 			return
 		}
 		if p.Level < level || p.Level == level && p.Exp <= exp {
 			t.Errorf("no practice gain: level/exp %d/%d -> %d/%d", level, exp, p.Level, p.Exp)
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("wild catch recovered %d world panics", n)
+	}
 }
