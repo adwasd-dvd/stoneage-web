@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -131,6 +132,7 @@ type ResidentBBSAdoption struct {
 
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
+	protectedSlots      map[string]time.Time
 	posts               []*ResidentBBSPost
 	nextID              int
 	nextSeq             map[string]int
@@ -192,19 +194,79 @@ func (w *World) EnableResidentBBS() error {
 		return err
 	}
 	bbs := &residentBBS{nextID: 1, nextSeq: make(map[string]int)}
-	for _, value := range raw {
+	// A post ID belongs to the whole line. A stale copy must neither
+	// restore a withdrawn guide nor turn one observation into two.
+	guides := make(map[int]*ResidentBBSPost)
+	canonical := make(map[int]bool)
+	slots := make(map[int][]string)
+	expires := make(map[int]time.Time)
+	for key, value := range raw {
 		var post ResidentBBSPost
-		if json.Unmarshal([]byte(value), &post) != nil || post.ID <= 0 || post.Line != roster.line {
+		if json.Unmarshal([]byte(value), &post) != nil {
+			// A malformed payload can still identify a conflicting copy.
+			// Never use partially decoded fields as a receipt.
+			var identity struct {
+				ID   int  `json:"id"`
+				Line *int `json:"line"`
+			}
+			if json.Unmarshal([]byte(value), &identity) == nil && identity.ID > 0 && identity.Line != nil && *identity.Line == roster.line {
+				bbs.nextID = max(bbs.nextID, identity.ID+1)
+				guides[identity.ID] = nil
+				slots[identity.ID] = append(slots[identity.ID], key)
+			}
 			continue
 		}
-		if post.Experience != nil {
-			// Independent witnesses are intentionally kept in memory.
-			post.Experience.goodFloor, post.Experience.failedFloor = post.Succeeded, post.Failed
-			post.Experience.Reliable = false
+		if post.ID <= 0 || post.Line != roster.line {
+			continue
 		}
-		bbs.posts = append(bbs.posts, &post)
+		slots[post.ID] = append(slots[post.ID], key)
+		// Reserve the original counters even for quarantined posts.
 		bbs.nextID = max(bbs.nextID, post.ID+1)
 		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
+		if post.Board != residentExperienceBoard {
+			guides[post.ID] = nil // never bind a guide to another board's ID
+			// An update writes the declared slot. Never let a misplaced
+			// non-guide overwrite a withdrawal stored in another slot.
+			if post.Experience == nil && key == residentBBSKey(post.Line, post.Board, post.Seq) {
+				bbs.posts = append(bbs.posts, &post)
+			}
+			continue
+		}
+		if post.Experience == nil || post.Training != nil || post.Event != nil || post.Seq < 0 {
+			guides[post.ID] = nil
+			continue
+		}
+		if key == residentBBSKey(post.Line, post.Board, post.Seq) {
+			canonical[post.ID] = true
+			if until := time.Unix(post.Created, 0).Add(residentBBSFresh); until.After(expires[post.ID]) {
+				expires[post.ID] = until
+			}
+		}
+		if old, seen := guides[post.ID]; seen && !reflect.DeepEqual(old, &post) {
+			guides[post.ID] = nil // conflict stays excluded in any iteration order
+			continue
+		}
+		guides[post.ID] = &post
+	}
+	for id, post := range guides {
+		// Only the live ring slot can be updated safely on the next receipt.
+		if post == nil && canonical[id] && w.now().Before(expires[id]) {
+			// Preserve conflicting copies until even the newest surviving
+			// guide would be stale. Otherwise overwriting just the withdrawal
+			// would restore the old advice on the next restart.
+			if bbs.protectedSlots == nil {
+				bbs.protectedSlots = make(map[string]time.Time)
+			}
+			for _, key := range slots[id] {
+				bbs.protectedSlots[key] = expires[id]
+			}
+		}
+		if post == nil || !canonical[id] {
+			continue
+		}
+		post.Experience.goodFloor, post.Experience.failedFloor = post.Succeeded, post.Failed
+		post.Experience.Reliable = false
+		bbs.posts = append(bbs.posts, post)
 	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
 	bbs.markUnsettled()
@@ -232,24 +294,54 @@ func (w *World) saveResidentBBSPost(post *ResidentBBSPost) {
 	})
 }
 
+// Find the next writable slot without changing state during eligibility checks.
+func (w *World) residentBBSSlot(board string) (int, bool) {
+	b := w.aiActors.bbs
+	seq := b.nextSeq[board]
+	if len(b.protectedSlots) == 0 {
+		return seq, true
+	}
+	now := w.now()
+	for range residentBBSRing {
+		if !now.Before(b.protectedSlots[residentBBSKey(w.aiActors.line, board, seq)]) {
+			return seq, true
+		}
+		seq++
+	}
+	return 0, false
+}
+
 // publishResidentBBS stores a new post, replacing the oldest post of the
 // same board once the ring is full.
 func (w *World) publishResidentBBS(post *ResidentBBSPost) {
 	bbs := w.aiActors.bbs
-	post.Version, post.ID, post.Seq, post.Line = 1, bbs.nextID, bbs.nextSeq[post.Board], w.aiActors.line
+	seq, ok := w.residentBBSSlot(post.Board)
+	if !ok {
+		return
+	}
+	post.Version, post.ID, post.Seq, post.Line = 1, bbs.nextID, seq, w.aiActors.line
 	bbs.nextID++
-	bbs.nextSeq[post.Board]++
-	count := 0
-	for _, old := range bbs.posts {
-		if old.Board == post.Board {
-			count++
+	bbs.nextSeq[post.Board] = seq + 1
+	// Quarantining a guide can leave holes. Evict the exact slot even
+	// when fewer than a full ring of guides survived reload, otherwise a
+	// late witness could overwrite the replacement in storage.
+	count, replace := 0, -1
+	for i, old := range bbs.posts {
+		if old.Board != post.Board {
+			continue
+		}
+		count++
+		if old.Seq%residentBBSRing == post.Seq%residentBBSRing {
+			replace = i
+			break
 		}
 	}
-	if count >= residentBBSRing {
-		if i := slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board }); i >= 0 {
-			delete(bbs.experienceWitnesses, bbs.posts[i].ID)
-			bbs.posts = slices.Delete(bbs.posts, i, i+1)
-		}
+	if replace < 0 && count >= residentBBSRing {
+		replace = slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board })
+	}
+	if replace >= 0 {
+		delete(bbs.experienceWitnesses, bbs.posts[replace].ID)
+		bbs.posts = slices.Delete(bbs.posts, replace, replace+1)
 	}
 	bbs.posts = append(bbs.posts, post)
 	w.saveResidentBBSPost(post)
@@ -338,7 +430,7 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		return
 	}
 	w.crossCheckTraining(e, t, now)
-	if now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
+	if _, ok := w.residentBBSSlot(residentBBSBoardTrain); !ok || now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
 		w.bumpSpotDiag("bbs:held")
 		return // keep the tally; a later window may still post
 	}

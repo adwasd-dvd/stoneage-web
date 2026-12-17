@@ -225,6 +225,9 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 		post = &ResidentBBSPost{Board: residentExperienceBoard, AuthorName: "匿名居民", Created: now.Unix(),
 			Succeeded: 1, Experience: payload}
 		w.publishResidentBBS(post)
+		if post.ID == 0 {
+			return
+		}
 	}
 	if post == nil || post.Experience == nil {
 		return
