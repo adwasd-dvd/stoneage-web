@@ -10,9 +10,10 @@ import (
 	"sa/server/internal/store"
 )
 
-func TestNorth34Resident(t *testing.T)      { north34Resident(t, false) }
-func TestNorth34SadonResident(t *testing.T) { north34Resident(t, true) }
-func north34Resident(t *testing.T, onward bool) {
+func TestNorth34Resident(t *testing.T)      { north34Resident(t, false, false) }
+func TestNorth34SadonResident(t *testing.T) { north34Resident(t, true, false) }
+func TestNorth34MailResident(t *testing.T)  { north34Resident(t, true, true) }
+func north34Resident(t *testing.T, onward, mail bool) {
 	for _, home := range []int{2006, 7119, 7203, 7305, 7407} {
 		t.Run(strconv.Itoa(home), func(t *testing.T) {
 			g := testWorldGame(t)
@@ -37,13 +38,18 @@ func north34Resident(t *testing.T, onward bool) {
 				next := New(g, db, slog.Default(), 1)
 				t.Cleanup(func() { next.Flush(8 * time.Second); close(next.saves) })
 				w = next
-				gemLibrary(t, w)
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 					t.Fatal(err)
 				}
+				// Match saserver. Loading the roster replaces its script index.
+				gemLibrary(t, w)
 				w.EnableAIResidentExpeditions()
 				p := w.aiActors.profiles[aiCompanionProfiles]
 				if first {
+					if mail {
+						p.resident.disposition.Style = "做任务"
+						p.resident.disposition.Risk = 0
+					}
 					if home == 2006 {
 						w.placeAIActor(p, 2000, 62, 58)
 					} else {
@@ -88,6 +94,9 @@ func north34Resident(t *testing.T, onward bool) {
 				ids := []int{13062, 13068}
 				if home != 2006 {
 					ids = append([]int{13062}, ids...)
+				}
+				if mail {
+					ids = append(ids, 13072, 13061)
 				}
 				extra = len(ids)
 				for _, id := range ids {
@@ -164,7 +173,7 @@ func north34Resident(t *testing.T, onward bool) {
 				t.Error("guards")
 			}
 			reload()
-			checkNorth34End(t, w, e, 49000-cost, onward)
+			checkNorth34End(t, w, e, 49000-cost, onward, mail)
 			if !onward {
 				return
 			}
@@ -179,7 +188,26 @@ func north34Resident(t *testing.T, onward bool) {
 			advance(sadonDeparture, func() bool { return e.floor == 1100 })
 			north34Sadon(t, w, e)
 			reload()
-			north34EndSadon(t, w, e, 49000)
+			north34EndSadon(t, w, e, 49000, mail)
+			if !mail {
+				return
+			}
+			checkMailGuards(t, w, e)
+			if w.planMarjuDeparture(e, w.residentDecisionState(e)).value <= 0 {
+				t.Fatal("no offer to deliver mail after Sadon")
+			}
+			advance(marjuApproachID, func() bool { return w.hasItem(e, 13072) })
+			advance(marjuApproachID, func() bool { return !w.hasItem(e, 13062) })
+			advance(marjuApproachID, func() bool { return w.hasItem(e, 13061) })
+			advance(marjuApproachID, func() bool { return e.floor == 1300 })
+			if e.char.Gold != 48950 {
+				t.Fatal("fee", e.char.Gold)
+			}
+			startNorthMail(t, w, e)
+			reload()
+			finishNorthMail(t, w, e)
+			reload()
+			checkNorthMail(t, w, e, 46950)
 		})
 	}
 }

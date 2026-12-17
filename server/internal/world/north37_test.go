@@ -132,43 +132,7 @@ func north37Player(t *testing.T, flower bool) {
 		} else {
 			w.AssistTaskControl(id, cmd)
 		}
-		tickets := 0
-		for range 3 {
-			var prompt string
-			exChar(w, id, func(e *entity) {
-				task := e.assistTask
-				if task == nil {
-					t.Error("no mail task")
-					return
-				}
-				now, clock := w.now(), w.now
-				defer func() { w.now = clock }()
-				w.now = func() time.Time { return now }
-				for range 9000 {
-					now = now.Add(time.Second)
-					e.stepTokens = StepBurst
-					if e.fight != nil {
-						ft := e.fight
-						ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
-						w.resolveTurn(ft.room)
-						continue
-					}
-					if task.state != "running" {
-						prompt = task.ticketPrompt
-						break
-					}
-					w.advanceAssistTask(e, task)
-				}
-			})
-			if prompt == "" {
-				break
-			}
-			tickets++
-			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
-		}
-		if tickets != 2 {
-			t.Errorf("confirmations %d", tickets)
-		}
+		confirmNorthFlights(t, w, id)
 		reload()
 
 	}
@@ -551,4 +515,44 @@ func TestNorth37FlowerFare(t *testing.T) {
 			t.Error("already prepared")
 		}
 	})
+}
+
+func confirmNorthFlights(t *testing.T, w *World, id int) {
+	tickets := 0
+	for range 3 {
+		var prompt string
+		exChar(w, id, func(e *entity) {
+			task := e.assistTask
+			if task == nil {
+				t.Error("no mail task")
+				return
+			}
+			now, clock := w.now(), w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for range 9000 {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				if e.fight != nil {
+					ft := e.fight
+					ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+					w.resolveTurn(ft.room)
+					continue
+				}
+				if task.state != "running" {
+					prompt = task.ticketPrompt
+					break
+				}
+				w.advanceAssistTask(e, task)
+			}
+		})
+		if prompt == "" {
+			break
+		}
+		tickets++
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
+	}
+	if tickets != 2 {
+		t.Errorf("confirmations %d", tickets)
+	}
 }

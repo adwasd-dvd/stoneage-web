@@ -12,6 +12,11 @@ func (w *World) marjuApproachEntry(e *entity) proto.AssistScript {
 	_, sa := w.playerHeldFeather(e, 1000)
 	_, hot := w.playerHeldFeather(e, 1300)
 	switch {
+	case w.north34Counter(e):
+		a.Title = "萨顿交件后 · 马祖送信备票"
+		a.Progress = "萨顿已交件"
+		a.Reason = w.north34MailHint(e)
+		a.Purpose = a.Reason
 	case e.floor != 1400 && e.floor != 1300 && e.floor != 1302 && !(e.floor == 100 && e.x >= 245 && e.x <= 630 && e.y >= 150 && e.y <= 220):
 		a.Reason = "请从卡坦村出发"
 	case e.char.Level < 50 || e.party != nil || e.bus != nil:
@@ -38,7 +43,32 @@ func (w *World) marjuApproachEntry(e *entity) proto.AssistScript {
 			a.Reason = "请核对霍特尔巫女的羽毛和售价"
 		}
 	}
+	if (e.floor == 1300 || e.floor == 1302) && w.north34Mail(e) {
+		a.Progress = "已到霍特尔"
+		a.Title = "霍特尔 · 马祖送信备票"
+		a.Purpose = "在霍特尔备齐返程羽毛后前往马祖身边，再选水田家送信。"
+	}
 	return a
+}
+
+func (w *World) north34MailHint(e *entity) string {
+	if e.char.Level < 50 || e.party != nil || e.bus != nil {
+		return "请达到 50 级后单人出发"
+	}
+	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
+		return automaticWarpAdvice
+	}
+	if e.floor == 2009 && w.hasItem(e, 13070) && w.hasItem(e, 13061) && w.hasItem(e, 13062) {
+		return "可用卡坦单人票飞到卡坦，再步行到霍特尔。保留萨村、渔村票。也可备霍特尔单人票直飞，缺返程票需另补 2000 石币。"
+	}
+	if !w.hasItem(e, 13072) || !w.hasItem(e, 13061) {
+		before := ""
+		if e.floor == 1112 {
+			before = "先回记录点，"
+		}
+		return before + "在寄放店备霍特尔和萨村单人羽毛各一张。可寄放渔村、柯奥余票，每件 50 石币。缺票请先补齐。"
+	}
+	return "使用霍特尔单人羽毛直飞，保留萨村票。到村后选马祖送信备票，缺返程票留两格并备 2000 石币。"
 }
 
 func (w *World) stepMarjuApproach(e *entity, t *playerAssistTask) {

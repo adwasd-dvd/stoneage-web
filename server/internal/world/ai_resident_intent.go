@@ -185,6 +185,11 @@ func (w *World) chooseResidentIntent(e *entity) {
 	if e.floor == 1200 && r.sharedAssist == nil && e.eventDone(9) && residentSelectedBid(r.intent).Quest == mengID {
 		r.intent.Until, r.nextIntent = now, now
 	}
+	// A completed Sadon exchange may still own a saved intent. Let all
+	// options compete again before a fallback sends the resident elsewhere.
+	if e.floor == 1112 && r.sharedAssist == nil && e.eventDone(13) && residentSelectedBid(r.intent).Quest == sadonID {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// A saved return bid is obsolete once the resident has room to mine.
 	if e.floor == 1000 && r.sharedAssist == nil && residentSelectedBid(r.intent).Quest == samugirStoreID {
 		if slots, _ := w.mineRequirements(e); w.freeBagSlots(e) >= slots {
@@ -421,7 +426,13 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	if trip := w.planMarjuDeparture(e, state); trip.value > bestQuest.value {
 		bestQuestID = marjuApproachID
-		bestQuest = residentChoice{"quest", "从卡坦步行到霍特尔，备好羽毛找马祖送信", trip.value}
+		title := "从卡坦步行到霍特尔，备好羽毛找马祖送信"
+		if trip.direct {
+			title = "萨顿交件后备票直飞霍特尔，找马祖送信"
+		} else if e.floor == 1300 || e.floor == 1302 {
+			title = "在霍特尔备票，找马祖送信"
+		}
+		bestQuest = residentChoice{"quest", title, trip.value}
 	}
 	if plan := w.planMengDeparture(e); plan.value > 0 {
 		if plan.value > bestQuest.value {

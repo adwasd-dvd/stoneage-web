@@ -806,7 +806,10 @@ const taskGroups = [
   { title: "水田家送信", main: "quest:marju-mail", aliases: "马祖 邮寄物 卡伊特 切绳石", ordered: true,
     mainHint: "50 级起，单人从霍特尔村出发，备萨村和霍特尔村羽毛各一张。选目标可接信、穿过迷宫、找卡伊特换切绳石，再回村找马祖领一件随机武器。单选带路只到站。",
     approach: ["quest:marju-approach", "s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
-    routeHint: (choices, target) => choices.has("quest:marju-approach")
+    progressID: "quest:marju-approach",
+    routeHint: (choices, target, entry) => entry?.progress && choices.has(entry.id)
+      ? entry.progress + " · " + (entry.reason || (entry.goldBudget > 0 ? "选马祖送信备票，确认后补票 " + entry.goldBudget + " 石币。" : "已备好羽毛，无需补票。") + (target ? "到马祖身边再选水田家送信。" : "到马祖身边后自行接信。"))
+      : choices.has("quest:marju-approach")
       ? "50 级起单人从卡坦步行备票，带萨村羽毛。两地羽毛单人、全体均可。已有霍特尔羽毛留 1 格，缺票留 2 格，确认后花 2000 石币买一张。" +
         (target ? "到马祖身边再选水田家送信，穿过迷宫找卡伊特交信，回霍特尔领随机武器。" : "备票只到马祖身边，需自行接信。")
       : "",
@@ -1004,7 +1007,7 @@ export function taskChoices(catalog, handoffs = []) {
     const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
-    const progress = group.routeHint?.(choices, target, target && catalog.find(e => e.id === target)) || (group.handoff === "four-gems" && handoffHint
+    const progress = group.routeHint?.(choices, target, (group.progressID || target) && catalog.find(e => e.id === (group.progressID || target))) || (group.handoff === "four-gems" && handoffHint
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length

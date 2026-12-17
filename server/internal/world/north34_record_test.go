@@ -5,12 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/proto"
 	"sa/server/internal/store"
 )
 
 // Manuscript 34 returns to the record point after mining. At the fishing
 // village the shop exit leads straight to the start of the Meng route.
-func TestNorth34Record(t *testing.T) {
+func TestNorth34Record(t *testing.T)     { north34Record(t, false) }
+func TestNorth34MailPlayer(t *testing.T) { north34Record(t, true) }
+func north34Record(t *testing.T, mail bool) {
 	for _, at := range []struct{ home, floor, x, y, dir, nx, ny int }{
 		{2006, 2009, 16, 34, 5, 17, 34},
 		{7407, 7407, 16, 6, 3, 16, 4},
@@ -59,6 +62,11 @@ func TestNorth34Record(t *testing.T) {
 				var pool []*Item
 				for _, n := range []int{13066, 13061, 13062, 13072, 13070, 13062, 13068} {
 					pool = append(pool, w.newItem(g.Items[n]))
+				}
+				if mail {
+					for _, id := range []int{13072, 13061} {
+						pool = append(pool, w.newItem(g.Items[id]))
+					}
 				}
 				e.char.Pool = poolString(pool)
 				for _, n := range w.floors[at.floor] {
@@ -140,7 +148,7 @@ func TestNorth34Record(t *testing.T) {
 				}
 			})
 			reload()
-			exChar(w, id, func(e *entity) { checkNorth34End(t, w, e, 49000-cost, true) })
+			exChar(w, id, func(e *entity) { checkNorth34End(t, w, e, 49000-cost, true, mail) })
 			counter()
 			drawAfterFirstDeposit(t, w, cl, id, clerk, 13062, 13068)
 			reload()
@@ -152,7 +160,36 @@ func TestNorth34Record(t *testing.T) {
 			reload()
 			exChar(w, id, func(e *entity) { north34Sadon(t, w, e) })
 			reload()
-			exChar(w, id, func(e *entity) { north34EndSadon(t, w, e, 49000-cost) })
+			exChar(w, id, func(e *entity) { north34EndSadon(t, w, e, 49000-cost, mail) })
+			if mail {
+				exChar(w, id, func(e *entity) {
+					a := w.marjuApproachEntry(e)
+					if a.Reason == "" || a.Progress != "萨顿已交件" || a.GoldBudget != 0 {
+						t.Error("missing transfer guidance")
+					}
+				})
+				counter()
+				drawAfterFirstDeposit(t, w, cl, id, clerk, 13072)
+				exChar(w, id, func(e *entity) { slot = residentFreightFeatherItemSlot(e, 13062) })
+				w.Talk(id, clerk)
+				w.NpcWindowReply(id, clerk, seqPoolStart, 0, "1")
+				w.NpcWindowReply(id, clerk, seqPoolPool, 0, strconv.Itoa(slot+1))
+				w.NpcWindowReply(id, clerk, seqPoolPool, 0, "0")
+				w.NpcWindowReply(id, clerk, seqPoolStart, 0, "4")
+				cl.take()
+				drawAfterFirstDeposit(t, w, cl, id, clerk, 13061)
+				reload()
+				exChar(w, id, func(e *entity) { slot = residentFreightFeatherItemSlot(e, 13072) })
+				w.ItemUse(id, slot, 0)
+				reload()
+				exChar(w, id, func(e *entity) { startNorthMail(t, w, e) })
+				reload()
+				plan, _ := playerAssistPlan(playerQuestPrefix + marjuPlan)
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + marjuPlan, ConfirmItems: plan.Reward.SpendItems})
+				confirmNorthFlights(t, w, id)
+				reload()
+				exChar(w, id, func(e *entity) { checkNorthMail(t, w, e, 46950-cost) })
+			}
 			if w.Panics() != 0 {
 				t.Fatal("panic")
 			}
@@ -160,11 +197,11 @@ func TestNorth34Record(t *testing.T) {
 	}
 }
 
-func checkNorth34End(t *testing.T, w *World, e *entity, gold int, onward bool) {
+func checkNorth34End(t *testing.T, w *World, e *entity, gold int, onward, mail bool) {
 	t.Helper()
 	mengEndGold(t, w, e, gold)
 	pool := parsePool(e.char.Pool)
-	if len(pool) != 1+2*boolInt(onward) || pool[0].ID != 13066 || onward && (pool[1].ID != 13062 || pool[2].ID != 13068) || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 2474) != 1 || w.countItem(e, 2477) != 1 {
+	if len(pool) != 1+2*boolInt(onward)+2*boolInt(mail) || pool[0].ID != 13066 || onward && (pool[1].ID != 13062 || pool[2].ID != 13068) || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 2474) != 1 || w.countItem(e, 2477) != 1 {
 		t.Errorf("post-Meng tickets or mining rewards %v pool=%d", residentScriptItemCounts(e), len(pool))
 	}
 }
@@ -178,11 +215,11 @@ func north34Sadon(t *testing.T, w *World, e *entity) {
 	north37Continue(t, w, e, 14)
 }
 
-func north34EndSadon(t *testing.T, w *World, e *entity, gold int) {
+func north34EndSadon(t *testing.T, w *World, e *entity, gold int, mail bool) {
 	t.Helper()
 	sadonEndCheck(t, w, e, gold)
 	pool := parsePool(e.char.Pool)
-	if len(pool) != 1 || pool[0].ID != 13066 || w.hasItem(e, 13068) {
+	if len(pool) != 1+2*boolInt(mail) || pool[0].ID != 13066 || w.hasItem(e, 13068) {
 		t.Error("tickets")
 	}
 	for _, id := range []int{13062, 2474, 2477, 1052, 1357, 2421} {
