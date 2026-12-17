@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // TravelFact identifies a fare by both item and destination. Public references
@@ -145,4 +146,42 @@ func (w *World) travelKnowledgeFor(e *entity, line supplyLine, need, have int) (
 		history = w.featherHistoryFor(e, line)
 	}
 	return quote, w.travelReferenceFor(quote), history
+}
+
+// Native waypoints have no interpreter PC. Share a price warning only,
+// never a recommendation, quest outcome, witness or historical quote.
+func (w *World) nativeTravelKnowledge(f *assistHelpFacts, e *entity, line supplyLine, need, have int) {
+	f.TravelQuote, f.Reference, f.featherHistory = w.travelKnowledgeFor(e, line, need, have)
+	f.ForumFareWarning = ""
+	q := f.TravelQuote
+	if q == nil || need != 1 || have != 0 || line.count != 1 || e.floor != q.ShopFloor || !w.residentSupplySharingEnabled() {
+		return
+	}
+	now := w.now()
+	for _, post := range w.aiActors.bbs.posts {
+		if post.Board != residentExperienceBoard || post.Experience == nil || !post.supplyPriceDiffers(q.UnitGold) {
+			continue
+		}
+		age := now.Sub(time.Unix(post.Created, 0))
+		x := post.Experience
+		k := x.Key
+		if age < 0 || age >= residentBBSFresh || x.MinCost < 0 || x.MaxCost < x.MinCost || x.MaxCost > residentSupplyExperienceBudget ||
+			k.Version != residentSupplyExperienceVersion || k.Floor != e.floor || k.ShopFloor != q.ShopFloor || k.LevelBand != (e.char.Level-1)/5 || k.Item != q.ItemID || k.Count != 1 {
+			continue
+		}
+		source := w.aiActors.scripts[k.Program]
+		if source == nil || source.ID != k.Program || source.Unavailable != "" || k.Step < 1 || k.Step > len(source.Code) {
+			continue
+		}
+		op := source.Code[k.Step-1]
+		if scriptArg(op, 0) != "useitem" || scriptArg(op, 1) != line.item.Name || residentSupplyRevision(source) != k.Revision {
+			continue
+		}
+		f.ForumFareWarning = "论坛有本地图同款羽毛的不同实付记录，请以当前柜台报价为准"
+		return
+	}
+}
+
+func (post *ResidentBBSPost) supplyPriceDiffers(quote int) bool {
+	return post.Succeeded > 0 && (post.Experience.MinCost != quote || post.Experience.MaxCost != quote)
 }

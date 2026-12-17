@@ -282,6 +282,9 @@ func (facts assistHelpFacts) playerFeatherNote() string {
 	if facts.FeatherPriceConflict != "" {
 		notes = append(notes, "另有不同价格的记录，请以柜台现价为准")
 	}
+	if facts.ForumFareWarning != "" {
+		notes = append(notes, facts.ForumFareWarning)
+	}
 	if facts.FeatherNeedsRecheck != "" {
 		notes = append(notes, "部分记录待复验")
 	}

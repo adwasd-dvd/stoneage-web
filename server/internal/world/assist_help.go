@@ -44,8 +44,9 @@ type assistHelpCheckpoint struct {
 }
 
 type assistHelpFacts struct {
-	Reference   *travelReferenceNotes `json:"publicTravelReference,omitempty"`
-	TravelQuote *TravelFact           `json:"travelQuote,omitempty"`
+	ForumFareWarning string                `json:"forumFareWarning,omitempty"`
+	Reference        *travelReferenceNotes `json:"publicTravelReference,omitempty"`
+	TravelQuote      *TravelFact           `json:"travelQuote,omitempty"`
 	featherHistory
 	QuestKnowledge   *questKnowledge      `json:"questKnowledge,omitempty"`
 	PathRecheck      string               `json:"pathRecheck,omitempty"`
@@ -342,7 +343,7 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
 				if len(order) == 1 {
-					p.TravelQuote, p.Reference, p.featherHistory = w.travelKnowledgeFor(e, order[0], p.Need, p.Have)
+					w.nativeTravelKnowledge(&p.assistHelpFacts, e, order[0], p.Need, p.Have)
 				}
 			}
 		}
