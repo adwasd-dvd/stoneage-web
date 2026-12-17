@@ -11,6 +11,7 @@ import (
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
 // or a ledger title. A prior exchange is evidence, not current permission.
 type questKnowledge struct {
+	Storage       *storageStatus `json:"storage,omitempty"`
 	SceneryLevel  int            `json:"sceneryLevel,omitempty"`
 	SceneryFloor  int            `json:"sceneryFloor,omitempty"`
 	Dark          *darkKnowledge `json:"dark,omitempty"`

@@ -37,7 +37,7 @@ func TestPlayerAssistRebirthUsesNativeRequirementsAndConfirmation(t *testing.T) 
 		}
 		e.char.Points = 0
 		e.pets.Pets[1] = &Pet{TempNo: transPetRebel, Level: 80}
-		if entry := w.playerAssistRebirthEntry(e); entry.Rebirth != "" || !strings.Contains(entry.Reason, "玛蕾菲雅") {
+		if entry := w.playerAssistRebirthEntry(e); entry.Rebirth != "" || !strings.Contains(entry.Reason, "玛蕾菲雅") || !strings.Contains(entry.Reason, "普通寄放剩 5 格，每只 370 石币") {
 			t.Errorf("character script must not trigger native pet rebirth or removal: %+v", entry)
 		}
 		e.pets.Pets[1] = nil

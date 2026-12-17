@@ -41,6 +41,9 @@ func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
 
 func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
+	if note, ok := storageGuide(q); ok {
+		return note, true
+	}
 	switch q {
 	case "萨岛环岛C线怎么走", "萨岛环岛C线怎么买票", "萨岛环岛C线怎么领赏", "萨岛环岛C线怎么领取奖励":
 		return residentGuideExcerpt{Title: "萨岛环岛 C · 返程", Text: sotBranchHint + "C 线报名领到第一颗检查石后，可在萨村（94,101）向少女补购单人羽毛 13061，参考单价 2000 石币。" + sotCLastFareHint + "第十二站后回萨村（108,28）交石，留一个宠物空位。"}, true
