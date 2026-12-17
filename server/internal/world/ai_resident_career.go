@@ -12,9 +12,9 @@ type residentCareer struct {
 	Next string `json:"next"`
 }
 
-func residentHasReadyMarefia(e *entity) bool {
+func hasMatureMarefia(e *entity) bool {
 	for _, pet := range e.pets.Pets {
-		if residentKeepsMarefia(pet) && pet.Level == 79 && !pet.Away {
+		if residentKeepsMarefia(pet) && !pet.Away {
 			return true
 		}
 	}
@@ -22,7 +22,12 @@ func residentHasReadyMarefia(e *entity) bool {
 }
 
 func (w *World) residentMarefiaPlan(e *entity) string {
-	if residentHasReadyMarefia(e) {
+	if hasMatureMarefia(e) {
+		for _, p := range e.pets.Pets {
+			if petIsMarefia(p) && p.Level > 79 {
+				return w.petBlessingAdvice(e)
+			}
+		}
 		if reason := w.petBlessingAdvice(e); reason != "" {
 			return "暂留 79 级 MM，" + reason
 		}

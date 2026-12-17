@@ -27,10 +27,11 @@ var petBlessingKing = shinzoContact{31, 28, "精灵王", "Transmigration", "file
 // Keep these identities only on the live bid. A restored ledger entry, a
 // different battle pet or an old model response cannot confirm an exchange.
 type petBlessing struct {
-	king        *entity
-	target, mm  *Pet
-	slot, trans int
-	name        string
+	king                             *entity
+	target, mm                       *Pet
+	slot, trans                      int
+	targetTemplate, materialTemplate int
+	name                             string
 }
 
 // This is advice about the currently deployed pet, not a selection on behalf
@@ -98,7 +99,12 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	}
 	a := e.aiActor
 	r := a.resident
-	if a.owner != nil || a.entity != e || a.sparring || a.retiring || a.suspended || a.meeting != nil || a.commission.State == "accepted" || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil || r.script != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil || r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
+	if a.owner != nil || a.entity != e || a.sparring || a.retiring || a.suspended ||
+		a.meeting != nil || a.commission.State == "accepted" ||
+		e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.char.HP == 0 || e.assistTask != nil ||
+		r.script != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil ||
+		r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) ||
+		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
 		return nil
 	}
 	if w.now().Before(r.nextPetQuest) || w.petBlessingAdvice(e) != "" {
@@ -107,14 +113,18 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	slot := e.pets.Battle
 	p := w.petAt(e, slot)
 	m := w.marefia(e, p.Trans)
-	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) || p.KatanCatch || p.LimitLevel > 0 || p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) || m.HP <= 0 || m.incubating() {
+	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) ||
+		p.KatanCatch || p.LimitLevel > 0 || p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) ||
+		m.HP <= 0 || m.incubating() {
 		return nil
 	}
 	for i, pet := range e.pets.Pets {
 		if pet != m && pet != p {
 			continue
 		}
-		if e.pets.Ride == i || e.pets.Standby&(1<<i) != 0 || strings.HasPrefix(pet.Name, "*") || strings.HasPrefix(pet.FreeName, "*") || slices.ContainsFunc(pet.Items, func(it *Item) bool { return it != nil }) {
+		if e.pets.Ride == i || e.pets.Standby&(1<<i) != 0 ||
+			strings.HasPrefix(pet.Name, "*") || strings.HasPrefix(pet.FreeName, "*") ||
+			slices.ContainsFunc(pet.Items, func(it *Item) bool { return it != nil }) {
 			return nil
 		}
 	}
@@ -136,7 +146,7 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	if n == nil {
 		return nil
 	}
-	return &petBlessing{n, p, m, slot, p.Trans, p.displayName()}
+	return &petBlessing{king: n, target: p, mm: m, slot: slot, trans: p.Trans, targetTemplate: p.TempNo, materialTemplate: m.TempNo, name: p.displayName()}
 }
 
 // Native windows own the actual exchange, including the final identity check,
@@ -190,6 +200,7 @@ func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
 	if e.pets.Pets[b.slot] != b.target || b.target.Trans != b.trans+1 || b.target.Level != 1 || !e.eventNow(71) || slices.Contains(e.pets.Pets[:], b.mm) {
 		return false
 	}
+	r.intent.Until, r.nextIntent = w.now(), w.now()
 	w.saveAIActor(e)
 	return true
 }

@@ -21,7 +21,7 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		k.Phase, k.Next = "helper-return", "帮打者可经新藏处步行出洞回福村。本人做任务须另行核对委托，不能凭帮打领取黑玉"
 	case e.eventDone(70):
 		k.Phase, k.Next = "done", "已完成祖母领宠步骤，补领项链不会再发一只玛蕾菲雅。"
-		if residentHasReadyMarefia(e) {
+		if hasMatureMarefia(e) {
 			if reason := w.petBlessingAdvice(e); reason != "" {
 				k.Next += reason
 			} else {

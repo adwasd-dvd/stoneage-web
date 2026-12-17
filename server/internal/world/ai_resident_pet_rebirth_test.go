@@ -70,6 +70,18 @@ func TestResidentPetBlessing(t *testing.T) {
 				target.Fused = 0
 				e.inv[data.EquipSlots] = &Item{ID: 19625}
 				check("spare stones")
+				e.inv[data.EquipSlots] = &Item{ID: 19632}
+				check("necklace")
+				m.Items = []*Item{{ID: 19625}}
+				e.inv[data.EquipSlots] = nil
+				check("equipped MM")
+				m.Items = nil
+				m.Level = 80
+				check("overlevel")
+				if !strings.Contains(w.shinzoKnowledge(e, shinzoQuest).Next, "清除") {
+					t.Error("missing warning")
+				}
+				m.Level = 79
 				e.inv[data.EquipSlots] = nil
 				p.owner = e
 				check("companion")
@@ -78,6 +90,9 @@ func TestResidentPetBlessing(t *testing.T) {
 					e.setEventDone(71)
 					m.TempNo = 718
 					check("generation")
+					if id, hint := w.shinzoHandoff(e); id != "" || !strings.Contains(hint, "二代") {
+						t.Error("handoff", id, hint)
+					}
 					if !strings.Contains(w.residentMarefiaPlan(e), "二代") || !strings.Contains(w.shinzoKnowledge(e, shinzoQuest).Next, "二代") {
 						t.Error("missing generation hint")
 					}
@@ -98,13 +113,27 @@ func TestResidentPetBlessing(t *testing.T) {
 					t.Error("stale identity")
 				}
 				e.pets.Pets[2] = target
+				old := m.TempNo
+				if tc.trans == 0 {
+					if old == 718 {
+						m.TempNo = 401
+					} else {
+						m.TempNo = 718
+					}
+					if w.stepPetBlessing(e, bid) {
+						t.Error("stale generation")
+					}
+					m.TempNo = old
+				}
+				p.resident.intent = residentIntent{}
+				p.resident.nextIntent = time.Time{}
 				crossed := false
 				for range 80 {
 					if e.eventNow(71) {
 						break
 					}
 					e.stepTokens = StepBurst
-					w.stepAIResident(e)
+					w.stepAIActors(now, true, false, false)
 					crossed = crossed || e.floor == spiritKingFloor && e.x == 32 && e.y == 47
 					now = now.Add(time.Second)
 				}

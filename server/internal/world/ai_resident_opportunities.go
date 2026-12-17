@@ -296,7 +296,7 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 				value = 1.5
 			}
 		case p.Category == "宠物转生":
-			if residentHasReadyMarefia(e) && w.petBlessingAdvice(e) == "" {
+			if hasMatureMarefia(e) && w.petBlessingAdvice(e) == "" {
 				value = 1.7
 			}
 		case p.Category == "日常" || p.Category == "跑环":
