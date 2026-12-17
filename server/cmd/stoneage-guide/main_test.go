@@ -233,10 +233,11 @@ func TestGuideGrowth(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
-		Schema  string
-		Records []world.PetGrowthFact
+		Schema        string
+		GrowthAliases []world.PetGrowthAlias
+		Records       []world.PetGrowthFact
 	}
-	if json.Unmarshal(b.Bytes(), &got) != nil || got.Schema != "stoneage.growth.v1" || len(got.Records) != 153 || got.Records[0].Pet != "乌力乌力" || strings.Contains(b.String(), "where") {
+	if json.Unmarshal(b.Bytes(), &got) != nil || got.Schema != "stoneage.growth.v1" || len(got.GrowthAliases) != 4 || got.GrowthAliases[0].AlbumName != "霍尔克" || len(got.Records) != 153 || got.Records[0].Pet != "乌力乌力" || strings.Contains(b.String(), "where") {
 		t.Fatal("growth catalog")
 	}
 }
