@@ -111,9 +111,12 @@ func (w *World) blessingResumeConflict(e *entity) bool {
 	if w.residentLedgerMode() != residentLedgerOn || l == nil || l.Resume == nil || l.fromPreviousLife(e) {
 		return false
 	}
+	// Pair protection also runs during intent renewal. Check the registered
+	// program here. Dispatch and payment separately validate the live intent.
 	res := l.Resume
 	return e.floor == spiritKingFloor || res.Bid.Goal != "quest" || res.Bid.Quest != "dark-cave-entry" ||
-		res.Bid.Script != "" || res.Key != residentBidWorkKey(res.Bid) || !w.now().Before(res.Deadline)
+		res.Key != residentBidWorkKey(res.Bid) || !w.now().Before(res.Deadline) ||
+		res.Bid.Script != "" && (res.Bid.Script != residentDarkCaveEntryScript.ID || w.staleFundedActivity(res, w.now()))
 }
 
 // A cave script may check its travellers while running. This check never

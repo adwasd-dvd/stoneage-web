@@ -114,17 +114,26 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 				t.Error("missing budget guard", ok, quote.cost, p.resident.circuit.villageFloor)
 				return
 			}
-			e.char.Gold = 50000
 			if resume {
 				if err := w.EnableResidentWorkLedger("on"); err != nil {
 					t.Error(err)
 					return
 				}
-				l := w.ensureResidentWorkLedger(e)
-				frame := residentWorkFrame{Key: residentLedgerQuestKey + entry.ID, Title: entry.Title, At: w.now(), Resumable: true, Bid: residentBid{Goal: "quest", Quest: entry.ID}}
-				w.queueResidentGapResume(e, l, frame, w.now(), residentBlockGold)
-				if l.Resume == nil || l.Resume.Key != frame.Key {
-					t.Error("missing funded resume")
+				w.observeResidentWorkLedger(e)
+				r := p.resident
+				bid := residentBid{Goal: "quest", Quest: entry.ID, Script: residentDarkCaveEntryScript.ID}
+				r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: w.now().Add(time.Minute)}
+				w.runResidentScoredAction(e, bid)
+				l := r.workLedger
+				if r.earnGoal == nil || l.block("script:"+bid.Script) == nil || r.script != nil {
+					t.Error("missing pre-start fare goal")
+					return
+				}
+				r.intent = residentIntent{}
+				e.char.Gold = 50000
+				w.observeResidentWorkLedger(e)
+				if l.Resume == nil || !l.Resume.fundedActivity() || l.Resume.Bid.Script != bid.Script || residentSelectedBid(r.intent).fundedDispatch != l.Resume {
+					t.Errorf("missing funded resume %+v", l.Resume)
 					return
 				}
 				original := *l.Resume
@@ -140,6 +149,8 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 					}
 					*l.Resume = original
 				}
+			} else {
+				e.char.Gold = 50000
 			}
 			quote, ok := w.residentQuestTravelQuote(e, entry)
 			if !ok || quote.offer.shop == nil || quote.cost <= 0 || quote.cost != quote.offer.good.price {
