@@ -405,7 +405,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				// unavailable. Capture the active policy's resume threshold
 				// so the reported condition holds even if the script ends.
 				if task.residentFieldRecovery.pauseBelow > 0 && state.reason == "no_recovery" {
-					w.pausePlayerAssistUntil(e, reason, "当前没有可用的野外回复手段，请补给后继续",
+					w.pausePlayerAssistUntil(e, reason, fmt.Sprintf("当前没有可用的野外回复手段，请补充回复药或治疗，继续所需耐久为%d%%", policy.resumeAt),
 						assistResumeCondition{encounterHP: policy.resumeAt})
 				} else {
 					task.recoveryHold = reason
@@ -711,8 +711,9 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	preferRide := campaign && e.pets.Battle == e.pets.Ride && e.assist.mountThreshold() > e.assist.petHP
 	pause := assistPause{}
 	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
-		pause = assistPause{kind: assistReasonPlayerHP, reason: "人物体力不足，回复后继续",
-			resume: assistResumeCondition{charHP: e.assistResumePercent(charBelow)}}
+		target := e.assistResumePercent(charBelow)
+		pause = assistPause{kind: assistReasonPlayerHP, reason: fmt.Sprintf("人物体力不足，使用回复药或治疗精灵恢复到%d%%后继续", target),
+			resume: assistResumeCondition{charHP: target}}
 	} else if p := w.petAt(e, e.pets.Battle); !preferRide && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
 		pause = assistPause{kind: assistReasonPetHP, reason: "战宠体力不足，回复或更换战宠后继续",
 			resume: assistResumeCondition{petHP: e.assistResumePercent(petBelow)}}

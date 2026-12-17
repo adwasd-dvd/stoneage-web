@@ -500,3 +500,108 @@ func testShinzoPlayerHelp(t *testing.T, choice string) {
 	}
 	t.Fatal("missing exchange hint")
 }
+
+func TestShinzoHelperRecovery(t *testing.T) {
+	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if path == "" {
+		t.Skip("set script library")
+	}
+	for _, tc := range []struct {
+		id       string
+		floor, y int
+		mode     string
+	}{
+		{shinzoJade, 30607, 11, "supply"}, {shinzoReturn, 30605, 10, "supply"},
+		{shinzoJade, 30607, 11, "timeout"}, {shinzoJade, 30607, 11, "quest"},
+		{shinzoJade, 30607, 11, "prepared"},
+	} {
+		t.Run(tc.id+tc.mode, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.RecordAIHistory = true
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.aiActors.nextTick = now.Add(time.Hour)
+				w.Rules.EncounterRate = 0
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				e := w.placeAIActor(p, tc.floor, 7, tc.y)
+				prepareSharedAssistResident(w, e)
+				e.char.HP = 1
+				gold := e.char.Gold
+				if tc.mode == "quest" {
+					e.setEventNow(69)
+				}
+				if !w.startResidentSharedAssist(e, tc.id, tc.id) {
+					t.Error("start")
+					return
+				}
+				run := p.resident.sharedAssist
+				give := func() {
+					hp, _ := w.maxHPMP(e)
+					for _, d := range game.Items {
+						if d != nil && d.UseFunc == "ITEM_useRecovery" && d.Field != 1 && strings.HasPrefix(d.Argument, "体") && argNum(d.Argument, "体", 1)*9 >= hp*10 {
+							e.inv[data.EquipSlots] = w.newItem(d)
+							return
+						}
+					}
+					t.Error("missing strong recovery item")
+				}
+				if tc.mode == "prepared" {
+					give()
+				}
+				w.tickPlayerAssistTasks()
+				if tc.mode != "prepared" {
+					if run.task.reason != assistReasonPlayerHP || !strings.Contains(run.task.detail, "%") {
+						t.Errorf("pause %+v", run.task.result())
+						return
+					}
+					held := w.stepResidentSharedAssist(e)
+					if tc.mode == "quest" {
+						if held || p.resident.sharedAssist != nil {
+							t.Error("quest held")
+						}
+						return
+					}
+					if !held || e.assistTask != run.task {
+						t.Error("lost cursor")
+						return
+					}
+					if !w.stepResidentSharedAssist(e) || residentHistoryCount(p, tc.id) != 1 {
+						t.Error("expected one wait record")
+					}
+					if tc.mode == "timeout" {
+						now = now.Add(residentSharedAssistPatience)
+						if w.stepResidentSharedAssist(e) || p.resident.sharedAssist != nil || e.assistTask != nil {
+							t.Error("infinite wait")
+						}
+						return
+					}
+					now = now.Add(10 * time.Second)
+					give()
+				}
+				for i := 0; i < 4000 && p.resident.sharedAssist != nil; i++ {
+					now = now.Add(200 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.tickConfiguredFieldRecovery()
+					w.tickPlayerAssistTasks()
+					w.stepResidentSharedAssist(e)
+				}
+				if run.task.result().State != assistTaskCompleted || e.floor != 30602 || e.x != 47 || e.y != 24 || e.char.HP != -1 || e.inv[data.EquipSlots] != nil || e.char.Gold != gold || e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) {
+					t.Errorf("arrival %d %d %d hp %d result %+v", e.floor, e.x, e.y, e.char.HP, run.task.result())
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}
