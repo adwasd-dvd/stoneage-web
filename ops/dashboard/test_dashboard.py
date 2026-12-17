@@ -645,6 +645,30 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn("private", str(view))
             self.assertNotIn("12345", str(view))
 
+    def test_resident_forum_isolates_malformed_aid_before_pagination(self):
+        event = dict(kind="supplies", until=200, aid="funded", floorName="渔村",
+                     target="private-target", items=[dict(name="private-item", price=12345)])
+        valid = dict(board="help", created=90, event=event)
+        rows = [valid, dict(valid, board="trade"), dict(valid, board="train", succeeded=2),
+                dict(valid, board="experience", experience={"key": {}}, succeeded=2),
+                dict(valid, created=110, training={"floorName": "private-training"}),
+                dict(valid, created=120, event=dict(event, floorName={"donor": "private-name"}))]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (f"bbs:post:1:{row['board']}:{i}", json.dumps(dict(row, id=i)))
+                    for i, row in enumerate(rows, 1)])
+            with patch.object(dashboard, "BBS_PAGE", 1):
+                forum = dashboard.resident_forum(path, now=130)
+        self.assertNotIn("private-", json.dumps(forum))
+        self.assertNotIn("12345", json.dumps(forum))
+        self.assertEqual(forum["totals"], {"posts": 1, "adopted": 0, "good": 0, "poor": 0, "fail": 0})
+        self.assertEqual(forum["supplyRecords"], {"consumed": 0, "unchanged": 0})
+        post, = next(b["posts"] for b in forum["boards"] if b["id"] == "help")
+        self.assertEqual((post["id"], post["aidStatus"]), (1, "已收到支援"))
+
     def test_resident_forum_experience_requires_valid_conditions(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
                    floor=100, shopFloor=100, item=42)
