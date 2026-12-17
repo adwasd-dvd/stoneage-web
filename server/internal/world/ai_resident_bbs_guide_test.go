@@ -49,13 +49,18 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 	mixed.Seq = residentBBSRing
 	mixed.Training = &ResidentBBSTraining{}
 	put(0, mixed)
+	// A malformed withdrawal must not leave its clean-looking twin trusted.
+	put(15, guide(15))
+	mixed = guide(15)
+	mixed.Failed, mixed.Event = 2, &ResidentBBSEvent{}
+	put(16, mixed)
 	w.Do(func() {
 		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
 			return
 		}
 		b := w.aiActors.bbs
-		if len(b.posts) != 2 || b.nextID != 10 || b.nextSeq[residentExperienceBoard] != residentBBSRing+1 {
+		if len(b.posts) != 2 || b.nextID != 16 || b.nextSeq[residentExperienceBoard] != residentBBSRing+1 {
 			t.Errorf("posts=%d next=%d seq=%d", len(b.posts), b.nextID, b.nextSeq[residentExperienceBoard])
 		}
 		if p := w.residentBBSPost(5); p == nil || p.Board != "chat" {
@@ -64,15 +69,15 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 		if p := w.residentSupplyExperiencePost(guide(1).Experience.Key, at); p == nil || p.Experience.Reliable || p.Experience.goodFloor != 2 {
 			t.Error("duplicate did not reload as one unverified guide")
 		}
-		for id := 2; id <= 9; id++ {
+		for id := 2; id <= 15; id++ {
 			if w.residentSupplyExperiencePost(guide(id).Experience.Key, at) != nil {
 				t.Errorf("unsafe guide %d still available to planner", id)
 			}
 		}
 		b.experienceWitnesses = map[int]map[string]string{1: {"test": ResidentBBSResultGood}}
-		next := guide(10)
+		next := guide(16)
 		w.publishResidentBBS(&next)
-		if w.residentBBSPost(1) != nil || b.experienceWitnesses[1] != nil || w.residentBBSPost(10) != &next {
+		if w.residentBBSPost(1) != nil || b.experienceWitnesses[1] != nil || w.residentBBSPost(16) != &next {
 			t.Error("old guide survived ring slot replacement")
 		}
 	})
@@ -84,8 +89,54 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		if w.residentBBSPost(1) != nil || w.residentBBSPost(10) == nil {
+		if w.residentBBSPost(1) != nil || w.residentBBSPost(16) == nil {
 			t.Error("orphan guide returned after restart")
 		}
 	})
+}
+
+func TestResidentSupplyReloadRetainsWithdrawalThroughWrap(t *testing.T) {
+	w, db, _ := setup(t)
+	var now *time.Time
+	w.Do(func() { _, now = bbsResidents(t, w, 1, false) })
+	p := ResidentBBSPost{ID: 1, Seq: residentBBSRing - 1, Line: 1, Board: residentExperienceBoard, Created: now.Unix(), Succeeded: 2, Experience: &residentSupplyExperiencePost{}}
+	for _, slot := range []int{p.Seq, 0} {
+		if slot == 0 {
+			p.Failed = 2
+		}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PutKV(t.Context(), residentBBSKey(1, p.Board, slot), string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cycle := range 2 {
+		w.Do(func() {
+			if err := w.EnableResidentBBS(); err != nil {
+				t.Error(err)
+				return
+			}
+			if w.residentBBSPost(1) != nil {
+				t.Error("withdrawal lost", cycle)
+			}
+			if cycle == 0 {
+				next := &ResidentBBSPost{Board: p.Board, Created: now.Unix(), Experience: &residentSupplyExperiencePost{}}
+				w.publishResidentBBS(next)
+				if next.Seq != residentBBSRing+1 {
+					t.Error("overwrote conflicting slot", next.Seq)
+				}
+			} else {
+				*now = now.Add(residentBBSFresh)
+				w.aiActors.bbs.nextSeq[p.Board] = 2 * residentBBSRing
+				if seq, ok := w.residentBBSSlot(p.Board); !ok || seq != 2*residentBBSRing {
+					t.Error("expired slots still protected")
+				}
+			}
+		})
+		if !w.Flush(time.Minute) {
+			t.Fatal("flush")
+		}
+	}
 }

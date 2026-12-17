@@ -60,7 +60,7 @@ func (w *World) postResidentBBSEvent(e *entity, board string, event *ResidentBBS
 		return false
 	}
 	r, now := e.aiActor.resident, w.now()
-	if now.Before(r.nextBBSEvent) || w.residentBBSEventsBusy(now) {
+	if _, ok := w.residentBBSSlot(board); !ok || now.Before(r.nextBBSEvent) || w.residentBBSEventsBusy(now) {
 		return false
 	}
 	for _, post := range w.aiActors.bbs.posts {
