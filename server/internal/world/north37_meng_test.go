@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,6 +269,15 @@ func TestNorth37MengMixed(t *testing.T) {
 			}
 			w.Enter(saved, cl)
 			waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+			exChar(w, id, func(e *entity) {
+				cp := e.assistOffer.Assist
+				if n == 3 && cp.RouteHash != "meng:truetruefalsefalsefalsefalsefalsefalse/0/0/1/0/1/1" {
+					t.Errorf("changed legacy Marina signature %s", cp.RouteHash)
+				}
+				if n != 3 && !strings.HasSuffix(cp.RouteHash, "/sa1") {
+					t.Errorf("unbound Samugir return %s", cp.RouteHash)
+				}
+			})
 			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 			exChar(w, id, func(e *entity) {
 				if e.assistTask == nil || e.assistTask.meng == nil || e.assistTask.goldRemaining != min(budget, 2000) {

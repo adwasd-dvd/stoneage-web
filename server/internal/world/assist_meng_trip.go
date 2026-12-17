@@ -47,7 +47,10 @@ func mengReserved(e *entity, id int) bool {
 }
 func (w *World) mengHash(e *entity) string {
 	key := fmt.Sprintf("meng:%t%t%t%t%t%t%t%t/%d/%d/%d/%d/%d/%d", e.eventNow(9), e.eventNow(10), e.eventNow(11), e.eventNow(12), e.eventDone(9), e.eventDone(10), e.eventDone(11), e.eventDone(12), w.countItem(e, 2419), w.countItem(e, 2420), w.countItem(e, 13070), w.countItem(e, 13052), w.countItem(e, 13062), w.countItem(e, 13072))
-	if n := w.countItem(e, 13061); n > 0 {
+	// Marina checkpoints predate the Samugir route. Keep their signature
+	// byte-for-byte even if the player also owns an unrelated Samugir fare.
+	// After the last flight neither route needs another ticket.
+	if n := w.countItem(e, 13061); n > 0 && (!e.eventDone(10) || e.floor == 1300) && w.mengFromSamugir(e) {
 		key += fmt.Sprintf("/sa%d", n)
 	}
 	return key
