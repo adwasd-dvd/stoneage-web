@@ -489,6 +489,7 @@ func TestResidentMarefiaDirectCrowd(t *testing.T) {
 		}
 		w.placeOnFloor(e, 1400, 72, 107, 0)
 		r.script.pc = len(r.script.script.Code)
+		r.script.observedFloor = e.floor
 		for range 81 {
 			w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
 		}
