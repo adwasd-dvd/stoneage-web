@@ -350,7 +350,9 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 	}
 	w.bumpSpotDiag("battles_in_window")
 	size := len(e.fight.room.members)
-	fast := w.residentIdleSpeed(w.now()) > 1
+	speed := w.residentIdleSpeed(w.now())
+	trial.forumYield.bounds.observe(e.char.Level, speed)
+	fast := speed > 1
 	if trial.spot == nil {
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: size, Fast: fast}
 	}

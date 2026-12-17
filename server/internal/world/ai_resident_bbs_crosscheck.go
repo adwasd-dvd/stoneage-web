@@ -7,19 +7,29 @@ import (
 	"sa/server/internal/activities"
 )
 
-// Only compare observations made at the same pace. Unknown and mixed
-// windows still follow the original posting rules, but cannot validate others.
-func bbsPace(fast bool) string {
-	if fast {
-		return "accelerated"
+// The same per-battle range is accumulated for both formal and field
+// samples. A change of speed cannot be undone by another matching battle.
+type bbsConditions struct{ low, high, speed int }
+
+func (c *bbsConditions) include(v bbsConditions) {
+	if c.low == 0 {
+		*c = v
+		return
 	}
-	return "normal"
+	c.low = min(c.low, v.low)
+	c.high = max(c.high, v.high)
+	if c.speed != v.speed {
+		c.speed = 0
+	}
+}
+func (c *bbsConditions) observe(level, speed int) {
+	c.include(bbsConditions{low: level, high: level, speed: speed})
 }
 
 // At the existing publication threshold, compare one mature tally against
 // at most one earlier independent report. No detour, vote or score award.
 func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time) {
-	if t.pace == "" || t.first.IsZero() || t.first.After(now) {
+	if t.checked || t.pace <= 0 || t.first.IsZero() || t.first.After(now) {
 		return
 	}
 	actor := e.aiActor
@@ -49,6 +59,7 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 		} else if rate > 2*x.BaseXPPerMinute {
 			verdict = "higher"
 		}
+		t.checked = true
 		p.CrossChecks[actor.key] = verdict
 		w.saveResidentBBSPost(p)
 		return
@@ -60,7 +71,7 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *activities.NativeRoute) {
 	dest := route.Destination
 	post, ok := w.residentBBSTrainingIntel(e, dest.Floor, dest.Encounter)
-	if !ok || post.Training.Pace != bbsPace(w.residentIdleSpeed(w.now()) > 1) || post.Created > w.now().Unix() {
+	if !ok || post.Training.Pace <= 0 || post.Training.Pace != w.residentIdleSpeed(w.now()) || post.Created > w.now().Unix() {
 		return
 	}
 	var close, lower, higher int

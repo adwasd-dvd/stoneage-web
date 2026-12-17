@@ -88,7 +88,7 @@ type ResidentBBSPost struct {
 
 // ResidentBBSTraining is a 练级情报 payload: one spot measured by its author.
 type ResidentBBSTraining struct {
-	Pace            string   `json:"pace,omitempty"`
+	Pace            int      `json:"pace,omitempty"`
 	Floor           int      `json:"floor"`
 	FloorName       string   `json:"floorName"`
 	Area            int      `json:"area"`
@@ -146,8 +146,9 @@ type residentBBSSpotKey struct {
 // residentBBSTally accumulates one resident's windows and field runs at one
 // spot until the evidence is enough to post.
 type residentBBSTally struct {
+	checked                  bool
 	first                    time.Time
-	pace                     string
+	pace                     int
 	floor, area, x, y, party int
 	windows, fieldRuns       int
 	battles                  int
@@ -161,8 +162,9 @@ type residentBBSTally struct {
 }
 
 type residentBBSWindow struct {
+	bounds                     bbsConditions
 	started                    time.Time
-	pace                       string
+	pace                       int
 	floor, area, x, y, party   int
 	level                      int
 	baseXP, xp, minutes, score float64
@@ -301,7 +303,7 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		r.bbsTallies[key] = t
 	}
 	if window.pace != t.pace || window.started.IsZero() {
-		t.pace = ""
+		t.pace = 0
 	}
 	if window.started.Before(t.first) {
 		t.first = window.started
@@ -320,6 +322,10 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	t.petDowns += window.petDowns
 	t.minRate, t.maxRate = min(t.minRate, rate), max(t.maxRate, rate)
 	t.levelMin, t.levelMax = min(t.levelMin, window.level), max(t.levelMax, window.level)
+	if window.bounds.low > 0 {
+		t.levelMin = min(t.levelMin, window.bounds.low)
+		t.levelMax = max(t.levelMax, window.bounds.high)
+	}
 	for _, name := range window.monsters {
 		if len(t.monsters) < 3 && !slices.Contains(t.monsters, name) {
 			t.monsters = append(t.monsters, name)
@@ -545,7 +551,8 @@ func residentBBSTrainingWindow(e *entity, trial *residentTrainingTrial, score re
 	if spot := sample.Spot; spot != nil {
 		window.x, window.y, window.party, window.monsters = spot.X, spot.Y, spot.PartySize, spot.Monsters
 		window.started = trial.start
-		window.pace = bbsPace(spot.Fast)
+		window.bounds = trial.forumYield.bounds
+		window.pace = window.bounds.speed
 		window.xp = float64(trial.spotXP)
 		window.baseXP = trial.forumYield.base()
 		window.score = trial.forumYield.score(score, elapsed).PerMinute
@@ -556,6 +563,7 @@ func residentBBSTrainingWindow(e *entity, trial *residentTrainingTrial, score re
 // Keep the settled payout for display, but compare locations before server,
 // timed and equipment multipliers. Never reconstruct a missing award by division.
 type residentBBSYield struct {
+	bounds       bbsConditions
 	xp, progress float64
 	missing      bool
 }

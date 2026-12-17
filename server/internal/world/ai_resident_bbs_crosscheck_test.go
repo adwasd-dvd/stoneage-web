@@ -16,7 +16,7 @@ func TestResidentBBSPassingEvidence(t *testing.T) {
 		e.char.Level = 20
 		p := bbsTrainingPost(w, fishingOutskirts, 7, 150, 620, 20, 1)
 		id = p.ID
-		p.Training.Pace = "normal"
+		p.Training.Pace = 1
 		*now = now.Add(time.Minute)
 		// A real sequence of field runs qualifies even if the author is on cooldown.
 		e.aiActor.resident.nextBBSPost = now.Add(time.Hour)
@@ -60,11 +60,11 @@ func TestResidentBBSPassingEligibility(t *testing.T) {
 		route := residentNativeRouteByID("giiru-danna-training")
 		d := route.Destination
 		p := bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 54, 3)
-		p.Training.Pace = "normal"
+		p.Training.Pace = 1
 		*now = now.Add(10 * time.Minute)
-		a := residentBBSTally{first: now.Add(-6 * time.Minute), pace: "normal", floor: d.Floor, area: d.Encounter, levelMin: 54, levelMax: 54, party: 1, minutes: 6, baseXP: 300}
+		a := residentBBSTally{first: now.Add(-6 * time.Minute), pace: 1, floor: d.Floor, area: d.Encounter, levelMin: 54, levelMax: 54, party: 1, minutes: 6, baseXP: 300}
 		for _, mutate := range []func(*residentBBSTally){
-			func(a *residentBBSTally) { a.pace = "accelerated" }, func(a *residentBBSTally) { a.pace = "" }, func(a *residentBBSTally) { a.floor++ }, func(a *residentBBSTally) { a.area++ }, func(a *residentBBSTally) { a.party++ }, func(a *residentBBSTally) { a.levelMin -= 5 }, func(a *residentBBSTally) { a.first = now.Add(-time.Hour) },
+			func(a *residentBBSTally) { a.pace = 2 }, func(a *residentBBSTally) { a.pace = 0 }, func(a *residentBBSTally) { a.floor++ }, func(a *residentBBSTally) { a.area++ }, func(a *residentBBSTally) { a.party++ }, func(a *residentBBSTally) { a.levelMin -= 5 }, func(a *residentBBSTally) { a.first = now.Add(-time.Hour) },
 		} {
 			c := a
 			mutate(&c)
@@ -132,7 +132,7 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 		}
 		d := route.Destination
 		original = bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 55, 0)
-		original.Training.Pace = "normal"
+		original.Training.Pace = 1
 		original.CrossChecks = map[string]string{"private-reader": "lower"}
 		l.planner.events = ledgerPlanBlocked
 		w.askResidentLedgerPlanner(e, l, w.now())
@@ -157,6 +157,37 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 		original.CrossChecks = nil
 		if w.stepResidentLedgerPlanner(e) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || e.aiActor.resident.sharedAssist != nil {
 			t.Error("old advice dispatched after evidence changed")
+		}
+	})
+}
+
+func TestResidentBBSPassingLimits(t *testing.T) {
+	var c bbsConditions
+	c.observe(20, 2)
+	c.observe(24, 4)
+	c.observe(21, 2)
+	if c.speed != 0 || c.low != 20 || c.high != 24 {
+		t.Error(c)
+	}
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 1, true)
+		e := actors[0]
+		old := bbsTrainingPost(w, 100, 7, 0, 0, 22, 1)
+		recent := bbsTrainingPost(w, 100, 7, 0, 0, 20, 1)
+		old.Training.Pace, recent.Training.Pace = 2, 2
+		*now = now.Add(10 * time.Minute)
+		tally := residentBBSTally{first: now.Add(-5 * time.Minute), floor: 100, area: 7, party: 1, minutes: 5, baseXP: 1000, levelMin: 21, levelMax: 21, pace: 4}
+		w.crossCheckTraining(e, &tally, *now)
+		if len(recent.CrossChecks)+len(old.CrossChecks) != 0 {
+			t.Error("mixed multipliers")
+		}
+		tally.pace = 2
+		w.crossCheckTraining(e, &tally, *now)
+		tally.levelMax = 24
+		w.crossCheckTraining(e, &tally, *now)
+		if len(recent.CrossChecks) != 1 || len(old.CrossChecks) != 0 {
+			t.Error("same tally credited twice")
 		}
 	})
 }

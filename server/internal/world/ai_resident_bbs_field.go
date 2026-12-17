@@ -26,6 +26,7 @@ const (
 
 // residentBBSFieldStart is what the leader saw when a field battle began.
 type residentBBSFieldStart struct {
+	speed             int
 	room              int // battleRoom.no
 	floor, area, x, y int
 	party             int
@@ -34,19 +35,18 @@ type residentBBSFieldStart struct {
 }
 
 type residentBBSFieldRun struct {
-	mixedPace bool
-	key       residentBBSSpotKey
-	x, y      int
-	fast      bool
-	level     int
-	start     time.Time
-	last      time.Time
-	xp        float64
-	yield     residentBBSYield
-	petDowns  int
-	score     residentTrainingScore
-	monsters  []string
-	extra     time.Duration // pooled time of earlier short runs at this spot
+	key      residentBBSSpotKey
+	x, y     int
+	fast     bool
+	level    int
+	start    time.Time
+	last     time.Time
+	xp       float64
+	yield    residentBBSYield
+	petDowns int
+	score    residentTrainingScore
+	monsters []string
+	extra    time.Duration // pooled time of earlier short runs at this spot
 }
 
 // observeResidentBBSFieldBattle notes a field encounter that began outside
@@ -55,8 +55,9 @@ func (w *World) observeResidentBBSFieldBattle(e *entity, area int, enemies []*ba
 	if !w.residentBBSEnabled() || e.aiActor == nil || e.aiActor.resident == nil || e.fight == nil {
 		return
 	}
-	start := residentBBSFieldStart{room: e.fight.room.no, floor: e.floor, area: area, x: e.x, y: e.y,
-		party: len(e.fight.room.members), fast: w.residentIdleSpeed(w.now()) > 1}
+	speed := w.residentIdleSpeed(w.now())
+	start := residentBBSFieldStart{speed: speed, room: e.fight.room.no, floor: e.floor, area: area, x: e.x, y: e.y,
+		party: len(e.fight.room.members), fast: speed > 1}
 	for _, enemy := range enemies {
 		if len(start.monsters) >= 3 {
 			break
@@ -112,6 +113,7 @@ func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *pro
 		r.bbsField = run
 	}
 	run.last = now
+	run.yield.bounds.observe(levelBefore, start.speed)
 	run.xp += float64(res.Exp)
 	run.yield.add(rawExp, res.Exp, w.game.Battle.NextLevelExp(levelBefore))
 	run.petDowns += petDowns
@@ -157,11 +159,7 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 	}
 	elapsed := run.last.Sub(run.start) + run.extra
 	score := run.yield.score(run.score, elapsed)
-	pace := bbsPace(run.fast)
-	if run.mixedPace {
-		pace = ""
-	}
-	w.noteResidentBBSTraining(e, residentBBSWindow{started: run.start, pace: pace, floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
+	w.noteResidentBBSTraining(e, residentBBSWindow{started: run.start, pace: run.yield.bounds.speed, bounds: run.yield.bounds, floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
 		party: run.key.party, level: run.level, xp: run.xp, baseXP: run.yield.base(), minutes: elapsed.Minutes(), score: score.PerMinute,
 		battles: score.Wins + score.Escapes, petDowns: run.petDowns, field: true, monsters: run.monsters})
 }
@@ -215,7 +213,7 @@ func (r *aiResident) poolResidentBBSFieldRun(run *residentBBSFieldRun, now time.
 			start: run.start, score: residentTrainingScore{Stage: run.score.Stage}}
 		r.bbsFieldPool[run.key] = p
 	}
-	p.mixedPace = p.mixedPace || p.fast != run.fast || run.mixedPace
+	p.yield.bounds.include(run.yield.bounds)
 	p.extra += run.last.Sub(run.start) + run.extra
 	p.last = run.last
 	p.xp += run.xp

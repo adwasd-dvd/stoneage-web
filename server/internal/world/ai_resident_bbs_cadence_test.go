@@ -88,7 +88,7 @@ func TestResidentBBSKeepsBoundedTallies(t *testing.T) {
 // fieldBattle simulates one finished field battle of e that began at start
 // and lasted 20 seconds in area 7 of the fishing outskirts.
 func fieldBattle(w *World, e *entity, now *time.Time, room int, exp int, result string) {
-	e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{room: room, floor: fishingOutskirts, area: 7, x: 150, y: 620,
+	e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{speed: 1, room: room, floor: fishingOutskirts, area: 7, x: 150, y: 620,
 		party: 1, monsters: []string{"乌力"}}
 	started := *now
 	*now = now.Add(20 * time.Second)

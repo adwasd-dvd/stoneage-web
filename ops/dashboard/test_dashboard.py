@@ -744,7 +744,7 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("未验证", dashboard.bbs_xp_text({"baseXPPerMinute": True}))
 
     def test_resident_forum_passive_observations_are_aggregate_only(self):
-        post = {"author": "private-author", "training": {"pace": "normal", "baseXPPerMinute": 100},
+        post = {"author": "private-author", "training": {"pace": 1, "baseXPPerMinute": 100},
                 "readers": {"private-reader": "good"},
                 "crossChecks": {"private-witness": "close", "private-author": "higher",
                                 "private-reader": "higher", "private-other": "lower", "bad": []}}
