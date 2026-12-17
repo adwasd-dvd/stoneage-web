@@ -98,6 +98,7 @@ type aiResident struct {
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
 	gemRestock                                   *residentGemRestock
+	marjuRoad                                    *assistRoutePoint
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool

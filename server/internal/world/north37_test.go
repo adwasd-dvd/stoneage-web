@@ -231,6 +231,23 @@ func TestNorth37Resident(t *testing.T) {
 				if e.floor != 100 {
 					t.Fatal("outdoor leg")
 				}
+				now := p.resident.intent.Until.Add(time.Minute)
+				w.now = func() time.Time { return now }
+				snap := w.aiActorSnapshot(e, e.char)
+				if snap.Intent != nil || snap.MarjuRoad == nil {
+					t.Fatal("expired bid road snapshot")
+				}
+				p.suspended = true
+				w.releaseResidentSharedAssist(p)
+				p.suspended = false
+				if w.planMarjuDeparture(e, w.residentDecisionState(e)).value <= 0 {
+					t.Fatal("admission cooldown")
+				}
+				e.x++
+				if residentMarjuRoad(e) != nil {
+					t.Fatal("unrelated island walk")
+				}
+				e.x--
 			}
 			if stage == 5 {
 				runGemTest(t, w, e, 0)

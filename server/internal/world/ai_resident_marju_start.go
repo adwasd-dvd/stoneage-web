@@ -7,6 +7,26 @@ import (
 	"sa/server/internal/proto"
 )
 
+// The walk outlasts the decision that started it. Only remember the exact
+// stop on the island, never an old purchase authorization or a task handle.
+func residentMarjuRoad(e *entity) *assistRoutePoint {
+	if e.floor != 100 {
+		return nil
+	}
+	r := e.aiActor.resident
+	at := assistRoutePoint{e.floor, e.x, e.y}
+	if run := r.sharedAssist; run != nil {
+		if run.id == marjuApproachID && run.entity == e && e.assistTask == run.task && run.task.result().State == assistTaskRunning {
+			return &at
+		}
+		return nil
+	}
+	if r.marjuRoad != nil && *r.marjuRoad == at {
+		return &at
+	}
+	return nil
+}
+
 // North 37, 55–80. Carry the Marina fare through the whole delivery.
 // Score the actual quest after predicting the flight and shop purchase.
 func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) southDeparturePlan {
@@ -14,7 +34,7 @@ func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) south
 	switch e.floor {
 	case 100:
 		// Only continue an actual approach. Do not divert other island walks.
-		if residentSelectedBid(e.aiActor.resident.intent).Quest != marjuApproachID {
+		if residentMarjuRoad(e) == nil {
 			return none
 		}
 	case 2009, 1400, 1302, 1300:
@@ -106,5 +126,9 @@ func (w *World) stepMarjuDeparture(e *entity) bool {
 		w.recordResidentTravel(e, "带萨村和渔村羽毛飞往卡坦，步行去霍特尔送信")
 		return true
 	}
-	return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: marjuApproachID}, "步行到霍特尔备票", nil)
+	if !w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: marjuApproachID}, "步行到霍特尔备票", nil) {
+		return false
+	}
+	e.aiActor.resident.marjuRoad = nil
+	return true
 }
