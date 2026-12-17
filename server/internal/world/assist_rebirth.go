@@ -125,6 +125,8 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 			step.Blocked = freightFeatherAdvice
 		} else if w.questFeatherWouldDiscardItems(e) {
 			step.Blocked = "羽毛飞行会移除其他任务物品，请先手动处理后再继续人物转生"
+		} else if w.automaticWarpBlocked(e) {
+			step.Blocked = automaticWarpAdvice
 		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
 			if e.aiActor == nil {

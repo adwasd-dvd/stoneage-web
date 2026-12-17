@@ -56,7 +56,7 @@ func TestDarkFeatherFill(t *testing.T) {
 		if p.QuestKnowledge == nil || p.FillGold != 7500 || !slices.Contains(p.Options, "fill") {
 			t.Errorf("missing help context: %v %v", p.Options, p.Item)
 		}
-		for _, item := range []int{0, fishingFreight.cargo, 2609, 2704} {
+		for _, item := range []int{0, fishingFreight.cargo, 1528, 2609, 2704} {
 			slot := -1
 			if item == 0 {
 				e.party = &party{slots: [partyMax]*entity{e}}
