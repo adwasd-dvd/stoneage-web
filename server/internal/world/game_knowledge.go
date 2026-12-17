@@ -135,3 +135,14 @@ func (w *World) travelReferenceFor(f *TravelFact) *travelReferenceNotes {
 	}
 	return notes
 }
+
+// travelKnowledgeFor only describes a shop line selected by the caller.
+// Keep personal receipts and forum claims tied to their original script step.
+func (w *World) travelKnowledgeFor(e *entity, line supplyLine, need, have int) (*TravelFact, *travelReferenceNotes, featherHistory) {
+	quote := line.travelQuote()
+	var history featherHistory
+	if quote != nil && need == 1 && have == 0 {
+		history = w.featherHistoryFor(e, line)
+	}
+	return quote, w.travelReferenceFor(quote), history
+}

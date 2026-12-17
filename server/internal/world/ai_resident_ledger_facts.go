@@ -54,7 +54,7 @@ type residentSupplyResumeFact struct {
 }
 
 func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable int) residentSupplyOption {
-	option := residentSupplyOption{residentLedgerSupplyFact: q.fact}
+	option := residentSupplyOption{residentLedgerSupplyFact: q.fact, Reference: q.reference}
 	if a := q.attempt; a != nil {
 		until := a.run.expires
 		if b.RetryAfter.Before(until) {
@@ -89,6 +89,7 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
+	reference *travelReferenceNotes
 	// Checkout must stay bound to the interrupted step even when the
 	// optional forum trial is disabled, cooling down or out of attempts.
 	originFloor  int
@@ -138,11 +139,6 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			q.fact.Failure = "supply_unavailable"
 			return q
 		}
-		// Snapshot the current offer by value so callback equality also
-		// checks the landing, seller location and single/group semantics.
-		if travel := lines[0].travelQuote(); travel != nil {
-			q.fact.TravelQuote = *travel
-		}
 	} else {
 		q.fact.Count = min(s.Need-have, w.poolItemCount(e, s.Item))
 	}
@@ -158,10 +154,13 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			q.originFloor = c.floor
 			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
 		}
-		// Keep the cross-script flight separate from same-step forum evidence.
-		// Include it in fact equality so withdrawal invalidates a pending reply.
-		if q.fact.TravelQuote.Source != "" && have == 0 && b.NeedCount == 1 {
-			q.fact.featherHistory = w.featherHistoryFor(e, remedy.supplyLine())
+		// Snapshot the current offer by value so callback equality also
+		// checks the landing, seller location and single/group semantics.
+		travel, notes, history := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
+		if travel != nil {
+			q.fact.TravelQuote = *travel
+			q.reference = notes
+			q.fact.featherHistory = history
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
@@ -283,7 +282,6 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 			safe := residentLedgerPlanSafe(ranking[0], state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 			q := w.ledgerSupplyQuote(e, &b, safe)
 			option := q.modelOption(&b, w.residentDiscretionaryGold(e))
-			option.Reference = w.travelReferenceFor(&option.TravelQuote)
 			facts.Supply = append(facts.Supply, option)
 			if q.fact.Option != "" {
 				quotes[q.fact.Option] = q

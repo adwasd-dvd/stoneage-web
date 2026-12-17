@@ -141,6 +141,15 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	})
 	checkHistory := func(detail string) {
 		t.Helper()
+		wantNotes := 0
+		if scenario == "forde" {
+			wantNotes = 1
+		}
+		for _, hint := range []string{travelBudgetNote, travelWindowNote} {
+			if strings.Count(detail, hint) != wantNotes {
+				t.Fatalf("wrong guide for %s: %s", scenario, detail)
+			}
+		}
 		for _, hint := range []string{"居民曾按现价购票并飞抵", "另有不同价格", "待复验"} {
 			if strings.Contains(detail, hint) != mixedHistory {
 				t.Fatalf("history mismatch %q: %s", hint, detail)

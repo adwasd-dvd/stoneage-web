@@ -592,11 +592,9 @@ func (w *World) afterGapFill(e *entity, after *gapFollowUp, state, reason string
 func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall, detail string) {
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
 	if e.aiActor == nil && len(order) == 1 && s.Need == 1 && s.Have == 0 {
-		if quote := order[0].travelQuote(); quote != nil {
-			facts := assistHelpFacts{TravelQuote: quote}
-			facts.featherHistory = w.featherHistoryFor(e, order[0])
-			gaps[0].remedy += facts.playerFeatherNote()
-		}
+		var facts assistHelpFacts
+		facts.TravelQuote, facts.Reference, facts.featherHistory = w.travelKnowledgeFor(e, order[0], s.Need, s.Have)
+		gaps[0].remedy += facts.playerFeatherNote()
 	}
 	task.gap = &s
 	task.gapView = gapView{gaps: []proto.AssistGap{gaps[0].view(w)}}

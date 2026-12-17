@@ -257,6 +257,11 @@ func (facts assistHelpFacts) playerFeatherNote() string {
 		return ""
 	}
 	var notes []string
+	if facts.Reference != nil {
+		for _, section := range facts.Reference.Sections {
+			notes = append(notes, strings.TrimSuffix(section.Text, "。"))
+		}
+	}
 	if facts.PriorFeatherFlight != "" {
 		notes = append(notes, "居民曾按现价购票并飞抵该地图")
 	}
