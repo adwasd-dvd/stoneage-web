@@ -671,7 +671,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// Pet exchanges likewise require live pet identities after a warp.
 		intent := p.resident.intent
 		selected := residentSelectedBid(intent)
-		if intent.Goal != "" && w.now().Before(intent.Until) && selected.fundedDispatch == nil && selected.Quest != petBlessingQuest {
+		if intent.Goal != "" && w.now().Before(intent.Until) && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
 		}
 		merit := p.resident.tradeMerit

@@ -385,7 +385,11 @@ func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *bat
 			return nil
 		}
 	}
-	slot := w.residentBabyForPractice(e)
+	// Only a supervised practice bid extends MM past ordinary trial age.
+	if r.practicePet != nil && r.practicePet == w.petAt(e, ft.pet) && w.residentFirstMarefia(e, r.practicePet) {
+		return nil
+	}
+	slot := w.residentTrainee(e, false)
 	if slot < 0 || slot == ft.pet {
 		return nil
 	}
@@ -394,6 +398,10 @@ func (w *World) residentBabyTrialCommand(e *entity, player *battle.Fighter) *bat
 }
 
 func (w *World) residentBabyForPractice(e *entity) int {
+	return w.residentTrainee(e, true)
+}
+
+func (w *World) residentTrainee(e *entity, supervised bool) int {
 	starter, investment := -1, -1
 	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
@@ -411,10 +419,14 @@ func (w *World) residentBabyForPractice(e *entity) int {
 			continue
 		}
 		target := w.residentPetPracticeTarget(e, pet)
+		first := w.residentFirstMarefia(e, pet)
+		if first && !supervised {
+			target = 6
+		}
 		if pet.Level >= target || slot == e.pets.Battle && !active && target == 6 {
 			continue
 		}
-		if active || doctorRecruit(e, pet) {
+		if active || doctorRecruit(e, pet) || supervised && first {
 			return slot
 		}
 		if target == 6 {
@@ -436,7 +448,35 @@ func (w *World) residentBabyForPractice(e *entity) int {
 	return starter
 }
 
+const firstMarefiaPracticeGoal = "带玛蕾菲雅练到 10 级，准备去萨姆吉尔村看风景"
+
+// A box can award the same enemy. Check the owner's quest and necklace,
+// not the pet template alone. Provenance isn't persisted.
+func (w *World) residentFirstMarefia(e *entity, pet *Pet) bool {
+	return pet != nil && pet.TempNo == transPetRebel && pet.EnemyID == 1479 && pet.LimitLevel == 10 &&
+		pet.Level >= 1 && pet.Level < 10 && pet.Owner == e.char.ID && e.eventDone(70) && w.hasItem(e, 19624) && !w.fixedResidentLeveling(e)
+}
+
+// A first-rebirth transport recall near the village gate would otherwise
+// walk a trainee straight back into town on every attempt to reach camp.
+func (w *World) firstMarefiaBeforeTransport(e *entity) bool {
+	if e.floor != fishingVillage && e.floor != fishingOutskirts {
+		return false
+	}
+	if e.floor == fishingVillage && e.eventNow(70) && w.shinzoLeg(e) == shinzoGrandma {
+		return true
+	}
+	if !e.eventDone(70) {
+		return false
+	}
+	slot := w.residentPetPracticeOffer(e)
+	return slot >= 0 && w.residentFirstMarefia(e, e.pets.Pets[slot]) && !w.residentWorkBlocked(e, residentBid{Goal: "pet"})
+}
+
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	if w.residentFirstMarefia(e, pet) {
+		return 10
+	}
 	if pet != nil && pet.Level == 15 && pet == w.petAt(e, e.pets.Battle) && w.katanTrainee(e, e.pets.Battle) {
 		return 16
 	}
@@ -634,6 +674,12 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 }
 
 func (w *World) stepResidentPetPractice(e *entity) bool {
+	return w.stepResidentPetPracticeFor(e, nil)
+}
+
+// A failed capture or a stale generic bid may fall back to ordinary
+// practice, but never authorize training a newly eligible spirit.
+func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	slot := w.residentPetPracticeOffer(e)
 	if slot < 0 {
 		return false
@@ -642,7 +688,17 @@ func (w *World) stepResidentPetPractice(e *entity) bool {
 	pet := e.pets.Pets[slot]
 	target := w.residentPetPracticeTarget(e, pet)
 	label := "村外带练" + pet.displayName()
-	if target > 6 {
+	if w.residentFirstMarefia(e, pet) {
+		if trainee != pet {
+			return false
+		}
+		if w.recoverResidentFieldPet(e) {
+			return true
+		}
+		label = firstMarefiaPracticeGoal
+	} else if trainee != nil {
+		return false
+	} else if target > 6 {
 		label = fmt.Sprintf("培养%s到 Lv.%d，准备去阿布继续练", pet.displayName(), target)
 	}
 	if e.aiActor.goal != label {

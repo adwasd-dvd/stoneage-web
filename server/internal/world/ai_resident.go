@@ -565,7 +565,8 @@ func (w *World) stepAIResident(e *entity) {
 	}
 	if w.aiActors.fixedLevelingCampaign && residentCampaignProfile(e) && e.char.Trans == 1 &&
 		e.char.Level >= 70 && e.char.Level < 100 && e.eventDone(4) && r.script == nil &&
-		!e.busy() && e.party == nil && !residentHasFreight(e) && w.residentCashShortfall(e) <= 0 {
+		!e.busy() && e.party == nil && !residentHasFreight(e) && w.residentCashShortfall(e) <= 0 &&
+		!w.firstMarefiaBeforeTransport(e) {
 		if !r.returning && w.game.Battle != nil && w.residentTrainingTransportReady(e) {
 			anchor := r.training.replacement
 			atStop := r.training.replacementFloor == e.floor
@@ -1331,6 +1332,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
+		if bid.trainee != nil {
+			return bid.Script == "" && w.stepResidentPetPracticeFor(e, bid.trainee)
+		}
 		if bid.Script == residentFusionScript.ID {
 			return w.startResidentFusion(e, bid.Reason)
 		}
