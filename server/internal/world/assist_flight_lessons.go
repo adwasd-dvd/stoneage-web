@@ -84,7 +84,7 @@ func (w *World) loadFlightLessons() {
 			continue
 		}
 		source := w.aiActors.scripts[s.Source]
-		if source == nil || source.ID != s.Source || source.Unavailable != "" || experienceSourceVersion(source) != s.SourceVersion {
+		if source == nil || source.ID != s.Source || source.Unavailable != "" || flightLessonVersion(source) != s.SourceVersion {
 			continue
 		}
 		line, ok := w.experienceScriptOrder(s)

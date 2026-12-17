@@ -1,6 +1,7 @@
 package world
 
 import (
+	"crypto/sha256"
 	"slices"
 	"strings"
 	"testing"
@@ -612,7 +613,7 @@ func addAlternativeFeatherRecords(w *World, lesson *experienceScript) func() {
 		w.aiActors.scripts[id] = &source
 		record := *lesson
 		record.spec.Source = id
-		record.spec.SourceVersion = experienceSourceVersion(&source)
+		record.spec.SourceVersion = flightLessonVersion(&source)
 		if id == "other-price" {
 			record.spec.Price++
 		} else {
@@ -626,6 +627,23 @@ func addAlternativeFeatherRecords(w *World, lesson *experienceScript) func() {
 		for _, record := range records {
 			delete(w.experienceScripts, record.spec.key())
 			delete(w.aiActors.scripts, record.spec.Source)
+		}
+	}
+}
+
+func TestExperienceSourceDigestCompatibility(t *testing.T) {
+	p := &activities.Script{ID: "route", Code: [][]string{{"end"}}}
+	const prefix = `{"ID":"route","StartFeather":0,"Floor":0,"StartItem":"","RequiredItems":null,"Entries":null,"Requires":{"wildLevel":[0,0]},"Code":[["end"]]`
+	pinned := sha256.Sum256([]byte(prefix + "}"))
+	for _, tc := range []struct {
+		lines  []int
+		suffix string
+	}{
+		{nil, `,"SourceLines":null}`}, {[]int{3}, `,"SourceLines":[3]}`},
+	} {
+		p.SourceLines = tc.lines
+		if experienceSourceVersion(p) != pinned || flightLessonVersion(p) != sha256.Sum256([]byte(prefix+tc.suffix)) {
+			t.Fatal("route or lesson digest format changed")
 		}
 	}
 }
