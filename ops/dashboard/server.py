@@ -1162,15 +1162,23 @@ def bbs_view(post, now):
     return view
 
 
+class BBSObject(dict):
+    # A plain dict loses the last assignment order in ID, id, ID.
+    # Keep nested objects usable as ordinary maps by the existing views.
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        self.pairs = pairs
+
+
 def bbs_post_fields(raw):
     # Go's encoding/json matches ResidentBBSPost tags case-insensitively.
     # Fold only the envelope fields used to identify and vet guides. Do not
-    # rewrite nested maps such as reader IDs. Mixed spellings are ambiguous:
+    # rewrite nested maps such as reader IDs. Repeated fields are ambiguous:
     # reserve the ID for conflict detection but never render the row.
     fields = {"line", "id", "seq", "board", "created", "experience", "training", "event", "succeeded", "failed"}
     post = {}
     ambiguous = False
-    for name, value in raw.items():
+    for name, value in raw.pairs:
         folded = name.casefold()
         if folded in fields:
             name = folded
@@ -1197,8 +1205,8 @@ def resident_forum(path, now=None):
         live_guides = {}
         for storage_key, raw in rows:
             try:
-                post = json.loads(raw)
-                if not isinstance(post, dict):
+                post = json.loads(raw, object_pairs_hook=BBSObject)
+                if not isinstance(post, BBSObject):
                     continue
                 post, ambiguous = bbs_post_fields(post)
                 board = post.get("board")

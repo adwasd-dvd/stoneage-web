@@ -922,13 +922,19 @@ class DashboardTest(unittest.TestCase):
                 ("chat:002", dict(board="chat", ID=2, Line=1, seq=2, created=90)),
                 ("train:003", dict(board="train", id=3, line=1, seq=3, created=90,
                                    authorName="hidden-author", Experience=guide["experience"])),
-                ("experience:004", dict(guide, id=4, seq=4, failed=2, FAILED=None))]
+                ("experience:004", dict(guide, id=4, seq=4, failed=2, FAILED=None)),
+                ("experience:005", dict(guide, id=5, seq=5))]
         with TemporaryDirectory() as directory:
             path = Path(directory) / "forum.db"
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
                 db.executemany("INSERT INTO kv VALUES (?, ?)",
                                [("bbs:post:1:" + k, json.dumps(v)) for k, v in rows])
+                # Preserve the last ID in wire order, even when the exact key repeats.
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:chat:005",
+                           '{"board":"chat","line":1,"ID":1,"id":3,"ID":5,"seq":5}'))
+                malformed = json.dumps(dict(guide, id=6, seq=6))[:-1] + ',"failed":"2","failed":0}'
+                db.execute("INSERT INTO kv VALUES (?, ?)", ("bbs:post:1:experience:006", malformed))
             forum = dashboard.resident_forum(path, now=100)
         self.assertNotIn("hidden-author", json.dumps(forum))
         self.assertEqual(forum["supplyRecords"], {"consumed": 2, "unchanged": 2})
