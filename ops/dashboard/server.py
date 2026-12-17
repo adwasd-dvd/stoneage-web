@@ -1121,16 +1121,16 @@ def bbs_experience_post(post, now):
 
 
 def bbs_view(post, now):
-    if post.get("board") == "experience":
-        return bbs_experience_post(post, now)
-    # A misfiled anonymous guide must never expose names or count as training.
-    if post.get("experience") is not None:
-        raise ValueError("experience payload on unrelated board")
     training, event = post.get("training"), post.get("event")
     # Supply requests must never fall through to training or stall rendering.
     if isinstance(event, dict) and event.get("kind") == "supplies":
         if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
             raise ValueError("malformed supply request")
+    if post.get("board") == "experience":
+        return bbs_experience_post(post, now)
+    # A misfiled anonymous guide must never expose names or count as training.
+    if post.get("experience") is not None:
+        raise ValueError("experience payload on unrelated board")
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
