@@ -22,6 +22,7 @@ func (c *bbsConditions) include(v bbsConditions) {
 		c.speed = 0
 	}
 }
+
 func (c *bbsConditions) observe(level, speed int) {
 	c.include(bbsConditions{low: level, high: level, speed: speed})
 }
@@ -93,4 +94,16 @@ func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *
 	}
 	q.forumPost = post.ID
 	q.fact.Forum = fmt.Sprintf("目的地同区、相近等级、同人数和节奏的基础经验参考（不含倍率）：原帖每分钟 %.1f。顺路实测在原帖一半到两倍之间 %d 人，低于一半 %d 人，高于两倍 %d 人。仅供参考，不代表个人收益或路线可达。", post.Training.BaseXPPerMinute, close, lower, higher)
+}
+
+// A battle can span two opposite speed changes. Endpoint samples alone
+// cannot detect that case. Also check the automatic end of the idle grace.
+func (w *World) stableBBSPace(start, now time.Time, speed int) int {
+	if speed <= 0 || start.IsZero() || w.residentIdleSpeed(now) != speed {
+		return 0
+	}
+	if p := w.residentPace; p != nil && (p.forumChanged.After(start) || speed > 1 && p.resumeAt.After(start)) {
+		return 0
+	}
+	return speed
 }

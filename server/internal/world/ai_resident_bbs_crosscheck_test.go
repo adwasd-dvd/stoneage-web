@@ -191,3 +191,31 @@ func TestResidentBBSPassingLimits(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSPassingMidBattleSpeed(t *testing.T) {
+	w, _, _ := setup(t)
+	var now *time.Time
+	w.Do(func() {
+		_, now = bbsResidents(t, w, 1, true)
+		w.EnableResidentPacing()
+		*now = now.Add(residentIdleDelay + time.Second)
+	})
+	w.ResidentStatus(2)
+	start := *now
+	w.Do(func() { *now = now.Add(time.Second) })
+	w.ResidentStatus(4)
+	w.Do(func() { *now = now.Add(time.Second) })
+	w.ResidentStatus(2)
+	w.Do(func() {
+		*now = now.Add(time.Second)
+		if w.stableBBSPace(start, *now, 2) != 0 || w.stableBBSPace(*now, *now, 2) != 2 {
+			t.Error("missed a mid-battle speed change")
+		}
+		w.residentPace.resumeAt = now.Add(time.Second)
+		start = *now
+		*now = now.Add(2 * time.Second)
+		if w.stableBBSPace(start, *now, 2) != 0 {
+			t.Error("grace period crossed")
+		}
+	})
+}
