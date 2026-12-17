@@ -3,6 +3,7 @@ package world
 import (
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -53,6 +54,17 @@ func TestCedarDeparture(t *testing.T) {
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			pet := petFromFighter(enemyFighter(w, w.game.Battle.Enemies[307], 125, battle.EnemySlot(0)), e.char.ID)
 			pet.Skills[0], pet.VariableAI, pet.HP = 626, 10000, w.petMaxHP(pet)
+			if at[3] == 3 {
+				// Start this long trip with room for the Goaya reward and two
+				// free slots for the eventual tiger capture.
+				for i := 1; i < len(e.pets.Pets); i++ {
+					if p := e.pets.Pets[i]; p != nil {
+						e.pets.Pool = append(e.pets.Pool, p)
+						e.pets.Pets[i] = nil
+					}
+				}
+				e.pets.Ride = -1
+			}
 			e.pets.Pets[0], e.pets.Battle = pet, 0
 			w.petsChanged(e)
 
@@ -432,7 +444,7 @@ func southKaruta(t *testing.T, w *World, e *entity, now *time.Time, load func() 
 	if b := residentSelectedBid(e.aiActor.resident.intent); b.Quest != karutaDepartureID {
 		t.Fatalf("herb exit %s %s", b.Quest, b.Reason)
 	}
-	drawn, landed := false, false
+	drawn, landed, janDrawn := false, false, false
 
 	for range 240 {
 		*now = now.Add(time.Second)
@@ -445,10 +457,18 @@ func southKaruta(t *testing.T, w *World, e *entity, now *time.Time, load func() 
 			if e.floor != 2009 || w.countItem(e, 13064) != 1 || len(rest) != 1 || rest[0].ID != 13066 || e.char.Gold != 62000 {
 				t.Fatal("draw reload")
 			}
+			checkJanPoolGuards(t, w, e)
 			drawn = true
 		}
+		if !janDrawn && e.floor == 2009 && w.countItem(e, 13066) == 1 {
+			reload()
+			if e.floor != 2009 || len(parsePool(e.char.Pool)) != 0 || w.countItem(e, 13064) != 1 || w.countItem(e, 13066) != 1 || e.char.Gold != 62000 {
+				t.Fatal("Jan draw reload")
+			}
+			janDrawn = true
+		}
 		if !landed && e.floor == 4000 {
-			if !drawn || w.hasItem(e, 13064) || e.char.Gold != 62000 {
+			if !drawn || !janDrawn || w.hasItem(e, 13064) || e.char.Gold != 62000 {
 				t.Fatal("flight")
 			}
 			landed = true
@@ -506,11 +526,44 @@ func southKaruta(t *testing.T, w *World, e *entity, now *time.Time, load func() 
 	if b.Quest != ranchID || !w.runResidentScoredAction(e, b) {
 		t.Fatalf("ranch handoff %s %s", b.Quest, b.Reason)
 	}
-	*now = now.Add(3 * time.Second)
-	w.advanceAssistTask(e, e.assistTask)
-	if e.floor != 4000 || w.hasItem(e, 13064) || e.char.Gold != 60000 {
-		t.Errorf("ranch flight %d", e.floor)
+	if w.countItem(e, 13066) != 1 || len(parsePool(e.char.Pool)) != 0 {
+		t.Fatal("missing Jan ticket")
 	}
+	runRanchPayroll(t, w, e, now, 20401, nil)
+	if t.Failed() {
+		return
+	}
+	for range 10 {
+		*now = now.Add(time.Second)
+		e.stepTokens = 2
+		w.maintainAIActorMount(e)
+		w.improveResidentBattlePet(e)
+		w.stepAIResident(e)
+		if e.assistTask != nil {
+			break
+		}
+	}
+	if e.assistTask == nil || e.assistTask.start.ID != janID || residentSelectedBid(e.aiActor.resident.intent).Quest != janID {
+		t.Fatalf("Jan handoff %d %s", e.floor, e.aiActor.goal)
+	}
+	*now = janAdvance(t, w, e, 0, 0)
+	janCheckTickets(t, w, e, 58450, 0)
+	if t.Failed() {
+		return
+	}
+	w.rnd = rand.New(rand.NewPCG(1283, 1))
+	if e.pets.freeCount() < 2 {
+		t.Fatal("insufficient room for Marlon")
+	}
+	runMarlonTrip(t, w, e, now, "jan", true)
+	if t.Failed() {
+		return
+	}
+	w.saveAIActor(e)
+	reload()
+	janCheckTickets(t, w, e, 58450, 0)
+	checkSouthCarry(t, w, e, before)
+
 }
 
 func checkKarutaGuards(t *testing.T, w *World, e *entity) {
@@ -578,5 +631,47 @@ func checkKarutaDoor(t *testing.T, w *World, e *entity) {
 	game.Warps[200][key] = gate
 	if w.stepKarutaDeparture(e) {
 		t.Fatal("accepted restricted entrance")
+	}
+}
+
+func checkJanPoolGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	wants := func() bool { return w.karutaDeparture(e, w.residentDecisionState(e)).draw.npc != nil }
+	if !wants() {
+		t.Fatal("no Jan pickup at the counter")
+	}
+	gold, pool, bag := e.char.Gold, e.char.Pool, *e.inv
+	e.char.Gold = w.residentProtectedGold(e) + 2000 + janFare - 1
+	if wants() {
+		t.Error("used protected money for onward fare")
+	}
+	e.char.Gold = gold
+	e.char.Pool = ""
+	if wants() {
+		t.Error("no Jan deposit")
+	}
+	e.char.Pool = pool
+	for _, id := range []int{13066, 13046, 2486, 2402} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+		if wants() {
+			t.Errorf("offered Jan pickup with %d", id)
+		}
+		*e.inv = bag
+	}
+	shop := w.janNPC(janShop)
+	delete(w.floors[3400], shop.id)
+	if wants() {
+		t.Error("missing return vendor")
+	}
+	w.floors[3400][shop.id] = shop
+	for i := w.freeBagSlots(e); i > 6; i-- {
+		w.addItem(e.inv, w.newItem(w.game.Items[1206]))
+	}
+	if wants() {
+		t.Error("no room for onward work")
+	}
+	*e.inv = bag
+	if !wants() || e.char.Pool != pool || e.char.Gold != gold {
+		t.Fatal("preview changed property")
 	}
 }

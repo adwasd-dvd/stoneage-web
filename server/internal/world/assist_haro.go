@@ -319,7 +319,13 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 	case phase == haroCollect && w.countItem(e, 2401) == 1:
 		t.haro = haroReturn
 	case phase == haroDeliver && e.eventDone(1) && !w.hasItem(e, 2401) && w.countItem(e, 2427) == before+1:
-		w.finishPlayerAssistTask(e, "done", "已交药并获得老爷爷的护身符")
+		msg := "已交药并获得老爷爷的护身符"
+		if !isResident(e) && !e.eventDone(6) && !e.eventDone(20) && !e.eventDone(21) && janFeather(e) < 0 && w.poolItemCount(e, activities.ContractItem{ID: 13066}) > 0 {
+			const tip = "若打算从哥亚山接牧场和强恩，取卡鲁票时可一并取出寄放的奇喀喀羽毛。训练手镯会阻止回记录点"
+			msg += "。" + tip
+			w.sysMsg(e, tip, colorYellow)
+		}
+		w.finishPlayerAssistTask(e, "done", msg)
 	default:
 		stop("草药委托未按预期推进，请检查对话和背包")
 	}

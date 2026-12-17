@@ -87,9 +87,13 @@ func (w *World) karutaDeparture(e *entity, state residentDecisionState) karutaTr
 	// Share the approach across the pet and mail jobs, as in residentQuestOpportunity.
 	minutes := 2 * float64(plan.Reward.Minutes)
 	// Before withdrawal, one deposited ticket will pay for the outbound flight.
+	var extra residentScriptRemedy
 	if e.floor == 4000 || (slot < 0 && stored == 1) || (slot >= 0 && stored == 0) {
 		offer, bonus := w.ranchFare(&probe, state)
 		value += bonus
+		if slot >= 0 && bonus > 0 {
+			extra = w.janPoolDraw(e)
+		}
 		if e.floor == 4000 {
 			if offer.shop == nil || bonus <= 0 {
 				return none
@@ -101,6 +105,10 @@ func (w *World) karutaDeparture(e *entity, state residentDecisionState) karutaTr
 	if slot >= 0 {
 		trip.value = value
 		trip.reason = "使用卡鲁单人票，前往哥亚山领宠送信"
+		if extra.npc != nil {
+			trip.draw = extra
+			trip.reason = "在寄放店顺取奇喀喀票，牧场领薪后可接强恩"
+		}
 		return trip
 	}
 	if w.freeBagSlots(e) < 3 {
@@ -210,4 +218,40 @@ func (w *World) karutaRouteOpen(e *entity, plan activities.Plan) bool {
 		}
 	}
 	return true
+}
+
+// The training bracelet blocks a return to the record point after
+// payroll. At the same counter take the outbound Jan ticket while we
+// still can, reserving both village fares and room for the ranch job.
+func (w *World) janPoolDraw(e *entity) residentScriptRemedy {
+	var none residentScriptRemedy
+	switch e.floor {
+	case 2009, 7407, 7119, 7203, 7305:
+	default:
+		return none
+	}
+	if janFeather(e) >= 0 || w.poolItemCount(e, activities.ContractItem{ID: 13066}) < 1 || !w.janFeatherValid(13066) ||
+		w.freeBagSlots(e) < 7 || w.residentDiscretionaryGold(e) < 2000+janFare ||
+		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: janID}) {
+		return none
+	}
+	probe := *e
+	probe.floor = 3400
+	if p, why := w.janProgress(&probe); p != janFlower || why != "" {
+		return none
+	}
+	shop := w.janNPC(janShop)
+	if shop == nil {
+		return none
+	}
+	goods := w.buyerShopGoods(&probe, shop)
+	if len(goods) == 0 || goods[0].def == nil || goods[0].def.ID != 13066 || goods[0].price != janFare || goods[0].fame > 0 {
+		return none
+	}
+	for _, n := range w.floors[e.floor] {
+		if n.npc != nil && !n.hidden() && n.npc.Function == "PoolItemShop" && residentCounter(n).reached(e.x, e.y) {
+			return residentScriptRemedy{kind: remedyWithdraw, npc: n, count: 1, shortfall: scriptShortfall{Kind: shortfallItem, Item: activities.ContractItem{ID: 13066, Name: w.game.Items[13066].Name}, Need: 1}}
+		}
+	}
+	return none
 }

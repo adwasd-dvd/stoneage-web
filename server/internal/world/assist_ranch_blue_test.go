@@ -199,87 +199,9 @@ func TestRanchBlueTrip(t *testing.T) {
 						return
 					}
 				}
-				task := e.assistTask
-				if ai {
-					if k := w.currentQuestKnowledge(e); k == nil || k.Quest != ranchTitle || k.Phase == "unconfirmed" {
-						t.Errorf("resident ranch guide: %+v", k)
-						return
-					}
-				}
-				var floors []int
-				confirmed, turns := 0, 0
-				gold := -1
-				for i := 0; i < 5500 && task.state == "running"; i++ {
-					now = now.Add(500 * time.Millisecond)
-					e.stepTokens = 2
-					if len(floors) == 0 || floors[len(floors)-1] != e.floor {
-						floors = append(floors, e.floor)
-					}
-					if ft := e.fight; ft != nil {
-						turns++
-						if ai {
-							w.aiBattleCommands(e)
-							if w.ranchEnemy(e) >= 0 && ft.petCmd != nil && ft.petCmd.Kind == battle.Attack && (ft.petCmd.Skill == nil || ft.petCmd.Skill.Func != "PETSKILL_ShowMercy") {
-								t.Error("pet attack could retarget the ranch catch")
-								return
-							}
-						} else {
-							ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
-							ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
-							if name, temp := task.assistCaptureTarget(ft); temp == 558 {
-								for _, f := range ft.b.F {
-									if !ranchTarget(f) || f.Name != name {
-										continue
-									}
-									if f.HP > 1 {
-										ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
-										ft.petCmd = &battle.Command{Kind: battle.Attack, Target: f.Slot, Skill: mercy}
-									} else {
-										ft.cmd = &battle.Command{Kind: battle.Capture, Target: f.Slot}
-									}
-									break
-								}
-							}
-						}
-						w.resolveTurn(ft.room)
-						continue
-					}
-					if win := e.window; win != nil && !ai {
-						button := BtnOK
-						if win.buttons&BtnYes != 0 {
-							if win.exchange == nil || win.exchange.ranch != task.ranch || !strings.Contains(win.text, "第") || !strings.Contains(win.text, "克克洛斯") {
-								t.Errorf("unsafe prompt %s", win.text)
-								return
-							}
-							confirmed++
-							button = BtnYes
-						}
-						w.answerNpcWindow(e.id, win.npc, win.seq, button, "")
-						continue
-					}
-					if task.ranch.certified && gold < 0 {
-						if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "settle" {
-							t.Errorf("settle: %+v", k)
-							return
-						}
-						gold = e.char.Gold
-					}
-					w.advanceAssistTask(e, task)
-				}
-				t.Log(floors, turns, confirmed)
-
-				want := []int{201, 200, 20901, 20903, 20901, 200, 201}
-				if floor != 201 {
-					want = append([]int{4000, 200}, want...)
-					if floor == 20401 {
-						want = append([]int{20401}, want...)
-					}
-					if w.hasItem(e, 13044) || w.hasItem(e, 13064) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
-						t.Error("wrong ticket or lost earlier reward")
-					}
-				}
-				if !slices.Equal(floors, want) || turns == 0 || task.state != "done" || confirmed != boolInt(!ai) || gold < 0 || e.char.Gold != gold+450 || w.hasItem(e, 2589) || !w.hasItem(e, 2596) || !w.hasItem(e, 2593) {
-					t.Errorf("at %d %d,%d task %v bag %v gold %d->%d", e.floor, e.x, e.y, task.result(), residentScriptItemCounts(e), gold, e.char.Gold)
+				runRanchPayroll(t, w, e, &now, floor, mercy)
+				if t.Failed() {
+					return
 				}
 				paid = e.char.Gold
 				if jan && !t.Failed() {
@@ -674,5 +596,96 @@ func TestRanchBlueWornRing(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Error("world panic")
+	}
+}
+
+func runRanchPayroll(t *testing.T, w *World, e *entity, clock *time.Time, floor int, mercy *data.Skill) {
+	t.Helper()
+	ai := isResident(e)
+	task := e.assistTask
+	if ai {
+		if k := w.currentQuestKnowledge(e); k == nil || k.Quest != ranchTitle || k.Phase == "unconfirmed" {
+			t.Errorf("resident ranch guide: %+v", k)
+			return
+		}
+	}
+	var floors []int
+	confirmed, turns := 0, 0
+	gold := -1
+	for i := 0; i < 5500 && task.state == "running"; i++ {
+		*clock = clock.Add(500 * time.Millisecond)
+		e.stepTokens = 2
+		if len(floors) == 0 || floors[len(floors)-1] != e.floor {
+			floors = append(floors, e.floor)
+		}
+		if ft := e.fight; ft != nil {
+			turns++
+			if ai {
+				w.aiBattleCommands(e)
+				if w.ranchEnemy(e) >= 0 && ft.petCmd != nil && ft.petCmd.Kind == battle.Attack && (ft.petCmd.Skill == nil || ft.petCmd.Skill.Func != "PETSKILL_ShowMercy") {
+					t.Error("pet attack could retarget the ranch catch")
+					return
+				}
+			} else {
+				ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+				ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+				if name, temp := task.assistCaptureTarget(ft); temp == 558 {
+					for _, f := range ft.b.F {
+						if !ranchTarget(f) || f.Name != name {
+							continue
+						}
+						if f.HP > 1 {
+							ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
+							ft.petCmd = &battle.Command{Kind: battle.Attack, Target: f.Slot, Skill: mercy}
+						} else {
+							ft.cmd = &battle.Command{Kind: battle.Capture, Target: f.Slot}
+						}
+						break
+					}
+				}
+			}
+			w.resolveTurn(ft.room)
+			continue
+		}
+		if win := e.window; win != nil && !ai {
+			button := BtnOK
+			if win.buttons&BtnYes != 0 {
+				if win.exchange == nil || win.exchange.ranch != task.ranch || !strings.Contains(win.text, "第") || !strings.Contains(win.text, "克克洛斯") {
+					t.Errorf("unsafe prompt %s", win.text)
+					return
+				}
+				confirmed++
+				button = BtnYes
+			}
+			w.answerNpcWindow(e.id, win.npc, win.seq, button, "")
+			continue
+		}
+		if task.ranch.certified && gold < 0 {
+			if k := w.assistHelpPlan(e, task).QuestKnowledge; k == nil || k.Phase != "settle" {
+				t.Errorf("settle: %+v", k)
+				return
+			}
+			gold = e.char.Gold
+		}
+		w.advanceAssistTask(e, task)
+	}
+	t.Log(floors, turns, confirmed)
+
+	want := []int{201, 200, 20901, 20903, 20901, 200, 201}
+	if floor != 201 {
+		want = append([]int{4000, 200}, want...)
+		if floor == 20401 {
+			want = append([]int{20401}, want...)
+		}
+		if w.hasItem(e, 13044) || w.hasItem(e, 13064) || !w.hasItem(e, 1206) || !w.hasItem(e, 2414) || !w.hasItem(e, 2427) {
+			t.Error("wrong ticket or lost earlier reward")
+		}
+	}
+	if !slices.Equal(floors, want) || turns == 0 || task.state != "done" || confirmed != boolInt(!ai) || gold < 0 || e.char.Gold != gold+450 || w.hasItem(e, 2589) || !w.hasItem(e, 2596) || !w.hasItem(e, 2593) {
+		t.Errorf("at %d %d,%d task %v bag %v gold %d->%d", e.floor, e.x, e.y, task.result(), residentScriptItemCounts(e), gold, e.char.Gold)
+	}
+
+	if _, blocked := w.checkReturnHome(e); blocked != returnHomeProtectedItem {
+		t.Errorf("ranch bracelet did not block recall: %s", blocked)
 	}
 }
