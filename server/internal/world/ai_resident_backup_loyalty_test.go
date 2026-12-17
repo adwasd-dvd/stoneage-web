@@ -2,10 +2,14 @@ package world
 
 import (
 	"fmt"
+	"log/slog"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/data"
+	"sa/server/internal/store"
 )
 
 func TestResidentAbuKeepsOneUsableBackupWhileLoyaltyRecovers(t *testing.T) {
@@ -243,5 +247,43 @@ func checkAbuBackupCare(t *testing.T, withFood bool) {
 				t.Fatal("panic during backup care")
 			}
 		})
+	}
+}
+
+func TestResidentAbuBackupLoyaltyReload(t *testing.T) {
+	game := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "backup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cases := []struct{ charm, loyalty int }{{17, 20}, {37, 44}, {38, 45}}
+	for pass := 0; pass < 2; pass++ {
+		w := New(game, db, slog.Default(), 1)
+		defer close(w.saves)
+		if err := w.LoadAIActors(t.Context(), 1, len(cases)); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		for i, tc := range cases {
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+i], 10006, 25+i, 50)
+			if pass == 0 {
+				e.char.Level, e.char.Charm, e.char.HP = 55, tc.charm, -1
+				e.inv = &inventory{}
+				e.pets = &petBag{Battle: 0, Ride: -1}
+				e.pets.Pets[0] = petFromFighter(enemyFighter(w, game.Battle.Enemies[275], 28, battle.EnemySlot(0)), e.char.ID)
+				w.saveAIActor(e)
+			}
+			p := e.pets.Pets[0]
+			if p == nil || e.pets.freeCount() != PetSlots-1 || e.pets.Battle != 0 || p.Owner != e.char.ID || p.Level != 28 || w.petLoyalty(e, p) != tc.loyalty {
+				t.Fatalf("pass %d loyalty %d: unexpected roster or loyalty", pass, tc.loyalty)
+			}
+			if need, can := w.residentNeedsReplacementPet(e), w.residentCanRecruitBackup(e); need != (tc.loyalty < 45) || can {
+				t.Errorf("pass %d loyalty %d: needs replacement=%t, can recruit=%t", pass, tc.loyalty, need, can)
+			}
+		}
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
 	}
 }
