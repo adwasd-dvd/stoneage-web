@@ -60,14 +60,16 @@ func (w *World) loadFlightLessons() {
 	defer cancel()
 	raw, err := w.db.GetKV(ctx, key)
 	if err != nil {
-		w.log.Warn("读取居民飞行经验失败", "error", err)
+		w.experienceScriptsEnabled = false
+		w.log.Warn("读取居民飞行经验失败，停用本次经验学习", "error", err)
 		return
 	}
 	if raw == "" {
 		return
 	}
 	if err := w.db.PutKV(ctx, key, ""); err != nil {
-		w.log.Warn("无法清除上次补给经验，本次不恢复", "error", err)
+		w.experienceScriptsEnabled = false
+		w.log.Warn("无法清除上次补给经验，停用本次经验学习", "error", err)
 		return
 	}
 	var records map[string]flightLessonRecord

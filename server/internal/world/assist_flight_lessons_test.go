@@ -1,9 +1,11 @@
 package world
 
 import (
+	"context"
 	"encoding/json"
 	"sa/server/internal/activities"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +39,14 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 	defer close(fresh.saves)
 	fresh.now = func() time.Time { return verified.Add(time.Hour) }
 	fresh.aiActors = &aiActorRoster{line: 1, workLedger: residentLedgerOn, scripts: map[string]*activities.Script{source.ID: source}}
+	for _, failRead := range []bool{true, false} {
+		fresh.db = failedLessonStore{db, failRead}
+		fresh.EnableExperienceScripts()
+		if fresh.experienceLearningEnabled() || len(fresh.experienceScripts) != 0 {
+			t.Fatal("learning enabled before successful snapshot consumption")
+		}
+	}
+	fresh.db = db
 	fresh.EnableExperienceScripts()
 	restored := fresh.experienceScriptByID(spec.version())
 	if restored == nil || !fresh.experienceScriptUsable(restored) || !restored.verified.Equal(verified) || fresh.experienceUsage != (experienceScriptUsage{}) || len(restored.program.Code) != 1 || restored.program.Code[0][0] != "village_supply" {
@@ -131,4 +141,19 @@ func TestExperienceFlightLessonReload(t *testing.T) {
 		}
 		check(label, string(body))
 	}
+}
+
+type failedLessonStore struct {
+	store.Store
+	failRead bool
+}
+
+func (s failedLessonStore) GetKV(ctx context.Context, key string) (string, error) {
+	if s.failRead {
+		return "", context.DeadlineExceeded
+	}
+	return s.Store.GetKV(ctx, key)
+}
+func (s failedLessonStore) PutKV(context.Context, string, string) error {
+	return context.DeadlineExceeded
 }
