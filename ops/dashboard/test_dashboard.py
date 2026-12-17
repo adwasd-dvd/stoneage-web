@@ -662,6 +662,27 @@ class DashboardTest(unittest.TestCase):
                     self.assertIn(marker, " ".join([view["title"], *view["facts"]]))
                     self.assertEqual(view["supplyRecords"], valid["supplyRecords"])
 
+    def test_resident_forum_experience_does_not_stringify_nested_fields(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0)
+        exp = dict(key=key, reliable=True, itemName=["private-item"],
+                   floorName={"author": "private-name"}, shopFloorName=["private-shop"])
+        post = dict(board="experience", created=100, succeeded=2, experience=exp)
+        view = dashboard.bbs_view(post, 101)
+        self.assertNotIn("private-", json.dumps(view))
+        self.assertIn("指定道具", view["title"])
+        self.assertIn("未知地图", view["facts"][1])
+        self.assertIn("对应地图", view["facts"][2])
+        self.assertFalse(view["stale"])
+        for program in (None, "  ", True, ["private-id"], {"reader": "private-reader"}):
+            with self.subTest(program=program):
+                key["program"] = program
+                invalid = dashboard.bbs_view(post, 101)
+                self.assertNotIn("private-", json.dumps(invalid))
+                self.assertIn("脚本 未知", invalid["facts"][0])
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                self.assertEqual(invalid["supplyRecords"], view["supplyRecords"])
+
     def test_resident_forum_experience_is_anonymous_and_versioned(self):
         now = 1_800_000_000
         post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",

@@ -1065,12 +1065,17 @@ def bbs_experience_post(post, now):
         return value if type(value) is int and minimum <= value < 1 << 63 else None
 
     step, count, band = condition("step", 1), condition("count", 1), condition("levelBand", 0)
+    # Never stringify nested fields from an anonymous post.
+    def guide_text(value):
+        return value if isinstance(value, str) and value.strip() else None
+
+    program = guide_text(key.get("program"))
     version = key.get("version")
     stale = (not created or now - created >= BBS_FRESH or
              type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
-    elif None in (step, count, band):
+    elif None in (program, step, count, band):
         stale = True
         status = "攻略适用条件不完整，暂不采信"
     elif unchanged >= 2:
@@ -1089,9 +1094,9 @@ def bbs_experience_post(post, now):
     levels = f"{5 * band + 1}–{5 * band + 5}" if band is not None else "未知"
     low, high = exp.get("minCost"), exp.get("maxCost")
     facts = [
-        f"脚本 {key.get('program') or '未知'} {step_text} · 版本 {revision}",
-        f"{exp.get('floorName') or '未知地图'} · 样本等级 {levels}",
-        f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
+        f"脚本 {program or '未知'} {step_text} · 版本 {revision}",
+        f"{guide_text(exp.get('floorName')) or '未知地图'} · 样本等级 {levels}",
+        f"在 {guide_text(exp.get('shopFloorName')) or '对应地图'} 的原生商店补给后，用于原任务",
     ]
     # Version 1 records a single purchase within residentSupplyExperienceBudget.
     if type(low) is int and type(high) is int and 0 <= low <= high <= 10_000:
@@ -1100,7 +1105,7 @@ def bbs_experience_post(post, now):
             facts.append("历史成交价不一，购买前请核对柜台报价")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
-        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{count or '未知'}",
+        "author": "匿名居民", "title": f"缺少 {guide_text(exp.get('itemName')) or '指定道具'} ×{count or '未知'}",
         "facts": facts,
         "stale": stale, "event": False, "experienceStatus": status, "adopted": 0,
         "results": {"good": 0, "poor": 0, "fail": 0},
