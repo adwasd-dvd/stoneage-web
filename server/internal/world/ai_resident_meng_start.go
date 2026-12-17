@@ -39,12 +39,10 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 	eden := false
 	switch origin.floor {
 	case 2006:
-		door = fishingCircuit.leaveHome[0]
-		wp, ok := w.game.WarpAt(origin.floor, door.x, door.y)
-		if !ok || !w.waypointExit(&origin, wp, door) || w.warpClosedReason(wp) != "" || (!door.reached(origin.x, origin.y) && len(w.searchAIResidentPath(&origin, origin.x, origin.y, door, 32)) == 0) {
+		door = w.northRecordExit(&origin)
+		if door.exitFloor == 0 {
 			return none
 		}
-		origin.floor, origin.x, origin.y = wp.ToFloor, wp.ToX, wp.ToY
 	case 2000, 2009:
 	case 7407, 7119, 7203, 7305:
 		eden = true
@@ -177,4 +175,15 @@ func (w *World) previewNorthTickets(e *entity, bag *inventory, eden bool, ticket
 		}
 	}
 	return need, target, missing, true
+}
+
+// Check the path to the counter using a copy of the fishing village arrival.
+func (w *World) northRecordExit(origin *entity) aiWaypoint {
+	door := fishingCircuit.leaveHome[0]
+	wp, ok := w.game.WarpAt(origin.floor, door.x, door.y)
+	if !ok || !w.waypointExit(origin, wp, door) || w.warpClosedReason(wp) != "" || (!door.reached(origin.x, origin.y) && len(w.searchAIResidentPath(origin, origin.x, origin.y, door, 32)) == 0) {
+		return aiWaypoint{}
+	}
+	origin.floor, origin.x, origin.y = wp.ToFloor, wp.ToX, wp.ToY
+	return door
 }

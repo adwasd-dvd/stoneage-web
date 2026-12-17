@@ -1018,6 +1018,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		if bid.Quest == marjuApproachID {
 			return w.stepMarjuDeparture(e)
 		}
+		if bid.Quest == sadonDeparture {
+			return w.stepSadonDeparture(e)
+		}
 		if bid.Quest == mengDeparture {
 			return w.stepMengDeparture(e)
 		}
