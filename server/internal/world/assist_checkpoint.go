@@ -573,6 +573,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 				return
 			}
 		}
+		if isSOTPurchase(cp.Assist.Command.ID) {
+			_, next := sotProgress(e)
+			if w.sotReturnGroup(e, sotShop(next, e.floor)) {
+				clear()
+				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "已有同村集体羽毛，仍需补购请重新确认"})
+				return
+			}
+		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	}
 	if task == nil {

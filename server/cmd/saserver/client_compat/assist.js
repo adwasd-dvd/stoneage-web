@@ -1978,7 +1978,7 @@ export class FieldAssist {
       : purchase
       ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
       : supplyOrder
-        ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
+        ? `${chosen.id.startsWith("quest:sot-") && chosen.progress ? chosen.progress + "\n" : ""}这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
         ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "quest:hero-water-stone"

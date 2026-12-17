@@ -115,13 +115,14 @@ func TestSOTDTenth(t *testing.T) {
 					buy := proto.AssistTaskControl{ID: sotMarinaPurchase, ConfirmGold: true, GoldLimit: 2000}
 					if mode == "skip" {
 						e.char.Gold = 1999
-						if a := w.sotEntry(e); !strings.Contains(a.Reason, "玛丽娜丝") || strings.Contains(a.Reason, "萨村") || w.sotReturnEntry(e).ID != "" {
+						if a := w.sotEntry(e); !strings.Contains(a.Progress, "已有玛丽娜丝集体羽毛") || strings.Contains(a.Reason, "补购") || strings.Contains(a.Reason, "萨村") || w.sotReturnEntry(e).ID != "" {
 							t.Errorf("unaffordable %+v", a)
 							return
 						}
 						reject(buy)
 					} else {
-						if !strings.Contains(w.sotEntry(e).Reason, "补购") || !run(buy) || countItem(e, 13062) != 1 || e.char.Gold != 3000 || e.x != 67 || e.y != 63 {
+						entry := w.sotEntry(e)
+						if strings.Contains(entry.Reason, "补购") != (mode == "group") || strings.Contains(entry.Progress, "已有玛丽娜丝集体羽毛") != (mode == "flight") || !run(buy) || countItem(e, 13062) != 1 || e.char.Gold != 3000 || e.x != 67 || e.y != 63 {
 							t.Errorf("buy %+v", w.sotEntry(e))
 							return
 						}
