@@ -812,7 +812,7 @@ func TestResidentTigerHunt(t *testing.T) {
 }
 
 // The three Namida training routes share this approach. Trace the resident
-// path from the cave landing through the last walk before herb collection.
+// path from the cave landing to the warp via the herb exchange.
 // A hunt offered at the tiger anchor need not be reachable during training.
 func TestResidentTigerNamidaApproach(t *testing.T) {
 	routes, err := activities.NativeRoutes()
@@ -859,6 +859,25 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 			landed := false
 			offers, tigers, stops := 0, 0, 0
 			walks, tiles, nearest := 0, 0, 10000
+			probe := func() {
+				if stay := w.residentCaptureStopDuration(e, anchor); stay != 0 {
+					t.Errorf("unexpected tiger stop at %d,%d: %v", e.x, e.y, stay)
+					return
+				}
+				// Probe each tile independently of the 12-second cache.
+				e.aiActor.resident.mountHunt = residentMountHunt{}
+				if at, name := w.residentWildMountOffer(e); name != "" {
+					offers++
+					if e.aiActor.resident.mountHunt.temp == spot.temp {
+						tigers++
+						if w.residentCaptureStopDuration(e, at) > 0 {
+							stops++
+						}
+					}
+				}
+				nearest = min(nearest, max(abs(e.x-anchor.x), abs(e.y-anchor.y)))
+			}
+			approach, shore, exit := 0, 0, 0
 			for _, step := range route.Steps {
 				if step.Action == activities.RouteWarp && step.To == spot.floor {
 					warp, ok := game.WarpAt(step.Floor, step.At[0], step.At[1])
@@ -868,9 +887,10 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 					}
 					e.x, e.y = warp.ToX, warp.ToY
 					landed = true
+					probe()
 					continue
 				}
-				if step.Floor != spot.floor || step.Action != activities.RouteWalk {
+				if step.Floor != spot.floor {
 					continue
 				}
 				if !landed {
@@ -878,40 +898,63 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 					return
 				}
 				goal := nativeRouteWaypoint(step)
-				path := w.aiResidentPath(e, goal)
-				for _, dir := range path {
-					if stay := w.residentCaptureStopDuration(e, anchor); stay != 0 {
-						t.Errorf("unexpected tiger stop at %d,%d: %v", e.x, e.y, stay)
+				var fisher *entity
+				switch step.Action {
+				case activities.RouteWalk:
+					walks++
+				case activities.RouteCollect:
+					approach = tiles
+					fisher = w.routeHerbFisher(step)
+					if fisher == nil || !w.needsRouteHerb(e, step) {
+						t.Error("missing herb exchange")
 						return
 					}
-					// Probe each tile independently of the 12-second cache.
-					e.aiActor.resident.mountHunt = residentMountHunt{}
-					if at, name := w.residentWildMountOffer(e); name != "" {
-						offers++
-						if e.aiActor.resident.mountHunt.temp == spot.temp {
-							tigers++
-							if w.residentCaptureStopDuration(e, at) > 0 {
-								stops++
-							}
-						}
+					goal.radius = 1
+				case activities.RouteWarp:
+					warp, ok := game.WarpAt(step.Floor, goal.x, goal.y)
+					if !ok || step.To != 817 || warp.ToFloor != step.To || w.countItem(e, waterBreathHerb) != 1 {
+						t.Error("missing supplied underwater entrance")
+						return
 					}
-					nearest = min(nearest, max(abs(e.x-anchor.x), abs(e.y-anchor.y)))
+				default:
+					t.Errorf("unexpected step %v", step.Action)
+					return
+				}
+				for _, dir := range w.aiResidentPath(e, goal) {
 					e.x += MOVE[dir][0]
 					e.y += MOVE[dir][1]
 					tiles++
+					// Stepping on the warp immediately leaves the tiger map.
+					if step.Action == activities.RouteWarp && goal.reached(e.x, e.y) {
+						break
+					}
+					probe()
+					if fisher != nil && residentCounter(fisher).reached(e.x, e.y) {
+						break
+					}
 				}
-				if !goal.reached(e.x, e.y) {
+				if fisher != nil {
+					if !residentCounter(fisher).reached(e.x, e.y) || !w.collectResidentRouteHerb(e, route.Title, step) || w.countItem(e, waterBreathHerb) != 1 {
+						t.Errorf("no herb at %d,%d", e.x, e.y)
+						return
+					}
+					shore = tiles - approach
+					probe() // Re-evaluate the same position with the herb.
+				} else if !goal.reached(e.x, e.y) {
 					t.Errorf("unreachable waypoint %v", step.At)
 					return
 				}
-				walks++
+				if step.Action == activities.RouteWarp {
+					exit = tiles - approach - shore
+					break
+				}
 			}
 			t.Logf("dynamic=%d tiger=%d stops=%d", offers, tigers, stops)
-			t.Logf("walks=%d moves=%d nearest=%d", walks, tiles, nearest)
+			t.Logf("walks=%d approach=%d shore=%d exit=%d nearest=%d", walks, approach, shore, exit, nearest)
 			if tigers != 0 || stops != 0 {
 				t.Error("unexpected dynamic tiger along Namida approach")
 			}
-			if walks != 29 || tiles == 0 || w.residentCaptureStopDuration(e, anchor) != 0 {
+			if walks != 29 || approach == 0 || shore == 0 || exit == 0 {
 				t.Error("incomplete or diverted Namida approach")
 			}
 			return
