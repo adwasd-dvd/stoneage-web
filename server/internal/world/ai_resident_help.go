@@ -19,14 +19,13 @@ func (w *World) residentAidOffer(e *entity) (peer *entity, peerMax, slot, points
 	if e.char.HP >= 0 && e.char.HP*10 < hp*7 {
 		return nil, 0, -1, 0
 	}
-	slot, stock := -1, 0
+	var recovery [data.ItemSlots]int
+	stock := 0
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		item := e.inv[i]
-		if residentMeat(w.itemDef(item)) {
+		if d := w.itemDef(item); residentMeat(d) {
 			stock += item.count()
-			if slot < 0 {
-				slot = i
-			}
+			recovery[i] = argNum(d.Argument, "体", 1)
 		}
 	}
 	if stock < 2 {
@@ -53,8 +52,22 @@ func (w *World) residentAidOffer(e *entity) (peer *entity, peerMax, slot, points
 	if peer == nil {
 		return nil, 0, -1, 0
 	}
-	def := w.itemDef(e.inv[slot])
-	expected := min(peerMax-peer.char.HP, argNum(def.Argument, "体", 1))
+	// Choose after locating the patient. Prefer useful healing, then
+	// the smallest ration that covers the deficit. Keep slot order on ties.
+	missing, expected := peerMax-peer.char.HP, 0
+	slot = -1
+	for i, amount := range recovery {
+		if amount <= 0 {
+			continue
+		}
+		useful := min(missing, amount)
+		if slot < 0 || useful > expected || useful == expected && amount < recovery[slot] {
+			slot, expected = i, useful
+		}
+	}
+	if slot < 0 {
+		return nil, 0, -1, 0
+	}
 	return peer, peerMax, slot, residentAidPoints(expected, peerMax)
 }
 
