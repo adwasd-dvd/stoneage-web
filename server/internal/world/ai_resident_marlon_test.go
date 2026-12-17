@@ -99,6 +99,9 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 				t.Error("no ticket")
 			}
 			w.addItem(e.inv, w.newItem(g.Items[13046]))
+			if k := w.questKnowledgeFor(e, marlonFlightID); k == nil || k.Phase == "unconfirmed" || !strings.Contains(k.Next, "宠物空位") {
+				t.Errorf("departure %+v", k)
+			}
 		} else if !w.marlonReady(e) {
 			t.Errorf("not ready: atk=%d loy=%d slots=%d free=%d hp=%d", w.stats(e).Atk, w.petLoyalty(e, e.pets.Pets[0]), e.pets.freeCount(), w.freeBagSlots(e), e.char.HP)
 			return

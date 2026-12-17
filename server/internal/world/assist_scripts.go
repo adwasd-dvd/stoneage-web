@@ -117,6 +117,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			if plan.ID == foobaPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentFoobaScript.Purpose
+				if !w.nativeActivityComplete(e, plan) {
+					entry.Purpose = w.foobaProgress(e) + "。" + entry.Purpose
+				}
 			}
 			if plan.ID == foobaFatherPlan {
 				entry.Folder = "版本任务 › 1.82"

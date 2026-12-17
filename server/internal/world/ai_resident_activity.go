@@ -29,7 +29,7 @@ var residentFoobaFatherScript = activities.Script{
 
 var residentFoobaScript = activities.Script{
 	ID: "native-fooba-antidote", Title: "多多村 · 逃走的呼拔拔", Category: "任务",
-	Purpose: "从加加村备两张乌鲁力羽毛，或从乌鲁力、多多备一张。留十一格背包。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
+	Purpose: "从加加村备两张乌鲁力羽毛，或从乌鲁力、多多备一张。从零开始留十一格，已有竖琴或骨头可少留。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
 	Code:    [][]string{{"activity", foobaPlan}},
 }
 
@@ -549,6 +549,22 @@ func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, s
 	return step
 }
 
+func (w *World) foobaSpace(e *entity) int {
+	need := 10 - w.countItem(e, 2446)
+	if !w.hasItem(e, 2447) {
+		need++
+	}
+	return max(0, need)
+}
+
+func (w *World) foobaProgress(e *entity) string {
+	bones := w.countItem(e, 2446)
+	if bones >= 10 {
+		return fmt.Sprintf("已有 %d 根，药剂师会收走全部同种骨头，想留的请先寄存", bones)
+	}
+	return fmt.Sprintf("已有 %d 根，还需 %d 根，竖琴和剩余骨头需留 %d 格", bones, 10-bones, w.foobaSpace(e))
+}
+
 func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, allowSubplan bool) (activities.Step, bool) {
 	state := activities.State{
 		TimeSection: lsSection(w.saHour()),
@@ -649,12 +665,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			}
 			// The pharmacist accepts ten or more and takes all copies.
 			if step.Blocked == "" && step.Phase != "submit" {
-				need := 10 - w.countItem(e, 2446)
-				if !w.hasItem(e, 2447) {
-					need++
-				}
-				if w.freeBagSlots(e) < need {
-					step.Blocked = fmt.Sprintf("请为竖琴和剩余骨头留出 %d 格道具栏", need)
+				need := w.foobaSpace(e)
+				if free := w.freeBagSlots(e); free < need {
+					step.Blocked = fmt.Sprintf("%s，背包还差 %d 格", w.foobaProgress(e), need-free)
 					step.BagNeed = need
 				}
 			}

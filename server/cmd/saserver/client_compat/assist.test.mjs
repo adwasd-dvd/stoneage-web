@@ -4365,6 +4365,7 @@ test("Fooba keeps the father's reward separate from making the antidote", t => {
   const father = { id: "quest:fooba-father", category: "任务", native: true, title: "送药给小孩的父亲", materialIDs: [2449] };
   assert.match(relatedScriptChoices("quest:cedar-bracelet", [medicine])[0].label, /两张乌鲁力/);
   assert.equal(relatedScriptChoices(medicine.id, [father])[0].target, father.id);
+  assert.match(relatedScriptChoices(father.id, [medicine])[0].label, /已有麻痹解药.*只收一份/);
   assert.ok(taskChoices([medicine, father]).some(g => g.target === father.id));
   const { assist } = harness();
   const sent = [];
