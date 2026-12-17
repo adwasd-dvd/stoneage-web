@@ -146,7 +146,7 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 				if r.activityGrace {
 					grace = true
 				}
-				if gap == time.Second && !resumed && e.floor == 32006 && r.cavePets != nil {
+				if gap == time.Second && !resumed && ((!buy && e.floor == 32006) || (buy && e.floor == 30301)) && r.cavePets != nil {
 					t.Log("before pause", e.pets.Battle, e.pets.Ride, e.pets.Pets[0] != nil)
 					w.removeAIActor(p)
 					raw, err := json.Marshal(p.resident.scriptCheckpoint)
@@ -175,6 +175,14 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 					if why, wait := w.residentCheckpointProblem(e, &cp); why != "" || wait {
 						t.Error("cannot resume", why, wait)
 						return
+					}
+					w.aiActors.petSwap = true
+					e.assist.petSwap.defaults, e.assist.petSwap.enabled = true, true
+					if w.assistPetSwap(e) != nil {
+						t.Error("unprotected checkpoint")
+					}
+					if buy && (e.char.Gold != wantedGold || w.hasItem(e, 13045)) {
+						t.Error("lost fare on reload")
 					}
 					resumed = true
 				}
@@ -457,7 +465,11 @@ func TestPlayerPetCaveTicketReload(t *testing.T) {
 		e := w.players[id]
 		w.tickPlayerAssistTasks()
 		if e.assistTask == nil || e.assistTask.ticketPrompt == "" || e.floor != fishingVillage || w.countItem(e, 13065) != 1 {
-			t.Error("restored ticket authorization", e.floor)
+			status := "no task"
+			if task := e.assistTask; task != nil {
+				status = string(task.state) + " " + task.detail
+			}
+			t.Error("restored ticket authorization", e.floor, w.countItem(e, 13065), status, w.petCaveAdvice(e), e.assistOffer != nil)
 		}
 	})
 }

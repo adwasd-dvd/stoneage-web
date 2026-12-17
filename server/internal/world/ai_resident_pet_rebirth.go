@@ -272,3 +272,23 @@ func (w *World) canReachPetCaveEntrance(e *entity) bool {
 	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
 	return ok && step.Blocked == ""
 }
+
+// Protect a paused pair before its checkpoint is validated and the short
+// gaps outside the interpreter (shopping and the walk to the king).
+// Never restore a pet or authorize an exchange from an old instruction.
+func (w *World) pendingCavePair(e *entity) bool {
+	r := e.aiActor.resident
+	if r.script != nil {
+		return false
+	}
+	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" && residentRebirthCavePlan(cp.Resident.ActivityID) {
+		return true
+	}
+	if e.pets == nil || !hasMatureMarefia(e) {
+		return false
+	}
+	if e.floor == spiritKingFloor {
+		return w.residentPetBlessing(e) != nil
+	}
+	return w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == "dark-cave-entry" && w.residentBlessingCandidate(e, nil) != nil
+}
