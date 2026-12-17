@@ -145,7 +145,7 @@ func sceneryLevel(id string) int {
 		return 45
 	case mineSceneryID:
 		return 70
-	case "s2-54d367b8b318":
+	case mmKelVillage, mmKelFromCamp:
 		return 20
 	case "s2-2716f66b1dc2", mmReferral, mmRescue:
 		return 25
@@ -254,7 +254,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
 		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAdvice(pet.TempNo, level, d.floor, next))
-		if id == mmSamugir || id == mmKatanFromCamp {
+		if campScenery(id) {
 			k.Next += "若只听到伤势提示且上限未变，请先恢复后再对话。"
 		}
 		if hint := w.mmFlightBlock(e, id); e.floor != d.floor && hint != "" {

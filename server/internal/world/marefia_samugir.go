@@ -41,7 +41,7 @@ type sceneryTalk struct {
 }
 
 func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *sceneryTalk) (detail string, raised, retry bool) {
-	if program == nil || program.ID != mmSamugir && program.ID != mmKatanFromCamp {
+	if program == nil || !campScenery(program.ID) {
 		return "未登记的景点", false, false
 	}
 	d := w.importedAssistRoutes[program.ID]

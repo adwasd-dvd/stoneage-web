@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
 
@@ -88,7 +89,7 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog")
 	}
-	want := map[string]int{mmKatanFromCamp: 20, mmSamugir: 15, mmKakUru: 20, mmKakDodo: 20, mmKakBridge: 20, mmReferral: 30, mmRescue: 30, "mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
+	want := map[string]int{mmKelFromCamp: 25, mmKatanFromCamp: 20, mmSamugir: 15, mmKakUru: 20, mmKakDodo: 20, mmKakBridge: 20, mmReferral: 30, mmRescue: 30, "mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
 	for id, c := range sceneryCases {
 		want[id] = c.next
 	}
@@ -124,7 +125,7 @@ func TestMarefiaSceneryRoutes(t *testing.T) {
 	if library == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
 	}
-	floors := map[string]int{mmSamugir: 1000, mmKakUru: 3400, mmKakDodo: 3400, mmKakBridge: 3400, "mm-mine-70": 31201, "s2-cef88f7328b6": 300}
+	floors := map[string]int{mmKelFromCamp: 1200, mmSamugir: 1000, mmKakUru: 3400, mmKakDodo: 3400, mmKakBridge: 3400, "mm-mine-70": 31201, "s2-cef88f7328b6": 300}
 	for id, c := range sceneryCases {
 		floors[id] = c.floor
 	}
@@ -154,4 +155,45 @@ func TestMarefiaSceneryAlternate(t *testing.T) {
 			t.Errorf("%d caps: %v", floor, results)
 		}
 	}
+}
+
+func TestMarefiaKelJoin(t *testing.T) {
+	library := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if library == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	programs, err := activities.LoadScripts(library)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &World{game: testWorldGame(t)}
+	for _, p := range programs {
+		if p.ID != mmKelVillage {
+			continue
+		}
+		source := []*activities.Script{p}
+		got := w.withKelFromCamp(source)
+		if len(got) != 2 || got[1].ID != mmKelFromCamp || got[1].Floor != 100 || got[1].Anchor != (activities.Point{365, 440}) || got[1].Contract.Requires.WildLevel != p.Contract.Requires.WildLevel || p.Floor != 1000 || p.Anchor != (activities.Point{93, 101}) {
+			t.Fatal("missing independent camp entry")
+		}
+		if len(w.withKelFromCamp(got)) != 2 {
+			t.Fatal("duplicate camp entry")
+		}
+		p.Contract.Requires.Events = []int{70}
+		if len(w.withKelFromCamp(source)) != 1 {
+			t.Fatal("bypassed new quest requirement")
+		}
+		p.Contract.Requires.Events = nil
+		for i, line := range p.Code {
+			if len(line) == 3 && line[0] == "walkpos" && line[1] == "358" && line[2] == "461" {
+				p.Code[i] = []string{"walkpos", "357", "461"}
+				if len(w.withKelFromCamp(source)) != 1 {
+					t.Fatal("used obsolete join")
+				}
+				return
+			}
+		}
+		t.Fatal("no join on original walk")
+	}
+	t.Fatal("no village route")
 }

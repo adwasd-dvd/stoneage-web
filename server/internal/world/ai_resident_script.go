@@ -228,6 +228,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	if len(programs) == beforeScenery+2 {
 		programs = w.withKatanFromCamp(programs)
 	}
+	programs = w.withKelFromCamp(programs)
 	// The public way out remains valid when a source walk is missing.
 	programs = w.appendWellReturn(w.withWellRoute(programs))
 	programs = w.withAbuVisits(programs)
@@ -478,7 +479,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 			if w.beginArrival(e, run) {
 				return true
 			}
-			if (run.entryID == mmSamugir || run.entryID == mmKatanFromCamp) && run.script.ID == run.entryID {
+			if campScenery(run.entryID) && run.script.ID == run.entryID {
 				detail, raised, retry := w.trySceneryTalk(e, run.script, &run.samugir)
 				if retry {
 					return true
