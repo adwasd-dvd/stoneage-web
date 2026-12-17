@@ -134,6 +134,10 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
   assert.deepEqual(find("玛蕾菲雅二代25").map(r => r.marefia.floor), [5577, 5578]);
   assert.match(find("二代MM25")[1].text, /上限未变/);
   assert.equal(find("MM79").length, 0);
-  assert.ok(find("MM").every(r => !r.script && r.text.includes("主人")));
+  assert.ok(find("MM看风景").every(r => !r.script && r.text.includes("主人")));
+  assert.equal(find("MM看风景").length, doc.marefia.length);
+  const older = gameGuideRows({ ...doc, marefia: undefined });
+  assert.equal(filterGameGuide(older, "MM").length, 2);
+  assert.equal(find("MM").length, doc.marefia.length + 2);
   assert.throws(() => gameGuideRows({ ...doc, marefia: [{ ...doc.marefia[0], floor: -1 }] }));
 });

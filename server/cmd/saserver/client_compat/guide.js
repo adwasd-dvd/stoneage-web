@@ -86,7 +86,7 @@ export function filterGameGuide(rows, query) {
   // Match the current cap separately from the new cap and map numbers.
   const mm = compact.replace(/玛[蕾雷]菲[雅亚]/gu, "mm")
     .match(/^(一代|二代)?mm(一代|二代)?(\d{1,2})?级?(?:看风景|解限)?$/u);
-  if (mm) {
+  if (mm && compact !== "mm" && rows.some(row => row.marefia)) {
     const gen = mm[1] || mm[2];
     if (mm[1] && mm[2] && mm[1] !== mm[2]) return [];
     return rows.filter(({ marefia: r }) => r && (!gen || r.generation === (gen === "一代" ? 1 : 2)) &&
