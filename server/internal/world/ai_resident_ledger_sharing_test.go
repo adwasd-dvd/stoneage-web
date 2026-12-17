@@ -584,6 +584,17 @@ func TestResidentSharedFlightFirstConflictAtCheckout(t *testing.T) {
 				if order == nil || order.run != run || order.originFloor != b.floor || !w.validLedgerCheckout(b, line) {
 					t.Fatal("expected a payable local order bound to the interruption")
 				}
+				r := b.aiActor.resident
+				id, until := r.lastScript, r.lastScriptUntil
+				r.lastScript = "another-script"
+				if w.validLedgerCheckout(b, line) {
+					t.Error("cashier accepted an older script")
+				}
+				r.lastScript, r.lastScriptUntil = id, *now
+				if w.validLedgerCheckout(b, line) {
+					t.Error("cashier accepted expired resume window")
+				}
+				r.lastScriptUntil = until
 				lesson.spec.X--
 				lesson.spec.Price++
 				if w.featherHistoryFor(b, line).FeatherPriceConflict == "" {
@@ -1004,6 +1015,23 @@ func TestResidentSupplyFirstTrialFacts(t *testing.T) {
 			t.Logf("first trial %s", raw)
 			if w.ledgerSupplyQuote(e, b, false).modelOption(b, 0).Resume != nil {
 				t.Error("unsafe gap carried a resume candidate")
+			}
+			r := e.aiActor.resident
+			id, until := r.lastScript, r.lastScriptUntil
+			for _, other := range []bool{true, false} {
+				if other {
+					r.lastScript = "another-script"
+				} else {
+					r.lastScriptUntil = *now
+				}
+				facts, offers := w.residentLedgerPlanFacts(e, l, ranking, state)
+				if len(facts.Supply) != 1 || facts.Supply[0].Failure != "stale_checkpoint" || facts.Supply[0].Resume != nil || len(offers) != 0 {
+					t.Error("offered a purchase with no eligible return", other)
+				}
+				if w.applyResidentLedgerSupply(e, l, q, ranking[0], state) || r.sharedAssist != nil || q.attempt.bank.supply != nil {
+					t.Error("old model reply launched a purchase", other)
+				}
+				r.lastScript, r.lastScriptUntil = id, until
 			}
 			run := b.checkpoint.run
 			saved := run.expires
