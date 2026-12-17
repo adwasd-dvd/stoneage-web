@@ -44,21 +44,23 @@ type assistHelpCheckpoint struct {
 }
 
 type assistHelpFacts struct {
-	PriorFeatherFlight string               `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
-	QuestKnowledge     *questKnowledge      `json:"questKnowledge,omitempty"`
-	PathRecheck        string               `json:"pathRecheck,omitempty"`
-	PathReachableNow   bool                 `json:"pathReachableNow,omitempty"`
-	LearnedPath        bool                 `json:"learnedPath,omitempty"`
-	Checkpoint         assistHelpCheckpoint `json:"checkpoint"`
-	Failure            assistTaskReason     `json:"failure"`
-	Map                int                  `json:"map"`
-	At                 activities.Point     `json:"at"`
-	Attempts           int                  `json:"attempts"`
-	Item               string               `json:"item,omitempty"`
-	Need               int                  `json:"need,omitempty"`
-	Have               int                  `json:"have,omitempty"`
-	FillGold           int                  `json:"fillGold,omitempty"`
-	Options            []string             `json:"options"`
+	FeatherPriceConflict string               `json:"featherPriceConflict,omitempty"`
+	FeatherNeedsRecheck  string               `json:"featherNeedsRecheck,omitempty"`
+	PriorFeatherFlight   string               `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
+	QuestKnowledge       *questKnowledge      `json:"questKnowledge,omitempty"`
+	PathRecheck          string               `json:"pathRecheck,omitempty"`
+	PathReachableNow     bool                 `json:"pathReachableNow,omitempty"`
+	LearnedPath          bool                 `json:"learnedPath,omitempty"`
+	Checkpoint           assistHelpCheckpoint `json:"checkpoint"`
+	Failure              assistTaskReason     `json:"failure"`
+	Map                  int                  `json:"map"`
+	At                   activities.Point     `json:"at"`
+	Attempts             int                  `json:"attempts"`
+	Item                 string               `json:"item,omitempty"`
+	Need                 int                  `json:"need,omitempty"`
+	Have                 int                  `json:"have,omitempty"`
+	FillGold             int                  `json:"fillGold,omitempty"`
+	Options              []string             `json:"options"`
 }
 
 type assistHelpPlan struct {
@@ -339,8 +341,8 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
-				if len(order) == 1 && p.Need == 1 && p.Have == 0 && w.priorFeatherFlight(e, order[0]) {
-					p.PriorFeatherFlight = "历史记录中，曾在同一柜台按相同报价购入一张相同羽毛，飞抵目的地并完成当时的脚本。当前背包仍缺一张。"
+				if len(order) == 1 && p.Need == 1 && p.Have == 0 {
+					w.addFeatherHistory(e, order[0], &p.assistHelpFacts)
 				}
 			}
 		}

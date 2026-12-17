@@ -12,11 +12,12 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "proof", "proof-revised", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "proof", "proof-revised", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
 			withProof := mode == "proof" || mode == "proof-revised"
+			withHistory := withProof || mode == "price-conflict" || mode == "unverified"
 			var source *activities.Script
 			var price int
 			var m scriptHelpModel
@@ -27,7 +28,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			item := activities.ContractItem{Name: "feather:3000", Count: 1}
 			w.Do(func() {
 				residents := 1
-				if withProof {
+				if withHistory {
 					residents++
 					w.UseAIDialogue(t.Context())
 				}
@@ -36,7 +37,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				p := w.aiActors.profiles[aiCompanionProfiles+residents-1]
-				if withProof {
+				if withHistory {
 					// Publishing steps the whole roster. Keep the recipient offline
 					// until the author has finished the source script.
 					p.suspended = true
@@ -52,6 +53,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					lesson := publishLedgerFlight(t, w, author, now, source)
 					p.suspended = false
 					price = lesson.spec.Price
+					switch mode {
+					case "price-conflict":
+						lesson.spec.Price++
+					case "unverified":
+						lesson.verified = w.now().Add(-experienceScriptLifetime)
+					}
 					// Restore the requesting resident's controllable clock.
 					*now = w.now()
 					w.now = func() time.Time { return *now }
@@ -97,12 +104,19 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if (facts.FeatherPriceConflict != "") != (mode == "price-conflict") ||
+				(facts.FeatherNeedsRecheck != "") != (mode == "unverified") {
+				t.Fatalf("misclassified history %+v", facts)
+			}
+			if withHistory && (facts.FillGold != price || !slices.Equal(facts.Options, []string{"keep", "check", "fill"})) {
+				t.Fatalf("history changed current quote or options %+v", facts)
+			}
 			if withProof {
-				if !strings.Contains(facts.PriorFeatherFlight, "历史记录") || facts.FillGold != price {
+				if !strings.Contains(facts.PriorFeatherFlight, "历史记录") {
 					t.Fatalf("missing matching purchase in model input %+v", facts)
 				}
 			} else if facts.PriorFeatherFlight != "" {
-				t.Fatal("unexpected history without a published flight")
+				t.Fatal("unexpected evidence without a verified matching price")
 			}
 			if facts.FillGold <= 0 || !slices.Contains(facts.Options, "fill") || facts.Checkpoint.TargetFloor != 3000 || facts.Have != 0 || facts.Need != 1 {
 				t.Fatalf("bad facts %+v", facts)
@@ -131,7 +145,8 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				fill := e.assistTask
-				if mode != "ok" && mode != "blocked" && mode != "proof" {
+				switch mode {
+				case "expired", "ledger-replaced", "off-before-reply", "proof-revised":
 					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
 						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
 					}
