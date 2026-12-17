@@ -1376,6 +1376,7 @@ export class FieldAssist {
     const route = this.routeFields = this.pages.get("script").section;
     const picker = this.catalogPicker = element("fieldset", "", route, { class: "sa-assist-picker" });
     element("legend", "选择现成脚本", picker);
+    this.refreshGuide = attachGameGuide(picker, this);
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
     this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
     this.taskPicker.onchange = () => {
@@ -2191,6 +2192,7 @@ export class FieldAssist {
     }
     if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
+    this.refreshGuide?.();
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {

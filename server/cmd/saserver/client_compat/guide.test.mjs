@@ -1,0 +1,72 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const { gameGuideRows, filterGameGuide, attachGameGuide } =
+  await import(pathToFileURL(join(process.env.STONEAGE_ASSIST_MODULES, "assist.js")));
+const url = "/guide/v1/catalog.json";
+const doc = await (await fetch(process.env.STONEAGE_GUIDE_URL + url)).json();
+
+test("public snapshot, exact numbers and branch ambiguity", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q);
+  assert.deepEqual(find("＃２５６１").map(r => r.script), ["quest:jot-a", "quest:jot-b"]);
+  assert.deepEqual(find("#2587").map(r => r.script), ["quest:sot-C-13", "quest:sot-D-13"]);
+  assert.equal(find("#256").length, 0);
+  assert.equal(find("#2517").length, 5);
+  assert.equal(find("五兄弟 利则诺顿")[0].script, "quest:five-brothers");
+  assert.equal(find("双子草")[0].script, "katan-well-merchant");
+  assert.match(find("#13062")[0].text, /2000/);
+  assert.match(find("宠物仓库")[0].text, /加 20/);
+  assert.equal(find("未收录的随机名字").length, 0);
+  assert.throws(() => gameGuideRows({ ...doc, schema: "stoneage.guide.v2" }));
+  assert.throws(() => gameGuideRows({ ...doc, jot: null }));
+});
+
+test("guide loads on demand, retries, and only selects a current entry", async t => {
+  class El {
+    children = [];
+    setAttribute(key, value) { this[key] = value; }
+    append(el) { this.children.push(el); }
+    replaceChildren() { this.children = []; }
+  }
+  const root = new El(), visits = [];
+  const original = globalThis.document;
+  t.after(() => { globalThis.document = original; });
+  globalThis.document = { createElement: tag => new El() };
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async (path, options) => {
+    assert.equal(path, url);
+    assert.equal(options.credentials, "omit");
+    if (++requests === 1) throw new Error("offline");
+    return { ok: true, json: async () => doc };
+  });
+  const assist = { catalog: [{ id: "quest:jot-b" }], selectCatalogScript(id) { visits.push(id); return true; }, catalogSelect: { focus() {} } };
+  const refresh = attachGameGuide(root, assist);
+  const panel = root.children[0];
+  const [,input,status,list] = panel.children;
+  assert.equal(requests, 0);
+  panel.open = true;
+  await panel.ontoggle();
+  assert.match(status.textContent, /重试/);
+  await panel.ontoggle();
+  input.value = "#2561";
+  input.oninput();
+  assert.equal(requests, 2);
+  assert.equal(list.children.length, 2);
+  assert.equal(list.children[0].children.length, 2);
+  const button = list.children[1].children[2];
+  assert.equal(button.type, "button");
+  let blocked = false;
+  input.onkeydown({ key: "Enter", preventDefault() { blocked = true; } });
+  assert.ok(blocked);
+  assist.catalog = [];
+  button.onclick();
+  assert.deepEqual(visits, []);
+  assist.catalog = [{ id: "quest:jot-b" }];
+  refresh();
+  list.children[1].children[2].onclick();
+  assert.deepEqual(visits, ["quest:jot-b"]);
+  assert.equal(panel.open, false);
+});
