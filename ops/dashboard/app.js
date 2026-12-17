@@ -174,6 +174,28 @@ function scriptHelpCards(lines) {
   const complete = row => stages.every((key, i) =>
     count(row?.[key]) && (!i || row[key] <= row[stages[i - 1]]));
   const sum = (rows, key) => number(rows.reduce((n, row) => n + row[key], 0));
+  function guideDetails(rows) {
+    // These five counters arrived together with omitempty. Without at least
+    // one of them, an older report is indistinguishable from all zeros.
+    const fields = ["keep", "check", "retry", "fill", "executed"];
+    const details = [];
+    for (const row of rows) {
+      const g = row.guide;
+      if (!fields.some(k => g?.[k] !== undefined)) continue;
+      const detail = {keep: 0, check: 0, retry: 0, fill: 0, executed: 0, ...g};
+      if (!fields.every(k => count(detail[k]))) continue;
+      detail.selected = detail.retry + detail.fill;
+      detail.valid = detail.keep + detail.check + detail.selected;
+      // Both the guide requests and the remaining requests must be possible.
+      const rest = Object.fromEntries(stages.map(k => [k, row[k] - detail[k]]));
+      if (complete(detail) && complete(rest)) details.push(detail);
+    }
+    if (!details.length) return "";
+    return "携攻略明细（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+      "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
+      "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
+      "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";
+  }
   function residentBudget() {
     const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
     const parts = [];
@@ -214,7 +236,7 @@ function scriptHelpCards(lines) {
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
-      "。仅预览不计执行。" + knowledge);
+      "。仅预览不计执行。" + knowledge + guideDetails(rows));
   });
 }
 

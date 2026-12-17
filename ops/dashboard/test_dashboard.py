@@ -43,6 +43,9 @@ const preview = {...idle, requested:1, valid:1, selected:1};
 const done = {...preview, executed:1, advanced:1, guide:{requested:1, advanced:1}};
 const line = (player, resident, extra) => ({script_help:{player, resident, ...extra}});
 const wait = (n, sent) => ({routing:{shared_budget_waits:n, shared_budget_sent:sent}});
+const fill = {...preview, guide:{requested:1, advanced:0, fill:1}};
+const retry = {...done, guide:{...done.guide, retry:1, executed:1}};
+const checks = {...idle, requested:3, valid:2, guide:{requested:3, advanced:0, keep:1, check:1}};
 console.log(JSON.stringify([
   scriptHelpCards([{work_ledger:{model:{calls:10}}}, line(idle)]),
   scriptHelpCards([line(preview, done), line({...idle, requested:true}, preview),
@@ -53,9 +56,17 @@ console.log(JSON.stringify([
   scriptHelpCards([line(idle, done, wait(2, 1)), line(idle, idle, wait(1, 1)),
     line(idle, done, wait(0, 1)), line(idle, done, wait(3, null)),
     line(idle, done, {routing:{shared_waits:4}, interpreter_skips:{shared_budget:1}})]),
+  scriptHelpCards([line(fill, retry), line(done, checks), line(idle, done)]),
+  scriptHelpCards([
+    line({...fill, guide:{...fill.guide, fill:true}}, {...retry, guide:{...retry.guide, executed:null}}),
+    line({...fill, guide:{...fill.guide, executed:1}}, {...retry, guide:{...retry.guide, executed:0}}),
+    // The only selected action cannot belong to the non-guide requests.
+    line({...preview, requested:2, guide:{requested:1, advanced:0, keep:1}}, done),
+  ]),
 ]));
 """
-        (idle, missing), (player, resident), (human, waiting), (_, mixed) = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+            subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("真人脚本求助 已报线路未发起", idle)
         self.assertIn("1/2", idle)
         self.assertIn("居民脚本求助 暂无完整数据", missing)
@@ -74,6 +85,10 @@ console.log(JSON.stringify([
         self.assertIn("不计为求助失败", waiting)
         self.assertIn("共享辅助（1/5 线）等额度 2 次，等待后发出 1 次", mixed)
         self.assertNotIn("额度跳过", mixed)
+        self.assertIn("携任务攻略（2/3 线）请求 2，越过原步 1", preview)
+        self.assertIn("携攻略明细（1/3 线）请求 1，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", preview)
+        self.assertIn("携攻略明细（2/3 线）请求 4，复核后维持 1、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", choices)
+        self.assertNotIn("携攻略明细", "".join(invalid) + resident)
 
     def test_career_books_join_by_profile_and_only_show_settled_exchanges(self):
         with TemporaryDirectory() as directory:
