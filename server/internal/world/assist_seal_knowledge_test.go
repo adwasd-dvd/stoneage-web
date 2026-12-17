@@ -144,6 +144,9 @@ func TestSealResidentHelp(t *testing.T) {
 			}
 			w.Do(func() {
 				plan := w.assistHelpPlan(e, task)
+				if plan.prompt() != verifiedExitPrompt || plan.landing != (assistRoutePoint{30611, 8, 4}) {
+					t.Error("missing verified same-floor exit")
+				}
 				probe := *task
 				training := *task.training
 				route := *training.destination.script
@@ -155,7 +158,7 @@ func TestSealResidentHelp(t *testing.T) {
 				}
 				route.Steps[1].To++
 				changedPlan := w.assistHelpPlan(e, &probe)
-				if changedPlan.PathRecheck == sealTransferRecheck || plan.matches(changedPlan) {
+				if changedPlan.prompt() != assistHelpPrompt || changedPlan.PathRecheck == sealTransferRecheck || plan.matches(changedPlan) {
 					t.Error("stale stairs accepted")
 				}
 			})

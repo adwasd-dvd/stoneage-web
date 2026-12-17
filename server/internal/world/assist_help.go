@@ -18,7 +18,7 @@ const plainWalkRecheck = "这是同地图普通步行，目标不是传送入口
 
 const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
 
-// Only the interpreter can supply a checked cross-map landing. A prior
+// A checked landing can also be a same-floor transfer before stairs. A prior
 // failed attempt is distinct from the fresh route check in this request.
 const verifiedExitPrompt = assistHelpPrompt + " 本次是公开固定入口。failure 和 attempts 是暂停前的历史记录。暂停后引擎已核对入口、脚本下一层、落点和当前可走路线。若 options 含 retry 且没有其他明确阻碍，选 retry 让引擎复验并尝试原入口。仍有冲突才选 check，无法安全继续选 keep。"
 
@@ -67,7 +67,7 @@ type assistHelpFacts struct {
 type assistHelpPlan struct {
 	assistHelpFacts
 	plainWalk    bool             // internal receipt only, never sent to the model
-	landing      assistRoutePoint // interpreter-only native exit snapshot
+	landing      assistRoutePoint // verified native exit snapshot
 	retryFeather string           // destination key, never a purchase quote
 	items        []int
 	shop         *entity
@@ -353,7 +353,8 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			w.offerPathRetry(e, task.goal, &p)
 			if p.PathReachableNow && p.plainWalk {
 				p.PathRecheck = plainWalkRecheck
-			} else if w.sealTransferConfirmed(e, task, p) {
+			} else if landing, ok := w.sealTransferLanding(e, task, p); ok {
+				p.landing = landing
 				p.PathRecheck = sealTransferRecheck
 			} else if p.PathReachableNow && w.sadonApproachConfirmed(e, task, p) {
 				p.PathRecheck = sadonApproachRecheck
