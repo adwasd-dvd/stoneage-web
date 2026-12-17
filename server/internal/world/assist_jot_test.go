@@ -518,19 +518,20 @@ func TestJOTRemovedSpare(t *testing.T) {
 	checked := false
 	exChar(w, int(c.ID), func(e *entity) {
 		e.char.Gold = 5000
-		for _, id := range []int{2564, 13063, 13043} {
+		for _, id := range []int{2564, 13063} {
 			w.addItem(e.inv, w.newItem(g.Items[id]))
 		}
 		a, r := w.jotEntry(e)
-		if a.Reason != "" || !r.fly || a.GoldBudget != 0 {
+		if a.Reason != "" || !r.fly || a.GoldBudget != 2000 {
 			t.Errorf("offer %+v", a)
 			return
 		}
-		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs})
+		task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: 2000})
 		if task == nil {
 			t.Error(out)
 			return
 		}
+		w.addItem(e.inv, w.newItem(g.Items[13043]))
 		w.stepJOT(e, task)
 		w.stepJOT(e, task)
 		k := w.assistQuestKnowledge(e, task)
@@ -539,7 +540,15 @@ func TestJOTRemovedSpare(t *testing.T) {
 			t.Errorf("return %+v", k)
 			return
 		}
+		cp := w.assistTaskCheckpoint(e, task)
+		if task.goldRemaining != 2000 || cp == nil || cp.Assist.Command.GoldLimit != 0 || cp.Assist.Command.ConfirmGold {
+			t.Error("spare retained budget")
+			return
+		}
 		e.inv[slot] = nil
+		if w.assistTaskCheckpoint(e, task) != nil {
+			t.Error("saved stale spare")
+		}
 		k = w.assistQuestKnowledge(e, task)
 		if k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "备用羽毛") {
 			t.Errorf("missing spare %+v", k)
@@ -547,6 +556,11 @@ func TestJOTRemovedSpare(t *testing.T) {
 		w.stepJOT(e, task)
 		if task.state != "stopped" || !w.hasItem(e, 2564) || e.char.Gold != 5000 || w.hasItem(e, 13063) {
 			t.Errorf("changed consent %+v", task.result())
+		}
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || !w.hasItem(e, 2564) || e.char.Gold != 5000 {
+			t.Error("resumed spent authorization")
 		}
 		checked = true
 	})
