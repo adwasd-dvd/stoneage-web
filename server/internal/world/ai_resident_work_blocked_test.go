@@ -221,7 +221,7 @@ func TestResidentWorkBlockNoSpotIsRecordOnly(t *testing.T) {
 		if ranking[0].Goal != "train" || strings.Contains(ranking[0].Reason, "受阻") {
 			t.Fatalf("training keeps its rank: %+v", ranking[:2])
 		}
-		if briefs := w.residentWorkBlockBriefs(r.workLedger); len(briefs) != 0 {
+		if briefs := w.residentWorkBlockBriefs(r.workLedger, e.char.Gold); len(briefs) != 0 {
 			t.Fatalf("no_spot is not shown to the model: %+v", briefs)
 		}
 		e.char.Level++

@@ -301,7 +301,13 @@ function renderWorkBook(actor) {
   if (work?.interrupted) rows.push(bookLine("接回进度", work.interrupted, "book-resume"));
   for (const block of blocks) {
     const box = node("div", null, "book-block");
-    box.append(bookLine(block.title, block.reason || "受阻"));
+    const { goldTarget, goldShortfall } = block;
+    const funding = Number.isSafeInteger(goldTarget) && Number.isSafeInteger(goldShortfall) &&
+      goldShortfall > 0 && goldShortfall <= goldTarget;
+    box.append(bookLine(block.title, funding ? "还差 " + number(goldShortfall) + " 石币" : block.reason || "受阻"));
+    if (funding) {
+      box.append(bookNote("当前 " + number(goldTarget - goldShortfall) + " 石币 · 需备足 " + number(goldTarget) + " 石币"));
+    }
     const retry = block.retryInMinutes;
     const timing = retry == null ? "" : retry > 0 ? retry + " 分钟后可重试" : "可再次尝试";
     box.append(bookNote([block.filling && "正在补缺 · " + block.filling, timing].filter(Boolean).join(" · ")));
