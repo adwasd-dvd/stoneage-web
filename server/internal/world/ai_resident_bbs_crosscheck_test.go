@@ -434,10 +434,13 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var leftRest bool
 	sameTarget := func() bool { return trial.assigned && trial.floor == floor && trial.area == area }
 	var reopened, won bool
-	var reentered, activated bool
+	var reentered, activated, moved, foughtAtTarget bool
+	var lastMove time.Duration
 	callsAfterWin := w.aiActors.workLedgerStats.Model.Calls
 	for range 600 {
 		beforeHP := pet.HP
+		activeBefore, stepBefore := r.nativeRouteID == routeID, r.nativeRouteStep
+		x, y, inBattle := e.x, e.y, e.fight != nil
 		rules, calls, floorBefore := w.aiActors.ruleDecisions, w.aiActors.workLedgerStats.Model.Calls, e.floor
 		treating := visit != nil && r.sharedAssist == visit && e.floor == r.circuit.clinicFloor
 		*now = now.Add(time.Second)
@@ -538,9 +541,23 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 			}
 			t.Logf("outskirts at %v candidate=%s intent=%s active=%s", elapsed, best.script.ID, r.intent.Goal, r.nativeRouteID)
 		}
-		if leftRest && r.nativeRouteID == routeID && !activated {
+		active := r.nativeRouteID == routeID
+		if reentered && active && !activated {
 			activated = true
 			t.Logf("original route active again at %v", elapsed)
+		}
+		// A route cursor can be realigned without taking a step.
+		if activated && active && activeBefore && (x != e.x || y != e.y || floorBefore != e.floor) {
+			moved = true
+			lastMove = elapsed
+		}
+		if activated && (active || activeBefore) && (active != activeBefore || stepBefore != r.nativeRouteStep || floorBefore != e.floor) {
+			t.Logf("at %v active=%t step=%d floor=%d", elapsed, active, r.nativeRouteStep, e.floor)
+		}
+		if activated && !inBattle && e.fight != nil && e.floor == floor {
+			if spot := w.game.Battle.AreaAt(e.floor, e.x, e.y); spot != nil && spot.Index == area {
+				foughtAtTarget = true
+			}
 		}
 		// A retained area ID or a new intent alone does not indicate a restart.
 		if trial.start.After(start) && sameTarget() {
@@ -553,8 +570,9 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	}
 	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
 	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
-	if !reentered {
-		t.Error("expected the resident to leave rest and reach the outskirts")
+	t.Logf("last move=%v final active=%t step=%d floor=%d in battle=%t new battle at target=%t", lastMove, r.nativeRouteID == routeID, r.nativeRouteStep, e.floor, e.fight != nil, foughtAtTarget)
+	if !reentered || !activated || !moved {
+		t.Error("expected movement on the original route after returning to the outskirts")
 	}
 	if paused == 0 || clinic <= paused || rest <= clinic || w.aiActors.workLedgerStats.Model.TrainingRouteStarts != 1 {
 		t.Error("expected a clinic trip and rest after a single quoted start")
