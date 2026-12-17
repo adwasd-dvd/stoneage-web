@@ -201,6 +201,9 @@ func north37Player(t *testing.T, flower bool) {
 		})
 		reload()
 		exChar(w, id, func(e *entity) { checkNorth37MengEnd(t, w, e) })
+		if !t.Failed() {
+			north37FinishPlayer(t, w, id, cl, reload)
+		}
 	}
 	if w.Panics() != 0 {
 		t.Fatal("panic")
@@ -277,9 +280,10 @@ func checkMarjuApproach(t *testing.T, w *World, e *entity) {
 	*e.inv = bag
 }
 
-func TestNorth37Resident(t *testing.T)       { north37Resident(t, false) }
-func TestNorth37FlowerResident(t *testing.T) { north37Resident(t, true) }
-func north37Resident(t *testing.T, flower bool) {
+func TestNorth37Resident(t *testing.T)       { north37Resident(t, false, false) }
+func TestNorth37FlowerResident(t *testing.T) { north37Resident(t, true, false) }
+func TestNorth37SixResident(t *testing.T)    { north37Resident(t, true, true) }
+func north37Resident(t *testing.T, flower, six bool) {
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "marju.db"))
 	if err != nil {
@@ -290,7 +294,7 @@ func north37Resident(t *testing.T, flower bool) {
 	if flower {
 		first = 6
 	}
-	for stage := first; stage <= 7+2*boolInt(flower); stage++ {
+	for stage := first; stage <= 7+2*boolInt(flower)+6*boolInt(six); stage++ {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -314,7 +318,16 @@ func north37Resident(t *testing.T, flower bool) {
 			e.setEventDone(4)
 			e.char.Gold = 48000
 			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13066])})
-			for _, i := range []int{13061, 13062, 13072, 2474} {
+			if six {
+				// Choose a quest-oriented resident once. Other residents can
+				// prefer exploring over delivery, and keep that option.
+				p.resident.disposition.Style = "做任务"
+				p.resident.disposition.Risk = 0
+				rexSupplies(w, e)
+			} else {
+				w.addItem(e.inv, w.newItem(g.Items[2474]))
+			}
+			for _, i := range []int{13061, 13062, 13072} {
 				w.addItem(e.inv, w.newItem(g.Items[i]))
 			}
 			w.itemsChanged(e)
@@ -351,14 +364,24 @@ func north37Resident(t *testing.T, flower bool) {
 		if e == nil {
 			t.Fatal("missing actor")
 		}
-		if !w.hasItem(e, 2474) {
+		if !six && !w.hasItem(e, 2474) {
 			t.Fatal("lost earlier certificate")
 		}
-		if stage == 9 {
+		if six && stage >= 9 {
+			if stage == 9 {
+				checkNorth37MengEnd(t, w, e)
+			}
+			if stage == 15 {
+				checkNorth37Awards(t, w, e, 35000)
+				return
+			}
+			if !north37Continue(t, w, e, stage) {
+				return
+			}
+		} else if stage == 9 {
 			checkNorth37MengEnd(t, w, e)
 			return
-		}
-		if stage == 7+boolInt(flower) {
+		} else if stage == 7+boolInt(flower) {
 			if w.countItem(e, 13041) != 1 || w.countItem(e, 13052) != 1 {
 				t.Fatal("spent group fare")
 			}

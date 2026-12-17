@@ -74,6 +74,14 @@ func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	// Keep an active commission ahead of fresh departures. An
 	// unprepared new hunt should not displace a viable Shinzo route.
 	if !e.eventNow(9) {
+		// North 37 returns here with the flower. A quest-oriented resident
+		// can carry on to Meng before starting an equally valued fresh mine.
+		// Never divert paid mining work or an active Shinzo route.
+		if sa && r.disposition.Style == "做任务" && e.eventDone(2) && w.hasItem(e, 2415) && w.hasItem(e, 2697) &&
+			!e.eventNow(69) && !e.eventNow(70) && !w.hasItem(e, 2474) && !w.hasItem(e, 2477) && !w.hasItem(e, 2471) &&
+			!residentHasFreight(e) && w.residentReadyForDangerRetry(e) && w.north37MengGuardsReady(e) {
+			return a, 5
+		}
 		if !w.residentHuntEquipped(e) || e.eventNow(69) || e.eventNow(70) {
 			return a, 3
 		}
@@ -533,4 +541,20 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		}
 	}
 	next()
+}
+
+func (w *World) north37MengGuardsReady(e *entity) bool {
+	if _, next := sotProgress(e); next != 0 {
+		return false
+	}
+	for _, at := range [][3]int{{100, 472, 297}, {11107, 22, 41}} {
+		if at[0] == 100 && w.hasItem(e, 13072) {
+			continue
+		}
+		n := w.mineNPC(&entity{floor: at[0]}, at[1], at[2], mengNPCs[at])
+		if n == nil || !w.npcEnemyValid(n) || w.guardAttackRisk(e, n, n.name) != "" {
+			return false
+		}
+	}
+	return true
 }
