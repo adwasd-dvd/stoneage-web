@@ -26,6 +26,9 @@ func TestResidentLedgerSameStep(t *testing.T) {
 				r.nextDoctor = now.Add(time.Hour)
 				r.nextPetQuest = now.Add(time.Hour)
 				e.char.Level, e.char.Gold, e.char.Points = 8, 10000, 0
+				if mode == "script" {
+					e.char.Level = 10
+				} // Minimum level for an autonomous script.
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.stepTokens = StepBurst
 				w.placeOnFloor(e, fishingElderHouse, 20, 20, 0)
