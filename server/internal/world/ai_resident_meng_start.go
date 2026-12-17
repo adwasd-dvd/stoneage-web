@@ -56,7 +56,7 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 	probe := *e
 	probe.inv = &bag
 	probe.floor, probe.x, probe.y = 2000, 65, 58
-	need, missing := 0, 0
+	need, target, missing := 0, 0, 0
 	pool := parsePool(e.char.Pool)
 	for _, t := range []struct {
 		id, floor int
@@ -66,33 +66,41 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 		if !playerFeatherFits(e, d, t.floor) || strings.Join(strings.Fields(d.Argument), " ") != t.arg {
 			return none
 		}
-		slot := residentFreightFeatherItemSlot(e, t.id)
-		if slot < 0 {
-			for _, it := range pool {
-				if it != nil && it.ID == t.id {
-					if it.count() == 1 {
-						slot = w.addItem(&bag, it)
-					}
-					break
-				}
+		// drawItem takes the first matching row in full. Quote one row
+		// at a time, including a second Marina ticket if stored separately.
+		have := w.countItem(e, t.id)
+		want := 1 + boolInt(eden && t.id == 13062)
+		for _, it := range pool {
+			if have >= want {
+				break
 			}
-			if slot < 0 {
-				return none
+			if it == nil || it.ID != t.id {
+				continue
 			}
+			if it.count() != 1 || w.addItem(&bag, it) < 0 {
+				break
+			}
+			have++
 			if need == 0 {
-				need = t.id
+				need, target = t.id, have
 			}
 			missing++
+		}
+		if have == 0 {
+			return none
 		}
 	}
 	if eden {
 		// The flight spends one Marina ticket. The native plan prices its
 		// replacement only if there is no other return ticket in the bag.
 		slot := residentFreightFeatherItemSlot(&probe, 13062)
-		if bag[slot].count() != 1 {
-			return none
+		ticket := *bag[slot]
+		ticket.Pile = ticket.count() - 1
+		if ticket.Pile == 0 {
+			bag[slot] = nil
+		} else {
+			bag[slot] = &ticket
 		}
-		bag[slot] = nil
 	} else {
 		if e.floor == 2000 && need == 0 {
 			return none
@@ -128,6 +136,9 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 	trip := southDeparturePlan{value: v}
 	if need != 0 {
 		trip = w.southPoolApproach(&origin, need, missing, 32, v)
+		if trip.draw.npc != nil {
+			trip.draw.shortfall.Need = target
+		}
 	}
 	if door.exitFloor != 0 {
 		trip.door = door

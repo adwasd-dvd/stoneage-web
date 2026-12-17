@@ -183,3 +183,60 @@ func checkMengDepartureGuards(t *testing.T, w *World, e *entity, home int) {
 	reject("insufficient space for tickets and stones")
 	*e.inv = bag
 }
+
+// A single flight consumes one unit in the bag. A withdrawal, by
+// contrast, moves a complete deposit row.
+func TestNorth34MarinaReturnFare(t *testing.T) {
+	for _, stack := range []bool{true, false} {
+		t.Run(strconv.FormatBool(stack), func(t *testing.T) {
+			g := testWorldGame(t)
+			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "fare.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			w := New(g, db, slog.Default(), 1)
+			defer close(w.saves)
+			defer w.Flush(8 * time.Second)
+			gemLibrary(t, w)
+			if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			w.EnableAIResidentExpeditions()
+			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 7119, 15, 8)
+			equipGemTraveller(t, w, e)
+			removeAntelopeFeather(e)
+			for _, id := range []int{2474, 13070, 13072} {
+				if w.addItem(e.inv, w.newItem(g.Items[id])) < 0 {
+					t.Fatal("setup")
+				}
+			}
+			e.char.Gold = w.residentProtectedGold(e)
+			gold := e.char.Gold
+			ticket := func() *Item { return w.newItem(g.Items[13062]) }
+			if stack {
+				it := ticket()
+				it.Pile = 2
+				if !g.Items[13062].CanPile || w.addItem(e.inv, it) < 0 {
+					t.Fatal("stack setup")
+				}
+			} else {
+				e.char.Pool = poolString([]*Item{ticket(), ticket()})
+				for i := 1; i <= 2; i++ {
+					if !w.stepMengDeparture(e) || e.floor != 7119 || w.countItem(e, 13062) != i || len(parsePool(e.char.Pool)) != 2-i {
+						t.Fatalf("draw %d", i)
+					}
+				}
+			}
+			if w.planMengDeparture(e).value <= 0 || w.countItem(e, 13062) != 2 {
+				t.Fatal("preview changed tickets")
+			}
+			if !w.stepMengDeparture(e) || e.floor != 2000 || w.countItem(e, 13062) != 1 || e.char.Gold != gold {
+				t.Fatal("flight")
+			}
+			if a, v := w.residentMeng(e); v <= 0 || a.GoldBudget != 0 {
+				t.Fatalf("unnecessary purchase %d %s", a.GoldBudget, a.Reason)
+			}
+		})
+	}
+}
