@@ -44,7 +44,7 @@ type assistHelpCheckpoint struct {
 }
 
 type assistHelpFacts struct {
-	PriorFeatherFlight bool                 `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
+	PriorFeatherFlight string               `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
 	QuestKnowledge     *questKnowledge      `json:"questKnowledge,omitempty"`
 	PathRecheck        string               `json:"pathRecheck,omitempty"`
 	PathReachableNow   bool                 `json:"pathReachableNow,omitempty"`
@@ -117,7 +117,7 @@ type scriptGuideUsage struct {
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
-	if q.plan.PriorFeatherFlight {
+	if q.plan.PriorFeatherFlight != "" {
 		q.stats.WithFeatherProof++
 	}
 	if k := q.plan.QuestKnowledge; k != nil {
@@ -130,7 +130,7 @@ func (q *assistHelpRequest) recordRequest() {
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
-	if q.plan.PriorFeatherFlight {
+	if q.plan.PriorFeatherFlight != "" {
 		q.stats.AdvancedWithFeatherProof++
 	}
 	if k := q.plan.QuestKnowledge; k != nil {
@@ -334,8 +334,8 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
-				if len(order) == 1 {
-					p.PriorFeatherFlight = w.priorFeatherFlight(e, order[0])
+				if len(order) == 1 && p.Need == 1 && p.Have == 0 && w.priorFeatherFlight(e, order[0]) {
+					p.PriorFeatherFlight = "历史记录中，曾在同一柜台按相同报价购入一张相同羽毛，飞抵目的地并完成当时的脚本。当前背包仍缺一张。"
 				}
 			}
 		}

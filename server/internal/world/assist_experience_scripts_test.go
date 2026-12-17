@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -522,7 +523,7 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 	original := *lesson
 	defer func() { *lesson = original; w.experienceScriptsEnabled = true }()
 	plan := w.assistHelpPlan(e, task)
-	if !plan.PriorFeatherFlight || !slices.Contains(plan.Options, "fill") {
+	if !strings.Contains(plan.PriorFeatherFlight, "历史记录") || !strings.Contains(plan.PriorFeatherFlight, "当前背包仍缺一张") || !slices.Contains(plan.Options, "fill") {
 		t.Fatalf("resident=%t missing proof %+v", isResident(e), plan.assistHelpFacts)
 	}
 	stats := ScriptHelpStats{}
@@ -543,7 +544,7 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 	} {
 		mutate()
 		fresh := w.assistHelpPlan(e, task)
-		if fresh.PriorFeatherFlight || !slices.Equal(plan.Options, fresh.Options) || plan.matches(fresh) {
+		if fresh.PriorFeatherFlight != "" || !slices.Equal(plan.Options, fresh.Options) || plan.matches(fresh) {
 			t.Fatal("invalid proof or changed authority")
 		}
 		*lesson = original
@@ -552,7 +553,7 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 	if isResident(e) {
 		task.goldRemaining--
 		fresh := w.assistHelpPlan(e, task)
-		if fresh.PriorFeatherFlight || slices.Contains(fresh.Options, "fill") {
+		if fresh.PriorFeatherFlight != "" || slices.Contains(fresh.Options, "fill") {
 			t.Error("proof exceeded budget")
 		}
 	}
