@@ -1282,7 +1282,42 @@ func TestResidentSupplyCommonForumFare(t *testing.T) {
 			if quote().fact != q.fact || valid(fresh) {
 				t.Error("expired warning retained")
 			}
+			post.Created = now.Unix()
+			post.Experience.MinCost = price
+			post.Experience.Reliable = true
+			post.Succeeded = 2
+			previous := board.experienceWitnesses
+			defer func() { board.experienceWitnesses = previous }()
+			witnesses := map[string]string{"private-a": ResidentBBSResultGood, e.aiActor.key: ResidentBBSResultGood}
+			board.experienceWitnesses = map[int]map[string]string{post.ID: witnesses}
+			if quote().fact != q.fact {
+				t.Error("resident counted own receipt as independent")
+			}
+			witnesses["private-b"] = ResidentBBSResultGood
+			peer := quote()
+			raw, err = json.Marshal(peer.modelOption(b, w.residentDiscretionaryGold(e)))
+			if err != nil || !strings.Contains(string(raw), forumFeatherUseNote) || strings.Contains(string(raw), "private-") || !w.nativeTravelKnowledge(&native, e, q.remedy.supplyLine(), 1, 0) {
+				t.Error("missing shared consumption evidence or leaked identity")
+			}
+			clean := peer.fact
+			clean.ForumFeatherUse = ""
+			if clean != q.fact || peer.attempt == nil || peer.attempt.post != 0 || peer.attempt.source != "exploration" || w.revisitableSupply(peer) || valid(q) || !valid(peer) {
+				t.Error("cross-script evidence affected authorization, attribution or checkout")
+			}
+			post.Failed = 1
+			if quote().fact != q.fact || valid(peer) {
+				t.Error("disputed evidence retained")
+			}
+			post.Failed = 0
+			delete(witnesses, "private-b")
+			if quote().fact != q.fact || valid(peer) {
+				t.Error("lost independent witness")
+			}
+			witnesses["private-b"] = ResidentBBSResultGood
 			board.posts = saved
+			if valid(peer) {
+				t.Error("withdrawn evidence accepted at checkout")
+			}
 			if quote().fact != q.fact {
 				t.Error("withdrawn warning retained")
 			}
