@@ -211,7 +211,9 @@ func (w *World) EnableResidentBBS() error {
 		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
 		if post.Board != residentExperienceBoard {
 			guides[post.ID] = nil // never bind a guide to another board's ID
-			if post.Experience == nil {
+			// An update writes the declared slot. Never let a misplaced
+			// non-guide overwrite a withdrawal stored in another slot.
+			if post.Experience == nil && key == residentBBSKey(post.Line, post.Board, post.Seq) {
 				bbs.posts = append(bbs.posts, &post)
 			}
 			continue

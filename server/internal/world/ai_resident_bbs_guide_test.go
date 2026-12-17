@@ -140,3 +140,43 @@ func TestResidentSupplyReloadRetainsWithdrawalThroughWrap(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentSupplyReloadProtectsWithdrawalFromMisplacedUpdates(t *testing.T) {
+	w, db, _ := setup(t)
+	var now *time.Time
+	w.Do(func() { _, now = bbsResidents(t, w, 1, false) })
+	post := ResidentBBSPost{ID: 1, Seq: 1, Line: 1, Board: residentExperienceBoard, Created: now.Unix(), Succeeded: 2, Experience: &residentSupplyExperiencePost{}}
+	put := func(board string, slot int) {
+		raw, err := json.Marshal(post)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PutKV(t.Context(), residentBBSKey(1, board, slot), string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(post.Board, 1)
+	post.Failed = 2
+	put(residentBBSBoardTrain, 2)
+	post = ResidentBBSPost{ID: 2, Seq: 2, Line: 1, Board: residentBBSBoardTrain, Created: now.Unix(), Training: &ResidentBBSTraining{}}
+	put(post.Board, 3)
+	post.ID, post.Seq = 3, 4
+	put(post.Board, 4)
+	for range 2 {
+		w.Do(func() {
+			if err := w.EnableResidentBBS(); err != nil {
+				t.Error(err)
+				return
+			}
+			if w.residentBBSPost(1) != nil || w.residentBBSPost(2) != nil || w.residentBBSPost(3) == nil {
+				t.Error("invalid guide or displaced training post survived, or valid post lost")
+			}
+			for _, p := range w.aiActors.bbs.posts {
+				w.saveResidentBBSPost(p)
+			}
+		})
+		if !w.Flush(time.Minute) {
+			t.Fatal("flush")
+		}
+	}
+}
