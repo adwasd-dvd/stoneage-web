@@ -48,6 +48,21 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 		return "未在指定景点，未解除 MM 上限", false, false
 	}
+	if program.ID == mmKatanFromCamp {
+		// A crowd blocks a legal drop temporarily. Keep the same pet and budget.
+		defer func() { e.aiActor.resident.katanTalk = *talk }()
+		for slot, m := range e.pets.Pets {
+			if !w.sceneryPetAvailable(e, slot, level) || m.TempNo != transPetRebel {
+				continue
+			}
+			if w.petDropBlock(e, slot) != "" && (talk.pet == nil || talk.pet == m) {
+				talk.pet = m
+				talk.tries++
+				return "卡坦周围拥挤，暂缓放宠", false, talk.tries < 6
+			}
+			break
+		}
+	}
 	pet, _ := w.residentSceneryPet(e, level, d.floor)
 	if pet == nil || talk.pet != nil && talk.pet != pet {
 		return "请核对本人 MM 和附近空位，未解除上限", false, false

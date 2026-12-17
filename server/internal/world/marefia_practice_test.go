@@ -202,6 +202,12 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		}
 		guards, fights := 0, 0
 		viaVillage := false
+		if tc.visitor {
+			for range 81 {
+				w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
+			}
+		}
+		interrupted := false
 		for i := 0; i < 11000 && spirit.LimitLevel != 20; i++ {
 			if e.fight != nil {
 				room := e.fight.room
@@ -220,6 +226,45 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					}
 				}
 			}
+			if tc.visitor && r.katanTalk.tries == 1 && !interrupted {
+				if r.sharedAssist == nil || spirit.LimitLevel != 15 {
+					t.Fatal("crowded landing abandoned or incorrectly raised")
+				}
+				w.removeAIActor(profile)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("interrupted flush")
+				}
+				w = New(g, db, slog.Default(), 1)
+				defer close(w.saves)
+				defer w.Flush(8 * time.Second)
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+					t.Fatal(err)
+				}
+				w.EnableAIResidentExpeditions()
+				profile = w.aiActors.profiles[aiCompanionProfiles]
+				r = profile.resident
+				e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+				spirit = nil
+				for _, m := range e.pets.Pets {
+					if m != nil && m.TempNo == transPetRebel {
+						spirit = m
+					}
+				}
+				if spirit == nil || spirit.LimitLevel != 15 || e.floor != 1400 {
+					t.Fatal("lost pending arrival")
+				}
+				for range 6 {
+					w.stepAIResident(e)
+					if spirit.LimitLevel == 20 {
+						break
+					}
+				}
+				interrupted = true
+				break
+			}
 			if e.floor == 1000 && spirit.Level == 15 && spirit.LimitLevel == 15 {
 				viaVillage = true
 			}
@@ -228,7 +273,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 		}
-		if guards != 1 || fights == 0 || r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+		if guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
 		}
 		w.removeAIActor(profile)

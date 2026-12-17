@@ -108,3 +108,18 @@ func (w *World) prepareKatanCrossing(e *entity, m *Pet) bool {
 	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
 	return e.char.HP < 0 || e.char.HP > before
 }
+
+// A logout can discard an in-flight walk after reaching the landing.
+// Reconstruct only the local conversation from live pet and quest state.
+func (w *World) resumeKatanTalk(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.aiActors.expeditions || e.x != 72 || e.y != 107 || r.katanTalk.tries >= 6 || r.returning || r.script != nil || r.sharedAssist != nil || e.aiActor.owner != nil || e.follow != nil || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		return false
+	}
+	program := w.importedAssistRoutes[mmKatanFromCamp].program
+	_, raised, retry := w.trySceneryTalk(e, program, &r.katanTalk)
+	if raised {
+		w.saveAIActor(e)
+	}
+	return raised || retry
+}
