@@ -108,7 +108,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
+	for _, name := range []string{"dispatch", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -116,7 +116,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 			const action = "action/team//"
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + action + `"}`}
 			release := make(chan struct{}, 1)
-			if name == "pending_move" {
+			if name == "pending_move" || name == "pending_deadline" {
 				model.release = release
 				defer close(release)
 			}
@@ -186,9 +186,13 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				t.Fatal("the initial event did not call the model")
 			}
 
-			if name == "pending_move" {
+			if name == "pending_move" || name == "pending_deadline" {
 				w.Do(func() {
-					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+					if name == "pending_deadline" {
+						*now = now.Add(residentLedgerPlanDeadline)
+					} else {
+						w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+					}
 					w.stepResidentLedgerPlanner(e)
 				})
 				release <- struct{}{}
@@ -196,6 +200,15 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				w.Do(func() {
 					w.stepResidentLedgerPlanner(e)
 					s := w.aiActors.workLedgerStats.Model
+					if s.Callbacks.Discarded != 1 || s.Callbacks.Under2s+s.Callbacks.From2To5s+s.Callbacks.From5s != 1 {
+						t.Errorf("late callback: %+v", s.Callbacks)
+					}
+					if name == "pending_deadline" {
+						if s.Timeout != 1 || s.TimeoutReasons != (ledgerTimeoutReasons{BeforeCallback: 1}) || s.Stale != 0 || s.Dispatched != 0 {
+							t.Errorf("late timeout %+v", s)
+						}
+						return
+					}
 					if s.Stale != 1 || s.StaleBeforeCallback != (ledgerStaleReasons{Floor: 1}) ||
 						s.StaleAfterCallback != (ledgerStaleReasons{}) || s.Dispatched != 0 || e.party != nil {
 						t.Errorf("late callback counted twice or dispatched: %+v", s)
@@ -210,6 +223,9 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 			w.Do(func() {
 				r := e.aiActor.resident
 				switch name {
+				case "request_deadline":
+					r.workLedger.planner.pending.timedOut = true
+					*now = now.Add(residentLedgerPlanDeadline)
 				case "deadline":
 					*now = now.Add(residentLedgerPlanDeadline)
 				case "moved":
@@ -259,7 +275,13 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					if s.Dispatched != 0 || s.Stale+s.Invalid+s.Timeout != 1 || r.intent.Goal != "explore" {
 						t.Errorf("unsafe response changed the plan: %+v", s)
 					}
-					if name == "deadline" && s.Timeout != 1 || name == "illegal" && s.Invalid != 1 ||
+					if name == "request_deadline" {
+						if s.Timeout != 1 || s.TimeoutReasons != (ledgerTimeoutReasons{Request: 1}) {
+							t.Errorf("overlapping deadlines: %+v", s)
+						}
+						return
+					}
+					if name == "deadline" && (s.Timeout != 1 || s.TimeoutReasons != (ledgerTimeoutReasons{AfterCallback: 1})) || name == "illegal" && s.Invalid != 1 ||
 						name != "deadline" && name != "illegal" && s.Stale != 1 {
 						t.Errorf("incorrect rejection class: %+v", s)
 					}
@@ -331,5 +353,17 @@ func TestResidentLedgerPlannerScriptOutcomes(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestResidentLedgerCallbackTiming(t *testing.T) {
+	var c ledgerCallbacks
+	c.record(2*time.Second-time.Nanosecond, false, false)
+	c.record(2*time.Second, false, false)
+	c.record(5*time.Second-time.Nanosecond, false, true)
+	c.record(5*time.Second, false, false)
+	c.record(8*time.Second, true, true)
+	if c != (ledgerCallbacks{Under2s: 1, From2To5s: 2, From5s: 2, RequestDeadline: 1, Discarded: 2}) {
+		t.Fatal(c)
 	}
 }

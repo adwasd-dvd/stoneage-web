@@ -84,7 +84,46 @@ type residentPlanScriptOutcomes struct {
 	Interrupted   uint64 `json:"interrupted"`
 }
 
+// These three reasons partition Timeout. A known model deadline wins
+// when the world also reached the plan deadline before its next tick.
+type ledgerTimeoutReasons struct {
+	Request        uint64 `json:"request"`
+	BeforeCallback uint64 `json:"before_callback"`
+	AfterCallback  uint64 `json:"after_callback"`
+}
+
+// Elapsed buckets cover callbacks delivered to the world, including
+// discarded replies. Neither a callback nor a fast return implies success.
+// RequestDeadline and Discarded overlap the buckets and each other.
+type ledgerCallbacks struct {
+	Under2s         uint64 `json:"under_2s"`
+	From2To5s       uint64 `json:"from_2_to_under_5s"`
+	From5s          uint64 `json:"from_5s"`
+	RequestDeadline uint64 `json:"request_deadline"`
+	Discarded       uint64 `json:"discarded"`
+}
+
+func (c *ledgerCallbacks) record(elapsed time.Duration, timedOut, discarded bool) {
+	switch {
+	case elapsed < 2*time.Second:
+		c.Under2s++
+	case elapsed < 5*time.Second:
+		c.From2To5s++
+	default:
+		c.From5s++
+	}
+	if timedOut {
+		c.RequestDeadline++
+	}
+	if discarded {
+		c.Discarded++
+	}
+}
+
 type residentLedgerPlanStats struct {
+	TimeoutReasons ledgerTimeoutReasons `json:"timeout_reasons,omitzero"`
+	Callbacks      ledgerCallbacks      `json:"callbacks,omitzero"`
+
 	ScriptOutcomes residentPlanScriptOutcomes `json:"script_outcomes"`
 
 	StaleBeforeCallback ledgerStaleReasons `json:"stale_before_callback"`
@@ -421,6 +460,14 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		if !now.Before(q.deadline) || q.timedOut {
 			p.pending = nil
 			stats.Timeout++
+			switch {
+			case q.timedOut:
+				stats.TimeoutReasons.Request++
+			case q.replied:
+				stats.TimeoutReasons.AfterCallback++
+			default:
+				stats.TimeoutReasons.BeforeCallback++
+			}
 			return false
 		}
 		reasons := &stats.StaleBeforeCallback
@@ -614,21 +661,25 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	w.aiActors.modelUsage.call(now, aiModelKindLedgerPlanner)
 	go func() {
 		defer func() { <-brain.decisions }()
+		started := time.Now()
 		deadline, cancel := context.WithTimeout(w.aiContext, 8*time.Second)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
 		reply := w.askAIActor(WithLedgerChoices(ctx, input.Options), brain, residentLedgerPlannerPrompt, input)
 		timedOut := deadline.Err() == context.DeadlineExceeded
+		elapsed := time.Since(started)
 		if w.aiContext.Err() != nil {
 			return
 		}
 		w.post(func() {
 			w.aiActors.modelUsage.tokens(w.now(), aiModelKindLedgerPlanner, usage)
+			current := actor.entity == e && actor.resident.workLedger == l && p.pending == q
+			w.aiActors.workLedgerStats.Model.Callbacks.record(elapsed, timedOut, !current)
 			if actor.entity != e {
 				return
 			}
 			actor.planning = false
-			if actor.resident.workLedger == l && p.pending == q {
+			if current {
 				q.reply, q.replied, q.timedOut = strings.TrimSpace(reply.Goal), true, timedOut
 			}
 		})
