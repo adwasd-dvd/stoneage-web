@@ -3,6 +3,7 @@ package world
 import (
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"strings"
 	"testing"
@@ -408,6 +409,17 @@ func TestResidentMarefiaSamugirRetry(t *testing.T) {
 									w.removeGround(o)
 								}
 							}
+							if mode == "shared" {
+								// The first draw chooses the injury line, the second the actual cap.
+								pet.HP = 1
+								for seed := uint64(1); seed < 200; seed++ {
+									rng := rand.New(rand.NewPCG(seed, 2092))
+									if rng.IntN(2) == 1 && rng.IntN(2) == 0 {
+										w.rnd = rand.New(rand.NewPCG(seed, 2092))
+										break
+									}
+								}
+							}
 							if mode == "changed" {
 								replacement := *pet
 								e.pets.Pets[2] = &replacement
@@ -420,12 +432,24 @@ func TestResidentMarefiaSamugirRetry(t *testing.T) {
 					return
 				}
 				success := mode == "direct" || mode == "shared"
-				if (pet.LimitLevel == 15) != success || !success && e.pets.Pets[2].LimitLevel != 10 || mode == "blocked" && attempts != 6 {
+				if (pet.LimitLevel == 15) != success || !success && e.pets.Pets[2].LimitLevel != 10 || mode == "blocked" && attempts != 6 || mode == "shared" && attempts != 3 {
 					t.Error("unexpected retry", attempts, pet.LimitLevel)
 				}
-				h := e.aiActor.history[len(e.aiActor.history)-1]
-				if success != strings.Contains(h.Text, "上限升至 15") || !success && h.Kind == "辅助完成" {
-					t.Error("wrong completion receipt", h.Kind, h.Text)
+				hits := 0
+				for _, h := range e.aiActor.history {
+					if !strings.Contains(h.Text, p.Title) {
+						continue
+					}
+					switch h.Kind {
+					case "辅助完成", "辅助结束", "脚本结束":
+						hits++
+						if success != strings.Contains(h.Text, "上限升至 15") || !success && h.Kind == "辅助完成" {
+							t.Error("wrong completion receipt", h.Kind, h.Text)
+						}
+					}
+				}
+				if hits != 1 {
+					t.Error("terminal receipts", hits)
 				}
 			})
 		})
