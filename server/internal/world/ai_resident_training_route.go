@@ -216,7 +216,7 @@ func (w *World) takeResidentNativeTrainingTransport(e *entity) bool {
 			utility := 1 + float64(candidate.level)/60
 			sample := e.aiActor.resident.training.known[area.Index]
 			if w.now().Before(sample.Until) && abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) {
-				utility = min(6, max(-5, sample.locationScore()))
+				utility = min(6, max(-5, sample.locationScore(w.residentIdleSpeed(w.now()))))
 			}
 			if utility <= bestUtility {
 				continue

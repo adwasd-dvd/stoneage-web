@@ -429,12 +429,20 @@ func TestResidentPracticeSeparatesPersonalMultiplier(t *testing.T) {
 		if !ok || source != "shared" || rate != boosted.Base.Score || advice != rate || xph != 300*60 {
 			t.Fatalf("peer gain %v %v %s advice %v", rate, xph, source, advice)
 		}
-		if own, xp, src := w.residentAreaGain(author, area); xp != xph || own != rate || boosted.locationScore() != rate || src != "measured" {
+		if own, xp, src := w.residentAreaGain(author, area); xp != xph || own != rate || boosted.locationScore(w.residentIdleSpeed(w.now())) != rate || src != "measured" {
 			t.Fatalf("owner ranking is not comparable %v %v %s", own, xp, src)
 		}
 		trial.begin(*now)
 		if trial.latestLocation == nil || trial.latestLocation.PerMinute != rate || trial.latestLocation.Experience == trial.latest.Experience {
 			t.Fatal("personal multiplier leaked into next decision")
+		}
+		if boosted.locationScore(boosted.Base.Pace+1) > 0 || trial.locationComparison(boosted.Base.Pace+1).PerMinute > 0 {
+			t.Fatal("prior speed boosted new ranking")
+		}
+		*now = now.Add(10 * time.Second)
+		w.settleResidentTraining(author, trial)
+		if trial.locationComparison(boosted.Base.Pace).PerMinute > 0 || trial.known[area.Index].Base != boosted.Base {
+			t.Fatal("short window inherited previous score or erased established sample")
 		}
 		ordinary := measure(reader, 1)
 		if !ordinary.shareablePractice() || *ordinary.Base != *boosted.Base || len(w.aiActors.verifiedPractice) != 1 {
@@ -477,14 +485,14 @@ func TestResidentPracticePaceChangesBetweenBattles(t *testing.T) {
 		if sample.Base == nil || sample.Base.Pace != 0 || sample.Shared || tr.latestShare != nil || len(w.aiActors.practiceReports) != 0 {
 			t.Fatalf("shared a mixed window %+v", sample)
 		}
-		if sample.locationScore() > 0 || tr.latestLocation.PerMinute > 0 {
+		if sample.locationScore(w.residentIdleSpeed(w.now())) > 0 || tr.latestLocation.PerMinute > 0 {
 			t.Fatal("pace transition increased location utility")
 		}
 		if _, _, src := w.residentAreaGain(e, w.game.Battle.AreaAt(e.floor, e.x, e.y)); src == "measured" {
 			t.Fatal("mixed pace in area ranking")
 		}
 		sample.Spot, sample.Base = nil, nil
-		if sample.locationScore() > 0 {
+		if sample.locationScore(w.residentIdleSpeed(w.now())) > 0 {
 			t.Fatal("mixed party retained personal bonus")
 		}
 		checked = true
@@ -503,12 +511,12 @@ func TestResidentPracticeNoPositiveFallback(t *testing.T) {
 		tr.outcome.PetLevels = 1
 		*now = now.Add(3 * time.Minute)
 		w.settleResidentTraining(e, tr)
-		if tr.latest.PerMinute <= 0 || tr.latestLocation == nil || tr.locationComparison().PerMinute > 0 {
+		if tr.latest.PerMinute <= 0 || tr.latestLocation == nil || tr.locationComparison(w.residentIdleSpeed(w.now())).PerMinute > 0 {
 			t.Fatal("pet-only progress was lost or used to rank a location")
 		}
 		// A restart restores the personal score but not the transient window.
 		restored := residentTrainingTrial{latest: &residentTrainingScore{Experience: 100, PerMinute: 30, Levels: 2, PetLevels: 1}}
-		if score := restored.locationComparison(); score.PerMinute != 0 || score.Experience != 0 || score.PetLevels != 0 {
+		if score := restored.locationComparison(w.residentIdleSpeed(w.now())); score.PerMinute != 0 || score.Experience != 0 || score.PetLevels != 0 {
 			t.Fatal("restored personal gain reused")
 		}
 		checked = true
