@@ -9,6 +9,8 @@ import (
 
 const mineID = playerQuestPrefix + "mine-certificate"
 
+var mineSite = activities.Route{Floor: 10603, At: activities.Point{33, 10}, Action: "encounter", Encounter: 239}
+
 type mineRun struct {
 	ore              int
 	book, challenged bool
@@ -276,7 +278,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 				w.mineWalk(e, t, 10603, mineSecond)
 				return
 			}
-			r := activities.Route{Floor: 10603, At: activities.Point{33, 10}, Action: "encounter", Encounter: 239}
+			r := mineSite
 			if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, 239) {
 				stop("请检查驱魔和遇敌设置")
 				return

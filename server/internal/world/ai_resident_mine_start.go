@@ -19,7 +19,8 @@ func (w *World) planMineDeparture(e *entity) southDeparturePlan {
 	default:
 		return none
 	}
-	if e.party != nil || e.eventNow(37) || w.hasItem(e, 2687) || w.hasItem(e, 2697) || residentHasFreight(e) || !w.residentIslandQuestReady(e) ||
+	if e.party != nil || e.eventNow(37) || w.hasItem(e, 2687) || w.hasItem(e, 2697) ||
+		residentHasFreight(e) || !w.residentIslandQuestReady(e) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mineDeparture}) ||
 		(!e.eventDone(4) && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)) {
 		return none
@@ -32,6 +33,9 @@ func (w *World) planMineDeparture(e *entity) southDeparturePlan {
 		return none
 	}
 	slot := residentFreightFeatherItemSlot(e, 13061)
+	if w.automaticWarpBlocked(e) {
+		return none
+	}
 	probe := *e
 	probe.floor, probe.x, probe.y = 1000, 92, 99
 	if slot >= 0 {
@@ -60,6 +64,12 @@ func (w *World) planMineDeparture(e *entity) southDeparturePlan {
 	a, value := w.residentMine(&probe)
 	if value <= 0 {
 		return none
+	}
+	if w.countItem(e, 2471) < 5 {
+		probe.floor, probe.x, probe.y = mineSite.Floor, mineSite.At[0], mineSite.At[1]
+		if !w.activityEncounterEnabled(&probe, mineSite) {
+			return none
+		}
 	}
 	exit, ok := w.game.WarpAt(1000, 49, 118)
 	if !ok || exit.ToFloor != 100 || w.warpClosedReason(exit) != "" {

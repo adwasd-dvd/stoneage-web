@@ -19,6 +19,7 @@ func TestMineDeparture(t *testing.T) {
 	for stage := 0; stage <= 3; stage++ {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
 		gemLibrary(t, w)
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
@@ -29,6 +30,14 @@ func TestMineDeparture(t *testing.T) {
 			e := w.placeAIActor(p, 2000, 62, 58)
 			equipGemTraveller(t, w, e)
 			removeAntelopeFeather(e)
+			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13061])})
+			e.clearEvent(4)
+			w.chooseResidentIntent(e)
+			if bid := residentSelectedBid(e.aiActor.resident.intent); bid.Quest != "adult-rite" && bid.Quest != "hero-shell" {
+				t.Fatalf("expected a village quest before mining, got %+v", bid)
+			}
+			e.setEventDone(4)
+			e.aiActor.resident.intent.Until, e.aiActor.resident.nextIntent = w.now(), w.now()
 			for _, event := range []int{9, 10, 11, 12, 13, 14, 15, 16} {
 				e.setEventDone(event)
 			}
@@ -47,6 +56,16 @@ func TestMineDeparture(t *testing.T) {
 			}
 		}
 		if stage == 1 {
+			bag := *e.inv
+			for _, id := range []int{1528, 2609, 2704} {
+				if w.addItem(e.inv, w.newItem(g.Items[id])) < 0 {
+					t.Fatal("cargo setup")
+				}
+				if w.planMineDeparture(e).value > 0 || w.stepMineDeparture(e) || e.floor != 2009 || w.countItem(e, 13061) != 1 || !w.hasItem(e, id) {
+					t.Fatalf("unsafe flight with item %d", id)
+				}
+				*e.inv = bag
+			}
 			e.char.Gold = 999
 			if w.stepMineDeparture(e) || e.floor != 2009 || w.countItem(e, 13061) != 1 {
 				t.Fatal("stale flight")
@@ -113,7 +132,7 @@ func checkMineDepartureGuards(t *testing.T, w *World, e *entity) {
 		t.Fatal("missing candidate")
 	}
 	bag := *e.inv
-	for _, id := range []int{2402, 2474, 2687, 2581} {
+	for _, id := range []int{2402, 2474, 2687, 2581, 2609, 2704, 1528} {
 		if w.addItem(e.inv, item(id)) < 0 {
 			t.Fatal("setup")
 		}
@@ -134,6 +153,18 @@ func checkMineDepartureGuards(t *testing.T, w *World, e *entity) {
 	r.downGuard.blocked = map[int]time.Time{239: w.now().Add(time.Hour)}
 	reject("unsafe mine")
 	r.downGuard.blocked = nil
+	w.Rules.EncounterRate = 0
+	reject("encounters disabled")
+	for range 5 {
+		if w.addItem(e.inv, item(2471)) < 0 {
+			t.Fatal("ore setup")
+		}
+	}
+	if w.planMineDeparture(e).value <= 0 {
+		t.Fatal("five ores need no encounter")
+	}
+	*e.inv = bag
+	w.Rules.EncounterRate = 1
 	e.char.Gold = 999
 	reject("budget")
 	e.char.Gold = 50000
