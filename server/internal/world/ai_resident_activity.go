@@ -605,6 +605,14 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	step, ok := plan.Next(state)
+	if plan.ID == "hero-shell" && !state.Complete && e.eventDone(2) {
+		if reason := w.heroShellRecoveryBlock(e); reason != "" {
+			if isResident(e) {
+				return activities.Step{}, false
+			}
+			return activities.Step{Plan: plan.Title, PlanID: plan.ID, Blocked: reason}, true
+		}
+	}
 	if plan.ID == shellFlowerPlan && !state.Complete {
 		if reason := w.shellFlowerBlock(e); reason != "" {
 			if isResident(e) {

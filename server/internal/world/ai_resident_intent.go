@@ -292,7 +292,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
-			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) ||
+			if !residentCanRunActivityWithParty(e, plan.ID) || w.residentQuestFinished(e, plan) ||
 				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 				continue
 			}

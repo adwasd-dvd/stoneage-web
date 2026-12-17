@@ -3,6 +3,7 @@ package world
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -55,6 +56,10 @@ func TestShellFlower(t *testing.T) {
 				w.addItem(e.inv, w.newItem(w.game.Items[13061]))
 				w.itemsChanged(e)
 				if ai {
+					if _, ok := w.residentActivityStep(e, activityPlanByID(t, shellFlowerPlan)); ok {
+						t.Error("no safe shell recovery with only SP1")
+					}
+					e.char.SavePoints = 1
 					pet := w.petAt(e, e.pets.Battle)
 					pet.Level, pet.VariableAI = 30, 10000
 					e.setEventDone(4)
@@ -124,6 +129,40 @@ func TestShellFlower(t *testing.T) {
 					}
 				}
 			})
+			if ai && !t.Failed() {
+				w.Do(func() {
+					// Later, after training and returning to Marina's village.
+					now = now.Add(time.Hour)
+					e.char.Level = 80
+					e.char.HP, e.char.MP = w.maxHPMP(e)
+					w.placeOnFloor(e, 2000, 54, 92, 0)
+					shell := activityPlanByID(t, "hero-shell")
+					pet := w.petAt(e, e.pets.Battle)
+					pet.Level = 80
+					pet.HP = w.petMaxHP(pet)
+					ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+					bid := ranking[0]
+					if bid.Quest != shell.ID || !w.runResidentScoredAction(e, bid) {
+						t.Error("cannot seek a new shell", bid.Goal, bid.Quest, bid.Reason)
+						return
+					}
+					advance()
+					if !e.eventNow(2) || w.countItem(e, 2414) != 1 || w.countItem(e, 2415) != 1 {
+						t.Error("shell recovery", e.eventDone(2), e.eventNow(2), w.countItem(e, 2414), w.countItem(e, 2415), e.aiActor.goal)
+						return
+					}
+					now = now.Add(3 * time.Second)
+					w.addItem(e.inv, w.newItem(w.game.Items[13061]))
+					if !w.startResidentActivityScript(e, &residentHeroIslandEntryScript, "hero-island-entry") {
+						t.Error("cannot enter island")
+						return
+					}
+					advance()
+					if e.floor != 500 || w.countItem(e, 2414) != 1 || w.countItem(e, 2415) != 1 {
+						t.Error("island", e.floor, e.aiActor.goal)
+					}
+				})
+			}
 			if w.Panics() != 0 {
 				t.Error("panic")
 			}
@@ -269,7 +308,13 @@ func TestShellFlowerResidentReload(t *testing.T) {
 			}
 		}
 		check(false)
+		e.char.SavePoints = 1
+		check(false)
 		e.setEventDone(63)
+		check(false)
+		e.setEventNow(64)
+		check(false)
+		e.setEventDone(64)
 		check(true)
 		for _, event := range []int{6, 7, 23, 24, 25, 26, 140} {
 			e.setEventNow(event)
@@ -323,5 +368,59 @@ func TestShellFlowerResidentReload(t *testing.T) {
 	next, e := load(world)
 	if !e.eventDone(2) || next.countItem(e, 2415) != 1 || next.hasItem(e, 2414) || next.startResidentActivityScript(e, &residentShellFlowerScript, shellFlowerPlan) {
 		t.Error("unexpected repeat or lost reward")
+	}
+}
+
+func TestShellFlowerLostReward(t *testing.T) {
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "lostflower", 1000, 56, 124)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	p := activityPlanByID(t, shellFlowerPlan)
+	hero := activityPlanByID(t, "hero-shell")
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		e.char.Hometown, e.char.SavePoints, e.char.Level = 1, 0, 80
+		e.setEventDone(2)
+		hint := func(want string) {
+			t.Helper()
+			entry := proto.AssistScript{}
+			w.describeAssistQuestStep(e, p, &entry)
+			if !strings.Contains(entry.Reason, want) || entry.StartAnyway {
+				t.Error("hint", entry.Reason, want)
+			}
+		}
+		add := func(id int) int { return w.addItem(e.inv, w.newItem(w.game.Items[id])) }
+		slot := add(2414)
+		hint("反向")
+		e.inv[slot] = nil
+		slot = add(2552)
+		hint("环岛")
+		if step, ok := w.playerActivityStep(e, hero); ok && step.Blocked == "" {
+			t.Error("JOT reset")
+		}
+		if !e.eventDone(2) {
+			t.Error("lost JOT branch")
+		}
+		e.inv[slot] = nil
+		e.char.Hometown = 0
+		hint("登记")
+		e.char.Hometown = 1
+		hint("日美子")
+		n := w.residentActivityNPC(p.Stage[0].Target)
+		for _, button := range []int{BtnNo, BtnYes} {
+			w.exTypeCheck(e, n, "")
+			if e.window == nil || e.window.seq != seqExClean {
+				t.Error("no native reset")
+				return
+			}
+			w.exchangeReply(e, n, e.window, button, "")
+			if e.eventDone(2) != (button == BtnNo) || w.hasItem(e, 2415) || w.hasItem(e, 2414) {
+				t.Error("reset", button)
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("panic")
 	}
 }

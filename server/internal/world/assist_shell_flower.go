@@ -30,7 +30,10 @@ func (w *World) shellFlowerBlock(e *entity) string {
 	}
 	if e.aiActor != nil {
 		// Preserve travel and other hand-ins even when this offer wins a new bid.
-		island := e.char.Level >= 80 && !e.eventDone(63)
+		// Only Yayoi can reset event 2 while the flower is still held.
+		// Her reset needs SP 0/3 and her next request needs SP 1/2.
+		recoverable := (savePointFlag(e, 0) || savePointFlag(e, 3)) && (savePointFlag(e, 1) || savePointFlag(e, 2))
+		island := !e.eventDone(64) && (e.char.Level >= 80 || e.eventNow(63) || e.eventDone(63) || e.eventNow(64) || !recoverable)
 		goaya := e.eventNow(6) || e.eventNow(7)
 		ore := e.eventNow(23) || e.eventNow(24) || e.eventNow(25) || e.eventNow(26) || w.hasItem(e, 2503) || w.hasItem(e, 2504)
 		if island || goaya || ore || e.eventNow(140) || w.hasItem(e, 19715) {
@@ -39,6 +42,38 @@ func (w *World) shellFlowerBlock(e *entity) string {
 		if !w.hasItem(e, 2414) && !w.hasItem(e, 13061) {
 			return "备好单人萨姆吉尔羽毛后再接送花委托"
 		}
+	}
+	return ""
+}
+
+// Event 2 can end with either reward. Hero island checks the shell itself,
+// including on return trips after the rescue and before the four stones.
+func (w *World) residentQuestFinished(e *entity, plan activities.Plan) bool {
+	if plan.ID == "hero-shell" && !e.eventDone(64) {
+		return w.nativeActivityComplete(e, plan)
+	}
+	return e.eventDone(plan.Event)
+}
+
+func (w *World) flowerRecoveryHint(e *entity) string {
+	if _, next := jotProgress(e); next != 0 {
+		return "请先完成南岛环岛，重置委托会改变答题路线"
+	}
+	if w.hasItem(e, 2414) {
+		return "委托已结束，背包有贝壳，可能已完成反向送花。请保留贝壳，先核对入岛用途。"
+	}
+	if !savePointFlag(e, 1) && !savePointFlag(e, 2) {
+		return "委托已结束。若花已遗失，请先登记玛丽娜丝或加加记录点，再找萨姆吉尔的日美子。"
+	}
+	return "委托已结束。若花已遗失，请到萨姆吉尔（57,124）找日美子，手动确认重置后再找弥生。"
+}
+
+func (w *World) heroShellRecoveryBlock(e *entity) string {
+	if _, next := jotProgress(e); next != 0 {
+		return "请先完成南岛环岛，重置委托会改变答题路线"
+	}
+	if w.hasItem(e, 2415) && !savePointFlag(e, 0) && !savePointFlag(e, 3) {
+		return "请先登记萨姆吉尔或卡鲁它那记录点，再找弥生恢复贝壳委托，保留现有花"
 	}
 	return ""
 }

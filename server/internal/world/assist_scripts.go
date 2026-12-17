@@ -273,6 +273,8 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Progress = "已接下任务，进度保存在角色身上"
 	}
 	switch {
+	case plan.ID == shellFlowerPlan && e.eventDone(2) && !w.hasItem(e, 2415):
+		entry.Reason = w.flowerRecoveryHint(e)
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
 	case questApproachOnly(e, plan):
