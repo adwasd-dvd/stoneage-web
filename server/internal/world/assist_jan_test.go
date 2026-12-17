@@ -101,11 +101,14 @@ func janEndCheck(t *testing.T, w *World, e *entity, gold int) {
 
 func janCheckTickets(t *testing.T, w *World, e *entity, gold, spare int) {
 	t.Helper()
-	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || w.countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.countItem(e, 13046) != spare || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
-		t.Errorf("settlement gold=%d prize=%d flute=%d", e.char.Gold, w.janPrizes(e), w.countItem(e, 2489))
+	if !e.eventDone(20) || !e.eventDone(21) || !e.eventDone(22) || e.eventNow(20) || e.eventNow(21) || w.janPrizes(e) != 1 || countItem(e, 2489) != 1 || e.char.Gold != gold || w.hasItem(e, 13066) || w.countItem(e, 13046) != spare || w.hasItem(e, 2486) || w.hasItem(e, 2487) || w.hasItem(e, 2488) {
+		t.Errorf("settlement gold=%d prize=%d flute=%d", e.char.Gold, w.janPrizes(e), countItem(e, 2489))
 	}
 	if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: []int{2488}}); task != nil {
 		t.Error("duplicate delivery")
+	}
+	if got := countItem(e, 2489); got != 1 {
+		t.Errorf("flute count after retry = %d", got)
 	}
 }
 

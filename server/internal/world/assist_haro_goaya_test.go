@@ -287,14 +287,17 @@ func TestHaroGoaya(t *testing.T) {
 				check(w, e, afterJan)
 				if !cedar {
 					if ai {
-						// A resident may put the bracelet on between quest completion and reload.
+						// A resident may put the bracelet and flute on between quest completion and reload.
 						for range len(e.inv) {
-							if w.countItem(e, 1206) == 0 || !w.equipResidentLoot(e) {
+							if (w.countItem(e, 1206) == 0 && w.countItem(e, 2489) == 0) || !w.equipResidentLoot(e) {
 								break
 							}
 						}
 						if w.countItem(e, 1206) != 0 || countItem(e, 1206) != 1 {
 							t.Error("expected equipped bracelet before saving")
+						}
+						if w.countItem(e, 2489) != 0 || countItem(e, 2489) != 1 {
+							t.Error("expected equipped flute before saving")
 						}
 						w.saveAIActor(e)
 					}
