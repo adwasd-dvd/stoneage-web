@@ -22,7 +22,7 @@ func TestResidentGuidePetCombined(t *testing.T) {
 		if len(notes) != 1 || notes[0].Text != want || petRebirthAnswer(q) != want {
 			t.Fatal(q, notes)
 		}
-		for _, term := range []string{"人物至少80级，须已完成成人礼", "目标宠至少80级", "材料宠", "同一轮不能重复领", "须等人物转生", "开宠物包也不算任务领宠"} {
+		for _, term := range []string{"人物至少80级，须已完成成人礼", "目标宠至少80级", "材料宠", "同一轮不能重复领", "须等人物转生", "到水晶柱", "开宠物包也不算任务领宠"} {
 			if !strings.Contains(want, term) {
 				t.Fatal(term)
 			}
