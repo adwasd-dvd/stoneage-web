@@ -225,7 +225,17 @@ func antelopeResidentFlights(t *testing.T, mixed bool, action string, pauseFloor
 			antelopeEndGold(t, w, e, gold)
 			return
 		}
-		if !antelopeStart(t, w, e) {
+		if i == 0 && action == "readmit" && pauseFloor == 5000 {
+			// Force the real fallback branch after an unavailable first choice.
+			r := p.resident
+			r.nextIntent = w.now().Add(30 * time.Second)
+			r.intent = residentIntent{Goal: "script", Until: r.nextIntent, Ranking: &[13]residentBid{
+				{Goal: "script", Script: "unavailable"}, {Goal: "quest", Quest: antelopeID},
+			}}
+			if !w.stepResidentSelectedSkill(e) || r.sharedAssist == nil || r.sharedAssist.id != antelopeID || residentSelectedBid(r.intent).Quest == antelopeID {
+				t.Fatal("missing fallback")
+			}
+		} else if !antelopeStart(t, w, e) {
 			return
 		}
 		if i == 0 && action == "readmit" {
