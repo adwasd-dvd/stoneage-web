@@ -513,7 +513,7 @@ func TestShinzoHelperRecovery(t *testing.T) {
 	}{
 		{shinzoJade, 30607, 11, "supply"}, {shinzoReturn, 30605, 10, "supply"},
 		{shinzoJade, 30607, 11, "timeout"}, {shinzoJade, 30607, 11, "quest"},
-		{shinzoJade, 30607, 11, "prepared"}, {shinzoJade, 30607, 11, "rejoin"},
+		{shinzoJade, 30607, 11, "prepared"}, {shinzoJade, 30607, 11, "rejoin"}, {shinzoJade, 30607, 11, "landing"},
 	} {
 		t.Run(tc.id+tc.mode, func(t *testing.T) {
 			w, _, game := setup(t)
@@ -578,20 +578,29 @@ func TestShinzoHelperRecovery(t *testing.T) {
 					if !w.stepResidentSharedAssist(e) || residentHistoryCount(p, tc.id) != 1 {
 						t.Error("expected one wait record")
 					}
-					if tc.mode == "rejoin" {
-						leader := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], tc.floor, 8, tc.y)
+					if tc.mode == "landing" || tc.mode == "rejoin" {
+						if tc.mode == "landing" {
+							w.placeOnFloor(e, 30602, 47, 24, e.dir)
+						}
+						floor, x, y := e.floor, e.x, e.y
+						leader := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], floor, x+1, y)
 						w.attachCompanion(leader, p)
 						now = now.Add(residentSharedAssistPatience)
 						give()
 						w.tickConfiguredFieldRecovery()
 						w.tickPlayerAssistTasks()
-						if p.owner != leader || e.party == nil || p.resident.sharedAssist != nil || e.assistTask != nil || !run.closed || e.floor != tc.floor || e.x != 7 || e.y != tc.y {
+						if p.owner != leader || e.party == nil || p.resident.sharedAssist != nil || e.assistTask != nil || !run.closed || e.floor != floor || e.x != x || e.y != y {
 							t.Error("old route survived recruitment")
 						}
 						return
 					}
 					if tc.mode == "timeout" {
 						now = now.Add(residentSharedAssistPatience)
+						e.char.HP = -1
+						w.tickPlayerAssistTasks()
+						if run.task.state != "paused" {
+							t.Error("late heal restarted expired walk")
+						}
 						if w.stepResidentSharedAssist(e) || p.resident.sharedAssist != nil || e.assistTask != nil {
 							t.Error("infinite wait")
 						}

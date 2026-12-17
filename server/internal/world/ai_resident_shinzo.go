@@ -425,11 +425,13 @@ func (w *World) shinzoHelperReturning(e *entity, run *residentSharedAssist) bool
 		w.hasItem(e, 19622) || w.hasItem(e, 19623) {
 		return false
 	}
-	switch run.id {
-	case shinzoReturn:
-		return e.floor == 30605 || e.floor == 30604 || e.floor == 30603
-	case shinzoJade:
-		return e.floor == 30607 || e.floor == 30604 || e.floor == 30603
+	switch e.floor {
+	case 30602, 30603, 30604:
+		return true
+	case 30605:
+		return run.id == shinzoReturn
+	case 30607:
+		return run.id == shinzoJade
 	}
 	return false
 }

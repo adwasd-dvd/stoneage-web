@@ -339,10 +339,10 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 		return false, "挑战等候已结束"
 	case c.petRoute != nil:
 		return false, "出战宠物不符合路线条件"
-	case (c.charHP > 0 || c.encounterHP > 0) && task.reason == assistReasonPlayerHP && w.shinzoHelperReturning(e, run):
+	case !c.helperUntil.IsZero():
 		// A helper may receive medicine from another player after leaving
 		// the party. Keep the cursor, but never extend the original deadline.
-		if paused < residentSharedAssistPatience {
+		if w.now().Before(c.helperUntil) && w.shinzoHelperReturning(e, run) {
 			if !task.help.countedWait && !w.residentCanFieldRecover(e) {
 				w.recordAIProfile(e.aiActor, "辅助暂停", run.title+" · 原地等候治疗，最多三分钟。"+task.detail)
 			}

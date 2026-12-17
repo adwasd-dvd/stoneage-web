@@ -968,6 +968,11 @@ func (w *World) pausePlayerAssist(e *entity, pause assistPause) {
 		delete(w.assistWalks, e)
 		task.path = nil
 		task.resume = pause.resume
+		if code == assistReasonPlayerHP && (pause.resume.charHP > 0 || pause.resume.encounterHP > 0) && isResident(e) {
+			if run := e.aiActor.resident.sharedAssist; run != nil && run.task == task && w.shinzoHelperReturning(e, run) {
+				task.resume.helperUntil = w.now().Add(residentSharedAssistPatience)
+			}
+		}
 		w.pauseAssistGoal(task)
 		w.noteAssistHelpPause(e, task)
 		task.sendStatus(e, "paused", reason, false)
