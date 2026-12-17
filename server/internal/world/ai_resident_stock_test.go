@@ -116,7 +116,7 @@ func TestResidentStock(t *testing.T) {
 }
 
 func TestResidentStockMixed(t *testing.T) {
-	for _, scenario := range []string{"buy difference", "gift", "reserve", "lost funds", "lost stock"} {
+	for _, scenario := range []string{"buy difference", "gift", "reserve", "lost funds", "lost stock", "counter reserve"} {
 		t.Run(scenario, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -144,7 +144,7 @@ func TestResidentStockMixed(t *testing.T) {
 					return
 				}
 				remedies, blocked := w.residentScriptPreparation(e, p)
-				if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyStock || !w.prepareResidentScriptRemedies(e, p, remedies) {
+				if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyStock || remedies[0].gold != 7500 || !w.prepareResidentScriptRemedies(e, p, remedies) {
 					t.Fatalf("no mixed order: %+v %+v", remedies, blocked)
 				}
 				for range 200 {
@@ -173,6 +173,13 @@ func TestResidentStockMixed(t *testing.T) {
 				case "lost funds", "lost stock":
 					if r.sharedAssist != nil || r.afterSupply != nil || r.stockRetry.IsZero() {
 						t.Fatal("stale order authorized")
+					}
+					return
+				case "counter reserve":
+					e.char.Gold = 8000
+					runResidentSupply(t, w, e)
+					if e.char.Gold != 8000 || w.contractItemCount(e, want) != 1 || r.afterSupply != nil {
+						t.Fatal("spent reserved gold at counter")
 					}
 					return
 				case "gift":

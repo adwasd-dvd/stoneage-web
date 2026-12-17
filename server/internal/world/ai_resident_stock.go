@@ -355,6 +355,9 @@ func (w *World) stockCheckout(e *entity, p *activities.Script) ([]residentScript
 	if len(order.lines) != len(gaps) || order.gold > src.budget || e.char.Gold-order.gold < req.Gold || w.freeBagSlots(e)-order.slots < max(2, req.FreeBag) {
 		return nil, false
 	}
+	for i := range order.lines {
+		order.lines[i].stockProgram = p
+	}
 	return order.lines, true
 }
 
@@ -374,4 +377,26 @@ func coveredStockOrder(quoted, actual []residentScriptRemedy) bool {
 		}
 	}
 	return true
+}
+
+// The walk to the shop may outlive the budget or the original work.
+// Reprice remaining quantities at the confirmed ceilings before each sale.
+func (w *World) validStockPurchase(e *entity, p *activities.Script, lines []supplyLine) bool {
+	if !isResident(e) || w.residentLedgerMode() != residentLedgerOn || w.aiActors.scripts[p.ID] != p || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+		return false
+	}
+	req := departureRequirements(e, p)
+	slots, cost := 0, 0
+	for _, line := range lines {
+		if line.stockProgram != p || line.category != supplyItem {
+			return false
+		}
+		n := max(0, line.need-w.contractItemCount(e, line.item))
+		if n > line.count-line.bought || n > 0 && w.poolItemCount(e, line.item) > 0 {
+			return false
+		}
+		slots += n
+		cost += n * line.good.price
+	}
+	return cost <= w.residentDiscretionaryGold(e) && e.char.Gold-cost >= req.Gold && w.freeBagSlots(e)-slots >= max(2, req.FreeBag)
 }

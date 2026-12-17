@@ -30,13 +30,14 @@ const (
 )
 
 type residentScriptRemedy struct {
-	kind      residentScriptRemedyKind
-	shortfall scriptShortfall
-	npc       *entity
-	good      shopGood
-	count     int
-	petSlot   int
-	practice  residentAbuPractice
+	stockProgram *activities.Script // only for the balance after a verified storage trip
+	kind         residentScriptRemedyKind
+	shortfall    scriptShortfall
+	npc          *entity
+	good         shopGood
+	count        int
+	petSlot      int
+	practice     residentAbuPractice
 	// remedySell: the piles planned for sale and what the goal keeps.
 	sell []*Item
 	keep []activities.ContractItem
@@ -82,7 +83,11 @@ func (r residentScriptRemedy) describe() string {
 func (w *World) residentScriptPreparation(e *entity, p *activities.Script) ([]residentScriptRemedy, *scriptShortfall) {
 	if e.floor == fishingVillage && (e.char.Pool != "" || p.Requirements().FreeBag > 0 && w.freeBagSlots(e) < max(2, p.Requirements().FreeBag)) {
 		if plan, ok := w.planResidentStock(e, p); ok {
-			return []residentScriptRemedy{{kind: remedyStock, npc: plan.clerk, gold: plan.fee}}, nil
+			cost := plan.fee
+			for _, line := range plan.purchases {
+				cost += line.gold
+			}
+			return []residentScriptRemedy{{kind: remedyStock, npc: plan.clerk, gold: cost}}, nil
 		}
 	}
 	req := p.Requirements()
@@ -338,6 +343,7 @@ func (w *World) prepareResidentSupply(e *entity, p *activities.Script, batch []r
 	texts := make([]string, 0, len(batch))
 	for _, remedy := range batch {
 		line := remedy.supplyLine()
+		line.stockProgram = remedy.stockProgram
 		line.heroEntryFare = p.ID == residentHeroIslandEntryScript.ID && line.item.Name == "feather:1000"
 		lines = append(lines, line)
 		texts = append(texts, remedy.describe())
