@@ -532,6 +532,25 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 			if stale := w.ledgerSupplyQuote(b, block, true); !strings.Contains(stale.fact.ForumCaution, "异价") || stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
 				t.Fatal("changed price cited")
 			}
+			if destination == 5000 {
+				recorder := make(actorBrainRecorder, 1)
+				brain := &AIActorBrain{model: recorder}
+				loadTravelNotes(t, brain, false)
+				previous := w.aiActors.brain
+				w.aiActors.brain = brain
+				facts, _ := w.residentLedgerPlanFacts(b, l, w.residentLedgerPlanRanking(b, snapshot), snapshot)
+				w.aiActors.brain = previous
+				w.askAIActor(t.Context(), brain, residentLedgerPlannerPrompt, actorObservation{Goal: "交通补给", LedgerPlanFacts: facts})
+				request := (<-recorder).input
+				var got actorObservation
+				if json.Unmarshal([]byte(request), &got) != nil || got.LedgerPlanFacts == nil || len(got.LedgerPlanFacts.Supply) != 1 || strings.Contains(request, "旧价") {
+					t.Fatalf("unexpected model input %s", request)
+				}
+				offer := got.LedgerPlanFacts.Supply[0]
+				if offer.Reference == nil || len(offer.Reference.Sections) != 2 || offer.Resume == nil || offer.Resume.Program != program.ID || offer.Resume.Step != q.attempt.key.Step || offer.TravelQuote != travel || offer.PriorStep != "" || !strings.Contains(offer.ForumCaution, "异价") || offer.Option != q.fact.Option {
+					t.Fatalf("incomplete model input %s", request)
+				}
+			}
 			post.Experience.MaxCost--
 			post.Failed = 1
 			checkDirect()

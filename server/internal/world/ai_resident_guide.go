@@ -27,6 +27,7 @@ func (b *AIActorBrain) LoadResidentGuide(path string, legacy bool) error {
 		excerpts[i].legacy = legacy
 		excerpts[i].document = true
 	}
+	b.travelGuideIndex.add(excerpts)
 	b.guide = append(b.guide, excerpts...)
 	return nil
 }
@@ -108,6 +109,11 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 	}
 	if len(stages) > 0 {
 		return stages
+	}
+	// A live fare already has its scoped references. Do not mix in
+	// keyword matches for other shops or legacy single-ticket prices.
+	if o.LedgerPlanFacts != nil && slices.ContainsFunc(o.LedgerPlanFacts.Supply, func(s residentSupplyOption) bool { return s.Reference != nil }) {
+		return nil
 	}
 	if len(b.guide) == 0 {
 		return nil

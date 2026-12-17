@@ -116,6 +116,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	var pause string
 	w.Do(func() {
 		m = useTestScriptHelp(w, t.Context())
+		if scenario == "forde" {
+			loadTravelNotes(t, w.aiActors.brain, false)
+		}
 		e := w.players[id]
 		if flight {
 			// Start at an already authorized native flight, before the missing ticket check.
@@ -166,6 +169,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
 	facts := nextScriptHelpFacts(t, m)
+	if scenario == "forde" && (facts.Reference == nil || len(facts.Reference.Sections) != 2 || facts.TravelQuote == nil || !facts.TravelQuote.Group || facts.TravelQuote.Destination != 5000) {
+		t.Fatal("player help missing scoped reference and native group quote")
+	}
 	if facts.Failure != assistReasonMissingItem || facts.Need != 1 || facts.Have != 0 || facts.FillGold <= 0 {
 		t.Fatalf("missing item facts: %+v", facts)
 	}

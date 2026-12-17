@@ -69,6 +69,7 @@ type AIActorBrain struct {
 	stallCalls, exchangeCalls [aiModelReservedCalls]time.Time
 	stallReviews              map[residentStallKey]time.Time
 	guide                     []residentGuideExcerpt
+	travelGuideIndex          travelGuideIndex
 }
 
 // NewActorBrain shares the configured model while giving background planning a

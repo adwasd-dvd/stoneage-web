@@ -87,3 +87,51 @@ func (line supplyLine) travelQuote() *TravelFact {
 	f.Source = "current-quote"
 	return f
 }
+
+// Compile reviewed clauses from 玩家资料库 at load time. Other nearby lines
+// include local single tickets, unrelated prices and even other destinations.
+// No document text or forum prose is copied into a purchase instruction.
+const (
+	travelBudgetNote = "采购看当前柜台是否出售目标羽毛，并留足药钱。"
+	travelWindowNote = "渔村巫女说「使用这根羽毛可以回到这里」时，先检查当前窗口和羽毛落点。"
+)
+
+type travelGuideIndex struct{ budget, window bool }
+
+func (idx *travelGuideIndex) add(entries []residentGuideExcerpt) {
+	for _, entry := range entries {
+		if !entry.document || entry.legacy {
+			continue
+		}
+		switch entry.Title {
+		case "合成、采购和背包卡点":
+			idx.budget = idx.budget || strings.Contains(entry.Text, travelBudgetNote)
+		case "渔村交通和羽毛商店对话":
+			idx.window = idx.window || strings.Contains(entry.Text, travelWindowNote)
+		}
+	}
+}
+
+// Returned alongside an existing native quote and its scoped practice
+// evidence. An empty list means no applicable reviewed document was found.
+type travelReferenceNotes struct {
+	Sections []residentGuideExcerpt `json:"matchedGuideSections"`
+}
+
+func (w *World) travelReferenceFor(f *TravelFact) *travelReferenceNotes {
+	if f == nil || f.Source != "current-quote" {
+		return nil
+	}
+	notes := &travelReferenceNotes{Sections: []residentGuideExcerpt{}}
+	if w.aiActors == nil || w.aiActors.brain == nil {
+		return notes
+	}
+	idx := w.aiActors.brain.travelGuideIndex
+	if idx.budget {
+		notes.Sections = append(notes.Sections, residentGuideExcerpt{Title: "合成、采购和背包卡点", Text: travelBudgetNote})
+	}
+	if idx.window && f.ShopFloor == fishingVillage && f.ShopX == 67 && f.ShopY == 62 {
+		notes.Sections = append(notes.Sections, residentGuideExcerpt{Title: "渔村交通和羽毛商店对话", Text: travelWindowNote})
+	}
+	return notes
+}
