@@ -183,11 +183,21 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 			reasons = append(reasons, "领奖后余票可接黄金羚羊，届时重新评估")
 		}
 	}
+	if plan.ID == "goaya" && step.Phase == "accept" && e.floor == 3110 && step.Target.To == 4000 && w.canPlanGoayaMail(e) {
+		value = (value + minutes*mailStartValue) / 2
+		reasons = append(reasons, "领宠后可带贝壳送信换红玉手环，届时再评估")
+	}
 	if plan.ID == foobaPlan && step.Phase == "accept" && e.floor == 3000 {
 		if score, reason := w.foobaFollowUp(e, state); score > 0 {
 			value += minutes * score
 			reasons = append(reasons, reason)
 		}
+	}
+	// At the woodcutter the resident can begin locally. Credit only a
+	// feasible logging job and rank it again once the permit is earned.
+	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && distance <= 1 && w.canPlanCedar(e) {
+		value = max(value, minutes*cedarWorkValue)
+		reasons = append(reasons, "已到巴尔身边，持加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
 	if plan.ID == "forestry-permit" && step.Phase == "accept" && step.Target.To == 3300 && w.cedarAfterJan(e) {
 		// Split the value of the wood job over preparation and collection.

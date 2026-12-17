@@ -213,6 +213,21 @@ func (w *World) goayaMailEntry(e *entity) (proto.AssistScript, mailPhase) {
 	return a, phase
 }
 
+const mailStartValue = 4.5
+
+// Estimate the merchant and mail route on a copy at the first village.
+// Recheck the real inventory and events after the pet exchange.
+func (w *World) canPlanGoayaMail(e *entity) bool {
+	if !e.eventDone(1) || !w.hasItem(e, 2427) || e.eventDone(6) || e.eventNow(6) || !w.residentIslandQuestReady(e) || w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: goayaMailID}) || w.residentQuestFeatherCount(e, "feather:4000") == 0 {
+		return false
+	}
+	probe := *e
+	probe.floor = 4000
+	probe.setEventNow(6)
+	phase, why := w.mailProgress(&probe)
+	return phase == mailStart && why == "" && w.mailReady()
+}
+
 func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
 	// The pet script can finish just outside the first floor. mailProgress
 	// also validates the entrance radius, shell and current walking route.
@@ -231,7 +246,7 @@ func (w *World) residentGoayaMail(e *entity) (proto.AssistScript, float64) {
 		if !e.eventDone(6) {
 			return a, 0
 		}
-		return a, 4.5
+		return a, mailStartValue
 	}
 	return a, 5.5
 }

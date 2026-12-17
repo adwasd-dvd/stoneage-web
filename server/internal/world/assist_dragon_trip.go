@@ -202,13 +202,15 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 		return none, 0
 	}
 	if e.floor == wuliClinicFloor {
-		// Only extend a completed Fooba delivery. Keep an existing Marlon
-		// plan or an eligible departure with the dedicated village ticket.
+		// Only extend a completed delivery. Never interrupt a Marlon trip.
 		r := e.aiActor.resident
 		if !w.hasItem(e, 1264) || !w.hasItem(e, 2447) || w.hasItem(e, 2449) || r.marlon != nil || r.marlonPrep != nil {
 			return none, 0
 		}
-		if q, ok := w.planMarlonDeparture(e); ok && w.marlonApproachOpen(e, q) {
+		// With both Jaja and Tam Tam flights ready after logging, let
+		// the hunt compete on its merits. Keep the old tiger-first route
+		// when those onward flights or their unfinished errand are absent.
+		if q, ok := w.planMarlonDeparture(e); ok && w.marlonApproachOpen(e, q) && !w.dragonBeforeMarlon(e) {
 			return none, 0
 		}
 	}
@@ -424,4 +426,12 @@ func (w *World) stepDragonReturn(e *entity) {
 		return
 	}
 	w.finishPlayerAssistTask(e, "done", "已返回加加村")
+}
+
+func (w *World) dragonBeforeMarlon(e *entity) bool {
+	if !e.eventDone(18) || !e.eventDone(19) || !w.hasItem(e, 2481) || e.eventDone(1) || e.eventNow(1) || e.eventNow(87) || (e.eventDone(87) && !w.hasItem(e, 20122)) || w.haroFeather(e) < 0 || !w.haroReady(e, haroRequest) {
+		return false
+	}
+	_, why := w.dragonFlightSlot(e, dragonJajaFeather)
+	return why == ""
 }
