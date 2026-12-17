@@ -3,6 +3,7 @@ package world
 import (
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,6 +19,7 @@ func TestMarlonReloadBeforeHandIn(t *testing.T) { replayMarlon(t, "interrupt", t
 func TestMarlonOrdinaryCapture(t *testing.T)    { replayMarlon(t, "complete", false) }
 func TestMarlonRejectedReward(t *testing.T)     { replayMarlon(t, "reject", true) }
 func TestMarlonFromHome(t *testing.T)           { replayMarlon(t, "home", false) }
+func TestMarlonAfterFooba(t *testing.T)         { replayMarlon(t, "fooba", true) }
 func replayMarlon(t *testing.T, mode string, mercy bool) {
 	interrupt := mode == "interrupt" || mode == "reject"
 	t.Helper()
@@ -44,6 +46,9 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 		floor, x, y := 3400, 63, 48
 		if mode == "home" {
 			floor, x, y = 2000, 65, 58
+		}
+		if mode == "fooba" {
+			floor, x, y = 3305, 14, 15
 		}
 		e := w.placeAIActor(a, floor, x, y)
 		e.char.Level, e.char.Charm, e.char.Gold = 90, 100, 3000
@@ -80,6 +85,20 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 					e.setEventDone(plan.Event)
 				}
 			}
+		} else if mode == "fooba" {
+			path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+			if path == "" {
+				t.Skip("set script library")
+			}
+			if _, err := w.LoadAIResidentScripts(path); err != nil {
+				t.Fatal(err)
+			}
+			prepareFoobaReturn(t, w, e, &now)
+			now = now.Add(4 * time.Minute)
+			if _, ok := w.planMarlonDeparture(e); ok {
+				t.Error("no ticket")
+			}
+			w.addItem(e.inv, w.newItem(g.Items[13046]))
 		} else if !w.marlonReady(e) {
 			t.Errorf("not ready: atk=%d loy=%d slots=%d free=%d hp=%d", w.stats(e).Atk, w.petLoyalty(e, e.pets.Pets[0]), e.pets.freeCount(), w.freeBagSlots(e), e.char.HP)
 			return
@@ -87,7 +106,7 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
 		// Jan now shares this starting village and outranks a new Marlon
 		// request. Check that choice before replaying the next eligible errand.
-		if mode != "home" {
+		if mode != "home" && mode != "fooba" {
 			if _, rate := w.residentJan(e); rate > 4 {
 				if ranking[0].Quest != janID {
 					t.Errorf("expected Jan before Marlon, got %s", ranking[0].Quest)
@@ -203,6 +222,9 @@ func replayMarlon(t *testing.T, mode string, mercy bool) {
 	grapes := 0
 	for i := 2451; i <= 2454; i++ {
 		grapes += next.countItem(e, i)
+	}
+	if mode == "fooba" {
+		checkFoobaReturn(t, next, e)
 	}
 	if mode == "home" && len(e.pets.Pool) != 2 {
 		t.Error("lost deposits after reload")
@@ -404,4 +426,32 @@ func TestMarlonHealAndProgressBoundary(t *testing.T) {
 			}
 		}
 	})
+}
+
+func prepareFoobaReturn(t *testing.T, w *World, e *entity, now *time.Time) {
+	t.Helper()
+	for _, id := range []int{2449, 2447, 2481, 2484, 2414, 1206, 2427, 2489} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+	}
+	for _, id := range []int{1, 6, 7, 8, 18, 19, 20, 21, 22} {
+		e.setEventDone(id)
+	}
+	e.char.Gold = 68000
+	w.itemsChanged(e)
+	runFoobaFather(t, w, e, now)
+	if countItem(e, 1264) != 1 || w.hasItem(e, 2449) {
+		t.Error("not rewarded for antidote")
+	}
+}
+
+func checkFoobaReturn(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	for _, id := range []int{1264, 2447, 2481, 2484, 2414, 1206, 2427, 2489} {
+		if countItem(e, id) != 1 {
+			t.Errorf("lost %d", id)
+		}
+	}
+	if w.hasItem(e, 13046) || w.hasItem(e, 13066) || e.char.Gold != 68000 || len(e.pets.Pool) != 0 {
+		t.Errorf("unexpected fare or storage gold=%d", e.char.Gold)
+	}
 }

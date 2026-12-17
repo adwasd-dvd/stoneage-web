@@ -69,6 +69,7 @@ type playerAssistTask struct {
 	confirmHekiseiSpace     bool
 	confirmTravelTicket     bool
 	travelTicketTo          int
+	marlonTicketID          int
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
@@ -187,6 +188,9 @@ func playerAssistPlan(id string) (activities.Plan, bool) {
 	name, ok := strings.CutPrefix(id, playerQuestPrefix)
 	if !ok {
 		return activities.Plan{}, false
+	}
+	if name == marlonFlightID {
+		return marlonFlight, true
 	}
 	i := slices.IndexFunc(residentActivities, func(plan activities.Plan) bool { return plan.ID == name })
 	if i < 0 {
@@ -1336,6 +1340,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 		if (deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit" || newLeg || task.travelTicketTo != 0) && task.travelTicketTo != route.To {
 			task.confirmTravelTicket = false
 			task.travelTicketTo = route.To
+		}
+		if task.plan.ID == marlonFlightID && !w.confirmMarlonFlight(e, task) {
+			return
 		}
 		if !task.confirmTravelTicket {
 			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")

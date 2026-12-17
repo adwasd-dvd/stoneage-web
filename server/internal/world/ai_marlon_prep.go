@@ -26,13 +26,22 @@ func (w *World) planMarlonDeparture(e *entity) (marlonPreparation, bool) {
 	r := e.aiActor.resident
 	c := r.circuit
 	var q marlonPreparation
-	if !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.busy() || c == nil || (e.floor != c.villageFloor && (r.marlonPrep == nil || e.floor != c.petShopFloor)) ||
+	// Away from home a Fooba hand-in can lead straight to Marlon.
+	// Never use the home circuit to buy a ticket or deposit a pet here.
+	away := fromUli(e.floor) && w.hasItem(e, 1264)
+	if away && (e.pets.freeCount() < 2 || noWarpFloors[e.floor] || w.marlonFlightGap(e) != "") {
+		return q, false
+	}
+	if !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.busy() || c == nil || (!away && e.floor != c.villageFloor && (r.marlonPrep == nil || e.floor != c.petShopFloor)) ||
 		r.marlon != nil || r.captureStorage != nil || r.nativeRouteID != "" || r.trainingRoute != nil ||
-		e.bus != nil || residentHasFreight(e) || w.automaticWarpBlocked(e) || noWarpFloors[c.villageFloor] ||
+		e.bus != nil || residentHasFreight(e) || w.automaticWarpBlocked(e) || (!away && noWarpFloors[c.villageFloor]) ||
 		e.char.Level < 30 || e.char.Charm < 50 || w.now().Before(r.nextTravel) || w.now().Before(r.nextMarlon) {
 		return q, false
 	}
 	q.home = c.villageFloor
+	if away {
+		q.home = e.floor
+	}
 	landing, bag := *e, *e.pets
 	landing.pets = &bag
 	landing.floor = 3400
