@@ -803,6 +803,12 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	w.failResidentSupplyRun(e, run)
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
+	if a := r.activityReview; a != nil && a.run == run {
+		// Pending diagnostics may still arrive. Drop the script and make
+		// this ticket permanently ineligible, including after a resume.
+		a.run = nil
+		a.deadline = time.Time{}
+	}
 	r.script = nil
 	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""

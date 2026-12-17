@@ -970,6 +970,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 	}
 	r := e.aiActor.resident
+	if finish := w.watchActivityReview(e, plan, step); finish != nil {
+		defer finish()
+	}
 	route := step.Target
 	x, y := route.At[0], route.At[1]
 	label := step.Plan + " · " + step.Task
