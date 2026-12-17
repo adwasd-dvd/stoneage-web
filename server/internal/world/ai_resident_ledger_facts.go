@@ -151,7 +151,7 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 	if remedy.kind == remedyBuy {
 		if c := b.checkpoint; c != nil {
 			p := w.aiActors.scripts[b.Bid.Script]
-			if p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
+			if !e.aiActor.resident.canResumeScriptGap(b.Key, w.now()) || p == nil || p.Unavailable != "" || b.Key != "script:"+p.ID || c.run == nil || !c.valid(e, p, w.now()) || c.run.pc < 0 || c.run.pc >= len(p.Code) {
 				q.fact.Option, q.fact.Failure = "", "stale_checkpoint"
 				return q
 			}
@@ -533,7 +533,7 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 	// must be at the quoted shop, while the original return floor stays
 	// bound to the checkpoint. Resume still requires returning there.
 	p := w.aiActors.scripts[b.Bid.Script]
-	if p == nil || p.Unavailable != "" || b.checkpoint == nil || b.checkpoint.run != q.run || b.checkpoint.floor != q.originFloor || q.run.script != p || !now.Before(q.run.expires) || q.run.pc != q.pc || residentSupplyRevision(p) != q.revision || (e.char.Level-1)/5 != q.levelBand {
+	if !e.aiActor.resident.canResumeScriptGap(b.Key, now) || p == nil || p.Unavailable != "" || b.checkpoint == nil || b.checkpoint.run != q.run || b.checkpoint.floor != q.originFloor || q.run.script != p || !now.Before(q.run.expires) || q.run.pc != q.pc || residentSupplyRevision(p) != q.revision || (e.char.Level-1)/5 != q.levelBand {
 		return false
 	}
 	if a == nil {

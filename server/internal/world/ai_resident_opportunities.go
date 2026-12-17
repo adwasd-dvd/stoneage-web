@@ -56,6 +56,12 @@ func residentTrialInstructions(p *activities.Script, allowPause bool) bool {
 	return true
 }
 
+// A live interpreter frame alone does not grant a return trip. The
+// planner, shop and resume queue must agree on the current script.
+func (r *aiResident) canResumeScriptGap(key string, now time.Time) bool {
+	return r.lastScript != "" && key == "script:"+r.lastScript && now.Before(r.lastScriptUntil)
+}
+
 // A replenished script may retry only during its original cooldown.
 // A later failure installs a new cooldown, even for the same script.
 func (w *World) residentGapScript(e *entity) *activities.Script {
@@ -64,11 +70,11 @@ func (w *World) residentGapScript(e *entity) *activities.Script {
 	}
 	r, now := e.aiActor.resident, w.now()
 	l := r.workLedger
-	if l == nil || l.Resume == nil || l.fromPreviousLife(e) || !now.Before(r.lastScriptUntil) {
+	if l == nil || l.Resume == nil || l.fromPreviousLife(e) {
 		return nil
 	}
 	res := l.Resume
-	if res.Key != "script:"+r.lastScript || !res.gapCooldown.Equal(r.lastScriptUntil) ||
+	if !r.canResumeScriptGap(res.Key, now) || !res.gapCooldown.Equal(r.lastScriptUntil) ||
 		!res.gapTrial.Equal(r.nextScriptTrial) || !now.Before(res.Deadline) || w.residentWorkBlocked(e, res.Bid) {
 		return nil
 	}
