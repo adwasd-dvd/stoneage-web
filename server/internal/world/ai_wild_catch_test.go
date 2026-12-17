@@ -124,6 +124,22 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		next := e.fight
 		if next == nil || next == ft || next.pet != slot || w.petAt(e, next.pet) != p || !next.b.F[next.slot+5].Alive() {
 			t.Errorf("captured pet did not enter the next battle from slot %d (intent=%s, remaining=%v)", slot, a.resident.intent.Goal, a.resident.intent.Until.Sub(now))
+			return
+		}
+		level, exp := p.Level, p.Exp
+		for range 30 {
+			if e.fight != next {
+				break
+			}
+			w.aiBattleCommands(e)
+			w.resolveTurn(next.room)
+		}
+		if e.fight != nil || w.petAt(e, slot) != p || p.Owner != e.char.ID {
+			t.Errorf("practice battle active=%t captured pet retained=%t", e.fight != nil, w.petAt(e, slot) == p)
+			return
+		}
+		if p.Level < level || p.Level == level && p.Exp <= exp {
+			t.Errorf("no practice gain: level/exp %d/%d -> %d/%d", level, exp, p.Level, p.Exp)
 		}
 	})
 }
