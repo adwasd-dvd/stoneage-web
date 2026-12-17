@@ -626,6 +626,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			}
 		}
 	}
+	w.focusLedgerFlight(q, &input)
 	p.revisit = nil // A new decision supersedes any earlier detour.
 	p.pending = q
 	input.Options = q.options
