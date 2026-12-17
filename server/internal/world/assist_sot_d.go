@@ -135,6 +135,9 @@ func (w *World) residentSOTOpening(e *entity, next int) proto.AssistScript {
 }
 
 func sotWalkForBid(id string) string {
+	if id == sotApproachQuest {
+		return sotApproach
+	}
 	if id != "" {
 		if strings.HasPrefix(id, sotPrefix+"C-") {
 			for step := 2; step <= 12; step++ {

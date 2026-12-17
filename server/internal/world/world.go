@@ -178,6 +178,7 @@ type World struct {
 	playerRoutes         aiRouteSearch
 	learnedRoutes        map[string]learnedAssistRoute
 	learnedJourneys      map[string]learnedAssistRoute
+	sotApproachSource    [32]byte // generated route only, never trust a colliding imported ID
 	importedAssistRoutes map[string]residentTrainingDestination
 	scriptContracts      map[string]*scriptContractTally // measured runs per program contract
 	assistPrograms       []*activities.Script

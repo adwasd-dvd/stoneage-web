@@ -574,6 +574,13 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		}
 		task, outcome = w.startAssistTask(e, cmd)
 	} else if sotVerifiedWalk(cp.Assist.Command.ID) || sotVerifiedWalk(cp.Program) {
+		if cp.Program == sotApproach {
+			if reason := w.sotApproachBlock(e, true); reason != "" {
+				clear()
+				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: reason})
+				return
+			}
+		}
 		a := cp.Assist
 		d, ok := w.playerTrainingDestination(a.Command.ID)
 		if !ok || d.program == nil || d.script == nil || cp.Program != a.Command.ID || d.program.ID != cp.Program ||

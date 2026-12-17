@@ -32,6 +32,8 @@ func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
 func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
 	switch q {
+	case "萨岛环岛", "萨岛环岛怎么报名", "萨岛环岛怎么选线", "萨岛环岛C线", "萨岛环岛D线", "萨岛环岛怎么去", "萨岛环岛检查石":
+		return residentGuideExcerpt{Title: "萨岛环岛 · 报名与分线", Text: sotBranchHint + sotApproachHint + "已有检查石按原路线继续，返回报名处可能退赛。十二站完成后留一个宠物空位，C 线在萨村领奖，D 线在渔村领奖。"}, true
 	case "#2400", "阿布的水", "阿布的水在哪买", "阿布的水多少钱", "阿布的水有什么用", "阿布之泉怎么去":
 		return residentGuideExcerpt{Title: "阿布之泉 · 阿布的水", Text: fmt.Sprintf("渔村（65,58）可带路到七层。挑战查罕胜利后，到地图 10007（37,24）面东说「%s」。阿布的水 #2400 参考单价 %d 石币，回复约 100 气力。购买可跳过，保留仙尼亚的花。", abuPassword, abuPrice)}, true
 	case "#11950", "双子草", "双子草在哪买", "双子草哪里买", "双子草多少钱", "双子草有什么用", "迷幻洞窟怎么去":

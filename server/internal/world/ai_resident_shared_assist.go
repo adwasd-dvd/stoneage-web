@@ -233,7 +233,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 
 		// Keep the stone and the landing together before a new decision
 		// (including an unrelated training recall) can move the actor.
-		if run.task.sot || run.id == sotDMine || run.id == sotEleventhWalk {
+		if run.task.sot || run.id == sotApproach || run.id == sotDMine || run.id == sotEleventhWalk {
 			if id := residentSelectedBid(r.intent).Quest; id == run.id || sotWalkForBid(id) == run.id {
 				r.intent.Until, r.nextIntent = w.now(), w.now()
 			}
@@ -274,6 +274,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			return true
 		}
 		if run.abuTrip {
+			if run.id == abuToMarina {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+			}
 			w.finishAbuWalk(e, run.id)
 			return true
 		}

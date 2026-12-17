@@ -3,20 +3,24 @@ package world
 import (
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 func buyMarinaReturn(t *testing.T, w *World, cl *fakeClient, id int) {
+	buyNorthFare(t, w, cl, id, sotShop(12, 2000), 1)
+}
+func buyNorthFare(t *testing.T, w *World, cl *fakeClient, id int, spec sotFeatherShop, count int) {
 	t.Helper()
 	var npc int
 	exChar(w, id, func(e *entity) {
-		n := w.sotReplacement(e, sotShop(12, 2000)).shop
-		if n == nil || e.floor != 2000 || w.hasItem(e, 13062) {
+		n := w.sotReplacement(e, spec).shop
+		if n == nil || e.floor != spec.floor || w.hasItem(e, spec.item) {
 			t.Error("no fare needed or unavailable")
 			return
 		}
-		south35Walk(w, e, aiWaypoint{x: 67, y: 63})
+		south35Walk(w, e, spec.goal)
 		w.face(e, n)
 		npc = n.id
 	})
@@ -31,10 +35,10 @@ func buyMarinaReturn(t *testing.T, w *World, cl *fakeClient, id int) {
 	if !ok || len(list.Items) == 0 || list.Items[0].Price != 2000 {
 		t.Fatal("fare price")
 	}
-	w.NpcWindowReply(id, npc, list.Seq, 0, "1|1")
+	w.NpcWindowReply(id, npc, list.Seq, 0, "1|"+strconv.Itoa(count))
 	exChar(w, id, func(e *entity) {
-		if w.countItem(e, 13062) != 1 {
-			t.Error("did not buy Marina fare")
+		if w.countItem(e, spec.item) != count {
+			t.Error("fare", spec.item, w.countItem(e, spec.item), w.freeBagSlots(e))
 		}
 	})
 }
@@ -72,6 +76,9 @@ func northAbuPlayer(t *testing.T, w *World, cl *fakeClient, id, home int, reload
 			t.Error("lost award on return")
 		}
 	})
+	if !t.Failed() {
+		northDPlayer(t, w, cl, id, reload)
+	}
 }
 
 func checkAbuKnowledge(t *testing.T, w *World, e *entity) {
