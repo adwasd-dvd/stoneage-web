@@ -663,9 +663,10 @@ func (w *World) stepAIResident(e *entity) {
 					return
 				}
 			} else if l.planner.events != 0 {
-				floor := e.floor
+				floor, x, y := e.floor, e.x, e.y
 				w.stepResidentRuleAction(e)
-				if e.aiActor == p && p.entity == e && p.resident == r && r.workLedger == l && e.floor == floor && l.planner.pending == nil {
+				if e.aiActor == p && p.entity == e && p.resident == r && r.workLedger == l && e.floor == floor && l.planner.pending == nil &&
+					!w.ledgerExitNext(e, x, y) {
 					w.stepResidentLedgerPlanner(e)
 				}
 				return

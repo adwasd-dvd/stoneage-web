@@ -8,7 +8,7 @@ import (
 )
 
 func TestResidentLedgerSameStep(t *testing.T) {
-	for _, mode := range []string{"exit", "script", "receipt"} {
+	for _, mode := range []string{"exit", "walk", "approach", "script", "receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 4), reply: `{"goal":"keep"}`}
@@ -31,12 +31,47 @@ func TestResidentLedgerSameStep(t *testing.T) {
 				} // Minimum level for an autonomous script.
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.stepTokens = StepBurst
-				w.placeOnFloor(e, fishingElderHouse, 20, 20, 0)
+				y := 20
+				if mode == "approach" {
+					y = 19
+				} else if mode == "walk" {
+					y = 18
+				}
+				w.placeOnFloor(e, fishingElderHouse, 20, y, 0)
 				r.intent = residentIntent{Goal: "explore", Until: now.Add(time.Minute)}
 				w.observeResidentWorkLedger(e)
 				l := r.workLedger
 				stats := &w.aiActors.workLedgerStats.Model
 				switch mode {
+				case "walk":
+					w.stepAIResident(e)
+					if e.y != 19 || len(r.path) != 2 || stats.Calls != 1 {
+						t.Fatalf("ordinary walk: y=%d remaining=%d calls=%d", e.y, len(r.path), stats.Calls)
+					}
+					return
+				case "approach":
+					w.stepAIResident(e)
+					if e.floor != fishingElderHouse || e.y != 20 || len(r.path) != 1 || r.destination.exitFloor != fishingVillage {
+						t.Fatalf("expected final step to door: at=%d,%d floor=%d remaining=%d goal=%+v", e.x, e.y, e.floor, len(r.path), r.destination)
+					}
+					if stats.Calls != 0 || stats.Budget != 0 || l.planner.pending != nil || l.planner.events&ledgerPlanLife == 0 || !l.planner.next.IsZero() {
+						t.Errorf("asked before exit: calls=%d budget=%d events=%d", stats.Calls, stats.Budget, l.planner.events)
+					}
+					if !w.ledgerExitNext(e, 20, 19) || w.ledgerExitNext(e, e.x, e.y) {
+						t.Fatal("expected deferral only on actual movement")
+					}
+					r.pathFloor++
+					if w.ledgerExitNext(e, 20, 19) {
+						t.Fatal("stale path deferred planning")
+					}
+					r.pathFloor--
+					r.destination.exitFloor = e.floor
+					if w.ledgerExitNext(e, 20, 19) {
+						t.Fatal("same map deferred planning")
+					}
+					r.destination.exitFloor = fishingVillage
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
 				case "script":
 					program.Code = [][]string{{"delay", "2000"}, {"end"}}
 					w.aiActors.scriptStarts = map[int][]residentScriptEntry{e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}}}
