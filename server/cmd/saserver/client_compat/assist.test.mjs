@@ -907,7 +907,11 @@ test("a pause on a missing item offers to fill it and continue", (t) => {
   assist.reportTask({ id: "quest:x", title: "洞窟", state: "paused", detail: "缺少羽毛。到渔村购买", pauseKind: "missing_item",
     gaps: gapEntry.gaps.slice(0, 1), fillItems: [13062], fillGold: 100, fillOrder: gapEntry.fillOrder });
   assert.equal(assist.fillPausedTask(), null);
-  assert.match(prompts.pop(), /买齐后继续「洞窟」/);
+  const prompt = prompts.pop();
+  assert.match(prompt, /买齐后继续「洞窟」/);
+  assert.match(prompt, /需要 1，现有 0/);
+  assert.ok(prompt.includes(gapEntry.gaps[0].remedy));
+  assert.equal(commands.length, 0);
   answer = true;
   assert.deepEqual(assist.fillPausedTask(), { action: "fill", fillItems: [13062], fillGold: 100 });
   assert.deepEqual(commands.pop(), { action: "fill", fillItems: [13062], fillGold: 100 });
