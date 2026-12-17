@@ -724,15 +724,24 @@ func (w *World) movePlayer(e *entity, x, y, dir int) {
 		}
 	}
 	e.clearAction()
-	if warp, found := w.game.WarpAt(e.floor, nx, ny); found && w.warpClosedReason(warp) == "" {
-		from := assistRoutePoint{e.floor, ox, oy}
-		fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
-		if warp.Free != "" {
-			fl, x, y = w.freeWarpDest(e, warp)
+	if warp, found := w.game.WarpAt(e.floor, nx, ny); found {
+		if reason := w.warpClosedReason(warp); reason != "" {
+			// Cached map data always marks this tile as a portal. H5 waits for
+			// EnterFloor or PosCorrect even when the gate is ordinary ground.
+			if e.aiActor == nil && e.client != nil {
+				e.client.Send(&proto.PosCorrect{X: nx, Y: ny, Dir: dir})
+				w.sysMsg(e, reason+"，请在开放时重新走入。", colorYellow)
+			}
+		} else {
+			from := assistRoutePoint{e.floor, ox, oy}
+			fl, x, y := warp.ToFloor, warp.ToX, warp.ToY
+			if warp.Free != "" {
+				fl, x, y = w.freeWarpDest(e, warp)
+			}
+			w.placeOnFloor(e, fl, x, y, e.dir)
+			w.observeResidentAssistMove(e, from, assistRoutePoint{from.Floor, nx, ny}, warp.Free == "")
+			return
 		}
-		w.placeOnFloor(e, fl, x, y, e.dir)
-		w.observeResidentAssistMove(e, from, assistRoutePoint{from.Floor, nx, ny}, warp.Free == "")
-		return
 	}
 	w.observeResidentAssistMove(e, assistRoutePoint{e.floor, ox, oy}, assistRoutePoint{e.floor, nx, ny}, true)
 	w.broadcastMove(e)

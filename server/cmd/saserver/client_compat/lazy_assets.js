@@ -70,9 +70,7 @@ class AssetQueue {
   }
 }
 
-const atlasVersion = new URL(import.meta.url).searchParams.get("v");
 function loadAtlas(assets, set, page, key) {
-  let url = assets.pageUrl(set, page);
-  if (assets.lazy && atlasVersion) url += "?atlas=" + encodeURIComponent(atlasVersion);
+  const url = assets.pageUrl(set, page);
   return loadAssetPart(assets, key, signal => assets.renderer.loadTexture(url, set === 0, signal));
 }

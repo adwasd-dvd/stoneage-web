@@ -65,7 +65,7 @@ const attempts = new Map();
 globalThis.fetch = async url => {
   const n = (attempts.get(url) || 0) + 1;
   attempts.set(url, n);
-  if (url.endsWith("manifest.json")) return Response.json({chunkShift:12});
+  if (url.endsWith("manifest.json")) return Response.json({chunkShift:12, pageFormat:"webp"}, {headers:{"X-Atlas-Revision":"a".repeat(32)}});
   if (url.endsWith("tiles.json")) return Response.json({tiles:[]});
   if (url.endsWith("/100502.json")) return new Response(null, {status:404});
   if (n === 1) throw new Error("interrupted");
@@ -117,7 +117,7 @@ assets.mapPriority = 0;
 assets.page(0,9);
 assets.mapPriority = undefined;
 await new Promise(setImmediate);
-assert.deepEqual(started, [9,8,5].map(n => "/assets/pages/i8/0000" + n + ".png?atlas=1234567890abcdef"));
+assert.deepEqual(started, [9,8,5].map(n => "/assets/pages/i8/0000" + n + ".webp?atlas=" + "a".repeat(32)));
 finish.splice(0).forEach(done => done());
 await new Promise(setImmediate);
 assert.equal(started.length, 5);
@@ -285,23 +285,43 @@ useFieldItem(53,3,"new",true);assert(asked);assert.equal(sent.length,0);
 }
 
 func TestVersionedAtlas(t *testing.T) {
-	h := cacheAtlas(http.FileServerFS(fstest.MapFS{
-		"assets/pages/i8/00001.webp": {Data: []byte("image")},
-	}))
+	files := fstest.MapFS{
+		"pages/i8/00001.webp": {Data: []byte("image")},
+		"manifest.json":       {Data: []byte("{}")},
+	}
+	rev := atlasRevision(files)
+	if len(rev) != 32 {
+		t.Fatal("missing atlas version")
+	}
+	files["other.js"] = &fstest.MapFile{Data: []byte("unrelated update")}
+	if atlasRevision(files) != rev {
+		t.Fatal("unrelated change invalidated cache")
+	}
+	h := cacheAtlas(files, http.StripPrefix("/assets/", http.FileServerFS(files)))
 	for _, tc := range []struct {
 		path  string
 		cache bool
 	}{
-		{"/assets/pages/i8/00001.webp?atlas=abcdef1234567890", true},
+		{"/assets/pages/i8/00001.webp?atlas=" + rev, true},
 		{"/assets/pages/i8/00001.webp", false},
-		{"/assets/pages/i8/00001.webp?atlas=invalid", false},
-		{"/assets/pages/i8/00002.webp?atlas=abcdef1234567890", false},
-		{"/assets/manifest.json?atlas=abcdef1234567890", false},
+		{"/assets/pages/i8/00001.webp?atlas=" + strings.Repeat("0", 32), false},
+		{"/assets/pages/i8/00002.webp?atlas=" + rev, false},
+		{"/assets/manifest.json", false},
 	} {
 		res := httptest.NewRecorder()
 		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, tc.path, nil))
-		if (res.Header().Get("Cache-Control") == "private, max-age=86400") != tc.cache {
+		if (res.Header().Get("Cache-Control") == "public, max-age=2592000, immutable") != tc.cache {
 			t.Errorf("unexpected cache policy for %s", tc.path)
 		}
+		if tc.path == "/assets/manifest.json" && (res.Header().Get("X-Atlas-Revision") != rev || res.Header().Get("Cache-Control") != "no-store") {
+			t.Error("manifest missing fresh revision")
+		}
+	}
+	files["pages/i8/00001.webp"].Data = []byte("other")
+	if next := atlasRevision(files); next == rev || next == "" {
+		t.Fatal("changed image must invalidate cache")
+	}
+	if atlasRevision(fstest.MapFS{}) != "" {
+		t.Fatal("missing atlas should disable long caching")
 	}
 }
