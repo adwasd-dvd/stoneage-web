@@ -21,6 +21,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	Recipe         int `json:"recipe,omitempty"`
 	transfer       *residentTransfer
 	freightProof   *residentWorkResume   // observation only, never a spend authorization
 	fundedDispatch *residentWorkResume   // Only on the applied quest intent, never on the stored bid.
@@ -55,6 +56,8 @@ func (w *World) residentOptions(e *entity) []string {
 	}
 	if _, _, ready := residentCraftMaterials(e); ready && !r.returning && !w.now().Before(r.nextCraft) &&
 		(w.residentCrafter(e) != nil || e.floor == r.circuit.villageFloor || e.floor == r.circuit.petShopFloor) {
+		options = append(options, "craft")
+	} else if _, ok := w.wellCraftChoice(e); ok {
 		options = append(options, "craft")
 	}
 	if !r.returning && (w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
@@ -595,8 +598,18 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		choices = append(choices, residentChoice{"help", "预计实际恢复队友耐久，扣除一份补给和赶路成本",
 			float64(points-1) / (1 + float64(chebyshev(e, peer))*.2)})
 	}
+	recipe := residentClothingRecipe
 	if slices.Contains(options, "craft") {
 		value, reason := w.residentCraftOpportunity(e, w.residentCrafter(e), state, residentClothingRecipe, []int{11881, 11841})
+		if plan, ok := w.wellCraftChoice(e); ok {
+			recipe = wellAxe
+			value, reason = w.residentCraftOpportunity(e, plan.crafter, state, recipe, wellHerb().Example.Inputs)
+			reason = "缺武器，尝试合成斧头1，" + reason
+			if len(plan.missing) != 0 {
+				reason += "，进井补一份双子草 26 石币"
+			}
+			value += 2
+		}
 		if value > 0 {
 			choices = append(choices, residentChoice{"craft", reason, value})
 		}
@@ -736,6 +749,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	ranking := new([13]residentBid)
 	for i, choice := range choices {
 		bid := residentBid{Goal: choice.goal, Reason: choice.reason, Rate: choice.value, Base: &choice.value}
+		if choice.goal == "craft" {
+			bid.Recipe = recipe
+		}
 		if choice.goal == "quest" {
 			bid.Quest = bestQuestID
 			if program := w.aiActors.activityScripts[bestQuestID]; program != nil {

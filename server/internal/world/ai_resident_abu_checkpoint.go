@@ -13,7 +13,7 @@ const (
 func (w *World) residentSharedWalkCheckpoint(e *entity) *scriptCheckpoint {
 	r := e.aiActor.resident
 	run := r.sharedAssist
-	if run == nil || !abuVisitWalk(run.id) {
+	if run == nil || !abuVisitWalk(run.id) && !(run.wellCraft && wellWalk(run.id)) {
 		return w.residentSOTGateCheckpoint(e)
 	}
 	// Completion clears e.assistTask one tick before the planner consumes
@@ -32,7 +32,7 @@ func (w *World) residentSharedWalkCheckpoint(e *entity) *scriptCheckpoint {
 		return nil
 	}
 	// A newly dispatched route has not selected its first step yet.
-	if i == -1 && w.abuDepartureReason(e, d.program) == "" {
+	if i == -1 && e.floor == d.program.Floor && (!wellWalk(run.id) && w.abuDepartureReason(e, d.program) == "" || wellWalk(run.id)) {
 		i = 0
 	}
 	// Recheck the last free waypoint, never replay an NPC interaction.
@@ -52,6 +52,9 @@ func (w *World) residentSharedWalkCheckpoint(e *entity) *scriptCheckpoint {
 	}
 	// A map change can save the landing before the executor advances.
 	s := d.script.Steps[i]
+	if run.wellCraft && run.task.answering && s.Action == activities.RouteGate && s.Floor == 1400 && s.To == 10402 && e.floor == 10402 && e.x == 25 && e.y == 19 {
+		i++
+	}
 	if s.Action == activities.RouteWarp && s.To == e.floor && s.Floor != e.floor {
 		warp, ok := w.game.WarpAt(s.Floor, s.At[0], s.At[1])
 		if !ok || warp.ToFloor != e.floor || warp.ToX != e.x || warp.ToY != e.y {
@@ -67,36 +70,52 @@ func (w *World) residentSharedWalkCheckpoint(e *entity) *scriptCheckpoint {
 	if run.abuTrip {
 		cp.WalkPurpose = abuSupplyWalk
 	}
+	if run.wellCraft {
+		cp.WalkPurpose = wellAxeWalk
+		if run.id == wellReturnID {
+			cp.WalkPurpose = wellAxeReturn
+		}
+	}
 	cp.Assist = &assistTaskResume{TrainingStep: i, RouteHash: assistPlanRouteHash(d)}
 	cp.countInterruption(run.task.resumed)
 	return cp
 }
 
-func (w *World) resumeAbuWalk(e *entity, cp *scriptCheckpoint) bool {
+func (w *World) resumeResidentSupplyWalk(e *entity, cp *scriptCheckpoint) bool {
 	r := e.aiActor.resident
 	if e.busy() || e.assistTask != nil || e.window != nil || r.sharedAssist != nil {
 		return false
 	}
 	r.scriptCheckpoint = nil
-	r.abuVisit = ""
+	well := wellWalk(cp.Program)
+	label := "阿布之泉"
+	if well {
+		label = "迷幻洞窟"
+	} else {
+		r.abuVisit = ""
+	}
 	reject := func(why string) bool {
-		if e.floor == 10007 {
+		if !well && e.floor == 10007 {
 			r.abuVisit = abuExit
 			if e.y >= 40 {
 				r.abuVisit = abuLeaving
 			}
 		}
 		w.aiActors.scriptResume.Dropped++
-		w.recordAIProfile(e.aiActor, "断点失效", "阿布之泉 · "+why)
+		w.recordAIProfile(e.aiActor, "断点失效", label+" · "+why)
 		return false
 	}
 	auto := cp.WalkPurpose == abuSupplyWalk
-	if !abuVisitWalk(cp.Program) || (!auto && cp.WalkPurpose != abuGuideWalk) || cp.stalled() || cp.expired(w.now(), residentCheckpointMaxAge) || cp.questChanged(e) || !w.abuAvailable(e) || residentHasFreight(e) || !w.residentSOTPosition(e, cp) {
+	valid := abuVisitWalk(cp.Program) && (auto || cp.WalkPurpose == abuGuideWalk)
+	if well {
+		valid = cp.Program == wellRouteID && cp.WalkPurpose == wellAxeWalk || cp.Program == wellReturnID && cp.WalkPurpose == wellAxeReturn
+	}
+	if !valid || cp.stalled() || cp.expired(w.now(), residentCheckpointMaxAge) || cp.questChanged(e) || !w.residentSupplyWalkReady(e) || residentHasFreight(e) || !w.residentSOTPosition(e, cp) {
 		return reject("行程或状态已变化")
 	}
 	a := cp.Assist
 	d := w.importedAssistRoutes[cp.Program]
-	if a == nil || cp.Resident != nil || !w.abuRoutesReady() || d.script == nil || d.program == nil || a.RouteHash == "" || a.RouteHash != assistPlanRouteHash(d) {
+	if a == nil || cp.Resident != nil || (well && !w.wellCraftRoutesReady() || !well && !w.abuRoutesReady()) || d.script == nil || d.program == nil || a.RouteHash == "" || a.RouteHash != assistPlanRouteHash(d) {
 		return reject("路线已变化")
 	}
 	i := a.TrainingStep
@@ -104,7 +123,8 @@ func (w *World) resumeAbuWalk(e *entity, cp *scriptCheckpoint) bool {
 		return reject("步骤已变化")
 	}
 	step := d.script.Steps[i]
-	if step.Floor != e.floor || step.Action != activities.RouteWalk && step.Action != activities.RouteWarp {
+	wellGate := cp.Program == wellRouteID && step.Action == activities.RouteGate && step.Floor == 1400 && step.To == 10402 && w.sotWellGate(e) != nil
+	if step.Floor != e.floor || !wellGate && step.Action != activities.RouteWalk && step.Action != activities.RouteWarp {
 		return reject("地图或路点已变化")
 	}
 	goal := nativeRouteWaypoint(step)
@@ -117,6 +137,7 @@ func (w *World) resumeAbuWalk(e *entity, cp *scriptCheckpoint) bool {
 		return reject(res.Detail)
 	}
 	run.abuTrip = auto
+	run.wellCraft = well
 	run.task.training.step = i
 	run.task.resumed = cp
 	r.lastScript = cp.Program
