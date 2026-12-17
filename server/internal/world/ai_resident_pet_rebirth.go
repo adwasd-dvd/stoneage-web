@@ -290,5 +290,8 @@ func (w *World) pendingCavePair(e *entity) bool {
 	if e.floor == spiritKingFloor {
 		return w.residentPetBlessing(e) != nil
 	}
+	if e.floor == fishingVillage && w.residentBlessingCandidate(e, nil) != nil {
+		return true
+	}
 	return w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == "dark-cave-entry" && w.residentBlessingCandidate(e, nil) != nil
 }

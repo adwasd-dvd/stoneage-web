@@ -53,6 +53,7 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 		pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
 		m.Owner, m.Level, m.LimitLevel = e.char.ID, 79, 79
 		e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = pet, m, 2
+		w.publishPets(e)
 		for _, f := range []int{4, 69, 70, 39, 40, 42, 46} {
 			e.setEventDone(f)
 		}
@@ -238,6 +239,9 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 			e.stepTokens = StepBurst
 			now = now.Add(gap)
 			w.stepAIActors(now, true, false, false)
+			if buy && i < 90 {
+				t.Log("bid", i, p.goal, e.pets.Battle, w.pendingCavePair(e), residentSelectedBid(p.resident.intent).Quest, p.resident.intent.Until.Sub(now), e.char.Gold)
+			}
 			if e.floor != start.floor && e.floor != 300 && e.floor != 5000 && e.floor != 5100 && (e.floor < 30201 || e.floor > 32021) {
 				break
 			}
@@ -280,6 +284,7 @@ func testPlayerPetCave(t *testing.T, start petCaveStart) {
 		pet.Owner, pet.Level = e.char.ID, 100
 		m.Owner, m.Level = e.char.ID, 79
 		e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = pet, m, 2
+		w.publishPets(e)
 		for _, f := range []int{4, 69, 70, 39, 40, 42, 46} {
 			e.setEventDone(f)
 		}
@@ -411,6 +416,7 @@ func TestPlayerPetCaveTicketReload(t *testing.T) {
 		pet.Owner, pet.Level = e.char.ID, 100
 		m.Owner, m.Level = e.char.ID, 79
 		e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = pet, m, 2
+		w.publishPets(e)
 		for _, f := range []int{4, 69, 70, 39, 40, 42, 46} {
 			e.setEventDone(f)
 		}
