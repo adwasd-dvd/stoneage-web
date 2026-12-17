@@ -390,6 +390,7 @@ func checkJajaGuards(t *testing.T, w *World, e *entity) {
 	if offer.shop == nil || offer.count != 1 {
 		t.Fatal("no Jaja quote")
 	}
+	checkSouthCounter(t, w, e, offer.shop)
 	gold, pool, bag := e.char.Gold, e.char.Pool, *e.inv
 	e.char.Gold = w.residentProtectedGold(e) + 1999
 	if quote().shop != nil {
@@ -684,5 +685,54 @@ func checkJanPoolGuards(t *testing.T, w *World, e *entity) {
 	*e.inv = bag
 	if !wants() || e.char.Pool != pool || e.char.Gold != gold {
 		t.Fatal("preview changed property")
+	}
+}
+
+// A counter allows two tiles on a straight line, not a knight's move.
+func checkSouthCounter(t *testing.T, w *World, e, shop *entity) {
+	t.Helper()
+	at := residentCounter(shop)
+	x, y := e.x, e.y
+	defer func() { e.x, e.y = x, y }()
+	// Choose a walkable side with a one-step approach on the loaded map.
+	found := false
+	for _, d := range [][2]int{{1, 2}, {-1, 2}, {2, 1}, {-2, 1}, {1, -2}, {-1, -2}, {2, -1}, {-2, -1}} {
+		e.x, e.y = shop.x+d[0], shop.y+d[1]
+		if w.game.Tiles.Walkable(w.game.Floors[e.floor], e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, at, 1)) == 1 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("no walkable side of counter")
+	}
+	quote := func() residentSupplyPurchase {
+		offer, _ := w.jajaReturnOffer(e, w.residentDecisionState(e))
+		return offer
+	}
+	if !w.game.Tiles.Walkable(w.game.Floors[e.floor], e.x, e.y) || w.residentScriptStartDistance(e, at) != 3 || quote().shop != shop {
+		t.Fatalf("expected a one-step approach %d,%d distance %d shop %v", e.x, e.y, w.residentScriptStartDistance(e, at), quote().shop == shop)
+	}
+	original := w.floors[e.floor]
+	w.floors[e.floor] = maps.Clone(original)
+	defer func() { w.floors[e.floor] = original }()
+	for i, d := range MOVE {
+		id := -900000 - i
+		w.floors[e.floor][id] = &entity{id: id, kind: "player", floor: e.floor, x: e.x + d[0], y: e.y + d[1]}
+	}
+	gold := e.char.Gold
+	if w.residentScriptStartDistance(e, at) != -1 || quote().shop != nil || w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: jajaReturnTicket}) || e.char.Gold != gold || w.hasItem(e, 13063) {
+		t.Fatal("offered blocked purchase")
+	}
+	ordinary := at
+	ordinary.counter = false
+	if w.residentScriptStartDistance(e, ordinary) != 2 {
+		t.Error("ordinary radius")
+	}
+	for _, dx := range []int{0, 2} {
+		e.x, e.y = shop.x+dx, shop.y+2
+		if w.residentScriptStartDistance(e, at) != 2 {
+			t.Error("straight counter reach")
+		}
 	}
 }
