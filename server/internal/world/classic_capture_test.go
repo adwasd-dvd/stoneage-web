@@ -65,6 +65,12 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
 				prepareFoobaReturn(t, w, p, &now)
+				pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 65, battle.EnemySlot(0)), p.char.ID)
+				pet.Skills[0], pet.VariableAI, pet.HP = 626, 10000, w.petMaxHP(pet)
+				p.pets.Pets[1], p.pets.Battle = pet, 1
+				p.char.Vital = 100
+				p.char.HP, p.char.MP = w.maxHPMP(p)
+				w.petsChanged(p)
 				w.addItem(p.inv, w.newItem(g.Items[13066]))
 			} else {
 				w.placeOnFloor(p, 3400, 60, 50, 0)
@@ -151,8 +157,13 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 				continue
 			}
 			target := battle.NewEnemy(enemies[0], slot, g.Battle.Skills, w.rnd)
-			target.HP = 1
-			target.Tactics = "gu:1"
+			if !fromFooba {
+				target.HP = 1
+				target.Tactics = "gu:1"
+			} else if target.HP <= 1 {
+				t.Error("expected healthy tiger")
+				return
+			}
 			w.startBattleWith(p, []*battle.Fighter{target}, nil, nil)
 			ready = p.fight != nil
 			return
@@ -161,8 +172,25 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 	if !ready {
 		t.Fatal("no native tiger encounter")
 	}
+	if fromFooba {
+		weakened := false
+		for range 12 {
+			w.BattleCommand(id, string(battle.Guard), -1, -1)
+			w.BattlePetCommand(id, 0, slot)
+			exChar(w, id, func(p *entity) { weakened = p.fight != nil && p.fight.b.F[slot].HP == 1 })
+			if weakened {
+				break
+			}
+		}
+		if !weakened {
+			t.Fatal("could not soften the tiger with mercy")
+		}
+	}
 	for turn := 0; turn < 20; turn++ {
 		w.BattleCommand(id, "capture", slot, -1)
+		if fromFooba {
+			w.BattlePetCommand(id, -1, -1)
+		}
 		var done bool
 		exChar(w, id, func(p *entity) { done = p.fight == nil })
 		if done {
@@ -197,12 +225,15 @@ func replayTiger(t *testing.T, path string, fromFooba bool) {
 	exChar(w, id, func(p *entity) {
 		if fromFooba {
 			checkFoobaReturn(t, w, p)
+			if pet := p.pets.Pets[1]; pet == nil || pet.Skills[0] != 626 {
+				t.Error("lost original battle pet")
+			}
 		}
 		var grapes int
 		for i := 2451; i <= 2454; i++ {
 			grapes += w.countItem(p, i)
 		}
-		if grapes != 1 || w.countItem(p, 2455) != 0 || w.countItem(p, 2456) != 0 || p.pets.freeCount() != PetSlots {
+		if grapes != 1 || w.countItem(p, 2455) != 0 || w.countItem(p, 2456) != 0 || p.pets.freeCount() != PetSlots-boolInt(fromFooba) {
 			t.Error("expected one grape and no pet, mushroom or bait on reload")
 		}
 	})
