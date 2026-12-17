@@ -438,11 +438,27 @@ func (w *World) residentBabyForPractice(e *entity) int {
 
 const firstMarefiaPracticeGoal = "带玛蕾菲雅练到 10 级，准备去萨姆吉尔村看风景"
 
-// Only the owner's first leg after Shinzo. Do not treat a box pet or
-// a traded spirit as permission to interrupt other training plans.
+// A box can award the same enemy. Check the owner's quest and necklace,
+// not the pet template alone. Provenance isn't persisted.
 func (w *World) residentFirstMarefia(e *entity, pet *Pet) bool {
 	return pet != nil && pet.TempNo == transPetRebel && pet.EnemyID == 1479 && pet.LimitLevel == 10 &&
 		pet.Level >= 1 && pet.Level < 10 && pet.Owner == e.char.ID && e.eventDone(70) && w.hasItem(e, 19624) && !w.fixedResidentLeveling(e)
+}
+
+// A first-rebirth transport recall near the village gate would otherwise
+// walk a trainee straight back into town on every attempt to reach camp.
+func (w *World) firstMarefiaBeforeTransport(e *entity) bool {
+	if e.floor != fishingVillage && e.floor != fishingOutskirts {
+		return false
+	}
+	if e.floor == fishingVillage && e.eventNow(70) && w.shinzoLeg(e) == shinzoGrandma {
+		return true
+	}
+	if !e.eventDone(70) {
+		return false
+	}
+	slot := w.residentPetPracticeOffer(e)
+	return slot >= 0 && w.residentFirstMarefia(e, e.pets.Pets[slot]) && !w.residentWorkBlocked(e, residentBid{Goal: "pet"})
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {

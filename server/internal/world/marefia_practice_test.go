@@ -220,3 +220,35 @@ func TestMarefiaFirstPractice(t *testing.T) {
 	}
 	visitGrowthStation(t, w, g, cl, id, spirit, 10, 1000)
 }
+func TestResidentMarefiaPracticeConditions(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		w.EnableFixedResidentLevelingCampaign()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 49, 48)
+		e.char.Level = 70
+		e.inv = &inventory{}
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.bindMarefiaOwner(e.char.ID)
+		if w.residentFirstMarefia(e, m) {
+			t.Error("a gift alone is not a quest")
+		}
+		e.setEventDone(70)
+		if w.residentFirstMarefia(e, m) {
+			t.Error("missing necklace")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[19624]))
+		if !w.residentFirstMarefia(e, m) {
+			t.Error("eligible after campaign")
+		}
+		e.char.Level = 69
+		if !w.fixedResidentLeveling(e) || w.residentFirstMarefia(e, m) {
+			t.Error("fixed campaign interrupted")
+		}
+		e.char.Level = 70
+		m.Owner++
+		if w.residentFirstMarefia(e, m) {
+			t.Error("foreign spirit")
+		}
+	})
+}
