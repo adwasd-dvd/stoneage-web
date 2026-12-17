@@ -19,16 +19,19 @@ var petCaveStarts = map[string]petCaveStart{
 func TestResidentPetCaveJourney(t *testing.T) {
 	for _, gap := range []time.Duration{aiTickGap, time.Second} {
 		for name, start := range petCaveStarts {
-			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start, false) })
+			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start, false, false) })
 		}
 	}
 }
 func TestResidentPetCaveFare(t *testing.T) {
 	for _, gap := range []time.Duration{aiTickGap, time.Second} {
-		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap, petCaveStarts["fish"], true) })
+		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap, petCaveStarts["fish"], true, false) })
 	}
 }
-func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, buy bool) {
+func TestResidentPetCaveFundedResume(t *testing.T) {
+	testResidentPetCave(t, aiTickGap, petCaveStarts["fish"], true, true)
+}
+func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, buy, resume bool) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
 	en := petEnemy(t, g, 2)
@@ -111,7 +114,44 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 				t.Error("missing budget guard", ok, quote.cost, p.resident.circuit.villageFloor)
 				return
 			}
-			e.char.Gold = 50000
+			if resume {
+				if err := w.EnableResidentWorkLedger("on"); err != nil {
+					t.Error(err)
+					return
+				}
+				w.observeResidentWorkLedger(e)
+				r := p.resident
+				bid := residentBid{Goal: "quest", Quest: entry.ID, Script: residentDarkCaveEntryScript.ID}
+				r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: w.now().Add(time.Minute)}
+				w.runResidentScoredAction(e, bid)
+				l := r.workLedger
+				if r.earnGoal == nil || l.block("script:"+bid.Script) == nil || r.script != nil {
+					t.Error("missing pre-start fare goal")
+					return
+				}
+				r.intent = residentIntent{}
+				e.char.Gold = 50000
+				w.observeResidentWorkLedger(e)
+				if l.Resume == nil || !l.Resume.fundedActivity() || l.Resume.Bid.Script != bid.Script || residentSelectedBid(r.intent).fundedDispatch != l.Resume {
+					t.Errorf("missing funded resume %+v", l.Resume)
+					return
+				}
+				original := *l.Resume
+				for _, mutate := range []func(*residentWorkResume){
+					func(r *residentWorkResume) { r.Bid.Quest = "other"; r.Key = residentBidWorkKey(r.Bid) },
+					func(r *residentWorkResume) { r.Bid.Script = "other" },
+					func(r *residentWorkResume) { r.Key = "quest:other" },
+					func(r *residentWorkResume) { r.Deadline = w.now() },
+				} {
+					mutate(l.Resume)
+					if _, ok := w.residentQuestTravelQuote(e, entry); ok {
+						t.Error("unrelated or stale resume allowed fare")
+					}
+					*l.Resume = original
+				}
+			} else {
+				e.char.Gold = 50000
+			}
 			quote, ok := w.residentQuestTravelQuote(e, entry)
 			if !ok || quote.offer.shop == nil || quote.cost <= 0 || quote.cost != quote.offer.good.price {
 				t.Error("missing live quote", ok, quote.cost)

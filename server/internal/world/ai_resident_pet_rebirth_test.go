@@ -47,6 +47,21 @@ func TestResidentPetBlessing(t *testing.T) {
 					t.Errorf("not ready %q king=%v pet=%v busy=%v suspended=%v gate=%v limit=%d", w.petBlessingAdvice(e), w.shinzoContactAt(e.floor, petBlessingKing) == n, w.residentBattlePetAvailable(e, 2), e.busy(), p.suspended, w.shinzoContactAt(e.floor, petBlessingGate) != nil, target.LimitLevel)
 					return
 				}
+				if tc.name == "first" {
+					old := p.resident.workLedger
+					l := &residentWorkLedger{Resume: &residentWorkResume{Key: "quest:dark-cave-entry", Deadline: w.now().Add(time.Minute), Bid: residentBid{Goal: "quest", Quest: "dark-cave-entry"}}}
+					p.resident.workLedger = l
+					for _, mode := range []string{"on", "shadow", "off"} {
+						if err := w.EnableResidentWorkLedger(mode); err != nil {
+							t.Error(err)
+							return
+						}
+						if (w.residentPetBlessing(e) != nil) != (mode != "on") {
+							t.Errorf("unexpected blessing eligibility in %s", mode)
+						}
+					}
+					p.resident.workLedger = old
+				}
 				e.pets.Pets[3] = &Pet{TempNo: 718, Level: 1}
 				check("extra")
 				e.pets.Pets[3] = nil
