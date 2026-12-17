@@ -317,3 +317,47 @@ func TestResidentBBSConflictingVotesAfterReload(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSHiddenConflictAfterReload(t *testing.T) {
+	w, db, _ := setup(t)
+	var author, reader *entity
+	var copy ResidentBBSPost
+	w.Do(func() {
+		actors, _ := bbsResidents(t, w, 2, true)
+		author, reader = actors[0], actors[1]
+		w.EnableResidentScoreV2()
+		post := bbsScoredPost(t, w, author, 7)
+		post.Support = 1
+		w.saveResidentBBSPost(post)
+		copy = *post
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("flush")
+	}
+	raw, err := json.Marshal(copy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{string(raw), fmt.Sprintf(`{"line":%d,"id":%d,"training":false}`, copy.Line, copy.ID)} {
+		if err := db.PutKV(context.Background(), residentBBSKey(copy.Line, copy.Board, copy.Seq+1), value); err != nil {
+			t.Fatal(err)
+		}
+		w.Do(func() {
+			if err := w.EnableResidentBBS(); err != nil {
+				t.Fatal(err)
+			}
+			bbs := w.aiActors.bbs
+			if len(bbs.posts) != 1 || bbs.pending[author.aiActor.key] || !bbs.conflictedIDs[copy.ID] {
+				t.Fatal("missing raw-slot conflict")
+			}
+			if _, ok := w.residentBBSTrainingIntel(reader, fishingOutskirts, 7); ok || w.recordResidentBBSAdoption(reader, copy.ID, bbsWindow(7, 20, 100)) {
+				t.Error("credited a conflicted post")
+			}
+			bbs.markPending(author.aiActor.key)
+			w.settleResidentBBSScore(author)
+			if bbs.posts[0].Points != 10 {
+				t.Error("conflict settled")
+			}
+		})
+	}
+}

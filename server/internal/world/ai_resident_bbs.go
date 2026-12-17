@@ -132,6 +132,7 @@ type ResidentBBSAdoption struct {
 
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
+	conflictedIDs       map[int]bool // includes identifiable copies rejected during reload
 	protectedSlots      map[string]time.Time
 	posts               []*ResidentBBSPost
 	nextID              int
@@ -247,6 +248,16 @@ func (w *World) EnableResidentBBS() error {
 			continue
 		}
 		guides[post.ID] = &post
+	}
+	// Count raw slots, including malformed or misplaced copies which
+	// will not appear in the in-memory list used for training and scores.
+	for id, keys := range slots {
+		if len(keys) > 1 {
+			if bbs.conflictedIDs == nil {
+				bbs.conflictedIDs = make(map[int]bool)
+			}
+			bbs.conflictedIDs[id] = true
+		}
 	}
 	for id, post := range guides {
 		// Only the live ring slot can be updated safely on the next receipt.
@@ -504,7 +515,7 @@ func (w *World) residentBBSLineBusy(now time.Time) bool {
 func (bbs *residentBBS) uniquePostID(i int) bool {
 	posts := bbs.posts
 	id := posts[i].ID
-	return id > 0 && (i == 0 || posts[i-1].ID != id) && (i+1 == len(posts) || posts[i+1].ID != id)
+	return id > 0 && !bbs.conflictedIDs[id] && (i == 0 || posts[i-1].ID != id) && (i+1 == len(posts) || posts[i+1].ID != id)
 }
 
 // Check shared evidence before ranking, deduplication or credit.
