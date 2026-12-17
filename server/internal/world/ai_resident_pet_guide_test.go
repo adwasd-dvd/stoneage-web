@@ -177,6 +177,25 @@ func TestResidentPetGuide(t *testing.T) {
 			t.Error("character question retained pet topic")
 		}
 
+		conv := &player.residentConversation
+		if !marefiaTopic(conv.reply) {
+			t.Error("missing nearby context")
+		}
+		player.chatTokens = chatBurst // Exercise reply cooldown independently of the chat rate limiter.
+		player.nextResidentReply = w.now().Add(time.Second)
+		w.chatLocked(player.id, "near", "能再领羽毛吗？", colorWhite, 10)
+		if conv.reply != "" || conv.question != "" || conv.actor != resident {
+			t.Error("topic changed during cooldown")
+		}
+		player.nextResidentReply = time.Time{}
+		client.take()
+		w.chatLocked(player.id, "near", "还能再领吗？", colorWhite, 10)
+		for _, ev := range client.take() {
+			if m, ok := ev.(*proto.ChatMsg); ok && strings.Contains(m.Text, "24818") {
+				t.Error("stale guide after cooldown")
+			}
+		}
+
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
@@ -229,7 +248,7 @@ func TestMarefiaBoxWithoutQuest(t *testing.T) {
 
 func TestResidentGuideMarefiaNameLookup(t *testing.T) {
 	b := &AIActorBrain{guide: []residentGuideExcerpt{{Title: "玛蕾菲雅任务", Text: "旧攻略", legacy: true}}}
-	for _, q := range []string{"祖母领玛蕾菲雅", "祖母 领取 玛蕾菲雅", " 玛蕾菲雅 ", "玛雷菲雅", "马雷菲亚", "二代玛蕾菲雅", "一代MM", "mm"} {
+	for _, q := range []string{"祖母领玛蕾菲雅", "祖母 领取 玛蕾菲雅", "祖母领玛蕾菲雅？", "祖母领宠?", " 玛蕾菲雅 ", "玛雷菲雅", "马雷菲亚", "二代玛蕾菲雅", "一代MM", "mm"} {
 		h := b.QueryGuide(q)
 		if len(h) != 2 || h[0].Source != "本版内置攻略" || h[0].Excerpt != marefiaBox+marefiaRepeat || h[1].Excerpt != petRebirthGuide {
 			t.Fatalf("%q: %+v", q, h)
