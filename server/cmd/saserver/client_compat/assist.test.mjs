@@ -2644,6 +2644,11 @@ test("Haro herb delivery is a 1.82 goal separate from the summit walk", () => {
   const groups = taskChoices([id, walk].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" })));
   const herb = groups.find(g => g.title === "塔姆塔姆的草药");
   assert.equal(herb.target, id);
+  assert.match(herb.hint, /龙洞.*加加.*步行/);
+  assert.deepEqual(relatedScriptChoices("quest:dragon-return", []), []);
+  const [link] = relatedScriptChoices("quest:dragon-return", [{ id, native: true }]);
+  assert.equal(link.target, id);
+  assert.match(link.label, /塔姆塔姆.*步行/);
   assert.match(herb.hint, /单人羽毛.*集体羽毛.*2000 石币/);
   assert.equal(herb.choices.get(walk), "带路");
   assert.equal(groups.find(g => g.title === "1.82 任务").choices.get(id), "目标");
@@ -4465,4 +4470,31 @@ test("Dragon return has a separate Jaja ticket confirmation", t => {
   accept = true;
   assist.startNative(entry);
   assert.deepEqual(sent.at(-1).confirmItems, [13063]);
+});
+
+test("Haro stays selectable after the completed Dragon return disappears", t => {
+  const { assist } = harness();
+  const flight = { id: "quest:dragon-return", title: "返回加加村", native: true };
+  const herb = { id: "quest:haro-herb", title: "塔姆塔姆的草药", native: true, ticket: "塔姆塔姆村单人羽毛",
+    goldBudget: 2000, materialIDs: [2401, 13069], materials: ["香草", "羽毛"] };
+  const checks = catalogChecks(t, assist, flight);
+  const nodes = [], sent = [];
+  Object.assign(assist, { show() {}, render() {}, setFirstPart() {}, manualRoute: { setAttribute() {} },
+    catalogDetails: { replaceChildren() { nodes.length = 0; }, append(node) { nodes.push(node); } },
+    renderCatalog() { this.describeCatalog(); } });
+  assist.catalogSelect.options = [{ value: herb.id }];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.reportTask({ id: flight.id, state: "done", detail: "已返回加加村" });
+  assert.equal(checks.length, 1);
+  assist.setCatalog([herb]);
+  assert.equal(assist.catalogID, null);
+  const next = nodes.find(node => node.onclick && /塔姆塔姆.*步行/.test(node.textContent));
+  assert.ok(next);
+  next.onclick();
+  assert.equal(assist.catalogID, herb.id);
+  assert.equal(sent.length, 0);
+  const prompts = withConfirm(t, text => !text.includes("2000"));
+  assist.startNative(herb);
+  assert.ok(prompts.some(text => text.includes("2000")));
+  assert.equal(sent.length, 0);
 });

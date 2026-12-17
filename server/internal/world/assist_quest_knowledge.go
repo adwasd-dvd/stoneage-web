@@ -58,6 +58,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if name == "jan-family" {
 		return w.janKnowledge(e, nil)
 	}
+	if playerQuestPrefix+name == haroID {
+		return w.haroKnowledge(e)
+	}
 	if name == "goaya-mail" {
 		return w.mailKnowledge(e)
 	}

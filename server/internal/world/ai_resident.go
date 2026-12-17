@@ -191,6 +191,7 @@ type aiResident struct {
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
+	haroDepartureUntil                           time.Time
 	activityDetour                               residentActivityDetour
 	fusion                                       residentFusionPlan
 	recordPoint                                  residentRecordPoint // 切换记录点 (#592)

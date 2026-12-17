@@ -210,6 +210,14 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		w.closeResidentSharedAssist(e.aiActor, run, why)
 
+		// Other feathers share this landing. Only a completed dragon
+		// return offers the next decision a walk to Tam Tam.
+		if run.id == dragonReturnID {
+			now := w.now()
+			r.haroDepartureUntil = now.Add(30 * time.Second)
+			r.intent.Until, r.nextIntent = now, now
+		}
+
 		// The statue took all four gems. Retire the spent exchange decision
 		// before a training recall can take us away from the summit.
 		if run.id == compassPrizeID {
