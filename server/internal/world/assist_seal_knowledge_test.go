@@ -189,3 +189,47 @@ func TestSealResidentHelp(t *testing.T) {
 		})
 	}
 }
+
+func TestSealPlayerTransferHelp(t *testing.T) {
+	w, db, g := setup(t)
+	loadSealLibrary(t, w, false)
+	c := newChar(t, db, "sealtransfer", 30611, 25, 22)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		prepareSealGuide(e)
+		w.addItem(e.inv, w.newItem(g.Items[19633]))
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sealClimbs[0]})
+		if task == nil {
+			t.Errorf("start: %+v", res)
+			return
+		}
+		e.stepTokens = 1
+		w.advanceAssistTask(e, task)
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
+		for _, choice := range []string{"keep", "check", "retry"} {
+			client.take()
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(assistHelpDeadline)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, choice, false)
+			reply, ok := find[*proto.AssistHelpStatus](client.take())
+			if !ok || !strings.Contains(reply.Detail, sealTransferRecheck) || (reply.PreviewID != "") != (choice == "retry") || task.state != "paused" {
+				t.Errorf("%s: %+v", choice, reply)
+				return
+			}
+			if choice == "retry" {
+				route := *task.training.destination.script
+				route.Steps = slices.Clone(route.Steps)
+				route.Steps[1].At[0]++
+				task.training.destination.script = &route
+				if w.applyAssistHelp(e, task, q) || task.state != "paused" {
+					t.Error("accepted changed stairs on confirmation")
+				}
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
