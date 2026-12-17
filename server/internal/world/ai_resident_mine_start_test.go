@@ -1,0 +1,147 @@
+package world
+
+import (
+	"log/slog"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"sa/server/internal/store"
+)
+
+func TestMineDeparture(t *testing.T) {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "departure.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for stage := 0; stage <= 3; stage++ {
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.saves)
+		gemLibrary(t, w)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		if stage == 0 {
+			e := w.placeAIActor(p, 2000, 62, 58)
+			equipGemTraveller(t, w, e)
+			removeAntelopeFeather(e)
+			for _, event := range []int{9, 10, 11, 12, 13, 14, 15, 16} {
+				e.setEventDone(event)
+			}
+			checkMineDepartureGuards(t, w, e)
+		} else {
+			w.startAIResident(p)
+		}
+		e := p.entity
+		if e == nil {
+			t.Fatal("missing actor")
+		}
+		if stage > 0 {
+			pool := parsePool(e.char.Pool)
+			if len(pool) != 1 || pool[0].ID != 13066 || w.countItem(e, 13061) != boolInt(stage == 1) {
+				t.Fatalf("stage %d ticket mismatch", stage)
+			}
+		}
+		if stage == 1 {
+			e.char.Gold = 999
+			if w.stepMineDeparture(e) || e.floor != 2009 || w.countItem(e, 13061) != 1 {
+				t.Fatal("stale flight")
+			}
+			e.char.Gold = 50000
+		}
+		if stage == 3 {
+			mineEnd(t, w, e)
+			return
+		}
+		if e.char.Gold != 50000 {
+			t.Fatal("early charge")
+		}
+		if stage < 2 {
+			now := w.now()
+			w.now = func() time.Time { return now }
+			selected := false
+			for range 170 {
+				now = now.Add(time.Second)
+				e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				selected = selected || residentSelectedBid(e.aiActor.resident.intent).Quest == mineDeparture
+				if stage == 0 && w.hasItem(e, 13061) || stage == 1 && e.floor == 1000 {
+					break
+				}
+			}
+			if !selected || stage == 0 && (e.floor != 2009 || !w.hasItem(e, 13061)) || stage == 1 && (e.floor != 1000 || e.x != 92 || e.y != 99) {
+				t.Fatalf("stage %d selected %v floor %d %d,%d goal %s bid %+v", stage, selected, e.floor, e.x, e.y, e.aiActor.goal, residentSelectedBid(e.aiActor.resident.intent))
+			}
+		} else {
+			if e.floor != 1000 || !mineStart(t, w, e) {
+				t.Fatal("no mining after landing")
+			}
+			if guards := runGemTest(t, w, e, 0); guards != 1 {
+				t.Fatal("rock battles", guards)
+			}
+			mineEnd(t, w, e)
+		}
+		w.saveAIActor(e)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("save")
+		}
+	}
+}
+
+func checkMineDepartureGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	item := func(id int) *Item { return w.newItem(w.game.Items[id]) }
+	reject := func(label string) {
+		before, gold, floor := e.char.Pool, e.char.Gold, e.floor
+		if w.planMineDeparture(e).value > 0 || w.stepMineDeparture(e) || e.char.Pool != before || e.char.Gold != gold || e.floor != floor {
+			t.Fatal(label)
+		}
+	}
+	e.char.Pool = poolString([]*Item{item(13066)})
+	reject("missing")
+	stack := item(13061)
+	stack.Pile = 2
+	e.char.Pool = poolString([]*Item{item(13066), stack, item(13061)})
+	reject("first entry stacked")
+	e.char.Pool = poolString([]*Item{item(13066), item(13061)})
+	if w.planMineDeparture(e).value <= 0 {
+		t.Fatal("missing candidate")
+	}
+	bag := *e.inv
+	for _, id := range []int{2402, 2474, 2687, 2581} {
+		if w.addItem(e.inv, item(id)) < 0 {
+			t.Fatal("setup")
+		}
+		reject("conflict")
+		*e.inv = bag
+	}
+	for w.freeBagSlots(e) > 5 {
+		if w.addItem(e.inv, item(1507)) < 0 {
+			t.Fatal("fill")
+		}
+	}
+	reject("too little room after landing")
+	*e.inv = bag
+	e.clearEvent(4)
+	reject("rite")
+	e.setEventDone(4)
+	r := e.aiActor.resident
+	r.downGuard.blocked = map[int]time.Time{239: w.now().Add(time.Hour)}
+	reject("unsafe mine")
+	r.downGuard.blocked = nil
+	e.char.Gold = 999
+	reject("budget")
+	e.char.Gold = 50000
+	counters := w.floors[2009]
+	w.floors[2009] = nil
+	reject("counter")
+	w.floors[2009] = counters
+	r.lastScript, r.lastScriptUntil = mineID, w.now().Add(time.Minute)
+	reject("cooldown")
+	r.lastScript, r.lastScriptUntil = "", time.Time{}
+}

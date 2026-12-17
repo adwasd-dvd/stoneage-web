@@ -59,6 +59,10 @@ func mineEastOfRock(e *entity) bool {
 	return e.floor == 10603 && e.x > 42 && e.x <= 46 && e.y >= 21 && e.y <= 26
 }
 
+func (w *World) mineGate() *entity {
+	return w.mineNPC(&entity{floor: 100}, 412, 339, "e0c96880d91b699a1acee3c1b02cd8e96488f148ca5e7ce8e997b540ef574265")
+}
+
 func (w *World) mineRock() *entity {
 	return w.mineNPC(&entity{floor: 10603}, 42, 24, "6e2a3bb192a6bd6c23cc3fde4a8e1ff3c6c98deaf3fe174affaa606ca1edfd2a")
 }
@@ -199,7 +203,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 		if !approach(411, 339, 0) {
 			return
 		}
-		n := w.mineNPC(e, 412, 339, "e0c96880d91b699a1acee3c1b02cd8e96488f148ca5e7ce8e997b540ef574265")
+		n := w.mineGate()
 		if n == nil || n.hidden() {
 			stop("请核对入口")
 			return
