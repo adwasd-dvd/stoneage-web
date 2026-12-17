@@ -181,7 +181,7 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 					return
 				}
 				post := &ResidentBBSPost{ID: 1, Board: residentExperienceBoard, Created: now.Unix(),
-					Experience: &residentSupplyExperiencePost{Key: plan.key, MaxCost: price}}
+					Experience: &residentSupplyExperiencePost{Key: plan.key, MinCost: price, MaxCost: price}}
 				w.aiActors.bbs.posts = []*ResidentBBSPost{post}
 				// Even an eligible first line cannot prove a single useitem
 				// step when bought in bulk or as a cross-village fare (#683).
@@ -246,7 +246,6 @@ func TestResidentSupplyExperienceRefusalAndNegativeReceipt(t *testing.T) {
 				switch mode {
 				case "personal", "old", "other_step":
 					a.source, a.post = "personal", 0
-					post.Experience.MinCost = price
 					w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, price)
 					if mode == "old" {
 						post.Created = now.Add(-residentBBSFresh).Unix()
@@ -523,10 +522,20 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 			if post.Succeeded != 1 || post.Experience.Reliable || post.Experience.MaxCost != q.fact.Gold+1 {
 				t.Error("same witness price change lost or counted twice")
 			}
+			checkDirect := func() {
+				direct := w.supplyExperienceAt(b, program, q.remedy, block.checkpoint)
+				if direct == nil || direct.post != 0 || direct.source != "exploration" {
+					t.Error("direct supply attributed disputed advice to the forum")
+				}
+			}
+			checkDirect()
 			if stale := w.ledgerSupplyQuote(b, block, true); !strings.Contains(stale.fact.ForumCaution, "异价") || stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
 				t.Fatal("changed price cited")
 			}
 			post.Experience.MaxCost--
+			post.Failed = 1
+			checkDirect()
+			post.Failed = 0
 			post.Experience.Reliable = true
 			if !strings.Contains(w.ledgerSupplyQuote(b, block, true).fact.PriorStep, "多名居民") {
 				t.Fatal("verified evidence not distinguished")

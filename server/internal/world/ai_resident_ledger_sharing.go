@@ -107,7 +107,8 @@ func (w *World) supplyExperienceAt(e *entity, p *activities.Script, r residentSc
 	}
 	if source != "personal" {
 		if post := w.residentSupplyExperiencePost(key, now); post != nil &&
-			post.Failed < 2 && r.good.price <= post.Experience.MaxCost && w.aiActors.bbs.experienceWitnesses[post.ID][e.aiActor.key] == "" {
+			post.Failed == 0 && post.Experience.MinCost == r.good.price && post.Experience.MaxCost == r.good.price &&
+			w.aiActors.bbs.experienceWitnesses[post.ID][e.aiActor.key] == "" {
 			source, postID = "lead", post.ID
 			if w.aiActors.bbs.experienceWitnesses[post.ID] != nil {
 				source = "shared"
