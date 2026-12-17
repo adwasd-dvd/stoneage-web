@@ -45,7 +45,7 @@ func sceneryAction(next int) string {
 
 func sceneryLevel(id string) int {
 	switch id {
-	case katanSceneryID:
+	case katanSceneryID, mmKakUru, mmKakDodo, mmKakBridge:
 		return 15
 	case blueSceneryID:
 		return 45
@@ -102,6 +102,12 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	}
 	level := sceneryEndLevel(d.program)
 	if level == 0 {
+		return ""
+	}
+	if level == 15 && d.floor == 3400 {
+		if f, next := w.marefiaScenery(transPetRebl2, 15, d.floor); f == d.floor && next > 15 {
+			return "仅二代 MM 达到 15 级上限时在此对话，一代请去地图 1400。" + sceneryAction(next)
+		}
 		return ""
 	}
 	if level == 25 && (d.floor == 5577 || d.floor == 5578) {
@@ -185,7 +191,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			if floor == d.floor && e.floor == d.floor && w.petDropBlock(e, slot) != "" {
 				crowded = true
 			}
-			if floor != 0 && next > level && floor != d.floor && (p.TempNo == transPetRebl2 || mmFlightFloor(id) != 0) {
+			if floor != 0 && next > level && floor != d.floor && (p.TempNo == transPetRebl2 || mmFlightFloor(id) != 0 || level == 15 && d.floor == 3400) {
 				alternate = floor
 			}
 		}
@@ -193,11 +199,21 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	switch {
 	case crowded:
 		k.Phase, k.Next = "crowded", "景点附近太拥挤，先在同一地图找个空旷位置，再与 MM 对话。"
+	case alternate > 0 && level == 15 && d.floor == 3400:
+		k.Phase, k.Next = "other-map", "这条路线只适用于二代 MM。一代 MM 请去地图 1400。"
 	case alternate > 0 && mmFlightFloor(id) != 0:
 		k.Phase, k.Next = "other-map", "这条路线只适用于二代 MM。一代 MM 请去米兰达机场（地图 5542）。"
 	case alternate > 0:
 		k.Phase = "other-map"
 		k.Next = fmt.Sprintf("这条路线只适用于一代 MM。二代 MM 的 %d 级景点在地图 %d。", level, alternate)
+		if level == 15 {
+			for _, route := range []string{mmKakUru, mmKakDodo, mmKakBridge} {
+				if p := w.importedAssistRoutes[route].program; p != nil && p.Floor == e.floor {
+					k.Next += "可选「" + p.Title + "」。"
+					break
+				}
+			}
+		}
 		if level == 25 {
 			k.Next = "这条路线只适用于一代 MM。二代 MM 请去飞龙场（地图 5577 或 5578），在 5578 对话后若上限未变，请再对话。"
 			if w.importedAssistRoutes[mmReferral].program != nil {

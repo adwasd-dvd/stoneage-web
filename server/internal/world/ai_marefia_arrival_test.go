@@ -24,7 +24,8 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	}
 	scripts = (&World{game: testWorldGame(t)}).withMineScenery(withKinzoScenery(withBlueScenery(scripts)))
 	scripts = (&World{game: testWorldGame(t)}).withKatanScenery(scripts)
-	levels := map[string]int{"mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
+	scripts = withKakScenery(scripts)
+	levels := map[string]int{mmKakUru: 15, mmKakDodo: 15, mmKakBridge: 15, "mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
 	for id, c := range sceneryCases {
 		levels[id] = c.level
 	}
@@ -34,6 +35,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 			continue
 		}
 		delete(levels, s.ID)
+		kak := level == 15 && s.ID != katanSceneryID
 		for _, mode := range []string{"direct", "shared", "offer"} {
 			t.Run(s.ID+"/"+mode, func(t *testing.T) {
 				w, db, _ := setup(t)
@@ -50,12 +52,12 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					e.char.HP, _ = w.maxHPMP(e)
 					pet := w.petFromEnemy(w.game.Battle.Enemies[1479])
 					pet.Owner, pet.Level, pet.LimitLevel = owner, level, level
-					if level == 65 || level == 75 {
+					if kak || level == 65 || level == 75 {
 						pet.TempNo = 401
 					}
 					pet.HP = w.petMaxHP(pet)
 					e.pets.Pets[2] = pet
-					if level == 15 || level == 70 {
+					if s.ID == katanSceneryID || level == 70 {
 						bp := w.petFromEnemy(w.game.Battle.Enemies[1481])
 						bp.Owner, bp.Level, bp.VariableAI = owner, 80, 10000
 						bp.HP = w.petMaxHP(bp)
@@ -63,7 +65,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					}
 					fights := 0
 					resolveGuard := func() {
-						if (level == 15 || level == 70) && e.fight != nil {
+						if (s.ID == katanSceneryID || level == 70) && e.fight != nil {
 							fights++
 							if e.fight.pet != 0 || e.aiActor.inSceneryBattle {
 								t.Errorf("guard pet=%d or retained entry flag", e.fight.pet)
@@ -92,7 +94,13 @@ func TestResidentMarefiaArrival(t *testing.T) {
 					if mode != "direct" {
 						if mode == "offer" {
 							e.char.HP, e.char.MP = w.maxHPMP(e)
-							if level == 15 || level == 25 {
+							if kak {
+								pet.TempNo = 718
+								if w.residentScriptReady(e, w.aiActors.scripts[s.ID]) {
+									t.Error("first generation selected second generation trip")
+								}
+								pet.TempNo = 401
+							} else if level == 15 || level == 25 {
 								pet.TempNo = 401
 								if w.residentScriptReady(e, w.aiActors.scripts[s.ID]) {
 									t.Error("second generation should not use this first-generation route")
@@ -135,7 +143,7 @@ func TestResidentMarefiaArrival(t *testing.T) {
 							resolveGuard()
 						}
 					}
-					if (level == 15 || level == 70) && fights != 1 {
+					if (s.ID == katanSceneryID || level == 70) && fights != 1 {
 						t.Errorf("guard battles=%d battle=%d ride=%d ready=%v hp=%d", fights, e.pets.Battle, e.pets.Ride, w.residentReadyForSea(e), e.char.HP)
 					}
 					if r.sharedAssist != nil || r.script != nil || e.floor != s.Contract.Produces.At.Floor || e.pets.Pets[2] != pet || pet.Owner != owner || e.window != nil || pet.LimitLevel != min(level+5, 79) {
