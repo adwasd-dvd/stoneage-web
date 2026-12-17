@@ -180,6 +180,11 @@ func (w *World) chooseResidentIntent(e *entity) {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
+	// Once the last Meng gift is received, a saved outbound bid can
+	// no longer make progress. Let the resident score the trip home.
+	if e.floor == 1200 && r.sharedAssist == nil && e.eventDone(9) && residentSelectedBid(r.intent).Quest == mengID {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// A saved return bid is obsolete once the resident has room to mine.
 	if e.floor == 1000 && r.sharedAssist == nil && residentSelectedBid(r.intent).Quest == samugirStoreID {
 		if slots, _ := w.mineRequirements(e); w.freeBagSlots(e) >= slots {
