@@ -745,6 +745,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if r := p.resident; r != nil {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.katanTalk = sceneryTalk{}
+		r.katanDisplaced = floor == 1400 && c.Floor == 1400 && c.X == 72 && c.Y == 107 && (x != 72 || y != 107)
 		if residentSelectedBid(r.intent).Quest == petBlessingQuest {
 			r.intent, r.nextIntent = residentIntent{}, time.Time{}
 		}

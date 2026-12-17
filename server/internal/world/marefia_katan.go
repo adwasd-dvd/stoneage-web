@@ -134,11 +134,60 @@ func (w *World) recoverKatanTeam(e *entity, m *Pet) bool {
 // Reconstruct only the local conversation from live pet and quest state.
 func (w *World) resumeKatanTalk(e *entity) bool {
 	r := e.aiActor.resident
-	if !w.aiActors.expeditions || e.x != 72 || e.y != 107 || r.katanTalk.crowded >= katanCrowdLimit || r.katanTalk.tries >= 6 || r.returning || r.script != nil || r.sharedAssist != nil || e.aiActor.owner != nil || e.follow != nil || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+	if !w.aiActors.expeditions || e.floor != 1400 || max(abs(e.x-72), abs(e.y-107)) > 3 || r.katanTalk.tries >= 6 || r.returning || r.script != nil || r.sharedAssist != nil || e.aiActor.owner != nil || e.follow != nil || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
 		return false
 	}
-	program := w.importedAssistRoutes[mmKatanFromCamp].program
-	detail, raised, retry := w.trySceneryTalk(e, program, &r.katanTalk)
+	d := w.importedAssistRoutes[mmKatanFromCamp]
+	if d.program == nil || d.floor != 1400 || d.anchor.x != 72 || d.anchor.y != 107 {
+		return false
+	}
+	if e.x != 72 || e.y != 107 {
+		if !r.katanDisplaced {
+			return false
+		}
+		m, _ := w.residentSceneryPet(e, 15, 1400)
+		if m == nil || m.TempNo != transPetRebel || r.katanTalk.pet != nil && r.katanTalk.pet != m {
+			return false
+		}
+		r.katanTalk.pet = m
+		if w.aiWalkable(1400, 72, 107) {
+			path := w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 72, y: 107}, 6)
+			if len(path) > 0 {
+				step := MOVE[path[0]]
+				x, y := e.x+step[0], e.y+step[1]
+				if max(abs(x-72), abs(y-107)) <= 3 && w.aiWalkable(1400, x, y) {
+					w.movePlayer(e, e.x, e.y, path[0])
+					if e.x == x && e.y == y {
+						return true
+					}
+				}
+			}
+		}
+		if r.katanTalk.crowded >= katanCrowdLimit {
+			return false
+		}
+		r.katanTalk.crowded++
+		if r.katanTalk.crowded == katanCrowdLimit {
+			w.recordAIProfile(e.aiActor, "卡坦解限未完成", "重登后景点仍被占用或无法到达")
+			w.saveAIActor(e)
+			return false
+		}
+		return true
+	}
+	r.katanDisplaced = false
+	// Reopen a timed-out drop only when both native restrictions have cleared.
+	// Health hints retain their own attempt limit.
+	if r.katanTalk.crowded >= katanCrowdLimit {
+		m, _ := w.residentSceneryPet(e, 15, 1400)
+		if m == nil || m != r.katanTalk.pet {
+			return false
+		}
+		if _, _, ok := w.sceneryDropPosition(e); !ok {
+			return false
+		}
+		r.katanTalk.crowded = 0
+	}
+	detail, raised, retry := w.trySceneryTalk(e, d.program, &r.katanTalk)
 	if !retry && !raised && (r.katanTalk.tries == 6 || r.katanTalk.crowded == katanCrowdLimit) {
 		w.recordAIProfile(e.aiActor, "卡坦解限未完成", detail)
 		w.saveAIActor(e)
