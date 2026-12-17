@@ -171,17 +171,20 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		}
 	}
 	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.Ended == nil {
-		if l.current.Bid.Script == caveCampaignID || darkKnowledgeID(l.current.Bid.Script) {
-			return w.questKnowledgeFor(e, l.current.Bid.Script)
+		bid := l.current.Bid
+		id := importedQuestGuide(bid.Script)
+		if bid.Script == caveCampaignID || darkKnowledgeID(bid.Script) {
+			id = bid.Script
+		} else if id == "" {
+			id = bid.Quest
 		}
-		if id := importedQuestGuide(l.current.Bid.Script); id != "" {
-			// A finished interpreter can request a new decision before the
-			// ledger settles at the end of the tick. Ignore that old bid.
-			if current := w.residentCurrentWork(e); current.Key == l.current.Key && current.Bid.Script == l.current.Bid.Script {
+		// A new decision can precede end-of-tick ledger settlement. Only
+		// attach a guide while the same script and objective are still live.
+		if id != "" {
+			current := w.residentCurrentWork(e)
+			if current.Key != "" && current.Key == l.current.Key && current.Bid.Script == bid.Script && current.Bid.Quest == bid.Quest {
 				return w.questKnowledgeFor(e, id)
 			}
-		} else if l.current.Bid.Quest != "" {
-			return w.questKnowledgeFor(e, l.current.Bid.Quest)
 		}
 	}
 	if r.script == nil && r.sharedAssist == nil && e.assistTask == nil && e.floor >= 32001 && e.floor <= spiritKingFloor && e.char.Level >= transMinLevel && e.char.Trans < transMax {
