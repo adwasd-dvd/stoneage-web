@@ -68,6 +68,15 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.RouteHash = w.antelopeHash(e)
 		resume.Command.ConfirmItems = antelopeItems(task.gems.legs)
 		stepTitle = a.Steps[0]
+	case id == yamTripID:
+		resume.Command.ConfirmGold, resume.Command.GoldLimit = false, 0
+		a := w.yamTripEntry(e)
+		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.yamTripHash(e) || !slices.Equal(task.meng.remainingItems(), a.MaterialIDs) {
+			return nil
+		}
+		resume.RouteHash = task.meng.signature
+		resume.Command.ConfirmItems = task.meng.remainingItems()
+		stepTitle = a.Steps[0]
 	case id == mengID:
 		a := w.mengEntry(e)
 		if task.meng == nil || a.Reason != "" || a.GoldBudget != task.goldRemaining || task.meng.signature != w.mengHash(e) || !slices.Equal(task.meng.remainingItems(), a.MaterialIDs) {
@@ -369,7 +378,7 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，但角色已不在原处，需要时请从头开始", cp.Title, cp.Step))
 		return
 	}
-	if cp.Assist.Command.ID == marjuApproachID || cp.Assist.Command.ID == playerQuestPrefix+marjuPlan {
+	if cp.Assist.Command.ID == yamTripID || cp.Assist.Command.ID == marjuApproachID || cp.Assist.Command.ID == playerQuestPrefix+marjuPlan {
 		// An unanswered login offer may be saved again on logout.
 		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = false, 0
 	}
@@ -426,6 +435,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认黄金羚羊委托与羽毛"})
 			return
 		}
+		task, outcome = w.startAssistTask(e, cp.Assist.Command)
+	} else if cp.Program == yamTripID || cp.Assist.Command.ID == yamTripID {
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.yamTripHash(e) {
+			clear()
+			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认送斧行程和单人票"})
+			return
+		}
+		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = false, 0
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == mengID || cp.Assist.Command.ID == mengID {
 		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.mengHash(e) {

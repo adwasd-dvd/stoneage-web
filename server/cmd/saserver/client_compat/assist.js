@@ -644,7 +644,7 @@ const sotLines = [
 // Mirror the tasks that retire a pending same-ID login checkpoint only
 // after a fresh start succeeds on the server.
 const replacesCheckpoint = new Set([
-  "quest:marju-approach", "quest:marju-mail",
+  "quest:marju-approach", "quest:marju-mail", "quest:yam-trip",
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
@@ -1927,6 +1927,8 @@ export class FieldAssist {
         ? `按进度向老人领光、按时段进洞并挑战卡卡金宝。确认交出${materialNames}？仙人会收走全部同类物品，持有多件时停止。本次只送一趟。先见之光登出会消失，放弃重接可能扣 1 点魅力。`
         : chosen.id === "quest:golden-antelope"
         ? `${[13067, 13047].includes(confirmItems[0]) && [13065, 13045].includes(confirmItems[1]) ? "先使用一张达那羽毛，保留五兄弟的宠物和饰品。" : ""}单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
+        : chosen.id === "quest:yam-trip"
+        ? `确认使用一张${materialNames}？保留全队羽毛。`
         : chosen.id === "quest:meng-cave"
         ? `单人步行过桥时挑战愿藏，七层挑战悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
@@ -1973,6 +1975,8 @@ export class FieldAssist {
       ? `按缺口购买福村或达那单人羽毛，每根 2000，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:jot-a" || chosen.id === "quest:jot-b"
       ? `加加村每根单人羽毛 2000 石币，含最后备用。确认最多花 ${chosen.goldBudget} 石币补货？`
+      : chosen.id === "quest:yam-trip"
+      ? `送斧前按缺口购买霍特尔或卡坦单人羽毛，每张 2000 石币。确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:meng-cave"
       ? `按缺口补买羽毛（萨村、渔村、霍特尔、卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:marju-mail"
@@ -2000,7 +2004,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -2502,6 +2506,14 @@ export class FieldAssist {
   resumeCheckpoint(now) {
     const offer = this.checkpointOffer;
     if (!offer || this.run || this.serverTask) return null;
+    if (!offer.route && offer.id === "quest:yam-trip") {
+      const entry = this.catalog?.find(item => item.id === offer.id);
+      if (!entry) {
+        this.host.requestCatalog?.();
+        throw new Error("正在读取当前票款，请稍后再点「继续」");
+      }
+      return this.startNative(entry);
+    }
     if (!offer.route) {
       this.host.takeMovement();
       this.checkpointOffer = null;
@@ -3410,7 +3422,7 @@ export class FieldAssist {
     const flee = !!(pve && message.wild && !message.noEscape && (
       (hunt && (hunt.caught || hunt.attempts >= 8)) ||
       (!capture && !message.assistCapture && (working && message.assistEscape || travel && this.policy.autoFlee))));
-    const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave") && message.event && !message.watch && !message.pvp;
+    const rock = working && (task.id === "quest:dream-trip" || task.id === "quest:mine-certificate" || task.id === "quest:meng-cave" || task.id === "quest:yam-trip") && message.event && !message.watch && !message.pvp;
     const train = working && message.assistTraining && (pve && message.wild || !!rock);
     return { capture, managed: !!(run || task), caught: pve && !!run?.caught, flee, train, noEscape: !!message.noEscape };
   }

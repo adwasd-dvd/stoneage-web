@@ -98,7 +98,7 @@ type aiResident struct {
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
 	gemRestock                                   *residentGemRestock
-	marjuRoad                                    *assistRoutePoint
+	marjuRoad, yamRoad                           *assistRoutePoint
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
@@ -991,6 +991,10 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if bid.Quest == mengID {
 			a, v := w.residentMeng(e)
+			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: a.GoldBudget > 0, GoldLimit: a.GoldBudget}, a.Title, nil)
+		}
+		if bid.Quest == yamTripID {
+			a, v := w.residentYamTrip(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: a.GoldBudget > 0, GoldLimit: a.GoldBudget}, a.Title, nil)
 		}
 		if bid.Quest == samugirStoreID {

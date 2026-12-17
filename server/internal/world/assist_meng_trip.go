@@ -368,7 +368,11 @@ var mengNPCs = map[[3]int]string{
 func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 	m := t.meng
 	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
-	if len(m.legs) == 0 || e.party != nil || w.mengHash(e) != m.signature {
+	signature := w.mengHash
+	if t.start.ID == yamTripID {
+		signature = w.yamTripHash
+	}
+	if len(m.legs) == 0 || e.party != nil || signature(e) != m.signature {
 		stop("委托或物资变化，请重新确认")
 		return
 	}
@@ -395,10 +399,13 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		w.pausePlayerAssistUntil(e, s.pauseTrigger, "请先恢复体力", assistResumeCondition{encounterHP: p.resumeAt})
 		return
 	}
-	next := func() { m.signature = w.mengHash(e); m.advance() }
+	next := func() { m.signature = signature(e); m.advance() }
 	x, y := r.At[0], r.At[1]
 	goal := aiWaypoint{x: x, y: y, radius: 1}
 	switch r.Action {
+	case "arrive":
+		w.finishPlayerAssistTask(e, "done", l.title)
+		return
 	case "walk":
 		if r.To == 0 && e.x == x && e.y == y {
 			m.advance()
@@ -416,7 +423,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 			return
 		}
 		o := w.activityShopOffer(activities.Route{Floor: e.floor, At: r.At, NPC: fmt.Sprintf("genout/ss_%d_%d_%d", e.floor, x, y), Item: id})
-		if id == 13061 || id == 13072 {
+		if id == 13061 || id == 13072 || t.start.ID == yamTripID {
 			o = w.sotReplacement(e, sotShop(9, e.floor))
 		}
 		cost := 2000

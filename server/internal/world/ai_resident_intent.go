@@ -173,6 +173,13 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// Reconsider completed journeys when their saved intent outlives the trip.
+	if r.sharedAssist == nil && r.script == nil && w.hasItem(e, 2474) {
+		q := residentSelectedBid(r.intent).Quest
+		if q == mineID && e.floor == 10605 || q == yamTripID && (e.floor == 1000 || e.floor == 1400 && w.hasItem(e, 13070) && w.hasItem(e, 13072)) || q == yamPlan && e.eventDone(5) {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	// A saved return bid is obsolete once the resident has room to mine.
 	if e.floor == 1000 && r.sharedAssist == nil && residentSelectedBid(r.intent).Quest == samugirStoreID {
 		if slots, _ := w.mineRequirements(e); w.freeBagSlots(e) >= slots {
@@ -425,6 +432,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	// and ore deliveries eligible for their normal scores.
 	riteFirst := bestQuestID == "adult-rite" && w.aiActors.adaptiveTraining && e.char.Level >= 60 &&
 		!e.eventDone(4) && !w.residentContinuingSOT(e) && e.floor == 1000 && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)
+	if a, v := w.residentYamTrip(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
 	if a, v := w.residentSamugirStore(e); v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}

@@ -169,6 +169,7 @@ type aiActorSave struct {
 	PracticeSpots      map[int]residentTrainingSample      `json:"aiPracticeSpots,omitempty"`
 	Returning          bool                                `json:"aiReturning,omitempty"`
 	GemRestock         *residentGemRestock                 `json:"aiGemRestock,omitempty"`
+	YamRoad            *assistRoutePoint                   `json:"aiYamRoad,omitempty"`
 	MarjuRoad          *assistRoutePoint                   `json:"aiMarjuRoad,omitempty"`
 	JiajiaRetreat      *residentJiajiaCrystalRetreat       `json:"aiJiajiaRetreat,omitempty"`
 	FreightWalkHome    bool                                `json:"aiFreightWalkHome,omitempty"`
@@ -425,6 +426,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
 				p.resident.gemRestock = state.GemRestock
 				p.resident.marjuRoad = state.MarjuRoad
+				p.resident.yamRoad = state.YamRoad
 				p.resident.jiajiaCrystalRetreat = state.JiajiaRetreat
 				p.resident.freightWalkHome = state.FreightWalkHome
 				p.resident.resupplied = state.Resupplied
@@ -686,6 +688,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			state.GemRestock = &copyTrip
 		}
 		state.MarjuRoad = residentMarjuRoad(e)
+		state.YamRoad = residentYamRoad(e)
 		if retreat := p.resident.jiajiaCrystalRetreat; retreat != nil {
 			checkpoint := *retreat
 			state.JiajiaRetreat = &checkpoint
