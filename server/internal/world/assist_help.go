@@ -43,7 +43,10 @@ type assistHelpCheckpoint struct {
 	Target      activities.Point
 }
 
+const forumFeatherUseNote = "论坛有多名同等级段居民在本地图按现价买过并消耗了同款羽毛，未核实本次路线"
+
 type assistHelpFacts struct {
+	ForumFeatherUse  string                `json:"forumFeatherUse,omitempty"`
 	ForumFareWarning string                `json:"forumFareWarning,omitempty"`
 	Reference        *travelReferenceNotes `json:"publicTravelReference,omitempty"`
 	TravelQuote      *TravelFact           `json:"travelQuote,omitempty"`
@@ -343,7 +346,9 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
 				if len(order) == 1 {
-					w.nativeTravelKnowledge(&p.assistHelpFacts, e, order[0], p.Need, p.Have)
+					if w.nativeTravelKnowledge(&p.assistHelpFacts, e, order[0], p.Need, p.Have) {
+						p.ForumFeatherUse = forumFeatherUseNote
+					}
 				}
 			}
 		}
