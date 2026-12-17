@@ -208,7 +208,7 @@ func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 		if !w.hasItem(e, 1264) || !w.hasItem(e, 2447) || w.hasItem(e, 2449) || r.marlon != nil || r.marlonPrep != nil {
 			return none, 0
 		}
-		if _, ok := w.planMarlonDeparture(e); ok {
+		if q, ok := w.planMarlonDeparture(e); ok && w.marlonApproachOpen(e, q) {
 			return none, 0
 		}
 	}

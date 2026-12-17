@@ -603,6 +603,15 @@ func clinicDragon(t *testing.T, w *World, e *entity) *dragonReward {
 		if _, score := w.residentDragon(&probe); score != 0 {
 			t.Error("interrupted Marlon")
 		}
+		// A valid landing alone is insufficient if the first door is blocked.
+		door := marlonFirstDoor(false)
+		blocked := w.blockingGround
+		w.blockingGround = map[[3]int]int{{3400, door.x, door.y}: 1}
+		_, score := w.residentDragon(&probe)
+		w.blockingGround = blocked
+		if score == 0 {
+			t.Error("unreachable Marlon blocked dragon hunt")
+		}
 
 		w.maintainAIActorMount(e)
 		w.improveResidentBattlePet(e)
