@@ -102,10 +102,20 @@ func TestResidentBBSPassingEligibility(t *testing.T) {
 }
 
 func TestResidentBBSPassingPlanner(t *testing.T) {
+	checkPassingPlanner(t, true)
+}
+
+func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
+	checkPassingPlanner(t, false)
+}
+
+func checkPassingPlanner(t *testing.T, withdraw bool) {
+	t.Helper()
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
 	var original *ResidentBBSPost
+	var routeID string
 	w.Do(func() {
 		w.UseAIDialogue(t.Context())
 		_, e0, _, _ := bagFullResident(t, w)
@@ -125,7 +135,8 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 		if q == nil {
 			return
 		}
-		route := residentNativeRouteByID(q.training.route)
+		routeID = q.training.route
+		route := residentNativeRouteByID(routeID)
 		if route == nil {
 			t.Error("missing eligible destination")
 			return
@@ -143,8 +154,13 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	var slots int
 	select {
 	case obs := <-model.input:
+		if obs.LedgerPlanFacts == nil || obs.LedgerPlanFacts.Training == nil || obs.LedgerPlanFacts.Training.Option != ledgerSellJunk {
+			t.Fatal("missing sale quote")
+		}
+		slots = obs.LedgerPlanFacts.Training.Recoverable
 		raw, _ := json.Marshal(obs.LedgerPlanFacts)
 		if !strings.Contains(string(raw), "低于一半 1 人") || strings.Contains(string(raw), "private-reader") || len(obs.Options) != 2 || obs.Options[1] != ledgerSellJunk {
 			t.Errorf("unexpected model input or options %s %v", raw, obs.Options)
@@ -154,10 +170,30 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 	}
 	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 	w.Do(func() {
-		original.CrossChecks = nil
-		if w.stepResidentLedgerPlanner(e) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || e.aiActor.resident.sharedAssist != nil {
-			t.Error("old advice dispatched after evidence changed")
+		stats := &w.aiActors.workLedgerStats.Model
+		r := e.aiActor.resident
+		if withdraw {
+			original.CrossChecks = nil
+			if w.stepResidentLedgerPlanner(e) || stats.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || r.sharedAssist != nil {
+				t.Error("old advice dispatched after evidence changed")
+			}
+			return
 		}
+		if !w.stepResidentLedgerPlanner(e) || stats.TrainingPreparations != 1 || stats.TrainingRouteStarts != 0 ||
+			r.sharedAssist == nil || slots <= 0 || w.freeBagSlots(e) != 0 {
+			t.Errorf("expected only a sale dispatch: slots=%d stats=%+v", slots, stats)
+			return
+		}
+		runResidentSupply(t, w, e)
+		if w.freeBagSlots(e) != slots || stats.TrainingRouteStarts != 0 {
+			t.Errorf("sale freed %d slots, expected %d, route starts=%d", w.freeBagSlots(e), slots, stats.TrainingRouteStarts)
+			return
+		}
+		w.travelAIResident(e)
+		if r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
+			t.Errorf("expected route %s, active %s, starts=%d", routeID, r.nativeRouteID, stats.TrainingRouteStarts)
+		}
+		t.Logf("sell-junk freed %d slots, route=%s starts=%d", slots, r.nativeRouteID, stats.TrainingRouteStarts)
 	})
 }
 
