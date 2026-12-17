@@ -358,3 +358,17 @@ func TestGuideRestoredMaterial(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestGuideMissingMaterialWithoutMM(t *testing.T) {
+	root := t.TempDir()
+	env := func(k string) string {
+		if k == "STONEAGE_GUIDE_DATA" {
+			return root
+		}
+		return ""
+	}
+	var out bytes.Buffer
+	if err := query([]string{"--answer", "不存在的素材在哪里打"}, env, &out); err != nil || !strings.Contains(out.String(), "未命中") {
+		t.Fatalf("%v %s", err, out.String())
+	}
+}

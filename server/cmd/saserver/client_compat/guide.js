@@ -25,6 +25,12 @@ export function gameGuideRows(doc) {
       `地图 ${r.shopFloor}（${r.shopX},${r.shopY}），参考价 ${r.unitGold} 石币。可尝试加工${r.example.name}，会消耗材料。路线仅带路。`,
       r.route === "katan-well-merchant" ? r.route : null, [r.itemId]);
   }
+  for (const r of doc.drops ?? []) {
+    add(r.name + " · 素材来源 #" + r.itemID,
+      `${r.map} 地图 ${r.floor}（${r.x},${r.y}）通常可遇到${r.enemy}，有机会掉落${r.name}。任务状态可能改变遇敌，先查寄存和背包空位。`,
+      r.route || null, [r.itemID]);
+    rows[rows.length - 1].dropName = r.name;
+  }
   for (const r of doc.darkCave ?? []) {
     const upper = r.layer === 20;
     if ((!upper && r.layer !== 10) || r.floor !== 32000 + r.layer ||
@@ -85,6 +91,10 @@ export function gameGuideRows(doc) {
 export function filterGameGuide(rows, query) {
   const normalized = query.normalize("NFKC").trim().toLowerCase();
   const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  const material = compact.replace(/^(?:在哪里打|哪里打|在哪打|在哪里刷|哪里刷|怎么获得|素材)/u, "")
+    .replace(/(?:在哪里打|哪里打|在哪打|在哪里刷|哪里刷|在哪刷|怎么获得|怎么获取|哪里掉落|在哪掉落)$/u, "");
+  const drops = rows.filter(r => r.dropName === material);
+  if (drops.length && material !== compact) return drops;
   // Match the current cap separately from the new cap and map numbers.
   const mm = compact.replace(/玛[蕾雷]菲[雅亚]/gu, "mm")
     .match(/^(一代|二代)?mm(一代|二代)?(\d{1,2})?级?(?:看风景|解限)?$/u);

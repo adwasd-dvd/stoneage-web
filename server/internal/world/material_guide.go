@@ -142,15 +142,15 @@ func (w *World) materialForGap(e *entity, b *residentWorkBlock) *materialReferen
 
 // The offline guide also accepts partial data packs. Only load battle
 // and map data when the question names a material with a known source.
-func (b *AIActorBrain) LoadMaterialQuestion(root, pack, question string) bool {
+func (b *AIActorBrain) LoadMaterialQuestion(root, pack, question string) {
 	b.materialGuide = nil
 	name := materialQuestion(question)
 	if name == "" {
-		return false
+		return
 	}
 	items, err := data.LoadItems(root)
 	if err != nil {
-		return false
+		return
 	}
 	for id, d := range items {
 		if d == nil || d.Name != name {
@@ -171,37 +171,54 @@ func (b *AIActorBrain) LoadMaterialQuestion(root, pack, question string) bool {
 		if pack != "" {
 			g, err := data.Load(root)
 			if err != nil || g.ApplyFishingArea(pack) != nil {
-				return false
+				return
 			}
 			if _, err = g.RestoreHighLevelLoot(pack); err != nil {
-				return false
+				return
 			}
 			if _, err = g.RestoreVerifiedCaptureAreas(pack); err != nil {
-				return false
+				return
 			}
 			if _, err = g.RestoreQuestChainSources(pack); err != nil {
-				return false
+				return
 			}
 			g.ApplyTrainingEconomy()
 			b.LoadMaterialGuide(g)
-			return len(b.materialAnswer(question)) > 0
+			return
 		}
 		battle, err := data.LoadBattle(root)
 		if err != nil {
-			return false
+			return
 		}
 		floors, _, err := data.LoadFloors(filepath.Join(root, "map"))
 		if err != nil {
-			return false
+			return
 		}
 		tiles, err := data.LoadMapSet(filepath.Join(root, "map", "mapset.txt"))
 		if err != nil {
-			return false
+			return
 		}
 		g := &data.Game{Items: items, Battle: battle, Floors: floors, Tiles: tiles}
 		g.ApplyTrainingEconomy()
 		b.LoadMaterialGuide(g)
-		return len(b.materialAnswer(question)) > 0
+		return
 	}
-	return false
+	return
+}
+
+// MaterialDrop contains no player, assignment or storage state.
+type MaterialDrop struct {
+	materialSource
+	Route string `json:"route,omitempty"`
+}
+
+func MaterialDrops(g *data.Game) []MaterialDrop {
+	var b AIActorBrain
+	b.LoadMaterialGuide(g)
+	var rows []MaterialDrop
+	for _, s := range b.materialGuide {
+		rows = append(rows, MaterialDrop{materialSource: s, Route: s.script})
+	}
+	slices.SortFunc(rows, func(a, b MaterialDrop) int { return a.ID - b.ID })
+	return rows
 }
