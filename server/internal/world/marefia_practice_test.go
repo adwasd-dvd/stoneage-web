@@ -669,19 +669,35 @@ func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant
 		t.Fatal("foreign pet held a displaced landing")
 	}
 	spirit.Owner--
-	for range katanCrowdLimit - 1 {
-		if !w.resumeKatanTalk(e) || e.x != x || e.y != y || spirit.LimitLevel != 15 {
+	for range katanCrowdLimit {
+		w.stepAIResident(e)
+		if e.x != x || e.y != y || spirit.LimitLevel != 15 {
 			t.Fatal("did not hold displaced landing", x, y, e.x, e.y, spirit.LimitLevel)
 		}
 	}
-	if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) {
+	if !e.aiActor.nextStep.After(w.now()) || w.resumeKatanTalk(e) {
 		t.Fatal("occupied landing held indefinitely")
 	}
 	w.removeGround(occupant)
+	// The direct diagonal is taken by another resident. The alternate path
+	// is open, but a crowd at the fallback tile would prevent a drop there.
+	direct := w.searchAIResidentPath(e, x, y, aiWaypoint{x: 72, y: 107}, 6)
+	if len(direct) == 0 {
+		t.Fatal("missing direct route")
+	}
+	first := MOVE[direct[0]]
+	blocker := &entity{id: -2101, client: nopClient{}, visible: map[int]bool{}, kind: "player", floor: 1400, x: x + first[0], y: y + first[1], aiActor: &aiActorProfile{resident: &aiResident{}}}
+	w.floors[1400][blocker.id] = blocker
+	defer delete(w.floors[1400], blocker.id)
+	for range 81 {
+		w.putGround(1400, x-10, y, "gold", "", 0, &ground{gold: 1})
+	}
+	e.aiActor.nextStep = w.now()
+
 	for range 6 {
 		e.stepTokens = StepBurst
 		w.stepAIResident(e)
-		if spirit.LimitLevel != 15 || max(abs(e.x-x), abs(e.y-y)) != 1 {
+		if e.x == blocker.x && e.y == blocker.y || spirit.LimitLevel != 15 || max(abs(e.x-x), abs(e.y-y)) != 1 {
 			t.Fatal("expected one walk step before talk", x, y, e.x, e.y)
 		}
 		x, y = e.x, e.y
@@ -696,12 +712,13 @@ func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant
 	for _, m := range MOVE {
 		objects = append(objects, w.putGround(1400, x+m[0], y+m[1], "gold", "", 0, &ground{gold: 1}))
 	}
-	for range katanCrowdLimit - 1 {
-		if !w.resumeKatanTalk(e) || spirit.LimitLevel != 15 {
+	for range katanCrowdLimit {
+		w.stepAIResident(e)
+		if spirit.LimitLevel != 15 {
 			t.Fatal("no drop tile")
 		}
 	}
-	if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) {
+	if !e.aiActor.nextStep.After(w.now()) || w.resumeKatanTalk(e) {
 		t.Fatal("blocked drop held indefinitely")
 	}
 	for _, o := range objects {

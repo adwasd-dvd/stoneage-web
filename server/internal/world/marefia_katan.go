@@ -176,13 +176,15 @@ func (w *World) returnToKatanLanding(e *entity) bool {
 	if !r.katanNearbyWake || r.nativeRouteID != "" || r.trainingRoute != nil {
 		return false
 	}
-	m, _ := w.residentSceneryPet(e, 15, 1400)
+	m, _ := w.sceneryCandidate(e, 15, 1400, false)
 	if m == nil || m.TempNo != transPetRebel || r.katanTalk.pet != nil && r.katanTalk.pet != m {
 		return false
 	}
 	r.katanTalk.pet = m
 	if w.aiWalkable(1400, 72, 107) {
-		path := w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 72, y: 107}, 6)
+		path := w.findAIPathWithin(e, e.x, e.y, aiWaypoint{x: 72, y: 107}, 6, true, nil, func(x, y int) bool {
+			return max(abs(x-72), abs(y-107)) <= 3 && w.aiWalkable(1400, x, y)
+		})
 		if len(path) > 0 {
 			step := MOVE[path[0]]
 			x, y := e.x+step[0], e.y+step[1]

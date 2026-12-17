@@ -74,11 +74,14 @@ func (w *World) sceneryPetAvailable(e *entity, slot, level int) bool {
 
 // Recheck at dispatch and again on arrival. No pet slot or identity is cached.
 func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int) {
+	return w.sceneryCandidate(e, level, destination, e.floor == destination)
+}
+func (w *World) sceneryCandidate(e *entity, level, destination int, checkDrop bool) (*Pet, int) {
 	for slot, pet := range e.pets.Pets {
 		if !w.sceneryPetAvailable(e, slot, level) {
 			continue
 		}
-		if e.floor == destination && w.petDropBlock(e, slot) != "" {
+		if checkDrop && w.petDropBlock(e, slot) != "" {
 			continue
 		}
 		floor, next := w.marefiaScenery(pet.TempNo, level, destination)
