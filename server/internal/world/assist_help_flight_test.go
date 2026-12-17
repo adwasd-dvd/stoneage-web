@@ -14,6 +14,8 @@ import (
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 	for _, mode := range []string{"ok", "proof", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+			var published *experienceScript
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
 			mixed := mode == "mixed" || mode == "mixed-revised" || mode == "mixed-after-revision"
@@ -53,6 +55,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					w.aiActors.scripts = map[string]*activities.Script{source.ID: source}
 					lesson := publishLedgerFlight(t, w, author, now, source)
 					p.suspended = false
+					published = lesson
 					price = lesson.spec.Price
 					switch mode {
 					case "mixed", "mixed-revised", "mixed-after-revision":
@@ -79,6 +82,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				prepareSharedAssistResident(w, e)
 				e.char.Gold = startingGold
+				if mode == "proof" {
+					seedForumFare(w, e, published)
+				}
 				w.aiActors.workLedger = residentLedgerOn
 				w.aiActors.adaptiveTraining = true
 				if mode != "model-off" {
@@ -110,6 +116,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if (facts.ForumFareWarning != "") != (mode == "proof") {
+				t.Fatal("wrong forum evidence")
+			}
 			if q := facts.TravelQuote; q == nil || q.Source != "current-quote" || q.Destination != 3000 || q.ItemID <= 0 || q.UnitGold != facts.FillGold || q.ShopFloor != fishingVillage {
 				t.Fatalf("travel facts %+v", q)
 			}
@@ -235,4 +244,53 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			})
 		})
 	}
+}
+
+func seedForumFare(w *World, e *entity, lesson *experienceScript) *ResidentBBSPost {
+	s := lesson.spec
+	p := w.aiActors.scripts[s.Source]
+	key := residentSupplyExperienceKey{Version: residentSupplyExperienceVersion, Program: p.ID, Revision: residentSupplyRevision(p), Step: 1, LevelBand: (e.char.Level - 1) / 5, Floor: e.floor, ShopFloor: s.Floor, Item: s.Item, Count: 1}
+	post := &ResidentBBSPost{Board: residentExperienceBoard, AuthorName: "private-author", Created: w.now().Unix(), Succeeded: 1, Experience: &residentSupplyExperiencePost{Key: key, MinCost: s.Price - 1, MaxCost: s.Price, ItemName: "private-item"}}
+	w.aiActors.bbs = &residentBBS{posts: []*ResidentBBSPost{post}}
+	return post
+}
+
+func TestScriptHelpForumFareScope(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, id, _, _ := gapPlayer(t, "fare-scope")
+	w.Do(func() {
+		author, clock, source := ledgerResident(t, w, "on")
+		lesson := publishLedgerFlightUsing(t, w, author, clock, source, "feather:5000")
+		e := w.players[id]
+		post := seedForumFare(w, e, lesson)
+		task := &playerAssistTask{state: "running", confirmTravelTicket: true, goldRemaining: 10000}
+		task.plan.ID = "test-fare"
+		e.assistTask = task
+		w.stepPlayerNativeActivity(e, task, activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 5000}})
+		plan := w.assistHelpPlan(e, task)
+		if plan.ForumFareWarning == "" || !strings.Contains(task.detail, plan.ForumFareWarning) {
+			t.Fatal("missing forum caution")
+		}
+		original := *post.Experience
+		for label, change := range map[string]func(*residentSupplyExperiencePost){
+			"wrong item":      func(x *residentSupplyExperiencePost) { x.Key.Item++ },
+			"different level": func(x *residentSupplyExperiencePost) { x.Key.LevelBand++ },
+			"shop":            func(x *residentSupplyExperiencePost) { x.Key.ShopFloor++ },
+			"same price":      func(x *residentSupplyExperiencePost) { x.MinCost = x.MaxCost },
+			"step":            func(x *residentSupplyExperiencePost) { x.Key.Step++ },
+			"version":         func(x *residentSupplyExperiencePost) { x.Key.Revision = "old" },
+		} {
+			*post.Experience = original
+			change(post.Experience)
+			fresh := w.assistHelpPlan(e, task)
+			if fresh.ForumFareWarning != "" || plan.matches(fresh) || fresh.FillGold != plan.FillGold || !slices.Equal(fresh.Options, plan.Options) {
+				t.Errorf("unsafe change: %s", label)
+			}
+		}
+		*post.Experience = original
+		post.Created = w.now().Add(-residentBBSFresh).Unix()
+		if w.assistHelpPlan(e, task).ForumFareWarning != "" {
+			t.Error("expired report")
+		}
+	})
 }

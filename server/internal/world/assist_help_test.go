@@ -73,6 +73,7 @@ func TestScriptHelpPlayerFlightNeedsFreshConsentAfterFill(t *testing.T) {
 }
 
 func TestScriptHelpPlayerFordeFlightMixedHistory(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	checkPlayerHelpPreview(t, "forde")
 }
 
@@ -99,6 +100,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson := publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
 			addAlternativeFeatherRecords(w, lesson)
+			if scenario == "forde" {
+				seedForumFare(w, w.players[id], lesson)
+			}
 			// Publishing runs the resident interpreter before the player asks.
 			routing := w.aiActors.scriptHelp.Routing
 			want.Routing.InterpreterRetries = routing.InterpreterRetries
@@ -175,10 +179,13 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	}
 	checkHistory(paused.Gaps[0].Remedy)
 	checkHistory(paused.Detail)
+	if scenario == "forde" && !strings.Contains(paused.Detail, "论坛有本地图") {
+		t.Fatal("missing forum notice")
+	}
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
 	facts := nextScriptHelpFacts(t, m)
-	if scenario == "forde" && (facts.Reference == nil || len(facts.Reference.Sections) != 2 || facts.TravelQuote == nil || !facts.TravelQuote.Group || facts.TravelQuote.Destination != 5000) {
+	if scenario == "forde" && (facts.ForumFareWarning == "" || facts.Reference == nil || len(facts.Reference.Sections) != 2 || facts.TravelQuote == nil || !facts.TravelQuote.Group || facts.TravelQuote.Destination != 5000) {
 		t.Fatal("player help missing scoped reference and native group quote")
 	}
 	if facts.Failure != assistReasonMissingItem || facts.Need != 1 || facts.Have != 0 || facts.FillGold <= 0 {

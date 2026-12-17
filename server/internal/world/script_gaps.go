@@ -593,7 +593,7 @@ func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall,
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
 	if e.aiActor == nil && len(order) == 1 && s.Need == 1 && s.Have == 0 {
 		var facts assistHelpFacts
-		facts.TravelQuote, facts.Reference, facts.featherHistory = w.travelKnowledgeFor(e, order[0], s.Need, s.Have)
+		w.nativeTravelKnowledge(&facts, e, order[0], s.Need, s.Have)
 		gaps[0].remedy += facts.playerFeatherNote()
 	}
 	task.gap = &s

@@ -196,7 +196,7 @@ func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
 			q.fact.ForumCaution += "此类记录已有多次，暂不采信该攻略。"
 		}
 	}
-	if post.Succeeded > 0 && (post.Experience.MinCost != a.quote || post.Experience.MaxCost != a.quote) {
+	if post.supplyPriceDiffers(a.quote) {
 		q.fact.ForumCaution += "论坛记录存在异价，以本次报价为准。"
 	}
 	if q.fact.ForumCaution != "" {
