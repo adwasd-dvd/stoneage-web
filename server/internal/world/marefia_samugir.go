@@ -24,7 +24,7 @@ func (w *World) withSamugirScenery(programs []*activities.Script) []*activities.
 	}
 	path = append(path, classicWalkPoint{638, 492, 1000}, classicWalkPoint{50, 116, 0}, classicWalkPoint{56, 109, 0})
 	n := len(programs)
-	w.classicWalkBuilder(&programs, "MM · ", "一代 ptalk01 10 级，村外练宠路回萨姆吉尔村")(mmSamugir, "一代 10 级 · 练宠地步行回萨姆吉尔村", fishingOutskirts, path)
+	w.classicWalkBuilder(&programs, "MM · ", "一代 ptalk01 10 级，村外练宠路回萨姆吉尔村")(mmSamugir, "一代 10 级 · 练宠地步行回萨姆吉尔村 · 到景点", fishingOutskirts, path)
 	if len(programs) > n {
 		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
 	}

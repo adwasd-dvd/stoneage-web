@@ -6,10 +6,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestResidentMarefiaFirstPractice(t *testing.T) {
-	for _, fixed := range []bool{false, true} {
+	for _, tc := range []struct{ fixed, visitor, walk bool }{
+		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true},
+	} {
+		fixed := tc.fixed
 		w, db, g := setup(t)
 		var veteran int
 		loadSealLibrary(t, w, true)
@@ -33,6 +38,10 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				w.EnableFixedResidentLevelingCampaign()
 			}
 			e := w.placeAIActor(p, 2000, 49, 48)
+			if tc.visitor {
+				e.char.Hometown = 0
+				p.resident.circuit = &samugirCircuit
+			}
 			e.char.Level = 80
 			if fixed {
 				e.char.Trans, e.char.Level = 1, 70
@@ -57,7 +66,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			e.setEventDone(69)
 			e.setEventNow(70)
 			battles, last := 0, 0
-			training := false
+			training, ready, walking := false, false, false
 			for i := 0; i < 14000; i++ {
 				if e.fight != nil {
 					battles++
@@ -78,7 +87,11 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				}
 				e.stepTokens = StepBurst
 				now = now.Add(time.Second)
+				w.tickPlayerAssistTasks()
 				w.stepAIActors(now, true, false, false)
+				if run := p.resident.sharedAssist; run != nil && run.id == mmSamugir {
+					walking = true
+				}
 				var m *Pet
 				for _, q := range e.pets.Pets {
 					if q != nil && q.TempNo == transPetRebel {
@@ -98,13 +111,26 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 							return
 						}
 					}
-					if last == 10 && e.pets.Battle == 2 && e.fight == nil {
+					if last == 10 && m.LimitLevel == 15 {
+						if !tc.walk || !ready || !walking || e.floor != 1000 || m.Owner != e.char.ID || e.pets.Battle != 2 || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
+							t.Error("unexpected scenery result", e.floor, ready, walking, e.pets.Battle)
+							return
+						}
+						t.Log("arrived", tc, battles, i)
+						w.removeAIActor(p)
+						return
+					}
+					if !ready && last == 10 && e.pets.Battle == 2 && e.fight == nil {
 						floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)
 						if !training || battles == 0 || m.LimitLevel != 10 || floor != 1000 || next != 15 || !strings.Contains(w.residentMarefiaPlan(e), "1000") || w.residentFirstMarefia(e, m) || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
 							t.Error("bad handoff", battles, w.residentMarefiaPlan(e))
 							return
 						}
 						t.Log("campaign", fixed, "encounters", battles, "steps", i)
+						ready = true
+						if tc.walk {
+							continue
+						}
 						w.removeAIActor(p)
 						return
 					}
@@ -126,15 +152,31 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		}
 		profile := next.aiActors.profiles[aiCompanionProfiles]
 		e := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
-		if !next.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[2] == nil || e.pets.Pets[2].TempNo != veteran || !strings.Contains(next.residentMarefiaPlan(e), "1000") {
-			t.Error("lost progress at resident reload", fixed, e.pets.Battle, next.residentMarefiaPlan(e))
+		if !next.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[2] == nil || e.pets.Pets[2].TempNo != veteran {
+			t.Error("lost progress at resident reload", tc, e.pets.Battle, next.residentMarefiaPlan(e))
+		}
+		if tc.walk {
+			found := false
+			for _, m := range e.pets.Pets {
+				if m != nil && m.TempNo == transPetRebel && m.Level == 10 && m.LimitLevel == 15 && m.Owner == e.char.ID {
+					found = true
+				}
+			}
+			if !found || e.floor != 1000 || tc.visitor && profile.resident.circuit.villageFloor != 1000 {
+				t.Error("lost cap, location or hometown", tc)
+			}
+		} else if !strings.Contains(next.residentMarefiaPlan(e), "1000") {
+			t.Error("lost destination")
 		}
 
 	}
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
-func TestMarefiaFirstPractice(t *testing.T) {
+func TestMarefiaFirstPractice(t *testing.T) { testFirstPractice(t, false) }
+func TestMarefiaFirstWalk(t *testing.T)     { testFirstPractice(t, true) }
+func testFirstPractice(t *testing.T, walk bool) {
+	t.Helper()
 	w, db, g := setup(t)
 	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
 	id := int(c.ID)
@@ -229,7 +271,58 @@ func TestMarefiaFirstPractice(t *testing.T) {
 	if t.Failed() {
 		return
 	}
-	visitGrowthStation(t, w, g, cl, id, spirit, 10, 1000)
+	if !walk {
+		visitGrowthStation(t, w, g, cl, id, spirit, 10, 1000)
+		return
+	}
+	// Stage recovery and the trailhead, never the village or the breakthrough.
+	loadSealLibrary(t, w, false)
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		w.healPets(e)
+		e.char.HP = w.stats(e).MaxHP
+		w.placeOnFloor(e, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0)
+		if k := w.sceneryKnowledge(e, mmSamugir); k == nil || k.Phase != "travel" {
+			t.Error("missing first stop")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmSamugir, Action: "start"})
+	var x, y, d int
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		if task == nil {
+			t.Error("no walk")
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 1200 && e.assistTask != nil; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if task.result().State != assistTaskCompleted || e.floor != 1000 || spirit.LimitLevel != 10 || e.pets.Pets[0] != spirit || e.pets.Battle != 2 {
+			t.Error("player handoff", e.floor, e.x, e.y, task.result())
+			return
+		}
+		if k := w.sceneryKnowledge(e, mmSamugir); k == nil || k.Phase != "at-scenery" {
+			t.Error("missing arrival")
+		}
+		x, y = e.x, e.y
+		var ok bool
+		d, ok = walkableStep(g, g.Floors[e.floor], x, y)
+		if !ok {
+			t.Error("no pet space")
+			return
+		}
+		e.dir = d
+	})
+	if !t.Failed() {
+		talkAtGrowthStation(t, w, cl, id, spirit, 10, 1000, x, y, d)
+	}
 }
 func TestResidentMarefiaPracticeConditions(t *testing.T) {
 	w, _, g := setup(t)

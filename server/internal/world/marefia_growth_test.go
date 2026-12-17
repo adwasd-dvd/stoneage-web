@@ -204,6 +204,11 @@ func visitGrowthStation(t *testing.T, w *World, g *data.Game, cl *fakeClient, id
 		w.healPets(p)
 		w.placeOnFloor(p, floor, x, y, d)
 	})
+	talkAtGrowthStation(t, w, cl, id, pet, level, floor, x, y, d)
+}
+
+func talkAtGrowthStation(t *testing.T, w *World, cl *fakeClient, id int, pet *Pet, level, floor, x, y, d int) {
+	t.Helper()
 	cl.take()
 	w.PetDrop(id, 0)
 	var object int
