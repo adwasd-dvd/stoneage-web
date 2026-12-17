@@ -484,7 +484,7 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 	// Only settle discarded attempts after the replacement succeeds.
 	// With the ledger off, the successor retains the previous ledger.
 	if w.residentLedgerMode() != residentLedgerOff {
-		w.aiActors.workLedgerStats.ResumeFailed += r.workLedger.pendingResumes()
+		w.aiActors.workLedgerStats.endLifeResumes(r.workLedger)
 	}
 	p.char, p.resident, p.history, p.goal = fresh, successor, history, next.Goal
 	p.petCareInitialized = true
