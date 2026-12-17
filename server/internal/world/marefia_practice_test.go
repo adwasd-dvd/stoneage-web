@@ -985,12 +985,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		t.Fatal("no Ford bid", leg)
 	}
 	oldTicket := w.airportFeatherSlot(e)
-	held := e.inv[oldTicket]
+	fordFeather := e.inv[oldTicket]
 	e.inv[oldTicket] = w.newItem(w.game.Items[13065])
-	if w.takeResidentMarefiaLeg(e, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: held}) || e.floor != 3300 || !w.hasItem(e, 13065) {
+	if w.takeResidentMarefiaLeg(e, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: fordFeather}) || e.floor != 3300 || !w.hasItem(e, 13065) {
 		t.Fatal("spent replacement ticket")
 	}
-	e.inv[oldTicket] = held
+	e.inv[oldTicket] = fordFeather
 	empty, inv := *e, *e.inv
 	empty.inv = &inv
 	for i, item := range inv {
