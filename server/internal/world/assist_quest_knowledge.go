@@ -58,6 +58,11 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.activityKnowledge(e, name)
 	}
 	switch name {
+	case "meng-cave":
+		return w.mengKnowledge(e, w.mengEntry(e))
+	case "sadon":
+		a, p := w.sadonEntry(e)
+		return w.sadonKnowledge(e, a, p)
 	case "samugir-store":
 		return w.samugirStoreKnowledge(e, w.samugirStoreEntry(e))
 	case "marju-approach":
