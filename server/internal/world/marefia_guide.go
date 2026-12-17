@@ -68,6 +68,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	if practice.SoloItem != 0 {
 		msg += practice.publicAdvice()
 	}
+	if level == 20 && next == 25 && len(floors[0]) > 0 && floors[0][0] == "1200" {
+		msg += kelPracticeAdvice
+	}
 	if retry {
 		msg += "5578 若只听到提示且上限未变，可再对话。"
 	}

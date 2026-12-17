@@ -533,6 +533,76 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if q := arrived.pets.Pets[mmSlot]; arrived.floor != 1200 || q == nil || q.Owner != arrived.char.ID || q.TempNo != transPetRebel || q.Level != 20 || q.LimitLevel != 25 || arrived.pets.Battle != 2 || !end.hasItem(arrived, 19624) {
 		t.Fatal("lost resident 20/25")
 	}
+	if _, err := end.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	end.EnableAIResidentExpeditions()
+	for _, o := range end.aiActors.profiles {
+		o.suspended = o != profile
+	}
+	end.Rules.ShareExp = true
+	end.Rules.EncounterRate = 1
+	end.rnd = rand.New(rand.NewPCG(2129, 1))
+	end.now = func() time.Time { return now }
+	end.healPets(arrived)
+	arrived.char.HP = end.stats(arrived).MaxHP
+	for range 15 {
+		end.addItem(arrived.inv, end.newItem(end.game.Items[1506]))
+	}
+	mm := arrived.pets.Pets[mmSlot]
+	if end.residentPetPracticeOffer(arrived) != mmSlot {
+		t.Fatal("missing practice after Kel")
+	}
+	checkKelPracticeAdmission(t, end, arrived, mmSlot)
+	home := end.elderPos(arrived)
+	count := 0
+	for i := 0; i < 15000; i++ {
+		if arrived.fight != nil {
+			room := arrived.fight.room
+			if arrived.pets.Battle == mmSlot && profile.resident.intent.Goal == "pet" {
+				if arrived.floor != 10103 || room.practiceArea == nil || room.practiceArea.Index != 81 {
+					t.Fatal("outside Kel encounters")
+				}
+				count++
+			}
+			for turn := 0; turn < 80 && arrived.fight != nil; turn++ {
+				end.aiBattleCommands(arrived)
+				if arrived.fight != nil {
+					end.tryResolve(room)
+				}
+			}
+		}
+		now = now.Add(time.Second)
+		arrived.stepTokens = StepBurst
+		end.tickPlayerAssistTasks()
+		end.stepAIActors(now, true, false, false)
+		if mm.Level == 25 && arrived.pets.Battle == 2 && arrived.fight == nil || arrived.floor != 1200 && arrived.floor != 10103 {
+			break
+		}
+	}
+	// Once training ends the resident can use the usual return to its recorded home.
+	if arrived.floor != home.Floor || arrived.x != home.X || arrived.y != home.Y || count == 0 || mm.Level != 25 || mm.LimitLevel != 25 || arrived.pets.Battle != 2 {
+		t.Fatal("resident cave", count, mm.Level, mm.HP, arrived.char.HP, arrived.floor, arrived.x, arrived.y, profile.goal, arrived.pets.Battle)
+	}
+	t.Log("trained", count)
+	if !strings.Contains(end.residentMarefiaPlan(arrived), "5542") {
+		t.Fatal("wrong next stop")
+	}
+	end.removeAIActor(profile)
+	if !end.Flush(8 * time.Second) {
+		t.Fatal("practice flush")
+	}
+	last := New(end.game, end.db, slog.Default(), 1)
+	defer close(last.saves)
+	defer last.Flush(8 * time.Second)
+	if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	done := last.aiActors.profiles[aiCompanionProfiles]
+	e := last.placeAIActor(done, done.char.Floor, done.char.X, done.char.Y)
+	if q := e.pets.Pets[mmSlot]; e.floor != home.Floor || e.x != home.X || e.y != home.Y || q == nil || q.Level != 25 || q.LimitLevel != 25 || q.TempNo != transPetRebel || q.Owner != e.char.ID || e.pets.Battle != 2 || !last.hasItem(e, 19624) || !strings.Contains(last.residentMarefiaPlan(e), "5542") {
+		t.Fatal("lost resident 25/25")
+	}
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
@@ -897,6 +967,46 @@ func testFirstPractice(t *testing.T, walk bool) {
 		if m := e.pets.Pets[0]; e.floor != 1200 || m == nil || m.TempNo != transPetRebel || m.Owner != c.ID || m.Level != 20 || m.LimitLevel != 25 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
 			t.Error("lost player 20/25")
 		}
+		if k := w.sceneryKnowledge(e, mmKelFromCamp); k == nil || k.Phase != "raised" || !strings.Contains(k.Next, "10103") {
+			t.Error("missing Kel practice", k)
+		}
+		w.healPets(e)
+		e.char.HP = w.stats(e).MaxHP
+		for range 15 {
+			w.addItem(e.inv, w.newItem(g.Items[1506]))
+		}
+		w.Rules.EncounterRate = 0
+		for _, goal := range []aiWaypoint{kelPracticeExit, kelPracticeAnchor} {
+			for _, dir := range w.searchAIResidentPath(e, e.x, e.y, goal, 70) {
+				e.stepTokens = StepBurst
+				w.movePlayer(e, e.x, e.y, dir)
+			}
+		}
+		if e.floor != 10103 || !kelPracticeAnchor.reached(e.x, e.y) {
+			t.Error("cave walk", e.floor, e.x, e.y)
+		}
+		w.Rules.EncounterRate = 1
+	})
+	if t.Failed() {
+		return
+	}
+	practiceToCap(t, w, cl, id, 25)
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if m := e.pets.Pets[0]; e.floor != 10103 || m == nil || m.Owner != c.ID || m.TempNo != transPetRebel || m.Level != 25 || m.LimitLevel != 25 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
+			t.Error("lost player 25/25")
+			return
+		}
+		if k := w.sceneryKnowledge(e, "s2-2716f66b1dc2"); k == nil || k.SceneryFloor != 5542 || k.Phase != "travel" {
+			t.Error("airport", k)
+		}
 	})
 
 }
@@ -930,11 +1040,11 @@ func practiceToCap(t *testing.T, w *World, cl *fakeClient, id, cap int) {
 			e := w.players[id]
 			m := e.pets.Pets[0]
 			if m == nil || m.HP <= 0 || e.pets.Battle != 0 {
-				t.Error("lost trainee")
+				t.Error("lost trainee", battles, e.char.HP, e.pets.Battle)
 				return
 			}
 			if e.fight == nil {
-				if cap == 20 && m.Level < cap && m.HP*2 < w.petMaxHP(m) {
+				if cap >= 20 && m.Level < cap && m.HP*2 < w.petMaxHP(m) {
 					slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP)
 					if slot < 0 {
 						t.Error("out of recovery")
@@ -1108,4 +1218,64 @@ func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant
 		}
 	}
 	t.Fatal("clearing the landing did not reopen the conversation")
+}
+
+func checkKelPracticeAdmission(t *testing.T, w *World, e *entity, slot int) {
+	t.Helper()
+	m := e.pets.Pets[slot]
+	if !strings.Contains(w.residentMarefiaPlan(e), "10103") || w.stepResidentPetPracticeFor(e, nil) {
+		t.Fatal("missing plan or generic authorization")
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*Pet)
+	}{
+		{"second generation", func(p *Pet) { p.TempNo = transPetRebl2 }},
+		{"wrong owner", func(p *Pet) { p.Owner++ }},
+		{"wrong source", func(p *Pet) { p.EnemyID++ }},
+		{"not raised", func(p *Pet) { p.LimitLevel = 20 }},
+		{"at cap", func(p *Pet) { p.Level = 25 }},
+		{"hurt", func(p *Pet) { p.HP = 1 }},
+		{"guard", func(p *Pet) { p.Guard = true }},
+	} {
+		candidate := *m
+		tc.edit(&candidate)
+		e.pets.Pets[slot] = &candidate
+		if w.residentPetPracticeOffer(e) >= 0 {
+			t.Fatal(tc.name)
+		}
+	}
+	other := *m
+	e.pets.Pets[slot] = &other
+	if w.stepResidentPetPracticeFor(e, m) {
+		t.Fatal("stale bid")
+	}
+	e.pets.Pets[slot] = m
+	guard := &e.aiActor.resident.downGuard
+	old := guard.blocked
+	guard.blocked = map[int]time.Time{81: w.now().Add(time.Hour)}
+	if w.residentPetPracticeOffer(e) >= 0 {
+		t.Fatal("closed area")
+	}
+	guard.blocked = old
+	previous := e.eqRand
+	e.eqRand = 100
+	if w.residentPetPracticeOffer(e) >= 0 {
+		t.Fatal("disabled encounters")
+	}
+	e.eqRand = previous
+	hp := e.char.HP
+	e.char.HP = 1
+	if w.residentPetPracticeOffer(e) >= 0 {
+		t.Fatal("injured player")
+	}
+	e.char.HP = hp
+	e.party = &party{slots: [partyMax]*entity{e}}
+	if w.residentPetPracticeOffer(e) >= 0 {
+		t.Fatal("in party")
+	}
+	e.party = nil
+	if w.residentPetPracticeOffer(e) != slot {
+		t.Fatal("lost eligibility")
+	}
 }

@@ -202,6 +202,15 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
+	// After a reload the saved trip can outlive the cap increase.
+	if (e.floor == 1200 || e.floor == 10103) && r.script == nil && r.sharedAssist == nil {
+		bid := residentSelectedBid(r.intent)
+		if bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || r.intent.Goal == "pet" && bid.trainee == nil {
+			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
+				r.intent.Until, r.nextIntent = now, now
+			}
+		}
+	}
 	// Reconsider completed journeys when their saved intent outlives the trip.
 	if r.sharedAssist == nil && r.script == nil && w.hasItem(e, 2474) {
 		q := residentSelectedBid(r.intent).Quest
