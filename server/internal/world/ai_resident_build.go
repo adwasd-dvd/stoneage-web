@@ -118,6 +118,17 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
 	current := e.pets.Battle
+	if current >= 0 && e.floor == 10001 && e.aiActor.goal == residentAbuPetPracticeGoal && w.katanRelaySlot(e) == current {
+		// Field care runs after pet selection. Keep the trainee visible to the
+		// healer between fights. Recheck readiness at actual battle entry.
+		room := r.petChoiceRoom
+		if room == nil && w.petLoyalty(e, e.pets.Pets[current]) >= residentSafeBattleLoyalty {
+			return
+		}
+		if room != nil && !room.pvp && room.npc == nil && room.onEnd == nil && room.practiceArea != nil && room.practiceArea.Index == 72 && w.residentAbuPetPractice(e).target == 25 {
+			return
+		}
+	}
 	// With the assist's pet swap on, this choice and the assist share one
 	// judgement and do not undo each other (#652). It sends out only a pet
 	// the assist itself may send: one that holds the area it fights in, clear

@@ -212,3 +212,50 @@ func (w *World) deferRiteForKatan(e *entity, id string) bool {
 	return id == "adult-rite" && e.floor != adultRiteHall && !e.eventNow(4) && !e.eventDone(4) &&
 		e.eventNow(35) && w.katanTrainee(e, e.pets.Battle) && w.freeBagSlots(e) < adultRiteBagSlots
 }
+
+// The first delivery needs exactly one of each species. Do not pick
+// between duplicate catches or displace another training assignment.
+func (w *World) katanRelaySlot(e *entity) int {
+	r := e.aiActor.resident
+	if e.floor != 10001 || !e.eventNow(35) || w.hasItem(e, 2607) || e.window != nil ||
+		r.scriptCheckpoint != nil || r.practicePet != nil || r.sharedAssist != nil || w.residentTripCommitment(e) != "" {
+		return -1
+	}
+	ready, slot := -1, -1
+	for i, p := range e.pets.Pets {
+		if p == nil || (p.TempNo != 223 && p.TempNo != 224) {
+			continue
+		}
+		if !w.katanQuestPet(e, i) {
+			return -1
+		}
+		switch {
+		case p.Level == 25 && ready < 0:
+			ready = i
+		case slot < 0 && w.katanTrainee(e, i):
+			slot = i
+		default:
+			return -1
+		}
+	}
+	if ready < 0 || slot < 0 || e.pets.Pets[ready].TempNo == e.pets.Pets[slot].TempNo {
+		return -1
+	}
+	return slot
+}
+
+func (w *World) katanRelay(e *entity) (int, residentAbuPractice) {
+	slot := w.katanRelaySlot(e)
+	if slot < 0 {
+		return -1, residentAbuPractice{}
+	}
+	// Check ordinary Abu practice requirements before changing the fighter.
+	probe, bag := *e, *e.pets
+	probe.pets = &bag
+	bag.Battle = slot
+	plan := w.residentAbuPetPractice(&probe)
+	if plan.floor != e.floor || plan.target != 25 || plan.recovery {
+		return -1, residentAbuPractice{}
+	}
+	return slot, plan
+}

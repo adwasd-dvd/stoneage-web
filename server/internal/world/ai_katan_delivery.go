@@ -137,6 +137,12 @@ func (w *World) stepKatanReturn(e *entity) bool {
 	if (e.floor != 10001 && e.floor != 100) || !e.eventNow(35) || w.hasItem(e, 2607) || w.residentTripCommitment(e) != "" {
 		return false
 	}
+	if slot, plan := w.katanRelay(e); slot >= 0 {
+		if e.pets.Battle != slot && (w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) || !w.requestPetState(e, slot, "battle")) {
+			return false
+		}
+		return w.stepResidentAbuTraining(e, plan, false)
+	}
 	n := w.katanContact(e, katanDeliveryQuest)
 	if n == nil || w.katanOffer(e, n) == nil {
 		return false
