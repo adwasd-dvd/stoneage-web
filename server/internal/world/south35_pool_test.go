@@ -75,22 +75,7 @@ func TestSouth35Pool(t *testing.T) {
 			if clerk == 0 {
 				t.Fatal("counter unavailable")
 			}
-			w.Talk(id, clerk)
-			menu, ok := find[*proto.NpcWindow](cl.take())
-			if !ok || menu.Seq != seqPoolStart {
-				t.Fatal("no storage menu")
-			}
-			w.NpcWindowReply(id, clerk, menu.Seq, 0, "2")
-			for _, ticket := range []int{13071, 13063} {
-				draw, ok := find[*proto.ShopWindow](cl.take())
-				if !ok || draw.Seq != seqPoolDraw || len(draw.Items) < 2 || draw.Items[1].Name != g.Items[ticket].Name {
-					t.Fatalf("missing %d in draw list", ticket)
-				}
-				w.NpcWindowReply(id, clerk, draw.Seq, 0, "2")
-			}
-			cl.take()
-			w.NpcWindowReply(id, clerk, seqPoolDraw, 0, "0")
-			w.NpcWindowReply(id, clerk, seqPoolStart, 0, "4")
+			drawAfterFirstDeposit(t, w, cl, id, clerk, 13071, 13063)
 			var slot int
 			exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, 3300) })
 			w.ItemUse(id, slot, 0)
@@ -176,5 +161,109 @@ func south35Walk(w *World, e *entity, goal aiWaypoint) {
 	for _, dir := range w.aiResidentPath(e, goal) {
 		e.stepTokens = StepBurst
 		w.movePlayer(e, e.x, e.y, dir)
+	}
+}
+
+// The unrelated first deposit stays in place as each selected row is removed.
+func drawAfterFirstDeposit(t *testing.T, w *World, cl *fakeClient, id, clerk int, tickets ...int) {
+	t.Helper()
+	w.Talk(id, clerk)
+	menu, ok := find[*proto.NpcWindow](cl.take())
+	if !ok || menu.Seq != seqPoolStart {
+		t.Fatal("no storage menu")
+	}
+	w.NpcWindowReply(id, clerk, menu.Seq, 0, "2")
+	for _, ticket := range tickets {
+		draw, ok := find[*proto.ShopWindow](cl.take())
+		if !ok || draw.Seq != seqPoolDraw || draw.Mode != "draw" || len(draw.Items) < 2 ||
+			draw.Items[1].Sealed || draw.Items[1].Slot != 2 || draw.Items[1].Name != w.game.Items[ticket].Name {
+			t.Fatalf("missing %d in draw list", ticket)
+		}
+		w.NpcWindowReply(id, clerk, draw.Seq, 0, strconv.Itoa(draw.Items[1].Slot))
+	}
+	cl.take()
+	w.NpcWindowReply(id, clerk, seqPoolDraw, 0, "0")
+	w.NpcWindowReply(id, clerk, seqPoolStart, 0, "4")
+
+}
+
+// North Island 34 (376–390) and 37 (66–80) use the fishing village counter.
+func TestNorthPoolDeparture(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		tickets     []int
+		floor, x, y int
+	}{
+		{"34", []int{13061}, 1000, 92, 99},
+		{"37", []int{13070, 13062, 13061}, 1400, 74, 104},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "northpool", 2009, 16, 34)
+			cl := &fakeClient{}
+			id := int(c.ID)
+			w.Enter(c, cl)
+			var clerk int
+			exChar(w, id, func(e *entity) {
+				e.dir = 5
+				e.char.Gold = 5000
+				pool := []*Item{w.newItem(g.Items[13066])}
+				for _, ticket := range tc.tickets {
+					if !poolable(g.Items[ticket]) {
+						t.Errorf("cannot deposit %d", ticket)
+					}
+					pool = append(pool, w.newItem(g.Items[ticket]))
+				}
+				e.char.Pool = poolString(pool)
+				for _, n := range w.floors[e.floor] {
+					if n.x == 17 && n.y == 34 && n.npc != nil && n.npc.Function == "PoolItemShop" && !n.hidden() {
+						clerk = n.id
+						break
+					}
+				}
+			})
+			if clerk == 0 {
+				t.Fatal("missing clerk")
+			}
+			drawAfterFirstDeposit(t, w, cl, id, clerk, tc.tickets...)
+			var slot int
+			exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, tc.floor) })
+			if slot < 0 {
+				t.Fatal("missing departure ticket")
+			}
+			w.ItemUse(id, slot, 0)
+			check := func(e *entity) {
+				pool := parsePool(e.char.Pool)
+				if e.floor != tc.floor || e.x != tc.x || e.y != tc.y || e.char.Gold != 5000 || len(pool) != 1 || pool[0].ID != 13066 {
+					t.Errorf("arrival %d %d,%d gold=%d pool=%d", e.floor, e.x, e.y, e.char.Gold, len(pool))
+				}
+				for i, ticket := range tc.tickets {
+					want := 1
+					if i == 0 {
+						want = 0
+					}
+					if got := w.countItem(e, ticket); got != want {
+						t.Errorf("ticket %d got %d want %d", ticket, got, want)
+					}
+				}
+			}
+			exChar(w, id, check)
+			if w.Panics() != 0 {
+				t.Fatal("panic during departure or reload")
+			}
+			<-w.Leave(id, cl)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("save")
+			}
+			saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Enter(saved, &fakeClient{})
+			exChar(w, id, check)
+			if w.Panics() != 0 {
+				t.Fatal("panic during departure or reload")
+			}
+		})
 	}
 }
