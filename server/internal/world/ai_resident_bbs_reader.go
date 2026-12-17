@@ -102,7 +102,7 @@ func (w *World) adoptResidentBBSTraining(e *entity, window residentBBSWindow) {
 		r.bbsCandidates[key] = c
 		return
 	}
-	if window.party == 0 || !window.unsafe && window.minutes < 1 {
+	if window.party == 0 || window.baseXP <= 0 || window.battles <= 0 || !window.unsafe && window.minutes < 1 {
 		return // no single measured spot yet, not even for a failure; wait
 	}
 	c.closed = true

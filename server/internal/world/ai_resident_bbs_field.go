@@ -41,6 +41,7 @@ type residentBBSFieldRun struct {
 	start    time.Time
 	last     time.Time
 	xp       float64
+	yield    residentBBSYield
 	petDowns int
 	score    residentTrainingScore
 	monsters []string
@@ -68,7 +69,7 @@ func (w *World) observeResidentBBSFieldBattle(e *entity, area int, enemies []*ba
 
 // noteResidentBBSFieldBattle folds a finished field battle into the
 // resident's current field run.
-func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *proto.BattleEnd, levelBefore int, dead bool, petDowns int) {
+func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *proto.BattleEnd, rawExp, levelBefore int, dead bool, petDowns int) {
 	if !w.residentBBSEnabled() || e.aiActor == nil || e.aiActor.resident == nil {
 		return
 	}
@@ -111,6 +112,7 @@ func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *pro
 	}
 	run.last = now
 	run.xp += float64(res.Exp)
+	run.yield.add(rawExp, res.Exp, w.game.Battle.NextLevelExp(levelBefore))
 	run.petDowns += petDowns
 	run.score.battle(res.Exp, w.game.Battle.NextLevelExp(levelBefore), res.LevelUp, res.Result, dead)
 	run.score.PetDowns += petDowns
@@ -153,9 +155,9 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 		w.bumpSpotDiag("bbs:field_run")
 	}
 	elapsed := run.last.Sub(run.start) + run.extra
-	score := run.score.settle(elapsed)
+	score := run.yield.score(run.score, elapsed)
 	w.noteResidentBBSTraining(e, residentBBSWindow{floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
-		party: run.key.party, level: run.level, xp: run.xp, minutes: elapsed.Minutes(), score: score.PerMinute,
+		party: run.key.party, level: run.level, xp: run.xp, baseXP: run.yield.base(), minutes: elapsed.Minutes(), score: score.PerMinute,
 		battles: score.Wins + score.Escapes, petDowns: run.petDowns, field: true, monsters: run.monsters})
 }
 
@@ -211,6 +213,9 @@ func (r *aiResident) poolResidentBBSFieldRun(run *residentBBSFieldRun, now time.
 	p.extra += run.last.Sub(run.start) + run.extra
 	p.last = run.last
 	p.xp += run.xp
+	p.yield.xp += run.yield.xp
+	p.yield.progress += run.yield.progress
+	p.yield.missing = p.yield.missing || run.yield.missing
 	p.petDowns += run.petDowns
 	p.score.Experience += run.score.Experience
 	p.score.Wins += run.score.Wins
