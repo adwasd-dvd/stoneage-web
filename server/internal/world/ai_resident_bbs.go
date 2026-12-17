@@ -266,17 +266,26 @@ func (w *World) publishResidentBBS(post *ResidentBBSPost) {
 	post.Version, post.ID, post.Seq, post.Line = 1, bbs.nextID, bbs.nextSeq[post.Board], w.aiActors.line
 	bbs.nextID++
 	bbs.nextSeq[post.Board]++
-	count := 0
-	for _, old := range bbs.posts {
-		if old.Board == post.Board {
-			count++
+	// Quarantining a guide can leave holes. Evict the exact slot even
+	// when fewer than a full ring of guides survived reload, otherwise a
+	// late witness could overwrite the replacement in storage.
+	count, replace := 0, -1
+	for i, old := range bbs.posts {
+		if old.Board != post.Board {
+			continue
+		}
+		count++
+		if post.Board == residentExperienceBoard && old.Seq%residentBBSRing == post.Seq%residentBBSRing {
+			replace = i
+			break
 		}
 	}
-	if count >= residentBBSRing {
-		if i := slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board }); i >= 0 {
-			delete(bbs.experienceWitnesses, bbs.posts[i].ID)
-			bbs.posts = slices.Delete(bbs.posts, i, i+1)
-		}
+	if replace < 0 && count >= residentBBSRing {
+		replace = slices.IndexFunc(bbs.posts, func(old *ResidentBBSPost) bool { return old.Board == post.Board })
+	}
+	if replace >= 0 {
+		delete(bbs.experienceWitnesses, bbs.posts[replace].ID)
+		bbs.posts = slices.Delete(bbs.posts, replace, replace+1)
 	}
 	bbs.posts = append(bbs.posts, post)
 	w.saveResidentBBSPost(post)

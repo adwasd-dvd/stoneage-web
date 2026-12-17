@@ -45,13 +45,17 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 	mixed = guide(8)
 	mixed.Training = &ResidentBBSTraining{}
 	put(8, mixed)
+	mixed = guide(9)
+	mixed.Seq = residentBBSRing
+	mixed.Training = &ResidentBBSTraining{}
+	put(0, mixed)
 	w.Do(func() {
 		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
 			return
 		}
 		b := w.aiActors.bbs
-		if len(b.posts) != 2 || b.nextID != 9 || b.nextSeq[residentExperienceBoard] != 9 {
+		if len(b.posts) != 2 || b.nextID != 10 || b.nextSeq[residentExperienceBoard] != residentBBSRing+1 {
 			t.Errorf("posts=%d next=%d seq=%d", len(b.posts), b.nextID, b.nextSeq[residentExperienceBoard])
 		}
 		if p := w.residentBBSPost(5); p == nil || p.Board != "chat" {
@@ -60,10 +64,28 @@ func TestResidentSupplyReloadIdentity(t *testing.T) {
 		if p := w.residentSupplyExperiencePost(guide(1).Experience.Key, at); p == nil || p.Experience.Reliable || p.Experience.goodFloor != 2 {
 			t.Error("duplicate did not reload as one unverified guide")
 		}
-		for id := 2; id <= 8; id++ {
+		for id := 2; id <= 9; id++ {
 			if w.residentSupplyExperiencePost(guide(id).Experience.Key, at) != nil {
 				t.Errorf("unsafe guide %d still available to planner", id)
 			}
+		}
+		b.experienceWitnesses = map[int]map[string]string{1: {"test": ResidentBBSResultGood}}
+		next := guide(10)
+		w.publishResidentBBS(&next)
+		if w.residentBBSPost(1) != nil || b.experienceWitnesses[1] != nil || w.residentBBSPost(10) != &next {
+			t.Error("old guide survived ring slot replacement")
+		}
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("new post not saved")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		if w.residentBBSPost(1) != nil || w.residentBBSPost(10) == nil {
+			t.Error("orphan guide returned after restart")
 		}
 	})
 }
