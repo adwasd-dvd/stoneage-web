@@ -1,0 +1,162 @@
+package world
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestResidentBBSPassingEvidence(t *testing.T) {
+	w, _, _ := setup(t)
+	var id int
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 2, true)
+		e := residents[0]
+		e.char.Level = 20
+		p := bbsTrainingPost(w, fishingOutskirts, 7, 150, 620, 20, 1)
+		id = p.ID
+		p.Training.Pace = "normal"
+		*now = now.Add(time.Minute)
+		// A real sequence of field runs qualifies even if the author is on cooldown.
+		e.aiActor.resident.nextBBSPost = now.Add(time.Hour)
+		for i := 1; i <= 12; i++ {
+			fieldBattle(w, e, now, i, 100, "win")
+			*now = now.Add(40 * time.Second)
+			if i < 12 && len(p.CrossChecks) != 0 {
+				t.Error("premature comparison")
+			}
+		}
+		if p.CrossChecks[e.aiActor.key] != "close" || p.Adopted != 0 || p.Points != 0 || len(p.Votes) != 0 || len(bbsTrainingPosts(w)) != 1 || w.aiActors.workLedgerStats.Model.Calls != 0 {
+			t.Error("expected one passive observation only")
+		}
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("flush")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		p := w.residentBBSPost(id)
+		if p == nil || len(p.CrossChecks) != 1 {
+			t.Error("not persisted")
+			return
+		}
+		e := w.aiActors.profiles[aiCompanionProfiles].entity
+		if !w.recordResidentBBSAdoption(e, id, bbsWindow(7, 20, 100)) || p.Adopted != 1 || len(p.CrossChecks) != 0 {
+			t.Error("double attribution")
+		}
+	})
+}
+
+func TestResidentBBSPassingEligibility(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		e.char.Level = 54
+		route := residentNativeRouteByID("giiru-danna-training")
+		d := route.Destination
+		p := bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 54, 3)
+		p.Training.Pace = "normal"
+		*now = now.Add(10 * time.Minute)
+		a := residentBBSTally{first: now.Add(-6 * time.Minute), pace: "normal", floor: d.Floor, area: d.Encounter, levelMin: 54, levelMax: 54, party: 1, minutes: 6, baseXP: 300}
+		for _, mutate := range []func(*residentBBSTally){
+			func(a *residentBBSTally) { a.pace = "accelerated" }, func(a *residentBBSTally) { a.pace = "" }, func(a *residentBBSTally) { a.floor++ }, func(a *residentBBSTally) { a.area++ }, func(a *residentBBSTally) { a.party++ }, func(a *residentBBSTally) { a.levelMin -= 5 }, func(a *residentBBSTally) { a.first = now.Add(-time.Hour) },
+		} {
+			c := a
+			mutate(&c)
+			w.crossCheckTraining(e, &c, *now)
+		}
+		w.crossCheckTraining(e, &a, now.Add(residentBBSFresh))
+		author := p.Author
+		p.Author = e.aiActor.key
+		w.crossCheckTraining(e, &a, *now)
+		p.Author = author
+		w.markResidentBBSCandidate(e, d.Floor, d.Encounter, p.ID)
+		w.crossCheckTraining(e, &a, *now)
+		e.aiActor.resident.bbsCandidates = nil
+		if len(p.CrossChecks) != 0 {
+			t.Error("ineligible observation")
+		}
+		w.crossCheckTraining(e, &a, *now)
+		a.baseXP = 4000
+		w.crossCheckTraining(e, &a, *now)
+		if len(p.CrossChecks) != 1 || p.CrossChecks[e.aiActor.key] != "lower" {
+			t.Error("repeated or lost witness")
+		}
+		var q residentTrainingQuote
+		w.trainingCrossChecks(e, &q, route)
+		if q.fact.Forum != "" {
+			t.Error("self evidence")
+		}
+		p.CrossChecks["other-private"] = "higher"
+		w.trainingCrossChecks(e, &q, route)
+		raw, _ := json.Marshal(q.fact)
+		if q.forumPost != p.ID || !strings.Contains(string(raw), "高于两倍 1 人") || strings.Contains(string(raw), "private") {
+			t.Errorf("bad anonymous fact %s", raw)
+		}
+	})
+}
+
+func TestResidentBBSPassingPlanner(t *testing.T) {
+	w, _, _ := setup(t)
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
+	var e *entity
+	var original *ResidentBBSPost
+	w.Do(func() {
+		w.UseAIDialogue(t.Context())
+		_, e0, _, _ := bagFullResident(t, w)
+		e = e0
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 53, 10000
+		pet.HP = w.petMaxHP(pet)
+		l, q := trainingOffer(t, w, e, residentBlockNoSpot, ledgerSellJunk)
+		if q == nil {
+			return
+		}
+		route := residentNativeRouteByID(q.training.route)
+		if route == nil {
+			t.Error("missing eligible destination")
+			return
+		}
+		d := route.Destination
+		original = bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 55, 0)
+		original.Training.Pace = "normal"
+		original.CrossChecks = map[string]string{"private-reader": "lower"}
+		l.planner.events = ledgerPlanBlocked
+		w.askResidentLedgerPlanner(e, l, w.now())
+		if l.planner.pending == nil {
+			t.Error("no request")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	select {
+	case obs := <-model.input:
+		raw, _ := json.Marshal(obs.LedgerPlanFacts)
+		if !strings.Contains(string(raw), "低于一半 1 人") || strings.Contains(string(raw), "private-reader") || len(obs.Options) != 2 || obs.Options[1] != ledgerSellJunk {
+			t.Errorf("unexpected model input or options %s %v", raw, obs.Options)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no planner input")
+	}
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		original.CrossChecks = nil
+		if w.stepResidentLedgerPlanner(e) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || e.aiActor.resident.sharedAssist != nil {
+			t.Error("old advice dispatched after evidence changed")
+		}
+	})
+}

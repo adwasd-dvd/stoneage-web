@@ -34,18 +34,19 @@ type residentBBSFieldStart struct {
 }
 
 type residentBBSFieldRun struct {
-	key      residentBBSSpotKey
-	x, y     int
-	fast     bool
-	level    int
-	start    time.Time
-	last     time.Time
-	xp       float64
-	yield    residentBBSYield
-	petDowns int
-	score    residentTrainingScore
-	monsters []string
-	extra    time.Duration // pooled time of earlier short runs at this spot
+	mixedPace bool
+	key       residentBBSSpotKey
+	x, y      int
+	fast      bool
+	level     int
+	start     time.Time
+	last      time.Time
+	xp        float64
+	yield     residentBBSYield
+	petDowns  int
+	score     residentTrainingScore
+	monsters  []string
+	extra     time.Duration // pooled time of earlier short runs at this spot
 }
 
 // observeResidentBBSFieldBattle notes a field encounter that began outside
@@ -156,7 +157,11 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 	}
 	elapsed := run.last.Sub(run.start) + run.extra
 	score := run.yield.score(run.score, elapsed)
-	w.noteResidentBBSTraining(e, residentBBSWindow{floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
+	pace := bbsPace(run.fast)
+	if run.mixedPace {
+		pace = ""
+	}
+	w.noteResidentBBSTraining(e, residentBBSWindow{started: run.start, pace: pace, floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
 		party: run.key.party, level: run.level, xp: run.xp, baseXP: run.yield.base(), minutes: elapsed.Minutes(), score: score.PerMinute,
 		battles: score.Wins + score.Escapes, petDowns: run.petDowns, field: true, monsters: run.monsters})
 }
@@ -210,6 +215,7 @@ func (r *aiResident) poolResidentBBSFieldRun(run *residentBBSFieldRun, now time.
 			start: run.start, score: residentTrainingScore{Stage: run.score.Stage}}
 		r.bbsFieldPool[run.key] = p
 	}
+	p.mixedPace = p.mixedPace || p.fast != run.fast || run.mixedPace
 	p.extra += run.last.Sub(run.start) + run.extra
 	p.last = run.last
 	p.xp += run.xp

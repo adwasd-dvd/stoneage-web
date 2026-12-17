@@ -55,19 +55,20 @@ var ResidentBBSBoards = []string{residentBBSBoardTrain, residentExperienceBoard,
 
 // ResidentBBSPost is one stored post. The dashboard reads the same JSON.
 type ResidentBBSPost struct {
-	Version    int                           `json:"v"`
-	ID         int                           `json:"id"`  // unique within the line
-	Seq        int                           `json:"seq"` // contiguous within the line and board; picks the ring slot
-	Line       int                           `json:"line"`
-	Board      string                        `json:"board"`
-	Author     string                        `json:"author"` // resident profile key
-	AuthorName string                        `json:"authorName"`
-	Created    int64                         `json:"created"` // Unix seconds
-	Experience *residentSupplyExperiencePost `json:"experience,omitempty"`
-	Training   *ResidentBBSTraining          `json:"training,omitempty"`
-	Event      *ResidentBBSEvent             `json:"event,omitempty"` // help, team and trade posts (#651)
-	Adoptions  []ResidentBBSAdoption         `json:"adoptions,omitempty"`
-	Adopted    int                           `json:"adopted"`
+	CrossChecks map[string]string             `json:"crossChecks,omitempty"`
+	Version     int                           `json:"v"`
+	ID          int                           `json:"id"`  // unique within the line
+	Seq         int                           `json:"seq"` // contiguous within the line and board; picks the ring slot
+	Line        int                           `json:"line"`
+	Board       string                        `json:"board"`
+	Author      string                        `json:"author"` // resident profile key
+	AuthorName  string                        `json:"authorName"`
+	Created     int64                         `json:"created"` // Unix seconds
+	Experience  *residentSupplyExperiencePost `json:"experience,omitempty"`
+	Training    *ResidentBBSTraining          `json:"training,omitempty"`
+	Event       *ResidentBBSEvent             `json:"event,omitempty"` // help, team and trade posts (#651)
+	Adoptions   []ResidentBBSAdoption         `json:"adoptions,omitempty"`
+	Adopted     int                           `json:"adopted"`
 	// Readers holds every reader's latest result, so totals count each
 	// reader once even after its detail row has rolled out of Adoptions.
 	Readers   map[string]string `json:"readers,omitempty"`
@@ -87,6 +88,7 @@ type ResidentBBSPost struct {
 
 // ResidentBBSTraining is a 练级情报 payload: one spot measured by its author.
 type ResidentBBSTraining struct {
+	Pace            string   `json:"pace,omitempty"`
 	Floor           int      `json:"floor"`
 	FloorName       string   `json:"floorName"`
 	Area            int      `json:"area"`
@@ -144,6 +146,8 @@ type residentBBSSpotKey struct {
 // residentBBSTally accumulates one resident's windows and field runs at one
 // spot until the evidence is enough to post.
 type residentBBSTally struct {
+	first                    time.Time
+	pace                     string
 	floor, area, x, y, party int
 	windows, fieldRuns       int
 	battles                  int
@@ -157,6 +161,8 @@ type residentBBSTally struct {
 }
 
 type residentBBSWindow struct {
+	started                    time.Time
+	pace                       string
 	floor, area, x, y, party   int
 	level                      int
 	baseXP, xp, minutes, score float64
@@ -287,12 +293,18 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		if t == nil && len(r.bbsTallies) >= residentBBSTallyKeep {
 			r.dropOldestBBSTally()
 		}
-		t = &residentBBSTally{floor: window.floor, area: window.area, x: window.x, y: window.y, party: window.party,
+		t = &residentBBSTally{first: window.started, pace: window.pace, floor: window.floor, area: window.area, x: window.x, y: window.y, party: window.party,
 			levelMin: window.level, levelMax: window.level, minRate: rate, since: now}
 		if r.bbsTallies == nil {
 			r.bbsTallies = make(map[residentBBSSpotKey]*residentBBSTally)
 		}
 		r.bbsTallies[key] = t
+	}
+	if window.pace != t.pace || window.started.IsZero() {
+		t.pace = ""
+	}
+	if window.started.Before(t.first) {
+		t.first = window.started
 	}
 	t.updated = now
 	if window.field {
@@ -318,12 +330,13 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		w.bumpSpotDiag("bbs:below_min")
 		return
 	}
+	w.crossCheckTraining(e, t, now)
 	if now.Before(r.nextBBSPost) || w.residentBBSLineBusy(now) {
 		w.bumpSpotDiag("bbs:held")
 		return // keep the tally; a later window may still post
 	}
 	delete(r.bbsTallies, key)
-	intel := &ResidentBBSTraining{Floor: t.floor, FloorName: w.assistFloorName(t.floor), Area: t.area, X: t.x, Y: t.y,
+	intel := &ResidentBBSTraining{Pace: t.pace, Floor: t.floor, FloorName: w.assistFloorName(t.floor), Area: t.area, X: t.x, Y: t.y,
 		LevelMin: t.levelMin, LevelMax: t.levelMax, Party: t.party,
 		BaseXPPerMinute: roundTenth(t.baseXP / t.minutes), XPPerMinute: roundTenth(t.xp / t.minutes), Score: roundTenth(t.score / t.minutes), Minutes: roundTenth(t.minutes),
 		Battles: t.battles, Windows: t.windows, FieldRuns: t.fieldRuns, PetDowns: t.petDowns, Monsters: t.monsters}
@@ -485,6 +498,7 @@ func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSW
 	}
 	adoption.BaseXPPerMinute = roundTenth(window.baseXP / window.minutes)
 	adoption.XPPerMinute = roundTenth(window.xp / window.minutes)
+	delete(post.CrossChecks, adoption.Reader)
 	if post.Readers == nil {
 		post.Readers = make(map[string]string)
 	}
@@ -530,6 +544,8 @@ func residentBBSTrainingWindow(e *entity, trial *residentTrainingTrial, score re
 		unsafe: (sample.Avoid && score.LowYieldCost == 0) || trial.losses > 0 || score.Deaths > 0 || score.Defeats > 0}
 	if spot := sample.Spot; spot != nil {
 		window.x, window.y, window.party, window.monsters = spot.X, spot.Y, spot.PartySize, spot.Monsters
+		window.started = trial.start
+		window.pace = bbsPace(spot.Fast)
 		window.xp = float64(trial.spotXP)
 		window.baseXP = trial.forumYield.base()
 		window.score = trial.forumYield.score(score, elapsed).PerMinute
