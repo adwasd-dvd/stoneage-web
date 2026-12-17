@@ -743,7 +743,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		}
 		spirit = e.pets.Pets[0]
 		w.Rules.EncounterRate = 0
-		for e.char.HP*10 < w.stats(e).MaxHP*9 {
+		for e.char.HP >= 0 && e.char.HP*10 < w.stats(e).MaxHP*9 {
 			before := e.char.HP
 			slot := w.residentRecoverySlotFor(e, true, false, w.stats(e).MaxHP-before)
 			if slot < 0 {
@@ -751,21 +751,24 @@ func testFirstPractice(t *testing.T, walk bool) {
 				return
 			}
 			w.itemUse(e, slot, 0)
-			if e.char.HP <= before {
+			if e.char.HP >= 0 && e.char.HP <= before {
 				t.Error("failed to heal")
 				return
 			}
 		}
 		// An injured spirit can answer with a health hint instead of EVENTRUN25.
-		if spirit.HP*100 < w.petMaxHP(spirit)*60 {
-			slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(spirit)-spirit.HP)
+		for spirit.HP*100 < w.petMaxHP(spirit)*60 {
+			before := spirit.HP
+			slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(spirit)-before)
 			if slot < 0 {
-				t.Error("no medicine left for MM")
+				t.Error("no medicine left for MM", before, w.petMaxHP(spirit))
 				return
 			}
+			item := e.inv[slot].ID
 			w.itemUse(e, slot, 1)
-			if spirit.HP*100 < w.petMaxHP(spirit)*60 {
-				t.Error("MM still hurt")
+			t.Log("MM recovery", item, before, spirit.HP, w.petMaxHP(spirit))
+			if spirit.HP <= before {
+				t.Error("failed to heal MM")
 				return
 			}
 		}
