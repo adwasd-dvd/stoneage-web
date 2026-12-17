@@ -3,12 +3,12 @@ package world
 import (
 	"log/slog"
 	"path/filepath"
-	"sa/server/internal/store"
 	"testing"
 	"time"
 
 	"sa/server/internal/battle"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func TestNorth37Player(t *testing.T) {
@@ -159,10 +159,10 @@ func TestNorth37Resident(t *testing.T) {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
-		gemLibrary(t, w)
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Fatal(err)
 		}
+		gemLibrary(t, w)
 		w.EnableAIResidentExpeditions()
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		if stage == 0 {
@@ -183,12 +183,22 @@ func TestNorth37Resident(t *testing.T) {
 				t.Fatal("missing ticket")
 			}
 			e.char.Pool = before
+			// This resident prefers the mine while both tasks are available.
+			if top := w.rankResidentActions(e, w.residentDecisionState(e)); len(top) == 0 || top[0].Quest != mineDeparture || e.char.Pool != before {
+				t.Fatal("mining alternative")
+			}
+			if w.addItem(e.inv, w.newItem(g.Items[2474])) < 0 {
+				t.Fatal("certificate")
+			}
 		} else {
 			w.startAIResident(p)
 		}
 		e := p.entity
 		if e == nil {
 			t.Fatal("missing actor")
+		}
+		if !w.hasItem(e, 2474) {
+			t.Fatal("lost earlier certificate")
 		}
 		if stage == 6 {
 			checkNorth37End(t, w, e)
