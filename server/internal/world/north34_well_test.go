@@ -32,6 +32,14 @@ func checkNorthWell(t *testing.T, w *World, e *entity) {
 		return
 	}
 	task := e.assistTask
+	if help := w.assistHelpPlan(e, task); help.QuestKnowledge == nil || help.QuestKnowledge.Next != k.Next {
+		t.Error("missing help facts")
+	}
+	if isResident(e) {
+		if note := w.currentQuestKnowledge(e); note == nil || note.Next != k.Next {
+			t.Error("missing active resident facts")
+		}
+	}
 	now := w.now()
 	w.now = func() time.Time { return now }
 	w.Rules.EncounterRate = 0
@@ -110,11 +118,14 @@ func TestWellKnowledge(t *testing.T) {
 		var brain AIActorBrain
 		for _, q := range []string{"#11950", "双子草多少钱？", "迷幻洞窟怎么去"} {
 			hits := brain.QueryGuide(q)
-			if len(hits) != 1 || !strings.Contains(hits[0].Excerpt, f.Memo) {
+			if len(hits) != 1 || !strings.Contains(hits[0].Excerpt, "宠物加工（混乱 10）") {
 				t.Error(q, hits)
 			}
 		}
 		def := w.game.Items[f.ItemID]
+		if !def.CanMergeFrom || len(def.Ings) != 1 || def.Ings[0].Name != f.Ingredient || def.Ings[0].Value != f.Value || !w.game.Atoms[f.Ingredient] {
+			t.Error("material", def.Ings, def.CanMergeFrom, w.game.Atoms[f.Ingredient])
+		}
 		if def.Memo != f.Memo || def.Name != f.Name || def.UseFunc != "" || def.Cost != f.UnitGold {
 			t.Error("changed herb", def.Memo, def.Cost)
 		}
@@ -143,6 +154,25 @@ func TestWellKnowledge(t *testing.T) {
 		}
 		if !strings.Contains(w.wellHint(e), "已满") {
 			t.Error("full bag")
+		}
+	})
+}
+
+func TestWellHerbProcessing(t *testing.T) {
+	f := wellHerb()
+	w, g, id, ps, _ := mergeSetup(t, "wellmerge", f.SkillID)
+	var a, b *Item
+	exChar(w, id, func(e *entity) {
+		a, b = w.newItem(g.Items[f.ItemID]), w.newItem(g.Items[11951])
+		e.inv[9], e.inv[10] = a, b
+	})
+	w.PetSkillUse(id, ps, 0, "9|10")
+	exChar(w, id, func(e *entity) {
+		for _, it := range e.inv {
+			if it == a || it == b {
+				t.Error("unprocessed material")
+				return
+			}
 		}
 	})
 }

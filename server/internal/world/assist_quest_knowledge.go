@@ -34,10 +34,15 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
-	if name == wellRouteID || name == wellReturnID {
-		if d := w.importedAssistRoutes[name]; d.program != nil {
-			return &questKnowledge{Quest: d.program.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "route", Next: d.program.Purpose + " " + w.wellHint(e)}
+	if wellWalk(name) {
+		if w.importedAssistRoutes[name].program == nil {
+			return nil
 		}
+		step := "从卡坦村经水井免费步行至商人。"
+		if name == wellReturnID {
+			step = "从商人旁步行返回卡坦。"
+		}
+		return &questKnowledge{Quest: "迷幻洞窟", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "route", Next: step + w.wellHint(e)}
 	}
 	if sceneryLevel(name) != 0 {
 		return w.sceneryKnowledge(e, name)
@@ -159,7 +164,7 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
-	if id == wellRouteID || id == wellReturnID {
+	if wellWalk(id) {
 		return id
 	}
 	if shinzoGuideID(id) || sceneryLevel(id) != 0 {
@@ -226,7 +231,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
+	if t := e.assistTask; t != nil && (wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident

@@ -12,6 +12,9 @@ type MaterialFact struct {
 	ItemID      int    `json:"itemId"`
 	Name        string `json:"name"`
 	Memo        string `json:"memo"`
+	SkillID     int    `json:"skillId"`
+	Ingredient  string `json:"ingredient"`
+	Value       int    `json:"ingredientValue"`
 	ShopFloor   int    `json:"shopFloor"`
 	ShopX       int    `json:"shopX"`
 	ShopY       int    `json:"shopY"`
@@ -21,7 +24,7 @@ type MaterialFact struct {
 }
 
 func wellHerb() MaterialFact {
-	return MaterialFact{Source: "8801-reference", ItemID: 11950, Name: "双子草", Memo: "混乱的成分 1", ShopFloor: 10408, ShopX: 28, ShopY: 24, UnitGold: 26, Route: wellRouteID, ReturnRoute: wellReturnID}
+	return MaterialFact{Source: "8801-reference", ItemID: 11950, Name: "双子草", Memo: "混乱的成分 1", SkillID: 200, Ingredient: "混乱", Value: 10, ShopFloor: 10408, ShopX: 28, ShopY: 24, UnitGold: 26, Route: wellRouteID, ReturnRoute: wellReturnID}
 }
 
 func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
@@ -31,7 +34,7 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	switch q {
 	case "#11950", "双子草", "双子草在哪买", "双子草哪里买", "双子草多少钱", "双子草有什么用", "迷幻洞窟怎么去":
 		f := wellHerb()
-		return residentGuideExcerpt{Title: "迷幻洞窟 · 双子草", Text: fmt.Sprintf("从卡坦村走水井免费入洞，商人（地图 %d，%d,%d）出售%s #%d，说明「%s」，参考单价 %d 石币。送斧后可跳过。需要才买，留一格，商人旁可步行回卡坦。", f.ShopFloor, f.ShopX, f.ShopY, f.Name, f.ItemID, f.Memo, f.UnitGold)}, true
+		return residentGuideExcerpt{Title: "迷幻洞窟 · 双子草", Text: fmt.Sprintf("从卡坦村走水井免费入洞，商人（地图 %d，%d,%d）出售%s #%d，参考单价 %d 石币。可供宠物加工（%s %d），加工会消耗材料。送斧后可跳过。需要才买，留一格，商人旁可步行回卡坦。", f.ShopFloor, f.ShopX, f.ShopY, f.Name, f.ItemID, f.UnitGold, f.Ingredient, f.Value)}, true
 	}
 	return travelGuide(question)
 }
@@ -40,7 +43,7 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 // opening a window, reserving funds, or turning shopping into a route gate.
 func (w *World) wellHint(e *entity) string {
 	f := wellHerb()
-	const skip = "双子草可跳过，商人旁可步行返回卡坦。"
+	const skip = "双子草是宠物加工材料，可跳过，商人旁可步行返回卡坦。"
 	if w.hasItem(e, f.ItemID) {
 		return "已有双子草，保留即可，无需重复购买。商人旁可步行返回卡坦。"
 	}
@@ -64,3 +67,5 @@ func (w *World) wellHint(e *entity) string {
 	}
 	return "未确认柜台报价。" + skip
 }
+
+func wellWalk(id string) bool { return id == wellRouteID || id == wellReturnID }

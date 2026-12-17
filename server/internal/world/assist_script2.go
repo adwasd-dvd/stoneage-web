@@ -283,7 +283,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	entry.Category = p.Category
 	describeManorWalk(d, entry)
 	describeClassicWalk(d, entry)
-	if p.ID == wellRouteID || p.ID == wellReturnID {
+	if wellWalk(p.ID) {
 		entry.Purpose += " " + w.wellHint(e)
 	}
 	w.describeGaruna(e, entry)
