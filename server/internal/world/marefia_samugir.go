@@ -49,18 +49,18 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 		return "未在指定景点，未解除 MM 上限", false, false
 	}
-	if program.ID == mmKatanFromCamp {
+	if stop := e.aiActor.resident.sceneryStop(e.floor); stop.id == program.ID {
 		// A crowd blocks a legal drop temporarily. Keep the same pet and budget.
-		defer func() { e.aiActor.resident.katanTalk = *talk }()
+		defer func() { *stop.talk = *talk }()
 		for slot, m := range e.pets.Pets {
-			if !w.sceneryPetAvailable(e, slot, level) || m.TempNo != transPetRebel {
+			if !w.sceneryPetAvailable(e, slot, level) || m.TempNo != transPetRebel && program.ID == mmKatanFromCamp {
 				continue
 			}
 			_, _, room := w.sceneryDropPosition(e)
 			if (!room || w.petDropBlock(e, slot) != "") && (talk.pet == nil || talk.pet == m) {
 				talk.pet = m
 				talk.crowded++
-				return "卡坦周围拥挤，暂缓放宠", false, talk.crowded < katanCrowdLimit
+				return stop.name + "周围拥挤，暂缓放宠", false, talk.crowded < sceneryCrowdLimit
 			}
 			break
 		}
@@ -78,5 +78,5 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 	if detail == "" {
 		return "对话条件有变，未解除 MM 上限", false, false
 	}
-	return detail, false, talk.tries < 6
+	return detail, false, talk.tries < sceneryTalkLimit
 }

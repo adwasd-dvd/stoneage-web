@@ -745,7 +745,11 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	if r := p.resident; r != nil {
 		// Roster wake-up reuses the profile but loginPets replaced both pets.
 		r.katanTalk = sceneryTalk{}
-		r.katanNearbyWake = floor == 1400 && c.Floor == 1400 && max(abs(c.X-72), abs(c.Y-107)) <= 3 && max(abs(x-72), abs(y-107)) <= 3 && (x != 72 || y != 107)
+		r.kelTalk = sceneryTalk{}
+		r.sceneryWakeFloor = 0
+		if stop := r.sceneryStop(floor); stop.talk != nil && floor == c.Floor && stop.near(c.X, c.Y) && stop.near(x, y) && (x != stop.x || y != stop.y) {
+			r.sceneryWakeFloor = floor
+		}
 		if residentSelectedBid(r.intent).Quest == petBlessingQuest {
 			r.intent, r.nextIntent = residentIntent{}, time.Time{}
 		}

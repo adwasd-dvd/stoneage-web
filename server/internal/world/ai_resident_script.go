@@ -485,8 +485,8 @@ func (w *World) stepResidentScript(e *entity) bool {
 					return true
 				}
 				w.finishResidentScript(e, detail, raised)
-				if run.entryID == mmKatanFromCamp && run.samugir.crowded == katanCrowdLimit {
-					p.nextStep = now.Add(katanLastObservation)
+				if run.samugir.crowded == sceneryCrowdLimit {
+					p.nextStep = now.Add(sceneryLastObservation)
 					return true
 				}
 				return false

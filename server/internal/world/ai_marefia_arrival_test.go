@@ -495,13 +495,13 @@ func TestResidentMarefiaDirectCrowd(t *testing.T) {
 			w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
 		}
 		start := w.now()
-		for range katanCrowdLimit {
+		for range sceneryCrowdLimit {
 			if !w.stepResidentScript(e) {
 				t.Error("released before final observation")
 				return
 			}
 		}
-		if r.script != nil || pet.LimitLevel != 15 || e.aiActor.nextStep.Before(start.Add(katanLastObservation)) {
+		if r.script != nil || pet.LimitLevel != 15 || e.aiActor.nextStep.Before(start.Add(sceneryLastObservation)) {
 			t.Error("direct timeout lost last observation")
 		}
 	})

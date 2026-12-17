@@ -266,7 +266,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				veteranPet.HP = w.petMaxHP(veteranPet) * 85 / 100
 				injured = true
 			}
-			if fixed && !cleared && r.katanTalk.crowded == katanCrowdLimit {
+			if fixed && !cleared && r.katanTalk.crowded == sceneryCrowdLimit {
 				if r.sharedAssist != nil || !profile.nextStep.Equal(now.Add(15*time.Second)) || spirit.LimitLevel != 15 {
 					t.Fatal("shared timeout missing final observation", profile.nextStep.Sub(now))
 				}
@@ -288,16 +288,16 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if e == nil {
 					t.Fatal("wake missing")
 				}
-				if r.katanTalk.pet != nil || !w.resumeKatanTalk(e) || r.katanTalk.crowded != 1 {
+				if r.katanTalk.pet != nil || !w.resumeSceneryTalk(e) || r.katanTalk.crowded != 1 {
 					t.Fatal("roster wake lost pending Katan talk", e.floor, e.x, e.y)
 				}
 				w.RecordAIHistory = true
-				for range katanCrowdLimit - 2 {
-					if !w.resumeKatanTalk(e) {
+				for range sceneryCrowdLimit - 2 {
+					if !w.resumeSceneryTalk(e) {
 						t.Fatal("stopped before crowd limit")
 					}
 				}
-				if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) || len(profile.history) == 0 || profile.history[len(profile.history)-1].Kind != "卡坦解限未完成" {
+				if w.resumeSceneryTalk(e) || w.resumeSceneryTalk(e) || len(profile.history) == 0 || profile.history[len(profile.history)-1].Kind != "卡坦解限未完成" {
 					t.Fatal("crowd timeout unrecorded")
 				}
 				w.removeAIActor(profile)
@@ -969,17 +969,17 @@ func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant
 	t.Helper()
 	x, y := e.x, e.y
 	spirit.Owner++
-	if w.resumeKatanTalk(e) {
+	if w.resumeSceneryTalk(e) {
 		t.Fatal("foreign pet held a displaced landing")
 	}
 	spirit.Owner--
-	for range katanCrowdLimit {
+	for range sceneryCrowdLimit {
 		w.stepAIResident(e)
 		if e.x != x || e.y != y || spirit.LimitLevel != 15 {
 			t.Fatal("did not hold displaced landing", x, y, e.x, e.y, spirit.LimitLevel)
 		}
 	}
-	if !e.aiActor.nextStep.After(w.now()) || w.resumeKatanTalk(e) {
+	if !e.aiActor.nextStep.After(w.now()) || w.resumeSceneryTalk(e) {
 		t.Fatal("occupied landing held indefinitely")
 	}
 	w.removeGround(occupant)
@@ -1016,13 +1016,13 @@ func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant
 	for _, m := range MOVE {
 		objects = append(objects, w.putGround(1400, x+m[0], y+m[1], "gold", "", 0, &ground{gold: 1}))
 	}
-	for range katanCrowdLimit {
+	for range sceneryCrowdLimit {
 		w.stepAIResident(e)
 		if spirit.LimitLevel != 15 {
 			t.Fatal("no drop tile")
 		}
 	}
-	if !e.aiActor.nextStep.After(w.now()) || w.resumeKatanTalk(e) {
+	if !e.aiActor.nextStep.After(w.now()) || w.resumeSceneryTalk(e) {
 		t.Fatal("blocked drop held indefinitely")
 	}
 	for _, o := range objects {
