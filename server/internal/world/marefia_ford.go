@@ -190,6 +190,15 @@ func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
 	if !hurt && e.char.MP*2 >= mp || e.char.HP == 0 || e.inv == nil || w.blueTicket(e) < 0 {
 		return false
 	}
+	// Do not spend a single-resource ration on an impossible departure.
+	if e.char.MP*2 < mp && w.residentRecoverySlot(e, false, false) < 0 {
+		return false
+	}
+	if hurt && w.residentRecoverySlot(e, true, false) < 0 {
+		if i, _, _ := w.residentHealingSpirit(e, hp-e.char.HP, e.char.MP, false, false); i < 0 {
+			return false
+		}
+	}
 	at := *e
 	at.char.HP, at.char.MP = hp, mp
 	if _, leg := w.residentMarefiaLeg(&at); leg != mmBlueTicket {

@@ -1017,6 +1017,23 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			hp, mp := w.maxHPMP(e)
 			e.char.HP, e.char.MP = hp*60/100, mp*45/100
 			low = true
+			// With no MP source even a healthy veteran cannot make the route viable.
+			probe, bag, pets := *e, *e.inv, *e.pets
+			probe.inv, probe.pets = &bag, &pets
+			pets.Battle = 2
+			for i, it := range bag {
+				if it != nil && it.ID == 1513 {
+					bag[i] = nil
+				}
+			}
+			before := w.countItem(&probe, 1506)
+			if before == 0 || w.prepareBlueDeparture(&probe, hp, mp) || w.countItem(&probe, 1506) != before || !w.hasItem(&probe, 13066) {
+				t.Fatal("spent supplies without energy recovery")
+			}
+		}
+		if low && !departed && i%2 == 0 && e.floor == 30104 {
+			_, leg := w.residentMarefiaLeg(e)
+			t.Log("before blue", i, e.char.HP, e.char.MP, m.HP, e.pets.Battle, w.countItem(e, 1506), w.countItem(e, 1513), e.aiActor.goal, leg)
 		}
 		visited = visited || e.floor == 21201
 		if e.floor == 3400 {
