@@ -95,8 +95,37 @@ func (w *World) heroShellRecoveryBlock(e *entity) string {
 
 // North 37 buys the next Samugir ticket on the first landing (lines
 // 307–316). Marina's 2000-stone ticket goes to Marina, not Samugir.
+// Manuscript 34 stores its Marina fare before the letter trip. Check the
+// actual stored row and do not buy another Samugir fare if one is stored.
+func (w *World) north34StoredFare(e *entity) bool {
+	if !e.eventDone(9) || !e.eventDone(13) || !w.hasItem(e, 2474) || !w.hasItem(e, 2450) || e.eventDone(5) {
+		return false
+	}
+	// Keep enough to buy both legs of the intervening axe trip.
+	if isResident(e) && w.residentDiscretionaryGold(e) < 3*sotReturnPrice {
+		return false
+	}
+	pool := parsePool(e.char.Pool)
+	if poolString(pool) != e.char.Pool {
+		return false
+	}
+	marina := false
+	for _, it := range pool {
+		if it == nil {
+			continue
+		}
+		if it.ID == 13061 {
+			return false
+		}
+		if it.ID == 13062 && it.count() == 1 && plainPoolItem(it, w.itemDef(it)) {
+			marina = true
+		}
+	}
+	return marina
+}
+
 func (w *World) marjuShellFare(e *entity) bool {
-	if e.party != nil || e.char.Gold < sotReturnPrice || !w.hasItem(e, 13062) || e.eventDone(2) || e.eventNow(2) || e.eventDone(37) || e.eventDone(38) || w.hasItem(e, 2414) {
+	if e.party != nil || e.char.Gold < sotReturnPrice || (!w.hasItem(e, 13062) && !w.north34StoredFare(e)) || e.eventDone(2) || e.eventNow(2) || e.eventDone(37) || e.eventDone(38) || w.hasItem(e, 2414) {
 		return false
 	}
 	if isResident(e) && w.residentDiscretionaryGold(e) < sotReturnPrice {

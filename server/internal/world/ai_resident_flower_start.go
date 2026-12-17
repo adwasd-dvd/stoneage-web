@@ -131,3 +131,20 @@ func (w *World) flowerOffer(probe *entity, trip southDeparturePlan) southDepartu
 	trip.value *= w.residentQuestOpportunity(probe, plan, step, w.residentDecisionState(probe)).value
 	return trip
 }
+
+func (w *World) northFlowerHint(e *entity) string {
+	if !w.northFlowerReady(e) {
+		return ""
+	}
+	switch e.floor {
+	case 1400, 2006, 2009, 7407, 7119, 7203, 7305:
+	case 2000:
+		if w.hasItem(e, 13061) {
+			return ""
+		}
+	default:
+		return ""
+	}
+	_, hint := w.flowerTransfer(e)
+	return hint
+}

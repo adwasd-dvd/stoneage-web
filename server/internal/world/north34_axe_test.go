@@ -27,7 +27,7 @@ func startNorthAxe(t *testing.T, w *World, e *entity) bool {
 
 func checkNorthAxe(t *testing.T, w *World, e *entity, gold int) {
 	pool := parsePool(e.char.Pool)
-	if e.floor != 1400 || !e.eventDone(3) || !e.eventDone(5) || w.hasItem(e, 2416) || w.hasItem(e, 2423) || w.hasItem(e, 13070) || w.hasItem(e, 13072) || e.char.Gold != gold || len(pool) != 3 || pool[0].ID != 13066 || pool[1].ID != 13061 || pool[2].ID != 13062 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 {
+	if e.floor != 1400 || !e.eventDone(3) || !e.eventDone(5) || w.hasItem(e, 2416) || w.hasItem(e, 2423) || w.hasItem(e, 13070) || w.hasItem(e, 13072) || e.char.Gold != gold || len(pool) != 2 || pool[0].ID != 13066 || pool[1].ID != 13062 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 {
 		t.Error("Yam result", e.floor, e.char.Gold, residentScriptItemCounts(e))
 	}
 	for _, id := range []int{2474, 2477, 1052, 1357, 2421, 2450, 2697, 2448} {

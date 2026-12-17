@@ -1,13 +1,31 @@
 package world
 
 import (
-	"sa/server/internal/proto"
+	"log/slog"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home int, counter, reload func(), gold int) {
+	cl.take()
+	w.AssistCatalog(id)
+	catalog, ok := findLast[*proto.AssistCatalog](cl.take())
+	want := "四城取渔村"
+	if home == 2006 {
+		want = "从渔村记录点步行"
+	}
+	if !ok || !slices.ContainsFunc(catalog.Scripts, func(a proto.AssistScript) bool {
+		return a.ID == playerQuestPrefix+shellFlowerPlan && strings.Contains(a.Purpose, want)
+	}) {
+		t.Fatal("missing panel")
+	}
 	exChar(w, id, func(e *entity) {
 		if p, msg := w.flowerTransfer(e); p.value <= 0 {
 			t.Error("no trip", msg, e.char.Hometown, e.char.SavePoints)
@@ -16,14 +34,15 @@ func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home i
 	if t.Failed() {
 		return
 	}
-	counter()
-	drawAfterFirstDeposit(t, w, cl, id, clerk, 13061)
 	if home != 2006 {
+		counter()
 		drawAfterFirstDeposit(t, w, cl, id, clerk, 13062)
+	} else {
+		w.ReturnHome(id)
 	}
 	reload()
 	if home == 2006 {
-		exChar(w, id, func(e *entity) { south35Walk(w, e, aiWaypoint{x: 10, y: 26, exitFloor: 2000}) })
+		exChar(w, id, func(e *entity) { south35Walk(w, e, fishingCircuit.leaveHome[0]) })
 	} else {
 		slot := -1
 		exChar(w, id, func(e *entity) { slot = residentFreightFeatherItemSlot(e, 13062) })
@@ -34,6 +53,15 @@ func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home i
 	}
 	reload()
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + shellFlowerPlan, ConfirmItems: []int{2414}})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil {
+			t.Error("missing shell task")
+			return
+		}
+		if k := w.assistHelpPlan(e, e.assistTask).QuestKnowledge; k == nil || k.Phase != "accept" {
+			t.Error("no active guide", k)
+		}
+	})
 	confirmFlightCount(t, w, id, 1)
 	reload()
 	exChar(w, id, func(e *entity) {
@@ -42,68 +70,115 @@ func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home i
 		}
 	})
 }
+
 func TestNorth34FlowerResident(t *testing.T) {
 	for _, home := range []int{2006, 7119, 7203, 7305, 7407} {
 		t.Run(strconv.Itoa(home), func(t *testing.T) {
-			w, _, g := setup(t)
-			w.Do(func() {
+			g := testWorldGame(t)
+			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "flower.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			var w *World
+			var e *entity
+			load := func() {
+				first := w == nil
+				if !first {
+					w.saveAIActor(e)
+					if !w.Flush(8 * time.Second) {
+						t.Fatal("save")
+					}
+				}
+				next := New(g, db, slog.Default(), 1)
+				t.Cleanup(func() { next.Flush(8 * time.Second); close(next.saves) })
+				w = next
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-					t.Error(err)
-					return
+					t.Fatal(err)
 				}
 				gemLibrary(t, w)
 				w.EnableAIResidentExpeditions()
 				p := w.aiActors.profiles[aiCompanionProfiles]
-				p.resident.disposition.Style = "做任务"
-				e := w.placeAIActor(p, 1400, 68, 90)
-				e.char.Level, e.char.Hometown, e.char.SavePoints, e.char.Elder = 60, 1, 1, -1
-				if home != 2006 {
-					for i, h := range g.Elders {
-						if h.Floor == home {
-							e.char.Elder = i
-							break
-						}
+				if first {
+					p.resident.disposition.Style = "做任务"
+					w.placeAIActor(p, 1400, 68, 90)
+				} else {
+					w.startAIResident(p)
+				}
+				e = p.entity
+				if e == nil {
+					t.Fatal("resident")
+				}
+			}
+			load()
+			e.char.Level, e.char.Hometown, e.char.SavePoints, e.char.Elder = 60, 1, 1, -1
+			if home != 2006 {
+				for i, h := range g.Elders {
+					if h.Floor == home {
+						e.char.Elder = i
+						break
 					}
 				}
-				e.char.HP, e.char.MP = w.maxHPMP(e)
-				levelTripPet(t, w, e, 60)
-				pet := w.petAt(e, e.pets.Battle)
-				pet.VariableAI = 10000
-				rexSupplies(w, e)
-				for _, n := range []int{3, 4, 5, 9, 10, 11, 12, 13, 37, 38} {
-					e.setEventDone(n)
-				}
-				for _, n := range []int{2448, 2474, 2697} {
-					w.addItem(e.inv, w.newItem(g.Items[n]))
-				}
-				e.char.Pool = poolString([]*Item{w.newItem(g.Items[13061]), w.newItem(g.Items[13062])})
-				e.char.Gold = 40000
-				now := w.now()
-				w.now = func() time.Time { return now }
-				checkFlowerGuard(t, w, e)
-				if a := w.planFlowerDeparture(e); a.value <= 0 {
-					_, msg := w.flowerTransfer(e)
-					t.Error("no resident", msg, w.residentIslandQuestReady(e))
+			}
+			e.char.HP, e.char.MP = w.maxHPMP(e)
+			levelTripPet(t, w, e, 60)
+			pet := w.petAt(e, e.pets.Battle)
+			pet.VariableAI = 10000
+			rexSupplies(w, e)
+			for _, n := range []int{3, 4, 5, 9, 10, 11, 12, 13, 37, 38} {
+				e.setEventDone(n)
+			}
+			for _, n := range []int{2448, 2474, 2697} {
+				w.addItem(e.inv, w.newItem(g.Items[n]))
+			}
+			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13061]), w.newItem(g.Items[13062])})
+			e.char.Gold = 40000
+			now := w.now()
+			w.now = func() time.Time { return now }
+			checkFlowerGuard(t, w, e)
+			if home == 7407 {
+				checkNorthWell(t, w, e)
+				if t.Failed() {
 					return
 				}
-				selected := false
-				last := ""
-				for i := 0; i < 900 && !e.eventDone(2); i++ {
-					now = now.Add(time.Second)
-					e.stepTokens = StepBurst
-					p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
-					w.stepAIResident(e)
-					seen := strconv.Itoa(e.floor) + " " + p.goal + " " + residentSelectedBid(p.resident.intent).Quest
-					if seen != last && i < 230 {
-						t.Log(i, seen, e.x, e.y, w.hasItem(e, 13061), w.hasItem(e, 13062), w.shellFlowerBlock(e))
-						last = seen
+				load()
+				now = w.now()
+				w.now = func() time.Time { return now }
+			}
+			if a := w.planFlowerDeparture(e); a.value <= 0 {
+				_, msg := w.flowerTransfer(e)
+				t.Error("no resident", msg, w.residentIslandQuestReady(e))
+				return
+			}
+			selected, reloaded, observed := false, false, false
+
+			for i := 0; i < 900 && !e.eventDone(2); i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				p := e.aiActor
+				p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+				w.stepAIResident(e)
+				if residentSelectedBid(p.resident.intent).Quest == flowerDeparture {
+					selected = true
+					if k := w.currentQuestKnowledge(e); k != nil && k.Phase == "prepare" {
+						observed = true
 					}
-					selected = selected || residentSelectedBid(p.resident.intent).Quest == flowerDeparture
 				}
-				if !selected || !e.eventDone(2) || w.countItem(e, 2415) != 1 || w.hasItem(e, 2414) || e.char.Gold != 40000 || len(parsePool(e.char.Pool)) != boolInt(home == 2006) {
-					t.Error("result", selected, e.floor, e.x, e.y, e.char.Gold, p.goal, residentSelectedBid(p.resident.intent).Quest, residentScriptItemCounts(e))
+				if !reloaded && w.hasItem(e, 13061) && e.floor != 2000 {
+					reloaded = true
+					load()
+					w.now = func() time.Time { return now }
 				}
-			})
+
+			}
+			p := e.aiActor
+			if !observed || !reloaded || !selected || !e.eventDone(2) || w.countItem(e, 2415) != 1 || w.hasItem(e, 2414) || e.char.Gold != 40000 || len(parsePool(e.char.Pool)) != boolInt(home == 2006) {
+				t.Error("result", observed, reloaded, selected, e.floor, e.x, e.y, e.char.Gold, p.goal, residentSelectedBid(p.resident.intent).Quest, residentScriptItemCounts(e))
+			}
+			load()
+			if !e.eventDone(2) || w.countItem(e, 2415) != 1 || w.planFlowerDeparture(e).value > 0 {
+				t.Error("lost flower")
+			}
 		})
 	}
 }
@@ -145,4 +220,39 @@ func checkFlowerGuard(t *testing.T, w *World, e *entity) {
 	}
 	reject("need free slot")
 	*e.inv = bag
+}
+
+func TestNorth34FlowerPurchase(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 92, 99)
+		e.char.Level, e.char.Hometown, e.char.SavePoints = 60, 1, 1
+		e.setEventDone(9)
+		e.setEventDone(13)
+		e.setEventNow(37)
+		for _, id := range []int{2474, 2450, 2687} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		reserve := w.residentProtectedGold(e)
+		e.char.Gold = reserve + 5999
+		marina := w.newItem(g.Items[13062])
+		e.char.Pool = poolString([]*Item{marina})
+		if w.buyMarjuShellFare(e) {
+			t.Error("spent axe reserve")
+		}
+		e.char.Gold++
+		e.char.Pool = poolString([]*Item{marina, w.newItem(g.Items[13061])})
+		if w.buyMarjuShellFare(e) {
+			t.Error("duplicate stored fare")
+		}
+		e.char.Pool = poolString([]*Item{marina})
+		if !w.buyMarjuShellFare(e) || w.buyMarjuShellFare(e) || w.countItem(e, 13061) != 1 || e.char.Gold != reserve+4000 {
+			t.Error("ticket", e.char.Gold, reserve, w.shellFlowerEligibility(e))
+		}
+	})
 }

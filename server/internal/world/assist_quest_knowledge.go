@@ -34,9 +34,13 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
-	if name == shellFlowerPlan && w.northFlowerReady(e) {
-		_, hint := w.flowerTransfer(e)
-		return &questKnowledge{Quest: residentShellFlowerScript.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: hint + "交出贝壳后需重新取得才能进入英雄岛。"}
+	if name == flowerDeparture {
+		name = shellFlowerPlan
+	}
+	if name == shellFlowerPlan && e.assistTask == nil {
+		if hint := w.northFlowerHint(e); hint != "" {
+			return &questKnowledge{Quest: residentShellFlowerScript.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: hint + "交出贝壳后需重新取得才能进入英雄岛。"}
+		}
 	}
 	if wellWalk(name) {
 		if w.importedAssistRoutes[name].program == nil {
@@ -243,6 +247,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		if id := run.questGuideID(); id != "" {
 			return w.questKnowledgeFor(e, id)
 		}
+	}
+	if r.sharedAssist == nil && e.assistTask == nil && residentSelectedBid(r.intent).Quest == flowerDeparture && w.northFlowerReady(e) && (w.planFlowerDeparture(e).value > 0 || e.floor == 2000 && w.hasItem(e, 13061)) {
+		return w.questKnowledgeFor(e, flowerDeparture)
 	}
 	if l := r.workLedger; w.residentLedgerMode() == residentLedgerOn && l != nil && l.Life == e.char.ID && l.Ended == nil {
 		bid := l.current.Bid

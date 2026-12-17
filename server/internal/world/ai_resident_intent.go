@@ -342,6 +342,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 					continue // the route ahead has a gap nothing fills (#660)
 				}
 				bid = w.residentQuestOpportunity(e, plan, step, state)
+				// A just-completed transfer may keep its chosen commission
+				// within the same half-point margin as scored advice.
+				if plan.ID == shellFlowerPlan && bid.value > 0 && e.floor == 2000 && w.northFlowerReady(e) && w.hasItem(e, 13061) && residentSelectedBid(r.intent).Quest == flowerDeparture {
+					bid.value += 0.5
+				}
 			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
 				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
