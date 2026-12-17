@@ -46,7 +46,23 @@ const wait = (n, sent) => ({routing:{shared_budget_waits:n, shared_budget_sent:s
 const fill = {...preview, guide:{requested:1, advanced:0, fill:1}};
 const retry = {...done, guide:{...done.guide, retry:1, executed:1}};
 const checks = {...idle, requested:3, valid:2, guide:{requested:3, advanced:0, keep:1, check:1}};
+const offered = {requested:1, keep:0, check:0, retry:1};
+const diagnosis = {requested:2, keep:1, check:1, retry:0};
+const both = {with_retry:offered, without_retry:diagnosis};
+const all = {...preview, requested:3, valid:3};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(preview, checks, {player_paths:{with_retry:offered}, resident_paths:{without_retry:diagnosis}}),
+    line(all, done, {player_paths:both}), line(done, idle),
+  ]),
+  scriptHelpCards([
+    line(preview, done, {player_paths:{without_retry:offered}, resident_paths:both}),
+    line(checks, all, {player_paths:{with_retry:offered}, resident_paths:{with_retry:{...offered, retry:true}}}),
+    line(all, all, {player_paths:{...both, without_retry:null},
+      resident_paths:{without_retry:{...diagnosis, check:0}}}),
+    line(all, all, {player_paths:{without_retry:{...diagnosis, keep:2, check:1}},
+      resident_paths:{with_retry:{...offered, retry:0, keep:1}, without_retry:diagnosis}}),
+  ]),
   scriptHelpCards([{work_ledger:{model:{calls:10}}}, line(idle)]),
   scriptHelpCards([line(preview, done), line({...idle, requested:true}, preview),
     line({...preview, executed:2}, {...done, guide:{requested:1, advanced:0}})]),
@@ -65,8 +81,14 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+        (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("共享辅助路径可重试（2/3 线）请求 2，复核后维持 0、检查 0、选重试 2", paths)
+        self.assertIn("引擎执行 1", paths)
+        for card in (paths, diagnosis):
+            self.assertIn("共享辅助路径未提供重试（1/3 线）请求 2，复核后维持 1、检查 1。", card)
+        self.assertNotIn("选重试 2", diagnosis)
+        self.assertNotIn("共享辅助路径", "".join(bad_paths) + resident)
         self.assertIn("真人脚本求助 已报线路未发起", idle)
         self.assertIn("1/2", idle)
         self.assertIn("居民脚本求助 暂无完整数据", missing)

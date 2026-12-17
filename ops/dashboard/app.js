@@ -196,6 +196,34 @@ function scriptHelpCards(lines) {
       "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
       "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";
   }
+  function pathDetails(key) {
+    const available = [], unavailable = [];
+    for (const {script_help: help} of lines) {
+      const row = help?.[key];
+      const paths = help?.[key + "_paths"];
+      if (!complete(row) || !paths) continue;
+      const yes = paths.with_retry, no = paths.without_retry;
+      // Each nonzero group reports all four counters. Omitted groups
+      // provide no coverage. Validate both against the same line's totals.
+      const groups = [yes, no].filter(g => g !== undefined);
+      if (!groups.length || groups.some(g =>
+        !["requested", "keep", "check", "retry"].every(k => count(g?.[k])) ||
+        g.keep + g.check + g.retry > g.requested) || no?.retry) continue;
+      const total = k => groups.reduce((n, g) => n + g[k], 0);
+      const held = total("keep") + total("check");
+      const retry = total("retry");
+      if (total("requested") > row.requested || retry > row.selected ||
+          held > row.valid - row.selected ||
+          total("requested") - held - retry > row.requested - row.valid) continue;
+      if (yes?.requested) available.push(yes);
+      if (no?.requested) unavailable.push(no);
+    }
+    const describe = (rows, label, retry) => !rows.length ? "" :
+      "共享辅助路径" + label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+      sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
+      (retry ? "、选重试 " + sum(rows, "retry") : "") + "。";
+    return describe(available, "可重试", true) + describe(unavailable, "未提供重试", false);
+  }
   function residentBudget() {
     const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
     const parts = [];
@@ -236,7 +264,7 @@ function scriptHelpCards(lines) {
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
-      "。仅预览不计执行。" + knowledge + guideDetails(rows));
+      "。仅预览不计执行。" + knowledge + guideDetails(rows) + pathDetails(key));
   });
 }
 
