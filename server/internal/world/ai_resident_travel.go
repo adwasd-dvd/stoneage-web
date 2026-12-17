@@ -709,7 +709,7 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 		utility -= .45
 	}
 	sample := r.training.known[script.Destination.Encounter]
-	if residentOwnRouteSample(e, sample, now) {
+	if w.residentOwnRouteSample(e, sample, now) {
 		utility = min(6, max(-5, sample.locationScore(pace)))
 	} else if forum, _, ok := w.residentBBSEstimate(e, script.Destination.Floor, script.Destination.Encounter); ok {
 		// Another resident's measured post is a candidate input, weighed
@@ -725,7 +725,7 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 	if now.Before(r.nativeRouteFees[residentRouteFeeKey(script)]) {
 		return 0, false
 	}
-	if sample.Minutes >= 2 && now.Sub(sample.MeasuredAt) < 45*time.Minute &&
+	if sample.usableRouteScore(pace) && sample.Minutes >= 2 && now.Sub(sample.MeasuredAt) < 45*time.Minute &&
 		abs(sample.Level-e.char.Level) < 3 && sample.Team == (e.party != nil) && sample.locationScore(pace) <= 0 {
 		return 0, false
 	}

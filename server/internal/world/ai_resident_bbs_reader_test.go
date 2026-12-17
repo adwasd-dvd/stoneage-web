@@ -53,6 +53,13 @@ func TestResidentBBSRaisesUntriedRouteUtility(t *testing.T) {
 		if _, ok := w.residentNativeRouteUtility(e, d); ok {
 			t.Fatal("paid route allowed on personal bonus alone")
 		}
+		for _, base := range []*residentPracticeBase{nil, {Pace: 4, Score: 20, XPPerMinute: 1000}} {
+			own.Base = base
+			e.aiActor.resident.training.known[route.Destination.Encounter] = own
+			if got, ok := w.residentNativeRouteUtility(e, d); !ok || got != (prior+5)/2 {
+				t.Errorf("incomparable sample blocked forum route: %v %v", got, ok)
+			}
+		}
 		// A post most readers failed on is no longer an input.
 		e.aiActor.resident.training.known = nil
 		post.Failed = 2
