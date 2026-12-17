@@ -365,6 +365,12 @@ func (w *World) stepResidentScript(e *entity) bool {
 		w.finishResidentScript(e, fmt.Sprintf("角色从地图 %d 转移到 %d，暂停原路线", run.observedFloor, e.floor), false)
 		return false
 	}
+	// The expected map can arrive while diagnosis is pending. Discard the
+	// request and let the ordinary wait instruction verify arrival itself.
+	if q := run.help; q != nil && q.plan.Checkpoint.Action == "waitmap" &&
+		q.plan.Checkpoint.TargetFloor == e.floor && run.retryFrame == run.residentScriptFrame && run.expectsArrival(e) {
+		run.help = nil
+	}
 	if run.help != nil && run.help.choice != "walking" {
 		if !w.stepInterpreterHelp(e, run) {
 			return false
