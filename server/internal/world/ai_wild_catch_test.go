@@ -16,8 +16,13 @@ func TestOrdinaryWildCatch(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		w.EnableAIResidentExpeditions()
 		a := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(a, fishingOutskirts, 118, 663)
+		if e == nil {
+			t.Error("could not place resident")
+			return
+		}
 		e.char.Charm, e.char.Gold, e.char.Luck = 100, 0, 5
 		before := e.pets.freeCount()
 		area := g.Battle.AreaAt(e.floor, e.x, e.y)
