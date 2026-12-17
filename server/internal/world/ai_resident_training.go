@@ -20,7 +20,17 @@ const (
 	residentTrainingPetLoss    = "反复出现战宠或骑宠倒下"
 )
 
+// Personal payout and advancement stay on the sample. Peer comparisons
+// require the pre-multiplier measurements used by the forum. Old samples
+// without these fields are still valid for the owner's own history.
+type residentPracticeBase struct {
+	XPPerMinute float64 `json:"xpPerMinute"`
+	Score       float64 `json:"score"`
+	Pace        int     `json:"pace"`
+}
+
 type residentTrainingSample struct {
+	Base          *residentPracticeBase    `json:"practiceBase,omitempty"`
 	Level         int                      `json:"level"`
 	Score         float64                  `json:"score"`
 	Until         time.Time                `json:"until"`
@@ -374,7 +384,7 @@ func (w *World) observeResidentPracticeBattle(e *entity, area int, enemies []*ba
 
 func (w *World) residentPracticeMessage(sample residentTrainingSample) string {
 	f, spot := w.game.Floors[sample.Floor], sample.Spot
-	if f == nil || spot == nil || len(spot.Monsters) == 0 {
+	if f == nil || spot == nil || sample.Base == nil || len(spot.Monsters) == 0 {
 		return ""
 	}
 	mode := "单刷"
@@ -385,8 +395,8 @@ func (w *World) residentPracticeMessage(sample residentTrainingSample) string {
 	if spot.Fast {
 		pace = "空服加速"
 	}
-	return fmt.Sprintf("%s (%d,%d) 遇到%s。Lv.%d %s，约 %.0f 经验/分（%s）",
-		f.Name, spot.X, spot.Y, strings.Join(spot.Monsters, "、"), sample.Level, mode, spot.XPPerMinute, pace)
+	return fmt.Sprintf("%s (%d,%d) 遇到%s。Lv.%d %s，基础 %.1f、本人实得 %.0f 经验/分（%s）",
+		f.Name, spot.X, spot.Y, strings.Join(spot.Monsters, "、"), sample.Level, mode, sample.Base.XPPerMinute, spot.XPPerMinute, pace)
 }
 
 // Training samples include walking, waiting for encounters and battle time.
@@ -526,6 +536,11 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	}
 	sample.Shared = sample.Spot != nil && elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
 		e.aiActor.resident.disposition.Sociability >= 2
+	if sample.Shared && bbsWindow.baseXP > 0 && bbsWindow.pace > 0 && bbsWindow.score > 0 {
+		sample.Base = &residentPracticeBase{XPPerMinute: bbsWindow.baseXP / bbsWindow.minutes, Score: bbsWindow.score, Pace: bbsWindow.pace}
+	} else {
+		sample.Shared = false
+	}
 	trial.known[trial.area] = sample
 	if sample.Shared {
 		trial.latestShare = &sample

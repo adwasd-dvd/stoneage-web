@@ -371,8 +371,8 @@ func (w *World) residentAreaGain(e *entity, area *data.EncountArea) (rate, xph f
 	for _, report := range w.aiActors.practiceReports[[2]int{area.Floor, area.Index}] {
 		if report.Author != e.aiActor.key && report.Sample.Spot != nil && now.Before(report.Sample.Until) &&
 			comparableResidentPractice(current, report.Sample) {
-			scores += report.Sample.Score
-			xps += report.Sample.Spot.XPPerMinute * 60
+			scores += report.Sample.Base.Score
+			xps += report.Sample.Base.XPPerMinute * 60
 			count++
 		}
 	}

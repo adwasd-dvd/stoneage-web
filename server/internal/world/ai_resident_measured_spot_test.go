@@ -44,6 +44,7 @@ func spotBattle(w *World, e *entity, trial *residentTrainingTrial, xp int) {
 	w.observeResidentPracticeBattle(e, trial.area, []*battle.Fighter{{Name: "乌力"}})
 	e.fight = nil
 	trial.spotXP += xp
+	trial.forumYield.add(xp, xp, w.game.Battle.NextLevelExp(e.char.Level))
 	trial.exp += xp
 	trial.outcome.Experience += float64(xp)
 	trial.outcome.Wins++
@@ -388,4 +389,69 @@ func TestResidentDefeatCarriedHomeKeepsTheEarlierAbuCredential(t *testing.T) {
 			t.Fatalf("the failed window must not be published: %+v", sample)
 		}
 	})
+}
+
+func TestResidentPracticeSeparatesPersonalMultiplier(t *testing.T) {
+	w, _, g := setup(t)
+	checked := false
+	w.Do(func() {
+		author, trial, now := spotTrial(t, w)
+		area := g.Battle.AreaAt(author.floor, author.x, author.y)
+		reader := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], author.floor, author.x, author.y)
+		reader.char.Level, reader.char.Vital = author.char.Level, author.char.Vital
+		measure := func(e *entity, multiplier int) residentTrainingSample {
+			e.aiActor.resident.disposition.Sociability = 4
+			tr := &e.aiActor.resident.training
+			tr.area, tr.floor, tr.assigned = area.Index, e.floor, true
+			tr.begin(*now)
+			for range 2 {
+				spotBattle(w, e, tr, 300)
+				// Raw battle awards stay identical. Only the personal
+				// payout and progress differ after the multiplier.
+				extra := 300 * (multiplier - 1)
+				tr.exp += extra
+				tr.spotXP += extra
+				tr.outcome.Experience += float64(extra)
+				*now = now.Add(time.Minute)
+			}
+			w.settleResidentTraining(e, tr)
+			return tr.known[area.Index]
+		}
+		boosted := measure(author, 10)
+		if !boosted.shareablePractice() || boosted.Spot.XPPerMinute != 3000 || boosted.Base.XPPerMinute != 300 || boosted.Score == boosted.Base.Score {
+			t.Fatalf("bad boosted sample: %+v", boosted)
+		}
+		if text := w.residentPracticeMessage(boosted); !strings.Contains(text, "基础 300.0、本人实得 3000 经验/分") {
+			t.Fatalf("ambiguous practice message: %s", text)
+		}
+		rate, xph, source := w.residentAreaGain(reader, area)
+		advice, ok := w.residentPracticeAdvice(reader, area.Index)
+		if !ok || source != "shared" || rate != boosted.Base.Score || advice != rate || xph != 300*60 {
+			t.Fatalf("peer gain %v %v %s advice %v", rate, xph, source, advice)
+		}
+		if _, xp, src := w.residentAreaGain(author, area); xp != 3000*60 || src != "measured" {
+			t.Fatalf("owner lost payout %v %s", xp, src)
+		}
+		ordinary := measure(reader, 1)
+		if !ordinary.shareablePractice() || *ordinary.Base != *boosted.Base || len(w.aiActors.verifiedPractice) != 1 {
+			t.Fatalf("independent verification failed: %+v", ordinary)
+		}
+		raw, err := json.Marshal(trial.known[area.Index])
+		var loaded residentTrainingSample
+		if err != nil || json.Unmarshal(raw, &loaded) != nil || !loaded.shareablePractice() || *loaded.Base != *ordinary.Base {
+			t.Fatal("reload lost base evidence")
+		}
+		loaded.Base.Pace++
+		if comparableResidentPractice(ordinary, loaded) {
+			t.Fatal("different speeds compared")
+		}
+		loaded.Base = nil
+		if loaded.shareablePractice() || comparableResidentPractice(ordinary, loaded) || w.residentPracticeMessage(loaded) != "" {
+			t.Fatal("legacy payout reused as base")
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("incomplete practice check")
+	}
 }
