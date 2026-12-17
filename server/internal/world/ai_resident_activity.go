@@ -777,6 +777,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		!hasSingleDioToHandIn(e) {
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
+	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Phase == "submit" && step.Target.NPC == "poru/team02" && !w.singleHeroMaterial(e, 2478) {
+		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证"
+	}
 	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
 		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
 			step.Blocked = fmt.Sprintf("请留出 %d 格收集剩余的超特级矿石", need)
@@ -787,7 +790,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		switch {
 		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
 			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
-		case w.countItem(e, 2474) != 1:
+		case !w.singleHeroMaterial(e, 2474):
 			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书"
 		}
 	}
@@ -1626,4 +1629,14 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 		r.activityWaypoint++
 	}
 	return points[r.activityWaypoint]
+}
+
+// The two native pet exchanges use bare DelItem, including equipment slots.
+func (w *World) singleHeroMaterial(e *entity, id int) bool {
+	for _, item := range e.inv[:data.EquipSlots] {
+		if item != nil && item.ID == id {
+			return false
+		}
+	}
+	return w.countItem(e, id) == 1
 }

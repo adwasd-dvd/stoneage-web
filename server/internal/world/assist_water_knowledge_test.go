@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +9,11 @@ import (
 )
 
 func TestScriptHelpNativeWater(t *testing.T) {
+	t.Run("review", func(t *testing.T) { waterStoneHelp(t, true) })
+	t.Run("retries", func(t *testing.T) { waterStoneHelp(t, false) })
+}
+
+func waterStoneHelp(t *testing.T, review bool) {
 	w, _, game := setup(t)
 	var m scriptHelpModel
 	var e *entity
@@ -18,6 +24,7 @@ func TestScriptHelpNativeWater(t *testing.T) {
 			return
 		}
 		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.RecordAIHistory = true
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e = w.placeAIActor(p, 5532, 31, 14)
@@ -41,11 +48,40 @@ func TestScriptHelpNativeWater(t *testing.T) {
 			t.Error("no gate diagnosis for duplicate certificates")
 			return
 		}
-		for range residentScriptRetries {
+		if review {
 			w.executeResidentScriptLine(e, run, "activity", []string{heroWaterStonePlan})
+			if p.resident.review == "" || !w.planAIActor(e, p.resident.review) {
+				t.Errorf("no activity review, goal %s", p.goal)
+			}
+			return
+		}
+		// A separate interpreter failure can also exhaust its retry budget.
+		for range residentScriptRetries {
+			w.retryResidentScript(e, "private", "")
 		}
 	})
 	if t.Failed() {
+		return
+	}
+	if review {
+		select {
+		case raw := <-m.input:
+			var o actorObservation
+			if err := json.Unmarshal([]byte(raw), &o); err != nil || o.QuestKnowledge == nil || !strings.Contains(o.QuestKnowledge.Next, "只携带一份采石鉴定书") {
+				t.Fatalf("wrong review: %v %+v", err, o.QuestKnowledge)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no review request")
+		}
+		m.reply <- `{"diagnosis":"先寄存多余鉴定书"}`
+		waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+		w.Do(func() {
+			if w.countItem(e, 2474) != 2 || e.eventDone(55) || !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {
+				return h.Kind == "任务排查" && strings.Contains(h.Text, "先寄存多余鉴定书")
+			}) {
+				t.Error("missing review or consumed materials")
+			}
+		})
 		return
 	}
 	facts := nextScriptHelpFacts(t, m)
@@ -82,6 +118,18 @@ func TestScriptHelpWaterPlayer(t *testing.T) {
 		guide := func() *questKnowledge { return w.assistQuestKnowledge(e, task) }
 		if k := guide(); k == nil || k.Phase != "submit" || !strings.Contains(k.Next, "迪欧") || !strings.Contains(k.Next, "米兰达") {
 			t.Errorf("hand in %+v", k)
+		}
+		spare := w.newItem(game.Items[2478])
+		for _, slot := range []int{0, len(e.inv) - 1} {
+			if e.inv[slot] != nil {
+				t.Error("fixture occupied")
+				return
+			}
+			e.inv[slot] = spare
+			if k := guide(); k == nil || !strings.Contains(k.Next, "只携带一张采伐许可证") {
+				t.Errorf("extra permit at %d: %+v", slot, k)
+			}
+			e.inv[slot] = nil
 		}
 		other := *dio
 		other.EnemyID = 0
