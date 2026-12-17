@@ -3,6 +3,7 @@ package world
 import (
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -204,6 +205,13 @@ func checkNorth37End(t *testing.T, w *World, e *entity, flower, delivered bool) 
 }
 func checkMarjuApproach(t *testing.T, w *World, e *entity) {
 	t.Helper()
+	task := &playerAssistTask{reason: assistReasonPath}
+	task.start.ID = marjuApproachID
+	task.plan.ID = "marju-approach"
+	before := w.assistHelpPlan(e, task)
+	if k := before.QuestKnowledge; k == nil || k.NeedFree != 2 || k.Phase != "walk" || !strings.Contains(k.Next, "2000") {
+		t.Errorf("missing fare guide %+v", k)
+	}
 	if a := w.marjuApproachEntry(e); e.floor != 1400 || a.Reason != "" || a.GoldBudget != 2000 {
 		t.Errorf("start at %d %s budget %d", e.floor, a.Reason, a.GoldBudget)
 	}
@@ -219,6 +227,23 @@ func checkMarjuApproach(t *testing.T, w *World, e *entity) {
 	}
 	if w.marjuApproachEntry(e).Reason == "" {
 		t.Error("no Samugir ticket")
+	}
+	if k := w.assistQuestKnowledge(e, task); k == nil || !strings.Contains(k.Next, "萨村羽毛") {
+		t.Errorf("missing departure ticket %+v", k)
+	}
+	w.addItem(e.inv, w.newItem(w.game.Items[13041]))
+	w.addItem(e.inv, w.newItem(w.game.Items[13052]))
+	after := w.assistHelpPlan(e, task)
+	if k := after.QuestKnowledge; k == nil || k.NeedFree != 1 || !strings.Contains(k.Next, "无需购买") || before.matches(after) {
+		t.Errorf("stale fare guide %+v", k)
+	}
+	if a := w.marjuApproachEntry(e); a.Reason != "" || a.GoldBudget != 0 {
+		t.Errorf("group ticket rejected %+v", a)
+	}
+	probe := *e
+	probe.floor = 1300
+	if k := w.assistQuestKnowledge(&probe, task); k == nil || !strings.Contains(k.Next, "再选水田家送信") {
+		t.Errorf("missing handoff %+v", k)
 	}
 	*e.inv = bag
 	w.addItem(e.inv, w.newItem(w.game.Items[13072]))

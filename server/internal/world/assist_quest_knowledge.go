@@ -58,6 +58,8 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.activityKnowledge(e, name)
 	}
 	switch name {
+	case "marju-approach":
+		return w.marjuApproachKnowledge(e)
 	case "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
 		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":

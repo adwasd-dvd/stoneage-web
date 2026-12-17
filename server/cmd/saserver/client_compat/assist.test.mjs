@@ -4507,6 +4507,7 @@ test("Marju approach only pays for a missing Hottar return ticket after consent"
   const row = { id: "quest:marju-approach", title: "卡坦步行到霍特尔 · 马祖送信备票", category: "任务", native: true, goldBudget: 2000 };
   const main = { ...row, id: "quest:marju-mail", title: "水田家送信", goldBudget: 0 };
   const group = taskChoices([main, row]).find(g => g.target === main.id);
+  assert.match(group.hint, /单人、全体均可.*1 格.*2 格.*2000.*再选水田家送信/);
   assert.ok(group.choices.has(row.id));
   const { assist } = harness();
   const sent = [];

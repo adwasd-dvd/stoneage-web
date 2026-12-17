@@ -7,7 +7,7 @@ const marjuApproachID = playerQuestPrefix + "marju-approach"
 // North 37, lines 80–296. Only the Hottar ticket is needed for the
 // return from the maze. A later Katan purchase belongs to the Meng trip.
 func (w *World) marjuApproachEntry(e *entity) proto.AssistScript {
-	a := proto.AssistScript{ID: marjuApproachID, Title: "卡坦步行到霍特尔 · 马祖送信备票", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "50 级起单人带萨村羽毛。从卡坦步行到霍特尔，缺返程票时到巫女处买一张。到马祖身边后选择水田家送信。", Steps: []string{"卡坦南门到霍特尔", "备齐霍特尔羽毛", "到马祖身边"}}
+	a := proto.AssistScript{ID: marjuApproachID, Title: "卡坦步行到霍特尔 · 马祖送信备票", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "50 级起单人带萨村羽毛，从卡坦步行到霍特尔。两地羽毛单人、全体均可。已有霍特尔羽毛留 1 格，缺票留 2 格，确认后花 2000 石币向巫女买一张。到马祖身边后选择水田家送信。", Steps: []string{"卡坦南门到霍特尔", "备齐霍特尔羽毛", "到马祖身边"}}
 	plan, ok := playerAssistPlan(playerQuestPrefix + marjuPlan)
 	_, sa := w.playerHeldFeather(e, 1000)
 	_, hot := w.playerHeldFeather(e, 1300)
@@ -19,7 +19,7 @@ func (w *World) marjuApproachEntry(e *entity) proto.AssistScript {
 	case e.eventNow(37) || e.eventDone(37) || e.eventDone(38) || w.hasItem(e, 2687) || w.hasItem(e, 2697):
 		a.Reason = "请核对水田家送信进度"
 	case sa == nil:
-		a.Reason = "请先备好萨村羽毛"
+		a.Reason = "请先备好萨村羽毛，单人或全体均可"
 	case residentHasFreight(e) || w.automaticWarpBlocked(e):
 		a.Reason = automaticWarpAdvice
 	case !ok || len(plan.Stage) == 0 || w.residentActivityNPC(plan.Stage[0].Target) == nil:
@@ -79,4 +79,32 @@ func (w *World) stepMarjuApproach(e *entity, t *playerAssistTask) {
 	default:
 		w.finishPlayerAssistTask(e, "done", "已到马祖身边，可选择水田家送信")
 	}
+}
+
+// North 37 stops at Marju. Ticket eligibility comes from the same live
+// check as the walk. The guide never carries approval to buy a ticket.
+func (w *World) marjuApproachKnowledge(e *entity) *questKnowledge {
+	a := w.marjuApproachEntry(e)
+	_, hot := w.playerHeldFeather(e, 1300)
+	k := &questKnowledge{Quest: a.Title, Phase: "prepare", Level: e.char.Level, RequiredLevel: 50, FreeBag: w.freeBagSlots(e), NeedFree: 1 + boolInt(hot == nil)}
+	switch {
+	case a.Reason != "":
+		k.Next = a.Reason
+	case e.floor == 1400 || e.floor == 100:
+		k.Phase = "walk"
+		k.Next = "从卡坦南门步行到霍特尔"
+		if hot == nil {
+			k.Next += "，缺霍特尔羽毛，补票需确认 2000 石币"
+		} else {
+			k.Next += "，已有霍特尔羽毛，无需购买"
+		}
+	case hot == nil:
+		k.Phase = "ticket"
+		k.Next = "到霍特尔商店找巫女，确认后花 2000 石币买一张霍特尔羽毛"
+	case e.floor == 1302:
+		k.Phase, k.Next = "exit", "已有霍特尔羽毛，从商店出口回村找马祖，无需购买"
+	default:
+		k.Phase, k.Next = "arrival", "到霍特尔村马祖身边（69,51）后再选水田家送信"
+	}
+	return k
 }
