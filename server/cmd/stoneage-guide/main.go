@@ -96,6 +96,11 @@ func query(args []string, getenv func(string) string, out io.Writer) error {
 		return fmt.Errorf("用法：stoneage-guide [--answer] '游戏问题'")
 	}
 	var brain world.AIActorBrain
+	if root := getenv("STONEAGE_GUIDE_DATA"); root != "" {
+		if brain.LoadMarefiaGuide(data.LoadPetTalk(filepath.Join(root, "npc"))) == 0 {
+			return fmt.Errorf("STONEAGE_GUIDE_DATA 中没有 MM 解限资料")
+		}
+	}
 	sources := []string{"本版内置攻略"}
 	for i, key := range []string{"STONEAGE_AI_RESIDENT_GUIDE", "STONEAGE_AI_RESIDENT_SCRIPT_GUIDE"} {
 		if path := getenv(key); path != "" {

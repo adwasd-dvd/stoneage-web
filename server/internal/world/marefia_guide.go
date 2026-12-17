@@ -11,12 +11,27 @@ import (
 // paths. Nearby chat and private replies use only the public rule table.
 var mmQuestion = regexp.MustCompile(`^(一代|二代)?(MM|玛[蕾雷]菲[雅亚])(一代|二代)?([0-9]{1,2})级?(看风景|解限|去哪|去哪看风景|哪里看风景)?$`)
 
-func (w *World) publicFieldGuide(text string) (residentGuideExcerpt, bool) {
+// LoadMarefiaGuide snapshots only public numeric facts before the brain
+// starts. Do not retain NPC dialogue or a pointer into a running world.
+func (b *AIActorBrain) LoadMarefiaGuide(talk map[int]string) int {
+	b.marefiaGuide = MarefiaReferences(talk)
+	return len(b.marefiaGuide)
+}
+
+func marefiaQuestion(text string) []string {
 	q := strings.TrimRight(strings.ToUpper(strings.Join(strings.Fields(text), "")), "？?。！!")
-	match := mmQuestion.FindStringSubmatch(q)
+	return mmQuestion.FindStringSubmatch(q)
+}
+
+func (w *World) publicFieldGuide(text string) (residentGuideExcerpt, bool) {
+	match := marefiaQuestion(text)
 	if match == nil || w.game == nil {
 		return publicGameGuide(text)
 	}
+	return marefiaFieldGuide(match, MarefiaReferences(w.game.PetTalk))
+}
+
+func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt, bool) {
 	if match[1] != "" && match[3] != "" && match[1] != match[3] {
 		return residentGuideExcerpt{}, false
 	}
@@ -28,7 +43,7 @@ func (w *World) publicFieldGuide(text string) (residentGuideExcerpt, bool) {
 	var floors [2][]string
 	var next int
 	retry := false
-	for _, r := range MarefiaReferences(w.game.PetTalk) {
+	for _, r := range rows {
 		if r.Level != level || gen == "一代" && r.Generation != 1 || gen == "二代" && r.Generation != 2 {
 			continue
 		}

@@ -234,6 +234,7 @@ func main() {
 			}
 		}
 		actorBrain = dialogues[0].NewActorBrain()
+		actorBrain.LoadMarefiaGuide(game.PetTalk)
 		if enableAIPlayers {
 			for i, key := range []string{"STONEAGE_AI_RESIDENT_GUIDE", "STONEAGE_AI_RESIDENT_SCRIPT_GUIDE"} {
 				path := os.Getenv(key)

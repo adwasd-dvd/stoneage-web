@@ -90,3 +90,28 @@ func TestMarefiaUnsupportedTalk(t *testing.T) {
 		}
 	}
 }
+
+func TestMarefiaBrainGuide(t *testing.T) {
+	w, _, g := setup(t)
+	brain := new(AIActorBrain)
+	if got := brain.LoadMarefiaGuide(g.PetTalk); got != 29 {
+		t.Fatalf("got %d rows", got)
+	}
+	for _, q := range []string{"一代MM15", "二代 MM 25 级去哪看风景？", "MM25", "玛蕾菲雅65级", "MM二代75解限"} {
+		note, ok := w.publicFieldGuide(q)
+		hits := brain.QueryGuide(q)
+		model := brain.residentGuideFor(actorObservation{Message: q})
+		if !ok || len(hits) != 1 || len(model) != 1 || model[0] != note || hits[0].Excerpt != note.Text || hits[0].Section != note.Title {
+			t.Errorf("%s inconsistent nearby=%+v model=%+v query=%+v", q, note, model, hits)
+		}
+	}
+	brain.guide = []residentGuideExcerpt{{Title: "玛蕾菲雅", Text: "玛蕾菲雅旧地点", legacy: true}}
+	for _, q := range []string{"一代玛蕾菲雅二代25级", "玛蕾菲雅26级"} {
+		if got := brain.QueryGuide(q); len(got) != 0 {
+			t.Errorf("ambiguous or unknown: %+v", got)
+		}
+	}
+	if brain.LoadMarefiaGuide(nil) != 0 || len(brain.QueryGuide("二代玛蕾菲雅25级")) != 0 || len(brain.QueryGuide("MM")) == 0 {
+		t.Error("missing data or general MM fallback")
+	}
+}
