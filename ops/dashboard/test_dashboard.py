@@ -652,8 +652,12 @@ class DashboardTest(unittest.TestCase):
         self.assertFalse(valid["stale"])
         self.assertIn("样本等级 1–5", valid["facts"][1])
         self.assertEqual(valid["experienceStatus"], "至少两名居民独立确认道具消耗")
+        self.assertIn("×1", valid["title"])
         for field, marker in (("step", "步号未知"), ("count", "×未知"), ("levelBand", "样本等级 未知")):
-            for bad in (None, True, "2", 1.5, 2**63, -1 if field == "levelBand" else 0):
+            invalid = (None, True, "2", 1.5, 2**63, -1 if field == "levelBand" else 0)
+            if field == "count":
+                invalid += (2, 2**63 - 1)
+            for bad in invalid:
                 with self.subTest(field=field, value=bad):
                     post["experience"]["key"] = {**key, field: bad}
                     view = dashboard.bbs_view(post, 101)

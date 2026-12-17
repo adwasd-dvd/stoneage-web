@@ -1058,13 +1058,15 @@ def bbs_experience_post(post, now):
     created = post.get("created")
     if type(created) is not int or not 0 < created <= now:
         created = 0
-    # The producer records a one-based step and quantity, and a zero-based
-    # level band. Keep historical observations without guessing prerequisites.
-    def condition(field, minimum):
+    # supplyExperienceAt records a one-based step, a zero-based level band
+    # and exactly one item in v1. Keep historical observations for invalid keys.
+    def condition(field, minimum, maximum=(1 << 63) - 1):
         value = key.get(field)
-        return value if type(value) is int and minimum <= value < 1 << 63 else None
+        return value if type(value) is int and minimum <= value <= maximum else None
 
-    step, count, band = condition("step", 1), condition("count", 1), condition("levelBand", 0)
+    step = condition("step", 1)
+    count = condition("count", 1, 1)
+    band = condition("levelBand", 0)
     # Never stringify nested fields from an anonymous post.
     def guide_text(value):
         return value if isinstance(value, str) and value.strip() else None
