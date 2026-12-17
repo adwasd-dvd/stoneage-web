@@ -59,8 +59,17 @@ func TestDragonHaro(t *testing.T) {
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
+				syncClock := func() {
+					// The long hunting helper temporarily advances its own clock.
+					for _, at := range []time.Time{e.lastStep, e.battleScreenUntil} {
+						if now.Before(at) {
+							now = at
+						}
+					}
+				}
 				start := func(cmd proto.AssistTaskControl) bool {
-					now = now.Add(4 * time.Minute)
+					syncClock()
+					now = now.Add(time.Second)
 					if ai {
 						w.chooseResidentIntent(e)
 						b := residentSelectedBid(e.aiActor.resident.intent)
@@ -96,7 +105,11 @@ func TestDragonHaro(t *testing.T) {
 				if !start(proto.AssistTaskControl{ID: dragonReturnID, ConfirmItems: []int{dragonJajaFeather}}) {
 					return
 				}
-				runGemTest(t, w, e, 0)
+				now = now.Add(time.Second)
+				w.advanceAssistTask(e, e.assistTask)
+				if ai {
+					w.stepResidentSharedAssist(e)
+				}
 				if t.Failed() || e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, dragonJajaFeather) {
 					t.Error("landing")
 					return
@@ -139,7 +152,29 @@ func TestDragonHaro(t *testing.T) {
 						return
 					}
 				}
-				if !start(cmd) {
+				if ai {
+					// No simulated wait or manual choice after landing.
+					probe, actor, resident := *e, *e.aiActor, *e.aiActor.resident
+					probe.aiActor, actor.resident = &actor, &resident
+					resident.haroDepartureUntil = time.Time{}
+					if _, v := w.residentHaro(&probe); v != 0 {
+						t.Error("unrelated flight")
+					}
+					for range 10 {
+						now = now.Add(800 * time.Millisecond)
+						e.stepTokens = 2
+						w.maintainAIActorMount(e)
+						w.improveResidentBattlePet(e)
+						w.stepAIResident(e)
+						if e.assistTask != nil {
+							break
+						}
+					}
+					if e.assistTask == nil || e.assistTask.start.ID != haroID || residentSelectedBid(e.aiActor.resident.intent).Quest != haroID {
+						t.Errorf("after landing %d %d,%d goal=%s choice=%s", e.floor, e.x, e.y, e.aiActor.goal, residentSelectedBid(e.aiActor.resident.intent).Quest)
+						return
+					}
+				} else if !start(cmd) {
 					return
 				}
 				runGemTest(t, w, e, 200)
@@ -154,13 +189,7 @@ func TestDragonHaro(t *testing.T) {
 					return
 				}
 				if !ai {
-					// runGemTest advances a temporary clock. Continue beyond the last
-					// movement and battle before saving on the actual road.
-					for _, at := range []time.Time{e.lastStep, e.battleScreenUntil} {
-						if now.Before(at) {
-							now = at
-						}
-					}
+					syncClock()
 					for range 1000 {
 						if e.assistTask == nil || e.y < 270 {
 							break

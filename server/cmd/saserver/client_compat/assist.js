@@ -2181,6 +2181,7 @@ export class FieldAssist {
   selectCatalogScript(id) {
     if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
     if (id !== this.catalogID) this.cancelTargetCheck();
+    this.offerHaro = false;
     this.catalogID = id;
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
@@ -2331,6 +2332,13 @@ export class FieldAssist {
     } else if (this.catalogID === "") {
       element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
     } else {
+      // The return itself disappears from the catalog after landing.
+      if (this.offerHaro && this.catalog.some(row => row.id === "quest:haro-herb" && row.native && !row.reason)) {
+        const next = element("button", "查看塔姆塔姆的草药（从加加步行前往）", this.catalogDetails, { type: "button" });
+        next.onclick = () => {
+          if (this.offerHaro && this.catalogID === null) this.selectCatalogScript("quest:haro-herb");
+        };
+      }
       const step = this.catalog.find(row => row.id === this.sotReturnID);
       if (step) {
         element("div", "返程票报价已撤下，请核对背包和本站进度。", this.catalogDetails);
@@ -2447,6 +2455,7 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
