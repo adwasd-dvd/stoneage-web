@@ -98,6 +98,7 @@ type aiResident struct {
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
 	gemRestock                                   *residentGemRestock
+	marjuRoad                                    *assistRoutePoint
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
@@ -1005,6 +1006,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		if bid.Quest == karutaDepartureID {
 			return w.stepKarutaDeparture(e)
+		}
+		if bid.Quest == marjuApproachID {
+			return w.stepMarjuDeparture(e)
 		}
 		if bid.Quest == mengDeparture {
 			return w.stepMengDeparture(e)

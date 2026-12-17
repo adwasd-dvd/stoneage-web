@@ -56,39 +56,9 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 	probe := *e
 	probe.inv = &bag
 	probe.floor, probe.x, probe.y = 2000, 65, 58
-	need, target, missing := 0, 0, 0
-	pool := parsePool(e.char.Pool)
-	for _, t := range []struct {
-		id, floor int
-		arg       string
-	}{{13062, 2000, "0 2000 65 58"}, {13072, 1300, "0 1300 27 23"}, {13070, 1400, "0 1400 74 104"}} {
-		d := w.game.Items[t.id]
-		if !playerFeatherFits(e, d, t.floor) || strings.Join(strings.Fields(d.Argument), " ") != t.arg {
-			return none
-		}
-		// drawItem takes the first matching row in full. Quote one row
-		// at a time, including a second Marina ticket if stored separately.
-		have := w.countItem(e, t.id)
-		want := 1 + boolInt(eden && t.id == 13062)
-		for _, it := range pool {
-			if have >= want {
-				break
-			}
-			if it == nil || it.ID != t.id {
-				continue
-			}
-			if it.count() != 1 || w.addItem(&bag, it) < 0 {
-				break
-			}
-			have++
-			if need == 0 {
-				need, target = t.id, have
-			}
-			missing++
-		}
-		if have == 0 {
-			return none
-		}
+	need, target, missing, ok := w.previewNorthTickets(e, &bag, eden, []northTicket{{13062, 2000, "0 2000 65 58"}, {13072, 1300, "0 1300 27 23"}, {13070, 1400, "0 1400 74 104"}})
+	if !ok {
+		return none
 	}
 	if eden {
 		// The flight spends one Marina ticket. The native plan prices its
@@ -167,4 +137,44 @@ func (w *World) stepMengDeparture(e *entity) bool {
 		r.intent.Until, r.nextIntent = w.now(), w.now()
 	}
 	return true
+}
+
+type northTicket struct {
+	id, floor int
+	arg       string
+}
+
+// Simulate distinct ticket withdrawals against a private copy of the bag.
+func (w *World) previewNorthTickets(e *entity, bag *inventory, eden bool, tickets []northTicket) (need, target, missing int, ok bool) {
+	pool := parsePool(e.char.Pool)
+	for _, t := range tickets {
+		d := w.game.Items[t.id]
+		if !playerFeatherFits(e, d, t.floor) || strings.Join(strings.Fields(d.Argument), " ") != t.arg {
+			return 0, 0, 0, false
+		}
+		// drawItem takes the first matching row in full. Quote one row
+		// at a time, including a second Marina ticket if stored separately.
+		have := w.countItem(e, t.id)
+		want := 1 + boolInt(eden && t.id == 13062)
+		for _, it := range pool {
+			if have >= want {
+				break
+			}
+			if it == nil || it.ID != t.id {
+				continue
+			}
+			if it.count() != 1 || w.addItem(bag, it) < 0 {
+				break
+			}
+			have++
+			if need == 0 {
+				need, target = t.id, have
+			}
+			missing++
+		}
+		if have == 0 {
+			return 0, 0, 0, false
+		}
+	}
+	return need, target, missing, true
 }

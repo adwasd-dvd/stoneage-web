@@ -173,6 +173,10 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// The approach bid has served its purpose once Marju and both fares are available, even after a reload.
+	if e.floor == 1300 && r.sharedAssist == nil && residentSelectedBid(r.intent).Quest == marjuApproachID && w.hasItem(e, 13072) && w.hasItem(e, 13061) {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// A saved dragon exchange bid is obsolete as soon as the award is held.
 	if e.floor == 20807 && e.eventDone(17) && dragonChoice(residentSelectedBid(r.intent).Quest) != nil && r.sharedAssist == nil {
 		r.intent.Until, r.nextIntent = now, now
@@ -396,6 +400,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if a, v := w.residentAntelope(e); v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if trip := w.planMarjuDeparture(e, state); trip.value > bestQuest.value {
+		bestQuestID = marjuApproachID
+		bestQuest = residentChoice{"quest", "从卡坦步行到霍特尔，备好羽毛找马祖送信", trip.value}
 	}
 	if plan := w.planMengDeparture(e); plan.value > 0 {
 		if plan.value > bestQuest.value {

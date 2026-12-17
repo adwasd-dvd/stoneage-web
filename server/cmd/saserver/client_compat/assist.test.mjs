@@ -4502,3 +4502,23 @@ test("Haro stays selectable after the completed Dragon return disappears", t => 
   assert.ok(prompts.some(text => text.includes("2000")));
   assert.equal(sent.length, 0);
 });
+
+test("Marju approach only pays for a missing Hottar return ticket after consent", t => {
+  const row = { id: "quest:marju-approach", title: "卡坦步行到霍特尔 · 马祖送信备票", category: "任务", native: true, goldBudget: 2000 };
+  const main = { ...row, id: "quest:marju-mail", title: "水田家送信", goldBudget: 0 };
+  const group = taskChoices([main, row]).find(g => g.target === main.id);
+  assert.ok(group.choices.has(row.id));
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /霍特尔.*2000/);
+  allow = true;
+  assist.startNative(row);
+  assist.startNative({ ...row, goldBudget: 0 });
+  assert.deepEqual(sent.map(c => [c.confirmGold, c.goldLimit]), [[true, 2000], [false, 0]]);
+  assert.equal(prompts.length, 2);
+});

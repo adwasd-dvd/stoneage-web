@@ -523,9 +523,14 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		return
 	}
 	before := run.task.result()
-	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && run.id == antelopeID &&
-		before.State == assistTaskRunning && antelopeFirstApproach(e) {
-		run.admissionPause = true
+	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && before.State == assistTaskRunning {
+		switch run.id {
+		case antelopeID:
+			run.admissionPause = antelopeFirstApproach(e)
+		case marjuApproachID:
+			p.resident.marjuRoad = residentMarjuRoad(e)
+			run.admissionPause = true
+		}
 	}
 	if run.entity != nil {
 		if cp := w.residentSOTGateCheckpoint(run.entity); cp != nil {
