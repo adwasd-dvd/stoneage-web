@@ -1704,7 +1704,9 @@ func (w *World) activityFeatherName(e *entity, plan string, to int) string {
 			fare = 13062
 		case (plan == marjuPlan || plan == shellFlowerPlan) && to == 1000:
 			fare = 13061
-		case plan == marjuPlan && to == 1300:
+		case plan == yamPlan && to == 1400:
+			fare = 13070
+		case (plan == marjuPlan || plan == yamPlan) && to == 1300:
 			fare = 13072
 		}
 		if fare != 0 {

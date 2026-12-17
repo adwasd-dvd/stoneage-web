@@ -417,7 +417,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == yamTripID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	dragonReturn := planned == nil && command.ID == dragonReturnID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
@@ -521,6 +521,17 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.meng = m
 		task.goldRemaining = a.GoldBudget
 		task.plan = activities.Plan{ID: "meng-cave", Title: a.Title, Solo: true, EscapeWild: true}
+	} else if gems && command.ID == yamTripID {
+		a, m := w.yamTripPlan(e)
+		if m == nil {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) || command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget || a.GoldBudget > 0 && !command.ConfirmGold {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对单人羽毛和购票费用")
+		}
+		task.meng = m
+		task.goldRemaining = a.GoldBudget
+		task.plan = activities.Plan{ID: "yam-trip", Title: a.Title, Solo: true, EscapeWild: true}
 	} else if gems && command.ID == samugirStoreID {
 		a := w.samugirStoreEntry(e)
 		if a.Reason != "" {
