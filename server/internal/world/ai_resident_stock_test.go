@@ -114,3 +114,117 @@ func TestResidentStock(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentStockMixed(t *testing.T) {
+	for _, scenario := range []string{"buy difference", "gift", "reserve", "lost funds", "lost stock", "counter reserve"} {
+		t.Run(scenario, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				e, now, _ := waitCapResident(t, w, false)
+				r := e.aiActor.resident
+				w.aiActors.workLedger = residentLedgerOn
+				e.char.Level, e.char.Gold = 42, 30000
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.inv = &inventory{}
+				want := activities.ContractItem{Name: "feather:1000", Count: 2}
+				offers := w.shopOffers(e, itemShortfall(want, 0), 1, []int{fishingVillage}, 1)
+				if len(offers) == 0 {
+					t.Fatal("missing shrine maiden")
+				}
+				def := offers[0].good.def
+				e.char.Pool = poolString([]*Item{w.newItem(game.Items[def.ID])})
+				p := &activities.Script{ID: "mixed-stock", Title: "仓库与补购", Floor: fishingVillage, Contract: &activities.ScriptContract{Requires: activities.ContractRequires{Items: []activities.ContractItem{want}, FreeBag: 2, Gold: 1000}}}
+				w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+				w.aiActors.scriptStarts = map[int][]residentScriptEntry{fishingVillage: {{program: p, anchor: activities.Point{91, 90}, trial: true}}}
+				if scenario == "reserve" {
+					e.char.Gold = 8000
+					if _, ok := w.planResidentStock(e, p); ok {
+						t.Fatal("spent departure reserve")
+					}
+					return
+				}
+				remedies, blocked := w.residentScriptPreparation(e, p)
+				if blocked != nil || len(remedies) != 1 || remedies[0].kind != remedyStock || remedies[0].gold != 7500 || !w.prepareResidentScriptRemedies(e, p, remedies) {
+					t.Fatalf("no mixed order: %+v %+v", remedies, blocked)
+				}
+				for range 200 {
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					if scenario == "lost stock" && e.floor == 2009 {
+						e.char.Pool = ""
+					}
+					if r.stockTrip.leaving && e.floor == fishingVillage {
+						if scenario == "gift" {
+							e.inv[data.EquipSlots+2] = w.newItem(def)
+						}
+						if scenario == "lost funds" {
+							e.char.Gold = 8000
+						}
+					}
+					w.stepAIResident(e)
+					if r.stockTrip == nil {
+						break
+					}
+				}
+				if r.stockTrip != nil {
+					t.Fatal("trip stalled")
+				}
+				switch scenario {
+				case "lost funds", "lost stock":
+					if r.sharedAssist != nil || r.afterSupply != nil || r.stockRetry.IsZero() {
+						t.Fatal("stale order authorized")
+					}
+					return
+				case "counter reserve":
+					e.char.Gold = 8000
+					runResidentSupply(t, w, e)
+					if e.char.Gold != 8000 || w.contractItemCount(e, want) != 1 || r.afterSupply != nil {
+						t.Fatal("spent reserved gold at counter")
+					}
+					return
+				case "gift":
+					if r.sharedAssist != nil || e.char.Gold != 30000 {
+						t.Fatal("bought a duplicate")
+					}
+				default:
+					runResidentSupply(t, w, e)
+					if e.char.Gold != 22500 {
+						t.Fatalf("expected one purchase, gold=%d", e.char.Gold)
+					}
+				}
+				if w.contractItemCount(e, want) != 2 || e.char.Pool != "" || r.afterSupply == nil || r.afterSupply.program != p {
+					t.Fatalf("no handoff count=%d goal=%s", w.contractItemCount(e, want), e.aiActor.goal)
+				}
+			})
+		})
+	}
+}
+
+func TestResidentStockExperienceKeepsDepartureSpace(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		lesson := publishLedgerFlight(t, w, e, now, p)
+		line, ok := w.experienceScriptOrder(lesson.spec)
+		if !ok || !w.warpForAny(e, lesson.spec.Floor, line.shop.x, line.shop.y+1, false) {
+			t.Fatal("counter unavailable")
+		}
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots-3; i++ {
+			e.inv[i] = &Item{ID: 1500}
+		}
+		gold := e.char.Gold
+		line.stockProgram = p
+		if !w.startResidentExperienceSupply(e, p, &playerAssistSupply{lines: []supplyLine{line}}, "补购羽毛") {
+			t.Fatal("experience order not selected")
+		}
+		if e.aiActor.resident.sharedAssist.task.care.supply.lines[0].stockProgram != p {
+			t.Fatal("lost departure guard")
+		}
+		e.inv[data.ItemSlots-3] = &Item{ID: 1500}
+		runResidentSupply(t, w, e)
+		if e.char.Gold != gold || w.freeBagSlots(e) != 2 || lesson.failures != 0 {
+			t.Fatal("checkout consumed departure room or penalized an untried lesson")
+		}
+	})
+}
