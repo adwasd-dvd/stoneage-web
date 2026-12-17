@@ -62,10 +62,11 @@ console.log(JSON.stringify([
   scriptHelpCards([
     route({interpreter_retries:3, interpreter_item_handbacks:1}),
     route({interpreter_checks:2}),
-    route({shared_checks:5}),
-    route({interpreter_checks:null, interpreter_retries:9}),
-    route({interpreter_item_handbacks:-1}),
-    route({interpreter_checks:1}, {}),
+    route({shared_checks:5, shared_waits:2}),
+    route({shared_gate_pauses:1, shared_unclassified:3}),
+    route({interpreter_checks:null, interpreter_retries:9, shared_checks:null, shared_waits:10}),
+    route({interpreter_item_handbacks:-1, shared_gate_pauses:-1}),
+    route({interpreter_checks:1, shared_checks:1}, {}),
   ]),
   scriptHelpCards([entry(idle, 1, 2), entry(idle, 2), line(idle, idle, wait(1))]),
   scriptHelpCards([entry(done, 1, 2), entry(done, 1), entry(done, 1, 0),
@@ -127,7 +128,10 @@ console.log(JSON.stringify([
 """
         (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
-        self.assertIn("解释器求助前（2/6 线）自动重试 3 次，缺物交回 1 次，检查求助条件 2 次", routed)
+        self.assertIn("解释器求助前（2/7 线）自动重试 3 次，缺物交回 1 次，检查求助条件 2 次", routed)
+        self.assertIn("共享辅助求助前（2/7 线）等开门 1 次，暂停等待 2 次，未分类交回 3 次，检查求助条件 5 次", routed)
+        self.assertIn("同一暂停可先等待再检查", routed)
+        self.assertNotIn("共享辅助求助前", viewer + other + waiting)
         self.assertIn("已报线路未发起", routed)
         self.assertNotIn("引擎执行", routed)
         self.assertNotIn("解释器求助前", viewer + other)

@@ -280,16 +280,26 @@ function scriptHelpCards(lines) {
     const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
     const parts = [];
     const coverage = rows => "（" + rows.length + "/" + lines.length + " 线）";
-    // retryResidentScript counts these branches before asking for help.
-    // All three arrived together and omit zero, independently of shared routing.
-    const fields = ["interpreter_retries", "interpreter_item_handbacks", "interpreter_checks"];
-    const routes = reports.map(h => h.routing)
-      .filter(r => fields.some(k => r?.[k] !== undefined))
-      .map(r => ({interpreter_retries: 0, interpreter_item_handbacks: 0, interpreter_checks: 0, ...r}))
-      .filter(r => fields.every(k => count(r[k])));
-    const routing = routes.length ? "解释器求助前" + coverage(routes) + "自动重试 " +
+    // Each group shipped together and omits zero counters. A field from
+    // another group alone does not establish coverage.
+    function routingGroup(fields) {
+      const defaults = Object.fromEntries(fields.map(k => [k, 0]));
+      return reports.map(h => h.routing)
+        .filter(r => fields.some(k => r?.[k] !== undefined))
+        .map(r => ({...defaults, ...r}))
+        .filter(r => fields.every(k => count(r[k])));
+    }
+    const routes = routingGroup(["interpreter_retries", "interpreter_item_handbacks", "interpreter_checks"]);
+    const shared = routingGroup(["shared_gate_pauses", "shared_waits", "shared_unclassified", "shared_checks"]);
+    let routing = "";
+    if (routes.length) routing += "解释器求助前" + coverage(routes) + "自动重试 " +
       sum(routes, "interpreter_retries") + " 次，缺物交回 " + sum(routes, "interpreter_item_handbacks") +
-      " 次，检查求助条件 " + sum(routes, "interpreter_checks") + " 次。以上不计为模型调用。" : "";
+      " 次，检查求助条件 " + sum(routes, "interpreter_checks") + " 次。";
+    if (shared.length) routing += "共享辅助求助前" + coverage(shared) + "等开门 " +
+      sum(shared, "shared_gate_pauses") + " 次，暂停等待 " + sum(shared, "shared_waits") +
+      " 次，未分类交回 " + sum(shared, "shared_unclassified") + " 次，检查求助条件 " +
+      sum(shared, "shared_checks") + " 次。同一暂停可先等待再检查。";
+    if (routing) routing += "以上不计为模型调用。";
     // Routing omits individual zero counters. A reported wait establishes
     // support for this pair, but unrelated routing fields do not.
     const waits = reports.filter(({routing: r, resident}) =>
