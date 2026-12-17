@@ -64,6 +64,13 @@ func TestResidentMarefiaAirport(t *testing.T) {
 				r := p.resident
 				if start == 6000 {
 					checkAirportBoarding(t, w, e, plane, m)
+					other := *m
+					other.Level, other.LimitLevel = 30, 30
+					e.pets.Pets[1] = &other
+					if pet, leg := w.residentMarefiaLeg(e); pet != m || leg != mmAirportFare {
+						t.Error("unrelated capped MM blocked airport", leg)
+					}
+					e.pets.Pets[1] = nil
 				}
 				if start == 2006 {
 					i := w.airportFeatherSlot(e)
@@ -71,9 +78,9 @@ func TestResidentMarefiaAirport(t *testing.T) {
 						t.Error("missing feather")
 						return
 					}
-					b := residentBid{Goal: "pet", trainee: m, airportLeg: mmAirportFeather, practiceFeather: e.inv[i]}
+					b := residentBid{Goal: "pet", trainee: m, marefiaLeg: mmAirportFeather, practiceFeather: e.inv[i]}
 					e.inv[i] = w.newItem(g.Items[13065])
-					if w.takeResidentAirportLeg(e, b) || e.floor != start {
+					if w.takeResidentMarefiaLeg(e, b) || e.floor != start {
 						t.Error("swapped ticket")
 					}
 				}
@@ -82,7 +89,7 @@ func TestResidentMarefiaAirport(t *testing.T) {
 					now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					if last != e.floor {
-						_, leg := w.residentAirportLeg(e)
+						_, leg := w.residentMarefiaLeg(e)
 						t.Log(start, i, e.floor, e.x, e.y, e.char.Gold, leg, p.goal, r.intent.Goal, r.intent.Reason, e.party != nil)
 						last = e.floor
 					}
@@ -126,12 +133,12 @@ func TestResidentMarefiaAirport(t *testing.T) {
 				last.EnableAIResidentExpeditions()
 				// Project a return to the station after the native logout fallback.
 				last.placeOnFloor(e, 6000, 40, 79, 0)
-				if _, leg := last.residentAirportLeg(e); leg != "" {
+				if _, leg := last.residentMarefiaLeg(e); leg != "" {
 					t.Error("fare repeated after reload", leg)
 				}
 				until := p.resident.nativeRouteFees[mmAirportFare]
 				last.now = func() time.Time { return until.Add(time.Second) }
-				if _, leg := last.residentAirportLeg(e); leg != mmAirportFare {
+				if _, leg := last.residentMarefiaLeg(e); leg != mmAirportFare {
 					t.Error("no retry after hold", leg)
 				}
 				return
@@ -146,11 +153,11 @@ func TestResidentMarefiaAirport(t *testing.T) {
 func checkAirportBoarding(t *testing.T, w *World, e *entity, plane *entity, m *Pet) {
 	t.Helper()
 	r := e.aiActor.resident
-	bid := residentBid{Goal: "pet", trainee: m, airportLeg: mmAirportFare}
+	bid := residentBid{Goal: "pet", trainee: m, marefiaLeg: mmAirportFare}
 	reject := func(label string) {
 		t.Helper()
 		gold := e.char.Gold
-		if w.takeResidentAirportLeg(e, bid) || e.char.Gold != gold || e.party != nil || !r.nativeRouteFees[mmAirportFare].IsZero() {
+		if w.takeResidentMarefiaLeg(e, bid) || e.char.Gold != gold || e.party != nil || !r.nativeRouteFees[mmAirportFare].IsZero() {
 			t.Error("unsafe boarding", label)
 		}
 	}
@@ -177,7 +184,7 @@ func checkAirportBoarding(t *testing.T, w *World, e *entity, plane *entity, m *P
 	r.downGuard.noteFloorDown(5540, w.now())
 	reject("recent loss")
 	delete(r.downGuard.floorDowns, 5540)
-	if _, leg := w.residentAirportLeg(e); leg != mmAirportFare {
+	if _, leg := w.residentMarefiaLeg(e); leg != mmAirportFare {
 		t.Error("missing live fare", leg)
 	}
 	plane.bus.stone++
@@ -194,4 +201,63 @@ func checkAirportBoarding(t *testing.T, w *World, e *entity, plane *entity, m *P
 	} else {
 		t.Error("missing denied item")
 	}
+}
+
+func TestResidentMarefiaKaluDeparture(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5540, 226, 430)
+		prepareSharedAssistResident(w, e)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.setEventDone(70)
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(g.Items[19624]))
+		e.pets = parsePets("")
+		v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+		v.HP, v.VariableAI = w.petMaxHP(v), 10000
+		e.pets.Pets[2], e.pets.Battle = v, 2
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.bindMarefiaOwner(e.char.ID)
+		m.Level, m.LimitLevel, m.VariableAI = 30, 30, 10000
+		m.HP = w.petMaxHP(m)
+		e.pets.Pets[0] = m
+		check := func(want string) {
+			t.Helper()
+			if _, leg := w.residentMarefiaLeg(e); leg != want {
+				t.Error("leg", leg, want)
+			}
+		}
+		check("")
+		j := w.addItem(e.inv, w.newItem(g.Items[13063]))
+		check(mmKaluViaJaja)
+		i := w.addItem(e.inv, w.newItem(g.Items[13064]))
+		check(mmKaluDirect)
+		if i < 0 || j < 0 {
+			t.Error("tickets")
+			return
+		}
+		b := residentBid{Goal: "pet", trainee: m, marefiaLeg: mmKaluDirect, practiceFeather: e.inv[i]}
+		e.inv[i] = w.newItem(g.Items[13064])
+		if w.takeResidentMarefiaLeg(e, b) || e.floor != 5540 || e.inv[i] == nil || e.inv[j] == nil {
+			t.Error("spent stale ticket")
+		}
+		m.TempNo = transPetRebl2
+		e.setEventDone(180)
+		other := *m
+		other.TempNo = transPetRebel
+		e.pets.Pets[1] = &other
+		check("")
+		e.pets.Pets[0], e.pets.Pets[1] = &other, m
+		check("")
+		e.pets.Pets[0], e.pets.Pets[1] = m, nil
+		check("")
+		m.TempNo = transPetRebel
+		m.LimitLevel = 35
+		check("")
+		m.LimitLevel = 30
+		e.char.HP = 1
+		check("")
+	})
 }

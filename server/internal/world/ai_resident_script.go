@@ -275,7 +275,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	}
 	for _, p := range programs {
 		// Residents reach this spot through their own risk-scored practice bid.
-		if p.ID == mmKelPractice {
+		if mmPracticeWalk(p.ID) {
 			continue
 		}
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {

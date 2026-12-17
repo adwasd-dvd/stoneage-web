@@ -34,6 +34,9 @@ func TestMarefiaReferences(t *testing.T) {
 				r := rows[0]
 				rows = rows[1:]
 				dest, next := w.marefiaScenery(template, level, floor)
+				if strings.Contains(r.Action, poruPracticeAdvice+kaluAdvice) != (gen == 0 && level == 25) {
+					t.Errorf("wrong island advice %+v", r)
+				}
 				if dest != floor || r.Generation != gen+1 || r.Floor != floor || r.Level != level || r.NextLimit != min(level+5, 79) || r.NextLimit != next || (r.FreeBag == 3) != (level == 65) || r.Action == "" {
 					t.Fatalf("unexpected %d %d %d %+v", gen+1, level, floor, r)
 				}
@@ -97,12 +100,15 @@ func TestMarefiaBrainGuide(t *testing.T) {
 	if got := brain.LoadMarefiaGuide(g.PetTalk); got != 29 {
 		t.Fatalf("got %d rows", got)
 	}
-	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "二代 MM 25 级去哪看风景？", "MM25", "玛蕾菲雅65级", "MM二代75解限"} {
+	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "玛蕾菲雅65级", "MM二代75解限"} {
 		note, ok := w.publicFieldGuide(q)
 		hits := brain.QueryGuide(q)
 		model := brain.residentGuideFor(actorObservation{Message: q})
 		if strings.Contains(note.Text, "13061") != (q == "一代MM15") {
 			t.Errorf("%s wrong practice %+v", q, note)
+		}
+		if strings.Contains(note.Text, poruPracticeAdvice+kaluAdvice) != (q == "一代MM25" || q == "MM25") {
+			t.Errorf("wrong island advice %s %+v", q, note)
 		}
 		if strings.Contains(note.Text, "10103") != (q == "一代MM20") {
 			t.Errorf("wrong tunnel %s %+v", q, note)

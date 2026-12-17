@@ -6,6 +6,10 @@ import (
 	"sa/server/internal/activities"
 )
 
+const mmPoruPractice = "mm-journey-poru-practice"
+
+func mmPracticeWalk(id string) bool { return id == mmKelPractice || id == mmPoruPractice }
+
 const mmKelPractice = "mm-journey-kel-practice"
 
 func (w *World) withMarefiaJourney(programs []*activities.Script) []*activities.Script {
@@ -13,6 +17,11 @@ func (w *World) withMarefiaJourney(programs []*activities.Script) []*activities.
 	w.classicWalkBuilder(&programs, "MM · ", "柯尔克解限后从村内进入坑道第三层，抵达练宠点停止")(mmKelPractice, "20–24 级 · 柯尔克到坑道练宠点", 1200, []classicWalkPoint{
 		{48, 37, 0}, {kelPracticeExit.x, kelPracticeExit.y, kelPracticeExit.exitFloor}, {kelPracticeAnchor.x, kelPracticeAnchor.y, 0},
 	})
+	if len(programs) > n {
+		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+	}
+	n = len(programs)
+	w.classicWalkBuilder(&programs, "MM · ", "一代米兰达解限后走到波拉岛练宠点")(mmPoruPractice, "25–29 级 · 米兰达机场到波拉岛练宠点", 5542, []classicWalkPoint{{31, 22, 0}, {poruPracticeExit.x, poruPracticeExit.y, poruPracticeExit.exitFloor}, {poruPracticeAnchor.x, poruPracticeAnchor.y, 0}})
 	if len(programs) > n {
 		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
 	}
@@ -68,6 +77,11 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	}
 	if m.Level < m.LimitLevel {
 		switch {
+		case poruPracticeStage(e, m):
+			if e.floor == 5542 && w.importedAssistRoutes[mmPoruPractice].script != nil {
+				return mmPoruPractice, progress + poruPracticeAdvice
+			}
+			return "", progress + poruPracticeAdvice
 		case kelPracticeStage(e, m):
 			if e.floor == 1200 && w.importedAssistRoutes[mmKelPractice].script != nil {
 				return mmKelPractice, progress + kelPracticeAdvice
@@ -114,6 +128,21 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		id, hint := flightHint(e)
 		return id, progress + hint
 	}
+	if m.Level == 30 && m.TempNo == transPetRebel && floor == 4000 && e.floor != 3000 && e.floor != 200 {
+		below := max(35, e.assist.healHP)
+		hp, _ := w.maxHPMP(e)
+		if e.char.HP >= 0 && e.char.HP*100 < hp*below {
+			return "", progress + fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用单人羽毛前往卡鲁它那。", e.assistResumePercent(below))
+		}
+		leg, _ := w.kaluFeather(e)
+		switch leg {
+		case mmKaluDirect:
+			return "", progress + "可手动使用卡鲁它那单人羽毛（13064），落地后继续。"
+		case mmKaluViaJaja:
+			return "", progress + "可手动使用加加村单人羽毛（13063），落地后继续。"
+		}
+		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
+	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
 	for _, p := range w.assistPrograms {
 		if sceneryLevel(p.ID) != m.Level {
@@ -121,9 +150,14 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		}
 		route := w.importedAssistRoutes[p.ID].script
 		// A shared map alone does not establish that a route is reachable.
-		resumeAirport := p.ID == "s2-2716f66b1dc2" && e.floor == 5540 && route != nil && route.IncludesFloor(e.floor)
-		if p.Floor != e.floor && !resumeAirport {
+		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200) && route != nil && route.IncludesFloor(e.floor)
+		if p.Floor != e.floor && !resume {
 			continue
+		}
+		if resume {
+			if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[p.ID], -1); !ok {
+				continue
+			}
 		}
 		k := w.sceneryKnowledge(e, p.ID)
 		if k == nil {

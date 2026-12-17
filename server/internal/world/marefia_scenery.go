@@ -107,6 +107,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			if template == transPetRebel && l == 20 && f == 1200 && n == 25 {
 				row.Action += kelPracticeAdvice
 			}
+			if template == transPetRebel && l == 25 && f == 5542 && n == 30 {
+				row.Action += poruPracticeAdvice + kaluAdvice
+			}
 			if l == 65 {
 				row.FreeBag = 3
 			}
@@ -161,7 +164,7 @@ func sceneryLevel(id string) int {
 		return 50
 	case "s2-4345f718b24f":
 		return 55
-	case "s2-32c89d275b5a":
+	case mmKaluWalk:
 		return 30
 	case "s2-fd2538a07c3b":
 		return 60
@@ -278,9 +281,12 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	// Prefer a usable pet on this route (above), then one blocked only
 	// by crowding, then an alternate destination. Never let bag order
 	// turn a different pet's completed step into advice to repeat it.
-	var crowded, unavailable, raised, katanReturn, kelPractice bool
+	var crowded, unavailable, raised, katanReturn, kelPractice, poruPractice bool
 	var alternate int
 	for slot, p := range e.pets.Pets {
+		if level == 25 && d.floor == 5542 && poruPracticeStage(e, p) {
+			poruPractice = true
+		}
 		if level == 20 && d.floor == 1200 && kelPracticeStage(e, p) {
 			kelPractice = true
 		}
@@ -337,6 +343,8 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		}
 	case unavailable:
 		k.Phase, k.Next = "unavailable", "达到当前上限的 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
+	case poruPractice:
+		k.Phase, k.Next = "raised", poruPracticeAdvice+kaluAdvice
 	case kelPractice:
 		k.Phase, k.Next = "raised", "本人一代 MM 已解限至 25 级。"+kelPracticeAdvice
 	case katanReturn:

@@ -1355,8 +1355,8 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 	case "pet":
 		if bid.trainee != nil {
-			if bid.airportLeg != "" {
-				return bid.Script == "" && w.takeResidentAirportLeg(e, bid)
+			if bid.marefiaLeg != "" {
+				return bid.Script == "" && w.takeResidentMarefiaLeg(e, bid)
 			}
 			if e.floor == 1400 {
 				return bid.Script == "" && w.flyToPractice(e, bid)

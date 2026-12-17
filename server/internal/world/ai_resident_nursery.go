@@ -405,7 +405,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 	starter, investment := -1, -1
 	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
-		active := pet != nil && pet == e.aiActor.resident.practicePet && (e.floor == fishingOutskirts || e.floor == 10103 && pet.LimitLevel == 25)
+		active := pet != nil && pet == e.aiActor.resident.practicePet && (e.floor == fishingOutskirts || e.floor == 10103 && pet.LimitLevel == 25 || e.floor == 5540 && poruPracticeStage(e, pet))
 		// Start with a healthy baby. Keep an ongoing supervised session
 		// through ordinary chip damage, with recovery between fights.
 		minHP := 75
@@ -456,6 +456,9 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
+	if m.LimitLevel == 30 {
+		return "带玛蕾菲雅练到 30 级，准备去卡鲁它那看风景"
+	}
 	if m.LimitLevel == 25 {
 		return "带玛蕾菲雅练到 25 级，准备去米兰达机场看风景"
 	}
@@ -479,6 +482,10 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 	switch pet.LimitLevel {
 	case 10:
 		if pet.Level < 1 {
+			return false
+		}
+	case 30:
+		if !poruPracticeStage(e, pet) {
 			return false
 		}
 	case 25:
@@ -679,8 +686,8 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
-	kel := e.floor == 1200 || e.floor == 10103
-	if (!kel && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
+	field := e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
+	if (!field && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
 		!w.Rules.ShareExp || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
@@ -709,9 +716,9 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
 		return -1
 	}
-	if kel {
+	if field {
 		pet := e.pets.Pets[slot]
-		if pet.LimitLevel != 25 || !w.residentMarefiaTrainee(e, pet) || !w.kelPracticeReady(e, slot) {
+		if !(kelPracticeStage(e, pet) || poruPracticeStage(e, pet)) || !w.residentMarefiaTrainee(e, pet) || !w.fieldPracticeReady(e, slot) {
 			return -1
 		}
 		return slot
@@ -778,6 +785,19 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	e.aiActor.goal = label
 	markResidentActivity(e, activityPetPractice)
 	circuit, side := w.practiceCircuit(e, pet), r.doorOffset
+	if trainee != nil && pet.LimitLevel == 30 {
+		if e.floor == 5542 {
+			w.walkAIResident(e, poruPracticeExit)
+			return true
+		}
+		if a := w.game.Battle.AreaAt(e.floor, e.x, e.y); a == nil || a.Index != poruPracticeArea {
+			w.walkAIResident(e, poruPracticeAnchor)
+			return true
+		}
+		w.beginResidentPractice(e, slot)
+		w.walkResidentPracticeArea(e, poruPracticeAnchor, poruPracticeArea)
+		return true
+	}
 	if trainee != nil && pet.LimitLevel == 25 {
 		if e.floor == 1200 {
 			w.walkAIResident(e, kelPracticeExit)
