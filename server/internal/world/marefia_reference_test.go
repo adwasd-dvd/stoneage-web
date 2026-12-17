@@ -1,0 +1,92 @@
+package world
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/proto"
+)
+
+func TestMarefiaReferences(t *testing.T) {
+	w, _, g := setup(t)
+	rows := MarefiaReferences(g.PetTalk)
+	if len(rows) != 29 {
+		t.Fatal("expected 14+15 increases", len(rows))
+	}
+	common := map[int]int{20: 1200, 30: 4000, 35: 20301, 40: 3300, 45: 21201, 50: 20105, 55: 6000, 60: 31901, 65: 30703, 70: 31201, 75: 40}
+	for gen, template := range []int{718, 401} {
+		for level := 10; level <= 75; level += 5 {
+			floors := []int{common[level]}
+			switch level {
+			case 10:
+				floors = []int{1000 + gen*2000}
+			case 15:
+				floors = []int{1400 + gen*2000}
+			case 25:
+				if gen == 0 {
+					floors = []int{5542}
+				} else {
+					floors = []int{5577, 5578}
+				}
+			}
+			for _, floor := range floors {
+				r := rows[0]
+				rows = rows[1:]
+				dest, next := w.marefiaScenery(template, level, floor)
+				if dest != floor || r.Generation != gen+1 || r.Floor != floor || r.Level != level || r.NextLimit != min(level+5, 79) || r.NextLimit != next || (r.FreeBag == 3) != (level == 65) || r.Action == "" {
+					t.Fatalf("unexpected %d %d %d %+v", gen+1, level, floor, r)
+				}
+			}
+		}
+	}
+}
+
+func TestMarefiaGuideNearby(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "mm-guide", 1000, 47, 82)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		e := w.players[int(c.ID)]
+		w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
+		note, ok := w.publicFieldGuide("MM15级看风景")
+		if !ok || !strings.Contains(note.Text, "1400") || !strings.Contains(note.Text, "3400") {
+			t.Error(note)
+		}
+		if note, ok := w.publicFieldGuide("一代MM65"); !ok || !strings.Contains(note.Text, "三个道具空位") {
+			t.Error(note)
+		}
+	})
+	client.take()
+	w.Chat(int(c.ID), "near", "二代玛蕾菲雅25级去哪看风景？", 0, 3)
+	for _, event := range client.take() {
+		if msg, ok := event.(*proto.ChatMsg); ok && msg.Channel == "near" && msg.FromID != int(c.ID) && strings.Contains(msg.Text, "5577 或 5578") && strings.Contains(msg.Text, "再对话") && !strings.Contains(msg.Text, "5542") {
+			return
+		}
+	}
+	t.Fatal("missing generation-specific reply")
+}
+
+func TestMarefiaUnsupportedTalk(t *testing.T) {
+	const rule = "EVENTRUN27:|FREE:LV>0|PET:LV=15|FLOOR:1400|LimitLevel:20"
+	for _, bad := range []string{
+		strings.Replace(rule, "FREE:LV>0|", "", 1),
+		strings.Replace(rule, "FREE:LV>0", "FREE:LV>60", 1),
+		strings.Replace(rule, "FLOOR:1400", "FLOOR:!1400", 1),
+		rule + "|RandItem:1",
+		rule + "|AddItem:1",
+		rule + "|TalkMsg:private|DelItem:123",
+		"EVENTRUN7:|FREE:LV>0|PET:LV=65|FLOOR:30703|LimitLevel:70",
+	} {
+		if rows := MarefiaReferences(map[int]string{718: bad}); len(rows) != 0 {
+			t.Error("unsupported rule", bad)
+		}
+	}
+}
