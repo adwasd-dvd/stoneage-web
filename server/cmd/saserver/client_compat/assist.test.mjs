@@ -3507,6 +3507,32 @@ test("the zoo gardener exchange is optional and requires both ingredients", t =>
   assert.equal(panel.checkpointOffer, null);
 });
 
+test("Goaya reply offers independent destinations and counts both Jan flights", t => {
+  const trip = { id: "quest:jan-family", native: true, materialIDs: [13066, 2486, 2487, 13066, 2488],
+    materials: ["去程单人羽毛", "花", "母亲的发饰", "返程单人羽毛", "信"] };
+  const ranch = { id: "quest:ranch-blue", native: true };
+  const links = relatedScriptChoices("quest:goaya-mail", [trip, ranch]);
+  assert.deepEqual(links.map(link => link.target), [trip.id, ranch.id]);
+  assert.match(links[1].label, /自行前往/);
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = 1;
+  const prompts = withConfirm(t, () => yes-- > 0);
+  const paid = { ...trip, ticket: "奇喀喀村单人羽毛", goldBudget: 2000 };
+  assert.equal(assist.startNative(paid), null);
+  assert.match(prompts[0], /去程.*返程/);
+  assert.match(prompts[1], /去程.*2000.*返程/);
+  assert.equal(sent.length, 0);
+  yes = 2;
+  assist.startNative(paid);
+  assert.equal(sent[0].goldLimit, 2000);
+  yes = 1;
+  assist.startNative(trip);
+  assert.equal(sent[1].goldLimit, 0);
+  for (const cmd of sent) assert.deepEqual(cmd.confirmItems, trip.materialIDs);
+});
+
 test("Jan family separates battle, hand-ins and optional return fare from the password walks", t => {
   const id = "quest:jan-family";
   const rows = [id, "s2-9b69bcbb7767"].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" }));

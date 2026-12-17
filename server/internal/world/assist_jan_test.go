@@ -523,3 +523,70 @@ func TestJanFamilyTicketChange(t *testing.T) {
 		}
 	})
 }
+
+func TestJanGoayaTickets(t *testing.T) {
+	for _, kind := range []string{"two", "mixed", "lost", "blocked", "budget"} {
+		t.Run(kind, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "jan-goaya", 20401, 14, 11)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Gold = 5000
+				add := func(id int) int { return w.addItem(e.inv, w.newItem(g.Items[id])) }
+				add(13066)
+				if a, _ := w.janEntry(e); a.Reason == "" {
+					t.Error("accepted before reply")
+				}
+				e.setEventDone(8)
+				second := -1
+				switch kind {
+				case "two", "lost":
+					second = add(13066)
+				case "mixed":
+					second = add(13046)
+				}
+				a, _ := w.janEntry(e)
+				cmd := proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare}
+				if kind == "budget" {
+					cmd.GoldLimit--
+					if task, _ := w.startAssistTask(e, cmd); task != nil || !w.hasItem(e, 13066) || e.char.Gold != 5000 {
+						t.Error("underfunded flight")
+					}
+					return
+				}
+				bad := cmd
+				bad.ConfirmItems = a.MaterialIDs[1:]
+				if task, _ := w.startAssistTask(e, bad); task != nil {
+					t.Error("accepted one flight instead of two")
+					return
+				}
+				task, out := w.startAssistTask(e, cmd)
+				if task == nil || w.assistTaskCheckpoint(e, task) != nil {
+					t.Errorf("unexpected start %+v", out)
+					return
+				}
+				if kind == "lost" {
+					e.inv[second] = nil
+				}
+				if kind == "blocked" {
+					add(2704)
+				}
+				w.stepJan(e, task)
+				if kind == "lost" || kind == "blocked" {
+					if task.state == "running" || e.floor != 20401 || !w.hasItem(e, 13066) || e.char.Gold != 5000 {
+						t.Error("stale departure")
+					}
+					return
+				}
+				if e.floor != 3400 || janFeather(e) != second || e.char.Gold != 5000 || task.goldRemaining != 0 {
+					t.Error("expected one remaining feather and no purchase")
+				}
+				cp := w.assistTaskCheckpoint(e, task)
+				entry, _ := w.janEntry(e)
+				if cp == nil || !sameIntSet(cp.Assist.Command.ConfirmItems, entry.MaterialIDs) {
+					t.Error("return checkpoint includes outbound ticket")
+				}
+			})
+		})
+	}
+}

@@ -590,14 +590,19 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		if a.Reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
 		}
-		if !sameIntSet(command.ConfirmItems, a.MaterialIDs) {
+		confirmed := sameIntSet(command.ConfirmItems, a.MaterialIDs)
+		if janFromGoaya(e) {
+			// Two flights may consume the same item ID twice.
+			confirmed = slices.Equal(command.ConfirmItems, a.MaterialIDs)
+		}
+		if !confirmed {
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请核对花、发饰、返村羽毛和信件")
 		}
 		if a.GoldBudget > 0 && (!command.ConfirmTicket || !command.ConfirmGold || command.GoldLimit < a.GoldBudget) {
 			return nil, task.rejectStart(e, assistReasonBudget, "请确认购买单人羽毛的费用")
 		}
 		task.plan = activities.Plan{ID: "jan-family", Title: a.Title, Event: 21, Solo: true, EscapeWild: true}
-		task.jan = &janRun{phase: p}
+		task.jan = &janRun{phase: p, fromGoaya: janFromGoaya(e)}
 		task.goldRemaining = a.GoldBudget
 	}
 	if mail {
