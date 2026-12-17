@@ -554,3 +554,65 @@ func TestJOTRemovedSpare(t *testing.T) {
 		t.Fatal("incomplete spare check")
 	}
 }
+
+func TestJOTFinalLegSpare(t *testing.T) {
+	for _, stop := range []jotPoint{{200, 563, 378, 0}, {4000, 54, 47, 0}} {
+		t.Run(fmt.Sprint(stop.floor), func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "jot-finish", stop.floor, stop.x, stop.y)
+			w.Enter(c, &fakeClient{})
+			checked := false
+			exChar(w, int(c.ID), func(e *entity) {
+				e.char.Gold = 5000
+				w.addItem(e.inv, w.newItem(g.Items[2564]))
+				slot := w.addItem(e.inv, w.newItem(g.Items[13063]))
+				a, _ := w.jotEntry(e)
+				cmd := proto.AssistTaskControl{Action: "start", ID: jotA, ConfirmItems: a.MaterialIDs}
+				task, out := w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				cp := w.assistTaskCheckpoint(e, task)
+				if cp == nil {
+					t.Error("missing checkpoint")
+					return
+				}
+				e.inv[slot] = nil
+				if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || w.assistTaskCheckpoint(e, task) != nil {
+					t.Errorf("lost spare %+v", k)
+				}
+				w.stepJOT(e, task)
+				e.assistOffer, e.assistCheckpointStored = cp, true
+				w.resumeAssistCheckpoint(e)
+				if e.assistTask != nil || e.assistOffer != nil || !w.hasItem(e, 2564) || e.char.Gold != 5000 {
+					t.Error("stale consent")
+				}
+				a, r := w.jotEntry(e)
+				if a.Reason != "" || !r.withoutSpare || a.GoldBudget != 0 || !strings.Contains(a.Purpose, "没有备用") {
+					t.Errorf("fresh last leg %+v", a)
+				}
+				task, out = w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(out)
+					return
+				}
+				cp = w.assistTaskCheckpoint(e, task)
+				if cp == nil || cp.Assist.RouteHash != "jot:0:walk" {
+					t.Error("missing walk checkpoint")
+					return
+				}
+				w.finishPlayerAssistTask(e, "stopped", "pause")
+				e.assistOffer, e.assistCheckpointStored = cp, true
+				w.resumeAssistCheckpoint(e)
+				if e.assistTask == nil || !e.assistTask.jot.withoutSpare || e.char.Gold != 5000 {
+					t.Error("fresh walk did not resume")
+				}
+				checked = true
+			})
+			if !checked || w.Panics() != 0 {
+				t.Fatal("incomplete last leg")
+			}
+		})
+	}
+}

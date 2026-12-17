@@ -19,6 +19,7 @@ type jotRun struct {
 	branch, next, point int
 	flights             []int
 	fly, buy            bool
+	withoutSpare        bool // explicit last-leg start outside the village, no remaining flight
 }
 
 func jotProgress(e *entity) (branch, next int) {
@@ -144,6 +145,10 @@ func (w *World) jotEntry(e *entity) (proto.AssistScript, jotRun) {
 			a.Materials = append(a.Materials, fmt.Sprintf("按缺口补买单人羽毛 %d 根，每根 2000 石币，最后留一根备用", purchases))
 		}
 	}
+	r.withoutSpare = next == 13 && !r.fly && !r.buy && !have
+	if r.withoutSpare {
+		a.Purpose = "只走最后一段交石领奖。当前没有备用羽毛，沿途不会自动补票。"
+	}
 	a.Progress = w.jotProgressText(r)
 	a.Purpose += fmt.Sprintf("本段开始需 1 格宠栏和 %d 格背包。", r.slots())
 	if e.party != nil || (flights > 0 || r.buy) && (residentHasFreight(e) || w.automaticWarpBlocked(e)) {
@@ -205,10 +210,9 @@ func (w *World) jotRunGap(e *entity, t *playerAssistTask) (int, string) {
 		return 0, "分线、任务石或携带状态改变，请重新确认环岛任务"
 	}
 	if len(r.flights) == 0 && !r.buy {
-		// A fresh start here would quote a spare. Never silently skip it
-		// or reopen a completed purchase under the previous consent.
-		if next == 13 && e.floor == 3000 && preferredQuestFeather(e, 13063, 13043) < 0 {
-			return 0, "备用羽毛已移出，请重新确认补货"
+		// Never reopen a completed purchase under the previous consent.
+		if next == 13 && !r.withoutSpare && preferredQuestFeather(e, 13063, 13043) < 0 {
+			return 0, "备用羽毛已移出，请重新确认最后一段"
 		}
 		return 0, ""
 	}

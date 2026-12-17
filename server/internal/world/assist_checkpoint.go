@@ -182,11 +182,11 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		// The player authorized the sequence of stones, not just the first ID.
 		// Narrow the saved confirmation to the held stone and remaining flights.
 		entry, run := w.jotEntry(e)
-		if entry.ID != id || run.next != task.jot.next || !slices.Equal(run.flights, task.jot.flights) || entry.GoldBudget > task.goldRemaining {
+		if run.withoutSpare != task.jot.withoutSpare || entry.ID != id || run.next != task.jot.next || !slices.Equal(run.flights, task.jot.flights) || entry.GoldBudget > task.goldRemaining {
 			return nil
 		}
 		step, stepTitle = run.next+1, task.detail
-		resume.RouteHash = fmt.Sprintf("jot:%d", len(task.jot.flights))
+		resume.RouteHash = run.checkpointKey()
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
@@ -518,7 +518,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		// A legacy save can be made after walking back to a completed
 		// stop while paused. Its coordinates alone cannot authorize takeoff.
 		legacy := cp.Assist.RouteHash == ""
-		mismatch := legacy && run.fly || !legacy && cp.Assist.RouteHash != fmt.Sprintf("jot:%d", len(run.flights))
+		mismatch := legacy && (run.fly || run.withoutSpare) || !legacy && cp.Assist.RouteHash != run.checkpointKey()
 		if mismatch || cp.Program != cmd.ID || entry.ID != cp.Program || run.next < 0 || cp.Step != run.next+1 || jotPendingFlight(run.branch, run.next, cp.Floor, cp.X, cp.Y) != run.fly {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛任务石或返村进度已改变，请重新确认"})
@@ -664,4 +664,13 @@ func (w *World) restartAssistPlan(e *entity, cp *scriptCheckpoint) (*playerAssis
 		task.training.chain = plan.segments
 	}
 	return task, result
+}
+
+// Keep existing flight keys. Only a fresh, explicitly ticketless final walk
+// can resume without a spare after leaving the village.
+func (r jotRun) checkpointKey() string {
+	if r.withoutSpare {
+		return "jot:0:walk"
+	}
+	return fmt.Sprintf("jot:%d", len(r.flights))
 }
