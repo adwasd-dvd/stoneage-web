@@ -98,7 +98,10 @@ func TestStorageKnowledge(t *testing.T) {
 }
 
 func TestStorageNearby(t *testing.T) {
-	for _, question := range []string{"宠物仓库为什么取不出？", "宠物寄放", "道具寄放", "寄放和仓库有什么区别"} {
+	checkNearbyGuide(t, "宠物仓库为什么取不出？", "宠物寄放", "道具寄放", "寄放和仓库有什么区别")
+}
+func checkNearbyGuide(t *testing.T, questions ...string) {
+	for _, question := range questions {
 		t.Run(question, func(t *testing.T) {
 			w, db, _ := setup(t)
 			c := newChar(t, db, "storagechat", 1000, 47, 82)
