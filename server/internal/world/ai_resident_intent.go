@@ -419,6 +419,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	// and ore deliveries eligible for their normal scores.
 	riteFirst := bestQuestID == "adult-rite" && w.aiActors.adaptiveTraining && e.char.Level >= 60 &&
 		!e.eventDone(4) && !w.residentContinuingSOT(e) && e.floor == 1000 && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)
+	if a, v := w.residentSamugirStore(e); v > bestQuest.value {
+		bestQuestID = a.ID
+		bestQuest = residentChoice{"quest", a.Title, v}
+	}
 	if a, v := w.residentMine(e); !riteFirst && v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}

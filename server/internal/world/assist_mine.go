@@ -29,11 +29,8 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 	a := proto.AssistScript{ID: mineID, Title: "超特级矿证书", Native: true, Category: "任务", Folder: "版本任务 › 1.82",
 		Purpose: "萨村单人出发，缺权利书时购买一本。进坑挑战落石，矿工只在没有矿石时赠送一块。第二矿点集齐五块，去五层换一张采石鉴定书。",
 		Steps:   []string{fmt.Sprintf("超特级矿石（%d/5）", k), "五层鉴定家换证"}, Materials: []string{"超特级矿石 5 块"}, MaterialIDs: []int{2471}}
-	slots := max(0, 5-k)
-	if k < 5 && !w.hasItem(e, 2477) {
-		a.GoldBudget = 1000
-		slots++
-	}
+	slots, budget := w.mineRequirements(e)
+	a.GoldBudget = budget
 	switch {
 	case e.party != nil:
 		a.Reason = "请单人入坑"
@@ -55,6 +52,16 @@ func (w *World) mineEntry(e *entity) proto.AssistScript {
 		a.Reason = "请核对矿石和鉴定书资料"
 	}
 	return a
+}
+
+func (w *World) mineRequirements(e *entity) (slots, budget int) {
+	k := w.countItem(e, 2471)
+	slots = max(0, 5-k)
+	if k < 5 && !w.hasItem(e, 2477) {
+		slots++
+		budget = 1000
+	}
+	return
 }
 
 func mineEastOfRock(e *entity) bool {
@@ -82,6 +89,11 @@ func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" || w.residentDiscretionaryGold(e) < a.GoldBudget {
 		return none, 0
 	}
+	return w.residentMineReadiness(e, a)
+}
+
+func (w *World) residentMineReadiness(e *entity, a proto.AssistScript) (proto.AssistScript, float64) {
+	none := proto.AssistScript{}
 	ore := w.countItem(e, 2471)
 	// Area 239 covers the ore hunt, not the five enemies blocking entry.
 	// Check before committing to the trip, even with a permit in hand.
@@ -101,7 +113,7 @@ func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	if pet == nil || pet.HP <= 0 || w.residentDownBlocked(e, 239) || w.residentSharedTrainingDanger(e, 239) {
 		return none, 0
 	}
-	if e.floor == 100 && !w.hasItem(e, 2477) && ore == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
+	if a.ID == mineID && e.floor == 100 && !w.hasItem(e, 2477) && ore == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
 		return none, 0
 	}
 	return a, 5
