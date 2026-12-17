@@ -169,6 +169,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry.Purpose += " 可选在萨村落地时花 2000 石币补一张换花用的萨村单人羽毛。"
 			}
 			if plan.ID == shellFlowerPlan {
+				if e.floor == 2000 && w.northFlowerReady(e) && w.hasItem(e, 13061) {
+					entry.Purpose += " " + w.abuReturnHint(e)
+				}
 				if hint := w.northFlowerHint(e); hint != "" {
 					entry.Purpose += " " + hint
 				}

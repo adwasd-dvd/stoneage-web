@@ -824,6 +824,9 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		r.nextBabyHunt = w.now().Add(7 * time.Minute)
 	}
 	w.aiActors.activeScriptTrials--
+	if complete && useful && run.entryID == residentShellFlowerScript.ID {
+		w.offerNorthAbu(e)
+	}
 	// Retire only the scored leg we actually finished, so the next normal
 	// decision can exchange the stone before leaving the checker.
 	if complete && sotWalkForBid(residentSelectedBid(r.intent).Quest) == run.entryID && run.entryID != "" {

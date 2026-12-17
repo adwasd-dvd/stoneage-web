@@ -26,7 +26,7 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
-	if wellWalk(t.start.ID) {
+	if abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) {
 		return w.questKnowledgeFor(e, t.start.ID)
 	}
 	if id := t.sceneryGuide(); id != "" {

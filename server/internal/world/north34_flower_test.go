@@ -52,6 +52,23 @@ func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home i
 		w.ItemUse(id, slot, 0)
 	}
 	reload()
+	cl.take()
+	w.AssistCatalog(id)
+	catalog, ok = findLast[*proto.AssistCatalog](cl.take())
+	want = "13062，单价 2000"
+	if home == 2006 {
+		want = "无需渔村票"
+	}
+	if !ok || !slices.ContainsFunc(catalog.Scripts, func(a proto.AssistScript) bool {
+		return a.ID == playerQuestPrefix+shellFlowerPlan && strings.Contains(a.Purpose, want)
+	}) {
+		t.Fatal("missing return option", want)
+	}
+	if home != 2006 {
+		buyMarinaReturn(t, w, cl, id)
+		reload()
+		gold -= 2000
+	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + shellFlowerPlan, ConfirmItems: []int{2414}})
 	exChar(w, id, func(e *entity) {
 		if e.assistTask == nil {
@@ -69,6 +86,9 @@ func northFlowerPlayer(t *testing.T, w *World, cl *fakeClient, id, clerk, home i
 			t.Error("flower", e.floor, e.char.Gold, residentScriptItemCounts(e))
 		}
 	})
+	if !t.Failed() {
+		northAbuPlayer(t, w, cl, id, home, reload, gold)
+	}
 }
 
 func TestNorth34FlowerResident(t *testing.T) {

@@ -23,6 +23,7 @@ func TestGuideQuery(t *testing.T) {
 	lookup := func(k string) string { return paths[k] }
 	for _, tt := range []struct{ q, source, text string }{
 		{"宠物转生怎么做", "本版内置攻略", "精灵王"},
+		{"#2400", "本版内置攻略", "参考单价 100 石币"},
 		{"能不做任务再拿玛雷菲雅吗", "本版内置攻略", "24818"},
 		{"四大精灵洞窟", "本版内置攻略", "碧青"},
 		{"骑乘", "玩家资料库", "练习骑乘"},
