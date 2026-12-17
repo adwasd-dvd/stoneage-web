@@ -194,3 +194,29 @@ func TestGameTravelFordQuestions(t *testing.T) {
 		}
 	}
 }
+
+func TestGameTravelCaveCounter(t *testing.T) {
+	var b AIActorBrain
+	var w World
+	for _, q := range []string{"只差碧青、缺福尔德羽毛", "碧清洞窟，福村羽毛在哪买？", "碧青缺福尔德羽毛怎么办"} {
+		answer, ok := w.publicFieldGuide(q)
+		hits := b.QueryGuide(q)
+		if !ok || len(hits) != 1 || hits[0].Excerpt != answer.Text {
+			t.Error(q, hits)
+			continue
+		}
+		for _, want := range []string{"另备一张奇喀喀", "渔村巫女（2000，67,62）卖集体羽毛 #13045", "福尔德村内巫女（5001，25,12）卖单人羽毛 #13065"} {
+			if !strings.Contains(answer.Text, want) {
+				t.Error(q, answer.Text)
+			}
+		}
+		if strings.Contains(answer.Text, "石币") {
+			t.Error("offline quote")
+		}
+	}
+	for _, q := range []string{"碧青已完成，缺福尔德羽毛", "MM碧青缺福尔德羽毛", "碧青缺奇喀喀羽毛", "碧青缺福尔德单体羽毛"} {
+		if _, ok := travelGuide(q); ok {
+			t.Error(q)
+		}
+	}
+}
