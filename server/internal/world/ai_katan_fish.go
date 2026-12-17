@@ -259,3 +259,16 @@ func (w *World) katanRelay(e *entity) (int, residentAbuPractice) {
 	}
 	return slot, plan
 }
+
+// Both automatic selectors must leave the trainee available for field care.
+// The assist still handles health and loyalty emergencies before quality.
+func (w *World) keepKatanTrainee(e *entity) bool {
+	if e.floor != 10001 || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.goal != residentAbuPetPracticeGoal || e.pets == nil || e.pets.Battle < 0 || w.katanRelaySlot(e) != e.pets.Battle {
+		return false
+	}
+	room := e.aiActor.resident.petChoiceRoom
+	if room == nil {
+		return w.petLoyalty(e, e.pets.Pets[e.pets.Battle]) >= residentSafeBattleLoyalty
+	}
+	return !room.pvp && room.npc == nil && room.onEnd == nil && room.practiceArea != nil && room.practiceArea.Index == 72 && w.residentAbuPetPractice(e).target == 25
+}

@@ -73,6 +73,7 @@ func TestKatanFishReturn(t *testing.T) {
 				e.pets.Pool = append(e.pets.Pool, &Pet{TempNo: 224, HP: 100, Name: "邦恩吉", Level: 25, Owner: e.char.ID, FreeName: "旧伙伴"})
 				var trainee *Pet
 				if mode == "relay" {
+					w.EnableResidentPetSwap()
 					trainee = petFromFighter(enemyFighter(w, enemyOfTemp(t, g, 223), 20, 15), e.char.ID)
 					trainee.KatanCatch, trainee.GetLevel = true, 20
 					e.pets.Pets[1] = trainee
