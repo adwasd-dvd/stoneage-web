@@ -410,3 +410,74 @@ func TestResidentGateLayoverWidensToTheLowerTierAtOnce(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentWaitModelOutcome(t *testing.T) {
+	for _, mode := range []string{"progress", "lapsed", "old callback", "rejected", "no progress", "prior xp", "alternative"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			model := make(pendingDialogueModel, 1)
+			var e *entity
+			var now *time.Time
+			w.Do(func() {
+				e, now, _ = waitCapResident(t, w, false)
+				w.UseAIActorBrain(NewAIDialogue(model, 300, "", "").NewActorBrain())
+				w.stepResidentWaitCap(e)
+				*now = now.Add(residentWaitModelAfter)
+				c := &e.aiActor.resident.waitCap
+				c.stage = residentWaitAlternative
+				if mode != "alternative" {
+					c.nextAlternative = now.Add(time.Minute)
+				}
+				if mode == "prior xp" {
+					e.char.Exp += max(1, w.game.Battle.NextLevelExp(e.char.Level)/100) - 1
+				}
+				c.seen = now.Add(-time.Minute)
+				w.stepResidentWaitCap(e)
+			})
+			select {
+			case call := <-model:
+				if mode == "old callback" {
+					w.Do(func() {
+						c := &e.aiActor.resident.waitCap
+						w.endResidentWait(e, c, *now, "等待原因改变")
+						w.observeResidentWait(e, *now)
+					})
+				}
+				if mode == "rejected" {
+					call.reply <- `{"goal":"","diagnosis":"没有建议"}`
+				} else {
+					call.reply <- `{"goal":"explore","diagnosis":"尝试另一条路线"}`
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("model did not receive request")
+			}
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+			w.Do(func() {
+				var accepted, progress uint64
+				if mode != "old callback" && mode != "rejected" && mode != "alternative" {
+					accepted = 1
+				}
+				if mode == "progress" {
+					progress = 1
+				}
+				if mode == "lapsed" {
+					*now = now.Add(24 * time.Hour)
+				}
+				if mode == "alternative" && len(e.aiActor.resident.waitCap.alternatives) == 0 {
+					t.Fatal("expected existing alternative")
+				}
+				if mode == "prior xp" {
+					e.char.Exp++
+				} else if mode != "no progress" {
+					e.char.Level++
+				}
+				w.observeResidentWait(e, *now)
+				w.observeResidentWait(e, *now)
+				got := w.residentWaitEscalations()
+				if got.ModelAsks != 1 || got.ModelAccepted != accepted || got.ProgressAfterModel != progress {
+					t.Fatalf("outcomes: %+v", got)
+				}
+			})
+		})
+	}
+}
