@@ -53,7 +53,18 @@ const all = {...preview, requested:3, valid:3};
 const history = (row, advanced) => ({...row, with_feather_proof:1,
   ...(advanced ? {advanced_with_feather_proof:advanced} : {}),
   guide:{...row.guide, exchange_requested:1, exchange_advanced:advanced}});
+const interpreter = {activity:diagnosis, npc:diagnosis, path_without_retry:diagnosis, path_with_retry:offered};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(done, {...done, requested:9, valid:9, advanced:0},
+      {interpreter_choices:interpreter, resident_paths:{without_retry:diagnosis}}),
+    line(idle, checks, {interpreter_choices:{npc:diagnosis}}),
+    line(done, done),
+    line(done, done, {interpreter_choices:{activity:offered}}),
+    line(done, preview, {interpreter_choices:{path_with_retry:offered}}),
+    line(done, checks, {interpreter_choices:{npc:diagnosis}, resident_paths:{without_retry:diagnosis}}),
+    line(done, checks, {interpreter_choices:{npc:{...diagnosis, retry:null}}}),
+  ]),
   scriptHelpCards([
     line(history(fill, 0), history(retry, 1)),
     line(done, {...done, guide:{...done.guide, exchange_requested:1}}),
@@ -92,8 +103,13 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+        (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertNotIn("解释器", player_card)
+        for label in ("解释器活动", "解释器路径未提供重试", "共享辅助路径未提供重试"):
+            self.assertIn(label + "（1/7 线）请求 2，复核后维持 1、检查 1。", interpreter)
+        self.assertIn("解释器 NPC（2/7 线）请求 4，复核后维持 2、检查 2。", interpreter)
+        self.assertIn("解释器路径可重试（1/7 线）请求 1，复核后维持 0、检查 0、选重试 1。", interpreter)
         for label in ("攻略含同阶段交换记录", "携同票购飞凭据"):
             self.assertIn(label + "（1/4 线）请求 1，越过原步 0", past_preview)
             self.assertIn(label + "（1/4 线）请求 1，越过原步 1", past_done)
