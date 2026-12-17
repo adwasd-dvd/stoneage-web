@@ -114,43 +114,7 @@ func TestSOTSignupWindow(t *testing.T) {
 
 func playD(t *testing.T, w *World, e *entity, viaBridge bool) (prize sotPrize) {
 	t.Helper()
-	now := w.now()
-	w.now = func() time.Time { return now }
-	run := func(id string, items ...int) bool {
-		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: id, ConfirmItems: items})
-		if task == nil {
-			t.Errorf("start %s at %d %d,%d %+v", id, e.floor, e.x, e.y, res)
-			return false
-		}
-		for i := 0; i < 3500 && task.state == "running"; i++ {
-			now = now.Add(300 * time.Millisecond)
-			e.stepTokens = StepBurst
-			w.advanceAssistTask(e, task)
-			if e.fight != nil && e.fight.room.npc == nil {
-				rexBattle(w, e)
-			}
-			if (id == sotDSecond || id == sotDFourth) && task.state == "paused" && task.detail == katanBattle.prompt {
-				guard := w.blockingBridgeGuard(100, 472, 297)
-				if guard == nil {
-					t.Error("bridge guard")
-					return false
-				}
-				w.face(e, guard)
-				w.npcEnemyTalk(e, guard)
-				w.npcWindowReply(e.id, guard.id, seqNpcEnemyStart, BtnYes, "")
-				if !sotBridgeWin(t, w, e, false) {
-					return false
-				}
-				w.resumePlayerAssistTask(e, task, "继续")
-			}
-
-		}
-		if task.state != "done" {
-			t.Errorf("%s at %d %d,%d %+v", id, e.floor, e.x, e.y, task.result())
-			return false
-		}
-		return true
-	}
+	run := islandPlayerRunner(t, w, e)
 	legs := [][]string{nil, {sotDFirst}, nil, {sotDThird}, nil, {sotDFifth}, {sotDMine, sotDInside}, {sotDSeventh}, {sotDEighth}, {sotDNinth}, {sotDMarina}, {sotDGate, sotDThieves}, {sotDMarinaFinal}, {sotDPrizeVillage}}
 	if viaBridge {
 		legs[2] = []string{sotDSecond}
@@ -176,17 +140,7 @@ func playD(t *testing.T, w *World, e *entity, viaBridge bool) (prize sotPrize) {
 				return
 			}
 			if leg == sotDGate {
-				guard := sotBattle.guard(w, e, sotBattle.point)
-				if !sotGuardian(guard) {
-					t.Error("guard")
-					return
-				}
-				w.face(e, guard)
-				w.npcEnemyTalk(e, guard)
-				w.npcWindowReply(e.id, guard.id, seqNpcEnemyStart, BtnYes, "")
-				resolveSOTFight(w, e, false)
-				if !sotVictoryLanding(e) {
-					t.Error("guard victory")
+				if !challengeIslandGuard(t, w, e) {
 					return
 				}
 			}
@@ -203,4 +157,64 @@ func playD(t *testing.T, w *World, e *entity, viaBridge bool) (prize sotPrize) {
 		}
 	}
 	return
+}
+
+func islandPlayerRunner(t *testing.T, w *World, e *entity) func(string, ...int) bool {
+	now := w.now()
+	w.now = func() time.Time { return now }
+	return func(id string, items ...int) bool {
+		cmd := proto.AssistTaskControl{ID: id, ConfirmItems: items}
+		if id == sotCReserveBuy {
+			cmd.ConfirmGold, cmd.GoldLimit = true, 2000
+		}
+		task, res := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Errorf("start %s at %d %d,%d %+v", id, e.floor, e.x, e.y, res)
+			return false
+		}
+		for i := 0; i < 3500 && task.state == "running"; i++ {
+			now = now.Add(300 * time.Millisecond)
+			e.stepTokens = StepBurst
+			w.advanceAssistTask(e, task)
+			if e.fight != nil && e.fight.room.npc == nil {
+				rexBattle(w, e)
+			}
+			if (id == sotDSecond || id == sotDFourth || id == sotNinthWalk) && task.state == "paused" && task.detail == katanBattle.prompt {
+				guard := w.blockingBridgeGuard(100, 472, 297)
+				if guard == nil {
+					t.Error("bridge guard")
+					return false
+				}
+				w.face(e, guard)
+				w.npcEnemyTalk(e, guard)
+				w.npcWindowReply(e.id, guard.id, seqNpcEnemyStart, BtnYes, "")
+				if !sotBridgeWin(t, w, e, false) {
+					return false
+				}
+				w.resumePlayerAssistTask(e, task, "继续")
+			}
+
+		}
+		if task.state != "done" {
+			t.Errorf("%s at %d %d,%d %+v", id, e.floor, e.x, e.y, task.result())
+			return false
+		}
+		return true
+	}
+}
+func challengeIslandGuard(t *testing.T, w *World, e *entity) bool {
+	guard := sotBattle.guard(w, e, sotBattle.point)
+	if !sotGuardian(guard) {
+		t.Error("guard")
+		return false
+	}
+	w.face(e, guard)
+	w.npcEnemyTalk(e, guard)
+	w.npcWindowReply(e.id, guard.id, seqNpcEnemyStart, BtnYes, "")
+	resolveSOTFight(w, e, false)
+	if !sotVictoryLanding(e) {
+		t.Error("guard victory")
+		return false
+	}
+	return true
 }

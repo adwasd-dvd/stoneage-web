@@ -129,3 +129,30 @@ func (w *World) stepSOTCClinic(e *entity) bool {
 	}
 	return e.floor == 1200 && w.walkPublicResidentExit(e, aiWaypoint{x: 61, y: 50, exitFloor: 1205}, "挑战愿藏前先去柯尔克医院")
 }
+
+const sotCReserveBuy = sotPrefix + "C-1-buy"
+
+// A returning northern traveller can finance one prize ticket in Samugir
+// after registration. An unrelated resident still needs a ticket in hand.
+func (w *World) northCReserve(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.northAbuStage(e) || !e.eventDone(2) || !w.hasItem(e, 2415) || !w.now().Before(r.lastScriptUntil) || w.hasItem(e, 13061) {
+		return false
+	}
+	// Starting the shared signup replaces lastScript before the NPC recheck.
+	registering := r.sharedAssist != nil && r.sharedAssist.id == sotCSignup && r.sharedAssist.entity == e && r.sharedAssist.task == e.assistTask
+	if !(r.lastScript == abuToMarina && e.floor == 2000 || e.floor == 1000 && (r.lastScript == sotApproach || registering)) {
+		return false
+	}
+	return w.residentDiscretionaryGold(e) >= sotReturnPrice && w.sotReplacement(e, sotShop(1, 1000)).shop != nil && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotCReserveBuy})
+}
+
+func (w *World) sotCPrizeHint(e *entity) string {
+	if w.sotFeather(e, sotFlights[[2]int{0, 13}]) >= 0 {
+		return "已有萨村羽毛，留一张供第十二站后返村领奖。"
+	}
+	if w.sotReturnOffer(e).shop != nil {
+		return "可选「补购返程羽毛」，花 2000 石币备一张萨村单人羽毛供第十二站后领奖。"
+	}
+	return "第十二站后需返回萨村领奖，出发前核对萨村羽毛或自行安排返程。"
+}

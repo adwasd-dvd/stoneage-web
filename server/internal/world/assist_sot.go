@@ -159,6 +159,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	if next == 0 {
 		a.Purpose += sotBranchHint
 	}
+	if b == 0 && next == 1 {
+		a.Purpose += w.sotCPrizeHint(e)
+	}
 	a.Steps = []string{"前往" + dest, action}
 	slot := w.sotFlightSlot(e, b, next)
 	switch {
@@ -189,7 +192,7 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Materials = append(a.Materials, "消耗一张"+name)
 		a.Purpose = "消耗一张" + name + "飞到霍特尔村并换石。保留羽毛请另选「第八站到第九站」步行。"
 		if b == 0 && next == 9 && f.floor != 1300 {
-			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。也可选择「第八站到第九站」步行，无需羽毛。萨村返程领奖需要另留一张票。"
+			a.Purpose = "只消耗一张" + name + "，保留检查石。落地刷新后可补购或选带路。也可选择「第八站到第九站」步行，无需羽毛。" + sotCLastFareHint
 			a.Materials = []string{name}
 			a.Steps = []string{"使用" + name, "另选带路"}
 			return a
@@ -505,8 +508,8 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 		return proto.AssistScript{}, 0
 	}
 	b, next := sotProgress(e)
-	if b == 1 && next == 0 && e.floor == 2000 && !w.now().Before(w.aiActors.nextSOTSignup) {
-		return w.residentNorthSignup(e)
+	if next == 0 && e.floor == 2000 && !w.now().Before(w.aiActors.nextSOTSignup) {
+		return w.residentNorthSignup(e, b)
 	}
 	if next == 0 && nearSOT(e, sotStops[b][0], 30) && !w.now().Before(w.aiActors.nextSOTSignup) {
 		r := e.aiActor.resident
@@ -541,6 +544,14 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	var walk proto.AssistScript
 	if b == 0 {
 		walk = w.residentSOTCWalk(e, next)
+		if next == 1 && local && w.northAbuStage(e) && e.eventDone(2) && w.hasItem(e, 2415) && w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 {
+			buy := w.sotReturnEntry(e)
+			goal := sotShop(1, 1000).goal
+			if buy.ID != sotCReserveBuy || !goal.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, goal, 160)) == 0 {
+				return proto.AssistScript{}, 0
+			}
+			walk = buy
+		}
 		if next == 9 && walk.ID == "" {
 			walk = w.sotCNinthBid(e)
 		}

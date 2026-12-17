@@ -77,7 +77,7 @@ func northAbuPlayer(t *testing.T, w *World, cl *fakeClient, id, home int, reload
 		}
 	})
 	if !t.Failed() {
-		northDPlayer(t, w, cl, id, reload)
+		northIslandPlayer(t, w, cl, id, reload)
 	}
 }
 

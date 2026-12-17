@@ -35,7 +35,7 @@ func (w *World) residentSOTDeparture(e *entity) bool {
 		return false
 	}
 	if b == 0 {
-		if w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 || w.sotWellGate(e) == nil {
+		if w.sotWellGate(e) == nil || (w.sotFeather(e, sotFlights[[2]int{0, 13}]) < 0 && !w.northCReserve(e)) {
 			return false
 		}
 		for step := 2; step <= 12; step++ {

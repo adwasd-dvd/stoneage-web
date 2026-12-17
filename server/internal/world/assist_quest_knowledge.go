@@ -843,6 +843,9 @@ func (w *World) sotKnowledge(e *entity, id string) *questKnowledge {
 			kind = "集体"
 		}
 		k.Next += "。本段先用一张" + f.name + kind + "羽毛"
+		if b == 0 && n == 9 && f.floor == 1000 {
+			k.Next += "。" + sotCLastFareHint
+		}
 	case n == 0:
 		k.Phase, k.NeedFree = "signup", 1
 		k.Next += "。报名领取检查石。" + sotBranchHint
@@ -852,6 +855,9 @@ func (w *World) sotKnowledge(e *entity, id string) *questKnowledge {
 	default:
 		k.Phase = "station"
 		k.Next += "。按当前检查石完成本站，勿重新报名"
+		if b == 0 && n == 1 {
+			k.Next += "。" + w.sotCPrizeHint(e)
+		}
 	}
 	return k
 }
