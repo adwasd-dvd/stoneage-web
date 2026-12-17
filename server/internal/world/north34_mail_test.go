@@ -88,7 +88,7 @@ func finishNorthMail(t *testing.T, w *World, e *entity) {
 
 func checkNorthMail(t *testing.T, w *World, e *entity, gold int) {
 	pool := parsePool(e.char.Pool)
-	if !e.eventDone(37) || !e.eventDone(38) || w.hasItem(e, 2687) || w.countItem(e, 2697) != 1 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 || e.floor != 1300 || e.char.Gold != gold || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.hasItem(e, 13062) || len(pool) != 2 || pool[0].ID != 13066 || pool[1].ID != 13062 || w.north34Mail(e) {
+	if !e.eventDone(37) || !e.eventDone(38) || w.hasItem(e, 2687) || w.countItem(e, 2697) != 1 || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 || e.floor != 1300 || e.char.Gold != gold || w.countItem(e, 13061) != boolInt(!isResident(e)) || w.hasItem(e, 13072) || w.hasItem(e, 13062) || len(pool) != 2 || pool[0].ID != 13066 || pool[1].ID != 13062 || w.north34Mail(e) {
 		t.Error("mail end", e.floor, e.char.Gold, residentScriptItemCounts(e), len(pool))
 	}
 	for _, id := range []int{2474, 2477, 1052, 1357, 2421, 2450} {

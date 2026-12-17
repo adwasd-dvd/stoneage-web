@@ -95,7 +95,7 @@ func (w *World) northExchange(e *entity, route northTransfer) (entity, southDepa
 		fees += 50
 		bag[slot] = nil
 	}
-	if fees > w.residentDiscretionaryGold(e) {
+	if fees > 0 && (!isResident(e) || fees > w.residentDiscretionaryGold(e)) {
 		return entity{}, southDeparturePlan{}, false
 	}
 	probe := *e

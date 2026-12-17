@@ -176,7 +176,7 @@ func (w *World) chooseResidentIntent(e *entity) {
 	// Reconsider completed journeys when their saved intent outlives the trip.
 	if r.sharedAssist == nil && r.script == nil && w.hasItem(e, 2474) {
 		q := residentSelectedBid(r.intent).Quest
-		if q == mineID && e.floor == 10605 || q == yamTripID && (e.floor == 1000 || e.floor == 1400 && w.hasItem(e, 13070) && w.hasItem(e, 13072)) || q == yamPlan && e.eventDone(5) {
+		if q == flowerDeparture && e.floor == 2000 && w.hasItem(e, 13061) || q == mineID && e.floor == 10605 || q == yamTripID && (e.floor == 1000 || e.floor == 1400 && w.hasItem(e, 13070) && w.hasItem(e, 13072)) || q == yamPlan && e.eventDone(5) {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
@@ -342,6 +342,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 					continue // the route ahead has a gap nothing fills (#660)
 				}
 				bid = w.residentQuestOpportunity(e, plan, step, state)
+				// A just-completed transfer may keep its chosen commission
+				// within the same half-point margin as scored advice.
+				if plan.ID == shellFlowerPlan && bid.value > 0 && e.floor == 2000 && w.northFlowerReady(e) && w.hasItem(e, 13061) && residentSelectedBid(r.intent).Quest == flowerDeparture {
+					bid.value += 0.5
+				}
 			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
 				bid = w.residentQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
@@ -452,6 +457,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	// and ore deliveries eligible for their normal scores.
 	riteFirst := bestQuestID == "adult-rite" && w.aiActors.adaptiveTraining && e.char.Level >= 60 &&
 		!e.eventDone(4) && !w.residentContinuingSOT(e) && e.floor == 1000 && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)
+	if trip := w.planFlowerDeparture(e); trip.value > bestQuest.value {
+		bestQuestID = flowerDeparture
+		bestQuest = residentChoice{"quest", "送斧后回渔村，备萨村票接弥生委托", trip.value}
+	}
 	if trip := w.planYamDeparture(e); trip.value > 0 {
 		if trip.value > bestQuest.value {
 			bestQuestID = yamDeparture

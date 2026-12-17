@@ -165,6 +165,14 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
 			w.describeAssistQuestStep(e, plan, &entry)
+			if plan.ID == marjuPlan && entry.GoldBudget == sotReturnPrice && w.north34StoredFare(e) {
+				entry.Purpose += " 可选在萨村落地时花 2000 石币补一张换花用的萨村单人羽毛。"
+			}
+			if plan.ID == shellFlowerPlan {
+				if hint := w.northFlowerHint(e); hint != "" {
+					entry.Purpose += " " + hint
+				}
+			}
 			entries = append(entries, entry)
 		}
 		var byID map[string]*activities.Script

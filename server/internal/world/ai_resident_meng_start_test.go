@@ -217,6 +217,9 @@ func north34Resident(t *testing.T, onward, mail bool) {
 			}
 			reload()
 			checkNorthAxe(t, w, e, 42950)
+			if w.planFlowerDeparture(e).value > 0 {
+				t.Error("spent island shell")
+			}
 			checkNorthWell(t, w, e)
 			if !t.Failed() {
 				reload()

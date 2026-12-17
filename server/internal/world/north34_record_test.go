@@ -185,9 +185,10 @@ func north34Record(t *testing.T, mail bool) {
 				exChar(w, id, func(e *entity) { startNorthMail(t, w, e) })
 				reload()
 				plan, _ := playerAssistPlan(playerQuestPrefix + marjuPlan)
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + marjuPlan, ConfirmItems: plan.Reward.SpendItems})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + marjuPlan, ConfirmGold: true, GoldLimit: 2000, ConfirmItems: plan.Reward.SpendItems})
 				confirmNorthFlights(t, w, id)
 				reload()
+				cost += 2000
 				exChar(w, id, func(e *entity) {
 					checkNorthMail(t, w, e, 46950-cost)
 					if !t.Failed() {
@@ -201,9 +202,21 @@ func north34Record(t *testing.T, mail bool) {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + yamPlan, ConfirmItems: []int{2416, 2423}})
 				confirmNorthFlights(t, w, id)
 				reload()
-				exChar(w, id, func(e *entity) { checkNorthAxe(t, w, e, 42950-cost); checkNorthWell(t, w, e) })
+				exChar(w, id, func(e *entity) {
+					checkNorthAxe(t, w, e, 42950-cost)
+					if at.home != 7407 {
+						checkNorthWell(t, w, e)
+					}
+				})
+				if at.home == 7407 && !t.Failed() {
+					northFlowerPlayer(t, w, cl, id, clerk, at.home, counter, reload, 42950-cost)
+					return
+				}
 				if !t.Failed() {
 					finishPlayerWell(t, w, id, cl, reload, 42950-cost, at.home == 2006)
+					if !t.Failed() {
+						northFlowerPlayer(t, w, cl, id, clerk, at.home, counter, reload, 42950-cost-26*boolInt(at.home == 2006))
+					}
 				}
 			}
 			if w.Panics() != 0 {

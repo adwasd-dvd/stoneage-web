@@ -263,6 +263,11 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	}
 	c := r.circuit
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
+	// Do not divert a selected flower transfer to the gear shop between
+	// the village entrance and the counter. Energy and clinic care still run.
+	if gearDue && e.floor == fishingVillage && residentSelectedBid(r.intent).Quest == flowerDeparture && w.northFlowerReady(e) && w.residentIslandQuestReady(e) && w.shellFlowerEligibility(e) == "" && (w.hasItem(e, 13061) || w.planFlowerDeparture(e).value > 0) {
+		gearDue = false
+	}
 	var categories []supplyCategory
 	goal := ""
 	switch e.floor {
