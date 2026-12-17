@@ -76,6 +76,7 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 	default:
 		return assistHelpPlan{}, false
 	}
+	plan.noteSceneryObstacle()
 	return plan, true
 }
 
@@ -179,6 +180,9 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 			e.aiActor.resident.path = nil
 			run.retry = now
 			return true
+		}
+		if k := q.plan.QuestKnowledge; k != nil && k.SceneryLevel > 0 && !(q.choice == "check" && q.plan.Failure == assistReasonAction) {
+			detail += "。" + k.summary()
 		}
 	}
 	w.recordAIProfile(e.aiActor, "脚本求助回执", detail)

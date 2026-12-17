@@ -316,16 +316,7 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 		QuestKnowledge: w.assistQuestKnowledge(e, task), Checkpoint: task.help.checkpoint, Failure: task.reason,
 		Map: e.floor, At: activities.Point{e.x, e.y}, Attempts: task.help.attempts, Options: []string{"keep", "check"},
 	}}
-	// A sightseeing guide describes the destination. Preserve the
-	// immediate obstacle both in the model snapshot and in its receipt.
-	if k := p.QuestKnowledge; k != nil && k.SceneryLevel > 0 {
-		switch p.Failure {
-		case assistReasonNPC:
-			k.Next = "请先核对通关员的对话和任务前置条件，满足后再继续。景点提示：" + k.Next
-		case assistReasonAction:
-			k.Next = "请先核对当前步骤的操作条件。景点提示：" + k.Next
-		}
-	}
+	p.noteSceneryObstacle()
 	if s := task.gap; s != nil {
 		shortfall := *s
 		shortfall.Have = w.contractItemCount(e, s.Item)
@@ -889,5 +880,18 @@ func (w *World) useAssistHelpFeather(e *entity, task *playerAssistTask, slot int
 func (s *assistHelpState) trainingAdvanced(q *assistHelpRequest, action string) {
 	if s.progress == q && q.plan.Failure != assistReasonPath && action != activities.RouteWalk {
 		s.advance()
+	}
+}
+
+func (p *assistHelpPlan) noteSceneryObstacle() {
+	// A sightseeing guide describes the destination. Preserve the
+	// immediate obstacle both in the model snapshot and in its receipt.
+	if k := p.QuestKnowledge; k != nil && k.SceneryLevel > 0 {
+		switch p.Failure {
+		case assistReasonNPC:
+			k.Next = "请先核对通关员的对话和任务前置条件，满足后再继续。景点提示：" + k.Next
+		case assistReasonAction:
+			k.Next = "请先核对当前步骤的操作条件。景点提示：" + k.Next
+		}
 	}
 }

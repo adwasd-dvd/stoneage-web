@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -44,6 +45,11 @@ func TestMarefiaKnowledge(t *testing.T) {
 			if tc.other != "" {
 				if k.Phase != "other-map" || !strings.Contains(k.Next, tc.other) {
 					t.Errorf("generation %+v", k)
+				}
+				run := &residentScriptRun{entryID: tc.id, residentScriptFrame: residentScriptFrame{script: &activities.Script{ID: tc.id, Code: [][]string{{"button"}}}}}
+				plan, ok := w.interpreterPlan(e, run)
+				if !ok || plan.QuestKnowledge == nil || !strings.HasPrefix(plan.QuestKnowledge.Next, "请先核对通关员") || !strings.Contains(plan.QuestKnowledge.Next, tc.other) {
+					t.Error("lost interpreter guidance")
 				}
 				pet.HP = 0
 				if got := w.currentQuestKnowledge(e); got.Phase != "unavailable" || strings.Contains(got.Next, tc.other) {
