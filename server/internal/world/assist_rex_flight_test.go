@@ -86,10 +86,44 @@ func TestRexFromGaruna(t *testing.T) {
 				if w.hasItem(e, rexFeather) || e.x != 20 || e.y != 36 {
 					t.Error("landing")
 				}
+				if !ai {
+					// No earlier reload may normalize the confirmation for us.
+					rexAdvance(t, w, e, rexSwap, 0)
+					if !w.hasItem(e, 2536) || !w.hasItem(e, 2534) || w.assistTaskCheckpoint(e, e.assistTask) == nil || !sameIntSet(a.MaterialIDs, []int{13067, 2536, 2534, 2535, 2533}) {
+						t.Error("missing swap checkpoint or modified selection")
+					}
+					return
+				}
 				rexAdvance(t, w, e, 0, 0)
 				rexEndCheck(t, w, e, 47000)
 				checkOreResult(t, w, e, garunaBon)
 			})
+			if !ai && !t.Failed() && w.Panics() == 0 {
+				<-w.Leave(id, cl)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("flush")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cl = &fakeClient{}
+				w.Enter(saved, cl)
+				cp := waitAssistCheckpointOffer(t, w, cl)
+				if cp == nil || cp.ID != rexID || cp.Step != int(rexSwap) {
+					t.Fatalf("swap checkpoint %+v", cp)
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+				exChar(w, id, func(e *entity) {
+					if task := e.assistTask; task == nil || task.resumed == nil || task.rex != rexSwap || !sameIntSet(task.start.ConfirmItems, []int{2536, 2534, 2535, 2533}) || w.hasItem(e, rexFeather) {
+						t.Error("swap resume")
+						return
+					}
+					rexAdvance(t, w, e, 0, 0)
+					rexEndCheck(t, w, e, 47000)
+					checkOreResult(t, w, e, garunaBon)
+				})
+			}
 			if w.Panics() != 0 {
 				t.Fatal("panic")
 			}

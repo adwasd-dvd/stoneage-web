@@ -236,6 +236,9 @@ func (w *World) stepRex(e *entity, t *playerAssistTask) {
 			stop("未到达达那村，请核对飞行条件")
 			return
 		}
+		// The swap checkpoint compares the remaining consent exactly.
+		// Keep the caller's original selection intact.
+		t.start.ConfirmItems = slices.DeleteFunc(slices.Clone(t.start.ConfirmItems), func(id int) bool { return id == rexFeather })
 		t.rex = rexAccept
 		return
 	}

@@ -143,9 +143,10 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		step, stepTitle = int(p), sadonSteps[p]
 		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.rex != 0:
+		// Reconfirm an unspent ticket after login.
 		if task.rex == rexFlight {
 			return nil
-		} // Reconfirm an unspent ticket after login.
+		}
 		a, p := w.rexEntry(e)
 		if p == rexSwap && !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
 			return nil
