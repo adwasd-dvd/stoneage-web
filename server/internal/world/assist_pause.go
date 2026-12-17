@@ -24,6 +24,7 @@ type assistPause struct {
 // assistResumeCondition is what has to hold before a paused task continues
 // on its own. A zero condition means the pause waits for a decision.
 type assistResumeCondition struct {
+	helperUntil           time.Time // shared with the planner so a late heal cannot restart an expired return
 	guard                 *assistGuardWait
 	tile                  *assistTileWait
 	charHP, petHP, rideHP int // minimum percent of max HP
@@ -86,7 +87,7 @@ func (w *World) heldPetChanged(e *entity, c assistResumeCondition) bool {
 }
 
 func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
-	if !c.auto() {
+	if !c.auto() || !c.helperUntil.IsZero() && !w.now().Before(c.helperUntil) {
 		return false
 	}
 	if g := c.guard; g != nil {

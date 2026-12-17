@@ -880,7 +880,9 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 		w.finishResidentScript(p.entity, "先陪队友行动，之后再尝试脚本", false)
 	}
 	if p.resident != nil {
-		if run := p.resident.sharedAssist; run != nil && run.transferObjective != "" {
+		// Owned companions no longer poll the resident pause deadline.
+		// Retire a helper's return before the party takes control.
+		if run := p.resident.sharedAssist; run != nil && (run.transferObjective != "" || (run.id == shinzoReturn || run.id == shinzoJade) && run.task != nil && run.task.training != nil && len(run.task.training.chain) == 0) {
 			w.cancelResidentSharedAssist(p.entity, run, "先陪队友行动，之后重新规划路线")
 		}
 	}
