@@ -11,7 +11,7 @@ func (w *World) residentReplaceBrokenGear(e *entity, player *battle.Fighter, com
 	ft, r := e.fight, e.aiActor.resident
 	if e.party != nil || len(ft.room.members) != 1 || ft.room.npc != nil || ft.room.onEnd != nil || ft.rescuePending || e.assistTask != nil ||
 		r.script != nil || r.sharedAssist != nil || r.returning || r.intent.Goal == "quest" || r.doctorFirst != nil || r.doctorTraining != nil || r.doctorOut != nil || r.marlon != nil ||
-		player.Status() != battle.StNone || player.Pig > 0 || player.HP*2 <= player.MaxHP || residentBattlePetAtRisk(ft, ft.b.F[ft.slot+5]) {
+		e.metamo != nil || player.Status() != battle.StNone || player.Pig > 0 || player.HP*2 <= player.MaxHP || residentBattlePetAtRisk(ft, ft.b.F[ft.slot+5]) {
 		return
 	}
 	incoming := 0
@@ -43,10 +43,7 @@ func (w *World) residentReplaceBrokenGear(e *entity, player *battle.Fighter, com
 		if value := w.residentItemValue(it); value > best {
 			// A break clears inventory before combat stats refresh. Check the
 			// replacement on copies, including lost HP and suit bonuses.
-			preview, inv, next := *e, *e.inv, *player
-			inv[to], inv[from] = it, nil
-			preview.inv = &inv
-			next.ChangeEquipment(w.playerFighter(&preview, ft.slot))
+			next := w.residentGearPreview(e, player, from, to)
 			after := 0
 			for _, foe := range ft.b.F {
 				if foe.Alive() && foe.Enemy() {
@@ -62,4 +59,16 @@ func (w *World) residentReplaceBrokenGear(e *entity, player *battle.Fighter, com
 	}
 	// A failed order must not consume turn after turn.
 	ft.brokenGear &^= command.EquipVacancy
+}
+
+// Mirror the stat-affecting attachment in itemAttach without firing messages.
+func (w *World) residentGearPreview(e *entity, player *battle.Fighter, from, to int) battle.Fighter {
+	preview, inv, next := *e, *e.inv, *player
+	inv[to], inv[from] = inv[from], nil
+	preview.inv = &inv
+	if w.itemDef(inv[to]).AttachFunc == "ITEM_suitEquip" {
+		w.refreshEquipmentSuit(&preview)
+	}
+	next.ChangeEquipment(w.playerFighter(&preview, player.Slot))
+	return next
 }

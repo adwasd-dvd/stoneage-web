@@ -51,6 +51,15 @@ func TestResidentBattleGear(t *testing.T) {
 				t.Error("wear did not break")
 			}
 		}
+		// A suit piece can clear cached bonuses from an earlier set.
+		e.inv[bag] = w.newItem(g.Items[2123])
+		e.equipmentSuit.maxHP = 500
+		next := w.residentGearPreview(e, player, bag, data.SlotBody)
+		if next.MaxHP != w.stats(e).MaxHP-500+e.inv[bag].Mods[data.ModHP] || e.equipmentSuit.maxHP != 500 || e.inv[data.SlotBody] != nil {
+			t.Errorf("suit preview hp=%d before=%d attach=%s", next.MaxHP, w.stats(e).MaxHP, g.Items[2123].AttachFunc)
+		}
+		e.equipmentSuit = equipmentSuit{}
+		e.inv[bag] = spare
 		choose("always empty", false)
 		breakShoes()
 		ft.room.pvp = true
@@ -63,7 +72,11 @@ func TestResidentBattleGear(t *testing.T) {
 		choose("under level", false)
 		e.char.Level = 95
 		ft.rescuePending = true
-		choose("rescue", false)
+		ft.cmd = nil
+		w.aiBattleCommands(e)
+		if ft.cmd != nil {
+			t.Error("acted during rescue")
+		}
 		ft.rescuePending = false
 		p.resident.intent.Goal = "quest"
 		choose("quest", false)
