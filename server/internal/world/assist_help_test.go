@@ -67,8 +67,16 @@ func TestScriptHelpPlayerPreviewMixedFeatherHistory(t *testing.T) {
 func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 	t.Helper()
 	w, client, id, program, now := gapPlayer(t, "private-player")
+	item := villageFeather
+	want := ScriptHelpStatus{
+		Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1},
+		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
+	}
 	var price int
 	if mixedHistory {
+		// Inject the published ticket gap into the same walking script.
+		item = activities.ContractItem{Name: "feather:3000", Count: 1}
+		want.Player.WithFeatherProof = 1
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson := publishLedgerFlight(t, w, author, clock, source)
@@ -89,7 +97,7 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 		if original == nil {
 			t.Fatal("script did not start")
 		}
-		w.pausePlayerAssistForItem(e, villageFeather, "private failure detail")
+		w.pausePlayerAssistForItem(e, item, "private failure detail")
 		pause = original.help.pauseID
 	})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
@@ -121,7 +129,7 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 	w.Do(func() {
 		e := w.players[id]
 		w.settleAssistHelp(e, original, original.help.request, "fill", false)
-		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}, Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}}) || original.help.request.previewID != preview.PreviewID {
+		if got := w.aiActors.scriptHelp; got != want || original.help.request.previewID != preview.PreviewID {
 			t.Errorf("duplicate preview changed request %+v", got)
 		}
 		if e.assistTask != original || e.char.Gold != 100000 {
@@ -147,10 +155,11 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 			w.tickPlayerAssistTasks()
 		}
 		if e.assistTask != original || original.state != "running" || e.char.Gold != 100000-facts.FillGold ||
-			w.contractItemCount(e, villageFeather) != 1 {
+			w.contractItemCount(e, item) != 1 {
 			t.Fatal("the original script should resume after exactly one purchase")
 		}
-		if got := w.aiActors.scriptHelp.Player; got.Executed != 1 || got.Advanced != 0 {
+		want.Player.Executed = 1
+		if got := w.aiActors.scriptHelp.Player; got != want.Player {
 			t.Fatalf("purchase should resume without crediting progress: %+v", got)
 		}
 		for range 60 {
@@ -161,7 +170,9 @@ func checkPlayerHelpPreview(t *testing.T, mixedHistory bool) {
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 		}
-		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}, Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}}) {
+		want.Player.Advanced = 1
+		want.Player.AdvancedWithFeatherProof = want.Player.WithFeatherProof
+		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
 		}
 		if original.result().State != assistTaskCompleted {
