@@ -71,7 +71,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				w.stepAIActors(now, true, false, false)
 				var m *Pet
 				for _, q := range e.pets.Pets {
-					if q != nil && q.TempNo == 718 {
+					if q != nil && q.TempNo == transPetRebel {
 						m = q
 					}
 				}
@@ -98,7 +98,6 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				}
 			}
 			t.Error("resident stalled", fixed, last, battles, e.floor, p.goal)
-
 		})
 	}
 }
@@ -152,9 +151,6 @@ func TestMarefiaFirstPractice(t *testing.T) {
 					return
 				}
 				battles++
-				if q := w.petAt(e, e.pets.Battle); q != nil && q.TempNo == transPetRebel && p.resident.intent.Goal == "pet" {
-					training = true
-				}
 			}
 			ft := e.fight
 			for i, f := range ft.b.F {
