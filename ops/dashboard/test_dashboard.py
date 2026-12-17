@@ -628,6 +628,18 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
         self.assertNotIn("ai-player:", json.dumps(forum))
 
+    def test_resident_forum_aid_receipts_never_award_points(self):
+        for stage, until, status in (("", 101, "等待支援"), ("", 100, "求助已结束"),
+                                     ("funded", 101, "已收到支援"), ("stocked", 101, "已买到回复药"),
+                                     ("joined", 101, "已带药入队")):
+            with self.subTest(stage=stage, until=until):
+                post = dict(board="help", scored=True, support=2, oppose=1, points=10,
+                            event=dict(kind="supplies", until=until, aid=stage))
+                view = dashboard.bbs_view(post, 100)
+                self.assertEqual(view["aidStatus"], status)
+                self.assertEqual((view["support"], view["oppose"], view["points"], view["score"]),
+                                 (0, 0, 0, "支持 0，反对 0，本帖不计分"))
+
     def test_resident_forum_aid_needs_receipts(self):
         event = {"kind": "supplies", "until": 101, "floorName": "渔村", "x": 2, "y": 3,
                  "items": [{"name": "private", "price": 12345}], "donor": "private"}
