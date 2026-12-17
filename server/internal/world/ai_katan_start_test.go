@@ -278,7 +278,7 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 							next.petAt(e, 2) != other || !next.Flush(8*time.Second) {
 							t.Fatal("unexpected delivery or flush failure")
 						}
-						checkKatanReceipt(t, next, e, false)
+						checkKatanReceipt(t, next, e, false, lib)
 						return
 					}
 					if !switched && settled && active == 1 && e.pets.Battle == 2 {
@@ -376,10 +376,10 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 	if w.Panics() != 0 || !outside || !near || !delivered {
 		t.Fatalf("return at %d (%d,%d) goal=%q outside=%v near=%v delivered=%v panics=%d free=%d", e.floor, e.x, e.y, e.aiActor.goal, outside, near, delivered, w.Panics(), w.freeBagSlots(e))
 	}
-	checkKatanReceipt(t, practice, trained, stored)
+	checkKatanReceipt(t, practice, trained, stored, "")
 }
 
-func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool) {
+func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bool, lib string) {
 	t.Helper()
 	after := New(practice.game, practice.db, slog.Default(), 1)
 	defer close(after.fam.saves)
@@ -389,6 +389,57 @@ func checkKatanReceipt(t *testing.T, practice *World, trained *entity, stored bo
 	if after.countItem(e, 2607) != 1 || e.pets.freeCount() != 2 {
 		t.Fatal("incorrect receipt or roster after delivery")
 	}
+	if lib != "" {
+		checkKatanSecondHunt(t, after, e, lib)
+	}
+}
+
+// Follow the field-care resident after reloading the first receipt. Leave
+// travel, script selection and the two newly free slots to the resident.
+func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
+	t.Helper()
+	if _, err := w.LoadAIResidentScripts(lib); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	w.Rules.EncounterRate = 1
+	w.Rules.ShareExp = true
+	w.rnd = rand.New(rand.NewPCG(234, 221))
+	prepared, sam := w.aiActors.scripts[airlineFishPrepared], w.aiActors.scripts[airlineFishSam]
+	a, b := w.katanTarget(e, prepared), w.katanTarget(e, sam)
+	if a == nil || b == nil || a.temp != 221 || b.temp != 222 {
+		t.Fatalf("unexpected second targets %v %v", a, b)
+	}
+	now := w.now()
+	w.now = func() time.Time { return now }
+	for step := 0; step < 600; step++ {
+		now = now.Add(time.Second)
+		if ft := e.fight; ft != nil {
+			w.aiBattleCommands(e)
+			w.resolveTurn(ft.room)
+			continue
+		}
+		e.stepTokens = StepBurst
+		w.maintainAIActorMount(e)
+		w.improveResidentBattlePet(e)
+		w.stepAIResident(e)
+		if e.pets.freeCount() != 0 {
+			continue
+		}
+		// Reproduce the capacity blocker before testing a directed second hunt.
+		if !e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 || w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
+			t.Fatal("unexpected stage or available hunt with full roster")
+		}
+		for i := 0; i < 2; i++ {
+			p := w.petAt(e, i)
+			if p == nil || p.KatanCatch || p.TempNo == 221 || p.TempNo == 222 || p.Owner != e.char.ID {
+				t.Fatalf("unexpected second-stage pet in slot %d", i)
+			}
+			t.Logf("full at step=%d floor=%d slot=%d species=%d enemy=%d level=%d", step, e.floor, i, p.TempNo, p.EnemyID, p.GetLevel)
+		}
+		return
+	}
+	t.Fatalf("second-stage capacity blocker changed: free=%d goal=%q", e.pets.freeCount(), e.aiActor.goal)
 }
 
 func reloadKatanResident(t *testing.T, practice *World, trained *entity, stored bool, w *World) *entity {
