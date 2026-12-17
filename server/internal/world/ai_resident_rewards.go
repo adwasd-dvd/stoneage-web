@@ -158,7 +158,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
-	if plan.ID == foobaPlan && step.Target.Action == "feather" {
+	if (plan.ID == foobaPlan || plan.ID == "five-brothers") && step.Target.Action == "feather" {
 		// The flight starts in place. (0,0) is not a walking destination.
 		distance = 0
 	}
@@ -175,6 +175,13 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 	if step.Target.Action == "battle" && (state.HP < 80 || state.PetHP < 60 || state.PetLevel+12 < state.Level) {
 		minutes *= 1.5
 		reasons = append(reasons, "计入挑战风险")
+	}
+	if plan.ID == "five-brothers" && step.Phase == "accept" && step.Target.Action == "feather" && step.Target.To == 5106 && e.floor == 31610 {
+		if score := w.brothersFollowUp(e); score > 0 {
+			// Estimate the two opportunities together, without committing to either reward.
+			value = (value + minutes*score) / 2
+			reasons = append(reasons, "领奖后余票可接黄金羚羊，届时重新评估")
+		}
 	}
 	if plan.ID == foobaPlan && step.Phase == "accept" && e.floor == 3000 {
 		if score, reason := w.foobaFollowUp(e, state); score > 0 {
@@ -275,4 +282,30 @@ func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, 
 		return 0, ""
 	}
 	return min(6, (4+gear)/(1+3.0/30)) / 2, prize.Name + "可另换，" + reason
+}
+
+// Quote the existing hunt on a private copy after the tower ticket.
+// One pet slot is needed for each quest. Never assign a pet or spend a
+// ticket here; actual travel and the next bid both check live state.
+func (w *World) brothersFollowUp(e *entity) float64 {
+	if e.pets.freeCount() < 2 || e.eventNow(31) || e.eventDone(31) || e.eventNow(30) || e.eventDone(30) || e.eventNow(54) || e.eventDone(54) {
+		return 0
+	}
+	slot, item := w.residentScriptNamedItem(e, "feather:5106")
+	if item == nil {
+		return 0
+	}
+	probe, bag := *e, *e.inv
+	if item.count() == 1 {
+		bag[slot] = nil
+	} else {
+		ticket := *item
+		ticket.Pile--
+		bag[slot] = &ticket
+	}
+	probe.inv = &bag
+	probe.floor = 31706
+	probe.setEventDone(31)
+	_, score := w.residentAntelope(&probe)
+	return score
 }

@@ -11,9 +11,10 @@ import (
 	"sa/server/internal/store"
 )
 
-func TestResidentFiveBrothersJourneyFromDanna(t *testing.T)   { residentFiveJourney(t, false) }
-func TestResidentFiveBrothersJourneyFromCompass(t *testing.T) { residentFiveJourney(t, true) }
-func residentFiveJourney(t *testing.T, fromCompass bool) {
+func TestResidentFiveBrothersJourneyFromDanna(t *testing.T)   { residentFiveJourney(t, false, false) }
+func TestResidentFiveBrothersJourneyFromCompass(t *testing.T) { residentFiveJourney(t, true, false) }
+func TestResidentFiveBrothersCompassToAntelope(t *testing.T)  { residentFiveJourney(t, true, true) }
+func residentFiveJourney(t *testing.T, fromCompass, onward bool) {
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
 		t.Skip("requires native script catalog")
@@ -43,18 +44,35 @@ func residentFiveJourney(t *testing.T, fromCompass bool) {
 		floor, x, y = 31610, 25, 26
 	}
 	e := w.placeAIActor(p, floor, x, y)
-	if fromCompass {
+	if fromCompass && !onward {
 		w.addItem(e.inv, w.newItem(g.Items[13067]))
 		// Keeping the four gems is also valid. No implicit exchange.
 		for id := 2528; id <= 2531; id++ {
 			w.addItem(e.inv, w.newItem(g.Items[id]))
 		}
 	}
-	e.char.Level, e.char.HP, e.char.Str, e.char.Tgh, e.char.Vital = 48, -1, 200, 200, 200
-	e.setEventDone(4)
-	pet := w.petAt(e, e.pets.Battle)
-	pet.Level, pet.VariableAI = 39, 10000
-	pet.HP = w.petMaxHP(pet)
+	if onward {
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		for i, it := range e.inv {
+			if it != nil && it.ID == 1507 && w.countItem(e, 1507) > 8 {
+				e.inv[i] = nil
+			}
+		}
+		for _, id := range []int{13067, 13065} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		if w.brothersFollowUp(e) != 0 {
+			t.Fatal("counted the first ticket twice")
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13067]))
+	} else {
+		e.char.Level, e.char.HP, e.char.Str, e.char.Tgh, e.char.Vital = 48, -1, 200, 200, 200
+		e.setEventDone(4)
+		pet := w.petAt(e, e.pets.Battle)
+		pet.Level, pet.VariableAI = 39, 10000
+		pet.HP = w.petMaxHP(pet)
+	}
 	e.char.Gold = 15000
 	now := w.now()
 	w.now = func() time.Time { return now }
@@ -62,12 +80,18 @@ func residentFiveJourney(t *testing.T, fromCompass bool) {
 	if !found {
 		t.Fatal("missing plan")
 	}
-	ready := e.char
-	e.char.Str, e.char.Tgh, e.char.Vital = 15, 18, 15
-	if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
-		t.Fatal("weak resident should postpone the trip")
+	if onward {
+		if w.brothersFollowUp(e) <= 0 || e.eventDone(31) || w.countItem(e, 13067) != 2 || w.countItem(e, 13065) != 1 {
+			t.Fatal("onward quote or inventory")
+		}
+	} else {
+		ready := e.char
+		e.char.Str, e.char.Tgh, e.char.Vital = 15, 18, 15
+		if step, ok := w.residentActivityStep(e, plan); !ok || step.Blocked == "" {
+			t.Fatal("weak resident should postpone the trip")
+		}
+		e.char = ready
 	}
-	e.char = ready
 	selected := false
 	visited := map[int]bool{}
 	free := e.pets.freeCount()
@@ -82,7 +106,7 @@ func residentFiveJourney(t *testing.T, fromCompass bool) {
 		visited[e.floor] = true
 		sheet = sheet || w.hasItem(e, 2507)
 		crystal = crystal || w.hasItem(e, 2517)
-		if e.eventDone(31) && e.floor == 300 {
+		if e.eventDone(31) && (onward || e.floor == 300) {
 			break
 		}
 		now = now.Add(800 * time.Millisecond)
@@ -100,9 +124,14 @@ func residentFiveJourney(t *testing.T, fromCompass bool) {
 		}
 		selected = selected || residentSelectedBid(p.resident.intent).Quest == "five-brothers"
 	}
+	endFloor := 300
+	if onward {
+		endFloor = 31706
+		w.saveAIActor(e)
+	}
 	reward, ok := residentBrothersProof(e)
 	t.Log("end", e.floor, p.goal, e.char.Gold, sheet, crystal, guardian, reward.item, e.eventDone(31))
-	if !selected || !ok || !guardian || !crystal || !sheet || !visited[5106] || w.hasItem(e, 13067) || !visited[5100] || visited[5000] || visited[30108] || e.char.Gold != 15000 || e.floor != 300 || !e.eventDone(31) || e.pets.freeCount() != free-1 {
+	if !selected || !ok || !guardian || !crystal || !sheet || !visited[5106] || w.countItem(e, 13067) != boolInt(onward) || !visited[5100] || visited[5000] || visited[30108] || e.char.Gold != 15000 || e.floor != endFloor || !e.eventDone(31) || e.pets.freeCount() != free-1 {
 		t.Fatal("incomplete journey")
 	}
 	if !w.Flush(8 * time.Second) {
@@ -116,7 +145,7 @@ func residentFiveJourney(t *testing.T, fromCompass bool) {
 	}
 	a := next.aiActors.profiles[aiCompanionProfiles+2]
 	restored := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
-	if fromCompass {
+	if fromCompass && !onward {
 		for id := 2528; id <= 2531; id++ {
 			if countItem(restored, id) != 1 {
 				t.Errorf("lost gem %d", id)
@@ -130,6 +159,9 @@ func residentFiveJourney(t *testing.T, fromCompass bool) {
 	for _, q := range restored.pets.Pets {
 		if q != nil && q.TempNo == got.petTemplate && q.Owner == 0 {
 			t.Log("reward", got.pet, q.EnemyID)
+			if onward {
+				checkBrothersHandoff(t, next, restored, e.char.ID, catalog, got)
+			}
 			return
 		}
 	}
@@ -152,4 +184,28 @@ func residentBrothersProof(e *entity) (fiveBrothersReward, bool) {
 		}
 	}
 	return proof, count == 1
+}
+
+func checkBrothersHandoff(t *testing.T, next *World, restored *entity, characterID int64, catalog string, got fiveBrothersReward) {
+	t.Helper()
+	next.EnableAIResidentExpeditions()
+	if _, err := next.LoadAIResidentScripts(catalog); err != nil {
+		t.Fatal(err)
+	}
+	next.aiActors.adaptiveTraining = true
+	if restored.char.ID != characterID || restored.floor != 31706 || restored.assistTask != nil || next.countItem(restored, 13067) != 1 || next.countItem(restored, 13065) != 1 {
+		t.Fatalf("restore at %d %v", restored.floor, residentScriptItemCounts(restored))
+	}
+	if !startAfterBrothers(t, next, restored) {
+		return
+	}
+	task := restored.assistTask
+	if task.resumed != nil || len(task.start.ConfirmItems) == 0 || task.start.ConfirmItems[0] != 13067 || restored.floor != 31706 {
+		t.Fatal("no independent departure decision")
+	}
+	next.stepAntelope(restored, task)
+	if restored.floor != 5106 || next.hasItem(restored, 13067) || next.countItem(restored, 13065) != 1 || restored.char.Gold != 15000 {
+		t.Fatalf("departure at %d %v", restored.floor, residentScriptItemCounts(restored))
+	}
+	checkBrothersPrize(t, next, restored, got)
 }
