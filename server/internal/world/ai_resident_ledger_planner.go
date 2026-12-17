@@ -17,6 +17,21 @@ const (
 	residentLedgerPlanMargin      = .5
 )
 
+type ledgerChoicesKey struct{}
+
+// WithLedgerChoices scopes output formatting to this one ledger request.
+// Providers never infer permission from a prompt or player-supplied text.
+func WithLedgerChoices(ctx context.Context, options []string) context.Context {
+	return context.WithValue(ctx, ledgerChoicesKey{}, slices.Clone(options))
+}
+
+// LedgerChoices returns a copy. Execution still checks the original offer
+// and the current world before applying any choice.
+func LedgerChoices(ctx context.Context) []string {
+	options, _ := ctx.Value(ledgerChoicesKey{}).([]string)
+	return slices.Clone(options)
+}
+
 const residentLedgerPlannerPrompt = "台账规划：根据 ledger 里的目标和暂停、ledgerPlanGaps 缺项、ledgerPlanFailure 最近失败与 ledgerPlanFacts 当前游戏事实，选择 options 里的一个完整 ID。action/ 是规则已筛过的下一步，action/supply/ 是按原生来源核对的补给报价；expectedProduces 是脚本声明的预期产物，未知来源或能力缺失仅作诊断。愿望可以选 wish/ 提高已有愿望的优先级。缺项未解决时只能选其他已提供的动作，不得自行指定交易、价格、步骤或新愿望。keep 表示保留规则计划。只输出含 goal 的 JSON。"
 
 type residentLedgerPlanEvents uint8
@@ -577,7 +592,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 		deadline, cancel := context.WithTimeout(w.aiContext, 8*time.Second)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
-		reply := w.askAIActor(ctx, brain, residentLedgerPlannerPrompt, input)
+		reply := w.askAIActor(WithLedgerChoices(ctx, input.Options), brain, residentLedgerPlannerPrompt, input)
 		timedOut := deadline.Err() == context.DeadlineExceeded
 		if w.aiContext.Err() != nil {
 			return
