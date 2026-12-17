@@ -139,23 +139,26 @@ func (w *World) travelReferenceFor(f *TravelFact) *travelReferenceNotes {
 
 // travelKnowledgeFor only describes a shop line selected by the caller.
 // Keep personal receipts and forum claims tied to their original script step.
-func (w *World) travelKnowledgeFor(e *entity, line supplyLine, need, have int) (*TravelFact, *travelReferenceNotes, featherHistory) {
+func (w *World) travelKnowledgeFor(e *entity, line supplyLine, need, have int) (*TravelFact, *travelReferenceNotes, featherHistory, string) {
 	quote := line.travelQuote()
 	var history featherHistory
 	if quote != nil && need == 1 && have == 0 {
 		history = w.featherHistoryFor(e, line)
 	}
-	return quote, w.travelReferenceFor(quote), history
+	return quote, w.travelReferenceFor(quote), history, w.forumFareWarning(e, quote, line, need, have)
 }
 
 // Native waypoints have no interpreter PC. Share a price warning only,
 // never a recommendation, quest outcome, witness or historical quote.
 func (w *World) nativeTravelKnowledge(f *assistHelpFacts, e *entity, line supplyLine, need, have int) {
-	f.TravelQuote, f.Reference, f.featherHistory = w.travelKnowledgeFor(e, line, need, have)
-	f.ForumFareWarning = ""
-	q := f.TravelQuote
+	f.TravelQuote, f.Reference, f.featherHistory, f.ForumFareWarning = w.travelKnowledgeFor(e, line, need, have)
+}
+
+// Only share the discrepancy across scripts. Attribution and success still
+// require an exact match with the interrupted program and step.
+func (w *World) forumFareWarning(e *entity, q *TravelFact, line supplyLine, need, have int) string {
 	if q == nil || need != 1 || have != 0 || line.count != 1 || e.floor != q.ShopFloor || !w.residentSupplySharingEnabled() {
-		return
+		return ""
 	}
 	now := w.now()
 	for _, post := range w.aiActors.bbs.posts {
@@ -177,9 +180,9 @@ func (w *World) nativeTravelKnowledge(f *assistHelpFacts, e *entity, line supply
 		if scriptArg(op, 0) != "useitem" || scriptArg(op, 1) != line.item.Name || residentSupplyRevision(source) != k.Revision {
 			continue
 		}
-		f.ForumFareWarning = "论坛有本地图同款羽毛的不同实付记录，请以当前柜台报价为准"
-		return
+		return "论坛有本地图同款羽毛的不同实付记录，请以当前柜台报价为准"
 	}
+	return ""
 }
 
 func (post *ResidentBBSPost) supplyPriceDiffers(quote int) bool {
