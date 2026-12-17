@@ -106,7 +106,7 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	}
 	if level == 25 && (d.floor == 5577 || d.floor == 5578) {
 		if f, next := w.marefiaScenery(transPetRebl2, 25, d.floor); f == d.floor && next > 25 {
-			return "仅二代 MM 达到 25 级上限时在此对话。若上限未变，请再对话。" + sceneryAction(next)
+			return "仅二代 MM 达到 25 级上限时在此对话，一代请去米兰达机场（地图 5542）。若上限未变，请再对话。" + sceneryAction(next)
 		}
 		return ""
 	}

@@ -101,6 +101,7 @@ func (w *World) withMMFlight(programs []*activities.Script) []*activities.Script
 	for _, id := range []string{mmReferral, mmRescue} {
 		p := *road
 		p.ID, p.Aliases, p.SourceLines = id, nil, nil
+		p.Category, p.Folder = "宠物培养", "带MM看风景脚本"
 		floor := mmFlightFloor(id)
 		p.Title = fmt.Sprintf("MM · 二代25级（米兰达→飞龙场 %d）", floor)
 		p.Purpose = "单人带推荐函、捕捉说明书或正在救援时使用。只进场，不交宠。"
