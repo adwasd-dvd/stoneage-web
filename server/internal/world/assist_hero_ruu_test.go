@@ -322,6 +322,74 @@ func TestHeroRuuTrainingResumesOverNativeMineReturn(t *testing.T) {
 	}
 }
 
+// poru/team01 gives all three items in the same exchange, not just
+// the pass used for the next water-stone step.
+func titanRewardCounts(w *World, e *entity) [3]int {
+	return [3]int{w.countItem(e, 18554), w.countItem(e, 18555), w.countItem(e, 18556)}
+}
+
+func TestPlayerTitanHandInCapacity(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		free                    int
+		equipped, confirm, done bool
+	}{
+		{"one slot", 1, false, true, false},
+		{"exact fit", 2, false, true, true},
+		{"extra equipped certificate", 3, true, true, false},
+		{"no pet consent", 3, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, game := setup(t)
+			c := newChar(t, db, "titan-hand-in", 5532, 31, 14)
+			w.Enter(c, &fakeClient{})
+			id := int(c.ID)
+			var ruu *Pet
+			var cert, spare *Item
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level = 80
+				e.setEventNow(64)
+				e.setEventNow(55)
+				for _, ev := range []int{63, 65, 66} {
+					e.setEventDone(ev)
+				}
+				ruu = w.petFromEnemy(game.Battle.Enemies[1483])
+				ruu.Level = 30
+				w.addPet(e, ruu)
+				cert = w.newItem(game.Items[2474])
+				e.inv[data.EquipSlots] = cert
+				if tc.equipped {
+					spare = w.newItem(game.Items[2474])
+					e.inv[0] = spare
+				}
+				for i := data.EquipSlots + 1; i < data.ItemSlots-tc.free; i++ {
+					e.inv[i] = w.newItem(game.Items[18553])
+				}
+				if w.freeBagSlots(e) != tc.free {
+					t.Error("bad capacity fixture")
+				}
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: "quest:hero-water-stone", ConfirmPet: tc.confirm, ConfirmItems: []int{2474}})
+			w.Do(func() {
+				e := w.players[id]
+				w.tickPlayerAssistTasks()
+				rewards := titanRewardCounts(w, e)
+				if tc.done {
+					if !e.eventDone(55) || w.hasItem(e, 2474) || slices.Contains(e.pets.Pets[:], ruu) || rewards != [3]int{1, 1, 1} || w.freeBagSlots(e) != 0 {
+						t.Errorf("hand-in incomplete: event=%v rewards=%v free=%d", e.eventDone(55), rewards, w.freeBagSlots(e))
+					}
+				} else if e.eventDone(55) || !e.eventNow(55) || e.inv[data.EquipSlots] != cert || tc.equipped && e.inv[0] != spare || !slices.Contains(e.pets.Pets[:], ruu) || rewards != [3]int{} {
+					t.Errorf("blocked exchange changed state: rewards=%v", rewards)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("world panic")
+			}
+		})
+	}
+}
+
 func TestResidentHeroWaterStoneTitanRechecksSpareCertificate(t *testing.T) {
 	w, _, game := setup(t)
 	w.Do(func() {
@@ -369,16 +437,17 @@ func TestResidentHeroWaterStoneTitanRechecksSpareCertificate(t *testing.T) {
 		run()
 		if original == nil || r.script != original || !strings.Contains(r.review, "只携带一份采石鉴定书") ||
 			!e.eventNow(55) || e.eventDone(55) ||
-			w.countItem(e, 2474) != 2 || w.hasItem(e, 18554) || !slices.Contains(e.pets.Pets[:], ruu) {
+			w.countItem(e, 2474) != 2 || titanRewardCounts(w, e) != [3]int{} || !slices.Contains(e.pets.Pets[:], ruu) {
 			t.Errorf("extra certificate did not stop the hand-in safely: %s", e.aiActor.goal)
 			return
 		}
+		// Fixture-only change. The actual certificate cannot be deposited.
 		if !w.takeItems(e, []itemNeed{{ID: 2474, N: 1}}, false) {
-			t.Errorf("could not put aside the spare certificate")
+			t.Errorf("fixture could not remove the spare certificate")
 			return
 		}
 		run()
-		if !e.eventDone(55) || w.hasItem(e, 2474) || w.countItem(e, 18554) != 1 || slices.Contains(e.pets.Pets[:], ruu) {
+		if !e.eventDone(55) || w.hasItem(e, 2474) || titanRewardCounts(w, e) != [3]int{1, 1, 1} || slices.Contains(e.pets.Pets[:], ruu) {
 			t.Errorf("single-certificate hand-in incomplete: %s", e.aiActor.goal)
 		}
 	})
