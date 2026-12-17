@@ -12,10 +12,13 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "proof", "proof-revised", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
+			withProof := mode == "proof" || mode == "proof-revised"
+			var source *activities.Script
+			var price int
 			var m scriptHelpModel
 			var e *entity
 			var task *playerAssistTask
@@ -23,13 +26,31 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
 			item := activities.ContractItem{Name: "feather:3000", Count: 1}
 			w.Do(func() {
-				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				residents := 1
+				if withProof {
+					residents++
+				}
+				if err := w.LoadAIActors(t.Context(), 1, residents); err != nil {
 					t.Error(err)
 					return
 				}
+				if withProof {
+					w.EnableAIResidentExpeditions()
+					w.aiActors.workLedger = residentLedgerOn
+					w.aiActors.nextTick = now.Add(24 * time.Hour)
+					author := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 91, 90)
+					author.char.Level, author.char.HP = 50, -1
+					source = &activities.Script{ID: "flight-source", Title: "羽毛旅行", Category: "交通"}
+					w.aiActors.scripts = map[string]*activities.Script{source.ID: source}
+					lesson := publishLedgerFlight(t, w, author, now, source)
+					price = lesson.spec.Price
+					// Restore the requesting resident's controllable clock.
+					*now = w.now()
+					w.now = func() time.Time { return *now }
+				}
 				w.aiActors.nextTick = now.Add(time.Hour)
 				w.RecordAIHistory = true
-				p := w.aiActors.profiles[aiCompanionProfiles]
+				p := w.aiActors.profiles[aiCompanionProfiles+residents-1]
 				p.resident.circuit, p.resident.doorOffset = w.fishingResidentCircuit(), 0
 				e = w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
 				prepareSharedAssistResident(w, e)
@@ -65,6 +86,13 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if withProof {
+				if !strings.Contains(facts.PriorFeatherFlight, "历史记录") || facts.FillGold != price {
+					t.Fatalf("missing matching purchase in model input %+v", facts)
+				}
+			} else if facts.PriorFeatherFlight != "" {
+				t.Fatal("unexpected history without a published flight")
+			}
 			if facts.FillGold <= 0 || !slices.Contains(facts.Options, "fill") || facts.Checkpoint.TargetFloor != 3000 || facts.Have != 0 || facts.Need != 1 {
 				t.Fatalf("bad facts %+v", facts)
 			}
@@ -74,6 +102,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					t.Error("invalid request")
 				}
 				switch mode {
+				case "proof-revised":
+					source.Code = append(source.Code, []string{"end"})
+					fresh := w.assistHelpPlan(e, task)
+					if fresh.PriorFeatherFlight != "" || !slices.Equal(fresh.Options, facts.Options) || fresh.FillGold != price {
+						t.Error("revision should invalidate only the evidence")
+					}
 				case "expired":
 					*now = now.Add(assistHelpDeadline)
 				case "ledger-replaced":
@@ -86,11 +120,14 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				fill := e.assistTask
-				if mode != "ok" && mode != "blocked" {
+				if mode != "ok" && mode != "blocked" && mode != "proof" {
 					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
 						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
 					}
 					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
+					if mode == "proof-revised" {
+						want = ScriptHelpStats{Requested: 1, WithFeatherProof: 1, Handback: 1}
+					}
 					if mode == "expired" {
 						want = ScriptHelpStats{Requested: 1, Timeout: 1, Handback: 1}
 					}
@@ -129,6 +166,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
+				if withProof {
+					want.WithFeatherProof = 1
+				}
 				if got := w.aiActors.scriptHelp.Resident; got != want {
 					t.Errorf("before flight %+v", got)
 				}
@@ -143,6 +183,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want.Advanced++
+				if withProof {
+					want.AdvancedWithFeatherProof = 1
+				}
 				if w.aiActors.scriptHelp.Resident != want || task.help.progress != nil {
 					t.Errorf("flight %+v", w.aiActors.scriptHelp)
 				}

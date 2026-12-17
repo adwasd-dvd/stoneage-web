@@ -11,6 +11,74 @@ import (
 	"sa/server/internal/proto"
 )
 
+// Publish through the native interpreter, including checkout and resumption.
+func publishLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script) *experienceScript {
+	t.Helper()
+	w.EnableExperienceScripts()
+	r := e.aiActor.resident
+	e.inv = &inventory{}
+	e.char.Gold = 100000
+	_, e.char.MP = w.maxHPMP(e)
+	r.nextGearSupply = now.Add(time.Hour)
+	program.Floor = e.floor
+	item := activities.ContractItem{Name: "feather:3000", Count: 1}
+	program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
+	program.Code = [][]string{{"useitem", item.Name}, {"end"}}
+	w.aiActors.scriptStarts = map[int][]residentScriptEntry{
+		e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
+	}
+	w.observeResidentWorkLedger(e)
+	w.startResidentScript(e, program)
+	w.observeResidentWorkLedger(e)
+	original := r.script
+	for range 45 {
+		if r.script == nil {
+			break
+		}
+		*now = now.Add(time.Second)
+		w.stepResidentScript(e)
+	}
+	block := r.workLedger.block("script:" + program.ID)
+	if r.script != nil || block == nil || block.checkpoint == nil || block.checkpoint.run != original {
+		t.Fatal("the original interpreter did not retain the blocked feather checkpoint")
+	}
+	remedies, blocked := w.residentInterruptedPreparation(e, program)
+	if blocked != nil || len(remedies) != 1 {
+		t.Fatal("existing preparation could not quote the required feather")
+	}
+	// Exercise the shared entry also used by #714's planner. The active
+	// checkpoint identifies the source without the planner's own files.
+	if !w.holdResidentSupply(e, []supplyLine{remedies[0].supplyLine()}, "台账规划 · 补给", nil, nil) {
+		t.Fatal("the shared executor refused the native quote")
+	}
+	runResidentSupply(t, w, e)
+	if len(w.experienceScripts) != 0 || r.experienceDraft == nil || r.experienceDraft.checkpoint != original {
+		t.Fatal("native purchase alone must leave an unverified draft tied to the blocked run")
+	}
+	w.observeResidentWorkLedger(e)
+	if r.workLedger.Resume == nil || r.workLedger.Resume.checkpoint == nil {
+		t.Fatal("the paid native supply did not queue the original checkpoint")
+	}
+	for range 60 {
+		if len(w.experienceScripts) != 0 {
+			break
+		}
+		// Keep the ledger and executor on the same simulated clock after
+		// the shared supply helper has advanced it.
+		n := w.now().Add(time.Second)
+		w.now = func() time.Time { return n }
+		w.stepAIActors(n, true, true, false)
+	}
+	if len(w.experienceScripts) != 1 {
+		t.Fatalf("native purchase, feather consumption and original completion published %d versions", len(w.experienceScripts))
+	}
+	var lesson *experienceScript
+	for _, published := range w.experienceScripts {
+		lesson = published
+	}
+	return lesson
+}
+
 func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 	w, db, _ := setup(t)
 	player := newChar(t, db, "experience-panel", fishingVillage, 91, 90)
@@ -18,69 +86,10 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 	w.Enter(player, &fakeClient{})
 	w.Do(func() {
 		e, now, program := ledgerResident(t, w, "on")
-		w.EnableExperienceScripts()
+		lesson := publishLedgerFlight(t, w, e, now, program)
 		r := e.aiActor.resident
-		e.inv = &inventory{}
-		e.char.Gold = 100000
-		_, e.char.MP = w.maxHPMP(e)
-		r.nextGearSupply = now.Add(time.Hour)
-		program.Floor = e.floor
 		item := activities.ContractItem{Name: "feather:3000", Count: 1}
-		program.Contract = contractProgram(e, activities.ContractRequires{Items: []activities.ContractItem{item}}).Contract
-		program.Code = [][]string{{"useitem", item.Name}, {"end"}}
-		w.aiActors.scriptStarts = map[int][]residentScriptEntry{
-			e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
-		}
-		w.observeResidentWorkLedger(e)
-		w.startResidentScript(e, program)
-		w.observeResidentWorkLedger(e)
-		original := r.script
-		for range 45 {
-			if r.script == nil {
-				break
-			}
-			*now = now.Add(time.Second)
-			w.stepResidentScript(e)
-		}
-		block := r.workLedger.block("script:" + program.ID)
-		if r.script != nil || block == nil || block.checkpoint == nil || block.checkpoint.run != original {
-			t.Fatal("the original interpreter did not retain the blocked feather checkpoint")
-		}
-		remedies, blocked := w.residentInterruptedPreparation(e, program)
-		if blocked != nil || len(remedies) != 1 {
-			t.Fatal("existing preparation could not quote the required feather")
-		}
-		// Exercise the shared entry also used by #714's planner. The active
-		// checkpoint identifies the source without the planner's own files.
-		if !w.holdResidentSupply(e, []supplyLine{remedies[0].supplyLine()}, "台账规划 · 补给", nil, nil) {
-			t.Fatal("the shared executor refused the native quote")
-		}
-		runResidentSupply(t, w, e)
-		if len(w.experienceScripts) != 0 || r.experienceDraft == nil || r.experienceDraft.checkpoint != original {
-			t.Fatal("native purchase alone must leave an unverified draft tied to the blocked run")
-		}
-		w.observeResidentWorkLedger(e)
-		if r.workLedger.Resume == nil || r.workLedger.Resume.checkpoint == nil {
-			t.Fatal("the paid native supply did not queue the original checkpoint")
-		}
-		for range 60 {
-			if len(w.experienceScripts) != 0 {
-				break
-			}
-			// Keep the ledger and executor on the same simulated clock after
-			// the shared supply helper has advanced it.
-			n := w.now().Add(time.Second)
-			w.now = func() time.Time { return n }
-			w.stepAIActors(n, true, true, false)
-		}
 		human := w.players[int(player.ID)]
-		if len(w.experienceScripts) != 1 {
-			t.Fatalf("native purchase, feather consumption and original completion published %d versions", len(w.experienceScripts))
-		}
-		var lesson *experienceScript
-		for _, published := range w.experienceScripts {
-			lesson = published
-		}
 		spec := lesson.spec
 		line, ok := w.experienceScriptOrder(spec)
 		if !ok || lesson.program.ID != spec.version() {
