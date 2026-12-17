@@ -97,3 +97,43 @@ func checkNorthMail(t *testing.T, w *World, e *entity, gold int) {
 		}
 	}
 }
+
+// North 37 can use a carried Hottar fare for the return. Flying there
+// directly would require a purchase or depositing a stack of Marina fares.
+func TestNorth34MailKatanAlternative(t *testing.T) {
+	for _, reason := range []string{"reserve", "stack"} {
+		t.Run(reason, func(t *testing.T) {
+			w, _, g := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				gemLibrary(t, w)
+				w.EnableAIResidentExpeditions()
+				e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2009, 16, 34)
+				equipGemTraveller(t, w, e)
+				removeAntelopeFeather(e)
+				for _, n := range []int{4, 9, 10, 11, 12, 13} {
+					e.setEventDone(n)
+				}
+				for _, n := range []int{2474, 2450, 13070, 13061, 13062, 13072} {
+					w.addItem(e.inv, w.newItem(g.Items[n]))
+				}
+				if reason == "reserve" {
+					e.char.Gold = w.residentProtectedGold(e) + 2049
+				} else {
+					w.addItem(e.inv, w.newItem(g.Items[13062]))
+				}
+				before, fares := e.char.Gold, w.countItem(e, 13062)
+				trip := w.planMarjuDeparture(e, w.residentDecisionState(e))
+				if !w.north34Counter(e) || trip.direct || trip.value <= 0 || !w.stepMarjuDeparture(e) || e.floor != 1400 || w.hasItem(e, 13070) || e.char.Gold != before || w.countItem(e, 13062) != fares || !w.hasItem(e, 13072) || !w.hasItem(e, 13061) {
+					t.Error("Katan alternative", trip.direct, trip.value, e.floor, fares)
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}

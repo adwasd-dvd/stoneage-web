@@ -58,6 +58,9 @@ func (w *World) north34MailHint(e *entity) string {
 	if residentHasFreight(e) || w.automaticWarpBlocked(e) {
 		return automaticWarpAdvice
 	}
+	if e.floor == 2009 && w.hasItem(e, 13070) && w.hasItem(e, 13061) && w.hasItem(e, 13062) {
+		return "可用卡坦单人票飞到卡坦，再步行到霍特尔。保留萨村、渔村票。也可备霍特尔单人票直飞，缺返程票需另补 2000 石币。"
+	}
 	if !w.hasItem(e, 13072) || !w.hasItem(e, 13061) {
 		before := ""
 		if e.floor == 1112 {

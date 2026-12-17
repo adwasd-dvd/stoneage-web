@@ -3,7 +3,6 @@ package world
 import (
 	"strconv"
 
-	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
@@ -46,19 +45,32 @@ func (w *World) north34Mail(e *entity) bool {
 
 func (w *World) north34Counter(e *entity) bool {
 	switch e.floor {
-	case 2009:
-		// At the shared counter the Katan departure remains available when
-		// the direct ticket was never deposited.
-		return w.north34Mail(e) && (w.hasItem(e, 13072) || w.poolItemCount(e, activities.ContractItem{ID: 13072}) > 0)
-	case 1112, 2006, 2000, 7407, 7119, 7203, 7305:
+	case 1112, 2006, 2000, 2009, 7407, 7119, 7203, 7305:
 		return w.north34Mail(e)
 	}
 	return false
 }
 
+type marjuDeparturePlan struct {
+	southDeparturePlan
+	direct bool
+}
+
+// A single counter serves two manuscripts. A previous Sadon hand-in
+// must not suppress a feasible Katan trip when direct travel fails.
+func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) marjuDeparturePlan {
+	if w.north34Counter(e) {
+		trip := w.quoteMarjuDeparture(e, state, true)
+		if trip.value > 0 || e.floor != 2009 {
+			return marjuDeparturePlan{trip, true}
+		}
+	}
+	return marjuDeparturePlan{w.quoteMarjuDeparture(e, state, false), false}
+}
+
 // North 37, 55–80. Carry the Marina fare through the whole delivery.
 // Score the actual quest after predicting the flight and shop purchase.
-func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) southDeparturePlan {
+func (w *World) quoteMarjuDeparture(e *entity, state residentDecisionState, direct bool) southDeparturePlan {
 	var none southDeparturePlan
 	switch e.floor {
 	case 100:
@@ -68,7 +80,7 @@ func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) south
 		}
 	case 2009, 1400, 1302, 1300:
 	default:
-		if !w.north34Counter(e) {
+		if !direct {
 			return none
 		}
 	}
@@ -95,7 +107,6 @@ func (w *World) planMarjuDeparture(e *entity, state residentDecisionState) south
 	probe := *e
 	probe.inv = &bag
 	need, missing := 0, 0
-	direct := w.north34Counter(e)
 	var trip southDeparturePlan
 	if direct {
 		var ok bool
@@ -169,8 +180,8 @@ func (w *World) stepMarjuDeparture(e *entity) bool {
 	if trip.value <= 0 {
 		return false
 	}
-	if w.north34Counter(e) {
-		return w.stepNorthExchange(e, trip, marjuTickets)
+	if trip.direct {
+		return w.stepNorthExchange(e, trip.southDeparturePlan, marjuTickets)
 	}
 	if trip.draw.npc != nil {
 		return w.prepareResidentScript(e, &residentMarjuScript, trip.draw)

@@ -427,7 +427,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if trip := w.planMarjuDeparture(e, state); trip.value > bestQuest.value {
 		bestQuestID = marjuApproachID
 		title := "从卡坦步行到霍特尔，备好羽毛找马祖送信"
-		if w.north34Counter(e) {
+		if trip.direct {
 			title = "萨顿交件后备票直飞霍特尔，找马祖送信"
 		} else if e.floor == 1300 || e.floor == 1302 {
 			title = "在霍特尔备票，找马祖送信"
