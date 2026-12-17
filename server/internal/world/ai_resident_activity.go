@@ -372,6 +372,10 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 		}
 		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
+		if pair != nil && id == "dark-cave-entry" && (e.floor != 300 || !w.canReachPetCaveEntrance(e)) {
+			// The local gate budget excludes the crossing to western Giiru.
+			minutes += residentDarkApproachMinutes
+		}
 		if minutes <= 0 {
 			minutes = min(20, max(5, plan.Reward.Minutes+5))
 		}
@@ -461,6 +465,13 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	for _, p := range residentActivities {
 		// A full script roster cannot fall back to a walk without a pair.
 		if residentRebirthCavePlan(p.ID) && r.script == nil && hasMatureMarefia(e) {
+			// A scored missing-feather trip can shop, but may not fly
+			// until the interpreter has taken ownership of the pair.
+			if id == "dark-cave-entry" && p.ID == id && w.aiActors.activeScriptTrials < 6 &&
+				residentSelectedBid(r.intent).Quest == id && !w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[id]) &&
+				w.stepResidentQuestTravel(e, p) {
+				return true
+			}
 			continue
 		}
 		if id == "" && p.ID == "dream-light" {
@@ -563,7 +574,11 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
-	return w.nativeActivityStepWithSubplan(e, plan, true)
+	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
+	if !ok && plan.ID == "dark-cave-entry" {
+		return w.petCaveTravel(e)
+	}
+	return step, ok
 }
 
 func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {

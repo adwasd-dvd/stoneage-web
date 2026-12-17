@@ -1055,10 +1055,11 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 				e.stepTokens = max(1, e.stepTokens)
 			}
 			script := p.resident.script
-			if script == nil || !script.mountChosen {
+			pendingPair := w.pendingCavePair(e)
+			if !pendingPair && (script == nil || !script.mountChosen) {
 				w.maintainAIActorMount(e)
 			}
-			if roster.adaptiveTraining && (script == nil || !script.battleChosen) {
+			if !pendingPair && roster.adaptiveTraining && (script == nil || !script.battleChosen) {
 				w.improveResidentBattlePet(e)
 			}
 			w.stepAIResident(e)

@@ -245,9 +245,6 @@ func (b *petBlessing) stillTravelling(e *entity) bool {
 // The optional leveling campaign normally hunts character guardians first.
 // Leave an eligible pet trip on the shared cave maps to normal scoring.
 func (w *World) residentOnPetCaveTrip(e *entity) bool {
-	if e.floor != 300 && (e.floor < 32001 || e.floor > spiritKingFloor) {
-		return false
-	}
 	r := e.aiActor.resident
 	if r.script != nil {
 		return r.script.cavePets != nil
@@ -255,8 +252,16 @@ func (w *World) residentOnPetCaveTrip(e *entity) bool {
 	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" {
 		return true
 	}
-	return e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil &&
-		(e.floor != 300 || w.canReachPetCaveEntrance(e))
+	if e.pets == nil || !hasMatureMarefia(e) || w.residentBlessingCandidate(e, nil) == nil {
+		return false
+	}
+	if e.floor >= 32001 && e.floor <= spiritKingFloor || e.floor == 300 && w.canReachPetCaveEntrance(e) {
+		return true
+	}
+	step, ok := w.petCaveTravel(e)
+	// Missing fare belongs to this trip. A guardian hunt must not
+	// buy the same ticket without the quest budget and slot checks.
+	return ok && (step.Blocked == "" || step.Lack != nil && step.Lack.Name == fordeFeather)
 }
 
 func (w *World) canReachPetCaveEntrance(e *entity) bool {
@@ -264,6 +269,27 @@ func (w *World) canReachPetCaveEntrance(e *entity) bool {
 	if !ok {
 		return false
 	}
-	step, ok := w.nativeActivityStep(e, plan)
+	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
 	return ok && step.Blocked == ""
+}
+
+// Protect a paused pair before its checkpoint is validated and the short
+// gaps outside the interpreter (shopping and the walk to the king).
+// Never restore a pet or authorize an exchange from an old instruction.
+func (w *World) pendingCavePair(e *entity) bool {
+	r := e.aiActor.resident
+	if r.script != nil {
+		return false
+	}
+	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" && residentRebirthCavePlan(cp.Resident.ActivityID) {
+		return true
+	}
+	if e.pets == nil || !hasMatureMarefia(e) {
+		return false
+	}
+	if e.floor == spiritKingFloor {
+		return w.residentPetBlessing(e) != nil
+	}
+	// Allow one scheduling interval for renewal while walking to the shop.
+	return w.now().Before(r.intent.Until.Add(residentStepGap)) && residentSelectedBid(r.intent).Quest == "dark-cave-entry" && w.residentBlessingCandidate(e, nil) != nil
 }
