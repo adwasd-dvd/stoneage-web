@@ -27,7 +27,7 @@ func antelopeFirstApproach(e *entity) bool {
 		return false
 	}
 	switch e.floor {
-	case 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
+	case 5000, 5001, 5106, 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
 		return true
 	}
 	return false

@@ -157,16 +157,19 @@ func antelopeLoginFlights(t *testing.T, mixed bool) {
 }
 func TestAntelopeResident(t *testing.T) {
 	for _, mixed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed, "") })
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed, "", 0) })
 	}
 }
 func TestAntelopeAdmission(t *testing.T) {
-	for _, action := range []string{"suspend", "readmit", "cancel", "other"} {
-		t.Run(action, func(t *testing.T) { antelopeResidentFlights(t, false, action) })
+	for _, action := range []string{"suspend", "cancel", "other"} {
+		t.Run(action, func(t *testing.T) { antelopeResidentFlights(t, false, action, 300) })
+	}
+	for _, floor := range []int{5001, 5000, 300, 5106} {
+		t.Run(fmt.Sprintf("readmit-%d", floor), func(t *testing.T) { antelopeResidentFlights(t, false, "readmit", floor) })
 	}
 }
 
-func antelopeResidentFlights(t *testing.T, mixed bool, action string) {
+func antelopeResidentFlights(t *testing.T, mixed bool, action string, pauseFloor int) {
 	var paidGold int
 	gold := 44000
 	if mixed {
@@ -225,7 +228,16 @@ func antelopeResidentFlights(t *testing.T, mixed bool, action string) {
 		if !antelopeStart(t, w, e) {
 			return
 		}
-		if until < 0 {
+		if i == 0 && action == "readmit" {
+			switch pauseFloor {
+			case 5001:
+				runHuntTest(t, w, e, 0, 13065, 1)
+			case 5106:
+				runHuntTest(t, w, e, 0, 13067, 1)
+			default:
+				runGemTest(t, w, e, pauseFloor)
+			}
+		} else if until < 0 {
 			runGemTest(t, w, e, -until)
 		} else if until > 0 {
 			runHuntTest(t, w, e, 0, until, 1)
@@ -244,7 +256,7 @@ func antelopeResidentFlights(t *testing.T, mixed bool, action string) {
 			}
 		}
 		if i == 0 && action != "" {
-			if !w.residentCanPause(p) || e.eventNow(30) || e.eventNow(54) || w.countItem(e, 13065) != 1 || p.goal != "辅助 · "+antelopeTitle {
+			if e.floor != pauseFloor || !w.residentCanPause(p) || e.eventNow(30) || e.eventNow(54) || w.countItem(e, 13065) != 1 || p.goal != "辅助 · "+antelopeTitle {
 				t.Fatalf("ineligible pause at %d, goal=%q, tickets=%d", e.floor, p.goal, w.countItem(e, 13065))
 			}
 			paidGold = e.char.Gold
@@ -269,7 +281,7 @@ func antelopeResidentFlights(t *testing.T, mixed bool, action string) {
 				if w.now().Before(p.resident.nextIntent) || w.now().Before(p.resident.intent.Until) {
 					t.Fatal("old selection still live")
 				}
-				if p.entity == nil || !antelopeStart(t, w, p.entity) || p.entity.char.Gold != paidGold || w.countItem(p.entity, 13065) != 1 {
+				if p.entity == nil || !antelopeReserved(p.entity, 13065) || !antelopeStart(t, w, p.entity) || p.entity.char.Gold != paidGold || w.countItem(p.entity, 13065) != 1 {
 					t.Fatal("same profile failed to resume with original ticket")
 				}
 				return
