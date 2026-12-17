@@ -353,6 +353,8 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 			w.offerPathRetry(e, task.goal, &p)
 			if p.PathReachableNow && p.plainWalk {
 				p.PathRecheck = plainWalkRecheck
+			} else if w.sealTransferConfirmed(e, task, p) {
+				p.PathRecheck = sealTransferRecheck
 			} else if p.PathReachableNow && w.sadonApproachConfirmed(e, task, p) {
 				p.PathRecheck = sadonApproachRecheck
 			}
@@ -610,6 +612,9 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 			}
 		case "retry":
 			state, detail, confirmable = "preview", "重新检查当前条件并从原步骤继续。", true
+			if q.plan.PathRecheck == sealTransferRecheck {
+				detail = sealTransferRecheck
+			}
 		case "check":
 			switch q.plan.Failure {
 			case assistReasonMissingItem:
@@ -618,6 +623,8 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
 				if q.plan.plainWalk {
 					detail = q.plan.walkCheckDetail()
+				} else if q.plan.PathRecheck == sealTransferRecheck {
+					detail = sealTransferRecheck
 				} else if q.plan.PathRecheck == sadonApproachRecheck {
 					detail = "已找到走近老人萨顿的路线，请核对接取条件后继续。"
 				} else if q.plan.PathReachableNow {

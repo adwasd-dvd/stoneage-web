@@ -3,6 +3,8 @@ package world
 import (
 	"fmt"
 	"slices"
+
+	"sa/server/internal/activities"
 )
 
 func sealWalk(id string) bool {
@@ -95,4 +97,36 @@ func (w *World) sealGuide(e *entity) (string, *questKnowledge) {
 		hint = fmt.Sprintf("前往材料区第%d层，到站后刷新。", target-30610) + hint
 	}
 	return walk(id, hint)
+}
+
+// kingwarp.create uses a same-floor hop before the stairs. Keep the
+// checkpoint on that hop. A confirmed path to it says nothing about
+// reaching the second portal from its landing.
+const sealTransferRecheck = "暂停后已重新找到通往一层（7,23）的路。这是固定同层传送，落在一层（8,4），留在一层符合预期。下一步才从（44,4）上二层。重试只复验并继续当前步骤。"
+
+func (w *World) sealTransferConfirmed(e *entity, t *playerAssistTask, p assistHelpPlan) bool {
+	if e.floor != 30611 || !slices.Contains(sealClimbs[:], t.start.ID) || t.training == nil || t.training.step != 0 || e.party != nil || !p.PathReachableNow || p.Checkpoint != w.assistHelpCheckpoint(e, t) {
+		return false
+	}
+	id, _ := w.sealGuide(e)
+	route := t.training.destination.script
+	if id != t.start.ID || route == nil || len(route.Steps) < 2 {
+		return false
+	}
+	first := route.Steps[0]
+	if t.goal != nativeRouteWaypoint(first) || t.goal.reached(e.x, e.y) || t.route.Action != first.Action || t.route.At != first.At || t.route.To != first.To {
+		return false
+	}
+	for i, hop := range [2][5]int{{7, 23, 30611, 8, 4}, {44, 4, 30612, 25, 25}} {
+		x, y, to, dx, dy := hop[0], hop[1], hop[2], hop[3], hop[4]
+		step := route.Steps[i]
+		warp, ok := w.game.WarpAt(e.floor, x, y)
+		floor := w.game.Floors[to]
+		if step.Floor != e.floor || step.Action != activities.RouteWarp || step.At != (activities.Point{x, y}) || step.To != to ||
+			!ok || warp.Free != "" || warp.Period != "" || warp.ToFloor != to || warp.ToX != dx || warp.ToY != dy ||
+			floor == nil || !floor.In(dx, dy) || w.warpClosedReason(warp) != "" {
+			return false
+		}
+	}
+	return true
 }

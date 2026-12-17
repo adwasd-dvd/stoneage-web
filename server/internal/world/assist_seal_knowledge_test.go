@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,9 +139,26 @@ func TestSealResidentHelp(t *testing.T) {
 			}
 			f := nextScriptHelpFacts(t, m)
 			k := f.QuestKnowledge
-			if k == nil || k.Phase != "route" || !strings.Contains(k.Next, "2层水原石") || strings.Contains(k.Next, "private") || !f.PathReachableNow {
-				t.Fatalf("facts %+v path=%v", k, f.PathReachableNow)
+			if k == nil || k.Phase != "route" || !strings.Contains(k.Next, "2层水原石") || strings.Contains(k.Next, "private") || !f.PathReachableNow || f.PathRecheck != sealTransferRecheck {
+				t.Fatalf("facts %+v path=%v recheck=%q", k, f.PathReachableNow, f.PathRecheck)
 			}
+			w.Do(func() {
+				plan := w.assistHelpPlan(e, task)
+				probe := *task
+				training := *task.training
+				route := *training.destination.script
+				route.Steps = slices.Clone(route.Steps)
+				training.destination.script = &route
+				probe.training = &training
+				if !plan.matches(w.assistHelpPlan(e, &probe)) {
+					t.Error("identical checkpoint rejected")
+				}
+				route.Steps[1].To++
+				changedPlan := w.assistHelpPlan(e, &probe)
+				if changedPlan.PathRecheck == sealTransferRecheck || plan.matches(changedPlan) {
+					t.Error("stale stairs accepted")
+				}
+			})
 			if changed {
 				w.Do(func() { w.addItem(e.inv, w.newItem(g.Items[19634])) })
 			}
