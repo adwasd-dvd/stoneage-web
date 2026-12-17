@@ -242,15 +242,9 @@ func TestResidentGateForageMarket(t *testing.T) {
 			if e.floor == fishingOutskirts {
 				break
 			}
-			if e.floor == c.villageFloor {
-				if !w.forageResidentMeat(e) {
-					t.Fatal("cannot resume forage")
-				}
-			} else {
-				w.stepAIResident(e)
-			}
+			w.stepAIResident(e)
 		}
-		if e.floor != fishingOutskirts {
+		if e.floor != fishingOutskirts || e.aiActor.goal != "打猎攒口粮和补给钱" {
 			t.Fatalf("missed hunting trip %d %s", e.floor, e.aiActor.goal)
 		}
 		for i := data.EquipSlots + 6; i < data.ItemSlots; i++ {

@@ -132,6 +132,7 @@ type aiResident struct {
 	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
+	gateForageUntil                              time.Time
 	returning                                    bool
 	defeats                                      int
 	criticalSince                                time.Time
@@ -673,6 +674,9 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		if w.retryPartialArrival(e) {
+			return
+		}
+		if !r.gateForageUntil.IsZero() && w.resumeGateForage(e) {
 			return
 		}
 		if w.chooseResidentIntent(e) {

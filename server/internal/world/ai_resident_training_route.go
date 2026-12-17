@@ -865,7 +865,11 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
 		return aiWaypoint{}, false
 	}
-	state := w.residentDecisionState(e)
+	hp, _ := w.maxHPMP(e)
+	state := residentDecisionState{HP: decisionHP(e.char.HP, hp)}
+	if w.fixedResidentLeveling(e) {
+		state = w.residentDecisionState(e)
+	}
 	if !w.residentCampaignGoalAllowed(e, state, "market", "", false) || !w.residentCampaignGoalAllowed(e, state, "forage", "", false) {
 		return aiWaypoint{}, false
 	}
@@ -876,7 +880,7 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	if !ok {
 		return aiWaypoint{}, false
 	}
-	if _, ok := w.residentTownSaleETA(e, inside, door); !ok {
+	if !door.reached(e.x, e.y) && len(w.searchAIResidentPath(e, e.x, e.y, door, 85)) == 0 {
 		return aiWaypoint{}, false
 	}
 	for w.freeBagSlots(&probe) < 2 {
@@ -915,6 +919,22 @@ func (w *World) gateArrival(e *entity, door aiWaypoint, floor int) (*entity, boo
 	probe := *e
 	probe.floor, probe.x, probe.y = floor, warp.ToX, warp.ToY
 	return &probe, true
+}
+
+// Only keep the handoff while the original cash gap remains. A new
+// assignment, failed sale or expired window returns control to the planner.
+func (w *World) resumeGateForage(e *entity) bool {
+	r := e.aiActor.resident
+	if w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy() && w.residentLedgerActiveBlock(e, residentBlockGold) && (w.Rules.DropRate > 0 || w.Rules.BattleGold > 0) && w.Rules.EncounterRate > 0 {
+		if e.floor == r.circuit.marketFloor {
+			return false
+		}
+		if (e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {
+			return true
+		}
+	}
+	r.gateForageUntil = time.Time{}
+	return false
 }
 
 func (w *World) stepResidentGateLayover(e *entity) bool {
@@ -958,6 +978,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		e.aiActor.goal = "任务缺钱，先去市场卖多余物资，腾出打猎空位"
 		w.walkAIResident(e, door)
 		if e.floor == c.marketFloor {
+			r.gateForageUntil = now.Add(3 * time.Minute)
 			t.gateLayover = false
 			t.gateRest = aiWaypoint{}
 			r.stall = residentStall{}
