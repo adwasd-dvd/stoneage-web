@@ -76,6 +76,9 @@ func (w *World) northExchange(e *entity, route northTransfer) (entity, southDepa
 			rows--
 		}
 		id := route.store[i]
+		if id == 0 {
+			continue
+		}
 		slot := residentFreightFeatherItemSlot(e, id)
 		if slot < 0 {
 			continue

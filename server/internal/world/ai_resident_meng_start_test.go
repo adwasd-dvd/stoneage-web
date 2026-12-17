@@ -208,6 +208,15 @@ func north34Resident(t *testing.T, onward, mail bool) {
 			finishNorthMail(t, w, e)
 			reload()
 			checkNorthMail(t, w, e, 46950)
+			if t.Failed() || !startNorthAxe(t, w, e) {
+				return
+			}
+			reload()
+			if !playYam(t, w, e) {
+				return
+			}
+			reload()
+			checkNorthAxe(t, w, e, 42950)
 		})
 	}
 }

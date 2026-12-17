@@ -3030,6 +3030,12 @@ test("Yam axe offers a walking round trip alongside the two-feather goal", () =>
   assert.deepEqual([...group.choices.keys()], ids);
   assert.match(group.hint, /霍特尔、卡坦羽毛各一张.*步行.*再和马提对话拿感谢信/);
   assert.equal(filterScriptCatalog(rows, "改良斧头", "任务", true).length, ids.length);
+  const afterMail = extra => taskChoices([...rows, { id: "quest:yam-trip", title: "去卡坦送斧", category: "任务", native: true, progress: "在霍特尔备票，步行去卡坦", ...extra }]).find(g => g.title === group.title);
+  assert.equal(afterMail({}).choices.get("quest:yam-trip"), "准备");
+  assert.match(afterMail({goldBudget: 4000}).hint, /霍特尔备票.*4000.*卡坦.*交信/);
+  assert.match(afterMail({goldBudget: 0}).hint, /两村票已备齐/);
+  assert.match(afterMail({reason: "单人票费用不足"}).hint, /费用不足.*分段带路.*无需羽毛/);
+  assert.doesNotMatch(afterMail({reason: "单人票费用不足"}).hint, /已备齐|确认后/);
   const manual = taskChoices(rows.slice(0, -1)).find(g => g.title === group.title);
   assert.equal(manual.target, "");
   assert.match(manual.hint, /手动对话，无需羽毛/);
