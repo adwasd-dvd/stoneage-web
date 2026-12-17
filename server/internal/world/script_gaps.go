@@ -654,7 +654,7 @@ func (w *World) bagJunk(e *entity, slot int, keep []activities.ContractItem) *da
 	def := w.aiTradeItem(e, slot)
 	if def == nil || e.inv[slot].QuestReward || def.Type == data.ItemWares || data.EquipSlot(def.Type) >= 0 || isBattleRecovery(def) ||
 		isEnergyRecovery(def) || def.UseFunc == "ITEM_useRecovery" || residentTravelFeather(def) ||
-		residentPetFoodLoyalty(def) > 0 || def.ID == 11881 || def.ID == 11841 || def.ID == 2414 || nativeRouteItem(def.ID) ||
+		residentPetFoodLoyalty(def) > 0 || def.ID == 11881 || def.ID == 11841 || def.ID == 2414 || def.ID == 2415 || nativeRouteItem(def.ID) ||
 		slices.ContainsFunc(keep, func(item activities.ContractItem) bool { return contractItemMatches(def, item) }) {
 		return nil
 	}

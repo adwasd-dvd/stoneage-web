@@ -99,6 +99,9 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		value = 24
 	}
 	var reasons []string
+	if plan.ID == "hero-shell" && e.eventDone(2) {
+		reasons = append(reasons, "重领入岛需要的贝壳")
+	}
 	if _, earned := e.aiActor.resident.milestones[fmt.Sprintf("quest:%d", plan.Event)]; !earned {
 		for _, quest := range w.game.Quests {
 			if quest.ID == plan.Event && quest.State == "已完成" {

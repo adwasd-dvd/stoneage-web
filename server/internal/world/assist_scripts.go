@@ -99,6 +99,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == shellFlowerPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentShellFlowerScript.Purpose
+			}
 			if plan.ID == foobaPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentFoobaScript.Purpose
@@ -269,6 +273,8 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Progress = "已接下任务，进度保存在角色身上"
 	}
 	switch {
+	case plan.ID == shellFlowerPlan && e.eventDone(2) && !w.hasItem(e, 2415):
+		entry.Reason = w.flowerRecoveryHint(e)
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
 	case questApproachOnly(e, plan):
@@ -282,6 +288,9 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.StartAnyway = plan.ID == "dream-light" && step.BagNeed > 0
 	default:
 		entry.Purpose = step.Task
+		if plan.ID == shellFlowerPlan {
+			entry.Purpose += "。交出贝壳后需重新取得才能进入英雄岛。"
+		}
 		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
 			entry.Reason = blocked // the route ahead cannot be continued (#660)
 		}

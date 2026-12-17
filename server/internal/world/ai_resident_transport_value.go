@@ -61,11 +61,11 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 			(isDreamGuide(p.ID) && !strings.HasPrefix(plan.ID, "dream-deliver-")) {
 			continue
 		}
-		if nearby, ok := w.residentActivityStep(e, plan); ok && nearby.Blocked == "" && !e.eventDone(plan.Event) {
+		if nearby, ok := w.residentActivityStep(e, plan); ok && nearby.Blocked == "" && !w.residentQuestFinished(e, plan) {
 			continue
 		}
 		step, ok := w.residentActivityStep(&after, plan)
-		if !ok || step.Blocked != "" || e.eventDone(plan.Event) {
+		if !ok || step.Blocked != "" || w.residentQuestFinished(e, plan) {
 			continue
 		}
 		if p.StartFeather == 0 && !w.walkQuestReady(&after, plan, step) {
@@ -180,7 +180,7 @@ func (w *World) dreamWalkReady(e *entity, d residentTrainingDestination, objecti
 				continue
 			}
 			step, ok := w.residentActivityStep(&after, plan)
-			ready = ok && step.Blocked == "" && !e.eventDone(plan.Event) && w.walkQuestReady(&after, plan, step)
+			ready = ok && step.Blocked == "" && !w.residentQuestFinished(e, plan) && w.walkQuestReady(&after, plan, step)
 			break
 		}
 		if !ready {

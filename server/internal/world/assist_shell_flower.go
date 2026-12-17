@@ -1,0 +1,83 @@
+package world
+
+import "sa/server/internal/activities"
+
+const shellFlowerPlan = "shell-flower"
+
+var residentShellFlowerScript = activities.Script{
+	ID: "native-shell-flower", Title: "弥生的委托 · 贝壳换花", Category: "任务",
+	Purpose: "在玛丽娜丝村找弥生，单人带一张萨姆吉尔羽毛去找日美子。交出一枚不可思议的贝壳领取仙尼亚的花，会完成送花事件。入英雄岛等任务仍要用贝壳，请按需选择。",
+	Code:    [][]string{{"activity", shellFlowerPlan}},
+}
+
+// Event 2 also covers the reverse journey. The item alone is not evidence
+// of a request from Yayoi: several other NPCs give the same shell.
+func (w *World) shellFlowerBlock(e *entity) string {
+	if _, next := jotProgress(e); next != 0 {
+		return "请先完成南岛环岛，途中交贝壳会改变答题路线"
+	}
+	if w.hasItem(e, 2415) {
+		return "已有仙尼亚的花，请保留现有花并核对委托方向"
+	}
+	if w.hasItem(e, 2414) && !e.eventNow(2) {
+		return "现有贝壳未关联弥生的委托，请先核对其他任务用途"
+	}
+	if e.eventNow(2) && !w.hasItem(e, 2414) {
+		return "委托已接但贝壳不在背包。请先取回贝壳，或手动向委托人确认是否放弃后再重接。"
+	}
+	if !w.hasItem(e, 2414) && !savePointFlag(e, 1) && !savePointFlag(e, 2) {
+		return "请先在玛丽娜丝或加加登记记录点，再向弥生领取贝壳"
+	}
+	if e.aiActor != nil {
+		// Preserve travel and other hand-ins even when this offer wins a new bid.
+		// Black Uli still requires a shell for training trips after event 64.
+		island := e.char.Level >= 80 || e.eventNow(63) || e.eventDone(63) || e.eventNow(64) || !canRecoverShellWithFlower(e)
+		goaya := e.eventNow(6) || e.eventNow(7)
+		ore := e.eventNow(23) || e.eventNow(24) || e.eventNow(25) || e.eventNow(26) || w.hasItem(e, 2503) || w.hasItem(e, 2504)
+		if island || goaya || ore || e.eventNow(140) || w.hasItem(e, 19715) {
+			return "保留贝壳供入岛或其他委托使用"
+		}
+		if !w.hasItem(e, 2414) && !w.hasItem(e, 13061) {
+			return "备好单人萨姆吉尔羽毛后再接送花委托"
+		}
+	}
+	return ""
+}
+
+// Event 2 can end with either reward. Hero island checks the shell itself,
+// including on return trips after the rescue and after the four stones.
+func (w *World) residentQuestFinished(e *entity, plan activities.Plan) bool {
+	if plan.ID == "hero-shell" {
+		return w.nativeActivityComplete(e, plan)
+	}
+	return e.eventDone(plan.Event)
+}
+
+func (w *World) flowerRecoveryHint(e *entity) string {
+	if _, next := jotProgress(e); next != 0 {
+		return "请先完成南岛环岛，重置委托会改变答题路线"
+	}
+	if w.hasItem(e, 2414) {
+		return "委托已结束，背包有贝壳，可能已完成反向送花。请保留贝壳，先核对入岛用途。"
+	}
+	if !savePointFlag(e, 1) && !savePointFlag(e, 2) {
+		return "委托已结束。若花已遗失，请先登记玛丽娜丝或加加记录点，再找萨姆吉尔的日美子。"
+	}
+	return "委托已结束。若花已遗失，请到萨姆吉尔（57,124）找日美子，手动确认重置后再找弥生。"
+}
+
+// Only Yayoi can reset event 2 while the flower is still held.
+// Her reset needs SP 0/3 and her next request needs SP 1/2.
+func canRecoverShellWithFlower(e *entity) bool {
+	return (savePointFlag(e, 0) || savePointFlag(e, 3)) && (savePointFlag(e, 1) || savePointFlag(e, 2))
+}
+
+func (w *World) heroShellRecoveryBlock(e *entity) string {
+	if _, next := jotProgress(e); next != 0 {
+		return "请先完成南岛环岛，重置委托会改变答题路线"
+	}
+	if w.hasItem(e, 2415) && !canRecoverShellWithFlower(e) {
+		return "保留现有花需两组记录点（萨姆吉尔或卡鲁它那、玛丽娜丝或加加），登记后再找弥生恢复贝壳委托"
+	}
+	return ""
+}

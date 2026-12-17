@@ -245,7 +245,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return imported, nil
 	}
 	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
-		&residentCaptureScript, &residentFoobaScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript,
+		&residentCaptureScript, &residentFoobaScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript, &residentShellFlowerScript,
 		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentHeroFireStoneScript, &residentHeroFourStonesScript,
 		&residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
@@ -824,7 +824,7 @@ func (w *World) resumeTravelObjective(e *entity, objective string, flight bool) 
 		if plan.ID != objective {
 			continue
 		}
-		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (flight || !e.eventDone(plan.Event) && w.walkQuestReady(e, plan, step)) {
+		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (flight || !w.residentQuestFinished(e, plan) && w.walkQuestReady(e, plan, step)) {
 			state := w.residentDecisionState(e)
 			value := w.residentQuestOpportunity(e, plan, step, state)
 			ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
