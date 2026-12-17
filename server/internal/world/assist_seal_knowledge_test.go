@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -138,9 +139,29 @@ func TestSealResidentHelp(t *testing.T) {
 			}
 			f := nextScriptHelpFacts(t, m)
 			k := f.QuestKnowledge
-			if k == nil || k.Phase != "route" || !strings.Contains(k.Next, "2层水原石") || strings.Contains(k.Next, "private") || !f.PathReachableNow {
-				t.Fatalf("facts %+v path=%v", k, f.PathReachableNow)
+			if k == nil || k.Phase != "route" || !strings.Contains(k.Next, "2层水原石") || strings.Contains(k.Next, "private") || !f.PathReachableNow || f.PathRecheck != sealTransferRecheck {
+				t.Fatalf("facts %+v path=%v recheck=%q", k, f.PathReachableNow, f.PathRecheck)
 			}
+			w.Do(func() {
+				plan := w.assistHelpPlan(e, task)
+				if plan.prompt() != verifiedExitPrompt || plan.landing != (assistRoutePoint{30611, 8, 4}) {
+					t.Error("missing verified same-floor exit")
+				}
+				probe := *task
+				training := *task.training
+				route := *training.destination.script
+				route.Steps = slices.Clone(route.Steps)
+				training.destination.script = &route
+				probe.training = &training
+				if !plan.matches(w.assistHelpPlan(e, &probe)) {
+					t.Error("identical checkpoint rejected")
+				}
+				route.Steps[1].To++
+				changedPlan := w.assistHelpPlan(e, &probe)
+				if changedPlan.prompt() != assistHelpPrompt || changedPlan.PathRecheck == sealTransferRecheck || plan.matches(changedPlan) {
+					t.Error("stale stairs accepted")
+				}
+			})
 			if changed {
 				w.Do(func() { w.addItem(e.inv, w.newItem(g.Items[19634])) })
 			}
@@ -169,5 +190,49 @@ func TestSealResidentHelp(t *testing.T) {
 				t.Fatal("world panic")
 			}
 		})
+	}
+}
+
+func TestSealPlayerTransferHelp(t *testing.T) {
+	w, db, g := setup(t)
+	loadSealLibrary(t, w, false)
+	c := newChar(t, db, "sealtransfer", 30611, 25, 22)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		prepareSealGuide(e)
+		w.addItem(e.inv, w.newItem(g.Items[19633]))
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sealClimbs[0]})
+		if task == nil {
+			t.Errorf("start: %+v", res)
+			return
+		}
+		e.stepTokens = 1
+		w.advanceAssistTask(e, task)
+		w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
+		for _, choice := range []string{"keep", "check", "retry"} {
+			client.take()
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(assistHelpDeadline)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, choice, false)
+			reply, ok := find[*proto.AssistHelpStatus](client.take())
+			if !ok || !strings.Contains(reply.Detail, sealTransferRecheck) || (reply.PreviewID != "") != (choice == "retry") || task.state != "paused" {
+				t.Errorf("%s: %+v", choice, reply)
+				return
+			}
+			if choice == "retry" {
+				route := *task.training.destination.script
+				route.Steps = slices.Clone(route.Steps)
+				route.Steps[1].At[0]++
+				task.training.destination.script = &route
+				if w.applyAssistHelp(e, task, q) || task.state != "paused" {
+					t.Error("accepted changed stairs on confirmation")
+				}
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
 	}
 }
