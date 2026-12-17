@@ -116,8 +116,8 @@ func enterMMGate(t *testing.T, w *World, cl *fakeClient, id int) {
 	runStep := marefiaWalkRunner(t, w, id)
 	// Exercise the manual gate as well as the uninterrupted route.
 	w.Do(func() {
-		if id, hint := w.marefiaJourney(w.players[id]); id != fordTripFor(w.players[id].pets.Pets[0].Level).walk {
-			t.Error(id, hint)
+		if route, hint := w.marefiaJourney(w.players[id]); route != fordTripFor(w.players[id].pets.Pets[0].Level).walk {
+			t.Error(route, hint)
 		}
 	})
 	runStep(mmGateRoad, 0)
