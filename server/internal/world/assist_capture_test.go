@@ -1334,6 +1334,31 @@ func TestResidentTigerEarthExit(t *testing.T) {
 		if w.tryResidentCaptureOpportunity(e) || r.script != nil || r.sharedAssist != nil ||
 			r.nativeRouteCaptureStop || !r.nextCaptureOpportunity.Equal(before) {
 			t.Error("capture interrupted quest intent or consumed its cooldown")
+			return
+		}
+
+		// Change only the intent. The unfinished quest still competes with
+		// capture even when training allows an opportunity check.
+		r.intent.Goal = "train"
+		if r.nativeRouteID != "" || !w.residentCaptureScriptReady(e) {
+			t.Error("expected an off-route resident ready to consider capture")
+			return
+		}
+		ranking := w.rankResidentActions(e, w.residentDecisionState(e))
+		if ranking[0].Quest != "ruri-cave" || ranking[1].Script != residentCaptureScript.ID {
+			t.Errorf("unexpected top bids: %s/%s then %s/%s", ranking[0].Quest, ranking[0].Script, ranking[1].Quest, ranking[1].Script)
+			return
+		}
+		// Check the current lineup separately. Ranking should stop the
+		// attempt before it can try reserves or defer the hunt.
+		if w.residentCaptureTripReady(e, at) || r.deferredHunt != nil {
+			t.Error("expected an underpowered lineup with no deferred hunt")
+			return
+		}
+		now := w.now()
+		if w.tryResidentCaptureOpportunity(e) || !r.nextCaptureOpportunity.After(now) ||
+			r.script != nil || r.sharedAssist != nil || r.nativeRouteCaptureStop || r.deferredHunt != nil {
+			t.Error("expected only a capture opportunity cooldown while Ruri ranks first")
 		}
 	})
 	if w.Panics() != 0 {
