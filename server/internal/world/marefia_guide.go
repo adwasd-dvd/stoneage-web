@@ -71,6 +71,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	if level == 20 && next == 25 && len(floors[0]) > 0 && floors[0][0] == "1200" {
 		msg += kelPracticeAdvice
 	}
+	if level == 25 && next == 30 && len(floors[0]) > 0 && floors[0][0] == "5542" {
+		msg += "一代解限后，" + poruPracticeAdvice + kaluAdvice
+	}
 	if retry {
 		msg += "5578 若只听到提示且上限未变，可再对话。"
 	}

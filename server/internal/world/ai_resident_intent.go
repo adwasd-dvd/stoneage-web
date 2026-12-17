@@ -24,7 +24,7 @@ type residentIntent struct {
 
 type residentBid struct {
 	questSeconds    int    // World-only estimate for the selected native quest.
-	airportLeg      string // Live departure only.
+	marefiaLeg      string // Live departure only.
 	practiceFeather *Item  // Only the carried ticket selected by this live bid.
 	trainee         *Pet   // Live MM bid only. Re-evaluate after reload or pet replacement.
 	blessing        *petBlessing
@@ -201,21 +201,21 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	}
 	if r.intent.Goal == "pet" && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		waiting := bid.airportLeg == mmAirportFare && e.floor == 6000
+		waiting := bid.marefiaLeg == mmAirportFare && e.floor == 6000
 		if m := bid.trainee; !waiting && m != nil && m.Level == m.LimitLevel {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
 	// Selling battle drops can make room to continue a capped MM trip.
 	if e.floor == fishingVillage && r.intent.Goal == "market" {
-		if _, leg := w.residentAirportLeg(e); leg == mmAirportFeather {
+		if _, leg := w.residentMarefiaLeg(e); leg == mmAirportFeather {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
 	// After a reload the saved trip can outlive the cap increase.
-	if (e.floor == 1200 || e.floor == 10103) && r.script == nil && r.sharedAssist == nil {
+	if (e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -726,7 +726,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	var trainee *Pet
 	practice := w.residentPetPracticeOffer(e)
 	returnPet, ticket := w.katanPracticeReturn(e)
-	airportPet, leg := w.residentAirportLeg(e)
+	journeyPetCandidate, leg := w.residentMarefiaLeg(e)
 	abuPractice := w.residentAbuPetPractice(e)
 	captureScriptReady := abuPractice.target == 0 && deposit < 0 && w.residentCaptureScriptReady(e)
 	huntSlots := 2
@@ -734,7 +734,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		huntSlots = 1
 	}
 	_, hunt := w.residentBabyHuntOffer(e, huntSlots)
-	if airportPet != nil || ticket >= 0 || hunt != "" || practice >= 0 || abuPractice.target > 0 || w.residentCanRecruitBackup(e) || deposit >= 0 {
+	if journeyPetCandidate != nil || ticket >= 0 || hunt != "" || practice >= 0 || abuPractice.target > 0 || w.residentCanRecruitBackup(e) || deposit >= 0 {
 		rate := 1.3
 		reason := "估算主力战宠成长和捕获机会"
 		if r.disposition.Style == "养宠" {
@@ -794,8 +794,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		} else if ticket >= 0 {
 			trainee = returnPet
 			reason, rate = "用已有单人羽毛回萨村，"+marefiaPracticeGoal(trainee), 6
-		} else if airportPet != nil {
-			trainee = airportPet
+		} else if journeyPetCandidate != nil {
+			trainee = journeyPetCandidate
 			rate = 6
 			switch leg {
 			case mmAirportFeather:
@@ -804,6 +804,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				reason = "带一代 MM 从福村前往奇努伊乘机点"
 			case mmAirportFare:
 				reason = "花 1000 石币乘机去米兰达，带一代 MM 看风景"
+			case mmKaluWalk:
+				reason = "陪一代 MM 去卡鲁它那看风景"
+			case mmKaluDirect:
+				reason = "使用已有卡鲁它那单人羽毛，带一代 MM 看风景"
+			case mmKaluViaJaja:
+				reason = "使用已有加加村单人羽毛，带一代 MM 步行去卡鲁它那"
 			case mmAirportWalk:
 				reason = "下机后带一代 MM 到机场看风景"
 			}
@@ -866,8 +872,13 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.Script = residentFusionScript.ID
 		} else if choice.goal == "pet" && trainee != nil {
 			bid.trainee = trainee
-			if trainee == airportPet {
-				bid.airportLeg = leg
+			if trainee == journeyPetCandidate {
+				bid.marefiaLeg = leg
+				if leg == mmKaluDirect || leg == mmKaluViaJaja {
+					if _, i := w.kaluFeather(e); i >= 0 {
+						bid.practiceFeather = e.inv[i]
+					}
+				}
 				if leg == mmAirportFeather {
 					if i := w.airportFeatherSlot(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]

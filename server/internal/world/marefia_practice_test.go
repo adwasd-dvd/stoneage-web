@@ -707,6 +707,77 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("lost 25/30 after airport")
 	}
 
+	if _, err := saved.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	saved.EnableAIResidentExpeditions()
+	for _, o := range saved.aiActors.profiles {
+		o.suspended = o != final
+	}
+	saved.Rules.ShareExp = true
+	saved.Rules.EncounterRate = 1
+	saved.healPets(re)
+	saved.addItem(re.inv, saved.newItem(saved.game.Items[13064]))
+	for range 14 {
+		saved.addItem(re.inv, saved.newItem(saved.game.Items[1506]))
+	}
+	re.char.HP, re.char.MP = saved.maxHPMP(re)
+	now = saved.now()
+	saved.now = func() time.Time { return now }
+	mm = re.pets.Pets[mmSlot]
+	fights = 0
+	for i := 0; i < 16000 && mm.Level < 30; i++ {
+		if re.fight != nil {
+			fights++
+			room := re.fight.room
+			for j := 0; j < 80 && re.fight != nil; j++ {
+				saved.aiBattleCommands(re)
+				if re.fight != nil {
+					saved.tryResolve(room)
+				}
+			}
+		}
+		now = now.Add(time.Second)
+		re.stepTokens = StepBurst
+		saved.tickPlayerAssistTasks()
+		saved.stepAIActors(now, true, false, false)
+		if re.floor != 5540 && re.floor != 5542 {
+			break
+		}
+	}
+	t.Log("poru result", mm.Level, fights, re.floor, re.x, re.y, re.pets.Battle, mm.HP)
+	if mm.Level != 30 {
+		t.Fatal("poru training")
+	}
+	saved.Rules.EncounterRate = 0
+	for i := 0; i < 1800 && mm.LimitLevel == 30; i++ {
+		now = now.Add(time.Second)
+		re.stepTokens = StepBurst
+		saved.tickPlayerAssistTasks()
+		saved.stepAIActors(now, true, false, false)
+	}
+	if mm.LimitLevel != 35 || re.floor != 4000 || saved.hasItem(re, 13064) || re.pets.Battle != 2 {
+		t.Fatal("Kalu arrival", re.floor, re.x, re.y, mm.Level, mm.LimitLevel, re.pets.Battle)
+	}
+	saved.removeAIActor(final)
+	if !saved.Flush(8 * time.Second) {
+		t.Fatal("Kalu flush")
+	}
+	again := New(end.game, end.db, slog.Default(), 1)
+	defer close(again.saves)
+	defer again.Flush(8 * time.Second)
+	if err := again.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	actor := again.aiActors.profiles[aiCompanionProfiles]
+	again.startAIResident(actor)
+	e2 := actor.entity
+	if e2 == nil || e2.floor != 4000 || e2.pets.Battle != 2 || !again.hasItem(e2, 19624) || again.hasItem(e2, 13064) {
+		t.Fatal("Kalu reload")
+	}
+	if m := e2.pets.Pets[mmSlot]; m == nil || m.Owner != e2.char.ID || m.Level != 30 || m.LimitLevel != 35 {
+		t.Fatal("lost resident 30/35")
+	}
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
@@ -1079,7 +1150,15 @@ func testFirstPractice(t *testing.T, walk bool) {
 		}
 		w.healPets(e)
 		e.char.HP = w.stats(e).MaxHP
+		for _, id := range []int{13065, 13063} {
+			if w.addItem(e.inv, w.newItem(g.Items[id])) < 0 {
+				t.Error("ticket", id)
+			}
+		}
 		for range 15 {
+			if w.freeBagSlots(e) <= 3 {
+				break
+			}
 			w.addItem(e.inv, w.newItem(g.Items[1506]))
 		}
 		w.Rules.EncounterRate = 0
@@ -1162,7 +1241,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		w.Rules.EncounterRate = 0
 		w.healPets(e)
 		e.char.Gold = 1500
-		feather = w.addItem(e.inv, w.newItem(g.Items[13065]))
+		feather = w.airportFeatherSlot(e)
 		if step, hint := w.marefiaJourney(e); feather < 0 || step != "" || !strings.Contains(hint, "13065") {
 			t.Error("feather", feather, step, hint)
 		}
@@ -1301,8 +1380,89 @@ func testFirstPractice(t *testing.T, walk bool) {
 		if m := e.pets.Pets[0]; e.floor != 5542 || m == nil || m.Owner != c.ID || m.TempNo != transPetRebel || m.Level != 25 || m.LimitLevel != 30 || e.pets.Battle != 2 || !w.hasItem(e, 19624) || e.char.Gold != 500 {
 			t.Error("lost player 25/30")
 		}
-		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "25/30") {
+		if step, hint := w.marefiaJourney(e); step != mmPoruPractice || !strings.Contains(hint, "25/30") {
 			t.Error("repeat airport", step, hint)
+		}
+	})
+	runStep(mmPoruPractice, 0)
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 1
+		w.healPets(e)
+		e.char.HP = w.stats(e).MaxHP
+		for range 14 {
+			w.addItem(e.inv, w.newItem(g.Items[1506]))
+		}
+	})
+	practiceToCap(t, w, cl, id, 30)
+	if t.Failed() {
+		return
+	}
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		for n := 0; n < 24 && e.char.HP*10 < w.stats(e).MaxHP*7; n++ {
+			slot := w.residentRecoverySlotFor(e, true, false, w.stats(e).MaxHP-e.char.HP)
+			if slot < 0 {
+				t.Error("need player medicine", e.char.HP)
+				return
+			}
+			w.itemUse(e, slot, 0)
+		}
+		leg, i := w.kaluFeather(e)
+		feather = i
+		if step, hint := w.marefiaJourney(e); leg != mmKaluViaJaja || step != "" || !strings.Contains(hint, "13063") {
+			t.Error("Jaja", leg, step, hint)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.ItemUse(id, feather, 0)
+	runStep(mmKaluWalk, 200)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		if e := w.players[id]; e.floor != 200 || e.char.Gold != 500 {
+			t.Error("lost Jaja progress", e.floor, e.char.Gold)
+		}
+	})
+	runStep(mmKaluWalk, 0)
+	w.Do(func() {
+		e := w.players[id]
+		spirit = e.pets.Pets[0]
+		x, y = e.x, e.y
+		var ok bool
+		d, ok = walkableStep(g, g.Floors[e.floor], x, y)
+		e.dir = d
+		if step, hint := w.marefiaJourney(e); !ok || e.floor != 4000 || step != "" || !strings.Contains(hint, "35") {
+			t.Error("scenery", e.floor, step, hint)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	talkAtGrowthStation(t, w, cl, id, spirit, 30, 4000, x, y, d)
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if m := e.pets.Pets[0]; e.floor != 4000 || m == nil || m.Owner != c.ID || m.TempNo != transPetRebel || m.Level != 30 || m.LimitLevel != 35 || e.pets.Battle != 2 || !w.hasItem(e, 19624) || e.char.Gold != 500 {
+			t.Error("lost player 30/35")
+		}
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "30/35") {
+			t.Error("repeat Kalu", step, hint)
 		}
 	})
 }

@@ -15,9 +15,9 @@ const (
 
 // The pet bid authorizes one leg only. Never recover spending authority
 // from a saved intent: the live pet and departure must still match.
-func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
+func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	switch e.floor {
-	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542:
+	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000:
 	default:
 		return nil, ""
 	}
@@ -29,9 +29,12 @@ func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
 	if r.script != nil || r.sharedAssist != nil || r.returning || r.defeats > 0 || w.residentTripCommitment(e) != "" || w.residentWorkBlocked(e, residentBid{Goal: "pet"}) {
 		return nil, ""
 	}
+	if pick := w.pickSceneryPet(e, 30, 4000, true); pick.pet != nil {
+		return w.residentKaluLeg(e, pick.pet)
+	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
 	d := w.importedAssistRoutes[mmAirportWalk]
-	if m == nil || m.TempNo != transPetRebel || !w.airportRouteReady(e, mmAirportWalk, 5543, 5542) {
+	if m == nil || m.TempNo != transPetRebel || !w.marefiaRouteReady(e, mmAirportWalk, 5543, 5542) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
@@ -62,7 +65,7 @@ func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
 		}
 	}
 	if e.floor != 6000 {
-		if !w.airportRouteReady(e, flightStop, 5000, 6000) {
+		if !w.marefiaRouteReady(e, flightStop, 5000, 6000) {
 			return nil, ""
 		}
 		if e.floor == fishingElderHouse || e.floor == fishingVillage {
@@ -89,7 +92,7 @@ func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
 
 // Both walks are free. Reject changed contracts and recent losses before
 // consuming a feather or exposing a resident to another fare.
-func (w *World) airportRouteReady(e *entity, id string, from, to int) bool {
+func (w *World) marefiaRouteReady(e *entity, id string, from, to int) bool {
 	d := w.importedAssistRoutes[id]
 	if d.program == nil || d.program.ID != id || d.program.Floor != from || d.floor != to || d.script == nil || d.script.TravelBudget != 0 || d.program.Unavailable != "" || e.char.Level < max(10, d.program.AutoMinLevel) {
 		return false
@@ -111,10 +114,22 @@ func (w *World) mirandaPlane() (*entity, bool) {
 	return w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
 }
 
-func (w *World) takeResidentAirportLeg(e *entity, bid residentBid) bool {
-	m, leg := w.residentAirportLeg(e)
-	if m == nil || m != bid.trainee || leg != bid.airportLeg {
+func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
+	m, leg := w.residentMarefiaLeg(e)
+	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
+	}
+	if leg == mmKaluDirect || leg == mmKaluViaJaja {
+		_, i := w.kaluFeather(e)
+		if i < 0 || e.inv[i] != bid.practiceFeather {
+			return false
+		}
+		w.itemUse(e, i, 0)
+		if leg == mmKaluDirect && e.floor != 4000 || leg == mmKaluViaJaja && e.floor != 3000 {
+			return false
+		}
+		w.recordResidentTravel(e, bid.Reason)
+		return true
 	}
 	if leg == mmAirportFeather {
 		i := w.airportFeatherSlot(e)
