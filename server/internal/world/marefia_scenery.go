@@ -82,12 +82,13 @@ func sceneryStep(seg string, wanted int) (level, floor, next int) {
 // Only numeric facts and fixed instructions are public. No dialogue text,
 // inventory, script availability or claim of successful advancement.
 type MarefiaFact struct {
-	Generation int    `json:"generation"`
-	Level      int    `json:"level"`
-	Floor      int    `json:"floor"`
-	NextLimit  int    `json:"nextLimit"`
-	FreeBag    int    `json:"freeBag"`
-	Action     string `json:"action"`
+	Generation int             `json:"generation"`
+	Level      int             `json:"level"`
+	Floor      int             `json:"floor"`
+	NextLimit  int             `json:"nextLimit"`
+	FreeBag    int             `json:"freeBag"`
+	Practice   MarefiaPractice `json:"practice,omitzero"`
+	Action     string          `json:"action"`
 }
 
 func MarefiaReferences(talk map[int]string) []MarefiaFact {
@@ -99,6 +100,10 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				continue
 			}
 			row := MarefiaFact{Generation: i + 1, Level: l, Floor: f, NextLimit: n, Action: sceneryAdvice(template, l, f, n)}
+			if template == transPetRebel && l == 15 && f == 1400 && n == 20 {
+				row.Practice = samugirPractice()
+				row.Action += row.Practice.publicAdvice()
+			}
 			if l == 65 {
 				row.FreeBag = 3
 			}
@@ -330,15 +335,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		k.NeedFree = 0
 		k.Phase, k.Next = "raised", fmt.Sprintf("本人携带的 %d 级 MM 已提高上限，无需重复解锁。", level)
 		if katanReturn {
-			k.Next += "一代 MM 可回萨村练到 20 级。"
-			if e.party != nil {
-				k.Next += "组队时不能使用单人羽毛。"
-			} else if w.automaticWarpBlocked(e) {
-				k.Next += "当前有传送风险，先检查队伍和携带物，暂勿使用羽毛。"
-			} else if w.hasItem(e, 13061) {
-				k.Next += "可自行使用萨村单人羽毛（13061）。"
-			}
-			k.Next += "步行回村需检查太阳神首饰和愿藏桥战力。"
+			k.Next += w.katanReturnAdvice(e)
 		}
 	default:
 		k.Phase, k.Next = "prepare", "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。"+hint

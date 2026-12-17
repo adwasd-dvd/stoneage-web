@@ -1,6 +1,9 @@
 package world
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestResidentMarefiaReturnChecks(t *testing.T) {
 	w, _, g := setup(t)
@@ -31,13 +34,33 @@ func TestResidentMarefiaReturnChecks(t *testing.T) {
 		reject("no quest")
 		e.setEventDone(70)
 		reject("no necklace")
+		if strings.Contains(w.residentMarefiaPlan(e), "愿藏桥") {
+			t.Error("missing necklace")
+		}
 		w.addItem(e.inv, w.newItem(g.Items[19624]))
+		check := func(want string) {
+			t.Helper()
+			msg := w.residentMarefiaPlan(e)
+			if !strings.Contains(msg, want) || !strings.Contains(msg, "365,440") || strings.Contains(msg, "13061") != (want == "13061") {
+				t.Error(want, msg)
+			}
+		}
+		check("13061")
+		e.party = &party{slots: [partyMax]*entity{e}}
+		check("组队时不能")
+		e.party = nil
+		e.inv[slot] = nil
+		check("愿藏桥")
+		e.inv[slot] = ticket
 		if pet, i := w.katanPracticeReturn(e); pet != m || i != slot {
 			t.Error("no valid offer", i)
 			return
 		}
 		for _, id := range []int{2609, 2704, fishingFreight.cargo} {
 			i := w.addItem(e.inv, &Item{ID: id})
+			if id == 2609 || id == 2704 {
+				check("暂勿使用")
+			}
 			reject("hazard or freight")
 			e.inv[i] = nil
 		}
