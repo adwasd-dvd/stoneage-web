@@ -27,6 +27,15 @@ var clientModuleURL = regexp.MustCompile(`(main\.js|assets\.js|renderer\.js|pets
 func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
 	// On the metered tunnel use the shipped client's on-demand image and
 	// animation chunks. Leave custom asset roots and other hosts on the bulk index.
+	fieldBase := patchClientScript(client, "dist/field.js",
+		`this.cacheWait = performance.now() + 800;`, `if (c?.walk === this.walk && c.ver === ver && ver && this.restoredWalk?.has(this.walk)) {
+      this.cacheWait = 0;
+      this.requestView();
+      return;
+    }
+    this.cacheWait = performance.now() + 800;`,
+		`if (r && this.mergeRecord(r, this.tiles, this.objs, this.walk, this.width, this.height))`, `(this.restoredWalk ??= new WeakSet()).add(this.walk);
+      if (r && this.mergeRecord(r, this.tiles, this.objs, this.walk, this.width, this.height))`)
 	assets := patchClientScript(client, "dist/assets.js",
 		`this.manifest = await (await fetch(this.root + "manifest.json")).json();`,
 		`const local = this.root === "/assets/";
@@ -335,7 +344,7 @@ export function saveSettings() {`,
 			[]byte("<link rel=\"stylesheet\" href=\"dist/assist.css\">\n</head>"), 1)
 	}
 	h := sha256.New()
-	for _, body := range [][]byte{index, main, assets, renderer, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
+	for _, body := range [][]byte{index, main, fieldBase, assets, renderer, panel, menus, pets, petshop, family, items, clientFieldFix, battle, smart, aiSetting, clientAssistJS, clientAssistHelpJS, clientAssistCSS, clientBattleRecovery, clientProfessionBattle} {
 		h.Write(body)
 	}
 	version := hex.EncodeToString(h.Sum(nil)[:8])
@@ -345,6 +354,7 @@ export function saveSettings() {`,
 	scripts := map[string][]byte{
 		"/dist/renderer.js":          renderer,
 		"/dist/assets.js":            assets,
+		"/dist/field-upstream.js":    fieldBase,
 		"/dist/field.js":             stamp(clientFieldFix),
 		"/dist/main.js":              stamp(main),
 		"/dist/items.js":             stamp(items),

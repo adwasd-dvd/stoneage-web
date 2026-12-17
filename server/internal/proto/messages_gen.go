@@ -125,6 +125,16 @@ type ObjInfo struct {
 	NameColor  int    `json:"nameColor,omitempty"`
 }
 
+type LandingView struct {
+	X1    int    `json:"x1,omitempty"`
+	Y1    int    `json:"y1,omitempty"`
+	X2    int    `json:"x2,omitempty"`
+	Y2    int    `json:"y2,omitempty"`
+	Tiles []int  `json:"tiles,omitempty"`
+	Objs  []int  `json:"objs,omitempty"`
+	Walk  string `json:"walk,omitempty"`
+}
+
 type NpcPos struct {
 	Name string `json:"name,omitempty"`
 	X    int    `json:"x,omitempty"`
@@ -1297,16 +1307,17 @@ type Status struct {
 func (*Status) MsgType() string { return "Status" }
 
 type EnterFloor struct {
-	Floor   int    `json:"floor,omitempty"`
-	Name    string `json:"name,omitempty"`
-	Palette int    `json:"palette,omitempty"`
-	Width   int    `json:"width,omitempty"`
-	Height  int    `json:"height,omitempty"`
-	X       int    `json:"x,omitempty"`
-	Y       int    `json:"y,omitempty"`
-	Dir     int    `json:"dir,omitempty"`
-	Step    int    `json:"step,omitempty"`
-	MapVer  string `json:"mapVer,omitempty"`
+	Floor   int          `json:"floor,omitempty"`
+	Name    string       `json:"name,omitempty"`
+	Palette int          `json:"palette,omitempty"`
+	Width   int          `json:"width,omitempty"`
+	Height  int          `json:"height,omitempty"`
+	X       int          `json:"x,omitempty"`
+	Y       int          `json:"y,omitempty"`
+	Dir     int          `json:"dir,omitempty"`
+	Step    int          `json:"step,omitempty"`
+	MapVer  string       `json:"mapVer,omitempty"`
+	Landing *LandingView `json:"landing,omitempty"`
 }
 
 func (*EnterFloor) MsgType() string { return "EnterFloor" }

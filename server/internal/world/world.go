@@ -77,7 +77,8 @@ type entity struct {
 	fm                   famView      // 家族的快照（family.go）
 	fmc                  fmChar       // 存在角色上的家族资料（个人气势、家族银行个人帐户）
 	char                 store.Character
-	visible              map[int]bool // 玩家当前能看到的实体
+	visible              map[int]bool   // 玩家当前能看到的实体
+	landingViews         map[int][2]int // Last view sent per destination for this connection.
 	stepTokens           float64
 	lastStep             time.Time
 	npc                  *data.NPC // NPC 才有：对话行为与内容
@@ -1113,30 +1114,58 @@ func (w *World) MapReq(charID, floor, x1, y1, x2, y2 int) {
 			x2 <= x1 || y2 <= y1 || x2-x1 > MaxMapReq || y2-y1 > MaxMapReq {
 			return
 		}
-		n := (x2 - x1) * (y2 - y1)
-		md := &proto.MapData{Floor: floor, X1: x1, Y1: y1, X2: x2, Y2: y2, Tiles: make([]int, n), Objs: make([]int, n)}
-		// walk：每格一个字符，'1' 可走、'0' 不可走、'2' 传送点。由服务端按 mapset 规则算好，客户端预判与服务端一致
-		walk := make([]byte, n)
-		i := 0
-		for y := y1; y < y2; y++ {
-			for x := x1; x < x2; x++ {
-				walk[i] = '0'
-				if f.In(x, y) {
-					md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
-					if w.game.Tiles.Walkable(f, x, y) {
-						walk[i] = '1'
-						if _, ok := w.game.WarpAt(floor, x, y); ok {
-							walk[i] = '2'
-						}
+		e.client.Send(w.mapRegion(floor, x1, y1, x2, y2))
+	})
+}
+
+// Both requested and bundled views use exactly the same map and collision data.
+func (w *World) mapRegion(floor, x1, y1, x2, y2 int) *proto.MapData {
+	f := w.game.Floors[floor]
+	n := (x2 - x1) * (y2 - y1)
+	md := &proto.MapData{Floor: floor, X1: x1, Y1: y1, X2: x2, Y2: y2, Tiles: make([]int, n), Objs: make([]int, n)}
+	// walk：每格一个字符，'1' 可走、'0' 不可走、'2' 传送点。由服务端按 mapset 规则算好，客户端预判与服务端一致
+	walk := make([]byte, n)
+	i := 0
+	for y := y1; y < y2; y++ {
+		for x := x1; x < x2; x++ {
+			walk[i] = '0'
+			if f.In(x, y) {
+				md.Tiles[i], md.Objs[i] = int(f.Tiles[y*f.W+x]), int(f.Objs[y*f.W+x])
+				if w.game.Tiles.Walkable(f, x, y) {
+					walk[i] = '1'
+					if _, ok := w.game.WarpAt(floor, x, y); ok {
+						walk[i] = '2'
 					}
 				}
-				i++
 			}
+			i++
 		}
-		md.Walk = string(walk)
-		md.Ver = w.floorVer(floor)
-		e.client.Send(md)
-	})
+	}
+	md.Walk = string(walk)
+	md.Ver = w.floorVer(floor)
+	return md
+}
+
+// Send the first visible rectangle in the same frame as the floor change.
+// Repeated doorway crossings can reuse the client's in-memory grid.
+func (w *World) landingView(e *entity, floor, x, y int) *proto.LandingView {
+	if e.aiActor != nil || e.floor == floor {
+		return nil
+	}
+	f := w.game.Floors[floor]
+	if !f.In(x, y) {
+		return nil
+	}
+	if last, ok := e.landingViews[floor]; ok && last == [2]int{x, y} {
+		return nil
+	}
+	if e.landingViews == nil {
+		e.landingViews = make(map[int][2]int)
+	}
+	e.landingViews[floor] = [2]int{x, y}
+	const radius = 15 // v0.2.3 Field.requestView
+	m := w.mapRegion(floor, max(0, x-radius), max(0, y-radius), min(f.W, x+radius+1), min(f.H, y+radius+1))
+	return &proto.LandingView{X1: m.X1, Y1: m.Y1, X2: m.X2, Y2: m.Y2, Tiles: m.Tiles, Objs: m.Objs, Walk: m.Walk}
 }
 
 // Chat 发言。color 为原版文字调色 0..9（FONT_PAL_*）；area 为聊天设定里的"音量"1..10（原版 NowMaxVoice）。
@@ -1517,11 +1546,12 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 	e.clearAction()
 	w.cancelTrade(e)
 	w.vendorClear(e)
+	landing := w.landingView(e, floor, x, y)
 	w.removeFromFloor(e)
 	e.floor, e.x, e.y, e.dir = floor, x, y, dir
 	w.addToFloor(e)
 	f := w.game.Floors[floor]
-	e.client.Send(&proto.EnterFloor{Floor: floor, Name: f.Name, Palette: f.Palette, Width: f.W, Height: f.H, X: x, Y: y, Dir: dir, Step: w.clientStepMs(), MapVer: w.floorVer(floor)})
+	e.client.Send(&proto.EnterFloor{Floor: floor, Name: f.Name, Palette: f.Palette, Width: f.W, Height: f.H, X: x, Y: y, Dir: dir, Step: w.clientStepMs(), MapVer: w.floorVer(floor), Landing: landing})
 	e.visible = map[int]bool{}
 	w.refreshView(e)
 	w.announce(e)
