@@ -134,6 +134,7 @@ func TestResidentBBSSettledTrainingRecordsAdoption(t *testing.T) {
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: 1, Monsters: []string{"乌力"}}
 		trial.spotXP, trial.exp = 600, 600
 		trial.forumYield.xp = 600
+		trial.forumYield.bounds.observe(e.char.Level, w.residentIdleSpeed(*now))
 		trial.outcome = residentTrainingScore{Experience: 30, Wins: 6}
 		w.settleResidentTraining(e, trial)
 		if post.Adopted != 1 || post.Succeeded != 1 || post.Adoptions[0].Reader != e.aiActor.key ||
