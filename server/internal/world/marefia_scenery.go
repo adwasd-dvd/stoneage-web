@@ -121,6 +121,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Practice = MarefiaPractice{SoloItem: 13065, ReturnSoloItem: trip.item, Floor: 30104, X: fordAnchor.x, Y: fordAnchor.y}
 				row.Action += row.Practice.publicAdvice()
 			}
+			if l == 60 && f == 31901 || l == 65 && f == 30703 {
+				row.Action = mmGateAdvice + row.Action
+			}
 			if l == 65 {
 				row.FreeBag = 3
 			}
@@ -177,9 +180,9 @@ func sceneryLevel(id string) int {
 		return 55
 	case mmKaluWalk:
 		return 30
-	case "s2-fd2538a07c3b":
+	case mmQuarry:
 		return 60
-	case "s2-8dcb8360e7ed":
+	case mmDoor:
 		return 65
 	case "s2-43befbcd4f6b":
 		return 75

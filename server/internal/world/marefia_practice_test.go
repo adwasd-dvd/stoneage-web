@@ -1696,45 +1696,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("Ford landing", e.floor, e.x, e.y)
 		}
 	})
-	runStep := func(want string, stopAt int) {
-		t.Helper()
-		w.Do(func() {
-			e := w.players[id]
-			if step, hint := w.marefiaJourney(e); step != want {
-				t.Error("journey", step, hint, e.floor, e.x, e.y)
-			}
-		})
-		if t.Failed() {
-			t.FailNow()
-		}
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: want, Action: "start"})
-		w.Do(func() {
-			e := w.players[id]
-			task := e.assistTask
-			if task == nil {
-				t.Error("missing step", want, w.playerTrainingBlock(e, w.importedAssistRoutes[want]))
-				return
-			}
-			clock := w.now
-			now := clock()
-			defer func() { w.now = clock }()
-			w.now = func() time.Time { return now }
-			for i := 0; i < 1600 && e.assistTask != nil; i++ {
-				now = now.Add(time.Second)
-				e.stepTokens = StepBurst
-				w.tickPlayerAssistTasks()
-				if stopAt != 0 && e.floor == stopAt {
-					return
-				}
-			}
-			if stopAt != 0 || task.result().State != assistTaskCompleted {
-				t.Error(task.result(), e.floor, e.x, e.y)
-			}
-		})
-		if t.Failed() {
-			t.FailNow()
-		}
-	}
+	runStep := marefiaWalkRunner(t, w, id)
 	runStep(flightStop, 31301)
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 	runStep(flightStop, 40)
@@ -2534,5 +2496,47 @@ func checkKelPracticeAdmission(t *testing.T, w *World, e *entity, slot int) {
 	e.party = nil
 	if w.residentPetPracticeOffer(e) != slot {
 		t.Fatal("lost eligibility")
+	}
+}
+
+func marefiaWalkRunner(t *testing.T, w *World, id int) func(string, int) {
+	return func(want string, stopAt int) {
+		t.Helper()
+		w.Do(func() {
+			e := w.players[id]
+			if step, hint := w.marefiaJourney(e); step != want {
+				t.Error("journey", step, hint, e.floor, e.x, e.y)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: want, Action: "start"})
+		w.Do(func() {
+			e := w.players[id]
+			task := e.assistTask
+			if task == nil {
+				t.Error("missing step", want, w.playerTrainingBlock(e, w.importedAssistRoutes[want]))
+				return
+			}
+			clock := w.now
+			now := clock()
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for i := 0; i < 1600 && e.assistTask != nil; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+				if stopAt != 0 && e.floor == stopAt {
+					return
+				}
+			}
+			if stopAt != 0 || task.result().State != assistTaskCompleted {
+				t.Error(task.result(), e.floor, e.x, e.y)
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
 	}
 }
