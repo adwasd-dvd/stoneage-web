@@ -70,20 +70,28 @@ func dragonDeparture(floor int) bool { return floor == 3412 || floor == 3400 }
 // Bind the confirmation to the single ticket and the original landing tile.
 // Recheck cargo and inventory immediately before consuming it.
 func (w *World) dragonTicket(e *entity) (int, string) {
-	route := activities.Route{Floor: e.floor, Action: "feather", To: 3300}
+	return w.dragonFlightSlot(e, dragonUliFeather)
+}
+
+func (w *World) dragonFlightSlot(e *entity, id int) (int, string) {
+	dest, landing, village, alternative := 3300, "0 3300 69 51", "乌鲁力", "，或从乌鲁力村出发"
+	if id == dragonJajaFeather {
+		dest, landing, village, alternative = 3000, "0 3000 94 97", "加加村", ""
+	}
+	route := activities.Route{Floor: e.floor, Action: "feather", To: dest}
 	if why := w.protectPlayerQuestFeather(e, activities.Step{Target: route}).Blocked; why != "" {
 		return -1, why
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
-		if it := e.inv[slot]; it != nil && it.ID == dragonUliFeather {
+		if it := e.inv[slot]; it != nil && it.ID == id {
 			d := w.itemDef(it)
-			if playerFeatherFits(e, d, 3300) && strings.Join(strings.Fields(d.Argument), " ") == "0 3300 69 51" {
+			if playerFeatherFits(e, d, dest) && strings.Join(strings.Fields(d.Argument), " ") == landing {
 				return slot, ""
 			}
-			return -1, "请核对乌鲁力单人羽毛落点"
+			return -1, "请核对" + village + "单人羽毛落点"
 		}
 	}
-	return -1, "请备一张乌鲁力单人羽毛，或从乌鲁力村出发"
+	return -1, "请备一张" + village + "单人羽毛" + alternative
 }
 
 func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *gemTrip) {
@@ -184,6 +192,20 @@ func (w *World) dragonEntry(e *entity, d *dragonReward) (proto.AssistScript, *ge
 
 func (w *World) residentDragon(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
+	if e.floor == 20807 && e.eventDone(17) {
+		// Don't spend a village ticket on an unrelated later visit.
+		if !w.hasItem(e, 2460) && !w.hasItem(e, 2461) && !w.hasItem(e, 2462) {
+			return none, 0
+		}
+		if !w.residentIslandQuestAvailable(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: dragonReturnID}) {
+			return none, 0
+		}
+		a := w.dragonReturnEntry(e)
+		if a.Reason != "" {
+			return none, 0
+		}
+		return a, 6
+	}
 	if !dragonDeparture(e.floor) && e.floor != 3300 && !(e.floor >= 20801 && e.floor <= 20807) && e.floor != 200 || e.eventDone(17) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
@@ -364,4 +386,36 @@ func (w *World) stepDragon(e *entity, t *playerAssistTask, d *dragonReward) {
 	default:
 		stop(res.describe("龙洞对话未完成，请核对条件"))
 	}
+}
+
+const dragonReturnID = playerQuestPrefix + "dragon-return"
+const dragonJajaFeather = 13063
+
+func (w *World) dragonReturnSlot(e *entity) (int, string) {
+	if e.floor != 20807 || !e.eventDone(17) {
+		return -1, "请先在龙洞七楼完成兑换"
+	}
+	if e.party != nil {
+		return -1, "请单人返回加加村"
+	}
+	return w.dragonFlightSlot(e, dragonJajaFeather)
+}
+
+func (w *World) dragonReturnEntry(e *entity) proto.AssistScript {
+	_, why := w.dragonReturnSlot(e)
+	return proto.AssistScript{ID: dragonReturnID, Title: "龙洞领奖后返回加加村", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "从七楼用单人羽毛返回加加村，不自动购票。", Reason: why, Materials: []string{"加加村单人羽毛 1 张"}, MaterialIDs: []int{dragonJajaFeather}}
+}
+
+func (w *World) stepDragonReturn(e *entity) {
+	slot, why := w.dragonReturnSlot(e)
+	if why != "" {
+		w.finishPlayerAssistTask(e, "stopped", why)
+		return
+	}
+	w.useWarp(e, slot, w.itemDef(e.inv[slot]))
+	if e.floor != 3000 {
+		w.finishPlayerAssistTask(e, "stopped", "羽毛未送达，请核对飞行条件")
+		return
+	}
+	w.finishPlayerAssistTask(e, "done", "已返回加加村")
 }

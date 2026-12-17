@@ -414,6 +414,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	ore := planned == nil && garunaTask(command.ID)
 	gems := planned == nil && (command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	dragonReturn := planned == nil && command.ID == dragonReturnID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -424,12 +425,12 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
 	radish := planned == nil && (command.ID == radishID || command.ID == radishTradeID)
 	ranch := planned == nil && command.ID == ranchID
-	if !gems && !prize && !ranch && !ore && !sadon && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	if !gems && !dragonReturn && !prize && !ranch && !ore && !sadon && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || gems || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, quest || gems || dragonReturn || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
 	if ranch {
 		task.plan = activities.Plan{ID: "ranch-blue", Title: ranchTitle, Solo: true, EscapeWild: true}
 		task.ranch = w.newRanchTrip(e)
@@ -560,6 +561,16 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 		task.gems = trip
 		task.plan = activities.Plan{ID: "four-gems", Title: a.Title, Event: 45, Solo: true, EscapeWild: true}
+	}
+	if dragonReturn {
+		a := w.dragonReturnEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		if !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认消耗一张加加村单人羽毛")
+		}
+		task.plan = activities.Plan{ID: "dragon-return", Title: a.Title, Solo: true}
 	}
 	if prize {
 		a := w.compassPrizeEntry(e)
@@ -1124,7 +1135,7 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != cedarID && task.gems == nil && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
@@ -1170,6 +1181,10 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		} else {
 			w.stepGems(e, task)
 		}
+		return
+	}
+	if task.start.ID == dragonReturnID {
+		w.stepDragonReturn(e)
 		return
 	}
 	if task.start.ID == compassPrizeID {

@@ -4392,3 +4392,20 @@ test("Dragon departure confirms the Uli feather before the exchange", t => {
   assist.startNative({ ...entry, materialIDs: entry.materialIDs.slice(0, 4), materials: entry.materials.slice(0, 4) });
   assert.doesNotMatch(prompts.at(-1), /羽毛/);
 });
+
+test("Dragon return has a separate Jaja ticket confirmation", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  const entry = { id: "quest:dragon-return", title: "龙洞领奖后返回加加村", category: "任务", native: true, materialIDs: [13063] };
+  const group = taskChoices([entry]).find(g => g.title === "龙洞任务");
+  assert.equal(group.choices.get(entry.id), "单段");
+  assist.startNative(entry);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /1 张加加村单人羽毛.*不自动购票/);
+  accept = true;
+  assist.startNative(entry);
+  assert.deepEqual(sent.at(-1).confirmItems, [13063]);
+});
