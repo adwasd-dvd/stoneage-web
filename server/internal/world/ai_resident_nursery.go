@@ -59,17 +59,25 @@ func (w *World) residentWantsOrdinaryBaby(e *entity, temp int) bool {
 }
 
 func (w *World) residentBabyHuntOffer(e *entity, freeSlots int) (aiWaypoint, string) {
+	at, t := w.residentBabyHuntTarget(e, freeSlots)
+	if t == nil {
+		return at, ""
+	}
+	return at, t.Name
+}
+
+func (w *World) residentBabyHuntTarget(e *entity, freeSlots int) (aiWaypoint, *data.EnemyTemp) {
 	r, now := e.aiActor.resident, w.now()
 	if r.returning || r.script != nil || e.party != nil || e.pets.freeCount() < freeSlots ||
 		e.char.Charm < 30 || now.Before(r.nextBabyHunt) || w.Rules.EncounterRate <= 0 || w.game.Battle == nil {
-		return aiWaypoint{}, ""
+		return aiWaypoint{}, nil
 	}
 	hp, _ := w.maxHPMP(e)
 	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
-		return aiWaypoint{}, ""
+		return aiWaypoint{}, nil
 	}
-	if goal, name := w.residentWildMountOffer(e); name != "" {
-		return goal, name
+	if goal, mount := w.residentWildMountTarget(e); mount != nil {
+		return goal, mount
 	}
 	for _, spot := range babyHuntSpots {
 		if e.floor != spot.floor || e.char.Level < spot.minLevel || max(abs(e.x-spot.x), abs(e.y-spot.y)) > 64 {
@@ -85,10 +93,10 @@ func (w *World) residentBabyHuntOffer(e *entity, freeSlots int) (aiWaypoint, str
 		}
 		goal := aiWaypoint{x: spot.x, y: spot.y, radius: 2}
 		if goal.reached(e.x, e.y) || len(w.searchAIResidentPath(e, e.x, e.y, goal, 80)) != 0 {
-			return goal, template.Name
+			return goal, template
 		}
 	}
-	return aiWaypoint{}, ""
+	return aiWaypoint{}, nil
 }
 
 // Find local level-one mounts in the actual encounter table. Use the same
@@ -100,8 +108,16 @@ type residentMountHunt struct {
 }
 
 func (w *World) residentWildMountOffer(e *entity) (aiWaypoint, string) {
+	at, t := w.residentWildMountTarget(e)
+	if t == nil {
+		return at, ""
+	}
+	return at, t.Name
+}
+
+func (w *World) residentWildMountTarget(e *entity) (aiWaypoint, *data.EnemyTemp) {
 	if w.game.Ride == nil || e.pets.Ride >= 0 || e.char.Level < 18 {
-		return aiWaypoint{}, ""
+		return aiWaypoint{}, nil
 	}
 	bd := w.game.Battle
 	cache, now := &e.aiActor.resident.mountHunt, w.now()
@@ -109,10 +125,10 @@ func (w *World) residentWildMountOffer(e *entity) (aiWaypoint, string) {
 		area := bd.AreaAt(e.floor, cache.at.x, cache.at.y)
 		if template := bd.Temps[cache.temp]; template != nil && area != nil &&
 			w.residentWantsBaby(e, template.TempNo, template.Image) && w.residentCaptureAreaReady(e, *area) {
-			return cache.at, template.Name
+			return cache.at, template
 		}
 		if cache.temp == 0 {
-			return aiWaypoint{}, ""
+			return aiWaypoint{}, nil
 		}
 	}
 	*cache = residentMountHunt{floor: e.floor, nextCheck: now.Add(12 * time.Second)}
@@ -145,9 +161,9 @@ func (w *World) residentWildMountOffer(e *entity) (aiWaypoint, string) {
 	}
 	if target != nil && (distance == 0 || len(w.searchAIResidentPath(e, e.x, e.y, closest, 85)) > 0) {
 		cache.at, cache.temp = closest, target.TempNo
-		return closest, target.Name
+		return closest, target
 	}
-	return aiWaypoint{}, ""
+	return aiWaypoint{}, nil
 }
 
 // Verify player-facing guide coordinates against the actual overlapping

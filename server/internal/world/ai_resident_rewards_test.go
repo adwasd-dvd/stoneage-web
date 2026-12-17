@@ -233,3 +233,130 @@ func TestResidentTransportRequiresAReachableQuestAtArrival(t *testing.T) {
 		t.Fatal("world recovered panic during script selection")
 	}
 }
+
+// Same-name variants exist for all five native rewards. Neither a different
+// sprite nor a shared sprite can establish that two templates are identical.
+func TestResidentFiveBrothersTemplateValue(t *testing.T) {
+	w, _, g := setup(t)
+	plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers")
+	if !ok || len(plan.Reward.Pets) != len(fiveBrothersRewards) {
+		t.Fatal("missing reward pool")
+	}
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 31706, 32, 5)
+		e.pets = parsePets("")
+		state := residentDecisionState{Level: 50, PetLevel: 50, PetHP: 100, HP: 100}
+		step := activities.Step{Target: activities.Route{At: activities.Point{e.x, e.y}}}
+		baseline := w.residentQuestOpportunity(e, plan, step, state)
+		selected := w.residentFiveBrothersReward(e)
+		for _, r := range fiveBrothersRewards {
+			original := g.Battle.Temps[r.petTemplate]
+			if original == nil || original.Name != r.pet {
+				t.Errorf("invalid reward %v", r)
+				continue
+			}
+			names := []string{r.pet}
+			e.pets.Pets[0] = nil
+			empty := w.residentQuestPetValue(e, names, r.petTemplate, state)
+			variants := 0
+			for id, alt := range g.Battle.Temps {
+				if alt.Name != r.pet || id == r.petTemplate {
+					continue
+				}
+				variants++
+				pet := &Pet{TempNo: id, Name: alt.Name, Level: 50, Sprite: alt.Image}
+				e.pets.Pets[0] = pet
+				if got := w.residentQuestPetValue(e, names, r.petTemplate, state); got != empty {
+					t.Errorf("variant %d reduced value: %v vs %v", id, got, empty)
+				}
+				if exact, other := rewardPetAlternative(e, names, r.petTemplate, alt.Name, id, 1); exact || other {
+					t.Errorf("false market or wild substitute %d", id)
+				}
+				if r == selected {
+					seen := w.residentQuestOpportunity(e, plan, step, state)
+					if seen.value != baseline.value || seen.reason != baseline.reason {
+						t.Errorf("variant %d changed real plan: %+v vs %+v", id, seen, baseline)
+					}
+				}
+			}
+			if variants == 0 {
+				t.Errorf("missing same-name fixture for %s", r.pet)
+			}
+			e.pets.Pets[0] = &Pet{TempNo: r.petTemplate, Name: r.pet, FreeName: "旧伙伴", Level: 50}
+			if got := w.residentQuestPetValue(e, names, r.petTemplate, state); got >= empty {
+				t.Errorf("no penalty for true duplicate %s", r.pet)
+			}
+			if exact, _ := rewardPetAlternative(e, names, r.petTemplate, r.pet, r.petTemplate, 1); !exact {
+				t.Error("lost actual alternative", r.pet)
+			}
+			if exact, _ := rewardPetAlternative(e, names, 0, r.pet, 0, 1); !exact {
+				t.Error("lost script estimate", r.pet)
+			}
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFiveBrothersAlternatives(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		seller := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 68, 61)
+		buyer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], fishingVillage, 67, 61)
+		seller.char.Gold, seller.char.Level, seller.pets = 1000, 35, marketPets(seller.char.ID)
+		buyer.char.Gold, buyer.char.Level = 4500, 20
+		buyer.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{{Name: "乌力", TempNo: 1, Owner: buyer.char.ID, Level: 1, GetLevel: 1, HP: 10, Vital: 100, Str: 100, Tgh: 100, Dex: 100}}}
+		value := func(id int) float64 {
+			return w.residentQuestPetValue(buyer, []string{g.Battle.Temps[id].Name}, id, residentDecisionState{Level: 20})
+		}
+		seller.fs &^= fsTrade
+		base := value(95)
+		seller.fs |= fsTrade
+		for _, id := range []int{702, 95} {
+			spare := seller.pets.Pets[1]
+			temp := g.Battle.Temps[id]
+			spare.Name, spare.TempNo, spare.Sprite = temp.Name, id, temp.Image
+			offer := w.residentPetMarketOffer(seller)
+			if offer == nil || offer.pet != spare || !w.residentPetWorthBuying(buyer, offer) {
+				t.Errorf("missing market alternative %d", id)
+				return
+			}
+			want := base
+			if id == 95 {
+				want -= 2.5
+			}
+			if got := value(95); got != want {
+				t.Errorf("market %d got %v want %v", id, got, want)
+			}
+		}
+		w.placeOnFloor(buyer, 300, 511, 93, 2)
+		buyer.char.Level, buyer.char.Charm, buyer.char.HP = 60, 100, -1
+		buyer.pets = parsePets("")
+		buyer.pets.Ride = -1
+		w.Rules.EncounterRate = 0
+		base = value(92)
+		w.Rules.EncounterRate = 1
+		if _, wild := w.residentBabyHuntTarget(buyer, 2); wild == nil || wild.TempNo != 92 {
+			t.Errorf("unexpected wild target %v", wild)
+			return
+		}
+		if got, other := value(92), value(1283); got != base-3 || other != base {
+			t.Errorf("wild exact %v other %v base %v", got, other, base)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

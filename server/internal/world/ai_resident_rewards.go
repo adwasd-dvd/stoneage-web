@@ -90,8 +90,10 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		return residentChoice{}
 	}
 	reward := plan.Reward
+	rewardTemp := 0
 	if plan.ID == "five-brothers" && len(reward.Pets) == len(fiveBrothersRewards) {
 		choice := w.residentFiveBrothersReward(e)
+		rewardTemp = choice.petTemplate
 		reward.Item, reward.Pets = choice.item, []string{choice.pet}
 	}
 	value := 4.0
@@ -134,7 +136,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	if len(reward.Pets) > 0 {
-		value += w.residentQuestPetValue(e, reward.Pets, state)
+		value += w.residentQuestPetValue(e, reward.Pets, rewardTemp, state)
 		reasons = append(reasons, strings.Join(reward.Pets, "／"))
 	}
 	if reward.SpendPet != 0 {
@@ -212,7 +214,31 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		max(0, min(6, value/minutes))}
 }
 
-func (w *World) residentQuestPetValue(e *entity, names []string, state residentDecisionState) float64 {
+// A selected native exchange identifies its reward by template. An imported
+// script may supply only names, which remain estimates for that script.
+func rewardPetMatch(name string, rewardTemp int, candidate string, temp int) bool {
+	if rewardTemp != 0 {
+		return rewardTemp == temp
+	}
+	return name == candidate
+}
+
+// A different template with the same name has no independent growth
+// estimate in the name-indexed guide. Do not count it as an equal substitute.
+func rewardPetAlternative(e *entity, names []string, rewardTemp int, candidate string, temp int, expected float64) (exact, comparable bool) {
+	for _, name := range names {
+		if rewardPetMatch(name, rewardTemp, candidate, temp) {
+			return true, false
+		}
+		if name == candidate {
+			return false, false
+		}
+	}
+	ref, known := residentPetReferences[candidate]
+	return false, known && expected > 0 && residentGrowthFit(e, ref.Growth) >= expected
+}
+
+func (w *World) residentQuestPetValue(e *entity, names []string, rewardTemp int, state residentDecisionState) float64 {
 	value := 3.0
 	if state.PetLevel == 0 || state.PetLevel+12 < state.Level || state.PetHP < 40 {
 		value += 6
@@ -228,7 +254,7 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 			continue
 		}
 		for _, name := range names {
-			if pet.Name == name && pet.Level >= max(5, state.PetLevel-5) {
+			if rewardPetMatch(name, rewardTemp, pet.Name, pet.TempNo) && pet.Level >= max(5, state.PetLevel-5) {
 				value -= 5
 			}
 		}
@@ -247,13 +273,12 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 			}
 		}
 	}
-	if _, wild := w.residentBabyHuntOffer(e, 2); wild != "" {
-		for _, name := range names {
-			if wild == name {
-				return max(0, value-3)
-			}
+	if _, wild := w.residentBabyHuntTarget(e, 2); wild != nil {
+		exact, comparable := rewardPetAlternative(e, names, rewardTemp, wild.Name, wild.TempNo, expected)
+		if exact {
+			return max(0, value-3)
 		}
-		if ref, ok := residentPetReferences[wild]; ok && expected > 0 && residentGrowthFit(e, ref.Growth) >= expected {
+		if comparable {
 			value -= 2
 		}
 	}
@@ -266,11 +291,9 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 		if offer == nil || !w.residentPetWorthBuying(e, offer) {
 			continue
 		}
-		ref, known := residentPetReferences[offer.pet.Name]
-		for _, name := range names {
-			if offer.pet.Name == name || known && expected > 0 && residentGrowthFit(e, ref.Growth) >= expected {
-				return max(0, value-2.5)
-			}
+		exact, comparable := rewardPetAlternative(e, names, rewardTemp, offer.pet.Name, offer.pet.TempNo, expected)
+		if exact || comparable {
+			return max(0, value-2.5)
 		}
 	}
 	return max(0, value)
