@@ -11,6 +11,9 @@ const doc = await (await fetch(process.env.STONEAGE_GUIDE_URL + url)).json();
 test("public snapshot, exact numbers and branch ambiguity", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
+  assert.equal(find("#2607").length, 4);
+  assert.match(find("卡坦捉鱼 邦恩吉")[0].text, /174,781/);
+  assert.equal(gameGuideRows({ ...doc, katan: undefined }).length, rows.length - 4);
   assert.deepEqual(find("＃２５６１").map(r => r.script), ["quest:jot-a", "quest:jot-b"]);
   assert.deepEqual(find("#2587").map(r => r.script), ["quest:sot-C-13", "quest:sot-D-13"]);
   assert.equal(find("#256").length, 0);

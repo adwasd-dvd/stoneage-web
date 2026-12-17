@@ -12,6 +12,7 @@
 |storage|storage|普通寄放和账号仓库的容量、计费依据与限制。counterOrDefault 的 baseGold 是缺省费用|
 |materials|materials|材料、柜台和加工示例。加工有消耗，结果不保证|
 |brothers|brothers|智慧晶石五选一，成长数值仅供参考|
+|katan|katan|卡坦事件 35 的普通鱼。stage 为交付批次，同批两只都要恰好 25 级。第二批需背包有凭证 2607。较早的 v1 服务可能没有此字段|
 |jot|jot|南岛 A、B 线。按 requiredStone 与 flowerDone 联合筛选。fullRouteReturnBefore 描述全程辅助路线|
 |sot|sot|萨岛 C、D 线。完成三龙走 C，未完成走 D|
 

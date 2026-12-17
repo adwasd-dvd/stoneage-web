@@ -4689,3 +4689,19 @@ test("discarding the Marju checkpoint invalidates its outstanding price request"
   assert.equal(prompts.length, 0);
   assert.deepEqual(sent, [{ action: "discard_checkpoint" }]);
 });
+
+test("personal Katan hint separates fish walks from the airline dragon exchange", () => {
+  const rows = ["airline-fish-prepared", "s2-9e9e6aa16234", "airline-fish-kuo", "s2-a8e86cb82e2b-walk828", "s2-a56fc31e6126"].map(id => ({ id, native: true }));
+  const hints = [{ group: "airline", script: rows[4].id, hint: "交付飞龙" }, { group: "katan-fish", hint: "第二批凭证2607" }];
+  const groups = taskChoices(rows, hints);
+  const fish = groups.find(g => g.handoff === "katan-fish");
+  const airline = groups.find(g => g.handoff === "airline");
+  assert.equal(fish.suggested, "");
+  assert.equal(fish.choices.size, 4);
+  assert.match(fish.hint, /第二批凭证2607.*2000/);
+  assert.doesNotMatch(fish.hint, /交付飞龙/);
+  assert.deepEqual([...airline.choices.keys()], [rows[4].id]);
+  assert.equal(airline.suggested, rows[4].id);
+  assert.doesNotMatch(airline.hint, /2607/);
+  assert.ok(!taskChoices(rows.slice(-1), hints).some(g => g.handoff === "katan-fish"));
+});

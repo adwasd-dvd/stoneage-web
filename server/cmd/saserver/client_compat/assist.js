@@ -983,7 +983,13 @@ function northIslandChoices(catalog) {
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
-  const fixed = taskGroups.flatMap(group => {
+  // Older catalogs have no personal fish hint. Preserve their combined entry.
+  const splitFish = handoffs.some(h => h.group === "katan-fish");
+  const groups = splitFish ? taskGroups.flatMap(group => group.handoff === "airline" ? [
+    { title: "卡坦捉鱼（旧稿金飞捉鱼）", handoff: "katan-fish", ordered: true, prep: [preparedFish], routes: [...airlineFish.keys()] },
+    { ...group, prep: [], routes: group.routes.filter(id => !airlineFish.has(id)) },
+  ] : [group]) : taskGroups;
+  const fixed = groups.flatMap(group => {
     const choices = new Map();
     const add = (ids, role) => {
       for (const id of ids || []) if (available.has(id)) choices.set(id, role);
@@ -1002,7 +1008,7 @@ export function taskChoices(catalog, handoffs = []) {
     const label = group.rewards?.some(id => choices.has(id)) ? group.title + "（三选一）" : target ? group.title : group.title + ((group.parts?.some(id => choices.has(id)) || group.finish?.some(id => choices.has(id))) ? "（分段）" :
       group.prep?.some(id => choices.has(id)) ? "（准备）" : "（仅带路）");
     const advice = group.handoff && handoffs.find(h => h.group === group.handoff);
-    const fishStarts = group.handoff === "airline" ? [...choices.keys()]
+    const fishStarts = ["airline", "katan-fish"].includes(group.handoff) ? [...choices.keys()]
       .map(id => id === preparedFish ? "奇喀喀" : airlineFish.get(id)).filter(Boolean) : [];
     const segments = group.hints && [...(group.approach || []), ...(group.parts || []), ...(group.routes || [])]
       .map((id, i) => choices.has(id) ? group.hints[i] : "").join("");
@@ -1018,11 +1024,11 @@ export function taskChoices(catalog, handoffs = []) {
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
-      ? "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
+      ? (group.handoff === "katan-fish" ? advice.hint + " " : "") + "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (choices.has(preparedFish) ? "奇喀喀备羽毛路线缺少时可花 2000 石币补一根，已有单人或集体羽毛就跳过。" : "") +
         (fishStarts.includes("奇喀喀") ? "奇喀喀外有 15–17 级克邦凯斯和邦恩吉。" : "") +
         (fishStarts.some(v => v !== "奇喀喀") ? "洞内有 18–22 级加克拉和加格。" : "") +
-        "卡坦只收恰好 25 级的鱼。" +
+        (group.handoff === "katan-fish" ? "到站后刷新目录核对随身宠物。" : "卡坦只收恰好 25 级的鱼。") +
         (fishStarts.length === choices.size ? "" : "航空委托：" + progress)
       : progress;
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");

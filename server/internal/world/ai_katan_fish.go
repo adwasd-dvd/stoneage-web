@@ -48,15 +48,10 @@ func (w *World) restKatanFish(e *entity) bool {
 	return changed
 }
 
-func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
-	if !w.katanWalks[p] || !e.eventNow(35) || e.eventDone(35) || !isResident(e) || e.aiActor.owner != nil ||
-		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || e.aiActor.commission.State == "accepted" ||
-		e.pets.free() < 0 || residentHasFreight(e) {
-		return nil
-	}
-	second := w.hasItem(e, 2607)
+// Shared by verified resident routes and read-only reference lookups.
+func katanSite(id string, second bool) (katanCatch, bool) {
 	var j katanCatch
-	switch p.ID {
+	switch id {
 	case airlineFishPrepared, airlineFishQika:
 		j = katanCatch{arrivalTarget{floor: 200, x: 174, y: 781, pet: "邦恩吉"}, 224, 15, 17, 163}
 		if second {
@@ -68,6 +63,19 @@ func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
 			j.temp, j.pet = 222, "加克拉"
 		}
 	default:
+		return katanCatch{}, false
+	}
+	return j, true
+}
+
+func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
+	if !w.katanWalks[p] || !e.eventNow(35) || e.eventDone(35) || !isResident(e) || e.aiActor.owner != nil ||
+		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || e.aiActor.commission.State == "accepted" ||
+		e.pets.free() < 0 || residentHasFreight(e) {
+		return nil
+	}
+	j, ok := katanSite(p.ID, w.hasItem(e, 2607))
+	if !ok {
 		return nil
 	}
 	// The collector looks through carried slots in order. A personal fish
