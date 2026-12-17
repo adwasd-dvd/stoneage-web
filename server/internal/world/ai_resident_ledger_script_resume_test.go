@@ -567,6 +567,7 @@ func TestResidentLedgerFlightRejectsStaleReceipt(t *testing.T) {
 		key := "script:" + p.ID
 		entry := l.add(residentWorkEntry{Tier: residentTierShort, Key: key, Status: residentWorkActive}, &w.aiActors.workLedgerStats)
 		e.inv = &inventory{}
+		e.char.Gold = 100000
 		def, _ := w.residentScriptFeatherQuote(e, 5000)
 		if def == nil {
 			t.Fatal("missing ticket")
