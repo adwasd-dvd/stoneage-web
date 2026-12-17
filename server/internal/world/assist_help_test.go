@@ -991,3 +991,88 @@ func TestScriptHelpCheckStage(t *testing.T) {
 		check(walk, func() { e.setEventDone(caveCampaignPlans[3].Event) }, "stale", "重新诊断")
 	})
 }
+
+func TestScriptHelpBudgetWake(t *testing.T) {
+	for _, tc := range []string{"stall", "shared", "personal", "lost", "ledger", "resume"} {
+		t.Run(tc, func(t *testing.T) {
+			w, _, _ := setup(t)
+			var m scriptHelpModel
+			sent := tc == "stall" || tc == "shared" || tc == "personal"
+			w.Do(func() {
+				p, e, program := sharedAssistResidentFixture(t, w)
+				w.aiActors.workLedger = residentLedgerOn
+				w.aiActors.adaptiveTraining = true
+				w.EnableResidentLedgerModel()
+				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
+				m = useTestScriptHelp(w, t.Context())
+				clock := w.now
+				defer func() { w.now = clock }()
+				now := clock()
+				w.now = func() time.Time { return now }
+				if !w.startResidentSharedAssist(e, program.ID, program.Title) {
+					t.Error("start")
+					return
+				}
+				task := e.assistTask
+				w.pausePlayerAssistTaskFor(e, assistReasonPath, "private")
+				b := w.aiActors.brain
+				for i := range b.planningCalls {
+					b.planningCalls[i] = now
+				}
+				for i := range b.stallCalls {
+					b.stallCalls[i] = now
+				}
+				soon := now.Add(-aiModelWindow + 10*time.Second)
+				if tc == "shared" {
+					b.planningCalls[0] = soon
+				} else {
+					b.stallCalls[0] = soon
+				}
+				delay := 10 * time.Second
+				if tc == "personal" {
+					delay = 20 * time.Second
+					for i := range p.modelCalls {
+						p.modelCalls[i] = now.Add(-aiModelWindow + delay)
+					}
+				}
+				before := p.modelCalls
+				if !w.stepResidentSharedAssist(e) || !task.help.budgetAt.Equal(now.Add(delay)) {
+					t.Error("did not wait for correct pool")
+					return
+				}
+				now = now.Add(delay - time.Second)
+				if !w.stepResidentSharedAssist(e) || task.help.request != nil || task.help.calls != 0 || p.modelCalls != before || len(b.decisions) != 0 {
+					t.Error("early call or reservation")
+					return
+				}
+				now = now.Add(time.Second)
+				switch tc {
+				case "lost":
+					b.stallCalls[0] = now.Add(-aiModelWindow + time.Second)
+				case "ledger":
+					p.resident.workLedger = nil
+				case "resume":
+					w.resumePlayerAssistTask(e, task, "ready")
+					if !task.help.budgetAt.IsZero() || task.help.request != nil {
+						t.Error("stale wait")
+					}
+					return
+				}
+				if w.stepResidentSharedAssist(e) != sent {
+					t.Error("unexpected handback")
+				}
+				status := w.aiActors.scriptHelp
+				if status.Routing.SharedChecks != 1 || status.Routing.SharedBudgetWaits != 1 || status.Routing.SharedBudgetSent != status.Resident.Requested || status.Resident.Requested > 1 || (status.Resident.Requested == 1) != sent {
+					t.Errorf("counts %+v", status)
+				}
+				if !sent && (e.assistTask != nil || p.modelCalls != before || status.SharedSkips.SharedBudget+status.SharedSkips.Ledger != 1) {
+					t.Error("stale wait consumed capacity or kept task")
+				}
+			})
+			if sent {
+				nextScriptHelpFacts(t, m)
+				m.reply <- "keep"
+			}
+		})
+	}
+}
