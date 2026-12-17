@@ -382,6 +382,14 @@ func TestHaroGoaya(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := next.aiActors.profiles[aiCompanionProfiles]
+			if marlon {
+				if p.char.ID != chainActor.char.ID {
+					t.Fatal("changed resident after Fooba")
+				}
+				if _, err := next.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			actor := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
 			settled(next, actor)
 			if marlon && !t.Failed() {
