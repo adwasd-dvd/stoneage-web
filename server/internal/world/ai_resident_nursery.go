@@ -12,7 +12,13 @@ import (
 )
 
 func residentHumanDragon(temp int) bool {
-	return temp >= 90 && temp <= 94
+	// Use the canonical reward templates, not the enemy IDs or pet names.
+	for _, choice := range fiveBrothersRewards {
+		if temp == choice.petTemplate {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *World) residentWantsBaby(e *entity, temp, sprite int) bool {

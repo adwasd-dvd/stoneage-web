@@ -1111,3 +1111,92 @@ func TestResidentAbuRecruitCoversMissingBackup(t *testing.T) {
 		t.Fatal("panic in recruitment check")
 	}
 }
+
+func TestResidentFiveBrothersDragonBoundary(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingOutskirts, 118, 663)
+		e.pets = parsePets("")
+		e.char.Level = 30
+		for _, id := range []int{90, 91, 92, 93, 94, 95, 96, 702, 1285} {
+			want := id >= 91 && id <= 95
+			if residentHumanDragon(id) != want {
+				t.Errorf("bad dragon classification %d", id)
+			}
+			// An occupied mount slot excludes other mount candidates.
+			e.pets.Ride = 1
+			if w.residentWantsBaby(e, id, g.Battle.Temps[id].Image) != want {
+				t.Errorf("baby policy %d", id)
+			}
+			e.pets.Ride = -1
+			p := &Pet{Name: g.Battle.Temps[id].Name, TempNo: id, HP: 50, Level: 1, EventPet: true}
+			e.pets.Pets[0] = p
+			if w.residentBattlePetAvailable(e, 0) != want || strings.Contains(w.residentPetGateShortfall(e, 30, 0, 0), "保留宠") == want {
+				t.Errorf("battle/travel policy %d", id)
+			}
+			p.CommissionID = 1
+			if w.residentBattlePetAvailable(e, 0) {
+				t.Errorf("commissioned pet %d", id)
+			}
+			e.pets.Pets[0] = nil
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+func TestResidentFiveBrothersBrutonPractice(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.rnd = rand.New(rand.NewPCG(95, 481))
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(profile, fishingOutskirts, 118, 663)
+		e.char.Level, e.char.HP, e.char.Charm = 30, -1, 100
+		w.Rules.ShareExp = true
+		starter := w.petAt(e, e.pets.Battle)
+		starter.Level = 30
+		e.pets = &petBag{Battle: 0, Ride: -1, Pets: [PetSlots]*Pet{starter}}
+		// giiru/event/ev28_ed5 gives enemy 481. The player exchange itself
+		// is exercised by TestPlayerFiveBrothersRewardChoices.
+		if !w.exGetPet(e, "481", 1) {
+			t.Error("missing award")
+			return
+		}
+		e.pets = parsePets(e.pets.String())
+		p := w.petAt(e, 1)
+		if p == nil || p.Name != "布鲁顿" || p.TempNo != 95 || p.EventPet || !w.residentRaisedFromLevelOne(p) {
+			t.Errorf("award after reload: %+v", p)
+			return
+		}
+		p.VariableAI = 10000
+		profile.resident.intent = residentIntent{Goal: "pet", Until: w.now().Add(time.Minute)}
+		e.noenemy = 1
+		if !w.stepResidentPetPractice(e) || e.pets.Battle != 1 {
+			t.Error("could not start training")
+			return
+		}
+		area := g.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil {
+			t.Error("no encounter")
+			return
+		}
+		w.startBattle(e, area)
+		if ft := e.fight; ft == nil || ft.pet != 1 || ft.b.F[ft.slot+5] == nil || ft.b.F[ft.slot+5].Name != p.Name {
+			t.Error("award not deployed")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
