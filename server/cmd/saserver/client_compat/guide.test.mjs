@@ -89,6 +89,8 @@ test("compare growth by exact reference name, never arm a script or infer a loca
   }
   const pair = filterGameGuide(rows, "乌力斯坦 和 乌力乌力 成长");
   assert.equal(pair.length, 2);
+  assert.deepEqual(filterGameGuide(rows, "乌力斯坦和乌力乌力成长？"), pair);
+  assert.deepEqual(filterGameGuide(rows, "乌力斯坦和乌力斯坦成长！"), [pair[0]]);
   assert.ok(pair.every(r => !r.script && !r.items.length));
   assert.match(pair[0].text, /体力 9.7，攻击 1.573，防御 1.625，敏捷 1.042/);
   assert.equal(filterGameGuide(rows, "乌力斯坦和未知成长").length, 0);

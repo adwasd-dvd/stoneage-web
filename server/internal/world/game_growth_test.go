@@ -37,5 +37,9 @@ func TestGuidePetGrowth(t *testing.T) {
 	if !ok || !strings.Contains(note.Text, "乌力乌力 9.815/1.862/1.245/1.535。乌力斯坦 9.7/1.573/1.625/1.042。") {
 		t.Fatal(note)
 	}
+	single, _ := publicGameGuide("乌力乌力成长")
+	if dup, ok := publicGameGuide("乌力乌力和乌力乌力成长？"); !ok || dup.Text != single.Text {
+		t.Error(dup)
+	}
 	checkNearbyGuide(t, "乌力乌力成长", "乌力乌力和乌力斯坦成长")
 }

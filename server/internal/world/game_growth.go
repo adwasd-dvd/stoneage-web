@@ -32,7 +32,10 @@ func petGrowthGuide(q string) (residentGuideExcerpt, bool) {
 		return residentGuideExcerpt{}, false
 	}
 	pets := strings.Split(names, "和")
-	if len(pets) > 2 || len(pets) == 2 && pets[0] == pets[1] {
+	if len(pets) == 2 && pets[0] == pets[1] {
+		pets = pets[:1]
+	}
+	if len(pets) > 2 {
 		return residentGuideExcerpt{}, false
 	}
 	text := "参考成长（体力/攻击/防御/敏捷）"

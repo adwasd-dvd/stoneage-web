@@ -55,12 +55,13 @@ export function gameGuideRows(doc) {
 
 export function filterGameGuide(rows, query) {
   const normalized = query.normalize("NFKC").trim().toLowerCase();
-  const growth = normalized.replace(/\s+/gu, "").match(/^(.+?)(?:和(.+))?成长$/u);
-  if (growth && !normalized.includes("#")) {
-    const names = growth[2] ? growth.slice(1) : [growth[1]];
+  const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  if (compact.endsWith("成长") && !normalized.includes("#")) {
+    const names = compact.slice(0, -2).split("和");
+    if (names.length > 2) return [];
     const pair = names.map(name => rows.find(r => r.title === "宠物成长 · " + name));
     if (pair.every(Boolean)) return [...new Set(pair)];
-    if (growth[2]) return [];
+    if (names.length === 2) return [];
   }
   const terms = normalized.split(/\s+/u);
   return rows.filter(r => terms.every(term => term.startsWith("#")
