@@ -4783,6 +4783,9 @@
         "Phase": "accept",
         "DialogueEvent": 28,
         "Title": "跟第一层的吉诺接谜题",
+        "Travel": [
+          {"Floor": 31610, "Action": "feather", "To": 5106, "Solo": true}
+        ],
         "FreeBag": 5,
         "Require": {
           "NotActive": 28,

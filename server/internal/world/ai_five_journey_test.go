@@ -11,7 +11,9 @@ import (
 	"sa/server/internal/store"
 )
 
-func TestResidentFiveBrothersJourneyFromDanna(t *testing.T) {
+func TestResidentFiveBrothersJourneyFromDanna(t *testing.T)   { residentFiveJourney(t, false) }
+func TestResidentFiveBrothersJourneyFromCompass(t *testing.T) { residentFiveJourney(t, true) }
+func residentFiveJourney(t *testing.T, fromCompass bool) {
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
 		t.Skip("requires native script catalog")
@@ -36,7 +38,18 @@ func TestResidentFiveBrothersJourneyFromDanna(t *testing.T) {
 	w.Rules.EncounterRate = 0
 	w.rnd = rand.New(rand.NewPCG(31, 28))
 	p := w.aiActors.profiles[aiCompanionProfiles+2]
-	e := w.placeAIActor(p, 5106, 20, 36)
+	floor, x, y := 5106, 20, 36
+	if fromCompass {
+		floor, x, y = 31610, 25, 26
+	}
+	e := w.placeAIActor(p, floor, x, y)
+	if fromCompass {
+		w.addItem(e.inv, w.newItem(g.Items[13067]))
+		// Keeping the four gems is also valid. No implicit exchange.
+		for id := 2528; id <= 2531; id++ {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+	}
 	e.char.Level, e.char.HP, e.char.Str, e.char.Tgh, e.char.Vital = 48, -1, 200, 200, 200
 	e.setEventDone(4)
 	pet := w.petAt(e, e.pets.Battle)
@@ -89,7 +102,7 @@ func TestResidentFiveBrothersJourneyFromDanna(t *testing.T) {
 	}
 	reward, ok := residentBrothersProof(e)
 	t.Log("end", e.floor, p.goal, e.char.Gold, sheet, crystal, guardian, reward.item, e.eventDone(31))
-	if !selected || !ok || !guardian || !crystal || !sheet || !visited[5100] || visited[5000] || visited[30108] || e.char.Gold != 15000 || e.floor != 300 || !e.eventDone(31) || e.pets.freeCount() != free-1 {
+	if !selected || !ok || !guardian || !crystal || !sheet || !visited[5106] || w.hasItem(e, 13067) || !visited[5100] || visited[5000] || visited[30108] || e.char.Gold != 15000 || e.floor != 300 || !e.eventDone(31) || e.pets.freeCount() != free-1 {
 		t.Fatal("incomplete journey")
 	}
 	if !w.Flush(8 * time.Second) {
@@ -103,6 +116,13 @@ func TestResidentFiveBrothersJourneyFromDanna(t *testing.T) {
 	}
 	a := next.aiActors.profiles[aiCompanionProfiles+2]
 	restored := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if fromCompass {
+		for id := 2528; id <= 2531; id++ {
+			if countItem(restored, id) != 1 {
+				t.Errorf("lost gem %d", id)
+			}
+		}
+	}
 	got, ok := residentBrothersProof(restored)
 	if !ok || got.item != reward.item || !restored.eventDone(31) || next.hasItem(restored, 2517) || restored.char.Gold != 15000 || restored.pets.freeCount() != free-1 {
 		t.Fatalf("lost progress floor=%d proof=%d flag=%t gold=%d slots=%d", restored.floor, got.item, restored.eventDone(31), restored.char.Gold, restored.pets.freeCount())

@@ -1631,7 +1631,7 @@ test("task picker separates preparation, handoffs and walking routes from old me
   assert.deepEqual(filterScriptCatalog([brothers], "黄人龙", "", true), [brothers]);
   const [trial] = taskChoices([brothers]);
   assert.equal(trial.target, brothers.id);
-  assert.match(trial.hint, /达那村东门.*无需福尔德羽毛.*智慧晶石/);
+  assert.match(trial.hint, /十楼.*达那羽毛.*兑奖另选.*达那村东门.*无需福尔德羽毛.*智慧晶石/);
 });
 
 test("airline and red rex keep manual handoffs visible without arming a route", () => {
