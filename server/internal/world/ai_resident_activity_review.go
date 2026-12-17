@@ -42,14 +42,20 @@ func (a *activityReviewTicket) live(e *entity, now time.Time) bool {
 		r.script == a.run && (a.run == nil || a.frame == a.run.residentScriptFrame && now.Before(a.run.expires))
 }
 
+// A parent plan can delegate to a prerequisite. Re-evaluate through
+// that same parent so its routing and eligibility rules still apply.
+func (a *activityReviewTicket) guideID() string {
+	if a.run != nil && a.run.activityID != "" {
+		return a.run.activityID
+	}
+	return a.planID
+}
+
 func (w *World) reviewStillCurrent(e *entity, a *activityReviewTicket) bool {
 	if !a.live(e, w.now()) {
 		return false
 	}
-	id := a.planID
-	if a.run != nil && a.run.activityID != "" {
-		id = a.run.activityID
-	}
+	id := a.guideID()
 	plan, ok := playerAssistPlan(playerQuestPrefix + id)
 	if !ok || w.nativeActivityComplete(e, plan) {
 		return false
