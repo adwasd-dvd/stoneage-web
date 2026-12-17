@@ -84,7 +84,7 @@ func (w *World) canPlanCedar(e *entity) bool {
 }
 
 func (w *World) cedarJobReady(e *entity) bool {
-	if e.eventDone(18) || e.party != nil ||
+	if e.eventDone(18) || e.party != nil || residentHasFreight(e) ||
 		!w.residentIslandQuestReady(e) || w.cedarHeroNeedsPermit(e) || w.hasItem(e, 2478) || w.hasItem(e, 2467) ||
 		w.hasItem(e, 2468) || w.freeBagSlots(e) < 16 || e.char.Gold+cedarPay >= maxGold(e.char.Trans) ||
 		w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: cedarID}) {

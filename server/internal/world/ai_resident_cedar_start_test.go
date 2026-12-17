@@ -99,6 +99,20 @@ func TestCedarDeparture(t *testing.T) {
 			}
 			w.floors[floor] = entities
 			bag := *e.inv
+			for _, cargo := range []int{2402, 2405} {
+				before := e.char.Pool
+				w.addItem(e.inv, w.newItem(g.Items[cargo]))
+				if !residentHasFreight(e) || w.stepCedarDeparture(e) || e.char.Pool != before || e.floor != at[0] {
+					t.Fatal("freight should prevent withdrawal")
+				}
+				for _, id := range []int{13071, 13063} {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+				if w.canPlanCedar(e) || w.stepCedarDeparture(e) || e.floor != at[0] || !w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
+					t.Fatal("freight should prevent flight")
+				}
+				*e.inv = bag
+			}
 			for i := data.EquipSlots; i < data.ItemSlots; i++ {
 				e.inv[i] = w.newItem(g.Items[1507])
 			}
