@@ -78,6 +78,11 @@ func (w *World) watchActivityReview(e *entity, plan activities.Plan, step activi
 	// A different step can be a regression (e.g. a lost prerequisite).
 	// Require positive evidence from this exact objective, never a bag diff.
 	event := step.DialogueEvent
+	// Match activityReply: a phased dialogue without an override
+	// uses the plan event (e.g. adult rite acceptance).
+	if event == 0 && step.Phase != "" {
+		event = plan.Event
+	}
 	started, done := event > 0 && e.eventNow(event), event > 0 && e.eventDone(event)
 	item, count := step.Target.Item, 0
 	if step.Target.Action == "buy" && item > 0 {
@@ -104,8 +109,18 @@ func (w *World) watchReviewedGuard(e, guard *entity, plan activities.Plan, step 
 	if a == nil || !a.accepted || e.fight == nil || !a.live(e, w.now()) || !a.sameStep(step) || step.Target.Action != "battle" || w.nativeActivityComplete(e, plan) {
 		return
 	}
+	// Some guard wins cross a barrier on the same floor. Require the
+	// NPC's actual victory landing, not just a changed route.
+	landing := assistRoutePoint{npcArgNum(guard.npc.Arg, "warpfl"), npcArgNum(guard.npc.Arg, "warpx"), npcArgNum(guard.npc.Arg, "warpy")}
 	afterLearnedSoloWin(e.fight.room, e, guard, func() {
-		if !a.live(e, w.now()) || (step.Target.To == 0 && !w.nativeActivityComplete(e, plan)) || !w.learnedGuardAdvanced(e, plan, step, from) {
+		if !a.live(e, w.now()) {
+			return
+		}
+		if step.Target.To == 0 && !w.nativeActivityComplete(e, plan) &&
+			(landing.Floor <= 0 || landing == from || landing != (assistRoutePoint{e.floor, e.x, e.y})) {
+			return
+		}
+		if !w.learnedGuardAdvanced(e, plan, step, from) {
 			return
 		}
 		w.aiActors.activityReviews.Advanced++

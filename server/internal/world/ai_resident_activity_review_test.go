@@ -149,3 +149,59 @@ func TestActivityReviewProgress(t *testing.T) {
 		})
 	}
 }
+
+func TestActivityReviewNativeObjectives(t *testing.T) {
+	for _, id := range []string{"adult-rite", "ruri-cave"} {
+		t.Run(id, func(t *testing.T) {
+			w, _, game := setup(t)
+			w.Do(func() {
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Error(err)
+					return
+				}
+				w.EnableAIResidentExpeditions()
+				w.Rules.EncounterRate = 0
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				floor, x, y := 10204, 14, 7
+				if id == "ruri-cave" {
+					floor, x, y = 21009, 42, 48
+				}
+				e := w.placeAIActor(p, floor, x, y)
+				e.char.Level = 100
+				e.char.HP = -1
+				e.inv = &inventory{}
+				if id == "ruri-cave" {
+					e.setEventDone(4)
+					e.setEventNow(39)
+					for _, i := range []int{2698, 2699} {
+						w.addItem(e.inv, w.newItem(game.Items[i]))
+					}
+				}
+				plan, _ := playerAssistPlan(playerQuestPrefix + id)
+				step, ok := w.residentActivityStep(e, plan)
+				if !ok || step.Blocked != "" || step.Target.Floor != floor {
+					t.Errorf("step %+v", step)
+					return
+				}
+				p.resident.activityReview = &activityReviewTicket{planID: step.PlanID, task: step.Task, phase: step.Phase, life: e.char.ID, trans: e.char.Trans, sent: true, accepted: true, deadline: w.now().Add(activityReviewWindow)}
+				w.executeResidentActivity(e, plan, step)
+				if id == "ruri-cave" {
+					if e.fight == nil || w.aiActors.activityReviews.Advanced != 0 {
+						t.Errorf("not at guard %s", p.goal)
+						return
+					}
+					// Inject the battle result; let the native victory callback resolve the landing.
+					w.endBattle(e.fight.room, 0)
+					if e.floor != 21009 || e.x != 45 || e.y != 48 || e.eventDone(39) {
+						t.Errorf("wrong landing %d (%d,%d)", e.floor, e.x, e.y)
+					}
+				} else if !e.eventNow(4) || e.eventDone(4) {
+					t.Error("rite not accepted")
+				}
+				if w.aiActors.activityReviews.Advanced != 1 {
+					t.Errorf("progress: %+v", w.aiActors.activityReviews)
+				}
+			})
+		})
+	}
+}
