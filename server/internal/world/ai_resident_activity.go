@@ -359,7 +359,15 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 		r.afterSupply = nil
 		r.activityFloor = 0
 		r.activityDetour = residentActivityDetour{}
+		var pair *petBlessing
+		if residentRebirthCavePlan(id) && hasMatureMarefia(e) {
+			pair = w.residentBlessingCandidate(e, nil)
+			if pair == nil {
+				return false
+			}
+		}
 		w.startResidentScript(e, program)
+		r.script.cavePets = pair
 		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
 		if minutes <= 0 {
@@ -503,6 +511,16 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 	}
 	step, ok := w.nativeActivityStep(e, plan)
 	if ok && step.Blocked == "" && residentRebirthCavePlan(plan.ID) {
+		run := e.aiActor.resident.script
+		if run != nil && run.cavePets != nil {
+			if live := w.residentBlessingCandidate(e, run); live == nil || *live != *run.cavePets {
+				step.Blocked = "转宠条件或同行宠物已变化，请重新核对"
+			}
+			return step, true
+		}
+		if run == nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil {
+			return step, true
+		}
 		step.Blocked = w.characterRebirthQualification(e)
 		if step.Blocked == "" && plan.ID == "dark-cave-entry" && e.char.Level < residentRebirthTarget(e) {
 			step.Blocked = "尚未达到居民计划转生的等级"

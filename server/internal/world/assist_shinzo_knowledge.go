@@ -29,7 +29,16 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 					if kingGateIncomplete(e) {
 						k.Next += "先完成四洞，守门人会检查通关进度。"
 					} else {
-						k.Next += "到漆黑洞窟底层后单人找守门人（31,51）。"
+						switch {
+						case e.floor == 300:
+							k.Next += "选「漆黑洞窟入洞」，单人经西侧两道守卫（103,228）、（108,225）。"
+						case e.floor >= 32001 && e.floor <= 32010:
+							k.Next += "选「漆黑洞窟迷宫」，挑战漆黑的守护兽。"
+						case e.floor >= 32011 && e.floor <= 32020:
+							k.Next += "选「漆黑洞窟深处」，单人过门，挑战帖拉所伊朵。"
+						default:
+							k.Next += "到漆黑洞窟底层后单人找守门人（31,51）。"
+						}
 					}
 				}
 				k.Next += "主战宠符合转宠基本条件。找精灵王（31,28）本人核名确认。将交出 MM、清除对应灵石和灵项链，目标宠回到 1 级。"

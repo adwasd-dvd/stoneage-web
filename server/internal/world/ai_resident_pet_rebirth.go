@@ -94,7 +94,16 @@ func (w *World) petBlessingAdvice(e *entity) string {
 }
 
 func (w *World) residentPetBlessing(e *entity) *petBlessing {
-	if e.floor != spiritKingFloor || !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
+	if e.floor != spiritKingFloor {
+		return nil
+	}
+	return w.residentBlessingCandidate(e, nil)
+}
+
+// A cave script may check its travellers while running. This check never
+// authorizes an exchange. The king requires a fresh bid after the last fight.
+func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *petBlessing {
+	if !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
 		return nil
 	}
 	a := e.aiActor
@@ -102,7 +111,7 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 	if a.owner != nil || a.entity != e || a.sparring || a.retiring || a.suspended ||
 		a.meeting != nil || a.commission.State == "accepted" ||
 		e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.char.HP == 0 || e.assistTask != nil ||
-		r.script != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil ||
+		r.script != run || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil ||
 		r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
 		return nil
@@ -139,10 +148,10 @@ func (w *World) residentPetBlessing(e *entity) *petBlessing {
 			}
 		}
 	}
-	if outsideKingRoom(e) && (kingGateIncomplete(e) || w.shinzoContactAt(e.floor, petBlessingGate) == nil) {
+	if (e.floor != spiritKingFloor || outsideKingRoom(e)) && (kingGateIncomplete(e) || w.shinzoContactAt(spiritKingFloor, petBlessingGate) == nil) {
 		return nil
 	}
-	n := w.shinzoContactAt(e.floor, petBlessingKing)
+	n := w.shinzoContactAt(spiritKingFloor, petBlessingKing)
 	if n == nil {
 		return nil
 	}

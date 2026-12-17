@@ -118,6 +118,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
 	occupiedPaused  bool
 	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
@@ -833,6 +834,9 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	// Retire only the scored leg we actually finished, so the next normal
 	// decision can exchange the stone before leaving the checker.
 	if complete && sotWalkForBid(residentSelectedBid(r.intent).Quest) == run.entryID && run.entryID != "" {
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
+	if complete && run.cavePets != nil {
 		r.intent.Until, r.nextIntent = w.now(), w.now()
 	}
 	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
