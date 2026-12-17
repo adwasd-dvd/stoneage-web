@@ -453,17 +453,23 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 				continue
 			}
 			diag := w.aiActors.spotDiag
-			// A second encounter on the way back can push the window past
-			// one minute. It then counts once, still below the sharing threshold.
-			short := elapsed < time.Minute
 			if !trial.start.IsZero() || !r.returning || e.aiActor.goal != "explore" ||
-				diag["left_for:explore"] != 1 || diag[spotMeasured] != 1 ||
-				short && (diag[spotShortWindow] != 1 || diag["bbs:not_counted"] != 1 || len(r.bbsTallies) != 0) ||
-				!short && (diag[spotShortWindow] != 0 || diag["bbs:below_min"] != 1 || len(r.bbsTallies) != 1) ||
-				original.Adopted != 0 {
-				t.Errorf("expected return with an uncredited window at %v: returning=%v goal=%s diag=%v", elapsed, r.returning, e.aiActor.goal, diag)
+				diag["left_for:explore"] != 1 || diag[spotMeasured] != 1 {
+				t.Errorf("expected return at %v: returning=%v goal=%s diag=%v", elapsed, r.returning, e.aiActor.goal, diag)
 				return
 			}
+			// Another encounter can extend the first window past a minute.
+			// Reader adoption and the threshold for a new post are separate.
+			if elapsed < time.Minute {
+				if diag[spotShortWindow] != 1 || diag["bbs:not_counted"] != 1 || len(r.bbsTallies) != 0 || original.Adopted != 0 {
+					t.Errorf("expected an uncredited short window at %v: diag=%v", elapsed, diag)
+				}
+			} else if diag[spotShortWindow] != 0 || diag["bbs:below_min"] != 1 || len(r.bbsTallies) != 1 ||
+				original.Adopted != 1 || len(original.Adoptions) != 1 || original.Adoptions[0].Reader != e.aiActor.key ||
+				original.Adoptions[0].Minutes != roundTenth(elapsed.Minutes()) || len(bbsTrainingPosts(w)) != 1 {
+				t.Errorf("expected one adoption without a new post at %v: adopted=%d tallies=%d diag=%v", elapsed, original.Adopted, len(r.bbsTallies), diag)
+			}
+			t.Logf("first window=%v adopted=%d", elapsed, original.Adopted)
 			paused = elapsed
 		}
 		if visit == nil && r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID {
@@ -553,7 +559,7 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	if paused == 0 || clinic <= paused || rest <= clinic || w.aiActors.workLedgerStats.Model.TrainingRouteStarts != 1 {
 		t.Error("expected a clinic trip and rest after a single quoted start")
 	}
-	if !reopened && original.Adopted != 0 {
+	if paused < time.Minute && !reopened && original.Adopted != 0 {
 		t.Error("credited the quoted post without a new window")
 	}
 }
