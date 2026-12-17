@@ -436,8 +436,17 @@ func advancePermit(t *testing.T, w *World, e *entity, now time.Time) time.Time {
 	w.now = func() time.Time { return now }
 	for range 6200 {
 		now = now.Add(time.Second)
-		if e.fight != nil {
-			resolveSOTFight(w, e, isResident(e))
+		if ft := e.fight; ft != nil {
+			if isResident(e) {
+				w.aiBattleCommands(e)
+			} else if flee, _ := w.playerAssistWildPolicy(e, ft.room.practiceArea); flee {
+				ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+				ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+			} else {
+				t.Errorf("unexpected permit battle at %d", e.floor)
+				return now
+			}
+			w.resolveTurn(ft.room)
 			continue
 		}
 		if isResident(e) {
