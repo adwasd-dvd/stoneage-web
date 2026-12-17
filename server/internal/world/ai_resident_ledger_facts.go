@@ -70,22 +70,23 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 
 type residentLedgerSupplyFact struct {
 	featherHistory
-	Work         string                   `json:"work"`
-	Item         activities.ContractItem  `json:"item"`
-	Have         int                      `json:"have"`
-	Need         int                      `json:"need"`
-	Option       string                   `json:"option,omitempty"`
-	Method       residentScriptRemedyKind `json:"method,omitempty"`
-	Use          string                   `json:"nativeUse,omitempty"`
-	ItemID       int                      `json:"sourceItemID,omitempty"`
-	Count        int                      `json:"sourceCount,omitempty"`
-	Floor        int                      `json:"sourceFloor,omitempty"`
-	Gold         int                      `json:"gold"`
-	TravelQuote  TravelFact               `json:"travelQuote,omitzero"`
-	PersonalStep string                   `json:"personalStep,omitempty"`
-	ForumCaution string                   `json:"forumCaution,omitempty"`
-	PriorStep    string                   `json:"priorSamePriceStep,omitempty"`
-	Failure      string                   `json:"failure,omitempty"`
+	Work             string                   `json:"work"`
+	Item             activities.ContractItem  `json:"item"`
+	Have             int                      `json:"have"`
+	Need             int                      `json:"need"`
+	Option           string                   `json:"option,omitempty"`
+	Method           residentScriptRemedyKind `json:"method,omitempty"`
+	Use              string                   `json:"nativeUse,omitempty"`
+	ItemID           int                      `json:"sourceItemID,omitempty"`
+	Count            int                      `json:"sourceCount,omitempty"`
+	Floor            int                      `json:"sourceFloor,omitempty"`
+	Gold             int                      `json:"gold"`
+	TravelQuote      TravelFact               `json:"travelQuote,omitzero"`
+	PersonalStep     string                   `json:"personalStep,omitempty"`
+	ForumFareWarning string                   `json:"forumFareWarning,omitempty"`
+	ForumCaution     string                   `json:"forumCaution,omitempty"`
+	PriorStep        string                   `json:"priorSamePriceStep,omitempty"`
+	Failure          string                   `json:"failure,omitempty"`
 }
 
 // Retain the native shop handle to detect a changed source on reply.
@@ -159,11 +160,12 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 		}
 		// Snapshot the current offer by value so callback equality also
 		// checks the landing, seller location and single/group semantics.
-		travel, notes, history := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
+		travel, notes, history, warning := w.travelKnowledgeFor(e, remedy.supplyLine(), b.NeedCount, have)
 		if travel != nil {
 			q.fact.TravelQuote = *travel
 			q.reference = notes
 			q.fact.featherHistory = history
+			q.fact.ForumFareWarning = warning
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
@@ -508,11 +510,11 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		// An empty local history is also a snapshot. A trip from another
 		// floor could not see this counter's lessons when it was quoted.
 		if q.run == nil || q.originFloor == e.floor {
-			_, _, history := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
-			if history != q.fact.featherHistory {
+			_, _, history, warning := w.travelKnowledgeFor(e, line, q.fact.Need, q.fact.Have)
+			if history != q.fact.featherHistory || warning != q.fact.ForumFareWarning {
 				return false
 			}
-		} else if q.fact.featherHistory != (featherHistory{}) {
+		} else if q.fact.featherHistory != (featherHistory{}) || q.fact.ForumFareWarning != "" {
 			return false
 		}
 	} else if q.fact.TravelQuote != (TravelFact{}) {

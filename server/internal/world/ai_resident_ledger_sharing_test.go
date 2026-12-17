@@ -1187,3 +1187,71 @@ func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedg
 	}
 	return w.stepResidentLedgerPlanner(e) && l.planner.pending == nil && stats.Dispatched == 1
 }
+
+func TestResidentSupplyCommonForumFare(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	checked := false
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		p.RunMinutes = 5
+		runResidentLedgerFlightTo(t, w, e, now, p, 5000, true, false, func(q residentLedgerSupplyQuote) {
+			if q.attempt == nil || q.fact.ForumFareWarning != "" {
+				t.Error("expected fresh supply")
+				return
+			}
+			b := e.aiActor.resident.workLedger.block(q.fact.Work)
+			other := *p
+			other.ID += "-other"
+			w.aiActors.scripts[other.ID] = &other
+			defer delete(w.aiActors.scripts, other.ID)
+			k := q.attempt.key
+			k.Program, k.Revision = other.ID, residentSupplyRevision(&other)
+			price := q.fact.Gold
+			post := &ResidentBBSPost{ID: 17, Board: residentExperienceBoard, AuthorName: "private-author", Created: now.Unix(), Succeeded: 1, Experience: &residentSupplyExperiencePost{Key: k, MinCost: price - 1, MaxCost: price}}
+			board := w.aiActors.bbs
+			saved := board.posts
+			defer func() { board.posts = saved }()
+			board.posts = []*ResidentBBSPost{post}
+			quote := func() residentLedgerSupplyQuote { return w.ledgerSupplyQuote(e, b, true) }
+			fresh := quote()
+			var native assistHelpFacts
+			w.nativeTravelKnowledge(&native, e, q.remedy.supplyLine(), 1, 0)
+			raw, err := json.Marshal(fresh.modelOption(b, w.residentDiscretionaryGold(e)))
+			if err != nil || native.ForumFareWarning == "" || fresh.fact.ForumFareWarning != native.ForumFareWarning || !strings.Contains(string(raw), native.ForumFareWarning) || strings.Contains(string(raw), "private-author") {
+				t.Errorf("inconsistent fare notice %s", raw)
+			}
+			baseline := fresh.fact
+			baseline.ForumFareWarning = ""
+			if baseline != q.fact || fresh.attempt == nil || fresh.attempt.post != 0 {
+				t.Error("cross-script warning changed decision facts or earned credit")
+			}
+			valid := func(order residentLedgerSupplyQuote) bool {
+				a := order.attempt
+				previous := a.bank.supply
+				a.bank.supply = a
+				defer func() { a.bank.supply = previous }()
+				return w.validLedgerCheckout(e, order.checkoutLine(e.floor))
+			}
+			if valid(q) || !valid(fresh) {
+				t.Error("new warning not bound to checkout")
+			}
+			post.Created = now.Add(-residentBBSFresh).Unix()
+			if quote().fact != q.fact || valid(fresh) {
+				t.Error("expired warning retained")
+			}
+			board.posts = saved
+			if quote().fact != q.fact {
+				t.Error("withdrawn warning retained")
+			}
+			checked = true
+		})
+	})
+	if !checked {
+		t.Fatal("missing planner observation")
+	}
+}
