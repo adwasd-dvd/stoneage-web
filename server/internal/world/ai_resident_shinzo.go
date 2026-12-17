@@ -427,8 +427,13 @@ func (w *World) shinzoApproach(e *entity, amulet bool) string {
 	case 300:
 		// Only resume in the corridor between Ford and the cave.
 		if e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
-			if amulet {
-				return shinzoGate
+			// Map 300 has two disconnected sides of Kui's house.
+			// Reuse one exit step, then choose again in the house.
+			if e.y < 290 {
+				if amulet {
+					return shinzoGate
+				}
+				return shinzoExit
 			}
 			return shinzoFord
 		}
@@ -443,11 +448,11 @@ func (w *World) shinzoApproach(e *entity, amulet bool) string {
 		if amulet {
 			return shinzoGate
 		}
+		return shinzoExit
 	case 30601:
 		if !amulet && (e.eventNow(70) || w.freeBagSlots(e) > 0) {
 			return shinzoFirst
 		}
-
 	}
 	return ""
 }

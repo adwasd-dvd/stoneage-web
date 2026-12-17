@@ -1853,6 +1853,7 @@ export class FieldAssist {
     this.cancelPoint();
     if (open) this.syncView();
     this.panel.hidden = !open;
+    if (open) this.questProgressChanged();
     this.toggle.setAttribute("aria-expanded", String(open));
   }
 

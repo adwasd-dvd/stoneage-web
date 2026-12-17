@@ -112,6 +112,15 @@ func (w *World) shinzoHandoff(e *entity) (string, string) {
 			return "", "先备好渔村返程羽毛，再选交通「渔村-福村」。" + hint
 		}
 		id = w.shinzoApproach(e, w.hasItem(e, 19621))
+		if id == shinzoExit {
+			// The resident executes just the next portal. The full player
+			// exit walk would pass through the house without stopping.
+			door := "从后院经后门（266,287）进入库伊家。"
+			if e.floor == 30606 {
+				door = "先从洞口（0,6）回到后院。" + door
+			}
+			return "", door + hint
+		}
 		if e.floor == 5001 && k.Phase == "amulet" {
 			id = shinzoShop
 		}

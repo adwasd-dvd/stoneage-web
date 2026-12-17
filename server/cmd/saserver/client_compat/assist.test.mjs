@@ -4765,4 +4765,8 @@ test("same-map NPC exchanges refresh the visible quest once without starting an 
   assist.panel.hidden = true;
   await new Promise(resolve => setTimeout(resolve, 300));
   assert.equal(requests, 1);
+  Object.assign(assist, {cancelPoint() {}, syncView() {}, toggle: {setAttribute() {}}});
+  assist.togglePanel(true);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(requests, 2);
 });

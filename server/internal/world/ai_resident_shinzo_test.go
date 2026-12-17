@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -351,4 +352,40 @@ func TestResidentShinzoExitRejoin(t *testing.T) {
 			t.Errorf("failed return on %d (%d,%d)", e.floor, e.x, e.y)
 		}
 	})
+}
+
+func TestResidentShinzoBackDoor(t *testing.T) {
+	w, _, _ := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.suspended = false
+		e := w.placeAIActor(p, 30606, 28, 9)
+		e.setEventDone(4)
+		e.setEventNow(69)
+		e.setEventNow(70)
+		seen := false
+		for range 200 {
+			if e.floor == 30600 {
+				break
+			}
+			e.stepTokens = StepBurst
+			seen = seen || e.floor == 300
+			id, hint := w.shinzoHandoff(e)
+			if id != "" || !strings.Contains(hint, "266,287") {
+				t.Errorf("rear door %d %s %s", e.floor, id, hint)
+				return
+			}
+			if w.shinzoLeg(e) != shinzoExit || !w.advanceShinzo(e, shinzoExit) {
+				t.Errorf("stopped at %d %d,%d", e.floor, e.x, e.y)
+				return
+			}
+		}
+		if !seen || e.floor != 30600 || w.shinzoLeg(e) != shinzoFord {
+			t.Errorf("not at Kui %d", e.floor)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
 }
