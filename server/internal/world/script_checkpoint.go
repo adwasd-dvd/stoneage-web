@@ -51,8 +51,9 @@ type scriptCheckpoint struct {
 	Interruptions int       `json:"interruptions,omitempty"` // in a row, without progress
 	SavedAt       time.Time `json:"savedAt"`
 
-	Resident *residentScriptResume `json:"resident,omitempty"`
-	Assist   *assistTaskResume     `json:"assist,omitempty"`
+	WalkPurpose string                `json:"walkPurpose,omitempty"`
+	Resident    *residentScriptResume `json:"resident,omitempty"`
+	Assist      *assistTaskResume     `json:"assist,omitempty"`
 }
 
 // newScriptCheckpoint records the character's place and native progress.
@@ -84,7 +85,7 @@ func (cp *scriptCheckpoint) countInterruption(resumed *scriptCheckpoint) {
 	cp.Interruptions = 1
 	if resumed != nil && resumed.Program == cp.Program && resumed.Progress == cp.Progress {
 		// Walking between checkers changes neither experience nor quest flags.
-		if sotWalkCheckpoint(resumed) && (cp.Step != resumed.Step || cp.Floor != resumed.Floor || cp.X != resumed.X || cp.Y != resumed.Y) {
+		if (sotWalkCheckpoint(resumed) || resumed.WalkPurpose != "") && (cp.Step != resumed.Step || cp.Floor != resumed.Floor || cp.X != resumed.X || cp.Y != resumed.Y) {
 			return
 		}
 		cp.Interruptions = resumed.Interruptions + 1
@@ -386,6 +387,9 @@ func (w *World) resumeResidentScript(e *entity) bool {
 		return false
 	}
 	now := w.now()
+	if abuVisitWalk(cp.Program) || cp.WalkPurpose != "" {
+		return w.resumeAbuWalk(e, cp)
+	}
 	if cp.stalled() {
 		r.scriptCheckpoint = nil
 		w.handBackResidentScript(e, cp, now)

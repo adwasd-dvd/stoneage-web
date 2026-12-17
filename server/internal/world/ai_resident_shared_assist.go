@@ -110,6 +110,10 @@ func (w *World) holdResidentAssistGoal(e *entity, command proto.AssistTaskContro
 }
 
 func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination) (*residentSharedAssist, assistTaskResult) {
+	return w.holdResidentAssistAt(e, command, title, goal, planned, assistFreshStart)
+}
+
+func (w *World) holdResidentAssistAt(e *entity, command proto.AssistTaskControl, title string, goal *activities.GoalCondition, planned *residentTrainingDestination, mode assistStartMode) (*residentSharedAssist, assistTaskResult) {
 	r := e.aiActor.resident
 	if r.sharedAssist != nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已有脚本在执行"}
@@ -119,7 +123,7 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if w.residentWaitingForGate(e, command.ID) {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonTaskActive, Detail: "已在等待洞口开放"}
 	}
-	task, result := w.startAssistTaskDestination(e, command, goal, planned)
+	task, result := w.startAssistDestinationAt(e, command, goal, planned, mode)
 	if task == nil {
 		return nil, result
 	}
@@ -133,6 +137,17 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	r.sharedAssistHandback.yamReplan = false
 	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
+	// Only an accepted replacement can retire a pending Abu walk. In
+	// particular, a new guide must not inherit an older supply decision.
+	if cp := r.scriptCheckpoint; abuVisitWalk(run.id) && cp != nil && abuVisitWalk(cp.Program) {
+		r.scriptCheckpoint = nil
+		r.abuVisit = ""
+	}
+	// If travel is interrupted even before a cursor can be saved, do
+	// not turn arrival next to the seller into an unsolicited purchase.
+	if run.id == abuToShop || run.id == abuToMarina {
+		r.abuVisit = abuExit
+	}
 	if res := r.dispatchReceipt; res != nil {
 		w.observeFreightDispatch(e, res)
 	}
@@ -271,6 +286,15 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) && w.carryingDreamLight(e) {
 				w.resumeTravelObjective(e, run.dreamObjective, false)
 			}
+			return true
+		}
+		if !run.abuTrip && (run.id == abuToShop || run.id == abuToMarina) {
+			// A guided walk alone never orders water at the counter.
+			r.abuVisit = abuExit
+			if run.id == abuToMarina {
+				r.abuVisit = ""
+			}
+			w.saveAIActor(e)
 			return true
 		}
 		if run.abuTrip {
@@ -553,7 +577,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		}
 	}
 	if run.entity != nil {
-		if cp := w.residentSOTGateCheckpoint(run.entity); cp != nil {
+		if cp := w.residentSharedWalkCheckpoint(run.entity); cp != nil {
 			p.resident.scriptCheckpoint = cp
 			w.aiActors.scriptResume.Suspended++
 		}

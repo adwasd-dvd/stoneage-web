@@ -643,7 +643,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		state.AbuVisit = p.resident.abuVisit
 		if cp := w.residentScriptCheckpoint(e, p.resident.script, false); cp != nil {
 			state.ScriptCheckpoint = cp
-		} else if cp := w.residentSOTGateCheckpoint(e); cp != nil {
+		} else if cp := w.residentSharedWalkCheckpoint(e); cp != nil {
 			state.ScriptCheckpoint = cp
 		}
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
