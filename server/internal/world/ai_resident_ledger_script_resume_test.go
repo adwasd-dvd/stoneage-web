@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -62,6 +63,11 @@ func testResidentLedgerFlight(t *testing.T, away, returnToPoint bool) {
 
 func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, away, returnToPoint bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Helper()
+	runResidentLedgerFlightTo(t, w, e, now, program, 3000, away, returnToPoint, throughPlanner...)
+}
+
+func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
+	t.Helper()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
 	e.char.Gold = 100000
@@ -69,9 +75,9 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 	r.nextGearSupply = now.Add(time.Hour)
 	_, e.char.MP = w.maxHPMP(e)
 	home := activities.ContractItem{Name: "feather:2000", Count: 1}
-	missing := activities.ContractItem{Name: "feather:3000", Count: 1}
+	missing := activities.ContractItem{Name: "feather:" + strconv.Itoa(destination), Count: 1}
 	homeDef, _ := w.residentScriptFeatherQuote(e, 2000)
-	awayDef, price := w.residentScriptFeatherQuote(e, 3000)
+	awayDef, price := w.residentScriptFeatherQuote(e, destination)
 	if homeDef == nil || awayDef == nil || price <= 0 {
 		t.Fatal("the fixture needs ordinary feathers sold in the fishing village")
 	}
@@ -277,7 +283,7 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 			step()
 		}
 	}
-	if r.script != interrupted || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
+	if r.script != interrupted || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != destination {
 		t.Fatalf("the original script did not advance past the blocked flight: floor=%d run=%+v", e.floor, r.script)
 	}
 	for range 3 {

@@ -37,19 +37,20 @@ type residentLedgerScriptFact struct {
 }
 
 type residentLedgerSupplyFact struct {
-	Work      string                   `json:"work"`
-	Item      activities.ContractItem  `json:"item"`
-	Have      int                      `json:"have"`
-	Need      int                      `json:"need"`
-	Option    string                   `json:"option,omitempty"`
-	Method    residentScriptRemedyKind `json:"method,omitempty"`
-	Use       string                   `json:"nativeUse,omitempty"`
-	ItemID    int                      `json:"sourceItemID,omitempty"`
-	Count     int                      `json:"sourceCount,omitempty"`
-	Floor     int                      `json:"sourceFloor,omitempty"`
-	Gold      int                      `json:"gold"`
-	PriorStep string                   `json:"priorSamePriceStep,omitempty"`
-	Failure   string                   `json:"failure,omitempty"`
+	Work        string                   `json:"work"`
+	Item        activities.ContractItem  `json:"item"`
+	Have        int                      `json:"have"`
+	Need        int                      `json:"need"`
+	Option      string                   `json:"option,omitempty"`
+	Method      residentScriptRemedyKind `json:"method,omitempty"`
+	Use         string                   `json:"nativeUse,omitempty"`
+	ItemID      int                      `json:"sourceItemID,omitempty"`
+	Count       int                      `json:"sourceCount,omitempty"`
+	Floor       int                      `json:"sourceFloor,omitempty"`
+	Gold        int                      `json:"gold"`
+	TravelQuote TravelFact               `json:"travelQuote,omitzero"`
+	PriorStep   string                   `json:"priorSamePriceStep,omitempty"`
+	Failure     string                   `json:"failure,omitempty"`
 }
 
 // Retain the native shop handle to detect a changed source on reply.
@@ -91,6 +92,11 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			len(w.contractShortfalls(e, supplyOrderContract(lines).Requires)) > 0 {
 			q.fact.Failure = "supply_unavailable"
 			return q
+		}
+		// Snapshot the current offer by value so callback equality also
+		// checks the landing, seller location and single/group semantics.
+		if travel := lines[0].travelQuote(); travel != nil {
+			q.fact.TravelQuote = *travel
 		}
 	} else {
 		q.fact.Count = min(s.Need-have, w.poolItemCount(e, s.Item))
