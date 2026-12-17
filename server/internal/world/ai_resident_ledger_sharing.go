@@ -51,6 +51,8 @@ type residentSupplyExperienceAttempt struct {
 	quote  int
 	paid   int
 	bought bool
+
+	promoted bool // This attempt supplied the independent witness, not merely a matching flight.
 }
 
 type residentSupplyMemory struct {
@@ -232,7 +234,11 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 	if post == nil || post.Experience == nil {
 		return
 	}
+	candidate := progressed && post.ID == a.post && a.post > 0 && !post.Experience.Reliable &&
+		post.Failed == 0 && post.Succeeded > 0 && !post.supplyPriceDiffers(a.paid) &&
+		w.aiActors.bbs.experienceWitnesses[post.ID][e.aiActor.key] == ""
 	w.recordResidentSupplyWitness(e, post, result, a.paid)
+	a.promoted = candidate && post.Experience.Reliable
 }
 
 func (w *World) recordResidentSupplyWitness(e *entity, post *ResidentBBSPost, result string, paid int) {

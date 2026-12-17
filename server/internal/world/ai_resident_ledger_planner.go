@@ -134,8 +134,11 @@ type residentLedgerPlanStats struct {
 	TrainingRouteStarts  uint64 `json:"training_route_starts"`
 	TrainingPetLevels    uint64 `json:"training_pet_levels"`
 
-	FlightsPaid           uint64  `json:"flights_paid"`
-	FlightsAdvanced       uint64  `json:"flights_advanced"`
+	FlightsPaid     uint64 `json:"flights_paid"`
+	FlightsAdvanced uint64 `json:"flights_advanced"`
+
+	ForumFlights ledgerForumFlights `json:"forum_flights,omitzero"`
+
 	SupplyGold            uint64  `json:"supply_gold"`
 	SuppliesBought        uint64  `json:"supplies_bought"`
 	SuppliesWithdrawn     uint64  `json:"supplies_withdrawn"`
