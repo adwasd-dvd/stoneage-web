@@ -21,6 +21,20 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		k.Phase, k.Next = "helper-return", "帮打者可经新藏处步行出洞回福村。本人做任务须另行核对委托，不能凭帮打领取黑玉"
 	case e.eventDone(70):
 		k.Phase, k.Next = "done", "已完成祖母领宠步骤，补领项链不会再发一只玛蕾菲雅。"
+		if hasMatureMarefia(e) {
+			if reason := w.petBlessingAdvice(e); reason != "" {
+				k.Next += reason
+			} else {
+				if outsideKingRoom(e) || e.floor != spiritKingFloor {
+					if kingGateIncomplete(e) {
+						k.Next += "先完成四洞，守门人会检查通关进度。"
+					} else {
+						k.Next += "到漆黑洞窟底层后单人找守门人（31,51）。"
+					}
+				}
+				k.Next += "主战宠符合转宠基本条件。找精灵王（31,28）本人核名确认。将交出 MM、清除对应灵石和灵项链，目标宠回到 1 级。"
+			}
+		}
 	case !e.eventDone(4):
 		k.Phase, k.Next = "adult", "先完成成人礼，再到渔村找愿藏的祖父"
 	case e.eventDone(69):

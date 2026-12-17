@@ -12,9 +12,9 @@ type residentCareer struct {
 	Next string `json:"next"`
 }
 
-func residentHasReadyMarefia(e *entity) bool {
+func hasMatureMarefia(e *entity) bool {
 	for _, pet := range e.pets.Pets {
-		if residentKeepsMarefia(pet) && pet.Level == 79 && !pet.Away {
+		if residentKeepsMarefia(pet) && !pet.Away {
 			return true
 		}
 	}
@@ -22,15 +22,16 @@ func residentHasReadyMarefia(e *entity) bool {
 }
 
 func (w *World) residentMarefiaPlan(e *entity) string {
-	if residentHasReadyMarefia(e) {
-		canUse := e.char.Level >= 80 && e.eventDone(4) && e.eventDone(69) && e.eventDone(70)
-		if canUse && e.pets.Battle >= 0 {
-			pet := e.pets.Pets[e.pets.Battle]
-			if pet != nil && pet.Level >= 80 && pet.Trans < 2 {
-				return "优先留一只 79 级 MM 给主力，余下再看换宠或换道具的报价"
+	if hasMatureMarefia(e) {
+		for _, p := range e.pets.Pets {
+			if petIsMarefia(p) && p.Level > 79 {
+				return w.petBlessingAdvice(e)
 			}
 		}
-		return "暂留 79 级 MM，自用条件成熟前优先比较换宠或换道具的报价"
+		if reason := w.petBlessingAdvice(e); reason != "" {
+			return "暂留 79 级 MM，" + reason
+		}
+		return "主战宠符合转宠基本条件。转生会交出本人 79 级 MM，主战宠回到 1 级。"
 	}
 	growing := false
 	for _, pet := range e.pets.Pets {

@@ -772,6 +772,9 @@ func residentLedgerQuestTitle(id string) string {
 	if id == sigQuest {
 		return "伊甸地下通道 · 拉斯基"
 	}
+	if id == petBlessingQuest {
+		return "精灵王 · 主战宠转生"
+	}
 	if id == skyQuest {
 		return "天空之岛 · 四界守护与戒指"
 	}

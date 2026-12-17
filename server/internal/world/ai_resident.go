@@ -949,6 +949,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 		return w.craftResidentEquipment(e)
 	case "quest":
+		if bid.Quest == petBlessingQuest {
+			return w.stepPetBlessing(e, bid)
+		}
 		if bid.Quest == shinzoQuest {
 			return w.stepShinzo(e)
 		}

@@ -23,6 +23,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	blessing       *petBlessing
 	Recipe         int `json:"recipe,omitempty"`
 	transfer       *residentTransfer
 	freightProof   *residentWorkResume   // observation only, never a spend authorization
@@ -226,6 +227,14 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if e.floor == 20807 && e.eventDone(17) && dragonChoice(residentSelectedBid(r.intent).Quest) != nil && r.sharedAssist == nil {
 		r.intent.Until, r.nextIntent = now, now
 	}
+	// A short boss fight may leave the previous journey active. Reopen
+	// scoring on arrival, or after loading an old pointer-free exchange.
+	if e.floor == spiritKingFloor && (now.Before(r.intent.Until) || now.Before(r.nextIntent)) {
+		bid := residentSelectedBid(r.intent)
+		if bid.blessing == nil && (bid.Quest == petBlessingQuest || outsideKingRoom(e) && w.residentPetBlessing(e) != nil) {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	// A king victory and the wind-room exit both change the active quest
 	// before the previous decision expires. Rerank at the actual landing.
 	if e.floor == 30691 || e.floor == 30695 {
@@ -343,6 +352,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	bestQuest := residentChoice{goal: "quest"}
 	bestQuestID := ""
+	blessing := w.residentPetBlessing(e)
+	if blessing != nil {
+		bestQuestID = petBlessingQuest
+		bestQuest = residentChoice{"quest", "精灵王 · 用本人 79 级 MM 为主战宠转生", 5}
+	}
 	if !now.Before(r.nextPetQuest) {
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
@@ -767,6 +781,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "quest" {
 			bid.Quest = bestQuestID
+			if bestQuestID == petBlessingQuest {
+				bid.blessing = blessing
+			}
 			if program := w.aiActors.activityScripts[bestQuestID]; program != nil {
 				bid.Script = program.ID
 			}
