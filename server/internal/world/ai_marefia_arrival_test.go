@@ -27,7 +27,8 @@ func TestResidentMarefiaArrival(t *testing.T) {
 	scripts = (&World{game: testWorldGame(t)}).withKatanScenery(scripts)
 	scripts = withKakScenery(scripts)
 	scripts = (&World{game: testWorldGame(t)}).withSamugirScenery(scripts)
-	levels := map[string]int{mmSamugir: 10, mmKakUru: 15, mmKakDodo: 15, mmKakBridge: 15, "mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
+	scripts = (&World{game: testWorldGame(t)}).withKelFromCamp(scripts)
+	levels := map[string]int{mmKelFromCamp: 20, mmSamugir: 10, mmKakUru: 15, mmKakDodo: 15, mmKakBridge: 15, "mm-katan-15": 15, "mm-blue-45": 45, "mm-mine-70": 70, "mm-kinzo-35": 35, "mm-kinzo-40": 40}
 	for id, c := range sceneryCases {
 		levels[id] = c.level
 	}

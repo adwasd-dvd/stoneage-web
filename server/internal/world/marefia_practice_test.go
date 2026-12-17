@@ -452,6 +452,56 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) 
 	if q := back.pets.Pets[mmSlot]; q == nil || q.TempNo != transPetRebel || q.Owner != back.char.ID || q.Level != 20 || q.LimitLevel != 20 || back.pets.Battle != 2 || !reload.hasItem(back, 19624) {
 		t.Fatal("lost 20 training")
 	}
+	if _, err := reload.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	reload.EnableAIResidentExpeditions()
+	for _, o := range reload.aiActors.profiles {
+		o.suspended = o != pr
+	}
+	reload.Rules.ShareExp = true
+	reload.Rules.EncounterRate = 1
+	reload.rnd = rand.New(rand.NewPCG(2116, 1))
+	now = reload.now()
+	reload.now = func() time.Time { return now }
+	spirit := back.pets.Pets[mmSlot]
+	picked := false
+	for i := 0; i < 6000 && spirit.LimitLevel == 20; i++ {
+		if back.fight != nil {
+			room := back.fight.room
+			for turn := 0; turn < 80 && back.fight != nil; turn++ {
+				reload.aiBattleCommands(back)
+				if back.fight != nil {
+					reload.tryResolve(room)
+				}
+			}
+		}
+		back.stepTokens = StepBurst
+		now = now.Add(time.Second)
+		reload.tickPlayerAssistTasks()
+		reload.stepAIActors(now, true, false, false)
+		if run := pr.resident.sharedAssist; run != nil && run.id == mmKelFromCamp {
+			picked = true
+		}
+	}
+	if !picked || back.floor != 1200 || back.x != 48 || back.y != 37 || spirit.Level != 20 || spirit.LimitLevel != 25 || back.pets.Pets[mmSlot] != spirit || back.pets.Battle != 2 {
+		t.Fatal("Kel handoff", picked, back.floor, back.x, back.y, spirit.Level, spirit.LimitLevel, back.pets.Battle, pr.goal, pr.resident.lastScript)
+	}
+	reload.removeAIActor(pr)
+	if !reload.Flush(8 * time.Second) {
+		t.Fatal("Kel flush")
+	}
+	end := New(after.game, after.db, slog.Default(), 1)
+	defer close(end.saves)
+	defer end.Flush(8 * time.Second)
+	if err := end.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	profile := end.aiActors.profiles[aiCompanionProfiles]
+	arrived := end.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+	if q := arrived.pets.Pets[mmSlot]; arrived.floor != 1200 || q == nil || q.Owner != arrived.char.ID || q.TempNo != transPetRebel || q.Level != 20 || q.LimitLevel != 25 || arrived.pets.Battle != 2 || !end.hasItem(arrived, 19624) {
+		t.Fatal("lost resident 20/25")
+	}
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.
@@ -667,7 +717,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		if e.floor != 1400 || m == nil || m.TempNo != transPetRebel || m.Level != 15 || m.LimitLevel != 20 || m.Owner != c.ID || !w.hasItem(e, 19624) || e.pets.Battle != 2 {
 			t.Error("lost Katan cap")
 		}
-		for range 8 {
+		for range 13 {
 			w.addItem(e.inv, w.newItem(g.Items[1506]))
 		}
 		w.Rules.EncounterRate = 1
@@ -690,6 +740,89 @@ func testFirstPractice(t *testing.T, walk bool) {
 		e := w.players[id]
 		if m := e.pets.Pets[0]; m == nil || m.TempNo != transPetRebel || m.Owner != c.ID || m.Level != 20 || m.LimitLevel != 20 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
 			t.Error("lost player 20")
+		}
+		spirit = e.pets.Pets[0]
+		w.Rules.EncounterRate = 0
+		for e.char.HP >= 0 && e.char.HP*10 < w.stats(e).MaxHP*9 {
+			before := e.char.HP
+			slot := w.residentRecoverySlotFor(e, true, false, w.stats(e).MaxHP-before)
+			if slot < 0 {
+				t.Error("need supplies", before, w.stats(e).MaxHP)
+				return
+			}
+			w.itemUse(e, slot, 0)
+			if e.char.HP >= 0 && e.char.HP <= before {
+				t.Error("failed to heal")
+				return
+			}
+		}
+		// An injured spirit can answer with a health hint instead of EVENTRUN25.
+		for spirit.HP*100 < w.petMaxHP(spirit)*60 {
+			before := spirit.HP
+			slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(spirit)-before)
+			if slot < 0 {
+				t.Error("no medicine left for MM", before, w.petMaxHP(spirit))
+				return
+			}
+			item := e.inv[slot].ID
+			w.itemUse(e, slot, 1)
+			t.Log("MM recovery", item, before, spirit.HP, w.petMaxHP(spirit))
+			if spirit.HP <= before {
+				t.Error("failed to heal MM")
+				return
+			}
+		}
+		if k := w.sceneryKnowledge(e, mmKelFromCamp); k == nil || k.Phase != "travel" || k.SceneryFloor != 1200 {
+			t.Error("missing Kel guide")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmKelFromCamp, Action: "start"})
+	w.Do(func() {
+		e := w.players[id]
+		task := e.assistTask
+		if task == nil {
+			t.Error("missing walk")
+			return
+		}
+		now, clock := w.now(), w.now
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 2400 && e.assistTask != nil; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+		}
+		if task.result().State != assistTaskCompleted || e.floor != 1200 || e.x != 48 || e.y != 37 || spirit.LimitLevel != 20 {
+			t.Error("Kel walk", e.floor, e.x, e.y, task.result())
+			return
+		}
+		x, y = e.x, e.y
+		var ok bool
+		d, ok = walkableStep(g, g.Floors[e.floor], x, y)
+		if !ok {
+			t.Error("no space")
+			return
+		}
+		e.dir = d
+	})
+	if t.Failed() {
+		return
+	}
+	talkAtGrowthStation(t, w, cl, id, spirit, 20, 1200, x, y, d)
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if m := e.pets.Pets[0]; e.floor != 1200 || m == nil || m.TempNo != transPetRebel || m.Owner != c.ID || m.Level != 20 || m.LimitLevel != 25 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
+			t.Error("lost player 20/25")
 		}
 	})
 

@@ -45,6 +45,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if exact && len(programs) != len(destinations) {
 		t.Fatalf("got %d batch programs, want %d", len(programs), len(destinations))
 	}
+	if _, ok := destinations[mmKelFromCamp]; ok {
+		programs = (&World{game: testWorldGame(t)}).withKelFromCamp(programs)
+	}
 	if _, ok := destinations[mmSamugir]; ok {
 		programs = (&World{game: testWorldGame(t)}).withSamugirScenery(programs)
 	}
@@ -179,11 +182,11 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					}
 				}
 				var trainee *Pet
-				if p.ID == mmSamugir {
+				if campScenery(p.ID) {
 					// The resident's receipt requires the breakthrough, even on
 					// direct assignment. Keep the panel arm as a walk without a pet.
 					trainee = w.petFromEnemy(w.game.Battle.Enemies[1479])
-					trainee.Owner, trainee.Level, trainee.LimitLevel = resident.char.ID, 10, 10
+					trainee.Owner, trainee.Level, trainee.LimitLevel = resident.char.ID, sceneryLevel(p.ID), sceneryLevel(p.ID)
 					trainee.HP = w.petMaxHP(trainee)
 					resident.pets.Pets[2] = trainee
 				}
@@ -220,7 +223,7 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 						resumes++
 					}
 				}
-				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != 15) {
+				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != sceneryLevel(p.ID)+5) {
 					t.Error("resident arrived without the original MM breakthrough")
 				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
