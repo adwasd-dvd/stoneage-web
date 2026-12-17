@@ -6,7 +6,12 @@ import (
 )
 
 //go:embed client_compat/assist.js
-var clientAssistJS []byte
+var clientAssistCoreJS []byte
+
+//go:embed client_compat/guide.js
+var clientGuideJS []byte
+
+var clientAssistJS = bytes.Join([][]byte{clientAssistCoreJS, clientGuideJS}, []byte("\n"))
 
 //go:embed client_compat/assist_help.js
 var clientAssistHelpJS []byte

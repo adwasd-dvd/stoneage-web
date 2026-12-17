@@ -1,0 +1,118 @@
+// Served in the same stamped module as FieldAssist. Only the fixed public
+// snapshot crosses HTTP. Searches and matches against this character stay local.
+export function gameGuideRows(doc) {
+  if (doc?.schema !== "stoneage.guide.v1" ||
+      !["travel", "storage", "materials", "brothers", "jot", "sot"].every(k => Array.isArray(doc[k]) && doc[k].length > 0)) {
+    throw new Error("unsupported guide");
+  }
+  const rows = [];
+  const add = (title, text, script, items = []) => {
+    if ((title + text).includes("undefined")) throw new Error("incomplete guide");
+    rows.push({ title, text, script, items });
+  };
+  for (const r of doc.travel) {
+    add(r.village + (r.group ? "集体" : "单人") + "羽毛 #" + r.itemId,
+      `地图 ${r.shopFloor}（${r.shopX},${r.shopY}）找${r.seller}，参考价 ${r.unitGold} 石币。落点 ${r.destination}（${r.landingX},${r.landingY}）。`, null, [r.itemId]);
+  }
+  for (const r of doc.storage) {
+    const slots = r.slotsPerTrans ? `初始 ${r.baseSlots} 格，每转加 ${r.slotsPerTrans} 格，最多` : "共";
+    add(r.name, `${slots} ${r.maxSlots} 格。${r.restrictions}`);
+  }
+  for (const r of doc.materials) {
+    add(r.name + " #" + r.itemId,
+      `地图 ${r.shopFloor}（${r.shopX},${r.shopY}），参考价 ${r.unitGold} 石币。可尝试加工${r.example.name}，会消耗材料。路线仅带路。`,
+      r.route === "katan-well-merchant" ? r.route : null, [r.itemId]);
+  }
+  for (const r of doc.brothers) {
+    add("五兄弟 · " + r.pet, `地图 ${r.floor} 找${r.npc}（${r.x},${r.y}），智慧晶石 #${r.requiredItem} 五选一。留一个宠位和一个道具位。奖励道具 #${r.rewardItem}。`,
+      "quest:five-brothers", [r.requiredItem, r.rewardItem]);
+  }
+  for (const [south, stops] of [[true, doc.jot], [false, doc.sot]]) {
+    for (const r of stops) {
+      if (south && r.flowerDone !== (r.line === "B")) throw new Error("invalid branch");
+      if (r.step && !Number.isInteger(r.requiredStone)) throw new Error("invalid stone");
+      if (!(south ? ["A", "B"] : ["C", "D"]).includes(r.line) || !Number.isInteger(r.step) || r.step < 0 || r.step > 13) throw new Error("invalid stop");
+      const stage = r.step === 0 ? "报名" : r.step === 13 ? "领奖" : "第" + r.step + "站";
+      const line = south ? (r.flowerDone ? "已送花" : "未完成送花") : (r.line === "C" ? "已完成三龙" : "未完成三龙");
+      const stone = r.step ? "，带任务石 #" + r.requiredStone : "";
+      add((south ? "南岛环岛 " : "萨岛环岛 ") + r.line + "线 · " + stage,
+        `${line}${stone}。${r.area || ""}地图 ${r.floor}（${r.x},${r.y}）。`,
+        south ? "quest:jot-" + r.line.toLowerCase() : "quest:sot-" + r.line + "-" + r.step, r.step ? [r.requiredStone] : []);
+    }
+  }
+  return rows;
+}
+
+export function filterGameGuide(rows, query) {
+  const terms = query.normalize("NFKC").trim().toLowerCase().split(/\s+/u);
+  return rows.filter(r => terms.every(term => term.startsWith("#")
+    ? r.items.some(id => "#" + id === term)
+    : (r.title + " " + r.text).toLowerCase().includes(term)));
+}
+
+export function attachGameGuide(picker, assist) {
+  const panel = element("details", "", picker, { class: "sa-game-guide" });
+  element("summary", "游戏知识库", panel);
+  const input = element("input", "", panel, { type: "search", placeholder: "搜羽毛、五兄弟、地图或 #2561", "aria-label": "搜索游戏知识库", autocomplete: "off" });
+  input.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+  };
+  const status = element("div", "", panel, { role: "status" });
+  const list = element("div", "", panel);
+  const more = element("button", "显示更多", panel, { type: "button" });
+  more.hidden = true;
+  let rows, loading = false, limit = 5;
+  const available = id => id && assist.catalog?.some(e => e.id === id && !referenceOnly(e));
+  function render() {
+    if (!rows || !panel.open) return;
+    const hits = filterGameGuide(rows, input.value);
+    status.textContent = hits.length ? `${hits.length} 条公开资料，价格和进度以当前角色为准。` : "未收录匹配资料，试试其他名称或编号。";
+    list.replaceChildren();
+    for (const r of hits.slice(0, limit)) {
+      const result = element("div", "", list);
+      element("strong", r.title, result);
+      element("div", r.text, result);
+      if (!available(r.script)) continue;
+      const locate = element("button", "查看对应脚本", result, { type: "button" });
+      locate.onclick = () => {
+        if (!available(r.script) || !assist.selectCatalogScript(r.script)) return render();
+        panel.open = false;
+        assist.catalogSelect.focus();
+      };
+    }
+    more.hidden = hits.length <= limit;
+  }
+  more.onclick = () => { limit += 5; render(); };
+  // Do not let the surrounding form persist a profile while searching.
+  input.oninput = event => { event.stopPropagation(); limit = 5; render(); };
+  input.onchange = event => event.stopPropagation();
+  panel.ontoggle = async () => {
+    assist.render?.();
+    if (!panel.open || loading) return;
+    if (rows) return render();
+    loading = true;
+    status.textContent = "正在读取公开资料…";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch("/guide/v1/catalog.json", { credentials: "omit", mode: "same-origin", redirect: "error", signal: controller.signal });
+      if (!response.ok) throw new Error("guide unavailable");
+      rows = gameGuideRows(await response.json());
+      render();
+    } catch {
+      status.textContent = "资料暂不可用，收起后重新打开可重试。仍可使用下方脚本。";
+    } finally {
+      clearTimeout(timer);
+      loading = false;
+    }
+  };
+  return {
+    panel, refresh: render,
+    clear() {
+      panel.open = false;
+      input.value = "";
+      limit = 5;
+      list.replaceChildren();
+    },
+  };
+}

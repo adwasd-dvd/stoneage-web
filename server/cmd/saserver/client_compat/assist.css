@@ -342,3 +342,11 @@
   padding-inline: 6px;
 }
 .sa-assist .sa-assist-settings .sa-assist-tabs button { padding-inline: 2px; font-size: 12px; }
+
+.sa-game-guide { min-width: 0; overflow-wrap: anywhere; }
+.sa-game-guide summary { cursor: pointer; color: var(--assist-ink); }
+.sa-game-guide input { margin: 5px 0; }
+.sa-game-guide > div { color: var(--assist-muted); }
+.sa-game-guide > div + div { max-height: 32vh; overflow-y: auto; }
+.sa-game-guide > div > div { padding: 6px 0; border-top: 1px solid var(--assist-border); }
+.sa-game-guide strong { color: var(--assist-ink); }
