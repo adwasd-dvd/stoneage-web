@@ -15,10 +15,13 @@ import (
 // South Island collections 35 and 38 disagree on dropping the charm.
 // Keep it through the actual flight, pet exchange and reply on one character.
 func TestHaroGoaya(t *testing.T) {
-	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba"} {
+	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon"} {
 		t.Run(kind, func(t *testing.T) {
 			ai := strings.HasPrefix(kind, "resident")
-			fooba := strings.HasSuffix(kind, "-fooba")
+			marlon := kind == "resident-marlon"
+			fare := janFare * boolInt(!marlon)
+			afterJan := 50000 - fare
+			fooba := marlon || strings.HasSuffix(kind, "-fooba")
 			cedar := fooba || strings.HasSuffix(kind, "-cedar")
 			if ai && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 				t.Skip("set STONEAGE_SCRIPT_TEST_DATA")
@@ -46,7 +49,7 @@ func TestHaroGoaya(t *testing.T) {
 				if e.pets.freeCount() != freePets-1 || !e.eventDone(1) || !e.eventDone(6) || w.countItem(e, 2427) != 1 || w.hasItem(e, 13064) || w.hasItem(e, 13069) || w.hasItem(e, 2401) {
 					t.Errorf("wrong settlement floor=%d charm=%d gold=%d", e.floor, w.countItem(e, 2427), e.char.Gold)
 				}
-				if gold == 48000 {
+				if gold == afterJan {
 					checkMailReward(t, w, e)
 				} else {
 					// A resident can equip the earlier bracelet during the permit trip.
@@ -54,16 +57,16 @@ func TestHaroGoaya(t *testing.T) {
 						t.Errorf("mail changed: done=%v/%v active=%v/%v shell=%d bracelet=%d", e.eventDone(7), e.eventDone(8), e.eventNow(7), e.eventNow(8), w.countItem(e, 2414), countItem(e, 1206))
 					}
 				}
-				janEndCheck(t, w, e, gold)
+				janCheckTickets(t, w, e, gold, boolInt(marlon))
 			}
 			token := ""
 			var permitClock time.Time
 			settled := func(w *World, e *entity) {
 				if !cedar {
-					check(w, e, 48000)
+					check(w, e, afterJan)
 					return
 				}
-				check(w, e, 68000)
+				check(w, e, afterJan+20000)
 				if w.countItem(e, 2481) != 1 || w.hasItem(e, 2478) || w.hasItem(e, 2468) || !w.hasItem(e, 2484) {
 					t.Error("wrong cedar settlement")
 				}
@@ -101,6 +104,18 @@ func TestHaroGoaya(t *testing.T) {
 					for range spare {
 						tickets = append(tickets, 13071)
 					}
+				}
+				if marlon {
+					// Two single feathers for Jan, one group feather for Marlon.
+					tickets = append(tickets, 13066, 13046)
+					e.char.Charm = 100
+					// Start with a mercy skill for the eventual high-attack capture.
+					pet := w.petAt(e, e.pets.Battle)
+					if pet == nil {
+						t.Error("missing starter")
+						return
+					}
+					pet.Skills[0] = 626
 				}
 				for _, ticket := range tickets {
 					w.addItem(e.inv, w.newItem(g.Items[ticket]))
@@ -200,7 +215,7 @@ func TestHaroGoaya(t *testing.T) {
 					}
 				}
 				a, phase := w.janEntry(e)
-				if phase != janFlower || a.Reason != "" || a.GoldBudget != janFare || countIntValue(a.MaterialIDs, 13066) != 2 || e.char.Gold != 50000 {
+				if phase != janFlower || a.Reason != "" || a.GoldBudget != fare || countIntValue(a.MaterialIDs, 13066) != 2 || e.char.Gold != 50000 {
 					t.Errorf("jan departure at %d: %s, items %v cost %d", e.floor, a.Reason, a.MaterialIDs, a.GoldBudget)
 					return
 				}
@@ -216,7 +231,7 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				janAdvance(t, w, e, 0, 0)
-				check(w, e, 48000)
+				check(w, e, afterJan)
 				if !cedar {
 					if ai {
 						w.saveAIActor(e)
@@ -367,7 +382,36 @@ func TestHaroGoaya(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := next.aiActors.profiles[aiCompanionProfiles]
-			settled(next, next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y))
+			actor := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+			settled(next, actor)
+			if marlon && !t.Failed() {
+				next.EnableAIResidentExpeditions()
+				now := permitClock.Add(24 * time.Hour)
+				next.now = func() time.Time { return now }
+				next.rnd = rand.New(rand.NewPCG(1283, 1))
+				next.Rules.EncounterRate = 1
+				next.maintainAIActorMount(actor)
+				next.improveResidentBattlePet(actor)
+				runMarlonTrip(t, next, actor, &now, "fooba", true)
+				if t.Failed() {
+					return
+				}
+				checkSouthMarlon(t, next, actor, prize, freePets-1, afterJan+20000)
+				if !next.Flush(8 * time.Second) {
+					t.Fatal("Marlon flush")
+				}
+				last := New(g, db, slog.Default(), 1)
+				defer close(last.saves)
+				defer last.Flush(8 * time.Second)
+				if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				saved := last.aiActors.profiles[aiCompanionProfiles]
+				if saved.char.ID != actor.char.ID {
+					t.Fatal("changed resident")
+				}
+				checkSouthMarlon(t, last, last.placeAIActor(saved, saved.char.Floor, saved.char.X, saved.char.Y), prize, freePets-1, afterJan+20000)
+			}
 		})
 	}
 }
@@ -435,4 +479,20 @@ func continueSouthFooba(t *testing.T, w *World, e *entity, id int, now time.Time
 		return
 	}
 	w.Do(func() { now = now.Add(4 * time.Minute); runFoobaFather(t, w, e, &now) })
+}
+
+func checkSouthMarlon(t *testing.T, w *World, e *entity, prize, freePets, gold int) {
+	t.Helper()
+	for _, id := range []int{2414, 1206, 2427, 2489, prize, 2481, 2484, 2447, 1264} {
+		if countItem(e, id) != 1 {
+			t.Errorf("changed earlier reward %d", id)
+		}
+	}
+	grapes := 0
+	for id := 2451; id <= 2454; id++ {
+		grapes += w.countItem(e, id)
+	}
+	if grapes != 1 || e.floor != 3400 || e.char.Gold != gold || e.pets.freeCount() != freePets || len(e.pets.Pool) != 0 || w.hasItem(e, 13046) || w.hasItem(e, 13066) || w.hasItem(e, 2455) || w.hasItem(e, 2456) {
+		t.Errorf("Marlon settlement floor=%d gold=%d free=%d grapes=%d items=%v", e.floor, e.char.Gold, e.pets.freeCount(), grapes, residentScriptItemCounts(e))
+	}
 }
