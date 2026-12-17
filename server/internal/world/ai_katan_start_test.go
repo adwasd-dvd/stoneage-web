@@ -424,6 +424,7 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 		r.ledger.GiftStage = nil
 	}
 	var gift, caught *Pet
+	shellStep, mengStep := -1, -1
 	const steps = 600
 	for step := 0; step < steps; step++ {
 		now = now.Add(time.Second)
@@ -453,6 +454,25 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 			}
 		}
 		if noGift {
+			if run := r.script; run != nil {
+				if w.katanWalks[run.script] {
+					t.Fatalf("unexpected fish walk %q at step=%d", run.entryID, step)
+				}
+				if shellStep < 0 && run.entryID == residentHeroShellScript.ID {
+					shellStep = step
+				}
+			}
+			if run := r.sharedAssist; mengStep < 0 && run != nil && run.id == mengID {
+				mengStep = step
+				a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
+				t.Logf("shell=%d meng=%d floor=%d starts=%d/%d", shellStep, mengStep, e.floor, prepared.Floor, sam.Floor)
+				if shellStep < 0 || shellStep >= mengStep || r.script != nil || e.floor != 2000 || e.floor == prepared.Floor || e.floor == sam.Floor {
+					t.Fatal("unexpected script order or departure floor")
+				}
+				if a == nil || b == nil || a.temp != 221 || b.temp != 222 {
+					t.Fatal("unexpected second hunt state at Meng departure")
+				}
+			}
 			if r.ledger.GiftStage != nil || e.pets.freeCount() != 2 || w.petAt(e, 0) != nil || w.petAt(e, 1) != nil ||
 				!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 {
 				t.Fatalf("control changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
@@ -473,6 +493,9 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string, noGift 
 	if noGift {
 		a, b = w.katanTarget(e, prepared), w.katanTarget(e, sam)
 		t.Logf("no gift after %d steps: floor=%d goal=%q free=%d", steps, e.floor, e.aiActor.goal, e.pets.freeCount())
+		if mengStep < 0 {
+			t.Fatal("Meng assist never started")
+		}
 		if w.Panics() != 0 || a == nil || b == nil || a.temp != 221 || b.temp != 222 {
 			t.Fatalf("control targets %v %v panics=%d", a, b, w.Panics())
 		}
