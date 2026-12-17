@@ -700,8 +700,19 @@ class DashboardTest(unittest.TestCase):
         post["failed"] = 0
         post["experience"]["reliable"] = False
         self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "待独立复验")
-        self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
+        self.assertTrue(dashboard.bbs_view(post, post["created"] + dashboard.BBS_FRESH)["stale"])
         post["experience"]["reliable"] = True
+        for created in (str(now), float(now), now + 0.5, now + 1):
+            with self.subTest(created=created):
+                invalid = dashboard.bbs_view(dict(post, created=created), now)
+                self.assertEqual(invalid["created"], 0)
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略已过期或版本不可用")
+        for created in (now, now - dashboard.BBS_FRESH + 1):
+            with self.subTest(created=created):
+                fresh = dashboard.bbs_view(dict(post, created=created), now)
+                self.assertFalse(fresh["stale"])
+                self.assertEqual(fresh["experienceStatus"], "至少两名居民独立确认道具消耗")
         for version in (0, True, 1.0, "1"):
             with self.subTest(version=version):
                 post["experience"]["key"]["version"] = version

@@ -1053,9 +1053,13 @@ def bbs_experience_post(post, now):
     consumed, unchanged = post.get("succeeded", 0), post.get("failed", 0)
     if any(type(n) is not int or not 0 <= n <= (1 << 63) - 1 for n in (consumed, unchanged)):
         raise ValueError("invalid experience counts")
-    created = bbs_int(post.get("created"))
+    # ResidentBBSPost.Created is an integer Unix timestamp. A coerced
+    # timestamp could make an invalid guide look fresh and sort it first.
+    created = post.get("created")
+    if type(created) is not int or not 0 < created <= now:
+        created = 0
     version = key.get("version")
-    stale = (now - created >= BBS_FRESH or created > now or
+    stale = (not created or now - created >= BBS_FRESH or
              type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
