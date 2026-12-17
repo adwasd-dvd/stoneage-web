@@ -94,6 +94,9 @@ func (w *World) setDur(e *entity, ft *fight, items []*Item, slot int, def *data.
 	if cur <= 0 {
 		items[slot] = nil
 		if !pet {
+			if slot < data.EquipSlots && e.aiActor != nil && e.aiActor.resident != nil {
+				ft.brokenGear |= 1 << slot
+			}
 			if def.AttachFunc == "ITEM_WearEquip" && ft.b != nil && ft.b.F[ft.slot] != nil {
 				ft.b.F[ft.slot].PickAllPets = w.pickAllPets(e)
 			}

@@ -334,6 +334,7 @@ type Command struct {
 	ItemFunc, ItemArg, ItemName string
 	ItemSlot, ItemID            int
 	EquipGuard                  string `json:"-"` // selected equipment instance, including binding
+	EquipVacancy                int    `json:"-"` // resident replacement requires this empty slot bit
 	ItemMagic                   *data.Magic
 	FromItem                    bool // 道具借用咒术的执行（不做 _PREVENT_TEAMATTACK 的检查）
 
