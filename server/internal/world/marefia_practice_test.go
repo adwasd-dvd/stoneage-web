@@ -62,6 +62,10 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if e.fight != nil {
 					battles++
 					if q := w.petAt(e, e.pets.Battle); q != nil && q.TempNo == transPetRebel && p.resident.intent.Goal == "pet" {
+						if !training && (residentSelectedBid(p.resident.intent).trainee != q || w.aiActorSnapshot(e, e.char).Intent != nil) {
+							t.Error("practice requires a live decision")
+							return
+						}
 						training = true
 					}
 					room := e.fight.room
@@ -86,6 +90,13 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					if last == 1 && (!w.residentFirstMarefia(e, m) || w.residentPetPracticeTarget(e, m) != 10) {
 						t.Error("wrong first leg")
 						return
+					}
+					if last == 1 {
+						stale := *m
+						if w.stepResidentPetPractice(e) || w.stepResidentPetPracticeFor(e, &stale) {
+							t.Error("stale or generic practice selected MM")
+							return
+						}
 					}
 					if last == 10 && e.pets.Battle == 2 && e.fight == nil {
 						floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)

@@ -1332,14 +1332,8 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepResidentScript(e)
 		}
 	case "pet":
-		if bid.Script == "" {
-			slot := w.residentPetPracticeOffer(e)
-			if slot >= 0 && w.residentFirstMarefia(e, e.pets.Pets[slot]) {
-				return bid.trainee == e.pets.Pets[slot] && (w.recoverResidentFieldPet(e) || w.stepResidentPetPractice(e))
-			}
-			if bid.trainee != nil {
-				return false
-			}
+		if bid.trainee != nil {
+			return bid.Script == "" && w.stepResidentPetPracticeFor(e, bid.trainee)
 		}
 		if bid.Script == residentFusionScript.ID {
 			return w.startResidentFusion(e, bid.Reason)

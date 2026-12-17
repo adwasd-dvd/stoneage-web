@@ -674,6 +674,12 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 }
 
 func (w *World) stepResidentPetPractice(e *entity) bool {
+	return w.stepResidentPetPracticeFor(e, nil)
+}
+
+// A failed capture or a stale generic bid may fall back to ordinary
+// practice, but never authorize training a newly eligible spirit.
+func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	slot := w.residentPetPracticeOffer(e)
 	if slot < 0 {
 		return false
@@ -683,7 +689,15 @@ func (w *World) stepResidentPetPractice(e *entity) bool {
 	target := w.residentPetPracticeTarget(e, pet)
 	label := "村外带练" + pet.displayName()
 	if w.residentFirstMarefia(e, pet) {
+		if trainee != pet {
+			return false
+		}
+		if w.recoverResidentFieldPet(e) {
+			return true
+		}
 		label = firstMarefiaPracticeGoal
+	} else if trainee != nil {
+		return false
 	} else if target > 6 {
 		label = fmt.Sprintf("培养%s到 Lv.%d，准备去阿布继续练", pet.displayName(), target)
 	}
