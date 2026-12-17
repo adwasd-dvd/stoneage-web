@@ -101,3 +101,89 @@ func TestDarkKnowledgeLedger(t *testing.T) {
 		}
 	})
 }
+
+func TestDarkDepartureGuide(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "dark-village")
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 2000, 91, 90, 0)
+		e.char.Level, e.char.Points, e.char.Gold = 100, 0, 100000
+		e.inv = &inventory{}
+		e.pets = &petBag{Battle: -1, Ride: -1}
+		for _, ev := range transNeedEvents {
+			e.setEventDone(ev)
+		}
+		task := &playerAssistTask{rebirth: &playerAssistRebirth{chain: true}}
+		quote := w.assistHelpPlan(e, task)
+		check := func(want string) {
+			k := w.assistHelpPlan(e, task).QuestKnowledge
+			entry := w.darkChainEntry(e)
+			if k.Phase != "departure" || !strings.Contains(k.Next, want) || !strings.Contains(entry.Purpose, want) || !slices.Equal(k.Dark.Missing, []string{"地"}) {
+				t.Errorf("want %q, got %q / %q", want, k.Next, entry.Purpose)
+			}
+		}
+		check("7500")
+		e.char.Gold = 1
+		check("石币不足")
+		e.char.Gold = 100000
+		e.party = &party{slots: [partyMax]*entity{e}}
+		check("单独行动")
+		e.party = nil
+		for _, item := range []int{13045, 13065} {
+			slot := w.addItem(e.inv, w.newItem(w.game.Items[item]))
+			check("已有福尔德")
+			if quote.matches(w.assistHelpPlan(e, task)) {
+				t.Error("accepted outdated guidance")
+			}
+			e.inv[slot] = nil
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[transShard])
+		}
+		check("腾出 1 格")
+		w.placeOnFloor(e, 5000, 57, 23, 0)
+		if k := w.darkKnowledgeFor(e); k.Phase == "departure" || strings.Contains(k.Next, "羽毛") {
+			t.Error("unnecessary flight")
+		}
+	})
+}
+
+func TestResidentDarkFareAtCounter(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableFixedResidentLevelingCampaign()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.key = "ai-player:v1:1:reef"
+		e := w.placeAIActor(p, fishingVillage, 91, 90)
+		p.resident.circuit = &fishingCircuit
+		e.char.Level, e.char.Charm, e.char.HP, e.char.Points, e.char.Gold = 105, 75, -1, 0, 100000
+		e.inv = &inventory{}
+		e.pets = &petBag{Battle: 0, Ride: -1}
+		pet := w.petFromEnemy(g.Battle.Enemies[1481])
+		pet.Level, pet.VariableAI = 100, 10000
+		pet.HP = w.petMaxHP(pet)
+		e.pets.Pets[0] = pet
+		for _, ev := range transNeedEvents {
+			e.setEventDone(ev)
+		}
+		offer := w.residentFeatherOffer(e, e.floor, fordeFeather, w.residentDiscretionaryGold(e))
+		if offer.shop == nil {
+			t.Error("no local offer")
+			return
+		}
+		w.placeOnFloor(e, e.floor, offer.shop.x+1, offer.shop.y, 0)
+		slot := w.addItem(e.inv, w.newItem(g.Items[1528]))
+		if w.approachResidentRebirth(e) || e.char.Gold != 100000 || !strings.Contains(w.darkKnowledgeFor(e).Next, "货物") {
+			t.Errorf("cargo: %d %s", e.char.Gold, w.darkKnowledgeFor(e).Next)
+		}
+		e.inv[slot] = nil
+		if !strings.Contains(w.darkKnowledgeFor(e).Next, "7500") || !w.approachResidentRebirth(e) || e.char.Gold != 92500 || !w.hasItem(e, offer.good.def.ID) {
+			t.Errorf("valid fare: %s gold=%d seeking=%v travel=%d", w.darkKnowledgeFor(e).Next, e.char.Gold, w.residentSeeksRebirthGuardian(e), w.residentQuestTravelPet(e))
+		}
+	})
+}

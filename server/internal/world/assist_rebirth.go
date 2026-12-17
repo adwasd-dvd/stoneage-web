@@ -129,9 +129,7 @@ func (w *World) playerRebirthTravel(e *entity) (activities.Step, bool) {
 			step.Blocked = automaticWarpAdvice
 		} else if _, item := w.playerHeldFeather(e, 5000); item == nil {
 			step.Blocked = "请先准备前往福尔德村的精灵羽毛"
-			if e.aiActor == nil {
-				step.Lack = &activities.ContractItem{Name: fordeFeather}
-			}
+			step.Lack = &activities.ContractItem{Name: fordeFeather}
 		}
 		return step, true
 	}

@@ -201,7 +201,7 @@ func (w *World) stepResidentRebirthFare(e *entity) bool {
 	if !w.aiActors.fixedLevelingCampaign || !residentCampaignProfile(e) || e.char.Trans != 0 ||
 		r.script != nil || r.returning || e.busy() || e.party != nil || residentHasFreight(e) ||
 		w.characterRebirthQualification(e) != "" || w.residentQuestTravelPet(e) < 0 ||
-		w.questFeatherWouldDiscardItems(e) || !w.residentQuestRecordInVillage(e) {
+		w.automaticWarpBlocked(e) || !w.residentQuestRecordInVillage(e) {
 		return false
 	}
 	if _, item := w.playerHeldFeather(e, 5000); item != nil {
@@ -263,8 +263,8 @@ func (w *World) approachResidentRebirth(e *entity) bool {
 		return true
 	}
 	plan, step, reason := w.playerRebirthApproach(e)
-	if step.Target.Action == "feather" && reason != "" && e.floor == r.circuit.villageFloor &&
-		!w.questFeatherWouldDiscardItems(e) && w.freeBagSlots(e) > 0 {
+	if plan.ID == "rebirth-travel" && step.Lack != nil && step.Lack.Name == fordeFeather &&
+		e.floor == r.circuit.villageFloor && w.freeBagSlots(e) > 0 {
 		offer := w.residentFeatherOffer(e, e.floor, fordeFeather, w.residentDiscretionaryGold(e))
 		if offer.shop == nil {
 			return false
