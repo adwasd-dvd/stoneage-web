@@ -99,6 +99,9 @@ func mengReward(event int) int {
 // Event 12 gives temporary stones, never a final gift.
 func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 	a := w.mengEntry(e)
+	if k := w.mengKnowledge(e, a); k.Phase == "done" || k.Phase == "partial" || k.Phase == "unconfirmed" || k.Phase == "route" && e.assistTask != nil && e.assistTask.start.ID == mengID {
+		a.Purpose = k.Next
+	}
 	if !e.eventDone(9) {
 		for _, event := range []int{11, 10, 9} {
 			if !e.eventDone(event) {

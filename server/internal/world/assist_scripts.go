@@ -55,7 +55,15 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		bon, _ := w.oreEntry(e, garunaBon)
 		paru, _ := w.oreEntry(e, garunaParu)
 		gems, _ := w.gemEntry(e)
-		sadon, _ := w.sadonEntry(e)
+		sadon, phase := w.sadonEntry(e)
+		if sadon.Reason == "" {
+			k := w.sadonKnowledge(e, sadon, phase)
+			if k.Phase == "unconfirmed" {
+				sadon.Purpose += " " + k.Next
+			} else {
+				sadon.Purpose += " 当前步骤为" + k.Next + "。"
+			}
+		}
 		rex, _ := w.rexEntry(e)
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)

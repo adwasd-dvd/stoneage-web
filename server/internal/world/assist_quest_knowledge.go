@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/proto"
 )
 
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
@@ -58,6 +59,14 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.activityKnowledge(e, name)
 	}
 	switch name {
+	case "meng-cave":
+		if t := e.assistTask; t != nil && t.start.ID == mengID && t.meng != nil {
+			return w.mengKnowledge(e, proto.AssistScript{Title: t.plan.Title})
+		}
+		return w.mengKnowledge(e, w.mengEntry(e))
+	case "sadon":
+		a, p := w.sadonEntry(e)
+		return w.sadonKnowledge(e, a, p)
 	case "samugir-store":
 		return w.samugirStoreKnowledge(e, w.samugirStoreEntry(e))
 	case "marju-approach":
@@ -234,6 +243,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 				return w.questKnowledgeFor(e, id)
 			}
 		}
+	}
+	if e.floor == 1200 && e.eventDone(9) && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && r.lastScript == mengID && w.now().Before(r.lastScriptUntil) && (r.intent.Goal == "" || !w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).Quest == mengID) {
+		return w.questKnowledgeFor(e, mengID)
 	}
 	if r.script == nil && r.sharedAssist == nil && e.assistTask == nil && e.floor >= 32001 && e.floor <= spiritKingFloor && e.char.Level >= transMinLevel && e.char.Trans < transMax {
 		return w.questKnowledgeFor(e, darkChainID)
