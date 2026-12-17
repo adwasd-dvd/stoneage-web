@@ -2904,7 +2904,11 @@ test("Meng cave separates the two villagers, keeps the old route as reference an
   const combined = taskChoices(full).find(g => g.title === "梦德洞窟");
   assert.deepEqual([...combined.choices.keys()], [main.id, ...ids]);
   assert.equal(combined.target, main.id);
-  assert.match(combined.hint, /五格.*11500.*自动挑战/);
+  assert.match(combined.hint, /渔村或萨村.*五格.*11500.*6000.*自动挑战/);
+  const resume = extra => taskChoices([...rows, { ...main, reason: "", progress: "归还霍特尔保护石", ...extra }]).find(g => g.target === main.id);
+  assert.match(resume({}).hint, /归还霍特尔保护石.*无需补购羽毛/);
+  assert.match(resume({ goldBudget: 2000 }).hint, /需补票 2000/);
+  assert.doesNotMatch(resume({ reason: "请核对保护石" }).hint, /无需补购|继续/);
   const search = query => filterScriptCatalog(full, query, "任务", true);
   assert.deepEqual(search("#1052 #2421 #1357"), [main]);
   assert.equal(search("黄色大首饰")[0], main);
@@ -3931,6 +3935,11 @@ test("Meng cave confirms feathers and stones plus a separate purchase, retaining
   assist.startNative({ ...row, goldBudget: 0 });
   assert.deepEqual(sent.map(c => [c.confirmItems, c.goldLimit]), [[[13052, 2419], 7500], [[13052, 2419], 0]]);
   assert.equal(prompts.length, 5);
+  remaining = 1;
+  assist.startNative({ ...row, progress: "归还霍特尔保护石 · 步行过愿藏桥返村", materialIDs: [2419], materials: ["霍特尔保护石"], goldBudget: 0 });
+  assert.match(prompts[5], /步行过愿藏桥返村.*确认.*霍特尔保护石/);
+  assert.doesNotMatch(prompts[5], /羽毛|挑战悟/);
+  assert.deepEqual(sent.at(-1).confirmItems, [2419]);
 });
 
 test("dream trip keeps handoffs and asks before one delivery", t => {
