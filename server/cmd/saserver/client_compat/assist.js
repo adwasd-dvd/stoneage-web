@@ -735,6 +735,8 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "恐龙博士①", aliases: "哈鲁 鲁尼帖斯 卡坦 愿藏 北岛", parts: ["capture:74"],
+    hint: "渔村出发，持卡坦单人羽毛会询问飞行，否则步行至愿藏桥，手动挑战后继续。也可在卡坦启动。只捕获 15–16 级鲁尼帖斯。回渔村搜哈鲁带路，交付前核对宠物栏位和等级。" },
   { title: "恐龙博士②", aliases: "哈鲁 鲁尼帖斯 贝鲁卡 布克布克 乌鲁力 阿布洞窟", ordered: true,
     approach: ["s2-97af12c2955a"], parts: ["capture:191"],
     hint: "完成鲁尼帖斯委托后，从渔村带路到哈鲁，手动接第二项。留一格宠物栏，到乌鲁力村启动抓宠，捕获 1 级贝鲁卡后停止。回渔村，带它出战，在阿布洞窟一、五、六层分段练到 20、25、30 级。再从渔村带路回哈鲁。交宠前核对栏位、名字和等级，选错就取消。确认交付后获得布克布克。" },
@@ -3336,11 +3338,12 @@ export class FieldAssist {
   battleStarted(message = {}, quick) {
     this.clearTarget();
     this.cancelPoint();
-    // The blue ranch group spawns adults. Only follow a server-approved
-    // target, keeping other automatic hunts at their original level.
-    const ranch = this.serverTask?.id === "quest:ranch-blue";
-    const level = ranch ? (message.fighters ?? []).find(f => !f.captureDenied &&
-      f.name === message.assistCapture && f.level >= 25 && f.level <= 27)?.level ?? -1 : 1;
+    // Only these two tasks hunt adults. Follow the server-approved
+    // slots even when an underlevel pet of the same species appears.
+    const id = this.serverTask?.id;
+    const levels = id === "quest:ranch-blue" ? [25, 27] : id === "capture:74" ? [15, 16] : null;
+    const level = levels ? (message.fighters ?? []).find(f => !f.captureDenied &&
+      f.name === message.assistCapture && f.level >= levels[0] && f.level <= levels[1])?.level ?? -1 : 1;
     this.taskCapture = message.assistCapture && this.serverTask?.state === "running" ? {
       taskID: this.serverTask.id, name: message.assistCapture, level, hp: 10, attempts: 0, caught: false,
       targets: new Set((message.fighters ?? []).filter((fighter) => fighter.level === level &&

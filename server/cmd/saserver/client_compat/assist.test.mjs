@@ -4199,3 +4199,25 @@ test("shell exchange warns about repeat island trips before consent", t => {
   assert.deepEqual(sent.at(-1).confirmItems, [2414]);
   assert.ok(!sent.at(-1).confirmTicket);
 });
+
+test("Haru's first assignment selects only the eligible north island catch", () => {
+  const id = "capture:74", name = "鲁尼帖斯";
+  const group = taskChoices([{ id, title: name, native: true, category: "抓宠" }]).find(g => g.title === "恐龙博士①");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /卡坦.*愿藏.*15–16.*核对/);
+  const { assist } = harness();
+  assist.serverTask = { id, state: "running" };
+  for (const level of [15, 16]) {
+    const wild = { wild: true, assistCapture: name, fighters: [
+      fighter(15, name, 1, { level: 14 }), fighter(16, name, 1, { level, captureDenied: true }),
+      fighter(17, name, 1, { level }), fighter(18, name, 1, { level: 17 }),
+    ] };
+    assist.battleStarted(wild, true);
+    const options = assist.battleOptions(wild);
+    assert.deepEqual([...options.capture.targets], [17]);
+    const fighters = new Map([fighter(0, "人物"), fighter(5, "战宠"), wild.fighters[2]].map(f => [f.slot, f]));
+    const result = round(options, mercy, { fighters });
+    assert.equal(result.kind, "capture");
+    assert.equal(result.target, 17);
+  }
+});

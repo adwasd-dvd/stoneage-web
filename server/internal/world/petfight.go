@@ -18,6 +18,12 @@ var captureNeeds = map[int][]int{
 	1105: {1690, 1691, 1692}, 8: {1810}, 145: {2236}, 146: {2236},
 }
 
+// Match battle_event.c's CHAR_PickAllPet exception before the client
+// chooses a slot. The battle still rolls the actual capture probability.
+func (w *World) offerCapture(e *entity, player, enemy *battle.Fighter) bool {
+	return enemy.Seed != nil && enemy.Seed.Capture && (player.PickAllPets || player.Level+5 >= enemy.Level) && w.canCapture(e, enemy)
+}
+
 // canCapture 是 BATTLE_CaptureItemCheck 加上 PET_createPetFromCharaIndex 的宠物栏空位检查。
 func (w *World) canCapture(e *entity, d *battle.Fighter) bool {
 	if d.Seed == nil || e.pets.free() < 0 {
@@ -90,8 +96,8 @@ func (w *World) afterTurn(e *entity, ev []battle.Event) {
 					trip.caught = p
 				}
 			}
-			if isResident(e) && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 47 && e.floor == 100 && e.eventNow(15) && p.TempNo == 74 && p.Level >= 15 && p.CommissionID == 0 && e.party == nil && ft.room.npc == nil && !ft.room.pvp && ft.room.onEnd == nil && len(ft.room.members) == 1 {
-				if trip := e.aiActor.resident.doctorFirst; trip != nil && trip.caught == nil && w.now().Before(trip.until) {
+			if isResident(e) && ft.room.practiceArea != nil && e.floor == 100 && e.eventNow(15) && p.TempNo == 74 && p.Level >= 15 && p.CommissionID == 0 && e.party == nil && ft.room.npc == nil && !ft.room.pvp && ft.room.onEnd == nil && len(ft.room.members) == 1 {
+				if trip := e.aiActor.resident.doctorFirst; trip != nil && ft.room.practiceArea.Index == trip.huntArea() && trip.caught == nil && w.now().Before(trip.until) {
 					trip.caught = p
 				}
 			}

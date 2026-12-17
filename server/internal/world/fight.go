@@ -394,9 +394,12 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 			info := w.fighterInfo(m.fight.room, f)
 			if f.Enemy() {
 				player := b.F[m.fight.slot]
-				info.CaptureDenied = f.Seed == nil || !f.Seed.Capture || player.Level+5 < f.Level || !w.canCapture(m, f)
-				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != captureTemplate {
-					info.CaptureDenied = true
+				info.CaptureDenied = !w.offerCapture(m, player, f)
+				if msg.AssistCapture != "" && f.Seed != nil {
+					c := m.assistTask.capture
+					if f.Seed.TempNo != captureTemplate || c != nil && c.spot == doctorKatanSpot && !c.matchesLevel(f.Level) {
+						info.CaptureDenied = true
+					}
 				}
 			}
 			msg.Fighters = append(msg.Fighters, info)
@@ -1108,7 +1111,7 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
-		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 Lv.1 "+task.capture.name)
+		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 "+task.capture.targetName())
 	}
 	pvp := ft.room.pvp
 	if !pvp && ft.room.npc == nil && !ft.b.DuelPointBattle && e.aiActor != nil && e.aiActor.resident != nil {

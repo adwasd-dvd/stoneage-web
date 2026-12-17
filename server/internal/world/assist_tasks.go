@@ -245,7 +245,7 @@ func (task *playerAssistTask) identity() (id, title string) {
 	} else if task.heroCampaign {
 		id, title = heroCampaignID, heroCampaignTitle
 	} else if task.capture != nil {
-		id, title = task.capture.spot.assistID(), "捕捉 Lv.1 "+task.capture.name
+		id, title = task.capture.spot.assistID(), "捕捉 "+task.capture.targetName()
 	} else if task.training != nil {
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
@@ -701,6 +701,10 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	if capture {
 		task.capture = &playerAssistCapture{spot: spot, name: name}
+		if spot == doctorKatanSpot {
+			task.capture.approach = w.newDoctorApproach(e)
+			task.confirmTravelTicket = false
+		}
 		if code, reason := w.playerCaptureCheck(e, spot, command.StartAnyway); code != "" {
 			return nil, task.rejectStart(e, code, reason)
 		}
