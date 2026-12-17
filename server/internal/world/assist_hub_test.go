@@ -306,3 +306,116 @@ func TestHekiseiHubLastSlot(t *testing.T) {
 		})
 	}
 }
+
+func TestGenouRuriHub(t *testing.T) {
+	for _, p := range caveCampaignPlans[:2] {
+		t.Run(p.ID, func(t *testing.T) {
+			w, db, _ := setup(t)
+			c := newChar(t, db, "cave-hub", 5000, 44, 44)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			id := int(c.ID)
+			single := playerQuestPrefix + p.ID
+			targets := []string{single, caveCampaignID}
+			w.Do(func() {
+				e := w.players[id]
+				e.char.Level, e.char.HP, e.char.Gold, e.noenemy = 100, -1, 100000, 1<<30
+				e.inv = &inventory{}
+				if w.needsCaveHub(e, single) || w.needsCaveHub(e, caveCampaignID) {
+					t.Error("return before adult rite")
+				}
+				e.setEventDone(4)
+				for _, other := range caveCampaignPlans {
+					if other.ID != p.ID {
+						e.setEventDone(other.Event)
+					}
+				}
+				w.placeOnFloor(e, 100, 200, 200, e.dir)
+				if _, _, _, why := w.assistHubPreview(e, single); !strings.Contains(why, "2000") {
+					t.Errorf("no manual fallback %q", why)
+				}
+				w.placeOnFloor(e, 5000, 44, 44, e.dir)
+				w.addItem(e.inv, w.newItem(w.playerFeatherOfferAt(e, fishingVillage, fishingVillage).good.def))
+			})
+			for _, target := range targets {
+				entry := gapEntry(t, w, cl, id, target)
+				if !slices.ContainsFunc(entry.Gaps, func(g proto.AssistGap) bool { return g.Kind == "return_hub" && strings.Contains(g.Name, p.Title) }) {
+					t.Errorf("%s missing return: %s %+v", target, entry.Reason, entry.Gaps)
+				}
+			}
+			w.Do(func() {
+				e := w.players[id]
+				shop := w.playerFeatherOfferAt(e, 1000, fishingVillage).shop
+				w.placeOnFloor(e, 1000, shop.x-1, shop.y, e.dir)
+				for _, target := range targets {
+					entry := proto.AssistScript{ID: target}
+					w.describeEntryGaps(e, &entry)
+					if w.needsCaveHub(e, target) || len(entry.FillItems) == 0 {
+						t.Errorf("%s expected local supplies: %+v", target, entry.Gaps)
+					}
+				}
+				w.placeOnFloor(e, 5000, 44, 44, e.dir)
+				req := proto.AssistPlanReq{Parts: []string{caveCampaignID}, Action: "hub"}
+				var pre, stale, confirmed proto.AssistPlanResult
+				w.assistHubRequest(e, req, nil, &pre)
+				if pre.Gap != "" || pre.Preview.ID == "" || pre.Preview.GoldBudget != 0 {
+					t.Errorf("return preview %s", pre.Gap)
+					return
+				}
+				event := p.Event
+				if p.RepeatTripAfter > 0 {
+					event = p.RepeatTripAfter
+				}
+				e.setEventNow(event)
+				req.Action, req.PlanID = "confirm-hub", pre.Preview.ID
+				w.assistHubRequest(e, req, &pre.Preview, &stale)
+				if stale.Started || stale.Gap == "" {
+					t.Error("accepted stale return")
+					return
+				}
+				e.clearEventNow(event)
+				if p.RepeatTripAfter > 0 {
+					e.setEventDone(event)
+					if w.needsCaveHub(e, single) || w.needsCaveHub(e, caveCampaignID) {
+						t.Error("restarted completed first trip")
+					}
+					setFlag(&e.char.EndEvents, event, false)
+				}
+				req.Action, req.PlanID = "hub", ""
+				w.assistHubRequest(e, req, nil, &pre)
+				req.Action, req.PlanID = "confirm-hub", pre.Preview.ID
+				w.assistHubRequest(e, req, &pre.Preview, &confirmed)
+				if !confirmed.Started {
+					t.Errorf("return rejected %s", confirmed.Gap)
+					return
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				for range 5 {
+					now = now.Add(time.Second)
+					w.tickPlayerAssistTasks()
+				}
+				if e.floor != fishingVillage || e.assistTask != nil || e.char.Gold != 100000 {
+					t.Errorf("return floor %d gold %d", e.floor, e.char.Gold)
+				}
+			})
+			for _, target := range targets {
+				entry := gapEntry(t, w, cl, id, target)
+				count := 1
+				if p.RepeatTripAfter > 0 {
+					count = 2
+				}
+				w.Do(func() {
+					for _, item := range entry.FillItems {
+						if !playerFeatherFits(w.players[id], w.game.Items[item], p.StartFeather) {
+							t.Errorf("wrong ticket %d", item)
+						}
+					}
+				})
+				if entry.FillGold <= 0 || len(entry.FillItems) != count {
+					t.Errorf("%s missing village quote: %s %+v", target, entry.Reason, entry.Gaps)
+				}
+			}
+		})
+	}
+}
