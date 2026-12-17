@@ -29,6 +29,7 @@ const (
 )
 
 type janRun struct {
+	fromGoaya    bool
 	phase        janPhase
 	challenged   bool
 	wifeSpoken   bool
@@ -173,7 +174,60 @@ func (w *World) janProgress(e *entity) (janPhase, string) {
 	return p, ""
 }
 
+func janFromGoaya(e *entity) bool {
+	return e.floor == 20401 && e.eventDone(8) && !e.eventNow(20) && !e.eventDone(20) && !e.eventDone(21)
+}
+
+func (w *World) janFeatherValid(id int) bool {
+	want := "0 3400 63 48"
+	if id == 13046 {
+		want = "1 3400 63 48"
+	}
+	d := w.game.Items[id]
+	return d != nil && d.UseFunc == "ITEM_useWarp" && strings.Join(strings.Fields(d.Argument), " ") == want
+}
+
+// South Island 38 flies after the reply, then buys a return feather.
+// Quote the existing village route on the bag as it will be after landing.
 func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
+	if !janFromGoaya(e) {
+		return w.janLocalEntry(e)
+	}
+	slot := janFeather(e)
+	if slot < 0 {
+		a, _ := w.janLocalEntry(e)
+		a.Reason = "请先备好一张飞往奇喀喀村的羽毛"
+		return a, 0
+	}
+	landed := *e
+	landed.floor = 3400
+	bag := *e.inv
+	it := *bag[slot]
+	it.Pile = it.count() - 1
+	bag[slot] = &it
+	if it.Pile == 0 {
+		bag[slot] = nil
+	}
+	landed.inv = &bag
+	a, p := w.janLocalEntry(&landed)
+	if a.Reason != "" {
+		return a, 0
+	}
+	if p != janFlower || !w.janFeatherValid(it.ID) || !w.janFeatherValid(janTicket(&landed)) {
+		a.Reason = "请核对强恩任务进度和奇喀喀羽毛"
+		return a, 0
+	}
+	a.Purpose = "单人从哥亚山一层飞往奇喀喀村，另需一张返程羽毛。备好战宠挑战山贼三人组。"
+	a.MaterialIDs = append([]int{it.ID}, a.MaterialIDs...)
+	outbound := "奇喀喀村单人羽毛"
+	if it.ID == 13046 {
+		outbound = "奇喀喀村集体羽毛"
+	}
+	a.Materials = append([]string{"去程使用" + outbound + " 1 根"}, a.Materials...)
+	return a, p
+}
+
+func (w *World) janLocalEntry(e *entity) (proto.AssistScript, janPhase) {
 	p, why := w.janProgress(e)
 	a := proto.AssistScript{ID: janID, Title: "强恩一族", Folder: "版本任务 › 1.82", Category: "任务", Native: true, Reason: why,
 		Purpose: "单人从奇喀喀村出发，三道口令后挑战山贼三人组。备好战宠，预留三格。", Steps: []string{"向吉德的朋友取花，找吉德和儿子", "走过三道口令，挑战山贼三人组", "向强恩夫妻问话，送发饰，转告决定，领取随机奖励", "取信，使用奇喀喀羽毛回村交信，领取卡娜的木笛"}}
@@ -192,9 +246,9 @@ func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
 	}
 	if p < janFinish {
 		if janTicket(e) == 13046 {
-			add(13046, "使用奇喀喀村集体羽毛 1 根")
+			add(13046, "返程使用奇喀喀村集体羽毛 1 根")
 		} else {
-			add(13066, "使用奇喀喀村单人羽毛 1 根")
+			add(13066, "返程使用奇喀喀村单人羽毛 1 根")
 		}
 		if janFeather(e) < 0 {
 			a.Ticket = "奇喀喀村单人羽毛"
@@ -206,7 +260,7 @@ func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
 }
 
 func (w *World) residentJan(e *entity) (proto.AssistScript, float64) {
-	if e.floor != 3400 && e.floor != 3406 && !e.eventNow(20) && !e.eventNow(21) && !e.eventDone(20) || !w.residentIslandQuestReady(e) {
+	if !janFromGoaya(e) && e.floor != 3400 && e.floor != 3406 && !e.eventNow(20) && !e.eventNow(21) && !e.eventDone(20) || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
 	a, p := w.janEntry(e)
@@ -261,6 +315,22 @@ func (w *World) janPrizes(e *entity) int {
 func (w *World) stepJan(e *entity, t *playerAssistTask) {
 	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
 	j := t.jan
+	if j.fromGoaya {
+		a, p := w.janEntry(e)
+		if !janFromGoaya(e) || p != janFlower || a.Reason != "" || !slices.Equal(a.MaterialIDs, t.start.ConfirmItems) || a.GoldBudget != t.goldRemaining || isResident(e) && w.residentDiscretionaryGold(e) < a.GoldBudget {
+			stop("去程羽毛或返程费用已变化，请重新确认")
+			return
+		}
+		w.itemUse(e, janFeather(e), 0)
+		if e.floor != 3400 || e.x != 63 || e.y != 48 {
+			stop("未能抵达奇喀喀村")
+			return
+		}
+		// Only the remaining materials may be spent or offered on reconnect.
+		t.start.ConfirmItems = t.start.ConfirmItems[1:]
+		j.fromGoaya = false
+		return
+	}
 	p, why := w.janProgress(e)
 	if why != "" {
 		stop(why)
@@ -284,12 +354,7 @@ func (w *World) stepJan(e *entity, t *playerAssistTask) {
 			stop("返程羽毛已改变，请重新确认")
 			return
 		}
-		want := "0 3400 63 48"
-		if id == 13046 {
-			want = "1 3400 63 48"
-		}
-		d := w.game.Items[id]
-		if d == nil || d.UseFunc != "ITEM_useWarp" || strings.Join(strings.Fields(d.Argument), " ") != want {
+		if !w.janFeatherValid(id) {
 			stop("返程羽毛已变化")
 			return
 		}

@@ -28,10 +28,11 @@ func TestHaroGoaya(t *testing.T) {
 			freePets := 0
 			check := func(w *World, e *entity) {
 				t.Helper()
-				if e.pets.freeCount() != freePets-1 || !e.eventDone(1) || !e.eventDone(6) || w.countItem(e, 2427) != 1 || w.hasItem(e, 13064) || w.hasItem(e, 13069) || w.hasItem(e, 2401) || e.char.Gold != 50000 {
+				if e.pets.freeCount() != freePets-1 || !e.eventDone(1) || !e.eventDone(6) || w.countItem(e, 2427) != 1 || w.hasItem(e, 13064) || w.hasItem(e, 13069) || w.hasItem(e, 2401) {
 					t.Errorf("wrong settlement floor=%d charm=%d gold=%d", e.floor, w.countItem(e, 2427), e.char.Gold)
 				}
 				checkMailReward(t, w, e)
+				janEndCheck(t, w, e, 48000)
 			}
 			w.Do(func() {
 				e := w.players[id]
@@ -51,8 +52,9 @@ func TestHaroGoaya(t *testing.T) {
 				freePets = e.pets.freeCount()
 				w.Rules.EncounterRate = 0
 				e.char.Level, e.char.Gold = 95, 50000
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
 				e.char.HP, e.char.MP = w.maxHPMP(e)
-				for _, ticket := range []int{13069, 13064} {
+				for _, ticket := range []int{13069, 13064, 13066} {
 					w.addItem(e.inv, w.newItem(g.Items[ticket]))
 				}
 				now, clock := w.now(), w.now
@@ -131,6 +133,24 @@ func TestHaroGoaya(t *testing.T) {
 				if !run(proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}}) {
 					return
 				}
+				now = now.Add(4 * time.Minute)
+				a, phase := w.janEntry(e)
+				if phase != janFlower || a.Reason != "" || a.GoldBudget != janFare || countIntValue(a.MaterialIDs, 13066) != 2 || e.char.Gold != 50000 {
+					t.Errorf("jan departure at %d: %s, items %v cost %d", e.floor, a.Reason, a.MaterialIDs, a.GoldBudget)
+					return
+				}
+				if ai {
+					w.chooseResidentIntent(e)
+					bid := residentSelectedBid(e.aiActor.resident.intent)
+					if bid.Quest != janID || !w.runResidentScoredAction(e, bid) {
+						t.Errorf("expected jan, got %s/%s", bid.Goal, bid.Quest)
+						return
+					}
+				} else if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: janID, ConfirmItems: a.MaterialIDs, ConfirmTicket: true, ConfirmGold: true, GoldLimit: janFare}); task == nil {
+					t.Errorf("start jan %+v", out)
+					return
+				}
+				janAdvance(t, w, e, 0, 0)
 				check(w, e)
 				if ai {
 					w.saveAIActor(e)
