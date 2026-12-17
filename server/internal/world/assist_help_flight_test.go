@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				w.aiActors.nextTick = now.Add(time.Hour)
+				w.RecordAIHistory = true
 				p := w.aiActors.profiles[aiCompanionProfiles]
 				p.resident.circuit, p.resident.doorOffset = w.fishingResidentCircuit(), 0
 				e = w.placeAIActor(p, program.Floor, program.Anchor[0], program.Anchor[1])
@@ -100,6 +102,15 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				if fill == nil || fill.after == nil || fill.after.resume != task {
 					t.Error("no dispatch")
 					return
+				}
+				var receipt bool
+				for _, h := range e.aiActor.history {
+					if h.Kind == "脚本求助回执" && strings.Contains(h.Text, "已安排补给") && !strings.Contains(h.Text, "确认") {
+						receipt = true
+					}
+				}
+				if !receipt {
+					t.Error("missing dispatch receipt")
 				}
 				for range 180 {
 					if e.assistTask == task {

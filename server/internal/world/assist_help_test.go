@@ -886,3 +886,55 @@ func TestScriptHelpWalkReceipt(t *testing.T) {
 		}
 	})
 }
+
+func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
+	w, cl, id, _, _ := gapPlayer(t, "ruri-help")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 100
+		e.setEventDone(4)
+		e.setEventDone(42)
+		for i := data.EquipSlots + 1; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1568])
+		}
+		plan, _ := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+		task := &playerAssistTask{plan: plan, caveCampaign: true, state: "running"}
+		e.assistTask = task
+		step := w.playerCaveCampaignStep(e, plan)
+		w.stepPlayerNativeActivity(e, task, step)
+		if task.gap == nil {
+			t.Error("no gap")
+			return
+		}
+		for _, choice := range []string{"check", "fill", "ready"} {
+			if choice == "ready" {
+				e.inv[data.EquipSlots] = w.newItem(w.game.Items[13046])
+			}
+			cl.take()
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			if choice == "fill" {
+				w.settleAssistHelp(e, task, q, "fill", false)
+			} else {
+				w.settleAssistHelp(e, task, q, "check", false)
+			}
+			s, ok := find[*proto.AssistHelpStatus](cl.take())
+			if !ok || task.state != "paused" || e.char.Gold != 100000 || (q.previewID != "") != (choice == "fill") {
+				t.Errorf("%s changed task or authorization %+v", choice, s)
+				continue
+			}
+			if choice == "ready" {
+				if !strings.Contains(s.Detail, "已备齐") || strings.Contains(s.Detail, "购买") {
+					t.Errorf("stale advice %q", s.Detail)
+				}
+			} else {
+				for _, part := range []string{"奇喀喀", "还缺 1", "巫女", "7500", "预留 2 格"} {
+					if !strings.Contains(s.Detail, part) {
+						t.Errorf("%s missing %s in %q", choice, part, s.Detail)
+						break
+					}
+				}
+			}
+		}
+	})
+}

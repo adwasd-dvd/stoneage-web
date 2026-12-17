@@ -520,6 +520,25 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 	return true
 }
 
+// Render after the model snapshot has been rechecked. Inventory or shops
+// may differ from the original pause. Keep player remedies out of history.
+func (w *World) itemHelpDetail(e *entity, task *playerAssistTask, p assistHelpPlan) string {
+	if task.gap == nil || p.Item == "" || p.Need <= 0 {
+		return "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
+	}
+	if p.Have >= p.Need {
+		return fmt.Sprintf("「%s」已备齐，可继续原步骤。", p.Item)
+	}
+	detail := fmt.Sprintf("「%s」还缺 %d 件。", p.Item, p.Need-p.Have)
+	if e.aiActor != nil {
+		return detail + "交回台账核对补给。"
+	}
+	s := *task.gap
+	s.Have = p.Have
+	gaps, _ := w.playerGaps(e, []scriptShortfall{s}, nil)
+	return detail + w.taskItemRemedy(e, task, s, gaps[0].remedy)
+}
+
 func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest, choice string, timedOut bool) {
 	s := &task.help
 	if w.players[e.id] != e || e.assistTask != task || task.state != "paused" || s.request != q || q.choice != "" {
@@ -557,13 +576,16 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		q.choice = choice
 		switch choice {
 		case "fill":
-			state, detail, confirmable = "preview", fmt.Sprintf("补齐「%s」×%d，确认 %d 石币后继续原步骤。", q.plan.Item, q.plan.Need-q.plan.Have, q.plan.FillGold), true
+			state, confirmable = "preview", true
+			if e.aiActor == nil {
+				detail = w.itemHelpDetail(e, task, q.plan) + fmt.Sprintf("（最多支付 %d 石币，确认后补齐并继续原步骤）", q.plan.FillGold)
+			}
 		case "retry":
 			state, detail, confirmable = "preview", "重新检查当前条件并从原步骤继续。", true
 		case "check":
 			switch q.plan.Failure {
 			case assistReasonMissingItem:
-				detail = "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
+				detail = w.itemHelpDetail(e, task, q.plan)
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
 				if q.plan.plainWalk {
@@ -582,6 +604,9 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 	if e.aiActor != nil {
 		if confirmable && w.residentLedgerPlannerEnabled() && q.ledger != nil &&
 			e.aiActor.resident.workLedger == q.ledger && !q.ledger.fromPreviousLife(e) && w.applyAssistHelp(e, task, q) {
+			if choice == "fill" {
+				detail = fmt.Sprintf("已安排补给「%s」×%d，等待回到原步骤。", q.plan.Item, q.plan.Need-q.plan.Have)
+			}
 			w.recordAIProfile(e.aiActor, "脚本求助回执", detail)
 			return
 		}
