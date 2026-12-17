@@ -370,6 +370,9 @@ func testPlayerAssistCaptureTicket(t *testing.T, starts []assistCaptureStart, vi
 				if fromFlight && (task != captureTask || task.training != nil || w.countItem(e, goldFlightTicket) != 1) {
 					t.Error("the capture must leave the flight stage and use exactly one native ticket")
 				}
+				if tc.id == "capture:192" {
+					checkTigerSearchCost(t, w, e, area)
+				}
 				// Find a reproducible native rare spawn without replacing the enemy table.
 				seedFound := false
 				for seed := uint64(1); seed <= 10000 && !seedFound; seed++ {
@@ -599,4 +602,54 @@ func TestResidentDirectedCaptureUsesNativeMercy(t *testing.T) {
 			t.Errorf("the resident did not capture the weakened native baby, remaining HP=%d", baby.HP)
 		}
 	})
+}
+
+// Sample complete groups before the route test selects a guaranteed spawn.
+// Count encounters, not individual enemies, capture attempts or walking time.
+func checkTigerSearchCost(t *testing.T, w *World, e *entity, area *data.EncountArea) {
+	t.Helper()
+	if e.floor != 200 || area.Index != 147 {
+		t.Errorf("unexpected 贝鲁伊卡 hunting area %d/%d", e.floor, area.Index)
+		return
+	}
+	const draws = 10000
+	rng := rand.New(rand.NewPCG(192, 147))
+	stats := rand.New(rand.NewPCG(147, 192))
+	who := w.encounterCharacter(e)
+	hits, mixed, maxLevel, longest, misses := 0, 0, 0, 0, 0
+	for range draws {
+		group := battle.PickEnemies(w.game.Battle, area, rng, who)
+		if len(group) == 0 {
+			t.Error("empty native encounter at the yellow tiger destination")
+			return
+		}
+		targets := 0
+		for i, spec := range group {
+			if spec.Temp.TempNo != 192 || spec.Level != 1 {
+				maxLevel = max(maxLevel, spec.Level)
+				continue
+			}
+			foe := battle.NewEnemy(spec, battle.EnemySlot(i), w.game.Battle.Skills, stats)
+			if foe.Name != "贝鲁伊卡" || foe.Seed == nil || !foe.Seed.Capture || !w.canCapture(e, foe) {
+				t.Error("Lv.1 贝鲁伊卡 failed the native capture prerequisites")
+				return
+			}
+			targets++
+		}
+		if targets == 0 {
+			misses++
+			longest = max(longest, misses)
+			continue
+		}
+		misses = 0
+		hits++
+		if targets < len(group) {
+			mixed++
+		}
+	}
+	t.Logf("native groups=%d target=%d mixed=%d misses=%d longest miss streak=%d max non-target level=%d",
+		draws, hits, mixed, draws-hits, longest, maxLevel)
+	if hits == 0 || hits == draws {
+		t.Error("expected both searchable Lv.1 targets and ordinary encounters")
+	}
 }
