@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -225,6 +226,42 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 		}
 		var started bool
 		if model != nil {
+			if _, dual := model.(dualFlightModel); dual {
+				// Preserve a second, independently priced checkpoint, but leave
+				// lastScript pointing at the only run that can still be resumed.
+				other := *program
+				other.ID = "ledger-share-alt"
+				other.Code = slices.Clone(program.Code)
+				other.Code[2] = []string{"useitem", "feather:4000"}
+				otherItem := activities.ContractItem{Name: "feather:4000", Count: 1}
+				contract2 := *program.Contract
+				contract2.Requires.Items = []activities.ContractItem{otherItem}
+				other.Contract = &contract2
+				w.aiActors.scripts[other.ID] = &other
+				br := *block
+				br.Key, br.Bid.Script, br.NeedItem = "script:"+other.ID, other.ID, otherItem
+				run2 := *interrupted
+				run2.entryID, run2.script = other.ID, &other
+				cp := *br.checkpoint
+				cp.run = &run2
+				br.checkpoint = &cp
+				br.Filler = nil
+				entry2 := *entry
+				entry2.ID, entry2.Key, entry2.Bid = l.NextID, br.Key, &br.Bid
+				l.NextID++
+				l.Entries = append(l.Entries, entry2)
+				l.Blocked = append(l.Blocked, br)
+
+				otherQ := w.ledgerSupplyQuote(e, l.block(br.Key), true)
+				if otherQ.fact.Option != "" || otherQ.attempt != nil || otherQ.fact.Failure != "stale_checkpoint" {
+					t.Fatalf("stale checkpoint offered %s %d", otherQ.fact.Failure, otherQ.fact.Gold)
+				}
+
+				_, offers := w.residentLedgerPlanFacts(e, l, ranking, state)
+				if len(offers) != 1 || offers[option].fact.Option != option {
+					t.Fatal("stale flight displaced the current quote")
+				}
+			}
 			started = dispatchSharedFlight(t, w, e, l, model, option)
 		} else {
 			started = option != "" && w.applyResidentLedgerPlan(e, l, q)
@@ -652,4 +689,35 @@ func TestResidentLedgerFlightRejectsStaleReceipt(t *testing.T) {
 			t.Error("cursor alone counted as arrival")
 		}
 	})
+}
+
+// Exercise the same payment, arrival, step and forum receipt assertions
+// as the single-checkpoint case with a competing stale ticket (#2187).
+type dualFlightModel struct{ ledgerPlannerTestModel }
+
+func TestResidentSharedFlightDualCheckpoint(t *testing.T) {
+	const current = "action/supply/script:ledger-share-test"
+	const stale = "action/supply/script:ledger-share-alt"
+	m := dualFlightModel{ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/supply/script:ledger-share-test"}`}}
+	checkSharedFlightModelChoice(t, m)
+	select {
+	case obs := <-m.input:
+		if obs.LedgerPlanFacts == nil || len(obs.LedgerPlanFacts.Supply) != 2 || !slices.Contains(obs.Options, current) || slices.Contains(obs.Options, stale) {
+			t.Fatal("unexpected model choices", obs.Options)
+		}
+		valid, diagnosed := false, false
+		for _, f := range obs.LedgerPlanFacts.Supply {
+			if f.Work == "script:ledger-share-alt" {
+				diagnosed = f.Option == "" && f.Resume == nil && f.Failure == "stale_checkpoint"
+			}
+			if f.Option == current {
+				valid = f.Resume != nil && f.Resume.Step == 3 && f.Gold == 7500 && f.TravelQuote != nil && f.TravelQuote.Destination == 5000
+			}
+		}
+		if !valid || !diagnosed {
+			t.Fatalf("current=%v stale diagnostic=%v", valid, diagnosed)
+		}
+	default:
+		t.Fatal("no model observation")
+	}
 }
