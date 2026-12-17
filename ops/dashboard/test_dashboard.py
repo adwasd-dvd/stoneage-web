@@ -677,6 +677,14 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn(warning, facts)
             self.assertNotIn("实测花费", facts)
         post["experience"]["minCost"] = 7000
+        for high in (10_001, 10**20):
+            post["experience"]["maxCost"] = high
+            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
+            self.assertNotIn(warning, facts)
+            self.assertNotIn("实测花费", facts)
+        post["experience"]["maxCost"] = 10_000
+        self.assertIn(warning, dashboard.bbs_view(post, now)["facts"])
+        post["experience"]["maxCost"] = 7500
         varied = dashboard.bbs_view(post, now)
         self.assertIn("实测花费 7,000–7,500 石币", varied["facts"])
         self.assertIn(warning, varied["facts"])

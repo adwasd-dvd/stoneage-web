@@ -1072,7 +1072,8 @@ def bbs_experience_post(post, now):
         f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
         f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
     ]
-    if type(low) is int and type(high) is int and 0 <= low <= high:
+    # Version 1 records a single purchase within residentSupplyExperienceBudget.
+    if type(low) is int and type(high) is int and 0 <= low <= high <= 10_000:
         facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
         if low < high:
             facts.append("历史成交价不一，购买前请核对柜台报价")
