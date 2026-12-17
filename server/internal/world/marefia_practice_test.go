@@ -1,6 +1,7 @@
 package world
 
 import (
+	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -9,7 +10,8 @@ import (
 
 func TestResidentMarefiaFirstPractice(t *testing.T) {
 	for _, fixed := range []bool{false, true} {
-		w, _, g := setup(t)
+		w, db, g := setup(t)
+		var veteran int
 		loadSealLibrary(t, w, true)
 		w.Do(func() {
 			now, clock := w.now(), w.now
@@ -24,13 +26,16 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			}
 			p.suspended = false
 			if fixed {
-				p.key = "ai-player:v1:1:reef"
+				if !strings.HasSuffix(p.key, ":reef") {
+					t.Error("unexpected profile")
+					return
+				}
 				w.EnableFixedResidentLevelingCampaign()
 			}
 			e := w.placeAIActor(p, 2000, 49, 48)
 			e.char.Level = 80
 			if fixed {
-				e.char.Level = 70
+				e.char.Trans, e.char.Level = 1, 70
 			}
 			e.char.Points = 0
 			e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 90, 65, 60, 40
@@ -45,6 +50,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
 			pet.HP = w.petMaxHP(pet)
 			pet.VariableAI = 10000
+			veteran = pet.TempNo
 			e.pets.Pets[2], e.pets.Battle = pet, 2
 			w.publishPets(e)
 			e.setEventDone(4)
@@ -75,13 +81,13 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 						m = q
 					}
 				}
-				if m != nil && m.Level != last {
+				if m != nil && (m.Level != last || m.Level == 10) {
 					last = m.Level
 					if last == 1 && (!w.residentFirstMarefia(e, m) || w.residentPetPracticeTarget(e, m) != 10) {
 						t.Error("wrong first leg")
 						return
 					}
-					if last == 10 {
+					if last == 10 && e.pets.Battle == 2 && e.fight == nil {
 						floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)
 						if !training || battles == 0 || m.LimitLevel != 10 || floor != 1000 || next != 15 || !strings.Contains(w.residentMarefiaPlan(e), "1000") || w.residentFirstMarefia(e, m) || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
 							t.Error("bad handoff", battles, w.residentMarefiaPlan(e))
@@ -89,16 +95,30 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 						}
 						t.Log("campaign", fixed, "encounters", battles, "steps", i)
 						w.removeAIActor(p)
-						e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
-						if !w.hasItem(e, 19624) || e.pets.Pets[2] == nil || e.pets.Pets[2].TempNo != pet.TempNo || !strings.Contains(w.residentMarefiaPlan(e), "1000") {
-							t.Error("lost progress at resident reload")
-						}
 						return
 					}
 				}
 			}
-			t.Error("resident stalled", fixed, last, battles, e.floor, p.goal)
+			t.Error("resident stalled", fixed, last, battles, e.floor, p.goal, e.pets.Battle)
 		})
+		if t.Failed() {
+			return
+		}
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush failed")
+		}
+		next := New(g, db, slog.Default(), 1)
+		defer close(next.saves)
+		defer next.Flush(8 * time.Second)
+		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		profile := next.aiActors.profiles[aiCompanionProfiles]
+		e := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+		if !next.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[2] == nil || e.pets.Pets[2].TempNo != veteran || !strings.Contains(next.residentMarefiaPlan(e), "1000") {
+			t.Error("lost progress at resident reload", fixed, e.pets.Battle, next.residentMarefiaPlan(e))
+		}
+
 	}
 }
 
