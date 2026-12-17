@@ -661,16 +661,55 @@ class DashboardTest(unittest.TestCase):
             forum = dashboard.resident_forum(path, now)
         guide, = next(board["posts"] for board in forum["boards"] if board["id"] == "experience")
         self.assertEqual(guide["author"], "匿名居民")
-        self.assertEqual(guide["experienceStatus"], "单次实绩，待独立复验")
+        self.assertEqual(guide["experienceStatus"], "一次消耗记录，待复验")
+        self.assertEqual(guide["summary"], "道具已消耗 1 条，使用后数量未减少 0 条")
+        self.assertEqual(forum["totals"], {"posts": 1, "adopted": 0, "good": 0, "poor": 0, "fail": 0})
+        self.assertEqual(forum["supplyRecords"], {"consumed": 1, "unchanged": 0})
         self.assertIn("实测花费 7,500–7,500 石币", guide["facts"])
         self.assertNotIn("private-", json.dumps(guide))
         post["succeeded"], post["experience"]["reliable"] = 2, True
-        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "两名以上居民独立验证")
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "至少两名居民独立确认道具消耗")
+        post["failed"] = 1
+        mixed = dashboard.bbs_view(post, now)
+        self.assertEqual(mixed["experienceStatus"], "有不同结果，请核对条件")
+        self.assertEqual(mixed["adopted"], 0)
+        self.assertNotIn("失败", str(mixed))
         post["failed"] = 2
-        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "多次复验失败")
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "多条记录显示数量未减少，暂不采信")
+        post["failed"] = 0
+        post["experience"]["reliable"] = False
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "待独立复验")
         self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
         post["experience"]["key"]["version"] = 0
         self.assertTrue(dashboard.bbs_view(post, now)["stale"])
+
+    def test_forum_api_separates_training_from_supply_records_before_pagination(self):
+        now = int(time.time())
+        training = {"board": "train", "id": 1, "training": {"floorName": "渔村外"},
+                    "created": now, "succeeded": 1, "adopted": 1}
+        guide = {"board": "experience", "id": 2, "created": now, "succeeded": 2, "failed": 1,
+                 "authorName": "private-author", "experience": {"reliable": True,
+                 "key": {"version": 1, "revision": "a" * 64, "program": "supply"}}}
+        older = dict(guide, id=3, created=now - dashboard.BBS_FRESH, failed=2)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".local").mkdir()
+            with closing(sqlite3.connect(root / ".local" / "saserver-ai.db")) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (f"bbs:post:1:{row['board']}:{row['id']}", json.dumps(row))
+                    for row in (training, guide, older)])
+            with patch.object(dashboard, "REPO", root), patch.object(dashboard, "BBS_PAGE", 1):
+                headers, body = self.request("/api/bbs")
+        self.assertIn(b"200 OK", headers)
+        self.assertNotIn(b"private-author", body)
+        data = json.loads(body)
+        self.assertEqual(data["totals"], {"posts": 3, "adopted": 1, "good": 1, "poor": 0, "fail": 0})
+        self.assertEqual(data["supplyRecords"], {"consumed": 4, "unchanged": 3})
+        board = next(b for b in data["boards"] if b["id"] == "experience")
+        self.assertEqual((board["count"], len(board["posts"])), (2, 1))
+        self.assertEqual(board["posts"][0]["supplyRecords"], {"consumed": 2, "unchanged": 1})
+        self.assertEqual(dashboard.bbs_view(older, now)["experienceStatus"], "攻略已过期或版本不可用")
 
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000

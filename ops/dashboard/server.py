@@ -891,7 +891,7 @@ def resident_financial_interactions(path, residents):
 # bbs:post:<line>:<board>:<slot>; this page turns them into plain Chinese.
 BBS_BOARDS = (
     ("train", "练级情报", "居民实测过的练级点：在哪里、适合几级、每分钟多少经验，以及别的居民照着去试的结果"),
-    ("experience", "任务攻略", "居民补给后在原任务中验证过的步骤。采用前请核对脚本版本、地点、身上道具、背包与商店报价。"),
+    ("experience", "任务攻略", "居民在原步骤使用补给道具后的背包变化。数量未减少时，任务结果仍待核对。请先确认版本、地点和当前报价。"),
     ("trade", "交易", "居民摆摊时发帖：在哪里、卖什么、标价多少"),
     ("team", "组队", "居民组成练级队时发帖：在哪里、几个人、等级范围"),
     ("help", "求助", "居民请人帮忙时发帖：挑战首领找援手，或缺回复药请求补给"),
@@ -1046,19 +1046,25 @@ def bbs_experience_post(post, now):
     key = exp["key"]
     revision = key.get("revision")
     revision = revision[:12] if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision) else "未知"
-    good, fail = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
+    # A witness reports the inventory delta at useitem. This includes
+    # the first report and does not identify who followed a forum tip.
+    consumed, unchanged = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
     created = bbs_int(post.get("created"))
     stale = now - created >= BBS_FRESH or created > now or key.get("version") != 1 or revision == "未知"
     if stale:
         status = "攻略已过期或版本不可用"
-    elif fail >= 2:
-        status = "多次复验失败"
-    elif exp.get("reliable") is True and good >= 2:
-        status = "两名以上居民独立验证"
-    elif good == 1 and fail == 0:
-        status = "单次实绩，待独立复验"
+    elif unchanged >= 2:
+        status = "多条记录显示数量未减少，暂不采信"
+    elif unchanged and consumed:
+        status = "有不同结果，请核对条件"
+    elif unchanged or not consumed:
+        status = "尚未确认消耗"
+    elif exp.get("reliable") is True and consumed >= 2:
+        status = "至少两名居民独立确认道具消耗"
+    elif consumed == 1:
+        status = "一次消耗记录，待复验"
     else:
-        status = "需要重新核对"
+        status = "待独立复验"
     minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
@@ -1069,9 +1075,10 @@ def bbs_experience_post(post, now):
             f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
             f"实测花费 {bbs_number(exp.get('minCost'))}–{bbs_number(exp.get('maxCost'))} 石币",
         ],
-        "stale": stale, "event": False, "experienceStatus": status, "adopted": max(0, good + fail - 1),
-        "results": {"good": good, "poor": 0, "fail": fail},
-        "summary": f"原步骤推进 {good} 次，复验失败 {fail} 次", "adoptions": [],
+        "stale": stale, "event": False, "experienceStatus": status, "adopted": 0,
+        "results": {"good": 0, "poor": 0, "fail": 0},
+        "supplyRecords": {"consumed": consumed, "unchanged": unchanged},
+        "summary": f"道具已消耗 {consumed} 条，使用后数量未减少 {unchanged} 条", "adoptions": [],
     }
 
 
@@ -1126,15 +1133,21 @@ def resident_forum(path, now=None):
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
+    supply = {"consumed": 0, "unchanged": 0}
     for board, name, note in BBS_BOARDS:
         views = sorted(posts[board], key=lambda view: (view["created"], view["id"]), reverse=True)
         totals["posts"] += len(views)
         for view in views:
+            if board == "experience":
+                for key in supply:
+                    supply[key] += view["supplyRecords"][key]
+            if board != "train":
+                continue
             totals["adopted"] += view["adopted"]
             for key in ("good", "poor", "fail"):
                 totals[key] += view["results"][key]
         boards.append({"id": board, "name": name, "note": note, "count": len(views), "posts": views[:BBS_PAGE]})
-    return {"updated": now, "available": available, "boards": boards, "totals": totals}
+    return {"updated": now, "available": available, "boards": boards, "totals": totals, "supplyRecords": supply}
 
 
 # Behavior-point spend funnel (#608). Only these fixed keys are summed across
