@@ -28,7 +28,7 @@ const residentSharedAssistCooldown = 20 * time.Minute
 // care marks a clinic or charm run, which the resident paces on its own step
 // and settles by the care rules instead of the script-trial ones.
 type residentSharedAssist struct {
-	samugir samugirTalk
+	samugir sceneryTalk
 	// Attribution only. The native reservation has already been released.
 	trainingApproach  int // first cursor after leaving Forde; zero outside this approach
 	fordeLoadout      *residentTrainingLoadout
@@ -224,12 +224,12 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return true
 	case assistTaskCompleted:
 		why := "已完成"
-		if run.id == mmSamugir {
+		if run.id == mmSamugir || run.id == mmKatanFromCamp {
 			var program *activities.Script
 			if run.task.training != nil {
 				program = run.task.training.destination.program
 			}
-			detail, raised, retry := w.trySamugirTalk(e, program, &run.samugir)
+			detail, raised, retry := w.trySceneryTalk(e, program, &run.samugir)
 			if retry {
 				return true
 			}
@@ -280,6 +280,9 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
+			if run.id == mmKatanFromCamp {
+				return true
+			}
 		}
 		if run.transferObjective != "" {
 			if p := w.aiActors.scripts[run.id]; p != nil && w.transportArrived(e, p) {
@@ -619,7 +622,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		}
 	}
 	run.lastResult = run.task.result()
-	if run.id == mmSamugir && run.lastResult.State == assistTaskCompleted {
+	if (run.id == mmSamugir || run.id == mmKatanFromCamp) && run.lastResult.State == assistTaskCompleted {
 		run.lastResult.State = assistTaskFailed
 	}
 	if run.transferObjective != "" && before.Reason == assistReasonBattleLost {

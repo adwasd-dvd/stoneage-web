@@ -389,7 +389,7 @@ func TestResidentMarefiaSamugirRetry(t *testing.T) {
 							crowd = append(crowd, w.putGround(e.floor, e.x+m[0], e.y+m[1], "gold", "", 0, &ground{gold: 1}))
 						}
 					}
-					var talk *samugirTalk
+					var talk *sceneryTalk
 					if mode == "direct" {
 						talk = &r.script.samugir
 						w.stepResidentScript(e)

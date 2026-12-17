@@ -118,7 +118,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
-	samugir         samugirTalk
+	samugir         sceneryTalk
 	cavePets        *petBlessing // live pair only, never a saved exchange authorization
 	flight          *ledgerFlightReceipt
 	occupiedPaused  bool
@@ -475,8 +475,8 @@ func (w *World) stepResidentScript(e *entity) bool {
 			if w.beginArrival(e, run) {
 				return true
 			}
-			if run.entryID == mmSamugir && run.script.ID == run.entryID {
-				detail, raised, retry := w.trySamugirTalk(e, run.script, &run.samugir)
+			if (run.entryID == mmSamugir || run.entryID == mmKatanFromCamp) && run.script.ID == run.entryID {
+				detail, raised, retry := w.trySceneryTalk(e, run.script, &run.samugir)
 				if retry {
 					return true
 				}
@@ -751,7 +751,7 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	useful := false
 	if complete {
 		kind = "脚本结束"
-		raised := run.entryID == mmSamugir && run.samugir.pet != nil && run.samugir.pet.LimitLevel == 15
+		raised := run.samugir.pet != nil && run.samugir.pet.LimitLevel == sceneryLevel(run.entryID)+5
 		if level := sceneryLevel(run.entryID); !raised && level != 0 && run.script.ID == run.entryID {
 			var detail string
 			detail, raised = w.residentSceneryArrival(e, run.script, level)

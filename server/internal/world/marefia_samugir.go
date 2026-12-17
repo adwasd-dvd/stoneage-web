@@ -34,23 +34,27 @@ func (w *World) withSamugirScenery(programs []*activities.Script) []*activities.
 // Wounded characters can roll a health hint instead of EVENTRUN29.
 // Give the next world tick a chance to retry, also for a blocked drop.
 // Never treat a completed walk as proof that the cap changed.
-type samugirTalk struct {
+type sceneryTalk struct {
 	pet   *Pet
 	tries int
 }
 
-func (w *World) trySamugirTalk(e *entity, program *activities.Script, talk *samugirTalk) (detail string, raised, retry bool) {
-	d := w.importedAssistRoutes[mmSamugir]
-	if program == nil || d.program != program || e.floor != 1000 || e.x != d.anchor.x || e.y != d.anchor.y {
+func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *sceneryTalk) (detail string, raised, retry bool) {
+	if program == nil || program.ID != mmSamugir && program.ID != mmKatanFromCamp {
+		return "未登记的景点", false, false
+	}
+	d := w.importedAssistRoutes[program.ID]
+	level := sceneryLevel(program.ID)
+	if d.program != program || e.floor != d.floor || e.x != d.anchor.x || e.y != d.anchor.y {
 		return "未在指定景点，未解除 MM 上限", false, false
 	}
-	pet, _ := w.residentSceneryPet(e, 10, 1000)
+	pet, _ := w.residentSceneryPet(e, level, d.floor)
 	if pet == nil || talk.pet != nil && talk.pet != pet {
 		return "请核对本人 MM 和附近空位，未解除上限", false, false
 	}
 	talk.pet = pet
 	talk.tries++
-	detail, raised = w.residentSceneryArrival(e, program, 10)
+	detail, raised = w.residentSceneryArrival(e, program, level)
 	if raised {
 		return detail, true, false
 	}
