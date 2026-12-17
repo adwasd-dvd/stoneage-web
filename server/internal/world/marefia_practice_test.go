@@ -604,6 +604,39 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if q := e.pets.Pets[mmSlot]; e.floor != home.Floor || e.x != home.X || e.y != home.Y || q == nil || q.Level != 25 || q.LimitLevel != 25 || q.TempNo != transPetRebel || q.Owner != e.char.ID || e.pets.Battle != 2 || !last.hasItem(e, 19624) || !strings.Contains(last.residentMarefiaPlan(e), "5542") {
 		t.Fatal("lost resident 25/25")
 	}
+	if _, err := last.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	last.EnableAIResidentExpeditions()
+	for _, o := range last.aiActors.profiles {
+		o.suspended = o != done
+	}
+	if last.addItem(e.inv, last.newItem(last.game.Items[13065])) < 0 {
+		t.Fatal("no space for carried flight feather")
+	}
+	last.healPets(e)
+	e.char.HP, e.char.MP = last.maxHPMP(e)
+	last.Rules.EncounterRate = 0
+	now = last.now()
+	last.now = func() time.Time { return now }
+	gold := e.char.Gold
+	mm = e.pets.Pets[mmSlot]
+	t.Log("airport departure", e.floor, e.x, e.y, gold, last.residentDiscretionaryGold(e), last.freeBagSlots(e), done.resident.intent.Goal)
+	for i := 0; i < 1500 && mm.LimitLevel == 25; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		last.tickBuses()
+		last.tickPlayerAssistTasks()
+		last.stepAIActors(now, true, false, false)
+		if i == 0 || i == 10 || i == 60 {
+			_, leg := last.residentAirportLeg(e)
+			t.Log("airport leg", i, e.floor, e.x, e.y, leg, done.goal, done.resident.intent.Reason)
+		}
+	}
+	if mm.LimitLevel != 30 || e.floor != 5542 || gold-e.char.Gold != 1000 || last.hasItem(e, 13065) || !last.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[mmSlot] != mm {
+		t.Fatal("airport handoff", e.floor, e.x, e.y, mm.LimitLevel, gold-e.char.Gold, done.goal, done.resident.intent.Reason)
+	}
+
 }
 
 // Stage the training spot, veteran and travel, never MM levels or XP.

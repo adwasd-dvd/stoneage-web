@@ -107,6 +107,7 @@ type aiResident struct {
 	nativeRouteCaptureStop                       bool
 	nativeRouteStep, nativeRouteFailures         int
 	nativeRouteRetry                             time.Time
+	airportWaitUntil                             time.Time
 	nativeRouteFees                              map[string]time.Time
 	fordeShortcutLoadout                         *residentTrainingLoadout
 	intent                                       residentIntent
@@ -1354,6 +1355,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 	case "pet":
 		if bid.trainee != nil {
+			if bid.airportLeg != "" {
+				return bid.Script == "" && w.takeResidentAirportLeg(e, bid)
+			}
 			if e.floor == 1400 {
 				return bid.Script == "" && w.flyToPractice(e, bid)
 			}
