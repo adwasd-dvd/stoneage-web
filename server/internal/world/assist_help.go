@@ -102,6 +102,7 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 type ScriptHelpStats struct {
 	WithFeatherProof         uint64           `json:"with_feather_proof,omitempty"`
 	AdvancedWithFeatherProof uint64           `json:"advanced_with_feather_proof,omitempty"`
+	ForumFareWarning         scriptHelpUsage  `json:"forum_fare_warning,omitzero"`
 	Guide                    scriptGuideUsage `json:"guide,omitzero"`
 	Requested                uint64           `json:"requested"`
 	Valid                    uint64           `json:"valid"`
@@ -112,22 +113,29 @@ type ScriptHelpStats struct {
 	Handback                 uint64           `json:"handback"`
 }
 
-// Exchange counts are a subset of guide counts. These describe the
+// These overlapping counts describe the
 // context supplied with the request, never attribution to a particular hint.
+type scriptHelpUsage struct {
+	Keep      uint64 `json:"keep,omitempty"`
+	Check     uint64 `json:"check,omitempty"`
+	Retry     uint64 `json:"retry,omitempty"`
+	Fill      uint64 `json:"fill,omitempty"`
+	Executed  uint64 `json:"executed,omitempty"`
+	Requested uint64 `json:"requested"`
+	Advanced  uint64 `json:"advanced"`
+}
+
 type scriptGuideUsage struct {
-	Keep              uint64 `json:"keep,omitempty"`
-	Check             uint64 `json:"check,omitempty"`
-	Retry             uint64 `json:"retry,omitempty"`
-	Fill              uint64 `json:"fill,omitempty"`
-	Executed          uint64 `json:"executed,omitempty"`
-	Requested         uint64 `json:"requested"`
-	Advanced          uint64 `json:"advanced"`
+	scriptHelpUsage
 	ExchangeRequested uint64 `json:"exchange_requested"`
 	ExchangeAdvanced  uint64 `json:"exchange_advanced"`
 }
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.Requested++
+	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.WithFeatherProof++
 	}
@@ -146,10 +154,15 @@ func (q *assistHelpRequest) recordChoice(choice string) {
 	if choice == "fill" || choice == "retry" {
 		q.stats.Selected++
 	}
-	if q.plan.QuestKnowledge == nil {
-		return
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.recordChoice(choice)
 	}
-	g := &q.stats.Guide
+	if q.plan.QuestKnowledge != nil {
+		q.stats.Guide.recordChoice(choice)
+	}
+}
+
+func (g *scriptHelpUsage) recordChoice(choice string) {
 	switch choice {
 	case "keep":
 		g.Keep++
@@ -164,6 +177,9 @@ func (q *assistHelpRequest) recordChoice(choice string) {
 
 func (q *assistHelpRequest) recordExecution() {
 	q.stats.Executed++
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.Executed++
+	}
 	if q.plan.QuestKnowledge != nil {
 		q.stats.Guide.Executed++
 	}
@@ -171,6 +187,9 @@ func (q *assistHelpRequest) recordExecution() {
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
+	if q.plan.ForumFareWarning != "" {
+		q.stats.ForumFareWarning.Advanced++
+	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.AdvancedWithFeatherProof++
 	}

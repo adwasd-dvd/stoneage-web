@@ -100,6 +100,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	if mixedHistory {
 		if scenario == "forde" {
 			step.Target.To = 5000
+			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
 		}
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
@@ -297,6 +298,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Player.WithFeatherProof++
 		want.Player.Valid++
 		want.Player.Selected++
+		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
 		w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 		w.Do(func() {
 			e := w.players[id]
@@ -325,6 +327,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			t.Fatal("the original script should resume after exactly one purchase")
 		}
 		want.Player.Executed = 1
+		if newFare || scenario == "forde" {
+			want.Player.ForumFareWarning.Executed = 1
+		}
 		if got := w.aiActors.scriptHelp.Player; got != want.Player {
 			t.Fatalf("purchase should resume without crediting progress: %+v", got)
 		}
@@ -365,6 +370,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			}
 		}
 		want.Player.Advanced = 1
+		if newFare || scenario == "forde" {
+			want.Player.ForumFareWarning.Advanced = 1
+		}
 		want.Player.AdvancedWithFeatherProof = min(1, want.Player.WithFeatherProof)
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
@@ -1155,11 +1163,11 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 			} else {
 				w.settleAssistHelp(e, task, q, "check", false)
 			}
-			want := scriptGuideUsage{Requested: 1, Check: 1}
+			want := scriptHelpUsage{Requested: 1, Check: 1}
 			if choice == "fill" {
-				want = scriptGuideUsage{Requested: 1, Fill: 1}
+				want = scriptHelpUsage{Requested: 1, Fill: 1}
 			}
-			if q.stats.Guide != want {
+			if q.stats.Guide.scriptHelpUsage != want {
 				t.Errorf("%s before confirmation: %+v", choice, q.stats.Guide)
 			}
 			s, ok := find[*proto.AssistHelpStatus](cl.take())
@@ -1415,4 +1423,41 @@ func TestScriptHelpPlayerForumIndependentUse(t *testing.T) {
 			t.Fatal("withdrawn report authorized payment")
 		}
 	})
+}
+
+func TestScriptHelpForumFareStagesJSON(t *testing.T) {
+	var stats ScriptHelpStats
+	q := assistHelpRequest{stats: &stats}
+	q.plan.ForumFareWarning = "warning"
+	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.recordRequest()
+		q.recordChoice(choice)
+	}
+	q.recordExecution()
+	q.recordAdvance()
+	stats.Guide.Requested = 2
+	stats.Guide.ExchangeRequested = 1
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Warning map[string]uint64 `json:"forum_fare_warning"`
+		Guide   map[string]uint64 `json:"guide"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
+		t.Fatalf("guide changed: %s", raw)
+	}
+	f := got.Warning
+	if f["requested"] != 4 || len(f) != 7 {
+		t.Fatalf("unexpected warning counters: %s", raw)
+	}
+	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
+		if f[key] != 1 {
+			t.Fatalf("wrong %s: %s", key, raw)
+		}
+	}
 }

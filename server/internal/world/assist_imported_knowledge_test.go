@@ -120,7 +120,7 @@ func TestImportedQuestGuideModelInput(t *testing.T) {
 	})
 	facts := nextScriptHelpFacts(t, m)
 	w.Do(func() {
-		if w.aiActors.scriptHelp.Resident.Guide != (scriptGuideUsage{Requested: 1}) || w.aiActors.scriptHelp.Player.Guide != (scriptGuideUsage{}) {
+		if w.aiActors.scriptHelp.Resident.Guide != (scriptGuideUsage{scriptHelpUsage: scriptHelpUsage{Requested: 1}}) || w.aiActors.scriptHelp.Player.Guide != (scriptGuideUsage{}) {
 			t.Errorf("unexpected guide accounting %+v", w.aiActors.scriptHelp)
 		}
 	})
@@ -140,7 +140,7 @@ func TestQuestGuideProgressAccounting(t *testing.T) {
 		s.advance()
 		s.advance()
 	}
-	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{Requested: 2, Advanced: 2, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
+	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{scriptHelpUsage: scriptHelpUsage{Requested: 2, Advanced: 2}, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
 		t.Fatalf("unexpected totals %+v", stats)
 	}
 }

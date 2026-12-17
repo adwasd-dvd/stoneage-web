@@ -197,6 +197,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					if mode == "fare-expired" || mode == "proof-revised" || mode == "mixed-revised" {
 						want = ScriptHelpStats{Requested: 1, WithFeatherProof: 1, Handback: 1}
 					}
+					if withFare {
+						want.ForumFareWarning.Requested = 1
+					}
 					if mode == "expired" {
 						want = ScriptHelpStats{Requested: 1, Timeout: 1, Handback: 1}
 					}
@@ -244,6 +247,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
+				if withFare {
+					want.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
+				}
 				if withProof {
 					want.WithFeatherProof = 1
 				}
@@ -261,6 +267,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want.Advanced++
+				if withFare {
+					want.ForumFareWarning.Advanced++
+				}
 				if withProof {
 					want.AdvancedWithFeatherProof = 1
 				}
