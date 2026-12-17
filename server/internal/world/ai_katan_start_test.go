@@ -155,5 +155,31 @@ func testKatanFishStart(t *testing.T, pair bool) {
 				t.Errorf("missing marked fish %d after reload", temp)
 			}
 		}
+		if pair {
+			first, second := next.petAt(e, 0), next.petAt(e, 1)
+			if first == nil || second == nil || first.TempNo != 224 || second.TempNo != 223 || e.pets.Battle != 0 {
+				t.Fatal("expected first catch active and second catch in reserve")
+			}
+			// Move to Abu and supply medicine as in the single-catch cases.
+			// Keep the actual roster, health, loyalty and earned experience.
+			level, xp := second.Level, second.Exp
+			checkKatanPractice(t, next, e, first, lib, next.now())
+			if next.petAt(e, 1) != second || second.Level != level || second.Exp != xp || !second.KatanCatch || second.Owner != e.char.ID {
+				t.Fatal("reserve fish changed during first practice")
+			}
+			t.Logf("reserve level=%d hp=%d/%d loyalty=%d", level, second.HP, next.petMaxHP(second), next.petLoyalty(e, second))
+			if next.katanRelaySlot(e) != 1 {
+				t.Fatal("missing second trainee")
+			}
+			if slot, _ := next.katanRelay(e); slot != -1 {
+				t.Fatal("injured reserve was ready for practice")
+			}
+			// Controlled care isolates selection from the trip to a clinic.
+			second.HP = next.petMaxHP(second)
+			second.addVariableAI((100 - next.petLoyalty(e, second)) * 100)
+			if !next.stepKatanReturn(e) || e.pets.Battle != 1 || p.goal != residentAbuPetPracticeGoal {
+				t.Fatalf("relay after care: slot=%d goal=%q", e.pets.Battle, p.goal)
+			}
+		}
 	})
 }
