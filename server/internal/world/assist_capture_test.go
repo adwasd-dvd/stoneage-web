@@ -689,6 +689,7 @@ func TestResidentTigerHunt(t *testing.T) {
 			t.Errorf("unexpected tiger destination: %+v %q", spot, target)
 			return
 		}
+		seedWildCatchStarters(w, w.aiActors.profiles[aiCompanionProfiles])
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, spot.x, spot.y)
 		if e == nil {
 			t.Error("missing resident")
@@ -837,6 +838,7 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 			if route.ID != "jaruga-namida-training" {
 				continue
 			}
+			seedWildCatchStarters(w, w.aiActors.profiles[aiCompanionProfiles])
 			e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, spot.x, spot.y)
 			if e == nil {
 				t.Error("missing resident")
