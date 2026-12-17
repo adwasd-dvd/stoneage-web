@@ -303,6 +303,9 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 		return false
 	}
 	if r := e.aiActor.resident; r != nil && r.recruitmentLeader != nil {
+		if best.price > 0 && r.recruitmentAidBudget >= best.price {
+			w.noteRecruitmentAid(r.recruitmentLeader, e, aidStocked)
+		}
 		r.recruitmentAidBudget = max(0, r.recruitmentAidBudget-best.price)
 	}
 	w.face(e, seller)

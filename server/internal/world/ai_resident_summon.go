@@ -121,6 +121,7 @@ func (w *World) bindSummonResponder(leader *entity, req *residentRecruitment, pe
 }
 
 func (w *World) dropSummonResponder(leader *entity, req *residentRecruitment, peer *entity, detail string) {
+	w.closeRecruitmentAid(req, peer)
 	delete(req.coming, peer)
 	peer.aiActor.resident.recruitmentLeader = nil
 	req.refused[peer.aiActor] = true

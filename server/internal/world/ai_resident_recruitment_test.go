@@ -1,6 +1,8 @@
 package world
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -276,17 +278,21 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 }
 
 func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
+	t.Run("cancel", func(t *testing.T) {
+		w, db, _ := setup(t)
+		verifyResidentRecruitmentAid(t, w, db, true)
+	})
 	t.Run("original", func(t *testing.T) {
 		w, db, _ := setup(t)
-		verifyResidentRecruitmentAid(t, w, db)
+		verifyResidentRecruitmentAid(t, w, db, false)
 	})
 	t.Run("fishing_area_pack", func(t *testing.T) {
 		w, db, _ := trainingCampaignTestWorld(t)
-		verifyResidentRecruitmentAid(t, w, db)
+		verifyResidentRecruitmentAid(t, w, db, false)
 	})
 }
 
-func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
+func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel bool) {
 	t.Helper()
 	shop := findNPC(t, w, "ItemShop", "ss_2005_15_7")
 	door := w.fishingResidentCircuit().enterClinic[0]
@@ -295,8 +301,13 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 	client := &fakeClient{}
 	w.Enter(char, client)
 	var peerID int
+	var post *ResidentBBSPost
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
 			return
 		}
@@ -319,6 +330,28 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 			return
 		}
 		w.stepResidentRecruitment(peer)
+		req := w.residentRecruitments[leader]
+		post = req.aidPosts[peer].post
+		if post == nil || post.Event == nil || post.Event.Aid != "" {
+			t.Error("no pending aid post")
+			peerID = 0
+			return
+		}
+		before := peer.char.Trans
+		peer.char.Trans++
+		w.noteRecruitmentAid(leader, peer, aidFunded)
+		peer.char.Trans = before
+		delete(req.coming, peer)
+		w.noteRecruitmentAid(leader, peer, aidFunded)
+		req.coming[peer] = w.now().Add(summonArrivalWait)
+		clock := w.now
+		w.now = func() time.Time { return peer.aiActor.resident.recruitmentFundsUntil }
+		w.noteRecruitmentAid(leader, peer, aidFunded)
+		w.now = clock
+		w.noteRecruitmentAid(leader, peer, aidJoined)
+		if post.Event.Aid != "" {
+			t.Error("stale or out-of-order receipt accepted")
+		}
 	})
 	if peerID == 0 {
 		t.Fatal("recruitment aid fixture did not start")
@@ -334,6 +367,22 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 		t.Fatal("the team panel must receive the aid prompt even with private messages disabled")
 	}
 	id := int(char.ID)
+	if cancel {
+		w.Do(func() {
+			leader, peer := w.players[id], w.players[peerID]
+			req := w.residentRecruitments[leader]
+			// The same leader and resident cannot update an old post from a new call.
+			w.residentRecruitments[leader] = &residentRecruitment{coming: req.coming, until: req.until}
+			w.noteRecruitmentAid(leader, peer, aidFunded)
+			w.residentRecruitments[leader] = req
+			w.finishResidentRecruitment(leader, "cancelled", "")
+			w.noteRecruitmentAid(leader, peer, aidFunded)
+			if post.Event.Aid != "" || !post.Event.AidClosed || len(req.aidPosts) != 0 || post.Scored || post.Failed != 0 || leader.char.Gold != 1000 {
+				t.Error("cancellation should close the listing without an outcome")
+			}
+		})
+		return
+	}
 	open := proto.AssistPartyRecruit{Action: "aid", ResidentID: peerID}
 	w.AssistPartyRecruit(id, open)
 	w.Trade(id, "gold", 0, residentRecruitmentAidMax+1)
@@ -350,6 +399,9 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 	w.Trade(id, "lock", 0, 0)
 	w.Do(func() {
 		leader, peer := w.players[id], w.players[peerID]
+		if post.Event.Aid != "" {
+			t.Error("lock alone marked funded")
+		}
 		if leader.trade == nil || peer.char.Gold != 0 || leader.char.Gold != 1000 {
 			t.Error("locking the correct aid should not deduct any funds")
 		}
@@ -358,6 +410,9 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 	w.AssistPartyRecruit(id, open)
 	w.Do(func() {
 		leader, peer := w.players[id], w.players[peerID]
+		if post.Event.Aid != aidFunded || post.Event.AidClosed {
+			t.Error("settlement must record funding only")
+		}
 		if leader.trade != nil || leader.char.Gold != 1000-gift || peer.char.Gold != gift ||
 			peer.aiActor.resident.recruitmentAidBudget != gift {
 			t.Errorf("expected one completed gift, player=%d resident=%d", leader.char.Gold, peer.char.Gold)
@@ -378,16 +433,27 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 			return
 		}
 		clock := w.now
-		now := clock()
+		// The donation window has elapsed. The same summon is still active.
+		now := clock().Add(31 * time.Second)
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
 		w.Rules.EncounterRate = 0
+		stocked := false
 		visitedClinic := false
 		for i := 0; i < 130 && peer.party == nil; i++ {
 			now = now.Add(time.Second)
 			peer.stepTokens = StepBurst
 			w.stepResidentRecruitment(peer)
 			visitedClinic = visitedClinic || peer.floor == fishingClinic
+			if post.Event.Aid == aidStocked {
+				if w.recoveryItemSlot(peer) < 0 || peer.party != nil {
+					t.Error("wrong medicine receipt")
+				}
+				stocked = true
+			}
+		}
+		if !stocked || post.Event.Aid != aidJoined || !post.Event.AidClosed || post.Scored || len(w.aiActors.bbs.posts) != 1 {
+			t.Errorf("missing forum receipts stocked=%t event=%+v", stocked, post.Event)
 		}
 		if !visitedClinic || peer.floor != fishingVillage || peer.party == nil || peer.party != leader.party ||
 			peer.char.Gold != gift-offer.price || w.recoveryItemSlot(peer) < 0 ||
@@ -396,4 +462,12 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store) {
 				visitedClinic, peer.floor, peer.char.Gold, w.recoveryItemSlot(peer) >= 0, peer.party != nil)
 		}
 	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("aid post flush")
+	}
+	raw, err := db.GetKV(t.Context(), residentBBSKey(post.Line, post.Board, post.Seq))
+	var savedPost ResidentBBSPost
+	if err != nil || json.Unmarshal([]byte(raw), &savedPost) != nil || savedPost.Event == nil || savedPost.Event.Aid != aidJoined || strings.Contains(raw, char.Name) {
+		t.Fatal("missing or nonprivate receipt")
+	}
 }

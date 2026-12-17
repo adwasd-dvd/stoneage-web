@@ -30,6 +30,8 @@ const (
 
 // ResidentBBSEvent is the payload of a help, team or trade post.
 type ResidentBBSEvent struct {
+	Aid       string            `json:"aid,omitempty"`
+	AidClosed bool              `json:"aidClosed,omitempty"`
 	Kind      string            `json:"kind"`
 	Floor     int               `json:"floor"`
 	FloorName string            `json:"floorName"`
