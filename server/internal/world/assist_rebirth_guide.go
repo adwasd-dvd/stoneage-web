@@ -170,7 +170,7 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 			answer = petRebirthNext + petRebirthCost
 		}
 		if acquiringMM {
-			answer += marefiaAfterPet
+			answer += marefiaBox + marefiaAfterPet
 		}
 		return []residentGuideExcerpt{{Title: "宠物转生", Text: answer}}
 	case acquiringMM && has("怎么", "如何", "哪里", "去哪", "怎样", "哪儿"):
@@ -243,6 +243,7 @@ func (w *World) showPetRebirthGuide(player, actor *entity, color int, answer str
 	w.sysMsg(player, actor.name+"告诉你："+petRebirthNext, color)
 	w.sysMsg(player, actor.name+"告诉你："+petRebirthCost, color)
 	if strings.HasSuffix(answer, marefiaAfterPet) {
+		w.sysMsg(player, actor.name+"告诉你："+marefiaBox, color)
 		w.sysMsg(player, actor.name+"告诉你："+marefiaAfterPet, color)
 	}
 }
