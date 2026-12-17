@@ -204,3 +204,31 @@ func TestResidentPersonalMaterialSidePaths(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentPersonalMaterialRiteRunning(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.aiActors.workLedger = residentLedgerOn
+		w.placeOnFloor(e, adultRiteHall, 13, 7, 0)
+		r := e.aiActor.resident
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots-14; i++ {
+			e.inv[i] = &Item{ID: 2418, QuestReward: true}
+		}
+		for i := range 2 {
+			e.inv[data.EquipSlots+i] = w.newItem(g.Items[1572])
+		}
+		p := &activities.Script{ID: "rite", Code: [][]string{{"activity", "adult-rite"}}}
+		r.script = w.newResidentScriptRun(e, p, time.Minute)
+		r.workLedger = &residentWorkLedger{Blocked: []residentWorkBlock{{NeedItem: activities.ContractItem{ID: 1572}, NeedCount: 2}}}
+		w.makeAdultRiteBagSpace(e, activities.Step{})
+		if w.freeBagSlots(e) != 14 {
+			t.Fatal("blocked demand lost")
+		}
+		r.workLedger.Blocked = nil
+		if !w.makeAdultRiteBagSpace(e, activities.Step{}) || w.freeBagSlots(e) != adultRiteBagSlots || w.countItem(e, 1572) != 1 {
+			t.Fatal("active rite did not free the fifteenth slot")
+		}
+	})
+}

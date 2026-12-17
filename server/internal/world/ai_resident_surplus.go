@@ -20,7 +20,7 @@ func residentExchangeDrop(id int) bool {
 func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
 	r := e.aiActor.resident
 	if e.party != nil || e.assistOffer != nil || e.assistTask != nil || residentHasFreight(e) ||
-		r.nativeRouteID != "" || r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.prepTrip != nil ||
+		r.nativeRouteID != "" || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.prepTrip != nil ||
 		r.stockTrip != nil || r.captureStorage != nil || r.pendingSupply != nil || r.afterSupply != nil {
 		return true
 	}
@@ -53,6 +53,11 @@ func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
 			}
 		}
 		return false
+	}
+	// The rite itself needs empty slots. Only its single native frame at
+	// the hall may release a spare, and never an input or pending reserve.
+	if run := r.script; run != nil && (run.activityID != "adult-rite" || e.floor != adultRiteHall || run.script == nil || len(run.stack) != 0 || mentions(run.script)) {
+		return true
 	}
 	uses := func(b residentBid) bool {
 		// Native crafting may not have a catalog script. A material run
