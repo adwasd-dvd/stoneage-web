@@ -4,23 +4,36 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 // South Island collections 35 and 38 disagree on dropping the charm.
 // Keep it through the actual flight, pet exchange and reply on one character.
 func TestHaroGoaya(t *testing.T) {
-	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar"} {
+	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba"} {
 		t.Run(kind, func(t *testing.T) {
-			ai := kind == "resident" || kind == "resident-cedar"
-			cedar := kind == "player-cedar" || kind == "resident-cedar"
+			ai := strings.HasPrefix(kind, "resident")
+			fooba := strings.HasSuffix(kind, "-fooba")
+			cedar := fooba || strings.HasSuffix(kind, "-cedar")
 			if ai && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 				t.Skip("set STONEAGE_SCRIPT_TEST_DATA")
 			}
-			w, db, g := setup(t)
+			var w *World
+			var db store.Store
+			if fooba {
+				w, db = setupQuestChains(t)
+			} else {
+				w, db, _ = setup(t)
+			}
+			g := w.game
+			spare := 2 * boolInt(fooba)
+			var chainActor *entity
+			var prize int // The actual random Jan award, carried through delivery and reload.
 			c := newChar(t, db, "south", 3100, 81, 70)
 			id := int(c.ID)
 			cl := &fakeClient{}
@@ -51,8 +64,15 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				check(w, e, 68000)
-				if e.floor != 3000 || w.countItem(e, 2481) != 1 || w.hasItem(e, 2478) || w.hasItem(e, 2468) || !w.hasItem(e, 2484) {
+				if w.countItem(e, 2481) != 1 || w.hasItem(e, 2478) || w.hasItem(e, 2468) || !w.hasItem(e, 2484) {
 					t.Error("wrong cedar settlement")
+				}
+				if fooba && prize != 0 {
+					if e.floor != 3305 || w.countItem(e, prize) != 1 || w.hasItem(e, 13071) || w.hasItem(e, 2449) || w.hasItem(e, 2446) || countItem(e, 2447) != 1 || countItem(e, 1264) != 1 {
+						t.Errorf("father settlement %d %v", e.floor, residentScriptItemCounts(e))
+					}
+				} else if e.floor != 3000 || w.countItem(e, 13071) != spare {
+					t.Error("wrong cedar handoff")
 				}
 			}
 			w.Do(func() {
@@ -78,6 +98,9 @@ func TestHaroGoaya(t *testing.T) {
 				tickets := []int{13069, 13064, 13066}
 				if cedar {
 					tickets = append(tickets, 13071, 13063)
+					for range spare {
+						tickets = append(tickets, 13071)
+					}
 				}
 				for _, ticket := range tickets {
 					w.addItem(e.inv, w.newItem(g.Items[ticket]))
@@ -252,7 +275,7 @@ func TestHaroGoaya(t *testing.T) {
 				first := token
 				exChar(w, id, func(e *entity) {
 					permitClock = advancePermit(t, w, e, permitClock)
-					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || task.ticketPrompt == first || e.floor != 3300 || w.hasItem(e, 13071) || !w.hasItem(e, 13063) {
+					if task := e.assistTask; task == nil || task.state != "paused" || task.ticketPrompt == "" || task.ticketPrompt == first || e.floor != 3300 || w.countItem(e, 13071) != spare || !w.hasItem(e, 13063) {
 						t.Error("second ticket not reserved")
 						return
 					}
@@ -279,7 +302,7 @@ func TestHaroGoaya(t *testing.T) {
 				} else {
 					permitClock = advancePermit(t, w, e, permitClock)
 				}
-				if e.floor != 3000 || !e.eventDone(18) || !e.eventDone(19) || w.countItem(e, 2478) != 1 || w.hasItem(e, 13071) || w.hasItem(e, 13063) || !w.hasItem(e, 2484) {
+				if e.floor != 3000 || !e.eventDone(18) || !e.eventDone(19) || w.countItem(e, 2478) != 1 || w.countItem(e, 13071) != spare || w.hasItem(e, 13063) || !w.hasItem(e, 2484) {
 					t.Errorf("permit at %d %v", e.floor, residentScriptItemCounts(e))
 					return
 				}
@@ -293,12 +316,36 @@ func TestHaroGoaya(t *testing.T) {
 				}
 				runGemTest(t, w, e, 0)
 				settled(w, e)
+				if fooba {
+					chainActor = e
+					for n := 2490; n <= 2494; n++ {
+						if w.hasItem(e, n) {
+							prize = n
+						}
+					}
+					return
+				}
 				if ai {
 					w.saveAIActor(e)
 				}
 			})
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("route failed")
+			}
+			if fooba {
+				if prize == 0 || chainActor == nil {
+					t.Fatal("missing Jan prize")
+				}
+				continueSouthFooba(t, w, chainActor, id, permitClock.Add(time.Hour))
+				if t.Failed() || w.Panics() != 0 {
+					t.Fatal("fooba route failed")
+				}
+				w.Do(func() {
+					settled(w, chainActor)
+					if ai {
+						w.saveAIActor(chainActor)
+					}
+				})
 			}
 			if !ai {
 				<-w.Leave(id, cl)
@@ -348,4 +395,44 @@ func advancePermit(t *testing.T, w *World, e *entity, now time.Time) time.Time {
 	}
 	t.Error("permit timeout")
 	return now
+}
+
+// Keep the real battle pet, earlier rewards, flight inventory and location.
+// Only advance the decision clock and select a reproducible encounter stream.
+func continueSouthFooba(t *testing.T, w *World, e *entity, id int, now time.Time) {
+	t.Helper()
+	var task *playerAssistTask
+	var clock func() time.Time
+	w.Do(func() {
+		clock = w.now
+		w.now = func() time.Time { return now }
+		w.rnd = rand.New(rand.NewPCG(1744, 1))
+		if isResident(e) {
+			// Follow the resident tick after the hunt. The last battle can
+			// leave a different pet active from the one chosen for travel.
+			w.maintainAIActorMount(e)
+			w.improveResidentBattlePet(e)
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if bid.Quest != foobaPlan || !w.runResidentScoredAction(e, bid) {
+				t.Errorf("expected fooba got %s/%s %s", bid.Goal, bid.Quest, bid.Reason)
+			}
+			return
+		}
+		plan, _ := playerAssistPlan(playerQuestPrefix + foobaPlan)
+		var out assistTaskResult
+		task, out = w.startAssistTask(e, proto.AssistTaskControl{ID: playerQuestPrefix + foobaPlan, ConfirmItems: plan.Reward.SpendItems})
+		if task == nil {
+			t.Error(out)
+		}
+	})
+	defer w.Do(func() { w.now = clock })
+	if t.Failed() {
+		return
+	}
+	runFoobaTrip(t, w, e, id, 3000, task, &now)
+	if t.Failed() {
+		return
+	}
+	w.Do(func() { now = now.Add(4 * time.Minute); runFoobaFather(t, w, e, &now) })
 }
