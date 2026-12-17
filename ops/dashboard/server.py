@@ -1005,20 +1005,25 @@ def bbs_event_post(post, event, now):
         low, high = bbs_int(event.get("levelMin")), bbs_int(event.get("levelMax"))
         facts.append(f"队员 Lv{low}" if low == high else f"队员 Lv{low}–{high}")
     if kind == "supplies" and post.get("board") == "help":
-        stage = event.get("aid")
-        expired = bbs_int(event.get("until")) <= now or event.get("aidClosed") is True
+        stage = event.get("aid", "")
+        closed = event.get("aidClosed", False)
+        until = event.get("until")
+        # Only a valid ResidentBBSEvent deadline can invite a new transfer.
+        valid_until = type(until) is int and 0 < until < 1 << 63
         if stage == "joined":
             status, text = "已带药入队", "收到队长支援后，买到回复药并回到队伍。"
         elif stage == "stocked":
             status, text = "已买到回复药", "已收到支援并买到药，还没有带药入队的记录。"
         elif stage == "funded":
             status, text = "已收到支援", "队长的支援已到账，还没有购药记录。"
-        elif expired:
+        elif closed is True or (valid_until and until <= now):
             status, text = "求助已结束", "没有确认支援结果。"
+        elif not valid_until or closed is not False or stage != "":
+            status, text = "求助状态未知", "求助记录不完整，无法确认是否仍需支援。"
         else:
             status, text = "等待支援", "招募队长可以从辅助的队伍页确认支援。"
         return {"title": f"{place} · 回复药补给求助", "facts": facts,
-                "stale": expired or status != "等待支援", "event": True,
+                "stale": status != "等待支援", "event": True,
                 "aidStatus": status, "summary": text}
     items = event.get("items")
     for item in (items if isinstance(items, list) else [])[:5]:
