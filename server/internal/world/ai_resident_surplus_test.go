@@ -4,6 +4,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"testing"
+	"time"
 )
 
 func TestResidentExchangeSurplus(t *testing.T) {
@@ -49,6 +50,104 @@ func TestResidentExchangeSurplus(t *testing.T) {
 			if w.dropResidentTownJunk(e) {
 				t.Fatal("repeated discard")
 			}
+		}
+	})
+}
+
+func TestResidentPersonalMaterial(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, now, _ := waitCapResident(t, w, false)
+		w.aiActors.workLedger = residentLedgerOn
+		w.Rules.DropRate = 1
+		r := e.aiActor.resident
+		// Use a real group and positive drop weight, then inject only the
+		// outcome of the loot roll to keep this deterministic.
+		e.floor, e.x, e.y = 300, 425, 78
+		area := g.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil {
+			t.Fatal("no area")
+		}
+		walkable := false
+	search:
+		for x := area.X1; x <= area.X2; x++ {
+			for y := area.Y1; y <= area.Y2; y++ {
+				if g.Battle.AreaAt(e.floor, x, y) != area || !w.residentWalkable(e, x, y) {
+					continue
+				}
+				e.x, e.y = x, y
+				if _, _, ok := w.dropTile(e, false, "item", "gold"); ok {
+					walkable = true
+					break search
+				}
+			}
+		}
+		if !walkable {
+			t.Fatal("no accessible drop tile")
+		}
+		e.inv = &inventory{}
+		const id = 2006
+		found := false
+		for i, gid := range area.Groups {
+			group := g.Battle.Groups[gid]
+			if group == nil || area.GroupProbs[i] <= 0 {
+				continue
+			}
+			for j, eid := range group.Enemies {
+				enemy := g.Battle.Enemies[eid]
+				if enemy == nil || group.Probs[j] <= 0 {
+					continue
+				}
+				for k, item := range enemy.Items {
+					if item == id && enemy.ItemProbs[k] > 0 {
+						found = true
+					}
+				}
+			}
+		}
+		if !found {
+			t.Fatal("no natural drop at fixture")
+		}
+		p := &activities.Script{ID: "future", RequiredItems: []int{id}}
+		w.aiActors.scripts = map[string]*activities.Script{p.ID: p}
+		w.giveDrops(e, []int{id, id}, area)
+		if w.canReplaceMaterial(e, id) {
+			t.Fatal("one encounter counted twice")
+		}
+		*now = now.Add(time.Minute)
+		w.giveDrops(e, []int{id}, area)
+
+		if !w.canReplaceMaterial(e, id) {
+			t.Fatalf("no source after two encounters: %+v", r.materialFinds)
+		}
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = &Item{ID: 11899, QuestReward: true}
+		}
+		e.inv[data.EquipSlots] = w.newItem(g.Items[id])
+		bid := residentBid{Goal: "script", Script: p.ID}
+		r.workLedger = &residentWorkLedger{Entries: []residentWorkEntry{{Tier: residentTierShort, Status: residentWorkActive, Bid: &bid}}}
+		if w.dropResidentFieldJunk(e) {
+			t.Fatal("lost active ingredient")
+		}
+		r.workLedger.Entries[0].Status = residentWorkDone
+		for _, mat := range []int{11899, 1568} {
+			e.inv[data.EquipSlots+1] = w.newItem(g.Items[mat])
+			e.inv[data.EquipSlots+2] = w.newItem(g.Items[mat])
+			if w.spareGatheringMaterial(e, data.EquipSlots+1) || !w.spareGatheringMaterial(e, data.EquipSlots+2) {
+				t.Fatalf("remote reserve %d", mat)
+			}
+			e.inv[data.EquipSlots+2] = &Item{ID: 11899, QuestReward: true}
+		}
+		e.inv[data.EquipSlots+1] = w.newItem(g.Items[11899])
+		if !w.dropResidentFieldJunk(e) || w.countItem(e, id) != 0 || w.freeBagSlots(e) != 1 || e.inv[data.EquipSlots+1] == nil {
+			t.Fatalf("failed to free exactly one slot: free=%d candidates=%v source=%v", w.freeBagSlots(e), w.residentFieldJunk(e, false), w.canReplaceMaterial(e, id))
+		}
+		if w.addItem(e.inv, w.newItem(g.Items[id])) < 0 {
+			t.Fatal("cannot resume pickup")
+		}
+		*now = now.Add(31 * time.Minute)
+		if w.dropResidentFieldJunk(e) {
+			t.Fatal("stale source")
 		}
 	})
 }

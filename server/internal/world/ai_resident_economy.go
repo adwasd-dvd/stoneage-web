@@ -79,6 +79,9 @@ func (w *World) residentOverflowSlot(e *entity, onlyVanishing bool) int {
 		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop {
 			continue
 		}
+		if personalMaterial(item.ID) && w.residentLedgerMode() == residentLedgerOn && w.residentMaterialNeeded(e, def) {
+			continue
+		}
 		if reserve := residentSupplyReserve(def); reserve > 0 {
 			if seen[def.ID] >= reserve && item.count() == 1 {
 				return slot

@@ -138,6 +138,7 @@ type aiResident struct {
 	gateSaleStopped                              bool
 	stockTrip                                    *residentStockTrip
 	stockRetry                                   time.Time
+	materialFinds                                map[int]residentMaterialFind
 	returning                                    bool
 	defeats                                      int
 	criticalSince                                time.Time

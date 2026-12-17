@@ -4,6 +4,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"strings"
+	"time"
 )
 
 // honor1.arg and the Lilly exchange take one of each. The item catalog
@@ -16,10 +17,10 @@ func residentExchangeDrop(id int) bool {
 	return false
 }
 
-func (w *World) exchangeDropNeeded(e *entity, d *data.ItemDef) bool {
+func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
 	r := e.aiActor.resident
 	if e.party != nil || e.assistOffer != nil || e.assistTask != nil || residentHasFreight(e) ||
-		r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.prepTrip != nil ||
+		r.nativeRouteID != "" || r.script != nil || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.prepTrip != nil ||
 		r.stockTrip != nil || r.captureStorage != nil || r.pendingSupply != nil || r.afterSupply != nil {
 		return true
 	}
@@ -54,7 +55,11 @@ func (w *World) exchangeDropNeeded(e *entity, d *data.ItemDef) bool {
 		return false
 	}
 	uses := func(b residentBid) bool {
-		return mentions(w.aiActors.scripts[b.Script]) || mentions(w.aiActors.activityScripts[b.Quest])
+		// Native crafting may not have a catalog script. A material run
+		// also names its target outside the script operands.
+		t := arrivalTargets[b.Script]
+		return b.Goal == "craft" || b.Recipe != 0 || t.item == d.ID || t.secondItem == d.ID ||
+			mentions(w.aiActors.scripts[b.Script]) || mentions(w.aiActors.activityScripts[b.Quest])
 	}
 	if uses(residentSelectedBid(r.intent)) {
 		return true
@@ -79,9 +84,88 @@ func (w *World) exchangeDropNeeded(e *entity, d *data.ItemDef) bool {
 			}
 		}
 		for _, f := range l.Entries {
+			if residentWorkClosed(f.Status) || f.Tier == residentTierLong && f.Status != residentWorkActive {
+				continue
+			}
 			if f.Bid != nil && uses(*f.Bid) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// Evidence belongs to one resident and one session. Two independent
+// successful loot settlements in the same area, never just a catalog hit.
+type residentMaterialFind struct {
+	floor, area    int
+	last, previous time.Time
+}
+
+func personalMaterial(id int) bool {
+	return residentExchangeDrop(id) || id == 1568 || id == 1572 || id == 11899
+}
+
+func (w *World) noteResidentMaterial(e *entity, a *data.EncountArea, id int) {
+	if e.aiActor.resident == nil || w.game.Battle == nil ||
+		w.residentLedgerMode() != residentLedgerOn || e.party != nil || a.Floor != e.floor || a.ProbMax <= 0 ||
+		w.game.Battle.AreaAt(e.floor, e.x, e.y) != a {
+		return
+	}
+	r := e.aiActor.resident
+	if r.materialFinds == nil {
+		r.materialFinds = make(map[int]residentMaterialFind)
+	}
+	old := r.materialFinds[id]
+	now := w.now()
+	if old.last.Equal(now) {
+		return
+	}
+	f := residentMaterialFind{floor: a.Floor, area: a.Index, last: now}
+	if old.floor == a.Floor && old.area == a.Index {
+		f.previous = old.last
+	}
+	r.materialFinds[id] = f
+}
+
+func (w *World) canReplaceMaterial(e *entity, id int) bool {
+	r := e.aiActor.resident
+	f, ok := r.materialFinds[id]
+	if !ok || f.previous.IsZero() || w.now().Sub(f.previous) > 30*time.Minute ||
+		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 || e.hasAngelEncounterProtection() || w.residentDownBlocked(e, f.area) {
+		return false
+	}
+	// After returning home, a drop across the sea is no longer local.
+	// A resident may still sell redundant stock but keeps the last one.
+	if w.game.Battle == nil || e.floor != f.floor {
+		return false
+	}
+	a := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+	return a != nil && a.Index == f.area && a.ProbMax > 0
+}
+
+// Repeated, replaceable gathering supplies can be sold even if some
+// unrelated script uses them. Valuable flowers are never discarded.
+func (w *World) spareGatheringMaterial(e *entity, slot int) bool {
+	it := e.inv[slot]
+	if it == nil || !personalMaterial(it.ID) || residentExchangeDrop(it.ID) || it.count() != 1 ||
+		*it != (Item{ID: it.ID, Pile: it.Pile}) || w.residentLedgerMode() != residentLedgerOn ||
+		w.freeBagSlots(e) >= residentFieldJunkFree {
+		return false
+	}
+	d := w.itemDef(it)
+	if d == nil || d.UseFunc != "" || d.DropAtLogout || !plainPoolItem(it, d) || w.residentMaterialNeeded(e, d) {
+		return false
+	}
+	if w.canReplaceMaterial(e, it.ID) {
+		return true
+	}
+	// Never treat a reward or custom instance as a substitute. Keep the
+	// first plain slot, including any full stack, when far from the source.
+	for i := data.EquipSlots; i < slot; i++ {
+		other := e.inv[i]
+		if other != nil && other.ID == it.ID && *other == (Item{ID: it.ID, Pile: other.Pile}) {
+			return true
 		}
 	}
 	return false
@@ -98,7 +182,7 @@ func (w *World) surplusExchangeSlots(e *entity) []int {
 		return nil
 	}
 	seen := map[int]bool{}
-	var slots []int
+	var slots, last []int
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		it := e.inv[i]
 		if it == nil || !residentExchangeDrop(it.ID) || it.count() != 1 || *it != (Item{ID: it.ID, Pile: it.Pile}) {
@@ -107,7 +191,10 @@ func (w *World) surplusExchangeSlots(e *entity) []int {
 		if allowed, ok := seen[it.ID]; !ok {
 			d := w.itemDef(it)
 			seen[it.ID] = d != nil && d.VanishDrop && !d.DropAtLogout && d.Cost == 0 && d.UseFunc == "" && !poolable(d) && data.EquipSlot(d.Type) < 0 &&
-				!w.exchangeDropNeeded(e, d) && w.residentHomeJunkPrice(e, d) == 0
+				!w.residentMaterialNeeded(e, d) && w.residentHomeJunkPrice(e, d) == 0
+			if seen[it.ID] && w.canReplaceMaterial(e, it.ID) {
+				last = append(last, i)
+			}
 			continue
 		} else if !allowed {
 			continue
@@ -117,5 +204,5 @@ func (w *World) surplusExchangeSlots(e *entity) []int {
 			break
 		}
 	}
-	return slots
+	return append(slots, last[:min(len(last), need-len(slots))]...)
 }
