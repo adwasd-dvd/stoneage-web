@@ -14,13 +14,15 @@ type residentStockTrip struct {
 	until     time.Time
 	leaving   bool
 	cancelled bool
+	purchases []residentScriptRemedy
 }
 
 type residentStockPlan struct {
-	clerk    *entity
-	deposit  []int
-	withdraw []int // indices after each previous withdrawal
-	fee      int
+	clerk     *entity
+	deposit   []int
+	withdraw  []int // indices after each previous withdrawal
+	fee       int
+	purchases []residentScriptRemedy
 }
 
 var stockEntrance = aiWaypoint{x: 73, y: 103, exitFloor: 2009}
@@ -135,11 +137,12 @@ func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStoc
 	probe.inv = &bag
 	var plan residentStockPlan
 	var take []*Item
+	buySlots := 0
 	for _, want := range req.Items {
 		missing := max(1, want.Count) - w.contractItemCount(e, want)
 		for i := 0; missing > 0 && i < len(pool); {
 			it := pool[i]
-			if it == nil || !contractItemMatches(w.itemDef(it), want) {
+			if it == nil || !contractItemMatches(w.itemDef(it), want) || (want.ID == 0 && !scriptItemMatches(w.itemDef(it), w.itemName(it), want.Name)) {
 				i++
 				continue
 			}
@@ -148,8 +151,12 @@ func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStoc
 			missing -= it.count()
 			pool = append(pool[:i], pool[i+1:]...)
 		}
+		if missing > data.ItemSlots {
+			return no, false
+		}
+		buySlots += max(0, missing)
 	}
-	need := max(2, req.FreeBag) + len(take)
+	need := max(2, req.FreeBag) + len(take) + buySlots
 	if len(take) == 0 && w.freeBagSlots(e) >= need {
 		return no, false
 	}
@@ -184,7 +191,10 @@ func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStoc
 	out.inv = &bag
 	out.char.Gold -= plan.fee
 	if p != nil {
-		if len(w.scriptShortfalls(out, p)) != 0 || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+		out.char.Pool = poolString(pool)
+		var ok bool
+		plan.purchases, ok = w.stockCheckout(out, p)
+		if !ok {
 			return no, false
 		}
 	} else {
@@ -214,10 +224,11 @@ func (w *World) startResidentStock(e *entity, p *activities.Script) bool {
 	if e.floor != fishingVillage || r.stockTrip != nil {
 		return false
 	}
-	if _, ok := w.planResidentStock(e, p); !ok {
+	plan, ok := w.planResidentStock(e, p)
+	if !ok {
 		return false
 	}
-	r.stockTrip = &residentStockTrip{program: p, until: w.now().Add(3 * time.Minute)}
+	r.stockTrip = &residentStockTrip{program: p, purchases: plan.purchases, until: w.now().Add(3 * time.Minute)}
 	return w.stepResidentStock(e)
 }
 
@@ -250,12 +261,27 @@ func (w *World) stepResidentStock(e *entity) bool {
 			r.gateForageUntil = t.until
 			return w.resumeGateForage(e)
 		}
+		if len(t.purchases) > 0 {
+			lines, ok := w.stockCheckout(e, t.program)
+			if !ok || !coveredStockOrder(t.purchases, lines) || !w.residentScriptReady(e, t.program) {
+				r.stockRetry = w.now().Add(5 * time.Minute)
+				return true
+			}
+			if len(lines) > 0 {
+				if w.prepareResidentSupply(e, t.program, lines, true) {
+					w.bookVillageScriptReturn(e, t.program, lines)
+				} else {
+					r.stockRetry = w.now().Add(5 * time.Minute)
+				}
+				return true
+			}
+		}
 		r.afterSupply = &residentActivityReturn{entity: e, program: t.program, origin: fishingVillage, until: t.until}
 		w.resumeSuppliedActivity(e)
 		return true
 	}
 	plan, ok := w.planResidentStock(e, t.program)
-	if !ok {
+	if !ok || !coveredStockOrder(t.purchases, plan.purchases) {
 		return w.cancelResidentStock(e)
 	}
 	e.aiActor.goal = fmt.Sprintf("整理背包 · 寄放%d格，取回%d格，费用%d石币", len(plan.deposit), len(plan.withdraw), plan.fee)
@@ -292,4 +318,60 @@ func (w *World) cancelResidentStock(e *entity) bool {
 	r.stockTrip.cancelled = true
 	r.stockTrip.until = w.now().Add(45 * time.Second)
 	return w.stepResidentStock(e)
+}
+
+// Recompute the actual deficit after retrieval. Authorize only ordinary
+// village purchases that leave room and cash for the original departure.
+func (w *World) stockCheckout(e *entity, p *activities.Script) ([]residentScriptRemedy, bool) {
+	if w.aiActors.scripts[p.ID] != p || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+		return nil, false
+	}
+	gaps := w.scriptShortfalls(e, p)
+	if len(gaps) == 0 {
+		return nil, true
+	}
+	if !e.aiActor.resident.canStartSupply(w.now()) {
+		return nil, false
+	}
+	src := w.residentRemedySource(e)
+	var choices [][]residentScriptRemedy
+	for _, g := range gaps {
+		if g.Kind != shortfallItem || w.poolItemCount(e, g.Item) > 0 {
+			return nil, false
+		}
+		var local []residentScriptRemedy
+		for _, line := range w.itemOptions(e, g, src) {
+			if line.kind == remedyBuy && line.count == g.Need-g.Have && line.gold > 0 {
+				local = append(local, line)
+			}
+		}
+		if len(local) == 0 {
+			return nil, false
+		}
+		choices = append(choices, local)
+	}
+	order := pricePrepOrder(choices, src.budget)
+	req := departureRequirements(e, p)
+	if len(order.lines) != len(gaps) || order.gold > src.budget || e.char.Gold-order.gold < req.Gold || w.freeBagSlots(e)-order.slots < max(2, req.FreeBag) {
+		return nil, false
+	}
+	return order.lines, true
+}
+
+// Receiving another item en route can shrink an order, never expand it.
+func coveredStockOrder(quoted, actual []residentScriptRemedy) bool {
+	used := make([]bool, len(quoted))
+	for _, a := range actual {
+		found := false
+		for j, q := range quoted {
+			if !used[j] && a.npc == q.npc && a.good.def == q.good.def && a.shortfall.Item == q.shortfall.Item && a.count <= q.count && a.good.price <= q.good.price {
+				used[j], found = true, true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
