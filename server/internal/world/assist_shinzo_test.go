@@ -269,6 +269,16 @@ func TestShinzoJourney(t *testing.T) {
 	if !plan("confirm-hub", quote.ID).Started {
 		t.Fatal("no return")
 	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask == nil {
+			t.Error("missing hub task")
+			return
+		}
+		if k := w.assistHelpPlan(e, e.assistTask).QuestKnowledge; k == nil || k.Phase != "grandma" {
+			t.Errorf("hub knowledge %+v", k)
+		}
+	})
 	gold -= quote.GoldBudget
 	w.Do(func() {
 		e := w.players[id]
@@ -384,6 +394,10 @@ func TestShinzoGuide(t *testing.T) {
 		check("gate")
 		e.inv = &inventory{}
 		w.addItem(e.inv, w.newItem(w.game.Items[19623]))
+		check("amulet")
+		w.addItem(e.inv, w.newItem(w.game.Items[19621]))
+		check("gate")
+		w.placeOnFloor(e, 30602, 47, 24, 0)
 		check("jade")
 		if h := w.questKnowledgeFor(e, importedQuestGuide(shinzoHelp)); h == nil || h.Phase != "helper" {
 			t.Error(h)
@@ -391,6 +405,9 @@ func TestShinzoGuide(t *testing.T) {
 		e.inv = &inventory{}
 		e.setEventNow(70)
 		before := check("confirm")
+		w.placeOnFloor(e, 5000, 45, 41, 0)
+		check("amulet")
+		w.placeOnFloor(e, 2000, 64, 58, 0)
 		e.setEventDone(69)
 		ready := check("grandma")
 		if before.matches(ready) {
@@ -418,6 +435,11 @@ func TestShinzoGuide(t *testing.T) {
 }
 
 func TestShinzoPlayerHelp(t *testing.T) {
+	for _, choice := range []string{"keep", "check"} {
+		t.Run(choice, func(t *testing.T) { testShinzoPlayerHelp(t, choice) })
+	}
+}
+func testShinzoPlayerHelp(t *testing.T, choice string) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -463,8 +485,14 @@ func TestShinzoPlayerHelp(t *testing.T) {
 	}
 	raw, _ := json.Marshal(facts)
 	t.Logf("synthetic facts %s", raw)
-	m.reply <- `{"goal":"check"}`
+	m.reply <- `{"goal":"` + choice + `"}`
 	waitActorCondition(t, w, func() bool { return task.help.request == nil })
+	w.Do(func() {
+		e := w.players[id]
+		if task.state != "paused" || e.assistTask != task || !w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+			t.Error("unexpected advancement")
+		}
+	})
 	for _, ev := range cl.take() {
 		if status, ok := ev.(*proto.AssistHelpStatus); ok && strings.Contains(status.Detail, "金珠换黑玉") && status.PreviewID == "" {
 			return

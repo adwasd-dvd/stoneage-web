@@ -47,6 +47,15 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		k.Phase, k.Next = "unconfirmed", "请核对委托进度与金珠、黑玉，暂勿交付。"
 	case !e.eventNow(69):
 		k.Phase, k.Next = "accept", "到渔村（50,48）找愿藏的祖父接委托，出发前备好返程渔村羽毛"
+	case e.floor < 30601 || e.floor > 30607 || e.floor == 30606:
+		if w.hasItem(e, 19621) {
+			k.Phase, k.Next = "gate", "每人单独找卡卡金宝（29,9），确认进洞会交出一枚护身符"
+		} else {
+			k.Phase, k.Next, k.NeedFree = "amulet", "从福村前往库伊家找库伊老爷爷（15,10）领护身符", 1
+		}
+		if jade || bead || e.eventNow(70) {
+			k.Next += "，重新进洞后接续委托"
+		}
 	case e.eventNow(70):
 		k.Phase, k.Next = "confirm", "已交黑玉，再和新藏（47,23）对话一次完成委托后再出洞"
 	case jade:
@@ -57,12 +66,19 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 		k.Phase, k.Next = "battle", "持金珠者带队挑战里昂蛙王（7,9），战胜后再与蛙王对话换黑玉"
 	case e.floor == 30607:
 		k.Phase, k.Next = "unconfirmed", "战后没有金珠或黑玉，先核对是否帮打。本人做任务需回新藏处领金珠。"
-	case e.floor >= 30601 && e.floor <= 30605:
-		k.Phase, k.Next, k.NeedFree = "bead", "在洞内找新藏（47,23）领金珠", 1
-	case w.hasItem(e, 19621):
-		k.Phase, k.Next = "gate", "每人单独找卡卡金宝（29,9），确认进洞会交出一枚护身符"
 	default:
-		k.Phase, k.Next, k.NeedFree = "amulet", "从福村前往库伊家找库伊老爷爷（15,10）领护身符", 1
+		k.Phase, k.Next, k.NeedFree = "bead", "在洞内找新藏（47,23）领金珠", 1
 	}
 	return k
+}
+
+// A hub trip has its own command and retains the eventual quest separately.
+func (t *playerAssistTask) shinzoGuide() string {
+	if t.training != nil && t.training.hub != nil && t.training.hub.target == shinzoGrandma {
+		return shinzoGrandma
+	}
+	if shinzoGuideID(t.start.ID) {
+		return t.start.ID
+	}
+	return ""
 }
