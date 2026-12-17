@@ -965,3 +965,73 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 		t.Fatal("world panic during route search")
 	}
 }
+
+// Start off the ordinary Namida path, at the tiger anchor. Exercise the
+// opportunity and handback separately from reaching this area naturally.
+func TestResidentTigerRouteStop(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		p, e := readyCaptureResident(t, w, true)
+		spot, target, ok := w.playerCaptureDestination("capture:192")
+		route := residentNativeRouteByID("jaruga-namida-reef-training")
+		if !ok || target != "贝鲁伊卡" || spot.area != 147 || route == nil {
+			t.Error("missing tiger or training route")
+			return
+		}
+		w.warpTo(e, spot.floor, spot.x, spot.y)
+		e.char.Sprite, e.char.Level = 100015, 60
+		e.char.Gold = 1000
+		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
+		spare := w.petAt(e, 1)
+		spare.Level = 50
+		spare.HP = w.petMaxHP(spare)
+		e.noenemy = 1
+		r := p.resident
+		r.intent = residentIntent{Goal: "train", Until: w.now().Add(4 * time.Minute)}
+		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
+			return s.Floor == spot.floor && s.Action == activities.RouteWalk
+		})
+		if i < 0 {
+			t.Error("no training waypoint")
+			return
+		}
+		w.startResidentNativeRoute(e, route, i)
+		at, name := w.residentBabyHuntOffer(e, 1)
+		if name != target || at.x != spot.x || at.y != spot.y || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
+			t.Errorf("missing tiger stop: offer=%q at=%v ready=%v goal=%q", name, at, w.residentCaptureTripReady(e, at), p.goal)
+			return
+		}
+		run := r.script
+		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining < 74*time.Second || remaining > 75*time.Second {
+			t.Errorf("unexpected hunt %q at %v for %v", run.catchNames, run.huntAnchor, remaining)
+			return
+		}
+		run.expires = w.now()
+		w.stepResidentScript(e)
+		if r.script != nil || r.nativeRouteID != route.ID || r.nativeRouteStep != i || r.intent.Goal != "train" {
+			t.Error("lost route on expiry")
+			return
+		}
+		// The first walk on this map is far outside the hunt area.
+		// Handing the cursor back should trigger a real navigation retry,
+		// not count the preserved cursor as a successful walk.
+		goal := nativeRouteWaypoint(route.Steps[i])
+		if goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) != 0 || r.nativeRouteFailures != 0 {
+			t.Error("expected a distant checkpoint with no local path")
+			return
+		}
+		x, y := e.x, e.y
+		e.stepTokens = StepBurst
+		w.stepAIResident(e)
+		if r.script != nil || r.sharedAssist != nil || r.nativeRouteID != route.ID || r.nativeRouteStep != i ||
+			r.nativeRouteFailures != 1 || !r.nativeRouteRetry.After(w.now()) ||
+			e.floor != spot.floor || e.x != x || e.y != y {
+			t.Errorf("resume (%d,%d) -> (%d,%d) route=%s step=%d want=%d goal=%s failures=%d", x, y, e.x, e.y, r.nativeRouteID, r.nativeRouteStep, i, p.goal, r.nativeRouteFailures)
+			return
+		}
+		t.Logf("retry %s step=%d from (%d,%d) to (%d,%d)", route.ID, i, x, y, goal.x, goal.y)
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
