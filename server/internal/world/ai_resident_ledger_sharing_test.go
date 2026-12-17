@@ -429,6 +429,11 @@ func TestResidentSupplyReliabilityAfterReload(t *testing.T) {
 }
 
 func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { checkPlannerAdoption(t, 3000) })
+	t.Run("forde", func(t *testing.T) { checkPlannerAdoption(t, 5000) })
+}
+
+func checkPlannerAdoption(t *testing.T, destination int) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -445,7 +450,7 @@ func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
 		program := &activities.Script{ID: "ledger-share-test", Title: "补给脚本", RunMinutes: 5}
 		w.aiActors.scripts = map[string]*activities.Script{program.ID: program}
 
-		runResidentLedgerFlight(t, w, a, now, program, true, false, nil)
+		runResidentLedgerFlightTo(t, w, a, now, program, destination, true, false, nil)
 		finishExperienceIntegrationFlight(w, a, now)
 
 		if len(w.aiActors.bbs.posts) != 1 {
@@ -464,12 +469,33 @@ func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
 		b.char.Level = a.char.Level
 		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
 
-		runResidentLedgerFlight(t, w, b, now, program, true, false, func(q residentLedgerSupplyQuote) {
+		runResidentLedgerFlightTo(t, w, b, now, program, destination, true, false, func(q residentLedgerSupplyQuote) {
 			if q.attempt == nil || q.attempt.source != "shared" || !strings.Contains(q.fact.PriorStep, "待独立复验") {
 				t.Fatalf("missing or overstated step evidence: %+v", q.fact)
 			}
+			travel := q.fact.TravelQuote
+			if travel.Source != "current-quote" || travel.Destination != destination || travel.ItemID != q.fact.ItemID || travel.ShopFloor != fishingVillage || travel.UnitGold != q.fact.Gold || q.fact.Count != 1 {
+				t.Fatalf("wrong travel quote: %+v", q.fact)
+			}
+			_, order := w.playerGaps(b, []scriptShortfall{itemShortfall(q.fact.Item, 0)}, nil)
+			if len(order) != 1 || order[0].travelQuote() == nil || *order[0].travelQuote() != travel {
+				t.Fatal("player gap and resident plan disagree on the same shop offer")
+			}
+			t.Logf("route check %+v", travel)
 			l := b.aiActor.resident.workLedger
+			stale := q
+			stale.fact.TravelQuote.Group = !travel.Group
+			before := w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote
+			snapshot := w.residentDecisionState(b)
+			if w.applyResidentLedgerSupply(b, l, stale, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+1 {
+				t.Fatal("changed group semantics accepted")
+			}
 			block := l.block(q.fact.Work)
+			blocked := w.ledgerSupplyQuote(b, block, false)
+			raw, err := json.Marshal(blocked.fact)
+			if err != nil || strings.Contains(string(raw), "travelQuote") || blocked.fact.Option != "" {
+				t.Fatal("ineligible quote leaked into model facts")
+			}
 			if q.attempt.bank.supplyTries != 0 {
 				t.Fatal("quote counted as a trial")
 			}
@@ -485,7 +511,7 @@ func TestResidentSupplyExperiencePlannerAdoption(t *testing.T) {
 			post.Experience.Reliable = false
 			post.Failed = 2
 			state := w.residentDecisionState(b)
-			if w.applyResidentLedgerSupply(b, l, q, w.residentLedgerPlanRanking(b, state)[0], state) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != 1 || q.attempt.bank.supplyTries != 0 {
+			if w.applyResidentLedgerSupply(b, l, q, w.residentLedgerPlanRanking(b, state)[0], state) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 || q.attempt.bank.supplyTries != 0 {
 				t.Fatal("withdrawn evidence led to an order")
 			}
 			post.Failed = 0
