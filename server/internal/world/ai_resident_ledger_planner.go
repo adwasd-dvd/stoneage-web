@@ -210,12 +210,25 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 
 	// The training ladder records no_spot only after its own wait threshold.
 	// Other blocks qualify after persisting for a minute. Repeated reports of
-	// the same gap in one episode do not produce another request.
+	// the same gap are deduplicated. A changed forum range after a stale
+	// reply gets one check at the normal planning interval.
 	for _, block := range l.Blocked {
 		if !block.blocked(now) || block.Reason != residentBlockNoSpot && now.Sub(block.Since) < time.Minute {
 			continue
 		}
 		key := residentLedgerPlanBlock{block.Since, block.Reason, block.NeedGold, block.NeedCount}
+		if refresh := block.forumRefresh; refresh != nil && !refresh.checked && !now.Before(p.next) && p.pending == nil && w.residentLedgerPlanReady(e, l) {
+			refresh.checked = true
+			if p.blocks[block.Key] == key {
+				state := w.residentDecisionState(e)
+				best := w.residentLedgerPlanRanking(e, state)[0]
+				safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+				fresh := w.ledgerSupplyQuote(e, &block, safe)
+				if fresh.attempt != nil && fresh.attempt.key == refresh.key && fresh.warning.post == refresh.post && fresh.warning.failed == 0 {
+					events |= ledgerPlanBlocked
+				}
+			}
+		}
 		if p.blocks[block.Key] != key {
 			if p.blocks == nil {
 				p.blocks = make(map[string]residentLedgerPlanBlock)

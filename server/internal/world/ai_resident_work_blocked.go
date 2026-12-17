@@ -74,6 +74,7 @@ func (w *World) residentInterruptedPreparation(e *entity, p *activities.Script) 
 
 // residentWorkBlock is one blocked goal.
 type residentWorkBlock struct {
+	forumRefresh   *forumPriceRefresh
 	fundSearches   int
 	nextFundSearch time.Time
 	freightFunded  bool
@@ -366,6 +367,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded = false
 	b.checkpoint, b.materialRetry = nil, nil
+	b.forumRefresh = nil
 	b.Failures++
 	wait := residentBlockRetry(b.Failures)
 	b.Reason, b.Detail, b.At, b.RetryAfter, b.Released = reason, detail, now, now.Add(wait), time.Time{}
