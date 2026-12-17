@@ -82,6 +82,9 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		}
 	}
 	if r.practicePet != nil {
+		if w.fordCarePending(e) {
+			return
+		}
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&
 			r.practicePet.TempNo >= 901 && r.practicePet.TempNo <= 904 &&
 			r.practicePet == w.petAt(e, e.pets.Battle) &&

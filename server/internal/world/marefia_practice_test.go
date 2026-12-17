@@ -1003,8 +1003,16 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	}
 	m = e.pets.Pets[slot]
 	trained, visited, departed := false, false, false
+	injured, healed := false, false
 	for i := 0; i < 14000 && m.LimitLevel == 45; i++ {
 		trained = trained || e.floor == 30104 && e.pets.Battle == slot && m.Level == 44
+		if trained && !injured && m.Level == 44 && e.floor == 30104 && e.fight == nil {
+			m.HP = w.petMaxHP(m) * 49 / 100
+			injured = true
+		}
+		if injured && m.Level == 44 && m.HP*4 >= w.petMaxHP(m)*3 && e.pets.Battle == slot {
+			healed = true
+		}
 		visited = visited || e.floor == 21201
 		if e.floor == 3400 {
 			if m.Level != 45 || e.pets.Battle != 2 {
@@ -1026,7 +1034,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 	}
-	if !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || e.pets.Battle != 2 || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
+	if !healed || !trained || !visited || !departed || m.LimitLevel != 50 || m.Level != 45 || e.pets.Battle != 2 || w.hasItem(e, 13065) || w.hasItem(e, 13066) {
 		t.Fatal("blue", trained, visited, departed, e.pets.Battle, e.floor, e.x, e.y, m.Level, m.LimitLevel)
 	}
 	stop := e.floor

@@ -162,3 +162,25 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	}
 	return nil, ""
 }
+
+// The scheduler chooses a battle pet before field care. A hard hit can
+// invalidate the practice bid itself. Preserve the trainee for one recovery
+// action when supplies exist, including right after the last encounter.
+func (w *World) fordCarePending(e *entity) bool {
+	if e.floor != 30104 || e.party != nil || e.aiActor.owner != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 {
+		return false
+	}
+	r := e.aiActor.resident
+	m := r.practicePet
+	if r.intent.Goal != "pet" || r.script != nil || r.returning || m == nil || m != w.petAt(e, e.pets.Battle) || m.Level < 40 || m.Level > 45 || m.LimitLevel != 45 || m.Owner != e.char.ID || m.EnemyID != 1479 || m.TempNo != transPetRebel || !w.residentBattlePetAvailable(e, e.pets.Battle) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+		return false
+	}
+	hp, mp := w.maxHPMP(e)
+	if e.char.HP >= 0 && e.char.HP*4 < hp*3 {
+		return w.residentRecoverySlot(e, true, false) >= 0
+	}
+	if m.HP*4 < w.petMaxHP(m)*3 {
+		return w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP) >= 0
+	}
+	return m.Level == 45 && e.char.MP*2 < mp && w.residentRecoverySlot(e, false, false) >= 0
+}
