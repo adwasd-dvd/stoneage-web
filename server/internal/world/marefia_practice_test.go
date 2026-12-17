@@ -370,16 +370,87 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		if landed.floor != 1400 || landed.x != 72 || landed.y != 107 || !after.hasItem(landed, 19624) || landed.pets.Battle != 2 || landed.pets.Pets[2] == nil || landed.pets.Pets[2].TempNo != veteran {
 			t.Fatal("lost Katan arrival", tc)
 		}
-		found := false
-		for _, m := range landed.pets.Pets {
+		mmSlot := -1
+		for slot, m := range landed.pets.Pets {
 			if m != nil && m.TempNo == transPetRebel && m.Owner == landed.char.ID && m.Level == 15 && m.LimitLevel == 20 {
-				found = true
+				mmSlot = slot
 			}
 		}
-		if !found {
+		if mmSlot < 0 {
 			t.Fatal("lost Katan cap", tc)
 		}
+		if !fixed && !tc.visitor && !tc.loss {
+			practiceAfterKatan(t, after, landed, mmSlot)
+		}
+	}
+}
 
+func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) {
+	t.Helper()
+	p := landed.aiActor
+	if _, err := after.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+		t.Fatal(err)
+	}
+	after.EnableAIResidentExpeditions()
+	for _, o := range after.aiActors.profiles {
+		o.suspended = o != p
+	}
+	after.Rules.ShareExp = true
+	after.Rules.EncounterRate = 1
+	after.rnd = rand.New(rand.NewPCG(2113, 1))
+	now := after.now()
+	after.now = func() time.Time { return now }
+	// Stage the return to Samugir and recovery, retain the actual Katan save.
+	after.placeOnFloor(landed, 1000, 56, 109, 0)
+	after.healPets(landed)
+	landed.char.HP = after.stats(landed).MaxHP
+	m := landed.pets.Pets[mmSlot]
+	if m == nil || m.TempNo != transPetRebel {
+		t.Fatal("missing spirit")
+	}
+	fights := 0
+	for i := 0; i < 40000; i++ {
+		if landed.fight != nil {
+			if after.petAt(landed, landed.pets.Battle) == m && m.Level >= 16 && p.resident.intent.Goal == "pet" {
+				fights++
+			}
+			room := landed.fight.room
+			for turn := 0; turn < 80 && landed.fight != nil; turn++ {
+				after.aiBattleCommands(landed)
+				if landed.fight != nil {
+					after.tryResolve(room)
+				}
+			}
+		}
+		landed.stepTokens = StepBurst
+		now = now.Add(time.Second)
+		after.tickPlayerAssistTasks()
+		after.stepAIActors(now, true, false, false)
+		if m.Level == 20 && landed.pets.Battle == 2 && landed.fight == nil {
+			break
+		}
+	}
+	if fights == 0 || m.Level != 20 || m.LimitLevel != 20 || landed.pets.Battle != 2 || after.residentMarefiaTrainee(landed, m) {
+		t.Fatal("20 training", fights, m.Level, m.HP, landed.floor, landed.x, landed.y, p.goal, landed.pets.Battle, after.residentPetPracticeOffer(landed))
+	}
+	if plan := after.residentMarefiaPlan(landed); !strings.Contains(plan, "1200") || !strings.Contains(plan, "25") {
+		t.Fatal(plan)
+	}
+	t.Log("20 practice", fights, after.residentMarefiaPlan(landed))
+	after.removeAIActor(p)
+	if !after.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	reload := New(after.game, after.db, slog.Default(), 1)
+	defer close(reload.saves)
+	defer reload.Flush(8 * time.Second)
+	if err := reload.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	pr := reload.aiActors.profiles[aiCompanionProfiles]
+	back := reload.placeAIActor(pr, pr.char.Floor, pr.char.X, pr.char.Y)
+	if q := back.pets.Pets[mmSlot]; q == nil || q.TempNo != transPetRebel || q.Owner != back.char.ID || q.Level != 20 || q.LimitLevel != 20 || back.pets.Battle != 2 || !reload.hasItem(back, 19624) {
+		t.Fatal("lost 20 training")
 	}
 }
 
@@ -596,6 +667,30 @@ func testFirstPractice(t *testing.T, walk bool) {
 		if e.floor != 1400 || m == nil || m.TempNo != transPetRebel || m.Level != 15 || m.LimitLevel != 20 || m.Owner != c.ID || !w.hasItem(e, 19624) || e.pets.Battle != 2 {
 			t.Error("lost Katan cap")
 		}
+		for range 8 {
+			w.addItem(e.inv, w.newItem(g.Items[1506]))
+		}
+		w.Rules.EncounterRate = 1
+		w.healPets(e)
+		e.char.HP = w.stats(e).MaxHP
+		w.placeOnFloor(e, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0)
+	})
+	if t.Failed() {
+		return
+	}
+	practiceToCap(t, w, cl, id, 20)
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if m := e.pets.Pets[0]; m == nil || m.TempNo != transPetRebel || m.Owner != c.ID || m.Level != 20 || m.LimitLevel != 20 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
+			t.Error("lost player 20")
+		}
 	})
 
 }
@@ -633,6 +728,19 @@ func practiceToCap(t *testing.T, w *World, cl *fakeClient, id, cap int) {
 				return
 			}
 			if e.fight == nil {
+				if cap == 20 && m.Level < cap && m.HP*2 < w.petMaxHP(m) {
+					slot := w.residentRecoverySlotFor(e, true, false, w.petMaxHP(m)-m.HP)
+					if slot < 0 {
+						t.Error("out of recovery")
+						return
+					}
+					before := m.HP
+					w.itemUse(e, slot, 1)
+					if m.HP <= before {
+						t.Error("player recovery failed")
+						return
+					}
+				}
 				if m.Level != last {
 					last = m.Level
 					t.Log(last, battles, m.HP, m.Exp)
@@ -687,6 +795,31 @@ func TestResidentMarefiaPracticeConditions(t *testing.T) {
 		if !w.residentMarefiaTrainee(e, m) {
 			t.Error("eligible after campaign")
 		}
+		m.Level, m.LimitLevel = 17, 20
+		if w.residentMarefiaTrainee(e, m) {
+			t.Error("wrong village")
+		}
+		w.placeOnFloor(e, 1000, 56, 109, 0)
+		if !w.residentMarefiaTrainee(e, m) || w.residentPetPracticeTarget(e, m) != 20 || !strings.Contains(marefiaPracticeGoal(m), "柯尔克") {
+			t.Error("missing third stage")
+		}
+		m.HP = w.petMaxHP(m)
+		m.VariableAI = 10000
+		e.pets = parsePets("")
+		e.pets.Pets[0] = m
+		if w.residentTrainee(e, true) != 0 || w.residentTrainee(e, false) != -1 {
+			t.Error("only supervised practice may continue at 17")
+		}
+		m.HP = 1
+		if w.residentTrainee(e, true) != -1 {
+			t.Error("injured MM without supplies")
+		}
+		m.HP = w.petMaxHP(m)
+		m.Level = 14
+		if w.residentMarefiaTrainee(e, m) {
+			t.Error("skipped stage")
+		}
+		m.Level = 17
 		e.char.Level = 69
 		if !w.fixedResidentLeveling(e) || w.residentMarefiaTrainee(e, m) {
 			t.Error("fixed campaign interrupted")
