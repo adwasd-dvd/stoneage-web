@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/store"
 )
 
@@ -412,34 +413,55 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	}
 	now := w.now()
 	w.now = func() time.Time { return now }
-	for step := 0; step < 600; step++ {
+	r := e.aiActor.resident
+	var gift, caught *Pet
+	const steps = 600
+	for step := 0; step < steps; step++ {
 		now = now.Add(time.Second)
 		if ft := e.fight; ft != nil {
 			w.aiBattleCommands(e)
+			capture := ft.cmd != nil && ft.cmd.Kind == battle.Capture
 			w.resolveTurn(ft.room)
-			continue
-		}
-		e.stepTokens = StepBurst
-		w.maintainAIActorMount(e)
-		w.improveResidentBattlePet(e)
-		w.stepAIResident(e)
-		if e.pets.freeCount() != 0 {
-			continue
-		}
-		// Reproduce the capacity blocker before testing a directed second hunt.
-		if !e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 || w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
-			t.Fatal("unexpected stage or available hunt with full roster")
-		}
-		for i := 0; i < 2; i++ {
-			p := w.petAt(e, i)
-			if p == nil || p.KatanCatch || p.TempNo == 221 || p.TempNo == 222 || p.Owner != e.char.ID {
-				t.Fatalf("unexpected second-stage pet in slot %d", i)
+			if caught == nil && w.petAt(e, 1) != nil {
+				caught = w.petAt(e, 1)
+				if gift == nil || !capture || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil || caught.TempNo != 3 || caught.EnemyID != 143 {
+					t.Fatalf("unexpected second slot at step=%d capture=%v species=%d enemy=%d", step, capture, caught.TempNo, caught.EnemyID)
+				}
+				t.Logf("wild capture step=%d floor=%d species=%d", step, e.floor, caught.TempNo)
 			}
-			t.Logf("full at step=%d floor=%d slot=%d species=%d enemy=%d level=%d", step, e.floor, i, p.TempNo, p.EnemyID, p.GetLevel)
+		} else {
+			e.stepTokens = StepBurst
+			w.maintainAIActorMount(e)
+			w.improveResidentBattlePet(e)
+			pending := r.ledger.GiftStage != nil
+			w.stepAIResident(e)
+			if gift == nil && w.petAt(e, 0) != nil {
+				gift = w.petAt(e, 0)
+				if !pending || r.ledger.GiftStage != nil || gift.TempNo != 1241 || gift.EnemyID != 2626 || e.pets.freeCount() != 1 {
+					t.Fatalf("unexpected first slot at step=%d pending=%v species=%d enemy=%d", step, pending, gift.TempNo, gift.EnemyID)
+				}
+				t.Logf("gift step=%d floor=%d species=%d", step, e.floor, gift.TempNo)
+			}
 		}
-		return
+		if caught == nil {
+			continue
+		}
+		// Keep scheduling after the first full roster to distinguish transient
+		// occupancy from a blocker throughout this bounded observation.
+		if e.pets.freeCount() != 0 || w.petAt(e, 0) != gift || w.petAt(e, 1) != caught ||
+			!e.eventNow(35) || e.eventDone(35) || w.countItem(e, 2607) != 1 ||
+			w.katanTarget(e, prepared) != nil || w.katanTarget(e, sam) != nil {
+			t.Fatalf("second hunt changed at step=%d free=%d goal=%q", step, e.pets.freeCount(), e.aiActor.goal)
+		}
 	}
-	t.Fatalf("second-stage capacity blocker changed: free=%d goal=%q", e.pets.freeCount(), e.aiActor.goal)
+	if caught == nil || w.Panics() != 0 {
+		t.Fatalf("missing full roster or callback failure: free=%d panics=%d", e.pets.freeCount(), w.Panics())
+	}
+	for i, pet := range []*Pet{gift, caught} {
+		if pet.KatanCatch || pet.GetLevel != 1 || pet.Owner != e.char.ID {
+			t.Fatalf("unexpected second-stage pet in slot %d", i)
+		}
+	}
 }
 
 func reloadKatanResident(t *testing.T, practice *World, trained *entity, stored bool, w *World) *entity {
