@@ -645,6 +645,63 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn("private", str(view))
             self.assertNotIn("12345", str(view))
 
+    def test_resident_forum_experience_requires_valid_conditions(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=100, item=42)
+        post = dict(board="experience", created=100, succeeded=2, experience=dict(reliable=True, key=key, minCost=0, maxCost=0))
+        valid = dashboard.bbs_view(post, 101)
+        self.assertFalse(valid["stale"])
+        self.assertIn("样本等级 1–5", valid["facts"][1])
+        self.assertEqual(valid["experienceStatus"], "至少两名居民独立确认道具消耗")
+        self.assertIn("×1", valid["title"])
+        for field in ("floor", "shopFloor", "item"):
+            for bad in (None, True, "42", 42.0, 2**63, -(2**63) - 1):
+                with self.subTest(field=field, value=bad):
+                    partial = dict(key)
+                    if bad is None:
+                        del partial[field]
+                    else:
+                        partial[field] = bad
+                    post["experience"]["key"] = partial
+                    view = dashboard.bbs_view(post, 101)
+                    self.assertTrue(view["stale"])
+                    self.assertEqual(view["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                    self.assertEqual(view["supplyRecords"], valid["supplyRecords"])
+        for field, marker in (("step", "步号未知"), ("count", "×未知"), ("levelBand", "样本等级 未知")):
+            invalid = (None, True, "2", 1.5, 2**63, -1 if field == "levelBand" else 0)
+            if field == "count":
+                invalid += (2, 2**63 - 1)
+            for bad in invalid:
+                with self.subTest(field=field, value=bad):
+                    post["experience"]["key"] = {**key, field: bad}
+                    view = dashboard.bbs_view(post, 101)
+                    self.assertTrue(view["stale"])
+                    self.assertEqual(view["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                    self.assertIn(marker, " ".join([view["title"], *view["facts"]]))
+                    self.assertEqual(view["supplyRecords"], valid["supplyRecords"])
+
+    def test_resident_forum_experience_does_not_stringify_nested_fields(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=100, item=42)
+        exp = dict(key=key, reliable=True, minCost=0, maxCost=0, itemName=["private-item"],
+                   floorName={"author": "private-name"}, shopFloorName=["private-shop"])
+        post = dict(board="experience", created=100, succeeded=2, experience=exp)
+        view = dashboard.bbs_view(post, 101)
+        self.assertNotIn("private-", json.dumps(view))
+        self.assertIn("指定道具", view["title"])
+        self.assertIn("未知地图", view["facts"][1])
+        self.assertIn("对应地图", view["facts"][2])
+        self.assertFalse(view["stale"])
+        for program in (None, "  ", True, ["private-id"], {"reader": "private-reader"}):
+            with self.subTest(program=program):
+                key["program"] = program
+                invalid = dashboard.bbs_view(post, 101)
+                self.assertNotIn("private-", json.dumps(invalid))
+                self.assertIn("脚本 未知", invalid["facts"][0])
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                self.assertEqual(invalid["supplyRecords"], view["supplyRecords"])
+
     def test_resident_forum_experience_is_anonymous_and_versioned(self):
         now = 1_800_000_000
         post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
@@ -652,7 +709,8 @@ class DashboardTest(unittest.TestCase):
                 "experience": {"itemName": "精灵羽毛", "floorName": "渔村", "shopFloorName": "渔村",
                                "minCost": 7500, "maxCost": 7500,
                                "key": {"version": 1, "revision": "a" * 64, "program": "route-feather",
-                                       "step": 3, "levelBand": 3, "count": 1}}}
+                                       "step": 3, "levelBand": 3, "count": 1,
+                                       "floor": 100, "shopFloor": 100, "item": 42}}}
         with TemporaryDirectory() as directory:
             path = Path(directory) / "test.db"
             with closing(sqlite3.connect(path)) as db, db:
@@ -671,19 +729,21 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "至少两名居民独立确认道具消耗")
         warning = "历史成交价不一，购买前请核对柜台报价"
         self.assertNotIn(warning, guide["facts"])
-        for low in (None, True, "invalid", -1, 7501):
-            post["experience"]["minCost"] = low
-            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
-            self.assertNotIn(warning, facts)
-            self.assertNotIn("实测花费", facts)
-        post["experience"]["minCost"] = 7000
-        for high in (10_001, 10**20):
-            post["experience"]["maxCost"] = high
-            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
-            self.assertNotIn(warning, facts)
-            self.assertNotIn("实测花费", facts)
-        post["experience"]["maxCost"] = 10_000
-        self.assertIn(warning, dashboard.bbs_view(post, now)["facts"])
+        for low, high in ((None, 7500), (True, 7500), ("invalid", 7500), (-1, 7500),
+                          (7501, 7500), (0, False), (0, 1.0), (7000, 10_001), (7000, 10**20)):
+            with self.subTest(low=low, high=high):
+                exp = dict(post["experience"], minCost=low, maxCost=high)
+                invalid = dashboard.bbs_view(dict(post, experience=exp), now)
+                facts = " ".join(invalid["facts"])
+                self.assertNotIn(warning, facts)
+                self.assertNotIn("实测花费", facts)
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                self.assertEqual(invalid["supplyRecords"], {"consumed": 2, "unchanged": 0})
+        post["experience"].update(minCost=7000, maxCost=10_000)
+        boundary = dashboard.bbs_view(post, now)
+        self.assertFalse(boundary["stale"])
+        self.assertIn(warning, boundary["facts"])
         post["experience"]["maxCost"] = 7500
         varied = dashboard.bbs_view(post, now)
         self.assertIn("实测花费 7,000–7,500 石币", varied["facts"])
@@ -700,9 +760,25 @@ class DashboardTest(unittest.TestCase):
         post["failed"] = 0
         post["experience"]["reliable"] = False
         self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "待独立复验")
-        self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
-        post["experience"]["key"]["version"] = 0
-        self.assertTrue(dashboard.bbs_view(post, now)["stale"])
+        self.assertTrue(dashboard.bbs_view(post, post["created"] + dashboard.BBS_FRESH)["stale"])
+        post["experience"]["reliable"] = True
+        for created in (str(now), float(now), now + 0.5, now + 1):
+            with self.subTest(created=created):
+                invalid = dashboard.bbs_view(dict(post, created=created), now)
+                self.assertEqual(invalid["created"], 0)
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略已过期或版本不可用")
+        for created in (now, now - dashboard.BBS_FRESH + 1):
+            with self.subTest(created=created):
+                fresh = dashboard.bbs_view(dict(post, created=created), now)
+                self.assertFalse(fresh["stale"])
+                self.assertEqual(fresh["experienceStatus"], "至少两名居民独立确认道具消耗")
+        for version in (0, True, 1.0, "1"):
+            with self.subTest(version=version):
+                post["experience"]["key"]["version"] = version
+                invalid = dashboard.bbs_view(post, now)
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略已过期或版本不可用")
 
     def test_forum_api_separates_training_from_supply_records_before_pagination(self):
         now = int(time.time())
@@ -719,7 +795,9 @@ class DashboardTest(unittest.TestCase):
                 db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
                 db.executemany("INSERT INTO kv VALUES (?, ?)", [
                     (f"bbs:post:1:{row['board']}:{row['id']}", json.dumps(row))
-                    for row in (training, guide, older)])
+                    for row in (training, guide, older, dict(guide, id=4, succeeded=2.9),
+                                dict(guide, id=5, failed=True), dict(guide, id=6, succeeded="2"),
+                                dict(guide, id=7, failed=-1), dict(guide, id=8, succeeded=2**63))])
             with patch.object(dashboard, "REPO", root), patch.object(dashboard, "BBS_PAGE", 1):
                 headers, body = self.request("/api/bbs")
         self.assertIn(b"200 OK", headers)
@@ -731,6 +809,26 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((board["count"], len(board["posts"])), (2, 1))
         self.assertEqual(board["posts"][0]["supplyRecords"], {"consumed": 2, "unchanged": 1})
         self.assertEqual(dashboard.bbs_view(older, now)["experienceStatus"], "攻略已过期或版本不可用")
+
+    def test_resident_forum_rejects_misfiled_anonymous_guides(self):
+        guide = dict(id=1, board="train", created=100, authorName="hidden-author",
+                     adoptions=[{"readerName": "hidden-reader"}], adopted=2, succeeded=2,
+                     experience={"key": {"version": 1}})
+        ordinary = dict(id=2, board="train", created=90, authorName="public", experience=None)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (f"bbs:post:1:{row['board']}:{row['id']}", json.dumps(row))
+                    for row in (guide, ordinary, dict(guide, board="chat", id=3, experience={}))])
+            with patch.object(dashboard, "BBS_PAGE", 1):
+                forum = dashboard.resident_forum(path, now=110)
+        self.assertNotIn("hidden-", json.dumps(forum))
+        self.assertEqual(forum["totals"], {"posts": 1, "adopted": 0, "good": 0, "poor": 0, "fail": 0})
+        self.assertEqual(forum["supplyRecords"], {"consumed": 0, "unchanged": 0})
+        post, = next(b["posts"] for b in forum["boards"] if b["id"] == "train")
+        self.assertEqual(post["author"], "public")
 
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000

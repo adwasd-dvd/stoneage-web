@@ -1048,11 +1048,44 @@ def bbs_experience_post(post, now):
     revision = revision[:12] if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision) else "未知"
     # A witness reports the inventory delta at useitem. This includes
     # the first report and does not identify who followed a forum tip.
-    consumed, unchanged = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
-    created = bbs_int(post.get("created"))
-    stale = now - created >= BBS_FRESH or created > now or key.get("version") != 1 or revision == "未知"
+    # Coercion can invent witnesses or hide counterexamples. Skip the
+    # malformed post before pagination and aggregation.
+    consumed, unchanged = post.get("succeeded", 0), post.get("failed", 0)
+    if any(type(n) is not int or not 0 <= n <= (1 << 63) - 1 for n in (consumed, unchanged)):
+        raise ValueError("invalid experience counts")
+    # ResidentBBSPost.Created is an integer Unix timestamp. A coerced
+    # timestamp could make an invalid guide look fresh and sort it first.
+    created = post.get("created")
+    if type(created) is not int or not 0 < created <= now:
+        created = 0
+    # supplyExperienceAt records a one-based step, a zero-based level band
+    # and exactly one item in v1. Keep historical observations for invalid keys.
+    def condition(field, minimum, maximum=(1 << 63) - 1):
+        value = key.get(field)
+        return value if type(value) is int and minimum <= value <= maximum else None
+
+    step = condition("step", 1)
+    count = condition("count", 1, 1)
+    band = condition("levelBand", 0)
+    # The engine matches all three IDs even when the guide only displays names.
+    # Check the serialized Go ints here, leaving catalog lookup to the engine.
+    ids_valid = all(condition(field, -(1 << 63)) is not None for field in ("floor", "shopFloor", "item"))
+    # Never stringify nested fields from an anonymous post.
+    def guide_text(value):
+        return value if isinstance(value, str) and value.strip() else None
+
+    # Match the v1 cost range checked by game_knowledge.go before sharing a quote.
+    low, high = exp.get("minCost"), exp.get("maxCost")
+    cost_valid = type(low) is int and type(high) is int and 0 <= low <= high <= 10_000
+    program = guide_text(key.get("program"))
+    version = key.get("version")
+    stale = (not created or now - created >= BBS_FRESH or
+             type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
+    elif not ids_valid or not cost_valid or None in (program, step, count, band):
+        stale = True
+        status = "攻略适用条件不完整，暂不采信"
     elif unchanged >= 2:
         status = "多条记录显示数量未减少，暂不采信"
     elif unchanged and consumed:
@@ -1065,21 +1098,20 @@ def bbs_experience_post(post, now):
         status = "一次消耗记录，待复验"
     else:
         status = "待独立复验"
-    minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
-    low, high = exp.get("minCost"), exp.get("maxCost")
+    step_text = f"第 {step} 步" if step is not None else "步号未知"
+    levels = f"{5 * band + 1}–{5 * band + 5}" if band is not None else "未知"
     facts = [
-        f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
-        f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
-        f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
+        f"脚本 {program or '未知'} {step_text} · 版本 {revision}",
+        f"{guide_text(exp.get('floorName')) or '未知地图'} · 样本等级 {levels}",
+        f"在 {guide_text(exp.get('shopFloorName')) or '对应地图'} 的原生商店补给后，用于原任务",
     ]
-    # Version 1 records a single purchase within residentSupplyExperienceBudget.
-    if type(low) is int and type(high) is int and 0 <= low <= high <= 10_000:
+    if cost_valid:
         facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
         if low < high:
             facts.append("历史成交价不一，购买前请核对柜台报价")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
-        "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{bbs_int(key.get('count'))}",
+        "author": "匿名居民", "title": f"缺少 {guide_text(exp.get('itemName')) or '指定道具'} ×{count or '未知'}",
         "facts": facts,
         "stale": stale, "event": False, "experienceStatus": status, "adopted": 0,
         "results": {"good": 0, "poor": 0, "fail": 0},
@@ -1091,6 +1123,9 @@ def bbs_experience_post(post, now):
 def bbs_view(post, now):
     if post.get("board") == "experience":
         return bbs_experience_post(post, now)
+    # A misfiled anonymous guide must never expose names or count as training.
+    if post.get("experience") is not None:
+        raise ValueError("experience payload on unrelated board")
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
