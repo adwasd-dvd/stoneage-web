@@ -15,9 +15,9 @@ func TestResidentGuidePetCombined(t *testing.T) {
 	b := &AIActorBrain{}
 	for _, q := range []string{combinedPetQuestion, "宠物二转需要人物达到几级，能再领MM吗", "宠物二转去哪，去哪再领MM", "宠物二转需要人物几级，转完能再领MM吗", "宠物二转去哪，能再领MM吗", "宠物二转消耗什么，怎么再领玛蕾菲雅？"} {
 		notes := b.residentGuideFor(actorObservation{Message: q})
-		want := petRebirthGuide + marefiaAfterPet
+		want := petRebirthGuide + marefiaBox + marefiaAfterPet
 		if q == combinedPetQuestion {
-			want = petRebirthNext + petRebirthCost + marefiaAfterPet
+			want = petRebirthNext + petRebirthCost + marefiaBox + marefiaAfterPet
 		}
 		if len(notes) != 1 || notes[0].Text != want || petRebirthAnswer(q) != want {
 			t.Fatal(q, notes)
@@ -141,7 +141,7 @@ func TestResidentPetGuide(t *testing.T) {
 					reply += m.Text
 				}
 			}
-			for _, part := range []string{petRebirthNext, petRebirthCost, marefiaAfterPet} {
+			for _, part := range []string{petRebirthNext, petRebirthCost, marefiaBox, marefiaAfterPet} {
 				if strings.Count(reply, part) != 1 {
 					t.Fatalf("near=%v missing or repeated %s: %s", near, part, reply)
 				}
@@ -290,6 +290,18 @@ func TestMarefiaAcquisitionAndQuestLimits(t *testing.T) {
 			if !strings.Contains(hits[0].Excerpt, fact) {
 				t.Errorf("%s missing %s", q, fact)
 			}
+		}
+	}
+}
+
+func TestMarefiaCombinedGuideQuery(t *testing.T) {
+	hits := (&AIActorBrain{}).QueryGuide("已有79级玛蕾菲雅，下一步去哪里？作为材料的这只用掉以后，还能不做任务再拿一只吗？")
+	if len(hits) == 0 {
+		t.Fatal("missing guide")
+	}
+	for _, fact := range []string{"精灵王（31,28）", "24800", "24818", "留一个宠位", "普通1级宠", "开包不补任务进度", "同一轮不能重复领"} {
+		if strings.Count(hits[0].Excerpt, fact) != 1 {
+			t.Errorf("missing or repeated %s: %s", fact, hits[0].Excerpt)
 		}
 	}
 }
