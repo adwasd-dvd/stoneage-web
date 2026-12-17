@@ -12,15 +12,16 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "proof", "fare-expired", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "peer", "peer-withdrawn", "proof", "fare-expired", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 			var published *experienceScript
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
 			mixed := mode == "mixed" || mode == "mixed-revised" || mode == "mixed-after-revision"
+			peer := mode == "peer" || mode == "peer-withdrawn"
 			withFare := mode == "proof" || mode == "fare-expired"
-			withProof := withFare || mode == "proof-revised" || mode == "mixed" || mode == "mixed-revised"
+			withProof := peer || withFare || mode == "proof-revised" || mode == "mixed" || mode == "mixed-revised"
 			withHistory := withProof || mixed || mode == "price-conflict" || mode == "unverified"
 			var source *activities.Script
 			var price int
@@ -83,8 +84,15 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				prepareSharedAssistResident(w, e)
 				e.char.Gold = startingGold
-				if withFare {
+				if withFare || peer {
 					post := seedForumFare(w, e, published)
+					if peer {
+						post.ID = 1
+						post.Experience.MinCost = post.Experience.MaxCost
+						post.Experience.Reliable = true
+						post.Succeeded = 2
+						w.aiActors.bbs.experienceWitnesses = map[int]map[string]string{1: {"a": ResidentBBSResultGood, "b": ResidentBBSResultGood}}
+					}
 					if mode == "fare-expired" {
 						post.Created = now.Add(time.Second - residentBBSFresh).Unix()
 					}
@@ -120,7 +128,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
-			if (facts.ForumFareWarning != "") != withFare {
+			if (facts.ForumFeatherUse != "") != peer || (facts.ForumFareWarning != "") != withFare {
 				t.Fatal("wrong forum evidence")
 			}
 			if q := facts.TravelQuote; q == nil || q.Source != "current-quote" || q.Destination != 3000 || q.ItemID <= 0 || q.UnitGold != facts.FillGold || q.ShopFloor != fishingVillage {
@@ -210,6 +218,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				if !receipt {
 					t.Error("missing dispatch receipt")
 				}
+				if mode == "peer-withdrawn" {
+					delete(w.aiActors.bbs.experienceWitnesses[1], "b")
+				}
 				for range 180 {
 					if e.assistTask == task {
 						break
@@ -221,6 +232,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 						return
 					}
 					w.tickPlayerAssistTasks()
+				}
+				if mode == "peer-withdrawn" {
+					if e.assistTask != task || task.state != "paused" || e.char.Gold != startingGold || w.contractItemCount(e, item) != 0 || w.aiActors.scriptHelp.Resident.Executed != 0 {
+						t.Error("withdrawn evidence did not stop checkout")
+					}
+					return
 				}
 				if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-facts.FillGold || w.contractItemCount(e, item) != 1 || e.floor != fishingVillage || e.x != program.Anchor[0] || e.y != program.Anchor[1] {
 					t.Errorf("did not return to native checkpoint: %+v gold %d at %d/%d/%d", task.result(), e.char.Gold, e.floor, e.x, e.y)
