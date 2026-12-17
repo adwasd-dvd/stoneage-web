@@ -66,6 +66,26 @@ func TestNorth37Player(t *testing.T) {
 			t.Errorf("start %+v", out)
 			return
 		}
+	})
+	reload()
+	waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+	exChar(w, id, func(e *entity) {
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || cp.Program != marjuApproachID || cp.Assist.Command.ConfirmGold || cp.Assist.Command.GoldLimit != 0 {
+			t.Error("missing stop or retained consent")
+			return
+		}
+		before := e.char.Gold
+		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = true, 2000
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || e.char.Gold != before || e.assistOffer == nil || cp.Assist.Command.ConfirmGold || cp.Assist.Command.GoldLimit != 0 {
+			t.Error("reused old consent or lost stop")
+			return
+		}
+		if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: marjuApproachID, ConfirmGold: true, GoldLimit: 2000}); task == nil || e.assistOffer != nil {
+			t.Errorf("fresh confirmation %+v", out)
+			return
+		}
 		runGemTest(t, w, e, 0)
 	})
 	if w.Panics() != 0 || t.Failed() {
@@ -247,7 +267,14 @@ func TestNorth37Resident(t *testing.T) {
 				if residentMarjuRoad(e) != nil {
 					t.Fatal("unrelated island walk")
 				}
+				w.markTileArrival(e)
 				e.x--
+				w.markTileArrival(e)
+				if residentMarjuRoad(e) != nil {
+					t.Fatal("old road revived on return")
+				}
+				// Restore the independent unchanged-position reload fixture.
+				p.resident.marjuRoad = snap.MarjuRoad
 			}
 			if stage == 5 {
 				runGemTest(t, w, e, 0)
