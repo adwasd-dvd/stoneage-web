@@ -3034,6 +3034,7 @@ test("Yam axe offers a walking round trip alongside the two-feather goal", () =>
   assert.equal(afterMail({}).choices.get("quest:yam-trip"), "准备");
   assert.match(afterMail({goldBudget: 4000}).hint, /霍特尔备票.*4000.*卡坦.*交信/);
   assert.match(afterMail({goldBudget: 0}).hint, /两村票已备齐/);
+  assert.match(afterMail({reason: "单人票费用不足"}).hint, /费用不足.*分段带路.*无需羽毛/);
   assert.doesNotMatch(afterMail({reason: "单人票费用不足"}).hint, /已备齐|确认后/);
   const manual = taskChoices(rows.slice(0, -1)).find(g => g.title === group.title);
   assert.equal(manual.target, "");

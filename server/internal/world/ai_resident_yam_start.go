@@ -13,9 +13,11 @@ var yamTickets = northTransfer{
 	reason: "飞到卡坦，备好回信票后找亚姆亚姆",
 }
 
+// Marju01 is EventNo 38 with EndSetFlg:37. It can leave NOWEV 37 set
+// after both deliveries. Check completion and the actual parcel instead.
 func (w *World) north34Axe(e *entity) bool {
 	return e.eventDone(4) && e.eventDone(9) && e.eventDone(10) && e.eventDone(11) && e.eventDone(12) && e.eventDone(13) && e.eventDone(37) && e.eventDone(38) &&
-		!e.eventNow(13) && !e.eventNow(37) && !w.hasItem(e, 2687) &&
+		!e.eventNow(13) && !w.hasItem(e, 2687) &&
 		!e.eventDone(3) && !e.eventNow(3) && !e.eventDone(5) && !e.eventNow(5) &&
 		w.hasItem(e, 2474) && w.hasItem(e, 2697) && !w.hasItem(e, 2416) && !w.hasItem(e, 2423) && !w.hasItem(e, 2448)
 }

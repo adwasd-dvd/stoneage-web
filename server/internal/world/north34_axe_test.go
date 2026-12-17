@@ -1,9 +1,13 @@
 package world
 
 import (
+	"log/slog"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func startNorthAxe(t *testing.T, w *World, e *entity) bool {
@@ -34,53 +38,90 @@ func checkNorthAxe(t *testing.T, w *World, e *entity, gold int) {
 }
 
 func TestNorth34YamCounter(t *testing.T) {
-	w, _, g := setup(t)
-	w.Do(func() {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "axe.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var e *entity
+	var w *World
+	reload := func() {
+		if w != nil {
+			w.saveAIActor(e)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("flush")
+			}
+		}
+		next := New(g, db, slog.Default(), 1)
+		t.Cleanup(func() { next.Flush(8 * time.Second); close(next.saves) })
+		w = next
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
-			t.Error(err)
-			return
+			t.Fatal(err)
 		}
 		gemLibrary(t, w)
 		w.EnableAIResidentExpeditions()
-		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2009, 16, 34)
-		equipGemTraveller(t, w, e)
-		removeAntelopeFeather(e)
-		for _, id := range []int{4, 9, 10, 11, 12, 13, 37, 38} {
-			e.setEventDone(id)
-		}
-		for _, id := range []int{2474, 2697, 13061} {
-			w.addItem(e.inv, w.newItem(g.Items[id]))
-		}
-		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13072]), w.newItem(g.Items[13070])})
-		if a := w.yamTripEntry(e); a.Progress == "" || a.Reason == "" || a.GoldBudget != 0 {
-			t.Error("missing counter hint")
-		}
-		e.char.Gold = w.residentProtectedGold(e) + 2049
-		if w.planYamDeparture(e).value > 0 {
-			t.Error("missing deposit cost")
-		}
-		e.char.Gold = 50000
-		for tick := range 24 {
-			if e.floor == 1400 {
-				break
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		if e == nil {
+			e = w.placeAIActor(p, 1300, 69, 51)
+		} else {
+			w.startAIResident(p)
+			e = p.entity
+			if e == nil {
+				t.Fatal("missing resident")
 			}
-			w.chooseResidentIntent(e)
-			bid := residentSelectedBid(e.aiActor.resident.intent)
-			if bid.Quest != yamDeparture || !w.runResidentScoredAction(e, bid) {
-				t.Error("departure", tick, bid.Quest, e.floor)
+		}
+	}
+	reload()
+	e.char.Elder, e.char.Hometown = -1, 1
+	e.setEventNow(37)
+	equipGemTraveller(t, w, e)
+	removeAntelopeFeather(e)
+	for _, id := range []int{4, 9, 10, 11, 12, 13, 37, 38} {
+		e.setEventDone(id)
+	}
+	for _, id := range []int{2474, 2697, 13061} {
+		w.addItem(e.inv, w.newItem(g.Items[id]))
+	}
+	e.char.Pool = poolString([]*Item{w.newItem(g.Items[13072]), w.newItem(g.Items[13070])})
+	e.char.Gold = w.residentProtectedGold(e) + 2049
+	if w.planYamDeparture(e).value > 0 {
+		t.Error("missing deposit cost")
+	}
+	e.char.Gold = 50000
+	advance := func(done func() bool) {
+		now := w.now()
+		w.now = func() time.Time { return now }
+		for range 180 {
+			now = now.Add(time.Second)
+			e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = StepBurst
+			w.stepAIResident(e)
+			if done() {
+				reload()
 				return
 			}
 		}
-		pool := parsePool(e.char.Pool)
-		if e.floor != 1400 || e.char.Gold != 49950 || len(pool) != 1 || pool[0].ID != 13061 || !w.hasItem(e, 13072) || w.hasItem(e, 13070) || w.yamTripEntry(e).GoldBudget != 2000 {
-			t.Error("arrival", e.floor, e.char.Gold, len(pool))
-			return
-		}
-		if !north37Continue(t, w, e, 11) || !playYam(t, w, e) || e.char.Gold != 47950 {
-			t.Error("delivery", e.floor, e.char.Gold)
-		}
-	})
-	if w.Panics() != 0 {
-		t.Fatal("panic")
+		t.Fatal("no transfer", e.floor, e.x, e.y, residentSelectedBid(e.aiActor.resident.intent).Quest, e.aiActor.goal)
+	}
+	advance(func() bool { return e.floor == 2009 })
+	if a := w.yamTripEntry(e); a.Progress == "" || a.Reason == "" || a.GoldBudget != 0 {
+		t.Fatal("counter hint")
+	}
+	advance(func() bool { return w.hasItem(e, 13072) })
+	advance(func() bool { return !w.hasItem(e, 13061) })
+	advance(func() bool { return w.hasItem(e, 13070) })
+	advance(func() bool { return e.floor == 1400 })
+	pool := parsePool(e.char.Pool)
+	if e.floor != 1400 || e.char.Gold != 49950 || len(pool) != 1 || pool[0].ID != 13061 || !w.hasItem(e, 13072) || w.hasItem(e, 13070) || w.yamTripEntry(e).GoldBudget != 2000 {
+		t.Error("arrival", e.floor, e.char.Gold, len(pool))
+		return
+	}
+	if !north37Continue(t, w, e, 11) || !playYam(t, w, e) || e.char.Gold != 47950 {
+		t.Error("delivery", e.floor, e.char.Gold)
+	}
+	reload()
+	if w.countItem(e, 2448) != 1 || e.char.Gold != 47950 {
+		t.Fatal("reward")
 	}
 }

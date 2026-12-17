@@ -25,7 +25,10 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 		case 2006, 2000, 2009, 7407, 7119, 7203, 7305:
 			a.Title = "马祖送信后 · 寄放店备票"
 			a.Progress = "回记录点后准备送斧"
-			a.Purpose = "在寄放店取霍特尔单人票和卡坦单人票，可寄放萨村余票。用卡坦票飞到卡坦，留霍特尔票送斧。"
+			a.Purpose = "在寄放店取霍特尔单人票和卡坦单人票，可寄放萨村余票，每件 50 石币。用卡坦票飞到卡坦，留霍特尔票送斧。"
+			if w.hasItem(e, 13072) && w.hasItem(e, 13070) {
+				a.Purpose = "已带齐两地单人票，用卡坦票飞到卡坦，保留霍特尔票送斧。"
+			}
 			return fail(a.Purpose + "到村后再选准备，缺卡坦回信票需 2000 石币。")
 		case 1300, 1302, 1400:
 			a.Title = "马祖送信后 · 去卡坦送斧"
