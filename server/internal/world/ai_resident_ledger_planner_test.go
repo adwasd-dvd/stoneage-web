@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -15,11 +16,14 @@ type ledgerPlannerTestModel struct {
 	release <-chan struct{}
 }
 
-func (m ledgerPlannerTestModel) Reply(_ context.Context, prompt, input string) (string, error) {
+func (m ledgerPlannerTestModel) Reply(ctx context.Context, prompt, input string) (string, error) {
 	var observation actorObservation
 	if strings.HasPrefix(prompt, "台账规划") {
 		if err := json.Unmarshal([]byte(input), &observation); err != nil {
 			return "", err
+		}
+		if !slices.Equal(LedgerChoices(ctx), observation.Options) {
+			return "", fmt.Errorf("ledger choices differ from observation")
 		}
 		m.input <- observation
 		if m.release != nil {

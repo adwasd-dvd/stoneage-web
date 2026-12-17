@@ -138,10 +138,32 @@ func (c *chatGPTDialogue) Reply(ctx context.Context, instructions, question stri
 	if token == "" {
 		return "", errors.New("the AI authorization file is empty")
 	}
-	body, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model": c.model, "instructions": instructions, "store": false, "stream": true,
 		"input": []map[string]string{{"role": "user", "content": question}},
-	})
+	}
+	if c.model == "gpt-6-luna" {
+		if choices := world.LedgerChoices(ctx); len(choices) > 0 {
+			// Repeated bids may name the same action. JSON Schema enums
+			// must be unique. Preserve the first occurrence and keep.
+			ids := make([]string, 0, len(choices))
+			seen := make(map[string]bool, len(choices))
+			for _, id := range choices {
+				if !seen[id] {
+					ids = append(ids, id)
+					seen[id] = true
+				}
+			}
+			payload["text"] = map[string]any{"format": map[string]any{
+				"type": "json_schema", "name": "resident_ledger_choice", "strict": true,
+				"schema": map[string]any{
+					"type": "object", "additionalProperties": false, "required": []string{"goal"},
+					"properties": map[string]any{"goal": map[string]any{"type": "string", "enum": ids}},
+				},
+			}}
+		}
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
 	}
