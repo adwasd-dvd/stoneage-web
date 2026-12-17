@@ -111,7 +111,9 @@ func TestOrdinaryWildCatch(t *testing.T) {
 			now = now.Add(800 * time.Millisecond)
 			a.pacedStep, a.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			e.stepTokens = 2
-			if !w.stepResidentPetPractice(e) || e.fight != nil {
+			// Let expired intents compete again while walking to an encounter.
+			w.chooseResidentIntent(e)
+			if !w.stepResidentSelectedSkill(e) || e.fight != nil {
 				break
 			}
 		}
@@ -121,7 +123,7 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		}
 		next := e.fight
 		if next == nil || next == ft || next.pet != slot || w.petAt(e, next.pet) != p || !next.b.F[next.slot+5].Alive() {
-			t.Errorf("captured pet did not enter the next battle from slot %d", slot)
+			t.Errorf("captured pet did not enter the next battle from slot %d (intent=%s, remaining=%v)", slot, a.resident.intent.Goal, a.resident.intent.Until.Sub(now))
 		}
 	})
 }
