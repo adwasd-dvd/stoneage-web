@@ -17,7 +17,7 @@ func (w *World) marefiaScenery(template, level, here int) (floor, next int) {
 		return
 	}
 	for seg := range strings.SplitSeq(w.game.PetTalk[template], "OVER") {
-		l, f, n := sceneryStep(seg)
+		l, f, n := sceneryStep(seg, level)
 		if l != level {
 			continue
 		}
@@ -31,7 +31,7 @@ func (w *World) marefiaScenery(template, level, here int) (floor, next int) {
 
 // Keep the dialogue order for resident planning, including both second-
 // generation destinations at 25. Never treat a negative FLOOR hint as a goal.
-func sceneryStep(seg string) (level, floor, next int) {
+func sceneryStep(seg string, wanted int) (level, floor, next int) {
 	if !strings.Contains(seg, "EVENTRUN") {
 		return
 	}
@@ -41,7 +41,7 @@ func sceneryStep(seg string) (level, floor, next int) {
 		return
 	}
 	l, err := strconv.Atoi(value)
-	if err != nil || l < 10 || l >= 79 || strconv.Itoa(l) != value {
+	if err != nil || l < 10 || l >= 79 || wanted != 0 && l != wanted || strconv.Itoa(l) != value {
 		return
 	}
 	dest, _ := data.ArgField(seg, "FLOOR")
@@ -67,16 +67,13 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 	rows := make([]MarefiaFact, 0, 29)
 	for i, template := range []int{transPetRebel, transPetRebl2} {
 		for seg := range strings.SplitSeq(talk[template], "OVER") {
-			l, f, n := sceneryStep(seg)
+			l, f, n := sceneryStep(seg, 0)
 			if l == 0 || l%5 != 0 || n != min(79, l+5) {
 				continue
 			}
-			row := MarefiaFact{Generation: i + 1, Level: l, Floor: f, NextLimit: n, Action: sceneryAction(n)}
+			row := MarefiaFact{Generation: i + 1, Level: l, Floor: f, NextLimit: n, Action: sceneryAdvice(template, l, f, n)}
 			if l == 65 {
 				row.FreeBag = 3
-			}
-			if template == transPetRebl2 && l == 25 && f == 5578 {
-				row.Action += "若只听到提示且上限未变，可再对话。"
 			}
 			rows = append(rows, row)
 		}
@@ -91,6 +88,15 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 		return a.Floor - b.Floor
 	})
 	return slices.Compact(rows)
+}
+
+func sceneryAdvice(template, level, floor, next int) string {
+	// ptalk06 also matches a clue on 5578. An arrival does not mean success.
+	hint := sceneryAction(next)
+	if template == transPetRebl2 && level == 25 && floor == 5578 {
+		return hint + "若只听到提示且上限未变，可再对话。"
+	}
+	return hint
 }
 
 func sceneryAction(next int) string {
@@ -220,7 +226,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			k.Phase = "at-scenery"
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
-		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAction(next))
+		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAdvice(pet.TempNo, level, d.floor, next))
 		if id == mmSamugir || id == mmKatanFromCamp {
 			k.Next += "若只听到伤势提示且上限未变，请先恢复后再对话。"
 		}

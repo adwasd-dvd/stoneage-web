@@ -1,6 +1,11 @@
 package world
 
-import "testing"
+import (
+	"sa/server/internal/proto"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestMarefiaReferences(t *testing.T) {
 	w, _, g := setup(t)
@@ -34,4 +39,36 @@ func TestMarefiaReferences(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestMarefiaGuideNearby(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "mm-guide", 1000, 47, 82)
+	client := &fakeClient{}
+	w.Enter(c, client)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		e := w.players[int(c.ID)]
+		w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], e.floor, e.x, e.y)
+		note, ok := w.publicFieldGuide("MM15级看风景")
+		if !ok || !strings.Contains(note.Text, "1400") || !strings.Contains(note.Text, "3400") {
+			t.Error(note)
+		}
+		if note, ok := w.publicFieldGuide("一代MM65"); !ok || !strings.Contains(note.Text, "三个道具空位") {
+			t.Error(note)
+		}
+	})
+	client.take()
+	w.Chat(int(c.ID), "near", "二代玛蕾菲雅25级去哪看风景？", 0, 3)
+	for _, event := range client.take() {
+		if msg, ok := event.(*proto.ChatMsg); ok && msg.Channel == "near" && msg.FromID != int(c.ID) && strings.Contains(msg.Text, "5577 或 5578") && strings.Contains(msg.Text, "再对话") && !strings.Contains(msg.Text, "5542") {
+			return
+		}
+	}
+	t.Fatal("missing generation-specific reply")
 }
