@@ -649,9 +649,30 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		w.chooseResidentIntent(e)
-		if w.stepResidentLedgerPlanner(e) {
-			return
+		// Settle a pending decision before acting. For a new request, let
+		// the native action take its step first: it may cross a map or
+		// start a script, invalidating a plan before the model even runs.
+		if l := r.workLedger; l != nil && w.residentLedgerPlannerEnabled() {
+			if l.planner.pending != nil {
+				if w.stepResidentLedgerPlanner(e) {
+					return
+				}
+			} else if l.planner.events != 0 {
+				floor := e.floor
+				w.stepResidentRuleAction(e)
+				if e.aiActor == p && p.entity == e && p.resident == r && r.workLedger == l && e.floor == floor && l.planner.pending == nil {
+					w.stepResidentLedgerPlanner(e)
+				}
+				return
+			}
 		}
+	}
+	w.stepResidentRuleAction(e)
+}
+
+func (w *World) stepResidentRuleAction(e *entity) {
+	p, r := e.aiActor, e.aiActor.resident
+	if w.aiActors.adaptiveTraining {
 		if w.stepResidentSelectedSkill(e) {
 			return
 		}
