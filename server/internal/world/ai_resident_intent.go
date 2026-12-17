@@ -193,8 +193,11 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
+	if e.floor == fishingOutskirts && (r.intent.Goal == "" || r.intent.Goal == "pet") && r.script == nil && r.sharedAssist == nil && w.prepareKatanCrossing(e, residentSelectedBid(r.intent).trainee) {
+		return true
+	}
 	if r.intent.Goal == "pet" && r.script == nil && r.sharedAssist == nil {
-		if m := residentSelectedBid(r.intent).trainee; m != nil && m.Level == 10 && m.LimitLevel == 10 {
+		if m := residentSelectedBid(r.intent).trainee; m != nil && m.Level == m.LimitLevel {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
@@ -758,9 +761,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			rate = max(rate, 4.8)
 		}
 		// Compete as a pet bid. Don't attach a nearby capture script to this goal.
-		if practice >= 0 && w.residentFirstMarefia(e, e.pets.Pets[practice]) {
+		if practice >= 0 && w.residentMarefiaTrainee(e, e.pets.Pets[practice]) {
 			trainee = e.pets.Pets[practice]
-			reason, rate = firstMarefiaPracticeGoal, 6
+			reason, rate = marefiaPracticeGoal(trainee), 6
 		}
 		choices = append(choices, residentChoice{"pet", reason, rate})
 	}

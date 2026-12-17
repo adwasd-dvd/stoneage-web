@@ -713,6 +713,9 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			if guard := b.guard(w, e, step.At); guard != nil {
 				if e.aiActor == nil {
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
+				} else if !t.guardAttempted && t.destination.program != nil && t.destination.program.ID == mmKatanFromCamp && e.x == b.approach[0] && e.y == b.approach[1] && w.recoverKatanTeam(e, nil) {
+					// Ordinary encounters on the way can leave the team below the danger threshold.
+					return
 				} else if !b.challenge(w, e, guard, &t.guardAttempted) {
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.wait)
 				}

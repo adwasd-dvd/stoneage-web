@@ -18,6 +18,7 @@ const (
 )
 
 type aiResident struct {
+	katanTalk       sceneryTalk
 	abuVisit        string    // independent spring stops, never authorize a tour battle
 	shinzoFareUntil time.Time // single-use permission from a fresh acceptance, never persisted
 	experienceDraft *experienceScriptDraft
@@ -329,6 +330,9 @@ func (w *World) stepAIResident(e *entity) {
 	// The retry probe is checked before any controller can take over.
 	w.checkResidentRetryProbe(e)
 	if w.stepResidentSharedAssist(e) || e.assistTask != nil {
+		return
+	}
+	if e.floor == 1400 && w.resumeKatanTalk(e) {
 		return
 	}
 	// Feeding the fusion egg comes first, mid-activity too: it is one item

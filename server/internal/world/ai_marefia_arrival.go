@@ -87,7 +87,7 @@ func (w *World) residentSceneryReady(e *entity, program *activities.Script, leve
 	if w.mmFlightBlock(e, program.ID) != "" || kinzoWrongBank(e, program.ID) || d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
 		return false
 	}
-	if program.ID == katanSceneryID && !katanBattle.ready(w, e) {
+	if (program.ID == katanSceneryID || program.ID == mmKatanFromCamp) && !katanBattle.ready(w, e) {
 		return false
 	}
 	if program.ID == mineSceneryID {

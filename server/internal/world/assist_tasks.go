@@ -827,7 +827,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			return nil, task.rejectStart(e, assistReasonUnavailable, "这条路线需要玩家手动继续")
 		}
 		// Even if already at the destination, never jump past a manual handoff.
-		if planned != nil || manual {
+		if planned != nil || manual || destination.program != nil && destination.program.ID == mmKatanFromCamp {
 			task.training.strictOrder = true
 			task.training.step = 0
 		}

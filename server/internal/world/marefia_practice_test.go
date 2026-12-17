@@ -3,6 +3,7 @@ package world
 import (
 	"log/slog"
 	"math/rand/v2"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				}
 				if m != nil && (m.Level != last || m.Level == 10) {
 					last = m.Level
-					if last == 1 && (!w.residentFirstMarefia(e, m) || w.residentPetPracticeTarget(e, m) != 10) {
+					if last == 1 && (!w.residentMarefiaTrainee(e, m) || w.residentPetPracticeTarget(e, m) != 10) {
 						t.Error("wrong first leg")
 						return
 					}
@@ -122,7 +123,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					}
 					if !ready && last == 10 && e.pets.Battle == 2 && e.fight == nil {
 						floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)
-						if !training || battles == 0 || m.LimitLevel != 10 || floor != 1000 || next != 15 || !strings.Contains(w.residentMarefiaPlan(e), "1000") || w.residentFirstMarefia(e, m) || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
+						if !training || battles == 0 || m.LimitLevel != 10 || floor != 1000 || next != 15 || !strings.Contains(w.residentMarefiaPlan(e), "1000") || w.residentMarefiaTrainee(e, m) || e.pets.Pets[2] != pet || !w.hasItem(e, 19624) {
 							t.Error("bad handoff", battles, w.residentMarefiaPlan(e))
 							return
 						}
@@ -168,6 +169,169 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		} else if !strings.Contains(next.residentMarefiaPlan(e), "1000") {
 			t.Error("lost destination")
 		}
+		if !tc.walk {
+			continue
+		}
+		w = next
+		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		if fixed {
+			w.EnableFixedResidentLevelingCampaign()
+		}
+		for _, o := range w.aiActors.profiles {
+			o.suspended = true
+		}
+		profile.suspended = false
+		w.Rules.EncounterRate = 1
+		w.Rules.ShareExp = true
+		w.rnd = rand.New(rand.NewPCG(2097, 1))
+		now := w.now()
+		w.now = func() time.Time { return now }
+		var spirit *Pet
+		for _, m := range e.pets.Pets {
+			if m != nil && m.TempNo == transPetRebel {
+				spirit = m
+			}
+		}
+		r := profile.resident
+
+		if spirit == nil {
+			t.Fatal("missing MM")
+		}
+		guards, fights := 0, 0
+		viaVillage := false
+		if tc.visitor {
+			for range 81 {
+				w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
+			}
+		}
+		interrupted := false
+		injured := false
+		bridgeWound := false
+		for i := 0; i < 11000 && spirit.LimitLevel != 20; i++ {
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc != nil {
+					guards++
+					if !viaVillage || e.floor != 100 || e.x != 472 || e.y != 298 || room.npc.name != "坏心眼的愿藏" || spirit.Level != 15 || spirit.LimitLevel != 15 || e.pets.Battle != 2 {
+						t.Fatal("unexpected crossing", tc, room.npc.name, e.floor, e.x, e.y, e.pets.Battle)
+					}
+				} else if w.petAt(e, e.pets.Battle) == spirit {
+					fights++
+				}
+				for turn := 0; turn < 80 && e.fight != nil; turn++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+			if tc.visitor && !bridgeWound && guards == 0 && e.floor == 100 && e.x == 472 && e.y == 298 {
+				e.char.HP = w.stats(e).MaxHP * 85 / 100
+				bridgeWound = true
+			}
+			if fixed && !injured && spirit.Level == 15 && e.floor == 100 && e.pets.Battle == 2 {
+				veteranPet := w.petAt(e, 2)
+				veteranPet.HP = w.petMaxHP(veteranPet) * 85 / 100
+				injured = true
+			}
+			if tc.visitor && r.katanTalk.crowded == 7 && !interrupted {
+				if r.sharedAssist == nil || spirit.LimitLevel != 15 {
+					t.Fatal("crowded landing abandoned or incorrectly raised")
+				}
+				w.removeAIActor(profile)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("interrupted flush")
+				}
+				w.startAIResident(profile)
+				e = profile.entity
+				if e == nil {
+					t.Fatal("wake missing")
+				}
+				if r.katanTalk.pet != nil || !w.resumeKatanTalk(e) || r.katanTalk.crowded != 1 {
+					t.Fatal("roster wake lost pending Katan talk", e.floor, e.x, e.y)
+				}
+				w.RecordAIHistory = true
+				for range katanCrowdLimit - 2 {
+					if !w.resumeKatanTalk(e) {
+						t.Fatal("stopped before crowd limit")
+					}
+				}
+				if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) || len(profile.history) == 0 || profile.history[len(profile.history)-1].Kind != "卡坦解限未完成" {
+					t.Fatal("crowd timeout unrecorded")
+				}
+				w.removeAIActor(profile)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("wake flush")
+				}
+				w = New(g, db, slog.Default(), 1)
+				defer close(w.saves)
+				defer w.Flush(8 * time.Second)
+				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+					t.Fatal(err)
+				}
+				w.EnableAIResidentExpeditions()
+				profile = w.aiActors.profiles[aiCompanionProfiles]
+				r = profile.resident
+				e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+				spirit = nil
+				for _, m := range e.pets.Pets {
+					if m != nil && m.TempNo == transPetRebel {
+						spirit = m
+					}
+				}
+				if spirit == nil || spirit.LimitLevel != 15 || e.floor != 1400 {
+					t.Fatal("lost pending arrival")
+				}
+				for range 6 {
+					w.stepAIResident(e)
+					if spirit.LimitLevel == 20 {
+						break
+					}
+				}
+				interrupted = true
+				break
+			}
+			if e.floor == 1000 && spirit.Level == 15 && spirit.LimitLevel == 15 {
+				viaVillage = true
+			}
+			e.stepTokens = StepBurst
+			now = now.Add(time.Second)
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+		}
+		if tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
+		}
+		w.removeAIActor(profile)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("Katan flush")
+		}
+		after := New(g, db, slog.Default(), 1)
+		defer close(after.saves)
+		defer after.Flush(8 * time.Second)
+		if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		p := after.aiActors.profiles[aiCompanionProfiles]
+		landed := after.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if landed.floor != 1400 || landed.x != 72 || landed.y != 107 || !after.hasItem(landed, 19624) || landed.pets.Battle != 2 || landed.pets.Pets[2] == nil || landed.pets.Pets[2].TempNo != veteran {
+			t.Fatal("lost Katan arrival", tc)
+		}
+		found := false
+		for _, m := range landed.pets.Pets {
+			if m != nil && m.TempNo == transPetRebel && m.Owner == landed.char.ID && m.Level == 15 && m.LimitLevel == 20 {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("lost Katan cap", tc)
+		}
 
 	}
 }
@@ -197,61 +361,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("claim")
 		}
 	})
-	w.PetState(id, 0, "battle")
-	last, battles := 0, 0
-	for i := 0; i < 6000 && !t.Failed(); i++ {
-		target, skill := -1, -1
-		w.Do(func() {
-			e := w.players[id]
-			m := e.pets.Pets[0]
-			if m == nil || m.HP <= 0 || e.pets.Battle != 0 {
-				t.Error("lost trainee")
-				return
-			}
-			if e.fight == nil {
-				if m.Level != last {
-					last = m.Level
-					t.Log(last, battles, m.HP, m.Exp)
-				}
-				if last >= 10 {
-					return
-				}
-				for j := 0; j < 3000 && e.fight == nil; j++ {
-					w.rollEncounter(e)
-				}
-				if e.fight == nil {
-					t.Error("no encounter")
-					return
-				}
-				battles++
-			}
-			ft := e.fight
-			for i, f := range ft.b.F {
-				if i >= 10 && f.Alive() {
-					target = i
-					break
-				}
-			}
-			if pf := ft.b.F[ft.slot+5]; pf.Alive() {
-				for i, s := range pf.Skills {
-					if s != nil && s.Name == "攻击" {
-						skill = i
-						break
-					}
-				}
-			}
-		})
-		if target < 0 {
-			break
-		}
-		w.BattleCommand(id, "attack", target, -1)
-		w.BattlePetCommand(id, skill, target)
-		cl.take()
-	}
-	if last != 10 {
-		t.Fatal("level", last, battles)
-	}
-	w.PetState(id, 2, "battle")
+	practiceToCap(t, w, cl, id, 10)
 	w.Leave(id, cl)
 	flushSaves(w)
 	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
@@ -323,7 +433,192 @@ func testFirstPractice(t *testing.T, walk bool) {
 	if !t.Failed() {
 		talkAtGrowthStation(t, w, cl, id, spirit, 10, 1000, x, y, d)
 	}
+	if t.Failed() {
+		return
+	}
+	// Stage recovery and the same outdoor camp, not a level, victory or destination.
+	w.Do(func() {
+		e := w.players[id]
+		w.healPets(e)
+		e.char.HP = w.stats(e).MaxHP
+		w.placeOnFloor(e, 100, 365, 440, 0)
+		w.Rules.EncounterRate = 1
+	})
+	practiceToCap(t, w, cl, id, 15)
+	guard := findNPC(t, w, "NPCEnemy", "sb_ganzo.arg")
+	w.Do(func() {
+		e := w.players[id]
+		w.healPets(e)
+		e.char.HP = w.stats(e).MaxHP
+		w.Rules.EncounterRate = 0
+		if k := w.sceneryKnowledge(e, mmKatanFromCamp); k == nil || k.Phase != "travel" {
+			t.Error("missing Katan advice")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmKatanFromCamp, Action: "start"})
+	var crossing *playerAssistTask
+	advance := func() {
+		w.Do(func() {
+			e := w.players[id]
+			if crossing == nil {
+				crossing = e.assistTask
+			}
+			if crossing == nil {
+				t.Error("missing crossing")
+				return
+			}
+			now, clock := w.now(), w.now
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			for i := 0; i < 2200 && crossing.state == "running"; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+			if crossing.state == "paused" {
+				if e.floor != 100 || e.x != 472 || e.y != 298 || crossing.result().Detail != katanBattle.prompt || e.fight != nil {
+					t.Error("unexpected pause", e.floor, e.x, e.y, crossing.result())
+					return
+				}
+				w.face(e, guard)
+			}
+		})
+	}
+	advance()
+	if t.Failed() || crossing.state != "paused" {
+		t.Fatal("manual challenge missing")
+	}
+	cl.take()
+	talkYes(t, w, id, cl, guard)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	for i := 0; i < 80; i++ {
+		target, skill := -1, -1
+		w.Do(func() {
+			e := w.players[id]
+			if e.fight != nil {
+				target, skill = trainingAim(e)
+			}
+		})
+		if target < 0 {
+			break
+		}
+		w.BattleCommand(id, "attack", target, -1)
+		w.BattlePetCommand(id, skill, target)
+		cl.take()
+	}
+	w.Do(func() {
+		e := w.players[id]
+		if e.fight != nil || crossing.state != "paused" || !guard.hidden() {
+			t.Error("guard or confirmation", e.floor, e.char.HP, crossing.state)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	advance()
+	w.Do(func() {
+		e := w.players[id]
+		if crossing.result().State != assistTaskCompleted || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.LimitLevel != 15 || e.pets.Battle != 2 {
+			t.Error("Katan", e.floor, e.x, e.y, crossing.result())
+			return
+		}
+		x, y = e.x, e.y
+		var ok bool
+		d, ok = walkableStep(g, g.Floors[e.floor], x, y)
+		if !ok {
+			t.Error("no pet space")
+			return
+		}
+		e.dir = d
+	})
+	if t.Failed() {
+		return
+	}
+	talkAtGrowthStation(t, w, cl, id, spirit, 15, 1400, x, y, d)
+	w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		m := e.pets.Pets[0]
+		if e.floor != 1400 || m == nil || m.TempNo != transPetRebel || m.Level != 15 || m.LimitLevel != 20 || m.Owner != c.ID || !w.hasItem(e, 19624) || e.pets.Battle != 2 {
+			t.Error("lost Katan cap")
+		}
+	})
+
 }
+func trainingAim(e *entity) (target, skill int) {
+	target, skill = -1, -1
+	ft := e.fight
+	for i, f := range ft.b.F {
+		if i >= 10 && f.Alive() {
+			target = i
+			break
+		}
+	}
+	if pf := ft.b.F[ft.slot+5]; pf.Alive() {
+		for i, s := range pf.Skills {
+			if s != nil && s.Name == "攻击" {
+				skill = i
+				break
+			}
+		}
+	}
+	return
+}
+
+func practiceToCap(t *testing.T, w *World, cl *fakeClient, id, cap int) {
+	t.Helper()
+	w.PetState(id, 0, "battle")
+	last, battles := 0, 0
+	for i := 0; i < 6000 && !t.Failed(); i++ {
+		target, skill := -1, -1
+		w.Do(func() {
+			e := w.players[id]
+			m := e.pets.Pets[0]
+			if m == nil || m.HP <= 0 || e.pets.Battle != 0 {
+				t.Error("lost trainee")
+				return
+			}
+			if e.fight == nil {
+				if m.Level != last {
+					last = m.Level
+					t.Log(last, battles, m.HP, m.Exp)
+				}
+				if last >= cap {
+					return
+				}
+				for j := 0; j < 3000 && e.fight == nil; j++ {
+					w.rollEncounter(e)
+				}
+				if e.fight == nil {
+					t.Error("no encounter")
+					return
+				}
+				battles++
+			}
+			target, skill = trainingAim(e)
+
+		})
+		if target < 0 {
+			break
+		}
+		w.BattleCommand(id, "attack", target, -1)
+		w.BattlePetCommand(id, skill, target)
+		cl.take()
+	}
+	if last != cap {
+		t.Fatal("level", last, battles)
+	}
+	w.PetState(id, 2, "battle")
+
+}
+
 func TestResidentMarefiaPracticeConditions(t *testing.T) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
@@ -334,24 +629,24 @@ func TestResidentMarefiaPracticeConditions(t *testing.T) {
 		e.inv = &inventory{}
 		m := w.petFromEnemy(g.Battle.Enemies[1479])
 		m.bindMarefiaOwner(e.char.ID)
-		if w.residentFirstMarefia(e, m) {
+		if w.residentMarefiaTrainee(e, m) {
 			t.Error("a gift alone is not a quest")
 		}
 		e.setEventDone(70)
-		if w.residentFirstMarefia(e, m) {
+		if w.residentMarefiaTrainee(e, m) {
 			t.Error("missing necklace")
 		}
 		w.addItem(e.inv, w.newItem(g.Items[19624]))
-		if !w.residentFirstMarefia(e, m) {
+		if !w.residentMarefiaTrainee(e, m) {
 			t.Error("eligible after campaign")
 		}
 		e.char.Level = 69
-		if !w.fixedResidentLeveling(e) || w.residentFirstMarefia(e, m) {
+		if !w.fixedResidentLeveling(e) || w.residentMarefiaTrainee(e, m) {
 			t.Error("fixed campaign interrupted")
 		}
 		e.char.Level = 70
 		m.Owner++
-		if w.residentFirstMarefia(e, m) {
+		if w.residentMarefiaTrainee(e, m) {
 			t.Error("foreign spirit")
 		}
 	})
