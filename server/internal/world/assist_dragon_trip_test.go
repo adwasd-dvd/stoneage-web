@@ -211,6 +211,17 @@ func replayDragonResident(t *testing.T, afterTiger bool) {
 		if k == nil || !strings.Contains(k.Next, d.name) || (k.Phase == "feather") != (i == 0 && afterTiger) || k.NeedFree != []int{4, 3, 1, 0}[i] {
 			t.Fatalf("resident guide %+v", k)
 		}
+		if i == 1 {
+			trip := e.assistTask.gems
+			saved := *trip
+			for len(trip.legs) > 0 && trip.legs[0].route.Action == "walk" {
+				trip.advance()
+			}
+			if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "encounter" || !strings.Contains(k.Next, "疾速之龙") {
+				t.Fatalf("encounter guide %+v", k)
+			}
+			*trip = saved
+		}
 		if i == 0 && afterTiger {
 			runGemTest(t, w, e, 3300)
 		}

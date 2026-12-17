@@ -466,23 +466,34 @@ func (w *World) dragonKnowledge(e *entity, id string) *questKnowledge {
 		return k
 	}
 	d := dragonChoice(id)
-	a, trip := w.dragonEntry(e, d)
-	k.Quest, k.Next = a.Title, a.Reason
+	var trip *gemTrip
 	if t := e.assistTask; t != nil && t.start.ID == id && t.gems != nil {
-		if _, why := w.dragonTripCheck(e, t.gems); why != "" {
+		k.Quest = "龙洞任务 · 换" + d.name
+		trip = t.gems
+		if _, why := w.dragonTripCheck(e, trip); why != "" {
 			k.Next = why
 			return k
 		}
-	}
-	if trip == nil {
-		return k
+		if trip.legs[0].route.Action == "feather" {
+			if _, why := w.dragonTicket(e); why != "" {
+				k.Next = why
+				return k
+			}
+		}
+	} else {
+		a, planned := w.dragonEntry(e, d)
+		k.Quest, k.Next = a.Title, a.Reason
+		if planned == nil {
+			return k
+		}
+		trip = planned
 	}
 	var missing []string
-	if !trip.held[3] {
+	if !w.hasItem(e, 2505) {
 		missing = append(missing, "一楼领龙之魅笛")
 	}
 	for i, site := range dragonSites {
-		if !trip.held[i] {
+		if !w.hasItem(e, dragonInputs[i]) {
 			missing = append(missing, fmt.Sprintf("%d楼找%s之龙取玉", site.floor-20800, site.name))
 		}
 	}
