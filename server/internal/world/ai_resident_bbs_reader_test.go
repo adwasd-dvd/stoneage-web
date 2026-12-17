@@ -42,6 +42,13 @@ func TestResidentBBSRaisesUntriedRouteUtility(t *testing.T) {
 		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
 			t.Fatalf("own sample should win over a post, got %.2f", got)
 		}
+		// Personal boosts must not dominate the travel comparison.
+		own := e.aiActor.resident.training.known[route.Destination.Encounter]
+		own.Score, own.Base = 20, &residentPracticeBase{Score: 2, XPPerMinute: 300, Pace: 1}
+		e.aiActor.resident.training.known[route.Destination.Encounter] = own
+		if got, _ := w.residentNativeRouteUtility(e, d); got != 2 {
+			t.Fatalf("personal bonus in travel utility %.2f", got)
+		}
 		// A post most readers failed on is no longer an input.
 		e.aiActor.resident.training.known = nil
 		post.Failed = 2
@@ -74,6 +81,8 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 			t.Fatal(err)
 		}
 		post := bbsTrainingPost(w, e.floor, there.Index, target.x, target.y, 13, 6)
+		trial.latestLocation = trial.latest
+		trial.latest = &residentTrainingScore{PerMinute: 10, Elapsed: 3}
 		anchor, area, found := w.betterResidentTrainingSpot(e, trial)
 		if !found || area != there.Index || anchor != target {
 			t.Fatalf("a strong post should make its spot the candidate, got %v %d %+v", found, area, anchor)

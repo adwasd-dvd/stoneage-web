@@ -709,7 +709,7 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 	}
 	sample := r.training.known[script.Destination.Encounter]
 	if residentOwnRouteSample(e, sample, now) {
-		utility = min(6, max(-5, sample.Score))
+		utility = min(6, max(-5, sample.locationScore()))
 	} else if forum, _, ok := w.residentBBSEstimate(e, script.Destination.Floor, script.Destination.Encounter); ok {
 		// Another resident's measured post is a candidate input, weighed
 		// against the untried prior; the gates above already passed.
@@ -731,11 +731,11 @@ func (w *World) residentNativeRouteUtility(e *entity, d residentTrainingDestinat
 	if local := w.game.Battle.AreaAt(e.floor, e.x, e.y); local != nil && w.residentTrainingSpotAllowed(e, local) {
 		known := r.training.known[local.Index]
 		if known.Minutes >= 2 && now.Before(known.Until) && known.Team == (e.party != nil) &&
-			abs(known.Level-e.char.Level) < 3 && known.Spot != nil && known.Score > 0 {
+			abs(known.Level-e.char.Level) < 3 && known.Spot != nil && known.locationScore() > 0 {
 			// Fees and travel only need to be repaid when the alternative
 			// is already yielding some measured progress here.
 			feeCost := min(1, float64(script.TravelBudget)/float64(max(1, w.residentCashReserve(e))))
-			if utility <= known.Score+.3+feeCost {
+			if utility <= known.locationScore()+.3+feeCost {
 				return 0, false
 			}
 		}

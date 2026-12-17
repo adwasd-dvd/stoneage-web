@@ -429,8 +429,12 @@ func TestResidentPracticeSeparatesPersonalMultiplier(t *testing.T) {
 		if !ok || source != "shared" || rate != boosted.Base.Score || advice != rate || xph != 300*60 {
 			t.Fatalf("peer gain %v %v %s advice %v", rate, xph, source, advice)
 		}
-		if _, xp, src := w.residentAreaGain(author, area); xp != 3000*60 || src != "measured" {
-			t.Fatalf("owner lost payout %v %s", xp, src)
+		if own, xp, src := w.residentAreaGain(author, area); xp != xph || own != rate || boosted.locationScore() != rate || src != "measured" {
+			t.Fatalf("owner ranking is not comparable %v %v %s", own, xp, src)
+		}
+		trial.begin(*now)
+		if trial.latestLocation == nil || trial.latestLocation.PerMinute != rate || trial.latestLocation.Experience == trial.latest.Experience {
+			t.Fatal("personal multiplier leaked into next decision")
 		}
 		ordinary := measure(reader, 1)
 		if !ordinary.shareablePractice() || *ordinary.Base != *boosted.Base || len(w.aiActors.verifiedPractice) != 1 {
@@ -453,5 +457,29 @@ func TestResidentPracticeSeparatesPersonalMultiplier(t *testing.T) {
 	})
 	if !checked || w.Panics() != 0 {
 		t.Fatal("incomplete practice check")
+	}
+}
+
+func TestResidentPracticePaceChangesBetweenBattles(t *testing.T) {
+	w, _, _ := setup(t)
+	checked := false
+	w.Do(func() {
+		e, tr, now := spotTrial(t, w)
+		e.aiActor.resident.disposition.Sociability = 4
+		spotBattle(w, e, tr, 300)
+		*now = now.Add(time.Minute)
+		// Back at speed 1 before the next encounter.
+		w.residentPace = &residentPacing{hostLimit: 1, forumChanged: *now}
+		*now = now.Add(time.Minute)
+		spotBattle(w, e, tr, 300)
+		w.settleResidentTraining(e, tr)
+		sample := tr.known[tr.area]
+		if sample.Base == nil || sample.Base.Pace != 0 || sample.Shared || tr.latestShare != nil || len(w.aiActors.practiceReports) != 0 {
+			t.Fatalf("shared a mixed window %+v", sample)
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("missing pace check")
 	}
 }

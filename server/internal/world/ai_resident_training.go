@@ -59,6 +59,19 @@ type residentAbuSoloProof struct {
 	At    time.Time
 }
 
+// Rank locations on pre-multiplier progress. A legacy spot without a raw
+// measurement can retain a loss, but cannot claim a positive advantage.
+// Non-spot diagnostics (such as dry windows) have no comparable XP.
+func (s residentTrainingSample) locationScore() float64 {
+	if s.Base != nil {
+		return s.Base.Score
+	}
+	if s.Spot != nil && !s.MeasuredAt.IsZero() {
+		return min(0, s.Score)
+	}
+	return s.Score
+}
+
 // rateOneXP converts XP measured in this sample back to expRate 1, so a
 // proof keeps meaning the same number of kills after the rate changes.
 func (s residentTrainingSample) rateOneXP(xp float64) float64 {
@@ -98,14 +111,14 @@ func (w *World) residentLocalTrainingEstimate(e *entity) (float64, bool) {
 			continue
 		}
 		if sample.MeasuredAt.After(best.MeasuredAt) ||
-			sample.MeasuredAt.Equal(best.MeasuredAt) && sample.Score > best.Score {
+			sample.MeasuredAt.Equal(best.MeasuredAt) && sample.locationScore() > best.locationScore() {
 			best = sample
 		}
 	}
 	if best.Spot == nil {
 		return 2, false
 	}
-	return min(6, max(-5, best.Score)), best.Score > 0 && best.Spot.XPPerMinute > 0
+	return min(6, max(-5, best.locationScore())), best.locationScore() > 0 && best.Spot.XPPerMinute > 0
 }
 
 type residentTrainingScore struct {
@@ -282,6 +295,7 @@ type residentTrainingTrial struct {
 	known            map[int]residentTrainingSample
 	outcome          residentTrainingScore
 	latest           *residentTrainingScore
+	latestLocation   *residentTrainingScore // paired with latest, even after begin resets the yield accumulator
 	points           float64
 	spot             *residentPracticeSpot
 	spotXP           int
@@ -487,6 +501,11 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 	score := trial.outcome.settle(elapsed)
 	trial.points += score.PerMinute*max(1, score.Elapsed) + float64(score.CasualtyCost)
 	trial.latest = &score
+	trial.latestLocation = nil
+	if trial.forumYield.base() > 0 {
+		base := trial.forumYield.score(score, elapsed)
+		trial.latestLocation = &base
+	}
 	if trial.known == nil {
 		trial.known = make(map[int]residentTrainingSample)
 	}
@@ -534,13 +553,13 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 			sample.AbuSolo = previous.abuSoloProof()
 		}
 	}
-	sample.Shared = sample.Spot != nil && elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
-		e.aiActor.resident.disposition.Sociability >= 2
-	if sample.Shared && bbsWindow.baseXP > 0 && bbsWindow.pace > 0 && bbsWindow.score > 0 {
-		sample.Base = &residentPracticeBase{XPPerMinute: bbsWindow.baseXP / bbsWindow.minutes, Score: bbsWindow.score, Pace: bbsWindow.pace}
-	} else {
-		sample.Shared = false
+	if bbsWindow.baseXP > 0 && elapsed > 0 {
+		pace := w.stableBBSPace(bbsWindow.started, now, bbsWindow.pace)
+		sample.Base = &residentPracticeBase{XPPerMinute: bbsWindow.baseXP / max(1, bbsWindow.minutes), Score: bbsWindow.score, Pace: pace}
 	}
+	sample.Shared = sample.Base != nil && sample.Base.Pace > 0 && sample.Base.Score > 0 &&
+		elapsed >= time.Minute && !score.Dry && !sample.Avoid && sample.Score > 0 &&
+		e.aiActor.resident.disposition.Sociability >= 2
 	trial.known[trial.area] = sample
 	if sample.Shared {
 		trial.latestShare = &sample
@@ -842,7 +861,14 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 	best, bestArea, bestPost := aiWaypoint{}, 0, 0
 	found := false
 	now := w.now()
-	bestGain := 0.35 + 0.15*max(0, trial.latest.PerMinute)
+	currentScore := trial.latestLocation
+	if currentScore == nil {
+		currentScore = trial.latest
+	}
+	if currentScore == nil {
+		return aiWaypoint{}, 0, false
+	}
+	bestGain := 0.35 + 0.15*max(0, currentScore.PerMinute)
 	if e.aiActor.resident.alternateSpot {
 		bestGain *= 0.7
 	}
@@ -888,15 +914,15 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 		post := 0
 		// An untried recommendation gets a small exploration allowance;
 		// actual past results take precedence when available.
-		estimate := 0.55 + 0.7*trial.latest.Experience/max(1, trial.latest.Elapsed)
-		if trial.latest.Dry {
+		estimate := 0.55 + 0.7*currentScore.Experience/max(1, currentScore.Elapsed)
+		if currentScore.Dry {
 			estimate += 1.5 // A dry spot is worth replacing even at a neutral score.
 		}
 		if record, seen := trial.known[area.Index]; seen && now.Before(record.Until) && abs(record.Level-e.char.Level) < 3 {
 			if record.Avoid {
 				continue
 			}
-			estimate = record.Score
+			estimate = record.locationScore()
 		} else {
 			shared, ok := w.residentPracticeAdvice(e, area.Index)
 			if forum, id, posted := w.residentBBSEstimate(e, e.floor, area.Index); posted {
@@ -917,7 +943,7 @@ func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTri
 			continue
 		}
 		path := w.searchAIResidentPath(e, e.x, e.y, goal, 85)
-		gain := estimate - trial.latest.PerMinute - float64(len(path))*0.018
+		gain := estimate - currentScore.PerMinute - float64(len(path))*0.018
 		if len(path) != 0 && gain > bestGain {
 			best, bestArea, bestGain, found, bestPost = goal, area.Index, gain, true, post
 		}
