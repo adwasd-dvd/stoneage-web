@@ -90,3 +90,34 @@ func TestResidentFieldAidShinzoReturn(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestResidentFieldAidReservedRations(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		donor := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingElderHouse, 20, 16)
+		peer := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], fishingElderHouse, 21, 16)
+		prepareSharedAssistResident(w, donor)
+		prepareSharedAssistResident(w, peer)
+		peer.char.Vital, peer.char.Str, peer.char.Tgh, peer.char.Dex, peer.char.HP = 24, 8, 8, 8, 1
+		const first = data.EquipSlots
+		donor.inv[first] = w.newItem(game.Items[1237])
+		donor.inv[first+1] = w.newItem(game.Items[1238])
+		donor.inv[first+1].QuestReward = true
+		donor.inv[first+2] = w.newItem(game.Items[1239])
+		donor.inv[first+2].Merged = true
+		if who, _, _, _ := w.residentAidOffer(donor); who != nil {
+			t.Error("reserved stock made the last ration available")
+		}
+		donor.inv[first+3] = w.newItem(game.Items[1612])
+		if who, _, slot, points := w.residentAidOffer(donor); who != peer || slot != first || points <= 0 {
+			t.Errorf("wrong offer slot=%d points=%d", slot, points)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}

@@ -23,6 +23,10 @@ func (w *World) residentAidOffer(e *entity) (peer *entity, peerMax, slot, points
 	stock := 0
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		item := e.inv[i]
+		// Reserved pieces must not count toward the donor's spare stock.
+		if item == nil || item.QuestReward || item.Merged {
+			continue
+		}
 		if d := w.itemDef(item); residentMeat(d) {
 			stock += item.count()
 			recovery[i] = argNum(d.Argument, "体", 1)
