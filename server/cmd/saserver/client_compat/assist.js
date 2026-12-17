@@ -853,7 +853,7 @@ const taskGroups = [
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
     hint: "从吉德家起步需乌鲁力和加加羽毛各一张，分次确认。领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
   { title: "加加伐木", main: "quest:cedar-bracelet", prep: ["quest:forestry-permit"], aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
-    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
+    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证。从零收集需 14 格，已有木材只需为剩余份数留空位。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
   { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",

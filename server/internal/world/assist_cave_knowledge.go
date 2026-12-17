@@ -26,6 +26,9 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
+	if t.start.ID == cedarID && e.inv != nil {
+		return w.cedarKnowledge(e, t)
+	}
 	if t.jan != nil {
 		return w.janKnowledge(e, t)
 	}
