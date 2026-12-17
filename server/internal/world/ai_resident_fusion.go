@@ -919,8 +919,12 @@ func (w *World) residentFusionRouteRisk(e *entity) string {
 // through its tile and reports that it does, so the resident fights it with
 // the same bridge step the sea route uses.
 func (w *World) residentFieldRoute(floor, sx, sy, to int) (route []aiWaypoint, guarded bool) {
+	return w.residentFieldRouteTo(floor, sx, sy, w.warpTiles(floor, to), to)
+}
+
+// For a mobile NPC, the final tile is only a landmark. Stop beside it.
+func (w *World) residentFieldRouteTo(floor, sx, sy int, targets []aiWaypoint, to int) (route []aiWaypoint, guarded bool) {
 	f := w.game.Floors[floor]
-	targets := w.warpTiles(floor, to)
 	if f == nil || !f.In(sx, sy) || len(targets) == 0 {
 		return nil, false
 	}
@@ -980,7 +984,11 @@ func (w *World) residentFieldRoute(floor, sx, sy, to int) (route []aiWaypoint, g
 	for i := residentFusionWaypoint; i < len(path)-1; i += residentFusionWaypoint {
 		route = append(route, aiWaypoint{x: path[i] % f.W, y: path[i] / f.W, radius: 1})
 	}
-	return append(route, aiWaypoint{x: found % f.W, y: found / f.W, exitFloor: to}), guarded
+	end := aiWaypoint{x: found % f.W, y: found / f.W, exitFloor: to}
+	if to == 0 {
+		end.radius = 1
+	}
+	return append(route, end), guarded
 }
 
 // residentBridgeGuard is the NPC enemy guarding the sea bridge (see tryResidentSeaBridge).

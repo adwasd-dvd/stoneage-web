@@ -24,6 +24,11 @@ func (w *World) planKatanDelivery(e *entity) *katanDelivery {
 	if n == nil {
 		return nil
 	}
+	return w.katanOffer(e, n)
+}
+
+// Checking an offer for travel does not authorize a conversation.
+func (w *World) katanOffer(e, n *entity) *katanDelivery {
 	k, b, _, g, ok := w.exSelect(e, n, 0)
 	if !ok {
 		return nil
@@ -118,4 +123,66 @@ func (w *World) stepKatanDelivery(e *entity) bool {
 	}
 	e.aiActor.resident.nextPetQuest = w.now().Add(time.Minute)
 	return false
+}
+
+// Follow the first pair out of Abu. Recheck the mobile collector and both
+// slots on every step. Only the ordinary local plan may start the exchange.
+func (w *World) stepKatanReturn(e *entity) bool {
+	r := e.aiActor.resident
+	if e.floor != 10001 && len(r.katanRoad) == 0 {
+		return false
+	}
+	road := r.katanRoad
+	r.katanRoad = nil
+	if (e.floor != 10001 && e.floor != 100) || !e.eventNow(35) || w.hasItem(e, 2607) || w.residentTripCommitment(e) != "" {
+		return false
+	}
+	n := w.katanContact(e, katanDeliveryQuest)
+	if n == nil || w.katanOffer(e, n) == nil {
+		return false
+	}
+	if e.floor == 10001 {
+		if !w.walkPublicResidentExitWithin(e, aiWaypoint{x: 40, y: 3, exitFloor: 100}, "带达标的两只鱼离开阿布洞窟", 0) {
+			return false
+		}
+		if e.floor == 100 {
+			r.katanRoad, _ = w.residentFieldRouteTo(100, e.x, e.y, []aiWaypoint{{x: n.x, y: n.y}}, 0)
+		}
+		return true
+	}
+	if chebyshev(e, n) <= 12 {
+		if !w.stepKatanDelivery(e) {
+			return false
+		}
+		if !w.hasItem(e, 2607) {
+			r.katanRoad = road
+		}
+		return true
+	}
+	for len(road) > 1 && road[0].reached(e.x, e.y) {
+		road = road[1:]
+	}
+	if len(road) == 1 {
+		road[0] = aiWaypoint{x: n.x, y: n.y, radius: 1}
+	}
+	goal := road[0]
+	if r.destination != goal || r.pathFloor != e.floor || r.pathX != e.x || r.pathY != e.y || len(r.path) == 0 {
+		path := w.aiResidentPath(e, goal)
+		if len(path) == 0 {
+			// Only the native bridge guard can interrupt a field leg for combat.
+			if r.defeats > 0 || w.blockingBridgeGuard(e.floor, 472, 297) == nil || !w.residentReadyForSea(e) || !w.residentSeaPetRouteReady(e, e.pets.Battle) || !w.tryResidentSeaBridge(e) {
+				return false
+			}
+			r.katanRoad = road
+			return true
+		}
+		if w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
+			return false
+		}
+		r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, e.floor, e.x, e.y
+	}
+	r.katanRoad = road
+	e.aiActor.goal = "带两只达标的鱼去找卡坦"
+	w.walkAIResident(e, goal)
+	return true
 }
