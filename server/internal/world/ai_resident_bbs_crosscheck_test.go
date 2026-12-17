@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestResidentBBSPassingEvidence(t *testing.T) {
@@ -102,14 +104,15 @@ func TestResidentBBSPassingEligibility(t *testing.T) {
 }
 
 func TestResidentBBSPassingPlanner(t *testing.T) {
-	checkPassingPlanner(t, true)
+	checkPassingPlanner(t, true, false)
 }
 
 func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
-	checkPassingPlanner(t, false)
+	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, false, true) })
+	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, false, false) })
 }
 
-func checkPassingPlanner(t *testing.T, withdraw bool) {
+func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 	t.Helper()
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
@@ -120,6 +123,12 @@ func checkPassingPlanner(t *testing.T, withdraw bool) {
 		w.UseAIDialogue(t.Context())
 		_, e0, _, _ := bagFullResident(t, w)
 		e = e0
+		if limitSale {
+			// Leave only the two piles needed for the quoted route sellable.
+			for _, item := range e.inv[data.EquipSlots+2:] {
+				item.QuestReward = true
+			}
+		}
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
 		if err := w.EnableResidentBBS(); err != nil {
@@ -189,20 +198,38 @@ func checkPassingPlanner(t *testing.T, withdraw bool) {
 			t.Errorf("sale freed %d slots, expected %d, route starts=%d", w.freeBagSlots(e), slots, stats.TrainingRouteStarts)
 			return
 		}
-		// As in TestResidentLedgerTrainingSale, isolate route selection at
-		// the village exit. This fixture does not test walking from the shop.
-		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
-		exit := w.residentDecisionProbe(e)
-		if exit.floor != fishingOutskirts {
-			t.Error("missing village exit")
+		// Follow the resident's own decisions from the counter to the exit.
+		if !residentShopInterior(e) {
+			t.Errorf("expected sale in shop, floor=%d", e.floor)
 			return
 		}
-		w.placeOnFloor(e, exit.floor, exit.x, exit.y, 0)
-		w.travelAIResident(e)
-		if r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
-			t.Errorf("expected route %s, active %s, starts=%d", routeID, r.nativeRouteID, stats.TrainingRouteStarts)
+		now := w.now()
+		w.now = func() time.Time { return now }
+		visitedVillage, exited := false, false
+		for range 300 {
+			now = now.Add(time.Second)
+			if now.Before(e.aiActor.nextStep) {
+				continue
+			}
+			w.stepAIResident(e)
+			visitedVillage = visitedVillage || e.floor == fishingVillage
+			exited = exited || visitedVillage && e.floor == fishingOutskirts
+			if stats.TrainingRouteStarts != 0 || r.nativeRouteID != "" {
+				break
+			}
 		}
-		t.Logf("sell-junk freed %d slots, route=%s starts=%d", slots, r.nativeRouteID, stats.TrainingRouteStarts)
+		if !exited {
+			t.Errorf("no village exit: floor=%d goal=%s", e.floor, e.aiActor.goal)
+		}
+		free := w.freeBagSlots(e)
+		t.Logf("sale=%d free at start=%d quote=%s active=%s starts=%d", slots, free, routeID, r.nativeRouteID, stats.TrainingRouteStarts)
+		if limitSale {
+			if free != slots || r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
+				t.Error("expected the quoted route to start once")
+			}
+		} else if free <= slots || r.nativeRouteID == "" || r.nativeRouteID == routeID || stats.TrainingRouteStarts != 0 {
+			t.Error("expected additional sales and a different route without credit for the quote")
+		}
 	})
 }
 
