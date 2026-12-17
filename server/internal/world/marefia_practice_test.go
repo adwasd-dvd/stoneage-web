@@ -208,6 +208,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			}
 		}
 		interrupted := false
+		injured := false
 		for i := 0; i < 11000 && spirit.LimitLevel != 20; i++ {
 			if e.fight != nil {
 				room := e.fight.room
@@ -226,13 +227,26 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					}
 				}
 			}
-			if tc.visitor && r.katanTalk.tries == 1 && !interrupted {
+			if fixed && !injured && spirit.Level == 15 && e.floor == 100 && e.pets.Battle == 2 {
+				veteranPet := w.petAt(e, 2)
+				veteranPet.HP = w.petMaxHP(veteranPet) * 85 / 100
+				injured = true
+			}
+			if tc.visitor && r.katanTalk.crowded == 7 && !interrupted {
 				if r.sharedAssist == nil || spirit.LimitLevel != 15 {
 					t.Fatal("crowded landing abandoned or incorrectly raised")
 				}
 				w.removeAIActor(profile)
 				if !w.Flush(8 * time.Second) {
 					t.Fatal("interrupted flush")
+				}
+				e = w.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+				if r.katanTalk.pet != nil || !w.resumeKatanTalk(e) || r.katanTalk.crowded != 1 {
+					t.Fatal("roster wake lost pending Katan talk", e.floor, e.x, e.y)
+				}
+				w.removeAIActor(profile)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("wake flush")
 				}
 				w = New(g, db, slog.Default(), 1)
 				defer close(w.saves)
@@ -273,7 +287,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 		}
-		if guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+		if fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
 		}
 		w.removeAIActor(profile)

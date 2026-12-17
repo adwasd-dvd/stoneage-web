@@ -35,8 +35,9 @@ func (w *World) withSamugirScenery(programs []*activities.Script) []*activities.
 // Give the next world tick a chance to retry, also for a blocked drop.
 // Never treat a completed walk as proof that the cap changed.
 type sceneryTalk struct {
-	pet   *Pet
-	tries int
+	pet     *Pet
+	tries   int
+	crowded int
 }
 
 func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *sceneryTalk) (detail string, raised, retry bool) {
@@ -57,8 +58,8 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 			}
 			if w.petDropBlock(e, slot) != "" && (talk.pet == nil || talk.pet == m) {
 				talk.pet = m
-				talk.tries++
-				return "卡坦周围拥挤，暂缓放宠", false, talk.tries < 6
+				talk.crowded++
+				return "卡坦周围拥挤，暂缓放宠", false, talk.crowded < katanCrowdLimit
 			}
 			break
 		}

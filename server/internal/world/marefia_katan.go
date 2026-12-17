@@ -46,6 +46,7 @@ func (w *World) withKatanScenery(programs []*activities.Script) []*activities.Sc
 }
 
 const mmKatanFromCamp = "mm-katan-from-camp-15"
+const katanCrowdLimit = 30
 
 // Keep both shorter walks available. A return through Samugir is only
 // travel here, so its Lv10 pet dialogue must not run between segments.
@@ -93,12 +94,29 @@ func (w *World) prepareKatanCrossing(e *entity, m *Pet) bool {
 	if d.program == nil || max(abs(e.x-d.program.Anchor[0]), abs(e.y-d.program.Anchor[1])) > 44 {
 		return false
 	}
-	if pet, _ := w.residentSceneryPet(e, 15, 1400); pet != m {
+	if !w.aiActors.expeditions || e.follow != nil || e.bus != nil || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) || w.fixedResidentLeveling(e) || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return false
+	}
+	if pet, _ := w.residentSceneryPet(e, 15, 1400); pet == nil || pet.TempNo != transPetRebel || m != nil && pet != m {
 		return false
 	}
 	hp, _ := w.maxHPMP(e)
-	if e.char.HP <= 0 || e.char.HP*10 >= hp*9 {
+	if e.char.HP == 0 {
 		return false
+	}
+	if e.char.HP < 0 || e.char.HP*10 >= hp*9 {
+		pet := w.petAt(e, e.pets.Battle)
+		maxHP := w.petMaxHP(pet)
+		if pet.HP*10 >= maxHP*9 || w.petLoyalty(e, pet) < residentSafeBattleLoyalty {
+			return false
+		}
+		slot := w.residentRecoverySlotFor(e, true, false, maxHP-pet.HP)
+		if slot < 0 {
+			return false
+		}
+		before := pet.HP
+		w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), pet)
+		return pet.HP > before
 	}
 	slot := w.residentRecoverySlotFor(e, true, false, hp-e.char.HP)
 	if slot < 0 {
@@ -113,7 +131,7 @@ func (w *World) prepareKatanCrossing(e *entity, m *Pet) bool {
 // Reconstruct only the local conversation from live pet and quest state.
 func (w *World) resumeKatanTalk(e *entity) bool {
 	r := e.aiActor.resident
-	if !w.aiActors.expeditions || e.x != 72 || e.y != 107 || r.katanTalk.tries >= 6 || r.returning || r.script != nil || r.sharedAssist != nil || e.aiActor.owner != nil || e.follow != nil || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
+	if !w.aiActors.expeditions || e.x != 72 || e.y != 107 || r.katanTalk.crowded >= katanCrowdLimit || r.katanTalk.tries >= 6 || r.returning || r.script != nil || r.sharedAssist != nil || e.aiActor.owner != nil || e.follow != nil || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil || e.char.HP == 0 || residentHasFreight(e) || !e.eventDone(70) || !w.hasItem(e, 19624) {
 		return false
 	}
 	program := w.importedAssistRoutes[mmKatanFromCamp].program
