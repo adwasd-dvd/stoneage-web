@@ -1059,6 +1059,11 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 			// generic mount and battle selectors replace either traveller.
 			cp := p.resident.scriptCheckpoint
 			pendingPair := script == nil && cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" && residentRebirthCavePlan(cp.Resident.ActivityID)
+			// The route script ends at the boss landing. The selected pair
+			// still needs to walk to the king under a fresh scored action.
+			if script == nil && e.floor == spiritKingFloor && e.pets != nil && hasMatureMarefia(e) {
+				pendingPair = pendingPair || w.residentPetBlessing(e) != nil
+			}
 			if !pendingPair && (script == nil || !script.mountChosen) {
 				w.maintainAIActorMount(e)
 			}

@@ -19,11 +19,14 @@ var petCaveStarts = map[string]petCaveStart{
 func TestResidentPetCaveJourney(t *testing.T) {
 	for _, gap := range []time.Duration{aiTickGap, time.Second} {
 		for name, start := range petCaveStarts {
-			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start) })
+			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start, false) })
 		}
 	}
 }
-func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
+func TestResidentPetCaveFare(t *testing.T) {
+	testResidentPetCave(t, aiTickGap, petCaveStarts["fish"], true)
+}
+func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, buy bool) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
 	en := petEnemy(t, g, 2)
@@ -91,6 +94,31 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 		if k := w.questKnowledgeFor(e, darkChainID); k == nil || k.Dark == nil {
 			t.Error("lost character guide")
 		}
+		wantedGold := e.char.Gold
+		if buy {
+			e.inv = &inventory{}
+			e.char.Gold = 0
+			if quote, ok := w.residentQuestTravelQuote(e, entry); ok || quote.goldGap == nil {
+				t.Error("missing budget guard", ok, quote.cost, p.resident.circuit.villageFloor)
+				return
+			}
+			e.char.Gold = 50000
+			quote, ok := w.residentQuestTravelQuote(e, entry)
+			if !ok || quote.offer.shop == nil || quote.cost <= 0 || quote.cost != quote.offer.good.price {
+				t.Error("missing live quote", ok, quote.cost)
+				return
+			}
+			wantedGold = e.char.Gold - quote.cost
+			t.Log("village fare", quote.cost, quote.offer.good.def.ID)
+			for _, bad := range []int{2609, 2704, 19625, fishingFreight.cargo} {
+				e.inv[data.EquipSlots] = &Item{ID: bad}
+				if _, allowed := w.residentQuestTravelQuote(e, entry); allowed {
+					t.Error("unsafe purchase", bad)
+				}
+			}
+			e.inv[data.EquipSlots] = nil
+		}
+		departed := false
 		now, clock := w.now(), w.now
 		defer func() { w.now = clock }()
 		w.now = func() time.Time { return now }
@@ -100,6 +128,13 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 		prev := ""
 
 		for i := 0; i < 17000 && !e.eventNow(71); i++ {
+			if !departed && start.floor == fishingVillage && e.floor != start.floor {
+				if e.floor != 5000 || e.char.Gold != wantedGold || w.hasItem(e, 13065) {
+					t.Errorf("bad fare %d got %d want %d", e.floor, e.char.Gold, wantedGold)
+					return
+				}
+				departed = true
+			}
 			activity := ""
 			if r := p.resident.script; r != nil {
 				activity = r.activityID
@@ -197,7 +232,7 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 		if gap == time.Second && (!resumed || !grace || w.aiActors.scriptResume.Resumed == 0) {
 			t.Errorf("missing checkpoint or grace %v %v %+v", resumed, grace, w.aiActors.scriptResume)
 		}
-		if w.hasItem(e, 13065) || !changed || fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
+		if start.floor == fishingVillage && !departed || w.hasItem(e, 13065) || !changed || fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
 			t.Errorf("stalled %d (%d,%d) fights=%d goal=%q quest=%q script=%v battle=%d ride=%d advice=%s", e.floor, e.x, e.y, fights, p.goal, residentSelectedBid(p.resident.intent).Quest, p.resident.script != nil, e.pets.Battle, e.pets.Ride, w.petBlessingAdvice(e))
 		}
 	})
