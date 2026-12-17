@@ -692,6 +692,15 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		})
 	case activities.RouteWalk:
+		// A manual equipment pause advances the cursor before the player
+		// resumes. The bridge guard may have respawned in the meantime.
+		if script := t.destination.script; script != nil && index > 0 && index < len(script.Steps) {
+			prev := script.Steps[index-1]
+			if prev.Action == activities.RoutePause && prev.Floor == e.floor && w.scriptBridgeGuard(e, prev.SkipPauseIfEquipped, step.At) != nil {
+				w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+				return
+			}
+		}
 		if b := t.sceneryBattle(); b != nil {
 			if guard := b.guard(w, e, step.At); guard != nil {
 				if e.aiActor == nil {
