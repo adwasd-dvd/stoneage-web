@@ -646,13 +646,27 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn("12345", str(view))
 
     def test_resident_forum_experience_requires_valid_conditions(self):
-        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0)
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=100, item=42)
         post = dict(board="experience", created=100, succeeded=2, experience=dict(reliable=True, key=key))
         valid = dashboard.bbs_view(post, 101)
         self.assertFalse(valid["stale"])
         self.assertIn("样本等级 1–5", valid["facts"][1])
         self.assertEqual(valid["experienceStatus"], "至少两名居民独立确认道具消耗")
         self.assertIn("×1", valid["title"])
+        for field in ("floor", "shopFloor", "item"):
+            for bad in (None, True, "42", 42.0, 2**63, -(2**63) - 1):
+                with self.subTest(field=field, value=bad):
+                    partial = dict(key)
+                    if bad is None:
+                        del partial[field]
+                    else:
+                        partial[field] = bad
+                    post["experience"]["key"] = partial
+                    view = dashboard.bbs_view(post, 101)
+                    self.assertTrue(view["stale"])
+                    self.assertEqual(view["experienceStatus"], "攻略适用条件不完整，暂不采信")
+                    self.assertEqual(view["supplyRecords"], valid["supplyRecords"])
         for field, marker in (("step", "步号未知"), ("count", "×未知"), ("levelBand", "样本等级 未知")):
             invalid = (None, True, "2", 1.5, 2**63, -1 if field == "levelBand" else 0)
             if field == "count":
@@ -667,7 +681,8 @@ class DashboardTest(unittest.TestCase):
                     self.assertEqual(view["supplyRecords"], valid["supplyRecords"])
 
     def test_resident_forum_experience_does_not_stringify_nested_fields(self):
-        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0)
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=100, item=42)
         exp = dict(key=key, reliable=True, itemName=["private-item"],
                    floorName={"author": "private-name"}, shopFloorName=["private-shop"])
         post = dict(board="experience", created=100, succeeded=2, experience=exp)
@@ -694,7 +709,8 @@ class DashboardTest(unittest.TestCase):
                 "experience": {"itemName": "精灵羽毛", "floorName": "渔村", "shopFloorName": "渔村",
                                "minCost": 7500, "maxCost": 7500,
                                "key": {"version": 1, "revision": "a" * 64, "program": "route-feather",
-                                       "step": 3, "levelBand": 3, "count": 1}}}
+                                       "step": 3, "levelBand": 3, "count": 1,
+                                       "floor": 100, "shopFloor": 100, "item": 42}}}
         with TemporaryDirectory() as directory:
             path = Path(directory) / "test.db"
             with closing(sqlite3.connect(path)) as db, db:

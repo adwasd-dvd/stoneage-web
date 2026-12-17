@@ -1067,6 +1067,9 @@ def bbs_experience_post(post, now):
     step = condition("step", 1)
     count = condition("count", 1, 1)
     band = condition("levelBand", 0)
+    # The engine matches all three IDs even when the guide only displays names.
+    # Check the serialized Go ints here, leaving catalog lookup to the engine.
+    ids_valid = all(condition(field, -(1 << 63)) is not None for field in ("floor", "shopFloor", "item"))
     # Never stringify nested fields from an anonymous post.
     def guide_text(value):
         return value if isinstance(value, str) and value.strip() else None
@@ -1077,7 +1080,7 @@ def bbs_experience_post(post, now):
              type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
-    elif None in (program, step, count, band):
+    elif not ids_valid or None in (program, step, count, band):
         stale = True
         status = "攻略适用条件不完整，暂不采信"
     elif unchanged >= 2:
