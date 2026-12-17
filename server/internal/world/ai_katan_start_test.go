@@ -188,6 +188,91 @@ func testKatanFishStart(t *testing.T, pair bool) {
 				next.petAt(e, 1) != second || second.Owner != e.char.ID || !second.KatanCatch || !e.eventNow(35) {
 				t.Fatal("lost a marked fish or quest stage during second practice")
 			}
+			checkCaughtKatanReturn(t, next, e, lib)
 		}
 	})
+}
+
+func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib string) {
+	t.Helper()
+	reload := func(w *World) *entity {
+		t.Helper()
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+		if e == nil || e.char.ID != trained.char.ID || !e.eventNow(35) || e.eventDone(35) {
+			t.Fatal("lost resident or first delivery stage")
+		}
+		// Practice can add unrelated wild catches. Preserve their original slots.
+		for i := 2; i < PetSlots; i++ {
+			before, got := practice.petAt(trained, i), w.petAt(e, i)
+			if before == nil || got == nil || before.TempNo != got.TempNo || before.Owner != got.Owner ||
+				before.EnemyID != got.EnemyID || before.GetLevel != got.GetLevel || got.KatanCatch {
+				t.Fatalf("unexpected companion in slot %d", i)
+			}
+		}
+		return e
+	}
+	w := New(practice.game, practice.db, slog.Default(), 1)
+	defer close(w.fam.saves)
+	defer close(w.saves)
+	defer w.Flush(8 * time.Second)
+	e := reload(w)
+	if _, err := w.LoadAIResidentScripts(lib); err != nil {
+		t.Fatal(err)
+	}
+	w.EnableAIResidentExpeditions()
+	w.Rules.EncounterRate = 1
+	w.Rules.ShareExp = true
+	w.rnd = rand.New(rand.NewPCG(234, 224))
+	if e.floor != 10001 || e.x != trained.x || e.y != trained.y || w.hasItem(e, 2607) || e.pets.freeCount() != 0 {
+		t.Fatalf("unexpected return start %d (%d,%d) trained=(%d,%d) free=%d receipt=%v", e.floor, e.x, e.y, trained.x, trained.y, e.pets.freeCount(), w.hasItem(e, 2607))
+	}
+	for i, temp := range []int{224, 223} {
+		p := w.petAt(e, i)
+		if p == nil || p.TempNo != temp || !p.KatanCatch || p.Owner != e.char.ID || p.Level != 25 || p.Exp != practice.petAt(trained, i).Exp {
+			t.Fatalf("lost trained catch %d", temp)
+		}
+	}
+	if n := w.katanContact(e, katanDeliveryQuest); n == nil || w.katanOffer(e, n) == nil {
+		t.Fatalf("no offer after reload: contact=%t battle=%d eligible=%t,%t commitment=%q", n != nil, e.pets.Battle, w.katanQuestPet(e, 0), w.katanQuestPet(e, 1), w.residentTripCommitment(e))
+	}
+	t.Logf("companions %d %d %d free bag slots %d", e.pets.Pets[2].TempNo, e.pets.Pets[3].TempNo, e.pets.Pets[4].TempNo, w.freeBagSlots(e))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	outside, near, delivered := false, false, false
+	for range 5000 {
+		time.Sleep(300 * time.Millisecond)
+		w.Do(func() {
+			if e.floor == 100 {
+				if !outside && (e.x != 191 || e.y != 365) {
+					t.Errorf("unexpected landing %d,%d", e.x, e.y)
+				}
+				outside = true
+				if n := w.katanContact(e, katanDeliveryQuest); n != nil && chebyshev(e, n) <= 12 {
+					near = true
+				}
+			}
+			delivered = w.countItem(e, 2607) == 1
+		})
+		if delivered {
+			break
+		}
+	}
+	cancel()
+	<-done
+	if w.Panics() != 0 || !outside || !near || !delivered {
+		t.Fatalf("return at %d (%d,%d) goal=%q outside=%v near=%v delivered=%v panics=%d free=%d", e.floor, e.x, e.y, e.aiActor.goal, outside, near, delivered, w.Panics(), w.freeBagSlots(e))
+	}
+	after := New(practice.game, practice.db, slog.Default(), 1)
+	defer close(after.fam.saves)
+	defer close(after.saves)
+	defer after.Flush(8 * time.Second)
+	e = reload(after)
+	if after.countItem(e, 2607) != 1 || e.pets.freeCount() != 2 {
+		t.Fatal("incorrect receipt or roster after delivery")
+	}
 }
