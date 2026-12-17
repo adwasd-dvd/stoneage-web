@@ -4732,3 +4732,12 @@ test("sky advice waits for the ring and only locates listed exits", () => {
   assert.equal(pick("sky-after-1", "去水之界").suggested, "sky-after-1");
   assert.match(pick("sky-after-2", "去火之界").hint, /缺少建议路线/);
 });
+
+test("shinzo progress waits for the second conversation and keeps helper routes separate", () => {
+  const rows = ["shinzo-jade-return", "shinzo-walk-ford", "s2-14c74183f88b-p131"].map(id => ({id, native:true}));
+  const pick = (script, hint) => taskChoices(rows, [{group:"shinzo", script, hint}]).find(g => g.handoff === "shinzo");
+  assert.equal(pick("", "再和新藏对话").suggested, "");
+  assert.equal(pick("", "再和新藏对话").hint, "再和新藏对话");
+  assert.equal(pick("shinzo-walk-ford", "出洞").suggested, "shinzo-walk-ford");
+  assert.match(pick("shinzo-grandmother", "领宠").hint, /缺少建议路线/);
+});

@@ -139,6 +139,9 @@ func (w *World) assistHandoffs(e *entity) []proto.AssistHandoff {
 	a, ah := w.airlineStep(e)
 	r, rh := w.redRexStep(e)
 	out := []proto.AssistHandoff{{Group: "airline", Script: a, Hint: ah}, {Group: "red-rex", Script: r, Hint: rh}}
+	if id, hint := w.shinzoHandoff(e); hint != "" {
+		out = append(out, proto.AssistHandoff{Group: "shinzo", Script: id, Hint: hint})
+	}
 	if id, k := w.skyGuide(e); k != nil {
 		out = append(out, proto.AssistHandoff{Group: "sky", Script: id, Hint: k.Next})
 	}

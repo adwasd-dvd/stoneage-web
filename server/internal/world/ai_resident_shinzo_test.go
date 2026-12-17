@@ -11,11 +11,12 @@ import (
 )
 
 func TestResidentShinzo(t *testing.T) {
-	t.Run("roundtrip", func(t *testing.T) { testShinzoResident(t, false, false) })
-	t.Run("lostReturn", func(t *testing.T) { testShinzoResident(t, false, true) })
-	t.Run("legacyOutbound", func(t *testing.T) { testShinzoResident(t, true, false) })
+	t.Run("resumeAfterJade", func(t *testing.T) { testShinzoResident(t, false, false, true) })
+	t.Run("roundtrip", func(t *testing.T) { testShinzoResident(t, false, false, false) })
+	t.Run("lostReturn", func(t *testing.T) { testShinzoResident(t, false, true, false) })
+	t.Run("legacyOutbound", func(t *testing.T) { testShinzoResident(t, true, false, false) })
 }
-func testShinzoResident(t *testing.T, legacy, lost bool) {
+func testShinzoResident(t *testing.T, legacy, lost, interrupted bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
@@ -212,10 +213,13 @@ func testShinzoResident(t *testing.T, legacy, lost bool) {
 	if back == nil {
 		t.Fatal("missing return ticket")
 	}
-	var fought bool
+	var fought, rejoined bool
 	expected := gold - cost
 	for range 3000 {
 		if e.fight != nil {
+			if rejoined {
+				t.Fatal("fought again after jade")
+			}
 			if e.char.Gold != expected {
 				t.Fatal("unexpected travel expense")
 			}
@@ -231,6 +235,30 @@ func testShinzoResident(t *testing.T, legacy, lost bool) {
 				t.Fatalf("battle ended at %d", e.floor)
 			}
 		}
+		if interrupted && !rejoined && e.eventNow(70) && !e.eventDone(69) {
+			if e.floor != 30602 || next.hasItem(e, 19623) || !e.eventNow(69) {
+				t.Fatal("bad hand-in checkpoint")
+			}
+			// Simulate an early return to Ford and persist the actual NPC flags.
+			next.placeOnFloor(e, 5000, 45, 41, 0)
+			next.removeAIActor(e.aiActor)
+			if !next.Flush(8 * time.Second) {
+				t.Fatal("flush jade")
+			}
+			next = New(g, db, slog.Default(), 1)
+			defer close(next.saves)
+			defer next.Flush(8 * time.Second)
+			load(next)
+			if t.Failed() {
+				return
+			}
+			profile := next.aiActors.profiles[aiCompanionProfiles]
+			e = next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+			if e.floor != 5000 || !e.eventNow(70) || !e.eventNow(69) || next.shinzoLeg(e) != shinzoFord {
+				t.Fatalf("restart %d now=%v/%v leg=%q", e.floor, e.eventNow(69), e.eventNow(70), next.shinzoLeg(e))
+			}
+			rejoined = true
+		}
 		if e.eventNow(70) && e.eventDone(69) && e.floor == 5000 && e.assistTask == nil {
 			break
 		}
@@ -240,6 +268,9 @@ func testShinzoResident(t *testing.T, legacy, lost bool) {
 		if e.char.Gold != expected {
 			t.Fatal("double charged")
 		}
+	}
+	if interrupted != rejoined {
+		t.Fatal("no interruption")
 	}
 	if !fought || !e.eventDone(69) || e.floor != 5000 || !e.eventNow(70) || next.hasItem(e, 19621) || next.hasItem(e, 19622) || next.hasItem(e, 19623) || next.shinzoLeg(e) != shinzoGrandma {
 		t.Fatalf("incomplete at %d %d,%d fought=%v slots=%d pets=%d remaining=%s", e.floor, e.x, e.y, fought, next.freeBagSlots(e), e.pets.freeCount(), e.aiActor.resident.shinzoFareUntil.Sub(now))

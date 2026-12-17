@@ -626,3 +626,69 @@ func TestShinzoHelperRecovery(t *testing.T) {
 		})
 	}
 }
+
+func TestShinzoHandoff(t *testing.T) {
+	w, db, _ := setup(t)
+	loadSealLibrary(t, w, false)
+	c := newChar(t, db, "shinzohint", 5000, 45, 41)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	exChar(w, id, func(e *entity) {
+		e.inv = &inventory{}
+		original := e.floor
+		defer func() { e.floor = original }()
+		check := func(floor int, script, text string) {
+			e.floor = floor
+			for _, h := range w.assistHandoffs(e) {
+				if h.Group == "shinzo" {
+					if h.Script != script || !strings.Contains(h.Hint, text) {
+						t.Errorf("floor=%d want %q %s got %+v", floor, script, text, h)
+					}
+					return
+				}
+			}
+			t.Error("no handoff")
+		}
+		check(30607, shinzoJade, "帮打")
+		check(30605, shinzoReturn, "帮打")
+		check(30602, shinzoExit, "帮打")
+		e.setEventDone(4)
+		check(2000, shinzoStart, "祖父")
+		e.setEventNow(69)
+		check(2000, "", "渔村-福村")
+		check(5000, shinzoFord, "护身符")
+		check(30600, "", "护身符")
+		w.addItem(e.inv, w.newItem(w.game.Items[19621]))
+		check(30600, shinzoGate, "单独")
+		check(30606, "", "卡卡金宝")
+		e.inv = &inventory{}
+		check(30601, shinzoFirst, "金珠")
+		w.addItem(e.inv, w.newItem(w.game.Items[19622]))
+		check(30602, shinzoBoss, "带队")
+		check(30607, "", "换黑玉")
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(w.game.Items[19623]))
+		check(30607, shinzoJade, "交付")
+		e.setEventNow(70)
+		check(5000, "", "核对")
+		if w.questKnowledgeFor(e, shinzoQuest).Phase != "unconfirmed" {
+			t.Error("conflicting items")
+		}
+		e.inv = &inventory{}
+		check(5000, shinzoFord, "已交黑玉")
+		check(30601, shinzoFirst, "再和新藏")
+		check(30602, "", "再和新藏")
+		e.setEventDone(69)
+		check(30602, shinzoExit, "出洞")
+		check(2000, shinzoGrandma, "玛蕾菲雅")
+		for i := data.EquipSlots; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1507])
+		}
+		check(2000, "", "还差")
+		e.setEventDone(70)
+		check(2000, "", "已完成")
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}

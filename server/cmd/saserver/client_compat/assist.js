@@ -904,7 +904,7 @@ const taskGroups = [
     aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
     routes: ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local"],
     hint: "30 级并完成成人仪式，建议留 4 格。先后找柯尔克村姑、霍特尔村姑和卡坦年轻人接委托。愿藏桥手动过。面对盗贼说「在卡坦有梦德」，进基地后到七层挑战悟。胜后找族长拿两块保护石。自行回卡坦和霍特尔分别交还，再回柯尔克领谢礼。可备三村羽毛，脚本不自动购买。" },
-  { title: "黑蛙王 · 找新藏", aliases: "精灵王后传 渔村 愿藏的祖父 福尔德村 库伊老爷爷 护身符 卡卡金宝 金珠 里昂蛙王 黑玉 祖母 玛蕾菲雅 项链", ordered: true,
+  { title: "黑蛙王 · 找新藏", handoff: "shinzo", aliases: "精灵王后传 渔村 愿藏的祖父 福尔德村 库伊老爷爷 护身符 卡卡金宝 金珠 里昂蛙王 黑玉 祖母 玛蕾菲雅 项链", ordered: true,
     routes: ["shinzo-grandfather", "shinzo-ford-kui", "s2-14c74183f88b", "s2-14c74183f88b-p105",
       "s2-af26f6ab71d3", "s2-af26f6ab71d3-p260", "shinzo-jade-return", "shinzo-walk-ford", "shinzo-grandmother", "s2-af26f6ab71d3-p383", "s2-14c74183f88b-p131"],
     routeHint(choices) {
@@ -1017,10 +1017,10 @@ export function taskChoices(catalog, handoffs = []) {
     const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-9" || e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4" || e.id === "quest:sot-D-5" || e.id === "quest:sot-D-6" || e.id === "quest:sot-D-7" || e.id === "quest:sot-D-8" || e.id === "quest:sot-D-9" || e.id === "quest:sot-D-10" || e.id === "quest:sot-D-11" || e.id === "quest:sot-D-12" || e.id === "quest:sot-D-13") && choices.has(e.id));
     const walkHint = prize ? prize.reason || prize.purpose : walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
-    const handoffHint = ["airline", "seal", "sky"].includes(group.handoff) && advice?.script && !choices.has(advice.script)
+    const handoffHint = ["airline", "seal", "sky", "shinzo"].includes(group.handoff) && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
-    const progress = group.routeHint?.(choices, target, (group.progressID || target) && catalog.find(e => e.id === (group.progressID || target))) || (group.handoff === "four-gems" && handoffHint
+    const progress = (group.handoff === "shinzo" && handoffHint) || group.routeHint?.(choices, target, (group.progressID || target) && catalog.find(e => e.id === (group.progressID || target))) || (group.handoff === "four-gems" && handoffHint
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || (group.handoff === "seal" && handoffHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
