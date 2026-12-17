@@ -321,3 +321,23 @@ func TestMarefiaAnswer(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestGuideMaterialQuestion(t *testing.T) {
+	root := os.Getenv("STONEAGE_TEST_DATA")
+	if root == "" {
+		t.Skip("requires public game data")
+	}
+	getenv := func(key string) string {
+		if key == "STONEAGE_GUIDE_DATA" {
+			return root
+		}
+		return ""
+	}
+	var out bytes.Buffer
+	if err := query([]string{"--answer", "千年花在哪里打？"}, getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "地图 300，坐标 155，229") || !strings.Contains(out.String(), "道具 11899") {
+		t.Fatal(out.String())
+	}
+}

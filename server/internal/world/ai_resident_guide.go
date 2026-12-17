@@ -81,6 +81,9 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	if notes := b.materialAnswer(o.Message); len(notes) > 0 {
+		return notes
+	}
 	if match := marefiaQuestion(o.Message); match != nil {
 		// Avoid substituting a generic MM guide for a missing level or conflicting generations.
 		if note, ok := marefiaFieldGuide(match, b.marefiaGuide); ok {

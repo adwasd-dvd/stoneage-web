@@ -82,6 +82,12 @@ func checkArrivalGap(t *testing.T, existing bool) {
 			t.Error("no filler")
 			return
 		}
+		var brain AIActorBrain
+		brain.LoadMaterialGuide(w.game)
+		w.aiActors.brain = &brain
+		if ref := w.materialForGap(e, b); ref == nil || ref.Assigned != p.ID || ref.ID != 1575 {
+			t.Fatalf("native filler missing from material guide: %+v", ref)
+		}
 		e.inv[len(e.inv)-1] = &Item{ID: 1575}
 		if !w.residentWorkGapClosed(e, b) {
 			t.Error("target did not close gap")
