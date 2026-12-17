@@ -12,14 +12,15 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "proof", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "proof", "fare-expired", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 			var published *experienceScript
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
 			mixed := mode == "mixed" || mode == "mixed-revised" || mode == "mixed-after-revision"
-			withProof := mode == "proof" || mode == "proof-revised" || mode == "mixed" || mode == "mixed-revised"
+			withFare := mode == "proof" || mode == "fare-expired"
+			withProof := withFare || mode == "proof-revised" || mode == "mixed" || mode == "mixed-revised"
 			withHistory := withProof || mixed || mode == "price-conflict" || mode == "unverified"
 			var source *activities.Script
 			var price int
@@ -82,8 +83,11 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				prepareSharedAssistResident(w, e)
 				e.char.Gold = startingGold
-				if mode == "proof" {
-					seedForumFare(w, e, published)
+				if withFare {
+					post := seedForumFare(w, e, published)
+					if mode == "fare-expired" {
+						post.Created = now.Add(time.Second - residentBBSFresh).Unix()
+					}
 				}
 				w.aiActors.workLedger = residentLedgerOn
 				w.aiActors.adaptiveTraining = true
@@ -116,7 +120,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
-			if (facts.ForumFareWarning != "") != (mode == "proof") {
+			if (facts.ForumFareWarning != "") != withFare {
 				t.Fatal("wrong forum evidence")
 			}
 			if q := facts.TravelQuote; q == nil || q.Source != "current-quote" || q.Destination != 3000 || q.ItemID <= 0 || q.UnitGold != facts.FillGold || q.ShopFloor != fishingVillage {
@@ -154,6 +158,16 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					if fresh.PriorFeatherFlight != "" || !slices.Equal(fresh.Options, facts.Options) || fresh.FillGold != price {
 						t.Error("revision should invalidate only the evidence")
 					}
+				case "fare-expired":
+					*now = now.Add(time.Second)
+					fresh := w.assistHelpPlan(e, task)
+					if !now.Before(q.deadline) || fresh.ForumFareWarning != "" {
+						t.Error("only the forum report should have expired")
+					}
+					fresh.ForumFareWarning = facts.ForumFareWarning
+					if !q.plan.matches(fresh) {
+						t.Error("unrelated flight conditions changed")
+					}
 				case "expired":
 					*now = now.Add(assistHelpDeadline)
 				case "ledger-replaced":
@@ -167,12 +181,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			w.Do(func() {
 				fill := e.assistTask
 				switch mode {
-				case "expired", "ledger-replaced", "off-before-reply", "proof-revised", "mixed-revised":
+				case "fare-expired", "expired", "ledger-replaced", "off-before-reply", "proof-revised", "mixed-revised":
 					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
 						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
 					}
 					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
-					if mode == "proof-revised" || mode == "mixed-revised" {
+					if mode == "fare-expired" || mode == "proof-revised" || mode == "mixed-revised" {
 						want = ScriptHelpStats{Requested: 1, WithFeatherProof: 1, Handback: 1}
 					}
 					if mode == "expired" {
