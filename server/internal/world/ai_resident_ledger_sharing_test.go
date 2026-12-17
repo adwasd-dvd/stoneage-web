@@ -519,6 +519,42 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					t.Fatal("player and planner flight history diverged")
 				}
 				for _, lesson := range w.experienceScripts {
+					// A different script can reuse the same trip even before it starts.
+					saved := block.checkpoint
+					block.checkpoint = nil
+					original := lesson.spec
+					other := *program
+					other.ID = "other-source"
+					w.aiActors.scripts[other.ID] = &other
+					lesson.spec.Source, lesson.spec.SourceVersion = other.ID, experienceSourceVersion(&other)
+					pre := w.ledgerSupplyQuote(b, block, true)
+					line := pre.remedy.supplyLine()
+					line.ledgerOrder = &pre
+					if pre.fact.PriorFeatherFlight == "" || pre.fact.PriorStep != "" || !w.validLedgerCheckout(b, line) {
+						t.Fatal("pre-start flight from another source unavailable")
+					}
+					lesson.residentFailures = 2
+					if w.validLedgerCheckout(b, line) {
+						t.Fatal("withdrawn pre-start evidence accepted at checkout")
+					}
+					lesson.residentFailures = 0
+					delete(w.aiActors.scripts, other.ID)
+					lesson.spec = original
+					block.checkpoint = saved
+					line = q.remedy.supplyLine()
+					line.ledgerOrder = &q
+					// Model the registered trial while checking the counter, then
+					// restore the pre-dispatch state for the real planner call.
+					checkout := func() bool {
+						bank := q.attempt.bank
+						prior := bank.supply
+						bank.supply = q.attempt
+						defer func() { bank.supply = prior }()
+						return w.validLedgerCheckout(b, line)
+					}
+					if !checkout() {
+						t.Fatal("valid interrupted order rejected")
+					}
 					lesson.spec.X++
 					if w.ledgerSupplyQuote(b, block, true).fact.featherHistory != (featherHistory{}) {
 						t.Fatal("unrelated shop cited")
@@ -532,6 +568,9 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					lesson.spec.Price--
 					verified := lesson.verified
 					lesson.verified = w.now().Add(-experienceScriptLifetime)
+					if checkout() {
+						t.Fatal("expired interrupted evidence accepted at checkout")
+					}
 					expired := w.ledgerSupplyQuote(b, block, true).fact
 					if expired.FeatherNeedsRecheck == "" || expired.PriorFeatherFlight != "" {
 						t.Fatal("expired record cited")
