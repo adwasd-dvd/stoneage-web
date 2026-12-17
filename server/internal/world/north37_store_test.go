@@ -133,9 +133,7 @@ func TestNorth37StoreReturn(t *testing.T) {
 			w, db, g := setup(t)
 			gemLibrary(t, w)
 			var before map[int]int
-			c := newChar(t, db, "storeback", 1200, 96, 75)
-			w.Enter(c, &fakeClient{})
-			exChar(w, int(c.ID), func(e *entity) {
+			run := func(e *entity) {
 				if name == "resident" {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 						t.Error(err)
@@ -223,9 +221,20 @@ func TestNorth37StoreReturn(t *testing.T) {
 				} else if e.floor != 1009 || e.x != 14 || e.y != 14 || e.char.Gold != 50000 || !w.hasItem(e, 2421) {
 					t.Error(e.floor, e.x, e.y, e.char.Gold)
 				}
-			})
-			if name == "resident" && !t.Failed() {
-				flushSaves(w)
+			}
+			if name != "resident" {
+				c := newChar(t, db, "storeback", 1200, 96, 75)
+				w.Enter(c, &fakeClient{})
+				exChar(w, int(c.ID), run)
+			} else {
+				// Run without a background resident tick between snapshot and reload.
+				w = New(g, db, w.log, 1)
+				defer close(w.saves)
+				defer w.Flush(8 * time.Second)
+				run(nil)
+				if t.Failed() || !w.Flush(8*time.Second) {
+					t.Fatal("resident save")
+				}
 				next := New(g, db, w.log, 1)
 				defer close(next.saves)
 				defer next.Flush(8 * time.Second)
@@ -235,7 +244,11 @@ func TestNorth37StoreReturn(t *testing.T) {
 				gemLibrary(t, next)
 				next.EnableAIResidentExpeditions()
 				a := next.aiActors.profiles[aiCompanionProfiles]
-				e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+				next.startAIResident(a)
+				e := a.entity
+				if e == nil || e.floor != 1000 {
+					t.Fatal("resident landing")
+				}
 				pool := parsePool(e.char.Pool)
 				if len(pool) != 2 || pool[0].ID != 13066 || pool[1].ID != 2421 || next.hasItem(e, 2421) || e.char.Gold != 49950 || next.freeBagSlots(e) < 6 || !maps.Equal(before, residentScriptItemCounts(e)) {
 					t.Fatalf("resident reload before=%v after=%v free=%d", before, residentScriptItemCounts(e), next.freeBagSlots(e))
