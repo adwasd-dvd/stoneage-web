@@ -786,6 +786,19 @@ func TestResidentTigerHunt(t *testing.T) {
 			return
 		}
 
+		// Check the opportunity before a training route has been picked.
+		// A new retry deadline distinguishes this from an early eligibility exit.
+		r := e.aiActor.resident
+		now := w.now()
+		if r.nativeRouteID != "" || r.trainingRoute != nil || !now.Before(intent.Until) || now.Before(r.nextCaptureOpportunity) {
+			t.Error("expected active training with no route or capture cooldown")
+			return
+		}
+		if w.tryResidentCaptureOpportunity(e) || !r.nextCaptureOpportunity.After(now) || r.script != nil || r.intent.Goal != "train" {
+			t.Errorf("expected a checked but declined hunt, goal=%q retry=%v", r.intent.Goal, r.nextCaptureOpportunity.Sub(now))
+			return
+		}
+
 		// Direct start checks feasibility independently of the training choice.
 		got, ok := w.startResidentCapture(e, false)
 		run := e.aiActor.resident.script
