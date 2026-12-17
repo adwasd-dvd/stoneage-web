@@ -102,24 +102,23 @@ func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 }
 
 func (w *World) mengFromSamugir(e *entity) bool {
-	sa := e.floor == 1000 || e.floor != 2000 && w.hasItem(e, 13061) && (!w.hasItem(e, 13062) || e.eventDone(38) && (w.hasItem(e, 2414) || w.hasItem(e, 2415)))
-	// Away from the departure villages both tickets may be in the bag.
-	// A paused run or login offer already identifies its exact return flight.
-	if e.floor != 1000 && e.floor != 2000 && w.hasItem(e, 13061) && w.hasItem(e, 13062) {
-		var remaining []int
-		if task := e.assistTask; task != nil && task.meng != nil {
-			remaining = task.meng.remainingItems()
-		} else if cp := e.assistOffer; cp != nil && cp.Assist != nil && cp.Program == mengID {
-			remaining = cp.Assist.Command.ConfirmItems
-		}
-		for _, id := range remaining {
-			if id == 13061 || id == 13062 {
-				sa = id == 13061
-				break
-			}
+	// A confirmed return takes precedence even if the player has moved
+	// to a different departure village since collecting both stones.
+	var remaining []int
+	if task := e.assistTask; task != nil && task.meng != nil {
+		remaining = task.meng.remainingItems()
+	} else if cp := e.assistOffer; cp != nil && cp.Assist != nil && cp.Program == mengID {
+		remaining = cp.Assist.Command.ConfirmItems
+	}
+	for _, id := range remaining {
+		if id == 13061 || id == 13062 {
+			return id == 13061
 		}
 	}
-	return sa
+	if e.floor == 1000 || e.floor == 2000 {
+		return e.floor == 1000
+	}
+	return w.hasItem(e, 13061) && (!w.hasItem(e, 13062) || e.eventDone(38) && (w.hasItem(e, 2414) || w.hasItem(e, 2415)))
 }
 
 // Only the ordered three-commission path is automatic. Other valid legacy

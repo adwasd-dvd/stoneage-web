@@ -291,3 +291,41 @@ func TestNorth37MengMixed(t *testing.T) {
 		})
 	}
 }
+
+// Before North 37 a player could already rejoin from Samugir after the
+// chief gave both stones. That checkpoint explicitly promised a Marina return.
+func TestNorth37MengLegacyStones(t *testing.T) {
+	for _, spare := range []bool{false, true} {
+		w, db, g := setup(t)
+		gemLibrary(t, w)
+		c := newChar(t, db, "oldstones", 1000, 92, 99)
+		w.Enter(c, &fakeClient{})
+		exChar(w, int(c.ID), func(e *entity) {
+			equipGemTraveller(t, w, e)
+			removeAntelopeFeather(e)
+			for i := 9; i <= 11; i++ {
+				e.setEventNow(i)
+			}
+			items := []int{13070, 2420, 13072, 2419, 13062}
+			for _, id := range items {
+				w.addItem(e.inv, w.newItem(g.Items[id]))
+			}
+			if spare {
+				w.addItem(e.inv, w.newItem(g.Items[13061]))
+			}
+			cp := w.newScriptCheckpoint(e, mengID, "梦德洞窟", 1)
+			cp.Assist = &assistTaskResume{Command: proto.AssistTaskControl{Action: "start", ID: mengID, ConfirmItems: items}, TrainingStep: -1, RouteHash: "meng:truetruetruefalsefalsefalsefalsefalse/1/1/1/0/1/1"}
+			e.assistOffer = cp
+			w.resumeAssistCheckpoint(e)
+			if e.assistTask == nil || e.assistTask.meng == nil || !slices.Equal(e.assistTask.meng.remainingItems(), items) {
+				t.Error("lost legacy return", spare)
+				return
+			}
+			runGemTest(t, w, e, 0)
+			mengEndGold(t, w, e, 50000)
+			if w.countItem(e, 13061) != boolInt(spare) {
+				t.Error("spent unused Samugir fare")
+			}
+		})
+	}
+}
