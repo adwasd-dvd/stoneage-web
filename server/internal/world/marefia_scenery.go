@@ -53,7 +53,7 @@ func sceneryLevel(id string) int {
 		return 70
 	case "s2-54d367b8b318":
 		return 20
-	case "s2-2716f66b1dc2":
+	case "s2-2716f66b1dc2", mmReferral, mmRescue:
 		return 25
 	case "s2-71c1475a4f0b":
 		return 50
@@ -104,6 +104,12 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	if level == 0 {
 		return ""
 	}
+	if level == 25 && (d.floor == 5577 || d.floor == 5578) {
+		if f, next := w.marefiaScenery(transPetRebl2, 25, d.floor); f == d.floor && next > 25 {
+			return "仅二代 MM 达到 25 级上限时在此对话，一代请去米兰达机场（地图 5542）。若上限未变，请再对话。" + sceneryAction(next)
+		}
+		return ""
+	}
 	floor, next := w.marefiaScenery(transPetRebel, level, d.floor)
 	if floor != d.floor || next == 0 {
 		return ""
@@ -145,6 +151,13 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
 		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAction(next))
+		if hint := w.mmFlightBlock(e, id); e.floor != d.floor && hint != "" {
+			k.Phase, k.Next = "gate", hint
+			return k
+		}
+		if d.floor == 5578 {
+			k.Next += "若上限未变，请再对话。"
+		}
 		if k.FreeBag < k.NeedFree {
 			k.Phase = "bag"
 			k.Next = fmt.Sprintf("看风景接花还差 %d 个道具空位。", k.NeedFree-k.FreeBag) + k.Next
@@ -172,7 +185,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			if floor == d.floor && e.floor == d.floor && w.petDropBlock(e, slot) != "" {
 				crowded = true
 			}
-			if floor != 0 && next > level && floor != d.floor && p.TempNo == transPetRebl2 {
+			if floor != 0 && next > level && floor != d.floor && (p.TempNo == transPetRebl2 || mmFlightFloor(id) != 0) {
 				alternate = floor
 			}
 		}
@@ -180,11 +193,20 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	switch {
 	case crowded:
 		k.Phase, k.Next = "crowded", "景点附近太拥挤，先在同一地图找个空旷位置，再与 MM 对话。"
+	case alternate > 0 && mmFlightFloor(id) != 0:
+		k.Phase, k.Next = "other-map", "这条路线只适用于二代 MM。一代 MM 请去米兰达机场（地图 5542）。"
 	case alternate > 0:
 		k.Phase = "other-map"
 		k.Next = fmt.Sprintf("这条路线只适用于一代 MM。二代 MM 的 %d 级景点在地图 %d。", level, alternate)
 		if level == 25 {
 			k.Next = "这条路线只适用于一代 MM。二代 MM 请去飞龙场（地图 5577 或 5578），在 5578 对话后若上限未变，请再对话。"
+			if w.importedAssistRoutes[mmReferral].program != nil {
+				if floor, _ := w.mmFlightPass(e); floor != 0 {
+					k.Next += fmt.Sprintf("请选米兰达→飞龙场 %d。", floor)
+				} else {
+					k.Next += mmGateHint
+				}
+			}
 		}
 	case unavailable:
 		k.Phase, k.Next = "unavailable", "达到当前上限的 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"

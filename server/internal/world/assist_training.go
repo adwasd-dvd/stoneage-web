@@ -631,7 +631,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RouteUseFeather:
 		w.usePlayerTrainingFeather(e, task, step)
 	case activities.RouteGate:
-		npc := w.residentActivityNPC(route)
+		var npc *entity
+		if d.program != nil && mmFlightFloor(d.program.ID) != 0 {
+			// The generic gate lookup reads only the first WARP (5578).
+			npc = w.mmFlightGate()
+		} else {
+			npc = w.residentActivityNPC(route)
+		}
 		if npc == nil {
 			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "找不到路线指定的原生通关员")
 		} else if !goal.reached(e.x, e.y) {
@@ -652,6 +658,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			} else if d.program != nil && d.program.ID == sotDMine && w.sotMiner(e) != npc {
 				w.finishPlayerAssistTask(e, "stopped", "矿工免费入口已变化")
 				return
+			} else if d.program != nil && mmFlightFloor(d.program.ID) != 0 {
+				if chebyshev(e, npc) != 1 || e.floor != 5540 || step.To != mmFlightFloor(d.program.ID) || w.mmFlightBlock(e, d.program.ID) != "" || e.window != nil {
+					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "飞龙场入口或通行条件已变化")
+					return
+				}
 			} else if d.program != nil && !w.script2GateReady(e, npc, step, d.program.Requirements().Gates) {
 				w.pausePlayerAssistTaskFor(e, assistReasonNPC, "免费通关条件或入口已变化，请核对后再继续")
 				return
@@ -812,7 +823,9 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 	gold := e.char.Gold
 	w.face(e, npc)
 	w.talkNPC(e, npc)
-	if win := e.window; win != nil && win.npc == npc.id && win.seq == seqWarpMan && win.buttons&BtnYes != 0 &&
+	program := task.training.destination.program
+	flight := program != nil && mmFlightFloor(program.ID) == destination && w.mmFlightConfirm(e, npc, destination)
+	if win := e.window; win != nil && win.npc == npc.id && (win.seq == seqWarpMan || flight) && win.buttons&BtnYes != 0 &&
 		win.cost <= task.training.budget && win.cost <= e.char.Gold && w.assistGoalAllows(e, win.cost) {
 		w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
 	}

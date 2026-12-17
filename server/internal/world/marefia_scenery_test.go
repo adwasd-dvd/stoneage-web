@@ -88,7 +88,7 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog")
 	}
-	want := map[string]int{"mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
+	want := map[string]int{mmReferral: 30, mmRescue: 30, "mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
 	for id, c := range sceneryCases {
 		want[id] = c.next
 	}
