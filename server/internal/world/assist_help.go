@@ -776,6 +776,17 @@ func (w *World) residentHelpBudgetAt(p *aiActorProfile, now time.Time) time.Time
 	if b == nil || p.planning || w.aiContext == nil || w.aiContext.Err() != nil {
 		return time.Time{}
 	}
+	select {
+	case b.decisions <- struct{}{}:
+		defer func() { <-b.decisions }()
+	default:
+		return time.Time{}
+	}
+	return b.residentBudgetAtLocked(p, now)
+}
+
+// All lines share the budget rings. The caller must hold b.decisions.
+func (b *AIActorBrain) residentBudgetAtLocked(p *aiActorProfile, now time.Time) time.Time {
 	at := now
 	if _, full := b.modelBudgetFull(now, aiModelPoolStall); full {
 		oldest := b.planningCalls[0]
