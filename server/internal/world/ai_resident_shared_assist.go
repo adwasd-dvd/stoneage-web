@@ -420,7 +420,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		switch run.id {
 		case abuToShop, abuToMarina:
 			r.abuVisit = abuExit
-		case abuFromSixth:
+		case abuFromSixth, abuFromMarina:
 			r.abuVisit = abuLeaving
 		}
 	}

@@ -32,6 +32,8 @@ func MaterialReferences() []MaterialFact { return []MaterialFact{wellHerb()} }
 func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
 	switch q {
+	case "#2400", "阿布的水", "阿布的水在哪买", "阿布的水多少钱", "阿布的水有什么用", "阿布之泉怎么去":
+		return residentGuideExcerpt{Title: "阿布之泉 · 阿布的水", Text: fmt.Sprintf("渔村（65,58）可带路到七层。挑战查罕胜利后，到地图 10007（37,24）面东说「%s」。阿布的水 #2400 参考单价 %d 石币，回复约 100 气力。购买可跳过，保留仙尼亚的花。", abuPassword, abuPrice)}, true
 	case "#11950", "双子草", "双子草在哪买", "双子草哪里买", "双子草多少钱", "双子草有什么用", "迷幻洞窟怎么去":
 		f := wellHerb()
 		return residentGuideExcerpt{Title: "迷幻洞窟 · 双子草", Text: fmt.Sprintf("从卡坦村走水井免费入洞，商人（地图 %d，%d,%d）出售%s #%d，参考单价 %d 石币。可供宠物加工（%s %d），加工会消耗材料。送斧后可跳过。需要才买，留一格，商人旁可步行回卡坦。", f.ShopFloor, f.ShopX, f.ShopY, f.Name, f.ItemID, f.UnitGold, f.Ingredient, f.Value)}, true

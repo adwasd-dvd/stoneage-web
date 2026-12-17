@@ -23,6 +23,7 @@ func (w *World) abuAvailable(e *entity) bool {
 }
 
 const abuWater, abuPrice = 2400, 100
+const abuPassword = "给我力量吧神圣之水啊发出耀眼的光芒吧"
 
 func (w *World) needsAbuWater(e *entity, maxMP int) bool {
 	if e.char.MP < 0 || e.char.MP*2 >= maxMP || !w.residentHasHealingSpirit(e) || w.freeBagSlots(e) < 8 ||
@@ -36,48 +37,56 @@ func (w *World) buyAbuWater(e *entity, maxMP int) bool {
 	if e.floor != 10007 || !w.abuAvailable(e) || e.aiActor.resident.defeats > 0 || !w.needsAbuWater(e, maxMP) {
 		return false
 	}
-	for _, n := range w.floors[e.floor] {
-		if n.npc == nil || n.npc.Function != "ItemShop" || n.hidden() || n.x != 38 || n.y != 24 || chebyshev(e, n) > 1 ||
+	n := w.abuCounter(e)
+	if n == nil || chebyshev(e, n) > 1 {
+		return false
+	}
+	w.face(e, n)
+	w.shopTalk(e, n, abuPassword)
+	if win := e.window; win == nil || win.kind != "shop" || win.npc != n.id || win.seq != seqShopBuy {
+		return false
+	}
+	w.npcWindowReply(e.id, n.id, seqShopBuy, 0, "1|1")
+	if win := e.window; win != nil && win.kind == "shop" && win.npc == n.id {
+		w.dismissWindow(e)
+	}
+	if !w.hasItem(e, abuWater) {
+		return false
+	}
+	if e.aiActor.resident.abuVisit == abuCounterStop {
+		e.aiActor.resident.abuVisit = abuPurchased
+	}
+	w.recordAIProfile(e.aiActor, "supply", "气力不足，在阿布之泉花 100 石币买了一份阿布的水")
+	w.saveAIActor(e)
+	return true
+}
+
+func (w *World) abuCounter(e *entity) *entity {
+	for _, n := range w.floors[10007] {
+		if n.npc == nil || n.npc.Function != "ItemShop" || n.hidden() || n.x != 38 || n.y != 24 ||
 			!slices.Contains(n.npc.Args, "file:genout/ss_10007_38_24") {
 			continue
 		}
-		const password = "给我力量吧神圣之水啊发出耀眼的光芒吧"
-		if word, ok := data.ArgField(n.npc.Arg, "buy_msg"); !ok || word != password || !strings.Contains(n.npc.Arg, "EVENT") || strings.Contains(n.npc.Arg, "LIMITSHOP") {
-			return false
+
+		if word, ok := data.ArgField(n.npc.Arg, "buy_msg"); !ok || word != abuPassword || !strings.Contains(n.npc.Arg, "EVENT") || strings.Contains(n.npc.Arg, "LIMITSHOP") {
+			return nil
 		}
 		goods := w.buyerShopGoods(e, n)
 		if len(goods) != 1 {
-			return false
+			return nil
 		}
 		g := goods[0]
 		if !isEnergyRecovery(g.def) || g.def.ID != abuWater || g.def.DropAtLogout || argNum(g.def.Argument, "气", 0) != 100 || g.price != abuPrice || g.fame > 0 {
-			return false
+			return nil
 		}
-		w.face(e, n)
-		w.shopTalk(e, n, password)
-		if win := e.window; win == nil || win.kind != "shop" || win.npc != n.id || win.seq != seqShopBuy {
-			return false
-		}
-		w.npcWindowReply(e.id, n.id, seqShopBuy, 0, "1|1")
-		if win := e.window; win != nil && win.kind == "shop" && win.npc == n.id {
-			w.dismissWindow(e)
-		}
-		if !w.hasItem(e, abuWater) {
-			return false
-		}
-		if e.aiActor.resident.abuVisit == abuCounterStop {
-			e.aiActor.resident.abuVisit = abuPurchased
-		}
-		w.recordAIProfile(e.aiActor, "supply", "气力不足，在阿布之泉花 100 石币买了一份阿布的水")
-		w.saveAIActor(e)
-		return true
+		return n
 	}
-	return false
+	return nil
 }
 
 // Start only the reviewed free walks. A catalog entry with the same name
 // must never turn a supply trip into a different action.
-func (w *World) startAbuWalk(e *entity, id string) bool {
+func (w *World) abuRoutesReady() bool {
 	expected := w.withAbuVisits(nil)
 	if len(expected) != 5 {
 		return false
@@ -87,6 +96,12 @@ func (w *World) startAbuWalk(e *entity, id string) bool {
 		if d.program == nil || !w.residentSharedAssistProgram(d.program) || w.aiActors.scripts[p.ID] != d.program || experienceSourceVersion(p) != experienceSourceVersion(d.program) {
 			return false
 		}
+	}
+	return true
+}
+func (w *World) startAbuWalk(e *entity, id string) bool {
+	if !abuVisitWalk(id) || !w.abuRoutesReady() {
+		return false
 	}
 	d := w.importedAssistRoutes[id]
 	if d.program == nil || !w.startResidentSharedAssist(e, id, d.program.Title) {
@@ -109,7 +124,7 @@ func (w *World) finishAbuWalk(e *entity, id string) {
 	r := e.aiActor.resident
 	r.abuVisit = ""
 	switch id {
-	case abuFromSixth:
+	case abuFromSixth, abuFromMarina:
 		r.abuVisit = abuGateStop
 	case abuToShop:
 		r.abuVisit = abuCounterStop
@@ -119,6 +134,13 @@ func (w *World) finishAbuWalk(e *entity, id string) {
 
 func (w *World) stepAbuVisit(e *entity, mp int) bool {
 	r := e.aiActor.resident
+	if r.abuVisit == abuFromMarina {
+		if w.stepNorthAbu(e, mp) {
+			return true
+		}
+		r.abuVisit = ""
+		return false
+	}
 	if e.floor != 10007 && r.abuVisit != "" {
 		r.abuVisit = ""
 	}

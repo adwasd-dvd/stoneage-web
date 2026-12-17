@@ -42,6 +42,15 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 			return &questKnowledge{Quest: residentShellFlowerScript.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: hint + "交出贝壳后需重新取得才能进入英雄岛。"}
 		}
 	}
+	if abuVisitWalk(name) {
+		for _, route := range w.withAbuVisits(nil) {
+			if route.ID != name || w.importedAssistRoutes[name].program == nil {
+				continue
+			}
+			return &questKnowledge{Quest: "阿布之泉", Phase: "route", Next: route.Title + " " + w.abuHint(e, name), Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+		}
+		return nil
+	}
 	if wellWalk(name) {
 		if w.importedAssistRoutes[name].program == nil {
 			return nil
@@ -239,7 +248,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
+	if t := e.assistTask; t != nil && (abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
