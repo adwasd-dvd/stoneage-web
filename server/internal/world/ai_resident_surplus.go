@@ -144,6 +144,41 @@ func (w *World) canReplaceMaterial(e *entity, id int) bool {
 	return a != nil && a.Index == f.area && a.ProbMax > 0
 }
 
+// Even legacy sale and urgent rite cleanup must respect the same
+// personal commitments. Only plain copies count towards a reserve.
+func (w *World) protectedPersonalMaterial(e *entity, slot int) bool {
+	it := e.inv[slot]
+	if it == nil || !personalMaterial(it.ID) || w.residentLedgerMode() != residentLedgerOn {
+		return false
+	}
+	d := w.itemDef(it)
+	return d == nil || *it != (Item{ID: it.ID, Pile: it.Pile}) || w.residentMaterialNeeded(e, d)
+}
+
+func (w *World) riteMaterialReserved(e *entity, slot int) bool {
+	it := e.inv[slot]
+	if it == nil || !personalMaterial(it.ID) || w.residentLedgerMode() != residentLedgerOn {
+		return false
+	}
+	return w.protectedPersonalMaterial(e, slot) || !w.hasSpareMaterial(e, slot)
+}
+
+func (w *World) hasSpareMaterial(e *entity, slot int) bool {
+	it := e.inv[slot]
+	if w.canReplaceMaterial(e, it.ID) {
+		return true
+	}
+	// Never treat a reward or custom instance as a substitute. Keep the
+	// first plain slot, including any full stack, when far from the source.
+	for i := data.EquipSlots; i < slot; i++ {
+		other := e.inv[i]
+		if other != nil && other.ID == it.ID && *other == (Item{ID: it.ID, Pile: other.Pile}) {
+			return true
+		}
+	}
+	return false
+}
+
 // Repeated, replaceable gathering supplies can be sold even if some
 // unrelated script uses them. Valuable flowers are never discarded.
 func (w *World) spareGatheringMaterial(e *entity, slot int) bool {
@@ -157,18 +192,7 @@ func (w *World) spareGatheringMaterial(e *entity, slot int) bool {
 	if d == nil || d.UseFunc != "" || d.DropAtLogout || !plainPoolItem(it, d) || w.residentMaterialNeeded(e, d) {
 		return false
 	}
-	if w.canReplaceMaterial(e, it.ID) {
-		return true
-	}
-	// Never treat a reward or custom instance as a substitute. Keep the
-	// first plain slot, including any full stack, when far from the source.
-	for i := data.EquipSlots; i < slot; i++ {
-		other := e.inv[i]
-		if other != nil && other.ID == it.ID && *other == (Item{ID: it.ID, Pile: other.Pile}) {
-			return true
-		}
-	}
-	return false
+	return w.hasSpareMaterial(e, slot)
 }
 
 // Eligible only under bag pressure. No stacking, custom rolls, quest

@@ -79,7 +79,7 @@ func (w *World) residentOverflowSlot(e *entity, onlyVanishing bool) int {
 		if item == nil || def == nil || item.QuestReward || item.Merged || onlyVanishing && !def.VanishDrop {
 			continue
 		}
-		if personalMaterial(item.ID) && w.residentLedgerMode() == residentLedgerOn && w.residentMaterialNeeded(e, def) {
+		if w.protectedPersonalMaterial(e, slot) {
 			continue
 		}
 		if reserve := residentSupplyReserve(def); reserve > 0 {
@@ -260,7 +260,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 	}
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		item := e.inv[slot]
-		if item == nil || item.QuestReward || item.Merged {
+		if item == nil || item.QuestReward || item.Merged || w.protectedPersonalMaterial(e, slot) {
 			continue
 		}
 		def := w.itemDef(item)
@@ -289,7 +289,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 		for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 			item := e.inv[slot]
 			def := w.itemDef(item)
-			if item == nil || item.QuestReward || item.Merged || def == nil {
+			if item == nil || item.QuestReward || item.Merged || w.protectedPersonalMaterial(e, slot) || def == nil {
 				continue
 			}
 			reserve := residentSupplyReserve(def)

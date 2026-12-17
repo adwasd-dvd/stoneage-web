@@ -151,3 +151,56 @@ func TestResidentPersonalMaterial(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentPersonalMaterialSidePaths(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.aiActors.workLedger = residentLedgerOn
+		r := e.aiActor.resident
+		const first = data.EquipSlots
+		e.inv = &inventory{}
+		for i := first; i < data.ItemSlots; i++ {
+			e.inv[i] = &Item{ID: 11899, QuestReward: true}
+		}
+		e.inv[first] = w.newItem(g.Items[2006])
+		if w.residentSpareRiteSupply(e) >= 0 {
+			t.Fatal("rite consumed last copy")
+		}
+		e.inv[first+1] = w.newItem(g.Items[2006])
+		if w.residentSpareRiteSupply(e) != first+1 {
+			t.Fatal("rite should use the duplicate")
+		}
+		for i := 0; i < 6; i++ {
+			e.inv[first+i] = w.newItem(g.Items[1572])
+		}
+		recipe := &activities.Script{ID: "herb", RequiredItems: []int{1572}}
+		w.aiActors.scripts = map[string]*activities.Script{recipe.ID: recipe}
+		resume := &residentWorkResume{Bid: residentBid{Goal: "script", Script: recipe.ID}}
+		r.workLedger = &residentWorkLedger{Resume: resume}
+		floor := r.circuit.marketFloor
+		if w.residentMeatOffer(e, floor, false).shop != nil || w.residentOverflowSlot(e, false) >= 0 || !w.riteMaterialReserved(e, first+1) {
+			t.Fatal("pending ingredient offered")
+		}
+		r.workLedger.Resume = nil
+		offer := w.residentJunkOffer(e, floor, false)
+		if offer.shop == nil {
+			t.Fatal("no herb buyer")
+		}
+		w.placeOnFloor(e, floor, offer.shop.x, offer.shop.y+1, 0)
+		if !residentCounter(offer.shop).reached(e.x, e.y) {
+			w.placeOnFloor(e, floor, offer.shop.x-1, offer.shop.y, 0)
+		}
+		r.workLedger.Resume = resume
+		if w.sellResidentMeat(e) || w.sellResidentJunk(e) {
+			t.Fatal("resume changed at counter")
+		}
+		r.workLedger.Resume = nil
+		before := e.char.Gold
+		for i := 0; i < 6 && w.sellResidentJunk(e); i++ {
+		}
+		if w.freeBagSlots(e) != 3 || w.countItem(e, 1572) != 3 || e.char.Gold <= before {
+			t.Fatalf("sale did not stop: free=%d count=%d gold=%d", w.freeBagSlots(e), w.countItem(e, 1572), e.char.Gold)
+		}
+	})
+}
