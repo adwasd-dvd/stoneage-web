@@ -3,9 +3,11 @@ package world
 import (
 	"maps"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
 
@@ -165,7 +167,43 @@ func TestNorth37StoreReturn(t *testing.T) {
 							return
 						}
 					}
+					ticket := w.addItem(e.inv, w.newItem(g.Items[13061]))
+					if ticket < 0 {
+						t.Error("ticket slot")
+						return
+					}
+					if gap, _ := w.samugirMineGap(e); gap != 1 {
+						t.Error("last ticket must free a slot", gap)
+					}
+					e.inv[ticket].Pile = 2
+					if gap, _ := w.samugirMineGap(e); gap != 2 {
+						t.Error("stack still occupies a slot", gap)
+					}
+					e.inv[ticket].Pile = 1
+					for _, certificate := range []bool{false, true} {
+						e.char.Gold = 1049
+						extra := -1
+						if certificate {
+							e.char.Gold = 50000
+							extra = w.addItem(e.inv, w.newItem(g.Items[2474]))
+						}
+						k := w.questKnowledgeFor(e, samugirStoreID)
+						task := &playerAssistTask{state: "running", start: proto.AssistTaskControl{ID: samugirStoreID, ConfirmItems: []int{13061}}, plan: activities.Plan{ID: "samugir-store"}}
+						e.assistTask = task
+						w.stepSamugirStore(e, task)
+						if k.Phase != "prepare" || e.assistTask != nil || e.floor != 1200 || !w.hasItem(e, 13061) {
+							t.Errorf("invalid flight certificate=%v: %+v", certificate, k)
+							return
+						}
+						if extra >= 0 {
+							e.inv[extra] = nil
+						}
+					}
+					e.inv[ticket] = nil
 					e.char.Gold = 1049
+					if k := w.questKnowledgeFor(e, samugirStoreID); k == nil || k.Phase != "prepare" || !strings.Contains(k.Next, "暂不寄放") {
+						t.Errorf("unsafe store offer %+v", k)
+					}
 					if _, ok := w.residentStoreSlot(e); ok {
 						t.Error("mining budget")
 					}
@@ -207,7 +245,23 @@ func TestNorth37StoreReturn(t *testing.T) {
 						return
 					}
 				}
+				guide := w.assistHelpPlan(e, e.assistTask)
+				k := guide.QuestKnowledge
+				if k == nil || !strings.Contains(k.Next, "1000 石币") || !strings.Contains(k.Next, "保留团票") {
+					t.Errorf("missing advice %+v", k)
+					return
+				}
+				if isResident(e) {
+					if !strings.Contains(k.Next, "下一件寄放") || !strings.Contains(k.Next, "腾 1 格") || !strings.Contains(k.Next, "预计 50 石币") {
+						t.Error(k.Next)
+					}
+				} else if a := w.samugirStoreCatalog(e); a.Purpose != k.Next || !strings.Contains(a.Purpose, "自行逐件确认") || (name == "fly") != (k.Phase == "flight") {
+					t.Error(a.Purpose)
+				}
 				runGemTest(t, w, e, 0)
+				if guide.matches(w.assistHelpPlan(e, &playerAssistTask{plan: activities.Plan{ID: "samugir-store"}})) {
+					t.Error("stale travel advice")
+				}
 				if !w.hasItem(e, 13041) || w.hasItem(e, 13061) || !w.hasItem(e, 2415) || !w.hasItem(e, 2697) {
 					t.Error("inventory")
 				}

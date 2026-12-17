@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 
 	"sa/server/internal/activities"
@@ -84,6 +85,15 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 		stop("羽毛变化，请重新确认")
 		return
 	}
+	slot := -1
+	if isResident(e) {
+		var ok bool
+		slot, ok = w.residentStoreSlot(e)
+		if !ok {
+			stop("采矿准备条件变化")
+			return
+		}
+	}
 	if len(a.MaterialIDs) > 0 {
 		slot := residentFreightFeatherItemSlot(e, 13061)
 		if slot < 0 {
@@ -108,14 +118,7 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 		return
 	}
 	t.sendStatus(e, "running", a.Steps[1], false)
-	slot := -1
 	if isResident(e) {
-		var ok bool
-		slot, ok = w.residentStoreSlot(e)
-		if !ok {
-			stop("采矿准备条件变化")
-			return
-		}
 		if slot < 0 {
 			if e.floor == 1009 {
 				w.mineWalk(e, t, 1009, []classicWalkPoint{{10, 25, 1000}})
@@ -143,11 +146,7 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 // Only clear the exact shortfall. Never choose by name, overwrite an
 // unfamiliar save, or put away an equipment upgrade.
 func (w *World) residentStoreSlot(e *entity) (int, bool) {
-	slots, budget := w.mineRequirements(e)
-	need := slots - w.freeBagSlots(e)
-	if k := residentFreightFeatherItemSlot(e, 13061); e.floor == 1200 && k >= 0 && e.inv[k].count() == 1 {
-		need--
-	}
+	need, budget := w.samugirMineGap(e)
 	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 || w.residentDiscretionaryGold(e) < budget+max(0, need)*50 {
 		return -1, false
 	}
@@ -232,4 +231,74 @@ func (w *World) residentSamugirStore(e *entity) (proto.AssistScript, float64) {
 		return none, 0
 	}
 	return a, value
+}
+
+// A single ticket frees space only when the last unit leaves its stack.
+func (w *World) samugirMineGap(e *entity) (int, int) {
+	slots, budget := w.mineRequirements(e)
+	need := slots - w.freeBagSlots(e)
+	if k := residentFreightFeatherItemSlot(e, 13061); e.floor == 1200 && k >= 0 && e.inv[k].count() == 1 {
+		need--
+	}
+
+	return max(0, need), budget
+}
+
+func (w *World) samugirStoreCatalog(e *entity) proto.AssistScript {
+	a := w.samugirStoreEntry(e)
+	if a.Reason == "" {
+		a.Purpose = w.samugirStoreKnowledge(e, a).Next
+	}
+	return a
+}
+
+func (w *World) samugirStoreKnowledge(e *entity, a proto.AssistScript) *questKnowledge {
+	k := &questKnowledge{Quest: a.Title, Phase: "prepare", FreeBag: w.freeBagSlots(e), Level: e.char.Level, Next: a.Reason}
+	if a.Reason != "" {
+		return k
+	}
+	switch {
+	case e.floor == 1009 && e.x == 14 && e.y == 14:
+		k.Phase, k.Next = "counter", "已到萨村寄放柜台。"
+	case e.floor == 1009 || e.floor == 1000:
+		k.Phase, k.Next = "store", "前往萨村寄放柜台。"
+	case len(a.MaterialIDs) > 0:
+		k.Phase, k.Next = "flight", "返萨村用一张单人羽毛，保留团票。"
+		if !isResident(e) {
+			k.Next = "确认后" + k.Next
+		}
+	default:
+		k.Phase, k.Next = "walk", "步行回萨村，保留团票。"
+	}
+	if !isResident(e) {
+		k.Next += "到柜台自行逐件确认寄放，每件 50 石币。"
+	}
+	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 {
+		if isResident(e) {
+			k.Phase, k.Next = "prepare", "已有鉴定书或达到多证档，停止返村寄放。"
+		} else {
+			k.Next += "请先核对已有鉴定书或多证进度。"
+		}
+		return k
+	}
+	need, budget := w.samugirMineGap(e)
+	if isResident(e) {
+		slot, ok := w.residentStoreSlot(e)
+		if !ok {
+			k.Phase, k.Next = "prepare", "先核对可寄奖励、仓库容量和可用石币，暂不寄放。"
+		} else if slot >= 0 {
+			k.Next += fmt.Sprintf("只补采矿缺口，下一件寄放「%s」，每件 50 石币。", w.itemDef(e.inv[slot]).Name)
+		} else if e.floor == 1009 || e.floor == 1000 {
+			k.Phase, k.Next = "ready", "无需再寄放，在萨村店外重新选择采矿。"
+		}
+	}
+	if need > 0 {
+		k.Next += fmt.Sprintf("若接超特级矿证书，还需腾 %d 格，逐件寄放预计 %d 石币。", need, need*50)
+	} else if k.Phase != "ready" {
+		k.Next += "采矿空位已够。"
+	}
+	if budget > 0 {
+		k.Next += fmt.Sprintf("购买采石权利书另留 %d 石币。", budget)
+	}
+	return k
 }
