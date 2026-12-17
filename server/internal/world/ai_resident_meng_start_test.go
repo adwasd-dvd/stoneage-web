@@ -96,7 +96,7 @@ func north34Resident(t *testing.T, onward, mail bool) {
 					ids = append([]int{13062}, ids...)
 				}
 				if mail {
-					ids = append(ids, 13072, 13061)
+					ids = append(ids, 13072, 13061, 13061)
 				}
 				extra = len(ids)
 				for _, id := range ids {
@@ -217,6 +217,9 @@ func north34Resident(t *testing.T, onward, mail bool) {
 			}
 			reload()
 			checkNorthAxe(t, w, e, 42950)
+			if w.planFlowerDeparture(e).value > 0 {
+				t.Error("spent island shell")
+			}
 			checkNorthWell(t, w, e)
 			if !t.Failed() {
 				reload()

@@ -64,7 +64,7 @@ func north34Record(t *testing.T, mail bool) {
 					pool = append(pool, w.newItem(g.Items[n]))
 				}
 				if mail {
-					for _, id := range []int{13072, 13061} {
+					for _, id := range []int{13072, 13061, 13061} {
 						pool = append(pool, w.newItem(g.Items[id]))
 					}
 				}
@@ -204,6 +204,9 @@ func north34Record(t *testing.T, mail bool) {
 				exChar(w, id, func(e *entity) { checkNorthAxe(t, w, e, 42950-cost); checkNorthWell(t, w, e) })
 				if !t.Failed() {
 					finishPlayerWell(t, w, id, cl, reload, 42950-cost, at.home == 2006)
+					if !t.Failed() {
+						northFlowerPlayer(t, w, cl, id, clerk, at.home, counter, reload, 42950-cost-26*boolInt(at.home == 2006))
+					}
 				}
 			}
 			if w.Panics() != 0 {
@@ -217,7 +220,7 @@ func checkNorth34End(t *testing.T, w *World, e *entity, gold int, onward, mail b
 	t.Helper()
 	mengEndGold(t, w, e, gold)
 	pool := parsePool(e.char.Pool)
-	if len(pool) != 1+2*boolInt(onward)+2*boolInt(mail) || pool[0].ID != 13066 || onward && (pool[1].ID != 13062 || pool[2].ID != 13068) || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 2474) != 1 || w.countItem(e, 2477) != 1 {
+	if len(pool) != 1+2*boolInt(onward)+3*boolInt(mail) || pool[0].ID != 13066 || onward && (pool[1].ID != 13062 || pool[2].ID != 13068) || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 2474) != 1 || w.countItem(e, 2477) != 1 {
 		t.Errorf("post-Meng tickets or mining rewards %v pool=%d", residentScriptItemCounts(e), len(pool))
 	}
 }
@@ -235,7 +238,7 @@ func north34EndSadon(t *testing.T, w *World, e *entity, gold int, mail bool) {
 	t.Helper()
 	sadonEndCheck(t, w, e, gold)
 	pool := parsePool(e.char.Pool)
-	if len(pool) != 1+2*boolInt(mail) || pool[0].ID != 13066 || w.hasItem(e, 13068) {
+	if len(pool) != 1+3*boolInt(mail) || pool[0].ID != 13066 || w.hasItem(e, 13068) {
 		t.Error("tickets")
 	}
 	for _, id := range []int{13062, 2474, 2477, 1052, 1357, 2421} {

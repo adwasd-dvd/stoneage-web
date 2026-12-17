@@ -34,6 +34,10 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if name == shellFlowerPlan && w.northFlowerReady(e) {
+		_, hint := w.flowerTransfer(e)
+		return &questKnowledge{Quest: residentShellFlowerScript.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: hint + "交出贝壳后需重新取得才能进入英雄岛。"}
+	}
 	if wellWalk(name) {
 		if w.importedAssistRoutes[name].program == nil {
 			return nil

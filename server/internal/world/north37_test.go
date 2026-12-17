@@ -518,6 +518,10 @@ func TestNorth37FlowerFare(t *testing.T) {
 }
 
 func confirmNorthFlights(t *testing.T, w *World, id int) {
+	t.Helper()
+	confirmFlightCount(t, w, id, 2)
+}
+func confirmFlightCount(t *testing.T, w *World, id, want int) {
 	tickets := 0
 	for range 3 {
 		var prompt string
@@ -552,7 +556,7 @@ func confirmNorthFlights(t *testing.T, w *World, id int) {
 		tickets++
 		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
 	}
-	if tickets != 2 {
+	if tickets != want {
 		t.Errorf("confirmations %d", tickets)
 	}
 }

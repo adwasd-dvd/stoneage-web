@@ -165,6 +165,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
 			w.describeAssistQuestStep(e, plan, &entry)
+			if plan.ID == shellFlowerPlan && w.northFlowerReady(e) {
+				_, hint := w.flowerTransfer(e)
+				entry.Purpose += " " + hint
+			}
 			entries = append(entries, entry)
 		}
 		var byID map[string]*activities.Script
