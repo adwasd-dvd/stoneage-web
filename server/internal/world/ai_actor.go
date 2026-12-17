@@ -1309,6 +1309,8 @@ func (w *World) aiBattleCommands(e *entity) {
 		}
 		if guardian >= 0 && command.Kind == battle.Capture {
 			command.CaptureOnly = ft.b.F[guardian]
+		} else if command.Kind == battle.Capture && adaptivePvE && p.resident.doctorFirst != nil {
+			w.lockDoctorCapture(e, &command, p.resident.doctorFirst.huntArea())
 		}
 		ft.cmd = &command
 	}

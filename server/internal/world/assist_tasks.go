@@ -245,7 +245,7 @@ func (task *playerAssistTask) identity() (id, title string) {
 	} else if task.heroCampaign {
 		id, title = heroCampaignID, heroCampaignTitle
 	} else if task.capture != nil {
-		id, title = task.capture.spot.assistID(), "捕捉 Lv.1 "+task.capture.name
+		id, title = task.capture.spot.assistID(), "捕捉 "+task.capture.targetName()
 	} else if task.training != nil {
 		id, title = playerTrainingID(task.training.destination), task.training.destination.name
 	} else if task.rebirth != nil {
@@ -279,6 +279,13 @@ func (w *World) AssistTaskControl(charID int, command proto.AssistTaskControl) {
 			}
 			if _, outcome := w.startAssistTask(e, command); outcome.Reason == assistReasonUnknownTask {
 				e.client.Send(&proto.AssistTaskStatus{ID: command.ID, State: "stopped", Detail: outcome.Detail})
+			}
+		case "doctor-walk":
+			if task != nil && task.state == "paused" && task.capture != nil && task.capture.approach != nil && task.capture.approach.flight && e.floor == 2000 &&
+				task.ticketPrompt != "" && task.ticketPrompt == command.RouteHash && !command.ConfirmTicket {
+				task.capture.approach = &doctorApproach{exit: 2000, road: doctorMarinaRoad}
+				task.confirmTravelTicket = false
+				w.resumePlayerAssistTask(e, task, "保留羽毛，改从渔村步行到愿藏桥")
 			}
 		case "sig-flag-start", "sig-flag-stop":
 			w.controlSigHunt(e, task, command.Action == "sig-flag-start")
@@ -701,6 +708,10 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	}
 	if capture {
 		task.capture = &playerAssistCapture{spot: spot, name: name}
+		if spot == doctorKatanSpot {
+			task.capture.approach = w.newDoctorApproach(e)
+			task.confirmTravelTicket = false
+		}
 		if code, reason := w.playerCaptureCheck(e, spot, command.StartAnyway); code != "" {
 			return nil, task.rejectStart(e, code, reason)
 		}

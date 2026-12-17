@@ -49,7 +49,7 @@ func (w *World) doctorNPC() *entity {
 }
 
 func (w *World) residentDoctorChoice(e *entity) residentChoice {
-	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200) || e.eventDone(16) || e.char.Level < 30 {
+	if (e.floor != 2000 && e.floor != 11006 && e.floor != 3300 && e.floor != 200 && !(e.floor == 1400 && e.eventNow(15) && !e.eventDone(15))) || e.eventDone(16) || e.char.Level < 30 {
 		return residentChoice{}
 	}
 	a := e.aiActor

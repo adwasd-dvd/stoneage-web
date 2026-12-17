@@ -16,6 +16,7 @@ type doctorFirstTrip struct {
 	next      time.Time
 	caught    *Pet
 	returning bool
+	katan     bool
 }
 
 var doctorFirstTrail = [...]aiWaypoint{
@@ -45,17 +46,15 @@ func (w *World) doctorFirstHuntReady(e *entity) bool {
 	if !mercy {
 		return false
 	}
+	if t := e.aiActor.resident.doctorFirst; t != nil && t.leg > len(doctorExitTrail) {
+		if t.katan {
+			return w.doctorKatanOpen(e)
+		}
+	} else if w.preferDoctorKatan(e) {
+		return w.doctorKatanOpen(e)
+	}
 	exit, ok := w.game.WarpAt(1300, 23, 63)
-	if !ok || exit.Free != "" || exit.ToFloor != 100 || exit.ToX != 621 || exit.ToY != 194 {
-		return false
-	}
-	preview := *e
-	preview.floor, preview.x, preview.y = 100, 546, 132
-	area := w.game.Battle.AreaAt(100, 546, 132)
-	if w.encounterBlocked(&preview) || area == nil || area.Index != 47 || area.ProbMax <= 0 {
-		return false
-	}
-	return w.residentAreaOffersLevel(e, *area, 74, false, 15)
+	return ok && exit.Free == "" && exit.ToFloor == 100 && exit.ToX == 621 && exit.ToY == 194 && w.doctorAreaReady(e, babyHuntSpot{floor: 100, x: 546, y: 132, temp: 74, area: 47})
 }
 
 func (w *World) doctorHotterTicket(e *entity) int {
@@ -75,7 +74,7 @@ func (w *World) firstDoctorBudget(e *entity) bool {
 		cost += 2000
 		slots++
 	}
-	if w.doctorHotterTicket(e) < 0 {
+	if w.doctorHotterTicket(e) < 0 && !w.preferDoctorKatan(e) {
 		cost += 7500
 		slots++
 	}
@@ -90,7 +89,8 @@ func (w *World) firstDoctorChoice(e *entity) residentChoice {
 	if _, ok := w.playerTrainingDestination(doctorReturn); !ok {
 		return residentChoice{}
 	}
-	if n := w.doctorNPC(); n == nil || (e.floor != 2000 && (e.floor != 11006 || chebyshev(e, n) != 1)) {
+	local := e.floor == 1400 && e.eventNow(15) && w.doctorFeather(e) >= 0
+	if n := w.doctorNPC(); n == nil || (!local && e.floor != 2000 && (e.floor != 11006 || chebyshev(e, n) != 1)) {
 		return residentChoice{}
 	}
 	return residentChoice{"quest", "为哈鲁捕捉至少 15 级的鲁尼帖斯", 4.2}
@@ -99,7 +99,12 @@ func (w *World) firstDoctorChoice(e *entity) residentChoice {
 func (w *World) startFirstDoctor(e *entity) bool {
 	r := e.aiActor.resident
 	t := &doctorFirstTrip{doctorOutbound: doctorOutbound{until: w.now().Add(2 * time.Hour)}}
-	if e.floor == 2000 {
+	if e.floor == 1400 {
+		if !e.eventNow(15) || w.doctorFeather(e) < 0 || !w.doctorKatanOpen(e) {
+			return false
+		}
+		t.katan, t.leg = true, len(doctorExitTrail)+1
+	} else if e.floor == 2000 {
 		if e.eventNow(15) {
 			t.leg = len(doctorExitTrail)
 		} else if !w.startResidentSharedAssist(e, doctorReturn, "向哈鲁接取恐龙研究委托") {
@@ -203,6 +208,10 @@ func (w *World) stepFirstDoctor(e *entity) bool {
 			return stop("去程费用不足")
 		}
 		slot := w.doctorHotterTicket(e)
+		t.katan = w.preferDoctorKatan(e)
+		if t.katan {
+			slot = w.doctorKatanTicket(e)
+		}
 		if slot < 0 || w.doctorFeather(e) < 0 {
 			goal := aiWaypoint{x: 67, y: 62, radius: 2, counter: true}
 			if !goal.reached(e.x, e.y) {
@@ -218,25 +227,29 @@ func (w *World) stepFirstDoctor(e *entity) bool {
 			return true
 		}
 		w.useWarp(e, slot, w.itemDef(e.inv[slot]))
-		if e.floor != 1300 {
-			return stop("未抵达霍特尔村")
+		if t.katan && e.floor != 1400 || !t.katan && e.floor != 1300 {
+			return stop("未抵达抓宠出发村")
 		}
 		t.leg++
 		return true
 	}
 	i := t.leg - len(doctorExitTrail) - 1
-	if w.doctorFeather(e) < 0 || i == 0 && e.floor != 1300 || i > 0 && e.floor != 100 {
+	village, trail := 1300, doctorFirstTrail[:]
+	if t.katan {
+		village, trail = 1400, doctorKatanTrail
+	}
+	if w.doctorFeather(e) < 0 || i == 0 && e.floor != village || i > 0 && e.floor != 100 {
 		return stop("偏离抓捕路线")
 	}
-	if i < len(doctorFirstTrail) {
-		goal := doctorFirstTrail[i]
+	if i < len(trail) {
+		goal := trail[i]
 		w.walkDoctorLeg(e, &t.doctorOutbound, goal, stop)
 		if i == 0 && e.floor == 100 || i > 0 && goal.reached(e.x, e.y) {
 			t.leg++
 		}
 		return true
 	}
-	if e.x != 546 || e.y != 132 {
+	if !trail[len(trail)-1].reached(e.x, e.y) {
 		return stop("偏离抓捕区域")
 	}
 	w.assistStationary(e, &t.next)
@@ -246,7 +259,7 @@ func (w *World) stepFirstDoctor(e *entity) bool {
 func (w *World) doctorFirstEnemy(e *entity) int {
 	t := e.aiActor.resident.doctorFirst
 	ft := e.fight
-	if t == nil || t.caught != nil || !w.now().Before(t.until) || !e.eventNow(15) || e.floor != 100 || ft.room.practiceArea == nil || ft.room.practiceArea.Index != 47 || ft.room.npc != nil || ft.room.pvp || ft.room.onEnd != nil || len(ft.room.members) != 1 || e.party != nil {
+	if t == nil || t.caught != nil || !w.now().Before(t.until) || !e.eventNow(15) || e.floor != 100 || ft.room.practiceArea == nil || ft.room.practiceArea.Index != t.huntArea() || ft.room.npc != nil || ft.room.pvp || ft.room.onEnd != nil || len(ft.room.members) != 1 || e.party != nil {
 		return -1
 	}
 	for i, f := range ft.b.F {
