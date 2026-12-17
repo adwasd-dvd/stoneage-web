@@ -71,6 +71,7 @@ type playerAssistTask struct {
 	confirmTravelTicket     bool
 	travelTicketTo          int
 	marlonTicketID          int
+	releasedGuard           *assistGuardWait      // only during the tick that releases this pause
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
@@ -96,6 +97,7 @@ const (
 	assistReasonUnknownTask  assistTaskReason = "unknown_task"
 	assistReasonTaskActive   assistTaskReason = "task_active"
 	assistReasonBusy         assistTaskReason = "busy"
+	assistReasonGuardBusy    assistTaskReason = "guard_busy"
 	assistReasonOccupied     assistTaskReason = "occupied_tile"
 	assistReasonConfirmation assistTaskReason = "confirmation_required"
 	assistReasonBudget       assistTaskReason = "insufficient_budget"
@@ -1097,14 +1099,29 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 		w.tickSigHunt(e, task)
 		return
 	}
+	if task.state == "paused" && task.resume.guard != nil && !task.resume.guard.valid(w, e) {
+		task.resume = assistResumeCondition{}
+		task.sendStatus(e, "paused", "挑战等候已结束，请核对位置和任务后手动继续", true)
+		return
+	}
 	if task.state == "paused" && task.resume.tile != nil && !task.resume.tile.valid(w, e) {
 		task.resume = assistResumeCondition{}
 		task.sendStatus(e, "paused", "等候已结束，请核对位置后手动继续", true)
 		return
 	}
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
+		// Recheck the original battle step under this same world tick.
+		// A competing challenger must not restart the 30-second wait.
+		guard := task.resume.guard
+		if guard != nil && w.now().Before(task.retryAt) {
+			return
+		}
 		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
-		return
+		if guard == nil {
+			return
+		}
+		task.releasedGuard = guard
+		defer func() { task.releasedGuard = nil }()
 	}
 	if task.state != "running" || w.now().Before(task.retryAt) {
 		return

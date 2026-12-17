@@ -1491,7 +1491,7 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 		e.ticketStart, e.ticketEnd = 0, 0
 	}
 	delete(w.assistWalks, e)
-	if task := e.assistTask; task != nil && task.resume.tile != nil {
+	if task := e.assistTask; task != nil && (task.resume.tile != nil || task.resume.guard != nil) {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, "位置已重置，请确认后继续")
 	}
 	w.stopWatch(e, true) // 被传送走就不看了

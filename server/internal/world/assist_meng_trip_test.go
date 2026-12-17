@@ -285,8 +285,14 @@ func TestMengBusy(t *testing.T) {
 		task := e.assistTask
 		w.stepMeng(e, task)
 		w.stepMeng(e, task)
-		if task.state != "stopped" || e.eventNow(10) || e.fight != nil || e.char.Gold != 50000 || !w.hasItem(e, 13052) {
-			t.Error("busy guard", task.state, task.detail)
+		if task.state != "paused" || task.reason != assistReasonGuardBusy || e.eventNow(10) || e.fight != nil || e.char.Gold != 50000 || !w.hasItem(e, 13052) {
+			t.Error("busy guard", task.result())
+			return
+		}
+		rexBattle(w, w.players[int(first.ID)])
+		w.advanceAssistTask(e, task)
+		if e.eventNow(10) || e.fight == nil || e.fight.room.npc != n || e.char.Gold != 50000 {
+			t.Error("missing own fight", task.result())
 		}
 	})
 	if w.Panics() != 0 {
