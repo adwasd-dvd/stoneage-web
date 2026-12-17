@@ -36,6 +36,13 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if sealWalk(name) {
+		if w.importedAssistRoutes[name].script == nil {
+			return nil
+		}
+		_, k := w.sealGuide(e)
+		return k
+	}
 	if name == flowerDeparture {
 		name = shellFlowerPlan
 	}
@@ -186,7 +193,7 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
-	if wellWalk(id) {
+	if sealWalk(id) || wellWalk(id) {
 		return id
 	}
 	if shinzoGuideID(id) || sceneryLevel(id) != 0 {
@@ -253,7 +260,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (t.start.ID == sotApproach || abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
+	if t := e.assistTask; t != nil && (sealWalk(t.start.ID) || t.start.ID == sotApproach || abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident

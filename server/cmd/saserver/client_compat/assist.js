@@ -882,7 +882,7 @@ const taskGroups = [
     routes: ["s2-67642837bffc", "sky-after-1", "s2-439915c9a12b-walk828", "sky-after-2",
       "s2-47740723ff42-walk828", "sky-after-3", "s2-96fa283747f4-walk828", "sky-after-4", "s2-864e072cc5ae-walk828"],
     hint: "首次落地找地精灵（85,66）交谈两次，接委托并领羽毛。按地、水、火、风依次带路，手动挑战，战后找同名守护领戒指再去下一界。暗之界按是否已过门选起点，脚本暂停时由你对话。最终领奖留一个宠物空位。" },
-  { title: "封印之间", aliases: "精灵王后传 福村 暗语水池 地精灵", ordered: true, routes: ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
+  { title: "封印之间", handoff: "seal", aliases: "精灵王后传 福村 暗语水池 地精灵", ordered: true, routes: ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828",
       "s2-2854421f3e55", "seal-water", "seal-fire", "seal-wind", "s2-e40d2567176b"],
     hints: ["从福村直接走到水池，离队面向水池（10,9），在附近频道说「地为界水为凭火为引风为信」。", "已在海底通道可从这里续走，到地图 40 水池旁离队面向水池（10,9），在附近频道说「地为界水为凭火为引风为信」。", "穿过入口迷宫后，单人找地精灵（21,15）。确认她请你帮助十年前的地震才进大厅，若提到天空之岛请先核对任务进度。",
       "从大厅下到材料区一层打材料，按地、水、火、风的顺序收集。", "二层打水原石或水之宝石。", "三层打火原石或火之宝石。", "四层打风原石或风之宝石。带四色原石才会出宝石。", "备齐材料后从一层返回大厅，换装备或挑战由你决定。"] },
@@ -1017,12 +1017,12 @@ export function taskChoices(catalog, handoffs = []) {
     const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-9" || e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4" || e.id === "quest:sot-D-5" || e.id === "quest:sot-D-6" || e.id === "quest:sot-D-7" || e.id === "quest:sot-D-8" || e.id === "quest:sot-D-9" || e.id === "quest:sot-D-10" || e.id === "quest:sot-D-11" || e.id === "quest:sot-D-12" || e.id === "quest:sot-D-13") && choices.has(e.id));
     const walkHint = prize ? prize.reason || prize.purpose : walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
-    const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
+    const handoffHint = ["airline", "seal"].includes(group.handoff) && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
     const progress = group.routeHint?.(choices, target, (group.progressID || target) && catalog.find(e => e.id === (group.progressID || target))) || (group.handoff === "four-gems" && handoffHint
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
-      : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
+      : walkHint || (target && group.mainHint) || (group.handoff === "seal" && handoffHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
       ? (group.handoff === "katan-fish" ? advice.hint + " " : "") + "捉鱼可从" + [...new Set(fishStarts)].join("、") + "出发，按所在村选一条。预留宠位，到站后手动遇敌捉鱼。" +
         (choices.has(preparedFish) ? "奇喀喀备羽毛路线缺少时可花 2000 石币补一根，已有单人或集体羽毛就跳过。" : "") +

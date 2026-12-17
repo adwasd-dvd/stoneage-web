@@ -4708,3 +4708,18 @@ test("personal Katan hint separates fish walks from the airline dragon exchange"
   assert.doesNotMatch(airline.hint, /2607/);
   assert.ok(!taskChoices(rows.slice(-1), hints).some(g => g.handoff === "katan-fish"));
 });
+
+test("seal advice replaces the eight static segments and suggests only a listed route", () => {
+  const ids = ["seal-ford-pool", "s2-4692bcf73b25", "s2-bb076ffd7c36-walk828", "s2-2854421f3e55", "seal-water", "seal-fire", "seal-wind", "s2-e40d2567176b"];
+  const pick = (scripts, script, hint) => taskChoices(scripts.map(id => ({id, native:true})),
+    [{group:"seal",script,hint}]).find(g => g.title === "封印之间");
+  const water = pick(ids, "seal-water", "还缺2层水原石");
+  assert.equal(water.suggested,"seal-water");
+  assert.equal(water.hint,"还缺2层水原石");
+  const stale = pick(ids.slice(0,4), "seal-water", "还缺2层水原石");
+  assert.equal(stale.suggested,"");
+  assert.match(stale.hint,/缺少建议路线/);
+  const talk = pick(ids, "", "单人核对地震");
+  assert.equal(talk.hint,"单人核对地震");
+  assert.equal(talk.suggested,"");
+});

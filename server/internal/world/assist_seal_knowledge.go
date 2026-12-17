@@ -1,0 +1,86 @@
+package world
+
+import (
+	"fmt"
+	"slices"
+)
+
+func sealWalk(id string) bool {
+	return id == sealFord || id == sealTunnel || id == sealEntrance || id == sealDescent || id == sealReturn || slices.Contains(sealClimbs[:], id)
+}
+
+// The task picker and script help read the same live checkpoint. A suggested
+// walk never selects a dialogue response, changes equipment or starts combat.
+func (w *World) sealGuide(e *entity) (string, *questKnowledge) {
+	if e.inv == nil {
+		return "", nil
+	}
+	k := &questKnowledge{Quest: "封印之间", Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	stop := func(phase, hint string) (string, *questKnowledge) { k.Phase, k.Next = phase, hint; return "", k }
+	walk := func(id, hint string) (string, *questKnowledge) {
+		d := w.importedAssistRoutes[id]
+		if d.script == nil || !d.script.IncludesFloor(e.floor) {
+			return stop("unconfirmed", "当前楼层未核到对应带路段，请核对地图后刷新。")
+		}
+		k.Phase, k.Next = "route", hint
+		return id, k
+	}
+	if e.eventNow(72) || e.eventDone(72) || e.eventDone(71) {
+		return stop("later", "封印剧情已推进，先核对天空之岛进度，不要重复换甲或挑战。")
+	}
+	if !sealStoryActive(e) {
+		return stop("prepare", "先核对成人礼、找新藏、领玛蕾菲雅与精灵王宠物转生进度。带路不能代替前置。")
+	}
+	if e.party != nil {
+		return stop("party", "封印剧情需单人操作，先核对队伍状态再刷新。")
+	}
+	if id := sealApproachRoute(e); id != "" {
+		if id == sealEntrance {
+			return walk(id, "沿入口迷宫到地精灵所在层（30620），到站后单人找她核对十年前的地震。")
+		}
+		return walk(id, "沿路到地图 40 的暗语水池，单人面向（10,9）在附近频道说「"+sealPhrase+"」。")
+	}
+	switch e.floor {
+	case 40:
+		return stop("pool", "单人面向水池（10,9），在附近频道说「"+sealPhrase+"」。传送后刷新，走入口迷宫。")
+	case 30620:
+		return stop("gate", "单人找地精灵（21,15），确认是十年前的地震再进大厅，进门后刷新。")
+	}
+	if e.floor < 30611 || e.floor > 30619 {
+		return stop("approach", "先到福尔德村（5000）再刷新。入口迷宫与材料区分开带路。")
+	}
+	target := 0
+	slot := sealArmourSlot(e)
+	if slot < 0 {
+		if e.eventDone(123) {
+			return stop("recover", w.sealMaterialHint(e))
+		}
+		target, _ = w.sealMissing(e)
+	}
+	hint := w.sealMaterialHint(e)
+	if target != 0 {
+		k.NeedFree = 1
+		if k.FreeBag == 0 {
+			return stop("space", "背包已满，先整理出空位。"+hint)
+		}
+		if e.floor == target {
+			return stop("collect", fmt.Sprintf("已在材料区第%d层，先在本层收集，拿到后刷新。", target-30610)+hint)
+		}
+	}
+	if e.floor == 30619 && target == 0 {
+		if slot >= 0 {
+			return stop("armour", hint)
+		}
+		return stop("exchange", hint)
+	}
+	id := w.sealMaterialRoute(e, target)
+	switch id {
+	case sealDescent:
+		hint = "先下到材料区一层，到站后刷新再选楼层。" + hint
+	case sealReturn:
+		hint = "先沿回程到大厅（30619），到站后刷新。" + hint
+	default:
+		hint = fmt.Sprintf("前往材料区第%d层，到站后刷新。", target-30610) + hint
+	}
+	return walk(id, hint)
+}

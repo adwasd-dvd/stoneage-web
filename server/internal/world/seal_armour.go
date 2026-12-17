@@ -60,6 +60,10 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 		return
 	}
 	entry.Folder = "版本任务 › 2.5 › 精灵王后传 › 封印之间"
+	entry.Purpose += " " + w.sealMaterialHint(e)
+}
+
+func (w *World) sealMaterialHint(e *entity) string {
 	slot := sealArmourSlot(e)
 	var hint string
 	switch {
@@ -81,7 +85,7 @@ func (w *World) describeSealArmour(e *entity, entry *proto.AssistScript) {
 			hint = "找海精灵玛丽娜丝（19,17）换四色原石，带着它再下四层打宝石。"
 		}
 	}
-	entry.Purpose += " " + hint
+	return hint
 }
 
 func sealStoryActive(e *entity) bool {
@@ -149,16 +153,7 @@ func (w *World) advanceSealHunt(e *entity) bool {
 		return true
 	}
 	if e.floor != 30619 || target != 0 {
-		id := sealReturn
-		if target != 0 {
-			if e.floor > target {
-				if e.floor == 30619 || w.importedAssistRoutes[sealDescent].script != nil && w.importedAssistRoutes[sealDescent].script.IncludesFloor(e.floor) {
-					id = sealDescent
-				}
-			} else {
-				id = sealClimbs[target-30612]
-			}
-		}
+		id := w.sealMaterialRoute(e, target)
 		d := w.importedAssistRoutes[id]
 		if !w.residentSharedAssistProgram(d.program) {
 			return false
@@ -234,4 +229,20 @@ func (w *World) advanceSealHunt(e *entity) bool {
 	}
 	w.saveAIActor(e)
 	return true
+}
+
+// sealMaterialRoute is called only between material floors or the hall.
+// Descent stops on floor one, so a second climb may still be needed.
+func (w *World) sealMaterialRoute(e *entity, target int) string {
+	id := sealReturn
+	if target != 0 {
+		if e.floor > target {
+			if e.floor == 30619 || w.importedAssistRoutes[sealDescent].script != nil && w.importedAssistRoutes[sealDescent].script.IncludesFloor(e.floor) {
+				id = sealDescent
+			}
+		} else {
+			id = sealClimbs[target-30612]
+		}
+	}
+	return id
 }
