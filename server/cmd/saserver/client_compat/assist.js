@@ -1923,7 +1923,7 @@ export class FieldAssist {
         : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
         : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
-        ? `${chosen.title}。${confirmItems.includes(13071) ? "先消耗 1 张乌鲁力单人羽毛。" : ""}单人领笛打三玉，过关后自动交出三玉和龙之魅笛。三种奖励只能选一件，确认继续？`
+        ? `${chosen.title}。${confirmItems.includes(13071) ? "先消耗 1 张乌鲁力单人羽毛。" : ""}单人领笛打三玉，过关后自动交出${(chosen.materials?.length ? chosen.materials : confirmItems.map(id => "道具 " + id)).filter((_, i) => confirmItems[i] !== 13071).join("、")}。三种奖励只能选一件，确认继续？`
         : chosen.id === "quest:four-gems"
         ? `单人跨岛，沿途使用所列羽毛，挑战守桥的愿藏，遇到目标怪时战斗。学者会收走全部同编号的四玉和结晶石，换月光的手镯。确认消耗：${materialNames}？`
         : chosen.id === "quest:compass-prize"
