@@ -617,7 +617,12 @@ func checkTigerSearchCost(t *testing.T, w *World, e *entity, area *data.EncountA
 	stats := rand.New(rand.NewPCG(147, 192))
 	who := w.encounterCharacter(e)
 	hits, mixed, maxLevel, longest, misses := 0, 0, 0, 0, 0
-	for range draws {
+	// Compare with the 12-battle ceiling in stepArrival. This is a
+	// benchmark only: capture:192 is a player task, not an arrival job.
+	// Exclude the incomplete tail from the non-overlapping windows.
+	const budget = 12
+	var seen [draws / budget]bool
+	for draw := range draws {
 		group := battle.PickEnemies(w.game.Battle, area, rng, who)
 		if len(group) == 0 {
 			t.Error("empty native encounter at the yellow tiger destination")
@@ -641,6 +646,9 @@ func checkTigerSearchCost(t *testing.T, w *World, e *entity, area *data.EncountA
 			longest = max(longest, misses)
 			continue
 		}
+		if window := draw / budget; window < len(seen) {
+			seen[window] = true
+		}
 		misses = 0
 		hits++
 		if targets < len(group) {
@@ -649,6 +657,17 @@ func checkTigerSearchCost(t *testing.T, w *World, e *entity, area *data.EncountA
 	}
 	t.Logf("native groups=%d target=%d mixed=%d misses=%d longest miss streak=%d max non-target level=%d",
 		draws, hits, mixed, draws-hits, longest, maxLevel)
+	withTarget := 0
+	for _, found := range seen {
+		if found {
+			withTarget++
+		}
+	}
+	t.Logf("budget=%d complete windows=%d with target=%d without target=%d excluded groups=%d",
+		budget, len(seen), withTarget, len(seen)-withTarget, draws%budget)
+	if withTarget == 0 || withTarget == len(seen) || withTarget > hits {
+		t.Error("expected both successful and empty search windows within the encounter sample")
+	}
 	if hits == 0 || hits == draws {
 		t.Error("expected both searchable Lv.1 targets and ordinary encounters")
 	}
