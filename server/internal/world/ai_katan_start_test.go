@@ -213,7 +213,37 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 					other.HP <= hp || next.petAt(e, 1) != second || second.HP != reserveHP || left != meds-1 {
 					t.Fatal("first field care no longer reproduces the injured relay gap")
 				}
-				return
+				// Continue the resident loop without moving, treating or
+				// switching the reserve. Its first fight need not be at Abu.
+				healed := false
+				for step := 0; step < 1500; step++ {
+					now = now.Add(time.Second)
+					if ft := e.fight; ft != nil {
+						if ft.pet == 1 {
+							if !healed || next.petAt(e, 1) != second || second.Owner != e.char.ID || !second.KatanCatch || !ft.b.F[ft.slot+5].Alive() {
+								t.Fatal("reserve entered battle without verified clinic recovery and ownership")
+							}
+							t.Logf("relay step=%d floor=%d hp=%d practice=%t", step, e.floor, second.HP, ft.room.practiceArea != nil)
+							return
+						}
+						next.aiBattleCommands(e)
+						next.resolveTurn(ft.room)
+						continue
+					}
+					floor, before := e.floor, second.HP
+					e.stepTokens = StepBurst
+					next.maintainAIActorMount(e)
+					next.improveResidentBattlePet(e)
+					next.stepAIResident(e)
+					if !healed && second.HP != reserveHP {
+						if floor != 2005 || before != reserveHP || second.HP != next.petMaxHP(second) || next.countItem(e, 1501) != left {
+							t.Fatalf("unexpected reserve recovery on floor %d: %d -> %d", floor, before, second.HP)
+						}
+						healed = true
+						t.Logf("clinic step=%d reserve=%d->%d", step, before, second.HP)
+					}
+				}
+				t.Fatalf("no reserve battle after field care: healed=%t floor=%d battle=%d", healed, e.floor, e.pets.Battle)
 			}
 			// Restore only HP. Leave loyalty at the wild catch value.
 			loyalty := next.petLoyalty(e, second)
