@@ -1048,9 +1048,15 @@ def bbs_experience_post(post, now):
     revision = revision[:12] if isinstance(revision, str) and re.fullmatch(r"[0-9a-f]{64}", revision) else "未知"
     # A witness reports the inventory delta at useitem. This includes
     # the first report and does not identify who followed a forum tip.
-    consumed, unchanged = (max(0, bbs_int(post.get(field))) for field in ("succeeded", "failed"))
+    # Coercion can invent witnesses or hide counterexamples. Skip the
+    # malformed post before pagination and aggregation.
+    consumed, unchanged = post.get("succeeded", 0), post.get("failed", 0)
+    if any(type(n) is not int or not 0 <= n <= (1 << 63) - 1 for n in (consumed, unchanged)):
+        raise ValueError("invalid experience counts")
     created = bbs_int(post.get("created"))
-    stale = now - created >= BBS_FRESH or created > now or key.get("version") != 1 or revision == "未知"
+    version = key.get("version")
+    stale = (now - created >= BBS_FRESH or created > now or
+             type(version) is not int or version != 1 or revision == "未知")
     if stale:
         status = "攻略已过期或版本不可用"
     elif unchanged >= 2:

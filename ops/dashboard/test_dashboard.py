@@ -701,8 +701,13 @@ class DashboardTest(unittest.TestCase):
         post["experience"]["reliable"] = False
         self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "待独立复验")
         self.assertTrue(dashboard.bbs_view(post, now + dashboard.BBS_FRESH)["stale"])
-        post["experience"]["key"]["version"] = 0
-        self.assertTrue(dashboard.bbs_view(post, now)["stale"])
+        post["experience"]["reliable"] = True
+        for version in (0, True, 1.0, "1"):
+            with self.subTest(version=version):
+                post["experience"]["key"]["version"] = version
+                invalid = dashboard.bbs_view(post, now)
+                self.assertTrue(invalid["stale"])
+                self.assertEqual(invalid["experienceStatus"], "攻略已过期或版本不可用")
 
     def test_forum_api_separates_training_from_supply_records_before_pagination(self):
         now = int(time.time())
@@ -719,7 +724,9 @@ class DashboardTest(unittest.TestCase):
                 db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
                 db.executemany("INSERT INTO kv VALUES (?, ?)", [
                     (f"bbs:post:1:{row['board']}:{row['id']}", json.dumps(row))
-                    for row in (training, guide, older)])
+                    for row in (training, guide, older, dict(guide, id=4, succeeded=2.9),
+                                dict(guide, id=5, failed=True), dict(guide, id=6, succeeded="2"),
+                                dict(guide, id=7, failed=-1), dict(guide, id=8, succeeded=2**63))])
             with patch.object(dashboard, "REPO", root), patch.object(dashboard, "BBS_PAGE", 1):
                 headers, body = self.request("/api/bbs")
         self.assertIn(b"200 OK", headers)
