@@ -144,7 +144,7 @@ func (w *World) resumeKatanTalk(e *entity) bool {
 	if e.x != 72 || e.y != 107 {
 		return w.returnToKatanLanding(e)
 	}
-	r.katanDisplaced = false
+	r.katanNearbyWake = false
 	// Reopen a timed-out drop only when both native restrictions have cleared.
 	// Health hints retain their own attempt limit.
 	if r.katanTalk.crowded >= katanCrowdLimit {
@@ -168,12 +168,12 @@ func (w *World) resumeKatanTalk(e *entity) bool {
 	return raised || retry
 }
 
-// Only a roster wake displaced from this exact landing may walk back.
+// A second wake can restore the nearby fallback coordinates.
 // Re-plan one ordinary step at a time so a newly occupied tile never
 // triggers a teleport, an encounter shortcut or the generic town recall.
 func (w *World) returnToKatanLanding(e *entity) bool {
 	r := e.aiActor.resident
-	if !r.katanDisplaced {
+	if !r.katanNearbyWake || r.nativeRouteID != "" || r.trainingRoute != nil {
 		return false
 	}
 	m, _ := w.residentSceneryPet(e, 15, 1400)
@@ -191,7 +191,7 @@ func (w *World) returnToKatanLanding(e *entity) bool {
 				if e.x == x && e.y == y {
 					if x == 72 && y == 107 {
 						r.katanTalk.crowded = 0
-						r.katanDisplaced = false
+						r.katanNearbyWake = false
 					}
 					return true
 				}

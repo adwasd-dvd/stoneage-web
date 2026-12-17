@@ -284,6 +284,15 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if e == nil || e.x == 72 && e.y == 107 {
 					t.Fatal("expected alternate landing")
 				}
+				w.removeAIActor(profile)
+				if !w.Flush(8*time.Second) || profile.char.X == 72 && profile.char.Y == 107 {
+					t.Fatal("fallback position not saved")
+				}
+				w.startAIResident(profile)
+				e = profile.entity
+				if e == nil {
+					t.Fatal("second wake missing")
+				}
 				spirit = nil
 				for _, m := range e.pets.Pets {
 					if m != nil && m.TempNo == transPetRebel {
