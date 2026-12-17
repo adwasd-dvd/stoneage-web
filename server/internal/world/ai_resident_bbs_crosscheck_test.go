@@ -442,7 +442,7 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		t.Error("expected the Giiru sea approach")
 		return
 	}
-	var initial, closest, last, repeats, traced, moves int
+	var initial, closest, last, repeats, traced, closer, moves int
 	var approaching, entered bool
 	seen := make(map[assistRoutePoint]bool)
 	callsAfterWin := w.aiActors.workLedgerStats.Model.Calls
@@ -571,6 +571,7 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 				approaching = false
 			case x != e.x || y != e.y:
 				moves++
+				previous := last
 				last = chebyshevPoint(e, entrance)
 				closest = min(closest, last)
 				to := assistRoutePoint{e.floor, e.x, e.y}
@@ -584,6 +585,9 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 					move := travel.trace[n-1]
 					if move.From == (assistRoutePoint{floorBefore, x, y}) && move.To == to {
 						traced++
+						if last < previous && last < initial {
+							closer++
+						}
 					}
 				}
 			}
@@ -613,8 +617,8 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
 	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
 	t.Logf("last move=%v final active=%t step=%d floor=%d in battle=%t new battle at target=%t", lastMove, r.nativeRouteID == routeID, r.nativeRouteStep, e.floor, e.fight != nil, foughtAtTarget)
-	t.Logf("first sea approach: distance start/min/last=%d/%d/%d moves=%d revisits=%d sea trace matches=%d entered=%t", initial, closest, last, moves, repeats, traced, entered)
-	if !entered && (traced == 0 || closest >= initial) {
+	t.Logf("first sea approach: distance start/min/last=%d/%d/%d moves=%d revisits=%d sea trace matches=%d closer than previous and start=%d entered=%t", initial, closest, last, moves, repeats, traced, closer, entered)
+	if !entered && closer == 0 {
 		t.Error("expected sea approach movement with a matching trace and a closer position")
 	}
 	if !reentered || !activated || !moved {
