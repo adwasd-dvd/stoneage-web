@@ -35,6 +35,27 @@ var haroAscent = map[int]activities.Route{
 	20104: {Floor: 20104, At: activities.Point{23, 19}, To: 20105, Checkpoints: []activities.Point{{27, 18}, {30, 9}, {21, 8}, {13, 15}, {20, 21}}},
 }
 
+// 南岛合集 35, lines 2558–2673. Use the eastern village gate, not
+// the ring quest's western gate. The old buy/request phases still own the
+// ticket decision; these two walking legs cannot spend any materials.
+var haroRoad = map[int]activities.Route{
+	3000: {Floor: 3000, At: activities.Point{73, 57}, To: 200, Checkpoints: []activities.Point{{87, 88}, {86, 73}, {79, 59}}},
+	200:  {Floor: 200, At: activities.Point{480, 94}, To: 3100, Checkpoints: []activities.Point{{579, 314}, {570, 310}, {552, 309}, {537, 305}, {538, 286}, {546, 272}, {541, 253}, {530, 234}, {515, 216}, {505, 202}, {491, 185}, {484, 162}, {470, 146}, {461, 134}, {474, 115}, {478, 106}, {487, 99}}},
+}
+
+func (w *World) haroAfterDragon(e *entity) bool {
+	road, ok := haroRoad[e.floor]
+	if !ok || !e.eventDone(17) || e.eventNow(1) || e.eventDone(1) || !(w.hasItem(e, 2460) || w.hasItem(e, 2461) || w.hasItem(e, 2462)) {
+		return false
+	}
+	for _, p := range road.Checkpoints {
+		if max(abs(e.x-p[0]), abs(e.y-p[1])) <= 20 {
+			return true
+		}
+	}
+	return false
+}
+
 func haroInVillage(e *entity) bool { return e.floor == 3100 || e.floor == 3110 }
 
 func (w *World) haroFeather(e *entity) int {
@@ -71,10 +92,10 @@ func (w *World) haroProgress(e *entity) (haroPhase, string) {
 		return haroReturn, ""
 	case w.hasItem(e, 1984) || w.hasItem(e, 1982) && w.hasItem(e, 1983):
 		return 0, "请先处理医生的药粉任务"
-	case !e.eventNow(1) && !haroInVillage(e):
+	case !e.eventNow(1) && !haroInVillage(e) && !w.haroAfterDragon(e):
 		return 0, "请先到塔姆塔姆村"
 	case w.haroFeather(e) < 0:
-		if e.floor != 3100 {
+		if e.floor != 3100 && !w.haroAfterDragon(e) {
 			return 0, "请先回塔姆塔姆村备好单人或集体羽毛"
 		}
 		if w.freeBagSlots(e) < 2 || e.char.Gold < haroFare {
@@ -97,6 +118,10 @@ func (w *World) haroEntry(e *entity) (proto.AssistScript, haroPhase) {
 	a := proto.AssistScript{ID: haroID, Title: "塔姆塔姆的草药 · 上山取药与交付", Category: "任务", Folder: "版本任务 › 1.82", Native: true, Reason: reason,
 		Purpose: "单人从塔姆塔姆村出发，取药后飞回交给小姑娘。不要指定香草补血。", Steps: []string{"备好单人或集体羽毛，向小姑娘接取委托", "上哈罗山五层找医生取药", "回村交药，领取老爷爷的护身符"},
 		MaterialIDs: []int{2401}, Materials: []string{"交出哈罗的香草 1 株"}}
+	if phase != 0 && w.haroAfterDragon(e) {
+		a.Purpose = "龙洞领奖返加加后，步行到塔姆塔姆村接委托。取药后用塔姆塔姆村羽毛返村交药。"
+		a.Steps = append([]string{"从加加村经南岛步行至塔姆塔姆村"}, a.Steps...)
+	}
 	if phase == haroBuy {
 		a.GoldBudget = haroFare
 		a.Ticket = "塔姆塔姆村单人羽毛"
@@ -182,6 +207,12 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 		stop("委托或物品已变化，请重新确认草药任务")
 		return
 	}
+	if (phase == haroBuy || phase == haroRequest) && w.haroAfterDragon(e) {
+		r := haroRoad[e.floor]
+		t.sendStatus(e, "running", "步行前往塔姆塔姆村接草药委托", false)
+		w.walkPlayerAssistRoute(e, t, r, aiWaypoint{x: r.At[0], y: r.At[1], exitFloor: r.To})
+		return
+	}
 	t.sendStatus(e, "running", [...]string{"", "向少女购买回村羽毛", "向小姑娘接取委托", "前往哈罗山五层取药", "使用羽毛返回塔姆塔姆村", "向小姑娘交药"}[phase], false)
 	if phase == haroCollect && e.floor != 20105 || e.floor == 3100 && (phase == haroRequest || phase == haroDeliver) {
 		r := haroAscent[e.floor]
@@ -262,7 +293,10 @@ func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 }
 
 func (w *World) residentHaro(e *entity) (proto.AssistScript, float64) {
-	if !haroInVillage(e) && !e.eventNow(1) || !w.residentIslandQuestReady(e) {
+	// Only bid at the actual feather landing. Do not redirect residents
+	// on unrelated trips across the island.
+	landing := e.floor == 3000 && e.x == 94 && e.y == 97 && w.haroAfterDragon(e)
+	if !haroInVillage(e) && !e.eventNow(1) && !landing || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
 	a, phase := w.haroEntry(e)
