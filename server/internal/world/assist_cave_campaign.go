@@ -201,3 +201,18 @@ func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activiti
 	}
 	return activities.Step{Blocked: w.playerAssistUnavailable(e, plan)}
 }
+
+// Both the catalog and a paused task use this reminder. Buying a ticket
+// and spending it restores the original free space, not an extra slot.
+func (w *World) ruriTravelSpaceAdvice(e *entity, id string) string {
+	if id == caveCampaignID {
+		if p, ok := w.nextCaveCampaignPlan(e); !ok || p.ID != "ruri-cave" {
+			return ""
+		}
+	}
+	k := w.questKnowledgeFor(e, id)
+	if k == nil || k.Phase != "accept" || k.Caves == nil || k.Caves.Action != caveDepartureFeather || k.Caves.DepartureFreesSlot || k.FreeBag >= k.NeedFree {
+		return ""
+	}
+	return fmt.Sprintf("琉璃脚本为领取项链和日记需预留 %d 格背包空位，当前 %d 格。请在到村接任务前整理背包。", k.NeedFree, k.FreeBag)
+}

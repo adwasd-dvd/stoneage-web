@@ -195,3 +195,56 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestRuriTravelSpace(t *testing.T) {
+	w, cl, id, _, _ := gapPlayer(t, "ruri-space")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold = 100, 100000
+		e.setEventDone(4)
+		e.setEventDone(42)
+		e.inv = &inventory{}
+		for i := data.EquipSlots + 1; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1568])
+		}
+	})
+	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
+		for _, pile := range []int{0, 1, 2} {
+			w.Do(func() {
+				e := w.players[id]
+				e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[1568])
+				if pile > 0 {
+					feather := w.newItem(w.game.Items[13046])
+					feather.Pile = pile
+					e.inv[data.EquipSlots+1] = feather
+				}
+				k := w.questKnowledgeFor(e, key)
+				if k == nil || k.NeedFree != 2 || k.FreeBag != 1 || k.Caves.DepartureFreesSlot != (pile == 1) {
+					t.Errorf("%s pile %d knowledge %+v", key, pile, k)
+				}
+			})
+			entry := gapEntry(t, w, cl, id, key)
+			if pile == 0 && (entry.FillGold <= 0 || len(entry.FillItems) != 1) {
+				t.Errorf("%s quote %+v", key, entry.Gaps)
+			}
+			if strings.Contains(entry.Progress, "琉璃脚本为领取项链和日记") != (pile != 1) {
+				t.Errorf("%s pile %d progress %q", key, pile, entry.Progress)
+			}
+		}
+	}
+	w.Do(func() { w.players[id].inv[data.EquipSlots+1] = nil })
+	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
+		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃脚本为领取项链和日记") {
+			t.Error("already enough space")
+		}
+	}
+	w.Do(func() {
+		w.players[id].inv[data.EquipSlots+1] = w.newItem(w.game.Items[1568])
+		w.players[id].setEventNow(39)
+	})
+	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
+		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃脚本为领取项链和日记") {
+			t.Error("already accepted")
+		}
+	}
+}

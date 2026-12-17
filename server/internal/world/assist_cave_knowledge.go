@@ -140,7 +140,7 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			c.Feathers = append(c.Feathers, caveFeatherFact{floor, w.assistFloorName(floor), w.contractItemCount(e, want), need})
 		}
 		c.StackedDeparture = w.hekiseiStackShortfall(e, p, step)
-		if flying && p.ID == "hekisei-cave" && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
+		if flying && (p.ID == "hekisei-cave" || p.ID == "ruri-cave") && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
 			_, ticket := w.playerHeldFeather(e, step.Target.To)
 			c.DepartureFreesSlot = ticket != nil && ticket.count() == 1
 		}
@@ -163,7 +163,7 @@ func (k questKnowledge) caveSummary() string {
 	if c.StackedDeparture {
 		parts = append(parts, hekiseiStackAdvice)
 	} else if c.DepartureFreesSlot {
-		parts = append(parts, "飞行会腾出一格，到村接任务时需保留两格空位")
+		parts = append(parts, "飞行会腾出一格，到村后请为脚本预留两格空位")
 	} else if k.FreeBag < k.NeedFree {
 		parts = append(parts, fmt.Sprintf("该步骤需 %d 格背包空位，当前 %d 格", k.NeedFree, k.FreeBag))
 	}

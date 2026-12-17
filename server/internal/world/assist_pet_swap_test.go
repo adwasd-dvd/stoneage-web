@@ -933,3 +933,58 @@ func tradeStandbyAfterFall(t *testing.T, peerStandby bool) {
 		t.Fatal("world panicked during pet exchange")
 	}
 }
+
+func TestAssistToggleAfterFall(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config proto.AssistConfig
+	}{
+		{"swap off", proto.AssistConfig{PetSwapDown: true}},
+		{"down off", proto.AssistConfig{PetSwap: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, _ := setup(t)
+			on := proto.AssistConfig{PetSwap: true, PetSwapDown: true}
+			id, active, reserve, ride, now, client := petSwapOwner(t, w, "swaptoggle", on)
+			w.PetState(id, reserve, "rest")
+			winWithFallenPet(t, w, id, active, client)
+			w.ConfigureAssist(id, tc.config)
+			w.PetState(id, reserve, "standby")
+			w.Do(func() {
+				e := w.players[id]
+				st := &e.assist.petSwap
+				if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride ||
+					st.fallen != e.pets.Pets[active] || !st.last.IsZero() {
+					t.Error("disabled trigger should leave the fall pending without cooldown")
+				}
+			})
+
+			w.ConfigureAssist(id, on)
+			w.Do(func() {
+				e := w.players[id]
+				// A periodic tick may already have acted after ConfigureAssist.
+				w.tickAssistPetSwap(e)
+				st := &e.assist.petSwap
+				if e.pets.Battle != reserve || e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+					t.Error("expected the pending swap and cooldown on re-enable")
+				}
+				*now = now.Add(petSwapCooldown)
+				if w.tickAssistPetSwap(e) || e.pets.Battle != reserve || e.pets.Ride != ride {
+					t.Error("the same fall triggered a second swap")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic during swap toggle")
+			}
+			swaps := 0
+			for _, msg := range client.take() {
+				if m, ok := msg.(*proto.ChatMsg); ok && strings.Contains(m.Text, "【辅助】") && strings.Contains(m.Text, "换上") {
+					swaps++
+				}
+			}
+			if swaps != 1 {
+				t.Fatalf("got %d swap notices, want one", swaps)
+			}
+		})
+	}
+}

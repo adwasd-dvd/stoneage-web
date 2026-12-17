@@ -445,6 +445,14 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
 		return
 	}
+	if e.aiActor == nil && (entry.ID == playerQuestPrefix+"ruri-cave" || entry.ID == caveCampaignID) {
+		if note := w.ruriTravelSpaceAdvice(e, entry.ID); note != "" {
+			if entry.Progress != "" {
+				entry.Progress += " · "
+			}
+			entry.Progress += note
+		}
+	}
 	if entry.ID == playerQuestPrefix+"hekisei-cave" || entry.ID == playerQuestPrefix+"shinku-cave" {
 		if plan, ok := playerAssistPlan(entry.ID); ok {
 			if step, ok := w.playerActivityStep(e, plan); ok {
@@ -575,6 +583,12 @@ func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall,
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
 	task.gap = &s
 	task.gapView = gapView{gaps: []proto.AssistGap{gaps[0].view(w)}}
+	if e.aiActor == nil && task.plan.ID == "ruri-cave" && s.Item.Name == "feather:3400" {
+		id, _ := task.identity()
+		if note := w.ruriTravelSpaceAdvice(e, id); note != "" {
+			task.gapView.gaps[0].Remedy += "。" + note
+		}
+	}
 	if order != nil {
 		task.gapView.fillItems, task.gapView.fillGold, task.gapView.fillOrder = supplyConfirmItems(order), supplyOrderTotal(order), w.fillOrderText(order)
 	}
