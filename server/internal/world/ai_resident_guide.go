@@ -264,8 +264,11 @@ func permitGuideQuestion(o actorObservation) bool {
 	}
 	named := strings.Contains(text, "采伐许可证") || strings.Contains(text, "伐木许可证")
 	if strings.Contains(text, "英雄岛") || strings.Contains(text, "涛之圣石") {
-		return named && !strings.Contains(text, "已有") && !strings.Contains(text, "拿到") && !strings.Contains(text, "有了") &&
-			(strings.Contains(text, "怎么领") || strings.Contains(text, "在哪领") || strings.Contains(text, "怎么办理"))
+		// Mixed topics are only safe when the permit is the explicit object
+		// of the final question, not a completed step before the stone.
+		return heroPermitQuestion.MatchString(strings.TrimSpace(text))
 	}
 	return named || (strings.Contains(text, "办证") && (strings.Contains(text, "乌鲁力") || strings.Contains(text, "南岛") || strings.Contains(text, "伐木")))
 }
+
+var heroPermitQuestion = regexp.MustCompile(`^(?:请问)?(?:英雄岛)?(?:涛之圣石)?(?:要的|需要的|所需的|的)?(?:采伐|伐木)许可证(?:怎么领|在哪领|怎么办理)[呢吗？?！!。]*$`)

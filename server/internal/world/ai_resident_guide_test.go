@@ -182,7 +182,7 @@ func TestResidentGuideForestryPermit(t *testing.T) {
 	if got := b.residentGuideFor(actorObservation{ActiveScript: active}); len(got) != 1 || got[0].Text != permitGuide {
 		t.Fatal(got)
 	}
-	for _, q := range []string{"去乌鲁力", "南岛交通", "乌鲁力办证后怎么去英雄岛", "已有采伐许可证，怎么去英雄岛", "拿到采伐许可证后去英雄岛", "办证", "成人仪式"} {
+	for _, q := range []string{"去乌鲁力", "南岛交通", "办完采伐许可证后，涛之圣石怎么领", "乌鲁力办证后怎么去英雄岛", "已有采伐许可证，怎么去英雄岛", "拿到采伐许可证后去英雄岛", "办证", "成人仪式"} {
 		for _, note := range b.residentGuideFor(actorObservation{Message: q, ActiveScript: active}) {
 			if note.Text == permitGuide {
 				t.Fatal(q)
