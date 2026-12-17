@@ -1401,14 +1401,12 @@ func testFirstPractice(t *testing.T, walk bool) {
 	w.Do(func() {
 		e := w.players[id]
 		w.Rules.EncounterRate = 0
-		for n := 0; n < 24 && e.char.HP*10 < w.stats(e).MaxHP*7; n++ {
-			slot := w.residentRecoverySlotFor(e, true, false, w.stats(e).MaxHP-e.char.HP)
-			if slot < 0 {
-				t.Error("need player medicine", e.char.HP)
-				return
-			}
-			w.itemUse(e, slot, 0)
+		// Stage rest between legs, as at the preceding airport departure.
+		e.char.HP = 1
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "体力") || !w.hasItem(e, 13063) {
+			t.Error("unsafe departure", step, hint)
 		}
+		e.char.HP = w.stats(e).MaxHP
 		leg, i := w.kaluFeather(e)
 		feather = i
 		if step, hint := w.marefiaJourney(e); leg != mmKaluViaJaja || step != "" || !strings.Contains(hint, "13063") {

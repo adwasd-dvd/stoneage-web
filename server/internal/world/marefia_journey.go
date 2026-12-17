@@ -129,8 +129,10 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return id, progress + hint
 	}
 	if m.Level == 30 && m.TempNo == transPetRebel && floor == 4000 && e.floor != 3000 && e.floor != 200 {
-		if e.char.HP >= 0 && e.char.HP*10 < w.stats(e).MaxHP*7 {
-			return "", progress + "请先将人物体力恢复到 70%，再使用单人羽毛前往卡鲁它那。"
+		below := max(35, e.assist.healHP)
+		hp, _ := w.maxHPMP(e)
+		if e.char.HP >= 0 && e.char.HP*100 < hp*below {
+			return "", progress + fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用单人羽毛前往卡鲁它那。", e.assistResumePercent(below))
 		}
 		leg, _ := w.kaluFeather(e)
 		switch leg {
