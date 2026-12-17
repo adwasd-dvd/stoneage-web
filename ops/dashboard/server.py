@@ -900,6 +900,7 @@ BBS_BOARDS = (
 BBS_RESULTS = {"good": ("效果相符", "mint"), "poor": ("效果偏低", "gold"), "fail": ("没有成功", "red")}
 BBS_FRESH = 6 * 3600  # residents stop reading a post after this (residentBBSFresh)
 BBS_PAGE = 60
+BBS_RING = 120  # residentBBSRing in ai_resident_bbs.go
 
 
 def bbs_number(value, digits=0):
@@ -1173,35 +1174,41 @@ def resident_forum(path, now=None):
         except sqlite3.Error:
             rows, available = [], False
         guides = {}
+        live_guides = {}
         for storage_key, raw in rows:
             try:
                 post = json.loads(raw)
-                if not isinstance(post, dict) or post.get("board") not in posts:
+                if not isinstance(post, dict):
                     continue
-                if post["board"] == "experience":
-                    # Match EnableResidentBBS before counting anonymous evidence.
-                    # A post ID is local to its line. Never coerce either field.
-                    line, post_id = post.get("line"), post.get("id")
-                    if (type(post_id) is not int or not 0 < post_id < 1 << 63 or
-                            type(line) is not int or not -(1 << 63) <= line < 1 << 63 or
-                            not storage_key.startswith(f"bbs:post:{line}:")):
-                        continue
-                    view = bbs_view(post, now)
-                    # The ring slot is storage, not identity. Keep one copy,
-                    # but never choose between conflicting witness reports.
+                board = post.get("board")
+                line, post_id = post.get("line"), post.get("id")
+                # EnableResidentBBS reserves IDs across all boards on a line,
+                # even for posts the dashboard cannot render.
+                if (type(post_id) is int and 0 < post_id < 1 << 63 and
+                        type(line) is int and -(1 << 63) <= line < 1 << 63 and
+                        storage_key.startswith(f"bbs:post:{line}:")):
                     identity = (line, post_id)
-                    payload = json.dumps(post, sort_keys=True)
-                    if identity not in guides:
-                        guides[identity] = (payload, view)
-                    elif guides[identity][0] != payload:
-                        guides[identity] = (None, None)
-                    continue
-                if bbs_int(post.get("id")) <= 0:
-                    continue
-                posts[post["board"]].append(bbs_view(post, now))
+                    if board != "experience":
+                        guides[identity] = None
+                    else:
+                        seq = post.get("seq", 0)
+                        if (type(seq) is not int or not 0 <= seq < 1 << 63 or
+                                post.get("training") is not None or post.get("event") is not None):
+                            guides[identity] = None
+                            continue
+                        # Keep conflicts excluded regardless of row order. An
+                        # identical copy alone cannot replace a retired slot.
+                        payload = json.dumps(post, sort_keys=True)
+                        if guides.setdefault(identity, payload) != payload:
+                            guides[identity] = None
+                        if storage_key == f"bbs:post:{line}:experience:{seq % BBS_RING:03}":
+                            live_guides[identity] = bbs_view(post, now)
+                if board != "experience" and board in posts and bbs_int(post_id) > 0:
+                    posts[board].append(bbs_view(post, now))
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
-        posts["experience"].extend(view for _, view in guides.values() if view is not None)
+        posts["experience"].extend(view for identity, view in live_guides.items()
+                                   if guides[identity] is not None)
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
     supply = {"consumed": 0, "unchanged": 0}
     for board, name, note in BBS_BOARDS:

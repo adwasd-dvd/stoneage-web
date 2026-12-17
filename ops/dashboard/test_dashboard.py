@@ -731,7 +731,7 @@ class DashboardTest(unittest.TestCase):
 
     def test_resident_forum_experience_is_anonymous_and_versioned(self):
         now = 1_800_000_000
-        post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
+        post = {"id": 1, "seq": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
                 "adoptions": [{"readerName": "private-reader"}], "succeeded": 1,
                 "experience": {"itemName": "精灵羽毛", "floorName": "渔村", "shopFloorName": "渔村",
                                "minCost": 7500, "maxCost": 7500,
@@ -821,7 +821,7 @@ class DashboardTest(unittest.TestCase):
             with closing(sqlite3.connect(root / ".local" / "saserver-ai.db")) as db, db:
                 db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
                 db.executemany("INSERT INTO kv VALUES (?, ?)", [
-                    (f"bbs:post:1:{row['board']}:{row['id']}", json.dumps(row))
+                    (f"bbs:post:1:{row['board']}:{row['id']:03}", json.dumps(dict(row, seq=row["id"])))
                     for row in (training, guide, older, dict(guide, id=4, succeeded=2.9),
                                 dict(guide, id=5, failed=True), dict(guide, id=6, succeeded="2"),
                                 dict(guide, id=7, failed=-1), dict(guide, id=8, succeeded=2**63))])
@@ -838,7 +838,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(dashboard.bbs_view(older, now)["experienceStatus"], "攻略已过期或版本不可用")
 
     def test_resident_forum_checks_guide_origin_before_pagination(self):
-        guide = dict(board="experience", id=7, line=1, created=90, succeeded=2,
+        guide = dict(board="experience", id=7, seq=1, line=1, created=90, succeeded=2,
                      experience={"key": {}, "reliable": True})
         rows = [("bbs:post:1:experience:001", guide),
                 ("bbs:post:2:experience:001", dict(guide, line=2, created=91))]
@@ -861,12 +861,12 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((visible["line"], visible["id"]), (2, 7))
 
     def test_resident_forum_counts_each_guide_once_and_omits_conflicts(self):
-        guide = dict(board="experience", id=7, line=1, created=90, succeeded=2,
+        guide = dict(board="experience", id=7, seq=1, line=1, created=90, succeeded=2,
                      experience={"key": {}, "reliable": True})
-        other = dict(guide, id=8, created=99, failed=1)
+        other = dict(guide, id=8, seq=2, created=99, failed=1)
         # A later copy must not resurrect an ambiguous ID.
         rows = [guide, dict(reversed(list(guide.items()))), other,
-                dict(other, failed=0), other, dict(guide, line=2, created=91)]
+                dict(other, failed=0), other, dict(guide, line=2, seq=5, created=91)]
         with TemporaryDirectory() as directory:
             path = Path(directory) / "test.db"
             with closing(sqlite3.connect(path)) as db, db:
@@ -882,6 +882,35 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(forum["supplyRecords"], {"consumed": 4, "unchanged": 0})
         visible, = board["posts"]
         self.assertEqual((visible["line"], visible["id"]), (2, 7))
+
+    def test_resident_forum_requires_live_slot_and_line_wide_id(self):
+        # Mirror the reload fixture in ai_resident_bbs_guide_test.go with
+        # complete conditions so a stale copy could look trustworthy.
+        guide = dict(board="experience", line=1, created=90, succeeded=2,
+                     experience=dict(reliable=True, minCost=1, maxCost=1,
+                                     key=dict(version=1, revision="a" * 64, program="supply",
+                                              step=1, levelBand=0, count=1, floor=1, shopFloor=2, item=3)))
+        rows = [("bbs:post:1:experience:014", dict(guide, id=7, seq=7)),
+                ("bbs:post:1:experience:005", dict(guide, id=5, seq=5)),
+                ("bbs:post:1:chat:005", dict(board="chat", line=1, id=5, seq=5, created=90)),
+                ("bbs:post:1:experience:001", dict(guide, id=1, seq=1)),
+                ("bbs:post:1:experience:010", dict(guide, id=1, seq=1)),
+                ("bbs:post:2:experience:001", dict(guide, id=1, line=2, seq=121, created=89))]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "test.db"
+            for order in (rows, rows[::-1]):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)")
+                    db.execute("DELETE FROM kv")
+                    db.executemany("INSERT INTO kv VALUES (?, ?)", [(k, json.dumps(v)) for k, v in order])
+                with self.subTest(first=order[0][0]), patch.object(dashboard, "BBS_PAGE", 1):
+                    forum = dashboard.resident_forum(path, 100)
+                    boards = {b["id"]: b for b in forum["boards"]}
+                    self.assertEqual(boards["chat"]["count"], 1)
+                    self.assertEqual(boards["experience"]["count"], 2)
+                    self.assertEqual(forum["supplyRecords"], {"consumed": 4, "unchanged": 0})
+                    visible, = boards["experience"]["posts"]
+                    self.assertEqual((visible["line"], visible["id"]), (1, 1))
 
     def test_resident_forum_rejects_misfiled_anonymous_guides(self):
         guide = dict(id=1, board="train", created=100, authorName="hidden-author",
