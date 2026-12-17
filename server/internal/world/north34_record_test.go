@@ -1,6 +1,7 @@
 package world
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -10,106 +11,137 @@ import (
 // Manuscript 34 returns to the record point after mining. At the fishing
 // village the shop exit leads straight to the start of the Meng route.
 func TestNorth34Record(t *testing.T) {
-	w, db, g := setup(t)
-	gemLibrary(t, w)
-	account, err := db.CreateAccount(t.Context(), "northrecord", "pw", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := db.CreateCharacter(t.Context(), store.Character{AccountID: account.ID, Name: "northrecord", Sprite: 100000, Level: 1, Hometown: 1, Floor: 2009, X: 16, Y: 34})
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, cl := int(c.ID), &fakeClient{}
-	w.Enter(c, cl)
-	reload := func() {
-		t.Helper()
-		<-w.Leave(id, cl)
-		if !w.Flush(8*time.Second) || w.Panics() != 0 {
-			t.Fatal("persistence")
-		}
-		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		w.Enter(saved, cl)
-	}
-	var clerk int
-	exChar(w, id, func(e *entity) {
-		equipGemTraveller(t, w, e)
-		removeAntelopeFeather(e)
-		e.dir = 5
-		var pool []*Item
-		for _, n := range []int{13066, 13061, 13062, 13072, 13070} {
-			pool = append(pool, w.newItem(g.Items[n]))
-		}
-		e.char.Pool = poolString(pool)
-		for _, n := range w.floors[2009] {
-			if n.npc != nil && n.npc.Function == "PoolItemShop" && n.x == 17 && n.y == 34 && !n.hidden() {
-				clerk = n.id
-				break
+	for _, at := range []struct{ home, floor, x, y, dir, nx, ny int }{
+		{2006, 2009, 16, 34, 5, 17, 34},
+		{7407, 7407, 16, 6, 3, 16, 4},
+		{7119, 7119, 15, 8, 3, 15, 6},
+		{7203, 7203, 6, 11, 3, 6, 9},
+		{7305, 7305, 16, 18, 5, 17, 18},
+	} {
+		t.Run(strconv.Itoa(at.home), func(t *testing.T) {
+			w, db, g := setup(t)
+			gemLibrary(t, w)
+			account, err := db.CreateAccount(t.Context(), "northrecord", "pw", "")
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
-	if clerk == 0 {
-		t.Fatal("counter")
-	}
-	drawAfterFirstDeposit(t, w, cl, id, clerk, 13061)
-	var slot int
-	exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, 1000) })
-	if slot < 0 {
-		t.Fatal("Samugir ticket")
-	}
-	w.ItemUse(id, slot, 0)
-	exChar(w, id, func(e *entity) {
-		if e.floor != 1000 || !mineStart(t, w, e) {
-			t.Error("mine start")
-			return
-		}
-		if runGemTest(t, w, e, 0) != 1 {
-			t.Error("rock")
-		}
-		mineEnd(t, w, e)
-	})
-	if t.Failed() || w.Panics() != 0 {
-		t.Fatal("mine")
-	}
-	w.ReturnHome(id)
-	reload()
-	exChar(w, id, func(e *entity) {
-		if e.floor != 2006 {
-			t.Errorf("record %d", e.floor)
-			return
-		}
-		south35Walk(w, e, fishingCircuit.leaveHome[0])
-		if e.floor == 2000 {
-			south35Walk(w, e, aiWaypoint{x: 73, y: 103, exitFloor: 2009})
-		}
-		if e.floor == 2009 {
-			south35Walk(w, e, aiWaypoint{x: 16, y: 34})
-		}
-		if e.floor != 2009 || e.x != 16 || e.y != 34 {
-			t.Errorf("counter %d %d,%d", e.floor, e.x, e.y)
-		}
-		e.dir = 5
-	})
-	cl.take()
-	drawAfterFirstDeposit(t, w, cl, id, clerk, 13062, 13072, 13070)
-	reload()
-	exChar(w, id, func(e *entity) {
-		south35Walk(w, e, aiWaypoint{x: 10, y: 26, exitFloor: 2000})
-		if e.floor != 2000 || w.mengEntry(e).GoldBudget != 0 || !mengStart(t, w, e) {
-			t.Errorf("meng start %d %d,%d", e.floor, e.x, e.y)
-			return
-		}
-		if runGemTest(t, w, e, 0) != 2 {
-			t.Error("guards")
-		}
-	})
-	reload()
-	exChar(w, id, func(e *entity) { checkNorth34End(t, w, e, 49000) })
-	if w.Panics() != 0 {
-		t.Fatal("panic")
+			c, err := db.CreateCharacter(t.Context(), store.Character{AccountID: account.ID, Name: "northrecord", Sprite: 100000, Level: 1, Hometown: 1, Floor: at.floor, X: at.x, Y: at.y})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, cl := int(c.ID), &fakeClient{}
+			w.Enter(c, cl)
+			reload := func() {
+				t.Helper()
+				<-w.Leave(id, cl)
+				if !w.Flush(8*time.Second) || w.Panics() != 0 {
+					t.Fatal("persistence")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.Enter(saved, cl)
+			}
+			var clerk int
+			exChar(w, id, func(e *entity) {
+				equipGemTraveller(t, w, e)
+				removeAntelopeFeather(e)
+				e.dir = at.dir
+				if at.home != 2006 {
+					for k, h := range g.Elders {
+						if h.Floor == at.home {
+							e.char.Elder = k
+							break
+						}
+					}
+				}
+				var pool []*Item
+				for _, n := range []int{13066, 13061, 13062, 13072, 13070} {
+					pool = append(pool, w.newItem(g.Items[n]))
+				}
+				e.char.Pool = poolString(pool)
+				for _, n := range w.floors[at.floor] {
+					if n.npc != nil && n.npc.Function == "PoolItemShop" && n.x == at.nx && n.y == at.ny && !n.hidden() {
+						clerk = n.id
+						break
+					}
+				}
+			})
+			if clerk == 0 {
+				t.Fatal("counter")
+			}
+			drawAfterFirstDeposit(t, w, cl, id, clerk, 13061)
+			var slot int
+			exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, 1000) })
+			if slot < 0 {
+				t.Fatal("Samugir ticket")
+			}
+			w.ItemUse(id, slot, 0)
+			exChar(w, id, func(e *entity) {
+				if e.floor != 1000 || !mineStart(t, w, e) {
+					t.Error("mine start")
+					return
+				}
+				if runGemTest(t, w, e, 0) != 1 {
+					t.Error("rock")
+				}
+				mineEnd(t, w, e)
+			})
+			if t.Failed() || w.Panics() != 0 {
+				t.Fatal("mine")
+			}
+			w.ReturnHome(id)
+			reload()
+			exChar(w, id, func(e *entity) {
+				if e.floor != at.home {
+					t.Errorf("record %d", e.floor)
+					return
+				}
+				if e.floor == 2006 {
+					south35Walk(w, e, fishingCircuit.leaveHome[0])
+				}
+				if e.floor == 2000 {
+					south35Walk(w, e, aiWaypoint{x: 73, y: 103, exitFloor: 2009})
+				}
+				if e.floor == at.floor {
+					south35Walk(w, e, aiWaypoint{x: at.x, y: at.y})
+				}
+				if e.floor != at.floor || e.x != at.x || e.y != at.y {
+					t.Errorf("counter %d %d,%d", e.floor, e.x, e.y)
+				}
+				e.dir = at.dir
+			})
+			cl.take()
+			drawAfterFirstDeposit(t, w, cl, id, clerk, 13062, 13072, 13070)
+			reload()
+			cost := 0
+			if at.home != 2006 {
+				cost = 2000
+				exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, 2000) })
+				if slot < 0 {
+					t.Fatal("Marina ticket")
+				}
+				w.ItemUse(id, slot, 0)
+			}
+			exChar(w, id, func(e *entity) {
+				if at.home == 2006 {
+					south35Walk(w, e, aiWaypoint{x: 10, y: 26, exitFloor: 2000})
+				}
+				if e.floor != 2000 || w.mengEntry(e).GoldBudget != cost || !mengStart(t, w, e) {
+					t.Errorf("meng start %d %d,%d", e.floor, e.x, e.y)
+					return
+				}
+				if runGemTest(t, w, e, 0) != 2 {
+					t.Error("guards")
+				}
+			})
+			reload()
+			exChar(w, id, func(e *entity) { checkNorth34End(t, w, e, 49000-cost) })
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
 	}
 }
 
