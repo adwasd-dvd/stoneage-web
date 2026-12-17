@@ -72,7 +72,7 @@ func (w *World) crossCheckTraining(e *entity, t *residentBBSTally, now time.Time
 func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *activities.NativeRoute) {
 	dest := route.Destination
 	post, ok := w.residentBBSTrainingIntel(e, dest.Floor, dest.Encounter)
-	if !ok || post.Training.Pace <= 0 || post.Training.Pace != w.residentIdleSpeed(w.now()) || post.Created > w.now().Unix() {
+	if !ok || post.Board != residentBBSBoardTrain || post.Training.Pace <= 0 || post.Training.Pace != w.residentIdleSpeed(w.now()) || post.Created > w.now().Unix() {
 		return
 	}
 	var close, lower, higher int
@@ -89,11 +89,35 @@ func (w *World) trainingCrossChecks(e *entity, q *residentTrainingQuote, route *
 			higher++
 		}
 	}
-	if close+lower+higher == 0 {
+	// A formal trial replaces a passing measurement. Readers keeps one
+	// latest verdict per resident even when the detailed row rolls off.
+	// Its "good" threshold has no upper bound, so do not pool it with close.
+	var good, poor, unsafe int
+	for key, result := range post.Readers {
+		if key == "" || key == e.aiActor.key || key == post.Author {
+			continue
+		}
+		switch result {
+		case ResidentBBSResultGood:
+			good++
+		case ResidentBBSResultPoor:
+			poor++
+		case ResidentBBSResultFail:
+			unsafe++
+		}
+	}
+	if close+lower+higher+good+poor+unsafe == 0 {
 		return
 	}
 	q.forumPost = post.ID
-	q.fact.Forum = fmt.Sprintf("目的地同区、相近等级、同人数和节奏的基础经验参考（不含倍率）：原帖每分钟 %.1f。顺路实测在原帖一半到两倍之间 %d 人，低于一半 %d 人，高于两倍 %d 人。仅供参考，不代表个人收益或路线可达。", post.Training.BaseXPPerMinute, close, lower, higher)
+	summary := fmt.Sprintf("目的地同区、相近等级、同人数和节奏的基础经验参考（不含倍率）：原帖每分钟 %.1f。", post.Training.BaseXPPerMinute)
+	if close+lower+higher > 0 {
+		summary += fmt.Sprintf("顺路实测在原帖一半到两倍之间 %d 人，低于一半 %d 人，高于两倍 %d 人。", close, lower, higher)
+	}
+	if good+poor+unsafe > 0 {
+		summary += fmt.Sprintf("采信实测：达到原帖一半以上 %d 人，不足一半 %d 人，遇险 %d 人。", good, poor, unsafe)
+	}
+	q.fact.Forum = summary + "仅供参考，不代表个人收益或路线可达。"
 }
 
 // A battle can span two opposite speed changes. Endpoint samples alone
