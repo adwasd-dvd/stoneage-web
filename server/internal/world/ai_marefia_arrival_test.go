@@ -340,3 +340,94 @@ func TestResidentMarefiaOfferRechecksAtDispatch(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentMarefiaSamugirRetry(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	for _, mode := range []string{"direct", "shared", "blocked", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, g := setup(t)
+			w.Do(func() {
+				e := contractTestResident(t, w, 100, 365, 440)
+				prepareSharedAssistResident(w, e)
+				e.char.Level = 90
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				pet := w.petFromEnemy(g.Battle.Enemies[1479])
+				pet.Owner, pet.Level, pet.LimitLevel = e.char.ID, 10, 10
+				pet.HP = w.petMaxHP(pet)
+				e.pets.Pets[2] = pet
+				if _, err := w.LoadAIResidentScripts(path); err != nil {
+					t.Error(err)
+					return
+				}
+				w.aiActors.adaptiveTraining = true
+				p := w.aiActors.scripts[mmSamugir]
+				r := e.aiActor.resident
+				if mode == "direct" {
+					if msg := w.assignResidentScript(e, p.ID); r.script == nil {
+						t.Error(msg)
+						return
+					}
+				} else if !w.startResidentSharedAssist(e, p.ID, p.Title) {
+					t.Error("could not start")
+					return
+				}
+				now, clock := w.now(), w.now
+				defer func() { w.now = clock }()
+				w.now = func() time.Time { return now }
+				var crowd []*entity
+				attempts := 0
+				for i := 0; i < 1800 && (r.sharedAssist != nil || r.script != nil); i++ {
+					now = now.Add(200 * time.Millisecond)
+					e.stepTokens = StepBurst
+					w.tickPlayerAssistTasks()
+					if e.floor == 1000 && e.x == 56 && e.y == 109 && crowd == nil {
+						for _, m := range MOVE {
+							crowd = append(crowd, w.putGround(e.floor, e.x+m[0], e.y+m[1], "gold", "", 0, &ground{gold: 1}))
+						}
+					}
+					var talk *samugirTalk
+					if mode == "direct" {
+						talk = &r.script.samugir
+						w.stepResidentScript(e)
+					} else {
+						talk = &r.sharedAssist.samugir
+						w.stepResidentSharedAssist(e)
+					}
+					if talk.tries > attempts {
+						attempts = talk.tries
+						if attempts == 1 {
+							if len(crowd) == 0 || pet.LimitLevel != 10 || r.script == nil && r.sharedAssist == nil {
+								t.Error("first blocked drop should keep pending")
+								return
+							}
+							if mode != "blocked" {
+								for _, o := range crowd {
+									w.removeGround(o)
+								}
+							}
+							if mode == "changed" {
+								replacement := *pet
+								e.pets.Pets[2] = &replacement
+							}
+						}
+					}
+				}
+				if attempts == 0 || r.sharedAssist != nil || r.script != nil {
+					t.Error("no bounded result", attempts)
+					return
+				}
+				success := mode == "direct" || mode == "shared"
+				if (pet.LimitLevel == 15) != success || !success && e.pets.Pets[2].LimitLevel != 10 || mode == "blocked" && attempts != 6 {
+					t.Error("unexpected retry", attempts, pet.LimitLevel)
+				}
+				h := e.aiActor.history[len(e.aiActor.history)-1]
+				if success != strings.Contains(h.Text, "上限升至 15") || !success && h.Kind == "辅助完成" {
+					t.Error("wrong completion receipt", h.Kind, h.Text)
+				}
+			})
+		})
+	}
+}

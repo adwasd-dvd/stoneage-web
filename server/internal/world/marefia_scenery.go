@@ -162,6 +162,9 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
 		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAction(next))
+		if id == mmSamugir {
+			k.Next += "若只听到伤势提示且上限未变，请先恢复后再对话。"
+		}
 		if hint := w.mmFlightBlock(e, id); e.floor != d.floor && hint != "" {
 			k.Phase, k.Next = "gate", hint
 			return k
