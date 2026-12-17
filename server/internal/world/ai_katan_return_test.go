@@ -108,11 +108,16 @@ func TestKatanFishReturn(t *testing.T) {
 				go func() { defer close(done); w.Run(ctx) }()
 				outside, near, returned, home, delivered := false, false, false, false, false
 				wild, trained := false, false
-				steps := 5000
+				// A relay fish starts five levels below delivery. Give the journey
+				// after leaving Abu the same budget as an already trained pair.
+				const roadLimit = 5000
+				steps := roadLimit
 				if mode == "relay" {
 					steps = 20000
 				}
-				for range steps {
+				departure, idle, lastX, lastY := 0, 0, -1, -1
+				tick := 1
+				for ; tick <= steps; tick++ {
 					time.Sleep(300 * time.Millisecond)
 					w.Do(func() {
 						if mode == "relay" && e.floor == 10001 && e.fight != nil && e.fight.pet == 1 {
@@ -130,7 +135,17 @@ func TestKatanFishReturn(t *testing.T) {
 							if !outside && (e.x != 191 || e.y != 365) {
 								t.Errorf("unexpected landing %d,%d", e.x, e.y)
 							}
+							if !outside && mode == "relay" {
+								departure = tick
+								steps = tick + roadLimit
+							}
 							outside = true
+							if e.x == lastX && e.y == lastY {
+								idle++
+							} else {
+								idle = 0
+							}
+							lastX, lastY = e.x, e.y
 							n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})
 							if n != nil && chebyshev(e, n) <= 12 {
 								near = true
@@ -138,12 +153,15 @@ func TestKatanFishReturn(t *testing.T) {
 						}
 						delivered = w.countItem(e, 2607) == 1
 					})
-					if home || delivered {
+					if home || delivered || (mode == "relay" && idle >= 1000) {
 						break
 					}
 				}
 				cancel()
 				<-done
+				if mode == "relay" {
+					t.Logf("departure=%d ticks, idle=%d ticks, total=%d", departure, idle, tick)
+				}
 				if w.Panics() != 0 {
 					t.Fatal("world panicked")
 				}
