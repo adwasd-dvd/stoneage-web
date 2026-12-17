@@ -206,23 +206,28 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		facts.FeatherNeedsRecheck == "" || facts.FillGold != price) {
 		t.Fatalf("expected three history categories and the current quote: %+v", facts)
 	}
-	m.reply <- `{"goal":"fill","reply":"private model text"}`
-	waitActorCondition(t, w, func() bool {
-		return original.help.request != nil && original.help.request.choice == "fill"
-	})
-	var preview *proto.AssistHelpStatus
-	for _, msg := range client.take() {
-		if status, ok := msg.(*proto.AssistHelpStatus); ok && status.State == "preview" {
-			preview = status
+	previewFill := func() *proto.AssistHelpStatus {
+		t.Helper()
+		m.reply <- `{"goal":"fill","reply":"private model text"}`
+		waitActorCondition(t, w, func() bool {
+			return original.help.request != nil && original.help.request.choice == "fill"
+		})
+		var preview *proto.AssistHelpStatus
+		for _, msg := range client.take() {
+			if status, ok := msg.(*proto.AssistHelpStatus); ok && status.State == "preview" && status.PauseID == pause {
+				preview = status
+			}
 		}
+		if preview == nil || preview.PreviewID == "" || strings.Contains(preview.Detail, "private") {
+			t.Fatalf("expected server-rendered confirmation: %+v", preview)
+		}
+		checkHistory(preview.Detail)
+		if !strings.Contains(preview.Detail, fmt.Sprintf("最多支付 %d 石币", facts.FillGold)) {
+			t.Fatalf("preview missing the quoted limit: %s", preview.Detail)
+		}
+		return preview
 	}
-	if preview == nil || preview.PreviewID == "" || strings.Contains(preview.Detail, "private") {
-		t.Fatalf("expected server-rendered confirmation: %+v", preview)
-	}
-	checkHistory(preview.Detail)
-	if !strings.Contains(preview.Detail, fmt.Sprintf("最多支付 %d 石币", facts.FillGold)) {
-		t.Fatalf("preview missing the quoted limit: %s", preview.Detail)
-	}
+	preview := previewFill()
 	w.Do(func() {
 		e := w.players[id]
 		w.settleAssistHelp(e, original, original.help.request, "fill", false)
@@ -276,7 +281,34 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		if stale != 1 {
 			t.Fatalf("duplicate confirmation produced %d stale responses, want one", stale)
 		}
-		return
+		// Ask again at the same pause. An old click must not consume the new quote.
+		w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
+		retry := nextScriptHelpFacts(t, m)
+		if retry.Checkpoint != facts.Checkpoint || retry.ForumFareWarning == "" ||
+			retry.FillGold != facts.FillGold || retry.PriorFeatherFlight != facts.PriorFeatherFlight {
+			t.Fatalf("wrong re-diagnosis at the original pause: %+v", retry)
+		}
+		fresh := previewFill()
+		if fresh.PreviewID == preview.PreviewID || !strings.Contains(fresh.Detail, retry.ForumFareWarning) {
+			t.Fatal("expected a distinct preview with the new forum warning")
+		}
+		want.Routing.PlayerAttempts++
+		want.Player.Requested++
+		want.Player.WithFeatherProof++
+		want.Player.Valid++
+		want.Player.Selected++
+		w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
+		w.Do(func() {
+			e := w.players[id]
+			q := original.help.request
+			if e.assistTask != original || original.state != "paused" || q == nil || q.previewID != fresh.PreviewID ||
+				e.char.Gold != 100000 || w.contractItemCount(e, item) != 0 || w.aiActors.scriptHelp != want {
+				t.Fatal("old confirmation disturbed the replacement preview")
+			}
+		})
+		confirm := proto.AssistHelp{PauseID: pause, PreviewID: fresh.PreviewID}
+		w.AssistHelp(id, confirm)
+		w.AssistHelp(id, confirm)
 	}
 	w.Do(func() {
 		e := w.players[id]
@@ -319,7 +351,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			}
 			w.stepPlayerNativeActivity(e, original, step)
 			if e.floor != step.Target.To || w.contractItemCount(e, item) != 0 ||
-				e.char.Gold != 100000-price || original.help.progress != nil || original.help.calls != 1 {
+				e.char.Gold != 100000-price || original.help.progress != nil || original.help.calls != int(want.Player.Requested) {
 				t.Fatalf("flight floor=%d tickets=%d gold=%d calls=%d", e.floor, w.contractItemCount(e, item), e.char.Gold, original.help.calls)
 			}
 		} else {
@@ -333,7 +365,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			}
 		}
 		want.Player.Advanced = 1
-		want.Player.AdvancedWithFeatherProof = want.Player.WithFeatherProof
+		want.Player.AdvancedWithFeatherProof = min(1, want.Player.WithFeatherProof)
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
 		}
