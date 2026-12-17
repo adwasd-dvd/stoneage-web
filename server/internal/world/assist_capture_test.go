@@ -810,3 +810,77 @@ func TestResidentTigerHunt(t *testing.T) {
 		t.Fatalf("resident hunt recorded %d world panics", n)
 	}
 }
+
+// The three Namida training routes share this approach. Trace the resident
+// path from the cave landing through the last walk before herb collection.
+// A hunt offered at the tiger anchor need not be reachable during training.
+func TestResidentTigerNamidaApproach(t *testing.T) {
+	routes, err := activities.NativeRoutes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		spot, _, ok := w.playerCaptureDestination("capture:192")
+		if !ok || spot.floor != 200 || spot.area != 147 {
+			t.Error("missing yellow tiger destination")
+			return
+		}
+		anchor := aiWaypoint{x: spot.x, y: spot.y}
+		for _, route := range routes {
+			if route.ID != "jaruga-namida-training" {
+				continue
+			}
+			var e *entity
+			walks, tiles, nearest := 0, 0, 10000
+			for _, step := range route.Steps {
+				if step.Action == activities.RouteWarp && step.To == spot.floor {
+					warp, ok := game.WarpAt(step.Floor, step.At[0], step.At[1])
+					if !ok {
+						t.Error("missing cave exit")
+						return
+					}
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], spot.floor, warp.ToX, warp.ToY)
+					continue
+				}
+				if step.Floor != spot.floor || step.Action != activities.RouteWalk {
+					continue
+				}
+				if e == nil {
+					t.Error("missing cave landing")
+					return
+				}
+				goal := nativeRouteWaypoint(step)
+				path := w.aiResidentPath(e, goal)
+				for _, dir := range path {
+					if stay := w.residentCaptureStopDuration(e, anchor); stay != 0 {
+						t.Errorf("unexpected tiger stop at %d,%d: %v", e.x, e.y, stay)
+						return
+					}
+					nearest = min(nearest, max(abs(e.x-anchor.x), abs(e.y-anchor.y)))
+					e.x += MOVE[dir][0]
+					e.y += MOVE[dir][1]
+					tiles++
+				}
+				if !goal.reached(e.x, e.y) {
+					t.Errorf("unreachable waypoint %v", step.At)
+					return
+				}
+				walks++
+			}
+			t.Logf("walks=%d moves=%d nearest=%d", walks, tiles, nearest)
+			if walks != 29 || tiles == 0 || w.residentCaptureStopDuration(e, anchor) != 0 {
+				t.Error("incomplete or diverted Namida approach")
+			}
+			return
+		}
+		t.Error("missing Namida route")
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic during route search")
+	}
+}
