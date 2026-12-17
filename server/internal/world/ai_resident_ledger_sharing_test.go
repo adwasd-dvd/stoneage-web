@@ -601,7 +601,8 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 				}
 			}
 			checkDirect()
-			if stale := w.ledgerSupplyQuote(b, block, true); !strings.Contains(stale.fact.ForumCaution, "异价") || stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
+			disputed := w.ledgerSupplyQuote(b, block, true)
+			if !strings.Contains(disputed.fact.ForumCaution, "异价") || disputed.fact.PriorStep != "" || disputed.attempt == nil || disputed.attempt.source != "exploration" {
 				t.Fatal("changed price cited")
 			}
 			if destination == 5000 {
@@ -626,6 +627,19 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					t.Fatalf("incomplete model input %s", request)
 				}
 			}
+			w.recordResidentSupplyWitness(a, post, ResidentBBSResultGood, q.fact.Gold+1)
+			if !disputed.sameGuide(w.ledgerSupplyQuote(b, block, true)) {
+				t.Fatal("repeat price invalidated unchanged evidence")
+			}
+			w.recordResidentSupplyWitness(a, post, ResidentBBSResultGood, q.fact.Gold-1)
+			if fresh := w.ledgerSupplyQuote(b, block, true); fresh.fact != disputed.fact || post.Experience.MinCost != q.fact.Gold-1 {
+				t.Fatal("expected a wider price range with identical public facts")
+			}
+			if w.applyResidentLedgerSupply(b, l, disputed, w.residentLedgerPlanRanking(b, snapshot)[0], snapshot) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.SupplyQuote != before+2 || q.attempt.bank.supplyTries != 0 {
+				t.Fatal("changed forum minimum authorized an old order")
+			}
+			before++
+			post.Experience.MinCost = q.fact.Gold
 			post.Experience.MaxCost--
 			post.Failed = 1
 			checkDirect()

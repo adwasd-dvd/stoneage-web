@@ -62,7 +62,7 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 		}
 		option.Resume = &residentSupplyResumeFact{Program: a.key.Program, Step: a.key.Step, Floor: a.key.Floor,
 			Seconds:   max(0, int(min(until.Sub(a.at), residentLedgerResumeWindow)/time.Second)),
-			Remaining: spendable - q.fact.Gold, Unchanged: q.warningCount}
+			Remaining: spendable - q.fact.Gold, Unchanged: q.warning.failed}
 	}
 	return option
 }
@@ -91,19 +91,21 @@ type residentLedgerSupplyFact struct {
 type residentLedgerSupplyQuote struct {
 	// Checkout must stay bound to the interrupted step even when the
 	// optional forum trial is disabled, cooling down or out of attempts.
-	originFloor  int
-	run          *residentScriptRun
-	pc           int
-	revision     string
-	levelBand    int
-	at           time.Time
-	fact         residentLedgerSupplyFact
-	remedy       residentScriptRemedy
-	attempt      *residentSupplyExperienceAttempt
-	memory       residentSupplyMemory
-	warningPost  int
-	warningCount int  // two and three counterexamples share the same public warning
-	detour       bool // automatic re-entry requires corroboration even at the counter
+	originFloor int
+	run         *residentScriptRun
+	pc          int
+	revision    string
+	levelBand   int
+	at          time.Time
+	fact        residentLedgerSupplyFact
+	remedy      residentScriptRemedy
+	attempt     *residentSupplyExperienceAttempt
+	memory      residentSupplyMemory
+	// Different counterexample counts and price ranges can share one warning.
+	warning struct {
+		post, failed, minCost, maxCost int
+	}
+	detour bool // automatic re-entry requires corroboration even at the counter
 }
 
 func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) residentLedgerSupplyQuote {
@@ -199,7 +201,8 @@ func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
 		q.fact.ForumCaution += "论坛记录存在异价，以本次报价为准。"
 	}
 	if q.fact.ForumCaution != "" {
-		q.warningPost, q.warningCount = post.ID, post.Failed
+		q.warning.post, q.warning.failed = post.ID, post.Failed
+		q.warning.minCost, q.warning.maxCost = post.Experience.MinCost, post.Experience.MaxCost
 	}
 	if a.post != 0 {
 		if post.ID == a.post && post.Succeeded > 0 && q.fact.ForumCaution == "" {
@@ -237,7 +240,7 @@ func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bo
 	if a == nil || b == nil {
 		return a == b && q.originFloor == other.originFloor && q.run == other.run && q.pc == other.pc && q.revision == other.revision && q.levelBand == other.levelBand
 	}
-	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
+	return q.memory == other.memory && q.warning == other.warning && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
 
 func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {

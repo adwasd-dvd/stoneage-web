@@ -443,7 +443,7 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk, experience bool) {
 
 func TestResidentLedgerDirectCheckout(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for _, mode := range []string{"counterexample", "experience", "expired", "another counterexample"} {
+	for _, mode := range []string{"counterexample", "experience", "expired", "another counterexample", "wider price range"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			checked := false
@@ -462,6 +462,8 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 				post := w.aiActors.bbs.posts[0]
 				if mode == "another counterexample" {
 					post.Failed = 2
+				} else if mode == "wider price range" {
+					w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, post.Experience.MaxCost+1)
 				}
 				*now = now.Add(20 * time.Minute)
 				w.warpForAny(e, fishingVillage, 91, 90, false)
@@ -473,12 +475,14 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 					}
 					if mode == "expired" {
 						run.expires = *now
+					} else if mode == "wider price range" {
+						w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, post.Experience.MaxCost+1)
 					} else {
 						post.Failed++
 					}
 					checked = true
 				}, func(q residentLedgerSupplyQuote) {
-					if q.fact.PersonalStep == "" || (q.fact.ForumCaution != "") != (mode == "another counterexample") {
+					if q.fact.PersonalStep == "" || (q.fact.ForumCaution != "") != (mode == "another counterexample" || mode == "wider price range") {
 						t.Error("unexpected initial evidence")
 					}
 				})
