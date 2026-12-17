@@ -16,6 +16,8 @@ const residentSharedAssistPatience = 3 * time.Minute
 // interaction (a window, a follower state) to end.
 const residentSharedAssistBusyPatience = 2 * time.Minute
 
+const residentSharedAssistCooldown = 20 * time.Minute
+
 // residentSharedAssist is the plan layer's hold on a task it started in the
 // shared assist executor (#532). The handle belongs to one entity: a resident
 // that leaves and comes back gets a new entity, and the old handle can no
@@ -50,6 +52,7 @@ type residentSharedAssist struct {
 // residentSharedAssistHandback is what the plan layer learns when a task is
 // handed back: the pause it stopped at and when.
 type residentSharedAssistHandback struct {
+	yamReplan  bool // same-island objective only, never a stop or payment authorization
 	gate       *residentSharedAssist
 	gateLedger *residentWorkLedger
 	gateGold   int
@@ -127,6 +130,7 @@ func (w *World) holdResidentAssistDestination(e *entity, command proto.AssistTas
 	if r.sharedAssistHandback.gate != nil {
 		r.sharedAssistHandback = residentSharedAssistHandback{}
 	}
+	r.sharedAssistHandback.yamReplan = false
 	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
 	if res := r.dispatchReceipt; res != nil {
@@ -154,7 +158,7 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
 	run, result := w.holdResidentAssistGoal(e, command, title, goal)
 	if run == nil {
-		r.lastScript, r.lastScriptUntil = id, w.now().Add(20*time.Minute)
+		r.lastScript, r.lastScriptUntil = id, w.now().Add(residentSharedAssistCooldown)
 		w.recordAIProfile(e.aiActor, "辅助未启动", title+" · "+result.Detail)
 		return false
 	}
@@ -324,6 +328,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		if stop != nil {
 			r.yamRoad = stop
+			r.sharedAssistHandback.yamReplan = true
 		}
 		if resumeStep > 0 {
 			// Resume the already paid leg. Do not reissue a dispatch or fee.
@@ -507,7 +512,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 			w.noteResidentWorkScriptEnd(run.entity, &residentScriptRun{entryID: last, travelQuest: run.transferObjective, deaths: 1}, "战斗倒下", false, false)
 		}
 	}
-	r.lastScript, r.lastScriptUntil = last, now.Add(20*time.Minute)
+	r.lastScript, r.lastScriptUntil = last, now.Add(residentSharedAssistCooldown)
 	if p.entity == run.entity && p.goal == "辅助 · "+run.title {
 		p.goal = ""
 	}
@@ -516,6 +521,7 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 // releaseResidentSharedAssist runs when the resident's entity leaves the
 // world: the task stops with it and its history is written then.
 func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
+	p.resident.sharedAssistHandback.yamReplan = false
 	p.resident.doctorFirst = nil
 	p.resident.doctorTraining = nil
 	p.resident.doctorOut = nil
