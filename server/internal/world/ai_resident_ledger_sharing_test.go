@@ -670,8 +670,7 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 					w.aiActors.scripts[other.ID] = &other
 					lesson.spec.Source, lesson.spec.SourceVersion = other.ID, flightLessonVersion(&other)
 					pre := w.ledgerSupplyQuote(b, block, true)
-					line := pre.remedy.supplyLine()
-					line.ledgerOrder = &pre
+					line := pre.checkoutLine(b.floor)
 					if pre.fact.PriorFeatherFlight == "" || pre.fact.PriorStep != "" || !w.validLedgerCheckout(b, line) {
 						t.Fatal("pre-start flight from another source unavailable")
 					}
@@ -680,14 +679,25 @@ func checkPlannerAdoption(t *testing.T, destination int, history bool) {
 						t.Fatal("withdrawn pre-start evidence accepted at checkout")
 					}
 					lesson.residentFailures = 0
+					lesson.spec.X++
+					blank := w.ledgerSupplyQuote(b, block, true)
+					pending := blank.checkoutLine(b.floor)
+					if blank.fact.featherHistory != (featherHistory{}) || !w.validLedgerCheckout(b, pending) || blank.checkoutLine(b.floor+1).ledgerOrder != nil {
+						t.Fatal("empty pre-start snapshot not bound to the local counter")
+					}
+					lesson.spec.X--
+					lesson.spec.Price++
+					if w.validLedgerCheckout(b, pending) {
+						t.Fatal("first conflicting fare did not invalidate pre-start checkout")
+					}
+					lesson.spec.Price--
 					delete(w.aiActors.scripts, other.ID)
 					lesson.spec = original
 					block.checkpoint = saved
-					line = q.remedy.supplyLine()
 					// Model the registered trial while checking the counter, then
 					// restore the pre-dispatch state for the real planner call.
 					checkout := func(q residentLedgerSupplyQuote) bool {
-						line.ledgerOrder = &q
+						line := q.checkoutLine(b.floor)
 						bank := q.attempt.bank
 						prior := bank.supply
 						bank.supply = q.attempt
