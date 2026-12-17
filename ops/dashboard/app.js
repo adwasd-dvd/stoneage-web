@@ -174,6 +174,16 @@ function scriptHelpCards(lines) {
   const complete = row => stages.every((key, i) =>
     count(row?.[key]) && (!i || row[key] <= row[stages[i - 1]]));
   const sum = (rows, key) => number(rows.reduce((n, row) => n + row[key], 0));
+  // Validate both the subset and its complement on the same line.
+  function subset(parent, requested, advanced) {
+    return count(requested) && count(advanced) && requested <= parent.requested &&
+      advanced <= Math.min(requested, parent.advanced) &&
+      parent.advanced - advanced <= parent.requested - requested;
+  }
+  function describe(rows, label, requests = "requested", advances = "advanced") {
+    return rows.length ? label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+      sum(rows, requests) + "，越过原步 " + sum(rows, advances) + "。" : "";
+  }
   function guideDetails(rows) {
     // These five counters arrived together with omitempty. Without at least
     // one of them, an older report is indistinguishable from all zeros.
@@ -252,15 +262,19 @@ function scriptHelpCards(lines) {
     if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
     if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
 
-    // Older lines may omit guide altogether. Never infer zero from absence.
-    const guides = rows.filter(({guide: g, requested, advanced}) =>
-      count(g?.requested) && count(g.advanced) && g.requested <= requested &&
-      g.advanced <= Math.min(g.requested, advanced) && advanced - g.advanced <= requested - g.requested
-    ).map(row => row.guide);
-    const knowledge = guides.length
-      ? "携任务攻略（" + guides.length + "/" + lines.length + " 线）请求 " + sum(guides, "requested") +
-        "，越过原步 " + sum(guides, "advanced") + "。携带攻略不代表采纳。"
-      : "暂无完整的任务攻略统计。";
+    const guides = rows.filter(row => subset(row, row.guide?.requested, row.guide?.advanced))
+      .map(row => row.guide);
+    const exchanges = guides.filter(g => subset(g, g.exchange_requested, g.exchange_advanced));
+    // Both feather counters use omitempty. Only a reported request count
+    // makes an absent advance count interpretable as zero.
+    const feathers = rows.map(row => ({
+      parent: row, requested: row.with_feather_proof,
+      advanced: row.advanced_with_feather_proof === undefined ? 0 : row.advanced_with_feather_proof,
+    })).filter(g => subset(g.parent, g.requested, g.advanced));
+    const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
+      describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
+      describe(feathers, "携同票购飞凭据") +
+      (guides.length || feathers.length ? "携带线索不代表采纳。" : "");
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +

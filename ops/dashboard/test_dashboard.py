@@ -50,7 +50,18 @@ const offered = {requested:1, keep:0, check:0, retry:1};
 const diagnosis = {requested:2, keep:1, check:1, retry:0};
 const both = {with_retry:offered, without_retry:diagnosis};
 const all = {...preview, requested:3, valid:3};
+const history = (row, advanced) => ({...row, with_feather_proof:1,
+  ...(advanced ? {advanced_with_feather_proof:advanced} : {}),
+  guide:{...row.guide, exchange_requested:1, exchange_advanced:advanced}});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(history(fill, 0), history(retry, 1)),
+    line(done, {...done, guide:{...done.guide, exchange_requested:1}}),
+    // The only advance cannot come from outside a subset covering all requests.
+    line(history(done, 0), history(fill, 1)),
+    line({...done, with_feather_proof:true}, {...done, with_feather_proof:1,
+      advanced_with_feather_proof:null, guide:{requested:0, advanced:0, exchange_requested:1, exchange_advanced:1}}),
+  ]),
   scriptHelpCards([
     line(preview, checks, {player_paths:{with_retry:offered}, resident_paths:{without_retry:diagnosis}}),
     line(all, done, {player_paths:both}), line(done, idle),
@@ -81,8 +92,12 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
+        (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        for label in ("攻略含同阶段交换记录", "携同票购飞凭据"):
+            self.assertIn(label + "（1/4 线）请求 1，越过原步 0", past_preview)
+            self.assertIn(label + "（1/4 线）请求 1，越过原步 1", past_done)
+            self.assertNotIn(label, preview + choices)
         self.assertIn("共享辅助路径可重试（2/3 线）请求 2，复核后维持 0、检查 0、选重试 2", paths)
         self.assertIn("引擎执行 1", paths)
         for card in (paths, diagnosis):
