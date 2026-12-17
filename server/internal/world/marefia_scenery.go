@@ -331,7 +331,9 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		k.Phase, k.Next = "raised", fmt.Sprintf("本人携带的 %d 级 MM 已提高上限，无需重复解锁。", level)
 		if katanReturn {
 			k.Next += "一代 MM 可回萨村练到 20 级。"
-			if w.automaticWarpBlocked(e) {
+			if e.party != nil {
+				k.Next += "组队时不能使用单人羽毛。"
+			} else if w.automaticWarpBlocked(e) {
 				k.Next += "当前有传送风险，先检查队伍和携带物，暂勿使用羽毛。"
 			} else if w.hasItem(e, 13061) {
 				k.Next += "可自行使用萨村单人羽毛（13061）。"

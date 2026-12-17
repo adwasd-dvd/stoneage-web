@@ -462,9 +462,6 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal(plan)
 	}
 	t.Log("20 practice", fights, after.residentMarefiaPlan(landed))
-	if walk {
-		return
-	}
 	after.removeAIActor(p)
 	if !after.Flush(8 * time.Second) {
 		t.Fatal("flush")
@@ -479,6 +476,12 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	back := reload.placeAIActor(pr, pr.char.Floor, pr.char.X, pr.char.Y)
 	if q := back.pets.Pets[mmSlot]; q == nil || q.TempNo != transPetRebel || q.Owner != back.char.ID || q.Level != 20 || q.LimitLevel != 20 || back.pets.Battle != 2 || !reload.hasItem(back, 19624) {
 		t.Fatal("lost 20 training")
+	}
+	if walk {
+		if !reload.hasItem(back, 18546) {
+			t.Fatal("lost walking accessory")
+		}
+		return
 	}
 	if _, err := reload.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
@@ -741,6 +744,8 @@ func testFirstPractice(t *testing.T, walk bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slot := -1
+	var ticketGuard string
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[id]
@@ -752,12 +757,24 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("return advice", k)
 			return
 		}
-		slot := residentFreightFeatherItemSlot(e, 13061)
+		e.party = &party{slots: [partyMax]*entity{e}}
+		if k := w.sceneryKnowledge(e, mmKatanFromCamp); k == nil || !strings.Contains(k.Next, "组队时不能") {
+			t.Error("party advice", k)
+		}
+		e.party = nil
+		slot = residentFreightFeatherItemSlot(e, 13061)
 		if slot < 0 {
 			t.Error("missing return ticket")
 			return
 		}
-		w.itemUse(e, slot, 0)
+		ticketGuard = e.inv[slot].dropGuard()
+	})
+	if t.Failed() {
+		return
+	}
+	w.CheckedItemUse(id, slot, 0, ticketGuard)
+	w.Do(func() {
+		e := w.players[id]
 		if e.floor != 1000 || e.x != 92 || e.y != 99 || e.inv[slot] != nil || !w.hasItem(e, 19624) {
 			t.Error("player return", e.floor, e.x, e.y)
 			return
