@@ -397,6 +397,10 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
+	if trip := w.planMarjuDeparture(e, state); trip.value > bestQuest.value {
+		bestQuestID = marjuApproachID
+		bestQuest = residentChoice{"quest", "从卡坦步行到霍特尔，备好羽毛找马祖送信", trip.value}
+	}
 	if plan := w.planMengDeparture(e); plan.value > 0 {
 		if plan.value > bestQuest.value {
 			bestQuestID = mengDeparture
