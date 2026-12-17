@@ -1396,6 +1396,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedActivityArrival = route.To
 	}
+	if result.refused == "" && e.fight != nil && r.activityReview != nil {
+		w.watchReviewedGuard(e, n, plan, step, assistRoutePoint{floor, x, y})
+	}
 	if canLearnGuard && result.refused == "" {
 		w.observeResidentGuardWin(e, n, plan, step, guardStep, trace)
 	}

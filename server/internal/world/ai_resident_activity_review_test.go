@@ -6,7 +6,7 @@ import (
 )
 
 func TestActivityReviewProgress(t *testing.T) {
-	for _, mode := range []string{"advance", "diagnosis", "expired", "different run", "new episode", "already cleared", "no diagnosis", "expired after acceptance", "switched after acceptance", "script review"} {
+	for _, mode := range []string{"advance", "diagnosis", "expired", "different run", "new episode", "already cleared", "no diagnosis", "expired after acceptance", "switched after acceptance", "script review", "cooldown switch", "rebirth", "lost item"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, game := setup(t)
 			var m scriptHelpModel
@@ -53,6 +53,13 @@ func TestActivityReviewProgress(t *testing.T) {
 					plan, _ := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
 					step, _ := w.residentActivityStep(e, plan)
 					w.residentActivityBlocked(e, step, step.Blocked)
+				case "cooldown switch":
+					plan, _ := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+					step, _ := w.residentActivityStep(e, plan)
+					step.PlanID = "another"
+					w.residentActivityBlocked(e, step, "unrelated")
+				case "rebirth":
+					e.char.Trans++
 				case "expired":
 					now = now.Add(activityReviewWindow)
 				case "already cleared":
@@ -84,7 +91,7 @@ func TestActivityReviewProgress(t *testing.T) {
 				if mode == "script review" {
 					want = ActivityReviewStats{}
 				}
-				if mode == "advance" || mode == "expired after acceptance" || mode == "switched after acceptance" {
+				if mode == "advance" || mode == "lost item" || mode == "expired after acceptance" || mode == "switched after acceptance" {
 					want.Accepted = 1
 				}
 				if got := w.aiActors.activityReviews; got != want {
@@ -104,6 +111,19 @@ func TestActivityReviewProgress(t *testing.T) {
 				step, ok := w.residentActivityStep(e, plan)
 				if !ok || step.Blocked != "" || step.Target.NPC != "poru/team01" {
 					t.Errorf("invalid fixture %+v", step)
+					return
+				}
+				if mode == "lost item" {
+					finish := w.watchActivityReview(e, plan, step)
+					if finish == nil {
+						t.Error("missing watcher")
+						return
+					}
+					w.exTake(e, 2474, 1, false, exDelSay(false, false))
+					finish()
+					if w.aiActors.activityReviews != want {
+						t.Error("lost prerequisite counted as progress")
+					}
 					return
 				}
 				if !w.executeResidentActivity(e, plan, step) || !e.eventDone(55) {
