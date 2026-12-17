@@ -153,7 +153,7 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	}
 	k.Phase = "prepare"
 	k.Next = "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。" + hint
-	for _, p := range e.pets.Pets {
+	for slot, p := range e.pets.Pets {
 		if p == nil || p.Owner != e.char.ID || p.Away || p.Level != level || (p.TempNo != transPetRebel && p.TempNo != transPetRebl2) {
 			continue
 		}
@@ -164,6 +164,12 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			continue
 		}
 		if p.LimitLevel != level {
+			continue
+		}
+		if !w.sceneryPetAvailable(e, slot, level) {
+			k.Phase = "unavailable"
+			k.NeedFree = 0
+			k.Next = "这只 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
 			continue
 		}
 		floor, next := w.marefiaScenery(p.TempNo, level, e.floor)

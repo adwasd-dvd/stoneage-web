@@ -45,6 +45,15 @@ func TestMarefiaKnowledge(t *testing.T) {
 				if k.Phase != "other-map" || !strings.Contains(k.Next, tc.other) {
 					t.Errorf("generation %+v", k)
 				}
+				pet.HP = 0
+				if got := w.currentQuestKnowledge(e); got.Phase != "unavailable" || strings.Contains(got.Next, tc.other) {
+					t.Error("dead pet sent to alternate floor")
+				}
+				pet.HP, pet.CommissionID = 100, 1
+				if got := w.currentQuestKnowledge(e); got.Phase != "unavailable" || strings.Contains(got.Next, tc.other) {
+					t.Error("commissioned pet sent to alternate floor")
+				}
+				pet.CommissionID = 0
 				pet.TempNo = 718
 				if got := w.currentQuestKnowledge(e); got.Phase != "travel" || !strings.Contains(got.Next, "一代") {
 					t.Errorf("first generation %+v", got)
