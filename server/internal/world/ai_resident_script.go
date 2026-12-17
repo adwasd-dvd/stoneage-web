@@ -118,6 +118,7 @@ type residentScriptExperience struct {
 }
 
 type residentScriptRun struct {
+	flight          *ledgerFlightReceipt
 	occupiedPaused  bool
 	occupiedSince   time.Time // temporary player occupancy at an ordinary walk target
 	bridgeAttempted bool
@@ -1064,6 +1065,7 @@ func (r *residentScriptRun) call(script *activities.Script, pc int) bool {
 }
 
 func (r *residentScriptRun) advance() {
+	r.flight = nil
 	r.occupiedSince = time.Time{}
 	if r.retryFrame == r.residentScriptFrame {
 		r.retryFrame, r.retries = residentScriptFrame{}, 0

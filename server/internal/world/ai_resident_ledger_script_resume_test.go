@@ -112,6 +112,7 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 	}
 	start := *now
 	stats := &w.aiActors.workLedgerStats
+	paid, advanced := stats.Model.FlightsPaid, stats.Model.FlightsAdvanced
 	successes := w.aiActors.spotDiag["experience:exploration:good"] + w.aiActors.spotDiag["experience:shared:good"]
 	var queued, resumed time.Time
 	step := func() {
@@ -255,6 +256,12 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 	if count := w.contractItemCount(e, missing); count != 1 || e.char.Gold != gold-price {
 		t.Fatalf("expected one purchased feather and a debit of %d, got count=%d debit=%d (fillers=%d, queued=%d)", price, count, gold-e.char.Gold, stats.Fillers, stats.ResumeQueued)
 	}
+	if len(throughPlanner) > 0 && detour == "" {
+		paid++
+	}
+	if stats.Model.FlightsPaid != paid || stats.Model.FlightsAdvanced != advanced {
+		t.Fatalf("paid=%d want %d, advanced before use=%d", stats.Model.FlightsPaid, paid, stats.Model.FlightsAdvanced)
+	}
 	if l.Resume == nil || l.Resume.Entry != entryID || l.Resume.Key != key ||
 		stats.FillersClosed != fillersClosed || stats.ResumeQueued != 1 || stats.Resumed != 0 {
 		t.Fatalf("expected one completed filler and one pending resume for the original entry: resume=%+v stats=%+v", l.Resume, stats)
@@ -330,6 +337,12 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 		w.contractItemCount(e, missing) != 0 || w.contractItemCount(e, home) != 0 || e.char.Gold != gold-price ||
 		stats.ResumeQueued != 1 || stats.Resumed != 1 || stats.ResumeFailed != 0 || l.Resume != nil || len(l.ResumeNext) != 0 {
 		t.Fatalf("expected one debit, one consumption and one resume of the original entry: stats=%+v", stats)
+	}
+	if len(throughPlanner) > 0 && detour == "" {
+		advanced++
+	}
+	if stats.Model.FlightsPaid != paid || stats.Model.FlightsAdvanced != advanced || interrupted.flight != nil {
+		t.Fatalf("flight advanced=%d want %d", stats.Model.FlightsAdvanced, advanced)
 	}
 	fromQueue, fromCurrent := resumed.Sub(queued), resumed.Sub(current)
 	const window = 600 * time.Second // Both #689 windows include the deadline.
@@ -544,4 +557,56 @@ func TestResidentLedgerCheckoutWithoutForumTrial(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResidentLedgerFlightRejectsStaleReceipt(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		l := w.ensureResidentWorkLedger(e)
+		key := "script:" + p.ID
+		entry := l.add(residentWorkEntry{Tier: residentTierShort, Key: key, Status: residentWorkActive}, &w.aiActors.workLedgerStats)
+		e.inv = &inventory{}
+		e.char.Gold = 100000
+		def, _ := w.residentScriptFeatherQuote(e, 5000)
+		if def == nil {
+			t.Fatal("missing ticket")
+		}
+		item := w.newItem(def)
+		w.addItem(e.inv, item)
+		const name = "feather:5000"
+		p.Code = [][]string{{"useitem", name}}
+		run := &residentScriptRun{entryID: p.ID, residentScriptFrame: residentScriptFrame{script: p}, expires: now.Add(time.Minute)}
+		e.aiActor.resident.script = run
+		receipt := ledgerFlightReceipt{run: run, ledger: l, life: residentExperienceLifeOf(e), entry: entry.ID, work: key, revision: residentSupplyRevision(p), frame: run.residentScriptFrame, origin: e.floor, ticket: item, travel: TravelFact{ItemID: def.ID, Destination: 5000}}
+		for _, mode := range []string{"life", "entry", "floor", "revision", "step", "new run", "replacement", "valid"} {
+			f := receipt
+			switch mode {
+			case "life":
+				f.life.trans++
+			case "entry":
+				f.entry++
+			case "floor":
+				f.origin++
+			case "revision":
+				f.revision = "obsolete"
+			case "step":
+				f.frame.pc++
+			case "new run":
+				clone := *run
+				f.run = &clone
+			case "replacement":
+				f.ticket = w.newItem(def)
+			}
+			run.flight = &f
+			if got := w.takeLedgerFlight(e, run, name); (got != nil) != (mode == "valid") || run.flight != nil || w.takeLedgerFlight(e, run, name) != nil {
+				t.Errorf("receipt binding: %s", mode)
+			}
+		}
+		run.advance()
+		w.confirmLedgerFlight(e, run, &receipt)
+		if w.aiActors.workLedgerStats.Model.FlightsAdvanced != 0 {
+			t.Error("cursor alone counted as arrival")
+		}
+	})
 }

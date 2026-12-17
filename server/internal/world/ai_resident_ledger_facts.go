@@ -348,6 +348,7 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 		}
 		started = w.holdResidentSupply(e, []supplyLine{line}, "台账规划 · 补给",
 			func(w *World, e *entity, line supplyLine, spent int) {
+				w.noteLedgerFlight(e, current, spent)
 				w.noteResidentSupplyExperiencePurchase(e, current.attempt, line, spent)
 				w.aiActors.workLedgerStats.Model.SupplyGold += uint64(spent)
 				w.aiActors.workLedgerStats.Model.SuppliesBought++
