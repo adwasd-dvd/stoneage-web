@@ -215,7 +215,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		normalizeChinuiArrival(p)
 		normalizeLegacyFlight(p)
 	}
-	programs = withBlueScenery(programs)
+	programs = w.withMMFlight(withBlueScenery(programs))
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
@@ -614,6 +614,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	}
 	if program == nil {
 		return "找不到已导入的脚本。"
+	}
+	if hint := w.mmFlightBlock(e, program.ID); hint != "" {
+		return hint
 	}
 	if !w.sotDWalkStart(e, program.ID) {
 		return sotDStoneHint
