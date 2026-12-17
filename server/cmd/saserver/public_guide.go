@@ -11,6 +11,7 @@ import (
 // Keep the wire types restricted to the public stoneage-guide exports.
 func registerPublicGuide(mux *http.ServeMux) {
 	body, err := json.Marshal(struct {
+		Katan     []world.KatanFishFact  `json:"katan"`
 		Schema    string                 `json:"schema"`
 		Travel    []world.TravelFact     `json:"travel"`
 		Storage   []world.StorageFact    `json:"storage"`
@@ -18,7 +19,7 @@ func registerPublicGuide(mux *http.ServeMux) {
 		Brothers  []world.BrothersFact   `json:"brothers"`
 		JOT       []world.JOTStopFact    `json:"jot"`
 		SOT       []world.IslandStopFact `json:"sot"`
-	}{"stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
+	}{world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
 	mux.HandleFunc("/guide/v1/catalog.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

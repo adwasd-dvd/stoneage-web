@@ -139,6 +139,9 @@ func (w *World) assistHandoffs(e *entity) []proto.AssistHandoff {
 	a, ah := w.airlineStep(e)
 	r, rh := w.redRexStep(e)
 	out := []proto.AssistHandoff{{Group: "airline", Script: a, Hint: ah}, {Group: "red-rex", Script: r, Hint: rh}}
+	if len(w.katanWalks) > 0 {
+		out = append(out, proto.AssistHandoff{Group: "katan-fish", Hint: w.katanFishHint(e)})
+	}
 	if e.char.Trans == transMax-1 && !e.eventDone(63) {
 		out = append(out, proto.AssistHandoff{Group: "sixth-rescue", Script: "quest:hero-island-rescue", Hint: "六转前置 · 查看寻找失踪的孙女"})
 	}
