@@ -9,12 +9,20 @@ import (
 	"sa/server/internal/proto"
 )
 
+type petCaveStart struct{ floor, x, y int }
+
+var petCaveStarts = map[string]petCaveStart{
+	"west": {300, 157, 209}, "east": {300, 527, 148}, "forde": {5000, 57, 23}, "danna": {5106, 20, 36}, "fish": {fishingVillage, 54, 92},
+}
+
 func TestResidentPetCaveJourney(t *testing.T) {
 	for _, gap := range []time.Duration{aiTickGap, time.Second} {
-		t.Run(gap.String(), func(t *testing.T) { testResidentPetCave(t, gap) })
+		for name, start := range petCaveStarts {
+			t.Run(gap.String()+"/"+name, func(t *testing.T) { testResidentPetCave(t, gap, start) })
+		}
 	}
 }
-func testResidentPetCave(t *testing.T, gap time.Duration) {
+func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
 	en := petEnemy(t, g, 2)
@@ -26,10 +34,13 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 			p.key = "ai-player:v1:1:reef"
 			w.EnableFixedResidentLevelingCampaign()
 		}
-		e := w.placeAIActor(p, 300, 157, 209)
+		e := w.placeAIActor(p, start.floor, start.x, start.y)
 		e.char.Level, e.char.Points = 80, 0
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		e.inv = &inventory{}
+		if start.floor == fishingVillage {
+			w.addItem(e.inv, w.newItem(g.Items[13065]))
+		}
 		e.pets = parsePets("")
 		pet, m := w.petFromEnemy(en), w.petFromEnemy(g.Battle.Enemies[1479])
 		pet.Owner, pet.Level = e.char.ID, 100
@@ -48,8 +59,8 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 			return
 		}
 		east := *e
-		east.x, east.y = 527, 148
-		if w.canReachPetCaveEntrance(&east) || strings.Contains(w.petCaveAdvice(&east), "选「漆黑洞窟入洞」") {
+		east.floor, east.x, east.y = 300, 527, 148
+		if w.canReachPetCaveEntrance(&east) || strings.Contains(w.petCaveAdvice(&east), "经西侧两道守卫") {
 			t.Error("claimed disconnected east field")
 		}
 		if w.pursueResidentActivity(e, "dark-cave-entry") {
@@ -87,7 +98,7 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 		changed, resumed, grace := false, false, false
 		prev := ""
 
-		for i := 0; i < 12000 && !e.eventNow(71); i++ {
+		for i := 0; i < 17000 && !e.eventNow(71); i++ {
 			activity := ""
 			if r := p.resident.script; r != nil {
 				activity = r.activityID
@@ -173,14 +184,14 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 			e.stepTokens = StepBurst
 			now = now.Add(gap)
 			w.stepAIActors(now, true, false, false)
-			if e.floor != 300 && (e.floor < 32001 || e.floor > 32021) {
+			if e.floor != start.floor && e.floor != 300 && e.floor != 5000 && e.floor != 5100 && (e.floor < 30201 || e.floor > 32021) {
 				break
 			}
 		}
 		if gap == time.Second && (!resumed || !grace || w.aiActors.scriptResume.Resumed == 0) {
 			t.Errorf("missing checkpoint or grace %v %v %+v", resumed, grace, w.aiActors.scriptResume)
 		}
-		if !changed || fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
+		if w.hasItem(e, 13065) || !changed || fights != 2 || !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] != pet || pet.Trans != 1 || pet.Level != 1 || e.char.Trans != 0 {
 			t.Errorf("stalled %d (%d,%d) fights=%d goal=%q quest=%q script=%v battle=%d ride=%d advice=%s", e.floor, e.x, e.y, fights, p.goal, residentSelectedBid(p.resident.intent).Quest, p.resident.script != nil, e.pets.Battle, e.pets.Ride, w.petBlessingAdvice(e))
 		}
 	})
@@ -192,8 +203,13 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 // Use the player's separate route buttons, never the character confirmation.
 // As in the shared route tests, resolve each real boss encounter as a win.
 func TestPlayerPetCaveJourney(t *testing.T) {
+	for name, start := range petCaveStarts {
+		t.Run(name, func(t *testing.T) { testPlayerPetCave(t, start) })
+	}
+}
+func testPlayerPetCave(t *testing.T, start petCaveStart) {
 	w, db, g := setup(t)
-	c := newChar(t, db, "pet-cave", 300, 157, 209)
+	c := newChar(t, db, "pet-cave", start.floor, start.x, start.y)
 	c.Level = 80
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -201,6 +217,9 @@ func TestPlayerPetCaveJourney(t *testing.T) {
 	en := petEnemy(t, g, 2)
 	w.Do(func() {
 		e := w.players[id]
+		if start.floor == fishingVillage {
+			w.addItem(e.inv, w.newItem(g.Items[13065]))
+		}
 		w.Rules.EncounterRate = 0
 		e.pets = parsePets("")
 		pet, m := w.petFromEnemy(en), w.petFromEnemy(g.Battle.Enemies[1479])
@@ -227,7 +246,7 @@ func TestPlayerPetCaveJourney(t *testing.T) {
 		if t.Failed() {
 			return
 		}
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start"})
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmTicket: start.floor == fishingVillage && leg.id == "dark-cave-entry"})
 		w.Do(func() {
 			e := w.players[id]
 			now, clock := w.now(), w.now
@@ -259,7 +278,7 @@ func TestPlayerPetCaveJourney(t *testing.T) {
 				w.now = func() time.Time { return task.retryAt.Add(time.Second) }
 				w.tickPlayerAssistTasks()
 			}
-			if e.floor != leg.landing || e.assistTask != nil || e.char.Trans != 0 || e.eventNow(71) || e.pets.Pets[1] == nil || e.pets.Pets[2].Trans != 0 {
+			if w.hasItem(e, 13065) || e.floor != leg.landing || e.assistTask != nil || e.char.Trans != 0 || e.eventNow(71) || e.pets.Pets[1] == nil || e.pets.Pets[2].Trans != 0 {
 				t.Errorf("unexpected landing %s at %d", key, e.floor)
 			}
 		})

@@ -1451,7 +1451,7 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			return
 		}
 		// Approving the first flight does not authorize the next destination.
-		if task.requiresTicketPrompt() {
+		if task.requiresTicketPrompt() || task.plan.ID == "dark-cave-entry" {
 			task.confirmTravelTicket = false
 		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)

@@ -372,6 +372,10 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 		}
 		r.script.escapeEncounters = true
 		minutes := plan.RunMinutes
+		if pair != nil && id == "dark-cave-entry" && (e.floor != 300 || !w.canReachPetCaveEntrance(e)) {
+			// The local gate budget excludes the crossing to western Giiru.
+			minutes += residentDarkApproachMinutes
+		}
 		if minutes <= 0 {
 			minutes = min(20, max(5, plan.Reward.Minutes+5))
 		}
@@ -563,7 +567,11 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {
-	return w.nativeActivityStepWithSubplan(e, plan, true)
+	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
+	if !ok && plan.ID == "dark-cave-entry" {
+		return w.petCaveTravel(e)
+	}
+	return step, ok
 }
 
 func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {

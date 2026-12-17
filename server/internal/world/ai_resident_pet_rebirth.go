@@ -245,9 +245,7 @@ func (b *petBlessing) stillTravelling(e *entity) bool {
 // The optional leveling campaign normally hunts character guardians first.
 // Leave an eligible pet trip on the shared cave maps to normal scoring.
 func (w *World) residentOnPetCaveTrip(e *entity) bool {
-	if e.floor != 300 && (e.floor < 32001 || e.floor > spiritKingFloor) {
-		return false
-	}
+
 	r := e.aiActor.resident
 	if r.script != nil {
 		return r.script.cavePets != nil
@@ -255,8 +253,14 @@ func (w *World) residentOnPetCaveTrip(e *entity) bool {
 	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" {
 		return true
 	}
-	return e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil &&
-		(e.floor != 300 || w.canReachPetCaveEntrance(e))
+	if e.pets == nil || !hasMatureMarefia(e) || w.residentBlessingCandidate(e, nil) == nil {
+		return false
+	}
+	if e.floor >= 32001 && e.floor <= spiritKingFloor || e.floor == 300 && w.canReachPetCaveEntrance(e) {
+		return true
+	}
+	step, ok := w.petCaveTravel(e)
+	return ok && step.Blocked == ""
 }
 
 func (w *World) canReachPetCaveEntrance(e *entity) bool {
@@ -264,6 +268,6 @@ func (w *World) canReachPetCaveEntrance(e *entity) bool {
 	if !ok {
 		return false
 	}
-	step, ok := w.nativeActivityStep(e, plan)
+	step, ok := w.nativeActivityStepWithSubplan(e, plan, true)
 	return ok && step.Blocked == ""
 }
