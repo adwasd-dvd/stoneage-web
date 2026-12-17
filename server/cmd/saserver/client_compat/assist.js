@@ -532,12 +532,12 @@ const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
   ["quest:jan-family", [
-    { target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在奇喀喀村可直接开始）" },
+    { target: "quest:goaya-mail", label: "查看哥亚山送信（从哥亚山一层或卡鲁它那牧场出发需交回信，已在奇喀喀村可直接开始）" },
     { target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
   ["quest:dragon-return", [{ target: "quest:haro-herb", label: "查看塔姆塔姆的草药（龙洞领奖返加加后可步行前往）" }]],
   ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
   ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" },
-    { target: "quest:jan-family", label: "查看强恩一族（交过回信，牧场领薪后带介绍信和奇喀喀羽毛出发）" }]],
+    { target: "quest:jan-family", label: "查看强恩一族（交过回信，牧场领薪后无待兑证明，带介绍信和奇喀喀羽毛出发）" }]],
   ["quest:goaya-mail", [
     { target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" },
     { target: "quest:jan-family", label: "查看强恩一族（交回信后可从一层飞往奇喀喀村）" },
@@ -852,7 +852,7 @@ const taskGroups = [
     hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，找乌力美交花和信，再对话一次取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
   { title: "强恩一族", main: "quest:jan-family", aliases: "阿鲁姆山", ordered: true,
     approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
-    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，或在卡鲁它那牧场领薪后携介绍信出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
+    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，或在卡鲁它那牧场领薪后确认无待兑证明，携介绍信出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
     hint: "从吉德家起步需乌鲁力和加加羽毛各一张，分次确认。领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },

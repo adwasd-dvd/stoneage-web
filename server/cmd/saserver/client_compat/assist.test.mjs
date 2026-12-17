@@ -3535,12 +3535,12 @@ test("Goaya reply offers independent destinations and counts both Jan flights", 
   const mail = { id: "quest:goaya-mail", native: true };
   assert.deepEqual(relatedScriptChoices(ranch.id, [ranch]), []);
   assert.match(relatedScriptChoices(ranch.id, [mail])[0].label, /交回信.*卡鲁它那村可直接步行/);
-  assert.match(relatedScriptChoices(ranch.id, [trip])[0].label, /领薪后.*介绍信.*奇喀喀羽毛/);
+  assert.match(relatedScriptChoices(ranch.id, [trip])[0].label, /领薪后.*无待兑证明.*介绍信.*奇喀喀羽毛/);
   const links = relatedScriptChoices(mail.id, [trip, ranch]);
   assert.deepEqual(links.map(link => link.target), [trip.id, ranch.id]);
   assert.match(links[1].label, /交回信后.*羽毛.*步行/);
   const permit = { id: "quest:forestry-permit", native: true };
-  assert.match(relatedScriptChoices(trip.id, [mail])[0].label, /交回信.*奇喀喀村可直接开始/);
+  assert.match(relatedScriptChoices(trip.id, [mail])[0].label, /卡鲁它那牧场.*交回信.*奇喀喀村可直接开始/);
   assert.match(relatedScriptChoices(trip.id, [permit])[0].label, /乌鲁力村.*加加羽毛/);
   const { assist } = harness();
   const sent = [];
