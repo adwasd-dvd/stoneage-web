@@ -669,9 +669,30 @@ class DashboardTest(unittest.TestCase):
         self.assertNotIn("private-", json.dumps(guide))
         post["succeeded"], post["experience"]["reliable"] = 2, True
         self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "至少两名居民独立确认道具消耗")
+        warning = "历史成交价不一，购买前请核对柜台报价"
+        self.assertNotIn(warning, guide["facts"])
+        for low in (None, True, "invalid", -1, 7501):
+            post["experience"]["minCost"] = low
+            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
+            self.assertNotIn(warning, facts)
+            self.assertNotIn("实测花费", facts)
+        post["experience"]["minCost"] = 7000
+        for high in (10_001, 10**20):
+            post["experience"]["maxCost"] = high
+            facts = " ".join(dashboard.bbs_view(post, now)["facts"])
+            self.assertNotIn(warning, facts)
+            self.assertNotIn("实测花费", facts)
+        post["experience"]["maxCost"] = 10_000
+        self.assertIn(warning, dashboard.bbs_view(post, now)["facts"])
+        post["experience"]["maxCost"] = 7500
+        varied = dashboard.bbs_view(post, now)
+        self.assertIn("实测花费 7,000–7,500 石币", varied["facts"])
+        self.assertIn(warning, varied["facts"])
+        self.assertEqual(varied["experienceStatus"], "至少两名居民独立确认道具消耗")
         post["failed"] = 1
         mixed = dashboard.bbs_view(post, now)
         self.assertEqual(mixed["experienceStatus"], "有不同结果，请核对条件")
+        self.assertIn(warning, mixed["facts"])
         self.assertEqual(mixed["adopted"], 0)
         self.assertNotIn("失败", str(mixed))
         post["failed"] = 2
