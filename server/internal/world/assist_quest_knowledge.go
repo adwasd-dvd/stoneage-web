@@ -55,7 +55,7 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.ranchKnowledge(e, nil)
 	}
 	switch name {
-	case "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
+	case heroWaterStonePlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
 		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":
 		return w.cedarKnowledge(e, nil)
@@ -398,6 +398,11 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 	if w.nativeActivityComplete(e, plan) {
 		k.Phase = "done"
 		switch name {
+		case heroWaterStonePlan:
+			k.Next = "涛之圣石阶段已完成"
+			if e.eventNow(64) && !e.eventDone(64) && !w.hasItem(e, 18557) {
+				k.Next += "，四圣石委托仍在进行且未携带涛之圣石，核对寄存后可向米兰达补领"
+			}
 		case "forestry-permit":
 			k.Next = "已领采伐许可证，办证到此结束。英雄岛涛之圣石需要这张证，交给赛尚换手环会消耗它"
 		case foobaPlan:
@@ -417,6 +422,8 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 		k.Phase, k.Next, k.NeedFree = "unconfirmed", step.Blocked, step.BagNeed
 		if !ok {
 			switch name {
+			case heroWaterStonePlan:
+				k.Next = "请核对英雄岛前传、四圣石委托和当前所在位置，暂未找到涛之圣石的可行步骤"
 			case "forestry-permit":
 				k.Next = "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"
 			case foobaFatherPlan:
@@ -435,6 +442,17 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 	}
 	k.Phase, k.Next = step.Phase, step.Task
 	switch name {
+	case heroWaterStonePlan:
+		k.NeedFree = step.BagNeed
+		if k.Phase == "" {
+			k.Phase = "progress"
+		}
+		if step.PlanID == "forestry-permit" {
+			k.Next += "。许可证要留给米兰达，别换手环"
+		}
+		if step.PlanID == heroWaterStonePlan && step.Phase == "submit" && step.Target.Action == "exchange" {
+			k.Next += "。会交出任务宠和对应材料，先核对交付对象"
+		}
 	case "forestry-permit":
 		if step.Target.Action == "feather" {
 			switch step.Target.To {
