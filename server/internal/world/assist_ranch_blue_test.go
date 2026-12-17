@@ -16,12 +16,16 @@ import (
 func TestRanchBlueTrip(t *testing.T) {
 	for _, role := range []string{"player", "resident", "player-village", "resident-village", "player-mail", "resident-mail", "player-jan", "resident-jan", "player-marlon", "resident-marlon"} {
 		t.Run(role, func(t *testing.T) {
+			marlon := strings.HasSuffix(role, "-marlon")
+			if marlon && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+				t.Skip("Marlon requires the village walk library")
+			}
 			w, db := setupQuestChains(t)
 			floor, x, y := 201, 11, 23
 			if strings.HasSuffix(role, "-village") {
 				floor, x, y = 4000, 66, 55
 			}
-			marlon := strings.HasSuffix(role, "-marlon")
+
 			jan := marlon || strings.HasSuffix(role, "-jan")
 			if jan || strings.HasSuffix(role, "-mail") {
 				floor, x, y = 20401, 14, 11
