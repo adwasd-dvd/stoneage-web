@@ -69,6 +69,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			w.addAssistProduct(&a, dragonRewards[i].item)
 			entries = append(entries, a)
 		}
+		if e.floor == 20807 && e.eventDone(17) {
+			entries = append(entries, w.dragonReturnEntry(e))
+		}
 		if leg := w.sotCHotelOnlyEntry(e); leg.ID != "" {
 			entries = append(entries, leg)
 		}

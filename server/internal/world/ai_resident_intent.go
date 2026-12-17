@@ -173,6 +173,10 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// A saved dragon exchange bid is obsolete as soon as the award is held.
+	if e.floor == 20807 && e.eventDone(17) && dragonChoice(residentSelectedBid(r.intent).Quest) != nil && r.sharedAssist == nil {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// A king victory and the wind-room exit both change the active quest
 	// before the previous decision expires. Rerank at the actual landing.
 	if e.floor == 30691 || e.floor == 30695 {

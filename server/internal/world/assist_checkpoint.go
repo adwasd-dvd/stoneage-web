@@ -117,7 +117,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = a.MaterialIDs
 		stepTitle = task.gems.legs[0].title
 		resume.RouteHash = fmt.Sprintf("gems:%d", trip.scholar)
-	case id == compassPrizeID:
+	case id == compassPrizeID || id == dragonReturnID:
 		return nil // Reconfirm spending after reconnect.
 	case id == radishTradeID:
 		stepTitle = "用白萝卜（19703）与柯奥产的红萝卜（12093）各一根换上等白萝卜"
