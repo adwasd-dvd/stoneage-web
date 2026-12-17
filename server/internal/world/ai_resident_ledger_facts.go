@@ -40,15 +40,17 @@ type residentLedgerScriptFact struct {
 // model is answering, and the world checks the actual deadline on return.
 type residentSupplyOption struct {
 	residentLedgerSupplyFact
-	Resume *residentSupplyResumeFact `json:"resumeCandidate,omitempty"`
+	Reference *travelReferenceNotes     `json:"publicTravelReference,omitempty"`
+	Resume    *residentSupplyResumeFact `json:"resumeCandidate,omitempty"`
 }
 
 type residentSupplyResumeFact struct {
-	Step      int `json:"interruptedUseItemStep"`
-	Floor     int `json:"interruptionMap"`
-	Seconds   int `json:"checkoutSecondsLeft"`
-	Remaining int `json:"discretionaryGoldAfterPurchase"`
-	Unchanged int `json:"forumUsesWithoutConsumption,omitempty"`
+	Program   string `json:"scriptID"`
+	Step      int    `json:"interruptedUseItemStep"`
+	Floor     int    `json:"interruptionMap"`
+	Seconds   int    `json:"checkoutSecondsLeft"`
+	Remaining int    `json:"discretionaryGoldAfterPurchase"`
+	Unchanged int    `json:"forumUsesWithoutConsumption,omitempty"`
 }
 
 func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable int) residentSupplyOption {
@@ -58,7 +60,7 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 		if b.RetryAfter.Before(until) {
 			until = b.RetryAfter
 		}
-		option.Resume = &residentSupplyResumeFact{Step: a.key.Step, Floor: a.key.Floor,
+		option.Resume = &residentSupplyResumeFact{Program: a.key.Program, Step: a.key.Step, Floor: a.key.Floor,
 			Seconds:   max(0, int(min(until.Sub(a.at), residentLedgerResumeWindow)/time.Second)),
 			Remaining: spendable - q.fact.Gold, Unchanged: q.warningCount}
 	}
@@ -258,7 +260,9 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 		if b.Reason == residentBlockItem && b.NeedCount > 0 {
 			safe := residentLedgerPlanSafe(ranking[0], state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 			q := w.ledgerSupplyQuote(e, &b, safe)
-			facts.Supply = append(facts.Supply, q.modelOption(&b, w.residentDiscretionaryGold(e)))
+			option := q.modelOption(&b, w.residentDiscretionaryGold(e))
+			option.Reference = w.travelReferenceFor(&option.TravelQuote)
+			facts.Supply = append(facts.Supply, option)
 			if q.fact.Option != "" {
 				quotes[q.fact.Option] = q
 			}

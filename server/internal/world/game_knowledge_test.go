@@ -1,6 +1,7 @@
 package world
 
 import (
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -122,4 +123,37 @@ func TestGameTravelChat(t *testing.T) {
 		}
 	}
 	t.Fatal("missing private guide")
+}
+
+func loadTravelNotes(t *testing.T, brain *AIActorBrain, legacy bool) {
+	t.Helper()
+	path := t.TempDir() + "/guide.md"
+	if err := os.WriteFile(path, []byte("### 渔村交通和羽毛商店对话\n"+travelWindowNote+"\n### 合成、采购和背包卡点\n"+travelBudgetNote+"\n### 交通补给\n旧价 2000S"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := brain.LoadResidentGuide(path, legacy); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGameTravelScopedGuide(t *testing.T) {
+	brain := &AIActorBrain{}
+	w := &World{aiActors: &aiActorRoster{brain: brain}}
+	f := TravelFact{Source: "current-quote", ShopFloor: fishingVillage, ShopX: 67, ShopY: 62}
+	loadTravelNotes(t, brain, true)
+	if len(w.travelReferenceFor(&f).Sections) != 0 {
+		t.Fatal("legacy guide matched")
+	}
+	loadTravelNotes(t, brain, false)
+	if len(w.travelReferenceFor(&f).Sections) != 2 {
+		t.Fatal("missing fishing village guide")
+	}
+	f.ShopY++
+	if got := w.travelReferenceFor(&f).Sections; len(got) != 1 || got[0].Text != travelBudgetNote {
+		t.Fatal("wrong shop matched")
+	}
+	f.Source = "8801-reference"
+	if w.travelReferenceFor(&f) != nil || w.travelReferenceFor(nil) != nil {
+		t.Fatal("offline reference supplied a quote")
+	}
 }
