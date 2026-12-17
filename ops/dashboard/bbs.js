@@ -62,10 +62,14 @@ function renderForum() {
   }));
   const board = data.boards.find((b) => b.id === forumState.board) || data.boards[0];
   el("forum-board-note").textContent = board.note;
-  const t = data.totals;
-  el("forum-totals").textContent = data.available
-    ? "共 " + number(t.posts) + " 帖，居民采信 " + number(t.adopted) + " 次：相符 " + number(t.good) + "，偏低 " + number(t.poor) + "，失败 " + number(t.fail)
-    : "还没有游戏数据库，论坛为空";
+  const t = data.totals, supply = data.supplyRecords;
+  let overview = "共 " + number(t.posts) + " 帖";
+  if (supply && board.id === "experience") {
+    overview += " · 补给记录含首发和过期帖，已消耗 " + number(supply.consumed) + " 条，使用后数量未减少 " + number(supply.unchanged) + " 条";
+  } else if (supply && board.id === "train") {
+    overview += " · 练级采信 " + number(t.adopted) + " 次，相符 " + number(t.good) + "，偏低 " + number(t.poor) + "，失败 " + number(t.fail);
+  }
+  el("forum-totals").textContent = data.available ? overview : "还没有游戏数据库，论坛为空";
   list.replaceChildren(...(board.posts.length ? board.posts.map(forumPost)
     : [empty(board.id === "train" ? "还没有居民发练级情报" : "这个板块居民还没有发帖")]));
   el("forum-updated").textContent = "数据时间 " + stamp(data.updated) + " · 只读，真人不能发帖；帖子是居民按规则自动发的，居民照着去试之前仍会做安全检查";
