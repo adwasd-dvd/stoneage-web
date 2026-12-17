@@ -1,0 +1,69 @@
+package world
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+)
+
+func TestResidentSupplyReloadIdentity(t *testing.T) {
+	w, db, _ := setup(t)
+	var at time.Time
+	w.Do(func() { _, now := bbsResidents(t, w, 1, false); at = *now })
+	put := func(slot int, p ResidentBBSPost) {
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.PutKV(t.Context(), residentBBSKey(1, p.Board, slot), string(raw)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	guide := func(id int) ResidentBBSPost {
+		return ResidentBBSPost{ID: id, Seq: id, Line: 1, Board: residentExperienceBoard, Created: at.Unix(), Succeeded: 2, Experience: &residentSupplyExperiencePost{Key: residentSupplyExperienceKey{Step: id}, Reliable: true}}
+	}
+	put(1, guide(1))
+	put(10, guide(1))
+	put(2, guide(2))
+	withdrawn := guide(2)
+	withdrawn.Failed = 2
+	put(11, withdrawn)
+	put(12, guide(2))
+	mixed := guide(3)
+	mixed.Event = &ResidentBBSEvent{}
+	put(3, mixed)
+	wrong := guide(4)
+	wrong.Board = "help"
+	put(4, wrong)
+	put(5, guide(5))
+	put(5, ResidentBBSPost{ID: 5, Seq: 5, Line: 1, Board: "chat", Created: at.Unix()})
+	put(6, guide(6))
+	conflict := guide(6)
+	conflict.Experience.MinCost = 1
+	put(13, conflict)
+	put(14, guide(7)) // orphan copy without the live slot
+	mixed = guide(8)
+	mixed.Training = &ResidentBBSTraining{}
+	put(8, mixed)
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		b := w.aiActors.bbs
+		if len(b.posts) != 2 || b.nextID != 9 || b.nextSeq[residentExperienceBoard] != 9 {
+			t.Errorf("posts=%d next=%d seq=%d", len(b.posts), b.nextID, b.nextSeq[residentExperienceBoard])
+		}
+		if p := w.residentBBSPost(5); p == nil || p.Board != "chat" {
+			t.Error("unrelated board lost")
+		}
+		if p := w.residentSupplyExperiencePost(guide(1).Experience.Key, at); p == nil || p.Experience.Reliable || p.Experience.goodFloor != 2 {
+			t.Error("duplicate did not reload as one unverified guide")
+		}
+		for id := 2; id <= 8; id++ {
+			if w.residentSupplyExperiencePost(guide(id).Experience.Key, at) != nil {
+				t.Errorf("unsafe guide %d still available to planner", id)
+			}
+		}
+	})
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -192,19 +193,45 @@ func (w *World) EnableResidentBBS() error {
 		return err
 	}
 	bbs := &residentBBS{nextID: 1, nextSeq: make(map[string]int)}
-	for _, value := range raw {
+	// A post ID belongs to the whole line. A stale copy must neither
+	// restore a withdrawn guide nor turn one observation into two.
+	guides := make(map[int]*ResidentBBSPost)
+	canonical := make(map[int]bool)
+	for key, value := range raw {
 		var post ResidentBBSPost
 		if json.Unmarshal([]byte(value), &post) != nil || post.ID <= 0 || post.Line != roster.line {
 			continue
 		}
-		if post.Experience != nil {
-			// Independent witnesses are intentionally kept in memory.
-			post.Experience.goodFloor, post.Experience.failedFloor = post.Succeeded, post.Failed
-			post.Experience.Reliable = false
-		}
-		bbs.posts = append(bbs.posts, &post)
+		// Reserve the original counters even for quarantined posts.
 		bbs.nextID = max(bbs.nextID, post.ID+1)
 		bbs.nextSeq[post.Board] = max(bbs.nextSeq[post.Board], post.Seq+1)
+		if post.Board != residentExperienceBoard {
+			if post.Experience == nil {
+				bbs.posts = append(bbs.posts, &post)
+				guides[post.ID] = nil // never bind a guide to another board's ID
+			}
+			continue
+		}
+		if post.Experience == nil || post.Training != nil || post.Event != nil || post.Seq < 0 {
+			continue
+		}
+		if old, seen := guides[post.ID]; seen && !reflect.DeepEqual(old, &post) {
+			guides[post.ID] = nil // conflict stays excluded in any iteration order
+			continue
+		}
+		guides[post.ID] = &post
+		if key == residentBBSKey(post.Line, post.Board, post.Seq) {
+			canonical[post.ID] = true
+		}
+	}
+	for id, post := range guides {
+		// Only the live ring slot can be updated safely on the next receipt.
+		if post == nil || !canonical[id] {
+			continue
+		}
+		post.Experience.goodFloor, post.Experience.failedFloor = post.Succeeded, post.Failed
+		post.Experience.Reliable = false
+		bbs.posts = append(bbs.posts, post)
 	}
 	slices.SortFunc(bbs.posts, func(a, b *ResidentBBSPost) int { return cmp.Compare(a.ID, b.ID) })
 	bbs.markUnsettled()
