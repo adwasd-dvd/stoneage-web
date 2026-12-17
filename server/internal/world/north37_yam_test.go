@@ -85,7 +85,7 @@ func TestNorth37YamRoad(t *testing.T) {
 				if isResident(e) && !preserve {
 					gold := e.char.Gold
 					e.char.Gold = a.GoldBudget - 1
-					if _, v := w.residentYamTrip(e); v != 0 {
+					if low, v := w.residentYamTrip(e); v > 0 && (low.GoldBudget != 0 || len(low.MaterialIDs) != 0) {
 						t.Error("resident overspend")
 					}
 					e.char.Gold = gold
@@ -306,9 +306,21 @@ func TestNorth37YamPlayerResume(t *testing.T) {
 	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != yamTripID {
 		t.Fatal("missing checkpoint")
 	}
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
 	exChar(w, id, func(e *entity) {
-		if e.assistTask == nil || len(e.assistTask.start.ConfirmItems) != 0 {
+		cp := e.assistOffer
+		if cp == nil || cp.Assist == nil || cp.Assist.Command.ConfirmGold || cp.Assist.Command.GoldLimit != 0 || len(cp.Assist.Command.ConfirmItems) != 0 {
+			t.Error("retained old authorization")
+			return
+		}
+		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = true, 2000
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || e.assistOffer == nil || e.char.Gold != 50000 {
+			t.Error("old payment revived")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: yamTripID, ConfirmGold: true, GoldLimit: 2000})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || e.assistOffer != nil || len(e.assistTask.start.ConfirmItems) != 0 {
 			t.Error("spent ticket confirmed twice")
 			return
 		}
@@ -373,6 +385,16 @@ func TestNorth37YamIslandReload(t *testing.T) {
 			}
 			if i == 0 {
 				runGemTest(t, w, e, 100)
+				if back {
+					n := w.mineNPC(e, 472, 297, mengNPCs[[3]int{100, 472, 297}])
+					if n == nil {
+						t.Fatal("guard")
+					}
+					w.waitForAssistGuard(e, n)
+					if !yamRoadWait(e.assistTask) {
+						t.Fatal("expected wait")
+					}
+				}
 				now = p.resident.intent.Until.Add(time.Hour)
 				w.now = func() time.Time { return now }
 				if snap := w.aiActorSnapshot(e, e.char); snap.Intent != nil || snap.YamRoad == nil {

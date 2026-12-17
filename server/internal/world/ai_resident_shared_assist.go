@@ -523,7 +523,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		return
 	}
 	before := run.task.result()
-	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && before.State == assistTaskRunning {
+	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && (before.State == assistTaskRunning || run.id == yamTripID && yamRoadWait(run.task)) {
 		switch run.id {
 		case antelopeID:
 			run.admissionPause = antelopeFirstApproach(e)

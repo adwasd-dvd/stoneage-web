@@ -4582,3 +4582,23 @@ test("Yam approach confirms personal fare and exact replacement cost, and only t
     assert.ok(!assist.battleOptions({ ...event, ...change }).train);
   }
 });
+
+test("Yam checkpoint asks again for the remaining fare without replaying the flight", t => {
+  const { assist } = harness();
+  const row = { id: "quest:yam-trip", title: "去卡坦送斧", category: "任务", native: true, goldBudget: 2000 };
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  assist.catalog = [row];
+  assist.checkpointOffer = { id: row.id, title: row.title, step: 1 };
+  let allow = false;
+  const prompts = withConfirm(t, () => allow);
+  assist.resumeCheckpoint(0);
+  assert.equal(sent.length, 0);
+  assert.equal(assist.checkpointOffer.id, row.id);
+  allow = true;
+  assist.resumeCheckpoint(0);
+  assert.equal(prompts.length, 2);
+  assert.equal(sent[0].action, "start");
+  assert.equal(sent[0].goldLimit, 2000);
+  assert.equal(sent[0].confirmItems?.length ?? 0, 0);
+});

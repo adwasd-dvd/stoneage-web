@@ -24,7 +24,7 @@ func residentRoadStop(e *entity, id string, saved *assistRoutePoint) *assistRout
 	r := e.aiActor.resident
 	at := assistRoutePoint{e.floor, e.x, e.y}
 	if run := r.sharedAssist; run != nil {
-		if run.id == id && run.entity == e && e.assistTask == run.task && run.task.result().State == assistTaskRunning {
+		if run.id == id && run.entity == e && e.assistTask == run.task && (run.task.result().State == assistTaskRunning || id == yamTripID && yamRoadWait(run.task)) {
 			return &at
 		}
 		return nil

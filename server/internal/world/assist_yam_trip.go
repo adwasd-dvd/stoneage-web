@@ -212,3 +212,9 @@ func (w *World) residentYamTrip(e *entity) (proto.AssistScript, float64) {
 	}
 	return a, 5.5
 }
+
+// Only the location survives a temporary guard or recovery wait. The
+// resident must check the guard, health and budget again after loading.
+func yamRoadWait(t *playerAssistTask) bool {
+	return t.result().State == assistTaskPaused && (t.reason == assistReasonGuardBusy || t.resume.encounterHP > 0 || t.recoveryHold != "")
+}

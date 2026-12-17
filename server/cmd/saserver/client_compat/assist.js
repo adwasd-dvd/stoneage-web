@@ -2506,6 +2506,14 @@ export class FieldAssist {
   resumeCheckpoint(now) {
     const offer = this.checkpointOffer;
     if (!offer || this.run || this.serverTask) return null;
+    if (!offer.route && offer.id === "quest:yam-trip") {
+      const entry = this.catalog?.find(item => item.id === offer.id);
+      if (!entry) {
+        this.host.requestCatalog?.();
+        throw new Error("正在读取当前票款，请稍后再点「继续」");
+      }
+      return this.startNative(entry);
+    }
     if (!offer.route) {
       this.host.takeMovement();
       this.checkpointOffer = null;
