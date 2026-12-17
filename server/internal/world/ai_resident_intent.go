@@ -422,7 +422,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	if a, v := w.residentCompass(e); v > bestQuest.value {
+	// At the Ford approach both fresh trips score 4.5. The tower can
+	// lead through Five Brothers to the hunt, whereas the hunt skips both.
+	if a, v := w.residentCompass(e); v > bestQuest.value || (v == bestQuest.value &&
+		a.ID == compassWalk && bestQuestID == antelopeID &&
+		!e.eventNow(28) && !e.eventDone(28) && w.brothersFollowUp(e) > 0) {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}

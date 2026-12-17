@@ -2,7 +2,9 @@ package world
 
 import (
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
+	"os"
 	"sa/server/internal/proto"
 	"testing"
 	"time"
@@ -11,21 +13,39 @@ import (
 func TestRexFromGaruna(t *testing.T)          { replayGarunaRex(t, garunaBon) }
 func TestGarunaAfterAntelope(t *testing.T)    { replayGarunaRex(t, antelopeID) }
 func TestAntelopeBrothersToMine(t *testing.T) { replayGarunaRex(t, "five-brothers") }
+func TestGiiruFive(t *testing.T)              { replayGarunaRex(t, compassWalk) }
 func replayGarunaRex(t *testing.T, firstQuest string) {
-	fromKui, brothers := firstQuest != garunaBon, firstQuest == "five-brothers"
+	full := firstQuest == compassWalk
+	fromKui, brothers := firstQuest != garunaBon, full || firstQuest == "five-brothers"
 	floor, x, y := 5000, 45, 53
-	if brothers {
+	if full {
+		x, y = 47, 32
+	} else if brothers {
 		floor, x, y = 31706, 20, 5
 	}
 	for _, ai := range []bool{false, true} {
 		t.Run(fmt.Sprint(ai), func(t *testing.T) {
 			w, db, g := setup(t)
-			if fromKui {
+			if full && os.Getenv("STONEAGE_SHARED_TEST_LIBRARY") == "" {
+				t.Skip("requires original script library")
+			}
+			if fromKui && !(ai && full) {
 				gemLibrary(t, w)
 			}
 			c := newChar(t, db, "ore-mine", floor, x, y)
 			id := int(c.ID)
 			var prize fiveBrothersReward
+			var towerPrize int
+			var actorID int64
+			verify := func(world *World, e *entity) {
+				if e.char.ID != actorID || countItem(e, towerPrize) != 1 {
+					t.Errorf("relogin prize %d", towerPrize)
+				}
+				rexEndCheck(t, world, e, 47000)
+				checkOreResult(t, world, e, garunaBon)
+				antelopeEndGold(t, world, e, 47000)
+				checkBrothersPrize(t, world, e, prize)
+			}
 			cl := &fakeClient{}
 			if !ai {
 				w.Enter(c, cl)
@@ -38,6 +58,13 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 						return
 					}
 					w.EnableAIResidentExpeditions()
+					if full {
+						if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")); err != nil || w.aiActors.activityScripts["five-brothers"] == nil {
+							t.Errorf("five brothers missing: %v", err)
+							return
+						}
+						w.Rules.EncounterRate = 1
+					}
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
 				}
 				if fromKui {
@@ -48,7 +75,15 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 					}
 					if brothers {
 						w.addItem(e.inv, w.newItem(g.Items[13067]))
-						prize = claimBeforeAntelope(t, w, e)
+						if full {
+							actorID = e.char.ID
+							w.addItem(e.inv, w.newItem(g.Items[13067]))
+							wallClock := w.now
+							defer func() { w.now = wallClock }()
+							towerPrize, prize = giiruThroughBrothers(t, w, e)
+						} else {
+							prize = claimBeforeAntelope(t, w, e)
+						}
 						if t.Failed() {
 							return
 						}
@@ -155,6 +190,24 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 					antelopeEndGold(t, w, e, 47000)
 					if brothers {
 						checkBrothersPrize(t, w, e, prize)
+						if full {
+							// Read the saved profile before the next live tick can send it home.
+							w.saveAIActor(e)
+							if !w.Flush(8 * time.Second) {
+								t.Error("flush")
+								return
+							}
+							next := New(g, db, slog.Default(), 1)
+							defer close(next.saves)
+							defer next.Flush(8 * time.Second)
+							if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+								t.Error(err)
+								return
+							}
+							a := next.aiActors.profiles[aiCompanionProfiles]
+							verify(next, next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y))
+
+						}
 					}
 				}
 			})
@@ -189,6 +242,18 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 						}
 					}
 				})
+			}
+			if full && !ai && !t.Failed() && w.Panics() == 0 {
+				<-w.Leave(id, cl)
+				if !w.Flush(8 * time.Second) {
+					t.Fatal("flush")
+				}
+				saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.Enter(saved, &fakeClient{})
+				exChar(w, id, func(e *entity) { verify(w, e) })
 			}
 			if w.Panics() != 0 {
 				t.Fatal("panic")
