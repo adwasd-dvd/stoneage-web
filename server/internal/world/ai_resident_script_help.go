@@ -159,6 +159,9 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 		switch q.choice {
 		case "keep":
 			counts.Keep++
+			if k := q.plan.QuestKnowledge; k != nil && run.questGuideID() == heroWaterStonePlan {
+				detail += "。" + k.summary()
+			}
 		case "check":
 			counts.Check++
 			detail = "核对目标格、过图入口和路线条件后再试"

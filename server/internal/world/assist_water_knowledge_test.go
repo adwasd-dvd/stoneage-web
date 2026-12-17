@@ -6,14 +6,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestScriptHelpNativeWater(t *testing.T) {
-	t.Run("review", func(t *testing.T) { waterStoneHelp(t, true) })
-	t.Run("retries", func(t *testing.T) { waterStoneHelp(t, false) })
+	t.Run("review", func(t *testing.T) { waterStoneHelp(t, "review") })
+	t.Run("keep", func(t *testing.T) { waterStoneHelp(t, "keep") })
+	t.Run("retries", func(t *testing.T) { waterStoneHelp(t, "check") })
 }
 
-func waterStoneHelp(t *testing.T, review bool) {
+func waterStoneHelp(t *testing.T, choice string) {
+	review := choice == "review"
 	w, _, game := setup(t)
 	var m scriptHelpModel
 	var e *entity
@@ -88,11 +92,16 @@ func waterStoneHelp(t *testing.T, review bool) {
 	if facts.QuestKnowledge == nil || !strings.Contains(facts.QuestKnowledge.Next, "只携带一份采石鉴定书") || !slices.Equal(facts.Options, []string{"keep", "check"}) {
 		t.Fatalf("%+v %+v", facts, facts.QuestKnowledge)
 	}
-	m.reply <- `{"goal":"check"}`
+	m.reply <- `{"goal":"` + choice + `"}`
 	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 	w.Do(func() {
 		w.stepResidentScript(e)
 		stats := w.aiActors.scriptHelp.Resident
+		if !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {
+			return h.Kind == "脚本求助回执" && strings.Contains(h.Text, "只携带一份采石鉴定书")
+		}) {
+			t.Error("missing certificate warning")
+		}
 		if stats.Handback != 1 || stats.Executed != 0 || run.pc != 0 || w.countItem(e, 2474) != 2 || e.eventDone(55) {
 			t.Errorf("unsafe handback %+v", stats)
 		}
@@ -102,7 +111,8 @@ func waterStoneHelp(t *testing.T, review bool) {
 func TestScriptHelpWaterPlayer(t *testing.T) {
 	w, db, game := setup(t)
 	c := newChar(t, db, "water-help", 5537, 4, 6)
-	w.Enter(c, &fakeClient{})
+	client := &fakeClient{}
+	w.Enter(c, client)
 	w.Do(func() {
 		e := w.players[int(c.ID)]
 		e.char.Level = 80
@@ -129,6 +139,16 @@ func TestScriptHelpWaterPlayer(t *testing.T) {
 			if k := guide(); k == nil || !strings.Contains(k.Next, "只携带一张采伐许可证") {
 				t.Errorf("extra permit at %d: %+v", slot, k)
 			}
+			task.state, task.reason = "paused", assistReasonAction
+			e.assistTask = task
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Minute)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, "keep", false)
+			status, ok := find[*proto.AssistHelpStatus](client.take())
+			if !ok || status.State != "kept" || status.PreviewID != "" || !strings.Contains(status.Detail, "只携带一张采伐许可证") || e.inv[slot] != spare {
+				t.Errorf("paused warning %+v", status)
+			}
+			e.assistTask = nil
 			e.inv[slot] = nil
 		}
 		other := *dio
