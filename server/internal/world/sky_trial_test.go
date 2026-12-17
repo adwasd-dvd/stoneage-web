@@ -203,3 +203,63 @@ func TestSkyTrialRingChain(t *testing.T) {
 		t.Fatal("confirmed exit blocked")
 	}
 }
+
+func TestSkyTrialKnowledge(t *testing.T) {
+	w, db, g := setup(t)
+	loadSealLibrary(t, w, false)
+	c := newChar(t, db, "skyhint", 30691, 87, 68)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[id]
+		original := e.floor
+		defer func() { e.floor = original }()
+		check := func(floor int, script, phase, text string) {
+			e.floor = floor
+			got, k := w.skyGuide(e)
+			if k == nil || k.Phase != phase || got != script || !strings.Contains(k.Next, text) {
+				t.Errorf("floor %d want %s %s %s, got %s %+v", floor, script, phase, text, got, k)
+				return
+			}
+			for _, h := range w.assistHandoffs(e) {
+				if h.Group == "sky" {
+					if h.Script != script || h.Hint != k.Next {
+						t.Errorf("catalog %+v", h)
+					}
+					return
+				}
+			}
+			t.Error("no sky handoff")
+		}
+		check(30691, "", "prepare", "前置")
+		prepareSealGuide(e)
+		check(30691, "", "island", "接委托")
+		e.setEventNow(72)
+		check(30691, "", "feather", "领羽毛")
+		e.setEventDone(71)
+		e.clearEventNow(71)
+		for i, s := range skyStages {
+			check(30691+i, s.route, "route", s.guard.name)
+			check(30696+i, "", "ring", s.element+"魔戒")
+			if k := w.questKnowledgeFor(e, importedQuestGuide(s.onward)); k == nil || k.Phase != "ring" {
+				t.Errorf("missing help for %s", s.onward)
+			}
+			saved := e.inv
+			e.inv = cloneInventory(saved)
+			for j := 0; j < len(e.inv) && w.freeBagSlots(e) > 0; j++ {
+				w.addItem(e.inv, w.newItem(g.Items[2187]))
+			}
+			check(30696+i, "", "space", "整理")
+			e.inv = saved
+			w.addItem(e.inv, w.newItem(g.Items[19641+i]))
+			check(30696+i, s.onward, "route", s.next+"之界")
+		}
+		check(30695, "", "dark", "31,15")
+		e.setEventDone(72)
+		e.clearEventNow(72)
+		check(30691, "", "done", "已完成")
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

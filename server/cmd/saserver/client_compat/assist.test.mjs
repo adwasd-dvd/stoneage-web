@@ -4723,3 +4723,12 @@ test("seal advice replaces the eight static segments and suggests only a listed 
   assert.equal(talk.hint,"单人核对地震");
   assert.equal(talk.suggested,"");
 });
+
+test("sky advice waits for the ring and only locates listed exits", () => {
+  const pick = (script, hint) => taskChoices([{id:"sky-after-1", native:true}],
+    [{group:"sky",script,hint}]).find(g => g.title === "精灵王后传 · 天空岛");
+  assert.equal(pick("", "先领地魔戒").suggested, "");
+  assert.equal(pick("", "先领地魔戒").hint, "先领地魔戒");
+  assert.equal(pick("sky-after-1", "去水之界").suggested, "sky-after-1");
+  assert.match(pick("sky-after-2", "去火之界").hint, /缺少建议路线/);
+});
