@@ -883,6 +883,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			task.travelTicketTo = 3000
 		}
 		quote := w.playerAssistQuestGoldQuote(e, plan)
+		if plan.ID == marjuPlan && e.floor == 1300 && command.GoldLimit == sotReturnPrice && w.marjuShellFare(e) {
+			quote = sotReturnPrice
+		}
 		if command.ConfirmGold {
 			task.goldRemaining = max(0, min(command.GoldLimit, quote, e.char.Gold))
 		}
@@ -1417,6 +1420,10 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			task.confirmTravelTicket = false
 		}
 		w.useAssistHelpFeather(e, task, slot, item, route.To)
+		if task.plan.ID == marjuPlan && route.Floor == 1300 && route.To == 1000 && task.goldRemaining == sotReturnPrice {
+			task.goldRemaining = 0
+			w.buyMarjuShellFare(e)
+		}
 		if e.floor != route.To {
 			w.pausePlayerAssistTask(e, "原生羽毛未能到达预定地点")
 		}

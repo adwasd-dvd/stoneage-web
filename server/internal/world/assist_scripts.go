@@ -149,6 +149,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				}
 			}
 			entry.GoldBudget = w.playerAssistQuestGoldQuote(e, plan)
+			if plan.ID == marjuPlan && e.floor == 1300 && w.marjuShellFare(e) {
+				entry.GoldBudget = sotReturnPrice
+			}
 			if plan.ID == heroWaterStonePlan {
 				entry.Purpose = "按原生任务进度执行。采矿时优先留出背包空间收集任务矿石。"
 			}

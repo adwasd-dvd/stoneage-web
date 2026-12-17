@@ -158,7 +158,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
-	if (plan.ID == foobaPlan || plan.ID == "five-brothers") && step.Target.Action == "feather" {
+	if (plan.ID == foobaPlan || plan.ID == "five-brothers" || plan.ID == shellFlowerPlan) && step.Target.Action == "feather" {
 		// The flight starts in place. (0,0) is not a walking destination.
 		distance = 0
 	}

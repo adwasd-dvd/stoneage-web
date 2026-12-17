@@ -1964,13 +1964,15 @@ export class FieldAssist {
       "s2-76629b01e337", "s2-d7e9a1734fec", "s2-4904dee9c8af",
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
-    const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign;
+    const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign && chosen.id !== "quest:marju-mail";
     const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:golden-antelope"
       ? `按缺口购买福村或达那单人羽毛，每根 2000，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : chosen.id === "quest:jot-a" || chosen.id === "quest:jot-b"
       ? `加加村每根单人羽毛 2000 石币，含最后备用。确认最多花 ${chosen.goldBudget} 石币补货？`
       : chosen.id === "quest:meng-cave"
       ? `按缺口补买羽毛（渔村和卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      : chosen.id === "quest:marju-mail"
+      ? `送信飞到萨村时，花 ${chosen.goldBudget} 石币买一张单人羽毛，留给后续贝壳换花？取消只跳过购买，仍会送信。`
       : chosen.id === "quest:marju-approach"
       ? `到霍特尔商店买一张单人羽毛，确认支付 ${chosen.goldBudget} 石币？到马祖身边后再选送信任务。`
       : chosen.id === "quest:mine-certificate"
