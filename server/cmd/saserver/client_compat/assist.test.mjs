@@ -4539,3 +4539,22 @@ test("Marju mail can decline the optional Samugir ticket and still deliver", t =
   assert.equal(prompts.length, 2);
   assert.match(prompts[0], /萨村.*2000.*贝壳换花.*仍会送信/);
 });
+
+test("Samugir Meng departure confirms both flights per village and the replacement budget", t => {
+  const row = { id: "quest:meng-cave", title: "梦德洞窟", category: "任务", native: true,
+    materials: ["霍特尔单人羽毛", "卡坦单人羽毛", "卡坦单人羽毛", "卡坦保护石", "霍特尔单人羽毛", "霍特尔保护石", "萨姆吉尔单人羽毛"],
+    materialIDs: [13072, 13070, 13070, 2420, 13072, 2419, 13061], goldBudget: 6000 };
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allow = false;
+  const prompts = withConfirm(t, text => !text.includes("6000") || allow);
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /霍特尔单人羽毛.*霍特尔单人羽毛.*萨姆吉尔单人羽毛/);
+  assert.match(prompts[1], /萨村.*2000.*6000/);
+  allow = true;
+  assist.startNative(row);
+  assert.deepEqual(sent[0].confirmItems, row.materialIDs);
+  assert.equal(sent[0].goldLimit, 6000);
+});

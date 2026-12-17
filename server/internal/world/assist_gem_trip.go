@@ -105,6 +105,17 @@ func (w *World) gemRoad(id string) []gemLeg {
 			f = p.to
 		}
 	}
+	if id == "meng-samugir" {
+		// North 37 lines 2144–2292. Both roads meet at the cave warp.
+		add(id, "萨村到柯尔克村入口", 1000, []classicWalkPoint{
+			{81, 97, 0}, {70, 88, 0}, {59, 96, 0}, {54, 110, 0}, {49, 118, 100},
+			{635, 493, 0}, {622, 493, 0}, {598, 489, 0}, {570, 488, 0}, {549, 480, 0}, {529, 466, 0}, {502, 458, 0}, {474, 451, 0}, {449, 448, 0}, {434, 461, 0}, {409, 455, 0}, {389, 467, 0}, {368, 469, 0}, {350, 459, 0}, {343, 447, 0}, {335, 435, 0}, {319, 429, 0}, {318, 428, 10101}})
+		marina := w.gemRoad("meng-marina")
+		if len(legs) != 2 || len(marina) < 3 || marina[2].route.Floor != 10101 {
+			return nil
+		}
+		return append(legs, marina[2:]...)
+	}
 	if id == dragonSpear || id == gemBridge || id == mengYouth || id == mengThief || id == mengKirk {
 		d := w.importedAssistRoutes[id]
 		floor := 100

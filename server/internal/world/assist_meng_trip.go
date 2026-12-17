@@ -40,18 +40,23 @@ func mengReserved(e *entity, id int) bool {
 	switch id {
 	case 2419, 2420:
 		return true
-	case 13070, 13072, 13052, 13062, 1052, 2421:
+	case 13061, 13070, 13072, 13052, 13062, 1052, 2421:
 		return e != nil && (e.eventNow(9) || e.assistTask != nil && e.assistTask.meng != nil)
 	}
 	return false
 }
 func (w *World) mengHash(e *entity) string {
-	return fmt.Sprintf("meng:%t%t%t%t%t%t%t%t/%d/%d/%d/%d/%d/%d", e.eventNow(9), e.eventNow(10), e.eventNow(11), e.eventNow(12), e.eventDone(9), e.eventDone(10), e.eventDone(11), e.eventDone(12), w.countItem(e, 2419), w.countItem(e, 2420), w.countItem(e, 13070), w.countItem(e, 13052), w.countItem(e, 13062), w.countItem(e, 13072))
+	key := fmt.Sprintf("meng:%t%t%t%t%t%t%t%t/%d/%d/%d/%d/%d/%d", e.eventNow(9), e.eventNow(10), e.eventNow(11), e.eventNow(12), e.eventDone(9), e.eventDone(10), e.eventDone(11), e.eventDone(12), w.countItem(e, 2419), w.countItem(e, 2420), w.countItem(e, 13070), w.countItem(e, 13052), w.countItem(e, 13062), w.countItem(e, 13072))
+	if n := w.countItem(e, 13061); n > 0 {
+		key += fmt.Sprintf("/sa%d", n)
+	}
+	return key
 }
 func (w *World) mengEntry(e *entity) proto.AssistScript { a, _ := w.mengPlan(e); return a }
 func (w *World) residentMeng(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	if e.floor != 2000 && !e.eventNow(9) || !w.residentIslandQuestReady(e) {
+	sa := e.floor == 1000 && e.eventDone(38) && (w.hasItem(e, 2415) || w.hasItem(e, 2414))
+	if e.floor != 2000 && !sa && !e.eventNow(9) || !w.residentIslandQuestReady(e) {
 		return none, 0
 	}
 	r := e.aiActor.resident
@@ -96,7 +101,7 @@ func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 // Only the ordered three-commission path is automatic. Other valid legacy
 // combinations are left to the individual guides.
 func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
-	a := proto.AssistScript{ID: mengID, Native: true, Title: "梦德洞窟", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从渔村接三村委托，挑战愿藏和悟，向族长取两块保护石，按卡坦、霍特尔、柯尔克顺序回村领奖。", Steps: []string{"三村委托", "盗贼基地七层", "返还保护石并领奖"}}
+	a := proto.AssistScript{ID: mengID, Native: true, Title: "梦德洞窟", Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从渔村或萨村接三村委托，步行过桥需挑战愿藏，七层挑战悟，向族长取两块保护石，按卡坦、霍特尔、柯尔克顺序回村领奖。", Steps: []string{"三村委托", "盗贼基地七层", "返还保护石并领奖"}}
 	fail := func(s string) (proto.AssistScript, *mengRun) { a.Reason = s; return a, nil }
 	if e.party != nil || e.char.Level < 30 || !e.eventDone(4) {
 		return fail("请单人完成成人仪式并达到30级")
@@ -148,13 +153,21 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			f = to
 		}
 	}
+	// The original run buys a local replacement after spending its
+	// outbound single ticket. Only unspent inventory covers the return.
+	sa := !w.hasItem(e, 13062) && (f == 1000 || f != 2000 && w.hasItem(e, 13061))
+	spent := map[int]int{}
 	slots := 0
 	buy := func(id, shop, x, y, price int) {
-		if w.hasItem(e, id) {
+		if w.countItem(e, id) > spent[id] {
 			return
 		}
 		if f != shop {
 			a.Reason = "请先到对应村庄备齐返程羽毛"
+			return
+		}
+		if sa && w.sotReplacement(e, sotShop(9, shop)).shop == nil {
+			a.Reason = "请核对单人羽毛柜台与售价"
 			return
 		}
 		slots++
@@ -176,36 +189,71 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.Materials = append(a.Materials, name)
 		a.MaterialIDs = append(a.MaterialIDs, id)
 		action("feather", name, id, 0, 0, to)
+		spent[id]++
 	}
 	if phase <= 5 || f == 1300 {
-		buy(13062, 2000, 67, 62, 2000)
+		if sa {
+			buy(13061, 1000, 94, 101, 2000)
+		} else {
+			buy(13062, 2000, 67, 62, 2000)
+		}
 	}
 	hotter, name := 13052, "霍特尔全队羽毛（单人使用）"
-	if w.hasItem(e, 13072) {
+	if sa || w.hasItem(e, 13072) {
 		hotter, name = 13072, "霍特尔单人羽毛"
 	} else if phase < 5 || phase == 5 && f != 1300 {
 		buy(13052, 2000, 67, 62, 7500)
 	}
-	if phase == 0 && f != 2000 && f != 100 && f != 1200 && (f < 10101 || f > 10103) {
-		return fail("请从渔村出发")
+	if sa && phase >= 2 && phase <= 5 && f != 1300 && !w.hasItem(e, 13072) {
+		return fail("请先备好霍特尔单人羽毛")
+	}
+	if phase == 0 && f != 1000 && f != 2000 && f != 100 && f != 1200 && (f < 10101 || f > 10103) {
+		return fail("请从渔村或萨村出发")
+	}
+	kirk := func() {
+		if f == 1000 || f == 100 && (sa || e.x > 318) {
+			walk("meng-samugir")
+		} else {
+			walk("meng-marina")
+		}
 	}
 	if phase == 0 {
-		walk("meng-marina")
+		kirk()
 		walk(mengKirk)
 		action("request", "柯尔克村姑", 9, 97, 75, 0)
 	}
 	if phase <= 1 {
-		if f != 1300 {
+		if sa && f == 1200 && w.hasItem(e, 13072) {
+			fly(13072, 1300, "霍特尔单人羽毛")
+		}
+		if f != 1300 && f != 1302 {
 			if f != 100 || e.y >= 297 {
 				walk("meng-bridge")
 				action("battle", "愿藏桥", 0, 472, 297, 0)
 			}
 			walk("meng-hotter")
 		}
+		if sa {
+			if f == 1302 || w.countItem(e, 13072) <= spent[13072] {
+				if !w.sotCHotelDoors() {
+					return fail("请核对霍特尔商店出入口")
+				}
+				if f != 1302 {
+					action("walk", "进入霍特尔商店", 0, 33, 42, 1302)
+				}
+				buy(13072, 1302, 14, 15, 2000)
+				action("walk", "返回霍特尔村", 0, 15, 21, 1300)
+			}
+			walk("meng-hotter-local")
+		}
 		action("request", "霍特尔村姑", 10, 65, 65, 0)
 	}
 	if phase <= 2 {
-		walk("meng-katan")
+		if sa && f == 1300 && w.hasItem(e, 13070) {
+			fly(13070, 1400, "卡坦单人羽毛")
+		} else {
+			walk("meng-katan")
+		}
 		buy(13070, 1400, 75, 102, 2000)
 		walk(mengYouth)
 		action("request", "卡坦年轻人", 11, 71, 76, 0)
@@ -245,9 +293,13 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.MaterialIDs = append(a.MaterialIDs, 2419)
 	}
 	if f == 1300 {
-		fly(13062, 2000, "渔村单人羽毛")
+		if sa {
+			fly(13061, 1000, "萨姆吉尔单人羽毛")
+		} else {
+			fly(13062, 2000, "渔村单人羽毛")
+		}
 	}
-	walk("meng-marina")
+	kirk()
 	walk(mengKirk)
 	action("exchange", "柯尔克谢礼", 9, 97, 75, 0)
 	if a.Reason != "" {
@@ -325,6 +377,9 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 			return
 		}
 		o := w.activityShopOffer(activities.Route{Floor: e.floor, At: r.At, NPC: fmt.Sprintf("genout/ss_%d_%d_%d", e.floor, x, y), Item: id})
+		if id == 13061 || id == 13072 {
+			o = w.sotReplacement(e, sotShop(9, e.floor))
+		}
 		cost := 2000
 		if id == 13052 {
 			cost = 7500

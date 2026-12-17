@@ -176,7 +176,31 @@ func north37Player(t *testing.T, flower bool) {
 	exChar(w, id, func(e *entity) { checkNorth37End(t, w, e, flower, false) })
 	if flower && !t.Failed() {
 		run(shellFlowerPlan, false)
-		exChar(w, id, func(e *entity) { checkNorth37End(t, w, e, true, true) })
+		exChar(w, id, func(e *entity) {
+			checkNorth37End(t, w, e, true, true)
+			if !mengStart(t, w, e) {
+				return
+			}
+			runGemTest(t, w, e, 1302)
+			if w.countItem(e, 13061) != 1 || e.char.Gold != 44000 {
+				t.Error("before shop")
+			}
+		})
+		if t.Failed() {
+			return
+		}
+		reload()
+		waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+		exChar(w, id, func(e *entity) {
+			if e.assistTask == nil || e.assistTask.meng == nil || e.assistTask.goldRemaining != 4000 {
+				t.Error("resume Meng")
+				return
+			}
+			runGemTest(t, w, e, 0)
+		})
+		reload()
+		exChar(w, id, func(e *entity) { checkNorth37MengEnd(t, w, e) })
 	}
 	if w.Panics() != 0 {
 		t.Fatal("panic")
@@ -266,7 +290,7 @@ func north37Resident(t *testing.T, flower bool) {
 	if flower {
 		first = 6
 	}
-	for stage := first; stage <= 7+boolInt(flower); stage++ {
+	for stage := first; stage <= 7+2*boolInt(flower); stage++ {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -330,14 +354,31 @@ func north37Resident(t *testing.T, flower bool) {
 		if !w.hasItem(e, 2474) {
 			t.Fatal("lost earlier certificate")
 		}
+		if stage == 9 {
+			checkNorth37MengEnd(t, w, e)
+			return
+		}
 		if stage == 7+boolInt(flower) {
 			if w.countItem(e, 13041) != 1 || w.countItem(e, 13052) != 1 {
 				t.Fatal("spent group fare")
 			}
 			checkNorth37End(t, w, e, flower, flower)
-			return
-		}
-		if stage < 6 {
+			if flower {
+				a, v := w.residentMeng(e)
+				hp, _ := w.maxHPMP(e)
+				t.Log("sa", e.floor, e.x, e.y, "ready", w.residentIslandQuestReady(e), w.residentIslandQuestAvailable(e), "hp", e.char.HP, hp, "meng", a.Reason, v, "pet", e.pets.Battle, "bid", residentSelectedBid(p.resident.intent).Quest, "item", residentScriptItemCounts(e))
+				for _, b := range w.rankResidentActions(e, w.residentDecisionState(e)) {
+					if b.Goal != "" {
+						t.Log(b.Goal, b.Quest, b.Rate, b.Factors)
+					}
+				}
+			}
+			if !flower || !mengStart(t, w, e) {
+				return
+			}
+			runGemTest(t, w, e, 0)
+			checkNorth37MengEnd(t, w, e)
+		} else if stage < 6 {
 			if stage == 4 {
 				checkMarjuApproach(t, w, e)
 			}
