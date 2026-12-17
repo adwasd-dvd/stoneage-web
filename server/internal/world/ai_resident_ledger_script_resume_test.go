@@ -168,14 +168,14 @@ func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time
 		// Refused starts must leave the same checkpoint available for a real purchase.
 		bank := r.decision.experienceFor(e)
 		remedy := residentScriptRemedy{kind: remedyBuy, count: 1, npc: e, good: shopGood{def: awayDef, price: price}}
-		retry := r.nextSupplyRetry
+		retry, priorTries := r.nextSupplyRetry, bank.supplyTries
 		for _, busy := range []bool{false, true} {
 			if busy {
 				r.sharedAssist = &residentSharedAssist{}
 			} else {
 				r.nextSupplyRetry = now.Add(time.Minute)
 			}
-			if w.prepareResidentScript(e, program, remedy) || bank.supply != nil || bank.supplyTries != 0 {
+			if w.prepareResidentScript(e, program, remedy) || bank.supply != nil || bank.supplyTries != priorTries {
 				t.Fatalf("refused supply counted as a trial (busy=%t)", busy)
 			}
 			r.sharedAssist = nil

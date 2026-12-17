@@ -37,28 +37,32 @@ type residentLedgerScriptFact struct {
 }
 
 type residentLedgerSupplyFact struct {
-	Work        string                   `json:"work"`
-	Item        activities.ContractItem  `json:"item"`
-	Have        int                      `json:"have"`
-	Need        int                      `json:"need"`
-	Option      string                   `json:"option,omitempty"`
-	Method      residentScriptRemedyKind `json:"method,omitempty"`
-	Use         string                   `json:"nativeUse,omitempty"`
-	ItemID      int                      `json:"sourceItemID,omitempty"`
-	Count       int                      `json:"sourceCount,omitempty"`
-	Floor       int                      `json:"sourceFloor,omitempty"`
-	Gold        int                      `json:"gold"`
-	TravelQuote TravelFact               `json:"travelQuote,omitzero"`
-	PriorStep   string                   `json:"priorSamePriceStep,omitempty"`
-	Failure     string                   `json:"failure,omitempty"`
+	Work         string                   `json:"work"`
+	Item         activities.ContractItem  `json:"item"`
+	Have         int                      `json:"have"`
+	Need         int                      `json:"need"`
+	Option       string                   `json:"option,omitempty"`
+	Method       residentScriptRemedyKind `json:"method,omitempty"`
+	Use          string                   `json:"nativeUse,omitempty"`
+	ItemID       int                      `json:"sourceItemID,omitempty"`
+	Count        int                      `json:"sourceCount,omitempty"`
+	Floor        int                      `json:"sourceFloor,omitempty"`
+	Gold         int                      `json:"gold"`
+	TravelQuote  TravelFact               `json:"travelQuote,omitzero"`
+	PersonalStep string                   `json:"personalStep,omitempty"`
+	ForumCaution string                   `json:"forumCaution,omitempty"`
+	PriorStep    string                   `json:"priorSamePriceStep,omitempty"`
+	Failure      string                   `json:"failure,omitempty"`
 }
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
-	at      time.Time
-	fact    residentLedgerSupplyFact
-	remedy  residentScriptRemedy
-	attempt *residentSupplyExperienceAttempt
+	at          time.Time
+	fact        residentLedgerSupplyFact
+	remedy      residentScriptRemedy
+	attempt     *residentSupplyExperienceAttempt
+	memory      residentSupplyMemory
+	warningPost int
 }
 
 func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) residentLedgerSupplyQuote {
@@ -105,21 +109,55 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 	q.remedy = remedy
 	if remedy.kind == remedyBuy {
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
-		if a := q.attempt; a != nil && a.post != 0 {
-			post := w.residentBBSPost(a.post)
-			if post != nil && post.Experience != nil && post.Succeeded > 0 && post.Failed == 0 && post.Experience.MinCost == a.quote && post.Experience.MaxCost == a.quote {
-				q.fact.PriorStep = "论坛线索：同版同一步曾按现价补给并消耗该道具，尚待独立复验。"
-				if post.Experience.Reliable {
-					q.fact.PriorStep = "论坛经验：同版同一步按现价补给并消耗该道具，已有多名居民独立验证。"
-				}
-			} else {
-				// A purchase can still be tested, but it cannot be credited to
-				// a forum suggestion that the planner never received.
-				a.source, a.post = "exploration", 0
-			}
+		if q.attempt != nil {
+			w.addLedgerSupplyEvidence(&q)
 		}
 	}
 	return q
+}
+
+// Match receipts only after the planner has established a legal current
+// purchase. A warning is never credited as an adopted forum recommendation.
+func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
+	a := q.attempt
+	if m, ok := a.bank.recentSupply(a.key, a.at); ok {
+		q.memory = m
+		q.fact.PersonalStep = "本人上次在同版同一步补给后使用了该道具，背包数量未减少。"
+		if m.progressed {
+			q.fact.PersonalStep = "本人上次在同版同一步补给并消耗了该道具。"
+		}
+		if m.paid != a.quote {
+			q.fact.PersonalStep += "上次实付与当前报价不同。"
+		}
+	}
+	post := w.residentSupplyExperiencePost(a.key, a.at)
+	if post == nil {
+		return
+	}
+	if post.Failed > 0 {
+		q.fact.ForumCaution = "同版同一步有使用后背包数量未减少的记录，不能据此认定任务失败。"
+		if post.Failed >= 2 {
+			q.fact.ForumCaution += "此类记录已有多次，暂不采信该攻略。"
+		}
+	}
+	if post.Succeeded > 0 && (post.Experience.MinCost != a.quote || post.Experience.MaxCost != a.quote) {
+		q.fact.ForumCaution += "论坛记录存在异价，以本次报价为准。"
+	}
+	if q.fact.ForumCaution != "" {
+		q.warningPost = post.ID
+	}
+	if a.post != 0 {
+		if post.ID == a.post && post.Succeeded > 0 && q.fact.ForumCaution == "" {
+			q.fact.PriorStep = "论坛线索：同版同一步曾按现价补给并消耗该道具，尚待独立复验。"
+			if post.Experience.Reliable {
+				q.fact.PriorStep = "论坛经验：同版同一步按现价补给并消耗该道具，已有多名居民独立验证。"
+			}
+		} else {
+			// A purchase can still be tested, but it cannot be credited to
+			// a forum suggestion that the planner never received.
+			a.source, a.post = "exploration", 0
+		}
+	}
 }
 
 func (w *World) plannerSupplyExperience(e *entity, b *residentWorkBlock, r residentScriptRemedy) *residentSupplyExperienceAttempt {
@@ -140,11 +178,11 @@ func (w *World) plannerSupplyExperience(e *entity, b *residentWorkBlock, r resid
 
 // Bind any advice quoting a guide to its original run, edition and post.
 func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bool {
-	if q.fact.PriorStep == "" {
+	if q.fact.PriorStep == "" && q.fact.PersonalStep == "" && q.fact.ForumCaution == "" {
 		return true
 	}
 	a, b := q.attempt, other.attempt
-	return a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
+	return q.memory == other.memory && q.warningPost == other.warningPost && a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
 
 func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {

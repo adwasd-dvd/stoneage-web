@@ -500,7 +500,7 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 				t.Fatal("quote counted as a trial")
 			}
 			post.Experience.MaxCost++
-			if stale := w.ledgerSupplyQuote(b, block, true); stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
+			if stale := w.ledgerSupplyQuote(b, block, true); !strings.Contains(stale.fact.ForumCaution, "异价") || stale.fact.PriorStep != "" || stale.attempt == nil || stale.attempt.source != "exploration" {
 				t.Fatal("changed price cited")
 			}
 			post.Experience.MaxCost--
@@ -519,6 +519,81 @@ func checkPlannerAdoption(t *testing.T, destination int) {
 		finishExperienceIntegrationFlight(w, b, now)
 		if len(w.experienceScripts) != 0 || len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable || w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
 			t.Fatal("independent planner adoption did not confirm the original guide")
+		}
+	})
+}
+
+func TestResidentSupplyExperiencePersonalReceipt(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		p.RunMinutes = 5
+		runResidentLedgerFlight(t, w, e, now, p, true, false, nil)
+		finishExperienceIntegrationFlight(w, e, now)
+		if len(w.aiActors.bbs.posts) != 1 {
+			t.Error("missing native witness")
+			return
+		}
+		post := w.aiActors.bbs.posts[0]
+		*now = now.Add(20 * time.Minute)
+		w.warpForAny(e, fishingVillage, 91, 90, false)
+		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+		runResidentLedgerFlight(t, w, e, now, p, true, false, func(q residentLedgerSupplyQuote) {
+			a := q.attempt
+			if a == nil || a.source != "personal" || q.fact.PriorStep != "" || !strings.Contains(q.fact.PersonalStep, "并消耗") || q.memory.paid != q.fact.Gold || !q.memory.progressed {
+				t.Errorf("previous receipt not matched: %+v", q.fact)
+				return
+			}
+			l := e.aiActor.resident.workLedger
+			block := l.block(q.fact.Work)
+			quote := func() residentLedgerSupplyQuote { return w.ledgerSupplyQuote(e, block, true) }
+			// A new life can still consult the board, never the old personal receipt.
+			dp := &e.aiActor.resident.decision
+			e.char.Trans++
+			fresh := quote()
+			e.char.Trans--
+			dp.experience = a.bank
+			if fresh.fact.PersonalStep != "" || fresh.attempt == nil || fresh.attempt.bank == a.bank || q.sameGuide(fresh) {
+				t.Error("prior life supplied personal evidence")
+			}
+			post.Failed = 2
+			conflict := quote()
+			if conflict.fact.PersonalStep != q.fact.PersonalStep || !strings.Contains(conflict.fact.ForumCaution, "暂不采信") || conflict.fact.PriorStep != "" || conflict.attempt.post != 0 {
+				t.Errorf("missing contrary evidence: %+v", conflict.fact)
+			}
+			post.Failed = 0
+			for _, at := range []time.Time{now.Add(-residentBBSFresh), now.Add(time.Second)} {
+				m := q.memory
+				m.at = at
+				a.bank.supplyMemory[a.key] = m
+				if fresh := quote(); fresh.fact.PersonalStep != "" || fresh.fact.PriorStep != "" {
+					t.Error("expired or future self evidence reused")
+				}
+			}
+			m := q.memory
+			m.paid++
+			m.progressed = false
+			a.bank.supplyMemory[a.key] = m
+			negative := quote()
+			if !strings.Contains(negative.fact.PersonalStep, "数量未减少") || !strings.Contains(negative.fact.PersonalStep, "不同") || negative.fact.Gold != q.fact.Gold || negative.fact.PriorStep != "" {
+				t.Errorf("wrong private receipt: %+v", negative.fact)
+			}
+			m = q.memory
+			m.at = m.at.Add(time.Second)
+			a.bank.supplyMemory[a.key] = m
+			state := w.residentDecisionState(e)
+			if fresh := quote(); fresh.fact != q.fact || q.sameGuide(fresh) || w.applyResidentLedgerSupply(e, l, q, w.residentLedgerPlanRanking(e, state)[0], state) || a.bank.supply != nil {
+				t.Error("replacement receipt reused stale model choice")
+			}
+			a.bank.supplyMemory[a.key] = q.memory
+		})
+		if post.Succeeded != 1 || post.Experience.Reliable || w.aiActors.spotDiag["experience:personal:good"] != 1 {
+			t.Error("repeat by one resident must not create independent verification")
 		}
 	})
 }

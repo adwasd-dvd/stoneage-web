@@ -54,6 +54,7 @@ type residentSupplyExperienceAttempt struct {
 }
 
 type residentSupplyMemory struct {
+	paid                  int
 	at                    time.Time
 	purchased, progressed bool
 }
@@ -96,7 +97,7 @@ func (w *World) supplyExperienceAt(e *entity, p *activities.Script, r residentSc
 		return nil
 	}
 	source, postID := "exploration", 0
-	if memory, found := bank.supplyMemory[key]; found && now.Sub(memory.at) < residentBBSFresh {
+	if memory, found := bank.recentSupply(key, now); found {
 		switch {
 		case memory.progressed:
 			source = "personal"
@@ -197,7 +198,7 @@ func (w *World) settleResidentSupplyStep(e *entity, run *residentScriptRun, item
 		return
 	}
 	progressed := before > w.countItem(e, itemID)
-	a.bank.rememberResidentSupply(a.key, residentSupplyMemory{at: now, purchased: a.bought, progressed: progressed})
+	a.bank.rememberResidentSupply(a.key, residentSupplyMemory{at: now, paid: a.paid, purchased: a.bought, progressed: progressed})
 	result := ResidentBBSResultGood
 	if !progressed {
 		a.bank.supplyRetry = now.Add(15 * time.Minute)
@@ -294,6 +295,11 @@ func (w *World) failResidentSupplyRun(e *entity, run *residentScriptRun) {
 	if bank != nil && bank.supply != nil && bank.supply.run == run {
 		w.abandonResidentSupplyExperience(e, bank.supply, "interrupted")
 	}
+}
+
+func (bank *residentDecisionExperience) recentSupply(key residentSupplyExperienceKey, now time.Time) (residentSupplyMemory, bool) {
+	m, ok := bank.supplyMemory[key]
+	return m, ok && m.purchased && !now.Before(m.at) && now.Sub(m.at) < residentBBSFresh
 }
 
 func (bank *residentDecisionExperience) rememberResidentSupply(key residentSupplyExperienceKey, result residentSupplyMemory) {
