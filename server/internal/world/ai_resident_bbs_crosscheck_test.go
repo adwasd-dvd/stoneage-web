@@ -104,15 +104,18 @@ func TestResidentBBSPassingEligibility(t *testing.T) {
 }
 
 func TestResidentBBSPassingPlanner(t *testing.T) {
-	checkPassingPlanner(t, true, false)
+	checkPassingPlanner(t, passingScenario{withdraw: true})
 }
 
 func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
-	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, false, true) })
-	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, false, false) })
+	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true}) })
+	t.Run("natural-window", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, natural: true}) })
+	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, passingScenario{}) })
 }
 
-func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
+type passingScenario struct{ withdraw, limitSale, natural bool }
+
+func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 	t.Helper()
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
@@ -123,7 +126,7 @@ func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 		w.UseAIDialogue(t.Context())
 		_, e0, _, _ := bagFullResident(t, w)
 		e = e0
-		if limitSale {
+		if scenario.limitSale {
 			// Match the Giiru journey combat fixture for the bridge guard.
 			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 72, 110, 72, 75
 			pet := w.petAt(e, e.pets.Battle)
@@ -186,7 +189,7 @@ func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 	w.Do(func() {
 		stats := &w.aiActors.workLedgerStats.Model
 		r := e.aiActor.resident
-		if withdraw {
+		if scenario.withdraw {
 			original.CrossChecks = nil
 			if w.stepResidentLedgerPlanner(e) || stats.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || r.sharedAssist != nil {
 				t.Error("old advice dispatched after evidence changed")
@@ -228,7 +231,7 @@ func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 		}
 		free := w.freeBagSlots(e)
 		t.Logf("sale=%d free at start=%d quote=%s active=%s starts=%d", slots, free, routeID, r.nativeRouteID, stats.TrainingRouteStarts)
-		if limitSale {
+		if scenario.limitSale {
 			if free != slots || r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
 				t.Error("expected the quoted route to start once")
 				return
@@ -280,6 +283,46 @@ func checkPassingPlanner(t *testing.T, withdraw, limitSale bool) {
 			if trial.start != start || trial.area != dest.Encounter || trial.floor != dest.Floor ||
 				e.fight != nil || xp <= 0 || trial.outcome.Wins != 1 {
 				t.Errorf("expected first training win in the original window: xp=%d wins=%d goal=%s", xp, trial.outcome.Wins, e.aiActor.goal)
+				return
+			}
+			if scenario.natural {
+				// Continue ticking the resident and battles without forcing a pause.
+				diag := w.aiActors.spotDiag
+				ends := diag["settle:window_end"]
+				var base float64
+				var battles int
+				for range 300 {
+					now = now.Add(time.Second)
+					if e.fight != nil {
+						w.aiBattleCommands(e)
+						w.tryResolve(e.fight.room)
+					} else if !now.Before(e.aiActor.nextStep) {
+						xp, base = trial.spotXP, trial.forumYield.base()
+						battles = trial.outcome.Wins + trial.outcome.Escapes
+						w.stepAIResident(e)
+						if trial.start != start {
+							break
+						}
+					}
+				}
+				sample := trial.known[dest.Encounter]
+				minutes := now.Sub(start).Minutes()
+				if now.Sub(start) < residentTrainingWindow || diag["settle:window_end"] != ends+1 ||
+					diag[spotMeasured] != 1 || stats.TrainingRouteStarts != 1 || sample.Floor != dest.Floor ||
+					sample.Spot == nil || sample.Minutes != minutes || sample.Spot.XPPerMinute != float64(xp)/minutes {
+					t.Errorf("expected one complete quoted window: minutes=%v xp=%d starts=%d diag=%v", minutes, xp, stats.TrainingRouteStarts, diag)
+					return
+				}
+				key := residentBBSSpotKey{floor: dest.Floor, area: dest.Encounter, party: sample.Spot.PartySize, band: sample.Level / residentBBSLevelBand}
+				tally := r.bbsTallies[key]
+				if tally == nil || tally.first != start || tally.windows != 1 || tally.fieldRuns != 0 ||
+					tally.minutes != minutes || tally.battles != battles || battles < 1 || tally.xp != float64(xp) ||
+					base <= 0 || tally.baseXP != base || len(bbsTrainingPosts(w)) != 1 || w.residentBBSPost(original.ID) != original ||
+					original.Adopted != 0 || len(original.CrossChecks) != 1 || original.CrossChecks["private-reader"] != "lower" {
+					t.Errorf("expected a single unpublished window: battles=%d xp=%d base=%v tally=%+v diag=%v", battles, xp, base, tally, diag)
+					return
+				}
+				t.Logf("floor=%d area=%d minutes=%v battles=%d xp=%d base=%v windows=%d", dest.Floor, dest.Encounter, minutes, battles, xp, base, tally.windows)
 				return
 			}
 			// Settle the partial window at a controlled pause after at least one minute.
