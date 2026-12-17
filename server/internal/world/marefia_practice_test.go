@@ -825,8 +825,13 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
-	for range max(0, 10-w.countItem(e, 1506)) {
+	for range max(0, 17-w.countItem(e, 1506)) {
 		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
+	}
+	for _, id := range []int{13063, 13063, 13064} {
+		if w.addItem(e.inv, w.newItem(w.game.Items[id])) < 0 {
+			t.Fatal("travel supplies")
+		}
 	}
 	ticket := w.addItem(e.inv, w.newItem(w.game.Items[13061]))
 	m := e.pets.Pets[slot]
@@ -872,32 +877,114 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	}
 	now := w.now()
 	w.now = func() time.Time { return now }
-	landed, walked := false, false
-	fights := 0
-	for i := 0; i < 24000 && m.Level < 35; i++ {
-		if e.fight != nil {
-			fights++
-			room := e.fight.room
-			for j := 0; j < 80 && e.fight != nil; j++ {
-				w.aiBattleCommands(e)
-				if e.fight != nil {
-					w.tryResolve(room)
+	if w.addItem(e.inv, w.newItem(w.game.Items[13061])) < 0 {
+		t.Fatal("second kel ticket")
+	}
+	for i, k := range kinzoTrips {
+		remaining := 1 - i
+		w.Rules.EncounterRate = 1
+		landed, walked := false, false
+		fights := 0
+		for tick := 0; tick < 40000 && m.Level < k.level; tick++ {
+			if e.floor == fishingVillage || e.floor == e.aiActor.resident.circuit.homeFloor {
+				t.Fatal("unplanned return", tick, k.level, m.Level, e.aiActor.resident.intent.Goal, e.char.HP, m.HP, w.countItem(e, 1506))
+			}
+			if e.fight != nil {
+				fights++
+				room := e.fight.room
+				for j := 0; j < 80 && e.fight != nil; j++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			if e.floor == 1000 && w.countItem(e, 13061) == remaining {
+				landed = true
+			}
+			if run := e.aiActor.resident.sharedAssist; run != nil && run.id == mmKelReturn && landed {
+				walked = true
+			}
+		}
+		if m.Level != k.level || e.floor != 10103 || !walked || fights == 0 {
+			t.Fatal("kel practice", landed, walked, e.floor, e.x, e.y, e.aiActor.goal, m.Level, m.HP, e.char.HP, e.pets.Battle, fights, w.countItem(e, 1506))
+		}
+		t.Log("practice completed", k.level, fights, w.countItem(e, 1506))
+		w.Rules.EncounterRate = 0
+		// A strong team may win in the same tick in which dialogue starts.
+		// Observe the native guard's death even when no room survives that tick.
+		var guard *entity
+		for _, o := range w.floors[200] {
+			if o.npc != nil && o.name == kinzoBattle.name && o.x == 479 && o.y == 507 {
+				guard = o
+			}
+		}
+		if guard == nil || guard.hidden() {
+			t.Fatal("missing guard")
+		}
+		fights = 0
+		jaja := false
+		for tick := 0; tick < 2200 && m.LimitLevel == k.level; tick++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			if e.floor == 3000 && w.countItem(e, 13063) == remaining && e.pets.Battle == 2 {
+				jaja = true
+			}
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc == nil || room.npc.name != kinzoBattle.name || e.fight.pet != 2 {
+					t.Fatal("wrong guard fight", e.floor, e.fight.pet)
+				}
+				fights++
+				for j := 0; j < 80 && e.fight != nil; j++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
 				}
 			}
 		}
-		now = now.Add(time.Second)
-		e.stepTokens = StepBurst
-		w.tickPlayerAssistTasks()
-		w.stepAIActors(now, true, false, false)
-		if e.floor == 1000 && !w.hasItem(e, 13061) {
-			landed = true
+		if _, won := npcEnemyDied.Load(guard); !won || !guard.hidden() {
+			t.Fatal("no native victory", k.level, fights)
 		}
-		if run := e.aiActor.resident.sharedAssist; run != nil && run.id == mmKelReturn && landed {
-			walked = true
+		if !jaja || fights > 1 || e.floor != k.floor || m.LimitLevel != k.level+5 || e.pets.Battle != 2 || !w.hasItem(e, 13064) {
+			t.Fatal("resident stop", jaja, fights, e.floor, e.x, e.y, e.aiActor.goal, m.LimitLevel, e.pets.Battle)
 		}
-	}
-	if m.Level != 35 || e.floor != 10103 || !walked || fights == 0 {
-		t.Fatal("kel practice", landed, walked, e.floor, e.x, e.y, e.aiActor.goal, m.Level, m.HP, e.char.HP, e.pets.Battle, fights, w.countItem(e, 1506))
+		w.removeAIActor(e.aiActor)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("save")
+		}
+		w = New(w.game, w.db, slog.Default(), 1)
+		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
+		w.now = func() time.Time { return now }
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		w.Rules.ShareExp = true
+		actor := w.aiActors.profiles[aiCompanionProfiles]
+		for _, o := range w.aiActors.profiles {
+			o.suspended = o != actor
+		}
+		w.startAIResident(actor)
+		e = actor.entity
+		if e == nil || e.floor != k.floor || e.pets.Battle != 2 || w.countItem(e, 13063) != remaining || w.countItem(e, 13061) != remaining || !w.hasItem(e, 19624) || !w.hasItem(e, 13064) {
+			t.Fatal("lost resident stop", k.level)
+		}
+		m = e.pets.Pets[slot]
+		if m == nil || m.Owner != e.char.ID || m.Level != k.level || m.LimitLevel != k.level+5 {
+			t.Fatal("lost MM", k.level)
+		}
 	}
 }
 
@@ -1598,8 +1685,13 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("no ticket hint", hint)
 		}
 		checkKelFlightHazard(t, w, e, 2609)
+		for _, item := range []int{13061, 13063, 13063} {
+			if w.addItem(e.inv, w.newItem(g.Items[item])) < 0 {
+				t.Error("travel supplies")
+			}
+		}
 		ticketGuard = e.inv[slot].dropGuard()
-		for range 10 {
+		for range 14 {
 			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
 				t.Error("stock")
 				return
@@ -1622,19 +1714,171 @@ func testFirstPractice(t *testing.T, walk bool) {
 	runStep(mmKelReturn, 0)
 	w.Do(func() {
 		e := w.players[id]
-		if step, hint := w.marefiaJourney(e); e.floor != 10103 || step != "" || !strings.Contains(hint, "已到坑道") || w.hasItem(e, 13061) {
+		if step, hint := w.marefiaJourney(e); e.floor != 10103 || step != "" || !strings.Contains(hint, "已到坑道") || w.countItem(e, 13061) != 1 {
 			t.Error("arrival", step, hint, e.floor, e.x, e.y)
 		}
 		w.Rules.EncounterRate = 1
 	})
-	practiceToCap(t, w, cl, id, 35)
+	kinzoGuard := findNPC(t, w, "NPCEnemy", "sb_kinzo.arg")
+	for i, k := range kinzoTrips {
+		if i > 0 {
+			w.Do(func() {
+				e := w.players[id]
+				slot = w.samugirPracticeTicket(e)
+				if slot < 0 {
+					t.Error("missing ticket")
+					return
+				}
+				ticketGuard = e.inv[slot].dropGuard()
+			})
+			w.CheckedItemUse(id, slot, 0, ticketGuard)
+			runStep(mmKelReturn, 0)
+			w.Do(func() { w.Rules.EncounterRate = 1 })
+		}
+		practiceToCap(t, w, cl, id, k.level)
+		w.Do(func() {
+			e := w.players[id]
+			if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13063") {
+				t.Error("return", step, hint)
+			}
+			checkKelFlightHazard(t, w, e, 2704)
+		})
+		w.Do(func() {
+			e := w.players[id]
+			w.Rules.EncounterRate = 0
+			if hp, _ := w.maxHPMP(e); e.char.HP >= 0 && e.char.HP*10 < hp*9 {
+				medicine := w.residentRecoverySlotFor(e, true, false, hp-e.char.HP)
+				if medicine < 0 {
+					t.Error("no supplies before crossing")
+					return
+				}
+				w.itemUse(e, medicine, 0)
+			}
+			slot = w.jajaFeather(e)
+			if slot < 0 {
+				t.Error("no Jaja ticket")
+				return
+			}
+			ticketGuard = e.inv[slot].dropGuard()
+		})
+		if t.Failed() {
+			return
+		}
+		w.CheckedItemUse(id, slot, 0, ticketGuard)
+		walkKinzoAfterPractice(t, w, cl, id, kinzoGuard, k)
+		w.Do(func() {
+			e := w.players[id]
+			spirit = e.pets.Pets[0]
+			x, y = e.x, e.y
+			var ok bool
+			d, ok = walkableStep(g, g.Floors[e.floor], x, y)
+			if !ok {
+				t.Error("no drop position")
+			}
+			e.dir = d
+		})
+		talkAtGrowthStation(t, w, cl, id, spirit, k.level, k.floor, x, y, d)
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			m := e.pets.Pets[0]
+			if e.floor != k.floor || m == nil || m.Owner != e.char.ID || m.Level != k.level || m.LimitLevel != k.level+5 || e.pets.Battle != 2 || w.countItem(e, 13061) != 1-i || w.countItem(e, 13063) != 1-i || !w.hasItem(e, 19624) {
+				t.Error("lost player stop", k.level)
+			}
+		})
+	}
+}
+func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, k kinzoTrip) {
+	t.Helper()
+	var now time.Time
+	var clock func() time.Time
+	w.Do(func() {
+		clock = w.now
+		now = clock()
+		w.now = func() time.Time { return now }
+		if n.hidden() {
+			if death, ok := npcEnemyDied.Load(n); ok {
+				now = death.(time.Time).Add(w.npcEnemyRevivalTime(n) + time.Second)
+			}
+			w.npcEnemyLoop(n)
+		}
+		if step, hint := w.marefiaJourney(w.players[id]); step != k.fullID() {
+			t.Error("Jaja", step, hint)
+		}
+	})
+	defer w.Do(func() { w.now = clock })
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: k.fullID(), Action: "start"})
+	var task *playerAssistTask
+	tick := func() {
+		w.Do(func() {
+			e := w.players[id]
+			if task == nil {
+				task = e.assistTask
+			}
+			if task == nil {
+				t.Error("missing guard walk")
+				return
+			}
+			for i := 0; i < 2200 && task.state == "running"; i++ {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+	tick()
 	w.Do(func() {
 		e := w.players[id]
-		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13063") {
-			t.Error("return", step, hint)
+		if task.state != "paused" || task.detail != kinzoBattle.prompt || e.floor != 200 || e.x != 479 || e.y != 506 {
+			t.Error("guard", e.floor, e.x, e.y, task.result())
 		}
-		checkKelFlightHazard(t, w, e, 2704)
+		w.face(e, n)
 	})
+	if t.Failed() {
+		t.FailNow()
+	}
+	cl.take()
+	talkYes(t, w, id, cl, n)
+	for turn := 0; turn < 80; turn++ {
+		target, skill := -1, -1
+		w.Do(func() {
+			if e := w.players[id]; e.fight != nil {
+				target, skill = trainingAim(e)
+			}
+		})
+		if target < 0 {
+			break
+		}
+		w.BattleCommand(id, "attack", target, -1)
+		w.BattlePetCommand(id, skill, target)
+		cl.take()
+	}
+	w.Do(func() {
+		if !n.hidden() {
+			t.Error("guard still blocking")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+	tick()
+	w.Do(func() {
+		e := w.players[id]
+		if task.state != "done" || e.floor != k.floor {
+			t.Error("after guard", e.floor, task.result())
+		}
+	})
+	if t.Failed() {
+		t.FailNow()
+	}
+
 }
 func checkKelFlightHazard(t *testing.T, w *World, e *entity, id int) {
 	t.Helper()

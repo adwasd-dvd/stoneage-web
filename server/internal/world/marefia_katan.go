@@ -102,6 +102,9 @@ func (w *World) recoverKatanTeam(e *entity, m *Pet) bool {
 	if pet, _ := w.residentSceneryPet(e, 15, 1400); pet == nil || pet.TempNo != transPetRebel || m != nil && pet != m {
 		return false
 	}
+	return w.recoverSceneryTeam(e)
+}
+func (w *World) recoverSceneryTeam(e *entity) bool {
 	hp, _ := w.maxHPMP(e)
 	if e.char.HP == 0 {
 		return false

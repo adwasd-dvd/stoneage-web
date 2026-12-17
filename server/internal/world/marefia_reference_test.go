@@ -34,6 +34,13 @@ func TestMarefiaReferences(t *testing.T) {
 				r := rows[0]
 				rows = rows[1:]
 				dest, next := w.marefiaScenery(template, level, floor)
+				if gen == 0 && (level == 30 || level == 35) {
+					if r.Practice != (MarefiaPractice{SoloItem: 13061, ReturnSoloItem: 13063, Floor: 10103, X: 43, Y: 43}) {
+						t.Error("wrong practice itinerary", r)
+					}
+				} else if r.Practice.ReturnSoloItem != 0 {
+					t.Error("unexpected return ticket", r)
+				}
 				if strings.Contains(r.Action, kelReturnAdvice) != (gen == 0 && (level == 30 || level == 35)) {
 					t.Error("wrong cave advice", r)
 				}

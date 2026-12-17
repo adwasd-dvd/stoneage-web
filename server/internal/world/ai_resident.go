@@ -1572,7 +1572,10 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
-	preparing := w.aiActors.adaptiveTraining && (inField || traveling || r.script != nil && r.script.activityID != "" ||
+	// Kel is a practice point outside the usual dungeon circuits. Keep
+	// the normal field recovery margin for a supervised MM session.
+	kelTraining := e.floor == 10103 && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && kelReturnStage(e, r.practicePet) && w.residentMarefiaTrainee(e, r.practicePet)
+	preparing := w.aiActors.adaptiveTraining && (kelTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
 	if run := r.script; run != nil && run.recovery != nil {

@@ -76,9 +76,6 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	if level == 25 && next == 30 && len(floors[0]) > 0 && floors[0][0] == "5542" {
 		msg += "一代解限后，" + poruPracticeAdvice + kaluAdvice
 	}
-	if len(floors[0]) > 0 && ((level == 30 && next == 35 && floors[0][0] == "4000") || (level == 35 && next == 40 && floors[0][0] == "20301")) {
-		msg += kelReturnAdvice
-	}
 	if kinzo {
 		msg += kinzoAdvice
 	}

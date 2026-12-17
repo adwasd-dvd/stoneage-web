@@ -34,6 +34,11 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 			return m, leg
 		}
 	}
+	if e.floor == 10103 {
+		if m := w.residentKinzoDeparture(e); m != nil {
+			return m, mmKinzoFeather
+		}
+	}
 	if m, leg := w.residentKinzoLeg(e); leg != "" {
 		return m, leg
 	}
@@ -127,13 +132,16 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
 	}
-	if leg == mmKelFeather {
-		i := w.samugirPracticeTicket(e)
+	if leg == mmKelFeather || leg == mmKinzoFeather {
+		i, to := w.samugirPracticeTicket(e), 1000
+		if leg == mmKinzoFeather {
+			i, to = w.jajaFeather(e), 3000
+		}
 		if i < 0 || e.inv[i] != bid.practiceFeather {
 			return false
 		}
 		w.itemUse(e, i, 0)
-		if e.floor != 1000 {
+		if e.floor != to {
 			return false
 		}
 		w.recordResidentTravel(e, bid.Reason)
