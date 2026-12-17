@@ -20,13 +20,9 @@ func (w *World) characterRebirthQualification(e *entity) string {
 	return w.rebirthRequirements(e, false)
 }
 
-func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
-	if e.char.Trans >= transMax {
-		return "已达到原生转生上限"
-	}
-	if e.char.Level < transMinLevel {
-		return fmt.Sprintf("人物转生需要达到 %d 级", transMinLevel)
-	}
+// The king checks event flags. Use the campaign only to explain how to
+// close the gap, including a cave already underway out of order.
+func (w *World) rebirthCaveRequirement(e *entity) string {
 	var missing []string
 	names := map[int]string{39: "琉璃洞窟", 40: "深红洞窟", 42: "玄黄洞窟", 46: "碧青洞窟"}
 	for _, event := range transNeedEvents {
@@ -34,8 +30,32 @@ func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
 			missing = append(missing, names[event])
 		}
 	}
-	if len(missing) > 0 {
-		return "请先完成：" + strings.Join(missing, "、")
+	if len(missing) == 0 {
+		return ""
+	}
+	reason := "转生还缺" + strings.Join(missing, "、") + "。"
+	if !e.eventDone(4) {
+		return reason + "请先完成成人礼，再选「" + caveCampaignTitle + "」。"
+	}
+	if plan, ok := w.nextCaveCampaignPlan(e); ok {
+
+		if e.eventNow(plan.Event) || plan.RepeatTripAfter > 0 && e.eventNow(plan.RepeatTripAfter) {
+			return reason + "选「" + caveCampaignTitle + "」接续已开始的" + plan.Title + "。"
+		}
+		return reason + "选「" + caveCampaignTitle + "」从" + plan.Title + "开始。"
+	}
+	return reason
+}
+
+func (w *World) rebirthRequirements(e *entity, allowCapture bool) string {
+	if e.char.Trans >= transMax {
+		return "已达到原生转生上限"
+	}
+	if e.char.Level < transMinLevel {
+		return fmt.Sprintf("人物转生需要达到 %d 级", transMinLevel)
+	}
+	if hint := w.rebirthCaveRequirement(e); hint != "" {
+		return hint
 	}
 	if transVillage(e) < 0 {
 		return "请先取得原生村庄记录点"
