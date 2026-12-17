@@ -159,7 +159,7 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 		switch q.choice {
 		case "keep":
 			counts.Keep++
-			if k := q.plan.QuestKnowledge; k != nil && heroGuidePlan(run.questGuideID()) {
+			if k := q.plan.QuestKnowledge; k != nil && (heroGuidePlan(run.questGuideID()) || classicGuidePlan(run.questGuideID())) {
 				detail += "。" + k.summary()
 			}
 		case "check":

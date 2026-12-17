@@ -54,7 +54,7 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
 	}
-	if heroGuidePlan(name) {
+	if heroGuidePlan(name) || classicGuidePlan(name) {
 		return w.activityKnowledge(e, name)
 	}
 	switch name {
@@ -406,12 +406,22 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 	}
 	name := plan.ID
 	k := &questKnowledge{Quest: plan.Title, RequiredLevel: plan.Level, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	if gap := w.dreamGuideGap(e, plan); gap != "" && (name == "dream-light" || !e.eventDone(plan.Event)) {
+		k.Phase, k.Next = "unconfirmed", gap
+		return k
+	}
 	if w.nativeActivityComplete(e, plan) {
 		k.Phase = "done"
-		if heroGuidePlan(name) {
+		if heroGuidePlan(name) || classicGuidePlan(name) {
 			k.Next = plan.Title + "阶段已完成，无需重复执行"
 		}
 		switch name {
+		case shellFlowerPlan:
+			if !w.hasItem(e, 2415) {
+				k.Next = w.flowerRecoveryHint(e)
+			}
+		case "compass-summit":
+			k.Next = "已到十楼。本段到此结束，尚未核对是否兑奖"
 		case heroWaterStonePlan:
 			k.Next = "涛之圣石阶段已完成"
 			if e.eventNow(64) && !e.eventDone(64) && !w.hasItem(e, 18557) {
@@ -430,6 +440,9 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 			k.Next = "已到奇喀喀村，接下来选第一段找马伦，无需再次用羽毛"
 		}
 		return k
+	}
+	if classicGuidePlan(name) {
+		return w.classicGuide(e, plan, k)
 	}
 	step, ok := w.playerActivityStep(e, plan)
 	if !ok || step.Blocked != "" {
