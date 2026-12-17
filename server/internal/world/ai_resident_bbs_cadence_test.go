@@ -362,17 +362,18 @@ func TestResidentBBSComparableXP(t *testing.T) {
 						return
 					}
 					for i := 0; i < 2; i++ {
-						trial := residentTrainingTrial{area: 7, floor: e.floor}
+						trial := residentTrainingTrial{area: 7, floor: e.floor, start: now.Add(-6 * time.Minute)}
 						for j := 1; j <= 6; j++ {
 							if path == "field" {
 								id := 6*i + j
-								e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{room: id, floor: e.floor, area: 7, party: 1, x: e.x, y: e.y}
+								e.aiActor.resident.bbsFieldStart = residentBBSFieldStart{speed: w.residentIdleSpeed(*now), room: id, floor: e.floor, area: 7, party: 1, x: e.x, y: e.y}
 								start := *now
 								*now = now.Add(20 * time.Second)
 								w.noteResidentBBSFieldBattle(e, &battleRoom{no: id, started: start}, &proto.BattleEnd{Result: "win", Exp: paid}, 100, 20, false, 0)
 								*now = now.Add(40 * time.Second)
 							} else {
 								trial.spotXP += paid
+								trial.forumYield.bounds.observe(e.char.Level, w.residentIdleSpeed(*now))
 								trial.forumYield.add(100, paid, w.game.Battle.NextLevelExp(20))
 								trial.outcome.battle(paid, w.game.Battle.NextLevelExp(20), 0, "win", false)
 							}

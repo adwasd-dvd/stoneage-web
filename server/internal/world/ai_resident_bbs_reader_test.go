@@ -8,7 +8,7 @@ import (
 // bbsTrainingPost publishes a 练级情报 by another resident for one area.
 func bbsTrainingPost(w *World, floor, area, x, y, level int, score float64) *ResidentBBSPost {
 	post := &ResidentBBSPost{Board: residentBBSBoardTrain, Author: "ai-player:v1:1:someone", AuthorName: "某居民",
-		Created: w.now().Unix(), Training: &ResidentBBSTraining{Floor: floor, Area: area, X: x, Y: y,
+		Created: w.now().Unix(), Training: &ResidentBBSTraining{Pace: 1, Floor: floor, Area: area, X: x, Y: y,
 			LevelMin: level - 1, LevelMax: level + 1, Party: 1, BaseXPPerMinute: 200, XPPerMinute: 200, Score: score, Minutes: 6, Battles: 10, Windows: 2}}
 	w.publishResidentBBS(post)
 	return post
@@ -90,13 +90,13 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 		trial.known = nil
 
 		// A mixed window at the spot does not settle the adoption yet.
-		window := residentBBSWindow{floor: e.floor, area: there.Index, level: 13, minutes: 3, baseXP: 450, xp: 450, battles: 6}
+		window := residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: there.Index, level: 13, minutes: 3, baseXP: 450, xp: 450, battles: 6}
 		w.adoptResidentBBSTraining(e, window)
 		if post.Adopted != 0 {
 			t.Fatal("a window without a measured spot is not an adoption")
 		}
 		window.party = 1
-		w.adoptResidentBBSTraining(e, residentBBSWindow{floor: e.floor, area: here.Index, level: 13, minutes: 3, baseXP: 450, xp: 450, battles: 6, party: 1})
+		w.adoptResidentBBSTraining(e, residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: here.Index, level: 13, minutes: 3, baseXP: 450, xp: 450, battles: 6, party: 1})
 		if post.Adopted != 0 {
 			t.Fatal("training elsewhere is not an adoption")
 		}
@@ -134,6 +134,7 @@ func TestResidentBBSSettledTrainingRecordsAdoption(t *testing.T) {
 		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: 1, Monsters: []string{"乌力"}}
 		trial.spotXP, trial.exp = 600, 600
 		trial.forumYield.xp = 600
+		trial.forumYield.bounds.observe(e.char.Level, w.residentIdleSpeed(*now))
 		trial.outcome = residentTrainingScore{Experience: 30, Wins: 6}
 		w.settleResidentTraining(e, trial)
 		if post.Adopted != 1 || post.Succeeded != 1 || post.Adoptions[0].Reader != e.aiActor.key ||
@@ -150,11 +151,11 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		e := residents[0]
 		post := bbsTrainingPost(w, e.floor, 7, e.x, e.y, 20, 3)
 		key := residentBBSCandidateKey{e.floor, 7, post.ID}
-		good := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, baseXP: 600, xp: 600, battles: 6, party: 1}
+		good := residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: 7, level: 20, minutes: 3, baseXP: 600, xp: 600, battles: 6, party: 1}
 
 		// A failure without a single measured spot is not written back.
 		w.markResidentBBSCandidate(e, e.floor, 7, post.ID)
-		mixed := residentBBSWindow{floor: e.floor, area: 7, level: 20, minutes: 3, unsafe: true}
+		mixed := residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: 7, level: 20, minutes: 3, unsafe: true}
 		w.adoptResidentBBSTraining(e, mixed)
 		if post.Adopted != 0 || e.aiActor.resident.bbsCandidates[key].post != post.ID {
 			t.Fatalf("a mixed failed window should neither count nor drop the choice: %+v", post)
@@ -217,7 +218,7 @@ func TestResidentBBSAttributionKeepsSelectionContext(t *testing.T) {
 		at11.area = 11
 		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
 		*now = now.Add(residentBBSAdoptWindow) // A runs out while the route keeps going
-		w.adoptResidentBBSTraining(e, residentBBSWindow{floor: e.floor, area: 11, level: 20, minutes: 3, baseXP: 600, xp: 600, battles: 6})
+		w.adoptResidentBBSTraining(e, residentBBSWindow{pace: 1, started: w.now().Add(-3 * time.Minute), floor: e.floor, area: 11, level: 20, minutes: 3, baseXP: 600, xp: 600, battles: 6})
 		w.markResidentBBSCandidate(e, e.floor, 11, postB.ID)
 		w.markResidentBBSCandidate(e, e.floor, 11, postA.ID)
 		if c := e.aiActor.resident.bbsCandidates[residentBBSCandidateKey{e.floor, 11, postA.ID}]; !c.closed {
@@ -254,4 +255,37 @@ func bbsOpenCandidates(e *entity) int {
 		}
 	}
 	return n
+}
+
+func TestResidentBBSComparablePace(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		e := residents[0]
+		p := bbsTrainingPost(w, e.floor, 7, 150, 620, 20, 5)
+		sample := bbsWindow(7, 20, 30)
+		sample.started = now.Add(-3 * time.Minute)
+		sample.pace = 1
+		for _, speed := range []int{4, 0} {
+			p.Training.Pace = speed
+			if _, _, ok := w.residentBBSEstimate(e, e.floor, 7); ok {
+				t.Errorf("used pace %d for normal training", speed)
+			}
+			if w.recordResidentBBSAdoption(e, p.ID, sample) {
+				t.Errorf("judged pace %d against normal training", speed)
+			}
+		}
+		p.Training.Pace = 1
+		if _, _, ok := w.residentBBSEstimate(e, e.floor, 7); !ok {
+			t.Fatal("lost comparable post")
+		}
+		sample.pace = 0
+		if w.recordResidentBBSAdoption(e, p.ID, sample) {
+			t.Error("judged mixed-speed reader")
+		}
+		sample.pace = 1
+		if !w.recordResidentBBSAdoption(e, p.ID, sample) || p.Readers[e.aiActor.key] != ResidentBBSResultPoor {
+			t.Error("lost comparable outcome")
+		}
+	})
 }
