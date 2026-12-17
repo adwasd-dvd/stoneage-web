@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 
 	"sa/server/internal/battle"
 )
@@ -69,6 +70,57 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		p := a.resident.freshCapture
 		if !target.Captured || e.fight != nil || e.pets.freeCount() != before-1 || p == nil || !slices.Contains(e.pets.Pets[:], p) || p.TempNo != target.Seed.TempNo || p.GetLevel != 1 || p.Owner != e.char.ID {
 			t.Errorf("captured=%t battle active=%t free slots=%d fresh=%t", target.Captured, e.fight != nil, e.pets.freeCount(), p != nil)
+			return
+		}
+
+		// Isolate eligibility after capture. Leveling and healing are fixture
+		// changes. Keep the actual captured pet in its original slot.
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		slot := slices.Index(e.pets.Pets[:], p)
+		if p.HP*4 >= w.petMaxHP(p)*3 || w.residentBabyForPractice(e) == slot {
+			t.Error("wounded capture should not start practice")
+			return
+		}
+		p.HP = w.petMaxHP(p)
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		if e.char.Level >= 15 || w.residentBabyForPractice(e) != slot || w.residentPetPracticeOffer(e) >= 0 {
+			t.Errorf("level=%d candidate=%d slot=%d offer=%d", e.char.Level, w.residentBabyForPractice(e), slot, w.residentPetPracticeOffer(e))
+			return
+		}
+		e.char.Level = 15
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		// Select the practice goal, then let regular practice movement roll
+		// the next encounter and battle entry choose the actual fighter.
+		state := w.residentDecisionState(e)
+		ranking := w.rankResidentActions(e, state)
+		i := slices.IndexFunc(ranking[:], func(b residentBid) bool { return b.Goal == "pet" })
+		if i < 0 {
+			t.Error("missing pet bid")
+			return
+		}
+		promoteResidentLedgerBid(ranking, i)
+		if !w.setResidentIntentRanking(e, "pet", ranking[0].Reason, ranking, &state) {
+			t.Error("practice goal unavailable")
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e.noenemy = 0
+		for range 250 {
+			now = now.Add(800 * time.Millisecond)
+			a.pacedStep, a.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			if !w.stepResidentPetPractice(e) || e.fight != nil {
+				break
+			}
+		}
+		if a.resident.practicePet != p || e.pets.Battle != slot {
+			t.Errorf("slot=%d battle=%d practice=%t", slot, e.pets.Battle, a.resident.practicePet == p)
+			return
+		}
+		next := e.fight
+		if next == nil || next == ft || next.pet != slot || w.petAt(e, next.pet) != p || !next.b.F[next.slot+5].Alive() {
+			t.Errorf("captured pet did not enter the next battle from slot %d", slot)
 		}
 	})
 }
