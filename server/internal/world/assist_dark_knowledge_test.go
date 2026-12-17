@@ -187,3 +187,68 @@ func TestResidentDarkFareAtCounter(t *testing.T) {
 		}
 	})
 }
+
+func TestDarkCavePrerequisiteProgress(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "cave-link")
+	checked := 0
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.aiActors.workLedger = residentLedgerOn
+		resident := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], fishingVillage, 92, 90)
+		for _, e := range []*entity{w.players[id], resident} {
+			w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+			e.char.Level, e.char.Gold, e.char.Points = 100, 100000, 0
+			e.char.SavePoints = 1
+			e.inv = &inventory{}
+			task := &playerAssistTask{rebirth: &playerAssistRebirth{chain: true}}
+			if e == resident {
+				r := e.aiActor.resident
+				r.sharedAssist = &residentSharedAssist{id: residentRebirthScript.ID}
+				r.workLedger = &residentWorkLedger{Life: e.char.ID}
+				r.workLedger.current = w.residentCurrentWork(e)
+			}
+			check := func(want string) string {
+				k := w.assistHelpPlan(e, task).QuestKnowledge
+				if k == nil || k.Dark == nil || k.Phase != "prepare" || !strings.Contains(k.Next, want) || !strings.Contains(k.Next, caveCampaignTitle) || w.darkDepartureReason(e) != k.Next || w.darkChainEntry(e).Ticket != "" {
+					t.Errorf("expected %s before departure: %+v", want, k)
+					return ""
+				}
+				if e == resident {
+					if observed := w.actorObservation(e).QuestKnowledge; observed == nil || observed.Next != k.Next {
+						t.Error("resident observation disagreed")
+					}
+				}
+				return k.Next
+			}
+			check("先完成成人礼")
+			e.setEventDone(4)
+			check("从" + caveCampaignPlans[0].Title)
+			active := caveCampaignPlans[2]
+			e.setEventNow(active.Event)
+			check("接续已开始的" + active.Title)
+			for _, p := range caveCampaignPlans[:3] {
+				e.setEventDone(p.Event)
+			}
+			before := w.assistHelpPlan(e, task)
+			tip := check("碧青")
+			for _, done := range []string{"玄黄", "琉璃", "深红"} {
+				if strings.Contains(tip, done) {
+					t.Error(tip)
+				}
+			}
+			e.setEventDone(caveCampaignPlans[3].Event)
+			after := w.assistHelpPlan(e, task)
+			if before.matches(after) || after.QuestKnowledge.Phase != "departure" || w.darkChainEntry(e).Ticket == "" || e.char.Gold != 100000 || task.rebirth.approval != "" {
+				t.Errorf("departure did not refresh safely: %+v", after.QuestKnowledge)
+			}
+			checked++
+		}
+	})
+	if checked != 2 || w.Panics() != 0 {
+		t.Fatal("incomplete progress checks")
+	}
+}
