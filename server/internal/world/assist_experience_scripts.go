@@ -242,6 +242,28 @@ func (w *World) addFeatherHistory(e *entity, line supplyLine, facts *assistHelpF
 	}
 }
 
+// Render evidence categories only. Historical prices, identities and model
+// text never enter the player's remedy or change the native purchase offer.
+func (facts assistHelpFacts) playerFeatherNote() string {
+	if facts.TravelQuote == nil {
+		return ""
+	}
+	var notes []string
+	if facts.PriorFeatherFlight != "" {
+		notes = append(notes, "居民曾按现价购票并飞抵该地图")
+	}
+	if facts.FeatherPriceConflict != "" {
+		notes = append(notes, "另有不同价格的记录，请以柜台现价为准")
+	}
+	if facts.FeatherNeedsRecheck != "" {
+		notes = append(notes, "部分记录待复验")
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return "。" + strings.Join(notes, "。") + "。"
+}
+
 func (w *World) experienceScriptEntry(e *entity, s *experienceScript) proto.AssistScript {
 	spec := s.spec
 	program := &s.program

@@ -561,7 +561,7 @@ func (w *World) itemHelpDetail(e *entity, task *playerAssistTask, p assistHelpPl
 	s := *task.gap
 	s.Have = p.Have
 	gaps, _ := w.playerGaps(e, []scriptShortfall{s}, nil)
-	return detail + w.taskItemRemedy(e, task, s, gaps[0].remedy)
+	return detail + w.taskItemRemedy(e, task, s, gaps[0].remedy) + p.playerFeatherNote()
 }
 
 func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest, choice string, timedOut bool) {
