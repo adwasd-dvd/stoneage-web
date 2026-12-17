@@ -48,6 +48,7 @@ type experienceScriptSpec struct {
 }
 
 type experienceScript struct {
+	quote                                 TravelFact
 	spec                                  experienceScriptSpec
 	program                               activities.Script
 	verified                              time.Time
@@ -179,6 +180,11 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 	}
 	if prior := w.experienceScripts[key]; prior != nil && prior.spec == d.spec {
 		prior.verified, prior.residentFailures = w.now(), 0
+		prior.quote = TravelFact{}
+		if quote := line.travelQuote(); quote != nil {
+			prior.quote = *quote
+		}
+		w.saveFlightLessons()
 		w.experienceUsage.Reverified++
 		return
 	}
@@ -192,18 +198,26 @@ func (w *World) settleExperienceDraft(e *entity, run *residentScriptRun) {
 			return
 		}
 	}
-	contract := supplyOrderContract([]supplyLine{line})
-	contract.Evidence = "原生柜台实付、羽毛消耗、原脚本完成（单次证据）"
-	program := activities.Script{ID: d.spec.version(), Floor: d.spec.Floor,
-		Title:    "补给经验 · 前往" + w.assistFloorName(d.spec.Destination) + "的羽毛",
-		Category: villageSupplyScript.Category, Purpose: "购买一张羽毛，再自行继续原目标。来源脚本：" + run.script.Title,
-		RunMinutes: villageSupplyScript.RunMinutes, Code: [][]string{{"village_supply"}}, Contract: contract}
 	if w.experienceScripts[key] == nil {
 		w.experienceUsage.Published++
 	} else {
 		w.experienceUsage.Revised++
 	}
-	w.experienceScripts[key] = &experienceScript{spec: d.spec, program: program, verified: w.now()}
+	w.experienceScripts[key] = w.flightLesson(d.spec, line, run.script, w.now())
+	w.saveFlightLessons()
+}
+func (w *World) flightLesson(spec experienceScriptSpec, line supplyLine, source *activities.Script, verified time.Time) *experienceScript {
+	contract := supplyOrderContract([]supplyLine{line})
+	contract.Evidence = "原生柜台实付、羽毛消耗、原脚本完成（单次证据）"
+	program := activities.Script{ID: spec.version(), Floor: spec.Floor,
+		Title:    "补给经验 · 前往" + w.assistFloorName(spec.Destination) + "的羽毛",
+		Category: villageSupplyScript.Category, Purpose: "购买一张羽毛，再自行继续原目标。来源脚本：" + source.Title,
+		RunMinutes: villageSupplyScript.RunMinutes, Code: [][]string{{"village_supply"}}, Contract: contract}
+	lesson := &experienceScript{spec: spec, program: program, verified: verified}
+	if quote := line.travelQuote(); quote != nil {
+		lesson.quote = *quote
+	}
+	return lesson
 }
 
 func (w *World) experienceScriptUsable(s *experienceScript) bool {
@@ -401,7 +415,10 @@ func (w *World) noteExperienceCheckout(s *experienceScript, e *entity, paid bool
 		counts.Purchased++
 		s.purchases++
 		if isResident(e) {
-			s.residentFailures = 0
+			if s.residentFailures != 0 {
+				s.residentFailures = 0
+				w.saveFlightLessons()
+			}
 		}
 		return
 	}
@@ -409,12 +426,17 @@ func (w *World) noteExperienceCheckout(s *experienceScript, e *entity, paid bool
 	s.failures++
 	if isResident(e) {
 		s.residentFailures++
+		w.saveFlightLessons()
 	}
 }
 
 // EnableExperienceScripts is called during world setup, before the loop.
 func (w *World) EnableExperienceScripts() {
+	if w.experienceScriptsEnabled {
+		return
+	}
 	w.experienceScriptsEnabled = true
+	w.loadFlightLessons()
 }
 
 // An unsupported local purchase can be investigated by the planner. The
