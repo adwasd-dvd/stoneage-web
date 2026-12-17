@@ -14,12 +14,18 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
-	testKatanFishStart(t, false)
+	testKatanFishStart(t, false, false)
 }
 
-func TestKatanSamAfterFirstCatch(t *testing.T) { testKatanFishStart(t, true) }
+func TestKatanSamAfterFirstCatch(t *testing.T) {
+	testKatanFishStart(t, true, false)
+}
 
-func testKatanFishStart(t *testing.T, pair bool) {
+func TestKatanSamWithStoredCompanion(t *testing.T) {
+	testKatanFishStart(t, true, true)
+}
+
+func testKatanFishStart(t *testing.T, pair, stored bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -56,6 +62,11 @@ func testKatanFishStart(t *testing.T, pair bool) {
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		e.pets.Pets[0] = nil
 		e.pets.Pets[1] = nil
+		if stored {
+			// A personal fish of the requested species must neither satisfy
+			// the hunt nor be withdrawn for the later exchange.
+			e.pets.Pool = append(e.pets.Pool, &Pet{TempNo: 224, HP: 100, Name: "邦恩吉", Level: 25, Owner: e.char.ID, FreeName: "旧伙伴"})
+		}
 		// Otherwise the higher-ranked Jan errand also buys this feather.
 		for _, bit := range []int{20, 21, 22} {
 			e.setEventDone(bit)
@@ -143,6 +154,9 @@ func testKatanFishStart(t *testing.T, pair bool) {
 		if e == nil || !e.eventNow(35) || next.hasItem(e, 2607) || e.pets.freeCount() != PetSlots-len(want) {
 			t.Fatal("invalid stage after reload")
 		}
+		if stored {
+			checkStoredFish(t, e, 224)
+		}
 		for _, temp := range want {
 			found := false
 			for _, fish := range e.pets.Pets {
@@ -188,12 +202,12 @@ func testKatanFishStart(t *testing.T, pair bool) {
 				next.petAt(e, 1) != second || second.Owner != e.char.ID || !second.KatanCatch || !e.eventNow(35) {
 				t.Fatal("lost a marked fish or quest stage during second practice")
 			}
-			checkCaughtKatanReturn(t, next, e, lib)
+			checkCaughtKatanReturn(t, next, e, lib, stored)
 		}
 	})
 }
 
-func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib string) {
+func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib string, stored bool) {
 	t.Helper()
 	reload := func(w *World) *entity {
 		t.Helper()
@@ -204,6 +218,9 @@ func checkCaughtKatanReturn(t *testing.T, practice *World, trained *entity, lib 
 		e := w.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
 		if e == nil || e.char.ID != trained.char.ID || !e.eventNow(35) || e.eventDone(35) {
 			t.Fatal("lost resident or first delivery stage")
+		}
+		if stored {
+			checkStoredFish(t, e, 224)
 		}
 		// Practice can add unrelated wild catches. Preserve their original slots.
 		for i := 2; i < PetSlots; i++ {
