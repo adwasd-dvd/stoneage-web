@@ -31,6 +31,7 @@ type activityReviewTicket struct {
 // Execution failures (e.g. an unaffordable shop offer) can leave
 // Step.Blocked empty. Invalidate on changed inputs, never replay the action.
 type reviewConditions struct {
+	protectedHandIn        bool
 	action, npc            string
 	at                     activities.Point
 	floor, to, item        int
@@ -40,7 +41,7 @@ type reviewConditions struct {
 
 func (w *World) activityReviewConditions(e *entity, step activities.Step) reviewConditions {
 	t := step.Target
-	c := reviewConditions{action: t.Action, npc: t.NPC, at: t.At, floor: t.Floor, to: t.To, item: t.Item}
+	c := reviewConditions{protectedHandIn: step.ProtectedHandIn, action: t.Action, npc: t.NPC, at: t.At, floor: t.Floor, to: t.To, item: t.Item}
 	if step.Blocked != "" {
 		return c
 	}

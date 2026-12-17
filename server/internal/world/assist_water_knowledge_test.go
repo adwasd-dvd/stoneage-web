@@ -77,13 +77,24 @@ func waterStoneHelp(t *testing.T, choice string) {
 		case <-time.After(2 * time.Second):
 			t.Fatal("no review request")
 		}
-		m.reply <- `{"diagnosis":"先寄存多余鉴定书"}`
+		m.reply <- `{"diagnosis":"先寄存多余鉴定书","goal":"explore","reason":"丢掉备用鉴定书"}`
 		waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 		w.Do(func() {
 			if w.countItem(e, 2474) != 2 || e.eventDone(55) || !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {
-				return h.Kind == "任务排查" && strings.Contains(h.Text, "先寄存多余鉴定书")
+				return h.Kind == "任务排查" && strings.Contains(h.Text, "未采用模型处置建议") && strings.Contains(h.Text, "不要丢弃")
 			}) {
 				t.Error("missing review or consumed materials")
+			}
+			for _, h := range e.aiActor.history {
+				if strings.Contains(h.Text, "先寄存多余鉴定书") || strings.Contains(h.Text, "丢掉备用鉴定书") {
+					t.Error("untrusted disposal text retained")
+				}
+			}
+			if cur := e.aiActor.resident.intent; cur.Goal != "explore" || !strings.Contains(cur.Reason, "不要丢弃") {
+				t.Errorf("wrong intent: %s %s", cur.Goal, cur.Reason)
+			}
+			if got := w.aiActors.activityReviews; got != (ActivityReviewStats{Requested: 1, Diagnosed: 1, Accepted: 1}) {
+				t.Errorf("wrong review counts: %+v", got)
 			}
 		})
 		return
@@ -136,6 +147,9 @@ func TestScriptHelpWaterPlayer(t *testing.T) {
 				return
 			}
 			e.inv[slot] = spare
+			if step, ok := w.nativeActivityStep(e, plan); !ok || !step.ProtectedHandIn || !w.activityReviewConditions(e, step).protectedHandIn {
+				t.Error("unprotected permit hand-in")
+			}
 			if k := guide(); k == nil || !strings.Contains(k.Next, "只携带一张采伐许可证") {
 				t.Errorf("extra permit at %d: %+v", slot, k)
 			}

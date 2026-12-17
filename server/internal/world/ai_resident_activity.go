@@ -775,9 +775,11 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	}
 	if ok && step.Blocked == "" && step.Target.NPC == "poru/team02" && e.eventNow(56) &&
 		!hasSingleDioToHandIn(e) {
+		step.ProtectedHandIn = true
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
 	}
 	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Phase == "submit" && step.Target.NPC == "poru/team02" && !w.singleHeroMaterial(e, 2478) {
+		step.ProtectedHandIn = true
 		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证" + w.heroMaterialAdvice(e, 2478)
 	}
 	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
@@ -789,8 +791,10 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.DialogueEvent == 55 {
 		switch {
 		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
+			step.ProtectedHandIn = true
 			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
 		case !w.singleHeroMaterial(e, 2474):
+			step.ProtectedHandIn = true
 			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书" + w.heroMaterialAdvice(e, 2474)
 		}
 	}

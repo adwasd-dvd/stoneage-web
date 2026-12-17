@@ -116,6 +116,9 @@ type State struct {
 }
 
 type Step struct {
+	// ProtectedHandIn marks a server-verified hand-in restriction. Free-form
+	// model text cannot supersede it in a resident's history or intent.
+	ProtectedHandIn                    bool `json:"-"`
 	Plan, PlanID, Task, Phase, Blocked string
 	DialogueType                       string
 	DialogueEvent                      int
