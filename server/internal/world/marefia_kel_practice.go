@@ -1,7 +1,13 @@
 package world
 
 const mmKelReturn = "mm-journey-kel-return"
-const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，可用萨村单人羽毛（13061），从萨村到柯尔克坑道 10103（43,43）练至当前上限。备好人宠补给，满级后可用加加村单人羽毛（13063）接过桥路线。"
+const kelPracticeRoad = "从萨村到柯尔克坑道 10103（43,43），备好人宠补给，练至当前上限。"
+const kelReturnAdvice = "一代 MM 解限到 35 或 40 后，" + kelPracticeRoad + "单人羽毛仅限未组队时使用，带货或携带 2609、2704 时勿飞。萨村用 13061，到达上限后回加加村用 13063。"
+const kelNoFlight = "暂勿使用羽毛。检查队伍、货物和传送限制，飞行会清除 2609、2704。"
+
+func (w *World) kelFlightBlocked(e *entity) bool {
+	return e.party != nil || noWarpFloors[e.floor] || residentHasFreight(e) || w.automaticWarpBlocked(e)
+}
 
 func kelReturnStage(e *entity, p *Pet) bool {
 	return p != nil && !p.Away && p.Owner == e.char.ID && p.TempNo == transPetRebel && (p.LimitLevel == 35 || p.LimitLevel == 40) && p.Level >= p.LimitLevel-5 && p.Level < p.LimitLevel
@@ -94,18 +100,24 @@ func (w *World) residentKelReturn(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	d := w.importedAssistRoutes[mmKelReturn]
+	if len(d.script.Steps) == 0 || d.script.Steps[0].Floor != 1000 {
+		return nil, ""
+	}
+	// On a starting map the route cursor always returns step zero. Check
+	// that the resident can actually walk there before committing a ticket.
+	start := nativeRouteWaypoint(d.script.Steps[0])
 	if e.floor == 4000 || e.floor == 20301 {
 		landing := *e
 		landing.floor, landing.x, landing.y = 1000, 92, 99
-		if _, _, ok := w.nativeTrainingRouteStep(&landing, d, -1); !ok {
+		if !w.residentPathReaches(&landing, start, 32) {
 			return nil, ""
 		}
-		if noWarpFloors[e.floor] || residentHasFreight(e) || w.automaticWarpBlocked(e) || w.samugirPracticeTicket(e) < 0 || !w.aiWalkable(1000, 92, 99) {
+		if w.kelFlightBlocked(e) || w.samugirPracticeTicket(e) < 0 || !w.aiWalkable(1000, 92, 99) {
 			return nil, ""
 		}
 		return m, mmKelFeather
 	}
-	if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok {
+	if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok || e.floor == 1000 && !w.residentPathReaches(e, start, 32) {
 		return nil, ""
 	}
 	return m, mmKelReturn

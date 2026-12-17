@@ -87,11 +87,20 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 				}
 				if route := w.importedAssistRoutes[mmKelReturn].script; route != nil && (e.floor == 1000 || route.IncludesFloor(e.floor)) {
 					if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[mmKelReturn], -1); ok {
-						return mmKelReturn, progress + kelReturnAdvice
+						return mmKelReturn, progress + kelPracticeRoad
 					}
 				}
 			}
-			return "", progress + kelReturnAdvice
+			if e.floor == 1000 {
+				return "", progress + "已在萨村，检查路线起点（93,101）。" + kelPracticeRoad
+			}
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + kelPracticeRoad
+			}
+			if w.samugirPracticeTicket(e) >= 0 {
+				return "", progress + "可手动使用萨村单人羽毛（13061）。" + kelPracticeRoad
+			}
+			return "", progress + "请先自行前往萨村。" + kelPracticeRoad
 		case poruPracticeStage(e, m):
 			if e.floor == 5542 && w.importedAssistRoutes[mmPoruPractice].script != nil {
 				return mmPoruPractice, progress + poruPracticeAdvice
@@ -162,6 +171,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	if kinzoDestination(m.Level, floor) {
 		hint = kinzoAdvice
 		if e.floor == 10103 && m.TempNo == transPetRebel && (m.Level == 35 || m.Level == 40) {
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + kinzoAdvice
+			}
 			return "", progress + "换回主战宠，检查体力和补给，手动使用加加村单人羽毛（13063）或自行到加加村。" + kinzoAdvice
 		}
 	}

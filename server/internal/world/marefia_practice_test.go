@@ -833,6 +833,22 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	if p, leg := w.residentMarefiaLeg(e); ticket < 0 || p != m || leg != mmKelFeather {
 		t.Fatal("kel departure", leg, w.countItem(e, 1506), e.floor, m.Level, m.LimitLevel)
 	}
+	first := &w.importedAssistRoutes[mmKelReturn].script.Steps[0]
+	old := first.At
+	first.At = activities.Point{-1, -1}
+	_, blockedLeg := w.residentMarefiaLeg(e)
+	first.At = old
+	if blockedLeg == mmKelFeather {
+		t.Fatal("ticket for unreachable approach")
+	}
+	hazard := w.addItem(e.inv, w.newItem(w.game.Items[2609]))
+	if hazard < 0 {
+		t.Fatal("hazard setup")
+	}
+	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
+		t.Fatal("unsafe flight")
+	}
+	e.inv[hazard] = nil
 	held := e.inv[ticket]
 	e.inv[ticket] = nil
 	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
@@ -867,10 +883,6 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		if run := e.aiActor.resident.sharedAssist; run != nil && run.id == mmKelReturn && landed {
 			walked = true
-		}
-		if i == 4 || i == 100 || i == 1500 || i == 6000 {
-			_, leg := w.residentMarefiaLeg(e)
-			t.Log("kel", i, e.aiActor.resident.intent.Goal, residentSelectedBid(e.aiActor.resident.intent).marefiaLeg, w.freeBagSlots(e), e.floor, e.x, e.y, e.aiActor.goal, leg, m.Level, m.HP, e.char.HP, w.countItem(e, 1506))
 		}
 	}
 	if m.Level != 35 || e.floor != 10103 || !walked || fights == 0 {
@@ -1571,6 +1583,10 @@ func testFirstPractice(t *testing.T, walk bool) {
 			t.Error("ticket")
 			return
 		}
+		if _, hint := w.marefiaJourney(e); !strings.Contains(hint, "13061") {
+			t.Error("no ticket hint", hint)
+		}
+		checkKelFlightHazard(t, w, e, 2609)
 		ticketGuard = e.inv[slot].dropGuard()
 		for range 10 {
 			if w.addItem(e.inv, w.newItem(g.Items[1506])) < 0 {
@@ -1606,7 +1622,18 @@ func testFirstPractice(t *testing.T, walk bool) {
 		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13063") {
 			t.Error("return", step, hint)
 		}
+		checkKelFlightHazard(t, w, e, 2704)
 	})
+}
+func checkKelFlightHazard(t *testing.T, w *World, e *entity, id int) {
+	t.Helper()
+	// Training loot may fill the pack. Restore the slot before continuing.
+	old := e.inv[len(e.inv)-1]
+	defer func() { e.inv[len(e.inv)-1] = old }()
+	e.inv[len(e.inv)-1] = w.newItem(w.game.Items[id])
+	if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, kelNoFlight) {
+		t.Error("unsafe flight", step, hint)
+	}
 }
 func trainingAim(e *entity) (target, skill int) {
 	target, skill = -1, -1
