@@ -969,11 +969,12 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 // Start off the ordinary Namida path, at the tiger anchor. Exercise the
 // opportunity and handback separately from reaching this area naturally.
 func TestResidentTigerRouteStop(t *testing.T) {
-	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false) })
-	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true) })
+	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false, false) })
+	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, false) })
+	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, true) })
 }
 
-func checkTigerRouteStop(t *testing.T, reachable bool) {
+func checkTigerRouteStop(t *testing.T, reachable, timed bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		p, e := readyCaptureResident(t, w, true)
@@ -1001,6 +1002,9 @@ func checkTigerRouteStop(t *testing.T, reachable bool) {
 			t.Error("no training waypoint")
 			return
 		}
+		clock, now := w.now, w.now()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
 		w.startResidentNativeRoute(e, route, i)
 		at, name := w.residentBabyHuntOffer(e, 1)
 		if name != target || at.x != spot.x || at.y != spot.y || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
@@ -1008,21 +1012,31 @@ func checkTigerRouteStop(t *testing.T, reachable bool) {
 			return
 		}
 		run := r.script
-		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining < 74*time.Second || remaining > 75*time.Second {
+		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining != 75*time.Second {
 			t.Errorf("unexpected hunt %q at %v for %v", run.catchNames, run.huntAnchor, remaining)
 			return
 		}
-		run.expires = w.now()
-		w.stepResidentScript(e)
+		if timed {
+			deadline := run.expires
+			for now.Before(deadline) {
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				if e.fight != nil || run.huntCaught || now.Before(deadline) && (r.script != run || r.nativeRouteID != route.ID || r.nativeRouteStep != i) {
+					t.Errorf("early handback remaining=%v goal=%s step=%d", deadline.Sub(now), p.goal, r.nativeRouteStep)
+					return
+				}
+			}
+		} else {
+			run.expires = w.now()
+			w.stepResidentScript(e)
+		}
 		if r.script != nil || r.nativeRouteID != route.ID || r.nativeRouteStep != i || r.intent.Goal != "train" {
 			t.Error("lost route on expiry")
 			return
 		}
 		goal := nativeRouteWaypoint(route.Steps[i])
 		if reachable {
-			clock, now := w.now, w.now()
-			defer func() { w.now = clock }()
-			w.now = func() time.Time { return now }
 			x, y := e.x, e.y
 			// The local path detours around terrain. Allow one decision per
 			// tile, even when the waypoint is much closer in a straight line.
