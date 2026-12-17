@@ -37,8 +37,20 @@ func (w *World) mmCaveRoad(e *entity, level, floor int) (string, string) {
 		if r.script == nil || len(r.script.Steps) == 0 || !r.script.IncludesFloor(e.floor) {
 			return false
 		}
-		s, _, ok := w.nativeTrainingRouteStep(e, r, -1)
-		return ok && max(abs(e.x-s.At[0]), abs(e.y-s.At[1])) <= 14
+		s, index, ok := w.nativeTrainingRouteStep(e, r, -1)
+		if !ok {
+			return false
+		}
+		if s.Floor == e.floor && max(abs(e.x-s.At[0]), abs(e.y-s.At[1])) <= 14 {
+			return true
+		}
+		// The route cursor advances when the nearest point has been reached.
+		// Some pairs of checkpoints are more than 20 tiles apart.
+		if index > 0 && index <= len(r.script.Steps) {
+			prev := r.script.Steps[index-1]
+			return prev.Floor == e.floor && nativeRouteWaypoint(prev).reached(e.x, e.y)
+		}
+		return false
 	}
 	if near(d) {
 		if k := w.sceneryKnowledge(e, id); k != nil && k.Phase == "travel" {

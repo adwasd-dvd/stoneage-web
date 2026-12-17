@@ -2624,7 +2624,7 @@ func marefiaWalkRunner(t *testing.T, w *World, id int) func(string, int) {
 				now = now.Add(time.Second)
 				e.stepTokens = StepBurst
 				w.tickPlayerAssistTasks()
-				if stopAt != 0 && e.floor == stopAt {
+				if stopAt != 0 && e.floor == stopAt && (stopAt != 30301 || e.y <= 10) {
 					return
 				}
 			}

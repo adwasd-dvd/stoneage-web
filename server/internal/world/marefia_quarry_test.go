@@ -37,6 +37,17 @@ func TestMarefiaQuarry(t *testing.T) {
 					t.Error("below gate level", s)
 				}
 				e.char.Level = 65
+				for _, pt := range [][3]int{{5000, 35, 34}, {300, 215, 329}} {
+					probe := *e
+					probe.floor, probe.x, probe.y = pt[0], pt[1], pt[2]
+					want := mmGateRoad
+					if pt[0] == 5000 {
+						want = fordTripFor(level).walk
+					}
+					if step, h := w.marefiaJourney(&probe); step != want {
+						t.Error("gate approach", pt, step, h)
+					}
+				}
 				if level == 65 {
 					inv := *e.inv
 					for w.freeBagSlots(e) > 2 {
@@ -63,7 +74,7 @@ func TestMarefiaQuarry(t *testing.T) {
 				}
 				w.Enter(saved, cl)
 			}
-			for _, f := range []int{30305, 30306, 30305, 30306, 300} {
+			for _, f := range []int{30301, 30305, 30306, 30305, 30306, 300} {
 				runStep(route, f)
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
 				relogin()
