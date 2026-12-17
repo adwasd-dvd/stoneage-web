@@ -12,13 +12,13 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "proof", "proof-revised", "mixed", "mixed-revised", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "proof", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
-			mixed := mode == "mixed" || mode == "mixed-revised"
-			withProof := mode == "proof" || mode == "proof-revised" || mixed
-			withHistory := withProof || mode == "price-conflict" || mode == "unverified"
+			mixed := mode == "mixed" || mode == "mixed-revised" || mode == "mixed-after-revision"
+			withProof := mode == "proof" || mode == "proof-revised" || mode == "mixed" || mode == "mixed-revised"
+			withHistory := withProof || mixed || mode == "price-conflict" || mode == "unverified"
 			var source *activities.Script
 			var price int
 			var m scriptHelpModel
@@ -55,8 +55,11 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					p.suspended = false
 					price = lesson.spec.Price
 					switch mode {
-					case "mixed", "mixed-revised":
+					case "mixed", "mixed-revised", "mixed-after-revision":
 						addAlternativeFeatherRecords(w, lesson)
+						if mode == "mixed-after-revision" {
+							source.Code = append(source.Code, []string{"end"})
+						}
 					case "price-conflict":
 						lesson.spec.Price++
 					case "unverified":
