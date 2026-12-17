@@ -10,6 +10,18 @@ import (
 
 const mineDeparture = "mine-departure"
 
+// Match useUp without mutating items shared with the live inventory.
+// The caller passes a shallow copy of the bag with a known ticket slot.
+func previewFeatherUse(bag *inventory, slot int) {
+	ticket := *bag[slot]
+	ticket.Pile = ticket.count() - 1
+	if ticket.Pile == 0 {
+		bag[slot] = nil
+	} else {
+		bag[slot] = &ticket
+	}
+}
+
 // North Island 34, lines 376–397. Re-evaluate the native mine job as it
 // would look after landing. Keep tickets available for ongoing mail and island circuits.
 func (w *World) planMineDeparture(e *entity) southDeparturePlan {
@@ -41,11 +53,8 @@ func (w *World) planMineDeparture(e *entity) southDeparturePlan {
 	probe := *e
 	probe.floor, probe.x, probe.y = 1000, 92, 99
 	if slot >= 0 {
-		if e.inv[slot].count() != 1 {
-			return none
-		}
 		bag := *e.inv
-		bag[slot] = nil
+		previewFeatherUse(&bag, slot)
 		probe.inv = &bag
 	} else {
 		if w.freeBagSlots(e) == 0 {

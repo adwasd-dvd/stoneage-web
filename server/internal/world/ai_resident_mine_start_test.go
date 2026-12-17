@@ -188,3 +188,62 @@ func checkMineDepartureGuards(t *testing.T, w *World, e *entity) {
 	reject("cooldown")
 	r.lastScript, r.lastScriptUntil = "", time.Time{}
 }
+
+func TestMineDepartureStack(t *testing.T) {
+	g := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "mine-stack.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for stage := 0; stage < 2; stage++ {
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.saves)
+		defer w.Flush(8 * time.Second)
+		gemLibrary(t, w)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		if stage == 1 {
+			w.startAIResident(p)
+			e := p.entity
+			if e == nil || e.floor != 1000 || w.countItem(e, 13061) != 1 || w.freeBagSlots(e) != 6 || e.char.Gold != 50000 || w.mineEntry(e).Reason != "" {
+				t.Fatal("landing reload")
+			}
+			return
+		}
+		e := w.placeAIActor(p, 2009, 16, 34)
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		ticket := w.newItem(g.Items[13061])
+		if !g.Items[13061].CanPile || w.addItem(e.inv, ticket) < 0 {
+			t.Fatal("ticket setup")
+		}
+		for w.freeBagSlots(e) > 6 {
+			if w.addItem(e.inv, w.newItem(g.Items[1507])) < 0 {
+				t.Fatal("bag setup")
+			}
+		}
+		extra := w.addItem(e.inv, w.newItem(g.Items[1507]))
+		if extra < 0 || w.freeBagSlots(e) != 5 || w.planMineDeparture(e).value <= 0 {
+			t.Fatal("last ticket should free its slot")
+		}
+		ticket.Pile = 2
+		if w.planMineDeparture(e).value > 0 || w.stepMineDeparture(e) || e.floor != 2009 || w.countItem(e, 13061) != 2 {
+			t.Fatal("stack still needs a slot")
+		}
+		e.inv[extra] = nil
+		if w.planMineDeparture(e).value <= 0 || w.countItem(e, 13061) != 2 {
+			t.Fatal("preview touched stack")
+		}
+		if !w.stepMineDeparture(e) || e.floor != 1000 || w.countItem(e, 13061) != 1 || w.freeBagSlots(e) != 6 {
+			t.Fatal("flight")
+		}
+		w.saveAIActor(e)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("save")
+		}
+	}
+}

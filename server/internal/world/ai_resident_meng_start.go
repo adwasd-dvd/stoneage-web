@@ -94,13 +94,7 @@ func (w *World) planMengDeparture(e *entity) southDeparturePlan {
 		// The flight spends one Marina ticket. The native plan prices its
 		// replacement only if there is no other return ticket in the bag.
 		slot := residentFreightFeatherItemSlot(&probe, 13062)
-		ticket := *bag[slot]
-		ticket.Pile = ticket.count() - 1
-		if ticket.Pile == 0 {
-			bag[slot] = nil
-		} else {
-			bag[slot] = &ticket
-		}
+		previewFeatherUse(&bag, slot)
 	} else {
 		if e.floor == 2000 && need == 0 {
 			return none
