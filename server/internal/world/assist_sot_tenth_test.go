@@ -122,7 +122,7 @@ func TestSOTDTenth(t *testing.T) {
 						reject(buy)
 					} else {
 						entry := w.sotEntry(e)
-						if strings.Contains(entry.Reason, "补购") != (mode == "flight") || strings.Contains(entry.Progress, "已有玛丽娜丝集体羽毛") != (mode == "flight") || !run(buy) || countItem(e, 13062) != 1 || e.char.Gold != 3000 || e.x != 67 || e.y != 63 {
+						if strings.Contains(entry.Reason, "补购") != (mode == "group") || strings.Contains(entry.Progress, "已有玛丽娜丝集体羽毛") != (mode == "flight") || !run(buy) || countItem(e, 13062) != 1 || e.char.Gold != 3000 || e.x != 67 || e.y != 63 {
 							t.Errorf("buy %+v", w.sotEntry(e))
 							return
 						}
