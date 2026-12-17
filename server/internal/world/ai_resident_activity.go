@@ -465,6 +465,13 @@ func (w *World) pursueResidentActivity(e *entity, id string) bool {
 	for _, p := range residentActivities {
 		// A full script roster cannot fall back to a walk without a pair.
 		if residentRebirthCavePlan(p.ID) && r.script == nil && hasMatureMarefia(e) {
+			// A scored missing-feather trip can shop, but may not fly
+			// until the interpreter has taken ownership of the pair.
+			if id == "dark-cave-entry" && p.ID == id && w.aiActors.activeScriptTrials < 6 &&
+				residentSelectedBid(r.intent).Quest == id && !w.residentActivityCoolingAfterDeath(e, w.aiActors.activityScripts[id]) &&
+				w.stepResidentQuestTravel(e, p) {
+				return true
+			}
 			continue
 		}
 		if id == "" && p.ID == "dream-light" {

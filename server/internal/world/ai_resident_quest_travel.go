@@ -27,6 +27,9 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 		return residentQuestFare{}, false
 	}
 	featherRoute := stepOK && step.Target.Action == "feather"
+	if plan.ID == "dark-cave-entry" && (!featherRoute || step.Lack == nil || step.Lack.Name != fordeFeather || w.residentBlessingCandidate(e, nil) == nil || w.freeBagSlots(e) < 3 || w.automaticWarpBlocked(e)) {
+		return residentQuestFare{}, false
+	}
 	resuming := w.canResumeFiveBrothersByFeather(e, plan)
 	atDeparture := e.floor == r.circuit.villageFloor || resuming && w.playerAtCaveDeparture(e)
 	if plan.StartFeather <= 0 && !featherRoute || !atDeparture || e.char.Level < plan.Level ||

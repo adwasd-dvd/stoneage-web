@@ -63,6 +63,12 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart) {
 		if w.canReachPetCaveEntrance(&east) || strings.Contains(w.petCaveAdvice(&east), "经西侧两道守卫") {
 			t.Error("claimed disconnected east field")
 		}
+		if start.floor == fishingVillage {
+			a, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
+			s, ok := w.residentActivityStep(e, a)
+			_, blocked := w.residentActivityStartCheck(e, a, s)
+			t.Log("departure", ok, s.Blocked, s.Target, blocked, w.residentQuestOpportunity(e, a, s, w.residentDecisionState(e)))
+		}
 		if w.pursueResidentActivity(e, "dark-cave-entry") {
 			t.Error("unbound walk")
 		}
