@@ -970,6 +970,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 	}
 	r := e.aiActor.resident
+	if finish := w.watchActivityReview(e, plan, step); finish != nil {
+		defer finish()
+	}
 	route := step.Target
 	x, y := route.At[0], route.At[1]
 	label := step.Plan + " · " + step.Task
@@ -1392,6 +1395,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedActivityArrival = route.To
+	}
+	if result.refused == "" && e.fight != nil && r.activityReview != nil {
+		w.watchReviewedGuard(e, n, plan, step, assistRoutePoint{floor, x, y})
 	}
 	if canLearnGuard && result.refused == "" {
 		w.observeResidentGuardWin(e, n, plan, step, guardStep, trace)

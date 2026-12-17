@@ -282,6 +282,14 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	instructions := AIActorPlanPrompt
 	activityReview := strings.HasPrefix(reason, "任务排查｜")
+	var ticket *activityReviewTicket
+	if activityReview && p.resident != nil {
+		if a := p.resident.activityReview; a != nil && !a.sent && a.label == reason {
+			ticket = a
+			a.sent = true
+			w.aiActors.activityReviews.Requested++
+		}
+	}
 	if stall.count > 0 {
 		input.Stall = w.residentStallFacts(e, stall)
 		instructions = residentStallInstructions(input.Stall)
@@ -310,6 +318,9 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 			p.planning = false
 			if activityReview {
 				if diagnosis := []rune(strings.Join(strings.Fields(d.Diagnosis), " ")); len(diagnosis) > 0 {
+					if ticket != nil {
+						w.aiActors.activityReviews.Diagnosed++
+					}
 					w.recordAIProfile(p, "任务排查", reason+" · "+string(diagnosis[:min(160, len(diagnosis))]))
 					w.saveAIActor(e)
 				}
@@ -331,10 +342,17 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			if p.resident != nil && w.aiActors.adaptiveTraining {
+				if ticket != nil && !w.reviewStillCurrent(e, ticket) {
+					return
+				}
 				assisted := stall.count > 0 && p.resident.intent == currentIntent &&
 					w.startResidentStallAssist(e, input.Stall.AssistAction, d.AssistID)
 				if assisted || (p.resident.intent == currentIntent && w.acceptResidentScoredAdvice(e, d.Goal, d.Reason)) {
 					w.aiActors.acceptedModelDecisions++
+					if ticket != nil {
+						ticket.accepted = true
+						w.aiActors.activityReviews.Accepted++
+					}
 					if a := stall.waitReceipt; a != nil {
 						*a = residentWaitReceipt{accepted: true, trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp}
 						w.residentWaitEscalations().ModelAccepted++

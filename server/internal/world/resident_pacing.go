@@ -343,6 +343,7 @@ type ResidentWorldStatus struct {
 	// the current UTC day (#608).
 	Arrivals          ArrivalStats               `json:"arrivals"`
 	SupplyExperience  experienceScriptStatus     `json:"supply_experience"`
+	ActivityReviews   ActivityReviewStats        `json:"activity_reviews"`
 	ScriptHelp        ScriptHelpStatus           `json:"script_help"`
 	ModelUsage        ResidentModelUsageStatus   `json:"model_usage"`
 	ExchangeDay       string                     `json:"exchange_day,omitempty"`
@@ -488,6 +489,7 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 			WaitEscalations: w.aiActors.waitEscalations, ModelUsage: w.aiActors.modelUsage.snapshot(now),
 			ScriptResume:     w.aiActors.scriptResume,
 			ScriptHelp:       w.aiActors.scriptHelp,
+			ActivityReviews:  w.aiActors.activityReviews,
 			SupplyExperience: experienceScriptStatus{Enabled: w.experienceLearningEnabled(), Usage: w.experienceUsage},
 			Arrivals:         w.aiActors.arrivals,
 			PetFusion:        w.aiActors.fusion.snapshot(),
