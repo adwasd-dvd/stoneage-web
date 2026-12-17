@@ -383,7 +383,14 @@ func TestCompassResidentReload(t *testing.T) {
 		if phase == 1 {
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(e.aiActor.resident.intent)
-			if bid.Quest != compassPrizeID || !w.runResidentScoredAction(e, bid) {
+			// Also exercise an exchange dispatched as fallback when the
+			// preferred action cannot start. Both scores predate the prize.
+			r := e.aiActor.resident
+			r.intent.Goal = "unavailable"
+			r.intent.Ranking = &[13]residentBid{{Goal: r.intent.Goal}, bid}
+			r.intent.Until = w.now().Add(time.Hour)
+			r.nextIntent = r.intent.Until
+			if bid.Quest != compassPrizeID || !w.stepResidentSelectedSkill(e) {
 				t.Fatalf("choice %s %s", bid.Goal, bid.Quest)
 			}
 			now := w.now()
@@ -404,6 +411,9 @@ func TestCompassResidentReload(t *testing.T) {
 					}
 					reward = id
 				}
+			}
+			if now.Before(r.intent.Until) || now.Before(r.nextIntent) {
+				t.Fatal("fallback exchange kept stale scores")
 			}
 			if reward == 0 {
 				t.Fatal("missing reward")

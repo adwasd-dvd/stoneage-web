@@ -212,7 +212,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 
 		// The statue took all four gems. Retire the spent exchange decision
 		// before a training recall can take us away from the summit.
-		if run.id == compassPrizeID && residentSelectedBid(r.intent).Quest == run.id {
+		if run.id == compassPrizeID {
 			r.intent.Until, r.nextIntent = w.now(), w.now()
 		}
 
