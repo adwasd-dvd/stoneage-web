@@ -276,7 +276,7 @@ func TestScriptHelpNativeActivity(t *testing.T) {
 	w.Do(func() {
 		w.stepResidentScript(e)
 		stats := w.aiActors.scriptHelp
-		if stats.Choices.Activity != (interpreterChoiceCounts{Requested: 1, Check: 1}) || stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
+		if stats.Resident.Guide.Check != 1 || stats.Resident.Guide.Executed != 0 || stats.Choices.Activity != (interpreterChoiceCounts{Requested: 1, Check: 1}) || stats.Resident.Executed != 0 || stats.Resident.Advanced != 0 || stats.Resident.Handback != 1 || run.pc != 0 {
 			t.Errorf("activity %+v", stats)
 		}
 		if !slices.ContainsFunc(e.aiActor.history, func(h aiActorMilestone) bool {

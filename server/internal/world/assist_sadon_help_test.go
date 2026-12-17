@@ -77,10 +77,10 @@ func TestSadonApproachHelp(t *testing.T) {
 					t.Error(s)
 				}
 				if change == "retry" {
-					if s.Guide.Advanced != 1 || s.Executed != 1 || !e.eventNow(13) || w.countItem(e, 2431) != 1 {
+					if s.Guide.Retry != 1 || s.Guide.Executed != 1 || s.Guide.Advanced != 1 || s.Executed != 1 || !e.eventNow(13) || w.countItem(e, 2431) != 1 {
 						t.Errorf("no commission %+v", s)
 					}
-				} else if s.Executed != 0 || s.Advanced != 0 || task.state != "paused" || w.hasItem(e, 2431) {
+				} else if s.Guide != (scriptGuideUsage{Requested: 1}) || s.Executed != 0 || s.Advanced != 0 || task.state != "paused" || w.hasItem(e, 2431) {
 					t.Errorf("stale advice %+v", s)
 				}
 			})

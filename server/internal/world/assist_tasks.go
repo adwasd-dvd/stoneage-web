@@ -1104,7 +1104,7 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 			}
 			w.afterGapFill(e, task.after, state, reason)
 			if q := task.after.help; q != nil && q.stats != nil && task.care.supply.spent == q.plan.FillGold {
-				q.stats.Executed++
+				q.recordExecution()
 				if original := task.after.resume; state == "done" && e.assistTask == original && original.state == "running" {
 					original.help.progress = q
 				}

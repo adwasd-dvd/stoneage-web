@@ -115,6 +115,11 @@ type ScriptHelpStats struct {
 // Exchange counts are a subset of guide counts. These describe the
 // context supplied with the request, never attribution to a particular hint.
 type scriptGuideUsage struct {
+	Keep              uint64 `json:"keep,omitempty"`
+	Check             uint64 `json:"check,omitempty"`
+	Retry             uint64 `json:"retry,omitempty"`
+	Fill              uint64 `json:"fill,omitempty"`
+	Executed          uint64 `json:"executed,omitempty"`
 	Requested         uint64 `json:"requested"`
 	Advanced          uint64 `json:"advanced"`
 	ExchangeRequested uint64 `json:"exchange_requested"`
@@ -131,6 +136,36 @@ func (q *assistHelpRequest) recordRequest() {
 		if k.PastExchange {
 			q.stats.Guide.ExchangeRequested++
 		}
+	}
+}
+
+// Count only choices accepted after rechecking the original request.
+// A player preview may never be confirmed.
+func (q *assistHelpRequest) recordChoice(choice string) {
+	q.stats.Valid++
+	if choice == "fill" || choice == "retry" {
+		q.stats.Selected++
+	}
+	if q.plan.QuestKnowledge == nil {
+		return
+	}
+	g := &q.stats.Guide
+	switch choice {
+	case "keep":
+		g.Keep++
+	case "check":
+		g.Check++
+	case "retry":
+		g.Retry++
+	case "fill":
+		g.Fill++
+	}
+}
+
+func (q *assistHelpRequest) recordExecution() {
+	q.stats.Executed++
+	if q.plan.QuestKnowledge != nil {
+		q.stats.Guide.Executed++
 	}
 }
 
@@ -587,10 +622,7 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		state, detail = "unavailable", "未得到可用建议，已保留原步骤。"
 	default:
 		if q.stats != nil {
-			q.stats.Valid++
-			if choice == "fill" || choice == "retry" {
-				q.stats.Selected++
-			}
+			q.recordChoice(choice)
 		}
 		if q.plan.Failure == assistReasonPath && w.aiActors != nil && q.stats != nil {
 			counts := w.aiActors.scriptHelp.pathChoices(e, q.plan)
@@ -691,7 +723,7 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 		w.resumePlayerAssistTask(e, task, "条件复核通过，继续原步骤")
 		task.hasRoute = keepRoute
 		if q.stats != nil {
-			q.stats.Executed++
+			q.recordExecution()
 			task.help.progress = q
 		}
 	case "fill":

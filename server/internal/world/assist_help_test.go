@@ -1147,11 +1147,20 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 			}
 			cl.take()
 			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			q.stats = &ScriptHelpStats{}
+			q.recordRequest()
 			task.help.request = q
 			if choice == "fill" {
 				w.settleAssistHelp(e, task, q, "fill", false)
 			} else {
 				w.settleAssistHelp(e, task, q, "check", false)
+			}
+			want := scriptGuideUsage{Requested: 1, Check: 1}
+			if choice == "fill" {
+				want = scriptGuideUsage{Requested: 1, Fill: 1}
+			}
+			if q.stats.Guide != want {
+				t.Errorf("%s before confirmation: %+v", choice, q.stats.Guide)
 			}
 			s, ok := find[*proto.AssistHelpStatus](cl.take())
 			if !ok || task.state != "paused" || e.char.Gold != 100000 || (q.previewID != "") != (choice == "fill") {
