@@ -455,3 +455,52 @@ func TestResidentMarefiaSamugirRetry(t *testing.T) {
 		})
 	}
 }
+
+// Stage only the direct interpreter's last instruction. The shared
+// controller covers the actual journey, battle and delayed observation.
+func TestResidentMarefiaDirectCrowd(t *testing.T) {
+	path := os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")
+	if path == "" {
+		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
+	}
+	w, _, g := setup(t)
+	w.Do(func() {
+		e := contractTestResident(t, w, 100, 365, 440)
+		prepareSharedAssistResident(w, e)
+		e.char.Level = 90
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet := w.petFromEnemy(g.Battle.Enemies[1479])
+		pet.Owner, pet.Level, pet.LimitLevel = e.char.ID, 15, 15
+		pet.HP = w.petMaxHP(pet)
+		e.pets.Pets[2] = pet
+		bp := w.petFromEnemy(g.Battle.Enemies[1481])
+		bp.Owner, bp.Level, bp.VariableAI = e.char.ID, 80, 10000
+		bp.HP = w.petMaxHP(bp)
+		e.pets.Pets[0], e.pets.Battle = bp, 0
+		if _, err := w.LoadAIResidentScripts(path); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		r := e.aiActor.resident
+		if msg := w.assignResidentScript(e, mmKatanFromCamp); r.script == nil {
+			t.Error(msg)
+			return
+		}
+		w.placeOnFloor(e, 1400, 72, 107, 0)
+		r.script.pc = len(r.script.script.Code)
+		for range 81 {
+			w.putGround(1400, 72, 107, "gold", "", 0, &ground{gold: 1})
+		}
+		start := w.now()
+		for range katanCrowdLimit {
+			if !w.stepResidentScript(e) {
+				t.Error("released before final observation")
+				return
+			}
+		}
+		if r.script != nil || pet.LimitLevel != 15 || e.aiActor.nextStep.Before(start.Add(katanLastObservation)) {
+			t.Error("direct timeout lost last observation")
+		}
+	})
+}

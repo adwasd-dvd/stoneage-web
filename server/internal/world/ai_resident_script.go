@@ -484,6 +484,10 @@ func (w *World) stepResidentScript(e *entity) bool {
 					return true
 				}
 				w.finishResidentScript(e, detail, raised)
+				if run.entryID == mmKatanFromCamp && run.samugir.crowded == katanCrowdLimit {
+					p.nextStep = now.Add(katanLastObservation)
+					return true
+				}
 				return false
 			}
 			w.finishResidentScript(e, "脚本已走到末尾", true)

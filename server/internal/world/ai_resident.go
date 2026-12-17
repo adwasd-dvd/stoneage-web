@@ -339,7 +339,7 @@ func (w *World) stepAIResident(e *entity) {
 		// Give the landing one last observation before a training recall,
 		// including a walk that releases shared assist on this tick.
 		if before < katanCrowdLimit && r.katanTalk.crowded >= katanCrowdLimit {
-			p.nextStep = w.now().Add(15 * time.Second)
+			p.nextStep = w.now().Add(katanLastObservation)
 			return
 		}
 	}

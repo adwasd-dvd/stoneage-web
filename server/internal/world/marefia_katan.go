@@ -3,6 +3,7 @@ package world
 import (
 	"sa/server/internal/activities"
 	"slices"
+	"time"
 )
 
 const katanSceneryID = "mm-katan-15"
@@ -47,6 +48,7 @@ func (w *World) withKatanScenery(programs []*activities.Script) []*activities.Sc
 
 const mmKatanFromCamp = "mm-katan-from-camp-15"
 const katanCrowdLimit = 30
+const katanLastObservation = 15 * time.Second
 
 // Keep both shorter walks available. A return through Samugir is only
 // travel here, so its Lv10 pet dialogue must not run between segments.
