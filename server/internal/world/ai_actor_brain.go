@@ -315,6 +315,12 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				}
 			}
 			if stall.count > 0 {
+				if a := stall.waitReceipt; a != nil {
+					_, _, lapse := w.aiActors.waitCap.thresholds()
+					if p.resident == nil || p.resident.waitCap.receipt != a || w.now().Sub(p.resident.waitCap.seen) >= lapse {
+						return
+					}
+				}
 				w.recordResidentStallReview(p, reason, d)
 				now := w.now()
 				if !w.residentStallCurrent(e, &stall, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
@@ -325,13 +331,14 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			if p.resident != nil && w.aiActors.adaptiveTraining {
-				if stall.count > 0 && p.resident.intent == currentIntent &&
-					w.startResidentStallAssist(e, input.Stall.AssistAction, d.AssistID) {
+				assisted := stall.count > 0 && p.resident.intent == currentIntent &&
+					w.startResidentStallAssist(e, input.Stall.AssistAction, d.AssistID)
+				if assisted || (p.resident.intent == currentIntent && w.acceptResidentScoredAdvice(e, d.Goal, d.Reason)) {
 					w.aiActors.acceptedModelDecisions++
-					return
-				}
-				if p.resident.intent == currentIntent && w.acceptResidentScoredAdvice(e, d.Goal, d.Reason) {
-					w.aiActors.acceptedModelDecisions++
+					if a := stall.waitReceipt; a != nil {
+						*a = residentWaitReceipt{accepted: true, trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp}
+						w.residentWaitEscalations().ModelAccepted++
+					}
 				}
 				return
 			}
