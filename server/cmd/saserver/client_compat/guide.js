@@ -11,8 +11,10 @@ export function gameGuideRows(doc) {
     rows.push({ title, text, script, items });
   };
   for (const r of doc.travel) {
+    const place = r.destination === 5000 ? ({ 2000: "渔村", 5001: "福尔德村内" }[r.shopFloor] ?? "") : "";
     add(r.village + (r.group ? "集体" : "单人") + "羽毛 #" + r.itemId,
-      `地图 ${r.shopFloor}（${r.shopX},${r.shopY}）找${r.seller}，参考价 ${r.unitGold} 石币。落点 ${r.destination}（${r.landingX},${r.landingY}）。`, null, [r.itemId]);
+      `${place}地图 ${r.shopFloor}（${r.shopX},${r.shopY}）找${r.seller}，参考价 ${r.unitGold} 石币。落点 ${r.destination}（${r.landingX},${r.landingY}）。`, null, [r.itemId]);
+    rows[rows.length - 1].travel = r;
   }
   for (const r of doc.storage) {
     const slots = r.slotsPerTrans ? `初始 ${r.baseSlots} 格，每转加 ${r.slotsPerTrans} 格，最多` : "共";
@@ -98,6 +100,14 @@ export function filterGameGuide(rows, query) {
     const pair = names.map(name => rows.find(r => r.title === "宠物成长 · " + name || r.albumName === name));
     if (pair.every(Boolean)) return [...new Set(pair)];
     if (names.length === 2) return [];
+  }
+  // Match the destination even when the question omits the ticket type.
+  const ticket = compact.match(/^(.+?)(单体|单人|集体|全体)?羽毛(?:在哪买|哪里买|多少钱)?$/u);
+  if (ticket) {
+    const village = ticket[1].replace(/^福(?:尔德)?村$/u, "福尔德");
+    const kind = ticket[2]?.replace("单体", "单人").replace("全体", "集体");
+    const matches = rows.filter(r => r.travel?.village === village && (!kind || r.travel.group === (kind === "集体")));
+    if (matches.length) return matches;
   }
   const terms = normalized.split(/\s+/u);
   return rows.filter(r => terms.every(term => term.startsWith("#")

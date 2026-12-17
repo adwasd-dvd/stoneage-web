@@ -43,7 +43,7 @@ func travelFact(id int, arg string, floor, x, y, gold int) *TravelFact {
 	return &TravelFact{ItemID: id, Destination: at[0], LandingX: at[1], LandingY: at[2], Group: f[0] == "1", ShopFloor: floor, ShopX: x, ShopY: y, UnitGold: gold}
 }
 
-// TravelReferences reuses the reviewed replacement counters. It cannot
+// TravelReferences lists reviewed counters. It cannot
 // inspect a player, determine stock or grant permission to buy or fly.
 func TravelReferences() []TravelFact {
 	out := make([]TravelFact, 0, 4)
@@ -53,10 +53,19 @@ func TravelReferences() []TravelFact {
 			out = append(out, *f)
 		}
 	}
+	// From the fishing village the group ticket reaches the same tile as
+	// the local single ticket. Availability and party checks stay in the engine.
+	for _, f := range []*TravelFact{
+		travelFact(13045, "1 5000 45 53", fishingVillage, 67, 62, 7500),
+		travelFact(13065, "0 5000 45 53", 5001, 25, 12, 2000),
+	} {
+		f.Source, f.Village, f.Seller = "8801-reference", "福尔德", "巫女"
+		out = append(out, *f)
+	}
 	return out
 }
 
-var travelAliases = strings.NewReplacer("萨村", "萨姆吉尔", "渔村", "玛丽娜丝", "玛丽娜斯", "玛丽娜丝", "霍村", "霍特尔")
+var travelAliases = strings.NewReplacer("福尔德村", "福尔德", "福村", "福尔德", "单体羽毛", "单人羽毛", "全体羽毛", "集体羽毛", "萨村", "萨姆吉尔", "渔村", "玛丽娜丝", "玛丽娜斯", "玛丽娜丝", "霍村", "霍特尔")
 
 func travelGuide(question string) (residentGuideExcerpt, bool) {
 	q := strings.TrimRight(strings.Join(strings.Fields(question), ""), "？?。！!")
@@ -64,14 +73,43 @@ func travelGuide(question string) (residentGuideExcerpt, bool) {
 		return residentGuideExcerpt{}, false
 	}
 	q = travelAliases.Replace(q)
-	for _, f := range TravelReferences() {
-		name := f.Village
-		switch q {
-		case "#" + strconv.Itoa(f.ItemID), name + "羽毛", name + "单人羽毛", name + "羽毛在哪买", name + "羽毛哪里买", name + "羽毛多少钱", name + "单人羽毛在哪买":
-			return residentGuideExcerpt{Title: name + "单人羽毛", Text: fmt.Sprintf("道具 #%d，%s（地图 %d，%d,%d）出售，参考单价 %d 石币。单人飞到%s（地图 %d，%d,%d）。请以当前柜台和角色可用条件为准。", f.ItemID, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, f.UnitGold, name, f.Destination, f.LandingX, f.LandingY)}, true
+	for _, suffix := range []string{"在哪买", "哪里买", "多少钱"} {
+		if strings.HasSuffix(q, "羽毛"+suffix) {
+			q = strings.TrimSuffix(q, suffix)
+			break
 		}
 	}
-	return residentGuideExcerpt{}, false
+	var title string
+	var lines []string
+	var landing string
+	for _, f := range TravelReferences() {
+		kind := "单人"
+		if f.Group {
+			kind = "集体"
+		}
+		switch q {
+		case "#" + strconv.Itoa(f.ItemID), f.Village + "羽毛", f.Village + kind + "羽毛":
+			title = f.Village + kind + "羽毛"
+			if len(lines) > 0 {
+				title = f.Village + "羽毛"
+			}
+			if f.Destination == 5000 {
+				landing = fmt.Sprintf("落点为%s（%d，%d,%d）。", f.Village, f.Destination, f.LandingX, f.LandingY)
+				where := "福尔德村内"
+				if f.ShopFloor == fishingVillage {
+					where = "渔村"
+				}
+				lines = append(lines, fmt.Sprintf("%s%s（%d，%d,%d）卖%s羽毛 #%d，参考价 %d 石币。", where, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, kind, f.ItemID, f.UnitGold))
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("道具 #%d，%s（地图 %d，%d,%d）出售，参考单价 %d 石币。%s飞到%s（地图 %d，%d,%d）。", f.ItemID, f.Seller, f.ShopFloor, f.ShopX, f.ShopY, f.UnitGold, kind, f.Village, f.Destination, f.LandingX, f.LandingY))
+		}
+	}
+	if len(lines) == 0 {
+		return residentGuideExcerpt{}, false
+	}
+	text := strings.Join(lines, "") + landing
+	return residentGuideExcerpt{Title: title, Text: text + "请以当前柜台和角色可用条件为准。"}, true
 }
 
 // Project only the already selected shop line, never the offline price or

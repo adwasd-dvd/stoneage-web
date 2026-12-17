@@ -19,12 +19,33 @@ func TestGameTravelReferences(t *testing.T) {
 		e.char.Gold = 50000
 		var brain AIActorBrain
 		refs := TravelReferences()
-		if len(refs) != 4 {
+		if len(refs) != 6 {
 			t.Error("counters", len(refs))
 		}
 		for _, f := range refs {
 			key := "#" + strconv.Itoa(f.ItemID)
 			hits := brain.QueryGuide(key)
+			if f.Destination == 5000 {
+				if len(hits) != 1 || !strings.Contains(hits[0].Excerpt, key) || !strings.Contains(hits[0].Excerpt, "5000，45,53") {
+					t.Error("ford", hits)
+				}
+				var quote *TravelFact
+				for _, shop := range w.floors[f.ShopFloor] {
+					if shop.npc == nil || shop.hidden() || shop.x != f.ShopX || shop.y != f.ShopY || shop.name != f.Seller {
+						continue
+					}
+					for _, good := range w.npcShopGoods(shop) {
+						if good.def != nil && good.def.ID == f.ItemID {
+							quote = (supplyLine{shop: shop, good: good, count: 1, item: activities.ContractItem{Name: "feather:5000"}}).travelQuote()
+						}
+					}
+				}
+				f.Source, f.Seller, f.Village = "current-quote", "", ""
+				if quote == nil || *quote != f {
+					t.Errorf("Ford counter mismatch %+v %+v", quote, f)
+				}
+				continue
+			}
 			notes := brain.residentGuideFor(actorObservation{Message: f.Village + "羽毛在哪买？"})
 			if len(hits) != 1 || len(notes) != 1 || notes[0].Text != hits[0].Excerpt || !strings.Contains(notes[0].Text, key) || !strings.Contains(notes[0].Text, "参考单价 2000") {
 				t.Error("guide", key)
@@ -155,5 +176,21 @@ func TestGameTravelScopedGuide(t *testing.T) {
 	f.Source = "8801-reference"
 	if w.travelReferenceFor(&f) != nil || w.travelReferenceFor(nil) != nil {
 		t.Fatal("offline reference supplied a quote")
+	}
+}
+
+func TestGameTravelFordQuestions(t *testing.T) {
+	var brain AIActorBrain
+	for q, want := range map[string]string{"福尔德羽毛在哪买？": "both", "福村全体羽毛多少钱": "group", "福尔德村单体羽毛": "solo", "#13045": "group", "#13065": "solo"} {
+		h := brain.QueryGuide(q)
+		notes := brain.residentGuideFor(actorObservation{Message: q})
+		if len(h) != 1 || len(notes) != 1 || notes[0].Text != h[0].Excerpt {
+			t.Error(q, h, notes)
+			continue
+		}
+		text := h[0].Excerpt
+		if strings.Contains(text, "集体羽毛 #13045，参考价 7500") != (want != "solo") || strings.Contains(text, "单人羽毛 #13065，参考价 2000") != (want != "group") {
+			t.Error(q, text)
+		}
 	}
 }

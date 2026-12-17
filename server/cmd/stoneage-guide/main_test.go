@@ -119,12 +119,16 @@ func TestGuideTravelCatalog(t *testing.T) {
 		Schema  string
 		Records []world.TravelFact
 	}
-	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || got.Schema != "stoneage.travel.v1" || len(got.Records) != 4 {
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || got.Schema != "stoneage.travel.v1" || len(got.Records) != 6 {
 		t.Fatal(err, buf.String())
 	}
-	want := map[int]int{13061: 1000, 13062: 2000, 13070: 1400, 13072: 1300}
+	want := map[int]int{13061: 1000, 13062: 2000, 13070: 1400, 13072: 1300, 13045: 5000, 13065: 5000}
 	for _, f := range got.Records {
-		if f.Source != "8801-reference" || f.Group || f.Destination != want[f.ItemID] || f.UnitGold != 2000 || f.Seller == "" {
+		price := 2000
+		if f.ItemID == 13045 {
+			price = 7500
+		}
+		if f.Source != "8801-reference" || f.Group != (f.ItemID == 13045) || f.Destination != want[f.ItemID] || f.UnitGold != price || f.Seller == "" {
 			t.Fatal(f)
 		}
 		delete(want, f.ItemID)
