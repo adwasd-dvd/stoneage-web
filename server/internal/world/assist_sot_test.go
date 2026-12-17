@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +67,9 @@ func TestSOTStages(t *testing.T) {
 					if task == nil {
 						t.Errorf("%s %+v", s.key, res)
 						return
+					}
+					if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase == "unconfirmed" || !strings.Contains(k.Next, s.area) || s.answer != "" && strings.Contains(k.Next, s.answer) {
+						t.Errorf("stage %d guide %+v", next, k)
 					}
 					for i := 0; i < 500 && task.state == "running"; i++ {
 						now = now.Add(200 * time.Millisecond)
@@ -175,6 +179,9 @@ func TestSOTResidentContinuesHeldStone(t *testing.T) {
 		if bid.Quest != sotPrefix+"C-1" || !w.runResidentScoredAction(e, bid) {
 			t.Errorf("choice %+v", bid)
 			return
+		}
+		if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "station" || !strings.Contains(k.Next, "C 线第 1/12 站") {
+			t.Errorf("resident guide %+v", k)
 		}
 		task := e.assistTask
 		w.advanceAssistTask(e, task)

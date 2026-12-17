@@ -34,6 +34,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if full := playerQuestPrefix + name; full == dragonReturnID || dragonChoice(full) != nil {
 		return w.dragonKnowledge(e, full)
 	}
+	if strings.HasPrefix(name, "sot-") {
+		return w.sotKnowledge(e, playerQuestPrefix+name)
+	}
 	if full := playerQuestPrefix + name; full == jotA || full == jotB {
 		return w.jotKnowledge(e, full)
 	}
@@ -653,6 +656,72 @@ func (w *World) jotKnowledge(e *entity, id string) *questKnowledge {
 	}
 	if budget > 0 {
 		k.Next += fmt.Sprintf("。剩余行程含备用需补买 %d 根，共 %d 石币", budget/jotPrice, budget)
+	}
+	return k
+}
+
+// Use native station facts only. The script title contains the answer.
+func (w *World) sotKnowledge(e *entity, id string) *questKnowledge {
+	if e.pets == nil {
+		return nil
+	}
+	b, n := sotProgress(e)
+	k := &questKnowledge{Quest: "萨岛环岛 " + []string{"C", "D"}[b], Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed"}
+	t := e.assistTask
+	live := t != nil && t.sot && t.start.ID == id
+	if n < 0 {
+		k.Next = "请先整理重复的萨岛检查石"
+		return k
+	}
+	if isSOTPurchase(id) {
+		a := w.sotReturnEntry(e)
+		if a.ID != id || live && (t.goldRemaining != sotReturnPrice || e.window != nil || !t.sotHadGroup && w.sotReturnGroup(e, sotShop(n, e.floor))) {
+			k.Next = "请重新核对检查石、已有羽毛和补购条件"
+			return k
+		}
+		spec := sotShop(n, e.floor)
+		k.Phase, k.NeedFree = "purchase", 1
+		k.Next = a.Progress + fmt.Sprintf("第 %d 段在%s向%s补买一张单人羽毛需 %d 石币，保留检查石", n, spec.village, spec.name, a.GoldBudget)
+		return k
+	}
+	a := w.sotEntry(e)
+	if id == sotCHotelOnly {
+		a = w.sotCHotelOnlyEntry(e)
+	}
+	if a.ID != id {
+		if !live {
+			return nil
+		}
+		k.Next = "分线或检查石已变，请刷新萨岛环岛"
+		return k
+	}
+	if a.Reason != "" {
+		k.Next = a.Progress + "。" + a.Reason
+		return k
+	}
+	if live && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+		k.Next = "羽毛或检查石已变，请重新核对"
+		return k
+	}
+	k.Next = a.Progress
+	switch {
+	case len(a.MaterialIDs) > 1:
+		k.Phase = "flight"
+		f := sotFlightFor(b, n, a.MaterialIDs[1])
+		kind := "单人"
+		if a.MaterialIDs[1] == f.group {
+			kind = "集体"
+		}
+		k.Next += "。本段先用一张" + f.name + kind + "羽毛"
+	case n == 0:
+		k.Phase, k.NeedFree = "signup", 1
+		k.Next += "。报名领取检查石"
+	case n == 13:
+		k.Phase = "prize"
+		k.Next += "。留一格宠栏，交最后一颗检查石领奖"
+	default:
+		k.Phase = "station"
+		k.Next += "。按当前检查石完成本站，勿重新报名"
 	}
 	return k
 }

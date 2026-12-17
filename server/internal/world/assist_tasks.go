@@ -33,6 +33,7 @@ type playerAssistTask struct {
 	jot                     *jotRun
 	sot                     bool
 	sotAttempted            bool
+	sotHadGroup             bool
 	lastProtection          bool
 	experienceScript        *experienceScript
 	kind                    assistTaskKind // what the player or resident asked for; fixed at start
@@ -659,6 +660,8 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 		if isSOTPurchase(command.ID) {
 			a = w.sotReturnEntry(e)
+			_, next := sotProgress(e)
+			task.sotHadGroup = w.sotReturnGroup(e, sotShop(next, e.floor))
 			if !command.ConfirmGold || command.GoldLimit < sotReturnPrice {
 				return nil, task.rejectStart(e, assistReasonConfirmation, "请确认花 2000 石币补购一张返程羽毛")
 			}

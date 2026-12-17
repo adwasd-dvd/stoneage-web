@@ -3161,6 +3161,10 @@ test("SOT D6 purchase requires consent and does not authorize a flight", t => {
   const row = {id:"quest:sot-D-6-buy", native:true, goldBudget:2000, produces:["萨姆吉尔单人羽毛 × 1"]};
   assist.startNative(row);
   assert.equal(sent.length, 0);
+  row.progress = "已有萨姆吉尔集体羽毛，可直接用于返程，无需另买单人羽毛。";
+  assist.startNative(row);
+  assert.match(prompts.at(-1), /已有萨姆吉尔集体羽毛.*无需另买/);
+  assert.equal(sent.length, 0);
   allow = true;
   assist.startNative(row);
   assert.match(prompts.at(-1), /单人羽毛.*2000/);
