@@ -13,7 +13,7 @@ func TestResidentPetBlessing(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		enemy, trans int
-	}{{"first", 1479, 0}, {"second", 2547, 1}, {"second-material-first", 2547, 0}} {
+	}{{"first", 1479, 0}, {"second", 2547, 1}, {"second-material-first", 2547, 0}, {"reload-gate", 1479, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, db, g := setup(t)
 			loadSealLibrary(t, w, true)
@@ -113,6 +113,12 @@ func TestResidentPetBlessing(t *testing.T) {
 					t.Error("stale identity")
 				}
 				e.pets.Pets[2] = target
+				copyMM := *m
+				e.pets.Pets[1] = &copyMM
+				if w.stepPetBlessing(e, bid) {
+					t.Error("stale MM identity")
+				}
+				e.pets.Pets[1] = m
 				old := m.TempNo
 				if tc.trans == 0 {
 					if old == 718 {
@@ -125,8 +131,7 @@ func TestResidentPetBlessing(t *testing.T) {
 					}
 					m.TempNo = old
 				}
-				p.resident.intent = residentIntent{}
-				p.resident.nextIntent = time.Time{}
+				p.resident.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: "dark-cave-upper"}}}
 				crossed := false
 				for range 80 {
 					if e.eventNow(71) {
@@ -135,6 +140,10 @@ func TestResidentPetBlessing(t *testing.T) {
 					e.stepTokens = StepBurst
 					w.stepAIActors(now, true, false, false)
 					crossed = crossed || e.floor == spiritKingFloor && e.x == 32 && e.y == 47
+					if crossed && tc.name == "reload-gate" {
+						w.removeAIActor(p)
+						return
+					}
 					now = now.Add(time.Second)
 				}
 				if !crossed || !e.eventNow(71) {
@@ -158,6 +167,23 @@ func TestResidentPetBlessing(t *testing.T) {
 			}
 			p := next.aiActors.profiles[aiCompanionProfiles]
 			e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+			if tc.name == "reload-gate" {
+				if e.floor != spiritKingFloor || e.x != 32 || e.y != 47 || p.resident.intent.Goal != "" || e.eventNow(71) {
+					t.Fatal("bad gate snapshot", e.floor, e.x, e.y, p.resident.intent.Goal)
+				}
+				next.EnableAIResidentExpeditions()
+				p.suspended = false
+				now := next.now()
+				next.now = func() time.Time { return now }
+				for range 80 {
+					if e.eventNow(71) {
+						break
+					}
+					e.stepTokens = StepBurst
+					next.stepAIActors(now, true, false, false)
+					now = now.Add(time.Second)
+				}
+			}
 			if !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] == nil || e.pets.Pets[2].Trans != tc.trans+1 || e.pets.Pets[2].Level != 1 {
 				t.Fatal("lost on reload")
 			}

@@ -668,7 +668,10 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// A funded bid is authorized by the exact in-memory resume. JSON would
 		// retain the order but lose that pointer. Save the ledger (including
 		// its deadline) and let it revalidate before issuing another order.
-		if intent := p.resident.intent; intent.Goal != "" && w.now().Before(intent.Until) && residentSelectedBid(intent).fundedDispatch == nil {
+		// Pet exchanges likewise require live pet identities after a warp.
+		intent := p.resident.intent
+		selected := residentSelectedBid(intent)
+		if intent.Goal != "" && w.now().Before(intent.Until) && selected.fundedDispatch == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
 		}
 		merit := p.resident.tradeMerit

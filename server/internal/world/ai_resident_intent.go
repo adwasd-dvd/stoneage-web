@@ -227,6 +227,14 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if e.floor == 20807 && e.eventDone(17) && dragonChoice(residentSelectedBid(r.intent).Quest) != nil && r.sharedAssist == nil {
 		r.intent.Until, r.nextIntent = now, now
 	}
+	// A short boss fight may leave the previous journey active. Reopen
+	// scoring on arrival, or after loading an old pointer-free exchange.
+	if e.floor == spiritKingFloor && (now.Before(r.intent.Until) || now.Before(r.nextIntent)) {
+		bid := residentSelectedBid(r.intent)
+		if bid.blessing == nil && (bid.Quest == petBlessingQuest || outsideKingRoom(e) && w.residentPetBlessing(e) != nil) {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	// A king victory and the wind-room exit both change the active quest
 	// before the previous decision expires. Rerank at the actual landing.
 	if e.floor == 30691 || e.floor == 30695 {
