@@ -961,6 +961,17 @@ def bbs_training_post(post, training, now):
             if min(base, other) >= 0.8 * max(base, other) and max(paid, actual) >= 2 * min(paid, actual):
                 facts.append("有居民复验时基础收益接近，实得却相差至少两倍。请先核对经验倍率、道具和装备。")
                 break
+    pace = training.get("pace")
+    if type(pace) is int and 0 < pace < 10000:
+        facts.append("常速练级" if pace == 1 else f"练级速度 {pace} 倍")
+        checks, readers = post.get("crossChecks"), post.get("readers")
+        if isinstance(checks, dict) and bbs_positive_rate(training.get("baseXPPerMinute")):
+            rates = [v for k, v in checks.items() if k != post.get("author")
+                     and not (isinstance(readers, dict) and k in readers)]
+            similar, lower, higher = (rates.count(k) for k in ("close", "lower", "higher"))
+            if similar + lower + higher:
+                facts.append(f"顺路复验（不计采信） · 基础经验在原帖一半到两倍之间 {similar} 人，"
+                             f"低于一半 {lower} 人，高于两倍 {higher} 人")
     monsters = [str(name) for name in training.get("monsters") or [] if name]
     if monsters:
         facts.append("遇到 " + "、".join(monsters[:3]))

@@ -33,6 +33,7 @@ const (
 )
 
 type residentPacing struct {
+	forumChanged      time.Time // invalidate measurements spanning a speed transition
 	resumeAt          time.Time
 	hostLimit         int
 	ticks             uint64
@@ -135,6 +136,7 @@ func (w *World) residentHumanArrived() {
 			actor.pacedStep = actor.nextStep
 		}
 	}
+	p.forumChanged = now
 	p.resumeAt = now.Add(residentIdleDelay)
 }
 
@@ -461,7 +463,13 @@ func (w *World) ResidentStatusUnder(hostLimit int, memoryPressure bool) (status 
 		if p == nil {
 			return
 		}
-		p.hostLimit = min(ResidentMaxIdleSpeed, max(1, hostLimit))
+		limit := min(ResidentMaxIdleSpeed, max(1, hostLimit))
+		if p.hostLimit != limit {
+			if now := w.now(); !now.Before(p.resumeAt) && w.humanPlayers() == 0 {
+				p.forumChanged = now
+			}
+			p.hostLimit = limit
+		}
 		p.memoryPressure = memoryPressure
 		total, paused := w.adjustResidentAdmission()
 		now := w.now()

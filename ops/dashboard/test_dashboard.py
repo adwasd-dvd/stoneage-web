@@ -743,6 +743,18 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn("请先核对", str(dashboard.bbs_view(post, 123)["facts"]))
         self.assertIn("未验证", dashboard.bbs_xp_text({"baseXPPerMinute": True}))
 
+    def test_resident_forum_passive_observations_are_aggregate_only(self):
+        post = {"author": "private-author", "training": {"pace": 1, "baseXPPerMinute": 100},
+                "readers": {"private-reader": "good"},
+                "crossChecks": {"private-witness": "close", "private-author": "higher",
+                                "private-reader": "higher", "private-other": "lower", "bad": []}}
+        view = dashboard.bbs_view(post, 123)
+        self.assertIn("一半到两倍之间 1 人，低于一半 1 人，高于两倍 0 人", view["facts"][-1])
+        self.assertNotIn("private", str(view))
+        self.assertEqual(view["adopted"], 0)
+        post["training"].pop("pace")
+        self.assertNotIn("顺路复验", str(dashboard.bbs_view(post, 123)))
+
     def test_resident_forum_without_database_is_empty(self):
         with TemporaryDirectory() as directory:
             forum = dashboard.resident_forum(Path(directory) / "missing.db", 100)

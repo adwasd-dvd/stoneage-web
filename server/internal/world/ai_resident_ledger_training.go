@@ -15,6 +15,7 @@ const (
 // Only the public fact reaches the model. The executor retains the identity
 // of the blocked episode, native destination and pet for reply validation.
 type residentTrainingFact struct {
+	Forum       string `json:"destinationForumEvidence,omitempty"`
 	Option      string `json:"option,omitempty"`
 	Route       string `json:"route,omitempty"`
 	Free        int    `json:"freeBagSlots"`
@@ -23,6 +24,7 @@ type residentTrainingFact struct {
 	Reason      string `json:"reason,omitempty"`
 }
 type residentTrainingQuote struct {
+	forumPost  int
 	fact       residentTrainingFact
 	key, route string
 	since, at  time.Time
@@ -74,6 +76,7 @@ func (w *World) ledgerTrainingQuote(e *entity, l *residentWorkLedger, best resid
 			f.Option, f.PetTarget = ledgerRaisePet, plan.target
 			if plan.nextRoute != nil {
 				f.Route = plan.nextRoute.Title
+				w.trainingCrossChecks(e, q, plan.nextRoute)
 			}
 			return q
 		}
@@ -193,6 +196,7 @@ func (w *World) quoteTrainingSale(e, probe *entity, q *residentTrainingQuote) bo
 		if d, ok := w.inspectResidentNativeTraining(&after, nil); ok {
 			q.fact.Option, q.fact.Route, q.route = ledgerSellJunk, d.script.Title, d.script.ID
 			q.fact.Recoverable = len(remedy.sell)
+			w.trainingCrossChecks(e, q, d.script)
 			q.shop, q.revenue = remedy.npc, after.char.Gold-e.char.Gold
 			copy(q.items[:], remedy.sell)
 			return true
