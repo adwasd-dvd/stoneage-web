@@ -173,6 +173,7 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		if got.Level != p.Level || got.Exp != p.Exp {
 			t.Errorf("reloaded level/exp %d/%d, want %d/%d", got.Level, got.Exp, p.Level, p.Exp)
 		}
+		nextWorld.rnd = rand.New(rand.NewPCG(1, 1))
 		nextWorld.EnableAIResidentExpeditions()
 		nextWorld.Rules.ShareExp, nextWorld.Rules.EncounterRate = true, 1
 		r := profile.resident
@@ -199,6 +200,25 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		if offer < 0 || offer == slot || alternate == nil || !nextWorld.stepResidentSelectedSkill(reloaded) ||
 			r.practicePet != alternate || reloaded.pets.Battle != offer || nextWorld.petAt(reloaded, slot) != got {
 			t.Errorf("capture slot=%d hp=%d/%d offer=%d fighter=%d", slot, got.HP, nextWorld.petMaxHP(got), offer, reloaded.pets.Battle)
+			return
+		}
+		// Continue the selected practice until an actual encounter, allowing
+		// the resident to reconsider expired decisions along the way.
+		for step := 0; step < 250 && reloaded.fight == nil; step++ {
+			at = at.Add(800 * time.Millisecond)
+			profile.pacedStep, profile.nextStep = nextWorld.now().Add(residentStepGap), nextWorld.now().Add(residentStepGap)
+			reloaded.stepTokens = 2
+			nextWorld.chooseResidentIntent(reloaded)
+			if !nextWorld.stepResidentSelectedSkill(reloaded) {
+				break
+			}
+		}
+		fight := reloaded.fight
+		if fight == nil || fight.pet != offer || nextWorld.petAt(reloaded, fight.pet) != alternate || !fight.b.F[fight.slot+5].Alive() || r.practicePet != alternate {
+			t.Errorf("alternate slot %d did not enter practice after reload (goal=%s, encounter=%t)", offer, r.intent.Goal, fight != nil)
+		}
+		if nextWorld.petAt(reloaded, slot) != got || got.Owner != reloaded.char.ID || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID {
+			t.Errorf("lost captured pet from slot %d at alternate's encounter", slot)
 		}
 	})
 	if n := w.Panics(); n != 0 {
