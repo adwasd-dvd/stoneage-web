@@ -959,7 +959,9 @@ func (w *World) stepGateSale(e *entity) bool {
 	}
 	e.aiActor.goal = "结束市场行程，返回村内"
 	w.walkAIResident(e, r.circuit.leaveMarket[r.doorOffset])
-	if !w.now().Before(r.gateForageUntil) || (e.floor != r.circuit.marketFloor && r.gateSaleStopped) {
+	// Expiry cancels sales, not the walk out. Keep ordinary selling
+	// suppressed until the resident has actually left the shop.
+	if e.floor != r.circuit.marketFloor && (!w.now().Before(r.gateForageUntil) || r.gateSaleStopped) {
 		r.gateForageUntil = time.Time{}
 	}
 	return true

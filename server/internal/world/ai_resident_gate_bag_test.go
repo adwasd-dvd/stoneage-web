@@ -173,7 +173,7 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 }
 
 func TestResidentGateForageMarket(t *testing.T) {
-	for _, scenario := range []string{"hunt", "gap closed", "partial pile", "shadow", "lost exit"} {
+	for _, scenario := range []string{"hunt", "gap closed", "partial pile", "shadow", "lost exit", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testGateForageMarket(t, scenario) })
 	}
 }
@@ -246,6 +246,8 @@ func testGateForageMarket(t *testing.T, scenario string) {
 		}
 		if scenario != "hunt" {
 			switch scenario {
+			case "timeout":
+				*now = now.Add(4 * time.Minute)
 			case "gap closed":
 				r.workLedger.Blocked[0].NeedGold = 1001
 			case "partial pile":
@@ -262,6 +264,9 @@ func testGateForageMarket(t *testing.T, scenario string) {
 				*now = now.Add(time.Second)
 				e.stepTokens = StepBurst
 				w.stepAIResident(e)
+				if e.floor == c.marketFloor && r.gateForageUntil.IsZero() {
+					t.Fatal("released shop guard before exit")
+				}
 				if e.floor != c.marketFloor {
 					break
 				}
