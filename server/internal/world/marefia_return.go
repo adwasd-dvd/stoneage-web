@@ -1,6 +1,10 @@
 package world
 
-import "sa/server/internal/data"
+import (
+	"fmt"
+
+	"sa/server/internal/data"
+)
 
 const katanSamugirWalk = "s2-5cf6e5eadf82"
 const katanPracticeTrip = "mm-katan-practice-20"
@@ -26,17 +30,22 @@ func (w *World) katanPracticeReturn(e *entity) (trainee *Pet, ticket int) {
 	// Use only a carried single-person ticket; no purchases, group tickets
 	// or recording feathers. Never automatically discard guarded cargo.
 	if !noWarpFloors[e.floor] && !w.automaticWarpBlocked(e) && w.aiWalkable(1000, 92, 99) {
-		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			item := e.inv[i]
-			if item == nil || item.ID != 13061 || item.QuestReward || item.Merged {
-				continue
-			}
-			if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == "0 1000 92 99" && d.Field != 1 {
-				return m, i
-			}
-		}
+		return m, w.samugirPracticeTicket(e)
 	}
 	return m, -1
+}
+
+func (w *World) samugirPracticeTicket(e *entity) int {
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		item := e.inv[i]
+		if item == nil || item.ID != samugirSoloFeather || item.QuestReward || item.Merged {
+			continue
+		}
+		if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == "0 1000 92 99" && d.Field != 1 {
+			return i
+		}
+	}
+	return -1
 }
 
 func (w *World) flyToPractice(e *entity, bid residentBid) bool {
@@ -50,4 +59,44 @@ func (w *World) flyToPractice(e *entity, bid residentBid) bool {
 	}
 	w.recordResidentTravel(e, "卡坦解限后使用萨村单人羽毛，回村重新核对练宠条件")
 	return true
+}
+
+const samugirSoloFeather = 13061
+
+// This is a route suggestion, not a shop quote or permission to use an item.
+type MarefiaPractice struct {
+	SoloItem int `json:"soloItem"`
+	Floor    int `json:"floor"`
+	X        int `json:"x"`
+	Y        int `json:"y"`
+}
+
+func samugirPractice() MarefiaPractice {
+	return MarefiaPractice{samugirSoloFeather, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y}
+}
+
+func (r MarefiaPractice) advice(flight string) string {
+	return fmt.Sprintf("一代 MM 解限后可回萨村。%s步行过愿藏桥前检查太阳神首饰和战力。可到地图 %d（%d,%d）附近练到 20 级。", flight, r.Floor, r.X, r.Y)
+}
+
+func (r MarefiaPractice) publicAdvice() string {
+	return r.advice(fmt.Sprintf("单人羽毛 #%d 仅限未组队时使用，带货或携带 2609、2704 时勿飞。", r.SoloItem))
+}
+
+func (w *World) katanReturnAdvice(e *entity) string {
+	flight := ""
+	switch {
+	case e.party != nil:
+		flight = "组队时不能使用单人羽毛。"
+	case residentHasFreight(e) || w.automaticWarpBlocked(e):
+		flight = "当前有传送风险，先检查队伍和携带物，暂勿使用羽毛。"
+	case w.samugirPracticeTicket(e) >= 0:
+		flight = fmt.Sprintf("可检查萨村单人羽毛（%d）的使用条件。", samugirSoloFeather)
+	}
+	return samugirPractice().advice(flight)
+}
+
+// Native players may raise the cap without the resident campaign prerequisites.
+func katanPracticeStage(e *entity, pet *Pet) bool {
+	return e.floor == 1400 && pet != nil && !pet.Away && pet.Owner == e.char.ID && pet.TempNo == transPetRebel && pet.Level >= 15 && pet.Level < 20 && pet.LimitLevel == 20
 }

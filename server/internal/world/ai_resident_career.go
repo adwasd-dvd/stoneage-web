@@ -34,11 +34,15 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		return "主战宠符合转宠基本条件。转生会交出本人 79 级 MM，主战宠回到 1 级。"
 	}
 	growing := false
+	katanReturn := false
 	for _, pet := range e.pets.Pets {
 		if pet == nil || pet.Away || pet.Level >= 79 || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) {
 			continue
 		}
 		growing = true
+		if katanPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			katanReturn = true
+		}
 		if pet.Level != pet.LimitLevel {
 			continue
 		}
@@ -52,6 +56,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		}
 		hint := sceneryAdvice(pet.TempNo, pet.Level, floor, next)
 		return fmt.Sprintf("MM 卡在 %d 级，%s%s地图 %d，%s", pet.Level, action, w.floorName(floor), floor, hint)
+	}
+	if katanReturn {
+		return w.katanReturnAdvice(e)
 	}
 	if growing {
 		return "观察手里的 MM 练到 79 级需要多久，再决定自养或交换"

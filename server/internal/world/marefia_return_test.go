@@ -1,6 +1,9 @@
 package world
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestResidentMarefiaReturnChecks(t *testing.T) {
 	w, _, g := setup(t)
@@ -29,20 +32,54 @@ func TestResidentMarefiaReturnChecks(t *testing.T) {
 			}
 		}
 		reject("no quest")
+		// Player-facing help follows the native cap, not the autonomous admission policy.
+		player := *e
+		player.aiActor = nil
+		for _, level := range []int{15, 17, 19, 20} {
+			m.Level = level
+			k := w.sceneryKnowledge(&player, mmKatanFromCamp)
+			if k == nil || strings.Contains(k.Next, "愿藏桥") != (level < 20) {
+				t.Error("player without necklace", level, k)
+			}
+		}
+		m.Level = 17
 		e.setEventDone(70)
 		reject("no necklace")
+		if strings.Contains(w.residentMarefiaPlan(e), "愿藏桥") {
+			t.Error("missing necklace")
+		}
 		w.addItem(e.inv, w.newItem(g.Items[19624]))
+		check := func(want string) {
+			t.Helper()
+			msg := w.residentMarefiaPlan(e)
+			k := w.sceneryKnowledge(e, mmKatanFromCamp)
+			if k == nil || k.Phase != "raised" || !strings.Contains(k.Next, msg) {
+				t.Error("17/20 script", k, msg)
+			}
+			if !strings.Contains(msg, want) || !strings.Contains(msg, "365,440") || strings.Contains(msg, "13061") != (want == "13061") {
+				t.Error(want, msg)
+			}
+		}
+		check("13061")
+		e.party = &party{slots: [partyMax]*entity{e}}
+		check("组队时不能")
+		e.party = nil
+		e.inv[slot] = nil
+		check("愿藏桥")
+		e.inv[slot] = ticket
 		if pet, i := w.katanPracticeReturn(e); pet != m || i != slot {
 			t.Error("no valid offer", i)
 			return
 		}
-		for _, id := range []int{2609, 2704, fishingFreight.cargo} {
+		for _, id := range []int{2609, 2704, 1528, fishingFreight.cargo, samugirFreight.cargo} {
 			i := w.addItem(e.inv, &Item{ID: id})
+			check("暂勿使用")
 			reject("hazard or freight")
 			e.inv[i] = nil
 		}
 		ticket.QuestReward = true
 		reject("reserved")
+		check("愿藏桥")
 		ticket.QuestReward = false
 		owner := m.Owner
 		m.Owner++

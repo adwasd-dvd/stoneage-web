@@ -43,12 +43,16 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	var floors [2][]string
 	var next int
 	retry := false
+	var practice MarefiaPractice
 	for _, r := range rows {
 		if r.Level != level || gen == "一代" && r.Generation != 1 || gen == "二代" && r.Generation != 2 {
 			continue
 		}
 		floors[r.Generation-1] = append(floors[r.Generation-1], strconv.Itoa(r.Floor))
 		next = r.NextLimit
+		if r.Practice.SoloItem != 0 {
+			practice = r.Practice
+		}
 		retry = retry || r.Floor == 5578
 	}
 	if next == 0 {
@@ -61,6 +65,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 		}
 	}
 	msg := fmt.Sprintf("MM 等级和上限均为 %d 时，%s。%s", level, strings.Join(places, "，"), sceneryAction(next))
+	if practice.SoloItem != 0 {
+		msg += practice.publicAdvice()
+	}
 	if retry {
 		msg += "5578 若只听到提示且上限未变，可再对话。"
 	}
