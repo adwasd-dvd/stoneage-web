@@ -42,10 +42,25 @@ func TestCaveKnowledgeShared(t *testing.T) {
 			}
 			if e == resident {
 				l := &residentWorkLedger{Life: e.char.ID}
-				l.current.Bid.Quest = p.ID
+				r := e.aiActor.resident
+				r.sharedAssist = &residentSharedAssist{transferObjective: p.ID}
+				l.current = w.residentCurrentWork(e)
 				e.aiActor.resident.workLedger = l
 				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title || len(fact.Caves.Feathers) != 2 {
 					t.Errorf("ledger %+v", fact)
+				}
+				r.sharedAssist = &residentSharedAssist{id: "other"}
+				if fact := w.actorObservation(e).QuestKnowledge; fact != nil {
+					t.Errorf("previous quest after switching work: %s", fact.Quest)
+				}
+				r.sharedAssist = &residentSharedAssist{id: caveCampaignID}
+				l.current = w.residentCurrentWork(e)
+				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title {
+					t.Errorf("missing live campaign: %+v", fact)
+				}
+				r.sharedAssist = nil
+				if w.actorObservation(e).QuestKnowledge != nil {
+					t.Error("stopped campaign still attached to observation")
 				}
 			}
 			for _, id := range []int{13046, 13046, 13045} {
@@ -150,7 +165,7 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 			t.Error("expected missing Ruri ticket")
 			return
 		}
-		w.pausePlayerAssistForItem(e, *step.Lack, step.Blocked)
+		w.stepPlayerNativeActivity(e, task, step)
 		if task.gap == nil || task.reason != assistReasonMissingItem {
 			t.Error("expected native item pause")
 			return
@@ -176,9 +191,75 @@ func TestCaveKnowledgeRuriFallback(t *testing.T) {
 		if ready.Have != 1 || spare.Have != 2 || !slices.Contains(ready.Options, "retry") || !ready.matches(spare) || spare.QuestKnowledge.Caves.Feathers[0].Have != 2 || !spare.QuestKnowledge.PastExchange {
 			t.Error("surplus or new evidence changed a valid retry or mutated the snapshot")
 		}
+		if ready.Checkpoint.TargetFloor != 3400 || ready.Checkpoint.Action != caveDepartureFeather {
+			t.Fatalf("missing destination in original checkpoint %+v", ready.Checkpoint)
+		}
+		var stats ScriptHelpStats
+		q := &assistHelpRequest{stats: &stats, plan: ready}
+		q.recordRequest()
+		task.confirmCaveFeather = true
+		task.help.progress = q
+		task.state = "running"
+		w.stepPlayerNativeActivity(e, task, w.playerCaveCampaignStep(e, task.plan))
+		if e.floor != 3400 || stats.Advanced != 1 || stats.Guide.Advanced != 1 {
+			t.Fatalf("landing floor=%d progress=%+v", e.floor, stats)
+		}
 		spare.FillGold++
 		if ready.matches(spare) {
 			t.Error("accepted changed price")
 		}
 	})
+}
+
+func TestRuriTravelSpace(t *testing.T) {
+	w, cl, id, _, _ := gapPlayer(t, "ruri-space")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level, e.char.Gold = 100, 100000
+		e.setEventDone(4)
+		e.setEventDone(42)
+		e.inv = &inventory{}
+		for i := data.EquipSlots + 1; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1568])
+		}
+	})
+	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
+		for _, pile := range []int{0, 1, 2} {
+			w.Do(func() {
+				e := w.players[id]
+				e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[1568])
+				if pile > 0 {
+					feather := w.newItem(w.game.Items[13046])
+					feather.Pile = pile
+					e.inv[data.EquipSlots+1] = feather
+				}
+				k := w.questKnowledgeFor(e, key)
+				if k == nil || k.NeedFree != 2 || k.FreeBag != 1 || k.Caves.DepartureFreesSlot != (pile == 1) {
+					t.Errorf("%s pile %d knowledge %+v", key, pile, k)
+				}
+			})
+			entry := gapEntry(t, w, cl, id, key)
+			if pile == 0 && (entry.FillGold <= 0 || len(entry.FillItems) != 1) {
+				t.Errorf("%s quote %+v", key, entry.Gaps)
+			}
+			if strings.Contains(entry.Progress, "琉璃脚本为领取项链和日记") != (pile != 1) {
+				t.Errorf("%s pile %d progress %q", key, pile, entry.Progress)
+			}
+		}
+	}
+	w.Do(func() { w.players[id].inv[data.EquipSlots+1] = nil })
+	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
+		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃脚本为领取项链和日记") {
+			t.Error("already enough space")
+		}
+	}
+	w.Do(func() {
+		w.players[id].inv[data.EquipSlots+1] = w.newItem(w.game.Items[1568])
+		w.players[id].setEventNow(39)
+	})
+	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
+		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃脚本为领取项链和日记") {
+			t.Error("already accepted")
+		}
+	}
 }

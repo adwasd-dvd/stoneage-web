@@ -866,3 +866,50 @@ func TestVillageSplitCheckout(t *testing.T) {
 		check(r, 100000-r.char.Gold)
 	})
 }
+
+func TestPausedTaskRuriFill(t *testing.T) {
+	for _, campaign := range []bool{false, true} {
+		w, cl, id, _, now := gapPlayer(t, "ruri-refill")
+		p, _ := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+		original := &playerAssistTask{plan: p, caveCampaign: campaign, state: "running"}
+		w.Do(func() {
+			e := w.players[id]
+			e.char.Level = 100
+			e.setEventDone(4)
+			e.setEventDone(42)
+			for i := data.EquipSlots + 1; i < data.ItemSlots; i++ {
+				e.inv[i] = w.newItem(w.game.Items[1568])
+			}
+			e.assistTask = original
+			cl.take()
+			step, _ := w.playerActivityStep(e, p)
+			if campaign {
+				step = w.playerCaveCampaignStep(e, p)
+			}
+			w.stepPlayerNativeActivity(e, original, step)
+		})
+		status, ok := find[*proto.AssistTaskStatus](cl.take())
+		if !ok || status.State != "paused" || len(status.Gaps) != 1 || len(status.FillItems) != 1 || status.FillGold <= 0 {
+			t.Fatalf("pause %+v", status)
+		}
+		if !strings.Contains(status.Gaps[0].Remedy, "琉璃脚本为领取项链和日记需预留 2 格背包空位，当前 1 格") {
+			t.Errorf("campaign=%t gaps %+v", campaign, status.Gaps)
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: status.FillItems, FillGold: status.FillGold})
+		w.Do(func() {
+			e := w.players[id]
+			for range 600 {
+				if e.assistTask == original {
+					break
+				}
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+			_, ticket := w.playerHeldFeather(e, p.StartFeather)
+			if e.assistTask != original || original.state != "running" || original.gap != nil || original.plan.ID != p.ID || original.caveCampaign != campaign || e.char.Gold != 100000-status.FillGold || ticket == nil {
+				t.Errorf("resume campaign=%t state=%s detail=%s gold=%d", campaign, original.state, original.detail, e.char.Gold)
+			}
+		})
+	}
+}

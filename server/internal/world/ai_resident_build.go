@@ -118,6 +118,9 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
 	current := e.pets.Battle
+	if w.keepKatanTrainee(e) {
+		return
+	}
 	// With the assist's pet swap on, this choice and the assist share one
 	// judgement and do not undo each other (#652). It sends out only a pet
 	// the assist itself may send: one that holds the area it fights in, clear

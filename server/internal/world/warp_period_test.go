@@ -98,3 +98,52 @@ func TestWarpPeriodPause(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestFreightGateAcknowledgesClosedStep(t *testing.T) {
+	w, client, id, _, now := gapPlayer(t, "freightGate")
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		*now = time.Unix(saEra+2100, 0)
+		w.placeOnFloor(e, 2000, 103, 81, 0)
+		e.stepTokens = StepBurst
+		move := func(dy int) []proto.Message {
+			client.take()
+			for dir, delta := range MOVE {
+				if delta[0] == 0 && delta[1] == dy {
+					w.movePlayer(e, e.x, e.y, dir)
+					break
+				}
+			}
+			return client.take()
+		}
+		msgs := move(-1)
+		pos, ok := find[*proto.PosCorrect](msgs)
+		if !ok || pos.X != 103 || pos.Y != 80 || pos.Dir != e.dir || e.floor != 2000 || e.x != pos.X || e.y != pos.Y {
+			t.Errorf("missing acknowledgement at gate, got position %+v", pos)
+		}
+		if msg, ok := find[*proto.ChatMsg](msgs); !ok || !strings.Contains(msg.Text, "早晨") {
+			t.Error("expected opening hours")
+		}
+		if _, ok := find[*proto.EnterFloor](msgs); ok {
+			t.Error("closed gate warped")
+		}
+		if msgs = move(1); e.y != 81 || e.floor != 2000 {
+			t.Error("cannot walk away from the gate")
+		}
+		if _, ok := find[*proto.PosCorrect](msgs); ok {
+			t.Error("unexpected correction on ordinary ground")
+		}
+		*now = time.Unix(saEra+4000, 0)
+		msgs = move(-1)
+		if _, ok := find[*proto.EnterFloor](msgs); !ok || e.floor != 2011 || e.x != 15 || e.y != 21 {
+			t.Errorf("morning entrance failed: %d %d %d", e.floor, e.x, e.y)
+		}
+		if _, ok := find[*proto.PosCorrect](msgs); ok {
+			t.Error("correction on open gate")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

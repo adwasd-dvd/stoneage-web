@@ -873,3 +873,135 @@ func TestAssistDefersFallenPetUntilTradeSettles(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestAssistTradedStandbyAfterFall(t *testing.T) {
+	t.Run("one standby", func(t *testing.T) { tradeStandbyAfterFall(t, false) })
+	t.Run("both standby", func(t *testing.T) { tradeStandbyAfterFall(t, true) })
+}
+
+func tradeStandbyAfterFall(t *testing.T, peerStandby bool) {
+	t.Helper()
+	w, db, game := setup(t)
+	id, active, reserve, ride, now, client := petSwapOwner(t, w, "swapoffer", proto.AssistConfig{PetSwapDown: true})
+	peer, _ := petOwner(t, w, db, "swappeer", 30, 100)
+	peerID := int(peer.ID)
+	offer := givePet(t, w, peerID, petByTemp(t, game, 193), 17)
+	last := *now
+	w.Do(func() {
+		w.players[peerID].pets.Pets[offer].VariableAI = 10000
+		w.players[id].assist.petSwap.last = last
+	})
+	if peerStandby {
+		w.PetState(peerID, offer, "standby")
+	}
+	winWithFallenPet(t, w, id, active, client)
+	w.Do(func() {
+		if w.players[id].pets.Standby&(1<<reserve) == 0 || (w.players[peerID].pets.Standby&(1<<offer) != 0) != peerStandby {
+			t.Error("unexpected standby flags before trade")
+		}
+		*now = last.Add(petSwapCooldown)
+		w.openTrade(w.players[id], w.players[peerID])
+	})
+	w.Trade(id, "pet", reserve, 0)
+	w.Trade(peerID, "pet", offer, 0)
+	w.Trade(id, "lock", 0, 0)
+	w.Trade(peerID, "lock", 0, 0)
+	w.Trade(id, "ok", 0, 0)
+	w.Trade(peerID, "ok", 0, 0)
+	w.Do(func() {
+		e, other := w.players[id], w.players[peerID]
+		in, out := e.pets.Pets[reserve], other.pets.Pets[offer]
+		if e.trade != nil || other.trade != nil || in == nil || in.Level != 17 || out == nil || out.Level != 18 {
+			t.Error("expected the two pets to trade places")
+			return
+		}
+		if other.pets.Standby&(1<<offer) != 0 {
+			t.Error("peer received a replacement pet marked standby")
+		}
+		// Standby belongs to the outgoing pet, not its slot.
+		st := &e.assist.petSwap
+		if e.pets.Standby&(1<<reserve) != 0 || w.tickAssistPetSwap(e) || e.pets.Battle != active ||
+			e.pets.Ride != ride || st.fallen != e.pets.Pets[active] || !st.last.Equal(last) {
+			t.Error("replacement inherited standby or consumed the pending swap")
+		}
+		if !w.requestPetState(e, reserve, "standby") || !w.tickAssistPetSwap(e) || w.tickAssistPetSwap(e) ||
+			e.pets.Battle != reserve || e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+			t.Error("expected exactly one swap after marking the new pet standby")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panicked during pet exchange")
+	}
+}
+
+func TestAssistToggleAfterFall(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		config  proto.AssistConfig
+		reorder bool
+	}{
+		{"swap off", proto.AssistConfig{PetSwapDown: true}, false},
+		{"down off", proto.AssistConfig{PetSwap: true}, false},
+		{"change order while off", proto.AssistConfig{PetSwapDown: true}, true},
+		{"clear order while off", proto.AssistConfig{PetSwap: true}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			on := proto.AssistConfig{PetSwap: true, PetSwapDown: true}
+			id, active, reserve, ride, now, client := petSwapOwner(t, w, "swaptoggle", on)
+			w.PetState(id, reserve, "rest")
+			winWithFallenPet(t, w, id, active, client)
+			w.ConfigureAssist(id, tc.config)
+			want := reserve
+			if tc.reorder {
+				higher := givePet(t, w, id, petByTemp(t, game, 193), 22)
+				off := tc.config
+				off.PetSwapOrder = []int{reserve, higher}
+				if off.PetSwap {
+					want = higher // Clearing the list restores automatic ranking.
+				} else {
+					off.PetSwapOrder = []int{higher, reserve}
+					on.PetSwapOrder = []int{reserve, higher}
+				}
+				w.ConfigureAssist(id, off)
+				w.PetState(id, higher, "standby")
+			}
+			w.PetState(id, reserve, "standby")
+			w.Do(func() {
+				e := w.players[id]
+				st := &e.assist.petSwap
+				if w.tickAssistPetSwap(e) || e.pets.Battle != active || e.pets.Ride != ride ||
+					st.fallen != e.pets.Pets[active] || !st.last.IsZero() {
+					t.Error("disabled trigger should leave the fall pending without cooldown")
+				}
+			})
+
+			w.ConfigureAssist(id, on)
+			w.Do(func() {
+				e := w.players[id]
+				// A periodic tick may already have acted after ConfigureAssist.
+				w.tickAssistPetSwap(e)
+				st := &e.assist.petSwap
+				if e.pets.Battle != want || e.pets.Ride != ride || st.fallen != nil || !st.last.Equal(*now) {
+					t.Error("expected the pending swap and cooldown on re-enable")
+				}
+				*now = now.Add(petSwapCooldown)
+				if w.tickAssistPetSwap(e) || e.pets.Battle != want || e.pets.Ride != ride {
+					t.Error("the same fall triggered a second swap")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic during swap toggle")
+			}
+			swaps := 0
+			for _, msg := range client.take() {
+				if m, ok := msg.(*proto.ChatMsg); ok && strings.Contains(m.Text, "【辅助】") && strings.Contains(m.Text, "换上") {
+					swaps++
+				}
+			}
+			if swaps != 1 {
+				t.Fatalf("got %d swap notices, want one", swaps)
+			}
+		})
+	}
+}

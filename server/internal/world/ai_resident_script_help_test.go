@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 )
 
 func TestScriptHelpInterpreter(t *testing.T) {
-	for _, tc := range []string{"button", "path-check", "walk-keep", "walk-check", "timeout", "declined", "disabled", "walk", "walk-reserved", "full", "stale", "cancelled", "cooldown", "budget", "planning"} {
+	for _, tc := range []string{"button", "path-check", "walk-keep", "walk-check", "timeout", "declined", "disabled", "walk", "walk-reserved", "walk-moved", "full", "stale", "cancelled", "cooldown", "budget", "planning"} {
 		t.Run(tc, func(t *testing.T) {
 			w, _, _ := setup(t)
 			defer func() {
@@ -23,7 +24,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 			var now time.Time
 			var gold int
 			retryWalk := tc == "walk" || tc == "walk-reserved"
-			walk := retryWalk || tc == "walk-keep" || tc == "walk-check" || tc == "stale" || tc == "cancelled"
+			walk := retryWalk || tc == "walk-moved" || tc == "walk-keep" || tc == "walk-check" || tc == "stale" || tc == "cancelled"
 			w.Do(func() {
 				p, actor, program := sharedAssistResidentFixture(t, w)
 				e = actor
@@ -103,6 +104,13 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if walk {
+				if !facts.PathReachableNow || !strings.Contains(facts.PathRecheck, "普通步行") || strings.Contains(facts.PathRecheck, "入口资格") {
+					t.Errorf("unexpected walk evidence: %+v", facts)
+				}
+			} else if facts.PathRecheck != "" {
+				t.Errorf("unexpected route for a diagnosis: %+v", facts)
+			}
 			if facts.Attempts != residentScriptRetries || slices.Contains(facts.Options, "retry") != walk || slices.Contains(facts.Options, "fill") {
 				t.Fatalf("bad options %+v", facts)
 			}
@@ -130,6 +138,14 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				if e.aiActor.resident.script != nil {
 					w.stepResidentScript(e)
 				}
+				if tc == "walk-check" {
+					checkWalkHistory(t, e, facts.Checkpoint.Target)
+				}
+				if tc == "walk-moved" {
+					e.x, e.y = facts.At[0], facts.At[1]
+					now = now.Add(4 * time.Second)
+					w.stepResidentScript(e)
+				}
 				if retryWalk {
 					for range 32 {
 						if run.pc > 0 || e.aiActor.resident.script == nil {
@@ -141,6 +157,8 @@ func TestScriptHelpInterpreter(t *testing.T) {
 				}
 				want := ScriptHelpStats{Requested: 1, Handback: 1}
 				switch tc {
+				case "walk-moved":
+					want = ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}
 				case "walk", "walk-reserved":
 					want = ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}
 				case "declined", "walk-keep", "walk-check", "path-check":
@@ -160,7 +178,7 @@ func TestScriptHelpInterpreter(t *testing.T) {
 					counts = &groups.Retryable
 				}
 				counts.Requested = 1
-				if retryWalk {
+				if retryWalk || tc == "walk-moved" {
 					counts.Retry = 1
 				} else if tc == "walk-keep" {
 					counts.Keep = 1

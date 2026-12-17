@@ -211,6 +211,35 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	if brain == nil || p.planning || w.now().Before(p.nextPlan) {
 		return false
 	}
+	activityReview := strings.HasPrefix(reason, "任务排查｜")
+	var ticket *activityReviewTicket
+	if r := p.resident; activityReview && r != nil {
+		// Interpreter failures share the prefix, but survive script exit and
+		// have no native ticket. Only revalidate the matching native episode.
+		if a := r.activityReview; a != nil && a.label == reason {
+			if a.sent || !w.reviewStillCurrent(e, a) {
+				if r.review == reason {
+					r.review = ""
+				}
+				if !a.sent {
+					r.activityReview = nil
+				}
+				return false
+			}
+			ticket = a
+		}
+	}
+	var history *residentScriptReview
+	if r := p.resident; activityReview && ticket == nil && r != nil && r.scriptReview != nil && r.scriptReview.Event == reason {
+		history = r.scriptReview
+		if history.life != e.char.ID || history.trans != e.char.Trans {
+			r.scriptReview = nil
+			if r.review == reason {
+				r.review = ""
+			}
+			return false
+		}
+	}
 	select {
 	case brain.decisions <- struct{}{}:
 	default:
@@ -251,10 +280,16 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	}
 	p.planning = true
 	p.nextPlan = now.Add(aiPlanInterval)
-	floor, input := e.floor, w.actorObservation(e)
-	input.Reason = reason
+	floor := e.floor
+	var input actorObservation
+	if history == nil {
+		input = w.actorObservation(e)
+		input.Reason = reason
+	}
 	var currentIntent residentIntent
-	if p.resident != nil && w.aiActors.adaptiveTraining {
+	if history != nil {
+		p.resident.scriptReview = nil
+	} else if p.resident != nil && w.aiActors.adaptiveTraining {
 		currentIntent = p.resident.intent
 		w.aiActors.modelDecisions++
 		input.Options = w.residentOptions(e)
@@ -281,7 +316,13 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 		input.Options = []string{"train", "explore", "rest"}
 	}
 	instructions := AIActorPlanPrompt
-	activityReview := strings.HasPrefix(reason, "任务排查｜")
+	if ticket != nil {
+		ticket.sent = true
+		w.aiActors.activityReviews.Requested++
+		// Reviews may originate outside an interpreter run. Never substitute
+		// an unrelated ledger objective for the blocked activity.
+		input.QuestKnowledge = w.questKnowledgeFor(e, ticket.guideID())
+	}
 	if stall.count > 0 {
 		input.Stall = w.residentStallFacts(e, stall)
 		instructions = residentStallInstructions(input.Stall)
@@ -293,7 +334,12 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 	go func() {
 		defer func() { <-brain.decisions }()
 		ctx, usage := WithDialogueTokenUsage(w.aiContext)
-		d := w.askAIActor(ctx, brain, instructions, input)
+		var d actorDecision
+		if history != nil {
+			d = askActorModel(ctx, brain, "仅排查已结束的脚本。根据失败现场及本服任务条件，返回 JSON 对象，diagnosis 为一条可核实的中文原因。证据不足请说明，不建议处置宠物或物品。", history)
+		} else {
+			d = w.askAIActor(ctx, brain, instructions, input)
+		}
 		if w.aiContext.Err() != nil {
 			return
 		}
@@ -308,13 +354,38 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			p.planning = false
+			if history != nil && (p.resident == nil || history.life != e.char.ID || history.trans != e.char.Trans) {
+				return
+			}
 			if activityReview {
+				// The model can still choose a scored goal. For protected
+				// exchanges retain only the verified rule, even on late replies.
+				if history != nil && history.protected || ticket != nil && ticket.conditions.protectedHandIn {
+					if ticket != nil {
+						d.Reason = "交付暂停，先核对任务宠和材料。" + ticket.blocked
+					}
+					if strings.TrimSpace(d.Diagnosis) != "" {
+						d.Diagnosis = "本服交付保护生效，未采用模型处置建议"
+					}
+				}
 				if diagnosis := []rune(strings.Join(strings.Fields(d.Diagnosis), " ")); len(diagnosis) > 0 {
+					if ticket != nil {
+						w.aiActors.activityReviews.Diagnosed++
+					}
 					w.recordAIProfile(p, "任务排查", reason+" · "+string(diagnosis[:min(160, len(diagnosis))]))
 					w.saveAIActor(e)
 				}
 			}
+			if history != nil {
+				return
+			}
 			if stall.count > 0 {
+				if a := stall.waitReceipt; a != nil {
+					_, _, lapse := w.aiActors.waitCap.thresholds()
+					if p.resident == nil || p.resident.waitCap.receipt != a || w.now().Sub(p.resident.waitCap.seen) >= lapse {
+						return
+					}
+				}
 				w.recordResidentStallReview(p, reason, d)
 				now := w.now()
 				if !w.residentStallCurrent(e, &stall, now) || p.resident.stall.key != stall.key || residentTrainingRecoveryActive(e, now) {
@@ -325,13 +396,21 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 				return
 			}
 			if p.resident != nil && w.aiActors.adaptiveTraining {
-				if stall.count > 0 && p.resident.intent == currentIntent &&
-					w.startResidentStallAssist(e, input.Stall.AssistAction, d.AssistID) {
-					w.aiActors.acceptedModelDecisions++
+				if ticket != nil && !w.reviewStillCurrent(e, ticket) {
 					return
 				}
-				if p.resident.intent == currentIntent && w.acceptResidentScoredAdvice(e, d.Goal, d.Reason) {
+				assisted := stall.count > 0 && p.resident.intent == currentIntent &&
+					w.startResidentStallAssist(e, input.Stall.AssistAction, d.AssistID)
+				if assisted || (p.resident.intent == currentIntent && w.acceptResidentScoredAdvice(e, d.Goal, d.Reason)) {
 					w.aiActors.acceptedModelDecisions++
+					if ticket != nil {
+						ticket.accepted = true
+						w.aiActors.activityReviews.Accepted++
+					}
+					if a := stall.waitReceipt; a != nil {
+						*a = residentWaitReceipt{accepted: true, trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp}
+						w.residentWaitEscalations().ModelAccepted++
+					}
 				}
 				return
 			}

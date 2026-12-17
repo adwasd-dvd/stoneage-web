@@ -98,7 +98,11 @@ func (w *World) sotWalkHint(e *entity, b, next int) string {
 	}
 	if b == 0 && next == 9 {
 		if a := w.sotCDetour(e); a.ID != "" {
-			return "可选「" + a.Title + "」。可先单独补购一张单人羽毛。"
+			hint := "可选「" + a.Title + "」。"
+			if notice := w.sotGroupNotice(e, next); notice != "" {
+				return hint + notice
+			}
+			return hint + "可先单独补购一张单人羽毛。"
 		}
 	}
 	if b != 0 || next < 2 || next > 12 || e.floor != sotStops[0][next-1].floor {
@@ -144,6 +148,10 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	}
 	a.Title += " · " + action
 	dest := fmt.Sprintf("%s（地图 %d，%d,%d）", s.area, s.floor, s.x, s.y)
+	a.Progress = fmt.Sprintf("%s 线 · %s", line, dest)
+	if next > 0 && next < 13 {
+		a.Progress = fmt.Sprintf("%s 线第 %d/12 站 · %s", line, next, dest)
+	}
 	a.Purpose = "单站执行。请先到" + dest + "所在地图，自动走到检查点。跨图请另选带路。"
 	a.Steps = []string{"前往" + dest, action}
 	slot := w.sotFlightSlot(e, b, next)
@@ -234,7 +242,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请先到" + dest
 		if leg := w.sotFinalWalk(e, next); leg.ID != "" {
 			a.Reason = "可选「" + leg.Title + "」，无需羽毛。到站刷新后单独确认。"
-			if next == 13 && w.sotReturnOffer(e).shop != nil {
+			if next == 13 && e.floor == 2000 && w.sotReturnGroup(e, sotShop(next, e.floor)) {
+				a.Progress += "。" + w.sotGroupNotice(e, next)
+			} else if next == 13 && w.sotReturnOffer(e).shop != nil {
 				a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
 			}
 		}
@@ -312,7 +322,9 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 		a.Reason = "请留一个道具空位"
 	}
 	if spec := sotShop(next, e.floor); b == 1 && next != 13 && sotPurchaseID(next, e.floor) != "" && e.floor == spec.floor && !w.hasItem(e, spec.item) {
-		if w.sotReturnOffer(e).shop != nil {
+		if notice := w.sotGroupNotice(e, next); notice != "" {
+			a.Progress += "。" + notice
+		} else if w.sotReturnOffer(e).shop != nil {
 			a.Reason = "可选「补购返程羽毛」，花 2000 石币买一张单人羽毛。" + a.Reason
 		} else if next < 12 {
 			a.Reason += "建议先备好回" + spec.village + "的羽毛。"

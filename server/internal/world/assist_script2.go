@@ -190,6 +190,10 @@ func (w *World) compileScript2Route(p *activities.Script, byID map[string]*activ
 			}
 		case "w", "talk":
 			step, arrival, used, ok := w.script2Gate(code[i:], floor, at, req.Gates)
+			if to := mmFlightFloor(p.ID); to != 0 && floor == 5540 && at == (activities.Point{500, 647}) && step.To == to && step.At == (activities.Point{501, 647}) && used == 3 && w.mmFlightGate() != nil {
+				// The two referral landings converge at the following walkpos.
+				arrival, ok = activities.Point{15, 24}, true
+			}
 			if !ok && p.Composite() && len(route.Steps) > 0 && route.Steps[len(route.Steps)-1].Action == activities.RouteWalk {
 				step, arrival, used, ok = w.script2ManualGate(p.ID, code[i:], floor, at)
 			}
@@ -281,6 +285,9 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	describeClassicWalk(d, entry)
 	w.describeGaruna(e, entry)
 	w.describeRex(e, entry)
+	if hint := w.mmFlightBlock(e, p.ID); hint != "" {
+		entry.Reason = hint
+	}
 	w.describeAntelope(e, entry)
 	w.describeShinzo(e, entry)
 	describeSealWalk(e, entry)
@@ -298,7 +305,7 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 	if warning := w.skyRingWarning(e, p.ID); warning != "" && entry.Reason == "" && e.aiActor == nil {
 		entry.Reason, entry.StartAnyway = warning, true
 	}
-	if hint := w.sceneryHandoff(d); hint != "" {
+	if hint := w.sceneryInstruction(e, d); hint != "" {
 		if title := sceneryTitle(p); title != p.Title {
 			// Keep the original program title for saved plans and exact-name lookup.
 			entry.Title = title
@@ -369,6 +376,11 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // player who chose to start anyway is refused only for a fatal shortfall
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
+	if d.program != nil {
+		if hint := w.mmFlightBlock(e, d.program.ID); hint != "" {
+			return assistReasonUnavailable, hint
+		}
+	}
 	if d.program != nil && (!anyway || e.aiActor != nil) {
 		if warning := w.skyRingWarning(e, d.program.ID); warning != "" {
 			return assistReasonConfirmation, warning

@@ -6,6 +6,7 @@ import (
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
+	"strings"
 	"testing"
 	"time"
 )
@@ -137,6 +138,9 @@ func TestCedarResident(t *testing.T) {
 			}
 			for _, event := range []int{56, 64, 67} {
 				e.setEventNow(event)
+				if k := w.questKnowledgeFor(e, cedarID); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "留证") {
+					t.Fatalf("hero protection %+v", k)
+				}
 				if _, v := w.residentCedar(e); v > 0 {
 					t.Fatal("spent hero permit", event)
 				}
@@ -145,6 +149,9 @@ func TestCedarResident(t *testing.T) {
 		}
 		if !cedarStart(t, w, e) {
 			return
+		}
+		if k := w.currentQuestKnowledge(e); k == nil || k.NeedFree != 14-w.countItem(e, 2468) || (k.Phase == "submit") != (i == 2) {
+			t.Fatalf("resident stage %d: %+v", i, k)
 		}
 		if until > 0 {
 			runCedarUntil(t, w, e, until)
@@ -184,6 +191,11 @@ func TestCedarGuards(t *testing.T) {
 			if w.cedarEntry(e).Reason == "" {
 				t.Error("extras", id)
 			}
+			if id == 2467 {
+				if k := w.questKnowledgeFor(e, cedarID); k == nil || !strings.Contains(k.Next, "介绍信") {
+					t.Errorf("unsafe letter %+v", k)
+				}
+			}
 			e.inv[slot] = nil
 		}
 		e.char.Gold = maxGold(e.char.Trans) - cedarPay
@@ -191,14 +203,36 @@ func TestCedarGuards(t *testing.T) {
 			t.Error("gold")
 		}
 		e.char.Gold = 50000
-		for range 14 {
+		for range 7 {
+			w.addItem(e.inv, w.newItem(g.Items[2468]))
+		}
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for n := w.freeBagSlots(&probe) - 5; n > 0; n-- {
+			w.addItem(probe.inv, w.newItem(g.Items[1206]))
+		}
+		if a := w.cedarEntry(&probe); !strings.Contains(a.Reason, "还差 2 格") || !strings.Contains(a.Steps[0], "7/14") {
+			t.Errorf("space %+v", a)
+		}
+		before := w.questKnowledgeFor(e, cedarID)
+		if before == nil || before.NeedFree != 7 || before.Phase != "collect" {
+			t.Errorf("collect %+v", before)
+		}
+		for range 7 {
 			w.addItem(e.inv, w.newItem(g.Items[2468]))
 		}
 		if !cedarStart(t, w, e) {
 			return
 		}
 		task := e.assistTask
+		ready := w.assistHelpPlan(e, task)
+		if k := ready.QuestKnowledge; k == nil || k.Phase != "submit" || !strings.Contains(k.Next, "许可证") {
+			t.Errorf("exchange %+v", k)
+		}
 		w.addItem(e.inv, w.newItem(g.Items[2468]))
+		if ready.matches(w.assistHelpPlan(e, task)) {
+			t.Error("stale exchange")
+		}
 		w.stepCedar(e, task)
 		if task.state != "stopped" || w.countItem(e, 2468) != 15 || !w.hasItem(e, 2478) {
 			t.Error("excess wood")
@@ -294,6 +328,9 @@ func TestCedarAfterForestryPermit(t *testing.T) {
 	})
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: "quest:forestry-permit", ConfirmTicket: true})
 	exChar(w, id, func(e *entity) {
+		if k := w.questKnowledgeFor(e, "quest:forestry-permit"); k == nil || !strings.Contains(k.Next, "巴尔") {
+			t.Errorf("accept %+v", k)
+		}
 		rate, clock, now := w.Rules.EncounterRate, w.now, w.now()
 		defer func() { w.Rules.EncounterRate, w.now = rate, clock }()
 		w.Rules.EncounterRate = 0
@@ -302,6 +339,9 @@ func TestCedarAfterForestryPermit(t *testing.T) {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
+		}
+		if k := w.questKnowledgeFor(e, "forestry-permit"); k == nil || k.Phase != "done" || !strings.Contains(k.Next, "涛之圣石") {
+			t.Errorf("permit %+v", k)
 		}
 		if e.floor != 3000 || w.countItem(e, 2478) != 1 || w.hasItem(e, 2467) || w.hasItem(e, 2468) || !e.eventDone(18) || !e.eventDone(19) || e.assistTask != nil {
 			t.Errorf("permit stop floor=%d permit=%d task=%v", e.floor, w.countItem(e, 2478), e.assistTask != nil)

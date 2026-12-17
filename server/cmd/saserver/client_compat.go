@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"net/http"
 	"regexp"
@@ -27,6 +28,13 @@ func clientFieldCompatibility(files http.Handler, client fs.FS) http.Handler {
 	// On the metered tunnel use the shipped client's on-demand image and
 	// animation chunks. Leave custom asset roots and other hosts on the bulk index.
 	assets := patchClientScript(client, "dist/assets.js",
+		`this.manifest = await (await fetch(this.root + "manifest.json")).json();`,
+		`const local = this.root === "/assets/";
+    const manifest = await fetch(this.root + "manifest.json", local ? {cache:"no-store"} : undefined);
+    this.manifest = await manifest.json();
+    const revision = local && manifest.headers.get("X-Atlas-Revision");
+    this.atlasQuery = revision && /^[0-9a-f]{32}$/.test(revision) ? "?atlas=" + revision : "";`,
+		"${this.manifest.pageFormat ?? \"png\"}`;", "${this.manifest.pageFormat ?? \"png\"}` + (this.atlasQuery || \"\");",
 		`try { await this.loadIndex(progress); }`, `this.lazy = this.root === "/assets/" && location.hostname.endsWith(".cpolar.cn") &&
       new URLSearchParams(location.search).get("index") !== "full";
     if (this.lazy) { this.queue = new AssetQueue(); return; }
@@ -299,6 +307,7 @@ export function saveSettings() {`,
 		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
+	battle = patchNeedleRecoil(battle)
 	if joint := patchJointCombo(battle); joint != nil {
 		battle = joint
 	}
@@ -468,15 +477,48 @@ func patchNecklace(main, items []byte) ([]byte, []byte) {
 	return append(append(updated, '\n'), clientNecklace...), chooser
 }
 
-// Only the metered client's versioned atlas requests opt in. Leave the
-// unversioned URLs and alternate asset providers on their original policy.
 var atlasPath = regexp.MustCompile(`^/assets/pages/(i8|rgba)/[0-9]{5}\.webp$`)
-var atlasRevision = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
-func cacheAtlas(next http.Handler) http.Handler {
+// The published asset tree stays fixed for the lifetime of the server.
+// Hash in path order once at startup. Never advertise a partial revision.
+func atlasRevision(assets fs.FS) string {
+	h := sha256.New()
+	buf := make([]byte, 64*1024)
+	count := 0
+	err := fs.WalkDir(assets, "pages", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !atlasPath.MatchString("/assets/"+path) {
+			return err
+		}
+		f, err := assets.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		page := sha256.New()
+		if _, err := io.CopyBuffer(page, f, buf); err != nil {
+			return err
+		}
+		io.WriteString(h, path)
+		h.Write(page.Sum(nil))
+		count++
+		return nil
+	})
+	if err != nil || count == 0 {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func cacheAtlas(assets fs.FS, next http.Handler) http.Handler {
+	revision := atlasRevision(assets)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if atlasPath.MatchString(r.URL.Path) && atlasRevision.MatchString(r.URL.Query().Get("atlas")) {
-			w.Header().Set("Cache-Control", "private, max-age=86400")
+		if r.URL.Path == "/assets/manifest.json" {
+			w.Header().Set("Cache-Control", "no-store")
+			if revision != "" {
+				w.Header().Set("X-Atlas-Revision", revision)
+			}
+		} else if revision != "" && atlasPath.MatchString(r.URL.Path) && r.URL.Query().Get("atlas") == revision {
+			w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
 		}
 		next.ServeHTTP(w, r)
 	})

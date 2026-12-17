@@ -94,14 +94,16 @@ func (w *World) SetResidentWaitCap(remedy, alternative, model time.Duration) {
 // ResidentWaitEscalations is the aggregate marker for the dashboard and the
 // #525 forum work. It holds counts only.
 type ResidentWaitEscalations struct {
-	Episodes         uint64            `json:"episodes"`
-	Remedies         uint64            `json:"remedies"`
-	Alternatives     uint64            `json:"alternatives"`
-	NoAlternative    uint64            `json:"no_alternative"`
-	ModelAsks        uint64            `json:"model_asks"`
-	ModelUnavailable uint64            `json:"model_unavailable"`
-	Resolved         uint64            `json:"resolved"`
-	ByReason         map[string]uint64 `json:"by_reason,omitempty"`
+	Episodes           uint64            `json:"episodes"`
+	Remedies           uint64            `json:"remedies"`
+	Alternatives       uint64            `json:"alternatives"`
+	NoAlternative      uint64            `json:"no_alternative"`
+	ModelAccepted      uint64            `json:"model_accepted"`
+	ProgressAfterModel uint64            `json:"progress_after_model"`
+	ModelAsks          uint64            `json:"model_asks"`
+	ModelUnavailable   uint64            `json:"model_unavailable"`
+	Resolved           uint64            `json:"resolved"`
+	ByReason           map[string]uint64 `json:"by_reason,omitempty"`
 }
 
 // residentWaitMarker is the structured part of a "等待升级" history event.
@@ -113,7 +115,15 @@ type residentWaitMarker struct {
 	Tried   []string `json:"tried,omitempty"`
 }
 
+// Pointer identity separates successive waits with identical stall keys.
+// Capture a fresh baseline at acceptance, independent of earlier small gains.
+type residentWaitReceipt struct {
+	accepted          bool
+	trans, level, exp int
+}
+
 type residentWaitCap struct {
+	receipt            *residentWaitReceipt
 	reason             string
 	since, seen        time.Time
 	trans, level, exp  int
@@ -196,6 +206,10 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 	if c.reason != "" {
 		switch {
 		case w.residentWaitProgressed(e, c):
+			if a := c.receipt; a != nil && a.accepted && now.Sub(c.seen) < lapse &&
+				w.residentWaitProgressed(e, &residentWaitCap{trans: a.trans, level: a.level, exp: a.exp}) {
+				w.residentWaitEscalations().ProgressAfterModel++
+			}
 			if now.Before(c.lowerTierUntil) {
 				c.lowerTierUntil = now.Add(residentWaitLowerTierHold)
 			}
@@ -568,9 +582,12 @@ func (w *World) askResidentWaitModel(e *entity, c *residentWaitCap, now time.Tim
 		return
 	}
 	reason := fmt.Sprintf("等待上限｜%s · 已等 %d 分钟", c.reason, int(now.Sub(c.since)/time.Minute))
-	if !w.planAIActorWithStall(e, reason, w.residentWaitStall(e, c, now)) {
+	stall := w.residentWaitStall(e, c, now)
+	stall.waitReceipt = &residentWaitReceipt{}
+	if !w.planAIActorWithStall(e, reason, stall) {
 		return
 	}
+	c.receipt = stall.waitReceipt
 	c.modelAsked = true
 	w.residentWaitEscalations().ModelAsks++
 	w.recordResidentWaitEscalation(e, c, now, c.stage.String(), "已请模型判断")

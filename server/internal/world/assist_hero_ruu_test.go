@@ -239,7 +239,7 @@ func TestHeroWaterStoneTitanHandoffProtectsSpareCertificates(t *testing.T) {
 			t.Errorf("one certificate should be eligible for Titan hand-in: %+v", step)
 		}
 		w.addItem(e.inv, w.newItem(game.Items[2474]))
-		if step, ok := w.nativeActivityStep(e, plan); !ok || !strings.Contains(step.Blocked, "只携带一份采石鉴定书") {
+		if step, ok := w.nativeActivityStep(e, plan); !ok || !strings.Contains(step.Blocked, "只携带一份采石鉴定书") || !strings.Contains(step.Blocked, "不要丢弃") {
 			t.Errorf("the script must protect a spare certificate from the native all-items hand-in: %+v", step)
 		}
 	})
@@ -320,4 +320,105 @@ func TestHeroRuuTrainingResumesOverNativeMineReturn(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResidentHeroWaterStoneTitanRechecksSpareCertificate(t *testing.T) {
+	w, _, game := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		now, clock := w.now(), w.now
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5532, 29, 8)
+		e.char.Level, e.char.Charm, e.char.Gold = 100, 60, 10000
+		for _, id := range []int{2414, 18553} {
+			w.addItem(e.inv, w.newItem(game.Items[id]))
+		}
+		e.setEventDone(63)
+		e.setEventDone(65)
+		e.setEventDone(66)
+		e.setEventNow(64)
+		e.setEventNow(55)
+		ruu := w.petFromEnemy(game.Battle.Enemies[1483])
+		ruu.Level = 30
+		w.addPet(e, ruu)
+		w.addItem(e.inv, w.newItem(game.Items[2474]))
+		run := func() {
+			for range 60 {
+				if e.aiActor.resident.script == nil || e.eventDone(55) {
+					break
+				}
+				now = now.Add(time.Second)
+				if !now.Before(e.aiActor.nextStep) {
+					w.stepResidentScript(e)
+				}
+			}
+		}
+		if !w.startResidentActivityScript(e, &residentHeroWaterStoneScript, heroWaterStonePlan) {
+			t.Error("resident could not start the Titan hand-in")
+			return
+		}
+		r := e.aiActor.resident
+		original := r.script
+		// Another certificate arrives after planning, before the first dialogue.
+		w.addItem(e.inv, w.newItem(game.Items[2474]))
+		run()
+		if original == nil || r.script != original || !strings.Contains(r.review, "只携带一份采石鉴定书") ||
+			!e.eventNow(55) || e.eventDone(55) ||
+			w.countItem(e, 2474) != 2 || w.hasItem(e, 18554) || !slices.Contains(e.pets.Pets[:], ruu) {
+			t.Errorf("extra certificate did not stop the hand-in safely: %s", e.aiActor.goal)
+			return
+		}
+		if !w.takeItems(e, []itemNeed{{ID: 2474, N: 1}}, false) {
+			t.Errorf("could not put aside the spare certificate")
+			return
+		}
+		run()
+		if !e.eventDone(55) || w.hasItem(e, 2474) || w.countItem(e, 18554) != 1 || slices.Contains(e.pets.Pets[:], ruu) {
+			t.Errorf("single-certificate hand-in incomplete: %s", e.aiActor.goal)
+		}
+	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world panics: %d", n)
+	}
+}
+
+func TestHeroMaterialAdvice(t *testing.T) {
+	w, db, game := setup(t)
+	c := newChar(t, db, "hero-storage", 5532, 31, 14)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		for _, id := range []int{2474, 2478} {
+			if !strings.Contains(w.heroMaterialAdvice(e, id), "缺少") {
+				t.Error("missing material")
+			}
+			first, second := w.newItem(game.Items[id]), w.newItem(game.Items[id])
+			e.inv[0] = first
+			if !strings.Contains(w.heroMaterialAdvice(e, id), "卸下") {
+				t.Error("equipment")
+			}
+			e.inv[0] = nil
+			e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = first, second
+			gold := e.char.Gold
+			got := w.heroMaterialAdvice(e, id)
+			t.Logf("item=%d %s", id, got)
+			if !strings.Contains(got, "不要丢弃") || strings.Contains(got, "寄存多余材料") != poolable(game.Items[id]) {
+				t.Errorf("advice %s", got)
+			}
+			if e.inv[data.EquipSlots] != first || e.inv[data.EquipSlots+1] != second || e.char.Gold != gold || e.char.Pool != "" {
+				t.Error("consultation mutated state")
+			}
+			e.char.Pool = poolString(slices.Repeat([]*Item{first}, itemPoolLimit(e)))
+			if !strings.Contains(w.heroMaterialAdvice(e, id), "暂停") {
+				t.Error("no room")
+			}
+			e.char.Pool = ""
+			e.inv[data.EquipSlots], e.inv[data.EquipSlots+1] = nil, nil
+		}
+	})
 }

@@ -296,7 +296,7 @@ func (w *World) noteResidentCharacterDown(e *entity, area *data.EncountArea) {
 	if area != nil {
 		areas = append(areas, area.Index)
 	}
-	if route := residentNativeRouteByID(r.nativeRouteID); route != nil && (area == nil || route.Destination.Encounter != area.Index) {
+	if route := residentNativeRouteByID(residentRiskRouteID(e)); route != nil && (area == nil || route.Destination.Encounter != area.Index) {
 		areas = append(areas, route.Destination.Encounter)
 	}
 	now := w.now()

@@ -14,7 +14,20 @@ import (
 	"sa/server/internal/proto"
 )
 
+const plainWalkRecheck = "这是同地图普通步行，目标不是传送入口。失败次数是暂停前的记录。暂停后已重新找到到达原目标的路线，重试仍由引擎复验，只走原步骤。"
+
 const assistHelpPrompt = "诊断原生脚本当前受阻步骤。只根据给定的游戏事实，从 options 选一个 ID。条件未变且同一动作已失败时选择 keep 或 check。fill 只补当前步骤缺项，retry 只重新检查原步骤。禁止提出其他脚本、消耗授权或更改步骤。只返回 JSON 对象，goal 是所选 ID。"
+
+// Only the interpreter can supply a checked cross-map landing. A prior
+// failed attempt is distinct from the fresh route check in this request.
+const verifiedExitPrompt = assistHelpPrompt + " 本次是公开固定入口。failure 和 attempts 是暂停前的历史记录。暂停后引擎已核对入口、脚本下一层、落点和当前可走路线。若 options 含 retry 且没有其他明确阻碍，选 retry 让引擎复验并尝试原入口。仍有冲突才选 check，无法安全继续选 keep。"
+
+func (p assistHelpPlan) prompt() string {
+	if p.landing.Floor > 0 && p.Checkpoint.TargetFloor == p.landing.Floor && p.PathReachableNow && slices.Contains(p.Options, "retry") {
+		return verifiedExitPrompt
+	}
+	return assistHelpPrompt
+}
 
 const assistHelpDeadline = 8 * time.Second
 const aiModelKindScriptHelp = "script_help"
@@ -31,31 +44,42 @@ type assistHelpCheckpoint struct {
 }
 
 type assistHelpFacts struct {
-	QuestKnowledge   *questKnowledge      `json:"questKnowledge,omitempty"`
-	PathRecheck      string               `json:"pathRecheck,omitempty"`
-	PathReachableNow bool                 `json:"pathReachableNow,omitempty"`
-	LearnedPath      bool                 `json:"learnedPath,omitempty"`
-	Checkpoint       assistHelpCheckpoint `json:"checkpoint"`
-	Failure          assistTaskReason     `json:"failure"`
-	Map              int                  `json:"map"`
-	At               activities.Point     `json:"at"`
-	Attempts         int                  `json:"attempts"`
-	Item             string               `json:"item,omitempty"`
-	Need             int                  `json:"need,omitempty"`
-	Have             int                  `json:"have,omitempty"`
-	FillGold         int                  `json:"fillGold,omitempty"`
-	Options          []string             `json:"options"`
+	PriorFeatherFlight string               `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
+	QuestKnowledge     *questKnowledge      `json:"questKnowledge,omitempty"`
+	PathRecheck        string               `json:"pathRecheck,omitempty"`
+	PathReachableNow   bool                 `json:"pathReachableNow,omitempty"`
+	LearnedPath        bool                 `json:"learnedPath,omitempty"`
+	Checkpoint         assistHelpCheckpoint `json:"checkpoint"`
+	Failure            assistTaskReason     `json:"failure"`
+	Map                int                  `json:"map"`
+	At                 activities.Point     `json:"at"`
+	Attempts           int                  `json:"attempts"`
+	Item               string               `json:"item,omitempty"`
+	Need               int                  `json:"need,omitempty"`
+	Have               int                  `json:"have,omitempty"`
+	FillGold           int                  `json:"fillGold,omitempty"`
+	Options            []string             `json:"options"`
 }
 
 type assistHelpPlan struct {
 	assistHelpFacts
-	retryFeather string // destination key, never a purchase quote
+	plainWalk    bool             // internal receipt only, never sent to the model
+	landing      assistRoutePoint // interpreter-only native exit snapshot
+	retryFeather string           // destination key, never a purchase quote
 	items        []int
 	shop         *entity
 }
 
+func (p assistHelpPlan) walkCheckDetail() string {
+	target := p.Checkpoint.Target
+	if p.PathReachableNow {
+		return fmt.Sprintf("已重新找到步行路线。核对目标坐标（%d，%d）后可继续原步骤。", target[0], target[1])
+	}
+	return fmt.Sprintf("目标坐标为（%d，%d）。步行路线尚未确认，请检查沿途障碍后重试。", target[0], target[1])
+}
+
 func (p assistHelpPlan) matches(other assistHelpPlan) bool {
-	if p.retryFeather != other.retryFeather {
+	if p.plainWalk != other.plainWalk || p.retryFeather != other.retryFeather || p.landing != other.landing {
 		return false
 	}
 	if p.retryFeather != "" && p.FillGold == 0 && other.FillGold == 0 {
@@ -70,13 +94,51 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 // Process totals on the world loop. These are overlapping stages, not
 // disjoint outcomes. A preview is a selection, never an execution.
 type ScriptHelpStats struct {
-	Requested uint64 `json:"requested"`
-	Valid     uint64 `json:"valid"`
-	Selected  uint64 `json:"selected"`
-	Executed  uint64 `json:"executed"`
-	Advanced  uint64 `json:"advanced"`
-	Timeout   uint64 `json:"timeout"`
-	Handback  uint64 `json:"handback"`
+	WithFeatherProof         uint64           `json:"with_feather_proof,omitempty"`
+	AdvancedWithFeatherProof uint64           `json:"advanced_with_feather_proof,omitempty"`
+	Guide                    scriptGuideUsage `json:"guide,omitzero"`
+	Requested                uint64           `json:"requested"`
+	Valid                    uint64           `json:"valid"`
+	Selected                 uint64           `json:"selected"`
+	Executed                 uint64           `json:"executed"`
+	Advanced                 uint64           `json:"advanced"`
+	Timeout                  uint64           `json:"timeout"`
+	Handback                 uint64           `json:"handback"`
+}
+
+// Exchange counts are a subset of guide counts. These describe the
+// context supplied with the request, never attribution to a particular hint.
+type scriptGuideUsage struct {
+	Requested         uint64 `json:"requested"`
+	Advanced          uint64 `json:"advanced"`
+	ExchangeRequested uint64 `json:"exchange_requested"`
+	ExchangeAdvanced  uint64 `json:"exchange_advanced"`
+}
+
+func (q *assistHelpRequest) recordRequest() {
+	q.stats.Requested++
+	if q.plan.PriorFeatherFlight != "" {
+		q.stats.WithFeatherProof++
+	}
+	if k := q.plan.QuestKnowledge; k != nil {
+		q.stats.Guide.Requested++
+		if k.PastExchange {
+			q.stats.Guide.ExchangeRequested++
+		}
+	}
+}
+
+func (q *assistHelpRequest) recordAdvance() {
+	q.stats.Advanced++
+	if q.plan.PriorFeatherFlight != "" {
+		q.stats.AdvancedWithFeatherProof++
+	}
+	if k := q.plan.QuestKnowledge; k != nil {
+		q.stats.Guide.Advanced++
+		if k.PastExchange {
+			q.stats.Guide.ExchangeAdvanced++
+		}
+	}
 }
 
 // Resident skips are not requests, model failures or rescued steps.
@@ -106,6 +168,7 @@ type interpreterChoiceCounts struct {
 }
 
 type interpreterChoices struct {
+	Activity  interpreterChoiceCounts `json:"activity,omitzero"`
 	NPC       interpreterChoiceCounts `json:"npc,omitzero"`
 	Path      interpreterChoiceCounts `json:"path_without_retry,omitzero"`
 	Retryable interpreterChoiceCounts `json:"path_with_retry,omitzero"`
@@ -253,6 +316,7 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 		QuestKnowledge: w.assistQuestKnowledge(e, task), Checkpoint: task.help.checkpoint, Failure: task.reason,
 		Map: e.floor, At: activities.Point{e.x, e.y}, Attempts: task.help.attempts, Options: []string{"keep", "check"},
 	}}
+	p.noteSceneryObstacle()
 	if s := task.gap; s != nil {
 		shortfall := *s
 		shortfall.Have = w.contractItemCount(e, s.Item)
@@ -271,13 +335,33 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
+				if len(order) == 1 && p.Need == 1 && p.Have == 0 && w.priorFeatherFlight(e, order[0]) {
+					p.PriorFeatherFlight = "历史记录中，曾在同一柜台按相同报价购入一张相同羽毛，飞抵目的地并完成当时的脚本。当前背包仍缺一张。"
+				}
 			}
 		}
-	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor && p.Attempts == 1 &&
-		!e.busy() && !e.isFollower() && e.window == nil {
-		w.offerPathRetry(e, task.goal, &p)
+	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor {
+		p.plainWalk = w.plainAssistWalk(e, task, p.Checkpoint)
+		if p.Attempts == 1 && !e.busy() && !e.isFollower() && e.window == nil {
+			w.offerPathRetry(e, task.goal, &p)
+			if p.PathReachableNow && p.plainWalk {
+				p.PathRecheck = plainWalkRecheck
+			}
+		}
 	}
 	return p
+}
+
+// A training checkpoint can name a different step than the active waypoint.
+// Only describe a direct walk when all three targets agree.
+func (w *World) plainAssistWalk(e *entity, task *playerAssistTask, c assistHelpCheckpoint) bool {
+	r, g := task.route, task.goal
+	if r.Action != activities.RouteWalk || r.To != 0 || c.Action != r.Action || c.TargetFloor != 0 ||
+		c.Floor != e.floor || c.Target != r.At || g != (aiWaypoint{x: r.At[0], y: r.At[1]}) || g.reached(e.x, e.y) {
+		return false
+	}
+	_, warp := w.game.WarpAt(e.floor, g.x, g.y)
+	return !warp
 }
 
 // The executing walkers use aiResidentPath. Check the same learned
@@ -427,13 +511,13 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		q.ledger = actor.resident.workLedger
 		actor.resident.nextScriptHelp = now.Add(4 * time.Minute)
 	}
-	q.stats.Requested++
+	q.recordRequest()
 	go func() {
 		defer func() { <-brain.decisions }()
 		deadline, cancel := context.WithTimeout(w.aiContext, assistHelpDeadline)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
-		reply := askActorModel(ctx, brain, assistHelpPrompt, q.plan.assistHelpFacts)
+		reply := askActorModel(ctx, brain, q.plan.prompt(), q.plan.assistHelpFacts)
 		timedOut := deadline.Err() != nil
 		if w.aiContext.Err() != nil {
 			return
@@ -447,6 +531,25 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 		})
 	}()
 	return true
+}
+
+// Render after the model snapshot has been rechecked. Inventory or shops
+// may differ from the original pause. Keep player remedies out of history.
+func (w *World) itemHelpDetail(e *entity, task *playerAssistTask, p assistHelpPlan) string {
+	if task.gap == nil || p.Item == "" || p.Need <= 0 {
+		return "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
+	}
+	if p.Have >= p.Need {
+		return fmt.Sprintf("「%s」已备齐，可继续原步骤。", p.Item)
+	}
+	detail := fmt.Sprintf("「%s」还缺 %d 件。", p.Item, p.Need-p.Have)
+	if e.aiActor != nil {
+		return detail + "交回台账核对补给。"
+	}
+	s := *task.gap
+	s.Have = p.Have
+	gaps, _ := w.playerGaps(e, []scriptShortfall{s}, nil)
+	return detail + w.taskItemRemedy(e, task, s, gaps[0].remedy)
 }
 
 func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHelpRequest, choice string, timedOut bool) {
@@ -485,23 +588,38 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 		}
 		q.choice = choice
 		switch choice {
+		case "keep":
+			// A verified next step is useful even when the model declines to retry.
+			// Retain the pause and all normal authorization checks.
+			if k := q.plan.QuestKnowledge; k != nil && (task.shinzoGuide() != "" || task.sceneryGuide() != "" || (heroGuidePlan(task.plan.ID) || classicGuidePlan(task.plan.ID))) {
+				detail += " " + k.summary()
+			}
 		case "fill":
-			state, detail, confirmable = "preview", fmt.Sprintf("补齐「%s」×%d，确认 %d 石币后继续原步骤。", q.plan.Item, q.plan.Need-q.plan.Have, q.plan.FillGold), true
+			state, confirmable = "preview", true
+			if e.aiActor == nil {
+				detail = w.itemHelpDetail(e, task, q.plan) + fmt.Sprintf("（最多支付 %d 石币，确认后补齐并继续原步骤）", q.plan.FillGold)
+			}
 		case "retry":
 			state, detail, confirmable = "preview", "重新检查当前条件并从原步骤继续。", true
 		case "check":
 			switch q.plan.Failure {
 			case assistReasonMissingItem:
-				detail = "请核对当前步骤的缺项和原生补给来源，补齐后继续。"
+				detail = w.itemHelpDetail(e, task, q.plan)
 			case assistReasonPath:
 				detail = "请核对入口和所在地图，绕开障碍后继续。"
-				if q.plan.PathReachableNow {
+				if q.plan.plainWalk {
+					detail = q.plan.walkCheckDetail()
+				} else if q.plan.PathReachableNow {
 					detail = "已找到通往原目标的路线，继续时仍会核对入口条件。"
 				}
-			case assistReasonNPC:
-				detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
+				if k := q.plan.QuestKnowledge; k != nil {
+					detail = k.summary() + " " + detail
+				}
+			case assistReasonNPC, assistReasonAction:
 				if k := q.plan.QuestKnowledge; k != nil {
 					detail = k.summary()
+				} else if q.plan.Failure == assistReasonNPC {
+					detail = "请在游戏中核对通关员及其任务前置条件，满足后继续。"
 				}
 			}
 		}
@@ -509,6 +627,9 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 	if e.aiActor != nil {
 		if confirmable && w.residentLedgerPlannerEnabled() && q.ledger != nil &&
 			e.aiActor.resident.workLedger == q.ledger && !q.ledger.fromPreviousLife(e) && w.applyAssistHelp(e, task, q) {
+			if choice == "fill" {
+				detail = fmt.Sprintf("已安排补给「%s」×%d，等待回到原步骤。", q.plan.Item, q.plan.Need-q.plan.Have)
+			}
 			w.recordAIProfile(e.aiActor, "脚本求助回执", detail)
 			return
 		}
@@ -678,7 +799,7 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 // the unresolved request back to its planner.
 func (s *assistHelpState) advance() {
 	if q := s.progress; q != nil {
-		q.stats.Advanced++
+		q.recordAdvance()
 		s.progress = nil
 		s.unresolved = nil
 	}
@@ -759,5 +880,18 @@ func (w *World) useAssistHelpFeather(e *entity, task *playerAssistTask, slot int
 func (s *assistHelpState) trainingAdvanced(q *assistHelpRequest, action string) {
 	if s.progress == q && q.plan.Failure != assistReasonPath && action != activities.RouteWalk {
 		s.advance()
+	}
+}
+
+func (p *assistHelpPlan) noteSceneryObstacle() {
+	// A sightseeing guide describes the destination. Preserve the
+	// immediate obstacle both in the model snapshot and in its receipt.
+	if k := p.QuestKnowledge; k != nil && k.SceneryLevel > 0 {
+		switch p.Failure {
+		case assistReasonNPC:
+			k.Next = "请先核对通关员的对话和任务前置条件，满足后再继续。景点提示：" + k.Next
+		case assistReasonAction:
+			k.Next = "请先核对当前步骤的操作条件。景点提示：" + k.Next
+		}
 	}
 }

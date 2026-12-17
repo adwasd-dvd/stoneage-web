@@ -313,6 +313,9 @@ func (w *World) joinEncounter(room *battleRoom, m *entity, slot int, departing b
 			w.improveResidentBattlePet(m)
 			r.petChoiceRoom = nil
 		}
+		if !room.pvp && room.npc == nil && room.onEnd == nil {
+			w.restGuardianOffering(m)
+		}
 		if w.restKatanFish(m) {
 			w.publishPets(m)
 		}
@@ -391,9 +394,12 @@ func (w *World) sendBattleStart(m *entity, field, surprise, mode int) {
 			info := w.fighterInfo(m.fight.room, f)
 			if f.Enemy() {
 				player := b.F[m.fight.slot]
-				info.CaptureDenied = f.Seed == nil || !f.Seed.Capture || player.Level+5 < f.Level || !w.canCapture(m, f)
-				if msg.AssistCapture != "" && f.Seed != nil && f.Seed.TempNo != captureTemplate {
-					info.CaptureDenied = true
+				info.CaptureDenied = !w.offerCapture(m, player, f)
+				if msg.AssistCapture != "" && f.Seed != nil {
+					c := m.assistTask.capture
+					if f.Seed.TempNo != captureTemplate || c != nil && c.spot == doctorKatanSpot && !c.matchesLevel(f.Level) {
+						info.CaptureDenied = true
+					}
 				}
 			}
 			msg.Fighters = append(msg.Fighters, info)
@@ -634,7 +640,11 @@ func (w *World) BattleCommand(charID int, kind string, target, item int) {
 				w.sysMsg(e, "大魔王使出定身法，定定定定定定把你定在战斗里。", colorYellow)
 				c.Kind = battle.Guard
 			}
-		case battle.Attack, battle.Guard, battle.None, battle.Capture:
+		case battle.Attack, battle.Guard, battle.None:
+		case battle.Capture:
+			if task := e.assistTask; task != nil && task.state == "running" && task.capture != nil && task.capture.spot == doctorKatanSpot && doctorKatanSpot.matchesBattle(e.fight) {
+				w.lockDoctorCapture(e, &c, 46)
+			}
 
 		case battle.Profession:
 			c = w.prepareProfessionCommand(e, item, target)
@@ -1105,7 +1115,7 @@ func (w *World) endMember(e *entity, win int) string {
 	}
 	w.recordPlayerAssistTrainingBattle(e, ft, res.Result)
 	if task := e.assistTask; task != nil && task.capture != nil && task.capture.caught {
-		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 Lv.1 "+task.capture.name)
+		w.finishPlayerAssistTask(e, "done", "通过原生捕获收下 "+task.capture.targetName())
 	}
 	pvp := ft.room.pvp
 	if !pvp && ft.room.npc == nil && !ft.b.DuelPointBattle && e.aiActor != nil && e.aiActor.resident != nil {

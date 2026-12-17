@@ -46,7 +46,7 @@ func (w *World) residentGoalSegmentsReady(e *entity, id string) bool {
 // shared executor, as the human panel runs it. It reports false when the
 // resident's own route loop should go on.
 func (w *World) startResidentGoalTraining(e *entity, d residentTrainingDestination) bool {
-	if d.script == nil || d.campaign || playerAssistTransport(d) || !w.residentGoalSegmentsReady(e, d.script.ID) {
+	if e.aiActor.resident.downGuard.probe != nil || d.script == nil || d.campaign || playerAssistTransport(d) || !w.residentGoalSegmentsReady(e, d.script.ID) {
 		return false
 	}
 	if _, ok := w.playerTrainingDestination(d.script.ID); !ok {

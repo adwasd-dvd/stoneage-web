@@ -6,6 +6,19 @@ import (
 	"sa/server/internal/activities"
 )
 
+// A script can only retry an open fixed exit confirmed by its next map
+// instruction. Conditional entrances keep the normal diagnosis-only path.
+func (w *World) interpreterLanding(e *entity, run *residentScriptRun, at activities.Point) (assistRoutePoint, bool) {
+	warp, ok := w.game.WarpAt(e.floor, at[0], at[1])
+	if !ok || warp.Free != "" || warp.Period != "" || warp.ToFloor <= 0 || warp.ToFloor == e.floor ||
+		run.confirmedExitFloor() != warp.ToFloor || w.warpClosedReason(warp) != "" ||
+		e.busy() || e.window != nil || e.party != nil {
+		return assistRoutePoint{}, false
+	}
+	floor := w.game.Floors[warp.ToFloor]
+	return assistRoutePoint{warp.ToFloor, warp.ToX, warp.ToY}, floor != nil && floor.In(warp.ToX, warp.ToY)
+}
+
 // The standalone interpreter does not own a playerAssistTask. Ask only
 // after the normal retries and the ledger's item-filler path are exhausted.
 // Never send the raw failure (it may include dialogue), command arguments,
@@ -17,11 +30,20 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 	line := run.script.Code[run.pc]
 	op := scriptArg(line, 0)
 	plan := assistHelpPlan{assistHelpFacts: assistHelpFacts{
-		QuestKnowledge: w.questKnowledgeFor(e, run.activityID),
+		QuestKnowledge: w.questKnowledgeFor(e, run.questGuideID()),
 		Checkpoint:     assistHelpCheckpoint{Script: run.script.ID, Step: run.pc, Action: op, Floor: e.floor},
 		Map:            e.floor, At: activities.Point{e.x, e.y}, Attempts: run.retries, Options: []string{"keep", "check"},
 	}}
 	switch op {
+	case "activity":
+		// A failed native stage is not necessarily an NPC or path failure.
+		// Use only the guide of this exact stage, with no execution option.
+		id := scriptArg(line, 1)
+		if plan.QuestKnowledge == nil || plan.QuestKnowledge.Phase == "done" ||
+			id != run.questGuideID() || !slices.ContainsFunc(residentActivities, func(p activities.Plan) bool { return p.ID == id }) {
+			return assistHelpPlan{}, false
+		}
+		plan.Failure = assistReasonAction
 	case "button", "talk", "w", "npc_keyword", "waitdlg":
 		plan.Failure = assistReasonNPC
 	case "walkpos", "chmap":
@@ -33,17 +55,35 @@ func (w *World) interpreterPlan(e *entity, run *residentScriptRun) (assistHelpPl
 		plan.Checkpoint.Target = point
 		goal := aiWaypoint{x: point[0], y: point[1]}
 		_, warp := w.game.WarpAt(e.floor, goal.x, goal.y)
-		if op == "walkpos" && !warp && !e.busy() && e.window == nil && e.party == nil &&
-			!goal.reached(e.x, e.y) {
+		if exit, ok := w.interpreterLanding(e, run, point); ok && !goal.reached(e.x, e.y) {
+			plan.landing = exit
+			plan.Checkpoint.TargetFloor = exit.Floor
+			goal.exitFloor = exit.Floor
 			w.offerPathRetry(e, goal, &plan)
+			if plan.PathReachableNow {
+				plan.PathRecheck = "已核对脚本下一层和本服开放入口，当前位置可走到原入口。重试仍按原生规则过图。"
+			}
+		} else if op == "walkpos" && !warp && !goal.reached(e.x, e.y) {
+			plan.plainWalk = true
+			if e.busy() || e.window != nil || e.party != nil {
+				break
+			}
+			w.offerPathRetry(e, goal, &plan)
+			if plan.PathReachableNow {
+				plan.PathRecheck = plainWalkRecheck
+			}
 		}
 	default:
 		return assistHelpPlan{}, false
 	}
+	plan.noteSceneryObstacle()
 	return plan, true
 }
 
 func (s *interpreterChoices) group(plan assistHelpPlan) *interpreterChoiceCounts {
+	if plan.Failure == assistReasonAction {
+		return &s.Activity
+	}
 	if plan.Failure == assistReasonNPC {
 		return &s.NPC
 	}
@@ -119,10 +159,17 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 		switch q.choice {
 		case "keep":
 			counts.Keep++
+			if k := q.plan.QuestKnowledge; k != nil && (heroGuidePlan(run.questGuideID()) || classicGuidePlan(run.questGuideID())) {
+				detail += "。" + k.summary()
+			}
 		case "check":
 			counts.Check++
 			detail = "核对目标格、过图入口和路线条件后再试"
-			if q.plan.Failure == assistReasonNPC {
+			if q.plan.Failure == assistReasonAction && q.plan.QuestKnowledge != nil {
+				detail = q.plan.QuestKnowledge.summary()
+			} else if q.plan.plainWalk {
+				detail = q.plan.walkCheckDetail()
+			} else if q.plan.Failure == assistReasonNPC {
 				detail = "核对 NPC 对话、窗口按钮和任务前置后再试"
 			}
 		case "retry":
@@ -131,8 +178,14 @@ func (w *World) stepInterpreterHelp(e *entity, run *residentScriptRun) bool {
 			q.choice = "walking"
 			q.stats.Executed++
 			w.recordAIProfile(e.aiActor, "脚本求助回执", "重新寻路，继续原坐标")
-			w.walkResidentScript(e, run, "walkpos", run.script.Code[run.pc][1:])
-			return e.aiActor.resident.script == run
+			q.from = assistRoutePoint{e.floor, e.x, e.y}
+			run.backtrack = false
+			e.aiActor.resident.path = nil
+			run.retry = now
+			return true
+		}
+		if k := q.plan.QuestKnowledge; k != nil && k.SceneryLevel > 0 && !(q.choice == "check" && q.plan.Failure == assistReasonAction) {
+			detail += "。" + k.summary()
 		}
 	}
 	w.recordAIProfile(e.aiActor, "脚本求助回执", detail)

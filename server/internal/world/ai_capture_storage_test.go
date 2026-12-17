@@ -437,3 +437,20 @@ func TestCaptureStorageFullTick(t *testing.T) {
 		t.Logf("first %s (%s), native step %s at %d,%d", first.Quest, first.Script, e.aiActor.goal, e.x, e.y)
 	})
 }
+
+// A new permit purchase must not displace the main quest. A resident
+// carrying a permit or ore already has a mine trip to finish.
+func TestCaptureStorageMineCommitment(t *testing.T) {
+	for _, item := range []int{2477, 2471} {
+		testCaptureStorageHunt(t, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+			if e.eventDone(4) || w.hasItem(e, 2477) || w.hasItem(e, 2471) {
+				t.Fatal("expected an uncommitted resident before the rite")
+			}
+			w.addItem(e.inv, w.newItem(w.game.Items[item]))
+			w.chooseResidentIntent(e)
+			if bid := residentSelectedBid(e.aiActor.resident.intent); bid.Quest != mineID || bid.Goal != "quest" {
+				t.Fatalf("item %d should retain mine priority, got %s %s", item, bid.Goal, bid.Quest)
+			}
+		})
+	}
+}

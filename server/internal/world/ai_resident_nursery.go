@@ -415,6 +415,9 @@ func (w *World) residentBabyForPractice(e *entity) int {
 }
 
 func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
+	if pet != nil && pet.Level == 15 && pet == w.petAt(e, e.pets.Battle) && w.katanTrainee(e, e.pets.Battle) {
+		return 16
+	}
 	if doctorRecruit(e, pet) {
 		return min(30, petMaxLevel(pet))
 	}
@@ -567,6 +570,21 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 		return -1
 	}
 	slot := w.residentBabyForPractice(e)
+	// Keep ordinary trainees first. Only extend the supervised village
+	// route for a fish already in battle, never a wild encounter swap.
+	if slot < 0 {
+		active := e.pets.Battle
+		pet := w.petAt(e, active)
+		if pet != nil && pet.Level == 15 && (r.practicePet == nil || r.practicePet == pet) && w.katanTrainee(e, active) {
+			minHP := 75
+			if r.practicePet == pet && e.floor == fishingOutskirts {
+				minHP = 50
+			}
+			if pet.HP*100 >= w.petMaxHP(pet)*minHP && w.petLoyalty(e, pet) >= 50 {
+				slot = active
+			}
+		}
+	}
 	if slot < 0 {
 		return -1
 	}
@@ -775,7 +793,8 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	case w.now().Before(r.retryTrainingRoute):
 		return residentAbuPractice{}, "此前路线失败，尚未到复查时间"
 	}
-	investing := w.residentTrainingSupportNeed(e) != nil ||
+	fish := w.katanTrainee(e, e.pets.Battle)
+	investing := fish || w.residentTrainingSupportNeed(e) != nil ||
 		r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle)
 	// Ordinary pet investment can coexist with an available character route.
 	// Committing it must not turn it into an emergency fallback on the next tick.
@@ -796,7 +815,9 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	if pet.Level < 25 {
 		plan = residentAbuPractice{floor: abu.floor, area: 72, target: 25, anchor: abu.hunt}
 	}
-	if r.abuPracticePet == pet && r.abuPracticeTarget > pet.Level && w.now().Before(r.abuPracticeRouteUntil) {
+	if fish {
+		plan.target = 25
+	} else if r.abuPracticePet == pet && r.abuPracticeTarget > pet.Level && w.now().Before(r.abuPracticeRouteUntil) {
 		plan.target, plan.nextRoute = r.abuPracticeTarget, residentNativeRouteByID(r.abuPracticeRoute)
 	} else if target := w.residentSeaLoyaltyPracticeTarget(e, pet); target > 0 {
 		plan.target, plan.forSeaLoyalty = target, true

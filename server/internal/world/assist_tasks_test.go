@@ -393,7 +393,7 @@ func TestPlayerAssistRunsNativeGoaya(t *testing.T) {
 		w.Rules.EncounterRate = 0
 		w.players[id].char.Level = 12
 	})
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:goaya", Action: "start"})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: "quest:goaya", Action: "start", ConfirmItems: []int{2414}})
 	w.Do(func() {
 		e := w.players[id]
 		now := w.now()

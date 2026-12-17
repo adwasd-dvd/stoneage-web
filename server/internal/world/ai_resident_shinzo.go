@@ -415,3 +415,23 @@ func (w *World) shinzoGrandmaReady(e *entity) bool {
 		e.pets.freeCount() > 0 && space && !hasShinzoMarefia(e) && !w.hasItem(e, 19624) &&
 		w.residentSharedAssistProgram(w.importedAssistRoutes[shinzoGrandma].program) && w.shinzoContactAt(fishingVillage, shinzoGrandmaContact) != nil
 }
+
+// Only the uncommitted helper's standalone walk may wait for outside aid.
+// Quest holders and planned chains retain their own handback rules.
+func (w *World) shinzoHelperReturning(e *entity, run *residentSharedAssist) bool {
+	if (run.id != shinzoReturn && run.id != shinzoJade) || e == nil || run.entity != e || run.task == nil || e.assistTask != run.task || run.task.training == nil || len(run.task.training.chain) != 0 ||
+		e.party != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" ||
+		e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) ||
+		w.hasItem(e, 19622) || w.hasItem(e, 19623) {
+		return false
+	}
+	switch e.floor {
+	case 30602, 30603, 30604:
+		return true
+	case 30605:
+		return run.id == shinzoReturn
+	case 30607:
+		return run.id == shinzoJade
+	}
+	return false
+}

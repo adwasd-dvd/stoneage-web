@@ -21,6 +21,11 @@ type residentQuestFare struct {
 func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (residentQuestFare, bool) {
 	r := e.aiActor.resident
 	step, stepOK := w.residentActivityStep(e, plan)
+	// The Jaja leg needs two held tickets to the same village. A quote
+	// for just the first flight cannot resolve a blocked departure.
+	if plan.ID == foobaPlan && e.floor == 3000 && step.Blocked != "" {
+		return residentQuestFare{}, false
+	}
 	featherRoute := stepOK && step.Target.Action == "feather"
 	resuming := w.canResumeFiveBrothersByFeather(e, plan)
 	atDeparture := e.floor == r.circuit.villageFloor || resuming && w.playerAtCaveDeparture(e)

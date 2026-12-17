@@ -34,6 +34,7 @@ type residentStallKey struct {
 }
 
 type residentStall struct {
+	waitReceipt     *residentWaitReceipt // only on the copy sent for a wait review
 	key             residentStallKey
 	x, y, level, xp int
 	attempts        [residentStallAttempts]residentStallAttempt

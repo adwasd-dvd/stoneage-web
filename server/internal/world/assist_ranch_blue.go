@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"sa/server/internal/activities"
@@ -13,18 +14,50 @@ import (
 
 const ranchID = playerQuestPrefix + "ranch-blue"
 const ranchWorn = "请将蓝手环从装备栏放回背包，再继续牧场任务"
+const ranchWorkValue = 4.1
 const ranchTitle = "卡鲁它那牧场 · 蓝手环打工"
 
 type ranchTrip struct {
+	entering           bool
+	ticket             int
 	caught             *Pet // Only this run's own wild catch. Never reconstruct it by name on login.
 	next, until        time.Time
 	offered, certified bool
 }
 
-func ranchEntry() proto.AssistScript {
-	return proto.AssistScript{ID: ranchID, Title: ranchTitle, Category: "任务", Folder: "版本任务 › 1.82", Native: true,
-		Purpose:     "30 级单人从牧场起步。备三个道具空位、一个宠物空位，推荐带会手下留情的战宠。抓一只材料克克洛斯，核对栏位后亲自确认交宠，换一张证明领 450 石币。重登后已有宠物请手动换证。已持证明可凭介绍信补领蓝手环再领薪。",
+// Collection 35 leaves Karutana at the south gate. The walk back out
+// of the ranch to the material cave uses the same map in reverse.
+func (w *World) newRanchTrip(e *entity) *ranchTrip {
+	t := &ranchTrip{certified: w.countItem(e, 2589) == 1, entering: e.floor == 4000 || e.floor == 20401}
+	if e.floor == 20401 {
+		if slot := preferredQuestFeather(e, 13064, 13044); slot >= 0 {
+			t.ticket = e.inv[slot].ID
+		}
+	}
+	return t
+}
+
+func (w *World) ranchEntry(e *entity) proto.AssistScript {
+	a := proto.AssistScript{ID: ranchID, Title: ranchTitle, Category: "任务", Folder: "版本任务 › 1.82", Native: true,
+		Purpose:     "首次打工备三个道具空位、一个宠物空位，推荐带会手下留情的战宠。抓一只材料克克洛斯，核对栏位后亲自确认交宠，换一张证明领 450 石币。重登后已有宠物请手动换证。",
 		MaterialIDs: []int{2589}, Materials: []string{"一张调查证明书（向场主换 450 石币）"}}
+	t := w.newRanchTrip(e)
+	if t.certified {
+		a.Purpose = "已有调查证明书，无需再抓宠或预留宠物空位。重登后若蓝手环消失，带打工介绍信补领，再向场主交证明领 450 石币。"
+	}
+	a.Purpose = "30 级起单人从卡鲁它那村步行入场，或在牧场起步。从哥亚山一层出发需先交回信，再用卡鲁它那村羽毛 1 根（单人或集体）。" + a.Purpose
+	if t.entering {
+		a.Reason = w.ranchGap(e, t)
+	}
+	if t.ticket != 0 {
+		a.Ticket = "前往卡鲁它那村的单人羽毛 1 根"
+		if t.ticket == 13044 {
+			a.Ticket = "前往卡鲁它那村的集体羽毛 1 根"
+		}
+		a.MaterialIDs = append(a.MaterialIDs, t.ticket)
+		a.Materials = append(a.Materials, a.Ticket)
+	}
+	return a
 }
 
 func ranchItem(id int) bool { return id >= 2589 && id <= 2596 }
@@ -79,12 +112,56 @@ func (w *World) ranchGap(e *entity, t *ranchTrip) string {
 	if !t.certified && !found && (e.pets.freeCount() < 1 || w.Rules.EncounterRate <= 0) {
 		return "请留一个宠物空位并确认可以遇敌"
 	}
-	if w.freeBagSlots(e) < boolInt(!t.certified)+boolInt(!letter)+boolInt(!blue) {
-		return "请为介绍信、蓝手环和证明留出空位"
+	free := w.freeBagSlots(e)
+	if t.entering {
+		if e.floor == 20401 {
+			if !e.eventDone(8) {
+				return "请先交回信，或自行前往卡鲁它那村"
+			}
+			if w.automaticWarpBlocked(e) {
+				return automaticWarpAdvice
+			}
+			slot := preferredQuestFeather(e, 13064, 13044)
+			if slot < 0 {
+				return "缺卡鲁它那村羽毛 1 根，单人或集体均可。也可自行到卡鲁它那村步行入场"
+			}
+			if e.inv[slot].ID != t.ticket {
+				return "请核对前往卡鲁它那村的羽毛"
+			}
+			d := w.itemDef(e.inv[slot])
+			want := "0 4000 66 55"
+			if t.ticket == 13044 {
+				want = "1 4000 66 55"
+			}
+			if d == nil || !validAssistTicket(d, 4000) || strings.Join(strings.Fields(d.Argument), " ") != want {
+				return "卡鲁它那羽毛落点已变化"
+			}
+			if e.inv[slot].count() == 1 {
+				free++
+			}
+		}
+		if e.floor != 201 {
+			for _, gate := range [][4]int{{4000, 101, 96, 200}, {200, 328, 660, 201}} {
+				wp, ok := w.game.WarpAt(gate[0], gate[1], gate[2])
+				if !ok || wp.ToFloor != gate[3] || wp.Free != "" || wp.Period != "" {
+					return "请核对卡鲁它那村和牧场入口"
+				}
+			}
+		}
+	}
+	if need := boolInt(!t.certified) + boolInt(!letter) + boolInt(!blue); free < need {
+		return fmt.Sprintf("请为介绍信、蓝手环和证明留出空位，背包还差 %d 格", need-free)
 	}
 	switch e.floor {
 	case 201:
+	case 20401, 4000:
+		if !t.entering {
+			return "请重新选择入场路线"
+		}
 	case 200:
+		if t.entering && e.x >= 295 && e.x <= 345 && e.y >= 625 && e.y <= 667 {
+			break
+		}
 		if !letter || e.x < 320 || e.x > 345 || e.y < 635 || e.y > 667 {
 			return "请从牧场或附近洞口继续"
 		}
@@ -112,14 +189,14 @@ func ranchPetSafe(e *entity, p *Pet, i int) bool {
 }
 
 func (w *World) residentRanchReady(e *entity) bool {
-	if e.floor != 201 || !w.aiActors.adaptiveTraining || e.assistTask != nil || e.window != nil || e.busy() {
+	if (e.floor != 201 && e.floor != 4000 && e.floor != 20401) || !w.aiActors.adaptiveTraining || e.assistTask != nil || e.window != nil || e.busy() {
 		return false
 	}
 	r := e.aiActor.resident
 	if r.script != nil || r.sharedAssist != nil || r.prepTrip != nil || r.afterSupply != nil || r.lastScript == ranchID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: ranchID}) {
 		return false
 	}
-	if w.ranchGap(e, &ranchTrip{certified: w.countItem(e, 2589) == 1}) != "" {
+	if w.ranchGap(e, w.newRanchTrip(e)) != "" {
 		return false
 	}
 	if w.hasItem(e, 2589) {
@@ -203,6 +280,29 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 		route := activities.Route{Floor: e.floor, At: activities.Point{x, y}, To: to, Action: "walk"}
 		w.walkPlayerAssistRoute(e, task, route, aiWaypoint{x: x, y: y, exitFloor: to, radius: radius})
 	}
+	if t.entering {
+		switch e.floor {
+		case 20401:
+			w.itemUse(e, preferredQuestFeather(e, 13064, 13044), 0)
+			if e.floor != 4000 {
+				stop("未能抵达卡鲁它那村")
+				return
+			}
+			t.ticket = 0
+			return
+		case 4000:
+			walk(101, 96, 200, 0, "从卡鲁它那村出发")
+			return
+		case 200:
+			walk(328, 660, 201, 0, "进入卡鲁它那牧场")
+			return
+		case 201:
+			t.entering = false
+		default:
+			stop("已离开牧场入场路线")
+			return
+		}
+	}
 	returning := t.caught != nil || t.certified && w.hasItem(e, 2596)
 	var s ranchStop
 	title := ""
@@ -244,7 +344,7 @@ func (w *World) stepRanch(e *entity, task *playerAssistTask) {
 			walk(27, 20, 0, 0, "前往蓝手环捕捉区域")
 			return
 		}
-		if isResident(e) && (w.residentDownBlocked(e, 401) || task.encounterRecovery.paused && task.encounterRecovery.reason == "no_recovery") {
+		if w.ranchCaptureUnsafe(e, task) {
 			stop("捕捉区域有风险或缺少补给，先撤回")
 			return
 		}
@@ -364,4 +464,8 @@ func (w *World) validRanchOffer(e, n *entity, o *exchangeOffer) bool {
 		return false
 	}
 	return slices.Contains(o.pets[:], t.caught)
+}
+
+func (w *World) ranchCaptureUnsafe(e *entity, task *playerAssistTask) bool {
+	return isResident(e) && (w.residentDownBlocked(e, 401) || task != nil && task.encounterRecovery.paused && task.encounterRecovery.reason == "no_recovery")
 }

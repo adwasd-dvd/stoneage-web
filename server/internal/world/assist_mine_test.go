@@ -278,6 +278,7 @@ func TestMineRock(t *testing.T) {
 				task := e.assistTask
 				switch mode {
 				case "busy":
+					equipGemTraveller(t, w, w.players[int(other.ID)])
 					if !w.npcEnemyBattleIn(w.players[int(other.ID)], n) {
 						t.Error("other fight")
 						return
@@ -350,6 +351,22 @@ func TestMineRock(t *testing.T) {
 					if len(w.giveDrops(e, []int{1235}, nil)) != 1 {
 						t.Error("reserved outside rock")
 					}
+				} else if mode == "busy" {
+					gold := e.char.Gold
+					w.advanceAssistTask(e, task)
+					if task.state != "paused" || task.reason != assistReasonGuardBusy || e.fight != nil || task.mine.challenged || w.hasItem(e, 2471) {
+						t.Error(task.result())
+						return
+					}
+					rexBattle(w, w.players[int(other.ID)])
+					w.advanceAssistTask(e, task)
+					if !n.hidden() || task.state != "running" || w.hasItem(e, 2471) {
+						t.Error("release", task.result())
+						return
+					}
+					if guards := runHuntTest(t, w, e, 0, 2471, 1); guards != 0 || w.countItem(e, 2471) != 1 || e.char.Gold != gold {
+						t.Error("shared cleared rock", guards, task.result())
+					}
 				} else if task.state != "stopped" || e.fight != nil || w.hasItem(e, 2471) {
 					t.Error("passed blocked rock", task.state)
 				}
@@ -358,5 +375,71 @@ func TestMineRock(t *testing.T) {
 				t.Fatal("panic")
 			}
 		})
+	}
+}
+
+func TestMineResidentChecksRockBeforeBuying(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.adaptiveTraining = true
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 63, 116)
+		e.char.Level, e.char.HP, e.char.Gold = 61, -1, 1800
+		e.setEventDone(4)
+		rock := w.mineRock()
+		if rock == nil || len(enemyNo(rock.npc.Arg, 64)) != 5 {
+			t.Error("missing native rock fight")
+			return
+		}
+		risk := w.guardAttackRisk(e, rock, "落石")
+		t.Log(risk)
+		if risk == "" {
+			t.Error("expected a dangerous rock fight")
+			return
+		}
+		for _, cost := range []int{1000, 0} {
+			if cost == 0 {
+				w.addItem(e.inv, w.newItem(w.game.Items[2477]))
+			}
+			if a := w.mineEntry(e); a.Reason != "" || a.GoldBudget != cost {
+				t.Errorf("manual entry changed: %s cost %d", a.Reason, a.GoldBudget)
+			}
+			if a, score := w.residentMine(e); score != 0 || a.ID != "" || e.char.Gold != 1800 || w.hasItem(e, 2477) != (cost == 0) {
+				t.Error("unsafe trip or changed supplies")
+			}
+		}
+		w.addItem(e.inv, w.newItem(w.game.Items[2471]))
+		for _, floor := range []int{1000, 10601, 10602} {
+			w.placeOnFloor(e, floor, 7, 5, 0)
+			if a, score := w.residentMine(e); score <= 0 || a.ID != mineID {
+				t.Errorf("blocked returning miner with ore on floor %d", floor)
+			}
+		}
+		w.placeOnFloor(e, 10603, 44, 23, 0)
+		if _, score := w.residentMine(e); score != 0 {
+			t.Error("ignored the rock between the worker and the ore hunt")
+		}
+		w.placeOnFloor(e, 10603, 33, 10, 0)
+		if a, score := w.residentMine(e); score <= 0 || a.ID != mineID {
+			t.Error("blocked the ore hunt after crossing the rock")
+		}
+		for range 4 {
+			w.addItem(e.inv, w.newItem(w.game.Items[2471]))
+		}
+		w.placeOnFloor(e, 10603, 44, 23, 0)
+		if _, score := w.residentMine(e); score != 0 {
+			t.Error("five ores do not bypass a rock still blocking the exit")
+		}
+		w.placeOnFloor(e, 10605, 40, 36, 0)
+		if a, score := w.residentMine(e); score <= 0 || a.ID != mineID {
+			t.Error("blocked already collected ore")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Error("world panic")
 	}
 }

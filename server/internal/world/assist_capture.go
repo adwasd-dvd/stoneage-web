@@ -36,6 +36,7 @@ var babyHuntSpots = [...]babyHuntSpot{
 
 type playerAssistCapture struct {
 	doctor    bool
+	approach  *doctorApproach
 	spot      babyHuntSpot
 	name      string
 	startedAt time.Time
@@ -87,6 +88,11 @@ func (spot babyHuntSpot) huntRoute() activities.Route {
 
 func (w *World) playerCaptureDestination(id string) (babyHuntSpot, string, bool) {
 	if w.game.Battle != nil {
+		if id == doctorKatanSpot.assistID() {
+			if def := w.game.Battle.Temps[74]; def != nil {
+				return doctorKatanSpot, def.Name, true
+			}
+		}
 		for _, spot := range babyHuntSpots {
 			if spot.area != 0 && spot.assistID() == id {
 				if template := w.game.Battle.Temps[spot.temp]; template != nil {
@@ -227,6 +233,9 @@ func (w *World) playerCaptureBlock(e *entity, spot babyHuntSpot) string {
 	if e.pets.freeCount() == 0 {
 		return "请留出一个宠物栏空位"
 	}
+	if spot == doctorKatanSpot {
+		return w.doctorHuntBlock(e)
+	}
 	exit := spot.villageExit()
 	if approach, ok := w.playerCaptureApproach(e, spot); ok {
 		if reason := w.playerTrainingBlock(e, approach); reason != "" {
@@ -276,6 +285,9 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 		return
 	}
 	spot := run.spot
+	if run.approach != nil && w.stepDoctorApproach(e, task) {
+		return
+	}
 	if approach, ok := w.playerCaptureApproach(e, spot); ok {
 		// Rebind after a ticket swap, never carrying consent across ticket IDs.
 		if task.training == nil || playerTrainingTicket(e, approach) != playerTrainingTicket(e, task.training.destination) {
@@ -307,7 +319,7 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 				At: activities.Point{doorX, doorY}, Action: "walk"}, aiWaypoint{x: doorX, y: doorY, exitFloor: spot.floor})
 			return
 		}
-		task.sendStatus(e, "running", "前往 Lv.1 "+run.name+" 的遇敌点", false)
+		task.sendStatus(e, "running", "前往 "+run.targetName()+" 的遇敌点", false)
 		w.walkPlayerAssistRoute(e, task, spot.huntRoute(), goal)
 		return
 	}
@@ -318,7 +330,7 @@ func (w *World) stepPlayerAssistCapture(e *entity, task *playerAssistTask) {
 		w.pausePlayerAssistTask(e, "本轮仍未捕获目标，可以整备后继续")
 		return
 	}
-	task.sendStatus(e, "running", "原地寻找 Lv.1 "+run.name, false)
+	task.sendStatus(e, "running", "原地寻找 "+run.targetName(), false)
 	w.assistStationary(e, &task.nextEncounter)
 }
 
@@ -330,7 +342,7 @@ func (spot babyHuntSpot) matchesBattle(ft *fight) bool {
 
 func (w *World) recordPlayerAssistCapture(e *entity, target *battle.Fighter, pet *Pet) {
 	if task := e.assistTask; task != nil && task.capture != nil &&
-		task.capture.spot.matchesBattle(e.fight) && target.Level == 1 &&
+		task.capture.spot.matchesBattle(e.fight) && task.capture.matchesLevel(target.Level) &&
 		target.Seed != nil && target.Seed.TempNo == task.capture.spot.temp {
 		if !task.capture.caught && task.capture.doctor {
 			w.bindDoctorCatch(e, pet)

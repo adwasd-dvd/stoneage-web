@@ -134,7 +134,7 @@ func (w *World) stepDreamTrip(e *entity, t *playerAssistTask) {
 		stop("请重新核对梦幻洞窟委托和先见之光")
 		return
 	}
-	if w.tickFieldRecovery(e) {
+	if w.tickGuardRecovery(e, t) {
 		return
 	}
 	if p, s := e.fieldRecoveryPolicy(); s.paused {
@@ -258,8 +258,12 @@ func (w *World) dreamTalk(e *entity, t *playerAssistTask, id, digest string) {
 		return
 	}
 	if r.Action == "battle" {
-		if !dreamGuard(n) || w.npcEnemyBusy(n) {
-			stop("守卫正忙，请稍后再试")
+		if !dreamGuard(n) {
+			stop("守卫配置不符，请核对后重试")
+			return
+		}
+		if w.npcEnemyBusy(n) {
+			w.waitForAssistGuard(e, n)
 			return
 		}
 		if isResident(e) {

@@ -89,6 +89,13 @@ func TestPlayerFiveBrothersRewardChoices(t *testing.T) {
 				if pet := w.petAt(e, 0); pet == nil || pet.TempNo != reward.petTemplate || e.pets.freeCount() != len(e.pets.Pets)-1 {
 					t.Error("expected exactly one selected native pet")
 				}
+				e.setEventDone(4)
+				e.char.Gold = 4000
+				w.addItem(e.inv, w.newItem(w.game.Items[13065]))
+				w.addItem(e.inv, w.newItem(w.game.Items[13067]))
+				if a, m := w.antelopePlan(e); m == nil || m.legs[0].route.To != 5106 || m.legs[0].feather != 13067 {
+					t.Errorf("missing onward flight for %s: %s", reward.pet, a.Reason)
+				}
 			})
 			if w.Panics() != 0 {
 				t.Error("world panic")

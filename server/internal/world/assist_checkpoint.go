@@ -59,7 +59,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		stepTitle = a.Steps[0]
 	case id == antelopeID:
 		a := w.antelopeCatalog(e)
-		if !w.antelopeMatches(e, task.gems) || a.Reason != "" || a.GoldBudget != task.goldRemaining || !slices.Equal(antelopeItems(task.gems.legs), a.MaterialIDs) {
+		if e.floor == 31706 || !w.antelopeMatches(e, task.gems) || a.Reason != "" || a.GoldBudget != task.goldRemaining || !slices.Equal(antelopeItems(task.gems.legs), a.MaterialIDs) {
 			return nil
 		}
 		resume.RouteHash = w.antelopeHash(e)
@@ -88,6 +88,10 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.RouteHash = fmt.Sprintf("cedar:%d", w.countItem(e, 2468))
 		stepTitle = a.Steps[0]
 	case task.gems != nil && dragonChoice(id) != nil:
+		// Never persist approval to fly. Request a fresh confirmation before departure.
+		if dragonDeparture(e.floor) {
+			return nil
+		}
 		a, trip := w.dragonEntry(e, dragonChoice(id))
 		if trip == nil || a.Reason != "" || !slices.Equal(a.MaterialIDs, task.start.ConfirmItems) {
 			return nil
@@ -113,7 +117,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		resume.Command.ConfirmItems = a.MaterialIDs
 		stepTitle = task.gems.legs[0].title
 		resume.RouteHash = fmt.Sprintf("gems:%d", trip.scholar)
-	case id == compassPrizeID:
+	case id == compassPrizeID || id == dragonReturnID:
 		return nil // Reconfirm spending after reconnect.
 	case id == radishTradeID:
 		stepTitle = "用白萝卜（19703）与柯奥产的红萝卜（12093）各一根换上等白萝卜"
@@ -126,7 +130,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		}
 	case task.ore != nil:
 		entry, r := w.oreEntry(e, task.start.ID)
-		if r != *task.ore || r.budget != task.goldRemaining || entry.Reason != "" {
+		if r.fromKui || r != *task.ore || r.budget != task.goldRemaining || entry.Reason != "" {
 			return nil
 		}
 		step, stepTitle = int(r.stage), task.detail
@@ -139,6 +143,10 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		step, stepTitle = int(p), sadonSteps[p]
 		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.rex != 0:
+		// Reconfirm an unspent ticket after login.
+		if task.rex == rexFlight {
+			return nil
+		}
 		a, p := w.rexEntry(e)
 		if p == rexSwap && !sameIntSet(task.start.ConfirmItems, a.MaterialIDs) {
 			return nil
@@ -149,6 +157,9 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		step, stepTitle = int(p), rexSteps[p]
 		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.jan != nil:
+		if task.jan.departureFloor != 0 {
+			return nil
+		}
 		entry, phase := w.janEntry(e)
 		if phase != task.jan.phase || entry.GoldBudget > task.goldRemaining || entry.Reason != "" || phase < janFinish && countIntValue(task.start.ConfirmItems, janTicket(e)) != 1 {
 			return nil
@@ -175,11 +186,18 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		// The player authorized the sequence of stones, not just the first ID.
 		// Narrow the saved confirmation to the held stone and remaining flights.
 		entry, run := w.jotEntry(e)
-		if entry.ID != id || run.next != task.jot.next || !slices.Equal(run.flights, task.jot.flights) || entry.GoldBudget > task.goldRemaining {
+		if _, why := w.jotRunGap(e, task); why != "" {
+			return nil
+		}
+		if run.withoutSpare != task.jot.withoutSpare || entry.ID != id || run.next != task.jot.next || !slices.Equal(run.flights, task.jot.flights) || entry.GoldBudget > task.goldRemaining {
 			return nil
 		}
 		step, stepTitle = run.next+1, task.detail
-		resume.RouteHash = fmt.Sprintf("jot:%d", len(task.jot.flights))
+		resume.RouteHash = run.checkpointKey()
+		resume.Command.GoldLimit = min(resume.Command.GoldLimit, entry.GoldBudget)
+		if entry.GoldBudget == 0 {
+			resume.Command.ConfirmGold = false
+		}
 		resume.Command.ConfirmItems = entry.MaterialIDs
 	case task.training != nil:
 		step, resume.TrainingStep = task.training.step+1, task.training.step
@@ -393,7 +411,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == antelopeID || cp.Assist.Command.ID == antelopeID {
-		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.antelopeHash(e) {
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || e.floor == 31706 || cp.Assist.RouteHash != w.antelopeHash(e) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认黄金羚羊委托与羽毛"})
 			return
@@ -455,7 +473,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		task, outcome = w.startAssistDestinationAt(e, cp.Assist.Command, nil, nil, mode)
 	} else if garunaTask(cp.Program) || garunaTask(cp.Assist.Command.ID) {
 		a, r := w.oreEntry(e, cp.Program)
-		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(r.stage) || cp.Assist.Command.GoldLimit != r.budget {
+		if r.fromKui || cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(r.stage) || cp.Assist.Command.GoldLimit != r.budget {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "矿石、送信方向或费用有变，请重新确认"})
 			return
@@ -471,7 +489,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == rexID || cp.Assist.Command.ID == rexID {
 		a, p := w.rexEntry(e)
-		if cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(p) {
+		if p == rexFlight || cp.Program != cp.Assist.Command.ID || a.Reason != "" || cp.Step != int(p) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "采矿进度已变化，请重新确认"})
 			return
@@ -511,7 +529,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		// A legacy save can be made after walking back to a completed
 		// stop while paused. Its coordinates alone cannot authorize takeoff.
 		legacy := cp.Assist.RouteHash == ""
-		mismatch := legacy && run.fly || !legacy && cp.Assist.RouteHash != fmt.Sprintf("jot:%d", len(run.flights))
+		mismatch := legacy && (run.fly || run.withoutSpare) || !legacy && cp.Assist.RouteHash != run.checkpointKey()
 		if mismatch || cp.Program != cmd.ID || entry.ID != cp.Program || run.next < 0 || cp.Step != run.next+1 || jotPendingFlight(run.branch, run.next, cp.Floor, cp.X, cp.Y) != run.fly {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "环岛任务石或返村进度已改变，请重新确认"})
@@ -552,6 +570,14 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 				a.TrainingStep < 0 || a.TrainingStep > len(d.script.Steps) || cp.Step != a.TrainingStep+1 {
 				clear()
 				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "暂停路线或步骤已变更，请从头开始"})
+				return
+			}
+		}
+		if isSOTPurchase(cp.Assist.Command.ID) {
+			_, next := sotProgress(e)
+			if w.sotReturnGroup(e, sotShop(next, e.floor)) {
+				clear()
+				e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "已有同村集体羽毛，仍需补购请重新确认"})
 				return
 			}
 		}
@@ -657,4 +683,13 @@ func (w *World) restartAssistPlan(e *entity, cp *scriptCheckpoint) (*playerAssis
 		task.training.chain = plan.segments
 	}
 	return task, result
+}
+
+// Keep existing flight keys. Only a fresh, explicitly ticketless final walk
+// can resume without a spare after leaving the village.
+func (r jotRun) checkpointKey() string {
+	if r.withoutSpare {
+		return "jot:0:walk"
+	}
+	return fmt.Sprintf("jot:%d", len(r.flights))
 }

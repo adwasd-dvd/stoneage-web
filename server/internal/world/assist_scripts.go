@@ -60,7 +60,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.mineEntry(e), w.mengCatalogEntry(e), w.dreamCatalog(e), w.antelopeCatalog(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, ranchEntry())
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.mineEntry(e), w.mengCatalogEntry(e), w.dreamCatalog(e), w.antelopeCatalog(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, w.ranchEntry(e))
 		for i := range entries {
 			w.addAssistProduct(&entries[i], fixedCatalogProducts[entries[i].ID])
 		}
@@ -68,6 +68,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			a, _ := w.dragonEntry(e, &dragonRewards[i])
 			w.addAssistProduct(&a, dragonRewards[i].item)
 			entries = append(entries, a)
+		}
+		if e.floor == 20807 && e.eventDone(17) {
+			entries = append(entries, w.dragonReturnEntry(e))
 		}
 		if leg := w.sotCHotelOnlyEntry(e); leg.ID != "" {
 			entries = append(entries, leg)
@@ -91,17 +94,33 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entries = append(entries, w.playerJourneyEntry(e, journey))
 			}
 		}
+		if _, _, ok := w.playerCaptureDestination(doctorKatanSpot.assistID()); ok {
+			entries = append(entries, w.doctorHuntEntry(e))
+		}
 		for _, spot := range babyHuntSpots {
 			if available, name, ok := w.playerCaptureDestination(spot.assistID()); ok {
 				entries = append(entries, w.playerCaptureEntry(e, available, name))
 			}
 		}
+		if fromUli(e.floor) {
+			flight := proto.AssistScript{ID: playerQuestPrefix + marlonFlightID, Title: marlonFlight.Title, Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: marlonFlight.Stage[0].Title}
+			w.describeAssistQuestStep(e, marlonFlight, &flight)
+			entries = append(entries, flight)
+		}
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if plan.ID == shellFlowerPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentShellFlowerScript.Purpose
+			}
 			if plan.ID == foobaPlan {
 				entry.Folder = "版本任务 › 1.82"
 				entry.Purpose = residentFoobaScript.Purpose
+			}
+			if plan.ID == foobaFatherPlan {
+				entry.Folder = "版本任务 › 1.82"
+				entry.Purpose = residentFoobaFatherScript.Purpose
 			}
 			if plan.ID == marjuPlan {
 				entry.Folder = "版本任务 › 1.82"
@@ -254,7 +273,7 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Ticket = "前往" + w.assistFloorName(2000) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && plan.ID == heroFourStonesPlan && entry.GoldBudget > 0 {
 		entry.Ticket = "前往" + w.assistFloorName(1000) + "的精灵羽毛（消耗 1 张）"
-	} else if ok && step.Target.Action == "feather" && !deliveryPlan(plan.ID) {
+	} else if ok && step.Target.Action == "feather" && !deliveryPlan(plan.ID) && !(step.PlanID == "forestry-permit" && step.Target.To == 3300) {
 		// Deliveries request consent at the flight itself, bound to a single prompt.
 		entry.Ticket = "前往" + w.assistFloorName(step.Target.To) + "的精灵羽毛（消耗 1 张）"
 	} else if ok && (step.Target.Action == caveDepartureFeather ||
@@ -269,6 +288,8 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.Progress = "已接下任务，进度保存在角色身上"
 	}
 	switch {
+	case plan.ID == shellFlowerPlan && e.eventDone(2) && !w.hasItem(e, 2415):
+		entry.Reason = w.flowerRecoveryHint(e)
 	case w.nativeActivityComplete(e, plan):
 		entry.Reason = "这个角色已经完成任务"
 	case questApproachOnly(e, plan):
@@ -282,9 +303,15 @@ func (w *World) describeAssistQuestStep(e *entity, plan activities.Plan, entry *
 		entry.StartAnyway = plan.ID == "dream-light" && step.BagNeed > 0
 	default:
 		entry.Purpose = step.Task
+		if plan.ID == shellFlowerPlan {
+			entry.Purpose += "。交出贝壳后需重新取得才能进入英雄岛。"
+		}
 		if _, blocked := w.activityStartGaps(e, plan, step, e.char.Gold); blocked != "" {
 			entry.Reason = blocked // the route ahead cannot be continued (#660)
 		}
+	}
+	if plan.ID == foobaPlan && !w.nativeActivityComplete(e, plan) {
+		entry.Purpose = w.foobaProgress(e) + "。" + entry.Purpose
 	}
 }
 

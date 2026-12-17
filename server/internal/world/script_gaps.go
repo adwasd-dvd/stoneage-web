@@ -445,6 +445,14 @@ func (w *World) describeEntryGaps(e *entity, entry *proto.AssistScript) {
 	if entry.StartAnyway && len(entry.Gaps) == 1 && entry.Gaps[0].Kind == string(shortfallLevelLow) {
 		return
 	}
+	if e.aiActor == nil && (entry.ID == playerQuestPrefix+"ruri-cave" || entry.ID == caveCampaignID) {
+		if note := w.ruriTravelSpaceAdvice(e, entry.ID); note != "" {
+			if entry.Progress != "" {
+				entry.Progress += " · "
+			}
+			entry.Progress += note
+		}
+	}
 	if entry.ID == playerQuestPrefix+"hekisei-cave" || entry.ID == playerQuestPrefix+"shinku-cave" {
 		if plan, ok := playerAssistPlan(entry.ID); ok {
 			if step, ok := w.playerActivityStep(e, plan); ok {
@@ -575,10 +583,21 @@ func (w *World) setTaskGap(e *entity, task *playerAssistTask, s scriptShortfall,
 	gaps, order := w.playerGaps(e, []scriptShortfall{s}, nil)
 	task.gap = &s
 	task.gapView = gapView{gaps: []proto.AssistGap{gaps[0].view(w)}}
+	task.gapView.gaps[0].Remedy = w.taskItemRemedy(e, task, s, gaps[0].remedy)
 	if order != nil {
 		task.gapView.fillItems, task.gapView.fillGold, task.gapView.fillOrder = supplyConfirmItems(order), supplyOrderTotal(order), w.fillOrderText(order)
 	}
 	task.detail = detail + "。" + gaps[0].remedy
+}
+
+func (w *World) taskItemRemedy(e *entity, task *playerAssistTask, s scriptShortfall, remedy string) string {
+	if e.aiActor == nil && task.plan.ID == "ruri-cave" && s.Item.Name == "feather:3400" {
+		id, _ := task.identity()
+		if note := w.ruriTravelSpaceAdvice(e, id); note != "" {
+			return remedy + "。" + note
+		}
+	}
+	return remedy
 }
 
 type gapView struct {
@@ -654,7 +673,7 @@ func (w *World) bagJunk(e *entity, slot int, keep []activities.ContractItem) *da
 	def := w.aiTradeItem(e, slot)
 	if def == nil || e.inv[slot].QuestReward || def.Type == data.ItemWares || data.EquipSlot(def.Type) >= 0 || isBattleRecovery(def) ||
 		isEnergyRecovery(def) || def.UseFunc == "ITEM_useRecovery" || residentTravelFeather(def) ||
-		residentPetFoodLoyalty(def) > 0 || def.ID == 11881 || def.ID == 11841 || def.ID == 2414 || nativeRouteItem(def.ID) ||
+		residentPetFoodLoyalty(def) > 0 || def.ID == 11881 || def.ID == 11841 || def.ID == 2414 || def.ID == 2415 || nativeRouteItem(def.ID) ||
 		slices.ContainsFunc(keep, func(item activities.ContractItem) bool { return contractItemMatches(def, item) }) {
 		return nil
 	}

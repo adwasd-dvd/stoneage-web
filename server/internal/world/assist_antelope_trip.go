@@ -19,18 +19,24 @@ func antelopeReserved(e *entity, id int) bool {
 	}
 	return false
 }
+
+// Before the survey is accepted there is no native event to resume from.
+// Only a previously selected approach with its return ticket is resumable.
+func antelopeFirstApproach(e *entity) bool {
+	if e.aiActor.goal != "辅助 · "+antelopeTitle || e.eventNow(30) || e.eventNow(54) || e.eventDone(30) || e.eventDone(54) || preferredQuestFeather(e, 13065, 13045) < 0 {
+		return false
+	}
+	switch e.floor {
+	case 5000, 5001, 5106, 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
+		return true
+	}
+	return false
+}
+
 func (w *World) residentAntelope(e *entity) (proto.AssistScript, float64) {
 	none := proto.AssistScript{}
-	active := e.eventNow(30) || e.eventNow(54)
-	// The existing saved assist goal survives an expired intent. Only
-	// rescore a first approach if this actor was pursuing the same task.
-	if e.aiActor.goal == "辅助 · "+antelopeTitle && preferredQuestFeather(e, 13065, 13045) >= 0 {
-		switch e.floor {
-		case 300, 30104, 30103, 30105, 5100, 30201, 30202, 30203, 30204, 30205, 31901, 31902:
-			active = true
-		}
-	}
-	if !active && e.floor != 5000 && e.floor != 5001 && e.floor != 5106 || !w.residentIslandQuestReady(e) || !w.hasItem(e, 2548) && !e.eventNow(29) && !e.eventDone(29) && (!w.residentHuntReady(e, 1) || w.residentDownBlocked(e, 373) || w.residentSharedTrainingDanger(e, 373)) {
+	active := e.eventNow(30) || e.eventNow(54) || antelopeFirstApproach(e)
+	if !active && e.floor != 5000 && e.floor != 5001 && e.floor != 5106 && e.floor != 31706 || !w.residentIslandQuestReady(e) || !w.hasItem(e, 2548) && !e.eventNow(29) && !e.eventDone(29) && (!w.residentHuntReady(e, 1) || w.residentDownBlocked(e, 373) || w.residentSharedTrainingDanger(e, 373)) {
 		return none, 0
 	}
 	r := e.aiActor.resident
@@ -81,8 +87,15 @@ func antelopeItems(legs []gemLeg) []int {
 	}
 	return ids
 }
+
+// Event 31 is common to all five reward choices. The manuscript checks
+// one particular ring, which would exclude the other four exchanges.
+func antelopeAfterBrothers(e *entity) bool {
+	return e.eventDone(31) && !e.eventNow(31) && !e.eventNow(30) && !e.eventDone(30) && !e.eventNow(54) && !e.eventDone(54)
+}
+
 func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
-	a := proto.AssistScript{ID: antelopeID, Native: true, Title: antelopeTitle, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从福村步行去达那，或带福村羽毛从达那巫女处出发。优先用单人羽毛，也可用同村集体羽毛，缺少时按需购买单人羽毛，每根 2000 石币。借原镜打真实之眼，交眼领衣，还镜领摩娜西普。", Steps: []string{"调查采石场", "借镜与七层狩猎", "领衣还镜换宠"}}
+	a := proto.AssistScript{ID: antelopeID, Native: true, Title: antelopeTitle, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "五兄弟领奖后可带达那和福村羽毛飞往达那。也可单人从福村步行去达那，或带福村羽毛从达那巫女处出发。优先用单人羽毛，也可用同村集体羽毛，缺少时按需购买单人羽毛，每根 2000 石币。借原镜打真实之眼，交眼领衣，还镜领摩娜西普。", Steps: []string{"调查采石场", "借镜与七层狩猎", "领衣还镜换宠"}}
 	fail := func(s string) (proto.AssistScript, *gemTrip) { a.Reason = s; return a, nil }
 	if e.eventDone(54) {
 		return fail("已完成还镜")
@@ -207,6 +220,19 @@ func (w *World) antelopePlan(e *entity) (proto.AssistScript, *gemTrip) {
 			stock[id] = stock[id][1:]
 		}
 		action("feather", antelopeTickets[id], id, 0, 0, to)
+	}
+	if f == 31706 {
+		if !antelopeAfterBrothers(e) {
+			return fail("请先完成五兄弟领奖，已有采石场委托请从原路线继续")
+		}
+		if held(13067) == 0 || held(13065) == 0 {
+			return fail("请备好达那和福村羽毛后再从五兄弟领奖处出发")
+		}
+		fly(13067, 5106, "达那")
+		if a.Reason != "" {
+			return fail(a.Reason)
+		}
+		a.Steps = append([]string{"五兄弟领奖后飞往达那巫女处"}, a.Steps...)
 	}
 	quarry := func(first bool) {
 		if f >= 31904 && f <= 31909 {
@@ -336,7 +362,7 @@ func (w *World) antelopeMatches(e *entity, m *gemTrip) bool {
 func (w *World) stepAntelope(e *entity, t *playerAssistTask) {
 	m := t.gems
 	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
-	if !w.antelopeMatches(e, m) || e.party != nil || e.pets.freeCount() < 1 {
+	if e.floor == 31706 && !antelopeAfterBrothers(e) || !w.antelopeMatches(e, m) || e.party != nil || e.pets.freeCount() < 1 {
 		stop("请重新核对原镜、委托和宠物空位")
 		return
 	}
@@ -481,4 +507,13 @@ func (w *World) stepAntelope(e *entity, t *playerAssistTask) {
 		return
 	}
 	next()
+}
+
+// Preview the next decision without the completed script occupying the
+// resident. Keep the normal walking exit if a departure is unavailable.
+func (w *World) canDepartBrothers(e *entity) bool {
+	probe, actor, resident := *e, *e.aiActor, *e.aiActor.resident
+	probe.aiActor, actor.resident, resident.script = &actor, &resident, nil
+	_, score := w.residentAntelope(&probe)
+	return score > 0
 }

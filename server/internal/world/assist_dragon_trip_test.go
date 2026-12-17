@@ -6,13 +6,19 @@ import (
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
+	"strings"
 	"testing"
 	"time"
 )
 
 func dragonEnd(t *testing.T, w *World, e *entity, d *dragonReward) {
 	t.Helper()
-	if !e.eventDone(17) || w.countItem(e, d.item) != 1 || e.char.Gold != 50000 {
+	dragonSettlement(t, w, e, d, 50000)
+}
+
+func dragonSettlement(t *testing.T, w *World, e *entity, d *dragonReward, gold int) {
+	t.Helper()
+	if !e.eventDone(17) || w.countItem(e, d.item) != 1 || e.char.Gold != gold {
 		t.Errorf("end %d %s gold %d", e.floor, d.name, e.char.Gold)
 	}
 	for _, id := range dragonInputs {
@@ -58,18 +64,41 @@ func TestDragonTrip(t *testing.T) {
 			until := []int{0, 20805, 20807}[i]
 			exChar(w, id, func(e *entity) {
 				equipGemTraveller(t, w, e)
+				if i == 0 {
+					w.addItem(e.inv, w.newItem(w.game.Items[dragonJajaFeather]))
+				}
 				if dragonStart(t, w, e, &d) {
+					k := w.assistQuestKnowledge(e, e.assistTask)
+					if k == nil || k.NeedFree != 4 || !strings.Contains(k.Next, d.name) || !strings.Contains(k.Next, "一楼领龙之魅笛") || !strings.Contains(k.Next, "4楼找疾速之龙") {
+						t.Errorf("player guide %+v", k)
+					}
 					runGemTest(t, w, e, until)
 					if until == 0 {
 						dragonEnd(t, w, e, &d)
+						if e.floor != 20807 || !w.hasItem(e, dragonJajaFeather) {
+							t.Error("automatic return")
+						}
 					}
 				}
 			})
 			if w.Panics() != 0 {
 				t.Fatal("panic")
 			}
-			if until == 0 || t.Failed() {
+			if t.Failed() {
 				return
+			}
+			if until == 0 {
+				a := gapEntry(t, w, cl, id, dragonReturnID)
+				if a.Reason != "" || len(a.MaterialIDs) != 1 || a.MaterialIDs[0] != dragonJajaFeather {
+					t.Fatalf("return catalog %+v", a)
+				}
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: a.ID, ConfirmItems: a.MaterialIDs})
+				exChar(w, id, func(e *entity) {
+					if e.assistTask != nil {
+						runGemTest(t, w, e, 0)
+					}
+					checkDragonReturn(t, w, e, &d)
+				})
 			}
 			<-w.Leave(id, cl)
 			if !w.Flush(8 * time.Second) {
@@ -81,6 +110,10 @@ func TestDragonTrip(t *testing.T) {
 			}
 			cl = &fakeClient{}
 			w.Enter(saved, cl)
+			if until == 0 {
+				exChar(w, id, func(e *entity) { checkDragonReturn(t, w, e, &d) })
+				return
+			}
 			if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != d.id || cp.State != "checkpoint" {
 				t.Fatalf("checkpoint %+v", cp)
 			}
@@ -99,7 +132,9 @@ func TestDragonTrip(t *testing.T) {
 		})
 	}
 }
-func TestDragonResidentReload(t *testing.T) {
+func TestDragonResidentReload(t *testing.T) { replayDragonResident(t, false) }
+func TestDragonAfterTiger(t *testing.T)     { replayDragonResident(t, true) }
+func replayDragonResident(t *testing.T, afterTiger bool) {
 	g := testWorldGame(t)
 	db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "dragon.db"))
 	if err != nil {
@@ -107,7 +142,7 @@ func TestDragonResidentReload(t *testing.T) {
 	}
 	defer db.Close()
 	var d *dragonReward
-	for i, until := range []int{20804, 20806, 20807, 0, 0} {
+	for i, until := range []int{20804, 20806, 20807, 0, 0, 0} {
 		w := New(g, db, slog.Default(), 1)
 		defer close(w.saves)
 		defer w.Flush(8 * time.Second)
@@ -118,7 +153,18 @@ func TestDragonResidentReload(t *testing.T) {
 		w.EnableAIResidentExpeditions()
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		if i == 0 {
-			equipGemTraveller(t, w, w.placeAIActor(p, 3300, 69, 51))
+			if afterTiger {
+				e := w.placeAIActor(p, 3400, 63, 48)
+				equipGemTraveller(t, w, e)
+				w.addItem(e.inv, w.newItem(g.Items[dragonUliFeather]))
+				if _, v := w.residentDragon(e); v > 0 {
+					t.Error("unrelated errand")
+				}
+				w.addItem(e.inv, w.newItem(g.Items[2451]))
+				w.addItem(e.inv, w.newItem(g.Items[dragonJajaFeather]))
+			} else {
+				equipGemTraveller(t, w, w.placeAIActor(p, 3300, 69, 51))
+			}
 		} else {
 			w.startAIResident(p)
 		}
@@ -126,9 +172,37 @@ func TestDragonResidentReload(t *testing.T) {
 		if e == nil {
 			t.Fatal("missing actor")
 		}
-		if i == 4 {
-			dragonEnd(t, w, e, d)
+		if i == 5 {
+			checkDragonReturn(t, w, e, d)
 			return
+		}
+		if i == 4 {
+			if afterTiger && (w.hasItem(e, dragonUliFeather) || !w.hasItem(e, 2451)) {
+				t.Error("ticket or grape")
+			}
+			dragonEnd(t, w, e, d)
+			if !afterTiger {
+				if _, v := w.residentDragon(e); v > 0 {
+					t.Error("missing ticket")
+				}
+				return
+			}
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if bid.Quest != dragonReturnID || !w.runResidentScoredAction(e, bid) {
+				a, v := w.residentDragon(e)
+				t.Fatalf("return bid %+v offer %s %f floor %d", bid, a.Reason, v, e.floor)
+			}
+			if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "return" || !strings.Contains(k.Next, "加加村单人羽毛") {
+				t.Fatalf("return guide %+v", k)
+			}
+			runGemTest(t, w, e, 0)
+			checkDragonReturn(t, w, e, d)
+			w.saveAIActor(e)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("flush return")
+			}
+			continue
 		}
 		w.chooseResidentIntent(e)
 		bid := residentSelectedBid(e.aiActor.resident.intent)
@@ -137,6 +211,24 @@ func TestDragonResidentReload(t *testing.T) {
 			a, v := w.residentDragon(e)
 			t.Errorf("bid %+v offer %+v %f", bid, a, v)
 			return
+		}
+		k := w.currentQuestKnowledge(e)
+		if k == nil || !strings.Contains(k.Next, d.name) || (k.Phase == "feather") != (i == 0 && afterTiger) || k.NeedFree != []int{4, 3, 1, 0}[i] {
+			t.Fatalf("resident guide %+v", k)
+		}
+		if i == 1 {
+			trip := e.assistTask.gems
+			saved := *trip
+			for len(trip.legs) > 0 && trip.legs[0].route.Action == "walk" {
+				trip.advance()
+			}
+			if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "encounter" || !strings.Contains(k.Next, "疾速之龙") {
+				t.Fatalf("encounter guide %+v", k)
+			}
+			*trip = saved
+		}
+		if i == 0 && afterTiger {
+			runGemTest(t, w, e, 3300)
 		}
 		runGemTest(t, w, e, until)
 		if t.Failed() {
@@ -216,6 +308,9 @@ func TestDragonHandIn(t *testing.T) {
 							break
 						}
 					}
+					if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "已移出，请重新确认") {
+						t.Errorf("removed jade guide %+v", k)
+					}
 				case "party":
 					e.party = &party{}
 				}
@@ -265,5 +360,122 @@ func TestDragonDefeat(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func TestDragonTicketGuard(t *testing.T) {
+	for _, change := range []string{"group", "cargo", "full"} {
+		t.Run(change, func(t *testing.T) {
+			w, db, g := setup(t)
+			gemLibrary(t, w)
+			c := newChar(t, db, "dragon-guard", 3412, 14, 15)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				equipGemTraveller(t, w, e)
+				d := &dragonRewards[0]
+				w.addItem(e.inv, w.newItem(g.Items[13051]))
+				if a, _ := w.dragonEntry(e, d); a.Reason == "" {
+					t.Error("accepted group ticket")
+				}
+				blocked := w.questKnowledgeFor(e, d.id)
+				if blocked == nil || blocked.Phase != "unconfirmed" || !strings.Contains(blocked.Next, "乌鲁力单人羽毛") {
+					t.Fatalf("ticket guide %+v", blocked)
+				}
+				w.addItem(e.inv, w.newItem(g.Items[dragonUliFeather]))
+				if k := w.questKnowledgeFor(e, d.id); k == nil || *k.forRecheck() == *blocked.forRecheck() || k.Phase != "feather" || !w.hasItem(e, dragonUliFeather) {
+					t.Errorf("flight guide %+v", k)
+				}
+				if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: d.id, ConfirmItems: dragonInputs, ConfirmTicket: true}); task != nil {
+					t.Error("stale approval")
+					return
+				}
+				if !dragonStart(t, w, e, d) {
+					return
+				}
+				task := e.assistTask
+				if w.assistTaskCheckpoint(e, task) != nil {
+					t.Error("stored flight approval")
+				}
+				slot, why := w.dragonTicket(e)
+				if why != "" {
+					t.Error(why)
+					return
+				}
+				switch change {
+				case "group":
+					e.inv[slot] = nil
+				case "cargo":
+					w.addItem(e.inv, w.newItem(g.Items[2609]))
+				case "full":
+					for i := data.EquipSlots; i < data.ItemSlots; i++ {
+						if e.inv[i] == nil {
+							e.inv[i] = w.newItem(g.Items[1507])
+						}
+					}
+				}
+				w.stepDragon(e, task, d)
+				if e.floor != 3412 || !w.hasItem(e, 13051) || change != "group" && !w.hasItem(e, dragonUliFeather) || task.state == "running" {
+					t.Errorf("unsafe departure floor %d state %s", e.floor, task.state)
+				}
+			})
+		})
+	}
+}
+
+func checkDragonReturn(t *testing.T, w *World, e *entity, d *dragonReward) {
+	t.Helper()
+	dragonEnd(t, w, e, d)
+	if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, dragonJajaFeather) || w.dragonReturnEntry(e).Reason == "" {
+		t.Errorf("return %d (%d,%d) tickets %d", e.floor, e.x, e.y, w.countItem(e, dragonJajaFeather))
+	}
+}
+
+func TestDragonReturnGuard(t *testing.T) {
+	for _, change := range []string{"group", "cargo", "party"} {
+		t.Run(change, func(t *testing.T) {
+			w, db, g := setup(t)
+			c := newChar(t, db, "return-guard", 20807, 23, 9)
+			w.Enter(c, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				w.addItem(e.inv, w.newItem(g.Items[13043]))
+				w.addItem(e.inv, w.newItem(g.Items[dragonJajaFeather]))
+				if w.dragonReturnEntry(e).Reason == "" {
+					t.Error("before reward")
+				}
+				e.setEventDone(17)
+				cmd := proto.AssistTaskControl{ID: dragonReturnID, ConfirmTicket: true, ConfirmItems: dragonInputs}
+				if task, _ := w.startAssistTask(e, cmd); task != nil {
+					t.Error("accepted award confirmation")
+					return
+				}
+				cmd.ConfirmItems = []int{dragonJajaFeather}
+				task, res := w.startAssistTask(e, cmd)
+				if task == nil {
+					t.Error(res)
+					return
+				}
+				if w.assistTaskCheckpoint(e, task) != nil {
+					t.Error("saved return approval")
+				}
+				slot, why := w.dragonReturnSlot(e)
+				if why != "" {
+					t.Error(why)
+					return
+				}
+				switch change {
+				case "group":
+					e.inv[slot] = nil
+				case "cargo":
+					w.addItem(e.inv, w.newItem(g.Items[2609]))
+				case "party":
+					e.party = &party{}
+					defer func() { e.party = nil }()
+				}
+				w.stepDragonReturn(e)
+				if task.state != "stopped" || e.floor != 20807 || !w.hasItem(e, 13043) || change != "group" && !w.hasItem(e, dragonJajaFeather) {
+					t.Errorf("changed return %d %s", e.floor, task.state)
+				}
+			})
+		})
 	}
 }

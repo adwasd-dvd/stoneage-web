@@ -50,8 +50,14 @@ func TestPlayerAssistCompletesNativeElementalCaves(t *testing.T) {
 
 func TestPlayerAssistCompletesNativeFiveBrothers(t *testing.T) {
 	checkPlayerAssistQuestBattles(t, []nativeAssistQuestCase{
+		{id: "five-brothers", floor: 31610, x: 25, y: 26, event: 31, reward: 2525,
+			feathers: []int{5106}, used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
+		{id: "five-brothers", floor: 5106, x: 20, y: 36, event: 31, reward: 2525,
+			used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
 		{id: "five-brothers", floor: 5000, x: 45, y: 39, event: 31, reward: 2525,
 			used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
+		{id: "five-brothers", floor: fishingVillage, x: 91, y: 90, event: 31, reward: 2525,
+			feathers: []int{5000}, used: []int{2507, 2509, 2511, 2513, 2515, 2517}, guardFloors: []int{31706}},
 		{id: "five-brothers", floor: 2000, x: 91, y: 90, event: 31, reward: 2525,
 			feathers: []int{5000}, used: []int{2517}, guardFloors: []int{31706}, resumeTrial: true},
 	})
@@ -138,6 +144,12 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 		}
 		if tc.resumeTrial {
 			name += "-resume-from-village"
+		} else if tc.id == "five-brothers" && tc.floor == fishingVillage {
+			name += "-fresh-from-village"
+		} else if tc.id == "five-brothers" && tc.floor == 5106 {
+			name += "-danna"
+		} else if tc.floor == 31610 {
+			name += "-tower"
 		}
 		t.Run(name, func(t *testing.T) {
 			w, db, game := setup(t)
@@ -145,6 +157,7 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 			client := &fakeClient{}
 			w.Enter(c, client)
 			id := int(c.ID)
+			var towerPrize int
 			feathers := make(map[int]bool)
 			w.Do(func() {
 				e := w.players[id]
@@ -171,6 +184,40 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 					}
 					w.exMoveNpc(npc, 20309, tc.phoenix[0], tc.phoenix[1])
 				}
+				if tc.floor == 31610 {
+					cmd := proto.AssistTaskControl{ID: compassPrizeID, ConfirmItems: []int{2528, 2529, 2530, 2531}}
+					for _, gem := range cmd.ConfirmItems {
+						w.addItem(e.inv, w.newItem(game.Items[gem]))
+					}
+					task, out := w.startAssistTask(e, cmd)
+					if task == nil {
+						t.Error(out)
+						return
+					}
+					for range 20 {
+						if task.state != "running" {
+							break
+						}
+						e.stepTokens = StepBurst
+						w.stepCompassPrize(e, task)
+					}
+					checkCompassPrize(t, w, e)
+					for _, item := range compassPrizes {
+						if w.hasItem(e, item) {
+							towerPrize = item
+						}
+					}
+					if task.state != "done" || towerPrize == 0 {
+						t.Error("missing tower reward")
+						return
+					}
+				}
+				if tc.floor == 31610 {
+					plan, _ := playerAssistPlan("quest:five-brothers")
+					if step, ok := w.playerActivityStep(e, plan); !ok || step.Blocked == "" || step.Lack == nil || step.Lack.Name != "feather:5106" {
+						t.Errorf("missing Danna requirement %+v", step)
+					}
+				}
 				for _, floor := range tc.feathers {
 					best := 0
 					for itemID, item := range game.Items {
@@ -184,6 +231,18 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 					}
 					feathers[best] = true
 					w.addItem(e.inv, w.newItem(game.Items[best]))
+					if tc.floor == 31610 {
+						plan, _ := playerAssistPlan("quest:five-brothers")
+						slot := w.addItem(e.inv, w.newItem(game.Items[2609]))
+						if slot < 0 {
+							t.Error("missing cargo fixture")
+							return
+						}
+						if step, ok := w.playerActivityStep(e, plan); !ok || step.Blocked == "" || step.Lack != nil {
+							t.Errorf("cargo must block departure %+v", step)
+						}
+						e.inv[slot] = nil
+					}
 				}
 			})
 			if t.Failed() {
@@ -221,12 +280,16 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 			}
 			w.AssistCatalog(id)
 			list, _ := find[*proto.AssistCatalog](client.take())
+			danna := tc.id == "five-brothers" && tc.floor == 5106
 			available := false
 			if list != nil {
 				for _, script := range list.Scripts {
 					if script.ID == scriptID && script.Native && script.Reason == "" {
 						available = true
-						if tc.floor == 2000 && script.Ticket == "" {
+						if danna && script.Ticket != "" {
+							t.Error("walking from Danna must not need a ticket")
+						}
+						if (tc.floor == 2000 || tc.floor == 31610) && script.Ticket == "" {
 							t.Error("departures from the village must advertise feather consent")
 						}
 					}
@@ -234,6 +297,17 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 			}
 			if !available {
 				t.Error("the prepared player could not select the native quest in the catalogue")
+			}
+			if tc.floor == 31610 {
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID})
+				w.Do(func() {
+					e := w.players[id]
+					w.tickPlayerAssistTasks()
+					if e.assistTask == nil || e.assistTask.state != "paused" || e.floor != 31610 || w.residentQuestFeatherCount(e, "feather:5106") != 1 {
+						t.Error("tower flight without consent")
+					}
+				})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop", ID: scriptID})
 			}
 			if tc.id == "genou-cave" {
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID})
@@ -262,7 +336,7 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				}
 				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ID: scriptID, ConfirmTicket: true})
 			} else {
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: true})
+				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: scriptID, ConfirmTicket: !danna})
 			}
 			w.Do(func() {
 				e := w.players[id]
@@ -270,9 +344,17 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
 				guards, seenItems := map[int]bool{}, map[int]bool{}
+				visitedDanna := false
 				var ninthFloor []string
 				var task *playerAssistTask
 				for range 10000 {
+					if danna || tc.floor == 31610 {
+						if e.floor == 5000 || e.floor == 30108 {
+							t.Error("detoured via Fuld")
+							return
+						}
+						visitedDanna = visitedDanna || e.floor == 5100
+					}
 					now = now.Add(time.Second)
 					for _, item := range tc.used {
 						seenItems[item] = seenItems[item] || w.hasItem(e, item)
@@ -319,6 +401,9 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 						ninthFloor = append(ninthFloor, fmt.Sprintf("(%d,%d) %s", e.x, e.y, task.detail))
 					}
 				}
+				if (danna || tc.floor == 31610) && !visitedDanna {
+					t.Error("did not pass through Danna")
+				}
 				if task == nil || task.state != "done" || !e.eventDone(tc.event) || w.exBagEntries(e, tc.reward) != 1 {
 					state, detail := "", ""
 					if e.assistTask != nil {
@@ -351,6 +436,37 @@ func checkPlayerAssistQuestBattles(t *testing.T, cases []nativeAssistQuestCase) 
 				}
 				if tc.id == "genou-cave" && !e.eventDone(41) {
 					t.Error("Will's original quest must complete before the goddess reward")
+				}
+			})
+			if tc.id != "five-brothers" || t.Failed() {
+				return
+			}
+			<-w.Leave(id, client)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("player reward flush")
+			}
+			saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Enter(saved, &fakeClient{})
+			w.Do(func() {
+				e := w.players[id]
+				if tc.floor == 31610 && countItem(e, towerPrize) != 1 {
+					t.Error("lost stone statue reward")
+				}
+				got, ok := claimedFiveBrothersReward(w, e)
+				if !ok || got.item != tc.reward || !e.eventDone(31) || w.hasItem(e, 2517) {
+					t.Error("five brothers proof, crystal or event did not survive login")
+				}
+				count := 0
+				for _, pet := range e.pets.Pets {
+					if pet != nil && pet.EnemyID == 481 && pet.TempNo == 95 && pet.Owner == 0 {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Errorf("expected one Brude reward after login, got %d", count)
 				}
 			})
 		})

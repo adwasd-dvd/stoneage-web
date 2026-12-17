@@ -31,6 +31,7 @@ func rexBattle(w *World, e *entity) {
 				}
 			}
 		}
+		skipPlayerPetTurn(e)
 		w.tryResolve(f.room)
 	}
 }
@@ -571,4 +572,13 @@ func TestRexFieldPreparation(t *testing.T) {
 			t.Error("not ready after recovery")
 		}
 	})
+}
+
+// A deployed pet also needs an order before tryResolve will advance.
+// Match BattlePetCommand with a negative skill, leaving the player's attack intact.
+func skipPlayerPetTurn(e *entity) {
+	f := e.fight
+	if !isResident(e) && f != nil && f.pet >= 0 && f.petCmd == nil && f.b.F[f.slot+5].Alive() {
+		f.petCmd = &battle.Command{Kind: battle.None}
+	}
 }

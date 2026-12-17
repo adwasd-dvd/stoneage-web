@@ -113,7 +113,7 @@ func TestDoctorFirstExchange(t *testing.T) {
 }
 
 func TestDoctorFirstResident(t *testing.T) {
-	for _, mode := range []string{"both", "old", "interrupted"} {
+	for _, mode := range []string{"both", "old", "interrupted", "katan", "local"} {
 		t.Run(mode, func(t *testing.T) { replayFirstDoctor(t, mode) })
 	}
 }
@@ -190,6 +190,13 @@ func replayFirstDoctor(t *testing.T, mode string) {
 		}
 	}
 	n.npc = original
+	if mode == "katan" {
+		w.addItem(e.inv, w.newItem(g.Items[13070]))
+	} else if mode == "local" {
+		w.placeOnFloor(e, 1400, 74, 104, 0)
+		e.setEventNow(15)
+		w.addItem(e.inv, w.newItem(g.Items[13062]))
+	}
 	w.chooseResidentIntent(e)
 	bid := residentSelectedBid(r.intent)
 	if bid.Quest != doctorQuest || !w.runResidentScoredAction(e, bid) {
@@ -258,6 +265,11 @@ func replayFirstDoctor(t *testing.T, mode string) {
 		}
 		t.Fatal("first assignment incomplete")
 	}
+	if mode == "katan" || mode == "local" {
+		if caught.GetLevel > 16 || w.hasItem(e, 13070) || e.char.Gold < 34000 {
+			t.Fatal("wrong area or fare", caught.GetLevel, e.char.Gold)
+		}
+	}
 	if mode == "interrupted" && r.doctorFirst == nil {
 		t.Fatal("missed hand-in interruption")
 	}
@@ -301,7 +313,7 @@ func replayFirstDoctor(t *testing.T, mode string) {
 	next.EnableAIResidentExpeditions()
 	profile := next.aiActors.profiles[aiCompanionProfiles]
 	saved := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
-	if saved.char.Gold != e.char.Gold || saved.eventDone(15) != (mode != "interrupted") || saved.eventNow(15) != (mode == "interrupted") || saved.eventDone(16) != (mode == "both") || saved.eventNow(16) != (mode == "old") || saved.aiActor.resident.doctorFirst != nil {
+	if saved.char.Gold != e.char.Gold || saved.eventDone(15) != (mode != "interrupted") || saved.eventNow(15) != (mode == "interrupted") || saved.eventDone(16) != (mode == "both") || saved.eventNow(16) != (mode == "old" || mode == "katan" || mode == "local") || saved.aiActor.resident.doctorFirst != nil {
 		t.Fatal("progress changed after reload")
 	}
 	if saved.pets.Pets[0] == nil || saved.pets.Pets[0].TempNo != pet.TempNo {

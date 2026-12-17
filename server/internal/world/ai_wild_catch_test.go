@@ -1,0 +1,129 @@
+package world
+
+import (
+	"math/rand/v2"
+	"slices"
+	"testing"
+	"time"
+
+	"sa/server/internal/battle"
+)
+
+func TestOrdinaryWildCatch(t *testing.T) {
+	w, _, g := setup(t)
+	w.Do(func() {
+		w.rnd = rand.New(rand.NewPCG(1, 1))
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(a, fishingOutskirts, 118, 663)
+		if e == nil {
+			t.Error("could not place resident")
+			return
+		}
+		e.char.Charm, e.char.Gold, e.char.Luck = 100, 0, 5
+		before := e.pets.freeCount()
+		area := g.Battle.AreaAt(e.floor, e.x, e.y)
+		if area == nil {
+			t.Error("missing fishing village encounter area")
+			return
+		}
+		// Pick a native encounter with a level-one 乌力. Keep its rolled stats
+		// and let the resident choose both turns, including the weakening hit.
+		w.rnd = rand.New(rand.NewPCG(37, 11))
+		w.startBattle(e, area)
+		ft := e.fight
+		if ft == nil {
+			t.Error("missing encounter")
+			return
+		}
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Attack {
+			t.Errorf("opening command %+v", ft.cmd)
+			return
+		}
+		full := make(map[*battle.Fighter]bool)
+		for _, f := range ft.b.F {
+			if f.Alive() && f.Enemy() && f.HP == f.MaxHP {
+				full[f] = true
+			}
+		}
+		w.resolveTurn(ft.room)
+		if e.fight != ft {
+			t.Error("battle ended before capture")
+			return
+		}
+		w.aiBattleCommands(e)
+		if ft.cmd == nil || ft.cmd.Kind != battle.Capture || ft.petCmd == nil || ft.petCmd.Kind != battle.Guard {
+			t.Errorf("expected capture and guard, got %+v and %+v", ft.cmd, ft.petCmd)
+			return
+		}
+		target := ft.b.F[ft.cmd.Target]
+		if !full[target] || !target.Alive() || target.HP >= target.MaxHP || target.Seed == nil || target.Seed.TempNo != 1 || target.Level != 1 {
+			t.Error("expected a wounded level-one 乌力 from the opening group")
+			return
+		}
+		w.resolveTurn(ft.room)
+		p := a.resident.freshCapture
+		if !target.Captured || e.fight != nil || e.pets.freeCount() != before-1 || p == nil || !slices.Contains(e.pets.Pets[:], p) || p.TempNo != target.Seed.TempNo || p.GetLevel != 1 || p.Owner != e.char.ID {
+			t.Errorf("captured=%t battle active=%t free slots=%d fresh=%t", target.Captured, e.fight != nil, e.pets.freeCount(), p != nil)
+			return
+		}
+
+		// Isolate eligibility after capture. Leveling and healing are fixture
+		// changes. Keep the actual captured pet in its original slot.
+		w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
+		slot := slices.Index(e.pets.Pets[:], p)
+		if p.HP*4 >= w.petMaxHP(p)*3 || w.residentBabyForPractice(e) == slot {
+			t.Error("wounded capture should not start practice")
+			return
+		}
+		p.HP = w.petMaxHP(p)
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		if e.char.Level >= 15 || w.residentBabyForPractice(e) != slot || w.residentPetPracticeOffer(e) >= 0 {
+			t.Errorf("level=%d candidate=%d slot=%d offer=%d", e.char.Level, w.residentBabyForPractice(e), slot, w.residentPetPracticeOffer(e))
+			return
+		}
+		e.char.Level = 15
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		// With the original empty purse, gathering supplies outranks practice.
+		// Change cash alone before letting the resident choose its own intent.
+		poor := w.rankResidentActions(e, w.residentDecisionState(e))
+		i := slices.IndexFunc(poor[:], func(b residentBid) bool { return b.Goal == "pet" })
+		if poor[0].Goal != "forage" || i <= 0 || poor[0].Rate <= poor[i].Rate {
+			t.Errorf("low cash: gold=%d winner=%s practice rank=%d", e.char.Gold, poor[0].Goal, i)
+			return
+		}
+		e.char.Gold = 1000
+		w.chooseResidentIntent(e)
+		intent := a.resident.intent
+		if intent.Goal != "pet" || intent.Ranking == nil || intent.Ranking[0].Goal != "pet" {
+			t.Errorf("funded resident chose %q instead of practice", intent.Goal)
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		e.noenemy = 0
+		for range 250 {
+			now = now.Add(800 * time.Millisecond)
+			a.pacedStep, a.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+			e.stepTokens = 2
+			// Let expired intents compete again while walking to an encounter.
+			w.chooseResidentIntent(e)
+			if !w.stepResidentSelectedSkill(e) || e.fight != nil {
+				break
+			}
+		}
+		if a.resident.practicePet != p || e.pets.Battle != slot {
+			t.Errorf("slot=%d battle=%d practice=%t", slot, e.pets.Battle, a.resident.practicePet == p)
+			return
+		}
+		next := e.fight
+		if next == nil || next == ft || next.pet != slot || w.petAt(e, next.pet) != p || !next.b.F[next.slot+5].Alive() {
+			t.Errorf("captured pet did not enter the next battle from slot %d (intent=%s, remaining=%v)", slot, a.resident.intent.Goal, a.resident.intent.Until.Sub(now))
+		}
+	})
+}

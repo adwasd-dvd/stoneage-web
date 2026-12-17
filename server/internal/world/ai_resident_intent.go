@@ -173,6 +173,10 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 func (w *World) chooseResidentIntent(e *entity) {
 	r := e.aiActor.resident
 	now := w.now()
+	// A saved dragon exchange bid is obsolete as soon as the award is held.
+	if e.floor == 20807 && e.eventDone(17) && dragonChoice(residentSelectedBid(r.intent).Quest) != nil && r.sharedAssist == nil {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// A king victory and the wind-room exit both change the active quest
 	// before the previous decision expires. Rerank at the actual landing.
 	if e.floor == 30691 || e.floor == 30695 {
@@ -292,7 +296,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if rebirthReady && !residentRebirthCavePlan(plan.ID) {
 				continue
 			}
-			if !residentCanRunActivityWithParty(e, plan.ID) || e.eventDone(plan.Event) ||
+			if !residentCanRunActivityWithParty(e, plan.ID) || w.residentQuestFinished(e, plan) ||
 				w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: plan.ID}) {
 				continue
 			}
@@ -325,7 +329,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuest = residentChoice{"quest", "备好两格宠栏和奇喀喀村羽毛，前往马伦家", 3.4}
 		}
 	}
-	if (e.floor == 3400 || e.floor == 3412) && r.marlon == nil && w.marlonReady(e) {
+	if (e.floor == 3400 || e.floor == 3412 || e.floor == 3406) && r.marlon == nil && w.marlonReady(e) {
 		value := 4.0
 		if w.hasItem(e, 2456) {
 			value += 1.5
@@ -367,9 +371,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = darkTrialQuest
 		bestQuest = residentChoice{"quest", "完成暗之界柯黑穆肯的考验", 5}
 	}
-	if bestQuest.value < 4.1 && w.residentRanchReady(e) {
+	if bestQuest.value < ranchWorkValue && w.residentRanchReady(e) {
 		bestQuestID = ranchID
-		bestQuest = residentChoice{"quest", ranchTitle, 4.1}
+		bestQuest = residentChoice{"quest", ranchTitle, ranchWorkValue}
 	}
 	if bestQuest.value < 4.2 && w.residentRadishTradeReady(e) {
 		bestQuestID = radishTradeID
@@ -393,13 +397,40 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	if a, v := w.residentMeng(e); v > bestQuest.value {
+	if plan := w.planMengDeparture(e); plan.value > 0 {
+		if plan.value > bestQuest.value {
+			bestQuestID = mengDeparture
+			bestQuest = residentChoice{"quest", "采石鉴定后从寄放店备票，去渔村接梦德委托", plan.value}
+		}
+	} else if a, v := w.residentMeng(e); v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	if a, v := w.residentMine(e); v > bestQuest.value {
+	// Match stepAIResident: when the rite is already the best available
+	// quest, don't start a new mine trip in its place. Keep paid trips
+	// and ore deliveries eligible for their normal scores.
+	riteFirst := bestQuestID == "adult-rite" && w.aiActors.adaptiveTraining && e.char.Level >= 60 &&
+		!e.eventDone(4) && !w.residentContinuingSOT(e) && e.floor == 1000 && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)
+	if a, v := w.residentMine(e); !riteFirst && v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
+	}
+	if _, ticketBid := w.southTicketOffer(e, state); ticketBid.value > bestQuest.value {
+		bestQuestID, bestQuest = southTickets, ticketBid
+	}
+	if _, ticketBid := w.jajaReturnOffer(e, state); ticketBid.value > bestQuest.value {
+		bestQuestID, bestQuest = jajaReturnTicket, ticketBid
+	}
+	if trip := w.karutaDeparture(e, state); trip.value > bestQuest.value {
+		bestQuestID, bestQuest = karutaDepartureID, residentChoice{"quest", trip.reason, trip.value}
+	}
+	if plan := w.planMineDeparture(e); plan.value > bestQuest.value {
+		bestQuestID = mineDeparture
+		bestQuest = residentChoice{"quest", "用萨村单人羽毛出发，采矿换鉴定书", plan.value}
+	}
+	if plan := w.planCedarDeparture(e); plan.value > bestQuest.value {
+		bestQuestID = cedarDeparture
+		bestQuest = residentChoice{"quest", "备齐乌鲁力和加加羽毛，找巴尔办证后可伐木换手环和 20000 石币", plan.value}
 	}
 	if a, v := w.residentCedar(e); v > bestQuest.value {
 		bestQuestID = a.ID
@@ -413,7 +444,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	if a, v := w.residentCompass(e); v > bestQuest.value {
+	// At the Ford approach both fresh trips score 4.5. The tower can
+	// lead through Five Brothers to the hunt, whereas the hunt skips both.
+	if a, v := w.residentCompass(e); v > bestQuest.value || (v == bestQuest.value &&
+		a.ID == compassWalk && bestQuestID == antelopeID &&
+		!e.eventNow(28) && !e.eventDone(28) && w.brothersFollowUp(e) > 0) {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
@@ -425,7 +460,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	if a, v := w.residentJan(e); v > bestQuest.value {
+	// Prefer ranch when both flights are ready. Recheck bag space and fare after payroll.
+	if a, v := w.residentJan(e); v > bestQuest.value && !(e.floor == 20401 && bestQuestID == ranchID) {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}

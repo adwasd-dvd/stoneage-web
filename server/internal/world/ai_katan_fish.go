@@ -70,15 +70,18 @@ func (w *World) katanTarget(e *entity, p *activities.Script) *katanCatch {
 	default:
 		return nil
 	}
-	// A renamed, protected or stored fish is still owned. Never replace
-	// it automatically or treat the display name as an identity.
+	// The collector looks through carried slots in order. A personal fish
+	// there can collide with the requested catch, even after renaming.
 	for _, pet := range e.pets.Pets {
 		if katanProspect(pet) && pet.TempNo == j.temp {
 			return nil
 		}
 	}
+	// A stored personal companion never participates in the exchange.
+	// Only allow a fresh catch alongside a known, unmarked companion.
+	// Never withdraw it, infer provenance or duplicate a stored quest catch.
 	for _, pet := range e.pets.Pool {
-		if katanProspect(pet) && pet.TempNo == j.temp {
+		if katanProspect(pet) && pet.TempNo == j.temp && (pet.KatanCatch || pet.Owner == 0 || pet.Owner != e.char.ID) {
 			return nil
 		}
 	}
@@ -111,7 +114,18 @@ func (w *World) katanRequest(e *entity) *entity {
 }
 
 func (w *World) nearKatan(e *entity, quest string) *entity {
-	if e.floor != 100 || !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventDone(35) ||
+	if e.floor != 100 {
+		return nil
+	}
+	n := w.katanContact(e, quest)
+	if n == nil || max(abs(e.x-n.x), abs(e.y-n.y)) > 12 || w.residentScriptStartDistance(e, aiWaypoint{x: n.x, y: n.y, radius: 1}) < 0 {
+		return nil
+	}
+	return n
+}
+
+func (w *World) katanContact(e *entity, quest string) *entity {
+	if !w.katanWalks[w.aiActors.scripts[airlineFishPrepared]] || !w.katanWalks[w.aiActors.scripts[airlineFishSam]] || e.eventDone(35) ||
 		!w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || !isResident(e) || e.aiActor.owner != nil ||
 		e.aiActor.commission.State == "accepted" || e.party != nil || e.bus != nil || e.busy() || e.window != nil || e.assistTask != nil ||
 		e.char.Level < 25 || e.char.Charm < 30 || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) {
@@ -122,9 +136,8 @@ func (w *World) nearKatan(e *entity, quest string) *entity {
 		return nil
 	}
 	n := w.residentActivityNPC(activities.Route{Floor: 100, Action: "exchange", Mobile: true, NPC: "seimu/event/event02_1"})
-	if n == nil || max(abs(e.x-n.x), abs(e.y-n.y)) > 12 ||
-		fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "b1f9430dccc0b21ea406546903a05d2cf7bdf0db6483cb7771f5c00d0961ee9a" ||
-		w.residentScriptStartDistance(e, aiWaypoint{x: n.x, y: n.y, radius: 1}) < 0 {
+	if n == nil ||
+		fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "b1f9430dccc0b21ea406546903a05d2cf7bdf0db6483cb7771f5c00d0961ee9a" {
 		return nil
 	}
 	return n
@@ -162,4 +175,100 @@ func (w *World) stepKatanRequest(e *entity) bool {
 	w.recordAIProfile(e.aiActor, "卡坦委托", "先找加格和邦恩吉，各练到 25 级")
 	w.saveProgress(e)
 	return true
+}
+
+// Verify the same individual for training and exchange. A species match
+// alone cannot authorize either investment or surrender.
+func (w *World) katanQuestPet(e *entity, slot int) bool {
+	p := w.petAt(e, slot)
+	if !katanProspect(p) || !p.KatanCatch || p.Owner != e.char.ID || p.FreeName != "" ||
+		!w.residentPetRoleAvailable(e, slot) || p.AutoSwap || p.MailItem != nil || len(p.Items) != 0 || p.Trans != 0 || p.Fused != 0 || w.game.Battle == nil {
+		return false
+	}
+	low, high := 15, 17
+	if p.TempNo == 222 || p.TempNo == 223 {
+		low, high = 18, 22
+	}
+	en := w.game.Battle.Enemies[p.EnemyID]
+	return p.GetLevel >= low && p.GetLevel <= high && p.Level >= p.GetLevel && en != nil && en.TempNo == p.TempNo
+}
+
+func (w *World) katanTrainee(e *entity, slot int) bool {
+	p := w.petAt(e, slot)
+	if p == nil || !p.KatanCatch || p.Level >= 25 || petMaxLevel(p) < 25 || !isResident(e) || e.aiActor.owner != nil ||
+		e.aiActor.commission.State == "accepted" || e.assistTask != nil || e.bus != nil || e.party != nil ||
+		!w.aiActors.adaptiveTraining || !w.Rules.ShareExp || w.Rules.EncounterRate <= 0 ||
+		e.aiActor.resident.script != nil || e.aiActor.resident.returning || residentHasFreight(e) ||
+		!e.eventNow(35) || e.eventDone(35) || !w.katanQuestPet(e, slot) {
+		return false
+	}
+	return (p.TempNo <= 222) == w.hasItem(e, 2607)
+}
+
+// The rite gives all fifteen beads at once (jaruga/event/event04_2).
+// Avoid diverting an active trainee to a hall where the resident cannot
+// collect them. Leave existing rites and in-hall bag management alone.
+func (w *World) deferRiteForKatan(e *entity, id string) bool {
+	return id == "adult-rite" && e.floor != adultRiteHall && !e.eventNow(4) && !e.eventDone(4) &&
+		e.eventNow(35) && w.katanTrainee(e, e.pets.Battle) && w.freeBagSlots(e) < adultRiteBagSlots
+}
+
+// The first delivery needs exactly one of each species. Do not pick
+// between duplicate catches or displace another training assignment.
+func (w *World) katanRelaySlot(e *entity) int {
+	r := e.aiActor.resident
+	if e.floor != 10001 || !e.eventNow(35) || w.hasItem(e, 2607) || e.window != nil ||
+		r.scriptCheckpoint != nil || r.practicePet != nil || r.sharedAssist != nil || w.residentTripCommitment(e) != "" {
+		return -1
+	}
+	ready, slot := -1, -1
+	for i, p := range e.pets.Pets {
+		if p == nil || (p.TempNo != 223 && p.TempNo != 224) {
+			continue
+		}
+		if !w.katanQuestPet(e, i) {
+			return -1
+		}
+		switch {
+		case p.Level == 25 && ready < 0:
+			ready = i
+		case slot < 0 && w.katanTrainee(e, i):
+			slot = i
+		default:
+			return -1
+		}
+	}
+	if ready < 0 || slot < 0 || e.pets.Pets[ready].TempNo == e.pets.Pets[slot].TempNo {
+		return -1
+	}
+	return slot
+}
+
+func (w *World) katanRelay(e *entity) (int, residentAbuPractice) {
+	slot := w.katanRelaySlot(e)
+	if slot < 0 {
+		return -1, residentAbuPractice{}
+	}
+	// Check ordinary Abu practice requirements before changing the fighter.
+	probe, bag := *e, *e.pets
+	probe.pets = &bag
+	bag.Battle = slot
+	plan := w.residentAbuPetPractice(&probe)
+	if plan.floor != e.floor || plan.target != 25 || plan.recovery {
+		return -1, residentAbuPractice{}
+	}
+	return slot, plan
+}
+
+// Both automatic selectors must leave the trainee available for field care.
+// The assist still handles health and loyalty emergencies before quality.
+func (w *World) keepKatanTrainee(e *entity) bool {
+	if e.floor != 10001 || e.aiActor == nil || e.aiActor.resident == nil || e.aiActor.goal != residentAbuPetPracticeGoal || e.pets == nil || e.pets.Battle < 0 || w.katanRelaySlot(e) != e.pets.Battle {
+		return false
+	}
+	room := e.aiActor.resident.petChoiceRoom
+	if room == nil {
+		return w.petLoyalty(e, e.pets.Pets[e.pets.Battle]) >= residentSafeBattleLoyalty
+	}
+	return !room.pvp && room.npc == nil && room.onEnd == nil && room.practiceArea != nil && room.practiceArea.Index == 72 && w.residentAbuPetPractice(e).target == 25
 }

@@ -3,6 +3,7 @@ package world
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -217,7 +218,7 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 		}
 	})
 	facts := nextScriptHelpFacts(t, m)
-	if !facts.PathReachableNow || facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
+	if facts.PathRecheck != plainWalkRecheck || !facts.PathReachableNow || facts.Failure != assistReasonPath || facts.Checkpoint.Action != string(activities.RouteWalk) || facts.Attempts != 1 {
 		t.Fatalf("wrong route facts: %+v", facts)
 	}
 	m.reply <- `{"goal":"retry"}`
@@ -542,6 +543,26 @@ func TestScriptHelpActivityWalkMovesPastCheckpointOnce(t *testing.T) {
 		w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
 		var stats ScriptHelpStats
 		q := &assistHelpRequest{stats: &stats, plan: w.assistHelpPlan(e, task), choice: "retry"}
+		if q.plan.PathRecheck != plainWalkRecheck {
+			t.Errorf("player walk facts: %+v", q.plan)
+		}
+		for _, mutate := range []func(*playerAssistTask){
+			func(a *playerAssistTask) { a.route.To = 200 },
+			func(a *playerAssistTask) { a.help.checkpoint.TargetFloor = 200 },
+			func(a *playerAssistTask) { a.help.checkpoint.Action = "gate" },
+			func(a *playerAssistTask) { a.goal.x-- },
+			func(a *playerAssistTask) { a.goal.exitFloor = 200 },
+		} {
+			other := *task
+			mutate(&other)
+			if w.plainAssistWalk(e, &other, other.help.checkpoint) {
+				t.Error("classified an indirect walk as direct")
+			}
+		}
+		portal := &World{game: &data.Game{Warps: map[int]map[[2]int]data.Warp{e.floor: {to: {ToFloor: 200}}}}}
+		if portal.plainAssistWalk(e, task, task.help.checkpoint) {
+			t.Error("classified a warp as a plain walk")
+		}
 		if !w.applyAssistHelp(e, task, q) {
 			t.Error("no retry")
 			return
@@ -800,5 +821,173 @@ func TestScriptHelpLongWalk(t *testing.T) {
 			}
 		}
 		t.Error("fixture needs a reachable distant waypoint")
+	})
+}
+
+func checkWalkDetail(t *testing.T, text string, target activities.Point) {
+	t.Helper()
+	if !strings.Contains(text, fmt.Sprintf("（%d，%d）", target[0], target[1])) || strings.Contains(text, "入口") || !strings.Contains(text, "已重新找到") {
+		t.Errorf("wrong walk receipt %q", text)
+	}
+}
+
+func checkWalkHistory(t *testing.T, e *entity, target activities.Point) {
+	t.Helper()
+	for _, h := range e.aiActor.history {
+		if h.Kind == "脚本求助回执" {
+			checkWalkDetail(t, h.Text, target)
+			return
+		}
+	}
+	t.Error("missing resident receipt")
+}
+
+func TestScriptHelpWalkReceipt(t *testing.T) {
+	w, client, id, program, _ := gapPlayer(t, "walk-receipt")
+	w.Do(func() {
+		check := func(e *entity, to activities.Point) {
+			task := &playerAssistTask{state: "running", hasRoute: true, route: activities.Route{Action: activities.RouteWalk, Floor: e.floor, At: to}, goal: aiWaypoint{x: to[0], y: to[1]}}
+			task.plan.ID = "walk-receipt"
+			e.assistTask = task
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "blocked")
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			w.settleAssistHelp(e, task, q, "check", false)
+			if task.state != "paused" || q.previewID != "" {
+				t.Error("diagnosis must not resume or authorize")
+			}
+		}
+		to := program.Contract.Produces.At.Anchor
+		check(w.players[id], to)
+		var found bool
+		for _, m := range client.take() {
+			if s, ok := m.(*proto.AssistHelpStatus); ok && s.State == "kept" {
+				found = true
+				checkWalkDetail(t, s.Detail, to)
+			}
+		}
+		if !found {
+			t.Error("missing player receipt")
+		}
+		_, e, p := sharedAssistResidentFixture(t, w)
+		target := p.Contract.Produces.At.Anchor
+		check(e, target)
+		checkWalkHistory(t, e, target)
+		task := e.assistTask
+		task.help.attempts = 2
+		repeated := w.assistHelpPlan(e, task)
+		if !repeated.plainWalk || repeated.PathReachableNow || len(repeated.Options) != 2 || !strings.Contains(repeated.walkCheckDetail(), "尚未确认") {
+			t.Errorf("repeat should identify the walk without offering another retry: %+v", repeated)
+		}
+		changed := repeated
+		changed.plainWalk = false
+		if repeated.matches(changed) {
+			t.Error("accepted a stale walk classification")
+		}
+	})
+}
+
+func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
+	w, cl, id, _, _ := gapPlayer(t, "ruri-help")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 100
+		e.setEventDone(4)
+		e.setEventDone(42)
+		for i := data.EquipSlots + 1; i < data.ItemSlots; i++ {
+			e.inv[i] = w.newItem(w.game.Items[1568])
+		}
+		plan, _ := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+		task := &playerAssistTask{plan: plan, caveCampaign: true, state: "running"}
+		e.assistTask = task
+		step := w.playerCaveCampaignStep(e, plan)
+		w.stepPlayerNativeActivity(e, task, step)
+		if task.gap == nil {
+			t.Error("no gap")
+			return
+		}
+		for _, choice := range []string{"check", "fill", "ready"} {
+			if choice == "ready" {
+				e.inv[data.EquipSlots] = w.newItem(w.game.Items[13046])
+			}
+			cl.take()
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			if choice == "fill" {
+				w.settleAssistHelp(e, task, q, "fill", false)
+			} else {
+				w.settleAssistHelp(e, task, q, "check", false)
+			}
+			s, ok := find[*proto.AssistHelpStatus](cl.take())
+			if !ok || task.state != "paused" || e.char.Gold != 100000 || (q.previewID != "") != (choice == "fill") {
+				t.Errorf("%s changed task or authorization %+v", choice, s)
+				continue
+			}
+			if choice == "ready" {
+				if !strings.Contains(s.Detail, "已备齐") || strings.Contains(s.Detail, "购买") {
+					t.Errorf("stale advice %q", s.Detail)
+				}
+			} else {
+				for _, part := range []string{"奇喀喀", "还缺 1", "巫女", "7500", "预留 2 格"} {
+					if !strings.Contains(s.Detail, part) {
+						t.Errorf("%s missing %s in %q", choice, part, s.Detail)
+						break
+					}
+				}
+			}
+		}
+	})
+}
+
+func TestScriptHelpCheckStage(t *testing.T) {
+	w, cl, id, program, _ := gapPlayer(t, "guide-check")
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 90
+		e.inv = &inventory{}
+		check := func(task *playerAssistTask, change func(), state string, want ...string) {
+			e.assistTask = task
+			task.state = "paused"
+			q := &assistHelpRequest{plan: w.assistHelpPlan(e, task), deadline: w.now().Add(time.Second)}
+			task.help.request = q
+			if change != nil {
+				change()
+			}
+			w.settleAssistHelp(e, task, q, "check", false)
+			for _, m := range cl.take() {
+				msg, ok := m.(*proto.AssistHelpStatus)
+				if !ok {
+					continue
+				}
+				if msg.State != state || msg.PreviewID != "" || task.state != "paused" || task.help.request != nil {
+					t.Errorf("unexpected check result %+v", msg)
+				}
+				for _, s := range want {
+					if !strings.Contains(msg.Detail, s) {
+						t.Errorf("missing %s in %s", s, msg.Detail)
+					}
+				}
+				return
+			}
+			t.Error("missing check receipt")
+		}
+		task := &playerAssistTask{reason: assistReasonAction}
+		check(task, nil, "kept", "保留当前暂停")
+		task.plan.ID = "adult-rite"
+		e.inv[data.EquipSlots] = &Item{ID: 2417}
+		check(task, nil, "kept", "接取记录", "保留仪玉")
+		e.inv[data.EquipSlots] = nil
+		e.setEventDone(4)
+		for _, p := range caveCampaignPlans[:3] {
+			e.setEventDone(p.Event)
+		}
+		walk := &playerAssistTask{reason: assistReasonPath, hasRoute: true, caveCampaign: true}
+		to := program.Contract.Produces.At.Anchor
+		walk.route = activities.Route{Floor: e.floor, Action: activities.RouteWalk, At: to}
+		walk.goal = aiWaypoint{x: to[0], y: to[1]}
+		walk.help.checkpoint = w.assistHelpCheckpoint(e, walk)
+		walk.help.attempts = 2
+		check(walk, nil, "kept", "5000", "单人或集体", fmt.Sprintf("（%d，%d）", to[0], to[1]))
+		check(walk, func() { e.setEventDone(caveCampaignPlans[3].Event) }, "stale", "重新诊断")
 	})
 }

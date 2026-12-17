@@ -1,6 +1,8 @@
 package world
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -895,7 +897,7 @@ func TestResidentUsesNativeRecallAndFeather(t *testing.T) {
 }
 
 func TestResidentReachesNamidaThroughKoaoPass(t *testing.T) {
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -950,7 +952,7 @@ func TestResidentUsesNamidaShallowsBeforeDeeperRoute(t *testing.T) {
 		"giiru-danna-training", "giiru-forde-training"} {
 		withRouteRequirement(t, id, 101, 0)
 	}
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -1027,7 +1029,7 @@ func TestResidentResumesNamidaReefAfterTheLastPublicGate(t *testing.T) {
 }
 
 func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -1061,6 +1063,11 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 			t.Errorf("expected a suitable Lv.58 route after the adult rite, got %+v", d)
 			return
 		}
+		collected := false
+		if w.hasItem(e, waterBreathHerb) {
+			t.Error("unexpected herb before departure")
+			return
+		}
 		for range 2400 {
 			area := game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area != nil && area.Index == 1025 || p.resident.returning {
@@ -1070,8 +1077,14 @@ func TestResidentCanReachNamidaReefAfterAdultRiteWithoutPass(t *testing.T) {
 			if !w.travelAIResident(e) {
 				break
 			}
+			if e.floor == 200 && w.hasItem(e, waterBreathHerb) {
+				collected = true
+			}
 		}
 		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		if !collected {
+			t.Error("did not collect a breathing herb on shore")
+		}
 		if area == nil || area.Index != 1025 || e.char.Gold != 800 || !w.hasItem(e, 2422) || !e.eventDone(4) {
 			t.Errorf("expected to backtrack, buy one pass and reach the reef; got %d (%d,%d), %d coins, step %d, goal %q",
 				e.floor, e.x, e.y, e.char.Gold, p.resident.nativeRouteStep, p.goal)
@@ -1672,6 +1685,11 @@ func TestResidentBuysFordeFeatherAndResumesNativeTrainingRoute(t *testing.T) {
 }
 
 func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *testing.T) {
+	t.Run("clinic", func(t *testing.T) { testFordeFeatherRisk(t, false, false) })
+	t.Run("shared-clinic", func(t *testing.T) { testFordeFeatherRisk(t, true, true) })
+	t.Run("shared-defeat", func(t *testing.T) { testFordeFeatherRisk(t, true, false) })
+}
+func testFordeFeatherRisk(t *testing.T, shared, clinic bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1700,10 +1718,43 @@ func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *tes
 		if !w.takeResidentFordeFeather(e) || e.floor != 5000 || r.fordeShortcutLoadout == nil {
 			t.Fatal("expected departure using the real feather")
 		}
-		pet.HP = 1
-		w.prepareAIResident(e)
-		if !r.returning || r.training.known[residentFordeApproachKey].UnsafeLoadout == nil {
-			t.Fatal("the forced trip to the clinic should store the original loadout")
+		if shared {
+			w.EnableResidentGoalSegments()
+			e.noenemy = 1
+			route := residentNativeRouteByID(r.nativeRouteID)
+			initial := r.fordeShortcutLoadout
+			for range 250 {
+				now = now.Add(time.Second)
+				w.travelAIResident(e)
+				if r.sharedAssist != nil {
+					break
+				}
+			}
+			if r.sharedAssist == nil || r.nativeRouteID != "" || route == nil || r.fordeShortcutLoadout != nil {
+				t.Errorf("feather handoff failed floor=%d id=%s", e.floor, r.nativeRouteID)
+				return
+			}
+			if clinic {
+				pet.HP = 1
+				w.pausePlayerAssistTaskFor(e, assistReasonPetHP, "clinic")
+			} else {
+				checkGiiruLoss(t, w, e, route.Destination.Encounter, false)
+			}
+			w.stepResidentSharedAssist(e)
+			if clinic && !r.returning {
+				t.Error("expected clinic return after handback")
+			}
+			if r.training.known[residentFordeApproachKey].UnsafeLoadout != initial {
+				t.Error("lost feather build")
+			}
+			e.char.HP = -1
+			e.noenemy = 0
+		} else {
+			pet.HP = 1
+			w.prepareAIResident(e)
+			if !r.returning || r.training.known[residentFordeApproachKey].UnsafeLoadout == nil {
+				t.Fatal("the forced trip to the clinic should store the original loadout")
+			}
 		}
 		w.travelAIResident(e)
 		w.warpTo(e, fishingVillage, 91, 90)
@@ -1721,7 +1772,7 @@ func TestResidentDoesNotRebuyFordeFeatherAfterPetClinicWithoutImprovement(t *tes
 }
 
 func TestResidentTakesNativeReefRouteFromSamugir(t *testing.T) {
-	w, _, game := setup(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, false))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -1942,4 +1993,35 @@ func TestResidentOnlyOffersJarugaRoutesWithANativeNextStep(t *testing.T) {
 			t.Errorf("an established native road should continue to offer Namida, got %q", route.name)
 		}
 	})
+}
+
+// Restore the same shore supply as saserver, without changing gameOnce.
+// The support assembly also exercises transport from the fishing pack.
+func namidaRouteGame(t *testing.T, transport bool) *data.Game {
+	t.Helper()
+	base := testWorldGame(t)
+	if !transport && slices.ContainsFunc(base.NPCs[200], data.NPC.IsTearSeaFisher) {
+		return base
+	}
+	pack := os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if pack == "" {
+		t.Skip("base data lacks the shore fisherman; set STONEAGE_FISHING_AREA_TEST_DATA")
+	}
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		dir = "../../../gamedata"
+	}
+	game, err := data.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if transport {
+		if err := game.ApplyFishingArea(pack); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := game.RestoreTearSeaFisher(pack); err != nil {
+		t.Fatal(err)
+	}
+	return game
 }

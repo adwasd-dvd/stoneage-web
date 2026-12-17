@@ -88,7 +88,7 @@ func TestResidentLedgerExperienceMeasuresExecutionOnce(t *testing.T) {
 		failed.executed = false
 		failed.options[0].run = func(*World, *entity, *residentWaitCap, time.Time) bool { return false }
 		if w.executeResidentDecision(e, c, end.Add(residentDecisionOutcomeAfter), &failed, 0, "model", "") ||
-			stats.StartFailed != 1 {
+			stats.StartFailed != 1 || len(r.decision.experience.model[key].recent) != 2 {
 			t.Fatalf("a rejected launch was not recorded: %+v", stats)
 		}
 	})

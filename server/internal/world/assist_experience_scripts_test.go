@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,15 +98,8 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if _, result := w.startAssistTask(human, proto.AssistTaskControl{ID: lesson.program.ID}); result.Reason != assistReasonConfirmation {
 			t.Fatal("purchase started without panel confirmation")
 		}
-		// Change one eligibility condition between confirmation and checkout.
-		// Neither buyer should pay or record a rejection against the lesson.
-		checkStaleOrder := func(buyer *entity, cause string) {
+		startOrder := func(buyer *entity) *playerAssistTask {
 			t.Helper()
-			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
-			checkout := w.now().Add(time.Second)
-			if cause == "expiry" {
-				lesson.verified = checkout.Add(-experienceScriptLifetime)
-			}
 			var task *playerAssistTask
 			if isResident(buyer) {
 				hold, reply := w.holdResidentAssist(buyer, command, lesson.program.Title)
@@ -120,6 +114,44 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 				}
 				task = run
 			}
+			return task
+		}
+		checkAlreadySupplied := func(buyer *entity) {
+			t.Helper()
+			gold, usage, inv := buyer.char.Gold, w.experienceUsage, *buyer.inv
+			task := startOrder(buyer)
+			// Another source fills the gap after confirmation but before checkout.
+			w.addItem(buyer.inv, w.newItem(line.good.def))
+			if w.countItem(buyer, spec.Item) != 1 {
+				t.Fatal("expected one incoming feather before checkout")
+			}
+			if isResident(buyer) {
+				runResidentSupply(t, w, buyer)
+			} else {
+				for range 2 {
+					if buyer.assistTask == task {
+						w.stepCareSupply(buyer, task)
+					}
+				}
+			}
+			if result := task.result(); result.State != assistTaskCompleted || result.Detail != "到店核对后已不需要补给" || buyer.assistTask != nil {
+				t.Fatalf("satisfied order did not finish cleanly: %+v", result)
+			}
+			if buyer.char.Gold != gold || w.countItem(buyer, spec.Item) != 1 || w.experienceUsage != usage {
+				t.Fatal("satisfied order changed the balance, inventory or checkout totals")
+			}
+			*buyer.inv = inv
+		}
+		// Change one eligibility condition between confirmation and checkout.
+		// Neither buyer should pay or record a rejection against the lesson.
+		checkStaleOrder := func(buyer *entity, cause string) {
+			t.Helper()
+			verified, usage, gold := lesson.verified, w.experienceUsage, buyer.char.Gold
+			checkout := w.now().Add(time.Second)
+			if cause == "expiry" {
+				lesson.verified = checkout.Add(-experienceScriptLifetime)
+			}
+			task := startOrder(buyer)
 			code := program.Code
 			if cause == "source revision" {
 				program.Code = [][]string{{"useitem", item.Name}, {"waitmap", "3000"}, {"end"}}
@@ -148,8 +180,10 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 				t.Fatalf("%s counted as a checkout", cause)
 			}
 		}
+		checkFeatherProof(t, w, human, lesson, line)
 		checkStaleOrder(human, "expiry")
 		checkStaleOrder(human, "source revision")
+		checkAlreadySupplied(human)
 		// The buyer's funds changed after confirmation, before the native call.
 		unfunded, reply := w.startAssistTask(human, command)
 		if unfunded == nil {
@@ -191,8 +225,10 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
 			t.Fatal("could not return the resident to the shop")
 		}
+		checkFeatherProof(t, w, e, lesson, line)
 		checkStaleOrder(e, "expiry")
 		checkStaleOrder(e, "source revision")
+		checkAlreadySupplied(e)
 		// Neither an empty budget nor a changed quote tries the lesson.
 		for _, stop := range []string{"budget", "quote", "bag"} {
 			hold, reply := w.holdResidentAssist(e, command, lesson.program.Title)
@@ -450,9 +486,75 @@ func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {
 		if !slices.ContainsFunc(e.aiActor.history, func(event aiActorMilestone) bool { return event.Kind == "辅助改进建议" }) {
 			t.Fatal("the in-game diagnosis did not record the assistant suggestion")
 		}
+		e.char.Gold = 100000
+		remedy, ok := w.itemRemedy(e, gap, w.residentRemedySource(e))
+		if !ok || w.contractItemCount(e, gap.Item) != 0 {
+			t.Fatal("expected an affordable feather still missing from the bag")
+		}
+		if _, ok := w.experienceSuggestion(e, program.ID, gap); ok {
+			t.Fatal("available supply still reported as a missing capability")
+		}
+		if !w.holdResidentSupply(e, []supplyLine{remedy.supplyLine()}, "补给", nil, nil) {
+			t.Fatal("resident could not start the quoted purchase")
+		}
+		runResidentSupply(t, w, e)
+		if w.contractItemCount(e, gap.Item) != 1 {
+			t.Fatal("expected one feather after checkout")
+		}
+		// A delayed report of the old gap must respect the current inventory
+		// even when the resident can no longer afford another purchase.
+		e.char.Gold = 0
+		if _, ok := w.experienceSuggestion(e, program.ID, gap); ok {
+			t.Fatal("stale shortfall produced a suggestion for an owned feather")
+		}
 		if slices.ContainsFunc(program.Code, func(line []string) bool { return line[0] == "village_supply" }) ||
 			len(w.experienceScripts) != 0 {
 			t.Fatal("diagnostic created or edited executable instructions")
 		}
 	})
+}
+
+// Use a real published lesson, not a synthetic success flag.
+func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScript, line supplyLine) {
+	t.Helper()
+	gap := itemShortfall(line.item, 0)
+	task := &playerAssistTask{gap: &gap, reason: assistReasonMissingItem, goldRemaining: line.good.price}
+	task.help.attempts = 1
+	original := *lesson
+	defer func() { *lesson = original; w.experienceScriptsEnabled = true }()
+	plan := w.assistHelpPlan(e, task)
+	if !strings.Contains(plan.PriorFeatherFlight, "历史记录") || !strings.Contains(plan.PriorFeatherFlight, "当前背包仍缺一张") || !slices.Contains(plan.Options, "fill") {
+		t.Fatalf("resident=%t missing proof %+v", isResident(e), plan.assistHelpFacts)
+	}
+	stats := ScriptHelpStats{}
+	q := &assistHelpRequest{plan: plan, stats: &stats}
+	q.recordRequest()
+	if stats.WithFeatherProof != 1 || stats.AdvancedWithFeatherProof != 0 {
+		t.Fatal("request counted as progress")
+	}
+	state := assistHelpState{progress: q}
+	state.advance()
+	state.advance()
+	if stats.AdvancedWithFeatherProof != 1 {
+		t.Fatal("progress not counted exactly once")
+	}
+	for _, mutate := range []func(){
+		func() { lesson.spec.Price++ }, func() { lesson.spec.Item++ }, func() { lesson.spec.X++ }, func() { lesson.spec.Destination++ }, func() { lesson.spec.SourceVersion[0]++ },
+		func() { lesson.verified = w.now().Add(-experienceScriptLifetime) }, func() { lesson.residentFailures = 2 }, func() { w.experienceScriptsEnabled = false },
+	} {
+		mutate()
+		fresh := w.assistHelpPlan(e, task)
+		if fresh.PriorFeatherFlight != "" || !slices.Equal(plan.Options, fresh.Options) || plan.matches(fresh) {
+			t.Fatal("invalid proof or changed authority")
+		}
+		*lesson = original
+		w.experienceScriptsEnabled = true
+	}
+	if isResident(e) {
+		task.goldRemaining--
+		fresh := w.assistHelpPlan(e, task)
+		if fresh.PriorFeatherFlight != "" || slices.Contains(fresh.Options, "fill") {
+			t.Error("proof exceeded budget")
+		}
+	}
 }

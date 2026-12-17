@@ -192,11 +192,27 @@ func (w *World) playerCaveCampaignStep(e *entity, plan activities.Plan) activiti
 			Target: activities.Route{Floor: 3400, At: activities.Point{60, 40}, To: 200, Action: "walk"}}
 	}
 	if (plan.ID == "ruri-cave" || plan.ID == "hekisei-cave") && w.playerAtCaveDeparture(e) && e.floor != 3400 {
+		target := activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}
 		if _, item := w.playerHeldFeather(e, 3400); item == nil {
-			return activities.Step{Blocked: "请先准备前往奇喀喀村的精灵羽毛", Lack: &activities.ContractItem{Name: "feather:3400"}}
+			return activities.Step{Target: target, Blocked: "请先准备前往奇喀喀村的精灵羽毛", Lack: &activities.ContractItem{Name: "feather:3400"}}
 		}
 		return w.protectPlayerQuestFeather(e, activities.Step{Task: "使用背包里的羽毛前往奇喀喀村",
-			Target: activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}})
+			Target: target})
 	}
 	return activities.Step{Blocked: w.playerAssistUnavailable(e, plan)}
+}
+
+// Both the catalog and a paused task use this reminder. Buying a ticket
+// and spending it restores the original free space, not an extra slot.
+func (w *World) ruriTravelSpaceAdvice(e *entity, id string) string {
+	if id == caveCampaignID {
+		if p, ok := w.nextCaveCampaignPlan(e); !ok || p.ID != "ruri-cave" {
+			return ""
+		}
+	}
+	k := w.questKnowledgeFor(e, id)
+	if k == nil || k.Phase != "accept" || k.Caves == nil || k.Caves.Action != caveDepartureFeather || k.Caves.DepartureFreesSlot || k.FreeBag >= k.NeedFree {
+		return ""
+	}
+	return fmt.Sprintf("琉璃脚本为领取项链和日记需预留 %d 格背包空位，当前 %d 格。请在到村接任务前整理背包。", k.NeedFree, k.FreeBag)
 }

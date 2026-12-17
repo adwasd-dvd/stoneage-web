@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"sa/server/internal/proto"
 )
 
 func TestClientPlaysJointComboTogether(t *testing.T) {
@@ -34,6 +36,11 @@ func forEachClientEntry(t *testing.T, check func(t *testing.T, node, dir string)
 	if shipped := os.Getenv("STONEAGE_TEST_CLIENT"); shipped != "" {
 		t.Run("shipped", func(t *testing.T) { check(t, node, shipped) })
 	}
+	withGeneratedClient(t, node, check)
+}
+
+func withGeneratedClient(t *testing.T, node string, check func(t *testing.T, node, dir string)) {
+	t.Helper()
 	if err := exec.Command(node, "-e", `if (!require("node:module").stripTypeScriptTypes) process.exit(1)`).Run(); err != nil {
 		t.Skip("Node does not support the client build")
 	}
@@ -134,4 +141,16 @@ func TestClientJointScriptMatchesSource(t *testing.T) {
 	if a, b := section(strip("battle.ts")), section(string(patched)); a != b {
 		t.Fatalf("patched jointSteps differs from client/src/battle.ts:\nsource:  %s\npatched: %s", a, b)
 	}
+}
+
+func TestClientNeedleRecoil(t *testing.T) {
+	msg, err := proto.Encode(&proto.BattleTurn{Turn: 1, Events: []proto.BattleEvent{{
+		Kind: "attack", Actor: 0, Target: 10, Guardian: -1, Result: "normal", Damage: 12, PetDamage: 16, HP: 88, RideHp: 34, ActorHp: 90,
+		Recoil: &proto.NeedleRecoil{Damage: 10, PetDamage: 4, Fall: true},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NEEDLE_TURN", string(msg))
+	runServedBattleScript(t, "client_compat/battle_needle.mjs")
 }

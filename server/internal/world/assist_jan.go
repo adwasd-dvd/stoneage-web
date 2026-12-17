@@ -29,10 +29,11 @@ const (
 )
 
 type janRun struct {
-	phase        janPhase
-	challenged   bool
-	wifeSpoken   bool
-	friendSpoken bool
+	departureFloor int
+	phase          janPhase
+	challenged     bool
+	wifeSpoken     bool
+	friendSpoken   bool
 }
 
 const (
@@ -173,7 +174,82 @@ func (w *World) janProgress(e *entity) (janPhase, string) {
 	return p, ""
 }
 
+func (w *World) janDepartureFloor(e *entity) int {
+	if !e.eventDone(8) || e.eventNow(20) || e.eventDone(20) || e.eventDone(21) {
+		return 0
+	}
+	switch e.floor {
+	case 20401:
+		return e.floor
+	case 201:
+		// The blue bracelet disappears on logout. The introduction survives,
+		// but never take a resident away with a certificate still to cash.
+		for proof := 2589; proof <= 2592; proof++ {
+			if w.hasItem(e, proof) {
+				return 0
+			}
+		}
+		if w.countItem(e, 2593) > 0 {
+			return e.floor
+		}
+	}
+	return 0
+}
+
+func (w *World) janFeatherValid(id int) bool {
+	want := "0 3400 63 48"
+	if id == 13046 {
+		want = "1 3400 63 48"
+	}
+	d := w.game.Items[id]
+	return d != nil && d.UseFunc == "ITEM_useWarp" && strings.Join(strings.Fields(d.Argument), " ") == want
+}
+
+// South Island 38 flies after the reply and 35 after ranch work, then buys a return feather.
+// Quote the existing village route on the bag as it will be after landing.
 func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
+	if w.janDepartureFloor(e) == 0 {
+		return w.janLocalEntry(e)
+	}
+	slot := janFeather(e)
+	if slot < 0 {
+		a, _ := w.janLocalEntry(e)
+		a.Reason = "请先备好一张飞往奇喀喀村的羽毛"
+		return a, 0
+	}
+	landed := *e
+	landed.floor = 3400
+	bag := *e.inv
+	it := *bag[slot]
+	it.Pile = it.count() - 1
+	bag[slot] = &it
+	if it.Pile == 0 {
+		bag[slot] = nil
+	}
+	landed.inv = &bag
+	a, p := w.janLocalEntry(&landed)
+	if a.Reason != "" {
+		return a, 0
+	}
+	if p != janFlower || !w.janFeatherValid(it.ID) || !w.janFeatherValid(janTicket(&landed)) {
+		a.Reason = "请核对强恩任务进度和奇喀喀羽毛"
+		return a, 0
+	}
+	source := "哥亚山一层"
+	if e.floor == 201 {
+		source = "卡鲁它那牧场"
+	}
+	a.Purpose = "单人从" + source + "飞往奇喀喀村，另需一张返程羽毛。备好战宠挑战山贼三人组。"
+	a.MaterialIDs = append([]int{it.ID}, a.MaterialIDs...)
+	outbound := "奇喀喀村单人羽毛"
+	if it.ID == 13046 {
+		outbound = "奇喀喀村集体羽毛"
+	}
+	a.Materials = append([]string{"去程使用" + outbound + " 1 根"}, a.Materials...)
+	return a, p
+}
+
+func (w *World) janLocalEntry(e *entity) (proto.AssistScript, janPhase) {
 	p, why := w.janProgress(e)
 	a := proto.AssistScript{ID: janID, Title: "强恩一族", Folder: "版本任务 › 1.82", Category: "任务", Native: true, Reason: why,
 		Purpose: "单人从奇喀喀村出发，三道口令后挑战山贼三人组。备好战宠，预留三格。", Steps: []string{"向吉德的朋友取花，找吉德和儿子", "走过三道口令，挑战山贼三人组", "向强恩夫妻问话，送发饰，转告决定，领取随机奖励", "取信，使用奇喀喀羽毛回村交信，领取卡娜的木笛"}}
@@ -192,9 +268,9 @@ func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
 	}
 	if p < janFinish {
 		if janTicket(e) == 13046 {
-			add(13046, "使用奇喀喀村集体羽毛 1 根")
+			add(13046, "返程使用奇喀喀村集体羽毛 1 根")
 		} else {
-			add(13066, "使用奇喀喀村单人羽毛 1 根")
+			add(13066, "返程使用奇喀喀村单人羽毛 1 根")
 		}
 		if janFeather(e) < 0 {
 			a.Ticket = "奇喀喀村单人羽毛"
@@ -206,11 +282,14 @@ func (w *World) janEntry(e *entity) (proto.AssistScript, janPhase) {
 }
 
 func (w *World) residentJan(e *entity) (proto.AssistScript, float64) {
-	if e.floor != 3400 && e.floor != 3406 && !e.eventNow(20) && !e.eventNow(21) && !e.eventDone(20) || !w.residentIslandQuestReady(e) {
+	if w.janDepartureFloor(e) == 0 && e.floor != 3400 && e.floor != 3406 && !e.eventNow(20) && !e.eventNow(21) && !e.eventDone(20) || !w.residentIslandQuestReady(e) {
 		return proto.AssistScript{}, 0
 	}
 	a, p := w.janEntry(e)
 	r := e.aiActor.resident
+	if e.floor == 201 && (r.lastScript != ranchID || !w.now().Before(r.followUpUntil)) {
+		return a, 0
+	}
 	if a.Reason != "" || w.residentDiscretionaryGold(e) < a.GoldBudget || r.lastScript == janID && w.now().Before(r.lastScriptUntil) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: janID}) {
 		return a, 0
 	}
@@ -258,9 +337,31 @@ func (w *World) janPrizes(e *entity) int {
 	return total
 }
 
+var janSteps = [...]string{"", "向吉德的朋友取花", "交花给吉德", "向儿子取发饰", "上山过三关，挑战山贼后找强恩", "询问妻子，找沙拉送发饰", "向强恩转告决定", "再找妻子、沙拉，领取回信", "使用羽毛回村", "向吉德交信"}
+
+func (w *World) janDepartureMatches(e *entity, t *playerAssistTask, a proto.AssistScript, p janPhase) bool {
+	return t.jan.departureFloor != 0 && w.janDepartureFloor(e) == t.jan.departureFloor && p == janFlower && a.Reason == "" && slices.Equal(a.MaterialIDs, t.start.ConfirmItems) && a.GoldBudget == t.goldRemaining && (!isResident(e) || w.residentDiscretionaryGold(e) >= a.GoldBudget)
+}
+
 func (w *World) stepJan(e *entity, t *playerAssistTask) {
 	stop := func(s string) { w.finishPlayerAssistTask(e, "stopped", s) }
 	j := t.jan
+	if j.departureFloor != 0 {
+		a, p := w.janEntry(e)
+		if !w.janDepartureMatches(e, t, a, p) {
+			stop("去程羽毛或返程费用已变化，请重新确认")
+			return
+		}
+		w.itemUse(e, janFeather(e), 0)
+		if e.floor != 3400 || e.x != 63 || e.y != 48 {
+			stop("未能抵达奇喀喀村")
+			return
+		}
+		// Only the remaining materials may be spent or offered on reconnect.
+		t.start.ConfirmItems = t.start.ConfirmItems[1:]
+		j.departureFloor = 0
+		return
+	}
 	p, why := w.janProgress(e)
 	if why != "" {
 		stop(why)
@@ -277,19 +378,14 @@ func (w *World) stepJan(e *entity, t *playerAssistTask) {
 		}
 		j.challenged = false
 	}
-	t.sendStatus(e, "running", [...]string{"", "向吉德的朋友取花", "交花给吉德", "向儿子取发饰", "上山过三关，挑战山贼后找强恩", "询问妻子，找沙拉送发饰", "向强恩转告决定", "再找妻子、沙拉，领取回信", "使用羽毛回村", "向吉德交信"}[p], false)
+	t.sendStatus(e, "running", janSteps[p], false)
 	if p < janFinish {
 		id := janTicket(e)
 		if countIntValue(t.start.ConfirmItems, id) != 1 {
 			stop("返程羽毛已改变，请重新确认")
 			return
 		}
-		want := "0 3400 63 48"
-		if id == 13046 {
-			want = "1 3400 63 48"
-		}
-		d := w.game.Items[id]
-		if d == nil || d.UseFunc != "ITEM_useWarp" || strings.Join(strings.Fields(d.Argument), " ") != want {
+		if !w.janFeatherValid(id) {
 			stop("返程羽毛已变化")
 			return
 		}

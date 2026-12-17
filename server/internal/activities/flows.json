@@ -2172,6 +2172,136 @@
     ]
   },
   {
+    "ID": "shell-flower",
+    "Title": "弥生的委托 · 贝壳换花",
+    "Source": "sainasu/event/event02_1、event02_2；北岛 S07",
+    "Level": 1,
+    "Event": 2,
+    "RequirementPhases": true,
+    "Solo": true,
+    "RunMinutes": 30,
+    "Reward": {
+      "Item": 2415,
+      "SpendItems": [
+        2414
+      ],
+      "Minutes": 5
+    },
+    "Stage": [
+      {
+        "Phase": "submit",
+        "Title": "将一枚不可思议的贝壳交给日美子，领取仙尼亚的花",
+        "DialogueType": "exchange",
+        "DialogueEvent": 2,
+        "Require": {
+          "Active": 2,
+          "Item": 2414,
+          "MissingItem": 2415
+        },
+        "Target": {
+          "Floor": 1000,
+          "At": [
+            57,
+            124
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_2"
+        }
+      },
+      {
+        "Phase": "accept",
+        "Title": "向渔村的弥生领取不可思议的贝壳",
+        "DialogueType": "request",
+        "DialogueEvent": 2,
+        "Require": {
+          "SavePointsAny": [
+            1,
+            2
+          ],
+          "MissingItem": 2414
+        },
+        "Target": {
+          "Floor": 2000,
+          "At": [
+            55,
+            92
+          ],
+          "Action": "exchange",
+          "NPC": "sainasu/event/event02_1"
+        },
+        "FreeBag": 1
+      }
+    ],
+    "Travel": [
+      {
+        "Floor": 1006,
+        "At": [
+          10,
+          20
+        ],
+        "To": 1000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 2006,
+        "At": [
+          20,
+          21
+        ],
+        "To": 2000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 3006,
+        "At": [
+          21,
+          16
+        ],
+        "To": 3000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 4006,
+        "At": [
+          14,
+          20
+        ],
+        "To": 4000,
+        "Action": "walk"
+      },
+      {
+        "Floor": 1000,
+        "To": 2000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 2000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 3000,
+        "To": 2000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 1000,
+        "Action": "feather"
+      },
+      {
+        "Floor": 4000,
+        "To": 2000,
+        "Action": "feather"
+      }
+    ]
+  },
+  {
     "ID": "hero-water-stone",
     "Reward": {
       "Item": 18557,
@@ -4288,6 +4418,7 @@
   {
     "ID": "goaya",
     "Reward": {
+      "SpendItems": [2414],
       "Pets": [
         "特洛昆",
         "呼拔拔"
@@ -4315,6 +4446,7 @@
           "NPC": "EventNo:6"
         },
         "Travel": [
+          {"Floor": 3110, "To": 4000, "Action": "feather", "Solo": true},
           {
             "Floor": 4000,
             "At": [
@@ -4651,6 +4783,9 @@
         "Phase": "accept",
         "DialogueEvent": 28,
         "Title": "跟第一层的吉诺接谜题",
+        "Travel": [
+          {"Floor": 31610, "Action": "feather", "To": 5106, "Solo": true}
+        ],
         "FreeBag": 5,
         "Require": {
           "NotActive": 28,
@@ -4896,6 +5031,31 @@
             347,
             187
           ]
+        ]
+      },
+      {
+        "Floor": 5106,
+        "At": [17, 49],
+        "To": 5100,
+        "Action": "walk"
+      },
+      {
+        "Floor": 5100,
+        "At": [50, 38],
+        "To": 300,
+        "Action": "walk",
+        "Checkpoints": [[26, 33], [46, 37]]
+      },
+      {
+        "Floor": 300,
+        "At": [343, 191],
+        "To": 31701,
+        "Action": "walk",
+        "StartRadius": 18,
+        "Checkpoints": [
+          [516, 149], [522, 128], [515, 117], [494, 121],
+          [473, 125], [455, 136], [447, 156], [438, 179],
+          [419, 193], [407, 194], [381, 187], [356, 178], [347, 187]
         ]
       },
       {
@@ -11024,6 +11184,11 @@
     ],
     "Travel": [
       {
+        "Floor": 3406,
+        "To": 3300,
+        "Action": "feather"
+      },
+      {
         "Floor": 3300,
         "At": [
           43,
@@ -11820,8 +11985,15 @@
     "Stage": [
       {
         "Phase": "accept", "Title": "向吉萨拉奇说果实鸡尾酒领取竖琴", "DialogueEvent": -1, "DialogueType": "exchange",
-        "Require": {"Floor": 3200, "MissingItem": 2447, "ItemCountItem": 2446, "ItemCountBelow": 10},
-        "Target": {"Action": "exchange", "Floor": 3200, "At": [85, 53], "NPC": "sainasu/event/nevent02_4", "Keyword": "果实鸡尾酒"}
+        "Require": {"MissingItem": 2447, "ItemCountItem": 2446, "ItemCountBelow": 10},
+        "Target": {"Action": "exchange", "Floor": 3200, "At": [85, 53], "NPC": "sainasu/event/nevent02_4", "Keyword": "果实鸡尾酒"},
+        "Travel": [
+          {"Floor": 3000, "To": 3300, "Action": "feather"},
+          {"Floor": 3305, "At": [11, 15], "To": 3300, "Action": "walk"},
+          {"Floor": 3300, "At": [73, 45], "To": 200, "Action": "walk"},
+          {"Floor": 200, "At": [510, 496], "To": 3200, "Action": "walk", "StartRadius": 28,
+           "Checkpoints": [[551,743],[552,729],[555,710],[555,696],[559,685],[559,677],[550,673],[536,673],[527,663],[523,639],[521,612],[521,587],[510,565],[494,548],[487,526],[493,506],[507,497]]}
+        ]
       },
       {
         "Phase": "collect", "Title": "携带竖琴前往加鲁卡收集十根逃走呼拔拔的骨",
@@ -11838,6 +12010,19 @@
           {"Floor": 3200, "To": 3300, "Action": "feather"},
           {"Floor": 3300, "At": [59, 45], "To": 3305, "Action": "walk"}
         ]
+      }
+    ]
+  },
+  {
+    "ID": "fooba-father", "Title": "逃走的呼拔拔 · 送药给小孩的父亲",
+    "Source": "1.82 合集 38、sainasu/event/nevent02_3",
+    "CompletionItem": 1264, "Level": 1, "Solo": true, "RequirementPhases": true,
+    "Reward": {"SpendItems": [2449], "Item": 1264, "Minutes": 2},
+    "Stage": [
+      {
+        "Phase": "submit", "Title": "交一份麻痹解药，换阿萨Lv3鸣子", "DialogueEvent": -1,
+        "Require": {"Floor": 3305, "Item": 2449},
+        "Target": {"Action": "exchange", "Floor": 3305, "At": [15, 14], "NPC": "sainasu/event/nevent02_3"}
       }
     ]
   }

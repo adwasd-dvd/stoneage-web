@@ -58,7 +58,12 @@ func (w *World) marlonReady(e *entity) bool {
 			return false
 		}
 	}
-	if e.floor != 3400 && e.floor != 3412 && e.floor != 200 {
+	if e.floor == 3406 {
+		// Only a newly completed letter delivery invites a village errand.
+		if !e.eventDone(21) || !e.eventDone(22) || !w.hasItem(e, 2489) || r.lastScript != janID || (r.marlon == nil && !w.now().Before(r.followUpUntil)) {
+			return false
+		}
+	} else if e.floor != 3400 && e.floor != 3412 && e.floor != 200 {
 		return false
 	}
 	if r.marlon == nil && (e.floor == 200 || w.now().Before(r.nextMarlon) ||
@@ -151,6 +156,8 @@ func (w *World) stepMarlon(e *entity) bool {
 	hunting := trip.caught == nil && w.hasItem(e, 2456)
 	var door aiWaypoint
 	switch e.floor {
+	case 3406:
+		door = aiWaypoint{x: 10, y: 15, exitFloor: 3400}
 	case 3400:
 		door = marlonFirstDoor(hunting)
 	case 200:

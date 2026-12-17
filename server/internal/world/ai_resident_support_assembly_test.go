@@ -138,12 +138,8 @@ func TestResidentSupportAssemblyUsesTwoHelpersAndNativeRoute(t *testing.T) {
 }
 
 func testResidentSupportAssemblyNativeRoute(t *testing.T, outdoors bool) {
-	loadWorld := setup
 	checkTransport := os.Getenv("STONEAGE_TEST_DATA") != "" && os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA") != ""
-	if checkTransport {
-		loadWorld = trainingCampaignTestWorld
-	}
-	w, _, game := loadWorld(t)
+	w, _, game := setupWithGame(t, namidaRouteGame(t, checkTransport))
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 3); err != nil {
 			t.Error(err)

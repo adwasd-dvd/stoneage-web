@@ -1,9 +1,12 @@
 package world
 
 import (
+	"os"
+	"slices"
 	"testing"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -73,5 +76,54 @@ func TestMetaSimExperienceMatchesBattleSettlement(t *testing.T) {
 	xp := m.Experience(win)
 	if win != 0 || xp.Char != end.Exp || xp.Pet != livePet || xp.RawChar != battle.KillExp(enemyExp, level, enemyLevel) {
 		t.Fatalf("harness settled %+v (win %d), live settled character %d pet %d", xp, win, end.Exp, livePet)
+	}
+}
+
+// The #577 second sweep used these enemy IDs for the 39 whitelist templates
+// and the wild benchmark whose default skills also changed in #583.
+// Raising a pet from level one must preserve its full, ordered skill bar.
+func TestMetaSimRegradePetDefaults(t *testing.T) {
+	for _, dir := range []string{"../../../gamedata/battle", "../../../gamedata/map"} {
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			t.Skipf("missing repository data: %s", dir)
+		}
+	}
+	bd, err := data.LoadBattle("../../../gamedata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sim := NewMetaSim(&data.Game{Battle: bd}, Rules{}, 577)
+	for _, tc := range []struct{ template, enemy int }{
+		{38, 2248}, // Wild reference for the grade thresholds and mount comparisons.
+		{4, 12}, {15, 1422}, {123, 2407}, {124, 2408}, {918, 1845},
+		{985, 1979}, {986, 1980}, {1047, 2057}, {1048, 2058},
+		{1180, 2561}, {1181, 2562}, {1189, 2574},
+		{1190, 2575}, {1191, 2576}, {1192, 2577}, {1193, 2578}, {1194, 2579},
+		{1195, 2580}, {1196, 2581}, {1197, 2582}, {1198, 2583}, {1199, 2584},
+		{1200, 2585}, {1201, 2586}, {1202, 2587}, {1203, 2588}, {1204, 2589},
+		{1205, 2590}, {1206, 2591}, {1207, 2592}, {1208, 2593}, {1209, 2594},
+		{1221, 2606}, {1222, 2607}, {1227, 2612}, {1228, 2613},
+		{1229, 2614}, {1230, 2615}, {3002, 3002},
+	} {
+		want := bd.Temps[tc.template]
+		if want == nil {
+			t.Fatalf("missing template %d", tc.template)
+		}
+		if tc.template == 38 && !slices.Contains(want.Skills[:], 828) {
+			t.Errorf("wild reference missing poison: %v", want.Skills)
+		}
+		if !slices.Contains(want.Skills[:], 1) || !slices.Contains(want.Skills[:], 2) {
+			t.Errorf("template %d missing attack or guard: %v", tc.template, want.Skills)
+		}
+		for _, level := range []int{30, 60, 90, 120} {
+			p, err := sim.Pet(tc.enemy, 1, level)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.TempNo != tc.template || p.Level != level || p.Slot != want.Slot || p.Skills != want.Skills {
+				t.Errorf("enemy %d: got template %d level %d slots %d skills %v, want %d level %d slots %d skills %v",
+					tc.enemy, p.TempNo, p.Level, p.Slot, p.Skills, tc.template, level, want.Slot, want.Skills)
+			}
+		}
 	}
 }

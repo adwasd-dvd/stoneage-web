@@ -26,8 +26,33 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
+	if id := t.sceneryGuide(); id != "" {
+		return w.sceneryKnowledge(e, id)
+	}
+	if id := t.shinzoGuide(); id != "" {
+		return w.questKnowledgeFor(e, id)
+	}
+	if t.start.ID == cedarID && e.inv != nil {
+		return w.cedarKnowledge(e, t)
+	}
+	if t.jan != nil {
+		return w.janKnowledge(e, t)
+	}
+	if t.ranch != nil {
+		return w.ranchKnowledge(e, t)
+	}
+	if t.rebirth != nil {
+		return w.questKnowledgeFor(e, darkChainID)
+	}
 	if t.caveCampaign {
 		return w.questKnowledgeFor(e, caveCampaignID)
+	}
+	if t.heroCampaign && heroGuidePlan(t.plan.ID) {
+		plan, ok := w.nextHeroCampaignPlan(e)
+		if !ok || plan.ID != t.plan.ID {
+			return nil
+		}
+		return w.activityPlanKnowledge(e, plan)
 	}
 	return w.questKnowledgeFor(e, t.plan.ID)
 }
@@ -80,11 +105,10 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			step, _ = w.playerActivityStep(e, p)
 		}
 		// The campaign fallback can describe only the missing ticket, with
-		// neither a task title nor a route until the ticket is actually held.
+		// the route retained for retries but no executable task title.
 		if step.Task == "" && step.Lack != nil && step.Lack.Name == "feather:3400" {
 			step.Task = "准备前往奇喀喀村的精灵羽毛"
 			step.Phase = "travel"
-			step.Target = activities.Route{Floor: e.floor, To: 3400, Action: caveDepartureFeather}
 		}
 		if step.Task == "" {
 			k.Next = "核对当前地图和任务入口"
@@ -138,7 +162,7 @@ func (w *World) caveKnowledgeFor(e *entity, p activities.Plan) *questKnowledge {
 			c.Feathers = append(c.Feathers, caveFeatherFact{floor, w.assistFloorName(floor), w.contractItemCount(e, want), need})
 		}
 		c.StackedDeparture = w.hekiseiStackShortfall(e, p, step)
-		if flying && p.ID == "hekisei-cave" && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
+		if flying && (p.ID == "hekisei-cave" || p.ID == "ruri-cave") && step.Phase == "accept" && step.Target.To == p.StartFeather && k.FreeBag == 1 && step.Blocked == "" {
 			_, ticket := w.playerHeldFeather(e, step.Target.To)
 			c.DepartureFreesSlot = ticket != nil && ticket.count() == 1
 		}
@@ -161,7 +185,7 @@ func (k questKnowledge) caveSummary() string {
 	if c.StackedDeparture {
 		parts = append(parts, hekiseiStackAdvice)
 	} else if c.DepartureFreesSlot {
-		parts = append(parts, "飞行会腾出一格，到村接任务时需保留两格空位")
+		parts = append(parts, "飞行会腾出一格，到村后请为脚本预留两格空位")
 	} else if k.FreeBag < k.NeedFree {
 		parts = append(parts, fmt.Sprintf("该步骤需 %d 格背包空位，当前 %d 格", k.NeedFree, k.FreeBag))
 	}

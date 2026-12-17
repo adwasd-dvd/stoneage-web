@@ -215,11 +215,13 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		normalizeChinuiArrival(p)
 		normalizeLegacyFlight(p)
 	}
-	programs = withBlueScenery(programs)
+	programs = withKakScenery(programs)
+	programs = w.withMMFlight(withBlueScenery(programs))
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
 	programs = w.withWellRoute(programs)
+	programs = w.withAbuVisits(programs)
 	programs = w.withAirlineFish(programs)
 	programs = w.withDragonCaveWalks(programs)
 	programs = w.withRexWalks(programs)
@@ -244,7 +246,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		return imported, nil
 	}
 	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
-		&residentCaptureScript, &residentFoobaScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript,
+		&residentCaptureScript, &residentFoobaScript, &residentFoobaFatherScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript, &residentShellFlowerScript,
 		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentHeroFireStoneScript, &residentHeroFourStonesScript,
 		&residentDarkCaveEntryScript,
 		&residentDarkCaveMazeScript, &residentDarkCaveUpperScript)
@@ -364,7 +366,14 @@ func (w *World) stepResidentScript(e *entity) bool {
 		return false
 	}
 	if run.help != nil && run.help.choice != "walking" {
-		return w.stepInterpreterHelp(e, run)
+		if !w.stepInterpreterHelp(e, run) {
+			return false
+		}
+		if run.help.choice != "walking" {
+			return true
+		}
+		// A retry may cross the map on its very first move. Dispatch it
+		// below, under the same map/NPC bookkeeping as every other step.
 	}
 	if run.arrival != nil {
 		return w.stepArrival(e, run)
@@ -607,6 +616,9 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 	if program == nil {
 		return "找不到已导入的脚本。"
 	}
+	if hint := w.mmFlightBlock(e, program.ID); hint != "" {
+		return hint
+	}
 	if !w.sotDWalkStart(e, program.ID) {
 		return sotDStoneHint
 	}
@@ -672,7 +684,7 @@ func (w *World) assignResidentScript(e *entity, name string) string {
 				if missing := w.contractShortfalls(e, departureRequirements(e, program)); len(missing) > 0 {
 					return "居民需要先准备：" + describeShortfalls(missing) + "。"
 				}
-				if isDreamGuide(program.ID) || program.ID == wellRouteID || program.ID == sotEleventhWalk || program.ID == sotDMine {
+				if isDreamGuide(program.ID) || abuVisitWalk(program.ID) || program.ID == wellRouteID || program.ID == wellReturnID || program.ID == sotEleventhWalk || program.ID == sotDMine {
 					if !w.startResidentSharedAssist(e, program.ID, program.Title) {
 						return program.Title + "未启动，请确认居民在所选路线的起点。"
 					}
@@ -791,6 +803,12 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	w.failResidentSupplyRun(e, run)
 	w.noteResidentWorkScriptEnd(e, run, reason, complete, useful)
 	run.practice.restore(w, e)
+	if a := r.activityReview; a != nil && a.run == run {
+		// Pending diagnostics may still arrive. Drop the script and make
+		// this ticket permanently ineligible, including after a resume.
+		a.run = nil
+		a.deadline = time.Time{}
+	}
 	r.script = nil
 	w.restoreWalkGear(e, run)
 	e.aiActor.goal = ""
@@ -816,7 +834,7 @@ func (w *World) resumeTravelObjective(e *entity, objective string, flight bool) 
 		if plan.ID != objective {
 			continue
 		}
-		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (flight || !e.eventDone(plan.Event) && w.walkQuestReady(e, plan, step)) {
+		if step, ok := w.residentActivityStep(e, plan); ok && step.Blocked == "" && (flight || !w.residentQuestFinished(e, plan) && w.walkQuestReady(e, plan, step)) {
 			state := w.residentDecisionState(e)
 			value := w.residentQuestOpportunity(e, plan, step, state)
 			ranking := &[13]residentBid{{Goal: "quest", Quest: plan.ID, Reason: value.reason, Rate: value.value}}
@@ -863,16 +881,46 @@ func (w *World) retryResidentScript(e *entity, reason, branch string) {
 	w.blockResidentScript(e, run, reason)
 }
 
+// Only the public failure category, location and stage facts survive script
+// exit for model review. Never send command operands or NPC dialogue.
+type residentScriptReview struct {
+	Event     string          `json:"event"`
+	Guide     *questKnowledge `json:"questKnowledge,omitempty"`
+	life      int64
+	trans     int
+	protected bool
+}
+
+func (w *World) scriptReviewSnapshot(e *entity, run *residentScriptRun, reason string) *residentScriptReview {
+	action := "脚本指令"
+	if run.pc >= 0 && run.pc < len(run.script.Code) {
+		switch op := scriptArg(run.script.Code[run.pc], 0); op {
+		case "activity", "walkpos", "chmap", "waitmap", "button", "talk", "w", "npc_keyword", "waitdlg", "useitem", "call":
+			action = op
+		}
+	}
+	category := residentBlockReasonFor(reason)
+	if category == "" {
+		category = "未分类"
+	}
+	a := &residentScriptReview{
+		Event: fmt.Sprintf("任务排查｜第 %d 行 [%s]｜地图 %d (%d,%d)｜连续五次：%s", run.script.Line(run.pc), action, e.floor, e.x, e.y, category),
+		life:  e.char.ID, trans: e.char.Trans,
+	}
+	if id := run.questGuideID(); id != "" {
+		a.Guide = w.questKnowledgeFor(e, id)
+		if plan, ok := playerAssistPlan(playerQuestPrefix + strings.TrimPrefix(id, playerQuestPrefix)); ok && plan.ID == heroWaterStonePlan {
+			step, ok := w.residentActivityStep(e, plan)
+			a.protected = ok && step.ProtectedHandIn
+		}
+	}
+	return a
+}
+
 func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason string) {
 	r, now := e.aiActor.resident, w.now()
-	var instruction string
-	if run.pc >= 0 && run.pc < len(run.script.Code) {
-		line := run.script.Code[run.pc]
-		instruction = strings.Join(line[:min(4, len(line))], " ")
-	}
-	label := fmt.Sprintf("任务排查｜%s [%s] 第 %d 行 [%s]｜地图 %d (%d,%d)｜连续五次：%s",
-		run.script.Title, run.script.ID, run.script.Line(run.pc), instruction, e.floor, e.x, e.y, reason)
-	w.recordAIProfile(e.aiActor, "脚本卡关", label)
+	review := w.scriptReviewSnapshot(e, run, reason)
+	w.recordAIProfile(e.aiActor, "脚本卡关", run.script.Title+" · "+review.Event)
 	w.shareResidentScriptFailure(e, run, reason)
 	previous := r.scriptExperience[run.entryID]
 	w.rememberResidentScriptOutcome(e, false)
@@ -882,7 +930,7 @@ func (w *World) blockResidentScript(e *entity, run *residentScriptRun, reason st
 			w.aiActors.scriptReviews = make(map[residentScriptFrame]time.Time)
 		}
 		w.aiActors.scriptReviews[run.retryFrame] = now.Add(20 * time.Minute)
-		r.review = label
+		r.review, r.scriptReview = review.Event, review
 	}
 	w.finishResidentScript(e, reason, false)
 	// Leave a repeatedly blocked route through the same record-point action

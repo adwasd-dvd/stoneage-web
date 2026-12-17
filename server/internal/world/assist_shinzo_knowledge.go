@@ -1,0 +1,84 @@
+package world
+
+// Do not attach this guide to the general-purpose Ford flight.
+func shinzoGuideID(id string) bool {
+	switch id {
+	case shinzoQuest, shinzoStart, shinzoFord, shinzoShop, shinzoGate, shinzoFirst, shinzoBoss, shinzoHelp, shinzoJade, shinzoReturn, shinzoExit, shinzoGrandma:
+		return true
+	}
+	return false
+}
+
+// Read the live event69_1..7 stages, never the route's intended outcome.
+// A helper can reach the far side of the fight without earning a black jade.
+func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
+	k := &questKnowledge{Quest: "精灵王后传 · 找新藏", Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	bead, jade := w.hasItem(e, 19622), w.hasItem(e, 19623)
+	switch {
+	case id == shinzoHelp:
+		k.Phase, k.Next = "helper", "帮打路线只到蛙王旁，加入持金珠者的队伍。帮打不代表自己完成委托"
+	case (id == shinzoReturn || id == shinzoJade || id == shinzoExit) && !bead && !jade && !e.eventNow(70) && !e.eventDone(69):
+		k.Phase, k.Next = "helper-return", "帮打者可经新藏处步行出洞回福村。本人做任务须另行核对委托，不能凭帮打领取黑玉"
+	case e.eventDone(70):
+		k.Phase, k.Next = "done", "已完成祖母领宠步骤，补领项链不会再发一只玛蕾菲雅。"
+	case !e.eventDone(4):
+		k.Phase, k.Next = "adult", "先完成成人礼，再到渔村找愿藏的祖父"
+	case e.eventDone(69):
+		switch {
+		case !e.eventNow(70) || jade || bead || w.hasItem(e, 19621):
+			k.Phase, k.Next = "unconfirmed", "委托与领宠进度不一致，先核对新藏对话和任务物品。"
+		case e.floor != 5000 && e.floor != fishingVillage:
+			k.Phase, k.Next = "return", "已完成新藏委托，经福村回渔村找祖母，领取前预留一个宠位和一个道具格"
+		case hasShinzoMarefia(e) || w.hasItem(e, 19624):
+			k.Phase, k.Next = "unconfirmed", "已有一代玛蕾菲雅或项链，请核对领取进度，不要重复领取。"
+		case e.pets.freeCount() == 0:
+			k.Phase, k.Next = "pet-space", "领取玛蕾菲雅前先寄存宠物，留一个宠位和一个道具格，不要丢宠"
+		default:
+			k.Phase, k.Next, k.NeedFree = "grandma", "在渔村（49,47）找愿藏的祖母领取玛蕾菲雅和项链，保留一个宠位", 1
+			if e.floor == 5000 {
+				k.Next = "从福村回渔村，再" + k.Next
+				if _, ticket := w.playerHeldFeather(e, fishingVillage); ticket != nil && ticket.count() == 1 && k.FreeBag == 0 {
+					k.NeedFree = 0
+					k.Next += "。用完这张渔村羽毛可腾出一个道具格"
+				}
+			}
+		}
+	case e.eventNow(70) && !e.eventNow(69) || bead && jade:
+		k.Phase, k.Next = "unconfirmed", "请核对委托进度与金珠、黑玉，暂勿交付。"
+	case !e.eventNow(69):
+		k.Phase, k.Next = "accept", "到渔村（50,48）找愿藏的祖父接委托，出发前备好返程渔村羽毛"
+	case e.floor < 30601 || e.floor > 30607 || e.floor == 30606:
+		if w.hasItem(e, 19621) {
+			k.Phase, k.Next = "gate", "每人单独找卡卡金宝（29,9），确认进洞会交出一枚护身符"
+		} else {
+			k.Phase, k.Next, k.NeedFree = "amulet", "从福村前往库伊家找库伊老爷爷（15,10）领护身符", 1
+		}
+		if jade || bead || e.eventNow(70) {
+			k.Next += "，重新进洞后接续委托"
+		}
+	case e.eventNow(70):
+		k.Phase, k.Next = "confirm", "已交黑玉，再和新藏（47,23）对话一次完成委托后再出洞"
+	case jade:
+		k.Phase, k.Next = "jade", "带黑玉回新藏（47,23）交付，交完再对话一次"
+	case bead && e.floor == 30607:
+		k.Phase, k.Next = "exchange", "在战后地图找里昂蛙王（7,9），用金珠换黑玉后再返回"
+	case bead:
+		k.Phase, k.Next = "battle", "持金珠者带队挑战里昂蛙王（7,9），战胜后再与蛙王对话换黑玉"
+	case e.floor == 30607:
+		k.Phase, k.Next = "unconfirmed", "战后没有金珠或黑玉，先核对是否帮打。本人做任务需回新藏处领金珠。"
+	default:
+		k.Phase, k.Next, k.NeedFree = "bead", "在洞内找新藏（47,23）领金珠", 1
+	}
+	return k
+}
+
+// A hub trip has its own command and retains the eventual quest separately.
+func (t *playerAssistTask) shinzoGuide() string {
+	if t.training != nil && t.training.hub != nil && t.training.hub.target == shinzoGrandma {
+		return shinzoGrandma
+	}
+	if shinzoGuideID(t.start.ID) {
+		return t.start.ID
+	}
+	return ""
+}

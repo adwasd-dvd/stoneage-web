@@ -531,12 +531,28 @@ const permitSource = { target: "quest:forestry-permit", label: "查看采伐许�
 const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
-  ["quest:goaya-mail", [{ target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" }]],
+  ["quest:jan-family", [
+    { target: "marlon-jan", label: "查看马伦的红虎（交信后从吉德家步行出门，无需羽毛）" },
+    { target: "quest:goaya-mail", label: "查看哥亚山送信（从哥亚山一层或卡鲁它那牧场出发需交回信，已在奇喀喀村可直接开始）" },
+    { target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
+  ["quest:dragon-return", [{ target: "quest:haro-herb", label: "查看塔姆塔姆的草药（龙洞领奖返加加后可步行前往）" }]],
+  ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
+  ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" },
+    { target: "quest:jan-family", label: "查看强恩一族（交过回信，牧场领薪后无待兑证明，带介绍信和奇喀喀羽毛出发）" }]],
+  ["quest:goaya-mail", [
+    { target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" },
+    { target: "quest:jan-family", label: "查看强恩一族（交回信后可从一层飞往奇喀喀村）" },
+    { target: "quest:ranch-blue", label: "查看牧场打工（哥亚山交回信后可持羽毛飞卡鲁它那，再步行入场）" },
+  ]],
   ["quest:goaya", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（需随身带贝壳，不消耗）" }]],
   ["quest:hero-island-campaign", [permitSource, poleSource]],
   ["quest:hero-water-stone", [permitSource, heroReturn]],
   ["quest:hero-wind-stone", [poleSource, heroReturn]],
-  ["quest:cedar-bracelet", [permitSource]],
+  ["quest:cedar-bracelet", [permitSource, { target: "quest:fooba-antidote", label: "查看逃走的呼拔拔（从加加出发需两张乌鲁力羽毛）" }]],
+  ["quest:fooba-father", [
+    { target: "quest:fooba-antidote", label: "查看呼拔拔制药（已有麻痹解药可直接送药，父亲只收一份）" },
+    { target: "quest:marlon-flight", label: "查看马伦的红虎（从乌鲁力持羽毛飞奇喀喀）" }]],
+  ["quest:fooba-antidote", [{ target: "quest:fooba-father", label: "查看送药给小孩的父亲（会用掉一份解药）" }]],
   ["quest:forestry-permit", [
     { target: "quest:hero-water-stone", label: "留证给英雄岛 · 查看涛之圣石" },
     { target: "quest:cedar-bracelet", label: "查看加加伐木换手环（会用掉许可证）" },
@@ -548,7 +564,7 @@ const preparationLinks = new Map([
   ]],
 ]);
 const preparationHints = new Map([
-  ["quest:forestry-permit", "从乌鲁力村找樵夫巴尔办起，到加加村交介绍信领证。涛之圣石要交 30 级迪欧和许可证，准备去英雄岛请留证。"],
+  ["quest:forestry-permit", "可在强恩交信后持羽毛从吉德家飞往乌鲁力村，找樵夫巴尔办起，到加加村交介绍信领证。涛之圣石要交 30 级迪欧和许可证，准备去英雄岛请留证。"],
   ["quest:hero-kamei-pole", "白天带曼模竿和超级姆依到渔村（77,109）找钓竿专家。岚之圣石要交 33 级加美和仙人钓竿。"],
 ]);
 
@@ -633,8 +649,9 @@ const replacesCheckpoint = new Set([
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
 ]);
 const versionRoles = new Map([
+  ["capture:74", "单段"], ["quest:shell-flower", "目标"],
   ...sotLines.flatMap(group => group.parts.map(id => [id, "单段"])),
-  ["katan-well-merchant", "目标"],
+  ["katan-well-merchant", "目标"], ["katan-well-return", "带路"],
   ...compassParts.map(id => [id, "单段"]),
   ["quest:eden-white-radish", "单段"],
   ["quest:eden-radish-trade", "单段"],
@@ -735,6 +752,8 @@ function classicWalkLabel(id) {
 }
 const taskGroups = [
   ...sotLines,
+  { title: "恐龙博士①", aliases: "哈鲁 鲁尼帖斯 卡坦 愿藏 北岛", parts: ["capture:74"],
+    hint: "渔村出发，持卡坦单人羽毛可选飞行或步行，无票步行至愿藏桥，手动挑战后继续。也可在卡坦启动。只捕获 15–16 级鲁尼帖斯。回渔村搜哈鲁带路，交付前核对宠物栏位和等级。" },
   { title: "恐龙博士②", aliases: "哈鲁 鲁尼帖斯 贝鲁卡 布克布克 乌鲁力 阿布洞窟", ordered: true,
     approach: ["s2-97af12c2955a"], parts: ["capture:191"],
     hint: "完成鲁尼帖斯委托后，从渔村带路到哈鲁，手动接第二项。留一格宠物栏，到乌鲁力村启动抓宠，捕获 1 级贝鲁卡后停止。回渔村，带它出战，在阿布洞窟一、五、六层分段练到 20、25、30 级。再从渔村带路回哈鲁。交宠前核对栏位、名字和等级，选错就取消。确认交付后获得布克布克。" },
@@ -745,8 +764,8 @@ const taskGroups = [
     approach: ["sadon-elder", "sadon-sam", "sadon-first", "sadon-marina", "sadon-third", "s2-b8d9ced18240", "sadon-fifth", "s2-b8d9ced18240-p590", "sadon-return"],
     hint: "16 级起可接，至少留 4 格。对手最高 40 级且带宠，请带战宠和回复药。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，选目标会依次挑战，单选带路则停下后手动挑战。⑦ 步行回柯奥交三宝和足迹换秘药。多余的请先寄存，已穿戴的先卸下。" },
   { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
-    rewards: ["quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"],
-    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力出发，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
+    finish: ["quest:dragon-return"], rewards: ["quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"],
+    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力村或医院出发，或在奇喀喀村、马伦家使用乌鲁力单人羽毛，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。领奖后可另选单人羽毛返回加加村。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
   { title: "超特级矿证书", main: "quest:mine-certificate",
@@ -755,7 +774,7 @@ const taskGroups = [
     approach: ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"],
     hint: "建议留 5 格，矿坑有小偷。① 萨村出发，在柜台自行购买超特级采石权利书，往南两格找入口（412,339）。② 单人入坑后上三层。③ 到落石，关闭逃跑，自行战斗和对话。④ 到第二处继续打矿。⑤ 集齐 5 块超特级矿石后去五层，确认数量再换采石鉴定书。" },
   { title: "黄金羚羊", main: "quest:golden-antelope",
-    mainHint: "完成成人礼，单人从福村或带福村羽毛从达那巫女处出发，留四格和一个宠位。优先使用单人羽毛，也可用同村集体羽毛。自动借镜、七层打真实之眼、领衣、还原镜换摩娜西普。分段带路需手动交互。",
+    mainHint: "完成成人礼，五兄弟任选一宠后可带达那和福村羽毛飞往达那。也可单人从福村或带福村羽毛从达那巫女处出发，留四格和一个宠位。优先使用单人羽毛，也可用同村集体羽毛。自动借镜、七层打真实之眼、领衣、还原镜换摩娜西普。分段带路需手动交互。",
     aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
     approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
     hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。⑥ 找哈恩的使者。⑦ 选（8,9）的使者，确认消耗真实之眼。⑧ 找精灵之木领衣服。保留原镜，补借的镜子不能换宠。" },
@@ -768,7 +787,9 @@ const taskGroups = [
     mainHint: "31 级起单人从福村出发。选邦恩达鲁发信，先帮雪鲁找美鲁。选帕鲁发信，先帮左恩巴找加洛。已经见面可另选族长。缺另一种矿石时需 3000 石币。合成后保留贝壳。",
     hint: "31 级起接委托。按当前进度选一段，送信和回信方向相反。到站后手动对话，缺另一种矿石时可花 3000 石币购买。刷新查看下一步。" },
   { title: "迷幻洞窟", aliases: "卡坦 水井 骗子商人 欺骗", ordered: true,
-    main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"],
+    main: "katan-well-merchant", approach: ["s2-a9a418f43ec5", "s2-a9a418f43ec5-p27"], routes: ["katan-well-return"],
+    routeHint: (choices, target) => choices.has("katan-well-return") ?
+      (target ? "选目标经水井到商人旁停止，买卖由你决定。" : "") + (choices.has("s2-a9a418f43ec5-p27") ? "已进井可直接选洞内段。" : "") + "在商人旁可另选「从商人旁步行返回卡坦村」，走东南出口，无需羽毛。" : "",
     mainHint: "从卡坦村出发可选经水井直达商人。已进井可直接选洞内段。到商人旁停止，买卖由你决定。",
     hint: "分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "亚姆亚姆的斧头", main: "quest:yam-axe", aliases: "卡坦 霍特尔 马提 送斧 感谢信 改良斧头", ordered: true,
@@ -785,11 +806,13 @@ const taskGroups = [
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
     hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
   { title: "逃走的呼拔拔", main: "quest:fooba-antidote", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
-    mainHint: "单人从多多村出发。备好乌鲁力羽毛，留 11 个道具空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。单选带路只到站。",
+    mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。从零开始留 11 格，已有竖琴或骨头只需留剩余空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
     hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
+  { title: "送药给小孩的父亲", main: "quest:fooba-father", aliases: "呼拔拔 麻痹解药 阿萨Lv3鸣子",
+    hint: "在乌鲁力药剂师家交一份麻痹解药换阿萨Lv3鸣子。想留药请勿启动。" },
   { title: "卡鲁它那牧场", main: "quest:ranch-blue",
-    mainHint: "蓝手环打工。30 级起单人从牧场出发，备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
+    mainHint: "蓝手环打工。30 级起单人可从卡鲁它那村步行入场，或在牧场出发。哥亚山一层交回信后可用卡鲁它那村羽毛（单人或集体）。已有证明可直接走结算流程。首次打工备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
     aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
     approach: ["s2-b4f2b0f77452", "s2-b4f2b0f77452-p94", "s2-b4f2b0f77452-p154"],
     hint: "按进度选择一段带路。领信、进洞、领手环、抓宠、换证和领工钱都要手动操作。换证前先寄存要保留的克克洛斯。" },
@@ -821,20 +844,21 @@ const taskGroups = [
     "s2-dff4ea3ecc0e", "s2-eb5a6bc1d187", "s2-11a8c1c282ae", "s2-07e5407727dd", "s2-3e6d2af1dcb6"],
     hint: "寻找失踪的孙女可做到龙王。涛之圣石可接公文任务，炎之圣石可接换钥匙与乘机。带路段到站即停。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
   { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
+    mainHint: "方位之祀十楼可确认使用一张达那羽毛，石像兑奖另选。选目标可从达那村东门步行去五兄弟洞窟，无需福尔德羽毛。留一个宠物空位，交智慧晶石前可选奖励。单选带路只走所选路段。",
     routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
   { title: "哥亚山领宠", main: "quest:goaya", approach: goayaAccess, ordered: true,
-    hint: "领宠任务需 10 级，留一个宠物空位。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
+    hint: "领宠任务需 10 级，留一个宠物空位。从塔姆塔姆村小姑娘家出发时，单人使用一张卡鲁它那羽毛。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
   { title: "哥亚山送信", main: "quest:goaya-mail", aliases: "哥亚山送花", ordered: true, approach: [...goayaAccess, ...goayaMail.keys()],
     mainHint: "单人可从卡鲁它那村出发。首次领信前，已有不可思议的贝壳留两格背包。缺贝壳时，领宠任务已完成可补一枚，留三格。已接未完成可领两枚，留四格。选目标可领信、取月光花、送给乌力美，再对话一次取回信，回一层换红玉的手环。贝壳保留。单选带路只走所选路段。",
     hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，找乌力美交花和信，再对话一次取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
   { title: "强恩一族", main: "quest:jan-family", aliases: "阿鲁姆山", ordered: true,
     approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
-    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
+    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，或在卡鲁它那牧场领薪后确认无待兑证明，携介绍信出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
-    hint: "领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
+    hint: "从吉德家起步需乌鲁力和加加羽毛各一张，分次确认。领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
   { title: "加加伐木", main: "quest:cedar-bracelet", prep: ["quest:forestry-permit"], aliases: "伐木任务 杉之手环 杉的手环 良质的木材 木材商人赛尚",
-    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证，预留 14 格。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
+    hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证。从零收集需 14 格，已有木材只需为剩余份数留空位。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
   { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
@@ -850,9 +874,9 @@ const taskGroups = [
       "assa-ef0461910e30", "s2-44976d419fdf-walk828", "s2-a30de9367608"],
     hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
-  { title: "马伦的红虎", aliases: "红虎任务智能版 奇喀喀 卡特利奴 加特力奴", ordered: true,
-    routes: ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
-    hint: "从奇喀喀（60,50）出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
+  { title: "马伦的红虎", aliases: "少女红虎 红虎任务智能版 奇喀喀 卡特利奴 加特力奴", ordered: true, prep: ["quest:marlon-flight"],
+    routes: ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
+    hint: "强恩交信后可从吉德家步行到村内起点，无需羽毛。乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
   { title: "梦德洞窟", main: "quest:meng-cave",
     mainHint: "30 级完成成人仪式，单人从渔村出发。保留五格，按需买三张羽毛（最多 11500 石币），自动挑战愿藏和悟、交还保护石并回柯尔克领奖。分段带路需手动交互。",
     aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
@@ -867,7 +891,7 @@ const taskGroups = [
     } },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
-    hint: "从塔姆塔姆村单人出发。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
+    hint: "单人从塔姆塔姆村出发，或在龙洞领奖返加加后带上奖品，从加加步行前往塔姆塔姆。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
   { title: "动物园", aliases: "伊甸地下通道 席格 拉斯基 黑色的旗", parts: ["quest:eden-white-radish", "quest:eden-radish-trade"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "sig-return-for-flag", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
@@ -899,6 +923,41 @@ const routeFolders = new Map([
   ["打素材系列脚本", ["素材", materialHint]],
   ["打喂蛋药材料", ["素材", materialHint]],
 ]);
+
+// The original north island menu branches once. Its first and last
+// choices belong to the same assignment and must not auto-chain.
+const northIslandMenu = [
+  ["s2-97af12c2955a", "① 恐龙博士", "带路"],
+  ["quest:sadon", "② 老人的请求", "目标"],
+  ["quest:yam-axe", "③ 亚姆的斧头", "目标"],
+  ["quest:meng-cave", "④ 梦德洞窟", "目标", "梦得"],
+  ["quest:marju-mail", "⑤ 信差马祖", "目标"],
+  ["capture:74", "⑥ 抓宠", "单段"],
+];
+
+function northIslandChoices(catalog) {
+  const available = new Set(catalog.filter(e => e.native && !referenceOnly(e)).map(e => e.id));
+  const choices = new Map(), captions = new Map(), aliases = new Map();
+  const missing = [];
+  for (const [id, name, role, alias = ""] of northIslandMenu) {
+    if (!available.has(id)) {
+      missing.push(name);
+      continue;
+    }
+    choices.set(id, role);
+    captions.set(id, name);
+    aliases.set(id, name + " " + alias);
+  }
+  if (!choices.size) return [];
+  const title = "北岛小任务整合";
+  const hint = [
+    "每次选一项。请先查看出发村、道具和交付条件。",
+    choices.has("s2-97af12c2955a") && "① 从渔村带路到哈鲁。手动接任务或交宠，先核对宠物栏位和等级。",
+    choices.has("capture:74") && "⑥ 抓到 15–16 级鲁尼帖斯后停止。回渔村再找哈鲁。",
+    missing.length && "当前目录缺少 " + missing.join("、") + "。",
+  ].filter(Boolean).join("");
+  return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
+}
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
@@ -947,6 +1006,7 @@ export function taskChoices(catalog, handoffs = []) {
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
     return [{ ...group, label, choices, target, suggested, hint }];
   });
+  fixed.push(...northIslandChoices(catalog));
   // A source folder contains alternatives, never an automatic chain.
   const folders = new Map();
   for (const entry of catalog) {
@@ -1060,7 +1120,8 @@ function searchTasks(entries, terms, normalize) {
     const title = normalize([group.title, group.aliases].join(" "));
     for (const [id, kind] of group.choices) {
       if (!index.has(id)) index.set(id, []);
-      index.get(id).push({ title, kind, main: group.target === id });
+      const alias = group.entryAliases?.get(id);
+      index.get(id).push({ title: alias ? title + " " + normalize(alias) : title, kind, main: group.target === id });
     }
   }
   return index;
@@ -1855,18 +1916,24 @@ export class FieldAssist {
     const supplyOrder = isSupplyOrder(chosen.id);
     if (confirmsMaterials(chosen)) {
       const dreamDelivery = /^quest:dream-deliver-[123]$/.test(chosen.id) && confirmItems.length === 1 && confirmItems[0] === 2603;
-      const prompt = chosen.id === "quest:dream-trip"
+      const prompt = chosen.id === "quest:shell-flower"
+        ? `确认向日美子交出${materialNames}，换取仙尼亚的花？进入英雄岛、在哥亚山领取和交付回信都要随身带贝壳。交出后需重新取得。`
+        : chosen.id === "quest:dream-trip"
         ? `按进度向老人领光、按时段进洞并挑战卡卡金宝。确认交出${materialNames}？仙人会收走全部同类物品，持有多件时停止。本次只送一趟。先见之光登出会消失，放弃重接可能扣 1 点魅力。`
         : chosen.id === "quest:golden-antelope"
-        ? `单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
+        ? `${[13067, 13047].includes(confirmItems[0]) && [13065, 13045].includes(confirmItems[1]) ? "先使用一张达那羽毛，保留五兄弟的宠物和饰品。" : ""}单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
         : chosen.id === "quest:meng-cave"
         ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
         ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
+        : chosen.id === "quest:fooba-father"
+        ? "确认把一份麻痹解药交给小孩的父亲，换取阿萨Lv3鸣子？"
         : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
+        : chosen.id === "quest:dragon-return"
+        ? "确认消耗 1 张加加村单人羽毛，从龙洞七楼返回加加村？保留奖励，不自动购票。"
         : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)
-        ? `${chosen.title}。单人领笛打三玉，过关后自动交出${materialNames}。三种奖励只能选一件，确认继续？`
+        ? `${chosen.title}。${confirmItems.includes(13071) ? "先消耗 1 张乌鲁力单人羽毛。" : ""}单人领笛打三玉，过关后自动交出${(chosen.materials?.length ? chosen.materials : confirmItems.map(id => "道具 " + id)).filter((_, i) => confirmItems[i] !== 13071).join("、")}。三种奖励只能选一件，确认继续？`
         : chosen.id === "quest:four-gems"
         ? `单人跨岛，沿途使用所列羽毛，挑战守桥的愿藏，遇到目标怪时战斗。学者会收走全部同编号的四玉和结晶石，换月光的手镯。确认消耗：${materialNames}？`
         : chosen.id === "quest:compass-prize"
@@ -1876,9 +1943,9 @@ export class FieldAssist {
         : chosen.id === "quest:sadon"
         ? `将挑战尚未取回传家宝的盗贼。老人会收走清单中每种物品的全部副本。确认交出${materialNames}，换取秘药？`
         : chosen.id === "quest:rex-mine"
-        ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
+        ? `${confirmItems.includes(13067) ? "先消耗一张达那村单人羽毛飞往达那村，保留贝壳与卡鲁娜矿石。" : ""}${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度使用或交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
         : garuna
-        ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
+        ? `${chosen.title}。${confirmItems.includes(13065) ? "先使用一张单人羽毛飞回福尔德村。" : ""}将按当前进度使用或交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
         : chosen.id === "quest:jan-family" && confirmItems.includes(2487)
         ? `未过七楼时会挑战山贼三人组，请先备好战宠。任务将按进度使用以下物品。${materialNames}。确认继续？`
         : dreamDelivery
@@ -1909,10 +1976,12 @@ export class FieldAssist {
       ? `${chosen.goldBudget === 3000 ? "" : "补领贝壳 1200 石币。"}${chosen.goldBudget === 1200 ? "" : "购买缺少的矿石 3000 石币。"}合计 ${chosen.goldBudget} 石币，确认支付？取消将不启动任务。`
       : seaPass
       ? `单人通过南岛海底关卡需要支付 ${chosen.goldBudget} 石币。确认出发？取消将不启动脚本。`
+      : purchase && chosen.id === "quest:jan-family" && [13066, 13046].includes(confirmItems[0])
+      ? `去程会用掉现有羽毛。确认到奇喀喀村后花 ${chosen.goldBudget} 石币购买一张单人羽毛供返程使用？`
       : purchase
       ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
       : supplyOrder
-        ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
+        ? `${chosen.id.startsWith("quest:sot-") && chosen.progress ? chosen.progress + "\n" : ""}这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
         ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "quest:hero-water-stone"
@@ -1939,7 +2008,7 @@ export class FieldAssist {
   fillPausedTask() {
     const task = this.serverTask;
     const order = task?.state === "paused" ? scriptGapView(task).fill : null;
-    if (!order || !confirm(fillPrompt(order, `继续「${task.title}」`))) return null;
+    if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
     const command = { action: "fill", fillItems: order.items, fillGold: order.gold };
     this.host.controlTask(command);
     return command;
@@ -2114,6 +2183,7 @@ export class FieldAssist {
   selectCatalogScript(id) {
     if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
     if (id !== this.catalogID) this.cancelTargetCheck();
+    this.offerHaro = false;
     this.catalogID = id;
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
@@ -2180,7 +2250,7 @@ export class FieldAssist {
       const title = group?.rewards?.includes(entry.id) ? "连做 · " + scriptLabel(entry) :
         role === "连做" ? "按进度连做" : scriptLabel(entry);
       const status = scriptAvailability(entry).label;
-      const label = [...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
+      const label = [group?.captions?.get(entry.id), ...searchedItemRoles(entry, itemIDs), role === "连做" ? "" : role, oldTransit.has(entry.id) ? "旧服路线" : "", title,
         this.firstPart && entry.reason ? "单跑：" + status : status, ...identity,
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
@@ -2264,6 +2334,13 @@ export class FieldAssist {
     } else if (this.catalogID === "") {
       element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
     } else {
+      // The return itself disappears from the catalog after landing.
+      if (this.offerHaro && this.catalog.some(row => row.id === "quest:haro-herb" && row.native && !row.reason)) {
+        const next = element("button", "查看塔姆塔姆的草药（从加加步行前往）", this.catalogDetails, { type: "button" });
+        next.onclick = () => {
+          if (this.offerHaro && this.catalogID === null) this.selectCatalogScript("quest:haro-herb");
+        };
+      }
       const step = this.catalog.find(row => row.id === this.sotReturnID);
       if (step) {
         element("div", "返程票报价已撤下，请核对背包和本站进度。", this.catalogDetails);
@@ -2357,7 +2434,15 @@ export class FieldAssist {
         if (!prompt || !confirm(prompt)) return;
         command.confirmRebirth = prompt;
       }
-      if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
+      if (ticket && this.serverTask.id === "capture:74") {
+        if (!routeHash) return;
+        if (confirm(`使用「${ticket}」飞到卡坦村？取消后可以选择步行。`)) {
+          command.confirmTicket = true;
+        } else if (confirm("保留羽毛，从渔村步行到愿藏桥？需要手动挑战守卫。取消则保持暂停。")) {
+          command.action = "doctor-walk";
+        } else return;
+        command.routeHash = routeHash;
+      } else if (ticket && confirm(`继续时允许使用「${ticket}」？取消后仍可按当前任务进度继续。`)) {
         command.confirmTicket = true;
         if (routeHash) command.routeHash = routeHash;
       }
@@ -2372,6 +2457,7 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
@@ -3331,11 +3417,12 @@ export class FieldAssist {
   battleStarted(message = {}, quick) {
     this.clearTarget();
     this.cancelPoint();
-    // The blue ranch group spawns adults. Only follow a server-approved
-    // target, keeping other automatic hunts at their original level.
-    const ranch = this.serverTask?.id === "quest:ranch-blue";
-    const level = ranch ? (message.fighters ?? []).find(f => !f.captureDenied &&
-      f.name === message.assistCapture && f.level >= 25 && f.level <= 27)?.level ?? -1 : 1;
+    // Only these two tasks hunt adults. Follow the server-approved
+    // slots even when an underlevel pet of the same species appears.
+    const id = this.serverTask?.id;
+    const levels = id === "quest:ranch-blue" ? [25, 27] : id === "capture:74" ? [15, 16] : null;
+    const level = levels ? (message.fighters ?? []).find(f => !f.captureDenied &&
+      f.name === message.assistCapture && f.level >= levels[0] && f.level <= levels[1])?.level ?? -1 : 1;
     this.taskCapture = message.assistCapture && this.serverTask?.state === "running" ? {
       taskID: this.serverTask.id, name: message.assistCapture, level, hp: 10, attempts: 0, caught: false,
       targets: new Set((message.fighters ?? []).filter((fighter) => fighter.level === level &&
