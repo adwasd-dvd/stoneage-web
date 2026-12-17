@@ -397,7 +397,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}
-	if a, v := w.residentMeng(e); v > bestQuest.value {
+	if plan := w.planMengDeparture(e); plan.value > 0 {
+		if plan.value > bestQuest.value {
+			bestQuestID = mengDeparture
+			bestQuest = residentChoice{"quest", "采石鉴定后从寄放店备票，去渔村接梦德委托", plan.value}
+		}
+	} else if a, v := w.residentMeng(e); v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}

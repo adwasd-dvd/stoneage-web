@@ -66,6 +66,11 @@ func TestMengTrip(t *testing.T) {
 }
 
 func mengEnd(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	mengEndGold(t, w, e, 38500)
+}
+
+func mengEndGold(t *testing.T, w *World, e *entity, gold int) {
 	for i := 9; i <= 12; i++ {
 		if !e.eventDone(i) || e.eventNow(i) {
 			t.Error("event", i)
@@ -81,7 +86,7 @@ func mengEnd(t *testing.T, w *World, e *entity) {
 			t.Error("retained", id)
 		}
 	}
-	if e.char.Gold != 38500 || w.mengEntry(e).Reason == "" {
+	if e.char.Gold != gold || w.mengEntry(e).Reason == "" {
 		t.Error("gold or duplicate", e.char.Gold)
 	}
 }
