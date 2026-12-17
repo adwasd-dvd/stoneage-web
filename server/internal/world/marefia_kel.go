@@ -34,10 +34,21 @@ func (w *World) withKelFromCamp(programs []*activities.Script) []*activities.Scr
 		if err != nil || road.Destination.Floor != 1200 || road.Destination.At != (activities.Point{48, 37}) || road.Destination.Encounter != 0 {
 			return programs
 		}
+		var practice []classicWalkPoint
+		reached := false
 		path := []classicWalkPoint{{residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0}}
 		for _, step := range road.Steps {
 			if (step.Action != activities.RouteWalk && step.Action != activities.RouteWarp) || step.WalkOverride != (activities.Point{}) || step.ProtectPoint {
 				return programs
+			}
+			// Keep the original approach, stopping inside the cave before the village exit.
+			if !reached {
+				if step.Floor == 10103 && step.Action == activities.RouteWalk && step.At == (activities.Point{42, 42}) {
+					practice = append(practice, classicWalkPoint{kelPracticeAnchor.x, kelPracticeAnchor.y, 0})
+					reached = true
+				} else {
+					practice = append(practice, classicWalkPoint{step.At[0], step.At[1], step.To})
+				}
 			}
 			if len(path) == 1 && !(step.Floor == fishingOutskirts && step.Action == activities.RouteWalk && step.At == (activities.Point{358, 461})) {
 				continue
@@ -52,6 +63,14 @@ func (w *World) withKelFromCamp(programs []*activities.Script) []*activities.Scr
 		if len(programs) > n {
 			programs[n].Contract.Requires.WildLevel = req.WildLevel
 			programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+		}
+		if reached {
+			n := len(programs)
+			w.classicWalkBuilder(&programs, "MM · ", "从萨村到坑道练宠点，确认战力与补给后自行练级")(mmKelReturn, "30–39 级 · 萨村到柯尔克坑道第三层", 1000, practice)
+			if len(programs) > n {
+				programs[n].Contract.Requires.WildLevel = req.WildLevel
+				programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+			}
 		}
 		break
 	}

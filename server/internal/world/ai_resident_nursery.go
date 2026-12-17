@@ -405,7 +405,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 	starter, investment := -1, -1
 	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
-		active := pet != nil && pet == e.aiActor.resident.practicePet && (e.floor == fishingOutskirts || e.floor == 10103 && pet.LimitLevel == 25 || e.floor == 5540 && poruPracticeStage(e, pet))
+		active := pet != nil && pet == e.aiActor.resident.practicePet && (e.floor == fishingOutskirts || e.floor == 10103 && kelPracticeStage(e, pet) || e.floor == 5540 && poruPracticeStage(e, pet))
 		// Start with a healthy baby. Keep an ongoing supervised session
 		// through ordinary chip damage, with recovery between fights.
 		minHP := 75
@@ -456,6 +456,9 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
+	if m.LimitLevel == 35 || m.LimitLevel == 40 {
+		return fmt.Sprintf("带玛蕾菲雅练到 %d 级，准备从加加村过桥", m.LimitLevel)
+	}
 	if m.LimitLevel == 30 {
 		return "带玛蕾菲雅练到 30 级，准备去卡鲁它那看风景"
 	}
@@ -488,7 +491,7 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 		if !poruPracticeStage(e, pet) {
 			return false
 		}
-	case 25:
+	case 25, 35, 40:
 		if !kelPracticeStage(e, pet) {
 			return false
 		}
@@ -798,7 +801,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		w.walkResidentPracticeArea(e, poruPracticeAnchor, poruPracticeArea)
 		return true
 	}
-	if trainee != nil && pet.LimitLevel == 25 {
+	if trainee != nil && kelPracticeStage(e, pet) {
 		if e.floor == 1200 {
 			w.walkAIResident(e, kelPracticeExit)
 			return true

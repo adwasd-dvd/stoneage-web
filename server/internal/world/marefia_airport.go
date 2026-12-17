@@ -17,7 +17,7 @@ const (
 // from a saved intent: the live pet and departure must still match.
 func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	switch e.floor {
-	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000:
+	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000, 20301, 1000, 100, 10101, 10102, 10103:
 	default:
 		return nil, ""
 	}
@@ -35,6 +35,9 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		}
 	}
 	if m, leg := w.residentKinzoLeg(e); leg != "" {
+		return m, leg
+	}
+	if m, leg := w.residentKelReturn(e); leg != "" {
 		return m, leg
 	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
@@ -123,6 +126,18 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	m, leg := w.residentMarefiaLeg(e)
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
+	}
+	if leg == mmKelFeather {
+		i := w.samugirPracticeTicket(e)
+		if i < 0 || e.inv[i] != bid.practiceFeather {
+			return false
+		}
+		w.itemUse(e, i, 0)
+		if e.floor != 1000 {
+			return false
+		}
+		w.recordResidentTravel(e, bid.Reason)
+		return true
 	}
 	if leg == mmKaluDirect || leg == mmKaluViaJaja {
 		_, i := w.kaluFeather(e)

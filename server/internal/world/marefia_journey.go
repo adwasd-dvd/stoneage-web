@@ -8,7 +8,9 @@ import (
 
 const mmPoruPractice = "mm-journey-poru-practice"
 
-func mmPracticeWalk(id string) bool { return id == mmKelPractice || id == mmPoruPractice }
+func mmPracticeWalk(id string) bool {
+	return id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+}
 
 const mmKelPractice = "mm-journey-kel-practice"
 
@@ -77,6 +79,28 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	}
 	if m.Level < m.LimitLevel {
 		switch {
+		case kelReturnStage(e, m):
+			switch e.floor {
+			case 1000, 100, 10101, 10102, 10103:
+				if e.floor == 10103 && max(abs(e.x-kelPracticeAnchor.x), abs(e.y-kelPracticeAnchor.y)) <= 2 {
+					return "", progress + fmt.Sprintf("已到坑道练宠点。检查补给，练到 %d 级后再继续。", m.LimitLevel)
+				}
+				if route := w.importedAssistRoutes[mmKelReturn].script; route != nil && (e.floor == 1000 || route.IncludesFloor(e.floor)) {
+					if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[mmKelReturn], -1); ok {
+						return mmKelReturn, progress + kelPracticeRoad
+					}
+				}
+			}
+			if e.floor == 1000 {
+				return "", progress + "已在萨村，检查路线起点（93,101）。" + kelPracticeRoad
+			}
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + kelPracticeRoad
+			}
+			if w.samugirPracticeTicket(e) >= 0 {
+				return "", progress + "可手动使用萨村单人羽毛（13061）。" + kelPracticeRoad
+			}
+			return "", progress + "请先自行前往萨村。" + kelPracticeRoad
 		case poruPracticeStage(e, m):
 			if e.floor == 5542 && w.importedAssistRoutes[mmPoruPractice].script != nil {
 				return mmPoruPractice, progress + poruPracticeAdvice
@@ -146,6 +170,12 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
 	if kinzoDestination(m.Level, floor) {
 		hint = kinzoAdvice
+		if e.floor == 10103 && m.TempNo == transPetRebel && (m.Level == 35 || m.Level == 40) {
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + kinzoAdvice
+			}
+			return "", progress + "换回主战宠，检查体力和补给，手动使用加加村单人羽毛（13063）或自行到加加村。" + kinzoAdvice
+		}
 	}
 	for _, p := range w.assistPrograms {
 		if sceneryLevel(p.ID) != m.Level {

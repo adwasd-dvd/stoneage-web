@@ -47,6 +47,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 			poruPractice = true
 		}
 		if kelPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+			if kelReturnStage(e, pet) {
+				return kelReturnAdvice
+			}
 			kelPractice = true
 		}
 		if pet.Level != pet.LimitLevel {
