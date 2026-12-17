@@ -129,16 +129,8 @@ func (w *World) residentSadon(e *entity) (proto.AssistScript, float64) {
 		return a, 0
 	}
 	if p == sadonBegin {
-		if fromYam {
-			if _, next := sotProgress(e); next != 0 || residentHasFreight(e) || !w.residentReadyForDangerRetry(e) || w.sadonNPC(0) == nil {
-				return a, 0
-			}
-			for i := 1; i < len(sadonPeople); i++ {
-				n := w.sadonNPC(i)
-				if n == nil || !w.npcEnemyValid(n) || w.guardAttackRisk(e, n, n.name) != "" {
-					return a, 0
-				}
-			}
+		if fromYam && !w.sadonDepartureReady(e) {
+			return a, 0
 		}
 		return a, 4.4
 	}
@@ -351,4 +343,17 @@ func (w *World) stepSadon(e *entity, t *playerAssistTask) {
 		return
 	}
 	t.sadon = next
+}
+
+func (w *World) sadonDepartureReady(e *entity) bool {
+	if _, next := sotProgress(e); next != 0 || residentHasFreight(e) || !w.residentReadyForDangerRetry(e) || w.sadonNPC(0) == nil {
+		return false
+	}
+	for i := 1; i < len(sadonPeople); i++ {
+		n := w.sadonNPC(i)
+		if n == nil || !w.npcEnemyValid(n) || w.guardAttackRisk(e, n, n.name) != "" {
+			return false
+		}
+	}
+	return true
 }

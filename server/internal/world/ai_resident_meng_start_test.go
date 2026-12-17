@@ -10,7 +10,9 @@ import (
 	"sa/server/internal/store"
 )
 
-func TestNorth34Resident(t *testing.T) {
+func TestNorth34Resident(t *testing.T)      { north34Resident(t, false) }
+func TestNorth34SadonResident(t *testing.T) { north34Resident(t, true) }
+func north34Resident(t *testing.T, onward bool) {
 	for _, home := range []int{2006, 7119, 7203, 7305, 7407} {
 		t.Run(strconv.Itoa(home), func(t *testing.T) {
 			g := testWorldGame(t)
@@ -25,7 +27,9 @@ func TestNorth34Resident(t *testing.T) {
 				t.Helper()
 				first := w == nil
 				if !first {
-					w.saveAIActor(e)
+					if e.floor != 1100 {
+						w.saveAIActor(e)
+					}
 					if !w.Flush(8 * time.Second) {
 						t.Fatal("save")
 					}
@@ -76,6 +80,20 @@ func TestNorth34Resident(t *testing.T) {
 			for _, id := range []int{13066, 13061, 13062, 13072, 13070} {
 				e.char.Pool = poolString(append(parsePool(e.char.Pool), w.newItem(g.Items[id])))
 			}
+			extra := 0
+			if onward {
+				w.petAt(e, e.pets.Battle).VariableAI = 10000
+				e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				ids := []int{13062, 13068}
+				if home != 2006 {
+					ids = append([]int{13062}, ids...)
+				}
+				extra = len(ids)
+				for _, id := range ids {
+					e.char.Pool = poolString(append(parsePool(e.char.Pool), w.newItem(g.Items[id])))
+				}
+			}
 			advance := func(quest string, done func() bool) {
 				t.Helper()
 				now := w.now()
@@ -98,7 +116,7 @@ func TestNorth34Resident(t *testing.T) {
 			}
 			advance(mineDeparture, func() bool { return w.hasItem(e, 13061) })
 			advance(mineDeparture, func() bool { return e.floor == 1000 })
-			if len(parsePool(e.char.Pool)) != 4 || e.char.Gold != 50000 || w.hasItem(e, 13061) {
+			if len(parsePool(e.char.Pool)) != 4+extra || e.char.Gold != 50000 || w.hasItem(e, 13061) {
 				t.Fatal("mine flight")
 			}
 			if !mineStart(t, w, e) {
@@ -112,14 +130,19 @@ func TestNorth34Resident(t *testing.T) {
 			if w.planMengDeparture(e).value <= 0 {
 				t.Fatalf("no trip at %d home %d free %d HP %d ready %v equipped %v", e.floor, w.elderPos(e).Floor, w.freeBagSlots(e), e.char.HP, w.residentIslandQuestReady(e), w.residentHuntEquipped(e))
 			}
-			checkMengDepartureGuards(t, w, e, home)
+			if !onward {
+				checkMengDepartureGuards(t, w, e, home)
+			}
 			for _, ticket := range []int{13062, 13072, 13070} {
 				advance(mengDeparture, func() bool { return w.hasItem(e, ticket) })
 				if w.countItem(e, ticket) != 1 || e.char.Gold != 49000 {
 					t.Fatal("draw reload", ticket)
 				}
+				if ticket == 13062 && onward && home != 2006 {
+					advance(mengDeparture, func() bool { return w.countItem(e, 13062) == 2 })
+				}
 			}
-			if home != 2006 {
+			if !onward && home != 2006 {
 				e.char.Gold = w.residentProtectedGold(e) + 1999
 				if w.stepMengDeparture(e) || e.floor != home || w.countItem(e, 13062) != 1 {
 					t.Fatal("stale funding")
@@ -128,7 +151,7 @@ func TestNorth34Resident(t *testing.T) {
 			}
 			advance(mengDeparture, func() bool { return e.floor == 2000 })
 			cost := 0
-			if home != 2006 {
+			if !onward && home != 2006 {
 				cost = 2000
 			}
 			if a := w.mengEntry(e); a.GoldBudget != cost || a.Reason != "" {
@@ -141,7 +164,22 @@ func TestNorth34Resident(t *testing.T) {
 				t.Error("guards")
 			}
 			reload()
-			checkNorth34End(t, w, e, 49000-cost)
+			checkNorth34End(t, w, e, 49000-cost, onward)
+			if !onward {
+				return
+			}
+			checkSadonDepartureGuards(t, w, e)
+			if w.planSadonDeparture(e).value <= 0 {
+				pet := w.petAt(e, e.pets.Battle)
+				hp, _ := w.maxHPMP(e)
+				t.Fatal("no Sadon plan", e.floor, e.char.HP, hp, pet.HP, w.petMaxHP(pet), w.petLoyalty(e, pet), w.freeBagSlots(e), w.residentReadyForDangerRetry(e), w.residentIslandQuestReady(e))
+			}
+			advance(sadonDeparture, func() bool { return w.hasItem(e, 13062) })
+			advance(sadonDeparture, func() bool { return w.hasItem(e, 13068) })
+			advance(sadonDeparture, func() bool { return e.floor == 1100 })
+			north34Sadon(t, w, e)
+			reload()
+			north34EndSadon(t, w, e, 49000)
 		})
 	}
 }
@@ -238,5 +276,88 @@ func TestNorth34MarinaReturnFare(t *testing.T) {
 				t.Fatalf("unnecessary purchase %d %s", a.GoldBudget, a.Reason)
 			}
 		})
+	}
+}
+
+func checkSadonDepartureGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	reject := func(reason string) {
+		t.Helper()
+		floor, pool, gold := e.floor, e.char.Pool, e.char.Gold
+		if w.stepSadonDeparture(e) || floor != e.floor || pool != e.char.Pool || gold != e.char.Gold {
+			t.Fatal("unsafe Sadon trip", reason)
+		}
+	}
+	original := e.char.Pool
+	pool := parsePool(original)
+	e.char.Pool = poolString(pool[:2])
+	reject("missing Kao ticket")
+	e.char.Pool = poolString([]*Item{pool[0], pool[2]})
+	reject("missing Marina ticket")
+	e.char.Pool = original
+	e.clearEvent(11)
+	reject("missing reward")
+	e.setEventDone(11)
+	e.setEventDone(13)
+	reject("already delivered")
+	e.clearEvent(13)
+	bag := *e.inv
+	for w.freeBagSlots(e) > 4 {
+		if w.addItem(e.inv, w.newItem(w.game.Items[2414])) < 0 {
+			t.Fatal("fill")
+		}
+	}
+	reject("four free before withdrawing both tickets")
+	*e.inv = bag
+}
+
+// A legacy arrival can still carry the two outbound tickets. Respect
+// protected cash and put away only those tickets, at the native counter.
+func TestNorth34SpareTickets(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "kaospare", 2009, 16, 34)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(_ *entity) {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		gemLibrary(t, w)
+		w.EnableAIResidentExpeditions()
+		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 2009, 16, 34)
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		for _, id := range []int{4, 9, 10, 11, 12} {
+			e.setEventDone(id)
+		}
+		for _, id := range []int{2474, 13072, 13070, 13041} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13062]), w.newItem(g.Items[13068])})
+		before := e.char.Pool
+		e.char.Gold = w.residentProtectedGold(e) + 99
+		if w.stepSadonDeparture(e) || e.char.Pool != before {
+			t.Error("spent protected gold")
+		}
+		e.char.Gold = 50000
+		slot := residentFreightFeatherItemSlot(e, 13070)
+		e.inv[slot].Name = "private"
+		if w.stepSadonDeparture(e) || e.char.Pool != before {
+			t.Error("renamed ticket")
+		}
+		e.inv[slot].Name = ""
+		for i, gold := range []int{50000, 49950, 49950, 49900, 49900} {
+			if !w.stepSadonDeparture(e) || e.char.Gold != gold {
+				t.Error("step", i, e.floor, e.char.Gold)
+				return
+			}
+		}
+		pool := parsePool(e.char.Pool)
+		if e.floor != 1100 || len(pool) != 2 || pool[0].ID != 13072 || pool[1].ID != 13070 || !w.hasItem(e, 13041) || !w.hasItem(e, 13062) || w.hasItem(e, 13068) {
+			t.Error("exchange")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
 	}
 }

@@ -57,7 +57,7 @@ func TestNorth34Record(t *testing.T) {
 					}
 				}
 				var pool []*Item
-				for _, n := range []int{13066, 13061, 13062, 13072, 13070} {
+				for _, n := range []int{13066, 13061, 13062, 13072, 13070, 13062, 13068} {
 					pool = append(pool, w.newItem(g.Items[n]))
 				}
 				e.char.Pool = poolString(pool)
@@ -91,28 +91,31 @@ func TestNorth34Record(t *testing.T) {
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("mine")
 			}
-			w.ReturnHome(id)
-			reload()
-			exChar(w, id, func(e *entity) {
-				if e.floor != at.home {
-					t.Errorf("record %d", e.floor)
-					return
-				}
-				if e.floor == 2006 {
-					south35Walk(w, e, fishingCircuit.leaveHome[0])
-				}
-				if e.floor == 2000 {
-					south35Walk(w, e, aiWaypoint{x: 73, y: 103, exitFloor: 2009})
-				}
-				if e.floor == at.floor {
-					south35Walk(w, e, aiWaypoint{x: at.x, y: at.y})
-				}
-				if e.floor != at.floor || e.x != at.x || e.y != at.y {
-					t.Errorf("counter %d %d,%d", e.floor, e.x, e.y)
-				}
-				e.dir = at.dir
-			})
-			cl.take()
+			counter := func() {
+				w.ReturnHome(id)
+				reload()
+				exChar(w, id, func(e *entity) {
+					if e.floor != at.home {
+						t.Errorf("record %d", e.floor)
+						return
+					}
+					if e.floor == 2006 {
+						south35Walk(w, e, fishingCircuit.leaveHome[0])
+					}
+					if e.floor == 2000 {
+						south35Walk(w, e, aiWaypoint{x: 73, y: 103, exitFloor: 2009})
+					}
+					if e.floor == at.floor {
+						south35Walk(w, e, aiWaypoint{x: at.x, y: at.y})
+					}
+					if e.floor != at.floor || e.x != at.x || e.y != at.y {
+						t.Errorf("counter %d %d,%d", e.floor, e.x, e.y)
+					}
+					e.dir = at.dir
+				})
+				cl.take()
+			}
+			counter()
 			drawAfterFirstDeposit(t, w, cl, id, clerk, 13062, 13072, 13070)
 			reload()
 			cost := 0
@@ -137,7 +140,19 @@ func TestNorth34Record(t *testing.T) {
 				}
 			})
 			reload()
-			exChar(w, id, func(e *entity) { checkNorth34End(t, w, e, 49000-cost) })
+			exChar(w, id, func(e *entity) { checkNorth34End(t, w, e, 49000-cost, true) })
+			counter()
+			drawAfterFirstDeposit(t, w, cl, id, clerk, 13062, 13068)
+			reload()
+			exChar(w, id, func(e *entity) { slot, _ = w.playerHeldFeather(e, 1100) })
+			if slot < 0 {
+				t.Fatal("Kao ticket")
+			}
+			w.ItemUse(id, slot, 0)
+			reload()
+			exChar(w, id, func(e *entity) { north34Sadon(t, w, e) })
+			reload()
+			exChar(w, id, func(e *entity) { north34EndSadon(t, w, e, 49000-cost) })
 			if w.Panics() != 0 {
 				t.Fatal("panic")
 			}
@@ -145,11 +160,34 @@ func TestNorth34Record(t *testing.T) {
 	}
 }
 
-func checkNorth34End(t *testing.T, w *World, e *entity, gold int) {
+func checkNorth34End(t *testing.T, w *World, e *entity, gold int, onward bool) {
 	t.Helper()
 	mengEndGold(t, w, e, gold)
 	pool := parsePool(e.char.Pool)
-	if len(pool) != 1 || pool[0].ID != 13066 || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 2474) != 1 || w.countItem(e, 2477) != 1 {
+	if len(pool) != 1+2*boolInt(onward) || pool[0].ID != 13066 || onward && (pool[1].ID != 13062 || pool[2].ID != 13068) || w.hasItem(e, 13061) || w.hasItem(e, 13072) || w.countItem(e, 2474) != 1 || w.countItem(e, 2477) != 1 {
 		t.Errorf("post-Meng tickets or mining rewards %v pool=%d", residentScriptItemCounts(e), len(pool))
+	}
+}
+
+func north34Sadon(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	if e.floor != 1100 || e.x != 48 || e.y != 91 || w.hasItem(e, 13068) {
+		t.Error("Kao arrival", e.floor, e.x, e.y)
+		return
+	}
+	north37Continue(t, w, e, 14)
+}
+
+func north34EndSadon(t *testing.T, w *World, e *entity, gold int) {
+	t.Helper()
+	sadonEndCheck(t, w, e, gold)
+	pool := parsePool(e.char.Pool)
+	if len(pool) != 1 || pool[0].ID != 13066 || w.hasItem(e, 13068) {
+		t.Error("tickets")
+	}
+	for _, id := range []int{13062, 2474, 2477, 1052, 1357, 2421} {
+		if w.countItem(e, id) != 1 {
+			t.Error("lost reward or ticket", id)
+		}
 	}
 }
