@@ -194,6 +194,12 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	default:
 		k.Phase, k.Next = "prepare", "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。"+hint
 	}
+	if k.NeedFree > 0 && (k.Phase == "crowded" || k.Phase == "unavailable") {
+		k.Next += "接三朵花要留三个道具空位。"
+	}
+	if k.FreeBag < k.NeedFree {
+		k.Next += fmt.Sprintf("还差 %d 个道具空位。", k.NeedFree-k.FreeBag)
+	}
 	return k
 }
 
