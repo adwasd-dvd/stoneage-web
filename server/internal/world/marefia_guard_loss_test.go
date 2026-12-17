@@ -2,6 +2,7 @@ package world
 
 import (
 	"log/slog"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -33,6 +34,10 @@ func TestResidentMarefiaBridgeLossReload(t *testing.T) {
 		w.now = func() time.Time { return now }
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, 100, 472, 298)
+		p.resident.scriptExperience = make(map[string]residentScriptExperience)
+		for i := range 24 {
+			p.resident.scriptExperience[strconv.Itoa(i)] = residentScriptExperience{Useful: true, Until: now.Add(time.Hour)}
+		}
 		e.char.Level = 80
 		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 90, 65, 60, 40
 		e.char.Charm = 100
@@ -75,6 +80,9 @@ func TestResidentMarefiaBridgeLossReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := next.aiActors.profiles[aiCompanionProfiles]
+	if len(p.resident.scriptExperience) != 24 {
+		t.Fatal("bridge hold consumed script learning capacity")
+	}
 	if p.char.HP != 1 {
 		t.Fatal("battle loss missing at restart", p.char.HP)
 	}
@@ -106,6 +114,9 @@ func TestResidentMarefiaBridgeLossReload(t *testing.T) {
 	}
 	pet.HP = next.petMaxHP(pet)
 
+	if !next.sotBridgeCanPass(e) || next.guardAttackRisk(e, n, "愿藏") != "" {
+		t.Fatal("healthy approaches still blocked")
+	}
 	if !katanBattle.challenge(next, e, n, &attempted) || e.fight == nil {
 		t.Fatal("healthy team still refused after cooldown")
 	}
