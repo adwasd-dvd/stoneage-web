@@ -68,7 +68,7 @@ type playerAssistTask struct {
 	confirmCaveFeather      bool
 	confirmHekiseiSpace     bool
 	confirmTravelTicket     bool
-	deliveryTicketTo        int
+	travelTicketTo          int
 	resume                  assistResumeCondition // set while paused; zero waits for a decision
 	gap                     *scriptShortfall      // set while paused on a missing item (script_gaps.go)
 	gapView                 gapView
@@ -842,6 +842,12 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		}
 	}
 	if quest {
+		// Only the current catalog leg may use the initial approval.
+		if plan.ID == "forestry-permit" && command.ConfirmTicket {
+			if step, ok := w.playerActivityStep(e, plan); ok && step.Target.Action == "feather" {
+				task.travelTicketTo = step.Target.To
+			}
+		}
 		quote := w.playerAssistQuestGoldQuote(e, plan)
 		if command.ConfirmGold {
 			task.goldRemaining = max(0, min(command.GoldLimit, quote, e.char.Gold))
@@ -1325,9 +1331,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 			w.usePlayerCaveDeparture(e, task, route.To)
 			return
 		}
-		if deliveryPlan(task.plan.ID) && task.deliveryTicketTo != route.To {
+		if (deliveryPlan(task.plan.ID) || task.plan.ID == "forestry-permit") && task.travelTicketTo != route.To {
 			task.confirmTravelTicket = false
-			task.deliveryTicketTo = route.To
+			task.travelTicketTo = route.To
 		}
 		if !task.confirmTravelTicket {
 			w.pausePlayerAssistForFeather(e, route.To, "前往"+w.assistFloorName(route.To)+"需要消耗 1 张精灵羽毛，请确认后继续")
