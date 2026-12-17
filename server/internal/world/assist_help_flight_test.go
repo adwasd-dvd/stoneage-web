@@ -65,6 +65,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if q := facts.TravelQuote; q == nil || q.Source != "current-quote" || q.Destination != 3000 || q.ItemID <= 0 || q.UnitGold != facts.FillGold || q.ShopFloor != fishingVillage {
+				t.Fatalf("travel facts %+v", q)
+			}
 			if facts.FillGold <= 0 || !slices.Contains(facts.Options, "fill") || facts.Checkpoint.TargetFloor != 3000 || facts.Have != 0 || facts.Need != 1 {
 				t.Fatalf("bad facts %+v", facts)
 			}

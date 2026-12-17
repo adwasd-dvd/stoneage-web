@@ -105,3 +105,28 @@ func TestDirectGuide(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestGuideTravelCatalog(t *testing.T) {
+	var buf bytes.Buffer
+	noEnv := func(string) string { t.Fatal("public catalog must not open guide files"); return "" }
+	if err := query([]string{"--catalog", "travel"}, noEnv, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Schema  string
+		Records []world.TravelFact
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || got.Schema != "stoneage.travel.v1" || len(got.Records) != 4 {
+		t.Fatal(err, buf.String())
+	}
+	want := map[int]int{13061: 1000, 13062: 2000, 13070: 1400, 13072: 1300}
+	for _, f := range got.Records {
+		if f.Source != "8801-reference" || f.Group || f.Destination != want[f.ItemID] || f.UnitGold != 2000 || f.Seller == "" {
+			t.Fatal(f)
+		}
+		delete(want, f.ItemID)
+	}
+	if len(want) != 0 || query([]string{"--catalog", "unknown"}, noEnv, &buf) == nil {
+		t.Fatal("catalog")
+	}
+}

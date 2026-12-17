@@ -166,6 +166,13 @@ func (w *World) playerGaps(e *entity, missing []scriptShortfall, pet *activities
 				src.budget -= line.good.price * line.count
 				gap.remedy = fmt.Sprintf("到%s的「%s」购买，单价 %d 石币，共 %d 石币",
 					w.assistFloorName(remedy.npc.floor), remedy.npc.name, line.good.price, line.good.price*line.count)
+				if f := line.travelQuote(); f != nil {
+					scope := "单人"
+					if f.Group {
+						scope = "全队"
+					}
+					gap.remedy += fmt.Sprintf("。%s羽毛 #%d，柜台（%d,%d），落点地图 %d（%d,%d）", scope, f.ItemID, f.ShopX, f.ShopY, f.Destination, f.LandingX, f.LandingY)
+				}
 			case ok && remedy.kind == remedyWithdraw:
 				gap.remedy = fmt.Sprintf("寄放在%s的「%s」，请先取回", w.assistFloorName(remedy.npc.floor), remedy.npc.name)
 			case ok && remedy.kind == remedyTrip:
