@@ -14,18 +14,22 @@ import (
 )
 
 func TestCedarDeparture(t *testing.T) {
-	for _, at := range [][4]int{{2000, 62, 58, 1}, {2000, 62, 58, 2}, {2000, 62, 58}, {7407, 25, 6}, {7119, 19, 9}, {7203, 8, 12}, {7305, 20, 10}} {
-		t.Run(strconv.Itoa(at[0])+[]string{"", "-rite", "-meng"}[at[3]], func(t *testing.T) {
+	for _, at := range [][4]int{{2000, 62, 58, 1}, {2000, 62, 58, 2}, {2000, 62, 58}, {7407, 25, 6}, {7119, 19, 9}, {7119, 19, 9, 3}, {7119, 19, 9, 4}, {7203, 8, 12}, {7305, 20, 10}} {
+		t.Run(strconv.Itoa(at[0])+[]string{"", "-rite", "-meng", "-dragon", "-dragon-train"}[at[3]], func(t *testing.T) {
 			g := testWorldGame(t)
 			db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "departure.db"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { db.Close() })
+			line := 1
+			if at[3] == 3 {
+				line = 5
+			} // Same template, naturally task-oriented disposition.
 			load := func() *World {
 				w := New(g, db, slog.Default(), 1)
 				t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
-				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				if err := w.LoadAIActors(t.Context(), line, 1); err != nil {
 					t.Fatal(err)
 				}
 				w.EnableAIResidentExpeditions()
@@ -52,6 +56,12 @@ func TestCedarDeparture(t *testing.T) {
 			w.petsChanged(e)
 
 			w.Rules.EncounterRate = 1
+			dragon := at[3] >= 3
+			if dragon {
+				for range 6 {
+					w.addItem(e.inv, w.newItem(g.Items[1507]))
+				}
+			}
 			mixed := at[0] == 7407
 			if mixed {
 				for _, id := range []int{13051, 13043} {
@@ -74,7 +84,7 @@ func TestCedarDeparture(t *testing.T) {
 			if w.planCedarDeparture(e).value <= 0 {
 				t.Fatal("no departure candidate")
 			}
-			if at[3] != 0 {
+			if at[3] == 1 || at[3] == 2 {
 				before := e.char.Pool
 				w.stepAIResident(e)
 				if e.char.Pool != before || residentSelectedBid(e.aiActor.resident.intent).Quest == cedarDeparture {
@@ -197,6 +207,33 @@ func TestCedarDeparture(t *testing.T) {
 							now = e.lastStep.Add(time.Minute)
 							w.maintainAIActorMount(e)
 							w.improveResidentBattlePet(e)
+							if dragon {
+								checkJajaGuards(t, w, e)
+								for range 60 {
+									now = now.Add(time.Second)
+									e.stepTokens = StepBurst
+									w.chooseResidentIntent(e)
+									bid := residentSelectedBid(e.aiActor.resident.intent)
+									if bid.Quest != jajaReturnTicket || !w.runResidentScoredAction(e, bid) {
+										t.Fatalf("return ticket %d,%d choice %s %s hp %d doses %d, bag %v", e.x, e.y, bid.Quest, bid.Reason, e.char.HP, w.gemDoses(e), residentScriptItemCounts(e))
+									}
+									if w.hasItem(e, 13063) {
+										break
+									}
+								}
+								if !w.Flush(8 * time.Second) {
+									t.Fatal("save")
+								}
+								w = load()
+								w.now = func() time.Time { return now }
+								p := w.aiActors.profiles[aiCompanionProfiles]
+								w.startAIResident(p)
+								e = p.entity
+								if e == nil || w.countItem(e, 13063) != 1 || e.char.Gold != 64000 || w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: jajaReturnTicket}) {
+									t.Fatal("Jaja reload")
+								}
+								now = now.Add(time.Minute)
+							}
 							w.chooseResidentIntent(e)
 							bid := residentSelectedBid(e.aiActor.resident.intent)
 							if bid.Quest != foobaPlan || !w.runResidentScoredAction(e, bid) {
@@ -208,8 +245,11 @@ func TestCedarDeparture(t *testing.T) {
 							replayFoobaTrip(t, w, e, 0, 3000, nil, &now, func(f func()) { f() })
 							now = now.Add(4 * time.Minute)
 							runFoobaFather(t, w, e, &now)
-							if e.floor != 3305 || !w.hasItem(e, 1264) || w.hasItem(e, 2449) || w.hasItem(e, 13071) || e.char.Gold != 66000 {
-								t.Error("father settlement")
+							if e.floor != 3305 || !w.hasItem(e, 1264) || w.hasItem(e, 2449) || w.hasItem(e, 13071) || e.char.Gold != 66000-2000*boolInt(dragon) {
+								t.Fatal("father settlement")
+							}
+							if dragon {
+								southDragonHaro(t, w, e, &now, at[3] == 3)
 							}
 						}
 					}
@@ -261,4 +301,92 @@ func checkSouthFareGuards(t *testing.T, w *World, e *entity) {
 		t.Error("missing single top-up")
 	}
 	*e.inv = bag
+}
+
+func southDragonHaro(t *testing.T, w *World, e *entity, now *time.Time, herb bool) {
+	t.Helper()
+	*now = now.Add(5 * time.Minute)
+	w.chooseResidentIntent(e)
+	bid := residentSelectedBid(e.aiActor.resident.intent)
+	reward := dragonChoice(bid.Quest)
+	if reward == nil || !w.runResidentScoredAction(e, bid) {
+		t.Fatalf("dragon %s %s hp %d doses %d bag %v", bid.Quest, bid.Reason, e.char.HP, w.gemDoses(e), residentScriptItemCounts(e))
+	}
+	runGemTest(t, w, e, 0)
+	dragonSettlement(t, w, e, reward, 64000)
+	*now = e.lastStep.Add(time.Minute)
+	w.chooseResidentIntent(e)
+	bid = residentSelectedBid(e.aiActor.resident.intent)
+	if bid.Quest != dragonReturnID || !w.runResidentScoredAction(e, bid) {
+		t.Fatalf("return %s", bid.Quest)
+	}
+	*now = now.Add(time.Second)
+	w.advanceAssistTask(e, e.assistTask)
+	w.stepResidentSharedAssist(e)
+	if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, 13063) {
+		t.Fatal("Jaja landing")
+	}
+	if !herb {
+		if _, v := w.residentHaro(e); v <= 0 {
+			t.Error("herb unavailable")
+		}
+		w.chooseResidentIntent(e)
+		if b := residentSelectedBid(e.aiActor.resident.intent); b.Goal != "train" || e.char.Gold != 64000 || w.hasItem(e, 13069) {
+			t.Errorf("training alternative %s %s", b.Goal, b.Quest)
+		}
+		return
+	}
+	for range 10 {
+		*now = now.Add(time.Second)
+		e.stepTokens = 2
+		w.maintainAIActorMount(e)
+		w.improveResidentBattlePet(e)
+		w.stepAIResident(e)
+		if e.assistTask != nil {
+			break
+		}
+	}
+	if e.assistTask == nil || e.assistTask.start.ID != haroID {
+		t.Fatalf("herb %s %s", e.aiActor.goal, residentSelectedBid(e.aiActor.resident.intent).Quest)
+	}
+	runGemTest(t, w, e, 0)
+	dragonSettlement(t, w, e, reward, 62000)
+	if !e.eventDone(1) || !w.hasItem(e, 2427) || w.hasItem(e, 2401) || w.hasItem(e, 13069) {
+		t.Fatal("herb settlement")
+	}
+}
+
+func checkJajaGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	quote := func() residentSupplyPurchase {
+		offer, _ := w.jajaReturnOffer(e, w.residentDecisionState(e))
+		return offer
+	}
+	offer := quote()
+	if offer.shop == nil || offer.count != 1 {
+		t.Fatal("no Jaja quote")
+	}
+	gold, pool, bag := e.char.Gold, e.char.Pool, *e.inv
+	e.char.Gold = w.residentProtectedGold(e) + 1999
+	if quote().shop != nil {
+		t.Error("spent reserve")
+	}
+	e.char.Gold = gold
+	e.char.Pool = poolString([]*Item{w.newItem(w.game.Items[13063])})
+	if quote().shop != nil {
+		t.Error("ignored stored Jaja ticket")
+	}
+	e.char.Pool = pool
+	delete(w.floors[e.floor], offer.shop.id)
+	if quote().shop != nil {
+		t.Error("closed Jaja shop")
+	}
+	w.floors[e.floor][offer.shop.id] = offer.shop
+	for _, id := range []int{18554, 1264, 2405, 13063, 13066, 2478} {
+		w.addItem(e.inv, w.newItem(w.game.Items[id]))
+		if quote().shop != nil {
+			t.Errorf("ignored conflict %d", id)
+		}
+		*e.inv = bag
+	}
 }

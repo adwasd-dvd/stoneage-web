@@ -413,6 +413,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	if _, ticketBid := w.southTicketOffer(e, state); ticketBid.value > bestQuest.value {
 		bestQuestID, bestQuest = southTickets, ticketBid
 	}
+	if _, ticketBid := w.jajaReturnOffer(e, state); ticketBid.value > bestQuest.value {
+		bestQuestID, bestQuest = jajaReturnTicket, ticketBid
+	}
 	if plan := w.planCedarDeparture(e); plan.value > bestQuest.value {
 		bestQuestID = cedarDeparture
 		bestQuest = residentChoice{"quest", "备齐乌鲁力和加加羽毛，找巴尔办证后可伐木换手环和 20000 石币", plan.value}

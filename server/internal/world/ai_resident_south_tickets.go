@@ -2,6 +2,7 @@ package world
 
 import (
 	"fmt"
+	"strings"
 
 	"sa/server/internal/activities"
 )
@@ -69,6 +70,10 @@ func (w *World) southTicketOffer(e *entity, state residentDecisionState) (reside
 
 func (w *World) stepSouthTickets(e *entity) bool {
 	offer, _ := w.southTicketOffer(e, w.residentDecisionState(e))
+	return w.stepSouthPurchase(e, offer)
+}
+
+func (w *World) stepSouthPurchase(e *entity, offer residentSupplyPurchase) bool {
 	if offer.shop == nil {
 		return false
 	}
@@ -85,4 +90,82 @@ func (w *World) stepSouthTickets(e *entity) bool {
 	r.intent.Until, r.nextIntent = w.now(), w.now()
 	w.itemsChanged(e)
 	return true
+}
+
+const jajaReturnTicket = "jaja-dragon-ticket"
+
+// After the wood payment the route still passes the Jaja shop before
+// leaving for Dodo. The seventh floor accepts only the single Jaja fare.
+func (w *World) jajaReturnOffer(e *entity, state residentDecisionState) (residentSupplyPurchase, residentChoice) {
+	var none residentSupplyPurchase
+	var skip residentChoice
+	if e.floor != 3000 || !e.eventDone(18) || !e.eventDone(19) || e.eventDone(17) || e.eventNow(17) ||
+		!w.hasItem(e, 2481) || !w.hasItem(e, 2484) || w.hasItem(e, dragonJajaFeather) || w.countItem(e, 13071) < 2 ||
+		w.cedarHeroNeedsPermit(e) || w.hasItem(e, 2478) || e.party != nil || w.automaticWarpBlocked(e) || residentHasFreight(e) ||
+		w.hasItem(e, 2446) || w.hasItem(e, 2447) || w.hasItem(e, 2449) || !w.residentIslandQuestReady(e) ||
+		w.freeBagSlots(e) < w.foobaSpace(e)+1 || w.poolItemCount(e, activities.ContractItem{ID: dragonJajaFeather}) > 0 {
+		return none, skip
+	}
+	r := e.aiActor.resident
+	if r.marlon != nil || r.marlonPrep != nil || w.hasItem(e, 13066) || w.hasItem(e, 13046) {
+		return none, skip
+	}
+	for _, id := range []string{jajaReturnTicket, foobaPlan, foobaFatherPlan, dragonReturnID} {
+		if w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: id}) {
+			return none, skip
+		}
+	}
+	for _, id := range []string{foobaPlan, foobaFatherPlan} {
+		p := w.aiActors.activityScripts[id]
+		if p == nil {
+			return none, skip
+		}
+		if o := r.scriptExperience[p.ID]; !o.Useful && w.now().Before(o.Until) {
+			return none, skip
+		}
+	}
+	plan, ok := playerAssistPlan(playerQuestPrefix + foobaPlan)
+	if !ok {
+		return none, skip
+	}
+	step, ok := w.residentActivityStep(e, plan)
+	if !ok || step.Phase != "accept" || step.Blocked != "" {
+		return none, skip
+	}
+	if remedies, gap := w.residentActivityStartCheck(e, plan, step); gap != nil || len(remedies) > 0 {
+		return none, skip
+	}
+	if v, _ := w.foobaFollowUp(e, state); v <= 0 {
+		return none, skip
+	}
+	probe := *e
+	probe.floor, probe.x, probe.y = wuliClinicFloor, 11, 14
+	_, score := w.residentDragonHunt(&probe)
+	if score <= 0 {
+		return none, skip
+	}
+	budget := w.residentDiscretionaryGold(e)
+	offer := w.residentFeatherOffer(e, 3000, "feather:3000", budget)
+	if offer.shop == nil || offer.shop.x != 94 || offer.shop.y != 94 ||
+		offer.good.def.ID != dragonJajaFeather || offer.good.price != 2000 || !playerFeatherFits(e, offer.good.def, 3000) ||
+		strings.Join(strings.Fields(offer.good.def.Argument), " ") != "0 3000 94 97" {
+		return none, skip
+	}
+	distance := w.residentScriptStartDistance(e, residentCounter(offer.shop))
+	if distance < 0 {
+		return none, skip
+	}
+	// Compare with the same quest without the detour, accounting for time
+	// and the fare as a fraction of the actual logging reward.
+	bid := w.residentQuestOpportunity(e, plan, step, state)
+	minutes := float64(max(3, plan.Reward.Minutes))
+	// Discount the hunt twice because both the delivery and the hunt
+	// have to win their own decisions later.
+	base := bid.value
+	bid.value = min(6, (base+score/4-score*float64(offer.good.price)/cedarPay)*minutes/(minutes+float64(distance)/30))
+	if bid.value <= base {
+		return none, skip
+	}
+	bid.reason = "伐木后补一张加加单人羽毛，花 2000 石币，送药后再评估龙洞与返程"
+	return offer, bid
 }
