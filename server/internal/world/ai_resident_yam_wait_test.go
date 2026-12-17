@@ -6,7 +6,7 @@ import (
 )
 
 func TestResidentYamGuardHandback(t *testing.T) {
-	for _, kind := range []string{"planner", "executor", "moved", "retiring", "cancel", "missing-guard"} {
+	for _, kind := range []string{"planner", "executor", "walk", "return", "expired", "moved", "retiring", "cancel", "missing-guard"} {
 		t.Run(kind, func(t *testing.T) {
 			host, db, g := setup(t)
 			w := New(g, db, host.log, 1)
@@ -63,7 +63,8 @@ func TestResidentYamGuardHandback(t *testing.T) {
 			if e.assistTask != nil || p.resident.sharedAssist != nil || e.char.Gold != 50000 {
 				t.Fatal("held or charged")
 			}
-			if kind != "executor" && kind != "planner" {
+			walk := kind == "walk" || kind == "return" || kind == "expired"
+			if !walk && kind != "executor" && kind != "planner" {
 				if residentYamRoad(e) != nil {
 					t.Fatal("invalid stop retained")
 				}
@@ -72,10 +73,32 @@ func TestResidentYamGuardHandback(t *testing.T) {
 			if residentYamRoad(e) == nil || w.aiActorSnapshot(e, e.char).YamRoad == nil {
 				t.Fatal("guard timeout lost stop")
 			}
+			if walk {
+				e.x++
+				w.markTileArrival(e)
+				if residentYamRoad(e) != nil || w.aiActorSnapshot(e, e.char).YamRoad != nil {
+					t.Fatal("stale stop after walking")
+				}
+				if kind == "return" {
+					e.floor = 1000
+					w.markTileArrival(e)
+					e.floor = 100
+					w.markTileArrival(e)
+				}
+			}
 			if _, score := w.residentYamTrip(e); score != 0 {
 				t.Fatal("bypassed cooldown")
 			}
 			now = now.Add(21 * time.Minute)
+			if kind == "expired" || kind == "return" {
+				if kind == "expired" {
+					now = now.Add(time.Hour)
+				}
+				if _, score := w.residentYamTrip(e); score != 0 {
+					t.Fatal("stale attempt")
+				}
+				return
+			}
 			e.char.Gold = 0
 			if _, score := w.residentYamTrip(e); score != 0 {
 				t.Fatal("stale fare authorization")
@@ -89,7 +112,7 @@ func TestResidentYamGuardHandback(t *testing.T) {
 			if bid.Quest != yamTripID || !w.runResidentScoredAction(e, bid) {
 				t.Fatalf("did not reselect Yam: %s", bid.Quest)
 			}
-			if kind == "planner" {
+			if kind == "planner" || kind == "walk" {
 				runGemTest(t, w, e, 0)
 				if e.floor != 1400 || e.char.Gold != 46000 || residentYamRoad(e) != nil {
 					t.Fatalf("finish floor=%d gold=%d", e.floor, e.char.Gold)

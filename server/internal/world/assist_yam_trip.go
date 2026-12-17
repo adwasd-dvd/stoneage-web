@@ -218,10 +218,17 @@ func (w *World) residentYamTrip(e *entity) (proto.AssistScript, float64) {
 	}
 	// On the shared island map only resume an actual Yam departure.
 	// A mining certificate alone does not make unrelated travel part of this trip.
-	if e.floor == 100 && residentYamRoad(e) == nil {
-		return none, 0
-	}
 	r := e.aiActor.resident
+	if e.floor == 100 && residentYamRoad(e) == nil {
+		// Walking during the cooldown discards the exact stop. Give this
+		// guard handback one more cooldown window to plan from here.
+		h := &r.sharedAssistHandback
+		age := w.now().Sub(h.at)
+		if !h.yamReplan || h.id != yamTripID || h.reason != assistReasonGuardBusy ||
+			age < residentSharedAssistCooldown || age >= 2*residentSharedAssistCooldown || e.aiActor.retiring || e.aiActor.entity != e {
+			return none, 0
+		}
+	}
 	if r.lastScript == yamTripID && w.now().Before(r.lastScriptUntil) {
 		return none, 0
 	}

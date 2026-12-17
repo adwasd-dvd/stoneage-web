@@ -1486,6 +1486,9 @@ func (w *World) markTileArrival(e *entity) {
 	if e.kind == "player" {
 		if e.aiActor != nil && e.aiActor.resident != nil {
 			r := e.aiActor.resident
+			if e.floor != 100 {
+				r.sharedAssistHandback.yamReplan = false
+			}
 			if stop := r.yamRoad; stop != nil && *stop != (assistRoutePoint{e.floor, e.x, e.y}) {
 				r.yamRoad = nil
 			}
