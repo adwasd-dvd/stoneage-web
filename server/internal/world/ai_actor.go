@@ -405,7 +405,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.craftExperience = state.CraftExperience
 				p.resident.training.known = state.PracticeSpots
 				for area, sample := range state.PracticeSpots {
-					if sample.Shared && w.now().Before(sample.Until) {
+					if sample.shareablePractice() && w.now().Before(sample.Until) {
 						roster.rememberPracticeReport([2]int{sample.Floor, area}, residentPracticeReport{key, sample})
 						if latest := p.resident.training.latestShare; sample.Spot != nil && (latest == nil || sample.Until.After(latest.Until)) {
 							p.resident.training.latestShare = &sample
