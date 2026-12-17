@@ -1214,6 +1214,11 @@ func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination
 		// An ordinary path to the destination proves that no gate is needed.
 		return final, len(steps), true
 	}
+	// A restart on the southern stretch must not send the party back to the bridge.
+	kinzo := e.floor == 200 && (kinzoLevel(script.ID) != 0 || kinzoCrossing(script.ID) != 0)
+	if kinzo && index >= 0 && index < len(steps) && steps[index].Floor == 200 && e.y != 507 && (e.y > 507) != (steps[index].At[1] > 507) {
+		index = -1
+	}
 	if index >= 0 {
 		for index < len(steps) && steps[index].Floor == e.floor {
 			step := steps[index]
@@ -1228,12 +1233,15 @@ func (w *World) nativeTrainingRouteStep(e *entity, d residentTrainingDestination
 	}
 	// On the far side of the first seal portal the entrance is on the
 	// same floor, but unreachable. Re-anchor on a reachable step below.
-	if steps[0].Floor == e.floor && e.floor != fishingOutskirts && e.floor != d.floor && script.ID != sealEntrance && script.ID != sealReturn && script.ID != sealDescent && !slices.Contains(sealClimbs[:], script.ID) {
+	if !kinzo && steps[0].Floor == e.floor && e.floor != fishingOutskirts && e.floor != d.floor && script.ID != sealEntrance && script.ID != sealReturn && script.ID != sealDescent && !slices.Contains(sealClimbs[:], script.ID) {
 		return steps[0], 0, true
 	}
 	best, distance := -1, 110
 	for i, step := range steps {
 		if step.Floor != e.floor {
+			continue
+		}
+		if kinzo && (e.y <= 507) != (step.At[1] <= 507) {
 			continue
 		}
 		goal := nativeRouteWaypoint(step)

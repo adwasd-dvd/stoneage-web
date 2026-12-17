@@ -112,6 +112,9 @@ func (w *World) pickSceneryPet(e *entity, level, destination int, resuming bool)
 }
 
 func (w *World) residentSceneryReady(e *entity, program *activities.Script, level int) bool {
+	if kinzoCrossing(program.ID) != 0 && !kinzoBattle.ready(w, e) {
+		return false
+	}
 	d := w.importedAssistRoutes[program.ID]
 	if w.mmFlightBlock(e, program.ID) != "" || kinzoWrongBank(e, program.ID) || d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
 		return false

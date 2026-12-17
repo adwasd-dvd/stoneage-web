@@ -524,6 +524,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			return
 		}
 		index, step = t.step, d.script.Steps[t.step]
+		// An accepted manual challenge can leave a saved chain at the old
+		// guard step. Skip only that tile, preserving all later plan actions.
+		if e.floor == 200 && e.y > 507 && step.Floor == 200 && step.Action == activities.RouteWalk && step.At == kinzoBattle.point && t.sceneryBattle() == kinzoBattle {
+			t.step++
+			return
+		}
+
 		if step.Action == activities.RoutePause && step.To > 0 {
 			if e.floor == step.To && e.x == step.At[0] && e.y == step.At[1] {
 				t.step++

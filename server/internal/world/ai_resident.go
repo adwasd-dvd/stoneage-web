@@ -20,6 +20,7 @@ const (
 type aiResident struct {
 	katanTalk        sceneryTalk
 	kelTalk          sceneryTalk
+	kinzoTalk        [2]sceneryTalk
 	sceneryWakeFloor int
 	abuVisit         string    // independent spring stops, never authorize a tour battle
 	shinzoFareUntil  time.Time // single-use permission from a fresh acceptance, never persisted

@@ -2,8 +2,11 @@ package world
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"slices"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/battle"
 )
 
 type kinzoTrip struct {
@@ -72,4 +75,133 @@ func (w *World) kinzoHandoff(id string) string {
 		return text
 	}
 	return ""
+}
+
+var kinzoBattle = &sceneryBattle{
+	floor: 200, approach: activities.Point{479, 506}, point: activities.Point{479, 507},
+	name: "想成为山贼的近藏", prompt: "面向南方与近藏（479，507）对话，打赢后点继续。太阳神首饰不能代替挑战。",
+	wait: "近藏仍在守桥，请先治疗、检查战宠和补给。", foes: []string{"440", "441"},
+}
+
+func (k kinzoTrip) fullID() string { return k.id + "-jaja" }
+func kinzoCrossing(id string) int {
+	for _, k := range kinzoTrips {
+		if k.fullID() == id {
+			return k.level
+		}
+	}
+	return 0
+}
+
+// Keep the two original walks addressable. The guard's own tile is a
+// mandatory waypoint, so both executors stop before an occupied bridge.
+func (w *World) withKinzoCrossings(programs []*activities.Script) []*activities.Script {
+	for _, k := range kinzoTrips {
+		var north, south *activities.Script
+		duplicate := false
+		for _, p := range programs {
+			switch p.ID {
+			case k.north:
+				north = p
+			case k.id:
+				south = p
+			}
+			if p.ID == k.fullID() || slices.Contains(p.Aliases, k.fullID()) {
+				duplicate = true
+			}
+		}
+		if duplicate || north == nil || south == nil || north.Unavailable != "" || south.Unavailable != "" ||
+			north.Floor != 3000 || north.Contract == nil || north.Contract.Produces.At == nil ||
+			north.Contract.Produces.At.Floor != 200 || north.Contract.Produces.At.Anchor != kinzoBattle.approach ||
+			south.Floor != 200 || south.Anchor != (activities.Point{479, k.y}) || south.Contract == nil ||
+			south.Contract.Produces.At == nil || south.Contract.Produces.At.Floor != k.floor {
+			continue
+		}
+		if n := len(north.Code); n < 2 || !slices.Equal(north.Code[n-1], []string{"end"}) ||
+			!slices.Equal(north.Code[n-2], []string{"walkpos", "479", "506"}) || len(south.Code) < 3 ||
+			!slices.Equal(south.Code[0], []string{"waitmap", "200", "3"}) {
+			continue
+		}
+		p := *north
+		p.ID, p.Aliases, p.SourceLines = k.fullID(), nil, nil
+		p.Title = fmt.Sprintf("MM · %d级（加加村经近藏桥到%s）", k.level, k.destination)
+		p.Purpose = "经近藏桥去" + k.destination + "。近藏在场时须手动挑战，打赢后继续。"
+		p.Code = append(slices.Clone(north.Code[:len(north.Code)-1]), []string{"walkpos", "479", "507"}, []string{"walkpos", "479", "508"})
+		p.Code = append(p.Code, south.Code[1:]...)
+		c := *north.Contract
+		c.Produces = south.Contract.Produces
+		c.Evidence = p.Purpose
+		p.Contract = &c
+		if route, err := w.compileScript2Route(&p, nil); err == nil && route.Destination.Floor == k.floor && route.Destination.At == c.Produces.At.Anchor && route.TravelBudget == 0 {
+			programs = append(programs, &p)
+		}
+	}
+	return programs
+}
+
+// Re-evaluate the bank and pet after a restart. The walk south of the
+// bridge does not require a second fight, even after the NPC respawns.
+func (w *World) residentKinzoLeg(e *entity) (*Pet, string) {
+	if e.floor != 3000 && e.floor != 200 {
+		return nil, ""
+	}
+	for _, k := range kinzoTrips {
+		pick := w.pickSceneryPet(e, k.level, k.floor, true)
+		if pick.pet == nil {
+			continue
+		}
+		id, from := k.fullID(), 3000
+		if e.floor == 200 && e.y > 507 {
+			id, from = k.id, 200
+		}
+		if !w.marefiaRouteReady(e, id, from, k.floor) {
+			continue
+		}
+		d := w.importedAssistRoutes[id]
+		if !w.residentScriptReadyWithSpace(e, d.program, 0) {
+			continue
+		}
+		if e.floor == 200 {
+			if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok {
+				continue
+			}
+		} else if w.residentScriptStartDistance(e, aiWaypoint{x: d.program.Anchor[0], y: d.program.Anchor[1]}) < 0 {
+			continue
+		}
+		return pick.pet, id
+	}
+	return nil, ""
+}
+
+// A high level alone does not make an unbuilt resident ready for the pair.
+// Estimate native retaliation at the maximum levels without consuming combat RNG.
+func (w *World) kinzoFightReady(e *entity) bool {
+	rng := rand.New(rand.NewPCG(440, 441))
+	bd := w.game.Battle
+	var foes []*battle.Fighter
+	for _, id := range kinzoBattle.foes {
+		enemy := bd.Enemies[scriptNumber(id)]
+		if enemy == nil || bd.Temps[enemy.TempNo] == nil {
+			return false
+		}
+		spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: enemy.LvMax}
+		foes = append(foes, battle.NewEnemy(spec, battle.EnemySlot(len(foes)), bd.Skills, rng))
+	}
+	probe := *e
+	slot := e.pets.Battle
+	bag, pet := *e.pets, *e.pets.Pets[slot]
+	bag.Pets[slot], probe.pets = &pet, &bag
+	_, lethal := residentCaptureFightPressure(battle.New(rng), w.playerFighter(&probe, 0), w.petFighter(&probe, slot, 5), foes)
+	return !lethal
+}
+
+const kinzoAdvice = "从加加村出发，到地图 200（479，506）面南。近藏在场须先打赢，已过桥可从南岸继续。"
+
+func kinzoDestination(level, floor int) bool {
+	for _, k := range kinzoTrips {
+		if level == k.level && floor == k.floor {
+			return true
+		}
+	}
+	return false
 }

@@ -207,22 +207,7 @@ func TestResidentMarefiaKaluDeparture(t *testing.T) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)
 	w.Do(func() {
-		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5540, 226, 430)
-		prepareSharedAssistResident(w, e)
-		e.char.Level = 90
-		e.char.HP, e.char.MP = w.maxHPMP(e)
-		e.setEventDone(70)
-		e.inv = &inventory{}
-		w.addItem(e.inv, w.newItem(g.Items[19624]))
-		e.pets = parsePets("")
-		v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
-		v.HP, v.VariableAI = w.petMaxHP(v), 10000
-		e.pets.Pets[2], e.pets.Battle = v, 2
-		m := w.petFromEnemy(g.Battle.Enemies[1479])
-		m.bindMarefiaOwner(e.char.ID)
-		m.Level, m.LimitLevel, m.VariableAI = 30, 30, 10000
-		m.HP = w.petMaxHP(m)
-		e.pets.Pets[0] = m
+		e, m := kaluTestResident(w)
 		check := func(want string) {
 			t.Helper()
 			if _, leg := w.residentMarefiaLeg(e); leg != want {
@@ -260,4 +245,98 @@ func TestResidentMarefiaKaluDeparture(t *testing.T) {
 		e.char.HP = 1
 		check("")
 	})
+}
+
+func kaluTestResident(w *World) (*entity, *Pet) {
+	g := w.game
+	e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5540, 226, 430)
+	prepareSharedAssistResident(w, e)
+	e.char.Level = 90
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	e.setEventDone(70)
+	e.inv = &inventory{}
+	w.addItem(e.inv, w.newItem(g.Items[19624]))
+	e.pets = parsePets("")
+	v := petFromFighter(enemyFighter(w, g.Battle.Enemies[1], 80, 10), e.char.ID)
+	v.HP, v.VariableAI = w.petMaxHP(v), 10000
+	e.pets.Pets[2], e.pets.Battle = v, 2
+	m := w.petFromEnemy(g.Battle.Enemies[1479])
+	m.bindMarefiaOwner(e.char.ID)
+	m.Level, m.LimitLevel, m.VariableAI = 30, 30, 10000
+	m.HP = w.petMaxHP(m)
+	e.pets.Pets[0] = m
+	return e, m
+}
+
+func TestResidentMarefiaJajaReload(t *testing.T) {
+	w, db, g := setup(t)
+	loadSealLibrary(t, w, true)
+	run := func(w *World, e *entity, until int) {
+		p := e.aiActor
+		for _, o := range w.aiActors.profiles {
+			o.suspended = o != p
+		}
+		clock := w.now
+		defer func() { w.now = clock }()
+		now := clock()
+		w.now = func() time.Time { return now }
+		w.Rules.EncounterRate = 0
+		w.aiActors.adaptiveTraining = true
+		for i := 0; i < 1800; i++ {
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			if until == 200 && e.floor == 200 || until == 4000 && e.pets.Pets[0].LimitLevel == 35 {
+				break
+			}
+		}
+		if e.floor != until || w.countItem(e, 13063) != 1 || e.char.Gold != 50000 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
+			t.Error("travel", until, e.floor, e.x, e.y, w.countItem(e, 13063), e.char.Gold, e.pets.Battle, p.goal)
+		}
+		w.removeAIActor(p)
+	}
+	w.Do(func() {
+		e, _ := kaluTestResident(w)
+		e.char.Gold = 50000
+		for range 2 {
+			w.addItem(e.inv, w.newItem(g.Items[13063]))
+		}
+		for range 8 {
+			w.addItem(e.inv, w.newItem(g.Items[1506]))
+		}
+		run(w, e, 200)
+	})
+	if t.Failed() {
+		return
+	}
+	flushSaves(w)
+	for _, floor := range []int{200, 4000} {
+		last := New(g, db, slog.Default(), 1)
+		defer close(last.saves)
+		defer last.Flush(8 * time.Second)
+		if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := last.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+			t.Fatal(err)
+		}
+		last.EnableAIResidentExpeditions()
+		p := last.aiActors.profiles[aiCompanionProfiles]
+		last.startAIResident(p)
+		e := p.entity
+		if e == nil || e.floor != floor || last.countItem(e, 13063) != 1 || e.char.Gold != 50000 || e.pets.Battle != 2 || !last.hasItem(e, 19624) {
+			t.Fatal("lost progress", floor)
+		}
+		m := e.pets.Pets[0]
+		if m == nil || m.Owner != e.char.ID || m.Level != 30 || m.LimitLevel != map[int]int{200: 30, 4000: 35}[floor] {
+			t.Fatal("lost MM", floor)
+		}
+		if floor == 200 {
+			run(last, e, 4000)
+			if t.Failed() || !last.Flush(8*time.Second) {
+				t.Fatal("Kalu flush")
+			}
+		}
+	}
 }

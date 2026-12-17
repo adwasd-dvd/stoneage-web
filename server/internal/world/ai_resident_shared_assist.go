@@ -224,7 +224,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		return true
 	case assistTaskCompleted:
 		why := "已完成"
-		if campScenery(run.id) {
+		if retryScenery(run.id) {
 			var program *activities.Script
 			if run.task.training != nil {
 				program = run.task.training.destination.program
@@ -622,7 +622,7 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		}
 	}
 	run.lastResult = run.task.result()
-	if campScenery(run.id) && run.lastResult.State == assistTaskCompleted {
+	if retryScenery(run.id) && run.lastResult.State == assistTaskCompleted {
 		run.lastResult.State = assistTaskFailed
 	}
 	if run.transferObjective != "" && before.Reason == assistReasonBattleLost {

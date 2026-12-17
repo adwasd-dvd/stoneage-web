@@ -221,6 +221,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = withKakScenery(programs)
 	programs = w.withMMFlight(withBlueScenery(programs))
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
+	programs = w.withKinzoCrossings(programs)
 	programs = w.withMineScenery(programs)
 	beforeScenery := len(programs)
 	programs = w.withKatanScenery(programs)
@@ -484,7 +485,7 @@ func (w *World) stepResidentScript(e *entity) bool {
 			if w.beginArrival(e, run) {
 				return true
 			}
-			if campScenery(run.entryID) && run.script.ID == run.entryID {
+			if retryScenery(run.entryID) && run.script.ID == run.entryID {
 				detail, raised, retry := w.trySceneryTalk(e, run.script, &run.samugir)
 				if retry {
 					return true

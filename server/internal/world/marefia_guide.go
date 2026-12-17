@@ -43,6 +43,7 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	var floors [2][]string
 	var next int
 	retry := false
+	kinzo := false
 	var practice MarefiaPractice
 	for _, r := range rows {
 		if r.Level != level || gen == "一代" && r.Generation != 1 || gen == "二代" && r.Generation != 2 {
@@ -54,6 +55,7 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 			practice = r.Practice
 		}
 		retry = retry || r.Floor == 5578
+		kinzo = kinzo || kinzoDestination(level, r.Floor)
 	}
 	if next == 0 {
 		return residentGuideExcerpt{}, false
@@ -73,6 +75,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	}
 	if level == 25 && next == 30 && len(floors[0]) > 0 && floors[0][0] == "5542" {
 		msg += "一代解限后，" + poruPracticeAdvice + kaluAdvice
+	}
+	if kinzo {
+		msg += kinzoAdvice
 	}
 	if retry {
 		msg += "5578 若只听到提示且上限未变，可再对话。"

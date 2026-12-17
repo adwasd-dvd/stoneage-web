@@ -36,6 +36,9 @@ func (t *playerAssistTraining) sceneryBattle() *sceneryBattle {
 	return nil
 }
 func sceneryBattleFor(id string) *sceneryBattle {
+	if kinzoCrossing(id) != 0 {
+		return kinzoBattle
+	}
 	switch id {
 	case mineSceneryID:
 		return mineBattle
@@ -58,6 +61,9 @@ func (b *sceneryBattle) guard(w *World, e *entity, point activities.Point) *enti
 }
 
 func (b *sceneryBattle) ready(w *World, e *entity) bool {
+	if b == kinzoBattle && w.residentFreshOwnDownOnFloor(e, b.floor) {
+		return false
+	}
 	if b == katanBattle && w.bridgeResting(e) && w.blockingBridgeGuard(100, 472, 297) != nil {
 		return false
 	}
@@ -67,7 +73,7 @@ func (b *sceneryBattle) ready(w *World, e *entity) bool {
 			return false
 		}
 	}
-	return w.residentReadyForDangerRetry(e)
+	return w.residentReadyForDangerRetry(e) && (b != kinzoBattle || w.kinzoFightReady(e))
 }
 
 // Never advance the walk until native victory actually clears the tile.
