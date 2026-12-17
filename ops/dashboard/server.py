@@ -1068,7 +1068,7 @@ def bbs_experience_post(post, now):
     step = condition("step", 1)
     count = condition("count", 1, 1)
     band = condition("levelBand", 0)
-    # The engine matches all three IDs even when the guide only displays names.
+    # Names alone cannot distinguish maps or items with identical labels.
     # Check the serialized Go ints here, leaving catalog lookup to the engine.
     ids_valid = all(condition(field, -(1 << 63)) is not None for field in ("floor", "shopFloor", "item"))
     # Never stringify nested fields from an anonymous post.
@@ -1106,6 +1106,8 @@ def bbs_experience_post(post, now):
         f"{guide_text(exp.get('floorName')) or '未知地图'} · 样本等级 {levels}",
         f"在 {guide_text(exp.get('shopFloorName')) or '对应地图'} 的原生商店补给后，用于原任务",
     ]
+    if ids_valid:
+        facts.append(f"编号：任务地图 {key['floor']}、商店地图 {key['shopFloor']}、道具 {key['item']}")
     if cost_valid:
         facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
         if low < high:
