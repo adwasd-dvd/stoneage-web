@@ -177,6 +177,8 @@ type interpreterChoices struct {
 // Count decisions before a model request. These are neither unique actors
 // nor model outcomes. A shared pause can wait first and be reviewed later.
 type scriptHelpRouting struct {
+	SharedBudgetWaits        uint64 `json:"shared_budget_waits,omitempty"`
+	SharedBudgetSent         uint64 `json:"shared_budget_sent,omitempty"`
 	PlayerOffers             uint64 `json:"player_offers,omitempty"`
 	PlayerAttempts           uint64 `json:"player_attempts,omitempty"`
 	InterpreterRetries       uint64 `json:"interpreter_retries,omitempty"`
@@ -239,7 +241,8 @@ const (
 )
 
 type assistHelpState struct {
-	countedWait bool // per pause, independent of the planner patience deadline
+	budgetAt    time.Time // one wake-up per pause, never a reservation
+	countedWait bool      // per pause, independent of the planner patience deadline
 	denial      assistHelpDenial
 	unresolved  *ScriptHelpStats // survives a failed fill or another pause until handback
 
@@ -257,6 +260,7 @@ func (s *assistHelpState) clearPause() {
 	s.pauseID, s.request, s.progress = "", nil, nil
 	s.denial = assistHelpNone
 	s.countedWait = false
+	s.budgetAt = time.Time{}
 }
 
 func (w *World) assistHelpCheckpoint(e *entity, task *playerAssistTask) assistHelpCheckpoint {
@@ -694,7 +698,7 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 		}
 		return false
 	}
-	if task.help.request == nil {
+	if task.help.request == nil && task.help.budgetAt.IsZero() {
 		w.aiActors.scriptHelp.Routing.SharedChecks++
 	}
 	skips := &w.aiActors.scriptHelp.SharedSkips
@@ -739,7 +743,44 @@ func (w *World) stepResidentAssistHelp(e *entity, task *playerAssistTask) bool {
 		skips.Cooldown++
 		return false
 	}
-	return w.askAssistHelp(e, task)
+	now := w.now()
+	if task.help.budgetAt.IsZero() {
+		if at := w.residentHelpBudgetAt(e.aiActor, now); at.After(now) && at.Sub(now) <= 30*time.Second {
+			task.help.budgetAt = at
+			w.aiActors.scriptHelp.Routing.SharedBudgetWaits++
+			return true
+		}
+	} else if now.Before(task.help.budgetAt) {
+		return true
+	}
+	// Rebuild current options and acquire capacity normally. If another caller
+	// won the slot, hand back immediately instead of waiting another window.
+	sent := w.askAssistHelp(e, task)
+	if sent && !task.help.budgetAt.IsZero() {
+		w.aiActors.scriptHelp.Routing.SharedBudgetSent++
+	}
+	return sent
+}
+
+// A resident needs one of the two eligible pools AND personal capacity.
+// Exchange slots are never available for diagnostics.
+func (w *World) residentHelpBudgetAt(p *aiActorProfile, now time.Time) time.Time {
+	b := w.aiActors.brain
+	if b == nil || p.planning || w.aiContext == nil || w.aiContext.Err() != nil {
+		return time.Time{}
+	}
+	at := now
+	if _, full := b.modelBudgetFull(now, aiModelPoolStall); full {
+		oldest := b.planningCalls[0]
+		if b.stallCalls[0].Before(oldest) {
+			oldest = b.stallCalls[0]
+		}
+		at = oldest.Add(aiModelWindow)
+	}
+	if personal := p.modelCalls[0].Add(aiModelWindow); !p.modelCalls[0].IsZero() && personal.After(at) {
+		at = personal
+	}
+	return at
 }
 
 func (w *World) cancelResidentAssistHelpFill(e *entity, original *playerAssistTask) {
