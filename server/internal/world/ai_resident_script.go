@@ -229,6 +229,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		programs = w.withKatanFromCamp(programs)
 	}
 	programs = w.withKelFromCamp(programs)
+	programs = w.withMarefiaJourney(programs)
 	// The public way out remains valid when a source walk is missing.
 	programs = w.appendWellReturn(w.withWellRoute(programs))
 	programs = w.withAbuVisits(programs)
@@ -273,6 +274,10 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		byID[p.ID] = p
 	}
 	for _, p := range programs {
+		// Residents reach this spot through their own risk-scored practice bid.
+		if p.ID == mmKelPractice {
+			continue
+		}
 		if d, ok := w.importedAssistRoutes[p.ID]; ok && d.craft != nil && d.craft.remote != nil {
 			approved := *p
 			approved.Code = [][]string{{"craft_route"}}

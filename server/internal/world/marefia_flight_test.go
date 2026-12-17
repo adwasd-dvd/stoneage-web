@@ -69,7 +69,13 @@ func TestMarefiaFlight(t *testing.T) {
 				if k := w.sceneryKnowledge(e, tc.id); k == nil || k.Phase != "other-map" {
 					t.Errorf("first generation %+v", k)
 				}
+				if step, hint := w.marefiaJourney(e); step != "s2-2716f66b1dc2" {
+					t.Error("first flight", step, hint)
+				}
 				pet.TempNo = 401
+				if step, hint := w.marefiaJourney(e); step != tc.id {
+					t.Error("second flight", step, hint)
+				}
 				other := mmRescue
 				if tc.id == other {
 					other = mmReferral
