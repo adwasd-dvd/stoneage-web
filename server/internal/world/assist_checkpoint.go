@@ -59,7 +59,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		stepTitle = a.Steps[0]
 	case id == antelopeID:
 		a := w.antelopeCatalog(e)
-		if !w.antelopeMatches(e, task.gems) || a.Reason != "" || a.GoldBudget != task.goldRemaining || !slices.Equal(antelopeItems(task.gems.legs), a.MaterialIDs) {
+		if e.floor == 31706 || !w.antelopeMatches(e, task.gems) || a.Reason != "" || a.GoldBudget != task.goldRemaining || !slices.Equal(antelopeItems(task.gems.legs), a.MaterialIDs) {
 			return nil
 		}
 		resume.RouteHash = w.antelopeHash(e)
@@ -411,7 +411,7 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		}
 		task, outcome = w.startAssistTask(e, cp.Assist.Command)
 	} else if cp.Program == antelopeID || cp.Assist.Command.ID == antelopeID {
-		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || cp.Assist.RouteHash != w.antelopeHash(e) {
+		if cp.Program != cp.Assist.Command.ID || cp.Step != 1 || e.floor == 31706 || cp.Assist.RouteHash != w.antelopeHash(e) {
 			clear()
 			e.client.Send(&proto.AssistTaskStatus{ID: cp.Program, Title: cp.Title, State: "stopped", Detail: "请重新确认黄金羚羊委托与羽毛"})
 			return

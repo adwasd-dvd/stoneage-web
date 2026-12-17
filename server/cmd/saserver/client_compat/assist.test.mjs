@@ -3859,6 +3859,25 @@ test("Dragon cave renders distinct rewards in the actual catalog picker", t => {
   }
 });
 
+test("Golden antelope after Five Brothers confirms both Danna flights and any replacement", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = { id: "quest:golden-antelope", title: "黄金羚羊", category: "任务", native: true,
+    materials: ["达那集体羽毛", "福村单人羽毛", "达那单人羽毛", "真实之眼", "福村单人羽毛", "心性之镜"],
+    materialIDs: [13047, 13065, 13067, 2548, 13065, 2547], goldBudget: 2000 };
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts[0], /保留五兄弟的宠物和饰品.*达那集体羽毛.*达那单人羽毛/);
+  yes = true;
+  assist.startNative(row);
+  assert.match(prompts.at(-1), /2000/);
+  assert.deepEqual(sent[0].confirmItems, row.materialIDs);
+  assert.equal(sent[0].goldLimit, 2000);
+});
+
 test("Golden antelope confirms flights, eye and mirror plus a separate purchase, retaining manual walks", t => {
   const row = { id: "quest:golden-antelope", title: "黄金羚羊", category: "任务", native: true,
     materials: ["福村单人羽毛", "达那单人羽毛", "真实之眼", "福村单人羽毛", "心性之镜"], materialIDs: [13065, 13067, 2548, 13065, 2547], goldBudget: 6000 };

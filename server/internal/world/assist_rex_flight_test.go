@@ -8,17 +8,24 @@ import (
 	"time"
 )
 
-func TestRexFromGaruna(t *testing.T)       { replayGarunaRex(t, false) }
-func TestGarunaAfterAntelope(t *testing.T) { replayGarunaRex(t, true) }
-func replayGarunaRex(t *testing.T, fromKui bool) {
+func TestRexFromGaruna(t *testing.T)          { replayGarunaRex(t, garunaBon) }
+func TestGarunaAfterAntelope(t *testing.T)    { replayGarunaRex(t, antelopeID) }
+func TestAntelopeBrothersToMine(t *testing.T) { replayGarunaRex(t, "five-brothers") }
+func replayGarunaRex(t *testing.T, firstQuest string) {
+	fromKui, brothers := firstQuest != garunaBon, firstQuest == "five-brothers"
+	floor, x, y := 5000, 45, 53
+	if brothers {
+		floor, x, y = 31706, 20, 5
+	}
 	for _, ai := range []bool{false, true} {
 		t.Run(fmt.Sprint(ai), func(t *testing.T) {
 			w, db, g := setup(t)
 			if fromKui {
 				gemLibrary(t, w)
 			}
-			c := newChar(t, db, "ore-mine", 5000, 45, 53)
+			c := newChar(t, db, "ore-mine", floor, x, y)
 			id := int(c.ID)
+			var prize fiveBrothersReward
 			cl := &fakeClient{}
 			if !ai {
 				w.Enter(c, cl)
@@ -31,7 +38,7 @@ func replayGarunaRex(t *testing.T, fromKui bool) {
 						return
 					}
 					w.EnableAIResidentExpeditions()
-					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 5000, 45, 53)
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], floor, x, y)
 				}
 				if fromKui {
 					equipGemTraveller(t, w, e)
@@ -39,7 +46,18 @@ func replayGarunaRex(t *testing.T, fromKui bool) {
 					for _, ticket := range []int{13065, 13065, 13065, 13067, 13067} {
 						w.addItem(e.inv, w.newItem(g.Items[ticket]))
 					}
-					if !antelopeStart(t, w, e) {
+					if brothers {
+						w.addItem(e.inv, w.newItem(g.Items[13067]))
+						prize = claimBeforeAntelope(t, w, e)
+						if t.Failed() {
+							return
+						}
+					}
+					startHunt := antelopeStart
+					if brothers && ai {
+						startHunt = startAfterBrothers
+					}
+					if !startHunt(t, w, e) {
 						return
 					}
 					runGemTest(t, w, e, 0)
@@ -135,6 +153,9 @@ func replayGarunaRex(t *testing.T, fromKui bool) {
 				checkOreResult(t, w, e, garunaBon)
 				if fromKui {
 					antelopeEndGold(t, w, e, 47000)
+					if brothers {
+						checkBrothersPrize(t, w, e, prize)
+					}
 				}
 			})
 			if !ai && !t.Failed() && w.Panics() == 0 {
@@ -163,6 +184,9 @@ func replayGarunaRex(t *testing.T, fromKui bool) {
 					checkOreResult(t, w, e, garunaBon)
 					if fromKui {
 						antelopeEndGold(t, w, e, 47000)
+						if brothers {
+							checkBrothersPrize(t, w, e, prize)
+						}
 					}
 				})
 			}
