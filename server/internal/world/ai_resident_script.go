@@ -215,6 +215,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 		normalizeChinuiArrival(p)
 		normalizeLegacyFlight(p)
 	}
+	programs = withKakScenery(programs)
 	programs = w.withMMFlight(withBlueScenery(programs))
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
