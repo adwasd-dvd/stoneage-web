@@ -68,6 +68,7 @@ func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable i
 }
 
 type residentLedgerSupplyFact struct {
+	featherHistory
 	Work         string                   `json:"work"`
 	Item         activities.ContractItem  `json:"item"`
 	Have         int                      `json:"have"`
@@ -156,6 +157,11 @@ func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) re
 			}
 			q.originFloor = c.floor
 			q.run, q.pc, q.revision, q.levelBand = c.run, c.run.pc, residentSupplyRevision(p), (e.char.Level-1)/5
+		}
+		// Keep the cross-script flight separate from same-step forum evidence.
+		// Include it in fact equality so withdrawal invalidates a pending reply.
+		if q.fact.TravelQuote.Source != "" && have == 0 && b.NeedCount == 1 {
+			q.fact.featherHistory = w.featherHistoryFor(e, remedy.supplyLine())
 		}
 		q.attempt = w.plannerSupplyExperience(e, b, remedy)
 		if q.attempt != nil {
@@ -459,7 +465,7 @@ func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
 		return false
 	}
 	if travel := line.travelQuote(); travel != nil {
-		if *travel != q.fact.TravelQuote {
+		if *travel != q.fact.TravelQuote || (q.fact.featherHistory != (featherHistory{}) && w.featherHistoryFor(e, line) != q.fact.featherHistory) {
 			return false
 		}
 	} else if q.fact.TravelQuote != (TravelFact{}) {
