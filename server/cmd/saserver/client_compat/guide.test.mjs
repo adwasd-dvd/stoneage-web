@@ -78,3 +78,21 @@ test("guide loads on demand, retries, and only selects a current entry", async t
   assert.equal(input.value, "");
   assert.equal(list.children.length, 0);
 });
+
+test("compare growth by exact reference name, never arm a script or infer a location", () => {
+  const rows = gameGuideRows(doc);
+  assert.equal(doc.growth.length, 153);
+  assert.equal(gameGuideRows({ ...doc, growth: undefined }).length, rows.length - 153);
+  for (const r of doc.growth) {
+    assert.deepEqual(Object.keys(r).sort(), ["pet","referenceAttackGrowth","referenceDefenseGrowth","referenceHpGrowth","referenceSpeedGrowth"]);
+    assert.equal(filterGameGuide(rows, r.pet + "成长")[0].title, "宠物成长 · " + r.pet);
+  }
+  const pair = filterGameGuide(rows, "乌力斯坦 和 乌力乌力 成长");
+  assert.equal(pair.length, 2);
+  assert.deepEqual(filterGameGuide(rows, "乌力斯坦和乌力乌力成长？"), pair);
+  assert.deepEqual(filterGameGuide(rows, "乌力斯坦和乌力斯坦成长！"), [pair[0]]);
+  assert.ok(pair.every(r => !r.script && !r.items.length));
+  assert.match(pair[0].text, /体力 9.7，攻击 1.573，防御 1.625，敏捷 1.042/);
+  assert.equal(filterGameGuide(rows, "乌力斯坦和未知成长").length, 0);
+  assert.throws(() => gameGuideRows({ ...doc, growth: [{pet:"乌力乌力"}] }));
+});

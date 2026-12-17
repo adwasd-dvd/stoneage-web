@@ -44,11 +44,26 @@ export function gameGuideRows(doc) {
         south ? "quest:jot-" + r.line.toLowerCase() : "quest:sot-" + r.line + "-" + r.step, r.step ? [r.requiredStone] : []);
     }
   }
+  for (const r of doc.growth ?? []) {
+    const values = [r.referenceHpGrowth, r.referenceAttackGrowth, r.referenceDefenseGrowth, r.referenceSpeedGrowth];
+    if (!r.pet || !values.every(v => Number.isFinite(v) && v > 0)) throw new Error("invalid growth");
+    add("宠物成长 · " + r.pet,
+      `参考体力 ${values[0]}，攻击 ${values[1]}，防御 ${values[2]}，敏捷 ${values[3]}。按宠名查表，个体成长可能不同。`, null);
+  }
   return rows;
 }
 
 export function filterGameGuide(rows, query) {
-  const terms = query.normalize("NFKC").trim().toLowerCase().split(/\s+/u);
+  const normalized = query.normalize("NFKC").trim().toLowerCase();
+  const compact = normalized.replace(/\s+/gu, "").replace(/[?!。]+$/u, "");
+  if (compact.endsWith("成长") && !normalized.includes("#")) {
+    const names = compact.slice(0, -2).split("和");
+    if (names.length > 2) return [];
+    const pair = names.map(name => rows.find(r => r.title === "宠物成长 · " + name));
+    if (pair.every(Boolean)) return [...new Set(pair)];
+    if (names.length === 2) return [];
+  }
+  const terms = normalized.split(/\s+/u);
   return rows.filter(r => terms.every(term => term.startsWith("#")
     ? r.items.some(id => "#" + id === term)
     : (r.title + " " + r.text).toLowerCase().includes(term)));
@@ -57,7 +72,7 @@ export function filterGameGuide(rows, query) {
 export function attachGameGuide(picker, assist) {
   const panel = element("details", "", picker, { class: "sa-game-guide" });
   element("summary", "游戏知识库", panel);
-  const input = element("input", "", panel, { type: "search", placeholder: "搜羽毛、五兄弟、地图或 #2561", "aria-label": "搜索游戏知识库", autocomplete: "off" });
+  const input = element("input", "", panel, { type: "search", placeholder: "试搜乌力乌力和乌力斯坦成长、#2561", "aria-label": "搜索游戏知识库", autocomplete: "off" });
   input.onkeydown = event => {
     if (event.key === "Enter" && !event.isComposing) event.preventDefault();
   };
