@@ -73,6 +73,14 @@ func TestCedarDeparture(t *testing.T) {
 				t.Error("missing Jaja")
 			}
 			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13066]), w.newItem(g.Items[13071]), w.newItem(g.Items[13063])})
+			karuta := at[3] == 3
+			if karuta {
+				// Established traveller with the rite and village errands already done.
+				for _, event := range []int{4, 9, 10, 11, 12, 13, 14, 15, 16} {
+					e.setEventDone(event)
+				}
+				e.char.Pool = poolString(append(parsePool(e.char.Pool), w.newItem(g.Items[13064])))
+			}
 			if at[0] == 2000 && at[3] != 1 {
 				e.setEventDone(4) // The unfinished rite takes precedence in the fishing village.
 			}
@@ -159,7 +167,7 @@ func TestCedarDeparture(t *testing.T) {
 					p := w.aiActors.profiles[aiCompanionProfiles]
 					w.startAIResident(p)
 					e = p.entity
-					if e == nil || w.countItem(e, 13071) != 1 || len(parsePool(e.char.Pool)) != 2 {
+					if e == nil || w.countItem(e, 13071) != 1 || len(parsePool(e.char.Pool)) != 2+boolInt(karuta) {
 						t.Fatal("ticket reload")
 					}
 					reloaded = true
@@ -185,7 +193,7 @@ func TestCedarDeparture(t *testing.T) {
 						t.Error("missing departure decision")
 					}
 					pool := parsePool(e.char.Pool)
-					if stocked == mixed || len(pool) != 1 || pool[0].ID != 13066 || w.countItem(e, 13071) != 2*boolInt(stocked) || w.countItem(e, 13063) != 1 || e.char.Gold != 50000-4000*boolInt(stocked) {
+					if stocked == mixed || len(pool) != 1+boolInt(karuta) || pool[0].ID != 13066 || w.countItem(e, 13071) != 2*boolInt(stocked) || w.countItem(e, 13063) != 1 || e.char.Gold != 50000-4000*boolInt(stocked) {
 						t.Errorf("ticket accounting gold %d stocked %v pos %d,%d", e.char.Gold, stocked, e.x, e.y)
 					}
 					now = advancePermit(t, w, e, w.now())
@@ -250,6 +258,9 @@ func TestCedarDeparture(t *testing.T) {
 							}
 							if dragon {
 								southDragonHaro(t, w, e, &now, at[3] == 3)
+								if karuta {
+									southKaruta(t, w, e, &now, load)
+								}
 							}
 						}
 					}
@@ -388,5 +399,147 @@ func checkJajaGuards(t *testing.T, w *World, e *entity) {
 			t.Errorf("ignored conflict %d", id)
 		}
 		*e.inv = bag
+	}
+}
+
+func southKaruta(t *testing.T, w *World, e *entity, now *time.Time, load func() *World) {
+	t.Helper()
+	*now = now.Add(5 * time.Minute)
+	reload := func() {
+		t.Helper()
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("save")
+		}
+		w = load()
+		w.now = func() time.Time { return *now }
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		w.startAIResident(p)
+		e = p.entity
+		if e == nil {
+			t.Fatal("missing traveller")
+		}
+		*now = now.Add(time.Minute)
+	}
+	pool := e.char.Pool
+	e.char.Pool = ""
+	if w.stepKarutaDeparture(e) || e.floor != 3110 {
+		t.Fatal("departed without a deposit")
+	}
+	e.char.Pool = pool
+	w.chooseResidentIntent(e)
+	if b := residentSelectedBid(e.aiActor.resident.intent); b.Quest != karutaDepartureID {
+		t.Fatalf("herb exit %s %s", b.Quest, b.Reason)
+	}
+	drawn, landed := false, false
+
+	for range 240 {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.stepAIResident(e)
+
+		if !drawn && e.floor == 2009 && w.countItem(e, 13064) == 1 {
+			reload()
+			rest := parsePool(e.char.Pool)
+			if e.floor != 2009 || w.countItem(e, 13064) != 1 || len(rest) != 1 || rest[0].ID != 13066 || e.char.Gold != 62000 {
+				t.Fatal("draw reload")
+			}
+			drawn = true
+		}
+		if !landed && e.floor == 4000 {
+			if !drawn || w.hasItem(e, 13064) || e.char.Gold != 62000 {
+				t.Fatal("flight")
+			}
+			landed = true
+			checkKarutaGuards(t, w, e)
+		}
+		if landed && w.countItem(e, 13064) == 1 && e.char.Gold == 60000 {
+			break
+		}
+	}
+	if !landed || w.countItem(e, 13064) != 1 || e.char.Gold != 60000 {
+		b := residentSelectedBid(e.aiActor.resident.intent)
+		t.Fatalf("stuck %d %d,%d %s/%s %s %s", e.floor, e.x, e.y, b.Goal, b.Quest, b.Reason, e.aiActor.goal)
+	}
+	reload()
+	if e.floor != 4000 || w.stepKarutaDeparture(e) || e.char.Gold != 60000 || w.countItem(e, 13064) != 1 {
+		t.Fatal("repeat purchase")
+	}
+	before := e.pets.freeCount()
+	w.chooseResidentIntent(e)
+	b := residentSelectedBid(e.aiActor.resident.intent)
+	if b.Quest != "goaya" || !w.runResidentScoredAction(e, b) {
+		t.Fatalf("village %s %s", b.Quest, b.Reason)
+	}
+	w.Rules.EncounterRate = 0
+	for range 3200 {
+		*now = now.Add(3 * time.Second)
+		e.stepTokens = 2
+		if e.aiActor.resident.script != nil {
+			w.stepResidentScript(e)
+		} else if e.eventDone(6) {
+			break
+		} else {
+			w.runResidentScoredAction(e, b)
+		}
+	}
+	if !e.eventDone(6) || e.pets.freeCount() != before-1 || w.countItem(e, 13064) != 1 {
+		t.Fatalf("goaya %d %s", e.floor, e.aiActor.goal)
+	}
+	*now = now.Add(4 * time.Minute)
+	w.chooseResidentIntent(e)
+	b = residentSelectedBid(e.aiActor.resident.intent)
+	if b.Quest != goayaMailID || !w.runResidentScoredAction(e, b) {
+		t.Fatalf("mail %s %s", b.Quest, b.Reason)
+	}
+	runGemTest(t, w, e, 0)
+	checkMailReward(t, w, e)
+	reload()
+	checkMailReward(t, w, e)
+	if e.floor != 20401 || e.pets.freeCount() != before-1 || w.countItem(e, 13064) != 1 || e.char.Gold != 60000 {
+		t.Fatal("mail reload")
+	}
+	w.Rules.EncounterRate = 1
+	w.chooseResidentIntent(e)
+	b = residentSelectedBid(e.aiActor.resident.intent)
+	if b.Quest != ranchID || !w.runResidentScoredAction(e, b) {
+		t.Fatalf("ranch handoff %s %s", b.Quest, b.Reason)
+	}
+	*now = now.Add(3 * time.Second)
+	w.advanceAssistTask(e, e.assistTask)
+	if e.floor != 4000 || w.hasItem(e, 13064) || e.char.Gold != 60000 {
+		t.Errorf("ranch flight %d", e.floor)
+	}
+}
+
+func checkKarutaGuards(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	gold, pool := e.char.Gold, e.char.Pool
+	pet := w.petAt(e, e.pets.Battle)
+	skill := pet.Skills[0]
+	pet.Skills[0] = -1
+	if w.stepKarutaDeparture(e) {
+		t.Error("bought without mercy")
+	}
+	pet.Skills[0] = skill
+	shops := w.floors[4000]
+	w.floors[4000] = nil
+	if w.stepKarutaDeparture(e) {
+		t.Error("absent vendor")
+	}
+	w.floors[4000] = shops
+	e.char.Gold = w.residentProtectedGold(e) + 1999
+	if w.stepKarutaDeparture(e) {
+		t.Error("spent reserve")
+	}
+	e.char.Gold = gold
+	for _, id := range []int{13064, 13044} {
+		e.char.Pool = poolString([]*Item{w.newItem(w.game.Items[id])})
+		if w.stepKarutaDeparture(e) {
+			t.Errorf("ignored deposit %d", id)
+		}
+	}
+	e.char.Pool = pool
+	if e.char.Gold != gold || w.hasItem(e, 13064) {
+		t.Fatal("unapproved transaction")
 	}
 }

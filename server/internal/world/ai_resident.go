@@ -1002,6 +1002,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			offer, _ := w.jajaReturnOffer(e, w.residentDecisionState(e))
 			return w.stepSouthPurchase(e, offer)
 		}
+		if bid.Quest == karutaDepartureID {
+			return w.stepKarutaDeparture(e)
+		}
 		if bid.Quest == cedarDeparture {
 			return w.stepCedarDeparture(e)
 		}

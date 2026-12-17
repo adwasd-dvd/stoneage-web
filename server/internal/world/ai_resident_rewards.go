@@ -183,9 +183,13 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 			reasons = append(reasons, "领奖后余票可接黄金羚羊，届时重新评估")
 		}
 	}
-	if plan.ID == "goaya" && step.Phase == "accept" && e.floor == 3110 && step.Target.To == 4000 && w.canPlanGoayaMail(e) {
+	if plan.ID == "goaya" && step.Phase == "accept" && (e.floor == 3110 && step.Target.To == 4000 || e.floor == 4000) && w.canPlanGoayaMail(e) {
 		value = (value + minutes*mailStartValue) / 2
 		reasons = append(reasons, "领宠后可带贝壳送信换红玉手环，届时再评估")
+		if e.floor == 4000 && preferredQuestFeather(e, 13064, 13044) >= 0 && e.pets.freeCount() >= 2 && w.freeBagSlots(e) >= 5 && w.residentRanchReady(e) {
+			value += minutes * ranchWorkValue / 2
+			reasons = append(reasons, "留票可在送信后返村打工")
+		}
 	}
 	if plan.ID == foobaPlan && step.Phase == "accept" && e.floor == 3000 {
 		if score, reason := w.foobaFollowUp(e, state); score > 0 {
