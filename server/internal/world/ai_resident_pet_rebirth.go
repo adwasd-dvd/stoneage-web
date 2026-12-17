@@ -241,3 +241,19 @@ func (b *petBlessing) stillTravelling(e *entity) bool {
 		e.pets.Pets[b.materialSlot] == b.mm && b.target.TempNo == b.targetTemplate && b.mm.TempNo == b.materialTemplate &&
 		b.target.Trans == b.trans && b.target.displayName() == b.name
 }
+
+// The optional leveling campaign normally hunts character guardians first.
+// Leave an eligible pet trip on the shared cave maps to normal scoring.
+func (w *World) residentOnPetCaveTrip(e *entity) bool {
+	if e.floor != 300 && (e.floor < 32001 || e.floor > spiritKingFloor) {
+		return false
+	}
+	r := e.aiActor.resident
+	if r.script != nil {
+		return r.script.cavePets != nil
+	}
+	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" {
+		return true
+	}
+	return e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil
+}

@@ -346,6 +346,9 @@ func (w *World) residentCheckpointProblem(e *entity, cp *scriptCheckpoint) (prob
 		return "脚本已不再可用", false
 	}
 	if residentRebirthCavePlan(resume.ActivityID) {
+		if resume.CavePair != "" && (e.window != nil || w.now().Before(r.nextPetQuest)) {
+			return "", true
+		}
 		// The character path must not silently replace a pet trip or vice versa.
 		if resume.CavePair == "invalid" || resume.CavePair != w.residentBlessingCandidate(e, nil).caveStamp() {
 			return "转宠行程的目标宠或 MM 已变化", false

@@ -1341,7 +1341,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			w.recordAIProfile(e.aiActor, "补给", "守关战前耐久不足，先撤回治疗")
 			return true
 		}
-		if w.prepareResidentGuardPets(e) {
+		if w.prepareResidentGuardPets(e) || r.script != nil && r.script.cavePets != nil && !r.script.cavePets.stillTravelling(e) {
 			return true
 		}
 		if dreamGuard(n) {

@@ -22,6 +22,10 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 		w.Rules.EncounterRate = 0
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		p.suspended = false
+		if gap == time.Second {
+			p.key = "ai-player:v1:1:reef"
+			w.EnableFixedResidentLevelingCampaign()
+		}
 		e := w.placeAIActor(p, 300, 157, 209)
 		e.char.Level, e.char.Points = 80, 0
 		e.char.HP, e.char.MP = w.maxHPMP(e)
@@ -29,6 +33,7 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 		e.pets = parsePets("")
 		pet, m := w.petFromEnemy(en), w.petFromEnemy(g.Battle.Enemies[1479])
 		pet.Owner, pet.Level = e.char.ID, 100
+		pet.HP, pet.VariableAI = w.petMaxHP(pet), 10000
 		m.Owner, m.Level, m.LimitLevel = e.char.ID, 79, 79
 		e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = pet, m, 2
 		for _, f := range []int{4, 69, 70, 39, 40, 42, 46} {
@@ -37,6 +42,13 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 		if w.characterRebirthQualification(e) == "" || w.residentBlessingCandidate(e, nil) == nil || !strings.Contains(w.shinzoKnowledge(e, shinzoQuest).Next, "入洞") {
 			t.Error("unexpected prerequisites", w.characterRebirthQualification(e), w.petBlessingAdvice(e))
 			return
+		}
+		if gap == time.Second && (!residentCampaignProfile(e) || !w.residentSeeksRebirthGuardian(e) || w.residentQuestTravelPet(e) < 0) {
+			t.Error("missing competing character campaign")
+			return
+		}
+		if w.pursueResidentActivity(e, "dark-cave-entry") {
+			t.Error("unbound walk")
 		}
 		entry, _ := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
 		check := func(why string) {
