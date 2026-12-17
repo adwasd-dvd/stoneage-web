@@ -180,6 +180,10 @@ func (w *World) chooseResidentIntent(e *entity) {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
+	// Release the saved mail bid on delivery. The next trip still has to win.
+	if e.floor == 1300 && r.script == nil && r.sharedAssist == nil && e.eventDone(38) && residentSelectedBid(r.intent).Quest == marjuPlan {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	// Once the last Meng gift is received, a saved outbound bid can
 	// no longer make progress. Let the resident score the trip home.
 	if e.floor == 1200 && r.sharedAssist == nil && e.eventDone(9) && residentSelectedBid(r.intent).Quest == mengID {
@@ -448,7 +452,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	// and ore deliveries eligible for their normal scores.
 	riteFirst := bestQuestID == "adult-rite" && w.aiActors.adaptiveTraining && e.char.Level >= 60 &&
 		!e.eventDone(4) && !w.residentContinuingSOT(e) && e.floor == 1000 && !w.hasItem(e, 2477) && !w.hasItem(e, 2471)
-	if a, v := w.residentYamTrip(e); v > bestQuest.value {
+	if trip := w.planYamDeparture(e); trip.value > 0 {
+		if trip.value > bestQuest.value {
+			bestQuestID = yamDeparture
+			bestQuest = residentChoice{"quest", "马祖送信后取寄放票飞到卡坦送斧", trip.value}
+		}
+	} else if a, v := w.residentYamTrip(e); v > bestQuest.value {
 		bestQuestID = a.ID
 		bestQuest = residentChoice{"quest", a.Title, v}
 	}

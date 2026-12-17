@@ -795,8 +795,14 @@ const taskGroups = [
     mainHint: "从卡坦村出发可选经水井直达商人。已进井可直接选洞内段。到商人旁停止，买卖由你决定。",
     hint: "分段带路到井口后请自行与看守对话，已进井可直接选洞内段。到商人旁停止，买卖由你决定。" },
   { title: "亚姆亚姆的斧头", main: "quest:yam-axe", aliases: "卡坦 霍特尔 马提 送斧 感谢信 改良斧头", ordered: true,
+    prep: ["quest:yam-trip"], progressID: "quest:yam-trip",
     approach: ["s2-1f6dc5a293e1-p147", "yam-out", "yam-back", "yam-local", "s2-1f6dc5a293e1", "s2-1f6dc5a293e1-p109"],
-    routeHint(choices, target) {
+    routeHint(choices, target, entry) {
+      if (entry?.progress && choices.has(entry.id)) {
+        if (entry.reason) return entry.progress + " · " + entry.reason;
+        const fare = entry.goldBudget > 0 ? "确认后补票 " + entry.goldBudget + " 石币" : "两村票已备齐";
+        return entry.progress + " · " + fare + "。" + (target ? "到卡坦后选亚姆亚姆的斧头，交斧后取信，回卡坦交信。" : "备票后需自行接任务。");
+      }
       const start = target ? "单人从卡坦出发，留 1 格。选目标自动送斧和交信，备霍特尔、卡坦羽毛各一张。" : "留 1 格。";
       if (!this.approach.slice(0, 3).every(id => choices.has(id))) {
         return start + (choices.size === 1 && target ? "" : "当前步行段不全，可按进度选已有路段，缺段自行前往。交斧后再和马提对话拿感谢信，回卡坦交信。");

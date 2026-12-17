@@ -20,6 +20,22 @@ func (w *World) yamTripPlan(e *entity) (proto.AssistScript, *mengRun) {
 	a := proto.AssistScript{ID: yamTripID, Title: "矿坑换证后 · 去卡坦送斧", Native: true, Category: "任务", Folder: "版本任务 › 1.82", Purpose: "单人从矿坑出发。备齐两村单人票且能补回用票时可直飞，否则步行过愿藏桥，遇守卫要战斗。缺送斧用票时在当地各买一张，每张 2000 石币。抵达后另选亚姆亚姆的斧头。", Steps: []string{"前往卡坦村", "备齐送斧的两张单人票"}}
 	fail := func(s string) (proto.AssistScript, *mengRun) { a.Reason = s; return a, nil }
 	back := e.eventDone(5)
+	if w.north34Axe(e) {
+		switch e.floor {
+		case 2006, 2000, 2009, 7407, 7119, 7203, 7305:
+			a.Title = "马祖送信后 · 寄放店备票"
+			a.Progress = "回记录点后准备送斧"
+			a.Purpose = "在寄放店取霍特尔单人票和卡坦单人票，可寄放萨村余票。用卡坦票飞到卡坦，留霍特尔票送斧。"
+			return fail(a.Purpose + "到村后再选准备，缺卡坦回信票需 2000 石币。")
+		case 1300, 1302, 1400:
+			a.Title = "马祖送信后 · 去卡坦送斧"
+			a.Progress = "在霍特尔备票，步行去卡坦。也可回记录点取霍特尔和卡坦单人票，直飞卡坦"
+			if e.floor == 1400 {
+				a.Progress = "已到卡坦，核对送斧用票"
+			}
+			a.Purpose = "霍特尔和卡坦单人票各需一张，缺票可在当地按每张 2000 石币补买。到卡坦后选择亚姆亚姆的斧头。"
+		}
+	}
 	if back {
 		a.Title = "亚姆改良斧 · 回萨村"
 		a.Purpose = "带改良斧和采石鉴定书回萨村。确认使用萨村单人票，缺票步行经愿藏桥，遇守卫要战斗。"
