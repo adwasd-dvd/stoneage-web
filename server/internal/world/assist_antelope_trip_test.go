@@ -157,10 +157,17 @@ func antelopeLoginFlights(t *testing.T, mixed bool) {
 }
 func TestAntelopeResident(t *testing.T) {
 	for _, mixed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed) })
+		t.Run(fmt.Sprintf("mixed=%t", mixed), func(t *testing.T) { antelopeResidentFlights(t, mixed, "") })
 	}
 }
-func antelopeResidentFlights(t *testing.T, mixed bool) {
+func TestAntelopeAdmission(t *testing.T) {
+	for _, action := range []string{"suspend", "readmit", "cancel", "other"} {
+		t.Run(action, func(t *testing.T) { antelopeResidentFlights(t, false, action) })
+	}
+}
+
+func antelopeResidentFlights(t *testing.T, mixed bool, action string) {
+	var paidGold int
 	gold := 44000
 	if mixed {
 		gold = 50000
@@ -196,6 +203,18 @@ func antelopeResidentFlights(t *testing.T, mixed bool) {
 		if e == nil {
 			t.Fatal("missing resident")
 		}
+		if i == 1 && action != "" {
+			if e.floor != 300 || e.char.Gold != paidGold || w.countItem(e, 13065) != 1 {
+				t.Fatalf("reload floor=%d gold=%d tickets=%d", e.floor, e.char.Gold, w.countItem(e, 13065))
+			}
+			if action == "cancel" || action == "other" {
+				w.chooseResidentIntent(e)
+				if antelopeReserved(e, 13065) || residentSelectedBid(p.resident.intent).Quest == antelopeID {
+					t.Fatal("unrelated or cancelled approach reclaimed")
+				}
+				return
+			}
+		}
 		if i >= 1 && i <= 3 && !antelopeReserved(e, 13065) {
 			t.Fatal("lost first approach ticket protection")
 		}
@@ -224,7 +243,39 @@ func antelopeResidentFlights(t *testing.T, mixed bool) {
 				t.Fatal("unprotected material")
 			}
 		}
-		w.saveAIActor(e)
+		if i == 0 && action != "" {
+			if !w.residentCanPause(p) || e.eventNow(30) || e.eventNow(54) || w.countItem(e, 13065) != 1 || p.goal != "辅助 · "+antelopeTitle {
+				t.Fatalf("ineligible pause at %d, goal=%q, tickets=%d", e.floor, p.goal, w.countItem(e, 13065))
+			}
+			paidGold = e.char.Gold
+			if action == "cancel" && !w.cancelResidentSharedAssist(e, p.resident.sharedAssist, "cancel") {
+				t.Fatal("cancel failed")
+			}
+			if action == "other" {
+				p.goal = "另一项任务"
+			}
+			if action == "readmit" {
+				// A previous, unrelated script left a future cooldown timestamp.
+				p.resident.lastScriptUntil = w.now().Add(time.Minute)
+			}
+			p.suspended = true
+			w.removeAIActor(p)
+			if action == "other" && p.goal != "另一项任务" {
+				t.Fatal("other goal overwritten")
+			}
+			if action == "readmit" {
+				p.suspended = false
+				w.startAIResident(p)
+				p.resident.intent = residentIntent{}
+				if p.entity == nil || !antelopeStart(t, w, p.entity) || p.entity.char.Gold != paidGold || w.countItem(p.entity, 13065) != 1 {
+					t.Fatal("same profile failed to resume with original ticket")
+				}
+				return
+			}
+			t.Logf("after %s: goal=%q gold=%d", action, p.goal, paidGold)
+		} else {
+			w.saveAIActor(e)
+		}
 		if !w.Flush(8 * time.Second) {
 			t.Fatal("flush")
 		}
