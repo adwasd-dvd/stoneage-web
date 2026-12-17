@@ -130,78 +130,7 @@ func TestFoobaAntidote(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			floors := []int{floor}
-			tickets, encounters := 0, 0
-			for part := 0; part < 4; part++ {
-				var prompt string
-				w.Do(func() {
-					for i := 0; i < 9000; i++ {
-						if len(floors) == 0 || floors[len(floors)-1] != e.floor {
-							floors = append(floors, e.floor)
-						}
-						now = now.Add(250 * time.Millisecond)
-						e.stepTokens = 2
-						if e.fight != nil {
-							encounters++
-							ft := e.fight
-							if ai {
-								w.aiBattleCommands(e)
-							} else if flee, _ := w.playerAssistWildPolicy(e, ft.room.practiceArea); flee {
-								ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
-							} else {
-								for _, foe := range ft.b.F {
-									if foe.Alive() && foe.Enemy() {
-										ft.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
-										break
-									}
-								}
-							}
-							w.resolveTurn(ft.room)
-							continue
-						}
-						if ai {
-							if e.aiActor.resident.script == nil {
-								break
-							}
-							e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
-							w.stepResidentScript(e)
-						} else {
-							if task.state != "running" {
-								prompt = task.ticketPrompt
-								break
-							}
-							w.advanceAssistTask(e, task)
-						}
-					}
-				})
-				if prompt == "" {
-					break
-				}
-				tickets++
-				w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
-			}
-			w.Do(func() {
-				want := []int{3200, 200, 3300, 3305}
-				if cedar {
-					want = append([]int{3000, 3300, 200}, want...)
-				}
-				if !slices.Equal(floors, want) || encounters == 0 {
-					t.Errorf("floors %v encounters %d", floors, encounters)
-				}
-				t.Log(floors, encounters)
-				if _, ok := w.nativeActivityStep(e, plan); ok {
-					t.Error("completed task offered again")
-				}
-				if !w.hasItem(e, 2447) || w.hasItem(e, 2446) || w.countItem(e, 2449) != 1 || (!ai && (task.state != "done" || tickets != 1+boolInt(cedar))) || ai && e.aiActor.resident.script != nil {
-					step, _ := w.nativeActivityStep(e, plan)
-					t.Errorf("floor %d %d,%d step %s blocked %s inv %v", e.floor, e.x, e.y, step.Task, step.Blocked, residentScriptItemCounts(e))
-					if ai {
-						t.Errorf("review %s", e.aiActor.resident.review)
-					} else {
-						t.Errorf("task %+v", task.result())
-					}
-				}
-			})
+			runFoobaTrip(t, w, e, id, floor, task, &now)
 			if cedar && !t.Failed() {
 				verify := func(w *World, e *entity) {
 					t.Helper()
@@ -465,4 +394,88 @@ func runFoobaFather(t *testing.T, w *World, e *entity, now *time.Time) {
 			w.advanceAssistTask(e, e.assistTask)
 		}
 	}
+}
+
+// The resident can use its first ticket while accepting the bid. Record
+// the starting floor before dispatch so this transition is also checked.
+func runFoobaTrip(t *testing.T, w *World, e *entity, id, floor int, task *playerAssistTask, now *time.Time) {
+	t.Helper()
+	plan, ok := playerAssistPlan(playerQuestPrefix + foobaPlan)
+	if !ok {
+		t.Fatal("missing plan")
+	}
+	ai := task == nil
+	cedar := floor == 3000
+	floors := []int{floor}
+	tickets, encounters := 0, 0
+	for part := 0; part < 4; part++ {
+		var prompt string
+		w.Do(func() {
+			for i := 0; i < 9000; i++ {
+				if len(floors) == 0 || floors[len(floors)-1] != e.floor {
+					floors = append(floors, e.floor)
+				}
+				*now = now.Add(250 * time.Millisecond)
+				e.stepTokens = 2
+				if e.fight != nil {
+					encounters++
+					ft := e.fight
+					if ai {
+						w.aiBattleCommands(e)
+					} else if flee, _ := w.playerAssistWildPolicy(e, ft.room.practiceArea); flee {
+						ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+					} else {
+						for _, foe := range ft.b.F {
+							if foe.Alive() && foe.Enemy() {
+								ft.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
+								break
+							}
+						}
+					}
+					w.resolveTurn(ft.room)
+					continue
+				}
+				if ai {
+					if e.aiActor.resident.script == nil {
+						break
+					}
+					e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+					w.stepResidentScript(e)
+				} else {
+					if task.state != "running" {
+						prompt = task.ticketPrompt
+						break
+					}
+					w.advanceAssistTask(e, task)
+				}
+			}
+		})
+		if prompt == "" {
+			break
+		}
+		tickets++
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: prompt})
+	}
+	w.Do(func() {
+		want := []int{3200, 200, 3300, 3305}
+		if cedar {
+			want = append([]int{3000, 3300, 200}, want...)
+		}
+		if !slices.Equal(floors, want) || encounters == 0 {
+			t.Errorf("floors %v encounters %d", floors, encounters)
+		}
+		t.Log(floors, encounters)
+		if _, ok := w.nativeActivityStep(e, plan); ok {
+			t.Error("completed task offered again")
+		}
+		if !w.hasItem(e, 2447) || w.hasItem(e, 2446) || w.countItem(e, 2449) != 1 || (!ai && (task.state != "done" || tickets != 1+boolInt(cedar))) || ai && e.aiActor.resident.script != nil {
+			step, _ := w.nativeActivityStep(e, plan)
+			t.Errorf("floor %d %d,%d step %s blocked %s inv %v", e.floor, e.x, e.y, step.Task, step.Blocked, residentScriptItemCounts(e))
+			if ai {
+				t.Errorf("review %s", e.aiActor.resident.review)
+			} else {
+				t.Errorf("task %+v", task.result())
+			}
+		}
+	})
 }
