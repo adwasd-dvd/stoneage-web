@@ -249,9 +249,9 @@ func (b *AIActorBrain) QueryGuide(question string) []GuideHit {
 
 // Source: forestry-permit in flows.json, cedarGap and South Island route 35.
 // Keep the original chain's preparation separate from a single permit.
-const permitGuide = "本服「采伐许可证」15级起。初办到乌鲁力村找樵夫巴尔（60,75）领委托书。向哈恩领水壶，找科巴尔特取水，回哈恩处换石斧，交巴尔拿介绍信，再交加加村赛尚（114,69）领证。" +
+const permitGuide = "本服「采伐许可证」15级起。初办到乌鲁力村找樵夫巴尔（60,75）领委托书。向哈恩领水壶，找科巴尔特取水，回哈恩处换石斧，交巴尔拿介绍信，再交加加村赛尚（114,69）领证。重办先找乌鲁力年轻人（46,55）重开委托。" +
 	"用羽毛赶路时，没到乌鲁力才需去乌鲁力的羽毛，另留加加村羽毛。若票已寄存，先在道具寄放店取。" +
-	"南岛第35稿从渔村或伊甸四城记录点起步，连做伐木前建议留15格道具栏。英雄岛涛之圣石要用这张证，交木材换手环会消耗证，想留证就停在领证。"
+	"南岛第35稿从渔村或伊甸四城记录点起步，原稿建议留15格，居民自动连做伐木起步需16格。单人收集14份良质的木材换手环会消耗证。英雄岛涛之圣石要用这张证，想留证就停在领证。"
 
 func permitGuideQuestion(o actorObservation) bool {
 	text := o.Message
@@ -262,6 +262,15 @@ func permitGuideQuestion(o actorObservation) bool {
 			text = o.Goal + " " + o.Reason
 		}
 	}
-	return strings.Contains(text, "采伐许可证") || strings.Contains(text, "伐木许可证") ||
-		(strings.Contains(text, "办证") && (strings.Contains(text, "乌鲁力") || strings.Contains(text, "南岛") || strings.Contains(text, "伐木")))
+	if strings.Contains(text, "办证") && (strings.Contains(text, "乌鲁力") || strings.Contains(text, "南岛") || strings.Contains(text, "伐木")) {
+		return true
+	}
+	if !strings.Contains(text, "采伐许可证") && !strings.Contains(text, "伐木许可证") {
+		return false
+	}
+	if strings.Contains(text, "英雄岛") || strings.Contains(text, "涛之圣石") {
+		return !strings.Contains(text, "已有") && !strings.Contains(text, "拿到") && !strings.Contains(text, "有了") &&
+			(strings.Contains(text, "怎么领") || strings.Contains(text, "在哪领") || strings.Contains(text, "怎么办理"))
+	}
+	return true
 }
