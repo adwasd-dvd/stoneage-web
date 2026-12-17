@@ -1066,15 +1066,20 @@ def bbs_experience_post(post, now):
     else:
         status = "待独立复验"
     minimum = 5 * max(0, bbs_int(key.get("levelBand"))) + 1
+    low, high = exp.get("minCost"), exp.get("maxCost")
+    facts = [
+        f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
+        f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
+        f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
+    ]
+    if type(low) is int and type(high) is int and 0 <= low <= high:
+        facts.append(f"实测花费 {bbs_number(low)}–{bbs_number(high)} 石币")
+        if low < high:
+            facts.append("历史成交价不一，购买前请核对柜台报价")
     return {
         "id": bbs_int(post.get("id")), "line": bbs_int(post.get("line")), "created": created,
         "author": "匿名居民", "title": f"缺少 {exp.get('itemName') or '指定道具'} ×{bbs_int(key.get('count'))}",
-        "facts": [
-            f"脚本 {key.get('program') or '未知'} 第 {bbs_int(key.get('step'))} 步 · 版本 {revision}",
-            f"{exp.get('floorName') or '未知地图'} · 样本等级 {minimum}–{minimum + 4}",
-            f"在 {exp.get('shopFloorName') or '对应地图'} 的原生商店补给后，用于原任务",
-            f"实测花费 {bbs_number(exp.get('minCost'))}–{bbs_number(exp.get('maxCost'))} 石币",
-        ],
+        "facts": facts,
         "stale": stale, "event": False, "experienceStatus": status, "adopted": 0,
         "results": {"good": 0, "poor": 0, "fail": 0},
         "supplyRecords": {"consumed": consumed, "unchanged": unchanged},
