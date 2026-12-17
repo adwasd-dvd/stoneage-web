@@ -20,6 +20,7 @@ const (
 type aiResident struct {
 	katanTalk        sceneryTalk
 	kelTalk          sceneryTalk
+	blueTalk         sceneryTalk
 	kinzoTalk        [2]sceneryTalk
 	sceneryWakeFloor int
 	abuVisit         string    // independent spring stops, never authorize a tour battle
@@ -1585,10 +1586,16 @@ func (w *World) prepareAIResident(e *entity) bool {
 	traveling := !r.returning && (r.nativeRouteID != "" || r.trainingRoute != nil &&
 		(e.floor == fishingOutskirts || residentDungeonAt(e.floor) == r.trainingRoute))
 	inField := e.floor == fishingOutskirts || e.floor == 300 || residentDungeonAt(e.floor) != nil
-	// Kel is a practice point outside the usual dungeon circuits. Keep
-	// the normal field recovery margin for a supervised MM session.
-	kelTraining := e.floor == 10103 && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && kelReturnStage(e, r.practicePet) && w.residentMarefiaTrainee(e, r.practicePet)
-	preparing := w.aiActors.adaptiveTraining && (kelTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
+	if w.aiActors.adaptiveTraining && w.fordCarePending(e) {
+		return w.prepareResidentFieldRecovery(e, hp, e.char.HP >= 0 && e.char.HP*4 < hp*3, false, true)
+	}
+	if e.floor == 30104 && w.aiActors.adaptiveTraining && r.practicePet == nil && w.prepareBlueDeparture(e, hp, mp) {
+		return true
+	}
+	// Keep the normal recovery margin at MM practice sites outside
+	// the usual dungeon circuits.
+	mmTraining := (e.floor == 30104 || e.floor == 10103) && r.practicePet != nil && r.practicePet == w.petAt(e, e.pets.Battle) && (fordTraining(e, r.practicePet) || kelReturnStage(e, r.practicePet)) && w.residentMarefiaTrainee(e, r.practicePet)
+	preparing := w.aiActors.adaptiveTraining && (mmTraining || inField || traveling || r.script != nil && r.script.activityID != "" ||
 		e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 	recoverHP := hurt || preparing && e.char.HP >= 0 && e.char.HP*5 < hp*4
 	if run := r.script; run != nil && run.recovery != nil {

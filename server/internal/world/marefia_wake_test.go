@@ -232,6 +232,39 @@ func TestResidentMarefiaKelHealthHints(t *testing.T) {
 	})
 }
 
+func TestResidentMarefiaBlueHealthHints(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		e := w.placeAIActor(p, 21201, 60, 56)
+		prepareSharedAssistResident(w, e)
+		e.char.Level = 90
+		e.setEventDone(4)
+		e.setEventDone(70)
+		w.addItem(e.inv, w.newItem(g.Items[19624]))
+		m := w.petFromEnemy(g.Battle.Enemies[1479])
+		m.Owner, m.Level, m.LimitLevel = e.char.ID, 45, 45
+		m.HP = w.petMaxHP(m) / 3
+		e.pets.Pets[2] = m
+		// At 33% HP, BOTH4 can be selected instead of EVENTRUN15.
+		var seed uint64
+		for rand.New(rand.NewPCG(2119, seed)).IntN(2) != 1 {
+			seed++
+		}
+		for i := 1; i <= sceneryTalkLimit; i++ {
+			w.rnd = rand.New(rand.NewPCG(2119, seed))
+			if w.resumeSceneryTalk(e) != (i < sceneryTalkLimit) || m.LimitLevel != 45 || p.resident.blueTalk.tries != i {
+				t.Error("injury hint", i, m.LimitLevel)
+				return
+			}
+		}
+		if w.resumeSceneryTalk(e) || p.resident.blueTalk.tries != sceneryTalkLimit {
+			t.Error("unbounded retries")
+		}
+	})
+}
+
 func TestResidentMarefiaKelDelayed(t *testing.T) {
 	w, _, g := setup(t)
 	loadSealLibrary(t, w, true)

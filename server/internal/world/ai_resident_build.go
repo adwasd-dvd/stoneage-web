@@ -82,6 +82,9 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		}
 	}
 	if r.practicePet != nil {
+		if w.fordCarePending(e) {
+			return
+		}
 		if w.fixedResidentLeveling(e) && !r.returning && r.intent.Goal == "pet" &&
 			r.practicePet.TempNo >= 901 && r.practicePet.TempNo <= 904 &&
 			r.practicePet == w.petAt(e, e.pets.Battle) &&
@@ -118,7 +121,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		return // a recent pet_swap for this target area (#610) or by the assist (#623) stands
 	}
 	current := e.pets.Battle
-	if w.keepKatanTrainee(e) {
+	if w.keepKatanTrainee(e) || w.keepBlueVeteran(e) {
 		return
 	}
 	// With the assist's pet swap on, this choice and the assist share one

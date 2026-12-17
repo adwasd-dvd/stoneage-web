@@ -384,7 +384,7 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
 	if d.program != nil && mmPracticeWalk(d.program.ID) {
 		if e.aiActor != nil {
-			if _, leg := w.residentMarefiaLeg(e); d.program.ID != mmKelReturn || leg != mmKelReturn {
+			if _, leg := w.residentMarefiaLeg(e); leg != d.program.ID {
 				return assistReasonUnavailable, "居民根据战力和补给自行选择练宠地点。"
 			}
 		}

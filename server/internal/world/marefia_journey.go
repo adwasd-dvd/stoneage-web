@@ -9,7 +9,7 @@ import (
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -79,6 +79,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	}
 	if m.Level < m.LimitLevel {
 		switch {
+		case fordStage(e, m):
+			id, hint := w.fordHint(e)
+			return id, progress + hint
 		case kelReturnStage(e, m):
 			switch e.floor {
 			case 1000, 100, 10101, 10102, 10103:
@@ -168,6 +171,21 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
 	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
+	if m.Level == 45 && floor == 21201 && m.TempNo == transPetRebel {
+		hint = blueAdvice
+		if e.char.Level < 65 || !e.eventDone(4) || e.party != nil {
+			return "", progress + hint
+		}
+		if e.floor == 30104 {
+			if w.kelFlightBlocked(e) {
+				return "", progress + kelNoFlight + hint
+			}
+			if w.blueTicket(e) >= 0 {
+				return "", progress + "可手动使用奇喀喀单人羽毛（13066）。" + hint
+			}
+			return "", progress + hint
+		}
+	}
 	if kinzoDestination(m.Level, floor) {
 		hint = kinzoAdvice
 		if e.floor == 10103 && m.TempNo == transPetRebel && (m.Level == 35 || m.Level == 40) {
@@ -189,7 +207,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			continue
 		}
 		// A shared map alone does not establish that a route is reachable.
-		resume := (p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
+		resume := (p.ID == blueSceneryID && e.floor == 200 || p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
 		if p.Floor != e.floor && !resume {
 			continue
 		}

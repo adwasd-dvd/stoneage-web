@@ -405,7 +405,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 	starter, investment := -1, -1
 	bestForecast := 0
 	for slot, pet := range e.pets.Pets {
-		active := pet != nil && pet == e.aiActor.resident.practicePet && (e.floor == fishingOutskirts || e.floor == 10103 && kelPracticeStage(e, pet) || e.floor == 5540 && poruPracticeStage(e, pet))
+		active := pet != nil && pet == e.aiActor.resident.practicePet && (fordTraining(e, pet) || e.floor == fishingOutskirts || e.floor == 10103 && kelPracticeStage(e, pet) || e.floor == 5540 && poruPracticeStage(e, pet))
 		// Start with a healthy baby. Keep an ongoing supervised session
 		// through ordinary chip damage, with recovery between fights.
 		minHP := 75
@@ -456,6 +456,9 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
+	if m.LimitLevel == 45 {
+		return "带玛蕾菲雅练到 45 级，准备去碧青洞窟"
+	}
 	if m.LimitLevel == 35 || m.LimitLevel == 40 {
 		return fmt.Sprintf("带玛蕾菲雅练到 %d 级，准备从加加村过桥", m.LimitLevel)
 	}
@@ -489,6 +492,10 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 		}
 	case 30:
 		if !poruPracticeStage(e, pet) {
+			return false
+		}
+	case 45:
+		if !fordTraining(e, pet) {
 			return false
 		}
 	case 25, 35, 40:
@@ -689,7 +696,7 @@ func (w *World) residentCampaignYearBeast(e *entity) int {
 func (w *World) residentPetPracticeOffer(e *entity) int {
 	r := e.aiActor.resident
 	circuit := r.circuit
-	field := e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
+	field := e.floor == 30104 || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540
 	if (!field && e.floor != fishingOutskirts && e.floor != fishingVillage && e.floor != 1000 && e.floor != circuit.villageFloor && e.floor != circuit.homeFloor) ||
 		e.char.Level < 15 || r.returning || r.script != nil || e.party != nil ||
 		r.nativeRouteID != "" || r.trainingRoute != nil || residentHasFreight(e) ||
@@ -721,7 +728,7 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 	}
 	if field {
 		pet := e.pets.Pets[slot]
-		if !(kelPracticeStage(e, pet) || poruPracticeStage(e, pet)) || !w.residentMarefiaTrainee(e, pet) || !w.fieldPracticeReady(e, slot) {
+		if !(fordTraining(e, pet) || kelPracticeStage(e, pet) || poruPracticeStage(e, pet)) || !w.residentMarefiaTrainee(e, pet) || !w.fieldPracticeReady(e, slot) {
 			return -1
 		}
 		return slot
@@ -799,6 +806,11 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		}
 		w.beginResidentPractice(e, slot)
 		w.walkResidentPracticeArea(e, poruPracticeAnchor, poruPracticeArea)
+		return true
+	}
+	if trainee != nil && fordTraining(e, pet) {
+		w.beginResidentPractice(e, slot)
+		w.walkResidentPracticeArea(e, fordAnchor, 392)
 		return true
 	}
 	if trainee != nil && kelPracticeStage(e, pet) {

@@ -225,10 +225,21 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if e.floor == 1000 && residentSelectedBid(r.intent).marefiaLeg == mmKelFeather {
 		r.intent.Until, r.nextIntent = now, now
 	}
+	if e.floor == 3300 || e.floor == 5000 || e.floor == 3400 {
+		b := residentSelectedBid(r.intent)
+		if e.floor == 5000 && b.marefiaLeg == mmFordTicket || e.floor == 3400 && b.marefiaLeg == mmBlueTicket {
+			r.intent.Until, r.nextIntent = now, now
+		}
+		if e.floor == 3300 && b.marefiaLeg != mmFordTicket {
+			if _, leg := w.residentMarefiaLeg(e); leg == mmFordTicket {
+				r.intent.Until, r.nextIntent = now, now
+			}
+		}
+	}
 	// After a reload the saved trip can outlive the cap increase.
-	if (e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
+	if (e.floor == 30104 || e.floor == 1200 || e.floor == 10103 || e.floor == 5542 || e.floor == 5540) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
-		if bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
+		if bid.marefiaLeg == mmFordWalk || bid.marefiaLeg == mmKelReturn || bid.Script == mmKelFromCamp || bid.Script == mmKelVillage || bid.Script == mmAirportWalk || r.intent.Goal == "pet" && bid.trainee == nil {
 			if slot := w.residentPetPracticeOffer(e); slot >= 0 {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -811,6 +822,14 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			trainee = journeyPetCandidate
 			rate = 6
 			switch leg {
+			case mmFordTicket:
+				reason = "使用福村单人羽毛，带 MM 入洞练级"
+			case mmFordWalk:
+				reason = fordAdvice
+			case mmBlueTicket:
+				reason = "使用奇喀喀单人羽毛，准备去碧青洞窟"
+			case blueSceneryID:
+				reason = "陪 MM 通过看门人去碧青看风景"
 			case mmKinzoFeather:
 				reason = "使用已有加加村单人羽毛，换主战宠过近藏桥"
 			case mmKelFeather:
@@ -910,7 +929,12 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 						bid.practiceFeather = e.inv[i]
 					}
 				}
-				if leg == mmAirportFeather {
+				if leg == mmBlueTicket {
+					if i := w.blueTicket(e); i >= 0 {
+						bid.practiceFeather = e.inv[i]
+					}
+				}
+				if leg == mmFordTicket || leg == mmAirportFeather {
 					if i := w.airportFeatherSlot(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
 					}

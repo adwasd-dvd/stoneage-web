@@ -223,6 +223,18 @@ func (w *World) residentKinzoDeparture(e *entity) *Pet {
 		return nil
 	}
 	// Validate the state after landing, including the ticket just consumed.
+	at := afterPracticeFlight(e, ticket, 3000, 94, 97)
+	pick, leg := w.residentKinzoLeg(&at)
+	if pick != m || kinzoCrossing(leg) != m.Level {
+		return nil
+	}
+	d := w.importedAssistRoutes[leg]
+	if !w.practiceLandingReady(&at, d) {
+		return nil
+	}
+	return m
+}
+func afterPracticeFlight(e *entity, ticket, f, x, y int) entity {
 	at, inv := *e, *e.inv
 	at.inv = &inv
 	if inv[ticket].count() == 1 {
@@ -232,20 +244,18 @@ func (w *World) residentKinzoDeparture(e *entity) *Pet {
 		left.Pile--
 		inv[ticket] = &left
 	}
-	at.floor, at.x, at.y = 3000, 94, 97
-	pick, leg := w.residentKinzoLeg(&at)
-	if pick != m || kinzoCrossing(leg) != m.Level {
-		return nil
-	}
-	d := w.importedAssistRoutes[leg]
-	if reason, _ := w.script2StartBlock(&at, d, false); reason != "" {
-		return nil
+	at.floor, at.x, at.y = f, x, y
+	return at
+}
+func (w *World) practiceLandingReady(at *entity, d residentTrainingDestination) bool {
+	if reason, _ := w.script2StartBlock(at, d, false); reason != "" {
+		return false
 	}
 	route := d.script
-	if len(route.Steps) == 0 || route.Steps[0].Floor != at.floor || !w.residentPathReaches(&at, nativeRouteWaypoint(route.Steps[0]), 50) {
-		return nil
+	if len(route.Steps) == 0 || route.Steps[0].Floor != at.floor || !w.residentPathReaches(at, nativeRouteWaypoint(route.Steps[0]), 50) {
+		return false
 	}
-	return m
+	return true
 }
 
 // Only use carried recovery items if a healthy team could actually depart.
@@ -263,13 +273,13 @@ func (w *World) prepareKinzoCrossing(e *entity, m *Pet) bool {
 // Match the two points for limited bag space in residentMarketValue.
 // Only a funded, supplied practice trip can compete with selling the loot.
 func (w *World) kinzoContinuity(e *entity, bid residentBid, state residentDecisionState) (residentScoreFactor, bool) {
-	if e.floor != 10103 || bid.trainee == nil || state.FreeBag >= 5 || state.Spendable < state.Reserve || state.ReviewShortfall > 0 || w.residentCashShortfall(e) > 0 {
+	if (e.floor != 10103 && e.floor != 30104) || bid.trainee == nil || state.FreeBag >= 5 || state.Spendable < state.Reserve || state.ReviewShortfall > 0 || w.residentCashShortfall(e) > 0 {
 		return residentScoreFactor{}, false
 	}
-	if bid.marefiaLeg == mmKinzoFeather && bid.practiceFeather != nil && bid.practiceFeather.count() == 1 {
+	if (bid.marefiaLeg == mmKinzoFeather || bid.marefiaLeg == mmBlueTicket) && bid.practiceFeather != nil && bid.practiceFeather.count() == 1 {
 		return residentScoreFactor{"使用回程羽毛可腾出一个背包空位", 2}, true
 	}
-	if bid.marefiaLeg == "" && kelReturnStage(e, bid.trainee) && e.aiActor.resident.practicePet == bid.trainee && w.jajaFeather(e) >= 0 && !w.kelFlightBlocked(e) && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
+	if bid.marefiaLeg == "" && (kelReturnStage(e, bid.trainee) && w.jajaFeather(e) >= 0 || fordTraining(e, bid.trainee) && w.blueTicket(e) >= 0) && e.aiActor.resident.practicePet == bid.trainee && !w.kelFlightBlocked(e) && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
 		return residentScoreFactor{"有药和回程羽毛，继续当前 MM 陪练可省去往返", 2}, true
 	}
 	return residentScoreFactor{}, false
