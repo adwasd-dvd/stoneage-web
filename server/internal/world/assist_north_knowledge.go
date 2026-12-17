@@ -10,6 +10,23 @@ import (
 // in different directions. The notes never authorize starting a task.
 func (w *World) mengKnowledge(e *entity, a proto.AssistScript) *questKnowledge {
 	k := &questKnowledge{Quest: a.Title, Level: e.char.Level, RequiredLevel: 30, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: a.Reason}
+	if t := e.assistTask; t != nil && t.start.ID == mengID && t.meng != nil && !e.eventDone(9) {
+		m := t.meng
+		if len(m.legs) == 0 || e.party != nil || m.signature != w.mengHash(e) || m.legs[0].route.Floor != e.floor {
+			k.Phase, k.Next = "unconfirmed", "委托、物资或位置变化，请重新确认梦德路线。"
+		} else {
+			k.Phase, k.Next = "route", m.legs[0].title
+			if residentHasFreight(e) || w.automaticWarpBlocked(e) {
+				for _, leg := range m.legs {
+					if leg.route.Action == "feather" {
+						k.Phase, k.Next = "unconfirmed", "返程飞行受限，请先核对携带物。"
+						break
+					}
+				}
+			}
+		}
+		return k
+	}
 	switch {
 	case e.eventDone(9):
 		k.Phase = "done"
@@ -27,7 +44,7 @@ func (w *World) mengKnowledge(e *entity, a proto.AssistScript) *questKnowledge {
 		default:
 			k.Next = "梦德三村均已领奖。"
 		}
-	case e.eventDone(12) && a.Reason != "":
+	case a.Reason != "" && (e.eventDone(10) || e.eventDone(11) || e.eventDone(12) || w.hasItem(e, 2419) || w.hasItem(e, 2420)):
 		var left []string
 		if !e.eventDone(11) {
 			left = append(left, "卡坦")
@@ -50,6 +67,8 @@ func (w *World) sadonKnowledge(e *entity, a proto.AssistScript, p sadonPhase) *q
 		k.Phase = "done"
 	case a.Reason != "":
 		k.Phase = "unconfirmed"
+	case e.assistTask != nil && e.assistTask.start.ID == sadonID && !e.assistTask.sadonMatches(p, a.MaterialIDs, e.fight != nil):
+		k.Phase, k.Next = "unconfirmed", "传家宝或足迹进度有变，请重新确认。"
 	case p == sadonBegin:
 		k.Phase, k.Next, k.NeedFree, k.RequiredLevel = "accept", sadonSteps[p], 4, 16
 	case p == sadonReturn:

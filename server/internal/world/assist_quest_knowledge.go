@@ -240,6 +240,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 			}
 		}
 	}
+	if e.floor == 1200 && e.eventDone(9) && r.script == nil && r.sharedAssist == nil && e.assistTask == nil && r.lastScript == mengID && w.now().Before(r.lastScriptUntil) && (r.intent.Goal == "" || !w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).Quest == mengID) {
+		return w.questKnowledgeFor(e, mengID)
+	}
 	if r.script == nil && r.sharedAssist == nil && e.assistTask == nil && e.floor >= 32001 && e.floor <= spiritKingFloor && e.char.Level >= transMinLevel && e.char.Trans < transMax {
 		return w.questKnowledgeFor(e, darkChainID)
 	}

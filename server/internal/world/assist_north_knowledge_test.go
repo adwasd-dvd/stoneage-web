@@ -1,9 +1,12 @@
 package world
 
 import (
-	"sa/server/internal/activities"
 	"strings"
 	"testing"
+	"time"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/proto"
 )
 
 func TestNorthKnowledge(t *testing.T) {
@@ -30,6 +33,17 @@ func TestNorthKnowledge(t *testing.T) {
 	}
 	exChar(w, id, func(e *entity) {
 		equipGemTraveller(t, w, e)
+		e.setEventNow(9)
+		e.setEventNow(10)
+		e.setEventDone(11)
+		e.inv = &inventory{}
+		w.addItem(e.inv, w.newItem(g.Items[2419]))
+	})
+	check(mengID, "partial", "霍特尔、柯尔克")
+	exChar(w, id, func(e *entity) {
+		e.inv = &inventory{}
+		e.clearEventNow(10)
+		e.clearEvent(11)
 		e.setEventDone(12)
 		e.setEventDone(10)
 		e.setEventNow(9)
@@ -85,6 +99,21 @@ func TestNorthKnowledgeResident(t *testing.T) {
 		}
 		e := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1100, 48, 91)
 		e.char.Level = 70
+		r := e.aiActor.resident
+		w.placeOnFloor(e, 1200, 96, 75, 0)
+		for _, event := range []int{9, 10, 11, 12, 38} {
+			e.setEventDone(event)
+		}
+		w.addItem(e.inv, w.newItem(w.game.Items[2415]))
+		r.lastScript, r.lastScriptUntil = mengID, w.now().Add(time.Minute)
+		if k := w.currentQuestKnowledge(e); k == nil || !strings.Contains(k.Next, "回萨村寄放") {
+			t.Error(k)
+		}
+		r.lastScriptUntil = w.now()
+		if k := w.currentQuestKnowledge(e); k != nil {
+			t.Error("old advice", k)
+		}
+		w.placeOnFloor(e, 1100, 48, 91, 0)
 		e.assistTask = &playerAssistTask{plan: activities.Plan{ID: "sadon"}}
 		if k := w.currentQuestKnowledge(e); k == nil || k.Phase != "accept" || k.NeedFree != 4 {
 			t.Error(k)
@@ -94,4 +123,39 @@ func TestNorthKnowledgeResident(t *testing.T) {
 			t.Error(k)
 		}
 	})
+}
+
+func TestNorthKnowledgeLiveLeg(t *testing.T) {
+	w, db, g := setup(t)
+	gemLibrary(t, w)
+	c := newChar(t, db, "kguide", 1400, 71, 77)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	exChar(w, int(c.ID), func(e *entity) {
+		equipGemTraveller(t, w, e)
+		removeAntelopeFeather(e)
+		for _, event := range []int{9, 10, 11} {
+			e.setEventNow(event)
+		}
+		for _, id := range []int{2419, 2420, 13052, 13062, 13070} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		a := w.mengEntry(e)
+		task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: mengID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: a.GoldBudget})
+		if task == nil {
+			t.Error(a.Reason)
+			return
+		}
+		w.stepMeng(e, task)
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Next != "归还卡坦保护石" {
+			t.Error(k)
+		}
+		e.inv[residentFreightFeatherItemSlot(e, 2419)] = nil
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" {
+			t.Error(k)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
 }
