@@ -72,6 +72,32 @@ func TestMarefiaKnowledge(t *testing.T) {
 					t.Errorf("stale bag %+v", k)
 				}
 			}
+			other := *pet
+			other.LimitLevel += 5
+			pet.HP = 0
+			for _, slot := range []int{0, 2} {
+				e.pets.Pets[slot] = &other
+				if got := w.currentQuestKnowledge(e); got.Phase != "unavailable" {
+					t.Errorf("slot %d changed advice %+v", slot, got)
+				}
+				e.pets.Pets[slot] = nil
+			}
+			pet.HP = 100
+			if tc.level == 65 {
+				oldFloor := e.floor
+				e.floor = d.floor
+				var objects []*entity
+				for range 81 {
+					objects = append(objects, w.putGround(e.floor, e.x, e.y, "gold", "", 0, &ground{}))
+				}
+				if got := w.currentQuestKnowledge(e); got.Phase != "crowded" || strings.Contains(got.Next, "放在面前") {
+					t.Errorf("crowded %+v", got)
+				}
+				for _, o := range objects {
+					w.removeGround(o)
+				}
+				e.floor = oldFloor
+			}
 			pet.Owner++
 			if w.currentQuestKnowledge(e).Phase != "prepare" {
 				t.Error("other owner")

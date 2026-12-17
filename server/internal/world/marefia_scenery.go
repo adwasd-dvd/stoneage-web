@@ -151,36 +151,48 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 		}
 		return k
 	}
-	k.Phase = "prepare"
-	k.Next = "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。" + hint
+	// Prefer a usable pet on this route (above), then one blocked only
+	// by crowding, then an alternate destination. Never let bag order
+	// turn a different pet's completed step into advice to repeat it.
+	k.NeedFree = 0
+	var crowded, unavailable, raised bool
+	var alternate int
 	for slot, p := range e.pets.Pets {
 		if p == nil || p.Owner != e.char.ID || p.Away || p.Level != level || (p.TempNo != transPetRebel && p.TempNo != transPetRebl2) {
 			continue
 		}
-		if p.LimitLevel > level {
-			k.Phase = "raised"
-			k.Next = fmt.Sprintf("本人这只 %d 级 MM 的上限已是 %d 级，无需重复解锁。", level, p.LimitLevel)
-			k.NeedFree = 0
+		switch {
+		case p.LimitLevel > level:
+			raised = true
+		case p.LimitLevel != level:
 			continue
-		}
-		if p.LimitLevel != level {
-			continue
-		}
-		if !w.sceneryPetAvailable(e, slot, level) {
-			k.Phase = "unavailable"
-			k.NeedFree = 0
-			k.Next = "这只 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
-			continue
-		}
-		floor, next := w.marefiaScenery(p.TempNo, level, e.floor)
-		if floor != 0 && next > level && floor != d.floor && p.TempNo == transPetRebl2 {
-			k.Phase = "other-map"
-			k.Next = fmt.Sprintf("这条路线只适用于一代 MM。二代 MM 的 %d 级景点在地图 %d。", level, floor)
-			if level == 25 {
-				k.Next = "这条路线只适用于一代 MM。二代 MM 请去飞龙场（地图 5577 或 5578），在 5578 对话后若上限未变，请再对话。"
+		case !w.sceneryPetAvailable(e, slot, level):
+			unavailable = true
+		default:
+			floor, next := w.marefiaScenery(p.TempNo, level, e.floor)
+			if floor == d.floor && e.floor == d.floor && w.petDropBlock(e, slot) != "" {
+				crowded = true
 			}
-			break
+			if floor != 0 && next > level && floor != d.floor && p.TempNo == transPetRebl2 {
+				alternate = floor
+			}
 		}
+	}
+	switch {
+	case crowded:
+		k.Phase, k.Next = "crowded", "景点附近太拥挤，先在同一地图找个空旷位置，再与 MM 对话。"
+	case alternate > 0:
+		k.Phase = "other-map"
+		k.Next = fmt.Sprintf("这条路线只适用于一代 MM。二代 MM 的 %d 级景点在地图 %d。", level, alternate)
+		if level == 25 {
+			k.Next = "这条路线只适用于一代 MM。二代 MM 请去飞龙场（地图 5577 或 5578），在 5578 对话后若上限未变，请再对话。"
+		}
+	case unavailable:
+		k.Phase, k.Next = "unavailable", "达到当前上限的 MM 暂不能看风景，请先检查体力、委托、骑乘和携带状态。"
+	case raised:
+		k.Phase, k.Next = "raised", fmt.Sprintf("本人携带的 %d 级 MM 已提高上限，无需重复解锁。", level)
+	default:
+		k.Phase, k.Next = "prepare", "未找到可在此解锁的本人 MM，仍可运行脚本到达景点。"+hint
 	}
 	return k
 }
