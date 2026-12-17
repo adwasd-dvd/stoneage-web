@@ -80,6 +80,15 @@ func indexResidentGuide(doc string) []residentGuideExcerpt {
 }
 
 func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcerpt {
+	// Follow-up searches may retain only the pet name. Surface both
+	// acquisition and eligibility without changing the direct chat handler.
+	switch strings.ToUpper(strings.TrimSpace(o.Message)) {
+	case "玛蕾菲雅", "玛雷菲雅", "马雷菲亚", "MM", "一代玛蕾菲雅", "二代玛蕾菲雅", "一代MM", "二代MM":
+		return []residentGuideExcerpt{
+			{Title: "玛蕾菲雅领取", Text: marefiaBox + marefiaRepeat},
+			{Title: "宠物转生", Text: petRebirthGuide},
+		}
+	}
 	stages := heroStageGuides(o.Message)
 	if permitGuideQuestion(o) {
 		stages = append(stages, residentGuideExcerpt{Title: "南岛 · 采伐许可证", Text: permitGuide})

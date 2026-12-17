@@ -179,3 +179,16 @@ func TestMarefiaBoxWithoutQuest(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestResidentGuideMarefiaNameLookup(t *testing.T) {
+	b := &AIActorBrain{guide: []residentGuideExcerpt{{Title: "玛蕾菲雅任务", Text: "旧攻略", legacy: true}}}
+	for _, q := range []string{" 玛蕾菲雅 ", "玛雷菲雅", "马雷菲亚", "二代玛蕾菲雅", "一代MM", "mm"} {
+		h := b.QueryGuide(q)
+		if len(h) != 2 || h[0].Source != "本版内置攻略" || h[0].Excerpt != marefiaBox+marefiaRepeat || h[1].Excerpt != petRebirthGuide {
+			t.Fatalf("%q: %+v", q, h)
+		}
+	}
+	if petRebirthAnswer("玛蕾菲雅") != "" || len((&AIActorBrain{}).QueryGuide("今天带着玛蕾菲雅散步")) != 0 {
+		t.Fatal("unrelated chat should not trigger a pet guide")
+	}
+}
