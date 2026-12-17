@@ -333,6 +333,14 @@ func (w *World) planAIActorWithStall(e *entity, reason string, stall residentSta
 			}
 			p.planning = false
 			if activityReview {
+				// The model can still choose a scored goal. For protected
+				// exchanges retain only the verified rule, even on late replies.
+				if ticket != nil && ticket.conditions.protectedHandIn {
+					d.Reason = "交付暂停，先核对任务宠和材料。" + ticket.blocked
+					if strings.TrimSpace(d.Diagnosis) != "" {
+						d.Diagnosis = "本服交付保护生效，未采用模型处置建议"
+					}
+				}
 				if diagnosis := []rune(strings.Join(strings.Fields(d.Diagnosis), " ")); len(diagnosis) > 0 {
 					if ticket != nil {
 						w.aiActors.activityReviews.Diagnosed++
