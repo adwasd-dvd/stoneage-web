@@ -484,6 +484,7 @@ func TestResidentPracticesPetToOpenNamedTrainingRoute(t *testing.T) {
 
 func TestResidentLooksForCompatibleWildMountAndKeepsPetInBag(t *testing.T) {
 	w, _, game := setup(t)
+	var fed, capture bool
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -512,11 +513,17 @@ func TestResidentLooksForCompatibleWildMountAndKeepsPetInBag(t *testing.T) {
 			return
 		}
 		pet.VariableAI = -10000
-		food := game.Items[24154]
+		food := game.Items[1598] // 安抚之素. 24154 is the sprite, not the item ID.
+		if food == nil || residentPetFoodLoyalty(food) != 30 {
+			t.Error("missing native loyalty food 1598")
+			return
+		}
 		e.inv[data.EquipSlots] = w.newItem(food)
 		before := w.petLoyalty(e, pet)
 		if !w.stepResidentPetCare(e) || w.petLoyalty(e, pet) <= before || e.inv[data.EquipSlots] != nil {
 			t.Error("the resident did not use its own loyalty food through the ordinary item action")
+		} else {
+			fed = true
 		}
 		var enemy *data.Enemy
 		for _, candidate := range game.Battle.Enemies {
@@ -540,8 +547,13 @@ func TestResidentLooksForCompatibleWildMountAndKeepsPetInBag(t *testing.T) {
 		w.aiBattleCommands(e)
 		if cmd := e.fight.cmd; cmd == nil || cmd.Kind != battle.Capture || cmd.Target != tiger.Slot {
 			t.Errorf("resident did not try the native capture action for a compatible mount: %+v", cmd)
+		} else {
+			capture = true
 		}
 	})
+	if n := w.Panics(); n != 0 || !fed || !capture {
+		t.Fatalf("wild mount callback: panics=%d fed=%t capture=%t", n, fed, capture)
+	}
 }
 
 func TestResidentChoosesCaptureScriptAndSettlesOnlyAYieldedPet(t *testing.T) {
