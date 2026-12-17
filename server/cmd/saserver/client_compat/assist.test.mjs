@@ -4243,7 +4243,7 @@ test("shell exchange warns about repeat island trips before consent", t => {
   const prompts = withConfirm(t, () => yes);
   const row = { id: "quest:shell-flower", native: true, materialIDs: [2414], materials: ["不可思议的贝壳"] };
   assert.equal(assist.startNative(row), null);
-  assert.match(prompts.at(-1), /日美子.*不可思议的贝壳.*仙尼亚的花.*英雄岛/);
+  assert.match(prompts.at(-1), /日美子.*不可思议的贝壳.*仙尼亚的花.*英雄岛.*哥亚山.*领取和交付回信.*贝壳/);
   assert.equal(sent.length, 0);
   yes = true;
   assist.startNative(row);

@@ -206,6 +206,13 @@ func TestShellFlowerHandoffs(t *testing.T) {
 		check(true)
 		e.setEventNow(2)
 		check(false)
+		// The player may choose to replace the shell later.
+		e.setEventDone(7)
+		check(false)
+		e.setEventNow(8)
+		check(false)
+		e.clearEvent(7)
+		e.clearEvent(8)
 		for _, item := range []int{2414, 2415, 2552, 2564} {
 			slot := add(item)
 			check(true)
@@ -323,11 +330,18 @@ func TestShellFlowerResidentReload(t *testing.T) {
 		e.char.Level = 30
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		check(true)
-		for _, event := range []int{6, 7, 23, 24, 25, 26, 140} {
+		for _, event := range []int{6, 7, 8, 23, 24, 25, 26, 140} {
 			e.setEventNow(event)
 			check(false)
 			e.clearEvent(event)
 		}
+		e.setEventDone(7)
+		check(false)
+		e.setEventNow(8)
+		check(false)
+		e.clearEventNow(8)
+		e.setEventDone(8)
+		check(true)
 		for _, item := range []int{19715, 2503, 2504, 2552} {
 			slot := w.addItem(e.inv, w.newItem(w.game.Items[item]))
 			if slot < 0 {
