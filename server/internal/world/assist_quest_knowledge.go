@@ -34,6 +34,12 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
 	}
+	switch name {
+	case "forestry-permit":
+		return w.forestryKnowledge(e)
+	case "cedar-bracelet":
+		return w.cedarKnowledge(e, nil)
+	}
 	if name == "jan-family" {
 		return w.janKnowledge(e, nil)
 	}
@@ -349,6 +355,56 @@ func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge 
 			k.Next += "，到村后" + buy
 		} else {
 			k.Next = buy + "，再" + k.Next
+		}
+	}
+	return k
+}
+
+// A permit can be earned again after it is spent. Event 18 alone does
+// not prove that the character still has one.
+func (w *World) forestryKnowledge(e *entity) *questKnowledge {
+	plan, ok := playerAssistPlan(playerQuestPrefix + "forestry-permit")
+	if !ok || e.pets == nil {
+		return nil
+	}
+	k := &questKnowledge{Quest: plan.Title, RequiredLevel: plan.Level, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	if w.nativeActivityComplete(e, plan) {
+		k.Phase, k.Next = "done", "已领采伐许可证，办证到此结束。英雄岛涛之圣石需要这张证，交给赛尚换手环会消耗它"
+		return k
+	}
+	step, ok := w.playerActivityStep(e, plan)
+	switch {
+	case !ok:
+		k.Phase, k.Next = "unconfirmed", "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"
+	case step.Blocked != "":
+		k.Phase, k.Next, k.NeedFree = "unconfirmed", step.Blocked, step.BagNeed
+	case step.Target.Action == "feather" && step.Target.To == 3300:
+		k.Phase, k.Next = "departure", "核对乌鲁力村羽毛后出发，另留加加村羽毛送介绍信"
+	case step.Target.Action == "feather" && step.Target.To == 3000:
+		k.Phase, k.Next = "delivery", "核对加加村羽毛，保留介绍信交给赛尚领证"
+	default:
+		k.Phase, k.Next = step.Phase, step.Task
+	}
+	return k
+}
+
+func (w *World) cedarKnowledge(e *entity, task *playerAssistTask) *questKnowledge {
+	wood := w.countItem(e, 2468)
+	k := &questKnowledge{Quest: "加加伐木", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed"}
+	switch {
+	case w.cedarHeroNeedsPermit(e):
+		k.Next = "英雄岛涛之圣石还需要采伐许可证，请留证，先不要向赛尚换手环"
+	case task != nil && wood < task.cedarWood:
+		k.Next = "木材已移出，请重新确认"
+	default:
+		if gap := w.cedarGap(e, wood); gap != "" {
+			k.Next = gap
+			return k
+		}
+		if wood == 14 {
+			k.Phase, k.Next = "submit", "到加加村（114,69）找赛尚，交出许可证和 14 份良质的木材换杉的手环和 20000 石币。想去英雄岛请留证"
+		} else {
+			k.Phase, k.Next, k.NeedFree = "collect", cedarProgress(wood)+"，在加加村外（548,372）原地遇敌", 14-wood
 		}
 	}
 	return k
