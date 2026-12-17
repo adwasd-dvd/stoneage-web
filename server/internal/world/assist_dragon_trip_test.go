@@ -13,9 +13,9 @@ import (
 
 func dragonEnd(t *testing.T, w *World, e *entity, d *dragonReward) {
 	t.Helper()
-	t.Helper()
 	dragonSettlement(t, w, e, d, 50000)
 }
+
 func dragonSettlement(t *testing.T, w *World, e *entity, d *dragonReward, gold int) {
 	t.Helper()
 	if !e.eventDone(17) || w.countItem(e, d.item) != 1 || e.char.Gold != gold {

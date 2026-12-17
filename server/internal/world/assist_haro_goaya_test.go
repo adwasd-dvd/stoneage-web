@@ -135,14 +135,12 @@ func TestHaroGoaya(t *testing.T) {
 					tickets = append(tickets, dragonJajaFeather)
 					for _, id := range []int{1948, 1944, 1950} {
 						it := w.newItem(g.Items[id])
-
 						slot := data.EquipSlot(g.Items[id].Type)
 						if err := w.canEquip(e, it, slot); err != nil {
 							t.Error(err)
 							return
 						}
 						e.inv[slot] = it
-
 					}
 					e.char.HP, e.char.MP = w.maxHPMP(e)
 					for range 6 {
@@ -635,6 +633,5 @@ func continueSouthDragon(t *testing.T, w *World, e *entity, db store.Store, priz
 		if actor.floor != 3000 || actor.x != 94 || actor.y != 97 || next.hasItem(actor, dragonJajaFeather) || next.hasItem(actor, dragonUliFeather) {
 			t.Fatal("wrong return")
 		}
-
 	}
 }
