@@ -1329,6 +1329,22 @@ def planner_totals(reported, line_count):
         return None
     total = {k: sum(m[k] for m in models) for k in PLANNER_COUNTS}
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
+    # A forum receipt is a subset of direct orders on the same line.
+    # Go omits an all-zero forum_flights. Older builds also omit it.
+    flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
+               and m["flights_advanced"] <= m["flights_paid"]]
+    forum = []
+    for m in flights:
+        f = m.get("forum_flights")
+        if (valid(f, ("paid", "advanced", "promoted"))
+                and f["promoted"] <= f["advanced"] <= f["paid"] <= m["flights_paid"]
+                and 0 <= m["flights_advanced"] - f["advanced"] <= m["flights_paid"] - f["paid"]):
+            forum.append(f)
+    total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
+                            advanced=sum(m["flights_advanced"] for m in flights)) if flights else None
+    total["forum_flights"] = dict(lines=len(forum), **{
+        k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
+    }) if forum else None
     total["lines"] = line_count
     total["model_lines"] = len(models)
     total["outcome_lines"] = len(outcomes)

@@ -239,6 +239,54 @@ class DashboardTest(unittest.TestCase):
         partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
         self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
 
+    def test_planner_flight_receipts(self):
+        old = dict(calls=5, dispatched=4, changed=4, completed=3)
+        direct = dict(old, flights_paid=3, flights_advanced=2)
+        forum = dict(paid=2, advanced=1, promoted=1, private="secret")
+        new = dict(direct, forum_flights=forum)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]
+
+        self.assertIsNone(aggregate(old, dict(direct, flights_paid=True),
+                                    dict(direct, flights_advanced=4))["flights"])
+        empty = aggregate(dict(old, flights_paid=0, flights_advanced=0))
+        self.assertEqual(empty["flights"], dict(lines=1, paid=0, advanced=0))
+        self.assertIsNone(empty["forum_flights"])
+        mixed = aggregate(old, direct, new, new)
+        self.assertEqual(mixed["flights"], dict(lines=3, paid=9, advanced=6))
+        self.assertEqual(mixed["forum_flights"], dict(lines=2, paid=4, advanced=2, promoted=2))
+        self.assertNotIn("secret", json.dumps(mixed))
+        for bad in (None, {}, dict(forum, promoted=True), dict(forum, promoted=2),
+                    dict(forum, paid=3), dict(forum, paid=1, advanced=2), dict(forum, advanced=-1)):
+            with self.subTest(bad=bad):
+                result = aggregate(dict(new, forum_flights=bad))
+                self.assertIsNone(result["forum_flights"])
+                self.assertEqual(result["flights"]["paid"], 3)
+
+    def test_planner_flight_cards(self):
+        import re
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node unavailable")
+        source = Path(__file__).with_name("app.js").read_text()
+        cards = re.search(r"\nfunction plannerCards\(.*?\n}\n", source, re.S).group(0)
+        script = "const metricCard = (...args) => args.join(' '), number = String;" + cards + """
+const flights = {lines: 2, paid: 3, advanced: 2};
+const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
+const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outcomes: {}}];
+console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).find(c => c.includes("补票")))));
+"""
+        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("暂无有效回执", missing)
+        self.assertIn("暂无付费样本", empty)
+        self.assertIn("未见有效论坛分项", empty)
+        self.assertIn("付费 3 次，原步骤推进 2 次", mixed)
+        self.assertIn("覆盖 2/3 条线路", mixed)
+        self.assertIn("覆盖 1/3 条线路，付费 2 次，原步骤推进 1 次，攻略升级 1 次", mixed)
+
     def test_work_blocks_sum_across_lines(self):
         lines = [
             {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,
