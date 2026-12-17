@@ -1944,7 +1944,7 @@ export class FieldAssist {
   fillPausedTask() {
     const task = this.serverTask;
     const order = task?.state === "paused" ? scriptGapView(task).fill : null;
-    if (!order || !confirm(fillPrompt(order, `继续「${task.title}」`))) return null;
+    if (!order || !confirm(preparationText(task) + "\n\n" + fillPrompt(order, `继续「${task.title}」`))) return null;
     const command = { action: "fill", fillItems: order.items, fillGold: order.gold };
     this.host.controlTask(command);
     return command;

@@ -163,7 +163,7 @@ func (k questKnowledge) caveSummary() string {
 	if c.StackedDeparture {
 		parts = append(parts, hekiseiStackAdvice)
 	} else if c.DepartureFreesSlot {
-		parts = append(parts, "飞行会腾出一格，到村接任务时需保留两格空位")
+		parts = append(parts, "飞行会腾出一格，到村后请为脚本预留两格空位")
 	} else if k.FreeBag < k.NeedFree {
 		parts = append(parts, fmt.Sprintf("该步骤需 %d 格背包空位，当前 %d 格", k.NeedFree, k.FreeBag))
 	}

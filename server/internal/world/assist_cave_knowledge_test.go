@@ -227,14 +227,14 @@ func TestRuriTravelSpace(t *testing.T) {
 			if pile == 0 && (entry.FillGold <= 0 || len(entry.FillItems) != 1) {
 				t.Errorf("%s quote %+v", key, entry.Gaps)
 			}
-			if strings.Contains(entry.Progress, "琉璃接任务") != (pile != 1) {
+			if strings.Contains(entry.Progress, "琉璃脚本为领取项链和日记") != (pile != 1) {
 				t.Errorf("%s pile %d progress %q", key, pile, entry.Progress)
 			}
 		}
 	}
 	w.Do(func() { w.players[id].inv[data.EquipSlots+1] = nil })
 	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
-		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃接任务") {
+		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃脚本为领取项链和日记") {
 			t.Error("already enough space")
 		}
 	}
@@ -243,7 +243,7 @@ func TestRuriTravelSpace(t *testing.T) {
 		w.players[id].setEventNow(39)
 	})
 	for _, key := range []string{playerQuestPrefix + "ruri-cave", caveCampaignID} {
-		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃接任务") {
+		if strings.Contains(gapEntry(t, w, cl, id, key).Progress, "琉璃脚本为领取项链和日记") {
 			t.Error("already accepted")
 		}
 	}
