@@ -42,10 +42,25 @@ func TestCaveKnowledgeShared(t *testing.T) {
 			}
 			if e == resident {
 				l := &residentWorkLedger{Life: e.char.ID}
-				l.current.Bid.Quest = p.ID
+				r := e.aiActor.resident
+				r.sharedAssist = &residentSharedAssist{transferObjective: p.ID}
+				l.current = w.residentCurrentWork(e)
 				e.aiActor.resident.workLedger = l
 				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title || len(fact.Caves.Feathers) != 2 {
 					t.Errorf("ledger %+v", fact)
+				}
+				r.sharedAssist = &residentSharedAssist{id: "other"}
+				if fact := w.actorObservation(e).QuestKnowledge; fact != nil {
+					t.Errorf("previous quest after switching work: %s", fact.Quest)
+				}
+				r.sharedAssist = &residentSharedAssist{id: caveCampaignID}
+				l.current = w.residentCurrentWork(e)
+				if fact := w.actorObservation(e).QuestKnowledge; fact == nil || fact.Quest != p.Title {
+					t.Errorf("missing live campaign: %+v", fact)
+				}
+				r.sharedAssist = nil
+				if w.actorObservation(e).QuestKnowledge != nil {
+					t.Error("stopped campaign still attached to observation")
 				}
 			}
 			for _, id := range []int{13046, 13046, 13045} {

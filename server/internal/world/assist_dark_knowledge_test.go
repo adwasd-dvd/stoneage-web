@@ -82,12 +82,14 @@ func TestDarkKnowledgeLedger(t *testing.T) {
 			e.setEventDone(ev)
 		}
 		l := &residentWorkLedger{Life: e.char.ID}
-		l.current.Bid.Script = residentRebirthScript.ID
+		r := e.aiActor.resident
+		r.sharedAssist = &residentSharedAssist{id: residentRebirthScript.ID}
+		l.current = w.residentCurrentWork(e)
 		e.aiActor.resident.workLedger = l
 		if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Dark == nil || k.Dark.SpawnHere {
 			t.Errorf("ledger %+v", k)
 		}
-		l.current = residentWorkItem{}
+		r.sharedAssist = nil
 		if k := w.actorObservation(e).QuestKnowledge; k != nil {
 			t.Error("leaked rebirth goal")
 		}
