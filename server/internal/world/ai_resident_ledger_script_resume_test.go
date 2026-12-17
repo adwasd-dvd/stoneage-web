@@ -68,10 +68,15 @@ func runResidentLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, 
 
 func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Helper()
-	runResidentLedgerFlightPlan(t, w, e, now, program, destination, away, returnToPoint, "", false, throughPlanner...)
+	runResidentLedgerFlightPlan(t, w, e, now, program, destination, away, returnToPoint, "", nil, throughPlanner...)
 }
 
-func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, expireOnWalk bool, throughPlanner ...func(residentLedgerSupplyQuote)) {
+func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), throughPlanner ...func(residentLedgerSupplyQuote)) {
+	t.Cleanup(func() {
+		if w.Panics() != 0 {
+			t.Error("resident flight interrupted by world panic")
+		}
+	})
 	t.Helper()
 	r := e.aiActor.resident
 	e.inv = &inventory{}
@@ -223,21 +228,21 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 			fillersClosed = 0
 		}
 	}
-	if expireOnWalk {
+	if invalidate != nil {
 		for range 100 {
 			if r.sharedAssist != nil {
 				break
 			}
 			step()
 		}
-		if r.sharedAssist == nil || r.sharedAssist.care != careSupply || r.sharedAssist.task.care.supply.lines[0].revisit == nil || e.char.Gold != gold {
+		if r.sharedAssist == nil || r.sharedAssist.care != careSupply || e.char.Gold != gold {
 			t.Error("expected bound supply before checkout")
 			return
 		}
-		interrupted.expires = *now
+		invalidate(interrupted)
 		runResidentSupply(t, w, e)
 		if e.char.Gold != gold || w.contractItemCount(e, missing) != 0 || stats.ResumeQueued != 0 || r.decision.experience.supply != nil || l.planner.revisit != nil {
-			t.Error("expired detour paid, resumed or remained armed")
+			t.Error("invalidated order paid, resumed or remained armed")
 		}
 		return
 	}
@@ -369,7 +374,11 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk, experience bool) {
 		*now = now.Add(20 * time.Minute)
 		w.warpForAny(e, fishingVillage, 91, 90, false)
 		w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
-		runResidentLedgerFlightPlan(t, w, e, now, p, 3000, true, false, "action/quest/adult-rite/", expireOnWalk, func(offer residentLedgerSupplyQuote) {
+		var invalidate func(*residentScriptRun)
+		if expireOnWalk {
+			invalidate = func(run *residentScriptRun) { run.expires = *now }
+		}
+		runResidentLedgerFlightPlan(t, w, e, now, p, 3000, true, false, "action/quest/adult-rite/", invalidate, func(offer residentLedgerSupplyQuote) {
 			l := e.aiActor.resident.workLedger
 			b := l.block(offer.fact.Work)
 			if !w.revisitableSupply(offer) || b == nil {
@@ -417,4 +426,57 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk, experience bool) {
 			t.Errorf("native resumption attributed to planner or not consumed: %+v", stats.Model)
 		}
 	})
+}
+
+func TestResidentLedgerDirectCheckout(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	for _, mode := range []string{"counterexample", "experience", "expired", "another counterexample"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			checked := false
+			w.Do(func() {
+				e, now, p := ledgerResident(t, w, "on")
+				if err := w.EnableResidentBBS(); err != nil {
+					t.Error(err)
+					return
+				}
+				if mode == "experience" {
+					w.EnableExperienceScripts()
+				}
+				p.RunMinutes = 5
+				runResidentLedgerFlightTo(t, w, e, now, p, 5000, true, false, nil)
+				finishExperienceIntegrationFlight(w, e, now)
+				post := w.aiActors.bbs.posts[0]
+				if mode == "another counterexample" {
+					post.Failed = 2
+				}
+				*now = now.Add(20 * time.Minute)
+				w.warpForAny(e, fishingVillage, 91, 90, false)
+				w.aiActors.workLedgerStats = ResidentWorkLedgerStats{Mode: "on"}
+				runResidentLedgerFlightPlan(t, w, e, now, p, 5000, true, false, "", func(run *residentScriptRun) {
+					task := e.aiActor.resident.sharedAssist.task
+					if (task.experienceScript != nil) != (mode == "experience") || task.care.supply.lines[0].ledgerOrder == nil {
+						t.Error("wrong route or missing order at checkout")
+					}
+					if mode == "expired" {
+						run.expires = *now
+					} else {
+						post.Failed++
+					}
+					checked = true
+				}, func(q residentLedgerSupplyQuote) {
+					if q.fact.PersonalStep == "" || (q.fact.ForumCaution != "") != (mode == "another counterexample") {
+						t.Error("unexpected initial evidence")
+					}
+				})
+				stats := w.aiActors.workLedgerStats
+				if stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 || stats.Resumed != 0 || post.Succeeded != 1 || w.experienceUsage.Resident.Purchased != 0 {
+					t.Error("invalidated checkout recorded a purchase or resume")
+				}
+			})
+			if !checked || w.Panics() != 0 {
+				t.Fatal("checkout was not exercised")
+			}
+		})
+	}
 }

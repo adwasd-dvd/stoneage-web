@@ -57,12 +57,14 @@ type residentLedgerSupplyFact struct {
 
 // Retain the native shop handle to detect a changed source on reply.
 type residentLedgerSupplyQuote struct {
-	at          time.Time
-	fact        residentLedgerSupplyFact
-	remedy      residentScriptRemedy
-	attempt     *residentSupplyExperienceAttempt
-	memory      residentSupplyMemory
-	warningPost int
+	at           time.Time
+	fact         residentLedgerSupplyFact
+	remedy       residentScriptRemedy
+	attempt      *residentSupplyExperienceAttempt
+	memory       residentSupplyMemory
+	warningPost  int
+	warningCount int  // two and three counterexamples share the same public warning
+	detour       bool // automatic re-entry requires corroboration even at the counter
 }
 
 func (w *World) ledgerSupplyQuote(e *entity, b *residentWorkBlock, safe bool) residentLedgerSupplyQuote {
@@ -144,7 +146,7 @@ func (w *World) addLedgerSupplyEvidence(q *residentLedgerSupplyQuote) {
 		q.fact.ForumCaution += "论坛记录存在异价，以本次报价为准。"
 	}
 	if q.fact.ForumCaution != "" {
-		q.warningPost = post.ID
+		q.warningPost, q.warningCount = post.ID, post.Failed
 	}
 	if a.post != 0 {
 		if post.ID == a.post && post.Succeeded > 0 && q.fact.ForumCaution == "" {
@@ -182,7 +184,7 @@ func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bo
 		return true
 	}
 	a, b := q.attempt, other.attempt
-	return q.memory == other.memory && q.warningPost == other.warningPost && a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
+	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
 
 func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {
@@ -285,7 +287,11 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	r := current.remedy
 	if r.kind == remedyBuy {
 		var started bool
-		started = w.holdResidentSupply(e, []supplyLine{r.supplyLine()}, "台账规划 · 补给",
+		line := r.supplyLine()
+		if current.attempt != nil {
+			line.ledgerOrder = &current
+		}
+		started = w.holdResidentSupply(e, []supplyLine{line}, "台账规划 · 补给",
 			func(w *World, e *entity, line supplyLine, spent int) {
 				w.noteResidentSupplyExperiencePurchase(e, current.attempt, line, spent)
 				w.aiActors.workLedgerStats.Model.SupplyGold += uint64(spent)
@@ -376,7 +382,8 @@ func (w *World) revisitLedgerSupply(e *entity, l *residentWorkLedger, best resid
 	}
 	// Start just this line. Do not revive the old filler or its retry loop.
 	line := fresh.remedy.supplyLine()
-	line.revisit = &fresh
+	fresh.detour = true
+	line.ledgerOrder = &fresh
 	started := w.holdResidentSupply(e, []supplyLine{line}, "接回原步骤 · 补给",
 		func(w *World, e *entity, line supplyLine, spent int) {
 			w.noteResidentSupplyExperiencePurchase(e, fresh.attempt, line, spent)
@@ -390,8 +397,8 @@ func (w *World) revisitLedgerSupply(e *entity, l *residentWorkLedger, best resid
 
 // The resident can spend several ticks walking to the counter. Recheck the
 // interruption and its evidence there, in addition to the shop's price check.
-func (w *World) validLedgerRevisit(e *entity, line supplyLine) bool {
-	q := line.revisit
+func (w *World) validLedgerCheckout(e *entity, line supplyLine) bool {
+	q := line.ledgerOrder
 	if !isResident(e) || !w.residentLedgerPlannerEnabled() || !w.residentSupplyExperienceCurrent(e, q.attempt) || e.party != nil || residentHasFreight(e) {
 		return false
 	}
@@ -421,5 +428,11 @@ func (w *World) validLedgerRevisit(e *entity, line supplyLine) bool {
 	copyAttempt.at = now
 	fresh := residentLedgerSupplyQuote{attempt: &copyAttempt}
 	w.addLedgerSupplyEvidence(&fresh)
-	return q.sameGuide(fresh) && q.fact.PriorStep == fresh.fact.PriorStep && fresh.fact.ForumCaution == "" && w.revisitableSupply(fresh)
+	// An explicit decision can try an unverified lead, but must still see
+	// the same evidence at checkout. A detour has no new model decision.
+	if !q.sameGuide(fresh) || q.fact.PriorStep != fresh.fact.PriorStep ||
+		q.fact.PersonalStep != fresh.fact.PersonalStep || q.fact.ForumCaution != fresh.fact.ForumCaution {
+		return false
+	}
+	return !q.detour || w.revisitableSupply(fresh)
 }
