@@ -2656,6 +2656,28 @@ test("Haro herb delivery is a 1.82 goal separate from the summit walk", () => {
   assert.equal(panel.checkpointOffer, null);
 });
 
+test("Haro offers a separate Goaya choice with independent flight consent", t => {
+  const pet = { id: "quest:goaya", title: "哥亚山领宠", category: "任务", native: true,
+    materialIDs: [2414], materials: ["不可思议的贝壳"], ticket: "卡鲁它那羽毛" };
+  assert.deepEqual(relatedScriptChoices("quest:haro-herb", []), []);
+  const [link] = relatedScriptChoices("quest:haro-herb", [pet]);
+  assert.equal(link.target, pet.id);
+  assert.match(link.label, /小姑娘家.*保留护身符/);
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let allowFlight = false;
+  const prompts = withConfirm(t, text => allowFlight || !text.includes(pet.ticket));
+  assert.equal(assist.startNative(pet), null);
+  assert.match(prompts[0], /贝壳/);
+  assert.match(prompts[1], /卡鲁它那羽毛/);
+  assert.equal(sent.length, 0);
+  allowFlight = true;
+  assist.startNative(pet);
+  assert.equal(sent[0].confirmTicket, true);
+  assert.deepEqual(sent[0].confirmItems, [2414]);
+});
+
 test("Goaya separates the pet quest from mail and shares only the access walks", () => {
   const ids = ["quest:goaya", "s2-72f727eb1cba", "s2-084756929727", "s2-084756929727-p354"];
   const rows = ids.map(id => ({ id, title: "哥亚山", category: "任务", native: true }));

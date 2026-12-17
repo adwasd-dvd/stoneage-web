@@ -531,6 +531,7 @@ const permitSource = { target: "quest:forestry-permit", label: "查看采伐许�
 const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿制作条件" };
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
+  ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
   ["quest:goaya-mail", [{ target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" }]],
   ["quest:goaya", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（需随身带贝壳，不消耗）" }]],
   ["quest:hero-island-campaign", [permitSource, poleSource]],
@@ -829,7 +830,7 @@ const taskGroups = [
     mainHint: "选目标可从达那村东门步行去五兄弟洞窟，无需福尔德羽毛。留一个宠物空位，交智慧晶石前可选奖励。单选带路只走所选路段。",
     routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
   { title: "哥亚山领宠", main: "quest:goaya", approach: goayaAccess, ordered: true,
-    hint: "领宠任务需 10 级，留一个宠物空位。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
+    hint: "领宠任务需 10 级，留一个宠物空位。从塔姆塔姆村小姑娘家出发时，单人使用一张卡鲁它那羽毛。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
   { title: "哥亚山送信", main: "quest:goaya-mail", aliases: "哥亚山送花", ordered: true, approach: [...goayaAccess, ...goayaMail.keys()],
     mainHint: "单人可从卡鲁它那村出发。首次领信前，已有不可思议的贝壳留两格背包。缺贝壳时，领宠任务已完成可补一枚，留三格。已接未完成可领两枚，留四格。选目标可领信、取月光花、送给乌力美，再对话一次取回信，回一层换红玉的手环。贝壳保留。单选带路只走所选路段。",
     hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，找乌力美交花和信，再对话一次取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
