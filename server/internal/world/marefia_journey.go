@@ -80,6 +80,14 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	if m.Level < m.LimitLevel {
 		switch {
 		case fordStage(e, m):
+			grown := *m
+			grown.Level = m.LimitLevel
+			if !w.canCareForPet(e, &grown) {
+				return "", progress + fmt.Sprintf("练满后无法收回 MM。请先将人物升到 %d 级或检查收宠装备。", grown.Level-20)
+			}
+			if reason := petDropRestriction(e, slot); reason != "" {
+				return "", progress + reason
+			}
 			id, hint := w.fordHint(e, m)
 			return id, progress + hint
 		case kelReturnStage(e, m):
@@ -122,6 +130,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	floor, next := w.marefiaScenery(m.TempNo, m.Level, e.floor)
 	if floor == 0 || next <= m.Level || m.Level != m.LimitLevel {
 		return "", progress + "请核对宠物等级上限和当前对话。"
+	}
+	if !w.canCareForPet(e, m) {
+		return "", progress + fmt.Sprintf("请勿放出 MM。先将人物升到 %d 级或检查收宠装备。", m.Level-20)
 	}
 	if !w.sceneryPetAvailable(e, slot, m.Level) {
 		return "", progress + "请先检查 MM 是否可放出，解除占用后继续。"

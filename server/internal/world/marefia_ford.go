@@ -187,7 +187,8 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 func (w *World) fordReturnReady(landing *entity, trip *fordTrip, m *Pet) bool {
 	grown := *m
 	grown.Level = trip.cap
-	if !w.canCareForPet(landing, &grown) {
+	petSlot, pet, block := journeyPet(landing)
+	if block != "" || pet != m || petDropRestriction(landing, petSlot) != "" || !w.canCareForPet(landing, &grown) {
 		return false
 	}
 	slot := trip.ticket(w, landing)
@@ -236,6 +237,19 @@ func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
 	if trip == nil || trip.ticket(w, e) < 0 {
 		return false
 	}
+	if !w.fordRecoveryReady(e, trip, hp, mp) {
+		return false
+	}
+	return w.prepareResidentFieldRecovery(e, hp, hurt, e.char.MP*2 < mp, true)
+}
+
+// Check the same recoverable state both before selecting a reserve on
+// wake and before using supplies. Only the projected copy is healthy.
+func (w *World) fordRecoveryReady(e *entity, trip *fordTrip, hp, mp int) bool {
+	if e.char.HP == 0 {
+		return false
+	}
+	hurt := e.char.HP > 0 && e.char.HP*4 < hp*3
 	// Do not spend a single-resource ration on an impossible departure.
 	if e.char.MP*2 < mp && w.residentRecoverySlot(e, false, false) < 0 {
 		return false
@@ -250,14 +264,14 @@ func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
 	if _, leg := w.residentMarefiaLeg(&at); leg != trip.leg {
 		return false
 	}
-	return w.prepareResidentFieldRecovery(e, hp, hurt, e.char.MP*2 < mp, true)
+	return true
 }
 
 // On the departure tick the normal strength ranking can immediately put a
 // well-grown MM back in battle. Keep a fit veteran for this handoff only.
 func (w *World) keepBlueVeteran(e *entity) bool {
 	if e.floor != 30104 && e.floor != 3400 && e.floor != 3000 && e.floor != 5000 || e.party != nil || e.aiActor.owner != nil || e.aiActor.resident.petChoiceRoom != nil ||
-		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || e.aiActor.resident.intent.Goal != "pet" {
+		e.aiActor.resident.returning || e.inv == nil || e.pets == nil || (e.aiActor.resident.intent.Goal != "pet" && !(e.floor == 30104 && e.aiActor.resident.intent.Goal == "")) {
 		return false
 	}
 	slot, m, block := journeyPet(e)
@@ -363,7 +377,7 @@ func (t *fordTrip) publicAdvice() string {
 	if t.item == 13065 {
 		travel = "两程都用福村单人羽毛 13065，全程飞行需备两枚。"
 	}
-	return fmt.Sprintf("一代 MM 解限到 %d 后，", t.cap) + t.training() + t.advice + travel + "仅限单人，带货或携带 2609、2704 时勿飞。"
+	return fmt.Sprintf("一代 MM 解限到 %d 后，先确认 MM 可放出。未转生且没有特殊收宠装备时，人物至少 %d 级才能收回练满的 MM。", t.cap, t.cap-20) + t.training() + t.advice + travel + "仅限单人，带货或携带 2609、2704 时勿飞。"
 }
 
 func fordDepartureFloor(floor int) bool {
@@ -394,7 +408,8 @@ func (w *World) restoreFordVeteran(e *entity) bool {
 			continue
 		}
 		at := residentWithBattlePet(e, i)
-		if pick, leg := w.residentMarefiaLeg(at); pick != m || leg != fordTripFor(m.Level).leg {
+		hp, mp := w.maxHPMP(at)
+		if !w.fordRecoveryReady(at, fordTripFor(m.Level), hp, mp) {
 			return false
 		}
 		e.pets.Battle = i

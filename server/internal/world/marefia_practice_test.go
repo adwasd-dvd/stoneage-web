@@ -1076,6 +1076,13 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if !w.canCareForPet(&under, m) || w.fordReturnReady(&under, &trip, m) {
 			t.Fatal("unsafe future pickup", trip.cap)
 		}
+		name := m.FreeName
+		m.FreeName = "*MM"
+		_, boundLeg := w.residentMarefiaLeg(e)
+		m.FreeName = name
+		if boundLeg != "" {
+			t.Fatal("cannot release bound MM", boundLeg)
+		}
 		// Losing the onward route between scoring and ticket use invalidates the bid.
 		out := w.airportFeatherSlot(e)
 		if out < 0 {
@@ -1114,6 +1121,8 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				if e.pets.Battle != slot {
 					t.Fatal("lost trainee before save")
 				}
+				hp, mp := w.maxHPMP(e)
+				e.char.HP, e.char.MP = hp*60/100, mp*45/100
 				w, e = reloadPracticeResident(t, w, e, &now)
 				if e == nil || e.floor != 30104 || e.pets.Battle != slot || e.aiActor.resident.practicePet != nil {
 					t.Fatal("lost capped stop")
@@ -1154,7 +1163,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
-		if !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+		if w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
 			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
 		}
 		w, e = reloadPracticeResident(t, w, e, &now)
@@ -2097,6 +2106,13 @@ func testFirstPractice(t *testing.T, walk bool) {
 
 	for _, trip := range fordTrips[1:] {
 		w.Do(func() { stageFord(w, w.players[id], trip.item); w.Rules.EncounterRate = 0 })
+		w.Do(func() {
+			e := *w.players[id]
+			e.char.Level, e.char.Trans = trip.cap-21, 0
+			if step, hint := w.marefiaJourney(&e); step != "" || !strings.Contains(hint, "无法收回") {
+				t.Error("unsafe level", hint)
+			}
+		})
 		use(13065)
 		runStep(mmFordWalk, 0)
 		w.Do(func() { w.Rules.EncounterRate = 1 })
