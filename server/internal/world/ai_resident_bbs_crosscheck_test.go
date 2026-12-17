@@ -434,6 +434,8 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var leftRest bool
 	sameTarget := func() bool { return trial.assigned && trial.floor == floor && trial.area == area }
 	var reopened, won bool
+	var reentered, activated bool
+	callsAfterWin := w.aiActors.workLedgerStats.Model.Calls
 	for range 600 {
 		beforeHP := pet.HP
 		rules, calls, floorBefore := w.aiActors.ruleDecisions, w.aiActors.workLedgerStats.Model.Calls, e.floor
@@ -451,10 +453,15 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 				continue
 			}
 			diag := w.aiActors.spotDiag
-			if !trial.start.IsZero() || !r.returning || e.aiActor.goal != "explore" || elapsed >= time.Minute ||
-				diag["left_for:explore"] != 1 || diag[spotShortWindow] != 1 || diag[spotMeasured] != 1 || diag["bbs:not_counted"] != 1 ||
-				original.Adopted != 0 || len(r.bbsTallies) != 0 {
-				t.Errorf("expected return with an uncredited short window at %v: returning=%v goal=%s diag=%v", elapsed, r.returning, e.aiActor.goal, diag)
+			// A second encounter on the way back can push the window past
+			// one minute. It then counts once, still below the sharing threshold.
+			short := elapsed < time.Minute
+			if !trial.start.IsZero() || !r.returning || e.aiActor.goal != "explore" ||
+				diag["left_for:explore"] != 1 || diag[spotMeasured] != 1 ||
+				short && (diag[spotShortWindow] != 1 || diag["bbs:not_counted"] != 1 || len(r.bbsTallies) != 0) ||
+				!short && (diag[spotShortWindow] != 0 || diag["bbs:below_min"] != 1 || len(r.bbsTallies) != 1) ||
+				original.Adopted != 0 {
+				t.Errorf("expected return with an uncredited window at %v: returning=%v goal=%s diag=%v", elapsed, r.returning, e.aiActor.goal, diag)
 				return
 			}
 			paused = elapsed
@@ -514,6 +521,21 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 			lastGoal = e.aiActor.goal
 			t.Logf("at %v goal=%s intent=%s original route=%t original assignment=%t HP=%d", elapsed, lastGoal, r.intent.Goal, r.nativeRouteID == routeID, sameTarget(), pet.HP)
 		}
+		if leftRest && !reentered && e.floor == fishingOutskirts {
+			// Probe the route ranking at entry, separately from what the
+			// resident actually starts on this and subsequent steps.
+			reentered = true
+			best, ok := w.residentNativeTrainingDestination(e)
+			if !ok || best.script.ID != routeID || !sameTarget() {
+				t.Errorf("expected the original training destination on return to the outskirts at %v", elapsed)
+				return
+			}
+			t.Logf("outskirts at %v candidate=%s intent=%s active=%s", elapsed, best.script.ID, r.intent.Goal, r.nativeRouteID)
+		}
+		if leftRest && r.nativeRouteID == routeID && !activated {
+			activated = true
+			t.Logf("original route active again at %v", elapsed)
+		}
 		// A retained area ID or a new intent alone does not indicate a restart.
 		if trial.start.After(start) && sameTarget() {
 			reopened = true
@@ -524,8 +546,9 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		}
 	}
 	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
-	if !leftRest {
-		t.Error("expected a follow-up goal after rest")
+	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
+	if !reentered {
+		t.Error("expected the resident to leave rest and reach the outskirts")
 	}
 	if paused == 0 || clinic <= paused || rest <= clinic || w.aiActors.workLedgerStats.Model.TrainingRouteStarts != 1 {
 		t.Error("expected a clinic trip and rest after a single quoted start")
