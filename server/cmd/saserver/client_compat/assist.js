@@ -1386,6 +1386,7 @@ export class FieldAssist {
     this.taskPicker = element("select", "", picker, { "aria-label": "按任务选脚本" });
     this.taskHint = element("div", "", picker, { class: "sa-assist-catalog-details" });
     this.taskPicker.onchange = () => {
+      this.questProgressChanged();
       const group = this.taskOptions.find(g => g.title === this.taskPicker.value);
       this.checkingTarget = this.preparingRoute = null;
       this.catalogID = group?.target || null;
@@ -3122,9 +3123,32 @@ export class FieldAssist {
     this.render();
   }
 
+  // NPC exchanges can change the next step without changing maps. Coalesce
+  // quest, bag and pet updates and keep the normal confirmation flow intact.
+  questProgressChanged(message) {
+    const visible = () => this.page === "script" && !this.panel.hidden &&
+      this.taskOptions.some(g => g.title === this.taskPicker.value && ["shinzo", "sky", "seal"].includes(g.handoff));
+    if (!visible()) { this.progressPets = this.progressItems = null; return; }
+    if (message?.t === "Pets" || message?.t === "Inventory") {
+      const key = message.t === "Pets" ? "progressPets" : "progressItems";
+      const stamp = message.t === "Pets"
+        ? (message.pets ?? []).map(p => [p.slot, p.sprite].join("/")).join(",")
+        : (message.items ?? []).map(i => [i.slot, i.id, i.pile].join("/")).join(",");
+      if (this[key] === stamp) return;
+      this[key] = stamp;
+    }
+    if (this.progressTimer) return;
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = null;
+      if (visible() && !this.checkingTarget && !this.marjuQuote) this.host.requestCatalog?.();
+    }, 250);
+  }
+
   character(name) {
     const key = name ? `sa.assist.${name}` : "";
     if (key === this.key) return;
+    clearTimeout(this.progressTimer);
+    this.progressTimer = this.progressPets = this.progressItems = null;
     this.finish("待命", true);
     this.resumeError = "";
     this.checkpointOffer = null;

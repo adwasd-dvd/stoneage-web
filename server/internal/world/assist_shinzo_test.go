@@ -677,6 +677,11 @@ func TestShinzoHandoff(t *testing.T) {
 		e.inv = &inventory{}
 		check(5000, shinzoFord, "已交黑玉")
 		check(30601, shinzoFirst, "再和新藏")
+		row := proto.AssistScript{ID: shinzoFirst}
+		w.describeShinzo(e, &row)
+		if strings.Contains(row.Purpose, "领取金珠") || !strings.Contains(row.Purpose, "再和新藏") {
+			t.Error(row.Purpose)
+		}
 		check(30602, "", "再和新藏")
 		e.setEventDone(69)
 		check(30602, shinzoExit, "出洞")

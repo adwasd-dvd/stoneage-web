@@ -73,6 +73,9 @@ const assist = new FieldAssist(canvas.parentElement, {
 });
 let screen         = { frame() {} };`,
 		`    c.on("Status", (m) => { selfStatus = m; });`, `    c.on("Status", (m) => { selfStatus = m; assist.character(m.name); });`,
+		`    c.on("QuestLog", (m) => {`, `    c.on("QuestLog", (m) => { assist.questProgressChanged(m);`,
+		`    c.on("Inventory", (m) => {`, `    c.on("Inventory", (m) => { assist.questProgressChanged(m);`,
+		`    c.on("Pets", (m) => {`, `    c.on("Pets", (m) => { assist.questProgressChanged(m);`,
 		`    c.on("PartyMember", (m) => {`, `    c.on("AssistCatalog", (m) => assist.setCatalog(m.scripts ?? [], m.handoffs ?? [], m.checkSeq));
     c.on("AssistTaskStatus", (m) => assist.reportTask(m));
     c.on("AssistPlanResult", (m) => assist.reportPlan(m));
