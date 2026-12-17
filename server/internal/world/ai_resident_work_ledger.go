@@ -1065,6 +1065,20 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	if !r.returning && l.wasReturning {
 		w.popResidentWork(e, l, now)
 	}
+	// Check the original entry before a same-key start can replace it.
+	// Evicted entries and pre-start funding frames may legitimately
+	// have no entry. A missed handback is not a failed script attempt.
+	if res := l.Resume; res != nil {
+		if x := l.entry(res.Entry); x != nil && residentWorkClosed(x.Status) {
+			stats.ResumeMisses.Closed++
+			stats.ResumeFailed++
+			l.Resume = nil
+		} else if !now.Before(res.Deadline) || w.staleFundedActivity(res, now) {
+			stats.ResumeMisses.stale(res, now)
+			w.failResidentWorkResume(l, *res, "打断后没能接回")
+			l.Resume = nil
+		}
+	}
 	if work.Key != "" && !r.returning {
 		x := l.find(residentTierShort, work.Key)
 		if x == nil || residentWorkClosed(x.Status) {
@@ -1091,22 +1105,11 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	}
 	l.current = work
 	w.releaseResidentWorkBlocks(e, l, work)
-	if res := l.Resume; res != nil {
-		switch {
-		case !now.Before(res.Deadline) || w.staleFundedActivity(res, now):
-			stats.ResumeMisses.stale(res, now)
-			stats.ResumeFailed++
-			if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
-				x.Status, x.Pause = residentWorkWaiting, "打断后没能接回"
-				x.Failures++
-			}
-			l.Resume = nil
-		case mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
-			res.Tries < residentLedgerResumeTries && !now.Before(res.NextTry) &&
-			!(r.intent.Goal == res.Bid.Goal && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == res.Bid.Quest &&
-				residentSelectedBid(r.intent).Script == res.Bid.Script):
-			w.applyResidentWorkResume(e, l, now)
-		}
+	if res := l.Resume; res != nil && mode == residentLedgerOn && !r.returning && r.script == nil && r.sharedAssist == nil &&
+		res.Tries < residentLedgerResumeTries && !now.Before(res.NextTry) &&
+		!(r.intent.Goal == res.Bid.Goal && now.Before(r.intent.Until) && residentSelectedBid(r.intent).Quest == res.Bid.Quest &&
+			residentSelectedBid(r.intent).Script == res.Bid.Script) {
+		w.applyResidentWorkResume(e, l, now)
 	}
 	if l.Resume == nil && len(l.ResumeNext) > 0 && !r.returning && r.script == nil && r.sharedAssist == nil {
 		w.promoteResidentWorkResume(e, l, now)

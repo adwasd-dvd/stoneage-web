@@ -229,7 +229,7 @@ func TestResidentWorkLedgerShadowOnlyKeepsBooks(t *testing.T) {
 		if s.ResumeFailed != 1 || s.ResumeMisses.Deadline != 1 || s.ResumeApplied != 0 {
 			t.Fatalf("an unresumed detour counts as failed: %+v", s)
 		}
-		if x := r.workLedger.find(residentTierShort, "script:"+program.ID); x.Status != residentWorkWaiting || x.Failures != 1 {
+		if x := r.workLedger.find(residentTierShort, "script:"+program.ID); x.Status != residentWorkWaiting || x.Failures != 0 {
 			t.Fatalf("the line waits after a missed resume: %+v", x)
 		}
 	})
@@ -848,5 +848,86 @@ func TestResidentWorkResumeMissReasons(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
+	}
+}
+
+// Starting the same work after the original window is not a timely
+// handback. Missing the window is not evidence of a failed attempt.
+func TestResidentWorkLedgerResumeBoundary(t *testing.T) {
+	for _, mode := range []string{"in-time", "exact", "late", "closed", "no-attempt", "evicted", "unbound"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				e, now, program := ledgerResident(t, w, "on")
+				r := e.aiActor.resident
+				w.observeResidentWorkLedger(e)
+				w.startResidentScript(e, program)
+				w.observeResidentWorkLedger(e)
+				r.returning = true
+				w.finishResidentScript(e, "先处理补给或队伍活动", false)
+				w.observeResidentWorkLedger(e)
+				*now = now.Add(time.Minute)
+				r.returning = false
+				w.observeResidentWorkLedger(e)
+				l := r.workLedger
+				res := l.Resume
+				if res == nil || res.Entry == 0 {
+					t.Fatal("missing original resume")
+				}
+				x := l.entry(res.Entry)
+				x.Failures = 1
+				*now = res.Deadline.Add(-time.Nanosecond)
+				switch mode {
+				case "exact", "no-attempt":
+					*now = res.Deadline
+				case "late":
+					*now = res.Deadline.Add(time.Second)
+				case "closed":
+					x.Status = residentWorkDone
+				case "evicted":
+					for i, v := range l.Entries {
+						if v.ID == res.Entry {
+							l.Entries = append(l.Entries[:i], l.Entries[i+1:]...)
+							break
+						}
+					}
+				case "unbound":
+					res.Entry = 0
+				}
+				if mode != "no-attempt" {
+					w.startResidentScript(e, program)
+				}
+				w.observeResidentWorkLedger(e)
+				w.observeResidentWorkLedger(e)
+				s := w.aiActors.workLedgerStats
+				if l.Resume != nil || s.ResumeQueued != 1 || s.Resumed+s.ResumeFailed != 1 {
+					t.Fatal("lost or duplicated settlement")
+				}
+				switch mode {
+				case "in-time", "evicted", "unbound":
+					if s.Resumed != 1 {
+						t.Error("lost valid resume")
+					}
+				case "closed":
+					if s.ResumeMisses.Closed != 1 || s.Resumed != 0 {
+						t.Error("credited a new run against a closed entry")
+					}
+				default:
+					if s.ResumeMisses.Deadline != 1 || s.Resumed != 0 {
+						t.Error("credited a late run")
+					}
+				}
+				x = l.find(residentTierShort, "script:"+program.ID)
+				if x == nil {
+					t.Fatal("missing work")
+				}
+				if mode != "closed" && mode != "evicted" && x.Failures != 1 {
+					t.Errorf("changed past failure count to %d", x.Failures)
+				}
+				if mode != "no-attempt" && x.Status != residentWorkActive {
+					t.Error("fresh work not active")
+				}
+			})
+		})
 	}
 }
