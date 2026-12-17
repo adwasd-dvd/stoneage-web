@@ -112,7 +112,8 @@ func (w *World) skyPathReady(e *entity, start int) bool {
 }
 
 func (w *World) skyEligible(e *entity) bool {
-	if e.floor < 30691 || e.floor > 30699 || e.floor == 30695 {
+	i, ok := skyIndex(e.floor)
+	if !ok {
 		return false
 	}
 	a := e.aiActor
@@ -123,24 +124,14 @@ func (w *World) skyEligible(e *entity) bool {
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: skyQuest}) {
 		return false
 	}
-	i := (e.floor - 30691) % 5
-	// Reserve the remaining unowned rings and the one-time feather before
-	// choosing the next fight. Never drop equipment or pets to make space.
-	need := 0
 	if !e.eventDone(71) {
 		if e.floor != 30691 || !e.eventNow(71) || w.shinzoContactAt(e.floor, skySpirit) == nil {
 			return false
 		}
-		need++
 	} else if !e.eventNow(72) {
 		return false
 	}
-	for j := i; j < len(skyStages); j++ {
-		if !w.hasItem(e, 19641+j) {
-			need++
-		}
-	}
-	return w.freeBagSlots(e) >= need && w.skyPathReady(e, i)
+	return w.freeBagSlots(e) >= w.skyReserve(e, i) && w.skyPathReady(e, i)
 }
 
 func (w *World) stepSkyTrial(e *entity) bool {

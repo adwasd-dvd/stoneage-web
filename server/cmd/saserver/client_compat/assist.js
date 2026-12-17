@@ -877,7 +877,7 @@ const taskGroups = [
     hint: "缺证可先选「准备」办证，领证后停下。单人带一张采伐许可证。从零收集需 14 格，已有木材只需为剩余份数留空位。到加加村外打木，集满 14 份良质的木材自动回村换杉的手环和 20000 石币。要去英雄岛请留证，介绍信和多余木材请先寄存。" },
   { title: "制作仙人钓竿", main: "quest:hero-kamei-pole", aliases: "仙人钓杆" },
   { title: "找里奥", parts: ["s2-4f5ef1251d07", "s2-d4d1cd857e3e", "s2-0b25b3769c56", "s2-be508ffabb98"] },
-  { title: "精灵王后传 · 天空岛", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
+  { title: "精灵王后传 · 天空岛", handoff: "sky", aliases: "天空之岛 地之界 水之界 火之界 风之界 守护戒指", ordered: true, parts: ["assa-a84733e61e00", "assa-28a6c9dc244d", "assa-72f41fd885d1",
       "assa-b5cd68b63434", "assa-563526c0399f", "s2-864e072cc5ae", "assa-39db5749e34a"],
     routes: ["s2-67642837bffc", "sky-after-1", "s2-439915c9a12b-walk828", "sky-after-2",
       "s2-47740723ff42-walk828", "sky-after-3", "s2-96fa283747f4-walk828", "sky-after-4", "s2-864e072cc5ae-walk828"],
@@ -1017,7 +1017,7 @@ export function taskChoices(catalog, handoffs = []) {
     const prize = group.walks && catalog.find(e => (e.id === "quest:sot-C-9" || e.id === "quest:sot-C-13" || e.id === "quest:sot-D-2" || e.id === "quest:sot-D-4" || e.id === "quest:sot-D-5" || e.id === "quest:sot-D-6" || e.id === "quest:sot-D-7" || e.id === "quest:sot-D-8" || e.id === "quest:sot-D-9" || e.id === "quest:sot-D-10" || e.id === "quest:sot-D-11" || e.id === "quest:sot-D-12" || e.id === "quest:sot-D-13") && choices.has(e.id));
     const walkHint = prize ? prize.reason || prize.purpose : walk ? catalog.find(e => e.id === walk[0]).reason :
       group.walks && catalog.find(e => e.id === "quest:sot-C-6" && choices.has(e.id))?.reason;
-    const handoffHint = ["airline", "seal"].includes(group.handoff) && advice?.script && !choices.has(advice.script)
+    const handoffHint = ["airline", "seal", "sky"].includes(group.handoff) && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
     const progress = group.routeHint?.(choices, target, (group.progressID || target) && catalog.find(e => e.id === (group.progressID || target))) || (group.handoff === "four-gems" && handoffHint
