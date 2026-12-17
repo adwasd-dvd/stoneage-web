@@ -651,7 +651,9 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		w.chooseResidentIntent(e)
+		if w.chooseResidentIntent(e) {
+			return
+		}
 		// Settle a pending decision before acting. For a new request, let
 		// the native action take its step first: it may cross a map or
 		// start a script, invalidating a plan before the model even runs.

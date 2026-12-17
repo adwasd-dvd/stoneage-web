@@ -170,7 +170,9 @@ func (w *World) residentCampaignGoalAllowed(e *entity, state residentDecisionSta
 	}
 }
 
-func (w *World) chooseResidentIntent(e *entity) {
+// Return true only when reconsidering the previous gap started an actual
+// supply task, so callers must not run a second action on this tick.
+func (w *World) chooseResidentIntent(e *entity) bool {
 	r := e.aiActor.resident
 	now := w.now()
 	// Reconsider completed journeys when their saved intent outlives the trip.
@@ -218,13 +220,16 @@ func (w *World) chooseResidentIntent(e *entity) {
 		}
 	}
 	if (!r.intent.Until.IsZero() && now.Before(r.intent.Until)) || now.Before(r.nextIntent) || r.returning {
-		return
+		return false
 	}
 	r.nextIntent = now.Add(30 * time.Second)
 	state := w.residentDecisionState(e)
 	ranking := w.rankResidentActions(e, state)
 	if w.residentLedgerPlannerEnabled() && r.workLedger != nil && !r.workLedger.fromPreviousLife(e) &&
 		w.residentLedgerPlanReady(e, r.workLedger) {
+		if w.revisitLedgerSupply(e, r.workLedger, ranking[0], state) {
+			return true
+		}
 		if i := w.residentLedgerPlanWishBid(e, r.workLedger, r.workLedger.residentLedgerPlanPreferredWish(), ranking, state); i > 0 {
 			promoteResidentLedgerBid(ranking, i)
 		}
@@ -232,6 +237,7 @@ func (w *World) chooseResidentIntent(e *entity) {
 	if w.setResidentIntentRanking(e, ranking[0].Goal, ranking[0].Reason, ranking, &state) {
 		w.aiActors.ruleDecisions++
 	}
+	return false
 }
 
 func (w *World) acceptResidentScoredAdvice(e *entity, goal, reason string) bool {

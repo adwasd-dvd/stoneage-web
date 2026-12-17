@@ -67,6 +67,7 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
+	revisit        *residentLedgerSupplyQuote
 	heroEntryFare  bool
 	freightResume  *residentWorkResume
 	freightReceipt *residentWorkResume // observation only, never authorizes a purchase
@@ -550,6 +551,10 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	if !counter.reached(e.x, e.y) {
 		task.sendStatus(e, "running", "走到"+line.shop.name+"的柜台", false)
 		w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{line.shop.x, line.shop.y}, Action: "buy"}, counter)
+		return
+	}
+	if line.revisit != nil && !w.validLedgerRevisit(e, *line) {
+		w.finishPlayerAssistTask(e, "stopped", "原步骤或补给条件已变化，停止购买")
 		return
 	}
 	if res := line.freightResume; res != nil {

@@ -321,3 +321,105 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 	l.planner.recentFailure = "supply_dispatch_failed"
 	return false
 }
+
+// Only a matching personal receipt or independent corroboration merits a
+// second look. A first report is still available to the model as a lead.
+func (w *World) revisitableSupply(offer residentLedgerSupplyQuote) bool {
+	a := offer.attempt
+	if a == nil || offer.fact.ForumCaution != "" {
+		return false
+	}
+	if offer.memory.purchased {
+		return offer.memory.progressed && offer.memory.paid == a.quote
+	}
+	post := w.residentBBSPost(a.post)
+	return offer.fact.PriorStep != "" && post != nil && post.Experience != nil && post.Experience.Reliable
+}
+
+// At the next idle scoring turn after a quest detour, reconsider a single
+// proven useitem gap. Never replay a model order or extend the checkpoint.
+func (w *World) revisitLedgerSupply(e *entity, l *residentWorkLedger, best residentBid, state residentDecisionState) bool {
+	old := l.planner.revisit
+	if old == nil || l.planner.pending != nil {
+		return false
+	}
+	l.planner.revisit = nil
+	now := w.now()
+	b := l.block(old.fact.Work)
+	if b == nil || !b.blocked(now) || b.Reason != residentBlockItem || !b.At.Equal(old.at) || !b.Fill || b.filling(now) {
+		return false
+	}
+	program := w.aiActors.scripts[b.Bid.Script]
+	if b.Bid.Goal != "script" || program == nil || program.Unavailable != "" || !b.checkpoint.valid(e, program, now) {
+		return false
+	}
+	x := l.find(residentTierShort, b.Key)
+	if x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) || e.party != nil {
+		return false
+	}
+	safe := residentLedgerPlanSafe(best, state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
+	fresh := w.ledgerSupplyQuote(e, b, safe)
+	if fresh.fact != old.fact || !old.sameGuide(fresh) || fresh.remedy.npc != old.remedy.npc || !w.revisitableSupply(fresh) {
+		return false
+	}
+	// Never widen a single ticket/item to a batch, sale or another trip.
+	remedies, blocked := w.residentInterruptedPreparation(e, b.checkpoint.run.script)
+	if blocked != nil || len(remedies) != 1 {
+		return false
+	}
+	r := remedies[0]
+	if r.kind != remedyBuy || r.count != 1 || r.npc != fresh.remedy.npc || r.good.def != fresh.remedy.good.def || r.good.price != fresh.fact.Gold {
+		return false
+	}
+	if f := b.Filler; f != nil && (f.Key != b.Key || f.Frame.Entry != x.ID || !f.Frame.Resumable || f.Tries >= residentBlockFillerTries) {
+		return false
+	}
+	// Start just this line. Do not revive the old filler or its retry loop.
+	line := fresh.remedy.supplyLine()
+	line.revisit = &fresh
+	started := w.holdResidentSupply(e, []supplyLine{line}, "接回原步骤 · 补给",
+		func(w *World, e *entity, line supplyLine, spent int) {
+			w.noteResidentSupplyExperiencePurchase(e, fresh.attempt, line, spent)
+		},
+		func(w *World, e *entity, _ string) {
+			w.abandonResidentSupplyExperience(e, fresh.attempt, "supply_incomplete")
+		}, program)
+	w.registerResidentSupplyExperience(fresh.attempt, started)
+	return started
+}
+
+// The resident can spend several ticks walking to the counter. Recheck the
+// interruption and its evidence there, in addition to the shop's price check.
+func (w *World) validLedgerRevisit(e *entity, line supplyLine) bool {
+	q := line.revisit
+	if !isResident(e) || !w.residentLedgerPlannerEnabled() || !w.residentSupplyExperienceCurrent(e, q.attempt) || e.party != nil || residentHasFreight(e) {
+		return false
+	}
+	l, now, a := e.aiActor.resident.workLedger, w.now(), q.attempt
+	if l == nil || l.fromPreviousLife(e) || l.Resume != nil || len(l.ResumeNext) != 0 || line.shop != q.remedy.npc || line.good.def.ID != a.key.Item || line.good.price != a.quote || line.count != 1 || a.quote > w.residentDiscretionaryGold(e)/10 {
+		return false
+	}
+	if line.category != supplyItem || line.item.Name != q.fact.Item.Name || line.item.ID != q.fact.Item.ID || line.item.Need() != q.fact.Item.Need() || line.need != 1 || line.good.def.UseFunc != q.fact.Use || line.shop.hidden() || line.shop.floor != a.key.ShopFloor {
+		return false
+	}
+	if travel := line.travelQuote(); travel != nil {
+		if *travel != q.fact.TravelQuote {
+			return false
+		}
+	} else if q.fact.TravelQuote != (TravelFact{}) {
+		return false
+	}
+	b, x := l.block(q.fact.Work), l.find(residentTierShort, q.fact.Work)
+	if b == nil || !b.blocked(now) || !b.At.Equal(q.at) || b.Reason != residentBlockItem || b.NeedCount != 1 || b.NeedItem != q.fact.Item || x == nil || (x.Status != residentWorkWaiting && x.Status != residentWorkPaused) {
+		return false
+	}
+	p := w.aiActors.scripts[a.key.Program]
+	if p == nil || p.Unavailable != "" || !b.checkpoint.valid(e, p, now) || b.checkpoint.run != a.run || a.run.pc+1 != a.key.Step || residentSupplyRevision(p) != a.key.Revision || (e.char.Level-1)/5 != a.key.LevelBand {
+		return false
+	}
+	copyAttempt := *a
+	copyAttempt.at = now
+	fresh := residentLedgerSupplyQuote{attempt: &copyAttempt}
+	w.addLedgerSupplyEvidence(&fresh)
+	return q.sameGuide(fresh) && q.fact.PriorStep == fresh.fact.PriorStep && fresh.fact.ForumCaution == "" && w.revisitableSupply(fresh)
+}
