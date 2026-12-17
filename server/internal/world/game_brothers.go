@@ -58,9 +58,9 @@ func brothersGuide(q string) (residentGuideExcerpt, bool) {
 		for _, r := range facts {
 			names = append(names, r.Pet)
 		}
-		note.Text = fmt.Sprintf("留一个宠位，在地图%d用智慧晶石五选一。%s。玩家自行确认。问“五兄弟%s怎么领”可查坐标和成长。", facts[0].Floor, strings.Join(names, "、"), facts[0].Pet)
+		note.Text = fmt.Sprintf("进入领奖阶段后，留一个宠位和一个道具位，在地图%d用智慧晶石五选一。%s。玩家自行确认。问“五兄弟%s怎么领”可查坐标和成长。", facts[0].Floor, strings.Join(names, "、"), facts[0].Pet)
 	case "五兄弟居民怎么选", "五兄弟AI怎么选", "五兄弟居民固定选哪只":
-		note.Text = "居民按性格给五只宠物的成长打分，优先补足主战宠缺少的属性。随身或普通寄放已有的宠物会扣分，同分按兑换列表顺序选。"
+		note.Text = "居民按性格给五只宠物的成长打分，与主战宠重叠的属性越多，扣分越多。随身或普通寄放已有的宠物也会扣分，同分按兑换列表顺序选。"
 	default:
 		for _, r := range facts {
 			if q == "五兄弟"+r.Pet+"怎么领" || q == "五兄弟"+r.Pet+"成长" || q == "五兄弟"+r.NPC+"换什么" {
