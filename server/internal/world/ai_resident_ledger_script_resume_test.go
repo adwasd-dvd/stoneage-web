@@ -2,6 +2,7 @@ package world
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -443,7 +444,7 @@ func testLedgerQuestDetour(t *testing.T, expireOnWalk, experience bool) {
 
 func TestResidentLedgerDirectCheckout(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for _, mode := range []string{"counterexample", "experience", "expired", "another counterexample", "wider price range"} {
+	for _, mode := range []string{"counterexample", "experience", "expired", "another counterexample", "wider price range", "overflow with both warnings"} {
 		t.Run(mode, func(t *testing.T) {
 			w, _, _ := setup(t)
 			checked := false
@@ -460,7 +461,18 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 				runResidentLedgerFlightTo(t, w, e, now, p, 5000, true, false, nil)
 				finishExperienceIntegrationFlight(w, e, now)
 				post := w.aiActors.bbs.posts[0]
-				if mode == "another counterexample" {
+				overflow := mode == "overflow with both warnings"
+				wantVotes := 1
+				extra := &entity{aiActor: &aiActorProfile{key: "extra"}}
+				if overflow {
+					wantVotes = residentBBSRing
+					for i := 1; i < wantVotes; i++ {
+						witness := &entity{aiActor: &aiActorProfile{key: "witness-" + strconv.Itoa(i)}}
+						w.recordResidentSupplyWitness(witness, post, ResidentBBSResultGood, post.Experience.MaxCost)
+					}
+					w.recordResidentSupplyWitness(extra, post, ResidentBBSResultFail, post.Experience.MaxCost)
+					w.recordResidentSupplyWitness(extra, post, ResidentBBSResultGood, post.Experience.MaxCost+1)
+				} else if mode == "another counterexample" {
 					post.Failed = 2
 				} else if mode == "wider price range" {
 					w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, post.Experience.MaxCost+1)
@@ -473,7 +485,23 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 					if (task.experienceScript != nil) != (mode == "experience") || task.care.supply.lines[0].ledgerOrder == nil {
 						t.Error("wrong route or missing order at checkout")
 					}
-					if mode == "expired" {
+					if overflow {
+						order := task.care.supply.lines[0].ledgerOrder
+						if order == nil || order.attempt == nil {
+							t.Error("missing bound trial")
+							return
+						}
+						// Only the underlying range changes while walking to the counter.
+						maxCost := post.Experience.MaxCost + 1
+						w.recordResidentSupplyWitness(extra, post, ResidentBBSResultGood, maxCost)
+						fresh := residentLedgerSupplyQuote{attempt: order.attempt}
+						w.addLedgerSupplyEvidence(&fresh)
+						caution := order.fact.ForumCaution
+						if !strings.Contains(caution, "数量未减少") || !strings.Contains(caution, "异价") ||
+							fresh.fact.ForumCaution != caution || post.Experience.MaxCost != maxCost || post.Failed != 1 {
+							t.Error("expected wider range with unchanged warnings")
+						}
+					} else if mode == "expired" {
 						run.expires = *now
 					} else if mode == "wider price range" {
 						w.recordResidentSupplyWitness(e, post, ResidentBBSResultGood, post.Experience.MaxCost+1)
@@ -482,12 +510,12 @@ func TestResidentLedgerDirectCheckout(t *testing.T) {
 					}
 					checked = true
 				}, func(q residentLedgerSupplyQuote) {
-					if q.fact.PersonalStep == "" || (q.fact.ForumCaution != "") != (mode == "another counterexample" || mode == "wider price range") {
+					if q.fact.PersonalStep == "" || (q.fact.ForumCaution != "") != (overflow || mode == "another counterexample" || mode == "wider price range") {
 						t.Error("unexpected initial evidence")
 					}
 				})
 				stats := w.aiActors.workLedgerStats
-				if stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 || stats.Resumed != 0 || post.Succeeded != 1 || w.experienceUsage.Resident.Purchased != 0 {
+				if stats.Model.SuppliesBought != 0 || stats.Model.SupplyGold != 0 || stats.Resumed != 0 || post.Succeeded != wantVotes || w.experienceUsage.Resident.Purchased != 0 {
 					t.Error("invalidated checkout recorded a purchase or resume")
 				}
 			})
