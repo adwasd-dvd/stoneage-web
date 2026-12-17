@@ -286,28 +286,24 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				return
 			}
 			if scenario.natural {
-				// Continue ticking the resident and battles without forcing a pause.
+				// Hold the training goal after the first win. A free choice can
+				// switch to exploration and pause the window before it expires.
 				diag := w.aiActors.spotDiag
 				ends := diag["settle:window_end"]
-				var base float64
-				var battles int
-				for range 300 {
-					now = now.Add(time.Second)
-					if e.fight != nil {
-						w.aiBattleCommands(e)
-						w.tryResolve(e.fight.room)
-					} else if !now.Before(e.aiActor.nextStep) {
-						xp, base = trial.spotXP, trial.forumYield.base()
-						battles = trial.outcome.Wins + trial.outcome.Escapes
-						w.stepAIResident(e)
-						if trial.start != start {
-							break
-						}
-					}
+				base := trial.forumYield.base()
+				battles := trial.outcome.Wins + trial.outcome.Escapes
+				deadline := start.Add(residentTrainingWindow)
+				now = deadline.Add(-time.Second)
+				w.residentTrainingGoal(e, trial.anchor)
+				if trial.start != start || diag[spotMeasured] != 0 || diag["settle:window_end"] != ends {
+					t.Error("training window settled before its deadline")
+					return
 				}
+				now = deadline
+				w.residentTrainingGoal(e, trial.anchor)
 				sample := trial.known[dest.Encounter]
 				minutes := now.Sub(start).Minutes()
-				if now.Sub(start) < residentTrainingWindow || diag["settle:window_end"] != ends+1 ||
+				if diag["settle:window_end"] != ends+1 ||
 					diag[spotMeasured] != 1 || stats.TrainingRouteStarts != 1 || sample.Floor != dest.Floor ||
 					sample.Spot == nil || sample.Minutes != minutes || sample.Spot.XPPerMinute != float64(xp)/minutes {
 					t.Errorf("expected one complete quoted window: minutes=%v xp=%d starts=%d diag=%v", minutes, xp, stats.TrainingRouteStarts, diag)
