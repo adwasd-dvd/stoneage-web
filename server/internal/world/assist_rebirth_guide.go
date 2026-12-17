@@ -102,7 +102,14 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		}
 	}
 	petTopic := petAt < len(text)
-	character := has("人物", "角色") && !(petTopic && has("人物80级", "角色80级", "人物 80 级", "角色 80 级") && !has("人物转生", "角色转生", "区别"))
+	// Ignore a level stated as context, but retain any other character subject.
+	subjectText := text
+	if petTopic {
+		for _, level := range []string{"人物80级", "人物 80 级", "角色80级", "角色 80 级"} {
+			subjectText = strings.ReplaceAll(subjectText, level, "")
+		}
+	}
+	character := strings.Contains(subjectText, "人物") || strings.Contains(subjectText, "角色")
 	if petTopic && !character {
 		prefix := text[:petAt]
 		for _, stage := range []string{"转生", "一转", "二转", "三转", "四转", "五转", "六转", "6转", "6 转"} {
