@@ -969,6 +969,11 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 // Start off the ordinary Namida path, at the tiger anchor. Exercise the
 // opportunity and handback separately from reaching this area naturally.
 func TestResidentTigerRouteStop(t *testing.T) {
+	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false) })
+	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true) })
+}
+
+func checkTigerRouteStop(t *testing.T, reachable bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		p, e := readyCaptureResident(t, w, true)
@@ -989,7 +994,8 @@ func TestResidentTigerRouteStop(t *testing.T) {
 		r := p.resident
 		r.intent = residentIntent{Goal: "train", Until: w.now().Add(4 * time.Minute)}
 		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
-			return s.Floor == spot.floor && s.Action == activities.RouteWalk
+			return s.Floor == spot.floor && s.Action == activities.RouteWalk &&
+				(!reachable || s.At == (activities.Point{477, 729}))
 		})
 		if i < 0 {
 			t.Error("no training waypoint")
@@ -1012,10 +1018,37 @@ func TestResidentTigerRouteStop(t *testing.T) {
 			t.Error("lost route on expiry")
 			return
 		}
+		goal := nativeRouteWaypoint(route.Steps[i])
+		if reachable {
+			clock, now := w.now, w.now()
+			defer func() { w.now = clock }()
+			w.now = func() time.Time { return now }
+			x, y := e.x, e.y
+			// The local path detours around terrain. Allow one decision per
+			// tile, even when the waypoint is much closer in a straight line.
+			distance := len(w.aiResidentPath(e, goal))
+			if goal.reached(x, y) || distance == 0 {
+				t.Error("expected a reachable waypoint outside the stop")
+				return
+			}
+			for tick := 0; tick < distance && r.nativeRouteStep == i; tick++ {
+				now = now.Add(300 * time.Millisecond)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+				if r.script != nil || r.sharedAssist != nil || r.nativeRouteID != route.ID || r.nativeRouteFailures != 0 || e.floor != spot.floor {
+					t.Errorf("lost resumed walk tick=%d route=%s step=%d goal=%s", tick, r.nativeRouteID, r.nativeRouteStep, p.goal)
+					return
+				}
+			}
+			t.Logf("walk %s step=%d path=%d from (%d,%d) toward (%d,%d) ended (%d,%d) step=%d", route.ID, i, distance, x, y, goal.x, goal.y, e.x, e.y, r.nativeRouteStep)
+			if (x == e.x && y == e.y) || !goal.reached(e.x, e.y) || r.nativeRouteStep != i+1 {
+				t.Errorf("did not cross the original waypoint goal=%s fight=%t path=%d", p.goal, e.fight != nil, len(r.path))
+			}
+			return
+		}
 		// The first walk on this map is far outside the hunt area.
 		// Handing the cursor back should trigger a real navigation retry,
 		// not count the preserved cursor as a successful walk.
-		goal := nativeRouteWaypoint(route.Steps[i])
 		if goal.reached(e.x, e.y) || len(w.aiResidentPath(e, goal)) != 0 || r.nativeRouteFailures != 0 {
 			t.Error("expected a distant checkpoint with no local path")
 			return
