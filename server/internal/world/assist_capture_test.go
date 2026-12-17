@@ -700,7 +700,7 @@ func TestResidentTigerHunt(t *testing.T) {
 			return
 		}
 		pet := w.petAt(e, e.pets.Battle)
-		if pet == nil || e.char.Level != 1 || e.pets.freeCount() == 0 || !w.residentAreaOffersBaby(e, *area, spot.temp) {
+		if pet == nil || e.char.Level != 1 || pet.Level != 1 || e.pets.freeCount() == 0 || !w.residentAreaOffersBaby(e, *area, spot.temp) {
 			t.Error("expected a new resident with a battle pet, room and a native Lv.1 target")
 			return
 		}
@@ -719,5 +719,61 @@ func TestResidentTigerHunt(t *testing.T) {
 		if !w.residentCaptureAreaReady(e, *area) || w.residentCaptureTripReady(e, at) {
 			t.Error("meeting the area level check alone should not make this loadout safe")
 		}
+
+		// Inject only XP and recovery at the destination. Use resident point
+		// allocation and pet growth, without simulating the training trip.
+		e.char.Level = 1
+		w.rnd = rand.New(rand.NewPCG(192, 147))
+		w.aiActors.scripts = map[string]*activities.Script{residentCaptureScript.ID: &residentCaptureScript}
+		for level := 2; level <= 60; level++ {
+			need := game.Battle.NextLevelExp(level - 1)
+			if w.gainExp(e, need-e.char.Exp) != 1 || w.petGainExp(e, pet, need-pet.Exp) != 1 {
+				t.Errorf("failed to reach level %d", level)
+				return
+			}
+		}
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		pet.HP = w.petMaxHP(pet)
+		if !w.residentCaptureTripReady(e, at) || !w.residentCaptureScriptReady(e) {
+			t.Error("expected a rested level-60 pair ready for area 147")
+			return
+		}
+		var spare *Pet
+		for _, p := range e.pets.Pets {
+			if p != nil && p != pet {
+				spare = p
+				break
+			}
+		}
+		if spare == nil || spare.Level != 1 || spare.Born == nil || spare.GetLevel != 1 || spare.EventPet {
+			t.Error("expected an untrained second starter")
+			return
+		}
+		for level := 2; level <= 6; level++ {
+			if w.petGainExp(e, spare, game.Battle.NextLevelExp(level-1)-spare.Exp) != 1 {
+				t.Errorf("second starter failed to reach level %d", level)
+				return
+			}
+			if level == 5 {
+				if _, offer := w.residentBabyHuntOffer(e, 1); offer != "" {
+					t.Error("hunt offered before the second starter had five growth samples")
+					return
+				}
+			}
+		}
+		anchor, offer := w.residentBabyHuntOffer(e, 1)
+		if offer != target || anchor.x != spot.x || anchor.y != spot.y {
+			t.Errorf("unexpected offer %q at %+v", offer, anchor)
+			return
+		}
+		// Exercise the resident script path directly, without intent ranking.
+		got, ok := w.startResidentCapture(e, false)
+		run := e.aiActor.resident.script
+		if !ok || got != target || run == nil || run.entryID != residentCaptureScript.ID || run.catchNames != target || run.catchLevel != 1 || !run.catch || run.huntAnchor != anchor {
+			t.Errorf("missing Lv.1 hunt for %q (started=%v target=%q)", target, ok, got)
+		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("resident hunt recorded %d world panics", n)
+	}
 }
