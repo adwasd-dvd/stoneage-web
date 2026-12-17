@@ -499,17 +499,21 @@ func (w *World) residentBBSLineBusy(now time.Time) bool {
 	return count >= residentBBSLineHourly
 }
 
-// trainingReport checks the shared evidence before ranking, deduplication
-// or credit. Reload sorts by ID and publication appends in ID order. A
+// Reload sorts by ID and publication appends in ID order. A
 // duplicate ID cannot safely identify which author should receive a receipt.
-func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
+func (bbs *residentBBS) uniquePostID(i int) bool {
 	posts := bbs.posts
-	p := posts[i]
+	id := posts[i].ID
+	return id > 0 && (i == 0 || posts[i-1].ID != id) && (i+1 == len(posts) || posts[i+1].ID != id)
+}
+
+// Check shared evidence before ranking, deduplication or credit.
+func (bbs *residentBBS) trainingReport(i int, now time.Time) *ResidentBBSPost {
+	p := bbs.posts[i]
 	x := p.Training
 	if p.Board != residentBBSBoardTrain || x == nil || p.Event != nil || p.Experience != nil ||
-		p.ID <= 0 || p.Author == "" || p.Created <= 0 || p.Created > now.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh ||
-		x.LevelMin < 1 || x.LevelMin > x.LevelMax || x.Party < 1 || x.Pace <= 0 || x.BaseXPPerMinute <= 0 ||
-		i > 0 && posts[i-1].ID == p.ID || i+1 < len(posts) && posts[i+1].ID == p.ID {
+		!bbs.uniquePostID(i) || p.Author == "" || p.Created <= 0 || p.Created > now.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh ||
+		x.LevelMin < 1 || x.LevelMin > x.LevelMax || x.Party < 1 || x.Pace <= 0 || x.BaseXPPerMinute <= 0 {
 		return nil
 	}
 	return p

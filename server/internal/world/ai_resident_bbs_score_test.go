@@ -279,3 +279,41 @@ func TestResidentBBSPostWithoutScoreBookSaysNothingAboutTheCap(t *testing.T) {
 		}
 	})
 }
+
+func TestResidentBBSConflictingVotesAfterReload(t *testing.T) {
+	w, _, _ := setup(t)
+	var author, peer *entity
+	w.Do(func() {
+		actors, _ := bbsResidents(t, w, 2, true)
+		author, peer = actors[0], actors[1]
+		w.EnableResidentScoreV2()
+		post := bbsScoredPost(t, w, author, 7)
+		post.Support = 1
+		w.saveResidentBBSPost(post)
+		other := *post
+		other.Seq++
+		other.Author = peer.aiActor.key
+		w.saveResidentBBSPost(&other)
+		// One valid pending vote for the same author as the first duplicate.
+		valid := *post
+		valid.ID++
+		valid.Seq += 2
+		w.saveResidentBBSPost(&valid)
+	})
+	if !w.Flush(time.Minute) {
+		t.Fatal("flush")
+	}
+	w.Do(func() {
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Fatal(err)
+		}
+		bbs := w.aiActors.bbs
+		if len(bbs.posts) != 3 || !bbs.pending[author.aiActor.key] || bbs.pending[peer.aiActor.key] {
+			t.Fatal("unexpected pending authors")
+		}
+		w.settleResidentBBSScore(author)
+		if bbs.posts[0].Points != 10 || bbs.posts[1].Points != 10 || bbs.posts[2].Points != 11 || author.aiActor.resident.ledger.Score.ByKind[scorePost] != 11 {
+			t.Error("only the unambiguous vote should settle")
+		}
+	})
+}
