@@ -532,6 +532,7 @@ const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
   ["quest:jan-family", [
+    { target: "marlon-jan", label: "查看马伦的红虎（交信后从吉德家步行出门，无需羽毛）" },
     { target: "quest:goaya-mail", label: "查看哥亚山送信（从哥亚山一层或卡鲁它那牧场出发需交回信，已在奇喀喀村可直接开始）" },
     { target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
   ["quest:dragon-return", [{ target: "quest:haro-herb", label: "查看塔姆塔姆的草药（龙洞领奖返加加后可步行前往）" }]],
@@ -874,8 +875,8 @@ const taskGroups = [
     hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "马伦的红虎", aliases: "少女红虎 红虎任务智能版 奇喀喀 卡特利奴 加特力奴", ordered: true, prep: ["quest:marlon-flight"],
-    routes: ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
-    hint: "乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
+    routes: ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
+    hint: "强恩交信后可从吉德家步行到村内起点，无需羽毛。乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
   { title: "梦德洞窟", main: "quest:meng-cave",
     mainHint: "30 级完成成人仪式，单人从渔村出发。保留五格，按需买三张羽毛（最多 11500 石币），自动挑战愿藏和悟、交还保护石并回柯尔克领奖。分段带路需手动交互。",
     aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,

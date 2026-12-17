@@ -191,8 +191,7 @@ type aiResident struct {
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
-	janDepartureUntil                            time.Time
-	haroDepartureUntil                           time.Time
+	followUpUntil                                time.Time
 	activityDetour                               residentActivityDetour
 	fusion                                       residentFusionPlan
 	recordPoint                                  residentRecordPoint // 切换记录点 (#592)
@@ -1048,7 +1047,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepKatanRequest(e)
 		}
 		if bid.Quest == marlonQuest {
-			if e.floor != 3400 && e.floor != 3412 {
+			if e.floor != 3400 && e.floor != 3412 && e.floor != 3406 {
 				return w.beginMarlonDeparture(e)
 			}
 			return w.startMarlon(e)

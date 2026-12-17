@@ -25,6 +25,7 @@ func (w *World) withMarlonWalks(programs []*activities.Script) []*activities.Scr
 		}
 		add := w.classicWalkBuilder(&programs, "马伦的红虎 · ", "脚本2 红虎任务智能版，奇喀喀北门往返")
 		house := []classicWalkPoint{{52, 57, 0}, {51, 60, 0}, {51, 68, 0}, {53, 69, 0}, {56, 69, 0}, {59, 71, 0}, {59, 73, 0}, {59, 75, 3412}, {12, 15, 0}, {14, 15, 0}}
+		add("marlon-jan", "吉德家出门步行到村内起点", 3406, []classicWalkPoint{{25, 14, 0}, {17, 15, 0}, {12, 15, 0}, {10, 15, 3400}, {60, 50, 0}})
 		add("marlon-house", "① 奇喀喀找马伦领食物", 3400, append([]classicWalkPoint{{60, 50, 0}, {59, 50, 0}}, house...))
 		add("marlon-exit", "② 领食物后出屋", 3412, []classicWalkPoint{{14, 15, 0}, {12, 15, 0}, {10, 15, 3400}, {59, 72, 0}})
 		trail := []classicWalkPoint{

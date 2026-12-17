@@ -329,7 +329,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bestQuest = residentChoice{"quest", "备好两格宠栏和奇喀喀村羽毛，前往马伦家", 3.4}
 		}
 	}
-	if (e.floor == 3400 || e.floor == 3412) && r.marlon == nil && w.marlonReady(e) {
+	if (e.floor == 3400 || e.floor == 3412 || e.floor == 3406) && r.marlon == nil && w.marlonReady(e) {
 		value := 4.0
 		if w.hasItem(e, 2456) {
 			value += 1.5

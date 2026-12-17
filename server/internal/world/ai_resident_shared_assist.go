@@ -149,6 +149,7 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 	if r.sharedAssist != nil {
 		return false
 	}
+	r.followUpUntil = time.Time{}
 	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
 	run, result := w.holdResidentAssistGoal(e, command, title, goal)
 	if run == nil {
@@ -210,17 +211,12 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		w.closeResidentSharedAssist(e.aiActor, run, why)
 
-		if run.id == ranchID {
+		// Briefly reconsider a connecting trip after a successful arrival.
+		// Each route checks lastScript and its own location, costs and inventory.
+		switch run.id {
+		case janID, ranchID, dragonReturnID:
 			now := w.now()
-			r.janDepartureUntil = now.Add(30 * time.Second)
-			r.intent.Until, r.nextIntent = now, now
-		}
-
-		// Other feathers share this landing. Only a completed dragon
-		// return offers the next decision a walk to Tam Tam.
-		if run.id == dragonReturnID {
-			now := w.now()
-			r.haroDepartureUntil = now.Add(30 * time.Second)
+			r.followUpUntil = now.Add(30 * time.Second)
 			r.intent.Until, r.nextIntent = now, now
 		}
 
