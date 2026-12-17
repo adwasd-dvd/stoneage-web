@@ -72,11 +72,12 @@ func TestKatanFishReturn(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan struct{})
 				go func() { defer close(done); w.Run(ctx) }()
-				outside, near, returned, delivered := false, false, false, false
+				outside, near, returned, home, delivered := false, false, false, false, false
 				for range 5000 {
 					time.Sleep(300 * time.Millisecond)
 					w.Do(func() {
-						returned = a.resident.returning
+						returned = returned || a.resident.returning
+						home = e.floor == a.resident.circuit.homeFloor
 						if e.floor == 100 {
 							if !outside && (e.x != 191 || e.y != 365) {
 								t.Errorf("unexpected landing %d,%d", e.x, e.y)
@@ -89,7 +90,7 @@ func TestKatanFishReturn(t *testing.T) {
 						}
 						delivered = w.countItem(e, 2607) == 1
 					})
-					if returned || delivered {
+					if home || delivered {
 						break
 					}
 				}
@@ -99,7 +100,7 @@ func TestKatanFishReturn(t *testing.T) {
 					t.Fatal("world panicked")
 				}
 				if mode == "critical" {
-					if !returned || delivered || outside || !strings.Contains(residentHistory(e), "野外无法继续补血") {
+					if !home || !returned || delivered || outside || !strings.Contains(residentHistory(e), "野外无法继续补血") {
 						t.Fatal("expected retreat", e.floor, a.goal, residentHistory(e))
 					}
 					return
