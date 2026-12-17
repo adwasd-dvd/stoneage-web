@@ -107,6 +107,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			if template == transPetRebel && l == 20 && f == 1200 && n == 25 {
 				row.Action += kelPracticeAdvice
 			}
+			if template == transPetRebel && l == 25 && f == 5542 && n == 30 {
+				row.Action += poruPracticeAdvice + kaluAdvice
+			}
 			if l == 65 {
 				row.FreeBag = 3
 			}
