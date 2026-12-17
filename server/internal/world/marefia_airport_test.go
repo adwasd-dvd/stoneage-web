@@ -174,6 +174,12 @@ func checkAirportBoarding(t *testing.T, w *World, e *entity, plane *entity, m *P
 	r.credit.Principal = gold - 999
 	reject("debt")
 	r.credit.Principal = 0
+	r.downGuard.noteFloorDown(5540, w.now())
+	reject("recent loss")
+	delete(r.downGuard.floorDowns, 5540)
+	if _, leg := w.residentAirportLeg(e); leg != mmAirportFare {
+		t.Error("missing live fare", leg)
+	}
 	plane.bus.stone++
 	reject("fare changed")
 	plane.bus.stone--

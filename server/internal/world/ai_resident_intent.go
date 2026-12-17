@@ -205,6 +205,12 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}
+	// Selling battle drops can make room to continue a capped MM trip.
+	if e.floor == fishingVillage && r.intent.Goal == "market" {
+		if _, leg := w.residentAirportLeg(e); leg == mmAirportFeather {
+			r.intent.Until, r.nextIntent = now, now
+		}
+	}
 	// After a reload the saved trip can outlive the cap increase.
 	if (e.floor == 1200 || e.floor == 10103) && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)

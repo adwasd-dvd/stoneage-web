@@ -16,11 +16,13 @@ const (
 // The pet bid authorizes one leg only. Never recover spending authority
 // from a saved intent: the live pet and departure must still match.
 func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
-	if e.floor != 6000 && e.floor != 5000 && e.floor != 5543 && e.floor != fishingElderHouse {
+	switch e.floor {
+	case fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542:
+	default:
 		return nil, ""
 	}
 	p := e.aiActor
-	if p == nil || p.owner != nil || p.resident == nil || !w.aiActors.expeditions || e.pets == nil || e.inv == nil || e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil {
+	if p == nil || p.owner != nil || p.resident == nil || w.aiActors == nil || !w.aiActors.expeditions || e.pets == nil || e.inv == nil || e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil {
 		return nil, ""
 	}
 	r := p.resident
@@ -29,14 +31,19 @@ func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
 	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
 	d := w.importedAssistRoutes[mmAirportWalk]
-	if m == nil || m.TempNo != transPetRebel || d.program == nil || d.floor != 5542 || d.script == nil || d.program.Unavailable != "" || e.char.Level < max(10, d.program.AutoMinLevel) || w.residentScriptOnHold(mmAirportWalk, 5543) {
+	if m == nil || m.TempNo != transPetRebel || !w.airportRouteReady(e, mmAirportWalk, 5543, 5542) {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
-	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2 || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmAirportWalk}) {
+	if e.char.HP*4 < hp*3 || e.char.MP*2 < mp || w.freeBagSlots(e) < 2 {
 		return nil, ""
 	}
-	if e.floor == 5543 {
+	if e.floor == 5543 || e.floor == 5540 || e.floor == 5542 {
+		if e.floor != 5543 {
+			if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok {
+				return nil, ""
+			}
+		}
 		if !w.residentScriptReady(e, d.program) {
 			return nil, ""
 		}
@@ -54,22 +61,24 @@ func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 	}
-	if e.floor == 5000 || e.floor == fishingElderHouse {
-		if w.residentWorkBlocked(e, residentBid{Goal: "script", Script: flightStop}) {
+	if e.floor != 6000 {
+		if !w.airportRouteReady(e, flightStop, 5000, 6000) {
 			return nil, ""
 		}
-		if walk := w.importedAssistRoutes[flightStop]; walk.script == nil || walk.program == nil || walk.program.Unavailable != "" || walk.floor != 6000 || w.residentScriptOnHold(flightStop, 5000) {
-			return nil, ""
-		}
-		if e.floor == fishingElderHouse {
+		if e.floor == fishingElderHouse || e.floor == fishingVillage {
 			if w.airportFeatherSlot(e) < 0 {
 				return nil, ""
 			}
 			return m, mmAirportFeather
 		}
+		if e.floor != 5000 {
+			if _, _, ok := w.nativeTrainingRouteStep(e, w.importedAssistRoutes[flightStop], -1); !ok {
+				return nil, ""
+			}
+		}
 		return m, flightStop
 	}
-	if e.x != 40 || e.y != 79 {
+	if !w.residentPathReaches(e, airportPlatform, 32) {
 		return nil, ""
 	}
 	if (!ready || n.party != nil && n.party.free() < 0) && !r.airportWaitUntil.IsZero() && !w.now().Before(r.airportWaitUntil) {
@@ -77,6 +86,26 @@ func (w *World) residentAirportLeg(e *entity) (*Pet, string) {
 	}
 	return m, mmAirportFare
 }
+
+// Both walks are free. Reject changed contracts and recent losses before
+// consuming a feather or exposing a resident to another fare.
+func (w *World) airportRouteReady(e *entity, id string, from, to int) bool {
+	d := w.importedAssistRoutes[id]
+	if d.program == nil || d.program.ID != id || d.program.Floor != from || d.floor != to || d.script == nil || d.script.TravelBudget != 0 || d.program.Unavailable != "" || e.char.Level < max(10, d.program.AutoMinLevel) {
+		return false
+	}
+	if w.residentScriptOnHold(id, from) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: id}) {
+		return false
+	}
+	for _, step := range d.script.Steps {
+		if w.residentFreshOwnDownOnFloor(e, step.Floor) {
+			return false
+		}
+	}
+	return true
+}
+
+var airportPlatform = aiWaypoint{x: 40, y: 78, radius: 1}
 
 func (w *World) mirandaPlane() (*entity, bool) {
 	return w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
@@ -101,6 +130,14 @@ func (w *World) takeResidentAirportLeg(e *entity, bid residentBid) bool {
 	}
 	if leg != mmAirportFare {
 		return w.startResidentSharedAssist(e, leg, bid.Reason)
+	}
+	if !airportPlatform.reached(e.x, e.y) {
+		path := w.searchAIResidentPath(e, e.x, e.y, airportPlatform, 32)
+		if len(path) == 0 || w.residentPathCrossesDownBlock(e, e.x, e.y, path) {
+			return false
+		}
+		w.movePlayer(e, e.x, e.y, path[0])
+		return true
 	}
 	n, ready := w.mirandaPlane()
 	if !ready || n.party != nil && n.party.free() < 0 {
