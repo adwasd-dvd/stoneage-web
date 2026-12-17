@@ -178,6 +178,8 @@ func TestResidentGateForageMarket(t *testing.T) {
 		e, now, _ := waitCapResident(t, w, false)
 		r := e.aiActor.resident
 		e.char.Level, e.char.Gold, e.char.HP = 102, 1000, -1
+		e.setEventDone(4) // Already preparing for rebirth.
+		w.aiActors.workLedger = residentLedgerOn
 		w.Rules.DropRate = 1
 		e.inv = &inventory{}
 		for i := data.EquipSlots; i < data.ItemSlots; i++ {
@@ -195,8 +197,18 @@ func TestResidentGateForageMarket(t *testing.T) {
 		}
 		e.inv[data.EquipSlots+5].QuestReward = false
 		before := e.inv.String()
+		w.aiActors.workLedger = residentLedgerShadow
+		if _, ok := w.gateForageMarket(e); ok {
+			t.Fatal("shadow ledger changed actions")
+		}
+		w.aiActors.workLedger = residentLedgerOn
 		c := *r.circuit
 		r.circuit = &c
+		c.leaveMarket[r.doorOffset] = aiWaypoint{}
+		if _, ok := w.gateForageMarket(e); ok {
+			t.Fatal("missing market exit")
+		}
+		c.leaveMarket = fishingCircuit.leaveMarket
 		c.leaveVillage[r.doorOffset] = aiWaypoint{}
 		if _, ok := w.gateForageMarket(e); ok {
 			t.Fatal("missing hunting exit")
@@ -232,6 +244,9 @@ func TestResidentGateForageMarket(t *testing.T) {
 				break
 			}
 			w.stepAIResident(e)
+			if r.gateForageUntil.IsZero() {
+				t.Fatalf("lost plan floor=%d goal=%s returning=%v busy=%v route=%s slots=%d defeats=%d hp=%d", e.floor, e.aiActor.goal, r.returning, e.busy(), r.nativeRouteID, w.freeBagSlots(e), r.defeats, e.char.HP)
+			}
 		}
 		if w.freeBagSlots(e) != 2 || e.char.Gold <= 1000 || w.residentMeatOffer(e, e.floor, false).shop != nil {
 			t.Fatalf("expected two sales only free=%d gold=%d", w.freeBagSlots(e), e.char.Gold)
@@ -243,9 +258,12 @@ func TestResidentGateForageMarket(t *testing.T) {
 				break
 			}
 			w.stepAIResident(e)
+			if r.gateForageUntil.IsZero() {
+				t.Fatalf("lost plan floor=%d goal=%s returning=%v busy=%v route=%s slots=%d defeats=%d hp=%d", e.floor, e.aiActor.goal, r.returning, e.busy(), r.nativeRouteID, w.freeBagSlots(e), r.defeats, e.char.HP)
+			}
 		}
 		if e.floor != fishingOutskirts || e.aiActor.goal != "打猎攒口粮和补给钱" {
-			t.Fatalf("missed hunting trip %d %s", e.floor, e.aiActor.goal)
+			t.Fatalf("missed hunting trip %d %s until=%v blocked=%v", e.floor, e.aiActor.goal, r.gateForageUntil.Sub(*now), w.residentLedgerActiveBlock(e, residentBlockGold))
 		}
 		for i := data.EquipSlots + 6; i < data.ItemSlots; i++ {
 			if e.inv[i] == nil || !e.inv[i].QuestReward {
