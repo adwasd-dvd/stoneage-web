@@ -255,5 +255,15 @@ func (w *World) residentOnPetCaveTrip(e *entity) bool {
 	if cp := r.scriptCheckpoint; cp != nil && cp.Resident != nil && cp.Resident.CavePair != "" {
 		return true
 	}
-	return e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil
+	return e.pets != nil && hasMatureMarefia(e) && w.residentBlessingCandidate(e, nil) != nil &&
+		(e.floor != 300 || w.canReachPetCaveEntrance(e))
+}
+
+func (w *World) canReachPetCaveEntrance(e *entity) bool {
+	plan, ok := playerAssistPlan(playerQuestPrefix + "dark-cave-entry")
+	if !ok {
+		return false
+	}
+	step, ok := w.nativeActivityStep(e, plan)
+	return ok && step.Blocked == ""
 }

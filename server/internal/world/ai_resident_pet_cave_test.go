@@ -47,6 +47,11 @@ func testResidentPetCave(t *testing.T, gap time.Duration) {
 			t.Error("missing competing character campaign")
 			return
 		}
+		east := *e
+		east.x, east.y = 527, 148
+		if w.canReachPetCaveEntrance(&east) || strings.Contains(w.petCaveAdvice(&east), "选「漆黑洞窟入洞」") {
+			t.Error("claimed disconnected east field")
+		}
 		if w.pursueResidentActivity(e, "dark-cave-entry") {
 			t.Error("unbound walk")
 		}

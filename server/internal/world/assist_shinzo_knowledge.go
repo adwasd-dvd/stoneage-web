@@ -178,6 +178,8 @@ func (w *World) petCaveAdvice(e *entity) string {
 			return "先完成四洞，守门人会检查通关进度。"
 		}
 		switch {
+		case e.floor == 300 && !w.canReachPetCaveEntrance(e):
+			return "先单独到吉鲁岛西侧，靠近漆黑洞窟守卫（103,228）后再核对入洞路线。"
 		case e.floor == 300:
 			next = "选「漆黑洞窟入洞」，单人经西侧两道守卫（103,228）、（108,225）。"
 		case e.floor >= 32001 && e.floor <= 32010:
