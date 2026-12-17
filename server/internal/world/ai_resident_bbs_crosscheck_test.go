@@ -436,6 +436,15 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var reopened, won bool
 	var reentered, activated, moved, foughtAtTarget bool
 	var lastMove time.Duration
+	sea := residentDungeonAt(31401)
+	entrance := sea.approach[len(sea.approach)-1]
+	if entrance.exitFloor != sea.floor || residentNativeRouteByID(routeID).Approach != "giiru-sea" {
+		t.Error("expected the Giiru sea approach")
+		return
+	}
+	var initial, closest, last, repeats, traced, moves int
+	var approaching, entered bool
+	seen := make(map[assistRoutePoint]bool)
 	callsAfterWin := w.aiActors.workLedgerStats.Model.Calls
 	for range 600 {
 		beforeHP := pet.HP
@@ -544,7 +553,40 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		active := r.nativeRouteID == routeID
 		if reentered && active && !activated {
 			activated = true
+			// Follow only the first uninterrupted approach after activation.
+			approaching = e.floor == fishingOutskirts
+			if approaching {
+				initial = chebyshevPoint(e, entrance)
+				closest, last = initial, initial
+				seen[assistRoutePoint{e.floor, e.x, e.y}] = true
+			}
 			t.Logf("original route active again at %v", elapsed)
+		}
+		if approaching && activeBefore {
+			switch {
+			case e.floor != fishingOutskirts:
+				entered = e.floor == sea.floor
+				approaching = false
+			case !active:
+				approaching = false
+			case x != e.x || y != e.y:
+				moves++
+				last = chebyshevPoint(e, entrance)
+				closest = min(closest, last)
+				to := assistRoutePoint{e.floor, e.x, e.y}
+				if seen[to] {
+					repeats++
+				}
+				seen[to] = true
+				// The native route ID can persist while another controller walks.
+				travel := &r.assistTravel
+				if n := len(travel.trace); n > 0 && travel.source == "training-dungeon-31401" {
+					move := travel.trace[n-1]
+					if move.From == (assistRoutePoint{floorBefore, x, y}) && move.To == to {
+						traced++
+					}
+				}
+			}
 		}
 		// A route cursor can be realigned without taking a step.
 		if activated && active && activeBefore && (x != e.x || y != e.y || floorBefore != e.floor) {
@@ -571,6 +613,10 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
 	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
 	t.Logf("last move=%v final active=%t step=%d floor=%d in battle=%t new battle at target=%t", lastMove, r.nativeRouteID == routeID, r.nativeRouteStep, e.floor, e.fight != nil, foughtAtTarget)
+	t.Logf("first sea approach: distance start/min/last=%d/%d/%d moves=%d revisits=%d sea trace matches=%d entered=%t", initial, closest, last, moves, repeats, traced, entered)
+	if !entered && (traced == 0 || closest >= initial) {
+		t.Error("expected sea approach movement with a matching trace and a closer position")
+	}
 	if !reentered || !activated || !moved {
 		t.Error("expected movement on the original route after returning to the outskirts")
 	}
