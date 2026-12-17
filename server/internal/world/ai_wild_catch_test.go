@@ -241,6 +241,8 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		// Follow ordinary resident actions through the trip back to the
 		// clinic. Do not restore HP or select a trainee on the test's behalf.
 		wounded := got.HP
+		picked := -1
+		pickedForPractice := false
 		healed := false
 		for step := 0; step < 2500; step++ {
 			at = at.Add(time.Second)
@@ -251,7 +253,23 @@ func TestOrdinaryWildCatch(t *testing.T) {
 						got.GetLevel != p.GetLevel || !ft.b.F[ft.slot+5].Alive() {
 						t.Errorf("capture re-entered without verified recovery or identity in slot %d", slot)
 					}
-					t.Logf("returned to battle step=%d floor=%d slot=%d practice=%t", step, reloaded.floor, slot, r.practicePet == got)
+					// The ordinary picker runs before the resident action. A
+					// matching battle slot alone does not establish a trial.
+					t.Logf("re-entry step=%d floor=%d picked=%d practiceBefore=%t fighter=%d practiceAtEntry=%t", step, reloaded.floor, picked, pickedForPractice, ft.pet, r.practicePet == got)
+					level, exp = got.Level, got.Exp
+					for turn := 0; turn < 30 && reloaded.fight == ft; turn++ {
+						nextWorld.aiBattleCommands(reloaded)
+						nextWorld.resolveTurn(ft.room)
+					}
+					if reloaded.fight != nil || nextWorld.petAt(reloaded, slot) != got ||
+						got.Owner != reloaded.char.ID || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID || got.GetLevel != p.GetLevel {
+						t.Errorf("re-entry did not settle with the same capture in slot %d", slot)
+						return
+					}
+					if got.Level < level || got.Level == level && got.Exp <= exp {
+						t.Errorf("no re-entry gain: level/exp %d/%d -> %d/%d", level, exp, got.Level, got.Exp)
+					}
+					t.Logf("re-entry level/exp %d/%d -> %d/%d hp=%d", level, exp, got.Level, got.Exp, got.HP)
 					return
 				}
 				nextWorld.aiBattleCommands(reloaded)
@@ -262,6 +280,8 @@ func TestOrdinaryWildCatch(t *testing.T) {
 			reloaded.stepTokens = StepBurst
 			nextWorld.maintainAIActorMount(reloaded)
 			nextWorld.improveResidentBattlePet(reloaded)
+			picked = reloaded.pets.Battle
+			pickedForPractice = r.practicePet == got
 			nextWorld.stepAIResident(reloaded)
 			if !healed && got.HP != wounded {
 				if floor != fishingClinic || before != wounded || got.HP <= before ||
