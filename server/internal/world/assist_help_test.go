@@ -57,19 +57,76 @@ func nextScriptHelpFacts(t *testing.T, m scriptHelpModel) assistHelpFacts {
 }
 
 func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
+	checkPlayerHelpPreview(t, "walk")
+}
+
+func TestScriptHelpPlayerPreviewMixedFeatherHistory(t *testing.T) {
+	checkPlayerHelpPreview(t, "mixed-walk")
+}
+
+func TestScriptHelpPlayerNativeFlightMixedFeatherHistory(t *testing.T) {
+	checkPlayerHelpPreview(t, "mixed-flight")
+}
+
+func TestScriptHelpPlayerFlightNeedsFreshConsentAfterFill(t *testing.T) {
+	checkPlayerHelpPreview(t, "mixed-flight-expired")
+}
+
+func checkPlayerHelpPreview(t *testing.T, scenario string) {
+	t.Helper()
 	w, client, id, program, now := gapPlayer(t, "private-player")
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	item := villageFeather
+	want := ScriptHelpStatus{
+		Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1},
+		Player:  ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1},
+	}
+	expired := scenario == "mixed-flight-expired"
+	flight := scenario == "mixed-flight" || expired
+	mixedHistory := scenario != "walk"
+	step := activities.Step{Task: "flight", Target: activities.Route{Action: "feather", Floor: fishingVillage, To: 3000}}
+	var price int
+	if mixedHistory {
+		item = activities.ContractItem{Name: "feather:3000", Count: 1}
+		want.Player.WithFeatherProof = 1
+		w.Do(func() {
+			author, clock, source := ledgerResident(t, w, "on")
+			lesson := publishLedgerFlight(t, w, author, clock, source)
+			addAlternativeFeatherRecords(w, lesson)
+			// Publishing runs the resident interpreter before the player asks.
+			routing := w.aiActors.scriptHelp.Routing
+			want.Routing.InterpreterRetries = routing.InterpreterRetries
+			want.Routing.InterpreterItemHandbacks = routing.InterpreterItemHandbacks
+			price = lesson.spec.Price
+			*now = w.now()
+			w.now = func() time.Time { return *now }
+		})
+	}
+	if !flight {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
+	}
 	var original *playerAssistTask
 	var m scriptHelpModel
 	var pause string
 	w.Do(func() {
 		m = useTestScriptHelp(w, t.Context())
 		e := w.players[id]
+		if flight {
+			// Start at an already authorized native flight, before the missing ticket check.
+			original = &playerAssistTask{state: "running", confirmTravelTicket: true, goldRemaining: 10000}
+			original.plan.ID = "test-player-flight"
+			e.assistTask = original
+			w.stepPlayerNativeActivity(e, original, step)
+			if original.reason != assistReasonMissingItem || original.gap == nil {
+				t.Fatalf("expected native ticket gap: %+v", original.result())
+			}
+			pause = original.help.pauseID
+			return
+		}
 		original = e.assistTask
 		if original == nil {
 			t.Fatal("script did not start")
 		}
-		w.pausePlayerAssistForItem(e, villageFeather, "private failure detail")
+		w.pausePlayerAssistForItem(e, item, "private failure detail")
 		pause = original.help.pauseID
 	})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause})
@@ -77,6 +134,14 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 	facts := nextScriptHelpFacts(t, m)
 	if facts.Failure != assistReasonMissingItem || facts.Need != 1 || facts.Have != 0 || facts.FillGold <= 0 {
 		t.Fatalf("missing item facts: %+v", facts)
+	}
+	if flight && (facts.Checkpoint.Action != "feather" || facts.Checkpoint.TargetFloor != step.Target.To ||
+		facts.Checkpoint.Floor != step.Target.Floor || facts.Checkpoint.Script != original.plan.ID) {
+		t.Fatalf("wrong flight checkpoint: %+v", facts.Checkpoint)
+	}
+	if mixedHistory && (facts.PriorFeatherFlight == "" || facts.FeatherPriceConflict == "" ||
+		facts.FeatherNeedsRecheck == "" || facts.FillGold != price) {
+		t.Fatalf("expected three history categories and the current quote: %+v", facts)
 	}
 	m.reply <- `{"goal":"fill","reply":"private model text"}`
 	waitActorCondition(t, w, func() bool {
@@ -91,10 +156,13 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 	if preview == nil || preview.PreviewID == "" || strings.Contains(preview.Detail, "private") {
 		t.Fatalf("expected server-rendered confirmation: %+v", preview)
 	}
+	if !strings.Contains(preview.Detail, fmt.Sprintf("最多支付 %d 石币", facts.FillGold)) {
+		t.Fatalf("preview missing the quoted limit: %s", preview.Detail)
+	}
 	w.Do(func() {
 		e := w.players[id]
 		w.settleAssistHelp(e, original, original.help.request, "fill", false)
-		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}, Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}}) || original.help.request.previewID != preview.PreviewID {
+		if got := w.aiActors.scriptHelp; got != want || original.help.request.previewID != preview.PreviewID {
 			t.Errorf("duplicate preview changed request %+v", got)
 		}
 		if e.assistTask != original || e.char.Gold != 100000 {
@@ -120,21 +188,55 @@ func TestScriptHelpPlayerPreviewsThenContinuesOriginal(t *testing.T) {
 			w.tickPlayerAssistTasks()
 		}
 		if e.assistTask != original || original.state != "running" || e.char.Gold != 100000-facts.FillGold ||
-			w.contractItemCount(e, villageFeather) != 1 {
+			w.contractItemCount(e, item) != 1 {
 			t.Fatal("the original script should resume after exactly one purchase")
 		}
-		for range 60 {
-			if e.assistTask == nil {
-				break
-			}
-			*now = now.Add(time.Second)
-			e.stepTokens = StepBurst
-			w.tickPlayerAssistTasks()
+		want.Player.Executed = 1
+		if got := w.aiActors.scriptHelp.Player; got != want.Player {
+			t.Fatalf("purchase should resume without crediting progress: %+v", got)
 		}
-		if got := w.aiActors.scriptHelp; got != (ScriptHelpStatus{Routing: scriptHelpRouting{PlayerOffers: 1, PlayerAttempts: 1}, Player: ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Advanced: 1}}) {
+		if flight {
+			if e.floor != step.Target.Floor || (activities.Point{e.x, e.y}) != program.Anchor {
+				t.Fatalf("purchase did not return to departure: %d/%d/%d", e.floor, e.x, e.y)
+			}
+			if expired {
+				// Simulate lost travel consent after the separately approved purchase.
+				original.confirmTravelTicket = false
+				w.stepPlayerNativeActivity(e, original, step)
+				if e.assistTask != original || original.state != "paused" || original.reason != assistReasonConfirmation ||
+					original.ticket == "" || original.confirmTravelTicket || w.assistHelpCheckpoint(e, original) != facts.Checkpoint {
+					t.Fatalf("expected fresh consent at the original flight checkpoint: %+v", original.result())
+				}
+				if e.floor != step.Target.Floor || (activities.Point{e.x, e.y}) != program.Anchor ||
+					w.contractItemCount(e, item) != 1 || e.char.Gold != 100000-price {
+					t.Fatal("unapproved flight changed departure, ticket or gold")
+				}
+				if got := w.aiActors.scriptHelp; got != want || original.help.calls != 1 {
+					t.Fatalf("confirmation pause changed help counts: %+v calls=%d", got, original.help.calls)
+				}
+				return
+			}
+			w.stepPlayerNativeActivity(e, original, step)
+			if e.floor != step.Target.To || w.contractItemCount(e, item) != 0 ||
+				e.char.Gold != 100000-price || original.help.progress != nil || original.help.calls != 1 {
+				t.Fatalf("flight floor=%d tickets=%d gold=%d calls=%d", e.floor, w.contractItemCount(e, item), e.char.Gold, original.help.calls)
+			}
+		} else {
+			for range 60 {
+				if e.assistTask == nil {
+					break
+				}
+				*now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.tickPlayerAssistTasks()
+			}
+		}
+		want.Player.Advanced = 1
+		want.Player.AdvancedWithFeatherProof = want.Player.WithFeatherProof
+		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
 		}
-		if original.result().State != assistTaskCompleted {
+		if !flight && original.result().State != assistTaskCompleted {
 			t.Fatalf("the resumed script must reach its native destination: %+v", original.result())
 		}
 	})
