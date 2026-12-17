@@ -111,3 +111,38 @@ func (w *World) classicGuide(e *entity, p activities.Plan, k *questKnowledge) *q
 	}
 	return k
 }
+
+// All three deliveries use the same item. Its presence cannot identify
+// which delivery is active. Never advise resetting an outstanding order.
+func (w *World) dreamGuideGap(e *entity, p activities.Plan) string {
+	if p.ID != "dream-light" && p.ID != "dream-deliver-1" && p.ID != "dream-deliver-2" && p.ID != "dream-deliver-3" {
+		return ""
+	}
+	ev := 32
+	for ev <= 34 && e.eventDone(ev) {
+		ev++
+	}
+	for i := 32; i <= 34; i++ {
+		if i > ev && e.eventDone(i) || i != ev && e.eventNow(i) {
+			return "前三次送信记录不一致，请核对次序，保留现有先见之光"
+		}
+	}
+	if ev > 34 {
+		return "前三次送信已完成，后续委托请直接与村中的老人对话"
+	}
+	count := w.countItem(e, 2603)
+	switch {
+	case count > 1 || count == 1 && !e.eventNow(ev):
+		return "请核对委托和先见之光，只能交一件。不要重复领取"
+	case e.eventNow(ev) && count == 0:
+		return fmt.Sprintf("第%d次送信已接，先见之光已不在背包。放弃重接可能扣 1 点魅力，请自行向老人核对", ev-31)
+	case !e.eventDone(4):
+		return "自动领取前三次委托需要完成成人礼。其他委托请直接与村中的老人对话"
+	case p.ID != "dream-light" && p.Event != ev:
+		if count == 1 {
+			return fmt.Sprintf("已持有第%d次委托的先见之光，请保留并选择第%d次送信", ev-31, ev-31)
+		}
+		return fmt.Sprintf("按进度应先办理第%d次送信，请核对委托次序", ev-31)
+	}
+	return ""
+}

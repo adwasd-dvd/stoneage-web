@@ -104,3 +104,34 @@ func TestNativeGuideGaps(t *testing.T) {
 		t.Fatal("world panic")
 	}
 }
+
+func TestNativeGuideDreamOrder(t *testing.T) {
+	w, _, id, _, _ := gapPlayer(t, "guide-order")
+	w.Do(func() {
+		e := w.players[id]
+		e.inv = &inventory{}
+		w.placeOnFloor(e, 6000, 38, 79, 0)
+		e.setEventDone(4)
+		e.setEventNow(32)
+		for _, name := range []string{"dream-light", "dream-deliver-1", "dream-deliver-2"} {
+			if k := w.questKnowledgeFor(e, name); k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "魅力") {
+				t.Error(name, k)
+			}
+		}
+		w.addItem(e.inv, w.newItem(w.game.Items[2603]))
+		p, _ := playerAssistPlan("quest:dream-deliver-2")
+		k := w.questKnowledgeFor(e, p.ID)
+		if k == nil || k.Phase != "unconfirmed" || !strings.Contains(k.Next, "选择第1次送信") || k.Next != w.playerAssistUnavailable(e, p) {
+			t.Error(k)
+		}
+		if k := w.questKnowledgeFor(e, "dream-light"); k == nil || k.Phase != "done" {
+			t.Error(k)
+		}
+		if !e.eventNow(32) || w.countItem(e, 2603) != 1 {
+			t.Error("changed order")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}

@@ -406,6 +406,10 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 	}
 	name := plan.ID
 	k := &questKnowledge{Quest: plan.Title, RequiredLevel: plan.Level, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	if gap := w.dreamGuideGap(e, plan); gap != "" && (name == "dream-light" || !e.eventDone(plan.Event)) {
+		k.Phase, k.Next = "unconfirmed", gap
+		return k
+	}
 	if w.nativeActivityComplete(e, plan) {
 		k.Phase = "done"
 		if heroGuidePlan(name) || classicGuidePlan(name) {

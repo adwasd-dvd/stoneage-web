@@ -1518,6 +1518,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if gap := w.dreamGuideGap(e, plan); gap != "" {
+		return gap
+	}
 	if strings.HasPrefix(plan.ID, "dream-deliver-") {
 		switch {
 		case !e.eventNow(plan.Event):
