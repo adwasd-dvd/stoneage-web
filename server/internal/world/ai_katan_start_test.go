@@ -224,6 +224,19 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 								t.Fatal("reserve entered battle without verified clinic recovery and ownership")
 							}
 							t.Logf("relay step=%d floor=%d hp=%d practice=%t", step, e.floor, second.HP, ft.room.practiceArea != nil)
+							level, xp := second.Level, second.Exp
+							for turn := 0; turn < 80 && e.fight == ft; turn++ {
+								next.aiBattleCommands(e)
+								next.resolveTurn(ft.room)
+								now = now.Add(time.Second)
+							}
+							if e.fight != nil || next.petAt(e, 1) != second || second.Owner != e.char.ID || !second.KatanCatch {
+								t.Fatal("reserve battle did not settle with the same marked catch")
+							}
+							if second.Level < level || second.Level == level && second.Exp <= xp {
+								t.Fatalf("no reserve gain: level/exp %d/%d -> %d/%d", level, xp, second.Level, second.Exp)
+							}
+							t.Logf("settled level/exp %d/%d -> %d/%d hp=%d", level, xp, second.Level, second.Exp, second.HP)
 							return
 						}
 						next.aiBattleCommands(e)
