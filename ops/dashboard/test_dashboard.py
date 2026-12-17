@@ -810,6 +810,26 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(board["posts"][0]["supplyRecords"], {"consumed": 2, "unchanged": 1})
         self.assertEqual(dashboard.bbs_view(older, now)["experienceStatus"], "攻略已过期或版本不可用")
 
+    def test_resident_forum_rejects_misfiled_anonymous_guides(self):
+        guide = dict(id=1, board="train", created=100, authorName="hidden-author",
+                     adoptions=[{"readerName": "hidden-reader"}], adopted=2, succeeded=2,
+                     experience={"key": {"version": 1}})
+        ordinary = dict(id=2, board="train", created=90, authorName="public", experience=None)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                db.executemany("INSERT INTO kv VALUES (?, ?)", [
+                    (f"bbs:post:1:{row['board']}:{row['id']}", json.dumps(row))
+                    for row in (guide, ordinary, dict(guide, board="chat", id=3, experience={}))])
+            with patch.object(dashboard, "BBS_PAGE", 1):
+                forum = dashboard.resident_forum(path, now=110)
+        self.assertNotIn("hidden-", json.dumps(forum))
+        self.assertEqual(forum["totals"], {"posts": 1, "adopted": 0, "good": 0, "poor": 0, "fail": 0})
+        self.assertEqual(forum["supplyRecords"], {"consumed": 0, "unchanged": 0})
+        post, = next(b["posts"] for b in forum["boards"] if b["id"] == "train")
+        self.assertEqual(post["author"], "public")
+
     def test_resident_forum_tolerates_corrupt_adoption_rows(self):
         now = 1_800_000_000
         good = {"id": 2, "line": 1, "board": "train", "authorName": "甲", "created": now - 60, "adopted": 1,

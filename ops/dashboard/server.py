@@ -1123,6 +1123,9 @@ def bbs_experience_post(post, now):
 def bbs_view(post, now):
     if post.get("board") == "experience":
         return bbs_experience_post(post, now)
+    # A misfiled anonymous guide must never expose names or count as training.
+    if post.get("experience") is not None:
+        raise ValueError("experience payload on unrelated board")
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
