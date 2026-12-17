@@ -44,20 +44,21 @@ type assistHelpCheckpoint struct {
 }
 
 type assistHelpFacts struct {
-	QuestKnowledge   *questKnowledge      `json:"questKnowledge,omitempty"`
-	PathRecheck      string               `json:"pathRecheck,omitempty"`
-	PathReachableNow bool                 `json:"pathReachableNow,omitempty"`
-	LearnedPath      bool                 `json:"learnedPath,omitempty"`
-	Checkpoint       assistHelpCheckpoint `json:"checkpoint"`
-	Failure          assistTaskReason     `json:"failure"`
-	Map              int                  `json:"map"`
-	At               activities.Point     `json:"at"`
-	Attempts         int                  `json:"attempts"`
-	Item             string               `json:"item,omitempty"`
-	Need             int                  `json:"need,omitempty"`
-	Have             int                  `json:"have,omitempty"`
-	FillGold         int                  `json:"fillGold,omitempty"`
-	Options          []string             `json:"options"`
+	PriorFeatherFlight bool                 `json:"priorSameFeatherPurchaseAndFlight,omitempty"`
+	QuestKnowledge     *questKnowledge      `json:"questKnowledge,omitempty"`
+	PathRecheck        string               `json:"pathRecheck,omitempty"`
+	PathReachableNow   bool                 `json:"pathReachableNow,omitempty"`
+	LearnedPath        bool                 `json:"learnedPath,omitempty"`
+	Checkpoint         assistHelpCheckpoint `json:"checkpoint"`
+	Failure            assistTaskReason     `json:"failure"`
+	Map                int                  `json:"map"`
+	At                 activities.Point     `json:"at"`
+	Attempts           int                  `json:"attempts"`
+	Item               string               `json:"item,omitempty"`
+	Need               int                  `json:"need,omitempty"`
+	Have               int                  `json:"have,omitempty"`
+	FillGold           int                  `json:"fillGold,omitempty"`
+	Options            []string             `json:"options"`
 }
 
 type assistHelpPlan struct {
@@ -93,14 +94,16 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 // Process totals on the world loop. These are overlapping stages, not
 // disjoint outcomes. A preview is a selection, never an execution.
 type ScriptHelpStats struct {
-	Guide     scriptGuideUsage `json:"guide,omitzero"`
-	Requested uint64           `json:"requested"`
-	Valid     uint64           `json:"valid"`
-	Selected  uint64           `json:"selected"`
-	Executed  uint64           `json:"executed"`
-	Advanced  uint64           `json:"advanced"`
-	Timeout   uint64           `json:"timeout"`
-	Handback  uint64           `json:"handback"`
+	WithFeatherProof         uint64           `json:"with_feather_proof,omitempty"`
+	AdvancedWithFeatherProof uint64           `json:"advanced_with_feather_proof,omitempty"`
+	Guide                    scriptGuideUsage `json:"guide,omitzero"`
+	Requested                uint64           `json:"requested"`
+	Valid                    uint64           `json:"valid"`
+	Selected                 uint64           `json:"selected"`
+	Executed                 uint64           `json:"executed"`
+	Advanced                 uint64           `json:"advanced"`
+	Timeout                  uint64           `json:"timeout"`
+	Handback                 uint64           `json:"handback"`
 }
 
 // Exchange counts are a subset of guide counts. These describe the
@@ -114,6 +117,9 @@ type scriptGuideUsage struct {
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
+	if q.plan.PriorFeatherFlight {
+		q.stats.WithFeatherProof++
+	}
 	if k := q.plan.QuestKnowledge; k != nil {
 		q.stats.Guide.Requested++
 		if k.PastExchange {
@@ -124,6 +130,9 @@ func (q *assistHelpRequest) recordRequest() {
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
+	if q.plan.PriorFeatherFlight {
+		q.stats.AdvancedWithFeatherProof++
+	}
 	if k := q.plan.QuestKnowledge; k != nil {
 		q.stats.Guide.Advanced++
 		if k.PastExchange {
@@ -325,6 +334,9 @@ func (w *World) assistHelpPlan(e *entity, task *playerAssistTask) assistHelpPlan
 				(!isResident(e) || gold <= w.residentAssistHelpBudget(e, task)) {
 				p.FillGold, p.items, p.shop = gold, supplyConfirmItems(order), order[0].shop
 				p.Options = append(p.Options, "fill")
+				if len(order) == 1 {
+					p.PriorFeatherFlight = w.priorFeatherFlight(e, order[0])
+				}
 			}
 		}
 	} else if task.reason == assistReasonPath && task.hasRoute && task.route.Floor == e.floor {
