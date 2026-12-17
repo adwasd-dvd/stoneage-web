@@ -36,7 +36,7 @@ func bbsResidents(t *testing.T, w *World, n int, enable bool) ([]*entity, *time.
 
 func bbsWindow(area int, level int, xpPerMinute float64) residentBBSWindow {
 	return residentBBSWindow{floor: fishingOutskirts, area: area, x: 150, y: 620, party: 1, level: level,
-		xp: xpPerMinute * 3, minutes: 3, score: 1.5, battles: 5, monsters: []string{"乌力"}}
+		baseXP: xpPerMinute * 3, xp: xpPerMinute * 3, minutes: 3, score: 1.5, battles: 5, monsters: []string{"乌力"}}
 }
 
 // bbsTallyAt is e's solo evidence for area on the fishing outskirts at level.

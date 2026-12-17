@@ -923,16 +923,44 @@ def bbs_int(value):
         return 0
 
 
+def bbs_positive_rate(value):
+    return type(value) in (float, int) and 0 < value < 1e15
+
+
+def bbs_xp_text(row):
+    paid = bbs_number(row.get("xpPerMinute"), 1).removesuffix(".0")
+    base = row.get("baseXPPerMinute")
+    if not bbs_positive_rate(base):
+        return f"每分钟实得 {paid} 经验（缺基础记录，未验证）"
+    reference = bbs_number(base, 1).removesuffix(".0")
+    return f"每分钟基础 {reference} 经验，实得 {paid}"
+
+
 def bbs_training_post(post, training, now):
     level = (f"Lv{training.get('levelMin')}" if training.get("levelMin") == training.get("levelMax")
              else f"Lv{training.get('levelMin')}–{training.get('levelMax')}")
     party = int(training.get("party") or 1)
     facts = [
-        f"每分钟约 {bbs_number(training.get('xpPerMinute'))} 经验",
+        bbs_xp_text(training),
         f"{bbs_number(training.get('battles'))} 场战斗、{bbs_number(training.get('minutes'))} 分钟",
         "单人" if party <= 1 else f"{party} 人组队",
         f"宠物倒下 {training['petDowns']} 次" if training.get("petDowns") else "宠物没有倒下",
     ]
+    if bbs_positive_rate(training.get("baseXPPerMinute")):
+        facts.append("比较地点看基础经验，实得受服务器倍率、道具和装备影响")
+        # Only explain measured differences. Never infer a specific item or
+        # change the game's adoption result from these display thresholds.
+        base, paid = training["baseXPPerMinute"], training.get("xpPerMinute")
+        rows = post.get("adoptions")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or row.get("result") != "good":
+                continue
+            other, actual = row.get("baseXPPerMinute"), row.get("xpPerMinute")
+            if not all(bbs_positive_rate(v) for v in (other, actual, paid)):
+                continue
+            if min(base, other) >= 0.8 * max(base, other) and max(paid, actual) >= 2 * min(paid, actual):
+                facts.append("有居民复验时基础收益接近，实得却相差至少两倍。请先核对经验倍率、道具和装备。")
+                break
     monsters = [str(name) for name in training.get("monsters") or [] if name]
     if monsters:
         facts.append("遇到 " + "、".join(monsters[:3]))
@@ -978,7 +1006,7 @@ def bbs_adoption(row):
     return {
         "reader": str(row.get("readerName") or "某居民"), "at": bbs_int(row.get("at")),
         "result": label, "color": color,
-        "text": (f"Lv{row.get('level')} 去试，每分钟约 {bbs_number(row.get('xpPerMinute'))} 经验，"
+        "text": (f"Lv{row.get('level')} 去试，{bbs_xp_text(row)}，"
                  f"{bbs_number(row.get('battles'))} 场" + (f"，宠物倒下 {row['petDowns']} 次" if row.get("petDowns") else "")),
     }
 

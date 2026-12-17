@@ -583,12 +583,12 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((train["count"], [p["id"] for p in train["posts"]]), (2, [3, 1]))
         first, second = train["posts"]
         self.assertEqual(first["title"], "<b>渔村外</b> (150,620) · Lv20–22")  # escaped by the page, not here
-        self.assertEqual(first["facts"], ["每分钟约 120 经验", "10 场战斗、6 分钟", "单人", "宠物倒下 1 次", "遇到 乌力、布伊"])
+        self.assertEqual(first["facts"], ["每分钟实得 120.4 经验（缺基础记录，未验证）", "10 场战斗、6 分钟", "单人", "宠物倒下 1 次", "遇到 乌力、布伊"])
         self.assertEqual(first["summary"], "2 位居民照着试过：相符 1，偏低 0，失败 1")
         self.assertFalse(first["stale"])
         self.assertEqual([(a["reader"], a["result"], a["color"]) for a in first["adoptions"]],
                          [("乙", "没有成功", "red"), ("甲", "效果相符", "mint")])
-        self.assertEqual(first["adoptions"][0]["text"], "Lv20 去试，每分钟约 0 经验，1 场，宠物倒下 2 次")
+        self.assertEqual(first["adoptions"][0]["text"], "Lv20 去试，每分钟实得 0 经验（缺基础记录，未验证），1 场，宠物倒下 2 次")
         self.assertNotIn("ai-player:", json.dumps(forum))  # names only, no profile keys
         self.assertEqual((second["title"], second["stale"], second["summary"]),
                          ("萨村 (1,2) · Lv5", True, "还没有居民照着去试"))
@@ -710,9 +710,21 @@ class DashboardTest(unittest.TestCase):
             self.assertNotIn(token, body)
         train = json.loads(body)["boards"][0]
         normal = next(post for post in train["posts"] if post["id"] == 2)
-        self.assertEqual(normal["facts"][0], "每分钟约 50 经验")
+        self.assertEqual(normal["facts"][0], "每分钟实得 50 经验（缺基础记录，未验证）")
         self.assertEqual(dashboard.bbs_number(int(huge)), "0")
         self.assertEqual(dashboard.bbs_number(float("nan")), "0")
+
+    def test_resident_forum_separates_personal_and_base_xp(self):
+        post = {"training": {"xpPerMinute": 500, "baseXPPerMinute": 100},
+                "adoptions": [{"xpPerMinute": 100, "baseXPPerMinute": 100, "result": "good"}]}
+        view = dashboard.bbs_view(post, 123)
+        self.assertEqual(view["facts"][0], "每分钟基础 100 经验，实得 500")
+        self.assertIn("基础 100 经验，实得 100", view["adoptions"][0]["text"])
+        self.assertIn("请先核对", view["facts"][-1])
+        for rate in (None, True, 25, float("inf"), 10**400):
+            post["adoptions"][0]["baseXPPerMinute"] = rate
+            self.assertNotIn("请先核对", str(dashboard.bbs_view(post, 123)["facts"]))
+        self.assertIn("未验证", dashboard.bbs_xp_text({"baseXPPerMinute": True}))
 
     def test_resident_forum_without_database_is_empty(self):
         with TemporaryDirectory() as directory:

@@ -275,6 +275,7 @@ type residentTrainingTrial struct {
 	points           float64
 	spot             *residentPracticeSpot
 	spotXP           int
+	forumYield       residentBBSYield
 	mixed            bool
 	mixedPace        bool // idle acceleration changed during the window
 	mixedParty       bool // party size changed during the window
@@ -305,6 +306,7 @@ func (trial *residentTrainingTrial) begin(now time.Time) {
 	trial.start, trial.exp, trial.losses = now, 0, 0
 	trial.outcome = residentTrainingScore{}
 	trial.spot, trial.spotXP, trial.mixed = nil, 0, false
+	trial.forumYield = residentBBSYield{}
 	trial.mixedPace, trial.mixedParty, trial.despawned = false, false, false
 }
 

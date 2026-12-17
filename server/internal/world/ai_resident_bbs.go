@@ -87,22 +87,23 @@ type ResidentBBSPost struct {
 
 // ResidentBBSTraining is a 练级情报 payload: one spot measured by its author.
 type ResidentBBSTraining struct {
-	Floor       int      `json:"floor"`
-	FloorName   string   `json:"floorName"`
-	Area        int      `json:"area"`
-	X           int      `json:"x"`
-	Y           int      `json:"y"`
-	LevelMin    int      `json:"levelMin"`
-	LevelMax    int      `json:"levelMax"`
-	Party       int      `json:"party"`
-	XPPerMinute float64  `json:"xpPerMinute"`
-	Score       float64  `json:"score"` // rule training score per minute
-	Minutes     float64  `json:"minutes"`
-	Battles     int      `json:"battles"`
-	Windows     int      `json:"windows"`
-	FieldRuns   int      `json:"fieldRuns,omitempty"` // field runs outside formal windows (#651)
-	PetDowns    int      `json:"petDowns"`
-	Monsters    []string `json:"monsters,omitempty"`
+	Floor           int      `json:"floor"`
+	FloorName       string   `json:"floorName"`
+	Area            int      `json:"area"`
+	X               int      `json:"x"`
+	Y               int      `json:"y"`
+	LevelMin        int      `json:"levelMin"`
+	LevelMax        int      `json:"levelMax"`
+	Party           int      `json:"party"`
+	BaseXPPerMinute float64  `json:"baseXPPerMinute,omitempty"`
+	XPPerMinute     float64  `json:"xpPerMinute"`
+	Score           float64  `json:"score"` // rule training score per minute
+	Minutes         float64  `json:"minutes"`
+	Battles         int      `json:"battles"`
+	Windows         int      `json:"windows"`
+	FieldRuns       int      `json:"fieldRuns,omitempty"` // field runs outside formal windows (#651)
+	PetDowns        int      `json:"petDowns"`
+	Monsters        []string `json:"monsters,omitempty"`
 }
 
 // Adoption results, from the reader's own measurement at the posted spot.
@@ -114,15 +115,16 @@ const (
 
 // ResidentBBSAdoption records that a reader tried a post and what happened.
 type ResidentBBSAdoption struct {
-	Reader      string  `json:"reader"`
-	ReaderName  string  `json:"readerName"`
-	At          int64   `json:"at"`
-	Level       int     `json:"level"`
-	XPPerMinute float64 `json:"xpPerMinute"`
-	Minutes     float64 `json:"minutes"`
-	Battles     int     `json:"battles"`
-	PetDowns    int     `json:"petDowns"`
-	Result      string  `json:"result"`
+	Reader          string  `json:"reader"`
+	ReaderName      string  `json:"readerName"`
+	At              int64   `json:"at"`
+	Level           int     `json:"level"`
+	BaseXPPerMinute float64 `json:"baseXPPerMinute,omitempty"`
+	XPPerMinute     float64 `json:"xpPerMinute"`
+	Minutes         float64 `json:"minutes"`
+	Battles         int     `json:"battles"`
+	PetDowns        int     `json:"petDowns"`
+	Result          string  `json:"result"`
 }
 
 // residentBBS is the in-memory copy of this line's posts, oldest first.
@@ -146,7 +148,7 @@ type residentBBSTally struct {
 	windows, fieldRuns       int
 	battles                  int
 	since, updated           time.Time
-	xp, minutes              float64
+	baseXP, xp, minutes      float64
 	score                    float64 // minute-weighted sum of window scores
 	petDowns                 int
 	minRate, maxRate         float64
@@ -155,13 +157,13 @@ type residentBBSTally struct {
 }
 
 type residentBBSWindow struct {
-	floor, area, x, y, party int
-	level                    int
-	xp, minutes, score       float64
-	battles, petDowns        int
-	unsafe                   bool
-	field                    bool // a field run outside a formal training window
-	monsters                 []string
+	floor, area, x, y, party   int
+	level                      int
+	baseXP, xp, minutes, score float64
+	battles, petDowns          int
+	unsafe                     bool
+	field                      bool // a field run outside a formal training window
+	monsters                   []string
 }
 
 func residentBBSKey(line int, board string, seq int) string {
@@ -267,13 +269,13 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 		w.bumpSpotDiag("bbs:unsafe_reset")
 		return
 	}
-	if window.party == 0 || window.minutes < 1 || window.battles == 0 || window.xp <= 0 {
+	if window.party == 0 || window.minutes < 1 || window.battles == 0 || window.xp <= 0 || window.baseXP <= 0 {
 		// No single measured spot, too short to measure a rate, or nothing
 		// earned: the window does not count, and keeps the evidence (#651).
 		w.bumpSpotDiag("bbs:not_counted")
 		return
 	}
-	rate := window.xp / window.minutes
+	rate := window.baseXP / window.minutes
 	key := residentBBSSpotKey{floor: window.floor, area: window.area, party: window.party, band: window.level / residentBBSLevelBand}
 	t := r.bbsTallies[key]
 	// A window that disagrees with the evidence so far starts it over, so
@@ -300,6 +302,7 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	}
 	t.battles += window.battles
 	t.xp += window.xp
+	t.baseXP += window.baseXP
 	t.minutes += window.minutes
 	t.score += window.score * window.minutes
 	t.petDowns += window.petDowns
@@ -322,7 +325,7 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	delete(r.bbsTallies, key)
 	intel := &ResidentBBSTraining{Floor: t.floor, FloorName: w.assistFloorName(t.floor), Area: t.area, X: t.x, Y: t.y,
 		LevelMin: t.levelMin, LevelMax: t.levelMax, Party: t.party,
-		XPPerMinute: roundTenth(t.xp / t.minutes), Score: roundTenth(t.score / t.minutes), Minutes: roundTenth(t.minutes),
+		BaseXPPerMinute: roundTenth(t.baseXP / t.minutes), XPPerMinute: roundTenth(t.xp / t.minutes), Score: roundTenth(t.score / t.minutes), Minutes: roundTenth(t.minutes),
 		Battles: t.battles, Windows: t.windows, FieldRuns: t.fieldRuns, PetDowns: t.petDowns, Monsters: t.monsters}
 	if w.residentBBSDuplicate(e.aiActor.key, intel, now) {
 		w.bumpSpotDiag("bbs:duplicate")
@@ -341,8 +344,8 @@ func (w *World) noteResidentBBSTraining(e *entity, window residentBBSWindow) {
 	case capped:
 		score = " · 今天已发满 3 帖，本帖不计分"
 	}
-	w.recordAIProfile(e.aiActor, "论坛发帖", fmt.Sprintf("练级情报：%s (%d,%d) 实测 %.0f 经验/分，%d 场%s",
-		intel.FloorName, intel.X, intel.Y, intel.XPPerMinute, intel.Battles, score))
+	w.recordAIProfile(e.aiActor, "论坛发帖", fmt.Sprintf("练级情报：%s (%d,%d) 基础 %.1f、实得 %.1f 经验/分，%d 场%s",
+		intel.FloorName, intel.X, intel.Y, intel.BaseXPPerMinute, intel.XPPerMinute, intel.Battles, score))
 	if post.Scored {
 		w.saveAIActor(e)
 	}
@@ -389,7 +392,7 @@ func (w *World) residentBBSLineBusy(now time.Time) bool {
 func (w *World) residentBBSDuplicate(author string, intel *ResidentBBSTraining, now time.Time) bool {
 	for _, post := range w.aiActors.bbs.posts {
 		old := post.Training
-		if old == nil || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
+		if old == nil || old.BaseXPPerMinute <= 0 || now.Sub(time.Unix(post.Created, 0)) >= residentBBSDedupe {
 			continue
 		}
 		if old.Floor == intel.Floor && old.Area == intel.Area && old.Party == intel.Party &&
@@ -419,7 +422,7 @@ func (w *World) residentBBSTrainingPosts(e *entity, floor int) []*ResidentBBSPos
 	var out []*ResidentBBSPost
 	for _, post := range w.aiActors.bbs.posts {
 		t := post.Training
-		if t == nil || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
+		if t == nil || t.BaseXPPerMinute <= 0 || t.Floor != floor || post.Author == e.aiActor.key || now.Sub(time.Unix(post.Created, 0)) >= residentBBSFresh ||
 			level < t.LevelMin-2 || level > t.LevelMax+2 || t.Party != party ||
 			post.Failed >= 2 && post.Failed > post.Succeeded {
 			continue
@@ -455,9 +458,11 @@ func (w *World) residentBBSPost(id int) *ResidentBBSPost {
 // residentBBSResult classifies a reader's own window at a posted spot.
 func residentBBSResult(post *ResidentBBSTraining, window residentBBSWindow) string {
 	switch {
+	case post.BaseXPPerMinute <= 0 || window.baseXP <= 0 || window.battles <= 0 || window.minutes <= 0:
+		return ""
 	case window.unsafe:
 		return ResidentBBSResultFail
-	case window.minutes > 0 && window.xp/window.minutes*2 >= post.XPPerMinute:
+	case window.baseXP/window.minutes*2 >= post.BaseXPPerMinute:
 		return ResidentBBSResultGood
 	default:
 		return ResidentBBSResultPoor
@@ -475,9 +480,11 @@ func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSW
 	adoption := ResidentBBSAdoption{Reader: e.aiActor.key, ReaderName: e.name, At: w.now().Unix(), Level: window.level,
 		Minutes: roundTenth(window.minutes), Battles: window.battles, PetDowns: window.petDowns,
 		Result: residentBBSResult(post.Training, window)}
-	if window.minutes > 0 {
-		adoption.XPPerMinute = roundTenth(window.xp / window.minutes)
+	if adoption.Result == "" {
+		return false
 	}
+	adoption.BaseXPPerMinute = roundTenth(window.baseXP / window.minutes)
+	adoption.XPPerMinute = roundTenth(window.xp / window.minutes)
 	if post.Readers == nil {
 		post.Readers = make(map[string]string)
 	}
@@ -498,8 +505,8 @@ func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSW
 	w.voteResidentBBSPost(e, post, residentBBSOutcomeVote(post.Board, adoption.Result))
 	w.saveResidentBBSPost(post)
 	verb := map[string]string{ResidentBBSResultGood: "效果相符", ResidentBBSResultPoor: "效果偏低", ResidentBBSResultFail: "没有成功"}[adoption.Result]
-	w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("试了%s的练级情报（%s），%s，实测 %.0f 经验/分",
-		strings.TrimSpace(post.AuthorName), post.Training.FloorName, verb, adoption.XPPerMinute))
+	w.recordAIProfile(e.aiActor, "论坛采信", fmt.Sprintf("试了%s的练级情报（%s），%s，基础 %.1f、实得 %.1f 经验/分",
+		strings.TrimSpace(post.AuthorName), post.Training.FloorName, verb, adoption.BaseXPPerMinute, adoption.XPPerMinute))
 	return true
 }
 
@@ -520,10 +527,48 @@ func residentBBSTrainingWindow(e *entity, trial *residentTrainingTrial, score re
 	sample residentTrainingSample, elapsed time.Duration) residentBBSWindow {
 	window := residentBBSWindow{floor: residentTrialFloor(e, trial), area: trial.area, level: e.char.Level, minutes: elapsed.Minutes(),
 		score: score.PerMinute, battles: score.Wins + score.Escapes, petDowns: score.PetDowns,
-		unsafe: sample.Avoid || score.Deaths > 0 || score.Defeats > 0}
+		unsafe: (sample.Avoid && score.LowYieldCost == 0) || trial.losses > 0 || score.Deaths > 0 || score.Defeats > 0}
 	if spot := sample.Spot; spot != nil {
 		window.x, window.y, window.party, window.monsters = spot.X, spot.Y, spot.PartySize, spot.Monsters
 		window.xp = float64(trial.spotXP)
+		window.baseXP = trial.forumYield.base()
+		window.score = trial.forumYield.score(score, elapsed).PerMinute
 	}
 	return window
+}
+
+// Keep the settled payout for display, but compare locations before server,
+// timed and equipment multipliers. Never reconstruct a missing award by division.
+type residentBBSYield struct {
+	xp, progress float64
+	missing      bool
+}
+
+func (y *residentBBSYield) add(raw, paid, needed int) {
+	if paid <= 0 {
+		return
+	}
+	if raw <= 0 {
+		y.missing = true
+		return
+	}
+	base := float64(min(raw, maxRawBattleExperience))
+	y.xp += base
+	if needed > 0 {
+		y.progress += 100 * base / float64(needed)
+	}
+}
+
+func (y residentBBSYield) base() float64 {
+	if y.missing {
+		return 0
+	}
+	return y.xp
+}
+
+func (y residentBBSYield) score(s residentTrainingScore, elapsed time.Duration) residentTrainingScore {
+	// Level bonuses and the personal low-yield penalty depend on actual
+	// payouts. Keep them in the resident's own plan, never the shared score.
+	s.Experience, s.Levels, s.PetLevels, s.LowYieldCost = y.progress, 0, 0, 0
+	return s.settle(elapsed)
 }

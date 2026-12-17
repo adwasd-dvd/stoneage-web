@@ -1234,6 +1234,7 @@ func (w *World) endMember(e *entity, win int) string {
 			r.training.exp += res.Exp
 			if area := ft.room.practiceArea; area != nil && area.Index == r.training.area && area.Floor == e.floor {
 				r.training.spotXP += res.Exp
+				r.training.forumYield.add(rawExp, res.Exp, w.game.Battle.NextLevelExp(levelBeforeFight))
 			}
 			r.training.outcome.battle(res.Exp, w.game.Battle.NextLevelExp(levelBeforeFight), res.LevelUp, res.Result, dead)
 			r.training.outcome.PetDowns += loss.PetDowns
@@ -1247,7 +1248,7 @@ func (w *World) endMember(e *entity, win int) string {
 			w.creditResidentUnmeasuredBattle(e, res, rawExp, levelBeforeFight)
 		}
 		if r.training.start.IsZero() {
-			w.noteResidentBBSFieldBattle(e, ft.room, res, levelBeforeFight, dead, loss.PetDowns)
+			w.noteResidentBBSFieldBattle(e, ft.room, res, rawExp, levelBeforeFight, dead, loss.PetDowns)
 		}
 		if w.aiActors.adaptiveTraining {
 			w.observeResidentOneXP(e, ft.room.practiceArea, rawExp, res.Result)
