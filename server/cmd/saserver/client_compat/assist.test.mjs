@@ -2852,6 +2852,11 @@ test("SOT C recommends only the walk for this stone until arrival", () => {
 });
 
 test("Marlon keeps the imported village leg and a manual catch before the walk home", () => {
+  const flight = { id: "quest:marlon-flight", category: "任务", title: "乌鲁力飞奇喀喀", native: true };
+  assert.equal(relatedScriptChoices("quest:fooba-father", [flight])[0].target, flight.id);
+  const [prep] = taskChoices([flight]);
+  assert.equal(prep.choices.get(flight.id), "准备");
+  assert.match(prep.hint, /确认消耗一张奇喀喀羽毛/);
   const ids = ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"];
   const rows = ids.map(id => ({ id, title: id, native: true, category: "任务", reason: "请先到路线入口" })).reverse();
   const group = taskChoices(rows).find(g => g.title === "马伦的红虎");

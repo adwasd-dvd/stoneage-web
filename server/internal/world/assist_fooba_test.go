@@ -216,39 +216,7 @@ func TestFoobaAntidote(t *testing.T) {
 				}
 				w.Do(func() {
 					now = now.Add(4 * time.Minute)
-					if ai {
-						w.chooseResidentIntent(e)
-						b := residentSelectedBid(e.aiActor.resident.intent)
-						if b.Quest != foobaFatherPlan || !w.runResidentScoredAction(e, b) {
-							t.Errorf("expected father got %s/%s", b.Goal, b.Quest)
-							return
-						}
-					} else {
-						cmd := proto.AssistTaskControl{ID: playerQuestPrefix + foobaFatherPlan}
-						if run, _ := w.startAssistTask(e, cmd); run != nil || !w.hasItem(e, 2449) {
-							t.Error("unconfirmed hand-in")
-							return
-						}
-						cmd.ConfirmItems = []int{2449}
-						if run, out := w.startAssistTask(e, cmd); run == nil {
-							t.Error(out)
-							return
-						}
-					}
-					for range 100 {
-						now = now.Add(time.Second)
-						if ai {
-							if e.aiActor.resident.script == nil {
-								break
-							}
-							w.stepResidentScript(e)
-						} else {
-							if e.assistTask == nil || e.assistTask.state != "running" {
-								break
-							}
-							w.advanceAssistTask(e, e.assistTask)
-						}
-					}
+					runFoobaFather(t, w, e, &now)
 					verify(w, e)
 					if ai {
 						w.saveAIActor(e)
@@ -459,4 +427,42 @@ func TestFoobaFatherOneDose(t *testing.T) {
 			t.Error("repeated hand-in")
 		}
 	})
+}
+
+func runFoobaFather(t *testing.T, w *World, e *entity, now *time.Time) {
+	t.Helper()
+	ai := isResident(e)
+	if ai {
+		w.chooseResidentIntent(e)
+		b := residentSelectedBid(e.aiActor.resident.intent)
+		if b.Quest != foobaFatherPlan || !w.runResidentScoredAction(e, b) {
+			t.Errorf("expected father got %s/%s", b.Goal, b.Quest)
+			return
+		}
+	} else {
+		cmd := proto.AssistTaskControl{ID: playerQuestPrefix + foobaFatherPlan}
+		if run, _ := w.startAssistTask(e, cmd); run != nil || !w.hasItem(e, 2449) {
+			t.Error("unconfirmed hand-in")
+			return
+		}
+		cmd.ConfirmItems = []int{2449}
+		if run, out := w.startAssistTask(e, cmd); run == nil {
+			t.Error(out)
+			return
+		}
+	}
+	for range 100 {
+		*now = now.Add(time.Second)
+		if ai {
+			if e.aiActor.resident.script == nil {
+				break
+			}
+			w.stepResidentScript(e)
+		} else {
+			if e.assistTask == nil || e.assistTask.state != "running" {
+				break
+			}
+			w.advanceAssistTask(e, e.assistTask)
+		}
+	}
 }

@@ -42,7 +42,7 @@ var residentMarjuScript = activities.Script{
 }
 
 func deliveryPlan(id string) bool {
-	return id == shellFlowerPlan || id == yamPlan || id == marjuPlan || id == foobaPlan || id == foobaFatherPlan
+	return id == shellFlowerPlan || id == yamPlan || id == marjuPlan || id == foobaPlan || id == foobaFatherPlan || id == marlonFlightID
 }
 
 const yamPlan = "yam-axe"
@@ -616,7 +616,13 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		// Only the reviewed approach to Dodo, never another village's travel graph.
 		state.Approach = nil
 	}
+	if plan.ID == marlonFlightID {
+		state.Approach = nil
+	}
 	step, ok := plan.Next(state)
+	if ok && plan.ID == marlonFlightID && step.Blocked == "" {
+		step.Blocked = w.marlonFlightGap(e)
+	}
 	if plan.ID == "hero-shell" && !state.Complete && e.eventDone(2) {
 		if reason := w.heroShellRecoveryBlock(e); reason != "" {
 			if isResident(e) {

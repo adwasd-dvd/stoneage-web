@@ -99,6 +99,11 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entries = append(entries, w.playerCaptureEntry(e, available, name))
 			}
 		}
+		if fromUli(e.floor) {
+			flight := proto.AssistScript{ID: playerQuestPrefix + marlonFlightID, Title: marlonFlight.Title, Category: "任务", Folder: "版本任务 › 1.82", Native: true, Purpose: marlonFlight.Stage[0].Title}
+			w.describeAssistQuestStep(e, marlonFlight, &flight)
+			entries = append(entries, flight)
+		}
 		for _, plan := range residentActivities {
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}

@@ -8,13 +8,14 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/proto"
 )
 
 // Unlike the multi-pet fixture this follows the consumption of the only
 // bait through a capture. Select the encounter from the real group table;
 // travel and weakening the target are outside this test.
 func TestClassicTigerBaitAndDelivery(t *testing.T) {
-	replayTiger(t, "")
+	replayTiger(t, "", false)
 }
 
 func TestMarlonWalks(t *testing.T) {
@@ -23,10 +24,11 @@ func TestMarlonWalks(t *testing.T) {
 		t.Skip("set script library")
 	}
 	checkSharedRoutes(t, path, map[string]int{"marlon-house": 3412, "marlon-exit": 3400, marlonVillage: 3400, "marlon-field": 200, "marlon-return": 3412}, false, 200*time.Millisecond)
-	replayTiger(t, path)
+	replayTiger(t, path, false)
+	replayTiger(t, path, true)
 }
 
-func replayTiger(t *testing.T, path string) {
+func replayTiger(t *testing.T, path string, fromFooba bool) {
 	w, db, g := setup(t)
 	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
 	c, cl := besideNPC(t, w, db, "tigercatch", n)
@@ -57,9 +59,63 @@ func replayTiger(t *testing.T, path string) {
 				t.Error(err)
 			}
 			w.Rules.EncounterRate = 0
-			w.placeOnFloor(p, 3400, 60, 50, 0)
+			if fromFooba {
+				w.placeOnFloor(p, 3305, 14, 15, 0)
+				clock, now := w.now, w.now()
+				w.now = func() time.Time { return now }
+				defer func() { w.now = clock }()
+				prepareFoobaReturn(t, w, p, &now)
+				w.addItem(p.inv, w.newItem(g.Items[13066]))
+			} else {
+				w.placeOnFloor(p, 3400, 60, 50, 0)
+			}
 			gold = p.char.Gold
 		})
+		if fromFooba {
+			flight := gapEntry(t, w, cl, id, playerQuestPrefix+marlonFlightID)
+			if flight.Reason != "" {
+				t.Fatal(flight.Reason)
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: flight.ID})
+			token := ""
+			exChar(w, id, func(p *entity) {
+				task := p.assistTask
+				if task != nil && task.state == "running" {
+					w.advanceAssistTask(p, task)
+				}
+				if task == nil || task.state != "paused" || task.ticketPrompt == "" || !w.hasItem(p, 13066) {
+					t.Error("missing flight consent")
+					return
+				}
+				token = task.ticketPrompt
+			})
+			if t.Failed() {
+				return
+			}
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: "stale"})
+			exChar(w, id, func(p *entity) {
+				if p.assistTask == nil || p.assistTask.state != "paused" || p.floor != 3305 || !w.hasItem(p, 13066) {
+					t.Error("used stale consent")
+				}
+			})
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+			exChar(w, id, func(p *entity) {
+				task := p.assistTask
+				if task == nil {
+					t.Error("no flight task")
+					return
+				}
+				for range 6 {
+					if task.state != "running" {
+						break
+					}
+					w.advanceAssistTask(p, task)
+				}
+				if task.state != "done" || p.floor != 3400 || p.x != 63 || p.y != 48 || w.hasItem(p, 13066) {
+					t.Errorf("flight at %d %d,%d %+v", p.floor, p.x, p.y, task.result())
+				}
+			})
+		}
 		classicWalkReplay(t, w, id, gold)("marlon-house", 3412, 14, 15)
 	}
 	request, _ := exTalk(w, cl, id, n)
@@ -139,12 +195,65 @@ func replayTiger(t *testing.T, path string) {
 	}
 	w.Enter(saved, cl)
 	exChar(w, id, func(p *entity) {
+		if fromFooba {
+			checkFoobaReturn(t, w, p)
+		}
 		var grapes int
 		for i := 2451; i <= 2454; i++ {
 			grapes += w.countItem(p, i)
 		}
 		if grapes != 1 || w.countItem(p, 2455) != 0 || w.countItem(p, 2456) != 0 || p.pets.freeCount() != PetSlots {
 			t.Error("expected one grape and no pet, mushroom or bait on reload")
+		}
+	})
+}
+
+func TestMarlonVillageTicketChange(t *testing.T) {
+	w, db, g := setup(t)
+	c := newChar(t, db, "marlon-flight", 3300, 59, 45)
+	c.Level = 40
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	var token string
+	exChar(w, id, func(e *entity) {
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		e.pets.Pets[0] = &Pet{TempNo: 524, Level: 15}
+		if step, ok := w.playerActivityStep(e, marlonFlight); !ok || step.Blocked == "" {
+			t.Error("accepted an old tiger")
+		}
+		e.pets.Pets[0] = nil
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: playerQuestPrefix + marlonFlightID, ConfirmTicket: true})
+		if task == nil {
+			t.Error(res)
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "paused" || task.ticketPrompt == "" || !strings.Contains(task.ticket, "单人") {
+			t.Error("missing single prompt")
+			return
+		}
+		token = task.ticketPrompt
+		slot, it := w.residentScriptNamedItem(e, marlonFeather)
+		if it == nil {
+			t.Error("missing single")
+			return
+		}
+		e.inv[slot] = w.newItem(g.Items[13046])
+	})
+	if t.Failed() {
+		return
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume", ConfirmTicket: true, RouteHash: token})
+	exChar(w, id, func(e *entity) {
+		task := e.assistTask
+		if task == nil {
+			t.Error("missing task")
+			return
+		}
+		w.advanceAssistTask(e, task)
+		if task.state != "paused" || task.ticketPrompt == "" || task.ticketPrompt == token || !strings.Contains(task.ticket, "集体") || !w.hasItem(e, 13046) || e.floor != 3300 {
+			t.Error("changed ticket not protected")
 		}
 	})
 }
