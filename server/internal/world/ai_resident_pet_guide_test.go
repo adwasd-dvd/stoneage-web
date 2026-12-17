@@ -79,6 +79,11 @@ func TestResidentGuideMarefia(t *testing.T) {
 			t.Error(q, notes)
 		}
 	}
+	for _, q := range []string{"人物二转需要再领玛蕾菲雅吗", "角色五转需要再领玛蕾菲雅吗", "六转需要再领玛蕾菲雅吗", "四洞要再领玛蕾菲雅吗"} {
+		if notes := rebirthTopic(q); len(notes) == 0 || petRebirthAnswer(q) != "" {
+			t.Error(q, notes)
+		}
+	}
 	for _, text := range []string{marefiaBox, marefiaRepeat} {
 		if len([]rune(text)) > MaxChatRunes {
 			t.Error("too long")
