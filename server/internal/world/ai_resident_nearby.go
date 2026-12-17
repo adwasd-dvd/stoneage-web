@@ -19,6 +19,12 @@ type nearbyResidentConversation struct {
 
 func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entity) bool) {
 	now := w.now()
+	conversation := &player.residentConversation
+	// A changed subject also ends the guide thread while replies are on
+	// cooldown. Keep the selected speaker, pending quote and its deadline.
+	if marefiaTopic(conversation.reply) && !implicitMarefiaQuestion(text) {
+		conversation.question, conversation.reply = "", ""
+	}
 	if player.aiActor != nil || player.fight != nil || w.aiActors == nil ||
 		!w.aiActors.adaptiveTraining || strings.HasPrefix(text, "/") || now.Before(player.nextResidentReply) {
 		return
@@ -32,7 +38,6 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		strings.Contains(text, "一起练级") || strings.Contains(text, "组队") || strings.Contains(text, "交换名片") ||
 		strings.Contains(text, "帮我") || strings.Contains(text, "石币") || strings.Contains(text, "给你的钱") ||
 		strings.HasSuffix(text, "吗") || strings.HasSuffix(text, "么")
-	conversation := &player.residentConversation
 	var reply *entity
 	bestPriority := -1
 	for _, actor := range w.floors[player.floor] {
@@ -81,6 +86,9 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		w.replyInNearbyConversation(player, reply, heroGuideBranches)
 		w.showHeroGuide(player, reply, colorWhite, text)
 		return
+	}
+	if petAnswer == "" && marefiaTopic(previous[1]) && implicitMarefiaQuestion(text) {
+		petAnswer = marefiaBox + marefiaRepeat
 	}
 	if petAnswer != "" {
 		w.showPetRebirthGuide(player, reply, colorWhite, petAnswer)

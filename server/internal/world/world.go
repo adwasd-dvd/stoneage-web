@@ -106,6 +106,7 @@ type entity struct {
 	microphone           int   // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
+	petGuideTell         petGuideThread
 	residentGoldReason   string
 	dbAt                 time.Time // 上次在世界协程里替它同步查库（传言板、强者表）的时间：刷太快就不理，免得卡住所有人
 	// battleScreenUntil 是 BATTLE_CHARMODE_FINAL：结果已送出，客户端还在播最后一回合；收到 BattleDone（EO）或到时为止。
@@ -1448,6 +1449,9 @@ func (w *World) tell(e *entity, rest string, color int) {
 			to = p
 			break
 		}
+	}
+	if e.petGuideTell.actor != to {
+		e.petGuideTell = petGuideThread{}
 	}
 	switch {
 	case to == nil:

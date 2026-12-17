@@ -2,7 +2,9 @@ package world
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
+	"time"
 )
 
 // Reconcile 玩家资料库 and 居民脚本攻略 with flows.json, guardianStop and
@@ -191,6 +193,26 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return rebirthGuide[1:]
 	}
 	return nil
+}
+
+// Private tells never reuse the public nearby conversation or retain player text.
+type petGuideThread struct {
+	actor *entity
+	until time.Time
+}
+
+func marefiaTopic(answer string) bool {
+	return answer == marefiaBox+marefiaRepeat || strings.HasPrefix(answer, petRebirthStart+petRebirthNext) || strings.HasPrefix(answer, petRebirthNext+petRebirthCost)
+}
+
+// Only continue an implicit subject. A named item, pet or quest starts a new topic.
+var marefiaFollowup = regexp.MustCompile(`^(那么|那)?(我记得)?(某种情况下)?` +
+	`(作为材料的|材料宠)?(这只|它|这个|那只)?(用掉|消耗|交出|转完|用完)?(了)?(以后|之后|后)?` +
+	`(还)?(可以|能不能|能|可不可以|怎么|如何|哪里|去哪)?(在)?(不做任务|不完成任务|不用做任务|免任务)?(的情况下)?` +
+	`(再拿|再领|再获得|重领|补领|重复领取|重复领|重复获取|重新获得|重新获取|重新领)(一只|一次)?(吗|么|呢)?$`)
+
+func implicitMarefiaQuestion(text string) bool {
+	return marefiaFollowup.MatchString(strings.NewReplacer("，", "", " ", "", ",", "").Replace(strings.TrimRight(strings.TrimSpace(text), "？?。！!")))
 }
 
 // Keep the irreversible hand-in and the level cap literal even if the model is offline.

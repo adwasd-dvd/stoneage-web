@@ -894,6 +894,8 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 
 func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 	w.sysMsg(player, fmt.Sprintf("你告诉%s：%s", actor.name, text), color)
+	prior := player.petGuideTell
+	player.petGuideTell = petGuideThread{}
 	if actor.aiActor.resident != nil && w.aiActors.adaptiveTraining &&
 		residentTrainingInvitation(text) && chebyshev(player, actor) <= 1 && w.canRecruitResident(player, actor) {
 		w.residentTell(actor, player, "行，组上一起走。")
@@ -905,7 +907,14 @@ func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 		return
 	}
 	if actor.aiActor.resident != nil {
-		if answer := petRebirthAnswer(text); answer != "" {
+		answer := petRebirthAnswer(text)
+		if answer == "" && prior.actor == actor && w.now().Before(prior.until) && implicitMarefiaQuestion(text) {
+			answer = marefiaBox + marefiaRepeat
+		}
+		if answer != "" {
+			if marefiaTopic(answer) {
+				player.petGuideTell = petGuideThread{actor: actor, until: w.now().Add(90 * time.Second)}
+			}
 			w.showPetRebirthGuide(player, actor, color, answer)
 			return
 		}

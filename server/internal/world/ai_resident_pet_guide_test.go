@@ -103,6 +103,28 @@ func TestResidentPetGuide(t *testing.T) {
 					t.Error("broadcast")
 				}
 			}
+			const follow = "那作为材料的这只用掉以后，还能不做任务再拿一只吗？"
+			if near {
+				player.nextResidentReply = time.Time{}
+				w.chatLocked(player.id, "near", follow, colorWhite, 10)
+			} else {
+				w.aiActorTell(player, resident, follow, colorWhite)
+			}
+			var followReply string
+			for _, ev := range client.take() {
+				if m, ok := ev.(*proto.ChatMsg); ok {
+					followReply += m.Text
+				}
+			}
+			if !strings.Contains(followReply, marefiaBox) || !strings.Contains(followReply, marefiaRepeat) {
+				t.Errorf("near=%v: %s", near, followReply)
+			}
+			for _, ev := range observer.take() {
+				if m, ok := ev.(*proto.ChatMsg); ok && strings.Contains(m.Text, "24818") {
+					t.Error("follow-up broadcast")
+				}
+			}
+			player.nextResidentReply = time.Time{}
 		}
 		for _, near := range []bool{false, true} {
 			player.nextResidentReply = time.Time{}
@@ -130,6 +152,55 @@ func TestResidentPetGuide(t *testing.T) {
 				}
 			}
 		}
+		// A nearby conversation remains active while these private tells
+		// change speaker, expire or switch topics. It must never supply context.
+		for _, prior := range []petGuideThread{
+			{actor: resident, until: w.now()},
+			{actor: player, until: w.now().Add(time.Minute)},
+			{},
+		} {
+			player.petGuideTell = prior
+			client.take()
+			w.aiActorTell(player, resident, "还能再领吗？", colorWhite)
+			for _, ev := range client.take() {
+				if m, ok := ev.(*proto.ChatMsg); ok && strings.Contains(m.Text, "24818") {
+					t.Error("reused unrelated context")
+				}
+			}
+		}
+		w.aiActorTell(player, resident, "宠物转生怎么做？", colorWhite)
+		if player.petGuideTell.actor != resident {
+			t.Error("missing tell context")
+		}
+		w.aiActorTell(player, resident, "人物二转需要再领玛蕾菲雅吗", colorWhite)
+		if player.petGuideTell.actor != nil {
+			t.Error("character question retained pet topic")
+		}
+
+		w.aiActorTell(player, resident, "宠物转生怎么做？", colorWhite)
+		w.tell(player, w.players[int(other.ID)].name+" 你好", colorWhite)
+		if player.petGuideTell.actor != nil {
+			t.Error("private conversation changed recipient")
+		}
+		conv := &player.residentConversation
+		if !marefiaTopic(conv.reply) {
+			t.Error("missing nearby context")
+		}
+		player.chatTokens = chatBurst // Exercise reply cooldown independently of the chat rate limiter.
+		player.nextResidentReply = w.now().Add(time.Second)
+		w.chatLocked(player.id, "near", "能再领羽毛吗？", colorWhite, 10)
+		if conv.reply != "" || conv.question != "" || conv.actor != resident {
+			t.Error("topic changed during cooldown")
+		}
+		player.nextResidentReply = time.Time{}
+		client.take()
+		w.chatLocked(player.id, "near", "还能再领吗？", colorWhite, 10)
+		for _, ev := range client.take() {
+			if m, ok := ev.(*proto.ChatMsg); ok && strings.Contains(m.Text, "24818") {
+				t.Error("stale guide after cooldown")
+			}
+		}
+
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
@@ -182,7 +253,7 @@ func TestMarefiaBoxWithoutQuest(t *testing.T) {
 
 func TestResidentGuideMarefiaNameLookup(t *testing.T) {
 	b := &AIActorBrain{guide: []residentGuideExcerpt{{Title: "玛蕾菲雅任务", Text: "旧攻略", legacy: true}}}
-	for _, q := range []string{" 玛蕾菲雅 ", "玛雷菲雅", "马雷菲亚", "二代玛蕾菲雅", "一代MM", "mm"} {
+	for _, q := range []string{"祖母领玛蕾菲雅", "祖母 领取 玛蕾菲雅", "祖母领玛蕾菲雅？", "祖母领宠?", " 玛蕾菲雅 ", "玛雷菲雅", "马雷菲亚", "二代玛蕾菲雅", "一代MM", "mm"} {
 		h := b.QueryGuide(q)
 		if len(h) != 2 || h[0].Source != "本版内置攻略" || h[0].Excerpt != marefiaBox+marefiaRepeat || h[1].Excerpt != petRebirthGuide {
 			t.Fatalf("%q: %+v", q, h)
@@ -190,5 +261,21 @@ func TestResidentGuideMarefiaNameLookup(t *testing.T) {
 	}
 	if petRebirthAnswer("玛蕾菲雅") != "" || len((&AIActorBrain{}).QueryGuide("今天带着玛蕾菲雅散步")) != 0 {
 		t.Fatal("unrelated chat should not trigger a pet guide")
+	}
+}
+
+func TestMarefiaFollowupSubject(t *testing.T) {
+	for _, q := range []string{"那我记得某种情况下，还可以在不完成任务的情况下重复获取？", "还能再领吗？", "再拿一只呢", "还能再领吗？！", "还能再领吗?!", "再拿一只！"} {
+		if !implicitMarefiaQuestion(q) {
+			t.Error(q)
+		}
+	}
+	for _, q := range []string{"再拿一只乌力", "可以再领羽毛吗", "那守护兽还能再领吗", "不做任务", "取消委托"} {
+		if implicitMarefiaQuestion(q) {
+			t.Error(q)
+		}
+	}
+	if marefiaTopic(marefiaCharacter) || marefiaTopic("") {
+		t.Fatal("unrelated reply")
 	}
 }
