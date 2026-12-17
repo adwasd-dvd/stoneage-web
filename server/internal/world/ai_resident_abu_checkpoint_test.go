@@ -3,6 +3,7 @@ package world
 import (
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -24,10 +25,16 @@ func TestAbuVisitRoadReload(t *testing.T) {
 		{abuToShop, 10007, "auto"},
 		{abuToShop, 10007, "guide"},
 		{abuToMarina, 100, "auto"},
+		{abuToMarina, 10007, "guide-start"},
+		{abuToMarina, 10007, "auto-start"},
 		{abuRetreat, 10006, "guide"},
 		{abuFromSixth, 10006, "changed"},
 		{abuToShop, 10007, "moved"},
 		{abuToShop, 10007, "pause"},
+		{abuToShop, 10007, "guide-end"}, {abuToShop, 10007, "guide-done"},
+		{abuToShop, 10007, "auto-end"}, {abuToShop, 10007, "auto-done"},
+		{abuFromSixth, 10007, "auto-done"},
+		{abuFromSixth, 10007, "auto-end"},
 		{abuToShop, 10007, "unknown"},
 		{abuToShop, 10007, "expired"},
 		{abuFromMarina, 100, "stalled"},
@@ -35,7 +42,7 @@ func TestAbuVisitRoadReload(t *testing.T) {
 		t.Run(tt.id+"/"+strconv.Itoa(tt.floor)+"/"+tt.mode, func(t *testing.T) {
 			w, db, g := setup(t)
 			gold := 5000
-			auto := tt.mode != "guide"
+			auto := !strings.HasPrefix(tt.mode, "guide")
 			w.Do(func() {
 				e := arrivalHunter(t, w, arrivalTarget{floor: fishingVillage, x: 91, y: 90})
 				w.aiActors.nextTick = w.now().Add(time.Hour)
@@ -44,7 +51,7 @@ func TestAbuVisitRoadReload(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if tt.id == abuToShop {
+				if tt.id == abuToShop || tt.id == abuToMarina {
 					e.char.Level, e.char.Gold, e.char.Vital = 32, 4000, 50
 					offer := w.residentSupplyAt(e, fishingCircuit.gearShopFloor, false)
 					if offer.shop == nil {
@@ -65,23 +72,41 @@ func TestAbuVisitRoadReload(t *testing.T) {
 				d := w.importedAssistRoutes[tt.id]
 				p := d.program
 				w.placeOnFloor(e, p.Floor, p.Anchor[0], p.Anchor[1], 0)
-				if auto && !w.startAbuWalk(e, tt.id) || !auto && !w.startResidentSharedAssist(e, tt.id, p.Title) {
+				if !auto {
+					if msg := w.assignResidentScript(e, tt.id); e.assistTask == nil || e.aiActor.resident.sharedAssist == nil {
+						t.Error(msg)
+						return
+					}
+				} else if !w.startAbuWalk(e, tt.id) {
 					t.Error("start")
 					return
 				}
 				task := e.assistTask
+				if strings.HasSuffix(tt.mode, "-start") {
+					w.saveAIActor(e)
+					return
+				}
 				now := w.now()
 				w.now = func() time.Time { return now }
 				for i := 0; i < 3000 && task.state == "running"; i++ {
 					now = now.Add(300 * time.Millisecond)
 					e.stepTokens = StepBurst
 					w.advanceAssistTask(e, task)
-					if e.floor != tt.floor || e.floor == p.Floor && e.x == p.Anchor[0] && e.y == p.Anchor[1] || task.state != "running" {
+					if strings.HasSuffix(tt.mode, "-done") {
+						if task.state != "done" {
+							continue
+						}
+					} else if strings.HasSuffix(tt.mode, "-end") {
+						if task.state != "running" || e.floor != d.floor || !d.anchor.reached(e.x, e.y) {
+							continue
+						}
+					} else if e.floor != tt.floor || e.floor == p.Floor && e.x == p.Anchor[0] && e.y == p.Anchor[1] || task.state != "running" {
 						continue
 					}
 					cp := w.residentSharedWalkCheckpoint(e)
 					if cp == nil {
-						continue
+						t.Error("missing cursor", task.training.step, len(d.script.Steps), e.floor, e.x, e.y)
+						return
 					}
 					if tt.mode == "pause" {
 						e.aiActor.suspended = true

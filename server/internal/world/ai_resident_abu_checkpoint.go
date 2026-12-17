@@ -16,13 +16,38 @@ func (w *World) residentSharedWalkCheckpoint(e *entity) *scriptCheckpoint {
 	if run == nil || !abuVisitWalk(run.id) {
 		return w.residentSOTGateCheckpoint(e)
 	}
-	if e.assistTask == nil || e.aiActor.owner != nil || e.aiActor.retiring || run.entity != e || run.task != e.assistTask || run.task.state != "running" || run.task.training == nil || run.task.after != nil || r.scriptCheckpoint != nil || r.script != nil {
+	// Completion clears e.assistTask one tick before the planner consumes
+	// the result. Save the arrival during that handoff too.
+	if run.task == nil {
+		return nil
+	}
+	arrived := run.task.state == "done" && e.assistTask == nil
+	if e.aiActor.owner != nil || e.aiActor.retiring || run.entity != e || (!arrived && (run.task != e.assistTask || run.task.state != "running")) || run.task.training == nil || run.task.after != nil || r.scriptCheckpoint != nil || r.script != nil {
 		return nil
 	}
 	t := run.task.training
 	d := t.destination
 	i := t.step
-	if d.program == nil || d.program.ID != run.id || d.script == nil || i < 0 || i >= len(d.script.Steps) {
+	if d.program == nil || d.program.ID != run.id || d.script == nil || len(d.script.Steps) == 0 {
+		return nil
+	}
+	// A newly dispatched route has not selected its first step yet.
+	if i == -1 && w.abuDepartureReason(e, d.program) == "" {
+		i = 0
+	}
+	// Recheck the last free waypoint, never replay an NPC interaction.
+	// Same-floor walks can go straight to the destination with a synthetic
+	// cursor (-1, then 0 on arrival). Never walk back to the starting point.
+	if arrived || i == len(d.script.Steps) || e.floor == d.floor && (i == -1 || d.anchor.reached(e.x, e.y)) {
+		if e.floor != d.floor || i != -1 && !d.anchor.reached(e.x, e.y) {
+			return nil
+		}
+		i = len(d.script.Steps) - 1
+		if d.script.Steps[i].Action != activities.RouteWalk {
+			return nil
+		}
+	}
+	if i < 0 || i >= len(d.script.Steps) {
 		return nil
 	}
 	// A map change can save the landing before the executor advances.

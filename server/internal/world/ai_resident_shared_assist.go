@@ -137,6 +137,11 @@ func (w *World) holdResidentAssistAt(e *entity, command proto.AssistTaskControl,
 	r.sharedAssistHandback.yamReplan = false
 	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
+	// If travel is interrupted even before a cursor can be saved, do
+	// not turn arrival next to the seller into an unsolicited purchase.
+	if run.id == abuToShop || run.id == abuToMarina {
+		r.abuVisit = abuExit
+	}
 	if res := r.dispatchReceipt; res != nil {
 		w.observeFreightDispatch(e, res)
 	}
