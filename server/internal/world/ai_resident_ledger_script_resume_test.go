@@ -1,7 +1,6 @@
 package world
 
 import (
-	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -220,23 +219,17 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 			check(quotes[option])
 		}
 		q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
-		if model != nil {
-			// Keep the fixture's two choices, but require the wire reply to
-			// select the quote before the native executor can spend anything.
-			input := actorObservation{Goal: program.Title, Ledger: w.residentWorkLedgerBrief(e), LedgerPlanFacts: facts, Options: q.options}
-			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
-			reply := w.askAIActor(WithLedgerChoices(ctx, input.Options), &AIActorBrain{model: model}, residentLedgerPlannerPrompt, input)
-			cancel()
-			q.reply = strings.TrimSpace(reply.Goal)
-			if q.reply != option {
-				t.Fatalf("flight supply not selected: %q", q.reply)
-			}
-		}
 		if detour != "" {
 			q.blocked, q.reply = true, detour
 			q.options = append(q.options, detour)
 		}
-		if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
+		var started bool
+		if model != nil {
+			started = dispatchSharedFlight(t, w, e, l, model, option)
+		} else {
+			started = option != "" && w.applyResidentLedgerPlan(e, l, q)
+		}
+		if !started {
 			t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
 		}
 		if detour != "" {
