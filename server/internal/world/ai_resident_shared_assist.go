@@ -137,6 +137,12 @@ func (w *World) holdResidentAssistAt(e *entity, command proto.AssistTaskControl,
 	r.sharedAssistHandback.yamReplan = false
 	r.yamRoad = nil // a newly accepted task supersedes the previous stop
 	r.sharedAssist = run
+	// Only an accepted replacement can retire a pending Abu walk. In
+	// particular, a new guide must not inherit an older supply decision.
+	if cp := r.scriptCheckpoint; abuVisitWalk(run.id) && cp != nil && abuVisitWalk(cp.Program) {
+		r.scriptCheckpoint = nil
+		r.abuVisit = ""
+	}
 	// If travel is interrupted even before a cursor can be saved, do
 	// not turn arrival next to the seller into an unsolicited purchase.
 	if run.id == abuToShop || run.id == abuToMarina {
@@ -282,9 +288,12 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 			return true
 		}
-		if !run.abuTrip && run.id == abuToShop {
+		if !run.abuTrip && (run.id == abuToShop || run.id == abuToMarina) {
 			// A guided walk alone never orders water at the counter.
 			r.abuVisit = abuExit
+			if run.id == abuToMarina {
+				r.abuVisit = ""
+			}
 			w.saveAIActor(e)
 			return true
 		}

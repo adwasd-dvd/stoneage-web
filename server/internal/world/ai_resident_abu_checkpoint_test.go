@@ -26,6 +26,7 @@ func TestAbuVisitRoadReload(t *testing.T) {
 		{abuToShop, 10007, "guide"},
 		{abuToMarina, 100, "auto"},
 		{abuToMarina, 10007, "guide-start"},
+		{abuToShop, 10007, "replace-start"},
 		{abuToMarina, 10007, "auto-start"},
 		{abuRetreat, 10006, "guide"},
 		{abuFromSixth, 10006, "changed"},
@@ -123,19 +124,38 @@ func TestAbuVisitRoadReload(t *testing.T) {
 			if t.Failed() || w.Panics() != 0 || !w.Flush(8*time.Second) {
 				t.Fatal("initial save")
 			}
-			n := New(g, db, w.log, 1)
-			t.Cleanup(func() { n.Flush(8 * time.Second); close(n.saves) })
-			if err := n.LoadAIActors(t.Context(), 1, 1); err != nil {
-				t.Fatal(err)
+			reload := func() (*World, *entity) {
+				n := New(g, db, w.log, 1)
+				t.Cleanup(func() { n.Flush(8 * time.Second); close(n.saves) })
+				if err := n.LoadAIActors(t.Context(), 1, 1); err != nil {
+					t.Fatal(err)
+				}
+				n.EnableAIResidentExpeditions()
+				p := n.aiActors.profiles[aiCompanionProfiles]
+				e := n.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+				if _, err := n.LoadAIResidentScripts(path); err != nil {
+					t.Fatal(err)
+				}
+				n.Rules.EncounterRate = 0
+				return n, e
 			}
-			n.EnableAIResidentExpeditions()
-			p := n.aiActors.profiles[aiCompanionProfiles]
-			e := n.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
-			if _, err := n.LoadAIResidentScripts(path); err != nil {
-				t.Fatal(err)
+			n, e := reload()
+			if tt.mode == "replace-start" {
+				r := e.aiActor.resident
+				if r.scriptCheckpoint == nil || r.scriptCheckpoint.WalkPurpose != abuSupplyWalk {
+					t.Fatal("missing autonomous departure")
+				}
+				if msg := n.assignResidentScript(e, abuToShop); r.sharedAssist == nil || r.scriptCheckpoint != nil {
+					t.Fatal("replacement", msg)
+				}
+				n.saveAIActor(e)
+				if !n.Flush(8 * time.Second) {
+					t.Fatal("replacement save")
+				}
+				n, e = reload()
+				auto = false
 			}
-			n.Rules.EncounterRate = 0
-			r := p.resident
+			r := e.aiActor.resident
 			cp := r.scriptCheckpoint
 			if cp == nil || cp.Program != tt.id || cp.Floor != tt.floor || cp.Assist == nil || auto != (cp.WalkPurpose == abuSupplyWalk) {
 				t.Fatal("missing saved walk", cp)
