@@ -239,6 +239,7 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				if ai {
+					w.Rules.EncounterRate = 1
 					if !w.cedarAfterJan(e) {
 						t.Errorf("not ready island=%v battle=%v hero=%v bag=%d cooldown=%s hp=%s", w.residentIslandQuestReady(e), w.cedarBattleReady(e), w.cedarHeroNeedsPermit(e), w.freeBagSlots(e), e.aiActor.resident.nextPetQuest.Sub(w.now()), w.encounterHPReason(e, 65))
 						return
@@ -435,6 +436,10 @@ func advancePermit(t *testing.T, w *World, e *entity, now time.Time) time.Time {
 	w.now = func() time.Time { return now }
 	for range 6200 {
 		now = now.Add(time.Second)
+		if e.fight != nil {
+			resolveSOTFight(w, e, isResident(e))
+			continue
+		}
 		if isResident(e) {
 			if e.aiActor.resident.script == nil {
 				return now
@@ -776,6 +781,22 @@ func runHaroMail(t *testing.T, w *World, e *entity, now *time.Time) {
 		return
 	}
 	*now = now.Add(4 * time.Minute)
+	if ai && w.countItem(e, 2414) == 0 {
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for w.freeBagSlots(&probe) > 3 {
+			w.addItem(&bag, &Item{ID: 1206, Pile: 1})
+		}
+		if !w.canPlanGoayaMail(&probe) {
+			t.Error("missed merchant route with three free slots")
+			return
+		}
+		w.addItem(&bag, w.newItem(w.game.Items[2414]))
+		if w.canPlanGoayaMail(&probe) {
+			t.Error("pet consumes only shell")
+			return
+		}
+	}
 	if !ai {
 		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:goaya", ConfirmTicket: true}); task != nil || !w.hasItem(e, 13064) {
 			t.Error("started without shell consent")

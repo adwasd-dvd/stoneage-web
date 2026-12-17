@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -215,15 +216,44 @@ func (w *World) goayaMailEntry(e *entity) (proto.AssistScript, mailPhase) {
 
 const mailStartValue = 4.5
 
-// Estimate the merchant and mail route on a copy at the first village.
-// Recheck the real inventory and events after the pet exchange.
+// Quote the inventory after the flight and pet trade without touching
+// the traveller. With one shell, the pet plan skips the merchant and
+// spends the only shell. Starting empty earns two and spends one.
 func (w *World) canPlanGoayaMail(e *entity) bool {
-	if !e.eventDone(1) || !w.hasItem(e, 2427) || e.eventDone(6) || e.eventNow(6) || !w.residentIslandQuestReady(e) || w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: goayaMailID}) || w.residentQuestFeatherCount(e, "feather:4000") == 0 {
+	if !e.eventDone(1) || !w.hasItem(e, 2427) || e.eventDone(6) || e.eventNow(6) || !w.residentIslandQuestReady(e) || w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: goayaMailID}) {
 		return false
 	}
-	probe := *e
-	probe.floor = 4000
-	probe.setEventNow(6)
+	slot, ticket := w.playerHeldFeather(e, 4000)
+	shells := w.countItem(e, 2414)
+	if ticket == nil || shells == 1 {
+		return false
+	}
+	probe, bag := *e, *e.inv
+	probe.inv = &bag
+	spend := func(i int) {
+		it := *bag[i]
+		it.Pile = it.count() - 1
+		if it.Pile == 0 {
+			bag[i] = nil
+		} else {
+			bag[i] = &it
+		}
+	}
+	spend(slot)
+	if shells == 0 {
+		if w.hasItem(e, 2414) || w.mailContact(mailMerchant) == nil || w.freeBagSlots(&probe) < 2 {
+			return false
+		}
+		w.addItem(&bag, &Item{ID: 2414, Pile: 1})
+	} else {
+		for i := data.EquipSlots; i < len(bag); i++ {
+			if bag[i] != nil && bag[i].ID == 2414 {
+				spend(i)
+				break
+			}
+		}
+	}
+	probe.floor = 20401
 	phase, why := w.mailProgress(&probe)
 	return phase == mailStart && why == "" && w.mailReady()
 }

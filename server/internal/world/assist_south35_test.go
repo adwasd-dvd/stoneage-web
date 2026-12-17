@@ -57,10 +57,24 @@ func runSouth35ToMail(t *testing.T, w *World, id int, ai bool) (*entity, time.Ti
 			w.addItem(e.inv, w.newItem(w.game.Items[i]))
 		}
 		w.Rules.EncounterRate = 0
+		if ai && w.canPlanCedar(e) {
+			t.Error("disabled encounters")
+			return
+		}
+		w.Rules.EncounterRate = 1
 		now = w.now()
 		if ai {
 			// A hero campaign needs its permit intact, even right beside Baal.
 			probe := *e
+			bag := *e.inv
+			probe.inv = &bag
+			charm := w.game.Items[18546]
+			bag[data.EquipSlot(charm.Type)] = w.newItem(charm)
+			if w.encounterBlocked(&probe) || w.canPlanCedar(&probe) {
+				t.Error("ignored protection at logging site")
+				return
+			}
+			probe = *e
 			probe.setEventNow(56)
 			if w.canPlanCedar(&probe) {
 				t.Error("ignored hero reservation")

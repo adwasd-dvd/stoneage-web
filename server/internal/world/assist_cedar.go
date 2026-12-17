@@ -89,7 +89,14 @@ func (w *World) canPlanCedar(e *entity) bool {
 	return ticket != nil && w.cedarBattleReady(e)
 }
 
+var cedarSite = activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
+
 func (w *World) cedarBattleReady(e *entity) bool {
+	probe := *e
+	probe.floor, probe.x, probe.y = cedarSite.Floor, cedarSite.At[0], cedarSite.At[1]
+	if !w.activityEncounterEnabled(&probe, cedarSite) {
+		return false
+	}
 	pet := w.petAt(e, e.pets.Battle)
 	return pet != nil && pet.HP > 0 && !w.residentDownBlocked(e, 88) && !w.residentSharedTrainingDanger(e, 88)
 }
@@ -149,7 +156,7 @@ func (w *World) stepCedar(e *entity, t *playerAssistTask) {
 			walk(200, activities.Point{56, 118}, activities.Point{90, 94}, activities.Point{60, 115})
 			return
 		}
-		r := activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
+		r := cedarSite
 		if !w.activityEncounterEnabled(e, r) || w.residentDownBlocked(e, 88) {
 			stop("请检查驱魔与遇敌设置")
 			return
