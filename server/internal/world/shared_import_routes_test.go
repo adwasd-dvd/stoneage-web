@@ -178,6 +178,15 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 						t.Error("transport offered without a follow-up objective")
 					}
 				}
+				var trainee *Pet
+				if p.ID == mmSamugir {
+					// The resident's receipt requires the breakthrough, even on
+					// direct assignment. Keep the panel arm as a walk without a pet.
+					trainee = w.petFromEnemy(w.game.Battle.Enemies[1479])
+					trainee.Owner, trainee.Level, trainee.LimitLevel = resident.char.ID, 10, 10
+					trainee.HP = w.petMaxHP(trainee)
+					resident.pets.Pets[2] = trainee
+				}
 				gold, items := resident.char.Gold, residentScriptItemCounts(resident)
 				profile := resident.aiActor
 				active := w.aiActors.activeScriptTrials
@@ -210,6 +219,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 						}
 						resumes++
 					}
+				}
+				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != 15) {
+					t.Error("resident arrived without the original MM breakthrough")
 				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
 					t.Errorf("unexpected resident cost: gold delta %d", resident.char.Gold-gold)
