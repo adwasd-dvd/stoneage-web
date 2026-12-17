@@ -1109,8 +1109,16 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 		return
 	}
 	if task.state == "paused" && w.assistResumeMet(e, task.resume) {
+		// Recheck the original battle step under this same world tick.
+		// A competing challenger must not restart the 30-second wait.
+		guard := task.resume.guard != nil
+		if guard && w.now().Before(task.retryAt) {
+			return
+		}
 		w.resumePlayerAssistTask(e, task, "条件已满足，自动继续："+task.resume.describe())
-		return
+		if !guard {
+			return
+		}
 	}
 	if task.state != "running" || w.now().Before(task.retryAt) {
 		return

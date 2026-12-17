@@ -290,9 +290,7 @@ func TestMengBusy(t *testing.T) {
 			return
 		}
 		rexBattle(w, w.players[int(first.ID)])
-		for range 4 {
-			w.advanceAssistTask(e, task)
-		}
+		w.advanceAssistTask(e, task)
 		if e.eventNow(10) || e.fight == nil || e.fight.room.npc != n || e.char.Gold != 50000 {
 			t.Error("missing own fight", task.result())
 		}

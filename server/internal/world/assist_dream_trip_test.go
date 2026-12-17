@@ -568,9 +568,7 @@ func TestDreamTripOccupiedGuard(t *testing.T) {
 					return
 				}
 				rexBattle(w, other)
-				for range 3 {
-					w.advanceAssistTask(e, task)
-				}
+				w.advanceAssistTask(e, task) // Must claim the guard before another player can act.
 				if ai {
 					if e.fight == nil || e.fight.room.npc != n {
 						t.Error("no own battle", task.result())
