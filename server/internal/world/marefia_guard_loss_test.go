@@ -85,15 +85,27 @@ func TestResidentMarefiaBridgeLossReload(t *testing.T) {
 	pet := e.pets.Pets[2]
 	pet.HP = next.petMaxHP(pet)
 	n := katanBattle.guard(next, e, katanBattle.point)
-	if n == nil || !katanBattle.ready(next, e) {
+	if n == nil || !next.residentReadyForDangerRetry(e) {
 		t.Fatal("missing guard or team")
 	}
 	now = now.Add(residentSharedAssistCooldown - time.Second)
+	attempted := false
+	if katanBattle.challenge(next, e, n, &attempted) || attempted || next.guardAttackRisk(e, n, "愿藏") == "" || next.sotBridgeCanPass(e) {
+		t.Fatal("another route offered during cooldown")
+	}
+	if next.bridgeResting(&entity{}) {
+		t.Fatal("human restricted")
+	}
 	if next.npcEnemyBattleIn(e, n) || e.fight != nil {
 		t.Fatal("restart lost cooldown")
 	}
 	now = now.Add(time.Second)
-	attempted := false
+	pet.HP = next.petMaxHP(pet) * 85 / 100
+	if katanBattle.challenge(next, e, n, &attempted) || attempted || next.bridgeResting(e) {
+		t.Fatal("unhealthy veteran or false loss")
+	}
+	pet.HP = next.petMaxHP(pet)
+
 	if !katanBattle.challenge(next, e, n, &attempted) || e.fight == nil {
 		t.Fatal("healthy team still refused after cooldown")
 	}

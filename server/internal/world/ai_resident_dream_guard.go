@@ -52,6 +52,9 @@ func (w *World) dreamGuardRisk(e, n *entity) string {
 }
 
 func (w *World) guardAttackRisk(e, n *entity, name string) string {
+	if isKatanBridgeGuard(n) && w.bridgeResting(e) {
+		return "上次挑战愿藏失利，先整备后再试"
+	}
 	bd := w.game.Battle
 	if bd == nil {
 		return ""

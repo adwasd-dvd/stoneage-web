@@ -75,3 +75,32 @@ func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, pc int) 
 	}
 	return true
 }
+
+// One native guard serves several routes. Remember a solo loss with the
+// resident's persisted failure holds, independently of the last script.
+// This is not an activity ID or an access token for crossing the bridge.
+const bridgeLossKey = "guard:100:472:297"
+
+func isKatanBridgeGuard(n *entity) bool {
+	return n != nil && n.floor == 100 && n.x == 472 && n.y == 297 && residentBridgeGuard(n)
+}
+
+func (w *World) noteBridgeLoss(e *entity, ft *fight, result string) {
+	if result != "lose" || !isResident(e) || e.aiActor.owner != nil || len(ft.room.members) != 1 || !isKatanBridgeGuard(ft.room.npc) {
+		return
+	}
+	r := e.aiActor.resident
+	if r.scriptExperience == nil {
+		r.scriptExperience = make(map[string]residentScriptExperience)
+	}
+	r.scriptExperience[bridgeLossKey] = residentScriptExperience{Until: w.now().Add(residentSharedAssistCooldown), Deaths: 1}
+	w.recordAIProfile(e.aiActor, "挑战失利", "愿藏仍在守桥，先治疗并整备战宠，稍后再评估")
+}
+
+func (w *World) bridgeResting(e *entity) bool {
+	if !isResident(e) || e.aiActor.owner != nil {
+		return false
+	}
+	hold, ok := e.aiActor.resident.scriptExperience[bridgeLossKey]
+	return ok && w.now().Before(hold.Until)
+}
