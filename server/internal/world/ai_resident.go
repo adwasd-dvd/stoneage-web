@@ -18,14 +18,15 @@ const (
 )
 
 type aiResident struct {
-	katanTalk        sceneryTalk
-	kelTalk          sceneryTalk
-	blueTalk         sceneryTalk
-	kinzoTalk        [2]sceneryTalk
-	sceneryWakeFloor int
-	abuVisit         string    // independent spring stops, never authorize a tour battle
-	shinzoFareUntil  time.Time // single-use permission from a fresh acceptance, never persisted
-	experienceDraft  *experienceScriptDraft
+	katanTalk             sceneryTalk
+	kelTalk               sceneryTalk
+	forestTalk, qinuiTalk sceneryTalk
+	blueTalk              sceneryTalk
+	kinzoTalk             [2]sceneryTalk
+	sceneryWakeFloor      int
+	abuVisit              string    // independent spring stops, never authorize a tour battle
+	shinzoFareUntil       time.Time // single-use permission from a fresh acceptance, never persisted
+	experienceDraft       *experienceScriptDraft
 
 	bbsTallies                   map[residentBBSSpotKey]*residentBBSTally // evidence toward forum posts (#525, #651)
 	bbsField                     *residentBBSFieldRun                     // field battles outside training windows (#651)

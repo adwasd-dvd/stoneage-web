@@ -117,8 +117,8 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
 				row.Action += row.Practice.publicAdvice()
 			}
-			if template == transPetRebel && l == 40 && f == 3300 && n == 45 {
-				row.Practice = MarefiaPractice{SoloItem: 13065, ReturnSoloItem: 13066, Floor: 30104, X: fordAnchor.x, Y: fordAnchor.y}
+			if trip := fordTripFor(n); template == transPetRebel && trip != nil && f == trip.previous() && l == n-5 {
+				row.Practice = MarefiaPractice{SoloItem: 13065, ReturnSoloItem: trip.item, Floor: 30104, X: fordAnchor.x, Y: fordAnchor.y}
 				row.Action += row.Practice.publicAdvice()
 			}
 			if l == 65 {
@@ -171,9 +171,9 @@ func sceneryLevel(id string) int {
 		return 20
 	case "s2-2716f66b1dc2", mmReferral, mmRescue:
 		return 25
-	case "s2-71c1475a4f0b":
+	case forestID:
 		return 50
-	case "s2-4345f718b24f":
+	case qinuiID:
 		return 55
 	case mmKaluWalk:
 		return 30

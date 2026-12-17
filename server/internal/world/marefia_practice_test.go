@@ -980,7 +980,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("lost MM", k.level)
 		}
 	}
-	stageFord(w, e)
+	stageFord(w, e, 13066)
 	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
 		t.Fatal("no Ford bid", leg)
 	}
@@ -1064,6 +1064,76 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	if pet := e.pets.Pets[slot]; pet == nil || pet.Owner != e.char.ID || pet.Level != 45 || pet.LimitLevel != 50 {
 		t.Fatal("lost 45/50")
 	}
+	for _, trip := range fordTrips[1:] {
+		stageFord(w, e, trip.item)
+		m = e.pets.Pets[slot]
+		if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
+			t.Fatal("missing practice departure", trip.cap, leg)
+		}
+		// A missing return feather must not strand the resident. At 55 the
+		// outbound and return tickets are the same item.
+		partial, bag := *e, *e.inv
+		partial.inv = &bag
+		out := w.airportFeatherSlot(e)
+		if out < 0 {
+			t.Fatal("missing outbound ticket")
+		}
+		for i, it := range bag {
+			if it != nil && it.ID == trip.item {
+				if i == out {
+					copy := *it
+					copy.Pile = 1
+					bag[i] = &copy
+				} else {
+					bag[i] = nil
+				}
+			}
+		}
+		if w.airportFeatherSlot(&partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
+			t.Fatal("missing return ticket", trip.cap)
+		}
+		visited, trained, departed = false, false, false
+		for i := 0; i < 26000 && m.LimitLevel == trip.cap; i++ {
+			if e.floor == trip.dest {
+				visited = true
+			}
+			if e.floor == 30104 && e.pets.Battle == slot && m.Level == trip.cap-1 {
+				trained = true
+			}
+			if e.floor == trip.start && m.Level == trip.cap && e.pets.Battle == 2 {
+				departed = true
+			}
+			if e.floor == 30104 && m.Level < trip.cap && max(abs(e.x-fordAnchor.x), abs(e.y-fordAnchor.y)) <= 10 {
+				if _, leg := w.residentMarefiaLeg(e); leg == mmFordWalk {
+					t.Fatal("repeated approach during practice")
+				}
+			}
+			now = now.Add(time.Second)
+			e.stepTokens = StepBurst
+			w.tickPlayerAssistTasks()
+			w.stepAIActors(now, true, false, false)
+			if e.fight != nil {
+				room := e.fight.room
+				for j := 0; j < 80 && e.fight != nil; j++ {
+					w.aiBattleCommands(e)
+					if e.fight != nil {
+						w.tryResolve(room)
+					}
+				}
+			}
+		}
+		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
+		if !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
+		}
+		w, e = reloadPracticeResident(t, w, e, &now)
+		if e == nil || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+			t.Fatal("lost trip", trip.cap)
+		}
+		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != trip.cap+5 || pet.Owner != e.char.ID {
+			t.Fatal("lost raise", trip.cap)
+		}
+	}
 }
 
 func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time) (*World, *entity) {
@@ -1093,8 +1163,8 @@ func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time)
 	return w, e
 }
 
-// Pre-stage a new loadout at Urulu. No change to pet growth or quest flags.
-func stageFord(w *World, e *entity) {
+// Stage travel and recovery supplies between stations. Never grant XP or flags.
+func stageFord(w *World, e *entity, ret int) {
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
@@ -1102,7 +1172,7 @@ func stageFord(w *World, e *entity) {
 			e.inv[i] = nil
 		}
 	}
-	for _, id := range []int{13065, 13066, 1513} {
+	for _, id := range []int{13065, ret, 1513} {
 		w.addItem(e.inv, w.newItem(w.game.Items[id]))
 	}
 	for range 17 {
@@ -1922,6 +1992,9 @@ func testFirstPractice(t *testing.T, walk bool) {
 				t.Error("flight", hint, e.char.Level, e.eventDone(4))
 			}
 			slot = w.airportFeatherSlot(e)
+			if item == 13063 {
+				slot = w.jajaFeather(e)
+			}
 			if item == 13066 {
 				slot = w.blueTicket(e)
 			}
@@ -1936,7 +2009,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		}
 		w.CheckedItemUse(id, slot, 0, ticketGuard)
 	}
-	w.Do(func() { stageFord(w, w.players[id]); w.Rules.EncounterRate = 0 })
+	w.Do(func() { stageFord(w, w.players[id], 13066); w.Rules.EncounterRate = 0 })
 	use(13065)
 	runStep(mmFordWalk, 300)
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
@@ -1991,6 +2064,56 @@ func testFirstPractice(t *testing.T, walk bool) {
 		}
 	})
 
+	for _, trip := range fordTrips[1:] {
+		w.Do(func() { stageFord(w, w.players[id], trip.item); w.Rules.EncounterRate = 0 })
+		use(13065)
+		runStep(mmFordWalk, 0)
+		w.Do(func() { w.Rules.EncounterRate = 1 })
+		practiceToCap(t, w, cl, id, trip.cap)
+		w.Do(func() {
+			e := w.players[id]
+			w.Rules.EncounterRate = 0
+			checkKelFlightHazard(t, w, e, 2609)
+			t.Log("remaining", trip.cap, w.countItem(e, 1506))
+		})
+		use(trip.item)
+		mid := 20103
+		if trip.cap == 55 {
+			mid = 31301
+		}
+		runStep(trip.walk, mid)
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		runStep(trip.walk, 0)
+		w.Do(func() {
+			e := w.players[id]
+			spirit = e.pets.Pets[0]
+			x, y = e.x, e.y
+			d, _ = walkableStep(g, g.Floors[e.floor], x, y)
+			e.dir = d
+		})
+		talkAtGrowthStation(t, w, cl, id, spirit, trip.cap, trip.dest, x, y, d)
+		<-w.Leave(id, cl)
+		flushSaves(w)
+		saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Enter(saved, cl)
+		w.Do(func() {
+			e := w.players[id]
+			pet := e.pets.Pets[0]
+			if e.floor != trip.dest || pet == nil || pet.Owner != e.char.ID || pet.Level != trip.cap || pet.LimitLevel != trip.cap+5 || e.pets.Battle != 2 || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+				t.Error("lost stop", trip.cap, e.floor)
+			}
+		})
+	}
 }
 
 func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, k kinzoTrip) {

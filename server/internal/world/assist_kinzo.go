@@ -276,10 +276,10 @@ func (w *World) kinzoContinuity(e *entity, bid residentBid, state residentDecisi
 	if (e.floor != 10103 && e.floor != 30104) || bid.trainee == nil || state.FreeBag >= 5 || state.Spendable < state.Reserve || state.ReviewShortfall > 0 || w.residentCashShortfall(e) > 0 {
 		return residentScoreFactor{}, false
 	}
-	if (bid.marefiaLeg == mmKinzoFeather || bid.marefiaLeg == mmBlueTicket) && bid.practiceFeather != nil && bid.practiceFeather.count() == 1 {
+	if (bid.marefiaLeg == mmKinzoFeather || fordTicketLeg(bid.marefiaLeg) != nil) && bid.practiceFeather != nil && bid.practiceFeather.count() == 1 {
 		return residentScoreFactor{"使用回程羽毛可腾出一个背包空位", 2}, true
 	}
-	if bid.marefiaLeg == "" && (kelReturnStage(e, bid.trainee) && w.jajaFeather(e) >= 0 || fordTraining(e, bid.trainee) && w.blueTicket(e) >= 0) && e.aiActor.resident.practicePet == bid.trainee && !w.kelFlightBlocked(e) && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
+	if bid.marefiaLeg == "" && (kelReturnStage(e, bid.trainee) && w.jajaFeather(e) >= 0 || fordTraining(e, bid.trainee) && fordTripFor(bid.trainee.LimitLevel).ticket(w, e) >= 0) && e.aiActor.resident.practicePet == bid.trainee && !w.kelFlightBlocked(e) && w.residentRecoverySlotFor(e, true, false, 1) >= 0 {
 		return residentScoreFactor{"有药和回程羽毛，继续当前 MM 陪练可省去往返", 2}, true
 	}
 	return residentScoreFactor{}, false

@@ -80,7 +80,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 	if m.Level < m.LimitLevel {
 		switch {
 		case fordStage(e, m):
-			id, hint := w.fordHint(e)
+			id, hint := w.fordHint(e, m)
 			return id, progress + hint
 		case kelReturnStage(e, m):
 			switch e.floor {
@@ -171,17 +171,17 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
 	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)
-	if m.Level == 45 && floor == 21201 && m.TempNo == transPetRebel {
-		hint = blueAdvice
-		if e.char.Level < 65 || !e.eventDone(4) || e.party != nil {
+	if trip := fordTripFor(m.Level); trip != nil && floor == trip.dest && m.TempNo == transPetRebel {
+		hint = trip.advice
+		if !trip.allowed(e) || e.party != nil {
 			return "", progress + hint
 		}
 		if e.floor == 30104 {
 			if w.kelFlightBlocked(e) {
 				return "", progress + kelNoFlight + hint
 			}
-			if w.blueTicket(e) >= 0 {
-				return "", progress + "可手动使用奇喀喀单人羽毛（13066）。" + hint
+			if trip.ticket(w, e) >= 0 && w.importedAssistRoutes[trip.walk].script != nil {
+				return "", progress + fmt.Sprintf("可手动使用%s单人羽毛（%d）。", trip.village, trip.item) + hint
 			}
 			return "", progress + hint
 		}
@@ -207,7 +207,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 			continue
 		}
 		// A shared map alone does not establish that a route is reachable.
-		resume := (p.ID == blueSceneryID && e.floor == 200 || p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
+		resume := (fordResume(p.ID, e.floor) || p.ID == mmAirportWalk && e.floor == 5540 || p.ID == mmKaluWalk && e.floor == 200 || kinzoCrossing(p.ID) != 0 && e.floor == 200 && e.y <= 507) && route.IncludesFloor(e.floor)
 		if p.Floor != e.floor && !resume {
 			continue
 		}

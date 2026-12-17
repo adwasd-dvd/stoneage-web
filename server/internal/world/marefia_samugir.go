@@ -50,7 +50,7 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 		return "未在指定景点，未解除 MM 上限", false, false
 	}
 	stop := e.aiActor.resident.sceneryStop(e.floor)
-	resuming := talk == stop.talk || (program.ID == mmKelFromCamp || program.ID == blueSceneryID || kinzoDestination(level, d.floor)) && (talk.crowded > 0 || talk.tries > 0)
+	resuming := talk == stop.talk || (program.ID == mmKelFromCamp || fordScenery(program.ID) || kinzoDestination(level, d.floor)) && (talk.crowded > 0 || talk.tries > 0)
 	pick := w.pickSceneryPet(e, level, d.floor, resuming)
 	crowded := false
 	if stop.id == program.ID || stop.talk != nil && kinzoCrossing(program.ID) == level && kinzoLevel(stop.id) == level {
@@ -59,7 +59,7 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 			_, _, room := w.sceneryDropPosition(e)
 			crowded = !room || w.petDropBlock(e, pick.slot) != ""
 			// A deferred visit needs the same task evidence as a wake-up.
-			if crowded && (program.ID == mmKelFromCamp || program.ID == blueSceneryID || kinzoDestination(level, d.floor)) && !resuming {
+			if crowded && (program.ID == mmKelFromCamp || fordScenery(program.ID) || kinzoDestination(level, d.floor)) && !resuming {
 				pick = w.pickSceneryPet(e, level, d.floor, true)
 			}
 		}
@@ -85,5 +85,5 @@ func (w *World) trySceneryTalk(e *entity, program *activities.Script, talk *scen
 }
 
 func retryScenery(id string) bool {
-	return id == blueSceneryID || campScenery(id) || kinzoLevel(id) != 0 || kinzoCrossing(id) != 0
+	return fordScenery(id) || campScenery(id) || kinzoLevel(id) != 0 || kinzoCrossing(id) != 0
 }

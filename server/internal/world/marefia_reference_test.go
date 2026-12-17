@@ -38,8 +38,9 @@ func TestMarefiaReferences(t *testing.T) {
 					if r.Practice != (MarefiaPractice{SoloItem: 13061, ReturnSoloItem: 13063, Floor: 10103, X: 43, Y: 43}) {
 						t.Error("wrong practice itinerary", r)
 					}
-				} else if gen == 0 && level == 40 {
-					if r.Practice != (MarefiaPractice{SoloItem: 13065, ReturnSoloItem: 13066, Floor: 30104, X: 20, Y: 40}) || !strings.Contains(r.Action, fordPublicAdvice) {
+				} else if gen == 0 && (level == 40 || level == 45 || level == 50) {
+					trip := fordTripFor(level + 5)
+					if r.Practice != (MarefiaPractice{SoloItem: 13065, ReturnSoloItem: trip.item, Floor: 30104, X: 20, Y: 40}) || !strings.Contains(r.Action, trip.publicAdvice()) {
 						t.Error("wrong Ford advice", r)
 					}
 				} else if r.Practice.ReturnSoloItem != 0 {
@@ -117,14 +118,14 @@ func TestMarefiaBrainGuide(t *testing.T) {
 	if got := brain.LoadMarefiaGuide(g.PetTalk); got != 29 {
 		t.Fatalf("got %d rows", got)
 	}
-	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "一代MM30", "二代MM30", "一代MM35", "二代MM35", "一代MM40", "二代MM40", "玛蕾菲雅65级", "MM二代75解限"} {
+	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "一代MM30", "二代MM30", "一代MM35", "二代MM35", "一代MM40", "二代MM40", "一代MM45", "二代MM45", "一代MM50", "二代MM50", "玛蕾菲雅65级", "MM二代75解限"} {
 		note, ok := w.publicFieldGuide(q)
 		hits := brain.QueryGuide(q)
 		model := brain.residentGuideFor(actorObservation{Message: q})
 		if strings.Contains(note.Text, kinzoAdvice) != (q == "一代MM35" || q == "二代MM35" || q == "一代MM40" || q == "二代MM40") {
 			t.Error("wrong crossing", q, note)
 		}
-		if strings.Contains(note.Text, fordPublicAdvice) != (q == "一代MM40") {
+		if strings.Contains(note.Text, "30104") != (q == "一代MM40" || q == "一代MM45" || q == "一代MM50") {
 			t.Error("wrong Ford itinerary", q, note)
 		}
 		kelReturn := q == "一代MM30" || q == "一代MM35"
