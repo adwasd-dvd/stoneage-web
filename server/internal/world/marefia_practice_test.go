@@ -12,8 +12,8 @@ import (
 )
 
 func TestResidentMarefiaFirstPractice(t *testing.T) {
-	for _, tc := range []struct{ fixed, visitor, walk bool }{
-		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true},
+	for _, tc := range []struct{ fixed, visitor, walk, loss bool }{
+		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true}, {walk: true, loss: true},
 	} {
 		fixed := tc.fixed
 		w, db, g := setup(t)
@@ -212,11 +212,32 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		interrupted := false
 		injured := false
 		bridgeWound := false
-		for i := 0; i < 11000 && spirit.LimitLevel != 20; i++ {
+		steps := 11000
+		if tc.loss {
+			steps = 30000
+		}
+		var lostAt time.Time
+		resumed := false
+		for i := 0; i < steps && spirit.LimitLevel != 20; i++ {
+			if !lostAt.IsZero() && r.sharedAssist != nil && r.sharedAssist.id == mmKatanFromCamp && e.char.HP != 1 && !resumed {
+				if now.Before(lostAt.Add(residentSharedAssistCooldown)) || !w.hasItem(e, 19624) || spirit.Owner != e.char.ID || !e.eventDone(70) || e.party != nil {
+					t.Fatal("unsafe Katan restart", i, e.floor, e.char.HP)
+				}
+				resumed = true
+				t.Log("MM route selected again", i, e.floor, e.x, e.y)
+			}
 			if e.fight != nil {
 				room := e.fight.room
-				if room.npc != nil {
+				if room.npc != nil && isKatanBridgeGuard(room.npc) {
 					guards++
+					if tc.loss && guards == 1 {
+						if r.sharedAssist == nil || r.sharedAssist.id != mmKatanFromCamp {
+							t.Fatal("unexpected first guard objective")
+						}
+						weakenBridgeTeam(e)
+					} else if tc.loss && (lostAt.IsZero() || now.Before(lostAt.Add(residentSharedAssistCooldown))) {
+						t.Fatal("guard retried without recovery")
+					}
 					if !viaVillage || e.floor != 100 || e.x != 472 || e.y != 298 || room.npc.name != "坏心眼的愿藏" || spirit.Level != 15 || spirit.LimitLevel != 15 || e.pets.Battle != 2 {
 						t.Fatal("unexpected crossing", tc, room.npc.name, e.floor, e.x, e.y, e.pets.Battle)
 					}
@@ -229,6 +250,12 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 						w.tryResolve(room)
 					}
 				}
+			}
+			if tc.loss && guards == 1 && lostAt.IsZero() && e.fight == nil {
+				if !w.bridgeResting(e) || r.defeats != 1 || e.char.HP != 1 || spirit.LimitLevel != 15 {
+					t.Fatal("missing defeat", e.floor, e.char.HP, r.defeats)
+				}
+				lostAt = now
 			}
 			if tc.visitor && !bridgeWound && guards == 0 && e.floor == 100 && e.x == 472 && e.y == 298 {
 				e.char.HP = w.stats(e).MaxHP * 85 / 100
@@ -325,7 +352,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 		}
-		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || guards != 1 || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
+		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || (!tc.loss && guards != 1) || tc.loss && (!resumed || guards < 2) || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
 		}
 		w.removeAIActor(profile)

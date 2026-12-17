@@ -1080,6 +1080,7 @@ func (w *World) endMember(e *entity, win int) string {
 		res.Result = "win"
 	}
 	w.noteDreamGuardOutcome(e, ft, res.Result)
+	w.noteBridgeLoss(e, ft, res.Result)
 	if t := e.assistTask; t != nil && t.dream != nil && t.dream.guard != nil && t.dream.guard == ft.room.npc {
 		t.dream.guard = nil
 		t.dream.passed = res.Result == "win"

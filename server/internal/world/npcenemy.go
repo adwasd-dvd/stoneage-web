@@ -299,6 +299,9 @@ func (w *World) npcSayParty(p, n *entity, msg string) {
 // npcEnemyBattleIn 是 NPC_NPCEnemy_BattleIn：复活时间没到不打；gym > 0 是道场（BATTLE_CreateVsEnemy mode 2），否则 mode 1。
 // 开打后说 startmsg；steal:0 的这时就收走道具。
 func (w *World) npcEnemyBattleIn(p, n *entity) bool {
+	if isKatanBridgeGuard(n) && w.bridgeResting(p) {
+		return false
+	}
 	arg := n.npc.Arg
 	if p.isFollower() || p.hasAngelEncounterProtection() {
 		return false // BATTLE_CreateVsEnemy: follower and angel modes return BATTLE_ERR_END.

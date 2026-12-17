@@ -1,6 +1,10 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"time"
+
+	"sa/server/internal/activities"
+)
 
 // The sun accessory suppresses wild encounters. It does not open the
 // occupied bridge between the two approaches on floor 100.
@@ -74,4 +78,34 @@ func (w *World) residentScriptBridge(e *entity, run *residentScriptRun, pc int) 
 		}
 	}
 	return true
+}
+
+// One native guard serves several routes. Remember a solo loss with the
+// resident's persisted route holds, independently of the last script.
+// As with petCaveHoldPrefix, leave all 24 script learning slots available.
+const bridgeLossKey = "quest:guard:retry:100:472:297"
+
+func isKatanBridgeGuard(n *entity) bool {
+	return n != nil && n.floor == 100 && n.x == 472 && n.y == 297 && residentBridgeGuard(n)
+}
+
+func (w *World) noteBridgeLoss(e *entity, ft *fight, result string) {
+	if result != "lose" || !isResident(e) || e.aiActor.owner != nil || len(ft.room.members) != 1 || !isKatanBridgeGuard(ft.room.npc) {
+		return
+	}
+	r := e.aiActor.resident
+	if r.nativeRouteFees == nil {
+		r.nativeRouteFees = make(map[string]time.Time)
+	}
+	if until := w.now().Add(residentSharedAssistCooldown); until.After(r.nativeRouteFees[bridgeLossKey]) {
+		r.nativeRouteFees[bridgeLossKey] = until
+	}
+	w.recordAIProfile(e.aiActor, "挑战失利", "愿藏仍在守桥，先治疗并整备战宠，稍后再评估")
+}
+
+func (w *World) bridgeResting(e *entity) bool {
+	if !isResident(e) || e.aiActor.owner != nil {
+		return false
+	}
+	return w.now().Before(e.aiActor.resident.nativeRouteFees[bridgeLossKey])
 }
