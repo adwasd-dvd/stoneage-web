@@ -513,12 +513,12 @@ func TestShinzoHelperRecovery(t *testing.T) {
 	}{
 		{shinzoJade, 30607, 11, "supply"}, {shinzoReturn, 30605, 10, "supply"},
 		{shinzoJade, 30607, 11, "timeout"}, {shinzoJade, 30607, 11, "quest"},
-		{shinzoJade, 30607, 11, "prepared"},
+		{shinzoJade, 30607, 11, "prepared"}, {shinzoJade, 30607, 11, "rejoin"},
 	} {
 		t.Run(tc.id+tc.mode, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
-				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+				if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
 					t.Error(err)
 					return
 				}
@@ -577,6 +577,18 @@ func TestShinzoHelperRecovery(t *testing.T) {
 					}
 					if !w.stepResidentSharedAssist(e) || residentHistoryCount(p, tc.id) != 1 {
 						t.Error("expected one wait record")
+					}
+					if tc.mode == "rejoin" {
+						leader := w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], tc.floor, 8, tc.y)
+						w.attachCompanion(leader, p)
+						now = now.Add(residentSharedAssistPatience)
+						give()
+						w.tickConfiguredFieldRecovery()
+						w.tickPlayerAssistTasks()
+						if p.owner != leader || e.party == nil || p.resident.sharedAssist != nil || e.assistTask != nil || !run.closed || e.floor != tc.floor || e.x != 7 || e.y != tc.y {
+							t.Error("old route survived recruitment")
+						}
+						return
 					}
 					if tc.mode == "timeout" {
 						now = now.Add(residentSharedAssistPatience)

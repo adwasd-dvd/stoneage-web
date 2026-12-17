@@ -419,7 +419,7 @@ func (w *World) shinzoGrandmaReady(e *entity) bool {
 // Only the uncommitted helper's standalone walk may wait for outside aid.
 // Quest holders and planned chains retain their own handback rules.
 func (w *World) shinzoHelperReturning(e *entity, run *residentSharedAssist) bool {
-	if e.assistTask != run.task || run.task.training == nil || len(run.task.training.chain) != 0 ||
+	if (run.id != shinzoReturn && run.id != shinzoJade) || e == nil || run.entity != e || run.task == nil || e.assistTask != run.task || run.task.training == nil || len(run.task.training.chain) != 0 ||
 		e.party != nil || e.aiActor.owner != nil || e.aiActor.commission.State == "accepted" ||
 		e.eventNow(69) || e.eventDone(69) || e.eventNow(70) || e.eventDone(70) ||
 		w.hasItem(e, 19622) || w.hasItem(e, 19623) {
