@@ -16,7 +16,7 @@ type residentLedgerPlanningFacts struct {
 	ExpRate    float64                    `json:"expRate"`
 	BattleGold int                        `json:"battleGold"`
 	GoldGaps   []residentLedgerGoldFact   `json:"goldGaps,omitempty"`
-	Supply     []residentLedgerSupplyFact `json:"itemSupply,omitempty"`
+	Supply     []residentSupplyOption     `json:"itemSupply,omitempty"`
 	Scripts    []residentLedgerScriptFact `json:"scripts,omitempty"`
 }
 
@@ -34,6 +34,35 @@ type residentLedgerScriptFact struct {
 	Consumes *activities.ContractConsumes `json:"consumes,omitempty"`
 	Missing  []scriptShortfallKind        `json:"missing,omitempty"`
 	Produces *activities.ContractProduces `json:"expectedProduces,omitempty"`
+}
+
+// Keep the countdown out of the executable quote. Time passes while the
+// model is answering, and the world checks the actual deadline on return.
+type residentSupplyOption struct {
+	residentLedgerSupplyFact
+	Resume *residentSupplyResumeFact `json:"resumeCandidate,omitempty"`
+}
+
+type residentSupplyResumeFact struct {
+	Step      int `json:"interruptedUseItemStep"`
+	Floor     int `json:"interruptionMap"`
+	Seconds   int `json:"checkoutSecondsLeft"`
+	Remaining int `json:"discretionaryGoldAfterPurchase"`
+	Unchanged int `json:"forumUsesWithoutConsumption,omitempty"`
+}
+
+func (q residentLedgerSupplyQuote) modelOption(b *residentWorkBlock, spendable int) residentSupplyOption {
+	option := residentSupplyOption{residentLedgerSupplyFact: q.fact}
+	if a := q.attempt; a != nil {
+		until := a.run.expires
+		if b.RetryAfter.Before(until) {
+			until = b.RetryAfter
+		}
+		option.Resume = &residentSupplyResumeFact{Step: a.key.Step, Floor: a.key.Floor,
+			Seconds:   max(0, int(min(until.Sub(a.at), residentLedgerResumeWindow)/time.Second)),
+			Remaining: spendable - q.fact.Gold, Unchanged: q.warningCount}
+	}
+	return option
 }
 
 type residentLedgerSupplyFact struct {
@@ -178,13 +207,13 @@ func (w *World) plannerSupplyExperience(e *entity, b *residentWorkBlock, r resid
 	return a
 }
 
-// Bind any advice quoting a guide to its original run, edition and post.
+// Even an initial trial with no previous witnesses belongs to one run.
 func (q residentLedgerSupplyQuote) sameGuide(other residentLedgerSupplyQuote) bool {
-	if q.fact.PriorStep == "" && q.fact.PersonalStep == "" && q.fact.ForumCaution == "" {
-		return true
-	}
 	a, b := q.attempt, other.attempt
-	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a != nil && b != nil && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
+	if a == nil || b == nil {
+		return a == b
+	}
+	return q.memory == other.memory && q.warningPost == other.warningPost && q.warningCount == other.warningCount && a.run == b.run && a.key == b.key && a.post == b.post && a.bank == b.bank
 }
 
 func (w *World) residentLedgerActiveBlock(e *entity, reason string) bool {
@@ -229,7 +258,7 @@ func (w *World) residentLedgerPlanFacts(e *entity, l *residentWorkLedger, rankin
 		if b.Reason == residentBlockItem && b.NeedCount > 0 {
 			safe := residentLedgerPlanSafe(ranking[0], state) && state.Gold >= state.Reserve+state.Debt && state.ReviewShortfall <= 0
 			q := w.ledgerSupplyQuote(e, &b, safe)
-			facts.Supply = append(facts.Supply, q.fact)
+			facts.Supply = append(facts.Supply, q.modelOption(&b, w.residentDiscretionaryGold(e)))
 			if q.fact.Option != "" {
 				quotes[q.fact.Option] = q
 			}

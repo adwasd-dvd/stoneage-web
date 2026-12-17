@@ -595,6 +595,9 @@ func TestResidentSupplyExperiencePersonalReceipt(t *testing.T) {
 			}
 			post.Failed = 2
 			conflict := quote()
+			if fact := conflict.modelOption(block, w.residentDiscretionaryGold(e)).Resume; fact == nil || fact.Unchanged != 2 {
+				t.Error("missing forum counterexamples")
+			}
 			if conflict.fact.PersonalStep != q.fact.PersonalStep || !strings.Contains(conflict.fact.ForumCaution, "暂不采信") || conflict.fact.PriorStep != "" || conflict.attempt.post != 0 {
 				t.Errorf("missing contrary evidence: %+v", conflict.fact)
 			}
@@ -628,4 +631,68 @@ func TestResidentSupplyExperiencePersonalReceipt(t *testing.T) {
 			t.Error("repeat by one resident must not create independent verification")
 		}
 	})
+}
+
+func TestResidentSupplyFirstTrialFacts(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	checked := false
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		if err := w.EnableResidentBBS(); err != nil {
+			t.Error(err)
+			return
+		}
+		p.RunMinutes = 5
+		runResidentLedgerFlightTo(t, w, e, now, p, 5000, true, false, func(q residentLedgerSupplyQuote) {
+			l := e.aiActor.resident.workLedger
+			b := l.block(q.fact.Work)
+			if q.attempt == nil || q.fact.PersonalStep != "" || q.fact.PriorStep != "" || q.fact.ForumCaution != "" {
+				t.Error("not a first trial")
+				return
+			}
+			state := w.residentDecisionState(e)
+			ranking := w.residentLedgerPlanRanking(e, state)
+			facts, _ := w.residentLedgerPlanFacts(e, l, ranking, state)
+			raw, err := json.Marshal(facts)
+			if err != nil || len(facts.Supply) != 1 {
+				t.Error("missing quote")
+				return
+			}
+			f := facts.Supply[0].Resume
+			if f == nil || f.Step != 3 || f.Floor != fishingVillage || f.Seconds <= 0 || f.Remaining != w.residentDiscretionaryGold(e)-q.fact.Gold || !strings.Contains(string(raw), "resumeCandidate") || !strings.Contains(string(raw), q.fact.Option) {
+				t.Errorf("wrong model facts %s", raw)
+				return
+			}
+			t.Logf("first trial %s", raw)
+			if w.ledgerSupplyQuote(e, b, false).modelOption(b, 0).Resume != nil {
+				t.Error("unsafe gap carried a resume candidate")
+			}
+			run := b.checkpoint.run
+			saved := run.expires
+			run.expires = *now
+			stale := w.ledgerSupplyQuote(e, b, true)
+			if stale.attempt != nil || stale.fact != q.fact || stale.modelOption(b, 0).Resume != nil || q.sameGuide(stale) || w.applyResidentLedgerSupply(e, l, q, ranking[0], state) {
+				t.Error("expired trial kept its credentials")
+			}
+			run.expires = saved
+			replacement := *run
+			b.checkpoint.run = &replacement
+			if q.sameGuide(w.ledgerSupplyQuote(e, b, true)) || w.applyResidentLedgerSupply(e, l, q, ranking[0], state) {
+				t.Error("replacement inherited reply")
+			}
+			b.checkpoint.run = run
+			retry := b.RetryAfter
+			b.RetryAfter = now.Add(12 * time.Second)
+			current := w.ledgerSupplyQuote(e, b, true)
+			if !q.sameGuide(current) || current.modelOption(b, w.residentDiscretionaryGold(e)).Resume.Seconds != 12 {
+				t.Error("wrong block deadline")
+			}
+			b.RetryAfter = retry
+			checked = true
+		})
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("first trial incomplete")
+	}
 }
