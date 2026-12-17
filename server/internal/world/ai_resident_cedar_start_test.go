@@ -2,6 +2,7 @@ package world
 
 import (
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -426,6 +427,7 @@ func southKaruta(t *testing.T, w *World, e *entity, now *time.Time, load func() 
 		t.Fatal("departed without a deposit")
 	}
 	e.char.Pool = pool
+	checkKarutaDoor(t, w, e)
 	w.chooseResidentIntent(e)
 	if b := residentSelectedBid(e.aiActor.resident.intent); b.Quest != karutaDepartureID {
 		t.Fatalf("herb exit %s %s", b.Quest, b.Reason)
@@ -514,6 +516,7 @@ func southKaruta(t *testing.T, w *World, e *entity, now *time.Time, load func() 
 func checkKarutaGuards(t *testing.T, w *World, e *entity) {
 	t.Helper()
 	gold, pool := e.char.Gold, e.char.Pool
+	checkKarutaDoor(t, w, e)
 	pet := w.petAt(e, e.pets.Battle)
 	skill := pet.Skills[0]
 	pet.Skills[0] = -1
@@ -541,5 +544,29 @@ func checkKarutaGuards(t *testing.T, w *World, e *entity) {
 	e.char.Pool = pool
 	if e.char.Gold != gold || w.hasItem(e, 13064) {
 		t.Fatal("unapproved transaction")
+	}
+}
+
+func checkKarutaDoor(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	original := w.game
+	game := *original
+	game.Warps = maps.Clone(game.Warps)
+	game.Warps[200] = maps.Clone(game.Warps[200])
+	w.game = &game
+	defer func() { w.game = original }()
+	key := [2]int{98, 425}
+	gate, ok := game.Warps[200][key]
+	if !ok || gate.ToFloor != 20401 {
+		t.Fatal("missing reference entrance")
+	}
+	delete(game.Warps[200], key)
+	if w.stepKarutaDeparture(e) {
+		t.Fatal("accepted missing entrance")
+	}
+	gate.Period = "1"
+	game.Warps[200][key] = gate
+	if w.stepKarutaDeparture(e) {
+		t.Fatal("accepted restricted entrance")
 	}
 }

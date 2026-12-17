@@ -71,6 +71,11 @@ func (w *World) karutaDeparture(e *entity, state residentDecisionState) karutaTr
 			probe.inv = &bag
 		}
 	}
+	// The general preparation check stops at unknown doors. Before
+	// spending a ticket or gold, require both public entrances to be open.
+	if _, ok := w.mailApproach(&probe); !ok {
+		return none
+	}
 	step, ok := w.residentActivityStep(&probe, plan)
 	if !ok || step.Blocked != "" || !w.canPlanGoayaMail(&probe) {
 		return none
