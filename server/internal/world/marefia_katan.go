@@ -142,37 +142,7 @@ func (w *World) resumeKatanTalk(e *entity) bool {
 		return false
 	}
 	if e.x != 72 || e.y != 107 {
-		if !r.katanDisplaced {
-			return false
-		}
-		m, _ := w.residentSceneryPet(e, 15, 1400)
-		if m == nil || m.TempNo != transPetRebel || r.katanTalk.pet != nil && r.katanTalk.pet != m {
-			return false
-		}
-		r.katanTalk.pet = m
-		if w.aiWalkable(1400, 72, 107) {
-			path := w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 72, y: 107}, 6)
-			if len(path) > 0 {
-				step := MOVE[path[0]]
-				x, y := e.x+step[0], e.y+step[1]
-				if max(abs(x-72), abs(y-107)) <= 3 && w.aiWalkable(1400, x, y) {
-					w.movePlayer(e, e.x, e.y, path[0])
-					if e.x == x && e.y == y {
-						return true
-					}
-				}
-			}
-		}
-		if r.katanTalk.crowded >= katanCrowdLimit {
-			return false
-		}
-		r.katanTalk.crowded++
-		if r.katanTalk.crowded == katanCrowdLimit {
-			w.recordAIProfile(e.aiActor, "卡坦解限未完成", "重登后景点仍被占用或无法到达")
-			w.saveAIActor(e)
-			return false
-		}
-		return true
+		return w.returnToKatanLanding(e)
 	}
 	r.katanDisplaced = false
 	// Reopen a timed-out drop only when both native restrictions have cleared.
@@ -196,4 +166,46 @@ func (w *World) resumeKatanTalk(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return raised || retry
+}
+
+// Only a roster wake displaced from this exact landing may walk back.
+// Re-plan one ordinary step at a time so a newly occupied tile never
+// triggers a teleport, an encounter shortcut or the generic town recall.
+func (w *World) returnToKatanLanding(e *entity) bool {
+	r := e.aiActor.resident
+	if !r.katanDisplaced {
+		return false
+	}
+	m, _ := w.residentSceneryPet(e, 15, 1400)
+	if m == nil || m.TempNo != transPetRebel || r.katanTalk.pet != nil && r.katanTalk.pet != m {
+		return false
+	}
+	r.katanTalk.pet = m
+	if w.aiWalkable(1400, 72, 107) {
+		path := w.searchAIResidentPath(e, e.x, e.y, aiWaypoint{x: 72, y: 107}, 6)
+		if len(path) > 0 {
+			step := MOVE[path[0]]
+			x, y := e.x+step[0], e.y+step[1]
+			if max(abs(x-72), abs(y-107)) <= 3 && w.aiWalkable(1400, x, y) {
+				w.movePlayer(e, e.x, e.y, path[0])
+				if e.x == x && e.y == y {
+					if x == 72 && y == 107 {
+						r.katanTalk.crowded = 0
+						r.katanDisplaced = false
+					}
+					return true
+				}
+			}
+		}
+	}
+	if r.katanTalk.crowded >= katanCrowdLimit {
+		return false
+	}
+	r.katanTalk.crowded++
+	if r.katanTalk.crowded == katanCrowdLimit {
+		w.recordAIProfile(e.aiActor, "卡坦解限未完成", "重登后景点仍被占用或无法到达")
+		w.saveAIActor(e)
+		return false
+	}
+	return true
 }

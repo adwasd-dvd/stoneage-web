@@ -293,23 +293,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				if spirit == nil || spirit.LimitLevel != 15 || e.floor != 1400 {
 					t.Fatal("lost pending arrival")
 				}
-				x, y := e.x, e.y
-				for range 3 {
-					if !w.resumeKatanTalk(e) || e.x != x || e.y != y || spirit.LimitLevel != 15 {
-						t.Fatal("did not hold displaced landing", x, y, e.x, e.y, spirit.LimitLevel)
-					}
-				}
-				w.removeGround(occupant)
-				for range 18 {
-					e.stepTokens = StepBurst
-					w.stepAIResident(e)
-					if spirit.LimitLevel == 20 && (e.x != 72 || e.y != 107) {
-						t.Fatal("raised away from landing")
-					}
-					if spirit.LimitLevel == 20 {
-						break
-					}
-				}
+				testDisplacedKatan(t, w, e, spirit, occupant)
 				interrupted = true
 				break
 			}
@@ -666,4 +650,59 @@ func TestResidentMarefiaPracticeConditions(t *testing.T) {
 			t.Error("foreign spirit")
 		}
 	})
+}
+
+func testDisplacedKatan(t *testing.T, w *World, e *entity, spirit *Pet, occupant *entity) {
+	t.Helper()
+	x, y := e.x, e.y
+	spirit.Owner++
+	if w.resumeKatanTalk(e) {
+		t.Fatal("foreign pet held a displaced landing")
+	}
+	spirit.Owner--
+	for range katanCrowdLimit - 1 {
+		if !w.resumeKatanTalk(e) || e.x != x || e.y != y || spirit.LimitLevel != 15 {
+			t.Fatal("did not hold displaced landing", x, y, e.x, e.y, spirit.LimitLevel)
+		}
+	}
+	if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) {
+		t.Fatal("occupied landing held indefinitely")
+	}
+	w.removeGround(occupant)
+	for range 6 {
+		e.stepTokens = StepBurst
+		w.stepAIResident(e)
+		if spirit.LimitLevel != 15 || max(abs(e.x-x), abs(e.y-y)) != 1 {
+			t.Fatal("expected one walk step before talk", x, y, e.x, e.y)
+		}
+		x, y = e.x, e.y
+		if x == 72 && y == 107 {
+			break
+		}
+	}
+	if x != 72 || y != 107 {
+		t.Fatal("did not walk back to landing", x, y)
+	}
+	var objects []*entity
+	for _, m := range MOVE {
+		objects = append(objects, w.putGround(1400, x+m[0], y+m[1], "gold", "", 0, &ground{gold: 1}))
+	}
+	for range katanCrowdLimit - 1 {
+		if !w.resumeKatanTalk(e) || spirit.LimitLevel != 15 {
+			t.Fatal("no drop tile")
+		}
+	}
+	if w.resumeKatanTalk(e) || w.resumeKatanTalk(e) {
+		t.Fatal("blocked drop held indefinitely")
+	}
+	for _, o := range objects {
+		w.removeGround(o)
+	}
+	for range 6 {
+		w.stepAIResident(e)
+		if spirit.LimitLevel == 20 {
+			return
+		}
+	}
+	t.Fatal("clearing the landing did not reopen the conversation")
 }
