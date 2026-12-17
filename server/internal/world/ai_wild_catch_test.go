@@ -10,7 +10,7 @@ import (
 )
 
 func TestOrdinaryWildCatch(t *testing.T) {
-	w, _, g := setup(t)
+	w, db, g := setup(t)
 	w.Do(func() {
 		w.rnd = rand.New(rand.NewPCG(1, 1))
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -140,6 +140,32 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		}
 		if p.Level < level || p.Level == level && p.Exp <= exp {
 			t.Errorf("no practice gain: level/exp %d/%d -> %d/%d", level, exp, p.Level, p.Exp)
+		}
+		w.saveAIActor(e)
+		if !w.Flush(8 * time.Second) {
+			t.Error("practice save did not flush")
+			return
+		}
+		nextWorld := New(g, db, w.log, 1)
+		defer close(nextWorld.fam.saves)
+		defer close(nextWorld.saves)
+		if err := nextWorld.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		profile := nextWorld.aiActors.profiles[aiCompanionProfiles]
+		reloaded := nextWorld.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+		if reloaded == nil || reloaded.char.ID != e.char.ID {
+			t.Error("missing original resident after practice reload")
+			return
+		}
+		got := nextWorld.petAt(reloaded, slot)
+		if got == nil || got.Owner != p.Owner || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID || got.GetLevel != p.GetLevel {
+			t.Errorf("lost capture or changed provenance in slot %d after reload", slot)
+			return
+		}
+		if got.Level != p.Level || got.Exp != p.Exp {
+			t.Errorf("reloaded level/exp %d/%d, want %d/%d", got.Level, got.Exp, p.Level, p.Exp)
 		}
 	})
 	if n := w.Panics(); n != 0 {
