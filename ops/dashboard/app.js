@@ -261,6 +261,21 @@ function scriptHelpCards(lines) {
         (retry ? "、选重试 " + sum(rows, "retry") : "") + "。";
     }).join("");
   }
+  function playerEntry() {
+    // An offer can receive repeated attempts, even without a model request.
+    // Both routing fields omit zero. Unrelated fields cannot prove coverage.
+    const entries = [];
+    for (const {script_help: help} of lines) {
+      const r = help?.routing;
+      if (!complete(help?.player) || !count(r?.player_offers)) continue;
+      const attempts = r.player_attempts === undefined ? 0 : r.player_attempts;
+      if (!count(attempts) || attempts < help.player.requested || (!r.player_offers && attempts)) continue;
+      entries.push({offers: r.player_offers, attempts, requested: help.player.requested});
+    }
+    return entries.length ? "可求助停点（" + entries.length + "/" + lines.length + " 线）" +
+      sum(entries, "offers") + " 次，尝试 " + sum(entries, "attempts") + " 次，发出请求 " +
+      sum(entries, "requested") + " 次。同一停点可多次尝试。" : "";
+  }
   function residentBudget() {
     const reports = lines.map(line => line.script_help).filter(h => complete(h?.resident));
     const parts = [];
@@ -285,7 +300,7 @@ function scriptHelpCards(lines) {
     const rows = lines.map(line => line.script_help?.[key]).filter(complete);
     const title = label + "脚本求助";
     const coverage = "当前进程，完整上报 " + rows.length + "/" + lines.length + " 条线路。" +
-      (key === "resident" ? residentBudget() : "");
+      (key === "resident" ? residentBudget() : playerEntry());
     if (!rows.length) return metricCard(title, "暂无完整数据", coverage);
     if (!rows.some(row => row.requested)) return metricCard(title, "已报线路未发起", coverage);
 
