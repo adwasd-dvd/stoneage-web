@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestResidentBBSPassingEvidence(t *testing.T) {
@@ -415,6 +416,18 @@ func TestResidentBBSPassingMidBattleSpeed(t *testing.T) {
 	})
 }
 
+type bbsSettlementClient struct {
+	Client
+	end *proto.BattleEnd
+}
+
+func (c *bbsSettlementClient) Send(m proto.Message) {
+	if end, ok := m.(*proto.BattleEnd); ok {
+		c.end = end
+	}
+	c.Client.Send(m)
+}
+
 // Follow real resident steps after the first win. The clinic trip is expected,
 // but the observation horizon is not a deadline for resuming training.
 func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *ResidentBBSPost, routeID string, now *time.Time) {
@@ -436,6 +449,13 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var reopened, won bool
 	var reentered, activated, moved, foughtAtTarget bool
 	var lastMove time.Duration
+	var rematch *fight
+	var window time.Time
+	var score residentTrainingScore
+	var spotXP int
+	var settled, secondVisit bool
+	receipt := &bbsSettlementClient{Client: e.client}
+	defer func() { e.client = receipt.Client }()
 	sea := residentDungeonAt(31401)
 	entrance := sea.approach[len(sea.approach)-1]
 	if entrance.exitFloor != sea.floor || residentNativeRouteByID(routeID).Approach != "giiru-sea" {
@@ -459,6 +479,35 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 			w.tryResolve(e.fight.room)
 		} else if !now.Before(e.aiActor.nextStep) {
 			w.stepAIResident(e)
+		}
+		// Read settlement before the next resident step can close the window.
+		if rematch != nil && !settled && e.fight != rematch {
+			settled = true
+			e.client = receipt.Client
+			// Risk settlement can clear assigned and the route before crediting
+			// the still-open window. Check its identity separately.
+			if receipt.end == nil || trial.start != window || trial.floor != floor || trial.area != area {
+				t.Error("missing return battle receipt or changed training window")
+				return
+			}
+			end, result := trial.outcome, receipt.end
+			t.Logf("return settlement at %v: result=%s XP=%d wins=%d escapes=%d defeats=%d deaths=%d spotXP=%d petDowns=%d HP=%d->%d",
+				now.Sub(afterWin), result.Result, result.Exp, end.Wins-score.Wins, end.Escapes-score.Escapes, end.Defeats-score.Defeats,
+				end.Deaths-score.Deaths, trial.spotXP-spotXP, end.PetDowns-score.PetDowns, beforeHP, pet.HP)
+			t.Logf("post-settlement assigned=%t returning=%t pet risk=%t withdrawal attempted=%t needsClinic=%t",
+				trial.assigned, r.returning, trial.known[area].UnsafePetLoss, rematch.withdrawalLoadout != nil, w.residentNeedsTrainingPetClinic(e))
+			credited := result.Result == "win" && result.Exp > 0 && end.Deaths == score.Deaths
+			if (end.Wins == score.Wins+1) != credited {
+				t.Error("training win credit does not match return battle receipt and survival")
+			}
+			won = end.Wins == score.Wins+1 && trial.spotXP > spotXP
+			if trial.spotXP-spotXP != result.Exp {
+				t.Error("spot XP does not match return battle receipt")
+			}
+		}
+		if settled && !secondVisit && r.sharedAssist != nil && r.sharedAssist != visit && r.sharedAssist.id == clinicCareScript.ID {
+			secondVisit = true
+			t.Logf("second clinic started after win at %v HP=%d", now.Sub(afterWin), pet.HP)
 		}
 		elapsed := now.Sub(start)
 		if paused == 0 {
@@ -603,7 +652,11 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 			t.Logf("at %v active=%t step=%d floor=%d", elapsed, active, r.nativeRouteStep, e.floor)
 		}
 		if activated && !foughtAtTarget && !inBattle && e.fight != nil && e.floor == floor {
-			if spot := w.game.Battle.AreaAt(e.floor, e.x, e.y); spot != nil && spot.Index == area {
+			room := e.fight.room
+			if spot := room.practiceArea; spot != nil && spot.Floor == floor && spot.Index == area &&
+				!room.pvp && room.npc == nil && room.onEnd == nil && sameTarget() && trial.start.After(start) {
+				rematch, window, score, spotXP = e.fight, trial.start, trial.outcome, trial.spotXP
+				e.client = receipt
 				foughtAtTarget = true
 				t.Logf("new battle at original area %d/%d after win at %v", floor, area, now.Sub(afterWin))
 			}
@@ -614,13 +667,9 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 				t.Logf("original training window restarted after win at %v", now.Sub(afterWin))
 			}
 			reopened = true
-			if trial.outcome.Wins > 0 && trial.spotXP > 0 {
-				won = true
-				break
-			}
 		}
 	}
-	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
+	t.Logf("pause=%v clinic=%v rest=%v reopened=%t first return encounter credited=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
 	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
 	t.Logf("last move=%v final active=%t step=%d floor=%d in battle=%t new battle at target=%t", lastMove, r.nativeRouteID == routeID, r.nativeRouteStep, e.floor, e.fight != nil, foughtAtTarget)
 	t.Logf("first sea approach: distance start/min/last=%d/%d/%d moves=%d revisits=%d sea trace matches=%d closer than previous and start=%d entered=%t", initial, closest, last, moves, repeats, traced, closer, entered)
