@@ -110,10 +110,11 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
 	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true}) })
 	t.Run("window-deadline", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, deadline: true}) })
+	t.Run("autonomous", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, autonomous: true}) })
 	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, passingScenario{}) })
 }
 
-type passingScenario struct{ withdraw, limitSale, deadline bool }
+type passingScenario struct{ withdraw, limitSale, deadline, autonomous bool }
 
 func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 	t.Helper()
@@ -285,6 +286,10 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				t.Errorf("expected first training win in the original window: xp=%d wins=%d goal=%s", xp, trial.outcome.Wins, e.aiActor.goal)
 				return
 			}
+			if scenario.autonomous {
+				checkPassingClinicReturn(t, w, e, original, &now)
+				return
+			}
 			if scenario.deadline {
 				// Hold the training goal after the first win. A free choice can
 				// switch to exploration and pause the window before it expires.
@@ -408,4 +413,65 @@ func TestResidentBBSPassingMidBattleSpeed(t *testing.T) {
 			t.Error("grace period crossed")
 		}
 	})
+}
+
+// Follow real resident steps after the first win. The clinic trip is expected,
+// but the observation horizon is not a deadline for resuming training.
+func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *ResidentBBSPost, now *time.Time) {
+	t.Helper()
+	r := e.aiActor.resident
+	trial := &r.training
+	start, floor, area := trial.start, trial.floor, trial.area
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil || !w.residentNeedsTrainingPetClinic(e) {
+		t.Error("expected the post-battle pet to trigger a clinic return")
+		return
+	}
+	t.Logf("post-battle pet HP=%d/%d", pet.HP, w.petMaxHP(pet))
+	var paused, clinic, rest time.Duration
+	var reopened, won bool
+	for range 600 {
+		*now = now.Add(time.Second)
+		if e.fight != nil {
+			w.aiBattleCommands(e)
+			w.tryResolve(e.fight.room)
+		} else if !now.Before(e.aiActor.nextStep) {
+			w.stepAIResident(e)
+		}
+		elapsed := now.Sub(start)
+		if paused == 0 {
+			if trial.start == start {
+				continue
+			}
+			diag := w.aiActors.spotDiag
+			if !trial.start.IsZero() || !r.returning || e.aiActor.goal != "explore" || elapsed >= time.Minute ||
+				diag["left_for:explore"] != 1 || diag[spotShortWindow] != 1 || diag[spotMeasured] != 1 || diag["bbs:not_counted"] != 1 ||
+				original.Adopted != 0 || len(r.bbsTallies) != 0 {
+				t.Errorf("expected return with an uncredited short window at %v: returning=%v goal=%s diag=%v", elapsed, r.returning, e.aiActor.goal, diag)
+				return
+			}
+			paused = elapsed
+		}
+		if clinic == 0 && r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID {
+			clinic = elapsed
+		}
+		if rest == 0 && clinic != 0 && !r.returning && e.floor == r.circuit.homeFloor && e.aiActor.goal == "rest" {
+			rest = elapsed
+		}
+		// A retained area ID or a new intent alone does not indicate a restart.
+		if trial.start.After(start) && trial.assigned && trial.floor == floor && trial.area == area {
+			reopened = true
+			if trial.outcome.Wins > 0 && trial.spotXP > 0 {
+				won = true
+				break
+			}
+		}
+	}
+	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
+	if paused == 0 || clinic <= paused || rest <= clinic || w.aiActors.workLedgerStats.Model.TrainingRouteStarts != 1 {
+		t.Error("expected a clinic trip and rest after a single quoted start")
+	}
+	if !reopened && original.Adopted != 0 {
+		t.Error("credited the quoted post without a new window")
+	}
 }
