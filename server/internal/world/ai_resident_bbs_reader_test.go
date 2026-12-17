@@ -78,6 +78,7 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 		trial := &e.aiActor.resident.training
 		trial.area, trial.floor, trial.anchor = here.Index, e.floor, aiWaypoint{x: e.x, y: e.y}
 		trial.latest = &residentTrainingScore{PerMinute: 1, Elapsed: 3}
+		trial.latestLocation = trial.latest
 		if _, _, found := w.betterResidentTrainingSpot(e, trial); found {
 			t.Fatal("without a post the measured spot should stay")
 		}
@@ -85,7 +86,6 @@ func TestResidentBBSPostBecomesCandidateSpotAndRecordsAdoption(t *testing.T) {
 			t.Fatal(err)
 		}
 		post := bbsTrainingPost(w, e.floor, there.Index, target.x, target.y, 13, 6)
-		trial.latestLocation = trial.latest
 		trial.latest = &residentTrainingScore{PerMinute: 10, Elapsed: 3}
 		anchor, area, found := w.betterResidentTrainingSpot(e, trial)
 		if !found || area != there.Index || anchor != target {

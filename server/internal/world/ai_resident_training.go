@@ -544,11 +544,7 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 			sample.AbuSolo = previous.abuSoloProof()
 		}
 	}
-	// Keep dry-window costs, but never rank a mixed window by its payout.
-	comparison := score
-	if trial.exp > 0 || trial.spotXP > 0 || score.Experience > 0 {
-		comparison = residentTrainingScore{Elapsed: score.Elapsed, PerMinute: min(0, score.PerMinute)}
-	}
+	comparison := score.withoutPracticeProof()
 	if bbsWindow.baseXP > 0 && elapsed > 0 {
 		pace := w.stableBBSPace(bbsWindow.started, now, bbsWindow.pace)
 		if pace > 0 {
@@ -857,17 +853,28 @@ var residentPracticeSpots = []struct {
 	{"萨村西南草地", 581, 540, 7},
 }
 
+// A dry window, a mixed window or a restored personal score has no
+// comparable positive yield. Retain only the dry signal and costs, never
+// character or pet advancement. A fresh observation replaces this fallback.
+func (s residentTrainingScore) withoutPracticeProof() residentTrainingScore {
+	return residentTrainingScore{Elapsed: s.Elapsed, Dry: s.Dry, PerMinute: min(0, s.PerMinute)}
+}
+
+func (trial *residentTrainingTrial) locationComparison() residentTrainingScore {
+	if trial.latestLocation != nil {
+		return *trial.latestLocation
+	}
+	return trial.latest.withoutPracticeProof()
+}
+
 func (w *World) betterResidentTrainingSpot(e *entity, trial *residentTrainingTrial) (aiWaypoint, int, bool) {
 	best, bestArea, bestPost := aiWaypoint{}, 0, 0
 	found := false
 	now := w.now()
-	currentScore := trial.latestLocation
-	if currentScore == nil {
-		currentScore = trial.latest
-	}
-	if currentScore == nil {
+	if trial.latest == nil {
 		return aiWaypoint{}, 0, false
 	}
+	currentScore := trial.locationComparison()
 	bestGain := 0.35 + 0.15*max(0, currentScore.PerMinute)
 	if e.aiActor.resident.alternateSpot {
 		bestGain *= 0.7

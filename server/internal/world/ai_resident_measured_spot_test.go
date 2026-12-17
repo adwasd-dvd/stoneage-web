@@ -493,3 +493,27 @@ func TestResidentPracticePaceChangesBetweenBattles(t *testing.T) {
 		t.Fatal("missing pace check")
 	}
 }
+
+func TestResidentPracticeNoPositiveFallback(t *testing.T) {
+	w, _, _ := setup(t)
+	checked := false
+	w.Do(func() {
+		e, tr, now := spotTrial(t, w)
+		e.char.Level = MaxLevel
+		tr.outcome.PetLevels = 1
+		*now = now.Add(3 * time.Minute)
+		w.settleResidentTraining(e, tr)
+		if tr.latest.PerMinute <= 0 || tr.latestLocation == nil || tr.locationComparison().PerMinute > 0 {
+			t.Fatal("pet-only progress was lost or used to rank a location")
+		}
+		// A restart restores the personal score but not the transient window.
+		restored := residentTrainingTrial{latest: &residentTrainingScore{Experience: 100, PerMinute: 30, Levels: 2, PetLevels: 1}}
+		if score := restored.locationComparison(); score.PerMinute != 0 || score.Experience != 0 || score.PetLevels != 0 {
+			t.Fatal("restored personal gain reused")
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("practice fallback not checked")
+	}
+}
