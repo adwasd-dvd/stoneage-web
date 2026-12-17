@@ -994,6 +994,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			a, v := w.residentMine(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: a.GoldBudget > 0, GoldLimit: a.GoldBudget}, a.Title, nil)
 		}
+		if bid.Quest == cedarDeparture {
+			return w.stepCedarDeparture(e)
+		}
 		if bid.Quest == cedarID {
 			a, v := w.residentCedar(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)

@@ -1057,6 +1057,13 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			return false
 		}
 		name := fmt.Sprintf("feather:%d", route.To)
+		// A solo forestry trip can have both group and individual tickets.
+		// Use the personal ticket even when the group one is in an earlier slot.
+		if isResident(e) && e.party == nil && plan.ID == "forestry-permit" && route.To == 3000 {
+			if i := residentFreightFeatherItemSlot(e, 13063); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), route.To) {
+				name = fmt.Sprint(i - data.EquipSlots + 1)
+			}
+		}
 		slot, item := w.residentScriptNamedItem(e, name)
 		if item == nil || residentHasFreight(e) {
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")

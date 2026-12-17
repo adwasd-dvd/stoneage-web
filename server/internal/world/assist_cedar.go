@@ -79,14 +79,18 @@ func (w *World) cedarAfterJan(e *entity) bool {
 }
 
 func (w *World) canPlanCedar(e *entity) bool {
-	if e.eventDone(18) || e.party != nil ||
+	_, ticket := w.residentScriptNamedItem(e, "feather:3000")
+	return ticket != nil && w.cedarJobReady(e)
+}
+
+func (w *World) cedarJobReady(e *entity) bool {
+	if e.eventDone(18) || e.party != nil || residentHasFreight(e) ||
 		!w.residentIslandQuestReady(e) || w.cedarHeroNeedsPermit(e) || w.hasItem(e, 2478) || w.hasItem(e, 2467) ||
 		w.hasItem(e, 2468) || w.freeBagSlots(e) < 16 || e.char.Gold+cedarPay >= maxGold(e.char.Trans) ||
 		w.automaticWarpBlocked(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: cedarID}) {
 		return false
 	}
-	_, ticket := w.residentScriptNamedItem(e, "feather:3000")
-	return ticket != nil && w.cedarBattleReady(e)
+	return w.cedarBattleReady(e)
 }
 
 var cedarSite = activities.Route{Floor: 200, At: activities.Point{548, 372}, Action: "encounter", Encounter: 88}
