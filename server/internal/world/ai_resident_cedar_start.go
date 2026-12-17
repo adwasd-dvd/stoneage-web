@@ -1,6 +1,10 @@
 package world
 
-import "sa/server/internal/activities"
+import (
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
+	"strconv"
+)
 
 // South Island 35 starts with two personal tickets. Recompute the next
 // action from actual inventory so a restart needs no new trip cursor.
@@ -19,7 +23,7 @@ func (w *World) planCedarDeparture(e *entity) cedarStartPlan {
 	default:
 		return none
 	}
-	if e.eventNow(18) || e.eventDone(18) || e.party != nil || !w.residentIslandQuestReady(e) ||
+	if residentHasFreight(e) || e.eventNow(18) || e.eventDone(18) || e.party != nil || !w.residentIslandQuestReady(e) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: cedarDeparture}) ||
 		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: "forestry-permit"}) {
 		return none
@@ -39,18 +43,11 @@ func (w *World) planCedarDeparture(e *entity) cedarStartPlan {
 
 	var need int
 	missing := 0
-	for _, ticket := range []struct {
-		id    int
-		name  string
-		floor int
-	}{{13071, "feather:3300", 3300}, {13063, "feather:3000", 3000}} {
+	for _, ticket := range []struct{ id, floor int }{{13071, 3300}, {13063, 3000}} {
 		if !playerFeatherFits(e, w.game.Items[ticket.id], ticket.floor) {
 			return none
 		}
-		if _, it := w.residentScriptNamedItem(e, ticket.name); it != nil {
-			if it.ID != ticket.id {
-				return none
-			}
+		if residentFreightFeatherItemSlot(e, ticket.id) >= 0 {
 			continue
 		}
 		if w.poolItemCount(e, activities.ContractItem{ID: ticket.id}) < 1 {
@@ -116,7 +113,8 @@ func (w *World) stepCedarDeparture(e *entity) bool {
 	case plan.draw.npc != nil:
 		return w.prepareResidentScript(e, &residentForestryPermitScript, plan.draw)
 	default:
-		if !w.residentScriptUseItem(e, []string{"feather:3300"}) || e.floor != 3300 {
+		slot := residentFreightFeatherItemSlot(e, 13071)
+		if slot < 0 || !w.residentScriptUseItem(e, []string{strconv.Itoa(slot - data.EquipSlots + 1)}) || e.floor != 3300 {
 			return false
 		}
 		r := e.aiActor.resident

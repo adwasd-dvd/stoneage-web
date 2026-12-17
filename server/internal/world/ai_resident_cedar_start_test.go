@@ -52,6 +52,12 @@ func TestCedarDeparture(t *testing.T) {
 			w.petsChanged(e)
 
 			w.Rules.EncounterRate = 1
+			mixed := at[0] == 7407
+			if mixed {
+				for _, id := range []int{13051, 13043} {
+					w.addItem(e.inv, w.newItem(g.Items[id]))
+				}
+			}
 			e.char.Pool = poolString([]*Item{w.newItem(g.Items[13066]), w.newItem(g.Items[13071])})
 			if w.planCedarDeparture(e).value > 0 {
 				t.Error("missing Jaja")
@@ -142,6 +148,9 @@ func TestCedarDeparture(t *testing.T) {
 					now = advancePermit(t, w, e, w.now())
 					if !e.eventDone(18) || !w.hasItem(e, 2478) || w.hasItem(e, 13063) || e.floor != 3000 {
 						t.Fatalf("no permit at %d %v", e.floor, residentScriptItemCounts(e))
+					}
+					if mixed && (!w.hasItem(e, 13051) || !w.hasItem(e, 13043)) {
+						t.Error("spent group ticket")
 					}
 					now = now.Add(time.Minute)
 					if cedarStart(t, w, e) {
