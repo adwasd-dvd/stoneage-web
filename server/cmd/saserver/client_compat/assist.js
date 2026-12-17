@@ -2006,6 +2006,7 @@ export class FieldAssist {
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
     if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    this.marjuQuote = null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -2146,6 +2147,22 @@ export class FieldAssist {
   }
 
   setCatalog(entries, handoffs = [], checkSeq) {
+    // A normal catalog refresh cannot authorize a checkpoint restart.
+    const quote = this.marjuQuote;
+    if (quote && quote.checkSeq === checkSeq) {
+      this.marjuQuote = null;
+      if (quote.offer !== this.checkpointOffer || this.run || this.serverTask) return;
+      const entry = entries.find(item => item.id === quote.offer.id && item.native);
+      try {
+        if (!entry || performance.now() >= quote.until) throw new Error("当前报价不可用，请重新点「继续」");
+        this.resumeError = "";
+        this.startNative(entry);
+      } catch (error) {
+        this.resumeError = error.message;
+      }
+      this.render();
+      return;
+    }
     if (checkSeq && this.checkingTarget?.checkSeq !== checkSeq) return;
     // An offer can disappear after buying, moving or changing inventory.
     // Keep a way back, never infer payment or arm the station on refresh.
@@ -2156,7 +2173,6 @@ export class FieldAssist {
     }
     if (!entries.some(row => row.id === this.sotReturnID && row.native && !referenceOnly(row))) this.sotReturnID = null;
     this.catalog = entries;
-    this.preMarjuCatalog = null;
     this.sixthRescue = handoffs.find(h => h.group === "sixth-rescue");
     if (this.firstPart && !entries.some((entry) => entry.id === this.firstPart)) this.setFirstPart("");
     if (this.catalogID === undefined && entries.length) {
@@ -2477,12 +2493,7 @@ export class FieldAssist {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
       this.checkpointOffer = message;
-      // Login clears the old payment approval. Wait for a new catalog
-      // before asking about a compulsory fare or an optional return ticket.
-      if (!message.route && marjuCheckpoint(message.id)) {
-        this.preMarjuCatalog = this.catalog;
-        this.host.requestCatalog?.();
-      }
+      this.marjuQuote = null;
       this.render();
       return;
     }
@@ -2514,9 +2525,17 @@ export class FieldAssist {
   resumeCheckpoint(now) {
     const offer = this.checkpointOffer;
     if (!offer || this.run || this.serverTask) return null;
-    if (!offer.route && (offer.id === "quest:yam-trip" || marjuCheckpoint(offer.id))) {
+    if (!offer.route && marjuCheckpoint(offer.id)) {
+      const checkSeq = ++this.preparationSeq;
+      this.marjuQuote = { offer, checkSeq, until: performance.now() + 8000 };
+      this.resumeError = "正在核对票款，未收到报价可重新点「继续」";
+      this.render();
+      this.host.requestCatalog(checkSeq);
+      return null;
+    }
+    if (!offer.route && offer.id === "quest:yam-trip") {
       const entry = this.catalog?.find(item => item.id === offer.id);
-      if (!entry || (marjuCheckpoint(offer.id) && this.catalog === this.preMarjuCatalog)) {
+      if (!entry) {
         this.host.requestCatalog?.();
         throw new Error("正在读取当前票款，请稍后再点「继续」");
       }
@@ -2554,6 +2573,7 @@ export class FieldAssist {
   discardCheckpoint() {
     if (!this.checkpointOffer) return;
     this.checkpointOffer = null;
+    this.marjuQuote = null;
     this.host.controlTask({ action: "discard_checkpoint" });
     this.render();
   }
