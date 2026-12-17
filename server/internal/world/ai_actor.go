@@ -913,6 +913,10 @@ func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 		return
 	}
 	if actor.aiActor.resident != nil {
+		if note, ok := travelGuide(text); ok {
+			w.sysMsg(player, actor.name+"告诉你："+note.Text, color)
+			return
+		}
 		answer := petRebirthAnswer(text)
 		if answer == "" && prior.actor == actor && w.now().Before(prior.until) && implicitMarefiaQuestion(text) {
 			answer = marefiaBox + marefiaRepeat

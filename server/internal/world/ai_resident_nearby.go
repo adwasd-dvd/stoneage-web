@@ -34,7 +34,8 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	orderInquiry := text == "约见" || text == "查询委托" || text == "取消委托" || text == "交货" || text == "领取委托"
 	heroQuestion := heroGuideQuestion(text)
 	petAnswer := petRebirthAnswer(text)
-	question := heroQuestion || petAnswer != "" || text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
+	travel, travelQuestion := travelGuide(text)
+	question := travelQuestion || heroQuestion || petAnswer != "" || text == "有活干吗" || orderInquiry || strings.ContainsAny(text, "？?") || strings.Contains(text, "求组") ||
 		strings.Contains(text, "一起练级") || strings.Contains(text, "组队") || strings.Contains(text, "交换名片") ||
 		strings.Contains(text, "帮我") || strings.Contains(text, "石币") || strings.Contains(text, "给你的钱") ||
 		strings.HasSuffix(text, "吗") || strings.HasSuffix(text, "么")
@@ -82,6 +83,10 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 	*conversation = nearbyResidentConversation{actor: reply, until: now.Add(90 * time.Second), question: text, request: request, quoteGold: quoteGold}
 	player.nextResidentReply = now.Add(3 * time.Second)
 	r.nextPublicReply = now.Add(12 * time.Second)
+	if travelQuestion {
+		w.replyInNearbyConversation(player, reply, travel.Text)
+		return
+	}
 	if heroQuestion {
 		w.replyInNearbyConversation(player, reply, heroGuideBranches)
 		w.showHeroGuide(player, reply, colorWhite, text)

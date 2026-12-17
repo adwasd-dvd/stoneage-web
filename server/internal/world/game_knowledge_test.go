@@ -4,8 +4,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/proto"
 )
 
 func TestGameTravelReferences(t *testing.T) {
@@ -73,4 +75,51 @@ func TestGameTravelPlayerGap(t *testing.T) {
 			t.Error("player", gaps[0].remedy)
 		}
 	})
+}
+
+func TestGameTravelChat(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "guidechat", 1000, 47, 82)
+	cl := &fakeClient{}
+	id := int(c.ID)
+	w.Enter(c, cl)
+	var actor *entity
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		player := w.players[id]
+		actor = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], player.floor, player.x, player.y)
+	})
+	if actor == nil {
+		t.Fatal("resident")
+	}
+	for _, q := range []string{"渔村羽毛在哪买", "渔村羽毛多少钱？", "#13062"} {
+		w.Do(func() {
+			w.players[id].nextResidentReply = time.Time{}
+			w.players[id].residentConversation = nearbyResidentConversation{}
+			actor.aiActor.resident.nextPublicReply = time.Time{}
+		})
+		cl.take()
+		w.Chat(id, "near", q, 0, 3)
+		count := 0
+		for _, ev := range cl.take() {
+			if m, ok := ev.(*proto.ChatMsg); ok && m.FromID == actor.id && m.Channel == "near" && strings.Contains(m.Text, "#13062") && strings.Contains(m.Text, "参考单价 2000") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("near %q got %d guide replies", q, count)
+		}
+	}
+	w.Do(func() { w.aiActorTell(w.players[id], actor, "霍特尔羽毛多少钱？", colorWhite) })
+	for _, ev := range cl.take() {
+		if m, ok := ev.(*proto.ChatMsg); ok && strings.Contains(m.Text, "#13072") && strings.Contains(m.Text, "参考单价 2000") {
+			return
+		}
+	}
+	t.Fatal("missing private guide")
 }
