@@ -1126,6 +1126,11 @@ def bbs_view(post, now):
     # A misfiled anonymous guide must never expose names or count as training.
     if post.get("experience") is not None:
         raise ValueError("experience payload on unrelated board")
+    training, event = post.get("training"), post.get("event")
+    # Supply requests must never fall through to training or stall rendering.
+    if isinstance(event, dict) and event.get("kind") == "supplies":
+        if post.get("board") != "help" or training is not None or not isinstance(event.get("floorName", ""), str):
+            raise ValueError("malformed supply request")
     adopted = bbs_int(post.get("adopted"))
     counts = {key: bbs_int(post.get(field)) for key, field in
               (("good", "succeeded"), ("poor", "poor"), ("fail", "failed"))}
@@ -1147,7 +1152,6 @@ def bbs_view(post, now):
             "points": bbs_int(post.get("points")) if post.get("scored") is True else 0, "score": score,
             "adoptions": [bbs_adoption(row) for row in sorted(rows, key=lambda row: bbs_int(row.get("at")),
                                                               reverse=True)[:5]]}
-    training, event = post.get("training"), post.get("event")
     if isinstance(training, dict):
         view.update(bbs_training_post(post, training, now))
     elif isinstance(event, dict):
