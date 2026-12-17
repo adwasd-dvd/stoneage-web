@@ -88,6 +88,10 @@ func TestSealGuide(t *testing.T) {
 		verify(30619, "", "armour")
 		e.setEventNow(72)
 		verify(30619, "", "later")
+		verify(30691, "", "feather")
+		verify(30620, "", "gate")
+		verify(30621, sealEntrance, "route")
+		verify(40, "", "pool")
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
