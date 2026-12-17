@@ -379,13 +379,13 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		if mmSlot < 0 {
 			t.Fatal("lost Katan cap", tc)
 		}
-		if !fixed && !tc.visitor && !tc.loss {
-			practiceAfterKatan(t, after, landed, mmSlot)
+		if !fixed && !tc.loss {
+			practiceAfterKatan(t, after, landed, mmSlot, tc.visitor)
 		}
 	}
 }
 
-func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) {
+func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, walk bool) {
 	t.Helper()
 	p := landed.aiActor
 	if _, err := after.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
@@ -400,8 +400,15 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) 
 	after.rnd = rand.New(rand.NewPCG(2113, 1))
 	now := after.now()
 	after.now = func() time.Time { return now }
-	// Stage the return to Samugir and recovery, retain the actual Katan save.
-	after.placeOnFloor(landed, 1000, 56, 109, 0)
+	// Supply a feather or the walking accessory, never the landing.
+	itemID := 13061
+	if walk {
+		itemID = 18546
+	}
+	ticket := after.addItem(landed.inv, after.newItem(after.game.Items[itemID]))
+	if ticket < 0 {
+		t.Fatal("no room for return item")
+	}
 	after.healPets(landed)
 	landed.char.HP = after.stats(landed).MaxHP
 	m := landed.pets.Pets[mmSlot]
@@ -409,8 +416,13 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) 
 		t.Fatal("missing spirit")
 	}
 	fights := 0
+	returned, walking := false, false
+	guardFights := 0
 	for i := 0; i < 40000; i++ {
 		if landed.fight != nil {
+			if npc := landed.fight.room.npc; npc != nil && isKatanBridgeGuard(npc) {
+				guardFights++
+			}
 			if after.petAt(landed, landed.pets.Battle) == m && m.Level >= 16 && p.resident.intent.Goal == "pet" {
 				fights++
 			}
@@ -426,11 +438,24 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) 
 		now = now.Add(time.Second)
 		after.tickPlayerAssistTasks()
 		after.stepAIActors(now, true, false, false)
+		if run := p.resident.script; run != nil && run.entryID == katanSamugirWalk && run.travelQuest == katanPracticeTrip {
+			walking = true
+		}
+		if !returned && (!walking || p.resident.script == nil) && landed.floor != 1400 && !(walking && landed.floor == 100) {
+			if landed.floor != 1000 || walking != walk || m.Level != 15 || m.LimitLevel != 20 || !after.hasItem(landed, 19624) || (!walk && (landed.x != 92 || landed.y != 99 || landed.inv[ticket] != nil)) {
+				t.Fatal("bad return", walk, i, landed.floor, landed.x, landed.y, p.goal, p.resident.intent.Goal, walking, guardFights)
+			}
+			if walk && (p.resident.lastScript != katanSamugirWalk || !after.hasItem(landed, 18546)) {
+				t.Fatal("walk did not finish", p.resident.lastScript)
+			}
+			returned = true
+			t.Log("returned", walk, i, p.goal, guardFights)
+		}
 		if m.Level == 20 && landed.pets.Battle == 2 && landed.fight == nil {
 			break
 		}
 	}
-	if fights == 0 || m.Level != 20 || m.LimitLevel != 20 || landed.pets.Battle != 2 || after.residentMarefiaTrainee(landed, m) {
+	if !returned || walk && guardFights != 1 || fights == 0 || m.Level != 20 || m.LimitLevel != 20 || landed.pets.Battle != 2 || after.residentMarefiaTrainee(landed, m) {
 		t.Fatal("20 training", fights, m.Level, m.HP, landed.floor, landed.x, landed.y, p.goal, landed.pets.Battle, after.residentPetPracticeOffer(landed))
 	}
 	if plan := after.residentMarefiaPlan(landed); !strings.Contains(plan, "1200") || !strings.Contains(plan, "25") {
@@ -451,6 +476,12 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int) 
 	back := reload.placeAIActor(pr, pr.char.Floor, pr.char.X, pr.char.Y)
 	if q := back.pets.Pets[mmSlot]; q == nil || q.TempNo != transPetRebel || q.Owner != back.char.ID || q.Level != 20 || q.LimitLevel != 20 || back.pets.Battle != 2 || !reload.hasItem(back, 19624) {
 		t.Fatal("lost 20 training")
+	}
+	if walk {
+		if !reload.hasItem(back, 18546) {
+			t.Fatal("lost walking accessory")
+		}
+		return
 	}
 	if _, err := reload.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
@@ -525,6 +556,9 @@ func testFirstPractice(t *testing.T, walk bool) {
 		e.pets.Pets[2], e.pets.Battle = pet, 2
 		w.publishPets(e)
 		w.placeOnFloor(e, 100, 118, 663, 0)
+		if walk && w.addItem(e.inv, w.newItem(g.Items[13061])) < 0 {
+			t.Error("no room before training")
+		}
 		if !w.hasItem(e, 19624) || e.pets.Pets[0].Level != 1 {
 			t.Error("claim")
 		}
@@ -710,6 +744,8 @@ func testFirstPractice(t *testing.T, walk bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	slot := -1
+	var ticketGuard string
 	w.Enter(saved, cl)
 	w.Do(func() {
 		e := w.players[id]
@@ -717,13 +753,50 @@ func testFirstPractice(t *testing.T, walk bool) {
 		if e.floor != 1400 || m == nil || m.TempNo != transPetRebel || m.Level != 15 || m.LimitLevel != 20 || m.Owner != c.ID || !w.hasItem(e, 19624) || e.pets.Battle != 2 {
 			t.Error("lost Katan cap")
 		}
+		if k := w.sceneryKnowledge(e, mmKatanFromCamp); k == nil || k.Phase != "raised" || !strings.Contains(k.Next, "13061") {
+			t.Error("return advice", k)
+			return
+		}
+		e.party = &party{slots: [partyMax]*entity{e}}
+		if k := w.sceneryKnowledge(e, mmKatanFromCamp); k == nil || !strings.Contains(k.Next, "组队时不能") {
+			t.Error("party advice", k)
+		}
+		e.party = nil
+		slot = residentFreightFeatherItemSlot(e, 13061)
+		if slot < 0 {
+			t.Error("missing return ticket")
+			return
+		}
+		ticketGuard = e.inv[slot].dropGuard()
+	})
+	if t.Failed() {
+		return
+	}
+	w.CheckedItemUse(id, slot, 0, ticketGuard)
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 1000 || e.x != 92 || e.y != 99 || e.inv[slot] != nil || !w.hasItem(e, 19624) {
+			t.Error("player return", e.floor, e.x, e.y)
+			return
+		}
 		for range 13 {
 			w.addItem(e.inv, w.newItem(g.Items[1506]))
 		}
-		w.Rules.EncounterRate = 1
+		w.Rules.EncounterRate = 0
 		w.healPets(e)
 		e.char.HP = w.stats(e).MaxHP
-		w.placeOnFloor(e, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0)
+		for _, goal := range append([]aiWaypoint{samugirCircuit.leaveVillage[0]}, residentPetSamugirTrail[1:]...) {
+			path := w.searchAIResidentPath(e, e.x, e.y, goal, 130)
+			for _, dir := range path {
+				e.stepTokens = StepBurst
+				w.movePlayer(e, e.x, e.y, dir)
+			}
+			if goal.exitFloor != 0 && e.floor != goal.exitFloor || goal.exitFloor == 0 && !goal.reached(e.x, e.y) {
+				t.Error("player trail", e.floor, e.x, e.y, goal)
+				return
+			}
+		}
+		w.Rules.EncounterRate = 1
 	})
 	if t.Failed() {
 		return

@@ -1354,6 +1354,9 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 		}
 	case "pet":
 		if bid.trainee != nil {
+			if e.floor == 1400 {
+				return bid.Script == "" && w.flyToPractice(e, bid)
+			}
 			return bid.Script == "" && w.stepResidentPetPracticeFor(e, bid.trainee)
 		}
 		if bid.Script == residentFusionScript.ID {

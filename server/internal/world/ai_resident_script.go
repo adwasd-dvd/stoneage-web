@@ -871,6 +871,11 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 }
 
 func (w *World) resumeTravelObjective(e *entity, objective string, flight bool) {
+	if objective == katanPracticeTrip {
+		r := e.aiActor.resident
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+		return
+	}
 	for _, plan := range residentActivities {
 		if plan.ID != objective {
 			continue

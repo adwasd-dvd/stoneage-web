@@ -56,6 +56,11 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 		return 0, "", ""
 	}
 	best, reason, objective := 0.0, "", ""
+	if p.ID == katanSamugirWalk && after.floor == 1000 {
+		if m, ticket := w.katanPracticeReturn(e); m != nil && ticket < 0 && w.sotBridgeCanPass(e) && w.residentSeaPetRouteReady(e, e.pets.Battle) {
+			best, reason, objective = 6-.45-float64(len(p.Code))/500, "步行过愿藏桥回萨村，"+marefiaPracticeGoal(m), katanPracticeTrip
+		}
+	}
 	for _, plan := range residentActivities {
 		if (p.ID == officeWalkID && plan.ID != "lumberjack-office") ||
 			(isDreamGuide(p.ID) && !strings.HasPrefix(plan.ID, "dream-deliver-")) {
