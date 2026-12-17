@@ -108,7 +108,7 @@ func (w *World) wellCraftRoutesReady() bool {
 		return false
 	}
 	expected := w.withWellRoute([]*activities.Script{w.aiActors.scripts[wellEntrance], w.aiActors.scripts[wellInside]})
-	return len(expected) == 4 && experienceSourceVersion(out.program) == experienceSourceVersion(expected[2])
+	return len(expected) == 3 && experienceSourceVersion(out.program) == experienceSourceVersion(expected[2])
 }
 
 func (w *World) wellCraftChoice(e *entity) (scriptCraftPreparation, bool) {
@@ -216,4 +216,26 @@ func (w *World) finishWellCraft(e *entity) bool {
 	}
 	w.saveAIActor(e)
 	return true
+}
+
+// Re-plan only the free public exit. The expired cursor cannot authorize
+// a purchase, a processing attempt or any other NPC action.
+func (w *World) restartWellExit(e *entity) bool {
+	if e.floor != 10408 || !w.residentSupplyWalkReady(e) || !w.wellReturnReady() {
+		return false
+	}
+	d := w.importedAssistRoutes[wellReturnID]
+	for i, step := range d.script.Steps {
+		if step.Action != activities.RouteWarp || step.Floor != 10408 || step.To != 1400 || step.At != (activities.Point{42, 40}) {
+			continue
+		}
+		goal := nativeRouteWaypoint(step)
+		if len(w.searchAIResidentPath(e, e.x, e.y, goal, 96)) == 0 || !w.startResidentSharedAssist(e, wellReturnID, d.program.Title) {
+			return false
+		}
+		e.assistTask.training.step = i
+		e.aiActor.resident.sharedAssist.wellCraft = true
+		return true
+	}
+	return false
 }

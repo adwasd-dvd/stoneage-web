@@ -1,8 +1,10 @@
 package world
 
 import (
+	"bytes"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -92,7 +94,7 @@ func TestWellAxeTrip(t *testing.T) {
 // Interrupt before the free gate, in the cave, during shop handoff and
 // immediately after payment. Each new world uses only the flushed save.
 func TestWellAxeReload(t *testing.T) {
-	for _, mode := range []string{"normal", "outboundChanged", "expired", "lostMaterial"} {
+	for _, mode := range []string{"normal", "outboundChanged", "expired", "midExit", "rerank", "lostMaterial"} {
 		t.Run(mode, func(t *testing.T) { checkWellAxeReload(t, mode) })
 	}
 }
@@ -110,7 +112,29 @@ func checkWellAxeReload(t *testing.T, mode string) {
 		for range 2 {
 			w.addItem(e.inv, w.newItem(g.Items[1235]))
 		}
-		w.stepAIResident(e)
+		if mode == "rerank" {
+			w.placeOnFloor(e, 1400, 79, 73, 0)
+			now := w.now()
+			w.now = func() time.Time { return now }
+			w.chooseResidentIntent(e)
+			if e.aiActor.resident.intent.AfterCraft != "train" {
+				t.Error("no prior training")
+				return
+			}
+			now = now.Add(31 * time.Second)
+			w.chooseResidentIntent(e)
+			if e.aiActor.resident.intent.AfterCraft != "train" {
+				t.Error("lost prior training")
+				return
+			}
+			for i := 0; i < 100 && e.assistTask == nil; i++ {
+				now = now.Add(1600 * time.Millisecond)
+				e.stepTokens = 2
+				w.stepAIResident(e)
+			}
+		} else {
+			w.stepAIResident(e)
+		}
 		if e.assistTask == nil || e.assistTask.start.ID != wellRouteID {
 			t.Error("departure")
 			return
@@ -131,6 +155,16 @@ func checkWellAxeReload(t *testing.T, mode string) {
 		n.aiActors.workLedger = residentLedgerOn
 		p := n.aiActors.profiles[aiCompanionProfiles]
 		e := n.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+		if mode == "outboundChanged" && stage == "home" {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path = filepath.Join(t.TempDir(), "changed.json")
+			if err := os.WriteFile(path, bytes.ReplaceAll(raw, []byte(wellEntrance), []byte("s2-ffffffffffff")), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if _, err := n.LoadAIResidentScripts(path); err != nil {
 			t.Fatal(err)
 		}
@@ -141,8 +175,13 @@ func checkWellAxeReload(t *testing.T, mode string) {
 		if stage == "home" {
 			switch mode {
 			case "outboundChanged":
-				delete(n.aiActors.scripts, wellEntrance)
-			case "expired":
+				if n.aiActors.scripts[wellRouteID] != nil || n.aiActors.scripts[wellReturnID] == nil {
+					t.Fatal("independent return")
+				}
+			case "expired", "midExit":
+				if mode == "midExit" && e.y < 35 {
+					t.Fatal("not midway")
+				}
 				r.scriptCheckpoint.SavedAt = now.Add(-3 * time.Hour)
 			case "lostMaterial":
 				for i, it := range e.inv {
@@ -154,7 +193,7 @@ func checkWellAxeReload(t *testing.T, mode string) {
 		}
 		if stage == "saved" {
 			attempts := 1
-			if mode == "expired" || mode == "lostMaterial" {
+			if mode == "expired" || mode == "midExit" || mode == "lostMaterial" {
 				attempts = 0
 				if !n.hasItem(e, 11950) {
 					t.Fatal("lost herb")
@@ -170,7 +209,7 @@ func checkWellAxeReload(t *testing.T, mode string) {
 		}
 		cp := r.scriptCheckpoint
 		n.stepAIResident(e)
-		if r.sharedAssist == nil || !r.sharedAssist.wellCraft || e.assistTask == nil || e.assistTask.resumed != cp && !(stage == "home" && mode == "expired") {
+		if r.sharedAssist == nil || !r.sharedAssist.wellCraft || e.assistTask == nil || e.assistTask.resumed != cp && !(stage == "home" && (mode == "expired" || mode == "midExit")) {
 			t.Fatal(stage, "resume", cp, e.floor, e.x, e.y, e.char.Gold, r.intent.Goal, n.aiActors.scriptResume)
 		}
 		reached := false
@@ -189,7 +228,7 @@ func checkWellAxeReload(t *testing.T, mode string) {
 			if r.workLedger == nil || r.workLedger.current.Key != "" || now.Before(r.nextScriptTrial) {
 				t.Fatal("procurement replaced resident work", stage, r.nextScriptTrial)
 			}
-			if stage == "paid" && r.sharedAssist != nil && r.sharedAssist.id == wellReturnID || stage == "home" && r.sharedAssist == nil && e.floor == 1400 {
+			if stage == "paid" && r.sharedAssist != nil && r.sharedAssist.id == wellReturnID && (mode != "midExit" || e.y >= 35) || stage == "home" && r.sharedAssist == nil && e.floor == 1400 {
 				reached = true
 				break
 			}

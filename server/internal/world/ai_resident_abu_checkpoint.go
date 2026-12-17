@@ -103,16 +103,12 @@ func (w *World) resumeResidentSupplyWalk(e *entity, cp *scriptCheckpoint) bool {
 		}
 		w.aiActors.scriptResume.Dropped++
 		w.recordAIProfile(e.aiActor, "断点失效", label+" · "+why)
-		// An invalid order can never buy or craft. At the verified counter
+		// An invalid order can never buy or craft. On the merchant floor
 		// an idle resident can still choose the reviewed free exit afresh.
 		if well && w.wellCraftSelected(e) {
 			r.intent.Until, r.nextIntent = w.now(), w.now()
 		}
-		if well && w.wellReturnReady() && w.residentSupplyWalkReady(e) && w.leaveWellCounter(e) {
-			r.sharedAssist.wellCraft = true
-			return true
-		}
-		return false
+		return well && w.restartWellExit(e)
 	}
 	auto := cp.WalkPurpose == abuSupplyWalk
 	valid := abuVisitWalk(cp.Program) && (auto || cp.WalkPurpose == abuGuideWalk)

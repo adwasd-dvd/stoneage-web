@@ -51,8 +51,7 @@ func (w *World) withWellRoute(programs []*activities.Script) []*activities.Scrip
 	if err != nil || route.Destination.Floor != 10408 || route.Destination.At != p.Contract.Produces.At.Anchor || route.Destination.Encounter != 0 {
 		return programs
 	}
-	programs = append(programs, p)
-	return w.appendWellReturn(programs)
+	return append(programs, p)
 }
 
 func (w *World) appendWellReturn(programs []*activities.Script) []*activities.Script {

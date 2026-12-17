@@ -92,8 +92,15 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 		duration = 30 * time.Second
 	}
 	after := ""
-	if goal == "craft" && ranking != nil && (r.intent.Goal == "train" || r.intent.Goal == "explore") && residentSelectedBid(residentIntent{Goal: goal, Ranking: ranking}).Recipe == wellAxe {
-		after = r.intent.Goal
+	if goal == "craft" && ranking != nil && residentSelectedBid(residentIntent{Goal: goal, Ranking: ranking}).Recipe == wellAxe {
+		switch r.intent.Goal {
+		case "train", "explore":
+			after = r.intent.Goal
+		case "craft":
+			if residentSelectedBid(r.intent).Recipe == wellAxe {
+				after = r.intent.AfterCraft
+			}
+		}
 	}
 	r.intent = residentIntent{AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
 	if changed {

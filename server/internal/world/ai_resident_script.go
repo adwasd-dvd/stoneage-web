@@ -220,7 +220,8 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
-	programs = w.withWellRoute(programs)
+	// The public way out remains valid when a source walk is missing.
+	programs = w.appendWellReturn(w.withWellRoute(programs))
 	programs = w.withAbuVisits(programs)
 	programs = w.withAirlineFish(programs)
 	programs = w.withDragonCaveWalks(programs)
