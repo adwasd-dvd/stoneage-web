@@ -189,6 +189,15 @@ func checkPassingPlanner(t *testing.T, withdraw bool) {
 			t.Errorf("sale freed %d slots, expected %d, route starts=%d", w.freeBagSlots(e), slots, stats.TrainingRouteStarts)
 			return
 		}
+		// As in TestResidentLedgerTrainingSale, isolate route selection at
+		// the village exit. This fixture does not test walking from the shop.
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		exit := w.residentDecisionProbe(e)
+		if exit.floor != fishingOutskirts {
+			t.Error("missing village exit")
+			return
+		}
+		w.placeOnFloor(e, exit.floor, exit.x, exit.y, 0)
 		w.travelAIResident(e)
 		if r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
 			t.Errorf("expected route %s, active %s, starts=%d", routeID, r.nativeRouteID, stats.TrainingRouteStarts)
