@@ -1450,6 +1450,9 @@ func (w *World) tell(e *entity, rest string, color int) {
 			break
 		}
 	}
+	if e.petGuideTell.actor != to {
+		e.petGuideTell = petGuideThread{}
+	}
 	switch {
 	case to == nil:
 		w.sysMsg(e, fmt.Sprintf("找不到叫 %s 的人。", name), colorYellow)

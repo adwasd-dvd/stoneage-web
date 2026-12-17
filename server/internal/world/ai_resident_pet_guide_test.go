@@ -177,6 +177,11 @@ func TestResidentPetGuide(t *testing.T) {
 			t.Error("character question retained pet topic")
 		}
 
+		w.aiActorTell(player, resident, "宠物转生怎么做？", colorWhite)
+		w.tell(player, w.players[int(other.ID)].name+" 你好", colorWhite)
+		if player.petGuideTell.actor != nil {
+			t.Error("private conversation changed recipient")
+		}
 		conv := &player.residentConversation
 		if !marefiaTopic(conv.reply) {
 			t.Error("missing nearby context")
@@ -260,7 +265,7 @@ func TestResidentGuideMarefiaNameLookup(t *testing.T) {
 }
 
 func TestMarefiaFollowupSubject(t *testing.T) {
-	for _, q := range []string{"那我记得某种情况下，还可以在不完成任务的情况下重复获取？", "还能再领吗？", "再拿一只呢"} {
+	for _, q := range []string{"那我记得某种情况下，还可以在不完成任务的情况下重复获取？", "还能再领吗？", "再拿一只呢", "还能再领吗？！", "还能再领吗?!", "再拿一只！"} {
 		if !implicitMarefiaQuestion(q) {
 			t.Error(q)
 		}
