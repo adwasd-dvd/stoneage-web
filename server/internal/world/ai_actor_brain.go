@@ -70,6 +70,7 @@ type AIActorBrain struct {
 	stallReviews              map[residentStallKey]time.Time
 	guide                     []residentGuideExcerpt
 	travelGuideIndex          travelGuideIndex
+	marefiaGuide              []MarefiaFact
 }
 
 // NewActorBrain shares the configured model while giving background planning a

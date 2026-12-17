@@ -290,3 +290,30 @@ func TestGuideMarefia(t *testing.T) {
 		t.Fatal(out.String())
 	}
 }
+
+func TestMarefiaAnswer(t *testing.T) {
+	root := t.TempDir()
+	env := func(k string) string {
+		if k == "STONEAGE_GUIDE_DATA" {
+			return root
+		}
+		return ""
+	}
+	args := []string{"--answer", "一代 MM 15级去哪看风景？"}
+	var out bytes.Buffer
+	if query(args, env, &out) == nil || out.Len() != 0 {
+		t.Fatal("missing configured data")
+	}
+	dir := filepath.Join(root, "npc", "pettalk")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"pettalk.menu": "PETTEMPNO:pet.arg,718END\n", "pet.arg": "EVENTRUN27:\nFREE:LV>0\nPET:LV=15\nFLOOR:1400\nLimitLevel:20\nTalkMsg:privateOVER\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := query(args, env, &out); err != nil || !strings.Contains(out.String(), "1400") || strings.Contains(out.String(), "private") {
+		t.Fatal(err, out.String())
+	}
+}
