@@ -109,8 +109,14 @@ func TestRanchBlueTrip(t *testing.T) {
 						}
 						probe, bag := *e, *e.inv
 						probe.inv = &bag
+						for n := w.freeBagSlots(&probe) - 1; n > 0; n-- {
+							w.addItem(probe.inv, w.newItem(w.game.Items[1206]))
+						}
+						if reason := w.ranchEntry(&probe).Reason; !strings.Contains(reason, "还差 1 格") {
+							t.Errorf("bag after flight: %s", reason)
+						}
 						bag[preferredQuestFeather(e, 13064, 13044)] = nil
-						if !strings.Contains(w.ranchEntry(&probe).Reason, "羽毛") {
+						if !strings.Contains(w.ranchEntry(&probe).Reason, "羽毛 1 根，单人或集体") {
 							t.Error("flight without ticket")
 						}
 						if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: ranchID, ConfirmTicket: true, ConfirmItems: []int{2589, map[int]int{13044: 13064, 13064: 13044}[id]}}); task != nil {
