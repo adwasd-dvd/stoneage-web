@@ -216,9 +216,26 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		fight := reloaded.fight
 		if fight == nil || fight.pet != offer || nextWorld.petAt(reloaded, fight.pet) != alternate || !fight.b.F[fight.slot+5].Alive() || r.practicePet != alternate {
 			t.Errorf("alternate slot %d did not enter practice after reload (goal=%s, encounter=%t)", offer, r.intent.Goal, fight != nil)
+			return
 		}
 		if nextWorld.petAt(reloaded, slot) != got || got.Owner != reloaded.char.ID || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID {
 			t.Errorf("lost captured pet from slot %d at alternate's encounter", slot)
+			return
+		}
+		level, exp = alternate.Level, alternate.Exp
+		for turn := 0; turn < 30 && reloaded.fight == fight; turn++ {
+			nextWorld.aiBattleCommands(reloaded)
+			nextWorld.resolveTurn(fight.room)
+		}
+		if reloaded.fight != nil || nextWorld.petAt(reloaded, offer) != alternate || alternate.Owner != reloaded.char.ID {
+			t.Errorf("alternate practice did not settle with the same pet in slot %d", offer)
+			return
+		}
+		if alternate.Level < level || alternate.Level == level && alternate.Exp <= exp {
+			t.Errorf("no alternate practice gain: level/exp %d/%d -> %d/%d", level, exp, alternate.Level, alternate.Exp)
+		}
+		if nextWorld.petAt(reloaded, slot) != got || got.Owner != reloaded.char.ID || got.TempNo != p.TempNo || got.EnemyID != p.EnemyID || got.GetLevel != p.GetLevel {
+			t.Errorf("lost capture or changed provenance in slot %d after alternate practice", slot)
 		}
 	})
 	if n := w.Panics(); n != 0 {
