@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestResidentBBSPassingEvidence(t *testing.T) {
@@ -102,14 +104,40 @@ func TestResidentBBSPassingEligibility(t *testing.T) {
 }
 
 func TestResidentBBSPassingPlanner(t *testing.T) {
+	checkPassingPlanner(t, passingScenario{withdraw: true})
+}
+
+func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
+	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true}) })
+	t.Run("window-deadline", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, deadline: true}) })
+	t.Run("autonomous", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, autonomous: true}) })
+	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, passingScenario{}) })
+}
+
+type passingScenario struct{ withdraw, limitSale, deadline, autonomous bool }
+
+func checkPassingPlanner(t *testing.T, scenario passingScenario) {
+	t.Helper()
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
 	var original *ResidentBBSPost
+	var routeID string
 	w.Do(func() {
 		w.UseAIDialogue(t.Context())
 		_, e0, _, _ := bagFullResident(t, w)
 		e = e0
+		if scenario.limitSale {
+			// Match the Giiru journey combat fixture for the bridge guard.
+			e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 72, 110, 72, 75
+			pet := w.petAt(e, e.pets.Battle)
+			pet.Str, pet.Tgh = 9000, 6500
+			e.noenemy = 1
+			// Leave only the two piles needed for the quoted route sellable.
+			for _, item := range e.inv[data.EquipSlots+2:] {
+				item.QuestReward = true
+			}
+		}
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
 		if err := w.EnableResidentBBS(); err != nil {
@@ -125,7 +153,8 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 		if q == nil {
 			return
 		}
-		route := residentNativeRouteByID(q.training.route)
+		routeID = q.training.route
+		route := residentNativeRouteByID(routeID)
 		if route == nil {
 			t.Error("missing eligible destination")
 			return
@@ -143,8 +172,13 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 	if t.Failed() {
 		return
 	}
+	var slots int
 	select {
 	case obs := <-model.input:
+		if obs.LedgerPlanFacts == nil || obs.LedgerPlanFacts.Training == nil || obs.LedgerPlanFacts.Training.Option != ledgerSellJunk {
+			t.Fatal("missing sale quote")
+		}
+		slots = obs.LedgerPlanFacts.Training.Recoverable
 		raw, _ := json.Marshal(obs.LedgerPlanFacts)
 		if !strings.Contains(string(raw), "低于一半 1 人") || strings.Contains(string(raw), "private-reader") || len(obs.Options) != 2 || obs.Options[1] != ledgerSellJunk {
 			t.Errorf("unexpected model input or options %s %v", raw, obs.Options)
@@ -154,9 +188,170 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 	}
 	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 	w.Do(func() {
-		original.CrossChecks = nil
-		if w.stepResidentLedgerPlanner(e) || w.aiActors.workLedgerStats.Model.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || e.aiActor.resident.sharedAssist != nil {
-			t.Error("old advice dispatched after evidence changed")
+		stats := &w.aiActors.workLedgerStats.Model
+		r := e.aiActor.resident
+		if scenario.withdraw {
+			original.CrossChecks = nil
+			if w.stepResidentLedgerPlanner(e) || stats.StaleAfterCallback.TrainingQuote != 1 || w.freeBagSlots(e) != 0 || r.sharedAssist != nil {
+				t.Error("old advice dispatched after evidence changed")
+			}
+			return
+		}
+		if !w.stepResidentLedgerPlanner(e) || stats.TrainingPreparations != 1 || stats.TrainingRouteStarts != 0 ||
+			r.sharedAssist == nil || slots <= 0 || w.freeBagSlots(e) != 0 {
+			t.Errorf("expected only a sale dispatch: slots=%d stats=%+v", slots, stats)
+			return
+		}
+		runResidentSupply(t, w, e)
+		if w.freeBagSlots(e) != slots || stats.TrainingRouteStarts != 0 {
+			t.Errorf("sale freed %d slots, expected %d, route starts=%d", w.freeBagSlots(e), slots, stats.TrainingRouteStarts)
+			return
+		}
+		// Follow the resident's own decisions from the counter to the exit.
+		if !residentShopInterior(e) {
+			t.Errorf("expected sale in shop, floor=%d", e.floor)
+			return
+		}
+		now := w.now()
+		w.now = func() time.Time { return now }
+		visitedVillage, exited := false, false
+		for range 300 {
+			now = now.Add(time.Second)
+			if now.Before(e.aiActor.nextStep) {
+				continue
+			}
+			w.stepAIResident(e)
+			visitedVillage = visitedVillage || e.floor == fishingVillage
+			exited = exited || visitedVillage && e.floor == fishingOutskirts
+			if stats.TrainingRouteStarts != 0 || r.nativeRouteID != "" {
+				break
+			}
+		}
+		if !exited {
+			t.Errorf("no village exit: floor=%d goal=%s", e.floor, e.aiActor.goal)
+		}
+		free := w.freeBagSlots(e)
+		t.Logf("sale=%d free at start=%d quote=%s active=%s starts=%d", slots, free, routeID, r.nativeRouteID, stats.TrainingRouteStarts)
+		if scenario.limitSale {
+			if free != slots || r.nativeRouteID != routeID || stats.TrainingRouteStarts != 1 {
+				t.Error("expected the quoted route to start once")
+				return
+			}
+			dest := residentNativeRouteByID(routeID).Destination
+			trial := &r.training
+			for range 1800 {
+				now = now.Add(2 * time.Second)
+				if e.fight != nil {
+					w.aiBattleCommands(e)
+					w.tryResolve(e.fight.room)
+					continue
+				}
+				if now.Before(e.aiActor.nextStep) {
+					continue
+				}
+				w.stepAIResident(e)
+				if !trial.start.IsZero() && trial.assigned && trial.area == dest.Encounter && trial.floor == dest.Floor {
+					break
+				}
+			}
+			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+			if e.floor != dest.Floor || area == nil || area.Index != dest.Encounter || trial.start.IsZero() ||
+				!trial.assigned || trial.area != dest.Encounter || trial.floor != dest.Floor || stats.TrainingRouteStarts != 1 {
+				t.Errorf("no quoted training window: floor=%d pos=%d,%d route=%s step=%d goal=%s trial=%d/%d starts=%d",
+					e.floor, e.x, e.y, r.nativeRouteID, r.nativeRouteStep, e.aiActor.goal, trial.floor, trial.area, stats.TrainingRouteStarts)
+				return
+			}
+			// Restore wild encounters only after the journey, as in testResidentGiiruJourney.
+			if w.aiActors.spotDiag[spotMeasured] != 0 || trial.known[dest.Encounter].Spot != nil || trial.spotXP != 0 || e.fight != nil {
+				t.Error("expected arrival before the first training battle")
+				return
+			}
+			start := trial.start
+			e.noenemy = 0
+			for range 170 {
+				now = now.Add(time.Second)
+				if e.fight != nil {
+					w.aiBattleCommands(e)
+					w.tryResolve(e.fight.room)
+					if e.fight == nil {
+						break
+					}
+				} else if !now.Before(e.aiActor.nextStep) {
+					w.stepAIResident(e)
+				}
+			}
+			xp := trial.spotXP
+			if trial.start != start || trial.area != dest.Encounter || trial.floor != dest.Floor ||
+				e.fight != nil || xp <= 0 || trial.outcome.Wins != 1 {
+				t.Errorf("expected first training win in the original window: xp=%d wins=%d goal=%s", xp, trial.outcome.Wins, e.aiActor.goal)
+				return
+			}
+			if scenario.autonomous {
+				checkPassingClinicReturn(t, w, e, original, routeID, &now)
+				return
+			}
+			if scenario.deadline {
+				// Hold the training goal after the first win. A free choice can
+				// switch to exploration and pause the window before it expires.
+				diag := w.aiActors.spotDiag
+				ends := diag["settle:window_end"]
+				base := trial.forumYield.base()
+				battles := trial.outcome.Wins + trial.outcome.Escapes
+				deadline := start.Add(residentTrainingWindow)
+				now = deadline.Add(-time.Second)
+				w.residentTrainingGoal(e, trial.anchor)
+				if trial.start != start || diag[spotMeasured] != 0 || diag["settle:window_end"] != ends || original.Adopted != 0 {
+					t.Error("training window settled before its deadline")
+					return
+				}
+				now = deadline
+				w.residentTrainingGoal(e, trial.anchor)
+				sample := trial.known[dest.Encounter]
+				minutes := now.Sub(start).Minutes()
+				if diag["settle:window_end"] != ends+1 ||
+					diag[spotMeasured] != 1 || stats.TrainingRouteStarts != 1 || sample.Floor != dest.Floor ||
+					sample.Spot == nil || sample.Minutes != minutes || sample.Spot.XPPerMinute != float64(xp)/minutes {
+					t.Errorf("expected one complete quoted window: minutes=%v xp=%d starts=%d diag=%v", minutes, xp, stats.TrainingRouteStarts, diag)
+					return
+				}
+				key := residentBBSSpotKey{floor: dest.Floor, area: dest.Encounter, party: sample.Spot.PartySize, band: sample.Level / residentBBSLevelBand}
+				tally := r.bbsTallies[key]
+				if tally == nil || tally.first != start || tally.windows != 1 || tally.fieldRuns != 0 ||
+					tally.minutes != minutes || tally.battles != battles || battles < 1 || tally.xp != float64(xp) ||
+					base <= 0 || tally.baseXP != base || len(bbsTrainingPosts(w)) != 1 || w.residentBBSPost(original.ID) != original ||
+					len(original.CrossChecks) != 1 || original.CrossChecks["private-reader"] != "lower" {
+					t.Errorf("expected a single unpublished window: battles=%d xp=%d base=%v tally=%+v diag=%v", battles, xp, base, tally, diag)
+					return
+				}
+				// One window can settle the route reader's adoption even though
+				// the resident lacks enough evidence to publish a new post.
+				if original.Adopted != 1 || original.Succeeded != 1 || len(original.Adoptions) != 1 ||
+					original.Readers[e.aiActor.key] != ResidentBBSResultGood {
+					t.Errorf("expected one successful adoption: adopted=%d good=%d records=%d", original.Adopted, original.Succeeded, len(original.Adoptions))
+					return
+				}
+				a := original.Adoptions[0]
+				if a.Reader != e.aiActor.key || a.Minutes != minutes || a.Battles != battles ||
+					a.BaseXPPerMinute != roundTenth(base/minutes) || a.XPPerMinute != roundTenth(float64(xp)/minutes) {
+					t.Error("adoption does not match the quoted training window")
+					return
+				}
+				t.Logf("floor=%d area=%d minutes=%v battles=%d xp=%d base=%v windows=%d", dest.Floor, dest.Encounter, minutes, battles, xp, base, tally.windows)
+				return
+			}
+			// Settle the partial window at a controlled pause after at least one minute.
+			if now.Sub(start) < time.Minute {
+				now = start.Add(time.Minute)
+			}
+			w.pauseResidentTraining(e)
+			sample := trial.known[dest.Encounter]
+			t.Logf("floor=%d area=%d xp=%d minutes=%v measured=%d", sample.Floor, dest.Encounter, xp, sample.Minutes, w.aiActors.spotDiag[spotMeasured])
+			if sample.Floor != dest.Floor || sample.Spot == nil || sample.Spot.XPPerMinute != float64(xp)/now.Sub(start).Minutes() ||
+				w.aiActors.spotDiag[spotMeasured] != 1 || stats.TrainingRouteStarts != 1 {
+				t.Errorf("expected one measured window at the quoted destination: sample=%+v diag=%v", sample, w.aiActors.spotDiag)
+			}
+		} else if free <= slots || r.nativeRouteID == "" || r.nativeRouteID == routeID || stats.TrainingRouteStarts != 0 {
+			t.Error("expected additional sales and a different route without credit for the quote")
 		}
 	})
 }
@@ -218,4 +413,227 @@ func TestResidentBBSPassingMidBattleSpeed(t *testing.T) {
 			t.Error("grace period crossed")
 		}
 	})
+}
+
+// Follow real resident steps after the first win. The clinic trip is expected,
+// but the observation horizon is not a deadline for resuming training.
+func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *ResidentBBSPost, routeID string, now *time.Time) {
+	t.Helper()
+	r := e.aiActor.resident
+	trial := &r.training
+	start, floor, area := trial.start, trial.floor, trial.area
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil || !w.residentNeedsTrainingPetClinic(e) {
+		t.Error("expected the post-battle pet to trigger a clinic return")
+		return
+	}
+	t.Logf("post-battle pet HP=%d/%d", pet.HP, w.petMaxHP(pet))
+	var paused, clinic, healed, rest time.Duration
+	var visit *residentSharedAssist
+	var lastGoal string
+	var leftRest bool
+	sameTarget := func() bool { return trial.assigned && trial.floor == floor && trial.area == area }
+	var reopened, won bool
+	var reentered, activated, moved, foughtAtTarget bool
+	var lastMove time.Duration
+	sea := residentDungeonAt(31401)
+	entrance := sea.approach[len(sea.approach)-1]
+	if entrance.exitFloor != sea.floor || residentNativeRouteByID(routeID).Approach != "giiru-sea" {
+		t.Error("expected the Giiru sea approach")
+		return
+	}
+	var initial, closest, last, repeats, traced, closer, moves int
+	var approaching, entered bool
+	seen := make(map[assistRoutePoint]bool)
+	callsAfterWin := w.aiActors.workLedgerStats.Model.Calls
+	afterWin := *now
+	for range 2400 {
+		beforeHP := pet.HP
+		activeBefore, stepBefore := r.nativeRouteID == routeID, r.nativeRouteStep
+		x, y, inBattle := e.x, e.y, e.fight != nil
+		rules, calls, floorBefore := w.aiActors.ruleDecisions, w.aiActors.workLedgerStats.Model.Calls, e.floor
+		treating := visit != nil && r.sharedAssist == visit && e.floor == r.circuit.clinicFloor
+		*now = now.Add(time.Second)
+		if e.fight != nil {
+			w.aiBattleCommands(e)
+			w.tryResolve(e.fight.room)
+		} else if !now.Before(e.aiActor.nextStep) {
+			w.stepAIResident(e)
+		}
+		elapsed := now.Sub(start)
+		if paused == 0 {
+			if trial.start == start {
+				continue
+			}
+			diag := w.aiActors.spotDiag
+			if !trial.start.IsZero() || !r.returning || e.aiActor.goal != "explore" ||
+				diag["left_for:explore"] != 1 || diag[spotMeasured] != 1 {
+				t.Errorf("expected return at %v: returning=%v goal=%s diag=%v", elapsed, r.returning, e.aiActor.goal, diag)
+				return
+			}
+			// Another encounter can extend the first window past a minute.
+			// Reader adoption and the threshold for a new post are separate.
+			if elapsed < time.Minute {
+				if diag[spotShortWindow] != 1 || diag["bbs:not_counted"] != 1 || len(r.bbsTallies) != 0 || original.Adopted != 0 {
+					t.Errorf("expected an uncredited short window at %v: diag=%v", elapsed, diag)
+				}
+			} else if diag[spotShortWindow] != 0 || diag["bbs:below_min"] != 1 || len(r.bbsTallies) != 1 ||
+				original.Adopted != 1 || len(original.Adoptions) != 1 || original.Adoptions[0].Reader != e.aiActor.key ||
+				original.Adoptions[0].Minutes != roundTenth(elapsed.Minutes()) || len(bbsTrainingPosts(w)) != 1 {
+				t.Errorf("expected one adoption without a new post at %v: adopted=%d tallies=%d diag=%v", elapsed, original.Adopted, len(r.bbsTallies), diag)
+			}
+			t.Logf("first window=%v adopted=%d", elapsed, original.Adopted)
+			paused = elapsed
+		}
+		if visit == nil && r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID {
+			visit = r.sharedAssist
+			clinic = elapsed
+			t.Logf("clinic start HP=%d", pet.HP)
+		}
+		if treating && healed == 0 && pet.HP > beforeHP {
+			healed = elapsed
+			t.Logf("during clinic at %v HP=%d->%d floor=%d", elapsed, beforeHP, pet.HP, e.floor)
+		}
+		if rest == 0 && clinic != 0 && !r.returning && e.floor == r.circuit.homeFloor && e.aiActor.goal == "rest" {
+			rest = elapsed
+			if !sameTarget() {
+				t.Error("lost the original training assignment on the clinic trip")
+			}
+			if visit.lastResult.State != assistTaskCompleted || healed == 0 || w.petAt(e, e.pets.Battle) != pet || pet.HP != w.petMaxHP(pet) {
+				t.Errorf("expected the same battle pet healed before rest: healed=%v HP=%d/%d", healed, pet.HP, w.petMaxHP(pet))
+			}
+		}
+		if rest != 0 && lastGoal != e.aiActor.goal {
+			if lastGoal == "rest" && !leftRest {
+				leftRest = true
+				// The home floor is outside the quoted route. Generic exploration
+				// in the rule ranking does not mean the route was offered again.
+				route := residentNativeRouteByID(routeID)
+				if floorBefore != r.circuit.homeFloor || floorBefore == fishingOutskirts || route == nil ||
+					route.IncludesFloor(floorBefore) || r.nativeRouteID == routeID {
+					t.Errorf("unexpected route eligibility or activation at rest exit: floor=%d route=%s", floorBefore, r.nativeRouteID)
+				}
+				if w.aiActors.ruleDecisions != rules+1 || w.aiActors.workLedgerStats.Model.Calls != calls ||
+					r.intent.Ranking == nil || r.intent.Goal != "quest" || r.intent.Ranking[0].Quest != "adult-rite" ||
+					!strings.HasPrefix(e.aiActor.goal, "成人礼") {
+					t.Errorf("expected a fresh adult rite rule decision without another planner call, got %s", e.aiActor.goal)
+					return
+				}
+				best := r.intent.Ranking[0]
+				var train, explore residentBid
+				for _, bid := range r.intent.Ranking {
+					switch bid.Goal {
+					case "train":
+						train = bid
+					case "explore":
+						explore = bid
+					}
+				}
+				if train.Goal == "" || explore.Goal == "" || best.Rate <= max(train.Rate, explore.Rate) {
+					t.Error("expected the rite to outrank both training and exploration")
+				}
+				t.Logf("home=%d quest=%s %.2f explore=%.2f train=%.2f", floorBefore, best.Quest, best.Rate, explore.Rate, train.Rate)
+				if !sameTarget() {
+					t.Error("lost the original training assignment when leaving rest")
+				}
+			}
+			lastGoal = e.aiActor.goal
+			t.Logf("at %v goal=%s intent=%s original route=%t original assignment=%t HP=%d", elapsed, lastGoal, r.intent.Goal, r.nativeRouteID == routeID, sameTarget(), pet.HP)
+		}
+		if leftRest && !reentered && e.floor == fishingOutskirts {
+			// Probe the route ranking at entry, separately from what the
+			// resident actually starts on this and subsequent steps.
+			reentered = true
+			best, ok := w.residentNativeTrainingDestination(e)
+			if !ok || best.script.ID != routeID || !sameTarget() {
+				t.Errorf("expected the original training destination on return to the outskirts at %v", elapsed)
+				return
+			}
+			t.Logf("outskirts at %v candidate=%s intent=%s active=%s", elapsed, best.script.ID, r.intent.Goal, r.nativeRouteID)
+		}
+		active := r.nativeRouteID == routeID
+		if reentered && active && !activated {
+			activated = true
+			// Follow only the first uninterrupted approach after activation.
+			approaching = e.floor == fishingOutskirts
+			if approaching {
+				initial = chebyshevPoint(e, entrance)
+				closest, last = initial, initial
+				seen[assistRoutePoint{e.floor, e.x, e.y}] = true
+			}
+			t.Logf("original route active again at %v", elapsed)
+		}
+		if approaching && activeBefore {
+			switch {
+			case e.floor != fishingOutskirts:
+				entered = e.floor == sea.floor
+				t.Logf("first approach changed floor %d -> %d after win at %v", floorBefore, e.floor, now.Sub(afterWin))
+				approaching = false
+			case !active:
+				approaching = false
+			case x != e.x || y != e.y:
+				moves++
+				previous := last
+				last = chebyshevPoint(e, entrance)
+				closest = min(closest, last)
+				to := assistRoutePoint{e.floor, e.x, e.y}
+				if seen[to] {
+					repeats++
+				}
+				seen[to] = true
+				// The native route ID can persist while another controller walks.
+				travel := &r.assistTravel
+				if n := len(travel.trace); n > 0 && travel.source == "training-dungeon-31401" {
+					move := travel.trace[n-1]
+					if move.From == (assistRoutePoint{floorBefore, x, y}) && move.To == to {
+						traced++
+						if last < previous && last < initial {
+							closer++
+						}
+					}
+				}
+			}
+		}
+		// A route cursor can be realigned without taking a step.
+		if activated && active && activeBefore && (x != e.x || y != e.y || floorBefore != e.floor) {
+			moved = true
+			lastMove = elapsed
+		}
+		if activated && (active || activeBefore) && (active != activeBefore || stepBefore != r.nativeRouteStep || floorBefore != e.floor) {
+			t.Logf("at %v active=%t step=%d floor=%d", elapsed, active, r.nativeRouteStep, e.floor)
+		}
+		if activated && !foughtAtTarget && !inBattle && e.fight != nil && e.floor == floor {
+			if spot := w.game.Battle.AreaAt(e.floor, e.x, e.y); spot != nil && spot.Index == area {
+				foughtAtTarget = true
+				t.Logf("new battle at original area %d/%d after win at %v", floor, area, now.Sub(afterWin))
+			}
+		}
+		// A retained area ID or a new intent alone does not indicate a restart.
+		if trial.start.After(start) && sameTarget() {
+			if !reopened {
+				t.Logf("original training window restarted after win at %v", now.Sub(afterWin))
+			}
+			reopened = true
+			if trial.outcome.Wins > 0 && trial.spotXP > 0 {
+				won = true
+				break
+			}
+		}
+	}
+	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
+	t.Logf("reentered=%t activated=%t planner calls after win=%d", reentered, activated, w.aiActors.workLedgerStats.Model.Calls-callsAfterWin)
+	t.Logf("last move=%v final active=%t step=%d floor=%d in battle=%t new battle at target=%t", lastMove, r.nativeRouteID == routeID, r.nativeRouteStep, e.floor, e.fight != nil, foughtAtTarget)
+	t.Logf("first sea approach: distance start/min/last=%d/%d/%d moves=%d revisits=%d sea trace matches=%d closer than previous and start=%d entered=%t", initial, closest, last, moves, repeats, traced, closer, entered)
+	if !entered || closer == 0 {
+		t.Error("expected trace-matched progress toward the sea entrance and entry into floor 31401")
+	}
+	if !reentered || !activated || !moved {
+		t.Error("expected movement on the original route after returning to the outskirts")
+	}
+	if paused == 0 || clinic <= paused || rest <= clinic || w.aiActors.workLedgerStats.Model.TrainingRouteStarts != 1 {
+		t.Error("expected a clinic trip and rest after a single quoted start")
+	}
+	if paused < time.Minute && !reopened && original.Adopted != 0 {
+		t.Error("credited the quoted post without a new window")
+	}
 }
