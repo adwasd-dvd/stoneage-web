@@ -968,13 +968,14 @@ func TestResidentTigerNamidaApproach(t *testing.T) {
 	}
 }
 
-// Start off the ordinary Namida path, at the tiger anchor. Exercise the
+// Start off the ordinary Namida path, at or near the tiger anchor. Exercise the
 // opportunity and handback separately from reaching this area naturally.
 func TestResidentTigerRouteStop(t *testing.T) {
 	t.Run("distant", func(t *testing.T) { checkTigerRouteStop(t, false, "forced") })
 	t.Run("reachable", func(t *testing.T) { checkTigerRouteStop(t, true, "forced") })
 	t.Run("timed", func(t *testing.T) { checkTigerRouteStop(t, true, "timed") })
 	t.Run("caught", func(t *testing.T) { checkTigerRouteStop(t, true, "caught") })
+	t.Run("edge", func(t *testing.T) { checkTigerRouteStop(t, true, "edge") })
 	t.Run("native", func(t *testing.T) { checkTigerRouteStop(t, true, "native") })
 }
 
@@ -1025,14 +1026,39 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 			t.Error("missing tiger or training route")
 			return
 		}
-		w.warpTo(e, spot.floor, spot.x, spot.y)
+		x0, y0 := spot.x, spot.y
+		window := 75 * time.Second
+		if finish == "edge" {
+			// Start on walkable ground just east of area 147. The resident
+			// chooses its own anchor and walks with ordinary encounters enabled.
+			x0 = 361
+			for y0 >= 667 && !w.aiWalkable(spot.floor, x0, y0) {
+				y0--
+			}
+			area := w.game.Battle.AreaAt(spot.floor, x0, y0)
+			if y0 < 667 || area == nil || area.Index != 148 {
+				t.Error("missing walkable approach in area 148")
+				return
+			}
+			window = 2 * time.Minute
+		}
+		w.warpTo(e, spot.floor, x0, y0)
 		e.char.Sprite, e.char.Level = 100015, 60
 		e.char.Gold = 1000
 		e.inv[data.EquipSlots+1] = w.newItem(w.game.Items[2422])
 		spare := w.petAt(e, 1)
 		spare.Level = 50
 		spare.HP = w.petMaxHP(spare)
-		e.noenemy = 1
+		if finish == "edge" {
+			w.Rules.EncounterRate = 1
+			e.noenemy = 0
+			if e.x != x0 || e.y != y0 || e.fight != nil {
+				t.Error("unexpected edge placement")
+				return
+			}
+		} else {
+			e.noenemy = 1
+		}
 		r := p.resident
 		r.intent = residentIntent{Goal: "train", Until: w.now().Add(4 * time.Minute)}
 		i := slices.IndexFunc(route.Steps, func(s activities.NativeRouteStep) bool {
@@ -1048,12 +1074,13 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 		w.now = func() time.Time { return now }
 		w.startResidentNativeRoute(e, route, i)
 		at, name := w.residentBabyHuntOffer(e, 1)
-		if name != target || at.x != spot.x || at.y != spot.y || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
+		area := w.game.Battle.AreaAt(e.floor, at.x, at.y)
+		if name != target || area == nil || area.Index != spot.area || (finish != "edge" && (at.x != spot.x || at.y != spot.y)) || !w.tryResidentCaptureOpportunity(e) || r.script == nil || !r.nativeRouteCaptureStop {
 			t.Errorf("missing tiger stop: offer=%q at=%v ready=%v goal=%q", name, at, w.residentCaptureTripReady(e, at), p.goal)
 			return
 		}
 		run := r.script
-		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining != 75*time.Second {
+		if remaining := run.expires.Sub(w.now()); run.catchNames != target || run.huntAnchor != at || remaining != window {
 			t.Errorf("unexpected hunt %q at %v for %v", run.catchNames, run.huntAnchor, remaining)
 			return
 		}
@@ -1061,6 +1088,28 @@ func checkTigerRouteStop(t *testing.T, reachable bool, finish string) {
 		var captured *Pet
 		slot := e.pets.free()
 		switch finish {
+		case "edge":
+			entered := false
+			for now.Before(deadline) && r.script == run && r.nativeRouteID == route.ID && r.nativeRouteStep == i {
+				local := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+				inside := e.floor == spot.floor && local != nil && local.Index == spot.area
+				if inside && !entered {
+					entered = true
+					t.Logf("edge (%d,%d) entered 147 at (%d,%d) remaining=%v", x0, y0, e.x, e.y, deadline.Sub(now))
+				}
+				if ft := e.fight; ft != nil {
+					if !inside || ft.room.pvp || ft.room.npc != nil || ft.room.onEnd != nil {
+						t.Errorf("unexpected battle at (%d,%d)", e.x, e.y)
+					}
+					t.Logf("edge battle (%d,%d) remaining=%v", e.x, e.y, deadline.Sub(now))
+					return
+				}
+				now = now.Add(time.Second)
+				e.stepTokens = StepBurst
+				w.stepAIResident(e)
+			}
+			t.Errorf("no wild battle during detour entered=%t goal=%s", entered, p.goal)
+			return
 		case "caught", "native":
 			area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 			if area == nil || area.Index != 147 {
