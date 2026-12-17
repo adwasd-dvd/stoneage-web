@@ -1130,17 +1130,31 @@ def bbs_supply_event(event):
     if not any(k.casefold() == "kind" and v == "supplies" for k, v in pairs):
         return event
     fields = ("kind", "aid", "aidClosed", "until", "floorName", "x", "y", "level")
+    return bbs_tagged_fields(event, fields)
+
+
+def bbs_tagged_fields(obj, fields):
     names = {field.casefold(): field for field in fields}
-    supply = {}
-    for key, value in pairs:
+    result = {}
+    for key, value in getattr(obj, "pairs", obj.items()):
         name = names.get(key.casefold())
         # Go folds one rune at a time, never a ligature into two letters.
         if name is None or len(key) != len(name):
             continue
-        if name in supply:
-            raise ValueError("ambiguous supply request")
-        supply[name] = value
-    return supply
+        if name in result:
+            raise ValueError("ambiguous forum field")
+        result[name] = value
+    return result
+
+
+def bbs_guide_fields(exp):
+    if not isinstance(exp, dict):
+        raise ValueError("malformed experience guide")
+    guide = bbs_tagged_fields(exp, ("key", "floorName", "shopFloorName", "itemName", "minCost", "maxCost", "reliable"))
+    if isinstance(guide.get("key"), dict):
+        guide["key"] = bbs_tagged_fields(guide["key"], (
+            "version", "revision", "program", "floor", "levelBand", "step", "item", "count", "shopFloor"))
+    return guide
 
 
 def bbs_view(post, now):
@@ -1245,6 +1259,13 @@ def resident_forum(path, now=None):
                         seq = post.get("seq", 0)
                         if (type(seq) is not int or not 0 <= seq < 1 << 63 or
                                 post.get("training") is not None or post.get("event") is not None):
+                            guides[identity] = None
+                            continue
+                        # Check raw pairs before serialization collapses repeated
+                        # keys, including on copies outside the live slot.
+                        try:
+                            post["experience"] = bbs_guide_fields(post.get("experience"))
+                        except ValueError:
                             guides[identity] = None
                             continue
                         # Keep conflicts excluded regardless of row order. An

@@ -968,6 +968,38 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(post["id"], 1)
         self.assertIn("暂不采信", post["experienceStatus"])
 
+    def test_resident_forum_matches_nested_guide_tags_before_counting(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, levelBand=0,
+                   count=1, floor=1, shopFloor=2, item=3)
+        exp = dict(key=key, reliable=True, minCost=1, maxCost=2, itemName="药")
+
+        def row(i, experience):
+            return json.dumps(dict(board="experience", line=1, id=i, seq=i, created=90,
+                                   succeeded=2, experience=experience))
+
+        rows = [(1, row(1, dict(KEY={k.upper(): v for k, v in key.items()}, Reliable=True,
+                                MINCOST=1, MaxCost=2, ItemName="药"))),
+                (2, row(2, dict(exp, Reliable=False))),
+                (3, row(3, dict(exp, key=dict(key, VERSION=0)))),
+                (4, row(4, exp)),
+                (5, row(4, exp).replace('"version": 1', '"version": "bad", "version": 1')),
+                (6, row(6, dict(exp, MaxCost=0)))]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            for order in (rows, rows[::-1]):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)")
+                    db.execute("DELETE FROM kv")
+                    db.executemany("INSERT INTO kv VALUES (?, ?)",
+                                   [(f"bbs:post:1:experience:{slot:03}", raw) for slot, raw in order])
+                forum = dashboard.resident_forum(path, now=100)
+                self.assertEqual(forum["supplyRecords"], {"consumed": 2, "unchanged": 0})
+                post, = next(b["posts"] for b in forum["boards"] if b["id"] == "experience")
+                self.assertEqual(post["id"], 1)
+                self.assertIn("独立确认", post["experienceStatus"])
+                self.assertIn("药", post["title"])
+                self.assertIn("实测花费 1–2 石币", post["facts"])
+
     def test_resident_forum_rejects_misfiled_anonymous_guides(self):
         guide = dict(id=1, board="train", created=100, authorName="hidden-author",
                      adoptions=[{"readerName": "hidden-reader"}], adopted=2, succeeded=2,
