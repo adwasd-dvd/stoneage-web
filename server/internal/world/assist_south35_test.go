@@ -115,6 +115,15 @@ func runSouth35ToMail(t *testing.T, w *World, id int, ai bool) (*entity, time.Ti
 				t.Error("missing competing tiger flight")
 				return
 			}
+			for _, conflict := range []int{1984, 2401} {
+				probe, bag := *e, *e.inv
+				probe.inv = &bag
+				w.addItem(&bag, w.newItem(w.game.Items[conflict]))
+				if _, score := w.residentDragon(&probe); score != 0 {
+					t.Errorf("ignored conflicting herb item %d", conflict)
+					return
+				}
+			}
 			for _, missing := range []int{dragonJajaFeather, 13069, 2481} {
 				probe, bag := *e, *e.inv
 				probe.inv = &bag

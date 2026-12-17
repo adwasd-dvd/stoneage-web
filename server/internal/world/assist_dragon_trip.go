@@ -429,9 +429,19 @@ func (w *World) stepDragonReturn(e *entity) {
 }
 
 func (w *World) dragonBeforeMarlon(e *entity) bool {
-	if !e.eventDone(18) || !e.eventDone(19) || !w.hasItem(e, 2481) || e.eventDone(1) || e.eventNow(1) || e.eventNow(87) || (e.eventDone(87) && !w.hasItem(e, 20122)) || w.haroFeather(e) < 0 || !w.haroReady(e, haroRequest) {
+	if !e.eventDone(18) || !e.eventDone(19) || !w.hasItem(e, 2481) || e.eventNow(1) || w.haroFeather(e) < 0 ||
+		w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: dragonReturnID}) {
 		return false
 	}
-	_, why := w.dragonFlightSlot(e, dragonJajaFeather)
-	return why == ""
+	if _, why := w.dragonFlightSlot(e, dragonJajaFeather); why != "" {
+		return false
+	}
+
+	// Quote the herb job at the village reached on foot. This checks
+	// conflicting quests, dialogue, ticket, cooldown and work restrictions
+	// without granting the dragon reward or changing the real traveller.
+	probe := *e
+	probe.floor, probe.x, probe.y = 3100, 81, 70
+	_, score := w.residentHaro(&probe)
+	return score > 0
 }
