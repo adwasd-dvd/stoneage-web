@@ -145,7 +145,7 @@ func (w *World) stepSamugirStore(e *entity, t *playerAssistTask) {
 func (w *World) residentStoreSlot(e *entity) (int, bool) {
 	slots, budget := w.mineRequirements(e)
 	need := slots - w.freeBagSlots(e)
-	if e.floor == 1200 && w.hasItem(e, 13061) {
+	if k := residentFreightFeatherItemSlot(e, 13061); e.floor == 1200 && k >= 0 && e.inv[k].count() == 1 {
 		need--
 	}
 	if w.hasItem(e, 2474) || w.countItem(e, 2471) >= 8 || w.residentDiscretionaryGold(e) < budget+max(0, need)*50 {
@@ -188,7 +188,10 @@ func (w *World) residentSamugirStore(e *entity) (proto.AssistScript, float64) {
 	if e.floor != 1200 && e.floor != 1009 && e.floor != 1000 && e.floor != 100 && (e.floor < 10101 || e.floor > 10103) {
 		return none, 0
 	}
-	if !e.eventDone(12) || !e.eventDone(38) || !e.eventDone(4) || !w.residentIslandQuestReady(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: samugirStoreID}) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mineID}) {
+	if residentHasFreight(e) || !e.eventDone(12) || !e.eventDone(38) || !e.eventDone(4) || !w.residentIslandQuestReady(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: samugirStoreID}) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: mineID}) {
+		return none, 0
+	}
+	if _, next := sotProgress(e); next != 0 {
 		return none, 0
 	}
 	r := e.aiActor.resident
@@ -203,5 +206,30 @@ func (w *World) residentSamugirStore(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" {
 		return none, 0
 	}
-	return w.residentMineReadiness(e, a)
+	// Preview the real mine job with the bag and cash the resident
+	// would have after the flight and deposits. Never mutate live items.
+	probe := *e
+	bag := *e.inv
+	probe.inv = &bag
+	probe.floor, probe.x, probe.y = 1000, 92, 99
+	if len(a.MaterialIDs) > 0 {
+		k := residentFreightFeatherItemSlot(e, 13061)
+		if k < 0 {
+			return none, 0
+		}
+		previewFeatherUse(&bag, k)
+	}
+	for slot >= 0 {
+		bag[slot] = nil
+		probe.char.Gold -= 50
+		slot, ok = w.residentStoreSlot(&probe)
+		if !ok {
+			return none, 0
+		}
+	}
+	mine, value := w.residentMine(&probe)
+	if value <= 0 || !w.mineDepartureReady(&probe, mine.GoldBudget) {
+		return none, 0
+	}
+	return a, value
 }

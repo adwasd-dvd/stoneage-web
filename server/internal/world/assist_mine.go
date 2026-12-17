@@ -89,11 +89,6 @@ func (w *World) residentMine(e *entity) (proto.AssistScript, float64) {
 	if a.Reason != "" || w.residentDiscretionaryGold(e) < a.GoldBudget {
 		return none, 0
 	}
-	return w.residentMineReadiness(e, a)
-}
-
-func (w *World) residentMineReadiness(e *entity, a proto.AssistScript) (proto.AssistScript, float64) {
-	none := proto.AssistScript{}
 	ore := w.countItem(e, 2471)
 	// Area 239 covers the ore hunt, not the five enemies blocking entry.
 	// Check before committing to the trip, even with a permit in hand.
@@ -113,7 +108,7 @@ func (w *World) residentMineReadiness(e *entity, a proto.AssistScript) (proto.As
 	if pet == nil || pet.HP <= 0 || w.residentDownBlocked(e, 239) || w.residentSharedTrainingDanger(e, 239) {
 		return none, 0
 	}
-	if a.ID == mineID && e.floor == 100 && !w.hasItem(e, 2477) && ore == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
+	if e.floor == 100 && !w.hasItem(e, 2477) && ore == 0 && max(abs(e.x-412), abs(e.y-337)) > 20 {
 		return none, 0
 	}
 	return a, 5

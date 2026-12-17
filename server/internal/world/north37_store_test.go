@@ -1,10 +1,12 @@
 package world
 
 import (
-	"sa/server/internal/proto"
+	"maps"
 	"strconv"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestNorth37StorePlayer(t *testing.T) {
@@ -33,7 +35,7 @@ func TestNorth37StorePlayer(t *testing.T) {
 		t.Fatal("missing seller")
 	}
 	w.Talk(id, seller)
-	shop, ok := find[*proto.NpcWindow](cl.take())
+	shop, ok := find[*proto.ShopWindow](cl.take())
 	if !ok || shop.Seq != seqShopStart {
 		t.Fatal("no shop")
 	}
@@ -130,6 +132,7 @@ func TestNorth37StoreReturn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w, db, g := setup(t)
 			gemLibrary(t, w)
+			var before map[int]int
 			c := newChar(t, db, "storeback", 1200, 96, 75)
 			w.Enter(c, &fakeClient{})
 			exChar(w, int(c.ID), func(e *entity) {
@@ -215,6 +218,7 @@ func TestNorth37StoreReturn(t *testing.T) {
 						t.Error("resident store", e.floor, e.char.Gold)
 						return
 					}
+					before = residentScriptItemCounts(e)
 					w.saveAIActor(e)
 				} else if e.floor != 1009 || e.x != 14 || e.y != 14 || e.char.Gold != 50000 || !w.hasItem(e, 2421) {
 					t.Error(e.floor, e.x, e.y, e.char.Gold)
@@ -233,8 +237,8 @@ func TestNorth37StoreReturn(t *testing.T) {
 				a := next.aiActors.profiles[aiCompanionProfiles]
 				e := next.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
 				pool := parsePool(e.char.Pool)
-				if len(pool) != 2 || pool[0].ID != 13066 || pool[1].ID != 2421 || next.hasItem(e, 2421) || e.char.Gold != 49950 || next.freeBagSlots(e) != 6 {
-					t.Fatal("resident reload")
+				if len(pool) != 2 || pool[0].ID != 13066 || pool[1].ID != 2421 || next.hasItem(e, 2421) || e.char.Gold != 49950 || next.freeBagSlots(e) < 6 || !maps.Equal(before, residentScriptItemCounts(e)) {
+					t.Fatalf("resident reload before=%v after=%v free=%d", before, residentScriptItemCounts(e), next.freeBagSlots(e))
 				}
 				if mineStart(t, next, e) {
 					runGemTest(t, next, e, 0)

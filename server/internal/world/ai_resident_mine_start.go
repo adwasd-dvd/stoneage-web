@@ -76,30 +76,38 @@ func (w *World) planMineDeparture(e *entity) southDeparturePlan {
 	if value <= 0 {
 		return none
 	}
-	if w.countItem(e, 2471) < 5 {
-		probe.floor, probe.x, probe.y = mineSite.Floor, mineSite.At[0], mineSite.At[1]
-		if !w.activityEncounterEnabled(&probe, mineSite) {
-			return none
-		}
-	}
-	exit, ok := w.game.WarpAt(1000, 49, 118)
-	if !ok || exit.ToFloor != 100 || w.warpClosedReason(exit) != "" {
+	if !w.mineDepartureReady(&probe, a.GoldBudget) {
 		return none
-	}
-	if gate := w.mineGate(); gate == nil || gate.hidden() {
-		return none
-	}
-	if a.GoldBudget > 0 {
-		offer := w.mineOffer()
-		if offer.shop == nil || offer.good.price != a.GoldBudget {
-			return none
-		}
 	}
 	if slot >= 0 {
 		return southDeparturePlan{value: value}
 	}
 	// Use the same 32-minute permit estimate as the forestry departure.
 	return w.southPoolApproach(e, 13061, 1, 32, value)
+}
+
+func (w *World) mineDepartureReady(landing *entity, budget int) bool {
+	probe := *landing
+	if w.countItem(landing, 2471) < 5 {
+		probe.floor, probe.x, probe.y = mineSite.Floor, mineSite.At[0], mineSite.At[1]
+		if !w.activityEncounterEnabled(&probe, mineSite) {
+			return false
+		}
+	}
+	exit, ok := w.game.WarpAt(1000, 49, 118)
+	if !ok || exit.ToFloor != 100 || w.warpClosedReason(exit) != "" {
+		return false
+	}
+	if gate := w.mineGate(); gate == nil || gate.hidden() {
+		return false
+	}
+	if budget > 0 {
+		offer := w.mineOffer()
+		if offer.shop == nil || offer.good.price != budget {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *World) stepMineDeparture(e *entity) bool {
