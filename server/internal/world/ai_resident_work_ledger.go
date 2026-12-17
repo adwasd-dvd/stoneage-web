@@ -340,6 +340,27 @@ func (w *World) noteFreightPayment(e *entity, res *residentWorkResume, spent int
 	w.aiActors.workLedgerStats.FreightFunding.Paid++
 }
 
+// Each missed attempt has exactly one reason. A second detour can requeue
+// the same work, so these counters describe attempts, not task outcomes.
+type residentResumeMisses struct {
+	Blocked         uint64 `json:"blocked"`
+	Deadline        uint64 `json:"deadline"`
+	ActivityChanged uint64 `json:"activity_changed"`
+	Interrupted     uint64 `json:"interrupted"`
+	Superseded      uint64 `json:"superseded"`
+	Closed          uint64 `json:"closed"`
+	QueueFull       uint64 `json:"queue_full"`
+	LifeEnded       uint64 `json:"life_ended"`
+}
+
+func (m *residentResumeMisses) stale(res *residentWorkResume, now time.Time) {
+	if !now.Before(res.Deadline) {
+		m.Deadline++
+	} else {
+		m.ActivityChanged++
+	}
+}
+
 // ResidentWorkLedgerStats are aggregate ledger counters for the status file.
 type ResidentWorkLedgerStats struct {
 	FreightFunding residentFreightFundingStats `json:"freight_funding,omitzero"`
@@ -348,12 +369,13 @@ type ResidentWorkLedgerStats struct {
 	Interrupts     uint64                      `json:"interrupts"` // work pushed on the stack by a detour
 	Resumable      uint64                      `json:"resumable"`  // of those, work the ledger may pick up again
 	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
-	ResumeInherited uint64 `json:"resume_inherited"`
-	ResumePending   uint64 `json:"resume_pending"`
-	ResumeQueued    uint64 `json:"resume_queued"`  // detours that ended within the limit with work to resume
-	ResumeApplied   uint64 `json:"resume_applied"` // intents set by the ledger (mode on)
-	Resumed         uint64 `json:"resumed"`        // the same work seen running again within the window
-	ResumeFailed    uint64 `json:"resume_failed"`
+	ResumeInherited uint64               `json:"resume_inherited"`
+	ResumePending   uint64               `json:"resume_pending"`
+	ResumeQueued    uint64               `json:"resume_queued"`  // detours that ended within the limit with work to resume
+	ResumeApplied   uint64               `json:"resume_applied"` // intents set by the ledger (mode on)
+	Resumed         uint64               `json:"resumed"`        // the same work seen running again within the window
+	ResumeFailed    uint64               `json:"resume_failed"`
+	ResumeMisses    residentResumeMisses `json:"resume_misses"`
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
@@ -1064,6 +1086,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	if res := l.Resume; res != nil {
 		switch {
 		case !now.Before(res.Deadline) || w.staleFundedActivity(res, now):
+			stats.ResumeMisses.stale(res, now)
 			stats.ResumeFailed++
 			if x := l.entry(res.Entry); x != nil && !residentWorkClosed(x.Status) {
 				x.Status, x.Pause = residentWorkWaiting, "打断后没能接回"
@@ -1113,6 +1136,7 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		// resume failed. If still eligible and idle, it goes back on the
 		// stack and is queued again when this detour ends, so the counters
 		// reconcile even if the earlier attempt was inherited.
+		stats.ResumeMisses.Interrupted++
 		stats.ResumeFailed++
 		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
@@ -1185,6 +1209,7 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 	}
 	// A restored detour can supersede an attempt saved alongside it.
 	if l.Resume != nil {
+		stats.ResumeMisses.Superseded++
 		stats.ResumeFailed++
 	}
 	l.Resume = &residentWorkResume{Entry: frame.Entry, Key: frame.Key, Title: frame.Title, Bid: frame.Bid, Since: now,
@@ -1574,7 +1599,7 @@ func (w *World) settleResidentWorkLife(e *entity, old *residentWorkLedger) *resi
 	}
 	next, lesson := w.reviewResidentWorkLife(old, progress, r.disposition, fmt.Sprintf("%s:career:%d", e.aiActor.key, generation))
 	next.Life, next.Trans = e.char.ID, e.char.Trans
-	w.aiActors.workLedgerStats.ResumeFailed += old.pendingResumes()
+	w.aiActors.workLedgerStats.endLifeResumes(old)
 	r.workLedger = next
 	now := w.now()
 	w.measureResidentWishes(e, next)
@@ -1733,3 +1758,9 @@ func (w *World) residentWorkLedgerBrief(e *entity) *residentWorkLedgerBrief {
 // residentLedgerPromptNote is appended to the decision-point prompt when the
 // ledger is on.
 const residentLedgerPromptNote = "ledger 是居民的个人台账：wishes 是按性格选定的终极愿望和比重，lines 是长线、中线、短线目标及状态，interrupted 是被打断、待接回的事。收益接近时，优先选服务于比重高的愿望、或能接回被打断之事的选项。"
+
+func (s *ResidentWorkLedgerStats) endLifeResumes(l *residentWorkLedger) {
+	n := l.pendingResumes()
+	s.ResumeMisses.LifeEnded += n
+	s.ResumeFailed += n
+}

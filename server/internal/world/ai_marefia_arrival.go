@@ -47,16 +47,27 @@ func (w *World) residentSceneryArrival(e *entity, program *activities.Script, le
 		if pet.LimitLevel == next {
 			return fmt.Sprintf("MM 对话已完成，上限升至 %d 级", next), true
 		}
+		if e.floor == 5578 && level == 25 {
+			return "MM 对话后上限未变，已收回。请在飞龙场再次对话。", false
+		}
 		return "MM 对话后上限未变，已收回", false
 	}
 	return "MM 对话暂缓，周围没有空位", false
 }
 
+func (w *World) sceneryPetAvailable(e *entity, slot, level int) bool {
+	pet := e.pets.Pets[slot]
+	if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level != level || pet.LimitLevel != level || pet.Owner != e.char.ID ||
+		pet.Away || pet.Guard || pet.HP <= 0 || pet.CommissionID != 0 || pet.MailItem != nil || petDropRestriction(e, slot) != "" || !w.canCareForPet(e, pet) {
+		return false
+	}
+	return true
+}
+
 // Recheck at dispatch and again on arrival. No pet slot or identity is cached.
 func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int) {
 	for slot, pet := range e.pets.Pets {
-		if pet == nil || (pet.TempNo != transPetRebel && pet.TempNo != transPetRebl2) || pet.Level != level || pet.LimitLevel != level || pet.Owner != e.char.ID ||
-			pet.Away || pet.Guard || pet.HP <= 0 || pet.CommissionID != 0 || pet.MailItem != nil || petDropRestriction(e, slot) != "" || !w.canCareForPet(e, pet) {
+		if !w.sceneryPetAvailable(e, slot, level) {
 			continue
 		}
 		if e.floor == destination && w.petDropBlock(e, slot) != "" {
@@ -73,7 +84,7 @@ func (w *World) residentSceneryPet(e *entity, level, destination int) (*Pet, int
 
 func (w *World) residentSceneryReady(e *entity, program *activities.Script, level int) bool {
 	d := w.importedAssistRoutes[program.ID]
-	if kinzoWrongBank(e, program.ID) || d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
+	if w.mmFlightBlock(e, program.ID) != "" || kinzoWrongBank(e, program.ID) || d.program != program || e.aiActor.owner != nil || e.follow != nil || level == 65 && w.freeBagSlots(e) < 3 {
 		return false
 	}
 	if program.ID == katanSceneryID && !katanBattle.ready(w, e) {

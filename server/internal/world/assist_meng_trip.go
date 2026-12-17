@@ -297,7 +297,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 		}
 	}
 	t.sendStatus(e, "running", l.title, false)
-	if w.tickFieldRecovery(e) {
+	if w.tickGuardRecovery(e, t) {
 		return
 	}
 	if p, s := e.fieldRecoveryPolicy(); s.paused {
@@ -380,7 +380,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 	switch r.Action {
 	case "battle":
 		if w.npcEnemyBusy(n) {
-			stop("其他人正在挑战")
+			w.waitForAssistGuard(e, n)
 			return
 		}
 		if w.belowEncounterHP(e, 65) {

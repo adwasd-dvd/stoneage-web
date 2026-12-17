@@ -136,3 +136,57 @@ func TestResidentGuideCaveAliases(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentGuidePetSteps(t *testing.T) {
+	b := &AIActorBrain{}
+	for _, msg := range []string{"想给宠物转生，怎么办？", "宠物如何转生", "人物80级了，怎样转宠", "有了79级玛蕾菲雅之后呢？", "玛雷菲雅 79 级下一步去哪"} {
+		got := b.residentGuideFor(actorObservation{Message: msg, ActiveScript: &residentScriptBrief{Title: "漆黑洞窟"}})
+		if len(got) != 1 || strings.Contains(got[0].Text, "找新藏") == strings.Contains(msg, "79") {
+			t.Fatal(msg, got)
+		}
+		for _, want := range []string{"只认401", "精灵王（31,28）", "交出玛蕾菲雅", "清除背包", "解除骑乘", "移除"} {
+			if len(got) != 1 || !strings.Contains(got[0].Text, want) {
+				t.Fatalf("%s missing %s: %v", msg, want, got)
+			}
+		}
+	}
+}
+
+func TestResidentGuidePetBoundary(t *testing.T) {
+	for _, s := range []string{"人物80级了，宠物转生和一转有什么区别？", "人物80级了，宠物转生是人物一转的前置吗？", "六转要带79级玛蕾菲雅去转生吗？", "宠物转生是6转前置吗", "六转宠物要乌力乌力吗", "人物一转要先做宠物转生吗", "角色转生与宠物转生有什么区别"} {
+		if petRebirthAnswer(s) != "" {
+			t.Fatal(s)
+		}
+	}
+	for _, s := range []string{petRebirthStart, petRebirthNext, petRebirthCost} {
+		if len([]rune(s)) > MaxChatRunes {
+			t.Fatal(s)
+		}
+	}
+}
+
+func TestResidentGuideForestryPermit(t *testing.T) {
+	b := new(AIActorBrain)
+	for _, q := range []string{"乌鲁力办证", "南岛怎么取票办证", "英雄岛要的采伐许可证怎么领", "采伐许可证", "伐木许可证在哪领"} {
+		hits := b.QueryGuide(q)
+		if len(hits) != 1 || hits[0].Source != "本版内置攻略" {
+			t.Fatalf("%s: %+v", q, hits)
+		}
+		for _, term := range []string{"15级", "巴尔（60,75）", "水壶", "石斧", "介绍信", "赛尚（114,69）", "道具寄放店", "加加村羽毛", "留2格", "折断的斧头", "15格", "16格", "14份", "消耗证", "年轻人（46,55）"} {
+			if !strings.Contains(hits[0].Excerpt, term) {
+				t.Fatalf("%s lacks %s", q, term)
+			}
+		}
+	}
+	active := &residentScriptBrief{Title: residentForestryPermitScript.Title}
+	if got := b.residentGuideFor(actorObservation{ActiveScript: active}); len(got) != 1 || got[0].Text != permitGuide {
+		t.Fatal(got)
+	}
+	for _, q := range []string{"去乌鲁力", "南岛交通", "办完采伐许可证后，涛之圣石怎么领", "乌鲁力办证后怎么去英雄岛", "已有采伐许可证，怎么去英雄岛", "拿到采伐许可证后去英雄岛", "办证", "成人仪式"} {
+		for _, note := range b.residentGuideFor(actorObservation{Message: q, ActiveScript: active}) {
+			if note.Text == permitGuide {
+				t.Fatal(q)
+			}
+		}
+	}
+}

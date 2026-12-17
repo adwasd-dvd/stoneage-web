@@ -14,6 +14,7 @@ import (
 
 const ranchID = playerQuestPrefix + "ranch-blue"
 const ranchWorn = "请将蓝手环从装备栏放回背包，再继续牧场任务"
+const ranchWorkValue = 4.1
 const ranchTitle = "卡鲁它那牧场 · 蓝手环打工"
 
 type ranchTrip struct {

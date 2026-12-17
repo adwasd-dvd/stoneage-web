@@ -98,6 +98,7 @@ type aiResident struct {
 	fishingRetreatWaypoints                      []aiWaypoint
 	namidaRetreatStep                            int
 	gemRestock                                   *residentGemRestock
+	marjuRoad                                    *assistRoutePoint
 	jiajiaCrystalRetreat                         *residentJiajiaCrystalRetreat
 	nativeRouteID                                string
 	nativeRouteCaptureStop                       bool
@@ -131,6 +132,8 @@ type aiResident struct {
 	criticalSince                                time.Time
 	lastProgress                                 time.Time
 	review                                       string
+	scriptReview                                 *residentScriptReview
+	activityReview                               *activityReviewTicket
 	resupplied                                   bool
 	clinicVisited                                bool
 	fundingTreatment                             bool
@@ -191,6 +194,7 @@ type aiResident struct {
 	nextScriptTrial                              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
+	followUpUntil                                time.Time
 	activityDetour                               residentActivityDetour
 	fusion                                       residentFusionPlan
 	recordPoint                                  residentRecordPoint // 切换记录点 (#592)
@@ -330,6 +334,12 @@ func (w *World) stepAIResident(e *entity) {
 	// Feeding the fusion egg comes first, mid-activity too: it is one item
 	// use and the 2.5-hour penalty does not wait (#584).
 	if w.feedResidentEgg(e) {
+		return
+	}
+	// After the crystal exchange a training recall during NPC cooldown
+	// would leave the reward room before the onward trip can be scored.
+	if w.aiActors.adaptiveTraining && e.floor == 31706 && antelopeAfterBrothers(e) && !r.returning && r.script == nil && w.now().Before(r.nextPetQuest) {
+		p.nextStep = r.nextPetQuest
 		return
 	}
 	if w.stepFirstDoctor(e) || w.stepDoctorOutbound(e) || w.stepDoctorTraining(e) {
@@ -642,9 +652,30 @@ func (w *World) stepAIResident(e *entity) {
 			return
 		}
 		w.chooseResidentIntent(e)
-		if w.stepResidentLedgerPlanner(e) {
-			return
+		// Settle a pending decision before acting. For a new request, let
+		// the native action take its step first: it may cross a map or
+		// start a script, invalidating a plan before the model even runs.
+		if l := r.workLedger; l != nil && w.residentLedgerPlannerEnabled() {
+			if l.planner.pending != nil {
+				if w.stepResidentLedgerPlanner(e) {
+					return
+				}
+			} else if l.planner.events != 0 {
+				floor := e.floor
+				w.stepResidentRuleAction(e)
+				if e.aiActor == p && p.entity == e && p.resident == r && r.workLedger == l && e.floor == floor && l.planner.pending == nil {
+					w.stepResidentLedgerPlanner(e)
+				}
+				return
+			}
 		}
+	}
+	w.stepResidentRuleAction(e)
+}
+
+func (w *World) stepResidentRuleAction(e *entity) {
+	p, r := e.aiActor, e.aiActor.resident
+	if w.aiActors.adaptiveTraining {
 		if w.stepResidentSelectedSkill(e) {
 			return
 		}
@@ -966,6 +997,28 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			a, v := w.residentMine(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: a.GoldBudget > 0, GoldLimit: a.GoldBudget}, a.Title, nil)
 		}
+		if bid.Quest == southTickets {
+			return w.stepSouthTickets(e)
+		}
+		if bid.Quest == jajaReturnTicket {
+			offer, _ := w.jajaReturnOffer(e, w.residentDecisionState(e))
+			return w.stepSouthPurchase(e, offer)
+		}
+		if bid.Quest == karutaDepartureID {
+			return w.stepKarutaDeparture(e)
+		}
+		if bid.Quest == marjuApproachID {
+			return w.stepMarjuDeparture(e)
+		}
+		if bid.Quest == mengDeparture {
+			return w.stepMengDeparture(e)
+		}
+		if bid.Quest == mineDeparture {
+			return w.stepMineDeparture(e)
+		}
+		if bid.Quest == cedarDeparture {
+			return w.stepCedarDeparture(e)
+		}
 		if bid.Quest == cedarID {
 			a, v := w.residentCedar(e)
 			return v > 0 && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}, a.Title, nil)
@@ -1040,7 +1093,7 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			return w.stepKatanRequest(e)
 		}
 		if bid.Quest == marlonQuest {
-			if e.floor != 3400 && e.floor != 3412 {
+			if e.floor != 3400 && e.floor != 3412 && e.floor != 3406 {
 				return w.beginMarlonDeparture(e)
 			}
 			return w.startMarlon(e)
@@ -1233,10 +1286,15 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			run.travelQuest = objective
 			if fish != nil {
 				run.fish = fish
-				// At world tick speed the Qika walk can outlast the default
-				// trial. Use the long-route allowance only for a verified hunt.
-				if (program.ID == airlineFishPrepared || program.ID == airlineFishQika) && residentScriptDuration(program) == 5*time.Minute {
-					run.expires = run.entryAt.Add(10 * time.Minute)
+				// Verified hunts can outlast a five-minute trial at world tick speed.
+				if residentScriptDuration(program) == 5*time.Minute {
+					switch program.ID {
+					case airlineFishPrepared, airlineFishQika:
+						run.expires = run.entryAt.Add(10 * time.Minute)
+					case airlineFishSam:
+						// Cross the field and Kuo before hunting in the cave.
+						run.expires = run.entryAt.Add(15 * time.Minute)
+					}
 				}
 				run.battleChosen = true
 			}

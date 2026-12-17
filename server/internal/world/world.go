@@ -106,6 +106,7 @@ type entity struct {
 	microphone           int   // WORKFLG_MICMODE, session only
 	nextResidentReply    time.Time
 	residentConversation nearbyResidentConversation
+	petGuideTell         petGuideThread
 	residentGoldReason   string
 	dbAt                 time.Time // 上次在世界协程里替它同步查库（传言板、强者表）的时间：刷太快就不理，免得卡住所有人
 	// battleScreenUntil 是 BATTLE_CHARMODE_FINAL：结果已送出，客户端还在播最后一回合；收到 BattleDone（EO）或到时为止。
@@ -1449,6 +1450,9 @@ func (w *World) tell(e *entity, rest string, color int) {
 			break
 		}
 	}
+	if e.petGuideTell.actor != to {
+		e.petGuideTell = petGuideThread{}
+	}
 	switch {
 	case to == nil:
 		w.sysMsg(e, fmt.Sprintf("找不到叫 %s 的人。", name), colorYellow)
@@ -1480,6 +1484,12 @@ func (w *World) addToFloor(e *entity) {
 // MAP_appendTailObj puts each entering player after the players already on the tile.
 func (w *World) markTileArrival(e *entity) {
 	if e.kind == "player" {
+		if e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			if stop := r.marjuRoad; stop != nil && *stop != (assistRoutePoint{e.floor, e.x, e.y}) {
+				r.marjuRoad = nil
+			}
+		}
 		w.tileArrivalSeq++
 		e.tileArrival = w.tileArrivalSeq
 	}
@@ -1491,7 +1501,7 @@ func (w *World) placeOnFloor(e *entity, floor, x, y, dir int) {
 		e.ticketStart, e.ticketEnd = 0, 0
 	}
 	delete(w.assistWalks, e)
-	if task := e.assistTask; task != nil && task.resume.tile != nil {
+	if task := e.assistTask; task != nil && (task.resume.tile != nil || task.resume.guard != nil) {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, "位置已重置，请确认后继续")
 	}
 	w.stopWatch(e, true) // 被传送走就不看了

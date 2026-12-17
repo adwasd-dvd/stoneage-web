@@ -149,6 +149,7 @@ func (w *World) startResidentSharedGoal(e *entity, command proto.AssistTaskContr
 	if r.sharedAssist != nil {
 		return false
 	}
+	r.followUpUntil = time.Time{}
 	command.ConfirmGold, command.GoldLimit = true, w.residentDiscretionaryGold(e)
 	run, result := w.holdResidentAssistGoal(e, command, title, goal)
 	if run == nil {
@@ -209,6 +210,21 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			}
 		}
 		w.closeResidentSharedAssist(e.aiActor, run, why)
+
+		// Briefly reconsider a connecting trip after a successful arrival.
+		// Each route checks lastScript and its own location, costs and inventory.
+		switch run.id {
+		case janID, ranchID, dragonReturnID:
+			now := w.now()
+			r.followUpUntil = now.Add(30 * time.Second)
+			r.intent.Until, r.nextIntent = now, now
+		}
+
+		// The statue took all four gems. Retire the spent exchange decision
+		// before a training recall can take us away from the summit.
+		if run.id == compassPrizeID {
+			r.intent.Until, r.nextIntent = w.now(), w.now()
+		}
 
 		// Keep the stone and the landing together before a new decision
 		// (including an unrelated training recall) can move the actor.
@@ -326,8 +342,23 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 	}
 	c := task.resume
 	switch {
+	case task.reason == assistReasonGuardBusy:
+		if c.guard != nil && c.guard.valid(w, e) {
+			return true, ""
+		}
+		return false, "挑战等候已结束"
 	case c.petRoute != nil:
 		return false, "出战宠物不符合路线条件"
+	case !c.helperUntil.IsZero():
+		// A helper may receive medicine from another player after leaving
+		// the party. Keep the cursor, but never extend the original deadline.
+		if w.now().Before(c.helperUntil) && w.shinzoHelperReturning(e, run) {
+			if !task.help.countedWait && !w.residentCanFieldRecover(e) {
+				w.recordAIProfile(e.aiActor, "辅助暂停", run.title+" · 原地等候治疗，最多三分钟。"+task.detail)
+			}
+			return true, ""
+		}
+		return false, "返程等待治疗超时"
 	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
 		return w.residentHealthPauseWait(e, paused)
 	case c.free:
@@ -424,7 +455,8 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		completed := run.lastResult.State == assistTaskCompleted
 		// A transfer may stop for a closed gate or a human taking over.
 		// Keep the model's failure context consistent with the quest ledger.
-		failed := !completed && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
+		waiting := run.lastResult.State == assistTaskPaused && run.lastResult.Reason == assistReasonGuardBusy
+		failed := !completed && !waiting && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
 		if completed {
 			l.planner.queue(ledgerPlanCompleted, now)
 		} else if failed {
@@ -491,9 +523,14 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		return
 	}
 	before := run.task.result()
-	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && run.id == antelopeID &&
-		before.State == assistTaskRunning && antelopeFirstApproach(e) {
-		run.admissionPause = true
+	if e := run.entity; e != nil && p.suspended && !p.retiring && p.entity == e && e.assistTask == run.task && before.State == assistTaskRunning {
+		switch run.id {
+		case antelopeID:
+			run.admissionPause = antelopeFirstApproach(e)
+		case marjuApproachID:
+			p.resident.marjuRoad = residentMarjuRoad(e)
+			run.admissionPause = true
+		}
 	}
 	if run.entity != nil {
 		if cp := w.residentSOTGateCheckpoint(run.entity); cp != nil {

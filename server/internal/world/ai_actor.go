@@ -54,6 +54,7 @@ type aiActorRoster struct {
 	stallModelMetered, stallModelInput, stallModelOutput  uint64
 	modelUsage                                            aiModelUsage
 	scriptHelp                                            ScriptHelpStatus
+	activityReviews                                       ActivityReviewStats
 	arrivals                                              ArrivalStats
 	profiles                                              []*aiActorProfile
 	nextTick                                              time.Time
@@ -168,6 +169,7 @@ type aiActorSave struct {
 	PracticeSpots      map[int]residentTrainingSample      `json:"aiPracticeSpots,omitempty"`
 	Returning          bool                                `json:"aiReturning,omitempty"`
 	GemRestock         *residentGemRestock                 `json:"aiGemRestock,omitempty"`
+	MarjuRoad          *assistRoutePoint                   `json:"aiMarjuRoad,omitempty"`
 	JiajiaRetreat      *residentJiajiaCrystalRetreat       `json:"aiJiajiaRetreat,omitempty"`
 	FreightWalkHome    bool                                `json:"aiFreightWalkHome,omitempty"`
 	TrainingSteps      int                                 `json:"aiTrainingSteps,omitempty"`
@@ -422,6 +424,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				}
 				p.resident.returning, p.resident.trainingSteps = state.Returning, state.TrainingSteps
 				p.resident.gemRestock = state.GemRestock
+				p.resident.marjuRoad = state.MarjuRoad
 				p.resident.jiajiaCrystalRetreat = state.JiajiaRetreat
 				p.resident.freightWalkHome = state.FreightWalkHome
 				p.resident.resupplied = state.Resupplied
@@ -682,6 +685,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			copyTrip := *trip
 			state.GemRestock = &copyTrip
 		}
+		state.MarjuRoad = residentMarjuRoad(e)
 		if retreat := p.resident.jiajiaCrystalRetreat; retreat != nil {
 			checkpoint := *retreat
 			state.JiajiaRetreat = &checkpoint
@@ -880,7 +884,9 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 		w.finishResidentScript(p.entity, "先陪队友行动，之后再尝试脚本", false)
 	}
 	if p.resident != nil {
-		if run := p.resident.sharedAssist; run != nil && run.transferObjective != "" {
+		// Owned companions no longer poll the resident pause deadline.
+		// Retire a helper's return before the party takes control.
+		if run := p.resident.sharedAssist; run != nil && (run.transferObjective != "" || (run.id == shinzoReturn || run.id == shinzoJade) && run.task != nil && run.task.training != nil && len(run.task.training.chain) == 0) {
 			w.cancelResidentSharedAssist(p.entity, run, "先陪队友行动，之后重新规划路线")
 		}
 	}
@@ -891,6 +897,8 @@ func (w *World) attachCompanion(player *entity, p *aiActorProfile) {
 
 func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 	w.sysMsg(player, fmt.Sprintf("你告诉%s：%s", actor.name, text), color)
+	prior := player.petGuideTell
+	player.petGuideTell = petGuideThread{}
 	if actor.aiActor.resident != nil && w.aiActors.adaptiveTraining &&
 		residentTrainingInvitation(text) && chebyshev(player, actor) <= 1 && w.canRecruitResident(player, actor) {
 		w.residentTell(actor, player, "行，组上一起走。")
@@ -898,8 +906,21 @@ func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 		return
 	}
 	if actor.aiActor.resident != nil && heroGuideQuestion(text) {
-		w.showHeroGuide(player, actor, color)
+		w.showHeroGuide(player, actor, color, text)
 		return
+	}
+	if actor.aiActor.resident != nil {
+		answer := petRebirthAnswer(text)
+		if answer == "" && prior.actor == actor && w.now().Before(prior.until) && implicitMarefiaQuestion(text) {
+			answer = marefiaBox + marefiaRepeat
+		}
+		if answer != "" {
+			if marefiaTopic(answer) {
+				player.petGuideTell = petGuideThread{actor: actor, until: w.now().Add(90 * time.Second)}
+			}
+			w.showPetRebirthGuide(player, actor, color, answer)
+			return
+		}
 	}
 	if !w.modelAIActorTell(player, actor, text, color) {
 		w.ruleAIActorReply(player, actor, text, color)

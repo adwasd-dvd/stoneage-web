@@ -253,9 +253,7 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 	// bridge tile is a native challenge, never a walk-through shortcut.
 	// ⑥ SOT-C 1598–1714. Both branches join at the Hottar gate.
 	ninthEnd := []point{{613, 195, 0}, {622, 194, 1300}, {31, 59, 0}, {40, 53, 0}, {52, 44, 0}, {63, 31, 0}, {65, 27, 0}}
-	add(sotCKatan, "卡坦到第九站", "从卡坦村出村到霍特尔村", place(1400, 74, 104), place(1300, 65, 27), append([]point{
-		{72, 108, 0}, {71, 113, 0}, {71, 116, 100}, {259, 175, 0}, {261, 182, 0}, {280, 184, 0}, {308, 184, 0}, {329, 184, 0}, {354, 188, 0}, {364, 194, 0}, {418, 194, 0}, {445, 194, 0}, {481, 194, 0}, {517, 194, 0}, {553, 194, 0}, {589, 194, 0},
-	}, ninthEnd...), nil)
+	add(sotCKatan, "卡坦到第九站", "从卡坦村出村到霍特尔村", place(1400, 74, 104), place(1300, 65, 27), append(katanToHottar(), ninthEnd...), nil)
 	add(sotCSa, "萨村到第九站", "从萨村经愿藏桥到霍特尔村。守桥时须手动挑战愿藏，打赢点继续", place(1000, 92, 99), place(1300, 65, 27), append([]point{
 		{97, 121, 0}, {77, 115, 0}, {58, 114, 0}, {50, 116, 0}, {49, 116, 100},
 		{629, 491, 0}, {609, 479, 0}, {589, 455, 0}, {573, 439, 0}, {531, 399, 0}, {506, 371, 0}, {476, 341, 0}, {475, 323, 0}, {471, 311, 0}, {471, 303, 0}, {472, 298, 0}, {472, 297, 0}, {472, 292, 0},
@@ -293,4 +291,11 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 		{79, 73, 0}, {91, 77, 0}, {98, 81, 0}, {109, 81, 0},
 	}, nil)
 	return programs
+}
+
+// North 37 and SOT C9 share this road up to the Hottar entrance.
+func katanToHottar() []classicWalkPoint {
+	return []classicWalkPoint{
+		{72, 108, 0}, {71, 113, 0}, {71, 116, 100}, {259, 175, 0}, {261, 182, 0}, {280, 184, 0}, {308, 184, 0}, {329, 184, 0}, {354, 188, 0}, {364, 194, 0}, {418, 194, 0}, {445, 194, 0}, {481, 194, 0}, {517, 194, 0}, {553, 194, 0}, {589, 194, 0},
+	}
 }

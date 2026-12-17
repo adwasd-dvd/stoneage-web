@@ -360,7 +360,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	routeDone := !t.strictOrder || t.step >= len(d.script.Steps)
 	if routeDone && transport && d.craft == nil && e.floor == d.floor && d.anchor.reached(e.x, e.y) {
 		detail := "已到站"
-		if hint := w.sceneryHandoff(d); hint != "" {
+		if hint := w.sceneryInstruction(e, d); hint != "" {
 			detail += "。" + hint
 		}
 		w.finishPlayerAssistTask(e, "done", detail)
@@ -405,7 +405,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 				// unavailable. Capture the active policy's resume threshold
 				// so the reported condition holds even if the script ends.
 				if task.residentFieldRecovery.pauseBelow > 0 && state.reason == "no_recovery" {
-					w.pausePlayerAssistUntil(e, reason, "当前没有可用的野外回复手段，请补给后继续",
+					w.pausePlayerAssistUntil(e, reason, fmt.Sprintf("当前没有可用的野外回复手段，请补充回复药或治疗，继续所需耐久为%d%%", policy.resumeAt),
 						assistResumeCondition{encounterHP: policy.resumeAt})
 				} else {
 					task.recoveryHold = reason
@@ -631,7 +631,13 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 	case activities.RouteUseFeather:
 		w.usePlayerTrainingFeather(e, task, step)
 	case activities.RouteGate:
-		npc := w.residentActivityNPC(route)
+		var npc *entity
+		if d.program != nil && mmFlightFloor(d.program.ID) != 0 {
+			// The generic gate lookup reads only the first WARP (5578).
+			npc = w.mmFlightGate()
+		} else {
+			npc = w.residentActivityNPC(route)
+		}
 		if npc == nil {
 			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "找不到路线指定的原生通关员")
 		} else if !goal.reached(e.x, e.y) {
@@ -652,6 +658,11 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			} else if d.program != nil && d.program.ID == sotDMine && w.sotMiner(e) != npc {
 				w.finishPlayerAssistTask(e, "stopped", "矿工免费入口已变化")
 				return
+			} else if d.program != nil && mmFlightFloor(d.program.ID) != 0 {
+				if chebyshev(e, npc) != 1 || e.floor != 5540 || step.To != mmFlightFloor(d.program.ID) || w.mmFlightBlock(e, d.program.ID) != "" || e.window != nil {
+					w.pausePlayerAssistTaskFor(e, assistReasonNPC, "飞龙场入口或通行条件已变化")
+					return
+				}
 			} else if d.program != nil && !w.script2GateReady(e, npc, step, d.program.Requirements().Gates) {
 				w.pausePlayerAssistTaskFor(e, assistReasonNPC, "免费通关条件或入口已变化，请核对后再继续")
 				return
@@ -681,6 +692,15 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 			}
 		})
 	case activities.RouteWalk:
+		// A manual equipment pause advances the cursor before the player
+		// resumes. The bridge guard may have respawned in the meantime.
+		if script := t.destination.script; script != nil && index > 0 && index < len(script.Steps) {
+			prev := script.Steps[index-1]
+			if prev.Action == activities.RoutePause && prev.Floor == e.floor && w.scriptBridgeGuard(e, prev.SkipPauseIfEquipped, step.At) != nil {
+				w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+				return
+			}
+		}
 		if b := t.sceneryBattle(); b != nil {
 			if guard := b.guard(w, e, step.At); guard != nil {
 				if e.aiActor == nil {
@@ -711,8 +731,9 @@ func (w *World) checkPlayerTrainingVitals(e *entity, campaign bool) bool {
 	preferRide := campaign && e.pets.Battle == e.pets.Ride && e.assist.mountThreshold() > e.assist.petHP
 	pause := assistPause{}
 	if e.char.HP >= 0 && e.char.HP*100 < maxHP*charBelow {
-		pause = assistPause{kind: assistReasonPlayerHP, reason: "人物体力不足，回复后继续",
-			resume: assistResumeCondition{charHP: e.assistResumePercent(charBelow)}}
+		target := e.assistResumePercent(charBelow)
+		pause = assistPause{kind: assistReasonPlayerHP, reason: fmt.Sprintf("人物体力不足，使用回复药或治疗精灵恢复到%d%%后继续", target),
+			resume: assistResumeCondition{charHP: target}}
 	} else if p := w.petAt(e, e.pets.Battle); !preferRide && p != nil && p.HP*100 < w.petMaxHP(p)*petBelow {
 		pause = assistPause{kind: assistReasonPetHP, reason: "战宠体力不足，回复或更换战宠后继续",
 			resume: assistResumeCondition{petHP: e.assistResumePercent(petBelow)}}
@@ -811,7 +832,9 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 	gold := e.char.Gold
 	w.face(e, npc)
 	w.talkNPC(e, npc)
-	if win := e.window; win != nil && win.npc == npc.id && win.seq == seqWarpMan && win.buttons&BtnYes != 0 &&
+	program := task.training.destination.program
+	flight := program != nil && mmFlightFloor(program.ID) == destination && w.mmFlightConfirm(e, npc, destination)
+	if win := e.window; win != nil && win.npc == npc.id && (win.seq == seqWarpMan || flight) && win.buttons&BtnYes != 0 &&
 		win.cost <= task.training.budget && win.cost <= e.char.Gold && w.assistGoalAllows(e, win.cost) {
 		w.npcWindowReply(e.id, npc.id, win.seq, BtnYes, "")
 	}
@@ -865,7 +888,7 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 		}
 		return e.party == nil && nativeRouteAvoidsWild(d.script, e.floor, area), !playerAssistTransport(d)
 	}
-	if task.meng != nil {
+	if task.meng != nil || task.start.ID == marjuApproachID {
 		return true, false
 	}
 	if task.mine != nil {

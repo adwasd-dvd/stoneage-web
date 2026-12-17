@@ -158,7 +158,7 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
-	if plan.ID == foobaPlan && step.Target.Action == "feather" {
+	if (plan.ID == foobaPlan || plan.ID == "five-brothers") && step.Target.Action == "feather" {
 		// The flight starts in place. (0,0) is not a walking destination.
 		distance = 0
 	}
@@ -176,11 +176,32 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		minutes *= 1.5
 		reasons = append(reasons, "计入挑战风险")
 	}
+	if plan.ID == "five-brothers" && step.Phase == "accept" && step.Target.Action == "feather" && step.Target.To == 5106 && e.floor == 31610 {
+		if score := w.brothersFollowUp(e); score > 0 {
+			// Estimate the two opportunities together, without committing to either reward.
+			value = (value + minutes*score) / 2
+			reasons = append(reasons, "领奖后余票可接黄金羚羊，届时重新评估")
+		}
+	}
+	if plan.ID == "goaya" && step.Phase == "accept" && (e.floor == 3110 && step.Target.To == 4000 || e.floor == 4000) && w.canPlanGoayaMail(e) {
+		value = (value + minutes*mailStartValue) / 2
+		reasons = append(reasons, "领宠后可带贝壳送信换红玉手环，届时再评估")
+		if e.floor == 4000 && preferredQuestFeather(e, 13064, 13044) >= 0 && e.pets.freeCount() >= 2 && w.freeBagSlots(e) >= 5 && w.residentRanchReady(e) {
+			value += minutes * ranchWorkValue / 2
+			reasons = append(reasons, "留票可在送信后返村打工")
+		}
+	}
 	if plan.ID == foobaPlan && step.Phase == "accept" && e.floor == 3000 {
 		if score, reason := w.foobaFollowUp(e, state); score > 0 {
 			value += minutes * score
 			reasons = append(reasons, reason)
 		}
+	}
+	// From the feather landing or beside Baal, credit only a
+	// feasible logging job and rank it again once the permit is earned.
+	if plan.ID == "forestry-permit" && step.Phase == "accept" && e.floor == 3300 && step.Target.Floor == 3300 && (distance <= 1 || southFeatherStop(e)) && w.canPlanCedar(e) {
+		value = max(value, minutes*cedarWorkValue)
+		reasons = append(reasons, "已到乌鲁力村，持加加羽毛，领证后可伐木换手环和 20000 石币")
 	}
 	if plan.ID == "forestry-permit" && step.Phase == "accept" && step.Target.To == 3300 && w.cedarAfterJan(e) {
 		// Split the value of the wood job over preparation and collection.
@@ -258,7 +279,13 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 // A prepared resident leaving Jaja can trade the antidote in the same room.
 // Count half the potential follow-up score and rank the actual exchange anew.
 func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, string) {
-	if !w.hasItem(e, 2481) || w.hasItem(e, 1264) || w.residentQuestFeatherCount(e, "feather:3300") < 2 ||
+	if !w.hasItem(e, 2481) || w.residentQuestFeatherCount(e, "feather:3300") < 2 {
+		return 0, ""
+	}
+	return w.foobaRewardOpportunity(e, state)
+}
+func (w *World) foobaRewardOpportunity(e *entity, state residentDecisionState) (float64, string) {
+	if w.hasItem(e, 1264) ||
 		!w.residentIslandQuestReady(e) || state.PetLevel < 60 || w.residentDownBlocked(e, 138) || w.residentSharedTrainingDanger(e, 138) {
 		return 0, ""
 	}
@@ -275,4 +302,30 @@ func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, 
 		return 0, ""
 	}
 	return min(6, (4+gear)/(1+3.0/30)) / 2, prize.Name + "可另换，" + reason
+}
+
+// Quote the existing hunt on a private copy after the tower ticket.
+// One pet slot is needed for each quest. Never assign a pet or spend a
+// ticket here; actual travel and the next bid both check live state.
+func (w *World) brothersFollowUp(e *entity) float64 {
+	if e.pets.freeCount() < 2 || e.eventNow(31) || e.eventDone(31) || e.eventNow(30) || e.eventDone(30) || e.eventNow(54) || e.eventDone(54) {
+		return 0
+	}
+	slot, item := w.residentScriptNamedItem(e, "feather:5106")
+	if item == nil {
+		return 0
+	}
+	probe, bag := *e, *e.inv
+	if item.count() == 1 {
+		bag[slot] = nil
+	} else {
+		ticket := *item
+		ticket.Pile--
+		bag[slot] = &ticket
+	}
+	probe.inv = &bag
+	probe.floor = 31706
+	probe.setEventDone(31)
+	_, score := w.residentAntelope(&probe)
+	return score
 }

@@ -1,6 +1,7 @@
 package world
 
 import (
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -35,7 +36,7 @@ func TestSOTDSeventh(t *testing.T) {
 		now := w.now()
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
-		if w.sotReturnEntry(e).GoldBudget != 2000 || !strings.Contains(w.sotEntry(e).Reason, "补购") {
+		if w.sotReturnEntry(e).GoldBudget != 2000 || !strings.Contains(w.sotReturnEntry(e).Progress, "已有萨姆吉尔集体羽毛") || strings.Contains(w.sotEntry(e).Reason, "补购") || !strings.Contains(w.sotEntry(e).Progress, "无需另买") {
 			t.Errorf("shop ready=%t entry=%+v", w.sotSeventhReady(), w.sotEntry(e))
 			return
 		}
@@ -282,5 +283,63 @@ func TestSOTDRejoinShop(t *testing.T) {
 	e.char.Gold = 0
 	if entry, v := next.residentSOT(e); v == 0 || entry.ID != sotFirstQuest {
 		t.Fatalf("walk fallback %+v", entry)
+	}
+}
+
+func TestSOTNewGroupBeforePayment(t *testing.T) {
+	game := *testWorldGame(t)
+	game.Items = maps.Clone(game.Items)
+	w, db, g := setupWithGame(t, &game)
+	gemLibrary(t, w)
+	c := newChar(t, db, "sot-paid", 1000, 92, 99)
+	w.Enter(c, &fakeClient{})
+	checked := false
+	exChar(w, int(c.ID), func(e *entity) {
+		e.char.Gold = 5000
+		e.char.Level = 90
+		for _, id := range []int{2580, 13042} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		if a := w.sotEntry(e); !strings.Contains(a.Reason, "补购") {
+			t.Errorf("other village %+v", a)
+		}
+		task, res := w.startAssistTask(e, proto.AssistTaskControl{ID: sotReturnPurchase, ConfirmGold: true, GoldLimit: 2000})
+		if task == nil {
+			t.Error(res)
+			return
+		}
+		cp := w.assistTaskCheckpoint(e, task)
+		if cp == nil {
+			t.Error("missing purchase checkpoint")
+			return
+		}
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "purchase" || !strings.Contains(k.Next, "2000") {
+			t.Errorf("purchase guide %+v", k)
+		}
+		w.addItem(e.inv, w.newItem(g.Items[13041]))
+		original := game.Items[13041]
+		wrong := *original
+		wrong.Argument = "1 1000 93 99"
+		game.Items[13041] = &wrong
+		if w.sotReturnGroup(e, sotShop(6, 1000)) {
+			t.Error("wrong landing accepted")
+		}
+		game.Items[13041] = original
+		if k := w.assistQuestKnowledge(e, task); k == nil || k.Phase != "unconfirmed" {
+			t.Errorf("stale guide %+v", k)
+		}
+		w.stepSOT(e, task)
+		if task.state != "stopped" {
+			t.Error("stale purchase still active")
+		}
+		e.assistOffer, e.assistCheckpointStored = cp, true
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || e.char.Gold != 5000 || !w.hasItem(e, 2580) || !w.hasItem(e, 13041) || w.hasItem(e, 13061) {
+			t.Error("unexpected purchase")
+		}
+		checked = true
+	})
+	if !checked || w.Panics() != 0 {
+		t.Fatal("incomplete group check")
 	}
 }

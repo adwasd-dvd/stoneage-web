@@ -88,7 +88,7 @@ func TestMarefiaSceneryCatalog(t *testing.T) {
 	if !ok {
 		t.Fatal("missing catalog")
 	}
-	want := map[string]int{"mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
+	want := map[string]int{mmKakUru: 20, mmKakDodo: 20, mmKakBridge: 20, mmReferral: 30, mmRescue: 30, "mm-katan-15": 20, "mm-blue-45": 50, "mm-mine-70": 75, "mm-kinzo-35": 40, "mm-kinzo-40": 45}
 	for id, c := range sceneryCases {
 		want[id] = c.next
 	}
@@ -124,7 +124,7 @@ func TestMarefiaSceneryRoutes(t *testing.T) {
 	if library == "" {
 		t.Skip("set STONEAGE_SHARED_TEST_LIBRARY")
 	}
-	floors := map[string]int{"mm-mine-70": 31201, "s2-cef88f7328b6": 300}
+	floors := map[string]int{mmKakUru: 3400, mmKakDodo: 3400, mmKakBridge: 3400, "mm-mine-70": 31201, "s2-cef88f7328b6": 300}
 	for id, c := range sceneryCases {
 		floors[id] = c.floor
 	}

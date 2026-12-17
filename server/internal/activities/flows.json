@@ -4783,6 +4783,9 @@
         "Phase": "accept",
         "DialogueEvent": 28,
         "Title": "跟第一层的吉诺接谜题",
+        "Travel": [
+          {"Floor": 31610, "Action": "feather", "To": 5106, "Solo": true}
+        ],
         "FreeBag": 5,
         "Require": {
           "NotActive": 28,
@@ -11942,7 +11945,7 @@
     "Source": "脚本2 1.82 水田家、extra/event/marju、marju01、genout/wpm_120_19_15",
     "Event": 38, "Level": 50, "Item": 2687, "Quantity": 1,
     "Solo": true, "RequirementPhases": true, "EscapeWild": true,
-    "EntryFeathers": [1000, 1300], "RunMinutes": 45,
+    "EntryFeathers": [1000, 1300], "RunMinutes": 100,
     "Reward": {"SpendItems": [2687], "Unlock": "取得切绳石并回村领取随机谢礼", "Minutes": 12},
     "Stage": [
       {

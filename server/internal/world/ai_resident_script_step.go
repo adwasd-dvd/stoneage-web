@@ -153,6 +153,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				continue
 			}
 			floor, x, y := e.floor, e.x, e.y
+			if id == "five-brothers" && e.floor == 31706 && e.eventDone(31) && w.nativeActivityComplete(e, plan) && w.canDepartBrothers(e) {
+				run.advance()
+				return false
+			}
 			if w.pursueResidentActivity(e, id) {
 				if e.floor != floor || e.x != x || e.y != y || e.fight != nil {
 					run.stagnant = 0
@@ -315,6 +319,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail("尚未映射的辅助工具设置")
 		}
 	case "w", "talk":
+		if to := mmFlightFloor(run.script.ID); to != 0 && (e.floor != 5540 || e.x != 500 || e.y != 647 || w.mmFlightBlock(e, run.script.ID) != "") {
+			return fail("飞龙场入口或通行条件已变化")
+		}
 		return w.runResidentNPCAction(e, run, "当前位置没有唯一可交谈的原生 NPC", func() bool {
 			return w.residentScriptTalk(e, op, a)
 		}, native, fail)
@@ -324,6 +331,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 		}, native, fail)
 	case "button":
 		label := scriptArg(a, 0)
+		if to := mmFlightFloor(run.script.ID); to != 0 && !w.mmFlightConfirm(e, w.mmFlightGate(), to) {
+			return fail("请核对飞龙场通行窗口")
+		}
 		if label == "任务日志" {
 			break // Native task conditions read the real journal directly.
 		}

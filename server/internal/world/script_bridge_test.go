@@ -15,39 +15,88 @@ func bridgeInstructions(to activities.Point) [][]string {
 }
 
 func TestScriptBridgePlayer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		y    int
+		to   activities.Point
+	}{
+		{"north", 298, activities.Point{472, 291}},
+		{"southwest", 296, activities.Point{470, 303}},
+		{"southeast", 296, activities.Point{474, 303}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("equipped", func(t *testing.T) { checkPlayerBridge(t, tc.y, tc.to, false) })
+			t.Run("guard returns during equipment pause", func(t *testing.T) { checkPlayerBridge(t, tc.y, tc.to, true) })
+		})
+	}
+}
+
+func checkPlayerBridge(t *testing.T, y int, to activities.Point, late bool) {
+	t.Helper()
 	w, _, id, p, now := gapPlayer(t, "bridge-player")
 	var task *playerAssistTask
 	var item *Item
+	var guard *entity
 	w.Do(func() {
 		e := w.players[id]
-		w.placeOnFloor(e, 100, 472, 298, 0)
-		p.Floor, p.Anchor = 100, activities.Point{472, 298}
+		w.placeOnFloor(e, 100, 472, y, 0)
+		p.Floor, p.Anchor = 100, activities.Point{472, y}
 		p.Entries = []activities.ScriptEntry{{Floor: 100, Anchor: p.Anchor}}
 		p.Contract.Requires.At = &activities.ContractPlace{Floor: 100, Anchor: p.Anchor}
-		to := activities.Point{472, 291}
+
 		p.Contract.Produces.At = &activities.ContractPlace{Floor: 100, Anchor: to}
 		p.Code = bridgeInstructions(to)
 		delete(w.importedAssistRoutes, p.ID)
 		w.loadScript2AssistRoutes(w.assistPrograms)
 		item = w.newItem(w.game.Items[18546])
-		e.inv[data.SlotDeco1] = item
+		if late {
+			e.inv[data.EquipSlots] = item
+		} else {
+			e.inv[data.SlotDeco1] = item
+		}
 		task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: p.ID})
 		if task == nil {
 			t.Error("could not start")
 			return
 		}
 		w.tickPlayerAssistTasks()
-		if task.state != "paused" || task.training.step != 0 || e.fight != nil || e.y != 298 {
+		if task.state != "paused" || task.training.step != 0 || e.fight != nil || e.y != y {
 			t.Errorf("must wait before crossing: %s step %d", task.state, task.training.step)
 			return
 		}
-		guard := w.scriptBridgeGuard(e, task.training.destination.script.Steps[0].SkipPauseIfEquipped, to)
+		guard = w.scriptBridgeGuard(e, task.training.destination.script.Steps[0].SkipPauseIfEquipped, to)
 		if guard == nil {
 			t.Error("missing guard")
 			return
 		}
 		w.npcEnemyHide(guard)
 	})
+	if late && !t.Failed() {
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+		w.Do(func() {
+			e := w.players[id]
+			w.tickPlayerAssistTasks()
+			if task.state != "paused" || task.training.step != 1 || e.inv[data.EquipSlots] != item {
+				t.Errorf("expected equipment pause, got %s at %d", task.state, task.training.step)
+				return
+			}
+			e.inv[data.SlotDeco1], e.inv[data.EquipSlots] = item, nil
+			*now = now.Add(w.npcEnemyRevivalTime(guard) + time.Second)
+			w.npcEnemyLoop(guard)
+		})
+		if t.Failed() {
+			return
+		}
+		w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume"})
+		w.Do(func() {
+			e := w.players[id]
+			w.tickPlayerAssistTasks()
+			if e.assistTask != task || guard.hidden() || task.state != "paused" || task.reason != assistReasonUser || task.detail != bridgePrompt || task.training.step != 1 || e.inv[data.SlotDeco1] != item || e.x != 472 || e.y != y || e.fight != nil {
+				t.Errorf("returned guard: %s %q at %d,%d", task.state, task.detail, e.x, e.y)
+			}
+			w.npcEnemyHide(guard)
+		})
+	}
 	if t.Failed() {
 		return
 	}
@@ -59,7 +108,7 @@ func TestScriptBridgePlayer(t *testing.T) {
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 		}
-		if task.state != "done" || e.x != 472 || e.y != 291 || e.inv[data.SlotDeco1] != item {
+		if task.state != "done" || e.floor != 100 || w.countItem(e, 18546) != 0 || e.x != to[0] || e.y != to[1] || e.inv[data.SlotDeco1] != item {
 			t.Errorf("resume %s at %d,%d", task.state, e.x, e.y)
 		}
 	})

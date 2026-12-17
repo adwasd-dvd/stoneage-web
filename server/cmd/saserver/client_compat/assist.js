@@ -532,10 +532,13 @@ const poleSource = { target: "quest:hero-kamei-pole", label: "查看仙人钓竿
 const heroReturn = { target: "quest:hero-island-campaign", label: "查看英雄岛连做进度" };
 const preparationLinks = new Map([
   ["quest:jan-family", [
-    { target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在奇喀喀村可直接开始）" },
+    { target: "marlon-jan", label: "查看马伦的红虎（交信后从吉德家步行出门，无需羽毛）" },
+    { target: "quest:goaya-mail", label: "查看哥亚山送信（从哥亚山一层或卡鲁它那牧场出发需交回信，已在奇喀喀村可直接开始）" },
     { target: "quest:forestry-permit", label: "查看采伐许可证（交信后可从吉德家飞到乌鲁力村，另备加加羽毛）" }]],
+  ["quest:dragon-return", [{ target: "quest:haro-herb", label: "查看塔姆塔姆的草药（龙洞领奖返加加后可步行前往）" }]],
   ["quest:haro-herb", [{ target: "quest:goaya", label: "查看哥亚山领宠（交药后可从小姑娘家飞往卡鲁它那，保留护身符）" }]],
-  ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" }]],
+  ["quest:ranch-blue", [{ target: "quest:goaya-mail", label: "查看哥亚山送信（仅从哥亚山一层出发需交回信，已在卡鲁它那村可直接步行）" },
+    { target: "quest:jan-family", label: "查看强恩一族（交过回信，牧场领薪后无待兑证明，带介绍信和奇喀喀羽毛出发）" }]],
   ["quest:goaya-mail", [
     { target: "quest:goaya", label: "查看哥亚山领宠（另需宠位，领宠会交出一枚贝壳）" },
     { target: "quest:jan-family", label: "查看强恩一族（交回信后可从一层飞往奇喀喀村）" },
@@ -641,6 +644,7 @@ const sotLines = [
 // Mirror the tasks that retire a pending same-ID login checkpoint only
 // after a fresh start succeeds on the server.
 const replacesCheckpoint = new Set([
+  "quest:marju-approach",
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
@@ -762,7 +766,7 @@ const taskGroups = [
     hint: "16 级起可接，至少留 4 格。对手最高 40 级且带宠，请带战宠和回复药。① 从柯奥或萨村出发，找老人萨顿领足迹。② 从老人家进洞，已带足迹也可从渔村走。分别在一层找小阵、三层找小守、五层找咪雅，选目标会依次挑战，单选带路则停下后手动挑战。⑦ 步行回柯奥交三宝和足迹换秘药。多余的请先寄存，已穿戴的先卸下。" },
   { title: "龙洞任务", aliases: "智能解龙洞 龙的巢穴 乌鲁力 龙的魅力之笛 疾速的龙的玉 刚气的龙的玉 钢格的龙的玉 龙之衣 龙之枪 龙之盔甲", ordered: true,
     finish: ["quest:dragon-return"], rewards: ["quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe"],
-    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力出发，或在奇喀喀村、马伦家使用乌鲁力单人羽毛，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。领奖后可另选单人羽毛返回加加村。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
+    routeHint: choices => [...choices.values()].includes("连做") ? "单人从乌鲁力村或医院出发，或在奇喀喀村、马伦家使用乌鲁力单人羽毛，留 4 格，备战宠和回复药。选一件奖励启动连做，领笛后在四至六层打三玉，过七楼守卫后自动兑换。领奖后可另选单人羽毛返回加加村。多余的玉和笛子请先寄存。只选带路时需自行对话、战斗和兑换。" : "",
     approach: ["dragon-flute", "dragon-speed", "dragon-power", "dragon-armor", "dragon-gate", "dragon-elder", "dragon-robe", "s2-92a7e1c2a66c", "dragon-mail"],
     hint: "建议留 4 格。① 乌鲁力出发，到一层找守护者领龙的魅力之笛。②③④ 带笛在四、五、六层分别停下，关闭逃跑，原地遇敌打疾速、刚气、钢格三玉。⑤ 集齐后找七层守卫，单人过关。可先听说明，再从衣、枪、盔甲中任选一件。确认兑换会收走三玉和笛子。" },
   { title: "超特级矿证书", main: "quest:mine-certificate",
@@ -771,7 +775,7 @@ const taskGroups = [
     approach: ["ore-shop", "ore-lower", "s2-cba73505bdcd", "ore-second", "ore-exchange"],
     hint: "建议留 5 格，矿坑有小偷。① 萨村出发，在柜台自行购买超特级采石权利书，往南两格找入口（412,339）。② 单人入坑后上三层。③ 到落石，关闭逃跑，自行战斗和对话。④ 到第二处继续打矿。⑤ 集齐 5 块超特级矿石后去五层，确认数量再换采石鉴定书。" },
   { title: "黄金羚羊", main: "quest:golden-antelope",
-    mainHint: "完成成人礼，单人从福村或带福村羽毛从达那巫女处出发，留四格和一个宠位。优先使用单人羽毛，也可用同村集体羽毛。自动借镜、七层打真实之眼、领衣、还原镜换摩娜西普。分段带路需手动交互。",
+    mainHint: "完成成人礼，五兄弟任选一宠后可带达那和福村羽毛飞往达那。也可单人从福村或带福村羽毛从达那巫女处出发，留四格和一个宠位。优先使用单人羽毛，也可用同村集体羽毛。自动借镜、七层打真实之眼、领衣、还原镜换摩娜西普。分段带路需手动交互。",
     aliases: "金羊 吉鲁采石场 采石所管理人 采石场的钥匙 看门者 心性之镜 真实之眼 精灵之石 精灵的使者 库伊老爷爷 福尔德村 摩娜西普 真知之间 哈恩的使者 精灵之木 守护精灵的衣服", ordered: true,
     approach: ["antelope-dana-manager", "antelope-manager-gate", "antelope-first-stone", "antelope-ford-kui", "antelope-mirror-eye", "antelope-return-stone", "antelope-hahn", "antelope-truth", "antelope-tree", "s2-73628024b7ee-p1236", "s2-73628024b7ee-p1590", "s2-73628024b7ee"],
     hint: "首次调查先完成成人礼。① 从达那到管理人，手动接调查拿钥匙。② 到三层找看门者，单人确认入场。③ 首次直上九层接委托，再从福村找库伊借镜。④ 借心性之镜后去七层，自行遇敌。⑤ 完成借镜并拿到真实之眼再回九层。⑥ 找哈恩的使者。⑦ 选（8,9）的使者，确认消耗真实之眼。⑧ 找精灵之木领衣服。保留原镜，补借的镜子不能换宠。" },
@@ -800,8 +804,8 @@ const taskGroups = [
     } },
   { title: "水田家送信", main: "quest:marju-mail", aliases: "马祖 邮寄物 卡伊特 切绳石", ordered: true,
     mainHint: "50 级起，单人从霍特尔村出发，备萨村和霍特尔村羽毛各一张。选目标可接信、穿过迷宫、找卡伊特换切绳石，再回村找马祖领一件随机武器。单选带路只到站。",
-    approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
-    hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
+    approach: ["quest:marju-approach", "s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
+    hint: "从卡坦出发可选步行备票，带萨村羽毛，缺霍特尔单人羽毛时可花 2000 石币购买。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
   { title: "逃走的呼拔拔", main: "quest:fooba-antidote", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
     mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。从零开始留 11 格，已有竖琴或骨头只需留剩余空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
@@ -841,7 +845,7 @@ const taskGroups = [
     "s2-dff4ea3ecc0e", "s2-eb5a6bc1d187", "s2-11a8c1c282ae", "s2-07e5407727dd", "s2-3e6d2af1dcb6"],
     hint: "寻找失踪的孙女可做到龙王。涛之圣石可接公文任务，炎之圣石可接换钥匙与乘机。带路段到站即停。埋好守护后自行回福村，确认票价再乘机，到米兰达机场后选取石路线。" },
   { title: "五兄弟之谜", main: "quest:five-brothers", aliases: "五兄弟人龙 5兄弟 黄人龙",
-    mainHint: "选目标可从达那村东门步行去五兄弟洞窟，无需福尔德羽毛。留一个宠物空位，交智慧晶石前可选奖励。单选带路只走所选路段。",
+    mainHint: "方位之祀十楼可确认使用一张达那羽毛，石像兑奖另选。选目标可从达那村东门步行去五兄弟洞窟，无需福尔德羽毛。留一个宠物空位，交智慧晶石前可选奖励。单选带路只走所选路段。",
     routes: ["assa-94b0d99e1d35"], hint: "交付智慧晶石前可选择奖励。达那路线只负责带路。" },
   { title: "哥亚山领宠", main: "quest:goaya", approach: goayaAccess, ordered: true,
     hint: "领宠任务需 10 级，留一个宠物空位。从塔姆塔姆村小姑娘家出发时，单人使用一张卡鲁它那羽毛。先接青年委托，再向商人取贝壳，最后回山交付。单选带路只到站，送花送信是另一项任务。" },
@@ -850,7 +854,7 @@ const taskGroups = [
     hint: "带上贝壳，找乌力斯凯领信，到花店取月光花，找乌力美交花和信，再对话一次取回信，最后交给乌力斯凯。按所在楼层选带路段，换层缺口和对话需手动完成。" },
   { title: "强恩一族", main: "quest:jan-family", aliases: "阿鲁姆山", ordered: true,
     approach: ["s2-47d27aa1b764-p389", "s2-47d27aa1b764-p407", "s2-3ed755dc0919-w1621", ...banditGates.keys()],
-    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
+    mainHint: "从奇喀喀村单人出发，备好战宠和三格背包。哥亚山交回信后也可从一层出发，或在卡鲁它那牧场领薪后确认无待兑证明，携介绍信出发，去程另用一张奇喀喀羽毛。选目标可接委托、过三关、挑战山贼三人组，再向沙拉送发饰，回村交信。返村优先用单人羽毛，也可用奇喀喀村集体羽毛。缺返村羽毛时会先确认 2000 石币。分段带路只到站。",
     hint: "先找吉德的朋友、吉德，再向吉德的儿子拿发饰。自行到近藏桥南或洞内，第一关按起点二选一。单人面对守卫说暗号，过关后按下一段起点补走几步。过三关后先挑战山贼三人组，再手动找强恩和妻子，给沙拉送发饰，回去向强恩转告她的决定，再找沙拉拿信，回村交给吉德。" },
   { title: "采伐许可证", main: "quest:forestry-permit", aliases: "伐木许可证 加加伐木",
     hint: "从吉德家起步需乌鲁力和加加羽毛各一张，分次确认。领到采伐许可证即停。英雄岛涛之圣石需要这张证，想换手环请另选加加伐木。" },
@@ -872,8 +876,8 @@ const taskGroups = [
     hint: "从水城旅馆找邬莉叶，手动接任务。按所在旅馆选择巴克路线，到站后手动对话挑战。" },
   { title: "阿布洞", routes: ["s2-baaa2b28a61e", "s2-d666e41adbe5"] },
   { title: "马伦的红虎", aliases: "少女红虎 红虎任务智能版 奇喀喀 卡特利奴 加特力奴", ordered: true, prep: ["quest:marlon-flight"],
-    routes: ["marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
-    hint: "乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
+    routes: ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
+    hint: "强恩交信后可从吉德家步行到村内起点，无需羽毛。乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
   { title: "梦德洞窟", main: "quest:meng-cave",
     mainHint: "30 级完成成人仪式，单人从渔村出发。保留五格，按需买三张羽毛（最多 11500 石币），自动挑战愿藏和悟、交还保护石并回柯尔克领奖。分段带路需手动交互。",
     aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
@@ -888,7 +892,7 @@ const taskGroups = [
     } },
   { title: "偷吃粮食的老鼠", main: "quest:jiajia-mouse", routes: ["s2-6c710877dbd0", "s2-6c710877dbd0-p13", "s2-6c710877dbd0-p25", "s2-851a3c3f5211", "s2-851a3c3f5211-p14", "s2-851a3c3f5211-p20"], hint: "建议50级。带不可思议的贝壳到加加村找帕尔多，留两个背包空位。拿到鼠牙后进村长家打吉比，集齐鼠牙和鼠骨再交任务。" },
   { title: "塔姆塔姆的草药", main: "quest:haro-herb", routes: ["s2-f3bc5f1b10cd"],
-    hint: "从塔姆塔姆村单人出发。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
+    hint: "单人从塔姆塔姆村出发，或在龙洞领奖返加加后带上奖品，从加加步行前往塔姆塔姆。返程优先用单人羽毛，也可用同村集体羽毛。没有羽毛时可确认花 2000 石币购买。带路只走哈罗山五层，取药交付请选择目标。不要指定香草补血。" },
   { title: "动物园", aliases: "伊甸地下通道 席格 拉斯基 黑色的旗", parts: ["quest:eden-white-radish", "quest:eden-radish-trade"], routes: ["s2-e1fb0e978102", "assa-edde04017516", "s2-e1fb0e978102-walk828", "sig-return-for-flag", "s2-b7eeccf1f04b"] },
   { title: "金暴洞练级", main: "assa-7d3e5e02c968", hint: "使用金飞航空机票，再经普通出口步行到练级区。" },
   { title: "伊甸五城步行", routes: [
@@ -1918,7 +1922,7 @@ export class FieldAssist {
         : chosen.id === "quest:dream-trip"
         ? `按进度向老人领光、按时段进洞并挑战卡卡金宝。确认交出${materialNames}？仙人会收走全部同类物品，持有多件时停止。本次只送一趟。先见之光登出会消失，放弃重接可能扣 1 点魅力。`
         : chosen.id === "quest:golden-antelope"
-        ? `单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
+        ? `${[13067, 13047].includes(confirmItems[0]) && [13065, 13045].includes(confirmItems[1]) ? "先使用一张达那羽毛，保留五兄弟的宠物和饰品。" : ""}单人按进度借镜、在七层遇敌、交眼领衣并还原镜换摩娜西普。确认消耗以下物品？${materialNames}`
         : chosen.id === "quest:meng-cave"
         ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
@@ -1940,9 +1944,9 @@ export class FieldAssist {
         : chosen.id === "quest:sadon"
         ? `将挑战尚未取回传家宝的盗贼。老人会收走清单中每种物品的全部副本。确认交出${materialNames}，换取秘药？`
         : chosen.id === "quest:rex-mine"
-        ? `${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
+        ? `${confirmItems.includes(13067) ? "先消耗一张达那村单人羽毛飞往达那村，保留贝壳与卡鲁娜矿石。" : ""}${confirmItems.includes(2535) ? "未过关时会挑战矿工巴卡斯，请先备好战宠。" : ""}按进度使用或交出${materialNames}。领到入场证即停，不会使用或补票。确认继续？`
         : garuna
-        ? `${chosen.title}。将按当前进度交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
+        ? `${chosen.title}。${confirmItems.includes(13065) ? "先使用一张单人羽毛飞回福尔德村。" : ""}将按当前进度使用或交出${materialNames}，合成卡鲁娜矿石，贝壳保留。确认继续？`
         : chosen.id === "quest:jan-family" && confirmItems.includes(2487)
         ? `未过七楼时会挑战山贼三人组，请先备好战宠。任务将按进度使用以下物品。${materialNames}。确认继续？`
         : dreamDelivery
@@ -1967,6 +1971,8 @@ export class FieldAssist {
       ? `加加村每根单人羽毛 2000 石币，含最后备用。确认最多花 ${chosen.goldBudget} 石币补货？`
       : chosen.id === "quest:meng-cave"
       ? `按缺口补买羽毛（渔村和卡坦单人各 2000，霍特尔全队 7500），确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
+      : chosen.id === "quest:marju-approach"
+      ? `到霍特尔商店买一张单人羽毛，确认支付 ${chosen.goldBudget} 石币？到马祖身边后再选送信任务。`
       : chosen.id === "quest:mine-certificate"
       ? `在矿坑柜台购买一本超特级采石权利书，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`
       : garuna
@@ -1978,7 +1984,7 @@ export class FieldAssist {
       : purchase
       ? `同意最多花 ${chosen.goldBudget} 石币购买并使用一件「${chosen.ticket}」？已有可用道具时直接使用。`
       : supplyOrder
-        ? `这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
+        ? `${chosen.id.startsWith("quest:sot-") && chosen.progress ? chosen.progress + "\n" : ""}这个脚本会按原生商店报价购买：${(chosen.produces ?? []).join("、")}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "native-village-clinic" || chosen.id === "native-charm-recovery"
         ? `这个脚本会按原生报价向${chosen.id === "native-village-clinic" ? "护士支付诊费" : "美容师支付美容费"}，合计最多 ${chosen.goldBudget} 石币。允许自动支付？`
       : chosen.id === "quest:hero-water-stone"
@@ -1988,7 +1994,7 @@ export class FieldAssist {
       ? `任务出发或续跑时可能使用背包里的「${chosen.ticket}」。允许脚本按实际进度使用？`
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
-    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:mine-certificate") && chosen.goldBudget > 0 && !confirmGold)) return null;
+    if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -2180,6 +2186,7 @@ export class FieldAssist {
   selectCatalogScript(id) {
     if (id !== "" && !this.catalog?.some((entry) => entry.id === id)) return false;
     if (id !== this.catalogID) this.cancelTargetCheck();
+    this.offerHaro = false;
     this.catalogID = id;
     if (id && ![...this.catalogSelect.options].some((option) => option.value === id)) {
       this.catalogSearch.value = "";
@@ -2330,6 +2337,13 @@ export class FieldAssist {
     } else if (this.catalogID === "") {
       element("div", "在地图页添加坐标，运行后到达选点并按当前路线遇敌。", this.catalogDetails);
     } else {
+      // The return itself disappears from the catalog after landing.
+      if (this.offerHaro && this.catalog.some(row => row.id === "quest:haro-herb" && row.native && !row.reason)) {
+        const next = element("button", "查看塔姆塔姆的草药（从加加步行前往）", this.catalogDetails, { type: "button" });
+        next.onclick = () => {
+          if (this.offerHaro && this.catalogID === null) this.selectCatalogScript("quest:haro-herb");
+        };
+      }
       const step = this.catalog.find(row => row.id === this.sotReturnID);
       if (step) {
         element("div", "返程票报价已撤下，请核对背包和本站进度。", this.catalogDetails);
@@ -2446,6 +2460,7 @@ export class FieldAssist {
   }
 
   reportTask(message) {
+    this.offerHaro = message.id === "quest:dragon-return" && message.state === "done";
     if (message.state === "checkpoint") {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";

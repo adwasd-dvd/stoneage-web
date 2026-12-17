@@ -219,7 +219,7 @@ func (w *World) residentScriptStart(e *entity, program *activities.Script) (aiWa
 }
 
 func (w *World) residentScriptStartDistance(e *entity, at aiWaypoint) int {
-	if distance := max(abs(e.x-at.x), abs(e.y-at.y)); distance <= at.radius {
+	if distance := max(abs(e.x-at.x), abs(e.y-at.y)); at.reached(e.x, e.y) {
 		return distance
 	} else if distance > 44 {
 		return -1

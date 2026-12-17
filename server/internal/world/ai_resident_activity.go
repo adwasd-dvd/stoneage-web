@@ -509,7 +509,7 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 		}
 	}
 	if e.aiActor != nil && e.aiActor.resident != nil &&
-		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106) {
+		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106 || e.floor == 31610) {
 		// Compare the resident's readiness before it spends time on the dungeon approach.
 		step.Blocked = w.residentQuestTrialBlock(e, plan)
 	}
@@ -775,7 +775,12 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 	}
 	if ok && step.Blocked == "" && step.Target.NPC == "poru/team02" && e.eventNow(56) &&
 		!hasSingleDioToHandIn(e) {
+		step.ProtectedHandIn = true
 		step.Blocked = "请只携带一只符合交付条件的 30 级任务迪欧"
+	}
+	if ok && step.Blocked == "" && plan.ID == heroWaterStonePlan && step.Phase == "submit" && step.Target.NPC == "poru/team02" && !w.singleHeroMaterial(e, 2478) {
+		step.ProtectedHandIn = true
+		step.Blocked = "米兰达会收走所有同类许可证，请只携带一张采伐许可证" + w.heroMaterialAdvice(e, 2478)
 	}
 	if ok && plan.ID == heroWaterStonePlan && step.Target.Encounter == heroMiningEncounter {
 		if need := w.heroMiningOreNeeded(e); w.freeBagSlots(e) < need {
@@ -786,9 +791,11 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.DialogueEvent == 55 {
 		switch {
 		case !hasSingleHeroPetToHandIn(e, "PET=30-720", 1483):
+			step.ProtectedHandIn = true
 			step.Blocked = "请只携带一只符合交付条件的 30 级任务鲁乌"
-		case w.countItem(e, 2474) != 1:
-			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书"
+		case !w.singleHeroMaterial(e, 2474):
+			step.ProtectedHandIn = true
+			step.Blocked = "泰坦会收走所有同类鉴定书，请只携带一份采石鉴定书" + w.heroMaterialAdvice(e, 2474)
 		}
 	}
 	if ok && step.Blocked == "" && plan.ID == heroKameiPolePlan &&
@@ -797,10 +804,22 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		step.Blocked = "两种钓竿材料均有堆叠，交付不会腾出空格，请先留出一个道具栏空位"
 	}
 
+	if ok && step.Blocked == "" && plan.ID == heroFireStonePlan && step.Target.NPC == "poru/mary12" {
+		for _, id := range []int{18562, 18561} {
+			if w.hasItem(e, id) {
+				if !w.singleHeroMaterial(e, id) {
+					step.Blocked = "考古家会收走全部同类钥匙，请只携带一把对应钥匙"
+				}
+				break
+			}
+		}
+	}
 	if ok && step.Blocked == "" && plan.ID == heroWindStonePlan {
 		switch {
 		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !hasSingleHeroPetToHandIn(e, "PET=33-721", 1482):
 			step.Blocked = "请只携带一只符合交付条件的 33 级任务加美"
+		case step.DialogueEvent == 57 && step.DialogueType == "exchange" && !w.singleHeroMaterial(e, 2432):
+			step.Blocked = "爱丽儿部队队长会收走全部仙人钓竿，请只携带一根"
 		case step.PlanID == plan.ID && step.Target.NPC == "sainasu/event/nevent01_2":
 			step.Blocked = "请先准备曼模竿和超级姆依，并确认能到达渔村钓竿专家"
 		}
@@ -967,6 +986,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 	}
 	r := e.aiActor.resident
+	if finish := w.watchActivityReview(e, plan, step); finish != nil {
+		defer finish()
+	}
 	route := step.Target
 	x, y := route.At[0], route.At[1]
 	label := step.Plan + " · " + step.Task
@@ -1057,6 +1079,23 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			return false
 		}
 		name := fmt.Sprintf("feather:%d", route.To)
+		// Keep group tickets when the solo route has a matching personal ticket.
+		if isResident(e) && e.party == nil {
+			fare := 0
+			switch {
+			case plan.ID == "forestry-permit" && route.To == 3000:
+				fare = 13063
+			case plan.ID == marjuPlan && route.To == 1000:
+				fare = 13061
+			case plan.ID == marjuPlan && route.To == 1300:
+				fare = 13072
+			}
+			if fare != 0 {
+				if i := residentFreightFeatherItemSlot(e, fare); i >= 0 && playerFeatherFits(e, w.itemDef(e.inv[i]), route.To) {
+					name = fmt.Sprint(i - data.EquipSlots + 1)
+				}
+			}
+		}
 		slot, item := w.residentScriptNamedItem(e, name)
 		if item == nil || residentHasFreight(e) {
 			w.residentActivityBlocked(e, step, "无法使用原生羽毛到达下一站")
@@ -1375,9 +1414,16 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			helper.aiActor.resident.brudeHelpUntil = time.Time{}
 		}
 	}
+	if plan.ID == "five-brothers" && step.DialogueEvent == 31 && e.floor == 31706 && e.eventDone(31) {
+		// The old decision predates the reward. Let the next ranking include it.
+		r.intent.Until, r.nextIntent = w.now(), w.now()
+	}
 	w.continueHeroRuuTrainingAfterRecruitment(e, plan, step)
 	if e.fight != nil && route.Action == "battle" && route.To > 0 && r.script != nil {
 		r.script.expectedActivityArrival = route.To
+	}
+	if result.refused == "" && e.fight != nil && r.activityReview != nil {
+		w.watchReviewedGuard(e, n, plan, step, assistRoutePoint{floor, x, y})
 	}
 	if canLearnGuard && result.refused == "" {
 		w.observeResidentGuardWin(e, n, plan, step, guardStep, trace)
@@ -1622,4 +1668,33 @@ func (w *World) residentActivityWaypoint(e *entity, step activities.Step) aiWayp
 		r.activityWaypoint++
 	}
 	return points[r.activityWaypoint]
+}
+
+// Guidance only. Storage fees and consent remain with the normal shop.
+func (w *World) heroMaterialAdvice(e *entity, id int) string {
+	for _, it := range e.inv[:data.EquipSlots] {
+		if it != nil && it.ID == id {
+			return "。装备栏也会被收走，先卸下再清点，不要丢弃"
+		}
+	}
+	if w.countItem(e, id) == 0 {
+		return "。背包缺少材料，先核对寄存或补齐再继续"
+	}
+	if !poolable(w.game.Items[id]) {
+		return "。该材料无法寄放，暂停交付并保留多余材料，不要丢弃"
+	}
+	if len(parsePool(e.char.Pool)) >= itemPoolLimit(e) {
+		return "。寄放店已满，先暂停交付，保留多余材料，不要丢弃"
+	}
+	return "。请先到道具寄放店核对费用，寄存多余材料，背包只留一份再交。不能寄存就暂停，不要丢弃"
+}
+
+// The two native pet exchanges use bare DelItem, including equipment slots.
+func (w *World) singleHeroMaterial(e *entity, id int) bool {
+	for _, item := range e.inv[:data.EquipSlots] {
+		if item != nil && item.ID == id {
+			return false
+		}
+	}
+	return w.countItem(e, id) == 1
 }

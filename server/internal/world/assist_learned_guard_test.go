@@ -48,6 +48,15 @@ func TestResidentLearnsNativeRuriGuard(t *testing.T) {
 		p := w.aiActors.profiles[aiCompanionProfiles]
 		e := w.placeAIActor(p, start.Floor, start.X, start.Y)
 		prepare(e)
+		// Seed one accepted review at the exact stage. The native win and
+		// landing below must advance it once, before the separate hand-in.
+		plan, _ := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+		step, ok := w.residentActivityStep(e, plan)
+		if !ok || step.Target.Action != "battle" {
+			t.Errorf("expected guard step: %+v", step)
+			return
+		}
+		p.resident.activityReview = &activityReviewTicket{planID: step.PlanID, task: step.Task, phase: step.Phase, life: e.char.ID, trans: e.char.Trans, sent: true, accepted: true, deadline: w.now().Add(activityReviewWindow)}
 		now, clock := w.now(), w.now
 		w.now = func() time.Time { return now }
 		defer func() { w.now = clock }()
@@ -59,6 +68,9 @@ func TestResidentLearnsNativeRuriGuard(t *testing.T) {
 			e.stepTokens = 2
 			p.nextStep, p.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
 			w.pursueResidentActivity(e, "ruri-cave")
+		}
+		if w.aiActors.activityReviews.Advanced != 0 {
+			t.Error("counted battle start")
 		}
 		if e.fight == nil || len(w.learnedJourneys) != 0 {
 			t.Errorf("expected an unresolved native guard battle without a publication, at %d (%d,%d): %s", e.floor, e.x, e.y, p.goal)
@@ -74,6 +86,9 @@ func TestResidentLearnsNativeRuriGuard(t *testing.T) {
 		if e.fight != nil || e.floor != 21015 || e.eventDone(39) || w.exBagEntries(e, 2701) != 0 {
 			t.Errorf("expected the guard's verified landing before the cave hand-in, at %d (%d,%d)", e.floor, e.x, e.y)
 			return
+		}
+		if w.aiActors.activityReviews.Advanced != 1 || p.resident.activityReview != nil {
+			t.Error("missing verified guard advance")
 		}
 		for _, route := range w.learnedJourneys {
 			if route.Guard {

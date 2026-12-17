@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
 	"sa/server/internal/store"
@@ -16,16 +17,16 @@ import (
 // South Island collections 35 and 38 disagree on dropping the charm.
 // Keep it through the actual flight, pet exchange and reply on one character.
 func TestHaroGoaya(t *testing.T) {
-	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon", "resident-dragon"} {
+	for _, kind := range []string{"player", "resident", "player-cedar", "resident-cedar", "player-fooba", "resident-fooba", "resident-marlon", "resident-dragon", "player-dragon"} {
 		t.Run(kind, func(t *testing.T) {
 			ai := strings.HasPrefix(kind, "resident")
-			dragon := kind == "resident-dragon"
+			dragon := strings.HasSuffix(kind, "-dragon")
 			marlon := dragon || kind == "resident-marlon"
 			fare := janFare * boolInt(!marlon)
 			afterJan := 50000 - fare
 			fooba := marlon || strings.HasSuffix(kind, "-fooba")
 			cedar := fooba || strings.HasSuffix(kind, "-cedar")
-			if ai && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
+			if (ai || dragon) && os.Getenv("STONEAGE_SCRIPT_TEST_DATA") == "" {
 				t.Skip("set STONEAGE_SCRIPT_TEST_DATA")
 			}
 			var w *World
@@ -95,6 +96,16 @@ func TestHaroGoaya(t *testing.T) {
 					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 3100, 81, 70)
 					e.aiActor.resident.disposition.Style = "养宠"
 				}
+				if dragon && !ai {
+					if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+						t.Error(err)
+						return
+					}
+					pet := petFromFighter(enemyFighter(w, g.Battle.Enemies[307], 125, battle.EnemySlot(0)), e.char.ID)
+					pet.VariableAI, pet.HP = 10000, w.petMaxHP(pet)
+					e.pets.Pets[0], e.pets.Battle = pet, 0
+					w.petsChanged(e)
+				}
 				freePets = e.pets.freeCount()
 				w.Rules.EncounterRate = 0
 				if dragon {
@@ -105,6 +116,14 @@ func TestHaroGoaya(t *testing.T) {
 						if w.gainExp(e, g.Battle.NextLevelExp(e.char.Level)) != 1 {
 							t.Error("level")
 							return
+						}
+					}
+					if !ai {
+						for i := 0; e.char.Points > 0; i++ {
+							if !spendStatPoint(e, i%4) {
+								t.Error("allocate")
+								return
+							}
 						}
 					}
 				} else {
@@ -153,80 +172,10 @@ func TestHaroGoaya(t *testing.T) {
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
 				defer func() { w.now = clock }()
-				tick := func() { now = now.Add(3 * time.Second); e.stepTokens = 2 }
-				run := func(command proto.AssistTaskControl) bool {
-					t.Helper()
-					if ai {
-						w.chooseResidentIntent(e)
-						bid := residentSelectedBid(e.aiActor.resident.intent)
-						if bid.Quest != command.ID || !w.runResidentScoredAction(e, bid) {
-							t.Errorf("wanted %s got %s/%s", command.ID, bid.Goal, bid.Quest)
-							return false
-						}
-					} else if task, out := w.startAssistTask(e, command); task == nil {
-						t.Errorf("start %s: %+v", command.ID, out)
-						return false
-					}
-					task := e.assistTask
-					for range 3200 {
-						if task == nil || task.state != "running" {
-							break
-						}
-						tick()
-						w.advanceAssistTask(e, task)
-						if ai {
-							w.stepResidentSharedAssist(e)
-						}
-					}
-					if task == nil || task.state != "done" {
-						t.Errorf("failed %s at %d (%d,%d)", command.ID, e.floor, e.x, e.y)
-						return false
-					}
-					return true
-				}
-				if !run(proto.AssistTaskControl{ID: haroID, ConfirmItems: []int{2401, 13069}, ConfirmTicket: true}) {
+				runHaroMail(t, w, e, &now)
+				if t.Failed() {
 					return
 				}
-				if e.floor != 3110 || !e.eventDone(1) || w.countItem(e, 2427) != 1 {
-					t.Error("missing handoff at the herb recipient")
-					return
-				}
-				now = now.Add(4 * time.Minute)
-				if !ai {
-					if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:goaya", ConfirmTicket: true}); task != nil || !w.hasItem(e, 13064) {
-						t.Error("started without shell consent")
-						return
-					}
-				}
-				if ai {
-					w.chooseResidentIntent(e)
-					b := residentSelectedBid(e.aiActor.resident.intent)
-					if b.Quest != "goaya" || !w.runResidentScoredAction(e, b) {
-						t.Errorf("no goaya selection %s %s %s", b.Goal, b.Quest, b.Reason)
-						return
-					}
-					for range 3200 {
-						tick()
-						if e.aiActor.resident.script != nil {
-							w.stepResidentScript(e)
-						} else if e.eventDone(6) {
-							break
-						} else {
-							w.runResidentScoredAction(e, b)
-						}
-					}
-				} else if !run(proto.AssistTaskControl{ID: "quest:goaya", ConfirmItems: []int{2414}, ConfirmTicket: true}) {
-					return
-				}
-				if !e.eventDone(6) || w.countItem(e, 2414) != 1 || w.countItem(e, 2427) != 1 {
-					t.Errorf("pet stage at %d (%d,%d) shells=%d charm=%d", e.floor, e.x, e.y, w.countItem(e, 2414), w.countItem(e, 2427))
-					return
-				}
-				now = now.Add(4 * time.Minute)
-				if !run(proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}}) {
-					return
-				}
-				now = now.Add(4 * time.Minute)
 				if cedar {
 					w.rnd = rand.New(rand.NewPCG(1527, 1))
 					if ai {
@@ -268,6 +217,18 @@ func TestHaroGoaya(t *testing.T) {
 				check(w, e, afterJan)
 				if !cedar {
 					if ai {
+						// A resident may put the bracelet and flute on between quest completion and reload.
+						for range len(e.inv) {
+							if (w.countItem(e, 1206) == 0 && w.countItem(e, 2489) == 0) || !w.equipResidentLoot(e) {
+								break
+							}
+						}
+						if w.countItem(e, 1206) != 0 || countItem(e, 1206) != 1 {
+							t.Error("expected equipped bracelet before saving")
+						}
+						if w.countItem(e, 2489) != 0 || countItem(e, 2489) != 1 {
+							t.Error("expected equipped flute before saving")
+						}
 						w.saveAIActor(e)
 					}
 					return
@@ -278,6 +239,7 @@ func TestHaroGoaya(t *testing.T) {
 					return
 				}
 				if ai {
+					w.Rules.EncounterRate = 1
 					if !w.cedarAfterJan(e) {
 						t.Errorf("not ready island=%v battle=%v hero=%v bag=%d cooldown=%s hp=%s", w.residentIslandQuestReady(e), w.cedarBattleReady(e), w.cedarHeroNeedsPermit(e), w.freeBagSlots(e), e.aiActor.resident.nextPetQuest.Sub(w.now()), w.encounterHPReason(e, 65))
 						return
@@ -403,8 +365,12 @@ func TestHaroGoaya(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				w.Enter(saved, &fakeClient{})
+				cl = &fakeClient{}
+				w.Enter(saved, cl)
 				exChar(w, id, func(e *entity) { settled(w, e) })
+				if dragon && !t.Failed() {
+					continuePlayerSouth(t, w, db, cl, c, prize, freePets-1, afterJan+20000)
+				}
 				return
 			}
 			if !w.Flush(8 * time.Second) {
@@ -470,6 +436,19 @@ func advancePermit(t *testing.T, w *World, e *entity, now time.Time) time.Time {
 	w.now = func() time.Time { return now }
 	for range 6200 {
 		now = now.Add(time.Second)
+		if ft := e.fight; ft != nil {
+			if isResident(e) {
+				w.aiBattleCommands(e)
+			} else if flee, _ := w.playerAssistWildPolicy(e, ft.room.practiceArea); flee {
+				ft.cmd = &battle.Command{Kind: battle.Escape, Target: -1}
+				ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+			} else {
+				t.Errorf("unexpected permit battle at %d", e.floor)
+				return now
+			}
+			w.resolveTurn(ft.room)
+			continue
+		}
 		if isResident(e) {
 			if e.aiActor.resident.script == nil {
 				return now
@@ -634,4 +613,232 @@ func continueSouthDragon(t *testing.T, w *World, e *entity, db store.Store, priz
 			t.Fatal("wrong return")
 		}
 	}
+}
+
+func continuePlayerSouth(t *testing.T, w *World, db store.Store, cl *fakeClient, c store.Character, prize, free, gold int) {
+	t.Helper()
+	id := int(c.ID)
+	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
+	var roster [PetSlots]int
+	slot := -1
+	exChar(w, id, func(e *entity) {
+		w.Rules.EncounterRate = 0
+		w.rnd = rand.New(rand.NewPCG(1275, 2))
+		slot = e.pets.free()
+		for i, p := range e.pets.Pets {
+			if p != nil {
+				roster[i] = p.TempNo
+			}
+		}
+		if e.pets.Battle != 0 || e.pets.Pets[0] == nil || e.pets.Pets[0].Skills[0] != 626 || e.pets.Pets[1] == nil {
+			t.Error("missing battle pet or Goaya reward")
+		}
+	})
+	if slot != 2 || t.Failed() {
+		t.Fatal("missing earlier pets")
+	}
+	deliverTiger(t, w, cl, id, n, data.EncountArea{}, gold, true, 13046, slot, true)
+	if t.Failed() {
+		return
+	}
+	reload := func() {
+		<-w.Leave(id, cl)
+		if !w.Flush(8 * time.Second) {
+			t.Fatal("flush")
+		}
+		saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl = &fakeClient{}
+		w.Enter(saved, cl)
+		exChar(w, id, func(e *entity) {
+			checkSouthRewards(t, w, e, prize, free, gold)
+			if e.pets.Pets[0] == nil || e.pets.Pets[0].Skills[0] != 626 {
+				t.Error("lost mercy skill")
+			}
+			for i, no := range roster {
+				pet := e.pets.Pets[i]
+				if no == 0 && pet != nil || no != 0 && (pet == nil || pet.TempNo != no) {
+					t.Errorf("changed pet slot %d", i)
+				}
+			}
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
+	}
+	reload()
+	d := &dragonRewards[0]
+	exChar(w, id, func(e *entity) {
+		if e.floor != 3412 || w.countItem(e, dragonUliFeather) != 1 || w.countItem(e, dragonJajaFeather) != 1 {
+			t.Error("missing final flights")
+			return
+		}
+		for _, item := range dragonInputs {
+			if w.hasItem(e, item) {
+				t.Errorf("unexpected dragon input %d", item)
+				return
+			}
+		}
+		w.Rules.EncounterRate = 1
+		e.assist.fieldRecovery = basicResidentFieldRecovery()
+		if dragonStart(t, w, e, d) {
+			runGemTest(t, w, e, 3300)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	reload()
+	if cp := waitAssistCheckpointOffer(t, w, cl); cp == nil || cp.ID != d.id {
+		t.Fatalf("checkpoint %+v", cp)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil || e.assistTask.resumed == nil || w.hasItem(e, dragonUliFeather) {
+			t.Error("missing resumed trip")
+			return
+		}
+		runGemTest(t, w, e, 20807)
+		for _, item := range dragonInputs {
+			if w.countItem(e, item) != 1 {
+				t.Errorf("missing %d", item)
+				return
+			}
+		}
+		runGemTest(t, w, e, 0)
+		dragonSettlement(t, w, e, d, gold)
+	})
+	if t.Failed() {
+		return
+	}
+	reload()
+	exChar(w, id, func(e *entity) {
+		dragonSettlement(t, w, e, d, gold)
+		if e.floor != 20807 || w.countItem(e, dragonJajaFeather) != 1 {
+			t.Error("expected seven-floor handoff")
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	a := gapEntry(t, w, cl, id, dragonReturnID)
+	if a.Reason != "" || len(a.MaterialIDs) != 1 || a.MaterialIDs[0] != dragonJajaFeather {
+		t.Fatalf("return %+v", a)
+	}
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: a.ID, ConfirmItems: a.MaterialIDs})
+	exChar(w, id, func(e *entity) {
+		if e.assistTask == nil {
+			t.Error("no return")
+			return
+		}
+		runGemTest(t, w, e, 0)
+	})
+	reload()
+	exChar(w, id, func(e *entity) {
+		dragonSettlement(t, w, e, d, gold)
+		if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, dragonJajaFeather) {
+			t.Error("wrong return")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("world panic")
+	}
+}
+
+// The same handoff is used from Tam Tam and after walking from Jaja.
+func runHaroMail(t *testing.T, w *World, e *entity, now *time.Time) {
+	t.Helper()
+	ai := isResident(e)
+	tick := func() { *now = now.Add(3 * time.Second); e.stepTokens = 2 }
+	run := func(command proto.AssistTaskControl) bool {
+		t.Helper()
+		if ai {
+			w.chooseResidentIntent(e)
+			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if bid.Quest != command.ID || !w.runResidentScoredAction(e, bid) {
+				t.Errorf("wanted %s got %s/%s", command.ID, bid.Goal, bid.Quest)
+				return false
+			}
+		} else if task, out := w.startAssistTask(e, command); task == nil {
+			t.Errorf("start %s: %+v", command.ID, out)
+			return false
+		}
+		task := e.assistTask
+		for range 3200 {
+			if task == nil || task.state != "running" {
+				break
+			}
+			tick()
+			w.advanceAssistTask(e, task)
+			if ai {
+				w.stepResidentSharedAssist(e)
+			}
+		}
+		if task == nil || task.state != "done" {
+			t.Errorf("failed %s at %d (%d,%d)", command.ID, e.floor, e.x, e.y)
+			return false
+		}
+		return true
+	}
+	if !run(proto.AssistTaskControl{ID: haroID, ConfirmItems: []int{2401, 13069}, ConfirmTicket: true}) {
+		return
+	}
+	if e.floor != 3110 || !e.eventDone(1) || w.countItem(e, 2427) != 1 {
+		t.Error("missing handoff at the herb recipient")
+		return
+	}
+	*now = now.Add(4 * time.Minute)
+	if ai && w.countItem(e, 2414) == 0 {
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for w.freeBagSlots(&probe) > 3 {
+			w.addItem(&bag, &Item{ID: 1206, Pile: 1})
+		}
+		if !w.canPlanGoayaMail(&probe) {
+			t.Error("missed merchant route with three free slots")
+			return
+		}
+		w.addItem(&bag, w.newItem(w.game.Items[2414]))
+		if w.canPlanGoayaMail(&probe) {
+			t.Error("pet consumes only shell")
+			return
+		}
+	}
+	if !ai {
+		if task, _ := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:goaya", ConfirmTicket: true}); task != nil || !w.hasItem(e, 13064) {
+			t.Error("started without shell consent")
+			return
+		}
+	}
+	if ai {
+		w.chooseResidentIntent(e)
+		b := residentSelectedBid(e.aiActor.resident.intent)
+		if b.Quest != "goaya" || !w.runResidentScoredAction(e, b) {
+			t.Errorf("no goaya selection %s %s %s", b.Goal, b.Quest, b.Reason)
+			return
+		}
+		for range 3200 {
+			tick()
+			if e.aiActor.resident.script != nil {
+				w.stepResidentScript(e)
+			} else if e.eventDone(6) {
+				break
+			} else {
+				w.runResidentScoredAction(e, b)
+			}
+		}
+	} else if !run(proto.AssistTaskControl{ID: "quest:goaya", ConfirmItems: []int{2414}, ConfirmTicket: true}) {
+		return
+	}
+	if !e.eventDone(6) || w.countItem(e, 2414) != 1 || w.countItem(e, 2427) != 1 {
+		t.Errorf("pet stage at %d (%d,%d) shells=%d charm=%d", e.floor, e.x, e.y, w.countItem(e, 2414), w.countItem(e, 2427))
+		return
+	}
+	*now = now.Add(4 * time.Minute)
+	if !run(proto.AssistTaskControl{ID: goayaMailID, ConfirmItems: []int{2425, 2424, 2426}}) {
+		return
+	}
+	*now = now.Add(4 * time.Minute)
 }

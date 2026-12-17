@@ -10,6 +10,8 @@ import (
 // Public stage facts only. Never send a learned trace, author, NPC dialogue
 // or a ledger title. A prior exchange is evidence, not current permission.
 type questKnowledge struct {
+	SceneryLevel  int            `json:"sceneryLevel,omitempty"`
+	SceneryFloor  int            `json:"sceneryFloor,omitempty"`
 	Dark          *darkKnowledge `json:"dark,omitempty"`
 	Caves         *caveKnowledge `json:"caves,omitempty"`
 	Quest         string         `json:"quest"`
@@ -31,14 +33,29 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return nil
 	}
 	name := strings.TrimPrefix(id, playerQuestPrefix)
+	if sceneryLevel(name) != 0 {
+		return w.sceneryKnowledge(e, name)
+	}
+	if shinzoGuideID(name) {
+		return w.shinzoKnowledge(e, name)
+	}
 	if full := playerQuestPrefix + name; full == dragonReturnID || dragonChoice(full) != nil {
 		return w.dragonKnowledge(e, full)
+	}
+	if strings.HasPrefix(name, "sot-") {
+		return w.sotKnowledge(e, playerQuestPrefix+name)
+	}
+	if full := playerQuestPrefix + name; full == jotA || full == jotB {
+		return w.jotKnowledge(e, full)
 	}
 	if playerQuestPrefix+name == gemsID {
 		return w.gemKnowledge(e)
 	}
 	if name == "ranch-blue" {
 		return w.ranchKnowledge(e, nil)
+	}
+	if heroGuidePlan(name) || classicGuidePlan(name) {
+		return w.activityKnowledge(e, name)
 	}
 	switch name {
 	case "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
@@ -48,6 +65,9 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 	}
 	if name == "jan-family" {
 		return w.janKnowledge(e, nil)
+	}
+	if playerQuestPrefix+name == haroID {
+		return w.haroKnowledge(e)
 	}
 	if name == "goaya-mail" {
 		return w.mailKnowledge(e)
@@ -121,6 +141,9 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
+	if shinzoGuideID(id) || sceneryLevel(id) != 0 {
+		return id
+	}
 	switch id {
 	case "assa-2a151398db0c", "assa-16f84ffaed51":
 		return caveCampaignID
@@ -182,7 +205,7 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
-	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "") {
+	if t := e.assistTask; t != nil && (t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
@@ -218,7 +241,7 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 }
 
 func (k questKnowledge) summary() string {
-	if k.Dark != nil {
+	if k.Dark != nil || k.SceneryLevel > 0 {
 		return k.Next
 	}
 	if k.Caves != nil {
@@ -327,10 +350,11 @@ func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge 
 		}
 		return k
 	}
-	from := janFromGoaya(e)
+	departure := w.janDepartureFloor(e)
+	from := departure != 0
 	if task != nil {
 		j := task.jan
-		if j.phase != p || j.fromGoaya != from || from && !w.janDepartureMatches(e, task, a, p) {
+		if j.phase != p || j.departureFloor != departure || from && !w.janDepartureMatches(e, task, a, p) {
 			k.Next = "请重新核对强恩任务进度和去返程羽毛"
 			return k
 		}
@@ -370,13 +394,39 @@ func (w *World) janKnowledge(e *entity, task *playerAssistTask) *questKnowledge 
 // landing state, since old event flags may outlive the permit or medicine.
 func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 	plan, ok := playerAssistPlan(playerQuestPrefix + name)
-	if !ok || e.pets == nil {
+	if !ok {
 		return nil
 	}
+	return w.activityPlanKnowledge(e, plan)
+}
+
+func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKnowledge {
+	if e.inv == nil || e.pets == nil {
+		return nil
+	}
+	name := plan.ID
 	k := &questKnowledge{Quest: plan.Title, RequiredLevel: plan.Level, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	if gap := w.dreamGuideGap(e, plan); gap != "" && (name == "dream-light" || !e.eventDone(plan.Event)) {
+		k.Phase, k.Next = "unconfirmed", gap
+		return k
+	}
 	if w.nativeActivityComplete(e, plan) {
 		k.Phase = "done"
+		if heroGuidePlan(name) || classicGuidePlan(name) {
+			k.Next = plan.Title + "阶段已完成，无需重复执行"
+		}
 		switch name {
+		case shellFlowerPlan:
+			if !w.hasItem(e, 2415) {
+				k.Next = w.flowerRecoveryHint(e)
+			}
+		case "compass-summit":
+			k.Next = "已到十楼。本段到此结束，尚未核对是否兑奖"
+		case heroWaterStonePlan:
+			k.Next = "涛之圣石阶段已完成"
+			if e.eventNow(64) && !e.eventDone(64) && !w.hasItem(e, 18557) {
+				k.Next += "，四圣石委托仍在进行且未携带涛之圣石，核对寄存后可向米兰达补领"
+			}
 		case "forestry-permit":
 			k.Next = "已领采伐许可证，办证到此结束。英雄岛涛之圣石需要这张证，交给赛尚换手环会消耗它"
 		case foobaPlan:
@@ -391,11 +441,20 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 		}
 		return k
 	}
+	if classicGuidePlan(name) {
+		return w.classicGuide(e, plan, k)
+	}
 	step, ok := w.playerActivityStep(e, plan)
 	if !ok || step.Blocked != "" {
 		k.Phase, k.Next, k.NeedFree = "unconfirmed", step.Blocked, step.BagNeed
 		if !ok {
+			if heroGuidePlan(name) && name != heroWaterStonePlan {
+				k.Next = w.heroGuideGap(e, plan)
+				return k
+			}
 			switch name {
+			case heroWaterStonePlan:
+				k.Next = "请核对英雄岛前传、四圣石委托和当前所在位置，暂未找到涛之圣石的可行步骤"
 			case "forestry-permit":
 				k.Next = "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"
 			case foobaFatherPlan:
@@ -413,7 +472,30 @@ func (w *World) activityKnowledge(e *entity, name string) *questKnowledge {
 		return k
 	}
 	k.Phase, k.Next = step.Phase, step.Task
+	if heroGuidePlan(name) {
+		k.NeedFree = step.BagNeed
+		if k.Phase == "" {
+			k.Phase = "progress"
+		}
+		switch step.Target.NPC {
+		case "poru/team03":
+			if step.DialogueEvent == 57 && step.DialogueType == "exchange" {
+				k.Next += "。会交出任务加美和仙人钓竿，先核对交付对象"
+			}
+		case "poru/mary01":
+			k.Next += "。" + fourGuide
+		case "poru/mary12":
+			k.Next += "。会消耗对应钥匙，同类只带一把"
+		}
+	}
 	switch name {
+	case heroWaterStonePlan:
+		if step.PlanID == "forestry-permit" {
+			k.Next += "。许可证要留给米兰达，别换手环"
+		}
+		if step.PlanID == heroWaterStonePlan && step.Phase == "submit" && step.Target.Action == "exchange" {
+			k.Next += "。会交出任务宠和对应材料，先核对交付对象"
+		}
 	case "forestry-permit":
 		if step.Target.Action == "feather" {
 			switch step.Target.To {
@@ -505,6 +587,8 @@ func (w *World) dragonKnowledge(e *entity, id string) *questKnowledge {
 		k.Next = "沿本层路线继续"
 		if to := trip.legs[0].route.To; to >= 20801 && to <= 20807 {
 			k.Next = fmt.Sprintf("前往龙洞%d楼", to-20800)
+		} else if to == wuliVillageFloor && e.floor == wuliClinicFloor {
+			k.Next = "从乌鲁力医院步行回村，无需羽毛"
 		} else if to == 200 {
 			k.Next = "从乌鲁力村出发前往龙洞入口"
 		}
@@ -577,5 +661,145 @@ func (w *World) gemKnowledge(e *entity) *questKnowledge {
 		k.Next += "。尚缺" + strings.Join(pending, "、")
 	}
 	k.Next += "。到" + w.assistFloorName(trip.scholar) + "找学者交四玉和结晶石换月光的手镯"
+	return k
+}
+
+func (w *World) jotKnowledge(e *entity, id string) *questKnowledge {
+	if e.pets == nil {
+		return nil
+	}
+	k := &questKnowledge{Quest: "南岛环岛", Phase: "unconfirmed", Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	var r jotRun
+	var budget int
+	if t := e.assistTask; t != nil && t.jot != nil {
+		if t.start.ID != id {
+			return nil
+		}
+		r = *t.jot
+		budget, k.Next = w.jotRunGap(e, t)
+		if k.Next != "" {
+			return k
+		}
+		if r.fly && (!jotPendingFlight(r.branch, r.next, e.floor, e.x, e.y) || len(r.flights) == 0 || !w.jotTicketValid(r.flights[0])) {
+			k.Next = "请在答题点重新确认返村羽毛"
+			return k
+		}
+		if r.buy && preferredQuestFeather(e, 13063, 13043) >= 0 {
+			r.buy = false
+		}
+		if r.buy && e.floor != 3000 {
+			k.Next = "请回加加村补货"
+			return k
+		}
+		if !r.fly && !r.buy {
+			stop := jotRoutes[r.branch][r.next]
+			floor := stop.floor
+			if r.point < len(stop.path) {
+				floor = stop.path[r.point].floor
+			}
+			if floor != e.floor {
+				k.Next = "已离开环岛路线，请按任务石重新开始"
+				return k
+			}
+		}
+		if k.Next = w.jotPreparation(e, r, budget, ""); k.Next != "" {
+			return k
+		}
+	} else {
+		entry, planned := w.jotEntry(e)
+		if entry.ID != id {
+			return nil
+		}
+		if entry.Reason != "" {
+			k.Next = entry.Reason
+			return k
+		}
+		r, budget = planned, entry.GoldBudget
+	}
+	if e.aiActor != nil && budget > w.residentDiscretionaryGold(e) {
+		k.Next = "扣除保留资金后不足以支付羽毛补货费用，请先补足可用石币"
+		return k
+	}
+	k.Quest += " · " + []string{"A", "B"}[r.branch]
+	k.NeedFree = r.slots()
+	k.Phase, k.Next = "route", w.jotProgressText(r)
+	if r.fly {
+		kind := "单人"
+		if r.flights[0] == 13043 {
+			kind = "集体"
+		}
+		k.Phase, k.Next = "flight", "先用加加村"+kind+"羽毛返村，再前往"+k.Next
+	} else if r.buy {
+		k.Phase, k.Next = "restock", "先在加加村补一根单人羽毛，再前往"+k.Next
+	}
+	if budget > 0 {
+		k.Next += fmt.Sprintf("。剩余行程含备用需补买 %d 根，共 %d 石币", budget/jotPrice, budget)
+	}
+	return k
+}
+
+// Use native station facts only. The script title contains the answer.
+func (w *World) sotKnowledge(e *entity, id string) *questKnowledge {
+	if e.pets == nil {
+		return nil
+	}
+	b, n := sotProgress(e)
+	k := &questKnowledge{Quest: "萨岛环岛 " + []string{"C", "D"}[b], Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "unconfirmed"}
+	t := e.assistTask
+	live := t != nil && t.sot && t.start.ID == id
+	if n < 0 {
+		k.Next = "请先整理重复的萨岛检查石"
+		return k
+	}
+	if isSOTPurchase(id) {
+		a := w.sotReturnEntry(e)
+		if a.ID != id || live && (t.goldRemaining != sotReturnPrice || e.window != nil || !t.sotHadGroup && w.sotReturnGroup(e, sotShop(n, e.floor))) {
+			k.Next = "请重新核对检查石、已有羽毛和补购条件"
+			return k
+		}
+		spec := sotShop(n, e.floor)
+		k.Phase, k.NeedFree = "purchase", 1
+		k.Next = a.Progress + fmt.Sprintf("第 %d 段在%s向%s补买一张单人羽毛需 %d 石币，保留检查石", n, spec.village, spec.name, a.GoldBudget)
+		return k
+	}
+	a := w.sotEntry(e)
+	if id == sotCHotelOnly {
+		a = w.sotCHotelOnlyEntry(e)
+	}
+	if a.ID != id {
+		if !live {
+			return nil
+		}
+		k.Next = "分线或检查石已变，请刷新萨岛环岛"
+		return k
+	}
+	if a.Reason != "" {
+		k.Next = a.Progress + "。" + a.Reason
+		return k
+	}
+	if live && !sameIntSet(t.start.ConfirmItems, a.MaterialIDs) {
+		k.Next = "羽毛或检查石已变，请重新核对"
+		return k
+	}
+	k.Next = a.Progress
+	switch {
+	case len(a.MaterialIDs) > 1:
+		k.Phase = "flight"
+		f := sotFlightFor(b, n, a.MaterialIDs[1])
+		kind := "单人"
+		if a.MaterialIDs[1] == f.group {
+			kind = "集体"
+		}
+		k.Next += "。本段先用一张" + f.name + kind + "羽毛"
+	case n == 0:
+		k.Phase, k.NeedFree = "signup", 1
+		k.Next += "。报名领取检查石"
+	case n == 13:
+		k.Phase = "prize"
+		k.Next += "。留一格宠栏，交最后一颗检查石领奖"
+	default:
+		k.Phase = "station"
+		k.Next += "。按当前检查石完成本站，勿重新报名"
+	}
 	return k
 }
