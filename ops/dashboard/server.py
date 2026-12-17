@@ -1166,6 +1166,7 @@ def resident_forum(path, now=None):
                 rows = db.execute("SELECT key, value FROM kv WHERE key GLOB 'bbs:post:*'").fetchall()
         except sqlite3.Error:
             rows, available = [], False
+        guides = {}
         for storage_key, raw in rows:
             try:
                 post = json.loads(raw)
@@ -1179,11 +1180,22 @@ def resident_forum(path, now=None):
                             type(line) is not int or not -(1 << 63) <= line < 1 << 63 or
                             not storage_key.startswith(f"bbs:post:{line}:")):
                         continue
-                elif bbs_int(post.get("id")) <= 0:
+                    view = bbs_view(post, now)
+                    # The ring slot is storage, not identity. Keep one copy,
+                    # but never choose between conflicting witness reports.
+                    identity = (line, post_id)
+                    payload = json.dumps(post, sort_keys=True)
+                    if identity not in guides:
+                        guides[identity] = (payload, view)
+                    elif guides[identity][0] != payload:
+                        guides[identity] = (None, None)
+                    continue
+                if bbs_int(post.get("id")) <= 0:
                     continue
                 posts[post["board"]].append(bbs_view(post, now))
             except Exception:  # noqa: BLE001 - any malformed post is skipped, not fatal
                 continue
+        posts["experience"].extend(view for _, view in guides.values() if view is not None)
     boards, totals = [], {"posts": 0, "adopted": 0, "good": 0, "poor": 0, "fail": 0}
     supply = {"consumed": 0, "unchanged": 0}
     for board, name, note in BBS_BOARDS:
