@@ -157,7 +157,7 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		step, stepTitle = int(p), rexSteps[p]
 		resume.Command.ConfirmItems = a.MaterialIDs
 	case task.jan != nil:
-		if task.jan.fromGoaya {
+		if task.jan.departureFloor != 0 {
 			return nil
 		}
 		entry, phase := w.janEntry(e)
