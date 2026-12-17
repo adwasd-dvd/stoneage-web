@@ -82,6 +82,9 @@ func (w *World) answerNearbyPlayer(player *entity, text string, hear func(*entit
 		w.showHeroGuide(player, reply, colorWhite, text)
 		return
 	}
+	if petAnswer == "" && marefiaTopic(previous[1]) && implicitMarefiaQuestion(text) {
+		petAnswer = marefiaBox + marefiaRepeat
+	}
 	if petAnswer != "" {
 		w.showPetRebirthGuide(player, reply, colorWhite, petAnswer)
 		conversation.reply = petAnswer
