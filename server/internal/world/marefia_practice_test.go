@@ -848,7 +848,18 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
 		t.Fatal("unsafe flight")
 	}
+
 	e.inv[hazard] = nil
+	// Probe the next round on a copy without changing the replay's pet.
+	probe := *e
+	bag, next := *e.pets, *m
+	probe.floor = 20301
+	probe.pets = &bag
+	next.Level, next.LimitLevel = 35, 40
+	bag.Pets[slot] = &next
+	if p, leg := w.residentMarefiaLeg(&probe); p != &next || leg != mmKelFeather {
+		t.Error("next cap departure", leg)
+	}
 	held := e.inv[ticket]
 	e.inv[ticket] = nil
 	if _, leg := w.residentMarefiaLeg(e); leg == mmKelFeather {
