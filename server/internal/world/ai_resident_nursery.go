@@ -412,14 +412,14 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 		if active {
 			minHP = 50
 		}
+		first := w.residentMarefiaTrainee(e, pet)
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
-		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) && !(supervised && first) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP && !(supervised && w.marefiaVillageRation(e, pet) >= 0) || w.petLoyalty(e, pet) < 50 {
 			continue
 		}
 		target := w.residentPetPracticeTarget(e, pet)
-		first := w.residentMarefiaTrainee(e, pet)
 		if first && !supervised {
 			target = 6
 		}
@@ -449,13 +449,16 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 }
 
 func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
-	if e.floor != 1000 || pet == nil || pet.HP <= 0 || pet.LimitLevel != 15 || !w.residentMarefiaTrainee(e, pet) || pet.HP*4 >= w.petMaxHP(pet)*3 {
+	if e.floor != 1000 || pet == nil || pet.HP <= 0 || pet.LimitLevel < 15 || !w.residentMarefiaTrainee(e, pet) || pet.HP*4 >= w.petMaxHP(pet)*3 {
 		return -1
 	}
 	return w.residentRecoverySlotFor(e, true, false, w.petMaxHP(pet)-pet.HP)
 }
 
 func marefiaPracticeGoal(m *Pet) string {
+	if m.LimitLevel == 20 {
+		return "带玛蕾菲雅练到 20 级，准备去柯尔克看风景"
+	}
 	if m.LimitLevel == 15 {
 		return "带玛蕾菲雅练到 15 级，准备过愿藏桥去卡坦"
 	}
@@ -467,8 +470,22 @@ const firstMarefiaPracticeGoal = "带玛蕾菲雅练到 10 级，准备去萨姆
 // A box can award the same enemy. Check the owner's quest and necklace,
 // not the pet template alone. Provenance isn't persisted.
 func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
-	return pet != nil && pet.TempNo == transPetRebel && pet.EnemyID == 1479 && ((pet.LimitLevel == 10 && pet.Level >= 1 && pet.Level < 10) ||
-		(pet.LimitLevel == 15 && pet.Level >= 10 && pet.Level < 15 && (e.floor == 1000 || e.floor == fishingOutskirts))) && pet.Owner == e.char.ID && e.eventDone(70) && w.hasItem(e, 19624) && !w.fixedResidentLeveling(e)
+	if pet == nil || pet.TempNo != transPetRebel || pet.EnemyID != 1479 || pet.Level >= pet.LimitLevel || pet.Owner != e.char.ID {
+		return false
+	}
+	switch pet.LimitLevel {
+	case 10:
+		if pet.Level < 1 {
+			return false
+		}
+	case 15, 20:
+		if pet.Level < pet.LimitLevel-5 || (e.floor != 1000 && e.floor != fishingOutskirts) {
+			return false
+		}
+	default:
+		return false
+	}
+	return e.eventDone(70) && w.hasItem(e, 19624) && !w.fixedResidentLeveling(e)
 }
 
 // A first-rebirth transport recall near the village gate would otherwise
@@ -580,7 +597,7 @@ var residentPetSamugirTrail = []aiWaypoint{
 // nearby nursery until the two trails meet, without changing home.
 func (w *World) practiceCircuit(e *entity, pet *Pet) *aiResidentCircuit {
 	home := e.aiActor.resident.circuit
-	if pet != nil && pet.LimitLevel == 15 && w.residentMarefiaTrainee(e, pet) {
+	if pet != nil && pet.LimitLevel >= 15 && w.residentMarefiaTrainee(e, pet) {
 		return &samugirCircuit
 	}
 	if home.villageFloor == samugirCircuit.villageFloor && (e.floor == fishingVillage || e.floor == fishingOutskirts && e.x < residentPetTrailAnchor.x) && w.residentMarefiaTrainee(e, pet) {
