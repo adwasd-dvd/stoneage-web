@@ -1,0 +1,173 @@
+package world
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"sa/server/internal/data"
+)
+
+const petBlessingQuest = "king-pet-blessing"
+
+var petBlessingKing = shinzoContact{31, 28, "精灵王", "Transmigration", "file:giiru/event/sikkoku/ten.arg", "93652e0748cc845082f6913d178b1a988d9b815fb530f124024feb18f35d1a80"}
+
+// Keep these identities only on the live bid. A restored ledger entry, a
+// different battle pet or an old model response cannot confirm an exchange.
+type petBlessing struct {
+	king        *entity
+	target, mm  *Pet
+	slot, trans int
+	name        string
+}
+
+// This is advice about the currently deployed pet, not a selection on behalf
+// of a player. The native offer performs the same checks again on confirmation.
+func (w *World) petBlessingAdvice(e *entity) string {
+	count := 0
+	var m *Pet
+	for _, p := range e.pets.Pets {
+		if !petIsMarefia(p) {
+			continue
+		}
+		if p.Level > 79 {
+			return "有超过 79 级的 MM，先不要与精灵王对话，否则会被清除。"
+		}
+		count++
+		m = p
+	}
+	if count != 1 {
+		return "转宠时请只携带一只本人 79 级 MM。"
+	}
+	if m.Level != 79 {
+		return "先将本人的 MM 培养到 79 级。"
+	}
+	if m.Owner != e.char.ID {
+		return "先核对 79 级 MM 的主人。"
+	}
+	if !w.petTransCheck(e) {
+		return "人物需达到 80 级并完成成人礼、新藏委托和祖母领宠。"
+	}
+	if m.Away || m.Guard || m.CommissionID != 0 || m.MailItem != nil || m.Fused != 0 {
+		return "这只 MM 暂不能用于转宠，请先核对状态。"
+	}
+	slot := e.pets.Battle
+	p := w.petAt(e, slot)
+	if p == nil || p == m {
+		return "没有可核对的主战宠。请选择一只符合条件的 80 级以上宠物。"
+	}
+	if p.Away || p.Guard || p.CommissionID != 0 || p.MailItem != nil {
+		return "主战宠暂不可用，请先核对状态。"
+	}
+	if p.Fused > 0 {
+		return "融合宠和宠物蛋不能转生。"
+	}
+	if slot == e.pets.Ride {
+		return "转宠前先解除目标宠的骑乘。"
+	}
+	if p.Level < transMinLevel {
+		return "主战宠还没到 80 级。"
+	}
+	if p.Trans >= 2 {
+		return "主战宠已完成两次转生。"
+	}
+	if w.marefia(e, p.Trans) != m {
+		return "主战宠已转过一次，二转只接受本人 79 级二代 MM。"
+	}
+	if w.game == nil || w.game.Battle == nil || w.game.Battle.Temps[p.TempNo] == nil {
+		return "主战宠资料不完整，暂不转生。"
+	}
+	return ""
+}
+
+func (w *World) residentPetBlessing(e *entity) *petBlessing {
+	if e.floor != spiritKingFloor || e.y > 51 || !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
+		return nil
+	}
+	a := e.aiActor
+	r := a.resident
+	if a.owner != nil || a.entity != e || a.sparring || a.retiring || a.suspended || a.meeting != nil || a.commission.State == "accepted" || e.busy() || e.window != nil || e.party != nil || e.bus != nil || e.assistTask != nil || r.script != nil || r.sharedAssist != nil || r.returning || r.prepTrip != nil || r.afterSupply != nil || r.workLedger != nil && r.workLedger.Resume != nil || residentHasFreight(e) || w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: petBlessingQuest}) {
+		return nil
+	}
+	if w.petBlessingAdvice(e) != "" {
+		return nil
+	}
+	slot := e.pets.Battle
+	p := w.petAt(e, slot)
+	m := w.marefia(e, p.Trans)
+	if p.Owner != e.char.ID || !w.residentBattlePetAvailable(e, slot) || p.KatanCatch || p.LimitLevel > 0 || p.TempNo == transSixPet || slices.Contains(transGuardians[:], p.TempNo) || slices.Contains(transElderPets, p.TempNo) || m.HP <= 0 || m.incubating() {
+		return nil
+	}
+	for i, pet := range e.pets.Pets {
+		if pet != m && pet != p {
+			continue
+		}
+		if e.pets.Ride == i || e.pets.Standby&(1<<i) != 0 || strings.HasPrefix(pet.Name, "*") || strings.HasPrefix(pet.FreeName, "*") || slices.ContainsFunc(pet.Items, func(it *Item) bool { return it != nil }) {
+			return nil
+		}
+	}
+	// Do not spend spare stones or necklaces for the resident.
+	for _, item := range e.inv[data.EquipSlots:data.ItemSlots] {
+		if item == nil {
+			continue
+		}
+		for _, ids := range petTransDelItems {
+			if item.ID >= ids[0] && item.ID <= ids[1] {
+				return nil
+			}
+		}
+	}
+	n := w.shinzoContactAt(e.floor, petBlessingKing)
+	if n == nil {
+		return nil
+	}
+	return &petBlessing{n, p, m, slot, p.Trans, p.displayName()}
+}
+
+// Native windows own the actual exchange, including the final identity check,
+// growth calculation, removal of MM, quest flag and persistence.
+func (w *World) stepPetBlessing(e *entity, bid residentBid) bool {
+	r := e.aiActor.resident
+	b := bid.blessing
+	if b == nil || !w.now().Before(r.intent.Until) || residentSelectedBid(r.intent).blessing != b {
+		return false
+	}
+	if live := w.residentPetBlessing(e); live == nil || *live != *b {
+		return false
+	}
+	n := b.king
+	if chebyshev(e, n) > 1 {
+		x, y := e.x, e.y
+		w.walkAIResident(e, aiWaypoint{x: n.x, y: n.y, radius: 1})
+		return x != e.x || y != e.y
+	}
+	w.face(e, n)
+	w.talkNPC(e, n)
+	defer func() { e.window = nil }()
+	for _, step := range []int{seqPetTransStart, seqPetTransSelect, seqPetTransSelPet, seqPetTransMain1} {
+		win := e.window
+		if win == nil || win.npc != n.id || win.petTrans == nil || win.petTrans.step != step || win.petTrans.marefia != b.mm {
+			return false
+		}
+		answer, input := BtnYes, ""
+		switch step {
+		case seqPetTransStart:
+			answer = BtnNext
+		case seqPetTransSelPet:
+			if win.petTrans.pets[b.slot] != b.target {
+				return false
+			}
+			answer, input = 0, strconv.Itoa(b.slot+1)
+		case seqPetTransMain1:
+			if win.petTrans.slot != b.slot || win.petTrans.name != b.name {
+				return false
+			}
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, answer, input)
+	}
+	if e.pets.Pets[b.slot] != b.target || b.target.Trans != b.trans+1 || b.target.Level != 1 || !e.eventNow(71) || slices.Contains(e.pets.Pets[:], b.mm) {
+		return false
+	}
+	w.saveAIActor(e)
+	return true
+}

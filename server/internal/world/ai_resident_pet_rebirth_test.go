@@ -1,0 +1,129 @@
+package world
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"sa/server/internal/data"
+)
+
+func TestResidentPetBlessing(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		enemy, trans int
+	}{{"first", 1479, 0}, {"second", 2547, 1}, {"second-material-first", 2547, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, db, g := setup(t)
+			loadSealLibrary(t, w, true)
+			n := transNPC(t, w)
+			en := petEnemy(t, g, 2)
+			w.Do(func() {
+				p := w.aiActors.profiles[aiCompanionProfiles]
+				p.suspended = false
+				e := w.placeAIActor(p, spiritKingFloor, 31, 32)
+				e.char.Level, e.char.Points = 100, 0
+				e.char.HP, e.char.MP = w.maxHPMP(e)
+				e.pets = parsePets("")
+				e.inv = &inventory{}
+				target, m := w.petFromEnemy(en), w.petFromEnemy(g.Battle.Enemies[tc.enemy])
+				target.Owner, target.Level, target.Trans = e.char.ID, 100, tc.trans
+				m.Owner, m.Level, m.LimitLevel = e.char.ID, 79, 79
+				e.pets.Pets[2], e.pets.Pets[1], e.pets.Battle = target, m, 2
+				for _, f := range []int{4, 69, 70} {
+					e.setEventDone(f)
+				}
+				check := func(label string) {
+					if w.residentPetBlessing(e) != nil {
+						t.Errorf("allowed %s", label)
+					}
+				}
+				if w.residentPetBlessing(e) == nil {
+					t.Errorf("not ready %q king=%v pet=%v busy=%v suspended=%v", w.petBlessingAdvice(e), w.shinzoContactAt(e.floor, petBlessingKing) == n, w.residentBattlePetAvailable(e, 2), e.busy(), p.suspended)
+					return
+				}
+				e.pets.Pets[3] = &Pet{TempNo: 718, Level: 1}
+				check("extra")
+				e.pets.Pets[3] = nil
+				m.Owner++
+				check("owner")
+				m.Owner--
+				target.Owner++
+				check("borrowed")
+				target.Owner--
+				e.clearEvent(69)
+				check("story")
+				e.setEventDone(69)
+				m.CommissionID = 2
+				check("commission")
+				m.CommissionID = 0
+				e.pets.Ride = 2
+				check("ride")
+				e.pets.Ride = -1
+				target.Fused = 1
+				check("fusion")
+				target.Fused = 0
+				e.inv[data.EquipSlots] = &Item{ID: 19625}
+				check("spare stones")
+				e.inv[data.EquipSlots] = nil
+				p.owner = e
+				check("companion")
+				p.owner = nil
+				if tc.trans == 1 {
+					m.TempNo = 718
+					check("generation")
+					if !strings.Contains(w.residentMarefiaPlan(e), "二代") || !strings.Contains(w.shinzoKnowledge(e, shinzoQuest).Next, "二代") {
+						t.Error("missing generation hint")
+					}
+					m.TempNo = 401
+				}
+				now := w.now()
+				w.now = func() time.Time { return now }
+				w.chooseResidentIntent(e)
+				bid := residentSelectedBid(p.resident.intent)
+				if bid.Quest != petBlessingQuest || bid.blessing == nil {
+					t.Errorf("not selected %+v", bid)
+					return
+				}
+				copyPet := *target
+				e.pets.Pets[2] = &copyPet
+				if w.stepPetBlessing(e, bid) {
+					t.Error("stale identity")
+				}
+				e.pets.Pets[2] = target
+				for range 40 {
+					if e.eventNow(71) {
+						break
+					}
+					e.stepTokens = StepBurst
+					w.chooseResidentIntent(e)
+					if !w.stepResidentSelectedSkill(e) {
+						t.Errorf("stalled %d,%d quest=%s plan=%s", e.x, e.y, residentSelectedBid(p.resident.intent).Quest, w.residentMarefiaPlan(e))
+						return
+					}
+					now = now.Add(time.Second)
+				}
+				if !e.eventNow(71) || target.Trans != tc.trans+1 || target.Level != 1 || e.pets.Pets[1] != nil || e.char.Trans != 0 || w.stepPetBlessing(e, bid) {
+					t.Errorf("bad exchange %v %d %d", e.eventNow(71), target.Trans, target.Level)
+					return
+				}
+				w.removeAIActor(p)
+			})
+			if t.Failed() || w.Panics() != 0 || !w.Flush(8*time.Second) {
+				t.Fatal("incomplete exchange")
+			}
+			next := New(g, db, slog.Default(), 1)
+			defer close(next.saves)
+			defer next.Flush(8 * time.Second)
+			if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			p := next.aiActors.profiles[aiCompanionProfiles]
+			e := next.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+			if !e.eventNow(71) || e.pets.Pets[1] != nil || e.pets.Pets[2] == nil || e.pets.Pets[2].Trans != tc.trans+1 || e.pets.Pets[2].Level != 1 {
+				t.Fatal("lost on reload")
+			}
+		})
+	}
+}

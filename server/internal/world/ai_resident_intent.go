@@ -23,6 +23,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	blessing       *petBlessing
 	Recipe         int `json:"recipe,omitempty"`
 	transfer       *residentTransfer
 	freightProof   *residentWorkResume   // observation only, never a spend authorization
@@ -343,6 +344,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	}
 	bestQuest := residentChoice{goal: "quest"}
 	bestQuestID := ""
+	blessing := w.residentPetBlessing(e)
+	if blessing != nil {
+		bestQuestID = petBlessingQuest
+		bestQuest = residentChoice{"quest", "精灵王 · 用本人 79 级 MM 为主战宠转生", 5}
+	}
 	if !now.Before(r.nextPetQuest) {
 		rebirthReady := w.fixedResidentReadyForRebirth(e)
 		for _, plan := range residentActivities {
@@ -767,6 +773,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "quest" {
 			bid.Quest = bestQuestID
+			if bestQuestID == petBlessingQuest {
+				bid.blessing = blessing
+			}
 			if program := w.aiActors.activityScripts[bestQuestID]; program != nil {
 				bid.Script = program.ID
 			}
