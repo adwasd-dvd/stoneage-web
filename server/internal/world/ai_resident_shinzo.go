@@ -288,7 +288,7 @@ func (w *World) advanceShinzo(e *entity, id string) bool {
 	if e.floor != d.program.Floor {
 		for _, s := range d.script.Steps {
 			if s.Floor == e.floor && s.Action == activities.RouteWarp {
-				if id == shinzoExit && e.floor == 300 && (s.To == 5000) != (e.y >= 290) {
+				if id == shinzoExit && e.floor == 300 && (s.To == 30600) != shinzoRearYard(e) {
 					continue
 				}
 				x, y, f := e.x, e.y, e.floor
@@ -429,7 +429,7 @@ func (w *World) shinzoApproach(e *entity, amulet bool) string {
 		if e.x >= 250 && e.x <= 300 && e.y >= 275 && e.y <= 420 {
 			// Map 300 has two disconnected sides of Kui's house.
 			// Reuse one exit step, then choose again in the house.
-			if e.y < 290 {
+			if shinzoRearYard(e) {
 				if amulet {
 					return shinzoGate
 				}
@@ -455,4 +455,10 @@ func (w *World) shinzoApproach(e *entity, amulet bool) string {
 		}
 	}
 	return ""
+}
+
+// Map 300's cave landing and back door share a small enclosed yard.
+// The village road also extends north of the front door at (266,294).
+func shinzoRearYard(e *entity) bool {
+	return e.floor == 300 && e.x >= 264 && e.x <= 266 && e.y >= 284 && e.y <= 287
 }

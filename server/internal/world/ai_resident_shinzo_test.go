@@ -389,3 +389,33 @@ func TestResidentShinzoBackDoor(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestResidentShinzoFrontDoor(t *testing.T) {
+	w, _, _ := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		p := w.aiActors.profiles[aiCompanionProfiles]
+		p.suspended = false
+		e := w.placeAIActor(p, 300, 279, 284)
+		e.setEventDone(4)
+		e.setEventNow(69)
+		e.setEventNow(70)
+		for range 200 {
+			if e.floor != 300 {
+				break
+			}
+			e.stepTokens = StepBurst
+			id, hint := w.shinzoHandoff(e)
+			if strings.Contains(hint, "后门") || id != shinzoFord || w.shinzoLeg(e) != shinzoFord || !w.advanceShinzo(e, shinzoFord) {
+				t.Errorf("front %d,%d %s %s", e.x, e.y, id, hint)
+				return
+			}
+		}
+		if e.floor != 30600 || e.y != 21 {
+			t.Errorf("wrong entrance %d %d,%d", e.floor, e.x, e.y)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
