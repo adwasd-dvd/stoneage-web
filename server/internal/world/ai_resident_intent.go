@@ -225,12 +225,12 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if e.floor == 1000 && residentSelectedBid(r.intent).marefiaLeg == mmKelFeather {
 		r.intent.Until, r.nextIntent = now, now
 	}
-	if e.floor == 3300 || e.floor == 5000 || e.floor == 3400 {
-		b := residentSelectedBid(r.intent)
-		if e.floor == 5000 && b.marefiaLeg == mmFordTicket || e.floor == 3400 && b.marefiaLeg == mmBlueTicket {
-			r.intent.Until, r.nextIntent = now, now
-		}
-		if e.floor == 3300 && b.marefiaLeg != mmFordTicket {
+	b := residentSelectedBid(r.intent)
+	if trip := fordTicketLeg(b.marefiaLeg); e.floor == 5000 && b.marefiaLeg == mmFordTicket || trip != nil && e.floor == trip.start {
+		r.intent.Until, r.nextIntent = now, now
+	}
+	if b.marefiaLeg != mmFordTicket && e.pets != nil && fordDepartureFloor(e.floor) {
+		if _, m, block := journeyPet(e); block == "" && fordStage(e, m) {
 			if _, leg := w.residentMarefiaLeg(e); leg == mmFordTicket {
 				r.intent.Until, r.nextIntent = now, now
 			}
@@ -825,7 +825,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			case mmFordTicket:
 				reason = "使用福村单人羽毛，带 MM 入洞练级"
 			case mmFordWalk:
-				reason = fordAdvice
+				reason = fordTripFor(trainee.LimitLevel).training()
+			case mmForestTicket, mmQinuiTicket:
+				reason = "使用已有单人羽毛，" + fordTicketLeg(leg).advice
+			case forestID, qinuiID:
+				reason = fordTripFor(trainee.Level).advice
 			case mmBlueTicket:
 				reason = "使用奇喀喀单人羽毛，准备去碧青洞窟"
 			case blueSceneryID:
@@ -929,8 +933,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 						bid.practiceFeather = e.inv[i]
 					}
 				}
-				if leg == mmBlueTicket {
-					if i := w.blueTicket(e); i >= 0 {
+				if trip := fordTicketLeg(leg); trip != nil {
+					if i := trip.ticket(w, e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
 					}
 				}

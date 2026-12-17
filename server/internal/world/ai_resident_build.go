@@ -81,6 +81,9 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			return
 		}
 	}
+	if w.restoreFordVeteran(e) {
+		return
+	}
 	if r.practicePet != nil {
 		if w.fordCarePending(e) {
 			return

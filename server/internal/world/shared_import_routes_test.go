@@ -182,11 +182,15 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 					}
 				}
 				var trainee *Pet
-				if campScenery(p.ID) {
+				if campScenery(p.ID) || fordScenery(p.ID) {
 					// The resident's receipt requires the breakthrough, even on
 					// direct assignment. Keep the panel arm as a walk without a pet.
 					trainee = w.petFromEnemy(w.game.Battle.Enemies[1479])
 					trainee.Owner, trainee.Level, trainee.LimitLevel = resident.char.ID, sceneryLevel(p.ID), sceneryLevel(p.ID)
+					if fordScenery(p.ID) {
+						// The default Lv30 resident can reclaim a Lv50 pet, but not a Lv55 one.
+						resident.char.Level = max(resident.char.Level, trainee.Level-20)
+					}
 					trainee.HP = w.petMaxHP(trainee)
 					resident.pets.Pets[2] = trainee
 				}

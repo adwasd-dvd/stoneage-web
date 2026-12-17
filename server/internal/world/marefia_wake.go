@@ -16,6 +16,10 @@ type sceneryStop struct {
 
 func (r *aiResident) sceneryStop(floor int) sceneryStop {
 	switch floor {
+	case 20105:
+		return sceneryStop{forestID, "森林洞窟", 25, 36, &r.forestTalk}
+	case 6000:
+		return sceneryStop{qinuiID, "奇努伊", 32, 76, &r.qinuiTalk}
 	case 21201:
 		return sceneryStop{blueSceneryID, "碧青洞窟", 60, 56, &r.blueTalk}
 	case 20301:

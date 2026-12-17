@@ -145,6 +145,12 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
     assert.deepEqual(ford.marefia.practice, {soloItem:13065, returnSoloItem:13066, floor:30104, x:20, y:40});
     assert.match(ford.text, /30104.*65 级.*成人礼.*13065.*13066/);
   }
+  for (const [level, item, expected] of [[45,13063,/30104.*50 级.*20105.*13063/], [50,13065,/30104.*55 级.*6000.*两枚/]]) {
+    const [row] = find(`一代MM${level}`);
+    if (!row) continue;
+    assert.deepEqual(row.marefia.practice, {soloItem:13065, returnSoloItem:item, floor:30104, x:20, y:40});
+    assert.match(row.text, expected);
+  }
   const first = find("一代MM15")[0];
   assert.match(first.text, /13061.*2609.*愿藏桥.*365,440/);
   assert.equal(doc.travel.find(t => t.itemId === first.marefia.practice.soloItem).destination, 1000);
