@@ -89,6 +89,9 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 	if permitGuideQuestion(o) {
 		return []residentGuideExcerpt{{Title: "南岛 · 采伐许可证", Text: permitGuide}}
 	}
+	if strings.Contains(o.Message, "涛之圣石") || (o.Message == "" && o.ActiveScript != nil && o.ActiveScript.Title == residentHeroWaterStoneScript.Title) {
+		return []residentGuideExcerpt{{Title: residentHeroWaterStoneScript.Title, Text: waterStoneGuide}}
+	}
 	if len(b.guide) == 0 {
 		return nil
 	}
@@ -272,3 +275,6 @@ func permitGuideQuestion(o actorObservation) bool {
 }
 
 var heroPermitQuestion = regexp.MustCompile(`^(?:请问)?(?:英雄岛)?(?:涛之圣石)?(?:要的|需要的|所需的|的)?(?:采伐|伐木)许可证(?:怎么领|在哪领|怎么办理)[呢吗？?！!。]*$`)
+
+// The two hand-ins belong to different stages of hero-water-stone.
+const waterStoneGuide = "完成英雄岛前传，向玛丽娜丝接四圣石委托。先做泰坦队的公文任务，训练任务鲁乌到30级，收集5份超特级矿石换采石鉴定书。给泰坦队长交鲁乌和鉴定书，只带一份鉴定书。再找米兰达接任务，向小队长领迪欧，练到30级。把任务迪欧和采伐许可证交给米兰达领涛之圣石。两次都会交出宠物，核对后再确认。许可证不要拿去换手环。四圣石委托进行中若已领但遗失涛之圣石，向米兰达补领。"
