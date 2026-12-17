@@ -436,6 +436,7 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 	var reopened, won bool
 	for range 600 {
 		beforeHP := pet.HP
+		rules, calls, floorBefore := w.aiActors.ruleDecisions, w.aiActors.workLedgerStats.Model.Calls, e.floor
 		treating := visit != nil && r.sharedAssist == visit && e.floor == r.circuit.clinicFloor
 		*now = now.Add(time.Second)
 		if e.fight != nil {
@@ -479,6 +480,33 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		if rest != 0 && lastGoal != e.aiActor.goal {
 			if lastGoal == "rest" && !leftRest {
 				leftRest = true
+				// The home floor is outside the quoted route. Generic exploration
+				// in the rule ranking does not mean the route was offered again.
+				route := residentNativeRouteByID(routeID)
+				if floorBefore != r.circuit.homeFloor || floorBefore == fishingOutskirts || route == nil ||
+					route.IncludesFloor(floorBefore) || r.nativeRouteID == routeID {
+					t.Errorf("unexpected route eligibility or activation at rest exit: floor=%d route=%s", floorBefore, r.nativeRouteID)
+				}
+				if w.aiActors.ruleDecisions != rules+1 || w.aiActors.workLedgerStats.Model.Calls != calls ||
+					r.intent.Ranking == nil || r.intent.Goal != "quest" || r.intent.Ranking[0].Quest != "adult-rite" ||
+					!strings.HasPrefix(e.aiActor.goal, "成人礼") {
+					t.Errorf("expected a fresh adult rite rule decision without another planner call, got %s", e.aiActor.goal)
+					return
+				}
+				best := r.intent.Ranking[0]
+				var train, explore residentBid
+				for _, bid := range r.intent.Ranking {
+					switch bid.Goal {
+					case "train":
+						train = bid
+					case "explore":
+						explore = bid
+					}
+				}
+				if train.Goal == "" || explore.Goal == "" || best.Rate <= max(train.Rate, explore.Rate) {
+					t.Error("expected the rite to outrank both training and exploration")
+				}
+				t.Logf("home=%d quest=%s %.2f explore=%.2f train=%.2f", floorBefore, best.Quest, best.Rate, explore.Rate, train.Rate)
 				if !sameTarget() {
 					t.Error("lost the original training assignment when leaving rest")
 				}
