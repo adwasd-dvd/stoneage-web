@@ -4608,6 +4608,7 @@ test("Marju checkpoint rejects a stale quote and starts once after fresh consent
   const row = { id: "quest:marju-approach", title: "马祖备票", native: true, category: "任务", goldBudget: 2000 };
   const sent = [];
   let requests = 0, allow = false;
+  catalogChecks(t, assist, row);
   assist.host.requestCatalog = () => requests++;
   assist.host.controlTask = cmd => sent.push(cmd);
   const prompts = withConfirm(t, () => allow);
@@ -4636,6 +4637,7 @@ test("Marju checkpoint preserves free delivery and never rebills an owned ticket
   const prompts = withConfirm(t, () => false);
   for (const id of ["quest:marju-mail", "quest:marju-approach"]) {
     const { assist } = harness();
+    catalogChecks(t, assist, { id });
     const sent = [];
     assist.host.controlTask = cmd => sent.push(cmd);
     assist.reportTask({ id, state: "checkpoint", step: 2 });
