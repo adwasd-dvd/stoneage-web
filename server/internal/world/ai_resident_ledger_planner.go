@@ -27,6 +27,7 @@ const (
 	ledgerPlanChanged
 	ledgerPlanBlocked
 	ledgerPlanReview
+	ledgerPlanBudgetRetry
 	ledgerPlanForumRefresh // internal until rechecked at dispatch
 )
 
@@ -92,6 +93,8 @@ type residentLedgerPlanStats struct {
 	Changed               uint64  `json:"changed"`
 	Blocked               uint64  `json:"blocked"`
 	Reviews               uint64  `json:"reviews"`
+	BudgetWaits           uint64  `json:"budget_waits,omitempty"`
+	BudgetSent            uint64  `json:"budget_sent,omitempty"`
 	Budget                uint64  `json:"budget"`
 	Timeout               uint64  `json:"timeout"`
 	Stale                 uint64  `json:"stale"`
@@ -113,6 +116,8 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	triggers                   map[string]ledgerGapIdentity
+	budgetRetry                *ledgerBudgetRetry
 	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
 	training                   *residentTrainingReceipt
@@ -231,6 +236,10 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 				p.blocks = make(map[string]residentLedgerPlanBlock)
 			}
 			p.blocks[block.Key] = key
+			if p.triggers == nil {
+				p.triggers = make(map[string]ledgerGapIdentity)
+			}
+			p.triggers[block.Key] = ledgerGapOf(&block)
 			events |= ledgerPlanBlocked
 		}
 	}
@@ -426,7 +435,7 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		return false
 	}
 	if !now.Before(p.until) {
-		p.events = 0
+		p.clearQueuedPlan()
 		return false
 	}
 	w.askResidentLedgerPlanner(e, l, now)
@@ -438,7 +447,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	p := &l.planner
 	p.next = now.Add(residentLedgerPlanRetry)
 	if brain == nil {
-		p.events = 0
+		p.clearQueuedPlan()
 		return
 	}
 	if actor.planning {
@@ -449,8 +458,15 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	default:
 		return
 	}
-	events := w.ledgerDispatchEvents(e, l)
+	events := w.ledgerDispatchEvents(e, l) &^ ledgerPlanBudgetRetry
+	retry := p.budgetRetry
+	if retry != nil && retry.valid(w, e, l, now) {
+		events |= ledgerPlanBlocked
+	} else {
+		retry = nil
+	}
 	if events == 0 {
+		p.clearQueuedPlan()
 		<-brain.decisions
 		return
 	}
@@ -461,14 +477,27 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	}
 	if _, full := brain.modelBudgetFull(now, pool); full || !actor.takeModelCall(now) {
 		<-brain.decisions
-		p.events = 0
 		stats.Budget++
+		// One chance per original blockage. Only a new trigger can arm
+		// another wait, even if somebody else used the predicted slot.
+		wait := ledgerBudgetRetry{gaps: p.triggers, refresh: p.refresh, until: p.until, deadline: now.Add(30 * time.Second)}
+		p.clearQueuedPlan()
+		if events&ledgerPlanBlocked != 0 && (len(wait.gaps) > 0 || wait.refresh != nil) {
+			at := w.residentHelpBudgetAt(actor, now)
+			if at.After(now) && !at.After(wait.deadline) && at.Before(wait.until) && wait.valid(w, e, l, now) {
+				p.events, p.next, p.budgetRetry = ledgerPlanBudgetRetry, at, &wait
+				stats.BudgetWaits++
+			}
+		}
 		return
 	}
 	brain.spendModelBudget(now, pool)
 	actor.planning = true
-	p.refresh = nil
-	p.events, p.next = 0, now.Add(residentLedgerPlanGap)
+	if retry != nil {
+		stats.BudgetSent++
+	}
+	p.clearQueuedPlan()
+	p.next = now.Add(residentLedgerPlanGap)
 	state := w.residentDecisionState(e)
 	ranking := w.residentLedgerPlanRanking(e, state)
 	q := &residentLedgerPlanRequest{
