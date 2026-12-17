@@ -173,6 +173,33 @@ func TestOrdinaryWildCatch(t *testing.T) {
 		if got.Level != p.Level || got.Exp != p.Exp {
 			t.Errorf("reloaded level/exp %d/%d, want %d/%d", got.Level, got.Exp, p.Level, p.Exp)
 		}
+		nextWorld.EnableAIResidentExpeditions()
+		nextWorld.Rules.ShareExp, nextWorld.Rules.EncounterRate = true, 1
+		r := profile.resident
+		if reloaded.pets.Battle != slot || r.practicePet != nil || got.HP*4 >= 3*nextWorld.petMaxHP(got) {
+			t.Errorf("expected wounded fighter in slot %d without a live practice session", slot)
+			return
+		}
+		// Let both saved deadlines expire so the persisted pet intent cannot
+		// stand in for a new choice. Leave health and the roster untouched.
+		at := nextWorld.now()
+		for _, deadline := range []time.Time{r.intent.Until, r.nextIntent} {
+			if deadline.After(at) {
+				at = deadline
+			}
+		}
+		nextWorld.now = func() time.Time { return at.Add(time.Second) }
+		nextWorld.chooseResidentIntent(reloaded)
+		if r.intent.Goal != "pet" || r.intent.Ranking == nil || r.intent.Ranking[0].Goal != "pet" || !r.intent.Until.After(at) {
+			t.Errorf("expected a fresh practice decision, got %q", r.intent.Goal)
+			return
+		}
+		offer := nextWorld.residentPetPracticeOffer(reloaded)
+		alternate := nextWorld.petAt(reloaded, offer)
+		if offer < 0 || offer == slot || alternate == nil || !nextWorld.stepResidentSelectedSkill(reloaded) ||
+			r.practicePet != alternate || reloaded.pets.Battle != offer || nextWorld.petAt(reloaded, slot) != got {
+			t.Errorf("capture slot=%d hp=%d/%d offer=%d fighter=%d", slot, got.HP, nextWorld.petMaxHP(got), offer, reloaded.pets.Battle)
+		}
 	})
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("wild catch recovered %d world panics", n)
