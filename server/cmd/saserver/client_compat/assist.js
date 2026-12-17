@@ -542,7 +542,8 @@ const preparationLinks = new Map([
   ["quest:hero-island-campaign", [permitSource, poleSource]],
   ["quest:hero-water-stone", [permitSource, heroReturn]],
   ["quest:hero-wind-stone", [poleSource, heroReturn]],
-  ["quest:cedar-bracelet", [permitSource]],
+  ["quest:cedar-bracelet", [permitSource, { target: "quest:fooba-antidote", label: "查看逃走的呼拔拔（从加加出发需两张乌鲁力羽毛）" }]],
+  ["quest:fooba-antidote", [{ target: "quest:fooba-father", label: "查看送药给小孩的父亲（会用掉一份解药）" }]],
   ["quest:forestry-permit", [
     { target: "quest:hero-water-stone", label: "留证给英雄岛 · 查看涛之圣石" },
     { target: "quest:cedar-bracelet", label: "查看加加伐木换手环（会用掉许可证）" },
@@ -796,9 +797,11 @@ const taskGroups = [
     approach: ["s2-6cee9cb58348", "s2-4166679c078f-p1388", "s2-6a843af81948", "s2-4166679c078f"],
     hint: "按需选交通。霍特尔找马祖接信，回萨村选迷宫入口。50 级起单人进迷宫，手动找卡伊特交信，再回霍特尔找马祖领奖。" },
   { title: "逃走的呼拔拔", main: "quest:fooba-antidote", aliases: "麻痹解药 竖琴 果实鸡尾酒", ordered: true,
-    mainHint: "单人从多多村出发。备好乌鲁力羽毛，留 11 个道具空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。单选带路只到站。",
+    mainHint: "单人从加加出发备两张乌鲁力羽毛，或从乌鲁力、多多出发备一张。留 11 个道具空位。领竖琴后放在背包即可，在野外战斗收骨。药剂师会收走全部同种骨头（至少 10 根），给一份麻痹解药。想换阿萨Lv3鸣子请另选送药。单选带路只到站。",
     approach: ["s2-7e8d53dcfeb5", "s2-72bc7913ac23", "s2-72bc7913ac23-p174", "s2-2e21a5bb76c3", "s2-72bc7913ac23-p345"],
     hint: "按需选交通。多多村找吉萨拉奇说「果实鸡尾酒」领竖琴，手动收集 10 根骨头，再到乌鲁力村找药剂师换麻痹解药。" },
+  { title: "送药给小孩的父亲", main: "quest:fooba-father", aliases: "呼拔拔 麻痹解药 阿萨Lv3鸣子",
+    hint: "在乌鲁力药剂师家交一份麻痹解药换阿萨Lv3鸣子。想留药请勿启动。" },
   { title: "卡鲁它那牧场", main: "quest:ranch-blue",
     mainHint: "蓝手环打工。30 级起单人可从卡鲁它那村步行入场，或在牧场出发，备三个道具空位和一个宠物空位。建议带忠诚 80 以上会手下留情的战宠。核对栏位后亲自确认交出本次捕获的克克洛斯，领取 450 石币。单选带路只到站。",
     aliases: "卡鲁他那牧场 克克洛斯", ordered: true,
@@ -1914,6 +1917,8 @@ export class FieldAssist {
         ? `单人按委托进度自动挑战愿藏和悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
         ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
+        : chosen.id === "quest:fooba-father"
+        ? "确认把一份麻痹解药交给小孩的父亲，换取阿萨Lv3鸣子？"
         : chosen.id === "quest:cedar-bracelet"
         ? `赛尚会收走${materialNames}，给你杉的手环和 20000 石币。英雄岛涛之圣石也需要这张证。确认交证换手环？`
         : /^quest:dragon-(spear|mail|robe)$/.test(chosen.id)

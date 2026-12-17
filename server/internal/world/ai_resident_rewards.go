@@ -158,15 +158,29 @@ func (w *World) residentQuestOpportunity(e *entity, plan activities.Plan, step a
 		}
 	}
 	distance := max(abs(e.x-step.Target.At[0]), abs(e.y-step.Target.At[1]))
+	if plan.ID == foobaPlan && step.Target.Action == "feather" {
+		// The flight starts in place. (0,0) is not a walking destination.
+		distance = 0
+	}
 	minutes := float64(max(3, reward.Minutes)) + float64(distance)/30
 	if step.Phase == "submit" {
 		minutes = 2 + float64(distance)/30
+		if plan.ID == foobaFatherPlan {
+			// Same room, one exchange, no return trip.
+			minutes = 1 + float64(distance)/30
+		}
 	} else if e.eventNow(plan.Event) {
 		minutes *= .65
 	}
 	if step.Target.Action == "battle" && (state.HP < 80 || state.PetHP < 60 || state.PetLevel+12 < state.Level) {
 		minutes *= 1.5
 		reasons = append(reasons, "计入挑战风险")
+	}
+	if plan.ID == foobaPlan && step.Phase == "accept" && e.floor == 3000 {
+		if score, reason := w.foobaFollowUp(e, state); score > 0 {
+			value += minutes * score
+			reasons = append(reasons, reason)
+		}
 	}
 	if plan.ID == "forestry-permit" && step.Phase == "accept" && step.Target.To == 3300 && w.cedarAfterJan(e) {
 		// Split the value of the wood job over preparation and collection.
@@ -239,4 +253,26 @@ func (w *World) residentQuestPetValue(e *entity, names []string, state residentD
 		}
 	}
 	return max(0, value)
+}
+
+// A prepared resident leaving Jaja can trade the antidote in the same room.
+// Count half the potential follow-up score and rank the actual exchange anew.
+func (w *World) foobaFollowUp(e *entity, state residentDecisionState) (float64, string) {
+	if !w.hasItem(e, 2481) || w.hasItem(e, 1264) || w.residentQuestFeatherCount(e, "feather:3300") < 2 ||
+		!w.residentIslandQuestReady(e) || state.PetLevel < 60 || w.residentDownBlocked(e, 138) || w.residentSharedTrainingDanger(e, 138) {
+		return 0, ""
+	}
+	follow, ok := playerAssistPlan(playerQuestPrefix + foobaFatherPlan)
+	if !ok || len(follow.Stage) != 1 || w.residentActivityNPC(follow.Stage[0].Target) == nil {
+		return 0, ""
+	}
+	prize := w.game.Items[follow.Reward.Item]
+	if prize == nil {
+		return 0, ""
+	}
+	gear, reason := w.residentRewardGearValue(e, prize, state)
+	if gear <= 0 {
+		return 0, ""
+	}
+	return min(6, (4+gear)/(1+3.0/30)) / 2, prize.Name + "可另换，" + reason
 }

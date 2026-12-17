@@ -19,9 +19,17 @@ const heroFourStonesPlan = "hero-four-stones"
 
 const foobaPlan = "fooba-antidote"
 
+const foobaFatherPlan = "fooba-father"
+
+var residentFoobaFatherScript = activities.Script{
+	ID: "native-fooba-father", Title: "逃走的呼拔拔 · 送药给小孩的父亲", Category: "任务",
+	Purpose: "在乌鲁力药剂师家交一份麻痹解药，换阿萨Lv3鸣子。想留药请勿启动。",
+	Code:    [][]string{{"activity", foobaFatherPlan}},
+}
+
 var residentFoobaScript = activities.Script{
 	ID: "native-fooba-antidote", Title: "多多村 · 逃走的呼拔拔", Category: "任务",
-	Purpose: "从多多村出发，备乌鲁力羽毛和十一格背包。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
+	Purpose: "从加加村备两张乌鲁力羽毛，或从乌鲁力、多多备一张。留十一格背包。携竖琴收骨，药剂师会收走全部同种骨头，给一份麻痹解药。",
 	Code:    [][]string{{"activity", foobaPlan}},
 }
 
@@ -34,7 +42,7 @@ var residentMarjuScript = activities.Script{
 }
 
 func deliveryPlan(id string) bool {
-	return id == shellFlowerPlan || id == yamPlan || id == marjuPlan || id == foobaPlan
+	return id == shellFlowerPlan || id == yamPlan || id == marjuPlan || id == foobaPlan || id == foobaFatherPlan
 }
 
 const yamPlan = "yam-axe"
@@ -604,6 +612,10 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			return w.residentScriptApproach(e, target, routes)
 		}
 	}
+	if plan.ID == foobaPlan && !w.hasItem(e, 2447) && w.countItem(e, 2446) < 10 {
+		// Only the reviewed approach to Dodo, never another village's travel graph.
+		state.Approach = nil
+	}
 	step, ok := plan.Next(state)
 	if plan.ID == "hero-shell" && !state.Complete && e.eventDone(2) {
 		if reason := w.heroShellRecoveryBlock(e); reason != "" {
@@ -626,6 +638,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 			step.Blocked = plan.Title + "任务对话不匹配，请核对后继续"
 		}
 		if plan.ID == foobaPlan {
+			if e.floor == 3000 && step.Phase == "accept" && w.residentQuestFeatherCount(e, "feather:3300") < 2 {
+				step.Blocked = "从加加出发须备两张乌鲁力羽毛，去程和交骨各用一张"
+			}
 			// The pharmacist accepts ten or more and takes all copies.
 			if step.Blocked == "" && step.Phase != "submit" {
 				need := 10 - w.countItem(e, 2446)
@@ -637,7 +652,8 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 					step.BagNeed = need
 				}
 			}
-		} else {
+		} else if plan.ID != foobaFatherPlan {
+			// The father's reviewed DelItem:2449*1 takes just one dose.
 			// Native DelItem takes every copy, including equipped axes.
 			for _, id := range plan.Reward.SpendItems {
 				count := 0
@@ -1406,6 +1422,10 @@ func (w *World) residentActivityNPC(route activities.Route) *entity {
 			}
 		case "sainasu/event/nevent02_4":
 			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "3c815d781e58ae177f05f858354dbd3c47af1a5455397479a7b37f43e9bcb4ef" {
+				continue
+			}
+		case "sainasu/event/nevent02_3":
+			if fmt.Sprintf("%x", sha256.Sum256([]byte(n.npc.Arg))) != "be0d4a904e09e4ed4d23abb22b074a9b95b77f46c3a088f77967d432c6270f07" {
 				continue
 			}
 		case "sainasu/event/nevent02_2":
