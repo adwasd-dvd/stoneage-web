@@ -9,6 +9,27 @@ import (
 	"sa/server/internal/proto"
 )
 
+const combinedPetQuestion = "我的二代MM已经79级了，准备给另一只宠物二转，去哪找谁、双方几级、什么会被消耗、转完能再领二代吗？"
+
+func TestResidentGuidePetCombined(t *testing.T) {
+	b := &AIActorBrain{}
+	for _, q := range []string{combinedPetQuestion, "宠物二转需要人物达到几级，能再领MM吗", "宠物二转去哪，去哪再领MM", "宠物二转需要人物几级，转完能再领MM吗", "宠物二转去哪，能再领MM吗", "宠物二转消耗什么，怎么再领玛蕾菲雅？"} {
+		notes := b.residentGuideFor(actorObservation{Message: q})
+		want := petRebirthGuide + marefiaAfterPet
+		if q == combinedPetQuestion {
+			want = petRebirthNext + petRebirthCost + marefiaAfterPet
+		}
+		if len(notes) != 1 || notes[0].Text != want || petRebirthAnswer(q) != want {
+			t.Fatal(q, notes)
+		}
+		for _, term := range []string{"人物至少80级，须已完成成人礼", "目标宠至少80级", "材料宠", "同一轮不能重复领", "须等人物转生", "到水晶柱", "开宠物包也不算任务领宠"} {
+			if !strings.Contains(want, term) {
+				t.Fatal(term)
+			}
+		}
+	}
+}
+
 func TestResidentPetGuide(t *testing.T) {
 	w, db, _ := setup(t)
 	c := newChar(t, db, "petGuide", 500, 30, 30)
@@ -83,6 +104,32 @@ func TestResidentPetGuide(t *testing.T) {
 				}
 			}
 		}
+		for _, near := range []bool{false, true} {
+			player.nextResidentReply = time.Time{}
+			client.take()
+			observer.take()
+			if near {
+				w.chatLocked(player.id, "near", combinedPetQuestion, colorWhite, 10)
+			} else {
+				w.aiActorTell(player, resident, combinedPetQuestion, colorWhite)
+			}
+			var reply string
+			for _, ev := range client.take() {
+				if m, ok := ev.(*proto.ChatMsg); ok {
+					reply += m.Text
+				}
+			}
+			for _, part := range []string{petRebirthNext, petRebirthCost, marefiaAfterPet} {
+				if strings.Count(reply, part) != 1 {
+					t.Fatalf("near=%v missing or repeated %s: %s", near, part, reply)
+				}
+			}
+			for _, ev := range observer.take() {
+				if m, ok := ev.(*proto.ChatMsg); ok && strings.Contains(m.Text, "同一轮不能重复领") {
+					t.Error("broadcast")
+				}
+			}
+		}
 	})
 	if w.Panics() != 0 {
 		t.Fatal("world panic")
@@ -91,7 +138,7 @@ func TestResidentPetGuide(t *testing.T) {
 
 func TestResidentGuideMarefia(t *testing.T) {
 	b := &AIActorBrain{}
-	for _, q := range []string{"人物转生后怎么再拿二代玛蕾菲雅", "宠物二转怎么再拿二代玛蕾菲雅", "人物转生后怎么再领二代玛蕾菲雅", "宠物二转怎么再领二代玛蕾菲雅", "二代玛蕾菲雅怎么重复获取？", "MM宠物包", "能不做任务再拿玛雷菲雅吗"} {
+	for _, q := range []string{"人物转生后怎么再拿二代玛蕾菲雅", "宠物二转怎么再拿二代玛蕾菲雅", "宠物二转去哪再领MM", "人物转生后怎么再领二代玛蕾菲雅", "宠物二转怎么再领二代玛蕾菲雅", "二代玛蕾菲雅怎么重复获取？", "MM宠物包", "能不做任务再拿玛雷菲雅吗"} {
 		notes := b.residentGuideFor(actorObservation{Message: q})
 		if len(notes) != 1 || notes[0].Text != marefiaBox+marefiaRepeat || petRebirthAnswer(q) != notes[0].Text {
 			t.Error(q, notes)
@@ -105,8 +152,8 @@ func TestResidentGuideMarefia(t *testing.T) {
 	if petRebirthAnswer("四洞要再领玛蕾菲雅吗") != "" {
 		t.Error("four caves")
 	}
-	for _, text := range []string{marefiaBox, marefiaRepeat, marefiaCharacter} {
-		if len([]rune(text)) > MaxChatRunes {
+	for _, text := range []string{marefiaBox, marefiaRepeat, marefiaAfterPet, marefiaCharacter, petRebirthStart, petRebirthNext, petRebirthCost} {
+		if len([]rune(text))+19 > MaxChatRunes {
 			t.Error("too long")
 		}
 	}
