@@ -1,6 +1,7 @@
 package world
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -73,6 +74,11 @@ func runResidentLedgerFlightTo(t *testing.T, w *World, e *entity, now *time.Time
 }
 
 func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), throughPlanner ...func(residentLedgerSupplyQuote)) {
+	t.Helper()
+	runResidentFlightChoice(t, w, e, now, program, destination, away, returnToPoint, detour, invalidate, nil, throughPlanner...)
+}
+
+func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), model DialogueModel, throughPlanner ...func(residentLedgerSupplyQuote)) {
 	t.Cleanup(func() {
 		if w.Panics() != 0 {
 			t.Error("resident flight interrupted by world panic")
@@ -214,6 +220,18 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 			check(quotes[option])
 		}
 		q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
+		if model != nil {
+			// Keep the fixture's two choices, but require the wire reply to
+			// select the quote before the native executor can spend anything.
+			input := actorObservation{Goal: program.Title, Ledger: w.residentWorkLedgerBrief(e), LedgerPlanFacts: facts, Options: q.options}
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			reply := w.askAIActor(WithLedgerChoices(ctx, input.Options), &AIActorBrain{model: model}, residentLedgerPlannerPrompt, input)
+			cancel()
+			q.reply = strings.TrimSpace(reply.Goal)
+			if q.reply != option {
+				t.Fatalf("flight supply not selected: %q", q.reply)
+			}
+		}
 		if detour != "" {
 			q.blocked, q.reply = true, detour
 			q.options = append(q.options, detour)

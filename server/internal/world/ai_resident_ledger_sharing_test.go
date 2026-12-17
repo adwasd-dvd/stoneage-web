@@ -1107,3 +1107,40 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 		t.Fatal("repeated refresh or dispatched a stale order")
 	}
 }
+
+func TestResidentSharedFlightModelChoice(t *testing.T) {
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/supply/script:ledger-share-test"}`}
+	checkSharedFlightModelChoice(t, model)
+	select {
+	case input := <-model.input:
+		if input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.Supply) != 1 {
+			t.Fatal("missing flight offer in model request")
+		}
+		f := input.LedgerPlanFacts.Supply[0]
+		if len(input.Options) != 2 || input.Options[0] != "keep" || input.Options[1] != f.Option ||
+			f.Resume == nil || f.Resume.Program != "ledger-share-test" || f.Resume.Step != 3 ||
+			!strings.Contains(f.PriorStep, "待独立复验") || f.ForumCaution != "" ||
+			f.TravelQuote.Destination != 5000 || f.TravelQuote.UnitGold != f.Gold || f.Count != 1 {
+			t.Fatal("request lost the original step, witness status or current quote")
+		}
+	default:
+		t.Fatal("flight bypassed the model")
+	}
+}
+
+func checkSharedFlightModelChoice(t *testing.T, model DialogueModel) {
+	t.Helper()
+	withSharedFlightGuide(t, 5000, false, func(w *World, a, b *entity, now *time.Time, program *activities.Script) {
+		post := w.aiActors.bbs.posts[0]
+		runResidentFlightChoice(t, w, b, now, program, 5000, true, false, "", nil, model, func(q residentLedgerSupplyQuote) {
+			if q.attempt == nil || q.attempt.source != "shared" || q.attempt.post != post.ID || post.Succeeded != 1 || post.Experience.Reliable {
+				t.Fatal("expected the first resident's unconfirmed guide")
+			}
+		})
+		finishExperienceIntegrationFlight(w, b, now)
+		if len(w.aiActors.bbs.posts) != 1 || post.Succeeded != 2 || !post.Experience.Reliable ||
+			w.aiActors.spotDiag["experience:shared:good"] != 1 || w.aiActors.workLedgerStats.Model.SuppliesBought != 1 {
+			t.Fatal("second resident did not confirm the shared guide exactly once")
+		}
+	})
+}
