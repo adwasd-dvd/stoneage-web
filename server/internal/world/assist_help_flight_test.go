@@ -12,11 +12,12 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "proof", "proof-revised", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "proof", "proof-revised", "mixed", "mixed-revised", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
 		t.Run(mode, func(t *testing.T) {
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
-			withProof := mode == "proof" || mode == "proof-revised"
+			mixed := mode == "mixed" || mode == "mixed-revised"
+			withProof := mode == "proof" || mode == "proof-revised" || mixed
 			withHistory := withProof || mode == "price-conflict" || mode == "unverified"
 			var source *activities.Script
 			var price int
@@ -54,6 +55,8 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					p.suspended = false
 					price = lesson.spec.Price
 					switch mode {
+					case "mixed", "mixed-revised":
+						addAlternativeFeatherRecords(w, lesson)
 					case "price-conflict":
 						lesson.spec.Price++
 					case "unverified":
@@ -104,8 +107,8 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
-			if (facts.FeatherPriceConflict != "") != (mode == "price-conflict") ||
-				(facts.FeatherNeedsRecheck != "") != (mode == "unverified") {
+			if (facts.FeatherPriceConflict != "") != (mixed || mode == "price-conflict") ||
+				(facts.FeatherNeedsRecheck != "") != (mixed || mode == "unverified") {
 				t.Fatalf("misclassified history %+v", facts)
 			}
 			if withHistory && (facts.FillGold != price || !slices.Equal(facts.Options, []string{"keep", "check", "fill"})) {
@@ -127,9 +130,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					t.Error("invalid request")
 				}
 				switch mode {
-				case "proof-revised":
+				case "proof-revised", "mixed-revised":
 					source.Code = append(source.Code, []string{"end"})
 					fresh := w.assistHelpPlan(e, task)
+					if mixed && (fresh.FeatherPriceConflict != facts.FeatherPriceConflict || fresh.FeatherNeedsRecheck != facts.FeatherNeedsRecheck) {
+						t.Error("revision removed independent history")
+					}
 					if fresh.PriorFeatherFlight != "" || !slices.Equal(fresh.Options, facts.Options) || fresh.FillGold != price {
 						t.Error("revision should invalidate only the evidence")
 					}
@@ -146,12 +152,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 			w.Do(func() {
 				fill := e.assistTask
 				switch mode {
-				case "expired", "ledger-replaced", "off-before-reply", "proof-revised":
+				case "expired", "ledger-replaced", "off-before-reply", "proof-revised", "mixed-revised":
 					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
 						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
 					}
 					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
-					if mode == "proof-revised" {
+					if mode == "proof-revised" || mode == "mixed-revised" {
 						want = ScriptHelpStats{Requested: 1, WithFeatherProof: 1, Handback: 1}
 					}
 					if mode == "expired" {

@@ -190,6 +190,27 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 			}
 		}
 		checkFeatherProof(t, w, human, lesson, line)
+		func() {
+			defer addAlternativeFeatherRecords(w, lesson)()
+			gap := itemShortfall(line.item, 0)
+			task := &playerAssistTask{gap: &gap, reason: assistReasonMissingItem}
+			task.help.attempts = 1
+			plan := w.assistHelpPlan(human, task)
+			if plan.PriorFeatherFlight == "" || plan.FeatherPriceConflict == "" || plan.FeatherNeedsRecheck == "" ||
+				plan.FillGold != spec.Price || !slices.Equal(plan.items, command.ConfirmItems) || !slices.Contains(plan.Options, "fill") {
+				t.Fatalf("mixed player history changed the order: %+v", plan.assistHelpFacts)
+			}
+			gold := human.char.Gold
+			for _, invalid := range []proto.AssistTaskControl{
+				{ID: command.ID, ConfirmItems: command.ConfirmItems, GoldLimit: spec.Price},
+				{ID: command.ID, ConfirmGold: true, GoldLimit: spec.Price},
+				{ID: command.ID, ConfirmGold: true, ConfirmItems: command.ConfirmItems, GoldLimit: spec.Price + 1},
+			} {
+				if run, reply := w.startAssistTask(human, invalid); run != nil || reply.Reason != assistReasonConfirmation || human.char.Gold != gold || human.assistTask != nil {
+					t.Fatal("mixed history bypassed player confirmation")
+				}
+			}
+		}()
 		checkStaleOrder(human, "expiry")
 		checkStaleOrder(human, "source revision")
 		checkAlreadySupplied(human)
@@ -564,6 +585,34 @@ func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScri
 		fresh := w.assistHelpPlan(e, task)
 		if fresh.PriorFeatherFlight != "" || slices.Contains(fresh.Options, "fill") {
 			t.Error("proof exceeded budget")
+		}
+	}
+}
+
+// Keep the native publication intact and seed two independent historical
+// sources at the same counter. Only the original has a current matching quote.
+func addAlternativeFeatherRecords(w *World, lesson *experienceScript) func() {
+	var records []*experienceScript
+	for _, id := range []string{"other-price", "other-expired"} {
+		source := *w.aiActors.scripts[lesson.spec.Source]
+		source.ID = id
+		w.aiActors.scripts[id] = &source
+		record := *lesson
+		record.spec.Source = id
+		record.spec.SourceVersion = experienceSourceVersion(&source)
+		if id == "other-price" {
+			record.spec.Price++
+		} else {
+			record.verified = w.now().Add(-experienceScriptLifetime)
+		}
+		record.program.ID = record.spec.version()
+		w.experienceScripts[record.spec.key()] = &record
+		records = append(records, &record)
+	}
+	return func() {
+		for _, record := range records {
+			delete(w.experienceScripts, record.spec.key())
+			delete(w.aiActors.scripts, record.spec.Source)
 		}
 	}
 }
