@@ -1,9 +1,11 @@
 package world
 
 import (
-	"sa/server/internal/proto"
+	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestNorth37Meng(t *testing.T) {
@@ -158,6 +160,13 @@ func TestNorth37MengConsent(t *testing.T) {
 		if w.mengEntry(e).Reason == "" {
 			t.Error("missing return ticket")
 		}
+		w.placeOnFloor(e, 1300, 64, 65, 0)
+		e.setEventNow(9)
+		e.setEventNow(10)
+		w.addItem(e.inv, w.newItem(g.Items[13061]))
+		if w.mengEntry(e).Reason == "" {
+			t.Error("missing Hottar fare after acceptance")
+		}
 	})
 }
 
@@ -179,5 +188,96 @@ func checkNorth37MengEnd(t *testing.T, w *World, e *entity) {
 	}
 	if e.floor != 1200 || e.char.Gold != 40000 || w.countItem(e, group) != 1 || w.hasItem(e, 2419) || w.hasItem(e, 2420) || w.hasItem(e, 13061) || w.hasItem(e, 13070) || w.hasItem(e, 13072) || w.countItem(e, 2688)+w.countItem(e, 2689)+w.countItem(e, 2690) != 1 {
 		t.Errorf("end %d gold %d bag %v", e.floor, e.char.Gold, residentScriptItemCounts(e))
+	}
+}
+
+// Lines 91, 1955, 2022 and 2136 leave four local tickets in the bag.
+// Keep the spare Marina fare even when the Samugir ticket has to be bought.
+func TestNorth37MengMixed(t *testing.T) {
+	for _, n := range []int{0, 1, 2, 3} {
+		t.Run([]string{"buy-sa", "original", "two-each", "marina"}[n], func(t *testing.T) {
+			w, db, g := setup(t)
+			gemLibrary(t, w)
+			floor, x, y := 1000, 92, 99
+			if n == 3 {
+				floor, x, y = 2000, 64, 58
+			}
+			c := newChar(t, db, "mixed", floor, x, y)
+			id := int(c.ID)
+			cl := &fakeClient{}
+			w.Enter(c, cl)
+			before := 50000
+			budget := []int{6000, 4000, 0, 0}[n]
+			exChar(w, id, func(e *entity) {
+				equipGemTraveller(t, w, e)
+				removeAntelopeFeather(e)
+				for _, i := range []int{13062, 2415, 2697, 2690} {
+					w.addItem(e.inv, w.newItem(g.Items[i]))
+				}
+				e.setEventDone(2)
+				e.setEventDone(38)
+				if n > 0 {
+					w.addItem(e.inv, w.newItem(g.Items[13061]))
+				}
+				for range 1 + boolInt(n == 2) {
+					for _, i := range []int{13070, 13072} {
+						w.addItem(e.inv, w.newItem(g.Items[i]))
+					}
+				}
+				if n == 0 {
+					for w.freeBagSlots(e) > 3 {
+						if w.addItem(e.inv, w.newItem(g.Items[13066])) < 0 {
+							t.Error("fill")
+							return
+						}
+					}
+					bag := *e.inv
+					w.addItem(e.inv, w.newItem(g.Items[13066]))
+					if w.mengEntry(e).Reason == "" {
+						t.Error("two slots cannot hold return fare plus both stones")
+					}
+					*e.inv = bag
+				}
+				a := w.mengEntry(e)
+				want := []int{13072, 13070, 13070, 2420, 13072, 2419, 13061}
+				if n == 3 {
+					want = []int{13070, 2420, 13072, 2419, 13062}
+				}
+				if a.GoldBudget != budget || !slices.Equal(a.MaterialIDs, want) {
+					t.Error(a.Reason, a.GoldBudget, a.MaterialIDs)
+					return
+				}
+				if !mengStart(t, w, e) {
+					return
+				}
+				runGemTest(t, w, e, 1400)
+				if e.char.Gold != before-max(0, budget-2000) || w.countItem(e, 13072) != 1 || w.countItem(e, 13062) != 1 {
+					t.Error("first flights", e.char.Gold)
+				}
+			})
+			if t.Failed() {
+				return
+			}
+			<-w.Leave(id, cl)
+			if !w.Flush(8 * time.Second) {
+				t.Fatal("flush")
+			}
+			saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Enter(saved, cl)
+			waitActorCondition(t, w, func() bool { return w.players[id] != nil && w.players[id].assistOffer != nil })
+			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "resume_checkpoint"})
+			exChar(w, id, func(e *entity) {
+				if e.assistTask == nil || e.assistTask.meng == nil || e.assistTask.goldRemaining != min(budget, 2000) {
+					t.Error("checkpoint")
+					return
+				}
+				if runGemTest(t, w, e, 0) != 1 || !e.eventDone(9) || e.char.Gold != before-budget || w.countItem(e, 13062) != boolInt(n != 3) || w.countItem(e, 13061) != boolInt(n == 3) || w.hasItem(e, 13070) || w.hasItem(e, 13072) {
+					t.Error("mixed return", e.char.Gold, residentScriptItemCounts(e))
+				}
+			})
+		})
 	}
 }

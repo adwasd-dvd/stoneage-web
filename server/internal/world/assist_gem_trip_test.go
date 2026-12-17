@@ -29,25 +29,30 @@ func gemLibrary(t *testing.T, w *World) {
 	w.Rules.EncounterRate = 1
 }
 
+func levelTripPet(t *testing.T, w *World, e *entity, level int) {
+	t.Helper()
+	// StarterPetBag seeds a separate RNG. Generate the same starter
+	// from its native template with a reproducible roll for the long trip.
+	bd := w.game.Battle
+	enemy := bd.Enemies[e.aiActor.starterPet]
+	spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
+	pet := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(1569, 3))), e.char.ID)
+	e.pets.Pets[e.pets.Battle] = pet
+	for pet.Level < level {
+		if w.petGainExp(e, pet, w.game.Battle.NextLevelExp(pet.Level)) != 1 {
+			t.Error("pet")
+			return
+		}
+	}
+	pet.HP = w.petMaxHP(pet)
+}
+
 func equipGemTraveller(t *testing.T, w *World, e *entity) {
 	t.Helper()
 	w.rnd = rand.New(rand.NewPCG(1569, 2))
 	e.char.Gold = 50000
 	if isResident(e) {
-		// StarterPetBag seeds a separate RNG. Generate the same starter
-		// from its native template with a reproducible roll for the long trip.
-		bd := w.game.Battle
-		enemy := bd.Enemies[e.aiActor.starterPet]
-		spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
-		pet := petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(1569, 3))), e.char.ID)
-		e.pets.Pets[e.pets.Battle] = pet
-		for pet.Level < 125 {
-			if w.petGainExp(e, pet, w.game.Battle.NextLevelExp(pet.Level)) != 1 {
-				t.Error("pet")
-				return
-			}
-		}
-		pet.HP = w.petMaxHP(pet)
+		levelTripPet(t, w, e, 125)
 		for e.char.Level < 125 {
 			if w.gainExp(e, w.game.Battle.NextLevelExp(e.char.Level)) != 1 {
 				t.Error("level")

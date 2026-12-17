@@ -98,6 +98,27 @@ func (w *World) mengCatalogEntry(e *entity) proto.AssistScript {
 	return a
 }
 
+func (w *World) mengFromSamugir(e *entity) bool {
+	sa := e.floor == 1000 || e.floor != 2000 && w.hasItem(e, 13061) && (!w.hasItem(e, 13062) || e.eventDone(38) && (w.hasItem(e, 2414) || w.hasItem(e, 2415)))
+	// Away from the departure villages both tickets may be in the bag.
+	// A paused run or login offer already identifies its exact return flight.
+	if e.floor != 1000 && e.floor != 2000 && w.hasItem(e, 13061) && w.hasItem(e, 13062) {
+		var remaining []int
+		if task := e.assistTask; task != nil && task.meng != nil {
+			remaining = task.meng.remainingItems()
+		} else if cp := e.assistOffer; cp != nil && cp.Assist != nil && cp.Program == mengID {
+			remaining = cp.Assist.Command.ConfirmItems
+		}
+		for _, id := range remaining {
+			if id == 13061 || id == 13062 {
+				sa = id == 13061
+				break
+			}
+		}
+	}
+	return sa
+}
+
 // Only the ordered three-commission path is automatic. Other valid legacy
 // combinations are left to the individual guides.
 func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
@@ -153,13 +174,14 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			f = to
 		}
 	}
-	// The original run buys a local replacement after spending its
-	// outbound single ticket. Only unspent inventory covers the return.
-	sa := !w.hasItem(e, 13062) && (f == 1000 || f != 2000 && w.hasItem(e, 13061))
-	spent := map[int]int{}
-	slots := 0
+	// Price replacements against the remaining bag, including slots freed
+	// by outbound flights. A stacked ticket occupies its slot until the last use.
+	sa := w.mengFromSamugir(e)
+	bag := *e.inv
+	probe := *e
+	probe.inv = &bag
 	buy := func(id, shop, x, y, price int) {
-		if w.countItem(e, id) > spent[id] {
+		if w.countItem(&probe, id) > 0 {
 			return
 		}
 		if f != shop {
@@ -170,7 +192,10 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			a.Reason = "请核对单人羽毛柜台与售价"
 			return
 		}
-		slots++
+		if w.addItem(&bag, &Item{ID: id, Pile: 1}) < 0 {
+			a.Reason = "请为返程羽毛腾出背包空间"
+			return
+		}
 		a.GoldBudget += price
 		action("buy", "补齐返程羽毛", id, x, y, 0)
 	}
@@ -189,7 +214,11 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.Materials = append(a.Materials, name)
 		a.MaterialIDs = append(a.MaterialIDs, id)
 		action("feather", name, id, 0, 0, to)
-		spent[id]++
+		if slot := residentFreightFeatherItemSlot(&probe, id); slot >= 0 {
+			previewFeatherUse(&bag, slot)
+		} else {
+			a.Reason = "请核对返程羽毛和背包空间"
+		}
 	}
 	if phase <= 5 || f == 1300 {
 		if sa {
@@ -204,7 +233,7 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	} else if phase < 5 || phase == 5 && f != 1300 {
 		buy(13052, 2000, 67, 62, 7500)
 	}
-	if sa && phase >= 2 && phase <= 5 && f != 1300 && !w.hasItem(e, 13072) {
+	if sa && phase >= 2 && (phase < 5 || phase == 5 && f != 1300) && !w.hasItem(e, 13072) {
 		return fail("请先备好霍特尔单人羽毛")
 	}
 	if phase == 0 && f != 1000 && f != 2000 && f != 100 && f != 1200 && (f < 10101 || f > 10103) {
@@ -226,7 +255,7 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		if sa && f == 1200 && w.hasItem(e, 13072) {
 			fly(13072, 1300, "霍特尔单人羽毛")
 		}
-		if f != 1300 && f != 1302 {
+		if f != 1300 && !(sa && f == 1302) {
 			if f != 100 || e.y >= 297 {
 				walk("meng-bridge")
 				action("battle", "愿藏桥", 0, 472, 297, 0)
@@ -234,7 +263,7 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			walk("meng-hotter")
 		}
 		if sa {
-			if f == 1302 || w.countItem(e, 13072) <= spent[13072] {
+			if f == 1302 || !w.hasItem(&probe, 13072) {
 				if !w.sotCHotelDoors() {
 					return fail("请核对霍特尔商店出入口")
 				}
@@ -273,13 +302,18 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		}
 		walk("meng-chief")
 		action("exchange", "梦德族长", 12, 24, 6, 0)
-		slots += 2
+		if w.addItem(&bag, &Item{ID: 2419}) < 0 || w.addItem(&bag, &Item{ID: 2420}) < 0 {
+			return fail("请为两块保护石腾出背包空间")
+		}
 	}
 	if phase == 4 && f != 1400 && !w.hasItem(e, 13070) {
 		return fail("请备齐卡坦羽毛或自行到卡坦")
 	}
 	if phase <= 4 {
 		fly(13070, 1400, "卡坦单人羽毛")
+		if w.freeBagSlots(&probe) < 1 {
+			return fail("请为谢礼腾出背包空间")
+		}
 		walk(mengYouth)
 		action("exchange", "归还卡坦保护石", 11, 71, 76, 0)
 		a.Materials = append(a.Materials, "卡坦保护石")
@@ -287,6 +321,9 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	}
 	if phase <= 5 {
 		fly(hotter, 1300, name)
+		if w.freeBagSlots(&probe) < 1 {
+			return fail("请为谢礼腾出背包空间")
+		}
 		walk("meng-hotter-local")
 		action("exchange", "归还霍特尔保护石", 10, 65, 65, 0)
 		a.Materials = append(a.Materials, "霍特尔保护石")
@@ -299,6 +336,9 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			fly(13062, 2000, "渔村单人羽毛")
 		}
 	}
+	if w.freeBagSlots(&probe) < 1 {
+		return fail("请为谢礼腾出背包空间")
+	}
 	kirk()
 	walk(mengKirk)
 	action("exchange", "柯尔克谢礼", 9, 97, 75, 0)
@@ -307,9 +347,6 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	}
 	if e.char.Gold < a.GoldBudget {
 		return fail(fmt.Sprintf("补齐羽毛需要 %d 石币", a.GoldBudget))
-	}
-	if w.freeBagSlots(e) < max(1, slots) {
-		return fail(fmt.Sprintf("请预留 %d 格背包", max(1, slots)))
 	}
 	a.Steps[0] = m.legs[0].title
 	return a, m

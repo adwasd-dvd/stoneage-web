@@ -307,9 +307,9 @@ func north37Resident(t *testing.T, flower bool) {
 			e := w.placeAIActor(p, 1300, 69, 51)
 			e.char.Level, e.char.SavePoints = 70, 3
 			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
-			pet := w.petAt(e, e.pets.Battle)
-			pet.Level, pet.VariableAI = 70, 10000
-			pet.HP = w.petMaxHP(pet)
+			levelTripPet(t, w, e, 70)
+			w.addItem(e.inv, w.newItem(g.Items[1507]))
+			w.petAt(e, e.pets.Battle).VariableAI = 10000
 			e.char.HP, e.char.MP = w.maxHPMP(e)
 			e.setEventDone(4)
 			e.char.Gold = 48000
@@ -364,14 +364,8 @@ func north37Resident(t *testing.T, flower bool) {
 			}
 			checkNorth37End(t, w, e, flower, flower)
 			if flower {
-				a, v := w.residentMeng(e)
-				hp, _ := w.maxHPMP(e)
-				t.Log("sa", e.floor, e.x, e.y, "ready", w.residentIslandQuestReady(e), w.residentIslandQuestAvailable(e), "hp", e.char.HP, hp, "meng", a.Reason, v, "pet", e.pets.Battle, "bid", residentSelectedBid(p.resident.intent).Quest, "item", residentScriptItemCounts(e))
-				for _, b := range w.rankResidentActions(e, w.residentDecisionState(e)) {
-					if b.Goal != "" {
-						t.Log(b.Goal, b.Quest, b.Rate, b.Factors)
-					}
-				}
+				pet := w.petAt(e, e.pets.Battle)
+				t.Log("after exchange", w.encounterHPReason(e, 65), pet.HP, w.petMaxHP(pet))
 			}
 			if !flower || !mengStart(t, w, e) {
 				return
