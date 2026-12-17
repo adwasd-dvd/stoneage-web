@@ -73,7 +73,7 @@ func TestResidentPetGuide(t *testing.T) {
 
 func TestResidentGuideMarefia(t *testing.T) {
 	b := &AIActorBrain{}
-	for _, q := range []string{"二代玛蕾菲雅怎么重复获取？", "MM宠物包", "能不做任务再拿玛雷菲雅吗"} {
+	for _, q := range []string{"人物转生后怎么再领二代玛蕾菲雅", "宠物二转怎么再领二代玛蕾菲雅", "二代玛蕾菲雅怎么重复获取？", "MM宠物包", "能不做任务再拿玛雷菲雅吗"} {
 		notes := b.residentGuideFor(actorObservation{Message: q})
 		if len(notes) != 1 || notes[0].Text != marefiaBox+marefiaRepeat || petRebirthAnswer(q) != notes[0].Text {
 			t.Error(q, notes)

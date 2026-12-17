@@ -132,7 +132,15 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 			break
 		}
 	}
+	acquiringMM := (has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") || strings.Contains(strings.ToUpper(text), "MM")) &&
+		has("重复获取", "重复领", "重新获取", "重新领", "再领", "再拿", "再获得", "宠物包", "不做任务", "不用做任务", "不完成任务", "免任务", "补领", "怎么领", "怎么获得", "怎么获取")
+	marefiaNotes := []residentGuideExcerpt{{Title: "玛蕾菲雅领取", Text: marefiaBox + marefiaRepeat}}
 	switch {
+	// Asking how to get another MM after rebirth differs from asking
+	// whether the next character rebirth requires an MM.
+	case acquiringMM && has("怎么再领", "如何再领", "怎么重新", "如何重新", "去哪再领", "哪里再领", "怎么重复", "如何重复", "怎么领", "怎么获取", "怎么获得"):
+		return marefiaNotes
+
 	case has("伊甸精灵王", "六转后", "六转以后", "6转后"):
 		return nil
 	case !character && !has("六转", "6转", "6 转", "三转", "四转", "五转") && has("79级", "79 级") && has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") && (petTopic || has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
@@ -151,9 +159,8 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return rebirthGuide[1:3]
 	case has("成人礼", "成人仪式", "成年礼"):
 		return rebirthGuide[:2]
-	case (has("玛蕾菲雅", "玛雷菲雅", "马雷菲亚") || strings.Contains(strings.ToUpper(text), "MM")) &&
-		has("重复获取", "重复领", "重新获取", "重新领", "再领", "再拿", "再获得", "宠物包", "不做任务", "不用做任务", "不完成任务", "免任务", "补领", "怎么领", "怎么获得", "怎么获取"):
-		return []residentGuideExcerpt{{Title: "玛蕾菲雅领取", Text: marefiaBox + marefiaRepeat}}
+	case acquiringMM:
+		return marefiaNotes
 	case has("转生"):
 		return rebirthGuide[1:]
 	}
