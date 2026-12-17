@@ -45,6 +45,9 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 	if exact && len(programs) != len(destinations) {
 		t.Fatalf("got %d batch programs, want %d", len(programs), len(destinations))
 	}
+	if _, ok := destinations[mmSamugir]; ok {
+		programs = (&World{game: testWorldGame(t)}).withSamugirScenery(programs)
+	}
 	if _, ok := destinations[mmKakUru]; ok {
 		programs = withKakScenery(programs)
 	}
