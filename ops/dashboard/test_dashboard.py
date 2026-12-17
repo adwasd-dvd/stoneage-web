@@ -648,7 +648,8 @@ class DashboardTest(unittest.TestCase):
     def test_resident_forum_isolates_malformed_aid_before_pagination(self):
         event = dict(kind="supplies", until=200, aid="funded", floorName="渔村",
                      target="private-target", items=[dict(name="private-item", price=12345)])
-        valid = dict(board="help", created=90, event=event)
+        valid = dict(board="help", created=90, event=event, adopted=3, succeeded=1, poor=1, failed=1,
+                     adoptions=[dict(readerName="private-reader", result="good")])
         rows = [valid, dict(valid, board="trade"), dict(valid, board="train", succeeded=2),
                 dict(valid, board="experience", experience={"key": {}}, succeeded=2),
                 dict(valid, created=110, training={"floorName": "private-training"}),
@@ -668,6 +669,8 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(forum["supplyRecords"], {"consumed": 0, "unchanged": 0})
         post, = next(b["posts"] for b in forum["boards"] if b["id"] == "help")
         self.assertEqual((post["id"], post["aidStatus"]), (1, "已收到支援"))
+        self.assertEqual((post["adopted"], post["adoptions"]), (0, []))
+        self.assertEqual(post["results"], {"good": 0, "poor": 0, "fail": 0})
 
     def test_resident_forum_experience_requires_valid_conditions(self):
         key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
