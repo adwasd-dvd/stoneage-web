@@ -745,6 +745,9 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		w.walkAIResident(e, nearby.anchor)
 	} else if suggested.floor != 0 {
 		e.aiActor.goal = fmt.Sprintf("建议去%s (%d,%d)", suggested.name, suggested.anchor.x, suggested.anchor.y)
+		if !canTravel && suggested.floor != e.floor {
+			e.aiActor.goal = "尚未找到可行路线 · " + e.aiActor.goal
+		}
 		if e.aiActor.goal != t.lastAdvice {
 			t.lastAdvice = e.aiActor.goal
 			w.recordAIProfile(e.aiActor, "练级建议", fmt.Sprintf("Lv.%d · %s", e.char.Level, e.aiActor.goal))
@@ -869,18 +872,49 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	probe, bag := *e, *e.inv
 	probe.inv = &bag
 	door := c.enterMarket[r.doorOffset]
+	inside, ok := w.gateArrival(e, door, c.marketFloor)
+	if !ok {
+		return aiWaypoint{}, false
+	}
+	if _, ok := w.residentTownSaleETA(e, inside, door); !ok {
+		return aiWaypoint{}, false
+	}
 	for w.freeBagSlots(&probe) < 2 {
 		offer := w.residentMeatOffer(&probe, c.marketFloor, false)
 		if offer.shop == nil || offer.count != bag[offer.slot].count() || offer.total <= 0 {
 			return aiWaypoint{}, false
 		}
-		if _, ok := w.residentTownSaleETA(e, offer.shop, door); !ok {
+		if _, ok := w.residentTownSaleETA(inside, offer.shop, door); !ok {
 			return aiWaypoint{}, false
 		}
 		probe.char.Gold += offer.total
 		bag[offer.slot] = nil
 	}
-	return door, w.residentLedgerForageAvailable(&probe, state)
+	probe.floor = inside.floor
+	exit, ok := w.gateArrival(&probe, c.leaveMarket[r.doorOffset], c.villageFloor)
+	if !ok {
+		return aiWaypoint{}, false
+	}
+	gate := c.leaveVillage[r.doorOffset]
+	if !gate.reached(exit.x, exit.y) && len(w.searchAIResidentPath(exit, exit.x, exit.y, gate, 85)) == 0 {
+		return aiWaypoint{}, false
+	}
+	outside, ok := w.gateArrival(exit, gate, fishingOutskirts)
+	if !ok || !w.residentLedgerForageAvailable(outside, state) {
+		return aiWaypoint{}, false
+	}
+	spot, ok := w.residentForageSpot(outside)
+	return door, ok && (spot.reached(outside.x, outside.y) || len(w.searchAIResidentPath(outside, outside.x, outside.y, spot, 80)) > 0)
+}
+
+func (w *World) gateArrival(e *entity, door aiWaypoint, floor int) (*entity, bool) {
+	warp, ok := w.game.WarpAt(e.floor, door.x, door.y)
+	if !ok || warp.ToFloor != floor {
+		return nil, false
+	}
+	probe := *e
+	probe.floor, probe.x, probe.y = floor, warp.ToX, warp.ToY
+	return &probe, true
 }
 
 func (w *World) stepResidentGateLayover(e *entity) bool {
