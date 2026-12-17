@@ -352,13 +352,41 @@ func TestResidentAngelMissionEarthNativeGateBossAndRewards(t *testing.T) {
 			w.addItem(h.inv, w.newItem(w.game.Items[transShard]))
 		}
 		w.placeOnFloor(h, king.floor, king.x+1, king.y, h.dir)
-		if npc := w.residentRebirthNPC(h); npc != king {
-			t.Error("resident hero completion did not satisfy the native sixth-rebirth check")
+		// Rebuild the roster from SQLite. Do not transfer the original entity,
+		// its cached mission, items or the king into the new world.
+		actor := h.angelMissionActor()
+		w.saveAIActor(h)
+		if !w.Flush(8 * time.Second) {
+			t.Error("hero save did not drain")
 			return
 		}
-		if done, why := w.stepResidentRebirth(h, king); !done || h.char.Trans != 6 || h.char.Level != 1 || w.countItem(h, transShard) != 0 {
+		next := New(w.game, db, w.log, 1)
+		defer close(next.fam.saves)
+		defer close(next.saves)
+		defer next.Flush(8 * time.Second)
+		if err := next.LoadAIActors(t.Context(), 1, 2); err != nil {
+			t.Error(err)
+			return
+		}
+		next.EnableAIResidentExpeditions()
+		profile := next.aiActors.profiles[aiCompanionProfiles+1]
+		reloaded := next.placeAIActor(profile, profile.char.Floor, profile.char.X, profile.char.Y)
+		if reloaded == nil || reloaded.angelMissionActor() != actor || reloaded.char.Trans != 5 || next.countItem(reloaded, transShard) != 15 {
+			t.Error("hero generation or requirements changed after reload")
+			return
+		}
+		if count, err := next.angelHeroCompletions(reloaded); err != nil || count != 1 {
+			t.Errorf("lost hero credit after reload: %d %v", count, err)
+			return
+		}
+		npc := next.residentRebirthNPC(reloaded)
+		if npc == nil || npc.floor != king.floor || npc.x != king.x || npc.y != king.y {
+			t.Error("reloaded hero cannot reach the original sixth-rebirth check")
+			return
+		}
+		if done, why := next.stepResidentRebirth(reloaded, npc); !done || reloaded.char.Trans != 6 || reloaded.char.Level != 1 || next.countItem(reloaded, transShard) != 0 {
 			t.Errorf("native sixth rebirth did not settle after the resident's mission: done=%t reason=%q trans=%d level=%d",
-				done, why, h.char.Trans, h.char.Level)
+				done, why, reloaded.char.Trans, reloaded.char.Level)
 		}
 	})
 	if w.Panics() != 0 {
