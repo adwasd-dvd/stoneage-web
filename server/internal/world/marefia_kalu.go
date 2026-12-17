@@ -3,10 +3,11 @@ package world
 import "sa/server/internal/data"
 
 const (
-	mmKaluWalk    = "s2-32c89d275b5a"
-	mmKaluDirect  = "mm-kalu-direct"
-	mmKaluViaJaja = "mm-kalu-via-jaja"
-	kaluAdvice    = "升到 30 级后去卡鲁它那（4000）。有单人羽毛 13064 可直达，或用 13063 到加加村后步行。"
+	jajaSoloFeather = 13063
+	mmKaluWalk      = "s2-32c89d275b5a"
+	mmKaluDirect    = "mm-kalu-direct"
+	mmKaluViaJaja   = "mm-kalu-via-jaja"
+	kaluAdvice      = "升到 30 级后去卡鲁它那（4000）。有单人羽毛 13064 可直达，或用 13063 到加加村后步行。"
 )
 
 func (w *World) kaluFeather(e *entity) (string, int) {
@@ -14,23 +15,30 @@ func (w *World) kaluFeather(e *entity) (string, int) {
 		return "", -1
 	}
 	// Prefer the short route even if the Jaja feather is earlier in the bag.
-	for _, f := range []struct {
-		id       int
-		arg, leg string
-	}{
-		{13064, "0 4000 66 55", mmKaluDirect}, {13063, "0 3000 94 97", mmKaluViaJaja},
-	} {
-		for i := data.EquipSlots; i < data.ItemSlots; i++ {
-			item := e.inv[i]
-			if item == nil || item.ID != f.id || item.QuestReward || item.Merged {
-				continue
-			}
-			if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == f.arg && d.Field != 1 {
-				return f.leg, i
-			}
-		}
+	if i := w.marefiaSoloFeather(e, 13064, "0 4000 66 55"); i >= 0 {
+		return mmKaluDirect, i
+	}
+	if i := w.jajaFeather(e); i >= 0 {
+		return mmKaluViaJaja, i
 	}
 	return "", -1
+}
+
+func (w *World) jajaFeather(e *entity) int {
+	return w.marefiaSoloFeather(e, jajaSoloFeather, "0 3000 94 97")
+}
+
+func (w *World) marefiaSoloFeather(e *entity, id int, arg string) int {
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		item := e.inv[i]
+		if item == nil || item.ID != id || item.QuestReward || item.Merged {
+			continue
+		}
+		if d := w.itemDef(item); d != nil && d.UseFunc == "ITEM_useWarp" && d.Argument == arg && d.Field != 1 {
+			return i
+		}
+	}
+	return -1
 }
 
 func (w *World) residentKaluLeg(e *entity, m *Pet) (*Pet, string) {

@@ -6,6 +6,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 func TestResidentMarefiaKinzo(t *testing.T) {
@@ -210,5 +212,87 @@ func TestMarefiaKinzoBanks(t *testing.T) {
 				t.Error("repeated trip", step)
 			}
 		}
+	})
+}
+
+func TestResidentMarefiaKinzoFeather(t *testing.T) {
+	w, _, g := setup(t)
+	loadSealLibrary(t, w, true)
+	w.Do(func() {
+		e, m := kaluTestResident(w)
+		e.char.Str, e.char.Tgh, e.char.Vital, e.char.Dex = 90, 65, 60, 40
+		e.char.Charm = 100
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		w.placeOnFloor(e, 10103, 43, 43, 0)
+		m.Level, m.LimitLevel = 35, 35
+		m.HP = w.petMaxHP(m)
+		w.addItem(e.inv, w.newItem(g.Items[13064]))
+		check := func(want string) {
+			t.Helper()
+			if p, leg := w.residentMarefiaLeg(e); leg != want || want != "" && p != m {
+				t.Error("return", leg, want)
+			}
+		}
+		check("")
+		slot := w.addItem(e.inv, w.newItem(g.Items[13063]))
+		check(mmKinzoFeather)
+		b := residentBid{trainee: m, marefiaLeg: mmKinzoFeather, practiceFeather: e.inv[slot]}
+		state := w.residentDecisionState(e)
+		state.FreeBag = 0
+		e.char.Gold = 50000
+		state.Spendable = 50000
+		if _, ok := w.kinzoContinuity(e, b, state); !ok {
+			t.Error("no credit for a freed slot")
+		}
+		state.ReviewShortfall = 1
+		if _, ok := w.kinzoContinuity(e, b, state); ok {
+			t.Error("overrode a review shortfall")
+		}
+		state.ReviewShortfall = 0
+		state.Spendable = 0
+		state.Reserve = 80
+		if _, ok := w.kinzoContinuity(e, b, state); ok {
+			t.Error("overrode reserve")
+		}
+		e.inv[slot] = w.newItem(g.Items[13063])
+		if w.takeResidentMarefiaLeg(e, b) || e.floor != 10103 || w.countItem(e, 13063) != 1 {
+			t.Error("stale return ticket")
+		}
+		other := *m
+		e.pets.Pets[1] = &other
+		check("")
+		e.pets.Pets[1] = nil
+		e.pets.Battle = 0
+		check("")
+		e.pets.Battle = 2
+		hazard := w.addItem(e.inv, w.newItem(g.Items[2704]))
+		check("")
+		food := w.addItem(e.inv, w.newItem(g.Items[1506]))
+		e.char.HP = e.char.HP * 4 / 5
+		if w.prepareKinzoCrossing(e, m) || e.inv[food] == nil {
+			t.Error("spent on unsafe trip")
+		}
+		e.inv[hazard] = nil
+		check("")
+		if !w.prepareKinzoCrossing(e, m) || e.inv[food] != nil || w.countItem(e, 13063) != 1 {
+			t.Error("recover before spending")
+		}
+		check(mmKinzoFeather)
+		d := w.importedAssistRoutes[kinzoTrips[0].fullID()]
+		req := &d.program.Contract.Requires
+		saved := req.Items
+		// The last ticket cannot also satisfy a new requirement at the landing.
+		req.Items = []activities.ContractItem{{ID: 13063, Count: 1}}
+		check("")
+		req.Items = saved
+		if w.countItem(e, 13063) != 1 {
+			t.Error("preflight spent ticket")
+		}
+		first := &d.script.Steps[0]
+		old := first.At
+		first.At[0] = -1
+		check("")
+		first.At = old
+		check(mmKinzoFeather)
 	})
 }

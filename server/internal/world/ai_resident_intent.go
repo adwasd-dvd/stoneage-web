@@ -201,6 +201,9 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	}
 	if r.intent.Goal == "pet" && r.script == nil && r.sharedAssist == nil {
 		bid := residentSelectedBid(r.intent)
+		if e.floor == 10103 && w.prepareKinzoCrossing(e, bid.trainee) {
+			return true
+		}
 		waiting := bid.marefiaLeg == mmAirportFare && e.floor == 6000
 		if m := bid.trainee; !waiting && m != nil && m.Level == m.LimitLevel {
 			r.intent.Until, r.nextIntent = now, now
@@ -808,6 +811,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			trainee = journeyPetCandidate
 			rate = 6
 			switch leg {
+			case mmKinzoFeather:
+				reason = "使用已有加加村单人羽毛，换主战宠过近藏桥"
 			case mmKelFeather:
 				reason = "使用已有萨村单人羽毛，带一代 MM 去坑道练级"
 			case mmKelReturn:
@@ -890,6 +895,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
 				bid.marefiaLeg = leg
+				if leg == mmKinzoFeather {
+					if i := w.jajaFeather(e); i >= 0 {
+						bid.practiceFeather = e.inv[i]
+					}
+				}
 				if leg == mmKelFeather {
 					if i := w.samugirPracticeTicket(e); i >= 0 {
 						bid.practiceFeather = e.inv[i]
@@ -914,6 +924,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.Reason += "，附近可寻找 Lv.1 " + hunt
 		}
 		bid.Factors = state.factors(bid.Goal, bid.Quest)
+		if factor, ok := w.kinzoContinuity(e, bid, state); ok {
+			bid.Factors = append(bid.Factors, factor)
+		}
 		if delta := state.livelihoodAdjustment(bid.Goal, readyToTrain); delta != 0 {
 			bid.Factors = append(bid.Factors, residentScoreFactor{"生计与补给预算", delta})
 		}
