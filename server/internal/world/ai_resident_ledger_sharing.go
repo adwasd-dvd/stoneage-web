@@ -31,14 +31,14 @@ type residentSupplyExperienceKey struct {
 
 type residentSupplyExperiencePost struct {
 	// Anonymous evidence floors. Witness identities stay in memory only.
-	goodFloor, failedFloor   int
-	Key                      residentSupplyExperienceKey `json:"key"`
-	FloorName                string                      `json:"floorName"`
-	ShopFloorName            string                      `json:"shopFloorName"`
-	ItemName                 string                      `json:"itemName"`
-	MinCost                  int                         `json:"minCost"`
-	MaxCost                  int                         `json:"maxCost"`
-	Reliable                 bool                        `json:"reliable"`
+	goodFloor, failedFloor int
+	Key                    residentSupplyExperienceKey `json:"key"`
+	FloorName              string                      `json:"floorName"`
+	ShopFloorName          string                      `json:"shopFloorName"`
+	ItemName               string                      `json:"itemName"`
+	MinCost                int                         `json:"minCost"`
+	MaxCost                int                         `json:"maxCost"`
+	Reliable               bool                        `json:"reliable"`
 }
 
 type residentSupplyExperienceAttempt struct {
