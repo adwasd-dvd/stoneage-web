@@ -102,23 +102,26 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 	// Match explicit character subjects, or a character stage preceding
 	// a pet prerequisite. A later bare 转生 can still refer to the pet.
 	petAt := len(text)
+	stages := text
 	for _, word := range []string{"宠物转生", "宠转", "宠物一转", "宠物二转", "宠物能转生", "宠物怎么转生", "宠物能否转生", "宠物可以转生", "怎样转宠", "怎么转宠", "去哪转宠", "如何转宠", "宠物如何转生", "宠物要怎么转生", "宠物的转生", "宠物能不能转生"} {
+		stages = strings.ReplaceAll(stages, word, "")
 		if i := strings.Index(text, word); i >= 0 && i < petAt {
 			petAt = i
 		}
 	}
 	petTopic := petAt < len(text)
-	// Ignore a level stated as context, but retain any other character subject.
-	subjectText := text
-	if petTopic {
-		for _, level := range []string{"人物80级", "人物 80 级", "角色80级", "角色 80 级", "角色几级", "人物几级", "人物多少级", "角色多少级", "人物要几级", "角色要几级", "人物等级", "角色等级"} {
-			subjectText = strings.ReplaceAll(subjectText, level, "")
+	// A level question can mention the player without asking about character
+	// rebirth. Only count stages outside the matched pet expressions.
+	character := has("人物", "角色")
+	if petTopic && character && has("级") && !has("区别", "前置") {
+		character = false
+		for _, stage := range []string{"转生", "一转", "二转", "三转", "四转", "五转", "六转", "6转", "6 转"} {
+			if strings.Contains(stages, stage) {
+				character = true
+				break
+			}
 		}
 	}
-	// A stage in 宠物二转 belongs to the pet, unlike 人物二转.
-	stages := strings.ReplaceAll(strings.ReplaceAll(subjectText, "宠物二转", ""), "宠物一转", "")
-	character := strings.Contains(subjectText, "人物") || strings.Contains(subjectText, "角色") ||
-		subjectText != text && (has("区别", "前置", "三转", "四转", "五转", "六转", "6转", "6 转") || strings.Contains(stages, "一转") || strings.Contains(stages, "二转"))
 	if petTopic && !character {
 		prefix := text[:petAt]
 		for _, stage := range []string{"转生", "一转", "二转", "三转", "四转", "五转", "六转", "6转", "6 转"} {
@@ -152,7 +155,11 @@ func rebirthTopic(text string) []residentGuideExcerpt {
 		return nil
 	case petOnly && (petTopic || atCap && has("之后", "然后", "下一步", "接下来", "转生", "怎么办")):
 		// A bare acquisition question can mention rebirth only as context.
-		destination := strings.Contains(text, "去哪") && !has("去哪再领", "去哪再拿", "去哪领", "去哪补领")
+		destinations := text
+		for _, phrase := range []string{"去哪再领", "去哪再拿", "去哪领", "去哪补领"} {
+			destinations = strings.ReplaceAll(destinations, phrase, "")
+		}
+		destination := strings.Contains(destinations, "去哪")
 		if acquiringMM && !destination && !has("消耗", "扣掉", "交出", "找谁", "几级", "多少级", "等级", "条件", "精灵王", "去哪转", "怎么转", "下一步", "转完", "怎么做") {
 			return marefiaNotes
 		}

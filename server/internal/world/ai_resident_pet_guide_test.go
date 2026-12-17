@@ -13,7 +13,7 @@ const combinedPetQuestion = "我的二代MM已经79级了，准备给另一只�
 
 func TestResidentGuidePetCombined(t *testing.T) {
 	b := &AIActorBrain{}
-	for _, q := range []string{combinedPetQuestion, "宠物二转需要人物几级，转完能再领MM吗", "宠物二转去哪，能再领MM吗", "宠物二转消耗什么，怎么再领玛蕾菲雅？"} {
+	for _, q := range []string{combinedPetQuestion, "宠物二转需要人物达到几级，能再领MM吗", "宠物二转去哪，去哪再领MM", "宠物二转需要人物几级，转完能再领MM吗", "宠物二转去哪，能再领MM吗", "宠物二转消耗什么，怎么再领玛蕾菲雅？"} {
 		notes := b.residentGuideFor(actorObservation{Message: q})
 		want := petRebirthGuide + marefiaAfterPet
 		if q == combinedPetQuestion {
