@@ -774,20 +774,63 @@ func (w *World) residentDecisionStats() *ResidentDecisionStats {
 	return &w.aiActors.decisions
 }
 
+// Outcomes reports what characters received. Only comparable practice
+// windows contribute to shared estimates used by rules and model options.
+type trainingReturnKey struct {
+	kind string
+	pace int
+}
+type trainingReturn struct {
+	count                   int
+	xpPerHour, scorePerHour float64
+}
+
+func (w *World) trainingReturnFor(kind string) trainingReturn {
+	return w.aiActors.trainingReturns[trainingReturnKey{kind, w.residentIdleSpeed(w.now())}]
+}
+
+func (a *residentDecisionActive) observePractice(area int, start, end time.Time, base *residentPracticeBase) {
+	if a == nil || base == nil || a.pace <= 0 || base.Pace != a.pace || base.XPPerMinute <= 0 ||
+		area <= 0 || a.area != 0 && area != a.area || start.Before(a.at) || end.After(a.measureAt) ||
+		start.Before(a.practiceEnd) || end.Sub(start) < time.Minute {
+		return
+	}
+	a.practiceEnd = end
+	minutes := end.Sub(start).Minutes()
+	a.baseXP += base.XPPerMinute * minutes
+	a.baseScore += base.Score * minutes
+}
+
+func (w *World) learnTrainingReturn(a *residentDecisionActive, now time.Time) {
+	if a.baseXP <= 0 || !residentTrainingOptionKinds[a.kind] || w.stableBBSPace(a.at, now, a.pace) == 0 {
+		return
+	}
+	if w.aiActors.trainingReturns == nil {
+		w.aiActors.trainingReturns = make(map[trainingReturnKey]trainingReturn)
+	}
+	key := trainingReturnKey{a.kind, a.pace}
+	r := w.aiActors.trainingReturns[key]
+	r.count++
+	hours := now.Sub(a.at).Hours()
+	r.xpPerHour += (a.baseXP/hours - r.xpPerHour) / float64(r.count)
+	r.scorePerHour += (a.baseScore/hours - r.scorePerHour) / float64(r.count)
+	w.aiActors.trainingReturns[key] = r
+}
+
 // applyResidentDecisionLearning blends the prior with realized outcomes of
 // the same kind, weighting each outcome like one prior.
 func (w *World) applyResidentDecisionLearning(opt *residentDecisionOption) {
 	if !residentTrainingOptionKinds[opt.Kind] {
 		return
 	}
-	stat, ok := w.aiActors.decisions.Outcomes[opt.Kind]
-	if !ok || stat.Count == 0 {
+	stat := w.trainingReturnFor(opt.Kind)
+	if stat.count == 0 {
 		return
 	}
-	n := float64(stat.Count)
-	opt.GainPerHour = (opt.GainPerHour + n*stat.ScorePerHour) / (1 + n)
-	if stat.XPPerHour > 0 && opt.XPPerHour == 0 {
-		opt.XPPerHour = int(stat.XPPerHour)
+	n := float64(stat.count)
+	opt.GainPerHour = (opt.GainPerHour + n*stat.scorePerHour) / (1 + n)
+	if stat.xpPerHour > 0 && opt.XPPerHour == 0 {
+		opt.XPPerHour = int(stat.xpPerHour)
 	}
 	opt.Source = "learned"
 }
@@ -832,12 +875,12 @@ func residentCombatUnsafe(d residentTrainingDiagnosis) bool {
 // XP of its kind like applyResidentDecisionLearning blends the gain.
 func (w *World) residentExpectedXP(o residentDecisionOption) float64 {
 	xp := float64(o.XPPerHour)
-	if stat := w.aiActors.decisions.Outcomes[o.Kind]; stat.Count > 0 {
-		n := float64(stat.Count)
+	if stat := w.trainingReturnFor(o.Kind); stat.count > 0 {
+		n := float64(stat.count)
 		if xp <= 0 {
-			return stat.XPPerHour
+			return stat.xpPerHour
 		}
-		return (xp + n*stat.XPPerHour) / (1 + n)
+		return (xp + n*stat.xpPerHour) / (1 + n)
 	}
 	return xp
 }
@@ -981,6 +1024,9 @@ type residentDecisionPending struct {
 }
 
 type residentDecisionActive struct {
+	pace, area        int
+	practiceEnd       time.Time
+	baseXP, baseScore float64
 	kind, id          string
 	at, measureAt     time.Time
 	trans, level, exp int
@@ -1094,6 +1140,9 @@ func (w *World) settleResidentDecision(e *entity, now time.Time, early bool) {
 		stat.ScorePerHour = (stat.ScorePerHour*n + outcome.ScorePerHour) / (n + 1)
 		stat.Count++
 		stats.Outcomes[a.kind] = stat
+		if e.char.Trans == a.trans {
+			w.learnTrainingReturn(a, now)
+		}
 	}
 	if p := e.aiActor; p != nil && w.RecordAIHistory {
 		text := fmt.Sprintf("%s · %d 分钟 · 经验 %d/小时 · 等级进度 %.1f%%/小时 · 评分 %.1f/小时",
@@ -1415,7 +1464,7 @@ func (w *World) executeResidentDecision(e *entity, c *residentWaitCap, now time.
 		// replacement that could not run leaves it to its full window.
 		w.settleResidentDecision(e, now, true)
 		dp.next = now.Add(residentDecisionHold)
-		dp.active = &residentDecisionActive{kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
+		dp.active = &residentDecisionActive{pace: w.residentIdleSpeed(now), area: opt.experienceArea, kind: opt.Kind, id: opt.ID, at: now, measureAt: now.Add(residentDecisionOutcomeAfter),
 			trans: e.char.Trans, level: e.char.Level, exp: e.char.Exp, score: residentScoreTotal(r), experience: experience}
 	} else {
 		// The option did not take effect now; decide again soon without it,

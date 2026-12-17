@@ -321,6 +321,8 @@ func TestResidentDecisionRecordsTheOutcomeAndLearns(t *testing.T) {
 		// Twenty minutes and half a level later: 150% per hour.
 		e.char.Exp = w.game.Battle.NextLevelExp(e.char.Level) / 2
 		r.training.points += 30
+		// A separate base receipt yields only 15 score points.
+		r.decision.active.observePractice(max(1, r.decision.active.area), *now, now.Add(3*time.Minute), &residentPracticeBase{Pace: w.residentIdleSpeed(*now), Score: 5, XPPerMinute: 10})
 		*now = now.Add(residentDecisionOutcomeAfter - time.Minute)
 		w.settleResidentDecision(e, *now, false)
 		if r.decision.active == nil {
@@ -340,8 +342,8 @@ func TestResidentDecisionRecordsTheOutcomeAndLearns(t *testing.T) {
 		// The next estimate of the same kind blends in what happened.
 		opt := residentDecisionOption{Kind: residentOptionLowerSpot, GainPerHour: 10}
 		w.applyResidentDecisionLearning(&opt)
-		if opt.Source != "learned" || opt.GainPerHour != 50 {
-			t.Fatalf("learning should blend the prior with the realized outcome: %+v", opt)
+		if opt.Source != "learned" || opt.GainPerHour != 27.5 || opt.XPPerHour != 90 {
+			t.Fatalf("learning should blend the prior with comparable practice: %+v", opt)
 		}
 		activity := residentDecisionOption{Kind: residentOptionActivity, GainPerHour: 10}
 		w.applyResidentDecisionLearning(&activity)
@@ -751,8 +753,12 @@ func TestResidentDecisionFallbackKeepsTheResidentFighting(t *testing.T) {
 			t.Fatalf("fallback should prefer the best combat option by XP, got %s", got)
 		}
 		// Learned outcomes count: the train spot has realized far more XP.
-		w.aiActors.decisions.Outcomes = map[string]ResidentDecisionOutcomeStat{
-			residentOptionTrainSpot: {Count: 2, XPPerHour: 9000},
+		w.aiActors.decisions.Outcomes = map[string]ResidentDecisionOutcomeStat{residentOptionTrainSpot: {Count: 2, XPPerHour: 90000}}
+		if got := opts()[w.residentFallbackChoice(opts(), d)].ID; got != residentOptionLowerSpot {
+			t.Fatal("personal payout changed fallback")
+		}
+		w.aiActors.trainingReturns = map[trainingReturnKey]trainingReturn{
+			{residentOptionTrainSpot, w.residentIdleSpeed(*now)}: {count: 2, xpPerHour: 9000},
 		}
 		e.aiActor.resident.waitCap.stage = residentWaitRetry
 		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, d, opts(), -1)
@@ -2233,6 +2239,55 @@ func TestResidentDecisionRetryKeepsAnOldAnchorFromBefore(t *testing.T) {
 			if blocked := w.residentDownBlocked(e, west.Index); blocked == reassign {
 				t.Fatalf("reassigned=%v: blocked=%v", reassign, blocked)
 			}
+		}
+	})
+}
+
+func TestResidentDecisionSeparatesPersonalPayout(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, _ := decisionResident(t, w, "")
+		kind := residentOptionLowerSpot
+		pace := w.residentIdleSpeed(*now)
+		run := func(mult int, verified bool) {
+			a := &residentDecisionActive{at: *now, measureAt: now.Add(residentDecisionOutcomeAfter), level: e.char.Level, exp: e.char.Exp, trans: e.char.Trans, kind: kind, area: 42, pace: pace, score: residentScoreTotal(e.aiActor.resident)}
+			e.aiActor.resident.decision.active = a
+			e.char.Exp += 30 * mult
+			e.aiActor.resident.training.points += float64(15 * mult)
+			receipt := &residentPracticeBase{Pace: pace, Score: 5, XPPerMinute: 10}
+			end := now.Add(3 * time.Minute)
+			a.observePractice(43, *now, end, receipt)
+			a.observePractice(42, now.Add(-time.Minute), end, receipt)
+			a.observePractice(42, *now, end, &residentPracticeBase{Pace: pace + 1, Score: 50, XPPerMinute: 100})
+			if verified {
+				a.observePractice(42, *now, end, receipt)
+				a.observePractice(42, *now, end, receipt)
+			}
+			*now = a.measureAt
+			w.settleResidentDecision(e, *now, false)
+		}
+		run(10, false)
+		if w.trainingReturnFor(kind).count != 0 {
+			t.Fatal("missing proof affected ranking")
+		}
+		run(1, true)
+		run(10, true)
+		stats := w.aiActors.decisions.Outcomes[kind]
+		if stats.Count != 3 || stats.XPPerHour != 630 || stats.ScorePerHour != 315 {
+			t.Fatalf("actual stats changed: %+v", stats)
+		}
+		learned := w.trainingReturnFor(kind)
+		if learned.count != 2 || learned.xpPerHour != 90 || learned.scorePerHour != 45 {
+			t.Fatalf("wrong comparable yields: %+v", learned)
+		}
+		opt := residentDecisionOption{Kind: kind, GainPerHour: 15}
+		w.applyResidentDecisionLearning(&opt)
+		if opt.GainPerHour != 35 || opt.XPPerHour != 90 || w.residentExpectedXP(opt) != 90 {
+			t.Fatalf("payout leaked into ranking: %+v", opt)
+		}
+		w.residentPace = &residentPacing{hostLimit: pace + 1}
+		if w.trainingReturnFor(kind).count != 0 {
+			t.Fatal("mixed idle speeds")
 		}
 	})
 }
