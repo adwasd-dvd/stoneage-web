@@ -529,19 +529,20 @@ func (w *World) residentActivityCoolingAfterDeath(e *entity, program *activities
 	return outcome.Deaths > 0 && w.now().Before(outcome.Until)
 }
 
+const petCaveHoldPrefix = "quest:pet-rebirth:retry:"
+
 // A pet trip uses three script IDs but pays before the first step.
 // Don't fund a new departure while a later required leg is on death hold.
 func (w *World) petCaveRetryHeld(e *entity, id string) bool {
 	if !residentRebirthCavePlan(id) || !isResident(e) || e.aiActor.resident.script != nil || e.pets == nil || !hasMatureMarefia(e) {
 		return false
 	}
-	if id == "dark-cave-entry" && w.residentActivityCoolingAfterDeath(e, &residentDarkCaveEntryScript) {
-		return true
+	held := func(leg string, program *activities.Script) bool {
+		return w.now().Before(e.aiActor.resident.nativeRouteFees[petCaveHoldPrefix+leg]) || w.residentActivityCoolingAfterDeath(e, program)
 	}
-	if id != "dark-cave-upper" && w.residentActivityCoolingAfterDeath(e, &residentDarkCaveMazeScript) {
-		return true
-	}
-	return w.residentActivityCoolingAfterDeath(e, &residentDarkCaveUpperScript)
+	return id == "dark-cave-entry" && held("dark-cave-entry", &residentDarkCaveEntryScript) ||
+		id != "dark-cave-upper" && held("dark-cave-maze", &residentDarkCaveMazeScript) ||
+		held("dark-cave-upper", &residentDarkCaveUpperScript)
 }
 
 func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activities.Step, bool) {

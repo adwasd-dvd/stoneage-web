@@ -1,7 +1,9 @@
 package world
 
 import (
+	"encoding/json"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,13 @@ func TestResidentPetCaveDefeat(t *testing.T) {
 			if !strings.Contains(hint, "10 名敌人，最高 120 级") || strings.Contains(hint, "5 名敌人，最高 110 级") == upper {
 				t.Error("wrong preparation advice", hint)
 			}
+			if upper {
+				p.resident.scriptExperience = make(map[string]residentScriptExperience)
+				for i := range 24 {
+					p.resident.scriptExperience[strconv.Itoa(i)] = residentScriptExperience{Until: now.Add(time.Hour)}
+				}
+			}
+			verified := false
 			fights := 0
 			for i := 0; i < 4000 && e.floor >= 32001 && e.floor <= 32020; i++ {
 				if e.fight != nil {
@@ -75,6 +84,23 @@ func TestResidentPetCaveDefeat(t *testing.T) {
 							w.tryResolve(room)
 						}
 					}
+					if run := p.resident.script; run != nil && run.deaths > 0 {
+						raw, err := json.Marshal(w.aiActorSnapshot(e, e.char))
+						var saved aiActorSave
+						if err != nil || json.Unmarshal(raw, &saved) != nil || saved.ScriptCheckpoint != nil {
+							t.Error("invalid defeat snapshot", err)
+							return
+						}
+						copyE, actor, resident := *e, *p, *p.resident
+						copyE.aiActor, actor.resident, resident.script = &actor, &resident, nil
+						resident.scriptExperience = saved.ScriptExperience
+						resident.restoreTravelFees(&saved, now)
+						if !w.petCaveRetryHeld(&copyE, "dark-cave-entry") {
+							t.Error("restart bypassed death hold before next tick")
+							return
+						}
+						verified = true
+					}
 					if e.fight != nil {
 						t.Error("battle stalled")
 						return
@@ -85,15 +111,23 @@ func TestResidentPetCaveDefeat(t *testing.T) {
 				w.stepAIActors(now, true, false, false)
 			}
 			outcome := p.resident.scriptExperience[id]
-			if fights == 0 || e.floor != 2006 || outcome.Deaths != 1 || !w.petCaveRetryHeld(e, "dark-cave-entry") || e.eventNow(71) || e.pets.Pets[1] != m || e.pets.Pets[2] != pet || pet.Trans != 0 {
+			if !verified || fights == 0 || e.floor != 2006 || (!upper && outcome.Deaths != 1) || !w.petCaveRetryHeld(e, "dark-cave-entry") || e.eventNow(71) || e.pets.Pets[1] != m || e.pets.Pets[2] != pet || pet.Trans != 0 {
 				t.Error("expected retreat with both pets and a hold", start, fights, e.floor, outcome.Deaths, p.goal)
 				return
 			}
+			raw, err := json.Marshal(w.aiActorSnapshot(e, e.char))
+			var saved aiActorSave
+			if err != nil || json.Unmarshal(raw, &saved) != nil || !saved.ScriptExperience[id].Until.Equal(outcome.Until) {
+				t.Error("defeat hold missing from actor snapshot", err)
+				return
+			}
+			p.resident.scriptExperience = saved.ScriptExperience
+			p.resident.restoreTravelFees(&saved, now)
 			for range 120 {
 				now = now.Add(aiTickGap)
 				w.stepAIActors(now, true, false, false)
 			}
-			if pet.HP != w.petMaxHP(pet) || e.char.HP == 1 || e.eventNow(71) || e.pets.Pets[1] != m || e.pets.Pets[2] != pet || !w.petCaveRetryHeld(e, "dark-cave-entry") {
+			if hp, _ := w.maxHPMP(e); pet.HP != w.petMaxHP(pet) || decisionHP(e.char.HP, hp) != 100 || e.eventNow(71) || e.pets.Pets[1] != m || e.pets.Pets[2] != pet || !w.petCaveRetryHeld(e, "dark-cave-entry") {
 				t.Error("failed to recover safely", e.floor, e.char.HP, pet.HP, p.goal)
 			}
 			t.Log(start, fights, e.floor, p.goal)
