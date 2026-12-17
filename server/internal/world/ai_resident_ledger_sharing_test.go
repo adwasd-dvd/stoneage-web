@@ -836,8 +836,28 @@ func checkForumPriceRefresh(t *testing.T, w *World, e *entity, l *residentWorkLe
 		post.Failed = 2
 	}
 	w.observeResidentLedgerPlanner(e, l, *now)
-	if !b.forumRefresh.checked || (l.planner.events == ledgerPlanBlocked) != (post.Failed == 0) {
+	if !b.forumRefresh.checked || (l.planner.events == ledgerPlanForumRefresh) != (post.Failed == 0) {
 		t.Fatalf("refresh events=%d failures=%d", l.planner.events, post.Failed)
+	}
+	if post.Failed == 0 {
+		if w.ledgerDispatchEvents(e, l) != ledgerPlanBlocked {
+			t.Fatal("fresh request lost")
+		}
+		post.Failed = 2
+		l.planner.events |= ledgerPlanReview
+		if w.ledgerDispatchEvents(e, l) != ledgerPlanReview || l.planner.events != ledgerPlanReview {
+			t.Fatal("withdrawal did not preserve ordinary event")
+		}
+		l.planner.events = ledgerPlanForumRefresh
+		l.planner.refresh = b.forumRefresh
+		prior := w.aiActors.workLedgerStats.Model.Calls
+		oldBrain := w.aiActors.brain
+		w.aiActors.brain = NewAIDialogue(ledgerPlannerTestModel{input: make(chan actorObservation, 1)}, 0, "", "").NewActorBrain()
+		w.stepResidentLedgerPlanner(e)
+		w.aiActors.brain = oldBrain
+		if l.planner.events != 0 || l.planner.pending != nil || w.aiActors.workLedgerStats.Model.Calls != prior {
+			t.Fatal("withdrawn request consumed model call")
+		}
 	}
 	l.planner.events = 0
 	w.observeResidentLedgerPlanner(e, l, *now)
