@@ -109,11 +109,11 @@ func TestResidentBBSPassingPlanner(t *testing.T) {
 
 func TestResidentBBSPassingPlannerDispatch(t *testing.T) {
 	t.Run("quoted-sale", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true}) })
-	t.Run("natural-window", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, natural: true}) })
+	t.Run("window-deadline", func(t *testing.T) { checkPassingPlanner(t, passingScenario{limitSale: true, deadline: true}) })
 	t.Run("extra-junk", func(t *testing.T) { checkPassingPlanner(t, passingScenario{}) })
 }
 
-type passingScenario struct{ withdraw, limitSale, natural bool }
+type passingScenario struct{ withdraw, limitSale, deadline bool }
 
 func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 	t.Helper()
@@ -285,7 +285,7 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				t.Errorf("expected first training win in the original window: xp=%d wins=%d goal=%s", xp, trial.outcome.Wins, e.aiActor.goal)
 				return
 			}
-			if scenario.natural {
+			if scenario.deadline {
 				// Hold the training goal after the first win. A free choice can
 				// switch to exploration and pause the window before it expires.
 				diag := w.aiActors.spotDiag
@@ -295,7 +295,7 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				deadline := start.Add(residentTrainingWindow)
 				now = deadline.Add(-time.Second)
 				w.residentTrainingGoal(e, trial.anchor)
-				if trial.start != start || diag[spotMeasured] != 0 || diag["settle:window_end"] != ends {
+				if trial.start != start || diag[spotMeasured] != 0 || diag["settle:window_end"] != ends || original.Adopted != 0 {
 					t.Error("training window settled before its deadline")
 					return
 				}
@@ -314,8 +314,21 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				if tally == nil || tally.first != start || tally.windows != 1 || tally.fieldRuns != 0 ||
 					tally.minutes != minutes || tally.battles != battles || battles < 1 || tally.xp != float64(xp) ||
 					base <= 0 || tally.baseXP != base || len(bbsTrainingPosts(w)) != 1 || w.residentBBSPost(original.ID) != original ||
-					original.Adopted != 0 || len(original.CrossChecks) != 1 || original.CrossChecks["private-reader"] != "lower" {
+					len(original.CrossChecks) != 1 || original.CrossChecks["private-reader"] != "lower" {
 					t.Errorf("expected a single unpublished window: battles=%d xp=%d base=%v tally=%+v diag=%v", battles, xp, base, tally, diag)
+					return
+				}
+				// One window can settle the route reader's adoption even though
+				// the resident lacks enough evidence to publish a new post.
+				if original.Adopted != 1 || original.Succeeded != 1 || len(original.Adoptions) != 1 ||
+					original.Readers[e.aiActor.key] != ResidentBBSResultGood {
+					t.Errorf("expected one successful adoption: adopted=%d good=%d records=%d", original.Adopted, original.Succeeded, len(original.Adoptions))
+					return
+				}
+				a := original.Adoptions[0]
+				if a.Reader != e.aiActor.key || a.Minutes != minutes || a.Battles != battles ||
+					a.BaseXPPerMinute != roundTenth(base/minutes) || a.XPPerMinute != roundTenth(float64(xp)/minutes) {
+					t.Error("adoption does not match the quoted training window")
 					return
 				}
 				t.Logf("floor=%d area=%d minutes=%v battles=%d xp=%d base=%v windows=%d", dest.Floor, dest.Encounter, minutes, battles, xp, base, tally.windows)
