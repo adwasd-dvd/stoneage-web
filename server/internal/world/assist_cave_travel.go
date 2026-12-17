@@ -44,6 +44,8 @@ func (w *World) playerCaveCanDepart(e *entity, plan activities.Plan) bool {
 	switch plan.ID {
 	case "genou-cave":
 		return !e.eventNow(plan.Event) && !e.eventDone(plan.Event) && !e.eventDone(plan.RepeatTripAfter)
+	case "ruri-cave":
+		return e.aiActor == nil && e.eventDone(4) && !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "hekisei-cave":
 		return e.aiActor == nil && !e.eventNow(plan.Event) && !e.eventDone(plan.Event)
 	case "shinku-cave":

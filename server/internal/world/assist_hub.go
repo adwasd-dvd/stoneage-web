@@ -37,10 +37,14 @@ func (w *World) caveHubEligible(e *entity, id, leg string) bool {
 	if e.floor == fishingVillage || e.party != nil || e.aiActor != nil {
 		return false
 	}
-	if leg != hekiseiQuestID && leg != shinkuQuestID {
+	plan, ok := playerAssistPlan(leg)
+	if !ok || !e.eventDone(4) || !slices.ContainsFunc(caveCampaignPlans, func(c activities.Plan) bool { return c.ID == plan.ID }) {
 		return false
 	}
-	plan, _ := playerAssistPlan(leg)
+	// Genou's first trip (41) is progress even before event 42 starts.
+	if plan.RepeatTripAfter > 0 && (e.eventNow(plan.RepeatTripAfter) || e.eventDone(plan.RepeatTripAfter)) {
+		return false
+	}
 	if e.eventNow(plan.Event) || w.nativeActivityComplete(e, plan) || e.char.Level < plan.Level || !plan.EntryReady(e.eventDone) {
 		return false
 	}
