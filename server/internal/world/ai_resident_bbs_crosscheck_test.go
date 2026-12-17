@@ -287,7 +287,7 @@ func checkPassingPlanner(t *testing.T, scenario passingScenario) {
 				return
 			}
 			if scenario.autonomous {
-				checkPassingClinicReturn(t, w, e, original, &now)
+				checkPassingClinicReturn(t, w, e, original, routeID, &now)
 				return
 			}
 			if scenario.deadline {
@@ -417,7 +417,7 @@ func TestResidentBBSPassingMidBattleSpeed(t *testing.T) {
 
 // Follow real resident steps after the first win. The clinic trip is expected,
 // but the observation horizon is not a deadline for resuming training.
-func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *ResidentBBSPost, now *time.Time) {
+func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *ResidentBBSPost, routeID string, now *time.Time) {
 	t.Helper()
 	r := e.aiActor.resident
 	trial := &r.training
@@ -428,9 +428,15 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		return
 	}
 	t.Logf("post-battle pet HP=%d/%d", pet.HP, w.petMaxHP(pet))
-	var paused, clinic, rest time.Duration
+	var paused, clinic, healed, rest time.Duration
+	var visit *residentSharedAssist
+	var lastGoal string
+	var leftRest bool
+	sameTarget := func() bool { return trial.assigned && trial.floor == floor && trial.area == area }
 	var reopened, won bool
 	for range 600 {
+		beforeHP := pet.HP
+		treating := visit != nil && r.sharedAssist == visit && e.floor == r.circuit.clinicFloor
 		*now = now.Add(time.Second)
 		if e.fight != nil {
 			w.aiBattleCommands(e)
@@ -452,14 +458,36 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 			}
 			paused = elapsed
 		}
-		if clinic == 0 && r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID {
+		if visit == nil && r.sharedAssist != nil && r.sharedAssist.id == clinicCareScript.ID {
+			visit = r.sharedAssist
 			clinic = elapsed
+			t.Logf("clinic start HP=%d", pet.HP)
+		}
+		if treating && healed == 0 && pet.HP > beforeHP {
+			healed = elapsed
+			t.Logf("during clinic at %v HP=%d->%d floor=%d", elapsed, beforeHP, pet.HP, e.floor)
 		}
 		if rest == 0 && clinic != 0 && !r.returning && e.floor == r.circuit.homeFloor && e.aiActor.goal == "rest" {
 			rest = elapsed
+			if !sameTarget() {
+				t.Error("lost the original training assignment on the clinic trip")
+			}
+			if visit.lastResult.State != assistTaskCompleted || healed == 0 || w.petAt(e, e.pets.Battle) != pet || pet.HP != w.petMaxHP(pet) {
+				t.Errorf("expected the same battle pet healed before rest: healed=%v HP=%d/%d", healed, pet.HP, w.petMaxHP(pet))
+			}
+		}
+		if rest != 0 && lastGoal != e.aiActor.goal {
+			if lastGoal == "rest" && !leftRest {
+				leftRest = true
+				if !sameTarget() {
+					t.Error("lost the original training assignment when leaving rest")
+				}
+			}
+			lastGoal = e.aiActor.goal
+			t.Logf("at %v goal=%s intent=%s original route=%t original assignment=%t HP=%d", elapsed, lastGoal, r.intent.Goal, r.nativeRouteID == routeID, sameTarget(), pet.HP)
 		}
 		// A retained area ID or a new intent alone does not indicate a restart.
-		if trial.start.After(start) && trial.assigned && trial.floor == floor && trial.area == area {
+		if trial.start.After(start) && sameTarget() {
 			reopened = true
 			if trial.outcome.Wins > 0 && trial.spotXP > 0 {
 				won = true
@@ -468,6 +496,9 @@ func checkPassingClinicReturn(t *testing.T, w *World, e *entity, original *Resid
 		}
 	}
 	t.Logf("pause=%v clinic=%v rest=%v reopened=%t new win=%t observed since arrival=%v", paused, clinic, rest, reopened, won, now.Sub(start))
+	if !leftRest {
+		t.Error("expected a follow-up goal after rest")
+	}
 	if paused == 0 || clinic <= paused || rest <= clinic || w.aiActors.workLedgerStats.Model.TrainingRouteStarts != 1 {
 		t.Error("expected a clinic trip and rest after a single quoted start")
 	}
