@@ -901,7 +901,7 @@ func (w *World) aiActorTell(player, actor *entity, text string, color int) {
 		return
 	}
 	if actor.aiActor.resident != nil && heroGuideQuestion(text) {
-		w.showHeroGuide(player, actor, color)
+		w.showHeroGuide(player, actor, color, text)
 		return
 	}
 	if actor.aiActor.resident != nil {

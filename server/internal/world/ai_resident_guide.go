@@ -83,7 +83,8 @@ func (b *AIActorBrain) residentGuideFor(o actorObservation) []residentGuideExcer
 	stages := heroStageGuides(o.Message)
 	if permitGuideQuestion(o) {
 		stages = append(stages, residentGuideExcerpt{Title: "南岛 · 采伐许可证", Text: permitGuide})
-	} else if strings.Contains(o.Message, "涛之圣石") || (o.Message == "" && o.ActiveScript != nil && o.ActiveScript.Title == residentHeroWaterStoneScript.Title) {
+		stages = slices.DeleteFunc(stages, func(g residentGuideExcerpt) bool { return g.Title == residentHeroWaterStoneScript.Title })
+	} else if o.Message == "" && o.ActiveScript != nil && o.ActiveScript.Title == residentHeroWaterStoneScript.Title {
 		stages = append(stages, residentGuideExcerpt{Title: residentHeroWaterStoneScript.Title, Text: waterStoneGuide})
 	}
 	if heroGuideQuestion(o.Message) {
@@ -214,7 +215,7 @@ func heroGuideQuestion(text string) bool {
 
 // Send the directory step only to the asker, never into the public chat,
 // the resident's history, or the model's previousExchange.
-func (w *World) showHeroGuide(player, actor *entity, color int) {
+func (w *World) showHeroGuide(player, actor *entity, color int, question string) {
 	next := heroGuideBranches
 	if player.inv != nil {
 		entry := w.playerHeroCampaignEntry(player)
@@ -225,6 +226,11 @@ func (w *World) showHeroGuide(player, actor *entity, color int) {
 		}
 	}
 	w.sysMsg(player, actor.name+"告诉你：打开辅助脚本「"+heroCampaignTitle+"」。"+next, color)
+	// Nearby listeners only get the public introduction. Share the same
+	// reviewed stage facts as the resident guide, never the raw question.
+	for _, g := range heroStageGuides(question) {
+		w.sysMsg(player, actor.name+"告诉你："+g.Title+"。"+g.Text, color)
+	}
 }
 
 // GuideHit is public reference material, never evidence of a character's state.
