@@ -3,6 +3,7 @@ package world
 import (
 	"os"
 	"sa/server/internal/proto"
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,6 +101,30 @@ func TestDragonHaro(t *testing.T) {
 					t.Error("landing")
 					return
 				}
+				if k := w.questKnowledgeFor(e, haroID); k == nil || k.Phase != "walk" || !strings.Contains(k.Next, "73,57") || strings.Contains(k.Next, "2000") == group {
+					t.Errorf("landing instructions %+v", k)
+				}
+				probe := *e
+				probe.clearEvent(17)
+				if phase, _ := w.haroProgress(&probe); phase != 0 {
+					t.Error("missing dragon completion")
+				}
+				probe = *e
+				probe.setEventNow(87)
+				if phase, _ := w.haroProgress(&probe); phase != 0 {
+					t.Error("salt conflict")
+				}
+				probe = *e
+				bag := *e.inv
+				probe.inv = &bag
+				for slot, it := range bag {
+					if it != nil && it.ID == reward.item {
+						bag[slot] = nil
+					}
+				}
+				if phase, _ := w.haroProgress(&probe); phase != 0 {
+					t.Error("missing dragon reward")
+				}
 				a, _ := w.haroEntry(e)
 				if a.Reason != "" || a.GoldBudget != cost || !sameIntSet(a.MaterialIDs, []int{2401, ticket}) {
 					t.Errorf("entry %+v", a)
@@ -121,11 +146,38 @@ func TestDragonHaro(t *testing.T) {
 				if t.Failed() {
 					return
 				}
+				if k := w.assistQuestKnowledge(e, e.assistTask); k == nil || k.Phase != "walk" || !strings.Contains(k.Next, "480,94") {
+					t.Errorf("field instructions %+v", k)
+				}
 				if e.eventNow(1) || e.char.Gold != 50000 || w.hasItem(e, 13069) {
 					t.Error("early purchase")
 					return
 				}
 				if !ai {
+					// runGemTest advances a temporary clock. Continue beyond the last
+					// movement and battle before saving on the actual road.
+					for _, at := range []time.Time{e.lastStep, e.battleScreenUntil} {
+						if now.Before(at) {
+							now = at
+						}
+					}
+					for range 1000 {
+						if e.assistTask == nil || e.y < 270 {
+							break
+						}
+						now = now.Add(11 * time.Second)
+						e.stepTokens = StepBurst
+						w.tickPlayerAssistTasks()
+						if e.fight != nil {
+							rexBattle(w, e)
+						}
+					}
+					if e.floor != 200 || e.y >= 270 || e.assistTask == nil {
+						t.Errorf("mid-route %d %d,%d", e.floor, e.x, e.y)
+						if e.assistTask != nil {
+							t.Log(e.assistTask.result())
+						}
+					}
 					return
 				}
 				runGemTest(t, w, e, 3100)

@@ -196,6 +196,39 @@ func (w *World) buyHaroFeather(e *entity, t *playerAssistTask) bool {
 	return false
 }
 
+func (w *World) haroKnowledge(e *entity) *questKnowledge {
+	a, phase := w.haroEntry(e)
+	k := &questKnowledge{Quest: a.Title, Phase: "unconfirmed", Next: a.Reason, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	if phase == 0 {
+		if e.eventDone(1) {
+			k.Phase = "done"
+		}
+		return k
+	}
+	k.NeedFree = 1
+	switch phase {
+	case haroBuy:
+		k.Phase, k.Next, k.NeedFree = "buy", "在塔姆塔姆村找少女，用 2000 石币买一张单人羽毛", 2
+	case haroRequest:
+		k.Phase, k.Next = "request", "进屋找小姑娘接委托，留好回村羽毛"
+	case haroCollect:
+		k.Phase, k.Next = "collect", "上哈罗山五层向医生领取香草"
+	case haroReturn:
+		k.Phase, k.Next, k.NeedFree = "return", "用羽毛飞回塔姆塔姆村，保留香草交药", 0
+	case haroDeliver:
+		k.Phase, k.Next, k.NeedFree = "deliver", "向小姑娘交出一株香草，领取老爷爷的护身符", 0
+	}
+	if w.haroAfterDragon(e) {
+		k.Phase = "walk"
+		if e.floor == 3000 {
+			k.Next = "从加加村（73,57）出村，经南岛步行到塔姆塔姆村。" + k.Next
+		} else {
+			k.Next = "沿南岛步行到塔姆塔姆村东门（480,94）。" + k.Next
+		}
+	}
+	return k
+}
+
 func (w *World) stepHaro(e *entity, t *playerAssistTask) {
 	stop := func(msg string) { w.finishPlayerAssistTask(e, "stopped", msg) }
 	phase, reason := w.haroProgress(e)

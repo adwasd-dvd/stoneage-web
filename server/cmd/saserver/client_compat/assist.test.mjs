@@ -2644,6 +2644,11 @@ test("Haro herb delivery is a 1.82 goal separate from the summit walk", () => {
   const groups = taskChoices([id, walk].map(id => ({ id, title: id, native: true, category: "任务", folder: "版本任务 › 1.82" })));
   const herb = groups.find(g => g.title === "塔姆塔姆的草药");
   assert.equal(herb.target, id);
+  assert.match(herb.hint, /龙洞.*加加.*步行/);
+  assert.deepEqual(relatedScriptChoices("quest:dragon-return", []), []);
+  const [link] = relatedScriptChoices("quest:dragon-return", [{ id, native: true }]);
+  assert.equal(link.target, id);
+  assert.match(link.label, /塔姆塔姆.*步行/);
   assert.match(herb.hint, /单人羽毛.*集体羽毛.*2000 石币/);
   assert.equal(herb.choices.get(walk), "带路");
   assert.equal(groups.find(g => g.title === "1.82 任务").choices.get(id), "目标");
