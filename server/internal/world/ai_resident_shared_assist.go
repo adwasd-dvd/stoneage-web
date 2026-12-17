@@ -326,6 +326,11 @@ func (w *World) residentSharedAssistWait(e *entity, run *residentSharedAssist, p
 	}
 	c := task.resume
 	switch {
+	case task.reason == assistReasonGuardBusy:
+		if c.guard != nil && c.guard.valid(w, e) {
+			return true, ""
+		}
+		return false, "挑战等候已结束"
 	case c.petRoute != nil:
 		return false, "出战宠物不符合路线条件"
 	case c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0:
@@ -424,7 +429,8 @@ func (w *World) closeResidentSharedAssist(p *aiActorProfile, run *residentShared
 		completed := run.lastResult.State == assistTaskCompleted
 		// A transfer may stop for a closed gate or a human taking over.
 		// Keep the model's failure context consistent with the quest ledger.
-		failed := !completed && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
+		waiting := run.lastResult.State == assistTaskPaused && run.lastResult.Reason == assistReasonGuardBusy
+		failed := !completed && !waiting && (run.transferObjective == "" || run.lastResult.Reason == assistReasonBattleLost)
 		if completed {
 			l.planner.queue(ledgerPlanCompleted, now)
 		} else if failed {

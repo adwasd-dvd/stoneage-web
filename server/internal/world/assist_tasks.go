@@ -96,6 +96,7 @@ const (
 	assistReasonUnknownTask  assistTaskReason = "unknown_task"
 	assistReasonTaskActive   assistTaskReason = "task_active"
 	assistReasonBusy         assistTaskReason = "busy"
+	assistReasonGuardBusy    assistTaskReason = "guard_busy"
 	assistReasonOccupied     assistTaskReason = "occupied_tile"
 	assistReasonConfirmation assistTaskReason = "confirmation_required"
 	assistReasonBudget       assistTaskReason = "insufficient_budget"
@@ -1095,6 +1096,11 @@ func residentPacesTask(e *entity, task *playerAssistTask) bool {
 func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 	if task.state == "paused" && task.reason == sigHunting {
 		w.tickSigHunt(e, task)
+		return
+	}
+	if task.state == "paused" && task.resume.guard != nil && !task.resume.guard.valid(w, e) {
+		task.resume = assistResumeCondition{}
+		task.sendStatus(e, "paused", "挑战等候已结束，请核对位置和任务后手动继续", true)
 		return
 	}
 	if task.state == "paused" && task.resume.tile != nil && !task.resume.tile.valid(w, e) {

@@ -380,7 +380,7 @@ func (w *World) stepMeng(e *entity, t *playerAssistTask) {
 	switch r.Action {
 	case "battle":
 		if w.npcEnemyBusy(n) {
-			stop("其他人正在挑战")
+			w.waitForAssistGuard(e, n)
 			return
 		}
 		if w.belowEncounterHP(e, 65) {

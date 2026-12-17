@@ -24,6 +24,7 @@ type assistPause struct {
 // assistResumeCondition is what has to hold before a paused task continues
 // on its own. A zero condition means the pause waits for a decision.
 type assistResumeCondition struct {
+	guard                 *assistGuardWait
 	tile                  *assistTileWait
 	charHP, petHP, rideHP int // minimum percent of max HP
 	encounterHP           int // minimum HP percent for the character and active pets
@@ -33,11 +34,14 @@ type assistResumeCondition struct {
 }
 
 func (c assistResumeCondition) auto() bool {
-	return c.tile != nil || c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
+	return c.guard != nil || c.tile != nil || c.charHP > 0 || c.petHP > 0 || c.rideHP > 0 || c.encounterHP > 0 || c.free || c.petRoute != nil
 }
 
 func (c assistResumeCondition) describe() string {
 	var parts []string
+	if c.guard != nil {
+		return "挑战结束后重新检查当前步骤"
+	}
 	if c.tile != nil {
 		return fmt.Sprintf("30 秒内目标格 (%d,%d) 腾空", c.tile.goal.x, c.tile.goal.y)
 	}
@@ -84,6 +88,9 @@ func (w *World) heldPetChanged(e *entity, c assistResumeCondition) bool {
 func (w *World) assistResumeMet(e *entity, c assistResumeCondition) bool {
 	if !c.auto() {
 		return false
+	}
+	if g := c.guard; g != nil {
+		return g.valid(w, e) && !e.busy() && e.window == nil && e.fight == nil && !w.battleScreenOpen(e) && !w.npcEnemyBusy(g.npc)
 	}
 	if wait := c.tile; wait != nil {
 		if !wait.valid(w, e) || e.busy() || e.window != nil || e.fight != nil {
@@ -187,4 +194,21 @@ func (w *World) waitForAssistTile(e *entity, task *playerAssistTask, route activ
 	wait := &assistTileWait{from: assistRoutePoint{e.floor, e.x, e.y}, goal: goal, until: w.now().Add(30 * time.Second)}
 	w.pausePlayerAssistUntil(e, assistReasonOccupied, fmt.Sprintf("目标格 (%d,%d) 有人，最多等待 30 秒", goal.x, goal.y), assistResumeCondition{tile: wait})
 	return true
+}
+
+// Waiting only releases the original step. Its NPC, equipment, quest and
+// battle checks still run, even when someone else removed the obstacle.
+type assistGuardWait struct {
+	from  assistRoutePoint
+	npc   *entity
+	until time.Time
+}
+
+func (g *assistGuardWait) valid(w *World, e *entity) bool {
+	return w.now().Before(g.until) && e.party == nil && g.from == (assistRoutePoint{e.floor, e.x, e.y}) && w.floors[e.floor][g.npc.id] == g.npc
+}
+
+func (w *World) waitForAssistGuard(e, n *entity) {
+	g := &assistGuardWait{from: assistRoutePoint{e.floor, e.x, e.y}, npc: n, until: w.now().Add(30 * time.Second)}
+	w.pausePlayerAssistUntil(e, assistReasonGuardBusy, "其他人正在挑战"+n.name+"，原地等候最多 30 秒", assistResumeCondition{guard: g})
 }

@@ -491,3 +491,96 @@ func TestDreamTripLastStepDoor(t *testing.T) {
 		t.Fatal("panic")
 	}
 }
+
+func TestDreamTripOccupiedGuard(t *testing.T) {
+	for _, mode := range []string{"pause", "move", "resident-timeout", "resident-release"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, _ := setup(t)
+			gemLibrary(t, w)
+			c := newChar(t, db, "waiting", 41, 33, 42)
+			first := newChar(t, db, "first", 41, 32, 41)
+			w.Enter(c, &fakeClient{})
+			w.Enter(first, &fakeClient{})
+			exChar(w, int(c.ID), func(e *entity) {
+				now := time.Unix(saEra+10, 0)
+				w.now = func() time.Time { return now }
+				ai := mode == "resident-timeout" || mode == "resident-release"
+				if ai {
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 41, 33, 42)
+				}
+				equipGemTraveller(t, w, e)
+				e.setEventNow(32)
+				w.addItem(e.inv, w.newItem(w.game.Items[2603]))
+				if ai {
+					if !w.runResidentScoredAction(e, residentBid{Goal: "quest", Quest: dreamTripID}) {
+						t.Error("shared start")
+						return
+					}
+					w.EnableResidentLedgerModel()
+					w.observeResidentWorkLedger(e)
+					r := e.aiActor.resident
+					r.workLedger.planner.assist = r.sharedAssist
+				} else if !dreamStart(t, w, e) {
+					return
+				}
+				task := e.assistTask
+				n := w.mineNPC(e, 33, 41, dreamGuardDigest)
+				other := w.players[int(first.ID)]
+				if !dreamGuard(n) || !w.npcEnemyBattleIn(other, n) {
+					t.Error("other")
+					return
+				}
+				w.advanceAssistTask(e, task)
+				if task.state != "paused" || task.resume.guard == nil || e.fight != nil {
+					t.Error(task.result())
+					return
+				}
+				now = now.Add(29 * time.Second)
+				if ai && !w.stepResidentSharedAssist(e) {
+					t.Error("did not wait")
+					return
+				}
+				switch mode {
+				case "move":
+					w.placeOnFloor(e, 41, 33, 42, 0)
+				case "pause":
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, "手动暂停")
+				case "resident-timeout":
+					now = now.Add(time.Second)
+					w.advanceAssistTask(e, task)
+					w.stepResidentSharedAssist(e)
+					l := e.aiActor.resident.workLedger
+					if l.planner.assist != nil || l.planner.recentFailure != "" || w.aiActors.workLedgerStats.Model.AssistFailed != 0 {
+						t.Error("guard wait counted as failure", l.planner.recentFailure)
+					}
+					if e.aiActor.resident.sharedAssist != nil || e.assistTask != nil {
+						t.Error("not returned", task.result())
+					}
+					return
+				}
+				rexBattle(w, other)
+				for range 3 {
+					w.advanceAssistTask(e, task)
+				}
+				if ai {
+					if e.fight == nil || e.fight.room.npc != n {
+						t.Error("no own battle", task.result())
+					}
+				} else if task.state != "paused" || task.resume.auto() || e.fight != nil {
+					t.Error("unexpected continue", task.result())
+				}
+				if e.eventDone(32) || e.char.Gold != 50000 || !w.hasItem(e, 2603) {
+					t.Error("changed progress")
+				}
+			})
+			if w.Panics() != 0 {
+				t.Fatal("panic")
+			}
+		})
+	}
+}

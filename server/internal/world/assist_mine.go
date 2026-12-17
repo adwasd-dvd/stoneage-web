@@ -233,7 +233,7 @@ func (w *World) stepMine(e *entity, t *playerAssistTask) {
 					return
 				}
 				if w.npcEnemyBusy(rock) {
-					stop("另一人正在挑战落石")
+					w.waitForAssistGuard(e, rock)
 					return
 				}
 				if w.belowEncounterHP(e, 65) {
