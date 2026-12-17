@@ -18,6 +18,7 @@ function forumPost(post) {
   const head = node("div", null, "work-item-head");
   head.append(node("span", post.title, "work-link"));
   if (post.experienceStatus) head.append(badge(post.experienceStatus));
+  else if (post.aidStatus) head.append(badge(post.aidStatus, post.aidStatus === "已带药入队" ? "mint" : "sky"));
   else if (post.event) head.append(post.stale ? badge("已结束") : badge("进行中", "sky"));
   else head.append(post.stale ? badge("已过期，居民不再参考") : badge(post.adopted ? post.adopted + " 人试过" : "待验证", post.adopted ? "sky" : ""));
   card.append(head, node("p", post.facts.join(" · "), "work-excerpt"));

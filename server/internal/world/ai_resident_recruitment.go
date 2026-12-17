@@ -15,12 +15,13 @@ const (
 // residentRecruitment is one party summon (#495). The requester asks for
 // count slots; tiers widen the level range over time (see ai_resident_summon.go).
 type residentRecruitment struct {
-	purpose string
-	count   int
-	joined  int
-	started time.Time
-	until   time.Time
-	tier    int
+	aidPosts map[*entity]recruitmentAidPost
+	purpose  string
+	count    int
+	joined   int
+	started  time.Time
+	until    time.Time
+	tier     int
 	// coming maps each responding resident to its arrival deadline.
 	coming map[*entity]time.Time
 	// waking reserves slots for paused residents brought online for this
@@ -163,6 +164,9 @@ func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
 
 func (w *World) settleRecruitmentAid(leader, peer *entity, amount int) {
 	r := peer.aiActor.resident
+	if amount > 0 {
+		w.noteRecruitmentAid(leader, peer, aidFunded)
+	}
 	r.recruitmentFundsUntil = w.now()
 	r.recruitmentAidBudget = amount
 	w.reportResidentRecruitment(leader, "gathering", fmt.Sprintf("%s 已收到 %d 石币用于补给", peer.name, amount))
@@ -174,6 +178,7 @@ func (w *World) finishResidentRecruitment(e *entity, state, detail string) {
 		return
 	}
 	for peer := range req.coming {
+		w.closeRecruitmentAid(req, peer)
 		peer.aiActor.resident.recruitmentLeader = nil
 	}
 	clear(req.coming)
@@ -363,6 +368,8 @@ func (w *World) stepResidentRecruitment(peer *entity) bool {
 	w.attachCompanion(leader, peer.aiActor)
 	r.recruitmentLearning = leader.aiActor == nil
 	r.recruitmentTrace = nil
+	w.noteRecruitmentAid(leader, peer, aidJoined)
+	w.closeRecruitmentAid(req, peer)
 	r.recruitmentLeader = nil
 	delete(req.coming, peer)
 	req.joined++
@@ -397,8 +404,7 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
 			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
 			w.reportResidentRecruitment(leader, "gathering", peer.name+" 请求补给支援")
-			w.postResidentBBSEvent(peer, residentBBSBoardHelp, &ResidentBBSEvent{Kind: ResidentBBSEventSupplies, Floor: peer.floor,
-				X: peer.x, Y: peer.y, Target: "回复药", Until: r.recruitmentFundsUntil.Unix()})
+			w.postRecruitmentAid(peer, leader)
 		}
 		return w.now().Before(r.recruitmentFundsUntil)
 	}

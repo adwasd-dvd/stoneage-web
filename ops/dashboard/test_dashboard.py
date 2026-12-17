@@ -628,6 +628,23 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(boards["help"]["posts"][0]["title"], "未知地图 (0,0) · 居民帖子")
         self.assertNotIn("ai-player:", json.dumps(forum))
 
+    def test_resident_forum_aid_needs_receipts(self):
+        event = {"kind": "supplies", "until": 101, "floorName": "渔村", "x": 2, "y": 3,
+                 "items": [{"name": "private", "price": 12345}], "donor": "private"}
+        post = {"board": "help", "event": event}
+        self.assertEqual(dashboard.bbs_view(post, 100)["aidStatus"], "等待支援")
+        self.assertEqual(dashboard.bbs_view(post, 101)["aidStatus"], "求助已结束")
+        event["aidClosed"] = True
+        self.assertEqual(dashboard.bbs_view(post, 100)["aidStatus"], "求助已结束")
+        for stage, status in (("funded", "已收到支援"), ("stocked", "已买到回复药"),
+                              ("joined", "已带药入队"), ([], "求助已结束")):
+            event["aid"] = stage
+            view = dashboard.bbs_view(post, 102)
+            self.assertEqual(view["aidStatus"], status)
+            self.assertTrue(view["stale"])
+            self.assertNotIn("private", str(view))
+            self.assertNotIn("12345", str(view))
+
     def test_resident_forum_experience_is_anonymous_and_versioned(self):
         now = 1_800_000_000
         post = {"id": 1, "line": 1, "board": "experience", "created": now - 10, "authorName": "private-author",
