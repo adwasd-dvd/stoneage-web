@@ -726,6 +726,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	saved.now = func() time.Time { return now }
 	mm = re.pets.Pets[mmSlot]
 	fights = 0
+	resumed := false
 	for i := 0; i < 16000 && mm.Level < 30; i++ {
 		if re.fight != nil {
 			fights++
@@ -737,6 +738,39 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 				}
 			}
 		}
+		if !resumed && mm.Level == 26 && re.fight == nil && re.pets.Battle == mmSlot {
+			xp := mm.Exp
+			saved.removeAIActor(final)
+			if !saved.Flush(8 * time.Second) {
+				t.Fatal("island flush")
+			}
+			saved = New(end.game, end.db, slog.Default(), 1)
+			defer close(saved.saves)
+			defer saved.Flush(8 * time.Second)
+			saved.now = func() time.Time { return now }
+			if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := saved.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
+				t.Fatal(err)
+			}
+			saved.EnableAIResidentExpeditions()
+			saved.Rules.ShareExp, saved.Rules.EncounterRate = true, 1
+			final = saved.aiActors.profiles[aiCompanionProfiles]
+			for _, o := range saved.aiActors.profiles {
+				o.suspended = o != final
+			}
+			saved.startAIResident(final)
+			re = final.entity
+			if re == nil || re.floor != 5540 || !saved.hasItem(re, 13064) {
+				t.Fatal("lost island departure")
+			}
+			mm = re.pets.Pets[mmSlot]
+			if mm == nil || mm.Level != 26 || mm.Exp != xp || mm.LimitLevel != 30 || mm.Owner != re.char.ID {
+				t.Fatal("lost island practice")
+			}
+			resumed = true
+		}
 		now = now.Add(time.Second)
 		re.stepTokens = StepBurst
 		saved.tickPlayerAssistTasks()
@@ -746,8 +780,8 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		}
 	}
 	t.Log("poru result", mm.Level, fights, re.floor, re.x, re.y, re.pets.Battle, mm.HP)
-	if mm.Level != 30 {
-		t.Fatal("poru training")
+	if !resumed || mm.Level != 30 {
+		t.Fatal("poru training", resumed, mm.Level, re.floor, re.pets.Battle)
 	}
 	saved.Rules.EncounterRate = 0
 	for i := 0; i < 1800 && mm.LimitLevel == 30; i++ {
