@@ -45,6 +45,8 @@ func sceneryAction(next int) string {
 
 func sceneryLevel(id string) int {
 	switch id {
+	case mmSamugir:
+		return 10
 	case katanSceneryID, mmKakUru, mmKakDodo, mmKakBridge:
 		return 15
 	case blueSceneryID:
@@ -119,6 +121,9 @@ func (w *World) sceneryHandoff(d residentTrainingDestination) string {
 	floor, next := w.marefiaScenery(transPetRebel, level, d.floor)
 	if floor != d.floor || next == 0 {
 		return ""
+	}
+	if level == 10 {
+		return "仅一代 MM 达到 10 级上限时在此对话，二代请去地图 3000。" + sceneryAction(next)
 	}
 	if level == 15 {
 		return "一代 MM 达到 15 级上限时在此对话，二代请去奇喀喀（地图 3400）。" + sceneryAction(next)
@@ -206,6 +211,9 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 	case alternate > 0:
 		k.Phase = "other-map"
 		k.Next = fmt.Sprintf("这条路线只适用于一代 MM。二代 MM 的 %d 级景点在地图 %d。", level, alternate)
+		if level == 10 {
+			return "仅一代 MM 达到 10 级上限时在此对话，二代请去地图 3000。" + sceneryAction(next)
+		}
 		if level == 15 {
 			for _, route := range []string{mmKakUru, mmKakDodo, mmKakBridge} {
 				if p := w.importedAssistRoutes[route].program; p != nil && p.Floor == e.floor {

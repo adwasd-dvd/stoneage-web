@@ -222,6 +222,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = withKinzoScenery(w.stitchAssistScripts(programs))
 	programs = w.withMineScenery(programs)
 	programs = w.withKatanScenery(programs)
+	programs = w.withSamugirScenery(programs)
 	// The public way out remains valid when a source walk is missing.
 	programs = w.appendWellReturn(w.withWellRoute(programs))
 	programs = w.withAbuVisits(programs)
