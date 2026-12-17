@@ -167,6 +167,7 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	case e.eventNow(9):
 		phase = 1
 	}
+	a.Progress = [...]string{4: "归还两块保护石", 5: "归还霍特尔保护石", 6: "领取柯尔克谢礼"}[phase]
 	m := &mengRun{signature: w.mengHash(e)}
 	f := e.floor
 	walk := func(id string) {
@@ -233,7 +234,15 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 			a.Reason = "请核对返程羽毛和背包空间"
 		}
 	}
-	if phase <= 5 || f == 1300 {
+	// A foot return begins after reaching Katan, or after the chief
+	// if the character holds the first flight. It never replaces an
+	// approved ticket purchase on the outbound journey.
+	returning := phase == 4 && (f == 1400 || f == 11107 && w.hasItem(e, 13070)) ||
+		phase == 5 && (f == 1400 || f == 1300 || f == 100 && e.y <= 296) ||
+		phase == 6 && (f == 1300 || f == 100 && e.y <= 296)
+	walkHome := returning && (phase == 6 && f == 100 || !w.hasItem(e, 13061) && !w.hasItem(e, 13062))
+	walkHotter := returning && f != 1300 && phase <= 5 && !w.hasItem(e, 13072) && (sa || !w.hasItem(e, 13052))
+	if !walkHome && (phase <= 5 || f == 1300) {
 		if sa {
 			buy(13061, 1000, 94, 101, 2000)
 		} else {
@@ -243,10 +252,10 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	hotter, name := 13052, "霍特尔全队羽毛（单人使用）"
 	if sa || w.hasItem(e, 13072) {
 		hotter, name = 13072, "霍特尔单人羽毛"
-	} else if phase < 5 || phase == 5 && f != 1300 {
+	} else if !walkHotter && (phase < 5 || phase == 5 && f != 1300) {
 		buy(13052, 2000, 67, 62, 7500)
 	}
-	if sa && phase >= 2 && (phase < 5 || phase == 5 && f != 1300) && !w.hasItem(e, 13072) {
+	if !walkHotter && sa && phase >= 2 && (phase < 5 || phase == 5 && f != 1300) && !w.hasItem(e, 13072) {
 		return fail("请先备好霍特尔单人羽毛")
 	}
 	if phase == 0 && f != 1000 && f != 2000 && f != 100 && f != 1200 && (f < 10101 || f > 10103) {
@@ -333,7 +342,14 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.MaterialIDs = append(a.MaterialIDs, 2420)
 	}
 	if phase <= 5 {
-		fly(hotter, 1300, name)
+		if walkHotter {
+			if !w.mengReturnWalk(e, m, f, 1300) {
+				return fail("请核对卡坦至霍特尔道路")
+			}
+			f = 1300
+		} else {
+			fly(hotter, 1300, name)
+		}
 		if w.freeBagSlots(&probe) < 1 {
 			return fail("请为谢礼腾出背包空间")
 		}
@@ -342,7 +358,12 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		a.Materials = append(a.Materials, "霍特尔保护石")
 		a.MaterialIDs = append(a.MaterialIDs, 2419)
 	}
-	if f == 1300 {
+	if walkHome {
+		if !w.mengReturnWalk(e, m, f, 1200) {
+			return fail("请核对返村道路和愿藏桥战力")
+		}
+		f = 1200
+	} else if f == 1300 {
 		if sa {
 			fly(13061, 1000, "萨姆吉尔单人羽毛")
 		} else {
@@ -352,7 +373,9 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 	if w.freeBagSlots(&probe) < 1 {
 		return fail("请为谢礼腾出背包空间")
 	}
-	kirk()
+	if f != 1200 {
+		kirk()
+	}
 	walk(mengKirk)
 	action("exchange", "柯尔克谢礼", 9, 97, 75, 0)
 	if a.Reason != "" {
@@ -362,6 +385,14 @@ func (w *World) mengPlan(e *entity) (proto.AssistScript, *mengRun) {
 		return fail(fmt.Sprintf("补齐羽毛需要 %d 石币", a.GoldBudget))
 	}
 	a.Steps[0] = m.legs[0].title
+	if phase >= 4 {
+		if walkHotter {
+			a.Progress += " · 步行到霍特尔"
+		}
+		if walkHome {
+			a.Progress += " · 步行过愿藏桥返村"
+		}
+	}
 	return a, m
 }
 

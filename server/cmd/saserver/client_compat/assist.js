@@ -884,7 +884,13 @@ const taskGroups = [
     routes: ["marlon-jan", "marlon-house", "marlon-exit", "s2-e047ddc2b05b", "marlon-field", "marlon-return"],
     hint: "强恩交信后可从吉德家步行到村内起点，无需羽毛。乌鲁力村或药剂师家可选准备，确认消耗一张奇喀喀羽毛。到村后选第①段，从奇喀喀（60,50）附近出发。抓捕需要人物至少 10 级，装备驯兽戒指可免等级差。建议留 1 格道具、1 格宠物，先寄存已有的同种宠。向马伦领食物后再出村。到（298,928）关闭逃跑，手动设置原地遇敌，抓 15 级卡特利奴。抓到后停止遇敌，第⑤段可步行返回。只将本次捕获的宠物改名为「加特力奴」，和马伦对话时核对宠物栏位，确认交出会失去该宠物。" },
   { title: "梦德洞窟", main: "quest:meng-cave",
-    mainHint: "30 级完成成人仪式，单人从渔村出发。保留五格，按需买三张羽毛（最多 11500 石币），自动挑战愿藏和悟、交还保护石并回柯尔克领奖。分段带路需手动交互。",
+    mainHint: "30 级完成成人仪式，单人从渔村或萨村出发。建议留五格，渔村路线补票最多 11500 石币，萨村路线最多 6000 石币。按路线自动挑战守卫，交还保护石并回柯尔克领奖。分段带路需手动交互。",
+    routeHint(choices, target, entry) {
+      if (!target || !entry?.progress) return "";
+      if (entry.reason) return [entry.progress, entry.reason].join(" · ");
+      const fare = entry.goldBudget > 0 ? "需补票 " + entry.goldBudget + " 石币" : "无需补购羽毛";
+      return [entry.progress, fare, "选梦德洞窟继续，分段带路需手动交互。"].join(" · ");
+    },
     aliases: "梦德洞 盗贼的基地 梦德族长 在卡坦有梦德 霍特尔的保护石 卡坦的保护石 黄色大首饰", ordered: true,
     routes: ["meng-marina", "s2-465b06ba6ae5-p968", "meng-bridge", "meng-hotter", "meng-katan", "s2-465b06ba6ae5", "meng-desert", "s2-465b06ba6ae5-p435", "meng-base", "meng-chief", "meng-hotter-local"],
     hint: "30 级并完成成人仪式，建议留 4 格。先后找柯尔克村姑、霍特尔村姑和卡坦年轻人接委托。愿藏桥手动过。面对盗贼说「在卡坦有梦德」，进基地后到七层挑战悟。胜后找族长拿两块保护石。自行回卡坦和霍特尔分别交还，再回柯尔克领谢礼。可备三村羽毛，脚本不自动购买。" },
@@ -998,7 +1004,7 @@ export function taskChoices(catalog, handoffs = []) {
     const handoffHint = group.handoff === "airline" && advice?.script && !choices.has(advice.script)
       ? "当前目录缺少建议路线，请按任务进度选择已有路段或手动前往。"
       : advice?.hint;
-    const progress = group.routeHint?.(choices, target) || (group.handoff === "four-gems" && handoffHint
+    const progress = group.routeHint?.(choices, target, target && catalog.find(e => e.id === target)) || (group.handoff === "four-gems" && handoffHint
       ? handoffHint + (target ? "学者 60 级可接，留 5 格以上。目标按缺玉进度走风、火、水、地四处，火珠要求 65 级且完成成人仪式。备好战宠和回复药。羽毛优先用单人，不足时可用同村集体羽毛。愿藏守桥时会挑战。也可选分段带路，自己接任务和遇敌。" : group.hint)
       : walkHint || (target && group.mainHint) || segments || handoffHint || group.hint);
     const hint = fishStarts.length
@@ -1931,7 +1937,9 @@ export class FieldAssist {
         : chosen.id === "quest:yam-trip"
         ? `确认使用一张${materialNames}？保留全队羽毛。`
         : chosen.id === "quest:meng-cave"
-        ? `单人步行过桥时挑战愿藏，七层挑战悟。确认消耗以下羽毛并交还保护石？${materialNames}`
+        ? chosen.progress
+            ? `${chosen.progress}。确认消耗以下物品？${materialNames}`
+            : `单人步行过桥时挑战愿藏，七层挑战悟。确认消耗以下羽毛并交还保护石？${materialNames}`
         : chosen.id === "quest:mine-certificate"
         ? `将单人入坑，按进度自动挑战落石、收集矿石。确认交出${materialNames}，换一张采石鉴定书？权利书保留。`
         : chosen.id === "quest:fooba-father"
