@@ -214,6 +214,25 @@ func (w *World) experienceScriptUsable(s *experienceScript) bool {
 	return p != nil && p.Unavailable == "" && s.spec.SourceVersion == experienceSourceVersion(p)
 }
 
+// A previous flight is evidence about this purchase only. The current
+// script independently established its own destination, budget and return
+// path before asking. Never infer that the two quests are interchangeable.
+func (w *World) priorFeatherFlight(e *entity, line supplyLine) bool {
+	if !w.experienceLearningEnabled() || line.category != supplyItem || line.need != 1 || line.count != 1 || line.shop == nil || line.shop.floor != e.floor || line.good.def == nil || !strings.HasPrefix(line.item.Name, "feather:") {
+		return false
+	}
+	for _, lesson := range w.experienceScripts {
+		s := lesson.spec
+		if s.Floor != e.floor || s.X != line.shop.x || s.Y != line.shop.y || s.Item != line.good.def.ID || s.Price != line.good.price || line.item.Name != "feather:"+strconv.Itoa(s.Destination) || !w.experienceScriptUsable(lesson) {
+			continue
+		}
+		if current, ok := w.experienceScriptOrder(s); ok && current.shop == line.shop {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) experienceScriptEntry(e *entity, s *experienceScript) proto.AssistScript {
 	spec := s.spec
 	program := &s.program

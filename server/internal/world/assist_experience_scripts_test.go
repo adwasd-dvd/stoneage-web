@@ -2,6 +2,7 @@ package world
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -179,6 +180,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 				t.Fatalf("%s counted as a checkout", cause)
 			}
 		}
+		checkFeatherProof(t, w, human, lesson, line)
 		checkStaleOrder(human, "expiry")
 		checkStaleOrder(human, "source revision")
 		checkAlreadySupplied(human)
@@ -223,6 +225,7 @@ func TestExperienceScriptFromNativeLedgerFlight(t *testing.T) {
 		if !w.warpForAny(e, spec.Floor, human.x, human.y, false) {
 			t.Fatal("could not return the resident to the shop")
 		}
+		checkFeatherProof(t, w, e, lesson, line)
 		checkStaleOrder(e, "expiry")
 		checkStaleOrder(e, "source revision")
 		checkAlreadySupplied(e)
@@ -509,4 +512,49 @@ func TestExperienceScriptUnsupportedFeatherProducesSuggestion(t *testing.T) {
 			t.Fatal("diagnostic created or edited executable instructions")
 		}
 	})
+}
+
+// Use a real published lesson, not a synthetic success flag.
+func checkFeatherProof(t *testing.T, w *World, e *entity, lesson *experienceScript, line supplyLine) {
+	t.Helper()
+	gap := itemShortfall(line.item, 0)
+	task := &playerAssistTask{gap: &gap, reason: assistReasonMissingItem, goldRemaining: line.good.price}
+	task.help.attempts = 1
+	original := *lesson
+	defer func() { *lesson = original; w.experienceScriptsEnabled = true }()
+	plan := w.assistHelpPlan(e, task)
+	if !strings.Contains(plan.PriorFeatherFlight, "历史记录") || !strings.Contains(plan.PriorFeatherFlight, "当前背包仍缺一张") || !slices.Contains(plan.Options, "fill") {
+		t.Fatalf("resident=%t missing proof %+v", isResident(e), plan.assistHelpFacts)
+	}
+	stats := ScriptHelpStats{}
+	q := &assistHelpRequest{plan: plan, stats: &stats}
+	q.recordRequest()
+	if stats.WithFeatherProof != 1 || stats.AdvancedWithFeatherProof != 0 {
+		t.Fatal("request counted as progress")
+	}
+	state := assistHelpState{progress: q}
+	state.advance()
+	state.advance()
+	if stats.AdvancedWithFeatherProof != 1 {
+		t.Fatal("progress not counted exactly once")
+	}
+	for _, mutate := range []func(){
+		func() { lesson.spec.Price++ }, func() { lesson.spec.Item++ }, func() { lesson.spec.X++ }, func() { lesson.spec.Destination++ }, func() { lesson.spec.SourceVersion[0]++ },
+		func() { lesson.verified = w.now().Add(-experienceScriptLifetime) }, func() { lesson.residentFailures = 2 }, func() { w.experienceScriptsEnabled = false },
+	} {
+		mutate()
+		fresh := w.assistHelpPlan(e, task)
+		if fresh.PriorFeatherFlight != "" || !slices.Equal(plan.Options, fresh.Options) || plan.matches(fresh) {
+			t.Fatal("invalid proof or changed authority")
+		}
+		*lesson = original
+		w.experienceScriptsEnabled = true
+	}
+	if isResident(e) {
+		task.goldRemaining--
+		fresh := w.assistHelpPlan(e, task)
+		if fresh.PriorFeatherFlight != "" || slices.Contains(fresh.Options, "fill") {
+			t.Error("proof exceeded budget")
+		}
+	}
 }
