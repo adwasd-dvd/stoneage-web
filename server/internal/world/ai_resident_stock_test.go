@@ -199,3 +199,32 @@ func TestResidentStockMixed(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentStockExperienceKeepsDepartureSpace(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, now, p := ledgerResident(t, w, "on")
+		lesson := publishLedgerFlight(t, w, e, now, p)
+		line, ok := w.experienceScriptOrder(lesson.spec)
+		if !ok || !w.warpForAny(e, lesson.spec.Floor, line.shop.x, line.shop.y+1, false) {
+			t.Fatal("counter unavailable")
+		}
+		e.inv = &inventory{}
+		for i := data.EquipSlots; i < data.ItemSlots-3; i++ {
+			e.inv[i] = &Item{ID: 1500}
+		}
+		gold := e.char.Gold
+		line.stockProgram = p
+		if !w.startResidentExperienceSupply(e, p, &playerAssistSupply{lines: []supplyLine{line}}, "补购羽毛") {
+			t.Fatal("experience order not selected")
+		}
+		if e.aiActor.resident.sharedAssist.task.care.supply.lines[0].stockProgram != p {
+			t.Fatal("lost departure guard")
+		}
+		e.inv[data.ItemSlots-3] = &Item{ID: 1500}
+		runResidentSupply(t, w, e)
+		if e.char.Gold != gold || w.freeBagSlots(e) != 2 || lesson.failures != 0 {
+			t.Fatal("checkout consumed departure room or penalized an untried lesson")
+		}
+	})
+}
