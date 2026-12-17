@@ -117,6 +117,24 @@ func testResidentPetCave(t *testing.T, gap time.Duration, start petCaveStart, bu
 				t.Error("missing live quote", ok, quote.cost)
 				return
 			}
+			for _, id := range []string{residentDarkCaveMazeScript.ID, residentDarkCaveUpperScript.ID} {
+				old := p.resident.scriptExperience
+				until := w.now().Add(time.Minute)
+				p.resident.scriptExperience = map[string]residentScriptExperience{id: {Deaths: 1, Until: until}}
+				if _, ok := w.residentQuestTravelQuote(e, entry); ok {
+					t.Error("offered another ticket during death hold", id)
+				}
+				w.addItem(e.inv, w.newItem(g.Items[13065]))
+				if w.tryResidentActivityScript(e, &residentDarkCaveEntryScript, entry.ID, false) || !w.hasItem(e, 13065) {
+					t.Error("restarted during death hold", id)
+				}
+				e.inv = &inventory{}
+				p.resident.scriptExperience[id] = residentScriptExperience{Deaths: 1, Until: w.now()}
+				if _, ok := w.residentQuestTravelQuote(e, entry); !ok {
+					t.Error("expired hold prevented retry", id)
+				}
+				p.resident.scriptExperience = old
+			}
 			wantedGold = e.char.Gold - quote.cost
 			t.Log("village fare", quote.cost, quote.offer.good.def.ID)
 			for _, bad := range []int{2609, 2704, 19625, fishingFreight.cargo} {
