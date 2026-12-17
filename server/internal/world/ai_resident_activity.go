@@ -509,7 +509,7 @@ func (w *World) residentActivityStep(e *entity, plan activities.Plan) (activitie
 		}
 	}
 	if e.aiActor != nil && e.aiActor.resident != nil &&
-		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106) {
+		ok && step.Blocked == "" && plan.ID == "five-brothers" && (e.floor == 300 || e.floor == 5000 || e.floor == dannaVillageFloor || e.floor == 5106 || e.floor == 31610) {
 		// Compare the resident's readiness before it spends time on the dungeon approach.
 		step.Blocked = w.residentQuestTrialBlock(e, plan)
 	}
