@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"math/rand/v2"
 	"slices"
 	"testing"
 	"time"
@@ -179,13 +180,16 @@ func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t,
 
 func TestResidentFreightPartialAfterForage(t *testing.T) { testFreightHero(t, false, "partial") }
 
+func TestResidentFreightAutonomousNextMorning(t *testing.T) { testFreightHero(t, false, "autonomous") }
+
 func TestResidentFreightAfterForage(t *testing.T) { testFreightHero(t, false, "forage") }
 
 func TestResidentFreightReselectedAfterExpiry(t *testing.T) { testFreightHero(t, false, "expired") }
 
 func testFreightHero(t *testing.T, earnShell bool, timing string) {
 	t.Helper()
-	partial := timing == "partial"
+	auto := timing == "autonomous"
+	partial := timing == "partial" || auto
 	wantStarted, wantFinal := uint64(1), 3692
 	if partial {
 		wantStarted, wantFinal = 2, 4084
@@ -211,6 +215,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		}
 		e.setEventDone(4) // otherwise the resident prioritizes the adult rite
 		e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
+		if auto {
+			w.rnd = rand.New(rand.NewPCG(32, 99))
+		}
 		if partial {
 			e.char.Gold = 3200
 		}
@@ -376,6 +383,45 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				t.Fatal("first trip must settle below target and respect cooldown")
 			}
 			checkFreightFunding(t, w, 1, 0, 0, 0, 0)
+			if auto {
+				// After the first trip, let the scheduler choose every action.
+				from := *now
+				var changes []int
+				stats := &w.aiActors.workLedgerStats
+				for range saDay + 1800 {
+					before := e.char.Gold
+					*now = now.Add(time.Second)
+					e.stepTokens = 2
+					w.stepAIActors(*now, true, true, false)
+					if delta := e.char.Gold - before; delta != 0 {
+						changes = append(changes, delta)
+						if delta == -344 && now.Unix() < saEra+saDay {
+							t.Fatal("unexpected same-day pickup")
+						}
+					}
+					if (r.freightAccount.ReturnClerk != 0 || residentHasFreight(e)) && l.Resume != nil {
+						t.Fatal("premature island handback during freight")
+					}
+					if e.floor == 500 && r.script == nil {
+						break
+					}
+				}
+				t.Log("autonomous", now.Sub(from), changes, e.floor, e.char.Gold, stats.ResumeQuests)
+				// Allow intervening care expenses before the next morning.
+				want := []int{-2000, -344, 3440, -344, 3440, -7500}
+				if len(changes) < len(want) || !slices.Equal(changes[len(changes)-len(want):], want) || e.char.Gold+7500 < target {
+					t.Error("missing autonomous second round trip and paid fare")
+				}
+				if e.floor != 500 || r.script != nil || !w.nativeActivityComplete(e, plan) || residentHasFreight(e) || r.freightAccount.ReturnClerk != 0 || w.exBagEntries(e, 2414) != 1 {
+					t.Error("missing island completion")
+				}
+				if l.Resume != nil || stats.Resumed != 1 || stats.ResumeQuests != (residentResumeQuestStats{Tracked: 1, Completed: 1}) {
+					t.Error("expected one verified handback without model credit")
+				}
+				// The second trip was chosen by ordinary scoring, not a new ledger order.
+				checkFreightFunding(t, w, 1, 0, 0, 0, 0)
+				return
+			}
 			// Re-select the quest next morning; never renew the original order.
 			*now = time.Unix(saEra+saDay+3600, 0)
 			w.observeResidentWorkLedger(e)
@@ -424,6 +470,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		t.Fatal("world panic")
 	}
 
+	if auto {
+		return
+	}
 	raw, err := json.Marshal(w.ResidentStatus(1))
 	var status struct {
 		Ledger struct {
