@@ -1010,7 +1010,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if quest && plan.ID == krakenPlan && !krakenEligible(e) {
 		return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
 	}
-	if quest && (plan.ID == kugaPlan || lovePlan(plan.ID)) {
+	if quest && (plan.ID == kugaPlan || lovePlan(plan.ID) || princessScript(plan.ID) != nil) {
 		step, ok := w.playerActivityStep(e, plan)
 		if !ok {
 			return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
@@ -1760,6 +1760,9 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if script := princessScript(plan.ID); script != nil {
+		return script.Purpose
+	}
 	if lovePlan(plan.ID) {
 		if e.eventDone(plan.Event) {
 			return "已领取" + plan.Title
@@ -1934,6 +1937,15 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		w.pauseAssistForWarpTime(e, reason+"，开放后可继续")
 		return
 	}
+	if goal.princess && (portal || goal.reached(nx, ny)) {
+		var allowed bool
+		warp, allowed = w.princessDoor(e, warp, goal.exitFloor)
+		if !portal || !goal.reached(nx, ny) || !allowed {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "公主任务入口条件变化")
+			return
+		}
+
+	}
 	if goal.love && (portal || goal.reached(nx, ny)) {
 		var allowed bool
 		warp, allowed = w.loveExit(e, warp, goal.exitFloor)
@@ -2005,6 +2017,9 @@ func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activi
 		if e.fight != nil || result.refused != "" || win == nil || win.npc != npc.id {
 			break
 		}
+		if task.plan.ID == princessKidd {
+			break
+		} // The player confirms the exact pet in the original window.
 		if button := activityReply(step, task.plan.Event, win); button != 0 {
 			w.npcWindowReply(e.id, npc.id, win.seq, button, "")
 		} else {
@@ -2061,6 +2076,10 @@ func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step ac
 	if win := e.window; win != nil {
 		// Let the player read or handle a reply which is outside the reviewed task path.
 		e.client.Send(&proto.NpcWindow{ID: win.npc, Seq: win.clientSeq(), Kind: win.kind, Text: win.text, Buttons: win.buttons})
+		if task.plan.ID == princessKidd && win.npc == npc.id && win.seq == seqExAccMain && win.exchange != nil && win.exchange.preview != "" {
+			w.finishPlayerAssistTask(e, "done", "已找到吉德，请核对交付宠物，确定后再按确认")
+			return
+		}
 		w.pausePlayerAssistTaskFor(e, assistReasonNPC, result.describe("请手动处理 NPC 对话后继续"))
 		return
 	}

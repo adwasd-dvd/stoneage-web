@@ -146,6 +146,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			}
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if script := princessScript(plan.ID); script != nil {
+				entry.Folder = "版本任务 › 4.0"
+				entry.Purpose = script.Purpose
+			}
 			if lovePlan(plan.ID) {
 				entry.Folder = "版本任务 › 3.0"
 				entry.Purpose = lovePurpose

@@ -131,7 +131,7 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.samugirStoreKnowledge(e, w.samugirStoreEntry(e))
 	case "marju-approach":
 		return w.marjuApproachKnowledge(e)
-	case lovePower, loveHeart, krakenPlan, kugaPlan, saltPlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
+	case princessTraining, princessEscort, princessKidd, princessRing, lovePower, loveHeart, krakenPlan, kugaPlan, saltPlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
 		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":
 		return w.cedarKnowledge(e, nil)
@@ -532,6 +532,14 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 			k.Next = plan.Title + "阶段已完成，无需重复执行"
 		}
 		switch name {
+		case princessTraining:
+			k.Next = kiddScript.Purpose
+		case princessEscort:
+			k.Next = "已领伊蕾丝，练到 50 级再找吉德，交付前请确认宠物栏"
+		case princessKidd:
+			k.Next = ringScript.Purpose
+		case princessRing:
+			k.Next = "已持有水魔法戒指"
 		case lovePower, loveHeart:
 			k.Next = plan.Title + "已完成，手环只能领取一次"
 		case krakenPlan:
@@ -585,7 +593,7 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 			switch name {
 			case heroWaterStonePlan:
 				k.Next = "请核对英雄岛前传、四圣石委托和当前所在位置，暂未找到涛之圣石的可行步骤"
-			case lovePower, loveHeart, kugaPlan, saltPlan:
+			case princessTraining, princessEscort, princessKidd, princessRing, lovePower, loveHeart, kugaPlan, saltPlan:
 				k.Next = w.playerAssistUnavailable(e, plan)
 			case "forestry-permit":
 				k.Next = "请核对采伐委托和所在位置，初次办证从乌鲁力村找樵夫巴尔开始"

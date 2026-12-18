@@ -89,6 +89,9 @@ func (w *World) katanOffer(e, n *entity) *katanDelivery {
 }
 
 func (w *World) allowResidentOffer(p, n *entity, o *exchangeOffer) bool {
+	if isResident(p) && p.residentNPC != nil && p.residentNPC.handIn != nil && p.residentNPC.handIn.TempNo == 946 {
+		return w.validPrincessOffer(p, n, o)
+	}
 	if isResident(p) && p.residentNPC != nil && p.residentNPC.kuga != nil {
 		return w.validKugaVisit(p, n, o, *p.residentNPC.kuga)
 	}

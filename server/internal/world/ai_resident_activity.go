@@ -174,9 +174,13 @@ var residentActivities = func() []activities.Plan {
 	if err != nil {
 		panic(err)
 	}
-	var fire, rescue, salt, kuga *activities.Plan
+	var fire, rescue, salt, kuga, wind, princess *activities.Plan
 	for i := range plans {
 		switch plans[i].ID {
+		case heroWindStonePlan:
+			wind = &plans[i]
+		case princessTraining:
+			princess = &plans[i]
 		case saltPlan:
 			salt = &plans[i]
 		case kugaPlan:
@@ -203,6 +207,14 @@ var residentActivities = func() []activities.Plan {
 	}
 	if fire != nil && rescue != nil {
 		fire.Travel = append(fire.Travel, rescue.Travel...)
+	}
+	// The same Abu and undersea entrances are used to train Kamei.
+	if wind != nil && princess != nil {
+		for _, r := range wind.Travel {
+			if r.Action == "walk" && (r.Floor == 100 && (r.To == 10001 || r.To == 31401) || r.Floor == 10001 && r.To == 100 || r.Floor == 31401 && r.To == 100) {
+				princess.Travel = append(princess.Travel, r)
+			}
+		}
 	}
 	return append(plans, kugaVisitPlan)
 }()
@@ -385,6 +397,11 @@ func (w *World) tryResidentActivityScript(e *entity, program *activities.Script,
 			}
 		}
 		w.startResidentScript(e, program)
+		// Keep the veteran selected between practice areas. Adaptive selection
+		// must not adopt the recruit as the new default mid-route.
+		if id == princessTraining {
+			r.script.battleChosen = true
+		}
 		if pair != nil {
 			r.script.bindCavePets(pair)
 		}
@@ -613,6 +630,11 @@ func (w *World) nativeActivityComplete(e *entity, plan activities.Plan) bool {
 		}
 		return false
 	}
+	if plan.ID == princessTraining {
+		_, pet := activityPracticePet(e, 1893)
+		return e.eventDone(116) || (e.eventDone(124) && e.eventNow(116) && pet != nil && pet.TempNo == 946 &&
+			pet.PrincessRecipient != 0 && pet.PrincessRecipient == e.char.ID && pet.Level >= 50)
+	}
 	if plan.ID == krakenPlan && e.eventNow(89) {
 		return true
 	}
@@ -748,7 +770,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	// Only the two reviewed walks. Do not start a separate journey to reach the mine.
-	if plan.ID == saltPlan || plan.ID == kugaPlan || lovePlan(plan.ID) {
+	if plan.ID == saltPlan || plan.ID == kugaPlan || lovePlan(plan.ID) || princessScript(plan.ID) != nil {
 		state.Approach = nil
 	}
 	if plan.ID == foobaPlan && !w.hasItem(e, 2447) && w.countItem(e, 2446) < 10 {
@@ -766,6 +788,9 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		state.Approach = nil
 	}
 	step, ok := plan.Next(state)
+	if ok && princessScript(plan.ID) != nil && step.Blocked == "" {
+		step.Blocked = w.princessGap(e, step)
+	}
 	if ok && lovePlan(plan.ID) && step.Blocked == "" {
 		step.Blocked = w.loveGap(e, plan)
 	}
@@ -1135,7 +1160,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	label := step.Plan + " · " + step.Task
 	e.aiActor.goal = label
 	if r.script != nil && route.PracticePet == 0 && r.script.practice.restore(w, e) {
-		r.script.battleChosen = false
+		r.script.battleChosen = plan.ID == princessTraining
 	}
 	if route.Action == "encounter" {
 		if !w.activityEncounterEnabled(e, route) {
@@ -1150,7 +1175,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 		}
 		if route.PracticePet > 0 && !w.atActivityPractice(e, route.Encounter) {
 			if practice != nil && practice.restore(w, e) {
-				r.script.battleChosen = false
+				r.script.battleChosen = plan.ID == princessTraining
 			}
 		} else if route.PracticePet > 0 {
 			if ready, reason := w.prepareActivityPracticePet(e, route.PracticePet, practice); !ready {
@@ -1258,7 +1283,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 			return false
 		}
 		goal := w.residentActivityWaypoint(e, step)
-		if goal.kuga || goal.love {
+		if goal.kuga || goal.love || goal.princess {
 			// Never teach a conditional portal as a reusable fixed shortcut.
 			w.walkAIResident(e, goal)
 		} else {
@@ -1480,6 +1505,9 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	r.nextPetQuest = w.now().Add(2 * time.Second)
 	result := e.captureResidentNPC()
 	result.handIn = residentActivityHandIn(e, plan, step)
+	if plan.ID == princessKidd {
+		result.handIn = princessCandidate(e)
+	}
 	if plan.ID == kugaVisitID {
 		visit, ok := w.kugaVisitAt(e)
 		if !ok || w.residentActivityNPC(visit.route()) != n {
