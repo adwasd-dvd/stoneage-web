@@ -130,6 +130,7 @@ type residentScriptRun struct {
 	experienceDraft *experienceScriptDraft
 	residentScriptFrame
 	entryID                    string
+	crossedHeldGate            bool // This run may return through the same gate and continue.
 	ledgerPlanNoted            bool
 	ledgerOutcomeNoted         bool
 	recruitment                *residentRecruitment

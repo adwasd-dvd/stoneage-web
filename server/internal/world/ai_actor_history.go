@@ -57,9 +57,40 @@ func appendAIMilestone(history []aiActorMilestone, event aiActorMilestone) []aiA
 	return append(history, event)
 }
 
+// A gate-loop line identical to one of the last few, within this window,
+// repeats a fact already on record and is not archived again (#647: a gate
+// loop wrote the same supply line about two million times a day). Only
+// callers that write a repeated state line use this; trades, settlements and
+// other events are always recorded, even when two read the same.
+const (
+	aiHistoryRepeatWindow = 10 * 60 // seconds
+	aiHistoryRepeatScan   = 8
+)
+
+func aiHistoryRepeats(history []aiActorMilestone, at int64, kind, text string) bool {
+	for i := len(history) - 1; i >= 0 && i >= len(history)-aiHistoryRepeatScan; i-- {
+		h := history[i]
+		if at-h.At > aiHistoryRepeatWindow {
+			return false
+		}
+		if h.Kind == kind && h.Text == text && h.Peer == "" && h.Points == 0 && h.Wait == nil && h.Decision == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *World) recordAIProfile(p *aiActorProfile, kind, text string) {
 	if p != nil && w.RecordAIHistory {
 		p.history = appendAIMilestone(p.history, aiActorMilestone{At: w.now().Unix(), Kind: kind, Text: text})
+	}
+}
+
+// recordAIProfileState records a repeated state line, such as the gate
+// layover's return to the village, once per aiHistoryRepeatWindow (#647).
+func (w *World) recordAIProfileState(p *aiActorProfile, kind, text string) {
+	if p != nil && w.RecordAIHistory && !aiHistoryRepeats(p.history, w.now().Unix(), kind, text) {
+		w.recordAIProfile(p, kind, text)
 	}
 }
 

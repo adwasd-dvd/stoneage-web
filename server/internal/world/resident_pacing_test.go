@@ -215,6 +215,12 @@ func TestResidentTrainingWaitReportsChecksAndDeadline(t *testing.T) {
 		len(wait.Checks) != 1 || wait.Checks[0] != resident.stall.attempts[0] {
 		t.Fatalf("unexpected training wait: %+v", wait)
 	}
+	resident.training.gateBounces = residentGateBounceMaxShift
+	resident.training.gateRecheck = now.Add(12 * time.Minute)
+	resident.training.gateProbe = now.Add(residentGateRecheck)
+	if next := trainingWaitStatus(actor, now); next == nil || next.RecheckAt != resident.training.gateProbe.Unix() {
+		t.Errorf("wanted next route check, not the end of the gate hold: %+v", next)
+	}
 	resident.training.gateLayover = false
 	actor.char.Exp++
 	if trainingWaitStatus(actor, now) != nil {

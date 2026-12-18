@@ -436,8 +436,8 @@ func trainingWaitStatus(e *entity, now time.Time) *residentTrainingWaitStatus {
 		if status.Reason == "" {
 			status.Reason = "回村后从实际出口复查练级路线"
 		}
-		if r.training.gateRecheck.After(now) {
-			status.RecheckAt = r.training.gateRecheck.Unix()
+		if check := r.training.nextGateCheck(); check.After(now) {
+			status.RecheckAt = check.Unix()
 		}
 	} else if r.training.nextAdvice.After(now) && r.stall.key.Kind == residentTrainingRouteStall {
 		status.RecheckAt = r.training.nextAdvice.Unix()
