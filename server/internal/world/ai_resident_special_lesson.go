@@ -144,7 +144,26 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 				longer = s
 			}
 		}
-		return longer
+		if longer != nil {
+			return longer
+		}
+	}
+	// Spend a turn transforming only when the extra hits can repay it.
+	// Estimate the full five follow-up actions against the same opponent.
+	if pet.WolfForm() || pet.HP*4 < pet.MaxHP*3 || foe.HP*2 <= foe.MaxHP {
+		return nil
+	}
+	for i, s := range pet.Skills {
+		if s == nil || s.ID != 600 || s.Field != 1 || s.Func != "PETSKILL_Vary" || pet.ForgottenSkillMask()&(1<<i) != 0 {
+			continue
+		}
+		wolf := pet.EstimateWolfForm(s)
+		normal := ft.b.EstimateNormalHit(pet, foe)
+		boosted := ft.b.EstimateNormalHit(&wolf, foe)
+		owner := ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)
+		if boosted*5 > normal*6 && foe.HP > (owner+normal)*5 && ft.b.EstimateNormalHit(foe, &wolf)*6 < pet.HP {
+			return s
+		}
 	}
 	return nil
 }
