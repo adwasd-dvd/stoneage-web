@@ -33,22 +33,9 @@ func walkPlayerToKatan(t *testing.T, w *World, e, n *entity, now *time.Time) {
 			continue
 		}
 		if task.state == "paused" && strings.Contains(task.detail, "愿藏") && guards == 0 {
-			g := w.blockingBridgeGuard(100, 472, 297)
-			if g == nil || chebyshev(e, g) > 1 {
-				t.Error("guard distance", e.x, e.y)
+			if !challengeKatanGuard(t, w, e) {
 				return
 			}
-			w.face(e, g)
-			w.talkNPC(e, g)
-			if e.window != nil && e.window.seq == seqNpcEnemyStart {
-				w.npcWindowReply(e.id, g.id, e.window.seq, BtnYes, "")
-			}
-			if e.fight == nil {
-				t.Error("guard")
-				return
-			}
-			doctorTransitBattle(t, w, e)
-			w.battleDone(e, e.battleScreenSeq)
 			guards++
 			w.resumePlayerAssistTask(e, task, "手动过桥")
 		}
@@ -88,27 +75,7 @@ func TestPlayerKatanRequestWalk(t *testing.T) {
 		e := w.players[id]
 		e.char.Level, e.char.Str, e.char.Dex, e.char.Vital, e.char.Tgh = 80, 350, 100, 200, 200
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		walkPlayerToKatan(t, w, e, n, &now)
-		if t.Failed() || e.eventNow(35) {
-			t.Error("unexpected request")
-			return
-		}
-		w.talkNPC(e, n)
-		step := activities.Step{DialogueType: "request", DialogueEvent: 35, Target: activities.Route{Action: "exchange"}}
-		for range 6 {
-			win := e.window
-			if win == nil {
-				break
-			}
-			btn := activityReply(step, 35, win)
-			if btn == 0 {
-				break
-			}
-			w.npcWindowReply(e.id, n.id, win.seq, btn, "")
-		}
-		if !e.eventNow(35) || w.katanVisitEntry(e).Reason == "" {
-			t.Error("missing fish")
-		}
+		requestKatan(t, w, e, n, &now)
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
@@ -146,5 +113,52 @@ func TestPlayerKatanReturnIdentity(t *testing.T) {
 	})
 	if w.Panics() != 0 {
 		t.Fatal("panic")
+	}
+}
+
+func challengeKatanGuard(t *testing.T, w *World, e *entity) bool {
+	g := w.blockingBridgeGuard(100, 472, 297)
+	if g == nil || chebyshev(e, g) > 1 {
+		t.Error("guard distance", e.x, e.y)
+		return false
+	}
+	w.face(e, g)
+	w.talkNPC(e, g)
+	if e.window != nil && e.window.seq == seqNpcEnemyStart {
+		w.npcWindowReply(e.id, g.id, e.window.seq, BtnYes, "")
+	}
+	if e.fight == nil {
+		t.Error("guard")
+		return false
+	}
+	doctorTransitBattle(t, w, e)
+	w.battleDone(e, e.battleScreenSeq)
+	return true
+}
+
+func requestKatan(t *testing.T, w *World, e, n *entity, now *time.Time) {
+	walkPlayerToKatan(t, w, e, n, now)
+	if t.Failed() || e.eventNow(35) {
+		t.Error("unexpected request")
+		return
+	}
+	w.talkNPC(e, n)
+	step := activities.Step{DialogueType: "request", DialogueEvent: 35, Target: activities.Route{Action: "exchange"}}
+	for range 6 {
+		win := e.window
+		if win == nil {
+			break
+		}
+		btn := activityReply(step, 35, win)
+		if e.eventNow(35) && win.seq == seqExStart && win.buttons == BtnOK {
+			btn = BtnOK
+		}
+		if btn == 0 {
+			break
+		}
+		w.npcWindowReply(e.id, n.id, win.seq, btn, "")
+	}
+	if e.window != nil || !e.eventNow(35) || w.katanVisitEntry(e).Reason == "" {
+		t.Error("missing fish")
 	}
 }

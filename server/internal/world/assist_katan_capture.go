@@ -38,6 +38,13 @@ func (w *World) appendKatanHunts(entries []proto.AssistScript, e *entity) []prot
 	if e.aiActor != nil || !e.eventNow(35) || e.eventDone(35) {
 		return entries
 	}
+	atSite := false
+	for _, candidate := range katanHunts {
+		if candidate.at(e) {
+			atSite = true
+			break
+		}
+	}
 	for _, k := range katanHunts {
 		if !w.currentFish(e, k) {
 			continue
@@ -49,6 +56,9 @@ func (w *World) appendKatanHunts(entries []proto.AssistScript, e *entity) []prot
 			}
 		}
 		if !k.at(e) {
+			if !atSite && w.fishCandidateBlock(e, k) == "" && (e.floor != 200 || k.floor == 200) {
+				entries = append(entries, w.fishSiteEntry(e, k))
+			}
 			continue
 		}
 		id := k.spot().assistID()
@@ -69,12 +79,9 @@ func (w *World) currentFish(e *entity, k katanCatch) bool {
 	return ok && wanted == k
 }
 
-func (w *World) fishHuntBlock(e *entity, k katanCatch) string {
+func (w *World) fishCandidateBlock(e *entity, k katanCatch) string {
 	if e.aiActor != nil || !e.eventNow(35) || e.eventDone(35) || !w.currentFish(e, k) {
 		return "请核对卡坦委托和背包捕获证明，刷新目录"
-	}
-	if !k.at(e) {
-		return fmt.Sprintf("请先到地图%d（%d,%d）", k.floor, k.x, k.y)
 	}
 	seen := false
 	for i, it := range e.inv {
@@ -97,6 +104,16 @@ func (w *World) fishHuntBlock(e *entity, k katanCatch) string {
 	}
 	if e.char.Level+5 < k.low && !w.pickAllPets(e) {
 		return "人物等级不足以捕捉" + k.pet
+	}
+	return ""
+}
+
+func (w *World) fishHuntBlock(e *entity, k katanCatch) string {
+	if why := w.fishCandidateBlock(e, k); why != "" {
+		return why
+	}
+	if !k.at(e) {
+		return fmt.Sprintf("请先到地图%d（%d,%d）", k.floor, k.x, k.y)
 	}
 	a := w.game.Battle.AreaAt(e.floor, e.x, e.y)
 	if w.Rules.EncounterRate <= 0 || w.encounterBlocked(e) || a == nil || a.Index != k.area || !w.residentAreaOffersLevel(e, *a, k.temp, false, k.low) {

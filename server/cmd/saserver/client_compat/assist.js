@@ -990,7 +990,7 @@ export function taskChoices(catalog, handoffs = []) {
   // Older catalogs have no personal fish hint. Preserve their combined entry.
   const splitFish = handoffs.some(h => h.group === "katan-fish");
   const groups = splitFish ? taskGroups.flatMap(group => group.handoff === "airline" ? [
-    { title: "卡坦捉鱼（旧稿金飞捉鱼）", handoff: "katan-fish", ordered: true, prep: [preparedFish], routes: [...airlineFish.keys()], finish: ["quest:katan-contact", "quest:katan-abu", "quest:katan-flight", "capture:223", "capture:224", "capture:222", "capture:221", ...[223, 224, 222, 221].map(n => "quest:katan-train-" + n)] },
+    { title: "卡坦捉鱼（旧稿金飞捉鱼）", handoff: "katan-fish", ordered: true, prep: [preparedFish], routes: [...airlineFish.keys()], finish: ["quest:katan-contact", ...[223, 224, 222, 221].map(n => "quest:katan-site-" + n), "capture:223", "capture:224", "capture:222", "capture:221", "quest:katan-abu", "quest:katan-flight", ...[223, 224, 222, 221].map(n => "quest:katan-train-" + n)] },
     { ...group, prep: [], routes: group.routes.filter(id => !airlineFish.has(id)) },
   ] : [group]) : taskGroups;
   const fixed = groups.flatMap(group => {
@@ -1032,7 +1032,7 @@ export function taskChoices(catalog, handoffs = []) {
         (choices.has(preparedFish) ? "奇喀喀备羽毛路线缺少时可花 2000 石币补一根，已有单人或集体羽毛就跳过。" : "") +
         (fishStarts.includes("奇喀喀") ? "奇喀喀外有 15–17 级克邦凯斯和邦恩吉。" : "") +
         (fishStarts.some(v => v !== "奇喀喀") ? "洞内有 18–22 级加克拉和加格。" : "") +
-        (group.handoff === "katan-fish" ? "到站后刷新目录核对随身宠物，选择对应抓宠单段，抓到一只即停。抓到后刷新选步行去阿布，奇喀喀外需通行证 2422，也可确认用一张渔村羽毛。到阿布一层（40,7）附近设为战宠，刷新后选练到 25 级，交宠前核对格位。"+(choices.has("quest:katan-contact") ? "在阿布一层或地图 100 选找卡坦，遇愿藏请手动挑战再继续，抵达后自行对话。" : "") : "卡坦只收恰好 25 级的鱼。") +
+        (group.handoff === "katan-fish" ? "接委托后可从卡坦或阿布一层步行去抓鱼，去奇喀喀外缺证请在柯奥（86,107）购买 2422。到站后刷新目录核对随身宠物，选择对应抓宠单段，抓到一只即停。抓到后刷新选步行去阿布，奇喀喀外需通行证 2422，也可确认用一张渔村羽毛。到阿布一层（40,7）附近设为战宠，刷新后选练到 25 级，交宠前核对格位。"+(choices.has("quest:katan-contact") ? "在阿布一层或地图 100 选找卡坦，遇愿藏请手动挑战再继续，抵达后自行对话。" : "") : "卡坦只收恰好 25 级的鱼。") +
         (group.handoff === "katan-fish" || fishStarts.length === choices.size ? "" : "航空委托：" + progress)
       : progress;
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");

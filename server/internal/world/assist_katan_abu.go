@@ -14,6 +14,7 @@ const (
 )
 
 type fishTrip struct {
+	site   *katanCatch
 	ticket *Item
 	floor  int
 	road   []aiWaypoint
@@ -50,14 +51,18 @@ func (w *World) fishAbuEntry(e *entity, flight bool) proto.AssistScript {
 	return a
 }
 
-func (w *World) fishGate(e *entity) *entity {
-	g := w.residentNamidaReturnGate(e)
+func (w *World) fishGate(e *entity, out bool) *entity {
+	y, destination := 32, "10202,21,27"
+	if out {
+		y, destination = 28, "10202,21,33"
+	}
+	g := w.residentActivityNPC(activities.Route{Floor: 10202, At: activities.Point{22, y}, To: 10202, Action: "gate"})
 	if g == nil || !assistGateWithoutCostsOrActions(g.npc.Arg) {
 		return nil
 	}
 	dest, _ := data.ArgField(g.npc.Arg, "WARP")
 	free, _ := data.ArgField(g.npc.Arg, "FREE")
-	if dest != "10202,21,27" || free != "ITEM=2422" {
+	if dest != destination || free != "ITEM=2422" || !w.passCheck(e, free) {
 		return nil
 	}
 	return g
@@ -89,7 +94,7 @@ func (w *World) fishTripBlock(e *entity, flight bool) string {
 	}
 	switch e.floor {
 	case 200, 10203:
-		if w.fishGate(e) == nil {
+		if w.fishGate(e, false) == nil {
 			return "请备好海底洞窟通行证 2422，或在奇喀喀外选择飞渔村"
 		}
 	case 10202, 10201, 1100, 2000, 100, 10001:
@@ -109,7 +114,13 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 		w.pausePlayerAssistTask(e, "请先结束交互")
 		return
 	}
-	if why := w.fishTripBlock(e, f.ticket != nil); why != "" {
+	var why string
+	if f.site != nil {
+		why = w.fishSiteBlock(e, *f.site)
+	} else {
+		why = w.fishTripBlock(e, f.ticket != nil)
+	}
+	if why != "" {
 		w.pausePlayerAssistTask(e, why)
 		return
 	}
@@ -133,17 +144,53 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 	walk := func(goal aiWaypoint) {
 		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, To: goal.exitFloor, Action: "walk"}, goal)
 	}
-	t.sendStatus(e, "running", "前往阿布一层练宠区", false)
 	var exit aiWaypoint
-	switch e.floor {
-	case 200:
-		exit = aiWaypoint{x: 174, y: 402, exitFloor: 10203}
-	case 10203:
-		exit = aiWaypoint{x: 8, y: 6, exitFloor: 10202}
-	case 10202:
-		exit = aiWaypoint{x: 9, y: 7, exitFloor: 10201}
-		if !exit.reached(e.x, e.y) && len(w.aiResidentPath(e, exit)) == 0 {
-			gate := w.fishGate(e)
+	if k := f.site; k != nil {
+		if k.at(e) {
+			w.finishPlayerAssistTask(e, "done", "已到"+k.pet+"捕获点，请刷新目录后选择抓宠")
+			return
+		}
+		t.sendStatus(e, "running", "步行前往"+k.pet+"捕获点", false)
+		if e.floor == k.floor {
+			exit = aiWaypoint{x: k.x, y: k.y}
+		} else {
+			exit = fishSiteExit(e.floor)
+		}
+	} else {
+		t.sendStatus(e, "running", "前往阿布一层练宠区", false)
+
+		switch e.floor {
+		case 200:
+			exit = aiWaypoint{x: 174, y: 402, exitFloor: 10203}
+		case 10203:
+			exit = aiWaypoint{x: 8, y: 6, exitFloor: 10202}
+		case 10202:
+			exit = aiWaypoint{x: 9, y: 7, exitFloor: 10201}
+		case 10201:
+			exit = aiWaypoint{x: 6, y: 4, exitFloor: 1100}
+		case 1100:
+			exit = aiWaypoint{x: 65, y: 34, exitFloor: 100}
+		case 2000:
+			exit = aiWaypoint{x: 74, y: 34, exitFloor: 100}
+		case 100:
+			exit = aiWaypoint{x: 191, y: 365, exitFloor: 10001}
+		case 10001:
+			if e.x == 40 && e.y == 7 {
+				w.finishPlayerAssistTask(e, "done", "已到阿布一层，请先回复，选待练鱼出战后刷新目录")
+				return
+			}
+			walk(aiWaypoint{x: 40, y: 7})
+			return
+		}
+	}
+	if e.floor == 10202 {
+		out := f.site != nil
+		y := 27
+		if out {
+			y = 33
+		}
+		if !exit.reached(e.x, e.y) && len(w.findAIResidentPath(e, e.x, e.y, exit, 0, false)) == 0 {
+			gate := w.fishGate(e, out)
 			if gate == nil {
 				w.pausePlayerAssistTask(e, "请核对海底洞窟通行证 2422 和关卡")
 				return
@@ -158,43 +205,42 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 			if win := e.window; win != nil && win.npc == gate.id && win.seq == seqWarpMan && win.cost == -1 && win.buttons&BtnYes != 0 {
 				w.npcWindowReply(e.id, gate.id, win.seq, BtnYes, "")
 			}
-			if e.floor != 10202 || e.x != 21 || e.y != 27 {
-				w.pausePlayerAssistTask(e, "请手动核对返程关卡")
+			if e.floor != 10202 || e.x != 21 || e.y != y {
+				w.pausePlayerAssistTask(e, "请手动核对海底关卡")
 			}
 			return
 		}
-	case 10201:
-		exit = aiWaypoint{x: 6, y: 4, exitFloor: 1100}
-	case 1100:
-		exit = aiWaypoint{x: 65, y: 34, exitFloor: 100}
-	case 2000:
-		exit = aiWaypoint{x: 74, y: 34, exitFloor: 100}
-	case 100:
-		exit = aiWaypoint{x: 191, y: 365, exitFloor: 10001}
-	case 10001:
-		if e.x == 40 && e.y == 7 {
-			w.finishPlayerAssistTask(e, "done", "已到阿布一层，请先回复，选待练鱼出战后刷新目录")
+	}
+	if exit.exitFloor != 0 {
+		warp, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
+		if !ok || warp.ToFloor != exit.exitFloor || warp.Free != "" {
+			w.pausePlayerAssistTask(e, "原生出口已变化，请核对路线")
 			return
 		}
-		walk(aiWaypoint{x: 40, y: 7})
-		return
-	}
-	warp, ok := w.game.WarpAt(e.floor, exit.x, exit.y)
-	if !ok || warp.ToFloor != exit.exitFloor || warp.Free != "" {
-		w.pausePlayerAssistTask(e, "原生出口已变化，请核对路线")
-		return
 	}
 	if e.floor == 200 || e.floor == 100 {
+		for len(f.road) > 0 && f.road[0].exitFloor == 0 && f.road[0].reached(e.x, e.y) {
+			f.road = f.road[1:]
+		}
 		if len(f.road) == 0 {
 			road, guard := w.residentFieldRouteTo(e.floor, e.x, e.y, []aiWaypoint{exit}, exit.exitFloor)
-			if len(road) == 0 || guard {
-				w.pausePlayerAssistTask(e, "请先回到通往阿布的道路或手动过桥")
+			if guard && e.floor == 100 && w.blockingBridgeGuard(100, 472, 297) != nil {
+				if f.site == nil {
+					w.pausePlayerAssistTask(e, "请先手动过桥")
+					return
+				}
+				if e.x == 472 && e.y == 296 {
+					w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+					return
+				}
+				road, _ = w.residentFieldRouteTo(100, e.x, e.y, []aiWaypoint{{x: 472, y: 296}}, 0)
+			}
+			if len(road) == 0 {
+				w.pausePlayerAssistTask(e, "请先回到任务沿线或手动过桥")
 				return
 			}
+			road[len(road)-1].radius = 0
 			f.road = road
-		}
-		for len(f.road) > 1 && f.road[0].reached(e.x, e.y) {
-			f.road = f.road[1:]
 		}
 		exit = f.road[0]
 	}

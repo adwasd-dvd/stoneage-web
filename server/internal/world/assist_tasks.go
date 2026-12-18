@@ -425,7 +425,8 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		care = careScriptKind(command.ID)
 		experience = w.experienceScriptByID(command.ID)
 	}
-	trip := planned == nil && (command.ID == fishAbuWalk || command.ID == fishAbuFlight)
+	site := fishSiteTarget(command.ID)
+	trip := planned == nil && (site != nil || command.ID == fishAbuWalk || command.ID == fishAbuFlight)
 	visit := planned == nil && command.ID == katanWalkID
 	fish := fishPracticeTarget(command.ID)
 	if planned != nil {
@@ -452,12 +453,17 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, trip || visit || fish != nil || quest || gems || dragonReturn || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
 	if trip {
 		flight := command.ID == fishAbuFlight
-		a := w.fishAbuEntry(e, flight)
+		var a proto.AssistScript
+		if site != nil {
+			a = w.fishSiteEntry(e, *site)
+		} else {
+			a = w.fishAbuEntry(e, flight)
+		}
 		task.plan = activities.Plan{ID: strings.TrimPrefix(a.ID, playerQuestPrefix), Title: a.Title, Solo: true, EscapeWild: true}
 		if a.Reason != "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
 		}
-		task.fishTrip = &fishTrip{until: w.now().Add(time.Hour)}
+		task.fishTrip = &fishTrip{site: site, until: w.now().Add(time.Hour)}
 		if flight {
 			if !command.ConfirmTicket {
 				return nil, task.rejectStart(e, assistReasonConfirmation, "请确认使用一张渔村单人羽毛")
