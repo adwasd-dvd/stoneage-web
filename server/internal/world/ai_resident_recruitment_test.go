@@ -295,7 +295,7 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 }
 
 func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
-	for _, mode := range []string{"cancel", "full before", "full after lock", "expired after lock"} {
+	for _, mode := range []string{"cancel", "full before", "full after lock", "expired after lock", "gap", "covered", "funds after lock"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, _ := setup(t)
 			verifyResidentRecruitmentAid(t, w, db, mode)
@@ -320,6 +320,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	client := &fakeClient{}
 	w.Enter(char, client)
 	var peerID int
+	initial := 0
 	var post *ResidentBBSPost
 	checkReceipts := func(peer *entity, n int) {
 		t.Helper()
@@ -366,6 +367,22 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 			t.Error(reason)
 			return
 		}
+		if mode == "gap" || mode == "covered" || mode == "funds after lock" {
+			cost := w.recruitmentMedicinePrice(peer)
+			if cost < 2 {
+				t.Fatal("need a priced medicine")
+			}
+			initial = w.residentProtectedGold(peer) + cost - 1
+			peer.char.Gold = initial
+			if mode == "covered" {
+				peer.char.Gold++
+				w.stepResidentRecruitment(peer)
+				if !peer.aiActor.resident.recruitmentFundsUntil.IsZero() || len(w.aiActors.bbs.posts) != 0 {
+					t.Error("solvent resident asked for funds")
+				}
+				return
+			}
+		}
 		if mode == "full before" {
 			fillAidBag(w, peer)
 			w.stepResidentRecruitment(peer)
@@ -402,7 +419,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	if peerID == 0 {
 		t.Fatal("recruitment aid fixture did not start")
 	}
-	if mode == "full before" {
+	if mode == "full before" || mode == "covered" {
 		return
 	}
 	hasAidStatus := false
@@ -439,7 +456,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	w.Do(func() {
 		peer := w.players[peerID]
 		price = w.recruitmentMedicinePrice(peer)
-		if price <= 0 || price > residentRecruitmentAidMax || peer.char.Gold != 0 || w.recoveryItemSlot(peer) >= 0 {
+		if price <= 0 || price > residentRecruitmentAidMax || peer.char.Gold != initial || w.recoveryItemSlot(peer) >= 0 {
 			t.Fatal("missing or mutating medicine quote")
 		}
 		village, clinic := w.floors[fishingVillage], w.floors[fishingClinic]
@@ -454,6 +471,9 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	for _, m := range client.take() {
 		if chat, ok := m.(*proto.ChatMsg); ok && strings.Contains(chat.Text, fmt.Sprintf("最低 %d 石币", price)) {
 			quoted = true
+			if initial > 0 && !strings.Contains(chat.Text, "还差 1 石币") {
+				t.Error("missing gap hint")
+			}
 			if strings.Contains(chat.Text, "论坛") {
 				t.Error("pending post treated as success")
 			}
@@ -465,12 +485,15 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	w.Trade(id, "gold", 0, residentRecruitmentAidMax+1)
 	w.Do(func() {
 		leader, peer := w.players[id], w.players[peerID]
-		if leader.trade != nil || peer.char.Gold != 0 || leader.char.Gold != 1000 {
+		if leader.trade != nil || peer.char.Gold != initial || leader.char.Gold != 1000 {
 			t.Error("oversized aid should be rejected without changing either balance")
 		}
 	})
 	w.AssistPartyRecruit(id, open)
-	const gift = 50
+	gift := 50
+	if initial > 0 {
+		gift = 1
+	}
 	w.Trade(id, "gold", 0, gift)
 	w.Trade(id, "ok", 0, 0)
 	w.Trade(id, "lock", 0, 0)
@@ -480,14 +503,17 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 			t.Error("lock alone marked funded")
 		}
 		checkReceipts(peer, 1)
-		if leader.trade == nil || peer.char.Gold != 0 || leader.char.Gold != 1000 {
+		if leader.trade == nil || peer.char.Gold != initial || leader.char.Gold != 1000 {
 			t.Error("locking the correct aid should not deduct any funds")
 		}
 	})
-	if mode == "full after lock" || mode == "expired after lock" {
+	if mode == "full after lock" || mode == "expired after lock" || mode == "funds after lock" {
 		w.Do(func() {
 			leader, peer := w.players[id], w.players[peerID]
-			if mode == "full after lock" {
+			if mode == "funds after lock" {
+				initial++
+				peer.char.Gold++
+			} else if mode == "full after lock" {
 				fillAidBag(w, peer)
 			} else {
 				w.residentRecruitments[leader].coming[peer] = w.now()
@@ -496,7 +522,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 		w.Trade(id, "ok", 0, 0)
 		w.Do(func() {
 			leader, peer := w.players[id], w.players[peerID]
-			if leader.trade != nil || peer.char.Gold != 0 || leader.char.Gold != 1000 || post.Event.Aid != "" {
+			if leader.trade != nil || peer.char.Gold != initial || leader.char.Gold != 1000 || post.Event.Aid != "" {
 				t.Error("invalidated aid settled or left trade open")
 			}
 			checkReceipts(peer, 1)
@@ -510,7 +536,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 		if post.Event.Aid != aidFunded || post.Event.AidClosed {
 			t.Error("settlement must record funding only")
 		}
-		if leader.trade != nil || leader.char.Gold != 1000-gift || peer.char.Gold != gift ||
+		if leader.trade != nil || leader.char.Gold != 1000-gift || peer.char.Gold != initial+gift ||
 			peer.aiActor.resident.recruitmentAidBudget != gift {
 			t.Errorf("expected one completed gift, player=%d resident=%d", leader.char.Gold, peer.char.Gold)
 		}
@@ -525,8 +551,8 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 	w.Do(func() {
 		leader, peer := w.players[id], w.players[peerID]
 		_, offer := w.aiMedicineOffer(peer, []*entity{shop})
-		if offer.price <= 0 || offer.price > gift || w.residentDiscretionaryGold(peer) != 0 {
-			t.Error("expected an original pharmacy offer affordable with only the donated funds")
+		if offer.price <= 0 || offer.price > max(gift, w.residentDiscretionaryGold(peer)) || initial == 0 && w.residentDiscretionaryGold(peer) != 0 {
+			t.Error("expected a pharmacy offer within the available budget")
 			return
 		}
 		clock := w.now
@@ -588,9 +614,12 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 		if !stocked || post.Event.Aid != aidJoined || !post.Event.AidClosed || post.Scored || len(w.aiActors.bbs.posts) != 1 {
 			t.Errorf("missing forum receipts stocked=%t event=%+v", stocked, post.Event)
 		}
+		if initial > 0 && peer.char.Gold != w.residentProtectedGold(peer) {
+			t.Error("spent reserve")
+		}
 		if !visitedClinic || peer.floor != fishingVillage || peer.party == nil || peer.party != leader.party ||
-			peer.char.Gold != gift-offer.price || w.recoveryItemSlot(peer) < 0 ||
-			peer.aiActor.resident.recruitmentAidBudget != gift-offer.price {
+			peer.char.Gold != initial+gift-offer.price || w.recoveryItemSlot(peer) < 0 ||
+			peer.aiActor.resident.recruitmentAidBudget != max(0, gift-offer.price) {
 			t.Errorf("expected native clinic purchase then village join: clinic=%v floor=%d gold=%d medicine=%t joined=%t",
 				visitedClinic, peer.floor, peer.char.Gold, w.recoveryItemSlot(peer) >= 0, peer.party != nil)
 		}

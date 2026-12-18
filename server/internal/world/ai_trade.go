@@ -99,6 +99,9 @@ func (w *World) startAITrade(t *trade, player, actor *entity) {
 		hint := "暂未查到可用药价。"
 		if price := w.recruitmentMedicinePrice(actor); price > 0 {
 			hint = fmt.Sprintf("当前可到达的商店里，一份回复药最低 %d 石币。", price)
+			if own := w.recruitmentMedicineFunds(actor); own > 0 && own < price {
+				hint += fmt.Sprintf("还差 %d 石币。", price-own)
+			}
 			if w.recentRecruitmentAid(actor) {
 				hint += "近6小时论坛有同村同级居民受助购药后入队的记录。"
 			}

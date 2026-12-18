@@ -318,7 +318,9 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 		return false
 	}
 	if r := e.aiActor.resident; r != nil && r.recruitmentLeader != nil {
-		if best.price > 0 && r.recruitmentAidBudget >= best.price {
+		// After payment, a balance below the gift means the dose
+		// could not have been paid from the resident's free cash alone.
+		if best.price > 0 && (r.recruitmentAidBudget >= best.price || r.recruitmentAidBudget > 0 && w.recruitmentMedicineFunds(e) < r.recruitmentAidBudget) {
 			w.noteRecruitmentAid(r.recruitmentLeader, e, aidStocked)
 		}
 		r.recruitmentAidBudget = max(0, r.recruitmentAidBudget-best.price)
