@@ -59,6 +59,9 @@ func TestDoctorTrail(t *testing.T) {
 					e.inv[slot] = nil
 				}
 				entry := w.doctorHuntEntry(e)
+				if key, hint := w.doctorJourney(e); key != entry.ID {
+					t.Error("first hunt", key, hint)
+				}
 				if entry.Reason != "" || entry.ID != "capture:74" {
 					t.Error("entry", entry.Reason)
 					return
@@ -250,6 +253,11 @@ func TestDoctorTrail(t *testing.T) {
 				t.Fatal("missing return ticket")
 			}
 			w.ItemUse(id, back, 0)
+			exChar(w, id, func(e *entity) {
+				if key, hint := w.doctorJourney(e); key != doctorReturn || !strings.Contains(hint, "第") {
+					t.Error("first return", key, hint)
+				}
+			})
 			w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: doctorReturn})
 			w.Do(func() {
 				e := w.players[id]
