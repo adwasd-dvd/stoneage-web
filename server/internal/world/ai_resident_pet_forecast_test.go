@@ -1,6 +1,9 @@
 package world
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestResidentPetForecastUsesSameTargetAndNativeLevelCap(t *testing.T) {
 	w, _, game := setup(t)
@@ -89,7 +92,7 @@ func TestResidentPlansPetPracticeWithGrowthWithoutSwitchingBattlePet(t *testing.
 func TestResidentLongTermPetPractice(t *testing.T) {
 	w, _, g := setup(t)
 	w.Do(func() {
-		e, _, _ := waitCapResident(t, w, false)
+		e, now, _ := waitCapResident(t, w, false)
 		e.char.Charm = 100
 		w.Rules.ShareExp = true
 		r := e.aiActor.resident
@@ -126,6 +129,57 @@ func TestResidentLongTermPetPractice(t *testing.T) {
 		p.Level = 25
 		if w.residentBabyForPractice(e) == slot {
 			t.Error("unbounded practice")
+		}
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		r.practicePet, r.previousBattlePet, e.pets.Battle = nil, nil, old
+		e.pets.LearnRide = 0
+		if target := w.residentPetPracticeTarget(e, p); target != 29 || !w.residentMountAbuReady(e, slot) || w.residentPetPracticeOffer(e) != slot {
+			t.Fatalf("battle prospect target=%d compatible=%d abu=%t offer=%d", target, w.mountSprite(e, w.petSprite(p)), w.residentMountAbuReady(e, slot), w.residentPetPracticeOffer(e))
+		}
+		r.intent = residentIntent{Goal: "pet", Until: w.now().Add(time.Minute)}
+		if !w.stepResidentPetPracticeFor(e, nil) || r.previousBattlePet != v || e.pets.Battle != slot || w.residentAbuPetPractice(e).target != 29 {
+			t.Fatal("no supervised Abu handoff")
+		}
+		if r.abuPracticePet != p || r.abuPracticeTarget != 29 {
+			t.Fatal("ordinary departure lost practice plan")
+		}
+		r.resupplied = true
+		for i := 0; i < 300 && e.floor == fishingVillage; i++ {
+			*now = now.Add(200 * time.Millisecond)
+			e.stepTokens, e.noenemy = 2, 1
+			w.improveResidentBattlePet(e)
+			if !w.stepResidentCommittedAbuPractice(e) {
+				break
+			}
+		}
+		if e.floor != fishingOutskirts || e.pets.Battle != slot {
+			t.Fatalf("departure at %d %d %d pet %d target %d cash %d goal %s", e.floor, e.x, e.y, e.pets.Battle, r.abuPracticeTarget, w.residentCashShortfall(e), e.aiActor.goal)
+		}
+		if w.residentSubstituteLimit(e, p) != 29 {
+			t.Fatal("lost the committed trainee on departure")
+		}
+		for _, pair := range [][2]int{{26, 29}, {29, 33}, {45, 48}, {48, 48}} {
+			level, want := pair[0], pair[1]
+			p.Level = level
+			if got := w.residentPetPracticeTarget(e, p); got != want {
+				t.Fatalf("at %d target %d", level, got)
+			}
+		}
+		p.Level = 29
+		born := p.Born
+		p.Born = &[4]int{3999, 3999, 3999, 3999}
+		if w.residentPetPracticeTarget(e, p) > p.Level {
+			t.Fatal("ignored poor measured growth")
+		}
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != old || r.practicePet != nil {
+			t.Fatal("veteran not restored")
+		}
+		p.Born = born
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		p.CommissionID = 1
+		if w.residentPetPracticeTarget(e, p) > p.Level {
+			t.Fatal("training commissioned pet")
 		}
 		p.Level = 16
 		p.CommissionID = 1
