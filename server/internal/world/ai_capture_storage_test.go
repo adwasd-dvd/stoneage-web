@@ -720,6 +720,16 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 					if !w.stepResidentSelectedSkill(e) || e.pets.Battle != 4 || r.previousBattlePet != veteran || w.residentAbuPetPractice(e).target != 29 {
 						t.Fatal("did not hand off to Abu")
 					}
+					sprite := veteran.Sprite
+					veteran.Sprite = pet.Sprite
+					if w.rideInfo(e, veteran) != "ok" || w.residentMountValue(e, veteran) <= w.residentMountValue(e, nil) {
+						t.Fatal("fixture needs a tempting veteran mount")
+					}
+					w.maintainAIActorMount(e)
+					if e.pets.Ride >= 0 {
+						t.Fatal("mounted the reserved veteran")
+					}
+					veteran.Sprite = sprite
 					w.improveResidentBattlePet(e)
 					if e.pets.Battle != 4 || !w.stepResidentSelectedSkill(e) || r.destination != r.circuit.leaveVillage[r.doorOffset] {
 						t.Fatalf("not heading to Abu: %s, destination %+v", e.aiActor.goal, r.destination)
