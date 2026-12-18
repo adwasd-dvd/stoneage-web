@@ -238,10 +238,11 @@ func (w *World) exAcceptPets(p, n *entity, st exState, b, group string) bool {
 	}
 	if reward != nil {
 		// NPC_EventAddPet records the recipient. Limit this to the verified
-		// fish reward: other exchanges still use Owner == 0 as provenance.
+		// fish reward and the three verified hero recruitments.
 		if reward.EnemyID == 93 && reward.TempNo == 171 && n != nil && n == w.katanCollector() {
 			reward.Owner = p.char.ID
 		}
+		bindHeroRecruit(p, n, reward, b)
 		w.exReceivePet(p, reward, false)
 	}
 	if reward != nil || len(slots) > 0 {

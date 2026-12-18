@@ -136,7 +136,7 @@ func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 }
 
 // Compare the real DelPet selection with the task's intended recruit.
-// NPC rewards have Owner 0. Do not sacrifice another pet or its equipment.
+// Do not sacrifice another pet or its equipment.
 func (o exchangeOffer) safeResidentHandIn(p *entity) bool {
 	if !isResident(p) || o.preview == "" {
 		return true
