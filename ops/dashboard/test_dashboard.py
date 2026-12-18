@@ -516,7 +516,7 @@ console.log(JSON.stringify([
         self.assertEqual(mixed["triggers"], dict(lines=2, calls=2, changed=1, completed=1,
                                                  blocked=2, life=1, reviews=1, budget=9))
         for bad in (dict(budget=-1), dict(life=True), dict(blocked=3), dict(reviews=None),
-                    dict(completed=3), dict(changed=3), dict(dispatched=3)):
+                    dict(completed=3), dict(changed=3), dict(dispatched=3), dict(calls=7)):
             self.assertIsNone(aggregate(dict(row, **bad))["triggers"], bad)
 
     def test_planner_stale_reasons(self):
@@ -677,9 +677,12 @@ const stale_reasons = {lines: 2, before: 3, after: 7, wish: 1, action: 2, supply
 const triggers = {lines: 2, calls: 2, life: 1, changed: 1, completed: 1, blocked: 2, reviews: 1, budget: 9};
 const rows = [{}, {triggers: {lines: 1, calls: 0, budget: 4}, stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0}, training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
               {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons, triggers}];
-console.log(JSON.stringify(cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}))));
+const result = cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}));
+result.push(plannerCards({lines: 1, triggers: {lines: 1, calls: 0, budget: 0}}));
+console.log(JSON.stringify(result));
 """
         cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("未发生预算拦截", next(c for c in cards.pop() if "台账模型" in c))
         missing, empty, mixed = (next(c for c in group if "补票" in c) for group in cards)
         absent, idle, active = (next(c for c in group if "台账模型" in c) for group in cards)
         self.assertIn("缺少完整触发统计", absent)

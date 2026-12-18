@@ -1379,7 +1379,8 @@ def planner_totals(reported, line_count):
     events = ("life", "changed", "completed", "blocked", "reviews")
     fields = events + ("calls", "budget")
     triggers = [m for m in models if valid(m, fields)
-                and all(m[k] <= m["calls"] for k in events + ("dispatched",))]
+                and all(m[k] <= m["calls"] for k in events + ("dispatched",))
+                and sum(m[k] for k in events) >= m["calls"]]
     total["triggers"] = dict(lines=len(triggers), **{
         k: sum(m[k] for m in triggers) for k in fields
     }) if triggers else None
