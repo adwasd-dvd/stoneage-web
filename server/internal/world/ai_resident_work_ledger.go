@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 // The resident work ledger (台账, #615) is each resident's to-do book: two or
@@ -160,6 +161,8 @@ type residentWorkResume struct {
 	peerFare                   bool
 	marketFare                 *residentEarnGoal // Native market handoff only, never model credit.
 	ticketPaid, ticketWakeUsed bool              // admission hint only, never saved or used to authorize a purchase
+	paidFeatherID              int               // local purchase evidence, never a spending permission
+	ticketReturn               bool
 	freightReported            bool
 	freightFunded              bool
 	freightPaid                bool // first confirmed supply payment on this in-process resume
@@ -1168,8 +1171,21 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			l.Resume = nil
 		}
 	}
-	if r.returning && !l.wasReturning {
-		w.pushResidentWork(e, l, now)
+	if res := l.Resume; res != nil && res.ticketReturn {
+		// The original attempt is still ticking. Do not revive it after a
+		// lost ticket, defeat, new intent or a longer trip than authorized.
+		if !w.canHoldPaidReturn(e, l, res) {
+			w.recordResumeInterrupted(e, res, "返村条件变化")
+			l.Resume = nil
+		} else if !r.returning {
+			res.ticketReturn = false
+		}
+	} else if r.returning && !l.wasReturning {
+		if res := l.Resume; res != nil && w.canHoldPaidReturn(e, l, res) {
+			res.ticketReturn = true
+		} else {
+			w.pushResidentWork(e, l, now)
+		}
 	}
 	if work.Key != "" && !r.returning {
 		x := l.find(residentTierShort, work.Key)
@@ -1240,6 +1256,25 @@ func (w *World) recordStaleResume(e *entity, res *residentWorkResume, now time.T
 	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("%s · %s（已派发 %d 次）", why, res.Title, res.Tries))
 }
 
+// Keep a paid pre-start attempt in place only while the same dispatch
+// and its ticket are live. No new frame, retries or deadline are granted.
+func (w *World) canHoldPaidReturn(e *entity, l *residentWorkLedger, res *residentWorkResume) bool {
+	r := e.aiActor.resident
+	if res.paidFeatherID <= 0 || !res.fundedActivity() || len(l.Stack) != 0 || l.current.Key != "" ||
+		r.defeats > 0 || e.char.HP == 0 || e.inv == nil || r.script != nil || r.sharedAssist != nil || e.assistTask != nil ||
+		residentSelectedBid(r.intent).fundedDispatch != res || !w.validSupplyResume(e, res) {
+		return false
+	}
+	return slices.ContainsFunc(e.inv[data.EquipSlots:], func(it *Item) bool { return it != nil && it.ID == res.paidFeatherID })
+}
+
+func (w *World) recordResumeInterrupted(e *entity, res *residentWorkResume, kind string) {
+	stats := &w.aiActors.workLedgerStats
+	stats.ResumeMisses.Interrupted++
+	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("再次打断 · %s（%s，已派发 %d 次）", res.Title, kind, res.Tries))
+	stats.ResumeFailed++
+}
+
 // pushResidentWork books the work a detour interrupted.
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
@@ -1259,9 +1294,7 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		// resume failed. If still eligible and idle, it goes back on the
 		// stack and is queued again when this detour ends, so the counters
 		// reconcile even if the earlier attempt was inherited.
-		stats.ResumeMisses.Interrupted++
-		w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("再次打断 · %s（%s，已派发 %d 次）", l.Resume.Title, kind, l.Resume.Tries))
-		stats.ResumeFailed++
+		w.recordResumeInterrupted(e, l.Resume, kind)
 		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
 		}
