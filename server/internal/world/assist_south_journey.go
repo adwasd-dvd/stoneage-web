@@ -110,7 +110,10 @@ func (w *World) southNext(e *entity, g string) (advice southAdvice) {
 	if has(2505) != (now(17) && !done(17)) || done(8) && (has(2424) || has(2425) || has(2426)) || done(1) && has(2401) || done(21) && has(2488) {
 		return southStop("随身交付物与委托记录不符，先核对背包和寄放店。")
 	}
-	if g == southEight && done(17) && e.floor == 20807 && !has(dragonJajaFeather) {
+	if done(17) && e.floor == 20807 {
+		if has(dragonJajaFeather) {
+			return southNext(dragonReturnID, "已领龙洞奖励，可另用一张加加单人羽毛返村。")
+		}
 		if stored[dragonJajaFeather] > 0 {
 			return southStop("加加羽毛在寄放店。确认记录点后手动返回，去寄放柜取 13063，再飞加加。")
 		}
@@ -185,9 +188,6 @@ func (w *World) southNext(e *entity, g string) (advice southAdvice) {
 			continue
 		case dragon:
 			if done(17) {
-				if e.floor == 20807 {
-					return offer(southNext(dragonReturnID, "已领龙洞奖励，可另用一张加加单人羽毛返村。"))
-				}
 				continue
 			}
 			return offer(southOptions("自选龙洞奖励，三玉和笛子会一并交出。先核对乌鲁力羽毛和空位。", dragonRewards[0].id, dragonRewards[1].id, dragonRewards[2].id))
