@@ -11,7 +11,7 @@ import (
 
 func TestResidentStockReturn(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for seed := range 12 {
+	for seed := range 13 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -105,9 +105,10 @@ func TestResidentStockReturn(t *testing.T) {
 				}
 				lastSale := seed == 8
 				mixed := seed == 11
-				batch := seed == 9 || mixed
+				villageSale := seed == 12
+				batch := seed == 9 || mixed || villageSale
 				var saleValue int
-				model := seed >= 5 && !lastSale
+				model := seed >= 5 && !lastSale && !villageSale
 				battleGold := seed == 6
 				if battleGold {
 					w.Rules.BattleGold = 10
@@ -141,6 +142,35 @@ func TestResidentStockReturn(t *testing.T) {
 					e.stepTokens = StepBurst
 					if !w.stepResidentGateLayover(e) || r.gateFare == nil {
 						t.Fatal("one sale should unlock the original trip")
+					}
+				} else if villageSale {
+					// Same two meat stacks as the model case, but no forage dispatch.
+					for i := data.EquipSlots + 5; i < data.ItemSlots-1; i++ {
+						e.inv[i] = nil
+					}
+					e.inv[data.EquipSlots+5] = w.newItem(game.Items[1612])
+					e.inv[data.EquipSlots+6] = w.newItem(game.Items[1612])
+					e.inv[data.ItemSlots-1] = w.newItem(game.Items[11899])
+					e.inv[data.ItemSlots-1].QuestReward = true
+					offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
+					saleValue = 2 * offer.total
+					if saleValue <= 0 {
+						t.Fatal("no saleable surplus")
+					}
+					e.char.Gold = target - saleValue - 1
+					if _, ok := w.gateForageMarket(e); ok {
+						t.Fatal("offered incomplete sale")
+					}
+					e.char.Gold++
+					full := pet.HP
+					pet.HP = 0
+					if _, ok := w.gateForageMarket(e); ok {
+						t.Fatal("offered sale without escort")
+					}
+					pet.HP = full
+					e.stepTokens = 1
+					if !w.stepResidentGateLayover(e) || r.gateFare == nil {
+						t.Fatal("did not take fully funded market route")
 					}
 				} else if model {
 					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
@@ -329,7 +359,7 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Error("incorrect attribution")
 				}
 				// Only the stock route incurs the 100-coin deposit fee.
-				if !model && !lastSale && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
+				if !model && !lastSale && !villageSale && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
 					t.Error("missing storage or deposit cost recovery")
 				}
 				if lastSale && (minSpace != 1 || sales != saleValue || len(parsePool(e.char.Pool)) != 0) {
@@ -338,7 +368,7 @@ func TestResidentStockReturn(t *testing.T) {
 				if batch && (!earlySale || sales != saleValue || w.battleSeq != 0 || w.countItem(e, 1612) != 4 || w.countItem(e, 11899) != 1) {
 					t.Errorf("unexpected batch sales=%d want=%d battles=%d meat=%d reward=%d", sales, saleValue, w.battleSeq, w.countItem(e, 1612), w.countItem(e, 11899))
 				}
-				if seed == 7 && !earlySale || battleGold && !waited {
+				if seed == 7 && !earlySale || (battleGold || villageSale) && !waited {
 					t.Error("missing early sale or cooldown wait")
 				}
 				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || !lastSale && !batch && w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
