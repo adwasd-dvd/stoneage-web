@@ -258,3 +258,93 @@ func TestKatanFishReturn(t *testing.T) {
 		})
 	}
 }
+
+func katanSecondPair(t *testing.T, w *World, floor, x, y int, levels [2]int) (*entity, *Item) {
+	t.Helper()
+	e := contractTestResident(t, w, floor, x, y)
+	prepareSharedAssistResident(w, e)
+	w.aiActors.adaptiveTraining = true
+	w.Rules.ShareExp = true
+	w.Rules.EncounterRate = 1
+	e.char.Level, e.char.Gold, e.char.Charm = 80, 100000, 90
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	e.setEventNow(35)
+	e.pets = parsePets("")
+	ticket := w.newItem(w.game.Items[2607])
+	ticket.QuestReward = true
+	w.addItem(e.inv, ticket)
+	for i, temp := range []int{221, 222} {
+		p := w.petFromEnemy(enemyOfTemp(t, w.game, temp))
+		p.KatanCatch, p.Level, p.GetLevel, p.Owner = true, levels[i], min(levels[i], 19), e.char.ID
+		p.HP = w.petMaxHP(p)
+		p.addVariableAI((100 - w.petLoyalty(e, p)) * 100)
+		e.pets.Pets[i] = p
+	}
+	return e, ticket
+}
+
+// The clinic can leave an unrelated veteran active. Start with one
+// second-batch catch at the exact minimum and the other ready to hand in.
+func TestKatanClinicReserve(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, ticket := katanSecondPair(t, w, fishingVillage, 56, 48, [2]int{15, 25})
+		veteran := w.petFromEnemy(w.game.Battle.Enemies[93])
+		veteran.Owner, veteran.Level = e.char.ID, 36
+		veteran.HP = w.petMaxHP(veteran)
+		e.pets.Pets[2] = veteran
+		e.pets.Battle = 2
+		fish := e.pets.Pets[0]
+		reject := func(why string) {
+			if w.stepKatanAfterClinic(e) || e.pets.Battle != 2 {
+				t.Errorf("unexpected departure: %s", why)
+			}
+		}
+		ticket.QuestReward = false
+		reject("unverified receipt")
+		ticket.QuestReward = true
+		fish.KatanCatch = false
+		reject("personal pet")
+		fish.KatanCatch = true
+		fish.HP = 1
+		reject("injury")
+		fish.HP = w.petMaxHP(fish)
+		if !w.stepKatanAfterClinic(e) || e.pets.Battle != 0 || e.aiActor.resident.katanClinicTrainee != fish || w.residentAbuPetPractice(e).target != 0 {
+			t.Fatalf("village handoff failed: slot=%d goal=%s", e.pets.Battle, e.aiActor.goal)
+		}
+		if !w.keepKatanTrainee(e) {
+			t.Error("lost village trainee")
+		}
+		e.aiActor.resident.katanClinicUntil = w.now()
+		if w.keepKatanTrainee(e) {
+			t.Error("kept expired village trainee")
+		}
+	})
+}
+
+func TestKatanAbuEntrance(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _ := katanSecondPair(t, w, 10001, 40, 3, [2]int{16, 20})
+		e.pets.Battle = 1
+		e.aiActor.goal = "explore"
+		r := e.aiActor.resident
+		if !w.keepKatanTrainee(e) {
+			t.Error("lost trainee on arrival")
+		}
+		r.petChoiceRoom = &battleRoom{pvp: true}
+		if w.keepKatanTrainee(e) {
+			t.Error("pinned in duel")
+		}
+		r.petChoiceRoom = nil
+		e.pets.Pets[0].FreeName = "留用"
+		if w.keepKatanTrainee(e) {
+			t.Error("accepted renamed partner")
+		}
+		e.pets.Pets[0].FreeName = ""
+		e.pets.Pets[1].HP = 1
+		if w.keepKatanTrainee(e) {
+			t.Error("blocked urgent recovery")
+		}
+	})
+}
