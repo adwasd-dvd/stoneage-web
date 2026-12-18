@@ -951,8 +951,35 @@ func checkFreshResidentWalk(t *testing.T, w *World, e *entity, task *playerAssis
 	program := task.training.destination.program
 	r := e.aiActor.resident
 	delete(w.floors[blocker.floor], blocker.id)
-	*now = now.Add(residentSharedAssistCooldown)
-	if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: program.ID}) ||
+	bid := residentBid{Goal: "script", Script: program.ID}
+	landing := assistRoutePoint{e.floor, e.x, e.y}
+	until := now.Add(residentSharedAssistCooldown)
+	if !r.sharedAssistHandback.at.Equal(*now) || r.lastScript != program.ID || !r.lastScriptUntil.Equal(until) {
+		t.Error("expected the same script's cooldown to start at handback")
+		return
+	}
+	// The path is already clear. Even after the shorter trial delay expires,
+	// this script must wait for its own cooldown.
+	for _, at := range []time.Time{*now, until.Add(-time.Nanosecond)} {
+		*now = at
+		w.tickPlayerAssistTasks()
+		if w.stepResidentSharedAssist(e) || w.runResidentScoredAction(e, bid) || e.assistTask != nil || r.sharedAssist != nil ||
+			(assistRoutePoint{e.floor, e.x, e.y}) != landing || e.char.Gold != gold || residentHistoryCount(e.aiActor, program.Title) != 1 ||
+			task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step || task.help.progress != nil || w.aiActors.scriptHelp != want {
+			t.Errorf("walk restarted or changed state with %v of cooldown left: %+v", until.Sub(at), w.aiActors.scriptHelp)
+			return
+		}
+	}
+	*now = until
+	// Expiry permits a fresh eligibility check, not an unconditional restart.
+	program.Unavailable = "temporarily unavailable"
+	started := w.runResidentScoredAction(e, bid)
+	program.Unavailable = ""
+	if started || e.assistTask != nil || r.sharedAssist != nil || w.aiActors.scriptHelp != want {
+		t.Error("unavailable walk restarted at cooldown expiry")
+		return
+	}
+	if !w.runResidentScoredAction(e, bid) ||
 		e.assistTask == nil || e.assistTask == task || r.sharedAssist == nil || r.sharedAssist.task != e.assistTask {
 		t.Error("expected a new walk after handback and cooldown")
 		return
