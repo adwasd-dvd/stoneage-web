@@ -128,5 +128,8 @@ func (w *World) residentSceneryReady(e *entity, program *activities.Script, leve
 		}
 	}
 	pet, _ := w.residentSceneryPet(e, level, d.floor)
+	if pet != nil && program.ID == mmQuarryFull && e.floor == 5000 && w.quarryRisk(e) != 0 {
+		return false
+	}
 	return pet != nil
 }

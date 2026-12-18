@@ -213,6 +213,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	}
 	if m.Level == 60 && floor == 31901 || m.Level == 65 && floor == 30703 {
 		id, hint := w.mmCaveRoad(e, m.Level, floor)
+		if m.Level == 60 && (e.floor == 30104 || e.floor == 5000) {
+			hint = w.quarryWarning(e) + hint
+		}
 		return id, progress + hint
 	}
 	if m.Level == 25 && m.TempNo == transPetRebel && e.floor != 5543 && e.floor != 5540 {

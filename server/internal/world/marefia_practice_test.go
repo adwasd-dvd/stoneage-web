@@ -1423,9 +1423,26 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					if paidReload || !crossed || !stocked || !trained || !w.hasItem(e, 13064) {
 						t.Fatal("unstaged practice", trained, crossed, stocked)
 					}
-					// The quarry itself still needs a separate equipment fixture (#2303).
-					// No tickets, equipment or medicine are supplied before reaching 60/60.
-					equipCave(t, w, e)
+					// A fully healed team still risks a knockout before the first escape.
+					probe := *residentWithBattlePet(e, 2)
+					probe.char.HP, probe.char.MP = w.maxHPMP(&probe)
+					_, hint := w.marefiaJourney(&probe)
+					if _, leg := w.residentFordLeg(&probe); leg != "" || !strings.Contains(hint, quarrySafetyAdvice) {
+						t.Fatal("unsafe quarry", leg, hint, w.quarryRisk(&probe))
+					}
+					ticket := trip.ticket(w, &probe)
+					if ticket < 0 {
+						t.Fatal("missing quarry ticket")
+					}
+					bid := residentBid{trainee: m, marefiaLeg: trip.leg, practiceFeather: probe.inv[ticket]}
+					if w.takeResidentMarefiaLeg(&probe, bid) || probe.inv[ticket] != bid.practiceFeather {
+						t.Fatal("stale quarry ticket bid")
+					}
+					// Only the armour is staged. The resident must equip it and
+					// complete the trip with its existing weapon and supplies.
+					if w.addItem(e.inv, w.newItem(w.game.Items[20739])) < 0 {
+						t.Fatal("armour space")
+					}
 				}
 				woke = true
 				alloc = m.Alloc
@@ -1446,6 +1463,12 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 				trained = true
 			}
 			if e.floor == trip.start && m.Level == trip.cap && e.pets.Battle == 2 {
+				if trip.cap == 60 && !departed {
+					armour := e.inv[data.EquipSlot(w.game.Items[20739].Type)]
+					if armour == nil || armour.ID != 20739 || w.quarryRisk(e) != 0 {
+						t.Fatal("unsafe departure")
+					}
+				}
 				if trip.walk == mineSceneryID && !w.mineReady(e) {
 					t.Fatal("unprepared departure")
 				}

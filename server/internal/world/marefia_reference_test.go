@@ -142,7 +142,7 @@ func TestMarefiaBrainGuide(t *testing.T) {
 	if got := brain.LoadMarefiaGuide(g.PetTalk); got != 29 {
 		t.Fatalf("got %d rows", got)
 	}
-	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "一代MM30", "二代MM30", "一代MM35", "二代MM35", "一代MM40", "二代MM40", "一代MM45", "二代MM45", "一代MM50", "二代MM50", "玛蕾菲雅65级", "MM75", "一代MM75", "MM二代75解限"} {
+	for _, q := range []string{"一代MM15", "二代MM15", "一代MM20", "二代MM20", "一代MM25", "二代 MM 25 级去哪看风景？", "MM25", "一代MM30", "二代MM30", "一代MM35", "二代MM35", "一代MM40", "二代MM40", "一代MM45", "二代MM45", "一代MM50", "二代MM50", "一代MM55", "一代MM60", "玛蕾菲雅65级", "MM75", "一代MM75", "MM二代75解限"} {
 		note, ok := w.publicFieldGuide(q)
 		hits := brain.QueryGuide(q)
 		model := brain.residentGuideFor(actorObservation{Message: q})
@@ -153,8 +153,11 @@ func TestMarefiaBrainGuide(t *testing.T) {
 		if strings.Contains(note.Text, kinzoAdvice) != (q == "一代MM35" || q == "二代MM35" || q == "一代MM40" || q == "二代MM40") {
 			t.Error("wrong crossing", q, note)
 		}
-		if strings.Contains(note.Text, "30104") != (q == "一代MM40" || q == "一代MM45" || q == "一代MM50") {
+		if strings.Contains(note.Text, "30104") != (q == "一代MM40" || q == "一代MM45" || q == "一代MM50" || q == "一代MM55") {
 			t.Error("wrong Ford itinerary", q, note)
+		}
+		if strings.Contains(note.Text, quarrySafetyAdvice) != (q == "一代MM55" || q == "一代MM60") {
+			t.Error("quarry safety", q)
 		}
 		if strings.Contains(note.Text, mmQuarryReturnAdvice) != (q == "一代MM55") {
 			t.Error("quarry advice", q)

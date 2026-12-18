@@ -125,6 +125,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Practice = MarefiaPractice{SoloItem: site.item, ReturnSoloItem: trip.item, Floor: site.floor, X: site.anchor.x, Y: site.anchor.y}
 				row.Action += trip.publicAdvice()
 			}
+			if l == 60 && f == 31901 {
+				row.Action += quarrySafetyAdvice
+			}
 			if l == 60 && f == 31901 || l == 65 && f == 30703 {
 				row.Action = mmGateAdvice + row.Action
 			}
