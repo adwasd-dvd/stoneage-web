@@ -1469,11 +1469,22 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 					}
 					gate := probe
 					gate.floor, gate.x, gate.y = 300, 247, 223
+					for _, floor := range []int{fishingOutskirts, 31401, 40, 31301, 5000, 300} {
+						at := gate
+						at.floor = floor
+						if !w.quarryTrainingUnsafe(&at) {
+							t.Fatal("unsafe training detour", floor)
+						}
+						at.eqRand = 100
+						if w.quarryTrainingUnsafe(&at) {
+							t.Fatal("protected training detour", floor)
+						}
+					}
 					if !w.beforeQuarry(&gate) || w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
 						t.Fatal("unsafe quarry gate resume")
 					}
 					gate.x, gate.y = 178, 162
-					if w.beforeQuarry(&gate) || !w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
+					if w.quarryTrainingUnsafe(&gate) || w.beforeQuarry(&gate) || !w.residentSceneryReady(&gate, w.importedAssistRoutes[trip.walk].program, 60) {
 						t.Fatal("blocked after leaving cave")
 					}
 					// The journey alone has not earned enough. Keep the original

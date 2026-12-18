@@ -144,5 +144,16 @@ func (w *World) reserveQuarryFeather(e *entity, slot int) bool {
 }
 
 func (w *World) quarryTrainingUnsafe(e *entity) bool {
-	return w.aiActors.adaptiveTraining && w.aiActors.expeditions && cappedQuarryPet(e) != nil && w.quarryGoalAllowed(e) && w.quarryRisk(e) != 0
+	if !w.aiActors.adaptiveTraining || !w.aiActors.expeditions || cappedQuarryPet(e) == nil || !w.quarryGoalAllowed(e) {
+		return false
+	}
+	// giiru-sea can also be joined before or after paying the toll.
+	switch e.floor {
+	case fishingOutskirts, 31401, 40, 31301:
+	default:
+		if !w.beforeQuarry(e) {
+			return false
+		}
+	}
+	return w.quarryRisk(e) != 0
 }
