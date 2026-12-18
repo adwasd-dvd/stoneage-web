@@ -1063,6 +1063,61 @@ func TestResidentPersonalFlightWithoutDispatch(t *testing.T) {
 	}
 }
 
+func TestResidentPersonalFlightReplacedAfterPayment(t *testing.T) {
+	withPersonalFlightReceipt(t, func(w *World, e *entity, now *time.Time, p *activities.Script) {
+		post := w.aiActors.bbs.posts[0]
+		f, option := prepareBlockedFlightChoice(t, w, e, now, p, 3000)
+		r := e.aiActor.resident
+		model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
+		if !dispatchSharedFlight(t, w, e, r.workLedger, model, option) {
+			t.Fatal("personal flight was not dispatched")
+		}
+		select {
+		case input := <-model.input:
+			if facts := input.LedgerPlanFacts; facts == nil || len(facts.Supply) != 1 ||
+				facts.Supply[0].Option != option || facts.Supply[0].PersonalStep == "" || facts.Supply[0].PriorStep != "" {
+				t.Fatal("selected offer did not carry the personal receipt")
+			}
+		default:
+			t.Fatal("flight bypassed the model")
+		}
+		step := func() {
+			*now = now.Add(time.Second)
+			w.stepAIActors(*now, true, true, false)
+		}
+		for i := 0; i < 120 && r.workLedger.Resume == nil; i++ {
+			step()
+		}
+		slot, paid := w.residentScriptNamedItem(e, f.missing.Name)
+		a := r.decision.experience.supply
+		if paid == nil || f.run.flight == nil || !f.run.flight.personal || f.run.flight.ticket != paid ||
+			a == nil || a.ticket != paid || f.run.pc != 2 || e.char.Gold != f.gold-f.price {
+			t.Fatal("missing paid ticket bound to the interrupted personal flight")
+		}
+		previous := a.bank.supplyMemory[a.key]
+		// The same item ID can still fly, but cannot verify this purchase.
+		e.inv[slot] = w.newItem(f.awayDef)
+		for i := 0; i < 120 && f.run.pc == 2; i++ {
+			step()
+		}
+		stats := w.aiActors.workLedgerStats
+		if r.script != f.run || f.run.pc != 3 || e.floor != 3000 || w.countItem(e, paid.ID) != 0 ||
+			e.char.Gold != f.gold-f.price || stats.Resumed != 1 {
+			t.Fatal("replacement did not resume and advance the same flight with one debit")
+		}
+		want := ledgerPersonalFlights{Requests: 1, Replies: 1, Dispatched: 1, Paid: 1}
+		m := stats.Model
+		if f.run.flight != nil || m.FlightsPaid != 1 || m.FlightsAdvanced != 0 ||
+			m.PersonalFlights != want || m.ForumFlights != (ledgerForumFlights{}) {
+			t.Errorf("unexpected credit: paid=%d advanced=%d personal=%+v forum=%+v", m.FlightsPaid, m.FlightsAdvanced, m.PersonalFlights, m.ForumFlights)
+		}
+		if a.bank.supply != nil || a.bank.supplyMemory[a.key] != previous || w.aiActors.spotDiag["experience:unverified:unmatched_item"] != 1 ||
+			len(w.aiActors.bbs.posts) != 1 || w.aiActors.bbs.posts[0] != post || post.Succeeded != 1 || post.Failed != 0 || post.Experience.Reliable {
+			t.Error("replacement should leave the personal receipt and single witness unchanged")
+		}
+	})
+}
+
 func TestResidentSupplyFirstTrialFacts(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	w, _, _ := setup(t)
