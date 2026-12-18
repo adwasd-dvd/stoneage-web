@@ -173,7 +173,7 @@ func TestResidentGateSkipsJunkTripThatCannotOpenTheRoute(t *testing.T) {
 }
 
 func TestResidentGateForageMarket(t *testing.T) {
-	for _, scenario := range []string{"hunt", "gap closed", "partial pile", "shadow", "lost exit", "timeout"} {
+	for _, scenario := range []string{"hunt", "junk", "mixed", "gap closed", "partial pile", "shadow", "lost exit", "timeout"} {
 		t.Run(scenario, func(t *testing.T) { testGateForageMarket(t, scenario) })
 	}
 }
@@ -228,6 +228,34 @@ func testGateForageMarket(t *testing.T, scenario string) {
 			t.Fatal("unreachable buyer")
 		}
 		buyer.x = x
+		if scenario == "junk" || scenario == "mixed" {
+			// Keep the original four rations and no more than one surplus.
+			for i := data.EquipSlots + 4; i < data.EquipSlots+8; i++ {
+				e.inv[i].QuestReward = true
+			}
+			if scenario == "mixed" {
+				e.inv[data.EquipSlots+4].QuestReward = false
+			}
+			slot := data.EquipSlots + 5
+			for _, def := range game.Items {
+				if def == nil || def.Cost <= 0 {
+					continue
+				}
+				e.inv[slot] = w.newItem(def)
+				if w.residentJunk(e, slot) != nil && w.residentJunkOffer(e, c.marketFloor, false).shop != nil {
+					break
+				}
+			}
+			if w.residentJunkOffer(e, c.marketFloor, false).shop == nil {
+				t.Fatal("missing market junk")
+			}
+			if _, ok := w.gateForageMarket(e); ok != (scenario == "mixed") {
+				t.Fatal("wrong eligibility with one junk stack")
+			}
+			e.inv[slot+1] = w.newItem(game.Items[e.inv[slot].ID])
+			e.inv[slot+2] = w.newItem(game.Items[e.inv[slot].ID])
+			before = e.inv.String()
+		}
 		if _, ok := w.gateForageMarket(e); !ok || e.inv.String() != before || e.char.Gold != 1000 {
 			t.Fatalf("no safe market plan, available=%v", ok)
 		}
@@ -244,7 +272,7 @@ func testGateForageMarket(t *testing.T, scenario string) {
 		if e.floor != r.circuit.marketFloor || r.training.gateLayover {
 			t.Fatalf("missed shop floor=%d", e.floor)
 		}
-		if scenario != "hunt" {
+		if scenario != "hunt" && scenario != "mixed" && scenario != "junk" {
 			switch scenario {
 			case "timeout":
 				*now = now.Add(4 * time.Minute)
