@@ -511,7 +511,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		if id != "" {
 			score := 5.0
 			// The trip back to Grandma is still in progress after event 69 closes.
-			if !e.eventNow(69) && id != shinzoGrandma {
+			if !e.eventNow(69) && !(id == shinzoGrandma && e.floor == 5000) {
 				score = 3.2
 			}
 			if bestQuest.value < score {

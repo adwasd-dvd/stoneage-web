@@ -112,7 +112,7 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 				return true
 			}
 		}
-		if e.pets.free() >= 0 && w.residentPetBoxUsable(def) {
+		if e.pets.free() >= 0 && w.residentPetBoxUsable(def) && !w.shinzoNeedsLastSlot(e) {
 			w.mysteriousGift(e, slot, def)
 			e.aiActor.goal = "打开宠物盒"
 			return true

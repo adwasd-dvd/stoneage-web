@@ -66,7 +66,7 @@ func TestShinzoClaimCompetingRewards(t *testing.T) {
 		r.training.points = 100000
 		r.disposition.Risk = 3
 		direct, box := residentOffer(w, "pet", 55), residentOffer(w, "pet", 933)
-		if direct == nil || box == nil || !w.shinzoClaimReady(e) || r.ledger.GiftStage == nil {
+		if direct == nil || box == nil || !w.shinzoClaimPending(e) || r.ledger.GiftStage == nil {
 			t.Fatal("missing offers or claim")
 		}
 		gift := w.residentGiftCandidates(w.residentPetCatalog(), *r.ledger.GiftStage)[0]
@@ -86,13 +86,23 @@ func TestShinzoClaimCompetingRewards(t *testing.T) {
 			t.Fatal("last bag slot", why)
 		}
 		r.intent = residentIntent{Goal: "train", Until: w.now().Add(time.Minute)}
-		if w.shinzoClaimReady(e) || w.residentSpendBlock(e, direct, 100000) != "" || w.residentSpendBlock(e, box, 100000) != "" {
-			t.Fatal("unrelated goal")
+		r.nextPetQuest = w.now().Add(time.Minute)
+		if !w.shinzoClaimPending(e) || w.shinzoLeg(e) != "" || w.stepResidentGiftPet(e) || w.residentSpendBlock(e, direct, 100000) == "" {
+			t.Fatal("cooldown or different activity released last slot")
 		}
-		r.intent = residentIntent{}
-		w.addItem(e.inv, w.newItem(w.game.Items[13043]))
-		if w.shinzoClaimReady(e) || !w.stepResidentGiftPet(e) || r.ledger.GiftStage != nil {
-			t.Fatal("unavailable claim held gift")
+		def := w.game.Items[25833]
+		w.putGround(e.floor, e.x, e.y, "item", def.Name, def.Image, &ground{item: w.newItem(def), owner: 999})
+		if w.collectResidentLoot(e) {
+			t.Fatal("picked up a box into the necklace slot")
+		}
+		w.addItem(e.inv, w.newItem(def))
+		w.stepResidentUsefulItems(e)
+		if w.countItem(e, 25833) != 1 || e.pets.freeCount() != 1 || w.stepResidentGiftPet(e) || r.ledger.GiftStage == nil {
+			t.Fatal("full bag released pet slot")
+		}
+		e.setEventDone(70)
+		if w.shinzoClaimPending(e) || !w.stepResidentGiftPet(e) || r.ledger.GiftStage != nil {
+			t.Fatal("completed claim held gift")
 		}
 	})
 }
