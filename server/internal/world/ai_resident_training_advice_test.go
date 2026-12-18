@@ -76,6 +76,10 @@ func checkBoraReturn(t *testing.T, full, encounter bool) {
 			if ft.room.timer != nil {
 				ft.room.timer.Stop()
 			}
+			// A later training encounter can have the same stale gate and destination.
+			if w.residentEscapesWildEncounter(e, &fight{room: ft.room, b: ft.b, slot: ft.slot, pet: ft.pet}) {
+				t.Error("mistook a separate training battle for the return trip")
+			}
 			if !w.residentEscapesWildEncounter(e, ft) {
 				t.Fatal("missing solo travel policy")
 			}

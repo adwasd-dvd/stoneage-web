@@ -103,6 +103,7 @@ type fight struct {
 	babyCaptureAttempts     int
 	backupCaptureAttempts   int
 	residentPetThreatAttack bool
+	residentGateReturn      bool // this encounter started on a step back to the village
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
