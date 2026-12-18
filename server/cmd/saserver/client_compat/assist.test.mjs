@@ -5089,3 +5089,11 @@ test("Katan fish training is a separate player choice in the fish group", () => 
     assert.match(group.hint, /阿布一层.*战宠.*25 级.*交宠/);
   }
 });
+
+test("Katan walk ends before request or exchange", () => {
+  const id = "quest:katan-contact";
+  const group = taskChoices([{ id, native: true }, { id: "airline-fish-kuo", native: true }],
+    [{ group: "katan-fish", hint: "格位" }]).find(g => g.handoff === "katan-fish");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /找卡坦.*愿藏.*自行对话/);
+});

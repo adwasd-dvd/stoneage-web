@@ -173,7 +173,28 @@ func TestPlayerKatanTraining(t *testing.T) {
 				}
 			})
 		}
-		w.Do(func() { w.placeOnFloor(w.players[id], n.floor, n.x+1, n.y, 2) })
+		w.Do(func() {
+			e := w.players[id]
+			if e.floor != 10001 {
+				t.Error("missing camp", e.floor)
+				return
+			}
+			for slot, p := range e.pets.Pets {
+				if !katanProspect(p) {
+					continue
+				}
+				w.requestPetState(e, slot, "battle")
+				if w.katanVisitEntry(e).Reason == "" {
+					t.Error("active fish")
+				}
+				w.requestPetState(e, slot, "rest")
+				break
+			}
+			walkPlayerToKatan(t, w, e, n, &now)
+		})
+		if w.Panics() != 0 || t.Failed() {
+			t.Fatal("walk", stage)
+		}
 		cl.take()
 		offer, _ := exTalk(w, cl, id, n)
 		if offer == nil || !strings.Contains(offer.Text, "交出以下 2 只") {
