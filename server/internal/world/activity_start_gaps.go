@@ -116,7 +116,40 @@ func (w *World) residentActivityStartCheck(e *entity, plan activities.Plan, step
 	}
 	src := w.residentRemedySource(e)
 	src.transport = func(to int) (residentScriptRemedy, bool) { return w.residentTransportOption(e, plan, to) }
+	// A held ticket or free transport still works. Protect the next
+	// purchase only when this trip actually needs a paid feather.
+	if len(missing) == 1 && missing[0].Kind == shortfallItem && missing[0].Item.Name == "feather:1000" {
+		if reserve := w.heroReturnSupplies(e, plan); reserve > 0 {
+			if _, cheap, ok := choosePrep(w.itemOptions(e, missing[0], src), max(0, src.budget-reserve)); !ok && cheap.kind != "" && cheap.gold > 0 {
+				short := w.residentProtectedGold(e) + reserve + cheap.gold - e.char.Gold
+				sale, gap := w.residentEarnRemedy(e, short, plan.Title, "备齐羽毛与涛之圣石用品", goalItems(missing))
+				if gap != nil {
+					return nil, gap
+				}
+				return []residentScriptRemedy{sale}, nil
+			}
+			src.budget = max(0, src.budget-reserve)
+		}
+	}
 	return w.residentShortfallRemedies(e, src, plan.Title, missing, nil, nil)
+}
+
+// Reuse the island shopping quote on a paid return after a successful
+// entry. Never apply it to a first visit or to human travel.
+func (w *World) heroReturnSupplies(e *entity, plan activities.Plan) int {
+	if plan.ID != "hero-island-entry" || !isResident(e) || e.eventDone(56) || e.eventDone(64) ||
+		!e.aiActor.resident.scriptExperience[residentHeroIslandEntryScript.ID].Useful {
+		return 0
+	}
+	p := w.aiActors.activityScripts[heroWaterStonePlan]
+	if p == nil || p != w.aiActors.scripts[p.ID] {
+		return 0
+	}
+	water, ok := playerAssistPlan(playerQuestPrefix + heroWaterStonePlan)
+	if !ok {
+		return 0
+	}
+	return w.heroWaterStoneGoldQuote(e, water)
 }
 
 // The shell is reusable. A fresh bid after returning to the village

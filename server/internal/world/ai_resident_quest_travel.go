@@ -48,7 +48,8 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 
 	// Keep the character's clinic reserve, debt repayment and working
 	// money aside for supplies during and after the trip.
-	budget := w.residentDiscretionaryGold(e) - 500
+	working := max(500, w.heroReturnSupplies(e, plan))
+	budget := w.residentDiscretionaryGold(e) - working
 	if plan.RepeatTripAfter > 0 && !w.residentQuestRecordInVillage(e) {
 		return residentQuestFare{}, false
 	}
@@ -97,7 +98,7 @@ func (w *World) residentQuestTravelQuote(e *entity, plan activities.Plan) (resid
 	if missing > 0 && quote.cost > budget {
 		// The spendable amount is clamped to zero. Include the protected
 		// balance only once, and never offer a partial purchase.
-		target := w.residentProtectedGold(e) + 500 + quote.cost
+		target := w.residentProtectedGold(e) + working + quote.cost
 		return residentQuestFare{cost: quote.cost, goldGap: &scriptShortfall{
 			Kind: shortfallGold, Have: e.char.Gold, Need: target, Detail: plan.Title + "：羽毛与路费不足",
 		}}, false
