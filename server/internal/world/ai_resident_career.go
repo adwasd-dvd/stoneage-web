@@ -43,7 +43,7 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		if katanPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
 			katanReturn = true
 		}
-		if poruPracticeStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
+		if poruRaised(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
 			poruPractice = true
 		}
 		if fordStage(e, pet) && pet.EnemyID == 1479 && e.eventDone(70) && w.hasItem(e, 19624) {
@@ -82,7 +82,8 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 		return w.katanReturnAdvice(e)
 	}
 	if poruPractice {
-		return poruPracticeAdvice + kaluAdvice
+		_, hint := w.poruJourney(e)
+		return hint + kaluAdvice
 	}
 	if kelPractice {
 		return kelPracticeAdvice

@@ -11,7 +11,7 @@ const mmKatanApproachHint = "先从渔村步行到萨伊那斯练宠地（365,44
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmKatanApproach || id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmPoruReturn || id == mmKatanApproach || id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -44,7 +44,7 @@ func (w *World) withMarefiaJourney(programs []*activities.Script) []*activities.
 	if len(programs) > n {
 		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
 	}
-	return programs
+	return w.withPoruReturn(programs)
 }
 
 func journeyPet(e *entity) (int, *Pet, string) {
@@ -149,11 +149,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 				return "", progress + "可手动使用萨村单人羽毛（13061）。" + kelPracticeRoad
 			}
 			return "", progress + "请先自行前往萨村。" + kelPracticeRoad
-		case poruPracticeStage(e, m):
-			if e.floor == 5542 && w.importedAssistRoutes[mmPoruPractice].script != nil {
-				return mmPoruPractice, progress + poruPracticeAdvice
-			}
-			return "", progress + poruPracticeAdvice
+		case poruRaised(e, m):
+			id, hint := w.poruJourney(e)
+			return id, progress + hint
 		case kelPracticeStage(e, m):
 			if e.floor == 1200 && w.importedAssistRoutes[mmKelPractice].script != nil {
 				return mmKelPractice, progress + kelPracticeAdvice

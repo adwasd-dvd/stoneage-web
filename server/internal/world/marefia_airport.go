@@ -56,8 +56,12 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		return m, leg
 	}
 	m := w.pickSceneryPet(e, 25, 5542, true).pet
-	d := w.importedAssistRoutes[mmAirportWalk]
-	if m == nil || m.TempNo != transPetRebel || !w.marefiaRouteReady(e, mmAirportWalk, 5543, 5542) {
+	if m == nil {
+		m = w.residentPoruReturn(e)
+	} else if m.TempNo != transPetRebel || !w.marefiaRouteReady(e, mmAirportWalk, 5543, 5542) {
+		return nil, ""
+	}
+	if m == nil {
 		return nil, ""
 	}
 	hp, mp := w.maxHPMP(e)
@@ -65,6 +69,13 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	if e.floor == 5543 || e.floor == 5540 || e.floor == 5542 {
+		if poruRaised(e, m) {
+			if id, _ := w.poruJourney(e); id == mmPoruReturn {
+				return m, id
+			}
+			return nil, ""
+		}
+		d := w.importedAssistRoutes[mmAirportWalk]
 		if e.floor != 5543 {
 			if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); !ok {
 				return nil, ""
@@ -217,7 +228,11 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	}
 	e.aiActor.resident.airportWaitUntil = time.Time{}
 	e.aiActor.goal = "乘加美航空前往米兰达"
-	w.recordResidentTravel(e, "支付 1000 石币乘加美航空，带一代 MM 去米兰达机场看风景")
+	if poruRaised(e, m) {
+		w.recordResidentTravel(e, "支付 1000 石币乘加美航空，带一代 MM 返回波拉岛练级")
+	} else {
+		w.recordResidentTravel(e, "支付 1000 石币乘加美航空，带一代 MM 去米兰达机场看风景")
+	}
 	return true
 }
 

@@ -1943,54 +1943,8 @@ func testFirstPractice(t *testing.T, walk bool) {
 	if t.Failed() {
 		return
 	}
-	w.ItemUse(id, feather, 0)
-	w.Do(func() {
-		e := w.players[id]
-		if e.floor != 5000 || e.x != 45 || e.y != 53 || w.hasItem(e, 13065) {
-			t.Error("Ford landing", e.floor, e.x, e.y)
-		}
-	})
 	runStep := marefiaWalkRunner(t, w, id)
-	runStep(flightStop, 31301)
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
-	runStep(flightStop, 40)
-	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
-	runStep(flightStop, 0)
-	var plane *entity
-	w.Do(func() {
-		e := w.players[id]
-		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "1000") || e.floor != 6000 || e.x != 40 || e.y != 79 || e.char.Gold != 1500 {
-			t.Error("station", step, hint, e.floor, e.x, e.y, e.char.Gold)
-		}
-		var ready bool
-		plane, ready = w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
-		if !ready {
-			t.Error("no plane", len(w.buses), plane != nil)
-		}
-	})
-	if t.Failed() {
-		return
-	}
-	w.Talk(id, plane.id)
-	w.Talk(id, plane.id)
-	w.Do(func() {
-		e := w.players[id]
-		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "到站") || e.char.Gold != 500 || e.party == nil || e.party.leader() != plane {
-			t.Error("boarding", step, hint, e.char.Gold)
-			return
-		}
-		clock := w.now
-		now := clock()
-		defer func() { w.now = clock }()
-		w.now = func() time.Time { return now }
-		for i := 0; i < 900 && e.party != nil; i++ {
-			now = now.Add(time.Second)
-			w.busLoop(plane)
-		}
-		if e.floor != 5543 || e.party != nil || e.char.Gold != 500 {
-			t.Error("landing", e.floor, e.x, e.y, e.char.Gold)
-		}
-	})
+	flyPlayerToMiranda(t, w, id, feather, runStep)
 	if t.Failed() {
 		return
 	}
@@ -2961,4 +2915,122 @@ func equipCave(t *testing.T, w *World, e *entity) {
 			}
 		}
 	}
+}
+
+func flyPlayerToMiranda(t *testing.T, w *World, id, feather int, runStep func(string, int)) {
+	t.Helper()
+	w.ItemUse(id, feather, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 5000 || e.x != 45 || e.y != 53 || w.hasItem(e, 13065) {
+			t.Error("Ford landing", e.floor, e.x, e.y)
+		}
+	})
+
+	runStep(flightStop, 31301)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	runStep(flightStop, 40)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	runStep(flightStop, 0)
+	var plane *entity
+	w.Do(func() {
+		e := w.players[id]
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "1000") || e.floor != 6000 || e.x != 40 || e.y != 79 || e.char.Gold != 1500 {
+			t.Error("station", step, hint, e.floor, e.x, e.y, e.char.Gold)
+		}
+		var ready bool
+		plane, ready = w.activityVehicle(activities.Route{Floor: 6000, At: activities.Point{40, 78}, To: 5543, NPC: "chatroom/airplane6.arg"})
+		if !ready {
+			t.Error("no plane", len(w.buses), plane != nil)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	w.Talk(id, plane.id)
+	w.Talk(id, plane.id)
+	w.Do(func() {
+		e := w.players[id]
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "到站") || e.char.Gold != 500 || e.party == nil || e.party.leader() != plane {
+			t.Error("boarding", step, hint, e.char.Gold)
+			return
+		}
+		clock := w.now
+		now := clock()
+		defer func() { w.now = clock }()
+		w.now = func() time.Time { return now }
+		for i := 0; i < 900 && e.party != nil; i++ {
+			now = now.Add(time.Second)
+			w.busLoop(plane)
+		}
+		if e.floor != 5543 || e.party != nil || e.char.Gold != 500 {
+			t.Error("landing", e.floor, e.x, e.y, e.char.Gold)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+
+}
+
+func TestMarefiaPoruReturn(t *testing.T) {
+	w, db, g := setup(t)
+	facts := MarefiaReferences(g.PetTalk)
+	if guide, ok := marefiaFieldGuide(marefiaQuestion("一代MM28级"), facts); !ok || !strings.Contains(guide.Text, poruReturnAdvice) {
+		t.Error("return guide", guide)
+	}
+	if _, ok := marefiaFieldGuide(marefiaQuestion("二代MM28级"), facts); ok {
+		t.Error("second generation received first return")
+	}
+	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	loadSealLibrary(t, w, false)
+	id := int(c.ID)
+	var feather int
+	w.Do(func() {
+		e := w.players[id]
+		w.Rules.EncounterRate = 0
+		w.placeOnFloor(e, fishingVillage, 64, 58, 0)
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 28, 30
+		w.publishPets(e)
+		w.healPets(e)
+		e.char.Gold = 999
+		w.addItem(e.inv, w.newItem(g.Items[13065]))
+		feather = w.airportFeatherSlot(e)
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "1000") {
+			t.Error("short fare", step, hint)
+		}
+		e.char.Gold = 1500
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "药") {
+			t.Error("short medicine", step, hint)
+		}
+		w.addItem(e.inv, w.newItem(g.Items[1506]))
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13065") || feather < 0 {
+			t.Error("no return", step, hint)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	runStep := marefiaWalkRunner(t, w, id)
+	flyPlayerToMiranda(t, w, id, feather, runStep)
+	if t.Failed() {
+		return
+	}
+	runStep(mmPoruReturn, 5540)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	runStep(mmPoruReturn, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "已到") || e.floor != 5540 || e.x != 226 || e.y != 430 || e.char.Gold != 500 || w.hasItem(e, 13065) || e.pets.Pets[0].Level != 28 || e.pets.Pets[0].LimitLevel != 30 {
+			t.Error("practice", step, hint, e.floor, e.x, e.y, e.char.Gold)
+		}
+	})
 }

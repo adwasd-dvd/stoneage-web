@@ -48,6 +48,13 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 		gen = match[3]
 	}
 	level, _ := strconv.Atoi(match[4])
+	if gen == "一代" && level >= 26 && level < 30 {
+		for _, row := range rows {
+			if row.Generation == 1 && row.Level == 25 && row.NextLimit == 30 && row.Floor == 5542 {
+				return residentGuideExcerpt{Title: "玛蕾菲雅返岛练级", Text: poruReturnAdvice + poruPracticeAdvice + kaluAdvice}, true
+			}
+		}
+	}
 	var floors [2][]string
 	var next int
 	retry := false
@@ -91,7 +98,7 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 		msg += kelPracticeAdvice
 	}
 	if level == 25 && next == 30 && len(floors[0]) > 0 && floors[0][0] == "5542" {
-		msg += "一代解限后，" + poruPracticeAdvice + kaluAdvice
+		msg += "一代解限后，" + poruPracticeAdvice + kaluAdvice + poruReturnAdvice
 	}
 	if kinzo {
 		msg += kinzoAdvice
