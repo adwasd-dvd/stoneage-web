@@ -990,10 +990,7 @@ func (w *World) stepGateSale(e *entity) bool {
 				// Inspect the original shortfall before the sale closes it.
 				b := w.residentFareBlock(e)
 				if junk && w.sellResidentJunk(e) || !junk && w.sellResidentMeat(e) {
-					if b != nil && b.modelFare != nil && b.modelFare == r.gateFare && !b.modelFunded && e.char.Gold >= b.NeedGold {
-						b.modelFunded = true
-						w.aiActors.workLedgerStats.Model.ForageFunded++
-					}
+					w.noteHuntFunding(e, b, false)
 					w.allowQuestHunt(e)
 					return true
 				}

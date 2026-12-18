@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 6 {
+	for seed := range 7 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -81,7 +81,11 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					return
 				}
-				model := seed == 5
+				model := seed >= 5
+				battleGold := seed == 6
+				if battleGold {
+					w.Rules.BattleGold = 10
+				}
 				if model {
 					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
 					e.stepTokens = StepBurst
@@ -169,7 +173,7 @@ func TestResidentStockReturn(t *testing.T) {
 				if !model && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
 					t.Error("missing storage or deposit cost recovery")
 				}
-				if sales < 1 || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
+				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
 					t.Error("missing hunt, sale or quest receipt")
 				}
 				if e.floor != 500 {

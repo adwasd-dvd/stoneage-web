@@ -141,6 +141,7 @@ type residentLedgerPlanStats struct {
 	ForumFlights ledgerForumFlights `json:"forum_flights,omitzero"`
 
 	ForageTrips           uint64  `json:"forage_trips,omitempty"`
+	ForageBattleFunded    uint64  `json:"forage_battle_funded,omitempty"`
 	ForageFunded          uint64  `json:"forage_funded,omitempty"`
 	ForageResumed         uint64  `json:"forage_resumed,omitempty"`
 	SupplyGold            uint64  `json:"supply_gold"`
@@ -858,4 +859,22 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	w.saveAIActor(e)
 	// This action was already attempted in this scheduling slot.
 	return true
+}
+
+// The caller captures the matching, still underfunded block before credit.
+// Count only the payment that crosses the threshold on this trip.
+func (w *World) noteHuntFunding(e *entity, b *residentWorkBlock, battle bool) {
+	if b == nil || b.modelFare == nil || b.modelFunded || e.char.Gold < b.NeedGold {
+		return
+	}
+	r := e.aiActor.resident
+	if b.modelFare != r.gateFare || !w.now().Before(r.gateForageUntil) {
+		return
+	}
+	b.modelFunded = true
+	stats := &w.aiActors.workLedgerStats.Model
+	stats.ForageFunded++
+	if battle {
+		stats.ForageBattleFunded++
+	}
 }

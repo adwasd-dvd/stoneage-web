@@ -1131,7 +1131,15 @@ func (w *World) endMember(e *entity, win int) string {
 	c := &e.char
 	goldBefore := c.Gold
 	if win >= 0 && !pvp && !ft.b.DuelPointBattle && p.Alive() && w.Rules.BattleGold > 0 {
+		var hunt *residentWorkBlock
+		if ft.room.npc == nil && e.floor == fishingOutskirts && e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			if r.activity == activityForage && r.gateFare != nil && r.script == nil && !r.returning && e.party == nil {
+				hunt = w.residentFareBlock(e)
+			}
+		}
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
+		w.noteHuntFunding(e, hunt, true)
 	}
 	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP
