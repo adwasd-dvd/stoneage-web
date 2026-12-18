@@ -782,6 +782,9 @@ func TestResidentBrudeTrialWaitsForNearbyHelpThenUsesNativeRescue(t *testing.T) 
 			w.aiBattleCommands(helper)
 			w.tryResolve(room)
 		}
+		if helper.fight != nil || helper.floor != 31706 || helper.x != 15 || helper.y != 16 || helper.party != nil || helper.eventNow(31) {
+			t.Error("rescuer must reach the exit without inheriting the caller's quest")
+		}
 		if e.fight != nil || e.x != 15 || e.y != 16 || e.char.HP == 0 {
 			t.Errorf("native assisted victory did not open the guardian's exit: map %d (%d,%d) hp=%d", e.floor, e.x, e.y, e.char.HP)
 		}
