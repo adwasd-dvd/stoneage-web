@@ -238,7 +238,7 @@ func testGateForageMarket(t *testing.T, scenario string) {
 			}
 			slot := data.EquipSlots + 5
 			for _, def := range game.Items {
-				if def == nil || def.Cost <= 0 {
+				if def == nil || def.Cost <= 0 || def.Cost > 1000 {
 					continue
 				}
 				e.inv[slot] = w.newItem(def)
@@ -319,7 +319,8 @@ func testGateForageMarket(t *testing.T, scenario string) {
 				t.Fatalf("lost plan floor=%d goal=%s returning=%v busy=%v route=%s slots=%d defeats=%d hp=%d", e.floor, e.aiActor.goal, r.returning, e.busy(), r.nativeRouteID, w.freeBagSlots(e), r.defeats, e.char.HP)
 			}
 		}
-		if w.freeBagSlots(e) != 2 || e.char.Gold <= 1000 || w.residentMeatOffer(e, e.floor, false).shop == nil {
+		remaining, _ := w.gateForageOffer(e, e.floor, false)
+		if w.freeBagSlots(e) != 2 || e.char.Gold <= 1000 || remaining.shop == nil {
 			t.Fatalf("expected two sales only free=%d gold=%d", w.freeBagSlots(e), e.char.Gold)
 		}
 		for range 120 {
