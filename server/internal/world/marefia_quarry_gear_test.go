@@ -66,7 +66,8 @@ func TestResidentMarefiaQuarryCounter(t *testing.T) {
 				}
 				// Delivery is queued behind this world turn.
 				*now = now.Add(2 * time.Second)
-				w.aiActors.nextTick = *now
+				// Drive exactly one turn. Keep the fixture’s background tick paused
+				// so it cannot reschedule the actor between callback and assertion.
 				w.stepAIActors(*now, false, true, false)
 				if e.pets.Battle != 1 || !w.residentAtExchangeCounter(e) || r.ledger.Spent != 0 {
 					t.Error("left before reply")
