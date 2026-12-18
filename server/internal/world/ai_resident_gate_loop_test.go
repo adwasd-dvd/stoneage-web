@@ -35,16 +35,19 @@ func TestAIHistorySkipsRecentIdenticalStateLine(t *testing.T) {
 		if len(p.history) != 4 {
 			t.Fatal("the line should be recorded again after the window")
 		}
-		for i := range aiHistoryRepeatScan {
-			w.recordAIProfile(p, "升级", strings.Repeat("·", i+1))
+		// Put the notice outside the permanent opening and evict it with sales.
+		now = now.Add(aiHistoryRepeatWindow*time.Second + time.Second)
+		w.recordAIProfileState(p, "补给", "先回村准备")
+		for i := range aiHistoryLimit + 1 {
+			w.recordAIProfile(p, "出售", strconv.Itoa(i))
 		}
 		w.recordAIProfileState(p, "补给", "先回村准备")
-		if got := p.history[len(p.history)-1].Text; got != "先回村准备" {
-			t.Fatalf("a line beyond the scanned tail is recorded again, last=%q", got)
+		if got := p.history[len(p.history)-1].Text; got == "先回村准备" {
+			t.Fatalf("ordinary history churn repeated the gate notice, last=%q", got)
 		}
-		n := len(p.history)
+		seq := p.history[len(p.history)-1].Seq
 		w.recordAIProfile(p, "补给", "先回村准备")
-		if len(p.history) != n+1 {
+		if p.history[len(p.history)-1].Seq != seq+1 {
 			t.Fatal("an ordinary record is never folded into an earlier one")
 		}
 	})

@@ -50,6 +50,7 @@ type aiActorProfile struct {
 	modelCalls         [3]time.Time
 	resident           *aiResident
 	history            []aiActorMilestone
+	lastStateLine      aiStateLine // transient, never copied into the save
 }
 
 type aiActorRoster struct {

@@ -57,27 +57,17 @@ func appendAIMilestone(history []aiActorMilestone, event aiActorMilestone) []aiA
 	return append(history, event)
 }
 
-// A gate-loop line identical to one of the last few, within this window,
-// repeats a fact already on record and is not archived again (#647: a gate
-// loop wrote the same supply line about two million times a day). Only
-// callers that write a repeated state line use this; trades, settlements and
-// other events are always recorded, even when two read the same.
-const (
-	aiHistoryRepeatWindow = 10 * 60 // seconds
-	aiHistoryRepeatScan   = 8
-)
+// Keep the most recent state notification even if trading fills the
+// history ring. Ordinary records, including identical sales, bypass this.
+const aiHistoryRepeatWindow = 10 * 60 // seconds
 
-func aiHistoryRepeats(history []aiActorMilestone, at int64, kind, text string) bool {
-	for i := len(history) - 1; i >= 0 && i >= len(history)-aiHistoryRepeatScan; i-- {
-		h := history[i]
-		if at-h.At > aiHistoryRepeatWindow {
-			return false
-		}
-		if h.Kind == kind && h.Text == text && h.Peer == "" && h.Points == 0 && h.Wait == nil && h.Decision == nil {
-			return true
-		}
-	}
-	return false
+type aiStateLine struct {
+	at         int64
+	kind, text string
+}
+
+func (s aiStateLine) repeats(at int64, kind, text string) bool {
+	return s.kind == kind && s.text == text && at >= s.at && at-s.at <= aiHistoryRepeatWindow
 }
 
 func (w *World) recordAIProfile(p *aiActorProfile, kind, text string) {
@@ -89,9 +79,26 @@ func (w *World) recordAIProfile(p *aiActorProfile, kind, text string) {
 // recordAIProfileState records a repeated state line, such as the gate
 // layover's return to the village, once per aiHistoryRepeatWindow (#647).
 func (w *World) recordAIProfileState(p *aiActorProfile, kind, text string) {
-	if p != nil && w.RecordAIHistory && !aiHistoryRepeats(p.history, w.now().Unix(), kind, text) {
-		w.recordAIProfile(p, kind, text)
+	if p == nil || !w.RecordAIHistory {
+		return
 	}
+	now := w.now().Unix()
+	if p.lastStateLine.repeats(now, kind, text) {
+		return
+	}
+	// On reload the saved history may still contain the previous notice.
+	for i := len(p.history) - 1; i >= 0; i-- {
+		h := &p.history[i]
+		if now-h.At > aiHistoryRepeatWindow {
+			break
+		}
+		if h.Kind == kind && h.Text == text && h.At <= now && h.Peer == "" && h.Points == 0 && h.Wait == nil && h.Decision == nil {
+			p.lastStateLine = aiStateLine{h.At, kind, text}
+			return
+		}
+	}
+	p.lastStateLine = aiStateLine{now, kind, text}
+	w.recordAIProfile(p, kind, text)
 }
 
 func (w *World) backfillAIProfile(p *aiActorProfile, bag *petBag) {
