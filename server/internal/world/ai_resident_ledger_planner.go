@@ -200,7 +200,8 @@ type residentLedgerPlanStats struct {
 	FlightsPaid     uint64 `json:"flights_paid"`
 	FlightsAdvanced uint64 `json:"flights_advanced"`
 
-	ForumFlights ledgerForumFlights `json:"forum_flights,omitzero"`
+	ForumFlights    ledgerForumFlights    `json:"forum_flights,omitzero"`
+	PersonalFlights ledgerPersonalFlights `json:"personal_flights,omitzero"`
 
 	ForageEarned          uint64  `json:"forage_earned,omitempty"`
 	ForageTrips           uint64  `json:"forage_trips,omitempty"`
@@ -761,11 +762,16 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	if q.peerFare {
 		stats.PeerFare.Requests++
 	}
+	var forum, personal bool
 	for _, offer := range q.supply {
-		if offer.forumFlight() {
-			stats.ForumFlights.Requests++
-			break
-		}
+		forum = forum || offer.forumFlight()
+		personal = personal || offer.personalFlight()
+	}
+	if forum {
+		stats.ForumFlights.Requests++
+	}
+	if personal {
+		stats.PersonalFlights.Requests++
 	}
 	input.LedgerPlanFailure = p.recentFailure
 	for _, b := range l.Blocked {
@@ -818,8 +824,12 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 			current := actor.entity == e && actor.resident.workLedger == l && p.pending == q
 			stats.Callbacks.record(elapsed, timedOut, !current)
 			choice := strings.TrimSpace(reply.Goal)
-			if offer, ok := q.supply[choice]; ok && offer.forumFlight() {
-				stats.ForumFlights.Replies++
+			if offer, ok := q.supply[choice]; ok {
+				if offer.forumFlight() {
+					stats.ForumFlights.Replies++
+				} else if offer.personalFlight() {
+					stats.PersonalFlights.Replies++
+				}
 			}
 			if q.peerFare && choice == ledgerForageOption {
 				stats.PeerFare.ForageReplies++
@@ -852,8 +862,12 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	}
 	if offered, ok := q.supply[q.reply]; ok {
 		started := w.applyResidentLedgerSupply(e, l, offered, ranking[0], state)
-		if started && offered.forumFlight() {
-			stats.ForumFlights.Dispatched++
+		if started {
+			if offered.forumFlight() {
+				stats.ForumFlights.Dispatched++
+			} else if offered.personalFlight() {
+				stats.PersonalFlights.Dispatched++
+			}
 		}
 		return started
 	}
