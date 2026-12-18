@@ -144,13 +144,45 @@ func TestSouthJourneyTiger(t *testing.T) {
 			t.Error(a)
 		}
 		e.inv = &inventory{}
-		e.pets.Pets[0] = &Pet{TempNo: 524, Level: 15, Owner: e.char.ID}
+		e.pets.Pets[0] = &Pet{TempNo: 524, Level: 15, GetLevel: 15, HP: 1, Owner: e.char.ID}
 		if a := w.southTiger(e); a.id != "marlon-return" {
 			t.Error(a)
 		}
-		e.pets.Pets[0].Guard = true
-		if a := w.southTiger(e); a.id != "" || !strings.Contains(a.hint, "保留旧宠") {
+		for _, n := range []int{1, 6, 7, 8, 17, 18, 19, 20, 21, 22} {
+			e.setEventDone(n)
+		}
+		for _, n := range []int{2481, 1264} {
+			w.addItem(e.inv, w.newItem(g.Items[n]))
+		}
+		pet := e.pets.Pets[0]
+		pet.FreeName = marlonPetName
+		if a := w.southTiger(e); a.id != "marlon-return" {
 			t.Error(a)
+		}
+		original := *pet
+		for name, change := range map[string]func(){
+			"pet.Guard":      func() { pet.Guard = true },
+			"pet.Items":      func() { pet.Items = []*Item{{ID: 1959}} },
+			"pet.MailItem":   func() { pet.MailItem = &Item{ID: 1959} },
+			"pet.Trans":      func() { pet.Trans = 1 },
+			"pet.Fused":      func() { pet.Fused = 1 },
+			"pet.GetLevel":   func() { pet.GetLevel = 1 },
+			"pet.Rare":       func() { pet.Rare = 1 },
+			"pet.AutoSwap":   func() { pet.AutoSwap = true },
+			"e.pets.Battle":  func() { e.pets.Battle = 0 },
+			"e.pets.Ride":    func() { e.pets.Ride = 0 },
+			"e.pets.Standby": func() { e.pets.Standby = 1 },
+			"pet.HP":         func() { pet.HP = 0 },
+		} {
+			*pet = original
+			e.pets.Battle, e.pets.Ride, e.pets.Standby = -1, -1, 0
+			change()
+			for _, route := range []string{southSeven, southEight} {
+				a := w.southNext(e, route)
+				if a.id != "" || slices.Contains(a.choices, "marlon-return") || !strings.Contains(a.hint, "保留旧宠") {
+					t.Errorf("%s %s: %+v", route, name, a)
+				}
+			}
 		}
 	})
 }
