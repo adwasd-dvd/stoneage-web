@@ -1302,6 +1302,7 @@ type Status struct {
 	Points                int                    `json:"points,omitempty"`
 	Detail                []string               `json:"detail,omitempty"`
 	ProfessionFieldSkills []ProfessionFieldSkill `json:"professionFieldSkills,omitempty"`
+	MaterialExp           []int                  `json:"materialExp,omitempty"`
 }
 
 func (*Status) MsgType() string { return "Status" }

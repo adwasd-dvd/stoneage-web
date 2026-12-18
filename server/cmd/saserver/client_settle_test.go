@@ -132,6 +132,16 @@ func TestClientMapEffect(t *testing.T) {
 	})
 }
 
+func TestClientMaterialSkill(t *testing.T) {
+	forEachClientEntry(t, func(t *testing.T, node, dir string) {
+		served, _ := servedBattleClient(t, dir)
+		cmd := exec.Command(node, "client_compat/material_test.mjs", filepath.Join(served, "menus.js"))
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("material skill: %v\n%s", err, output)
+		}
+	})
+}
+
 func TestClientPetEquipment(t *testing.T) {
 	forEachClientEntry(t, func(t *testing.T, node, dir string) {
 		served, _ := servedBattleClient(t, dir)
@@ -170,4 +180,17 @@ func TestClientPetDrain(t *testing.T) {
 			t.Fatalf("pet drain: %v\n%s", err, output)
 		}
 	})
+}
+
+func TestClientMaterialPanelMatchesSource(t *testing.T) {
+	src, err := os.ReadFile("../../../client/src/menus.ts")
+	if os.IsNotExist(err) {
+		t.Skip("requires client sources")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(src), clientMaterialPanel) != 1 {
+		t.Fatal("client_compat/material.js must match the panel in menus.ts")
+	}
 }

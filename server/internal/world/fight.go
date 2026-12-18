@@ -1546,7 +1546,7 @@ func (w *World) statusOf(e *entity) *proto.Status {
 		HP: hp, MaxHp: s.MaxHP, Mp: min(c.MP, s.MaxMP), MaxMp: s.MaxMP, Atk: s.Atk, Def: s.Def, Agi: s.Quick,
 		Charm: s.Charm, DP: c.DP, Vital: c.Vital, Str: c.Str, Tgh: c.Tgh, Dex: c.Dex,
 		Attrs: s.Attr[:], Hometown: c.Hometown, Trans: c.Trans, NameColor: transNameColor(c.Trans),
-		Points: c.Points, Detail: w.charDetail(e, s), ProfessionFieldSkills: w.professionFieldOptions(e)}
+		Points: c.Points, Detail: w.charDetail(e, s), MaterialExp: materialSnapshot(e), ProfessionFieldSkills: w.professionFieldOptions(e)}
 }
 
 // charDetail 是状态窗口旁边的详细资料（额外新功能，像宠物的扩展资料）：每行一段文字，客户端照着画。
