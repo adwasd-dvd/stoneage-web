@@ -226,11 +226,12 @@ function scriptHelpCards(lines) {
       if (!guide) continue;
       // Older guide reports omit all five optional counters. A separate
       // exchange_guide object identifies the newer schema even before a choice.
-      if (usageFields.some(k => row.guide[k] !== undefined)) guides.push(guide);
       const exchange = usageWithin(guide, row.exchange_guide);
-      if (exchange && exchange.requested > 0 &&
+      const hasExchange = exchange && exchange.requested > 0 &&
           exchange.requested === guide.exchange_requested && exchange.advanced === guide.exchange_advanced &&
-          usageFields.every(k => exchange[k] <= guide[k])) exchanges.push(exchange);
+          usageFields.every(k => exchange[k] <= guide[k]);
+      if (hasExchange || usageFields.some(k => row.guide[k] !== undefined)) guides.push(guide);
+      if (hasExchange) exchanges.push(exchange);
     }
     return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细");
   }

@@ -65,7 +65,14 @@ const pending = {...idle, requested:1, guide:{requested:1, advanced:0}};
 const proof = (row, usage = row.guide) => ({...history(row, row.advanced), feather_proof:usage});
 const warning = row => ({...proof(row), forum_fare_warning:row.guide});
 const peer = row => ({...proof(row), forum_feather_use:row.guide});
+const legacy = history(pending, 0);
+const inconsistent = exchange(pending, {requested:1, advanced:0, check:1});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(exchange(pending), exchange(pending)),
+    line(legacy, inconsistent),
+    line(inconsistent, legacy),
+  ]),
   scriptHelpCards([
     line(warning(fill), peer(retry)),
     line(peer(fill), warning(retry)),
@@ -168,8 +175,12 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        for card in pending_cards:
+            self.assertIn("携任务攻略（3/3 线）请求 3", card)
+            for group in ("携攻略明细", "交换攻略明细"):
+                self.assertIn(group + "（1/3 线）请求 1，复核后维持 0、检查 0、重试 0、补给 0，引擎执行 0，越过原步 0", card)
         self.assertIn("共享辅助（2/6 线）其他跳过（台账不可用 2，冷却中 3）", skipped)
         self.assertIn("共享辅助（1/6 线）达到求助次数上限 1 次", skipped)
         self.assertIn("解释器（1/6 线）其他跳过（脚本过期 3，决策队列已满 1）", skipped)
