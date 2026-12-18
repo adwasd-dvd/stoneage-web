@@ -113,6 +113,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			if template == transPetRebel && l == 25 && f == 5542 && n == 30 {
 				row.Action += poruPracticeAdvice + kaluAdvice + poruReturnAdvice + mmFordSupplyAdvice
 			}
+			if template == transPetRebel && l == 30 && f == 4000 && n == 35 {
+				row.Action += kaluAdvice
+			}
 			if template == transPetRebel && ((l == 30 && f == 4000 && n == 35) || (l == 35 && f == 20301 && n == 40)) {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
 				row.Action += row.Practice.publicAdvice(n)
@@ -286,6 +289,11 @@ func (w *World) sceneryKnowledge(e *entity, id string) *questKnowledge {
 			where = fmt.Sprintf("已在景点地图 %d，对话后请核对等级上限", d.floor)
 		}
 		k.Next = fmt.Sprintf("本人%s MM 已达 %d 级上限，%s。%s", gen, level, where, sceneryAdvice(pet.TempNo, level, d.floor, next))
+		if id == mmKaluWalk {
+			if a, _ := w.kaluEntry(e); a.ID != "" {
+				k.Next = a.Purpose + k.Next
+			}
+		}
 		if kinzoCrossing(id) != 0 && e.floor != d.floor {
 			k.Next += "近藏在场时，停在桥北面南对话，打赢后继续。"
 		}

@@ -2053,7 +2053,9 @@ export class FieldAssist {
       "s2-8d54501c95eb", "s2-034dceffba76", "s2-194e75b3b487",
     ].includes(chosen.id);
     const purchase = chosen.ticket && chosen.goldBudget > 0 && !heroCampaign && chosen.id !== "quest:marju-mail";
-    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mm-ford-supply"
+    const confirmGold = chosen.goldBudget > 0 && (confirmCraft || confirm(chosen.id === "quest:mm-kalu-transfer"
+      ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币并使用羽毛？取消将不启动任务。`
+      : chosen.id === "quest:mm-ford-supply"
       ? `${chosen.purpose} 确认支付 ${chosen.goldBudget} 石币购买补给？取消将不启动任务。`
       : chosen.id === "quest:golden-antelope"
       ? `按缺口购买福村或达那单人羽毛，每根 2000，确认支付 ${chosen.goldBudget} 石币？取消将不启动任务。`

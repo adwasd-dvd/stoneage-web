@@ -19,6 +19,7 @@ type playerAssistTask struct {
 	mine                    *mineRun
 	cedarWood               int
 	mmFord                  *mmFordOrder
+	kalu                    *kaluOrder
 	gems                    *gemTrip
 	sotWellJourney          bool // Resident started the C11 well walk with its matching stone.
 	ranch                   *ranchTrip
@@ -419,7 +420,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == mmFordSupply || command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == yamTripID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == mmKaluTransfer || command.ID == mmFordSupply || command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == yamTripID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	dragonReturn := planned == nil && command.ID == dragonReturnID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
@@ -485,7 +486,18 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
 	}
-	if gems && command.ID == mmFordSupply {
+	if gems && command.ID == mmKaluTransfer {
+		a, q := w.kaluEntry(e)
+		if a.ID == "" || !command.ConfirmTicket {
+			return nil, task.rejectStart(e, assistReasonUnavailable, "先核对路线并确认单人使用卡鲁它那集体羽毛。")
+		}
+		if q.price > 0 && (!command.ConfirmGold || command.GoldLimit < q.price) || !isResident(e) && command.GoldLimit != q.price {
+			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认卡鲁它那羽毛费用。")
+		}
+		task.kalu = &q
+		task.goldRemaining = q.price
+		task.plan = activities.Plan{ID: "mm-kalu-transfer", Title: a.Title, Solo: true}
+	} else if gems && command.ID == mmFordSupply {
 		a, q := w.mmFordSupplyEntry(e)
 		if a.ID == "" {
 			return nil, task.rejectStart(e, assistReasonUnavailable, "请核对福村现有物资和机票费用。")
@@ -1221,12 +1233,16 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.mmFord == nil && task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.kalu == nil && task.mmFord == nil && task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.kalu != nil {
+		w.stepKaluTransfer(e, task)
 		return
 	}
 	if task.mmFord != nil {

@@ -24,7 +24,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
-	mmFordCost      int
+	marefiaCost     int
 	bagOnly         bool   // A training bag remedy never authorizes selling pets or opening a stall.
 	questSeconds    int    // World-only estimate for the selected native quest.
 	marefiaLeg      string // Live departure only.
@@ -880,6 +880,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 			case mmPoruReturn:
 				reason = "下机后直接带一代 MM 去波拉岛练宠点"
+			case mmKaluTransfer:
+				a, _ := w.kaluEntry(e)
+				reason = a.Purpose
 			case mmKaluWalk:
 				reason = "陪一代 MM 去卡鲁它那看风景"
 			case mmKaluDirect:
@@ -955,9 +958,13 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
 				bid.marefiaLeg = leg
+				if leg == mmKaluTransfer {
+					q, _ := w.kaluOrder(e)
+					bid.practiceFeather, bid.marefiaCost = q.ticket, q.price
+				}
 				if leg == mmFordSupply {
 					_, q := w.mmFordSupplyEntry(e)
-					bid.mmFordCost = q.total()
+					bid.marefiaCost = q.total()
 				}
 				if leg == mmKinzoFeather {
 					if i := w.jajaFeather(e); i >= 0 {

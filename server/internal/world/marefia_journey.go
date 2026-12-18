@@ -79,12 +79,8 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	if block != "" {
 		return "", block
 	}
-	for id := range e.visible {
-		if o := w.floors[e.floor][id]; o != nil && o.ground != nil && o.ground.owner == e.char.ID {
-			if p := o.ground.pet; p != nil && p.Owner == e.char.ID && (p.TempNo == transPetRebel || p.TempNo == transPetRebl2) {
-				return "", "本人 MM 已放出。点它对话，确认上限并收回后再继续。"
-			}
-		}
+	if w.groundMarefia(e) {
+		return "", "本人 MM 已放出。点它对话，确认上限并收回后再继续。"
 	}
 	if m == nil {
 		if e.eventDone(70) {
@@ -214,10 +210,11 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		return id, progress + hint
 	}
 	if m.Level == 30 && m.TempNo == transPetRebel && floor == 4000 && e.floor != 3000 && e.floor != 200 {
-		below := max(35, e.assist.healHP)
-		hp, _ := w.maxHPMP(e)
-		if e.char.HP >= 0 && e.char.HP*100 < hp*below {
-			return "", progress + fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用单人羽毛前往卡鲁它那。", e.assistResumePercent(below))
+		if hint := w.kaluHealthBlock(e); hint != "" {
+			return "", progress + hint
+		}
+		if a, _ := w.kaluEntry(e); a.ID != "" {
+			return a.ID, progress + a.Purpose
 		}
 		leg, _ := w.kaluFeather(e)
 		switch leg {
@@ -225,6 +222,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 			return "", progress + "可手动使用卡鲁它那单人羽毛（13064），落地后继续。"
 		case mmKaluViaJaja:
 			return "", progress + "可手动使用加加村单人羽毛（13063），落地后继续。"
+		}
+		if !w.hasItem(e, 13044) && w.storedKaluTicket(e) {
+			return "", progress + "寄放店有去卡鲁它那或加加村的羽毛，请先取票再继续。"
 		}
 		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
 	}
@@ -286,4 +286,26 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		}
 	}
 	return "", progress + hint
+}
+
+func (w *World) kaluHealthBlock(e *entity) string {
+	below := max(35, e.assist.healHP)
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP >= 0 && e.char.HP*100 < hp*below {
+		return fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用羽毛前往卡鲁它那。", e.assistResumePercent(below))
+	}
+	return ""
+}
+
+// Check the whole current map: walking to a shop can take a dropped
+// spirit out of sight, but it still needs to be picked up before travel.
+func (w *World) groundMarefia(e *entity) bool {
+	for _, o := range w.floors[e.floor] {
+		if g := o.ground; g != nil && g.owner == e.char.ID {
+			if p := g.pet; p != nil && p.Owner == e.char.ID && (p.TempNo == transPetRebel || p.TempNo == transPetRebl2) {
+				return true
+			}
+		}
+	}
+	return false
 }

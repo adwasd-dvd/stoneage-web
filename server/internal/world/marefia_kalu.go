@@ -7,7 +7,7 @@ const (
 	mmKaluWalk      = "s2-32c89d275b5a"
 	mmKaluDirect    = "mm-kalu-direct"
 	mmKaluViaJaja   = "mm-kalu-via-jaja"
-	kaluAdvice      = "升到 30 级后去卡鲁它那（4000）。有单人羽毛 13064 可直达，或用 13063 到加加村后步行。"
+	kaluAdvice      = "升到 30 级后去卡鲁它那（4000）。有单人羽毛 13064 可直达，或用 13063 到加加村后步行。" + kaluShopAdvice
 )
 
 func (w *World) kaluFeather(e *entity) (string, int) {
@@ -29,6 +29,10 @@ func (w *World) jajaFeather(e *entity) int {
 }
 
 func (w *World) marefiaSoloFeather(e *entity, id int, arg string) int {
+	return w.exactMarefiaFeather(e, id, arg)
+}
+
+func (w *World) exactMarefiaFeather(e *entity, id int, arg string) int {
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		item := e.inv[i]
 		if item == nil || item.ID != id || item.QuestReward || item.Merged {
@@ -74,6 +78,12 @@ func (w *World) residentKaluLeg(e *entity, m *Pet) (*Pet, string) {
 	leg, _ := w.kaluFeather(e)
 	if leg == mmKaluDirect && w.aiWalkable(4000, 66, 55) || leg == mmKaluViaJaja && w.aiWalkable(3000, 94, 97) {
 		return m, leg
+	}
+	if q, ok := w.kaluOrder(e); ok && q.pet == m && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmKaluTransfer}) {
+		r := e.aiActor.resident
+		if r.lastScript != mmKaluTransfer || !w.now().Before(r.lastScriptUntil) {
+			return m, mmKaluTransfer
+		}
 	}
 	return nil, ""
 }

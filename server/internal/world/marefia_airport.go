@@ -5,6 +5,7 @@ import (
 
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 const (
@@ -173,9 +174,15 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
 	}
+	if leg == mmKaluTransfer {
+		if q, ok := w.kaluOrder(e); !ok || q.price != bid.marefiaCost || q.ticket != bid.practiceFeather {
+			return false
+		}
+		return w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: leg, ConfirmTicket: true}, bid.Reason, nil)
+	}
 	if leg == mmFordSupply {
 		_, q := w.mmFordSupplyEntry(e)
-		if q.total() != bid.mmFordCost {
+		if q.total() != bid.marefiaCost {
 			return false
 		}
 	}
