@@ -171,7 +171,8 @@ console.log(JSON.stringify([
     line(split({...combo, ...byRetry}, {...confirmed, ...zero}), split(combo, confirmed)),
   ]),
   scriptHelpCards([
-    line(wrong({}), wrong({fill_advanced:0})),
+    line({...wrong({}), feather_price_conflict:fillPart, feather_needs_recheck:fillPart},
+         {...wrong({fill_advanced:0}), feather_price_conflict:pending.guide}),
     line(wrong({fill_executed:null}), wrong({retry_advanced:1})),
     line(wrong({retry_executed:undefined}), wrong(byRetry)),
     line(wrong({fill_advanced:true}), wrong({fill_executed:0})),
@@ -181,8 +182,8 @@ console.log(JSON.stringify([
     line(exchange(twoOffers, {...oneReply, model_fill:0}), exchange(twoOffers, pending.guide)),
   ]),
   scriptHelpCards([
-    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}}),
-         exchange({...fill, guide:{...fill.guide, fill_offered:1, model_fill:1}})),
+    line({...warning({...pending, guide:oneReply}), feather_price_conflict:oneReply},
+         {...exchange({...fill, guide:confirmed}), feather_needs_recheck:confirmed}),
     line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:0}}),
          exchange({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}})),
     line(warning(fill), exchange(fill)),
@@ -384,6 +385,13 @@ console.log(JSON.stringify([
         for name in ("论坛异价提醒", "同票购飞凭据明细"):
             self.assertIn(name + "分项（1/4 线）补给复核通过 1，按原报价结算 1，越过原步 1", outcome_forum)
             self.assertNotIn(name + "分项", invalid_forum)
+        for name in ("羽毛历史异价", "羽毛历史待复验"):
+            self.assertIn(name + "分项（1/4 线）补给复核通过 1，按原报价结算 1，越过原步 1", outcome_forum)
+            self.assertNotIn(name, invalid_forum + forum_player + forum_resident)
+        self.assertIn("羽毛历史异价补给回复（1/6 线）可选补给 1，模型返回补给 1，复核通过 0", player_evidence)
+        self.assertNotIn("羽毛历史待复验", player_evidence)
+        self.assertIn("羽毛历史待复验补给回复（1/6 线）可选补给 1，模型返回补给 1，复核通过 1", resident_evidence)
+        self.assertNotIn("羽毛历史异价", resident_evidence)
         self.assertNotIn("分项", player_evidence + resident_evidence)
         for name in ("交换攻略明细", "攻略不含交换记录"):
             self.assertIn(name + "补给回复（2/2 线）可选补给 2，模型返回补给 1，复核通过 0", split_evidence)

@@ -100,6 +100,8 @@ func (p assistHelpPlan) matches(other assistHelpPlan) bool {
 // Process totals on the world loop. These are overlapping stages, not
 // disjoint outcomes. A preview is a selection, never an execution.
 type ScriptHelpStats struct {
+	FeatherPriceConflict     scriptHelpUsage  `json:"feather_price_conflict,omitzero"`
+	FeatherNeedsRecheck      scriptHelpUsage  `json:"feather_needs_recheck,omitzero"`
 	WithFeatherProof         uint64           `json:"with_feather_proof,omitempty"`
 	AdvancedWithFeatherProof uint64           `json:"advanced_with_feather_proof,omitempty"`
 	FeatherProof             scriptHelpUsage  `json:"feather_proof,omitzero"`
@@ -158,6 +160,12 @@ func (q *assistHelpRequest) choiceGroups(yield func(*interpreterChoiceCounts) bo
 // Use the original evidence even when the reply arrives after a change.
 // Groups overlap, so a request can contribute to several of them.
 func (q *assistHelpRequest) evidenceGroups(yield func(*scriptHelpUsage) bool) {
+	if q.plan.FeatherPriceConflict != "" && !yield(&q.stats.FeatherPriceConflict) {
+		return
+	}
+	if q.plan.FeatherNeedsRecheck != "" && !yield(&q.stats.FeatherNeedsRecheck) {
+		return
+	}
 	if q.plan.ForumFareWarning != "" && !yield(&q.stats.ForumFareWarning) {
 		return
 	}

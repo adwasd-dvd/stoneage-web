@@ -261,7 +261,7 @@ function scriptHelpCards(lines) {
     const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
     if (complete(rest)) return {...detail, remainder: rest};
   }
-  function forumDetails(rows, detailedRows) {
+  function featherDetails(rows, detailedRows) {
     // Each signal can overlap flight evidence. Validate against the actor's
     // full funnel independently, including requests still awaiting a choice.
     function group(field, label) {
@@ -276,7 +276,9 @@ function scriptHelpCards(lines) {
       return describeUsage(details, label);
     }
     const text = group("forum_fare_warning", "论坛异价提醒") +
-      group("forum_feather_use", "论坛同价多人实耗");
+      group("forum_feather_use", "论坛同价多人实耗") +
+      group("feather_price_conflict", "羽毛历史异价") +
+      group("feather_needs_recheck", "羽毛历史待复验");
     return text && text + "同一请求可携带多种线索，各组不相加。";
   }
   function guideDetails(rows, detailedRows) {
@@ -593,11 +595,11 @@ function scriptHelpCards(lines) {
         detailedRows.add(parent);
       }
     }
-    const forum = forumDetails(rows, detailedRows);
+    const signals = featherDetails(rows, detailedRows);
     const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
       describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
       describe(feathers, "携同票购飞凭据") + describeUsage(flights, "同票购飞凭据明细") +
-      forum + (guides.length || feathers.length || forum ? "携带线索不代表采纳。" : "");
+      signals + (guides.length || feathers.length || signals ? "携带线索不代表采纳。" : "");
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
