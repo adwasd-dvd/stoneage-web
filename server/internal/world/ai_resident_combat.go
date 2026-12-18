@@ -423,11 +423,12 @@ func (w *World) residentTrainingNeedsWithdrawal(e *entity, player *battle.Fighte
 	practice := r.training.fordePractice
 	atFordePractice := practice != nil && !practice.walkingBack && e.floor == practice.door.exitFloor &&
 		area.Floor == e.floor && area.Index == practice.encounter
-	if !atFordePractice && (r.intent.Goal == "pet" || r.intent.Goal == "quest") {
+	atMountCamp := r.mountCampArea != 0 && r.mountCampArea == area.Index && area.Floor == e.floor && r.intent.Goal == "pet"
+	if !atFordePractice && !atMountCamp && (r.intent.Goal == "pet" || r.intent.Goal == "quest") {
 		return false
 	}
 	route := residentNativeRouteByID(r.nativeRouteID)
-	atTraining := atFordePractice || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
+	atTraining := atFordePractice || atMountCamp || e.aiActor.goal == "train" || r.training.assigned && r.training.area == area.Index ||
 		route != nil && route.Destination.Floor == e.floor && route.Destination.Encounter == area.Index
 	if !atTraining {
 		return false

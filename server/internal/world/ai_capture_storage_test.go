@@ -839,7 +839,7 @@ func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time)
 	r.returning = true
 	r.petChoiceRoom = &battleRoom{practiceArea: w.trainingTransportArea(stop)}
 	w.improveResidentBattlePet(e)
-	if e.pets.Battle != old || r.practicePet != nil || r.mountCamp || r.previousBattlePet != nil {
+	if e.pets.Battle != old || r.practicePet != nil || r.mountCampArea != 0 || r.previousBattlePet != nil {
 		t.Fatal("veteran not restored during retreat")
 	}
 	r.returning, r.petChoiceRoom = false, nil

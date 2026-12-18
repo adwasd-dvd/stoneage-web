@@ -913,7 +913,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 			if e.floor == stop.floor {
 				w.pauseResidentTraining(e)
 				w.beginResidentPractice(e, slot)
-				r.mountCamp = true
+				r.mountCampArea = stop.encounter
 			}
 			return true
 		}
@@ -1428,7 +1428,7 @@ func (w *World) residentMountCamp(e *entity, slot int) (trainingTransportStop, b
 			e.busy() || w.now().Before(r.retryTrainingRoute) || w.fishingTrainingTransport() == nil {
 			return none, false
 		}
-	} else if !r.mountCamp || pet != r.practicePet || slot != e.pets.Battle || r.previousBattlePet == nil {
+	} else if r.mountCampArea == 0 || pet != r.practicePet || slot != e.pets.Battle || r.previousBattlePet == nil {
 		return none, false
 	}
 	team := residentWithBattlePet(e, slot)
@@ -1436,7 +1436,7 @@ func (w *World) residentMountCamp(e *entity, slot int) (trainingTransportStop, b
 	probe.char.Level = pet.Level
 	for i := len(trainingTransportStops) - 1; i >= 0; i-- {
 		stop := trainingTransportStops[i]
-		if stop.level > pet.Level || stop.level < 34 || !depart && (e.floor != stop.floor || r.trainingRide.last != stop.name) {
+		if stop.level > pet.Level || stop.level < 34 || !depart && (stop.encounter != r.mountCampArea || e.floor != stop.floor || r.trainingRide.last != stop.name) {
 			continue
 		}
 		var landing trainingTransportStop
