@@ -484,7 +484,9 @@ func (w *World) residentBagSaleDoor(e *entity) (aiWaypoint, bool) {
 		}
 	}
 	offer, door := w.residentTownItemSale(village)
-	if offer.shop == nil || door.exitFloor == c.petShopFloor || !reachable(village, door) {
+	// Selling excess from a stack may leave the same number of occupied
+	// slots. Keep the warehouse fallback available in that case.
+	if offer.shop == nil || offer.slot < data.EquipSlots || offer.slot >= data.ItemSlots || e.inv[offer.slot] == nil || offer.count != e.inv[offer.slot].count() || door.exitFloor == c.petShopFloor || !reachable(village, door) {
 		return aiWaypoint{}, false
 	}
 	if _, ok := w.gateArrival(village, door, offer.shop.floor); !ok {

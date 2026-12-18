@@ -929,7 +929,9 @@ func (w *World) stepResidentRuleAction(e *entity) {
 // treatment still use the complete market quote.
 func (w *World) walkResidentHomeMarket(e *entity) bool {
 	r := e.aiActor.resident
-	if !w.aiActors.adaptiveTraining || r.fundingTreatment || (r.intent.Goal == "market" && w.now().Before(r.intent.Until) && !residentSelectedBid(r.intent).bagOnly && !legacyBagSale(r.intent)) {
+	// The short market intent may expire during the walk. An ordinary
+	// market trip still gets a fresh quote, never a saved price or pet.
+	if !w.aiActors.adaptiveTraining || r.fundingTreatment || (r.intent.Goal == "market" && !residentSelectedBid(r.intent).bagOnly && !legacyBagSale(r.intent)) {
 		return w.walkResidentTownMarket(e, 0)
 	}
 	if e.floor != r.circuit.villageFloor || w.residentClinicBeforeMarket(e) {

@@ -37,6 +37,21 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		if trainingBagChoice(w, e) != nil {
 			t.Fatal("selling a pet cannot free item space")
 		}
+		var partial bool
+		for _, def := range game.Items {
+			if !residentMeat(def) {
+				continue
+			}
+			e.inv[data.EquipSlots] = w.newItem(def)
+			e.inv[data.EquipSlots].Pile = residentMeatReserve + 1
+			if offer, _ := w.residentTownItemSale(e); offer.shop != nil && offer.count == 1 {
+				partial = true
+				break
+			}
+		}
+		if !partial || trainingBagChoice(w, e) != nil {
+			t.Fatal("partial meat sale cannot free a slot")
+		}
 		_, valuable := residentTestJunk(t, w, e)
 		e.inv[data.EquipSlots] = w.newItem(valuable)
 		w.warpForAny(e, fishingOutskirts, 118, 663, false)
@@ -54,7 +69,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		w.warpForAny(e, fishingVillage, 91, 90, false)
 		r.returning = true
 		saved := r.intent
-		for _, intent := range []residentIntent{saved, {Goal: "market", Reason: residentBagSaleReason, Until: now.Add(time.Minute)}, {Goal: "market", Until: now.Add(-time.Minute)}, {}} {
+		for _, intent := range []residentIntent{saved, {Goal: "market", Reason: residentBagSaleReason, Until: now.Add(time.Minute)}, {Goal: "market", Reason: residentBagSaleReason, Until: now.Add(-time.Minute)}, {}} {
 			r.intent = intent
 			if w.walkResidentHomeMarket(e) {
 				t.Fatal("implicit return diverted to pet shop")
@@ -72,6 +87,10 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		r.intent = residentIntent{Goal: "market", Until: now.Add(time.Minute)}
 		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
 			t.Fatal("ordinary market lost buyer")
+		}
+		r.intent.Until = now.Add(-time.Minute)
+		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
+			t.Fatal("long ordinary market trip lost buyer")
 		}
 		r.intent = saved
 		r.returning = false
