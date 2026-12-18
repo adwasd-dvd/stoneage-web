@@ -153,6 +153,8 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 		t.sendStatus(e, "running", "步行前往"+k.pet+"捕获点", false)
 		if e.floor == k.floor {
 			exit = aiWaypoint{x: k.x, y: k.y}
+		} else if k.floor == 10201 && fishSeaReturn(e.floor).exitFloor != 0 {
+			exit = fishSeaReturn(e.floor)
 		} else {
 			exit = fishSiteExit(e.floor)
 		}
@@ -160,12 +162,8 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 		t.sendStatus(e, "running", "前往阿布一层练宠区", false)
 
 		switch e.floor {
-		case 200:
-			exit = aiWaypoint{x: 174, y: 402, exitFloor: 10203}
-		case 10203:
-			exit = aiWaypoint{x: 8, y: 6, exitFloor: 10202}
-		case 10202:
-			exit = aiWaypoint{x: 9, y: 7, exitFloor: 10201}
+		case 200, 10203, 10202:
+			exit = fishSeaReturn(e.floor)
 		case 10201:
 			exit = aiWaypoint{x: 6, y: 4, exitFloor: 1100}
 		case 1100:
@@ -184,7 +182,7 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 		}
 	}
 	if e.floor == 10202 {
-		out := f.site != nil
+		out := exit.exitFloor == 10203
 		y := 27
 		if out {
 			y = 33
@@ -245,4 +243,16 @@ func (w *World) stepFishTrip(e *entity, t *playerAssistTask) {
 		exit = f.road[0]
 	}
 	walk(exit)
+}
+
+func fishSeaReturn(floor int) aiWaypoint {
+	switch floor {
+	case 200:
+		return aiWaypoint{x: 174, y: 402, exitFloor: 10203}
+	case 10203:
+		return aiWaypoint{x: 8, y: 6, exitFloor: 10202}
+	case 10202:
+		return aiWaypoint{x: 9, y: 7, exitFloor: 10201}
+	}
+	return aiWaypoint{}
 }

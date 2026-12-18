@@ -17,9 +17,23 @@ func fishSiteTarget(id string) *katanCatch {
 	return nil
 }
 
+func (w *World) hasOtherFish(e *entity, target katanCatch) bool {
+	for _, other := range katanHunts {
+		if other.floor == target.floor || !w.currentFish(e, other) {
+			continue
+		}
+		for _, pet := range e.pets.Pets {
+			if katanProspect(pet) && pet.TempNo == other.temp {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (w *World) fishSiteEntry(e *entity, k katanCatch) proto.AssistScript {
 	return proto.AssistScript{ID: k.siteID(), Title: "卡坦捉鱼 · 步行去抓" + k.pet, Native: true, Category: "任务", Folder: "版本任务 › 1.82",
-		Purpose: "从卡坦或阿布一层经柯奥步行，到捕获点停止。", Steps: []string{"愿藏守桥请手动挑战。去奇喀喀外需通行证 2422，缺证请在柯奥（86,107）自行购买。", "抵达后刷新目录，另选抓宠。"}, Reason: w.fishSiteBlock(e, k)}
+		Purpose: "从卡坦、阿布一层或另一处鱼点步行，到捕获点停止。", Steps: []string{"愿藏守桥请手动挑战。双向穿过海底洞窟需通行证 2422，缺证请在柯奥（86,107）自行购买。", "抵达后刷新目录，另选抓宠。"}, Reason: w.fishSiteBlock(e, k)}
 }
 
 func (w *World) fishSiteBlock(e *entity, k katanCatch) string {
@@ -34,9 +48,10 @@ func (w *World) fishSiteBlock(e *entity, k katanCatch) string {
 	}
 	switch e.floor {
 	case 10001, 100, 1100, 10201:
-	case 10202, 10203, 200:
-		if k.floor != 200 {
-			return "请先回到海底洞窟一层"
+	case 10202:
+	case 10203, 200:
+		if k.floor == 10201 && w.fishGate(e, false) == nil {
+			return "请备好海底洞窟通行证 2422，并核对返程关卡"
 		}
 	default:
 		return "请先到卡坦、阿布一层或柯奥沿线"
