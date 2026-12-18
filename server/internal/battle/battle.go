@@ -188,10 +188,12 @@ type Fighter struct {
 	guard   bool // 本回合防御中
 	com     Kind // 本回合的行动（反击只在攻击或不防守时发生）
 	status  [stCount]int
-	duckMod int // 本回合被攻击时的闪避加成（不防守战法）
-	ctrMod  int // 本回合的反击加成（不防守战法）
-	charge  int // 蓄力剩余回合；-1 表示没在蓄力
-	chargeP int // 蓄力完成后的攻击力加成 %
+	duckMod int    // 本回合被攻击时的闪避加成（不防守战法）
+	ctrMod  int    // 本回合的反击加成（不防守战法）
+	charge  int    // 蓄力剩余回合；-1 表示没在蓄力
+	chargeP int    // 蓄力完成后的攻击力加成 %
+	chargeT int    // 原选目标，失效后按普通攻击另选
+	chargeN string // 跨回合保留技能名
 	hidden  bool
 	earthP  int    // 地球一周：下回合的伤害加成 %
 	earthT  int    // 地球一周：钻地时选的目标（原版 CHAR_WORKBATTLECOM2，下回合 BATTLE_TargetAdjust 打它，倒了才另选）
@@ -946,13 +948,13 @@ func (b *Battle) act(f *Fighter, c Command, ev *[]Event) {
 	case f.charge > 0:
 		f.charge--
 		e := base
-		e.Kind = Charge
+		e.Kind, e.Skill = Charge, f.chargeN
 		*ev = append(*ev, e)
 		return
 	case f.charge == 0:
 		f.charge = -1
-		f.Atk = f.modifiedAttack() + int(float64(f.modifiedAttack())*float64(f.chargeP)*0.01)
-		b.attackSeq(f, c.Target, attackOpts{name: "突击", encloseHit: true}, ev)
+		f.Atk = f.modifiedAttack() + int(float64(f.FixAtk)*float64(f.chargeP)*0.01)
+		b.attackSeq(f, f.chargeT, attackOpts{name: f.chargeN, encloseHit: true}, ev)
 		return
 	case f.hidden:
 		f.hidden = false
