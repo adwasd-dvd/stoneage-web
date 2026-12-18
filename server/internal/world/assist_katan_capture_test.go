@@ -15,9 +15,7 @@ func testKatanPlayer(t *testing.T, cross bool) {
 		t.Fatal(len(katanHunts))
 	}
 	for _, k := range katanHunts {
-		if cross && k.floor != 200 {
-			continue
-		}
+
 		t.Run(k.pet, func(t *testing.T) {
 			w, db := setupQuestChains(t)
 			c := newChar(t, db, "fish", k.floor, k.x, k.y)
@@ -195,7 +193,11 @@ func captureKatanFish(t *testing.T, w *World, e *entity, cl *fakeClient, k katan
 
 func checkFishCrossing(t *testing.T, w *World, e *entity, cl *fakeClient, k katanCatch, now *time.Time) {
 	t.Helper()
-	dest, _ := katanSite(airlineFishSam, k.temp == 221)
+	route := airlineFishSam
+	if k.floor == 10201 {
+		route = airlineFishQika
+	}
+	dest, _ := katanSite(route, k.temp <= 222)
 	cmd := proto.AssistTaskControl{ID: dest.siteID()}
 	if task, _ := w.startAssistTask(e, cmd); task != nil {
 		t.Error("no pass")

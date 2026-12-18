@@ -47,8 +47,7 @@ func (w *World) fishSiteBlock(e *entity, k katanCatch) string {
 		return "请让待交的鱼休息"
 	}
 	switch e.floor {
-	case 10001, 100, 1100, 10201:
-	case 10202:
+	case 10001, 100, 1100, 10201, 10202:
 	case 10203, 200:
 		if k.floor == 10201 && w.fishGate(e, false) == nil {
 			return "请备好海底洞窟通行证 2422，并核对返程关卡"

@@ -509,6 +509,13 @@ func checkKatanCrossing(t *testing.T, after *World, back *entity, fish *Pet) {
 	if after.katanSamTrip(back) == nil || after.hasItem(back, 13041) || after.hasItem(back, 13061) || after.hasItem(back, 2422) {
 		t.Fatal("missing transfer or unexpected tickets")
 	}
+	r := back.aiActor.resident
+	savedTrial := r.nextScriptTrial
+	r.nextScriptTrial = now.Add(time.Minute)
+	if after.stepKatanCrossing(back) || back.char.Gold != gold {
+		t.Fatal("paid during cooldown")
+	}
+	r.nextScriptTrial = savedTrial
 	fish.KatanCatch = false
 	if after.stepKatanCrossing(back) {
 		t.Fatal("personal fish started trip")

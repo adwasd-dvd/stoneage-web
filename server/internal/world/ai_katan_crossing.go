@@ -82,13 +82,20 @@ func (w *World) katanSamTrip(e *entity) *katanTransfer {
 		if trip.buy.shop == nil {
 			return nil
 		}
+		// Only the preview pays here. The shop debits the actual actor.
+		probe.char.Gold -= trip.buy.good.price
 		goal := residentCounter(trip.buy.shop)
 		if !goal.reached(probe.x, probe.y) && len(w.searchAIResidentPath(&probe, probe.x, probe.y, goal, 80)) == 0 {
 			return nil
 		}
 	}
 	probe.floor, probe.x, probe.y = 1000, 92, 99
-	if _, ok := w.residentScriptStart(&probe, p); !ok || len(w.scriptShortfalls(&probe, p)) != 0 {
+	// Start includes residentScriptReady (cooldown, health and bag).
+	// This transfer only covers the fare. Decline extra supply trips.
+	if _, ok := w.residentScriptStart(&probe, p); !ok {
+		return nil
+	}
+	if orders, gap := w.residentScriptPreparation(&probe, p); gap != nil || len(orders) != 0 || len(w.scriptShortfalls(&probe, p)) != 0 {
 		return nil
 	}
 	return trip
