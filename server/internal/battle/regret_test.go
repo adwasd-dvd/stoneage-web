@@ -91,3 +91,66 @@ func TestRegretNativeDefenseAndFollowUp(t *testing.T) {
 		}
 	}
 }
+
+// These saved IDs coexist. GMSV PETSKILL_Regret searches for 防% only,
+// so the regional 防-50% leaves defense intact despite the old tooltip.
+func TestSpecialLessonVariants(t *testing.T) {
+	dir := os.Getenv("STONEAGE_TEST_DATA")
+	if dir == "" {
+		t.Skip("requires battle pack")
+	}
+	book, err := data.LoadBattle(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, atk, def, stun, turns int }{
+		{640, 260, 50, 50, 0}, {832, 260, 100, 20, 0}, {638, 200, 100, 0, 2}, {831, 140, 100, 0, 1}, {833, 140, 100, 0, 2},
+	} {
+		s := book.Skills[tc.id]
+		if s == nil {
+			t.Fatal(tc.id)
+		}
+		observed := false
+		for seed := uint64(1); seed <= 64; seed++ {
+			foe := bigFoe(10)
+			b, p := skillBattle(seed, foe)
+			p.FixAtk, p.Def, p.FixDef = 200, 100, 100
+			c := b.setup(p, Command{Kind: Attack, Target: 10, Skill: s})
+			if p.Atk != tc.atk || p.Def != tc.def {
+				t.Fatal(tc, p.Atk, p.Def)
+			}
+			if tc.stun > 0 {
+				if n, ok := optNum(s.Option, "命%"); !ok || n != tc.stun {
+					t.Fatal(tc, n)
+				}
+				break
+			}
+			var events []Event
+			b.skillAttack(p, c, &events)
+			if turns := foe.status[StParalysis]; turns != 0 {
+				if int(turns) != tc.turns {
+					t.Fatal(tc, turns)
+				}
+				observed = true
+				break
+			}
+		}
+		if tc.turns > 0 && !observed {
+			t.Fatal("no paralysis", tc)
+		}
+	}
+	for _, id := range []int{614, 830} {
+		lo, hi := 6, 8
+		if id == 830 {
+			lo, hi = 3, 5
+		}
+		for seed := uint64(1); seed <= 32; seed++ {
+			b, p := skillBattle(seed, bigFoe(10))
+			p.Loyalty = 99
+			c := b.setup(p, Command{Kind: Attack, Target: 10, Skill: book.Skills[id]})
+			if c.chestnutShots != New(rnd(seed)).randi(lo, hi) {
+				t.Fatal(id, seed, c.chestnutShots)
+			}
+		}
+	}
+}

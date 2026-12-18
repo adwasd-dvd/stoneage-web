@@ -40,7 +40,8 @@ func TestSpecialLessonWindows(t *testing.T) {
 		file                      string
 		temp, skill, price, count int
 	}{
-		{"01", 304, 12, 15000, 7}, {"02", 291, 210, 3000, 1}, {"04", 957, 503, 2000, 2}, {"06", 301, 615, 10000, 7}, {"08", 768, 543, 1000, 8},
+		{"01", 304, 12, 15000, 7}, {"02", 291, 210, 3000, 1}, {"04", 957, 503, 2000, 2}, {"06", 301, 615, 10000, 8}, {"08", 768, 543, 1000, 11},
+		{"08", 1133, 830, 2000, 11}, {"06", 1178, 831, 10000, 8}, {"08", 1186, 832, 10000, 11}, {"08", 1179, 833, 10000, 11},
 	} {
 		n := findNPC(t, w, "NPC_FreePetSkill", "freeshop"+tc.file+".arg")
 		list := w.petSkillShopList(n)
@@ -107,9 +108,20 @@ func TestSpecialLessonWindows(t *testing.T) {
 }
 
 func TestResidentSpecialLesson(t *testing.T) {
+	for _, tc := range []struct {
+		file               string
+		temp, skill, price int
+	}{
+		{"04", 957, 503, 2000}, {"08", 1133, 830, 2000}, {"06", 1178, 831, 10000}, {"08", 1186, 832, 10000}, {"08", 1179, 833, 10000},
+	} {
+		t.Run(fmt.Sprint(tc.skill), func(t *testing.T) { testResidentLesson(t, tc.file, tc.temp, tc.skill, tc.price) })
+	}
+}
+
+func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 	w := specialLessonWorld(t)
-	n := findNPC(t, w, "NPC_FreePetSkill", "freeshop04.arg")
-	en := enemyOfTemp(t, w.game, 957)
+	n := findNPC(t, w, "NPC_FreePetSkill", "freeshop"+file+".arg")
+	en := enemyOfTemp(t, w.game, temp)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -129,7 +141,7 @@ func TestResidentSpecialLesson(t *testing.T) {
 		for i := range p.Skills {
 			p.Skills[i] = 1
 		}
-		e.char.Gold = 60000
+		e.char.Gold = 140000
 		if w.stepResidentSpecialLesson(e) {
 			t.Error("full bar")
 		}
@@ -138,8 +150,8 @@ func TestResidentSpecialLesson(t *testing.T) {
 		if w.stepResidentSpecialLesson(e) {
 			t.Error("overspent")
 		}
-		e.char.Gold = 60000
-		if !w.stepResidentUsefulItems(e) || e.char.Gold != 58000 || p.Skills[0] != 503 || w.stepResidentSpecialLesson(e) {
+		e.char.Gold = 140000
+		if !w.stepResidentUsefulItems(e) || e.char.Gold != 140000-price || p.Skills[0] != skill || w.stepResidentSpecialLesson(e) {
 			t.Error("lesson", p.TempNo, p.Slot, p.Skills, e.char.Gold, profile.goal)
 			return
 		}
@@ -148,7 +160,7 @@ func TestResidentSpecialLesson(t *testing.T) {
 		<-barrier
 		raw, err := w.db.GetKV(t.Context(), profile.key)
 		var saved aiActorSave
-		if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Gold != 58000 || parsePets(saved.Pets).Pets[slot].Skills[0] != 503 {
+		if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.Gold != 140000-price || parsePets(saved.Pets).Pets[slot].Skills[0] != skill {
 			t.Error("save")
 			return
 		}
@@ -164,11 +176,27 @@ func TestResidentSpecialLesson(t *testing.T) {
 		player.HP, player.MaxHP, player.Def = 800, 800, 300
 		pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.Def, pet.Quick = 60, 100, 250, 250, 150, 100
 		w.aiBattleCommands(e)
-		if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != 503 {
-			t.Errorf("drain command %+v %+v", ft.cmd, ft.petCmd)
+		if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != skill {
+			t.Errorf("lesson command %+v %+v", ft.cmd, ft.petCmd)
 			return
 		}
-		ft.b.Resolve(map[int]battle.Command{ft.slot: *ft.cmd, pet.Slot: *ft.petCmd})
+		events := ft.b.Resolve(map[int]battle.Command{ft.slot: *ft.cmd, pet.Slot: *ft.petCmd})
+		if skill != 503 {
+			hits := 0
+			for _, ev := range events {
+				if ev.Actor == pet.Slot && ev.Kind == battle.Attack {
+					hits++
+				}
+			}
+			if foe.HP >= 2000 || hits == 0 || skill == 830 && (hits < 3 || hits > 5 && hits != 8) || (skill == 831 || skill == 833) && hits != 4 || skill == 832 && hits != 1 {
+				t.Error("skill attack", skill, hits, foe.HP)
+			}
+			foe.HP = foe.MaxHP / 2
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("low HP target")
+			}
+			return
+		}
 		if pet.HP <= 60 {
 			t.Error("drain did not restore HP", pet.HP)
 		}
