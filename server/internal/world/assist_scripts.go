@@ -117,6 +117,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entries = append(entries, w.playerJourneyEntry(e, journey))
 			}
 		}
+		entries = w.appendKatanHunts(entries, e)
 		if _, _, ok := w.playerCaptureDestination(doctorKatanSpot.assistID()); ok {
 			entries = append(entries, w.doctorHuntEntry(e))
 		}

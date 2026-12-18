@@ -1,6 +1,8 @@
 package world
 
 import (
+	"fmt"
+
 	"sa/server/internal/activities"
 	"sa/server/internal/proto"
 )
@@ -163,12 +165,18 @@ func (c *playerAssistCapture) matchesLevel(level int) bool {
 	if c.spot == doctorKatanSpot {
 		return level == 15 || level == 16
 	}
+	if k := c.spot.fishTarget(); k != nil {
+		return level >= k.low && level <= k.high
+	}
 	return level == 1
 }
 
 func (c *playerAssistCapture) targetName() string {
 	if c.spot == doctorKatanSpot {
 		return "15–16 级" + c.name
+	}
+	if k := c.spot.fishTarget(); k != nil {
+		return fmt.Sprintf("%d–%d 级%s", k.low, k.high, k.pet)
 	}
 	return "Lv.1 " + c.name
 }
