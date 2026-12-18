@@ -80,70 +80,7 @@ func TestPlayerKatanCapture(t *testing.T) {
 					t.Error("stop")
 					return
 				}
-				task, r := w.startAssistTask(e, proto.AssistTaskControl{ID: k.spot().assistID()})
-				if task == nil {
-					t.Error(r)
-					return
-				}
-				now = now.Add(time.Second)
-				w.tickPlayerAssistTasks()
-				a := w.game.Battle.AreaAt(k.floor, k.x, k.y)
-				found := false
-				for seed := uint64(1); seed < 10000 && !found; seed++ {
-					for _, s := range battle.PickEnemies(w.game.Battle, a, rand.New(rand.NewPCG(seed, 17)), w.encounterCharacter(e)) {
-						if s.Temp.TempNo == k.temp && s.Level >= k.low && s.Level <= k.high {
-							w.rnd = rand.New(rand.NewPCG(seed, 17))
-							found = true
-							break
-						}
-					}
-				}
-				cl.take()
-				now = now.Add(11 * time.Second)
-				w.tickPlayerAssistTasks()
-				start, ok := find[*proto.BattleStart](cl.take())
-				if !found || !ok || start.AssistCapture != k.pet || e.fight == nil {
-					t.Error("battle", found, ok, task.state, task.detail)
-					return
-				}
-				for _, f := range start.Fighters {
-					if f.Slot >= 10 && !f.CaptureDenied && (f.Name != k.pet || f.Level < k.low || f.Level > k.high) {
-						t.Error("wrong offer", f.Name)
-					}
-				}
-				for range 160 {
-					ft := e.fight
-					if ft == nil {
-						break
-					}
-					ft.cmd = &battle.Command{Kind: battle.Escape}
-					if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
-						ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
-					}
-					if !task.capture.caught {
-						for _, foe := range ft.b.F {
-							if k.matches(foe) && foe.Alive() && foe.Enemy() {
-								if ft.petCmd != nil && foe.HP > 1 && battle.CaptureRate(ft.b.F[ft.slot], foe) < 25 {
-									ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
-									ft.petCmd = &battle.Command{Kind: battle.Attack, Skill: mercy, Target: foe.Slot}
-								} else {
-									ft.cmd = &battle.Command{Kind: battle.Capture, Target: foe.Slot}
-									w.lockFishCapture(e, task.capture, k, ft.cmd)
-									if ft.cmd.CaptureOnly != foe {
-										t.Error("target")
-										return
-									}
-								}
-								break
-							}
-						}
-					}
-					w.tryResolve(ft.room)
-					now = now.Add(time.Second)
-				}
-				if task.state != "done" || !task.capture.caught {
-					t.Error("catch", task.state, task.detail)
-				}
+				captureKatanFish(t, w, e, cl, k, &now)
 			})
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("hunt")
@@ -167,11 +104,82 @@ func TestPlayerKatanCapture(t *testing.T) {
 				}
 				if count != 1 || !e.eventNow(35) || w.hasItem(e, 2607) != (k.temp <= 222) || w.playerCaptureBlock(e, k.spot()) == "" {
 					t.Error("reload", count)
+					return
 				}
+				checkKatanAbu(t, w, e, k, &now)
 			})
 			if w.Panics() != 0 {
 				t.Fatal("panic")
 			}
 		})
+	}
+}
+
+func captureKatanFish(t *testing.T, w *World, e *entity, cl *fakeClient, k katanCatch, now *time.Time) {
+	t.Helper()
+	mercy := w.game.Battle.Skills[626]
+	task, r := w.startAssistTask(e, proto.AssistTaskControl{ID: k.spot().assistID()})
+	if task == nil {
+		t.Error(r)
+		return
+	}
+	*now = now.Add(time.Second)
+	w.tickPlayerAssistTasks()
+	a := w.game.Battle.AreaAt(k.floor, k.x, k.y)
+	found := false
+	for seed := uint64(1); seed < 10000 && !found; seed++ {
+		for _, s := range battle.PickEnemies(w.game.Battle, a, rand.New(rand.NewPCG(seed, 17)), w.encounterCharacter(e)) {
+			if s.Temp.TempNo == k.temp && s.Level >= k.low && s.Level <= k.high {
+				w.rnd = rand.New(rand.NewPCG(seed, 17))
+				found = true
+				break
+			}
+		}
+	}
+	cl.take()
+	*now = now.Add(11 * time.Second)
+	w.tickPlayerAssistTasks()
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !found || !ok || start.AssistCapture != k.pet || e.fight == nil {
+		t.Error("battle", found, ok, task.state, task.detail)
+		return
+	}
+	for _, f := range start.Fighters {
+		if f.Slot >= 10 && !f.CaptureDenied && (f.Name != k.pet || f.Level < k.low || f.Level > k.high) {
+			t.Error("wrong offer", f.Name)
+		}
+	}
+	for range 160 {
+		ft := e.fight
+		if ft == nil {
+			break
+		}
+		ft.cmd = &battle.Command{Kind: battle.Escape}
+		if ft.pet >= 0 && ft.b.F[ft.slot+5].Alive() {
+			ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+		}
+		if !task.capture.caught {
+			for _, foe := range ft.b.F {
+				if k.matches(foe) && foe.Alive() && foe.Enemy() {
+					if ft.petCmd != nil && foe.HP > 1 && battle.CaptureRate(ft.b.F[ft.slot], foe) < 25 {
+						ft.cmd = &battle.Command{Kind: battle.Guard, Target: -1}
+						ft.petCmd = &battle.Command{Kind: battle.Attack, Skill: mercy, Target: foe.Slot}
+					} else {
+						ft.cmd = &battle.Command{Kind: battle.Capture, Target: foe.Slot}
+						w.lockFishCapture(e, task.capture, k, ft.cmd)
+						if ft.cmd.CaptureOnly != foe {
+							t.Error("target")
+							return
+						}
+					}
+					break
+				}
+			}
+		}
+		w.tryResolve(ft.room)
+		*now = now.Add(time.Second)
+	}
+	if task.state != "done" || !task.capture.caught {
+		t.Error("catch", task.state, task.detail)
 	}
 }

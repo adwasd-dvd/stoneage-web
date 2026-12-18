@@ -7,16 +7,36 @@ import (
 	"time"
 
 	"sa/server/internal/battle"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 func TestPlayerKatanTraining(t *testing.T) {
-	w, db, g := setup(t)
+	checkKatanTraining(t, false)
+}
+func TestPlayerKatanRoundTrip(t *testing.T) {
+	checkKatanTraining(t, true)
+}
+func checkKatanTraining(t *testing.T, catch bool) {
+	t.Helper()
+	initWorld := setup
+	if catch {
+		initWorld = func(t *testing.T) (*World, store.Store, *data.Game) {
+			w, db := setupQuestChains(t)
+			return w, db, w.game
+		}
+	}
+	w, db, g := initWorld(t)
 	n := findNPC(t, w, "ExChangeMan", "seimu/event/event02_1")
 	c := newChar(t, db, "trainfish", 10001, 40, 7)
 	id := int(c.ID)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
+	main := -1
+	if catch {
+		main = givePet(t, w, id, g.Battle.Enemies[308], 65)
+	}
 	var now time.Time
 	w.Do(func() {
 		e := w.players[id]
@@ -48,10 +68,41 @@ func TestPlayerKatanTraining(t *testing.T) {
 					k = candidate
 				}
 			}
-			slot := givePet(t, w, id, enemyOfTemp(t, g, temp), k.low)
+			slot := -1
+			if catch {
+				w.Do(func() {
+					e := w.players[id]
+					// Test fixture supplies the outbound trip only. Keep every capture,
+					// receipt, return, training and exchange on the same character.
+					w.placeOnFloor(e, k.floor, k.x, k.y, 0)
+					e.pets.Battle = main
+					pet := w.petAt(e, main)
+					pet.Skills[0], pet.VariableAI = g.Battle.Skills[626].ID, 10000
+					pet.HP = w.petMaxHP(pet)
+					captureKatanFish(t, w, e, cl, k, &now)
+					w.battleDone(e, e.battleScreenSeq)
+					for i, p := range e.pets.Pets {
+						if p != nil && p.TempNo == temp {
+							slot = i
+						}
+					}
+				})
+				if slot < 0 || t.Failed() || w.Panics() != 0 {
+					t.Fatal("capture", temp)
+				}
+				reload()
+				w.Do(func() { checkKatanAbu(t, w, w.players[id], k, &now) })
+				if t.Failed() || w.Panics() != 0 {
+					t.Fatal("return", temp)
+				}
+			} else {
+				slot = givePet(t, w, id, enemyOfTemp(t, g, temp), k.low)
+			}
 			w.Do(func() {
 				e := w.players[id]
-				w.placeOnFloor(e, 10001, 40, 7, 0)
+				if !catch {
+					w.placeOnFloor(e, 10001, 40, 7, 0)
+				}
 				p := e.pets.Pets[slot]
 				p.HP = w.petMaxHP(p)
 				p.VariableAI = 10000
