@@ -112,11 +112,15 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 	changed := r.intent.Goal != goal || r.intent.Ranking != nil && ranking != nil &&
 		r.intent.Ranking[0].Script != ranking[0].Script
 	duration := 4 * time.Minute
+	r.shinkuSale = nil
 	if ranking != nil {
 		duration = 30 * time.Second
 		// One bounded window for the walk to the feather counter and departure.
 		if goal == "quest" && w.shinkuDepartureReady(e, ranking[0]) {
 			duration = 2 * time.Minute
+		} else if d := w.shinkuSaleWindow(e, ranking[0]); goal == "quest" && d > 0 {
+			r.shinkuSale = &shinkuSaleTrip{ranking: ranking, remaining: 3 - w.freeBagSlots(e)}
+			duration = d
 		}
 	}
 	after := ""
@@ -493,12 +497,32 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 					counter.x, counter.y = step.Target.At[0], step.Target.At[1]
 					bid.value = w.residentQuestOpportunity(&counter, plan, step, state).value + 0.5
 				}
-			} else if quote, ok := w.residentQuestTravelQuote(e, plan); ok || quote.goldGap != nil && w.canBidToEarn(e) {
+			} else {
+				quote, ok := w.residentQuestTravelQuote(e, plan)
+				market := plan.ID == "shinku-cave" && e.floor == fishingVillage && quote.needsBagSpace
+				if market {
+					_, quote, ok = w.shinkuMarket(e)
+				}
+				if !ok && (quote.goldGap == nil || !w.canBidToEarn(e)) {
+					continue
+				}
 				bid, seconds = w.timedQuestOpportunity(e, plan, activities.Step{Phase: "accept", Target: activities.Route{
 					At: activities.Point{e.x, e.y},
 				}}, state)
 				bid.value -= .2 + min(.6, .6*float64(quote.cost)/float64(max(1, state.Spendable)))
 				bid.reason = fmt.Sprintf("%s · 采购及前往任务入口还需 %d 石币", plan.Title, quote.cost)
+				if market {
+					// Allow a minute for the extra round trip before pricing the quest.
+					bid.value *= float64(seconds) / float64(seconds+60)
+					seconds += 60
+					bid.reason += "，先去市场出售余粮腾出道具栏"
+				}
+				// Give a funded, already accepted rebirth leg the normal quest
+				// ceiling. Other needs, ledger blocks and campaign rules still apply.
+				if ok && plan.ID == "shinku-cave" && e.floor == fishingVillage && e.eventNow(40) && !w.hasItem(e, 2706) && w.residentQuestFeatherCount(e, "feather:3300") > 0 && w.residentQuestFeatherCount(e, "feather:30502") == 0 {
+					bid.value = 6
+					bid.reason += "，优先接回已接的转生任务"
+				}
 			}
 			if bid.value > bestQuest.value {
 				bestQuestID, bestQuest = plan.ID, bid
@@ -767,7 +791,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		if cover {
 			value += 3
 		}
-		if cover || w.residentCampaignNeedsSale(e, state) {
+		// The ticket trip already includes a market visit. Preserve independent cash needs.
+		covered := bestQuestID == "shinku-cave" && state.ReviewShortfall <= 0 && w.residentCashShortfall(e) <= 0 && w.shinkuSaleWindow(e, residentBid{Goal: "quest", Quest: bestQuestID}) > 0
+		if cover || !covered && w.residentCampaignNeedsSale(e, state) {
 			choices = append(choices, residentChoice{"market", reason, value})
 		}
 	}

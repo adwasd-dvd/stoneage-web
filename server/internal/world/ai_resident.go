@@ -142,6 +142,7 @@ type aiResident struct {
 	gateFare                                     *residentEarnGoal
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
+	shinkuSale                                   *shinkuSaleTrip
 	gateSaleStopped                              bool
 	stockTrip                                    *residentStockTrip
 	stockRetry                                   time.Time
@@ -427,6 +428,9 @@ func (w *World) stepAIResident(e *entity) {
 		r.leaveMarlonUntil = time.Time{}
 	}
 	if l := r.workLedger; l != nil && l.planner.withdrawal != nil && w.stepLedgerWithdrawal(e, l) {
+		return
+	}
+	if r.shinkuSale != nil && w.stepShinkuMarket(e) {
 		return
 	}
 	if w.stepResidentStock(e) {
@@ -736,7 +740,7 @@ func (w *World) stepAIResident(e *entity) {
 		if w.retryPartialArrival(e) {
 			return
 		}
-		if w.chooseResidentIntent(e) {
+		if w.chooseResidentIntent(e) || r.shinkuSale != nil && w.stepShinkuMarket(e) {
 			return
 		}
 		// Settle a pending decision before acting. For a new request, let
