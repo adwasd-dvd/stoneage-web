@@ -435,6 +435,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	ore := planned == nil && garunaTask(command.ID)
 	gems := planned == nil && (command.ID == mmBlueStock || command.ID == mmKelMedicine || command.ID == mmKelStock || command.ID == mmKaluTransfer || command.ID == mmFordSupply || command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == yamTripID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	dragonReturn := planned == nil && command.ID == dragonReturnID
+	formation := planned == nil && command.ID == formationID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
 	rex := planned == nil && command.ID == rexID
@@ -445,12 +446,12 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	jot := planned == nil && (command.ID == jotA || command.ID == jotB)
 	radish := planned == nil && (command.ID == radishID || command.ID == radishTradeID)
 	ranch := planned == nil && command.ID == ranchID
-	if !trip && !visit && fish == nil && !gems && !dragonReturn && !prize && !ranch && !ore && !sadon && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
+	if !trip && !visit && fish == nil && !gems && !dragonReturn && !formation && !prize && !ranch && !ore && !sadon && !rex && !jan && !mail && !haro && !radish && !sot && !jot && !quest && !training && !rebirth && !capture && !learned && !caveCampaign && !heroCampaign && care == 0 && experience == nil {
 		return nil, assistTaskResult{State: assistTaskFailed, Reason: assistReasonUnknownTask, Detail: "没有这个原生脚本"}
 	}
 	task := &playerAssistTask{plan: plan, caveCampaign: caveCampaign, heroCampaign: heroCampaign, experienceScript: experience,
 		confirmCaveFeather: command.ConfirmTicket, confirmTravelTicket: command.ConfirmTicket,
-		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, trip || visit || fish != nil || quest || gems || dragonReturn || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
+		kind: declaredAssistTaskKind(capture, rebirth, caveCampaign || heroCampaign, learned, trip || visit || fish != nil || quest || gems || dragonReturn || formation || prize || ranch || sot || jot || ore || sadon || rex || jan || mail || haro || radish, training)}
 	if trip {
 		flight := command.ID == fishAbuFlight
 		var a proto.AssistScript
@@ -709,6 +710,13 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 			return nil, task.rejectStart(e, assistReasonConfirmation, "请确认消耗一张加加村单人羽毛")
 		}
 		task.plan = activities.Plan{ID: "dragon-return", Title: a.Title, Solo: true}
+	}
+	if formation {
+		a := w.formationEntry(e)
+		if a.Reason != "" {
+			return nil, task.rejectStart(e, assistReasonUnavailable, a.Reason)
+		}
+		task.plan = activities.Plan{ID: "airline-formation", Title: a.Title, Solo: true}
 	}
 	if prize {
 		a := w.compassPrizeEntry(e)
@@ -1307,6 +1315,10 @@ func (w *World) advanceAssistTask(e *entity, task *playerAssistTask) {
 func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 	if e.fight != nil || w.battleScreenOpen(e) {
 		task.sendStatus(e, "running", "等待战斗结束", false)
+		return
+	}
+	if task.start.ID == formationID {
+		w.stepPlayerFormation(e, task)
 		return
 	}
 	if task.fishTrip != nil {

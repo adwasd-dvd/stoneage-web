@@ -68,7 +68,7 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 		jan, _ := w.janEntry(e)
 		mail, _ := w.goayaMailEntry(e)
 		herb, _ := w.haroEntry(e)
-		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.mineEntry(e), w.yamTripEntry(e), w.samugirStoreCatalog(e), w.marjuApproachEntry(e), w.mengCatalogEntry(e), w.dreamCatalog(e), w.antelopeCatalog(e), w.compassPrizeEntry(e), sadon, rex, jan, bon, paru, w.ranchEntry(e))
+		entries = append(entries, jot, w.sotEntry(e), w.radishEntry(e), w.radishTradeEntry(e), herb, mail, gems, w.cedarEntry(e), w.mineEntry(e), w.yamTripEntry(e), w.samugirStoreCatalog(e), w.marjuApproachEntry(e), w.mengCatalogEntry(e), w.dreamCatalog(e), w.antelopeCatalog(e), w.compassPrizeEntry(e), w.formationEntry(e), sadon, rex, jan, bon, paru, w.ranchEntry(e))
 		if a, _ := w.blueEntry(e); a.ID != "" {
 			entries = append(entries, a)
 		}

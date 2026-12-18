@@ -390,6 +390,9 @@ func (w *World) stepAIResident(e *entity) {
 		p.nextStep = r.nextPetQuest
 		return
 	}
+	if w.aiActors.adaptiveTraining && w.stepResidentFormation(e) {
+		return
+	}
 	if w.stepFirstDoctor(e) || w.stepDoctorOutbound(e) || w.stepDoctorTraining(e) {
 		return
 	}
