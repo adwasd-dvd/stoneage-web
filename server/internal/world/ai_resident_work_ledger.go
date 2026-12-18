@@ -1138,12 +1138,10 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		}
 		return
 	}
-	if r.returning && !l.wasReturning {
-		w.pushResidentWork(e, l, now)
-	}
 	if !r.returning && l.wasReturning {
 		w.popResidentWork(e, l, now)
 	}
+	// Settle before a new detour can requeue an expired attempt.
 	// Check the original entry before a same-key start can replace it.
 	// Evicted entries and pre-start funding frames may legitimately
 	// have no entry. A missed handback is not a failed script attempt.
@@ -1154,9 +1152,13 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			l.Resume = nil
 		} else if !now.Before(res.Deadline) || w.staleFundedActivity(res, now) {
 			stats.ResumeMisses.stale(res, now)
+			w.recordStaleResume(e, res, now)
 			w.failResidentWorkResume(l, *res, "打断后没能接回")
 			l.Resume = nil
 		}
+	}
+	if r.returning && !l.wasReturning {
+		w.pushResidentWork(e, l, now)
 	}
 	if work.Key != "" && !r.returning {
 		x := l.find(residentTierShort, work.Key)
@@ -1218,9 +1220,24 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l.wasReturning = r.returning
 }
 
+func (w *World) recordStaleResume(e *entity, res *residentWorkResume, now time.Time) {
+	why := "接回超时"
+	if now.Before(res.Deadline) {
+		why = "接回前任务已变更"
+	}
+	w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("%s · %s（已派发 %d 次）", why, res.Title, res.Tries))
+}
+
 // pushResidentWork books the work a detour interrupted.
 func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time) {
 	r, stats := e.aiActor.resident, &w.aiActors.workLedgerStats
+	kind := "补给"
+	switch {
+	case r.defeats > 0 || e.char.HP == 0:
+		kind = "倒下"
+	case residentFullBag(e):
+		kind = "背包"
+	}
 	item := l.current
 	// A funded quest is a time-limited purchase authorization. A detour
 	// frame has no deadline, so leave a fresh decision to the planner.
@@ -1231,6 +1248,7 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 		// stack and is queued again when this detour ends, so the counters
 		// reconcile even if the earlier attempt was inherited.
 		stats.ResumeMisses.Interrupted++
+		w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("再次打断 · %s（%s，已派发 %d 次）", l.Resume.Title, kind, l.Resume.Tries))
 		stats.ResumeFailed++
 		if requeue {
 			item = residentWorkItem{Key: l.Resume.Key, Title: l.Resume.Title, Bid: l.Resume.Bid, Resumable: true}
@@ -1243,13 +1261,6 @@ func (w *World) pushResidentWork(e *entity, l *residentWorkLedger, now time.Time
 	x := l.find(residentTierShort, item.Key)
 	if x == nil {
 		return
-	}
-	kind := "补给"
-	switch {
-	case r.defeats > 0 || e.char.HP == 0:
-		kind = "倒下"
-	case residentFullBag(e):
-		kind = "背包"
 	}
 	frame := residentWorkFrame{Kind: kind, Entry: x.ID, Key: item.Key, Title: item.Title, Bid: item.Bid, At: now,
 		// A defeat or a failed run is not simply resumed: the rules and the
