@@ -140,9 +140,15 @@ func TestResidentLongTermPetPractice(t *testing.T) {
 		if !w.stepResidentPetPracticeFor(e, nil) || r.previousBattlePet != v || e.pets.Battle != slot || w.residentAbuPetPractice(e).target != 29 {
 			t.Fatal("no supervised Abu handoff")
 		}
-		for _, level := range []int{26, 29, 45, 48} {
+		w.commitResidentAbuPractice(e, w.residentAbuPetPractice(e))
+		w.placeOnFloor(e, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0)
+		if w.residentSubstituteLimit(e, p) != 29 {
+			t.Fatal("lost the committed trainee on departure")
+		}
+		for _, pair := range [][2]int{{26, 29}, {29, 33}, {45, 48}, {48, 48}} {
+			level, want := pair[0], pair[1]
 			p.Level = level
-			if got := w.residentPetPracticeTarget(e, p); got != min(v.Level, nextPracticeReview(level)) {
+			if got := w.residentPetPracticeTarget(e, p); got != want {
 				t.Fatalf("at %d target %d", level, got)
 			}
 		}
@@ -157,6 +163,7 @@ func TestResidentLongTermPetPractice(t *testing.T) {
 			t.Fatal("veteran not restored")
 		}
 		p.Born = born
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 		p.CommissionID = 1
 		if w.residentPetPracticeTarget(e, p) > p.Level {
 			t.Fatal("training commissioned pet")

@@ -593,7 +593,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		// the veteran available, then keep the same comparison on the road.
 		r := e.aiActor.resident
 		if pet.Level >= 25 && r.circuit != nil && r.circuit.villageFloor == fishingVillage &&
-			(e.floor == fishingVillage || r.practicePet == pet && (r.mountCampArea != 0 || r.abuPracticePet == pet || r.trainingRoute != nil || e.floor == 10006)) &&
+			(e.floor == fishingVillage || r.practicePet == pet && (r.mountCampArea != 0 || r.abuPracticePet == pet)) &&
 			(w.game.Ride == nil || w.mountSprite(e, w.petSprite(pet)) == 0) &&
 			w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
 			return min(veteran.Level, e.char.Level, petMaxLevel(pet), nextPracticeReview(pet.Level))
