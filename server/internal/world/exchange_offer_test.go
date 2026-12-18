@@ -309,3 +309,58 @@ func TestExchangeReopenedPetOffer(t *testing.T) {
 		}
 	})
 }
+
+func TestExchangePetGearPreview(t *testing.T) {
+	w, db, g := setup(t)
+	n := findNPC(t, w, "ExChangeMan", "jaruga/event/kikukuev")
+	c, cl := besideNPC(t, w, db, "gearoffer", n)
+	id := int(c.ID)
+	givePet(t, w, id, enemyOfTemp(t, g, 524), 15)
+	w.PetRename(id, 0, "加特力奴")
+	exChar(w, id, func(e *entity) {
+		e.pets.Battle = 0
+		pet := e.pets.Pets[0]
+		pet.setItem(0, &Item{ID: 1959})
+		pet.MailItem = &Item{ID: 1507}
+	})
+	cl.take()
+	for _, change := range []string{"cancel", "gear", "mail", "role"} {
+		offer, _ := exTalk(w, cl, id, n)
+		if offer == nil || !strings.Contains(offer.Text, "战斗 装备1件 有邮件") || !strings.Contains(offer.Text, "一起交出") {
+			t.Fatalf("%s: %+v", change, offer)
+		}
+		if change == "cancel" {
+			exReply(w, cl, id, n, offer, BtnNo)
+			continue
+		}
+		thanks, _ := exReply(w, cl, id, n, offer, BtnYes)
+		if thanks == nil {
+			t.Fatal("missing final confirmation")
+		}
+		exChar(w, id, func(e *entity) {
+			pet := e.pets.Pets[0]
+			switch change {
+			case "gear":
+				pet.setItem(0, &Item{ID: 1959})
+			case "mail":
+				pet.MailItem = &Item{ID: 1507}
+			case "role":
+				e.pets.Battle = -1
+				e.pets.Standby = 1
+			}
+		})
+		_, msgs := exReply(w, cl, id, n, thanks, BtnOK)
+		if !strings.Contains(fmtMsgs(msgs), "重新交谈") {
+			t.Fatalf("stale %s: %v", change, msgs)
+		}
+		exChar(w, id, func(e *entity) {
+			if pet := e.pets.Pets[0]; pet == nil || pet.item(0) == nil || pet.MailItem == nil || w.countItem(e, 2455) != 0 {
+				t.Error("stale hand-in", change)
+			}
+		})
+	}
+	offer, _ := exTalk(w, cl, id, n)
+	if offer == nil || !strings.Contains(offer.Text, "待机") || strings.Contains(offer.Text, "战斗 装备") {
+		t.Fatalf("fresh role: %+v", offer)
+	}
+}

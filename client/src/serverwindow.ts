@@ -1,3 +1,5 @@
+import { FONT, type Ui } from "./ui.ts";
+
 // 服务端窗口（NPC 对话、商店、宠物技能店）什么时候自己关掉，照原版客户端（#660）：
 // - 打开时记下人物所在格（login.cpp openServerWindow：wnOpenX = nowGx; wnOpenY = nowGy）；
 // - 人物离开那格两格以上就关掉，不回传（login.cpp：ABS(wnOpenX - nowGx) >= 2 || ABS(wnOpenY - nowGy) >= 2 时 wnCloseFlag = 1，
@@ -28,4 +30,45 @@ export function openServerWindow(kind: string | null | undefined, wins: { npc?: 
   if (kind === "shop") return wins.shop ?? null;
   if (kind === "petskill") return wins.petskill ?? null;
   return null;
+}
+
+export const NPC_BTN = ["确  定", "取  消", "确  定", "取  消", "上一页", "下一页"];
+export function npcWindowLines(text: string, maxBytes = 40): string[] {
+  // getStrSplit：按换行切开，每行最多 40 个半角宽（全角字算 2）
+  const out: string[] = [];
+  for (const para of text.split("\n")) {
+    let line = "", w = 0;
+    for (const ch of para) {
+      const cw = ch.charCodeAt(0) > 0xff ? 2 : 1;
+      if (w + cw > maxBytes) { out.push(line); line = ""; w = 0; }
+      line += ch; w += cw;
+    }
+    out.push(line);
+  }
+  return out;
+}
+/** WIDEMESSAGE（9×9 格、每行 58 个半角宽，强者表）：文字从上往下，最后一行放按钮 */
+export function drawWideWindow(ui: Pick<Ui, "window" | "text">, dialog: { lines: string[]; page: number; win: { buttons: number } }): number {
+  const { lines, page, win } = dialog;
+  const W = 9, H = 9, len = 58, x = (800 - W * 64) / 2, y = (600 - H * 48) / 2;
+  const total = Math.floor((H * 48 - 56) / 20), top = (H * 48 - total * 20) / 2, tx = x + (W * 64 - len * 9) / 2;
+  ui.window(x, y, W, H, "npc-win");
+  // 超出 17 行时，顶行留给本地阅读导航。末页才显示原有的服务器按钮。
+  const multi = lines.length > total - 1;
+  const rows = total - (multi ? 2 : 1), pages = Math.max(1, Math.ceil(lines.length / rows));
+  if (multi) {
+    ui.text(374, y + top, `第 ${page + 1}/${pages} 页`, FONT.AQUA);
+    if (page > 0 && ui.text(tx, y + top, "往前看", FONT.YELLOW, "npc-read-prev")) dialog.page--;
+    if (page + 1 < pages && ui.text(tx + 460, y + top, "继续看", FONT.YELLOW, "npc-read-next")) dialog.page++;
+  }
+  lines.slice(page * rows, (page + 1) * rows).forEach((l, i) => {
+    if (l) ui.text(tx, y + top + 20 * (i + Number(multi)), l, FONT.WHITE);
+  });
+  if (dialog.page !== page || page + 1 < pages) return 0;
+  const bits = [0, 1, 2, 3, 4, 5].filter((i) => win.buttons & (1 << i)).slice(0, 4);
+  const bw = W * 64 / (bits.length + 1);
+  for (const [k, bit] of bits.entries()) {
+    if (ui.text(x + bw * (k + 1) - 27, y + top + 20 * (total - 1) + 8, NPC_BTN[bit], FONT.YELLOW, `npc-btn${bit}`)) return 1 << bit;
+  }
+  return 0;
 }

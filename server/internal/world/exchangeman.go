@@ -76,7 +76,11 @@ type exchangeOffer struct {
 	block, group int
 	pets         [PetSlots]*Pet
 	freeNames    [PetSlots]string
-	preview      string
+	// Replacing gear in the same slot must invalidate an old confirmation
+	// even when the number of attached items (and the text) stays the same.
+	gear    [PetSlots][data.PetItemSlots]*Item
+	mail    [PetSlots]*Item
+	preview string
 }
 
 func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
@@ -89,6 +93,7 @@ func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 		if len(slots) > 0 {
 			offer.preview = fmt.Sprintf("确定将交出以下 %d 只宠物：", len(slots))
 		}
+		attached := false
 		for _, i := range slots {
 			pet := p.pets.Pets[i]
 			offer.pets[i] = pet
@@ -97,6 +102,34 @@ func currentExchangeOffer(p, n *entity, k int, b string, g int) exchangeOffer {
 			// pointers in the same slots and still invalidate confirmation.
 			name := strings.Join(strings.Fields(pet.displayName()), " ")
 			offer.preview += fmt.Sprintf("\n第%d栏  %s  Lv%d", i+1, name, pet.Level)
+			if p.pets.Battle == i {
+				offer.preview += " 战斗"
+			}
+			if p.pets.Ride == i {
+				offer.preview += " 骑乘"
+			}
+			if p.pets.Standby&(1<<i) != 0 {
+				offer.preview += " 待机"
+			}
+			count := 0
+			for slot := range offer.gear[i] {
+				if it := pet.item(slot); it != nil {
+					offer.gear[i][slot] = it
+					count++
+				}
+			}
+			if count > 0 {
+				offer.preview += fmt.Sprintf(" 装备%d件", count)
+				attached = true
+			}
+			if pet.MailItem != nil {
+				offer.mail[i] = pet.MailItem
+				offer.preview += " 有邮件"
+				attached = true
+			}
+		}
+		if attached {
+			offer.preview += "\n随身装备和邮件会随宠物一起交出。请先取回要保留的物品。"
 		}
 	}
 	return offer
