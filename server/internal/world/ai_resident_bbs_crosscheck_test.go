@@ -1042,3 +1042,48 @@ func TestResidentBBSEarlierReport(t *testing.T) {
 		})
 	}
 }
+
+func TestResidentBBSAdoptionLevelBand(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 4, true)
+		route := residentNativeRouteByID("giiru-danna-training")
+		d := route.Destination
+		p := bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, 54, 5)
+		reader := actors[0]
+		reader.char.Level = 54
+		*now = now.Add(time.Minute)
+		for _, e := range actors[1:] {
+			e.char.Level = 57 // Two levels above the original 53-55 range.
+			if candidate, ok := w.residentBBSTrainingIntel(e, d.Floor, d.Encounter); !ok || candidate != p {
+				t.Fatal("missing eligible post")
+			}
+			w.markResidentBBSCandidate(e, d.Floor, d.Encounter, p.ID)
+		}
+		*now = now.Add(3 * time.Minute)
+		trial := bbsWindow(d.Encounter, 57, 90)
+		trial.floor, trial.started = d.Floor, now.Add(-3*time.Minute)
+		trial.xp = 10 * trial.baseXP
+		trial.bounds = bbsConditions{low: 57, high: 57, speed: 1}
+		prior := actors[1].aiActor.key
+		p.CrossChecks = map[string]string{prior: "close"}
+		out := trial
+		out.level, out.unsafe = 59, true
+		actors[1].char.Level = 59
+		w.adoptResidentBBSTraining(actors[1], out)
+		out = trial
+		out.bounds.low = 50
+		w.adoptResidentBBSTraining(actors[2], out)
+		var q residentTrainingQuote
+		w.trainingCrossChecks(reader, &q, route)
+		if p.Adopted != 0 || p.Failed != 0 || p.Poor != 0 || p.CrossChecks[prior] != "close" || strings.Contains(q.fact.Forum, "采信实测") || !strings.Contains(q.fact.Forum, "一半到两倍之间 1 人") {
+			t.Errorf("out-of-band trial changed evidence: %d adopted, %s", p.Adopted, q.fact.Forum)
+		}
+		w.adoptResidentBBSTraining(actors[3], trial)
+		q = residentTrainingQuote{}
+		w.trainingCrossChecks(reader, &q, route)
+		if p.Adopted != 1 || p.Poor != 1 || !strings.Contains(q.fact.Forum, "不足一半 1 人") || !strings.Contains(q.fact.Forum, "遇险 0 人") {
+			t.Errorf("lost comparable base rate at level boundary: %s", q.fact.Forum)
+		}
+	})
+}
