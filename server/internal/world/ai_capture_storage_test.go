@@ -706,12 +706,22 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 					if w.residentPetPracticeOffer(e) != 4 || e.pets.Battle != old {
 						t.Fatal("missing supervised village handoff or changed veteran in preview")
 					}
+					health := veteran.HP
+					veteran.HP = w.petMaxHP(veteran)/2 - 1
+					if w.residentPetPracticeOffer(e) == 4 {
+						t.Fatal("cannot restore injured veteran")
+					}
+					veteran.HP = health
+					r.intent = residentIntent{Goal: "script", Until: w.now().Add(30 * time.Second), Ranking: &[13]residentBid{{Goal: "script", Script: "missing"}, {Goal: "pet"}}}
+					if w.stepResidentSelectedSkill(e) || e.pets.Battle != old || r.practicePet != nil {
+						t.Fatal("fallback bid must not replace veteran")
+					}
 					r.intent.Goal = "pet"
-					if !w.runResidentScoredAction(e, residentBid{Goal: "pet"}) || e.pets.Battle != 4 || r.previousBattlePet != veteran || w.residentAbuPetPractice(e).target != 29 {
+					if !w.stepResidentSelectedSkill(e) || e.pets.Battle != 4 || r.previousBattlePet != veteran || w.residentAbuPetPractice(e).target != 29 {
 						t.Fatal("did not hand off to Abu")
 					}
 					w.improveResidentBattlePet(e)
-					if e.pets.Battle != 4 || !w.runResidentScoredAction(e, residentBid{Goal: "pet"}) || r.destination != r.circuit.leaveVillage[r.doorOffset] {
+					if e.pets.Battle != 4 || !w.stepResidentSelectedSkill(e) || r.destination != r.circuit.leaveVillage[r.doorOffset] {
 						t.Fatalf("not heading to Abu: %s, destination %+v", e.aiActor.goal, r.destination)
 					}
 					e.pets.LearnRide = 26

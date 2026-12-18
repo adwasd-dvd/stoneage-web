@@ -864,9 +864,14 @@ func (w *World) residentMountAbuReady(e *entity, slot int) bool {
 		pet.LimitLevel > 0 || !w.residentRaisedFromLevelOne(pet) || w.residentPetPracticeTarget(e, pet) <= pet.Level {
 		return false
 	}
+	// Restoration requires a healthy veteran, so require it at departure too.
+	veteran := w.petAt(e, e.pets.Battle)
+	if veteran.HP*2 < w.petMaxHP(veteran) {
+		return false
+	}
 	probe, profile, resident, bag := *e, *e.aiActor, *r, *e.pets
 	probe.aiActor, profile.resident, probe.pets = &profile, &resident, &bag
-	resident.practicePet, resident.previousBattlePet = pet, w.petAt(e, e.pets.Battle)
+	resident.practicePet, resident.previousBattlePet = pet, veteran
 	bag.Battle = slot
 	return w.residentAbuPetPractice(&probe).target > pet.Level
 }
@@ -902,6 +907,10 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 	} else if trainee != nil {
 		return false
 	} else if w.residentMountAbuReady(e, slot) {
+		// A fallback bid cannot keep the trainee selected on the next tick.
+		if r.intent.Goal != "pet" || !w.now().Before(r.intent.Until) {
+			return false
+		}
 		w.pauseResidentTraining(e)
 		w.beginResidentPractice(e, slot)
 		e.aiActor.goal = fmt.Sprintf("去阿布培养骑宠%s，Lv.%d 复查骑乘收益", pet.displayName(), target)
