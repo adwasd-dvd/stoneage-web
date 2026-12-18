@@ -140,19 +140,25 @@ func (w *World) stepKatanDelivery(e *entity) bool {
 // slots on every step. Only the ordinary local plan may start the exchange.
 func (w *World) stepKatanReturn(e *entity) bool {
 	r := e.aiActor.resident
-	if e.floor != 10001 && len(r.katanRoad) == 0 {
+	// A clinic detour or a last level earned outside Abu can leave
+	// a ready pair in the fishing village without an outbound road.
+	village := e.floor == fishingVillage && r.circuit.villageFloor == fishingVillage && e.eventNow(35) &&
+		!e.eventNow(4) && r.nativeRouteID == "" && r.defeats == 0 && !w.residentReturnNeedsClinic(e)
+	if !village && e.floor != 10001 && len(r.katanRoad) == 0 {
 		return false
 	}
 	road := r.katanRoad
 	r.katanRoad = nil
-	if (e.floor != 10001 && e.floor != 100) || !e.eventNow(35) || e.eventDone(35) || w.residentTripCommitment(e) != "" {
+	if (!village && e.floor != 10001 && e.floor != 100) || !e.eventNow(35) || e.eventDone(35) || w.residentTripCommitment(e) != "" {
 		return false
 	}
-	if slot, plan := w.katanRelay(e); slot >= 0 {
-		if e.pets.Battle != slot && (w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) || !w.requestPetState(e, slot, "battle")) {
-			return false
+	if e.floor == 10001 {
+		if slot, plan := w.katanRelay(e); slot >= 0 {
+			if e.pets.Battle != slot && (w.residentPetSwapHolds(e) || w.assistPetSwapHolds(e) || !w.requestPetState(e, slot, "battle")) {
+				return false
+			}
+			return w.stepResidentAbuTraining(e, plan, false)
 		}
-		return w.stepResidentAbuTraining(e, plan, false)
 	}
 	n := w.katanContact(e, katanDeliveryQuest)
 	if n == nil {
@@ -162,8 +168,15 @@ func (w *World) stepKatanReturn(e *entity) bool {
 	if d == nil {
 		return false
 	}
-	if e.floor == 10001 {
-		if !w.walkPublicResidentExitWithin(e, aiWaypoint{x: 40, y: 3, exitFloor: 100}, "带达标的两只鱼离开阿布洞窟", 0) {
+	if village || e.floor == 10001 {
+		exit, goal := aiWaypoint{x: 40, y: 3, exitFloor: 100}, "带达标的两只鱼离开阿布洞窟"
+		if village {
+			exit, goal = r.circuit.leaveVillage[r.doorOffset], "带达标的两只鱼离开渔村"
+			if exit.exitFloor != 100 {
+				return false
+			}
+		}
+		if !w.walkPublicResidentExitWithin(e, exit, goal, 0) {
 			return false
 		}
 		if e.floor == 100 {

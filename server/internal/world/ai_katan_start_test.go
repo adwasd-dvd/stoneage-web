@@ -750,15 +750,55 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 			}
 		})
 	}
+	// Check the first settlement before continuing the same world.
+	w.Do(func() {
+		if !slices.Equal(route, []int{10201, 1100, 1105, 1100, 100, 10001}) ||
+			!settled || trainee != first && trainee != second || trainee.Level < level || trainee.Level == level && trainee.Exp <= xp || w.Panics() != 0 {
+			t.Errorf("no marked trainee gain on Abu route %v goal=%s", route, e.aiActor.goal)
+		}
+
+		if !e.eventNow(35) || e.eventDone(35) || e.eventNow(4) || e.eventDone(4) || w.petAt(e, 1) != gift || gift.KatanCatch ||
+			w.petAt(e, 0) != first || w.petAt(e, 2) != second || !w.katanQuestPet(e, 0) || !w.katanQuestPet(e, 2) {
+			t.Error("unexpected quest or pet change after practice")
+		}
+	})
+	receipt, resumed := false, false
+	for i := 0; i < 210000 && !receipt && !t.Failed(); i++ {
+		time.Sleep(300 * time.Millisecond)
+		w.Do(func() {
+			if e.floor == fishingOutskirts && e.aiActor.resident.katanClinicTrainee != nil {
+				resumed = true
+			}
+			receipt = w.hasItem(e, 2607)
+
+		})
+	}
 	end()
 	<-done
-	if !slices.Equal(route, []int{10201, 1100, 1105, 1100, 100, 10001}) ||
-		!settled || trainee != first && trainee != second || trainee.Level < level || trainee.Level == level && trainee.Exp <= xp || w.Panics() != 0 {
-		t.Fatalf("no marked trainee gain on Abu route %v goal=%s", route, e.aiActor.goal)
+	if t.Failed() {
+		return
 	}
-	t.Logf("route %v Abu fish %d level/exp %d/%d -> %d/%d", route, trainee.TempNo, level, xp, trainee.Level, trainee.Exp)
-	if !e.eventNow(35) || e.eventDone(35) || e.eventNow(4) || e.eventDone(4) || w.petAt(e, 1) != gift || gift.KatanCatch ||
-		w.petAt(e, 0) != first || w.petAt(e, 2) != second || !w.katanQuestPet(e, 0) || !w.katanQuestPet(e, 2) {
-		t.Fatal("unexpected quest or pet change after practice")
+	if !resumed || !receipt || first.Level != 25 || second.Level != 25 || w.petAt(e, 0) != nil || w.petAt(e, 2) != nil ||
+		w.petAt(e, 1) != gift || !e.eventNow(35) || e.eventDone(35) || w.Panics() != 0 {
+		t.Fatalf("first exchange floor=%d levels=%d/%d resumed=%v receipt=%v goal=%s", e.floor, first.Level, second.Level, resumed, receipt, e.aiActor.goal)
 	}
+	after := New(w.game, w.db, slog.Default(), 1)
+	defer close(after.fam.saves)
+	defer close(after.saves)
+	defer after.Flush(8 * time.Second)
+	if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	a := after.aiActors.profiles[aiCompanionProfiles]
+	back := after.placeAIActor(a, a.char.Floor, a.char.X, a.char.Y)
+	if back == nil || back.char.ID != e.char.ID || !back.eventNow(35) || back.eventDone(35) {
+		t.Fatal("lost first exchange stage")
+	}
+	item, valid := after.katanReceipt(back)
+	kept := after.petAt(back, 1)
+	if !valid || item == nil || kept == nil || kept.KatanCatch || kept.EnemyID != gift.EnemyID || kept.Owner != back.char.ID ||
+		after.petAt(back, 0) != nil || after.petAt(back, 2) != nil {
+		t.Fatal("unexpected receipt or roster after reload")
+	}
+	t.Logf("first receipt reloaded with gift and both slots free, gold=%d", back.char.Gold)
 }
