@@ -17,6 +17,11 @@ func residentScriptIsTransport(p *activities.Script) bool {
 	// A walking handoff is not a quest reward. Imported routes can put
 	// the handoff notice after the coordinates, regardless of folder.
 	if p.Category == "任务" && strings.Contains(p.Purpose, "仅带路，") {
+		// MM scenery routes have a resident arrival action (drop, talk,
+		// recover the pet). Only the player handoff is walk-only.
+		if sceneryLevel(p.ID) != 0 {
+			return false
+		}
 		return true
 	}
 	return p.Category == "交通" || p.StartFeather > 0 || strings.HasPrefix(p.Purpose, "沿旧脚本路线前往") ||
