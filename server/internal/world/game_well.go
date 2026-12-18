@@ -63,6 +63,10 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return note, true
 	}
 	switch q {
+	case "南岛七连", "南岛七连怎么做", "南岛38":
+		return residentGuideExcerpt{Title: "南岛七连 · 按进度继续", Text: sevenGuide}, true
+	case "南岛八连", "南岛八连怎么做", "南岛35":
+		return residentGuideExcerpt{Title: "南岛八连 · 按进度继续", Text: eightGuide}, true
 	case "吉鲁岛五连", "吉鲁岛五连怎么做", "吉鲁岛39", "吉鲁五连":
 		return residentGuideExcerpt{Title: "吉鲁岛五连 · 按进度继续", Text: giiruGuide}, true
 	case "北岛六连", "北岛六连怎么做", "北岛37":
@@ -141,6 +145,7 @@ type JourneyFact struct {
 func JourneyReferences() []JourneyFact {
 	return []JourneyFact{
 		{"吉鲁岛五连", giiruGuide},
+		{"南岛七连", sevenGuide}, {"南岛八连", eightGuide},
 		{"北岛六连", northSixGuide},
 		{"北岛十连", northTenGuide},
 		{"恐龙博士", doctorGuide},

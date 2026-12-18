@@ -402,6 +402,7 @@ func TestFoobaFatherOneDose(t *testing.T) {
 			w.addItem(e.inv, w.newItem(w.game.Items[2449]))
 		}
 		w.itemsChanged(e)
+		checkSouthNext(t, w, e, southEight, southFather)
 		n := w.residentActivityNPC(plan.Stage[0].Target)
 		if n == nil || n.npc.Name != "小孩的父亲" {
 			t.Error("wrong contact")
@@ -421,17 +422,22 @@ func TestFoobaFatherOneDose(t *testing.T) {
 	}
 	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: a.ID, ConfirmItems: a.MaterialIDs})
 	exChar(w, id, func(e *entity) {
-		for range 10 {
-			if e.assistTask == nil || e.assistTask.state != "running" {
-				break
-			}
-			w.advanceAssistTask(e, e.assistTask)
+		if e.assistTask == nil {
+			t.Error("missing hand-in")
+			return
 		}
+		runGemTest(t, w, e, 0)
 		if w.countItem(e, 2449) != 1 || countItem(e, 1264) != 1 {
 			t.Errorf("expected one dose left and one prize %v", residentScriptItemCounts(e))
 		}
 		if _, ok := w.nativeActivityStep(e, plan); ok {
 			t.Error("repeated hand-in")
+		}
+		e.setEventDone(18)
+		e.setEventDone(19)
+		w.addItem(e.inv, w.newItem(w.game.Items[2481]))
+		if a := w.southNext(e, southEight); !slices.Contains(a.choices, dragonRewards[0].id) || !strings.Contains(a.hint, "保留余药") {
+			t.Error(a)
 		}
 		for _, id := range []string{foobaPlan, foobaFatherPlan} {
 			if k := w.questKnowledgeFor(e, id); k == nil || k.Phase != "done" || !strings.Contains(k.Next, "无需重复送药") {

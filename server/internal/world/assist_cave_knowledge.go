@@ -27,6 +27,9 @@ type caveFeatherFact struct {
 }
 
 func (w *World) assistQuestKnowledge(e *entity, t *playerAssistTask) *questKnowledge {
+	if k := w.southWalkKnowledge(e, t.start.ID); k != nil {
+		return k
+	}
 	if k := w.giiruRunningKnowledge(e, t); k != nil {
 		return k
 	}

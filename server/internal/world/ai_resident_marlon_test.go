@@ -381,6 +381,15 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 		t.Errorf("unexpected choice %v", ranking[:3])
 		return
 	}
+	checkPrep := func() {
+		if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "马伦的红虎" || k.Phase != "prepare" || k.Next == "" {
+			t.Errorf("missing tiger preparation %+v", k)
+		}
+	}
+	previous := r.intent
+	r.intent = residentIntent{Goal: "quest", Until: w.now().Add(time.Minute), Ranking: ranking}
+	checkPrep()
+	r.intent = previous
 	var seen, gotBait, fought, caught bool
 	attempts := 0
 	for i := 0; i < 2390; i++ {
@@ -409,6 +418,7 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 			w.stepAIResident(e)
 		}
 		if r.marlonPrep != nil {
+			checkPrep()
 			continue
 		}
 		if !seen && r.marlon == nil {
@@ -423,6 +433,11 @@ func runMarlonTrip(t *testing.T, w *World, e *entity, now *time.Time, mode strin
 				continue
 			}
 			break
+		}
+		if !seen || !caught && r.marlon.caught != nil {
+			if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Quest != "马伦的红虎" || k.Next == "" || r.marlon.caught != nil && k.Phase != "return" {
+				t.Errorf("missing tiger advice %+v", k)
+			}
 		}
 		seen = true
 		gotBait = gotBait || w.hasItem(e, 2456)

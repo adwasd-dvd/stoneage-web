@@ -123,6 +123,9 @@ func TestSouth35RecordReturn(t *testing.T) {
 		if _, why := w.dragonReturnSlot(e); why == "" {
 			t.Error("remote ticket")
 		}
+		if a := w.southNext(e, southEight); a.id != "" || !strings.Contains(a.hint, "记录点") {
+			t.Error(a)
+		}
 	})
 	if t.Failed() || w.Panics() != 0 {
 		t.Fatal("dragon")
