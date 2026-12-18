@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 8 {
+	for seed := range 9 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -81,12 +81,44 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					return
 				}
-				model := seed >= 5
+				lastSale := seed == 8
+				var saleValue int
+				model := seed >= 5 && !lastSale
 				battleGold := seed == 6
 				if battleGold {
 					w.Rules.BattleGold = 10
 				}
-				if model {
+				if lastSale {
+					// Four rations, one surplus, all remaining slots protected.
+					e.inv[data.EquipSlots+5] = w.newItem(game.Items[1612])
+					for i := data.EquipSlots + 6; i < data.ItemSlots; i++ {
+						e.inv[i].QuestReward = true
+					}
+					offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
+					if offer.shop == nil || offer.total < 1 || w.freeBagSlots(e) != 0 {
+						t.Fatal("expected a full bag and one surplus")
+					}
+					saleValue = offer.total
+					before := e.inv.String()
+					e.char.Gold = target - saleValue - 1
+					if _, ok := w.gateForageMarket(e); ok {
+						t.Fatal("one slot cannot fund an unfinished hunt")
+					}
+					e.char.Gold = target - 1
+					petHP := pet.HP
+					pet.HP = 0
+					if _, ok := w.gateForageMarket(e); ok {
+						t.Fatal("cannot travel with an unavailable escort")
+					}
+					pet.HP = petHP
+					if e.inv.String() != before {
+						t.Fatal("sale preview changed inventory")
+					}
+					e.stepTokens = StepBurst
+					if !w.stepResidentGateLayover(e) || r.gateFare == nil {
+						t.Fatal("one sale should unlock the original trip")
+					}
+				} else if model {
 					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
 					if seed == 7 {
 						e.inv[data.ItemSlots-3], e.inv[data.ItemSlots-4] = nil, nil
@@ -176,13 +208,16 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Error("incorrect attribution")
 				}
 				// Only the stock route incurs the 100-coin deposit fee.
-				if !model && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
+				if !model && !lastSale && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
 					t.Error("missing storage or deposit cost recovery")
+				}
+				if lastSale && (minSpace != 1 || sales != saleValue || len(parsePool(e.char.Pool)) != 0) {
+					t.Errorf("expected a single sale without storage, slots=%d sales=%d want=%d", minSpace, sales, saleValue)
 				}
 				if seed == 7 && !earlySale || battleGold && !waited {
 					t.Error("missing early sale or cooldown wait")
 				}
-				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
+				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || !lastSale && w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
 					t.Error("missing hunt, sale or quest receipt")
 				}
 				if e.floor != 500 {

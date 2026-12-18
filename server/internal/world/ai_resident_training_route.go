@@ -948,6 +948,7 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 			return aiWaypoint{}, false
 		}
 	}
+	fare := w.residentFareBlock(e)
 	for w.gateSaleDue(&probe) {
 		offer, _ := w.gateForageOffer(&probe, c.marketFloor, false)
 		if offer.shop == nil || offer.count != bag[offer.slot].count() || offer.total <= 0 {
@@ -969,10 +970,28 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 		}
 		probe.char.Gold += offer.total
 		bag[offer.slot] = nil
+		// The real seller stops as soon as the fare is funded. Do not
+		// assume a second sale to make room for a hunt that won't happen.
+		if fare != nil && probe.char.Gold >= fare.NeedGold {
+			break
+		}
 	}
 	probe.floor = inside.floor
 	exit, ok := w.gateArrival(&probe, c.leaveMarket[r.doorOffset], c.villageFloor)
 	if !ok {
+		return aiWaypoint{}, false
+	}
+	if w.freeBagSlots(exit) < 2 {
+		// With only one slot, require the original task's actual purchase
+		// quote on return to the village, including its reserve and pet checks.
+		if fare != nil && exit.char.Gold >= fare.NeedGold {
+			for _, plan := range residentActivities {
+				if plan.ID == fare.earnQuest {
+					q, ready := w.residentQuestTravelQuote(exit, plan)
+					return door, ready && q.cost > 0
+				}
+			}
+		}
 		return aiWaypoint{}, false
 	}
 	gate := c.leaveVillage[r.doorOffset]
