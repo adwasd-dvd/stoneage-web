@@ -128,6 +128,9 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 			if l == 65 {
 				row.FreeBag = 3
 			}
+			if l >= 65 {
+				row.Action += mmStoneRule
+			}
 			rows = append(rows, row)
 		}
 	}

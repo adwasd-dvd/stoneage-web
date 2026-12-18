@@ -9,7 +9,7 @@ import (
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -71,6 +71,9 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		return w.shinzoHandoff(e)
 	}
 	progress := fmt.Sprintf("MM %d/%d · ", m.Level, m.LimitLevel)
+	if m.Level >= 65 {
+		progress += mmStoneProgress(m)
+	}
 	if m.Level >= 79 {
 		return "", progress + w.petCaveAdvice(e)
 	}
@@ -191,7 +194,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		if !trip.allowed(e) || e.party != nil {
 			return "", progress + hint
 		}
-		if e.floor == 30104 {
+		if e.floor == trip.site().floor {
 			if w.kelFlightBlocked(e) {
 				return "", progress + kelNoFlight + hint
 			}

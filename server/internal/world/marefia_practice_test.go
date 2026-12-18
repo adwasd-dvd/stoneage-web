@@ -1066,7 +1066,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	}
 	for _, trip := range fordTrips[1:] {
 		site := trip.site()
-		if trip.cap == 65 {
+		if trip.cap >= 65 {
 			stageFord(w, e, 13067)
 		} else {
 			stageFord(w, e, trip.item)
@@ -1078,6 +1078,13 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		m = e.pets.Pets[slot]
 		if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
 			t.Fatal("missing practice departure", trip.cap, leg)
+		}
+		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 {
+			weak := *e
+			weak.char.Level = w.game.Battle.Enemies[1003].LvMax - 1
+			if w.fordReturnReady(&weak, &trip, m) {
+				t.Fatal("outbound despite unsupported mine fight")
+			}
 		}
 		// The pet can be reclaimed today but would be too high after training.
 		under := *e
@@ -1124,15 +1131,32 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("missing return ticket", trip.cap)
 		}
 		woke := false
+		var alloc [4]int
+		mineHurt, challenged := false, false
 
 		visited, trained, departed = false, false, false
 		for i := 0; i < 40000 && m.LimitLevel == trip.cap; i++ {
+			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
+				// Simulate a hit on approach above the ordinary care threshold.
+				hp, _ := w.maxHPMP(e)
+				e.char.HP = hp * 85 / 100
+				mineHurt = true
+			}
 			if !woke && e.floor == site.floor && m.Level == trip.cap && e.fight == nil {
 				if e.pets.Battle != slot {
 					t.Fatal("lost trainee before save")
 				}
 				hp, mp := w.maxHPMP(e)
 				e.char.HP, e.char.MP = hp*60/100, mp*45/100
+				if trip.walk == mineSceneryID {
+					e.char.HP, e.char.MP = hp*85/100, mp
+					// All eligible reserves need treatment, whichever slot wins.
+					for j, v := range e.pets.Pets {
+						if j != slot && w.residentBattlePetAvailable(e, j) {
+							v.HP = w.petMaxHP(v) * 85 / 100
+						}
+					}
+				}
 				w, e = reloadPracticeResident(t, w, e, &now)
 				if e == nil || e.floor != site.floor || e.pets.Battle != slot || e.aiActor.resident.practicePet != nil {
 					t.Fatal("lost capped stop")
@@ -1142,6 +1166,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					t.Fatal("missing return", trip.cap)
 				}
 				woke = true
+				alloc = m.Alloc
 				t.Log("wake", trip.cap, e.aiActor.resident.intent.Goal, e.char.HP, e.char.MP)
 				if trip.cap == 65 && (w.freeBagSlots(e) != 0 || w.countItem(e, 1238) < 6) {
 					t.Fatal("expected meat-filled bag at wake")
@@ -1154,6 +1179,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				trained = true
 			}
 			if e.floor == trip.start && m.Level == trip.cap && e.pets.Battle == 2 {
+				if trip.walk == mineSceneryID && !w.mineReady(e) {
+					t.Fatal("unprepared departure")
+				}
 				departed = true
 			}
 			if e.floor == site.floor && m.Level < trip.cap && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 10 {
@@ -1167,6 +1195,14 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			w.stepAIActors(now, true, false, false)
 			if e.fight != nil {
 				room := e.fight.room
+				// Once this fight is won, ordinary encounters may choose another pet.
+				if trip.walk == mineSceneryID && room.npc != nil && room.npc.name == mineBattle.name {
+					if !departed || !mineHurt || challenged || e.floor != 31204 || e.fight.pet != 2 || !w.residentReadyForDangerRetry(e) {
+						t.Fatal("unsafe mine challenge", e.fight.pet)
+					}
+					challenged = true
+				}
+
 				for j := 0; j < 80 && e.fight != nil; j++ {
 					w.aiBattleCommands(e)
 					if e.fight != nil {
@@ -1175,15 +1211,18 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				}
 			}
 		}
+		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !challenged {
+			t.Fatal("missed mine guard approach")
+		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
 		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
 			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
 		}
 		w, e = reloadPracticeResident(t, w, e, &now)
-		if e == nil || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) || w.hasItem(e, site.item) || trip.cap == 65 && w.countItem(e, 19688) != 3 {
+		if e == nil || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) || w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
 			t.Fatal("lost trip", trip.cap)
 		}
-		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != trip.cap+5 || pet.Owner != e.char.ID {
+		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != trip.cap+5 || pet.Owner != e.char.ID || pet.Alloc != alloc {
 			t.Fatal("lost raise", trip.cap)
 		}
 	}
@@ -1221,7 +1260,7 @@ func stageFord(w *World, e *entity, ret int) {
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if it := e.inv[i]; it != nil && it.ID != 19624 && it.ID != 13064 {
+		if it := e.inv[i]; it != nil && it.ID != 19624 && it.ID != 19688 && it.ID != 13064 {
 			e.inv[i] = nil
 		}
 	}
@@ -1972,7 +2011,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 			return
 		}
 		w.CheckedItemUse(id, slot, 0, ticketGuard)
-		walkKinzoAfterPractice(t, w, cl, id, kinzoGuard, k)
+		walkGuardAfterPractice(t, w, cl, id, kinzoGuard, kinzoBattle, k.fullID(), k.floor)
 		w.Do(func() {
 			e := w.players[id]
 			spirit = e.pets.Pets[0]
@@ -2139,11 +2178,11 @@ func testFirstPractice(t *testing.T, walk bool) {
 			}
 		})
 	}
-	for _, route := range []string{mmQuarry, mmDoor} {
+	for _, route := range []string{mmQuarry, mmDoor, mineSceneryID} {
 		level := sceneryLevel(route)
 		w.Do(func() {
 			e := w.players[id]
-			if level == 65 {
+			if level >= 65 {
 				stageFord(w, e, 13067)
 			} else {
 				stageFord(w, e, 13065)
@@ -2151,9 +2190,9 @@ func testFirstPractice(t *testing.T, walk bool) {
 			equipCave(t, w, e)
 			w.Rules.EncounterRate = 0
 		})
-		if level == 65 {
+		if level >= 65 {
 			use(13067)
-			runStep(mmDanaWalk, 0)
+			runStep(fordTripFor(level).site().walk, 0)
 		} else {
 			use(13065)
 			runStep(mmFordWalk, 0)
@@ -2194,7 +2233,11 @@ func testFirstPractice(t *testing.T, walk bool) {
 			}
 		}
 		use(13065)
-		runStep(fordTripFor(level).walk, 0)
+		if entry, ok := g.WarpAt(300, 444, 494); route == mineSceneryID && ok && entry.ToFloor == 31205 {
+			walkGuardAfterPractice(t, w, cl, id, findNPC(t, w, "NPCEnemy", "sb_hag.arg"), mineBattle, route, 31201)
+		} else {
+			runStep(fordTripFor(level).walk, 0)
+		}
 		var f int
 		w.Do(func() {
 			e := w.players[id]
@@ -2214,7 +2257,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		w.Do(func() {
 			e := w.players[id]
 			m := e.pets.Pets[0]
-			if m == nil || m.Level != level || m.LimitLevel != level+5 || m.Owner != e.char.ID || w.hasItem(e, 13065) || w.hasItem(e, 13067) || level == 65 && w.countItem(e, 19688) != 3 {
+			if m == nil || m.Alloc != spirit.Alloc || m.Level != level || m.LimitLevel != level+5 || m.Owner != e.char.ID || w.hasItem(e, 13065) || w.hasItem(e, 13067) || level >= 65 && w.countItem(e, 19688) != 3 {
 				t.Error("lost cave", level)
 			}
 		})
@@ -2222,7 +2265,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 
 }
 
-func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, k kinzoTrip) {
+func walkGuardAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, b *sceneryBattle, route string, dest int) {
 	t.Helper()
 	var now time.Time
 	var clock func() time.Time
@@ -2236,12 +2279,12 @@ func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *e
 			}
 			w.npcEnemyLoop(n)
 		}
-		if step, hint := w.marefiaJourney(w.players[id]); step != k.fullID() {
-			t.Error("Jaja", step, hint)
+		if step, hint := w.marefiaJourney(w.players[id]); step != route {
+			t.Error(route, step, hint)
 		}
 	})
 	defer w.Do(func() { w.now = clock })
-	w.AssistTaskControl(id, proto.AssistTaskControl{ID: k.fullID(), Action: "start"})
+	w.AssistTaskControl(id, proto.AssistTaskControl{ID: route, Action: "start"})
 	var task *playerAssistTask
 	tick := func() {
 		w.Do(func() {
@@ -2266,7 +2309,7 @@ func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *e
 	tick()
 	w.Do(func() {
 		e := w.players[id]
-		if task.state != "paused" || task.detail != kinzoBattle.prompt || e.floor != 200 || e.x != 479 || e.y != 506 {
+		if task.state != "paused" || task.detail != b.prompt || e.floor != b.floor || e.x != b.approach[0] || e.y != b.approach[1] {
 			t.Error("guard", e.floor, e.x, e.y, task.result())
 		}
 		w.face(e, n)
@@ -2299,7 +2342,7 @@ func walkKinzoAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *e
 	tick()
 	w.Do(func() {
 		e := w.players[id]
-		if task.state != "done" || e.floor != k.floor {
+		if task.state != "done" || e.floor != dest {
 			t.Error("after guard", e.floor, task.result())
 		}
 	})

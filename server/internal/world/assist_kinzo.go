@@ -297,12 +297,17 @@ func (w *World) healthyKinzoTeam(e *entity) entity {
 	return at
 }
 
-func (w *World) recoverKinzoAtBridge(e, guard *entity, program *activities.Script) bool {
+func (w *World) recoverAtSceneryGuard(e, guard *entity, program *activities.Script, b *sceneryBattle) bool {
 	level := kinzoCrossing(program.ID)
+	if b == mineBattle && program.ID == mineSceneryID {
+		level = sceneryLevel(program.ID)
+	} else if b != kinzoBattle {
+		return false
+	}
 	if level == 0 || e.aiActor.owner != nil || e.aiActor.resident == nil || e.party != nil || e.busy() || e.window != nil || e.char.HP == 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
 		return false
 	}
-	if !slices.Equal(enemyNo(guard.npc.Arg, 64), kinzoBattle.foes) || !kinzoBattle.validVictory(guard) {
+	if !slices.Equal(enemyNo(guard.npc.Arg, 64), b.foes) || !b.validVictory(guard) {
 		return false
 	}
 	at := w.healthyKinzoTeam(e)

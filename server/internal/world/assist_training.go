@@ -722,7 +722,7 @@ func (w *World) stepPlayerAssistTraining(e *entity, task *playerAssistTask) {
 					w.pausePlayerAssistTaskFor(e, assistReasonUser, b.prompt)
 				} else if !t.guardAttempted && t.destination.program != nil && e.x == b.approach[0] && e.y == b.approach[1] &&
 					((t.destination.program.ID == mmKatanFromCamp && w.recoverKatanTeam(e, nil)) ||
-						(b == kinzoBattle && w.recoverKinzoAtBridge(e, guard, t.destination.program))) {
+						((b == kinzoBattle || b == mineBattle) && w.recoverAtSceneryGuard(e, guard, t.destination.program, b))) {
 					// Ordinary encounters on the way can leave the team below the danger threshold.
 					return
 				} else if !b.challenge(w, e, guard, &t.guardAttempted) {

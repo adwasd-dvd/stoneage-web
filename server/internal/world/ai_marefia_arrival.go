@@ -123,7 +123,7 @@ func (w *World) residentSceneryReady(e *entity, program *activities.Script, leve
 		return false
 	}
 	if program.ID == mineSceneryID {
-		if entry, ok := w.game.WarpAt(300, 444, 494); !ok || entry.ToFloor == 31205 && !mineBattle.ready(w, e) {
+		if !w.mineReady(e) {
 			return false
 		}
 	}
