@@ -1,6 +1,7 @@
 package world
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -8,12 +9,18 @@ import (
 )
 
 func TestResidentLedgerPlannerSuppliesMissingFeatherAndContinuesScript(t *testing.T) {
-	t.Run("purchase", func(t *testing.T) { testPlannerFlight(t, 0) })
-	t.Run("supplied_while_walking", func(t *testing.T) { testPlannerFlight(t, 3000) })
-	t.Run("wrong_feather_while_walking", func(t *testing.T) { testPlannerFlight(t, 2000) })
+	t.Run("purchase", func(t *testing.T) { testPlannerFlight(t, 0, "") })
+	t.Run("supplied_while_walking", func(t *testing.T) { testPlannerFlight(t, 3000, "") })
+	t.Run("wrong_feather_while_walking", func(t *testing.T) { testPlannerFlight(t, 2000, "") })
 }
 
-func testPlannerFlight(t *testing.T, giftFloor int) {
+func TestResidentLedgerQuoteTiming(t *testing.T) {
+	for _, timing := range []string{"rules", "immediate", "deferred"} {
+		t.Run(timing, func(t *testing.T) { testPlannerFlight(t, 0, timing) })
+	}
+}
+
+func testPlannerFlight(t *testing.T, giftFloor int, timing string) {
 	t.Helper()
 	w, _, _ := setup(t)
 	w.Do(func() {
@@ -108,7 +115,9 @@ func testPlannerFlight(t *testing.T, giftFloor int) {
 			t.Fatal("the ledger queued or resumed work before the purchase")
 		}
 		var fillersClosed uint64 = 1
-		w.EnableResidentLedgerModel()
+		if timing != "rules" {
+			w.EnableResidentLedgerModel()
+		}
 		// The ordinary filler already had an opportunity. A fresh quote
 		// can now close this same episode through the shared executor.
 		block := l.block(key)
@@ -125,14 +134,24 @@ func testPlannerFlight(t *testing.T, giftFloor int) {
 			t.Fatal("expected one native supply option")
 		}
 		option := facts.Supply[0].Option
-		q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
-		if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
-			t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
+		wantDebit, wantBought := price, uint64(1)
+		decision := *now
+		if timing != "" {
+			offer := quotes[option]
+			if option == "" || offer.run != interrupted || offer.pc != 2 || offer.fact.Gold != price || offer.fact.ItemID != awayDef.ID {
+				t.Fatal("expected the same second-flight quote before the gift")
+			}
+			checkFlightQuoteTiming(t, w, e, now, block, offer, timing)
+			wantDebit, wantBought = 0, 0
+		} else {
+			q := &residentLedgerPlanRequest{options: []string{"keep", option}, reply: option, supply: quotes}
+			if option == "" || !w.applyResidentLedgerPlan(e, l, q) {
+				t.Fatalf("planner failed to start native supply: %+v ready=%t resume=%t filler=%t assist=%t busy=%t", facts.Supply, w.residentLedgerPlanReady(e, l), l.Resume != nil, w.residentWorkFillerPending(e), r.sharedAssist != nil, e.busy())
+			}
 		}
 		if block.Filler == nil {
 			fillersClosed = 0
 		}
-		wantDebit, wantBought := price, uint64(1)
 		wantHome := 0
 		if giftFloor != 0 {
 			x, y := e.x, e.y
@@ -207,6 +226,14 @@ func testPlannerFlight(t *testing.T, giftFloor int) {
 		if r.script != interrupted || r.script.entryID != program.ID || r.script.pc != 3 || e.floor != 3000 {
 			t.Fatalf("the original script did not advance past the blocked flight: floor=%d run=%+v", e.floor, r.script)
 		}
+		if timing != "" {
+			if queued.Sub(decision) != 5*time.Second || resumed.Sub(decision) != 6*time.Second || !now.Equal(resumed) {
+				t.Fatalf("unexpected queue/resume/advance offsets: %v/%v/%v", queued.Sub(decision), resumed.Sub(decision), now.Sub(decision))
+			}
+			t.Logf("price=%d calls=%d stale=%d dispatched=%d debit=%d queued=%v resumed=%v advanced=%v",
+				price, stats.Model.Calls, stats.Model.Stale, stats.Model.Dispatched, gold-e.char.Gold,
+				queued.Sub(decision), resumed.Sub(decision), now.Sub(decision))
+		}
 		for range 3 {
 			step()
 		}
@@ -218,6 +245,14 @@ func testPlannerFlight(t *testing.T, giftFloor int) {
 		if m := stats.Model; m.SuppliesBought != wantBought || m.SupplyGold != uint64(wantDebit) || m.SupplyFailed != 0 || r.sharedAssist != nil {
 			t.Fatalf("unexpected supply settlement: %+v", m)
 		}
+		if timing != "" {
+			m := stats.Model
+			if m.Calls != m.StaleAfterCallback.SupplyQuote || m.Dispatched != 0 || m.DispatchFailed != 0 || m.FlightsPaid != 0 || m.FlightsAdvanced != 0 ||
+				l.planner.pending != nil || stats.ResumeInherited != 0 || stats.ResumeApplied != 1 {
+				t.Fatalf("unexpected work after the gift: calls=%d dispatch=%d paid=%d advanced=%d applied=%d",
+					m.Calls, m.Dispatched, m.FlightsPaid, m.FlightsAdvanced, stats.ResumeApplied)
+			}
+		}
 		fromQueue, fromCurrent := resumed.Sub(queued), resumed.Sub(current)
 		const window = 600 * time.Second // Both #689 windows include the deadline.
 		if resumed.IsZero() || resumed.Before(current) || fromQueue > window || fromCurrent > window {
@@ -226,4 +261,90 @@ func testPlannerFlight(t *testing.T, giftFloor int) {
 		t.Logf("controlled simulation offsets: queued=%v current=%v resumed=%v queue-to-resume=%v current-to-resume=%v",
 			queued.Sub(start), current.Sub(start), resumed.Sub(start), fromQueue, fromCurrent)
 	})
+	if w.Panics() != 0 {
+		t.Fatal("panic in flight fixture")
+	}
+}
+
+// Hold the same world tick in all three arms. The gift arrives four
+// simulated seconds later, before either the reply or the budget retry
+// reaches the planner. No shop, script or ledger step runs in between.
+func checkFlightQuoteTiming(t *testing.T, w *World, e *entity, now *time.Time, block *residentWorkBlock, offer residentLedgerSupplyQuote, timing string) {
+	t.Helper()
+	l := e.aiActor.resident.workLedger
+	p := &l.planner
+	stats := &w.aiActors.workLedgerStats.Model
+	due := now.Add(4 * time.Second)
+	gold := e.char.Gold
+	option := offer.fact.Option
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
+	brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
+	defer w.UseAIActorBrain(w.aiActors.brain)
+	w.UseAIActorBrain(brain)
+	if timing == "deferred" {
+		for _, ring := range [][]time.Time{brain.stallCalls[:], brain.planningCalls[:]} {
+			for i := range ring {
+				ring[i] = due.Add(-aiModelWindow)
+			}
+		}
+	}
+	// Inject just the blocked event and its identity, not a new life.
+	if timing != "rules" {
+		p.queue(ledgerPlanBlocked, *now)
+		p.triggers = map[string]ledgerGapIdentity{block.Key: ledgerGapOf(block)}
+	}
+	if w.stepResidentLedgerPlanner(e) {
+		t.Fatal("supply started without a reply")
+	}
+	q := p.pending
+	if timing == "immediate" {
+		if q == nil || stats.Calls != 1 || stats.Blocked != 1 || q.supply[option].run != offer.run {
+			t.Fatal("missing blocked request for the interrupted flight")
+		}
+		select {
+		case brain.decisions <- struct{}{}:
+			<-brain.decisions
+		case <-time.After(10 * time.Second):
+			t.Fatal("planner did not release its slot")
+		}
+		select {
+		case input := <-model.input:
+			if input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.Supply) != 1 ||
+				!slices.Contains(input.Options, option) || !slices.Contains(input.Options, "keep") {
+				t.Fatal("missing flight choices")
+			}
+			f := input.LedgerPlanFacts.Supply[0]
+			if f.Work != block.Key || f.Option != option || f.ItemID != offer.fact.ItemID || f.Gold != offer.fact.Gold ||
+				f.Have != 0 || f.Need != 1 || f.TravelQuote.Destination != 3000 {
+				t.Fatal("model did not receive the original fare and gap")
+			}
+		default:
+			t.Fatal("missing planner observation")
+		}
+	} else if q != nil || stats.Calls != 0 {
+		t.Fatal("unexpected initial request")
+	}
+	if timing == "deferred" && (stats.BudgetWaits != 1 || p.gapRetry == nil || !p.next.Equal(due)) {
+		t.Fatal("missing budget retry at gift time")
+	}
+	*now = due
+	w.addItem(e.inv, w.newItem(w.game.Items[offer.fact.ItemID]))
+	if !w.residentWorkGapClosed(e, block) || q != nil && q.replied {
+		t.Fatal("gift must close the gap before the callback")
+	}
+	w.drain()
+	if q != nil && (!q.replied || q.reply != option) {
+		t.Fatal("expected the quoted choice before revalidation")
+	}
+	if w.stepResidentLedgerPlanner(e) || p.pending != nil || p.gapRetry != nil || p.events != 0 ||
+		stats.Dispatched != 0 || stats.BudgetSent != 0 || e.char.Gold != gold || e.aiActor.resident.sharedAssist != nil {
+		t.Fatal("resolved gap started or retained work")
+	}
+	var stale uint64
+	if timing == "immediate" {
+		stale = 1
+	}
+	if stats.Calls != stale || stats.Stale != stale || stats.StaleAfterCallback != (ledgerStaleReasons{SupplyQuote: stale}) {
+		t.Fatalf("calls=%d stale=%d after callback=%+v", stats.Calls, stats.Stale, stats.StaleAfterCallback)
+	}
 }
