@@ -1758,15 +1758,16 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	floor, x, y := e.floor, e.x, e.y
 	dir := task.path[0]
 	nx, ny := x+MOVE[dir][0], y+MOVE[dir][1]
+	// A resident's plain walk retry can outlive the path check at diagnosis.
+	q := task.help.progress
+	blockedRetryStep := q != nil && q.plan.plainWalk && q.goal == goal &&
+		isResident(e) && !w.residentWalkable(e, nx, ny)
 	// A player can move onto the last cell after the path was cached.
 	if goal.x == nx && goal.y == ny {
 		if w.waitForAssistTile(e, task, route, goal) {
 			return
 		}
-		// A resident retry can also outlive its path check. Recheck the
-		// direct walk's last tile before moving and crediting the arrival.
-		if q := task.help.progress; q != nil && q.plan.plainWalk && q.goal == goal &&
-			isResident(e) && !w.residentWalkable(e, nx, ny) {
+		if blockedRetryStep {
 			w.pausePlayerAssistTaskFor(e, assistReasonPath, fmt.Sprintf("目标格 (%d,%d) 有障碍，请核对后继续", nx, ny))
 			return
 		}
@@ -1780,6 +1781,12 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	}
 	if w.blockingBridgeGuard(floor, nx, ny) != nil {
 		w.pausePlayerAssistTaskFor(e, assistReasonUser, bridgePrompt)
+		return
+	}
+	if blockedRetryStep {
+		// An intermediate tile can be bypassed. Replan from here next tick
+		// without discarding the original request or crediting a move.
+		task.path = nil
 		return
 	}
 	warp, portal := w.game.WarpAt(floor, nx, ny)
