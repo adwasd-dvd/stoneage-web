@@ -52,11 +52,16 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 		w.reviewResidentLivelihood(e)
 		now = now.Add(residentProbationPeriod + time.Minute)
 		p.resident.credit = residentCredit{Principal: 30}
+		p.resident.decision.pending = &residentDecisionPending{asked: true, replied: true, metered: true}
+		w.residentDecisionStats().ModelMetered++
 		w.EnableResidentElimination()
 		w.aiActors.elimination.Last = time.Time{} // a scheduled round is due
 		p.resident.ledger.NegativeSince = now.Add(-residentNegativeHold)
 		if w.reviewResidentLivelihood(e) || p.resident.livelihood.Reincarnate == nil {
 			t.Error("a new character must not erase an outstanding loan")
+		}
+		if p.resident.decision.pending == nil || w.residentDecisionStats().MeteredReplies != (residentMeteredReplies{}) {
+			t.Error("a deferred replacement should keep the pending reply")
 		}
 		p.resident.credit = residentCredit{}
 		for range aiHistoryLimit {
@@ -68,6 +73,9 @@ func TestResidentLivelihoodWarnsRecoversAndRenews(t *testing.T) {
 			return
 		}
 		newID = p.char.ID
+		if w.residentDecisionStats().MeteredReplies != (residentMeteredReplies{DroppedAfterDelivery: 1}) {
+			t.Error("retiring the old career must discard its metered reply once")
+		}
 		if newID == oldID || p.char.Level != 1 || p.char.EndEvents != "" ||
 			p.resident.livelihood.Generation != 2 || p.resident.training.points != 0 {
 			t.Errorf("the new life must have its own identity and begin at level 1: %+v", p.char)

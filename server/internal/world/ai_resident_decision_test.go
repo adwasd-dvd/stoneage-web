@@ -266,7 +266,8 @@ func TestResidentDecisionFallsBackOnInvalidModelOutput(t *testing.T) {
 		w.Do(func() {
 			w.stepResidentTrainingDecision(e, &e.aiActor.resident.waitCap, w.now())
 			stats := w.aiActors.decisions
-			if runs[residentOptionLowerSpot] != 1 || stats.ModelInvalid != 1 || stats.Fallback != 1 || stats.Model != 0 {
+			if runs[residentOptionLowerSpot] != 1 || stats.ModelInvalid != 1 || stats.Fallback != 1 || stats.Model != 0 ||
+				stats.MeteredReplies != (residentMeteredReplies{Invalid: 1}) {
 				t.Fatalf("reply %q: an invalid choice should fall back to the rule's best: %v %+v", reply, runs, stats)
 			}
 			if events := decisionEvents(e, "练级决策"); len(events) != 1 || events[0].Decision.Fallback != "invalid" {
@@ -287,6 +288,7 @@ func TestResidentDecisionFallsBackWhenTheBudgetIsSpent(t *testing.T) {
 		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *now, testDiagnosis(), testOptions(100, 95, runs), -1)
 		stats := w.aiActors.decisions
 		if runs[residentOptionLowerSpot] != 1 || stats.ModelBudget != 1 || stats.ModelCalls != 0 || len(requests) != 0 ||
+			stats.ModelMetered != 0 || stats.MeteredReplies != (residentMeteredReplies{}) ||
 			e.aiActor.resident.decision.pending != nil {
 			t.Fatalf("a spent budget should fall back at once: %v %+v", runs, stats)
 		}
@@ -518,11 +520,12 @@ func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T)
 		name string
 		// replyAfter is the game time between the request and the reply;
 		// resumeAfter when the resident next runs the ladder.
-		replyAfter, resumeAfter time.Duration
-		late                    bool
+		replyAfter, resumeAfter  time.Duration
+		late, timeoutBeforeReply bool
 	}{
-		{"on time, resident busy afterwards", 5 * time.Second, 5 * time.Minute, false},
-		{"late while the resident was busy", residentDecisionModelTimeout + time.Second, 5 * time.Minute, true},
+		{"on time, resident busy afterwards", 5 * time.Second, 5 * time.Minute, false, false},
+		{"late while the resident was busy", residentDecisionModelTimeout + time.Second, 5 * time.Minute, true, false},
+		{"timeout before delivery", residentDecisionModelTimeout, 5 * time.Minute, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -541,12 +544,14 @@ func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T)
 				w.decideResidentTraining(e, &e.aiActor.resident.waitCap, now, testDiagnosis(), testOptions(100, 95, runs), -1)
 			})
 			<-model.requests
-			w.Do(func() { now = now.Add(tc.replyAfter) })
-			close(model.release)
-			waitActorCondition(t, w, func() bool {
-				p := e.aiActor.resident.decision.pending
-				return p != nil && p.replied
+			w.Do(func() {
+				now = now.Add(tc.replyAfter)
+				if tc.timeoutBeforeReply {
+					w.stepResidentTrainingDecision(e, &e.aiActor.resident.waitCap, now)
+				}
 			})
+			close(model.release)
+			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				r := e.aiActor.resident
 				now = now.Add(tc.resumeAfter)
@@ -562,7 +567,13 @@ func TestResidentDecisionJudgesTheModelDeadlineWhenTheReplyArrives(t *testing.T)
 					stats.Model != 1 || stats.ModelTimeout != 0 {
 					t.Fatalf("an on-time reply should still run after the resident was busy: %v %+v", runs, stats)
 				}
-				if r.decision.pending != nil || stats.Decisions != 1 {
+				want := residentMeteredReplies{Applied: 1}
+				if tc.timeoutBeforeReply {
+					want = residentMeteredReplies{StaleAtCallback: 1}
+				} else if tc.late {
+					want = residentMeteredReplies{Late: 1}
+				}
+				if r.decision.pending != nil || stats.Decisions != 1 || stats.ModelMetered != 1 || stats.MeteredReplies != want {
 					t.Fatalf("one decision per request: %+v", stats)
 				}
 			})
@@ -2337,7 +2348,11 @@ func TestResidentDecisionPendingPaceChange(t *testing.T) {
 // Order the world callback on either side of that observation. The same
 // metered answer must run only in the unchanged village.
 func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
-	for _, crossing := range []string{"none", "before_callback", "after_callback"} {
+	for crossing, want := range map[string]residentMeteredReplies{
+		"none":            {Applied: 1},
+		"before_callback": {StaleAtCallback: 1},
+		"after_callback":  {DroppedAfterDelivery: 1},
+	} {
 		t.Run(crossing, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
@@ -2393,16 +2408,26 @@ func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
 				if q.replied != (crossing != "before_callback") || q.replied && q.reply.Goal != residentOptionPetTrain || e.aiActor.planning {
 					t.Fatal("reply did not match the current question")
 				}
+				if q.replied && w.residentDecisionStats().MeteredReplies != (residentMeteredReplies{}) {
+					t.Fatal("a delivered reply is still pending until it runs or is dropped")
+				}
 				if crossing == "after_callback" {
 					cross()
 				}
 				if crossing == "none" {
 					w.stepResidentTrainingDecision(e, &r.waitCap, *now)
 				}
-				s := w.residentDecisionStats()
+				if r.decision.pending != nil {
+					t.Fatal("question still pending")
+				}
+				w.dropResidentDecisionQuestion(e) // cleanup must not count the same reply again
+				s := w.residentDecisionStats().clone()
+				if s.MeteredReplies != want {
+					t.Fatalf("metered replies = %+v, want %+v", s.MeteredReplies, want)
+				}
 				t.Logf("metered=%d delivered=%t model=%d actions=%d fallback=%d", s.ModelMetered, q.replied, s.Model, len(runs), s.Fallback)
 				if s.ModelCalls != 1 || s.ModelMetered != 1 || s.InputTokens != 240 || s.OutputTokens != 32 ||
-					s.ModelInvalid != 0 || s.ModelTimeout != 0 || s.Fallback != 0 || s.NotApplied != 0 || r.decision.pending != nil {
+					s.ModelInvalid != 0 || s.ModelTimeout != 0 || s.Fallback != 0 || s.NotApplied != 0 {
 					t.Fatal("expected one metered reply and no fallback or rejected execution")
 				}
 				if crossing == "none" {
@@ -2415,4 +2440,33 @@ func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResidentDecisionMeteredExecutionRejected(t *testing.T) {
+	w, _, _ := setup(t)
+	var e *entity
+	calls := 0
+	w.Do(func() {
+		var clock *time.Time
+		e, clock, _ = decisionResident(t, w, `{"goal":"pet_train"}`)
+		w.stepResidentWaitCap(e)
+		*clock = clock.Add(residentWaitRemedyAfter)
+		opts := testOptions(100, 95, map[string]int{})
+		opts[1].run = func(*World, *entity, *residentWaitCap, time.Time) bool {
+			calls++
+			return false
+		}
+		w.decideResidentTraining(e, &e.aiActor.resident.waitCap, *clock, testDiagnosis(), opts, -1)
+	})
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		r := e.aiActor.resident
+		w.stepResidentTrainingDecision(e, &r.waitCap, w.now())
+		w.stepResidentTrainingDecision(e, &r.waitCap, w.now())
+		s := w.residentDecisionStats()
+		if calls != 1 || s.Model != 1 || s.NotApplied != 1 || s.ModelMetered != 1 ||
+			s.MeteredReplies != (residentMeteredReplies{NotApplied: 1}) || r.decision.active != nil {
+			t.Fatalf("rejected choice must not start practice: calls=%d, stats=%+v", calls, s)
+		}
+	})
 }
