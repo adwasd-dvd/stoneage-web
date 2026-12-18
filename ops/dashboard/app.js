@@ -472,6 +472,14 @@ function plannerCards(p) {
 // Residents' blocked goals (#615 ledger phase 2): aggregate counts summed over lines.
 function workBlockCards(b) {
   if (!b) return [];
+  const a = b.resume;
+  const resume = metricCard("台账接回 · 各线当前进程", !a ? "暂无有效回执" : a.decided ?
+    "已判定 " + number(a.decided) + " 次，接回 " + number(a.resumed) + " 次，未接回 " + number(a.resume_failed) + " 次" :
+    "暂无已判定样本", a ?
+    "覆盖 " + a.lines + "/" + a.total_lines + " 条线路。继承 " + number(a.resume_inherited) +
+    " · 新排队 " + number(a.resume_queued) + " · 待定 " + number(a.resume_pending) +
+    "。意图应用 " + number(a.resume_applied) + " 次，可重复。接回仅表示原任务恢复运行，越过断点需另行核实。" :
+    "缺少完整且一致的接回计数。");
   const r = b.by_reason || {};
   const names = [["no_spot", "没有合适的练级点"], ["pet_weak", "宠物素质不够"], ["gold", "缺钱"], ["item", "缺道具"],
     ["quest_location", "任务接不上"], ["route", "路线走不通"]];
@@ -483,6 +491,7 @@ function workBlockCards(b) {
     metricCard("受阻后的去向", "改做别的 " + share,
       "平均受阻 " + average + "（已结束 " + number(b.block_releases || 0) + " 次）· 补缺目标 " + number(b.fillers || 0) +
       " 个，按时补上 " + number(b.fillers_closed || 0) + " 个"),
+    resume,
     ...plannerCards(b.planner),
   ];
 }

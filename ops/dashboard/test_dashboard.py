@@ -550,6 +550,49 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
         self.assertIn("覆盖 2/3 条线路", mixed)
         self.assertIn("覆盖 1/3 条线路，付费 2 次，原步骤推进 1 次，攻略升级 1 次", mixed)
 
+    def test_resume_attempts_by_process(self):
+        row = dict(resume_inherited=0, resume_queued=12, resume_pending=1, resume_applied=17,
+                   resumed=4, resume_failed=7, private="secret")
+        inherited = dict(row, resume_inherited=2, resume_queued=0, resume_pending=2,
+                         resume_applied=0, resumed=0, resume_failed=0)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": r} for r in rows] + [{}])["resume"]
+
+        # Opposite discrepancies must not cancel across lines.
+        bad = [dict(row, resume_queued=n) for n in (11, 13)]
+        bad.extend(dict(row, resume_applied=n) for n in (True, -1, 2.5, "17"))
+        bad.append({"resume_queued": 0})
+        self.assertIsNone(aggregate(*bad))
+        self.assertEqual(aggregate(row, inherited, *bad), dict(
+            lines=2, total_lines=10, resume_inherited=2, resume_queued=12, resume_pending=3,
+            resume_applied=17, resumed=4, resume_failed=7, decided=11))
+        self.assertEqual(aggregate(inherited)["decided"], 0)
+
+    def test_resume_card(self):
+        import re
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node unavailable")
+        source = Path(__file__).with_name("app.js").read_text()
+        cards = re.search(r"\nfunction workBlockCards\(.*?\n}\n", source, re.S).group()
+        script = "const metricCard = (...args) => args.join(' '), number = String, plannerCards = () => [];" + cards + """
+const pending = {lines:1, total_lines:2, resume_inherited:1, resume_queued:0, resume_pending:1,
+                 resume_applied:3, resumed:0, resume_failed:0, decided:0};
+const rows = [null, pending, {...pending, resume_queued:2, resumed:1, resume_failed:1, decided:2}];
+console.log(JSON.stringify(rows.map(resume => workBlockCards({resume}).find(c => c.includes("接回")))));
+"""
+        missing, pending, done = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("暂无有效回执", missing)
+        self.assertIn("暂无已判定样本", pending)
+        self.assertIn("待定 1", pending)
+        self.assertIn("覆盖 1/2", done)
+        self.assertIn("已判定 2 次，接回 1 次，未接回 1 次", done)
+        self.assertIn("意图应用 3 次", done)
+        self.assertNotIn("%", pending + done)
+
     def test_work_blocks_sum_across_lines(self):
         lines = [
             {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,
