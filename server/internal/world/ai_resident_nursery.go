@@ -626,6 +626,17 @@ func (w *World) residentMountPracticeLimit(e *entity, pet *Pet) int {
 	return 0
 }
 
+// A single battle can cross several levels. Reuse the nursery decision
+// even if the pet now exceeds the riding course or the practice goal.
+func (w *World) residentSubstituteLimit(e *entity, pet *Pet) int {
+	r := e.aiActor.resident
+	if pet == nil || r.practicePet != pet || r.previousBattlePet == nil || pet.Level < 16 || pet.LimitLevel != 0 || pet.EventPet ||
+		doctorRecruit(e, pet) || pet.TempNo >= 901 && pet.TempNo <= 904 || katanProspect(pet) || !w.residentRaisedFromLevelOne(pet) {
+		return 0
+	}
+	return w.residentPetPracticeTarget(e, pet)
+}
+
 func (w *World) residentRaisedFromLevelOne(pet *Pet) bool {
 	if pet.Born == nil || pet.Trans != 0 {
 		return false
@@ -1074,12 +1085,13 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	}
 	// The nursery temporarily assigns its trainee to the battle slot.
 	// Do not let the Abu offer reinterpret it as an unrestricted veteran.
-	if r.practicePet == pet && r.previousBattlePet != nil && !fish && pet.Level >= 16 && pet.Level < 25 &&
-		pet.LimitLevel == 0 && !doctorRecruit(e, pet) && (pet.TempNo < 901 || pet.TempNo > 904) &&
-		w.residentRaisedFromLevelOne(pet) && !w.residentPetInvestmentUpgrade(pet, []*Pet{r.previousBattlePet}) {
-		if limit := w.residentMountPracticeLimit(e, pet); limit > 0 && limit < plan.target {
-			if plan.nextRoute != nil || plan.forSeaLoyalty || pet.Level >= limit {
-				return residentAbuPractice{}, "补练会超过当前骑乘课程上限"
+	if limit := w.residentSubstituteLimit(e, pet); limit > 0 {
+		if pet.Level >= limit {
+			return residentAbuPractice{}, "候补已达到本次带练上限"
+		}
+		if plan.target > limit {
+			if plan.nextRoute != nil || plan.forSeaLoyalty {
+				return residentAbuPractice{}, "补练会超过候补带练上限"
 			}
 			plan.target = limit
 		}

@@ -186,6 +186,19 @@ func TestResidentMountPracticeUsesCombatBenefit(t *testing.T) {
 		if w.residentPetPracticeTarget(e, m) > m.Level {
 			t.Error("riding limit reached")
 		}
+		for _, lv := range []int{21, 25, 27} {
+			m.Level = lv
+			if plan, _ := w.inspectResidentAbuPetPractice(e, false); plan.target > 0 {
+				t.Errorf("Abu continued after level jump to %d", lv)
+			}
+		}
+		v.VariableAI = 10000
+		v.HP = w.petMaxHP(v)
+		r.intent.Goal = "pet"
+		w.improveResidentBattlePet(e)
+		if r.practicePet != nil || w.petAt(e, e.pets.Battle) != v {
+			t.Error("did not restore the healthy veteran after training")
+		}
 		m.Level = 16
 		e.pets.LearnRide = 10
 		if w.residentPetPracticeTarget(e, m) > 16 {
