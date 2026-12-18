@@ -65,10 +65,10 @@ export function gameGuideRows(doc) {
     }
   }
   for (const r of doc.stones ?? []) {
-    if (![r.item, r.floor, r.x, r.y, r.pure].every(v => Number.isSafeInteger(v) && v > 0) ||
-        !r.stat || !r.name || !r.carrier || !doc.socketAdvice) throw new Error("invalid stone");
+    if (![r.item, r.floor, r.x, r.y, r.pure, r.gate?.floor, r.gate?.x, r.gate?.y, r.gate?.minLevel].every(v => Number.isSafeInteger(v) && v > 0) ||
+        !r.gate?.village || !r.stat || !r.name || !r.carrier || !doc.socketAdvice) throw new Error("invalid stone");
     add(r.name + " · " + r.stat + "成长 · #" + r.item,
-      `${r.floor}（${r.x},${r.y}）附近打${r.carrier}。纯项链 #${r.pure} 加${r.stat} 2 点。四项各 50 才算满石，74 级起仍消耗但不再增加。${doc.socketAdvice}`,
+      `从${r.gate.village}出发，人物满 ${r.gate.minLevel} 级且完成成人礼，经守人 ${r.gate.floor}（${r.gate.x},${r.gate.y}），到 ${r.floor}（${r.x},${r.y}）附近打${r.carrier}。纯项链 #${r.pure} 加${r.stat} 2 点。四项各 50 才算满石，74 级起仍消耗但不再增加。${doc.socketAdvice}`,
       null, [r.item, r.pure, 19624]);
     rows[rows.length - 1].stone = r;
   }
@@ -105,7 +105,7 @@ export function filterGameGuide(rows, query) {
     if (/^(一代|二代)?(mm|玛[蕾雷]菲[雅亚])?(满石|吃石|怎么吃石|怎么满石|几级前吃石|成长项链|满石条件|灵石|打灵石)$/u.test(material)) {
       return rows.filter(r => r.stone);
     }
-    const stones = rows.filter(r => r.stone?.name === material);
+    const stones = rows.filter(r => r.stone && (r.stone.name === material || "#" + r.stone.item === material || "#" + r.stone.pure === material));
     if (stones.length) return stones;
   }
   const drops = rows.filter(r => r.dropName === material);

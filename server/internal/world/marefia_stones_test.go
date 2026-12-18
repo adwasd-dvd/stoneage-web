@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"sa/server/internal/data"
+	"sa/server/internal/proto"
 )
 
 func TestMarefiaStoneProgress(t *testing.T) {
@@ -93,7 +94,7 @@ func TestMarefiaStoneSources(t *testing.T) {
 			t.Fatal("existing necklace did not block another exchange")
 		}
 		e.inv[11] = nil
-		for _, q := range []string{s.Name + "哪里打？", "#" + strconv.Itoa(s.Item), "MM满石", "一代MM灵石哪里打"} {
+		for _, q := range []string{s.Name + "哪里打？", "#" + strconv.Itoa(s.Item), "MM满石", "一代MM灵石哪里打", "灵石哪里打？", "#" + strconv.Itoa(s.Item) + "？"} {
 			short, ok := stoneGuide(q, true)
 			if !ok || len([]rune(short.Text)) > MaxChatRunes || !strings.Contains(short.Text, "73") || !strings.Contains(short.Text, strconv.Itoa(s.Floor)) {
 				t.Fatal(q, short)
@@ -105,6 +106,21 @@ func TestMarefiaStoneSources(t *testing.T) {
 			}
 		}
 	}
+	e.inv[10] = w.newItem(g.Items[19625])
+	e.setEventNow(71)
+	if h := w.mmStoneNext(e, m); !strings.Contains(h, "未确认") {
+		t.Fatal("blocked socket", h)
+	}
+	e.inv[10] = nil
+	e.inv[9] = nil
+	if h := w.mmStoneNext(e, m); !strings.Contains(h, "未确认") {
+		t.Fatal("blocked replacement", h)
+	}
+	e.clearEventNow(71)
+	if h := w.mmStoneNext(e, m); !strings.Contains(h, "补任务项链") {
+		t.Fatal(h)
+	}
+	e.inv[9] = w.newItem(g.Items[19624])
 	e.inv[10] = w.newItem(g.Items[19625])
 	e.inv[11] = w.newItem(g.Items[19629])
 	if h := w.mmStoneNext(e, m); !strings.Contains(h, "净增 2") {
@@ -121,5 +137,33 @@ func TestMarefiaStoneSources(t *testing.T) {
 	m.Level = 74
 	if h := w.mmStoneNext(e, m); h != "" {
 		t.Fatal(h)
+	}
+}
+
+func TestMarefiaStoneGates(t *testing.T) {
+	w, db, _ := setup(t)
+	for i, s := range MarefiaStoneReferences() {
+		gate := s.Gate
+		n := qsWarpMan(t, w, gate.Floor, gate.X, gate.Y)
+		c, cl := besideNPC(t, w, db, "stone-gate"+strconv.Itoa(i), n)
+		id := int(c.ID)
+		crossing := func(level int, allowed bool) {
+			t.Helper()
+			qsLevel(w, id, level)
+			qsStand(w, cl, id, n)
+			w.Talk(id, n.id)
+			win, ok := find[*proto.NpcWindow](cl.take())
+			if ok {
+				w.NpcWindowReply(id, n.id, win.Seq, BtnYes, "")
+			}
+			ef, moved := find[*proto.EnterFloor](cl.take())
+			if allowed != moved || moved && ef.Floor != s.Floor {
+				t.Fatal(s.Name, level, allowed, ef)
+			}
+		}
+		crossing(gate.MinLevel, false)
+		exChar(w, id, func(e *entity) { e.setEventDone(4) })
+		crossing(gate.MinLevel-1, false)
+		crossing(gate.MinLevel, true)
 	}
 }

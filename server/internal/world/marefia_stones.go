@@ -31,44 +31,53 @@ func mmStoneProgress(m *Pet) string {
 // MarefiaStoneFact describes a hunting area, not an automatic travel route.
 // The color order also matches the first eligible exchange at the grandmother.
 type MarefiaStoneFact struct {
-	Name    string `json:"name"`
-	Item    int    `json:"item"`
-	Floor   int    `json:"floor"`
-	X       int    `json:"x"`
-	Y       int    `json:"y"`
-	Enemy   int    `json:"enemy"`
-	Carrier string `json:"carrier"`
-	Pure    int    `json:"pure"`
-	Stat    string `json:"stat"`
+	Gate    MarefiaStoneGate `json:"gate"`
+	Name    string           `json:"name"`
+	Item    int              `json:"item"`
+	Floor   int              `json:"floor"`
+	X       int              `json:"x"`
+	Y       int              `json:"y"`
+	Enemy   int              `json:"enemy"`
+	Carrier string           `json:"carrier"`
+	Pure    int              `json:"pure"`
+	Stat    string           `json:"stat"`
+}
+
+type MarefiaStoneGate struct {
+	Village  string `json:"village"`
+	Floor    int    `json:"floor"`
+	X        int    `json:"x"`
+	Y        int    `json:"y"`
+	MinLevel int    `json:"minLevel"`
 }
 
 func MarefiaStoneReferences() []MarefiaStoneFact {
 	return []MarefiaStoneFact{
-		{"地灵石", 19625, 21001, 23, 10, 1661, "绿人龙", 19629, "防御"},
-		{"水灵石", 19626, 21201, 23, 22, 1662, "蓝人龙", 19630, "体力"},
-		{"火灵石", 19627, 30001, 10, 10, 1663, "红人龙", 19631, "攻击"},
-		{"风灵石", 19628, 11201, 10, 10, 1664, "黄人龙", 19632, "敏捷"},
+		{MarefiaStoneGate{"乌鲁力", 200, 359, 671, 65}, "地灵石", 19625, 21001, 23, 10, 1661, "绿人龙", 19629, "防御"},
+		{MarefiaStoneGate{"奇喀喀", 200, 73, 696, 65}, "水灵石", 19626, 21201, 23, 22, 1662, "蓝人龙", 19630, "体力"},
+		{MarefiaStoneGate{"达那", 30502, 45, 41, 65}, "火灵石", 19627, 30001, 10, 10, 1663, "红人龙", 19631, "攻击"},
+		{MarefiaStoneGate{"卡坦", 100, 278, 325, 70}, "风灵石", 19628, 11201, 10, 10, 1664, "黄人龙", 19632, "敏捷"},
 	}
 }
 
-const MarefiaSocketAdvice = "带任务项链 #19624 才能遇到对应精灵王人龙。每只基础携石率 15%，受掉率倍率影响。完成成人礼、新藏和祖母领宠任务后，到渔村 2000（49,47）附近找祖母。留一个空位，已有灵项链时先处理。祖母按地、水、火、风顺序取第一种灵石一颗，随机镶嵌，纯项链占 1/9。使用前核对实际增减，最迟 73 级使用。"
+const MarefiaSocketAdvice = "带任务项链 #19624 才能遇到对应精灵王人龙。每只基础携石率 15%，受掉率倍率影响。完成成人礼、新藏和祖母领宠任务后，到渔村 2000（49,47）附近找祖母，转宠后的任务进度可能影响对话。留一个空位，已有灵项链时先处理。祖母按地、水、火、风顺序取第一种灵石一颗，随机镶嵌，纯项链占 1/9。使用前核对实际增减，最迟 73 级使用。"
 
 const mmStoneTitle = "玛蕾菲雅满石"
 
 func stoneGuide(q string, nearby bool) (residentGuideExcerpt, bool) {
 	name := materialQuestion(strings.TrimRight(strings.Join(strings.Fields(q), ""), "？?。！!"))
-	all := mmStoneQuestion.MatchString(name) || name == "满石"
+	all := mmStoneQuestion.MatchString(name) || name == "满石" || name == "灵石" || name == "打灵石"
 	var lines []string
 	for _, s := range MarefiaStoneReferences() {
 		if all || name == s.Name || name == "#"+strconv.Itoa(s.Item) || name == "#"+strconv.Itoa(s.Pure) {
 			if nearby {
 				if !all {
-					return residentGuideExcerpt{Title: mmStoneTitle, Text: fmt.Sprintf("带任务项链 #19624 到 %d（%d,%d）附近打%s，每只基础 15%% 携%s。渔村祖母随机镶嵌，纯项链占 1/9，加%s 2 点。最迟 73 级使用，先核对减项。", s.Floor, s.X, s.Y, s.Carrier, s.Name, s.Stat)}, true
+					return residentGuideExcerpt{Title: mmStoneTitle, Text: fmt.Sprintf("成人礼后人物满%d级，带 #19624 到 %d（%d,%d）附近打%s，每只基础 15%% 携%s。渔村祖母随机镶嵌，纯项链占 1/9，加%s 2 点。最迟 73 级使用，先核对减项。", s.Gate.MinLevel, s.Floor, s.X, s.Y, s.Carrier, s.Name, s.Stat)}, true
 				}
 				lines = append(lines, fmt.Sprintf("%s %d", s.Name, s.Floor))
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("%s #%d 在 %d（%d,%d）附近打%s，纯项链 #%d 加%s 2 点。", s.Name, s.Item, s.Floor, s.X, s.Y, s.Carrier, s.Pure, s.Stat))
+			lines = append(lines, fmt.Sprintf("%s #%d 从%s出发，成人礼后人物满 %d 级经守人 %d（%d,%d），到 %d（%d,%d）附近打%s，纯项链 #%d 加%s 2 点。", s.Name, s.Item, s.Gate.Village, s.Gate.MinLevel, s.Gate.Floor, s.Gate.X, s.Gate.Y, s.Floor, s.X, s.Y, s.Carrier, s.Pure, s.Stat))
 		}
 	}
 	if len(lines) == 0 {
@@ -122,13 +131,26 @@ func (w *World) mmStoneNext(e *entity, m *Pet) string {
 	if !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) {
 		return "找祖母镶嵌须完成成人礼、新藏和祖母领宠任务。"
 	}
-	if !w.hasItem(e, 19624) {
-		return "先找渔村祖母补任务项链 #19624。"
-	}
-	for _, s := range MarefiaStoneReferences() {
-		if w.hasItem(e, s.Item) {
-			return "留一个空位，到渔村 2000（49,47）找祖母，先镶嵌" + s.Name + "，结果随机。"
+	// The grandmother's earlier event branches can preempt both a
+	// replacement necklace and a socket, even with the stone in the bag.
+	if n := w.shinzoContactAt(2000, shinzoGrandmaContact); n != nil {
+		_, block, _, _, ok := w.exSelect(e, n, 0)
+		if ok {
+			if item, _ := data.ArgField(block, "GetItem"); item == "19624" && !w.hasItem(e, 19624) {
+				return "先找渔村祖母补任务项链 #19624。"
+			}
+			cost, _ := data.ArgField(block, "DelItem")
+			if _, random := data.ArgField(block, "GetRandItem"); random {
+				for _, s := range MarefiaStoneReferences() {
+					if cost == strconv.Itoa(s.Item)+"*1" {
+						return "留一个空位，到渔村 2000（49,47）找祖母，先镶嵌" + s.Name + "，结果随机。"
+					}
+				}
+			}
 		}
+	}
+	if !w.hasItem(e, 19624) || w.hasItem(e, 19625) || w.hasItem(e, 19626) || w.hasItem(e, 19627) || w.hasItem(e, 19628) {
+		return "当前未确认祖母能补项链或镶嵌，先核对转宠任务进度和对话。"
 	}
 	return "在游戏知识库搜「MM满石」查看四种灵石的猎场。"
 }

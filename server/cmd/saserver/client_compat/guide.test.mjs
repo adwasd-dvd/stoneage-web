@@ -193,8 +193,11 @@ test("MM stones show hunting sites without promising a ride or a guaranteed roll
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
   assert.deepEqual(find("ＭＭ满石？").map(r => r.stone.floor), [21001,21201,30001,11201]);
+  assert.match(find("风灵石")[0].text,/卡坦.*70 级.*成人礼.*278,325.*11201/);
   assert.equal(find("一代 MM 灵石哪里打").length,4);
   assert.equal(find("二代玛蕾菲雅吃石").length,4);
+  assert.equal(find("#19627？")[0],find("火灵石")[0]);
+  assert.equal(find("灵石哪里打？").length,4);
   assert.equal(find("火灵石哪里打")[0], find("#19631")[0]);
   assert.match(find("#19627")[0].text, /30001.*红人龙.*攻击.*19624.*15%.*祖母.*1\/9/);
   assert.ok(find("满石").every(r => !r.script));
