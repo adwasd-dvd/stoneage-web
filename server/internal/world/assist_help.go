@@ -134,13 +134,23 @@ type scriptGuideUsage struct {
 	ExchangeAdvanced  uint64 `json:"exchange_advanced"`
 }
 
+// Keep the existing totals and the optional offer breakdown in lockstep.
+func (q *assistHelpRequest) choiceGroups(yield func(*interpreterChoiceCounts) bool) {
+	if q.choices != nil && !yield(q.choices) {
+		return
+	}
+	if q.walk.counts != nil {
+		yield(&q.walk.counts.interpreterChoiceCounts)
+	}
+}
+
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
 	if q.fills != nil {
 		q.fills.Requested++
 	}
-	if q.choices != nil {
-		q.choices.Requested++
+	for g := range q.choiceGroups {
+		g.Requested++
 	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Requested++
@@ -175,14 +185,14 @@ func (q *assistHelpRequest) recordChoice(choice string) {
 			q.fills.Check++
 		}
 	}
-	if q.choices != nil {
+	for g := range q.choiceGroups {
 		switch choice {
 		case "retry":
-			q.choices.Retry++
+			g.Retry++
 		case "check":
-			q.choices.Check++
+			g.Check++
 		case "keep":
-			q.choices.Keep++
+			g.Keep++
 		}
 	}
 	if choice == "fill" || choice == "retry" {
@@ -223,8 +233,8 @@ func (q *assistHelpRequest) recordExecution() {
 	if q.fills != nil {
 		q.fills.Executed++
 	}
-	if q.choices != nil {
-		q.choices.Executed++
+	for g := range q.choiceGroups {
+		g.Executed++
 	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Executed++
@@ -248,8 +258,8 @@ func (q *assistHelpRequest) recordAdvance() {
 	if q.fills != nil {
 		q.fills.Advanced++
 	}
-	if q.choices != nil {
-		q.choices.Advanced++
+	for g := range q.choiceGroups {
+		g.Advanced++
 	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Advanced++
@@ -323,20 +333,77 @@ type scriptHelpRouting struct {
 	SharedChecks             uint64 `json:"shared_checks,omitempty"`
 }
 
-type sharedPathChoices struct {
-	WithRetry    interpreterChoiceCounts `json:"with_retry,omitzero"`
-	WithoutRetry interpreterChoiceCounts `json:"without_retry,omitzero"`
+// Split WithRetry by the original offer. First steps count requests that
+// actually moved. Mixed counts the first switch even on interrupted walks.
+// Arrival buckets partition advances by the sources used
+// across all successful steps, including replans after a blocked tile.
+type pathRetryCounts struct {
+	interpreterChoiceCounts
+	FirstLearned     uint64 `json:"first_learned"`
+	FirstOrdinary    uint64 `json:"first_ordinary"`
+	Mixed            uint64 `json:"mixed"`
+	AdvancedLearned  uint64 `json:"advanced_learned_only"`
+	AdvancedOrdinary uint64 `json:"advanced_ordinary_only"`
+	AdvancedMixed    uint64 `json:"advanced_mixed"`
 }
 
-func (s *ScriptHelpStatus) pathChoices(e *entity, p assistHelpPlan) *interpreterChoiceCounts {
+type pathRetryWalk struct {
+	counts                    *pathRetryCounts
+	learned                   bool // source of the currently cached path
+	usedLearned, usedOrdinary bool
+}
+
+func (p *pathRetryWalk) moved(arrived bool) {
+	if p.counts == nil {
+		return
+	}
+	if !p.usedLearned && !p.usedOrdinary {
+		if p.learned {
+			p.counts.FirstLearned++
+		} else {
+			p.counts.FirstOrdinary++
+		}
+	} else if p.learned && !p.usedLearned || !p.learned && !p.usedOrdinary {
+		p.counts.Mixed++
+	}
+	if p.learned {
+		p.usedLearned = true
+	} else {
+		p.usedOrdinary = true
+	}
+	if arrived {
+		switch {
+		case p.usedLearned && p.usedOrdinary:
+			p.counts.AdvancedMixed++
+		case p.usedLearned:
+			p.counts.AdvancedLearned++
+		default:
+			p.counts.AdvancedOrdinary++
+		}
+	}
+}
+
+type sharedPathChoices struct {
+	WithRetry     interpreterChoiceCounts `json:"with_retry,omitzero"`
+	WithoutRetry  interpreterChoiceCounts `json:"without_retry,omitzero"`
+	LearnedHit    pathRetryCounts         `json:"learned_hit,omitzero"`
+	OrdinaryOffer pathRetryCounts         `json:"ordinary_offer,omitzero"`
+}
+
+func (s *ScriptHelpStatus) trackPathChoices(e *entity, q *assistHelpRequest) {
 	g := &s.PlayerPaths
 	if e.aiActor != nil {
 		g = &s.ResidentPaths
 	}
-	if slices.Contains(p.Options, "retry") {
-		return &g.WithRetry
+	if !slices.Contains(q.plan.Options, "retry") {
+		q.choices = &g.WithoutRetry
+		return
 	}
-	return &g.WithoutRetry
+	q.choices = &g.WithRetry
+	q.walk.counts = &g.OrdinaryOffer
+	if q.plan.LearnedPath {
+		q.walk.counts = &g.LearnedHit
+	}
 }
 
 // One row per endpoint, counting requests that offered a priced fill.
@@ -376,6 +443,7 @@ type ScriptHelpStatus struct {
 type assistHelpRequest struct {
 	reduced   bool // observe the resumed step without full-quote credit
 	fills     *sharedFillCounts
+	walk      pathRetryWalk
 	choices   *interpreterChoiceCounts // original path or interpreter group, retained through execution
 	skips     *scriptHelpSkips
 	route     activities.Route
@@ -612,7 +680,7 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 				q.fills = &w.aiActors.scriptHelp.ResidentFills
 			}
 		} else if q.plan.Failure == assistReasonPath {
-			q.choices = w.aiActors.scriptHelp.pathChoices(e, q.plan)
+			w.aiActors.scriptHelp.trackPathChoices(e, q)
 		}
 	}
 	if !w.requestScriptHelp(e, q, func(choice string, timedOut bool) {
@@ -709,8 +777,10 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			}
 			// Use the original offer, before either executor can discard a
 			// stale reply. Only this callback counts the model response.
-			if q.choices != nil && reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
-				q.choices.ModelRetry++
+			if reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
+				for g := range q.choiceGroups {
+					g.ModelRetry++
+				}
 			}
 			if q.fills != nil && reply.Goal == "fill" {
 				q.fills.ModelFill++
@@ -1074,8 +1144,10 @@ func (task *playerAssistTask) helpMoved(e *entity, route activities.Route, goal 
 			task.help.progress = nil
 			return
 		}
-		if goal.exitFloor != 0 && e.floor == goal.exitFloor && landed ||
-			goal.exitFloor == 0 && floor == e.floor && goal.reached(e.x, e.y) {
+		arrived := goal.exitFloor != 0 && e.floor == goal.exitFloor && landed ||
+			goal.exitFloor == 0 && floor == e.floor && goal.reached(e.x, e.y)
+		q.walk.moved(arrived)
+		if arrived {
 			task.help.advance()
 		}
 		return

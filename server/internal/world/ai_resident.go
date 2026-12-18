@@ -2139,10 +2139,17 @@ func (w *World) discardResidentYearBeastRecallItems(e *entity) bool {
 
 // Plan through ordinary walkable tiles and allow only the expected public exit at the destination.
 func (w *World) aiResidentPath(e *entity, goal aiWaypoint) []int {
+	path, _ := w.aiResidentPathSource(e, goal)
+	return path
+}
+
+// Return the source selected by the walker, which may differ from the
+// route available when a help request was sent.
+func (w *World) aiResidentPathSource(e *entity, goal aiWaypoint) (path []int, learned bool) {
 	if path := w.learnedAssistPath(e, goal); len(path) != 0 {
-		return path
+		return path, true
 	}
-	return w.searchAIResidentPath(e, e.x, e.y, goal, 0)
+	return w.searchAIResidentPath(e, e.x, e.y, goal, 0), false
 }
 
 func (w *World) searchAIResidentPath(e *entity, startX, startY int, goal aiWaypoint, maxSteps int) []int {
