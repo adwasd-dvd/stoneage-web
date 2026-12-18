@@ -358,9 +358,16 @@ function scriptHelpCards(lines) {
       parent: row, requested: row.with_feather_proof,
       advanced: row.advanced_with_feather_proof === undefined ? 0 : row.advanced_with_feather_proof,
     })).filter(g => subset(g.parent, g.requested, g.advanced));
+    const flights = [];
+    for (const {parent, requested, advanced} of feathers) {
+      const flight = usageWithin(parent, parent.feather_proof);
+      if (requested > 0 && flight?.requested === requested && flight.advanced === advanced) {
+        flights.push(flight);
+      }
+    }
     const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
       describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
-      describe(feathers, "携同票购飞凭据") +
+      describe(feathers, "携同票购飞凭据") + describeUsage(flights, "同票购飞凭据明细") +
       (guides.length || feathers.length ? "携带线索不代表采纳。" : "");
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +

@@ -62,7 +62,16 @@ const entry = (player, player_offers, player_attempts) =>
 const route = (routing, resident = idle) => line(idle, resident, {routing});
 const exchange = (row, usage = row.guide) => ({...history(row, row.advanced), exchange_guide:usage});
 const pending = {...idle, requested:1, guide:{requested:1, advanced:0}};
+const proof = (row, usage = row.guide) => ({...history(row, row.advanced), feather_proof:usage});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(proof(fill), proof(retry)),
+    line(proof(pending), proof(checks, {requested:1, advanced:0, check:1})),
+    line(history(fill, 0), history(retry, 1)),
+    line(proof(checks), proof(retry, {...retry.guide, executed:0})),
+    line(proof(fill, {...fill.guide, fill:null}), proof({...retry, requested:2, valid:2, selected:2, executed:2}, {...retry.guide, advanced:0})),
+    line(proof(fill, pending.guide), {...retry, feather_proof:retry.guide}),
+  ]),
   scriptHelpCards([
     line(exchange(fill), exchange(retry)),
     line(history(fill, 0), history(retry, 1)),
@@ -149,7 +158,7 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("共享辅助（2/6 线）其他跳过（台账不可用 2，冷却中 3）", skipped)
         self.assertIn("共享辅助（1/6 线）达到求助次数上限 1 次", skipped)
@@ -180,6 +189,10 @@ console.log(JSON.stringify([
             self.assertIn(label + "（1/7 线）请求 2，复核后维持 1、检查 1。", interpreter)
         self.assertIn("解释器 NPC（2/7 线）请求 4，复核后维持 2、检查 2。", interpreter)
         self.assertIn("解释器路径可重试（1/7 线）请求 1，复核后维持 0、检查 0、选重试 1。", interpreter)
+        self.assertIn("同票购飞凭据明细（2/6 线）请求 2，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", flight_preview)
+        self.assertIn("同票购飞凭据明细（2/6 线）请求 2，复核后维持 0、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", flight_done)
+        self.assertIn("携同票购飞凭据（6/6 线）请求 6", flight_preview)
+        self.assertNotIn("同票购飞凭据明细", past_preview + past_done)
         self.assertIn("交换攻略明细（2/6 线）请求 2，复核后维持 0、检查 0、重试 0、补给 1，引擎执行 0，越过原步 0", exchange_preview)
         self.assertIn("交换攻略明细（2/6 线）请求 2，复核后维持 0、检查 1、重试 1、补给 0，引擎执行 1，越过原步 1", exchange_done)
         self.assertIn("攻略含同阶段交换记录（6/6 线）请求 6", exchange_preview)
