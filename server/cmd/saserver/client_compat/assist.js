@@ -643,9 +643,11 @@ const sotLines = [
 }));
 // Mirror the tasks that retire a pending same-ID login checkpoint only
 // after a fresh start succeeds on the server.
-const marjuCheckpoint = id => id === "quest:marju-approach" || id === "quest:marju-mail";
+const requoteCheckpoint = new Set([
+  "quest:marju-approach", "quest:marju-mail", "quest:mm-kel-stock", "quest:mm-ford-supply",
+]);
 const replacesCheckpoint = new Set([
-  "quest:marju-approach", "quest:marju-mail", "quest:yam-trip",
+  ...requoteCheckpoint, "quest:yam-trip",
   "quest:eden-white-radish", "quest:eden-radish-trade", "quest:haro-herb", "quest:goaya-mail",
   "quest:sadon", "quest:rex-mine", "quest:jan-family", "quest:garuna-bon", "quest:garuna-paru",
   "quest:four-gems", "quest:dragon-spear", "quest:dragon-mail", "quest:dragon-robe", "quest:cedar-bracelet", "quest:mine-certificate", "quest:meng-cave", "quest:golden-antelope", "quest:dream-trip"
@@ -2093,7 +2095,7 @@ export class FieldAssist {
       : `从这里出发会使用一件「${chosen.ticket}」。确认使用？`;
     const confirmTicket = !!chosen.ticket && (confirmCraft || (purchase ? confirmGold : confirm(ticketPrompt)));
     if ((chosen.ticket && !confirmTicket) || ((supplyOrder || seaPass || garuna || chosen.id === "quest:mm-kel-stock" || chosen.id === "quest:mm-blue-stock" || chosen.id === "quest:mm-kel-medicine" || chosen.id === "quest:mm-ford-supply" || chosen.id === "quest:golden-antelope" || chosen.id === "quest:meng-cave" || chosen.id === "quest:yam-trip" || chosen.id === "quest:mine-certificate" || chosen.id === "quest:marju-approach") && chosen.goldBudget > 0 && !confirmGold)) return null;
-    this.marjuQuote = null;
+    this.checkpointQuote = null;
     this.host.takeMovement();
     if (this.checkpointOffer?.id !== chosen.id) this.checkpointOffer = null; // the server drops the offer for another task
     this.serverTask = { id: chosen.id, title: chosen.title, state: "running", detail: order ? "请求先补齐再开始" : "请求启动任务" };
@@ -2235,9 +2237,9 @@ export class FieldAssist {
 
   setCatalog(entries, handoffs = [], checkSeq) {
     // A normal catalog refresh cannot authorize a checkpoint restart.
-    const quote = this.marjuQuote;
+    const quote = this.checkpointQuote;
     if (quote && quote.checkSeq === checkSeq) {
-      this.marjuQuote = null;
+      this.checkpointQuote = null;
       if (quote.offer !== this.checkpointOffer || this.run || this.serverTask) return;
       const entry = entries.find(item => item.id === quote.offer.id && item.native);
       try {
@@ -2584,7 +2586,7 @@ export class FieldAssist {
       // Offered once after login; the player answers on the bar (#659).
       this.resumeError = "";
       this.checkpointOffer = message;
-      this.marjuQuote = null;
+      this.checkpointQuote = null;
       this.render();
       return;
     }
@@ -2616,9 +2618,9 @@ export class FieldAssist {
   resumeCheckpoint(now) {
     const offer = this.checkpointOffer;
     if (!offer || this.run || this.serverTask) return null;
-    if (!offer.route && marjuCheckpoint(offer.id)) {
+    if (!offer.route && requoteCheckpoint.has(offer.id)) {
       const checkSeq = ++this.preparationSeq;
-      this.marjuQuote = { offer, checkSeq, until: performance.now() + 8000 };
+      this.checkpointQuote = { offer, checkSeq, until: performance.now() + 8000 };
       this.resumeError = "正在核对票款，未收到报价可重新点「继续」";
       this.render();
       this.host.requestCatalog(checkSeq);
@@ -2664,7 +2666,7 @@ export class FieldAssist {
   discardCheckpoint() {
     if (!this.checkpointOffer) return;
     this.checkpointOffer = null;
-    this.marjuQuote = null;
+    this.checkpointQuote = null;
     this.host.controlTask({ action: "discard_checkpoint" });
     this.render();
   }
@@ -3203,7 +3205,7 @@ export class FieldAssist {
     if (this.progressTimer) return;
     this.progressTimer = setTimeout(() => {
       this.progressTimer = null;
-      if (visible() && !this.checkingTarget && !this.marjuQuote) this.host.requestCatalog?.();
+      if (visible() && !this.checkingTarget && !this.checkpointQuote) this.host.requestCatalog?.();
     }, 250);
   }
 

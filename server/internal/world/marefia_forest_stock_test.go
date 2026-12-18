@@ -53,6 +53,22 @@ func TestMarefiaForestStock(t *testing.T) {
 	start := func(key string, n int) {
 		w.AssistTaskControl(id, proto.AssistTaskControl{ID: key, Action: "start", ConfirmGold: n > 0, GoldLimit: n})
 	}
+	// A legacy checkpoint for another 2000-coin order cannot authorize
+	// today's forest ticket, even if an old client asks to resume directly.
+	w.Do(func() {
+		e := w.players[id]
+		cp := w.newScriptCheckpoint(e, mmKelStock, "旧备票", 1)
+		cp.Assist = &assistTaskResume{Command: proto.AssistTaskControl{Action: "start", ID: mmKelStock, ConfirmTicket: true, ConfirmGold: true, GoldLimit: 2000}}
+		w.presentAssistCheckpoint(e, cp)
+		if e.assistOffer != cp || cp.Assist.Command.ConfirmGold || cp.Assist.Command.ConfirmTicket || cp.Assist.Command.GoldLimit != 0 {
+			t.Fatal("login retained purchase approval")
+		}
+		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = true, 2000
+		w.resumeAssistCheckpoint(e)
+		if e.assistTask != nil || e.char.Gold != 5875 || e.assistOffer != cp {
+			t.Fatal("old order reused or checkpoint lost")
+		}
+	})
 	for _, n := range []int{0, 1999, 2001} {
 		start(mmKelStock, n)
 		w.Do(func() {
