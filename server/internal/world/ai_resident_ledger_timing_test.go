@@ -1,11 +1,36 @@
 package world
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"sa/server/internal/activities"
 )
+
+func ledgerDoorResident(t *testing.T, w *World, model ledgerPlannerTestModel, y int, script bool) (*entity, *time.Time, *activities.Script) {
+	t.Helper()
+	e, now, program := ledgerResident(t, w, "on")
+	w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
+	r := e.aiActor.resident
+	r.doorOffset = 0
+	r.circuit = &fishingCircuit
+	e.char.Charm = 100
+	// Keep unrelated exchange calls and supply detours out of the walk.
+	r.nextGift, r.nextBehaviorSpend = now.Add(time.Hour), now.Add(time.Hour)
+	r.nextGearSupply, r.nextEnergySupply = now.Add(time.Hour), now.Add(time.Hour)
+	r.nextDoctor = now.Add(time.Hour)
+	r.nextPetQuest = now.Add(time.Hour)
+	e.char.Level, e.char.Gold, e.char.Points = 8, 10000, 0
+	if script {
+		e.char.Level = 10
+	}
+	e.char.HP, e.char.MP = w.maxHPMP(e)
+	e.stepTokens = StepBurst
+	w.placeOnFloor(e, fishingElderHouse, 20, y, 0)
+	r.intent = residentIntent{Goal: "explore", Until: now.Add(time.Minute)}
+	return e, now, program
+}
 
 func TestResidentLedgerSameStep(t *testing.T) {
 	for _, mode := range []string{"exit", "walk", "approach", "script", "receipt"} {
@@ -13,32 +38,15 @@ func TestResidentLedgerSameStep(t *testing.T) {
 			w, _, _ := setup(t)
 			model := ledgerPlannerTestModel{input: make(chan actorObservation, 4), reply: `{"goal":"keep"}`}
 			w.Do(func() {
-				e, now, program := ledgerResident(t, w, "on")
-				w.EnableResidentLedgerModel()
-				w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
-				r := e.aiActor.resident
-				r.doorOffset = 0
-				r.circuit = &fishingCircuit
-				e.char.Charm = 100
-				// Keep unrelated exchange calls and supply detours out of both steps.
-				r.nextGift, r.nextBehaviorSpend = now.Add(time.Hour), now.Add(time.Hour)
-				r.nextGearSupply, r.nextEnergySupply = now.Add(time.Hour), now.Add(time.Hour)
-				r.nextDoctor = now.Add(time.Hour)
-				r.nextPetQuest = now.Add(time.Hour)
-				e.char.Level, e.char.Gold, e.char.Points = 8, 10000, 0
-				if mode == "script" {
-					e.char.Level = 10
-				} // Minimum level for an autonomous script.
-				e.char.HP, e.char.MP = w.maxHPMP(e)
-				e.stepTokens = StepBurst
 				y := 20
 				if mode == "approach" {
 					y = 19
 				} else if mode == "walk" {
 					y = 18
 				}
-				w.placeOnFloor(e, fishingElderHouse, 20, y, 0)
-				r.intent = residentIntent{Goal: "explore", Until: now.Add(time.Minute)}
+				e, now, program := ledgerDoorResident(t, w, model, y, mode == "script")
+				w.EnableResidentLedgerModel()
+				r := e.aiActor.resident
 				w.observeResidentWorkLedger(e)
 				l := r.workLedger
 				stats := &w.aiActors.workLedgerStats.Model
@@ -100,6 +108,101 @@ func TestResidentLedgerSameStep(t *testing.T) {
 				w.stepAIResident(e)
 				if q := l.planner.pending; q == nil || q.floor != fishingVillage || stats.Calls != 1 || l.planner.events != 0 {
 					t.Errorf("fresh village plan missing at %d (%d,%d), calls=%d events=%d stale=%d", e.floor, e.x, e.y, stats.Calls, l.planner.events, stats.Stale)
+				}
+			})
+		})
+	}
+}
+
+// Start at the ordinary walk in TestResidentLedgerSameStep. A one-second
+// difference in eligibility puts the next opportunity on the approach to
+// the door. Only the test controls eligibility and the four-second reply
+// delay. Movement, exit detection and reply validation use the normal tick.
+func TestResidentLedgerWarpTiming(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		ask, floor  int
+		stale, kept uint64
+	}{
+		{"rules", -1, 0, 0, 0},
+		{"immediate", 0, fishingElderHouse, 1, 0},
+		{"deferred", 3, fishingVillage, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, _, game := setup(t)
+			release := make(chan struct{}, 1)
+			defer close(release)
+			model := ledgerPlannerTestModel{input: make(chan actorObservation, 2), release: release, reply: `{"goal":"keep"}`}
+			var e *entity
+			var now *time.Time
+			w.Do(func() {
+				e, now, _ = ledgerDoorResident(t, w, model, 18, false)
+				if tc.ask >= 0 {
+					w.EnableResidentLedgerModel()
+				}
+				w.observeResidentWorkLedger(e)
+				if tc.name == "deferred" {
+					e.aiActor.resident.workLedger.planner.next = now.Add(time.Second)
+				}
+			})
+
+			var landingX, landingY int
+			for sec := 0; sec <= 7; sec++ {
+				if sec > 0 {
+					w.Do(func() { *now = now.Add(time.Second) })
+				}
+				if tc.ask >= 0 && sec == tc.ask+4 {
+					release <- struct{}{}
+					waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+				}
+				w.Do(func() {
+					e.stepTokens = StepBurst
+					w.stepAIResident(e)
+					w.observeResidentWorkLedger(e)
+					r := e.aiActor.resident
+					s := &w.aiActors.workLedgerStats.Model
+					if key := residentBidWorkKey(residentSelectedBid(r.intent)); key != "goal:explore" || e.char.Gold != 10000 {
+						t.Errorf("t=%d work=%s gold=%d", sec, key, e.char.Gold)
+					}
+					if sec < 2 && e.floor != fishingElderHouse || sec >= 2 && e.floor != fishingVillage {
+						t.Errorf("t=%d unexpected floor %d", sec, e.floor)
+					}
+					if sec == 2 {
+						landingX, landingY = e.x, e.y
+					}
+					if sec == 3 && (e.x == landingX && e.y == landingY || r.destination.exitFloor != fishingOutskirts) {
+						t.Errorf("did not continue toward the village exit: %+v", r.destination)
+					}
+					if tc.ask == -1 || sec < tc.ask {
+						if s.Calls != 0 {
+							t.Errorf("t=%d premature call", sec)
+						}
+					} else if s.Calls != 1 {
+						t.Errorf("t=%d calls=%d", sec, s.Calls)
+					}
+				})
+				if sec == tc.ask {
+					select {
+					case input := <-model.input:
+						if input.Map != game.Floors[tc.floor].Name || input.Goal != residentIntentName("explore") ||
+							input.LedgerPlanFacts == nil || !input.LedgerPlanFacts.Encounters || !slices.Contains(input.Options, "keep") {
+							t.Fatalf("unexpected observation: map=%s goal=%s choices=%v", input.Map, input.Goal, input.Options)
+						}
+						t.Logf("t=%d map=%s choices=%v fixed=keep", sec, input.Map, input.Options)
+					case <-time.After(2 * time.Second):
+						t.Fatal("missing planner request")
+					}
+				}
+				if t.Failed() {
+					return
+				}
+			}
+			w.Do(func() {
+				s := &w.aiActors.workLedgerStats.Model
+				t.Logf("crossed=2s continued=3s calls=%d stale=%d kept=%d dispatched=%d", s.Calls, s.Stale, s.Kept, s.Dispatched)
+				if s.Stale != tc.stale || s.StaleBeforeCallback.Floor != tc.stale || s.Callbacks.Discarded != tc.stale ||
+					s.Kept != tc.kept || s.Dispatched != 0 || s.Timeout != 0 || s.Invalid != 0 || e.aiActor.resident.workLedger.planner.pending != nil {
+					t.Error("unexpected planner settlement after crossing")
 				}
 			})
 		})
