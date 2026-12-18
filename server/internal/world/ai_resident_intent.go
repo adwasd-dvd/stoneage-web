@@ -248,7 +248,12 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 		r.intent.Until, r.nextIntent = now, now
 	}
 	if b.marefiaLeg != mmQuarryTicket && w.quarryAtHome(e) && (r.intent.Goal == "pet" || r.intent.Goal == "train" || r.intent.Goal == "explore") {
-		if _, leg := w.residentMarefiaLeg(e); leg == mmQuarryTicket {
+		// Reconsider once after gearing up. If another bid won against
+		// this ticket, keep the resident's choice.
+		ranked := r.intent.Ranking != nil && slices.ContainsFunc(r.intent.Ranking[:], func(option residentBid) bool {
+			return option.marefiaLeg == mmQuarryTicket && option.trainee == cappedQuarryPet(e)
+		})
+		if _, leg := w.residentMarefiaLeg(e); !ranked && leg == mmQuarryTicket {
 			r.intent.Until, r.nextIntent = now, now
 		}
 	}

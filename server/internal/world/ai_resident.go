@@ -663,7 +663,9 @@ func (w *World) stepAIResident(e *entity) {
 		// Gifts, exchanges and experience boosts are instant and leave the
 		// step to the resident's ordinary plan (#531).
 		w.stepResidentGiftPet(e)
-		w.stepResidentBehaviorSpend(e)
+		if w.stepResidentBehaviorSpend(e) && r.spendPending {
+			return
+		}
 		w.useResidentExperienceItem(e)
 	}
 	if w.aiActors.adaptiveTraining && (w.stepResidentUsefulItems(e) || w.collectResidentLoot(e) || w.shopResidentVendors(e)) {

@@ -934,8 +934,13 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		Candidates  []residentSpendCandidate `json:"candidates"`
 	}{w.actorObservation(e), trigger, temper, net, budget, risk, candidates}
 	r.spendPending = true
+	var holdUntil time.Time
+	previousStep := p.nextStep
 	started, reserved := w.askResidentSpendModel(e, residentSpendPrompt(risk), input, func(raw string, ok bool) {
 		r.spendPending = false
+		if !holdUntil.IsZero() && p.nextStep.Equal(holdUntil) {
+			p.nextStep = previousStep
+		}
 		var choice residentSpendReply
 		if !ok || DecodeAIObject(raw, &choice) != nil || choice.Choice == nil {
 			funnel.ModelInvalid++
@@ -978,6 +983,15 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	funnel.AskedModel++
 	if reserved {
 		funnel.ReservedCalls++
+	}
+	// Keep the veteran and the counter for at most the model timeout.
+	// A reply still goes through the ordinary live purchase checks.
+	if gear != nil && gear.item.ID == quarryArmour {
+		holdUntil = now.Add(10 * time.Second)
+		if previousStep.Before(holdUntil) {
+			p.nextStep = holdUntil
+		}
+		return true
 	}
 	return false
 }
