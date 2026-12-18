@@ -563,6 +563,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "cleared check", choice: "check", openAtReply: true},
 		{name: "cleared retry", choice: "retry", openAtReply: true},
 		{name: "blocked again", choice: "retry", openAtRequest: true},
+		{name: "ordinary check at deadline", choice: "check", openAtRequest: true, openAtReply: true, deadlineFirst: "callback"},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 		{name: "detour learned before reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "before reply"},
 		{name: "detour learned after reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "after reply"},
@@ -802,12 +803,16 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				w.Do(func() {
 					want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1}}
 					want.ResidentPaths.WithRetry.Requested = 1
-					want.ResidentPaths.LearnedHit.Requested = 1
+					if wantLearned {
+						want.ResidentPaths.LearnedHit.Requested = 1
+					} else {
+						want.ResidentPaths.OrdinaryOffer.Requested = 1
+					}
 					now = now.Add(assistHelpDeadline - time.Nanosecond)
 					if request.deadline.Sub(now) != time.Nanosecond ||
 						!w.stepResidentSharedAssist(e) || !e.aiActor.planning || task.help.request != request ||
 						request.choice != "" || w.aiActors.scriptHelp != want {
-						t.Errorf("expected one pending learned route request before expiry: %+v", w.aiActors.scriptHelp)
+						t.Errorf("expected one pending route request before expiry: %+v", w.aiActors.scriptHelp)
 						return
 					}
 					if tc.delayFirstStep {
@@ -986,9 +991,16 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				}
 				want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1, Handback: 1}}
 				offer := interpreterChoiceCounts{Requested: 1}
-				if tc.openAtRequest && tc.choice == "retry" {
-					// A stale retry reply still counts against the original offer.
-					offer.ModelRetry = 1
+				// Count offered replies even after the original path changes.
+				switch tc.choice {
+				case "keep":
+					offer.ModelKeep = 1
+				case "check":
+					offer.ModelCheck = 1
+				case "retry":
+					if tc.openAtRequest {
+						offer.ModelRetry = 1
+					}
 				}
 				if expires {
 					want.Resident.Timeout = 1
@@ -2813,10 +2825,11 @@ func TestScriptHelpPathSourcesJSON(t *testing.T) {
 	var status ScriptHelpStatus
 	for _, learned := range []bool{true, false} {
 		q := &assistHelpRequest{stats: &status.Resident}
-		q.plan.Options = []string{"retry"}
+		q.plan.Options = []string{"keep", "check", "retry"}
 		q.plan.LearnedPath = learned
 		status.trackPathChoices(&entity{aiActor: &aiActorProfile{}}, q)
 		q.recordRequest()
+		q.recordModelReply("retry")
 		q.recordChoice("retry")
 		q.recordExecution()
 		if learned {
@@ -2827,15 +2840,28 @@ func TestScriptHelpPathSourcesJSON(t *testing.T) {
 		q.walk.moved(true)
 		q.recordAdvance()
 	}
+	// A player check can become stale before it is accepted.
+	q := &assistHelpRequest{stats: &status.Player}
+	q.plan.Options = []string{"keep", "check", "retry"}
+	status.trackPathChoices(&entity{}, q)
+	q.recordRequest()
+	q.recordModelReply("check")
 	wire, err := json.Marshal(status)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
-		Paths map[string]map[string]uint64 `json:"resident_paths"`
+		Player map[string]map[string]uint64 `json:"player_paths"`
+		Paths  map[string]map[string]uint64 `json:"resident_paths"`
 	}
 	if err := json.Unmarshal(wire, &got); err != nil {
 		t.Fatal(err)
+	}
+	for _, key := range []string{"with_retry", "ordinary_offer"} {
+		g := got.Player[key]
+		if n, ok := g["model_keep"]; !ok || n != 0 || g["model_check"] != 1 || g["check"] != 0 || g["executed"] != 0 || g["advanced"] != 0 {
+			t.Errorf("unexpected player %s counts: %v", key, g)
+		}
 	}
 	hit, ordinary := got.Paths["learned_hit"], got.Paths["ordinary_offer"]
 	if len(got.Paths) != 3 || got.Paths["with_retry"]["advanced"] != 2 ||
