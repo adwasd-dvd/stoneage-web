@@ -163,13 +163,17 @@ func TestRanchBlueTrip(t *testing.T) {
 			}
 			if full {
 				e, now, earlier = runSouth35ToMail(t, w, int(c.ID), ai)
-			} else {
-				w.Do(prepare)
-			}
-			if t.Failed() || w.Panics() != 0 || e == nil {
-				t.Fatal("ranch preparation")
 			}
 			w.Do(func() {
+				// Keep preparation and the first dispatch on one world turn.
+				// An intervening actor tick can already start the ranch trip.
+				if !full {
+					prepare()
+				}
+				if t.Failed() || w.Panics() != 0 || e == nil {
+					t.Error("ranch preparation")
+					return
+				}
 				clock := w.now
 				defer func() { w.now = clock }()
 				w.now = func() time.Time { return now }
