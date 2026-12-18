@@ -736,6 +736,13 @@ function workBlockCards(b) {
     "暂无已结束样本") + coverage(b.release_lines) : "受阻时长暂无有效回执";
   const fillers = b.filler_lines ? "新开补缺目标 " + number(b.fillers) + " 个，按时补上 " +
     number(b.fillers_closed) + " 个" + coverage(b.filler_lines) : "补缺暂无有效回执";
+  const fare = b.planner?.peer_fare;
+  const funding = fare && metricCard("采猎筹款 · 各线当前进程", fare.requests ?
+    "带同伴完成先例的请求 " + number(fare.requests) + " 次，模型选择采猎 " + number(fare.forage_replies) + " 次" :
+    "暂无请求样本", "六项统计" + coverage(fare.lines) + "。" + (fare.requests ?
+      "引擎派出 " + number(fare.trips) + " 次，筹足 " + number(fare.funded) + " 次，接回原任务 " +
+      number(fare.resumed) + " 次，完成原任务 " + number(fare.completed) +
+      " 次。按复核前的回复统计选择，无法判断同伴先例是否影响了选择。" : ""));
   return [
     metricCard("居民受阻记账 · 各线当前进程", b.block_lines ?
       number(b.blocks) + " 次（覆盖 " + b.block_lines + "/" + b.total_lines + " 条线路）" : "暂无有效回执",
@@ -745,6 +752,7 @@ function workBlockCards(b) {
     metricCard("受阻后的去向 · 各线当前进程", switches, releases + " · " + fillers +
       "。改做、结束和补上可来自上个进程的目标，不能据此推算接回率。"),
     resume,
+    ...(funding ? [funding] : []),
     ...plannerCards(b.planner),
   ];
 }
