@@ -142,7 +142,7 @@ func (w *World) katanApproachHint(e *entity) string {
 	if e.floor == fishingVillage {
 		return mmKatanApproachHint
 	}
-	if e.floor == fishingOutskirts && max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)) > 44 {
+	if e.floor == fishingOutskirts && max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)) > residentScriptStartRadius {
 		for _, s := range d.script.Steps {
 			if s.Floor == e.floor && max(abs(e.x-s.At[0]), abs(e.y-s.At[1])) <= 24 {
 				if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); ok {

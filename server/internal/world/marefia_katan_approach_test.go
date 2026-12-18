@@ -20,6 +20,11 @@ func TestMarefiaKatanApproach(t *testing.T) {
 		e := w.players[id]
 		m := e.pets.Pets[0]
 		m.Level, m.LimitLevel = 15, 15
+		w.publishPets(e)
+		w.placeOnFloor(e, fishingOutskirts, 386, 470, 0)
+		if step, hint := w.marefiaJourney(e); step != mmKatanApproach {
+			t.Error("last trail waypoint", step, hint)
+		}
 		w.placeOnFloor(e, fishingVillage, 64, 58, 0)
 		if step, hint := w.marefiaJourney(e); step != mmKatanApproach || !strings.Contains(hint, "365,440") {
 			t.Error(step, hint)
