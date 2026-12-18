@@ -11,8 +11,15 @@ import (
 
 func TestResidentStockReturn(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for seed := range 13 {
-		t.Run(string(rune(65+seed)), func(t *testing.T) {
+	for sample := range 14 {
+		t.Run(string(rune(65+sample)), func(t *testing.T) {
+			// Repeat C at the legal departure threshold. Leave all subsequent
+			// damage, healing, market sales and ticket purchases to the game.
+			seed := sample
+			injured := sample == 13
+			if injured {
+				seed = 2
+			}
 			w, _, game := setup(t)
 			w.Do(func() {
 				w.rnd = rand.New(rand.NewPCG(32, 99))
@@ -290,7 +297,12 @@ func TestResidentStockReturn(t *testing.T) {
 				last := ""
 				minSpace := 99
 
-				for range 2400 {
+				if injured {
+					pet.HP = (3*full + 3) / 4
+				}
+				initialHP := pet.HP
+				checked, treated := false, false
+				for sec := range 2400 {
 					*now = now.Add(time.Second)
 					e.stepTokens = StepBurst
 					if e.fight != nil {
@@ -309,7 +321,36 @@ func TestResidentStockReturn(t *testing.T) {
 						last = e.aiActor.goal
 					}
 					before, floor := e.char.Gold, e.floor
+					hp := pet.HP
+					if injured && !checked && floor == fishingVillage && hp < initialHP && w.gateCatchNeedsClinic(e) {
+						checked = true
+						until := r.gateForageUntil
+						r.gateForageUntil = *now
+						if w.gateCatchNeedsClinic(e) {
+							t.Error("expired catch")
+						}
+						r.gateForageUntil = until
+						delete(w.aiActors.activityScripts, plan.ID)
+						if w.gateCatchNeedsClinic(e) {
+							t.Error("cancelled quest")
+						}
+						w.aiActors.activityScripts[plan.ID] = &residentHeroIslandEntryScript
+						if _, ok := w.gateForageMarket(e); ok || e.char.Gold != before || pet.HP != hp {
+							t.Error("preview changed readiness")
+						}
+						t.Log("blocked before sale", sec, hp, full, before)
+					}
 					w.stepAIResident(e)
+					if injured && floor == r.circuit.clinicFloor && pet.HP > hp {
+						t.Log("treated", sec, hp, pet.HP, before, e.char.Gold)
+						if !checked || e.char.Gold != before || before >= target {
+							t.Error("expected free pet care before final sale")
+						}
+						treated = true
+					}
+					if injured && before < target && e.char.Gold >= target && !treated {
+						t.Error("sold before treatment")
+					}
 					waited = waited || e.aiActor.goal == "路费已足，在渔村等候原任务冷却"
 					w.observeResidentWorkLedger(e)
 					if e.char.Gold > before && floor == r.circuit.marketFloor {
@@ -323,6 +364,9 @@ func TestResidentStockReturn(t *testing.T) {
 					if e.floor == 500 && r.script == nil {
 						break
 					}
+				}
+				if injured && (!checked || !treated) {
+					t.Error("missed injured escort detour")
 				}
 				t.Log("target", target, "remaining", e.char.Gold, "sales", sales, "paid", paid, "battles", w.battleSeq, "resumed", w.aiActors.workLedgerStats.Resumed)
 				m := w.aiActors.workLedgerStats.Model
