@@ -528,6 +528,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		name, choice                         string
 		openAtRequest, openAtReply           bool
 		learned, restored, shorten, noExit   bool
+		learnAfterReply                      bool
 		budgetChange, blockDetour, afterMove string
 	}{
 		{name: "blocked check", choice: "check"},
@@ -536,6 +537,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "cleared retry", choice: "retry", openAtReply: true},
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
+		{name: "detour learned after reply", choice: "retry", openAtRequest: true, openAtReply: true, learnAfterReply: true},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: true},
@@ -706,7 +708,25 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if expectRetry {
 					retry := walkRetryExpectation{
 						route: detour, noExit: tc.noExit, routing: routing,
-						firstLearned: wantLearned && tc.blockDetour != "after reply",
+						offeredLearned: wantLearned,
+						firstLearned:   wantLearned && tc.blockDetour != "after reply",
+					}
+					if tc.learnAfterReply {
+						// The model and the authorization check saw only the ordinary
+						// route. Add a fragment before the engine plans its first step.
+						ordinary := helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, task.goal, 0))
+						if task.help.progress != request || request.choice != "retry" || request.plan.LearnedPath ||
+							len(ordinary) == 0 || len(w.learnedAssistPath(e, task.goal)) != 0 {
+							t.Error("expected an authorized ordinary retry before learning")
+							return
+						}
+						retry.route = learnHelpWalkDetour(t, w, e, task.goal)
+						if len(retry.route) == 0 || retry.route[0] == ordinary[0] ||
+							!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), retry.route) {
+							t.Error("expected a newly available detour with a distinct first step")
+							return
+						}
+						retry.firstLearned = true
 					}
 					switch tc.afterMove {
 					case "detour npc", "block after reroute":
@@ -1039,6 +1059,7 @@ func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []in
 }
 
 type walkRetryExpectation struct {
+	offeredLearned                  bool
 	firstLearned, blockAfterReroute bool
 	obstacle                        *entity
 	route                           []assistRouteMove
@@ -1057,13 +1078,14 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 		ResidentPaths: sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}},
 	}
 	source := &want.ResidentPaths.OrdinaryOffer
-	if request.plan.LearnedPath {
+	if retry.offeredLearned {
 		source = &want.ResidentPaths.LearnedHit
 	}
 	source.interpreterChoiceCounts = want.ResidentPaths.WithRetry
 	r := e.aiActor.resident
 	if e.assistTask != task || r.sharedAssist == nil || r.sharedAssist.task != task || task.state != "running" ||
-		request.choice != "retry" || task.help.progress != request || task.training.step != checkpoint.Step ||
+		request.choice != "retry" || request.plan.LearnedPath != retry.offeredLearned ||
+		task.help.progress != request || task.training.step != checkpoint.Step ||
 		e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold ||
 		!w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp != want {
 		t.Errorf("expected the original walk to resume without advance: %+v %+v", task.result(), w.aiActors.scriptHelp)
