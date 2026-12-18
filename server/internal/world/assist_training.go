@@ -895,6 +895,9 @@ func (w *World) playerAssistWildPolicy(e *entity, area *data.EncountArea) (flee,
 	if area == nil || task == nil || task.state != "running" {
 		return false, false
 	}
+	if f := task.fishPractice; f != nil {
+		return false, area.Floor == 10001 && area.Index == 72 && w.petAt(e, e.pets.Battle) == f.pet && f.pet.Level < 25
+	}
 	if task.capture != nil {
 		return e.party == nil && (area.Floor != task.capture.spot.floor || area.Index != task.capture.spot.area), false
 	}

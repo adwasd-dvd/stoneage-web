@@ -228,6 +228,9 @@ func (w *World) residentPetChoiceScore(e *entity) (func(pet *Pet) (fit, affinity
 // tickAssistPetSwap swaps the battle pet when one of the enabled checks says
 // so and an eligible pet is carried. It reports whether it swapped.
 func (w *World) tickAssistPetSwap(e *entity) bool {
+	if t := e.assistTask; t != nil && t.state == "running" && t.fishPractice != nil {
+		return false
+	}
 	if e.kind != "player" || e.pets == nil || e.busy() || e.window != nil {
 		return false // never during a battle, a trade or an open window
 	}
