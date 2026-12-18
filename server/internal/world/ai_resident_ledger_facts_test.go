@@ -105,7 +105,7 @@ func TestResidentLedgerPlanningSupply(t *testing.T) {
 					}
 					return
 				}
-				if !acted || e.char.Gold != before || w.contractItemCount(e, want) != 0 {
+				if !acted || w.aiActors.workLedgerStats.Model.DispatchByAction != (ledgerDispatchActions{Buy: 1}) || e.char.Gold != before || w.contractItemCount(e, want) != 0 {
 					t.Fatal("dispatch must only start the native supply task")
 				}
 				switch scenario {

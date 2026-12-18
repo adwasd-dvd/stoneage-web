@@ -295,15 +295,15 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				}
 				switch name {
 				case "dispatch", "renewal", "short_event":
-					if s.Dispatched != 1 || s.PartiesFormed != 1 || r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
+					if s.Dispatched != 1 || s.DispatchByAction != (ledgerDispatchActions{Team: 1}) || s.DispatchedFromWish != 0 || s.PartiesFormed != 1 || r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
 						t.Errorf("model did not change goal and form a native party: intent=%s stats=%+v", r.intent.Goal, s)
 					}
 				case "wish":
-					if s.Wishes != 1 || r.workLedger.wishWeight("helper") != 65 {
+					if s.DispatchedFromWish != s.Dispatched || s.Wishes != 1 || r.workLedger.wishWeight("helper") != 65 {
 						t.Errorf("wish priority did not update the ledger: %+v", s)
 					}
 				default:
-					if s.Dispatched != 0 || s.Stale+s.Invalid+s.Timeout != 1 || r.intent.Goal != "explore" {
+					if s.DispatchByAction != (ledgerDispatchActions{}) || s.Dispatched != 0 || s.Stale+s.Invalid+s.Timeout != 1 || r.intent.Goal != "explore" {
 						t.Errorf("unsafe response changed the plan: %+v", s)
 					}
 					if name == "request_deadline" {
@@ -396,5 +396,31 @@ func TestResidentLedgerCallbackTiming(t *testing.T) {
 	c.record(8*time.Second, true, true)
 	if c != (ledgerCallbacks{Under2s: 1, From2To5s: 2, From5s: 2, RequestDeadline: 1, Discarded: 2}) {
 		t.Fatal(c)
+	}
+}
+
+func TestResidentLedgerDispatchActions(t *testing.T) {
+	var s residentLedgerPlanStats
+	for _, goal := range []string{"quest", "script", "team", "help", "craft", "forage", "fare_forage", "buy", "withdraw", "training", "unrecognized"} {
+		s.recordDispatch(goal)
+	}
+	want := ledgerDispatchActions{Quest: 1, Script: 1, Team: 1, Help: 1, Craft: 1, Forage: 1, FareForage: 1, Buy: 1, Withdraw: 1, Training: 1, Other: 1}
+	raw, err := json.Marshal(s)
+	var out struct {
+		Total   uint64            `json:"dispatched"`
+		Actions map[string]uint64 `json:"dispatch_by_action"`
+	}
+	if err != nil || json.Unmarshal(raw, &out) != nil || len(out.Actions) != 11 || out.Actions["fare_forage"] != 1 {
+		t.Fatal("missing public dispatch breakdown")
+	}
+	var sum uint64
+	for _, n := range out.Actions {
+		sum += n
+	}
+	if sum != out.Total {
+		t.Fatalf("action sum=%d, total=%d", sum, out.Total)
+	}
+	if s.Dispatched != 11 || s.DispatchByAction != want {
+		t.Fatalf("dispatch breakdown: %d %+v", s.Dispatched, s.DispatchByAction)
 	}
 }
