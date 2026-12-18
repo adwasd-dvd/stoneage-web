@@ -530,6 +530,18 @@ func (w *World) npcEnemyDying(p, n *entity, members []*entity) {
 		fl, _ := data.ArgField(arg, "warpfl")
 		x, _ := data.ArgField(arg, "warpx")
 		y, _ := data.ArgField(arg, "warpy")
+		// NPC_NPCEnemy_Dying with _NEW_WARPMAN discharges the battle
+		// participants individually. A party warp would bring bystanders
+		// and leave rescuers behind. Never recall a flown player from home.
+		if n.floor == 30605 && w.shinzoNPC(30605) == n {
+			for _, m := range members {
+				if m.floor == n.floor && m.fight == nil && w.players[m.id] == m {
+					w.leaveParty(m, true)
+					w.warpTo(m, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
+				}
+			}
+			return
+		}
 		travelers := toothTravelers(p, n)
 		w.warpTo(p, data.Atoi(fl), data.Atoi(x), data.Atoi(y))
 		for _, m := range travelers {
