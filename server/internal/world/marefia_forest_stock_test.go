@@ -120,3 +120,121 @@ func TestMarefiaForestStock(t *testing.T) {
 		}
 	})
 }
+
+func TestMarefiaQinuiStock(t *testing.T) {
+	w, db, g := setup(t)
+	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	loadSealLibrary(t, w, false)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 5000, 45, 53, 0)
+		w.Rules.EncounterRate = 0
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 45, 50
+		w.healPets(e)
+		w.publishPets(e)
+		w.addItem(e.inv, w.newItem(g.Items[13063]))
+		w.itemsChanged(e)
+		e.char.Gold = 2000
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 1875 || q.feather != 0 || q.doses != 20 || q.energy != 1 {
+			t.Error("medicine first", q)
+		}
+		e.char.Gold = 5874
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 3875 || q.feather != 1 || q.doses != 20 {
+			t.Error("reserve pharmacy", q)
+		}
+		e.char.Gold = 5875
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 5875 || q.feather != 2 || q.doses != 20 || !strings.Contains(a.Purpose, qinuiStockAdvice) {
+			t.Error("pair", q)
+		}
+		probe, bag := *e, *e.inv
+		probe.inv = &bag
+		for w.freeBagSlots(&probe) > 25 {
+			w.addItem(&bag, w.newItem(g.Items[1247]))
+		}
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 3875 || q.feather != 1 || q.doses != 20 {
+			t.Error("slots", q)
+		}
+		probe, bag = *e, *e.inv
+		probe.inv = &bag
+		ticket := w.addItem(&bag, w.newItem(g.Items[13065]))
+		if ticket < 0 {
+			t.Error("ticket")
+			return
+		}
+		bag[ticket].Merged = true
+		if _, q := w.mmFordSupplyEntry(&probe); q.feather != 2 {
+			t.Error("merged counted", q)
+		}
+		bag[ticket].Merged = false
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 3875 || q.feather != 1 {
+			t.Error("one carried", q)
+		}
+		// The arriving player occupies 5000 (45,53). The ticket in hand
+		// is for the return after training, not for immediate use.
+		petCopy, pets := *m, *probe.pets
+		petCopy.Level, petCopy.LimitLevel = 50, 55
+		pets.Pets[0] = &petCopy
+		probe.pets = &pets
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || q.cap != 55 {
+			t.Error("landing blocked its own pharmacy", q)
+		}
+		probe.floor = 20105
+		probe.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
+		if _, h := w.fordHint(&probe, &petCopy); !strings.Contains(h, fordStoredAdvice) {
+			t.Error("one carried, occupied destination", h)
+		}
+		bag[ticket].QuestReward = true
+		if w.fordTicketGap(&probe) != 2 {
+			t.Error("reward counted")
+		}
+		bag[ticket] = nil
+		if _, h := w.fordHint(&probe, &petCopy); !strings.Contains(h, fordStoredAdvice) {
+			t.Error("stored only", h)
+		}
+		probe.floor = e.floor
+		bag[ticket] = w.newItem(g.Items[13065])
+		probe.pets = e.pets
+		probe.char.Pool = poolString([]*Item{w.newItem(g.Items[13065])})
+		if a, q := w.mmFordSupplyEntry(&probe); a.GoldBudget != 1875 || q.feather != 0 || !q.stored {
+			t.Error("one stored", q)
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	for _, n := range []int{3875, 5875} {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, Action: "start", ConfirmGold: true, GoldLimit: n})
+		w.Do(func() {
+			e := w.players[id]
+			if n == 3875 {
+				if e.assistTask != nil || e.char.Gold != 5875 {
+					t.Error("stale price")
+				}
+				return
+			}
+			if e.assistTask == nil {
+				t.Error("pair start")
+				return
+			}
+			runHuntTest(t, w, e, 0, 13065, 2)
+			if e.char.Gold != 1875 || w.countItem(e, 13065) != 2 {
+				t.Error("pair charge", e.char.Gold)
+			}
+		})
+	}
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if a, q := w.mmFordSupplyEntry(e); a.GoldBudget != 1875 || q.feather != 0 || w.countItem(e, 13065) != 2 || w.countItem(e, 13063) != 1 {
+			t.Error("repeat", q)
+		}
+	})
+}

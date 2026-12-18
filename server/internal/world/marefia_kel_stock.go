@@ -105,7 +105,8 @@ func (w *World) kelOrderForTrip(e *entity) (kelOrder, bool) {
 		if isResident(e) {
 			cash = w.residentDiscretionaryGold(e)
 			// Keep the full blue ticket, Ford spare and pharmacy budget available.
-			if cash < 2000+2000+2000+375+20*75 || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+			blueBudget := (mmFordOrder{feather: 1, energy: 1, doses: 5 * fordDosesPerLevel}).total()
+			if cash < 2000+2000+blueBudget || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) {
 				return q, false
 			}
 		}

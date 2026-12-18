@@ -1139,7 +1139,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				t.Fatal("optional restock blocked practice", leg)
 			}
 			r.lastScript, r.lastScriptUntil = old, until
-			spare = 1 // Restock the next Ford ticket on the way to the forest.
+			spare = 2 // Reserve both uses of the Ford ticket before the forest.
+		} else if trip.cap == 55 {
+			if w.countItem(e, 13065) != 2 || w.countItem(e, 1501) != 13 || w.hasItem(e, 1512) || e.char.Gold != 13665 {
+				t.Fatal("lost Qinui supplies", e.char.Gold)
+			}
 		} else if trip.cap >= 65 {
 			stageFord(w, e, 13067)
 		} else {
@@ -1285,7 +1289,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		woke := false
 		var alloc [4]int
 		mineHurt, challenged := false, false
-		forestStocked := false
+		forestStocked, qinuiStocked := false, false
 
 		visited, trained, departed = false, false, false
 		steps := 40000
@@ -1293,8 +1297,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			steps = 60000
 		}
 		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
-			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-2000-375-15*75 {
+			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
 				forestStocked = true
+			}
+			if trip.cap == 55 && e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 13665-7*75-375 {
+				qinuiStocked = true
 			}
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
 				// Simulate a hit on approach above the ordinary care threshold.
@@ -1342,6 +1349,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					t.Fatalf("expected meat-filled bag at wake, got %+v", inventoryState())
 				}
 			}
+			// With both tickets the resident can depart on the very tick
+			// the limit changes. Withhold the next route until the reload.
+			if trip.cap == 50 && !visited && e.floor == trip.dest {
+				delete(w.importedAssistRoutes, qinuiID)
+			}
 			if e.floor == trip.dest {
 				visited = true
 			}
@@ -1386,6 +1398,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		if trip.cap == 50 && (!forestStocked || w.hasItem(e, 1512) || !w.hasItem(e, 13064)) {
 			t.Fatal("forest stock or recovery", forestStocked, e.char.Gold)
+		}
+		if trip.cap == 55 && (!qinuiStocked || w.hasItem(e, 1512) || !w.hasItem(e, 13064)) {
+			t.Fatal("Qinui stock or recovery", qinuiStocked, e.char.Gold)
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
 		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) {
