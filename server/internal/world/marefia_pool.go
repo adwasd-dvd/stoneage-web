@@ -110,7 +110,7 @@ func (w *World) mmRedKeeper() *entity {
 // The final interval has no further scenery interaction or automatic flight.
 var mmFinalPractice = fordTrip{cap: 79, item: 13065, ticket: (*World).airportFeatherSlot}
 
-const mmFinalAdvice = mmRedGate + "用单人羽毛（13067）到达那，带 MM 到七层 30007（15,5）附近练到 79，不挑战首领。长程练级建议配备可为宠物免气回复的装备、人宠回复品、气力药及福村返程羽毛（13065）。勿带货或携带 2609、2704 飞行。"
+const mmFinalAdvice = "以下练级路线仅适用于水池解限后的一代 MM。" + mmRedGate + "用单人羽毛（13067）到达那，带 MM 到七层 30007（15,5）附近练到 79，不挑战首领。长程练级建议配备可为宠物免气回复的装备、人宠回复品、气力药及福村返程羽毛（13065）。勿带货或携带 2609、2704 飞行。"
 
 func practiceTripFor(limit int) *fordTrip {
 	if limit == 79 {
