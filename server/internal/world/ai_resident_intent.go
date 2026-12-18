@@ -241,9 +241,12 @@ func (w *World) chooseResidentIntent(e *entity) bool {
 	if trip := fordTicketLeg(b.marefiaLeg); (e.floor == 5000 || e.floor == 5106) && b.marefiaLeg == mmFordTicket || trip != nil && e.floor == trip.start {
 		r.intent.Until, r.nextIntent = now, now
 	}
+	if (e.floor == 3400 && b.marefiaLeg == mmBlueStock || e.floor == 5000 && b.marefiaLeg == mmFordSupply) && r.sharedAssist == nil {
+		r.intent.Until, r.nextIntent = now, now
+	}
 	if b.marefiaLeg != mmFordTicket && e.pets != nil && fordDepartureFloor(e.floor) {
 		if _, m, block := journeyPet(e); block == "" && fordStage(e, m) {
-			if _, leg := w.residentMarefiaLeg(e); leg == mmFordTicket {
+			if _, leg := w.residentMarefiaLeg(e); leg == mmFordTicket || leg == mmBlueStock && b.marefiaLeg != mmBlueStock {
 				r.intent.Until, r.nextIntent = now, now
 			}
 		}
@@ -880,6 +883,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				}
 			case mmPoruReturn:
 				reason = "下机后直接带一代 MM 去波拉岛练宠点"
+			case mmBlueStock:
+				reason = blueStockAdvice
 			case mmKelMedicine:
 				a, _ := w.kelMedicine(e)
 				reason = a.Purpose
@@ -964,6 +969,11 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			bid.trainee = trainee
 			if trainee == journeyPetCandidate {
 				bid.marefiaLeg = leg
+				if leg == mmBlueStock {
+					a, q := w.blueEntry(e)
+					bid.marefiaCost = a.GoldBudget
+					bid.practiceFeather = q.ford
+				}
 				if leg == mmKelMedicine {
 					a, _ := w.kelMedicine(e)
 					bid.marefiaCost = a.GoldBudget

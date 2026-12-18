@@ -18,7 +18,7 @@ const (
 // from a saved intent: the live pet and departure must still match.
 func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	switch e.floor {
-	case 4005, 1005, 5106, 5100, 31701, 31702, 31703, 31704, 31705, 31201, 31202, 31203, 31204, 31205, 31901, 30301, 30302, 30303, 30304, 30305, 30306, 30307, 30701, 30702, 30703, 20101, 20102, 20103, 20104, 20105, 3300, 300, 30104, 3400, 21201, fishingElderHouse, fishingVillage, 5000, 5001, 5005, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000, 20301, 1000, 100, 10101, 10102, 10103:
+	case 3404, 4005, 1005, 5106, 5100, 31701, 31702, 31703, 31704, 31705, 31201, 31202, 31203, 31204, 31205, 31901, 30301, 30302, 30303, 30304, 30305, 30306, 30307, 30701, 30702, 30703, 20101, 20102, 20103, 20104, 20105, 3300, 300, 30104, 3400, 21201, fishingElderHouse, fishingVillage, 5000, 5001, 5005, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000, 20301, 1000, 100, 10101, 10102, 10103:
 	default:
 		if !redPracticeFloor(e.floor) {
 			return nil, ""
@@ -57,6 +57,9 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	}
 	if m, leg := w.residentKinzoLeg(e); leg != "" {
 		return m, leg
+	}
+	if a, q := w.blueEntry(e); a.ID != "" && (r.lastScript != mmBlueStock || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmBlueStock}) && w.marefiaRouteReady(e, blueApproach, 3300, 3400) && w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
+		return q.pet, mmBlueStock
 	}
 	if m, leg := w.residentFordLeg(e); leg != "" {
 		return m, leg
@@ -181,6 +184,10 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	m, leg := w.residentMarefiaLeg(e)
 	if m == nil || m != bid.trainee || leg != bid.marefiaLeg {
 		return false
+	}
+	if leg == mmBlueStock {
+		a, q := w.blueEntry(e)
+		return a.ID != "" && q.ford == bid.practiceFeather && a.GoldBudget == bid.marefiaCost && w.startResidentSharedGoal(e, proto.AssistTaskControl{ID: leg}, bid.Reason, nil)
 	}
 	if leg == mmKelMedicine {
 		a, _ := w.kelMedicine(e)

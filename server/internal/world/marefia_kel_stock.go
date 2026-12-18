@@ -192,17 +192,9 @@ func (w *World) stepKelStock(e *entity, t *playerAssistTask) {
 		return
 	}
 	if q.needsJaja() && (e.floor == 4000 || e.floor == 200) {
-		d := w.importedAssistRoutes[kelToJaja]
-		s, i, found := w.nativeTrainingRouteStep(e, d, r.cursor)
-		if found && s.Action == activities.RouteWalk && nativeRouteWaypoint(s).reached(e.x, e.y) {
-			s, i, found = w.nativeTrainingRouteStep(e, d, i)
-		}
-		if !found || s.Floor != e.floor || (s.Action != activities.RouteWalk && s.Action != activities.RouteWarp) {
+		if !w.stepSupplyWalk(e, t, kelToJaja, &r.cursor) {
 			stop()
-			return
 		}
-		r.cursor = i
-		w.walkPlayerAssistRoute(e, t, activities.Route{Floor: s.Floor, At: s.At, To: s.To, Action: "walk"}, nativeRouteWaypoint(s))
 		return
 	}
 	id, count := 13061, 1
@@ -319,4 +311,18 @@ func (w *World) kelShortage(e *entity, m *Pet) string {
 		return fmt.Sprintf("两轮备票还差 %d 石币。", q.cost()-cash)
 	}
 	return ""
+}
+
+func (w *World) stepSupplyWalk(e *entity, t *playerAssistTask, id string, cursor *int) bool {
+	d := w.importedAssistRoutes[id]
+	s, i, found := w.nativeTrainingRouteStep(e, d, *cursor)
+	if found && s.Action == activities.RouteWalk && nativeRouteWaypoint(s).reached(e.x, e.y) {
+		s, i, found = w.nativeTrainingRouteStep(e, d, i)
+	}
+	if !found || s.Floor != e.floor || (s.Action != activities.RouteWalk && s.Action != activities.RouteWarp) {
+		return false
+	}
+	*cursor = i
+	w.walkPlayerAssistRoute(e, t, activities.Route{Floor: s.Floor, At: s.At, To: s.To, Action: "walk"}, nativeRouteWaypoint(s))
+	return true
 }

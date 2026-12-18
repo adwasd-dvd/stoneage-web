@@ -20,6 +20,7 @@ type playerAssistTask struct {
 	cedarWood               int
 	mmFord                  *mmFordOrder
 	kalu                    *kaluOrder
+	blueStock               *blueSupply
 	kelMedicine             *kelPrescription
 	kelStock                *kelSupply
 	gems                    *gemTrip
@@ -422,7 +423,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		experience = w.experienceScriptByID(command.ID)
 	}
 	ore := planned == nil && garunaTask(command.ID)
-	gems := planned == nil && (command.ID == mmKelMedicine || command.ID == mmKelStock || command.ID == mmKaluTransfer || command.ID == mmFordSupply || command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == yamTripID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
+	gems := planned == nil && (command.ID == mmBlueStock || command.ID == mmKelMedicine || command.ID == mmKelStock || command.ID == mmKaluTransfer || command.ID == mmFordSupply || command.ID == dreamTripID || command.ID == antelopeID || command.ID == mengID || command.ID == mineID || command.ID == yamTripID || command.ID == samugirStoreID || command.ID == marjuApproachID || command.ID == cedarID || command.ID == gemsID || dragonChoice(command.ID) != nil)
 	dragonReturn := planned == nil && command.ID == dragonReturnID
 	prize := planned == nil && command.ID == compassPrizeID
 	sadon := planned == nil && command.ID == sadonID
@@ -488,7 +489,15 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		task.ore = &r
 		task.goldRemaining = a.GoldBudget
 	}
-	if gems && command.ID == mmKelMedicine {
+	if gems && command.ID == mmBlueStock {
+		a, q := w.blueEntry(e)
+		if a.ID == "" || !command.ConfirmGold || command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget {
+			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认奇喀喀备票费用。")
+		}
+		task.blueStock = &q
+		task.goldRemaining = a.GoldBudget
+		task.plan = activities.Plan{ID: "mm-blue-stock", Title: a.Title, Solo: true}
+	} else if gems && command.ID == mmKelMedicine {
 		a, q := w.kelMedicine(e)
 		if a.ID == "" || a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget) || !isResident(e) && command.GoldLimit != a.GoldBudget {
 			return nil, task.rejectStart(e, assistReasonBudget, "请重新确认补药费用。")
@@ -1254,12 +1263,16 @@ func (w *World) stepPlayerAssistTask(e *entity, task *playerAssistTask) {
 		}
 		return
 	}
-	if task.kelMedicine == nil && task.kelStock == nil && task.kalu == nil && task.mmFord == nil && task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
+	if task.blueStock == nil && task.kelMedicine == nil && task.kelStock == nil && task.kalu == nil && task.mmFord == nil && task.dream == nil && task.meng == nil && task.mine == nil && task.start.ID != samugirStoreID && task.start.ID != marjuApproachID && task.start.ID != cedarID && task.gems == nil && task.start.ID != dragonReturnID && task.start.ID != compassPrizeID && task.ranch == nil && task.ore == nil && task.sadon == 0 && task.rex == 0 && task.jan == nil && task.mail == 0 && task.haro == 0 && task.start.ID != radishID && task.start.ID != radishTradeID && !task.sot && task.jot == nil && !task.caveCampaign && !task.heroCampaign && task.capture == nil && task.training == nil && task.rebirth == nil && task.journey == nil && task.care == nil && w.nativeActivityComplete(e, task.plan) {
 		w.finishPlayerAssistTask(e, "done", "原生任务已完成")
 		return
 	}
 	if e.busy() || e.isFollower() || e.window != nil {
 		w.pausePlayerAssistUntil(e, assistReasonBusy, "请完成当前交互后继续", assistResumeCondition{free: true})
+		return
+	}
+	if task.blueStock != nil {
+		w.stepBlueStock(e, task)
 		return
 	}
 	if task.kelMedicine != nil {
