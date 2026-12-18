@@ -131,18 +131,13 @@ func (w *World) marefiaFinalBow(e *entity, open []*residentExchangeOffer) *resid
 	if e.char.Level < 65 || !e.eventDone(4) || !e.eventDone(70) || !w.hasItem(e, 19624) || w.finalMarefiaReady(e) {
 		return nil
 	}
-	if !slices.ContainsFunc(e.pets.Pets[:], func(p *Pet) bool {
-		return fordStage(e, p) && p.LimitLevel == 79 && p.EnemyID == 1479 && p.HP > 0 && p.MailItem == nil
-	}) {
+	_, m, block := journeyPet(e)
+	if block != "" || !fordStage(e, m) || m.LimitLevel != 79 || m.EnemyID != 1479 {
 		return nil
 	}
 	ready := func(item *Item) bool {
-		d := w.itemDef(item)
-		if d == nil {
-			return false
-		}
-		slot := residentGearSlot(e, d, w.residentItemValue)
-		if slot < 0 || w.canEquip(e, item, slot) != nil {
+		slot, _, _ := w.residentLootUpgrade(e, item)
+		if slot < 0 {
 			return false
 		}
 		probe, inv := *e, *e.inv

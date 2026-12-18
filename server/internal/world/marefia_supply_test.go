@@ -33,11 +33,40 @@ func TestResidentMarefiaFinalBow(t *testing.T) {
 			t.Fatal("away")
 		}
 		m.Away = false
+		m.Guard = true
+		if w.marefiaFinalBow(e, open) != nil {
+			t.Fatal("guard")
+		}
+		m.Guard = false
+		m.CommissionID = 1
+		if w.marefiaFinalBow(e, open) != nil {
+			t.Fatal("commission")
+		}
+		m.CommissionID = 0
+		other := *m
+		e.pets.Pets[1] = &other
+		if w.marefiaFinalBow(e, open) != nil {
+			t.Fatal("ambiguous")
+		}
+		e.pets.Pets[1] = nil
 		m.Level = 79
 		if w.marefiaFinalBow(e, open) != nil {
 			t.Fatal("finished")
 		}
 		m.Level = 75
+		// Simulate an inlaid low-value weapon. It can heal for free, but
+		// the resident will not downgrade the current weapon to wear it.
+		weak := w.newItem(w.game.Items[2494])
+		weak.Magic = &[2]int{bow.item.MagicID, 0}
+		main := residentGearSlot(e, bow.item, w.residentItemValue)
+		e.inv[main] = weak
+		if !w.finalMarefiaReady(e) {
+			t.Fatal("fixture has no healing")
+		}
+		e.inv[main] = w.newItem(w.game.Items[190])
+		if w.canEquip(e, weak, main) != nil || w.addItem(e.inv, weak) < 0 || w.equipResidentLoot(e) || w.marefiaFinalBow(e, open) != bow {
+			t.Fatal("unwanted downgrade")
+		}
 		before := p.resident.ledger.Spent
 		if !w.stepResidentBehaviorSpend(e) || !w.hasItem(e, 24140) || p.resident.ledger.Spent-before != 200 || p.resident.ledger.ItemSpent != 200 {
 			t.Fatal("exchange", p.resident.ledger.Items, before, p.resident.ledger.Spent)
