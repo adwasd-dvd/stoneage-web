@@ -414,7 +414,7 @@ func (w *World) residentTrainee(e *entity, supervised bool) int {
 		}
 		first := w.residentMarefiaTrainee(e, pet)
 		issuedYearBeast := pet != nil && pet.Trans == 0 && pet.TempNo >= 901 && pet.TempNo <= 904
-		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) && !(supervised && first) || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
+		if pet == nil || pet.incubating() || pet.Level >= 16 && !issuedYearBeast && !doctorRecruit(e, pet) && !supervised || slot == e.pets.Ride || pet.Away || pet.EventPet || pet.Guard ||
 			e.pets.Standby&(1<<slot) != 0 || !w.residentRaisedFromLevelOne(pet) ||
 			pet.HP*100 < w.petMaxHP(pet)*minHP && !(supervised && w.marefiaVillageRation(e, pet) >= 0) || w.petLoyalty(e, pet) < 50 {
 			continue
@@ -569,6 +569,27 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	if e.char.Level < 43 || pet.Level < 6 || petMaxLevel(pet) < 16 || !measuredResidentGrowth(pet) {
 		return 6
 	}
+	// Reassess ordinary prospects at 16 before committing another
+	// supervised leg. Do not replace a veteran outside the practice area.
+	if pet.Level >= 16 {
+		if pet.Level >= 25 || pet.LimitLevel > 0 || pet.CommissionID != 0 || pet.EventPet || pet.Egg != nil || !w.residentRaisedFromLevelOne(pet) {
+			return 16
+		}
+		veteran := w.petAt(e, e.pets.Battle)
+		if pet == e.aiActor.resident.practicePet {
+			veteran = e.aiActor.resident.previousBattlePet
+		}
+		if veteran == nil || veteran == pet {
+			return 16
+		}
+		if w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
+			return 25
+		}
+		if limit := w.residentMountPracticeLimit(e, pet); limit > 0 {
+			return limit
+		}
+		return 16
+	}
 	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
 		return 16
 	}
@@ -595,6 +616,25 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		return 16
 	}
 	return 6
+}
+
+// A substitute raised for riding must stay usable after the next leg.
+func (w *World) residentMountPracticeLimit(e *entity, pet *Pet) int {
+	if w.game.Ride != nil && e.pets.Ride < 0 && w.rideRequirements(e, pet, false) == "ok" && w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
+		return min(25, learnRide(e), e.char.Level+RideLevel)
+	}
+	return 0
+}
+
+// A single battle can cross several levels. Reuse the nursery decision
+// even if the pet now exceeds the riding course or the practice goal.
+func (w *World) residentSubstituteLimit(e *entity, pet *Pet) int {
+	r := e.aiActor.resident
+	if pet == nil || r.practicePet != pet || r.previousBattlePet == nil || pet.Level < 16 || pet.LimitLevel != 0 || pet.EventPet ||
+		doctorRecruit(e, pet) || pet.TempNo >= 901 && pet.TempNo <= 904 || katanProspect(pet) || !w.residentRaisedFromLevelOne(pet) {
+		return 0
+	}
+	return w.residentPetPracticeTarget(e, pet)
 }
 
 func (w *World) residentRaisedFromLevelOne(pet *Pet) bool {
@@ -1042,6 +1082,19 @@ func (w *World) inspectResidentAbuPetPractice(e *entity, recoverHere bool) (resi
 	if recovering && plan.floor == 10006 && plan.nextRoute == nil && !plan.forSeaLoyalty {
 		plan.recovery = true
 		plan.target = pet.Level + 1
+	}
+	// The nursery temporarily assigns its trainee to the battle slot.
+	// Do not let the Abu offer reinterpret it as an unrestricted veteran.
+	if limit := w.residentSubstituteLimit(e, pet); limit > 0 {
+		if pet.Level >= limit {
+			return residentAbuPractice{}, "候补已达到本次带练上限"
+		}
+		if plan.target > limit {
+			if plan.nextRoute != nil || plan.forSeaLoyalty {
+				return residentAbuPractice{}, "补练会超过候补带练上限"
+			}
+			plan.target = limit
+		}
 	}
 	loyalty := residentSeaMinPetLoyalty
 	if plan.recovery || plan.forSeaLoyalty {

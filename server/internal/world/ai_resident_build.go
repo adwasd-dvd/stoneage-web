@@ -103,11 +103,13 @@ func (w *World) improveResidentBattlePet(e *entity) {
 			r.practicePet == w.petAt(e, e.pets.Battle) && w.residentPetPracticeOffer(e) == e.pets.Battle {
 			return
 		}
-		if r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
+		limit := w.residentSubstituteLimit(e, r.practicePet)
+		finished := limit > 0 && r.practicePet.Level >= limit
+		if !finished && r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
 			(w.residentPetPracticeOffer(e) == e.pets.Battle || w.residentAbuPetPractice(e).target > 0) {
 			return
 		}
-		if r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
+		if !finished && r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
 			(r.returning || r.intent.Goal == "pet" && w.residentNeedsTrainingPetClinic(e)) {
 			return
 		}
