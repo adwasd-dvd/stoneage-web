@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"sa/server/internal/battle"
 	"sa/server/internal/store"
 )
 
@@ -21,6 +22,15 @@ func TestSOTTrained(t *testing.T) {
 		t.Run(strconv.Itoa(b), func(t *testing.T) { checkSOTSignupTrip(t, b, []string{"trained"}) })
 	}
 }
+
+// These native starter rolls left the solo resident without field treatment
+// after the D11 guard. Keep the independent random growth sample above.
+func TestSOTTrainedGuard(t *testing.T) {
+	for _, seed := range []uint64{6, 9, 10, 18, 36, 47} {
+		t.Run(strconv.Itoa(int(seed)), func(t *testing.T) { checkSOTSignupTripAt(t, 1, []string{"trained"}, 0, seed) })
+	}
+}
+
 func TestNorthCResident(t *testing.T) {
 	for _, home := range []int{2006, 7407, 7119, 7203, 7305} {
 		t.Run(strconv.Itoa(home), func(t *testing.T) { checkSOTSignupTripAt(t, 0, []string{"north", "northHeld"}, home) })
@@ -37,7 +47,7 @@ func checkSOTSignupTrip(t *testing.T, branch int, modes []string) {
 	t.Helper()
 	checkSOTSignupTripAt(t, branch, modes, 0)
 }
-func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
+func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int, seeds ...uint64) {
 	t.Helper()
 	prizeID := [...]string{sotPrefix + "C-13", sotPrefix + "D-13"}[branch]
 
@@ -76,6 +86,12 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 				}
 				w.EnableAIResidentExpeditions()
 				e = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles], 1000, 33, 57)
+				if len(seeds) > 0 {
+					bd := w.game.Battle
+					enemy := bd.Enemies[e.aiActor.starterPet]
+					spec := battle.EnemySpec{Enemy: enemy, Temp: bd.Temps[enemy.TempNo], Level: 1}
+					e.pets.Pets[e.pets.Battle] = petFromFighter(battle.NewEnemy(spec, battle.EnemySlot(0), bd.Skills, rand.New(rand.NewPCG(2429, seeds[0]))), e.char.ID)
+				}
 				pet := w.petAt(e, e.pets.Battle)
 				if pet == nil {
 					t.Fatal("starter")
@@ -227,6 +243,9 @@ func checkSOTSignupTripAt(t *testing.T, branch int, modes []string, home int) {
 				if e.fight != nil {
 					if e.fight.room.npc == nil {
 						wild++
+					}
+					if len(seeds) > 0 && stage == 11 && sotGuardian(e.fight.room.npc) {
+						checkSOTFinisher(t, w, e)
 					}
 					resolveSOTFight(w, e, true)
 					if e.fight != nil || r.defeats > 0 {
@@ -643,4 +662,34 @@ func checkSOTAbuSpend(w *World, e *entity, bag inventory, spent int) bool {
 		}
 	}
 	return false
+}
+
+func checkSOTFinisher(t *testing.T, w *World, e *entity) {
+	t.Helper()
+	guarded := false
+	for turns := 0; turns < 100 && e.fight != nil; turns++ {
+		ft := e.fight
+		w.aiBattleCommands(e)
+		if ft.cmd != nil && ft.cmd.Kind == battle.Guard && ft.petCmd != nil && ft.petCmd.Kind == battle.Attack {
+			target := ft.petCmd.Target
+			if target >= 0 && w.guardSOTFinisher(e, ft, target) {
+				guarded = true
+				slot := w.addItem(e.inv, w.newItem(w.game.Items[1507]))
+				if slot < 0 || w.guardSOTFinisher(e, ft, target) {
+					t.Fatal("has medicine")
+				}
+				e.inv[slot] = nil
+				turn := ft.b.Turn
+				ft.b.Turn = 2*len(sotBattle.foes) + 1
+				if w.guardSOTFinisher(e, ft, target) {
+					t.Fatal("unbounded guard")
+				}
+				ft.b.Turn = turn
+			}
+		}
+		w.tryResolve(ft.room)
+	}
+	if !guarded || !sotVictoryLanding(e) || w.belowEncounterHP(e, 65) {
+		t.Fatal("failed guard", guarded, e.floor, e.char.HP)
+	}
 }

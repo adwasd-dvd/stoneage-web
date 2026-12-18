@@ -1377,6 +1377,9 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
+		if adaptivePvE && command.Kind == battle.Attack && target >= 0 && petReliable && !petMayFall && ft.petCmd == nil && w.guardSOTFinisher(e, ft, target) {
+			command = battle.Command{Kind: battle.Guard, Target: -1}
+		}
 		if guardian >= 0 && command.Kind == battle.Capture {
 			command.CaptureOnly = ft.b.F[guardian]
 		} else if command.Kind == battle.Capture && adaptivePvE && p.resident.doctorFirst != nil {
