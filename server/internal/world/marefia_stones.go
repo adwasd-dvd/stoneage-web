@@ -62,7 +62,7 @@ func MarefiaStoneReferences() []MarefiaStoneFact {
 	}
 }
 
-const MarefiaSocketAdvice = "带任务项链 #19624 才能遇到对应精灵王人龙。每只基础携石率 15%，受掉率倍率影响。完成成人礼、新藏和祖母领宠任务后，到渔村 2000（49,47）附近找祖母，转宠后的任务进度可能影响对话。留一个空位，已有灵项链时先处理。祖母按地、水、火、风顺序取第一种灵石一颗，随机镶嵌，纯项链占 1/9。使用前核对实际增减，最迟 73 级使用。"
+const MarefiaSocketAdvice = "守人要求先离队。带任务项链 #19624 才能遇到对应精灵王人龙。每只基础携石率 15%，受掉率倍率影响。完成成人礼、新藏和祖母领宠任务后，到渔村 2000（49,47）附近找祖母，转宠后的任务进度可能影响对话。留一个空位，已有灵项链时先处理。祖母按地、水、火、风顺序取第一种灵石一颗，随机镶嵌，纯项链占 1/9。使用前核对实际增减，最迟 73 级使用。"
 
 const mmStoneTitle = "玛蕾菲雅满石"
 
@@ -74,19 +74,19 @@ func stoneGuide(q string, nearby bool) (residentGuideExcerpt, bool) {
 		if all || name == s.Name || name == "#"+strconv.Itoa(s.Item) || name == "#"+strconv.Itoa(s.Pure) {
 			if nearby {
 				if !all {
-					return residentGuideExcerpt{Title: mmStoneTitle, Text: fmt.Sprintf("成人礼后人物满%d级，带 #19624 到 %d（%d,%d）附近打%s，每只基础 15%% 携%s。渔村祖母随机镶嵌，纯项链占 1/9，加%s 2 点。最迟 73 级使用，先核对减项。", s.Gate.MinLevel, s.Floor, s.X, s.Y, s.Carrier, s.Name, s.Stat)}, true
+					return residentGuideExcerpt{Title: mmStoneTitle, Text: fmt.Sprintf("成人礼后人物满%d级，单人带 #19624 到 %d（%d,%d）附近打%s，每只基础 15%% 携%s。渔村祖母随机镶嵌，纯项链占 1/9，加%s 2 点。最迟 73 级使用，先核对减项。", s.Gate.MinLevel, s.Floor, s.X, s.Y, s.Carrier, s.Name, s.Stat)}, true
 				}
 				lines = append(lines, fmt.Sprintf("%s %d", s.Name, s.Floor))
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("%s #%d 从%s出发，成人礼后人物满 %d 级经守人 %d（%d,%d），到 %d（%d,%d）附近打%s，纯项链 #%d 加%s 2 点。", s.Name, s.Item, s.Gate.Village, s.Gate.MinLevel, s.Gate.Floor, s.Gate.X, s.Gate.Y, s.Floor, s.X, s.Y, s.Carrier, s.Pure, s.Stat))
+			lines = append(lines, fmt.Sprintf("%s #%d 从%s出发，成人礼后人物满 %d 级，单人经守人 %d（%d,%d），到 %d（%d,%d）附近打%s，纯项链 #%d 加%s 2 点。", s.Name, s.Item, s.Gate.Village, s.Gate.MinLevel, s.Gate.Floor, s.Gate.X, s.Gate.Y, s.Floor, s.X, s.Y, s.Carrier, s.Pure, s.Stat))
 		}
 	}
 	if len(lines) == 0 {
 		return residentGuideExcerpt{}, false
 	}
 	if nearby {
-		return residentGuideExcerpt{Title: mmStoneTitle, Text: "带任务项链 #19624 打" + strings.Join(lines, "、") + "。渔村祖母随机镶嵌，先核对减项。最迟 73 级把四项成长各补至 50。搜「MM满石」看坐标。"}, true
+		return residentGuideExcerpt{Title: mmStoneTitle, Text: "单人带任务项链 #19624 打" + strings.Join(lines, "、") + "。渔村祖母随机镶嵌，先核对减项。最迟 73 级把四项成长各补至 50。搜「MM满石」看坐标。"}, true
 	}
 	return residentGuideExcerpt{Title: mmStoneTitle, Text: mmStoneRule + strings.Join(lines, "") + MarefiaSocketAdvice}, true
 }

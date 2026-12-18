@@ -168,6 +168,9 @@ func TestMarefiaStoneGates(t *testing.T) {
 		crossing(gate.MinLevel, false)
 		exChar(w, id, func(e *entity) { e.setEventDone(4) })
 		crossing(gate.MinLevel-1, false)
+		exChar(w, id, func(e *entity) { e.party = &party{}; e.party.slots[0] = e })
+		crossing(gate.MinLevel, false)
+		exChar(w, id, func(e *entity) { e.party = nil })
 		crossing(gate.MinLevel, true)
 	}
 }
