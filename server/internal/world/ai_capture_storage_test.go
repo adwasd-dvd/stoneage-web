@@ -685,6 +685,49 @@ func TestCaptureStorageMountFlight(t *testing.T) {
 			w.petLevelUp(pet)
 			pet.Level++
 			pet.HP = w.petMaxHP(pet)
+			if pet.Level == 16 || pet.Level == 25 || pet.Level == 55 {
+				target := w.residentPetPracticeTarget(e, pet)
+				w.Rules.ShareExp = true
+				if pet.Level == 25 {
+					w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+					old := e.pets.Battle
+					veteran := w.petAt(e, old)
+					course := e.pets.LearnRide
+					e.pets.LearnRide = 26
+					if w.residentPetPracticeTarget(e, pet) > pet.Level {
+						t.Fatal("promising only beyond the course limit")
+					}
+					e.pets.LearnRide = course
+					r.retryTrainingRoute = w.now().Add(time.Minute)
+					if w.residentPetPracticeOffer(e) == 4 {
+						t.Fatal("bypassed Abu route cooldown")
+					}
+					r.retryTrainingRoute = time.Time{}
+					if w.residentPetPracticeOffer(e) != 4 || e.pets.Battle != old {
+						t.Fatal("missing supervised village handoff or changed veteran in preview")
+					}
+					r.intent.Goal = "pet"
+					if !w.runResidentScoredAction(e, residentBid{Goal: "pet"}) || e.pets.Battle != 4 || r.previousBattlePet != veteran || w.residentAbuPetPractice(e).target != 29 {
+						t.Fatal("did not hand off to Abu")
+					}
+					w.improveResidentBattlePet(e)
+					if e.pets.Battle != 4 || !w.runResidentScoredAction(e, residentBid{Goal: "pet"}) || r.destination != r.circuit.leaveVillage[r.doorOffset] {
+						t.Fatalf("not heading to Abu: %s, destination %+v", e.aiActor.goal, r.destination)
+					}
+					e.pets.LearnRide = 26
+					w.improveResidentBattlePet(e)
+					if r.practicePet != nil || e.pets.Battle != old {
+						t.Fatal("veteran not restored after course change")
+					}
+					e.pets.LearnRide = course
+				}
+				if pet.Level == 55 && w.residentPetPracticeOffer(e) == 4 {
+					t.Fatal("low XP area should be rejected")
+				}
+				if target <= pet.Level || w.residentTrainee(e, false) == 4 {
+					t.Fatalf("late mount target %d at Lv%d", target, pet.Level)
+				}
+			}
 			if w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
 				feed()
 			}

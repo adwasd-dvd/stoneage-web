@@ -573,7 +573,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	// Reassess ordinary prospects at 16 before committing another
 	// supervised leg. Do not replace a veteran outside the practice area.
 	if pet.Level >= 16 {
-		if pet.Level >= 25 || pet.LimitLevel > 0 || pet.CommissionID != 0 || pet.EventPet || pet.Egg != nil || !w.residentRaisedFromLevelOne(pet) {
+		if pet.LimitLevel > 0 || pet.CommissionID != 0 || pet.EventPet || pet.Egg != nil || !w.residentRaisedFromLevelOne(pet) || pet.Level >= 25 && katanProspect(pet) {
 			return 16
 		}
 		veteran := w.petAt(e, e.pets.Battle)
@@ -583,10 +583,10 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		if veteran == nil || veteran == pet {
 			return 16
 		}
-		if w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
+		if pet.Level < 25 && w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
 			return 25
 		}
-		if limit := w.residentMountPracticeLimit(e, pet); limit > 0 {
+		if limit := w.residentMountPracticeLimit(e, pet, veteran); limit > 0 {
 			return limit
 		}
 		return 16
@@ -619,12 +619,55 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 	return 6
 }
 
-// A substitute raised for riding must stay usable after the next leg.
-func (w *World) residentMountPracticeLimit(e *entity, pet *Pet) int {
-	if w.game.Ride != nil && e.pets.Ride < 0 && w.rideRequirements(e, pet, false) == "ok" && w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
-		return min(25, learnRide(e), e.char.Level+RideLevel)
+// Forecast on a copy using growth since capture. Compare both builds with
+// the same veteran, even while the candidate temporarily takes its slot.
+func (w *World) residentMountPracticeLimit(e *entity, pet, veteran *Pet) int {
+	if w.game.Ride == nil || e.pets.Ride >= 0 || !measuredResidentGrowth(pet) || w.rideRequirements(e, pet, false) != "ok" {
+		return 0
 	}
-	return 0
+	limit := min(petMaxLevel(pet), learnRide(e), e.char.Level+RideLevel)
+	if limit <= pet.Level {
+		return 0
+	}
+	probe, bag := *e, *e.pets
+	probe.pets = &bag
+	bag.Battle = -1
+	for i, p := range bag.Pets {
+		if p == veteran {
+			bag.Battle = i
+			break
+		}
+	}
+	if bag.Battle < 0 {
+		return 0
+	}
+	base := w.residentMountValue(&probe, nil)
+	if w.residentMountValue(&probe, pet) > base {
+		// Stop extending a mature candidate once it can help in real combat.
+		if pet.Level >= 25 {
+			return 0
+		}
+		return min(25, limit)
+	}
+	grown := *pet
+	grown.Level = limit
+	elapsed := pet.Level - petGrowthStartLevel(pet)
+	for i, stat := range []*int{&grown.Vital, &grown.Str, &grown.Tgh, &grown.Dex} {
+		gain := *stat - pet.Born[i]
+		if gain < 0 {
+			return 0
+		}
+		*stat += gain * (limit - pet.Level) / elapsed
+	}
+	grown.HP = w.petMaxHP(&grown)
+	if w.residentMountValue(&probe, &grown) <= base {
+		return 0
+	}
+	if pet.Level < 25 {
+		return min(25, limit)
+	}
+	// Keep milestones fixed between reviews, including after a level jump.
+	return min(limit, 25+((pet.Level-25)/residentPracticeLevels+1)*residentPracticeLevels)
 }
 
 // A single battle can cross several levels. Reuse the nursery decision
@@ -794,6 +837,9 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 		radius = 120
 	}
 	if area == nil {
+		if w.residentMountAbuReady(e, slot) {
+			return slot
+		}
 		return -1
 	}
 	if e.floor == fishingOutskirts && max(abs(e.x-anchor.x), abs(e.y-anchor.y)) > radius {
@@ -804,6 +850,25 @@ func (w *World) residentPetPracticeOffer(e *entity) int {
 		}
 	}
 	return slot
+}
+
+// When village XP has run out, test the candidate in the ordinary Abu
+// planner before changing the active pet. Never make this swap in the wild.
+func (w *World) residentMountAbuReady(e *entity, slot int) bool {
+	r := e.aiActor.resident
+	pet := w.petAt(e, slot)
+	if pet == nil || pet.Level < 25 || r.circuit == nil || e.floor != r.circuit.villageFloor || e.aiActor.owner != nil ||
+		e.busy() || e.bus != nil || e.assistTask != nil || r.sharedAssist != nil || r.practicePet != nil ||
+		r.abuPracticePet != nil || e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) ||
+		!w.residentBattlePetAvailable(e, slot) || pet.TempNo >= 901 && pet.TempNo <= 904 || doctorRecruit(e, pet) || katanProspect(pet) ||
+		pet.LimitLevel > 0 || !w.residentRaisedFromLevelOne(pet) || w.residentPetPracticeTarget(e, pet) <= pet.Level {
+		return false
+	}
+	probe, profile, resident, bag := *e, *e.aiActor, *r, *e.pets
+	probe.aiActor, profile.resident, probe.pets = &profile, &resident, &bag
+	resident.practicePet, resident.previousBattlePet = pet, w.petAt(e, e.pets.Battle)
+	bag.Battle = slot
+	return w.residentAbuPetPractice(&probe).target > pet.Level
 }
 
 func (w *World) stepResidentPetPractice(e *entity) bool {
@@ -836,6 +901,12 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		label = marefiaPracticeGoal(pet)
 	} else if trainee != nil {
 		return false
+	} else if w.residentMountAbuReady(e, slot) {
+		w.pauseResidentTraining(e)
+		w.beginResidentPractice(e, slot)
+		e.aiActor.goal = fmt.Sprintf("去阿布培养骑宠%s，Lv.%d 复查骑乘收益", pet.displayName(), target)
+		markResidentActivity(e, activityPetPractice)
+		return true
 	} else if target > 6 {
 		label = fmt.Sprintf("培养%s到 Lv.%d，准备去阿布继续练", pet.displayName(), target)
 	}
