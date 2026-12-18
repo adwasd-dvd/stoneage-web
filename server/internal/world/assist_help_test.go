@@ -527,8 +527,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice                         string
 		openAtRequest, openAtReply           bool
-		learned, restored, shorten, noExit   bool
-		learnDetour                          string
+		learned, restored, noExit            bool
+		learnDetour, shorten                 string
 		budgetChange, blockDetour, afterMove string
 		loseBudget                           bool
 		deadlineFirst                        string
@@ -549,7 +549,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "planner"},
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
-		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: true},
+		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: "before request"},
+		{name: "learned detour shortened before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, shorten: "before reply"},
 		{name: "detour learned during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, budgetChange: "learn detour"},
 		{name: "shared slot lost after learning detour", budgetChange: "learn detour", loseBudget: true},
 		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "block detour"},
@@ -581,7 +582,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			expectRetry := tc.openAtRequest && !changed && !expires && tc.choice == "retry"
 			const gold = 10000
 			if tc.restored {
-				e, program, detour = restorePeerWalkDetour(t, w, tc.shorten)
+				e, program, detour = restorePeerWalkDetour(t, w, tc.shorten == "before request")
 			}
 			w.Do(func() {
 				if !tc.restored {
@@ -629,6 +630,11 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					if len(ordinary) == 0 || helpWalkTrace(e, ordinary)[0] == detour[0] ||
 						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
 						t.Error("expected the restored peer detour and a distinct ordinary first step")
+						return
+					}
+				} else if tc.shorten == "before reply" {
+					detour = storeHelpWalkDetour(t, w, e, task.goal, 2)
+					if detour == nil {
 						return
 					}
 				} else if tc.learned {
@@ -727,6 +733,32 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						!e.aiActor.resident.sharedAssistHandback.at.Equal(now) || w.aiActors.scriptHelp != want {
 						t.Errorf("expected timeout and handback before the model replied: %+v", w.aiActors.scriptHelp)
 					}
+				})
+			}
+			if tc.shorten == "before reply" {
+				w.Do(func() {
+					// Both plans report a hit. The model never sees the individual steps.
+					if !e.aiActor.planning || task.help.request != request || request.choice != "" ||
+						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
+						t.Error("expected the original detour while waiting for the reply")
+						return
+					}
+					shorter := storeHelpWalkDetour(t, w, e, task.goal, 1)
+					if shorter == nil || len(shorter) >= len(detour) || len(w.learnedRoutes) != 1 {
+						t.Error("expected the shorter walk to replace the original fragment")
+						return
+					}
+					for _, route := range w.learnedRoutes {
+						if route.Observations != 2 || !slices.Equal(route.Trace, shorter) {
+							t.Error("expected the second observation to retain only the shorter trace")
+							return
+						}
+					}
+					current := w.assistHelpPlan(e, task)
+					if !reflect.DeepEqual(current.assistHelpFacts, facts) || !request.plan.matches(current) {
+						t.Errorf("shortening the walk changed the offer: before=%+v after=%+v", facts, current)
+					}
+					detour = shorter
 				})
 			}
 			if changed {
@@ -1018,18 +1050,23 @@ func helpWalkDetourPath(t *testing.T, w *World, e *entity, goal aiWaypoint, radi
 
 func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []assistRouteMove {
 	t.Helper()
-	ordinary := helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, goal, 0))
-	if len(ordinary) == 0 || len(w.learnedAssistPath(e, goal)) != 0 {
+	if len(w.learnedAssistPath(e, goal)) != 0 {
 		t.Error("expected only the ordinary route before learning")
 		return nil
 	}
-	path := helpWalkDetourPath(t, w, e, goal, 1)
+	return storeHelpWalkDetour(t, w, e, goal, 1)
+}
+
+func storeHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint, radius int) []assistRouteMove {
+	t.Helper()
+	ordinary := helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, goal, 0))
+	path := helpWalkDetourPath(t, w, e, goal, radius)
 	trace := helpWalkTrace(e, path)
 	if !w.learnResidentAssistFragment(e, "help-detour", trace) {
 		t.Errorf("could not learn detour %v", path)
 		return nil
 	}
-	if len(trace) == 0 || trace[0] == ordinary[0] || !slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, goal)), trace) {
+	if len(trace) == 0 || len(ordinary) == 0 || trace[0] == ordinary[0] || !slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, goal)), trace) {
 		t.Error("expected a newly available detour with a distinct first step")
 		return nil
 	}
