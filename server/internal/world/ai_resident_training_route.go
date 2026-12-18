@@ -1064,11 +1064,20 @@ func (w *World) gateSaleDue(e *entity) bool {
 	}
 	for i := range r.workLedger.Blocked {
 		if b := &r.workLedger.Blocked[i]; b.modelFare == r.gateFare && !b.modelFunded && b.NeedGold == r.gateFare.Target {
-			offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
-			// batchTotal is only a cheap filter. Requote each pile as the
-			// live seller will: a partial pile or a changed reserve may
-			// invalidate the rest of the batch. Never mutate a live item.
-			if offer.shop == nil || max(offer.total, offer.batchTotal) < r.gateFare.Target-e.char.Gold {
+			offer, junk := w.gateForageOffer(e, r.circuit.marketFloor, false)
+			if offer.shop == nil {
+				return false
+			}
+			// The seller checks supplies first, then ordinary surplus.
+			// Include both in the prefilter. Only the per-slot replay
+			// below can confirm the fare, even if two quotes overlap.
+			gap := r.gateFare.Target - e.char.Gold
+			estimate := max(offer.total, offer.batchTotal)
+			if estimate < gap && !junk {
+				extra := w.residentJunkOffer(e, r.circuit.marketFloor, false)
+				estimate += max(extra.total, extra.batchTotal)
+			}
+			if estimate < gap {
 				return false
 			}
 			probe, bag := *e, *e.inv

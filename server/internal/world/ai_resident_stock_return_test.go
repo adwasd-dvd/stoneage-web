@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 11 {
+	for seed := range 12 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -100,7 +100,8 @@ func TestResidentStockReturn(t *testing.T) {
 					return
 				}
 				lastSale := seed == 8
-				batch := seed == 9
+				mixed := seed == 11
+				batch := seed == 9 || mixed
 				var saleValue int
 				model := seed >= 5 && !lastSale
 				battleGold := seed == 6
@@ -140,13 +141,18 @@ func TestResidentStockReturn(t *testing.T) {
 				} else if model {
 					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
 					if batch {
-						// Two single-item piles above the four-ration reserve.
+						// Two saleable piles above the four-ration reserve.
 						// Leave the rest of the bag empty except for one protected reward.
 						for i := data.EquipSlots + 5; i < data.ItemSlots-1; i++ {
 							e.inv[i] = nil
 						}
 						e.inv[data.EquipSlots+5] = w.newItem(game.Items[1612])
-						e.inv[data.EquipSlots+6] = w.newItem(game.Items[1612])
+						if mixed {
+							_, extra := residentTestJunk(t, w, e)
+							e.inv[data.EquipSlots+6] = w.newItem(extra)
+						} else {
+							e.inv[data.EquipSlots+6] = w.newItem(game.Items[1612])
+						}
 						e.inv[data.ItemSlots-1] = w.newItem(game.Items[11899])
 						e.inv[data.ItemSlots-1].QuestReward = true
 						offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
@@ -154,6 +160,14 @@ func TestResidentStockReturn(t *testing.T) {
 							t.Fatal("missing market quote")
 						}
 						saleValue = 2 * offer.total
+						if mixed {
+							junk := w.residentJunkOffer(e, r.circuit.marketFloor, false)
+							if junk.shop == nil || junk.slot != data.EquipSlots+6 || junk.total <= 0 {
+								t.Fatal("missing second quote")
+							}
+							saleValue = offer.total + junk.total
+							t.Log("combined sale", offer.total, junk.total)
+						}
 						e.char.Gold = target - saleValue
 					}
 					if seed == 7 {
@@ -241,6 +255,7 @@ func TestResidentStockReturn(t *testing.T) {
 					waited = waited || e.aiActor.goal == "路费已足，在渔村等候原任务冷却"
 					w.observeResidentWorkLedger(e)
 					if e.char.Gold > before && floor == r.circuit.marketFloor {
+						t.Log("battles at sale", w.battleSeq)
 						sales += e.char.Gold - before
 						earlySale = w.freeBagSlots(e) > 2
 					}
