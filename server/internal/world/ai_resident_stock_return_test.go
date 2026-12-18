@@ -186,6 +186,30 @@ func TestResidentStockReturn(t *testing.T) {
 					if q.hunt == nil {
 						t.Fatal("missing active fare quote")
 					}
+					if batch {
+						before, gold := e.inv.String(), e.char.Gold
+						g := residentLedgerGoldFact{Work: q.hunt.key, Need: target, Shortfall: target - gold}
+						facts := &residentLedgerPlanningFacts{GoldGaps: []residentLedgerGoldFact{g, g}}
+						facts.GoldGaps[1].Work += "-other"
+						w.finalizeLedgerGoldFacts(e, q, facts)
+						a, b := facts.GoldGaps[0], facts.GoldGaps[1]
+						if !a.Forage || a.FareOption != q.reply || a.SaleQuote != saleValue || b.FareOption != "" || b.SaleQuote != 0 || e.inv.String() != before || e.char.Gold != gold {
+							t.Fatalf("wrong fare binding or mutation %+v", facts.GoldGaps)
+						}
+						filtered := *q
+						filtered.options = []string{"keep"}
+						w.finalizeLedgerGoldFacts(e, &filtered, facts)
+						if facts.GoldGaps[0] != g {
+							t.Fatal("filtered forage still advertised")
+						}
+						e.char.Gold--
+						facts.GoldGaps[0].Shortfall++
+						w.finalizeLedgerGoldFacts(e, q, facts)
+						if facts.GoldGaps[0].SaleQuote != 0 {
+							t.Fatal("one coin short presented as funded")
+						}
+						e.char.Gold++
+					}
 					r.stockTrip = &residentStockTrip{}
 					if w.ledgerQuestionReady(e, r.workLedger) || w.applyResidentLedgerPlan(e, r.workLedger, q) {
 						t.Fatal("interrupted stock trip")
