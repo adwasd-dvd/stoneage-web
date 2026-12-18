@@ -53,3 +53,37 @@ func TestSpecialTrainerOverlay(t *testing.T) {
 		t.Error("species mismatch")
 	}
 }
+
+func TestFishingVillageLesson(t *testing.T) {
+	base, dir := os.Getenv("STONEAGE_TEST_DATA"), os.Getenv("STONEAGE_FISHING_AREA_TEST_DATA")
+	if base == "" || dir == "" {
+		t.Skip("needs both game packs")
+	}
+	g, err := Load(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = g.ApplyFishingArea(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int{1132, 1280} {
+		if got := g.PetTrainingCode(2000, id); got != "" {
+			t.Errorf("unrelated pet %d received training codes %q", id, got)
+		}
+	}
+	if g.PetTrainingCode(2000, 1133) == "" || g.PetTrainingCode(2000, 1047) == "" || g.PetTrainingCode(2000, 725) == "" {
+		t.Fatal("valid species lost")
+	}
+	s := g.SpecialTrainingSkill(2000, 830)
+	if s == nil || s.ID != 830 || s.Option != "3|5" || s.Price != 2000 || s.TrainingCode != "Pa" {
+		t.Errorf("missing village lesson %+v", s)
+	}
+	if g.Battle.Skills[614].Option != "6|8" || g.SpecialTrainingSkill(2000, 614) != nil {
+		t.Error("changed existing skill or offered wrong one")
+	}
+	for _, id := range []int{650, 651, 652, 831, 832, 833} {
+		if g.SpecialTrainingSkill(2000, id) != nil {
+			t.Errorf("unrelated offer %d", id)
+		}
+	}
+}

@@ -41,6 +41,7 @@ func TestSpecialLessonWindows(t *testing.T) {
 		temp, skill, price, count int
 	}{
 		{"01", 304, 12, 15000, 7}, {"02", 291, 210, 3000, 1}, {"04", 957, 503, 2000, 2}, {"06", 301, 615, 10000, 8}, {"08", 768, 543, 1000, 11},
+		{"05", 1133, 830, 2000, 15},
 		{"08", 1133, 830, 2000, 11}, {"06", 1178, 831, 10000, 8}, {"08", 1186, 832, 10000, 11}, {"08", 1179, 833, 10000, 11},
 	} {
 		n := findNPC(t, w, "NPC_FreePetSkill", "freeshop"+tc.file+".arg")
@@ -112,9 +113,10 @@ func TestResidentSpecialLesson(t *testing.T) {
 		file               string
 		temp, skill, price int
 	}{
+		{"05", 1133, 830, 2000},
 		{"04", 957, 503, 2000}, {"08", 1133, 830, 2000}, {"06", 1178, 831, 10000}, {"08", 1186, 832, 10000}, {"08", 1179, 833, 10000},
 	} {
-		t.Run(fmt.Sprint(tc.skill), func(t *testing.T) { testResidentLesson(t, tc.file, tc.temp, tc.skill, tc.price) })
+		t.Run(fmt.Sprintf("%s-%d", tc.file, tc.skill), func(t *testing.T) { testResidentLesson(t, tc.file, tc.temp, tc.skill, tc.price) })
 	}
 }
 
