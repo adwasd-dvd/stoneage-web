@@ -136,7 +136,7 @@ func (w *World) describeShinzo(e *entity, entry *proto.AssistScript) {
 		if e.eventNow(69) {
 			hint = "已接委托，不必重复接取。去福尔德村找库伊。"
 		}
-		hint += " 出发前在渔村另备一张渔村羽毛，福村不卖返程羽毛。"
+		hint += " 出发前在渔村另备一张渔村羽毛，福村不卖返程羽毛。" + w.shinzoDepartureAdvice(e)
 	case shinzoFord, shinzoShop:
 		title, hint = "② 福村找库伊", "与库伊老爷爷（15,10）对话领护身符，留一个道具空位。"
 		if entry.ID == shinzoShop {

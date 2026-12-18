@@ -1,5 +1,10 @@
 package world
 
+import (
+	"fmt"
+	"strings"
+)
+
 // Do not attach this guide to the general-purpose Ford flight.
 func shinzoGuideID(id string) bool {
 	switch id {
@@ -72,7 +77,76 @@ func (w *World) shinzoKnowledge(e *entity, id string) *questKnowledge {
 	default:
 		k.Phase, k.Next, k.NeedFree = "bead", "在洞内找新藏（47,23）领金珠", 1
 	}
+	switch k.Phase {
+	case "accept", "amulet", "gate":
+		if advice := w.shinzoDepartureAdvice(e); advice != "" {
+			k.Next += "。" + advice
+		}
+	case "battle":
+		if advice := w.shinzoSoloAdvice(e); advice != "" {
+			k.Next += "。" + advice
+		}
+	}
 	return k
+}
+
+// Quote only missing feathers at the departure village. This is advice,
+// never permission to buy or to spend a resident's protected cash.
+func (w *World) shinzoDepartureAdvice(e *entity) string {
+	if e.floor != fishingVillage || !e.eventDone(4) || e.eventDone(69) || e.eventNow(70) || e.inv == nil || e.pets == nil {
+		return ""
+	}
+	missing := []string{}
+	total := 0
+	quoted := true
+	for _, dst := range []int{fishingVillage, 5000} {
+		if _, held := w.playerHeldFeather(e, dst); held != nil {
+			continue
+		}
+		name := "渔村"
+		if dst == 5000 {
+			name = "福村"
+		}
+		missing = append(missing, name)
+		price := w.playerFeatherOffer(e, dst)
+		if price.shop == nil {
+			quoted = false
+			continue
+		}
+		total += price.good.price
+	}
+	msg := "往返羽毛已备齐。"
+	if len(missing) > 0 {
+		msg = "还缺" + strings.Join(missing, "、") + "羽毛"
+		if quoted {
+			msg += fmt.Sprintf("，补齐需 %d 石币", total)
+			cash := e.char.Gold
+			if isResident(e) {
+				cash = w.residentDiscretionaryGold(e)
+			}
+			if cash < total {
+				msg += fmt.Sprintf("，可用石币还差 %d", total-cash)
+			}
+		} else {
+			msg += "，本地无法报齐价格"
+		}
+		msg += "。"
+	}
+	if e.pets.freeCount() == 0 {
+		msg += "宠栏已满，领宠前先寄放一只闲置宠物。"
+	}
+	return msg + w.shinzoSoloAdvice(e)
+}
+
+func (w *World) shinzoSoloAdvice(e *entity) string {
+	if e.party != nil || e.pets == nil || w.game.Battle == nil {
+		return ""
+	}
+	n := w.shinzoNPC(30605)
+	if n == nil || !w.npcEnemyValid(n) || w.guardAttackRisk(e, n, n.name) == "" {
+		return ""
+	}
+	return "单挑里昂蛙王风险高，建议进洞后组队，由持金珠的人带队。"
 }
 
 // A hub trip has its own command and retains the eventual quest separately.
