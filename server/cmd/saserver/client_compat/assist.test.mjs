@@ -5023,3 +5023,32 @@ test("South leaves the reward unselected and rechecks the chosen exchange before
   assert.equal(commands[0].id,rows[2].id);
   assert.deepEqual(commands[0].confirmItems,rows[2].materialIDs);
 });
+
+test("MM checkpoint requires a fresh order even at the same price", t => {
+  let accept = false;
+  const prompts = withConfirm(t, () => accept);
+  for (const id of ["quest:mm-kel-stock", "quest:mm-ford-supply"]) {
+    const { assist } = harness();
+    const row = { id, title: "补给", purpose: "本次仅补返程票", native: true, goldBudget: 2000 };
+    const requests = catalogChecks(t, assist, row);
+    const sent = [];
+    assist.host.controlTask = cmd => sent.push(cmd);
+    assist.reportTask({ id, state: "checkpoint", step: 2 });
+    accept = false;
+    assist.resumeCheckpoint(0);
+    assist.setCatalog([row], [], requests[0]);
+    assert.equal(sent.length, 0);
+    assert.equal(assist.checkpointOffer.id, id);
+    accept = true;
+    assist.resumeCheckpoint(1);
+    assist.setCatalog([row], [], requests[0]);
+    assert.equal(sent.length, 0);
+    assist.setCatalog([row], [], requests[1]);
+    assist.setCatalog([row], [], requests[1]);
+    assert.deepEqual(sent.map(c => [c.action,c.id,c.confirmGold,c.goldLimit]), [["start",id,true,2000]]);
+    assist.reportTask({ id, state: "running" });
+    assert.equal(assist.checkpointOffer, null);
+  }
+  assert.equal(prompts.length, 4);
+  for (const prompt of prompts) assert.match(prompt, /本次仅补返程票.*2000/);
+});

@@ -36,6 +36,14 @@ type assistTaskResume struct {
 
 func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpoint:v1:%d", charID) }
 
+// MM supply orders are recomputed from current inventory and route.
+// A different order can have the same ID and price as the interrupted one.
+func resetMMSupplyApproval(cmd *proto.AssistTaskControl) {
+	if cmd.ID == mmKelStock || cmd.ID == mmFordSupply {
+		cmd.ConfirmGold, cmd.GoldLimit, cmd.ConfirmTicket = false, 0, false
+	}
+}
+
 // assistTaskCheckpoint records a human's running or paused task, or nil.
 func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptCheckpoint {
 	if task == nil || task.state != "running" && task.state != "paused" || task.start.ID == "" || task.after != nil {
@@ -242,7 +250,8 @@ func (w *World) assistTaskCheckpoint(e *entity, task *playerAssistTask) *scriptC
 		// The ticket covers one departure, never another session.
 		resume.Command.ConfirmTicket = false
 	}
-	if id == playerQuestPrefix+marjuPlan || id == mmFordSupply {
+	resetMMSupplyApproval(&resume.Command)
+	if id == playerQuestPrefix+marjuPlan {
 		resume.Command.ConfirmGold, resume.Command.GoldLimit = false, 0
 	}
 	if task.training == nil && resume.Command.ConfirmGold {
@@ -382,6 +391,7 @@ func (w *World) presentAssistCheckpoint(e *entity, cp *scriptCheckpoint) {
 		stopped(fmt.Sprintf("上次的脚本「%s」停在第 %d 步，但角色已不在原处，需要时请从头开始", cp.Title, cp.Step))
 		return
 	}
+	resetMMSupplyApproval(&cp.Assist.Command)
 	if cp.Assist.Command.ID == yamTripID || cp.Assist.Command.ID == marjuApproachID || cp.Assist.Command.ID == playerQuestPrefix+marjuPlan {
 		// An unanswered login offer may be saved again on logout.
 		cp.Assist.Command.ConfirmGold, cp.Assist.Command.GoldLimit = false, 0
@@ -623,7 +633,8 @@ func (w *World) resumeAssistCheckpoint(e *entity) {
 		if command.ID == playerQuestPrefix+"dark-cave-entry" {
 			command.ConfirmTicket = false // also ignore approvals saved by older builds
 		}
-		if command.ID == marjuApproachID || command.ID == playerQuestPrefix+marjuPlan || command.ID == mmFordSupply {
+		resetMMSupplyApproval(&command)
+		if command.ID == marjuApproachID || command.ID == playerQuestPrefix+marjuPlan {
 			// Older checkpoints can still carry the original approval.
 			command.ConfirmGold, command.GoldLimit = false, 0
 		}
