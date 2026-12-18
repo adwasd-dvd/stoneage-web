@@ -293,7 +293,7 @@ function scriptHelpCards(lines) {
       // They establish the schema for this endpoint, not a shared request.
       const noExchange = guide.requested > 0 && guide.exchange_requested === 0 &&
           guide.exchange_advanced === 0 && row.exchange_guide === undefined;
-      const reported = usageFields.some(k => row.guide[k] !== undefined);
+      const reported = hasFillReplies(guide) || usageFields.some(k => row.guide[k] !== undefined);
       if (!hasExchange && !reported && !(noExchange && detailedRows.has(row))) continue;
       guides.push(guide);
       // Missing guide data can also mean an older build. Only compare
@@ -303,11 +303,15 @@ function scriptHelpCards(lines) {
       // of this actor's guide counters before aggregating the remainder.
       if (noExchange) ordinary.push(guide);
       if (hasExchange) {
-        exchanges.push(exchange);
-        if (exchange.requested < guide.requested) {
-          ordinary.push(Object.fromEntries(["requested", "advanced", ...usageFields]
-            .map(k => [k, guide[k] - exchange[k]])));
+        const rest = Object.fromEntries(["requested", "advanced", ...usageFields, "fill_offered", "model_fill"]
+          .map(k => [k, guide[k] - exchange[k]]));
+        // Keep legacy choice totals even if the newer breakdown is incomplete.
+        if (!hasFillReplies(guide) || !hasFillReplies(exchange) || !hasFillReplies(rest)) {
+          delete exchange.model_fill;
+          delete rest.model_fill;
         }
+        exchanges.push(exchange);
+        if (rest.requested) ordinary.push(rest);
       }
     }
     function pairedStages(group, label) {
@@ -321,9 +325,22 @@ function scriptHelpCards(lines) {
     return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细") +
       describeUsage(ordinary, "攻略不含交换记录") + comparison;
   }
+  // Only compare offers and replies on lines reporting both. A stale
+  // reply can precede rejection, but cannot also be a validated non-fill.
+  function hasFillReplies(row) {
+    return count(row.fill_offered) && count(row.model_fill) &&
+      row.fill <= row.model_fill && row.model_fill <= row.fill_offered &&
+      row.fill_offered <= row.requested - row.retry &&
+      row.model_fill <= row.requested - row.keep - row.check - row.retry;
+  }
   function describeUsage(details, label) {
     if (!details.length) return "";
-    return label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+    const reported = details.filter(hasFillReplies);
+    const replies = reported.some(r => r.fill_offered) ?
+      label + "补给回复（" + reported.length + "/" + lines.length + " 线）可选补给 " +
+      sum(reported, "fill_offered") + "，模型返回补给 " + sum(reported, "model_fill") +
+      "，复核通过 " + sum(reported, "fill") + "。" : "";
+    return replies + label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
       "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
       "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
       "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";

@@ -120,7 +120,26 @@ const paid = {...quote, fill:1, started:1, paid:1};
 const settled = {...paid, executed:1, advanced:1};
 const reduced = {...paid, reduced_resumed:1, reduced_advanced:1, reduced_paused:0};
 const paused = {...reduced, reduced_advanced:0, reduced_paused:1};
+const oneReply = {...pending.guide, fill_offered:1, model_fill:1};
+const twoOffers = {...pending, requested:2, guide:{...oneReply, requested:2, fill_offered:2}};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(exchange(twoOffers, oneReply), exchange({...pending, guide:{...oneReply, model_fill:0}}, oneReply)),
+    line(exchange(twoOffers, {...oneReply, model_fill:0}), exchange(twoOffers, pending.guide)),
+  ]),
+  scriptHelpCards([
+    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}}),
+         exchange({...fill, guide:{...fill.guide, fill_offered:1, model_fill:1}})),
+    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:0}}),
+         exchange({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}})),
+    line(warning(fill), exchange(fill)),
+    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:null}}),
+         exchange({...fill, guide:{...fill.guide, fill_offered:1, model_fill:0}})),
+    line(warning({...pending, guide:{...pending.guide, fill_offered:0, model_fill:1}}),
+         exchange({...retry, guide:{...retry.guide, fill_offered:1, model_fill:1}})),
+    line(warning({...checks, guide:{...checks.guide, fill_offered:3, model_fill:2}}),
+         exchange({...pending, guide:{...pending.guide, model_fill:1}})),
+  ]),
   scriptHelpCards([
     line(pending, preview, {player_fills:quote, resident_fills:paid}),
     line(preview, pending, {player_fills:{...quote, fill:1}, resident_fills:{...quote, model_fill:0}}),
@@ -282,8 +301,16 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertIn(name + "补给回复（2/2 线）可选补给 2，模型返回补给 1，复核通过 0", split_evidence)
+            self.assertNotIn(name + "补给回复", inconsistent_evidence)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "补给回复（2/6 线）可选补给 2，模型返回补给 1，复核通过 0", player_evidence)
+        for name in ("携攻略明细", "交换攻略明细"):
+            self.assertIn(name + "补给回复（2/6 线）可选补给 2，模型返回补给 2，复核通过 1", resident_evidence)
+        self.assertNotIn("补给回复", forum_player + forum_resident + flight_preview + flight_done)
         self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 6，复核通过 5，启动 4，实际付款 4，按原报价结算 2，越过原步 2", player_fill)
         self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 5，复核通过 5，启动 5，实际付款 5，按原报价结算 1，越过原步 1", resident_fill)
         self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 1，原步再暂停 0", player_fill)

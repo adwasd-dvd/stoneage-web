@@ -110,11 +110,11 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	if mixedHistory {
 		if scenario == "forde" {
 			step.Target.To = 5000
-			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
+			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		}
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
-		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, Fill: 1}
+		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson = publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
@@ -311,10 +311,12 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.PlayerFills.Fill++
 		want.Player.WithFeatherProof++
 		want.Player.FeatherProof.Requested++
+		want.Player.FeatherProof.FillOffered++
+		want.Player.FeatherProof.ModelFill++
 		want.Player.FeatherProof.Fill++
 		want.Player.Valid++
 		want.Player.Selected++
-		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
+		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 		w.Do(func() {
 			e := w.players[id]
@@ -3447,7 +3449,7 @@ func TestScriptHelpPlayerForumIndependentUse(t *testing.T) {
 	}
 	checkPreview := func() {
 		stats := w.aiActors.scriptHelp
-		if stats.Player.ForumFeatherUse != (scriptHelpUsage{Requested: 1, Fill: 1}) ||
+		if stats.Player.ForumFeatherUse != (scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}) ||
 			stats.Player.ForumFareWarning != (scriptHelpUsage{}) || stats.Resident.ForumFeatherUse != (scriptHelpUsage{}) {
 			t.Errorf("unexpected preview counters: %+v", stats)
 		}
@@ -3479,7 +3481,9 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	q.recordAdvance()
 	q.plan.ForumFareWarning = ""
 	q.plan.ForumFeatherUse = forumFeatherUseNote
+	q.fills = &sharedFillCounts{}
 	q.recordRequest()
+	q.recordModelFill()
 	q.recordChoice("fill")
 	q.recordExecution()
 	q.recordAdvance()
@@ -3500,11 +3504,11 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
 		t.Fatalf("guide changed: %s", raw)
 	}
-	if p := got.Peer; len(p) != 4 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
+	if p := got.Peer; len(p) != 6 || p["fill_offered"] != 1 || p["model_fill"] != 1 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
 		t.Fatalf("unexpected peer counters: %s", raw)
 	}
 	f := got.Warning
-	if f["requested"] != 4 || len(f) != 7 {
+	if f["requested"] != 4 || len(f) != 9 || f["model_fill"] != 0 || f["fill_offered"] != 0 {
 		t.Fatalf("unexpected warning counters: %s", raw)
 	}
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
@@ -3557,7 +3561,13 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		for _, choice := range []string{"keep", "check", "retry", "fill"} {
 			q := &assistHelpRequest{stats: side}
 			q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+			if choice != "retry" {
+				q.fills = &sharedFillCounts{}
+			}
 			q.recordRequest()
+			if choice == "fill" {
+				q.recordModelFill()
+			}
 			q.recordChoice(choice)
 			if choice == "retry" || (choice == "fill" && side == &stats.Resident) {
 				q.recordExecution()
@@ -3571,7 +3581,9 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		// A stale request has no validated choice. A plain guide can still advance.
 		q := &assistHelpRequest{stats: side}
 		q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+		q.fills = &sharedFillCounts{}
 		q.recordRequest()
+		q.recordModelFill()
 		plain := &assistHelpRequest{stats: side}
 		plain.plan.QuestKnowledge = &questKnowledge{}
 		plain.recordRequest()
@@ -3579,12 +3591,12 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		plain.recordExecution()
 		plain.recordAdvance()
 
-		want := scriptHelpUsage{Requested: 5, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1}
+		want := scriptHelpUsage{Requested: 5, FillOffered: 4, ModelFill: 2, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1}
 		if side == &stats.Resident {
 			want.Executed++ // Player fill stopped at preview.
 		}
 		if side.ExchangeGuide != want || side.Guide.ExchangeRequested != want.Requested || side.Guide.ExchangeAdvanced != want.Advanced ||
-			side.Guide.Requested != 6 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
+			side.Guide.Requested != 6 || side.Guide.FillOffered != 4 || side.Guide.ModelFill != 2 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
 			t.Fatalf("unexpected exchange stages: %+v", side)
 		}
 		raw, err := json.Marshal(side)
