@@ -13,7 +13,7 @@ func (w *World) residentMountFare(e *entity) residentScoreFactor {
 	if e.floor != fishingVillage || e.aiActor.owner != nil || !w.aiActors.adaptiveTraining ||
 		e.pets == nil || e.pets.Ride >= 0 || e.char.Level < 18 || e.busy() || e.party != nil || e.bus != nil || r.returning ||
 		r.script != nil || r.scriptCheckpoint != nil || r.sharedAssist != nil || e.assistTask != nil || r.prepTrip != nil ||
-		r.captureStorage != nil || r.pendingSupply != nil || r.earnGoal != nil || w.freeBagSlots(e) < 2 || w.fixedResidentLeveling(e) || w.fixedResidentReadyForRebirth(e) {
+		r.captureStorage != nil || r.pendingSupply != nil || r.earnGoal != nil || w.fixedResidentLeveling(e) || w.fixedResidentReadyForRebirth(e) {
 		return residentScoreFactor{}
 	}
 	for _, leg := range fordMountLegs {

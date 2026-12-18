@@ -92,11 +92,20 @@ func withResidentFordMounts(programs []*activities.Script) []*activities.Script 
 	return programs
 }
 
+// The checked flight buys at most one feather and uses it immediately.
+// The capture destination needs a pet slot, not a second inventory slot.
+func (w *World) fordMountBagNeed(e *entity) int {
+	if _, ticket := w.residentScriptNamedItem(e, "feather:5000"); ticket != nil {
+		return 0
+	}
+	return 1
+}
+
 // Preview the same purchase before a deposit, at its counter, and again
 // on return. A full roster must be able to afford both transactions.
 func (w *World) fordMountDeparture(e *entity, p *activities.Script) bool {
 	r := e.aiActor.resident
-	if r.scriptCheckpoint != nil || r.prepTrip != nil || r.circuit == nil || r.circuit.villageFloor != fishingVillage || e.floor != fishingVillage && e.floor != r.circuit.petShopFloor || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || residentHasFreight(e) || !w.residentSeaReturnReady(e) || w.automaticWarpBlocked(e) || w.fixedResidentReadyForRebirth(e) {
+	if w.freeBagSlots(e) < w.fordMountBagNeed(e) || r.scriptCheckpoint != nil || r.prepTrip != nil || r.circuit == nil || r.circuit.villageFloor != fishingVillage || e.floor != fishingVillage && e.floor != r.circuit.petShopFloor || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || residentHasFreight(e) || !w.residentSeaReturnReady(e) || w.automaticWarpBlocked(e) || w.fixedResidentReadyForRebirth(e) {
 		return false
 	}
 	// The reviewed flight starts with log 1. A return feather can
