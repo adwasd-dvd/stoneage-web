@@ -9,13 +9,18 @@ import (
 	"time"
 )
 
-func TestSOTDEleventh(t *testing.T) {
+func TestSOTDEleventh(t *testing.T)    { testD11Walk(t, false) }
+func TestSOTReturnPlayer(t *testing.T) { testD11Walk(t, true) }
+func testD11Walk(t *testing.T, back bool) {
 	path := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if path == "" {
 		t.Skip("set script library")
 	}
 	w, db, g := setupWithGame(t, testWorldGame(t))
 	c := newChar(t, db, "soteleven", 10006, 8, 87)
+	if back {
+		c.Floor, c.X, c.Y = 2000, 65, 58
+	}
 	id := int(c.ID)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
@@ -81,11 +86,31 @@ func TestSOTDEleventh(t *testing.T) {
 			cmd := proto.AssistTaskControl{ID: sotPrefix + "D-11", ConfirmItems: []int{2585}}
 			cave := proto.AssistTaskControl{ID: sotDThieves}
 			if phase == 0 {
+				route, title := sotDGate, "第十站到查罕关前"
+				if back {
+					route, title = sotDReturnGate, "渔村重返查罕关前"
+					if k := w.questKnowledgeFor(e, route); k == nil || k.Phase != "route" || !strings.Contains(k.Next, "保留第十一站检查石") {
+						t.Error("missing return guide", k)
+					}
+					if id, _, _ := w.northNext(e, northTen, nil); id != route {
+						t.Error("handoff", id)
+					}
+					slot := w.addItem(e.inv, w.newItem(g.Items[2585]))
+					if slot < 0 {
+						t.Error("no space")
+						return
+					}
+					reject(proto.AssistTaskControl{ID: route})
+					if w.questKnowledgeFor(e, route) != nil {
+						t.Error("duplicate stone guide")
+					}
+					e.inv[slot] = nil
+				}
 				reject(cave)
 				e.setEventDone(17)
-				reject(proto.AssistTaskControl{ID: sotDGate})
+				reject(proto.AssistTaskControl{ID: route})
 				e.clearEvent(17)
-				if !strings.Contains(w.sotEntry(e).Reason, "第十站到查罕关前") || !run(proto.AssistTaskControl{ID: sotDGate}) {
+				if !strings.Contains(w.sotEntry(e).Reason, title) || !run(proto.AssistTaskControl{ID: route}) {
 					t.Errorf("approach %+v", w.sotEntry(e))
 					return
 				}
@@ -220,10 +245,13 @@ func TestSOTDEleventhResume(t *testing.T) {
 	if path == "" {
 		t.Skip("set script library")
 	}
-	for _, route := range []string{sotDGate, sotDThieves} {
+	for _, route := range []string{sotDGate, sotDReturnGate, sotDThieves} {
 		t.Run(route, func(t *testing.T) {
 			w, db, g := setup(t)
 			f, x, y, dest := 10006, 8, 87, 10007
+			if route == sotDReturnGate {
+				f, x, y, dest = 2000, 65, 58, 100
+			}
 			if route == sotDThieves {
 				f, x, y, dest = 10007, 29, 37, 100
 			}
@@ -290,7 +318,7 @@ func TestSOTDEleventhResume(t *testing.T) {
 					e.stepTokens = StepBurst
 					w.advanceAssistTask(e, task)
 				}
-				if task.state != "done" || e.fight != nil || countItem(e, 2585) != 1 || route == sotDGate && (e.floor != 10007 || e.x != 29 || e.y != 40) || route == sotDThieves && !nearSOT(e, sotStops[1][11], 1) {
+				if task.state != "done" || e.fight != nil || countItem(e, 2585) != 1 || route != sotDThieves && (e.floor != 10007 || e.x != 29 || e.y != 40) || route == sotDThieves && !nearSOT(e, sotStops[1][11], 1) {
 					t.Errorf("finish %d (%d,%d) %+v", e.floor, e.x, e.y, task.result())
 				}
 			})

@@ -35,7 +35,7 @@ func sotDWalkStep(id string) int {
 		return 12
 	case sotDPrizeReturn, sotDPrizeVillage:
 		return 13
-	case sotDGate, sotDThieves:
+	case sotDGate, sotDThieves, sotDReturnGate:
 		return 11
 	case sotDTenth, sotDMarina:
 		return 10
@@ -75,6 +75,9 @@ func (w *World) sotDWalkAllowed(e *entity, id string) bool {
 	}
 	if step >= 12 {
 		return w.sotFinalExits(id)
+	}
+	if id == sotDReturnGate {
+		return w.sotAbuExits(sotDMarina) && w.sotThievesExits()
 	}
 	if step == 11 {
 		return w.sotThievesExits()
@@ -165,6 +168,8 @@ func sotWalkForBid(id string) string {
 		return sotCSa
 	case sotBridgeQuest:
 		return sotDFourth
+	case sotReturnGateQuest:
+		return sotDReturnGate
 	case sotGateQuest:
 		return sotDGate
 	case sotThievesQuest:
