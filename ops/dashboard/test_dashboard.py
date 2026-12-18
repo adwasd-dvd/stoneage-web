@@ -132,7 +132,26 @@ const together = split(combo, fillPart);
 const pendingFill = {...fill, guide:{...confirmed, ...zero}};
 const badSplit = split({...combo, ...byRetry}, fillPart); // negative fill in the remainder
 const wrong = fields => warning({...done, guide:{...fillPart, ...fields}});
+const retryReply = {fill_offered:0, model_fill:0, retry_offered:1, model_retry:1};
+const stale = {...pending.guide, ...retryReply, ...zero};
+const arrived = {...retry.guide, ...retryReply, ...byRetry};
+const withRetry = (row, fields) => ({...row, guide:{...row.guide, ...fields}});
+const stalePair = {...pending, requested:2, guide:{...stale, requested:2, retry_offered:2}};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(exchange(stalePair, stale), exchange({...stalePair, guide:{...stale, requested:2}}, {...stale, model_retry:0})),
+    line(exchange(withRetry(retry, arrived)), exchange(stalePair, {...stale, retry_offered:0})),
+    line(exchange(withRetry(retry, {...retry.guide, ...byRetry, fill_offered:0, model_fill:0})),
+         exchange(stalePair, {...stale, model_retry:undefined})),
+  ]),
+  scriptHelpCards([
+    line(warning(withRetry(pending, stale)), warning(withRetry(pending, {...stale, model_retry:null}))),
+    line(warning(withRetry(retry, arrived)), warning(withRetry(retry, {...arrived, model_retry:0}))),
+    line(warning(pending), warning(withRetry(pending, {...stale, retry_offered:true}))),
+    line(warning(withRetry(pending, {...stale, model_retry:0})), warning(withRetry(pending, {...stale, fill_offered:1}))),
+    line(warning(withRetry(pending, {...stale, model_retry:2})),
+         warning(withRetry(checks, {...retryReply, fill_offered:1, model_fill:1}))),
+  ]),
   scriptHelpCards([
     line(together, badSplit),
     line(exchange(pendingFill), exchange(fill)), // preview and old report
@@ -322,8 +341,17 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("携攻略明细重试回复（2/3 线）可选重试 3，模型返回重试 2，复核通过 1", retry_groups)
+        self.assertIn("交换攻略明细重试回复（2/3 线）可选重试 2，模型返回重试 2，复核通过 1", retry_groups)
+        self.assertIn("攻略不含交换记录重试回复（1/3 线）可选重试 1，模型返回重试 0，复核通过 0", retry_groups)
+        self.assertIn("携攻略明细分项（3/3 线）重试复核通过 2，执行 2，越过原步 2", retry_groups)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertNotIn(name + "重试回复", bad_groups)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "重试回复（3/5 线）可选重试 3，模型返回重试 2，复核通过 1", retry_signals)
+        self.assertNotIn("重试回复", bad_signals + outcomes)
         self.assertIn("携攻略明细分项（3/3 线）重试复核通过 2，执行 1，越过原步 1。补给复核通过 3，按原报价结算 1，越过原步 1", outcomes)
         self.assertIn("交换攻略明细分项（3/3 线）补给复核通过 3，按原报价结算 1，越过原步 1", outcomes)
         self.assertIn("攻略不含交换记录分项（2/3 线）重试复核通过 2，执行 1，越过原步 1", outcomes)

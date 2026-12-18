@@ -135,14 +135,16 @@ func TestQuestGuideProgressAccounting(t *testing.T) {
 	for _, k := range []*questKnowledge{nil, {}, {PastExchange: true}} {
 		q := &assistHelpRequest{stats: &stats}
 		q.plan.QuestKnowledge = k
+		q.plan.Options = []string{"retry"}
 		q.recordRequest()
+		q.recordModelRetry()
 		q.recordChoice("retry")
 		q.recordExecution()
 		s := assistHelpState{progress: q}
 		s.advance()
 		s.advance()
 	}
-	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{scriptHelpUsage: scriptHelpUsage{Requested: 2, Retry: 2, Executed: 2, Advanced: 2, RetryExecuted: 2, RetryAdvanced: 2}, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
+	if stats.Requested != 3 || stats.Advanced != 3 || stats.Guide != (scriptGuideUsage{scriptHelpUsage: scriptHelpUsage{Requested: 2, RetryOffered: 2, ModelRetry: 2, Retry: 2, Executed: 2, Advanced: 2, RetryExecuted: 2, RetryAdvanced: 2}, ExchangeRequested: 1, ExchangeAdvanced: 1}) {
 		t.Fatalf("unexpected totals %+v", stats)
 	}
 }

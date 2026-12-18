@@ -120,6 +120,8 @@ type ScriptHelpStats struct {
 // context supplied with the request, never attribution to a particular hint.
 type scriptHelpUsage struct {
 	// Explicit zeros distinguish current reports from older processes.
+	RetryOffered  uint64 `json:"retry_offered"`
+	ModelRetry    uint64 `json:"model_retry"`
 	FillOffered   uint64 `json:"fill_offered"`
 	ModelFill     uint64 `json:"model_fill"`
 	RetryExecuted uint64 `json:"retry_executed"`
@@ -168,6 +170,18 @@ func (q *assistHelpRequest) evidenceGroups(yield func(*scriptHelpUsage) bool) {
 	}
 }
 
+func (q *assistHelpRequest) recordModelRetry() {
+	if !slices.Contains(q.plan.Options, "retry") {
+		return
+	}
+	for g := range q.choiceGroups {
+		g.ModelRetry++
+	}
+	for g := range q.evidenceGroups {
+		g.ModelRetry++
+	}
+}
+
 func (q *assistHelpRequest) recordModelFill() {
 	if q.fills == nil {
 		return
@@ -186,8 +200,12 @@ func (q *assistHelpRequest) recordRequest() {
 	for g := range q.choiceGroups {
 		g.Requested++
 	}
+	retryOffered := slices.Contains(q.plan.Options, "retry")
 	for g := range q.evidenceGroups {
 		g.Requested++
+		if retryOffered {
+			g.RetryOffered++
+		}
 		if q.fills != nil {
 			g.FillOffered++
 		}
@@ -787,12 +805,10 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			}
 			// Use the original offer, before either executor can discard a
 			// stale reply. Only this callback counts the model response.
-			if reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
-				for g := range q.choiceGroups {
-					g.ModelRetry++
-				}
-			}
-			if reply.Goal == "fill" {
+			switch reply.Goal {
+			case "retry":
+				q.recordModelRetry()
+			case "fill":
 				q.recordModelFill()
 			}
 			settle(reply.Goal, timedOut)

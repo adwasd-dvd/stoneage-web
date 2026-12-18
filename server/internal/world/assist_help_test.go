@@ -3163,9 +3163,9 @@ func TestScriptHelpWalkReceipt(t *testing.T) {
 }
 
 func TestScriptHelpGuideOutcomes(t *testing.T) {
-	for _, action := range []string{"fill", "retry"} {
+	for _, action := range []string{"fill", "retry", "unoffered"} {
 		t.Run(action, func(t *testing.T) {
-			w, _, id, _, now := gapPlayer(t, "guide-outcomes")
+			w, cl, id, _, now := gapPlayer(t, "guide-outcomes")
 			var model scriptHelpModel
 			var cmd proto.AssistHelp
 			plan, _ := playerAssistPlan(playerQuestPrefix + "ruri-cave")
@@ -3186,8 +3186,23 @@ func TestScriptHelpGuideOutcomes(t *testing.T) {
 			w.AssistHelp(id, cmd)
 			facts := nextScriptHelpFacts(t, model)
 			if facts.QuestKnowledge == nil || facts.QuestKnowledge.Caves == nil ||
-				facts.Checkpoint.TargetFloor != 3400 || !slices.Contains(facts.Options, action) {
+				facts.Checkpoint.TargetFloor != 3400 || slices.Contains(facts.Options, "retry") != (action == "retry") ||
+				slices.Contains(facts.Options, "fill") != (action != "retry") {
 				t.Fatalf("missing guide or offered action: %+v", facts)
+			}
+			if action == "unoffered" {
+				cl.take()
+				model.reply <- `{"goal":"retry"}`
+				waitActorCondition(t, w, func() bool { return task.help.request == nil })
+				w.Do(func() {
+					status, ok := find[*proto.AssistHelpStatus](cl.take())
+					got := w.aiActors.scriptHelp.Player.Guide.scriptHelpUsage
+					if !ok || status.State != "unavailable" || got != (scriptHelpUsage{Requested: 1, FillOffered: 1}) ||
+						task.state != "paused" || w.players[id].char.Gold != 100000 {
+						t.Errorf("unoffered retry %+v, status %+v", got, status)
+					}
+				})
+				return
 			}
 			model.reply <- fmt.Sprintf(`{"goal":"%s"}`, action)
 			waitActorCondition(t, w, func() bool {
@@ -3198,7 +3213,7 @@ func TestScriptHelpGuideOutcomes(t *testing.T) {
 				cmd.PreviewID = q.previewID
 				return true
 			})
-			want := scriptHelpUsage{Requested: 1, Retry: 1}
+			want := scriptHelpUsage{Requested: 1, RetryOffered: 1, ModelRetry: 1, Retry: 1}
 			if action == "fill" {
 				want = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 			}
@@ -3277,6 +3292,8 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 			want := scriptHelpUsage{Requested: 1, Check: 1}
 			if choice == "fill" {
 				want = scriptHelpUsage{Requested: 1, Fill: 1}
+			} else if choice == "ready" {
+				want.RetryOffered = 1
 			}
 			if q.stats.Guide.scriptHelpUsage != want {
 				t.Errorf("%s before confirmation: %+v", choice, q.stats.Guide)
@@ -3557,7 +3574,11 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	q := assistHelpRequest{stats: &stats}
 	q.plan.ForumFareWarning = "warning"
 	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.plan.Options = []string{choice}
 		q.recordRequest()
+		if choice == "retry" {
+			q.recordModelRetry()
+		}
 		q.recordChoice(choice)
 	}
 	q.recordExecution()
@@ -3587,11 +3608,11 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
 		t.Fatalf("guide changed: %s", raw)
 	}
-	if p := got.Peer; len(p) != 10 || p["fill_executed"] != 1 || p["fill_advanced"] != 1 || p["fill_offered"] != 1 || p["model_fill"] != 1 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
+	if p := got.Peer; len(p) != 12 || p["retry_offered"] != 0 || p["model_retry"] != 0 || p["fill_executed"] != 1 || p["fill_advanced"] != 1 || p["fill_offered"] != 1 || p["model_fill"] != 1 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
 		t.Fatalf("unexpected peer counters: %s", raw)
 	}
 	f := got.Warning
-	if f["requested"] != 4 || len(f) != 13 || f["retry_executed"] != 1 || f["retry_advanced"] != 1 || f["model_fill"] != 0 || f["fill_offered"] != 0 {
+	if f["requested"] != 4 || len(f) != 15 || f["retry_offered"] != 1 || f["model_retry"] != 1 || f["retry_executed"] != 1 || f["retry_advanced"] != 1 || f["model_fill"] != 0 || f["fill_offered"] != 0 {
 		t.Fatalf("unexpected warning counters: %s", raw)
 	}
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
@@ -3606,7 +3627,11 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	q := assistHelpRequest{stats: &stats}
 	q.plan.PriorFeatherFlight = "历史记录"
 	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.plan.Options = []string{choice}
 		q.recordRequest()
+		if choice == "retry" {
+			q.recordModelRetry()
+		}
 		q.recordChoice(choice)
 	}
 	q.recordExecution()
@@ -3628,7 +3653,7 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested {
+	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested || got.Proof["retry_offered"] != 1 || got.Proof["model_retry"] != 1 {
 		t.Fatalf("unexpected proof totals: %s", raw)
 	}
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
@@ -3644,11 +3669,15 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		for _, choice := range []string{"keep", "check", "retry", "fill"} {
 			q := &assistHelpRequest{stats: side}
 			q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
-			if choice != "retry" {
+			if choice == "retry" {
+				q.plan.Options = []string{"retry"}
+			} else {
 				q.fills = &sharedFillCounts{}
 			}
 			q.recordRequest()
-			if choice == "fill" {
+			if choice == "retry" {
+				q.recordModelRetry()
+			} else if choice == "fill" {
 				q.recordModelFill()
 			}
 			q.recordChoice(choice)
@@ -3669,18 +3698,20 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		q.recordModelFill()
 		plain := &assistHelpRequest{stats: side}
 		plain.plan.QuestKnowledge = &questKnowledge{}
+		plain.plan.Options = []string{"retry"}
 		plain.recordRequest()
+		plain.recordModelRetry()
 		plain.recordChoice("retry")
 		plain.recordExecution()
 		plain.recordAdvance()
 
-		want := scriptHelpUsage{Requested: 5, FillOffered: 4, ModelFill: 2, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1, RetryExecuted: 1, RetryAdvanced: 1}
+		want := scriptHelpUsage{Requested: 5, RetryOffered: 1, ModelRetry: 1, FillOffered: 4, ModelFill: 2, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1, RetryExecuted: 1, RetryAdvanced: 1}
 		if side == &stats.Resident {
 			want.Executed++ // Player fill stopped at preview.
 			want.FillExecuted++
 		}
 		if side.ExchangeGuide != want || side.Guide.ExchangeRequested != want.Requested || side.Guide.ExchangeAdvanced != want.Advanced ||
-			side.Guide.RetryExecuted != 2 || side.Guide.RetryAdvanced != 2 || side.Guide.FillExecuted != want.FillExecuted || side.Guide.FillAdvanced != 0 ||
+			side.Guide.RetryOffered != 2 || side.Guide.ModelRetry != 2 || side.Guide.RetryExecuted != 2 || side.Guide.RetryAdvanced != 2 || side.Guide.FillExecuted != want.FillExecuted || side.Guide.FillAdvanced != 0 ||
 			side.Guide.Requested != 6 || side.Guide.FillOffered != 4 || side.Guide.ModelFill != 2 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
 			t.Fatalf("unexpected exchange stages: %+v", side)
 		}
