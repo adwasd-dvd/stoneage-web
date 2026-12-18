@@ -162,8 +162,12 @@ func (w *World) maintainAIActorMount(e *entity) {
 	if w.game.Ride == nil || e.busy() {
 		return
 	}
-	keepMarefia := e.aiActor.resident != nil
-	if !keepMarefia || !w.aiActors.adaptiveTraining {
+	r := e.aiActor.resident
+	keepMarefia := r != nil
+	// The script can pin a battle pet (or no pet) while leaving the mount free.
+	battleLocked := r != nil && r.script != nil && r.script.battleChosen
+	chooseBattle := !battleLocked && (!keepMarefia || !w.aiActors.adaptiveTraining)
+	if chooseBattle {
 		chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 	}
 	canRide := func(p *Pet) bool {
@@ -191,7 +195,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 			w.dismount(e)
 			dismounted = true
 			current = -1
-			if !keepMarefia || !w.aiActors.adaptiveTraining {
+			if chooseBattle {
 				chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 			}
 		}
@@ -239,7 +243,7 @@ func (w *World) maintainAIActorMount(e *entity) {
 		if keepMarefia {
 			w.recordResidentMountBuild(e)
 		}
-	} else if keepMarefia && w.tryResidentMountWithBackup(e, canRide) {
+	} else if keepMarefia && !battleLocked && w.tryResidentMountWithBackup(e, canRide) {
 		return
 	} else if dismounted {
 		w.petsChanged(e)
