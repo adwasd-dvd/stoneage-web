@@ -536,6 +536,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		openAtRequest, openAtReply           bool
 		learned, restored, noExit            bool
 		freshWorld, freshProcess             bool
+		disconnected                         bool
 		learnDetour, secondWalk              string
 		budgetChange, blockDetour, afterMove string
 		loseBudget                           bool
@@ -558,6 +559,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "peer detour restored in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshWorld: true},
+		{name: "disconnected peer detour rejected in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, disconnected: true},
 		{name: "peer detour restored after publisher exit", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshProcess: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before request"},
 		{name: "learned detour shortened before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, secondWalk: "shorter before reply"},
@@ -585,7 +587,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var program *activities.Script
 			var checkpoint assistHelpCheckpoint
 			var request *assistHelpRequest
-			var detour, wakeRoute []assistRouteMove
+			var detour, ordinaryFallback, wakeRoute []assistRouteMove
 			var publisher *aiActorProfile
 			waitForBudget := tc.budgetChange != ""
 			routing := scriptHelpRouting{SharedChecks: 1}
@@ -622,11 +624,16 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				default:
 					t.Fatal("unknown detour test process")
 				}
-			case tc.freshWorld:
+			case tc.freshWorld || tc.disconnected:
 				source, db, game := setup(t)
 				published := publishPeerDetour(t, source)
 				w = New(game, db, source.log, 1)
 				t.Cleanup(func() { close(w.saves) })
+				if tc.disconnected {
+					e, program = rejectDisconnectedDetour(t, w, published)
+					detour = published.Trace
+					break
+				}
 				var loaded detourWitness
 				e, program, loaded = restoreDetourInFreshWorld(t, w)
 				checkPeerDetour(t, published, loaded)
@@ -638,7 +645,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				}
 			}
 			w.Do(func() {
-				if !tc.restored {
+				if !tc.restored && !tc.disconnected {
 					_, e, program = sharedAssistResidentFixture(t, w)
 				}
 				p := e.aiActor
@@ -678,7 +685,13 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if tc.openAtRequest || waitForBudget {
 					delete(floor, blocker.id)
 				}
-				if tc.restored {
+				if tc.disconnected {
+					ordinaryFallback = helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, task.goal, 0))
+					if len(ordinaryFallback) != 3 || ordinaryFallback[0] == detour[0] || len(w.learnedAssistPath(e, task.goal)) != 0 {
+						t.Error("expected only the three-step ordinary path after clearing the goal")
+						return
+					}
+				} else if tc.restored {
 					ordinary := w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)
 					if tc.freshProcess && (len(ordinary) != 3 || len(detour) != 4) {
 						t.Errorf("expected 3 ordinary steps and 4 restored steps, got %d and %d", len(ordinary), len(detour))
@@ -896,6 +909,9 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						route: detour, noExit: tc.noExit, routing: routing,
 						offeredLearned: wantLearned,
 						firstLearned:   wantLearned && tc.blockDetour != "after reply",
+					}
+					if tc.disconnected {
+						retry.route = ordinaryFallback
 					}
 					if tc.learnDetour == "after reply" {
 						// The model and the authorization check saw only the ordinary
@@ -1314,9 +1330,38 @@ func checkPeerDetour(t *testing.T, published, loaded detourWitness) {
 	}
 }
 
-func restoreDetourInFreshWorld(t *testing.T, w *World) (*entity, *activities.Script, detourWitness) {
+func rejectDisconnectedDetour(t *testing.T, w *World, published detourWitness) (*entity, *activities.Script) {
 	t.Helper()
 	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	key := w.learnedAssistKey()
+	book := w.readAssistRouteBook(key, "learned-")
+	trace := book[published.RouteID].Trace
+	if reader.char.ID == published.ResidentID || len(book) != 1 || len(trace) != 4 || !slices.Equal(trace, published.Trace) {
+		t.Fatal("expected a different reader and the four witnessed steps in storage")
+	}
+	// Keep every legal move and both endpoints, but break the joins in the middle.
+	trace[1], trace[2] = trace[2], trace[1]
+	raw, err := json.Marshal(book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.PutKV(t.Context(), key, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	saved := w.readAssistRouteBook(key, "learned-")[published.RouteID]
+	if !slices.Equal(saved.Trace, trace) || trace[0].To == trace[1].From {
+		t.Fatal("expected the disconnected fragment to survive decoding")
+	}
+	script, goal := loadPeerWalk(t, w, reader, walk)
+	if len(w.learnedRoutes) != 0 || w.aiActors.scripts[published.RouteID] != nil || len(w.learnedAssistPath(reader, goal)) != 0 {
+		t.Fatal("disconnected fragment was cached, registered or retrieved")
+	}
+	runDetourWorld(t, w)
+	return reader, script
+}
+
+func loadPeerWalk(t *testing.T, w *World, reader *entity, walk *activities.Script) (*activities.Script, aiWaypoint) {
+	t.Helper()
 	to := walk.Contract.Produces.At.Anchor
 	goal := aiWaypoint{x: to[0], y: to[1]}
 	if len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
@@ -1339,6 +1384,13 @@ func restoreDetourInFreshWorld(t *testing.T, w *World) (*entity, *activities.Scr
 		script.Contract == nil || script.Contract.Produces.At == nil || script.Contract.Produces.At.Anchor != to {
 		t.Fatal("expected the loaded walk and its original goal in the shared executor")
 	}
+	return script, goal
+}
+
+func restoreDetourInFreshWorld(t *testing.T, w *World) (*entity, *activities.Script, detourWitness) {
+	t.Helper()
+	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	script, goal := loadPeerWalk(t, w, reader, walk)
 	if len(w.learnedRoutes) != 1 {
 		t.Fatalf("expected one restored route, got %d", len(w.learnedRoutes))
 	}
