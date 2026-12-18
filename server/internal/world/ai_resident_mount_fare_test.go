@@ -1,9 +1,11 @@
 package world
 
 import (
-	"sa/server/internal/activities"
 	"strings"
 	"testing"
+
+	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 func TestResidentMountFare(t *testing.T) {
@@ -14,7 +16,7 @@ func TestResidentMountFare(t *testing.T) {
 			e.setEventDone(plan.Event)
 		}
 		p := w.aiActors.scripts[fordMountLegs[0].id]
-		_, price := w.residentScriptFeatherQuote(e, 5000)
+		ticket, price := w.residentScriptFeatherQuote(e, 5000)
 		if p == nil || price <= 0 {
 			t.Fatal("missing fare")
 		}
@@ -53,5 +55,16 @@ func TestResidentMountFare(t *testing.T) {
 		if w.residentMountFare(e).Delta != 0 || !w.residentScriptReady(e, p) {
 			t.Fatal("still saving at budget")
 		}
+		e.inv[data.EquipSlots] = w.newItem(ticket)
+		e.char.Gold = w.residentProtectedGold(e) + petPoolCost(e) - 1
+		if f := w.residentMountFare(e); f.Delta <= 0 || !strings.Contains(f.Label, "还差 1 石币") {
+			t.Fatalf("wrong storage shortfall %+v", f)
+		}
+		e.pets.Pets[4] = nil
+		e.char.Gold = 0
+		if f := w.residentMountFare(e); f.Delta != 0 {
+			t.Fatalf("free trip charged treatment reserve %+v", f)
+		}
+
 	})
 }

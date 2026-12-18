@@ -21,17 +21,23 @@ func (w *World) residentMountFare(e *entity) residentScoreFactor {
 		if p == nil || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: leg.id}) || !w.residentFirstMountRoute(e, arrivalTargets[leg.source]) {
 			continue
 		}
-		total := w.residentProtectedGold(e)
+		cost := 0
 		if _, it := w.residentScriptNamedItem(e, "feather:5000"); it == nil {
 			offer := w.residentFeatherOffer(e, fishingVillage, "feather:5000", math.MaxInt)
 			if offer.shop == nil {
 				return residentScoreFactor{}
 			}
-			total += offer.good.price
+			cost += offer.good.price
 		}
 		if e.pets.free() < 0 {
-			total += petPoolCost(e)
+			cost += petPoolCost(e)
 		}
+		// No spending is required with a carried ticket and a free slot.
+		// Treatment reserves alone are not a transport shortfall.
+		if cost == 0 {
+			return residentScoreFactor{}
+		}
+		total := w.residentProtectedGold(e) + cost
 		if total <= e.char.Gold {
 			return residentScoreFactor{}
 		}
@@ -53,7 +59,7 @@ func (w *World) residentMountFare(e *entity) residentScoreFactor {
 		if len(w.scriptShortfalls(&probe, p)) > 0 || w.arrivalDeparture(&probe, p) != "" {
 			continue
 		}
-		return residentScoreFactor{fmt.Sprintf("为「%s」预留路费和寄存费，保留治疗费与欠款后还差 %d 石币", p.Title, total-e.char.Gold), 1.2}
+		return residentScoreFactor{fmt.Sprintf("为「%s」准备出行费用，保留治疗费与欠款后还差 %d 石币", p.Title, total-e.char.Gold), 1.2}
 	}
 	return residentScoreFactor{}
 }
