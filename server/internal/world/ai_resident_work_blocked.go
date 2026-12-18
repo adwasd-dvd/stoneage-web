@@ -1129,11 +1129,25 @@ func (w *World) rememberFundedStart(e *entity, p *activities.Script, quest, titl
 		// the interpreter's normal script preflight.
 		b = w.blockResidentWork(e, key, residentBlockGold, gap.Detail, residentWorkNeed{Gold: gap.Need})
 	}
-	if w.residentLedgerMode() == residentLedgerOn && b != nil && b.Reason == residentBlockGold && b.NeedGold == gap.Need {
-		b.earnStartUntil, b.earnQuest = goal.Until, quest
-		if f := b.Filler; quest != "" && f != nil && f.Bid.Goal == "forage" && !b.filling(now) && b.blocked(now) {
-			f.reselected = goal
+	if w.residentLedgerMode() != residentLedgerOn || b == nil || b.Reason != residentBlockGold {
+		return
+	}
+	if b.NeedGold != gap.Need {
+		// A saved preflight block retains the old fare but loses its
+		// session-only binding. Only a fresh native dispatch can replace
+		// that estimate. Never restart its backoff or an active trip.
+		f := b.Filler
+		if quest == "" || gap.Need <= e.char.Gold || !b.earnStartUntil.IsZero() || b.earnQuest != "" ||
+			b.Bid.Goal != "script" || b.Bid.Script != p.ID || w.aiActors.scripts[p.ID] != p ||
+			f == nil || f.Bid.Goal != "forage" || b.filling(now) || !f.Frame.Resumable ||
+			f.Frame.Entry != 0 || f.Frame.Key != key || r.freightAccount.ReturnClerk != 0 || residentHasFreight(e) {
+			return
 		}
+		b.NeedGold, b.Detail = gap.Need, residentLedgerShort(gap.Detail)
+	}
+	b.earnStartUntil, b.earnQuest = goal.Until, quest
+	if f := b.Filler; quest != "" && f != nil && f.Bid.Goal == "forage" && !b.filling(now) && b.blocked(now) {
+		f.reselected = goal
 	}
 }
 

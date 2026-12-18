@@ -188,6 +188,8 @@ func TestResidentFreightAutonomousNextMorning(t *testing.T) { testFreightHero(t,
 
 func TestResidentFreightAfterForage(t *testing.T) { testFreightHero(t, false, "forage") }
 
+func TestResidentFreightRequoteAfterReload(t *testing.T) { testFreightHero(t, false, "old-price") }
+
 func TestResidentFreightReselectedAfterExpiry(t *testing.T) { testFreightHero(t, false, "expired") }
 
 func testFreightHero(t *testing.T, earnShell bool, timing string) {
@@ -256,7 +258,7 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		bid := residentBid{Goal: "quest", Quest: id, Script: p.ID}
 		r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
 		w.runResidentScoredAction(e, bid)
-		if timing == "expired" {
+		if timing == "expired" || timing == "old-price" {
 			r.nextFreight = now.Add(residentBlockFillerWindow)
 			w.observeResidentWorkLedger(e)
 			b := r.workLedger.block("script:" + p.ID)
@@ -268,6 +270,12 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 			b.RetryAfter = b.At.Add(residentBlockRetry(b.Failures))
 			b.Filler.Tries = residentBlockFillerTries
 			retry := b.RetryAfter
+			current := b.NeedGold
+			if timing == "old-price" {
+				// Simulate a save made before village preflight reserved working money.
+				b.NeedGold -= 500
+			}
+			saved := b.NeedGold
 			*now = b.Filler.Until
 			raw, err := json.Marshal(r.workLedger)
 			var restored residentWorkLedger
@@ -282,8 +290,34 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				t.Error("an expired filler must not restart from storage alone")
 				return
 			}
+			if b.NeedGold != saved || b.earnQuest != "" || r.earnGoal != nil {
+				t.Fatal("reload silently requoted or dispatched")
+			}
 			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			if timing == "old-price" {
+				r.earnGoal = &residentEarnGoal{For: b.Title, Target: current, Until: now.Add(time.Hour)}
+				check := func() {
+					w.rememberFundedStart(e, p, id, b.Title, &scriptShortfall{Kind: shortfallGold, Need: current})
+					if b.NeedGold != saved || b.earnQuest != "" || b.Filler.reselected != nil {
+						t.Fatal("replaced unrelated or running order")
+					}
+				}
+				frame := b.Filler.Frame
+				b.Filler.Frame.Key = "script:other"
+				check()
+				b.Filler.Frame = frame
+				b.Filler.Until = now.Add(time.Second)
+				check()
+				b.Filler.Until = *now
+				b.earnStartUntil = now.Add(time.Minute)
+				check()
+				b.earnStartUntil = time.Time{}
+				r.earnGoal = nil
+			}
 			w.runResidentScoredAction(e, bid)
+			if r.earnGoal == nil || r.earnGoal.Target != current || b.NeedGold != current {
+				t.Fatalf("old=%d current=%d block=%d goal=%+v", saved, current, b.NeedGold, r.earnGoal)
+			}
 			w.observeResidentWorkLedger(e)
 			if w.residentFareBlock(e) != b || !w.residentFreightScriptReady(e) || b.Filler == nil || b.Filler.Bid.Goal != "forage" || b.filling(*now) || e.char.Gold != 7000 {
 				t.Error("must decline an open desk when the destination will be closed")
