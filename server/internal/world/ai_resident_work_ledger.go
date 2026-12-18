@@ -1310,8 +1310,6 @@ func (w *World) popResidentWork(e *entity, l *residentWorkLedger, now time.Time)
 // its contract requires).
 func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now time.Time) {
 	res := l.Resume
-	res.Tries++
-	res.NextTry = now.Add(residentLedgerResumeIntent)
 	bid := res.Bid
 	if res.freightFunded {
 		bid.freightProof = res
@@ -1325,6 +1323,10 @@ func (w *World) applyResidentWorkResume(e *entity, l *residentWorkLedger, now ti
 	if !w.setResidentIntentRanking(e, bid.Goal, bid.Reason, ranking, nil) {
 		return
 	}
+	// A gap may close mid-return. A refused intent must not consume an
+	// attempt or delay the first eligible dispatch past the fare deadline.
+	res.Tries++
+	res.NextTry = now.Add(residentLedgerResumeIntent)
 	until := now.Add(residentLedgerResumeIntent)
 	if res.fundedActivity() && res.Deadline.Before(until) {
 		until = res.Deadline
