@@ -35,6 +35,13 @@ func TestMarefiaKaluTransfer(t *testing.T) {
 			t.Error("stored ticket", step, hint)
 		}
 		e.char.Pool = ""
+		hp := e.char.HP
+		e.char.HP = 1
+		reject("low health")
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "体力") {
+			t.Error("low health hint", step, hint)
+		}
+		e.char.HP = hp
 		e.char.Gold--
 		reject("poor")
 		e.char.Gold++
@@ -117,6 +124,21 @@ func TestMarefiaKaluTransfer(t *testing.T) {
 		e.party = nil
 		if e.floor != fishingVillage || !w.hasItem(e, 13044) || e.assistTask != nil {
 			t.Error("party should stop flight")
+		}
+	})
+	start(true, 0)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask == nil {
+			t.Error("low health start")
+			return
+		}
+		hp := e.char.HP
+		e.char.HP = 1
+		w.tickPlayerAssistTasks()
+		e.char.HP = hp
+		if e.floor != fishingVillage || !w.hasItem(e, 13044) || e.assistTask != nil {
+			t.Error("injury should stop flight")
 		}
 	})
 	start(true, 0)

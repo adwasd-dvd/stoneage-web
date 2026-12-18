@@ -214,10 +214,8 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		return id, progress + hint
 	}
 	if m.Level == 30 && m.TempNo == transPetRebel && floor == 4000 && e.floor != 3000 && e.floor != 200 {
-		below := max(35, e.assist.healHP)
-		hp, _ := w.maxHPMP(e)
-		if e.char.HP >= 0 && e.char.HP*100 < hp*below {
-			return "", progress + fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用单人羽毛前往卡鲁它那。", e.assistResumePercent(below))
+		if hint := w.kaluHealthBlock(e); hint != "" {
+			return "", progress + hint
 		}
 		if a, _ := w.kaluEntry(e); a.ID != "" {
 			return a.ID, progress + a.Purpose
@@ -292,4 +290,13 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		}
 	}
 	return "", progress + hint
+}
+
+func (w *World) kaluHealthBlock(e *entity) string {
+	below := max(35, e.assist.healHP)
+	hp, _ := w.maxHPMP(e)
+	if e.char.HP >= 0 && e.char.HP*100 < hp*below {
+		return fmt.Sprintf("请先将人物体力恢复到 %d%%，再使用羽毛前往卡鲁它那。", e.assistResumePercent(below))
+	}
+	return ""
 }

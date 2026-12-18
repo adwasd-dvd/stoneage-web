@@ -436,6 +436,9 @@ func testKaluReload(t *testing.T, checkpoint int) {
 		e, _ := kaluTestResident(w)
 		e.char.Gold = 50000
 		if checkpoint == fishingVillage {
+			// Native king/event69_7 requires both events before granting the first MM.
+			e.setEventDone(4)
+			e.setEventDone(69)
 			e.char.Hometown, e.char.Elder = 1, -1
 		} else {
 			for range 2 {
