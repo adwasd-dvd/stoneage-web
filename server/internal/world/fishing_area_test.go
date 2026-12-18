@@ -468,8 +468,31 @@ func TestFishingAreaUsesPackClinicShopsAndRecordPoint(t *testing.T) {
 			t.Error("blocked script did not return to the native record point")
 		}
 		w.placeOnFloor(e, 2005, 11, 9, 0)
-		for range 4 {
+		// Failed path searches are spaced by the resident scheduler. Its
+		// first recovery replaces the entity after the walk has unwound.
+		clock := w.now
+		now := clock()
+		w.now = func() time.Time { return now }
+		defer func() { w.now = clock }()
+		miss := func() {
+			now = now.Add(5 * time.Second)
 			w.walkAIResident(e, aiWaypoint{x: 999, y: 999})
+		}
+		before := e.char.Gold
+		for range 4 {
+			miss()
+		}
+		if !w.finishResidentReentry(e) || p.entity == nil || p.entity == e {
+			t.Error("repeated misses did not trigger safe reentry")
+			return
+		}
+		e = p.entity
+		if e.floor != 2005 || e.x != 11 || e.y != 9 || e.char.Gold != before {
+			t.Error("clinic reentry changed position or balance")
+			return
+		}
+		for range 4 {
+			miss()
 		}
 		if e.floor != h.Floor || e.x != h.X || e.y != h.Y {
 			t.Error("repeatedly blocked ordinary navigation did not return to the record point")
