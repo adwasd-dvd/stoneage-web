@@ -70,10 +70,12 @@ func (w *World) stepResidentSpecialLesson(e *entity) bool {
 			continue
 		}
 		for i, s := range w.petSkillShopList(n) {
-			if n.npc.IsVillageTrainer() && s.ID != 830 && s.ID != 612 {
+			// Relearning wolf form here must not disqualify a pet at other shops.
+			wolf := n.npc.IsVillageTrainer() && s.ID == 600 && s.Field == 1 && s.Func == "PETSKILL_Vary" && s.Option == "攻%+30 敏%+30"
+			if n.npc.IsVillageTrainer() && s.ID != 830 && s.ID != 612 && !wolf {
 				continue
 			}
-			if !residentFieldTechnique(s) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
+			if (!wolf && !residentFieldTechnique(s)) || slices.Contains(p.Skills[:], s.ID) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
 				continue
 			}
 			goal := specialLessonGoal(n)
