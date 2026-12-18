@@ -1035,6 +1035,25 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
         self.assertEqual({p["id"]: p["aidStatus"] for p in posts}, {1: "求助已结束", 2: "已收到支援", 6: "等待支援"})
         self.assertTrue(all("渔村" in p["title"] for p in posts if p["id"] != 6))
 
+    def test_resident_forum_distinguishes_same_named_guide_conditions(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1, levelBand=0,
+                   floor=100, shopFloor=200, item=42)
+        exp = dict(floorName="村庄", shopFloorName="村庄", itemName="羽毛", minCost=0, maxCost=0)
+
+        def guide(**changes):
+            return dashboard.bbs_view(dict(board="experience", created=100, succeeded=1,
+                                           experience=dict(exp, key={**key, **changes})), 101)
+
+        original = guide()
+        for field, label in (("floor", "任务地图"), ("shopFloor", "商店地图"), ("item", "道具")):
+            with self.subTest(field=field):
+                other = guide(**{field: 301})
+                self.assertNotEqual(original["facts"], other["facts"])
+                self.assertIn(f"{label} 301", " ".join(other["facts"]))
+                self.assertEqual(other["supplyRecords"], original["supplyRecords"])
+                invalid = guide(**{field: {"name": "private-reader"}})
+                self.assertNotIn("private-reader", json.dumps(invalid))
+                self.assertTrue(invalid["stale"])
     def test_resident_forum_counts_only_original_supply_request_slot(self):
         request = dict(board="help", line=1, id=7, seq=dashboard.BBS_RING + 1,
                        created=90, event=dict(Kind="supplies", Until=200))
