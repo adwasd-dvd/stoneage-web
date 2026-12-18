@@ -545,6 +545,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "before reply"},
 		{name: "learned detour blocked after reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "after reply"},
 		{name: "learned detour blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc"},
+		{name: "goal blocked after switching to ordinary route", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "block after reroute"},
 		{name: "learned detour trapped after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc", noExit: true},
 		{name: "blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "npc"},
 		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
@@ -708,7 +709,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						firstLearned: wantLearned && tc.blockDetour != "after reply",
 					}
 					switch tc.afterMove {
-					case "detour npc":
+					case "detour npc", "block after reroute":
+						retry.blockAfterReroute = tc.afterMove == "block after reroute"
 						if len(detour) < 3 {
 							t.Error("need an intermediate step after the first move")
 							return
@@ -1037,11 +1039,11 @@ func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []in
 }
 
 type walkRetryExpectation struct {
-	firstLearned bool
-	obstacle     *entity
-	route        []assistRouteMove
-	noExit       bool
-	routing      scriptHelpRouting
+	firstLearned, blockAfterReroute bool
+	obstacle                        *entity
+	route                           []assistRouteMove
+	noExit                          bool
+	routing                         scriptHelpRouting
 }
 
 func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, retry walkRetryExpectation) {
@@ -1079,6 +1081,14 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 		w.tickPlayerAssistTasks()
 		if to := (assistRoutePoint{e.floor, e.x, e.y}); wantWalk != nil && from != to {
 			walked = append(walked, assistRouteMove{from, to, to})
+			if len(walked) == 2 && obstacle != nil && !blockGoal {
+				source.Mixed = 1
+				if retry.blockAfterReroute {
+					// Move the NPC to the goal only after one ordinary step.
+					obstacle.x, obstacle.y = checkpoint.Target[0], checkpoint.Target[1]
+					wantWalk = wantWalk[:len(wantWalk)-1]
+				}
+			}
 		}
 		at := activities.Point{e.x, e.y}
 		if !moved && at != program.Anchor {
@@ -1126,7 +1136,7 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 	if !slices.Equal(walked, wantWalk) {
 		t.Errorf("retry walked %v, want route %v", walked, wantWalk)
 	}
-	if retry.noExit || (blockGoal && !isResident(obstacle)) {
+	if retry.noExit || retry.blockAfterReroute || (blockGoal && !isResident(obstacle)) {
 		landing := assistRoutePoint{e.floor, e.x, e.y}
 		if !moved || e.assistTask != task || task.state != "paused" || task.reason != assistReasonPath ||
 			task.training.step != checkpoint.Step || task.help.checkpoint != checkpoint || task.help.attempts != 2 || task.help.progress != nil ||
@@ -2204,7 +2214,7 @@ func TestScriptHelpPathSourcesJSON(t *testing.T) {
 	}
 	hit, ordinary := got.Paths["learned_hit"], got.Paths["ordinary_offer"]
 	if len(got.Paths) != 3 || got.Paths["with_retry"]["advanced"] != 2 ||
-		hit["requested"] != 1 || hit["first_learned"] != 1 || hit["advanced_mixed"] != 1 ||
+		hit["requested"] != 1 || hit["first_learned"] != 1 || hit["mixed"] != 1 || hit["advanced_mixed"] != 1 ||
 		ordinary["requested"] != 1 || ordinary["first_ordinary"] != 1 || ordinary["advanced_ordinary_only"] != 1 ||
 		!strings.Contains(string(wire), `"advanced_learned_only":0`) {
 		t.Errorf("unexpected path groups: %s", wire)

@@ -334,12 +334,14 @@ type scriptHelpRouting struct {
 }
 
 // Split WithRetry by the original offer. First steps count requests that
-// actually moved. Arrival buckets partition advances by the sources used
+// actually moved. Mixed counts the first switch even on interrupted walks.
+// Arrival buckets partition advances by the sources used
 // across all successful steps, including replans after a blocked tile.
 type pathRetryCounts struct {
 	interpreterChoiceCounts
 	FirstLearned     uint64 `json:"first_learned"`
 	FirstOrdinary    uint64 `json:"first_ordinary"`
+	Mixed            uint64 `json:"mixed"`
 	AdvancedLearned  uint64 `json:"advanced_learned_only"`
 	AdvancedOrdinary uint64 `json:"advanced_ordinary_only"`
 	AdvancedMixed    uint64 `json:"advanced_mixed"`
@@ -361,6 +363,8 @@ func (p *pathRetryWalk) moved(arrived bool) {
 		} else {
 			p.counts.FirstOrdinary++
 		}
+	} else if p.learned && !p.usedLearned || !p.learned && !p.usedOrdinary {
+		p.counts.Mixed++
 	}
 	if p.learned {
 		p.usedLearned = true
