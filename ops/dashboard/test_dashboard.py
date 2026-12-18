@@ -208,6 +208,12 @@ console.log(JSON.stringify([
 """
         (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        paired = "同线携任务攻略（1/4 线）请求 1，复核有效 1，选重试或补给 1，引擎执行 "
+        self.assertIn(paired + "1，越过原步 1", no_guide_preview)
+        self.assertIn(paired + "0，越过原步 0", no_guide_done)
+        for card in (no_guide_preview, no_guide_done):
+            self.assertIn("携攻略明细（2/4 线）请求 2", card)
+        self.assertNotIn("同线携任务攻略", "".join(pending_cards + invalid))
         mixed_prefix = "同线未携任务攻略（1/4 线）请求 1，复核有效 1，选重试或补给 1，引擎执行 "
         self.assertIn(mixed_prefix + "0，越过原步 0", no_guide_preview)
         self.assertIn(mixed_prefix + "1，越过原步 1", no_guide_done)

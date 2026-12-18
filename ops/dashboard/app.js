@@ -227,7 +227,7 @@ function scriptHelpCards(lines) {
     return text && text + "同一请求可携带多种线索，各组不相加。";
   }
   function guideDetails(rows, detailedRows) {
-    const guides = [], exchanges = [], ordinary = [], withoutGuide = [];
+    const guides = [], exchanges = [], ordinary = [], mixed = [];
     for (const row of rows) {
       const guide = usageWithin(row, row.guide);
       if (!guide) continue;
@@ -246,7 +246,7 @@ function scriptHelpCards(lines) {
       guides.push(guide);
       // Missing guide data can also mean an older build. Only compare
       // mixed lines with verified stages for this actor and its guide group.
-      if (guide.requested && guide.remainder.requested) withoutGuide.push(guide.remainder);
+      if (guide.requested && guide.remainder.requested) mixed.push(guide);
       // Coverage differs across lines. Subtract only a validated subset
       // of this actor's guide counters before aggregating the remainder.
       if (noExchange) ordinary.push(guide);
@@ -258,11 +258,14 @@ function scriptHelpCards(lines) {
         }
       }
     }
-    const comparison = withoutGuide.length ? "同线未携任务攻略（" + withoutGuide.length + "/" +
-      lines.length + " 线）请求 " + sum(withoutGuide, "requested") + "，复核有效 " +
-      sum(withoutGuide, "valid") + "，选重试或补给 " + sum(withoutGuide, "selected") +
-      "，引擎执行 " + sum(withoutGuide, "executed") + "，越过原步 " + sum(withoutGuide, "advanced") +
-      "。仅统计两类请求都有明细的线路，仍可能携带其他线索。" : "";
+    function pairedStages(group, label) {
+      return label + "（" + group.length + "/" + lines.length + " 线）请求 " + sum(group, "requested") +
+        "，复核有效 " + sum(group, "valid") + "，选重试或补给 " + sum(group, "selected") +
+        "，引擎执行 " + sum(group, "executed") + "，越过原步 " + sum(group, "advanced") + "。";
+    }
+    const comparison = mixed.length ? pairedStages(mixed, "同线携任务攻略") +
+      pairedStages(mixed.map(g => g.remainder), "同线未携任务攻略") +
+      "仅统计两类请求都有明细的线路。两组都可能携带其他线索，不能据此判断攻略效果。" : "";
     return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细") +
       describeUsage(ordinary, "攻略不含交换记录") + comparison;
   }
