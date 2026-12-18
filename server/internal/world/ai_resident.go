@@ -135,6 +135,7 @@ type aiResident struct {
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
 	gateForageUntil                              time.Time
+	packedForage                                 *packedForage
 	gateSaleStopped                              bool
 	stockTrip                                    *residentStockTrip
 	stockRetry                                   time.Time
@@ -416,6 +417,9 @@ func (w *World) stepAIResident(e *entity) {
 		return
 	}
 	if w.stepCaptureStorage(e) || w.stepGemRestock(e) || w.prepareAIResident(e) {
+		return
+	}
+	if r.packedForage != nil && w.resumePackedForage(e) {
 		return
 	}
 	if !r.gateForageUntil.IsZero() && w.resumeGateForage(e) {
@@ -1607,7 +1611,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	} else if w.prepareResidentFieldRecovery(e, hp, recoverHP, depleted, preparing) {
 		return true
 	}
-	if w.aiActors.adaptiveTraining && !hurt && (inField || residentInTown(e)) && w.stackResidentMaterials(e) {
+	if w.aiActors.adaptiveTraining && !hurt && (inField || residentInTown(e)) && w.packBeforeForage(e) {
 		return true
 	}
 	if inField {
