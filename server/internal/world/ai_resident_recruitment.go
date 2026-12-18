@@ -147,12 +147,17 @@ func (w *World) reportResidentRecruitment(e *entity, state, detail string) {
 	}
 }
 
-func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
+// A funded purchase still needs one free slot. Recheck the individual
+// arrival deadline and capacity at the request, trade lock and settlement.
+func (w *World) canRequestRecruitmentMedicine(leader, peer *entity) bool {
 	req := w.residentRecruitments[leader]
-	if req == nil {
-		return false
-	}
-	if _, coming := req.coming[peer]; leader.aiActor != nil || !coming || !w.now().Before(req.until) ||
+	now := w.now()
+	return req != nil && leader.aiActor == nil && now.Before(req.until) &&
+		now.Before(req.coming[peer]) && w.freeBagSlots(peer) > 0
+}
+
+func (w *World) recruitmentAidAllowed(leader, peer *entity) bool {
+	if !w.canRequestRecruitmentMedicine(leader, peer) ||
 		w.players[peer.id] != peer || peer.aiActor == nil || peer.aiActor.resident == nil ||
 		peer.aiActor.owner != nil || peer.party != nil || peer.hidden() || peer.floor != fishingVillage ||
 		activeWalkGear(peer).item != nil || !residentRecruiterPresent(leader) || w.recoveryItemSlot(peer) >= 0 {
@@ -405,7 +410,7 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 		return true
 	}
 	if peer.aiActor.medic && w.recoveryItemSlot(peer) < 0 &&
-		w.residentDiscretionaryGold(peer) == 0 && leader.aiActor == nil && chebyshev(peer, leader) <= 3 {
+		w.residentDiscretionaryGold(peer) == 0 && chebyshev(peer, leader) <= 3 && w.canRequestRecruitmentMedicine(leader, peer) {
 		if r.recruitmentFundsUntil.IsZero() {
 			r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
 			w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")

@@ -294,21 +294,23 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 }
 
 func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
-	t.Run("cancel", func(t *testing.T) {
-		w, db, _ := setup(t)
-		verifyResidentRecruitmentAid(t, w, db, true)
-	})
+	for _, mode := range []string{"cancel", "full before", "full after lock", "expired after lock"} {
+		t.Run(mode, func(t *testing.T) {
+			w, db, _ := setup(t)
+			verifyResidentRecruitmentAid(t, w, db, mode)
+		})
+	}
 	t.Run("original", func(t *testing.T) {
 		w, db, _ := setup(t)
-		verifyResidentRecruitmentAid(t, w, db, false)
+		verifyResidentRecruitmentAid(t, w, db, "")
 	})
 	t.Run("fishing_area_pack", func(t *testing.T) {
 		w, db, _ := trainingCampaignTestWorld(t)
-		verifyResidentRecruitmentAid(t, w, db, false)
+		verifyResidentRecruitmentAid(t, w, db, "")
 	})
 }
 
-func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel bool) {
+func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode string) {
 	t.Helper()
 	shop := findNPC(t, w, "ItemShop", "ss_2005_15_7")
 	door := w.fishingResidentCircuit().enterClinic[0]
@@ -363,6 +365,15 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 			t.Error(reason)
 			return
 		}
+		if mode == "full before" {
+			fillAidBag(w, peer)
+			w.stepResidentRecruitment(peer)
+			if !peer.aiActor.resident.recruitmentFundsUntil.IsZero() || len(w.aiActors.bbs.posts) != 0 || w.recruitmentAidAllowed(leader, peer) {
+				t.Error("full bag requested medicine money")
+			}
+			checkReceipts(peer, 0)
+			return
+		}
 		w.stepResidentRecruitment(peer)
 		req := w.residentRecruitments[leader]
 		post = req.aidPosts[peer].post
@@ -390,6 +401,9 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 	if peerID == 0 {
 		t.Fatal("recruitment aid fixture did not start")
 	}
+	if mode == "full before" {
+		return
+	}
 	hasAidStatus := false
 	for _, msg := range client.take() {
 		if status, ok := msg.(*proto.AssistPartyRecruitStatus); ok && status.AidResidentID == peerID {
@@ -401,7 +415,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 		t.Fatal("the team panel must receive the aid prompt even with private messages disabled")
 	}
 	id := int(char.ID)
-	if cancel {
+	if mode == "cancel" {
 		w.Do(func() {
 			leader, peer := w.players[id], w.players[peerID]
 			req := w.residentRecruitments[leader]
@@ -442,6 +456,25 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 			t.Error("locking the correct aid should not deduct any funds")
 		}
 	})
+	if mode == "full after lock" || mode == "expired after lock" {
+		w.Do(func() {
+			leader, peer := w.players[id], w.players[peerID]
+			if mode == "full after lock" {
+				fillAidBag(w, peer)
+			} else {
+				w.residentRecruitments[leader].coming[peer] = w.now()
+			}
+		})
+		w.Trade(id, "ok", 0, 0)
+		w.Do(func() {
+			leader, peer := w.players[id], w.players[peerID]
+			if leader.trade != nil || peer.char.Gold != 0 || leader.char.Gold != 1000 || post.Event.Aid != "" {
+				t.Error("invalidated aid settled or left trade open")
+			}
+			checkReceipts(peer, 1)
+		})
+		return
+	}
 	w.Trade(id, "ok", 0, 0)
 	w.AssistPartyRecruit(id, open)
 	w.Do(func() {
@@ -506,5 +539,12 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 	var savedPost ResidentBBSPost
 	if err != nil || json.Unmarshal([]byte(raw), &savedPost) != nil || savedPost.Event == nil || savedPost.Event.Aid != aidJoined || strings.Contains(raw, char.Name) {
 		t.Fatal("missing or nonprivate receipt")
+	}
+}
+
+func fillAidBag(w *World, peer *entity) {
+	for i := data.EquipSlots; i < data.ItemSlots; i++ {
+		peer.inv[i] = w.newItem(w.game.Items[11899])
+		peer.inv[i].QuestReward = true
 	}
 }
