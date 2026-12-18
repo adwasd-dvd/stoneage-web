@@ -485,7 +485,7 @@ func (w *World) supplyLineCount(e *entity, c *aiResidentCircuit, line supplyLine
 		return 0, fmt.Sprintf("%s的报价从 %d 变为 %d 石币，需要重新确认", name, line.good.price, price)
 	}
 	if line.category == supplyCamp {
-		if line.campPet == nil || w.campSupplyPet(e) != line.campPet {
+		if line.campPet == nil || w.campSupplyPet(e, false) != line.campPet {
 			return 0, ""
 		}
 		o := w.campSupplyOffer(e, line.campPet)

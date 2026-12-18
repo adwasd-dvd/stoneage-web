@@ -273,7 +273,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 	}
 	var keep [data.ItemSlots]int
 	if stock > residentMeatReserve && shortfall <= 0 && w.freeBagSlots(e) >= 8 && floor == e.aiActor.resident.circuit.marketFloor {
-		if pet := w.campSupplyPet(e); pet != nil {
+		if pet := w.campSupplyPet(e, true); pet != nil {
 			_, _, keep = w.campRationStock(e, pet)
 		}
 	}

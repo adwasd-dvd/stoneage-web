@@ -888,13 +888,20 @@ func checkCampSupplyLimits(t *testing.T, w *World, e *entity, pet *Pet, o reside
 	if sale := w.residentMeatOffer(e, r.circuit.marketFloor, false); sale.shop != nil {
 		t.Fatal("sold practice rations")
 	}
+	market := *e
+	market.floor = r.circuit.marketFloor
+	r.returning = true
+	if sale := w.residentMeatOffer(&market, r.circuit.marketFloor, false); sale.shop != nil || !r.returning || count() != 0 {
+		t.Fatal("return trip sold rations, changed return state or authorized a purchase")
+	}
 	e.inv[data.EquipSlots+campDoses] = w.newItem(w.game.Items[2344])
-	if sale := w.residentMeatOffer(e, r.circuit.marketFloor, false); sale.shop == nil || sale.slot != data.EquipSlots+campDoses {
+	if sale := w.residentMeatOffer(&market, r.circuit.marketFloor, false); sale.shop == nil || sale.slot != data.EquipSlots+campDoses {
 		t.Fatalf("did not sell the weakest surplus: %+v", sale)
 	}
-	e.char.Gold = 0
-	if sale := w.residentMeatOffer(e, r.circuit.marketFloor, false); sale.shop == nil || sale.batchTotal <= sale.total {
+	market.char.Gold = 0
+	if sale := w.residentMeatOffer(&market, r.circuit.marketFloor, false); sale.shop == nil || sale.batchTotal <= sale.total {
 		t.Fatal("blocked emergency sale")
 	}
+	r.returning = false
 	e.char.Gold, e.inv = gold, bag
 }

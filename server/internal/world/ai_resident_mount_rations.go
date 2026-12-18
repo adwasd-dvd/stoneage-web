@@ -14,18 +14,22 @@ const campDoses = 12
 
 // Check the actual departure again at the clinic or market. Ignore only
 // the supply trip itself. A different candidate needs a new order.
-func (w *World) campSupplyPet(e *entity) *Pet {
+func (w *World) campSupplyPet(e *entity, forSale bool) *Pet {
 	if !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil {
 		return nil
 	}
 	r := e.aiActor.resident
-	if r.circuit == nil || r.circuit.villageFloor != fishingVillage || r.scriptCheckpoint != nil || r.prepTrip != nil || r.returning || r.script != nil ||
+	if r.circuit == nil || r.circuit.villageFloor != fishingVillage || r.scriptCheckpoint != nil || r.prepTrip != nil || r.returning && !forSale || r.script != nil ||
 		e.floor != fishingVillage && e.floor != r.circuit.marketFloor && e.floor != r.circuit.clinicFloor {
 		return nil
 	}
 	probe, p, copyR := *e, *e.aiActor, *r
 	probe.floor, probe.aiActor, p.resident = fishingVillage, &p, &copyR
-	if e.floor == r.circuit.clinicFloor && r.sharedAssist != nil && r.sharedAssist.task == e.assistTask && r.sharedAssist.care == careSupply {
+	// The market visit is part of coming home. Preview the next departure
+	// without changing the real return state or authorizing a purchase.
+	if forSale {
+		copyR.returning = false
+	} else if e.floor == r.circuit.clinicFloor && r.sharedAssist != nil && r.sharedAssist.task == e.assistTask && r.sharedAssist.care == careSupply {
 		if r.intent.Goal != "pet" {
 			return nil
 		}
