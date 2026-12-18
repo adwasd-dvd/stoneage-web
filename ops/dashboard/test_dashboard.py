@@ -858,6 +858,24 @@ console.log(JSON.stringify([
         self.assertEqual(mixed["calls"], 7 + len(bad))
         self.assertNotIn("secret", json.dumps(mixed))
 
+        def own(row):
+            model = row.copy()
+            model["own_fare_gap"] = model.pop("peer_fare", None)
+            return model
+
+        self.assertIsNone(aggregate(old, *rows, *map(own, bad))["own_fare_gap"])
+        # A completed trip can carry both signals. Each also has exclusive lines.
+        both = dict(done, own_fare_gap=done["peer_fare"])
+        peer_only = dict(rows[1], own_fare_gap={"requests": 1})
+        own_only = dict(own(expired), peer_fare=None)
+        result = aggregate(old, both, peer_only, own_only, *map(own, rows[:5]))
+        self.assertEqual(result["peer_fare"], dict(lines=2, requests=2, forage_replies=2,
+                                                   trips=1, funded=1, resumed=1, completed=1))
+        self.assertEqual(result["own_fare_gap"], dict(lines=7, requests=7, forage_replies=6,
+                                                      trips=5, funded=3, expired_short=1, resumed=2, completed=1))
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertEqual(aggregate(own(stage(0)))["own_fare_gap"]["requests"], 0)
+
     def test_planner_training(self):
         old = dict(calls=5, dispatched=3, changed=1, completed=0)
         empty = dict(old, training_offers=0, training_preparations=0,
@@ -1242,10 +1260,23 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
         script = prelude + cards + """
 const rows = [null, {lines:1, requests:0},
   {lines:6, requests:6, forage_replies:5, trips:4, funded:3, resumed:2, completed:1}];
-console.log(JSON.stringify(rows.map(peer_fare => workBlockCards({total_lines:7, planner:{lines:7, peer_fare}})
-  .find(c => c.includes("采猎筹款")))));
+const cardsFor = (peer_fare, own_fare_gap) => workBlockCards({total_lines:7, planner:{lines:7, peer_fare, own_fare_gap}})
+  .filter(c => c.includes("采猎筹款"));
+const own = {...rows[2], lines:5, expired_short:1};
+console.log(JSON.stringify([...rows.map(row => cardsFor(row)[0]), cardsFor(rows[2], own),
+  cardsFor(null, rows[1]), cardsFor(null, own)]));
 """
-        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        missing, empty, mixed, both, (own_empty,), (own,) = json.loads(
+            subprocess.check_output([node, "-e", script], text=True))
+        self.assertEqual(both, [mixed, own])
+        self.assertIn("本人上趟差额", own_empty)
+        self.assertIn("暂无请求样本", own_empty)
+        self.assertNotIn("完成原任务", own_empty)
+        self.assertIn("覆盖 5/7 条线路", own)
+        self.assertIn("带本人上趟差额的请求 6 次，模型选择采猎 5 次", own)
+        self.assertIn("引擎派出 4 次，筹足 3 次，到期未筹足 1 次，接回原任务 2 次，完成原任务 1 次", own)
+        self.assertIn("不能相加", own)
+        self.assertNotIn("到期未筹足", mixed)
         self.assertIsNone(missing)
         self.assertIn("暂无请求样本", empty)
         self.assertNotIn("完成原任务", empty)
