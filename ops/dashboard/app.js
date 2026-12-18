@@ -206,7 +206,7 @@ function scriptHelpCards(lines) {
     detail.valid = detail.keep + detail.check + detail.selected;
     if (!complete(detail)) return;
     const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
-    if (complete(rest)) return detail;
+    if (complete(rest)) return {...detail, remainder: rest};
   }
   function forumDetails(rows, detailedRows) {
     // Each signal can overlap flight evidence. Validate against the actor's
@@ -227,7 +227,7 @@ function scriptHelpCards(lines) {
     return text && text + "同一请求可携带多种线索，各组不相加。";
   }
   function guideDetails(rows, detailedRows) {
-    const guides = [], exchanges = [], ordinary = [];
+    const guides = [], exchanges = [], ordinary = [], withoutGuide = [];
     for (const row of rows) {
       const guide = usageWithin(row, row.guide);
       if (!guide) continue;
@@ -244,6 +244,9 @@ function scriptHelpCards(lines) {
       const reported = usageFields.some(k => row.guide[k] !== undefined);
       if (!hasExchange && !reported && !(noExchange && detailedRows.has(row))) continue;
       guides.push(guide);
+      // Missing guide data can also mean an older build. Only compare
+      // mixed lines with verified stages for this actor and its guide group.
+      if (guide.requested && guide.remainder.requested) withoutGuide.push(guide.remainder);
       // Coverage differs across lines. Subtract only a validated subset
       // of this actor's guide counters before aggregating the remainder.
       if (noExchange) ordinary.push(guide);
@@ -255,8 +258,13 @@ function scriptHelpCards(lines) {
         }
       }
     }
+    const comparison = withoutGuide.length ? "同线未携任务攻略（" + withoutGuide.length + "/" +
+      lines.length + " 线）请求 " + sum(withoutGuide, "requested") + "，复核有效 " +
+      sum(withoutGuide, "valid") + "，选重试或补给 " + sum(withoutGuide, "selected") +
+      "，引擎执行 " + sum(withoutGuide, "executed") + "，越过原步 " + sum(withoutGuide, "advanced") +
+      "。仅统计两类请求都有明细的线路，仍可能携带其他线索。" : "";
     return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细") +
-      describeUsage(ordinary, "攻略不含交换记录");
+      describeUsage(ordinary, "攻略不含交换记录") + comparison;
   }
   function describeUsage(details, label) {
     if (!details.length) return "";
