@@ -122,6 +122,12 @@ func (w *World) blessingResumeConflict(e *entity) bool {
 // A cave script may check its travellers while running. This check never
 // authorizes an exchange. The king requires a fresh bid after the last fight.
 func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *petBlessing {
+	return w.checkBlessingPair(e, run, false)
+}
+
+// A gear preview can only plan removal. Actual bids and exchanges always
+// require both pets to be bare.
+func (w *World) checkBlessingPair(e *entity, run *residentScriptRun, previewRemoval bool) *petBlessing {
 	if !isResident(e) || w.aiActors == nil || !w.aiActors.adaptiveTraining || e.pets == nil || e.inv == nil {
 		return nil
 	}
@@ -152,7 +158,7 @@ func (w *World) residentBlessingCandidate(e *entity, run *residentScriptRun) *pe
 		}
 		if e.pets.Ride == i || e.pets.Standby&(1<<i) != 0 ||
 			strings.HasPrefix(pet.Name, "*") || strings.HasPrefix(pet.FreeName, "*") ||
-			slices.ContainsFunc(pet.Items, func(it *Item) bool { return it != nil }) {
+			(!previewRemoval || pet != p) && slices.ContainsFunc(pet.Items, func(it *Item) bool { return it != nil }) {
 			return nil
 		}
 	}

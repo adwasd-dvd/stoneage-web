@@ -1732,7 +1732,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 			}
 		}
 	}
-	if w.aiActors.adaptiveTraining && (w.packResidentQuestEquipment(e) || w.useResidentBlessing(e) || w.equipResidentLoot(e)) {
+	if w.aiActors.adaptiveTraining && (w.packResidentQuestEquipment(e) || w.useResidentBlessing(e) || w.equipResidentLoot(e) || w.prepareResidentPetGear(e)) {
 		return true
 	}
 	if w.aiActors.adaptiveTraining && w.residentNeedsTrainingPetClinic(e) {
