@@ -998,9 +998,15 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	door := c.returnVillage[r.doorOffset]
 	if e.floor == fishingOutskirts {
+		before := e.fight
 		if !w.walkPublicResidentExitWithin(e, door, "没有安全练级路线，先步行回村准备", residentTrainingGateReturnSteps) {
 			t.gateLayover = false
 			return false
+		}
+		// The destination can outlive the return leg. Bind travel intent
+		// only to a fight created synchronously by this particular step.
+		if before == nil && e.fight != nil && e.floor == fishingOutskirts {
+			e.fight.residentGateReturn = true
 		}
 		if e.floor == c.villageFloor {
 			t.gateRecheck = now.Add(45 * time.Second)
