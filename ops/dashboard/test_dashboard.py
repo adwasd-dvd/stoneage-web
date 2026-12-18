@@ -77,7 +77,14 @@ const split = (extra, part) => ({
     exchange_requested:1, exchange_advanced:part.advanced, ...extra},
   exchange_guide:part,
 });
+const mixedGuide = guide => ({...preview, requested:2, valid:2, selected:2, executed:1, advanced:1, guide});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(mixedGuide(retry.guide), mixedGuide(fill.guide)),
+    line(mixedGuide(done.guide), mixedGuide(undefined)),
+    line(mixedGuide({...retry.guide, executed:0}), mixedGuide({...fill.guide, fill:2})),
+    line(fill, retry),
+  ]),
   scriptHelpCards([
     line(split({}, retry.guide), split({}, fill.guide)),
     line(split({exchange_requested:2}, retry.guide), split({}, {...fill.guide, fill:2})),
@@ -199,8 +206,18 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        paired = "同线携任务攻略（1/4 线）请求 1，复核有效 1，选重试或补给 1，引擎执行 "
+        self.assertIn(paired + "1，越过原步 1", no_guide_preview)
+        self.assertIn(paired + "0，越过原步 0", no_guide_done)
+        for card in (no_guide_preview, no_guide_done):
+            self.assertIn("携攻略明细（2/4 线）请求 2", card)
+        self.assertNotIn("同线携任务攻略", "".join(pending_cards + invalid))
+        mixed_prefix = "同线未携任务攻略（1/4 线）请求 1，复核有效 1，选重试或补给 1，引擎执行 "
+        self.assertIn(mixed_prefix + "0，越过原步 0", no_guide_preview)
+        self.assertIn(mixed_prefix + "1，越过原步 1", no_guide_done)
+        self.assertNotIn("同线未携任务攻略", "".join(pending_cards + invalid))
         prefix = "攻略不含交换记录（1/5 线）请求 1，复核后维持 0、检查 0、"
         self.assertIn(prefix + "重试 0、补给 1，引擎执行 0，越过原步 0", plain_preview)
         self.assertIn(prefix + "重试 1、补给 0，引擎执行 1，越过原步 1", plain_done)
