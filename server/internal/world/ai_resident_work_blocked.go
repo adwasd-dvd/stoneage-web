@@ -720,8 +720,12 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 			if active == nil {
 				active = b
 			}
-		case b.Filler != nil && b.Filler.reselected != nil && b.Filler.reselected == r.earnGoal:
-			reselected = b
+		case b.Filler != nil && b.Filler.reselected != nil:
+			// Do not carry a one-off selection across a busy observation.
+			if b.Filler.reselected == r.earnGoal {
+				reselected = b
+			}
+			b.Filler.reselected = nil
 		case b.searchDue(r.earnGoal, now) && !residentLedgerSelfResuming(b.Key) && !residentBlockRecordOnly(b.Reason):
 			pending = append(pending, b.Key)
 		}
@@ -745,7 +749,6 @@ func (w *World) releaseResidentWorkBlocks(e *entity, l *residentWorkLedger, work
 	// selected dispatch can replace that expired hunt, never a reload.
 	if b := reselected; b != nil {
 		f := b.Filler
-		f.reselected = nil
 		if f.Frame.Resumable && now.Add(residentBlockFillerWindow).Before(b.RetryAfter) {
 			if bid := w.forageFreightBid(e, b, now, true); bid.Goal != "" {
 				w.bookWorkFiller(e, l, b, now, bid)
@@ -923,20 +926,21 @@ func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time,
 			if stop == away {
 				arrival -= residentFreightFlightSeconds
 			}
-			if !ok || door.Period == "M" && lsSection(saHourAt(now.Add(time.Duration(arrival)*time.Second))) != 1 {
+			// Morning lasts longer than the pickup window. Both ends
+			// must fit, even if the clerk takes the entire window.
+			first := now.Add(time.Duration(arrival) * time.Second)
+			last := first.Add(residentFreightPickupWindow)
+			if !ok || door.Period == "M" && (lsSection(saHourAt(first)) != 1 || lsSection(saHourAt(last)) != 1) {
 				return residentBid{}
 			}
 		}
 	}
-	duration := time.Duration(seconds) * time.Second
+	duration := time.Duration(seconds)*time.Second + residentFreightPickupWindow
 	bid := residentBid{Goal: "freight", Script: residentFreightScript.ID, Rate: 1}
-	if reselected {
-		// After a reload there is no opening balance to compare with.
-		// Only quote the new trip, allowing extra time for pickup.
-		duration += residentFreightPickupWindow
-	} else {
+	// An expired hunt has no reliable opening balance after reload.
+	if !reselected {
 		gain := e.char.Gold - f.startGold
-		if int64(gain)*int64(seconds) >= int64(gap)*int64(elapsed) {
+		if int64(gain)*int64(duration/time.Second) >= int64(gap)*int64(elapsed) {
 			return residentBid{}
 		}
 		bid.Reason = fmt.Sprintf("筹款期间净增 %d 石币，改跑往返货运，预计净赚 %d 石币后继续%s", gain, plan.net, b.Title)

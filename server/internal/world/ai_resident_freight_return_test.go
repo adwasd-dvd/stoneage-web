@@ -262,7 +262,16 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				t.Error("must decline an open desk when the destination will be closed")
 				return
 			}
+			// At 3700 the trip fits only if pickup is instantaneous.
 			*now = time.Unix(saEra+saDay+3700, 0)
+			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			w.runResidentScoredAction(e, bid)
+			w.observeResidentWorkLedger(e)
+			if !w.residentFreightScriptReady(e) || b.filling(*now) || e.char.Gold != 7000 {
+				t.Error("ignored pickup delay")
+				return
+			}
+			*now = time.Unix(saEra+2*saDay+3600, 0)
 			w.observeResidentWorkLedger(e)
 			if b.filling(*now) {
 				t.Error("stale order was reused next morning")
@@ -277,6 +286,8 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 			}
 		}
 		if timing == "forage" {
+			// This resident has measured a ten-minute road leg.
+			r.freightRoadSeconds = 600
 			r.nextFreight = now.Add(residentBlockFillerGap)
 			w.observeResidentWorkLedger(e)
 			b := r.workLedger.block("script:" + p.ID)
