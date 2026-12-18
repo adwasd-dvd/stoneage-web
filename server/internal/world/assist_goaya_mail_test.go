@@ -77,6 +77,14 @@ func TestGoayaMail(t *testing.T) {
 
 				if ai {
 					runMailBid(t, w, e, mailReply)
+					// setup's first world keeps ticking after Do. Leave it before
+					// another tick can collect the reply and overwrite this save.
+					e.aiActor.suspended = true
+					w.removeAIActor(e.aiActor)
+					w.tickPlayerAssistTasks()
+					if e.aiActor.entity != nil || w.players[e.id] != nil {
+						t.Error("old world retained the mail carrier")
+					}
 					return
 				}
 				if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs}); task == nil {
