@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 9 {
+	for seed := range 10 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -100,6 +100,7 @@ func TestResidentStockReturn(t *testing.T) {
 					return
 				}
 				lastSale := seed == 8
+				batch := seed == 9
 				var saleValue int
 				model := seed >= 5 && !lastSale
 				battleGold := seed == 6
@@ -138,6 +139,23 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 				} else if model {
 					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
+					if batch {
+						// Two single-item piles above the four-ration reserve.
+						// Leave the rest of the bag empty except for one protected reward.
+						for i := data.EquipSlots + 5; i < data.ItemSlots-1; i++ {
+							e.inv[i] = nil
+						}
+						e.inv[data.EquipSlots+5] = w.newItem(game.Items[1612])
+						e.inv[data.EquipSlots+6] = w.newItem(game.Items[1612])
+						e.inv[data.ItemSlots-1] = w.newItem(game.Items[11899])
+						e.inv[data.ItemSlots-1].QuestReward = true
+						offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
+						if offer.shop == nil || offer.total <= 0 {
+							t.Fatal("missing market quote")
+						}
+						saleValue = 2 * offer.total
+						e.char.Gold = target - saleValue
+					}
 					if seed == 7 {
 						e.inv[data.ItemSlots-3], e.inv[data.ItemSlots-4] = nil, nil
 					}
@@ -171,7 +189,17 @@ func TestResidentStockReturn(t *testing.T) {
 				} else if !w.startResidentStock(e, nil) {
 					t.Fatalf("no stock %s %d %d", e.aiActor.goal, e.char.Gold, target)
 				}
-				if target != e.char.Gold+1 {
+				if batch {
+					before := e.inv.String()
+					e.char.Gold--
+					if w.gateSaleDue(e) {
+						t.Fatal("counted protected stock or returned one coin short")
+					}
+					e.char.Gold++
+					if !w.gateSaleDue(e) || before != e.inv.String() || e.char.Gold != target-saleValue {
+						t.Fatal("missed combined surplus or changed the live bag")
+					}
+				} else if target != e.char.Gold+1 {
 					t.Fatal("fixture needs a one-coin shortfall")
 				}
 				sales, paid := 0, 0
@@ -237,10 +265,13 @@ func TestResidentStockReturn(t *testing.T) {
 				if lastSale && (minSpace != 1 || sales != saleValue || len(parsePool(e.char.Pool)) != 0) {
 					t.Errorf("expected a single sale without storage, slots=%d sales=%d want=%d", minSpace, sales, saleValue)
 				}
+				if batch && (!earlySale || sales != saleValue || w.battleSeq != 0 || w.countItem(e, 1612) != 4 || w.countItem(e, 11899) != 1) {
+					t.Errorf("unexpected batch sales=%d want=%d battles=%d meat=%d reward=%d", sales, saleValue, w.battleSeq, w.countItem(e, 1612), w.countItem(e, 11899))
+				}
 				if seed == 7 && !earlySale || battleGold && !waited {
 					t.Error("missing early sale or cooldown wait")
 				}
-				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || !lastSale && w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
+				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || !lastSale && !batch && w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
 					t.Error("missing hunt, sale or quest receipt")
 				}
 				if e.floor != 500 {

@@ -1053,7 +1053,7 @@ func (w *World) gateForageOffer(e *entity, floor int, nearby bool) (residentShop
 }
 
 // A model hunt can turn around before the bag fills if the native
-// seller already has a complete surplus stack worth the remaining fare.
+// market can cover the remaining fare with whole surplus stacks.
 func (w *World) gateSaleDue(e *entity) bool {
 	if w.freeBagSlots(e) < 2 {
 		return true
@@ -1065,7 +1065,23 @@ func (w *World) gateSaleDue(e *entity) bool {
 	for i := range r.workLedger.Blocked {
 		if b := &r.workLedger.Blocked[i]; b.modelFare == r.gateFare && !b.modelFunded && b.NeedGold == r.gateFare.Target {
 			offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
-			return offer.shop != nil && offer.total >= r.gateFare.Target-e.char.Gold && offer.count == e.inv[offer.slot].count()
+			// batchTotal is only a cheap filter. Requote each pile as the
+			// live seller will: a partial pile or a changed reserve may
+			// invalidate the rest of the batch. Never mutate a live item.
+			if offer.shop == nil || max(offer.total, offer.batchTotal) < r.gateFare.Target-e.char.Gold {
+				return false
+			}
+			probe, bag := *e, *e.inv
+			probe.inv = &bag
+			for offer.shop != nil && offer.total > 0 && offer.count == bag[offer.slot].count() {
+				probe.char.Gold += offer.total
+				if probe.char.Gold >= r.gateFare.Target {
+					return true
+				}
+				bag[offer.slot] = nil
+				offer, _ = w.gateForageOffer(&probe, r.circuit.marketFloor, false)
+			}
+			return false
 		}
 	}
 	return false
