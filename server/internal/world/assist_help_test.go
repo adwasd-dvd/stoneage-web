@@ -3576,9 +3576,7 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	for _, choice := range []string{"keep", "check", "retry", "fill"} {
 		q.plan.Options = []string{choice}
 		q.recordRequest()
-		if choice == "retry" {
-			q.recordModelRetry()
-		}
+		q.recordModelReply(choice)
 		q.recordChoice(choice)
 	}
 	q.recordExecution()
@@ -3608,14 +3606,14 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
 		t.Fatalf("guide changed: %s", raw)
 	}
-	if p := got.Peer; len(p) != 12 || p["retry_offered"] != 0 || p["model_retry"] != 0 || p["fill_executed"] != 1 || p["fill_advanced"] != 1 || p["fill_offered"] != 1 || p["model_fill"] != 1 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
+	if p := got.Peer; len(p) != 14 || p["model_keep"] != 0 || p["model_check"] != 0 || p["retry_offered"] != 0 || p["model_retry"] != 0 || p["fill_executed"] != 1 || p["fill_advanced"] != 1 || p["fill_offered"] != 1 || p["model_fill"] != 1 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
 		t.Fatalf("unexpected peer counters: %s", raw)
 	}
 	f := got.Warning
-	if f["requested"] != 4 || len(f) != 15 || f["retry_offered"] != 1 || f["model_retry"] != 1 || f["retry_executed"] != 1 || f["retry_advanced"] != 1 || f["model_fill"] != 0 || f["fill_offered"] != 0 {
+	if f["requested"] != 4 || len(f) != 17 || f["retry_offered"] != 1 || f["model_retry"] != 1 || f["retry_executed"] != 1 || f["retry_advanced"] != 1 || f["model_fill"] != 0 || f["fill_offered"] != 0 {
 		t.Fatalf("unexpected warning counters: %s", raw)
 	}
-	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
+	for _, key := range []string{"model_keep", "model_check", "keep", "check", "retry", "fill", "executed", "advanced"} {
 		if f[key] != 1 {
 			t.Fatalf("wrong %s: %s", key, raw)
 		}
@@ -3629,9 +3627,7 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	for _, choice := range []string{"keep", "check", "retry", "fill"} {
 		q.plan.Options = []string{choice}
 		q.recordRequest()
-		if choice == "retry" {
-			q.recordModelRetry()
-		}
+		q.recordModelReply(choice)
 		q.recordChoice(choice)
 	}
 	q.recordExecution()
@@ -3656,7 +3652,7 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested || got.Proof["retry_offered"] != 1 || got.Proof["model_retry"] != 1 {
 		t.Fatalf("unexpected proof totals: %s", raw)
 	}
-	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
+	for _, key := range []string{"model_keep", "model_check", "keep", "check", "retry", "fill", "executed", "advanced"} {
 		if got.Proof[key] != 1 {
 			t.Fatalf("wrong %s: %s", key, raw)
 		}
@@ -3669,17 +3665,13 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		for _, choice := range []string{"keep", "check", "retry", "fill"} {
 			q := &assistHelpRequest{stats: side}
 			q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
-			if choice == "retry" {
-				q.plan.Options = []string{"retry"}
-			} else {
+			q.plan.Options = []string{"keep", "check", "retry"}
+			if choice != "retry" {
+				q.plan.Options[2] = "fill"
 				q.fills = &sharedFillCounts{}
 			}
 			q.recordRequest()
-			if choice == "retry" {
-				q.recordModelRetry()
-			} else if choice == "fill" {
-				q.recordModelFill()
-			}
+			q.recordModelReply(choice)
 			q.recordChoice(choice)
 			if choice == "retry" || (choice == "fill" && side == &stats.Resident) {
 				q.recordExecution()
@@ -3705,7 +3697,7 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		plain.recordExecution()
 		plain.recordAdvance()
 
-		want := scriptHelpUsage{Requested: 5, RetryOffered: 1, ModelRetry: 1, FillOffered: 4, ModelFill: 2, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1, RetryExecuted: 1, RetryAdvanced: 1}
+		want := scriptHelpUsage{Requested: 5, ModelKeep: 1, ModelCheck: 1, RetryOffered: 1, ModelRetry: 1, FillOffered: 4, ModelFill: 2, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1, RetryExecuted: 1, RetryAdvanced: 1}
 		if side == &stats.Resident {
 			want.Executed++ // Player fill stopped at preview.
 			want.FillExecuted++

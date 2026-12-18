@@ -120,6 +120,8 @@ type ScriptHelpStats struct {
 // context supplied with the request, never attribution to a particular hint.
 type scriptHelpUsage struct {
 	// Explicit zeros distinguish current reports from older processes.
+	ModelKeep     uint64 `json:"model_keep"`
+	ModelCheck    uint64 `json:"model_check"`
 	RetryOffered  uint64 `json:"retry_offered"`
 	ModelRetry    uint64 `json:"model_retry"`
 	FillOffered   uint64 `json:"fill_offered"`
@@ -167,6 +169,28 @@ func (q *assistHelpRequest) evidenceGroups(yield func(*scriptHelpUsage) bool) {
 	}
 	if k := q.plan.QuestKnowledge; k != nil && yield(&q.stats.Guide.scriptHelpUsage) && k.PastExchange {
 		yield(&q.stats.ExchangeGuide)
+	}
+}
+
+// Count only decoded, offered choices on the model callback. The original
+// evidence still applies if either executor rejects the reply as stale.
+func (q *assistHelpRequest) recordModelReply(choice string) {
+	switch choice {
+	case "retry":
+		q.recordModelRetry()
+	case "fill":
+		q.recordModelFill()
+	case "keep", "check":
+		if !slices.Contains(q.plan.Options, choice) {
+			return
+		}
+		for g := range q.evidenceGroups {
+			if choice == "keep" {
+				g.ModelKeep++
+			} else {
+				g.ModelCheck++
+			}
+		}
 	}
 }
 
@@ -803,14 +827,7 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			if actor != nil && actor.entity == e {
 				actor.planning = false
 			}
-			// Use the original offer, before either executor can discard a
-			// stale reply. Only this callback counts the model response.
-			switch reply.Goal {
-			case "retry":
-				q.recordModelRetry()
-			case "fill":
-				q.recordModelFill()
-			}
+			q.recordModelReply(reply.Goal)
 			settle(reply.Goal, timedOut)
 		})
 	}()
