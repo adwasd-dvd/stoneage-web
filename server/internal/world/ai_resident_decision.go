@@ -397,7 +397,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 				r := e.aiActor.resident
 				r.nextGearSupply = time.Time{}
 				if e.floor == r.circuit.villageFloor || e.floor == r.circuit.gearShopFloor {
-					return w.startResidentSupplyScript(e)
+					return w.startResidentSupply(e, true)
 				}
 				r.returning, r.training.gateLayover = true, false
 				return true

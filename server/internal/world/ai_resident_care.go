@@ -236,6 +236,10 @@ func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) 
 // recovery spirit to use it (residentSupplyAt). The trip itself is the
 // shared script.
 func (w *World) startResidentSupplyScript(e *entity) bool {
+	return w.startResidentSupply(e, false)
+}
+
+func (w *World) startResidentSupply(e *entity, gearSelected bool) bool {
 	r, p, now := e.aiActor.resident, e.aiActor, w.now()
 	if r.sharedAssist != nil || r.script != nil || r.returning || e.party != nil || e.char.Level < 10 {
 		return false
@@ -265,8 +269,8 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	gearDue, energyDue := !now.Before(r.nextGearSupply), !now.Before(r.nextEnergySupply)
 	// Give a ready resident a chance to compare the trip before optional
 	// equipment shopping takes it away from the village ticket counter.
-	if gearDue && e.floor == fishingVillage && e.eventDone(4) && !e.eventDone(31) &&
-		!now.Before(r.nextPetQuest) && (r.intent.Goal == "" || residentSelectedBid(r.intent).Quest == "five-brothers") {
+	if gearDue && !gearSelected && e.floor == fishingVillage && e.eventDone(4) && !e.eventDone(31) &&
+		r.compareBrothersBeforeGear(now) {
 		if plan, ok := playerAssistPlan(playerQuestPrefix + "five-brothers"); ok {
 			if _, ready := w.residentQuestTravelQuote(e, plan); ready {
 				gearDue = false
@@ -464,4 +468,16 @@ func (w *World) fundedHuntReturn(e *entity) bool {
 		}
 	}
 	return false
+}
+
+// Match chooseResidentIntent's two deadlines. An expired goal still has
+// its old name until the next decision replaces it.
+func (r *aiResident) compareBrothersBeforeGear(now time.Time) bool {
+	if now.Before(r.nextPetQuest) {
+		return false
+	}
+	if now.Before(r.intent.Until) {
+		return residentSelectedBid(r.intent).Quest == "five-brothers"
+	}
+	return !now.Before(r.nextIntent)
 }

@@ -121,6 +121,7 @@ func residentFiveJourney(t *testing.T, origin int, onward bool) {
 	}
 	wantGold := 15000
 	if village {
+		p.resident.intent = residentIntent{Goal: "train", Until: now.Add(-time.Second)}
 		q, ready := w.residentQuestTravelQuote(e, plan)
 		if !ready || q.cost != 7500 || w.residentQuestFeatherCount(e, "feather:5000") != 0 {
 			t.Fatal("unexpected departure", q.cost)
@@ -254,4 +255,32 @@ func checkBrothersHandoff(t *testing.T, next *World, restored *entity, character
 		t.Fatalf("departure at %d %v", restored.floor, residentScriptItemCounts(restored))
 	}
 	checkBrothersPrize(t, next, restored, got)
+}
+
+func TestFiveBrothersBeforeGear(t *testing.T) {
+	now := time.Unix(1000, 0)
+	r := &aiResident{}
+	if !r.compareBrothersBeforeGear(now) {
+		t.Fatal("initial decision")
+	}
+	r.intent = residentIntent{Goal: "train", Until: now.Add(time.Second)}
+	if r.compareBrothersBeforeGear(now) {
+		t.Fatal("interrupted active training")
+	}
+	r.intent.Until = now
+	if !r.compareBrothersBeforeGear(now) {
+		t.Fatal("expired training held back departure")
+	}
+	r.nextIntent = now.Add(time.Second)
+	if r.compareBrothersBeforeGear(now) {
+		t.Fatal("too soon to compare")
+	}
+	r.intent = residentIntent{Goal: "quest", Until: now.Add(time.Minute), Ranking: &[13]residentBid{{Goal: "quest", Quest: "five-brothers"}}}
+	if !r.compareBrothersBeforeGear(now) {
+		t.Fatal("interrupted selected trip")
+	}
+	r.nextPetQuest = now.Add(time.Minute)
+	if r.compareBrothersBeforeGear(now) {
+		t.Fatal("ignored quest retry delay")
+	}
 }
