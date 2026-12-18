@@ -28,7 +28,8 @@ func TestResidentMapEscape(t *testing.T) {
 						if !w.executeResidentScriptLine(e, run, "log", []string{"0"}) || r.escape.pending != nil || r.script != run || run.pc != 0 || run.acted || run.backtrack || run.retries != 1 {
 							t.Error("refused request must retry in place")
 						}
-						return
+						e.water = 0
+						*now = now.Add(3 * time.Second)
 					}
 					if kind == "denied" {
 						run := r.script

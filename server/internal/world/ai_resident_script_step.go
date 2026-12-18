@@ -141,7 +141,12 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 				return true
 			}
 			// Retry in place. Backtracking could repeat a paid interaction.
+			// Temporary login restrictions must not start the checkpoint block window.
+			blocked := run.blockedAt
 			fail("当前状态不宜原地重登")
+			if e.aiActor.resident.script == run {
+				run.blockedAt = blocked
+			}
 			run.backtrack = false
 			return true
 		default:
