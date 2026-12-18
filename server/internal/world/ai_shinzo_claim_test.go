@@ -77,6 +77,10 @@ func TestShinzoClaimCompetingRewards(t *testing.T) {
 		if why := w.residentSpendBlock(e, box, 100000); why != "" {
 			t.Fatal("unrelated box", why)
 		}
+		gear := w.supplyQuote(e, r.circuit, supplyGear, e.char.Gold)
+		if gear.shop == nil {
+			t.Fatal("missing ordinary gear upgrade")
+		}
 		for w.freeBagSlots(e) > 1 {
 			if w.addItem(e.inv, w.newItem(w.game.Items[13043])) < 0 {
 				t.Fatal("fill")
@@ -87,7 +91,7 @@ func TestShinzoClaimCompetingRewards(t *testing.T) {
 		}
 		r.intent = residentIntent{Goal: "train", Until: w.now().Add(time.Minute)}
 		r.nextPetQuest = w.now().Add(time.Minute)
-		if w.supplyQuote(e, r.circuit, supplyGear, e.char.Gold).shop != nil {
+		if w.upgradeResidentEquipment(e, []*entity{gear.shop}) || w.supplyQuote(e, r.circuit, supplyGear, e.char.Gold).shop != nil {
 			t.Fatal("gear took necklace slot")
 		}
 		if !w.shinzoClaimPending(e) || w.shinzoLeg(e) != "" || w.stepResidentGiftPet(e) || w.residentSpendBlock(e, direct, 100000) == "" {
