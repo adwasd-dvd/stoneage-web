@@ -295,10 +295,13 @@ func TestResidentRecruitmentPreservesNativeRecallAndExpires(t *testing.T) {
 }
 
 func TestResidentRecruitmentAidUsesNativeTradeAndPersistsOnlyOnConfirmation(t *testing.T) {
-	for _, mode := range []string{"cancel", "full before", "full after lock", "expired after lock", "gap", "covered", "funds after lock"} {
+	for _, mode := range []string{"approach", "cancel", "full before", "full after lock", "expired after lock", "gap", "covered", "funds after lock"} {
 		t.Run(mode, func(t *testing.T) {
 			w, db, _ := setup(t)
 			verifyResidentRecruitmentAid(t, w, db, mode)
+			if w.Panics() != 0 {
+				t.Fatal("world recovered during aid scenario")
+			}
 		})
 	}
 	t.Run("original", func(t *testing.T) {
@@ -354,7 +357,11 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 		leader := w.players[int(char.ID)]
 		leader.fs |= fsParty
 		leader.fs &^= fsTell
-		peer := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles], leader, 1)
+		radius := 1
+		if mode == "approach" {
+			radius = 3
+		}
+		peer := w.spawnAIActor(w.aiActors.profiles[aiCompanionProfiles], leader, radius)
 		if peer == nil {
 			t.Error("could not place a nearby resident")
 			return
@@ -399,6 +406,27 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, mode s
 			t.Error("no pending aid post")
 			peerID = 0
 			return
+		}
+		if mode == "approach" {
+			until := peer.aiActor.resident.recruitmentFundsUntil
+			if chebyshev(peer, leader) != 3 || until.IsZero() {
+				t.Error("expected request three tiles away")
+				return
+			}
+			ox, oy := leader.x, leader.y
+			for range 8 {
+				peer.stepTokens = StepBurst
+				w.stepResidentRecruitment(peer)
+				if chebyshev(peer, leader) <= 1 {
+					break
+				}
+			}
+			if chebyshev(peer, leader) != 1 || leader.x != ox || leader.y != oy || leader.trade != nil || peer.trade != nil || peer.party != nil || leader.char.Gold != 1000 || peer.aiActor.resident.recruitmentFundsUntil != until || req.aidPosts[peer].post != post {
+				t.Errorf("did not approach in original aid window: distance=%d", chebyshev(peer, leader))
+				peerID = 0
+				return
+			}
+			checkReceipts(peer, 1)
 		}
 		before := peer.char.Trans
 		peer.char.Trans++

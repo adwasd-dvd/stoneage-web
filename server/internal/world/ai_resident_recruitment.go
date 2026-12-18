@@ -439,7 +439,21 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 	if peer.aiActor.medic && w.recoveryItemSlot(peer) < 0 &&
 		chebyshev(peer, leader) <= 3 && w.canRequestRecruitmentMedicine(leader, peer) {
 		if !r.recruitmentFundsUntil.IsZero() {
-			return w.now().Before(r.recruitmentFundsUntil)
+			if !w.now().Before(r.recruitmentFundsUntil) {
+				return false
+			}
+			// Asking is allowed at three tiles, but the volunteer can only
+			// open a trade at one. Stay within speaking distance and never
+			// restart the aid clock or open a trade on the player's behalf.
+			if chebyshev(peer, leader) > 1 && w.recruitmentAidAllowed(leader, peer) {
+				goal := aiWaypoint{x: leader.x, y: leader.y, radius: 1}
+				nearby := func(x, y int) bool { return max(abs(x-leader.x), abs(y-leader.y)) <= 3 }
+				if path := w.findAIPathWithin(peer, peer.x, peer.y, goal, 8, true, nil, nearby); len(path) > 0 {
+					r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, peer.floor, peer.x, peer.y
+					w.walkAIResident(peer, goal)
+				}
+			}
+			return true
 		}
 		if w.recruitmentMedicineGap(peer) == 0 {
 			return false
