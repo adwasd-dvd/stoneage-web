@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -241,6 +242,13 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool
 			if gift == nil || gift.EnemyID != savedGift || gift.KatanCatch || gift.Owner != e.char.ID || e.char.Gold != 90460 || next.hasItem(e, 13041) || next.countItem(e, 13066) != 1 || e.eventNow(4) || e.eventDone(4) {
 				t.Fatal("unexpected gift, fare or quest after reload")
 			}
+			if _, err := next.LoadAIResidentScripts(lib); err != nil {
+				t.Fatal(err)
+			}
+			next.EnableAIResidentExpeditions()
+			next.Rules.EncounterRate = 1
+			next.rnd = rand.New(rand.NewPCG(88, 223))
+			checkKatanApproach(t, next, e, gift)
 			return
 		}
 		if pair {
@@ -682,4 +690,75 @@ func reloadKatanResident(t *testing.T, practice *World, trained *entity, stored 
 		}
 	}
 	return e
+}
+
+func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
+	t.Helper()
+	first, second := w.petAt(e, 0), w.petAt(e, 2)
+	if first == nil || second == nil || first.TempNo != 224 || second.TempNo != 223 || e.floor != 10201 {
+		t.Fatal("missing pair at Sam hunt site")
+	}
+	t.Logf("Koao battle slot=%d, 224 level=%d, 223 level=%d", e.pets.Battle, first.Level, second.Level)
+	bag, probe := *e.pets, *e
+	probe.pets = &bag
+	other := *second
+	other.KatanCatch = false
+	bag.Pets[2] = &other
+	if w.stepKatanApproach(&probe) {
+		t.Fatal("personal catch prompted departure")
+	}
+	bag.Pets[2], bag.Pets[3] = second, &other
+	if w.stepKatanApproach(&probe) {
+		t.Fatal("ambiguous pair prompted departure")
+	}
+
+	ctx, end := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); w.Run(ctx) }()
+	var route []int
+	var trainee *Pet
+	var level, xp, fights int
+	settled := false
+	for i := 0; i < 5000 && !settled; i++ {
+		time.Sleep(300 * time.Millisecond)
+		w.Do(func() {
+			if len(route) == 0 || route[len(route)-1] != e.floor {
+				route = append(route, e.floor)
+			}
+			if trainee != nil {
+				if e.fight == nil {
+					fights++
+					t.Logf("Abu battle %d fish %d level/exp %d/%d -> %d/%d", fights, trainee.TempNo, level, xp, trainee.Level, trainee.Exp)
+					settled = true
+					// A battle can settle without experience. Observe the next
+					// attempt, never count XP from the walk or a different pet.
+					if fights < 5 && trainee.Level == level && trainee.Exp == xp && (trainee == first || trainee == second) {
+						trainee = nil
+						settled = false
+					}
+				}
+				return
+			}
+			if ft := e.fight; ft != nil && e.floor == 10001 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 72 {
+				trainee = w.petAt(e, ft.pet)
+				if trainee == nil {
+					t.Error("missing Abu fighter")
+					settled = true
+					return
+				}
+				level, xp = trainee.Level, trainee.Exp
+			}
+		})
+	}
+	end()
+	<-done
+	if !slices.Equal(route, []int{10201, 1100, 1105, 1100, 100, 10001}) ||
+		!settled || trainee != first && trainee != second || trainee.Level < level || trainee.Level == level && trainee.Exp <= xp || w.Panics() != 0 {
+		t.Fatalf("no marked trainee gain on Abu route %v goal=%s", route, e.aiActor.goal)
+	}
+	t.Logf("route %v Abu fish %d level/exp %d/%d -> %d/%d", route, trainee.TempNo, level, xp, trainee.Level, trainee.Exp)
+	if !e.eventNow(35) || e.eventDone(35) || e.eventNow(4) || e.eventDone(4) || w.petAt(e, 1) != gift || gift.KatanCatch ||
+		w.petAt(e, 0) != first || w.petAt(e, 2) != second || !w.katanQuestPet(e, 0) || !w.katanQuestPet(e, 2) {
+		t.Fatal("unexpected quest or pet change after practice")
+	}
 }

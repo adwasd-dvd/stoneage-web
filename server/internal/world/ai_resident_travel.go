@@ -109,6 +109,12 @@ func residentDungeonAt(floor int) *residentDungeonRoute {
 }
 
 func (w *World) travelAIResident(e *entity) bool {
+	return w.travelResidentWithPractice(e, residentAbuPractice{})
+}
+
+// Keep a verified practice offer through route selection even when the
+// resident resumed a capture after login without a current pet bid.
+func (w *World) travelResidentWithPractice(e *entity, practice residentAbuPractice) bool {
 	r := e.aiActor.resident
 	if r.supportGate != nil {
 		return w.stepResidentSupportGate(e)
@@ -129,7 +135,7 @@ func (w *World) travelAIResident(e *entity) bool {
 	followTeamRoute := originalTeam && r.supportRoute != ""
 	dungeon := residentDungeonAt(e.floor)
 	abu := &residentDungeons[1]
-	recruiting := (r.intent.Goal == "pet" || r.trainingRoute == abu || dungeon == abu) && w.residentCanRecruitBackup(e)
+	recruiting := practice.floor == 0 && (r.intent.Goal == "pet" || r.trainingRoute == abu || dungeon == abu) && w.residentCanRecruitBackup(e)
 	// Arrival does not make a risky site safe. A previous fight may have
 	// cost the resident its main pet, or a teammate may have left.
 	if !r.returning && e.floor == 31401 && !w.prepareResidentSeaTeam(e) {
@@ -246,8 +252,7 @@ func (w *World) travelAIResident(e *entity) bool {
 			return true
 		}
 	}
-	var practice residentAbuPractice
-	if r.intent.Goal == "pet" || r.abuPracticeTarget > 0 {
+	if practice.floor == 0 && (r.intent.Goal == "pet" || r.abuPracticeTarget > 0) {
 		practice = w.residentAbuPetPractice(e)
 		if (practice.nextRoute != nil || practice.recovery) && r.abuPracticeTarget == 0 {
 			w.commitResidentAbuPractice(e, practice)

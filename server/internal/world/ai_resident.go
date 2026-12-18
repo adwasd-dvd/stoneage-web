@@ -636,7 +636,7 @@ func (w *World) stepAIResident(e *entity) {
 			}
 		}
 	}
-	if w.aiActors.adaptiveTraining && r.scriptCheckpoint == nil && w.stepKatanReturn(e) {
+	if w.aiActors.adaptiveTraining && r.scriptCheckpoint == nil && (w.stepKatanReturn(e) || w.stepKatanApproach(e)) {
 		return
 	}
 	if r.katanConnection != nil && w.resumeKatanAfterCare(e) {

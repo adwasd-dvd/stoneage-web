@@ -295,3 +295,60 @@ func (w *World) keepKatanTrainee(e *entity) bool {
 	}
 	return !room.pvp && room.npc == nil && room.onEnd == nil && room.practiceArea != nil && room.practiceArea.Index == 72 && w.residentAbuPetPractice(e).target == 25
 }
+
+// Resume only a unique, current pair on the Koao corridor. Let other
+// commitments, active rites and normal care take precedence. Recheck
+// the pair on every map instead of keeping a stale destination on login.
+func (w *World) stepKatanApproach(e *entity) bool {
+	r := e.aiActor.resident
+	switch e.floor {
+	case 10201, 1100, 1105, fishingOutskirts, 10001:
+	default:
+		return false
+	}
+	if !e.eventNow(35) || e.eventDone(35) || e.char.Level < 43 || e.window != nil || e.busy() ||
+		r.practicePet != nil || r.sharedAssist != nil || r.nativeRouteID != "" || r.defeats > 0 ||
+		r.scriptCheckpoint != nil || e.eventNow(4) || w.residentTripCommitment(e) != "" || !w.katanTrainee(e, e.pets.Battle) {
+		return false
+	}
+	receipt, ok := w.katanReceipt(e)
+	if !ok {
+		return false
+	}
+	first := 223
+	if receipt != nil {
+		first = 221
+	}
+	// Once either reaches 25, the existing relay owns care and delivery.
+	var seen [2]bool
+	for i, p := range e.pets.Pets {
+		if p == nil || p.TempNo < first || p.TempNo > first+1 {
+			continue
+		}
+		j := p.TempNo - first
+		if seen[j] || !w.katanTrainee(e, i) {
+			return false
+		}
+		seen[j] = true
+	}
+	if !seen[0] || !seen[1] {
+		return false
+	}
+	switch e.floor {
+	case 10201, 1100, 1105:
+		return w.walkResidentKoaoRetreat(e)
+	case fishingOutskirts:
+		if plan := w.residentAbuPetPractice(e); plan.floor == 10001 && plan.target == 25 {
+			near := residentAbuFromKoao[nearestResidentWaypoint(residentAbuFromKoao, e.x, e.y)]
+			if max(abs(e.x-near.x), abs(e.y-near.y)) > 55 {
+				return false
+			}
+			return w.travelResidentWithPractice(e, plan)
+		}
+	case 10001:
+		if plan := w.residentAbuPetPractice(e); plan.floor == 10001 && plan.target == 25 {
+			return w.stepResidentAbuTraining(e, plan, false)
+		}
+	}
+	return false
+}
