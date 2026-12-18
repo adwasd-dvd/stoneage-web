@@ -204,6 +204,8 @@ func (w *World) northNext(e *entity, group string, stored map[int]int) (string, 
 	line := []string{"C", "D"}[b]
 	msg := "三龙记录对应萨岛 " + line + " 线。请先核对是否已领奖，勿重复报名。"
 	switch e.floor {
+	case 10006:
+		return next(abuFromSixth, "可从六层（25,50）去查罕关前。若跳过买水，回渔村再继续。")
 	case 10007:
 		if e.y >= 40 {
 			return stop("请手动挑战查罕，胜利后再继续。")
@@ -219,8 +221,47 @@ func (w *World) northNext(e *entity, group string, stored map[int]int) (string, 
 		return next(sotApproach, msg+"已有阿布的水，在（65,58）出发。")
 	case 1000:
 		if nearSOT(e, sotStops[b][0], 1) {
-			return next(w.sotEntry(e).ID, msg+"确认后才报名。")
+			return stop(msg + "没有检查石，无法区分首次报名与已领奖。确认未领奖后手选「萨岛环岛 SOT-" + line + "」。")
 		}
 	}
 	return stop(msg + "若要继续，请回渔村（65,58），或前往萨村柜台（33,56）。")
+}
+
+// A live choice by the resident takes precedence over manuscript order.
+// Explain it only when the same step is supported by current evidence.
+func (w *World) residentNorthKnowledge(e *entity) *questKnowledge {
+	r := e.aiActor.resident
+	if r.script != nil || r.sharedAssist != nil || e.assistTask != nil || r.intent.Goal != "quest" || !w.now().Before(r.intent.Until) {
+		return nil
+	}
+	id := residentSelectedBid(r.intent).Quest
+	var title string
+	switch id {
+	case marjuPlan, yamPlan, shellFlowerPlan:
+		id = playerQuestPrefix + id
+		p, ok := playerAssistPlan(id)
+		if !ok {
+			return nil
+		}
+		title = p.Title
+	case marjuApproachID, mengID, sadonID, samugirStoreID:
+	case mineID:
+		title = "矿证"
+	case yamTripID:
+		title = "亚姆送斧往返"
+	default:
+		return nil
+	}
+	for _, h := range w.northHandoffs(e, nil) {
+		if h.Script != id {
+			continue
+		}
+		if k := w.questKnowledgeFor(e, id); k != nil {
+			return k
+		}
+		if title != "" {
+			return &questKnowledge{Quest: title, Phase: "prepare", Next: h.Hint, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+		}
+	}
+	return nil
 }

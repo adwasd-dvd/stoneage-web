@@ -4847,4 +4847,8 @@ test("north itineraries keep independent goals, opt-in detours and the original 
   const station = menus("", "quest:sot-D-1", "").find(g => g.handoff === "north-34");
   assert.deepEqual([...station.choices.keys()], ["quest:sot-D-1", "sot-d0-to-d1"]);
   assert.equal(menus("", "missing", rows[3].id).find(g => g.handoff === "north-34").choices.size, 0);
+  rows.push({id:"quest:sot-C-2",native:true,title:"第二站",reason:"可选「第一站出村到第二站」，无需羽毛。"},
+    {id:"sot-c1-to-c2",native:true,title:"萨岛环岛 SOT-C · 第一站出村到第二站"});
+  assert.deepEqual([...menus("", "quest:sot-C-2", "").find(g => g.handoff === "north-34").choices.keys()],
+    ["quest:sot-C-2", "sot-c1-to-c2"]);
 });

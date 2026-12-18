@@ -438,6 +438,16 @@ func north37Resident(t *testing.T, flower, six bool) {
 			bid := residentSelectedBid(e.aiActor.resident.intent)
 			if six {
 				checkNorthNext(t, w, e, northSix, playerQuestPrefix+want)
+				if k := w.residentNorthKnowledge(e); k == nil || k.Next == "" {
+					t.Errorf("stage %d missing north guidance for %s", stage, bid.Quest)
+				}
+				r := e.aiActor.resident
+				saved := r.intent
+				r.intent.Until = w.now()
+				if w.residentNorthKnowledge(e) != nil {
+					t.Error("stale advice")
+				}
+				r.intent = saved
 			}
 			if bid.Quest != want || !w.runResidentScoredAction(e, bid) {
 				for _, v := range w.rankResidentActions(e, w.residentDecisionState(e)) {

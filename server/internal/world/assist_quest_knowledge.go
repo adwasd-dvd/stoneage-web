@@ -308,7 +308,7 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
 		return w.questKnowledgeFor(e, "adult-rite")
 	}
-	return nil
+	return w.residentNorthKnowledge(e)
 }
 
 func (k questKnowledge) summary() string {

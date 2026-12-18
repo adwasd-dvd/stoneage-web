@@ -1052,7 +1052,7 @@ export function taskChoices(catalog, handoffs = []) {
         for (const [step, id] of line.walks) {
           if (step !== target || id.startsWith("quest:") || !available.has(id)) continue;
           const entry = catalog.find(e => e.native && e.id === id);
-          const title = entry?.title?.replace(/^萨岛环岛 SOT-D · /, "");
+          const title = entry?.title?.replace(/^萨岛环岛 SOT-[CD] · /, "");
           if (title && (reason.includes("可选「" + title + "」") || reason.includes("可选「" + entry.title + "」"))) {
             choices.set(id, "可选带路");
           }

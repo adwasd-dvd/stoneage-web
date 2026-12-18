@@ -56,6 +56,13 @@ func TestNorthJourneyCatalog(t *testing.T) {
 	}
 }
 
+func checkNorthCounter(t *testing.T, w *World, e *entity, line string) {
+	t.Helper()
+	if id, hint, _ := w.northNext(e, northTen, nil); id != "" || !strings.Contains(hint, "手选「萨岛环岛 SOT-"+line+"」") {
+		t.Error(id, hint)
+	}
+}
+
 func TestNorthJourneyEvidence(t *testing.T) {
 	w, _, g := setup(t)
 	w.Do(func() {
@@ -73,10 +80,12 @@ func TestNorthJourneyEvidence(t *testing.T) {
 		if _, _, alt := w.northNext(e, northTen, map[int]int{abuWater: 1}); alt != "" {
 			t.Error("stored water")
 		}
+		e.floor, e.x, e.y = 10006, 25, 50
+		checkNorthNext(t, w, e, northTen, abuFromSixth)
 		e.floor, e.x, e.y = 1000, 33, 57
-		checkNorthNext(t, w, e, northTen, sotDSignup)
+		checkNorthCounter(t, w, e, "D")
 		e.setEventDone(17)
-		checkNorthNext(t, w, e, northTen, sotCSignup)
+		checkNorthCounter(t, w, e, "C")
 		w.addItem(e.inv, w.newItem(g.Items[2575]))
 		checkNorthNext(t, w, e, northTen, sotPrefix+"C-1")
 		checkNorthNext(t, w, e, northSix, "")
