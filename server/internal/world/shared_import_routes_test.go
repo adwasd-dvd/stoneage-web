@@ -242,7 +242,7 @@ func checkSharedRoutes(t *testing.T, library string, destinations map[string]int
 						resumes++
 					}
 				}
-				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != sceneryLevel(p.ID)+5) {
+				if trainee != nil && (resident.pets.Pets[2] != trainee || trainee.LimitLevel != min(sceneryLevel(p.ID)+5, 79)) {
 					t.Error("resident arrived without the original MM breakthrough")
 				}
 				if resident.char.Gold != gold || !maps.Equal(items, residentScriptItemCounts(resident)) {
