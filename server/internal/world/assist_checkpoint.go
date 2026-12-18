@@ -40,6 +40,7 @@ func assistCheckpointKey(charID int) string { return fmt.Sprintf("assist-checkpo
 // A different order can have the same ID and price as the interrupted one.
 func resetMMSupplyApproval(cmd *proto.AssistTaskControl) {
 	if cmd.ID == mmKelStock || cmd.ID == mmFordSupply {
+		cmd.ConfirmItems = nil
 		cmd.ConfirmGold, cmd.GoldLimit, cmd.ConfirmTicket = false, 0, false
 	}
 }

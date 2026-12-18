@@ -535,6 +535,9 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 		if a.GoldBudget > 0 && (!command.ConfirmGold || command.GoldLimit < a.GoldBudget || !isResident(e) && command.GoldLimit != a.GoldBudget) {
 			return nil, task.rejectStart(e, assistReasonBudget, "请确认福村补给费用。")
 		}
+		if !isResident(e) && !slices.Equal(command.ConfirmItems, a.MaterialIDs) {
+			return nil, task.rejectStart(e, assistReasonBudget, "福村补给清单已变化，请刷新后重新确认商品和数量。")
+		}
 		task.mmFord = &q
 		task.goldRemaining = a.GoldBudget
 		task.plan = activities.Plan{ID: "mm-ford-supply", Title: a.Title, Solo: true}

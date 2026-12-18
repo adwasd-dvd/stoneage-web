@@ -7,6 +7,15 @@ import (
 	"sa/server/internal/proto"
 )
 
+func fordTestItems(w *World, id int, key string) []int {
+	if key != mmFordSupply {
+		return nil
+	}
+	var items []int
+	w.Do(func() { a, _ := w.mmFordSupplyEntry(w.players[id]); items = a.MaterialIDs })
+	return items
+}
+
 func TestMarefiaFordSupply(t *testing.T) {
 	w, db, g := setup(t)
 	c, cl := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
@@ -57,8 +66,17 @@ func TestMarefiaFordSupply(t *testing.T) {
 	if !found {
 		t.Fatal("handoff")
 	}
+	// Replacing five doses with one energy medicine keeps the total at 2900.
+	for _, stale := range [][]int{nil, {13065, 1512, 1501, 1501, 1501, 1501, 1501, 1501, 1501}} {
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, Action: "start", ConfirmGold: true, GoldLimit: cost, ConfirmItems: stale})
+		w.Do(func() {
+			if e := w.players[id]; e.assistTask != nil || e.char.Gold != cost+1000 {
+				t.Fatal("accepted missing or stale shopping list")
+			}
+		})
+	}
 	start := func(confirm bool, cash int) {
-		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, Action: "start", ConfirmGold: confirm, GoldLimit: cash})
+		w.AssistTaskControl(id, proto.AssistTaskControl{ID: mmFordSupply, ConfirmItems: fordTestItems(w, id, mmFordSupply), Action: "start", ConfirmGold: confirm, GoldLimit: cash})
 	}
 	for _, n := range []int{0, cost - 1, cost + 1} {
 		start(n > 0, n)

@@ -455,7 +455,7 @@ function levelWarning(entry) {
 function isSupplyOrder(id) {
   return /^quest:sot-C-9-buy-(?:hotel|katan|sa)$/.test(id) ||
     /^quest:sot-D-(?:(?:[1467]|10|12|13)-buy|12-buy-sa)$/.test(id) ||
-    id === "native-village-supply" ||
+    id === "native-village-supply" || id === "quest:mm-ford-supply" ||
     id.startsWith("experience-supply-");
 }
 
