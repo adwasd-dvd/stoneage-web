@@ -531,6 +531,23 @@ console.log(JSON.stringify([
             self.assertIsNone(result["floor_rechecks"])
             self.assertEqual(result["floor_stale"]["before"], 2)
 
+    def test_planner_supply_receipts(self):
+        old = dict(calls=6, dispatched=4, changed=1, completed=0)
+        empty = dict(old, supplies_bought=0, supplies_withdrawn=0, supply_failed=0, supply_gold=0)
+        active = dict(old, supplies_bought=2, supplies_withdrawn=1, supply_failed=1, supply_gold=70,
+                      private="secret")
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]["supply"]
+
+        self.assertIsNone(aggregate(old))
+        self.assertEqual(aggregate(empty), dict(lines=1, bought=0, withdrawn=0, failed=0, gold=0))
+        self.assertEqual(aggregate(old, empty, active, active),
+                         dict(lines=3, bought=4, withdrawn=2, failed=2, gold=140))
+        for bad in (dict(supplies_bought=True), dict(supply_failed=-1), dict(supply_gold="70"),
+                    dict(supplies_withdrawn=2), dict(supplies_bought=0)):
+            self.assertEqual(aggregate(dict(active, **bad), empty), aggregate(empty))
+
     def test_planner_flight_receipts(self):
         old = dict(calls=5, dispatched=4, changed=4, completed=3)
         direct = dict(old, flights_paid=3, flights_advanced=2)
@@ -571,11 +588,21 @@ const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
 const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outcomes: {}}];
 const floor_stale = {lines: 2, before: 3, after: 1};
 const floor_rechecks = {lines: 1, queued: 2, sent: 0};
-const rows = [{}, {floor_stale}, {floor_stale, floor_rechecks}];
+const supply = {lines: 2, bought: 2, withdrawn: 1, failed: 1, gold: 70};
+const rows = [{}, {floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
+              {floor_stale, floor_rechecks, supply}];
 console.log(JSON.stringify(cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}))));
 """
         cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
         missing, empty, mixed = (next(c for c in group if "补票" in c) for group in cards)
+        unknown, zero, actual = (next(c for c in group if "模型补给" in c) for group in cards)
+        self.assertIn("暂无有效回执", unknown)
+        self.assertIn("暂无执行结果", zero)
+        self.assertIn("覆盖 1/3 条线路", zero)
+        self.assertIn("购买 2 次，柜台取回 1 次", actual)
+        self.assertIn("覆盖 2/3 条线路", actual)
+        self.assertIn("支出 70 石币，购买启动后失败 1 次", actual)
+        self.assertIn("无法据此判断原目标是否推进", actual)
         absent, partial, full = (next(c for c in group if "换图" in c) for group in cards)
         self.assertIn("暂无有效回执", absent)
         self.assertIn("未见重查记录", partial)

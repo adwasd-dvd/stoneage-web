@@ -467,10 +467,15 @@ function plannerCards(p) {
       "原卡点重查覆盖 " + scope(retry) + "，排队 " + number(retry.queued) + " 次，发出 " + number(retry.sent) +
       " 次。发出已计入调用，无法据此判断行动派发或目标接回。" :
       "未见重查记录，可能无样本或版本未上报。") : "当前线路缺少有效的换图作废分类。");
+  const s = p.supply;
+  const supply = metricCard("模型补给 · 本次运行", !s ? "暂无有效回执" :
+    s.bought || s.withdrawn || s.failed ? "购买 " + number(s.bought) + " 次，柜台取回 " + number(s.withdrawn) + " 次" :
+    "暂无执行结果", s ? "覆盖 " + scope(s) + "。购买支出 " + number(s.gold) + " 石币，购买启动后失败 " +
+      number(s.failed) + " 次。前往柜台不计取回，无法据此判断原目标是否推进。" : "当前线路缺少完整的补给统计。");
   const o = p.outcomes;
-  if (!o) return [calls, floor, flights, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  if (!o) return [calls, floor, flights, supply, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, floor, flights, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [calls, floor, flights, supply, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
