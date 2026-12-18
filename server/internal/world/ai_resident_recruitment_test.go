@@ -302,7 +302,25 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 	w.Enter(char, client)
 	var peerID int
 	var post *ResidentBBSPost
+	checkReceipts := func(peer *entity, n int) {
+		t.Helper()
+		want := []string{"应真人召集，在论坛发帖求助回复药", "真人队长的购药支援已到账", "收到真人队长支援后买到回复药", "带着回复药加入真人队长的队伍"}
+		i := 0
+		for _, ev := range peer.aiActor.history {
+			if ev.Kind != "真人合作" {
+				continue
+			}
+			if i >= n || ev.Text != want[i] {
+				t.Fatalf("unexpected cooperation receipt at %d", i)
+			}
+			i++
+		}
+		if i != n {
+			t.Fatalf("got %d cooperation receipts, want %d", i, n)
+		}
+	}
 	w.Do(func() {
+		w.RecordAIHistory = true
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
 			return
@@ -377,6 +395,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 			w.residentRecruitments[leader] = req
 			w.finishResidentRecruitment(leader, "cancelled", "")
 			w.noteRecruitmentAid(leader, peer, aidFunded)
+			checkReceipts(peer, 1)
 			if post.Event.Aid != "" || !post.Event.AidClosed || len(req.aidPosts) != 0 || post.Scored || post.Failed != 0 || leader.char.Gold != 1000 {
 				t.Error("cancellation should close the listing without an outcome")
 			}
@@ -402,6 +421,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 		if post.Event.Aid != "" {
 			t.Error("lock alone marked funded")
 		}
+		checkReceipts(peer, 1)
 		if leader.trade == nil || peer.char.Gold != 0 || leader.char.Gold != 1000 {
 			t.Error("locking the correct aid should not deduct any funds")
 		}
@@ -452,6 +472,7 @@ func verifyResidentRecruitmentAid(t *testing.T, w *World, db store.Store, cancel
 				stocked = true
 			}
 		}
+		checkReceipts(peer, 4)
 		if !stocked || post.Event.Aid != aidJoined || !post.Event.AidClosed || post.Scored || len(w.aiActors.bbs.posts) != 1 {
 			t.Errorf("missing forum receipts stocked=%t event=%+v", stocked, post.Event)
 		}
