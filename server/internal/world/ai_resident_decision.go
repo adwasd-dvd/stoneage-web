@@ -375,7 +375,7 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			})
 		} else if w.residentBagSaleReady(e) {
 			fix(residentOptionBag, "整理背包：回村出售闲置道具", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
-				bid := residentBid{Goal: "market", Reason: "决策点：出售闲置货物腾出背包", bagOnly: true}
+				bid := residentBid{Goal: "market", Reason: residentBagSaleReason, bagOnly: true}
 				if !w.runResidentScoredAction(e, bid) {
 					return false
 				}
@@ -451,6 +451,13 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		break
 	}
 	return opts
+}
+
+const residentBagSaleReason = "决策点：出售闲置货物腾出背包"
+
+// Older builds persisted this temporary decision as a generic market bid.
+func legacyBagSale(intent residentIntent) bool {
+	return intent.Goal == "market" && intent.Reason == residentBagSaleReason
 }
 
 func (w *World) residentBagSaleReady(e *entity) bool {

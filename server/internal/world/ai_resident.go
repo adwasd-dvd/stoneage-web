@@ -928,6 +928,11 @@ func (w *World) walkResidentTownMarket(e *entity, minimumProceeds int) bool {
 	if e.floor != circuit.villageFloor || w.residentClinicBeforeMarket(e) {
 		return false
 	}
+	r := e.aiActor.resident
+	if minimumProceeds == 0 && r.returning && w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).bagOnly {
+		offer, door := w.residentTownItemSale(e)
+		return w.walkResidentSale(e, offer, door, 0)
+	}
 	offer, door := w.residentBestTownSale(e)
 	return w.walkResidentSale(e, offer, door, minimumProceeds)
 }

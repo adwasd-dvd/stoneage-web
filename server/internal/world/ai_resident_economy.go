@@ -164,9 +164,6 @@ func (w *World) residentTownItemSale(e *entity) (residentShopOffer, aiWaypoint) 
 func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
 	best, door := w.residentTownItemSale(e)
 	r := e.aiActor.resident
-	if r.intent.Goal == "market" && w.now().Before(r.intent.Until) && residentSelectedBid(r.intent).bagOnly {
-		return best, door
-	}
 	c, side := r.circuit, r.doorOffset
 	shortfall := w.residentCashShortfall(e)
 	slot := w.residentSalePetSlot(e)

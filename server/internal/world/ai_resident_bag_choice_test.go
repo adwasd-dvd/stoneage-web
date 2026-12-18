@@ -43,7 +43,21 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		if o == nil || !o.run(w, e, &r.waitCap, *now) || !residentSelectedBid(r.intent).bagOnly || e.aiActor.goal == "pet_shop" {
 			t.Fatal("did not select item sale")
 		}
+		if !legacyBagSale(r.intent) || w.aiActorSnapshot(e, e.char).Intent != nil {
+			t.Fatal("bag-only intent would reload as a generic sale")
+		}
 		e.inv[data.EquipSlots].QuestReward = true
+		r.returning = true
+		if w.walkResidentTownMarket(e, 0) {
+			t.Fatal("returning resident diverted to pet shop")
+		}
+		r.returning = false
+		if buyer := w.residentPetBuyer(e, r.circuit.petShopFloor, 1, false); buyer != nil && w.petSellCost(e, buyer, pet) > 0 {
+			if sale, _ := w.residentBestTownSale(e); sale.shop != buyer {
+				t.Fatal("treatment funding lost its buyer")
+			}
+		}
+
 		if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) || e.pets.Pets[1] != pet {
 			t.Fatal("changed offer fell back to pet market")
 		}
