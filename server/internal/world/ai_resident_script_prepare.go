@@ -482,11 +482,15 @@ func (w *World) withdrawResidentPoolItem(e *entity, s scriptShortfall) bool {
 // noteResidentScriptSkip keeps why a program was skipped in the resident's
 // history, once per program and reason every half hour.
 func (w *World) noteResidentScriptSkip(e *entity, p *activities.Script, s *scriptShortfall) {
-	r := e.aiActor.resident
 	if s == nil || s.Kind == shortfallStart {
 		return
 	}
 	w.noteResidentWorkSkip(e, p, s) // #615: gold, item and pet gaps block the program
+	w.recordResidentScriptSkip(e, p, s)
+}
+
+func (w *World) recordResidentScriptSkip(e *entity, p *activities.Script, s *scriptShortfall) {
+	r := e.aiActor.resident
 	key := p.ID + "|" + s.key()
 	now := w.now()
 	if until, ok := r.scriptSkipNotes[key]; ok && now.Before(until) {

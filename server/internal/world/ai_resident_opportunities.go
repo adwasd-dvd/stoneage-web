@@ -376,9 +376,36 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 		}
 	}
 	if skipped != nil && (best == nil || skippedScore > score) {
-		w.noteResidentScriptSkip(e, skipped, skippedWhy)
+		if optionalTrainingDeparture(e.aiActor.resident, skipped, skippedWhy) {
+			// No trip has been selected. Leave the diagnostic, but don't
+			// evict actual work or put a newly acquired ticket on cooldown.
+			w.recordResidentScriptSkip(e, skipped, skippedWhy)
+		} else {
+			w.noteResidentScriptSkip(e, skipped, skippedWhy)
+		}
 	}
 	return best, score
+}
+
+// Only applies to an unselected training route with a named departure
+// item and no preparation option. ID-based gaps can fund a gathering trip.
+func optionalTrainingDeparture(r *aiResident, p *activities.Script, s *scriptShortfall) bool {
+	if p.Category != "练级" || p.StartItem == "" || s.Kind != shortfallItem || s.Item.ID != 0 || s.Item.Name != p.StartItem || residentSelectedBid(r.intent).Script == p.ID {
+		return false
+	}
+	l := r.workLedger
+	if l == nil {
+		return true
+	}
+	key := "script:" + p.ID
+	if l.Resume != nil && l.Resume.Key == key {
+		return false
+	}
+	if b := l.block(key); b != nil && (b.checkpoint != nil || b.Filler != nil) {
+		return false
+	}
+	x := l.find(residentTierShort, key)
+	return x == nil || residentWorkClosed(x.Status)
 }
 
 func (w *World) residentMarketValue(e *entity, state residentDecisionState) (float64, string) {
