@@ -490,14 +490,17 @@ func checkKatanSecondHunt(t *testing.T, w *World, e *entity, lib string) {
 	}
 	r := e.aiActor.resident
 	gold := e.char.Gold
-	slot := w.katanFlightSlot(e)
+	slot := w.katanDepartureSlot(e, katanDeparture)
 	if slot < 0 || r.ledger.GiftStage == nil || w.countItem(e, 13066) != 1 {
 		t.Fatal("missing departure prerequisites")
+	}
+	if w.takeKatanFlight(e, katanFirstDeparture) || w.countItem(e, 13066) != 1 {
+		t.Fatal("stale first trip consumed second ticket")
 	}
 	receipt, _ := w.katanReceipt(e)
 	checkBlocked := func(why string) {
 		t.Helper()
-		if w.takeKatanFlight(e) || e.floor != 100 || e.pets.freeCount() < 1 {
+		if w.takeKatanFlight(e, katanDeparture) || e.floor != 100 || e.pets.freeCount() < 1 {
 			t.Fatalf("unsafe flight: %s", why)
 		}
 	}
@@ -801,4 +804,98 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 		t.Fatal("unexpected receipt or roster after reload")
 	}
 	t.Logf("first receipt reloaded with gift and both slots free, gold=%d", back.char.Gold)
+}
+
+func TestKatanNatural(t *testing.T) {
+	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
+	if lib == "" {
+		t.Skip("requires imported scripts")
+	}
+	g := testWorldGame(t)
+	synctest.Test(t, func(t *testing.T) {
+		db, err := store.OpenSQLite(filepath.Join(t.TempDir(), "start.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		w := New(g, db, slog.Default(), 1)
+		defer close(w.fam.saves)
+		defer close(w.saves)
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.LoadAIResidentScripts(lib); err != nil {
+			t.Fatal(err)
+		}
+		w.EnableAIResidentExpeditions()
+
+		w.Rules.EncounterRate = 1
+		w.rnd = rand.New(rand.NewPCG(88, 224))
+		a := w.aiActors.profiles[aiCompanionProfiles]
+		n := w.katanCollector()
+		if n == nil {
+			t.Fatal("missing npc")
+		}
+		e := w.placeAIActor(a, 100, n.x+1, n.y)
+		if e == nil {
+			t.Fatal("missing resident")
+		}
+		prepareSharedAssistResident(w, e)
+		e.noenemy = 0 // Allow native encounters throughout the walk.
+		e.char.Level, e.char.Charm, e.char.Gold = 80, 90, 100000
+		e.char.Str, e.char.Vital, e.char.Dex, e.char.Tgh = 25, 70, 90, 60
+		e.char.HP, e.char.MP = w.maxHPMP(e)
+		e.pets.Pets[0] = nil
+		e.pets.Pets[1] = nil
+		// Otherwise the higher-ranked Jan errand also buys this feather.
+		for _, bit := range []int{20, 21, 22} {
+			e.setEventDone(bit)
+		}
+		e.setEventDone(4)
+		w.addItem(e.inv, w.newItem(g.Items[13066]))
+		if w.countItem(e, 13066) != 1 || e.eventNow(35) || e.eventDone(35) || w.katanRequest(e) == nil {
+			t.Fatal("unexpected feather")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); w.Run(ctx) }()
+
+		// Only the resident may bid, approach the collector, use its feather,
+		// pay for a replacement and start each native hunt.
+		accepted, landed, paid := false, false, false
+		var first, second *Pet
+		for i := 0; i < 10000 && second == nil; i++ {
+			time.Sleep(300 * time.Millisecond)
+			w.Do(func() {
+				if e.floor == 100 && e.eventNow(35) && !accepted {
+					accepted = true
+					if w.katanDepartureSlot(e, katanFirstDeparture) < 0 || w.takeKatanFlight(e, katanDeparture) || w.countItem(e, 13066) != 1 {
+						t.Error("wrong flight eligibility before first departure")
+					}
+				}
+				if e.floor == 3400 && !w.hasItem(e, 13066) && e.char.Gold == 100000 {
+					landed = true
+				}
+				if landed && e.floor == 200 && w.countItem(e, 13066) == 1 && e.char.Gold == 98000 {
+					paid = true
+				}
+				for _, fish := range e.pets.Pets {
+					if fish != nil && fish.KatanCatch && fish.Owner == e.char.ID {
+						switch fish.TempNo {
+						case 224:
+							first = fish
+						case 223:
+							second = fish
+						}
+					}
+				}
+			})
+		}
+		cancel()
+		<-done
+		if !accepted || !landed || !paid || first == nil || second == nil || !e.eventNow(35) || e.eventDone(35) || w.hasItem(e, 2607) || w.Panics() != 0 {
+			t.Fatalf("first departure accepted=%t landed=%t paid=%t catches=%t/%t floor=%d goal=%s", accepted, landed, paid, first != nil, second != nil, e.floor, a.goal)
+		}
+		t.Logf("resident chose first hunt and caught 224/223, levels %d/%d", first.Level, second.Level)
+	})
 }

@@ -1,12 +1,18 @@
 package world
 
+const katanFirstDeparture = "katan-first-flight"
 const katanDeparture = "katan-second-flight"
 const katanSecondValue = 6.5
 
-// Reuse the personal feather kept by the first Qika walk. Quote the
-// next hunt after spending it; the walk may need to buy a replacement.
-func (w *World) katanFlightSlot(e *entity) int {
-	if e.floor != 100 || !e.eventNow(35) || e.eventDone(35) || e.pets.freeCount() < 2 || !w.hasItem(e, 2607) || w.nearKatan(e, katanDeparture) == nil || e.aiActor.resident.scriptCheckpoint != nil || w.residentTripCommitment(e) != "" || w.automaticWarpBlocked(e) {
+// Keep the phase in the bid. A delayed first flight cannot consume the
+// feather meant for the next pair, or vice versa.
+func (w *World) katanDepartureSlot(e *entity, quest string) int {
+	second := quest == katanDeparture
+	if !second && quest != katanFirstDeparture {
+		return -1
+	}
+	if e.floor != 100 || !e.eventNow(35) || e.eventDone(35) || e.pets.freeCount() < 2 || w.hasItem(e, 2607) != second ||
+		w.nearKatan(e, quest) == nil || e.aiActor.resident.scriptCheckpoint != nil || w.residentTripCommitment(e) != "" || w.automaticWarpBlocked(e) {
 		return -1
 	}
 	if w.belowEncounterHP(e, 65) || e.aiActor.resident.defeats >= 2 {
@@ -14,7 +20,7 @@ func (w *World) katanFlightSlot(e *entity) int {
 	}
 	receipt, valid := w.katanReceipt(e)
 	slot := residentFreightFeatherItemSlot(e, 13066)
-	if !valid || receipt == nil || slot < 0 || !w.janFeatherValid(13066) || !w.Rules.ShareExp {
+	if !valid || (receipt != nil) != second || slot < 0 || !w.janFeatherValid(13066) || !w.Rules.ShareExp {
 		return -1
 	}
 	p := w.aiActors.scripts[airlineFishPrepared]
@@ -41,8 +47,8 @@ func (w *World) katanFlightSlot(e *entity) int {
 	return slot
 }
 
-func (w *World) takeKatanFlight(e *entity) bool {
-	slot := w.katanFlightSlot(e)
+func (w *World) takeKatanFlight(e *entity, quest string) bool {
+	slot := w.katanDepartureSlot(e, quest)
 	if slot < 0 {
 		return false
 	}
