@@ -574,7 +574,8 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 		return
 	}
 	// The script-help decision may precede a walk to the counter.
-	if task.after != nil && task.after.help != nil && task.after.help.plan.ForumFeatherUse != "" {
+	helpFill := task.after != nil && task.after.help != nil
+	if helpFill && task.after.help.plan.ForumFeatherUse != "" {
 		plan := task.after.help.plan
 		var live assistHelpFacts
 		if !w.nativeTravelKnowledge(&live, e, *line, plan.Need, plan.Have) || plan.TravelQuote == nil || *live.TravelQuote != *plan.TravelQuote || live.featherHistory != plan.featherHistory {
@@ -669,7 +670,9 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 			next = &supplyLine{category: line.category, shop: offer.shop, good: offer.good, count: offer.count}
 		}
 	}
-	if line.category != supplyItem || line.bought >= line.count {
+	// A script-help checkout settles this line even if the need shrank.
+	// Recheck any new shortage on return, without spending the difference.
+	if helpFill || line.category != supplyItem || line.bought >= line.count {
 		advance()
 	}
 	if next != nil {

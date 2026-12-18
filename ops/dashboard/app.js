@@ -331,21 +331,33 @@ function scriptHelpCards(lines) {
   function choiceDetails(key) {
     const paths = key + "_paths";
     const specs = [
-      [paths, "with_retry", "共享辅助路径可重试", true],
+      [paths, "with_retry", "共享辅助路径", true],
       [paths, "without_retry", "共享辅助路径未提供重试", false],
     ];
     if (key === "resident") specs.push(
       ["interpreter_choices", "activity", "解释器活动", false],
       ["interpreter_choices", "npc", "解释器 NPC", false],
-      ["interpreter_choices", "path_with_retry", "解释器路径可重试", true],
+      ["interpreter_choices", "path_with_retry", "解释器路径", true],
       ["interpreter_choices", "path_without_retry", "解释器路径未提供重试", false],
     );
     const buckets = specs.map(() => []);
+    const outcomes = specs.map(() => []);
+    const fills = [];
     for (const {script_help: help} of lines) {
-      const row = help?.[key];
+      let row = help?.[key];
       if (!complete(row)) continue;
-      // Shared paths and interpreter requests are disjoint. Check their
-      // combined counts against this endpoint before adding any coverage.
+      // Priced fills, shared paths and interpreter requests are disjoint.
+      // Reserve the fill group before validating the remaining choices.
+      const fill = help[key + "_fills"];
+      if (fill !== undefined) {
+        const steps = ["model_fill", "fill", "started", "paid", "executed", "advanced"];
+        if (!["requested", "keep", "check", ...steps].every(k => count(fill?.[k])) ||
+            fill.model_fill > fill.requested - fill.keep - fill.check ||
+            steps.some((k, i) => i && fill[k] > fill[steps[i - 1]])) continue;
+        const part = {...fill, valid: fill.keep + fill.check + fill.fill, selected: fill.fill};
+        row = Object.fromEntries(stages.map(k => [k, row[k] - part[k]]));
+        if (!complete(row)) continue;
+      }
       const groups = specs.map(([source, name]) => help[source]?.[name]);
       if (groups.some((g, i) => g !== undefined && (
         !["requested", "keep", "check", "retry"].every(k => count(g?.[k])) ||
@@ -361,12 +373,51 @@ function scriptHelpCards(lines) {
       groups.forEach((g, i) => {
         if (g?.requested) buckets[i].push(g);
       });
+      // Older lines only report choices. Check the disjoint groups together
+      // and leave enough selections and executions for all other requests.
+      if (groups.some(g => g && (!count(g.executed) || !count(g.advanced) ||
+          g.advanced > g.executed || g.executed > g.retry))) continue;
+      const direct = key === "resident" && help.interpreter_choices?.path_with_retry;
+      if (direct && direct.executed !== direct.retry) continue;
+      const executed = total("executed"), advanced = total("advanced");
+      if (advanced > row.advanced || row.advanced - advanced > row.executed - executed ||
+          row.executed - executed > row.selected - retry) continue;
+      if (fill?.requested) fills.push(fill);
+      groups.forEach((g, i) => {
+        if (g?.requested && specs[i][3]) outcomes[i].push(g);
+      });
     }
-    return buckets.map((rows, i) => {
+    const purchases = fills.length ? "共享辅助可补给（" + fills.length + "/" + lines.length + " 线）请求 " +
+      sum(fills, "requested") + "，模型返回补给 " + sum(fills, "model_fill") + "，复核通过 " +
+      sum(fills, "fill") + "，启动 " + sum(fills, "started") + "，实际付款 " + sum(fills, "paid") +
+      "，按原报价结算 " + sum(fills, "executed") + "，越过原步 " + sum(fills, "advanced") +
+      "。每次请求只计首次扣款，减量购买也计付款。" : "";
+    // A smaller debit is outside the full-quote totals. Older lines cannot
+    // tell us whether the same task resumed or what happened afterwards.
+    const reduced = fills.filter(f => count(f.reduced_resumed) && count(f.reduced_advanced) &&
+      count(f.reduced_paused) && f.reduced_resumed <= f.paid - f.executed &&
+      f.reduced_advanced + f.reduced_paused <= f.reduced_resumed);
+    const returns = reduced.some(f => f.reduced_resumed) ? "减量付款后（" + reduced.length + "/" +
+      lines.length + " 线）接回原步 " + sum(reduced, "reduced_resumed") + "，越过原步 " +
+      sum(reduced, "reduced_advanced") + "，原步再暂停 " + sum(reduced, "reduced_paused") +
+      "。未观察到后续结果的接回不计为失败。" : "";
+    return purchases + returns + buckets.map((rows, i) => {
       const [, , label, retry] = specs[i];
-      return !rows.length ? "" : label + "（" + rows.length + "/" + lines.length + " 线）请求 " +
+      // A returned retry may still be pending or stale. Keep old lines
+      // without reply counts separate and never infer a missing zero.
+      const replies = outcomes[i].filter(g => count(g.model_retry) && g.retry <= g.model_retry &&
+        g.model_retry <= g.requested - g.keep - g.check);
+      const model = replies.length ? label + "回复（" + replies.length + "/" + lines.length + " 线）请求 " +
+        sum(replies, "requested") + "，模型返回重试 " + sum(replies, "model_retry") +
+        "，复核通过 " + sum(replies, "retry") + "，引擎执行 " + sum(replies, "executed") +
+        "，越过原步 " + sum(replies, "advanced") + "。" : "";
+      const results = outcomes[i].filter(g => g.model_retry === undefined && g.retry);
+      const progress = results.length ? label + "重试结果" +
+        "（" + results.length + "/" + lines.length + " 线）选重试 " + sum(results, "retry") +
+        "，引擎执行 " + sum(results, "executed") + "，越过原步 " + sum(results, "advanced") + "。" : "";
+      return !rows.length ? "" : label + (retry ? "可重试" : "") + "（" + rows.length + "/" + lines.length + " 线）请求 " +
         sum(rows, "requested") + "，复核后维持 " + sum(rows, "keep") + "、检查 " + sum(rows, "check") +
-        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。";
+        (retry ? "、选重试 " + sum(rows, "retry") : "") + "。" + model + progress;
     }).join("");
   }
   function playerEntry() {

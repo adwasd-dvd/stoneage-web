@@ -136,6 +136,12 @@ type scriptGuideUsage struct {
 
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
+	if q.fills != nil {
+		q.fills.Requested++
+	}
+	if q.choices != nil {
+		q.choices.Requested++
+	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Requested++
 	}
@@ -159,6 +165,26 @@ func (q *assistHelpRequest) recordRequest() {
 // A player preview may never be confirmed.
 func (q *assistHelpRequest) recordChoice(choice string) {
 	q.stats.Valid++
+	if q.fills != nil {
+		switch choice {
+		case "fill":
+			q.fills.Fill++
+		case "keep":
+			q.fills.Keep++
+		case "check":
+			q.fills.Check++
+		}
+	}
+	if q.choices != nil {
+		switch choice {
+		case "retry":
+			q.choices.Retry++
+		case "check":
+			q.choices.Check++
+		case "keep":
+			q.choices.Keep++
+		}
+	}
 	if choice == "fill" || choice == "retry" {
 		q.stats.Selected++
 	}
@@ -194,6 +220,12 @@ func (g *scriptHelpUsage) recordChoice(choice string) {
 
 func (q *assistHelpRequest) recordExecution() {
 	q.stats.Executed++
+	if q.fills != nil {
+		q.fills.Executed++
+	}
+	if q.choices != nil {
+		q.choices.Executed++
+	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Executed++
 	}
@@ -213,6 +245,12 @@ func (q *assistHelpRequest) recordExecution() {
 
 func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
+	if q.fills != nil {
+		q.fills.Advanced++
+	}
+	if q.choices != nil {
+		q.choices.Advanced++
+	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Advanced++
 	}
@@ -250,12 +288,16 @@ type scriptHelpSkips struct {
 }
 
 // Separate a diagnosis-only offer from declining an available retry.
-// Count choices only after the original frame and current plan match.
+// ModelRetry counts decoded retry replies for an offered retry, even if
+// the task has changed. Keep, Check and Retry require successful revalidation.
 type interpreterChoiceCounts struct {
-	Requested uint64 `json:"requested"`
-	Keep      uint64 `json:"keep"`
-	Check     uint64 `json:"check"`
-	Retry     uint64 `json:"retry"`
+	ModelRetry uint64 `json:"model_retry"`
+	Requested  uint64 `json:"requested"`
+	Keep       uint64 `json:"keep"`
+	Check      uint64 `json:"check"`
+	Retry      uint64 `json:"retry"`
+	Executed   uint64 `json:"executed"`
+	Advanced   uint64 `json:"advanced"`
 }
 
 type interpreterChoices struct {
@@ -297,7 +339,30 @@ func (s *ScriptHelpStatus) pathChoices(e *entity, p assistHelpPlan) *interpreter
 	return &g.WithoutRetry
 }
 
+// One row per endpoint, counting requests that offered a priced fill.
+// Paid counts the first debit even if the bill shrank or the return was
+// interrupted. Executed retains the full-quote settlement definition.
+type sharedFillCounts struct {
+	Requested uint64 `json:"requested"`
+	ModelFill uint64 `json:"model_fill"`
+	Keep      uint64 `json:"keep"`
+	Check     uint64 `json:"check"`
+	Fill      uint64 `json:"fill"`
+	Started   uint64 `json:"started"`
+	Paid      uint64 `json:"paid"`
+	Executed  uint64 `json:"executed"`
+	Advanced  uint64 `json:"advanced"`
+
+	// A smaller bill can still resume the original step. These observations
+	// never contribute to full-quote execution or knowledge attribution.
+	ReducedResumed  uint64 `json:"reduced_resumed"`
+	ReducedAdvanced uint64 `json:"reduced_advanced"`
+	ReducedPaused   uint64 `json:"reduced_paused"`
+}
+
 type ScriptHelpStatus struct {
+	PlayerFills   sharedFillCounts   `json:"player_fills,omitzero"`
+	ResidentFills sharedFillCounts   `json:"resident_fills,omitzero"`
 	PlayerPaths   sharedPathChoices  `json:"player_paths,omitzero"`
 	ResidentPaths sharedPathChoices  `json:"resident_paths,omitzero"`
 	Routing       scriptHelpRouting  `json:"routing,omitzero"`
@@ -309,6 +374,9 @@ type ScriptHelpStatus struct {
 }
 
 type assistHelpRequest struct {
+	reduced   bool // observe the resumed step without full-quote credit
+	fills     *sharedFillCounts
+	choices   *interpreterChoiceCounts // original path or interpreter group, retained through execution
 	skips     *scriptHelpSkips
 	route     activities.Route
 	goal      aiWaypoint
@@ -377,6 +445,9 @@ const assistHelpCallLimit = 3
 
 func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	s := &task.help
+	if q := s.progress; q != nil && q.reduced && q.plan.Checkpoint == w.assistHelpCheckpoint(e, task) {
+		q.fills.ReducedPaused++
+	}
 	s.clearPause()
 	s.denial = assistHelpUnsupported
 	switch task.reason {
@@ -531,8 +602,18 @@ func sendAssistHelp(e *entity, id, state, detail, previewID string) {
 
 func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 	q := &assistHelpRequest{plan: w.assistHelpPlan(e, task)}
-	if isResident(e) && w.aiActors != nil {
-		q.skips = &w.aiActors.scriptHelp.SharedSkips
+	if w.aiActors != nil {
+		if isResident(e) {
+			q.skips = &w.aiActors.scriptHelp.SharedSkips
+		}
+		if slices.Contains(q.plan.Options, "fill") {
+			q.fills = &w.aiActors.scriptHelp.PlayerFills
+			if e.aiActor != nil {
+				q.fills = &w.aiActors.scriptHelp.ResidentFills
+			}
+		} else if q.plan.Failure == assistReasonPath {
+			q.choices = w.aiActors.scriptHelp.pathChoices(e, q.plan)
+		}
 	}
 	if !w.requestScriptHelp(e, q, func(choice string, timedOut bool) {
 		w.settleAssistHelp(e, task, q, choice, timedOut)
@@ -540,9 +621,6 @@ func (w *World) askAssistHelp(e *entity, task *playerAssistTask) bool {
 		return false
 	}
 	s := &task.help
-	if q.plan.Failure == assistReasonPath {
-		w.aiActors.scriptHelp.pathChoices(e, q.plan).Requested++
-	}
 	s.unresolved = q.stats
 	s.request = q
 	s.calls++
@@ -629,6 +707,14 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			if actor != nil && actor.entity == e {
 				actor.planning = false
 			}
+			// Use the original offer, before either executor can discard a
+			// stale reply. Only this callback counts the model response.
+			if q.choices != nil && reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
+				q.choices.ModelRetry++
+			}
+			if q.fills != nil && reply.Goal == "fill" {
+				q.fills.ModelFill++
+			}
 			settle(reply.Goal, timedOut)
 		})
 	}()
@@ -673,17 +759,6 @@ func (w *World) settleAssistHelp(e *entity, task *playerAssistTask, q *assistHel
 	default:
 		if q.stats != nil {
 			q.recordChoice(choice)
-		}
-		if q.plan.Failure == assistReasonPath && w.aiActors != nil && q.stats != nil {
-			counts := w.aiActors.scriptHelp.pathChoices(e, q.plan)
-			switch choice {
-			case "retry":
-				counts.Retry++
-			case "check":
-				counts.Check++
-			case "keep":
-				counts.Keep++
-			}
 		}
 		q.choice = choice
 		switch choice {
@@ -781,8 +856,19 @@ func (w *World) applyAssistHelp(e *entity, task *playerAssistTask, q *assistHelp
 		s.Have = q.plan.Have
 		cmd := proto.AssistTaskControl{FillItems: q.plan.items, FillGold: q.plan.FillGold}
 		origin := assistRoutePoint{e.floor, e.x, e.y}
-		if _, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin, help: q}); why != "" {
+		fill, why := w.startGapFill(e, cmd, []scriptShortfall{s}, nil, gapFollowUp{resume: task, returnTo: &origin, help: q})
+		if why != "" {
 			return false
+		}
+		if counts := q.fills; counts != nil {
+			counts.Started++
+			supply := fill.care.supply
+			supply.onBought = func(_ *World, _ *entity, _ supplyLine, spent int) {
+				if spent > 0 {
+					counts.Paid++
+					supply.onBought = nil
+				}
+			}
 		}
 	default:
 		return false
@@ -956,9 +1042,13 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 // the unresolved request back to its planner.
 func (s *assistHelpState) advance() {
 	if q := s.progress; q != nil {
-		q.recordAdvance()
 		s.progress = nil
 		s.unresolved = nil
+		if q.reduced {
+			q.fills.ReducedAdvanced++
+			return
+		}
+		q.recordAdvance()
 	}
 }
 

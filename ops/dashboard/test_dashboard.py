@@ -108,7 +108,53 @@ const split = (extra, part) => ({
   exchange_guide:part,
 });
 const mixedGuide = guide => ({...preview, requested:2, valid:2, selected:2, executed:1, advanced:1, guide});
+const path = (executed, advanced) => ({...offered, executed, advanced});
+const paths = (shared, direct) => ({
+  player_paths:{with_retry:shared}, resident_paths:{with_retry:shared},
+  interpreter_choices:{path_with_retry:direct},
+});
+const returned = (model_retry, more) => ({...path(0, 0), retry:0, model_retry, ...more});
+const twice = {...done, requested:2, valid:2, selected:2, executed:2};
+const quote = {requested:1, keep:0, check:0, model_fill:1, fill:0, started:0, paid:0, executed:0, advanced:0};
+const paid = {...quote, fill:1, started:1, paid:1};
+const settled = {...paid, executed:1, advanced:1};
+const reduced = {...paid, reduced_resumed:1, reduced_advanced:1, reduced_paused:0};
+const paused = {...reduced, reduced_advanced:0, reduced_paused:1};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(pending, preview, {player_fills:quote, resident_fills:paid}),
+    line(preview, pending, {player_fills:{...quote, fill:1}, resident_fills:{...quote, model_fill:0}}),
+    line(twice, done, {...paths(path(1,0)), player_fills:settled, resident_paths:undefined, resident_fills:settled}),
+    line(done, done), // old line
+    line(done, done, {...paths(path(1,1)), player_fills:settled, resident_fills:settled}), // double allocation
+    line(preview, preview, {player_fills:{...paid, started:0}, resident_fills:{...paid, model_fill:0}}),
+    line(preview, preview, {player_fills:{...paid, paid:true}, resident_fills:{...paid, paid:undefined}}),
+    line(done, done, {player_fills:{...settled, paid:0}, resident_fills:{...settled, advanced:0}}),
+    line(preview, preview, {player_fills:reduced, resident_fills:paused}),
+    line(preview, preview, {player_fills:{...reduced, reduced_paused:1}, resident_fills:{...paused, reduced_advanced:true}}),
+    line(done, preview, {player_fills:{...reduced, ...settled}, resident_fills:{...paused, reduced_paused:undefined}}),
+  ]),
+  scriptHelpCards([
+    line(pending, {...idle, requested:2}, paths(returned(1), returned(0))),
+    line(done, twice, paths(returned(1, path(1, 1)), returned(1, path(1, 0)))),
+    line(done, done, paths(path(1, 1))), // predates model reply counts
+    line(done, done, paths(returned(0, path(1, 1)))), // more adoptions than replies
+    line(pending, pending, paths(returned(true))),
+    line(pending, pending, paths(returned(2))),
+    line({...idle, requested:1, valid:1}, idle, paths(returned(1, {check:1}))),
+    line(done, idle, paths(returned(1, {...path(1, 1), advanced:2}))),
+  ]),
+  scriptHelpCards([
+    line(preview, {...twice, executed:1}, paths(path(0, 0), path(1, 1))),
+    line(done, twice, paths(path(1, 1), path(1, 0))),
+    line(done, done, paths(offered)), // legacy, no outcomes
+    line(done, done, paths(path(1, undefined))),
+    line(done, done, paths(path(true, 1))),
+    line(done, done, paths(path(0, 1))),
+    line(done, twice, paths(path(1, 0), path(1, 1))), // player remainder impossible
+    line(idle, twice, paths(path(1, 1), path(1, 1))), // combined advances exceed total
+    line(idle, {...twice, executed:1}, {interpreter_choices:{path_with_retry:path(0, 0)}}),
+  ]),
   scriptHelpCards([
     line(mixedGuide(retry.guide), mixedGuide(fill.guide)),
     line(mixedGuide(done.guide), mixedGuide(undefined)),
@@ -236,8 +282,23 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 6，复核通过 5，启动 4，实际付款 4，按原报价结算 2，越过原步 2", player_fill)
+        self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 5，复核通过 5，启动 5，实际付款 5，按原报价结算 1，越过原步 1", resident_fill)
+        self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 1，原步再暂停 0", player_fill)
+        self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 0，原步再暂停 1", resident_fill)
+        self.assertNotIn("减量付款后", player_reply + resident_reply)
+        self.assertNotIn("共享辅助可补给", player_reply + resident_reply)
+        for card in (player_reply, resident_reply):
+            self.assertIn("共享辅助路径回复（2/8 线）请求 2，模型返回重试 2，复核通过 1，引擎执行 1，越过原步 1", card)
+        self.assertIn("解释器路径回复（2/8 线）请求 2，模型返回重试 1，复核通过 1，引擎执行 1，越过原步 0", resident_reply)
+        self.assertNotIn("模型返回重试", player_retry + resident_retry)
+        self.assertIn("共享辅助路径重试结果（2/9 线）选重试 2，引擎执行 1，越过原步 1", player_retry)
+        self.assertNotIn("解释器路径", player_retry)
+        self.assertIn("共享辅助路径重试结果（3/9 线）选重试 3，引擎执行 2，越过原步 1", resident_retry)
+        self.assertIn("解释器路径重试结果（3/9 线）选重试 3，引擎执行 3，越过原步 2", resident_retry)
+        self.assertNotIn("重试结果", paths + interpreter)
         paired = "同线携任务攻略（1/4 线）请求 1，复核有效 1，选重试或补给 1，引擎执行 "
         self.assertIn(paired + "1，越过原步 1", no_guide_preview)
         self.assertIn(paired + "0，越过原步 0", no_guide_done)
