@@ -502,6 +502,15 @@ func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *res
 		t.Error("missing battle pet on arrival")
 		return
 	}
+	// Released blocks stay in the ledger. The retry timer has already
+	// elapsed on the road, before training XP can close the gap.
+	b := r.workLedger.block(quoted.key)
+	if b == nil || b.Released.IsZero() || b.Released.Before(b.RetryAfter) ||
+		w.aiActors.workLedgerStats.BlockReleases != 1 || w.residentWorkGapClosed(e, b) {
+		t.Error("expected one timed release with the training gap still open on arrival")
+		return
+	}
+	released := b.Released
 	level, xp, petLevel, petXP := e.char.Level, e.char.Exp, pet.Level, pet.Exp
 	e.noenemy = 0
 	for range 1200 {
@@ -513,7 +522,7 @@ func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *res
 			continue
 		}
 		room := e.fight.room
-		if !atDestination() || room.npc != nil || e.aiActor.goal != "train" {
+		if !atDestination() || room.practiceArea != w.game.Battle.AreaAt(e.floor, e.x, e.y) || room.npc != nil || e.aiActor.goal != "train" {
 			t.Errorf("unexpected training fight on floor=%d goal=%s", e.floor, e.aiActor.goal)
 			return
 		}
@@ -522,7 +531,7 @@ func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *res
 		if e.fight != nil {
 			continue
 		}
-		t.Logf("area=%d level=%d→%d XP=%d→%d pet level=%d→%d XP=%d→%d", dest.Encounter, level, e.char.Level, xp, e.char.Exp, petLevel, pet.Level, petXP, pet.Exp)
+		t.Logf("area=%d level=%d→%d XP=%d→%d pet level=%d→%d XP=%d→%d", room.practiceArea.Index, level, e.char.Level, xp, e.char.Exp, petLevel, pet.Level, petXP, pet.Exp)
 		if e.char.Level != level || pet.Level != petLevel || e.char.Exp <= xp || pet.Exp <= petXP {
 			t.Error("expected first encounter XP for rider and pet without a level change")
 		}
@@ -531,6 +540,13 @@ func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *res
 			t.Error("unexpected sale or pet preparation credit after training")
 		}
 		checkTrainingBlock(t, w, r.workLedger, quoted)
+		w.observeResidentWorkLedger(e)
+		checkTrainingBlock(t, w, r.workLedger, quoted)
+		b = r.workLedger.block(quoted.key)
+		if b == nil || b.Released != released || w.aiActors.workLedgerStats.BlockReleases != 1 ||
+			!w.residentWorkGapClosed(e, b) {
+			t.Error("expected training XP to close the gap without a second release")
+		}
 		return
 	}
 	t.Error("no settled training encounter at quoted destination")
