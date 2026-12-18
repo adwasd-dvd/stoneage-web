@@ -776,7 +776,7 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 			if target := w.residentPetPracticeTarget(e, pet); target > 6 {
 				reason = fmt.Sprintf("继续培养%s到 Lv.%d，接上阿布补练", pet.displayName(), target)
 				if camp, ok := w.residentMountCamp(e, practice); ok {
-					reason = fmt.Sprintf("到%s培养%s到 Lv.%d，复查骑乘收益", camp.name, pet.displayName(), target)
+					reason = fmt.Sprintf("到%s培养%s到 Lv.%d，复查培养收益", camp.name, pet.displayName(), target)
 					campReason, campID = reason, w.campReference(e, practice, camp)
 				}
 				rate = max(rate, 3.5)

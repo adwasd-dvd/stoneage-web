@@ -589,6 +589,15 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 		if limit := w.residentMountPracticeLimit(e, pet, veteran); limit > 0 {
 			return limit
 		}
+		// Finish the outskirts session at 25. Only restart at home with
+		// the veteran available, then keep the same comparison on the road.
+		r := e.aiActor.resident
+		if pet.Level >= 25 && r.circuit != nil && r.circuit.villageFloor == fishingVillage &&
+			(e.floor == fishingVillage || r.practicePet == pet && (r.mountCampArea != 0 || r.abuPracticePet == pet || r.trainingRoute != nil || e.floor == 10006)) &&
+			(w.game.Ride == nil || w.mountSprite(e, w.petSprite(pet)) == 0) &&
+			w.residentPetInvestmentUpgrade(pet, []*Pet{veteran}) {
+			return min(veteran.Level, e.char.Level, petMaxLevel(pet), nextPracticeReview(pet.Level))
+		}
 		return 16
 	}
 	if w.game.Ride != nil && e.pets.Ride < 0 && w.mountSprite(e, w.petSprite(pet)) != 0 && pet.Trans == 0 {
@@ -667,7 +676,11 @@ func (w *World) residentMountPracticeLimit(e *entity, pet, veteran *Pet) int {
 		return min(25, limit)
 	}
 	// Keep milestones fixed between reviews, including after a level jump.
-	return min(limit, 25+((pet.Level-25)/residentPracticeLevels+1)*residentPracticeLevels)
+	return min(limit, nextPracticeReview(pet.Level))
+}
+
+func nextPracticeReview(level int) int {
+	return 25 + ((level-25)/residentPracticeLevels+1)*residentPracticeLevels
 }
 
 // A single battle can cross several levels. Reuse the nursery decision
@@ -924,7 +937,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		if pet.HP*4 < w.petMaxHP(pet)*3 {
 			return w.recoverResidentFieldPet(e)
 		}
-		e.aiActor.goal = fmt.Sprintf("在%s带练%s，Lv.%d 复查骑乘收益", stop.name, pet.displayName(), target)
+		e.aiActor.goal = fmt.Sprintf("在%s带练%s，Lv.%d 复查培养收益", stop.name, pet.displayName(), target)
 		markResidentActivity(e, activityPetPractice)
 		w.walkResidentPracticeArea(e, aiWaypoint{x: stop.x, y: stop.y}, stop.encounter)
 		return true
@@ -935,7 +948,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		}
 		w.pauseResidentTraining(e)
 		w.beginResidentPractice(e, slot)
-		e.aiActor.goal = fmt.Sprintf("去阿布培养骑宠%s，Lv.%d 复查骑乘收益", pet.displayName(), target)
+		e.aiActor.goal = fmt.Sprintf("去阿布培养%s，Lv.%d 复查培养收益", pet.displayName(), target)
 		markResidentActivity(e, activityPetPractice)
 		return true
 	} else if target > 6 {

@@ -1,6 +1,9 @@
 package world
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestResidentPetForecastUsesSameTargetAndNativeLevelCap(t *testing.T) {
 	w, _, game := setup(t)
@@ -126,6 +129,37 @@ func TestResidentLongTermPetPractice(t *testing.T) {
 		p.Level = 25
 		if w.residentBabyForPractice(e) == slot {
 			t.Error("unbounded practice")
+		}
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		r.practicePet, r.previousBattlePet, e.pets.Battle = nil, nil, old
+		e.pets.LearnRide = 0
+		if target := w.residentPetPracticeTarget(e, p); target != 29 || !w.residentMountAbuReady(e, slot) || w.residentPetPracticeOffer(e) != slot {
+			t.Fatalf("battle prospect target=%d compatible=%d abu=%t offer=%d", target, w.mountSprite(e, w.petSprite(p)), w.residentMountAbuReady(e, slot), w.residentPetPracticeOffer(e))
+		}
+		r.intent = residentIntent{Goal: "pet", Until: w.now().Add(time.Minute)}
+		if !w.stepResidentPetPracticeFor(e, nil) || r.previousBattlePet != v || e.pets.Battle != slot || w.residentAbuPetPractice(e).target != 29 {
+			t.Fatal("no supervised Abu handoff")
+		}
+		for _, level := range []int{26, 29, 45, 48} {
+			p.Level = level
+			if got := w.residentPetPracticeTarget(e, p); got != min(v.Level, nextPracticeReview(level)) {
+				t.Fatalf("at %d target %d", level, got)
+			}
+		}
+		p.Level = 29
+		born := p.Born
+		p.Born = &[4]int{3999, 3999, 3999, 3999}
+		if w.residentPetPracticeTarget(e, p) > p.Level {
+			t.Fatal("ignored poor measured growth")
+		}
+		w.improveResidentBattlePet(e)
+		if e.pets.Battle != old || r.practicePet != nil {
+			t.Fatal("veteran not restored")
+		}
+		p.Born = born
+		p.CommissionID = 1
+		if w.residentPetPracticeTarget(e, p) > p.Level {
+			t.Fatal("training commissioned pet")
 		}
 		p.Level = 16
 		p.CommissionID = 1
