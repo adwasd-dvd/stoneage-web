@@ -111,8 +111,8 @@ func TestSpecialLessonWindows(t *testing.T) {
 				t.Error(tc, p.char.Gold, p.pets.Pets[student].Skills)
 			}
 		})
-		if tc.skill == 612 {
-			checkLearnedProperty(t, w, id, student, cl)
+		if tc.skill == 612 || tc.skill == 541 || tc.skill == 542 {
+			checkLearnedAttack(t, w, id, student, cl, tc.skill, list[row-1].Name)
 		}
 	}
 	if w.Panics() != 0 {
@@ -120,7 +120,7 @@ func TestSpecialLessonWindows(t *testing.T) {
 	}
 }
 
-func checkLearnedProperty(t *testing.T, w *World, id, slot int, cl *fakeClient) {
+func checkLearnedAttack(t *testing.T, w *World, id, slot int, cl *fakeClient, skill int, name string) {
 	t.Helper()
 	cl.take()
 	w.Do(func() {
@@ -135,17 +135,21 @@ func checkLearnedProperty(t *testing.T, w *World, id, slot int, cl *fakeClient) 
 		t.Fatal("missing battle after reload")
 	}
 	w.BattleCommand(id, "guard", -1, -1)
-	w.BattlePetCommand(id, 0, start.MySlot+5)
+	target := 10
+	if skill == 612 {
+		target = start.MySlot + 5
+	}
+	w.BattlePetCommand(id, 0, target)
 	turn, ok := find[*proto.BattleTurn](cl.take())
 	if !ok {
 		t.Fatal("no turn")
 	}
 	for _, ev := range turn.Events {
-		if ev.Actor == start.MySlot+5 && ev.Skill == "魔之诅咒" && ev.Kind == string(battle.None) {
+		if ev.Actor == start.MySlot+5 && ev.Skill == name && (skill == 612 && ev.Kind == string(battle.None) || skill != 612 && ev.Kind == string(battle.Attack) && ev.Target == target) {
 			return
 		}
 	}
-	t.Fatal("missing property cast", turn.Events)
+	t.Fatal("missing learned attack", name, turn.Events)
 }
 
 func TestResidentSpecialLesson(t *testing.T) {
@@ -153,7 +157,7 @@ func TestResidentSpecialLesson(t *testing.T) {
 		file               string
 		temp, skill, price int
 	}{
-		{"05", 1047, 602, 2500}, {"05", 981, 600, 1000}, {"05", 1133, 830, 2000},
+		{"05", 169, 541, 1000}, {"05", 968, 542, 1000}, {"05", 1047, 602, 2500}, {"05", 981, 600, 1000}, {"05", 1133, 830, 2000},
 		{"05", 1060, 612, 3000},
 		{"04", 957, 503, 2000}, {"08", 1133, 830, 2000}, {"06", 1178, 831, 10000}, {"08", 1186, 832, 10000}, {"08", 1179, 833, 10000},
 	} {
@@ -186,7 +190,7 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		}
 		if skill == 503 {
 			// A previously learned transformation must not block another trainer.
-			p.Skills[1] = 600
+			p.Skills[1], p.Skills[2], p.Skills[3] = 600, 541, 542
 		}
 		learn := w.stepResidentSpecialLesson
 		if skill == 602 {
@@ -197,7 +201,7 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 			t.Error("full bar")
 		}
 		p.Skills[0] = -1
-		if skill == 600 || skill == 602 {
+		if skill == 600 || skill == 602 || skill == 541 || skill == 542 {
 			p.Skills[2] = skill
 			if learn(e) || e.char.Gold != 140000 || p.Skills[0] != -1 {
 				t.Error("innate skill repurchased")
@@ -233,6 +237,10 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
 		player.HP, player.MaxHP, player.Def = 800, 800, 300
 		pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.Def, pet.Quick = 60, 100, 250, 250, 150, 100
+		if skill == 541 || skill == 542 {
+			pet.HP, pet.MaxHP, pet.FixDef, pet.FixQuick = 500, 500, 150, 100
+			foe.Quick, foe.FixQuick = 119, 119
+		}
 		if skill == 600 {
 			pet.HP, pet.MaxHP, pet.FixDef = 500, 500, 150
 			foe.HP, foe.MaxHP = 50000, 50000
@@ -246,6 +254,30 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != skill {
 			t.Errorf("lesson command %+v %+v", ft.cmd, ft.petCmd)
 			return
+		}
+		if skill == 541 || skill == 542 {
+			ft.cmd.Kind = battle.Capture
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("capture")
+			}
+			ft.cmd.Kind = battle.Attack
+			pet.HP = 100
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("low HP")
+			}
+			pet.HP = 500
+			foe.Atk = 500
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("incoming damage")
+			}
+			foe.Atk = 2
+			if skill == 542 {
+				foe.Quick = 80
+				if residentFieldAttack(e, ft, pet, 10) != nil {
+					t.Error("already faster")
+				}
+				foe.Quick = 119
+			}
 		}
 		before := ft.b.EstimateNormalHit(pet, foe)
 		if skill == 612 {
@@ -294,7 +326,7 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 					hits++
 				}
 			}
-			if foe.HP >= 2000 || hits == 0 || skill == 830 && (hits < 3 || hits > 5 && hits != 8) || (skill == 831 || skill == 833) && hits != 4 || skill == 832 && hits != 1 {
+			if foe.HP >= 2000 || hits == 0 || skill == 541 && (hits < 3 || hits > 10) || skill == 542 && hits != 1 || skill == 830 && (hits < 3 || hits > 5 && hits != 8) || (skill == 831 || skill == 833) && hits != 4 || skill == 832 && hits != 1 {
 				t.Error("skill attack", skill, hits, foe.HP)
 			}
 			foe.HP = foe.MaxHP / 2
@@ -424,4 +456,15 @@ func TestVillageSkillInnate(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestVillagePhysicalGuide(t *testing.T) {
+	checkNearbyGuide(t, "疾速攻击怎么学？", "狂暴攻击怎么用？")
+	var brain AIActorBrain
+	for q, want := range map[string]string{"疾速攻击": "艾迪希洛", "狂暴攻击": "35%"} {
+		hits := brain.QueryGuide(q)
+		if len(hits) != 1 || !strings.Contains(hits[0].Excerpt, want) || len([]rune(hits[0].Excerpt)) > MaxChatRunes {
+			t.Error(q, hits)
+		}
+	}
 }
