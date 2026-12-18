@@ -443,3 +443,27 @@ func TestResidentBBSUnsettledConflictSurvivesRingWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestResidentBBSCampConflictUntilStale(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, _ := bbsResidents(t, w, 2, true)
+		for i, a := range actors {
+			post := &ResidentBBSPost{Version: 1, ID: 71, Seq: i, Line: w.aiActors.line, Board: "chat", Author: a.aiActor.key, Created: w.now().Unix(), Event: &ResidentBBSEvent{Kind: campEvent, Camp: &residentCampEvidence{Area: 478}}}
+			w.saveResidentBBSPost(post)
+		}
+		if !w.Flush(5 * time.Second) {
+			t.Fatal("flush")
+		}
+		for range 2 {
+			if err := w.EnableResidentBBS(); err != nil {
+				t.Fatal(err)
+			}
+			b := w.aiActors.bbs
+			b.nextSeq["chat"] = residentBBSRing
+			if seq, ok := w.residentBBSSlot("chat"); !ok || seq != residentBBSRing+2 || !b.conflictedIDs[71] {
+				t.Fatal("conflicting camp posts exposed to ring replacement")
+			}
+		}
+	})
+}
