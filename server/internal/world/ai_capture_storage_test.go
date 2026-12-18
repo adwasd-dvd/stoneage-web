@@ -984,3 +984,121 @@ func checkCampReader(t *testing.T, w *World, e *entity, original Pet, old int, s
 		t.Fatal("wrong area")
 	}
 }
+
+func TestCaptureStorageFordMount(t *testing.T) {
+	for _, leg := range fordMountLegs {
+		t.Run(leg.id, func(t *testing.T) {
+			caught := 0
+			for seed := 0; seed < 4; seed++ {
+				testCaptureStorageAt(t, arrivalTarget{floor: fishingVillage, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+					r := e.aiActor.resident
+					p := w.aiActors.scripts[leg.id]
+					if p == nil {
+						t.Fatalf("missing mount program, flight %v walk %v", w.aiActors.scripts[fordMountFlight] != nil, w.aiActors.scripts[leg.source] != nil)
+					}
+					for _, plan := range residentActivities {
+						e.setEventDone(plan.Event)
+					}
+					target, _ := arrivalFor(p)
+					for sprite := 100000; sprite < 100100; sprite++ {
+						e.char.Sprite = sprite
+						if w.residentFirstMountRoute(e, target) {
+							break
+						}
+					}
+					if !w.residentFirstMountRoute(e, target) {
+						t.Fatal("no compatible sprite")
+					}
+					def, price := w.residentScriptFeatherQuote(e, 5000)
+					if def == nil || price <= 0 {
+						t.Fatal("no quote")
+					}
+					before := e.char.Gold
+					cost := petPoolCost(e) + price
+					old := e.inv[data.EquipSlots]
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[2609])
+					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("storage with blocked flight")
+					}
+					e.inv[data.EquipSlots] = old
+					e.char.Gold = w.residentProtectedGold(e) + cost - 1
+					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("unfunded trip")
+					}
+					e.char.Gold = before
+					if offer, rate := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != p {
+						t.Fatalf("expected %s, no offer=%t, score=%v", p.ID, offer == nil, rate)
+					}
+					if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) || r.captureStorage == nil {
+						t.Fatalf("no trip: %s ready=%v depart=%v slot=%d trial=%v", e.aiActor.goal, w.residentScriptReady(e, p), w.fordMountDeparture(e, p), w.captureStorageSlot(e, p), residentScriptTrialReady(p))
+					}
+					now := w.now()
+					w.now = func() time.Time { return now }
+					w.Rules.EncounterRate = 1
+					w.rnd = rand.New(rand.NewPCG(836, 1))
+					resumed := false
+					for range 3200 {
+						now = now.Add(200 * time.Millisecond)
+						e.stepTokens = 2
+						e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+						if e.fight != nil {
+							w.aiBattleCommands(e)
+							w.tryResolve(e.fight.room)
+							continue
+						}
+						if r.captureStorage != nil {
+							w.stepCaptureStorage(e)
+							continue
+						}
+						if r.script == nil || r.script.arrival != nil {
+							break
+						}
+						if !resumed && e.floor == 5000 && seed == 0 {
+							if !w.suspendResidentScript(e, "飞行后暂停") || !w.resumeResidentScript(e) || r.script == nil || r.script.entryID != p.ID {
+								t.Fatal("lost paid flight")
+							}
+							resumed = true
+						}
+						w.stepResidentScript(e)
+					}
+					if seed == 0 && !resumed {
+						t.Fatal("missing landing")
+					}
+					t.Logf("%s sprite=%d floor=%d/%d/%d stored=%d cost=%d want=%d goal=%s", target.pet, e.char.Sprite, e.floor, e.x, e.y, len(e.pets.Pool), before-e.char.Gold, cost, e.aiActor.goal)
+					if r.script == nil || r.script.arrival == nil || !target.at(e) || len(e.pets.Pool) != 1 || before-e.char.Gold != cost {
+						t.Fatalf("arrival failed: %s", r.review)
+					}
+					run := r.script
+					w.rnd = rand.New(rand.NewPCG(763+uint64(seed), 10))
+					for range 985 {
+						now = now.Add(time.Second)
+						w.stepResidentScript(e)
+						if r.script != run {
+							break
+						}
+						for turn := 0; turn < 20 && e.fight != nil; turn++ {
+							w.aiBattleCommands(e)
+							w.tryResolve(e.fight.room)
+						}
+					}
+					pet := e.pets.Pets[4]
+					t.Logf("%s seed=%d battles=%d sightings=%d attempts=%d caught=%t", target.pet, seed, run.huntBattles, run.huntSightings, run.huntAttempts, run.huntCaught)
+					if r.script == run || run.huntBattles > 96 {
+						t.Fatal("hunt did not stop")
+					}
+					if pet == nil && !run.huntCaught && run.huntBattles >= 90 {
+						return
+					}
+					if pet == nil || pet.Level != 1 || pet.Name != target.pet || w.aiActors.arrivals.Caught != 1 {
+						t.Fatalf("not caught %+v", w.aiActors.arrivals)
+					}
+					caught++
+				})
+			}
+			if caught == 0 {
+				t.Fatal("no capture across four trips")
+			}
+
+		})
+	}
+}
