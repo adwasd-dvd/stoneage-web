@@ -1298,7 +1298,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			if trip.cap == 50 && e.floor == 5000 && w.countItem(e, 13063) == 1 && w.countItem(e, 13065) == 2 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 19165-4000-375-15*75 {
 				forestStocked = true
 			}
-			if trip.cap == 55 && (i%1500 == 0 || i < 25 || i < 600 && i%50 == 0) {
+			if trip.cap == 55 && (i%1500 == 0 || i < 25 || i < 600 && i%50 == 0 || i >= 480 && i < 570 && i%4 == 0) {
 				if i < 10 {
 					q, ok := w.mmFordQuote(e)
 					r := e.aiActor.resident

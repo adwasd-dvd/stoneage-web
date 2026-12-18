@@ -229,7 +229,7 @@ func (w *World) residentMMFordSupply(e *entity) *Pet {
 	}
 	if fordStockCap(q.cap) {
 		slot, _, _ := journeyPet(e)
-		if e.pets.Battle == slot || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
+		if e.pets.Battle == slot && (q.cap == 45 || w.fordVeteran(e, q.pet) == nil) || !w.residentBattlePetAvailable(e, e.pets.Battle) || !w.marefiaRouteReady(e, mmFordWalk, 5000, 30104) {
 			return nil
 		}
 		if e.floor == 5000 {
