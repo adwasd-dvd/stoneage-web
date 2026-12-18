@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sa/server/internal/data"
 )
 
 func TestResidentMarefiaAirport(t *testing.T) {
@@ -418,11 +420,10 @@ func testKaluReload(t *testing.T, checkpoint int) {
 		w.now = func() time.Time { return now }
 		w.Rules.EncounterRate = 0
 		w.aiActors.adaptiveTraining = true
-		w.RecordAIHistory = true
 		for i := 0; i < 1800; i++ {
 			now = now.Add(time.Second)
 			e.stepTokens = StepBurst
-			before, place := e.char.Gold, e.floor
+			before, place, bag := e.char.Gold, e.floor, *e.inv
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
 			// On wake the resident can improve its gear before boarding.
@@ -430,16 +431,25 @@ func testKaluReload(t *testing.T, checkpoint int) {
 			if checkpoint == fishingVillage && until == 4000 && before != e.char.Gold {
 				spent := before - e.char.Gold
 				gear := false
-				for _, event := range p.history {
-					if event.Kind == "装备" && event.At == now.Unix() && strings.HasPrefix(event.Text, fmt.Sprintf("花 %d 石币装备 ", spent)) {
-						gear = true
-						break
+				for i, it := range e.inv[:data.EquipSlots] {
+					if it == nil || it == bag[i] {
+						continue
+					}
+					for _, npc := range w.floors[place] {
+						if !ordinaryAIShop(npc) {
+							continue
+						}
+						for _, good := range w.npcShopGoods(npc) {
+							if good.price == spent && good.def.ID == it.ID {
+								gear = true
+								t.Log("gear receipt", place, it.ID, spent)
+							}
+						}
 					}
 				}
-				if !gear || spent <= 0 || gold-spent < 41920 {
+				if place != fishingCircuit.gearShopFloor || !gear || spent <= 0 || gold-spent < 42500-580 {
 					t.Error("unexpected expense", place, e.floor, spent, gear)
 				}
-				t.Log("gear receipt", place, spent)
 				gold -= spent
 			}
 			if until == checkpoint && e.floor == checkpoint && w.countItem(e, ticket) == 1 || until == 4000 && e.pets.Pets[0].LimitLevel == 35 {
