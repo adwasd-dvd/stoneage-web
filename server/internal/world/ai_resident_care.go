@@ -215,7 +215,7 @@ func (w *World) noteResidentSupplyBought(e *entity, line supplyLine, spent int) 
 	switch line.category {
 	case supplyPetFood:
 		w.recordAIProfile(e.aiActor, "养宠", "购买"+name)
-	case supplyGear, supplyEnergy:
+	case supplyGear, supplyEnergy, supplyCamp:
 		w.recordAIProfile(e.aiActor, "补给", fmt.Sprintf("向%s买%s ×%d，花 %d 石币", line.shop.name, name, line.count, spent))
 	}
 	switch line.category {

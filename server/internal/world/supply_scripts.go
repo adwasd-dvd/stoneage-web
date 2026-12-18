@@ -29,10 +29,13 @@ const (
 	supplyFeather                           // the village's own return feather
 	supplyItem                              // one named item asked for by the gap-fill path
 	supplySell                              // sell bag junk at the shop until enough bag slots are free (#636, #635)
+	supplyCamp                              // resident-only field medicine for a supervised mount trip
 )
 
 func (c supplyCategory) label() string {
 	switch c {
+	case supplyCamp:
+		return "练宠回复药"
 	case supplyGear:
 		return "装备"
 	case supplyEnergy:
@@ -67,6 +70,7 @@ const supplyApproachRange = 85
 // supplyLine is one purchase on the order. Category lines are quoted again
 // at the counter; an item line buys the named item until the count is held.
 type supplyLine struct {
+	campPet        *Pet
 	stockProgram   *activities.Script
 	ledgerOrder    *residentLedgerSupplyQuote
 	heroEntryFare  bool
@@ -480,6 +484,16 @@ func (w *World) supplyLineCount(e *entity, c *aiResidentCircuit, line supplyLine
 	case price != line.good.price:
 		return 0, fmt.Sprintf("%s的报价从 %d 变为 %d 石币，需要重新确认", name, line.good.price, price)
 	}
+	if line.category == supplyCamp {
+		if line.campPet == nil || w.campSupplyPet(e, false) != line.campPet {
+			return 0, ""
+		}
+		o := w.campSupplyOffer(e, line.campPet)
+		if o.shop != line.shop || o.good.def.ID != line.good.def.ID {
+			return 0, ""
+		}
+		return min(left, o.count), ""
+	}
 	if line.category == supplyItem {
 		return min(left, line.need-w.contractItemCount(e, line.item)), ""
 	}
@@ -499,6 +513,11 @@ func (w *World) stepCareSupply(e *entity, task *playerAssistTask) {
 	care := task.care
 	s, c := care.supply, care.circuit
 	if s.next >= len(s.lines) {
+		if len(s.lines) == 1 && s.lines[0].category == supplyCamp && c != nil && e.floor == c.clinicFloor {
+			goal := c.leaveClinic[care.side]
+			w.walkPlayerAssistRoute(e, task, activities.Route{Floor: e.floor, At: activities.Point{goal.x, goal.y}, Action: "buy"}, goal)
+			return
+		}
 		if w.stepAssistHelpReturn(e, task) {
 			return
 		}
