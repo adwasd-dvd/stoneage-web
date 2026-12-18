@@ -196,6 +196,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Handback: 1}
 					if mode == "fare-expired" || mode == "proof-revised" || mode == "mixed-revised" {
 						want = ScriptHelpStats{Requested: 1, WithFeatherProof: 1, Handback: 1}
+						want.FeatherProof.Requested = 1
 					}
 					if withFare {
 						want.ForumFareWarning.Requested = 1
@@ -258,6 +259,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				if withProof {
 					want.WithFeatherProof = 1
+					want.FeatherProof = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
 				}
 				if got := w.aiActors.scriptHelp.Resident; got != want {
 					t.Errorf("before flight %+v", got)
@@ -281,6 +283,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				if withProof {
 					want.AdvancedWithFeatherProof = 1
+					want.FeatherProof.Advanced = 1
 				}
 				if w.aiActors.scriptHelp.Resident != want || task.help.progress != nil {
 					t.Errorf("flight %+v", w.aiActors.scriptHelp)

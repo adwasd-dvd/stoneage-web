@@ -104,6 +104,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		}
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
+		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, Fill: 1}
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson = publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
@@ -296,6 +297,8 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Routing.PlayerAttempts++
 		want.Player.Requested++
 		want.Player.WithFeatherProof++
+		want.Player.FeatherProof.Requested++
+		want.Player.FeatherProof.Fill++
 		want.Player.Valid++
 		want.Player.Selected++
 		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
@@ -327,6 +330,9 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 			t.Fatal("the original script should resume after exactly one purchase")
 		}
 		want.Player.Executed = 1
+		if mixedHistory {
+			want.Player.FeatherProof.Executed = 1
+		}
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Executed = 1
 		}
@@ -373,6 +379,7 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Advanced = 1
 		}
+		want.Player.FeatherProof.Advanced = min(1, want.Player.WithFeatherProof)
 		want.Player.AdvancedWithFeatherProof = min(1, want.Player.WithFeatherProof)
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
@@ -1479,6 +1486,43 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	}
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
 		if f[key] != 1 {
+			t.Fatalf("wrong %s: %s", key, raw)
+		}
+	}
+}
+
+func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
+	var stats ScriptHelpStats
+	q := assistHelpRequest{stats: &stats}
+	q.plan.PriorFeatherFlight = "历史记录"
+	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.recordRequest()
+		q.recordChoice(choice)
+	}
+	q.recordExecution()
+	q.recordAdvance()
+	q.plan.PriorFeatherFlight = ""
+	q.recordRequest()
+	q.recordChoice("fill")
+	q.recordExecution()
+	q.recordAdvance()
+	raw, err := json.Marshal(stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Requested uint64            `json:"with_feather_proof"`
+		Advanced  uint64            `json:"advanced_with_feather_proof"`
+		Proof     map[string]uint64 `json:"feather_proof"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested {
+		t.Fatalf("unexpected proof totals: %s", raw)
+	}
+	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
+		if got.Proof[key] != 1 {
 			t.Fatalf("wrong %s: %s", key, raw)
 		}
 	}
