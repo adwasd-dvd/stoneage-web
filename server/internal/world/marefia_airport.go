@@ -331,18 +331,15 @@ func (w *World) airportFeatherSlot(e *entity) int {
 	return -1
 }
 
-// Tie the walking suffix to the reviewed route and existing gate cooldown.
+// Bind the walking suffix to the paid route even across a long shutdown.
 // The restored task never has permission or budget to pay another NPC.
-func quarryReceipt(d residentTrainingDestination) string {
-	return "mm-quarry:" + assistPlanRouteHash(d)
-}
 func (w *World) quarrySuffix(e *entity) int {
 	if e.floor != 31301 && e.floor != 300 {
 		return -1
 	}
 	d := w.importedAssistRoutes[mmQuarryReturn]
 	r := e.aiActor.resident
-	if d.program == nil || d.script == nil || d.floor != 5000 || d.program.ID != mmQuarryReturn || d.script.ID != mmQuarryReturn || d.program.Unavailable != "" || e.party != nil || residentHasFreight(e) || !w.now().Before(r.nativeRouteFees[quarryReceipt(d)]) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmQuarryReturn}) || w.residentScriptOnHold(mmQuarryReturn, e.floor) {
+	if d.program == nil || d.script == nil || d.floor != 5000 || d.program.ID != mmQuarryReturn || d.script.ID != mmQuarryReturn || d.program.Unavailable != "" || e.party != nil || residentHasFreight(e) || r.quarryPaidRoute == "" || r.quarryPaidRoute != assistPlanRouteHash(d) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmQuarryReturn}) || w.residentScriptOnHold(mmQuarryReturn, e.floor) {
 		return -1
 	}
 	gate, idx, dist := -1, -1, 60

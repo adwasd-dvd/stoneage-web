@@ -1351,9 +1351,18 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 			}
 			if trip.cap == 60 && paidReload {
 				if e.floor == 31301 && !reloaded {
+					now = now.Add(time.Hour)
 					w, e = reloadPracticeResident(t, w, e, &now)
 					if e == nil || e.floor != 31301 || e.char.Gold != 12465 || w.quarrySuffix(e) < 0 {
 						t.Fatal("lost paid crossing")
+					}
+					hp, _ := w.maxHPMP(e)
+					e.char.HP = hp * 74 / 100
+					if residentGatePaid(e.aiActor.resident.nativeRouteFees, seaPasses[jiluPassID].tollKey(), now) {
+						t.Fatal("gate cooldown should have expired")
+					}
+					if _, leg := w.residentMarefiaLeg(e); leg != mmQuarryReturn {
+						t.Fatal("paid walk at travel health", leg)
 					}
 					m = e.pets.Pets[slot]
 					reloaded = true
@@ -1365,7 +1374,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidRelo
 					resumed = true
 				}
 				if e.floor == 5000 {
-					if !reloaded || !resumed || !crossed || e.char.Gold != 12465 {
+					if !reloaded || !resumed || !crossed || e.char.Gold != 12465 || e.aiActor.resident.quarryPaidRoute != "" {
 						t.Fatal("paid continuation", reloaded, resumed, e.char.Gold)
 					}
 					return

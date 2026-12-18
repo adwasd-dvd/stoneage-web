@@ -148,6 +148,7 @@ func (r *aiResident) rememberHeroFare(until time.Time) {
 
 func (r *aiResident) restoreTravelFees(state *aiActorSave, now time.Time) {
 	r.nativeRouteFees = state.NativeRouteFees
+	r.quarryPaidRoute = state.QuarryPaidRoute
 	// Older saves may have only the last paid outcome. Preserve it before
 	// the next (possibly free) visit overwrites that outcome.
 	if out := state.ScriptExperience[residentHeroIslandEntryScript.ID]; out.InputValue > 0 && now.Before(out.Until) {

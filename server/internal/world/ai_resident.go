@@ -115,6 +115,7 @@ type aiResident struct {
 	nativeRouteStep, nativeRouteFailures         int
 	nativeRouteRetry                             time.Time
 	airportWaitUntil                             time.Time
+	quarryPaidRoute                              string // Paid walking suffix, independent of the short gate cooldown.
 	nativeRouteFees                              map[string]time.Time
 	fordeShortcutLoadout                         *residentTrainingLoadout
 	intent                                       residentIntent

@@ -148,6 +148,7 @@ type aiActorSave struct {
 	ScriptExperience   map[string]residentScriptExperience `json:"aiScriptExperience,omitempty"`
 	AssistWorkflow     *residentAssistWorkflowCheckpoint   `json:"aiAssistWorkflow,omitempty"`
 	ScriptCheckpoint   *scriptCheckpoint                   `json:"aiScriptCheckpoint,omitempty"` // #657
+	QuarryPaidRoute    string                              `json:"aiQuarryPaidRoute,omitempty"`
 	NativeRouteFees    map[string]time.Time                `json:"aiNativeRouteFees,omitempty"`
 	NextBackupStorage  time.Time                           `json:"aiNextBackupStorage,omitzero"`
 	DeferredHunt       *residentDeferredHunt               `json:"aiDeferredHunt,omitempty"`
@@ -653,6 +654,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 			state.ScriptCheckpoint = cp
 		}
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
+		state.QuarryPaidRoute = p.resident.quarryPaidRoute
 		state.NextBackupStorage = p.resident.nextBackupStorage
 		if note := p.resident.deferredHunt; note != nil && w.now().Before(note.Until) {
 			state.DeferredHunt = note

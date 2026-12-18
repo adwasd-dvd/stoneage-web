@@ -201,6 +201,11 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || !e.eventDone(70) || !w.hasItem(e, 19624) || !w.residentBattlePetAvailable(e, e.pets.Battle) {
 		return nil, ""
 	}
+	// A paid walk can finish even when the next practice session needs
+	// supplies. Use the shared travel safety threshold until arrival.
+	if m.LimitLevel == 60 && fordStage(e, m) && w.quarrySuffix(e) >= 0 && !w.belowEncounterHP(e, 40) {
+		return m, mmQuarryReturn
+	}
 	trip := practiceTripFor(m.LimitLevel)
 	if trip == nil || trip.cap == 79 && !fordStage(e, m) || (trip.cap == 60 || trip.cap == 65) && (!trip.allowed(e) || w.mmCaveGate() == nil) || e.pets.Battle == slot && (trip.cap == 45 || !fordStage(e, m) || w.fordVeteran(e, m) == nil) {
 		return nil, ""
@@ -261,9 +266,6 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 		return nil, ""
 	}
 	d := w.importedAssistRoutes[site.walk]
-	if trip.cap == 60 && w.quarrySuffix(e) >= 0 {
-		return m, mmQuarryReturn
-	}
 	switch e.floor {
 	case 40, 3300, 3400, 21201, 20105, 6000, 31901, 30703, 31201, fishingElderHouse, fishingVillage:
 		if trip.cap == 45 && e.floor != 3300 && e.floor != 3400 || trip.cap != 45 && e.floor != trip.previous() && e.floor != fishingElderHouse && e.floor != fishingVillage {

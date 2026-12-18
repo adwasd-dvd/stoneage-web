@@ -178,7 +178,7 @@ func (w *World) settleSeaPass(p, n *entity, passID string) {
 		// Share the physical gate and approach cooldowns with training routes.
 		w.rememberResidentRouteFee(p, spec.tollKey())
 		if quarry && p.assistTask != nil && p.assistTask.start.ID == mmQuarryReturn && p.assistTask.training != nil {
-			w.rememberResidentRouteFee(p, quarryReceipt(p.assistTask.training.destination))
+			p.aiActor.resident.quarryPaidRoute = assistPlanRouteHash(p.assistTask.training.destination)
 		}
 		if passID == jiluPassID {
 			w.rememberResidentRouteFee(p, "giiru-sea")
