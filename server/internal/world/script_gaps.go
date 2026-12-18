@@ -836,6 +836,18 @@ func (w *World) residentRouteBagNeed(e *entity) int {
 	if _, ok := w.inspectResidentNativeTraining(e, nil); ok {
 		return 0
 	}
+	// From the village use the same minimum viable sale as the ledger.
+	// Do not increase the generic fallback just because a remote route
+	// would need extra supplies.
+	if w.aiActors.goalSegments && e.floor == e.aiActor.resident.circuit.villageFloor {
+		if probe := w.residentDecisionProbe(e); probe != e {
+			var q residentTrainingQuote
+			q.fact.Free = w.freeBagSlots(e)
+			if w.quoteTrainingSale(e, probe, &q) {
+				return q.fact.Free + q.fact.Recoverable
+			}
+		}
+	}
 	need, free := 0, w.freeBagSlots(e)
 	for _, d := range residentTrainingDestinations {
 		route := d.script

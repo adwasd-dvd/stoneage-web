@@ -42,6 +42,31 @@ func (w *World) residentGoalSegmentsReady(e *entity, id string) bool {
 		!(r.sharedAssistHandback.id == id && now.Sub(r.sharedAssistHandback.at) < residentGoalRetry)
 }
 
+// The shared executor rechecks MinFreeBag after every step. Leaving
+// the fishing island with exactly that many slots can strand a resident
+// after buying the pass or collecting the herb. Count only missing supplies
+// on the initial approach; a landing must not pay for an earlier leg again.
+func (w *World) residentTrainingDepartureSlots(e *entity, d residentTrainingDestination) int {
+	route := d.script
+	need := route.MinFreeBag
+	if route.Approach != "namida-entry" || e.floor != fishingOutskirts || e.aiActor.resident.downGuard.probe != nil || !w.residentGoalSegmentsReady(e, route.ID) {
+		return need
+	}
+	for _, step := range route.Steps {
+		switch step.Action {
+		case activities.RouteBuy:
+			if !w.hasItem(e, step.Item) {
+				need++
+			}
+		case activities.RouteCollect:
+			if w.needsRouteHerb(e, step) {
+				need++
+			}
+		}
+	}
+	return need
+}
+
 // startResidentGoalTraining hands a training route the resident chose to the
 // shared executor, as the human panel runs it. It reports false when the
 // resident's own route loop should go on.

@@ -627,7 +627,7 @@ func (w *World) inspectResidentNativeTraining(e *entity, checks *[]residentStall
 		case seaApproach && !w.residentSeaReturnReady(e):
 			reject(script.Title, "携带限制安全返程的任务物品或货物，暂不开始海路")
 			continue
-		case r.nativeRouteID == "" && w.freeBagSlots(e) < script.MinFreeBag:
+		case r.nativeRouteID == "" && w.freeBagSlots(e) < w.residentTrainingDepartureSlots(e, d):
 			reject(script.Title, residentRouteBagRejection)
 			continue
 		}
