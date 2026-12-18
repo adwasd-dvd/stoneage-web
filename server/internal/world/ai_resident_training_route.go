@@ -878,6 +878,16 @@ func (w *World) residentJunkSaleOpensRoute(probe *entity) bool {
 	return ok
 }
 
+// Keep the supply reserve intact. Only whole piles free a slot, so
+// check the same market's ordinary surplus if food cannot free one.
+func (w *World) gateForageOffer(e *entity, floor int, nearby bool) (residentShopOffer, bool) {
+	offer := w.residentMeatOffer(e, floor, nearby)
+	if offer.shop != nil && offer.count == e.inv[offer.slot].count() && offer.total > 0 {
+		return offer, false
+	}
+	return w.residentJunkOffer(e, floor, nearby), true
+}
+
 // A resident waiting for a route can also be short of the cash for a
 // quest. Hunting needs two slots. Check the ordinary market's surplus
 // offers on a copy first; a failed travel check alone never permits a sale.
@@ -910,7 +920,7 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 		}
 	}
 	for w.freeBagSlots(&probe) < 2 {
-		offer := w.residentMeatOffer(&probe, c.marketFloor, false)
+		offer, _ := w.gateForageOffer(&probe, c.marketFloor, false)
 		if offer.shop == nil || offer.count != bag[offer.slot].count() || offer.total <= 0 {
 			return aiWaypoint{}, false
 		}
@@ -968,15 +978,17 @@ func (w *World) stepGateSale(e *entity) bool {
 	}
 	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.freeBagSlots(e) < 2 {
 		if _, ok := w.gateForageMarket(e); ok {
-			offer := w.residentMeatOffer(e, e.floor, false)
+			offer, junk := w.gateForageOffer(e, e.floor, false)
 			counter := residentCounter(offer.shop)
 			if !counter.reached(e.x, e.y) {
 				e.aiActor.goal = "去柜台出售多余物资"
 				w.walkAIResident(e, counter)
 				return true
 			}
-			if nearby := w.residentMeatOffer(e, e.floor, true); nearby == offer && w.sellResidentMeat(e) {
-				return true
+			if nearby, other := w.gateForageOffer(e, e.floor, true); nearby == offer && other == junk {
+				if junk && w.sellResidentJunk(e) || !junk && w.sellResidentMeat(e) {
+					return true
+				}
 			}
 		}
 		r.gateSaleStopped = true
