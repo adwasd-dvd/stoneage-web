@@ -46,12 +46,19 @@ func (s stoneHunt) ready(w *World, e *entity) bool {
 	return e.party == nil && e.char.Level >= s.Gate.MinLevel && e.eventDone(4) && e.inv != nil && w.hasItem(e, 19624)
 }
 
-func (s stoneHunt) wanted(w *World, e *entity) bool {
-	if !s.ready(w, e) || !e.eventDone(69) || !e.eventDone(70) || e.aiActor.owner != nil || !w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || residentHasFreight(e) || w.freeBagSlots(e) < 2 {
+func (s stoneHunt) needsGrowth(e *entity) bool {
+	if e.pets == nil {
 		return false
 	}
 	_, m, block := journeyPet(e)
-	if block != "" || m == nil || m.incubating() || m.Level >= 74 || m.Alloc[s.stat] >= 50 {
+	return block == "" && m != nil && !m.incubating() && m.Level < 74 && m.Alloc[s.stat] < 50
+}
+
+func (s stoneHunt) wanted(w *World, e *entity) bool {
+	if !s.ready(w, e) || !e.eventDone(69) || !e.eventDone(70) || e.aiActor == nil || e.aiActor.owner != nil || !w.aiActors.adaptiveTraining || w.Rules.EncounterRate <= 0 || residentHasFreight(e) || w.freeBagSlots(e) < 2 {
+		return false
+	}
+	if !s.needsGrowth(e) {
 		return false
 	}
 	missing := 2 - w.countItem(e, s.Item)
@@ -138,7 +145,7 @@ func (s stoneHunt) buildRoad(p, road *activities.Script) bool {
 
 func (s stoneHunt) confirm(w *World, e *entity, button bool) bool {
 	n := s.keeper(w)
-	if n == nil || !s.ready(w, e) || n.floor != e.floor || chebyshev(e, n) != 1 {
+	if n == nil || !s.ready(w, e) || !s.needsGrowth(e) || n.floor != e.floor || chebyshev(e, n) != 1 {
 		return false
 	}
 	if !button {

@@ -195,6 +195,11 @@ func TestMarefiaHuntResident(t *testing.T) {
 					now := w.now()
 					w.now = func() time.Time { return now }
 					w.rnd = rand.New(rand.NewPCG(2219, seed))
+					p.Level = 74
+					if s.needsGrowth(e) || s.wanted(w, e) {
+						t.Error("past feeding limit")
+					}
+					p.Level = 65
 					p.Alloc[s.stat] = 50
 					if s.wanted(w, e) {
 						t.Error("full growth still wanted")

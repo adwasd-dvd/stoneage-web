@@ -197,7 +197,7 @@ func (w *World) canContinueArrival(e *entity, j *arrivalJob) bool {
 }
 
 func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
-	if s, ok := mmHunts[run.entryID]; ok && !s.ready(w, e) {
+	if s, ok := mmHunts[run.entryID]; ok && e.fight == nil && (!s.ready(w, e) || !s.needsGrowth(e)) {
 		w.finishResidentScript(e, "灵石狩猎条件已变化", false)
 		return true
 	}
