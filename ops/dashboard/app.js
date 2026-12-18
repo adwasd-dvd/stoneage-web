@@ -208,18 +208,25 @@ function scriptHelpCards(lines) {
     const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
     if (complete(rest)) return detail;
   }
-  function forumDetails(rows) {
+  function forumDetails(rows, detailedRows) {
     // Each signal can overlap flight evidence. Validate against the actor's
     // full funnel independently, including requests still awaiting a choice.
     function group(field, label) {
-      const details = rows.map(row => usageWithin(row, row[field])).filter(d => d?.requested > 0);
+      const details = [];
+      for (const row of rows) {
+        const usage = usageWithin(row, row[field]);
+        if (usage?.requested > 0) {
+          details.push(usage);
+          detailedRows.add(row);
+        }
+      }
       return describeUsage(details, label);
     }
     const text = group("forum_fare_warning", "论坛异价提醒") +
       group("forum_feather_use", "论坛同价多人实耗");
     return text && text + "同一请求可携带多种线索，各组不相加。";
   }
-  function guideDetails(rows) {
+  function guideDetails(rows, detailedRows) {
     const guides = [], exchanges = [];
     for (const row of rows) {
       const guide = usageWithin(row, row.guide);
@@ -230,7 +237,11 @@ function scriptHelpCards(lines) {
       const hasExchange = exchange && exchange.requested > 0 &&
           exchange.requested === guide.exchange_requested && exchange.advanced === guide.exchange_advanced &&
           usageFields.every(k => exchange[k] <= guide[k]);
-      if (hasExchange || usageFields.some(k => row.guide[k] !== undefined)) guides.push(guide);
+      // Forum and flight breakdowns shipped after guide choice counters.
+      // They establish the schema for this endpoint, not a shared request.
+      const plain = guide.requested > 0 && guide.exchange_requested === 0 &&
+          guide.exchange_advanced === 0 && row.exchange_guide === undefined && detailedRows.has(row);
+      if (hasExchange || plain || usageFields.some(k => row.guide[k] !== undefined)) guides.push(guide);
       if (hasExchange) exchanges.push(exchange);
     }
     return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细");
@@ -371,13 +382,15 @@ function scriptHelpCards(lines) {
       advanced: row.advanced_with_feather_proof === undefined ? 0 : row.advanced_with_feather_proof,
     })).filter(g => subset(g.parent, g.requested, g.advanced));
     const flights = [];
+    const detailedRows = new Set();
     for (const {parent, requested, advanced} of feathers) {
       const flight = usageWithin(parent, parent.feather_proof);
       if (requested > 0 && flight?.requested === requested && flight.advanced === advanced) {
         flights.push(flight);
+        detailedRows.add(parent);
       }
     }
-    const forum = forumDetails(rows);
+    const forum = forumDetails(rows, detailedRows);
     const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
       describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
       describe(feathers, "携同票购飞凭据") + describeUsage(flights, "同票购飞凭据明细") +
@@ -385,7 +398,7 @@ function scriptHelpCards(lines) {
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
-      "。仅预览不计执行。" + returnDetails(rows, key) + knowledge + guideDetails(rows) + choiceDetails(key));
+      "。仅预览不计执行。" + returnDetails(rows, key) + knowledge + guideDetails(rows, detailedRows) + choiceDetails(key));
   });
 }
 

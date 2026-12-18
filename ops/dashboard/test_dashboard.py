@@ -65,9 +65,20 @@ const pending = {...idle, requested:1, guide:{requested:1, advanced:0}};
 const proof = (row, usage = row.guide) => ({...history(row, row.advanced), feather_proof:usage});
 const warning = row => ({...proof(row), forum_fare_warning:row.guide});
 const peer = row => ({...proof(row), forum_feather_use:row.guide});
+const plain = {...pending, guide:{...pending.guide, exchange_requested:0, exchange_advanced:0}};
+const fare = {...plain, forum_fare_warning:pending.guide};
+const use = {...plain, forum_feather_use:pending.guide};
+const flight = {...plain, with_feather_proof:1, feather_proof:pending.guide};
 const legacy = history(pending, 0);
 const inconsistent = exchange(pending, {requested:1, advanced:0, check:1});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(fare, use), line(use, flight), line(flight, fare),
+    line(plain, plain), line({...plain, with_feather_proof:1}, plain),
+    line({...fare, forum_fare_warning:{requested:1}}, {...flight, with_feather_proof:2}),
+    line({...use, forum_feather_use:{...pending.guide, keep:1}}, {...flight, feather_proof:null}),
+    line(plain, fare),
+  ]),
   scriptHelpCards([
     line(exchange(pending), exchange(pending)),
     line(legacy, inconsistent),
@@ -175,8 +186,11 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        for card, n in [(plain_player, 3), (plain_resident, 4)]:
+            self.assertIn(f"携攻略明细（{n}/8 线）请求 {n}，复核后维持 0、检查 0、重试 0、补给 0，引擎执行 0，越过原步 0", card)
+            self.assertNotIn("交换攻略明细", card)
         for card in pending_cards:
             self.assertIn("携任务攻略（3/3 线）请求 3", card)
             for group in ("携攻略明细", "交换攻略明细"):
