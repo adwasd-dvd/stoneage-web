@@ -460,6 +460,14 @@ func legacyBagSale(intent residentIntent) bool {
 	return intent.Goal == "market" && intent.Reason == residentBagSaleReason
 }
 
+func residentSaleFreesSlot(e *entity, offer residentShopOffer) bool {
+	return offer.shop != nil && offer.slot >= data.EquipSlots && offer.slot < data.ItemSlots && e.inv[offer.slot] != nil && offer.count == e.inv[offer.slot].count()
+}
+
+func ordinaryMarketTrip(i residentIntent) bool {
+	return i.Goal == "market" && !residentSelectedBid(i).bagOnly && !legacyBagSale(i)
+}
+
 // Never set returning for an item-only errand: that flag survives logout
 // and would let the ordinary homecoming routine choose a pet buyer.
 func (w *World) residentBagSaleDoor(e *entity) (aiWaypoint, bool) {
@@ -486,7 +494,7 @@ func (w *World) residentBagSaleDoor(e *entity) (aiWaypoint, bool) {
 	offer, door := w.residentTownItemSale(village)
 	// Selling excess from a stack may leave the same number of occupied
 	// slots. Keep the warehouse fallback available in that case.
-	if offer.shop == nil || offer.slot < data.EquipSlots || offer.slot >= data.ItemSlots || e.inv[offer.slot] == nil || offer.count != e.inv[offer.slot].count() || door.exitFloor == c.petShopFloor || !reachable(village, door) {
+	if !residentSaleFreesSlot(e, offer) || door.exitFloor == c.petShopFloor || !reachable(village, door) {
 		return aiWaypoint{}, false
 	}
 	if _, ok := w.gateArrival(village, door, offer.shop.floor); !ok {

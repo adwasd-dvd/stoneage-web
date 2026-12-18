@@ -49,7 +49,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 				break
 			}
 		}
-		if !partial || trainingBagChoice(w, e) != nil {
+		if !partial || trainingBagChoice(w, e) != nil || w.walkResidentHomeMarket(e) {
 			t.Fatal("partial meat sale cannot free a slot")
 		}
 		_, valuable := residentTestJunk(t, w, e)
@@ -92,10 +92,19 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
 			t.Fatal("long ordinary market trip lost buyer")
 		}
+		if i := w.aiActorSnapshot(e, e.char).Intent; i == nil || !ordinaryMarketTrip(*i) || i.Ranking != nil || now.Before(i.Until) {
+			t.Fatal("reload lost the trip or renewed an expired quote")
+		}
 		r.intent = saved
 		r.returning = false
 		if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) || e.pets.Pets[1] != pet {
 			t.Fatal("changed offer fell back to pet market")
+		}
+		w.warpForAny(e, fishingOutskirts, 118, 663, false)
+		r.intent = residentIntent{Goal: "help", Until: now.Add(time.Minute)}
+		w.runResidentScoredAction(e, residentBid{Goal: "market"})
+		if !r.returning || !ordinaryMarketTrip(r.intent) {
+			t.Fatal("ordinary fallback lost market purpose")
 		}
 	})
 }

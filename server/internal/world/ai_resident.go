@@ -931,13 +931,16 @@ func (w *World) walkResidentHomeMarket(e *entity) bool {
 	r := e.aiActor.resident
 	// The short market intent may expire during the walk. An ordinary
 	// market trip still gets a fresh quote, never a saved price or pet.
-	if !w.aiActors.adaptiveTraining || r.fundingTreatment || (r.intent.Goal == "market" && !residentSelectedBid(r.intent).bagOnly && !legacyBagSale(r.intent)) {
+	if !w.aiActors.adaptiveTraining || r.fundingTreatment || ordinaryMarketTrip(r.intent) {
 		return w.walkResidentTownMarket(e, 0)
 	}
 	if e.floor != r.circuit.villageFloor || w.residentClinicBeforeMarket(e) {
 		return false
 	}
 	offer, door := w.residentTownItemSale(e)
+	if !residentSaleFreesSlot(e, offer) {
+		return false
+	}
 	return w.walkResidentSale(e, offer, door, 0)
 }
 
@@ -1265,7 +1268,12 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if sale, _ := w.residentBestTownSale(e); sale.shop == nil || w.residentDeferProtectedSeaMarketReturn(e, shortfall) {
 				return false
 			}
-			e.aiActor.resident.returning = true
+			r := e.aiActor.resident
+			// A fallback bid can start a trip while another goal is selected.
+			if !ordinaryMarketTrip(r.intent) {
+				r.intent = residentIntent{Goal: "market", Until: w.now()}
+			}
+			r.returning = true
 			return w.travelAIResident(e)
 		}
 	case "freight":
