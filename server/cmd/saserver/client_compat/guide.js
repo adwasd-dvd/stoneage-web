@@ -69,7 +69,7 @@ export function gameGuideRows(doc) {
         !r.gate?.village || !r.stat || !r.name || !r.carrier || !doc.socketAdvice) throw new Error("invalid stone");
     add(r.name + " · " + r.stat + "成长 · #" + r.item,
       `从${r.gate.village}出发，人物满 ${r.gate.minLevel} 级且完成成人礼，单人经守人 ${r.gate.floor}（${r.gate.x},${r.gate.y}），到 ${r.floor}（${r.x},${r.y}）附近打${r.carrier}。纯项链 #${r.pure} 加${r.stat} 2 点。四项各 50 才算满石，74 级起仍消耗但不再增加。${doc.socketAdvice}`,
-      null, [r.item, r.pure, 19624]);
+      r.script ?? null, [r.item, r.pure, 19624]);
     rows[rows.length - 1].stone = r;
   }
   for (const r of doc.marefia ?? []) {

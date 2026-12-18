@@ -132,6 +132,9 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	return w.residentScriptReadyWithSpace(e, program, 2)
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
+	if s, ok := mmHunts[program.ID]; ok && (!s.wanted(w, e) || s.keeper(w) == nil) {
+		return false
+	}
 	// These legs require the quest bid's stone, location and battle checks.
 	if mmPracticeWalk(program.ID) || sotCDetourRoute(program.ID) || sotDWalkStep(program.ID) != 0 {
 		return false
@@ -270,6 +273,8 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 			value, _, _ = w.residentTransportOpportunity(e, p, state)
 		}
 		switch {
+		case mmHunts[p.ID].Item != 0:
+			value = 4
 		case fish != nil:
 			value = 3.5
 		case campScenery(p.ID):

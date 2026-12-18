@@ -334,6 +334,11 @@ func (w *World) describeScript2Entry(e *entity, d residentTrainingDestination, e
 		}
 	}
 	w.describeScriptContract(e, p, entry)
+	if hunt, ok := mmHunts[p.ID]; ok && (!hunt.ready(w, e) || w.freeBagSlots(e) < 2 || hunt.keeper(w) == nil) {
+		entry.Reason = p.Purpose
+		entry.StartAnyway = false
+		return
+	}
 	if !w.sotDWalkStart(e, p.ID) {
 		entry.Reason = sotDStoneHint
 		entry.StartAnyway = false
@@ -382,6 +387,11 @@ func (w *World) aiActorsScript(id string) *activities.Script {
 // player who chose to start anyway is refused only for a fatal shortfall
 // (nonFatalShortfall); the run pauses later if the rest is really needed.
 func (w *World) script2StartBlock(e *entity, d residentTrainingDestination, anyway bool) (assistTaskReason, string) {
+	if d.program != nil {
+		if s, ok := mmHunts[d.program.ID]; ok && (!s.ready(w, e) || w.freeBagSlots(e) < 2 || s.keeper(w) == nil) {
+			return assistReasonUnavailable, d.program.Purpose
+		}
+	}
 	if d.program != nil && mmPracticeWalk(d.program.ID) {
 		if e.aiActor != nil {
 			if _, leg := w.residentMarefiaLeg(e); leg != d.program.ID {
