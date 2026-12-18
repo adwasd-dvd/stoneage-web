@@ -46,6 +46,7 @@ const (
 	ledgerPlanReview
 	ledgerPlanGapRetry
 	ledgerPlanForumRefresh // internal until rechecked at dispatch
+	ledgerPlanHuntRefresh
 )
 
 func (events residentLedgerPlanEvents) label() string {
@@ -249,6 +250,7 @@ type residentLedgerPlanState struct {
 	withdrawal                 *ledgerWithdrawal
 	triggers                   map[string]ledgerGapIdentity
 	gapRetry                   *ledgerGapRetry
+	huntRefresh                *ledgerHuntQuote
 	refresh                    *forumPriceRefresh
 	revisit                    *residentLedgerSupplyQuote
 	training                   *residentTrainingReceipt
@@ -404,6 +406,8 @@ func (w *World) observeResidentLedgerPlanner(e *entity, l *residentWorkLedger, n
 	}
 	if events != 0 {
 		p.queue(events, now)
+	} else if r.earnGoal != nil && p.pending == nil && !now.Before(p.next) && (p.events == 0 || !now.Before(p.until)) {
+		w.queueExpiredHuntReview(e, l, now)
 	}
 }
 
@@ -422,7 +426,12 @@ func (w *World) forumRefreshValid(e *entity, b *residentWorkBlock, refresh *foru
 // bit until we actually get a model slot, even when earlier attempts waited.
 func (w *World) ledgerDispatchEvents(e *entity, l *residentWorkLedger) residentLedgerPlanEvents {
 	p := &l.planner
-	events := p.events &^ ledgerPlanForumRefresh
+	events := p.events &^ (ledgerPlanForumRefresh | ledgerPlanHuntRefresh)
+	if p.events&ledgerPlanHuntRefresh != 0 {
+		if h := w.ledgerHuntQuote(e); h != nil && p.huntRefresh != nil && *h == *p.huntRefresh && l.block(h.key).lastHuntGap > 0 {
+			events |= ledgerPlanBlocked
+		}
+	}
 	if p.events&ledgerPlanForumRefresh != 0 {
 		if p.refresh != nil && w.forumRefreshValid(e, l.block("script:"+p.refresh.key.Program), p.refresh) {
 			events |= ledgerPlanBlocked
@@ -760,6 +769,12 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	p.pending = q
 	input.Options = q.options
 	w.finalizeLedgerGoldFacts(e, q, input.LedgerPlanFacts)
+	// An ordinary request carrying this evidence also consumes its one review.
+	if q.hunt != nil {
+		if b := l.block(q.hunt.key); b != nil && b.lastHuntGap > 0 && ledgerGapOf(b) == q.hunt.gap {
+			b.huntRechecked = true
+		}
+	}
 	if q.peerFare {
 		stats.PeerFare.Requests++
 	}
