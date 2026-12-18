@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 4 {
+	for seed := range 5 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -65,6 +65,22 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Fatal("one free slot could not hold the ticket")
 				}
 
+				if seed == 4 {
+					for i := data.EquipSlots + 5; i < data.EquipSlots+8; i++ {
+						e.inv[i] = w.newItem(game.Items[1612])
+					}
+					e.stepTokens = 1
+					if !w.stepResidentGateLayover(e) || r.gateFare == nil || e.floor != fishingVillage {
+						t.Fatal("no fare bound before market walk")
+					}
+					before := e.inv.String()
+					r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Reason: residentBlockGold, NeedGold: target + 500, RetryAfter: now.Add(time.Hour)})
+					delete(w.aiActors.activityScripts, plan.ID)
+					if w.resumeGateForage(e) || !r.gateForageUntil.IsZero() || e.inv.String() != before {
+						t.Fatal("cancelled trip continued")
+					}
+					return
+				}
 				if !w.startResidentStock(e, nil) {
 					t.Fatalf("no stock %s %d %d", e.aiActor.goal, e.char.Gold, target)
 				}

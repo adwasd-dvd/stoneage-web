@@ -1137,11 +1137,21 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 	}
 	if door, ok := w.gateForageMarket(e); ok {
 		e.aiActor.goal = "任务缺钱，先去市场卖多余物资，腾出打猎空位"
-		w.walkAIResident(e, door)
-		if e.floor == c.marketFloor {
-			r.gateSaleStopped = false
-			r.gateFare = w.gateFareSnapshot(e)
+		// Pin the savings goal before moving. Subsequent steps use
+		// resumeGateForage even while still on the village side.
+		fare := w.gateFareSnapshot(e)
+		if fare != nil {
+			r.gateFare = fare
 			r.gateForageUntil = now.Add(3 * time.Minute)
+			r.gateSaleStopped = false
+		}
+		w.walkAIResident(e, door)
+		if fare != nil || e.floor == c.marketFloor {
+			if fare == nil {
+				r.gateFare = nil
+				r.gateSaleStopped = false
+				r.gateForageUntil = now.Add(3 * time.Minute)
+			}
 			t.gateLayover = false
 			t.gateRest = aiWaypoint{}
 			r.stall = residentStall{}
