@@ -1378,6 +1378,11 @@ func (w *World) endMember(e *entity, win int) string {
 	if p.Escaped {
 		w.leaveParty(e, false) // 逃走：CHAR_DischargePartyNoMsg（队长逃走就解散）
 	}
+	// Rest the designated fish before the settlement save, even if the
+	// player disconnects while looking at the results.
+	if task := e.assistTask; task != nil && task.fishPractice != nil && task.fishPractice.pet.Level >= 25 && w.petAt(e, ft.pet) == task.fishPractice.pet {
+		w.finishFishPractice(e, task.fishPractice)
+	}
 	if ft.pet >= 0 || p.Ride != nil || len(res.Pets) > 0 {
 		e.char.Pets = e.pets.String()
 		w.sendPets(e)

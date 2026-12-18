@@ -5079,3 +5079,13 @@ test("Katan catch at destination " + name, () => {
   }
 });
 }
+
+test("Katan fish training is a separate player choice in the fish group", () => {
+  for (const n of [221,222,223,224]) {
+    const id = "quest:katan-train-" + n;
+    const group = taskChoices([{ id, native: true }, { id: "airline-fish-kuo", native: true }],
+      [{ group: "katan-fish", hint: "凭证" }]).find(g => g.handoff === "katan-fish");
+    assert.equal(group.choices.get(id), "单段");
+    assert.match(group.hint, /阿布一层.*战宠.*25 级.*交宠/);
+  }
+});

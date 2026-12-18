@@ -39,7 +39,16 @@ func (w *World) appendKatanHunts(entries []proto.AssistScript, e *entity) []prot
 		return entries
 	}
 	for _, k := range katanHunts {
-		if !k.at(e) || !w.currentFish(e, k) {
+		if !w.currentFish(e, k) {
+			continue
+		}
+		for _, p := range e.pets.Pets {
+			if katanProspect(p) && p.TempNo == k.temp && p.Level < 25 {
+				entries = append(entries, w.fishPracticeEntry(e, k))
+				break
+			}
+		}
+		if !k.at(e) {
 			continue
 		}
 		id := k.spot().assistID()
