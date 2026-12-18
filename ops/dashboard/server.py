@@ -1393,6 +1393,20 @@ def planner_totals(reported, line_count):
     total["decisions"] = dict(lines=len(decisions), **{
         k: sum(m[k] for m in decisions) for k in fields
     }) if decisions else None
+    # The world counts one reason per timeout, giving request deadlines
+    # precedence. An omitted all-zero breakdown also occurs on older builds.
+    phases = ("request", "before_callback", "after_callback")
+    timeouts = []
+    for m in models:
+        reasons = m.get("timeout_reasons")
+        if (valid(m, ("timeout",)) and valid(reasons, phases)
+                and sum(reasons[k] for k in phases) == m["timeout"]
+                and m["timeout"] + m["dispatched"] <= m["calls"]):
+            timeouts.append(reasons)
+    total["timeout_reasons"] = None
+    if timeouts:
+        counts = {k: sum(row[k] for row in timeouts) for k in phases}
+        total["timeout_reasons"] = dict(lines=len(timeouts), timeout=sum(counts.values()), **counts)
     outcomes = [m["script_outcomes"] for m in models if valid(m.get("script_outcomes"), SCRIPT_OUTCOMES)]
     # A forum receipt is a subset of direct orders on the same line.
     # Go omits an all-zero forum_flights. Older builds also omit it.

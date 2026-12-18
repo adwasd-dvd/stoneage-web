@@ -519,6 +519,23 @@ console.log(JSON.stringify([
                     dict(completed=3), dict(changed=3), dict(dispatched=3), dict(calls=7)):
             self.assertIsNone(aggregate(dict(row, **bad))["triggers"], bad)
 
+    def test_planner_timeout_reasons(self):
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        old = dict(calls=12, dispatched=3, changed=1, completed=0, timeout=4)
+        reasons = dict(request=1, before_callback=2, after_callback=1)
+        row = dict(old, timeout_reasons=reasons)
+        idle = dict(old, timeout=0, timeout_reasons=dict.fromkeys(reasons, 0))
+        self.assertIsNone(aggregate(old)["timeout_reasons"])
+        mixed = aggregate(old, row, idle, dict(row, timeout=3), dict(row, timeout=5))
+        self.assertEqual(mixed["timeout_reasons"], dict(lines=2, timeout=4, **reasons))
+        for bad in (dict(timeout=True), dict(timeout=-1), dict(calls=3), dict(dispatched=9),
+                    dict(timeout_reasons=dict(reasons, request=True)),
+                    dict(timeout_reasons=dict(reasons, before_callback=-1, after_callback=4)),
+                    dict(timeout_reasons={"request": 4})):
+            self.assertIsNone(aggregate(dict(row, **bad))["timeout_reasons"], bad)
+
     def test_planner_stale_reasons(self):
         zero = dict.fromkeys(("event", "floor", "life", "goal", "intent_until", "busy",
                               "wish", "action", "supply_need", "supply_quote", "training_quote"), 0)
@@ -677,6 +694,8 @@ const stale_reasons = {lines: 2, before: 3, after: 7, wish: 1, action: 2, supply
 const triggers = {lines: 2, calls: 2, life: 1, changed: 1, completed: 1, blocked: 2, reviews: 1, budget: 9};
 const rows = [{}, {triggers: {lines: 1, calls: 0, budget: 4}, stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0}, training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
               {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons, triggers}];
+rows[1].timeout_reasons = {lines: 1, timeout: 0};
+rows[2].timeout_reasons = {lines: 2, timeout: 4, request: 1, before_callback: 2, after_callback: 1};
 const result = cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}));
 result.push(plannerCards({lines: 1, triggers: {lines: 1, calls: 0, budget: 0}}));
 console.log(JSON.stringify(result));
@@ -692,6 +711,13 @@ console.log(JSON.stringify(result));
         self.assertIn("首次观察 1、状态变化 1、工作完成 1、受阻 2、复盘 1", active)
         self.assertIn("可重叠", active)
         self.assertIn("预算拦截 9 次，未发起调用", active)
+        absent, idle, expired = (next(c for c in group if "规划超时" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无超时样本", idle)
+        self.assertIn("覆盖 2/3 条线路", expired)
+        self.assertIn("超时 4 次", expired)
+        self.assertIn("请求到期 1 次，回调前 2 次，回调后 1 次", expired)
+        self.assertIn("未派发", expired)
         absent, idle, stale = (next(c for c in group if "规划失效" in c) for group in cards)
         self.assertIn("暂无有效回执", absent)
         self.assertIn("暂无失效样本", idle)

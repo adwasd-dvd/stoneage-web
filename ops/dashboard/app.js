@@ -473,6 +473,12 @@ function plannerCards(p) {
       (d.calls ? "无效回复 " + number(d.invalid) + " 次，超时 " + number(d.timeout) + " 次，失效 " + number(d.stale) +
         " 次。引擎派发 " + number(d.dispatched) + " 次，派发失败 " + number(d.dispatch_failed) +
         " 次。优先愿望可与派发重叠，无法判断原目标是否推进。" : ""));
+  const expiry = p.timeout_reasons;
+  const timeout = metricCard("规划超时 · 本次运行", !expiry ? "暂无有效回执" : expiry.timeout ?
+    "超时 " + number(expiry.timeout) + " 次" : "暂无超时样本",
+    !expiry ? "缺少有效分项，可能无样本或版本未上报。" : "覆盖 " + scope(expiry) + "。" +
+      (expiry.timeout ? "请求到期 " + number(expiry.request) + " 次，回调前 " + number(expiry.before_callback) +
+        " 次，回调后 " + number(expiry.after_callback) + " 次。请求到期优先归类，超时规划未派发。" : ""));
   const r = p.stale_reasons;
   const stale = metricCard("规划失效 · 本次运行", !r ? "暂无有效回执" : r.before || r.after ?
     "回调前 " + number(r.before) + " 次，回调后 " + number(r.after) + " 次" : "暂无失效样本",
@@ -500,9 +506,9 @@ function plannerCards(p) {
       "售杂物后启动原路线 " + number(t.route_starts) + " 次，原出战宠在目标区域升级 " + number(t.pet_levels) +
       " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
-  if (!o) return [calls, decisions, stale, floor, flights, supply, training, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  if (!o) return [calls, decisions, timeout, stale, floor, flights, supply, training, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, decisions, stale, floor, flights, supply, training, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [calls, decisions, timeout, stale, floor, flights, supply, training, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
