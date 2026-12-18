@@ -586,7 +586,7 @@ func (w *World) residentPetPracticeTarget(e *entity, pet *Pet) int {
 			return 25
 		}
 		if w.game.Ride != nil && e.pets.Ride < 0 && w.rideRequirements(e, pet, false) == "ok" && w.residentMountValue(e, pet) > w.residentMountValue(e, nil) {
-			return 25
+			return min(25, learnRide(e), e.char.Level+RideLevel)
 		}
 		return 16
 	}

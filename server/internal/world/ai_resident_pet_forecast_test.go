@@ -160,6 +160,15 @@ func TestResidentMountPracticeUsesCombatBenefit(t *testing.T) {
 		if w.residentPetInvestmentUpgrade(m, []*Pet{v}) || w.residentPetPracticeTarget(e, m) != 25 {
 			t.Error("valuable mount should qualify independently of battle forecast")
 		}
+		e.pets.LearnRide = 20
+		if w.residentPetPracticeTarget(e, m) != 20 {
+			t.Error("practice would outgrow the riding course")
+		}
+		m.Level = 20
+		if w.residentPetPracticeTarget(e, m) > m.Level {
+			t.Error("riding limit reached")
+		}
+		m.Level = 16
 		e.pets.LearnRide = 10
 		if w.residentPetPracticeTarget(e, m) > 16 {
 			t.Error("riding requirement ignored")
