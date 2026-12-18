@@ -92,7 +92,7 @@ func TestResidentPlansPetPracticeWithGrowthWithoutSwitchingBattlePet(t *testing.
 func TestResidentLongTermPetPractice(t *testing.T) {
 	w, _, g := setup(t)
 	w.Do(func() {
-		e, _, _ := waitCapResident(t, w, false)
+		e, now, _ := waitCapResident(t, w, false)
 		e.char.Charm = 100
 		w.Rules.ShareExp = true
 		r := e.aiActor.resident
@@ -140,8 +140,21 @@ func TestResidentLongTermPetPractice(t *testing.T) {
 		if !w.stepResidentPetPracticeFor(e, nil) || r.previousBattlePet != v || e.pets.Battle != slot || w.residentAbuPetPractice(e).target != 29 {
 			t.Fatal("no supervised Abu handoff")
 		}
-		w.commitResidentAbuPractice(e, w.residentAbuPetPractice(e))
-		w.placeOnFloor(e, fishingOutskirts, residentPetTrailAnchor.x, residentPetTrailAnchor.y, 0)
+		if r.abuPracticePet != p || r.abuPracticeTarget != 29 {
+			t.Fatal("ordinary departure lost practice plan")
+		}
+		r.resupplied = true
+		for i := 0; i < 300 && e.floor == fishingVillage; i++ {
+			*now = now.Add(200 * time.Millisecond)
+			e.stepTokens, e.noenemy = 2, 1
+			w.improveResidentBattlePet(e)
+			if !w.stepResidentCommittedAbuPractice(e) {
+				break
+			}
+		}
+		if e.floor != fishingOutskirts || e.pets.Battle != slot {
+			t.Fatalf("departure at %d %d %d pet %d target %d cash %d goal %s", e.floor, e.x, e.y, e.pets.Battle, r.abuPracticeTarget, w.residentCashShortfall(e), e.aiActor.goal)
+		}
 		if w.residentSubstituteLimit(e, p) != 29 {
 			t.Fatal("lost the committed trainee on departure")
 		}

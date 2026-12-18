@@ -948,6 +948,12 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 		}
 		w.pauseResidentTraining(e)
 		w.beginResidentPractice(e, slot)
+		if w.game.Ride == nil || w.mountSprite(e, w.petSprite(pet)) == 0 {
+			if plan := w.residentAbuPetPractice(e); plan.target > pet.Level {
+				w.commitResidentAbuPractice(e, plan)
+				r.abuPracticeInvestment = !plan.recovery && plan.nextRoute == nil
+			}
+		}
 		e.aiActor.goal = fmt.Sprintf("去阿布培养%s，Lv.%d 复查培养收益", pet.displayName(), target)
 		markResidentActivity(e, activityPetPractice)
 		return true
@@ -1134,7 +1140,7 @@ func (w *World) commitResidentAbuPractice(e *entity, plan residentAbuPractice) {
 		r.abuPracticeRoute = plan.nextRoute.ID
 	} else {
 		r.abuPracticeRoute = ""
-		w.recordAIProfile(e.aiActor, "养宠准备", fmt.Sprintf("在阿布六楼补练%s一级，再按实际战力比较下一路线", r.abuPracticePet.displayName()))
+		w.recordAIProfile(e.aiActor, "养宠准备", fmt.Sprintf("在阿布六楼补练%s到 Lv.%d，再按实际战力比较下一路线", r.abuPracticePet.displayName(), plan.target))
 	}
 }
 
