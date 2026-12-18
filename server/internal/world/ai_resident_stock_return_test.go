@@ -24,11 +24,19 @@ func TestResidentStockReturn(t *testing.T) {
 				w.aiActors.activityScripts = map[string]*activities.Script{plan.ID: &residentHeroIslandEntryScript}
 				w.aiActors.scripts = map[string]*activities.Script{residentHeroIslandEntryScript.ID: &residentHeroIslandEntryScript}
 				w.Rules.DropRate = 1
-				w.rnd = rand.New(rand.NewPCG(145+uint64(seed%5), 19))
+
 				e.char.Level, e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 85, 180, 180, 180, 100
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				pet := w.petAt(e, e.pets.Battle)
-				pet.Level, pet.VariableAI = 85, 10000
+				// Raising only the level left the escort with a starter's HP.
+				// Grow it before seeding the hunt so the same nine cases still
+				// exercise the stock, sale and resume paths.
+				for pet.Level < e.char.Level {
+					pet.Level++
+					w.petLevelUp(pet)
+				}
+				pet.VariableAI = 10000
+				w.rnd = rand.New(rand.NewPCG(145+uint64(seed%5), 19))
 				pet.HP = w.petMaxHP(pet)
 				e.inv = &inventory{}
 				e.inv[data.EquipSlots] = w.newItem(game.Items[2414])
@@ -65,6 +73,16 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Fatal("one free slot could not hold the ticket")
 				}
 
+				// Enough money and a free slot cannot bypass escort care.
+				full := pet.HP
+				pet.HP = (3*full - 1) / 4
+				if _, ok := w.residentQuestTravelQuote(&probe, plan); ok {
+					t.Fatal("injured escort allowed")
+				}
+				pet.HP = full
+				if q, ok := w.residentQuestTravelQuote(&probe, plan); !ok || q.cost != 7500 {
+					t.Fatal("recovered escort still blocked")
+				}
 				if seed == 4 {
 					for i := data.EquipSlots + 5; i < data.EquipSlots+8; i++ {
 						e.inv[i] = w.newItem(game.Items[1612])
