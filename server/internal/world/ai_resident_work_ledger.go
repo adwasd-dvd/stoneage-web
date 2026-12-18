@@ -1056,6 +1056,7 @@ type residentResumeProof struct {
 	plan        *activities.Plan
 	trans       int
 	modelForage bool
+	fareProgram *activities.Script
 }
 
 func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *residentWorkResume) {
@@ -1076,6 +1077,9 @@ func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *resident
 		}
 		model := res.modelHunt != nil && res.fundedActivity() && residentSelectedBid(r.intent).fundedDispatch == res
 		l.questProof = residentResumeProof{run: run, plan: plan, trans: e.char.Trans, modelForage: model}
+		if model && w.residentSupplySharingEnabled() && run.script != nil && run.script.ID == run.entryID && w.aiActors.activityScripts[plan.ID] == run.script && w.aiActors.scripts[run.entryID] == run.script {
+			l.questProof.fareProgram = run.script
+		}
 		stats := &w.aiActors.workLedgerStats.ResumeQuests
 		stats.Tracked++
 		if model {
@@ -1099,6 +1103,9 @@ func (w *World) settleResumeQuest(e *entity, l *residentWorkLedger, run *residen
 	stats.Completed++
 	if proof.modelForage {
 		stats.ModelForageCompleted++
+		if program := proof.fareProgram; program != nil && w.residentSupplySharingEnabled() && w.aiActors.activityScripts[proof.plan.ID] == program && w.aiActors.scripts[run.entryID] == program {
+			w.aiActors.bbs.rememberFareCompletion(e.aiActor.key, proof.plan.ID, program, w.now())
+		}
 	}
 }
 
