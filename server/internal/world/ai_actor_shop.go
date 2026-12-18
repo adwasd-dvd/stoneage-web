@@ -329,8 +329,6 @@ func (w *World) restockAIMedicine(e *entity, shops []*entity) bool {
 }
 
 func (w *World) aiMedicineOffer(e *entity, shops []*entity) (*entity, shopGood) {
-	var seller *entity
-	var best shopGood
 	budget := e.char.Gold
 	if r := e.aiActor.resident; r != nil && w.aiActors.adaptiveTraining {
 		budget = w.residentDiscretionaryGold(e)
@@ -338,6 +336,12 @@ func (w *World) aiMedicineOffer(e *entity, shops []*entity) (*entity, shopGood) 
 			budget = max(budget, min(r.recruitmentAidBudget, e.char.Gold))
 		}
 	}
+	return w.aiMedicineOfferWithin(e, shops, budget)
+}
+
+func (w *World) aiMedicineOfferWithin(e *entity, shops []*entity, budget int) (*entity, shopGood) {
+	var seller *entity
+	var best shopGood
 	for _, shop := range shops {
 		for _, good := range w.npcShopGoods(shop) {
 			if !isBattleRecovery(good.def) || good.def.DropAtLogout || good.price <= 0 || good.fame > 0 ||

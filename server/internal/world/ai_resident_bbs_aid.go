@@ -89,3 +89,25 @@ func (w *World) closeRecruitmentAid(req *residentRecruitment, peer *entity) {
 		w.saveResidentBBSPost(p)
 	}
 }
+
+// A previous outcome is evidence about cooperation only. Never infer
+// today's price, a transfer, or the identity of a donor from a post.
+func (w *World) recentRecruitmentAid(peer *entity) bool {
+	if !w.residentBBSEnabled() {
+		return false
+	}
+	now := w.now()
+	for _, post := range w.aiActors.bbs.posts {
+		if post == nil || post.Version != 1 || post.ID <= 0 || post.Line != w.aiActors.line || post.Board != residentBBSBoardHelp ||
+			post.Author == "" || post.Author == peer.aiActor.key || post.Failed != 0 || post.Poor != 0 {
+			continue
+		}
+		ev := post.Event
+		age := now.Sub(time.Unix(post.Created, 0))
+		if age >= 0 && age < residentBBSFresh && ev != nil && ev.Kind == ResidentBBSEventSupplies && ev.Target == "回复药" &&
+			ev.AidClosed && ev.Aid == aidJoined && ev.Floor == peer.floor && ev.Level == peer.char.Level {
+			return true
+		}
+	}
+	return false
+}
