@@ -52,12 +52,29 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 			t.Fatal("item errand persisted a generic return")
 		}
 		w.warpForAny(e, fishingVillage, 91, 90, false)
-		if buyer := w.residentPetBuyer(e, r.circuit.petShopFloor, 1, false); buyer != nil && w.petSellCost(e, buyer, pet) > 0 {
-			if sale, _ := w.residentBestTownSale(e); sale.shop != buyer {
-				t.Fatal("treatment funding lost its buyer")
+		r.returning = true
+		saved := r.intent
+		for _, intent := range []residentIntent{saved, {Goal: "market", Reason: residentBagSaleReason, Until: now.Add(time.Minute)}, {Goal: "market", Until: now.Add(-time.Minute)}, {}} {
+			r.intent = intent
+			if w.walkResidentHomeMarket(e) {
+				t.Fatal("implicit return diverted to pet shop")
 			}
 		}
-
+		buyer := w.residentPetBuyer(e, r.circuit.petShopFloor, 1, false)
+		if buyer == nil || w.petSellCost(e, buyer, pet) <= 0 {
+			t.Fatal("need real buyer")
+		}
+		r.fundingTreatment = true
+		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
+			t.Fatal("treatment funding lost its buyer")
+		}
+		r.fundingTreatment = false
+		r.intent = residentIntent{Goal: "market", Until: now.Add(time.Minute)}
+		if !w.walkResidentHomeMarket(e) || e.aiActor.goal != "pet_shop" {
+			t.Fatal("ordinary market lost buyer")
+		}
+		r.intent = saved
+		r.returning = false
 		if w.runResidentScoredAction(e, residentSelectedBid(r.intent)) || e.pets.Pets[1] != pet {
 			t.Fatal("changed offer fell back to pet market")
 		}

@@ -775,7 +775,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 				return
 			}
 		}
-		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentTownMarket(e, 0) {
+		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentHomeMarket(e) {
 			return
 		}
 		if trainer, _ := w.residentCraftTrainer(e, circuit.petShopFloor); trainer != nil {
@@ -923,13 +923,33 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	w.walkAIResident(e, goal)
 }
 
+// A full bag can independently trigger a return on the tick after a
+// decision, or survive a reload with no intent. Returning alone is not
+// an instruction to sell a pet. Explicit market work and emergency
+// treatment still use the complete market quote.
+func (w *World) walkResidentHomeMarket(e *entity) bool {
+	r := e.aiActor.resident
+	if !w.aiActors.adaptiveTraining || r.fundingTreatment || (r.intent.Goal == "market" && w.now().Before(r.intent.Until) && !residentSelectedBid(r.intent).bagOnly && !legacyBagSale(r.intent)) {
+		return w.walkResidentTownMarket(e, 0)
+	}
+	if e.floor != r.circuit.villageFloor || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	offer, door := w.residentTownItemSale(e)
+	return w.walkResidentSale(e, offer, door, 0)
+}
+
 func (w *World) walkResidentTownMarket(e *entity, minimumProceeds int) bool {
-	p, r := e.aiActor, e.aiActor.resident
-	circuit := r.circuit
+	circuit := e.aiActor.resident.circuit
 	if e.floor != circuit.villageFloor || w.residentClinicBeforeMarket(e) {
 		return false
 	}
 	offer, door := w.residentBestTownSale(e)
+	return w.walkResidentSale(e, offer, door, minimumProceeds)
+}
+
+func (w *World) walkResidentSale(e *entity, offer residentShopOffer, door aiWaypoint, minimumProceeds int) bool {
+	p, circuit := e.aiActor, e.aiActor.resident.circuit
 	if offer.shop == nil || offer.cashValue(minimumProceeds) < minimumProceeds {
 		return false
 	}
