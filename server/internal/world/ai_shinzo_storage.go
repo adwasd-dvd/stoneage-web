@@ -141,6 +141,16 @@ func (w *World) shinzoDepartureReady(e *entity) bool {
 	return leg == shinzoStart || leg == shinzoFlight
 }
 
+// After handing in the jade the return feather has already been spent.
+// Only reserve space for a claim the native NPC can accept right now.
+func (w *World) shinzoClaimReady(e *entity) bool {
+	if e.floor != fishingVillage || e.inv == nil || e.pets == nil || !e.eventDone(69) || !e.eventNow(70) {
+		return false
+	}
+	intent := e.aiActor.resident.intent
+	return (intent.Goal == "" || residentSelectedBid(intent).Quest == shinzoQuest) && w.shinzoLeg(e) == shinzoGrandma
+}
+
 func (w *World) shinzoNeedsLastSlot(e *entity) bool {
-	return e.pets != nil && e.pets.freeCount() == 1 && w.shinzoDepartureReady(e)
+	return e.pets != nil && e.pets.freeCount() == 1 && (w.shinzoDepartureReady(e) || w.shinzoClaimReady(e))
 }
