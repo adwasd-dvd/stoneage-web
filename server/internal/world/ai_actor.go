@@ -137,6 +137,7 @@ func (w *World) EnableFixedResidentLevelingCampaign() {
 
 type aiActorSave struct {
 	store.Character
+	SouthFollowUp      *southFollowUp                      `json:"aiSouthFollowUp,omitempty"`
 	AbuVisit           string                              `json:"aiAbuVisit,omitempty"`
 	Goal               string                              `json:"aiGoal,omitempty"`
 	Mount              *string                             `json:"aiMount,omitempty"`
@@ -398,6 +399,10 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 				p.resident.scriptExperience = state.ScriptExperience
 				p.resident.assistWorkflow = w.restoreResidentAssistWorkflow(state.AssistWorkflow)
 				p.resident.scriptCheckpoint = state.ScriptCheckpoint
+				if f := state.SouthFollowUp; f.valid(state.Floor, w.now()) && state.ScriptCheckpoint == nil {
+					p.resident.lastScript, p.resident.followUpUntil = f.From, f.Until
+					p.resident.lastScriptUntil = f.Until.Add(residentSharedAssistCooldown - residentFollowUpWindow)
+				}
 				p.resident.abuVisit = state.AbuVisit
 				p.resident.restoreTravelFees(&state, w.now())
 				p.resident.nextBackupStorage = state.NextBackupStorage
@@ -654,6 +659,7 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		} else if cp := w.residentSharedWalkCheckpoint(e); cp != nil {
 			state.ScriptCheckpoint = cp
 		}
+		state.SouthFollowUp = w.southFollowUp(e, state.ScriptCheckpoint)
 		state.NativeRouteFees = maps.Clone(p.resident.nativeRouteFees)
 		state.QuarryPaidRoute = p.resident.quarryPaidRoute
 		state.NextBackupStorage = p.resident.nextBackupStorage
