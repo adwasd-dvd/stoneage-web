@@ -80,6 +80,15 @@ func TestResidentPackedForageStops(t *testing.T) {
 		r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Key: "other", RetryAfter: now.Add(time.Hour), Filler: &residentWorkFiller{Until: now.Add(time.Minute)}})
 		check("other filler")
 		r.workLedger.Blocked = r.workLedger.Blocked[:1]
+		if !w.runResidentTrainingCandidate(e, &r.waitCap, residentLowerSpot{floor: fishingOutskirts, lower: true}, *now) || r.intent != p.intent {
+			t.Error("expected village recheck without intent change")
+			return
+		}
+		check("lower-tier village departure")
+		r.waitCap.lowerTierUntil = time.Time{}
+		r.decision.active = &residentDecisionActive{}
+		check("active decision")
+		r.decision.active = nil
 		e.char.Gold = 8102
 		check("funded")
 		e.char.Gold = 1000
