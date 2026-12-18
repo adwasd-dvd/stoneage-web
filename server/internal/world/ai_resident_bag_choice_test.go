@@ -55,6 +55,12 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		e.inv[data.EquipSlots+1] = w.newItem(w.itemDef(e.inv[data.EquipSlots]))
 		if offer, _ := w.residentTownItemSale(e, true); offer.shop == nil || offer.slot != data.EquipSlots+1 {
 			t.Fatal("partial stack masked a whole one")
+		} else {
+			w.placeOnFloor(e, r.circuit.marketFloor, offer.shop.x, offer.shop.y+1, 0)
+			if !w.sellResidentMeat(e) || w.freeBagSlots(e) != 1 || e.inv[data.EquipSlots].count() != residentMeatReserve+1 {
+				t.Fatal("counter sale failed to free a slot")
+			}
+			w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 		}
 		e.inv[data.EquipSlots+1] = w.newItem(game.Items[11899])
 		e.inv[data.EquipSlots+1].QuestReward = true

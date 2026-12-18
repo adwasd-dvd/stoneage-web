@@ -803,7 +803,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		}
 	case circuit.marketFloor:
 		goal = circuit.leaveMarket[side]
-		shop := w.residentMeatOffer(e, e.floor, false).shop
+		shop := w.residentCounterSupply(e, false).shop
 		if shop == nil {
 			shop = w.residentJunkOffer(e, e.floor, false).shop // #646
 		}
@@ -923,6 +923,12 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	w.walkAIResident(e, goal)
 }
 
+func (w *World) residentCashSaleTrip(e *entity) bool {
+	r := e.aiActor.resident
+	finalSale := r.livelihood != nil && w.now().Before(r.livelihood.FinalSaleUntil) && w.residentCashShortfall(e) > 0
+	return !w.aiActors.adaptiveTraining || r.fundingTreatment || finalSale || ordinaryMarketTrip(r.intent)
+}
+
 // A full bag can independently trigger a return on the tick after a
 // decision, or survive a reload with no intent. Returning alone is not
 // an instruction to sell a pet. Explicit market work and emergency
@@ -931,8 +937,7 @@ func (w *World) walkResidentHomeMarket(e *entity) bool {
 	r := e.aiActor.resident
 	// The short market intent may expire during the walk. An ordinary
 	// market trip still gets a fresh quote, never a saved price or pet.
-	finalSale := r.livelihood != nil && w.now().Before(r.livelihood.FinalSaleUntil) && w.residentCashShortfall(e) > 0
-	if !w.aiActors.adaptiveTraining || r.fundingTreatment || finalSale || ordinaryMarketTrip(r.intent) {
+	if w.residentCashSaleTrip(e) {
 		return w.walkResidentTownMarket(e, 0)
 	}
 	if e.floor != r.circuit.villageFloor || w.residentClinicBeforeMarket(e) {
@@ -1677,7 +1682,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 			r.criticalSince = now
 		}
 		canUnload := residentFullBag(e) && !residentHasFreight(e) && (!w.aiActors.adaptiveTraining ||
-			w.residentOverflowSlot(e, false) >= 0 || w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
+			w.residentOverflowSlot(e, false) >= 0 || w.residentSupplyOffer(e, r.circuit.marketFloor, false, !w.residentCashSaleTrip(e)).shop != nil ||
 			w.residentGearOffer(e, r.circuit.gearShopFloor, false).shop != nil ||
 			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil ||
 			w.residentHasHomeJunkSale(e))
