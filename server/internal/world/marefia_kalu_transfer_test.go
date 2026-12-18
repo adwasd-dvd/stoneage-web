@@ -31,6 +31,9 @@ func TestMarefiaKaluTransfer(t *testing.T) {
 		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13064])})
 		e.char.Hometown = 1
 		reject("already stored")
+		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "寄放店") {
+			t.Error("stored ticket", step, hint)
+		}
 		e.char.Pool = ""
 		e.char.Gold--
 		reject("poor")

@@ -60,10 +60,8 @@ func (w *World) kaluOrder(e *entity) (kaluOrder, bool) {
 	if cash < kaluFare || w.kaluOffer().shop == nil {
 		return q, false
 	}
-	for _, id := range []int{13044, 13064, 13063} {
-		if w.poolItemCount(e, activities.ContractItem{ID: id}) > 0 {
-			return q, false
-		}
+	if w.storedKaluTicket(e) {
+		return q, false
 	}
 	from := e.floor
 	if from == 5540 {
@@ -144,4 +142,13 @@ func (w *World) stepKaluTransfer(e *entity, t *playerAssistTask) {
 		*t.kalu = next
 		t.sendStatus(e, "running", "已付 7500 石币，准备单人使用卡鲁它那集体羽毛。", true)
 	}
+}
+
+func (w *World) storedKaluTicket(e *entity) bool {
+	for _, id := range []int{13044, 13064, 13063} {
+		if w.poolItemCount(e, activities.ContractItem{ID: id}) > 0 {
+			return true
+		}
+	}
+	return false
 }

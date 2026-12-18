@@ -229,6 +229,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 		case mmKaluViaJaja:
 			return "", progress + "可手动使用加加村单人羽毛（13063），落地后继续。"
 		}
+		if !w.hasItem(e, 13044) && w.storedKaluTicket(e) {
+			return "", progress + "寄放店有去卡鲁它那或加加村的羽毛，请先取票再继续。"
+		}
 		return "", progress + "请先到加加村（3000）或卡鲁它那（4000），检查单人羽毛和传送限制。"
 	}
 	hint := fmt.Sprintf("目标地图 %d，请先到对应路线起点。", floor)

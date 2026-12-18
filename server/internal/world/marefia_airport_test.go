@@ -389,7 +389,22 @@ func kaluTestResident(w *World) (*entity, *Pet) {
 	return e, m
 }
 
-func TestResidentMarefiaJajaReload(t *testing.T) {
+func TestResidentMarefiaJajaReload(t *testing.T)     { testKaluReload(t, 200) }
+func TestResidentMarefiaKaluShopReload(t *testing.T) { testKaluReload(t, fishingVillage) }
+
+func testKaluReload(t *testing.T, checkpoint int) {
+	t.Helper()
+	gold, ticket := 50000, 13063
+	if checkpoint == fishingVillage {
+		gold, ticket = 42500, 13044
+	}
+	hasReceipt := func(w *World, e *entity, floor int) bool {
+		want := 1
+		if floor == 4000 && ticket == 13044 {
+			want = 0
+		}
+		return e.floor == floor && e.char.Gold == gold && w.countItem(e, ticket) == want && e.pets.Battle == 2 && w.hasItem(e, 19624)
+	}
 	w, db, g := setup(t)
 	loadSealLibrary(t, w, true)
 	run := func(w *World, e *entity, until int) {
@@ -408,31 +423,35 @@ func TestResidentMarefiaJajaReload(t *testing.T) {
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 			w.stepAIActors(now, true, false, false)
-			if until == 200 && e.floor == 200 || until == 4000 && e.pets.Pets[0].LimitLevel == 35 {
+			if until == checkpoint && e.floor == checkpoint && w.countItem(e, ticket) == 1 || until == 4000 && e.pets.Pets[0].LimitLevel == 35 {
 				break
 			}
 		}
-		if e.floor != until || w.countItem(e, 13063) != 1 || e.char.Gold != 50000 || e.pets.Battle != 2 || !w.hasItem(e, 19624) {
-			t.Error("travel", until, e.floor, e.x, e.y, w.countItem(e, 13063), e.char.Gold, e.pets.Battle, p.goal)
+		if !hasReceipt(w, e, until) {
+			t.Error("travel", until, e.floor, e.x, e.y, w.countItem(e, ticket), e.char.Gold, e.pets.Battle, p.goal)
 		}
 		w.removeAIActor(p)
 	}
 	w.Do(func() {
 		e, _ := kaluTestResident(w)
 		e.char.Gold = 50000
-		for range 2 {
-			w.addItem(e.inv, w.newItem(g.Items[13063]))
+		if checkpoint == fishingVillage {
+			e.char.Hometown, e.char.Elder = 1, -1
+		} else {
+			for range 2 {
+				w.addItem(e.inv, w.newItem(g.Items[13063]))
+			}
 		}
 		for range 8 {
 			w.addItem(e.inv, w.newItem(g.Items[1506]))
 		}
-		run(w, e, 200)
+		run(w, e, checkpoint)
 	})
 	if t.Failed() {
 		return
 	}
 	flushSaves(w)
-	for _, floor := range []int{200, 4000} {
+	for _, floor := range []int{checkpoint, 4000} {
 		last := New(g, db, slog.Default(), 1)
 		defer close(last.saves)
 		defer last.Flush(8 * time.Second)
@@ -446,14 +465,14 @@ func TestResidentMarefiaJajaReload(t *testing.T) {
 		p := last.aiActors.profiles[aiCompanionProfiles]
 		last.startAIResident(p)
 		e := p.entity
-		if e == nil || e.floor != floor || last.countItem(e, 13063) != 1 || e.char.Gold != 50000 || e.pets.Battle != 2 || !last.hasItem(e, 19624) {
+		if e == nil || !hasReceipt(last, e, floor) {
 			t.Fatal("lost progress", floor)
 		}
 		m := e.pets.Pets[0]
-		if m == nil || m.Owner != e.char.ID || m.Level != 30 || m.LimitLevel != map[int]int{200: 30, 4000: 35}[floor] {
+		if m == nil || m.Owner != e.char.ID || m.Level != 30 || m.LimitLevel != map[int]int{checkpoint: 30, 4000: 35}[floor] {
 			t.Fatal("lost MM", floor)
 		}
-		if floor == 200 {
+		if floor == checkpoint {
 			run(last, e, 4000)
 			if t.Failed() || !last.Flush(8*time.Second) {
 				t.Fatal("Kalu flush")
