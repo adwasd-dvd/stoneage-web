@@ -1074,6 +1074,20 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if trip.cap >= 60 {
 			equipCave(t, w, e)
 		}
+		if trip.walk == mmPool {
+			// This longer route has meat drops but drains the resident's MP supplies.
+			// Swap bag slots at the previous stop, never replenish in the field.
+			left := 12
+			for i := data.EquipSlots; i < data.ItemSlots && left > 0; i++ {
+				if it := e.inv[i]; it != nil && it.ID == 1506 {
+					e.inv[i] = w.newItem(w.game.Items[1513])
+					left--
+				}
+			}
+			if left != 0 {
+				t.Fatal("missing travel rations")
+			}
+		}
 
 		m = e.pets.Pets[slot]
 		if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
@@ -1105,6 +1119,35 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("missing outbound ticket")
 		}
 		bid := residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: e.inv[out]}
+		if trip.walk == mmPool {
+			dry, pack := *e, *e.inv
+			dry.inv = &pack
+			for i, it := range pack {
+				if it != nil && it.ID == 1513 {
+					pack[i] = nil
+				}
+			}
+			if w.residentRecoverySlot(&dry, false, false) >= 0 || w.takeResidentMarefiaLeg(&dry, bid) || dry.floor != e.floor || pack[out] != bid.practiceFeather {
+				t.Fatal("spent outbound feather without MP supplies")
+			}
+			gate := w.mmRedKeeper()
+			if gate == nil {
+				t.Fatal("missing red gate")
+			}
+			sprite := gate.sprite
+			gate.sprite = timeManHidden
+			used := w.takeResidentMarefiaLeg(e, bid)
+			step, hint := w.marefiaJourney(e)
+			gate.sprite = sprite
+			if used || step != "" || !strings.Contains(hint, "守人") || e.inv[out] != bid.practiceFeather {
+				t.Fatal("used stale gate", step, hint)
+			}
+			junior := *e
+			junior.char.Level = 64
+			if _, leg := w.residentMarefiaLeg(&junior); leg != "" {
+				t.Fatal("underlevel departure", leg)
+			}
+		}
 		route := w.importedAssistRoutes[trip.walk]
 		delete(w.importedAssistRoutes, trip.walk)
 		accepted := w.takeResidentMarefiaLeg(e, bid)
@@ -1135,7 +1178,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		mineHurt, challenged := false, false
 
 		visited, trained, departed = false, false, false
-		for i := 0; i < 40000 && m.LimitLevel == trip.cap; i++ {
+		steps := 40000
+		if trip.walk == mmPool {
+			steps = 60000
+		}
+		for i := 0; i < steps && m.LimitLevel == trip.cap; i++ {
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
 				// Simulate a hit on approach above the ordinary care threshold.
 				hp, _ := w.maxHPMP(e)
@@ -1147,6 +1194,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					t.Fatal("lost trainee before save")
 				}
 				hp, mp := w.maxHPMP(e)
+				if trip.walk == mmPool {
+					if e.char.MP < mp*45/100 || w.residentRecoverySlot(e, false, false) < 0 {
+						t.Fatal("missing pool recovery")
+					}
+				}
 				e.char.HP, e.char.MP = hp*60/100, mp*45/100
 				if trip.walk == mineSceneryID {
 					e.char.HP, e.char.MP = hp*85/100, mp
@@ -1215,14 +1267,14 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			t.Fatal("missed mine guard approach")
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
-		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
 			t.Fatal("trip end", trip.cap, trained, departed, visited, e.floor, m.Level, m.LimitLevel)
 		}
 		w, e = reloadPracticeResident(t, w, e, &now)
 		if e == nil || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) || w.hasItem(e, site.item) || trip.cap >= 65 && w.countItem(e, 19688) != 3 {
 			t.Fatal("lost trip", trip.cap)
 		}
-		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != trip.cap+5 || pet.Owner != e.char.ID || pet.Alloc != alloc {
+		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || pet.Owner != e.char.ID || pet.Alloc != alloc {
 			t.Fatal("lost raise", trip.cap)
 		}
 	}
@@ -2173,12 +2225,12 @@ func testFirstPractice(t *testing.T, walk bool) {
 		w.Do(func() {
 			e := w.players[id]
 			pet := e.pets.Pets[0]
-			if e.floor != trip.dest || pet == nil || pet.Owner != e.char.ID || pet.Level != trip.cap || pet.LimitLevel != trip.cap+5 || e.pets.Battle != 2 || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
+			if e.floor != trip.dest || pet == nil || pet.Owner != e.char.ID || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || e.pets.Battle != 2 || !w.hasItem(e, 19624) || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {
 				t.Error("lost stop", trip.cap, e.floor)
 			}
 		})
 	}
-	for _, route := range []string{mmQuarry, mmDoor, mineSceneryID} {
+	for _, route := range []string{mmQuarry, mmDoor, mineSceneryID, mmPool} {
 		level := sceneryLevel(route)
 		w.Do(func() {
 			e := w.players[id]
@@ -2257,7 +2309,7 @@ func testFirstPractice(t *testing.T, walk bool) {
 		w.Do(func() {
 			e := w.players[id]
 			m := e.pets.Pets[0]
-			if m == nil || m.Alloc != spirit.Alloc || m.Level != level || m.LimitLevel != level+5 || m.Owner != e.char.ID || w.hasItem(e, 13065) || w.hasItem(e, 13067) || level >= 65 && w.countItem(e, 19688) != 3 {
+			if m == nil || m.Alloc != spirit.Alloc || m.Level != level || m.LimitLevel != min(level+5, 79) || m.Owner != e.char.ID || w.hasItem(e, 13065) || w.hasItem(e, 13067) || level >= 65 && w.countItem(e, 19688) != 3 {
 				t.Error("lost cave", level)
 			}
 		})

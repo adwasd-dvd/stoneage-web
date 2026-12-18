@@ -19,7 +19,9 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	switch e.floor {
 	case 5106, 5100, 31701, 31702, 31703, 31704, 31705, 31201, 31202, 31203, 31204, 31205, 31901, 30301, 30302, 30303, 30304, 30305, 30306, 30307, 30701, 30702, 30703, 20101, 20102, 20103, 20104, 20105, 3300, 300, 30104, 3400, 21201, fishingElderHouse, fishingVillage, 5000, 31301, 40, 6000, 5543, 5540, 5542, 3000, 200, 4000, 20301, 1000, 100, 10101, 10102, 10103:
 	default:
-		return nil, ""
+		if !redPracticeFloor(e.floor) {
+			return nil, ""
+		}
 	}
 	p := e.aiActor
 	if p == nil || p.owner != nil || p.resident == nil || w.aiActors == nil || !w.aiActors.expeditions || e.pets == nil || e.inv == nil || e.party != nil || e.bus != nil || e.follow != nil || e.window != nil || e.busy() || e.assistTask != nil {

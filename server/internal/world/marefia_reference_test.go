@@ -38,7 +38,7 @@ func TestMarefiaReferences(t *testing.T) {
 					if r.Practice != (MarefiaPractice{SoloItem: 13061, ReturnSoloItem: 13063, Floor: 10103, X: 43, Y: 43}) {
 						t.Error("wrong practice itinerary", r)
 					}
-				} else if gen == 0 && (level == 40 || level == 45 || level == 50 || level == 55 || level == 60 || level == 65) {
+				} else if gen == 0 && (level == 40 || level == 45 || level == 50 || level == 55 || level == 60 || level == 65 || level == 70) {
 					trip := fordTripFor(level + 5)
 					expected := MarefiaPractice{SoloItem: 13065, ReturnSoloItem: trip.item, Floor: 30104, X: 20, Y: 40}
 					if level == 60 {
@@ -46,6 +46,9 @@ func TestMarefiaReferences(t *testing.T) {
 					}
 					if level == 65 {
 						expected = MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 31705, X: 13, Y: 63}
+					}
+					if level == 70 {
+						expected = MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 30003, X: 6, Y: 42}
 					}
 					if r.Practice != expected || !strings.Contains(r.Action, trip.publicAdvice()) {
 						t.Error("wrong Ford advice", r)

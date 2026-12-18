@@ -251,6 +251,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	programs = w.withGemWalks(programs)
 	programs = w.withMMCaveRoads(programs)
 	programs = w.withDanaPractice(programs)
+	programs = w.withRedPractice(programs)
 	programs = w.withMengWalks(programs)
 	programs = w.withMarlonWalks(programs)
 	programs = w.withYamWalks(programs)
@@ -768,7 +769,7 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 	useful := false
 	if complete {
 		kind = "脚本结束"
-		raised := run.samugir.pet != nil && run.samugir.pet.LimitLevel == sceneryLevel(run.entryID)+5
+		raised := run.samugir.pet != nil && run.samugir.pet.LimitLevel == min(sceneryLevel(run.entryID)+5, 79)
 		if level := sceneryLevel(run.entryID); !raised && level != 0 && run.script.ID == run.entryID {
 			var detail string
 			detail, raised = w.residentSceneryArrival(e, run.script, level)
