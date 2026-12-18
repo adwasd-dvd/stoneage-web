@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1589,6 +1590,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, scenario
 			}
 		}
 		if scenario == noSavings && trip.cap == 60 {
+			if r := e.aiActor.resident; r.ledger.ItemSpent != itemSpendBefore || r.ledger.Spent != 10 || !slices.Equal(r.ledger.Items, []int{1222}) {
+				t.Fatal("unexpected spend during capped practice", r.ledger.Spent, r.ledger.Items)
+			}
 			if !localTraining || m.LimitLevel != 60 || w.airportFeatherSlot(e) < 0 {
 				t.Fatal("lost local fallback", e.floor, m.LimitLevel)
 			}
