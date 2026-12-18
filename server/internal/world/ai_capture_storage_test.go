@@ -835,9 +835,13 @@ func checkMountCamp(t *testing.T, w *World, e *entity, pet *Pet, now *time.Time)
 		t.Fatal("continued without field care")
 	}
 	pet.HP, e.inv = hp, bag
-	r.intent = residentIntent{}
+	// Simulate a retreat encounter while the old training intent is live.
+	r.returning = true
+	r.petChoiceRoom = &battleRoom{practiceArea: w.trainingTransportArea(stop)}
 	w.improveResidentBattlePet(e)
-	if e.pets.Battle != old || r.practicePet != nil {
-		t.Fatal("veteran not restored")
+	if e.pets.Battle != old || r.practicePet != nil || r.mountCamp || r.previousBattlePet != nil {
+		t.Fatal("veteran not restored during retreat")
 	}
+	r.returning, r.petChoiceRoom = false, nil
+	r.intent = residentIntent{}
 }

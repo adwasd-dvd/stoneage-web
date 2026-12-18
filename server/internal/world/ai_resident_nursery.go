@@ -913,6 +913,7 @@ func (w *World) stepResidentPetPracticeFor(e *entity, trainee *Pet) bool {
 			if e.floor == stop.floor {
 				w.pauseResidentTraining(e)
 				w.beginResidentPractice(e, slot)
+				r.mountCamp = true
 			}
 			return true
 		}
@@ -1427,7 +1428,7 @@ func (w *World) residentMountCamp(e *entity, slot int) (trainingTransportStop, b
 			e.busy() || w.now().Before(r.retryTrainingRoute) || w.fishingTrainingTransport() == nil {
 			return none, false
 		}
-	} else if pet != r.practicePet || slot != e.pets.Battle || r.previousBattlePet == nil {
+	} else if !r.mountCamp || pet != r.practicePet || slot != e.pets.Battle || r.previousBattlePet == nil {
 		return none, false
 	}
 	team := residentWithBattlePet(e, slot)

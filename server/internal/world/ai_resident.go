@@ -68,6 +68,7 @@ type aiResident struct {
 	nextBackupStorage                time.Time
 	freshCapture                     *Pet // session only, latest eligible wild catch
 	practicePet, previousBattlePet   *Pet
+	mountCamp                        bool        // supervised transport trip; restore veteran on retreat
 	petChoiceRoom                    *battleRoom // the battle a pet is being chosen for while joining it (#652)
 	mountHunt                        residentMountHunt
 	nextPetMarket                    time.Time
