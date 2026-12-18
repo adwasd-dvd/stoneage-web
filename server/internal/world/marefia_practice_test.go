@@ -1071,6 +1071,20 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		} else {
 			stageFord(w, e, trip.item)
 		}
+		if trip.cap == 70 {
+			// Supply pure necklaces at 65. The resident must choose the pet
+			// and apply every item via normal use before resuming combat.
+			for color, stat := range []int{2, 0, 1, 3} {
+				for n := 0; n < 25 && e.pets.Pets[slot].Alloc[stat] < 50; n++ {
+					if w.addItem(e.inv, w.newItem(w.game.Items[19629+color])) < 0 || !w.feedResidentMarefia(e) {
+						t.Fatal("stone", stat, e.pets.Pets[slot].Alloc)
+					}
+				}
+			}
+			if e.pets.Pets[slot].Alloc != ([4]int{50, 50, 50, 50}) {
+				t.Fatal("missing full growth")
+			}
+		}
 		if trip.cap >= 60 {
 			equipCave(t, w, e)
 		}
@@ -1277,6 +1291,76 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if pet := e.pets.Pets[slot]; pet == nil || pet.Level != trip.cap || pet.LimitLevel != min(trip.cap+5, 79) || pet.Owner != e.char.ID || pet.Alloc != alloc {
 			t.Fatal("lost raise", trip.cap)
 		}
+	}
+	stageFinalPractice(t, w, e)
+	m = e.pets.Pets[slot]
+	if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
+		t.Fatal("no final flight", leg, e.floor, e.pets.Battle, w.finalMarefiaReady(e))
+	}
+	out := w.mmDanaTicket(e)
+	for _, missing := range []int{13065, 24140, 1513, 1506} {
+		partial, bag := *e, *e.inv
+		partial.inv = &bag
+		for i, it := range bag {
+			if it != nil && it.ID == missing {
+				bag[i] = nil
+			}
+		}
+		if w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
+			t.Fatal("unsafe final departure", missing)
+		}
+	}
+	battles := 0
+	for i := 0; i < 95000 && m.Level < 79; i++ {
+		now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+		w.stepAIActors(now, true, false, false)
+		if e.fight != nil {
+			room := e.fight.room
+			if e.floor == 30007 && e.fight.pet == slot {
+				battles++
+			}
+			if room.npc != nil {
+				t.Fatal("unexpected guard", e.floor)
+			}
+			for j := 0; j < 80 && e.fight != nil; j++ {
+				w.aiBattleCommands(e)
+				if e.fight != nil {
+					w.tryResolve(room)
+				}
+			}
+		}
+	}
+	t.Log("final practice", battles, m.Alloc)
+	if m.Level != 79 || e.floor != 30007 || battles == 0 {
+		t.Fatal("failed final", m.Level, e.floor)
+	}
+	w, e = reloadPracticeResident(t, w, e, &now)
+	checkFinalPractice(t, w, e, slot, [4]int{50, 50, 50, 50})
+}
+
+func checkFinalPractice(t *testing.T, w *World, e *entity, slot int, alloc [4]int) {
+	if e == nil || !w.hasItem(e, 19624) || w.countItem(e, 19688) != 3 || w.hasItem(e, 13067) || w.countItem(e, 13065) != 1 {
+		t.Error("lost final supplies")
+		return
+	}
+	p := w.petAt(e, slot)
+	if p == nil || p.Owner != e.char.ID || p.TempNo != transPetRebel || p.EnemyID != 1479 || p.Level != 79 || p.LimitLevel != 79 || p.Alloc != alloc {
+		t.Error("lost final MM")
+	}
+}
+
+func stageFinalPractice(t *testing.T, w *World, e *entity) {
+	stageFord(w, e, 13067)
+	equipCave(t, w, e)
+	for _, number := range []int{24140, 18034} {
+		gear := w.newItem(w.game.Items[number])
+		slot := data.EquipSlot(w.itemDef(gear).Type)
+		if err := w.canEquip(e, gear, slot); err != nil {
+			t.Error("gear", err)
+		}
+		e.inv[slot] = gear
 	}
 }
 
@@ -2315,6 +2399,26 @@ func testFirstPractice(t *testing.T, walk bool) {
 		})
 	}
 
+	w.Do(func() { stageFinalPractice(t, w, w.players[id]); w.Rules.EncounterRate = 0 })
+	use(13067)
+	runStep(mmFinalWalk, 0)
+	w.Do(func() { w.Rules.EncounterRate = 1 })
+	practiceToCap(t, w, cl, id, 79)
+	w.Do(func() {
+		e := w.players[id]
+		spirit = e.pets.Pets[0]
+		if e.floor != 30007 {
+			t.Error("missed seven")
+		}
+	})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() { checkFinalPractice(t, w, w.players[id], 0, spirit.Alloc) })
 }
 
 func walkGuardAfterPractice(t *testing.T, w *World, cl *fakeClient, id int, n *entity, b *sceneryBattle, route string, dest int) {
@@ -2447,6 +2551,20 @@ func practiceToCap(t *testing.T, w *World, cl *fakeClient, id, cap int) {
 				return
 			}
 			if e.fight == nil {
+				if cap == 79 {
+					for j := 0; j < 6; j++ {
+						target := -1
+						if e.char.HP > 0 && e.char.HP*4 < w.stats(e).MaxHP*3 {
+							target = 0
+						} else if m.HP*4 < w.petMaxHP(m)*3 {
+							target = 1
+						}
+						if target < 0 {
+							break
+						}
+						w.magicUseField(e, data.EquipSlot(w.game.Items[24140].Type), target)
+					}
+				}
 				if cap >= 35 && e.char.HP*2 < w.stats(e).MaxHP {
 					slot := w.residentRecoverySlotFor(e, true, false, w.stats(e).MaxHP-e.char.HP)
 					if slot < 0 {
@@ -2715,7 +2833,7 @@ func marefiaWalkRunner(t *testing.T, w *World, id int) func(string, int) {
 			now := clock()
 			defer func() { w.now = clock }()
 			w.now = func() time.Time { return now }
-			for i := 0; i < 1600 && e.assistTask != nil; i++ {
+			for i := 0; i < 2800 && e.assistTask != nil; i++ {
 				now = now.Add(time.Second)
 				e.stepTokens = StepBurst
 				w.tickPlayerAssistTasks()

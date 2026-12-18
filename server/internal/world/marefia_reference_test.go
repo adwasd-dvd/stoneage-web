@@ -53,6 +53,10 @@ func TestMarefiaReferences(t *testing.T) {
 					if r.Practice != expected || !strings.Contains(r.Action, trip.publicAdvice()) {
 						t.Error("wrong Ford advice", r)
 					}
+				} else if gen == 0 && level == 75 {
+					if r.Practice != (MarefiaPractice{SoloItem: 13067, ReturnSoloItem: 13065, Floor: 30007, X: 15, Y: 5}) || !strings.Contains(r.Action, mmFinalAdvice) || r.Practice.publicAdvice(79) != mmFinalAdvice {
+						t.Error("missing final practice", r)
+					}
 				} else if r.Practice.ReturnSoloItem != 0 {
 					t.Error("unexpected return ticket", r)
 				}

@@ -69,7 +69,7 @@ func (r MarefiaPractice) advice(flight string) string {
 
 func (r MarefiaPractice) publicAdvice(next int) string {
 	if r.SoloItem == 13065 || r.SoloItem == 13067 {
-		if trip := fordTripFor(next); trip != nil && trip.item == r.ReturnSoloItem {
+		if trip := practiceTripFor(next); trip != nil && trip.item == r.ReturnSoloItem {
 			return trip.publicAdvice()
 		}
 		return ""

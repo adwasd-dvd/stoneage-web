@@ -170,7 +170,7 @@ func (w *World) takeResidentMarefiaLeg(e *entity, bid residentBid) bool {
 	if leg == mmFordTicket || leg == mmAirportFeather {
 		i, to := w.airportFeatherSlot(e), 5000
 		if leg == mmFordTicket {
-			site := fordTripFor(m.LimitLevel).site()
+			site := practiceTripFor(m.LimitLevel).site()
 			i, to = site.ticket(w, e), site.village
 		}
 		if i < 0 || bid.practiceFeather != e.inv[i] {

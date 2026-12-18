@@ -117,7 +117,7 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}
 				row.Action += row.Practice.publicAdvice(n)
 			}
-			if trip := fordTripFor(n); template == transPetRebel && trip != nil && f == trip.previous() && l == n-5 {
+			if trip := practiceTripFor(n); template == transPetRebel && trip != nil && f == trip.previous() && l == trip.firstLevel() {
 				site := trip.site()
 				row.Practice = MarefiaPractice{SoloItem: site.item, ReturnSoloItem: trip.item, Floor: site.floor, X: site.anchor.x, Y: site.anchor.y}
 				row.Action += trip.publicAdvice()
