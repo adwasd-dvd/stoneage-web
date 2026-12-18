@@ -4,6 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +19,7 @@ import (
 	"sa/server/internal/activities"
 	"sa/server/internal/data"
 	"sa/server/internal/proto"
+	"sa/server/internal/store"
 )
 
 type scriptHelpModel struct {
@@ -528,7 +535,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		name, choice                         string
 		openAtRequest, openAtReply           bool
 		learned, restored, noExit            bool
-		freshWorld                           bool
+		freshWorld, freshProcess             bool
 		learnDetour, secondWalk              string
 		budgetChange, blockDetour, afterMove string
 		loseBudget                           bool
@@ -551,6 +558,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "peer detour restored in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshWorld: true},
+		{name: "peer detour restored after publisher exit", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshProcess: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before request"},
 		{name: "learned detour shortened before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, secondWalk: "shorter before reply"},
 		{name: "another resident shortens and saves detour before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, secondWalk: "shorter before reply"},
@@ -569,7 +577,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w, _, _ := setup(t)
+			var w *World
 			var m scriptHelpModel
 			var e, blocker *entity
 			var now time.Time
@@ -586,10 +594,48 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			expires := tc.deadlineFirst != ""
 			expectRetry := tc.openAtRequest && !changed && !expires && tc.choice == "retry"
 			const gold = 10000
-			if tc.freshWorld {
-				w, e, program, detour = restoreDetourInFreshWorld(t, w)
-			} else if tc.restored {
-				e, program, detour, publisher = restorePeerWalkDetour(t, w, tc.secondWalk)
+			switch {
+			case tc.freshProcess:
+				dir := os.Getenv(detourProcessDir)
+				switch os.Getenv(detourProcessRole) {
+				case "":
+					testWorldGame(t) // Preserve the usual skip when game data is unavailable.
+					dir = filepath.Join(t.TempDir(), "peer")
+					published := runDetourProcess(t, dir, "publisher")
+					loaded := runDetourProcess(t, dir, "reader")
+					checkPeerDetour(t, published, loaded)
+					return
+				case "publisher":
+					if err := os.Mkdir(dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					w = openDetourWorld(t, dir)
+					runDetourWorld(t, w)
+					writeDetourWitness(t, dir, publishPeerDetour(t, w))
+					return
+				case "reader":
+					w = openDetourWorld(t, dir)
+					var loaded detourWitness
+					e, program, loaded = restoreDetourInFreshWorld(t, w)
+					writeDetourWitness(t, dir, loaded)
+					detour = loaded.Trace
+				default:
+					t.Fatal("unknown detour test process")
+				}
+			case tc.freshWorld:
+				source, db, game := setup(t)
+				published := publishPeerDetour(t, source)
+				w = New(game, db, source.log, 1)
+				t.Cleanup(func() { close(w.saves) })
+				var loaded detourWitness
+				e, program, loaded = restoreDetourInFreshWorld(t, w)
+				checkPeerDetour(t, published, loaded)
+				detour = loaded.Trace
+			default:
+				w, _, _ = setup(t)
+				if tc.restored {
+					e, program, detour, publisher = restorePeerWalkDetour(t, w, tc.secondWalk)
+				}
 			}
 			w.Do(func() {
 				if !tc.restored {
@@ -634,6 +680,10 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				}
 				if tc.restored {
 					ordinary := w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)
+					if tc.freshProcess && (len(ordinary) != 3 || len(detour) != 4) {
+						t.Errorf("expected 3 ordinary steps and 4 restored steps, got %d and %d", len(ordinary), len(detour))
+						return
+					}
 					if len(ordinary) == 0 || helpWalkTrace(e, ordinary)[0] == detour[0] ||
 						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
 						t.Error("expected the restored peer detour and a distinct ordinary first step")
@@ -1164,7 +1214,13 @@ func publishWalkDetour(t *testing.T, w *World, walker *entity, script *activitie
 	return trace
 }
 
-func restoreDetourInFreshWorld(t *testing.T, source *World) (*World, *entity, *activities.Script, []assistRouteMove) {
+type detourWitness struct {
+	ResidentID int64
+	RouteID    string
+	Trace      []assistRouteMove
+}
+
+func publishPeerDetour(t *testing.T, source *World) detourWitness {
 	t.Helper()
 	var publisherID int64
 	var id string
@@ -1187,23 +1243,101 @@ func restoreDetourInFreshWorld(t *testing.T, source *World) (*World, *entity, *a
 		t.Fatal("could not publish the detour")
 	}
 	flushSaves(source)
+	return detourWitness{publisherID, id, trace}
+}
 
-	// Rebuild the roster and script before starting the new world's loop.
-	// Only the temporary database carries experience across worlds.
-	w := New(source.game, source.db, source.log, 1)
-	t.Cleanup(func() { close(w.saves) })
+func openDetourWorld(t *testing.T, dir string) *World {
+	t.Helper()
+	if !filepath.IsAbs(dir) {
+		t.Fatal("missing absolute temporary directory for detour test")
+	}
+	game := testWorldGame(t)
+	db, err := store.OpenSQLite(filepath.Join(dir, "world.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := New(game, db, slog.New(slog.NewTextHandler(io.Discard, nil)), 1)
+	t.Cleanup(func() {
+		close(w.saves)
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return w
+}
+
+const (
+	detourProcessRole = "STONEAGE_TEST_DETOUR_ROLE"
+	detourProcessDir  = "STONEAGE_TEST_DETOUR_DIR"
+)
+
+func writeDetourWitness(t *testing.T, dir string, witness detourWitness) {
+	t.Helper()
+	raw, err := json.Marshal(witness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, os.Getenv(detourProcessRole)+".json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only the parent compares the witnesses. Neither child reads the other's trace.
+func runDetourProcess(t *testing.T, dir, role string) detourWitness {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// Re-exec only this subtest, with an independent game cache and SQLite connection.
+	pattern := "^" + strings.ReplaceAll(t.Name(), "/", "$/^") + "$"
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run="+pattern, "-test.v")
+	cmd.Env = append(os.Environ(), detourProcessRole+"="+role, detourProcessDir+"="+dir)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("detour %s: %v\n%s", role, err, output)
+	}
+	t.Logf("%s exited:\n%s", role, output)
+	raw, err := os.ReadFile(filepath.Join(dir, role+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var witness detourWitness
+	if err := json.Unmarshal(raw, &witness); err != nil {
+		t.Fatal(err)
+	}
+	return witness
+}
+
+func checkPeerDetour(t *testing.T, published, loaded detourWitness) {
+	t.Helper()
+	if loaded.ResidentID == published.ResidentID || loaded.RouteID != published.RouteID || !slices.Equal(loaded.Trace, published.Trace) {
+		t.Fatal("a different resident must recover the same route ID and witnessed walk")
+	}
+}
+
+func restoreDetourInFreshWorld(t *testing.T, w *World) (*entity, *activities.Script, detourWitness) {
+	t.Helper()
 	_, reader, script := sharedAssistResidentRoster(t, w, 2, 1)
 	to := script.Contract.Produces.At.Anchor
 	goal := aiWaypoint{x: to[0], y: to[1]}
-	if reader.char.ID == publisherID || len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
-		t.Fatal("expected a different resident with no learned path before loading")
+	if len(w.learnedRoutes) != 0 || len(w.learnedAssistPath(reader, goal)) != 0 {
+		t.Fatal("expected no learned path before loading")
 	}
 	w.loadLearnedAssistRoutes()
-	route := w.learnedRoutes[id]
-	if len(w.learnedRoutes) != 1 || route.Observations != 1 || !slices.Equal(route.Trace, trace) ||
-		!slices.Equal(helpWalkTrace(reader, w.learnedAssistPath(reader, goal)), trace) {
+	if len(w.learnedRoutes) != 1 {
+		t.Fatalf("expected one restored route, got %d", len(w.learnedRoutes))
+	}
+	route := slices.Collect(maps.Values(w.learnedRoutes))[0]
+	if route.Observations != 1 || len(route.Trace) < 4 ||
+		!slices.Equal(helpWalkTrace(reader, w.learnedAssistPath(reader, goal)), route.Trace) {
 		t.Fatal("fresh world did not recover the published walk")
 	}
+	witness := detourWitness{reader.char.ID, route.ID, slices.Clone(route.Trace)}
+	runDetourWorld(t, w)
+	return reader, script, witness
+}
+
+func runDetourWorld(t *testing.T, w *World) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -1211,7 +1345,6 @@ func restoreDetourInFreshWorld(t *testing.T, source *World) (*World, *entity, *a
 		w.Run(ctx)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
-	return w, reader, script, trace
 }
 
 func walkAndReloadDetour(t *testing.T, w *World, publisher, next *aiActorProfile, script *activities.Script, radius int, retain []assistRouteMove) (*entity, learnedAssistRoute) {
