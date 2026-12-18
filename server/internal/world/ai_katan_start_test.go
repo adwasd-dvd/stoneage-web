@@ -717,7 +717,7 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 	go func() { defer close(done); w.Run(ctx) }()
 	var route []int
 	var trainee *Pet
-	var level, xp int
+	var level, xp, fights int
 	settled := false
 	for i := 0; i < 5000 && !settled; i++ {
 		time.Sleep(300 * time.Millisecond)
@@ -726,24 +726,39 @@ func checkKatanApproach(t *testing.T, w *World, e *entity, gift *Pet) {
 				route = append(route, e.floor)
 			}
 			if trainee != nil {
-				settled = e.fight == nil
+				if e.fight == nil {
+					fights++
+					t.Logf("Abu battle %d fish %d level/exp %d/%d -> %d/%d", fights, trainee.TempNo, level, xp, trainee.Level, trainee.Exp)
+					settled = true
+					// A battle can settle without experience. Observe the next
+					// attempt, never count XP from the walk or a different pet.
+					if fights < 5 && trainee.Level == level && trainee.Exp == xp && (trainee == first || trainee == second) {
+						trainee = nil
+						settled = false
+					}
+				}
 				return
 			}
 			if ft := e.fight; ft != nil && e.floor == 10001 && ft.room.practiceArea != nil && ft.room.practiceArea.Index == 72 {
 				trainee = w.petAt(e, ft.pet)
-				if trainee != nil {
-					level, xp = trainee.Level, trainee.Exp
+				if trainee == nil {
+					t.Error("missing Abu fighter")
+					settled = true
+					return
 				}
+				level, xp = trainee.Level, trainee.Exp
 			}
 		})
 	}
 	end()
 	<-done
-	if !slices.Equal(route, []int{10201, 1100, 1105, 1100, 100, 10001}) || !settled || trainee != first && trainee != second || trainee.Level < level || trainee.Level == level && trainee.Exp <= xp || w.Panics() != 0 {
+	if !slices.Equal(route, []int{10201, 1100, 1105, 1100, 100, 10001}) ||
+		!settled || trainee != first && trainee != second || trainee.Level < level || trainee.Level == level && trainee.Exp <= xp || w.Panics() != 0 {
 		t.Fatalf("no marked trainee gain on Abu route %v goal=%s", route, e.aiActor.goal)
 	}
 	t.Logf("route %v Abu fish %d level/exp %d/%d -> %d/%d", route, trainee.TempNo, level, xp, trainee.Level, trainee.Exp)
-	if !e.eventNow(35) || e.eventDone(35) || e.eventNow(4) || e.eventDone(4) || w.petAt(e, 1) != gift || gift.KatanCatch || w.petAt(e, 0) != first || w.petAt(e, 2) != second || !w.katanQuestPet(e, 0) || !w.katanQuestPet(e, 2) {
+	if !e.eventNow(35) || e.eventDone(35) || e.eventNow(4) || e.eventDone(4) || w.petAt(e, 1) != gift || gift.KatanCatch ||
+		w.petAt(e, 0) != first || w.petAt(e, 2) != second || !w.katanQuestPet(e, 0) || !w.katanQuestPet(e, 2) {
 		t.Fatal("unexpected quest or pet change after practice")
 	}
 }

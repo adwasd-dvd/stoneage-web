@@ -319,13 +319,14 @@ func (w *World) stepKatanApproach(e *entity) bool {
 	if receipt != nil {
 		first = 221
 	}
+	// Once either reaches 25, the existing relay owns care and delivery.
 	var seen [2]bool
 	for i, p := range e.pets.Pets {
 		if p == nil || p.TempNo < first || p.TempNo > first+1 {
 			continue
 		}
 		j := p.TempNo - first
-		if seen[j] || !w.katanQuestPet(e, i) {
+		if seen[j] || !w.katanTrainee(e, i) {
 			return false
 		}
 		seen[j] = true
