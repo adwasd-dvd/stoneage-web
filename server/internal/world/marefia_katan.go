@@ -131,3 +131,59 @@ func (w *World) recoverSceneryTeam(e *entity) bool {
 	w.useRecoveryField(e, e, slot, w.itemDef(e.inv[slot]), nil)
 	return e.char.HP < 0 || e.char.HP > before
 }
+
+// A login on map 100 only identifies the approach near its actual trail.
+// At camp the existing scenery route takes over.
+func (w *World) katanApproachHint(e *entity) string {
+	d := w.importedAssistRoutes[mmKatanApproach]
+	if d.script == nil {
+		return ""
+	}
+	if e.floor == fishingVillage {
+		return mmKatanApproachHint
+	}
+	if e.floor == fishingOutskirts && max(abs(e.x-residentPetTrailAnchor.x), abs(e.y-residentPetTrailAnchor.y)) > residentScriptStartRadius {
+		for _, s := range d.script.Steps {
+			if s.Floor == e.floor && max(abs(e.x-s.At[0]), abs(e.y-s.At[1])) <= 24 {
+				if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); ok {
+					return "沿渔村外小路走到练宠地（365,440）。到站再选卡坦，过桥前核对战力和补给。"
+				}
+				break
+			}
+		}
+	}
+	return ""
+}
+
+// The village is outside the normal script offer radius of the camp.
+// Bid only for this walk. At camp the original crossing must win a new bid.
+func (w *World) residentKatanApproach(e *entity) *Pet {
+	r := e.aiActor.resident
+	if e.floor != fishingVillage || r.lastScript == mmKatanApproach && w.now().Before(r.lastScriptUntil) {
+		return nil
+	}
+	slot, m, block := journeyPet(e)
+	if block != "" || m == nil || m.TempNo != transPetRebel || m.EnemyID != 1479 || !e.eventDone(70) || !w.hasItem(e, 19624) || !w.sceneryPetAvailable(e, slot, 15) || w.bridgeResting(e) || !katanBattle.ready(w, e) {
+		return nil
+	}
+	_, mp := w.maxHPMP(e)
+	if e.char.MP*2 < mp || w.freeBagSlots(e) < 2 || !w.marefiaRouteReady(e, mmKatanApproach, fishingVillage, fishingOutskirts) || !w.marefiaRouteReady(e, mmKatanFromCamp, fishingOutskirts, 1400) {
+		return nil
+	}
+	d := w.importedAssistRoutes[mmKatanApproach]
+	if len(d.script.Steps) == 0 || !w.residentPathReaches(e, nativeRouteWaypoint(d.script.Steps[0]), 50) {
+		return nil
+	}
+	return m
+}
+
+func (w *World) katanApproachKnowledge(e *entity) *questKnowledge {
+	if e.inv == nil || e.pets == nil {
+		return nil
+	}
+	_, m, why := journeyPet(e)
+	if why != "" || m == nil || m.Level != 15 || m.LimitLevel != 15 || m.TempNo != transPetRebel {
+		return nil
+	}
+	return &questKnowledge{Quest: "玛蕾菲雅 · 渔村到练宠地", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "travel", Next: mmKatanApproachHint}
+}

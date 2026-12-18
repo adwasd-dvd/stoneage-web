@@ -250,7 +250,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		// Briefly reconsider a connecting trip after a successful arrival.
 		// Each route checks lastScript and its own location, costs and inventory.
 		switch run.id {
-		case janID, ranchID, dragonReturnID:
+		case janID, ranchID, dragonReturnID, mmKatanApproach:
 			now := w.now()
 			r.followUpUntil = now.Add(30 * time.Second)
 			r.intent.Until, r.nextIntent = now, now

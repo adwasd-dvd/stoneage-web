@@ -850,6 +850,8 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 				reason = "使用已有加加村单人羽毛，换主战宠过近藏桥"
 			case mmKelFeather:
 				reason = "使用已有萨村单人羽毛，带一代 MM 去坑道练级"
+			case mmKatanApproach:
+				reason = mmKatanApproachHint
 			case mmKelReturn:
 				reason = "带一代 MM 从萨村去柯尔克坑道练级"
 			case mmAirportFeather:
