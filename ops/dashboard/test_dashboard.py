@@ -819,6 +819,37 @@ console.log(JSON.stringify([
             with self.subTest(bad=bad):
                 self.assertEqual(aggregate(row, dict(row, **bad)), aggregate(row))
 
+    def test_planner_peer_fare(self):
+        old = dict(calls=1, dispatched=0, changed=1, completed=0)
+        keys = ("requests", "forage_replies", "trips", "funded", "resumed", "completed")
+
+        def stage(n):
+            fare = {k: int(i < n) for i, k in enumerate(keys)}
+            totals = {"forage_" + k: 1 for k in keys[2:5] if fare[k]}
+            return dict(old, dispatched=fare["trips"], peer_fare=dict(fare, private="secret"), **totals)
+
+        def aggregate(*models):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in models])["planner"]
+
+        rows = [stage(n) for n in range(1, 7)]
+        done = rows[-1]
+        expired = dict(rows[2], forage_expired_short=1, peer_fare=dict(rows[2]["peer_fare"], expired_short=1))
+        other = dict(done, calls=2, dispatched=2, forage_trips=2, forage_expired_short=1)
+        self.assertEqual(aggregate(expired, other)["peer_fare"]["trips"], 2)
+        bad = [dict(done, peer_fare=value) for value in
+               (None, {}, dict(done["peer_fare"], trips=True), dict(done["peer_fare"], completed=-1),
+                {k: 1 for k in keys[:-1]},
+                dict(done["peer_fare"], requests=2), dict(done["peer_fare"], resumed=0))]
+        bad.extend([dict(expired, forage_expired_short=0), dict(done, forage_expired_short=1),
+                    dict(done, dispatched=0), dict(done, forage_resumed=0), dict(done, forage_funded=True),
+                    dict(rows[2], forage_funded=1), dict(rows[1], dispatched=1, forage_trips=1)])
+        self.assertIsNone(aggregate(old, *bad)["peer_fare"])
+        mixed = aggregate(old, *rows, *bad)
+        self.assertEqual(mixed["peer_fare"], dict(lines=6, requests=6, forage_replies=5, trips=4,
+                                                funded=3, resumed=2, completed=1))
+        self.assertEqual(mixed["calls"], 7 + len(bad))
+        self.assertNotIn("secret", json.dumps(mixed))
+
     def test_planner_training(self):
         old = dict(calls=5, dispatched=3, changed=1, completed=0)
         empty = dict(old, training_offers=0, training_preparations=0,
@@ -1144,6 +1175,27 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
         self.assertEqual(totals["misses"], dict(lines=1, count=2, reasons=good["resume_misses"]))
         empty = dict(row, resume_misses=zero, resumed=3, resume_failed=0)
         self.assertEqual(dashboard.resume_totals([empty], 1)["misses"]["count"], 0)
+
+    def test_peer_fare_cards(self):
+        import re
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        source = Path(__file__).with_name("app.js").read_text()
+        cards = re.search(r"\nfunction workBlockCards\(.*?\n}\n", source, re.S).group()
+        script = prelude + cards + """
+const rows = [null, {lines:1, requests:0},
+  {lines:6, requests:6, forage_replies:5, trips:4, funded:3, resumed:2, completed:1}];
+console.log(JSON.stringify(rows.map(peer_fare => workBlockCards({total_lines:7, planner:{lines:7, peer_fare}})
+  .find(c => c.includes("采猎筹款")))));
+"""
+        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(missing)
+        self.assertIn("暂无请求样本", empty)
+        self.assertNotIn("完成原任务", empty)
+        self.assertIn("覆盖 6/7 条线路", mixed)
+        self.assertIn("带同伴完成先例的请求 6 次，模型选择采猎 5 次", mixed)
+        self.assertIn("引擎派出 4 次，筹足 3 次，接回原任务 2 次，完成原任务 1 次", mixed)
+        self.assertNotIn("%", mixed)
 
     def test_work_block_cards(self):
         import re

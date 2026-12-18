@@ -1507,6 +1507,31 @@ def planner_totals(reported, line_count):
                            withdrawn=sum(m["supplies_withdrawn"] for m in supplies),
                            failed=sum(m["supply_failed"] for m in supplies),
                            gold=sum(m["supply_gold"] for m in supplies)) if supplies else None
+    # Only a request carrying a peer's completion can start this chain.
+    # The model omits zero forage totals, but reports all six peer counters together.
+    fields = ("requests", "forage_replies", "trips", "funded", "resumed", "completed")
+    fares = []
+    for m in models:
+        fare = m.get("peer_fare")
+        if not valid(fare, fields):
+            continue
+        trips, funded, resumed = (m.get("forage_" + k, 0) for k in ("trips", "funded", "resumed"))
+        # Expiry was added later. Where reported it excludes funding on the same trip.
+        expired = m.get("forage_expired_short", 0)
+        peer_expired = fare.get("expired_short", 0)
+        if not all(type(n) is int for n in (trips, funded, resumed, expired, peer_expired)):
+            continue
+        if (fare["completed"] <= fare["resumed"] <= fare["funded"] <= fare["trips"]
+                <= fare["forage_replies"] <= fare["requests"] <= m["calls"]
+                and fare["resumed"] <= resumed <= funded <= trips <= m["dispatched"] <= m["calls"]
+                and 0 <= peer_expired <= expired and fare["funded"] + peer_expired <= fare["trips"]
+                and fare["funded"] <= funded
+                and funded - fare["funded"] + expired - peer_expired <= trips - fare["trips"]
+                <= m["calls"] - fare["forage_replies"]):
+            fares.append(fare)
+    total["peer_fare"] = dict(lines=len(fares), **{
+        k: sum(f[k] for f in fares) for k in fields
+    }) if fares else None
     # The planner records exactly one reason per stale call. Only a reply
     # can reach option revalidation, so these reasons must be zero before it.
     state = ("event", "floor", "life", "goal", "intent_until", "busy")
