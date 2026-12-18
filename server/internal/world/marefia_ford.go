@@ -594,6 +594,7 @@ func (t *fordTrip) publicAdvice() string {
 		travel = "两程都用福村单人羽毛 13065，全程飞行需备两枚。"
 		if t.cap == 60 {
 			travel += mmQuarryReturnAdvice
+			travel += quarrySafetyAdvice
 		}
 	}
 	return fmt.Sprintf("一代 MM 解限到 %d 后，先确认 MM 可放出。未转生且没有特殊收宠装备时，人物至少 %d 级才能收回练满的 MM。", t.cap, t.cap-20) + t.training() + t.advice + travel + "仅限单人，带货或携带 2609、2704 时勿飞。"

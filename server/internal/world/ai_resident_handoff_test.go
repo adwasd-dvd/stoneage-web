@@ -45,3 +45,14 @@ func TestResidentVersionHandoffNeedsTravelObjective(t *testing.T) {
 		t.Fatal("world recovered panic during script selection")
 	}
 }
+
+func TestResidentSceneryHandoffHasArrival(t *testing.T) {
+	route := &activities.Script{ID: mmSamugir, Category: "任务", Folder: "玛蕾菲雅 › 带MM看风景脚本", Purpose: "仅带路，到站后停止，手动对话或遇敌。"}
+	if residentScriptIsTransport(route) {
+		t.Fatal("lost resident scenery action")
+	}
+	route.ID = "ordinary-walk"
+	if !residentScriptIsTransport(route) {
+		t.Fatal("folder alone cannot supply an arrival action")
+	}
+}
