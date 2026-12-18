@@ -105,11 +105,18 @@ func (w *World) improveResidentBattlePet(e *entity) {
 		}
 		limit := w.residentSubstituteLimit(e, r.practicePet)
 		finished := limit > 0 && r.practicePet.Level >= limit
-		if !finished && r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
+		if r.mountCampArea != 0 {
+			// Clinic holds and Abu handoffs do not apply to a remote camp.
+			if !finished && r.intent.Goal == "pet" {
+				if _, ok := w.residentMountCamp(e, e.pets.Battle); ok {
+					return
+				}
+			}
+		} else if !finished && r.intent.Goal == "pet" && r.practicePet == w.petAt(e, e.pets.Battle) &&
 			(w.residentPetPracticeOffer(e) == e.pets.Battle || w.residentAbuPetPractice(e).target > 0) {
 			return
 		}
-		if !finished && r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
+		if r.mountCampArea == 0 && !finished && r.practicePet == w.petAt(e, e.pets.Battle) && e.char.Level >= 43 && r.practicePet.Level >= 6 &&
 			(r.returning || r.intent.Goal == "pet" && w.residentNeedsTrainingPetClinic(e)) {
 			return
 		}
@@ -121,7 +128,7 @@ func (w *World) improveResidentBattlePet(e *entity) {
 				break
 			}
 		}
-		r.practicePet, r.previousBattlePet = nil, nil
+		r.practicePet, r.previousBattlePet, r.mountCampArea = nil, nil, 0
 	}
 	if route := residentNativeRouteByID(r.nativeRouteID); !r.returning && residentRouteNeedsPet(route) &&
 		w.equipResidentRoutePet(e, route) {

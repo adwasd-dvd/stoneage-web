@@ -216,6 +216,14 @@ func TestResidentChecksFirstStrikeBeforeStayingInTraining(t *testing.T) {
 }
 
 func TestResidentWithdrawsBeforeLosingAnOvermatchedTrainingFight(t *testing.T) {
+	testOvermatchedTrainingFight(t, false)
+}
+
+func TestResidentMountCampWithdrawsBeforeLethalHit(t *testing.T) {
+	testOvermatchedTrainingFight(t, true)
+}
+
+func testOvermatchedTrainingFight(t *testing.T, camp bool) {
 	w, _, game := setup(t)
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 2); err != nil {
@@ -243,6 +251,14 @@ func TestResidentWithdrawsBeforeLosingAnOvermatchedTrainingFight(t *testing.T) {
 		player.Luck, player.Quick = 5, 999
 		p.goal = "train"
 
+		if camp {
+			p.goal, p.resident.intent.Goal = "带练骑宠", "pet"
+			p.resident.mountCampArea = area.Index + 1
+			if w.residentTrainingNeedsWithdrawal(e, player, player.HP, 5, -1, foe.Slot, false) {
+				t.Fatal("unrelated pet objective treated as camp")
+			}
+			p.resident.mountCampArea = area.Index
+		}
 		w.aiBattleCommands(e)
 		if ft.cmd == nil || ft.cmd.Kind != battle.Escape || ft.withdrawalLoadout == nil || player.HP != player.MaxHP {
 			t.Errorf("expected an early native escape command at full HP: %+v", ft.cmd)
