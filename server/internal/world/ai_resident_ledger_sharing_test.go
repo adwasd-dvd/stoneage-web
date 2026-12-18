@@ -1095,8 +1095,9 @@ func TestResidentPersonalFlightReplacedAfterPayment(t *testing.T) {
 			t.Fatal("missing paid ticket bound to the interrupted personal flight")
 		}
 		previous := a.bank.supplyMemory[a.key]
-		// The same item ID can still fly, but cannot verify this purchase.
-		e.inv[slot] = w.newItem(f.awayDef)
+		// Change only the instance, preserving the purchased ID and all attributes.
+		replacement := *paid
+		e.inv[slot] = &replacement
 		for i := 0; i < 120 && f.run.pc == 2; i++ {
 			step()
 		}
