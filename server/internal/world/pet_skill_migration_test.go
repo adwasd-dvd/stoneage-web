@@ -210,13 +210,17 @@ func TestMigratePetTemplateSkillsWithoutChangesSetsMarker(t *testing.T) {
 	}
 }
 
-// The migration table is exactly what #581 added to enemybase1.txt: the
-// repository data minus the original v0.2.3 data (STONEAGE_TEST_DATA).
+// Compare against original v0.2.3 even when the rest of the suite runs
+// with release data. The migration covers only skills introduced by #581.
 func TestPetTemplateSkillsAddedMatchesData(t *testing.T) {
 	repo := filepath.Join("..", "..", "..", "gamedata", "battle", "enemybase1.txt")
-	orig := os.Getenv("STONEAGE_TEST_DATA")
-	if _, err := os.Stat(repo); err != nil || orig == "" {
-		t.Skip("needs repository gamedata/battle and STONEAGE_TEST_DATA (original v0.2.3 data)")
+	orig := os.Getenv("STONEAGE_TEST_ORIGINAL_DATA")
+	explicit := orig != ""
+	if !explicit {
+		orig = os.Getenv("STONEAGE_TEST_DATA")
+		if _, err := os.Stat(repo); err != nil || orig == "" {
+			t.Skip("needs repository gamedata/battle and original v0.2.3 data")
+		}
 	}
 	load := func(path string) map[int][7]int {
 		temps, err := data.LoadEnemyTemps(path)
@@ -231,6 +235,9 @@ func TestPetTemplateSkillsAddedMatchesData(t *testing.T) {
 	}
 	now, before := load(repo), load(filepath.Join(orig, "battle", "enemybase1.txt"))
 	if now[985] == before[985] {
+		if explicit {
+			t.Fatal("expected original v0.2.3 data, not matching #581 skills")
+		}
 		t.Skip("STONEAGE_TEST_DATA already has the #581 skills")
 	}
 	diff := map[int][]int{}
@@ -242,6 +249,12 @@ func TestPetTemplateSkillsAddedMatchesData(t *testing.T) {
 			}
 		}
 	}
+	// #1685 filled Bangqi's empty slots for new pets only. Validate that
+	// separate change before comparing the historical migration table.
+	if !slices.Equal(diff[690], []int{1, 2}) {
+		t.Errorf("template 690: expected #1685 additions [1 2], got %v", diff[690])
+	}
+	delete(diff, 690)
 	if len(diff) != len(petTemplateSkillsAdded) {
 		t.Errorf("data adds skills to %d templates, table lists %d", len(diff), len(petTemplateSkillsAdded))
 	}
