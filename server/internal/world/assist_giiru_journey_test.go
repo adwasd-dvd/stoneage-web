@@ -68,6 +68,8 @@ func TestGiiruJourneyEvidence(t *testing.T) {
 		}
 		hold(2528)
 		stopped("勾玉")
+		e = fresh(5106)
+		stopped("手选")
 		e = fresh(31705)
 		e.setEventDone(28)
 		put(2517)
@@ -108,7 +110,7 @@ func TestGiiruJourneyEvidence(t *testing.T) {
 func TestGiiruJourneyReadiness(t *testing.T) {
 	w, db, _ := setup(t)
 	gemLibrary(t, w)
-	c := newChar(t, db, "giiru-check", 31610, 25, 25)
+	c := newChar(t, db, "giiru-check", 31610, 25, 35)
 	cl := &fakeClient{}
 	w.Enter(c, cl)
 	id := int(c.ID)
@@ -130,7 +132,7 @@ func TestGiiruJourneyReadiness(t *testing.T) {
 		}
 		t.Error("no journey")
 	}
-	check(giiruBrothers, "羽毛")
+	check(giiruBrothers, "缺达那羽毛")
 	exChar(w, id, func(e *entity) {
 		w.placeOnFloor(e, 31706, 20, 5, 0)
 		e.setEventDone(28)
@@ -146,4 +148,25 @@ func TestGiiruJourneyReadiness(t *testing.T) {
 		w.placeOnFloor(e, 5000, 45, 53, 0)
 	})
 	check(garunaBon, "3000")
+}
+
+func TestGiiruJourneyTower(t *testing.T) {
+	for _, leg := range []struct {
+		floor, x, y int
+		id          string
+	}{{31601, 17, 65, giiruFirst}, {31602, 5, 52, giiruSecond}} {
+		w, db, _ := setup(t)
+		gemLibrary(t, w)
+		c := newChar(t, db, "tower", leg.floor, leg.x, leg.y)
+		cl := &fakeClient{}
+		w.Enter(c, cl)
+		exChar(w, int(c.ID), func(e *entity) {
+			equipGemTraveller(t, w, e)
+			checkGiiru(t, w, e, leg.id)
+			if !walkAbu(t, w, e, leg.id) || e.floor != 31603 || e.x != 31 || e.y != 31 {
+				t.Error("wrong stop", leg.id, e.floor, e.x, e.y)
+			}
+			checkGiiru(t, w, e, giiruGuard)
+		})
+	}
 }

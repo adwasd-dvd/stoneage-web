@@ -141,13 +141,23 @@ func replayGarunaRex(t *testing.T, firstQuest string) {
 						w.chooseResidentIntent(e)
 						b := residentSelectedBid(e.aiActor.resident.intent)
 						if full {
-							if k := w.residentGiiruKnowledge(e); k == nil || k.Next == "" {
+							if err := w.EnableResidentWorkLedger("on"); err != nil {
+								t.Error(err)
+							}
+							w.observeResidentWorkLedger(e)
+							if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Next == "" {
 								t.Errorf("missing advice %s", a.ID)
 							}
 						}
 						if b.Quest != a.ID || !w.runResidentScoredAction(e, b) {
 							t.Errorf("expected %s got %s %s %s", a.ID, b.Goal, b.Quest, b.Reason)
 							return false
+						}
+						if full {
+							w.observeResidentWorkLedger(e)
+							if k := w.actorObservation(e).QuestKnowledge; k == nil || k.Next == "" {
+								t.Errorf("running advice %s", a.ID)
+							}
 						}
 					} else if task, out := w.startAssistTask(e, proto.AssistTaskControl{ID: a.ID, ConfirmItems: a.MaterialIDs, ConfirmGold: true, GoldLimit: a.GoldBudget}); task == nil {
 						t.Error(out)

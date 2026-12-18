@@ -394,3 +394,17 @@ func TestGuideStoneCatalog(t *testing.T) {
 		t.Fatal(err, got)
 	}
 }
+
+func TestGuideJourneys(t *testing.T) {
+	var b bytes.Buffer
+	if err := query([]string{"--catalog", "journeys"}, os.Getenv, &b); err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Schema  string
+		Records []world.JourneyFact
+	}
+	if err := json.Unmarshal(b.Bytes(), &d); err != nil || d.Schema != "stoneage.journeys.v1" || len(d.Records) != 4 || !strings.Contains(d.Records[0].Text, "五兄弟") {
+		t.Error(err, d)
+	}
+}

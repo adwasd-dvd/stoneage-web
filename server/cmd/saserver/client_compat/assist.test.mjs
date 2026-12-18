@@ -4865,3 +4865,58 @@ test("Giiru offers a separate exchange only beside the brothers departure", () =
   assert.equal(menu("",rows[1].id).choices.size,0);
   assert.equal(menu(rows[0].id,"").choices.size,1);
 });
+
+test("Giiru rechecks the optional statue trade on submit and retires it after moving", t => {
+  class El {
+    children = [];
+    classList = { add() {}, remove() {}, toggle() {}, contains() { return false; } };
+    dataset = {};
+    style = {};
+    constructor(tag) { this.tag = tag; this.value = ""; }
+    get options() { return this.children; }
+    setAttribute(k,v) { this[k] = v; }
+    removeAttribute(k) { delete this[k]; }
+    addEventListener() {}
+    focus() {}
+    append(...nodes) { for (const n of nodes) this.children.push(...(n.tag === "fragment" ? n.children : [n])); }
+    appendChild(n) { this.append(n); return n; }
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+    contains() { return false; }
+  }
+  const before = globalThis.document;
+  globalThis.document = {createElement: tag => new El(tag), createDocumentFragment: () => new El("fragment")};
+  t.after(() => { if (before === undefined) delete globalThis.document; else globalThis.document = before; });
+  const requests = [], commands = [], prompts = withConfirm(t, () => true);
+  const assist = new FieldAssist(new El("stage"), {requestCatalog: seq => requests.push(seq),
+    controlTask: cmd => commands.push(cmd), state: () => ({}), takeMovement(){}, directions:[]});
+  t.after(() => clearTimeout(assist.progressTimer));
+  const brothers = {id:"quest:five-brothers",native:true,title:"五兄弟之谜",category:"任务"};
+  const prize = {id:"quest:compass-prize",native:true,title:"十楼石像兑奖",category:"任务",materialIDs:[2528,2529,2530,2531]};
+  const rows = [brothers,prize], handoffs = [{group:"giiru-39",script:brothers.id,hint:"十楼"},
+    {group:"giiru-39-optional",script:prize.id}];
+  assist.panel.hidden = false;
+  assist.selectPage("script");
+  assist.setCatalog(rows, handoffs);
+  assist.taskPicker.value = "吉鲁岛五连 · 按进度继续";
+  assist.taskPicker.onchange();
+  assert.equal(assist.catalogID,brothers.id);
+  const submit = () => {
+    assist.catalogSelect.value = prize.id;
+    assist.catalogSelect.onchange();
+    assist.panel.onsubmit({preventDefault(){}});
+    return requests.at(-1);
+  };
+  const first = submit();
+  assert.ok(first > 0);
+  assert.equal(commands.length,0);
+  assist.setCatalog(rows,handoffs,first);
+  assert.equal(commands[0].id,prize.id);
+  assert.deepEqual(commands[0].confirmItems,prize.materialIDs);
+  assist.serverTask = null;
+  const second = submit();
+  assert.ok(second > first);
+  assist.setCatalog(rows,[handoffs[0]],second);
+  assert.equal(assist.catalogID,brothers.id);
+  assert.equal(commands.length,1);
+  assert.equal(prompts.length,1);
+});

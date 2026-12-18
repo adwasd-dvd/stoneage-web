@@ -12,6 +12,7 @@ import (
 // Keep the wire types restricted to the public stoneage-guide exports.
 func registerPublicGuide(mux *http.ServeMux, game *data.Game) {
 	body, err := json.Marshal(struct {
+		Journeys      []world.JourneyFact      `json:"journeys"`
 		Drops         []world.MaterialDrop     `json:"drops,omitempty"`
 		Stones        []world.MarefiaStoneFact `json:"stones"`
 		SocketAdvice  string                   `json:"socketAdvice"`
@@ -27,7 +28,7 @@ func registerPublicGuide(mux *http.ServeMux, game *data.Game) {
 		Brothers      []world.BrothersFact     `json:"brothers"`
 		JOT           []world.JOTStopFact      `json:"jot"`
 		SOT           []world.IslandStopFact   `json:"sot"`
-	}{world.MaterialDrops(game), world.MarefiaStoneReferences(), world.MarefiaSocketAdvice, world.MarefiaReferences(game.PetTalk), world.DarkCaveReferences(), world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
+	}{world.JourneyReferences(), world.MaterialDrops(game), world.MarefiaStoneReferences(), world.MarefiaSocketAdvice, world.MarefiaReferences(game.PetTalk), world.DarkCaveReferences(), world.PetGrowthAliases(), world.PetGrowthReferences(), world.KatanFishReferences(), "stoneage.guide.v1", world.TravelReferences(), world.StorageReferences(), world.MaterialReferences(), world.BrothersReferences(), world.JOTReferences(), world.IslandReferences()})
 	mux.HandleFunc("/guide/v1/catalog.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -130,3 +130,19 @@ func (w *World) wellOffer(e *entity) residentSupplyPurchase {
 }
 
 func wellWalk(id string) bool { return id == wellRouteID || id == wellReturnID }
+
+// JourneyFact contains public directions only. Live decisions stay in
+// AssistCatalog and are recomputed for the signed-in character.
+type JourneyFact struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+func JourneyReferences() []JourneyFact {
+	return []JourneyFact{
+		{"吉鲁岛五连", giiruGuide},
+		{"北岛六连", northSixGuide},
+		{"北岛十连", northTenGuide},
+		{"恐龙博士", doctorGuide},
+	}
+}
