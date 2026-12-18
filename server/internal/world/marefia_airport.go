@@ -62,7 +62,12 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 		return m, leg
 	}
 	if a, q := w.kelMedicine(e); a.ID != "" && (r.lastScript != mmKelMedicine || !w.now().Before(r.lastScriptUntil)) && !w.residentWorkBlocked(e, residentBid{Goal: "script", Script: mmKelMedicine}) && w.marefiaRouteReady(e, mmKelReturn, 1000, 10103) {
-		return q.pet, mmKelMedicine
+		// Evaluate the same trainee and actual encounter groups used for departure.
+		at := *e
+		at.floor, at.x, at.y = 10103, kelPracticeAnchor.x, kelPracticeAnchor.y
+		if slot, _, _ := journeyPet(e); q.doses == 0 || w.residentPetPracticeOffer(&at) == slot {
+			return q.pet, mmKelMedicine
+		}
 	}
 	if m, leg := w.residentKelReturn(e); leg != "" {
 		return m, leg

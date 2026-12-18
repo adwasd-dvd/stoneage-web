@@ -21,7 +21,7 @@ func TestMarefiaKelMedicine(t *testing.T) {
 		w.healPets(e)
 		w.publishPets(e)
 		e.char.Gold = 14099
-		if a, _ := w.kelMedicine(e); a.ID != "" {
+		if a, _ := w.kelMedicine(e); a.GoldBudget != 550 {
 			t.Error("travel funds")
 		}
 		e.char.Gold = 13499
@@ -37,8 +37,41 @@ func TestMarefiaKelMedicine(t *testing.T) {
 		if _, h := w.marefiaJourney(e); !strings.Contains(h, "缺 2 根加加") {
 			t.Error(h)
 		}
+		e.char.Gold = 4150
+		if a, _ := w.kelMedicine(e); a.GoldBudget != 150 {
+			t.Error("Jaja fare", a.GoldBudget)
+		}
 		e.inv[i] = nil
 		e.char.Gold = 14100
+		bag := *e.inv
+		for _, id := range []int{1500, 1500, 1506} {
+			w.addItem(e.inv, w.newItem(g.Items[id]))
+		}
+		if a, _ := w.kelMedicine(e); a.GoldBudget != 500 {
+			t.Error("dose equivalents", a.GoldBudget)
+		}
+		for w.freeBagSlots(e) > 2 {
+			if w.addItem(e.inv, w.newItem(g.Items[13064])) < 0 {
+				t.Fatal("fill")
+			}
+		}
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "3 个背包空格") {
+			t.Error(h)
+		}
+		*e.inv = bag
+		w.placeOnFloor(e, 1000, 92, 99, 0)
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "缺 2 根加加") {
+			t.Error(h)
+		}
+		w.placeOnFloor(e, 10103, 43, 43, 0)
+		m.Level = 35
+		e.char.Pool = poolString([]*Item{w.newItem(g.Items[13063])})
+		if _, h := w.marefiaJourney(e); !strings.Contains(h, "先取出") {
+			t.Error(h)
+		}
+		e.char.Pool = ""
+		m.Level = 30
+		w.placeOnFloor(e, 4000, 94, 60, 0)
 		if step, h := w.marefiaJourney(e); step != mmKelMedicine || !strings.Contains(h, "12 份") {
 			t.Error(step, h)
 		}

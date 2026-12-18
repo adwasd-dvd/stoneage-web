@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 	"sa/server/internal/proto"
 )
 
@@ -30,6 +31,19 @@ type kelPrescription struct {
 	village, cap, doses int
 }
 
+// Count field and combat heals in 200 HP equivalents. Stronger doses
+// still occupy one action and cannot heal both partners at once.
+func (w *World) kelDoses(e *entity) int {
+	hp := 0
+	for _, it := range e.inv[data.EquipSlots:] {
+		d := w.itemDef(it)
+		if isBattleRecovery(d) && d.Field != 1 && !w.reserveHaroHerb(e, d.ID) {
+			hp += min(200, max(0, argNum(d.Argument, "体", 0))) * it.count()
+		}
+	}
+	return hp / 200
+}
+
 func (w *World) kelMedicine(e *entity) (proto.AssistScript, kelPrescription) {
 	var none proto.AssistScript
 	var q kelPrescription
@@ -54,30 +68,36 @@ func (w *World) kelMedicine(e *entity) (proto.AssistScript, kelPrescription) {
 	if c.village == 1000 && w.jajaFeather(e) < 0 {
 		return none, q
 	}
+	missing := w.kelMissingReturns(e, m)
+	reserve, room = missing*2000, room+missing
 	if m.LimitLevel == 35 && w.samugirPracticeTicket(e) < 0 {
-		// Reserve the peak ticket space and the remaining travel budget.
-		at := *e
-		at.floor = c.village
-		order, ok := w.kelOrderForTrip(&at)
-		if !ok {
-			return none, q
+		if c.village == 4000 {
+			at := *e
+			at.floor = c.village
+			order, ok := w.kelOrderForTrip(&at)
+			if !ok {
+				return none, q
+			}
+			reserve, room = order.cost(), 3+order.slots()
+		} else {
+			reserve += 2000
+			room++
 		}
-		reserve, room = order.cost(), room+order.slots()
 	}
 	cash := e.char.Gold
 	if isResident(e) {
 		cash = w.residentDiscretionaryGold(e)
 	}
-	q.doses = max(0, min(campDoses-w.gemDoses(e), w.freeBagSlots(e)-room))
+	q.doses = max(0, min(campDoses-w.kelDoses(e), w.freeBagSlots(e)-room, (cash-reserve)/50))
 	if q.doses > 0 {
 		o := w.activityShopOffer(c.shop)
-		if o.shop == nil || o.good.price != 50 || o.good.fame > 0 || o.good.def.DropAtLogout || o.good.def.Field == 1 || !isBattleRecovery(o.good.def) || argNum(o.good.def.Argument, "体", 0) != 200 || cash < reserve+q.doses*50 {
+		if o.shop == nil || o.good.price != 50 || o.good.fame > 0 || o.good.def.DropAtLogout || o.good.def.Field == 1 || !isBattleRecovery(o.good.def) || argNum(o.good.def.Argument, "体", 0) != 200 {
 			return none, q
 		}
 	} else if e.floor == c.village {
 		return none, q
 	}
-	msg := "药品已备，走出医院后按进度继续。"
+	msg := "本次不再购药，走出医院后核对余款、空格和补给。"
 	if q.doses > 0 {
 		msg = fmt.Sprintf("到医院（%d,%d）补 %d 份约回复 200 体力的药，每份 50 石币。", c.shop.At[0], c.shop.At[1], q.doses)
 	}

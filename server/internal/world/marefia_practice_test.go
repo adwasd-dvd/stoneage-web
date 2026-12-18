@@ -917,10 +917,17 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		w.Rules.EncounterRate = 1
 		landed, walked := false, false
 		restocked := false
+		beforeShop := false
 		fights := 0
 		for tick := 0; tick < 40000 && m.Level < k.level; tick++ {
-			if i == 1 && e.floor == 1005 && w.countItem(e, 1501) == 9 && e.char.Gold == cash-14200 && w.freeBagSlots(e) >= 3 {
-				restocked = true
+			if i == 1 && e.floor == 1005 {
+				// Seven doses carried, five free slots: keep three slots for drops.
+				if w.countItem(e, 1501) == 7 && e.char.Gold == cash-13500-600 && w.freeBagSlots(e) == 5 {
+					beforeShop = true
+				}
+				if beforeShop && w.countItem(e, 1501) == 9 && e.char.Gold == cash-13500-600-2*50 && w.freeBagSlots(e) == 3 {
+					restocked = true
+				}
 			}
 			if e.floor == fishingVillage || e.floor == e.aiActor.resident.circuit.homeFloor {
 				t.Fatal("unplanned return", tick, k.level, m.Level, e.aiActor.resident.intent.Goal, e.char.HP, m.HP, w.countItem(e, 1501))

@@ -256,28 +256,46 @@ func (w *World) stepKelStock(e *entity, t *playerAssistTask) {
 	}
 }
 
-// Explain missing supplies without authorizing a different route or ticket.
-func (w *World) kelShortage(e *entity, m *Pet) string {
-	if !kelReturnStage(e, m) || m.EnemyID != 1479 || w.kelFlightBlocked(e) {
-		return ""
-	}
+func (w *World) kelMissingReturns(e *entity, m *Pet) int {
 	need := 1
 	if m.LimitLevel == 35 {
 		need = 2
 	}
 	for _, it := range e.inv[data.EquipSlots:] {
 		if it != nil && it.ID == 13063 && !it.Merged && !it.QuestReward {
-			need = max(0, need-it.count())
+			if d := w.itemDef(it); d != nil && d.Argument == "0 3000 94 97" && d.UseFunc == "ITEM_useWarp" && d.Field != 1 {
+				need = max(0, need-it.count())
+			}
 		}
 	}
-	if need > 0 && w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0 {
+	return need
+}
+
+func (w *World) kelReturnShortage(e *entity, need int) string {
+	if need <= 0 {
+		return ""
+	}
+	if w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0 {
 		return "仓库有加加单人羽毛（13063），请先取出。"
 	}
-	if w.samugirPracticeTicket(e) >= 0 || m.LimitLevel == 40 {
-		if need > 0 {
-			return fmt.Sprintf("还缺 %d 根加加返程羽毛（13063），可在加加村（94,94）补齐，每根 2000 石币。", need)
-		}
+	return fmt.Sprintf("还缺 %d 根加加返程羽毛（13063），可在加加村（94,94）补齐，每根 2000 石币。", need)
+}
+
+// Explain missing supplies without authorizing a different route or ticket.
+func (w *World) kelShortage(e *entity, m *Pet) string {
+	if !kelReturnStage(e, m) || m.EnemyID != 1479 || w.kelFlightBlocked(e) {
 		return ""
+	}
+	need := w.kelMissingReturns(e, m)
+	hint := ""
+	if w.samugirPracticeTicket(e) < 0 && w.poolItemCount(e, activities.ContractItem{ID: 13061}) > 0 {
+		hint = "仓库有萨村单人羽毛（13061），请先取出。"
+	}
+	if hint == "" && w.samugirPracticeTicket(e) < 0 && (e.floor == 1000 && need > 0 && m.LimitLevel == 35 || e.floor == 20301 && m.LimitLevel == 40) {
+		hint = "还缺萨村单人羽毛（13061），可在萨村（94,101）补票。"
+	}
+	if w.samugirPracticeTicket(e) >= 0 || m.LimitLevel == 40 || e.floor == 1000 && need > 0 || hint != "" || need > 0 && w.poolItemCount(e, activities.ContractItem{ID: 13063}) > 0 {
+		return hint + w.kelReturnShortage(e, need)
 	}
 	if e.floor != 4000 && e.floor != 3000 && e.floor != 200 && e.floor != 1000 {
 		return ""
@@ -285,9 +303,6 @@ func (w *World) kelShortage(e *entity, m *Pet) string {
 	q, _ := w.kelOrderForTrip(e)
 	if q.pet == nil || q.landed && need > 0 {
 		return ""
-	}
-	if w.poolItemCount(e, activities.ContractItem{ID: 13061}) > 0 {
-		return "仓库有萨村单人羽毛（13061），请先取出。"
 	}
 	if !q.landed && q.flight == nil && w.poolItemCount(e, activities.ContractItem{ID: 13041}) > 0 {
 		return "仓库有萨村集体羽毛（13041），请先取出。"

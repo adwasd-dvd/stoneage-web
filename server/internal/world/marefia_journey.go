@@ -257,6 +257,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 			if w.kelFlightBlocked(e) {
 				return "", progress + kelNoFlight + kinzoAdvice
 			}
+			if w.jajaFeather(e) < 0 {
+				return "", progress + w.kelReturnShortage(e, 1) + "请自行到加加村。" + kinzoAdvice
+			}
 			return "", progress + "换回主战宠，检查体力和补给，手动使用加加村单人羽毛（13063）或自行到加加村。" + kinzoAdvice
 		}
 	}
