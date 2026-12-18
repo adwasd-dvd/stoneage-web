@@ -544,6 +544,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "detour learned before reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "before reply"},
 		{name: "detour learned after reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "after reply"},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "learned detour keep", choice: "keep", openAtRequest: true, openAtReply: true, learned: true},
 		{name: "learned detour retry before deadline walks after deadline", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, delayFirstStep: true},
 		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "planner"},
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
@@ -826,32 +827,34 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					checkResidentWalkRetry(t, w, e, task, request, &now, gold, retry)
 					return
 				}
-				want := ScriptHelpStatus{
-					Routing:       routing,
-					Resident:      ScriptHelpStats{Requested: 1, Handback: 1},
-					ResidentPaths: sharedPathChoices{WithoutRetry: interpreterChoiceCounts{Requested: 1}},
+				want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1, Handback: 1}}
+				offer := interpreterChoiceCounts{Requested: 1}
+				if tc.openAtRequest && tc.choice == "retry" {
+					// A stale retry reply still counts against the original offer.
+					offer.ModelRetry = 1
 				}
-				if tc.openAtRequest {
-					// The reply was decoded against the original offer, but is now stale.
-					want.ResidentPaths = sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1}}
-					if expires {
-						want.Resident.Timeout = 1
-					}
-					if wantLearned {
-						want.ResidentPaths.LearnedHit.interpreterChoiceCounts = want.ResidentPaths.WithRetry
-					} else {
-						want.ResidentPaths.OrdinaryOffer.interpreterChoiceCounts = want.ResidentPaths.WithRetry
-					}
+				if expires {
+					want.Resident.Timeout = 1
 				} else if !changed {
-					// An unavailable retry also leaves the task paused, but isn't a valid keep.
+					// Only a valid choice counts, even when every outcome leaves the task paused.
 					switch tc.choice {
 					case "keep":
 						want.Resident.Valid = 1
-						want.ResidentPaths.WithoutRetry.Keep = 1
+						offer.Keep = 1
 					case "check":
 						want.Resident.Valid = 1
-						want.ResidentPaths.WithoutRetry.Check = 1
+						offer.Check = 1
 					}
+				}
+				if tc.openAtRequest {
+					want.ResidentPaths.WithRetry = offer
+					if wantLearned {
+						want.ResidentPaths.LearnedHit.interpreterChoiceCounts = offer
+					} else {
+						want.ResidentPaths.OrdinaryOffer.interpreterChoiceCounts = offer
+					}
+				} else {
+					want.ResidentPaths.WithoutRetry = offer
 				}
 				r := e.aiActor.resident
 				if tc.deadlineFirst == "planner" {
