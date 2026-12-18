@@ -46,7 +46,7 @@ func (w *World) residentCraftOpportunity(e *entity, pet *Pet, state residentDeci
 	cost := w.craftMaterialValue(ids)
 	sample := e.aiActor.resident.craftExperience[residentCraftKey(recipe, pet.TempNo)]
 	if sample.Attempts == 0 {
-		return .85, fmt.Sprintf("试做一次，材料目录估值 %d 石币，成品率待实测", cost)
+		return .85, fmt.Sprintf("试做一次，材料目录估值 %d 石币，成品率待实测", cost) + w.materialNote(e, ids)
 	}
 	net, recovery := sample.netQuote(cost)
 	rate := 1.2 + min(2.5, max(-1.1, net/float64(max(80, state.Reserve))))
@@ -65,7 +65,7 @@ func (w *World) residentCraftOpportunity(e *entity, pet *Pet, state residentDeci
 			rate = min(rate, .6)
 		}
 	}
-	return max(0, rate), note
+	return max(0, rate), note + w.materialNote(e, ids)
 }
 
 func (w *World) residentCraftPurchaseAlternative(e *entity, recipe int) int {

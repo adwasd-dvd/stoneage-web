@@ -30,7 +30,7 @@ import (
 //     成分全部落在范围内（加工：数值 / 倍率 .. 数值 × 倍率、最多 2500；料理：0.7 .. 1.3 倍）且成分数正好等于那个数目的、
 //     又不是材料本身的，随机挑一个；找 5 次都没有就随机还你一样材料。做出来的道具标上 ITEM_MERGEFLG（名字黄色、魔术笔能改名）。
 //
-// 没做的部分：合成经验（_COMPOUND_EXP 的 CHAR_MATERIAL，只给私服的评定能力用；原版的加工没有家族守护兽 / 家族料理的特别处理）；
+// 合成经验只用于鉴定熟度。原版的加工没有家族守护兽 / 家族料理的特别处理。
 // _MAX_MERGE_LEVEL 的上限 MAXMERGELEVEL 在 setup.cf 里没有设（= 0，原版会让所有加工都失败），这里当作不限。
 
 // randRow 是 ItemRandTableForItem 的一档（ITEM_initRandTable）。
@@ -142,7 +142,8 @@ func (w *World) petMerge(e *entity, p *Pet, slots []int) int {
 	if len(defs) < 2 {
 		return 0
 	}
-	created := w.mergeItem(e, defs, p)
+	created, accepted := w.mergeAttempt(e, defs, p)
+	learned := accepted && w.learnMergeMaterials(e, defs)
 	if created == -10 {
 		w.sysMsg(e, "非法的合成方法", colorWhite)
 	}
@@ -158,19 +159,32 @@ func (w *World) petMerge(e *entity, p *Pet, slots []int) int {
 		}
 	}
 	w.itemsChanged(e)
+	if learned && e.aiActor == nil {
+		e.client.Send(w.statusOf(e))
+	}
 	return ret
 }
 
 // mergeItem 是 ITEM_mergeItem：回传做出来的道具编号；-10 是料理与道具混在一起，-1 是材料没有成分。
 func (w *World) mergeItem(e *entity, defs []*data.ItemDef, p *Pet) int {
+	id, _ := w.mergeAttempt(e, defs, p)
+	return id
+}
+
+func (w *World) mergeAttempt(e *entity, defs []*data.ItemDef, p *Pet) (int, bool) {
 	giveBack := func() int { return defs[w.rnd.IntN(len(defs))].ID }
 	now := w.now().Unix()
 	if now-e.lastMerge < 1 {
 		e.lastMerge = now
 		w.sysMsg(e, "合成料理过於频繁，休息一下比较好哟。", colorRed)
-		return giveBack()
+		return giveBack(), false
 	}
 	e.lastMerge = now
+	return w.mergeProduct(defs, p), true
+}
+
+func (w *World) mergeProduct(defs []*data.ItemDef, p *Pet) int {
+	giveBack := func() int { return defs[w.rnd.IntN(len(defs))].ID }
 	dish := defs[0].Type == data.ItemDish // searchtable：料理用第二组范围
 	var names []string
 	var raw [][]float64

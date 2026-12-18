@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+//go:embed client_compat/material.js
+var clientMaterialPanel string
+
 //go:embed client_compat/field.js
 var clientFieldFix []byte
 
@@ -318,6 +321,16 @@ export function setBattleMode(mode) {
 export function saveSettings() {`,
 		`settings.autoBattle = !settings.autoBattle;`, `setBattleMode(getBattleMode() === "auto" ? "manual" : "auto");`,
 		`settings.quickBattle = !settings.quickBattle;`, `setBattleMode(getBattleMode() === "quick" ? "manual" : "quick");`)
+	// Patch v0.2.3 only. New builds already contain the panel.
+	if !bytes.Contains(menus, []byte(`"st-material"`)) {
+		if patched := replaceClientScript(menus, `      const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);
+      ui.window(dx, dy, 5, th, "st-detail-wnd");
+      this.rects.push([dx, dy, dx + 320, dy + th * 48]);
+      ui.text(dx + 18, dy + 16, `+"`"+`${st.name}　LV${st.level}`+"`"+`, FONT.YELLOW);
+      st.detail.forEach((l, i) => ui.text(dx + 18, dy + 40 + i * 21, l, i < 4 ? FONT.WHITE : FONT.AQUA));`, clientMaterialPanel); patched != nil {
+			menus = patched
+		}
+	}
 	main, menus = patchProfessionField(main, menus)
 	battle = patchProfessionBattle(battle)
 	battle = patchNeedleRecoil(battle)

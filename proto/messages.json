@@ -184,7 +184,7 @@
     "Status": [["name", "string"], ["face", "int"], ["level", "int"], ["exp", "int"], ["nextExp", "int"],
       ["hp", "int"], ["maxHp", "int"], ["mp", "int"], ["maxMp", "int"], ["atk", "int"], ["def", "int"], ["agi", "int"],
       ["charm", "int"], ["dp", "int"], ["vital", "int"], ["str", "int"], ["tgh", "int"], ["dex", "int"],
-      ["attrs", "int[]"], ["hometown", "int"], ["trans", "int"], ["nameColor", "int"], ["points", "int"], ["detail", "string[]"], ["professionFieldSkills", "ProfessionFieldSkill[]?"]],
+      ["attrs", "int[]"], ["hometown", "int"], ["trans", "int"], ["nameColor", "int"], ["points", "int"], ["detail", "string[]"], ["professionFieldSkills", "ProfessionFieldSkill[]?"], ["materialExp", "int[]?"]],
     "EnterFloor": [["floor", "int"], ["name", "string"], ["palette", "int"], ["width", "int"], ["height", "int"], ["x", "int"], ["y", "int"], ["dir", "int"], ["step", "int"], ["mapVer", "string"], ["landing", "LandingView?"]],
     "MapData": [["floor", "int"], ["x1", "int"], ["y1", "int"], ["x2", "int"], ["y2", "int"], ["tiles", "int[]"], ["objs", "int[]"], ["walk", "string"], ["ver", "string"]],
     "NpcList": [["floor", "int"], ["npcs", "NpcPos[]"]],

@@ -159,6 +159,9 @@ func TestNativeWhiteStoneScriptUsesOnePreparedPetMerge(t *testing.T) {
 		w.rnd = rand.New(rand.NewPCG(chosen, chosen+9901))
 		w.stepResidentScript(e)
 		w.stepResidentScript(e)
+		if e.magic.Material[2] < 2 || e.magic.Material[3] < 2 || e.magic.Material[4] < 2 {
+			t.Error("the resident's completed recipe did not credit bone, fang and leather")
+		}
 		if w.countItem(e, 2111) != 1 || p.resident.script != nil {
 			t.Error("white stone script should produce a native shoe and finish after one attempt")
 		}

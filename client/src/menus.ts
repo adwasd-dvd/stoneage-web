@@ -356,6 +356,7 @@ export class Menus {
   // MakeWindowDisp(4, 4, 272, 360, 0, -1)：无边框窗口，中心 (mx, my) = (140, 184)，底图 CG_STATUS_WND 画在中心。
   // 字段位置按 _CHARTITLE_STR_ 定义、_NEW_CHARDATA_ 不用时的分支。
   private statusPage = 0; // statusWndNo：0 状态、1 队伍
+  private materialPage = 0;
   private statusDetail = true; // 状态窗口旁边的详细资料开着
   private statusWindow() {
     if (this.statusPage === 1) { this.statusPartyWindow(); return; }
@@ -391,11 +392,35 @@ export class Menus {
     if (ui.text(wx + 214, wy + 8, this.statusDetail ? "［详细▲］" : "［详细▼］", FONT.AQUA, "st-detail")) { this.statusDetail = !this.statusDetail; this.host.uiSe(this.statusDetail ? 202 : 203); }
     if (ui.hovered("st-detail")) ui.bottomLine = "在旁边列出攻防敏的来源、会心回避、属性、声望、魔法熟练度等详细资料。";
     if (this.statusDetail && st.detail?.length) {
-      const dx = wx + 276, dy = wy, th = Math.ceil((st.detail.length * 21 + 50) / 48);
+      const dx = wx + 276, dy = wy;
+      const page = this.materialPage || 0;
+      const th = page ? 6 : Math.ceil((st.detail.length * 21 + 50) / 48);
       ui.window(dx, dy, 5, th, "st-detail-wnd");
       this.rects.push([dx, dy, dx + 320, dy + th * 48]);
-      ui.text(dx + 18, dy + 16, `${st.name}　LV${st.level}`, FONT.YELLOW);
-      st.detail.forEach((l, i) => ui.text(dx + 18, dy + 40 + i * 21, l, i < 4 ? FONT.WHITE : FONT.AQUA));
+      if (ui.text(dx + 206, dy + 16, page ? "［返回资料］" : "［材料鉴定］", FONT.AQUA, "st-material")) {
+        this.materialPage = page ? 0 : 1;
+      }
+      if (page) {
+        ui.text(dx + 18, dy + 16, "材料鉴定熟度", FONT.YELLOW);
+        const names = "石 木 骨 牙 皮 贝壳 壳 爪 花 叶 线 黏土 鳞 毒 石化 混乱 酒醉 睡眠 回复 复活 水晶 地 水 火 风".split(" ");
+        let shown = 0;
+        for (let i = 0; i < 16; i++) {
+          const index = (page - 1) * 16 + i, value = st.materialExp?.[index] ?? 0;
+          if (index >= names.length || value <= 0) continue;
+          const left = dx + 24 + i % 4 * 72, top = dy + 54 + Math.floor(i / 4) * 48;
+          ui.text(left, top, names[index], FONT.WHITE);
+          ui.text(left, top + 18, Math.floor(value / 1000) + "%", FONT.AQUA);
+          shown++;
+        }
+        if (!shown) ui.text(dx + 36, dy + 120, "本页暂无熟度，可通过合成积累。", FONT.WHITE);
+        ui.text(dx + 24, dy + 248, "第 " + page + " / 2 页", FONT.YELLOW);
+        if (ui.text(dx + 206, dy + 248, page === 1 ? "［下一页］" : "［上一页］", FONT.AQUA, "st-material-next")) {
+          this.materialPage = 3 - page;
+        }
+      } else {
+        ui.text(dx + 18, dy + 16, st.name + "　LV" + st.level, FONT.YELLOW);
+        st.detail.forEach((l, i) => ui.text(dx + 18, dy + 40 + i * 21, l, i < 4 ? FONT.WHITE : FONT.AQUA));
+      }
     }
     // 头像：_CHARTITLE_STR_ 的 (209+1, 118+13) 是配 _NEW_CHARDATA_ 底图 55266 的，导出资源里没有那张图，
     // 用的是 CG_STATUS_WND，所以取配它的 (209, 118)（量过底图头像框中心在 (210, 119)）
