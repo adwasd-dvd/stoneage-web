@@ -182,6 +182,9 @@ func (w *World) danaPracticeHint(e *entity, trip *fordTrip) (string, string) {
 		return "", "缺少达那练宠路线。"
 	}
 	if e.floor == site.floor && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 2 {
+		if trip.cap == 79 {
+			return "", "已到深红洞窟七层练宠点。让一代 MM 出战，注意人宠体力，练到 79 级即可。无需挑战首领。"
+		}
 		return "", advice
 	}
 	if d.script.IncludesFloor(e.floor) {

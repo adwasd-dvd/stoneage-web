@@ -2402,7 +2402,27 @@ func testFirstPractice(t *testing.T, walk bool) {
 	w.Do(func() { stageFinalPractice(t, w, w.players[id]); w.Rules.EncounterRate = 0 })
 	use(13067)
 	w.Do(func() { w.players[id].pets.Pets[0].FreeName = "*MM" })
+	runStep(mmFinalWalk, 30005)
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "stop"})
+	<-w.Leave(id, cl)
+	flushSaves(w)
+	saved, err = db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Enter(saved, cl)
+	w.Do(func() {
+		e := w.players[id]
+		if e.floor != 30005 || w.hasItem(e, 13067) || w.countItem(e, 13065) != 1 {
+			t.Error("lost fifth floor stop")
+		}
+	})
 	runStep(mmFinalWalk, 0)
+	w.Do(func() {
+		if step, hint := w.marefiaJourney(w.players[id]); step != "" || !strings.Contains(hint, "已到深红洞窟七层") || strings.Contains(hint, "13067") {
+			t.Error("repeat trip", step, hint)
+		}
+	})
 	w.Do(func() { w.Rules.EncounterRate = 1 })
 	practiceToCap(t, w, cl, id, 79)
 	w.Do(func() {
