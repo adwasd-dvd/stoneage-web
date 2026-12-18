@@ -1396,6 +1396,25 @@ def planner_totals(reported, line_count):
     total["decisions"] = dict(lines=len(decisions), **{
         k: sum(m[k] for m in decisions) for k in fields
     }) if decisions else None
+    # Each callback has one elapsed bucket. The 8s request deadline and
+    # discard flags can overlap, but neither can lead to a dispatch.
+    buckets = ("under_2s", "from_2_to_under_5s", "from_5s")
+    fields = buckets + ("request_deadline", "discarded")
+    callbacks = []
+    for m in models:
+        timing = m.get("callbacks")
+        if not valid(timing, fields):
+            continue
+        received = sum(timing[k] for k in buckets)
+        if (timing["request_deadline"] <= timing["from_5s"]
+                and m["dispatched"] + max(timing["request_deadline"], timing["discarded"]) <= received <= m["calls"]):
+            callbacks.append(m)
+    total["callbacks"] = None
+    if callbacks:
+        counts = {k: sum(m["callbacks"][k] for m in callbacks) for k in fields}
+        total["callbacks"] = dict(lines=len(callbacks), calls=sum(m["calls"] for m in callbacks),
+                                  dispatched=sum(m["dispatched"] for m in callbacks),
+                                  received=sum(counts[k] for k in buckets), **counts)
     # The world counts one reason per timeout, giving request deadlines
     # precedence. An omitted all-zero breakdown also occurs on older builds.
     phases = ("request", "before_callback", "after_callback")

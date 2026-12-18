@@ -536,6 +536,28 @@ console.log(JSON.stringify([
                     dict(completed=3), dict(changed=3), dict(dispatched=3), dict(calls=7)):
             self.assertIsNone(aggregate(dict(row, **bad))["triggers"], bad)
 
+    def test_planner_callbacks(self):
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        old = dict(calls=12, dispatched=3, changed=1, completed=0)
+        timings = dict(under_2s=1, from_2_to_under_5s=2, from_5s=2, request_deadline=2, discarded=2)
+        row = dict(old, calls=6, callbacks=dict(timings, private="secret"))
+        empty = dict(old, calls=0, dispatched=0, callbacks=dict.fromkeys(timings, 0))
+        self.assertIsNone(aggregate(old)["callbacks"])
+        self.assertEqual(aggregate(empty)["callbacks"]["received"], 0)
+        # Both late replies were also discarded. One call has no callback yet.
+        mixed = aggregate(old, row, empty, dict(row, calls=4), dict(row, dispatched=4))
+        self.assertEqual(mixed["calls"], 28)
+        self.assertEqual(mixed["callbacks"], dict(lines=2, calls=6, dispatched=3, received=5, **timings))
+        other = dict(empty, calls=1, callbacks=dict(empty["callbacks"], under_2s=1, discarded=1))
+        self.assertEqual(aggregate(row, other)["callbacks"],
+                         dict(timings, lines=2, calls=7, dispatched=3, received=6, under_2s=2, discarded=3))
+        for bad in (None, {"under_2s": 1}, dict(timings, under_2s=True), dict(timings, discarded=-1),
+                    dict(timings, discarded=3), dict(timings, request_deadline=3),
+                    dict(timings, from_5s=1, under_2s=2)):
+            self.assertIsNone(aggregate(dict(row, callbacks=bad))["callbacks"], bad)
+
     def test_planner_timeout_reasons(self):
         def aggregate(*rows):
             return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
@@ -707,6 +729,27 @@ console.log(JSON.stringify([
         source = Path(__file__).with_name("app.js").read_text()
         cards = re.search(r"\nfunction plannerCards\(.*?\n}\n", source, re.S).group(0)
         return node, "const metricCard = (...args) => args.join(' '), number = String;" + cards
+
+    def test_planner_callback_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
+const callbacks = {lines: 2, calls: 6, dispatched: 3, received: 5, under_2s: 1,
+                   from_2_to_under_5s: 2, from_5s: 2, request_deadline: 2, discarded: 2};
+const rows = [{}, {callbacks: {lines: 1, calls: 0, received: 0}}, {callbacks}, {callbacks, outcomes: {}}];
+console.log(JSON.stringify(rows.map(row => plannerCards({...row, lines: 3, calls: 18, dispatched: 9})
+  .find(card => card.includes("规划回调")))));
+"""
+        absent, idle, active, with_outcomes = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无回调样本", idle)
+        self.assertNotIn("丢弃", idle)
+        self.assertEqual(active, with_outcomes)
+        self.assertIn("覆盖 2/3 条线路，调用 6 次，派发 3 次", active)
+        self.assertIn("收到回调 5 次", active)
+        self.assertIn("不足 2 秒 1 次，2 秒至不足 5 秒 2 次，5 秒及以上 2 次", active)
+        self.assertIn("请求到期 2 次，丢弃 2 次，两者可重叠", active)
+        self.assertIn("无法判断原目标是否推进", active)
 
     def test_planner_decision_cards(self):
         import subprocess
