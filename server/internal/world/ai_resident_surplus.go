@@ -18,9 +18,20 @@ func residentExchangeDrop(id int) bool {
 }
 
 func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
+	return w.materialReservedForWork(e, d, false)
+}
+
+// During a village bag sale the executing supply script is the seller,
+// not another task reserving the goods. Still check every personal plan.
+func (w *World) materialReservedForWork(e *entity, d *data.ItemDef, bagSale bool) bool {
+	// A different data pack may reuse an ID. Never free stock based on ID alone.
+	if eggIngredientID(d.ID) && eggIngredientUse(d) == "" {
+		return true
+	}
 	r := e.aiActor.resident
-	if e.party != nil || e.assistOffer != nil || e.assistTask != nil || residentHasFreight(e) ||
-		r.nativeRouteID != "" || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.prepTrip != nil ||
+	ownSale := bagSale && r.sharedAssist != nil && r.sharedAssist.care == careSupply && r.sharedAssist.id == villageSupplyScript.ID && r.sharedAssist.entity == e
+	if e.party != nil || e.assistOffer != nil || e.assistTask != nil && (!ownSale || e.assistTask != r.sharedAssist.task) || residentHasFreight(e) ||
+		r.nativeRouteID != "" || r.sharedAssist != nil && !ownSale || r.scriptCheckpoint != nil || r.prepTrip != nil ||
 		r.stockTrip != nil || r.captureStorage != nil || r.pendingSupply != nil || r.afterSupply != nil {
 		return true
 	}
@@ -117,7 +128,7 @@ type residentMaterialFind struct {
 }
 
 func personalMaterial(id int) bool {
-	return residentExchangeDrop(id) || id == 1568 || id == 1572 || id == 11899
+	return residentExchangeDrop(id) || eggIngredientID(id) || id == 11899
 }
 
 func (w *World) noteResidentMaterial(e *entity, a *data.EncountArea, id int) {
@@ -206,14 +217,18 @@ func (w *World) hasSpareMaterial(e *entity, slot int) bool {
 // Repeated, replaceable gathering supplies can be sold even if some
 // unrelated script uses them. Valuable flowers are never discarded.
 func (w *World) spareGatheringMaterial(e *entity, slot int) bool {
+	return w.spareMaterialForSale(e, slot, false)
+}
+
+func (w *World) spareMaterialForSale(e *entity, slot int, bagSale bool) bool {
 	it := e.inv[slot]
 	if it == nil || !personalMaterial(it.ID) || residentExchangeDrop(it.ID) || it.count() != 1 ||
 		*it != (Item{ID: it.ID, Pile: it.Pile}) || w.residentLedgerMode() != residentLedgerOn ||
-		w.freeBagSlots(e) >= residentFieldJunkFree {
+		!bagSale && w.freeBagSlots(e) >= residentFieldJunkFree {
 		return false
 	}
 	d := w.itemDef(it)
-	if d == nil || d.UseFunc != "" || d.DropAtLogout || !plainPoolItem(it, d) || w.residentMaterialNeeded(e, d) {
+	if d == nil || d.UseFunc != "" || d.DropAtLogout || !plainPoolItem(it, d) || w.materialReservedForWork(e, d, bagSale) {
 		return false
 	}
 	return w.hasSpareMaterial(e, slot)

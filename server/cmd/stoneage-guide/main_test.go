@@ -340,6 +340,13 @@ func TestGuideMaterialQuestion(t *testing.T) {
 	if !strings.Contains(out.String(), "地图 300，坐标 155，229") || !strings.Contains(out.String(), "道具 11899") {
 		t.Fatal(out.String())
 	}
+	out.Reset()
+	if err := query([]string{"--answer", "新月果有啥用？"}, getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "宠物蛋四级加血药剂材料") {
+		t.Fatal(out.String())
+	}
 }
 
 func TestGuideRestoredMaterial(t *testing.T) {
