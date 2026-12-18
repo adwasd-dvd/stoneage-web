@@ -48,18 +48,9 @@ func (g *Game) RestoreSpecialTrainers(dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	temps, err := LoadEnemyTemps(filepath.Join(dir, "enemybase1.txt"))
+	codes, err := g.matchTrainingSpecies(dir, regional.Codes)
 	if err != nil {
 		return 0, err
-	}
-	// skillcode.txt contains alternate spellings. Compare species in the two
-	// actual battle tables, not the descriptive label (1132 is a different pet).
-	codes := map[int]string{}
-	for _, t := range temps {
-		live := g.Battle.Temps[t.TempNo]
-		if live != nil && t.Name == live.Name && t.Image == live.Image && t.Image > 0 && regional.Codes[t.TempNo] != "" {
-			codes[t.TempNo] = regional.Codes[t.TempNo]
-		}
 	}
 	var add []NPC
 	rules := map[int]*PetTraining{}
@@ -193,4 +184,25 @@ func (n NPC) IsSpecialTrainer() bool {
 		}
 	}
 	return false
+}
+
+func (g *Game) matchTrainingSpecies(dir string, raw map[int]string) (map[int]string, error) {
+	temps, err := LoadEnemyTemps(filepath.Join(dir, "enemybase1.txt"))
+	if err != nil {
+		return nil, err
+	}
+	// skillcode.txt contains alternate spellings. Compare species in the two
+	// actual battle tables, not the descriptive label (1132 is a different pet).
+	codes := map[int]string{}
+	for _, t := range temps {
+		live := g.Battle.Temps[t.TempNo]
+		if live != nil && t.Name == live.Name && t.Image == live.Image && t.Image > 0 && raw[t.TempNo] != "" {
+			codes[t.TempNo] = raw[t.TempNo]
+		}
+	}
+	return codes, nil
+}
+
+func (n NPC) IsVillageTrainer() bool {
+	return n.Floor == 2000 && n.X == 72 && n.Y == 38 && n.Function == "NPC_FreePetSkill" && n.Source == gemTrainerPlacement && len(n.Args) == 1 && n.Args[0] == "file:freeshop/freeshop05.arg"
 }

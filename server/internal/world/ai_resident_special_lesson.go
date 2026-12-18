@@ -43,7 +43,7 @@ func specialLessonGoal(n *entity) aiWaypoint {
 
 func (w *World) stepResidentSpecialLesson(e *entity) bool {
 	r := e.aiActor.resident
-	if w.game.TrainingFloors[e.floor] == nil || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || e.window != nil || r.intent.Goal != "pet" || r.script != nil || e.busy() || e.char.Level < 12 {
+	if (w.game.TrainingFloors[e.floor] == nil && e.floor != 2000) || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || e.window != nil || r.intent.Goal != "pet" || r.script != nil || e.busy() || e.char.Level < 12 {
 		return false
 	}
 	slot := e.pets.Battle
@@ -64,10 +64,13 @@ func (w *World) stepResidentSpecialLesson(e *entity) bool {
 		}
 	}
 	for _, n := range w.floors[e.floor] {
-		if n.npc == nil || !n.npc.IsSpecialTrainer() || n.hidden() || !w.freePetSkillShopPass(e, n) {
+		if n.npc == nil || (!n.npc.IsSpecialTrainer() && !n.npc.IsVillageTrainer()) || n.hidden() || !w.freePetSkillShopPass(e, n) {
 			continue
 		}
 		for i, s := range w.petSkillShopList(n) {
+			if n.npc.IsVillageTrainer() && s.ID != 830 {
+				continue
+			}
 			if !residentFieldTechnique(s) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
 				continue
 			}

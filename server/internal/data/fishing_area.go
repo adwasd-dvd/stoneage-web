@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 var fishingAreaFloors = []int{2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2011, 2012, 2014, 2020}
@@ -43,6 +44,25 @@ func (g *Game) ApplyFishingArea(dir string) error {
 		market.Training, err = loadRegionalPetTraining(dir, g.Battle.Skills)
 		if err != nil {
 			return fmt.Errorf("读取渔村宠物特殊训练：%w", err)
+		}
+	}
+	if tr := market.Training; tr != nil {
+		tr.Codes, err = g.matchTrainingSpecies(dir, tr.Codes)
+		if err != nil {
+			return fmt.Errorf("核对渔村特训物种：%w", err)
+		}
+		ref, err := LoadSkills(filepath.Join(dir, "petskill2.txt"))
+		if err != nil {
+			return err
+		}
+		// Keep the live 614 variant on existing pets. Only expose the exact
+		// reference move at this counter when its distinct ID is installed.
+		if a, b := ref[614], g.Battle.Skills[830]; a != nil && b != nil && b.ID == 830 && b.TrainingCode == "Pa" && !b.Unlisted && b.Price > 0 {
+			want := *a
+			want.ID = b.ID
+			if want == *b {
+				tr.Skills[b.ID] = b
+			}
 		}
 	}
 	for id, def := range items {
@@ -85,6 +105,14 @@ func (g *Game) ApplyFishingArea(dir string) error {
 			n.Source == "scipt_plus/test2nd/test2nd.create" {
 			n.Name, n.Sprite, n.Function = "练级传送员", 16067, "TrainingTransport"
 			n.Type, n.Args, n.Arg, n.Text = "training_transport", nil, "", ""
+		}
+		if n.IsVillageTrainer() && market.Training != nil && market.Training.Skills[830] != nil {
+			list, _ := ArgField(n.Arg, "pet_skill")
+			offers := strings.Split(list, ",")
+			if i := slices.Index(offers, "614"); i >= 0 {
+				offers[i] = "830"
+				n.Arg = strings.Replace(n.Arg, "pet_skill:"+list, "pet_skill:"+strings.Join(offers, ","), 1)
+			}
 		}
 		keepMarinaCookingRequests(&n, g.NPCs[n.Floor])
 		walling[n.Floor] = append(walling[n.Floor], n)

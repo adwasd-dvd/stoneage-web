@@ -89,6 +89,13 @@ func TestFishingAreaSpecialPetTraining(t *testing.T) {
 		if p.char.Gold != initialGold || pet.Skills[1] == 602 {
 			t.Error("special training accepted an incompatible pet species")
 		}
+		for _, tc := range []struct{ temp, skill int }{{1132, 600}, {1132, 541}, {1280, 602}} {
+			pet.TempNo = tc.temp
+			s := game.SpecialTrainingSkill(n.floor, tc.skill)
+			if s == nil || w.canLearnSpecialPetSkill(pet, n, s) {
+				t.Errorf("village species mismatch: %+v", tc)
+			}
+		}
 		pet.TempNo = 1047
 		pet.Skills[0] = 0
 		gated := *offer
