@@ -108,7 +108,7 @@ func TestResidentLedgerPlannerEvents(t *testing.T) {
 }
 
 func TestResidentLedgerPlannerReply(t *testing.T) {
-	for _, name := range []string{"dispatch", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
+	for _, name := range []string{"dispatch", "renewal", "short_event", "quest_knowledge", "wish", "blocked_wish", "illegal", "deadline", "pending_deadline", "request_deadline", "pending_move", "event", "moved", "level", "goal", "lost_budget", "new_intent", "blocked", "assist"} {
 		t.Run(name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			var e, peer *entity
@@ -162,6 +162,28 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 				l.Wishes = []residentWish{{ID: "rebirth", Weight: 65}, {ID: "helper", Weight: 35}}
 				if name == "blocked_wish" {
 					l.planner.queue(ledgerPlanBlocked, w.now())
+				}
+				if name == "renewal" || name == "short_event" {
+					r := e.aiActor.resident
+					r.intent.Until = now.Add(time.Second)
+					r.nextIntent = now.Add(3 * time.Second)
+					if name == "short_event" {
+						l.planner.until = now.Add(2 * time.Second)
+					} else {
+						until, events := l.planner.until, l.planner.events
+						w.stepResidentLedgerPlanner(e)
+						*now = now.Add(2 * time.Second)
+						w.stepResidentLedgerPlanner(e)
+						if l.planner.pending != nil || w.aiActors.workLedgerStats.Model.Calls != 0 ||
+							l.planner.events != events || l.planner.until != until || e.aiActor.planning {
+							t.Error("spent a call on the retiring intent or lost the trigger")
+						}
+						*now = now.Add(time.Second)
+						w.chooseResidentIntent(e)
+						if !r.intent.Until.After(*now) {
+							t.Error("rule did not renew intent")
+						}
+					}
 				}
 				w.stepResidentLedgerPlanner(e)
 			})
@@ -263,7 +285,7 @@ func TestResidentLedgerPlannerReply(t *testing.T) {
 					t.Errorf("unexpected planner counters: %+v", s)
 				}
 				switch name {
-				case "dispatch":
+				case "dispatch", "renewal", "short_event":
 					if s.Dispatched != 1 || s.PartiesFormed != 1 || r.intent.Goal != "team" || e.party == nil || peer.party != e.party {
 						t.Errorf("model did not change goal and form a native party: intent=%s stats=%+v", r.intent.Goal, s)
 					}
