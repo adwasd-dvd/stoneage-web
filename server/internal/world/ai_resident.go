@@ -1742,7 +1742,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if residentShopInterior(e) && w.residentClinicBeforeMarket(e) {
 		return false
 	}
-	if (e.floor == r.circuit.marketFloor && w.sellResidentMeat(e)) ||
+	if (e.floor == r.circuit.marketFloor && w.sellResidentHomeSupply(e)) ||
 		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
 		return true
 	}

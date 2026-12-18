@@ -57,7 +57,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 			t.Fatal("partial stack masked a whole one")
 		} else {
 			w.placeOnFloor(e, r.circuit.marketFloor, offer.shop.x, offer.shop.y+1, 0)
-			if !w.sellResidentMeat(e) || w.freeBagSlots(e) != 1 || e.inv[data.EquipSlots].count() != residentMeatReserve+1 {
+			if !w.sellResidentHomeSupply(e) || w.freeBagSlots(e) != 1 || e.inv[data.EquipSlots].count() != residentMeatReserve+1 {
 				t.Fatal("counter sale failed to free a slot")
 			}
 			w.placeOnFloor(e, fishingVillage, 91, 90, 0)
@@ -126,6 +126,7 @@ func TestResidentBagChoiceNoPetMarket(t *testing.T) {
 		w.warpForAny(e, fishingOutskirts, 118, 663, false)
 		r.intent = residentIntent{Goal: "help", Until: now.Add(time.Minute)}
 		w.runResidentScoredAction(e, residentBid{Goal: "market"})
+		w.commitResidentWaitIntent(e, residentBid{Goal: "market"}, *now)
 		if !r.returning || !r.intent.MarketReturn || !ordinaryMarketTrip(r.intent) {
 			t.Fatal("ordinary fallback lost market purpose")
 		}

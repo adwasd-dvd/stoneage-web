@@ -415,7 +415,14 @@ func (w *World) residentCounterSupply(e *entity, nearby bool) residentShopOffer 
 }
 
 func (w *World) sellResidentMeat(e *entity) bool {
-	offer := w.residentCounterSupply(e, true)
+	return w.sellResidentSupplyOffer(e, w.residentMeatOffer(e, e.floor, true))
+}
+
+func (w *World) sellResidentHomeSupply(e *entity) bool {
+	return w.sellResidentSupplyOffer(e, w.residentCounterSupply(e, true))
+}
+
+func (w *World) sellResidentSupplyOffer(e *entity, offer residentShopOffer) bool {
 	if offer.shop == nil {
 		return false
 	}
