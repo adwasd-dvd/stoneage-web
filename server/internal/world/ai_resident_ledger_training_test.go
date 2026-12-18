@@ -256,14 +256,17 @@ func TestResidentLedgerTrainingPet(t *testing.T) {
 }
 
 func TestResidentLedgerTrainingModelRequest(t *testing.T) {
-	t.Run("available", func(t *testing.T) { testTrainingModelRequest(t, false) })
-	t.Run("cooldown", func(t *testing.T) { testTrainingModelRequest(t, true) })
+	t.Run("available", func(t *testing.T) { testTrainingModelRequest(t, false, false) })
+	t.Run("cooldown", func(t *testing.T) { testTrainingModelRequest(t, true, false) })
+	t.Run("crossing", func(t *testing.T) { testTrainingModelRequest(t, false, true) })
 }
 
-func testTrainingModelRequest(t *testing.T, cooldown bool) {
+func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 	w, _, _ := setup(t)
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
+	var quoted *residentTrainingQuote
+	var feeKey string
 	w.Do(func() {
 		w.UseAIDialogue(t.Context())
 		_, actor, _, _ := bagFullResident(t, w)
@@ -271,14 +274,21 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		w.aiActors.nextTick = w.now().Add(time.Hour)
 		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
 		e.char.Level, e.char.HP, e.char.Charm, e.char.Points = 55, -1, 100, 0
+		// Give the crossing control enough combat stats before quoting.
+		// Keep both levels, the full bag and the native guard battle.
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 53, 10000
+		if crossing {
+			e.char.Str, e.char.Vital, e.char.Tgh, e.char.Dex = 600, 600, 600, 600
+			pet.Vital, pet.Str, pet.Dex = 18000, 26000, 20000
+		}
 		pet.HP = w.petMaxHP(pet)
 		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
 		l, q := trainingOffer(t, w, e, residentBlockNoSpot, ledgerSellJunk)
 		if q == nil {
 			return
 		}
+		quoted = q.training
 		// Replay the same quoted sale on a copy. Only the route cooldown
 		// changes between cases, never the resident's real bag or balance.
 		after := w.residentDecisionProbe(e)
@@ -303,6 +313,8 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 			}
 		} else if !ok || dest.script.ID != q.training.route {
 			t.Errorf("missing quoted route after sale: %+v", checks)
+		} else {
+			feeKey = residentRouteFeeKey(dest.script)
 		}
 		l.Wishes = []residentWish{{ID: "collector", Weight: 65}}
 		w.observeResidentWorkLedger(e)
@@ -323,6 +335,8 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 			}
 		} else if input.LedgerPlanFacts.Training == nil || input.LedgerPlanFacts.Training.Option != ledgerSellJunk || !slices.Equal(input.Options, []string{"keep", ledgerSellJunk}) {
 			t.Fatalf("training options %+v", input.Options)
+		} else if *input.LedgerPlanFacts.Training != quoted.fact || quoted.fact.Free != 0 || quoted.fact.Recoverable <= 0 {
+			t.Fatal("model did not receive the full-bag sale quote")
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("no model request")
@@ -339,8 +353,245 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		}
 		if s.TrainingOffers != 1 || s.TrainingPreparations != 1 || s.TrainingRouteStarts != 0 || e.aiActor.resident.sharedAssist == nil {
 			t.Errorf("expected supply start only: %+v", s)
+			return
+		}
+		x := w.ledgerTrainingReceipt(e, ledgerSellJunk)
+		if x == nil || x.quote.route != quoted.route || x.quote.key != quoted.key || x.quote.at != quoted.at {
+			t.Error("dispatch changed the quoted route or blocked episode")
+			return
+		}
+		runResidentSupply(t, w, e)
+		stats := &w.aiActors.workLedgerStats.Model
+		slots := quoted.fact.Recoverable
+		freed := w.freeBagSlots(e)
+		if !residentShopInterior(e) || freed != slots || stats.TrainingRouteStarts != 0 {
+			t.Errorf("after sale: shop=%t free=%d quote=%d starts=%d", residentShopInterior(e), freed, slots, stats.TrainingRouteStarts)
+			return
+		}
+		// Keep the resident at the counter. Let the normal scheduler choose
+		// the walk out, any further sales and the eventual route.
+		r := e.aiActor.resident
+		now := w.now()
+		w.now = func() time.Time { return now }
+		// As in the actor tick, observe the ledger after each decision.
+		step := func() {
+			w.stepAIResident(e)
+			w.observeResidentWorkLedger(e)
+		}
+		inVillage, exited := false, false
+		for range 300 {
+			now = now.Add(time.Second)
+			if now.Before(e.aiActor.nextStep) {
+				continue
+			}
+			step()
+			inVillage = inVillage || e.floor == fishingVillage
+			exited = exited || inVillage && e.floor == fishingOutskirts
+			if stats.TrainingRouteStarts != 0 || r.nativeRouteID != "" {
+				break
+			}
+		}
+		t.Logf("sale=%d free=%d quote=%s active=%s starts=%d", freed, w.freeBagSlots(e), quoted.route, r.nativeRouteID, stats.TrainingRouteStarts)
+		if !exited || r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 {
+			t.Errorf("expected quoted route after village exit, exited=%t floor=%d goal=%s", exited, e.floor, e.aiActor.goal)
+			return
+		}
+
+		// Walk to the sea entrance as well. Suppress random encounters as in
+		// the sale test, but leave movement and payment to the scheduler.
+		e.noenemy = 1
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		if w.bridgeResting(e) {
+			t.Error("unexpected bridge cooldown before approach")
+			return
+		}
+		before, defeats := e.char.Gold, r.defeats
+		foughtBridge, entered := false, false
+		payments := 0
+		for range 3600 {
+			now = now.Add(time.Second)
+			gold := e.char.Gold
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc == nil || !residentBridgeGuard(room.npc) {
+					t.Error("unexpected battle on sea approach")
+					return
+				}
+				foughtBridge = true
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+				if e.fight == nil {
+					t.Logf("settled floor=%d hp=%d defeats=%d route=%s", e.floor, e.char.HP, r.defeats, r.nativeRouteID)
+				}
+				// A fallen rider can still win through the pet. Only a solo
+				// loss to this guard sets the cooldown in noteBridgeLoss.
+				if w.bridgeResting(e) {
+					if crossing {
+						t.Error("crossing control lost to the bridge guard")
+						return
+					}
+					if e.fight != nil || r.defeats != defeats+1 || entered || e.char.Gold != before || payments != 0 ||
+						now.Before(r.nativeRouteFees[feeKey]) || stats.TrainingRouteStarts != 1 {
+						t.Error("expected settled bridge loss before any sea crossing or toll")
+						return
+					}
+					checkTrainingRetryAfterBridge(t, w, e, quoted, &now, step)
+					return
+				}
+			} else if !now.Before(e.aiActor.nextStep) {
+				step()
+			}
+			entered = entered || e.floor == 31401
+			if delta := gold - e.char.Gold; delta != 0 {
+				payments++
+				if delta != 300 || payments != 1 || !now.Before(r.nativeRouteFees[feeKey]) {
+					t.Errorf("unexpected toll: floor=%d delta=%d payments=%d key=%s", e.floor, delta, payments, feeKey)
+					return
+				}
+			}
+			if r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 || e.floor == 31301 {
+				break
+			}
+		}
+		t.Logf("bridge=%t entered=%t floor=%d route=%s payments=%d spent=%d", foughtBridge, entered, e.floor, r.nativeRouteID, payments, before-e.char.Gold)
+		if crossing {
+			if e.fight != nil || r.defeats != defeats || before-e.char.Gold != 300 || stats.TrainingPetLevels != 0 {
+				t.Error("expected a clean crossing with one toll and no pet training credit")
+			}
+			checkTrainingBlock(t, w, r.workLedger, quoted)
+		}
+		if !foughtBridge || !entered || e.floor != 31301 || r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 || payments != 1 {
+			t.Errorf("expected one crossing on quoted route, at (%d,%d) step=%d goal=%s starts=%d", e.x, e.y, r.nativeRouteStep, e.aiActor.goal, stats.TrainingRouteStarts)
+			return
+		}
+		if crossing {
+			checkQuotedTrainingEncounter(t, w, e, quoted, &now, step)
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world caught %d panics during training request", n)
+	}
+}
+
+// Keep road encounters disabled until the quoted area. Measure from
+// arrival so XP earned at the bridge cannot count as training.
+func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *residentTrainingQuote, now *time.Time, step func()) {
+	t.Helper()
+	r := e.aiActor.resident
+	dest := residentNativeRouteByID(quoted.route).Destination
+	atDestination := func() bool {
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		return e.floor == dest.Floor && area != nil && area.Index == dest.Encounter
+	}
+	for range 3600 {
+		if atDestination() || e.fight != nil || r.nativeRouteID != quoted.route {
+			break
+		}
+		*now = now.Add(time.Second)
+		if !now.Before(e.aiActor.nextStep) {
+			step()
+		}
+	}
+	if !atDestination() || e.fight != nil || r.nativeRouteID != quoted.route {
+		t.Errorf("quoted approach stopped on floor=%d at (%d,%d) route=%s goal=%s", e.floor, e.x, e.y, r.nativeRouteID, e.aiActor.goal)
+		return
+	}
+	checkTrainingBlock(t, w, r.workLedger, quoted)
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil {
+		t.Error("missing battle pet on arrival")
+		return
+	}
+	// Released blocks stay in the ledger. The retry timer has already
+	// elapsed on the road, before training XP can close the gap.
+	b := r.workLedger.block(quoted.key)
+	if b == nil || b.Released.IsZero() || b.Released.Before(b.RetryAfter) ||
+		w.aiActors.workLedgerStats.BlockReleases != 1 || w.residentWorkGapClosed(e, b) {
+		t.Error("expected one timed release with the training gap still open on arrival")
+		return
+	}
+	released := b.Released
+	level, xp, petLevel, petXP := e.char.Level, e.char.Exp, pet.Level, pet.Exp
+	e.noenemy = 0
+	for range 1200 {
+		*now = now.Add(time.Second)
+		if e.fight == nil {
+			if !now.Before(e.aiActor.nextStep) {
+				step()
+			}
+			continue
+		}
+		room := e.fight.room
+		if !atDestination() || room.practiceArea != w.game.Battle.AreaAt(e.floor, e.x, e.y) || room.npc != nil || e.aiActor.goal != "train" {
+			t.Errorf("unexpected training fight on floor=%d goal=%s", e.floor, e.aiActor.goal)
+			return
+		}
+		w.aiBattleCommands(e)
+		w.tryResolve(room)
+		if e.fight != nil {
+			continue
+		}
+		t.Logf("area=%d level=%d→%d XP=%d→%d pet level=%d→%d XP=%d→%d", room.practiceArea.Index, level, e.char.Level, xp, e.char.Exp, petLevel, pet.Level, petXP, pet.Exp)
+		if e.char.Level != level || pet.Level != petLevel || e.char.Exp <= xp || pet.Exp <= petXP {
+			t.Error("expected first encounter XP for rider and pet without a level change")
+		}
+		stats := w.aiActors.workLedgerStats.Model
+		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
+			t.Error("unexpected sale or pet preparation credit after training")
+		}
+		checkTrainingBlock(t, w, r.workLedger, quoted)
+		w.observeResidentWorkLedger(e)
+		checkTrainingBlock(t, w, r.workLedger, quoted)
+		b = r.workLedger.block(quoted.key)
+		if b == nil || b.Released != released || w.aiActors.workLedgerStats.BlockReleases != 1 ||
+			!w.residentWorkGapClosed(e, b) {
+			t.Error("expected training XP to close the gap without a second release")
+		}
+		return
+	}
+	t.Error("no settled training encounter at quoted destination")
+}
+
+// A second approach is not evidence of a ledger handback or a crossing.
+func checkTrainingRetryAfterBridge(t *testing.T, w *World, e *entity, quoted *residentTrainingQuote, now *time.Time, step func()) {
+	t.Helper()
+	r := e.aiActor.resident
+	stats := &w.aiActors.workLedgerStats
+	back := false
+	for range 300 {
+		*now = now.Add(time.Second)
+		if now.Before(e.aiActor.nextStep) {
+			continue
+		}
+		step()
+		if e.fight != nil || e.floor == 31401 || e.floor == 31301 || stats.Model.TrainingRouteStarts != 1 {
+			t.Errorf("unexpected battle, crossing or duplicate sale credit: floor=%d starts=%d", e.floor, stats.Model.TrainingRouteStarts)
+			return
+		}
+		back = back || (r.returning && e.floor == fishingVillage && r.nativeRouteID == "")
+		if !back || r.nativeRouteID == "" {
+			continue
+		}
+		t.Logf("bridge loss, returned to village, retry=%s floor=%d", r.nativeRouteID, e.floor)
+		if r.returning || e.floor != fishingOutskirts || r.nativeRouteID != quoted.route {
+			t.Errorf("expected another approach on %s after returning to the village", quoted.route)
+		}
+		checkTrainingBlock(t, w, r.workLedger, quoted)
+		return
+	}
+	t.Errorf("no route retry after bridge loss: returned=%t floor=%d goal=%s", back, e.floor, e.aiActor.goal)
+}
+
+// Route progress alone does not resume the blocked training goal.
+func checkTrainingBlock(t *testing.T, w *World, l *residentWorkLedger, quoted *residentTrainingQuote) {
+	t.Helper()
+	stats := &w.aiActors.workLedgerStats
+	b := l.block(quoted.key)
+	t.Logf("queued=%d resumed=%d pending=%d", stats.ResumeQueued, stats.Resumed, l.pendingResumes())
+	if b == nil || b.Since != quoted.since || b.At != quoted.at || b.Reason != residentBlockNoSpot ||
+		l.current.Key == quoted.key || stats.ResumeQueued != 0 || stats.Resumed != 0 || l.pendingResumes() != 0 {
+		t.Errorf("expected original %s block without a ledger handback", quoted.key)
+	}
 }
 
 // Inject a defeat in the field, before the destination. Use the native
