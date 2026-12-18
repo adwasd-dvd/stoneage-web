@@ -578,15 +578,15 @@ func (w *World) residentFreightFeatherCost(e *entity, target *residentFreightSto
 	return good.price, ok
 }
 
-func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreightStop) bool {
+func (w *World) residentFreightReturnQuote(e *entity, home, abroad *residentFreightStop) (*entity, int, int) {
 	r := e.aiActor.resident
 	if w.automaticWarpBlocked(e) || r.credit.FreightStake > 0 || w.residentFreightFeatherSlot(e, home) >= 0 {
-		return false
+		return nil, 0, 0
 	}
 	_, back, backMargin := w.residentFreightQuote(w.freightClerk(abroad), home)
 	_, out, outMargin := w.residentFreightQuote(w.freightClerk(home), abroad)
 	if backMargin <= 0 || outMargin <= 0 {
-		return false
+		return nil, 0, 0
 	}
 	for _, shop := range w.floors[e.floor] {
 		if shop.npc == nil || shop.npc.Source != "genout/shop_nuke1.create" || shop.hidden() {
@@ -600,7 +600,7 @@ func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreig
 		feather := goods[0]
 		budget, slots := w.residentDiscretionaryGold(e), w.freeBagSlots(e)
 		if budget <= feather.price || slots <= 1 {
-			return false
+			return nil, 0, 0
 		}
 		headroom := max(0, maxGold(e.char.Trans)-1-e.char.Gold)
 		afterFee := budget - feather.price
@@ -613,22 +613,32 @@ func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreig
 		walkProfit := walkOutUnits*outMargin + walkBackUnits*backMargin
 		if outUnits <= 0 || !residentFreightFlightPays(backUnits*backMargin, feather.price, road) ||
 			flyProfit*(2*road) <= walkProfit*(road+residentFreightFlightSeconds) {
+			return nil, 0, 0
+		}
+		return shop, flyProfit, road + residentFreightFlightSeconds
+	}
+	return nil, 0, 0
+}
+
+func (w *World) buyResidentFreightFeather(e *entity, home, abroad *residentFreightStop) bool {
+	shop, _, _ := w.residentFreightReturnQuote(e, home, abroad)
+	if shop == nil {
+		return false
+	}
+	goal := residentCounter(shop)
+	if !goal.reached(e.x, e.y) {
+		if (e.aiActor.resident.destination != goal || len(e.aiActor.resident.path) == 0) && len(w.aiResidentPath(e, goal)) == 0 {
 			return false
 		}
-		goal := residentCounter(shop)
-		if !goal.reached(e.x, e.y) {
-			if (e.aiActor.resident.destination != goal || len(e.aiActor.resident.path) == 0) && len(w.aiResidentPath(e, goal)) == 0 {
-				return false
-			}
-			e.aiActor.goal = "为返程运货买羽毛"
-			w.walkAIResident(e, goal)
-			return true
-		}
-		w.face(e, shop)
-		if w.shopBuy(e, shop, "1|1") {
-			w.recordResidentTravel(e, fmt.Sprintf("花%d石币买本村羽毛，留给返程货运", feather.price))
-			return true
-		}
+		e.aiActor.goal = "为返程运货买羽毛"
+		w.walkAIResident(e, goal)
+		return true
+	}
+	price := w.npcShopGoods(shop)[0].price
+	w.face(e, shop)
+	if w.shopBuy(e, shop, "1|1") {
+		w.recordResidentTravel(e, fmt.Sprintf("花%d石币买本村羽毛，留给返程货运", price))
+		return true
 	}
 	return false
 }
