@@ -249,3 +249,43 @@ func TestCaptureOnlySwappedTwins(t *testing.T) {
 		t.Fatalf("renewed command: events=%+v checks=%d bonus=%d", ev, len(checked), p.CaptureUp)
 	}
 }
+
+// BATTLE_PetRandomSkill under _FIXWOLF excludes only skill 600, not
+// empty slots. A normal, obedient order must still be able to transform.
+func TestWolfRandomSkill(t *testing.T) {
+	wolf := &data.Skill{ID: 600, Func: "PETSKILL_Vary", Field: 1, Target: 5}
+	for _, id := range []int{980, 981, 982, 983, 984, 985} {
+		b, p := skillBattle(17, bigFoe(15))
+		p.TempNo = id
+		p.Skills[2] = wolf
+		hits, rests, changes := 0, 0, 0
+		for range 256 {
+			c := b.petRandomSkill(p)
+			switch {
+			case c.Skill == wolf:
+				changes++
+			case c.Skill == p.Skills[0] && c.Target == 15:
+				hits++
+			case c.Kind == None:
+				rests++
+			default:
+				t.Fatal(id, c)
+			}
+		}
+		if hits == 0 || rests == 0 || (changes > 0) != (id == 980 || id == 985) {
+			t.Fatalf("template %d hits=%d rests=%d changes=%d", id, hits, rests, changes)
+		}
+		if id == 981 {
+			for i := range p.Skills {
+				p.Skills[i] = wolf
+			}
+			if b.petRandomSkill(p).Kind != None {
+				t.Fatal("no alternative")
+			}
+			petUse(b, wolf, p.Slot)
+			if !p.WolfForm() {
+				t.Fatal("ordinary command refused")
+			}
+		}
+	}
+}

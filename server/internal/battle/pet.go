@@ -193,6 +193,22 @@ func (b *Battle) loyalCheck(f *Fighter, c Command, ev *[]Event) (Command, bool) 
 // 所以那一格是空的或不能在战斗用时就什么也不做；攻击魔法与合体技不会被随机选到。
 func (b *Battle) petRandomSkill(f *Fighter) Command {
 	n := b.randi(0, len(f.Skills)-1)
+	// _FIXWOLF rerolls only a random transformation. Keep empty and
+	// unusable slots in the draw. A malformed all-600 loadout must stop.
+	if f.TempNo >= 981 && f.TempNo <= 984 && f.Skills[n] != nil && f.Skills[n].ID == 600 {
+		var choices [len(f.Skills)]int
+		count := 0
+		for i, s := range f.Skills {
+			if s == nil || s.ID != 600 {
+				choices[count] = i
+				count++
+			}
+		}
+		if count == 0 {
+			return Command{Kind: None}
+		}
+		n = choices[b.randi(0, count-1)]
+	}
 	to := b.defaultAttacker(1 - f.Side())
 	if to < 0 {
 		return Command{Kind: None}
