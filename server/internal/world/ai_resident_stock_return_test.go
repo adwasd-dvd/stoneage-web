@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 10 {
+	for seed := range 11 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -160,6 +160,14 @@ func TestResidentStockReturn(t *testing.T) {
 						e.inv[data.ItemSlots-3], e.inv[data.ItemSlots-4] = nil, nil
 					}
 					e.stepTokens = StepBurst
+					if seed == 10 {
+						// A budget-limited resident finished the previous return at home.
+						c := r.circuit
+						w.placeOnFloor(e, c.homeFloor, c.home.x, c.home.y, 0)
+						if !w.residentLedgerForageAvailable(e, w.residentDecisionState(e)) {
+							t.Fatal("missing native forage option at home")
+						}
+					}
 					q := &residentLedgerPlanRequest{hunt: w.ledgerHuntQuote(e), blocked: true, reply: "action/forage//", options: []string{"action/forage//"}}
 					if q.hunt == nil {
 						t.Fatal("missing active fare quote")

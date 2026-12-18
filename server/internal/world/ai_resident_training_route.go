@@ -1328,7 +1328,8 @@ func (w *World) resumeGateForage(e *entity) bool {
 		if w.returnGateCatch(e) {
 			return true
 		}
-		if (e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {
+		fromHome := e.floor == fishingCircuit.homeFloor && r.gateFare != nil
+		if (fromHome || e.floor == fishingVillage || e.floor == fishingOutskirts) && (!w.fixedResidentLeveling(e) || w.residentCampaignGoalAllowed(e, w.residentDecisionState(e), "forage", "", false)) && w.forageResidentMeat(e) {
 			return true
 		}
 	}
