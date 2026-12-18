@@ -224,7 +224,9 @@ type ledgerHuntQuote struct {
 }
 
 func (w *World) ledgerHuntQuote(e *entity) *ledgerHuntQuote {
-	if e.floor != fishingVillage && e.floor != fishingOutskirts {
+	// Native forage can start at home after a return. Bind the fare
+	// before the first step toward the village door.
+	if e.floor != fishingVillage && e.floor != fishingOutskirts && e.floor != fishingCircuit.homeFloor {
 		return nil
 	}
 	b := w.residentFareBlock(e)
