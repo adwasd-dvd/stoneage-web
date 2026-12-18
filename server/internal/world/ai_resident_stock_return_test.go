@@ -369,6 +369,7 @@ func TestResidentStockReturn(t *testing.T) {
 					if e.char.Gold < before && floor == fishingVillage {
 						if lastSale {
 							checkPaidQuestAdmission(t, w, e, *now)
+							e = checkPaidQuestWake(t, w, e)
 						}
 						payments++
 						paid += before - e.char.Gold
@@ -707,4 +708,69 @@ func checkPaidQuestAdmission(t *testing.T, w *World, e *entity, now time.Time) {
 	if !admitted || actor.suspended || !idle.suspended {
 		t.Fatal("paid quest lost its slot ahead of idle peer")
 	}
+}
+
+func checkPaidQuestWake(t *testing.T, w *World, e *entity) *entity {
+	t.Helper()
+	a := e.aiActor
+	res := a.resident.workLedger.Resume
+	if !res.ticketPaid {
+		t.Fatal("no ticket receipt")
+	}
+	roster, pace := w.aiActors.profiles, w.residentPace
+	defer func() { w.aiActors.profiles, w.residentPace = roster, pace }()
+	w.EnableResidentPacing()
+	w.aiActors.profiles = []*aiActorProfile{a}
+	for i := range 16 {
+		w.aiActors.profiles = append(w.aiActors.profiles, &aiActorProfile{key: "worker" + itoa(i), resident: &aiResident{script: &residentScriptRun{}}})
+	}
+	a.suspended = true
+	w.removeAIActor(a)
+	w.adjustResidentAdmission()
+	if !a.suspended || res.ticketWakeUsed {
+		t.Fatal("displaced active work")
+	}
+	idle := w.aiActors.profiles[16]
+	idle.resident.script = nil
+	idle.char = a.char
+	idle.char.ID -= 10000
+	idle.char.Items = ""
+	idle.char.Pets = ""
+	idle.resident.circuit = w.fishingResidentCircuit()
+	if w.placeAIActor(idle, fishingVillage, 91, 90) == nil {
+		t.Fatal("missing idle villager")
+	}
+	idle.resident.intent.Until = w.now().Add(time.Minute)
+	w.adjustResidentAdmission()
+	if !a.suspended || res.ticketWakeUsed {
+		t.Fatal("displaced active intent")
+	}
+	idle.resident.intent = residentIntent{}
+	w.residentPace.admissionPriority = map[string]int{idle.key: 1}
+	w.adjustResidentAdmission()
+	if !a.suspended || res.ticketWakeUsed {
+		t.Fatal("displaced priority resident")
+	}
+	w.residentPace.admissionPriority = nil
+	deadline := res.Deadline
+	res.Deadline = w.now()
+	w.adjustResidentAdmission()
+	if !a.suspended || res.ticketWakeUsed {
+		t.Fatal("revived expired dispatch")
+	}
+	res.Deadline = deadline
+	if _, paused := w.adjustResidentAdmission(); paused != 1 || a.suspended || !idle.suspended || !res.ticketWakeUsed {
+		t.Fatal("missed ticket wake")
+	}
+	a.suspended, idle.suspended = true, false
+	w.adjustResidentAdmission()
+	if !a.suspended || idle.suspended {
+		t.Fatal("repeated swap")
+	}
+	a.suspended, idle.suspended = false, true
+	w.startAIResident(a)
+	if a.entity == nil || a.entity.char.Gold != e.char.Gold || res.Deadline != deadline {
+		t.Fatal("lost funds or extended deadline")
+	}
+	return a.entity
 }

@@ -156,12 +156,13 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
-	modelHunt       *residentEarnGoal
-	marketFare      *residentEarnGoal // Native market handoff only, never model credit.
-	freightReported bool
-	freightFunded   bool
-	freightPaid     bool // first confirmed supply payment on this in-process resume
-	materialTrip    string
+	modelHunt                  *residentEarnGoal
+	marketFare                 *residentEarnGoal // Native market handoff only, never model credit.
+	ticketPaid, ticketWakeUsed bool              // admission hint only, never saved or used to authorize a purchase
+	freightReported            bool
+	freightFunded              bool
+	freightPaid                bool // first confirmed supply payment on this in-process resume
+	materialTrip               string
 	// Only the cooldown in force when the gap closed can be bypassed.
 	// Like lastScriptUntil, this is local to the running world.
 	gapCooldown, gapTrial time.Time
