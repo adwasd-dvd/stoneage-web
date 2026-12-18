@@ -131,7 +131,7 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 		return w.samugirStoreKnowledge(e, w.samugirStoreEntry(e))
 	case "marju-approach":
 		return w.marjuApproachKnowledge(e)
-	case kugaPlan, saltPlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
+	case krakenPlan, kugaPlan, saltPlan, "forestry-permit", foobaPlan, foobaFatherPlan, marlonFlightID:
 		return w.activityKnowledge(e, name)
 	case "cedar-bracelet":
 		return w.cedarKnowledge(e, nil)
@@ -532,6 +532,11 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 			k.Next = plan.Title + "阶段已完成，无需重复执行"
 		}
 		switch name {
+		case krakenPlan:
+			k.Next = "已找到小水怪。带上不可思议的贝壳去找水怪克拉肯，交宠前请核对宠位。"
+			if e.eventDone(89) {
+				k.Next = "已经帮助小水怪回家。"
+			}
 		case kugaPlan:
 			k.Next = w.kugaAfterEigior(e)
 		case saltPlan:

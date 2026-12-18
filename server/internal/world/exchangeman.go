@@ -175,6 +175,9 @@ func (w *World) exchangeTalk(p, n *entity, talk string) {
 // exTypeCheck 是 NPC_TypeCheck：依序看每一段，跳过没有 EventNo 的、事件做完了的、KeyWord 不是这句话的，
 // 条件成立且有 TYPE 的就照 TYPE 处理；一段都不成立时随机说一句 NomalMainMsg（以 "," 分开）。
 func (w *World) exTypeCheck(p, n *entity, talk string) {
+	if n.floor != 60212 && krakenKeeper(n) {
+		return
+	}
 	arg := n.npc.Arg
 	for k, b := range strings.Split(arg, "EventEnd") {
 		st := exState{}
@@ -1180,4 +1183,12 @@ func (w *World) exMoveNpc(n *entity, floor, x, y int) {
 	n.floor, n.x, n.y = floor, x, y
 	w.addToFloor(n)
 	w.announce(n)
+	if floor == 100 && x == 0 && y == 0 && krakenKeeper(n) {
+		for _, p := range w.floors[60212] {
+			if krakenEligible(p) {
+				w.returnKrakenKeeper()
+				break
+			}
+		}
+	}
 }
