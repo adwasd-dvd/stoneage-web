@@ -237,6 +237,11 @@ func (w *World) exAcceptPets(p, n *entity, st exState, b, group string) bool {
 		w.giveUpPet(p, slot)
 	}
 	if reward != nil {
+		// NPC_EventAddPet records the recipient. Limit this to the verified
+		// fish reward: other exchanges still use Owner == 0 as provenance.
+		if reward.EnemyID == 93 && reward.TempNo == 171 && n != nil && n == w.katanCollector() {
+			reward.Owner = p.char.ID
+		}
 		w.exReceivePet(p, reward, false)
 	}
 	if reward != nil || len(slots) > 0 {
