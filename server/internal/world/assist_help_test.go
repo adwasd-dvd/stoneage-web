@@ -525,10 +525,10 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 
 func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
-		name, choice                   string
-		openAtRequest, openAtReply     bool
-		learned, waitForBudget, noExit bool
-		blockDetour, afterMove         string
+		name, choice                         string
+		openAtRequest, openAtReply           bool
+		learned, noExit                      bool
+		budgetChange, blockDetour, afterMove string
 	}{
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
@@ -537,8 +537,9 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
-		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, waitForBudget: true},
-		{name: "goal blocked during budget wait", choice: "retry", learned: true, waitForBudget: true},
+		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "block detour"},
+		{name: "goal blocked during budget wait", choice: "retry", learned: true, budgetChange: "block goal"},
+		{name: "goal cleared during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "clear goal"},
 		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "before reply"},
 		{name: "learned detour blocked after reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "after reply"},
 		{name: "learned detour blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc"},
@@ -556,6 +557,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var checkpoint assistHelpCheckpoint
 			var request *assistHelpRequest
 			var detour, wakeRoute []assistRouteMove
+			waitForBudget := tc.budgetChange != ""
 			routing := scriptHelpRouting{SharedChecks: 1}
 			changed := tc.openAtRequest != tc.openAtReply || tc.blockDetour == "before reply"
 			expectRetry := tc.openAtRequest && !changed && tc.choice == "retry"
@@ -595,9 +597,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					return
 				}
 				checkpoint = assistHelpCheckpoint{Script: program.ID, Step: task.training.step, Action: activities.RouteWalk, Floor: e.floor, Target: to}
-				// Budget cases start with both routes open. The prompt is built
-				// only after the NPC has returned to the detour or the goal.
-				if tc.openAtRequest || tc.waitForBudget {
+				// Learn the fragment on a clear map before setting up the wait.
+				if tc.openAtRequest || waitForBudget {
 					delete(floor, blocker.id)
 				}
 				if tc.learned {
@@ -606,23 +607,28 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						return
 					}
 				}
-				if tc.waitForBudget {
-					blocked := assistRoutePoint{e.floor, to[0], to[1]}
-					if tc.openAtRequest {
-						blocked = detour[0].Through
-					}
-					if !blockDetourDuringBudgetWait(t, w, e, task, blocker, blocked, &now) {
+				if waitForBudget {
+					if !changeRouteDuringBudgetWait(t, w, e, task, blocker, tc.budgetChange, detour, &now) {
 						return
 					}
 					routing.SharedBudgetWaits, routing.SharedBudgetSent = 1, 1
-					if tc.openAtRequest {
-						wakeRoute = ordinaryHelpWalkAround(t, w, e, task.goal, blocked)
+					switch tc.budgetChange {
+					case "clear goal":
+						wakeRoute = detour
+						if !slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) == 0 {
+							t.Error("expected the original learned detour and ordinary route at wake-up")
+							return
+						}
+					case "block detour":
+						wakeRoute = ordinaryHelpWalkAround(t, w, e, task.goal, detour[0].Through)
 						if wakeRoute == nil {
 							return
 						}
-					} else if len(w.learnedAssistPath(e, task.goal)) != 0 || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) != 0 {
-						t.Error("expected both routes to be blocked at wake-up")
-						return
+					case "block goal":
+						if len(w.learnedAssistPath(e, task.goal)) != 0 || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) != 0 {
+							t.Error("expected both routes to be blocked at wake-up")
+							return
+						}
 					}
 				}
 				if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
@@ -646,8 +652,9 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			if tc.openAtRequest {
 				options, recheck = append(options, "retry"), plainWalkRecheck
 			}
+			wantLearned := tc.learned && (!waitForBudget || tc.budgetChange == "clear goal")
 			if facts.Checkpoint != checkpoint || facts.Failure != assistReasonPath || facts.Attempts != 1 ||
-				facts.Map != program.Floor || facts.At != program.Anchor || facts.PathReachableNow != tc.openAtRequest || facts.LearnedPath != (tc.learned && !tc.waitForBudget) ||
+				facts.Map != program.Floor || facts.At != program.Anchor || facts.PathReachableNow != tc.openAtRequest || facts.LearnedPath != wantLearned ||
 				facts.PathRecheck != recheck || !slices.Equal(facts.Options, options) {
 				t.Fatalf("unexpected walk facts: %+v", facts)
 			}
@@ -715,7 +722,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 							return
 						}
 					}
-					if tc.waitForBudget {
+					if waitForBudget {
 						retry.route = wakeRoute
 					}
 					checkResidentWalkRetry(t, w, e, task, request, &now, gold, retry)
@@ -753,7 +760,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if got := w.aiActors.scriptHelp; got != want || task.help.calls != 1 {
 					t.Errorf("unexpected diagnosis accounting: %+v calls=%d", got, task.help.calls)
 				}
-				if (!changed && !tc.waitForBudget) || t.Failed() {
+				if (!changed && !waitForBudget) || t.Failed() {
 					return
 				}
 				checkFreshResidentWalk(t, w, e, task, blocker, &now, gold, checkpoint, want)
@@ -837,12 +844,18 @@ func ordinaryHelpWalkAround(t *testing.T, w *World, e *entity, goal aiWaypoint, 
 	return trace
 }
 
-// Move the blocker while the pause is waiting for a shared slot. Leave
-// the actual wake-up and prompt to the same polling loop as immediate calls.
-func blockDetourDuringBudgetWait(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, blocked assistRoutePoint, now *time.Time) bool {
+// Change occupancy during the wait, leaving the wake-up and prompt to
+// the same polling loop as immediate calls.
+func changeRouteDuringBudgetWait(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, change string, detour []assistRouteMove, now *time.Time) bool {
 	t.Helper()
-	if plan := w.assistHelpPlan(e, task); !plan.LearnedPath || !plan.PathReachableNow || !slices.Contains(plan.Options, "retry") {
-		t.Errorf("expected a usable detour before waiting: %+v", plan)
+	floor := w.floors[blocker.floor]
+	initiallyOpen := change != "clear goal"
+	if !initiallyOpen {
+		floor[blocker.id] = blocker
+	}
+	plan := w.assistHelpPlan(e, task)
+	if plan.LearnedPath != initiallyOpen || plan.PathReachableNow != initiallyOpen || slices.Contains(plan.Options, "retry") != initiallyOpen {
+		t.Errorf("unexpected routes before waiting for %s: %+v", change, plan)
 		return false
 	}
 	b := w.aiActors.brain
@@ -859,11 +872,22 @@ func blockDetourDuringBudgetWait(t *testing.T, w *World, e *entity, task *player
 		t.Errorf("expected a budget wait without a call or reservation: %+v", w.aiActors.scriptHelp)
 		return false
 	}
-	blocker.x, blocker.y = blocked.X, blocked.Y
-	w.floors[blocker.floor][blocker.id] = blocker
+	switch change {
+	case "clear goal":
+		delete(floor, blocker.id)
+	case "block goal":
+		floor[blocker.id] = blocker
+	case "block detour":
+		first := detour[0].Through
+		blocker.x, blocker.y = first.X, first.Y
+		floor[blocker.id] = blocker
+	default:
+		t.Errorf("unknown route change %q", change)
+		return false
+	}
 	*now = wake.Add(-time.Second)
 	if !waiting() {
-		t.Errorf("blockage changed the wait before the slot reopened: %+v", w.aiActors.scriptHelp)
+		t.Errorf("occupancy changed the wait before the slot reopened: %+v", w.aiActors.scriptHelp)
 		return false
 	}
 	*now = wake
