@@ -120,6 +120,7 @@ func (b *Battle) setup(f *Fighter, c Command) Command {
 				n = 1
 			}
 			f.charge = n
+			f.chargeT, f.chargeN = c.Target, s.Name
 			f.chargeP, _ = optNum(s.Option, "攻%")
 		case "PETSKILL_EarthRound":
 			c.Kind = Hide

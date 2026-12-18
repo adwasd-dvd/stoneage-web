@@ -126,5 +126,22 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 			return s
 		}
 	}
+	// Only commit multiple turns against a healthy, heavily armored foe.
+	// Prefer the shorter charge when both can exceed its defense.
+	if pet.HP*4 >= pet.MaxHP*3 && foe.HP*2 > foe.MaxHP && pet.FixAtk > 0 && foe.FixDef >= pet.FixAtk {
+		var longer *data.Skill
+		for i, s := range pet.Skills {
+			if s == nil || s.Field != 1 || s.Func != "PETSKILL_ChargeAttack" || pet.ForgottenSkillMask()&(1<<i) != 0 {
+				continue
+			}
+			if s.ID == 30 && s.Option == "1 攻%+90" && pet.FixAtk*190/100 > foe.FixDef {
+				return s
+			}
+			if s.ID == 31 && s.Option == "2 攻%+110" && pet.FixAtk*210/100 > foe.FixDef {
+				longer = s
+			}
+		}
+		return longer
+	}
 	return nil
 }
