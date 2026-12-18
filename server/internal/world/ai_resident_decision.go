@@ -709,7 +709,7 @@ func (w *World) runResidentDangerRetry(e *entity, retry residentDangerRetry, now
 		t.replacement, t.replacementFloor = current.anchor, current.floor
 		t.gateLayover = false
 		e.aiActor.goal = "谨慎重试 · " + current.name
-		w.walkAIResident(e, current.anchor)
+		w.walkResidentTrainingApproach(e, current.anchor)
 	}
 	return true
 }
@@ -780,7 +780,7 @@ func (w *World) runResidentTrainingCandidate(e *entity, c *residentWaitCap, spot
 	t.gateLayover = false
 	w.releaseIdleForage(e, now)
 	e.aiActor.goal = "换点练级 · " + spot.name
-	w.walkAIResident(e, spot.anchor)
+	w.walkResidentTrainingApproach(e, spot.anchor)
 	return true
 }
 

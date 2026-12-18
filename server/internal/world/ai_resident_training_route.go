@@ -602,6 +602,17 @@ func (w *World) monitorResidentTraining(e *entity, area *data.EncountArea, ancho
 	return goal, w.residentTrainingSpotAllowed(e, w.game.Battle.AreaAt(e.floor, goal.x, goal.y))
 }
 
+func (w *World) walkResidentTrainingApproach(e *entity, goal aiWaypoint) {
+	markResidentActivity(e, activityTrainingTravel)
+	floor, before := e.floor, e.fight
+	w.walkAIResident(e, goal)
+	// Carry intent only into a fight started by this step, even before
+	// the next tick assigns the destination as the active training spot.
+	if before == nil && e.fight != nil && e.floor == floor {
+		e.fight.trainingApproach = w.game.Battle.AreaAt(floor, goal.x, goal.y)
+	}
+}
+
 // Deliberate grinding respects monster suitability. Native battles along
 // routes and actions with a separate objective (quests, capturing, pet practice)
 // still use the regular world rules.
@@ -629,8 +640,7 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 		w.pauseResidentTraining(e)
 		anchor.radius = 0
 		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", anchor.x, anchor.y)
-		markResidentActivity(e, activityTrainingTravel)
-		w.walkAIResident(e, anchor)
+		w.walkResidentTrainingApproach(e, anchor)
 		return true
 	}
 	trial.replacementFloor = 0
@@ -645,8 +655,7 @@ func (w *World) grindAIResident(e *entity, anchor aiWaypoint) bool {
 		trial.start = time.Time{}
 		goal.radius = 0
 		e.aiActor.goal = fmt.Sprintf("前往练级点 (%d,%d)", goal.x, goal.y)
-		markResidentActivity(e, activityTrainingTravel)
-		w.walkAIResident(e, goal)
+		w.walkResidentTrainingApproach(e, goal)
 		return true
 	}
 	e.aiActor.goal = "train"
@@ -765,7 +774,7 @@ func (w *World) seekResidentTraining(e *entity) bool {
 		t.replacement, t.replacementFloor = nearby.anchor, nearby.floor
 		e.aiActor.goal = "换点练级 · " + nearby.name
 		w.recordAIProfile(e.aiActor, "换练级点", fmt.Sprintf("去%s (%d,%d) 练级", nearby.name, nearby.anchor.x, nearby.anchor.y))
-		w.walkAIResident(e, nearby.anchor)
+		w.walkResidentTrainingApproach(e, nearby.anchor)
 	} else if suggested.floor != 0 {
 		e.aiActor.goal = fmt.Sprintf("建议去%s (%d,%d)", suggested.name, suggested.anchor.x, suggested.anchor.y)
 		if !canTravel && suggested.floor != e.floor {
