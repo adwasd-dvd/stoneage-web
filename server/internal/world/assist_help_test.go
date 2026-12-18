@@ -527,7 +527,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice                         string
 		openAtRequest, openAtReply           bool
-		learned, noExit                      bool
+		learned, restored, noExit            bool
 		budgetChange, blockDetour, afterMove string
 	}{
 		{name: "blocked check", choice: "check"},
@@ -537,6 +537,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "block detour"},
 		{name: "goal blocked during budget wait", choice: "retry", learned: true, budgetChange: "block goal"},
 		{name: "goal cleared during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "clear goal"},
@@ -562,9 +563,14 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			changed := tc.openAtRequest != tc.openAtReply || tc.blockDetour == "before reply"
 			expectRetry := tc.openAtRequest && !changed && tc.choice == "retry"
 			const gold = 10000
+			if tc.restored {
+				e, program, detour = restorePeerWalkDetour(t, w)
+			}
 			w.Do(func() {
-				var p *aiActorProfile
-				p, e, program = sharedAssistResidentFixture(t, w)
+				if !tc.restored {
+					_, e, program = sharedAssistResidentFixture(t, w)
+				}
+				p := e.aiActor
 				e.char.Gold = gold
 				now = w.now()
 				w.now = func() time.Time { return now }
@@ -601,7 +607,14 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if tc.openAtRequest || waitForBudget {
 					delete(floor, blocker.id)
 				}
-				if tc.learned {
+				if tc.restored {
+					ordinary := w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)
+					if len(ordinary) == 0 || helpWalkTrace(e, ordinary)[0] == detour[0] ||
+						!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
+						t.Error("expected the restored peer detour and a distinct ordinary first step")
+						return
+					}
+				} else if tc.learned {
 					detour = learnHelpWalkDetour(t, w, e, task.goal)
 					if detour == nil {
 						return
@@ -796,7 +809,7 @@ func checkFreshResidentWalk(t *testing.T, w *World, e *entity, task *playerAssis
 
 // Exclude the ordinary first step and force a sideways or backward start.
 // Only the fixture search is constrained. The retry can take either route.
-func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []assistRouteMove {
+func helpWalkDetourPath(t *testing.T, w *World, e *entity, goal aiWaypoint) []int {
 	t.Helper()
 	direct := w.searchAIResidentPath(e, e.x, e.y, goal, 0)
 	if len(direct) == 0 {
@@ -812,13 +825,81 @@ func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []a
 		return [2]int{dx, dy} != first && dx*(goal.x-e.x)+dy*(goal.y-e.y) <= 0
 	}
 	path := w.findAIPathWithin(e, e.x, e.y, goal, assistFragmentLimit, true, nil, allowed)
+	t.Logf("ordinary route %d steps, detour %d steps", len(direct), len(path))
+	return path
+}
+
+func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []assistRouteMove {
+	t.Helper()
+	path := helpWalkDetourPath(t, w, e, goal)
 	trace := helpWalkTrace(e, path)
 	if !w.learnResidentAssistFragment(e, "help-detour", trace) {
-		t.Errorf("could not learn detour %v for ordinary route %v", path, direct)
+		t.Errorf("could not learn detour %v", path)
 		return nil
 	}
-	t.Logf("ordinary route %d steps, learned detour %d steps", len(direct), len(trace))
 	return trace
+}
+
+// Only the first resident sees the constrained search. The second must recover
+// the witnessed moves from storage before asking for help on the same walk.
+func restorePeerWalkDetour(t *testing.T, w *World) (*entity, *activities.Script, []assistRouteMove) {
+	t.Helper()
+	var peer *entity
+	var program *activities.Script
+	var trace []assistRouteMove
+	var goal aiWaypoint
+	w.Do(func() {
+		p, walker, script := sharedAssistResidentRoster(t, w, 2)
+		program = script
+		to := script.Contract.Produces.At.Anchor
+		goal = aiWaypoint{x: to[0], y: to[1]}
+		path := helpWalkDetourPath(t, w, walker, goal)
+		if len(path) < 4 {
+			t.Error("need a reusable detour of at least four steps")
+			return
+		}
+		trace = helpWalkTrace(walker, path)
+		w.startResidentScript(walker, script)
+		for i, dir := range path {
+			walker.stepTokens = StepBurst
+			w.movePlayer(walker, walker.x, walker.y, dir)
+			if got := (assistRoutePoint{walker.floor, walker.x, walker.y}); got != trace[i].To {
+				t.Errorf("first resident landed at %v, want %v", got, trace[i].To)
+				return
+			}
+		}
+		// As in TestLearnedAssistRouteSharedAndRestored, qualify the walk
+		// for publication without requiring a random encounter.
+		p.resident.script.earnedXP = 1
+		w.finishResidentScript(walker, "已走通", true)
+		p.suspended = true
+		w.removeAIActor(p)
+		peer = w.placeAIActor(w.aiActors.profiles[aiCompanionProfiles+1], script.Floor, script.Anchor[0], script.Anchor[1])
+		if peer == nil || peer.char.ID == walker.char.ID || len(w.learnedRoutes) != 1 {
+			t.Error("expected a different resident and one published fragment")
+			return
+		}
+		prepareSharedAssistResident(w, peer)
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("could not publish the first resident's walk")
+	}
+	flushSaves(w)
+	w.Do(func() {
+		clear(w.learnedRoutes)
+		if len(w.learnedAssistPath(peer, goal)) != 0 {
+			t.Error("a route was available without reloading the fragment")
+			return
+		}
+		w.loadLearnedAssistRoutes()
+		if len(w.learnedRoutes) != 1 || !slices.Equal(helpWalkTrace(peer, w.learnedAssistPath(peer, goal)), trace) {
+			t.Error("second resident did not recover the witnessed walk")
+		}
+	})
+	if t.Failed() || w.Panics() != 0 {
+		t.Fatal("could not restore the peer route")
+	}
+	return peer, program, trace
 }
 
 func helpWalkTrace(e *entity, path []int) []assistRouteMove {

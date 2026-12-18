@@ -13,7 +13,12 @@ import (
 // imported walk-only program that the shared executor runs.
 func sharedAssistResidentFixture(t *testing.T, w *World) (*aiActorProfile, *entity, *activities.Script) {
 	t.Helper()
-	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+	return sharedAssistResidentRoster(t, w, 1)
+}
+
+func sharedAssistResidentRoster(t *testing.T, w *World, residents int) (*aiActorProfile, *entity, *activities.Script) {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, residents); err != nil {
 		t.Fatal(err)
 	}
 	w.aiActors.nextTick = w.now().Add(time.Hour)
