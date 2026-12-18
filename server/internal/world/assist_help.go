@@ -119,13 +119,22 @@ type ScriptHelpStats struct {
 // These overlapping counts describe the
 // context supplied with the request, never attribution to a particular hint.
 type scriptHelpUsage struct {
-	Keep      uint64 `json:"keep,omitempty"`
-	Check     uint64 `json:"check,omitempty"`
-	Retry     uint64 `json:"retry,omitempty"`
-	Fill      uint64 `json:"fill,omitempty"`
-	Executed  uint64 `json:"executed,omitempty"`
-	Requested uint64 `json:"requested"`
-	Advanced  uint64 `json:"advanced"`
+	// Explicit zeros distinguish current reports from older processes.
+	RetryOffered  uint64 `json:"retry_offered"`
+	ModelRetry    uint64 `json:"model_retry"`
+	FillOffered   uint64 `json:"fill_offered"`
+	ModelFill     uint64 `json:"model_fill"`
+	RetryExecuted uint64 `json:"retry_executed"`
+	RetryAdvanced uint64 `json:"retry_advanced"`
+	FillExecuted  uint64 `json:"fill_executed"`
+	FillAdvanced  uint64 `json:"fill_advanced"`
+	Keep          uint64 `json:"keep,omitempty"`
+	Check         uint64 `json:"check,omitempty"`
+	Retry         uint64 `json:"retry,omitempty"`
+	Fill          uint64 `json:"fill,omitempty"`
+	Executed      uint64 `json:"executed,omitempty"`
+	Requested     uint64 `json:"requested"`
+	Advanced      uint64 `json:"advanced"`
 }
 
 type scriptGuideUsage struct {
@@ -144,6 +153,45 @@ func (q *assistHelpRequest) choiceGroups(yield func(*interpreterChoiceCounts) bo
 	}
 }
 
+// Use the original evidence even when the reply arrives after a change.
+// Groups overlap, so a request can contribute to several of them.
+func (q *assistHelpRequest) evidenceGroups(yield func(*scriptHelpUsage) bool) {
+	if q.plan.ForumFareWarning != "" && !yield(&q.stats.ForumFareWarning) {
+		return
+	}
+	if q.plan.ForumFeatherUse != "" && !yield(&q.stats.ForumFeatherUse) {
+		return
+	}
+	if q.plan.PriorFeatherFlight != "" && !yield(&q.stats.FeatherProof) {
+		return
+	}
+	if k := q.plan.QuestKnowledge; k != nil && yield(&q.stats.Guide.scriptHelpUsage) && k.PastExchange {
+		yield(&q.stats.ExchangeGuide)
+	}
+}
+
+func (q *assistHelpRequest) recordModelRetry() {
+	if !slices.Contains(q.plan.Options, "retry") {
+		return
+	}
+	for g := range q.choiceGroups {
+		g.ModelRetry++
+	}
+	for g := range q.evidenceGroups {
+		g.ModelRetry++
+	}
+}
+
+func (q *assistHelpRequest) recordModelFill() {
+	if q.fills == nil {
+		return
+	}
+	q.fills.ModelFill++
+	for g := range q.evidenceGroups {
+		g.ModelFill++
+	}
+}
+
 func (q *assistHelpRequest) recordRequest() {
 	q.stats.Requested++
 	if q.fills != nil {
@@ -152,22 +200,21 @@ func (q *assistHelpRequest) recordRequest() {
 	for g := range q.choiceGroups {
 		g.Requested++
 	}
-	if q.plan.ForumFareWarning != "" {
-		q.stats.ForumFareWarning.Requested++
-	}
-	if q.plan.ForumFeatherUse != "" {
-		q.stats.ForumFeatherUse.Requested++
+	retryOffered := slices.Contains(q.plan.Options, "retry")
+	for g := range q.evidenceGroups {
+		g.Requested++
+		if retryOffered {
+			g.RetryOffered++
+		}
+		if q.fills != nil {
+			g.FillOffered++
+		}
 	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.WithFeatherProof++
-		q.stats.FeatherProof.Requested++
 	}
-	if k := q.plan.QuestKnowledge; k != nil {
-		q.stats.Guide.Requested++
-		if k.PastExchange {
-			q.stats.Guide.ExchangeRequested++
-			q.stats.ExchangeGuide.Requested++
-		}
+	if k := q.plan.QuestKnowledge; k != nil && k.PastExchange {
+		q.stats.Guide.ExchangeRequested++
 	}
 }
 
@@ -198,20 +245,8 @@ func (q *assistHelpRequest) recordChoice(choice string) {
 	if choice == "fill" || choice == "retry" {
 		q.stats.Selected++
 	}
-	if q.plan.ForumFareWarning != "" {
-		q.stats.ForumFareWarning.recordChoice(choice)
-	}
-	if q.plan.ForumFeatherUse != "" {
-		q.stats.ForumFeatherUse.recordChoice(choice)
-	}
-	if q.plan.PriorFeatherFlight != "" {
-		q.stats.FeatherProof.recordChoice(choice)
-	}
-	if k := q.plan.QuestKnowledge; k != nil {
-		q.stats.Guide.recordChoice(choice)
-		if k.PastExchange {
-			q.stats.ExchangeGuide.recordChoice(choice)
-		}
+	for g := range q.evidenceGroups {
+		g.recordChoice(choice)
 	}
 }
 
@@ -228,6 +263,9 @@ func (g *scriptHelpUsage) recordChoice(choice string) {
 	}
 }
 
+// Fill and retry offers are mutually exclusive. The original fill tracker
+// survives settlement, while a retry's choice can change to "walking".
+// Reduced payments use their own counters and never enter these totals.
 func (q *assistHelpRequest) recordExecution() {
 	q.stats.Executed++
 	if q.fills != nil {
@@ -236,19 +274,12 @@ func (q *assistHelpRequest) recordExecution() {
 	for g := range q.choiceGroups {
 		g.Executed++
 	}
-	if q.plan.ForumFareWarning != "" {
-		q.stats.ForumFareWarning.Executed++
-	}
-	if q.plan.ForumFeatherUse != "" {
-		q.stats.ForumFeatherUse.Executed++
-	}
-	if q.plan.PriorFeatherFlight != "" {
-		q.stats.FeatherProof.Executed++
-	}
-	if k := q.plan.QuestKnowledge; k != nil {
-		q.stats.Guide.Executed++
-		if k.PastExchange {
-			q.stats.ExchangeGuide.Executed++
+	for g := range q.evidenceGroups {
+		g.Executed++
+		if q.fills != nil {
+			g.FillExecuted++
+		} else {
+			g.RetryExecuted++
 		}
 	}
 }
@@ -261,22 +292,19 @@ func (q *assistHelpRequest) recordAdvance() {
 	for g := range q.choiceGroups {
 		g.Advanced++
 	}
-	if q.plan.ForumFareWarning != "" {
-		q.stats.ForumFareWarning.Advanced++
-	}
-	if q.plan.ForumFeatherUse != "" {
-		q.stats.ForumFeatherUse.Advanced++
+	for g := range q.evidenceGroups {
+		g.Advanced++
+		if q.fills != nil {
+			g.FillAdvanced++
+		} else {
+			g.RetryAdvanced++
+		}
 	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.AdvancedWithFeatherProof++
-		q.stats.FeatherProof.Advanced++
 	}
-	if k := q.plan.QuestKnowledge; k != nil {
-		q.stats.Guide.Advanced++
-		if k.PastExchange {
-			q.stats.Guide.ExchangeAdvanced++
-			q.stats.ExchangeGuide.Advanced++
-		}
+	if k := q.plan.QuestKnowledge; k != nil && k.PastExchange {
+		q.stats.Guide.ExchangeAdvanced++
 	}
 }
 
@@ -777,13 +805,11 @@ func (w *World) requestScriptHelp(e *entity, q *assistHelpRequest, settle func(s
 			}
 			// Use the original offer, before either executor can discard a
 			// stale reply. Only this callback counts the model response.
-			if reply.Goal == "retry" && slices.Contains(q.plan.Options, "retry") {
-				for g := range q.choiceGroups {
-					g.ModelRetry++
-				}
-			}
-			if q.fills != nil && reply.Goal == "fill" {
-				q.fills.ModelFill++
+			switch reply.Goal {
+			case "retry":
+				q.recordModelRetry()
+			case "fill":
+				q.recordModelFill()
 			}
 			settle(reply.Goal, timedOut)
 		})

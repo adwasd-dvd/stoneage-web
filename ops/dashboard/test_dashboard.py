@@ -120,7 +120,66 @@ const paid = {...quote, fill:1, started:1, paid:1};
 const settled = {...paid, executed:1, advanced:1};
 const reduced = {...paid, reduced_resumed:1, reduced_advanced:1, reduced_paused:0};
 const paused = {...reduced, reduced_advanced:0, reduced_paused:1};
+const oneReply = {...pending.guide, fill_offered:1, model_fill:1};
+const twoOffers = {...pending, requested:2, guide:{...oneReply, requested:2, fill_offered:2}};
+const zero = {retry_executed:0, retry_advanced:0, fill_executed:0, fill_advanced:0};
+const byRetry = {...zero, retry_executed:1, retry_advanced:1};
+const byFill = {...zero, fill_executed:1, fill_advanced:1};
+const confirmed = {...oneReply, fill:1};
+const fillPart = {...confirmed, ...byFill, executed:1, advanced:1};
+const combo = {...byFill, fill_offered:1, model_fill:1};
+const together = split(combo, fillPart);
+const pendingFill = {...fill, guide:{...confirmed, ...zero}};
+const badSplit = split({...combo, ...byRetry}, fillPart); // negative fill in the remainder
+const wrong = fields => warning({...done, guide:{...fillPart, ...fields}});
+const retryReply = {fill_offered:0, model_fill:0, retry_offered:1, model_retry:1};
+const stale = {...pending.guide, ...retryReply, ...zero};
+const arrived = {...retry.guide, ...retryReply, ...byRetry};
+const withRetry = (row, fields) => ({...row, guide:{...row.guide, ...fields}});
+const stalePair = {...pending, requested:2, guide:{...stale, requested:2, retry_offered:2}};
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(exchange(stalePair, stale), exchange({...stalePair, guide:{...stale, requested:2}}, {...stale, model_retry:0})),
+    line(exchange(withRetry(retry, arrived)), exchange(stalePair, {...stale, retry_offered:0})),
+    line(exchange(withRetry(retry, {...retry.guide, ...byRetry, fill_offered:0, model_fill:0})),
+         exchange(stalePair, {...stale, model_retry:undefined})),
+  ]),
+  scriptHelpCards([
+    line(warning(withRetry(pending, stale)), warning(withRetry(pending, {...stale, model_retry:null}))),
+    line(warning(withRetry(retry, arrived)), warning(withRetry(retry, {...arrived, model_retry:0}))),
+    line(warning(pending), warning(withRetry(pending, {...stale, retry_offered:true}))),
+    line(warning(withRetry(pending, {...stale, model_retry:0})), warning(withRetry(pending, {...stale, fill_offered:1}))),
+    line(warning(withRetry(pending, {...stale, model_retry:2})),
+         warning(withRetry(checks, {...retryReply, fill_offered:1, model_fill:1}))),
+  ]),
+  scriptHelpCards([
+    line(together, badSplit),
+    line(exchange(pendingFill), exchange(fill)), // preview and old report
+    line(split({...combo, ...byRetry}, {...confirmed, ...zero}), split(combo, confirmed)),
+  ]),
+  scriptHelpCards([
+    line(wrong({}), wrong({fill_advanced:0})),
+    line(wrong({fill_executed:null}), wrong({retry_advanced:1})),
+    line(wrong({retry_executed:undefined}), wrong(byRetry)),
+    line(wrong({fill_advanced:true}), wrong({fill_executed:0})),
+  ]),
+  scriptHelpCards([
+    line(exchange(twoOffers, oneReply), exchange({...pending, guide:{...oneReply, model_fill:0}}, oneReply)),
+    line(exchange(twoOffers, {...oneReply, model_fill:0}), exchange(twoOffers, pending.guide)),
+  ]),
+  scriptHelpCards([
+    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}}),
+         exchange({...fill, guide:{...fill.guide, fill_offered:1, model_fill:1}})),
+    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:0}}),
+         exchange({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}})),
+    line(warning(fill), exchange(fill)),
+    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:null}}),
+         exchange({...fill, guide:{...fill.guide, fill_offered:1, model_fill:0}})),
+    line(warning({...pending, guide:{...pending.guide, fill_offered:0, model_fill:1}}),
+         exchange({...retry, guide:{...retry.guide, fill_offered:1, model_fill:1}})),
+    line(warning({...checks, guide:{...checks.guide, fill_offered:3, model_fill:2}}),
+         exchange({...pending, guide:{...pending.guide, model_fill:1}})),
+  ]),
   scriptHelpCards([
     line(pending, preview, {player_fills:quote, resident_fills:paid}),
     line(preview, pending, {player_fills:{...quote, fill:1}, resident_fills:{...quote, model_fill:0}}),
@@ -282,8 +341,36 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("携攻略明细重试回复（2/3 线）可选重试 3，模型返回重试 2，复核通过 1", retry_groups)
+        self.assertIn("交换攻略明细重试回复（2/3 线）可选重试 2，模型返回重试 2，复核通过 1", retry_groups)
+        self.assertIn("攻略不含交换记录重试回复（1/3 线）可选重试 1，模型返回重试 0，复核通过 0", retry_groups)
+        self.assertIn("携攻略明细分项（3/3 线）重试复核通过 2，执行 2，越过原步 2", retry_groups)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertNotIn(name + "重试回复", bad_groups)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "重试回复（3/5 线）可选重试 3，模型返回重试 2，复核通过 1", retry_signals)
+        self.assertNotIn("重试回复", bad_signals + outcomes)
+        self.assertIn("携攻略明细分项（3/3 线）重试复核通过 2，执行 1，越过原步 1。补给复核通过 3，按原报价结算 1，越过原步 1", outcomes)
+        self.assertIn("交换攻略明细分项（3/3 线）补给复核通过 3，按原报价结算 1，越过原步 1", outcomes)
+        self.assertIn("攻略不含交换记录分项（2/3 线）重试复核通过 2，执行 1，越过原步 1", outcomes)
+        self.assertIn("携攻略明细分项（2/3 线）", inconsistent)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertNotIn(name + "分项", inconsistent)
+        self.assertIn("交换攻略明细补给回复", inconsistent)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "分项（1/4 线）补给复核通过 1，按原报价结算 1，越过原步 1", outcome_forum)
+            self.assertNotIn(name + "分项", invalid_forum)
+        self.assertNotIn("分项", player_evidence + resident_evidence)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertIn(name + "补给回复（2/2 线）可选补给 2，模型返回补给 1，复核通过 0", split_evidence)
+            self.assertNotIn(name + "补给回复", inconsistent_evidence)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "补给回复（2/6 线）可选补给 2，模型返回补给 1，复核通过 0", player_evidence)
+        for name in ("携攻略明细", "交换攻略明细"):
+            self.assertIn(name + "补给回复（2/6 线）可选补给 2，模型返回补给 2，复核通过 1", resident_evidence)
+        self.assertNotIn("补给回复", forum_player + forum_resident + flight_preview + flight_done)
         self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 6，复核通过 5，启动 4，实际付款 4，按原报价结算 2，越过原步 2", player_fill)
         self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 5，复核通过 5，启动 5，实际付款 5，按原报价结算 1，越过原步 1", resident_fill)
         self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 1，原步再暂停 0", player_fill)

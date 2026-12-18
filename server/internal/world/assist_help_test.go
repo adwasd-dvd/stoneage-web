@@ -110,11 +110,11 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 	if mixedHistory {
 		if scenario == "forde" {
 			step.Target.To = 5000
-			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
+			want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		}
 		item = activities.ContractItem{Name: fmt.Sprintf("feather:%d", step.Target.To), Count: 1}
 		want.Player.WithFeatherProof = 1
-		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, Fill: 1}
+		want.Player.FeatherProof = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		w.Do(func() {
 			author, clock, source := ledgerResident(t, w, "on")
 			lesson = publishLedgerFlightUsing(t, w, author, clock, source, item.Name)
@@ -311,10 +311,12 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.PlayerFills.Fill++
 		want.Player.WithFeatherProof++
 		want.Player.FeatherProof.Requested++
+		want.Player.FeatherProof.FillOffered++
+		want.Player.FeatherProof.ModelFill++
 		want.Player.FeatherProof.Fill++
 		want.Player.Valid++
 		want.Player.Selected++
-		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1}
+		want.Player.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
 		w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview.PreviewID})
 		w.Do(func() {
 			e := w.players[id]
@@ -346,9 +348,11 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Player.Executed = 1
 		if mixedHistory {
 			want.Player.FeatherProof.Executed = 1
+			want.Player.FeatherProof.FillExecuted = 1
 		}
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Executed = 1
+			want.Player.ForumFareWarning.FillExecuted = 1
 		}
 		if got := w.aiActors.scriptHelp.Player; got != want.Player {
 			t.Fatalf("purchase should resume without crediting progress: %+v", got)
@@ -393,8 +397,10 @@ func checkPlayerHelpPreview(t *testing.T, scenario string) {
 		want.Player.Advanced = 1
 		if newFare || scenario == "forde" {
 			want.Player.ForumFareWarning.Advanced = 1
+			want.Player.ForumFareWarning.FillAdvanced = 1
 		}
 		want.Player.FeatherProof.Advanced = min(1, want.Player.WithFeatherProof)
+		want.Player.FeatherProof.FillAdvanced = min(1, want.Player.WithFeatherProof)
 		want.Player.AdvancedWithFeatherProof = min(1, want.Player.WithFeatherProof)
 		if got := w.aiActors.scriptHelp; got != want {
 			t.Errorf("player progress %+v checkpoint %+v", got, facts.Checkpoint)
@@ -3156,6 +3162,100 @@ func TestScriptHelpWalkReceipt(t *testing.T) {
 	})
 }
 
+func TestScriptHelpGuideOutcomes(t *testing.T) {
+	for _, action := range []string{"fill", "retry", "unoffered"} {
+		t.Run(action, func(t *testing.T) {
+			w, cl, id, _, now := gapPlayer(t, "guide-outcomes")
+			var model scriptHelpModel
+			var cmd proto.AssistHelp
+			plan, _ := playerAssistPlan(playerQuestPrefix + "ruri-cave")
+			task := &playerAssistTask{plan: plan, caveCampaign: true, confirmCaveFeather: true, state: "running"}
+			w.Do(func() {
+				model = useTestScriptHelp(w, t.Context())
+				e := w.players[id]
+				e.char.Level = 100
+				e.setEventDone(4)
+				e.setEventDone(42)
+				e.assistTask = task
+				w.stepPlayerNativeActivity(e, task, w.playerCaveCampaignStep(e, plan))
+				cmd.PauseID = task.help.pauseID
+				if action == "retry" {
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[13046])
+				}
+			})
+			w.AssistHelp(id, cmd)
+			facts := nextScriptHelpFacts(t, model)
+			if facts.QuestKnowledge == nil || facts.QuestKnowledge.Caves == nil ||
+				facts.Checkpoint.TargetFloor != 3400 || slices.Contains(facts.Options, "retry") != (action == "retry") ||
+				slices.Contains(facts.Options, "fill") != (action != "retry") {
+				t.Fatalf("missing guide or offered action: %+v", facts)
+			}
+			if action == "unoffered" {
+				cl.take()
+				model.reply <- `{"goal":"retry"}`
+				waitActorCondition(t, w, func() bool { return task.help.request == nil })
+				w.Do(func() {
+					status, ok := find[*proto.AssistHelpStatus](cl.take())
+					got := w.aiActors.scriptHelp.Player.Guide.scriptHelpUsage
+					if !ok || status.State != "unavailable" || got != (scriptHelpUsage{Requested: 1, FillOffered: 1}) ||
+						task.state != "paused" || w.players[id].char.Gold != 100000 {
+						t.Errorf("unoffered retry %+v, status %+v", got, status)
+					}
+				})
+				return
+			}
+			model.reply <- fmt.Sprintf(`{"goal":"%s"}`, action)
+			waitActorCondition(t, w, func() bool {
+				q := task.help.request
+				if q == nil || q.previewID == "" {
+					return false
+				}
+				cmd.PreviewID = q.previewID
+				return true
+			})
+			want := scriptHelpUsage{Requested: 1, RetryOffered: 1, ModelRetry: 1, Retry: 1}
+			if action == "fill" {
+				want = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}
+			}
+			w.Do(func() {
+				if got := w.aiActors.scriptHelp.Player.Guide.scriptHelpUsage; got != want || w.players[id].char.Gold != 100000 {
+					t.Fatalf("preview %+v", got)
+				}
+			})
+			w.AssistHelp(id, cmd)
+			w.Do(func() {
+				e := w.players[id]
+				for range 600 {
+					if e.assistTask == task {
+						break
+					}
+					*now = now.Add(time.Second)
+					e.stepTokens = StepBurst
+					w.tickPlayerAssistTasks()
+				}
+				want.Executed = 1
+				cost := 0
+				if action == "fill" {
+					want.FillExecuted, cost = 1, 7500
+				} else {
+					want.RetryExecuted = 1
+				}
+				g := &w.aiActors.scriptHelp.Player.Guide.scriptHelpUsage
+				if *g != want || e.assistTask != task || task.state != "running" || e.floor != facts.Map ||
+					e.char.Gold != 100000-cost || w.countItem(e, 13046) != 1 {
+					t.Fatalf("before departure %+v gold=%d floor=%d", *g, e.char.Gold, e.floor)
+				}
+				w.stepPlayerNativeActivity(e, task, w.playerCaveCampaignStep(e, plan))
+				want.Advanced = 1
+				want.RetryAdvanced, want.FillAdvanced = want.RetryExecuted, want.FillExecuted
+				if *g != want || e.floor != 3400 || w.countItem(e, 13046) != 0 || e.char.Gold != 100000-cost || task.help.progress != nil {
+					t.Fatalf("after departure %+v gold=%d floor=%d", *g, e.char.Gold, e.floor)
+				}
+			})
+		})
+	}
+}
+
 func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 	w, cl, id, _, _ := gapPlayer(t, "ruri-help")
 	w.Do(func() {
@@ -3192,6 +3292,8 @@ func TestScriptHelpRuriSupplyReceipt(t *testing.T) {
 			want := scriptHelpUsage{Requested: 1, Check: 1}
 			if choice == "fill" {
 				want = scriptHelpUsage{Requested: 1, Fill: 1}
+			} else if choice == "ready" {
+				want.RetryOffered = 1
 			}
 			if q.stats.Guide.scriptHelpUsage != want {
 				t.Errorf("%s before confirmation: %+v", choice, q.stats.Guide)
@@ -3447,7 +3549,7 @@ func TestScriptHelpPlayerForumIndependentUse(t *testing.T) {
 	}
 	checkPreview := func() {
 		stats := w.aiActors.scriptHelp
-		if stats.Player.ForumFeatherUse != (scriptHelpUsage{Requested: 1, Fill: 1}) ||
+		if stats.Player.ForumFeatherUse != (scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}) ||
 			stats.Player.ForumFareWarning != (scriptHelpUsage{}) || stats.Resident.ForumFeatherUse != (scriptHelpUsage{}) {
 			t.Errorf("unexpected preview counters: %+v", stats)
 		}
@@ -3472,14 +3574,20 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	q := assistHelpRequest{stats: &stats}
 	q.plan.ForumFareWarning = "warning"
 	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.plan.Options = []string{choice}
 		q.recordRequest()
+		if choice == "retry" {
+			q.recordModelRetry()
+		}
 		q.recordChoice(choice)
 	}
 	q.recordExecution()
 	q.recordAdvance()
 	q.plan.ForumFareWarning = ""
 	q.plan.ForumFeatherUse = forumFeatherUseNote
+	q.fills = &sharedFillCounts{}
 	q.recordRequest()
+	q.recordModelFill()
 	q.recordChoice("fill")
 	q.recordExecution()
 	q.recordAdvance()
@@ -3500,11 +3608,11 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
 		t.Fatalf("guide changed: %s", raw)
 	}
-	if p := got.Peer; len(p) != 4 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
+	if p := got.Peer; len(p) != 12 || p["retry_offered"] != 0 || p["model_retry"] != 0 || p["fill_executed"] != 1 || p["fill_advanced"] != 1 || p["fill_offered"] != 1 || p["model_fill"] != 1 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
 		t.Fatalf("unexpected peer counters: %s", raw)
 	}
 	f := got.Warning
-	if f["requested"] != 4 || len(f) != 7 {
+	if f["requested"] != 4 || len(f) != 15 || f["retry_offered"] != 1 || f["model_retry"] != 1 || f["retry_executed"] != 1 || f["retry_advanced"] != 1 || f["model_fill"] != 0 || f["fill_offered"] != 0 {
 		t.Fatalf("unexpected warning counters: %s", raw)
 	}
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
@@ -3519,7 +3627,11 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	q := assistHelpRequest{stats: &stats}
 	q.plan.PriorFeatherFlight = "历史记录"
 	for _, choice := range []string{"keep", "check", "retry", "fill"} {
+		q.plan.Options = []string{choice}
 		q.recordRequest()
+		if choice == "retry" {
+			q.recordModelRetry()
+		}
 		q.recordChoice(choice)
 	}
 	q.recordExecution()
@@ -3541,7 +3653,7 @@ func TestScriptHelpFeatherProofStagesJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested {
+	if got.Requested != 4 || got.Advanced != 1 || got.Proof["requested"] != got.Requested || got.Proof["retry_offered"] != 1 || got.Proof["model_retry"] != 1 {
 		t.Fatalf("unexpected proof totals: %s", raw)
 	}
 	for _, key := range []string{"keep", "check", "retry", "fill", "executed", "advanced"} {
@@ -3557,7 +3669,17 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		for _, choice := range []string{"keep", "check", "retry", "fill"} {
 			q := &assistHelpRequest{stats: side}
 			q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+			if choice == "retry" {
+				q.plan.Options = []string{"retry"}
+			} else {
+				q.fills = &sharedFillCounts{}
+			}
 			q.recordRequest()
+			if choice == "retry" {
+				q.recordModelRetry()
+			} else if choice == "fill" {
+				q.recordModelFill()
+			}
 			q.recordChoice(choice)
 			if choice == "retry" || (choice == "fill" && side == &stats.Resident) {
 				q.recordExecution()
@@ -3571,20 +3693,26 @@ func TestScriptHelpExchangeGuideStages(t *testing.T) {
 		// A stale request has no validated choice. A plain guide can still advance.
 		q := &assistHelpRequest{stats: side}
 		q.plan.QuestKnowledge = &questKnowledge{PastExchange: true}
+		q.fills = &sharedFillCounts{}
 		q.recordRequest()
+		q.recordModelFill()
 		plain := &assistHelpRequest{stats: side}
 		plain.plan.QuestKnowledge = &questKnowledge{}
+		plain.plan.Options = []string{"retry"}
 		plain.recordRequest()
+		plain.recordModelRetry()
 		plain.recordChoice("retry")
 		plain.recordExecution()
 		plain.recordAdvance()
 
-		want := scriptHelpUsage{Requested: 5, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1}
+		want := scriptHelpUsage{Requested: 5, RetryOffered: 1, ModelRetry: 1, FillOffered: 4, ModelFill: 2, Keep: 1, Check: 1, Retry: 1, Fill: 1, Executed: 1, Advanced: 1, RetryExecuted: 1, RetryAdvanced: 1}
 		if side == &stats.Resident {
 			want.Executed++ // Player fill stopped at preview.
+			want.FillExecuted++
 		}
 		if side.ExchangeGuide != want || side.Guide.ExchangeRequested != want.Requested || side.Guide.ExchangeAdvanced != want.Advanced ||
-			side.Guide.Requested != 6 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
+			side.Guide.RetryOffered != 2 || side.Guide.ModelRetry != 2 || side.Guide.RetryExecuted != 2 || side.Guide.RetryAdvanced != 2 || side.Guide.FillExecuted != want.FillExecuted || side.Guide.FillAdvanced != 0 ||
+			side.Guide.Requested != 6 || side.Guide.FillOffered != 4 || side.Guide.ModelFill != 2 || side.Guide.Executed != want.Executed+1 || side.Guide.Advanced != 2 {
 			t.Fatalf("unexpected exchange stages: %+v", side)
 		}
 		raw, err := json.Marshal(side)
