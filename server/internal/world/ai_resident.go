@@ -182,6 +182,8 @@ type aiResident struct {
 	freightWalkHome                              bool
 	freightAccount                               residentFreightAccount
 	freightRoadSeconds                           int
+	recentFreightAt                              time.Time
+	recentFreightLeg                             time.Duration
 	nextFreight                                  time.Time
 	progress                                     residentCareerProgress
 	nextBattleReward                             time.Time

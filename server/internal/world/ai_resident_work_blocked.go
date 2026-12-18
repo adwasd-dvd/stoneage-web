@@ -957,8 +957,24 @@ func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time,
 	gap := b.NeedGold - e.char.Gold
 	elapsed := int(now.Sub(f.Frame.At).Seconds())
 	seconds := plan.legs * residentFreightFlightSeconds
+	returnSeconds := residentFreightFlightSeconds
 	if plan.legs == 0 {
 		_, plan.net, seconds = w.residentFreightReturnQuote(e, home, away)
+		if seconds == 0 && !reselected && now.Before(r.gateForageUntil) && home == &fishingFreight && away == &samugirFreight &&
+			r.recentFreightLeg > 0 && !now.Before(r.recentFreightAt) && now.Sub(r.recentFreightAt) < saDay*time.Second &&
+			r.credit.FreightStake == 0 && w.residentFreightFeatherSlot(e, home) < 0 && w.residentFreightFeatherSlot(e, away) < 0 {
+			// Use only the current load and cash for both quotes. Do not count
+			// outbound earnings towards the return deposit or spend a feather.
+			_, out, _ := w.residentFreightLoad(e, w.freightClerk(home), away)
+			_, back, _ := w.residentFreightLoad(e, w.freightClerk(away), home)
+			_, _, outMargin := w.residentFreightQuote(w.freightClerk(home), away)
+			_, _, backMargin := w.residentFreightQuote(w.freightClerk(away), home)
+			if out > 0 && back > 0 && out*outMargin+back*backMargin <= maxGold(e.char.Trans)-1-e.char.Gold {
+				plan.net = out*outMargin + back*backMargin
+				returnSeconds = int(max(4*time.Minute, r.recentFreightLeg) / time.Second)
+				seconds = 2 * returnSeconds
+			}
+		}
 	}
 	// A live hunt has a measured alternative. A partial round trip
 	// can still beat it, but a restored order has no opening balance
@@ -973,7 +989,7 @@ func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time,
 			door, ok := w.freightEntrance(stop)
 			arrival := seconds
 			if stop == away {
-				arrival -= residentFreightFlightSeconds
+				arrival -= returnSeconds
 			}
 			// Morning lasts longer than the pickup window. Both ends
 			// must fit, even if the clerk takes the entire window.
