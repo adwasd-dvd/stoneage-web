@@ -227,8 +227,10 @@ func (w *World) adjustResidentAdmission() (total, paused int) {
 		}
 		return ranks[a.key]
 	}
+	// Keep time-dependent comparisons stable for the full sort.
+	pauseAt := w.now()
 	pauseOrder := func(a, b *aiActorProfile) int {
-		return compareResidentPause(a, b, rank(a), rank(b))
+		return w.compareResidentPause(a, b, rank(a), rank(b), pauseAt)
 	}
 	paused = len(resting)
 	active := total - paused
@@ -286,12 +288,26 @@ func residentAdmissionTarget(hostLimit, total int) int {
 
 // compareResidentPause only breaks ties within the existing priority.
 // A running script or assist can still yield when no other slot is available.
-func compareResidentPause(a, b *aiActorProfile, rankA, rankB int) int {
+func (w *World) compareResidentPause(a, b *aiActorProfile, rankA, rankB int, now time.Time) int {
 	if c := cmp.Compare(rankA, rankB); c != 0 {
 		return c
 	}
 	executing := func(p *aiActorProfile) int {
-		if p.entity != nil && (p.resident.script != nil || p.resident.sharedAssist != nil || p.entity.assistTask != nil) {
+		r := p.resident
+		if p.entity == nil || r == nil {
+			return 0
+		}
+		if r.script != nil || r.sharedAssist != nil || p.entity.assistTask != nil {
+			return 1
+		}
+		// A dispatched quest can be buying or using its ticket before
+		// the executor starts. A queued goal alone has no claim on a slot.
+		l := r.workLedger
+		if l == nil || l.Resume == nil || !now.Before(r.intent.Until) || w.residentLedgerMode() != residentLedgerOn || l.fromPreviousLife(p.entity) {
+			return 0
+		}
+		res, bid := l.Resume, residentSelectedBid(r.intent)
+		if bid.fundedDispatch == res && res.fundedActivity() && bid.Goal == res.Bid.Goal && bid.Quest == res.Bid.Quest && bid.Script == res.Bid.Script && !w.staleFundedActivity(res, now) {
 			return 1
 		}
 		return 0

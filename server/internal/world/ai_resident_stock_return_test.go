@@ -367,6 +367,9 @@ func TestResidentStockReturn(t *testing.T) {
 						earlySale = w.freeBagSlots(e) > 2
 					}
 					if e.char.Gold < before && floor == fishingVillage {
+						if lastSale {
+							checkPaidQuestAdmission(t, w, e, *now)
+						}
 						payments++
 						paid += before - e.char.Gold
 					}
@@ -673,5 +676,35 @@ func TestResidentHuntMarketBatch(t *testing.T) {
 				t.Fatal("panic")
 			}
 		}
+	}
+}
+
+// Exercise a real slot request between the ticket payment and script start.
+func checkPaidQuestAdmission(t *testing.T, w *World, e *entity, now time.Time) {
+	t.Helper()
+	r := e.aiActor.resident
+	actor := e.aiActor
+	if r.script != nil || r.sharedAssist != nil || e.assistTask != nil || !w.residentCanPause(actor) || r.workLedger.Resume == nil {
+		t.Fatalf("not at pausable payment boundary: script=%t shared=%t eligible=%t resume=%t", r.script != nil, r.sharedAssist != nil, w.residentCanPause(actor), r.workLedger.Resume != nil)
+	}
+	idle := &aiActorProfile{key: actor.key + "-idle", resident: &aiResident{}}
+	res := r.workLedger.Resume
+	if w.compareResidentPause(actor, idle, 0, 1, now) >= 0 || w.compareResidentPause(actor, idle, 0, 0, r.intent.Until) != 0 || w.compareResidentPause(actor, idle, 0, 0, res.Deadline) != 0 {
+		t.Fatal("dispatch overrode priority or expired window")
+	}
+	other := *res
+	r.workLedger.Resume = &other
+	if w.compareResidentPause(actor, idle, 0, 0, now) != 0 {
+		t.Fatal("stale dispatch reserved a slot")
+	}
+	r.workLedger.Resume = res
+	roster, pace := w.aiActors.profiles, w.residentPace
+	w.aiActors.profiles = []*aiActorProfile{actor, idle}
+	w.EnableResidentPacing()
+	w.residentPace.admissionLimit = 2
+	admitted := w.admitSummonWake()
+	w.aiActors.profiles, w.residentPace = roster, pace
+	if !admitted || actor.suspended || !idle.suspended {
+		t.Fatal("paid quest lost its slot ahead of idle peer")
 	}
 }

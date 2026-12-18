@@ -222,6 +222,7 @@ func (w *World) wakeSummonResidents(leader *entity, req *residentRecruitment, no
 func (w *World) admitSummonWake() bool {
 	pace := w.residentPace
 	var total, active int
+	pauseAt := w.now()
 	var donor *aiActorProfile
 	for _, p := range w.aiActors.profiles {
 		if p.resident == nil {
@@ -239,7 +240,7 @@ func (w *World) admitSummonWake() bool {
 			donor = p
 			continue
 		}
-		order := compareResidentPause(p, donor, pace.admissionPriority[p.key], pace.admissionPriority[donor.key])
+		order := w.compareResidentPause(p, donor, pace.admissionPriority[p.key], pace.admissionPriority[donor.key], pauseAt)
 		if order < 0 || order == 0 && p.key < donor.key {
 			donor = p
 		}
