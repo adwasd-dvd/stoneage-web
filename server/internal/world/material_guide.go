@@ -131,7 +131,7 @@ func (w *World) materialForGap(e *entity, b *residentWorkBlock) *materialReferen
 	if !ok {
 		return nil
 	}
-	ref := &materialReference{materialSource: s, Stored: w.poolItemCount(e, b.NeedItem), RecentLocal: w.canReplaceMaterial(e, s.ID)}
+	ref := &materialReference{materialSource: s, Stored: w.poolItemCount(e, b.NeedItem), RecentLocal: w.localMaterialReceipt(e, s.ID)}
 	if s.script != "" && b.filling(w.now()) && b.Filler.Bid.Goal == "script" && b.Filler.Bid.Script == s.script {
 		if p := w.aiActors.scripts[s.script]; p != nil && p.Category == "素材" && p.Unavailable == "" {
 			ref.Assigned = s.script
