@@ -167,6 +167,11 @@ func (w *World) maintainAIActorMount(e *entity) {
 		chooseAIActorBattlePet(e.pets, keepMarefia, &e.char)
 	}
 	canRide := func(p *Pet) bool {
+		// Mount selection runs before battle-pet restoration. Reserve both
+		// members of the supervised pair until the veteran can return.
+		if r := e.aiActor.resident; r != nil && r.practicePet != nil && r.previousBattlePet != nil && (p == r.previousBattlePet || p == r.practicePet) {
+			return false
+		}
 		return p != nil && p.CommissionID == 0 && !p.Away && (!keepMarefia || !residentKeepsMarefia(p) && !katanAtTarget(&e.char, p)) &&
 			p.HP*10 >= w.petMaxHP(p)*3 && e.char.Pig <= 0 && w.rideInfo(e, p) == "ok"
 	}
