@@ -837,7 +837,7 @@ func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistT
 		e.stepTokens = StepBurst
 		w.tickPlayerAssistTasks()
 	}
-	if e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
+	if len(fill.care.supply.bought) != 1 || e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
 		t.Fatalf("expected one debit of %d, got debit=%d spent=%d purchases=%d held=%d", cost,
 			gold-e.char.Gold, fill.care.supply.spent, len(fill.care.supply.bought), w.contractItemCount(e, item))
 	}
