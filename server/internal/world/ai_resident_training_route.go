@@ -974,6 +974,7 @@ func (w *World) stepGateSale(e *entity) bool {
 	r := e.aiActor.resident
 	if r.returning || r.script != nil || r.sharedAssist != nil || r.trainingRoute != nil || r.nativeRouteID != "" || e.party != nil || residentHasFreight(e) || e.busy() || w.residentClinicBeforeMarket(e) {
 		r.gateForageUntil = time.Time{}
+		r.gateFare = nil
 		return false
 	}
 	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.freeBagSlots(e) < 2 {
@@ -1000,6 +1001,7 @@ func (w *World) stepGateSale(e *entity) bool {
 	// suppressed until the resident has actually left the shop.
 	if e.floor != r.circuit.marketFloor && (!w.now().Before(r.gateForageUntil) || r.gateSaleStopped) {
 		r.gateForageUntil = time.Time{}
+		r.gateFare = nil
 	}
 	return true
 }
@@ -1007,7 +1009,7 @@ func (w *World) stepGateSale(e *entity) bool {
 // A completed deposit or sale starts a bounded field leg, not another
 // three-minute walk to the counter. Walking alone never resets the clock.
 func (w *World) allowQuestHunt(e *entity) {
-	if !w.savingResidentQuestFare(e) {
+	if !w.gateFareMatches(e, e.aiActor.resident.gateFare) {
 		return
 	}
 	r := e.aiActor.resident
@@ -1020,7 +1022,24 @@ func (w *World) allowQuestHunt(e *entity) {
 // The short block may expire on the way to the shop. The selected
 // quest retains its own deadline; never extend or recreate the block.
 func (w *World) gateFareNeeded(e *entity) bool {
-	return w.residentLedgerActiveBlock(e, residentBlockGold) || w.now().Before(e.aiActor.resident.gateForageUntil) && w.savingResidentQuestFare(e)
+	r := e.aiActor.resident
+	if r.gateFare != nil && !r.gateForageUntil.IsZero() {
+		return w.now().Before(r.gateForageUntil) && w.gateFareMatches(e, r.gateFare)
+	}
+	return w.residentLedgerActiveBlock(e, residentBlockGold)
+}
+
+func (w *World) gateFareSnapshot(e *entity) *residentEarnGoal {
+	if !w.savingResidentQuestFare(e) {
+		return nil
+	}
+	g := *e.aiActor.resident.earnGoal
+	return &g
+}
+
+func (w *World) gateFareMatches(e *entity, original *residentEarnGoal) bool {
+	g := e.aiActor.resident.earnGoal
+	return original != nil && g != nil && original.For == g.For && original.Target == g.Target && original.Until.Equal(g.Until) && w.savingResidentQuestFare(e)
 }
 
 // After a drop the two-slot hunt can no longer run. Finish the
@@ -1069,6 +1088,7 @@ func (w *World) resumeGateForage(e *entity) bool {
 		}
 	}
 	r.gateForageUntil = time.Time{}
+	r.gateFare = nil
 	return false
 }
 
@@ -1120,6 +1140,7 @@ func (w *World) stepResidentGateLayover(e *entity) bool {
 		w.walkAIResident(e, door)
 		if e.floor == c.marketFloor {
 			r.gateSaleStopped = false
+			r.gateFare = w.gateFareSnapshot(e)
 			r.gateForageUntil = now.Add(3 * time.Minute)
 			t.gateLayover = false
 			t.gateRest = aiWaypoint{}

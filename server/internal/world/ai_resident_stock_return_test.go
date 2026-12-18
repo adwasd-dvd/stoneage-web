@@ -138,6 +138,7 @@ func TestResidentStockFareWindow(t *testing.T) {
 		if w.gateFareNeeded(e) {
 			t.Fatal("released gap started a new hunt")
 		}
+		r.gateFare = w.gateFareSnapshot(e)
 		w.allowQuestHunt(e)
 		if !r.gateForageUntil.Equal(until) || !w.gateFareNeeded(e) {
 			t.Fatal("lost remaining savings window")
@@ -147,6 +148,14 @@ func TestResidentStockFareWindow(t *testing.T) {
 			t.Fatal("shadow kept control")
 		}
 		w.aiActors.workLedger = residentLedgerOn
+		r.workLedger.Blocked[0].Released = time.Time{}
+		r.workLedger.Blocked[0].RetryAfter = until
+		r.workLedger.Blocked = append(r.workLedger.Blocked, residentWorkBlock{Reason: residentBlockGold, NeedGold: g.Target + 500, RetryAfter: until})
+		g.Target++
+		if w.gateFareNeeded(e) {
+			t.Fatal("another active gap took over")
+		}
+		g.Target--
 		delete(w.aiActors.activityScripts, quest)
 		if w.gateFareNeeded(e) {
 			t.Fatal("removed quest kept control")

@@ -10,6 +10,7 @@ import (
 // A short visit to the village item counter. Keep the original purpose,
 // never a permission to spend after the inventory or ledger has changed.
 type residentStockTrip struct {
+	fare      *residentEarnGoal
 	program   *activities.Script // nil for a gate hunting trip
 	until     time.Time
 	leaving   bool
@@ -221,6 +222,9 @@ func (w *World) startResidentStock(e *entity, p *activities.Script) bool {
 		return false
 	}
 	r.stockTrip = &residentStockTrip{program: p, purchases: plan.purchases, until: w.now().Add(3 * time.Minute)}
+	if p == nil {
+		r.stockTrip.fare = w.gateFareSnapshot(e)
+	}
 	return w.stepResidentStock(e)
 }
 
@@ -239,7 +243,7 @@ func (w *World) stepResidentStock(e *entity) bool {
 		r.stockTrip = nil
 		return true
 	}
-	if !w.stockEligible(e) || !w.now().Before(t.until) {
+	if !w.stockEligible(e) || !w.now().Before(t.until) || t.fare != nil && !w.gateFareMatches(e, t.fare) {
 		return w.cancelResidentStock(e)
 	}
 	if t.leaving {
@@ -251,6 +255,7 @@ func (w *World) stepResidentStock(e *entity) bool {
 		r.stockTrip = nil
 		if t.program == nil {
 			r.gateSaleStopped = false
+			r.gateFare = t.fare
 			r.gateForageUntil = t.until
 			w.allowQuestHunt(e)
 			return w.resumeGateForage(e)

@@ -138,6 +138,7 @@ type aiResident struct {
 	supportGate                                  *residentSupportGate
 	residentTeamUntil                            time.Time
 	residentTeamTravelUntil                      time.Time
+	gateFare                                     *residentEarnGoal
 	gateForageUntil                              time.Time
 	packedForage                                 *packedForage
 	gateSaleStopped                              bool
