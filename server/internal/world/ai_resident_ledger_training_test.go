@@ -462,11 +462,78 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 		}
 		if !foughtBridge || !entered || e.floor != 31301 || r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 || payments != 1 {
 			t.Errorf("expected one crossing on quoted route, at (%d,%d) step=%d goal=%s starts=%d", e.x, e.y, r.nativeRouteStep, e.aiActor.goal, stats.TrainingRouteStarts)
+			return
+		}
+		if crossing {
+			checkQuotedTrainingEncounter(t, w, e, quoted, &now, step)
 		}
 	})
 	if n := w.Panics(); n != 0 {
 		t.Fatalf("world caught %d panics during training request", n)
 	}
+}
+
+// Keep road encounters disabled until the quoted area. Measure from
+// arrival so XP earned at the bridge cannot count as training.
+func checkQuotedTrainingEncounter(t *testing.T, w *World, e *entity, quoted *residentTrainingQuote, now *time.Time, step func()) {
+	t.Helper()
+	r := e.aiActor.resident
+	dest := residentNativeRouteByID(quoted.route).Destination
+	atDestination := func() bool {
+		area := w.game.Battle.AreaAt(e.floor, e.x, e.y)
+		return e.floor == dest.Floor && area != nil && area.Index == dest.Encounter
+	}
+	for range 3600 {
+		if atDestination() || e.fight != nil || r.nativeRouteID != quoted.route {
+			break
+		}
+		*now = now.Add(time.Second)
+		if !now.Before(e.aiActor.nextStep) {
+			step()
+		}
+	}
+	if !atDestination() || e.fight != nil || r.nativeRouteID != quoted.route {
+		t.Errorf("quoted approach stopped on floor=%d at (%d,%d) route=%s goal=%s", e.floor, e.x, e.y, r.nativeRouteID, e.aiActor.goal)
+		return
+	}
+	checkTrainingBlock(t, w, r.workLedger, quoted)
+	pet := w.petAt(e, e.pets.Battle)
+	if pet == nil {
+		t.Error("missing battle pet on arrival")
+		return
+	}
+	level, xp, petLevel, petXP := e.char.Level, e.char.Exp, pet.Level, pet.Exp
+	e.noenemy = 0
+	for range 1200 {
+		*now = now.Add(time.Second)
+		if e.fight == nil {
+			if !now.Before(e.aiActor.nextStep) {
+				step()
+			}
+			continue
+		}
+		room := e.fight.room
+		if !atDestination() || room.npc != nil || e.aiActor.goal != "train" {
+			t.Errorf("unexpected training fight on floor=%d goal=%s", e.floor, e.aiActor.goal)
+			return
+		}
+		w.aiBattleCommands(e)
+		w.tryResolve(room)
+		if e.fight != nil {
+			continue
+		}
+		t.Logf("area=%d level=%d→%d XP=%d→%d pet level=%d→%d XP=%d→%d", dest.Encounter, level, e.char.Level, xp, e.char.Exp, petLevel, pet.Level, petXP, pet.Exp)
+		if e.char.Level != level || pet.Level != petLevel || e.char.Exp <= xp || pet.Exp <= petXP {
+			t.Error("expected first encounter XP for rider and pet without a level change")
+		}
+		stats := w.aiActors.workLedgerStats.Model
+		if stats.TrainingRouteStarts != 1 || stats.TrainingPetLevels != 0 {
+			t.Error("unexpected sale or pet preparation credit after training")
+		}
+		checkTrainingBlock(t, w, r.workLedger, quoted)
+		return
+	}
+	t.Error("no settled training encounter at quoted destination")
 }
 
 // A second approach is not evidence of a ledger handback or a crossing.
