@@ -204,10 +204,18 @@ function plannerCards(p) {
   const reporting = p.model_lines === p.lines ? "" : "仅 " + p.model_lines + "/" + p.lines + " 条线路上报调用。";
   const calls = metricCard("台账模型 · 本次运行", "调用 " + number(p.calls) + " 次，派发 " + number(p.dispatched) + " 次",
     reporting + "调用触发原因可重叠。状态变化 " + number(p.changed) + " 次，工作完成 " + number(p.completed) + " 次。派发也包括非脚本行动。");
+  const f = p.flights, forum = p.forum_flights;
+  const scope = row => row.lines + "/" + p.lines + " 条线路";
+  const orders = row => row.paid ? "付费 " + number(row.paid) + " 次，原步骤推进 " + number(row.advanced) + " 次" : "暂无付费样本";
+  const flights = metricCard("模型直接补票 · 本次运行", f ? orders(f) : "暂无有效回执",
+    f ? "直接补票覆盖 " + scope(f) + "。" + (forum ?
+      "其中带论坛线索的回执覆盖 " + scope(forum) + "，" + orders(forum) + "，攻略升级 " + number(forum.promoted) +
+      " 次。无法据此判断选择原因。" : "未见有效论坛分项，可能无样本或版本未上报。") :
+      "当前线路缺少有效补票统计，无法判断原步骤是否推进。");
   const o = p.outcomes;
-  if (!o) return [calls, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
+  if (!o) return [calls, flights, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
-  return [calls, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
+  return [calls, flights, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
     coverage + "完成无进展 " + number(o.no_progress) + " · 尝试前暂停 " + number(o.before_attempt) +
     " · 补给暂停 " + number(o.supply_pause) + " · 战败 " + number(o.defeat) +
     " · 条件受阻 " + number(o.blocked) + " · 其他中断 " + number(o.interrupted))];
