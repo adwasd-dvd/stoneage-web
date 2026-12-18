@@ -1483,6 +1483,28 @@ def planner_totals(reported, line_count):
     total["training"] = dict(lines=len(training), **{
         k: sum(m["training_" + k] for m in training) for k in keys
     }) if training else None
+    # Each training offer has at most one remedy. Validate both the
+    # evidence-backed subset and the remainder on the same process.
+    stages = ("offers", "replies", "dispatched", "progressed")
+    actions = ("sale", "practice")
+    forum_training = []
+    for m in training:
+        group = m.get("forum_training")
+        if not isinstance(group, dict) or not all(valid(group.get(a), stages) for a in actions):
+            continue
+        sale, practice = group["sale"], group["practice"]
+        if any(g["progressed"] > g["dispatched"] or g["dispatched"] > g["replies"]
+               or g["replies"] > g["offers"] for g in (sale, practice)):
+            continue
+        routes = m["training_route_starts"] - sale["progressed"]
+        levels = m["training_pet_levels"] - practice["progressed"]
+        prepared = m["training_preparations"] - sale["dispatched"] - practice["dispatched"]
+        offered = m["training_offers"] - sale["offers"] - practice["offers"]
+        if min(routes, levels) >= 0 and routes + levels <= prepared <= offered:
+            forum_training.append(group)
+    total["forum_training"] = dict(lines=len(forum_training), **{
+        a: {k: sum(g[a][k] for g in forum_training) for k in stages} for a in actions
+    }) if forum_training else None
     # A purchase callback can precede a timeout of the same trip.
     # Only failed trips and actual withdrawals are disjoint dispatches.
     fields = ("supplies_bought", "supplies_withdrawn", "supply_failed", "supply_gold")
