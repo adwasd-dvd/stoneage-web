@@ -27,6 +27,10 @@ func (w *World) residentEscapeSafe(e *entity) bool {
 	if p.entity != e || w.players[e.id] != e || p.owner != nil || p.retiring || p.inSceneryTalk || p.sparring || p.planning || p.chatting || r.sharedAssist != nil || r.stockTrip != nil || r.captureStorage != nil || r.prepTrip != nil || r.pendingSupply != nil || r.afterSupply != nil || r.scriptCheckpoint != nil || w.residentTripCommitment(e) != "" || w.residentWorkResumePending(e) {
 		return false
 	}
+	// Doctor trips retain live pet pointers across ticks.
+	if r.doctorFirst != nil || r.doctorTraining != nil || r.doctorOut != nil || r.doctorPet != nil {
+		return false
+	}
 	if l := r.workLedger; l != nil && (l.planner.withdrawal != nil || l.planner.pending != nil) {
 		return false
 	}
@@ -39,7 +43,7 @@ func (w *World) canReenterResident(e *entity) bool {
 		return false
 	}
 	r := e.aiActor.resident
-	if r.script != nil && (r.returning || r.script.help != nil || w.residentPauseExclusion(r.script) != "" || w.aiActors.scripts[r.script.entryID] == nil) {
+	if r.script != nil && (r.script.mountChosen || r.script.battleChosen || r.returning || r.script.help != nil || w.residentPauseExclusion(r.script) != "" || w.aiActors.scripts[r.script.entryID] == nil) {
 		return false
 	}
 	return true

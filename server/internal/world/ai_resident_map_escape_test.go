@@ -7,7 +7,7 @@ import (
 )
 
 func TestResidentMapEscape(t *testing.T) {
-	for _, kind := range []string{"return", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
+	for _, kind := range []string{"return", "doctor", "locked mount", "locked battle", "script", "cargo", "logout loss", "buff", "cooldown", "moved", "new target", "party", "wait"} {
 		t.Run(kind, func(t *testing.T) {
 			w, _, g := setup(t)
 			w.Do(func() {
@@ -34,6 +34,16 @@ func TestResidentMapEscape(t *testing.T) {
 					return
 				}
 				switch kind {
+				case "doctor":
+					r.doctorTraining = &doctorTraining{}
+				case "locked mount", "locked battle":
+					w.startResidentScript(e, program)
+					r.script.mountChosen = kind == "locked mount"
+					r.script.battleChosen = kind == "locked battle"
+					if w.requestResidentReentry(e) {
+						t.Error("would forget pet selection")
+					}
+					return
 				case "party":
 					e.party = &party{}
 				case "buff":
@@ -51,9 +61,19 @@ func TestResidentMapEscape(t *testing.T) {
 					}
 				}
 				// Use the real path search against an impassable tile.
-				goal := aiWaypoint{x: 0, y: 0}
-				if g.Tiles.Walkable(g.Floors[floor], 0, 0) {
-					t.Error("expected blocked corner")
+				f := g.Floors[floor]
+				goal := aiWaypoint{}
+				found := false
+				for i := range f.Tiles {
+					gx, gy := i%f.W, i/f.W
+					if _, warp := g.WarpAt(floor, gx, gy); !warp && !g.Tiles.Walkable(f, gx, gy) {
+						goal = aiWaypoint{x: gx, y: gy}
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Error("missing blocked tile")
 					return
 				}
 				miss := func() {
@@ -78,7 +98,7 @@ func TestResidentMapEscape(t *testing.T) {
 				}
 				miss()
 				switch kind {
-				case "party", "cargo", "logout loss", "wait":
+				case "doctor", "party", "cargo", "logout loss", "wait":
 					if r.escape.pending != nil || e.floor != floor || e.x != x || e.y != y {
 						t.Error("unsafe escape")
 					}
