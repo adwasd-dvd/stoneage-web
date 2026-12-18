@@ -5162,3 +5162,12 @@ test("水城水怪仅提供战后领宠单段，交宠由玩家决定", () => {
   assert.equal(group.choices.get(id), "单段");
   assert.match(group.hint, /不可思议的贝壳/);
 });
+
+test("尼克斯城手环让玩家自行选奖励，不默认代选", () => {
+  const ids = ["quest:love-power", "quest:love-heart"];
+  const group = taskChoices(ids.map(id => ({ id, native: true, category: "任务", title: id }))).find(g => g.title === "尼克斯城手环");
+  assert.equal(group.target, "");
+  assert.equal(group.label, "尼克斯城手环（二选一）");
+  assert.deepEqual([...group.choices.keys()], ids);
+  assert.match(group.hint, /圣兽之鳞/);
+});

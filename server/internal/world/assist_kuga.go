@@ -51,7 +51,7 @@ func (w *World) kugaGap(e *entity, plan activities.Plan) string {
 }
 
 func activityWalkGoal(id string, r activities.Route) aiWaypoint {
-	return aiWaypoint{x: r.At[0], y: r.At[1], exitFloor: r.To, kuga: id == kugaPlan && r.Floor == 7129 && r.To == 7130}
+	return aiWaypoint{x: r.At[0], y: r.At[1], exitFloor: r.To, love: lovePlan(id) && r.Floor == 7200, kuga: id == kugaPlan && r.Floor == 7129 && r.To == 7130}
 }
 
 // Preview the first applicable FREEMORE branch without rolling a destination

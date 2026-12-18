@@ -146,6 +146,10 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			}
 			entry := proto.AssistScript{ID: playerQuestPrefix + plan.ID, Title: plan.Title, Category: "任务",
 				Purpose: "按角色实际进度执行原生任务", Native: true, ConfirmPet: playerAssistNeedsPetConfirmation(e, plan)}
+			if lovePlan(plan.ID) {
+				entry.Folder = "版本任务 › 3.0"
+				entry.Purpose = lovePurpose
+			}
 			if plan.ID == krakenPlan {
 				entry.Folder = "版本任务 › 3.0"
 				entry.Purpose = residentKrakenScript.Purpose
@@ -204,6 +208,9 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 				entry.Purpose = "按原生任务进度执行。采矿时优先留出背包空间收集任务矿石。"
 			}
 			entry.Steps = playerAssistPlanDisplaySteps(plan)
+			if lovePlan(plan.ID) {
+				slices.Reverse(entry.Steps)
+			}
 			w.describeAssistQuestStep(e, plan, &entry)
 			if plan.ID == marjuPlan && entry.GoldBudget == sotReturnPrice && w.north34StoredFare(e) {
 				entry.Purpose += " 可选在萨村落地时花 2000 石币补一张换花用的萨村单人羽毛。"

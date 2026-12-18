@@ -171,6 +171,9 @@ func playerAssistNeedsPetConfirmation(e *entity, plan activities.Plan) bool {
 }
 
 func (w *World) playerAssistSpendItems(e *entity, plan activities.Plan) []int {
+	if lovePlan(plan.ID) && w.loveCrafted(e, plan.ID) {
+		return nil
+	}
 	if plan.ID == kugaPlan && e.eventDone(98) {
 		return nil
 	}
@@ -1007,7 +1010,7 @@ func (w *World) startAssistDestinationAt(e *entity, command proto.AssistTaskCont
 	if quest && plan.ID == krakenPlan && !krakenEligible(e) {
 		return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
 	}
-	if quest && plan.ID == kugaPlan {
+	if quest && (plan.ID == kugaPlan || lovePlan(plan.ID)) {
 		step, ok := w.playerActivityStep(e, plan)
 		if !ok {
 			return nil, task.rejectStart(e, assistReasonUnavailable, w.playerAssistUnavailable(e, plan))
@@ -1757,6 +1760,12 @@ func (w *World) stepPlayerNativeActivity(e *entity, task *playerAssistTask, step
 }
 
 func (w *World) playerAssistUnavailable(e *entity, plan activities.Plan) string {
+	if lovePlan(plan.ID) {
+		if e.eventDone(plan.Event) {
+			return "已领取" + plan.Title
+		}
+		return lovePurpose
+	}
 	if plan.ID == krakenPlan {
 		if w.nativeActivityComplete(e, plan) {
 			return "已经领过小水怪"
@@ -1925,6 +1934,14 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 		w.pauseAssistForWarpTime(e, reason+"，开放后可继续")
 		return
 	}
+	if goal.love && (portal || goal.reached(nx, ny)) {
+		var allowed bool
+		warp, allowed = w.loveExit(e, warp, goal.exitFloor)
+		if !portal || !goal.reached(nx, ny) || !allowed {
+			w.pausePlayerAssistTaskFor(e, assistReasonPath, "手环任务入口变化，请核对路线与材料")
+			return
+		}
+	}
 	if goal.kuga && (portal || goal.reached(nx, ny)) {
 		var allowed bool
 		warp, allowed = w.kugaExit(e, warp)
@@ -1976,7 +1993,7 @@ func samePlayerAssistRoute(a, b activities.Route) bool {
 
 func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activities.Step, npc *entity, result *residentNPCResult) {
 	w.face(e, npc)
-	if task.plan.ID == foobaPlan && step.Target.Action == "exchange" && step.Target.Keyword != "" {
+	if (task.plan.ID == foobaPlan || lovePlan(task.plan.ID)) && step.Target.Action == "exchange" && step.Target.Keyword != "" {
 		w.exchangeTalk(e, npc, step.Target.Keyword)
 	} else if step.Target.Action == "gate" && step.Target.Keyword != "" {
 		w.warpmanTalk(e, npc, step.Target.Keyword)
@@ -1997,6 +2014,16 @@ func (w *World) runAssistDialogue(e *entity, task *playerAssistTask, step activi
 }
 
 func (w *World) answerPlayerAssistNPC(e *entity, task *playerAssistTask, step activities.Step, npc *entity) {
+	if lovePlan(task.plan.ID) {
+		if gap := w.loveGap(e, task.plan); gap != "" {
+			w.pausePlayerAssistTask(e, gap)
+			return
+		}
+		if cost := w.playerAssistSpendItems(e, task.plan); len(cost) > 0 && !sameIntSet(task.start.ConfirmItems, cost) {
+			w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "请重新确认手环材料")
+			return
+		}
+	}
 	if task.plan.ID == kugaPlan && step.DialogueEvent == 98 && step.DialogueType == "exchange" && (!sameIntSet(task.start.ConfirmItems, task.plan.Reward.SpendItems) || w.kugaGap(e, task.plan) != "") {
 		w.pausePlayerAssistTaskFor(e, assistReasonConfirmation, "请重新核对古瓜的五种食材并确认交付")
 		return

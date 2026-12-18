@@ -240,6 +240,7 @@ type aiWaypoint struct {
 	counter      bool
 	office       bool
 	kuga         bool
+	love         bool
 }
 
 type aiRouteNode struct{ x, y, prev, dir, depth int }
