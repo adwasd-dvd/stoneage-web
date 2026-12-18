@@ -820,6 +820,19 @@ func (b *Battle) setDuck(f *Fighter, c Command, ev *[]Event) {
 	*ev = append(*ev, b.skillEffect(f, f, c.Skill, r, sprStatus))
 }
 
+// WolfForm matches PETSKILL_Use (_FIXWOLF and _EXPANSION_VARY_WOLF).
+// Check the current battle image, not the saved pet or its species.
+func (f *Fighter) WolfForm() bool {
+	return f.Sprite == 101428 || f.Sprite == 104109
+}
+
+// EstimateWolfForm previews PETSKILL_Vary without changing combat state.
+func (f *Fighter) EstimateWolfForm(s *data.Skill) Fighter {
+	wolf := *f
+	applyMods(&wolf, s.Option)
+	return wolf
+}
+
 // varySprite 是暗月变身的狼人图（PETSKILL_Vary：没有 "图%" 时 101428）。
 func varySprite(opt string) int {
 	if v, ok := optNum(opt, "图%"); ok && v > 0 {

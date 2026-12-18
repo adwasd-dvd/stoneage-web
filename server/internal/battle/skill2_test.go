@@ -294,3 +294,18 @@ func TestEarthRoundKeepsTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestWolfRecast(t *testing.T) {
+	for _, sprite := range []int{101428, 104109} {
+		b, p := skillBattle(8, bigFoe(EnemySlot(0)))
+		p.Sprite = sprite
+		c := Command{Kind: Attack, Target: p.Slot, Skill: &data.Skill{ID: 600, Func: "PETSKILL_Vary", Option: "攻%+30 敏%+30"}}
+		if got := b.setup(p, c); got.Kind != None || got.Skill != nil {
+			t.Fatal(sprite, got)
+		}
+		c.Skill = &data.Skill{ID: 1, Func: "PETSKILL_NormalAttack"}
+		if b.setup(p, c).Kind != Attack {
+			t.Fatal("lost ordinary attack")
+		}
+	}
+}

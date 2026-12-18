@@ -190,9 +190,11 @@ function saProgress(now) {
     this.petMenuAt = now;
     const s = pet.info.skills.find((x) => x.slot === this.petSkill);`)
 	// Backport BattleScreen.myPet to the shipped client. Leave the pet roster intact.
-	if !bytes.Contains(battle, []byte(`info.skills.some(s => s.name === "浴血狂袭")`)) {
-		battle = replaceClientScript(battle, `    return { a, info };`, `    if (a.hp > a.f.maxHp / 2 && info.skills.some(s => s.name === "浴血狂袭")) {
-      const skills = info.skills.map(s => s.name === "浴血狂袭" ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
+	if !bytes.Contains(battle, []byte(`info.skills.some(blocked)`)) {
+		battle = replaceClientScript(battle, `    return { a, info };`, `    const wolf = a.f.sprite === 101428 || a.f.sprite === 104109;
+    const blocked = (s) => (wolf && s.id === 600) || (a.hp > a.f.maxHp / 2 && s.name === "浴血狂袭");
+    if (info.skills.some(blocked)) {
+      const skills = info.skills.map(s => blocked(s) ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
       return { a, info: { ...info, skills } };
     }
     return { a, info };`)

@@ -1400,8 +1400,10 @@ export class BattleScreen {
     const info = p?.pets.find((x) => x.slot === p.battle);
     if (!a || a.dead || a.gone || !info) return null;
     // GMSV char.c sends a battle-only skill list based on current fighter HP.
-    if (a.hp > a.f.maxHp / 2 && info.skills.some(s => s.name === "浴血狂袭")) {
-      const skills = info.skills.map(s => s.name === "浴血狂袭" ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
+    const wolf = a.f.sprite === 101428 || a.f.sprite === 104109;
+    const blocked = (s: PetInfo["skills"][number]) => (wolf && s.id === 600) || (a.hp > a.f.maxHp / 2 && s.name === "浴血狂袭");
+    if (info.skills.some(blocked)) {
+      const skills = info.skills.map(s => blocked(s) ? { ...s, field: FIELD_MAP, target: T_NONE } : s);
       return { a, info: { ...info, skills } };
     }
     return { a, info };

@@ -735,7 +735,7 @@ func (w *World) BattlePetCommand(charID, skill, target int) {
 			// GMSV char.c ('o' status) masks both skills named 浴血狂袭
 			// above half HP. Check when accepting the order, before turn damage.
 			if s := pf.Skills[skill]; s != nil && (s.Field == 0 || s.Field == 1) &&
-				(s.Name != "浴血狂袭" || pf.HP <= pf.MaxHP/2) {
+				(s.Name != "浴血狂袭" || pf.HP <= pf.MaxHP/2) && (s.ID != 600 || !pf.WolfForm()) {
 				c = battle.Command{Kind: battle.Attack, Target: target, Skill: s}
 			}
 		}
