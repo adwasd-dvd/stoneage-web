@@ -441,3 +441,53 @@ func TestResidentBBSIncompleteAndPersonalYield(t *testing.T) {
 		t.Error("unattempted trial classified")
 	}
 }
+
+func TestResidentBBSDelayedFieldPace(t *testing.T) {
+	for _, mode := range []string{"after", "during", "between", "pooled"} {
+		t.Run(mode, func(t *testing.T) {
+			w, _, _ := setup(t)
+			w.Do(func() {
+				residents, now := bbsResidents(t, w, 2, true)
+				e, reader := residents[0], residents[1]
+				e.char.Level, reader.char.Level = 20, 20
+				w.EnableResidentPacing()
+				w.residentPace.resumeAt = now.Add(time.Hour)
+				// Six 40s fragments make three pooled windows. The other
+				// cases use two continuous windows of six battles each.
+				for i := 1; i <= 12; i++ {
+					if mode == "during" && i == 4 {
+						w.residentPace.forumChanged = now.Add(10 * time.Second)
+					}
+					fieldBattle(w, e, now, i, 100, "win")
+					if mode == "between" && i == 4 {
+						*now = now.Add(time.Second)
+						w.residentPace.forumChanged = *now
+					}
+					if mode == "pooled" && i%2 == 0 {
+						w.foldResidentBBSFieldRun(e)
+						if i == 2 {
+							*now = now.Add(time.Second)
+							w.residentPace.forumChanged = *now
+						}
+					} else if i%6 == 0 {
+						*now = now.Add(time.Second)
+						if mode == "after" {
+							w.residentPace.forumChanged = *now
+						}
+						w.foldResidentBBSFieldRun(e)
+					}
+					*now = now.Add(time.Second)
+				}
+				posts := bbsTrainingPosts(w)
+				if len(posts) != 1 {
+					t.Errorf("expected one publication, got %d", len(posts))
+					return
+				}
+				_, _, ok := w.residentBBSEstimate(reader, fishingOutskirts, 7)
+				if ok != (mode == "after") {
+					t.Errorf("mode %s published pace %d, ranked %t", mode, posts[0].Training.Pace, ok)
+				}
+			})
+		})
+	}
+}

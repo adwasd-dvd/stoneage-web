@@ -113,7 +113,9 @@ func (w *World) noteResidentBBSFieldBattle(e *entity, room *battleRoom, res *pro
 		r.bbsField = run
 	}
 	run.last = now
-	run.yield.bounds.observe(levelBefore, start.speed)
+	// A later encounter may trigger folding long after this run ended.
+	// Check the entire run now, including transitions between battles.
+	run.yield.bounds.observe(levelBefore, w.stableBBSPace(run.start, now, start.speed))
 	run.xp += float64(res.Exp)
 	run.yield.add(rawExp, res.Exp, w.game.Battle.NextLevelExp(levelBefore))
 	run.petDowns += petDowns
@@ -159,7 +161,8 @@ func (w *World) foldResidentBBSFieldRun(e *entity) {
 	}
 	elapsed := run.last.Sub(run.start) + run.extra
 	score := run.yield.score(run.score, elapsed)
-	w.noteResidentBBSTraining(e, residentBBSWindow{started: run.start, pace: run.yield.bounds.speed, bounds: run.yield.bounds, floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
+	// Pools still need the check spanning their separate fragments.
+	w.noteResidentBBSTraining(e, residentBBSWindow{paceSettled: run.extra == 0, started: run.start, pace: run.yield.bounds.speed, bounds: run.yield.bounds, floor: run.key.floor, area: run.key.area, x: run.x, y: run.y,
 		party: run.key.party, level: run.level, xp: run.xp, baseXP: run.yield.base(), minutes: elapsed.Minutes(), score: score.PerMinute,
 		battles: score.Wins + score.Escapes, petDowns: run.petDowns, field: true, monsters: run.monsters})
 }
