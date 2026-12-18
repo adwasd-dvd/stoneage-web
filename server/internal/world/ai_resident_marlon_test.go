@@ -234,7 +234,7 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 		if !r.nextMarlon.After(w.now()) {
 			t.Error("missing cooldown")
 		}
-		for _, mode := range []string{"commission", "named", "standing", "battle", "ride", "away", "dead", "expired"} {
+		for _, mode := range []string{"commission", "named", "standing", "battle", "ride", "away", "dead", "equipment", "expired"} {
 			*pet = copyPet
 			e.pets.Battle, e.pets.Ride = 0, -1
 			e.pets.Standby = 0
@@ -252,10 +252,15 @@ func TestMarlonDeclinesAndProtectsPets(t *testing.T) {
 				e.pets.Ride = slot
 			case "away":
 				pet.Away = true
+			case "equipment":
+				pet.Items = []*Item{{ID: 1959}}
 			case "dead":
 				pet.HP = 0
 			case "expired":
 				r.marlon.until = w.now()
+			}
+			if k := w.residentSouthKnowledge(e); k != nil && k.Phase == "return" {
+				t.Errorf("unsafe return advice: %s", mode)
 			}
 			before := e.pets.String()
 			w.stepMarlon(e)

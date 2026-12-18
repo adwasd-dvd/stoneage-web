@@ -267,10 +267,10 @@ func (w *World) southNext(e *entity, g string) (advice southAdvice) {
 
 func (w *World) southTiger(e *entity) southAdvice {
 	pets := 0
-	for _, p := range e.pets.Pets {
+	for slot, p := range e.pets.Pets {
 		if marlonPet(p) {
-			if p.Level != 15 || p.Owner != e.char.ID || p.FreeName != "" && p.FreeName != marlonPetName || p.Guard || p.Away || p.CommissionID != 0 || p.EventPet {
-				return southStop("已有其他同种宠物，先核对并保留旧宠。")
+			if !marlonPetAvailable(e, p, slot) || p.GetLevel != 15 || p.Rare != 0 || p.FreeName != "" && p.FreeName != marlonPetName {
+				return southStop("这只卡特利奴可能在用、携带物品或并非本次捕获，请保留旧宠，暂勿交付。")
 			}
 			pets++
 		}
@@ -330,7 +330,7 @@ func (w *World) residentSouthKnowledge(e *entity) *questKnowledge {
 			k.Phase = "unconfirmed"
 			k.Next = "先核对本次捕获记录，保留已有宠物。"
 			for i, p := range e.pets.Pets {
-				if p == trip.caught && marlonPet(p) && p.Level == 15 && p.Owner == e.char.ID {
+				if p == trip.caught && marlonPetAvailable(e, p, i) && p.FreeName == "" {
 					k.Phase = "return"
 					k.Next = fmt.Sprintf("回马伦处，只核对本次抓到的第 %d 栏宠物，不能用同种旧宠代替。", i+1)
 				}
