@@ -527,8 +527,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice               string
 		openAtRequest, openAtReply bool
-		learned, blockDetour       bool
-		afterMove                  string
+		learned                    bool
+		blockDetour, afterMove     string
 	}{
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
@@ -537,7 +537,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
-		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: true},
+		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "before reply"},
+		{name: "learned detour blocked after reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "after reply"},
 		{name: "blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "npc"},
 		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
 	} {
@@ -551,7 +552,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var checkpoint assistHelpCheckpoint
 			var request *assistHelpRequest
 			var detour []assistRouteMove
-			changed := tc.openAtRequest != tc.openAtReply || tc.blockDetour
+			changed := tc.openAtRequest != tc.openAtReply || tc.blockDetour == "before reply"
 			expectRetry := tc.openAtRequest && !changed && tc.choice == "retry"
 			const gold = 10000
 			w.Do(func() {
@@ -629,7 +630,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			if changed {
 				w.Do(func() {
 					floor := w.floors[blocker.floor]
-					if tc.blockDetour {
+					if tc.blockDetour == "before reply" {
 						// The ordinary route stays open. Only the learned route disappears.
 						first := detour[0].Through
 						blocker.x, blocker.y = first.X, first.Y
@@ -644,7 +645,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						slices.Contains(current.Options, "retry") != tc.openAtReply {
 						t.Errorf("expected a changed route at the pending checkpoint: %+v", current)
 					}
-					if tc.blockDetour {
+					if tc.blockDetour == "before reply" {
 						want := request.plan
 						want.LearnedPath = false
 						if !request.plan.LearnedPath || !reflect.DeepEqual(current, want) || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) == 0 {
@@ -665,7 +666,27 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 						obstacle = &entity{id: blocker.id, kind: "player", floor: blocker.floor, x: blocker.x, y: blocker.y,
 							aiActor: &aiActorProfile{resident: &aiResident{}}}
 					}
-					checkResidentWalkRetry(t, w, e, task, request, &now, gold, obstacle, detour)
+					wantWalk := detour
+					if tc.blockDetour == "after reply" {
+						// The retry was accepted with the detour still usable. Change
+						// occupancy only, leaving the engine to plan the first move.
+						if task.help.progress != request || request.choice != "retry" ||
+							!slices.Equal(helpWalkTrace(e, w.learnedAssistPath(e, task.goal)), detour) {
+							t.Error("expected an accepted retry with the original detour")
+							return
+						}
+						first := detour[0].Through
+						blocker.x, blocker.y = first.X, first.Y
+						w.floors[blocker.floor][blocker.id] = blocker
+						wantWalk = helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, task.goal, 0))
+						if len(w.learnedAssistPath(e, task.goal)) != 0 || len(wantWalk) == 0 ||
+							slices.ContainsFunc(wantWalk, func(m assistRouteMove) bool { return m.Through == first }) {
+							t.Errorf("expected only an ordinary route avoiding %v, got %v", first, wantWalk)
+							return
+						}
+						t.Logf("ordinary route after blockage: %d steps", len(wantWalk))
+					}
+					checkResidentWalkRetry(t, w, e, task, request, &now, gold, obstacle, wantWalk)
 					return
 				}
 				if e.assistTask != task || task.state != "paused" || task.help.request == nil || task.help.request.choice != "keep" ||
@@ -752,13 +773,7 @@ func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []a
 		return [2]int{dx, dy} != first && dx*(goal.x-e.x)+dy*(goal.y-e.y) <= 0
 	}
 	path := w.findAIPathWithin(e, e.x, e.y, goal, assistFragmentLimit, true, nil, allowed)
-	from := assistRoutePoint{e.floor, e.x, e.y}
-	var trace []assistRouteMove
-	for _, dir := range path {
-		to := assistRoutePoint{e.floor, from.X + MOVE[dir][0], from.Y + MOVE[dir][1]}
-		trace = append(trace, assistRouteMove{from, to, to})
-		from = to
-	}
+	trace := helpWalkTrace(e, path)
 	if !w.learnResidentAssistFragment(e, "help-detour", trace) {
 		t.Errorf("could not learn detour %v for ordinary route %v", path, direct)
 		return nil
@@ -767,7 +782,18 @@ func learnHelpWalkDetour(t *testing.T, w *World, e *entity, goal aiWaypoint) []a
 	return trace
 }
 
-func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, obstacle *entity, detour []assistRouteMove) {
+func helpWalkTrace(e *entity, path []int) []assistRouteMove {
+	from := assistRoutePoint{e.floor, e.x, e.y}
+	var trace []assistRouteMove
+	for _, dir := range path {
+		to := assistRoutePoint{e.floor, from.X + MOVE[dir][0], from.Y + MOVE[dir][1]}
+		trace = append(trace, assistRouteMove{from, to, to})
+		from = to
+	}
+	return trace
+}
+
+func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, obstacle *entity, wantWalk []assistRouteMove) {
 	t.Helper()
 	program := task.training.destination.program
 	checkpoint := request.plan.Checkpoint
@@ -792,7 +818,7 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 		e.stepTokens = StepBurst
 		from := assistRoutePoint{e.floor, e.x, e.y}
 		w.tickPlayerAssistTasks()
-		if to := (assistRoutePoint{e.floor, e.x, e.y}); detour != nil && from != to {
+		if to := (assistRoutePoint{e.floor, e.x, e.y}); wantWalk != nil && from != to {
 			walked = append(walked, assistRouteMove{from, to, to})
 		}
 		at := activities.Point{e.x, e.y}
@@ -812,8 +838,8 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 			}
 		}
 	}
-	if !slices.Equal(walked, detour) {
-		t.Errorf("retry walked %v, want learned route %v", walked, detour)
+	if !slices.Equal(walked, wantWalk) {
+		t.Errorf("retry walked %v, want route %v", walked, wantWalk)
 	}
 	if obstacle != nil && !isResident(obstacle) {
 		if !moved || e.assistTask != task || task.state != "paused" || task.reason != assistReasonPath ||
