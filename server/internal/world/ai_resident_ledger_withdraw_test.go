@@ -62,7 +62,7 @@ func TestResidentLedgerWithdraw(t *testing.T) {
 				q.goal, q.intentUntil = residentLedgerBid(residentSelectedBid(r.intent)), r.intent.Until
 				q.deadline = now.Add(time.Minute)
 				l.planner.pending = q
-				if !w.stepResidentLedgerPlanner(e) {
+				if !w.stepResidentLedgerPlanner(e) || w.aiActors.workLedgerStats.Model.DispatchByAction != (ledgerDispatchActions{Withdraw: 1}) {
 					t.Error("rejected")
 					return
 				}

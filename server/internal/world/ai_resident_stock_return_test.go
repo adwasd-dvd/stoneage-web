@@ -407,7 +407,7 @@ func TestResidentStockReturn(t *testing.T) {
 						t.Errorf("wrong model receipt %s", stage)
 					}
 				}
-				if m.ForageTrips != want || m.ForageEarned != want || m.ForageFunded != want || m.ForageResumed != want {
+				if m.DispatchByAction.FareForage != want || m.DispatchByAction.Forage != 0 || m.ForageTrips != want || m.ForageEarned != want || m.ForageFunded != want || m.ForageResumed != want {
 					t.Error("incorrect attribution")
 				}
 				// Only the stock route incurs the 100-coin deposit fee.

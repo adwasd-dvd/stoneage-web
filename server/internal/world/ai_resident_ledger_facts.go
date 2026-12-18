@@ -545,13 +545,13 @@ func (w *World) applyResidentLedgerSupply(e *entity, l *residentWorkLedger, offe
 			})
 		w.registerResidentSupplyExperience(current.attempt, started)
 		if started {
-			stats.Dispatched++
+			stats.recordDispatch("buy")
 			return true
 		}
 	} else if r.kind == remedyWithdraw && l.planner.withdrawal == nil {
 		l.planner.withdrawal = &ledgerWithdrawal{offer: current, gap: ledgerGapOf(b), intent: e.aiActor.resident.intent, until: w.now().Add(90 * time.Second), level: e.char.Level, trans: e.char.Trans}
 		if w.stepLedgerWithdrawal(e, l) {
-			stats.Dispatched++
+			stats.recordDispatch("withdraw")
 			return true
 		}
 	}

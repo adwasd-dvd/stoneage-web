@@ -114,7 +114,7 @@ func (w *World) applyLedgerTraining(e *entity, l *residentWorkLedger, offered *r
 	}
 	l.planner.training = &residentTrainingReceipt{quote: *fresh, task: e.assistTask, until: w.now().Add(residentLedgerResumeWindow)}
 	stats.TrainingPreparations++
-	stats.Dispatched++
+	stats.recordDispatch("training")
 	w.recordAIProfile(e.aiActor, "台账", "规划准备："+description)
 	return true
 }

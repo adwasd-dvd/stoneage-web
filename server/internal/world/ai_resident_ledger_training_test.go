@@ -74,7 +74,7 @@ func testResidentLedgerTrainingSale(t *testing.T, shared, petWon bool) {
 			t.Errorf("changed training prerequisites: %+v", stats)
 		}
 		item.QuestReward = false
-		if !w.applyResidentLedgerPlan(e, l, q) || stats.TrainingPreparations != 1 {
+		if !w.applyResidentLedgerPlan(e, l, q) || stats.TrainingPreparations != 1 || stats.DispatchByAction != (ledgerDispatchActions{Training: 1}) {
 			t.Errorf("no sale: %+v", stats)
 			return
 		}

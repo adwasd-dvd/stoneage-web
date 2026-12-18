@@ -122,9 +122,56 @@ func (c *ledgerCallbacks) record(elapsed time.Duration, timedOut, discarded bool
 	}
 }
 
+// Every successful dispatch starts one action. Outcomes and wish changes
+// are separate: a wish can start an action immediately or only change rank.
+type ledgerDispatchActions struct {
+	FareForage uint64 `json:"fare_forage"`
+	Forage     uint64 `json:"forage"`
+	Quest      uint64 `json:"quest"`
+	Script     uint64 `json:"script"`
+	Team       uint64 `json:"team"`
+	Help       uint64 `json:"help"`
+	Craft      uint64 `json:"craft"`
+	Buy        uint64 `json:"buy"`
+	Withdraw   uint64 `json:"withdraw"`
+	Training   uint64 `json:"training"`
+	Other      uint64 `json:"other"`
+}
+
+func (s *residentLedgerPlanStats) recordDispatch(action string) {
+	s.Dispatched++
+	d := &s.DispatchByAction
+	switch action {
+	case "fare_forage":
+		d.FareForage++
+	case "forage":
+		d.Forage++
+	case "quest":
+		d.Quest++
+	case "script":
+		d.Script++
+	case "team":
+		d.Team++
+	case "help":
+		d.Help++
+	case "craft":
+		d.Craft++
+	case "buy":
+		d.Buy++
+	case "withdraw":
+		d.Withdraw++
+	case "training":
+		d.Training++
+	default:
+		d.Other++
+	}
+}
+
 type residentLedgerPlanStats struct {
-	TimeoutReasons ledgerTimeoutReasons `json:"timeout_reasons,omitzero"`
-	Callbacks      ledgerCallbacks      `json:"callbacks,omitzero"`
+	DispatchByAction   ledgerDispatchActions `json:"dispatch_by_action,omitzero"`
+	DispatchedFromWish uint64                `json:"dispatched_from_wish,omitempty"`
+	TimeoutReasons     ledgerTimeoutReasons  `json:"timeout_reasons,omitzero"`
+	Callbacks          ledgerCallbacks       `json:"callbacks,omitzero"`
 
 	ScriptOutcomes residentPlanScriptOutcomes `json:"script_outcomes"`
 
@@ -839,7 +886,7 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 	stats.GoldSpentAtDispatch += uint64(max(0, gold-e.char.Gold))
 	stats.PointsSpentAtDispatch += max(0, r.ledger.Spent-points)
 	if acted {
-		stats.Dispatched++
+		action := bid.Goal
 		if hunt {
 			if b := w.residentFareBlock(e); b != nil && b.Key == q.hunt.key && ledgerGapOf(b) == q.hunt.gap {
 				r.gateFare = &q.hunt.fare
@@ -851,7 +898,12 @@ func (w *World) applyResidentLedgerPlan(e *entity, l *residentWorkLedger, q *res
 				r.gateSaleStopped = false
 				w.allowQuestHunt(e)
 				stats.ForageTrips++
+				action = "fare_forage"
 			}
+		}
+		stats.recordDispatch(action)
+		if strings.HasPrefix(q.reply, "wish/") {
+			stats.DispatchedFromWish++
 		}
 		if q.blocked && bid.Goal == "quest" && len(q.supply) == 1 {
 			for _, offer := range q.supply {
