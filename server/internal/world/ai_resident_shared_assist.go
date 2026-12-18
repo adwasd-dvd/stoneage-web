@@ -255,7 +255,7 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 			now := w.now()
 			r.followUpUntil = now.Add(residentFollowUpWindow)
 			r.intent.Until, r.nextIntent = now, now
-			if run.id == ranchID || run.id == janID {
+			if run.id == ranchID || run.id == janID || run.id == dragonReturnID {
 				w.saveAIActor(e)
 			}
 		}
@@ -703,15 +703,16 @@ type southFollowUp struct {
 	Until time.Time
 }
 
-func (f *southFollowUp) valid(floor int, now time.Time) bool {
+func (f *southFollowUp) valid(floor, x, y int, now time.Time) bool {
 	return f != nil && now.Before(f.Until) && f.Until.Sub(now) <= residentFollowUpWindow &&
-		(f.From == ranchID && floor == 201 || f.From == janID && floor == 3406)
+		(f.From == ranchID && floor == 201 || f.From == janID && floor == 3406 ||
+			f.From == dragonReturnID && dragonReturnLanding(floor, x, y))
 }
 
 func (w *World) southFollowUp(e *entity, cp *scriptCheckpoint) *southFollowUp {
 	r := e.aiActor.resident
 	f := southFollowUp{From: r.lastScript, Until: r.followUpUntil}
-	if !f.valid(e.floor, w.now()) || cp != nil || r.sharedAssist != nil || r.marlon != nil || r.script != nil || e.assistTask != nil || e.aiActor.owner != nil {
+	if !f.valid(e.floor, e.x, e.y, w.now()) || cp != nil || r.sharedAssist != nil || r.marlon != nil || r.script != nil || e.assistTask != nil || e.aiActor.owner != nil {
 		return nil
 	}
 	return &f

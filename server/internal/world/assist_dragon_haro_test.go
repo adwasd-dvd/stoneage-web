@@ -9,10 +9,10 @@ import (
 )
 
 func TestDragonHaro(t *testing.T) {
-	for _, role := range []string{"player", "group", "resident"} {
+	for _, role := range []string{"player", "group", "resident", "resident-reload"} {
 		t.Run(role, func(t *testing.T) {
 			w, db, g := setup(t)
-			ai, group := role == "resident", role == "group"
+			ai, group := strings.HasPrefix(role, "resident"), role == "group"
 			if os.Getenv("STONEAGE_SHARED_TEST_LIBRARY") == "" {
 				t.Skip("needs scripts")
 			}
@@ -35,6 +35,7 @@ func TestDragonHaro(t *testing.T) {
 				dragonSettlement(t, w, e, reward, 50000-cost)
 			}
 			w.Do(func() {
+				w := w // The reload case continues in a new, isolated world.
 				e := w.players[id]
 				if ai {
 					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -58,7 +59,7 @@ func TestDragonHaro(t *testing.T) {
 				w.Rules.EncounterRate = 1
 				now, clock := w.now(), w.now
 				w.now = func() time.Time { return now }
-				defer func() { w.now = clock }()
+				defer func(original *World) { original.now = clock }(w)
 				syncClock := func() {
 					// The long hunting helper temporarily advances its own clock.
 					for _, at := range []time.Time{e.lastStep, e.battleScreenUntil} {
@@ -113,6 +114,43 @@ func TestDragonHaro(t *testing.T) {
 				if t.Failed() || e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, dragonJajaFeather) {
 					t.Error("landing")
 					return
+				}
+				if role == "resident-reload" {
+					deadline := now.Add(residentFollowUpWindow)
+					if !w.Flush(8 * time.Second) {
+						t.Error("landing flush")
+						return
+					}
+					now = now.Add(time.Second)
+					w = New(g, db, w.log, 1)
+					defer close(w.saves)
+					defer w.Flush(8 * time.Second)
+					w.now = func() time.Time { return now }
+					if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+						t.Error(err)
+						return
+					}
+					w.EnableAIResidentExpeditions()
+					if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SHARED_TEST_LIBRARY")); err != nil {
+						t.Error(err)
+						return
+					}
+					w.Rules.EncounterRate = 1
+					p := w.aiActors.profiles[aiCompanionProfiles]
+					e = w.placeAIActor(p, p.char.Floor, p.char.X, p.char.Y)
+					if e.floor != 3000 || e.x != 94 || e.y != 97 || w.hasItem(e, dragonJajaFeather) || e.char.Gold != 50000 || !w.hasItem(e, reward.item) {
+						t.Error("incorrect landing after reload")
+						return
+					}
+					if !p.resident.followUpUntil.Equal(deadline) || p.resident.lastScript != dragonReturnID {
+						t.Error("dragon return deadline changed")
+						return
+					}
+					probe := *e
+					probe.x++
+					if _, score := w.residentHaro(&probe); score != 0 || w.southFollowUp(&probe, nil) != nil {
+						t.Error("unrelated village walk")
+					}
 				}
 				if k := w.questKnowledgeFor(e, haroID); k == nil || k.Phase != "walk" || !strings.Contains(k.Next, "73,57") || strings.Contains(k.Next, "2000") == group {
 					t.Errorf("landing instructions %+v", k)
