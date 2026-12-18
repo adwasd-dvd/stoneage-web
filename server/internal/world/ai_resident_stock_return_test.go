@@ -14,7 +14,7 @@ import (
 
 func TestResidentStockReturn(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	run := func(name string, seed int, report *activities.Script) {
+	run := func(name string, seed int, report *activities.Script, cancelFare bool) {
 		t.Run(name, func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -264,7 +264,10 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					r.earnGoal = goal
 					if report != nil {
-						dispatchPeerFare(t, w, e, q.hunt, report, saleValue)
+						dispatchPeerFare(t, w, e, q.hunt, report, saleValue, cancelFare)
+						if cancelFare {
+							return
+						}
 					} else if !w.applyResidentLedgerPlan(e, r.workLedger, q) {
 						t.Fatalf("not dispatched, floor %d, active %t, available %t", e.floor, w.residentLedgerActiveBlock(e, residentBlockGold), w.residentLedgerForageAvailable(e, w.residentDecisionState(e)))
 					}
@@ -384,20 +387,24 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Error("original trip not completed", peak, ready, escort, minSpace, last, w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeFailed)
 				}
 			})
+			if w.Panics() != 0 {
+				t.Fatal("stock return scenario panicked")
+			}
 		})
 	}
 	for seed := range 13 {
-		run(string(rune(65+seed)), seed, nil)
+		run(string(rune(65+seed)), seed, nil, false)
 	}
 	// Repeat the two-stack case with identical funds, options and model choice.
 	// Only the current report may count, and neither report grants permission.
 	old := residentHeroIslandEntryScript
 	old.Code = [][]string{{"end"}}
-	run("peer-current", 9, &residentHeroIslandEntryScript)
-	run("peer-old", 9, &old)
+	run("peer-current", 9, &residentHeroIslandEntryScript, false)
+	run("peer-old", 9, &old, false)
+	run("peer-cancelled", 9, &residentHeroIslandEntryScript, true)
 }
 
-func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, report *activities.Script, sale int) {
+func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, report *activities.Script, sale int, cancelFare bool) {
 	t.Helper()
 	const author = "peer-fare-author"
 	const option = "action/forage//"
@@ -408,7 +415,17 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 	})
 	w.EnableResidentLedgerModel()
 	model := residentDecisionModel{reply: `{"goal":"` + option + `"}`, requests: make(chan loreRequest, 1)}
-	dispatched := dispatchSharedFlight(t, w, e, e.aiActor.resident.workLedger, model, option)
+	r := e.aiActor.resident
+	stats := &w.aiActors.workLedgerStats
+	before, gold, bag := stats.Model, e.char.Gold, e.inv.String()
+	dispatched := dispatchLedgerChoice(t, w, e, r.workLedger, model, option, func(q *residentLedgerPlanRequest) {
+		if q != r.workLedger.planner.pending || q.hunt == nil || *q.hunt != *hunt || r.earnGoal == nil || *r.earnGoal != hunt.fare {
+			t.Fatal("reply lost the original active fare")
+		}
+		if cancelFare {
+			r.earnGoal = nil
+		}
+	})
 	select {
 	case request := <-model.requests:
 		var input actorObservation
@@ -428,6 +445,22 @@ func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, 
 		}
 	default:
 		t.Fatal("no planner request")
+	}
+	if cancelFare {
+		// The fixture also probes synchronous rejection before asking the model.
+		// Only the additional rejection after this callback counts here.
+		m := stats.Model
+		if dispatched || m.Dispatched != before.Dispatched || m.DispatchFailed != before.DispatchFailed ||
+			m.Stale != before.Stale+1 || m.StaleAfterCallback.Action != before.StaleAfterCallback.Action+1 {
+			t.Fatal("cancelled fare was not rejected as a stale action after the callback")
+		}
+		if r.earnGoal != nil || r.gateFare != nil || !r.gateForageUntil.IsZero() ||
+			e.char.Gold != gold || e.inv.String() != bag || m.GoldSpentAtDispatch != before.GoldSpentAtDispatch ||
+			m.ForageTrips != 0 || m.ForageEarned != 0 || m.ForageFunded != 0 || m.ForageResumed != 0 ||
+			stats.Resumed != 0 || stats.ResumeQuests != (residentResumeQuestStats{}) || historyHas(e, "模型筹款", "") {
+			t.Fatal("cancelled fare changed funds, started a trip or credited the original quest")
+		}
+		return
 	}
 	if !dispatched {
 		t.Fatal("planner did not dispatch the selected forage trip")
