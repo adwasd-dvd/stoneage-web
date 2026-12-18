@@ -47,7 +47,7 @@ func (w *World) airlineStep(e *entity) (string, string) {
 		case e.floor == 5582:
 			return "s2-84e84d2df025", "已过金刚阵，找到老大后手动挑战。"
 		case e.floor == 5576:
-			return "", "手动通过金刚阵，切图后刷新脚本列表。"
+			return formationID, "可选金刚阵连续挑战，战后按落点继续。过阵后另选带路去找老大。"
 		case e.floor == 5577:
 			return "s2-283d64a4835a", "已接委托，先走到金刚阵。"
 		}

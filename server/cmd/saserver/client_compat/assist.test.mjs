@@ -5119,3 +5119,12 @@ test("Katan walks precede capture, return and training", () => {
     assert.deepEqual([...group.choices.keys()].filter(id => ids.includes(id)), ids);
   }
 });
+
+test("airline offers formation only when supplied and never auto-starts it", () => {
+  const id = "quest:airline-formation";
+  const group = taskChoices([{ id, title: "金刚阵", category: "任务" }, { id: "s2-84e84d2df025" }],
+    [{ group: "airline", script: id, hint: "金刚阵按落点接战" }]).find(g => g.title === "金飞航空");
+  assert.equal(group.target, "");
+  assert.equal(group.choices.get(id), "单段");
+  assert.match(group.hint, /金刚阵按落点接战/);
+});
