@@ -2,6 +2,7 @@ package world
 
 import (
 	"encoding/json"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -696,4 +697,46 @@ func TestShinzoHandoff(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatal("panic")
 	}
+}
+
+func TestShinzoDepartureAdvice(t *testing.T) {
+	w, db, _ := setup(t)
+	c := newChar(t, db, "advice", 2000, 64, 58)
+	w.Enter(c, &fakeClient{})
+	exChar(w, int(c.ID), func(e *entity) {
+		e.inv = &inventory{}
+		e.char.Gold = 0
+		e.setEventDone(4)
+		back, out := w.playerFeatherOffer(e, fishingVillage), w.playerFeatherOffer(e, 5000)
+		if back.shop == nil || out.shop == nil || back.good.price <= 0 || out.good.price <= 0 {
+			t.Error("missing shop")
+			return
+		}
+		total := back.good.price + out.good.price
+		k := w.shinzoKnowledge(e, shinzoStart)
+		if k.Phase != "accept" || !strings.Contains(k.Next, fmt.Sprintf("补齐需 %d 石币，可用石币还差 %d", total, total)) || !strings.Contains(k.Next, "单挑") || e.char.Gold != 0 || w.countItem(e, back.good.def.ID) != 0 {
+			t.Error(k.Next)
+		}
+		e.setEventNow(69)
+		w.addItem(e.inv, w.newItem(back.good.def))
+		e.char.Gold = out.good.price
+		for i := range e.pets.Pets {
+			e.pets.Pets[i] = &Pet{TempNo: 2}
+		}
+		k = w.shinzoKnowledge(e, shinzoFirst)
+		if !strings.Contains(k.Next, fmt.Sprintf("还缺福村羽毛，补齐需 %d 石币", out.good.price)) || strings.Contains(k.Next, "还差") || !strings.Contains(k.Next, "宠栏已满") {
+			t.Error(k.Next)
+		}
+		w.addItem(e.inv, w.newItem(out.good.def))
+		if hint := w.shinzoDepartureAdvice(e); !strings.Contains(hint, "往返羽毛已备齐") || strings.Contains(hint, "补齐需") {
+			t.Error(hint)
+		}
+		if h := w.shinzoKnowledge(e, shinzoHelp); strings.Contains(h.Next, "单挑") || strings.Contains(h.Next, "羽毛") {
+			t.Error(h.Next)
+		}
+		e.setEventDone(69)
+		if w.shinzoDepartureAdvice(e) != "" {
+			t.Error("finished")
+		}
+	})
 }
