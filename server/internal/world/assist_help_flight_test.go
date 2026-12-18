@@ -13,9 +13,11 @@ import (
 // Exercise a native flight on the same resident hold before and after the
 // supply detour. Resuming alone cannot prove that the flight happened.
 func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
-	for _, mode := range []string{"ok", "peer", "peer-withdrawn", "proof", "fare-expired", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply"} {
+	for _, mode := range []string{"ok", "peer", "peer-withdrawn", "proof", "fare-expired", "proof-revised", "mixed", "mixed-revised", "mixed-after-revision", "price-conflict", "unverified", "blocked", "expired", "ledger-replaced", "model-off", "off-before-reply",
+		"guide", "guide-check", "guide-removed"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+			withGuide := strings.HasPrefix(mode, "guide") || mode == "model-off"
 			var published *experienceScript
 			w, client, id, program, now := gapPlayer(t, "resident-help-flight")
 			<-w.Leave(id, client)
@@ -105,6 +107,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				p.resident.workLedger = &residentWorkLedger{Life: e.char.ID}
 				m = useTestScriptHelp(w, t.Context())
+				if withGuide {
+					loadTravelNotes(t, w.aiActors.brain, false)
+				}
 				task = &playerAssistTask{state: "running", goldRemaining: 10000, confirmTravelTicket: true}
 				task.plan.ID = "test-feather-flight"
 				e.assistTask = task
@@ -116,7 +121,7 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				held := w.stepResidentSharedAssist(e)
 				if mode == "model-off" {
-					if held || task.help.calls != 0 {
+					if held || task.help.calls != 0 || w.aiActors.scriptHelp.Resident.TravelReference != (scriptHelpUsage{}) {
 						t.Errorf("planner model OFF but held=%t calls=%d", held, task.help.calls)
 					}
 					return
@@ -129,6 +134,12 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				return
 			}
 			facts := nextScriptHelpFacts(t, m)
+			if facts.Reference == nil || (len(facts.Reference.Sections) > 0) != withGuide {
+				t.Fatalf("unexpected travel reference %+v", facts.Reference)
+			}
+			if withGuide && facts.Reference.Sections[0].Text != travelBudgetNote {
+				t.Fatal("missing purchase guidance in request")
+			}
 			if (facts.ForumFeatherUse != "") != peer || (facts.ForumFareWarning != "") != withFare {
 				t.Fatal("wrong forum evidence")
 			}
@@ -177,6 +188,16 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					if !q.plan.matches(fresh) {
 						t.Error("unrelated flight conditions changed")
 					}
+				case "guide-removed":
+					w.aiActors.brain.travelGuideIndex = travelGuideIndex{}
+					fresh := w.assistHelpPlan(e, task)
+					if fresh.Reference == nil || len(fresh.Reference.Sections) != 0 {
+						t.Error("expected empty lookup after removal")
+					}
+					fresh.Reference = q.plan.Reference
+					if !q.plan.matches(fresh) {
+						t.Error("other flight conditions changed")
+					}
 				case "expired":
 					*now = now.Add(assistHelpDeadline)
 				case "ledger-replaced":
@@ -185,12 +206,16 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					w.aiActors.ledgerPlanner = false
 				}
 			})
-			m.reply <- `{"goal":"fill"}`
+			if mode == "guide-check" {
+				m.reply <- `{"goal":"check"}`
+			} else {
+				m.reply <- `{"goal":"fill"}`
+			}
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				fill := e.assistTask
 				switch mode {
-				case "fare-expired", "expired", "ledger-replaced", "off-before-reply", "proof-revised", "mixed-revised":
+				case "guide-check", "guide-removed", "fare-expired", "expired", "ledger-replaced", "off-before-reply", "proof-revised", "mixed-revised":
 					if fill != task || e.char.Gold != startingGold || w.stepResidentSharedAssist(e) || e.assistTask != nil {
 						t.Errorf("%s allowed fill or retained hold; fill started=%t", mode, fill != task)
 					}
@@ -205,6 +230,14 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					}
 					if withFare {
 						want.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1}
+					}
+					if mode == "guide-check" {
+						want = ScriptHelpStats{Requested: 1, Valid: 1, Handback: 1,
+							TravelReference: scriptHelpUsage{Requested: 1, FillOffered: 1, ModelCheck: 1, Check: 1}}
+					}
+					if mode == "guide-removed" {
+						want = ScriptHelpStats{Requested: 1, Handback: 1,
+							TravelReference: scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1}}
 					}
 					if mode == "expired" {
 						want = ScriptHelpStats{Requested: 1, Timeout: 1, Handback: 1}
@@ -226,6 +259,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				if !receipt {
 					t.Error("missing dispatch receipt")
+				}
+				if withGuide && w.aiActors.scriptHelp.Resident.TravelReference != (scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1}) {
+					t.Error("dispatch should not count as settlement")
 				}
 				if mode == "peer-withdrawn" {
 					delete(w.aiActors.bbs.experienceWitnesses[1], "b")
@@ -257,6 +293,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
 				paid := scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1, FillExecuted: 1}
+				if withGuide {
+					want.TravelReference = paid
+				}
 				if withFare {
 					want.ForumFareWarning = paid
 				}
@@ -287,6 +326,10 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					return
 				}
 				want.Advanced++
+				if withGuide {
+					want.TravelReference.FillAdvanced = 1
+					want.TravelReference.Advanced = 1
+				}
 				if withFare {
 					want.ForumFareWarning.FillAdvanced = 1
 					want.ForumFareWarning.Advanced++

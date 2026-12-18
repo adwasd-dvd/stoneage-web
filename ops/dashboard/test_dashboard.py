@@ -143,7 +143,8 @@ const signal = fields => warning(withRetry(pending, {...diagnostic, ...fields}))
 console.log(JSON.stringify([
   scriptHelpCards([
     line(exchange(diagnosed, diagnostic), exchange(diagnosed, {...diagnostic, model_keep:0, model_check:1})),
-    line(checks, exchange(diagnosed, {...diagnostic, model_check:undefined})),
+    line(checks, {...exchange(diagnosed, {...diagnostic, model_check:undefined}),
+                  travel_reference:{...diagnosed.guide, fill_offered:3}}),
   ]),
   scriptHelpCards([
     line(signal({}), signal({model_check:null})),
@@ -195,9 +196,12 @@ console.log(JSON.stringify([
          exchange({...pending, guide:{...pending.guide, model_fill:1}})),
   ]),
   scriptHelpCards([
-    line(pending, preview, {player_fills:quote, resident_fills:paid}),
-    line(preview, pending, {player_fills:{...quote, fill:1}, resident_fills:{...quote, model_fill:0}}),
-    line(twice, done, {...paths(path(1,0)), player_fills:settled, resident_paths:undefined, resident_fills:settled}),
+    line({...pending, travel_reference:{...oneReply, ...zero}}, {...preview, travel_reference:{...confirmed, ...zero}},
+         {player_fills:quote, resident_fills:paid}),
+    line({...preview, travel_reference:{...confirmed, ...zero}}, {...pending, travel_reference:fillPart},
+         {player_fills:{...quote, fill:1}, resident_fills:{...quote, model_fill:0}}),
+    line({...twice, travel_reference:fillPart}, {...done, travel_reference:fillPart},
+         {...paths(path(1,0)), player_fills:settled, resident_paths:undefined, resident_fills:settled}),
     line(done, done), // old line
     line(done, done, {...paths(path(1,1)), player_fills:settled, resident_fills:settled}), // double allocation
     line(preview, preview, {player_fills:{...paid, started:0}, resident_fills:{...paid, model_fill:0}}),
@@ -357,6 +361,7 @@ console.log(JSON.stringify([
 """
         (diagnostics, bad_diagnostics), (signals, bad_replies), (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("羽毛采购或柜台资料诊断回复（1/2 线）请求 3，模型返回维持 2、检查 1，复核通过维持 1、检查 1", bad_diagnostics)
         self.assertIn("携攻略明细诊断回复（1/2 线）请求 3，模型返回维持 2、检查 1，复核通过维持 1、检查 1", diagnostics)
         self.assertIn("交换攻略明细诊断回复（1/2 线）请求 1，模型返回维持 1、检查 0，复核通过维持 0、检查 0", diagnostics)
         self.assertIn("攻略不含交换记录诊断回复（1/2 线）请求 2，模型返回维持 1、检查 1，复核通过维持 1、检查 1", diagnostics)
@@ -401,6 +406,10 @@ console.log(JSON.stringify([
         for name in ("携攻略明细", "交换攻略明细"):
             self.assertIn(name + "补给回复（2/6 线）可选补给 2，模型返回补给 2，复核通过 1", resident_evidence)
         self.assertNotIn("补给回复", forum_player + forum_resident + flight_preview + flight_done)
+        self.assertIn("羽毛采购或柜台资料补给回复（3/11 线）可选补给 3，模型返回补给 3，复核通过 2", player_fill)
+        self.assertIn("羽毛采购或柜台资料分项（3/11 线）补给复核通过 2，按原报价结算 1，越过原步 1", player_fill)
+        self.assertIn("羽毛采购或柜台资料分项（2/11 线）补给复核通过 2，按原报价结算 1，越过原步 1", resident_fill)
+        self.assertNotIn("羽毛采购或柜台资料", player_reply + resident_reply)
         self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 6，复核通过 5，启动 4，实际付款 4，按原报价结算 2，越过原步 2", player_fill)
         self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 5，复核通过 5，启动 5，实际付款 5，按原报价结算 1，越过原步 1", resident_fill)
         self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 1，原步再暂停 0", player_fill)
