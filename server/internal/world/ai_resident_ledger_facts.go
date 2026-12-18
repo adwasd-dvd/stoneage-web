@@ -43,13 +43,31 @@ func (w *World) peerFareCompletions(e *entity, quest string) int {
 	if program == nil || w.aiActors.scripts[program.ID] != program {
 		return 0
 	}
-	count, now := 0, w.now()
+	seen, now := make(map[string]bool), w.now()
 	for _, v := range w.aiActors.bbs.fareWitnesses {
 		if v.author != e.aiActor.key && v.quest == quest && v.program == program && !now.Before(v.at) && now.Sub(v.at) < residentBBSFresh {
-			count++
+			seen[v.author] = true
 		}
 	}
-	return count
+	// A posted witness may also be in the live buffer. Count an author
+	// once, including when several reports survive a reload.
+	bbs := w.aiActors.bbs
+	revision := ""
+	for i, p := range bbs.posts {
+		if p.Board != "chat" || p.Event == nil || p.Event.Kind != fareCompletionEvent || p.Event.Fare == nil || p.Event.Fare.Quest != quest ||
+			p.Version != 1 || p.Line != w.aiActors.line || p.Seq < 0 || !bbs.uniquePostID(i) ||
+			p.Training != nil || p.Experience != nil || p.Event.Camp != nil || p.Author == "" || p.Author == e.aiActor.key || seen[p.Author] ||
+			p.Created <= 0 || p.Created > now.Unix() || now.Sub(time.Unix(p.Created, 0)) >= residentBBSFresh {
+			continue
+		}
+		if revision == "" {
+			revision = residentSupplyRevision(program)
+		}
+		if p.Event.Fare.Revision == revision && p.Event.Target == residentLedgerQuestTitle(quest) {
+			seen[p.Author] = true
+		}
+	}
+	return len(seen)
 }
 
 type residentLedgerGoldFact struct {

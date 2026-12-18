@@ -1105,6 +1105,8 @@ func (w *World) settleResumeQuest(e *entity, l *residentWorkLedger, run *residen
 		stats.ModelForageCompleted++
 		if program := proof.fareProgram; program != nil && w.residentSupplySharingEnabled() && w.aiActors.activityScripts[proof.plan.ID] == program && w.aiActors.scripts[run.entryID] == program {
 			w.aiActors.bbs.rememberFareCompletion(e.aiActor.key, proof.plan.ID, program, w.now())
+			w.postResidentBBSEvent(e, "chat", &ResidentBBSEvent{Kind: fareCompletionEvent, Target: residentLedgerQuestTitle(proof.plan.ID),
+				Fare: &residentFareReport{Quest: proof.plan.ID, Revision: residentSupplyRevision(program)}})
 		}
 	}
 }

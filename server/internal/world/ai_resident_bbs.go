@@ -297,7 +297,8 @@ func (w *World) EnableResidentBBS() error {
 	for _, p := range bbs.posts {
 		training := p.Board == residentBBSBoardTrain && p.Training != nil
 		camp := p.Board == "chat" && p.Event != nil && p.Event.Kind == campEvent && p.Event.Camp != nil
-		if !bbs.conflictedIDs[p.ID] || !(training || camp) {
+		fare := p.Board == "chat" && p.Event != nil && p.Event.Kind == fareCompletionEvent && p.Event.Fare != nil
+		if !bbs.conflictedIDs[p.ID] || !(training || camp || fare) {
 			continue
 		}
 		until := time.Unix(p.Created, 0).Add(residentBBSFresh)
