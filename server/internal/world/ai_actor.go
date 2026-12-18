@@ -421,8 +421,10 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 						roster.verifiedPractice[receipt] = true
 					}
 				}
-				if state.Intent != nil && w.now().Before(state.Intent.Until) {
+				if state.Intent != nil && w.now().Before(state.Intent.Until) && !legacyBagSale(*state.Intent) {
 					p.resident.intent = *state.Intent
+				} else if state.Returning && state.Intent != nil && state.Intent.MarketReturn && ordinaryMarketTrip(*state.Intent) {
+					p.resident.intent = residentIntent{Goal: "market", MarketReturn: true, Until: w.now()}
 				}
 				if state.TrainingRate != nil {
 					p.resident.training.rate, p.resident.training.measured = *state.TrainingRate, true
@@ -672,10 +674,14 @@ func (w *World) aiActorSnapshot(e *entity, c store.Character) aiActorSave {
 		// retain the order but lose that pointer. Save the ledger (including
 		// its deadline) and let it revalidate before issuing another order.
 		// Pet exchanges likewise require live pet identities after a warp.
+		// Bag-only sales must be replanned after login, never restored as open market orders.
 		intent := p.resident.intent
 		selected := residentSelectedBid(intent)
-		if intent.Goal != "" && w.now().Before(intent.Until) && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
+		if intent.Goal != "" && w.now().Before(intent.Until) && !selected.bagOnly && selected.fundedDispatch == nil && selected.trainee == nil && selected.Quest != petBlessingQuest {
 			state.Intent = &intent
+		} else if p.resident.returning && intent.MarketReturn && ordinaryMarketTrip(intent) {
+			// Preserve only the purpose of the trip. Never replay an expired bid.
+			state.Intent = &residentIntent{Goal: "market", MarketReturn: true, Until: w.now()}
 		}
 		merit := p.resident.tradeMerit
 		merit.Recent = maps.Clone(merit.Recent)

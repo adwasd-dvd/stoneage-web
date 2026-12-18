@@ -775,7 +775,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 				return
 			}
 		}
-		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentTownMarket(e, 0) {
+		if (!w.aiActors.adaptiveTraining || r.returning) && w.walkResidentHomeMarket(e) {
 			return
 		}
 		if trainer, _ := w.residentCraftTrainer(e, circuit.petShopFloor); trainer != nil {
@@ -803,7 +803,7 @@ func (w *World) stepResidentRuleAction(e *entity) {
 		}
 	case circuit.marketFloor:
 		goal = circuit.leaveMarket[side]
-		shop := w.residentMeatOffer(e, e.floor, false).shop
+		shop := w.residentCounterSupply(e, false).shop
 		if shop == nil {
 			shop = w.residentJunkOffer(e, e.floor, false).shop // #646
 		}
@@ -923,13 +923,44 @@ func (w *World) stepResidentRuleAction(e *entity) {
 	w.walkAIResident(e, goal)
 }
 
+func (w *World) residentCashSaleTrip(e *entity) bool {
+	r := e.aiActor.resident
+	finalSale := r.livelihood != nil && w.now().Before(r.livelihood.FinalSaleUntil) && w.residentCashShortfall(e) > 0
+	return !w.aiActors.adaptiveTraining || r.fundingTreatment || finalSale || ordinaryMarketTrip(r.intent) && (w.now().Before(r.intent.Until) || r.returning && r.intent.MarketReturn)
+}
+
+// A full bag can independently trigger a return on the tick after a
+// decision, or survive a reload with no intent. Returning alone is not
+// an instruction to sell a pet. Explicit market work and emergency
+// treatment still use the complete market quote.
+func (w *World) walkResidentHomeMarket(e *entity) bool {
+	r := e.aiActor.resident
+	// The short market intent may expire during the walk. An ordinary
+	// market trip still gets a fresh quote, never a saved price or pet.
+	if w.residentCashSaleTrip(e) {
+		return w.walkResidentTownMarket(e, 0)
+	}
+	if e.floor != r.circuit.villageFloor || w.residentClinicBeforeMarket(e) {
+		return false
+	}
+	offer, door := w.residentTownItemSale(e, true)
+	if !residentSaleFreesSlot(e, offer) {
+		return false
+	}
+	return w.walkResidentSale(e, offer, door, 0)
+}
+
 func (w *World) walkResidentTownMarket(e *entity, minimumProceeds int) bool {
-	p, r := e.aiActor, e.aiActor.resident
-	circuit := r.circuit
+	circuit := e.aiActor.resident.circuit
 	if e.floor != circuit.villageFloor || w.residentClinicBeforeMarket(e) {
 		return false
 	}
 	offer, door := w.residentBestTownSale(e)
+	return w.walkResidentSale(e, offer, door, minimumProceeds)
+}
+
+func (w *World) walkResidentSale(e *entity, offer residentShopOffer, door aiWaypoint, minimumProceeds int) bool {
+	p, circuit := e.aiActor, e.aiActor.resident.circuit
 	if offer.shop == nil || offer.cashValue(minimumProceeds) < minimumProceeds {
 		return false
 	}
@@ -1210,6 +1241,15 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 	case "help":
 		return w.helpNearbyResident(e)
 	case "market":
+		if bid.bagOnly {
+			door, ok := w.residentBagSaleDoor(e)
+			if !ok {
+				return false
+			}
+			e.aiActor.goal = "整理背包 · 去道具店"
+			w.walkAIResident(e, door)
+			return true
+		}
 		shortfall := w.residentCashShortfall(e)
 		if shortfall > 0 && w.walkResidentTownMarket(e, shortfall) {
 			return true
@@ -1234,7 +1274,13 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if sale, _ := w.residentBestTownSale(e); sale.shop == nil || w.residentDeferProtectedSeaMarketReturn(e, shortfall) {
 				return false
 			}
-			e.aiActor.resident.returning = true
+			r := e.aiActor.resident
+			// A fallback bid can start a trip while another goal is selected.
+			if !ordinaryMarketTrip(r.intent) {
+				r.intent = residentIntent{Goal: "market", Until: w.now()}
+			}
+			r.intent.MarketReturn = true
+			r.returning = true
 			return w.travelAIResident(e)
 		}
 	case "freight":
@@ -1637,7 +1683,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 			r.criticalSince = now
 		}
 		canUnload := residentFullBag(e) && !residentHasFreight(e) && (!w.aiActors.adaptiveTraining ||
-			w.residentOverflowSlot(e, false) >= 0 || w.residentMeatOffer(e, r.circuit.marketFloor, false).shop != nil ||
+			w.residentOverflowSlot(e, false) >= 0 || w.residentSupplyOffer(e, r.circuit.marketFloor, false, !w.residentCashSaleTrip(e)).shop != nil ||
 			w.residentGearOffer(e, r.circuit.gearShopFloor, false).shop != nil ||
 			w.residentGearOffer(e, r.circuit.accessoryShopFloor, false).shop != nil ||
 			w.residentHasHomeJunkSale(e))
@@ -1659,6 +1705,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 				reason = "背包已满，有货可出售，回村卸货"
 			}
 			if reason != "" {
+				r.intent.MarketReturn = false
 				r.returning = true
 				w.recordAIProfile(e.aiActor, "补给", reason)
 			}
@@ -1695,7 +1742,7 @@ func (w *World) prepareAIResident(e *entity) bool {
 	if residentShopInterior(e) && w.residentClinicBeforeMarket(e) {
 		return false
 	}
-	if (e.floor == r.circuit.marketFloor && w.sellResidentMeat(e)) ||
+	if (e.floor == r.circuit.marketFloor && w.sellResidentHomeSupply(e)) ||
 		((e.floor == r.circuit.gearShopFloor || e.floor == r.circuit.accessoryShopFloor) && w.sellResidentGear(e)) {
 		return true
 	}

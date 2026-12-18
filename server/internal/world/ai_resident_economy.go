@@ -141,10 +141,10 @@ func (o residentShopOffer) cashValue(shortfall int) int {
 	return o.total
 }
 
-func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+func (w *World) residentTownItemSale(e *entity, whole bool) (residentShopOffer, aiWaypoint) {
 	r := e.aiActor.resident
 	c, side := r.circuit, r.doorOffset
-	best, door := w.residentMeatOffer(e, c.marketFloor, false), c.enterMarket[side]
+	best, door := w.residentSupplyOffer(e, c.marketFloor, false, whole), c.enterMarket[side]
 	shortfall := w.residentCashShortfall(e)
 	for _, entry := range []aiWaypoint{c.enterGearShop, c.enterAccessoryShop} {
 		if offer := w.residentGearOffer(e, entry.exitFloor, false); offer.total > best.cashValue(shortfall) {
@@ -158,6 +158,14 @@ func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) 
 			best, door = offer, entry
 		}
 	}
+	return best, door
+}
+
+func (w *World) residentBestTownSale(e *entity) (residentShopOffer, aiWaypoint) {
+	best, door := w.residentTownItemSale(e, false)
+	r := e.aiActor.resident
+	c, side := r.circuit, r.doorOffset
+	shortfall := w.residentCashShortfall(e)
 	slot := w.residentSalePetSlot(e)
 	if shop := w.residentPetBuyer(e, c.petShopFloor, slot, false); shop != nil {
 		if price := w.petSellCost(e, shop, e.pets.Pets[slot]); price > best.cashValue(shortfall) {
@@ -245,6 +253,10 @@ func (w *World) stepResidentTreatmentSale(e *entity) bool {
 }
 
 func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentShopOffer {
+	return w.residentSupplyOffer(e, floor, nearby, false)
+}
+
+func (w *World) residentSupplyOffer(e *entity, floor int, nearby, whole bool) residentShopOffer {
 	stock, supply := 0, map[int]int{}
 	shortfall := w.residentCashShortfall(e)
 	meatReserve := w.residentMarketRationReserve(e, shortfall)
@@ -339,7 +351,7 @@ func (w *World) residentMeatOffer(e *entity, floor int, nearby bool) residentSho
 			if meat && meatReserve < residentMeatReserve {
 				count = min(count, max(stock-residentMeatReserve, (shortfall+price-1)/price))
 			}
-			if count <= 0 {
+			if count <= 0 || whole && count != item.count() {
 				continue
 			}
 			total := count * price
@@ -390,8 +402,27 @@ func (w *World) residentMarketRationReserve(e *entity, shortfall int) int {
 	return 2
 }
 
+// Prefer a whole stack at the counter too. A partial sale can consume
+// the entire surplus and leave no free slot for the interrupted task.
+func (w *World) residentCounterSupply(e *entity, nearby bool) residentShopOffer {
+	if w.freeBagSlots(e) < 3 && e.floor == e.aiActor.resident.circuit.marketFloor && !w.residentCashSaleTrip(e) {
+		whole := w.residentSupplyOffer(e, e.floor, nearby, true)
+		if whole.shop != nil {
+			return whole
+		}
+	}
+	return w.residentMeatOffer(e, e.floor, nearby)
+}
+
 func (w *World) sellResidentMeat(e *entity) bool {
-	offer := w.residentMeatOffer(e, e.floor, true)
+	return w.sellResidentSupplyOffer(e, w.residentMeatOffer(e, e.floor, true))
+}
+
+func (w *World) sellResidentHomeSupply(e *entity) bool {
+	return w.sellResidentSupplyOffer(e, w.residentCounterSupply(e, true))
+}
+
+func (w *World) sellResidentSupplyOffer(e *entity, offer residentShopOffer) bool {
 	if offer.shop == nil {
 		return false
 	}
