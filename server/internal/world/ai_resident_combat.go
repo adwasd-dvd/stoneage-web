@@ -632,5 +632,20 @@ func residentPetCanAttackToRemoveThreat(ft *fight, player, pet *battle.Fighter, 
 	return power*4 >= foe.HP*5 && residentConcentratedPressure(ft, pet, target)*3 < pet.HP*2
 }
 
+// D11 needs a fit pair to leave the victory tile. In a solo tour without
+// field heals, avoid exposing the resident when the pet can finish alone.
+// A missed estimate must not hold the resident in guard indefinitely.
+func (w *World) guardSOTFinisher(e *entity, ft *fight, target int) bool {
+	if !sotGuardian(ft.room.npc) || len(ft.room.members) != 1 || e.party != nil ||
+		e.assistTask == nil || !e.assistTask.sotAttempted || e.assistTask.start.ID != sotPrefix+"D-11" ||
+		ft.b.Turn > 2*len(sotBattle.foes) {
+		return false
+	}
+	b, n := sotProgress(e)
+	pet, foe := ft.b.F[ft.slot+5], ft.b.F[target]
+	return b == 1 && n == 11 && ft.b.EstimateNormalHit(pet, foe) >= foe.HP &&
+		!w.residentHasHealingSpirit(e) && w.residentRecoverySlotFor(e, true, false, ft.b.F[ft.slot].MaxHP) < 0
+}
+
 // Share a committed normal-attack target with the allied fighter closest
 // in initiative. This also lets residents follow a human teammate's target.
