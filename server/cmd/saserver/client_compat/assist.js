@@ -981,6 +981,8 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
+const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"]]);
+
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
   // Older catalogs have no personal fish hint. Preserve their combined entry.
@@ -1034,14 +1036,30 @@ export function taskChoices(catalog, handoffs = []) {
     const suggested = walk?.[1] || (advice && choices.has(advice.script) ? advice.script : "");
     return [{ ...group, label, choices, target, suggested, hint }];
   });
-  for (const [key, name] of [["marefia", "MM"], ["doctor", "恐龙博士"]]) {
+  for (const [key, name] of journeys) {
     const journey = handoffs.find(h => h.group === key);
     if (!journey) continue;
     const title = name + " · 按进度继续";
     const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
     const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
-    fixed.push({ title, label: title, handoff: key, target, hint,
-      choices: new Map(target ? [[target, "下一步"]] : []) });
+    const choices = new Map(target ? [[target, "下一步"]] : []);
+    if (key === "north-34") {
+      const side = handoffs.find(h => h.group === "north-34-optional")?.script;
+      if (target && side && side !== target && available.has(side) && catalog.some(e => e.id === side && e.native)) choices.set(side, "可选带路");
+      // Carry over only the walks explicitly offered at this checkpoint.
+      const reason = catalog.find(e => e.id === target)?.reason || "";
+      for (const line of sotLines) {
+        for (const [step, id] of line.walks) {
+          if (step !== target || id.startsWith("quest:") || !available.has(id)) continue;
+          const entry = catalog.find(e => e.native && e.id === id);
+          const title = entry?.title?.replace(/^萨岛环岛 SOT-[CD] · /, "");
+          if (title && (reason.includes("可选「" + title + "」") || reason.includes("可选「" + entry.title + "」"))) {
+            choices.set(id, "可选带路");
+          }
+        }
+      }
+    }
+    fixed.push({ title, label: title, handoff: key, target, hint, choices });
   }
   fixed.push(...northIslandChoices(catalog));
   // A source folder contains alternatives, never an automatic chain.
@@ -1529,7 +1547,7 @@ export class FieldAssist {
       try {
         if (this.run || this.serverTask || this.startButton.disabled || !["general", "script"].includes(this.page)) return;
         const chosen = this.catalog?.find((entry) => entry.id === this.catalogID);
-        if (this.page === "script" && this.taskOptions.some(g => g.title === this.taskPicker.value && ["marefia", "doctor"].includes(g.handoff))) {
+        if (this.page === "script" && this.taskOptions.some(g => g.title === this.taskPicker.value && journeys.has(g.handoff))) {
           if (chosen?.native) this.checkTarget(chosen);
           else this.host.requestCatalog?.();
           return;
@@ -2329,7 +2347,9 @@ export class FieldAssist {
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
-    if (["marefia", "doctor"].includes(group?.handoff)) this.catalogID = entries[0]?.id || null;
+    if (journeys.has(group?.handoff) && group.choices.get(this.catalogID) !== "可选带路") {
+      this.catalogID = entries.some(e => e.id === group.target) ? group.target : null;
+    }
     // Never leave a different, hidden script armed after changing filters.
     if (this.catalogID && !entries.some((entry) => entry.id === this.catalogID)) this.catalogID = null;
     const pending = this.checkingTarget || this.preparingRoute;
@@ -3143,7 +3163,7 @@ export class FieldAssist {
   // quest, bag and pet updates and keep the normal confirmation flow intact.
   questProgressChanged(message) {
     const visible = () => this.page === "script" && !this.panel.hidden &&
-      this.taskOptions.some(g => g.title === this.taskPicker.value && ["shinzo", "sky", "seal", "marefia", "doctor"].includes(g.handoff));
+      this.taskOptions.some(g => g.title === this.taskPicker.value && (["shinzo", "sky", "seal"].includes(g.handoff) || journeys.has(g.handoff)));
     if (!visible()) { this.progressPets = this.progressItems = null; return; }
     if (message?.t === "Pets" || message?.t === "Inventory") {
       const key = message.t === "Pets" ? "progressPets" : "progressItems";

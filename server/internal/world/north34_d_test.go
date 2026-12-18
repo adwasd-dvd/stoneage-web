@@ -28,6 +28,7 @@ func northIslandPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload fu
 	}
 	exChar(w, id, func(e *entity) {
 		south35Walk(w, e, aiWaypoint{x: 65, y: 58})
+		checkNorthNext(t, w, e, northTen, sotApproach)
 		if !walkAbu(t, w, e, sotApproach) || e.floor != 1000 || e.x != 33 || e.y != 57 || w.hasItem(e, 2575) || e.char.Gold != gold-cost {
 			t.Error("free walk", e.floor, e.x, e.y)
 		}
@@ -48,6 +49,7 @@ func northIslandPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload fu
 			return
 		}
 		south35Walk(w, e, aiWaypoint{x: 33, y: 57})
+		checkNorthCounter(t, w, e, map[bool]string{true: "C", false: "D"}[c])
 		if c {
 			prize = playC(t, w, e)
 			cost += 2000
@@ -67,6 +69,12 @@ func northIslandPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload fu
 		}
 		if e.char.Gold != gold-cost || e.char.Pool != pool || !w.hasItem(e, 2448) || !w.hasItem(e, 2415) || !w.hasItem(e, abuWater) || w.hasItem(e, 13061) || w.hasItem(e, 13062) {
 			t.Error("island rewards", e.char.Gold, residentScriptItemCounts(e))
+		}
+		w.placeOnFloor(e, 1000, 33, 57, 0)
+		checkNorthCounter(t, w, e, map[bool]string{true: "C", false: "D"}[c])
+		if !c {
+			e.setEventDone(17)
+			checkNorthCounter(t, w, e, "C")
 		}
 	})
 }

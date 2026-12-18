@@ -285,7 +285,8 @@ func (w *World) AssistCatalogRequest(charID, checkSeq int) {
 			}
 			return strings.Compare(a.Title, b.Title)
 		})
-		e.client.Send(&proto.AssistCatalog{CheckSeq: checkSeq, Scripts: entries, Handoffs: w.assistHandoffs(e)})
+		handoffs := append(w.assistHandoffs(e), w.northHandoffs(e, entries)...)
+		e.client.Send(&proto.AssistCatalog{CheckSeq: checkSeq, Scripts: entries, Handoffs: handoffs})
 	})
 }
 

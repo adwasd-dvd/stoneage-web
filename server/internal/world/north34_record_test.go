@@ -96,6 +96,7 @@ func north34Record(t *testing.T, mail, dragon bool) {
 			}
 			w.ItemUse(id, slot, 0)
 			exChar(w, id, func(e *entity) {
+				checkNorthNext(t, w, e, northTen, mineID)
 				if e.floor != 1000 || !mineStart(t, w, e) {
 					t.Error("mine start")
 					return
@@ -148,6 +149,7 @@ func north34Record(t *testing.T, mail, dragon bool) {
 				if at.home == 2006 {
 					south35Walk(w, e, aiWaypoint{x: 10, y: 26, exitFloor: 2000})
 				}
+				checkNorthNext(t, w, e, northTen, mengID)
 				if e.floor != 2000 || w.mengEntry(e).GoldBudget != cost || !mengStart(t, w, e) {
 					t.Errorf("meng start %d %d,%d", e.floor, e.x, e.y)
 					return
@@ -167,11 +169,12 @@ func north34Record(t *testing.T, mail, dragon bool) {
 			}
 			w.ItemUse(id, slot, 0)
 			reload()
-			exChar(w, id, func(e *entity) { north34Sadon(t, w, e) })
+			exChar(w, id, func(e *entity) { checkNorthNext(t, w, e, northTen, sadonID); north34Sadon(t, w, e) })
 			reload()
 			exChar(w, id, func(e *entity) { north34EndSadon(t, w, e, 49000-cost, mail) })
 			if mail {
 				exChar(w, id, func(e *entity) {
+					checkNorthNext(t, w, e, northTen, marjuApproachID)
 					a := w.marjuApproachEntry(e)
 					if a.Reason == "" || a.Progress != "萨顿已交件" || a.GoldBudget != 0 {
 						t.Error("missing transfer guidance")
@@ -212,6 +215,7 @@ func north34Record(t *testing.T, mail, dragon bool) {
 				confirmNorthFlights(t, w, id)
 				reload()
 				exChar(w, id, func(e *entity) {
+					checkNorthNext(t, w, e, northTen, northFlower)
 					checkNorthAxe(t, w, e, 42950-cost)
 					if at.home != 7407 {
 						checkNorthWell(t, w, e)
