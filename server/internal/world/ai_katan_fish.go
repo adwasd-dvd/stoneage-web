@@ -221,6 +221,9 @@ func (w *World) katanTrainee(e *entity, slot int) bool {
 // Avoid diverting an active trainee to a hall where the resident cannot
 // collect them. Leave existing rites and in-hall bag management alone.
 func (w *World) deferRiteForKatan(e *entity, id string) bool {
+	if id == "adult-rite" && e.floor == 1000 && !e.eventNow(4) && !e.eventDone(4) && w.katanConnectionReady(e) {
+		return true
+	}
 	return id == "adult-rite" && e.floor != adultRiteHall && !e.eventNow(4) && !e.eventDone(4) &&
 		e.eventNow(35) && w.katanTrainee(e, e.pets.Battle) && w.freeBagSlots(e) < adultRiteBagSlots
 }

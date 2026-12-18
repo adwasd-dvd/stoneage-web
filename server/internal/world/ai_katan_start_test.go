@@ -14,22 +14,24 @@ import (
 )
 
 func TestKatanFishStart(t *testing.T) {
-	testKatanFishStart(t, false, false, false)
+	testKatanFishStart(t, false, false, false, false)
 }
 
 func TestKatanSamAfterFirstCatch(t *testing.T) {
-	testKatanFishStart(t, true, false, false)
+	testKatanFishStart(t, true, false, false, false)
 }
 
 func TestKatanSamWithStoredCompanion(t *testing.T) {
-	testKatanFishStart(t, true, true, false)
+	testKatanFishStart(t, true, true, false, false)
 }
 
 func TestKatanSamFirstFieldCare(t *testing.T) {
-	testKatanFishStart(t, true, false, true)
+	testKatanFishStart(t, true, false, true, false)
 }
 
-func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
+func TestKatanSamContinuous(t *testing.T) { testKatanFishStart(t, true, false, false, true) }
+
+func testKatanFishStart(t *testing.T, pair, stored, observeCare, continuous bool) {
 	lib := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if lib == "" {
 		t.Skip("requires imported scripts")
@@ -100,7 +102,64 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 			}
 		}
 		var sam *residentScriptRun
-		if pair && finished {
+		savedGift := 0
+		if continuous && finished {
+			var deadline time.Time
+			var giftEnemy int
+			seen := map[int]bool{}
+			bought, healed, landed := false, false, false
+			for i := 0; i < 4800; i++ {
+				time.Sleep(300 * time.Millisecond)
+				stop := false
+				w.Do(func() {
+					r := a.resident
+					seen[e.floor] = true
+					if i == 0 {
+						deadline = r.nextScriptTrial
+						if r.katanConnection == nil || r.katanConnection != w.petAt(e, 0) || !deadline.After(w.now()) || w.katanSamTrip(e) == nil {
+							t.Error("missing connection")
+							stop = true
+							return
+						}
+						// A replacement of the same species must not inherit the connection.
+						copyPet := *r.katanConnection
+						bag, probe := *e.pets, *e
+						bag.Pets[0] = &copyPet
+						probe.pets = &bag
+						if w.katanSamTrip(&probe) != nil {
+							t.Error("substitute accepted")
+						}
+					}
+					if gift := w.petAt(e, 1); giftEnemy == 0 && gift != nil && !gift.KatanCatch && r.ledger.GiftStage == nil {
+						giftEnemy = gift.EnemyID
+					}
+					if e.floor == 2005 && w.petAt(e, 0).HP == w.petMaxHP(w.petAt(e, 0)) {
+						healed = true
+					}
+					if e.floor == 2000 && w.countItem(e, 13041) == 1 && e.char.Gold == 90460 {
+						bought = true
+					}
+					if bought && e.floor == 1000 && !w.hasItem(e, 13041) {
+						landed = true
+					}
+					if run := r.script; sam == nil && run != nil && run.entryID == airlineFishSam {
+						sam = run
+						if !run.entryAt.Before(deadline) || !deadline.Equal(r.nextScriptTrial) {
+							t.Error("lost trial cooldown")
+						}
+					}
+					stop = e.fight == nil && sam != nil && (sam.huntCaught || r.script != sam)
+				})
+				if stop {
+					break
+				}
+			}
+			if !healed || !landed || !seen[2006] || !seen[1100] || giftEnemy == 0 {
+				t.Errorf("crossing maps=%v healed=%v bought=%v landed=%v gift=%d", seen, healed, bought, landed, giftEnemy)
+			}
+			savedGift = giftEnemy
+		}
+		if pair && finished && !continuous {
 			w.Do(func() {
 				// Isolate the second walk from transfer, cooldown and bid selection.
 				if !hunt.huntCaught {
@@ -155,7 +214,11 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 		if pair {
 			want = append(want, 223)
 		}
-		if e == nil || !e.eventNow(35) || next.hasItem(e, 2607) || e.pets.freeCount() != PetSlots-len(want) {
+		free := PetSlots - len(want)
+		if continuous {
+			free--
+		}
+		if e == nil || !e.eventNow(35) || next.hasItem(e, 2607) || e.pets.freeCount() != free {
 			t.Fatal("invalid stage after reload")
 		}
 		if stored {
@@ -172,6 +235,13 @@ func testKatanFishStart(t *testing.T, pair, stored, observeCare bool) {
 			if !found {
 				t.Errorf("missing marked fish %d after reload", temp)
 			}
+		}
+		if continuous {
+			gift := next.petAt(e, 1)
+			if gift == nil || gift.EnemyID != savedGift || gift.KatanCatch || gift.Owner != e.char.ID || e.char.Gold != 90460 || next.hasItem(e, 13041) || next.countItem(e, 13066) != 1 || e.eventNow(4) || e.eventDone(4) {
+				t.Fatal("unexpected gift, fare or quest after reload")
+			}
+			return
 		}
 		if pair {
 			first, second := next.petAt(e, 0), next.petAt(e, 1)

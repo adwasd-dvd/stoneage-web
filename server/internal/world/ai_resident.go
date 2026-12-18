@@ -199,6 +199,8 @@ type aiResident struct {
 	nextActivityReview                           time.Time
 	script                                       *residentScriptRun
 	katanRoad                                    []aiWaypoint
+	katanConnection                              *Pet
+	katanUntil                                   time.Time
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	captureStorage                               *captureStorageTrip
 	shinzoStorage                                *shinzoStorageTrip
@@ -632,6 +634,9 @@ func (w *World) stepAIResident(e *entity) {
 		}
 	}
 	if w.aiActors.adaptiveTraining && r.scriptCheckpoint == nil && w.stepKatanReturn(e) {
+		return
+	}
+	if r.katanConnection != nil && w.resumeKatanAfterCare(e) {
 		return
 	}
 	if w.aiActors.adaptiveTraining && r.script == nil && !e.eventDone(4) {
