@@ -720,6 +720,10 @@ type residentSpendBlocked struct{ pet, item int }
 // is open now; the model sees the first residentSpendCandidates. It also
 // reports what stopped the nearest offer of each kind.
 func (w *World) residentSpendCandidates(e *entity, budget float64) ([]*residentExchangeOffer, residentSpendBlocked) {
+	return w.residentSpendCandidatesFor(e, budget, false)
+}
+
+func (w *World) residentSpendCandidatesFor(e *entity, budget float64, foodOnly bool) ([]*residentExchangeOffer, residentSpendBlocked) {
 	r := e.aiActor.resident
 	taken := map[string]bool{}
 	for _, entry := range r.ledger.Entries {
@@ -729,6 +733,9 @@ func (w *World) residentSpendCandidates(e *entity, budget float64) ([]*residentE
 	blocked := residentSpendBlocked{spendBlockNone, spendBlockNone}
 	nearest := map[string]int{"pet": -1, "item": -1}
 	for _, offer := range w.residentPetCatalog().offers {
+		if foodOnly && (offer.item == nil || residentPetFoodLoyalty(offer.item) <= 0) {
+			continue
+		}
 		code, passed, _ := w.residentSpendBlockReason(e, offer, budget)
 		if code == spendBlockNone {
 			offers = append(offers, offer)
@@ -794,13 +801,18 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	}
 	trigger, kind := w.residentSpendTrigger(e)
 	risk := w.residentSpendRisk(e)
+	var mount *Pet
 	switch {
 	case risk.Trigger && trigger != "":
 		trigger += "；" + risk.text()
 	case risk.Trigger:
 		trigger = risk.text()
 	case trigger == "":
-		return false
+		mount = w.residentMountFoodNeed(e)
+		if mount == nil {
+			return false
+		}
+		trigger, kind = fmt.Sprintf("骑乘%s可提升战力，忠诚 %d/100，缺宠物食品", mount.displayName(), w.petLoyalty(e, mount)), spendTriggerMountFood
 	}
 	funnel := &w.aiActors.spendFunnel
 	funnel.consider(kind, risk)
@@ -809,7 +821,21 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	if base, _ := w.residentSpendBudgetBase(e, risk); budget > base {
 		funnel.FloorRaised++
 	}
-	open, blocked := w.residentSpendCandidates(e, budget)
+	open, blocked := w.residentSpendCandidatesFor(e, budget, mount != nil)
+	if mount != nil {
+		gap := 100 - w.petLoyalty(e, mount)
+		slices.SortStableFunc(open, func(a, b *residentExchangeOffer) int {
+			if d := cmp.Compare(a.price, b.price); d != 0 {
+				return d
+			}
+			boostA, boostB := residentPetFoodLoyalty(a.item), residentPetFoodLoyalty(b.item)
+			// Prefer covering the whole gap to saving a few excess points.
+			if d := cmp.Compare(min(gap, boostB), min(gap, boostA)); d != 0 {
+				return d
+			}
+			return cmp.Compare(boostA, boostB)
+		})
+	}
 	if len(open) == 0 {
 		funnel.NoCandidates++
 		funnel.NoCandidatesPet.add(blocked.pet)
@@ -819,6 +845,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	// The model sees the most valuable offers; an offer that directly fixes
 	// the diagnosed shortfall always stays among them.
 	fix := residentSpendFix(open, w.residentSpendShortfall(e, kind, risk))
+	if mount != nil {
+		fix = open[0]
+	}
 	var bow *residentExchangeOffer
 	if kind == spendTriggerSurplus && !risk.Trigger {
 		bow = w.marefiaFinalBow(e, open)
@@ -836,6 +865,11 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	// The rule takes the offer that fixes the shortfall. A base trigger
 	// without one prefers the MM bow for surplus, otherwise the highest price.
 	commit := func(offer *residentExchangeOffer, decider, reason string) bool {
+		if mount != nil {
+			if other, _ := w.residentSpendTrigger(e); other != "" || w.residentSpendRisk(e).Trigger || !w.residentAtExchangeCounter(e) || w.residentMountFoodNeed(e) != mount {
+				return false
+			}
+		}
 		if offer == bow {
 			// A model reply can arrive after a change of pet or equipment.
 			if _, k := w.residentSpendTrigger(e); k != spendTriggerSurplus || w.residentSpendRisk(e).Trigger || w.marefiaFinalBow(e, open) != bow {
@@ -847,7 +881,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	rule := func(why string, needOnly bool) bool {
 		funnel.Fallback++
 		if fix != nil {
-			return w.commitResidentExchange(e, fix, trigger, "规则", why+"，选能直接补上短板的条目")
+			return commit(fix, "规则", why+"，选能直接补上短板的条目")
 		}
 		if bow != nil && !needOnly {
 			return commit(bow, "规则", why+"，换弓为 MM 免气治疗")
@@ -867,6 +901,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			Grade: offer.grade, Price: offer.price, Name: offer.name(), Box: offer.box != nil}
 		if offer.item != nil {
 			candidates[i].Use, _ = w.residentItemUse(e, offer.item)
+			if mount != nil {
+				candidates[i].Use += fmt.Sprintf("，标称忠诚 +%d，实际有浮动，当前 %d/100", residentPetFoodLoyalty(offer.item), w.petLoyalty(e, mount))
+			}
 			if offer == bow {
 				candidates[i].Use += "，可为 MM 免气治疗"
 			}
@@ -1161,4 +1198,20 @@ func (w *World) stepResidentSpendRoom(e *entity) bool {
 		w.saveAIActor(e)
 	}
 	return true
+}
+
+// Spend scarce points only for a mount that would help now. An ordinary
+// level-up can close the gap while a newborn is still being raised.
+func (w *World) residentMountFoodNeed(e *entity) *Pet {
+	r := e.aiActor.resident
+	if e.pets.Ride >= 0 || w.game.Ride == nil || e.char.Pig > 0 || r.returning || r.practicePet != nil ||
+		r.pendingSupply != nil || r.sharedAssist != nil || e.assistTask != nil || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return nil
+	}
+	pet, target := w.residentPetNeedingFood(e)
+	if pet == nil || target != 100 || doctorRecruit(e, pet) || pet.HP*10 < w.petMaxHP(pet)*3 ||
+		w.residentMountValue(e, pet) <= w.residentMountValue(e, nil) || w.residentPetFoodReady(e) {
+		return nil
+	}
+	return pet
 }

@@ -254,6 +254,7 @@ const (
 	spendTriggerWeakPet
 	spendTriggerStall
 	spendTriggerSurplus
+	spendTriggerMountFood
 	spendTriggerNone = -1
 )
 
@@ -314,12 +315,13 @@ type ResidentSpendFunnel struct {
 // ResidentSpendTriggers: Total counts every check where a trigger held.
 // RankRisk can overlap one of the four base kinds.
 type ResidentSpendTriggers struct {
-	Total    uint64 `json:"total"`
-	NoPet    uint64 `json:"no_pet"`
-	WeakPet  uint64 `json:"weak_pet"`
-	Stall    uint64 `json:"stall"`
-	Surplus  uint64 `json:"surplus"`
-	RankRisk uint64 `json:"rank_risk"`
+	Total     uint64 `json:"total"`
+	NoPet     uint64 `json:"no_pet"`
+	WeakPet   uint64 `json:"weak_pet"`
+	Stall     uint64 `json:"stall"`
+	Surplus   uint64 `json:"surplus"`
+	MountFood uint64 `json:"mount_food"`
+	RankRisk  uint64 `json:"rank_risk"`
 }
 
 // ResidentSpendLives groups by life as the gift ladder does.
@@ -416,6 +418,8 @@ func (f *ResidentSpendFunnel) consider(kind int, risk residentSpendRisk) {
 		f.Considered.Stall++
 	case spendTriggerSurplus:
 		f.Considered.Surplus++
+	case spendTriggerMountFood:
+		f.Considered.MountFood++
 	}
 	if risk.Trigger {
 		f.Considered.RankRisk++

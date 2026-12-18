@@ -29,13 +29,19 @@ func (w *World) residentPetNeedingFood(e *entity) (*Pet, int) {
 	}
 	var mount *Pet
 	bestLoyalty := -1
+	bestUseful := false
 	if w.game.Ride != nil && w.rideSprite(e) == 0 {
 		for i, pet := range e.pets.Pets {
 			if i == e.pets.Battle || !w.residentBattlePetAvailable(e, i) || w.rideRequirements(e, pet, false) != "ok" {
 				continue
 			}
-			if loyalty := w.petLoyalty(e, pet); loyalty < 100 && loyalty > bestLoyalty {
-				mount, bestLoyalty = pet, loyalty
+			loyalty := w.petLoyalty(e, pet)
+			if loyalty >= 100 {
+				continue
+			}
+			useful := !doctorRecruit(e, pet) && pet.HP*10 >= w.petMaxHP(pet)*3 && w.residentMountValue(e, pet) > w.residentMountValue(e, nil)
+			if useful && !bestUseful || useful == bestUseful && loyalty > bestLoyalty {
+				mount, bestLoyalty, bestUseful = pet, loyalty, useful
 			}
 		}
 	}
