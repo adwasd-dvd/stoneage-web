@@ -677,6 +677,14 @@ func (w *World) recordResidentBBSAdoption(e *entity, id int, window residentBBSW
 	if post == nil || post.Author == e.aiActor.key {
 		return false
 	}
+	// The reader may already have been two levels from the report when
+	// choosing it. Never add the reader's own tolerance a second time.
+	// Include battle levels as well as the level at settlement.
+	low, high := post.Training.LevelMin-2, post.Training.LevelMax+2
+	if window.level < low || window.level > high ||
+		window.bounds.low > 0 && (window.bounds.low < low || window.bounds.high > high) {
+		return false
+	}
 	// Conditions can change after selection. A mixed or unknown pace
 	// gives no comparable result, including for the failure counters.
 	if post.Training.Pace <= 0 || post.Training.Pace != w.stableBBSPace(window.started, w.now(), window.pace) {
