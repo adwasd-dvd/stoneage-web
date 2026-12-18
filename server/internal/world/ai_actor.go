@@ -1438,6 +1438,9 @@ func (w *World) aiBattleCommands(e *entity) {
 				}
 			}
 		}
+		if ft.room.pvp && w.aiActors.adaptiveTraining && command.Kind == battle.Attack && command.Skill == nil {
+			command.Skill = residentDuelControl(e, ft, pet, target)
+		}
 		if adaptivePvE && command.Kind == battle.Attack && command.Skill == nil && !petMayFall && !canFinish && enemies == 1 && incoming*5 < player.HP && protected < 0 && baby < 0 {
 			command.Skill = residentDonationSkill(e, ft, pet, target)
 			if command.Skill == nil && !canRemoveThreat {

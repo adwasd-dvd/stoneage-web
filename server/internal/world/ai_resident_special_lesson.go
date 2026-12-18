@@ -48,7 +48,7 @@ func villagePhysicalSkill(s *data.Skill) bool {
 	return false
 }
 
-func residentLessonOffer(village bool, s *data.Skill) bool {
+func residentLessonOffer(village, dueling bool, s *data.Skill) bool {
 	if !village {
 		return residentFieldTechnique(s)
 	}
@@ -58,7 +58,7 @@ func residentLessonOffer(village bool, s *data.Skill) bool {
 	case 830, 612:
 		return residentFieldTechnique(s)
 	}
-	return villagePhysicalSkill(s) || villageBoost(s)
+	return villagePhysicalSkill(s) || villageBoost(s) || villageControl(s) && (s.ID == 580 || dueling)
 }
 
 // At both manor shops a counter separates the reachable aisle from
@@ -97,7 +97,7 @@ func (w *World) stepResidentSpecialLesson(e *entity) bool {
 			continue
 		}
 		for i, s := range w.petSkillShopList(n) {
-			if !residentLessonOffer(n.npc.IsVillageTrainer(), s) || slices.Contains(p.Skills[:], s.ID) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
+			if !residentLessonOffer(n.npc.IsVillageTrainer(), e.fs&fsDuel != 0, s) || slices.Contains(p.Skills[:], s.ID) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
 				continue
 			}
 			goal := specialLessonGoal(n)
@@ -146,6 +146,9 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 	for i, s := range pet.Skills {
 		if pet.ForgottenSkillMask()&(1<<i) != 0 {
 			continue
+		}
+		if villageControl(s) && s.ID == 580 && foe.HP > 2*(ft.b.EstimateNormalHit(pet, foe)+ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)) && ft.b.SilenceThreat(pet, foe) {
+			return s
 		}
 		if villageBoost(s) && worthwhileVillageBoost(ft, pet, foe, s) {
 			return s
