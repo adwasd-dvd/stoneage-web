@@ -13,6 +13,7 @@ import (
 )
 
 type residentIntent struct {
+	MarketReturn bool `json:"marketReturn,omitempty"`
 	// Retain only a non-spending activity, never old bids or authorizations.
 	AfterCraft string                 `json:"afterCraft,omitempty"`
 	Goal       string                 `json:"goal"`
@@ -23,6 +24,7 @@ type residentIntent struct {
 }
 
 type residentBid struct {
+	bagOnly         bool   // A training bag remedy never authorizes selling pets or opening a stall.
 	questSeconds    int    // World-only estimate for the selected native quest.
 	marefiaLeg      string // Live departure only.
 	practiceFeather *Item  // Only the carried ticket selected by this live bid.
@@ -107,7 +109,7 @@ func (w *World) setResidentIntentRanking(e *entity, goal, reason string, ranking
 			}
 		}
 	}
-	r.intent = residentIntent{AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
+	r.intent = residentIntent{MarketReturn: goal == "market" && r.returning, AfterCraft: after, Goal: goal, Reason: reason, Until: w.now().Add(duration), Ranking: ranking, State: state}
 	if changed {
 		w.recordAIProfile(e.aiActor, "打算", fmt.Sprintf("%s · %s", residentIntentName(goal), reason))
 	}

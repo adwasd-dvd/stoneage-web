@@ -368,21 +368,27 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 			return true
 		})
 	}
-	if w.freeBagSlots(e) < 3 && (w.residentOverflowSlot(e, false) >= 0 || w.residentSalePetSlot(e) >= 0 ||
-		w.residentMeatOffer(e, c.marketFloor, false).shop != nil ||
-		w.residentGearOffer(e, c.gearShopFloor, false).shop != nil ||
-		w.residentHasHomeJunkSale(e) || !residentInTown(e) && len(w.residentFieldJunk(e, false)) > 0) {
-		fix(residentOptionBag, "整理背包：丢弃多余杂物或回村出售", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
-			if w.discardResidentOverflow(e, false) || w.dropResidentFieldJunk(e) {
+	if free && d.hasGap(residentGapBag) && w.freeBagSlots(e) < 3 {
+		if w.residentOverflowSlot(e, false) >= 0 || !residentInTown(e) && len(w.residentFieldJunk(e, false)) > 0 {
+			fix(residentOptionBag, "整理背包：清理多余杂物", func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+				return w.freeBagSlots(e) < 3 && (w.discardResidentOverflow(e, false) || w.dropResidentFieldJunk(e))
+			})
+		} else if _, ok := w.residentBagSaleDoor(e); ok {
+			fix(residentOptionBag, "整理背包：回村出售闲置道具", func(w *World, e *entity, _ *residentWaitCap, now time.Time) bool {
+				bid := residentBid{Goal: "market", Reason: residentBagSaleReason, bagOnly: true}
+				if !w.runResidentScoredAction(e, bid) {
+					return false
+				}
+				w.commitResidentWaitIntent(e, bid, now)
 				return true
+			})
+		} else if e.floor == fishingVillage && r.stockTrip == nil {
+			if plan, ok := w.planResidentStock(e, nil); ok {
+				fix(residentOptionBag, fmt.Sprintf("整理背包：寄存闲置材料（%d 石币），出村打猎", plan.fee), func(w *World, e *entity, _ *residentWaitCap, _ time.Time) bool {
+					return w.startResidentStock(e, nil)
+				})
 			}
-			bid := residentBid{Goal: "market", Reason: "决策点：出售闲置货物腾出背包"}
-			if !w.runResidentScoredAction(e, bid) {
-				return false
-			}
-			w.commitResidentWaitIntent(e, bid, now)
-			return true
-		})
+		}
 	}
 	if offer := w.residentSupplyAt(e, c.gearShopFloor, false); free && offer.shop != nil &&
 		offer.good.price <= w.residentDiscretionaryGold(e) {
@@ -445,6 +451,59 @@ func (w *World) residentDecisionOptions(e *entity, d residentTrainingDiagnosis) 
 		break
 	}
 	return opts
+}
+
+const residentBagSaleReason = "决策点：出售闲置货物腾出背包"
+
+// Older builds persisted this temporary decision as a generic market bid.
+func legacyBagSale(intent residentIntent) bool {
+	return intent.Goal == "market" && intent.Reason == residentBagSaleReason
+}
+
+func residentSaleFreesSlot(e *entity, offer residentShopOffer) bool {
+	return offer.shop != nil && offer.slot >= data.EquipSlots && offer.slot < data.ItemSlots && e.inv[offer.slot] != nil && offer.count == e.inv[offer.slot].count()
+}
+
+func ordinaryMarketTrip(i residentIntent) bool {
+	return i.Goal == "market" && !residentSelectedBid(i).bagOnly && !legacyBagSale(i)
+}
+
+// Never set returning for an item-only errand: that flag survives logout
+// and would let the ordinary homecoming routine choose a pet buyer.
+func (w *World) residentBagSaleDoor(e *entity) (aiWaypoint, bool) {
+	r := e.aiActor.resident
+	c := r.circuit
+	if c == nil || w.freeBagSlots(e) >= 3 || e.busy() || residentHasFreight(e) || e.party != nil || e.bus != nil || r.script != nil || r.returning || r.stockTrip != nil || r.sharedAssist != nil || e.assistTask != nil {
+		return aiWaypoint{}, false
+	}
+	village := e
+	gate := c.returnVillage[r.doorOffset]
+	reachable := func(from *entity, to aiWaypoint) bool {
+		return to.reached(from.x, from.y) || len(w.searchAIResidentPath(from, from.x, from.y, to, 85)) > 0
+	}
+	if e.floor != c.villageFloor {
+		if e.floor != c.leaveVillage[r.doorOffset].exitFloor || gate.exitFloor != c.villageFloor || noWarpFloors[e.floor] || w.residentDeferProtectedSeaMarketReturn(e, w.residentCashShortfall(e)) || !reachable(e, gate) {
+			return aiWaypoint{}, false
+		}
+		var ok bool
+		village, ok = w.gateArrival(e, gate, c.villageFloor)
+		if !ok {
+			return aiWaypoint{}, false
+		}
+	}
+	offer, door := w.residentTownItemSale(village, true)
+	// Selling excess from a stack may leave the same number of occupied
+	// slots. Keep the warehouse fallback available in that case.
+	if !residentSaleFreesSlot(e, offer) || door.exitFloor == c.petShopFloor || !reachable(village, door) {
+		return aiWaypoint{}, false
+	}
+	if _, ok := w.gateArrival(village, door, offer.shop.floor); !ok {
+		return aiWaypoint{}, false
+	}
+	if village != e {
+		return gate, true
+	}
+	return door, true
 }
 
 // Feasibility: options that cannot run now are left out when the list is

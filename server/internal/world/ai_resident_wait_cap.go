@@ -480,7 +480,8 @@ func (w *World) tryResidentWaitRemedy(e *entity, c *residentWaitCap, now time.Ti
 func (w *World) commitResidentWaitIntent(e *entity, bid residentBid, now time.Time) {
 	r := e.aiActor.resident
 	ranking := &[13]residentBid{bid}
-	r.intent = residentIntent{Goal: bid.Goal, Reason: bid.Reason, Until: now.Add(residentWaitAlternativeWindow), Ranking: ranking}
+	marketReturn := bid.Goal == "market" && !bid.bagOnly && r.returning && r.intent.MarketReturn && ordinaryMarketTrip(r.intent)
+	r.intent = residentIntent{MarketReturn: marketReturn, Goal: bid.Goal, Reason: bid.Reason, Until: now.Add(residentWaitAlternativeWindow), Ranking: ranking}
 	r.nextIntent = r.intent.Until
 	r.alternateSpot = false
 }
