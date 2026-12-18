@@ -480,9 +480,15 @@ function plannerCards(p) {
       (expiry.timeout ? "请求到期 " + number(expiry.request) + " 次，回调前 " + number(expiry.before_callback) +
         " 次，回调后 " + number(expiry.after_callback) + " 次。请求到期优先归类，超时规划未派发。" : ""));
   const r = p.stale_reasons;
+  const stateDetail = (phase, counts) => counts ? phase + "新事件 " + number(counts.event) +
+    "、换图 " + number(counts.floor) + "、等级或转数变化 " + number(counts.life) +
+    "、目标变化 " + number(counts.goal) + "、意图期限变化 " + number(counts.intent_until) +
+    "、未就绪 " + number(counts.busy) + "。" : "";
   const stale = metricCard("规划失效 · 本次运行", !r ? "暂无有效回执" : r.before || r.after ?
     "回调前 " + number(r.before) + " 次，回调后 " + number(r.after) + " 次" : "暂无失效样本",
     !r ? "当前线路缺少完整的失效分类。" : "覆盖 " + scope(r) + "。失效的规划未派发。" +
+      (r.before ? stateDetail("回调前", r.before_state) : "") +
+      (r.after ? stateDetail("回调后", r.after_state) : "") +
       (r.after ? "回调后因状态变化 " + number(r.after - r.wish - r.action - r.supply_need - r.supply_quote - r.training_quote) +
         " 次，选项复核未通过的次数为愿望 " + number(r.wish) + "、行动 " + number(r.action) +
         "、补给需求 " + number(r.supply_need) + "、补给报价 " + number(r.supply_quote) +

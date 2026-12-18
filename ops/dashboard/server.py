@@ -1451,13 +1451,15 @@ def planner_totals(reported, line_count):
     state = ("event", "floor", "life", "goal", "intent_until", "busy")
     options = ("wish", "action", "supply_need", "supply_quote", "training_quote")
     reasons = dict.fromkeys(("lines", "before", "after") + options, 0)
+    reasons["before_state"] = dict.fromkeys(state, 0)
+    reasons["after_state"] = dict.fromkeys(state, 0)
     floors, rechecks = [], []
     for m in models:
         before, after = m.get("stale_before_callback"), m.get("stale_after_callback")
         if not (valid(m, ("stale",)) and valid(before, ("floor",)) and valid(after, ("floor",))):
             continue
         moved = before["floor"] + after["floor"]
-        if not moved <= m["stale"] <= m["calls"]:
+        if not moved <= m["stale"] <= m["calls"] - m["dispatched"]:
             continue
         if (valid(before, state + options) and valid(after, state + options)
                 and not any(before[k] for k in options)):
@@ -1467,6 +1469,9 @@ def planner_totals(reported, line_count):
                 reasons["lines"] += 1
                 reasons["before"] += pre
                 reasons["after"] += post
+                for k in state:
+                    reasons["before_state"][k] += before[k]
+                    reasons["after_state"][k] += after[k]
                 for k in options:
                     reasons[k] += after[k]
         floors.append((before["floor"], after["floor"]))

@@ -552,8 +552,10 @@ console.log(JSON.stringify([
         self.assertEqual(aggregate(empty)["after"], 0)
         self.assertEqual(aggregate(old, empty, row, row, dict(row, stale=8), dict(row, stale=10)),
                          dict(lines=3, before=6, after=12, wish=2, action=2, supply_need=2,
-                              supply_quote=2, training_quote=2))
-        for bad in (dict(calls=8), dict(stale=True), dict(stale_before_callback=None),
+                              supply_quote=2, training_quote=2,
+                              before_state=dict(event=0, floor=4, life=0, goal=0, intent_until=0, busy=2),
+                              after_state=dict(event=0, floor=0, life=0, goal=2, intent_until=0, busy=0)))
+        for bad in (dict(calls=8), dict(dispatched=2), dict(stale=True), dict(stale_before_callback=None),
                     dict(stale_before_callback=dict(before, busy=0, action=1)),
                     dict(stale_after_callback=dict(after, wish=True)),
                     dict(stale_after_callback=dict(after, wish=-1, action=3)),
@@ -615,7 +617,7 @@ console.log(JSON.stringify([
         self.assertEqual(mixed["floor_rechecks"], dict(lines=2, queued=4, sent=1))
         self.assertEqual(mixed["calls"], 32)
         self.assertNotIn("secret", json.dumps(mixed))
-        for bad in (dict(stale=2), dict(stale=9), dict(stale_after_callback={}),
+        for bad in (dict(stale=2), dict(stale=9), dict(dispatched=4), dict(stale_after_callback={}),
                     dict(stale_before_callback=dict(floor=True))):
             result = aggregate(dict(sent, **bad))
             self.assertIsNone(result["floor_stale"])
@@ -691,6 +693,8 @@ const supply = {lines: 2, bought: 2, withdrawn: 1, failed: 1, gold: 70};
 const training = {lines: 2, offers: 4, preparations: 3, route_starts: 1, pet_levels: 1};
 const decisions = {lines: 2, calls: 9, kept: 1, wishes: 5, dispatched: 4, dispatch_failed: 1, invalid: 1, timeout: 1, stale: 1};
 const stale_reasons = {lines: 2, before: 3, after: 7, wish: 1, action: 2, supply_need: 1, supply_quote: 0, training_quote: 1};
+stale_reasons.before_state = {event: 1, floor: 0, life: 1, goal: 0, intent_until: 0, busy: 1};
+stale_reasons.after_state = {event: 0, floor: 0, life: 0, goal: 1, intent_until: 1, busy: 0};
 const triggers = {lines: 2, calls: 2, life: 1, changed: 1, completed: 1, blocked: 2, reviews: 1, budget: 9};
 const rows = [{}, {triggers: {lines: 1, calls: 0, budget: 4}, stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0}, training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
               {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons, triggers}];
@@ -724,6 +728,9 @@ console.log(JSON.stringify(result));
         self.assertIn("覆盖 2/3 条线路", stale)
         self.assertIn("回调前 3 次，回调后 7 次", stale)
         self.assertIn("状态变化 2 次", stale)
+        self.assertIn("回调前新事件 1、换图 0、等级或转数变化 1、目标变化 0、意图期限变化 0、未就绪 1", stale)
+        self.assertIn("回调后新事件 0、换图 0、等级或转数变化 0、目标变化 1、意图期限变化 1、未就绪 0", stale)
+        self.assertNotIn("新事件", idle)
         self.assertIn("愿望 1、行动 2、补给需求 1、补给报价 0、练级方案 1", stale)
         self.assertIn("未派发", stale)
         absent, idle, chosen = (next(c for c in group if "规划选择" in c) for group in cards)
@@ -751,7 +758,7 @@ console.log(JSON.stringify(result));
         self.assertIn("覆盖 2/3 条线路", actual)
         self.assertIn("支出 70 石币，购买流程启动后失败 1 次", actual)
         self.assertIn("无法据此判断原目标是否推进", actual)
-        absent, partial, full = (next(c for c in group if "换图" in c) for group in cards)
+        absent, partial, full = (next(c for c in group if "换图作废" in c) for group in cards)
         self.assertIn("暂无有效回执", absent)
         self.assertIn("未见重查记录", partial)
         self.assertIn("回调前 3 次，回调后 1 次", full)
