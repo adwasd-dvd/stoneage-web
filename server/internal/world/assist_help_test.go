@@ -532,6 +532,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		budgetChange, blockDetour, afterMove string
 		loseBudget                           bool
 		deadlineFirst                        string
+		delayFirstStep                       bool
 	}{
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
@@ -542,6 +543,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "detour learned before reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "before reply"},
 		{name: "detour learned after reply", choice: "retry", openAtRequest: true, openAtReply: true, learnDetour: "after reply"},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "learned detour retry before deadline walks after deadline", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, delayFirstStep: true},
 		{name: "learned detour retry after timeout handback", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "planner"},
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
@@ -696,16 +698,21 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				facts.PathRecheck != recheck || !slices.Equal(facts.Options, options) {
 				t.Fatalf("unexpected walk facts: %+v", facts)
 			}
-			if expires {
-				// Both orderings reach the same deadline with the reply still pending.
+			if expires || tc.delayFirstStep {
+				// All deadline cases are still pending one nanosecond before expiry.
 				w.Do(func() {
 					want := ScriptHelpStatus{Routing: routing, Resident: ScriptHelpStats{Requested: 1}}
 					want.ResidentPaths.WithRetry.Requested = 1
 					want.ResidentPaths.LearnedHit.Requested = 1
 					now = now.Add(assistHelpDeadline - time.Nanosecond)
-					if !w.stepResidentSharedAssist(e) || !e.aiActor.planning || task.help.request != request ||
+					if request.deadline.Sub(now) != time.Nanosecond ||
+						!w.stepResidentSharedAssist(e) || !e.aiActor.planning || task.help.request != request ||
 						request.choice != "" || w.aiActors.scriptHelp != want {
 						t.Errorf("expected one pending learned route request before expiry: %+v", w.aiActors.scriptHelp)
+						return
+					}
+					if tc.delayFirstStep {
+						task.retryAt = request.deadline.Add(time.Second)
 						return
 					}
 					now = now.Add(time.Nanosecond)
@@ -755,6 +762,14 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
 				if expectRetry {
+					if tc.delayFirstStep {
+						if request.deadline.Sub(now) != time.Nanosecond || request.choice != "retry" || task.help.progress != request {
+							t.Error("expected the original retry to be authorized just before expiry")
+							return
+						}
+						// Poll the resumed task past the reply deadline, before its first movement tick.
+						now = request.deadline.Add(time.Nanosecond)
+					}
 					retry := walkRetryExpectation{
 						route: detour, noExit: tc.noExit, routing: routing,
 						offeredLearned: wantLearned,
