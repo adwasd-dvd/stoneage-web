@@ -302,7 +302,9 @@ func (w *World) residentScriptOffer(e *entity, state residentDecisionState) (*ac
 				value = 1.7
 			}
 		case p.Category == "抓宠":
-			if _, verified := arrivalFor(p); (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
+			if target, verified := arrivalFor(p); verified && w.residentFirstMountRoute(e, target) {
+				value = 2.2
+			} else if (verified || e.pets.freeCount() > 1) && (state.PetLevel < state.Level-5 || e.aiActor.resident.disposition.Style == "养宠") {
 				value = 1.6
 			}
 		case p.Category == "料理":
@@ -670,6 +672,26 @@ func (w *World) walkResidentForage(e *entity, spot aiWaypoint) bool {
 			w.walkResidentPracticeArea(e, spot, area.Index)
 		} else {
 			w.walkAIResident(e, spot)
+		}
+	}
+	return true
+}
+
+// A strong battle pet does not fill the riding slot. Check the exact target
+// at the destination: another species in the same group won't be caught.
+func (w *World) residentFirstMountRoute(e *entity, t arrivalTarget) bool {
+	if t.pet == "" || e.char.Level < 18 || e.pets.Ride >= 0 || w.game.Ride == nil || w.game.Battle == nil {
+		return false
+	}
+	area := w.game.Battle.AreaAt(t.floor, t.x, t.y)
+	if area == nil || w.residentMountInArea(e, w.game.Battle, *area, t.pet) == nil {
+		return false
+	}
+	for _, group := range [][]*Pet{e.pets.Pets[:], e.pets.Pool} {
+		for _, pet := range group {
+			if pet != nil && w.rideRequirements(e, pet, false) == "ok" {
+				return false
+			}
 		}
 	}
 	return true

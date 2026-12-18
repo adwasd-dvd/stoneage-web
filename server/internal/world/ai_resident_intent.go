@@ -725,6 +725,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 	} else if program != nil {
 		scriptID = program.ID
 		reason := fmt.Sprintf("「%s」 · %s", program.Title, program.Purpose)
+		if target, ok := arrivalFor(program); ok && w.residentFirstMountRoute(e, target) {
+			reason = fmt.Sprintf("寻找首只骑宠 · 我能骑%s，去捕捉 Lv.1 幼宠培养忠诚度 · %s", target.pet, program.Title)
+		}
 		if level := sceneryLevel(program.ID); level != 0 {
 			reason = fmt.Sprintf("MM 已到 %d 级上限，走「%s」到景点对话", level, program.Title)
 		}

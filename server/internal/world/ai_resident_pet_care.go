@@ -371,7 +371,7 @@ func (w *World) residentBackupStorageSlot(e *entity) int {
 	}
 	chosen, weakest := -1, 0
 	for i, pet := range e.pets.Pets {
-		if w.residentPetSaleProtected(e, i) || pet.Rare > 0 || pet.Trans > 0 || pet.Level*2 >= e.char.Level {
+		if w.residentPetSaleProtected(e, i) || w.residentKeepForPractice(e, pet) || pet.Rare > 0 || pet.Trans > 0 || pet.Level*2 >= e.char.Level {
 			continue
 		}
 		if fit := w.residentPetFit(e, pet); chosen < 0 || fit < weakest {

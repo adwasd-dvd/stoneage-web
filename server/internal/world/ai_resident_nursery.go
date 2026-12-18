@@ -148,7 +148,7 @@ func (w *World) residentWildMountTarget(e *entity) (aiWaypoint, *data.EnemyTemp)
 		if !w.residentCaptureAreaReady(e, area) {
 			continue
 		}
-		template := w.residentMountInArea(e, bd, area)
+		template := w.residentMountInArea(e, bd, area, "")
 		if template == nil {
 			continue
 		}
@@ -243,7 +243,7 @@ func (w *World) residentCaptureAreaReady(e *entity, area data.EncountArea) bool 
 	return total > 0 && high*3 < total
 }
 
-func (w *World) residentMountInArea(e *entity, bd *data.BattleData, area data.EncountArea) *data.EnemyTemp {
+func (w *World) residentMountInArea(e *entity, bd *data.BattleData, area data.EncountArea, name string) *data.EnemyTemp {
 	for i, id := range area.Groups {
 		group := bd.Groups[id]
 		if group == nil || area.GroupProbs[i] == 0 ||
@@ -257,6 +257,7 @@ func (w *World) residentMountInArea(e *entity, bd *data.BattleData, area data.En
 			}
 			template := bd.Temps[enemy.TempNo]
 			if template == nil || !w.game.Ride.Rideable(template.Image) ||
+				name != "" && (template.Name != name || w.mountSprite(e, template.Image) == 0) ||
 				!w.residentWantsBaby(e, template.TempNo, template.Image) {
 				continue
 			}

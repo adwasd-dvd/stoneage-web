@@ -28,7 +28,10 @@ func (w *World) residentDepositSlot(e *entity, species string) int {
 }
 
 func (w *World) residentPetStorageClerk(e *entity) *entity {
-	floor := e.aiActor.resident.circuit.petShopFloor
+	return w.residentPetStorageClerkAt(e, e.aiActor.resident.circuit.petShopFloor)
+}
+
+func (w *World) residentPetStorageClerkAt(e *entity, floor int) *entity {
 	var shop *entity
 	for _, n := range w.floors[floor] {
 		if n.npc != nil && n.npc.Function == "PetShop" && petShopPoolFlag(n) && !n.hidden() &&
@@ -40,7 +43,10 @@ func (w *World) residentPetStorageClerk(e *entity) *entity {
 }
 
 func (w *World) residentPetPoolStep(e *entity, slot int) (stored bool, reason string) {
-	c := e.aiActor.resident.circuit
+	return w.residentPetPoolStepAt(e, slot, e.aiActor.resident.circuit)
+}
+
+func (w *World) residentPetPoolStepAt(e *entity, slot int, c *aiResidentCircuit) (bool, string) {
 	if e.floor == c.villageFloor {
 		w.walkAIResident(e, c.enterPetShop[e.aiActor.resident.doorOffset])
 		return false, ""
@@ -48,7 +54,7 @@ func (w *World) residentPetPoolStep(e *entity, slot int) (stored bool, reason st
 	if e.floor != c.petShopFloor {
 		return false, "当前地图不在脚本所需的宠物店或村庄"
 	}
-	shop := w.residentPetStorageClerk(e)
+	shop := w.residentPetStorageClerkAt(e, c.petShopFloor)
 	if shop == nil {
 		return false, "当前宠物店没有提供原生寄放服务"
 	}

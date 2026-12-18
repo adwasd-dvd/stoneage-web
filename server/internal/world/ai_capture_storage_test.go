@@ -209,6 +209,9 @@ func TestCaptureStorageThroughReload(t *testing.T) {
 }
 
 func testCaptureStorageHunt(t *testing.T, checkSelection func(*testing.T, *World, *entity, *activities.Script)) {
+	testCaptureStorageAt(t, arrivalTarget{floor: 1000, x: 86, y: 98}, checkSelection)
+}
+func testCaptureStorageAt(t *testing.T, start arrivalTarget, checkSelection func(*testing.T, *World, *entity, *activities.Script)) {
 	const id = "s2-0a4f0100af8b"
 	catalog := os.Getenv("STONEAGE_SCRIPT_TEST_DATA")
 	if catalog == "" {
@@ -226,7 +229,7 @@ func testCaptureStorageHunt(t *testing.T, checkSelection func(*testing.T, *World
 		return w
 	}
 	w := open()
-	e := arrivalHunter(t, w, arrivalTarget{floor: 1000, x: 86, y: 98})
+	e := arrivalHunter(t, w, start)
 	if e == nil {
 		return
 	}
@@ -453,4 +456,87 @@ func TestCaptureStorageMineCommitment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCaptureStorageMountAndTrainee(t *testing.T) {
+	testCaptureStorageHunt(t, func(t *testing.T, w *World, e *entity, p *activities.Script) {
+		e.char.Sprite = 100005
+		spare := e.pets.Pets[4]
+		if w.captureStorageSlot(e, p) != 4 {
+			t.Fatal("expected one spare")
+		}
+		r := e.aiActor.resident
+		r.previousBattlePet = spare
+		if w.captureStorageSlot(e, p) != -1 {
+			t.Fatal("stored veteran during practice")
+		}
+		r.previousBattlePet = nil
+		spare.Sprite = 100327
+		if w.captureStorageSlot(e, p) != -1 {
+			t.Fatal("stored first compatible mount")
+		}
+		e.pets.Standby &^= 1 << 3
+		if w.captureStorageSlot(e, p) != 3 {
+			t.Fatal("did not choose other spare")
+		}
+	})
+}
+
+func TestCaptureStorageFirstMountRoute(t *testing.T) {
+	testCaptureStorageAt(t, arrivalTarget{floor: 3000, x: 87, y: 96}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		const id = "s2-62552fec1720"
+		p := w.aiActors.scripts[id]
+		if p == nil {
+			t.Fatal("missing program")
+		}
+		target, ok := arrivalFor(p)
+		if !ok {
+			t.Fatal("missing 贝鲁卡")
+		}
+		e.char.Sprite = 100005
+		if !w.residentFirstMountRoute(e, target) {
+			t.Fatal("no matching mount")
+		}
+		other := target
+		other.pet = "绿龟"
+		if w.residentFirstMountRoute(e, other) {
+			t.Fatal("counted unrelated species")
+		}
+		e.pets.Pool = append(e.pets.Pool, &Pet{Sprite: 100327, Level: 1})
+		if w.residentFirstMountRoute(e, target) {
+			t.Fatal("ignored stored mount")
+		}
+		e.pets.Pool = nil
+		for _, entry := range w.aiActors.scriptStarts[e.floor] {
+			if entry.program != p {
+				continue
+			}
+			w.aiActors.scriptStarts[e.floor] = []residentScriptEntry{entry}
+			state := w.residentDecisionState(e)
+			state.PetLevel = state.Level
+			e.aiActor.resident.disposition.Style = "旅行"
+			if offer, score := w.residentScriptOffer(e, state); offer != p || score <= 0 {
+				t.Fatalf("strong veteran suppressed mount hunt: trial=%v ready=%v score=%v", entry.trial, w.residentScriptReady(e, p), score)
+			}
+			r := e.aiActor.resident
+			before, cost, spare := e.char.Gold, petPoolCost(e), e.pets.Pets[4]
+			if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: id}) || r.captureStorage == nil {
+				t.Fatalf("no trip: %s", e.aiActor.goal)
+			}
+			now := w.now()
+			w.now = func() time.Time { return now }
+			for range 110 {
+				if r.captureStorage == nil {
+					break
+				}
+				now = now.Add(time.Second)
+				w.stepCaptureStorage(e)
+			}
+			if r.captureStorage != nil || r.script == nil || r.script.script != p || r.circuit != &samugirCircuit || len(e.pets.Pool) != 1 || e.pets.Pool[0] != spare || e.char.Gold != before-cost {
+				t.Fatalf("deposit/resume at %d/%d/%d: %s cost=%d", e.floor, e.x, e.y, e.aiActor.goal, before-e.char.Gold)
+			}
+			return
+		}
+		t.Fatal("no 加加 start")
+	})
 }
