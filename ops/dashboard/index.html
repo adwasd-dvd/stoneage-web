@@ -81,6 +81,25 @@
     </section>
     <section id="game" aria-label="在线游戏服">
       <div class="metrics live-metrics" id="live-metrics" aria-label="8801 实时概览"></div>
+      <section id="training-progress" class="panel" aria-label="居民练级近况" hidden>
+        <div class="panel-head"><h2>练级近况</h2><p>两组可重叠 · 展开查看居民履历</p></div>
+        <div class="progress-groups">
+          <details id="progress-earned">
+            <summary>近 5 分钟获得战斗经验 <strong></strong>
+              <meter aria-label="获得战斗经验的居民占比" value="0"></meter>
+              <span>按在线居民最近一次获得经验的时间统计</span>
+            </summary>
+            <div></div>
+          </details>
+          <details id="progress-waiting">
+            <summary>当前复查练级路线 <strong></strong>
+              <meter aria-label="复查练级路线的居民占比" value="0"></meter>
+              <span id="progress-reasons"></span>
+            </summary>
+            <div></div>
+          </details>
+        </div>
+      </section>
       <details class="panel metric-details">
         <summary>服务器性能与统计口径</summary>
         <div class="metrics live-metrics" id="live-details"></div>

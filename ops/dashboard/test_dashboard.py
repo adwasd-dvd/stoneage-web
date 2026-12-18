@@ -27,6 +27,36 @@ class MemoryHandler(dashboard.Handler):
 
 
 class DashboardTest(unittest.TestCase):
+    def test_training_progress_uses_flat_live_population(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node unavailable")
+        source = Path(__file__).with_name("app.js").read_text()
+        fn = source[source.index("function trainingProgress("):source.index("function renderTrainingProgress(")]
+        script = fn + """
+const live = {updated:1000, lines:[{resident_count:2, human_players:[{LastBattleXPAt:999}]},
+                                   {resident_count:3}]};
+const residents = [700,699,1000,1001,undefined].map((time, i) => ({
+  Profile:String(i), LastBattleXPAt:time,
+  TrainingWait:i < 3 ? {reason:i ? "背包" : "路线", checks:[{},{}]} : undefined
+}));
+const valid = trainingProgress({live,residents});
+console.log(JSON.stringify([
+  valid.earned.map(a => a.Profile), valid.waiting.map(a => a.Profile), valid.reasons,
+  trainingProgress({live,residents:residents.slice(1)}),
+  trainingProgress({live,residents:residents.map(() => residents[0])}),
+  trainingProgress({live:{...live, updated:null},residents}),
+  trainingProgress({residents}), trainingProgress(null),
+  trainingProgress({live:{updated:1000,lines:[{resident_count:0}]},residents:[]})
+]));
+"""
+        result = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertEqual(result[:3], [["0", "2"], ["0", "1", "2"], [["背包", 2], ["路线", 1]]])
+        self.assertEqual(result[3:-1], [None] * 5)
+        self.assertEqual(result[-1], {"earned": [], "waiting": [], "reasons": []})
+
     def test_script_help_cards(self):
         import re
         import shutil
