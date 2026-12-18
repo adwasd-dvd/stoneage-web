@@ -1,0 +1,119 @@
+package world
+
+import "time"
+
+// A full roster can conceal the quest before the normal bid is even made.
+// Preview one deposit, but only walk to the counter after choosing the quest.
+type shinzoStorageTrip struct {
+	pet   *Pet
+	leg   string
+	fee   int
+	until time.Time
+}
+
+func (w *World) shinzoBidLeg(e *entity) string {
+	if id := w.shinzoLeg(e); id != "" {
+		return id
+	}
+	if t := w.planShinzoStorage(e); t != nil {
+		return t.leg
+	}
+	return ""
+}
+
+func (w *World) planShinzoStorage(e *entity) *shinzoStorageTrip {
+	r := e.aiActor.resident
+	c := &fishingCircuit
+	if e.pets == nil || e.inv == nil || r.circuit == nil || e.floor != fishingVillage && (r.shinzoStorage == nil || e.floor != c.petShopFloor) ||
+		!e.eventDone(4) || e.eventDone(70) || e.eventNow(69) && !e.eventDone(69) ||
+		e.pets.freeCount() > 0 || poolFree(e) < 0 || w.now().Before(r.nextBackupStorage) ||
+		r.captureStorage != nil || r.marlonPrep != nil || r.spendRoom != nil || r.stockTrip != nil || r.pendingSupply != nil ||
+		w.residentTripCommitment(e) != "" || w.residentPetStorageClerkAt(e, c.petShopFloor) == nil {
+		return nil
+	}
+	fee := petPoolCost(e)
+	if w.residentDiscretionaryGold(e) < fee {
+		return nil
+	}
+	best := -1
+	for i, p := range e.pets.Pets {
+		if w.residentPetSaleProtected(e, i) || w.residentKeepForPractice(e, p) || p.AutoSwap || p.Fused != 0 || p.Trans != 0 || p.Rare > 0 || p.Level*2 >= e.char.Level || p.KatanCatch || p.NameKey != nil {
+			continue
+		}
+		if best < 0 || p.Level < e.pets.Pets[best].Level {
+			best = i
+		}
+	}
+	if best < 0 {
+		return nil
+	}
+	// Reuse the same ticket, native NPC, risk and claim checks at both doors.
+	probe, bag := *e, *e.pets
+	probe.floor, probe.pets = fishingVillage, &bag
+	probe.char.Gold -= fee
+	bag.Pets[best] = nil
+	leg := w.shinzoLeg(&probe)
+	if leg != shinzoStart && leg != shinzoGrandma {
+		return nil
+	}
+	return &shinzoStorageTrip{e.pets.Pets[best], leg, fee, w.now().Add(2 * time.Minute)}
+}
+
+func (w *World) stepShinzoStorage(e *entity) bool {
+	r := e.aiActor.resident
+	t := r.shinzoStorage
+	c := &fishingCircuit
+	if t == nil {
+		return false
+	}
+	if !w.now().Before(t.until) || e.aiActor.owner != nil || e.party != nil || e.busy() || e.bus != nil ||
+		r.returning || r.script != nil || e.assistTask != nil || r.sharedAssist != nil || e.floor != fishingVillage && e.floor != c.petShopFloor {
+		r.shinzoStorage = nil
+		return false
+	}
+	if t.pet == nil {
+		if e.floor == c.petShopFloor {
+			w.walkAIResident(e, c.leavePetShop[r.doorOffset])
+			return true
+		}
+		// Finish the chosen step before a new ranking can divert the resident
+		// at the shop door. Recheck the live ticket and quest before every action.
+		moved := residentSelectedBid(r.intent).Quest == shinzoQuest && w.shinzoLeg(e) == t.leg && w.advanceShinzo(e, t.leg)
+		if !moved || e.eventDone(70) || t.leg == shinzoStart && e.eventNow(69) {
+			r.shinzoStorage = nil
+			r.intent.Until, r.nextIntent = time.Time{}, time.Time{}
+		}
+		return moved
+	}
+	q := w.planShinzoStorage(e)
+	if q == nil || q.leg != t.leg || q.pet != t.pet || q.fee != t.fee || residentSelectedBid(r.intent).Quest != shinzoQuest {
+		r.shinzoStorage = nil
+		return false
+	}
+	slot := -1
+	for i, p := range e.pets.Pets {
+		if p == t.pet {
+			slot = i
+			break
+		}
+	}
+	if slot < 0 {
+		r.shinzoStorage = nil
+		return false
+	}
+	e.aiActor.goal = "为领取玛蕾菲雅寄放闲置宠物"
+	stored, why := w.residentPetPoolStepAt(e, slot, c)
+	if why != "" {
+		r.shinzoStorage = nil
+		r.nextBackupStorage = w.now().Add(5 * time.Minute)
+		e.aiActor.goal = why
+		return false
+	}
+	if stored {
+		t.pet = nil
+		r.nextBackupStorage = w.now().Add(2 * time.Hour)
+		w.recordAIProfile(e.aiActor, "找新藏", "已在渔村宠物店寄放一只闲置宠物，留出领宠位置")
+		w.saveAIActor(e)
+	}
+	return true
+}
