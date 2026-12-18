@@ -784,6 +784,7 @@ func (w *World) placeAIActor(p *aiActorProfile, floor, x, y int) *entity {
 	w.setLuck(e)
 	w.loginAttach(e)
 	w.placeOnFloor(e, floor, x, y, e.dir)
+	w.restoreFollowingPet(e)
 	w.maintainAIActorMount(e)
 	w.saveAIActor(e)
 	return e

@@ -1618,7 +1618,7 @@ func (w *World) saveProgress(e *entity) {
 	if e.residentNPC != nil && e.residentNPC.marlon != nil {
 		return
 	}
-	if e.inTransmigration {
+	if e.inTransmigration || e.savingFollowTalk {
 		return
 	}
 	if e.aiActor != nil {

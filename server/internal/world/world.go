@@ -82,8 +82,9 @@ type entity struct {
 	stepTokens           float64
 	lastStep             time.Time
 	npc                  *data.NPC // NPC 才有：对话行为与内容
-	follow               *entity   // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
-	evWarp               int       // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
+	savingFollowTalk     bool
+	follow               *entity // 溜着的宠物（地上的 "pet" 物件，petfollow.go；CHAR_WORKPETFOLLOW）
+	evWarp               int     // 任务交换 NPC 的 NpcWarp 下一个位置的序号（CHAR_WORK_EVENTWARP，0 当 1）
 	professionEncounter  professionEncounterEffect
 	cep                  int          // 遇敌值（原版 CONNECT_get_CEP）
 	watch                *battleRoom  // 正在观战的那场（watch.go），不能走动
@@ -546,6 +547,7 @@ func (w *World) Enter(c store.Character, cl Client) {
 		w.notifyLoginLogout(e, true) // 名片上的在线
 		w.deliverStoredMails(e)      // MessageFlush
 		w.returnAwayPets(e)
+		w.restoreFollowingPet(e)
 		w.resumeAngelOffer(e)
 		w.offerAssistCheckpoint(e) // #659
 		if e.gm {
@@ -647,7 +649,11 @@ func (w *World) leave(e *entity) {
 	w.dropItemsAtLogout(e)
 	w.leaveParty(e, true) // _CHAR_logout：CHAR_DischargeParty
 	if o := w.followPetOf(e); o != nil {
-		w.pickupFollowPet(e, o) // 下线收回溜着的宠物（栏位满了就留在地上，回来还能右键收回）
+		if !w.pickupFollowPet(e, o) {
+			// Keep the full-roster follower in the owner's save only.
+			w.removeGround(o)
+			e.follow = nil
+		}
 	}
 	w.removeFromFloor(e)
 	delete(w.players, e.id)

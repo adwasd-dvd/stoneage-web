@@ -92,6 +92,11 @@ func (w *World) stepResidentUsefulItems(e *entity) bool {
 		return false
 	}
 	r.nextPetResourceCheck = now.Add(4 * time.Second)
+	if o := e.follow; o != nil && e.assistTask == nil && e.aiActor.owner == nil && e.floor == o.floor &&
+		chebyshev(e, o) <= 1 && e.pets.Following != nil && e.pets.free() >= 0 &&
+		w.canCareForPet(e, e.pets.Following) && w.pickupFollowPet(e, o) {
+		return true
+	}
 	if w.feedResidentMarefia(e) {
 		return true
 	}

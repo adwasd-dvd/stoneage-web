@@ -124,6 +124,18 @@ func TestPetFollow(t *testing.T) {
 		t.Errorf("跟着走的宠物也能说话：%+v %d", win, pet.LimitLevel)
 	}
 
+	// Read the persisted state without logging out or picking the pet up.
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bag := parsePets(saved.Pets)
+	if bag.Following == nil || bag.Following.LimitLevel != 15 || bag.Pets[slot] != nil {
+		t.Fatal("lost cap or duplicate")
+	}
 	// 再用一次（对另一只宠物）：先收回
 	second := enemyPet(t, w, 1479, 10, c.ID)
 	s2 := -1
@@ -197,4 +209,148 @@ func petSlotOf(b *petBag, p *Pet) int {
 		}
 	}
 	return -1
+}
+
+func TestPetFollowFullLogout(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "fullwalker", h.Floor, h.X, h.Y)
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	id := int(c.ID)
+	pet := enemyPet(t, w, 1479, 10, c.ID)
+	pet.FreeName = "唯一的跟宠"
+	w.Do(func() {
+		e := w.players[id]
+		if !w.dropPetFollow(e, w.addPet(e, pet)) {
+			t.Error("drop")
+			return
+		}
+		if !strings.Contains(e.char.Pets, pet.FreeName) {
+			t.Error("following pet missing from snapshot")
+		}
+		for e.pets.free() >= 0 {
+			w.addPet(e, &Pet{Owner: c.ID, Name: "占位宠", Level: 1})
+		}
+		w.petsChanged(e)
+		o := e.follow
+		if w.pickupFollowPet(e, o) || e.follow != o {
+			t.Error("lost follower when full")
+		}
+	})
+	<-w.Leave(id, cl)
+	if !w.Flush(8 * time.Second) {
+		t.Fatal("flush")
+	}
+	saved, err := db.GetCharacter(t.Context(), c.AccountID, c.ID)
+	if err != nil || strings.Count(saved.Pets, pet.FreeName) != 1 {
+		t.Fatal("missing or duplicated after logout", err)
+	}
+	w.Enter(saved, cl)
+	var o *entity
+	w.Do(func() {
+		e := w.players[id]
+		o = w.followPetOf(e)
+		if o == nil || o.ground.pet.FreeName != pet.FreeName || e.pets.free() >= 0 {
+			t.Error("not following after login")
+			return
+		}
+		seen := 0
+		for _, objects := range w.floors {
+			for _, obj := range objects {
+				if obj.ground != nil && obj.ground.owner == c.ID && obj.ground.follow {
+					seen++
+				}
+			}
+		}
+		if seen != 1 {
+			t.Error("wrong ground count", seen)
+		}
+		e.pets.Pets[0] = nil
+		w.petsChanged(e)
+	})
+	w.PickUp(id, -1)
+	w.Do(func() {
+		e := w.players[id]
+		if e.pets.Pets[0] == nil || e.pets.Pets[0].FreeName != pet.FreeName || e.follow != nil {
+			t.Error("reclaim")
+			return
+		}
+		e.pets.Pets[1] = nil
+		if w.pickupFollowPet(e, o) || strings.Count(e.char.Pets, pet.FreeName) != 1 {
+			t.Error("duplicate pickup")
+		}
+	})
+}
+
+func TestResidentPetFollowResume(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+			t.Error(err)
+			return
+		}
+		w.EnableAIResidentExpeditions()
+		profile := w.aiActors.profiles[aiCompanionProfiles]
+		profile.char.Level = 60
+		e := w.placeAIActor(profile, 1000, 60, 70)
+		pet := w.petFromEnemy(w.game.Battle.Enemies[1479])
+		pet.Owner = e.char.ID
+		pet.Level = 10
+		pet.FreeName = "跟随的玛蕾"
+		slot := w.addPet(e, pet)
+		if slot < 0 || !w.dropPetFollow(e, slot) {
+			t.Error("drop")
+			return
+		}
+		for e.pets.free() >= 0 {
+			w.addPet(e, &Pet{Owner: e.char.ID, Name: "占位宠", Level: 1})
+		}
+		w.removeAIActor(profile)
+		e = w.placeAIActor(profile, 1000, 60, 70)
+		if e.follow == nil || e.follow.ground.pet.FreeName != pet.FreeName || e.pets.free() >= 0 {
+			t.Error("resume")
+			return
+		}
+		e.pets.Pets[slot] = nil
+		if !w.stepResidentUsefulItems(e) || e.follow != nil || e.pets.Pets[slot] == nil || e.pets.Pets[slot].FreeName != pet.FreeName || strings.Count(profile.char.Pets, pet.FreeName) != 1 {
+			t.Error("resident pickup")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestPetFollowRestart(t *testing.T) {
+	w, db, _ := setup(t)
+	h := data.Hometowns[0]
+	c := newChar(t, db, "recovery", h.Floor, h.X, h.Y)
+	pet := enemyPet(t, w, 1479, 10, c.ID)
+	pet.LimitLevel = 15
+	bag := parsePets(c.Pets)
+	bag.Following = pet
+	c.Pets = bag.String()
+	cl := &fakeClient{}
+	w.Enter(c, cl)
+	w.Do(func() {
+		e := w.players[int(c.ID)]
+		if e.follow != nil || e.pets.Following != nil || e.pets.Pets[0] == nil || e.pets.Pets[0].LimitLevel != 15 {
+			t.Error("restore after restart")
+			return
+		}
+		if !w.dropPetFollow(e, 0) {
+			t.Error("follow")
+			return
+		}
+		other := &entity{char: c, pets: parsePets(""), follow: e.follow}
+		other.char.ID++
+		other.pets.Following = e.pets.Following
+		if w.pickupFollowPet(other, e.follow) || e.follow == nil || other.pets.Pets[0] != nil {
+			t.Error("foreign pickup")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
 }
