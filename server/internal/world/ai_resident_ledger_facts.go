@@ -20,13 +20,46 @@ type residentLedgerPlanningFacts struct {
 	Scripts    []residentLedgerScriptFact `json:"scripts,omitempty"`
 }
 
+// One witness per resident and quest. A new completion refreshes the
+// observation without making a single resident count as several peers.
+func (bbs *residentBBS) rememberFareCompletion(author, quest string, program *activities.Script, now time.Time) {
+	if author == "" {
+		return
+	}
+	rows := slices.DeleteFunc(bbs.fareWitnesses, func(v residentFareWitness) bool {
+		return now.Sub(v.at) >= residentBBSFresh || v.author == author && v.quest == quest
+	})
+	if len(rows) >= residentBBSRing {
+		rows = slices.Delete(rows, 0, 1)
+	}
+	bbs.fareWitnesses = append(rows, residentFareWitness{author, quest, program, now})
+}
+
+func (w *World) peerFareCompletions(e *entity, quest string) int {
+	if !w.residentSupplySharingEnabled() || e.aiActor.key == "" {
+		return 0
+	}
+	program := w.aiActors.activityScripts[quest]
+	if program == nil || w.aiActors.scripts[program.ID] != program {
+		return 0
+	}
+	count, now := 0, w.now()
+	for _, v := range w.aiActors.bbs.fareWitnesses {
+		if v.author != e.aiActor.key && v.quest == quest && v.program == program && !now.Before(v.at) && now.Sub(v.at) < residentBBSFresh {
+			count++
+		}
+	}
+	return count
+}
+
 type residentLedgerGoldFact struct {
-	Work       string `json:"work"`
-	Need       int    `json:"need"`
-	Shortfall  int    `json:"shortfall"`
-	Forage     bool   `json:"forageAvailable"`
-	FareOption string `json:"fareFundingOption,omitempty"`
-	SaleQuote  int    `json:"wholeStackSaleQuoteCoveringGap,omitempty"`
+	PeerCompletions int    `json:"otherResidentsCompletedQuestAfterForageFundingLast6h,omitempty"`
+	Work            string `json:"work"`
+	Need            int    `json:"need"`
+	Shortfall       int    `json:"shortfall"`
+	Forage          bool   `json:"forageAvailable"`
+	FareOption      string `json:"fareFundingOption,omitempty"`
+	SaleQuote       int    `json:"wholeStackSaleQuoteCoveringGap,omitempty"`
 }
 
 // Only the bound fare receives automatic handoff after a forage dispatch.
@@ -37,9 +70,10 @@ func (w *World) finalizeLedgerGoldFacts(e *entity, q *residentLedgerPlanRequest,
 	for i := range facts.GoldGaps {
 		g := &facts.GoldGaps[i]
 		g.Forage = available
-		g.FareOption, g.SaleQuote = "", 0
+		g.FareOption, g.SaleQuote, g.PeerCompletions = "", 0, 0
 		if available && q.hunt != nil && q.hunt.key == g.Work && q.hunt.fare.Target == g.Need && g.Shortfall > 0 && g.Need-e.char.Gold == g.Shortfall {
 			g.FareOption = option
+			g.PeerCompletions = w.peerFareCompletions(e, q.hunt.quest)
 			g.SaleQuote = w.surplusCoveringFare(e, g.Need)
 		}
 	}

@@ -1,12 +1,15 @@
 package world
 
 import (
+	"encoding/json"
 	"sa/server/internal/activities"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestResidentResumeQuestProof(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for _, tc := range []struct {
 		name                      string
 		tracked, completed, model uint64
@@ -19,6 +22,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
 				e, now, p := ledgerResident(t, w, "on")
+				if err := w.EnableResidentBBS(); err != nil {
+					t.Fatal(err)
+				}
 				w.observeResidentWorkLedger(e)
 				r := e.aiActor.resident
 				l := r.workLedger
@@ -57,6 +63,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				if l.clone().questProof.run != nil || w.aiActors.workLedgerStats.Resumed != 1 {
 					t.Error("snapshot leaked a run or handback was not counted once")
 				}
+				if len(w.aiActors.bbs.fareWitnesses) != 0 {
+					t.Fatal("published before completion")
+				}
 				switch tc.name {
 				case "floor":
 					e.floor = 500
@@ -75,6 +84,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				run := r.script
 				w.finishResidentScript(e, "测试结束", tc.name != "paused")
 				w.settleResumeQuest(e, l, run, true)
+				if len(w.aiActors.bbs.fareWitnesses) != int(tc.model) {
+					t.Error("unverified or missing witness")
+				}
 				want := residentResumeQuestStats{Tracked: tc.tracked, Completed: tc.completed, ModelForageTracked: tc.model, ModelForageCompleted: tc.model}
 				if got := w.aiActors.workLedgerStats.ResumeQuests; got != want || l.questProof.run != nil {
 					t.Errorf("got %+v, want %+v, pending=%v", got, want, l.questProof.run != nil)
@@ -82,4 +94,53 @@ func TestResidentResumeQuestProof(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestResidentPeerFarePlanning(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		actors, now := bbsResidents(t, w, 3, true)
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		a, b, c := actors[0], actors[1], actors[2]
+		prog := &residentHeroIslandEntryScript
+		const quest = "hero-island-entry"
+		w.aiActors.scripts = map[string]*activities.Script{prog.ID: prog}
+		w.aiActors.activityScripts = map[string]*activities.Script{quest: prog}
+		bbs := w.aiActors.bbs
+		for _, e := range []*entity{a, a, b, c} {
+			bbs.rememberFareCompletion(e.aiActor.key, quest, prog, *now)
+		}
+		bbs.rememberFareCompletion(a.aiActor.key, "other", prog, *now)
+		bbs.rememberFareCompletion("future", quest, prog, now.Add(time.Hour))
+		bbs.rememberFareCompletion("expired", quest, prog, now.Add(-residentBBSFresh))
+		goal := residentEarnGoal{Target: b.char.Gold + 99}
+		q := &residentLedgerPlanRequest{options: []string{"keep", "action/forage//"}, hunt: &ledgerHuntQuote{key: "bound", quest: quest, fare: goal}}
+		g := residentLedgerGoldFact{Need: goal.Target, Shortfall: 99, Work: "bound"}
+		f := &residentLedgerPlanningFacts{GoldGaps: []residentLedgerGoldFact{g, g}}
+		f.GoldGaps[1].Work = "unrelated"
+		check := func(want int) {
+			t.Helper()
+			w.finalizeLedgerGoldFacts(b, q, f)
+			raw, _ := json.Marshal(f)
+			if f.GoldGaps[0].PeerCompletions != want || f.GoldGaps[1].PeerCompletions != 0 || strings.Contains(string(raw), a.aiActor.key) || strings.Contains(string(raw), "otherResidentsCompleted") != (want > 0) {
+				t.Errorf("want %d peer completions, facts %s", want, raw)
+			}
+		}
+		check(2)
+		q.options = q.options[:1]
+		check(0)
+		q.options = append(q.options, "action/forage//")
+		copyProgram := *prog
+		w.aiActors.activityScripts[quest], w.aiActors.scripts[prog.ID] = &copyProgram, &copyProgram
+		check(0)
+		w.aiActors.activityScripts[quest], w.aiActors.scripts[prog.ID] = prog, prog
+		w.aiActors.bbs = nil
+		check(0)
+		w.aiActors.bbs = bbs
+		*now = now.Add(7 * time.Hour)
+		check(0)
+	})
 }

@@ -10,6 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
 	for seed := range 12 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
@@ -17,6 +18,9 @@ func TestResidentStockReturn(t *testing.T) {
 				w.rnd = rand.New(rand.NewPCG(32, 99))
 				e, now, _ := waitCapResident(t, w, false)
 				r := e.aiActor.resident
+				if err := w.EnableResidentBBS(); err != nil {
+					t.Fatal(err)
+				}
 				plan := activityPlanByID(t, "hero-island-entry")
 				if err := w.EnableResidentWorkLedger("on"); err != nil {
 					t.Fatal(err)
@@ -301,6 +305,9 @@ func TestResidentStockReturn(t *testing.T) {
 				proof := w.aiActors.workLedgerStats.ResumeQuests
 				if proof.Tracked != 1 || proof.Completed != 1 || proof.ModelForageTracked != want || proof.ModelForageCompleted != want {
 					t.Errorf("hero island handback proof %+v, model want %d, active %t", proof, want, r.script != nil)
+				}
+				if got := len(w.aiActors.bbs.fareWitnesses); got != int(want) {
+					t.Errorf("shared fare witnesses=%d, want %d", got, want)
 				}
 				if m.ForageTrips != want || m.ForageFunded != want || m.ForageResumed != want {
 					t.Error("incorrect attribution")

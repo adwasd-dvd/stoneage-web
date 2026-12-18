@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 // The resident forum (BBS, #525/#530) is where residents publish findings
@@ -130,8 +132,17 @@ type ResidentBBSAdoption struct {
 	Result          string  `json:"result"`
 }
 
+// Keep verified fare outcomes local to the line and the loaded scripts.
+// They are observations, not instructions, votes or estimates of success.
+type residentFareWitness struct {
+	author, quest string
+	program       *activities.Script
+	at            time.Time
+}
+
 // residentBBS is the in-memory copy of this line's posts, oldest first.
 type residentBBS struct {
+	fareWitnesses       []residentFareWitness
 	conflictedIDs       map[int]bool // includes identifiable copies rejected during reload
 	protectedSlots      map[string]time.Time
 	posts               []*ResidentBBSPost
