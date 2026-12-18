@@ -103,7 +103,8 @@ type fight struct {
 	babyCaptureAttempts     int
 	backupCaptureAttempts   int
 	residentPetThreatAttack bool
-	residentGateReturn      bool // this encounter started on a step back to the village
+	residentHunt            *residentEarnGoal // Set only by a step on the matching hunt or return leg.
+	residentGateReturn      bool              // this encounter started on a step back to the village
 	initialTrainingLoadout  *residentTrainingLoadout
 	withdrawalLoadout       *residentTrainingLoadout
 	// itemsDirty：装备在战斗中坏掉或损坏等级变了，回合结束时重发道具栏
@@ -1131,7 +1132,15 @@ func (w *World) endMember(e *entity, win int) string {
 	c := &e.char
 	goldBefore := c.Gold
 	if win >= 0 && !pvp && !ft.b.DuelPointBattle && p.Alive() && w.Rules.BattleGold > 0 {
+		var hunt *residentWorkBlock
+		if ft.room.npc == nil && e.floor == fishingOutskirts && e.aiActor != nil && e.aiActor.resident != nil {
+			r := e.aiActor.resident
+			if ft.residentHunt != nil && r.gateFare == ft.residentHunt && r.script == nil && !r.returning && e.party == nil {
+				hunt = w.residentFareBlock(e)
+			}
+		}
 		c.Gold = min(maxGold(c.Trans), c.Gold+w.Rules.BattleGold)
+		w.noteHuntFunding(e, hunt, true)
 	}
 	levelBeforeFight := c.Level
 	c.HP, c.MP = p.HP, p.MP

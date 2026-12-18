@@ -154,6 +154,7 @@ type residentWorkFrame struct {
 
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
+	modelHunt       *residentEarnGoal
 	freightReported bool
 	freightFunded   bool
 	freightPaid     bool // first confirmed supply payment on this in-process resume
@@ -1099,6 +1100,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
 		if res := l.Resume; res != nil && res.Key == work.Key {
 			stats.Resumed++
+			if res.modelHunt != nil {
+				stats.Model.ForageResumed++
+			}
 			l.Resume = nil
 			w.recordAIProfile(e.aiActor, "台账", fmt.Sprintf("接回%s（离开 %d 分钟）", work.Title, (res.Away+59)/60))
 		}

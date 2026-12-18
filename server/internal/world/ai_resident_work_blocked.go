@@ -78,8 +78,10 @@ type residentWorkBlock struct {
 	fundSearches   int
 	nextFundSearch time.Time
 	freightFunded  bool
-	earnStartUntil time.Time // selected script awaiting its first purchase
-	earnQuest      string    // native quest that requested this script, valid only during the savings window
+	earnStartUntil time.Time         // selected script awaiting its first purchase
+	modelFare      *residentEarnGoal // Identifies one model-selected trip, never saved.
+	modelFunded    bool
+	earnQuest      string // native quest that requested this script, valid only during the savings window
 	materialRetry  *arrivalRetry
 	materialTrip   string
 	checkpoint     *residentItemCheckpoint
@@ -363,6 +365,7 @@ func (w *World) blockResidentWork(e *entity, key, reason, detail string, need re
 		l.Blocked = append(l.Blocked, residentWorkBlock{Key: key, Since: now})
 		b = &l.Blocked[len(l.Blocked)-1]
 	}
+	b.modelFare, b.modelFunded = nil, false
 	b.earnStartUntil, b.earnQuest = time.Time{}, ""
 	b.fundSearches, b.nextFundSearch = 0, time.Time{}
 	b.freightFunded = false
@@ -469,6 +472,9 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 				if reason != residentBlockGold || !now.Before(b.earnStartUntil) || w.residentLedgerMode() != residentLedgerOn ||
 					program == nil || program != w.aiActors.scripts[bid.Script] || w.residentWorkBlocked(e, bid) {
 					return
+				}
+				if b.modelFunded {
+					res.modelHunt = b.modelFare
 				}
 				res.Key, res.Bid = residentBidWorkKey(bid), bid
 				if b.earnStartUntil.Before(res.Deadline) {

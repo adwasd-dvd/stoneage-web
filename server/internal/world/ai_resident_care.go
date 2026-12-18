@@ -381,7 +381,9 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 			}
 		}
 	}
-	if w.savingResidentQuestFare(e) || e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
+	// The settlement can precede the next ledger observation. Protect
+	// the ticket on the field step as well as after the resume is queued.
+	if w.savingResidentQuestFare(e) || w.fundedHuntReturn(e) || e.inv[data.SlotArm] != nil && e.inv[data.SlotBody] != nil {
 		return ""
 	}
 	if _, ready := w.residentNativeTrainingDestination(e); !ready {
@@ -396,22 +398,47 @@ func (w *World) residentOutskirtsGearTrip(e *entity) string {
 // Protect the selected quest's budget on both sides of the gate.
 // Clinic care and gear needed after a failed fight still take priority.
 func (w *World) savingResidentQuestFare(e *entity) bool {
+	return w.residentFareBlock(e) != nil
+}
+
+func (w *World) residentFareBlock(e *entity) *residentWorkBlock {
 	r, now := e.aiActor.resident, w.now()
 	g := r.earnGoal
 	if g == nil || !now.Before(g.Until) || e.char.Gold >= g.Target || r.circuit == nil || r.circuit.villageFloor != fishingVillage ||
 		w.residentLedgerMode() != residentLedgerOn || r.workLedger == nil || r.workLedger.fromPreviousLife(e) {
-		return false
+		return nil
 	}
-	for _, b := range r.workLedger.Blocked {
+	for i := range r.workLedger.Blocked {
+		b := &r.workLedger.Blocked[i]
 		if b.Reason == residentBlockGold && b.earnQuest != "" && b.NeedGold == g.Target && b.earnStartUntil.Equal(g.Until) && g.For == residentLedgerQuestTitle(b.earnQuest) {
 			program := w.aiActors.activityScripts[b.earnQuest]
-			return program != nil && program.ID == b.Bid.Script && program == w.aiActors.scripts[b.Bid.Script]
+			if program != nil && program.ID == b.Bid.Script && program == w.aiActors.scripts[b.Bid.Script] {
+				return b
+			}
+			return nil
 		}
 	}
-	return false
+	return nil
 }
 
 func (w *World) fundedQuestInVillage(e *entity) bool {
 	l := e.aiActor.resident.workLedger
 	return e.floor == fishingVillage && l != nil && l.Resume != nil && l.Resume.fundedActivity() && w.residentLedgerMode() == residentLedgerOn && !l.fromPreviousLife(e) && !w.staleFundedActivity(l.Resume, w.now())
+}
+
+func (w *World) fundedHuntReturn(e *entity) bool {
+	r := e.aiActor.resident
+	g, l, now := r.gateFare, r.workLedger, w.now()
+	if e.floor != fishingOutskirts || g == nil || e.char.Gold < g.Target || !now.Before(r.gateForageUntil) || !now.Before(g.Until) || w.residentLedgerMode() != residentLedgerOn || l == nil || l.fromPreviousLife(e) {
+		return false
+	}
+	if res := l.Resume; res != nil {
+		return res.modelHunt == g && res.fundedActivity() && !w.staleFundedActivity(res, now)
+	}
+	for i := range l.Blocked {
+		if b := &l.Blocked[i]; b.modelFare == g && b.modelFunded && b.earnStartUntil.Equal(g.Until) {
+			return true
+		}
+	}
+	return false
 }
