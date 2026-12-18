@@ -111,7 +111,7 @@ func MarefiaReferences(talk map[int]string) []MarefiaFact {
 				row.Action += kelPracticeAdvice
 			}
 			if template == transPetRebel && l == 25 && f == 5542 && n == 30 {
-				row.Action += poruPracticeAdvice + kaluAdvice + poruReturnAdvice
+				row.Action += poruPracticeAdvice + kaluAdvice + poruReturnAdvice + mmFordSupplyAdvice
 			}
 			if template == transPetRebel && ((l == 30 && f == 4000 && n == 35) || (l == 35 && f == 20301 && n == 40)) {
 				row.Practice = MarefiaPractice{SoloItem: samugirSoloFeather, ReturnSoloItem: jajaSoloFeather, Floor: kelPracticeExit.exitFloor, X: kelPracticeAnchor.x, Y: kelPracticeAnchor.y}

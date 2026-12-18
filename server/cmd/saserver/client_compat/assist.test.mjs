@@ -4771,10 +4771,28 @@ test("same-map NPC exchanges refresh the visible quest once without starting an 
   assert.equal(requests, 2);
 });
 
+test("MM Ford shopping shows the exact shortfall and cancellation sends nothing", t => {
+  const { assist } = harness();
+  const sent = [];
+  assist.host.controlTask = cmd => sent.push(cmd);
+  let yes = false;
+  const prompts = withConfirm(t, () => yes);
+  const row = {id:"quest:mm-ford-supply", title:"福村补给", category:"宠物培养", native:true,
+    purpose:"福村单人羽毛 ×1，药 ×12。另留 1000 石币机票钱。", goldBudget:2900};
+  assert.equal(assist.startNative(row), null);
+  assert.equal(sent.length, 0);
+  assert.match(prompts.at(-1), /单人羽毛 ×1.*药 ×12.*1000.*确认支付 2900/);
+  yes = true;
+  assist.startNative(row);
+  assert.equal(sent[0].confirmGold, true);
+  assert.equal(sent[0].goldLimit, 2900);
+});
+
 test("MM journey offers only the live native step, including stops without a runnable route", () => {
-  const rows = [{id:"mm-journey-kel-practice", native:true}, {id:"mm-journey-katan-camp", native:true}, {id:"mm-journey-poru-return", native:true}, {id:"mm-socket-grandma", native:true, reason:"需回村", gaps:[{kind:"return_hub"}]}, {id:"old", native:true}, {id:"local"}];
+  const rows = [{id:"mm-journey-kel-practice", native:true}, {id:"mm-journey-katan-camp", native:true}, {id:"mm-journey-poru-return", native:true}, {id:"quest:mm-ford-supply", native:true}, {id:"mm-socket-grandma", native:true, reason:"需回村", gaps:[{kind:"return_hub"}]}, {id:"old", native:true}, {id:"local"}];
   const pick = script => taskChoices(rows, [{group:"marefia", script, hint:"核对上限"}]).find(g => g.handoff === "marefia");
   assert.deepEqual([...pick(rows[0].id).choices.keys()], [rows[0].id]);
+  assert.equal(pick("quest:mm-ford-supply").target,"quest:mm-ford-supply");
   assert.equal(pick("mm-journey-poru-return").target,"mm-journey-poru-return");
   assert.equal(pick("mm-journey-katan-camp").target,"mm-journey-katan-camp");
   assert.equal(pick("mm-socket-grandma").target, "mm-socket-grandma");

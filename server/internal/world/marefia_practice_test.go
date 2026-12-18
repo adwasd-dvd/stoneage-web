@@ -653,7 +653,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	gold := e.char.Gold
 	mm = e.pets.Pets[mmSlot]
 	t.Log("airport departure", e.floor, e.x, e.y, gold, last.residentDiscretionaryGold(e), last.freeBagSlots(e), done.resident.intent.Goal)
-	restarts := []int{31301, 40, 6000, 5540, 5542}
+	restarts := []int{5001, 31301, 40, 6000, 5540, 5542}
 	prev := -1
 	for i := 0; i < 2200 && mm.LimitLevel == 25; i++ {
 		now = now.Add(time.Second)
@@ -662,7 +662,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		last.tickPlayerAssistTasks()
 		// Drop the running controller, including at the last step before the
 		// native conversation. Recovery must come from the same saved character.
-		if len(restarts) > 0 && e.floor == restarts[0] && (e.floor != 6000 || e.x == 40 && e.y == 79) && (e.floor != 5542 || e.x == 31 && e.y == 22) {
+		if len(restarts) > 0 && e.floor == restarts[0] && (e.floor != 5001 || last.hasItem(e, 13065)) && (e.floor != 6000 || e.x == 40 && e.y == 79) && (e.floor != 5542 || e.x == 31 && e.y == 22) {
 			from, x, y, cash := e.floor, e.x, e.y, e.char.Gold
 			last.removeAIActor(done)
 			if !last.Flush(8 * time.Second) {
@@ -700,7 +700,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			restarts = restarts[1:]
 		}
 		last.stepAIActors(now, true, false, false)
-		if e.floor == 5000 {
+		if e.floor == 5000 && prev != 5000 && prev != 5001 && prev != 5005 {
 			gold = e.char.Gold
 		}
 		if prev != e.floor {
@@ -708,7 +708,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			t.Log("airport leg", i, e.floor, e.x, e.y, last.freeBagSlots(e), e.char.Gold)
 		}
 	}
-	if len(restarts) != 0 || mm.LimitLevel != 30 || e.floor != 5542 || gold-e.char.Gold != 1000 || last.hasItem(e, 13065) || !last.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[mmSlot] != mm {
+	if len(restarts) != 0 || mm.LimitLevel != 30 || e.floor != 5542 || gold-e.char.Gold != 3000 || last.countItem(e, 13065) != 1 || !last.hasItem(e, 19624) || e.pets.Battle != 2 || e.pets.Pets[mmSlot] != mm {
 		t.Fatal("airport handoff", e.floor, e.x, e.y, mm.LimitLevel, gold-e.char.Gold, done.goal, done.resident.intent.Reason)
 	}
 	last.removeAIActor(done)
@@ -725,7 +725,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	final := saved.aiActors.profiles[aiCompanionProfiles]
 	saved.startAIResident(final)
 	re := final.entity
-	if re == nil || re.floor != 5542 || re.char.Gold != gold-1000 || re.pets.Battle != 2 || !saved.hasItem(re, 19624) {
+	if re == nil || re.floor != 5542 || re.char.Gold != gold-3000 || saved.countItem(re, 13065) != 1 || re.pets.Battle != 2 || !saved.hasItem(re, 19624) {
 		t.Fatal("lost airport arrival")
 	}
 	if m := re.pets.Pets[mmSlot]; m == nil || m.TempNo != transPetRebel || m.Owner != re.char.ID || m.Level != 25 || m.LimitLevel != 30 {
@@ -867,7 +867,8 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	w.Rules.ShareExp, w.Rules.EncounterRate = true, 1
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
-	for range max(0, 17-w.countItem(e, 1506)) {
+	// Keep the purchased Ford feather and island drops. Reserve five travel slots and one for the hazard probe.
+	for range min(17-w.countItem(e, 1506), w.freeBagSlots(e)-6) {
 		w.addItem(e.inv, w.newItem(w.game.Items[1506]))
 	}
 	for _, id := range []int{13063, 13063, 13064} {
@@ -878,7 +879,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 	ticket := w.addItem(e.inv, w.newItem(w.game.Items[13061]))
 	m := e.pets.Pets[slot]
 	if p, leg := w.residentMarefiaLeg(e); ticket < 0 || p != m || leg != mmKelFeather {
-		t.Fatal("kel departure", leg, w.countItem(e, 1506), e.floor, m.Level, m.LimitLevel)
+		t.Fatal("kel departure", leg, ticket, w.freeBagSlots(e), w.countItem(e, 1506), e.floor, m.Level, m.LimitLevel)
 	}
 	first := &w.importedAssistRoutes[mmKelReturn].script.Steps[0]
 	old := first.At
@@ -1019,6 +1020,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if m == nil || m.Owner != e.char.ID || m.Level != k.level || m.LimitLevel != k.level+5 {
 			t.Fatal("lost MM", k.level)
 		}
+	}
+	if w.countItem(e, 13065) != 1 {
+		t.Fatal("lost Ford spare")
 	}
 	stageFord(w, e, 13066)
 	if _, leg := w.residentMarefiaLeg(e); leg != mmFordTicket {
@@ -1462,11 +1466,15 @@ func stageFord(w *World, e *entity, ret int) {
 	w.healPets(e)
 	e.char.HP, e.char.MP = w.maxHPMP(e)
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
-		if it := e.inv[i]; it != nil && it.ID != 19624 && it.ID != 19688 && it.ID != 13064 {
+		if it := e.inv[i]; it != nil && it.ID != 19624 && it.ID != 19688 && it.ID != 13065 && it.ID != 13064 {
 			e.inv[i] = nil
 		}
 	}
-	for _, id := range []int{13065, ret, 1513} {
+	// The return leg can also require 13065. Only reuse the outbound feather.
+	if !w.hasItem(e, 13065) {
+		w.addItem(e.inv, w.newItem(w.game.Items[13065]))
+	}
+	for _, id := range []int{ret, 1513} {
 		w.addItem(e.inv, w.newItem(w.game.Items[id]))
 	}
 	for range 17 {
