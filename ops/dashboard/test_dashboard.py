@@ -756,7 +756,7 @@ class DashboardTest(unittest.TestCase):
         valid = dashboard.bbs_view(post, 101)
         self.assertFalse(valid["stale"])
         self.assertIn("样本等级 1–5", valid["facts"][1])
-        self.assertEqual(valid["experienceStatus"], "至少两名居民独立确认道具消耗")
+        self.assertEqual(valid["experienceStatus"], "至少两名居民曾独立确认道具消耗")
         self.assertIn("×1", valid["title"])
         for field in ("floor", "shopFloor", "item"):
             for bad in (None, True, "42", 42.0, 2**63, -(2**63) - 1):
@@ -848,7 +848,7 @@ class DashboardTest(unittest.TestCase):
         self.assertIn("实测花费 7,500–7,500 石币", guide["facts"])
         self.assertNotIn("private-", json.dumps(guide))
         post["succeeded"], post["experience"]["reliable"] = 2, True
-        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "至少两名居民独立确认道具消耗")
+        self.assertEqual(dashboard.bbs_view(post, now)["experienceStatus"], "至少两名居民曾独立确认道具消耗")
         warning = "历史成交价不一，购买前请核对柜台报价"
         self.assertNotIn(warning, guide["facts"])
         for low, high in ((None, 7500), (True, 7500), ("invalid", 7500), (-1, 7500),
@@ -870,7 +870,7 @@ class DashboardTest(unittest.TestCase):
         varied = dashboard.bbs_view(post, now)
         self.assertIn("实测花费 7,000–7,500 石币", varied["facts"])
         self.assertIn(warning, varied["facts"])
-        self.assertEqual(varied["experienceStatus"], "至少两名居民独立确认道具消耗")
+        self.assertEqual(varied["experienceStatus"], "至少两名居民曾独立确认道具消耗")
         post["failed"] = 1
         mixed = dashboard.bbs_view(post, now)
         self.assertEqual(mixed["experienceStatus"], "有不同结果，请核对条件")
@@ -894,7 +894,7 @@ class DashboardTest(unittest.TestCase):
             with self.subTest(created=created):
                 fresh = dashboard.bbs_view(dict(post, created=created), now)
                 self.assertFalse(fresh["stale"])
-                self.assertEqual(fresh["experienceStatus"], "至少两名居民独立确认道具消耗")
+                self.assertEqual(fresh["experienceStatus"], "至少两名居民曾独立确认道具消耗")
         for version in (0, True, 1.0, "1"):
             with self.subTest(version=version):
                 post["experience"]["key"]["version"] = version
@@ -947,6 +947,25 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual((board["count"], len(board["posts"])), (2, 1))
         self.assertEqual(board["posts"][0]["supplyRecords"], {"consumed": 2, "unchanged": 1})
         self.assertEqual(dashboard.bbs_view(older, now)["experienceStatus"], "攻略已过期或版本不可用")
+
+    def test_resident_forum_distinguishes_saved_evidence_from_current_use(self):
+        key = dict(version=1, revision="a" * 64, program="supply", step=1, count=1,
+                   levelBand=0, floor=100, shopFloor=100, item=42)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "forum.db"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT)")
+                for line, reliable in ((1, True), (2, False)):
+                    post = dict(board="experience", line=line, id=1, seq=1, created=100, succeeded=2,
+                                experience=dict(key=key, reliable=reliable, minCost=0, maxCost=0))
+                    db.execute("INSERT INTO kv VALUES (?, ?)", (f"bbs:post:{line}:experience:001", json.dumps(post)))
+            forum = dashboard.resident_forum(path, 101)
+        board = next(b for b in forum["boards"] if b["id"] == "experience")
+        self.assertEqual({p["line"]: p["experienceStatus"] for p in board["posts"]},
+                         {1: "至少两名居民曾独立确认道具消耗", 2: "待独立复验"})
+        self.assertEqual(forum["supplyRecords"], {"consumed": 4, "unchanged": 0})
+        for limit in ("重载后", "模型是否采用", "任务是否推进"):
+            self.assertIn(limit, board["note"])
 
     def test_resident_forum_checks_guide_origin_before_pagination(self):
         guide = dict(board="experience", id=7, seq=1, line=1, created=90, succeeded=2,
