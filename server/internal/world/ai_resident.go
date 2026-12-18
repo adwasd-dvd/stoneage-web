@@ -716,6 +716,10 @@ func (w *World) stepAIResident(e *entity) {
 		if r.script != nil && w.stepResidentScript(e) {
 			return
 		}
+		// The approach can finish on this tick, after ordinary field care.
+		if w.prepareSOTGuard(e) {
+			return
+		}
 		if w.answerResidentHelpCall(e) || w.answerResidentTeamCall(e) {
 			return
 		}

@@ -731,3 +731,34 @@ func (w *World) sotFeather(e *entity, f sotFlight) int {
 	}
 	return -1
 }
+
+// After the approach releases field care, the guard still requires both
+// fighters at 90%. Spend medicine only if health alone blocks this leg.
+func (w *World) prepareSOTGuard(e *entity) bool {
+	atGuard := e.floor == 10007 && e.x == 29 && e.y == 40
+	// C requires the same readiness before it will even leave station five.
+	if !atGuard && !nearSOT(e, sotStops[0][5], 4) {
+		return false
+	}
+	if !w.residentIslandQuestAvailable(e) || e.party != nil || e.bus != nil || residentHasFreight(e) || e.aiActor.resident.defeats > 0 || !w.residentBattlePetAvailable(e, e.pets.Battle) || w.residentReadyForDangerRetry(e) {
+		return false
+	}
+	b, n := sotProgress(e)
+	if !(b == 0 && n == 6 || atGuard && b == 1 && n == 11) {
+		return false
+	}
+	probe, pets := *e, *e.pets
+	pet := *w.petAt(e, e.pets.Battle)
+	probe.pets = &pets
+	pets.Pets[pets.Battle] = &pet
+	probe.char.HP, _ = w.maxHPMP(e)
+	pet.HP = w.petMaxHP(&pet)
+	if atGuard && !w.sotChallengeReady(&probe) {
+		return false
+	}
+	a, v := w.residentSOT(&probe)
+	if v <= 0 || atGuard && a.ID != w.sotEntry(&probe).ID || !atGuard && a.ID != sotCWalkQuest(6) {
+		return false
+	}
+	return w.recoverWithAssist(e, fieldRecovery{healHP: 90, petHP: 90, separateRideHP: true, medicine: true})
+}
