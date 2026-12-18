@@ -8,7 +8,7 @@ const { gameGuideRows, filterGameGuide, attachGameGuide } =
 const url = "/guide/v1/catalog.json";
 const doc = await (await fetch(process.env.STONEAGE_GUIDE_URL + url)).json();
 
-test("public snapshot, exact numbers and branch ambiguity", () => {
+test("shared journey guides explain the steps without arming a script", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
   assert.match(find("吉鲁岛五连")[0].text, /五兄弟.*3000/);
@@ -16,6 +16,12 @@ test("public snapshot, exact numbers and branch ambiguity", () => {
   assert.match(find("北岛十连")[0].text, /三龙/);
   assert.match(find("北岛六连")[0].text, /萨顿/);
   assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
+  assert.equal(gameGuideRows({ ...doc, journeys: undefined }).length, rows.length - 4);
+});
+
+test("public snapshot, exact numbers and branch ambiguity", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q);
   assert.equal(find("#2607").length, 4);
   assert.match(find("卡坦捉鱼 邦恩吉")[0].text, /174,781/);
   assert.equal(gameGuideRows({ ...doc, katan: undefined }).length, rows.length - 4);
@@ -123,11 +129,6 @@ test("cave battles show destinations and tolerate an older snapshot", () => {
   const rows = gameGuideRows(doc);
   assert.equal(gameGuideRows({ ...doc, darkCave: undefined }).length, rows.length - 2);
   const find = q => filterGameGuide(rows, q);
-  assert.match(find("吉鲁岛五连")[0].text, /五兄弟.*3000/);
-  assert.equal(find("吉鲁岛五连")[0].script, null);
-  assert.match(find("北岛十连")[0].text, /三龙/);
-  assert.match(find("北岛六连")[0].text, /萨顿/);
-  assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
   assert.deepEqual(find("MM 转宠").map(r => r.script), ["quest:dark-cave-maze", "quest:dark-cave-upper"]);
   assert.match(find("漆黑的守护兽")[0].text, /5 名敌人，最高 110 级.*32011（56,36）/);
   assert.match(find("帖拉所伊朵 32020")[0].text, /10 名敌人，最高 120 级.*32021（29,57）/);
@@ -138,11 +139,6 @@ test("cave battles show destinations and tolerate an older snapshot", () => {
 test("MM lookups distinguish generations, current cap and alternate landing", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
-  assert.match(find("吉鲁岛五连")[0].text, /五兄弟.*3000/);
-  assert.equal(find("吉鲁岛五连")[0].script, null);
-  assert.match(find("北岛十连")[0].text, /三龙/);
-  assert.match(find("北岛六连")[0].text, /萨顿/);
-  assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
   assert.equal(gameGuideRows({ ...doc, marefia: undefined }).length, rows.length - doc.marefia.length);
   assert.deepEqual(find("一代 MM 15级").map(r => r.marefia.floor), [1400]);
   if (doc.marefia.some(r => r.generation === 1 && r.level === 20)) {
@@ -186,11 +182,6 @@ test("MM lookups distinguish generations, current cap and alternate landing", ()
 test("Ford tickets distinguish departure shops and share a landing", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
-  assert.match(find("吉鲁岛五连")[0].text, /五兄弟.*3000/);
-  assert.equal(find("吉鲁岛五连")[0].script, null);
-  assert.match(find("北岛十连")[0].text, /三龙/);
-  assert.match(find("北岛六连")[0].text, /萨顿/);
-  assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
   assert.deepEqual(find("福尔德羽毛在哪买？").map(r => r.items[0]), [13045, 13065]);
   assert.deepEqual(find("福村全体羽毛"), find("#13045"));
   assert.deepEqual(find("福尔德村单体羽毛"), find("#13065"));
@@ -212,11 +203,6 @@ test("material search keeps personal data out of the public route", () => {
 test("MM stones show hunting sites without promising a ride or a guaranteed roll", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
-  assert.match(find("吉鲁岛五连")[0].text, /五兄弟.*3000/);
-  assert.equal(find("吉鲁岛五连")[0].script, null);
-  assert.match(find("北岛十连")[0].text, /三龙/);
-  assert.match(find("北岛六连")[0].text, /萨顿/);
-  assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
   assert.deepEqual(find("ＭＭ满石？").map(r => r.stone.floor), [21001,21201,30001,11201]);
   assert.match(find("风灵石")[0].text,/卡坦.*70 级.*成人礼.*单人.*278,325.*11201/);
   assert.equal(find("一代 MM 灵石哪里打").length,4);
