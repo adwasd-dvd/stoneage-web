@@ -726,13 +726,14 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	}
 	saved.Rules.ShareExp = true
 	saved.Rules.EncounterRate = 1
+	saved.RecordAIHistory = true
 	saved.healPets(re)
 	if saved.addItem(re.inv, saved.newItem(saved.game.Items[13064])) < 0 {
 		t.Fatal("no room for Kalu ticket")
 	}
-	// As at Kel, keep room for drops instead of filling every last slot.
+	// Reuse medicine carried from Kel. Top up a short pack only when there is room for drops.
 	for range 14 {
-		if saved.freeBagSlots(re) <= 5 {
+		if saved.freeBagSlots(re) <= 1 {
 			break
 		}
 		if saved.addItem(re.inv, saved.newItem(saved.game.Items[1506])) < 0 {
@@ -773,6 +774,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 				t.Fatal(err)
 			}
 			saved.EnableAIResidentExpeditions()
+			saved.RecordAIHistory = true
 			saved.Rules.ShareExp, saved.Rules.EncounterRate = true, 1
 			final = saved.aiActors.profiles[aiCompanionProfiles]
 			for _, o := range saved.aiActors.profiles {
@@ -794,6 +796,12 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		saved.tickPlayerAssistTasks()
 		saved.stepAIActors(now, true, false, false)
 		if re.floor != 5540 && re.floor != 5542 {
+			for _, v := range final.history {
+				if v.Kind != "补给" || !strings.Contains(v.Text, "恢复") {
+					t.Log("supply decision", v.Text)
+				}
+			}
+			t.Log("early return", saved.freeBagSlots(re), saved.countItem(re, 1506), re.char.HP, re.char.MP, final.resident.returning, final.resident.defeats)
 			break
 		}
 	}
