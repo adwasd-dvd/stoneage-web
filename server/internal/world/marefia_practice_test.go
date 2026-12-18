@@ -1132,11 +1132,18 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		woke := false
 		var alloc [4]int
+		mineHurt := false
 
 		visited, trained, departed = false, false, false
 		for i := 0; i < 40000 && m.LimitLevel == trip.cap; i++ {
 			if trip.walk == mineSceneryID && e.floor == 31204 && e.assistTask != nil && e.pets.Battle != 2 {
 				t.Fatal("lost veteran at mine guard")
+			}
+			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
+				// Simulate a hit on approach above the ordinary care threshold.
+				hp, _ := w.maxHPMP(e)
+				e.char.HP = hp * 85 / 100
+				mineHurt = true
 			}
 			if !woke && e.floor == site.floor && m.Level == trip.cap && e.fight == nil {
 				if e.pets.Battle != slot {
@@ -1144,6 +1151,11 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				}
 				hp, mp := w.maxHPMP(e)
 				e.char.HP, e.char.MP = hp*60/100, mp*45/100
+				if trip.walk == mineSceneryID {
+					e.char.HP, e.char.MP = hp*85/100, mp
+					v := e.pets.Pets[2]
+					v.HP = w.petMaxHP(v) * 85 / 100
+				}
 				w, e = reloadPracticeResident(t, w, e, &now)
 				if e == nil || e.floor != site.floor || e.pets.Battle != slot || e.aiActor.resident.practicePet != nil {
 					t.Fatal("lost capped stop")
@@ -1186,6 +1198,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					}
 				}
 			}
+		}
+		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 && !mineHurt {
+			t.Fatal("missed mine guard approach")
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
 		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != trip.cap+5 || w.hasItem(e, 13065) || w.hasItem(e, trip.item) {

@@ -65,3 +65,12 @@ func (w *World) mineReady(e *entity) bool {
 	entry, ok := w.game.WarpAt(300, 444, 494)
 	return ok && (entry.ToFloor == 31201 || entry.ToFloor == 31205 && mineBattle.ready(w, e))
 }
+
+// A direct entrance skips the guard and does not justify extra medicine.
+func (w *World) mineRecoveryNeeded(e *entity, trip *fordTrip) bool {
+	if trip.walk != mineSceneryID || e.floor != trip.site().floor || !w.residentBattlePetAvailable(e, e.pets.Battle) {
+		return false
+	}
+	entry, ok := w.game.WarpAt(300, 444, 494)
+	return ok && entry.ToFloor == 31205 && !w.residentReadyForDangerRetry(e)
+}

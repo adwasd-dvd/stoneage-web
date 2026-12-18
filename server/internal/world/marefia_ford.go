@@ -232,7 +232,7 @@ func (w *World) fordCarePending(e *entity) bool {
 // restoring the resident would leave a usable ticket and a viable route.
 func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
 	hurt := e.char.HP > 0 && e.char.HP*4 < hp*3
-	if !hurt && e.char.MP*2 >= mp || e.char.HP == 0 || e.inv == nil || e.pets == nil {
+	if !hurt && e.char.MP*2 >= mp && e.floor != 31705 || e.char.HP == 0 || e.inv == nil || e.pets == nil {
 		return false
 	}
 	_, m, block := journeyPet(e)
@@ -243,8 +243,15 @@ func (w *World) prepareBlueDeparture(e *entity, hp, mp int) bool {
 	if trip == nil || trip.ticket(w, e) < 0 {
 		return false
 	}
+	mine := w.mineRecoveryNeeded(e, trip)
+	if !hurt && e.char.MP*2 >= mp && !mine {
+		return false
+	}
 	if !w.fordRecoveryReady(e, trip, hp, mp) {
 		return false
+	}
+	if mine {
+		return w.recoverSceneryTeam(e)
 	}
 	return w.prepareResidentFieldRecovery(e, hp, hurt, e.char.MP*2 < mp, true)
 }
@@ -266,6 +273,12 @@ func (w *World) fordRecoveryReady(e *entity, trip *fordTrip, hp, mp int) bool {
 		}
 	}
 	at := *e
+	if w.mineRecoveryNeeded(e, trip) {
+		if w.residentRecoverySlot(e, true, false) < 0 {
+			return false
+		}
+		at = w.healthyKinzoTeam(e)
+	}
 	at.char.HP, at.char.MP = hp, mp
 	if _, leg := w.residentMarefiaLeg(&at); leg != trip.leg {
 		return false
