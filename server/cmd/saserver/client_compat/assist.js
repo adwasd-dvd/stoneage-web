@@ -917,6 +917,7 @@ const taskGroups = [
     } },
   { title: "古瓜委托", main: "quest:kuga-journey", aliases: "小小战士大大志向 汉斯 伊吉欧 地城 古瓜", ordered: true,
     routes: ["s2-c05a159704b2"],
+    routeHint: (_, target, entry) => target && entry?.reason?.startsWith("带路已结束。") ? entry.reason : "",
     mainHint: "101 级起，完成精灵王、金飞和神秘老人任务后单人从地城出发。香味浓厚的香草、新米、毛蟹、深海鱼、新鲜的贝各带一份，留一个宠位。交料后找汉斯领古瓜，向伊吉欧接取委托即停，不交宠。",
     hint: "单段只带路到汉斯附近。" },
   { title: "盐矿委托", main: "quest:salt-merchant", aliases: "沙尔特 比兹 地城 岩盐 采盐证", ordered: true,

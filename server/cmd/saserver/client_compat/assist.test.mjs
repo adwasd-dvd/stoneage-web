@@ -5148,3 +5148,9 @@ test("Kuga distinguishes the commission from the short Hans walk", () => {
   assert.match(group.hint, /不交宠/);
   assert.equal(group.choices.get(route), "带路");
 });
+
+test("Kuga shows the manual step after the assisted journey ends", () => {
+  const reason = "带路已结束。找雅修购买尼斯特产，需 10 万石币。";
+  const groups = taskChoices([{ id: "quest:kuga-journey", native: true, category: "任务", title: "古瓜", reason }]);
+  assert.match(groups.find(g => g.title === "古瓜委托").hint, /10 万石币/);
+});

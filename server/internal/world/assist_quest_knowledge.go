@@ -530,7 +530,7 @@ func (w *World) activityPlanKnowledge(e *entity, plan activities.Plan) *questKno
 		}
 		switch name {
 		case kugaPlan:
-			k.Next = "已接取伊吉欧的委托。后续交宠请自行确认。"
+			k.Next = w.kugaAfterEigior(e)
 		case saltPlan:
 			k.Next = "已向比兹打听岩盐。回地城可找沙尔特了解寻药委托，交药前确认哈罗的香草用途。"
 			if e.eventDone(87) {
