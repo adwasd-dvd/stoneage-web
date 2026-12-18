@@ -363,21 +363,27 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		r := e.aiActor.resident
 		now := w.now()
 		w.now = func() time.Time { return now }
+		inVillage, exited := false, false
 		for range 300 {
 			now = now.Add(time.Second)
 			if now.Before(e.aiActor.nextStep) {
 				continue
 			}
 			w.stepAIResident(e)
+			inVillage = inVillage || e.floor == fishingVillage
+			exited = exited || inVillage && e.floor == fishingOutskirts
 			if stats.TrainingRouteStarts != 0 || r.nativeRouteID != "" {
 				break
 			}
 		}
 		t.Logf("sale=%d free=%d quote=%s active=%s starts=%d", freed, w.freeBagSlots(e), quoted.route, r.nativeRouteID, stats.TrainingRouteStarts)
-		if r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 {
-			t.Errorf("expected quoted route, floor=%d goal=%s", e.floor, e.aiActor.goal)
+		if !exited || r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 {
+			t.Errorf("expected quoted route after village exit, exited=%t floor=%d goal=%s", exited, e.floor, e.aiActor.goal)
 		}
 	})
+	if n := w.Panics(); n != 0 {
+		t.Fatalf("world caught %d panics during training request", n)
+	}
 }
 
 // Inject a defeat in the field, before the destination. Use the native
