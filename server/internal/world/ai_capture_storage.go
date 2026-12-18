@@ -44,7 +44,7 @@ func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
 		return -1
 	}
 	req := p.Requirements()
-	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 {
+	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 && (fordMountSource(p.ID) == "" || !w.fordMountDeparture(e, p)) {
 		return -1
 	}
 	best := -1

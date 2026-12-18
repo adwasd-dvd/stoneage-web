@@ -21,7 +21,10 @@ const (
 )
 
 type aiActorProfile struct {
-	inSceneryTalk      bool
+	inSceneryTalk bool
+
+	settlingMountFlight bool
+
 	inSceneryBattle    bool
 	meeting            *commissionMeeting
 	commission         store.Commission
@@ -547,7 +550,7 @@ func (w *World) loadAIActors(ctx context.Context, line, residents int, unified b
 
 func (w *World) saveAIActor(e *entity) {
 	p := e.aiActor
-	if p.retiring || p.sparring || p.inSceneryTalk {
+	if p.retiring || p.sparring || p.inSceneryTalk || p.settlingMountFlight {
 		return
 	}
 	w.settleResidentFreightAccount(e)

@@ -377,12 +377,24 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 	case "useitem":
 		flight := w.takeLedgerFlight(e, run, scriptArg(a, 0))
 		itemID, before := w.residentSupplyStepItem(e, run, scriptArg(a, 0))
-		if !w.residentScriptUseItem(e, a) {
+		use := func() bool {
+			if !w.residentScriptUseItem(e, a) {
+				return false
+			}
+			w.settleResidentSupplyStep(e, run, itemID, before)
+			native()
+			w.confirmLedgerFlight(e, run, flight)
+			return true
+		}
+		if fordMountSource(run.entryID) != "" && run.script.ID == run.entryID && scriptArg(a, 0) == "feather:5000" {
+			if !w.settleMountFlight(e, use) {
+				return fail("福村羽毛无法使用")
+			}
+			return true
+		}
+		if !use() {
 			return fail("找不到道具，或其用途需要单独核对")
 		}
-		w.settleResidentSupplyStep(e, run, itemID, before)
-		native()
-		w.confirmLedgerFlight(e, run, flight)
 		return true
 	case "chpet":
 		if !w.residentScriptChangePet(e, run, a) {

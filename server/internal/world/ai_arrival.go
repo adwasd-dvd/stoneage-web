@@ -12,7 +12,8 @@ import (
 // Arrival is an in-memory continuation of a solo resident run. Never infer a
 // destination from a translated title, or repeat a hunt after a reconnect.
 type arrivalJob struct {
-	fish *katanCatch
+	firstMount bool
+	fish       *katanCatch
 	arrivalTarget
 	before, beforeSecond int
 	need, received       int
@@ -24,6 +25,9 @@ func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
 		return arrivalTarget{floor: s.Floor, x: s.X, y: s.Y, item: s.Item}, true
 	}
 	t, ok := arrivalTargets[p.ID]
+	if source := fordMountSource(p.ID); source != "" {
+		t, ok = arrivalTargets[source]
+	}
 	return t, ok && (p.Category == "抓宠" && t.pet != "" || p.Category == "素材" && t.item > 0)
 }
 
@@ -68,6 +72,12 @@ func (w *World) beginArrival(e *entity, run *residentScriptRun) bool {
 	}
 	run.assistNext = time.Time{}
 	run.expires = w.now().Add(4 * time.Minute)
+	// Native level-one sightings at these three spots occur in only
+	// about 1–2% of encounters. Amortize the trip, retaining every stop rule.
+	if (run.entryID == jiajiaMountHunt || fordMountSource(run.entryID) != "") && w.residentFirstMountRoute(e, t) {
+		j.firstMount = true
+		run.expires = w.now().Add(16 * time.Minute)
+	}
 	w.recordAIProfile(e.aiActor, "到站采猎", run.script.Title+" · "+j.goal(w))
 	return w.stepArrival(e, run)
 }
@@ -209,9 +219,13 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.finishResidentScript(e, "到站目标达成 · "+j.goal(w), true)
 		return true
 	}
+	limit := 12
+	if j.firstMount {
+		limit = 96
+	}
 	hp, _ := w.maxHPMP(e)
 	switch {
-	case !w.now().Before(run.expires) || run.huntBattles >= 12:
+	case !w.now().Before(run.expires) || run.huntBattles >= limit:
 		w.finishResidentScript(e, "采猎时段结束，未收齐目标", false)
 		w.rememberPartialArrival(e, run)
 	case !w.katanHuntValid(e, run) || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.party != nil || e.bus != nil || e.assistTask != nil || !j.at(e) ||
@@ -219,7 +233,7 @@ func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
 		w.encounterBlocked(e) || run.casualtyCost > 0 || e.char.HP >= 0 && e.char.HP*4 < hp*3 || !w.canContinueArrival(e, j):
 		w.finishResidentScript(e, "停止采猎，检查位置、战力、空位和遇敌条件", false)
 	default:
-		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/12", j.goal(w), run.huntBattles)
+		e.aiActor.goal = fmt.Sprintf("%s · 原地遇敌 %d/%d", j.goal(w), run.huntBattles, limit)
 		w.assistStationary(e, &run.assistNext)
 	}
 	return true

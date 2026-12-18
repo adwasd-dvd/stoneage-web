@@ -1,6 +1,7 @@
 package world
 
 import (
+	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -983,4 +984,191 @@ func checkCampReader(t *testing.T, w *World, e *entity, original Pet, old int, s
 	if w.campReference(&peer, 4, stop) != 0 {
 		t.Fatal("wrong area")
 	}
+}
+
+func TestCaptureStorageFordMount(t *testing.T) {
+	for _, leg := range fordMountLegs {
+		t.Run(leg.id, func(t *testing.T) {
+			caught := 0
+			for seed := 0; seed < 4; seed++ {
+				testCaptureStorageAt(t, arrivalTarget{floor: fishingVillage, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+					r := e.aiActor.resident
+					p := w.aiActors.scripts[leg.id]
+					if p == nil {
+						t.Fatalf("missing mount program, flight %v walk %v", w.aiActors.scripts[fordMountFlight] != nil, w.aiActors.scripts[leg.source] != nil)
+					}
+					for _, plan := range residentActivities {
+						e.setEventDone(plan.Event)
+					}
+					target, _ := arrivalFor(p)
+					for sprite := 100000; sprite < 100100; sprite++ {
+						e.char.Sprite = sprite
+						if w.residentFirstMountRoute(e, target) {
+							break
+						}
+					}
+					if !w.residentFirstMountRoute(e, target) {
+						t.Fatal("no compatible sprite")
+					}
+					def, price := w.residentScriptFeatherQuote(e, 5000)
+					if def == nil || price <= 0 {
+						t.Fatal("no quote")
+					}
+					before := e.char.Gold
+					cost := petPoolCost(e) + price
+					old := e.inv[data.EquipSlots]
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[2609])
+					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("storage with blocked flight")
+					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[2517])
+					if w.residentSeaReturnReady(e) || w.residentScriptTripReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("departed without safe return for quest crystal")
+					}
+					other := e.inv[data.EquipSlots+1]
+					for _, def := range w.game.Items {
+						if def != nil && w.residentReturnFeatherValid(e, def) {
+							e.inv[data.EquipSlots+1] = w.newItem(def)
+							break
+						}
+					}
+					if !w.residentSeaReturnReady(e) || w.residentScriptTripReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("return feather cannot bypass protected log 1")
+					}
+					e.inv[data.EquipSlots+1] = other
+					e.inv[data.EquipSlots] = old
+					e.char.Gold = w.residentProtectedGold(e) + cost - 1
+					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("unfunded trip")
+					}
+					e.char.Gold = before
+					if offer, rate := w.residentScriptOffer(e, w.residentDecisionState(e)); offer != p {
+						t.Fatalf("expected %s, no offer=%t, score=%v", p.ID, offer == nil, rate)
+					}
+					if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: p.ID}) || r.captureStorage == nil {
+						t.Fatalf("no trip: %s ready=%v depart=%v slot=%d trial=%v", e.aiActor.goal, w.residentScriptReady(e, p), w.fordMountDeparture(e, p), w.captureStorageSlot(e, p), residentScriptTrialReady(p))
+					}
+					now := w.now()
+					w.now = func() time.Time { return now }
+					w.Rules.EncounterRate = 1
+					w.rnd = rand.New(rand.NewPCG(836, 1))
+					resumed := false
+					for range 3200 {
+						now = now.Add(200 * time.Millisecond)
+						e.stepTokens = 2
+						e.aiActor.nextStep, e.aiActor.pacedStep = now.Add(residentStepGap), now.Add(residentStepGap)
+						if e.fight != nil {
+							w.aiBattleCommands(e)
+							w.tryResolve(e.fight.room)
+							continue
+						}
+						if r.captureStorage != nil {
+							w.stepCaptureStorage(e)
+							continue
+						}
+						if r.script == nil || r.script.arrival != nil {
+							break
+						}
+						if !resumed && e.floor == 5000 && seed == 0 {
+							// Read the actual synchronous item-use snapshot, not one
+							// taken later by a voluntary suspension.
+							if !w.Flush(5 * time.Second) {
+								t.Fatal("landing flush")
+							}
+							raw, err := w.db.GetKV(t.Context(), e.aiActor.key)
+							var saved aiActorSave
+							if err != nil || json.Unmarshal([]byte(raw), &saved) != nil || saved.ScriptCheckpoint == nil || saved.Floor != 5000 || saved.Gold != before-cost {
+								t.Fatal("missing paid landing snapshot")
+							}
+							cp := saved.ScriptCheckpoint
+							if cp.Resident == nil || len(cp.Resident.Frames) != 1 || cp.Resident.Frames[0].PC != r.script.pc {
+								t.Fatalf("paid cursor mismatch at %d", r.script.pc)
+							}
+							if !w.suspendResidentScript(e, "飞行后暂停") {
+								t.Fatal("pause")
+							}
+							r.scriptCheckpoint = cp
+							if !w.resumeResidentScript(e) || r.script == nil || r.script.entryID != p.ID {
+								t.Fatal("lost paid flight")
+							}
+							resumed = true
+						}
+						w.stepResidentScript(e)
+					}
+					if seed == 0 && !resumed {
+						t.Fatal("missing landing")
+					}
+					t.Logf("%s sprite=%d floor=%d/%d/%d stored=%d cost=%d want=%d goal=%s", target.pet, e.char.Sprite, e.floor, e.x, e.y, len(e.pets.Pool), before-e.char.Gold, cost, e.aiActor.goal)
+					if r.script == nil || r.script.arrival == nil || !target.at(e) || len(e.pets.Pool) != 1 || before-e.char.Gold != cost {
+						t.Fatalf("arrival failed: %s", r.review)
+					}
+					run := r.script
+					w.rnd = rand.New(rand.NewPCG(763+uint64(seed), 10))
+					for range 985 {
+						now = now.Add(time.Second)
+						w.stepResidentScript(e)
+						if r.script != run {
+							break
+						}
+						for turn := 0; turn < 20 && e.fight != nil; turn++ {
+							w.aiBattleCommands(e)
+							w.tryResolve(e.fight.room)
+						}
+					}
+					pet := e.pets.Pets[4]
+					t.Logf("%s seed=%d battles=%d sightings=%d attempts=%d caught=%t", target.pet, seed, run.huntBattles, run.huntSightings, run.huntAttempts, run.huntCaught)
+					if r.script == run || run.huntBattles > 96 {
+						t.Fatal("hunt did not stop")
+					}
+					if pet == nil && !run.huntCaught && run.huntBattles >= 90 {
+						return
+					}
+					if pet == nil || pet.Level != 1 || pet.Name != target.pet || w.aiActors.arrivals.Caught != 1 {
+						t.Fatalf("not caught %+v", w.aiActors.arrivals)
+					}
+					caught++
+				})
+			}
+			if caught == 0 {
+				t.Fatal("no capture across four trips")
+			}
+
+		})
+	}
+}
+
+func TestResidentMountFlightDefersIntermediateSave(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, _, _ := waitCapResident(t, w, false)
+		w.saveAIActor(e)
+		p := e.aiActor
+		start := p.char.Floor
+		if start == 5000 {
+			t.Fatal("unexpected landing")
+		}
+		ok := w.settleMountFlight(e, func() bool {
+			e.floor = 5000
+			w.save(e)
+			if p.char.Floor != start {
+				t.Error("persisted landing before debit")
+			}
+			w.itemsChanged(e)
+			if p.char.Floor != start {
+				t.Error("persisted inventory before cursor")
+			}
+			return true
+		})
+		if !ok || p.settlingMountFlight || p.char.Floor != 5000 {
+			t.Error("missing settlement")
+		}
+		if w.settleMountFlight(e, func() bool { return false }) || p.settlingMountFlight {
+			t.Error("failed use left save guard active")
+		}
+		e.floor = start
+		w.save(e)
+		if p.char.Floor != start {
+			t.Error("later save lost")
+		}
+	})
 }
