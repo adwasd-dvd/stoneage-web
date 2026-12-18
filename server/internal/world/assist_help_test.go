@@ -530,6 +530,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		learned, restored, shorten, noExit   bool
 		learnDetour                          string
 		budgetChange, blockDetour, afterMove string
+		loseBudget                           bool
 	}{
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
@@ -543,6 +544,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "shortened detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, shorten: true},
 		{name: "detour learned during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, budgetChange: "learn detour"},
+		{name: "shared slot lost after learning detour", budgetChange: "learn detour", loseBudget: true},
 		{name: "learned detour blocked during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "block detour"},
 		{name: "goal blocked during budget wait", choice: "retry", learned: true, budgetChange: "block goal"},
 		{name: "goal cleared during budget wait", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, budgetChange: "clear goal"},
@@ -632,7 +634,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					if detour == nil {
 						return
 					}
-					routing.SharedBudgetWaits, routing.SharedBudgetSent = 1, 1
+					routing.SharedBudgetWaits = 1
 					switch tc.budgetChange {
 					case "clear goal", "learn detour":
 						wakeRoute = detour
@@ -651,6 +653,11 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 							return
 						}
 					}
+					if tc.loseBudget {
+						checkLostWalkBudget(t, w, e, task, blocker, &now, gold, checkpoint, m)
+						return
+					}
+					routing.SharedBudgetSent = 1
 				}
 				if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
 					t.Error("resident did not wait for the diagnosis")
@@ -667,6 +674,9 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			})
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("blocked walk setup failed")
+			}
+			if tc.loseBudget {
+				return // No model callback on a budget skip.
 			}
 			facts := nextScriptHelpFacts(t, m)
 			options, recheck := []string{"keep", "check"}, ""
@@ -818,6 +828,45 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				t.Fatal("recovered panic during path recheck")
 			}
 		})
+	}
+}
+
+func checkLostWalkBudget(t *testing.T, w *World, e *entity, task *playerAssistTask, blocker *entity, now *time.Time, gold int, checkpoint assistHelpCheckpoint, m scriptHelpModel) {
+	t.Helper()
+	b, p := w.aiActors.brain, e.aiActor
+	program := task.training.destination.program
+	plan := w.assistHelpPlan(e, task)
+	if plan.Checkpoint != checkpoint || !plan.LearnedPath || !plan.PathReachableNow || !slices.Contains(plan.Options, "retry") {
+		t.Errorf("expected a retryable learned walk at wake-up: %+v", plan)
+		return
+	}
+	// Another caller takes the newly available shared slot before the resident wakes.
+	if _, full := b.modelBudgetFull(*now, aiModelPoolShared); full {
+		t.Error("shared slot did not reopen")
+		return
+	}
+	b.spendModelBudget(*now, aiModelPoolShared)
+	personal, shared, reserved := p.modelCalls, b.planningCalls, b.stallCalls
+	want := ScriptHelpStatus{
+		Routing:     scriptHelpRouting{SharedChecks: 1, SharedBudgetWaits: 1},
+		SharedSkips: scriptHelpSkips{SharedBudget: 1},
+	}
+	if w.stepResidentSharedAssist(e) || e.assistTask != nil || p.resident.sharedAssist != nil ||
+		task.result().Reason != assistReasonStopped || task.training.step != checkpoint.Step ||
+		e.floor != program.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold {
+		t.Error("lost slot should stop the original walk in place")
+		return
+	}
+	back := p.resident.sharedAssistHandback
+	if back.id != program.ID || back.reason != assistReasonPath || !back.at.Equal(*now) ||
+		w.stepResidentSharedAssist(e) || residentHistoryCount(p, program.Title) != 1 || w.aiActors.scriptHelp != want {
+		t.Errorf("expected one planner handback and only a budget skip: %+v", w.aiActors.scriptHelp)
+		return
+	}
+	checkFreshResidentWalk(t, w, e, task, blocker, now, gold, checkpoint, want)
+	if task.help.request != nil || task.help.calls != 0 || len(m.input) != 0 || len(b.decisions) != 0 ||
+		p.modelCalls != personal || b.planningCalls != shared || b.stallCalls != reserved {
+		t.Error("budget skip or redispatch started a diagnosis or consumed capacity")
 	}
 }
 
