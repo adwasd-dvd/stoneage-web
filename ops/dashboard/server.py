@@ -1422,8 +1422,22 @@ def work_blocks(lines):
     if not reported:
         return None
     total = {key: sum(funnel_count(s.get(key)) for s in reported) for key in WORK_BLOCK_COUNTS}
-    parts = [s.get("blocked_by_reason") if isinstance(s.get("blocked_by_reason"), dict) else {} for s in reported]
-    total["by_reason"] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in WORK_BLOCK_REASONS}
+    # Every booking increments blocks and one reason together. Check each
+    # process separately so opposite errors on two lines cannot cancel.
+    parts = []
+    block_lines = 0
+    for row in reported:
+        blocks = row.get("blocks")
+        if type(blocks) is not int or blocks < 0:
+            continue
+        block_lines += 1
+        part = row.get("blocked_by_reason")
+        if (isinstance(part, dict)
+                and all(type(part.get(k)) is int and part[k] >= 0 for k in WORK_BLOCK_REASONS)
+                and sum(part[k] for k in WORK_BLOCK_REASONS) == blocks):
+            parts.append(part)
+    total.update(total_lines=len(lines), block_lines=block_lines, reason_lines=len(parts))
+    total["by_reason"] = {k: sum(part[k] for part in parts) for k in WORK_BLOCK_REASONS} if parts else None
     total["mode"] = "/".join(sorted({str(s.get("mode", "")) for s in reported}))
     total["resume"] = resume_totals(reported, len(lines))
     total["planner"] = planner_totals(reported, len(lines))

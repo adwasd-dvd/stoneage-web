@@ -569,7 +569,7 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
             resume_applied=17, resumed=4, resume_failed=7, decided=11))
         self.assertEqual(aggregate(inherited)["decided"], 0)
 
-    def test_resume_card(self):
+    def test_work_block_cards(self):
         import re
         import shutil
         import subprocess
@@ -582,9 +582,17 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
 const pending = {lines:1, total_lines:2, resume_inherited:1, resume_queued:0, resume_pending:1,
                  resume_applied:3, resumed:0, resume_failed:0, decided:0};
 const rows = [null, pending, {...pending, resume_queued:2, resumed:1, resume_failed:1, decided:2}];
-console.log(JSON.stringify(rows.map(resume => workBlockCards({resume}).find(c => c.includes("接回")))));
+const receipts = rows.map(resume => workBlockCards({resume}).find(c => c.includes("台账接回")));
+const counts = {blocks:4, block_lines:2, total_lines:3, reason_lines:1,
+  by_reason:{no_spot:2, gold:1, item:0, pet_weak:0, quest_location:0, route:0}};
+console.log(JSON.stringify([...receipts, workBlockCards({})[0], workBlockCards(counts)[0]]));
 """
-        missing, pending, done = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        missing, pending, done, absent, partial = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("暂无完整一致的原因分项", absent)
+        self.assertNotIn("没有合适的练级点 0", absent)
+        self.assertIn("4 次（覆盖 2/3", partial)
+        self.assertIn("原因覆盖 1/3 条线路：没有合适的练级点 2", partial)
+        self.assertIn("同一目标重试可重复记账", partial)
         self.assertIn("暂无有效回执", missing)
         self.assertIn("暂无已判定样本", pending)
         self.assertIn("待定 1", pending)
@@ -593,11 +601,34 @@ console.log(JSON.stringify(rows.map(resume => workBlockCards({resume}).find(c =>
         self.assertIn("意图应用 3 次", done)
         self.assertNotIn("%", pending + done)
 
+    def test_work_block_reason_coverage(self):
+        zero = dict.fromkeys(dashboard.WORK_BLOCK_REASONS, 0)
+
+        def totals(*rows):
+            return dashboard.work_blocks([{"work_ledger": row} for row in rows] + [{}])
+
+        missing = {"blocks": 3}
+        self.assertIsNone(totals(missing)["by_reason"])
+        empty = dict(blocks=0, blocked_by_reason=zero)
+        self.assertEqual(totals(empty)["by_reason"], zero)
+        valid = dict(blocks=3, blocked_by_reason=dict(zero, no_spot=2, gold=1))
+        bad = [dict(blocks=1, blocked_by_reason=dict(zero, no_spot=n))
+               for n in (0, 2, True, -1, 1.0, "1")]
+        bad.extend([dict(blocks=1, blocked_by_reason={"no_spot": 1}), dict(empty, blocks=False)])
+        self.assertIsNone(totals(*bad)["by_reason"])
+        total = totals(valid, missing, empty, *bad)
+        self.assertEqual(total["by_reason"], valid["blocked_by_reason"])
+        self.assertEqual(total["reason_lines"], 2)
+        self.assertEqual(total["block_lines"], 10)
+        self.assertEqual(total["total_lines"], 12)
+        self.assertEqual(total["blocks"], 13)
+
     def test_work_blocks_sum_across_lines(self):
         lines = [
             {"work_ledger": {"mode": "on", "blocks": 4, "block_releases": 2, "blocked_seconds": 1500,
                              "switched_after_block": 3, "fillers": 1, "fillers_closed": 1,
-                             "blocked_by_reason": {"quest_location": 3, "gold": 1, "某人": 9}}},
+                             "blocked_by_reason": {"quest_location": 3, "gold": 1, "某人": 9,
+                                                   "no_spot": 0, "item": 0, "pet_weak": 0, "route": 0}}},
             {"work_ledger": {"mode": "on", "blocks": 0, "block_releases": 1, "blocked_seconds": "bad"}},
             {"humans": 0},
         ]
