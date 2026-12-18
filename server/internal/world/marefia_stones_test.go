@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -127,11 +128,11 @@ func TestMarefiaStoneSources(t *testing.T) {
 		t.Fatal(h)
 	}
 	e.inv[11].Mods[data.ModAtk] = -1
-	if h := w.mmStoneNext(e, m); !strings.Contains(h, "不会再镶嵌") || necklaceGain(m, e.inv[11]) >= 0 {
+	if h := w.mmStoneNext(e, m); !strings.Contains(h, "不会再镶嵌") || necklaceChange(m, e.inv[11]).safeGain() >= 0 || !strings.Contains(h, "攻-1、防+2") {
 		t.Fatal(h)
 	}
 	e.inv[12] = w.newItem(g.Items[19630])
-	if h := w.mmStoneNext(e, m); !strings.Contains(h, "净增 1") {
+	if h := w.mmStoneNext(e, m); !strings.Contains(h, "净增 1") || !strings.Contains(h, "体+1") {
 		t.Fatal(h)
 	}
 	m.Level = 74
@@ -144,13 +145,16 @@ func TestMarefiaStoneGates(t *testing.T) {
 	w, db, _ := setup(t)
 	for i, s := range MarefiaStoneReferences() {
 		gate := s.Gate
-		n := qsWarpMan(t, w, gate.Floor, gate.X, gate.Y)
+		n := findNPC(t, w, "WarpMan", fmt.Sprintf("genout/wpm_%d_%d_%d", gate.Floor, gate.X, gate.Y))
+		if n.floor != gate.Floor || n.x != gate.X || n.y != gate.Y {
+			t.Fatal("wrong stone gate", s)
+		}
 		c, cl := besideNPC(t, w, db, "stone-gate"+strconv.Itoa(i), n)
 		id := int(c.ID)
 		crossing := func(level int, allowed bool) {
 			t.Helper()
-			qsLevel(w, id, level)
-			qsStand(w, cl, id, n)
+			exChar(w, id, func(e *entity) { e.char.Level = level; e.dir = 1 })
+			cl.take()
 			w.Talk(id, n.id)
 			win, ok := find[*proto.NpcWindow](cl.take())
 			if ok {

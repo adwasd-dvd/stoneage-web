@@ -93,11 +93,19 @@ func stoneGuide(q string, nearby bool) (residentGuideExcerpt, bool) {
 
 // Evaluate actual rolls after clamping. Both the player's hint and the
 // resident's decision reject any loss, even when the total would increase.
-func necklaceGain(p *Pet, it *Item) int {
+type necklaceEffect [4]int
+
+func necklaceChange(p *Pet, it *Item) (result necklaceEffect) {
 	mods := necklaceMods(it)
-	total := 0
 	for k, old := range p.Alloc {
-		delta := clamp(old+mods[k], 0, 50) - old
+		result[k] = clamp(old+mods[k], 0, 50) - old
+	}
+	return result
+}
+
+func (effect necklaceEffect) safeGain() int {
+	total := 0
+	for _, delta := range effect {
 		if delta < 0 {
 			return -1
 		}
@@ -106,11 +114,24 @@ func necklaceGain(p *Pet, it *Item) int {
 	return total
 }
 
+func (effect necklaceEffect) String() string {
+	var parts []string
+	for k, name := range []string{"体", "攻", "防", "敏"} {
+		if effect[k] != 0 {
+			parts = append(parts, fmt.Sprintf("%s%+d", name, effect[k]))
+		}
+	}
+	if len(parts) == 0 {
+		return "四项无变化"
+	}
+	return strings.Join(parts, "、")
+}
+
 func (w *World) mmStoneNext(e *entity, m *Pet) string {
 	if m.Level >= 74 || m.Alloc == [4]int{50, 50, 50, 50} {
 		return ""
 	}
-	best, gain, held := 0, 0, false
+	best, gain, held := -1, -2, false
 	for slot := data.EquipSlots; slot < data.ItemSlots; slot++ {
 		it := e.inv[slot]
 		if it == nil || !(it.ID >= 19629 && it.ID <= 19632 || it.ID >= 19672 && it.ID <= 19687) {
@@ -120,15 +141,20 @@ func (w *World) mmStoneNext(e *entity, m *Pet) string {
 		if d := w.itemDef(it); d == nil || d.UseFunc != "ITEM_useOtherEditBase" || d.Field == 1 || e.char.Trans == 0 && e.char.Level < d.Level {
 			continue
 		}
-		if n := necklaceGain(m, it); n > gain {
+		if n := necklaceChange(m, it).safeGain(); n > gain {
 			best, gain = slot, n
 		}
 	}
-	if gain > 0 {
-		return fmt.Sprintf("背包的%s（#%d）可净增 %d 点且无减项，核对目标和属性后手动使用。", w.itemDef(e.inv[best]).Name, e.inv[best].ID, gain)
+	if best >= 0 {
+		it := e.inv[best]
+		detail := fmt.Sprintf("背包的%s（#%d）%s。", w.itemDef(it).Name, it.ID, necklaceChange(m, it))
+		if gain > 0 {
+			return detail + fmt.Sprintf("可净增 %d 点且无减项，核对目标和属性后手动使用。", gain)
+		}
+		return detail + "没有可安全增加成长的选择，先保留并整理，携带时祖母不会再镶嵌。"
 	}
 	if held {
-		return "现有灵项链没有可安全增加成长的选择，先保留并整理，携带时祖母不会再镶嵌。"
+		return "请先核对灵项链使用条件，携带时祖母不会再镶嵌。"
 	}
 	if !e.eventDone(4) || !e.eventDone(69) || !e.eventDone(70) {
 		return "找祖母镶嵌须完成成人礼、新藏和祖母领宠任务。"

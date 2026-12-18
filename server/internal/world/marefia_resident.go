@@ -21,7 +21,7 @@ func (w *World) residentNecklaceTarget(e *entity, it *Item) (slot, gain int) {
 		if !petIsMarefia(p) || p.Level >= 74 || p.Owner != e.char.ID || p.HP <= 0 || p.Guard || p.Away || p.CommissionID != 0 || p.MailItem != nil || p.incubating() {
 			continue
 		}
-		total := necklaceGain(p, it)
+		total := necklaceChange(p, it).safeGain()
 		if total > gain {
 			slot, gain = i, total
 		}
