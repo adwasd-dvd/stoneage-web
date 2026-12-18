@@ -938,7 +938,10 @@ func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time,
 	if plan.legs == 0 {
 		_, plan.net, seconds = w.residentFreightReturnQuote(e, home, away)
 	}
-	if plan.net < gap || seconds <= 0 || elapsed <= 0 {
+	// A live hunt has a measured alternative. A partial round trip
+	// can still beat it, but a restored order has no opening balance
+	// and must cover the entire gap as before.
+	if plan.net <= 0 || reselected && plan.net < gap || seconds <= 0 || elapsed <= 0 {
 		return residentBid{}
 	}
 	// An open departure desk is not enough: arriving after morning
@@ -964,10 +967,14 @@ func (w *World) forageFreightBid(e *entity, b *residentWorkBlock, now time.Time,
 	// An expired hunt has no reliable opening balance after reload.
 	if !reselected {
 		gain := e.char.Gold - f.startGold
-		if int64(gain)*int64(duration/time.Second) >= int64(gap)*int64(elapsed) {
+		if int64(gain)*int64(duration/time.Second) >= int64(min(plan.net, gap))*int64(elapsed) {
 			return residentBid{}
 		}
-		bid.Reason = fmt.Sprintf("筹款期间净增 %d 石币，改跑往返货运，预计净赚 %d 石币后继续%s", gain, plan.net, b.Title)
+		if plan.net < gap {
+			bid.Reason = fmt.Sprintf("为%s改跑往返货运，预计净赚 %d 石币，结算后还需筹约 %d 石币", b.Title, plan.net, gap-plan.net)
+		} else {
+			bid.Reason = fmt.Sprintf("筹款期间净增 %d 石币，改跑往返货运，预计净赚 %d 石币后继续%s", gain, plan.net, b.Title)
+		}
 	}
 	if !now.Add(duration).Before(b.earnStartUntil) {
 		return residentBid{}

@@ -177,12 +177,19 @@ func TestResidentFreightFundsHeroEntry(t *testing.T) {
 }
 func TestResidentFreightFundsDelayedHeroEntry(t *testing.T) { testFreightHero(t, false, "delayed") }
 
+func TestResidentFreightPartialAfterForage(t *testing.T) { testFreightHero(t, false, "partial") }
+
 func TestResidentFreightAfterForage(t *testing.T) { testFreightHero(t, false, "forage") }
 
 func TestResidentFreightReselectedAfterExpiry(t *testing.T) { testFreightHero(t, false, "expired") }
 
 func testFreightHero(t *testing.T, earnShell bool, timing string) {
 	t.Helper()
+	partial := timing == "partial"
+	wantStarted, wantFinal := uint64(1), 3692
+	if partial {
+		wantStarted, wantFinal = 2, 4084
+	}
 	w, _, game := setup(t)
 	w.Do(func() {
 		e, now, _ := ledgerResident(t, w, "on")
@@ -204,6 +211,9 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		}
 		e.setEventDone(4) // otherwise the resident prioritizes the adult rite
 		e.char.Level, e.char.Gold, e.noenemy = 85, 7000, 1
+		if partial {
+			e.char.Gold = 3200
+		}
 		e.char.HP, e.char.MP = w.maxHPMP(e)
 		pet := w.petAt(e, e.pets.Battle)
 		pet.Level, pet.VariableAI = 85, 10000
@@ -285,7 +295,7 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				return
 			}
 		}
-		if timing == "forage" {
+		if timing == "forage" || partial {
 			// This resident has measured a ten-minute road leg.
 			r.freightRoadSeconds = 600
 			r.nextFreight = now.Add(residentBlockFillerGap)
@@ -299,6 +309,18 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 			f := b.Filler
 			entry, until, tries := f.Entry, f.Until, f.Tries
 			gold, hp := e.char.Gold, e.char.HP
+			if partial {
+				if w.forageFreightBid(e, b, *now, true).Goal != "" {
+					t.Fatal("partial funding after expired order")
+				}
+				// 830 in three minutes beats 4192 in sixteen minutes,
+				// but not a mistaken forecast using the full gap of 4884.
+				f.startGold = gold - 830
+				if w.forageFreightBid(e, b, *now, false).Goal != "" {
+					t.Fatal("replaced faster hunt with partial funding")
+				}
+				f.startGold = gold
+			}
 			e.char.Gold = b.NeedGold - 1
 			w.reconsiderForageFunding(e, b, *now)
 			if f.Bid.Goal != "forage" {
@@ -336,6 +358,35 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 			t.Error("expected freight to fund the hero quest")
 			return
 		}
+		if partial {
+			target := b.NeedGold
+			for range 1200 {
+				*now = now.Add(time.Second)
+				e.stepTokens = 2
+				w.stepAIActors(*now, true, true, false)
+				if l.Resume != nil || w.aiActors.workLedgerStats.Resumed != 0 {
+					t.Fatal("partial funding resumed quest")
+				}
+				if e.floor == fishingVillage && e.char.Gold > 3200 && r.script == nil && !residentHasFreight(e) && r.freightAccount.ReturnClerk == 0 {
+					break
+				}
+			}
+			t.Log("first trip", e.floor, e.char.Gold, target, r.nextFreight.Sub(*now), w.aiActors.workLedgerStats.FreightFunding)
+			if e.floor != fishingVillage || e.char.Gold != 7392 || e.char.Gold >= target || !now.Before(r.nextFreight) || w.residentFreightScriptReady(e) {
+				t.Fatal("first trip must settle below target and respect cooldown")
+			}
+			checkFreightFunding(t, w, 1, 0, 0, 0, 0)
+			// Re-select the quest next morning; never renew the original order.
+			*now = time.Unix(saEra+saDay+3600, 0)
+			w.observeResidentWorkLedger(e)
+			r.intent = residentIntent{Goal: "quest", Ranking: &[13]residentBid{bid}, Until: now.Add(time.Minute)}
+			w.runResidentScoredAction(e, bid)
+			w.observeResidentWorkLedger(e)
+			b = l.block("script:" + p.ID)
+			if b == nil || b.Filler == nil || b.Filler.Bid.Goal != "freight" || e.char.Gold != 7392 {
+				t.Fatal("missing fresh order next morning")
+			}
+		}
 		var changes []int
 		viaSamugir := false
 		for range 1800 {
@@ -350,19 +401,19 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 				t.Error("resumed during freight")
 				return
 			}
-			if e.floor == 1000 && e.char.Gold == 3692 {
+			if e.floor == 1000 && e.char.Gold == wantFinal {
 				viaSamugir = true
 			}
 			if e.floor == 500 && r.script == nil {
 				break
 			}
 		}
-		checkFreightFunding(t, w, 1, 1, 1, 1, 1)
+		checkFreightFunding(t, w, wantStarted, 1, 1, 1, 1)
 		outcome := r.scriptExperience[p.ID]
 		if !viaSamugir || !w.nativeActivityComplete(e, plan) || r.script != nil || !outcome.Useful || outcome.InputValue <= 0 || l.Resume != nil {
 			t.Errorf("island via Samugir=%v floor=%d active=%t useful=%t cost=%d resume=%t", viaSamugir, e.floor, r.script != nil, outcome.Useful, outcome.InputValue, l.Resume != nil)
 		}
-		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 500 || e.char.Gold != 3692 || w.exBagEntries(e, 2414) != 1 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
+		if !slices.Equal(changes, []int{-2000, -344, 3440, -344, 3440, -7500}) || e.floor != 500 || e.char.Gold != wantFinal || w.exBagEntries(e, 2414) != 1 || w.residentQuestFeatherCount(e, "feather:1000") != 0 || residentHasFreight(e) || w.aiActors.workLedgerStats.Resumed != 1 {
 			t.Errorf("floor=%d changes=%v resumed=%d", e.floor, changes, w.aiActors.workLedgerStats.Resumed)
 		}
 	})
@@ -383,8 +434,12 @@ func testFreightHero(t *testing.T, earnShell bool, timing string) {
 		t.Fatal("missing freight funding status")
 	}
 	for _, key := range []string{"started", "settled_at_target", "queued", "paid", "resumed_after_payment"} {
-		if status.Ledger.Funding[key] != 1 {
-			t.Errorf("%s was not counted once", key)
+		want := uint64(1)
+		if key == "started" {
+			want = wantStarted
+		}
+		if status.Ledger.Funding[key] != want {
+			t.Errorf("%s count=%d want=%d", key, status.Ledger.Funding[key], want)
 		}
 	}
 }
