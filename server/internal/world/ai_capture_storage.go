@@ -43,6 +43,9 @@ func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
 		w.residentDiscretionaryGold(e) < petPoolCost(e) || w.residentPetStorageClerkAt(e, c.petShopFloor) == nil {
 		return -1
 	}
+	if heroMountSource(p.ID) != "" && !w.heroMountDeparture(e, p) {
+		return -1
+	}
 	req := p.Requirements()
 	if req.Pet != nil || req.FreePetSlots > 1 || p.StartFeather != 0 && (fordMountSource(p.ID) == "" || !w.fordMountDeparture(e, p)) {
 		return -1
@@ -55,7 +58,7 @@ func (w *World) captureStorageSlot(e *entity, p *activities.Script) int {
 		// Owner zero does not authorize sale. Only a first mount outing
 		// can put such a pet in the same resident's personal pool.
 		if pet.Owner != e.char.ID {
-			if pet.Owner != 0 || (p.ID != jiajiaMountHunt && fordMountSource(p.ID) == "") ||
+			if pet.Owner != 0 || (p.ID != jiajiaMountHunt && fordMountSource(p.ID) == "" && heroMountSource(p.ID) == "") ||
 				pet.Fused != 0 || pet.Egg != nil || pet.KatanCatch || pet.NameKey != nil ||
 				residentKeepsMarefia(pet) || katanProspect(pet) || pet.TempNo >= 901 && pet.TempNo <= 904 ||
 				!w.residentFirstMountRoute(e, t) || w.game.Ride != nil && w.mountSprite(e, w.petSprite(pet)) != 0 {
@@ -134,6 +137,15 @@ func (w *World) stepCaptureStorage(e *entity) bool {
 	if slot < 0 || e.pets.Pets[slot] != trip.pet {
 		r.captureStorage = nil
 		return false
+	}
+	if heroMountSource(trip.goal.ID) != "" && e.floor == c.petShopFloor {
+		probe, pets := *e, *e.pets
+		probe.pets = &pets
+		pets.Pets[slot] = nil
+		if w.arrivalDeparture(&probe, trip.goal) != "" {
+			r.captureStorage = nil
+			return false
+		}
 	}
 	e.aiActor.goal = "先寄放闲置宠物 · " + trip.goal.Title
 	before := e.char.Gold

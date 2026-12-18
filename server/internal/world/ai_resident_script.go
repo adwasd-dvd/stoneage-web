@@ -266,7 +266,7 @@ func (w *World) LoadAIResidentScripts(path string) (int, error) {
 	if w.aiActors == nil {
 		return imported, nil
 	}
-	programs = withResidentFordMounts(programs)
+	programs = withResidentHeroMounts(withResidentFordMounts(programs))
 	programs = append(programs, &residentRebirthScript, &residentForageScript, &residentFreightScript, &residentJiajiaFreightScript,
 		&residentCaptureScript, &residentFoobaScript, &residentFoobaFatherScript, &residentMarjuScript, &residentYamScript, &residentMouseScript, &residentHekiseiScript, &residentForestryPermitScript, &residentHeroShellScript, &residentShellFlowerScript,
 		&residentHeroIslandEntryScript, &residentHeroIslandRescueScript, &residentHeroWaterStoneScript, &residentHeroKameiPoleScript, &residentHeroWindStoneScript, &residentHeroFireStoneScript, &residentHeroFourStonesScript,
@@ -848,7 +848,7 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		// point for a while: in the #570 replay one native quest that could
 		// not continue was chosen again and again.
 		id := residentOptionActivity + ":script"
-		if len(run.script.Code) > 0 && scriptArg(run.script.Code[0], 0) == "activity" {
+		if len(run.script.Code) == 1 && scriptArg(run.script.Code[0], 0) == "activity" {
 			id = residentOptionActivity + ":quest"
 		}
 		r.decision.markUnavailable(id, w.now())
