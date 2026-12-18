@@ -479,7 +479,6 @@ func (w *World) replaceResidentCareer(e *entity, points float64) bool {
 		r.script = nil
 	}
 	p.retiring = true
-	w.dropResidentDecisionQuestion(e)
 	w.removeAIActor(p)
 	p.retiring = false
 	// Only settle discarded attempts after the replacement succeeds.

@@ -2344,16 +2344,21 @@ func TestResidentDecisionPendingPaceChange(t *testing.T) {
 	})
 }
 
-// A gate crossing preserves the wait episode but retires its question.
-// Order the world callback on either side of that observation. The same
-// metered answer must run only in the unchanged village.
+// Crossing the gate preserves the episode, progress ends it. Both retire
+// its question on observation, even if there is no next decision step.
 func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
-	for crossing, want := range map[string]residentMeteredReplies{
-		"none":            {Applied: 1},
-		"before_callback": {StaleAtCallback: 1},
-		"after_callback":  {DroppedAfterDelivery: 1},
+	for _, tc := range []struct {
+		name                     string
+		beforeCallback, progress bool
+		want                     residentMeteredReplies
+	}{
+		{"none", false, false, residentMeteredReplies{Applied: 1}},
+		{"gate_before_callback", true, false, residentMeteredReplies{StaleAtCallback: 1}},
+		{"gate_after_callback", false, false, residentMeteredReplies{DroppedAfterDelivery: 1}},
+		{"progress_before_callback", true, true, residentMeteredReplies{StaleAtCallback: 1}},
+		{"progress_after_callback", false, true, residentMeteredReplies{DroppedAfterDelivery: 1}},
 	} {
-		t.Run(crossing, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
 			w.Do(func() {
 				e, now, requests := decisionResident(t, w, `{"goal":"pet_train"}`)
@@ -2386,8 +2391,17 @@ func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
 					t.Fatal("missing model request")
 				}
 				*now = now.Add(5 * time.Second)
-				cross := func() {
+				retire := func() {
 					t.Helper()
+					if tc.progress {
+						e.char.Level++
+						r.training.gateLayover = false
+						c, _ := w.observeResidentWait(e, *now)
+						if c.since.Equal(start) || r.decision.pending != nil {
+							t.Fatal("progress must retire the old question immediately")
+						}
+						return
+					}
 					if !w.warpForAny(e, fishingOutskirts, 114, 663, false) {
 						t.Fatal("cannot place resident outside the gate")
 					}
@@ -2401,36 +2415,35 @@ func TestResidentDecisionMeteredAtTrainingGate(t *testing.T) {
 						t.Fatal("expected the same wait and a retired village question")
 					}
 				}
-				if crossing == "before_callback" {
-					cross()
+				if tc.beforeCallback {
+					retire()
 				}
 				w.drain()
-				if q.replied != (crossing != "before_callback") || q.replied && q.reply.Goal != residentOptionPetTrain || e.aiActor.planning {
+				if q.replied == tc.beforeCallback || q.replied && q.reply.Goal != residentOptionPetTrain || e.aiActor.planning {
 					t.Fatal("reply did not match the current question")
 				}
 				if q.replied && w.residentDecisionStats().MeteredReplies != (residentMeteredReplies{}) {
 					t.Fatal("a delivered reply is still pending until it runs or is dropped")
 				}
-				if crossing == "after_callback" {
-					cross()
-				}
-				if crossing == "none" {
+				if tc.name == "none" {
 					w.stepResidentTrainingDecision(e, &r.waitCap, *now)
+				} else if !tc.beforeCallback {
+					retire()
 				}
 				if r.decision.pending != nil {
 					t.Fatal("question still pending")
 				}
 				w.dropResidentDecisionQuestion(e) // cleanup must not count the same reply again
 				s := w.residentDecisionStats().clone()
-				if s.MeteredReplies != want {
-					t.Fatalf("metered replies = %+v, want %+v", s.MeteredReplies, want)
+				if s.MeteredReplies != tc.want {
+					t.Fatalf("metered replies = %+v, want %+v", s.MeteredReplies, tc.want)
 				}
 				t.Logf("metered=%d delivered=%t model=%d actions=%d fallback=%d", s.ModelMetered, q.replied, s.Model, len(runs), s.Fallback)
 				if s.ModelCalls != 1 || s.ModelMetered != 1 || s.InputTokens != 240 || s.OutputTokens != 32 ||
 					s.ModelInvalid != 0 || s.ModelTimeout != 0 || s.Fallback != 0 || s.NotApplied != 0 {
 					t.Fatal("expected one metered reply and no fallback or rejected execution")
 				}
-				if crossing == "none" {
+				if tc.name == "none" {
 					if s.Decisions != 1 || s.Model != 1 || runs[residentOptionPetTrain] != 1 || len(runs) != 1 || r.decision.active == nil {
 						t.Fatal("the current choice should start once")
 					}

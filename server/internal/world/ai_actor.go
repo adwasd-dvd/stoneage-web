@@ -804,6 +804,11 @@ func (w *World) aiWalkable(floor, x, y int) bool {
 
 func (w *World) removeAIActor(p *aiActorProfile) {
 	if e := p.entity; e != nil {
+		// Temporary suspension keeps the profile. Retirement and sparring
+		// recall leave no future step to consume a delivered reply.
+		if p.retiring || p.sparring {
+			w.dropResidentDecisionQuestion(e)
+		}
 		if p.resident != nil && !p.resident.training.start.IsZero() {
 			// Close the window at the moment of leaving, so offline time
 			// and battles after a return never join it (#525).

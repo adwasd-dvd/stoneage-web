@@ -267,6 +267,8 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 }
 
 func (w *World) endResidentWait(e *entity, c *residentWaitCap, now time.Time, cause string) {
+	// There may be no next decision step to retire this episode's question.
+	w.dropResidentDecisionQuestion(e)
 	if c.stage >= residentWaitRemedy {
 		w.residentWaitEscalations().Resolved++
 		w.recordResidentWaitEscalation(e, c, now, "结束", cause)
