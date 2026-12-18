@@ -514,7 +514,7 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 	}
 	// A catalog mention (including a discard policy) protects against
 	// disposal. Only a recipe or this resident's plans require separate slots.
-	neededByPlan := make(map[int]bool)
+	keepSeparate := make(map[int]bool)
 	freed := 0
 	for from := data.EquipSlots; from < data.ItemSlots && freed < needed; from++ {
 		it := e.inv[from]
@@ -537,10 +537,12 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 				it.Dur != 0 || def.VanishDrop || w.residentProgramItems().recipeInputs[it.ID] {
 				continue
 			}
-			if _, ok := neededByPlan[it.ID]; !ok {
-				neededByPlan[it.ID] = w.residentMaterialNeeded(e, def)
+			if _, ok := keepSeparate[it.ID]; !ok {
+				// The surplus market can only quote single units. Preserve
+				// that option even before the next cash shortage.
+				keepSeparate[it.ID] = w.residentMaterialNeeded(e, def) || w.residentHomeJunkPrice(e, def) > 0
 			}
-			if neededByPlan[it.ID] {
+			if keepSeparate[it.ID] {
 				continue
 			}
 		}

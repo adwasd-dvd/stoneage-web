@@ -34,7 +34,22 @@ func TestResidentPersonalStackCatalog(t *testing.T) {
 		}
 		t.Logf("loaded %d resident scripts", n)
 		w.aiActors.workLedger = residentLedgerOn
-		for _, id := range []int{11899, 1568, 1572} {
+		fillPersonalStackBag(w, e, 1572)
+		floor := e.aiActor.resident.circuit.marketFloor
+		quote := w.residentJunkOffer(e, floor, false)
+		if quote.shop == nil || quote.count != 1 || w.stackResidentMaterials(e) ||
+			w.residentJunkOffer(e, floor, false) != quote {
+			t.Error("lost herb sale")
+			return
+		}
+		w.placeOnFloor(e, floor, quote.shop.x, quote.shop.y+1, 0)
+		gold := e.char.Gold
+		if !w.sellResidentJunk(e) || !w.sellResidentJunk(e) || w.sellResidentJunk(e) ||
+			w.countItem(e, 1572) != 1 || e.char.Gold != gold+2*quote.total || w.freeBagSlots(e) != 2 {
+			t.Error("expected two individual sales and a reserve")
+		}
+		w.placeOnFloor(e, fishingVillage, 91, 90, 0)
+		for _, id := range []int{11899, 1568} {
 			fillPersonalStackBag(w, e, id)
 			protected := w.residentProtectedItem(g.Items[id])
 			if !w.stackResidentMaterials(e) || w.freeBagSlots(e) != 2 || w.countItem(e, id) != 3 {
