@@ -14,6 +14,17 @@ import (
 	"sa/server/internal/proto"
 )
 
+// New initializes moving vehicles and time-dependent NPCs from the host clock.
+// Align their initial state before starting a simulated login.
+func setPracticeClock(w *World, at *time.Time) {
+	w.now = func() time.Time { return *at }
+	w.updateTimeMen()
+	for _, n := range w.buses {
+		b := n.bus
+		b.at, b.lastLoop, b.nextLoop = *at, *at, at.Add(w.busInterval(b))
+	}
+}
+
 func TestResidentMarefiaFirstPractice(t *testing.T) {
 	for _, tc := range []struct{ fixed, visitor, walk, loss bool }{
 		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true}, {walk: true, loss: true},
@@ -24,7 +35,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		// see the same instant when loading the saved resident.
 		now := time.Date(2026, time.December, 18, 2, 0, 0, 0, time.UTC)
 		var veteran int
-		w.Do(func() { start := now; w.now = func() time.Time { return start }; w.updateTimeMen() })
+		w.Do(func() { start := now; setPracticeClock(w, &start) })
 		loadSealLibrary(t, w, true)
 		w.Do(func() {
 			clock := w.now
@@ -153,7 +164,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("flush failed")
 		}
 		next := New(g, db, slog.Default(), 1)
-		next.now = func() time.Time { return now }
+		setPracticeClock(next, &now)
 		defer close(next.saves)
 		defer next.Flush(8 * time.Second)
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -315,7 +326,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					t.Fatal("wake flush")
 				}
 				w = New(g, db, slog.Default(), 1)
-				w.now = func() time.Time { return now }
+				setPracticeClock(w, &now)
 				defer close(w.saves)
 				defer w.Flush(8 * time.Second)
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -374,7 +385,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("Katan flush")
 		}
 		after := New(g, db, slog.Default(), 1)
-		after.now = func() time.Time { return now }
+		setPracticeClock(after, &now)
 		defer close(after.saves)
 		defer after.Flush(8 * time.Second)
 		if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -482,7 +493,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("flush")
 	}
 	reload := New(after.game, after.db, slog.Default(), 1)
-	reload.now = func() time.Time { return now }
+	setPracticeClock(reload, &now)
 	defer close(reload.saves)
 	defer reload.Flush(8 * time.Second)
 	if err := reload.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -538,7 +549,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("Kel flush")
 	}
 	end := New(after.game, after.db, slog.Default(), 1)
-	end.now = func() time.Time { return now }
+	setPracticeClock(end, &now)
 	defer close(end.saves)
 	defer end.Flush(8 * time.Second)
 	if err := end.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -615,7 +626,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("practice flush")
 	}
 	last := New(end.game, end.db, slog.Default(), 1)
-	last.now = func() time.Time { return now }
+	setPracticeClock(last, &now)
 	defer close(last.saves)
 	defer last.Flush(8 * time.Second)
 	if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -660,7 +671,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			last = New(end.game, end.db, slog.Default(), 1)
 			defer close(last.saves)
 			defer last.Flush(8 * time.Second)
-			last.now = func() time.Time { return now }
+			setPracticeClock(last, &now)
 			if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
@@ -705,7 +716,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("final airport flush")
 	}
 	saved := New(end.game, end.db, slog.Default(), 1)
-	saved.now = func() time.Time { return now }
+	setPracticeClock(saved, &now)
 	defer close(saved.saves)
 	defer saved.Flush(8 * time.Second)
 	if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -770,7 +781,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			saved = New(end.game, end.db, slog.Default(), 1)
 			defer close(saved.saves)
 			defer saved.Flush(8 * time.Second)
-			saved.now = func() time.Time { return now }
+			setPracticeClock(saved, &now)
 			if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
@@ -828,7 +839,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("Kalu flush")
 	}
 	again := New(end.game, end.db, slog.Default(), 1)
-	again.now = func() time.Time { return now }
+	setPracticeClock(again, &now)
 	defer close(again.saves)
 	defer again.Flush(8 * time.Second)
 	if err := again.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1428,7 +1439,7 @@ func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time)
 	w = New(w.game, w.db, slog.Default(), 1)
 	t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
 
-	w.now = func() time.Time { return *clock }
+	setPracticeClock(w, clock)
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
