@@ -240,6 +240,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 					if e.assistTask != task || task.state != "paused" || e.char.Gold != startingGold || w.contractItemCount(e, item) != 0 || w.aiActors.scriptHelp.Resident.Executed != 0 {
 						t.Error("withdrawn evidence did not stop checkout")
 					}
+					if got := w.aiActors.scriptHelp.Resident.ForumFeatherUse; got != (scriptHelpUsage{Requested: 1, Fill: 1}) {
+						t.Errorf("withdrawn evidence credited: %+v", got)
+					}
 					return
 				}
 				if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-facts.FillGold || w.contractItemCount(e, item) != 1 || e.floor != fishingVillage || e.x != program.Anchor[0] || e.y != program.Anchor[1] {
@@ -249,6 +252,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
 				if withFare {
 					want.ForumFareWarning = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
+				}
+				if peer {
+					want.ForumFeatherUse = scriptHelpUsage{Requested: 1, Fill: 1, Executed: 1}
 				}
 				if withProof {
 					want.WithFeatherProof = 1
@@ -269,6 +275,9 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				want.Advanced++
 				if withFare {
 					want.ForumFareWarning.Advanced++
+				}
+				if peer {
+					want.ForumFeatherUse.Advanced++
 				}
 				if withProof {
 					want.AdvancedWithFeatherProof = 1

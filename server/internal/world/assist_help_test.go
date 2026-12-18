@@ -1415,13 +1415,25 @@ func TestScriptHelpPlayerForumIndependentUse(t *testing.T) {
 	if preview == "" {
 		t.Fatal("no preview")
 	}
-	w.Do(func() { post.Failed = 2; post.Experience.Reliable = false })
+	checkPreview := func() {
+		stats := w.aiActors.scriptHelp
+		if stats.Player.ForumFeatherUse != (scriptHelpUsage{Requested: 1, Fill: 1}) ||
+			stats.Player.ForumFareWarning != (scriptHelpUsage{}) || stats.Resident.ForumFeatherUse != (scriptHelpUsage{}) {
+			t.Errorf("unexpected preview counters: %+v", stats)
+		}
+	}
+	w.Do(func() {
+		checkPreview()
+		post.Failed = 2
+		post.Experience.Reliable = false
+	})
 	w.AssistHelp(id, proto.AssistHelp{PauseID: pause, PreviewID: preview})
 	w.Do(func() {
 		e := w.players[id]
 		if e.assistTask != task || task.state != "paused" || task.help.request != nil || e.char.Gold != 100000 || w.assistHelpPlan(e, task).ForumFeatherUse != "" || w.aiActors.scriptHelp.Player.Executed != 0 {
 			t.Fatal("withdrawn report authorized payment")
 		}
+		checkPreview()
 	})
 }
 
@@ -1435,6 +1447,12 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	}
 	q.recordExecution()
 	q.recordAdvance()
+	q.plan.ForumFareWarning = ""
+	q.plan.ForumFeatherUse = forumFeatherUseNote
+	q.recordRequest()
+	q.recordChoice("fill")
+	q.recordExecution()
+	q.recordAdvance()
 	stats.Guide.Requested = 2
 	stats.Guide.ExchangeRequested = 1
 	raw, err := json.Marshal(stats)
@@ -1442,6 +1460,7 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got struct {
+		Peer    map[string]uint64 `json:"forum_feather_use"`
 		Warning map[string]uint64 `json:"forum_fare_warning"`
 		Guide   map[string]uint64 `json:"guide"`
 	}
@@ -1450,6 +1469,9 @@ func TestScriptHelpForumFareStagesJSON(t *testing.T) {
 	}
 	if g := got.Guide; g["requested"] != 2 || g["exchange_requested"] != 1 || g["executed"] != 0 {
 		t.Fatalf("guide changed: %s", raw)
+	}
+	if p := got.Peer; len(p) != 4 || p["requested"] != 1 || p["fill"] != 1 || p["executed"] != 1 || p["advanced"] != 1 {
+		t.Fatalf("unexpected peer counters: %s", raw)
 	}
 	f := got.Warning
 	if f["requested"] != 4 || len(f) != 7 {

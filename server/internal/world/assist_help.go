@@ -103,6 +103,7 @@ type ScriptHelpStats struct {
 	WithFeatherProof         uint64           `json:"with_feather_proof,omitempty"`
 	AdvancedWithFeatherProof uint64           `json:"advanced_with_feather_proof,omitempty"`
 	ForumFareWarning         scriptHelpUsage  `json:"forum_fare_warning,omitzero"`
+	ForumFeatherUse          scriptHelpUsage  `json:"forum_feather_use,omitzero"`
 	Guide                    scriptGuideUsage `json:"guide,omitzero"`
 	Requested                uint64           `json:"requested"`
 	Valid                    uint64           `json:"valid"`
@@ -136,6 +137,9 @@ func (q *assistHelpRequest) recordRequest() {
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Requested++
 	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.Requested++
+	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.WithFeatherProof++
 	}
@@ -156,6 +160,9 @@ func (q *assistHelpRequest) recordChoice(choice string) {
 	}
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.recordChoice(choice)
+	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.recordChoice(choice)
 	}
 	if q.plan.QuestKnowledge != nil {
 		q.stats.Guide.recordChoice(choice)
@@ -180,6 +187,9 @@ func (q *assistHelpRequest) recordExecution() {
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Executed++
 	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.Executed++
+	}
 	if q.plan.QuestKnowledge != nil {
 		q.stats.Guide.Executed++
 	}
@@ -189,6 +199,9 @@ func (q *assistHelpRequest) recordAdvance() {
 	q.stats.Advanced++
 	if q.plan.ForumFareWarning != "" {
 		q.stats.ForumFareWarning.Advanced++
+	}
+	if q.plan.ForumFeatherUse != "" {
+		q.stats.ForumFeatherUse.Advanced++
 	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.AdvancedWithFeatherProof++
