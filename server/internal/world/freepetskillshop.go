@@ -59,7 +59,7 @@ func (w *World) buyFreePetSkill(p, n *entity, text string) bool {
 		w.sendPetSkillShopWindow(p, n, seqFreePetSkillTeach)
 		return false
 	}
-	if (n.npc.IsSpecialTrainer() || n.npc.IsVillageTrainer() && skill.ID == 830) && (slot >= pet.Slot || pet.Guard || pet.CommissionID != 0 || slices.Contains(pet.Skills[:], skill.ID)) {
+	if (n.npc.IsSpecialTrainer() || n.npc.IsVillageTrainer() && (skill.ID == 830 || skill.ID == 612)) && (slot >= pet.Slot || pet.Guard || pet.CommissionID != 0 || slices.Contains(pet.Skills[:], skill.ID)) {
 		w.sysMsg(p, "请核对宠物状态、技能栏及已学技能", colorYellow)
 		w.sendPetSkillShopWindow(p, n, seqFreePetSkillTeach)
 		return false

@@ -42,6 +42,7 @@ func TestSpecialLessonWindows(t *testing.T) {
 	}{
 		{"01", 304, 12, 15000, 7}, {"02", 291, 210, 3000, 1}, {"04", 957, 503, 2000, 2}, {"06", 301, 615, 10000, 8}, {"08", 768, 543, 1000, 11},
 		{"05", 1133, 830, 2000, 15},
+		{"05", 1060, 612, 3000, 15},
 		{"08", 1133, 830, 2000, 11}, {"06", 1178, 831, 10000, 8}, {"08", 1186, 832, 10000, 11}, {"08", 1179, 833, 10000, 11},
 	} {
 		n := findNPC(t, w, "NPC_FreePetSkill", "freeshop"+tc.file+".arg")
@@ -102,10 +103,41 @@ func TestSpecialLessonWindows(t *testing.T) {
 				t.Error(tc, p.char.Gold, p.pets.Pets[student].Skills)
 			}
 		})
+		if tc.skill == 612 {
+			checkLearnedProperty(t, w, id, student, cl)
+		}
 	}
 	if w.Panics() != 0 {
 		t.Fatal("panic")
 	}
+}
+
+func checkLearnedProperty(t *testing.T, w *World, id, slot int, cl *fakeClient) {
+	t.Helper()
+	cl.take()
+	w.Do(func() {
+		e := w.players[id]
+		e.pets.Battle = slot
+		e.pets.Pets[slot].VariableAI = 10000
+		foe := &battle.Fighter{Slot: 10, Level: 12, HP: 2000, MaxHP: 2000, Atk: 2, Def: 5, Quick: 1, Tactics: "gu:1"}
+		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
+	})
+	start, ok := find[*proto.BattleStart](cl.take())
+	if !ok {
+		t.Fatal("missing battle after reload")
+	}
+	w.BattleCommand(id, "guard", -1, -1)
+	w.BattlePetCommand(id, 0, start.MySlot+5)
+	turn, ok := find[*proto.BattleTurn](cl.take())
+	if !ok {
+		t.Fatal("no turn")
+	}
+	for _, ev := range turn.Events {
+		if ev.Actor == start.MySlot+5 && ev.Skill == "魔之诅咒" && ev.Kind == string(battle.None) {
+			return
+		}
+	}
+	t.Fatal("missing property cast", turn.Events)
 }
 
 func TestResidentSpecialLesson(t *testing.T) {
@@ -114,6 +146,7 @@ func TestResidentSpecialLesson(t *testing.T) {
 		temp, skill, price int
 	}{
 		{"05", 1133, 830, 2000},
+		{"05", 1060, 612, 3000},
 		{"04", 957, 503, 2000}, {"08", 1133, 830, 2000}, {"06", 1178, 831, 10000}, {"08", 1186, 832, 10000}, {"08", 1179, 833, 10000},
 	} {
 		t.Run(fmt.Sprintf("%s-%d", tc.file, tc.skill), func(t *testing.T) { testResidentLesson(t, tc.file, tc.temp, tc.skill, tc.price) })
@@ -177,12 +210,44 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		player, pet := ft.b.F[ft.slot], ft.b.F[ft.slot+5]
 		player.HP, player.MaxHP, player.Def = 800, 800, 300
 		pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.Def, pet.Quick = 60, 100, 250, 250, 150, 100
+		if skill == 612 {
+			pet.HP = pet.MaxHP
+			pet.Attr, foe.Attr = [4]int{0, 0, 100}, [4]int{0, 100}
+			foe.HP, foe.MaxHP = 10000, 10000
+		}
 		w.aiBattleCommands(e)
 		if ft.petCmd == nil || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != skill {
 			t.Errorf("lesson command %+v %+v", ft.cmd, ft.petCmd)
 			return
 		}
+		before := ft.b.EstimateNormalHit(pet, foe)
+		if skill == 612 {
+			if ft.petCmd.Target != pet.Slot {
+				t.Error("must target self")
+			}
+			foe.HP = 1
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("finishing hit")
+			}
+			foe.HP = foe.MaxHP
+			pet.Attr = [4]int{100}
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("already counters")
+			}
+			pet.Attr = [4]int{0, 0, 100}
+			ft.cmd.Kind = battle.Capture
+			if residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("capture")
+			}
+			ft.cmd.Kind = battle.Attack
+		}
 		events := ft.b.Resolve(map[int]battle.Command{ft.slot: *ft.cmd, pet.Slot: *ft.petCmd})
+		if skill == 612 {
+			if after := ft.b.EstimateNormalHit(pet, foe); after <= before || residentFieldAttack(e, ft, pet, 10) != nil {
+				t.Error("property", before, after, events)
+			}
+			return
+		}
 		if skill != 503 {
 			hits := 0
 			for _, ev := range events {

@@ -18,6 +18,8 @@ func residentFieldTechnique(s *data.Skill) bool {
 		return s.Func == "PETSKILL_ContinuationAttack" && s.Option == "4"
 	case 503:
 		return s.Func == "PETSKILL_DamageToHp" && s.Option == "30|50"
+	case 612:
+		return s.Func == "PETSKILL_BattleProperty" && s.Option == "PET_PetskillPropertyEvent" && s.Target == data.MagicTargetNone
 	case 830:
 		return s.Func == "PETSKILL_AttackShoot" && s.Option == "3|5"
 	case 831:
@@ -68,7 +70,7 @@ func (w *World) stepResidentSpecialLesson(e *entity) bool {
 			continue
 		}
 		for i, s := range w.petSkillShopList(n) {
-			if n.npc.IsVillageTrainer() && s.ID != 830 {
+			if n.npc.IsVillageTrainer() && s.ID != 830 && s.ID != 612 {
 				continue
 			}
 			if !residentFieldTechnique(s) || !w.canLearnSpecialPetSkill(p, n, s) || s.Price <= 0 || s.Price > w.residentDiscretionaryGold(e)/6 || petSkillRate(n) != 1 {
@@ -121,6 +123,9 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 		if !residentFieldTechnique(s) || pet.ForgottenSkillMask()&(1<<i) != 0 {
 			continue
 		}
+		if s.ID == 612 && worthwhilePropertyTurn(ft, pet, foe) {
+			return s
+		}
 		// Save multi-hit and control moves for enemies still above half HP.
 		if s.ID >= 830 && s.ID <= 833 && foe.HP*2 > foe.MaxHP {
 			return s
@@ -166,4 +171,25 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 		}
 	}
 	return nil
+}
+
+// The pet gives up its first attack. Compare estimated turns to finish
+// with the owner still attacking, including the actual field affinity.
+func worthwhilePropertyTurn(ft *fight, pet, foe *battle.Fighter) bool {
+	if pet.HP*4 < pet.MaxHP*3 || foe.HP*2 <= foe.MaxHP {
+		return false
+	}
+	adapted, ok := pet.EstimatePropertyForm()
+	if !ok {
+		return false
+	}
+	owner := ft.b.EstimateNormalHit(ft.b.F[ft.slot], foe)
+	normal := ft.b.EstimateNormalHit(pet, foe)
+	boosted := ft.b.EstimateNormalHit(&adapted, foe)
+	if normal <= 0 || boosted <= normal || foe.HP <= owner+normal {
+		return false
+	}
+	before := 1 + (foe.HP-1)/(owner+normal)
+	after := 2 + (foe.HP-owner-1)/(owner+boosted)
+	return after < before && ft.b.EstimateNormalHit(foe, &adapted) <= ft.b.EstimateNormalHit(foe, pet)
 }

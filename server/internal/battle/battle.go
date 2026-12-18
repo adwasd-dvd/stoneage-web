@@ -1796,6 +1796,17 @@ func (b *Battle) scalePhysicalDamage(a, d *Fighter, dmg, extra, offenseElement i
 	return max(0, dmg+extra) * DamageCalcRate / 100
 }
 
+// EstimatePropertyForm previews the physical affinity callback without
+// installing it on the live pet. Recasting an active callback has no benefit.
+func (f *Fighter) EstimatePropertyForm() (Fighter, bool) {
+	if f.battleProperty {
+		return Fighter{}, false
+	}
+	adapted := *f
+	adapted.battleProperty = true
+	return adapted, true
+}
+
 // EstimateNormalHit uses the midpoint of the native physical damage roll.
 // It is a planning estimate before dodge, critical hits and this turn's guard.
 func (b *Battle) EstimateNormalHit(a, d *Fighter) int {

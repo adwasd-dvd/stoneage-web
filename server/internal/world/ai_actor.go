@@ -1439,7 +1439,7 @@ func (w *World) aiBattleCommands(e *entity) {
 			command.Skill = residentDonationSkill(e, ft, pet, target)
 			if command.Skill == nil && !canRemoveThreat {
 				command.Skill = residentFieldAttack(e, ft, pet, target)
-				if command.Skill != nil && command.Skill.ID == 600 {
+				if command.Skill != nil && (command.Skill.ID == 600 || command.Skill.ID == 612) {
 					command.Target = pet.Slot
 				}
 			}
