@@ -14,7 +14,7 @@ func checkBoraReturn(t *testing.T, full bool) {
 	w, _, _ := setup(t)
 	w.Do(func() {
 		e, now, _ := waitCapResident(t, w, false)
-		w.placeOnFloor(e, fishingOutskirts, 114, 663, 0)
+		w.placeOnFloor(e, fishingOutskirts, 119, 663, 0)
 		r := e.aiActor.resident
 		r.training.gateLayover = false
 		e.char.Level, e.char.Gold, e.char.Charm = 85, 2000, 100
@@ -44,11 +44,26 @@ func checkBoraReturn(t *testing.T, full bool) {
 			t.Error("unexpected travel route")
 			return
 		}
+		w.noteResidentStall(e, residentTrainingRouteStall, residentStallAttempt{Direction: "练级", Result: "无可达路线"})
+		c, waiting := w.observeResidentWait(e, *now)
+		if !waiting {
+			t.Fatal("expected route wait")
+		}
+		start := c.since
+		*now = now.Add(5 * time.Second)
+		e.stepTokens = 2
 		if !w.seekResidentTraining(e) || !r.training.gateLayover {
 			t.Errorf("stayed outside with goal %q", e.aiActor.goal)
 			return
 		}
+		if e.floor != fishingOutskirts {
+			t.Fatal("expected intermediate walking step")
+		}
 		for range 12 {
+			if _, ok := w.observeResidentWait(e, *now); !ok || !c.since.Equal(start) {
+				t.Errorf("lost original wait on floor %d", e.floor)
+				return
+			}
 			if e.floor == fishingVillage {
 				break
 			}

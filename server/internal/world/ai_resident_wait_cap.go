@@ -222,6 +222,11 @@ func (w *World) observeResidentWait(e *entity, now time.Time) (*residentWaitCap,
 	reason := ""
 	if status := trainingWaitStatus(e, now); status != nil {
 		reason = residentWaitReasonKey(status.Reason)
+		// seekResidentTraining clears the route stall on the first step
+		// home. The gate layover starts outside, before the actual warp.
+		if r.training.gateLayover && e.floor == fishingOutskirts && reason == residentVillageWait {
+			reason = residentTrainingRouteStall
+		}
 	}
 	_, _, lapse := w.aiActors.waitCap.thresholds()
 	if c.reason != "" {
