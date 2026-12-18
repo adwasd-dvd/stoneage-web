@@ -46,9 +46,13 @@ func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent i
 	}
 	stats := &w.aiActors.workLedgerStats.Model
 	stats.FlightsPaid++
-	if a := q.attempt; a != nil && a.run == q.run && a.post > 0 && f.PriorStep != "" && f.ForumCaution == "" {
-		q.run.flight.forum = a
-		stats.ForumFlights.Paid++
+	if a := q.attempt; a != nil && a.run == q.run {
+		// Keep the binding even after takeLedgerFlight consumes the receipt.
+		a.ticket = item
+		if a.post > 0 && f.PriorStep != "" && f.ForumCaution == "" {
+			q.run.flight.forum = a
+			stats.ForumFlights.Paid++
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 func TestResidentLedgerItemFillerRequiresContractShortfall(t *testing.T) {
@@ -78,7 +79,14 @@ func runResidentLedgerFlightPlan(t *testing.T, w *World, e *entity, now *time.Ti
 	runResidentFlightChoice(t, w, e, now, program, destination, away, returnToPoint, detour, invalidate, nil, throughPlanner...)
 }
 
-func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), model DialogueModel, throughPlanner ...func(residentLedgerSupplyQuote)) {
+type blockedLedgerFlight struct {
+	home, missing        activities.ContractItem
+	awayDef              *data.ItemDef
+	price, gold, entryID int
+	run                  *residentScriptRun
+}
+
+func interruptLedgerFlight(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away bool, step func()) blockedLedgerFlight {
 	t.Cleanup(func() {
 		if w.Panics() != 0 {
 			t.Error("resident flight interrupted by world panic")
@@ -117,22 +125,7 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 	w.aiActors.scriptStarts = map[int][]residentScriptEntry{
 		e.floor: {{program: program, anchor: activities.Point{e.x, e.y}, trial: true}},
 	}
-	start := *now
 	stats := &w.aiActors.workLedgerStats
-	paid, advanced := stats.Model.FlightsPaid, stats.Model.FlightsAdvanced
-	successes := w.aiActors.spotDiag["experience:exploration:good"] + w.aiActors.spotDiag["experience:shared:good"]
-	var queued, resumed time.Time
-	step := func() {
-		*now = now.Add(time.Second)
-		w.stepAIActors(*now, true, true, false)
-		// Sample the first counter transitions on the simulation clock.
-		if stats.ResumeQueued != 0 && queued.IsZero() {
-			queued = *now
-		}
-		if stats.Resumed != 0 && resumed.IsZero() {
-			resumed = *now
-		}
-	}
 	// Initialize observation, then arrange for the fixture program to be
 	// the work in progress before the inventory interruption.
 	w.observeResidentWorkLedger(e)
@@ -182,6 +175,33 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 	if stats.ResumeQueued != 0 || stats.Resumed != 0 {
 		t.Fatal("the ledger queued or resumed work before the purchase")
 	}
+	return blockedLedgerFlight{home, missing, awayDef, price, gold, entryID, interrupted}
+}
+
+func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, program *activities.Script, destination int, away, returnToPoint bool, detour string, invalidate func(*residentScriptRun), model DialogueModel, throughPlanner ...func(residentLedgerSupplyQuote)) {
+	t.Helper()
+	r := e.aiActor.resident
+	start := *now
+	stats := &w.aiActors.workLedgerStats
+	paid, advanced := stats.Model.FlightsPaid, stats.Model.FlightsAdvanced
+	successes := w.aiActors.spotDiag["experience:exploration:good"] + w.aiActors.spotDiag["experience:shared:good"]
+	var queued, resumed time.Time
+	step := func() {
+		*now = now.Add(time.Second)
+		w.stepAIActors(*now, true, true, false)
+		// Sample the first counter transitions on the simulation clock.
+		if stats.ResumeQueued != 0 && queued.IsZero() {
+			queued = *now
+		}
+		if stats.Resumed != 0 && resumed.IsZero() {
+			resumed = *now
+		}
+	}
+	f := interruptLedgerFlight(t, w, e, now, program, destination, away, step)
+	home, missing, awayDef := f.home, f.missing, f.awayDef
+	price, gold, entryID, interrupted := f.price, f.gold, f.entryID, f.run
+	key := "script:" + program.ID
+	l := r.workLedger
 	if w.residentSupplySharingEnabled() {
 		// Refused starts must leave the same checkpoint available for a real purchase.
 		bank := r.decision.experienceFor(e)
@@ -246,7 +266,7 @@ func runResidentFlightChoice(t *testing.T, w *World, e *entity, now *time.Time, 
 				cp.run = &run2
 				br.checkpoint = &cp
 				br.Filler = nil
-				entry2 := *entry
+				entry2 := *l.find(residentTierShort, key)
 				entry2.ID, entry2.Key, entry2.Bid = l.NextID, br.Key, &br.Bid
 				l.NextID++
 				l.Entries = append(l.Entries, entry2)

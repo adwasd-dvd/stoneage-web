@@ -51,6 +51,7 @@ type residentSupplyExperienceAttempt struct {
 	quote  int
 	paid   int
 	bought bool
+	ticket *Item // Only for a direct, single-ticket planner flight.
 
 	promoted bool // This attempt supplied the independent witness, not merely a matching flight.
 }
@@ -170,7 +171,13 @@ func (w *World) residentSupplyStepItem(e *entity, run *residentScriptRun, name s
 	}
 	_, item := w.residentScriptNamedItem(e, name)
 	if def := w.itemDef(item); def != nil {
-		return def.ID, w.countItem(e, def.ID)
+		count := w.countItem(e, def.ID)
+		// Rebuilt inventories and same-ID replacements can still fly, but
+		// their consumption cannot verify the original purchase.
+		if ticket := bank.supply.ticket; ticket != nil && (ticket != item || count != 1) {
+			return 0, 0
+		}
+		return def.ID, count
 	}
 	return 0, 0
 }
