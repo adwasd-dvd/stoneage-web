@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	residentLedgerRequestTimeout  = 8 * time.Second
 	residentLedgerPlanDeadline    = 30 * time.Second
 	residentLedgerPlanRetry       = 15 * time.Second
 	residentLedgerPlanGap         = time.Minute
@@ -175,6 +176,7 @@ type residentLedgerPlanStats struct {
 }
 
 type residentLedgerPlanState struct {
+	waitedForIntent            bool
 	withdrawal                 *ledgerWithdrawal
 	triggers                   map[string]ledgerGapIdentity
 	gapRetry                   *ledgerGapRetry
@@ -514,6 +516,20 @@ func (w *World) stepResidentLedgerPlanner(e *entity) bool {
 		p.clearQueuedPlan()
 		return false
 	}
+	// chooseResidentIntent runs before this step. A normal rerank changes
+	// the intent deadline even if it selects the same goal, invalidating
+	// any pending reply. Wait at most once without delaying rule actions
+	// or spending a model slot. Keep short-lived rechecks on their schedule.
+	if !p.waitedForIntent && p.events&(ledgerPlanGapRetry|ledgerPlanForumRefresh) == 0 && r.intent.Goal != "" {
+		due := r.intent.Until
+		if r.nextIntent.After(due) {
+			due = r.nextIntent
+		}
+		if due.After(now) && due.Sub(now) <= residentLedgerRequestTimeout && due.Add(residentLedgerPlanDeadline).Before(p.until) {
+			p.next, p.waitedForIntent = due, true
+			return false
+		}
+	}
 	w.askResidentLedgerPlanner(e, l, now)
 	return false
 }
@@ -668,7 +684,7 @@ func (w *World) askResidentLedgerPlanner(e *entity, l *residentWorkLedger, now t
 	go func() {
 		defer func() { <-brain.decisions }()
 		started := time.Now()
-		deadline, cancel := context.WithTimeout(w.aiContext, 8*time.Second)
+		deadline, cancel := context.WithTimeout(w.aiContext, residentLedgerRequestTimeout)
 		defer cancel()
 		ctx, usage := WithDialogueTokenUsage(deadline)
 		reply := w.askAIActor(WithLedgerChoices(ctx, input.Options), brain, residentLedgerPlannerPrompt, input)
