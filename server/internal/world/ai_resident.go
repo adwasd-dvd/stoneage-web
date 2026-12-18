@@ -155,6 +155,7 @@ type aiResident struct {
 	pathFloor, pathX, pathY                      int
 	destination                                  aiWaypoint
 	blockedWalk                                  int
+	escape                                       residentMapEscape
 	routeIndex                                   int
 	routeStarted, routeReturning, routeComplete  bool
 	behaviorScore                                *residentBehaviorScore
@@ -1923,14 +1924,7 @@ func (w *World) walkAIResidentWithWarp(e *entity, goal aiWaypoint, beforeSave fu
 	}
 	if len(r.path) == 0 {
 		e.aiActor.nextStep = w.now().Add(5 * time.Second)
-		if w.game.FishingMarket != nil && data.IsFishingArea(e.floor) && r.script == nil && !goal.reached(e.x, e.y) {
-			r.pathFloor, r.pathX, r.pathY = e.floor, e.x, e.y
-			r.blockedWalk++
-			if r.blockedWalk >= 4 {
-				r.blockedWalk = 0
-				w.resetResidentAtRecordPoint(e, "连续找不到通路，已按原生规则返回记录点")
-			}
-		}
+		w.noteResidentNoPath(e, goal)
 		return
 	}
 	r.blockedWalk = 0

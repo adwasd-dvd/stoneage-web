@@ -1075,6 +1075,9 @@ func (w *World) stepAIActors(now time.Time, battleTick, fast, sharedPace bool) {
 				w.improveResidentBattlePet(e)
 			}
 			w.stepAIResident(e)
+			if p.resident.escape.pending != nil && w.finishResidentReentry(e) {
+				continue
+			}
 			w.observeResidentWorkLedger(e)
 			if w.residentPace != nil {
 				w.residentPace.actions++

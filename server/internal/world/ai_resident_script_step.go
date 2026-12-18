@@ -137,7 +137,10 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			run.returnedHome = true
 			return native()
 		case "0", "2", "重登", "原地":
-			// Refresh sees the same live native state.
+			if w.requestResidentReentry(e) {
+				return native()
+			}
+			w.recordAIProfile(e.aiActor, "路线恢复", "当前状态不宜重登，保留现场继续")
 		default:
 			return fail("客户端断线命令未映射")
 		}
