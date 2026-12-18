@@ -45,12 +45,9 @@ func withResidentHeroMounts(programs []*activities.Script) []*activities.Script 
 		if fmt.Sprintf("%x", sha256.Sum256(b)) != l.digest {
 			continue
 		}
-		prefix := [][]string{{"activity", "hero-island-entry"}}
-		// Rest the battle pet through the long dam approach. Admission
-		// to this leg checks the rider alone before any deposit or flight.
-		if arrivalTargets[l.source].floor == 5507 {
-			prefix = append(prefix, []string{"chpet", "0", "战宠"})
-		}
+		// Both walks can encounter enemies. An escort is required for
+		// the flight, then rests until the arrival loadout is evaluated.
+		prefix := [][]string{{"activity", "hero-island-entry"}, {"chpet", "0", "战宠"}}
 		programs = append(programs, &activities.Script{
 			ID: l.id, Title: "萨村黑乌力 · 捕捉" + arrivalTargets[l.source].pet, Category: "抓宠",
 			Purpose:      "带不可思议的贝壳去五十年前的波拉岛，捕捉首只骑宠",
@@ -100,14 +97,13 @@ func (w *World) heroMountDeparture(e *entity, p *activities.Script) bool {
 		}
 	}
 	target := arrivalTargets[heroMountSource(p.ID)]
-	if target.floor == 5507 {
-		solo, bag := *e, *e.pets
-		solo.pets = &bag
-		bag.Battle = -1
-		solo.floor, solo.x, solo.y = target.floor, target.x, target.y
-		if w.game.Battle == nil || !w.residentCaptureTripReady(&solo, aiWaypoint{x: target.x, y: target.y}) {
-			return false
-		}
+	// Check the actual walking loadout before any deposit or purchase.
+	solo, bag := *e, *e.pets
+	solo.pets = &bag
+	bag.Battle = -1
+	solo.floor, solo.x, solo.y = target.floor, target.x, target.y
+	if w.game.Battle == nil || !w.residentCaptureTripReady(&solo, aiWaypoint{x: target.x, y: target.y}) {
+		return false
 	}
 	return e.pets.free() < 0 || w.arrivalDeparture(e, p) == ""
 }

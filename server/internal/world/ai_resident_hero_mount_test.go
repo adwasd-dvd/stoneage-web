@@ -45,6 +45,13 @@ func TestResidentHeroMountTrip(t *testing.T) {
 					active.Level = e.char.Level
 					active.HP = w.petMaxHP(active)
 					w.addItem(e.inv, w.newItem(w.game.Items[2414]))
+					active.Level = 1
+					active.HP = w.petMaxHP(active)
+					if w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("deposited before checking weak escort")
+					}
+					active.Level = e.char.Level
+					active.HP = w.petMaxHP(active)
 					_, price := w.residentScriptFeatherQuote(e, 1000)
 					before, cost := e.char.Gold, petPoolCost(e)+price
 					spare := e.pets.Pets[4]
@@ -97,6 +104,9 @@ func TestResidentHeroMountTrip(t *testing.T) {
 						}
 						if r.script == nil || r.script.arrival != nil {
 							break
+						}
+						if r.script.pc >= 2 && e.pets.Battle >= 0 {
+							t.Fatal("battle pet left exposed on island walk")
 						}
 						last = r.script
 						w.stepResidentScript(e)
