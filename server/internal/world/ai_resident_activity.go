@@ -597,7 +597,17 @@ func (w *World) nativeActivityStep(e *entity, plan activities.Plan) (activities.
 	return step, ok
 }
 
-func (w *World) checkResidentHekiseiDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {
+func (w *World) checkResidentCaveDeparture(e *entity, plan activities.Plan, step activities.Step) activities.Step {
+	// After acceptance, the Phoenix flight can look ready even though
+	// the hand-in flight is still missing. Check while still at the vendor,
+	// both during planning and immediately before consuming the first ticket.
+	if plan.ID == "shinku-cave" && isResident(e) && e.floor == fishingVillage && e.eventNow(plan.Event) && step.Phase == "collect" &&
+		step.Blocked == "" && step.Target.Action == "feather" && step.Target.To == 3300 &&
+		!w.automaticWarpBlocked(e) && !residentHasFreight(e) && w.residentQuestFeatherCount(e, "feather:30502") == 0 {
+		step.Lack = &activities.ContractItem{Name: "feather:30502"}
+		step.Blocked = "前往乌鲁力村前，先备好交付不死鸟羽毛所需的地图 30502 羽毛"
+		return step
+	}
 	if plan.ID != "hekisei-cave" || step.Phase != "accept" || step.Target.Action != "feather" || step.Target.To != plan.StartFeather {
 		return step
 	}
@@ -776,7 +786,7 @@ func (w *World) nativeActivityStepWithSubplan(e *entity, plan activities.Plan, a
 		}
 	}
 	if ok && e.aiActor != nil && step.Blocked == "" {
-		step = w.checkResidentHekiseiDeparture(e, plan, step)
+		step = w.checkResidentCaveDeparture(e, plan, step)
 	}
 	if ok && plan.ID == "compass-guardians" && step.Blocked == "" && step.Target.Action == "gate" {
 		// The native password gate removes all copies of each required gem.
@@ -1148,7 +1158,7 @@ func (w *World) executeResidentActivity(e *entity, plan activities.Plan, step ac
 	}
 	if route.Action == "feather" {
 		// Recheck the inventory in case a quest item arrived after planning.
-		if safe := w.protectPlayerQuestFeather(e, w.checkResidentHekiseiDeparture(e, plan, step)); safe.Blocked != "" {
+		if safe := w.protectPlayerQuestFeather(e, w.checkResidentCaveDeparture(e, plan, step)); safe.Blocked != "" {
 			w.residentActivityBlocked(e, step, safe.Blocked)
 			return false
 		}
