@@ -534,6 +534,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		deadlineFirst                        string
 		delayFirstStep                       bool
 	}{
+		{name: "blocked keep", choice: "keep"},
 		{name: "blocked check", choice: "check"},
 		{name: "blocked retry", choice: "retry"},
 		{name: "cleared check", choice: "check", openAtReply: true},
@@ -841,26 +842,35 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					} else {
 						want.ResidentPaths.OrdinaryOffer.interpreterChoiceCounts = want.ResidentPaths.WithRetry
 					}
-				} else if !changed && tc.choice == "check" {
-					want.Resident.Valid = 1
-					want.ResidentPaths.WithoutRetry.Check = 1
-				}
-				if tc.deadlineFirst == "planner" {
-					if request.choice != "keep" || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil {
-						t.Error("late reply revived the expired walk")
+				} else if !changed {
+					// An unavailable retry also leaves the task paused, but isn't a valid keep.
+					switch tc.choice {
+					case "keep":
+						want.Resident.Valid = 1
+						want.ResidentPaths.WithoutRetry.Keep = 1
+					case "check":
+						want.Resident.Valid = 1
+						want.ResidentPaths.WithoutRetry.Check = 1
 					}
-				} else if e.assistTask != task || task.state != "paused" || task.help.request != request || request.choice != "keep" ||
-					w.aiActors.scriptHelp.Resident.Handback != 0 {
-					t.Error("callback must leave the original pause for the planner")
 				}
 				r := e.aiActor.resident
-				if tc.deadlineFirst == "callback" {
+				if tc.deadlineFirst == "planner" {
+					if request.choice != "keep" || e.assistTask != nil || r.sharedAssist != nil {
+						t.Error("late reply revived the expired walk")
+					}
+				} else {
+					if e.assistTask != task || task.state != "paused" || task.help.request != request || request.choice != "keep" {
+						t.Error("callback must leave the original pause for the planner")
+					}
 					beforePoll := want
 					beforePoll.Resident.Handback = 0
-					if !now.Equal(request.deadline) || r.sharedAssist == nil || r.sharedAssist.task != task ||
+					if tc.deadlineFirst == "callback" && !now.Equal(request.deadline) {
+						t.Error("expected the callback at the deadline")
+					}
+					if r.sharedAssist == nil || r.sharedAssist.task != task ||
 						task.help.progress != nil || !r.sharedAssistHandback.at.IsZero() || residentHistoryCount(e.aiActor, program.Title) != 0 ||
 						w.aiActors.scriptHelp != beforePoll {
-						t.Errorf("expected only the model retry and timeout before polling: %+v", w.aiActors.scriptHelp)
+						t.Errorf("unexpected diagnosis before planner handback: %+v", w.aiActors.scriptHelp)
 					}
 				}
 				if w.stepResidentSharedAssist(e) || r.sharedAssist != nil || w.aiActors.scriptHelp.Resident.Handback != 1 {
@@ -881,7 +891,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if got := w.aiActors.scriptHelp; got != want || task.help.calls != 1 {
 					t.Errorf("unexpected diagnosis accounting: %+v calls=%d", got, task.help.calls)
 				}
-				if (!changed && !waitForBudget && !expires) || t.Failed() {
+				if t.Failed() {
 					return
 				}
 				checkFreshResidentWalk(t, w, e, task, blocker, &now, gold, checkpoint, want)
