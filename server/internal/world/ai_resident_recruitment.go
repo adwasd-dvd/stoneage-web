@@ -441,12 +441,11 @@ func (w *World) prepareResidentRecruitment(peer, leader *entity) bool {
 		if !r.recruitmentFundsUntil.IsZero() {
 			return w.now().Before(r.recruitmentFundsUntil)
 		}
-		gap := w.recruitmentMedicineGap(peer)
-		if gap == 0 {
+		if w.recruitmentMedicineGap(peer) == 0 {
 			return false
 		}
 		r.recruitmentFundsUntil = w.now().Add(30 * time.Second)
-		w.residentTell(peer, leader, w.recruitmentAidHint(peer, gap)+"如愿意帮忙，请在辅助的队伍页核对姓名。")
+		w.residentTell(peer, leader, "我的回复药用完了。能在辅助的队伍页支援一点补给吗？")
 		w.reportResidentRecruitment(leader, "gathering", "")
 		w.postRecruitmentAid(peer, leader)
 		return true
