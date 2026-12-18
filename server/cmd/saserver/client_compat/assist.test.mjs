@@ -5106,3 +5106,12 @@ test("Katan land and ticket trips remain separate", () => {
   assert.equal(group.choices.get(ids[1]), "单段");
   assert.match(group.hint, /步行.*2422.*确认.*羽毛/);
 });
+
+test("Katan walks precede capture, return and training", () => {
+  for (const n of [223, 224, 222, 221]) {
+    const ids = ["quest:katan-site-" + n, "capture:" + n, "quest:katan-abu", "quest:katan-train-" + n];
+    const group = taskChoices([...ids, "airline-fish-kuo"].reverse().map(id => ({ id, native: true })),
+      [{ group: "katan-fish", hint: "卡坦" }]).find(g => g.handoff === "katan-fish");
+    assert.deepEqual([...group.choices.keys()].filter(id => ids.includes(id)), ids);
+  }
+});

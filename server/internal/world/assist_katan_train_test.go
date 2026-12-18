@@ -47,7 +47,12 @@ func checkKatanTraining(t *testing.T, catch bool) {
 		w.Rules.EncounterRate = 1
 		e.char.Level, e.char.Charm, e.char.Str, e.char.Dex, e.char.Vital, e.char.Tgh = 80, 100, 350, 100, 200, 200
 		e.char.HP, e.char.MP = w.maxHPMP(e)
-		e.setEventNow(35)
+		if catch {
+			w.addItem(e.inv, w.newItem(g.Items[2422]))
+			requestKatan(t, w, e, n, &now)
+		} else {
+			e.setEventNow(35)
+		}
 	})
 	reload := func() {
 		<-w.Leave(id, cl)
@@ -59,6 +64,12 @@ func checkKatanTraining(t *testing.T, catch bool) {
 			t.Fatal(err)
 		}
 		w.Enter(saved, cl)
+	}
+	if catch {
+		if t.Failed() || w.Panics() != 0 {
+			t.Fatal("request")
+		}
+		reload()
 	}
 	for stage, pair := range [][2]int{{223, 224}, {222, 221}} {
 		for _, temp := range pair {
@@ -72,12 +83,13 @@ func checkKatanTraining(t *testing.T, catch bool) {
 			if catch {
 				w.Do(func() {
 					e := w.players[id]
-					// Test fixture supplies the outbound trip only. Keep every capture,
-					// receipt, return, training and exchange on the same character.
-					w.placeOnFloor(e, k.floor, k.x, k.y, 0)
 					e.pets.Battle = main
 					pet := w.petAt(e, main)
 					pet.Skills[0], pet.VariableAI = g.Battle.Skills[626].ID, 10000
+					pet.HP = w.petMaxHP(pet)
+					if !walkKatanSite(t, w, e, k, &now) {
+						return
+					}
 					pet.HP = w.petMaxHP(pet)
 					captureKatanFish(t, w, e, cl, k, &now)
 					w.battleDone(e, e.battleScreenSeq)
@@ -309,4 +321,53 @@ func TestPlayerKatanTrainingSlotReuse(t *testing.T) {
 	if w.Panics() != 0 {
 		t.Fatal("panic")
 	}
+}
+
+func walkKatanSite(t *testing.T, w *World, e *entity, k katanCatch, now *time.Time) bool {
+	t.Helper()
+	listed := false
+	for _, entry := range w.appendKatanHunts(nil, e) {
+		if entry.ID == k.siteID() && entry.Reason == "" {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Error("missing site", k.temp)
+		return false
+	}
+	task, r := w.startAssistTask(e, proto.AssistTaskControl{ID: k.siteID()})
+	if task == nil {
+		t.Error("site start", r)
+		return false
+	}
+	gold := e.char.Gold
+	crossed, guard, village := false, false, false
+	for step := 0; step < 3600; step++ {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		if e.fight != nil {
+			doctorTransitBattle(t, w, e)
+			w.battleDone(e, e.battleScreenSeq)
+			continue
+		}
+		if task.state == "paused" && strings.Contains(task.detail, "愿藏") && !guard {
+			if !challengeKatanGuard(t, w, e) {
+				return false
+			}
+			guard = true
+			w.resumePlayerAssistTask(e, task, "手动过桥")
+		}
+		if task.state != "running" {
+			break
+		}
+		w.tickPlayerAssistTasks()
+		crossed = crossed || e.floor == 10202 && e.x == 21 && e.y == 33
+		village = village || e.floor == 1100
+	}
+	t.Log("site", k.temp, e.floor, e.x, e.y, guard, crossed, task.state, task.detail)
+	if !k.at(e) || task.state != "done" || e.assistTask != nil || !village || crossed != (k.floor == 200) || !w.hasItem(e, 2422) || gold != e.char.Gold {
+		t.Error("site walk")
+		return false
+	}
+	return true
 }

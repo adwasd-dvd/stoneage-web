@@ -21,7 +21,7 @@ func checkKatanAbu(t *testing.T, w *World, e *entity, k katanCatch, now *time.Ti
 				t.Error("unconfirmed", r)
 				return
 			}
-		} else {
+		} else if !w.hasItem(e, 2422) {
 			w.addItem(e.inv, w.newItem(w.game.Items[2422]))
 		}
 	}
@@ -97,7 +97,7 @@ func TestPlayerKatanAbuProtectTicket(t *testing.T) {
 			t.Error("replaced ticket")
 		}
 		w.addItem(e.inv, w.newItem(w.game.Items[2422]))
-		gate := w.fishGate(e)
+		gate := w.fishGate(e, false)
 		if gate == nil {
 			t.Error("pass")
 			return
@@ -105,8 +105,75 @@ func TestPlayerKatanAbuProtectTicket(t *testing.T) {
 		orig := gate.npc.Arg
 		defer func() { gate.npc.Arg = orig }()
 		gate.npc.Arg += "|DelItem:2422"
-		if w.fishGate(e) != nil {
+		if w.fishGate(e, false) != nil {
 			t.Error("changed gate")
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestPlayerKatanSiteRechecks(t *testing.T) {
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "sitefish", 1100, 85, 107)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 80
+		e.setEventNow(35)
+		cmd := proto.AssistTaskControl{ID: "quest:katan-site-224"}
+		if task, _ := w.startAssistTask(e, cmd); task != nil {
+			t.Error("missing pass")
+			return
+		}
+		w.addItem(e.inv, w.newItem(w.game.Items[2422]))
+		gate := w.fishGate(e, true)
+		if gate == nil {
+			t.Error("gate")
+			return
+		}
+		orig := gate.npc.Arg
+		defer func() { gate.npc.Arg = orig }()
+		gate.npc.Arg += "|DelItem:2422"
+		if w.fishGate(e, true) != nil {
+			t.Error("changed outbound gate")
+		}
+		gate.npc.Arg = orig
+		task, r := w.startAssistTask(e, cmd)
+		if task == nil {
+			t.Error(r)
+			return
+		}
+		w.addItem(e.inv, w.newItem(w.game.Items[2607]))
+		w.tickPlayerAssistTasks()
+		if task.state != "paused" || e.floor != 1100 || e.x != 85 || e.y != 107 {
+			t.Error("stale target", task.state, e.x, e.y)
+		}
+	})
+	if w.Panics() != 0 {
+		t.Fatal("panic")
+	}
+}
+
+func TestPlayerKatanSiteNorthBridge(t *testing.T) {
+	w, db := setupQuestChains(t)
+	c := newChar(t, db, "bridgefish", 100, 472, 296)
+	id := int(c.ID)
+	w.Enter(c, &fakeClient{})
+	w.Do(func() {
+		e := w.players[id]
+		e.char.Level = 80
+		e.setEventNow(35)
+		task, r := w.startAssistTask(e, proto.AssistTaskControl{ID: "quest:katan-site-223"})
+		if task == nil {
+			t.Error(r)
+			return
+		}
+		w.tickPlayerAssistTasks()
+		if task.state != "paused" || task.detail != bridgePrompt || e.fight != nil || e.window != nil {
+			t.Error("manual challenge", task.state, task.detail)
 		}
 	})
 	if w.Panics() != 0 {
