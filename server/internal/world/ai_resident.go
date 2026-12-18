@@ -206,7 +206,7 @@ type aiResident struct {
 	tripRetry                                    map[string]time.Time
 	prepTrip                                     *residentPrepTrip // a purchase in another village (#683)
 	earnGoal                                     *residentEarnGoal // gold to earn before a quest (#683)
-	nextScriptTrial                              time.Time
+	nextScriptTrial, mountHuntUntil              time.Time
 	lastScript                                   string
 	lastScriptUntil                              time.Time
 	followUpUntil                                time.Time

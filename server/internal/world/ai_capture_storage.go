@@ -25,7 +25,7 @@ var jiajiaCaptureCircuit = aiResidentCircuit{
 }
 
 func captureCircuit(e *entity, p *activities.Script) *aiResidentCircuit {
-	if p.ID == "s2-62552fec1720" {
+	if p.ID == jiajiaMountHunt {
 		return &jiajiaCaptureCircuit
 	}
 	return e.aiActor.resident.circuit

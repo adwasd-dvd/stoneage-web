@@ -879,9 +879,28 @@ func (w *World) finishResidentScriptWithNote(e *entity, reason string, complete 
 		r.intent.Until, r.nextIntent = w.now(), w.now()
 	}
 	if complete && run.travelQuest != "" && w.transportArrived(e, run.script) {
-		w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
+		if run.entryID == jiajiaMountFlight && run.travelQuest == jiajiaMountHunt {
+			w.resumeMountHunt(e)
+		} else {
+			w.resumeTravelObjective(e, run.travelQuest, run.script.StartFeather > 0)
+		}
 	}
 	w.saveAIActor(e)
+}
+
+func (w *World) resumeMountHunt(e *entity) {
+	r := e.aiActor.resident
+	r.intent.Until, r.nextIntent = w.now(), w.now()
+	r.mountHuntUntil = w.now().Add(2 * time.Minute)
+	if p := w.jiajiaMountReady(e); p != nil {
+		state := w.residentDecisionState(e)
+		reason := "已抵达加加村，继续抓首只骑宠贝鲁卡"
+		ranking := &[13]residentBid{{Goal: "script", Script: p.ID, Reason: reason, Rate: residentFirstMountValue}}
+		if w.setResidentIntentRanking(e, "script", reason, ranking, &state) {
+			return
+		}
+	}
+	r.mountHuntUntil = time.Time{}
 }
 
 func (w *World) resumeTravelObjective(e *entity, objective string, flight bool) {

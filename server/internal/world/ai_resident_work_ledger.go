@@ -710,7 +710,7 @@ func (w *World) residentCurrentWork(e *entity) residentWorkItem {
 	}
 	if run := r.script; run != nil {
 		title := run.script.Title
-		quest := cmp.Or(run.activityID, run.travelQuest)
+		quest := run.ledgerQuest()
 		if quest != "" {
 			bid := residentBid{Goal: "quest", Quest: quest}
 			return residentWorkItem{Key: "quest:" + quest, Title: title, Bid: bid,
@@ -1280,7 +1280,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 		return
 	}
 	key := "script:" + run.entryID
-	if quest := cmp.Or(run.activityID, run.travelQuest); quest != "" {
+	if quest := run.ledgerQuest(); quest != "" {
 		key = "quest:" + quest
 	}
 	x := l.find(residentTierShort, key)
@@ -1774,4 +1774,13 @@ func (s *ResidentWorkLedgerStats) endLifeResumes(l *residentWorkLedger) {
 	n := l.pendingResumes()
 	s.ResumeMisses.LifeEnded += n
 	s.ResumeFailed += n
+}
+
+// The checkpoint's travel objective can designate a follow-up script.
+// Credit the flight separately; only native capture can finish the hunt.
+func (run *residentScriptRun) ledgerQuest() string {
+	if run.entryID == jiajiaMountFlight && run.travelQuest == jiajiaMountHunt {
+		return run.activityID
+	}
+	return cmp.Or(run.activityID, run.travelQuest)
 }

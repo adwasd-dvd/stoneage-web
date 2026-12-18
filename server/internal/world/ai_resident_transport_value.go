@@ -41,7 +41,7 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 		d := w.importedAssistRoutes[p.ID]
 		after.floor, after.x, after.y = d.floor, d.anchor.x, d.anchor.y
 	} else {
-		if p.StartFeather < 0 || p.StartFeather == e.floor {
+		if p.StartFeather < 0 || p.StartFeather == e.floor || p.ID == jiajiaMountFlight && w.automaticWarpBlocked(e) {
 			return 0, "", ""
 		}
 		feather, quote := w.residentScriptFeatherQuote(e, p.StartFeather)
@@ -92,6 +92,18 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 				if isSeaPass(p.ID) {
 					reason = fmt.Sprintf("付 %d 石币过关后可推进%s", price, plan.Title)
 				}
+			}
+		}
+	}
+	if p.ID == jiajiaMountFlight && e.floor == fishingVillage && p.StartFeather == 3000 && price <= w.residentDiscretionaryGold(e) {
+		after.char.Gold -= price
+		if hunt := w.jiajiaMountReady(&after); hunt != nil {
+			cost := price
+			if e.pets.free() < 0 {
+				cost += petPoolCost(e)
+			}
+			if rate := residentFirstMountValue - .45 - float64(cost)/float64(max(300, state.Spendable/4)); rate > best {
+				return rate, fmt.Sprintf("去加加村捕捉首只骑宠贝鲁卡，交通和寄存预计 %d 石币", cost), jiajiaMountHunt
 			}
 		}
 	}
@@ -202,4 +214,41 @@ func (w *World) dreamWalkReady(e *entity, d residentTrainingDestination, objecti
 		}
 	}
 	return false
+}
+
+const (
+	// Price the first mount like an MM hunt, below a ready rebirth.
+	residentFirstMountValue = 4.0
+	jiajiaMountFlight       = "assa-9202d16d1228"
+	jiajiaMountHunt         = "s2-62552fec1720"
+)
+
+// Probe the landing twice, before buying the feather and after consuming
+// it. Only the booked continuation may follow a just-finished flight.
+func (w *World) jiajiaMountReady(e *entity) *activities.Script {
+	p := w.aiActors.scripts[jiajiaMountHunt]
+	if e.floor != 3000 || p == nil || w.Rules.EncounterRate <= 0 || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || e.bus != nil || residentHasFreight(e) || w.fixedResidentReadyForRebirth(e) || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: p.ID}) {
+		return nil
+	}
+	target, ok := arrivalFor(p)
+	if !ok || !w.residentFirstMountRoute(e, target) {
+		return nil
+	}
+	if _, ok := w.residentScriptStart(e, p); !ok {
+		return nil
+	}
+	probe, bag := *e, *e.pets
+	probe.pets = &bag
+	if bag.free() < 0 {
+		slot := w.captureStorageSlot(e, p)
+		if slot < 0 {
+			return nil
+		}
+		bag.Pets[slot] = nil
+		probe.char.Gold -= petPoolCost(e)
+	}
+	if len(w.scriptShortfalls(&probe, p)) != 0 || w.arrivalDeparture(&probe, p) != "" {
+		return nil
+	}
+	return p
 }
