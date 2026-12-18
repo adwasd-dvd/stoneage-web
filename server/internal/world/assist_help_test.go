@@ -705,6 +705,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if expectRetry {
 					retry := walkRetryExpectation{
 						route: detour, noExit: tc.noExit, routing: routing,
+						firstLearned: wantLearned && tc.blockDetour != "after reply",
 					}
 					switch tc.afterMove {
 					case "detour npc":
@@ -767,6 +768,11 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if tc.openAtRequest {
 					// The reply was decoded against the original offer, but is now stale.
 					want.ResidentPaths = sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1}}
+					if wantLearned {
+						want.ResidentPaths.LearnedHit.interpreterChoiceCounts = want.ResidentPaths.WithRetry
+					} else {
+						want.ResidentPaths.OrdinaryOffer.interpreterChoiceCounts = want.ResidentPaths.WithRetry
+					}
 				} else if !changed && tc.choice == "check" {
 					want.Resident.Valid = 1
 					want.ResidentPaths.WithoutRetry.Check = 1
@@ -1031,10 +1037,11 @@ func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []in
 }
 
 type walkRetryExpectation struct {
-	obstacle *entity
-	route    []assistRouteMove
-	noExit   bool
-	routing  scriptHelpRouting
+	firstLearned bool
+	obstacle     *entity
+	route        []assistRouteMove
+	noExit       bool
+	routing      scriptHelpRouting
 }
 
 func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, retry walkRetryExpectation) {
@@ -1047,6 +1054,11 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 		Resident:      ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1},
 		ResidentPaths: sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}},
 	}
+	source := &want.ResidentPaths.OrdinaryOffer
+	if request.plan.LearnedPath {
+		source = &want.ResidentPaths.LearnedHit
+	}
+	source.interpreterChoiceCounts = want.ResidentPaths.WithRetry
 	r := e.aiActor.resident
 	if e.assistTask != task || r.sharedAssist == nil || r.sharedAssist.task != task || task.state != "running" ||
 		request.choice != "retry" || task.help.progress != request || task.training.step != checkpoint.Step ||
@@ -1069,6 +1081,13 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 			walked = append(walked, assistRouteMove{from, to, to})
 		}
 		at := activities.Point{e.x, e.y}
+		if !moved && at != program.Anchor {
+			if retry.firstLearned {
+				source.FirstLearned = 1
+			} else {
+				source.FirstOrdinary = 1
+			}
+		}
 		if e.floor == checkpoint.Floor && at == checkpoint.Target || task.state != "running" {
 			break
 		}
@@ -1133,6 +1152,15 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 	}
 	want.Resident.Advanced = 1
 	want.ResidentPaths.WithRetry.Advanced = 1
+	source.Advanced = 1
+	switch {
+	case obstacle != nil && !blockGoal:
+		source.AdvancedMixed = 1
+	case retry.firstLearned:
+		source.AdvancedLearned = 1
+	default:
+		source.AdvancedOrdinary = 1
+	}
 	if !moved || e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != checkpoint.Target || task.help.progress != nil || w.aiActors.scriptHelp != want {
 		t.Errorf("expected one advance on arrival at %v: %+v", checkpoint.Target, w.aiActors.scriptHelp)
 		return
@@ -2092,6 +2120,7 @@ func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
 			e := w.players[id]
 			status := w.aiActors.scriptHelp
 			if status.PlayerPaths.WithRetry != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1}) ||
+				status.PlayerPaths.OrdinaryOffer != (pathRetryCounts{interpreterChoiceCounts: status.PlayerPaths.WithRetry}) ||
 				status.Player != (ScriptHelpStats{Requested: 1}) || e.assistTask.state != "paused" || e.char.Gold != 100000 {
 				t.Errorf("stale retry changed player state or counters: %+v", status)
 			}
@@ -2104,8 +2133,10 @@ func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
 	})
 	w.Do(func() {
 		cmd.PreviewID = w.players[id].assistTask.help.request.previewID
-		got := w.aiActors.scriptHelp.PlayerPaths.WithRetry
-		if got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1}) {
+		paths := w.aiActors.scriptHelp.PlayerPaths
+		got := paths.WithRetry
+		if got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1}) ||
+			paths.OrdinaryOffer != (pathRetryCounts{interpreterChoiceCounts: got}) || paths.LearnedHit != (pathRetryCounts{}) {
 			t.Errorf("preview %+v", got)
 		}
 		wire, err := json.Marshal(got)
@@ -2131,13 +2162,53 @@ func testScriptHelpActivityWalk(t *testing.T, moveBeforeReply bool) {
 			w.walkPlayerAssistRoute(e, task, route, goal)
 		}
 		stats := w.aiActors.scriptHelp.Player
-		if got := w.aiActors.scriptHelp.PlayerPaths.WithRetry; got != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1, Advanced: 1}) {
-			t.Errorf("walk outcomes %+v", got)
+		paths := w.aiActors.scriptHelp.PlayerPaths
+		if paths.WithRetry != (interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1, Advanced: 1}) ||
+			paths.OrdinaryOffer != (pathRetryCounts{interpreterChoiceCounts: paths.WithRetry, FirstOrdinary: 1, AdvancedOrdinary: 1}) ||
+			paths.LearnedHit != (pathRetryCounts{}) {
+			t.Errorf("walk outcomes %+v", paths)
 		}
 		if !goal.reached(e.x, e.y) || stats.Executed != 1 || stats.Advanced != 1 || task.help.progress != nil {
 			t.Errorf("walk %+v", stats)
 		}
 	})
+}
+
+func TestScriptHelpPathSourcesJSON(t *testing.T) {
+	var status ScriptHelpStatus
+	for _, learned := range []bool{true, false} {
+		q := &assistHelpRequest{stats: &status.Resident}
+		q.plan.Options = []string{"retry"}
+		q.plan.LearnedPath = learned
+		status.trackPathChoices(&entity{aiActor: &aiActorProfile{}}, q)
+		q.recordRequest()
+		q.recordChoice("retry")
+		q.recordExecution()
+		if learned {
+			q.walk.learned = true
+			q.walk.moved(false)
+			q.walk.learned = false
+		}
+		q.walk.moved(true)
+		q.recordAdvance()
+	}
+	wire, err := json.Marshal(status)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Paths map[string]map[string]uint64 `json:"resident_paths"`
+	}
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	hit, ordinary := got.Paths["learned_hit"], got.Paths["ordinary_offer"]
+	if len(got.Paths) != 3 || got.Paths["with_retry"]["advanced"] != 2 ||
+		hit["requested"] != 1 || hit["first_learned"] != 1 || hit["advanced_mixed"] != 1 ||
+		ordinary["requested"] != 1 || ordinary["first_ordinary"] != 1 || ordinary["advanced_ordinary_only"] != 1 ||
+		!strings.Contains(string(wire), `"advanced_learned_only":0`) {
+		t.Errorf("unexpected path groups: %s", wire)
+	}
 }
 
 func TestScriptHelpPathGoalBeforeWarpOrNPC(t *testing.T) {

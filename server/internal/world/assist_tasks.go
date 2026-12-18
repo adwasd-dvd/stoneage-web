@@ -1734,7 +1734,11 @@ func (w *World) walkPlayerAssistRouteStep(e *entity, task *playerAssistTask, rou
 	goal := points[task.waypoint]
 	if task.goal != goal || task.pathFloor != e.floor || task.pathX != e.x || task.pathY != e.y || len(task.path) == 0 {
 		task.goal = goal
-		task.path = w.aiResidentPath(e, goal)
+		path, learned := w.aiResidentPathSource(e, goal)
+		task.path = path
+		if q := task.help.progress; q != nil {
+			q.walk.learned = learned
+		}
 	}
 	if len(task.path) == 0 {
 		if goal.exitFloor > 0 && goal.reached(e.x, e.y) {
