@@ -30,9 +30,10 @@ func mmStoneProgress(m *Pet) string {
 	return stats + "若要满石，升到 74 级前先把四项补到 50。"
 }
 
-// MarefiaStoneFact describes a hunting area, not an automatic travel route.
+// MarefiaStoneFact links a hunting area to an optional local walking script.
 // The color order also matches the first eligible exchange at the grandmother.
 type MarefiaStoneFact struct {
+	Script  string           `json:"script"`
 	Gate    MarefiaStoneGate `json:"gate"`
 	Name    string           `json:"name"`
 	Item    int              `json:"item"`
@@ -55,10 +56,10 @@ type MarefiaStoneGate struct {
 
 func MarefiaStoneReferences() []MarefiaStoneFact {
 	return []MarefiaStoneFact{
-		{MarefiaStoneGate{"乌鲁力", 200, 359, 671, 65}, "地灵石", 19625, 21001, 23, 10, 1661, "绿人龙", 19629, "防御"},
-		{MarefiaStoneGate{"奇喀喀", 200, 73, 696, 65}, "水灵石", 19626, 21201, 23, 22, 1662, "蓝人龙", 19630, "体力"},
-		{MarefiaStoneGate{"达那", 30502, 45, 41, 65}, "火灵石", 19627, 30001, 10, 10, 1663, "红人龙", 19631, "攻击"},
-		{MarefiaStoneGate{"卡坦", 100, 278, 325, 70}, "风灵石", 19628, 11201, 10, 10, 1664, "黄人龙", 19632, "敏捷"},
+		{"mm-stone-earth", MarefiaStoneGate{"乌鲁力", 200, 359, 671, 65}, "地灵石", 19625, 21001, 23, 10, 1661, "绿人龙", 19629, "防御"},
+		{"mm-stone-water", MarefiaStoneGate{"奇喀喀", 200, 73, 696, 65}, "水灵石", 19626, 21201, 23, 22, 1662, "蓝人龙", 19630, "体力"},
+		{"mm-stone-fire", MarefiaStoneGate{"达那", 30502, 45, 41, 65}, "火灵石", 19627, 30001, 10, 10, 1663, "红人龙", 19631, "攻击"},
+		{"mm-stone-wind", MarefiaStoneGate{"卡坦", 100, 278, 325, 70}, "风灵石", 19628, 11201, 10, 10, 1664, "黄人龙", 19632, "敏捷"},
 	}
 }
 

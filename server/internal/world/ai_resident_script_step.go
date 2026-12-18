@@ -330,6 +330,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return fail("尚未映射的辅助工具设置")
 		}
 	case "w", "talk":
+		if s, ok := mmHunts[run.script.ID]; ok && !s.confirm(w, e, false) {
+			return fail("灵石猎场守人已变化")
+		}
 		if to := mmFlightFloor(run.script.ID); to != 0 && (e.floor != 5540 || e.x != 500 || e.y != 647 || w.mmFlightBlock(e, run.script.ID) != "") {
 			return fail("飞龙场入口或通行条件已变化")
 		}
@@ -341,6 +344,9 @@ func (w *World) executeResidentScriptLine(e *entity, run *residentScriptRun, op 
 			return w.residentScriptKeyword(e, scriptArg(a, 0))
 		}, native, fail)
 	case "button":
+		if s, ok := mmHunts[run.script.ID]; ok && !s.confirm(w, e, true) {
+			return fail("灵石猎场守人窗口已变化")
+		}
 		label := scriptArg(a, 0)
 		if to := mmFlightFloor(run.script.ID); to != 0 && !w.mmFlightConfirm(e, w.mmFlightGate(), to) {
 			return fail("请核对飞龙场通行窗口")

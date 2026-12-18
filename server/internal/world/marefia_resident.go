@@ -69,36 +69,8 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 	if n == nil || chebyshev(e, n) > 1 {
 		return false
 	}
-	_, b, _, _, ok := w.exSelect(e, n, 0)
-	cost, _ := data.ArgField(b, "DelItem")
-	stone, quantity, valid := exFixedItem(cost)
-	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.countItem(e, stone) < 2 || w.residentProtectedItem(w.game.Items[stone]) {
-		return false
-	}
-	if typ, _ := data.ArgField(b, "TYPE"); typ != "ACCEPT" {
-		return false
-	}
-	for _, key := range []string{"DelPet", "DelStone", "GetPet", "GetItem", "EndSetFlg", "Warp"} {
-		if _, found := data.ArgField(b, key); found {
-			return false
-		}
-	}
-	spec, _ := data.ArgField(b, "GetRandItem")
-	useful := false
-	for _, candidate := range strings.Split(spec, ",") {
-		def := w.game.Items[data.Atoi(candidate)]
-		if def == nil || def.UseFunc != "ITEM_useOtherEditBase" {
-			return false
-		}
-		sample := &Item{ID: def.ID}
-		for i, r := range def.Mods {
-			sample.Mods[i] = r[0]
-		}
-		if _, gain := w.residentNecklaceTarget(e, sample); gain > 0 {
-			useful = true
-		}
-	}
-	if !useful {
+	stone := w.marefiaSocketStone(e, n)
+	if stone == 0 {
 		return false
 	}
 	before := w.countItem(e, stone)
@@ -118,4 +90,41 @@ func (w *World) socketResidentMarefia(e *entity) bool {
 	w.recordAIProfile(e.aiActor, "宠物成长", e.aiActor.goal)
 	w.saveAIActor(e)
 	return true
+}
+
+// Preview the actual first exchange without spending a stone or rolling a reward.
+func (w *World) marefiaSocketStone(e, n *entity) int {
+	_, b, _, _, ok := w.exSelect(e, n, 0)
+	cost, _ := data.ArgField(b, "DelItem")
+	stone, quantity, valid := exFixedItem(cost)
+	if !ok || !valid || quantity != 1 || stone < 19625 || stone > 19628 || w.countItem(e, stone) < 2 || w.residentProtectedItem(w.game.Items[stone]) {
+		return 0
+	}
+	if typ, _ := data.ArgField(b, "TYPE"); typ != "ACCEPT" {
+		return 0
+	}
+	for _, key := range []string{"DelPet", "DelStone", "GetPet", "GetItem", "EndSetFlg", "Warp"} {
+		if _, found := data.ArgField(b, key); found {
+			return 0
+		}
+	}
+	spec, _ := data.ArgField(b, "GetRandItem")
+	useful := false
+	for _, candidate := range strings.Split(spec, ",") {
+		def := w.game.Items[data.Atoi(candidate)]
+		if def == nil || def.UseFunc != "ITEM_useOtherEditBase" {
+			return 0
+		}
+		sample := &Item{ID: def.ID}
+		for i, r := range def.Mods {
+			sample.Mods[i] = r[0]
+		}
+		if _, gain := w.residentNecklaceTarget(e, sample); gain > 0 {
+			useful = true
+		}
+	}
+	if !useful {
+		return 0
+	}
+	return stone
 }

@@ -20,6 +20,9 @@ type arrivalJob struct {
 }
 
 func arrivalFor(p *activities.Script) (arrivalTarget, bool) {
+	if s, ok := mmHunts[p.ID]; ok && p.Category == "素材" {
+		return arrivalTarget{floor: s.Floor, x: s.X, y: s.Y, item: s.Item}, true
+	}
 	t, ok := arrivalTargets[p.ID]
 	return t, ok && (p.Category == "抓宠" && t.pet != "" || p.Category == "素材" && t.item > 0)
 }
@@ -91,6 +94,10 @@ func (w *World) setArrivalMaterials(e *entity, run *residentScriptRun) {
 		}
 	}
 	j.before = w.countItem(e, j.item)
+	if _, ok := mmHunts[run.entryID]; ok {
+		// Reserve the last stone. A booked shortage can require more.
+		j.need = max(j.need, 2-j.before)
+	}
 	if j.secondItem != 0 {
 		j.beforeSecond = w.countItem(e, j.secondItem)
 	}
@@ -190,6 +197,10 @@ func (w *World) canContinueArrival(e *entity, j *arrivalJob) bool {
 }
 
 func (w *World) stepArrival(e *entity, run *residentScriptRun) bool {
+	if s, ok := mmHunts[run.entryID]; ok && !s.ready(w, e) {
+		w.finishResidentScript(e, "灵石狩猎条件已变化", false)
+		return true
+	}
 	j := run.arrival
 	if e.fight != nil {
 		return true
