@@ -352,6 +352,12 @@ type sharedFillCounts struct {
 	Paid      uint64 `json:"paid"`
 	Executed  uint64 `json:"executed"`
 	Advanced  uint64 `json:"advanced"`
+
+	// A smaller bill can still resume the original step. These observations
+	// never contribute to full-quote execution or knowledge attribution.
+	ReducedResumed  uint64 `json:"reduced_resumed"`
+	ReducedAdvanced uint64 `json:"reduced_advanced"`
+	ReducedPaused   uint64 `json:"reduced_paused"`
 }
 
 type ScriptHelpStatus struct {
@@ -368,6 +374,7 @@ type ScriptHelpStatus struct {
 }
 
 type assistHelpRequest struct {
+	reduced   bool // observe the resumed step without full-quote credit
 	fills     *sharedFillCounts
 	choices   *interpreterChoiceCounts // original path or interpreter group, retained through execution
 	skips     *scriptHelpSkips
@@ -438,6 +445,9 @@ const assistHelpCallLimit = 3
 
 func (w *World) noteAssistHelpPause(e *entity, task *playerAssistTask) {
 	s := &task.help
+	if q := s.progress; q != nil && q.reduced && q.plan.Checkpoint == w.assistHelpCheckpoint(e, task) {
+		q.fills.ReducedPaused++
+	}
 	s.clearPause()
 	s.denial = assistHelpUnsupported
 	switch task.reason {
@@ -1032,9 +1042,13 @@ func (w *World) stepAssistHelpReturn(e *entity, fill *playerAssistTask) bool {
 // the unresolved request back to its planner.
 func (s *assistHelpState) advance() {
 	if q := s.progress; q != nil {
-		q.recordAdvance()
 		s.progress = nil
 		s.unresolved = nil
+		if q.reduced {
+			q.fills.ReducedAdvanced++
+			return
+		}
+		q.recordAdvance()
 	}
 }
 

@@ -1127,9 +1127,19 @@ func (w *World) finishPlayerAssistTask(e *entity, state, reason string) {
 				w.recordAIProfile(e.aiActor, "脚本求助补给回执", reason)
 			}
 			w.afterGapFill(e, task.after, state, reason)
-			if q := task.after.help; q != nil && q.stats != nil && task.care.supply.spent == q.plan.FillGold {
-				q.recordExecution()
-				if original := task.after.resume; state == "done" && e.assistTask == original && original.state == "running" {
+			if q := task.after.help; q != nil && q.stats != nil {
+				spent := task.care.supply.spent
+				original := task.after.resume
+				resumed := state == "done" && original != nil && e.assistTask == original && original.state == "running"
+				if spent == q.plan.FillGold {
+					q.recordExecution()
+					if resumed {
+						original.help.progress = q
+					}
+				} else if resumed && q.fills != nil && spent > 0 && spent < q.plan.FillGold &&
+					q.plan.Checkpoint == w.assistHelpCheckpoint(e, original) {
+					q.fills.ReducedResumed++
+					q.reduced = true
 					original.help.progress = q
 				}
 			}

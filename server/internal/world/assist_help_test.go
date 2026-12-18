@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -522,15 +523,28 @@ func TestScriptHelpResidentRetriesNativeStepAndDeduplicates(t *testing.T) {
 }
 
 func TestScriptHelpResidentBuysOnceForRepeatedGap(t *testing.T) {
-	testResidentHelpFill(t, false)
+	testResidentHelpFill(t, "full")
+}
+
+func TestScriptHelpResidentReducedFillHandback(t *testing.T) {
+	testResidentHelpFill(t, "reduced")
+}
+
+func TestScriptHelpResidentReducedFillAdvance(t *testing.T) {
+	testResidentHelpFill(t, "reduced walk")
 }
 
 func TestScriptHelpResidentFillTimeoutHandback(t *testing.T) {
-	testResidentHelpFill(t, true)
+	testResidentHelpFill(t, "timeout")
 }
 
-func testResidentHelpFill(t *testing.T, timeout bool) {
+func testResidentHelpFill(t *testing.T, scenario string) {
 	w, client, id, program, now := gapPlayer(t, "resident-help-supply")
+	reduced := strings.HasPrefix(scenario, "reduced")
+	item := villageFeather
+	if reduced {
+		item.Count = 2
+	}
 	<-w.Leave(id, client)
 	var m scriptHelpModel
 	var e *entity
@@ -559,7 +573,7 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 			t.Fatal("resident script did not start")
 		}
 		task = e.assistTask
-		w.pausePlayerAssistForItem(e, villageFeather, "first missing item")
+		w.pausePlayerAssistForItem(e, item, "first missing item")
 		if !w.stepResidentSharedAssist(e) {
 			t.Fatal("resident did not wait for its diagnosis")
 		}
@@ -578,7 +592,7 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 		if got := w.aiActors.scriptHelp.ResidentFills; got != want {
 			t.Fatalf("expected one unpaid fill start, got %+v", got)
 		}
-		if timeout {
+		if scenario == "timeout" {
 			*now = now.Add(residentSharedAssistPatience + time.Second)
 			if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.char.Gold != startingGold {
 				t.Error("timed out fill must hand back without spending")
@@ -589,6 +603,14 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 			}
 			return
 		}
+		cost, tickets := facts.FillGold, 1
+		if reduced {
+			if facts.Need != 2 || facts.Have != 0 {
+				t.Fatalf("expected two missing tickets, got %+v", facts)
+			}
+			e.inv[data.EquipSlots] = w.newItem(w.game.Items[e.assistTask.after.help.plan.items[0]])
+			cost, tickets = facts.FillGold/2, 2
+		}
 		for range 600 {
 			if e.assistTask == task {
 				break
@@ -597,25 +619,44 @@ func testResidentHelpFill(t *testing.T, timeout bool) {
 			e.stepTokens = StepBurst
 			w.tickPlayerAssistTasks()
 		}
-		if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-facts.FillGold ||
-			w.contractItemCount(e, villageFeather) != 1 {
+		if e.assistTask != task || task.state != "running" || e.char.Gold != startingGold-cost ||
+			w.contractItemCount(e, item) != tickets || w.assistHelpCheckpoint(e, task) != facts.Checkpoint {
 			t.Fatal("one native purchase should resume the same task")
 		}
-		want.Paid, want.Executed = 1, 1
+		want.Paid = 1
+		if reduced {
+			want.ReducedResumed = 1
+		} else {
+			want.Executed = 1
+		}
+		if got := w.aiActors.scriptHelp.ResidentFills; got != want {
+			t.Fatalf("resumed fill %+v, want %+v", got, want)
+		}
+		if scenario == "reduced walk" {
+			checkRequotedWalk(t, w, e, task, now, program, item, cost)
+			want.ReducedAdvanced = 1
+			status := w.aiActors.scriptHelp
+			if status.ResidentFills != want || task.help.unresolved != nil ||
+				status.Resident != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) {
+				t.Errorf("resident advance must close only the reduced fill: %+v", status)
+			}
+			return
+		}
 		// Model a consumable used by the step before it fails again.
 		*e.inv = inventory{}
-		w.pausePlayerAssistForItem(e, villageFeather, "same missing item")
+		w.pausePlayerAssistForItem(e, item, "same missing item")
+		want.ReducedPaused = want.ReducedResumed
 		*now = now.Add(5 * time.Minute)
 		if w.stepResidentSharedAssist(e) || e.assistTask != nil || e.aiActor.resident.sharedAssist != nil {
 			t.Error("the repeated gap should return to the resident planner")
 		}
-		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1, Handback: 1}) {
+		if got := w.aiActors.scriptHelp.Resident; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: want.Executed, Handback: 1}) {
 			t.Errorf("fill handback %+v", got)
 		}
 		if got := w.aiActors.scriptHelp.ResidentFills; got != want {
 			t.Errorf("repeated gap counted progress or another payment: %+v", got)
 		}
-		if task.help.calls != 1 || e.char.Gold != startingGold-facts.FillGold {
+		if task.help.calls != 1 || e.char.Gold != startingGold-cost {
 			t.Error("the repeated gap should leave one diagnosis and one purchase")
 		}
 	})
@@ -682,8 +723,25 @@ func TestScriptHelpResidentDoesNotBypassMissingItemsOrNPCConditions(t *testing.T
 	}
 }
 
+func checkRequotedWalk(t *testing.T, w *World, e *entity, task *playerAssistTask, now *time.Time, program *activities.Script, item activities.ContractItem, cost int) {
+	t.Helper()
+	for range 60 {
+		if e.assistTask != task {
+			break
+		}
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+	}
+	dest := program.Contract.Produces.At
+	if task.result().State != assistTaskCompleted || e.floor != dest.Floor || (activities.Point{e.x, e.y}) != dest.Anchor ||
+		task.help.calls != 1 || e.char.Gold != 100000-cost || w.contractItemCount(e, item) != 2 {
+		t.Fatalf("expected original destination without another purchase: %+v", task.result())
+	}
+}
+
 func TestScriptHelpFillRequote(t *testing.T) {
-	for _, stage := range []string{"before reply", "before confirmation", "after start"} {
+	for _, stage := range []string{"before reply", "before confirmation", "after start", "after start then pause"} {
 		t.Run(stage, func(t *testing.T) {
 			w, _, id, program, now := gapPlayer(t, "fill-requote")
 			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
@@ -701,7 +759,7 @@ func TestScriptHelpFillRequote(t *testing.T) {
 			})
 			w.AssistHelp(id, cmd)
 			facts := nextScriptHelpFacts(t, m)
-			if facts.Need != 2 || facts.Have != 0 || facts.FillGold <= 0 {
+			if facts.Need != 2 || facts.Have != 0 || facts.FillGold <= 0 || !slices.Contains(facts.Options, "fill") {
 				t.Fatalf("expected a two-ticket quote, got %+v", facts)
 			}
 			supplyOne := func() {
@@ -733,7 +791,7 @@ func TestScriptHelpFillRequote(t *testing.T) {
 			}
 			w.Do(func() {
 				e := w.players[id]
-				if stage == "after start" {
+				if strings.HasPrefix(stage, "after start") {
 					want.Started = 1
 					fill := e.assistTask
 					if fill == task || fill.after.resume != task {
@@ -747,15 +805,33 @@ func TestScriptHelpFillRequote(t *testing.T) {
 						*now = now.Add(time.Second)
 						e.stepTokens = StepBurst
 						w.tickPlayerAssistTasks()
-						if e.char.Gold < 100000 {
+						if e.char.Gold < 100000 && e.assistTask != task {
 							want.Paid = 1
 							if got := w.aiActors.scriptHelp.PlayerFills; got != want {
 								t.Fatalf("first debit must be visible before return: %+v", got)
 							}
 						}
 					}
-					if e.assistTask != task || task.state != "running" || e.char.Gold != 100000-facts.FillGold/2 || w.contractItemCount(e, item) != 2 || task.help.progress != nil {
+					want.Paid, want.ReducedResumed = 1, 1
+					if e.assistTask != task || task.state != "running" || e.char.Gold != 100000-facts.FillGold/2 ||
+						w.contractItemCount(e, item) != 2 || w.assistHelpCheckpoint(e, task) != facts.Checkpoint ||
+						w.aiActors.scriptHelp.PlayerFills != want {
 						t.Fatal("reduced bill must buy just the outstanding ticket without full-quote credit")
+					}
+					if stage == "after start then pause" {
+						w.pausePlayerAssistTask(e, "same step blocked again")
+						want.ReducedPaused = 1
+						if task.state != "paused" || task.help.progress != nil || w.aiActors.scriptHelp.PlayerFills != want {
+							t.Fatal("expected one pause at the original step")
+						}
+						// Later manual recovery cannot be attributed to the fill.
+						w.resumePlayerAssistTask(e, task, "continue")
+					} else {
+						want.ReducedAdvanced = 1
+					}
+					checkRequotedWalk(t, w, e, task, now, program, item, facts.FillGold/2)
+					if got := w.aiActors.scriptHelp.Player; got != (ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1}) {
+						t.Errorf("reduced payment leaked into full-quote counts: %+v", got)
 					}
 				} else if e.assistTask != task || task.state != "paused" || task.help.request != nil || e.char.Gold != 100000 || w.contractItemCount(e, item) != 1 {
 					t.Fatal("stale quote changed the original pause or spent gold")

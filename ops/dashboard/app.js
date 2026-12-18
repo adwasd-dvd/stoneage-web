@@ -340,7 +340,16 @@ function scriptHelpCards(lines) {
       sum(fills, "fill") + "，启动 " + sum(fills, "started") + "，实际付款 " + sum(fills, "paid") +
       "，按原报价结算 " + sum(fills, "executed") + "，越过原步 " + sum(fills, "advanced") +
       "。每次请求只计首次扣款，减量购买也计付款。" : "";
-    return purchases + buckets.map((rows, i) => {
+    // A smaller debit is outside the full-quote totals. Older lines cannot
+    // tell us whether the same task resumed or what happened afterwards.
+    const reduced = fills.filter(f => count(f.reduced_resumed) && count(f.reduced_advanced) &&
+      count(f.reduced_paused) && f.reduced_resumed <= f.paid - f.executed &&
+      f.reduced_advanced + f.reduced_paused <= f.reduced_resumed);
+    const returns = reduced.some(f => f.reduced_resumed) ? "减量付款后（" + reduced.length + "/" +
+      lines.length + " 线）接回原步 " + sum(reduced, "reduced_resumed") + "，越过原步 " +
+      sum(reduced, "reduced_advanced") + "，原步再暂停 " + sum(reduced, "reduced_paused") +
+      "。未观察到后续结果的接回不计为失败。" : "";
+    return purchases + returns + buckets.map((rows, i) => {
       const [, , label, retry] = specs[i];
       // A returned retry may still be pending or stale. Keep old lines
       // without reply counts separate and never infer a missing zero.

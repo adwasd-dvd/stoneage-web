@@ -88,6 +88,8 @@ const twice = {...done, requested:2, valid:2, selected:2, executed:2};
 const quote = {requested:1, keep:0, check:0, model_fill:1, fill:0, started:0, paid:0, executed:0, advanced:0};
 const paid = {...quote, fill:1, started:1, paid:1};
 const settled = {...paid, executed:1, advanced:1};
+const reduced = {...paid, reduced_resumed:1, reduced_advanced:1, reduced_paused:0};
+const paused = {...reduced, reduced_advanced:0, reduced_paused:1};
 console.log(JSON.stringify([
   scriptHelpCards([
     line(pending, preview, {player_fills:quote, resident_fills:paid}),
@@ -98,6 +100,9 @@ console.log(JSON.stringify([
     line(preview, preview, {player_fills:{...paid, started:0}, resident_fills:{...paid, model_fill:0}}),
     line(preview, preview, {player_fills:{...paid, paid:true}, resident_fills:{...paid, paid:undefined}}),
     line(done, done, {player_fills:{...settled, paid:0}, resident_fills:{...settled, advanced:0}}),
+    line(preview, preview, {player_fills:reduced, resident_fills:paused}),
+    line(preview, preview, {player_fills:{...reduced, reduced_paused:1}, resident_fills:{...paused, reduced_advanced:true}}),
+    line(done, preview, {player_fills:{...reduced, ...settled}, resident_fills:{...paused, reduced_paused:undefined}}),
   ]),
   scriptHelpCards([
     line(pending, {...idle, requested:2}, paths(returned(1), returned(0))),
@@ -249,8 +254,11 @@ console.log(JSON.stringify([
 """
         (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
-        self.assertIn("共享辅助可补给（3/8 线）请求 3，模型返回补给 3，复核通过 2，启动 1，实际付款 1，按原报价结算 1，越过原步 1", player_fill)
-        self.assertIn("共享辅助可补给（3/8 线）请求 3，模型返回补给 2，复核通过 2，启动 2，实际付款 2，按原报价结算 1，越过原步 1", resident_fill)
+        self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 6，复核通过 5，启动 4，实际付款 4，按原报价结算 2，越过原步 2", player_fill)
+        self.assertIn("共享辅助可补给（6/11 线）请求 6，模型返回补给 5，复核通过 5，启动 5，实际付款 5，按原报价结算 1，越过原步 1", resident_fill)
+        self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 1，原步再暂停 0", player_fill)
+        self.assertIn("减量付款后（1/11 线）接回原步 1，越过原步 0，原步再暂停 1", resident_fill)
+        self.assertNotIn("减量付款后", player_reply + resident_reply)
         self.assertNotIn("共享辅助可补给", player_reply + resident_reply)
         for card in (player_reply, resident_reply):
             self.assertIn("共享辅助路径回复（2/8 线）请求 2，模型返回重试 2，复核通过 1，引擎执行 1，越过原步 1", card)
