@@ -265,6 +265,7 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/sell-junk"}`}
 	var e *entity
 	var quoted *residentTrainingQuote
+	var feeKey string
 	w.Do(func() {
 		w.UseAIDialogue(t.Context())
 		_, actor, _, _ := bagFullResident(t, w)
@@ -305,6 +306,8 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 			}
 		} else if !ok || dest.script.ID != q.training.route {
 			t.Errorf("missing quoted route after sale: %+v", checks)
+		} else {
+			feeKey = residentRouteFeeKey(dest.script)
 		}
 		l.Wishes = []residentWish{{ID: "collector", Weight: 65}}
 		w.observeResidentWorkLedger(e)
@@ -379,6 +382,56 @@ func testTrainingModelRequest(t *testing.T, cooldown bool) {
 		t.Logf("sale=%d free=%d quote=%s active=%s starts=%d", freed, w.freeBagSlots(e), quoted.route, r.nativeRouteID, stats.TrainingRouteStarts)
 		if !exited || r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 {
 			t.Errorf("expected quoted route after village exit, exited=%t floor=%d goal=%s", exited, e.floor, e.aiActor.goal)
+			return
+		}
+
+		// Walk to the sea entrance as well. Suppress random encounters as in
+		// the sale test, but leave movement and payment to the scheduler.
+		e.noenemy = 1
+		w.rnd = rand.New(rand.NewPCG(15, 937))
+		before, defeats := e.char.Gold, r.defeats
+		foughtBridge, entered := false, false
+		payments := 0
+		for range 3600 {
+			now = now.Add(time.Second)
+			gold := e.char.Gold
+			if e.fight != nil {
+				room := e.fight.room
+				if room.npc == nil || !residentBridgeGuard(room.npc) {
+					t.Error("unexpected battle on sea approach")
+					return
+				}
+				foughtBridge = true
+				w.aiBattleCommands(e)
+				w.tryResolve(room)
+				// Keep the original loadout. A loss at the bridge ends this
+				// attempt before the sea toll, even if the route is retried later.
+				if r.defeats > defeats {
+					t.Logf("bridge defeat: floor=%d defeats=+%d entered=%t spent=%d", e.floor, r.defeats-defeats, entered, before-e.char.Gold)
+					if e.fight != nil || entered || e.char.Gold != before || payments != 0 ||
+						now.Before(r.nativeRouteFees[feeKey]) || stats.TrainingRouteStarts != 1 {
+						t.Error("expected settled bridge defeat before any sea crossing or toll")
+					}
+					return
+				}
+			} else if !now.Before(e.aiActor.nextStep) {
+				w.stepAIResident(e)
+			}
+			entered = entered || e.floor == 31401
+			if delta := gold - e.char.Gold; delta != 0 {
+				payments++
+				if delta != 300 || payments != 1 || !now.Before(r.nativeRouteFees[feeKey]) {
+					t.Errorf("unexpected toll: floor=%d delta=%d payments=%d key=%s", e.floor, delta, payments, feeKey)
+					return
+				}
+			}
+			if r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 || e.floor == 31301 {
+				break
+			}
+		}
+		t.Logf("bridge=%t entered=%t floor=%d route=%s payments=%d spent=%d", foughtBridge, entered, e.floor, r.nativeRouteID, payments, before-e.char.Gold)
+		if !foughtBridge || !entered || e.floor != 31301 || r.nativeRouteID != quoted.route || stats.TrainingRouteStarts != 1 || payments != 1 {
+			t.Errorf("expected one crossing on quoted route, at (%d,%d) step=%d goal=%s starts=%d", e.x, e.y, r.nativeRouteStep, e.aiActor.goal, stats.TrainingRouteStarts)
 		}
 	})
 	if n := w.Panics(); n != 0 {
