@@ -1020,6 +1020,10 @@ func TestCaptureStorageFordMount(t *testing.T) {
 					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
 						t.Fatal("storage with blocked flight")
 					}
+					e.inv[data.EquipSlots] = w.newItem(w.game.Items[2517])
+					if w.residentSeaReturnReady(e) || w.residentScriptTripReady(e, p) || w.captureStorageSlot(e, p) >= 0 {
+						t.Fatal("departed without safe return for quest crystal")
+					}
 					e.inv[data.EquipSlots] = old
 					e.char.Gold = w.residentProtectedGold(e) + cost - 1
 					if w.residentScriptReady(e, p) || w.captureStorageSlot(e, p) >= 0 {

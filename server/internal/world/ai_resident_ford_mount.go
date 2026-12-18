@@ -96,7 +96,7 @@ func withResidentFordMounts(programs []*activities.Script) []*activities.Script 
 // on return. A full roster must be able to afford both transactions.
 func (w *World) fordMountDeparture(e *entity, p *activities.Script) bool {
 	r := e.aiActor.resident
-	if r.scriptCheckpoint != nil || r.prepTrip != nil || r.circuit == nil || r.circuit.villageFloor != fishingVillage || e.floor != fishingVillage && e.floor != r.circuit.petShopFloor || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || residentHasFreight(e) || w.automaticWarpBlocked(e) || w.fixedResidentReadyForRebirth(e) {
+	if r.scriptCheckpoint != nil || r.prepTrip != nil || r.circuit == nil || r.circuit.villageFloor != fishingVillage || e.floor != fishingVillage && e.floor != r.circuit.petShopFloor || !w.aiActors.adaptiveTraining || e.aiActor.owner != nil || w.Rules.EncounterRate <= 0 || e.party != nil || e.bus != nil || residentHasFreight(e) || !w.residentSeaReturnReady(e) || w.automaticWarpBlocked(e) || w.fixedResidentReadyForRebirth(e) {
 		return false
 	}
 	t, ok := arrivalFor(p)

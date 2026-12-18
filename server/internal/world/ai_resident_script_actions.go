@@ -544,6 +544,9 @@ func scriptItemMatches(def *data.ItemDef, name, wanted string) bool {
 }
 
 func (w *World) residentScriptTripReady(e *entity, script *activities.Script) bool {
+	if fordMountSource(script.ID) != "" {
+		return e.floor == fishingVillage && w.fordMountDeparture(e, script)
+	}
 	if isSeaPass(script.ID) {
 		d := w.importedAssistRoutes[script.ID]
 		return d.program == script && e.floor == script.Floor && e.party == nil && w.canPaySeaPass(e, script.ID)

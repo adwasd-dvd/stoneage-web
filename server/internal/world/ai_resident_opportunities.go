@@ -132,9 +132,6 @@ func (w *World) residentScriptReady(e *entity, program *activities.Script) bool 
 	return w.residentScriptReadyWithSpace(e, program, 2)
 }
 func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Script, free int) bool {
-	if fordMountSource(program.ID) != "" && !w.fordMountDeparture(e, program) {
-		return false
-	}
 	if s, ok := mmHunts[program.ID]; ok && (!s.wanted(w, e) || s.keeper(w) == nil) {
 		return false
 	}
