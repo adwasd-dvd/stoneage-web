@@ -237,6 +237,9 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				room := e.fight.room
 				if room.npc != nil && isKatanBridgeGuard(room.npc) {
 					guards++
+					if tc.loss {
+						t.Log("bridge challenge", guards, i, profile.goal, r.lastScript)
+					}
 					if tc.loss && guards == 1 {
 						if r.sharedAssist == nil || r.sharedAssist.id != mmKatanFromCamp {
 							t.Fatal("unexpected first guard objective")
@@ -360,7 +363,8 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			w.tickPlayerAssistTasks()
 			// tickPlayerAssistTasks may have opened the bridge fight. The loop
 			// above must observe it before the AI can win in a single turn.
-			w.stepAIActors(now, false, false, false)
+			observeGuard := e.fight != nil && isKatanBridgeGuard(e.fight.room.npc)
+			w.stepAIActors(now, !observeGuard, false, false)
 		}
 		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || (!tc.loss && guards != 1) || tc.loss && (!resumed || guards < 2) || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
@@ -797,7 +801,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		saved.stepAIActors(now, true, false, false)
 		if re.floor != 5540 && re.floor != 5542 {
 			for _, v := range final.history {
-				if v.Kind != "补给" || !strings.Contains(v.Text, "恢复") {
+				if v.Kind == "补给" && !strings.Contains(v.Text, "恢复") {
 					t.Log("supply decision", v.Text)
 				}
 			}
