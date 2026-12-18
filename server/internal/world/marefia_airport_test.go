@@ -436,7 +436,7 @@ func testKaluReload(t *testing.T, checkpoint int) {
 						continue
 					}
 					for _, npc := range w.floors[place] {
-						if !ordinaryAIShop(npc) {
+						if npc.npc == nil || !ordinaryAIShop(npc) {
 							continue
 						}
 						for _, good := range w.npcShopGoods(npc) {
