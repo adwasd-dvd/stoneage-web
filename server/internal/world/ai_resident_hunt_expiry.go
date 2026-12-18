@@ -25,10 +25,8 @@ func (w *World) noteExpiredHunt(e *entity) {
 		b.lastHuntGap = trip.Target - e.char.Gold
 		stats := &w.aiActors.workLedgerStats.Model
 		stats.ForageExpiredShort++
-		if b.peerFare {
-			stats.PeerFare.ExpiredShort++
-		}
-		b.modelFare, b.peerFare = nil, false
+		b.fareEvidence.record(stats, func(s *ledgerFareStats) { s.ExpiredShort++ })
+		b.modelFare, b.fareEvidence = nil, ledgerFareEvidence{}
 		w.recordAIProfile(e.aiActor, "模型筹款", fmt.Sprintf("%s · 采猎到期，仍差 %d 石币", trip.For, b.lastHuntGap))
 		return
 	}

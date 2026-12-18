@@ -174,30 +174,105 @@ func testResidentLedgerTrainingSale(t *testing.T, shared, petWon bool) {
 	})
 }
 
-func TestResidentLedgerTrainingPet(t *testing.T) {
+func trainingPetResident(t *testing.T, w *World) (*entity, *Pet) {
+	t.Helper()
+	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		t.Error(err)
+		return nil, nil
+	}
+	w.EnableAIResidentExpeditions()
+	w.RecordAIHistory = true
+	w.rnd = rand.New(rand.NewPCG(15, 937))
+	p := w.aiActors.profiles[aiCompanionProfiles]
+	r := p.resident
+	e := w.placeAIActor(p, fishingOutskirts, 118, 663)
+	e.char.Level, e.char.HP, e.char.Charm, e.char.Gold, e.char.Points = 53, -1, 100, 50000, 0
+	e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
+	pet := w.petAt(e, e.pets.Battle)
+	pet.Level, pet.VariableAI = 39, 10000
+	pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
+	pet.HP = w.petMaxHP(pet)
+	pet.Exp = w.game.Battle.NextLevelExp(pet.Level) - 1
+	now := w.now()
+	w.now = func() time.Time { return now }
+	loadout := w.residentTrainingLoadout(e)
+	r.training.known = map[int]residentTrainingSample{-31401: {UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}, 478: {UnsafeUntil: now, UnsafeLevel: e.char.Level, UnsafeLoadout: &loadout}}
+	return e, pet
+}
+
+func TestResidentLedgerTrainingForumPet(t *testing.T) {
+	// As in TestResidentPracticesPetToOpenNamedTrainingRoute, require one
+	// level in this fixture so the quote carries a specific next destination.
+	withRouteRequirement(t, "jaruga-namida-training", 20, 75)
 	w, _, _ := setup(t)
+	model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"action/training/practice-pet"}`}
+	var e *entity
 	w.Do(func() {
-		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
+		w.UseAIDialogue(t.Context())
+		e, _ = trainingPetResident(t, w)
+		if e == nil {
+			return
+		}
+		e.char.Gold = 3000
+		w.aiActors.nextTick = w.now().Add(time.Hour)
+		w.UseAIActorBrain(NewAIDialogue(model, fishingVillage, "", "").NewActorBrain())
+		if err := w.EnableResidentBBS(); err != nil {
 			t.Error(err)
 			return
 		}
-		w.EnableAIResidentExpeditions()
-		w.RecordAIHistory = true
-		w.rnd = rand.New(rand.NewPCG(15, 937))
-		p := w.aiActors.profiles[aiCompanionProfiles]
-		r := p.resident
-		e := w.placeAIActor(p, fishingOutskirts, 118, 663)
-		e.char.Level, e.char.HP, e.char.Charm, e.char.Gold, e.char.Points = 53, -1, 100, 50000, 0
-		e.char.Vital, e.char.Str, e.char.Tgh, e.char.Dex = 200, 200, 200, 80
-		pet := w.petAt(e, e.pets.Battle)
-		pet.Level, pet.VariableAI = 39, 10000
-		pet.Vital, pet.Str, pet.Tgh, pet.Dex = 8500, 8500, 8500, 6000
-		pet.HP = w.petMaxHP(pet)
-		pet.Exp = w.game.Battle.NextLevelExp(pet.Level) - 1
-		now := w.now()
-		w.now = func() time.Time { return now }
-		loadout := w.residentTrainingLoadout(e)
-		r.training.known = map[int]residentTrainingSample{-31401: {UnsafeUntil: now.Add(time.Hour), UnsafeLevel: e.char.Level, UnsafeParty: 1}, 478: {UnsafeUntil: now, UnsafeLevel: e.char.Level, UnsafeLoadout: &loadout}}
+		l, q := trainingOffer(t, w, e, residentBlockPetWeak, ledgerRaisePet)
+		if q == nil || q.training.practice.nextRoute == nil {
+			t.Error("missing practice destination")
+			return
+		}
+		d := q.training.practice.nextRoute.Destination
+		post := bbsTrainingPost(w, d.Floor, d.Encounter, 0, 0, e.char.Level, 0)
+		post.CrossChecks = map[string]string{"other": "close"}
+		l.planner.events = ledgerPlanBlocked
+		w.askResidentLedgerPlanner(e, l, w.now())
+	})
+	if t.Failed() {
+		return
+	}
+	select {
+	case obs := <-model.input:
+		if obs.LedgerPlanFacts == nil || obs.LedgerPlanFacts.Training == nil || obs.LedgerPlanFacts.Training.Forum == "" ||
+			!slices.Contains(obs.Options, ledgerRaisePet) {
+			t.Fatal("expected a practice offer with destination evidence")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no practice request")
+	}
+	waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
+	w.Do(func() {
+		stats := &w.aiActors.workLedgerStats.Model
+		want := ledgerForumTrainingStats{Practice: ledgerTrainingStages{Offers: 1, Replies: 1, Dispatched: 1}}
+		if !w.stepResidentLedgerPlanner(e) || stats.ForumTraining != want {
+			t.Errorf("practice dispatch: %+v", stats)
+			return
+		}
+		x := e.aiActor.resident.workLedger.planner.training.quote.practice
+		w.noteLedgerTrainingPet(e, e.pets.Battle, x.area+1)
+		if stats.ForumTraining != want {
+			t.Error("wrong area credited")
+		}
+		finishTrainingPet(t, w, e, w.petAt(e, e.pets.Battle))
+		w.noteLedgerTrainingPet(e, e.pets.Battle, x.area)
+		want.Practice.Progressed++
+		if stats.ForumTraining != want || stats.TrainingPetLevels != 1 {
+			t.Errorf("expected one matching level receipt: %+v", stats.ForumTraining)
+		}
+	})
+}
+
+func TestResidentLedgerTrainingPet(t *testing.T) {
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, pet := trainingPetResident(t, w)
+		if e == nil {
+			return
+		}
+		r := e.aiActor.resident
 		l, q := trainingOffer(t, w, e, residentBlockPetWeak, ledgerRaisePet)
 		if q == nil {
 			return
@@ -225,34 +300,46 @@ func TestResidentLedgerTrainingPet(t *testing.T) {
 			t.Error("fresh commitment rejected")
 			return
 		}
-		e.noenemy = 1
-		start := now
-		for range 600 {
-			now = now.Add(time.Second)
-			p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
-			e.stepTokens = 2
-			if e.fight != nil {
-				room := e.fight.room
-				w.aiBattleCommands(e)
-				w.tryResolve(room)
-			} else if pet.Level < 40 && !r.returning {
-				if e.floor == 10006 {
-					e.noenemy = 0
-				}
-				if !w.stepResidentCommittedAbuPractice(e) {
-					_, reason := w.inspectResidentAbuPetPractice(e, false)
-					t.Errorf("no step: %s - target %d floor %d (%d,%d) %s", reason, r.abuPracticeTarget, e.floor, e.x, e.y, p.goal)
-					return
-				}
-			} else {
-				break
-			}
-		}
-		t.Logf("native practice %v, %d battles", now.Sub(start), w.battleSeq)
-		if pet.Level < 40 || stats.TrainingPetLevels != 1 || stats.TrainingRouteStarts != 0 {
-			t.Errorf("practice at %d level %d, %+v", e.floor, pet.Level, stats)
+		finishTrainingPet(t, w, e, pet)
+		if stats.ForumTraining != (ledgerForumTrainingStats{}) {
+			t.Error("credited practice without forum evidence")
 		}
 	})
+}
+
+func finishTrainingPet(t *testing.T, w *World, e *entity, pet *Pet) {
+	t.Helper()
+	stats := &w.aiActors.workLedgerStats.Model
+	p, r := e.aiActor, e.aiActor.resident
+	now := w.now()
+	w.now = func() time.Time { return now }
+	e.noenemy = 1
+	start := now
+	for range 600 {
+		now = now.Add(time.Second)
+		p.pacedStep, p.nextStep = now.Add(residentStepGap), now.Add(residentStepGap)
+		e.stepTokens = 2
+		if e.fight != nil {
+			room := e.fight.room
+			w.aiBattleCommands(e)
+			w.tryResolve(room)
+		} else if pet.Level < 40 && !r.returning {
+			if e.floor == 10006 {
+				e.noenemy = 0
+			}
+			if !w.stepResidentCommittedAbuPractice(e) {
+				_, reason := w.inspectResidentAbuPetPractice(e, false)
+				t.Errorf("no step: %s - target %d floor %d (%d,%d) %s", reason, r.abuPracticeTarget, e.floor, e.x, e.y, p.goal)
+				return
+			}
+		} else {
+			break
+		}
+	}
+	t.Logf("native practice %v, %d battles", now.Sub(start), w.battleSeq)
+	if pet.Level < 40 || stats.TrainingPetLevels != 1 || stats.TrainingRouteStarts != 0 {
+		t.Errorf("practice at %d level %d, %+v", e.floor, pet.Level, stats)
+	}
 }
 
 func TestResidentLedgerTrainingModelRequest(t *testing.T) {
@@ -353,6 +440,9 @@ func testTrainingModelRequest(t *testing.T, cooldown, crossing bool) {
 	w.Do(func() {
 		w.stepResidentLedgerPlanner(e)
 		s := w.aiActors.workLedgerStats.Model
+		if s.ForumTraining != (ledgerForumTrainingStats{}) {
+			t.Errorf("credited training without forum evidence: %+v", s.ForumTraining)
+		}
 		if cooldown {
 			if s.TrainingOffers != 0 || s.TrainingPreparations != 0 || s.TrainingRouteStarts != 0 || e.aiActor.resident.sharedAssist != nil {
 				t.Errorf("unexpected offer or dispatch during cooldown: %+v", s)

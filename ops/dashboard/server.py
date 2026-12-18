@@ -1457,6 +1457,8 @@ def planner_totals(reported, line_count):
     flights = [m for m in models if valid(m, ("flights_paid", "flights_advanced"))
                and m["flights_advanced"] <= m["flights_paid"]]
     forum = []
+    stages = []
+    stage_keys = ("requests", "replies", "dispatched", "paid", "advanced")
     other_paid = other_advanced = 0
     for m in flights:
         f = m.get("forum_flights")
@@ -1467,6 +1469,16 @@ def planner_totals(reported, line_count):
             # Missing forum detail cannot establish a non-forum order.
             other_paid += m["flights_paid"] - f["paid"]
             other_advanced += m["flights_advanced"] - f["advanced"]
+            # Older forum receipts start at payment. Keep a separate cohort
+            # so their payments never get paired with another line's offers.
+            if (valid(f, stage_keys)
+                    and f["paid"] <= f["dispatched"] <= f["replies"] <= f["requests"] <= m["calls"]
+                    and m["flights_paid"] - f["paid"] <= m["dispatched"] - f["dispatched"]
+                    <= m["calls"] - f["replies"]):
+                stages.append(f)
+    total["forum_flight_stages"] = dict(lines=len(stages), **{
+        k: sum(f[k] for f in stages) for k in stage_keys
+    }) if stages else None
     total["other_flights"] = dict(lines=len(forum), paid=other_paid, advanced=other_advanced) if forum else None
     total["flights"] = dict(lines=len(flights), paid=sum(m["flights_paid"] for m in flights),
                             advanced=sum(m["flights_advanced"] for m in flights)) if flights else None
@@ -1483,6 +1495,28 @@ def planner_totals(reported, line_count):
     total["training"] = dict(lines=len(training), **{
         k: sum(m["training_" + k] for m in training) for k in keys
     }) if training else None
+    # Each training offer has at most one remedy. Validate both the
+    # evidence-backed subset and the remainder on the same process.
+    stages = ("offers", "replies", "dispatched", "progressed")
+    actions = ("sale", "practice")
+    forum_training = []
+    for m in training:
+        group = m.get("forum_training")
+        if not isinstance(group, dict) or not all(valid(group.get(a), stages) for a in actions):
+            continue
+        sale, practice = group["sale"], group["practice"]
+        if any(g["progressed"] > g["dispatched"] or g["dispatched"] > g["replies"]
+               or g["replies"] > g["offers"] for g in (sale, practice)):
+            continue
+        routes = m["training_route_starts"] - sale["progressed"]
+        levels = m["training_pet_levels"] - practice["progressed"]
+        prepared = m["training_preparations"] - sale["dispatched"] - practice["dispatched"]
+        offered = m["training_offers"] - sale["offers"] - practice["offers"]
+        if min(routes, levels) >= 0 and routes + levels <= prepared <= offered:
+            forum_training.append(group)
+    total["forum_training"] = dict(lines=len(forum_training), **{
+        a: {k: sum(g[a][k] for g in forum_training) for k in stages} for a in actions
+    }) if forum_training else None
     # A purchase callback can precede a timeout of the same trip.
     # Only failed trips and actual withdrawals are disjoint dispatches.
     fields = ("supplies_bought", "supplies_withdrawn", "supply_failed", "supply_gold")
@@ -1495,6 +1529,31 @@ def planner_totals(reported, line_count):
                            withdrawn=sum(m["supplies_withdrawn"] for m in supplies),
                            failed=sum(m["supply_failed"] for m in supplies),
                            gold=sum(m["supply_gold"] for m in supplies)) if supplies else None
+    # Only a request carrying a peer's completion can start this chain.
+    # The model omits zero forage totals, but reports all six peer counters together.
+    fields = ("requests", "forage_replies", "trips", "funded", "resumed", "completed")
+    fares = []
+    for m in models:
+        fare = m.get("peer_fare")
+        if not valid(fare, fields):
+            continue
+        trips, funded, resumed = (m.get("forage_" + k, 0) for k in ("trips", "funded", "resumed"))
+        # Expiry was added later. Where reported it excludes funding on the same trip.
+        expired = m.get("forage_expired_short", 0)
+        peer_expired = fare.get("expired_short", 0)
+        if not all(type(n) is int for n in (trips, funded, resumed, expired, peer_expired)):
+            continue
+        if (fare["completed"] <= fare["resumed"] <= fare["funded"] <= fare["trips"]
+                <= fare["forage_replies"] <= fare["requests"] <= m["calls"]
+                and fare["resumed"] <= resumed <= funded <= trips <= m["dispatched"] <= m["calls"]
+                and 0 <= peer_expired <= expired and fare["funded"] + peer_expired <= fare["trips"]
+                and fare["funded"] <= funded
+                and funded - fare["funded"] + expired - peer_expired <= trips - fare["trips"]
+                <= m["calls"] - fare["forage_replies"]):
+            fares.append(fare)
+    total["peer_fare"] = dict(lines=len(fares), **{
+        k: sum(f[k] for f in fares) for k in fields
+    }) if fares else None
     # The planner records exactly one reason per stale call. Only a reply
     # can reach option revalidation, so these reasons must be zero before it.
     state = ("event", "floor", "life", "goal", "intent_until", "busy")

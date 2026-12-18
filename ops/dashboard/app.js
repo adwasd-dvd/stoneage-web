@@ -261,7 +261,7 @@ function scriptHelpCards(lines) {
     const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
     if (complete(rest)) return {...detail, remainder: rest};
   }
-  function forumDetails(rows, detailedRows) {
+  function featherDetails(rows, detailedRows) {
     // Each signal can overlap flight evidence. Validate against the actor's
     // full funnel independently, including requests still awaiting a choice.
     function group(field, label) {
@@ -276,7 +276,9 @@ function scriptHelpCards(lines) {
       return describeUsage(details, label);
     }
     const text = group("forum_fare_warning", "论坛异价提醒") +
-      group("forum_feather_use", "论坛同价多人实耗");
+      group("forum_feather_use", "论坛同价多人实耗") +
+      group("feather_price_conflict", "羽毛历史异价") +
+      group("feather_needs_recheck", "羽毛历史待复验");
     return text && text + "同一请求可携带多种线索，各组不相加。";
   }
   function guideDetails(rows, detailedRows) {
@@ -305,7 +307,7 @@ function scriptHelpCards(lines) {
       if (noExchange) ordinary.push(guide);
       if (hasExchange) {
         const rest = Object.fromEntries(["requested", "advanced", ...usageFields, "fill_offered", "model_fill",
-          "retry_offered", "model_retry", ...outcomeFields]
+          "retry_offered", "model_retry", "model_keep", "model_check", ...outcomeFields]
           .map(k => [k, guide[k] - exchange[k]]));
         // Keep legacy choice totals even if the newer breakdown is incomplete.
         if (!hasFillReplies(guide) || !hasFillReplies(exchange) || !hasFillReplies(rest)) {
@@ -315,6 +317,12 @@ function scriptHelpCards(lines) {
         if (!hasRetryReplies(guide) || !hasRetryReplies(exchange) || !hasRetryReplies(rest)) {
           delete exchange.model_retry;
           delete rest.model_retry;
+        }
+        if (![guide, exchange, rest].every(hasDiagnosticReplies)) {
+          delete exchange.model_keep;
+          delete rest.model_keep;
+          delete exchange.model_check;
+          delete rest.model_check;
         }
         if (!hasOutcomes(guide) || !hasOutcomes(exchange) || !hasOutcomes(rest)) {
           for (const key of outcomeFields) {
@@ -353,6 +361,13 @@ function scriptHelpCards(lines) {
       row.retry_offered <= row.requested - row.fill_offered &&
       row.model_retry <= row.requested - row.keep - row.check - row.model_fill;
   }
+  // Each request returns at most one offered choice, including replies
+  // rejected during revalidation. Older reports only counted accepted diagnoses.
+  function hasDiagnosticReplies(row) {
+    return hasRetryReplies(row) && count(row.model_keep) && count(row.model_check) &&
+      row.keep <= row.model_keep && row.check <= row.model_check &&
+      row.model_keep <= row.requested - row.model_retry - row.model_fill - row.model_check;
+  }
   // Check both actions on the same reports. A reduced purchase can resume
   // the step without entering the full-quote execution or advance totals.
   function hasOutcomes(row) {
@@ -374,6 +389,11 @@ function scriptHelpCards(lines) {
       label + "重试回复（" + retries.length + "/" + lines.length + " 线）可选重试 " +
       sum(retries, "retry_offered") + "，模型返回重试 " + sum(retries, "model_retry") +
       "，复核通过 " + sum(retries, "retry") + "。" : "";
+    const diagnoses = retries.filter(hasDiagnosticReplies);
+    const diagnosticReplies = diagnoses.some(r => r.model_keep || r.model_check) ?
+      label + "诊断回复（" + diagnoses.length + "/" + lines.length + " 线）请求 " + sum(diagnoses, "requested") +
+      "，模型返回维持 " + sum(diagnoses, "model_keep") + "、检查 " + sum(diagnoses, "model_check") +
+      "，复核通过维持 " + sum(diagnoses, "keep") + "、检查 " + sum(diagnoses, "check") + "。" : "";
     const split = reported.filter(hasOutcomes);
     const actions = [];
     if (split.some(r => r.retry)) actions.push("重试复核通过 " + sum(split, "retry") +
@@ -382,7 +402,7 @@ function scriptHelpCards(lines) {
       "，按原报价结算 " + sum(split, "fill_executed") + "，越过原步 " + sum(split, "fill_advanced"));
     const outcomes = actions.length ? label + "分项（" + split.length + "/" + lines.length +
       " 线）" + actions.join("。") + "。" : "";
-    return retryReplies + replies + outcomes + label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+    return diagnosticReplies + retryReplies + replies + outcomes + label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
       "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
       "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
       "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";
@@ -575,11 +595,11 @@ function scriptHelpCards(lines) {
         detailedRows.add(parent);
       }
     }
-    const forum = forumDetails(rows, detailedRows);
+    const signals = featherDetails(rows, detailedRows);
     const knowledge = (describe(guides, "携任务攻略") || "暂无完整的任务攻略统计。") +
       describe(exchanges, "攻略含同阶段交换记录", "exchange_requested", "exchange_advanced") +
       describe(feathers, "携同票购飞凭据") + describeUsage(flights, "同票购飞凭据明细") +
-      forum + (guides.length || feathers.length || forum ? "携带线索不代表采纳。" : "");
+      signals + (guides.length || feathers.length || signals ? "携带线索不代表采纳。" : "");
     return metricCard(title, "请求 " + sum(rows, "requested") + " 次", coverage +
       "复核有效 " + sum(rows, "valid") + " · 选重试或补给 " + sum(rows, "selected") +
       " · 引擎执行 " + sum(rows, "executed") + " · 越过原步 " + sum(rows, "advanced") +
@@ -694,7 +714,27 @@ function plannerCards(p) {
       "售杂物后启动原路线 " + number(t.route_starts) + " 次，原出战宠在目标区域升级 " + number(t.pet_levels) +
       " 次。无法据此判断原目标是否接回。" : "未派发准备动作，无法判断练级成效。"));
   const o = p.outcomes;
-  const cards = [calls, decisions, callbacks, timeout, stale, floor, flights, supply, training];
+  const cards = [calls, decisions, callbacks, timeout, stale, floor, flights];
+  const stages = p.forum_flight_stages;
+  if (stages) {
+    cards.push(metricCard("论坛补票决策 · 本次运行", stages.requests ?
+      "带线索请求 " + number(stages.requests) + " 次，模型选中 " + number(stages.replies) + " 次" : "暂无请求样本",
+      "完整分项覆盖 " + scope(stages) + "。" + (stages.requests ?
+        "引擎派发 " + number(stages.dispatched) + " 次，实付 " + number(stages.paid) +
+        " 次，原步骤推进 " + number(stages.advanced) + " 次。模型选中按复核前的回复计数。" : "")));
+  }
+  cards.push(supply, training);
+  const evidence = p.forum_training;
+  if (evidence) {
+    const stages = (action, row, milestone) => !row.offers ? action + "暂无方案样本。" :
+      action + "方案 " + number(row.offers) + " 次，模型选中 " + number(row.replies) +
+      " 次，引擎派发 " + number(row.dispatched) + " 次，" + milestone + " " + number(row.progressed) + " 次。";
+    const offers = evidence.sale.offers + evidence.practice.offers;
+    cards.push(metricCard("带论坛复验的练级准备 · 本次运行", offers ? "提供方案 " + number(offers) + " 次" : "暂无方案样本",
+      stages("卖杂物", evidence.sale, "启动原路线") + stages("补练战宠", evidence.practice, "原宠在目标区域升级") +
+      "覆盖 " + scope(evidence) +
+      "。选中按复核前回复统计，无法判断复验是否影响了选择。"));
+  }
   if (!o) return [...cards, metricCard("模型派发的脚本", "暂无分类", "当前线路未提供结果分类，无法判断脚本成效。")];
   const coverage = p.outcome_lines === p.lines ? "" : "仅 " + p.outcome_lines + "/" + p.lines + " 条线路有分类。";
   return [...cards, metricCard("模型派发的脚本", "有进展 " + number(o.useful) + " 次",
@@ -736,6 +776,13 @@ function workBlockCards(b) {
     "暂无已结束样本") + coverage(b.release_lines) : "受阻时长暂无有效回执";
   const fillers = b.filler_lines ? "新开补缺目标 " + number(b.fillers) + " 个，按时补上 " +
     number(b.fillers_closed) + " 个" + coverage(b.filler_lines) : "补缺暂无有效回执";
+  const fare = b.planner?.peer_fare;
+  const funding = fare && metricCard("采猎筹款 · 各线当前进程", fare.requests ?
+    "带同伴完成先例的请求 " + number(fare.requests) + " 次，模型选择采猎 " + number(fare.forage_replies) + " 次" :
+    "暂无请求样本", "六项统计" + coverage(fare.lines) + "。" + (fare.requests ?
+      "引擎派出 " + number(fare.trips) + " 次，筹足 " + number(fare.funded) + " 次，接回原任务 " +
+      number(fare.resumed) + " 次，完成原任务 " + number(fare.completed) +
+      " 次。按复核前的回复统计选择，无法判断同伴先例是否影响了选择。" : ""));
   return [
     metricCard("居民受阻记账 · 各线当前进程", b.block_lines ?
       number(b.blocks) + " 次（覆盖 " + b.block_lines + "/" + b.total_lines + " 条线路）" : "暂无有效回执",
@@ -745,6 +792,7 @@ function workBlockCards(b) {
     metricCard("受阻后的去向 · 各线当前进程", switches, releases + " · " + fillers +
       "。改做、结束和补上可来自上个进程的目标，不能据此推算接回率。"),
     resume,
+    ...(funding ? [funding] : []),
     ...plannerCards(b.planner),
   ];
 }

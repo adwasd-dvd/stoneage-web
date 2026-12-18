@@ -12,6 +12,16 @@ type ledgerForumFlights struct {
 	Promoted   uint64 `json:"promoted"`
 }
 
+// A resident repeating their own successful step is not an independent
+// witness. Track the offer through ticket use without a promotion stage.
+type ledgerPersonalFlights struct {
+	Requests   uint64 `json:"requests"`
+	Replies    uint64 `json:"replies"`
+	Dispatched uint64 `json:"dispatched"`
+	Paid       uint64 `json:"paid"`
+	Advanced   uint64 `json:"advanced"`
+}
+
 // Only the planner's direct, paid order on an interrupted run creates a
 // receipt. Do not infer credit from a matching title, a forum trial, or a
 // later rule-based purchase after the model chose another task.
@@ -25,6 +35,7 @@ type ledgerFlightReceipt struct {
 	origin         int
 	ticket         *Item
 	forum          *residentSupplyExperienceAttempt
+	personal       bool
 	travel         TravelFact
 }
 
@@ -37,6 +48,13 @@ func (q *residentLedgerSupplyQuote) directFlight() bool {
 func (q *residentLedgerSupplyQuote) forumFlight() bool {
 	a := q.attempt
 	return a != nil && a.run == q.run && a.post > 0 && q.fact.PriorStep != "" && q.fact.ForumCaution == "" && q.directFlight()
+}
+
+func (q *residentLedgerSupplyQuote) personalFlight() bool {
+	a := q.attempt
+	return a != nil && a.run == q.run && a.source == "personal" && q.fact.PersonalStep != "" &&
+		q.fact.ForumCaution == "" && q.memory.purchased && q.memory.progressed &&
+		q.memory.paid == q.fact.Gold && q.directFlight()
 }
 
 func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent int) {
@@ -66,6 +84,9 @@ func (w *World) noteLedgerFlight(e *entity, q residentLedgerSupplyQuote, spent i
 		if q.forumFlight() {
 			q.run.flight.forum = a
 			stats.ForumFlights.Paid++
+		} else if q.personalFlight() {
+			q.run.flight.personal = true
+			stats.PersonalFlights.Paid++
 		}
 	}
 }
@@ -98,6 +119,9 @@ func (w *World) confirmLedgerFlight(e *entity, run *residentScriptRun, f *ledger
 	}
 	stats := &w.aiActors.workLedgerStats.Model
 	stats.FlightsAdvanced++
+	if f.personal {
+		stats.PersonalFlights.Advanced++
+	}
 	if f.forum != nil {
 		stats.ForumFlights.Advanced++
 		if f.forum.promoted {

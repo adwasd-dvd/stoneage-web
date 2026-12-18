@@ -137,7 +137,20 @@ const stale = {...pending.guide, ...retryReply, ...zero};
 const arrived = {...retry.guide, ...retryReply, ...byRetry};
 const withRetry = (row, fields) => ({...row, guide:{...row.guide, ...fields}});
 const stalePair = {...pending, requested:2, guide:{...stale, requested:2, retry_offered:2}};
+const diagnostic = {...pending.guide, ...retryReply, retry_offered:0, model_retry:0, model_keep:1, model_check:0};
+const diagnosed = withRetry(checks, {...diagnostic, ...checks.guide, model_keep:2, model_check:1});
+const signal = fields => warning(withRetry(pending, {...diagnostic, ...fields}));
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(exchange(diagnosed, diagnostic), exchange(diagnosed, {...diagnostic, model_keep:0, model_check:1})),
+    line(checks, exchange(diagnosed, {...diagnostic, model_check:undefined})),
+  ]),
+  scriptHelpCards([
+    line(signal({}), signal({model_check:null})),
+    line(signal({model_keep:0}), signal({model_check:1})),
+    line(warning(checks), signal(retryReply)),
+    line(warning(pending), signal({fill_offered:1, model_fill:1})),
+  ]),
   scriptHelpCards([
     line(exchange(stalePair, stale), exchange({...stalePair, guide:{...stale, requested:2}}, {...stale, model_retry:0})),
     line(exchange(withRetry(retry, arrived)), exchange(stalePair, {...stale, retry_offered:0})),
@@ -158,7 +171,8 @@ console.log(JSON.stringify([
     line(split({...combo, ...byRetry}, {...confirmed, ...zero}), split(combo, confirmed)),
   ]),
   scriptHelpCards([
-    line(wrong({}), wrong({fill_advanced:0})),
+    line({...wrong({}), feather_price_conflict:fillPart, feather_needs_recheck:fillPart},
+         {...wrong({fill_advanced:0}), feather_price_conflict:pending.guide}),
     line(wrong({fill_executed:null}), wrong({retry_advanced:1})),
     line(wrong({retry_executed:undefined}), wrong(byRetry)),
     line(wrong({fill_advanced:true}), wrong({fill_executed:0})),
@@ -168,8 +182,8 @@ console.log(JSON.stringify([
     line(exchange(twoOffers, {...oneReply, model_fill:0}), exchange(twoOffers, pending.guide)),
   ]),
   scriptHelpCards([
-    line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}}),
-         exchange({...fill, guide:{...fill.guide, fill_offered:1, model_fill:1}})),
+    line({...warning({...pending, guide:oneReply}), feather_price_conflict:oneReply},
+         {...exchange({...fill, guide:confirmed}), feather_needs_recheck:confirmed}),
     line(warning({...pending, guide:{...pending.guide, fill_offered:1, model_fill:0}}),
          exchange({...pending, guide:{...pending.guide, fill_offered:1, model_fill:1}})),
     line(warning(fill), exchange(fill)),
@@ -341,8 +355,17 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (diagnostics, bad_diagnostics), (signals, bad_replies), (retry_groups, bad_groups), (retry_signals, bad_signals), (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("携攻略明细诊断回复（1/2 线）请求 3，模型返回维持 2、检查 1，复核通过维持 1、检查 1", diagnostics)
+        self.assertIn("交换攻略明细诊断回复（1/2 线）请求 1，模型返回维持 1、检查 0，复核通过维持 0、检查 0", diagnostics)
+        self.assertIn("攻略不含交换记录诊断回复（1/2 线）请求 2，模型返回维持 1、检查 1，复核通过维持 1、检查 1", diagnostics)
+        self.assertIn("携攻略明细诊断回复（2/2 线）", bad_diagnostics)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertNotIn(name + "诊断回复", bad_diagnostics)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "诊断回复（2/4 线）请求 2，模型返回维持 1、检查 0", signals)
+        self.assertNotIn("诊断回复", bad_replies)
         self.assertIn("携攻略明细重试回复（2/3 线）可选重试 3，模型返回重试 2，复核通过 1", retry_groups)
         self.assertIn("交换攻略明细重试回复（2/3 线）可选重试 2，模型返回重试 2，复核通过 1", retry_groups)
         self.assertIn("攻略不含交换记录重试回复（1/3 线）可选重试 1，模型返回重试 0，复核通过 0", retry_groups)
@@ -362,6 +385,13 @@ console.log(JSON.stringify([
         for name in ("论坛异价提醒", "同票购飞凭据明细"):
             self.assertIn(name + "分项（1/4 线）补给复核通过 1，按原报价结算 1，越过原步 1", outcome_forum)
             self.assertNotIn(name + "分项", invalid_forum)
+        for name in ("羽毛历史异价", "羽毛历史待复验"):
+            self.assertIn(name + "分项（1/4 线）补给复核通过 1，按原报价结算 1，越过原步 1", outcome_forum)
+            self.assertNotIn(name, invalid_forum + forum_player + forum_resident)
+        self.assertIn("羽毛历史异价补给回复（1/6 线）可选补给 1，模型返回补给 1，复核通过 0", player_evidence)
+        self.assertNotIn("羽毛历史待复验", player_evidence)
+        self.assertIn("羽毛历史待复验补给回复（1/6 线）可选补给 1，模型返回补给 1，复核通过 1", resident_evidence)
+        self.assertNotIn("羽毛历史异价", resident_evidence)
         self.assertNotIn("分项", player_evidence + resident_evidence)
         for name in ("交换攻略明细", "攻略不含交换记录"):
             self.assertIn(name + "补给回复（2/2 线）可选补给 2，模型返回补给 1，复核通过 0", split_evidence)
@@ -797,6 +827,37 @@ console.log(JSON.stringify([
             with self.subTest(bad=bad):
                 self.assertEqual(aggregate(row, dict(row, **bad)), aggregate(row))
 
+    def test_planner_peer_fare(self):
+        old = dict(calls=1, dispatched=0, changed=1, completed=0)
+        keys = ("requests", "forage_replies", "trips", "funded", "resumed", "completed")
+
+        def stage(n):
+            fare = {k: int(i < n) for i, k in enumerate(keys)}
+            totals = {"forage_" + k: 1 for k in keys[2:5] if fare[k]}
+            return dict(old, dispatched=fare["trips"], peer_fare=dict(fare, private="secret"), **totals)
+
+        def aggregate(*models):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in models])["planner"]
+
+        rows = [stage(n) for n in range(1, 7)]
+        done = rows[-1]
+        expired = dict(rows[2], forage_expired_short=1, peer_fare=dict(rows[2]["peer_fare"], expired_short=1))
+        other = dict(done, calls=2, dispatched=2, forage_trips=2, forage_expired_short=1)
+        self.assertEqual(aggregate(expired, other)["peer_fare"]["trips"], 2)
+        bad = [dict(done, peer_fare=value) for value in
+               (None, {}, dict(done["peer_fare"], trips=True), dict(done["peer_fare"], completed=-1),
+                {k: 1 for k in keys[:-1]},
+                dict(done["peer_fare"], requests=2), dict(done["peer_fare"], resumed=0))]
+        bad.extend([dict(expired, forage_expired_short=0), dict(done, forage_expired_short=1),
+                    dict(done, dispatched=0), dict(done, forage_resumed=0), dict(done, forage_funded=True),
+                    dict(rows[2], forage_funded=1), dict(rows[1], dispatched=1, forage_trips=1)])
+        self.assertIsNone(aggregate(old, *bad)["peer_fare"])
+        mixed = aggregate(old, *rows, *bad)
+        self.assertEqual(mixed["peer_fare"], dict(lines=6, requests=6, forage_replies=5, trips=4,
+                                                funded=3, resumed=2, completed=1))
+        self.assertEqual(mixed["calls"], 7 + len(bad))
+        self.assertNotIn("secret", json.dumps(mixed))
+
     def test_planner_training(self):
         old = dict(calls=5, dispatched=3, changed=1, completed=0)
         empty = dict(old, training_offers=0, training_preparations=0,
@@ -816,6 +877,55 @@ console.log(JSON.stringify([
             with self.subTest(bad=bad):
                 self.assertIsNone(aggregate(dict(row, **bad)))
                 self.assertEqual(aggregate(empty, dict(row, **bad)), aggregate(empty))
+
+    def test_planner_forum_training(self):
+        old = dict(calls=5, dispatched=3, changed=1, completed=0, training_offers=5,
+                   training_preparations=3, training_route_starts=1, training_pet_levels=1)
+        sale = dict(offers=3, replies=2, dispatched=1, progressed=1)
+        practice = dict(offers=1, replies=1, dispatched=1, progressed=1)
+        row = dict(old, forum_training=dict(sale=dict(sale, private="secret"), practice=practice))
+        zero = dict.fromkeys(sale, 0)
+        keep = dict(old, forum_training=dict(sale=dict(zero, offers=1), practice=zero))
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))
+
+        self.assertIsNone(aggregate(old)["forum_training"])
+        mixed = aggregate(old, row, keep)
+        self.assertEqual(mixed["training"]["lines"], 3)
+        self.assertEqual(mixed["forum_training"], dict(lines=2, sale=dict(sale, offers=4), practice=practice))
+        self.assertNotIn("secret", json.dumps(mixed))
+        bad = [dict(row, forum_training=g) for g in (
+            {}, dict(sale=sale), dict(sale=sale, practice=None),
+            dict(sale=dict(sale, replies=True), practice=practice),
+            dict(sale=dict(sale, replies=4), practice=practice),
+            dict(sale=dict(sale, dispatched=0), practice=practice),
+            dict(sale=sale, practice=dict(practice, progressed=-1)),
+            dict(sale=sale, practice=dict(practice, replies=0)))]
+        bad.extend([dict(row, training_offers=4), dict(row, training_route_starts=0),
+                    dict(row, training_pet_levels=0), dict(row, training_preparations=1),
+                    dict(row, training_pet_levels=2, training_preparations=2)])
+        self.assertIsNone(aggregate(*bad)["forum_training"])
+
+    def test_planner_forum_training_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
+const sale = {offers: 3, replies: 2, dispatched: 1, progressed: 1};
+const practice = {offers: 1, replies: 1, dispatched: 1, progressed: 0};
+const rows = [null, {lines:1, sale, practice:{offers:0}}, {lines:2, sale, practice}];
+console.log(JSON.stringify(rows.map(forum_training => plannerCards({lines:3, forum_training})
+  .find(card => card.includes("带论坛复验")))));
+"""
+        absent, partial, active = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(absent)
+        self.assertIn("补练战宠暂无方案样本", partial)
+        self.assertNotIn("升级", partial)
+        self.assertIn("覆盖 2/3 条线路", active)
+        self.assertIn("提供方案 4 次", active)
+        self.assertIn("卖杂物方案 3 次，模型选中 2 次，引擎派发 1 次，启动原路线 1 次", active)
+        self.assertIn("补练战宠方案 1 次，模型选中 1 次，引擎派发 1 次，原宠在目标区域升级 0 次", active)
+        self.assertNotIn("%", active)
 
     def test_planner_floor_rechecks(self):
         old = dict(calls=8, dispatched=2, changed=1, completed=0)
@@ -897,6 +1007,58 @@ console.log(JSON.stringify([
                 self.assertIsNone(result["forum_flights"])
                 self.assertIsNone(result["other_flights"])
                 self.assertEqual(result["flights"]["paid"], 3)
+
+    def test_planner_forum_flight_stages(self):
+        import subprocess
+
+        def line(requests, replies, dispatched, paid, advanced):
+            forum = dict(requests=requests, replies=replies, dispatched=dispatched,
+                         paid=paid, advanced=advanced, promoted=0, private="secret")
+            return dict(calls=requests, dispatched=dispatched, changed=0, completed=0,
+                        flights_paid=paid, flights_advanced=advanced, forum_flights=forum)
+
+        def aggregate(*rows):
+            return dashboard.work_blocks([{"work_ledger": {"model": m}} for m in rows])["planner"]
+
+        current = line(1, 1, 1, 1, 1)
+        legacy = dict(current, forum_flights=dict(paid=1, advanced=1, promoted=0))
+        self.assertIsNone(aggregate(legacy)["forum_flight_stages"])
+        for bad in (dict(requests=True), dict(requests=2), dict(replies="1"), dict(replies=-1),
+                    dict(replies=0), dict(dispatched=0), dict(promoted=2)):
+            with self.subTest(bad=bad):
+                broken = dict(current, forum_flights=dict(current["forum_flights"], **bad))
+                self.assertIsNone(aggregate(broken)["forum_flight_stages"])
+        for bad in (dict(current, dispatched=0), dict(current, dispatched=2),
+                    dict(line(1, 1, 0, 0, 0), dispatched=1),
+                    dict(current, flights_paid=2), line(1, 2, 1, 1, 1)):
+            self.assertEqual(aggregate(current, bad)["forum_flight_stages"],
+                             aggregate(current)["forum_flight_stages"])
+
+        empty = aggregate(line(0, 0, 0, 0, 0))
+        offered = aggregate(line(1, 0, 0, 0, 0))
+        selected = aggregate(line(1, 1, 0, 0, 0))
+        extra = dict(current, calls=2, dispatched=2, flights_paid=2)
+        mixed = aggregate(legacy, extra, line(1, 0, 0, 0, 0), line(1, 1, 0, 0, 0),
+                          line(1, 1, 1, 0, 0), line(1, 1, 1, 1, 0))
+        self.assertEqual(mixed["forum_flights"], dict(lines=6, paid=3, advanced=2, promoted=0))
+        self.assertEqual(mixed["forum_flight_stages"],
+                         dict(lines=5, requests=5, replies=4, dispatched=3, paid=2, advanced=1))
+        self.assertNotIn("secret", json.dumps(mixed))
+
+        node, prelude = self.planner_card_prelude()
+        rows = [aggregate(legacy), empty, offered, selected, mixed]
+        script = prelude + "const rows = " + json.dumps(rows) + """
+console.log(JSON.stringify(rows.map(p => plannerCards(p).find(c => c.includes("论坛补票决策")))));
+"""
+        old, zero, request, reply, full = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(old)
+        self.assertIn("暂无请求样本", zero)
+        self.assertIn("带线索请求 1 次，模型选中 0 次", request)
+        self.assertIn("模型选中 1 次", reply)
+        self.assertIn("引擎派发 0 次", reply)
+        self.assertIn("覆盖 5/6 条线路", full)
+        self.assertIn("带线索请求 5 次，模型选中 4 次", full)
+        self.assertIn("引擎派发 3 次，实付 2 次，原步骤推进 1 次", full)
 
     def planner_card_prelude(self):
         import re
@@ -1070,6 +1232,27 @@ console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).fin
         self.assertEqual(totals["misses"], dict(lines=1, count=2, reasons=good["resume_misses"]))
         empty = dict(row, resume_misses=zero, resumed=3, resume_failed=0)
         self.assertEqual(dashboard.resume_totals([empty], 1)["misses"]["count"], 0)
+
+    def test_peer_fare_cards(self):
+        import re
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        source = Path(__file__).with_name("app.js").read_text()
+        cards = re.search(r"\nfunction workBlockCards\(.*?\n}\n", source, re.S).group()
+        script = prelude + cards + """
+const rows = [null, {lines:1, requests:0},
+  {lines:6, requests:6, forage_replies:5, trips:4, funded:3, resumed:2, completed:1}];
+console.log(JSON.stringify(rows.map(peer_fare => workBlockCards({total_lines:7, planner:{lines:7, peer_fare}})
+  .find(c => c.includes("采猎筹款")))));
+"""
+        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+        self.assertIsNone(missing)
+        self.assertIn("暂无请求样本", empty)
+        self.assertNotIn("完成原任务", empty)
+        self.assertIn("覆盖 6/7 条线路", mixed)
+        self.assertIn("带同伴完成先例的请求 6 次，模型选择采猎 5 次", mixed)
+        self.assertIn("引擎派出 4 次，筹足 3 次，接回原任务 2 次，完成原任务 1 次", mixed)
+        self.assertNotIn("%", mixed)
 
     def test_work_block_cards(self):
         import re
