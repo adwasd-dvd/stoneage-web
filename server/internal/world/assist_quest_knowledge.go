@@ -270,6 +270,9 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
+	if t := e.assistTask; t != nil && (t.start.ID == compassWalk || t.start.ID == giiruFirst || t.start.ID == giiruSecond) {
+		return w.giiruRunningKnowledge(e, t)
+	}
 	if t := e.assistTask; t != nil && (skyWalk(t.start.ID) || sealWalk(t.start.ID) || t.start.ID == sotApproach || abuVisitWalk(t.start.ID) || wellWalk(t.start.ID) || t.rebirth != nil || t.caveCampaign || t.plan.ID != "" || t.shinzoGuide() != "" || t.sceneryGuide() != "") {
 		return w.assistQuestKnowledge(e, t)
 	}
@@ -295,7 +298,10 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		if id != "" {
 			current := w.residentCurrentWork(e)
 			if current.Key != "" && current.Key == l.current.Key && current.Bid.Script == bid.Script && current.Bid.Quest == bid.Quest {
-				return w.questKnowledgeFor(e, id)
+				if k := w.questKnowledgeFor(e, id); k != nil {
+					return k
+				}
+				return w.residentGiiruKnowledge(e)
 			}
 		}
 	}
@@ -307,6 +313,9 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 	}
 	if e.floor == adultRiteHall && e.eventNow(4) && !e.eventDone(4) {
 		return w.questKnowledgeFor(e, "adult-rite")
+	}
+	if k := w.residentGiiruKnowledge(e); k != nil {
+		return k
 	}
 	return w.residentNorthKnowledge(e)
 }

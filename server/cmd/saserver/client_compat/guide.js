@@ -93,6 +93,10 @@ export function gameGuideRows(doc) {
       `${album}参考体力 ${values[0]}，攻击 ${values[1]}，防御 ${values[2]}，敏捷 ${values[3]}。按宠名查表，个体成长可能不同。`, null);
     if (alias) rows[rows.length - 1].albumName = alias.albumName;
   }
+  for (const r of doc.journeys ?? []) {
+    if (typeof r.title !== "string" || typeof r.text !== "string") throw new Error("incomplete journey");
+    add(r.title + " · 按进度继续", r.text + " 在辅助脚本里按任务选「" + r.title + " · 按进度继续」。", null);
+  }
   return rows;
 }
 

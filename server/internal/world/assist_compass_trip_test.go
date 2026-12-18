@@ -42,6 +42,7 @@ func replayCompassPlayer(t *testing.T, w *World, e *entity, now *time.Time) {
 	t.Helper()
 	bosses := 0
 	for i, job := range []string{compassWalk, "quest:compass-guardians", "quest:compass-summit", compassPrizeID} {
+		checkGiiru(t, w, e, job)
 		cmd := proto.AssistTaskControl{ID: job}
 		if i == 3 {
 			for gem := 2528; gem <= 2531; gem++ {

@@ -981,7 +981,7 @@ function northIslandChoices(catalog) {
   return [{ title, label: title + "（任选一项）", hint, choices, captions, entryAliases: aliases, ordered: true, target: "" }];
 }
 
-const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"]]);
+const journeys = new Map([["marefia", "MM"], ["doctor", "恐龙博士"], ["north-37", "北岛六连"], ["north-34", "北岛十连"], ["giiru-39", "吉鲁岛五连"]]);
 
 export function taskChoices(catalog, handoffs = []) {
   const available = new Set(catalog.filter(e => !referenceOnly(e)).map(e => e.id));
@@ -1043,6 +1043,14 @@ export function taskChoices(catalog, handoffs = []) {
     const target = catalog.find(e => e.native && available.has(e.id) && e.id === journey.script)?.id || "";
     const hint = journey.hint + (journey.script && !target ? "当前目录缺少建议路线，请手选分段。" : "");
     const choices = new Map(target ? [[target, "下一步"]] : []);
+    if (key === "giiru-39" && target) {
+      const option = handoffs.find(h => h.group === "giiru-39-optional")?.script;
+      const allowed = new Map([["quest:five-brothers", "quest:compass-prize"],
+        ["s2-163beb2c0536-walk874", "quest:five-brothers"], ["quest:garuna-bon", "quest:garuna-paru"]]);
+      if (option && allowed.get(target) === option && available.has(option) && catalog.some(e => e.id === option && e.native)) {
+        choices.set(option, "另选");
+      }
+    }
     if (key === "north-34") {
       const side = handoffs.find(h => h.group === "north-34-optional")?.script;
       if (target && side && side !== target && available.has(side) && catalog.some(e => e.id === side && e.native)) choices.set(side, "可选带路");
@@ -2347,7 +2355,7 @@ export class FieldAssist {
         !group && rebirthSteps.has(entry.id) ? entry.reason : ""].filter(Boolean).join(" · ");
       element("option", label, options, { value: entry.id, title: label });
     }
-    if (journeys.has(group?.handoff) && group.choices.get(this.catalogID) !== "可选带路") {
+    if (journeys.has(group?.handoff) && !["可选带路", "另选"].includes(group.choices.get(this.catalogID))) {
       this.catalogID = entries.some(e => e.id === group.target) ? group.target : null;
     }
     // Never leave a different, hidden script armed after changing filters.

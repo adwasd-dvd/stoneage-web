@@ -63,6 +63,8 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return note, true
 	}
 	switch q {
+	case "吉鲁岛五连", "吉鲁岛五连怎么做", "吉鲁岛39", "吉鲁五连":
+		return residentGuideExcerpt{Title: "吉鲁岛五连 · 按进度继续", Text: giiruGuide}, true
 	case "北岛六连", "北岛六连怎么做", "北岛37":
 		return residentGuideExcerpt{Title: "北岛六连 · 按进度继续", Text: northSixGuide}, true
 	case "北岛十连", "北岛十连怎么做", "北岛34":
@@ -128,3 +130,19 @@ func (w *World) wellOffer(e *entity) residentSupplyPurchase {
 }
 
 func wellWalk(id string) bool { return id == wellRouteID || id == wellReturnID }
+
+// JourneyFact contains public directions only. Live decisions stay in
+// AssistCatalog and are recomputed for the signed-in character.
+type JourneyFact struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+func JourneyReferences() []JourneyFact {
+	return []JourneyFact{
+		{"吉鲁岛五连", giiruGuide},
+		{"北岛六连", northSixGuide},
+		{"北岛十连", northTenGuide},
+		{"恐龙博士", doctorGuide},
+	}
+}

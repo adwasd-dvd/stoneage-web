@@ -8,6 +8,17 @@ const { gameGuideRows, filterGameGuide, attachGameGuide } =
 const url = "/guide/v1/catalog.json";
 const doc = await (await fetch(process.env.STONEAGE_GUIDE_URL + url)).json();
 
+test("shared journey guides explain the steps without arming a script", () => {
+  const rows = gameGuideRows(doc);
+  const find = q => filterGameGuide(rows, q);
+  assert.match(find("吉鲁岛五连")[0].text, /五兄弟.*3000/);
+  assert.equal(find("吉鲁岛五连")[0].script, null);
+  assert.match(find("北岛十连")[0].text, /三龙/);
+  assert.match(find("北岛六连")[0].text, /萨顿/);
+  assert.match(find("恐龙博士")[0].text, /贝鲁卡/);
+  assert.equal(gameGuideRows({ ...doc, journeys: undefined }).length, rows.length - 4);
+});
+
 test("public snapshot, exact numbers and branch ambiguity", () => {
   const rows = gameGuideRows(doc);
   const find = q => filterGameGuide(rows, q);
