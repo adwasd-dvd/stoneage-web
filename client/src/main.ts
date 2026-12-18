@@ -958,6 +958,7 @@ class FieldScreen implements Screen {
     trade: () => app.net?.send({ t: "Trade", cmd: "request", slot: 0, amount: 0 }),
     vendor: () => app.net?.send({ t: "Vendor", cmd: "open", title: "", kinds: [], slots: [], prices: [] }),
     rideQuery: () => app.net?.send({ t: "RideQuery" }),
+    partyLeader: () => app.net?.send({ t: "PartyLeader" }),
     joinBattle: () => app.net?.send({ t: "JoinBattle" }),
     duel: () => app.net?.send({ t: "Duel" }),
     family: () => this.menus.openFamily(),

@@ -76,6 +76,7 @@
     "Trade": [["cmd", "string"], ["slot", "int"], ["amount", "int"]],
     "Party": [["request", "int"]],
     "PartyKick": [["slot", "int"]],
+    "PartyLeader": [],
     "Vendor": [["cmd", "string"], ["title", "string"], ["kinds", "int[]"], ["slots", "int[]"], ["prices", "int[]"]],
     "BattleHelp": [["on", "bool"]],
     "StopStayEncounter": [],

@@ -40,6 +40,10 @@ func (w *World) StopStayEncounter(charID int) {
 func (w *World) tickHumanStayEncounters() {
 	now := w.now()
 	for _, e := range w.players {
+		if e.isLeader() && e.party.delegator != nil {
+			w.tickResidentLeader(e, now)
+			continue
+		}
 		if e.aiActor != nil || !e.stay || now.Before(e.stayAt) || w.battleScreenOpen(e) {
 			continue
 		}

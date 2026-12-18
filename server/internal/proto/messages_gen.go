@@ -556,6 +556,11 @@ type PartyKick struct {
 
 func (*PartyKick) MsgType() string { return "PartyKick" }
 
+type PartyLeader struct {
+}
+
+func (*PartyLeader) MsgType() string { return "PartyLeader" }
+
 type Vendor struct {
 	Cmd    string `json:"cmd,omitempty"`
 	Title  string `json:"title,omitempty"`
@@ -1561,6 +1566,8 @@ func DecodeClient(data []byte) (Message, error) {
 		m = &Party{}
 	case "PartyKick":
 		m = &PartyKick{}
+	case "PartyLeader":
+		m = &PartyLeader{}
 	case "Vendor":
 		m = &Vendor{}
 	case "BattleHelp":

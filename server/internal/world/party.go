@@ -39,7 +39,9 @@ const partySelectSeq = 20
 
 // party 是一支队伍：slots[0] 是队长，队员在 1..4，离开的人留下空位。
 type party struct {
-	slots [partyMax]*entity
+	leadOffer int     // invalidated by every membership change, including leave and rejoin
+	delegator *entity // human who asked a resident to lead encounters
+	slots     [partyMax]*entity
 }
 
 func (p *party) leader() *entity { return p.slots[0] }
@@ -280,6 +282,7 @@ func (w *World) joinPartyMain(e, leader *entity) {
 	if slot < 0 {
 		return
 	}
+	p.leadOffer = 0
 	p.slots[slot] = e
 	e.party = p
 	if first {
@@ -347,6 +350,7 @@ func (w *World) leaveParty(e *entity, msg bool) {
 	if p == nil {
 		return
 	}
+	p.leadOffer = 0
 	if e.trade != nil {
 		_, other := e.trade.side(e)
 		if other.e.party == p {

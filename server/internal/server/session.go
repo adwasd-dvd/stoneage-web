@@ -603,6 +603,8 @@ func (s *session) handleWorld(m proto.Message) {
 		w.SetFlags(id, m.Flags)
 	case *proto.Party:
 		w.PartyRequest(id, m.Request)
+	case *proto.PartyLeader:
+		w.PartyLeader(id)
 	case *proto.PartyKick:
 		w.PartyKick(id, m.Slot)
 	case *proto.Vendor:

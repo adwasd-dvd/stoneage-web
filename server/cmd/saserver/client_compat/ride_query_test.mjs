@@ -25,3 +25,15 @@ assert.equal(requests, 1);
 panel.frame([]);
 assert.equal(requests, 1);
 assert.deepEqual(labels, Array(3).fill("骑宠查询"));
+
+let handoffs = 0;
+ui.clicked = id => id === "fp-leader";
+panel.host.partyLeader = () => handoffs++;
+panel.pushAt = -1000;
+panel.frame([]);
+assert.equal(handoffs, 0);
+panel.host.inParty = () => true;
+panel.frame([]);
+panel.frame([]);
+assert.equal(handoffs, 1);
+assert.equal(labels.at(-1), "换队长");
