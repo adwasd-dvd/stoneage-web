@@ -90,7 +90,15 @@ func (w *World) residentScriptContext(e *entity) (*residentScriptBrief, []reside
 		if max(abs(entry.anchor[0]-e.x), abs(entry.anchor[1]-e.y)) > 12 {
 			continue
 		}
-		choices = append(choices, scriptBrief(entry.program, 0))
+		brief := scriptBrief(entry.program, 0)
+		if p := entry.program; p.Category == "练级" && p.StartItem != "" && w.contractItemCount(e, activities.ContractItem{Name: p.StartItem}) == 0 {
+			if steps, blocked := w.residentScriptPreparation(e, p); blocked != nil {
+				brief.Step = blocked.Detail
+			} else if len(steps) > 0 {
+				brief.Step = steps[0].describe()
+			}
+		}
+		choices = append(choices, brief)
 		if len(choices) == 3 {
 			break
 		}
