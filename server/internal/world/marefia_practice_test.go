@@ -3014,13 +3014,20 @@ func TestMarefiaPoruReturn(t *testing.T) {
 			t.Error("short medicine", step, hint)
 		}
 		w.addItem(e.inv, w.newItem(g.Items[1506]))
-		if i := w.addItem(e.inv, w.newItem(g.Items[2402])); i >= 0 {
-			if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "禁运") || !w.hasItem(e, 13065) {
-				t.Error("denied cargo", step, hint)
+		// 2402 is ordinary freight too. The bow is denied only by this flight.
+		for _, tc := range []struct {
+			id     int
+			reason string
+		}{{2402, "货物"}, {403, "禁运"}} {
+			i := w.addItem(e.inv, w.newItem(g.Items[tc.id]))
+			if i < 0 {
+				t.Error("missing denied item", tc.id)
+				return
+			}
+			if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, tc.reason) || !w.hasItem(e, 13065) {
+				t.Error("denied cargo", tc.id, step, hint)
 			}
 			e.inv[i] = nil
-		} else {
-			t.Error("missing denied item")
 		}
 		if step, hint := w.marefiaJourney(e); step != "" || !strings.Contains(hint, "13065") || feather < 0 {
 			t.Error("no return", step, hint)
