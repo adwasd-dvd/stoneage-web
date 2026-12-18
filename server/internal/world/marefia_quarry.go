@@ -7,10 +7,12 @@ import (
 )
 
 const (
-	mmQuarry     = "s2-fd2538a07c3b"
-	mmDoor       = "s2-8dcb8360e7ed"
-	mmGateRoad   = "gems-gate"
-	mmGateAdvice = "从福村单人出发，人物须满 65 级并完成成人礼。到地图 300（247,223）与守门人对话，进洞后继续。"
+	mmQuarryReturn       = "s2-9cefd2582c82"
+	mmQuarryReturnAdvice = "从奇努伊走海底通路回福村，通行费 300 石币。抵达后请先备好福村返程票和药。"
+	mmQuarry             = "s2-fd2538a07c3b"
+	mmDoor               = "s2-8dcb8360e7ed"
+	mmGateRoad           = "gems-gate"
+	mmGateAdvice         = "从福村单人出发，人物须满 65 级并完成成人礼。到地图 300（247,223）与守门人对话，进洞后继续。"
 )
 
 func (w *World) mmCaveGate() *entity {

@@ -250,6 +250,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		// Briefly reconsider a connecting trip after a successful arrival.
 		// Each route checks lastScript and its own location, costs and inventory.
 		switch run.id {
+		case mmQuarryReturn:
+			if e.floor == 5000 && run.task.training != nil {
+				delete(r.nativeRouteFees, quarryReceipt(run.task.training.destination))
+			}
 		case janID, ranchID, dragonReturnID, mmKatanApproach:
 			now := w.now()
 			r.followUpUntil = now.Add(30 * time.Second)
@@ -280,6 +284,10 @@ func (w *World) stepResidentSharedAssist(e *entity) bool {
 		}
 		if sceneryLevel(run.id) != 0 {
 			w.saveAIActor(e)
+			if run.id == qinuiID && e.floor == 6000 {
+				r.intent.Until, r.nextIntent = w.now(), w.now()
+				return true
+			}
 			if run.id == mmKatanFromCamp || run.id == mmKelFromCamp {
 				return true
 			}

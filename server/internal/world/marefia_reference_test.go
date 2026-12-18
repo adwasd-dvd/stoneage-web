@@ -156,6 +156,9 @@ func TestMarefiaBrainGuide(t *testing.T) {
 		if strings.Contains(note.Text, "30104") != (q == "一代MM40" || q == "一代MM45" || q == "一代MM50") {
 			t.Error("wrong Ford itinerary", q, note)
 		}
+		if strings.Contains(note.Text, mmQuarryReturnAdvice) != (q == "一代MM55") {
+			t.Error("quarry advice", q)
+		}
 		if strings.Contains(note.Text, qinuiStockAdvice) != (q == "一代MM45") {
 			t.Error("Qinui stock advice", q, note)
 		}

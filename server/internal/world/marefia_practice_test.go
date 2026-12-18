@@ -25,10 +25,15 @@ func setPracticeClock(w *World, at *time.Time) {
 	}
 }
 
-func TestResidentMarefiaFirstPractice(t *testing.T) {
+func TestResidentMarefiaFirstPractice(t *testing.T) { residentFirstPractice(t, false) }
+func TestResidentMarefiaPaidReturn(t *testing.T)    { residentFirstPractice(t, true) }
+func residentFirstPractice(t *testing.T, paidReload bool) {
 	for _, tc := range []struct{ fixed, visitor, walk, loss bool }{
 		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true}, {walk: true, loss: true},
 	} {
+		if paidReload && (!tc.walk || tc.fixed || tc.loss || tc.visitor) {
+			continue
+		}
 		fixed := tc.fixed
 		w, db, g := setup(t)
 		// Advance one clock through the simulated logins. A new World must
@@ -406,12 +411,12 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("lost Katan cap", tc)
 		}
 		if !fixed && !tc.loss {
-			practiceAfterKatan(t, after, landed, mmSlot, tc.visitor)
+			practiceAfterKatan(t, after, landed, mmSlot, tc.visitor, paidReload)
 		}
 	}
 }
 
-func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, walk bool) {
+func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, walk, paidReload bool) {
 	t.Helper()
 	p := landed.aiActor
 	if _, err := after.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
@@ -859,9 +864,9 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	if m := e2.pets.Pets[mmSlot]; m == nil || m.Owner != e2.char.ID || m.Level != 30 || m.LimitLevel != 35 {
 		t.Fatal("lost resident 30/35")
 	}
-	testResidentKelReturn(t, again, e2, mmSlot)
+	testResidentKelReturn(t, again, e2, mmSlot, paidReload)
 }
-func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
+func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int, paidReload bool) {
 	if _, err := w.LoadAIResidentScripts(os.Getenv("STONEAGE_SCRIPT_TEST_DATA")); err != nil {
 		t.Fatal(err)
 	}
@@ -1144,6 +1149,10 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			if w.countItem(e, 13065) != 2 || w.countItem(e, 1501) != 13 || w.hasItem(e, 1512) || e.char.Gold != 13665 {
 				t.Fatal("lost Qinui supplies", e.char.Gold)
 			}
+		} else if trip.cap == 60 {
+			if e.floor != 6000 || w.countItem(e, 13065) != 0 || w.countItem(e, 1501) != 14 || w.hasItem(e, 1512) || e.char.Gold != 12765 {
+				t.Fatal("lost Qinui landing", e.floor, e.char.Gold)
+			}
 		} else if trip.cap >= 65 {
 			stageFord(w, e, 13067)
 		} else {
@@ -1163,7 +1172,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				t.Fatal("missing full growth")
 			}
 		}
-		if trip.cap >= 60 {
+		if trip.cap > 60 {
 			equipCave(t, w, e)
 		}
 		if trip.walk == mmPool {
@@ -1182,88 +1191,116 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 
 		m = e.pets.Pets[slot]
-		if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
-			t.Fatal("missing practice departure", trip.cap, leg)
-		}
-		if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 {
-			weak := *e
-			weak.char.Level = w.game.Battle.Enemies[1003].LvMax - 1
-			if w.fordReturnReady(&weak, &trip, m) {
-				t.Fatal("outbound despite unsupported mine fight")
+		if trip.cap == 60 {
+			if _, leg := w.residentMarefiaLeg(e); leg != mmQuarryReturn {
+				t.Fatal("quarry return", leg, e.floor, w.quarryReturnReady(e, m), w.fordTicketGap(e))
+			}
+			route := w.importedAssistRoutes[trip.walk]
+			delete(w.importedAssistRoutes, trip.walk)
+			used := w.takeResidentMarefiaLeg(e, residentBid{trainee: m, marefiaLeg: mmQuarryReturn})
+			w.importedAssistRoutes[trip.walk] = route
+			if used || e.char.Gold != 12765 || e.assistTask != nil {
+				t.Fatal("stale crossing")
+			}
+			poor := *e
+			poor.char.Gold = 2299
+			if _, leg := w.residentMarefiaLeg(&poor); leg != "" {
+				t.Fatal("cannot afford onward ticket", leg)
 			}
 		}
-		// The pet can be reclaimed today but would be too high after training.
-		under := *e
-		under.char.Level, under.char.Trans = trip.cap-21, 0
-		if !w.canCareForPet(&under, m) || w.fordReturnReady(&under, &trip, m) {
-			t.Fatal("unsafe future pickup", trip.cap)
-		}
-		name := m.FreeName
-		m.FreeName = "*MM"
-		_, boundLeg := w.residentMarefiaLeg(e)
-		m.FreeName = name
-		if boundLeg != "" {
-			t.Fatal("cannot release bound MM", boundLeg)
-		}
-		// Losing the onward route between scoring and ticket use invalidates the bid.
-		out := site.ticket(w, e)
-		if out < 0 {
-			t.Fatal("missing outbound ticket")
-		}
-		bid := residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: e.inv[out]}
-		if trip.walk == mmPool {
-			dry, pack := *e, *e.inv
-			dry.inv = &pack
-			for i, it := range pack {
-				if it != nil && it.ID == 1513 {
-					pack[i] = nil
+		{
+			// Keep checking the legacy two-ticket option on a separate inventory.
+			probe, pack := *e, *e.inv
+			if trip.cap == 60 {
+				probe.inv = &pack
+				for range 2 {
+					w.addItem(probe.inv, w.newItem(w.game.Items[13065]))
 				}
 			}
-			if w.residentRecoverySlot(&dry, false, false) >= 0 || w.takeResidentMarefiaLeg(&dry, bid) || dry.floor != e.floor || pack[out] != bid.practiceFeather {
-				t.Fatal("spent outbound feather without MP supplies")
+			e := &probe
+			if candidate, leg := w.residentMarefiaLeg(e); candidate != m || leg != mmFordTicket {
+				t.Fatal("missing practice departure", trip.cap, leg)
 			}
-			gate := w.mmRedKeeper()
-			if gate == nil {
-				t.Fatal("missing red gate")
-			}
-			sprite := gate.sprite
-			gate.sprite = timeManHidden
-			used := w.takeResidentMarefiaLeg(e, bid)
-			step, hint := w.marefiaJourney(e)
-			gate.sprite = sprite
-			if used || step != "" || !strings.Contains(hint, "守人") || e.inv[out] != bid.practiceFeather {
-				t.Fatal("used stale gate", step, hint)
-			}
-			junior := *e
-			junior.char.Level = 64
-			if _, leg := w.residentMarefiaLeg(&junior); leg != "" {
-				t.Fatal("underlevel departure", leg)
-			}
-		}
-		route := w.importedAssistRoutes[trip.walk]
-		delete(w.importedAssistRoutes, trip.walk)
-		accepted := w.takeResidentMarefiaLeg(e, bid)
-		w.importedAssistRoutes[trip.walk] = route
-		if accepted || e.inv[out] != bid.practiceFeather || e.floor == site.village {
-			t.Fatal("spent outbound ticket without return route", trip.cap)
-		}
-		// A missing return feather must not strand the resident. At 55 the
-		// outbound and return tickets are the same item.
-		partial, bag := *e, *e.inv
-		partial.inv = &bag
-		for i, it := range bag {
-			if it != nil && it.ID == trip.item {
-				if i == out {
-					copy := *it
-					copy.Pile = 1
-					bag[i] = &copy
-				} else {
-					bag[i] = nil
+			if entry, ok := w.game.WarpAt(300, 444, 494); trip.walk == mineSceneryID && ok && entry.ToFloor == 31205 {
+				weak := *e
+				weak.char.Level = w.game.Battle.Enemies[1003].LvMax - 1
+				if w.fordReturnReady(&weak, &trip, m) {
+					t.Fatal("outbound despite unsupported mine fight")
 				}
 			}
-		}
-		if site.ticket(w, &partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
-			t.Fatal("missing return ticket", trip.cap)
+			// The pet can be reclaimed today but would be too high after training.
+			under := *e
+			under.char.Level, under.char.Trans = trip.cap-21, 0
+			if !w.canCareForPet(&under, m) || w.fordReturnReady(&under, &trip, m) {
+				t.Fatal("unsafe future pickup", trip.cap)
+			}
+			name := m.FreeName
+			m.FreeName = "*MM"
+			_, boundLeg := w.residentMarefiaLeg(e)
+			m.FreeName = name
+			if boundLeg != "" {
+				t.Fatal("cannot release bound MM", boundLeg)
+			}
+			// Losing the onward route between scoring and ticket use invalidates the bid.
+			out := site.ticket(w, e)
+			if out < 0 {
+				t.Fatal("missing outbound ticket")
+			}
+			bid := residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: e.inv[out]}
+			if trip.walk == mmPool {
+				dry, pack := *e, *e.inv
+				dry.inv = &pack
+				for i, it := range pack {
+					if it != nil && it.ID == 1513 {
+						pack[i] = nil
+					}
+				}
+				if w.residentRecoverySlot(&dry, false, false) >= 0 || w.takeResidentMarefiaLeg(&dry, bid) || dry.floor != e.floor || pack[out] != bid.practiceFeather {
+					t.Fatal("spent outbound feather without MP supplies")
+				}
+				gate := w.mmRedKeeper()
+				if gate == nil {
+					t.Fatal("missing red gate")
+				}
+				sprite := gate.sprite
+				gate.sprite = timeManHidden
+				used := w.takeResidentMarefiaLeg(e, bid)
+				step, hint := w.marefiaJourney(e)
+				gate.sprite = sprite
+				if used || step != "" || !strings.Contains(hint, "守人") || e.inv[out] != bid.practiceFeather {
+					t.Fatal("used stale gate", step, hint)
+				}
+				junior := *e
+				junior.char.Level = 64
+				if _, leg := w.residentMarefiaLeg(&junior); leg != "" {
+					t.Fatal("underlevel departure", leg)
+				}
+			}
+			route := w.importedAssistRoutes[trip.walk]
+			delete(w.importedAssistRoutes, trip.walk)
+			accepted := w.takeResidentMarefiaLeg(e, bid)
+			w.importedAssistRoutes[trip.walk] = route
+			if accepted || e.inv[out] != bid.practiceFeather || e.floor == site.village {
+				t.Fatal("spent outbound ticket without return route", trip.cap)
+			}
+			// A missing return feather must not strand the resident. At 55 the
+			// outbound and return tickets are the same item.
+			partial, bag := *e, *e.inv
+			partial.inv = &bag
+			for i, it := range bag {
+				if it != nil && it.ID == trip.item {
+					if i == out {
+						copy := *it
+						copy.Pile = 1
+						bag[i] = &copy
+					} else {
+						bag[i] = nil
+					}
+				}
+			}
+			if site.ticket(w, &partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
+				t.Fatal("missing return ticket", trip.cap)
+			}
 		}
 		// Trace actual drops, stacking and medicine use independently of the
 		// final full-bag assertion. Count occupied meat slots separately.
@@ -1290,6 +1327,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		var alloc [4]int
 		mineHurt, challenged := false, false
 		forestStocked, qinuiStocked := false, false
+		var crossed, stocked, reloaded, resumed bool
 
 		visited, trained, departed = false, false, false
 		steps := 40000
@@ -1302,6 +1340,36 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 			}
 			if trip.cap == 55 && e.floor == 5000 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 20 && w.countItem(e, 1512) == 1 && e.char.Gold == 13665-7*75-375 {
 				qinuiStocked = true
+			}
+			if trip.cap == 60 && e.floor == 5000 {
+				if e.char.Gold == 12765-seaPassFare && !w.hasItem(e, 13065) {
+					crossed = true
+				}
+				if crossed && e.char.Gold == 12765-seaPassFare-3425 && w.countItem(e, 13065) == 1 && w.countItem(e, 1501) == 18 && w.countItem(e, 1512) == 3 {
+					stocked = true
+				}
+			}
+			if trip.cap == 60 && paidReload {
+				if e.floor == 31301 && !reloaded {
+					w, e = reloadPracticeResident(t, w, e, &now)
+					if e == nil || e.floor != 31301 || e.char.Gold != 12465 || w.quarrySuffix(e) < 0 {
+						t.Fatal("lost paid crossing")
+					}
+					m = e.pets.Pets[slot]
+					reloaded = true
+				}
+				if reloaded && e.assistTask != nil && e.assistTask.start.ID == mmQuarryReturn {
+					if e.assistTask.training.budget != 0 {
+						t.Fatal("restored payment authority")
+					}
+					resumed = true
+				}
+				if e.floor == 5000 {
+					if !reloaded || !resumed || !crossed || e.char.Gold != 12465 {
+						t.Fatal("paid continuation", reloaded, resumed, e.char.Gold)
+					}
+					return
+				}
 			}
 			if trip.walk == mineSceneryID && !mineHurt && e.floor == 31204 && e.assistTask != nil && e.fight == nil && e.x == 45 && e.y == 27 {
 				// Simulate a hit on approach above the ordinary care threshold.
@@ -1342,6 +1410,14 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 					t.Fatalf("cap=%d supplies changed at reload: before=%+v after=%+v", trip.cap, previous, loaded)
 				}
 				trace("reload")
+				if trip.cap == 60 {
+					if paidReload || !crossed || !stocked || !trained || !w.hasItem(e, 13064) {
+						t.Fatal("unstaged practice", trained, crossed, stocked)
+					}
+					// The quarry itself still needs a separate equipment fixture (#2303).
+					// No tickets, equipment or medicine are supplied before reaching 60/60.
+					equipCave(t, w, e)
+				}
 				woke = true
 				alloc = m.Alloc
 				t.Log("wake", trip.cap, e.aiActor.resident.intent.Goal, e.char.HP, e.char.MP)
@@ -1401,6 +1477,9 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		if trip.cap == 55 && (!qinuiStocked || w.hasItem(e, 1512) || !w.hasItem(e, 13064)) {
 			t.Fatal("Qinui stock or recovery", qinuiStocked, e.char.Gold)
+		}
+		if trip.cap == 60 && (!crossed || !stocked || !w.hasItem(e, 13064)) {
+			t.Fatal("quarry crossing or stock", crossed, stocked)
 		}
 		t.Log("resident visit", trip.cap, visited, departed, w.countItem(e, 1506))
 		if trip.cap < 60 && w.hasItem(e, 1513) || !woke || !visited || !trained || !departed || m.Level != trip.cap || m.LimitLevel != min(trip.cap+5, 79) || w.countItem(e, 13065) != spare || w.hasItem(e, trip.item) {

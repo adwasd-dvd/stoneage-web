@@ -134,6 +134,7 @@ func (spec seaPassSpec) matchesGate(n *entity) bool {
 // Only the pinned, single-destination WarpMan may take this path.
 // A resident snapshot already stores cash and position together.
 func (w *World) settleSeaPass(p, n *entity, passID string) {
+	quarry := passID == mmQuarryReturn
 	_, crossing := villageCrossings[passID]
 	passID = canonicalSeaPass(passID)
 	spec := seaPasses[passID]
@@ -176,6 +177,9 @@ func (w *World) settleSeaPass(p, n *entity, passID string) {
 	} else {
 		// Share the physical gate and approach cooldowns with training routes.
 		w.rememberResidentRouteFee(p, spec.tollKey())
+		if quarry && p.assistTask != nil && p.assistTask.start.ID == mmQuarryReturn && p.assistTask.training != nil {
+			w.rememberResidentRouteFee(p, quarryReceipt(p.assistTask.training.destination))
+		}
 		if passID == jiluPassID {
 			w.rememberResidentRouteFee(p, "giiru-sea")
 		}

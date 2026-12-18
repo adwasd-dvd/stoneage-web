@@ -19,7 +19,7 @@ type mmFordOrder struct {
 	cap, level, feather, doses, energy int
 }
 
-func fordStockCap(cap int) bool { return cap == 45 || cap == 50 || cap == 55 }
+func fordStockCap(cap int) bool { return cap == 45 || cap == 50 || cap == 55 || cap == 60 }
 
 func (q mmFordOrder) total() int { return q.feather*2000 + q.doses*75 + q.energy*375 }
 
@@ -31,6 +31,9 @@ func (q mmFordOrder) description() string {
 		}
 		if q.cap == 50 {
 			hint += qinuiStockAdvice
+		}
+		if q.cap == 60 {
+			hint += "练满后要用一枚福村返程票。"
 		}
 		if q.cap == 55 {
 			hint += "保留福村返程票。"
@@ -76,6 +79,9 @@ func (w *World) fordTicketGap(e *entity) int {
 // A customer standing on the Ford warp tile blocks that tile for flying.
 // Check the item itself here. Flight still checks the destination at use.
 func (w *World) fordStockTicket(e *entity, cap int) bool {
+	if cap == 60 {
+		return w.mmCaveGate() != nil
+	}
 	if cap == 55 {
 		return w.exactMarefiaFeather(e, 13065, "0 5000 45 53") >= 0
 	}
@@ -91,6 +97,9 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 	if block == "" && fordStage(e, m) && fordStockCap(m.LimitLevel) && m.EnemyID == 1479 && w.fordStockTicket(e, m.LimitLevel) && fordTripFor(m.LimitLevel).allowed(e) && !w.groundMarefia(e) {
 		q.pet, q.cap, q.level = m, m.LimitLevel, m.Level
 		room := max(0, w.freeBagSlots(e)-3)
+		if q.cap == 60 {
+			room = max(0, w.freeBagSlots(e)-5)
+		}
 		cash := e.char.Gold
 		if isResident(e) {
 			cash = w.residentDiscretionaryGold(e)
@@ -101,15 +110,21 @@ func (w *World) mmFordQuote(e *entity) (mmFordOrder, bool) {
 			need = w.fordTicketGap(e)
 			q.stored = need > 0 && w.poolItemCount(e, activities.ContractItem{ID: 13065}) > 0
 		}
-		if q.cap == 45 && room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
+		if (q.cap == 45 || q.cap == 60) && room > 0 && !w.hasItem(e, 13065) && !q.stored && cash >= 2000 {
 			q.feather = 1
 			room--
 			cash -= 2000
 		}
+		if q.cap == 60 && q.feather == 0 && w.exactMarefiaFeather(e, 13065, "0 5000 45 53") < 0 {
+			return q, false
+		}
 		if room > 0 && w.residentRecoverySlot(e, false, false) < 0 && cash >= 375 {
 			q.energy = 1
-			room--
-			cash -= 375
+			if q.cap == 60 {
+				q.energy = min(3, room, cash/375)
+			}
+			room -= q.energy
+			cash -= 375 * q.energy
 		}
 		q.doses = max(0, min(room, fordDoseTarget(m)-w.kelDoses(e), cash/75))
 		// The Qinui round trip needs two Ford tickets. Only reserve the second
