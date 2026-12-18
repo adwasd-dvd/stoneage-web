@@ -546,7 +546,10 @@ func (w *World) settleResidentTraining(e *entity, trial *residentTrainingTrial) 
 		}
 		sample.Base = &residentPracticeBase{XPPerMinute: bbsWindow.baseXP / max(1, bbsWindow.minutes), Score: bbsWindow.score, Pace: pace}
 	}
-	e.aiActor.resident.decision.active.observePractice(trial.area, trial.start, now, sample.Base)
+	if active := e.aiActor.resident.decision.active; active != nil {
+		active.observePractice(trial.area, trial.start, now, sample.Base)
+		active.experience.observeSample(trial.area, sample)
+	}
 	trial.latestLocation = &comparison
 	previous := trial.known[trial.area]
 	if elapsed < time.Minute && !sample.Avoid && now.Before(previous.Until) &&

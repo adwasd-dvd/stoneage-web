@@ -65,8 +65,8 @@ func TestResidentLedgerExperienceMeasuresExecutionOnce(t *testing.T) {
 		end := at.Add(residentDecisionOutcomeAfter)
 		w.settleResidentDecision(e, end, false)
 		w.settleResidentDecision(e, end, false)
-		if stats.Progressed != 0 || stats.Failed != 1 || stats.GoldCost != 15 || stats.PointsSpent != 3 ||
-			len(r.decision.experience.model[key].recent) != 1 {
+		if stats.Progressed != 0 || stats.Failed != 0 || stats.Observed != 1 || stats.GoldCost != 15 || stats.PointsSpent != 3 ||
+			len(r.decision.experience.model[key].recent) != 0 {
 			t.Fatalf("wrong first settlement: %+v", stats)
 		}
 		// A new attempt can earn credit with a true post-launch sample.
@@ -79,7 +79,7 @@ func TestResidentLedgerExperienceMeasuresExecutionOnce(t *testing.T) {
 		}
 		w.settleResidentDecision(e, end.Add(residentDecisionOutcomeAfter), false)
 		outcomes := r.decision.experience.model[key].recent
-		if len(outcomes) != 2 || !outcomes[1].progressed || outcomes[1].xpPerHour != 90 {
+		if len(outcomes) != 1 || !outcomes[0].progressed || outcomes[0].xpPerHour != 90 {
 			t.Fatalf("real battle progress was not settled: %+v", outcomes)
 		}
 		// A failed launch has its own outcome, including any synchronous cost.
@@ -88,7 +88,7 @@ func TestResidentLedgerExperienceMeasuresExecutionOnce(t *testing.T) {
 		failed.executed = false
 		failed.options[0].run = func(*World, *entity, *residentWaitCap, time.Time) bool { return false }
 		if w.executeResidentDecision(e, c, end.Add(residentDecisionOutcomeAfter), &failed, 0, "model", "") ||
-			stats.StartFailed != 1 || len(r.decision.experience.model[key].recent) != 2 {
+			stats.StartFailed != 1 || len(r.decision.experience.model[key].recent) != 1 {
 			t.Fatalf("a rejected launch was not recorded: %+v", stats)
 		}
 	})
@@ -238,6 +238,105 @@ func TestResidentLedgerExperienceUsesTrainingBase(t *testing.T) {
 		w.residentPace = oldPace
 		if stats.Observed != before.Observed+5 || stats.Failed != before.Failed || bank.model[key].last != previous {
 			t.Error("incomparable samples should only be observed")
+		}
+	})
+}
+
+func TestResidentLedgerExperiencePracticeReceipts(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, _ := setup(t)
+	w.Do(func() {
+		e, clock, _ := decisionResident(t, w, "")
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		p := &residentDecisionPending{options: testOptions(100, 95, map[string]int{}), diag: testDiagnosis()}
+		p.options[0].experienceArea = 42
+		r := e.aiActor.resident
+		r.training.known = nil
+		stats := &w.residentDecisionStats().Experience
+		for _, mode := range []string{"no contact", "wrong place", "early", "late", "defeat", "replaced", "mixed", "wrong pace"} {
+			at := *clock
+			end := at.Add(residentDecisionOutcomeAfter)
+			a := w.beginResidentExperience(e, p, p.options[0], "model", at)
+			before := *stats
+			switch mode {
+			case "wrong place":
+				a.observeDefeat(43, at, end)
+			case "early":
+				a.observeDefeat(42, at.Add(-time.Second), end)
+			case "late":
+				a.observeDefeat(42, at, end.Add(time.Second))
+			case "defeat":
+				a.observeDefeat(42, at, end)
+			case "mixed", "replaced", "wrong pace":
+				sample := residentTrainingSample{MeasuredAt: at.Add(3 * time.Minute), Minutes: 3, ExpRate: w.Rules.ExpRate, Spot: &residentPracticeSpot{XPPerMinute: 100}, Base: &residentPracticeBase{Pace: a.key.context.pace, XPPerMinute: 10}}
+				if mode == "wrong pace" {
+					sample.Base.Pace++
+				}
+				a.observeSample(42, sample)
+				a.observeSample(42, sample)
+				if mode == "mixed" {
+					a.observeDefeat(42, at, end)
+				}
+			}
+			*clock = end
+			w.finishResidentExperience(e, a, end, true, true)
+			w.finishResidentExperience(e, a, end, true, true)
+			switch mode {
+			case "defeat":
+				before.Failed++
+			case "replaced":
+				before.Progressed++
+			default:
+				before.Observed++
+			}
+			if *stats != before {
+				t.Fatalf("%s got %+v want %+v", mode, *stats, before)
+			}
+			series := a.bank.model[a.key].recent
+			if mode == "wrong pace" && (len(series) != 2 || series[0].progressed || series[1].xpPerHour != 90) {
+				t.Fatalf("bad comparison data %+v", series)
+			}
+		}
+	})
+}
+
+func TestResidentLedgerExperienceSurvivesReplacedArea(t *testing.T) {
+	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
+	w, _, game := setup(t)
+	w.Do(func() {
+		residents, now := bbsResidents(t, w, 1, true)
+		w.EnableAIResidentExpeditions()
+		if err := w.EnableResidentWorkLedger("on"); err != nil {
+			t.Fatal(err)
+		}
+		e := residents[0]
+		e.char.Level = 13
+		r := e.aiActor.resident
+		area := game.Battle.AreaAt(e.floor, e.x, e.y)
+		p := &residentDecisionPending{options: testOptions(100, 95, map[string]int{}), diag: testDiagnosis()}
+		p.options[0].experienceArea = area.Index
+		if !w.executeResidentDecision(e, &r.waitCap, *now, p, 0, "model", "") {
+			t.Fatal("not started")
+		}
+		attempt := r.decision.active.experience
+		trial := &r.training
+		trial.area, trial.floor = area.Index, e.floor
+		trial.begin(*now)
+		trial.spot = &residentPracticeSpot{X: e.x, Y: e.y, PartySize: 1, Monsters: []string{"乌力"}}
+		trial.spotXP, trial.exp = 6000, 6000
+		trial.forumYield.xp = 600
+		trial.forumYield.bounds.observe(e.char.Level, w.residentIdleSpeed(*now))
+		trial.outcome = residentTrainingScore{Experience: 30, Wins: 6}
+		*now = now.Add(3 * time.Minute)
+		w.settleResidentTraining(e, trial)
+		trial.known[area.Index] = residentTrainingSample{Shared: true}
+		*now = r.decision.active.measureAt
+		w.settleResidentDecision(e, *now, false)
+		results := attempt.bank.model[attempt.key].recent
+		if len(results) != 1 || !results[0].progressed || results[0].xpPerHour != 1800 {
+			t.Fatalf("lost base practice receipt: %+v", results)
 		}
 	})
 }
