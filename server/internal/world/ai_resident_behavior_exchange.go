@@ -685,6 +685,11 @@ func (w *World) residentSpendBlock(e *entity, offer *residentExchangeOffer, budg
 // how many checks passed before it, and its text. An open offer returns
 // spendBlockNone and "".
 func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer, budget float64) (code, passed int, why string) {
+	return w.checkResidentSpendOffer(e, offer, budget, w.shinzoClaimPending(e))
+}
+
+// Check the pending reward once per catalog scan, then again before committing a reply.
+func (w *World) checkResidentSpendOffer(e *entity, offer *residentExchangeOffer, budget float64, claim bool) (code, passed int, why string) {
 	r, now := e.aiActor.resident, w.now()
 	limit, known := residentSpendLimits[offer.tier]
 	price := float64(offer.price)
@@ -708,6 +713,15 @@ func (w *World) residentSpendBlockReason(e *entity, offer *residentExchangeOffer
 		}
 	}
 	passed = len(checks)
+	if claim {
+		if offer.item == nil && offer.box == nil {
+			if e.pets.freeCount() == 1 {
+				return spendBlockPetsFull, passed, "留出最后一个宠位领取玛蕾菲雅"
+			}
+		} else if w.freeBagSlots(e) == 1 {
+			return spendBlockBagFull, passed, "留出最后一个背包空位领取项链"
+		}
+	}
 	if offer.kind == "item" {
 		switch {
 		case slices.Contains(r.ledger.Items, offer.item.ID):
@@ -752,11 +766,12 @@ func (w *World) residentSpendCandidatesFor(e *entity, budget float64, foodOnly b
 	var offers []*residentExchangeOffer
 	blocked := residentSpendBlocked{spendBlockNone, spendBlockNone}
 	nearest := map[string]int{"pet": -1, "item": -1}
+	claim := w.shinzoClaimPending(e)
 	for _, offer := range w.residentPetCatalog().offers {
 		if foodOnly && (offer.item == nil || residentPetFoodLoyalty(offer.item) <= 0) {
 			continue
 		}
-		code, passed, _ := w.residentSpendBlockReason(e, offer, budget)
+		code, passed, _ := w.checkResidentSpendOffer(e, offer, budget, claim)
 		if code == spendBlockNone {
 			offers = append(offers, offer)
 			continue

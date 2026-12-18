@@ -331,6 +331,8 @@ func (w *World) residentPetPurchaseBlock(e *entity, offer *residentPetOffer) str
 	switch {
 	case r == nil || r.returning || r.script != nil || e.aiActor.owner != nil:
 		return "角色正在返程、执行脚本或跟队"
+	case w.shinzoNeedsLastSlot(e):
+		return "留出最后一个宠位领取玛蕾菲雅"
 	case e.pets.freeCount() < 2 && !(fusion && e.pets.freeCount() >= 1):
 		return "自动买宠需要两格空位，成交后保留一格"
 	case w.residentDiscretionaryGold(e) < offer.price:

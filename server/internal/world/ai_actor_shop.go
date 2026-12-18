@@ -188,6 +188,10 @@ func (w *World) upgradeResidentEquipment(e *entity, shops []*entity) bool {
 }
 
 func (w *World) residentEquipmentPurchase(e *entity, shops []*entity) residentSupplyPurchase {
+	// Both routine resupply and opportunistic upgrades use this quote.
+	if w.shinzoClaimPending(e) && w.freeBagSlots(e) <= 1 {
+		return residentSupplyPurchase{}
+	}
 	available := w.residentDiscretionaryGold(e)
 	budget := min(available, max(120, available/3))
 	if budget <= 0 {

@@ -259,14 +259,14 @@ func (w *World) residentLootValue(e, object *entity) int {
 	}
 	if object.kind == "pet" {
 		pet := object.ground.pet
-		if pet != nil && e.pets.free() >= 0 && w.canCareForPet(e, pet) &&
+		if pet != nil && e.pets.free() >= 0 && !w.shinzoNeedsLastSlot(e) && w.canCareForPet(e, pet) &&
 			w.canAdoptGroundPet(e, object.ground) &&
 			(e.pets.freeCount() >= 2 || w.residentNeedsReplacementPet(e) || w.residentPetHealPower(pet) > 0) {
 			return 100
 		}
 		return 0
 	}
-	if object.kind != "item" || object.ground.item == nil || residentFullBag(e) || w.reserveAdultRiteBag(e) {
+	if object.kind != "item" || object.ground.item == nil || residentFullBag(e) || w.reserveAdultRiteBag(e) || w.shinzoClaimPending(e) && w.freeBagSlots(e) == 1 {
 		return 0
 	}
 	item := object.ground.item

@@ -271,9 +271,9 @@ func (w *World) startResidentSupplyScript(e *entity) bool {
 	if e.floor == fishingVillage && (w.savingResidentQuestFare(e) || w.fundedQuestInVillage(e)) {
 		gearDue = false
 	}
-	// Let a prepared resident rank the trip on rejoin and finish a
-	// selected departure before an optional gear purchase. Keep energy care.
-	if gearDue && w.shinzoDepartureReady(e) {
+	// Let a prepared resident rank the trip or claim on rejoin before
+	// an optional gear purchase. Keep energy care.
+	if gearDue && (w.shinzoDepartureReady(e) || w.shinzoClaimPending(e) && e.pets.freeCount() == 1 && w.shinzoLeg(e) == shinzoGrandma) {
 		gearDue = false
 	}
 	// A free return to the registrar can compete with other goals before
