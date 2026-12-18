@@ -167,10 +167,15 @@ func (w *World) sotEntry(e *entity) proto.AssistScript {
 	switch {
 	case b == 1 && next == 11 && e.floor != s.floor:
 		a.Reason = sotGateHint
+		if e.floor == 10007 && e.y < 39 && !sotVictoryLanding(e) {
+			a.Reason = "已在关北侧，请步行回（29,37），再选「查罕关后到第十一站」。"
+		}
 		if leg := w.sotEleventhWalkOffer(e); leg.ID != "" {
 			a.Reason = "可选「" + leg.Title + "」，无需羽毛。"
 		} else if isResident(e) && e.bus == nil && w.sotChallengeReady(e) && w.sotThievesExits() {
 			a.Reason = ""
+		} else if e.floor == fishingElderHouse {
+			a.Reason = "持第十一站检查石走出记录点，回渔村选「渔村重返查罕关前」，到关前手动挑战。"
 		} else if e.floor != 10007 {
 			a.Reason = "请先到第十站或" + dest
 		}
@@ -524,6 +529,9 @@ func (w *World) residentSOT(e *entity) (proto.AssistScript, float64) {
 	}
 	if b == 0 && next == 9 && w.sotCClinicAvailable(e) && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotCClinic}) {
 		return proto.AssistScript{ID: sotCClinic, Title: "萨岛环岛 · 柯尔克治疗及返回检查站"}, 5.5
+	}
+	if b == 1 && next == 11 && e.floor == 10007 && len(w.sotRejoinPath(e)) > 0 {
+		return proto.AssistScript{ID: sotRejoinQuest, Title: "萨岛环岛 · 步行回查罕关后集合点"}, 5.5
 	}
 	if b == 1 && e.floor == fishingElderHouse {
 		if _, ok := w.residentSOTHomeExit(e, next); ok && !w.residentWorkBlocked(e, residentBid{Goal: "quest", Quest: sotHomeExit}) {

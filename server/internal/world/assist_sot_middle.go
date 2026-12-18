@@ -95,6 +95,9 @@ func (w *World) withSOTMiddleWalks(programs []*activities.Script) []*activities.
 		end := place(10006, 8, 87)
 		// ⑥ SOT-D 1516–1745. The guard is a separate native battle.
 		if w.sotThievesExits() {
+			if w.sotAbuExits(sotDMarina) {
+				add(sotDReturnGate, "渔村重返查罕关前", "持第十一站检查石回到阿布七层，停在关前等手动挑战，不重新报名", place(2000, 65, 58), place(10007, 29, 40), slices.Concat(abuRoad(), abuLower(), abuUpper()), nil)
+			}
 			add(sotDGate, "第十站到查罕关前", "到阿布七层（29,40）停下，请手动向北挑战查罕三兄弟", end, place(10007, 29, 40), []point{
 				{10, 91, 0}, {14, 91, 10007}, {35, 48, 0}, {29, 40, 0},
 			}, nil)

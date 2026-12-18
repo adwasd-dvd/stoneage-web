@@ -1202,6 +1202,19 @@ func (w *World) runResidentScoredAction(e *entity, bid residentBid) bool {
 			if bid.Quest == sotCClinic {
 				return v > 0 && a.ID == sotCClinic && w.stepSOTCClinic(e)
 			}
+			if bid.Quest == sotRejoinQuest && v > 0 && a.ID == sotRejoinQuest {
+				path := w.sotRejoinPath(e)
+				if len(path) == 0 {
+					return false
+				}
+				goal := aiWaypoint{x: 29, y: 37}
+				r.destination, r.path, r.pathFloor, r.pathX, r.pathY = goal, path, e.floor, e.x, e.y
+				w.walkAIResident(e, goal)
+				if sotVictoryLanding(e) {
+					r.intent.Until, r.nextIntent = w.now(), w.now()
+				}
+				return true
+			}
 			if bid.Quest == sotHomeExit && v > 0 && a.ID == sotHomeExit {
 				_, step := sotProgress(e)
 				door, ok := w.residentSOTHomeExit(e, step)

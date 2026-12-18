@@ -58,6 +58,17 @@ func (w *World) questKnowledgeFor(e *entity, id string) *questKnowledge {
 			return &questKnowledge{Quest: residentShellFlowerScript.Title, Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: hint + "交出贝壳后需重新取得才能进入英雄岛。"}
 		}
 	}
+	if name == sotDReturnGate {
+		p := w.importedAssistRoutes[name].program
+		if p == nil || p.Unavailable != "" || !w.sotDWalkAllowed(e, name) {
+			return nil
+		}
+		live := e.assistTask != nil && e.assistTask.start.ID == name || isResident(e) && e.aiActor.resident.script != nil && e.aiActor.resident.script.entryID == name
+		if !live && e.floor != fishingVillage {
+			return nil
+		}
+		return &questKnowledge{Quest: "萨岛环岛 D · 渔村重返查罕关前", Phase: "route", Next: "保留第十一站检查石，步行到阿布七层（29,40），向北挑战查罕。胜利后在（29,37）继续前往盗贼洞窟，不要重新报名。", Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
+	}
 	if name == sotApproach && w.sotApproachReady() {
 		return &questKnowledge{Quest: sotApproachTitle, Phase: "route", Next: sotApproachHint, Level: e.char.Level, FreeBag: w.freeBagSlots(e)}
 	}
@@ -203,7 +214,7 @@ func (w *World) observedQuestExchange(p activities.Plan, step activities.Step) b
 // quest entries, never a title or destination.
 // These aliases supply context only and must not select an execution plan.
 func importedQuestGuide(id string) string {
-	if skyWalk(id) || sealWalk(id) || wellWalk(id) {
+	if skyWalk(id) || sealWalk(id) || wellWalk(id) || id == sotDReturnGate {
 		return id
 	}
 	if shinzoGuideID(id) || sceneryLevel(id) != 0 {

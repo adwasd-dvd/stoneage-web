@@ -115,6 +115,9 @@ func (w *World) northNext(e *entity, group string, stored map[int]int) (string, 
 			return stop("六连不接环岛，请单独核对萨岛检查石。")
 		}
 		a := w.sotEntry(e)
+		if b == 1 && station == 11 && e.floor == fishingVillage && w.sotEleventhWalkOffer(e).ID == sotReturnGateQuest {
+			return next(sotDReturnGate, "保留检查石，步行重返查罕关前，手动挑战后继续。")
+		}
 		return next(a.ID, a.Progress+"。已有检查石，无需重新报名。")
 	}
 	var order []string
