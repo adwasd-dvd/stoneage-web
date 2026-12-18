@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -526,7 +527,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice               string
 		openAtRequest, openAtReply bool
-		learned                    bool
+		learned, blockDetour       bool
 		afterMove                  string
 	}{
 		{name: "blocked check", choice: "check"},
@@ -536,6 +537,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "blocked again", choice: "retry", openAtRequest: true},
 		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 		{name: "learned detour", choice: "retry", openAtRequest: true, openAtReply: true, learned: true},
+		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: true},
 		{name: "blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "npc"},
 		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
 	} {
@@ -549,7 +551,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var checkpoint assistHelpCheckpoint
 			var request *assistHelpRequest
 			var detour []assistRouteMove
-			expectRetry := tc.openAtRequest && tc.openAtReply && tc.choice == "retry"
+			changed := tc.openAtRequest != tc.openAtReply || tc.blockDetour
+			expectRetry := tc.openAtRequest && !changed && tc.choice == "retry"
 			const gold = 10000
 			w.Do(func() {
 				var p *aiActorProfile
@@ -598,11 +601,14 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
 					t.Error("resident did not wait for the diagnosis")
 				}
-				if expectRetry {
+				if tc.openAtRequest {
 					request = task.help.request
 					if request == nil || request.plan.Checkpoint != checkpoint {
 						t.Error("missing request for the blocked walk")
+						return
 					}
+				}
+				if expectRetry {
 					// Keep the world ticker from walking between the callback and our first observation.
 					task.retryAt = now.Add(time.Second)
 				}
@@ -620,11 +626,15 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				facts.PathRecheck != recheck || !slices.Equal(facts.Options, options) {
 				t.Fatalf("unexpected walk facts: %+v", facts)
 			}
-			changed := tc.openAtRequest != tc.openAtReply
 			if changed {
 				w.Do(func() {
 					floor := w.floors[blocker.floor]
-					if tc.openAtReply {
+					if tc.blockDetour {
+						// The ordinary route stays open. Only the learned route disappears.
+						first := detour[0].Through
+						blocker.x, blocker.y = first.X, first.Y
+						floor[blocker.id] = blocker
+					} else if tc.openAtReply {
 						delete(floor, blocker.id)
 					} else {
 						floor[blocker.id] = blocker
@@ -633,6 +643,13 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 					if !e.aiActor.planning || current.Checkpoint != checkpoint || current.PathReachableNow != tc.openAtReply ||
 						slices.Contains(current.Options, "retry") != tc.openAtReply {
 						t.Errorf("expected a changed route at the pending checkpoint: %+v", current)
+					}
+					if tc.blockDetour {
+						want := request.plan
+						want.LearnedPath = false
+						if !request.plan.LearnedPath || !reflect.DeepEqual(current, want) || len(w.searchAIResidentPath(e, e.x, e.y, task.goal, 0)) == 0 {
+							t.Errorf("expected only the learned path hit to change: before=%+v after=%+v", request.plan, current)
+						}
 					}
 				})
 			}
