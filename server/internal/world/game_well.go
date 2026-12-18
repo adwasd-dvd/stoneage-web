@@ -63,6 +63,14 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return note, true
 	}
 	switch q {
+	case "闪避术", "闪避术怎么学", "闪避术怎么用":
+		return residentGuideExcerpt{Title: "渔村宠技 · 闪避术", Text: "蒙奇在渔村（72,38）补学，需1000石币。只点出招宠物自己，持续3回合，重复使用不续时。回避提示为60，实际额外判定为61%。"}, true
+	case "大地铠甲", "大地铠甲怎么学", "大地铠甲怎么用":
+		return villageTeamGuide("大地铠甲", "赫拉克勒斯", "防御", "15%"), true
+	case "火焰威能", "火焰威能怎么学", "火焰威能怎么用":
+		return villageTeamGuide("火焰威能", "翟贝里恩", "攻击", "10%"), true
+	case "风之吹息", "风之吹息怎么学", "风之吹息怎么用":
+		return villageTeamGuide("风之吹息", "缪那", "敏捷", "15%"), true
 	case "狂暴攻击", "狂暴攻击怎么学", "狂暴攻击怎么用":
 		return residentGuideExcerpt{Title: "渔村宠技 · 狂暴攻击", Text: "布尔摩、鲁比、朵巴奈特可到渔村（72,38）核对资格，补学需1000石币。选敌后攻击加100%，实战防御降35%，分3到10次攻击，敌方更易闪避。"}, true
 	case "疾速攻击", "疾速攻击怎么学", "疾速攻击怎么用":
@@ -154,4 +162,8 @@ func JourneyReferences() []JourneyFact {
 		{"北岛十连", northTenGuide},
 		{"恐龙博士", doctorGuide},
 	}
+}
+
+func villageTeamGuide(skill, pet, stat, rate string) residentGuideExcerpt {
+	return residentGuideExcerpt{Title: "渔村宠技 · " + skill, Text: pet + "在渔村（72,38）补学，需2500石币。选己方，持续3回合。各自按基础防御的" + rate + "增加" + stat + "。已有闪避或攻防敏临时效果者跳过。"}
 }

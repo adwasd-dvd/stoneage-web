@@ -851,7 +851,7 @@ func (b *Battle) statusSeq(f *Fighter, c Command, ev *[]Event) (Command, bool) {
 	// BATTLE_StatusSeq 最后：闪避术、技能加减的回合数
 	if f.skillDuck > 0 {
 		f.skillDuck--
-		if f.skillDuck == 0 && f.professionDuck {
+		if f.skillDuck == 0 {
 			f.professionDuck = false
 			f.showProfessionModifier(37, -f.duckP, ev)
 		}

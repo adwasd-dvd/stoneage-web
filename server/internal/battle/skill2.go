@@ -813,7 +813,7 @@ func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 		for _, hit := range (*ev)[first:] {
 			// BATTLE_MagicEffect includes everyone. Only eligible targets get BD.
 			t := b.F[hit.Target]
-			if t.skillDuck > 0 || t.hasStatModifier() {
+			if !t.CanReceivePetModifier() {
 				continue
 			}
 			t.professionModifiers[mod] = professionModifier{nums, turns}
@@ -821,6 +821,13 @@ func (b *Battle) setMagicPet(f *Fighter, c Command, ev *[]Event) {
 		}
 	}
 }
+
+// CanReceivePetModifier mirrors the per-recipient exclusion in PETSKILL_SetMagicPet_Battle.
+func (f *Fighter) CanReceivePetModifier() bool {
+	return f.Alive() && !f.DodgeActive() && !f.hasStatModifier()
+}
+
+func (f *Fighter) DodgeActive() bool { return f.skillDuck > 0 }
 
 func (f *Fighter) hasStatModifier() bool {
 	for _, m := range f.professionModifiers {
@@ -833,12 +840,16 @@ func (f *Fighter) hasStatModifier() bool {
 
 // setDuck 是闪避术（PETSKILL_SetDuck_Battle）："回合|机率"，只能对自己；已经在闪避中时不会重来。
 func (b *Battle) setDuck(f *Fighter, c Command, ev *[]Event) {
-	r := MagicFail
-	if f.skillDuck <= 0 {
-		f.skillDuck, f.duckP = field(c.Skill.Option, 1), field(c.Skill.Option, 2)
-		r = MagicHit
+	if c.Target != f.Slot {
+		return
 	}
-	*ev = append(*ev, b.skillEffect(f, f, c.Skill, r, sprStatus))
+	// The reference plays the effect even on repeat, but never refreshes it.
+	*ev = append(*ev, b.skillEffect(f, f, c.Skill, MagicHit, sprStatus))
+	if f.skillDuck > 0 {
+		return
+	}
+	f.skillDuck, f.duckP = field(c.Skill.Option, 1), field(c.Skill.Option, 2)
+	f.showProfessionModifier(37, f.duckP, ev)
 }
 
 // WolfForm matches PETSKILL_Use (_FIXWOLF and _EXPANSION_VARY_WOLF).

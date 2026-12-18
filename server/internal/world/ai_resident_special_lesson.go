@@ -58,7 +58,7 @@ func residentLessonOffer(village bool, s *data.Skill) bool {
 	case 830, 612:
 		return residentFieldTechnique(s)
 	}
-	return villagePhysicalSkill(s)
+	return villagePhysicalSkill(s) || villageBoost(s)
 }
 
 // At both manor shops a counter separates the reachable aisle from
@@ -146,6 +146,9 @@ func residentFieldAttack(e *entity, ft *fight, pet *battle.Fighter, target int) 
 	for i, s := range pet.Skills {
 		if pet.ForgottenSkillMask()&(1<<i) != 0 {
 			continue
+		}
+		if villageBoost(s) && worthwhileVillageBoost(ft, pet, foe, s) {
+			return s
 		}
 		if villagePhysicalSkill(s) && worthwhilePhysicalTurn(ft, pet, foe, s) {
 			return s
