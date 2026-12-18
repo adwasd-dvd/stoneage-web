@@ -532,6 +532,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "cleared check", choice: "check", openAtReply: true},
 		{name: "cleared retry", choice: "retry", openAtReply: true},
 		{name: "blocked again", choice: "retry", openAtRequest: true},
+		{name: "stays clear", choice: "retry", openAtRequest: true, openAtReply: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _, _ := setup(t)
@@ -541,6 +542,8 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			var task *playerAssistTask
 			var program *activities.Script
 			var checkpoint assistHelpCheckpoint
+			var request *assistHelpRequest
+			expectRetry := tc.openAtRequest && tc.openAtReply && tc.choice == "retry"
 			const gold = 10000
 			w.Do(func() {
 				var p *aiActorProfile
@@ -583,6 +586,14 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if !w.stepResidentSharedAssist(e) || !w.stepResidentSharedAssist(e) {
 					t.Error("resident did not wait for the diagnosis")
 				}
+				if expectRetry {
+					request = task.help.request
+					if request == nil || request.plan.Checkpoint != checkpoint {
+						t.Error("missing request for the blocked walk")
+					}
+					// Keep the world ticker from walking between the callback and our first observation.
+					task.retryAt = now.Add(time.Second)
+				}
 			})
 			if t.Failed() || w.Panics() != 0 {
 				t.Fatal("blocked walk setup failed")
@@ -616,6 +627,10 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 			m.reply <- fmt.Sprintf(`{"goal":%q}`, tc.choice)
 			waitActorCondition(t, w, func() bool { return !e.aiActor.planning })
 			w.Do(func() {
+				if expectRetry {
+					checkResidentWalkRetry(t, w, e, task, request, &now, gold)
+					return
+				}
 				if e.assistTask != task || task.state != "paused" || task.help.request == nil || task.help.request.choice != "keep" ||
 					w.aiActors.scriptHelp.Resident.Handback != 0 {
 					t.Error("callback must leave the original pause for the planner")
@@ -669,9 +684,57 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				}
 			})
 			if w.Panics() != 0 {
-				t.Fatal("recovered panic during handback")
+				t.Fatal("recovered panic during path recheck")
 			}
 		})
+	}
+}
+
+func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int) {
+	t.Helper()
+	program := task.training.destination.program
+	checkpoint := request.plan.Checkpoint
+	want := ScriptHelpStatus{
+		Routing:       scriptHelpRouting{SharedChecks: 1},
+		Resident:      ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1},
+		ResidentPaths: sharedPathChoices{WithRetry: interpreterChoiceCounts{Requested: 1, ModelRetry: 1, Retry: 1, Executed: 1}},
+	}
+	r := e.aiActor.resident
+	if e.assistTask != task || r.sharedAssist == nil || r.sharedAssist.task != task || task.state != "running" ||
+		request.choice != "retry" || task.help.progress != request || task.training.step != checkpoint.Step ||
+		e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) != program.Anchor || e.char.Gold != gold ||
+		!w.stepResidentSharedAssist(e) || w.aiActors.scriptHelp != want {
+		t.Errorf("expected the original walk to resume without advance: %+v %+v", task.result(), w.aiActors.scriptHelp)
+		return
+	}
+	// Observe the movement tick itself, before the interpreter can finish the script.
+	moved := false
+	for range 60 {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+		at := activities.Point{e.x, e.y}
+		if e.floor == checkpoint.Floor && at == checkpoint.Target {
+			break
+		}
+		if e.assistTask != task || e.floor != checkpoint.Floor || task.training.step != checkpoint.Step ||
+			task.help.progress != request || w.aiActors.scriptHelp != want {
+			t.Errorf("lost the retry or advanced before arrival at %v: %+v", at, w.aiActors.scriptHelp)
+			return
+		}
+		moved = moved || at != program.Anchor
+	}
+	want.Resident.Advanced = 1
+	want.ResidentPaths.WithRetry.Advanced = 1
+	if !moved || (activities.Point{e.x, e.y}) != checkpoint.Target || task.help.progress != nil || w.aiActors.scriptHelp != want {
+		t.Errorf("expected one advance on arrival at %v: %+v", checkpoint.Target, w.aiActors.scriptHelp)
+		return
+	}
+	tickHelpWalk(w, e, task, now)
+	if task.result().State != assistTaskCompleted || w.stepResidentSharedAssist(e) || w.stepResidentSharedAssist(e) ||
+		e.assistTask != nil || r.sharedAssist != nil || residentHistoryCount(e.aiActor, program.Title) != 1 ||
+		task.help.calls != 1 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
+		t.Errorf("expected a single completion without handback or new charges: %+v %+v", task.result(), w.aiActors.scriptHelp)
 	}
 }
 
