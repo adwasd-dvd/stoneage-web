@@ -1,7 +1,10 @@
 package world
 
 import (
+	"encoding/json"
 	"math/rand/v2"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,8 +14,8 @@ import (
 
 func TestResidentStockReturn(t *testing.T) {
 	t.Setenv("STONEAGE_AI_LEDGER_MODEL", "on")
-	for sample := range 14 {
-		t.Run(string(rune(65+sample)), func(t *testing.T) {
+	run := func(name string, sample int, report *activities.Script, cancelFare bool) {
+		t.Run(name, func(t *testing.T) {
 			// Repeat C at the legal departure threshold. Leave all subsequent
 			// damage, healing, market sales and ticket purchases to the game.
 			seed := sample
@@ -267,7 +270,12 @@ func TestResidentStockReturn(t *testing.T) {
 						t.Fatal("accepted cancelled fare")
 					}
 					r.earnGoal = goal
-					if !w.applyResidentLedgerPlan(e, r.workLedger, q) {
+					if report != nil {
+						dispatchPeerFare(t, w, e, q.hunt, report, saleValue, cancelFare)
+						if cancelFare {
+							return
+						}
+					} else if !w.applyResidentLedgerPlan(e, r.workLedger, q) {
 						t.Fatalf("not dispatched, floor %d, active %t, available %t", e.floor, w.residentLedgerActiveBlock(e, residentBlockGold), w.residentLedgerForageAvailable(e, w.residentDecisionState(e)))
 					}
 					if r.gateFare == nil {
@@ -289,7 +297,7 @@ func TestResidentStockReturn(t *testing.T) {
 				} else if target != e.char.Gold+1 {
 					t.Fatal("fixture needs a one-coin shortfall")
 				}
-				sales, paid := 0, 0
+				sales, paid, payments := 0, 0, 0
 				waited, earlySale := false, false
 				peak := 0
 				ready := false
@@ -359,6 +367,7 @@ func TestResidentStockReturn(t *testing.T) {
 						earlySale = w.freeBagSlots(e) > 2
 					}
 					if e.char.Gold < before && floor == fishingVillage {
+						payments++
 						paid += before - e.char.Gold
 					}
 					if e.floor == 500 && r.script == nil {
@@ -368,7 +377,6 @@ func TestResidentStockReturn(t *testing.T) {
 				if injured && (!checked || !treated) {
 					t.Error("missed injured escort detour")
 				}
-				t.Log("target", target, "remaining", e.char.Gold, "sales", sales, "paid", paid, "battles", w.battleSeq, "resumed", w.aiActors.workLedgerStats.Resumed)
 				m := w.aiActors.workLedgerStats.Model
 				t.Log("trips, funded, resumed", m.ForageTrips, m.ForageFunded, m.ForageResumed)
 				var want uint64
@@ -415,14 +423,90 @@ func TestResidentStockReturn(t *testing.T) {
 				if seed == 7 && !earlySale || (battleGold || villageSale) && !waited {
 					t.Error("missing early sale or cooldown wait")
 				}
-				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || !lastSale && !batch && w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
+				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || payments != 1 || paid != 7500 || !lastSale && !batch && w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
 					t.Error("missing hunt, sale or quest receipt")
 				}
 				if e.floor != 500 {
 					t.Error("original trip not completed", peak, ready, escort, minSpace, last, w.aiActors.workLedgerStats.ResumeQueued, w.aiActors.workLedgerStats.ResumeFailed)
 				}
 			})
+			if w.Panics() != 0 {
+				t.Fatal("stock return scenario panicked")
+			}
 		})
+	}
+	for seed := range 14 {
+		run(string(rune(65+seed)), seed, nil, false)
+	}
+	// Repeat the two-stack case with identical funds, options and model choice.
+	// Only the current report may count, and neither report grants permission.
+	old := residentHeroIslandEntryScript
+	old.Code = [][]string{{"end"}}
+	run("peer-current", 9, &residentHeroIslandEntryScript, false)
+	run("peer-old", 9, &old, false)
+	run("peer-cancelled", 9, &residentHeroIslandEntryScript, true)
+}
+
+func dispatchPeerFare(t *testing.T, w *World, e *entity, hunt *ledgerHuntQuote, report *activities.Script, sale int, cancelFare bool) {
+	t.Helper()
+	const author = "peer-fare-author"
+	const option = "action/forage//"
+	w.publishResidentBBS(&ResidentBBSPost{
+		Board: "chat", Author: author, AuthorName: "匿名居民", Created: w.now().Unix(),
+		Event: &ResidentBBSEvent{Kind: fareCompletionEvent, Target: residentLedgerQuestTitle(hunt.quest),
+			Fare: &residentFareReport{Quest: hunt.quest, Revision: residentSupplyRevision(report)}},
+	})
+	w.EnableResidentLedgerModel()
+	model := residentDecisionModel{reply: `{"goal":"` + option + `"}`, requests: make(chan loreRequest, 1)}
+	r := e.aiActor.resident
+	stats := &w.aiActors.workLedgerStats
+	before, gold, bag := stats.Model, e.char.Gold, e.inv.String()
+	dispatched := dispatchLedgerChoice(t, w, e, r.workLedger, model, option, func(q *residentLedgerPlanRequest) {
+		if q != r.workLedger.planner.pending || q.hunt == nil || *q.hunt != *hunt || r.earnGoal == nil || *r.earnGoal != hunt.fare {
+			t.Fatal("reply lost the original active fare")
+		}
+		if cancelFare {
+			r.earnGoal = nil
+		}
+	})
+	select {
+	case request := <-model.requests:
+		var input actorObservation
+		if json.Unmarshal([]byte(request.input), &input) != nil || strings.Contains(request.input, author) ||
+			!slices.Contains(input.Options, "keep") || !slices.Contains(input.Options, option) ||
+			input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.GoldGaps) != 1 {
+			t.Fatal("missing fare choices, ambiguous gap or exposed peer identity")
+		}
+		want := 0
+		if report == &residentHeroIslandEntryScript {
+			want = 1
+		}
+		g := input.LedgerPlanFacts.GoldGaps[0]
+		if g.Work != hunt.key || g.Need != hunt.fare.Target || g.Shortfall != sale || g.SaleQuote != sale ||
+			!g.Forage || g.FareOption != option || g.PeerCompletions != want {
+			t.Fatalf("expected %d peers for the bound fare, got %+v", want, g)
+		}
+	default:
+		t.Fatal("no planner request")
+	}
+	if cancelFare {
+		// The fixture also probes synchronous rejection before asking the model.
+		// Only the additional rejection after this callback counts here.
+		m := stats.Model
+		if dispatched || m.Dispatched != before.Dispatched || m.DispatchFailed != before.DispatchFailed ||
+			m.Stale != before.Stale+1 || m.StaleAfterCallback.Action != before.StaleAfterCallback.Action+1 {
+			t.Fatal("cancelled fare was not rejected as a stale action after the callback")
+		}
+		if r.earnGoal != nil || r.gateFare != nil || !r.gateForageUntil.IsZero() ||
+			e.char.Gold != gold || e.inv.String() != bag || m.GoldSpentAtDispatch != before.GoldSpentAtDispatch ||
+			m.ForageTrips != 0 || m.ForageEarned != 0 || m.ForageFunded != 0 || m.ForageResumed != 0 ||
+			stats.Resumed != 0 || stats.ResumeQuests != (residentResumeQuestStats{}) || historyHas(e, "模型筹款", "") {
+			t.Fatal("cancelled fare changed funds, started a trip or credited the original quest")
+		}
+		return
+	}
+	if !dispatched {
+		t.Fatal("planner did not dispatch the selected forage trip")
 	}
 }
 

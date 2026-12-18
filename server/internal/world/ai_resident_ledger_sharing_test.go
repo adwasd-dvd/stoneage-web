@@ -1187,9 +1187,14 @@ func checkSharedFlightModelChoice(t *testing.T, model DialogueModel) {
 	})
 }
 
+func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string) bool {
+	t.Helper()
+	return dispatchLedgerChoice(t, w, e, l, model, option, nil)
+}
+
 // The fixture runs inside World.Do. Wait for the planner to post its
 // callback before draining the inbox on the world goroutine.
-func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string) bool {
+func dispatchLedgerChoice(t *testing.T, w *World, e *entity, l *residentWorkLedger, model DialogueModel, option string, beforeApply func(*residentLedgerPlanRequest)) bool {
 	t.Helper()
 	brain := NewAIDialogue(model, fishingVillage, "", "").NewActorBrain()
 	previous := w.aiActors.brain
@@ -1224,7 +1229,18 @@ func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedg
 		t.Error("callback did not return the selected offer for revalidation")
 		return false
 	}
-	return w.stepResidentLedgerPlanner(e) && l.planner.pending == nil && stats.Dispatched == dispatched+1
+	if beforeApply != nil {
+		beforeApply(q)
+	}
+	acted := w.stepResidentLedgerPlanner(e)
+	want := dispatched
+	if acted {
+		want++
+	}
+	if l.planner.pending != nil || stats.Dispatched != want {
+		t.Error("planner did not settle the reply with the expected dispatch count")
+	}
+	return acted
 }
 
 func TestResidentSupplyCommonForumFare(t *testing.T) {
