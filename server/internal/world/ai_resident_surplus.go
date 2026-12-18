@@ -35,6 +35,13 @@ func (w *World) materialReservedForWork(e *entity, d *data.ItemDef, bagSale bool
 		r.stockTrip != nil || r.captureStorage != nil || r.pendingSupply != nil || r.afterSupply != nil {
 		return true
 	}
+	return w.materialInPersonalPlans(e, d, nil)
+}
+
+// Both disposal and temporary storage must respect the same plans.
+// The counter checks the departure program even before its first bid.
+func (w *World) materialInPersonalPlans(e *entity, d *data.ItemDef, departure *activities.Script) bool {
+	r := e.aiActor.resident
 	mentions := func(p *activities.Script) bool {
 		if p == nil {
 			return false
@@ -64,6 +71,9 @@ func (w *World) materialReservedForWork(e *entity, d *data.ItemDef, bagSale bool
 			}
 		}
 		return false
+	}
+	if mentions(departure) {
+		return true
 	}
 	// The rite itself needs empty slots. Only its single native frame at
 	// the hall may release a spare, and never an input or pending reserve.

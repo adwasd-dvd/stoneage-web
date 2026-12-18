@@ -71,7 +71,7 @@ func (w *World) stockCounter(e *entity) (*entity, *entity) {
 
 // Only ordinary duplicate gathering materials. Keep the working reserve
 // and every item named by this departure or another open ledger gap.
-func (w *World) stockSpare(e *entity, keep []activities.ContractItem) int {
+func (w *World) stockSpare(e *entity, keep []activities.ContractItem, departure *activities.Script) int {
 	seen := map[int]int{}
 	for i := data.EquipSlots; i < data.ItemSlots; i++ {
 		it := e.inv[i]
@@ -79,7 +79,7 @@ func (w *World) stockSpare(e *entity, keep []activities.ContractItem) int {
 			continue
 		}
 		switch it.ID {
-		case 11899, 1568, 1572, 1721:
+		case 11899, 1568, 1572, waterBreathHerb:
 		default:
 			continue
 		}
@@ -98,15 +98,7 @@ func (w *World) stockSpare(e *entity, keep []activities.ContractItem) int {
 				break
 			}
 		}
-		if l := e.aiActor.resident.workLedger; l != nil {
-			for _, b := range l.Blocked {
-				if b.NeedCount > 0 && contractItemMatches(d, b.NeedItem) {
-					protected = true
-					break
-				}
-			}
-		}
-		if !protected {
+		if !protected && e.assistOffer == nil && !w.materialInPersonalPlans(e, d, departure) {
 			return i
 		}
 	}
@@ -164,7 +156,7 @@ func (w *World) planResidentStock(e *entity, p *activities.Script) (residentStoc
 		if len(pool)+len(take)+len(plan.deposit) >= itemPoolLimit(e) {
 			return no, false
 		}
-		slot := w.stockSpare(&probe, req.Items)
+		slot := w.stockSpare(&probe, req.Items, p)
 		if slot < 0 {
 			return no, false
 		}

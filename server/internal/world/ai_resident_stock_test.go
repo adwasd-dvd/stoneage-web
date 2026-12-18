@@ -65,7 +65,7 @@ func TestResidentStock(t *testing.T) {
 				}
 				if !ok {
 					clerk, _ := w.stockCounter(e)
-					t.Fatalf("missing plan clerk=%v spare=%d budget=%d", clerk != nil, w.stockSpare(e, nil), w.residentDiscretionaryGold(e))
+					t.Fatalf("missing plan clerk=%v spare=%d budget=%d", clerk != nil, w.stockSpare(e, nil, nil), w.residentDiscretionaryGold(e))
 				}
 				if p != nil {
 					if !w.residentScriptReady(e, p) {
