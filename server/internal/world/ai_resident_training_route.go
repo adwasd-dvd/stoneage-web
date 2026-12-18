@@ -888,13 +888,32 @@ func (w *World) gateForageOffer(e *entity, floor int, nearby bool) (residentShop
 	return w.residentJunkOffer(e, floor, nearby), true
 }
 
+// A model hunt can turn around before the bag fills if the native
+// seller already has a complete surplus stack worth the remaining fare.
+func (w *World) gateSaleDue(e *entity) bool {
+	if w.freeBagSlots(e) < 2 {
+		return true
+	}
+	r := e.aiActor.resident
+	if r.gateFare == nil || r.workLedger == nil || e.char.Gold >= r.gateFare.Target {
+		return false
+	}
+	for i := range r.workLedger.Blocked {
+		if b := &r.workLedger.Blocked[i]; b.modelFare == r.gateFare && !b.modelFunded && b.NeedGold == r.gateFare.Target {
+			offer, _ := w.gateForageOffer(e, r.circuit.marketFloor, false)
+			return offer.shop != nil && offer.total >= r.gateFare.Target-e.char.Gold && offer.count == e.inv[offer.slot].count()
+		}
+	}
+	return false
+}
+
 // A resident waiting for a route can also be short of the cash for a
 // quest. Hunting needs two slots. Check the ordinary market's surplus
 // offers on a copy first; a failed travel check alone never permits a sale.
 func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 	r := e.aiActor.resident
 	c := r.circuit
-	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || w.freeBagSlots(e) >= 2 || !w.gateFareNeeded(e) ||
+	if w.residentLedgerMode() != residentLedgerOn || c.villageFloor != fishingVillage || (e.floor != fishingVillage && e.floor != c.marketFloor) || !w.gateFareNeeded(e) || !w.gateSaleDue(e) ||
 		r.returning || r.script != nil || r.sharedAssist != nil || e.party != nil || residentHasFreight(e) || e.busy() ||
 		w.Rules.EncounterRate <= 0 || w.Rules.DropRate <= 0 && w.Rules.BattleGold <= 0 {
 		return aiWaypoint{}, false
@@ -919,7 +938,7 @@ func (w *World) gateForageMarket(e *entity) (aiWaypoint, bool) {
 			return aiWaypoint{}, false
 		}
 	}
-	for w.freeBagSlots(&probe) < 2 {
+	for w.gateSaleDue(&probe) {
 		offer, _ := w.gateForageOffer(&probe, c.marketFloor, false)
 		if offer.shop == nil || offer.count != bag[offer.slot].count() || offer.total <= 0 {
 			return aiWaypoint{}, false
@@ -977,7 +996,7 @@ func (w *World) stepGateSale(e *entity) bool {
 		r.gateFare = nil
 		return false
 	}
-	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.freeBagSlots(e) < 2 {
+	if !r.gateSaleStopped && w.now().Before(r.gateForageUntil) && w.gateSaleDue(e) {
 		if _, ok := w.gateForageMarket(e); ok {
 			offer, junk := w.gateForageOffer(e, e.floor, false)
 			counter := residentCounter(offer.shop)
@@ -1049,7 +1068,7 @@ func (w *World) gateFareMatches(e *entity, original *residentEarnGoal) bool {
 // existing market trip instead of abandoning it at the village gate.
 func (w *World) returnGateCatch(e *entity) bool {
 	r := e.aiActor.resident
-	if w.freeBagSlots(e) >= 2 || r.circuit.villageFloor != fishingVillage || r.gateSaleStopped || w.residentClinicBeforeMarket(e) {
+	if !w.gateSaleDue(e) || r.circuit.villageFloor != fishingVillage || r.gateSaleStopped || w.residentClinicBeforeMarket(e) {
 		return false
 	}
 	door := r.circuit.returnVillage[r.doorOffset]
@@ -1085,6 +1104,16 @@ func (w *World) resumeGateForage(e *entity) bool {
 	available := w.residentLedgerMode() == residentLedgerOn && w.now().Before(r.gateForageUntil) && !r.returning && r.script == nil && r.sharedAssist == nil && r.trainingRoute == nil && r.nativeRouteID == "" && e.party == nil && !residentHasFreight(e) && !e.busy()
 	// A field payout can close the gap before unloading. Keep the original
 	// deadline and travel only for the resume funded by this exact hunt.
+	// A quick field payout may beat the failed preparation's cooldown.
+	// Wait for the normal dispatcher instead of stepping back out of town.
+	if available && e.floor == fishingVillage && r.gateFare != nil && w.now().Before(r.nextPetQuest) && w.fundedQuestInVillage(e) {
+		res := r.workLedger.Resume
+		if res.modelHunt == r.gateFare && residentSelectedBid(r.intent).fundedDispatch == res && w.validSupplyResume(e, res) && !w.residentClinicBeforeMarket(e) &&
+			r.nextPetQuest.Before(res.Deadline) && r.nextPetQuest.Before(r.gateForageUntil) && r.nextPetQuest.Before(r.intent.Until) {
+			e.aiActor.goal = "路费已足，在渔村等候原任务冷却"
+			return true
+		}
+	}
 	if available && r.defeats == 0 && w.fundedHuntReturn(e) &&
 		w.walkPublicResidentExitWithin(e, r.circuit.returnVillage[r.doorOffset], "路费已足，回渔村接回原任务", 85) {
 		return true

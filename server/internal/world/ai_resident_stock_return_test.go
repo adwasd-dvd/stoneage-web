@@ -10,7 +10,7 @@ import (
 )
 
 func TestResidentStockReturn(t *testing.T) {
-	for seed := range 7 {
+	for seed := range 8 {
 		t.Run(string(rune(65+seed)), func(t *testing.T) {
 			w, _, game := setup(t)
 			w.Do(func() {
@@ -88,6 +88,9 @@ func TestResidentStockReturn(t *testing.T) {
 				}
 				if model {
 					e.inv[data.ItemSlots-1], e.inv[data.ItemSlots-2] = nil, nil
+					if seed == 7 {
+						e.inv[data.ItemSlots-3], e.inv[data.ItemSlots-4] = nil, nil
+					}
 					e.stepTokens = StepBurst
 					q := &residentLedgerPlanRequest{hunt: w.ledgerHuntQuote(e), blocked: true, reply: "action/forage//", options: []string{"action/forage//"}}
 					if q.hunt == nil {
@@ -122,6 +125,7 @@ func TestResidentStockReturn(t *testing.T) {
 					t.Fatal("fixture needs a one-coin shortfall")
 				}
 				sales, paid := 0, 0
+				waited, earlySale := false, false
 				peak := 0
 				ready := false
 				escort := false
@@ -148,9 +152,11 @@ func TestResidentStockReturn(t *testing.T) {
 					}
 					before, floor := e.char.Gold, e.floor
 					w.stepAIResident(e)
+					waited = waited || e.aiActor.goal == "路费已足，在渔村等候原任务冷却"
 					w.observeResidentWorkLedger(e)
 					if e.char.Gold > before && floor == r.circuit.marketFloor {
 						sales += e.char.Gold - before
+						earlySale = w.freeBagSlots(e) > 2
 					}
 					if e.char.Gold < before && floor == fishingVillage {
 						paid += before - e.char.Gold
@@ -172,6 +178,9 @@ func TestResidentStockReturn(t *testing.T) {
 				// Only the stock route incurs the 100-coin deposit fee.
 				if !model && (len(parsePool(e.char.Pool)) != 2 || sales < 101) {
 					t.Error("missing storage or deposit cost recovery")
+				}
+				if seed == 7 && !earlySale || battleGold && !waited {
+					t.Error("missing early sale or cooldown wait")
 				}
 				if battleGold && (sales != 0 || m.ForageBattleFunded != 1) || !battleGold && (sales < 1 || m.ForageBattleFunded != 0) || paid != 7500 || w.battleSeq == 0 || w.aiActors.workLedgerStats.Resumed != 1 || !w.hasItem(e, 2414) {
 					t.Error("missing hunt, sale or quest receipt")
