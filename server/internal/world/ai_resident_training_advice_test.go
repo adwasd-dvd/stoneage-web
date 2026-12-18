@@ -50,6 +50,7 @@ func checkBoraReturn(t *testing.T, full bool) {
 			t.Fatal("expected route wait")
 		}
 		start := c.since
+		e.noenemy = 1 // Exercise movement without rolling a random battle.
 		*now = now.Add(5 * time.Second)
 		e.stepTokens = 2
 		if !w.seekResidentTraining(e) || !r.training.gateLayover {
@@ -72,7 +73,7 @@ func checkBoraReturn(t *testing.T, full bool) {
 			w.stepResidentGateLayover(e)
 		}
 		if e.floor != fishingVillage || !r.training.gateRecheck.After(*now) {
-			t.Errorf("no native return or recheck, floor %d", e.floor)
+			t.Errorf("no native return or recheck, floor %d at %d,%d fight=%v layover=%v", e.floor, e.x, e.y, e.fight != nil, r.training.gateLayover)
 		}
 	})
 	if w.Panics() != 0 {
