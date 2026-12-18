@@ -60,3 +60,8 @@ func (w *World) withMineScenery(programs []*activities.Script) []*activities.Scr
 	}
 	return append(programs, &p)
 }
+
+func (w *World) mineReady(e *entity) bool {
+	entry, ok := w.game.WarpAt(300, 444, 494)
+	return ok && (entry.ToFloor == 31201 || entry.ToFloor == 31205 && mineBattle.ready(w, e))
+}

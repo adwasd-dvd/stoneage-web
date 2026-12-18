@@ -18,6 +18,8 @@ func (r *aiResident) sceneryStop(floor int) sceneryStop {
 	switch floor {
 	case 31901:
 		return sceneryStop{mmQuarryFull, "吉鲁采石场", 8, 43, &r.quarryTalk}
+	case 31201:
+		return sceneryStop{mineSceneryID, "没落矿坑", 23, 40, &r.mineTalk}
 	case 30703:
 		return sceneryStop{mmDoorFull, "门的洞窟", 40, 33, &r.doorTalk}
 	case 20105:

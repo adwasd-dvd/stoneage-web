@@ -9,7 +9,7 @@ import (
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -194,7 +194,7 @@ func (w *World) marefiaJourney(e *entity) (string, string) {
 		if !trip.allowed(e) || e.party != nil {
 			return "", progress + hint
 		}
-		if e.floor == 30104 {
+		if e.floor == trip.site().floor {
 			if w.kelFlightBlocked(e) {
 				return "", progress + kelNoFlight + hint
 			}

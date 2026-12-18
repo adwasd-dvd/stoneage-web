@@ -456,7 +456,7 @@ func (w *World) marefiaVillageRation(e *entity, pet *Pet) int {
 }
 
 func marefiaPracticeGoal(m *Pet) string {
-	if m.LimitLevel == 60 || m.LimitLevel == 65 {
+	if m.LimitLevel == 60 || m.LimitLevel == 65 || m.LimitLevel == 70 {
 		return fordTripFor(m.LimitLevel).training()
 	}
 	if m.LimitLevel == 50 {
@@ -503,7 +503,7 @@ func (w *World) residentMarefiaTrainee(e *entity, pet *Pet) bool {
 		if !poruPracticeStage(e, pet) {
 			return false
 		}
-	case 45, 50, 55, 60, 65:
+	case 45, 50, 55, 60, 65, 70:
 		if !fordTraining(e, pet) {
 			return false
 		}

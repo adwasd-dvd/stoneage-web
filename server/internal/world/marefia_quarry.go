@@ -143,39 +143,50 @@ func (w *World) withMMCaveRoads(programs []*activities.Script) []*activities.Scr
 	return programs
 }
 
+const mmDeepWalk = "mm-dana-deep"
+
+var mmDeepAnchor = aiWaypoint{x: 13, y: 63}
+
 const mmDanaWalk = "mm-dana-practice"
 
 var mmDanaAnchor = aiWaypoint{x: 29, y: 45}
 
 func (w *World) mmDanaTicket(e *entity) int { return w.marefiaSoloFeather(e, 13067, "0 5106 20 36") }
 
-// Only the public path to the first floor. No brothers' choice or dialogue.
+// Only public paths to the training floors. No brothers' choice or dialogue.
 func (w *World) withDanaPractice(programs []*activities.Script) []*activities.Script {
 	if w.game == nil {
 		return programs
 	}
 	n := len(programs)
-	w.classicWalkBuilder(&programs, "MM · ", "达那商店出口及五兄弟公共步行路，停在一层。")(mmDanaWalk, "60–64 级 · 达那到练宠点", 5106, []classicWalkPoint{
+	path := []classicWalkPoint{
 		{20, 36, 0}, {17, 49, 5100}, {26, 33, 0}, {46, 37, 0}, {50, 38, 300},
-		{514, 150, 0}, {521, 141, 0}, {522, 130, 0}, {518, 119, 0}, {506, 114, 0}, {495, 117, 0}, {485, 122, 0}, {469, 124, 0}, {454, 130, 0}, {439, 133, 0}, {431, 142, 0}, {427, 153, 0}, {417, 155, 0}, {403, 157, 0}, {390, 162, 0}, {378, 168, 0}, {366, 175, 0}, {351, 179, 0}, {339, 185, 0}, {341, 191, 0}, {343, 191, 31701}, {mmDanaAnchor.x, mmDanaAnchor.y, 0}})
-	if len(programs) > n {
-		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+		{514, 150, 0}, {521, 141, 0}, {522, 130, 0}, {518, 119, 0}, {506, 114, 0}, {495, 117, 0}, {485, 122, 0}, {469, 124, 0}, {454, 130, 0}, {439, 133, 0}, {431, 142, 0}, {427, 153, 0}, {417, 155, 0}, {403, 157, 0}, {390, 162, 0}, {378, 168, 0}, {366, 175, 0}, {351, 179, 0}, {339, 185, 0}, {341, 191, 0}, {343, 191, 31701}}
+	add := w.classicWalkBuilder(&programs, "MM · ", "达那商店出口及五兄弟公共步行路。")
+	add(mmDanaWalk, "60–64 级 · 达那到练宠点", 5106, append(path, classicWalkPoint{mmDanaAnchor.x, mmDanaAnchor.y, 0}))
+	add(mmDeepWalk, "65–69 级 · 达那到五层练宠点", 5106, append(path, []classicWalkPoint{{11, 4, 31702}, {37, 41, 31703}, {10, 4, 31704}, {37, 45, 31705}, {mmDeepAnchor.x, mmDeepAnchor.y, 0}}...))
+	for _, p := range programs[n:] {
+		p.Folder = "玛蕾菲雅 › 带MM看风景脚本"
 	}
 	return programs
 }
 
-func (w *World) danaPracticeHint(e *entity) (string, string) {
-	const advice = "从达那走到五兄弟洞窟一层 31701（29,45），练到 65 级后留三个空位，换回主战宠，使用福村单人羽毛（13065）。"
-	d := w.importedAssistRoutes[mmDanaWalk]
+func (w *World) danaPracticeHint(e *entity, trip *fordTrip) (string, string) {
+	advice := "从达那走到五兄弟洞窟一层 31701（29,45），练到 65 级后留三个空位，换回主战宠，使用福村单人羽毛（13065）。"
+	site := trip.site()
+	if trip.cap > 65 {
+		advice = trip.training() + trip.advice
+	}
+	d := w.importedAssistRoutes[site.walk]
 	if d.script == nil {
 		return "", "缺少达那练宠路线。"
 	}
-	if e.floor == 31701 && max(abs(e.x-mmDanaAnchor.x), abs(e.y-mmDanaAnchor.y)) <= 2 {
+	if e.floor == site.floor && max(abs(e.x-site.anchor.x), abs(e.y-site.anchor.y)) <= 2 {
 		return "", advice
 	}
 	if d.script.IncludesFloor(e.floor) {
 		if _, _, ok := w.nativeTrainingRouteStep(e, d, -1); ok {
-			return mmDanaWalk, advice
+			return site.walk, advice
 		}
 		return "", advice
 	}
