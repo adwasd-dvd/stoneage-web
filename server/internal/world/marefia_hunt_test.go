@@ -4,6 +4,8 @@ import (
 	"math/rand/v2"
 	"testing"
 	"time"
+
+	"sa/server/internal/proto"
 )
 
 func TestMarefiaHuntRoad(t *testing.T) {
@@ -45,7 +47,62 @@ func TestMarefiaHuntRoad(t *testing.T) {
 				e.char.HP, e.char.MP = w.maxHPMP(e)
 				e.char.Gold = 1000
 			})
-			classicWalkReplay(t, w, id, 1000)(key, s.Floor, s.X, s.Y)
+			var task *playerAssistTask
+			var now time.Time
+			w.Do(func() {
+				e := w.players[id]
+				w.Rules.EncounterRate = 1
+				w.rnd = rand.New(rand.NewPCG(2219, 7))
+				now = w.now()
+				w.now = func() time.Time { return now }
+				task, _ = w.startAssistTask(e, proto.AssistTaskControl{ID: key})
+			})
+			if task == nil {
+				t.Fatal("start")
+			}
+			checked := false
+			for i := 0; i < 4000; i++ {
+				fighting, stop := false, false
+				w.Do(func() {
+					e := w.players[id]
+					now = now.Add(300 * time.Millisecond)
+					e.stepTokens = StepBurst
+					if e.fight == nil {
+						if !checked && e.floor == s.Gate.Floor && chebyshev(e, s.keeper(w)) == 1 {
+							necklace := e.inv[9]
+							e.inv[9] = nil
+							w.advanceAssistTask(e, task)
+							e.inv[9] = necklace
+							if e.floor != s.Gate.Floor {
+								t.Error("crossed without necklace")
+							}
+							if task.state == "paused" {
+								checked = true
+								w.resumePlayerAssistTask(e, task, "恢复任务项链")
+							}
+						} else {
+							w.advanceAssistTask(e, task)
+						}
+					}
+					fighting = e.fight != nil
+					stop = task.state != "running"
+				})
+				if fighting {
+					w.BattleCommand(id, "escape", -1, -1)
+				}
+				if stop {
+					break
+				}
+			}
+			w.Do(func() {
+				e := w.players[id]
+				if !checked || task.state != "done" || e.floor != s.Floor || e.x != s.X || e.y != s.Y || e.char.Gold != 1000 {
+					t.Errorf("gate checked=%v at %d (%d,%d) %+v", checked, e.floor, e.x, e.y, task.result())
+				}
+			})
+			if t.Failed() {
+				return
+			}
 			// Replay the real encounter tables with a strong character and a fixed
 			// random stream. Send player commands until a drop or the fixture limit.
 			w.Do(func() { w.Rules.EncounterRate = 1; w.rnd = rand.New(rand.NewPCG(2219, 1)) })
@@ -175,7 +232,10 @@ func TestMarefiaHuntResident(t *testing.T) {
 						t.Errorf("departure: %s", why)
 						return
 					}
-					w.startResidentScript(e, choice)
+					if !w.runResidentScoredAction(e, residentBid{Goal: "script", Script: choice.ID}) {
+						t.Error("bid rejected")
+						return
+					}
 					r := a.resident
 					run := r.script
 					if run == nil {

@@ -264,6 +264,9 @@ func (w *World) residentUsesSharedExecutor(e *entity, p *activities.Script) bool
 // on every planning tick. Probe a copy so declining never moves the actor.
 func (w *World) arrivalDeparture(e *entity, p *activities.Script) string {
 	t, ok := arrivalFor(p)
+	if s, hunt := mmHunts[p.ID]; hunt && (!s.wanted(w, e) || s.keeper(w) == nil) {
+		return "请核对灵石需求、守人和祖母镶嵌条件"
+	}
 	if !ok || w.Rules.EncounterRate <= 0 {
 		return ""
 	}

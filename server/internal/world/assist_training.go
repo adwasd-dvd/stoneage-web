@@ -845,6 +845,13 @@ func (w *World) buyPlayerTrainingPass(e *entity, task *playerAssistTask, route a
 }
 
 func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *entity, destination int) {
+	program := task.training.destination.program
+	if program != nil {
+		if s, ok := mmHunts[program.ID]; ok && (s.Floor != destination || s.keeper(w) != npc || !s.ready(w, e) || w.freeBagSlots(e) < 2 || e.window != nil) {
+			w.pausePlayerAssistTaskFor(e, assistReasonNPC, "请核对灵石猎场守人、单人通行条件、任务项链和两个空位")
+			return
+		}
+	}
 	task.answering = true
 	result := e.captureResidentNPC()
 	defer func() { task.answering, e.residentNPC = false, nil }()
@@ -852,7 +859,6 @@ func (w *World) usePlayerTrainingGate(e *entity, task *playerAssistTask, npc *en
 	gold := e.char.Gold
 	w.face(e, npc)
 	w.talkNPC(e, npc)
-	program := task.training.destination.program
 	flight := program != nil && mmFlightFloor(program.ID) == destination && w.mmFlightConfirm(e, npc, destination)
 	if win := e.window; win != nil && win.npc == npc.id && (win.seq == seqWarpMan || flight) && win.buttons&BtnYes != 0 &&
 		win.cost <= task.training.budget && win.cost <= e.char.Gold && w.assistGoalAllows(e, win.cost) {
