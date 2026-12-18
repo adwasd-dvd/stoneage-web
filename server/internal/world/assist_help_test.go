@@ -536,7 +536,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		openAtRequest, openAtReply           bool
 		learned, restored, noExit            bool
 		freshWorld, freshProcess             bool
-		disconnected                         bool
+		disconnected, nearbyGoal             bool
 		learnDetour, secondWalk              string
 		budgetChange, blockDetour, afterMove string
 		loseBudget                           bool
@@ -559,6 +559,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour retry at deadline before poll", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, deadlineFirst: "callback"},
 		{name: "detour restored from another resident", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true},
 		{name: "peer detour restored in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshWorld: true},
+		{name: "restored peer detour misses adjacent goal", choice: "retry", openAtRequest: true, openAtReply: true, restored: true, nearbyGoal: true},
 		{name: "disconnected peer detour rejected in a fresh world", choice: "retry", openAtRequest: true, openAtReply: true, disconnected: true},
 		{name: "peer detour restored alongside a disconnected fragment", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, disconnected: true},
 		{name: "peer detour restored after publisher exit", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, restored: true, freshProcess: true},
@@ -625,11 +626,16 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				default:
 					t.Fatal("unknown detour test process")
 				}
-			case tc.freshWorld || tc.disconnected:
+			case tc.freshWorld || tc.disconnected || tc.nearbyGoal:
 				source, db, game := setup(t)
 				published := publishPeerDetour(t, source)
 				w = New(game, db, source.log, 1)
 				t.Cleanup(func() { close(w.saves) })
+				if tc.nearbyGoal {
+					e, program = restoreDetourForAdjacentGoal(t, w, published)
+					detour = published.Trace
+					break
+				}
 				if tc.disconnected {
 					e, program = rejectDisconnectedDetour(t, w, published, tc.restored)
 					detour = published.Trace
@@ -686,7 +692,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 				if tc.openAtRequest || waitForBudget {
 					delete(floor, blocker.id)
 				}
-				if tc.disconnected && !tc.restored {
+				if tc.nearbyGoal || (tc.disconnected && !tc.restored) {
 					ordinaryFallback = helpWalkTrace(e, w.searchAIResidentPath(e, e.x, e.y, task.goal, 0))
 					if len(ordinaryFallback) != 3 || ordinaryFallback[0] == detour[0] || len(w.learnedAssistPath(e, task.goal)) != 0 {
 						t.Error("expected only the three-step ordinary path after clearing the goal")
@@ -1329,6 +1335,35 @@ func checkPeerDetour(t *testing.T, published, loaded detourWitness) {
 	if loaded.ResidentID == published.ResidentID || loaded.RouteID != published.RouteID || !slices.Equal(loaded.Trace, published.Trace) {
 		t.Fatal("a different resident must recover the same route ID and witnessed walk")
 	}
+}
+
+func restoreDetourForAdjacentGoal(t *testing.T, w *World, published detourWitness) (*entity, *activities.Script) {
+	t.Helper()
+	reader, walk := newSharedAssistWalk(t, w, 2, 1)
+	// Keep the witnessed walk intact. Only the reader wants a different tile.
+	end := published.Trace[len(published.Trace)-1].To
+	peerGoal := aiWaypoint{x: end.X, y: end.Y}
+	for _, offset := range MOVE {
+		next := aiWaypoint{x: end.X + offset[0], y: end.Y + offset[1]}
+		if slices.ContainsFunc(published.Trace, func(m assistRouteMove) bool { return next.reached(m.Through.X, m.Through.Y) }) {
+			continue
+		}
+		path := w.searchAIResidentPath(reader, reader.x, reader.y, next, 3)
+		if len(path) != 3 || helpWalkTrace(reader, path)[0] == published.Trace[0] {
+			continue
+		}
+		walk.Contract.Produces.At.Anchor = activities.Point{next.x, next.y}
+		walk.Code[len(walk.Code)-2] = []string{"walkpos", itoa(next.x), itoa(next.y)}
+		script, goal := loadPeerWalk(t, w, reader, walk)
+		checkPeerDetour(t, published, restoredPeerDetour(t, w, reader, peerGoal))
+		if len(w.learnedAssistPath(reader, goal)) != 0 {
+			t.Fatal("a registered peer walk matched an adjacent tile it never visited")
+		}
+		runDetourWorld(t, w)
+		return reader, script
+	}
+	t.Fatal("no distinct three-step walk to an adjacent goal outside the peer trace")
+	return nil, nil
 }
 
 func rejectDisconnectedDetour(t *testing.T, w *World, published detourWitness, keepOriginal bool) (*entity, *activities.Script) {
