@@ -147,7 +147,9 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 			return id, progress + hint
 		case kelReturnStage(e, m):
 			progress += w.kelShortage(e, m)
-			if a, _ := w.kelMedicine(e); a.ID != "" {
+			// Keep restocking in the recommended journey. A player already
+			// in Samugir can explicitly choose the mine walk without shopping.
+			if a, _ := w.kelMedicine(e); a.ID != "" && (offerReturn || e.aiActor != nil || e.floor != 1000) {
 				return a.ID, progress + a.Purpose
 			}
 			if a, _ := w.kelEntry(e); a.ID != "" {

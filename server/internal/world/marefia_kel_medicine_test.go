@@ -121,3 +121,41 @@ func TestMarefiaKelMedicine(t *testing.T) {
 		}
 	})
 }
+
+func TestMarefiaKelMedicineOptionalWalk(t *testing.T) {
+	w, db, g := setup(t)
+	c, _ := claimGrowthSpirit(t, w, db, g, findNPC(t, w, "ExChangeMan", "king/event69_7"), transPetRebel)
+	loadSealLibrary(t, w, false)
+	id := int(c.ID)
+	w.Do(func() {
+		e := w.players[id]
+		w.placeOnFloor(e, 1000, 92, 99, 0)
+		w.Rules.EncounterRate = 0
+		m := e.pets.Pets[0]
+		m.Level, m.LimitLevel = 30, 35
+		w.healPets(e)
+		w.publishPets(e)
+		e.char.Gold = 14100
+		for _, item := range []int{13061, 13063, 13063} {
+			if w.addItem(e.inv, w.newItem(g.Items[item])) < 0 {
+				t.Error("missing return ticket")
+			}
+		}
+		w.itemsChanged(e)
+		if step, h := w.marefiaJourney(e); step != mmKelMedicine || w.kelDoses(e) != 0 {
+			t.Error("expected optional medicine", step, h)
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "start", ID: mmKelReturn})
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask == nil {
+			t.Error("explicit walk blocked", w.playerTrainingBlock(e, w.importedAssistRoutes[mmKelReturn]))
+			return
+		}
+		runHuntTest(t, w, e, 0, 0, 0)
+		if e.floor != 10103 || e.char.Gold != 14100 || w.kelDoses(e) != 0 || w.countItem(e, 13061) != 1 || w.countItem(e, 13063) != 2 {
+			t.Error("unexpected shopping", e.floor, e.char.Gold)
+		}
+	})
+}
