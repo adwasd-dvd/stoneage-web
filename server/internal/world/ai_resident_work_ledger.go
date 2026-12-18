@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 // The resident work ledger (台账, #615) is each resident's to-do book: two or
@@ -208,6 +210,7 @@ type residentWorkLedger struct {
 	Blocked []residentWorkBlock `json:"blocked,omitempty"`
 
 	// Per-session observation state; not saved.
+	questProof   residentResumeProof
 	observed     bool
 	wasReturning bool
 	current      residentWorkItem
@@ -221,6 +224,7 @@ func (l *residentWorkLedger) clone() *residentWorkLedger {
 		return nil
 	}
 	c := *l
+	c.questProof = residentResumeProof{}
 	c.Wishes = slices.Clone(l.Wishes)
 	c.Entries = slices.Clone(l.Entries)
 	for i := range c.Entries {
@@ -370,13 +374,14 @@ type ResidentWorkLedgerStats struct {
 	Interrupts     uint64                      `json:"interrupts"` // work pushed on the stack by a detour
 	Resumable      uint64                      `json:"resumable"`  // of those, work the ledger may pick up again
 	// Attempts, not distinct tasks: inherited + queued = resumed + failed + pending.
-	ResumeInherited uint64               `json:"resume_inherited"`
-	ResumePending   uint64               `json:"resume_pending"`
-	ResumeQueued    uint64               `json:"resume_queued"`  // detours that ended within the limit with work to resume
-	ResumeApplied   uint64               `json:"resume_applied"` // intents set by the ledger (mode on)
-	Resumed         uint64               `json:"resumed"`        // the same work seen running again within the window
-	ResumeFailed    uint64               `json:"resume_failed"`
-	ResumeMisses    residentResumeMisses `json:"resume_misses"`
+	ResumeInherited uint64                   `json:"resume_inherited"`
+	ResumePending   uint64                   `json:"resume_pending"`
+	ResumeQueued    uint64                   `json:"resume_queued"`  // detours that ended within the limit with work to resume
+	ResumeApplied   uint64                   `json:"resume_applied"` // intents set by the ledger (mode on)
+	ResumeQuests    residentResumeQuestStats `json:"resume_quests,omitzero"`
+	Resumed         uint64                   `json:"resumed"` // the same work seen running again within the window
+	ResumeFailed    uint64                   `json:"resume_failed"`
+	ResumeMisses    residentResumeMisses     `json:"resume_misses"`
 	// ResumeRequeued counts failed resumes put back on the stack by a new
 	// detour; each is queued again when that detour ends.
 	ResumeRequeued uint64 `json:"resume_requeued"`
@@ -1036,6 +1041,67 @@ func (w *World) rebuildResidentWorkPlan(e *entity, l *residentWorkLedger, now ti
 	}
 }
 
+// Only native quest handbacks with a measurable, initially unmet condition.
+// Counts are per run, not per resident. Tracked includes unfinished runs.
+// ModelForage identifies a matching funded dispatch, not causal attribution.
+type residentResumeQuestStats struct {
+	Tracked              uint64 `json:"tracked"`
+	Completed            uint64 `json:"completed"`
+	ModelForageTracked   uint64 `json:"model_forage_tracked"`
+	ModelForageCompleted uint64 `json:"model_forage_completed"`
+}
+
+type residentResumeProof struct {
+	run         *residentScriptRun
+	plan        *activities.Plan
+	trans       int
+	modelForage bool
+}
+
+func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *residentWorkResume) {
+	r := e.aiActor.resident
+	run := r.script
+	if run == nil || r.sharedAssist != nil || run.activityID == "" || res.Bid.Goal != "quest" ||
+		run.activityID != res.Bid.Quest || res.Key != residentLedgerQuestKey+run.activityID ||
+		res.Bid.Script != "" && res.Bid.Script != run.entryID || l.questProof.run == run || l.fromPreviousLife(e) {
+		return
+	}
+	for i := range residentActivities {
+		plan := &residentActivities[i]
+		if plan.ID != run.activityID {
+			continue
+		}
+		if (plan.Event <= 0 && plan.CompletionFloor <= 0 && plan.CompletionItem <= 0) || w.nativeActivityComplete(e, *plan) {
+			return
+		}
+		model := res.modelHunt != nil && res.fundedActivity() && residentSelectedBid(r.intent).fundedDispatch == res
+		l.questProof = residentResumeProof{run: run, plan: plan, trans: e.char.Trans, modelForage: model}
+		stats := &w.aiActors.workLedgerStats.ResumeQuests
+		stats.Tracked++
+		if model {
+			stats.ModelForageTracked++
+		}
+		return
+	}
+}
+
+func (w *World) settleResumeQuest(e *entity, l *residentWorkLedger, run *residentScriptRun, complete bool) {
+	proof := l.questProof
+	if proof.run != run {
+		return
+	}
+	l.questProof = residentResumeProof{}
+	if !complete || run != e.aiActor.resident.script || proof.trans != e.char.Trans || l.fromPreviousLife(e) ||
+		run.activityID != proof.plan.ID || !w.nativeActivityComplete(e, *proof.plan) {
+		return
+	}
+	stats := &w.aiActors.workLedgerStats.ResumeQuests
+	stats.Completed++
+	if proof.modelForage {
+		stats.ModelForageCompleted++
+	}
+}
+
 // observeResidentWorkLedger runs after every resident step. It books the work
 // in progress, detects detours by the returning flag and resumes the
 // interrupted work when the detour ends (mode on).
@@ -1049,6 +1115,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 	l := w.ensureResidentWorkLedger(e)
 	stats := &w.aiActors.workLedgerStats
 	work := w.residentCurrentWork(e)
+	if l.questProof.run != nil && (r.script != l.questProof.run || r.returning || r.sharedAssist != nil) {
+		l.questProof = residentResumeProof{}
+	}
 	if !l.observed {
 		w.measureResidentWishes(e, l)
 		l.observed, l.wasReturning, l.current = true, r.returning, work
@@ -1100,6 +1169,7 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 		x.Status, x.Pause, x.Touched = residentWorkActive, "", now
 		if res := l.Resume; res != nil && res.Key == work.Key {
 			stats.Resumed++
+			w.trackResumeQuest(e, l, res)
 			if res.modelHunt != nil {
 				stats.Model.ForageResumed++
 			}
@@ -1283,6 +1353,7 @@ func (w *World) noteResidentWorkScriptEnd(e *entity, run *residentScriptRun, rea
 	if l == nil || run == nil {
 		return
 	}
+	w.settleResumeQuest(e, l, run, complete)
 	key := "script:" + run.entryID
 	if quest := run.ledgerQuest(); quest != "" {
 		key = "quest:" + quest
