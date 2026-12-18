@@ -527,7 +527,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 	for _, tc := range []struct {
 		name, choice               string
 		openAtRequest, openAtReply bool
-		learned                    bool
+		learned, noExit            bool
 		blockDetour, afterMove     string
 	}{
 		{name: "blocked check", choice: "check"},
@@ -540,6 +540,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 		{name: "learned detour blocked before reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "before reply"},
 		{name: "learned detour blocked after reply", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, blockDetour: "after reply"},
 		{name: "learned detour blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc"},
+		{name: "learned detour trapped after first step", choice: "retry", openAtRequest: true, openAtReply: true, learned: true, afterMove: "detour npc", noExit: true},
 		{name: "blocked after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "npc"},
 		{name: "shared after first step", choice: "retry", openAtRequest: true, openAtReply: true, afterMove: "resident"},
 	} {
@@ -691,7 +692,7 @@ func TestScriptHelpResidentPathRecheck(t *testing.T) {
 							return
 						}
 					}
-					checkResidentWalkRetry(t, w, e, task, request, &now, gold, obstacle, wantWalk)
+					checkResidentWalkRetry(t, w, e, task, request, &now, gold, obstacle, wantWalk, tc.noExit)
 					return
 				}
 				if e.assistTask != task || task.state != "paused" || task.help.request == nil || task.help.request.choice != "keep" ||
@@ -810,7 +811,32 @@ func ordinaryHelpWalkAround(t *testing.T, w *World, e *entity, goal aiWaypoint, 
 	return trace
 }
 
-func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, obstacle *entity, wantWalk []assistRouteMove) {
+// Close the remaining exits at the first landing, leaving the goal itself free.
+func blockHelpWalkExits(t *testing.T, w *World, e *entity, goal aiWaypoint) []int {
+	t.Helper()
+	floor := w.floors[e.floor]
+	var ids []int
+	for i, delta := range MOVE {
+		x, y := e.x+delta[0], e.y+delta[1]
+		if !w.residentWalkable(e, x, y) {
+			continue
+		}
+		id := -700 - i
+		if floor[id] != nil {
+			t.Errorf("exit blocker ID %d in use", id)
+			return nil
+		}
+		floor[id] = &entity{id: id, kind: "npc", floor: e.floor, x: x, y: y}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 || !w.residentWalkable(e, goal.x, goal.y) || len(w.aiResidentPath(e, goal)) != 0 {
+		t.Error("expected no learned or ordinary path to the unoccupied goal")
+		return nil
+	}
+	return ids
+}
+
+func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssistTask, request *assistHelpRequest, now *time.Time, gold int, obstacle *entity, wantWalk []assistRouteMove, noExit bool) {
 	t.Helper()
 	program := task.training.destination.program
 	checkpoint := request.plan.Checkpoint
@@ -830,6 +856,7 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 	// Observe the movement tick itself, before the interpreter can finish the script.
 	blockGoal := obstacle != nil && (activities.Point{obstacle.x, obstacle.y}) == checkpoint.Target
 	moved := false
+	var exitBlockers []int
 	var walked []assistRouteMove
 	for range 60 {
 		*now = now.Add(time.Second)
@@ -859,6 +886,14 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 					t.Error("expected the learned first step and its cached continuation")
 					return
 				}
+				if noExit {
+					exitBlockers = blockHelpWalkExits(t, w, e, task.goal)
+					if exitBlockers == nil {
+						return
+					}
+					wantWalk = wantWalk[:1]
+					continue
+				}
 				alternate := ordinaryHelpWalkAround(t, w, e, task.goal, wantWalk[1].Through)
 				if alternate == nil {
 					return
@@ -870,9 +905,10 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 	if !slices.Equal(walked, wantWalk) {
 		t.Errorf("retry walked %v, want route %v", walked, wantWalk)
 	}
-	if blockGoal && !isResident(obstacle) {
+	if noExit || (blockGoal && !isResident(obstacle)) {
+		landing := assistRoutePoint{e.floor, e.x, e.y}
 		if !moved || e.assistTask != task || task.state != "paused" || task.reason != assistReasonPath ||
-			task.help.checkpoint != checkpoint || task.help.attempts != 2 || task.help.progress != nil ||
+			task.training.step != checkpoint.Step || task.help.checkpoint != checkpoint || task.help.attempts != 2 || task.help.progress != nil ||
 			e.floor != checkpoint.Floor || (activities.Point{e.x, e.y}) == checkpoint.Target || w.aiActors.scriptHelp != want {
 			t.Errorf("expected a second pause before %v, at (%d,%d): %+v %+v", checkpoint.Target, e.x, e.y, task.result(), w.aiActors.scriptHelp)
 			return
@@ -881,10 +917,14 @@ func checkResidentWalkRetry(t *testing.T, w *World, e *entity, task *playerAssis
 		want.SharedSkips.Used++
 		want.Resident.Handback++
 		if w.stepResidentSharedAssist(e) || w.stepResidentSharedAssist(e) || e.assistTask != nil || r.sharedAssist != nil ||
+			(assistRoutePoint{e.floor, e.x, e.y}) != landing ||
 			r.sharedAssistHandback.id != program.ID || r.sharedAssistHandback.reason != assistReasonPath ||
 			residentHistoryCount(e.aiActor, program.Title) != 1 || task.help.calls != 1 || e.char.Gold != gold || w.aiActors.scriptHelp != want {
 			t.Errorf("expected a single handback of the retried walk: %+v %+v", task.result(), w.aiActors.scriptHelp)
 			return
+		}
+		for _, id := range exitBlockers {
+			delete(w.floors[checkpoint.Floor], id)
 		}
 		checkFreshResidentWalk(t, w, e, task, obstacle, now, gold, checkpoint, want)
 		return
