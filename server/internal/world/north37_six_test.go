@@ -88,6 +88,7 @@ func north37FinishPlayer(t *testing.T, w *World, id int, cl *fakeClient, reload 
 		var slots []int
 		var clerk int
 		exChar(w, id, func(e *entity) {
+			checkNorthNext(t, w, e, northSix, map[int]string{9: samugirStoreID, 10: mineID, 11: yamTripID, 12: northAxe, 13: yamTripID, 14: sadonID}[stage])
 			if !north37Continue(t, w, e, stage) || stage != 9 {
 				return
 			}

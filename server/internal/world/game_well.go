@@ -63,6 +63,10 @@ func publicGameGuide(question string) (residentGuideExcerpt, bool) {
 		return note, true
 	}
 	switch q {
+	case "北岛六连", "北岛六连怎么做", "北岛37":
+		return residentGuideExcerpt{Title: "北岛六连 · 按进度继续", Text: northSixGuide}, true
+	case "北岛十连", "北岛十连怎么做", "北岛34":
+		return residentGuideExcerpt{Title: "北岛十连 · 按进度继续", Text: northTenGuide}, true
 	case "恐龙博士", "恐龙博士①", "恐龙博士②", "恐龙博士怎么做", "哈鲁", "哈鲁任务", "哈鲁怎么交宠", "恐龙博士怎么交宠":
 		return residentGuideExcerpt{Title: "恐龙博士 · 两项委托", Text: doctorGuide}, true
 	case "萨岛环岛C线怎么走", "萨岛环岛C线怎么买票", "萨岛环岛C线怎么领赏", "萨岛环岛C线怎么领取奖励":

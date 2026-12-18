@@ -101,6 +101,7 @@ func north37Player(t *testing.T, flower bool) {
 	reload()
 	run := func(key string, pay bool) {
 		plan, _ := playerAssistPlan(playerQuestPrefix + key)
+		exChar(w, id, func(e *entity) { checkNorthNext(t, w, e, northSix, playerQuestPrefix+key) })
 		cmd := proto.AssistTaskControl{Action: "start", ID: playerQuestPrefix + key, ConfirmItems: plan.Reward.SpendItems}
 		if pay {
 			cmd.ConfirmGold = true
@@ -339,6 +340,7 @@ func north37Resident(t *testing.T, flower, six bool) {
 				checkNorth37Awards(t, w, e, 35000)
 				return
 			}
+			checkNorthNext(t, w, e, northSix, map[int]string{9: samugirStoreID, 10: mineID, 11: yamTripID, 12: northAxe, 13: yamTripID, 14: sadonID}[stage])
 			if !north37Continue(t, w, e, stage) {
 				return
 			}
@@ -434,6 +436,9 @@ func north37Resident(t *testing.T, flower, six bool) {
 			}
 			w.chooseResidentIntent(e)
 			bid := residentSelectedBid(e.aiActor.resident.intent)
+			if six {
+				checkNorthNext(t, w, e, northSix, playerQuestPrefix+want)
+			}
 			if bid.Quest != want || !w.runResidentScoredAction(e, bid) {
 				for _, v := range w.rankResidentActions(e, w.residentDecisionState(e)) {
 					if v.Goal != "" {

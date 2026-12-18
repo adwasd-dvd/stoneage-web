@@ -4818,3 +4818,33 @@ test("Haru continues one native leg at a time and keeps manual exchanges unarmed
   }
   assert.ok(!taskChoices(rows).some(g => g.handoff === "doctor"));
 });
+
+test("north itineraries keep independent goals, opt-in detours and the original menu", () => {
+  const rows = ["quest:marju-approach", "quest:mine-certificate", "quest:shell-flower",
+    "katan-well-merchant", "capture:74", "s2-97af12c2955a"].map(id => ({id, title:id, native:true}));
+  const menus = (six, ten, optional) => taskChoices(rows, [
+    {group:"north-37",script:six,hint:"六连"},
+    {group:"north-34",script:ten,hint:"十连"},
+    {group:"north-34-optional",script:optional}
+  ]);
+  const groups = menus(rows[0].id, rows[2].id, rows[3].id);
+  const short = groups.find(g => g.handoff === "north-37");
+  const long = groups.find(g => g.handoff === "north-34");
+  assert.equal(short.title, "北岛六连 · 按进度继续");
+  assert.deepEqual([...short.choices.keys()], [rows[0].id]);
+  assert.equal(long.target, rows[2].id);
+  assert.equal(long.choices.get(rows[3].id), "可选带路");
+  assert.ok(groups.some(g => g.title === "北岛小任务整合"));
+  for (const g of menus("", "", "").filter(g => g.handoff?.startsWith("north-"))) {
+    assert.equal(g.target, "");
+    assert.equal(g.choices.size, 0);
+  }
+  assert.ok(!taskChoices(rows).some(g => g.handoff?.startsWith("north-")));
+  rows.push({id:"quest:sot-D-1",native:true,title:"第一站",reason:"可选「第一站带路」。可选「补购返程羽毛」。"},
+    {id:"sot-d0-to-d1",native:true,title:"萨岛环岛 SOT-D · 第一站带路"},
+    {id:"sot-d1-to-d2",native:true,title:"第二站带路"},
+    {id:"quest:sot-D-1-buy",native:true,title:"补购返程羽毛"});
+  const station = menus("", "quest:sot-D-1", "").find(g => g.handoff === "north-34");
+  assert.deepEqual([...station.choices.keys()], ["quest:sot-D-1", "sot-d0-to-d1"]);
+  assert.equal(menus("", "missing", rows[3].id).find(g => g.handoff === "north-34").choices.size, 0);
+});

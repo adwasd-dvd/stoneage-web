@@ -28,6 +28,7 @@ func northIslandPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload fu
 	}
 	exChar(w, id, func(e *entity) {
 		south35Walk(w, e, aiWaypoint{x: 65, y: 58})
+		checkNorthNext(t, w, e, northTen, sotApproach)
 		if !walkAbu(t, w, e, sotApproach) || e.floor != 1000 || e.x != 33 || e.y != 57 || w.hasItem(e, 2575) || e.char.Gold != gold-cost {
 			t.Error("free walk", e.floor, e.x, e.y)
 		}
@@ -48,6 +49,7 @@ func northIslandPlayer(t *testing.T, w *World, cl *fakeClient, id int, reload fu
 			return
 		}
 		south35Walk(w, e, aiWaypoint{x: 33, y: 57})
+		checkNorthNext(t, w, e, northTen, map[bool]string{true: sotCSignup, false: sotDSignup}[c])
 		if c {
 			prize = playC(t, w, e)
 			cost += 2000
