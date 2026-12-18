@@ -14,7 +14,7 @@ func (w *World) mmPlayerStone(e *entity) int {
 		return 0
 	}
 	_, m, block := journeyPet(e)
-	if block != "" || m == nil || m.incubating() || m.Level >= 74 || m.Alloc == [4]int{50, 50, 50, 50} {
+	if block != "" || m == nil || m.incubating() || m.Level < 65 || m.Level >= 74 || m.Alloc == [4]int{50, 50, 50, 50} {
 		return 0
 	}
 	n := w.shinzoContactAt(fishingVillage, shinzoGrandmaContact)

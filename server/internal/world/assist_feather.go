@@ -53,7 +53,11 @@ func (w *World) usePlayerTrainingFeather(e *entity, task *playerAssistTask, step
 		w.pausePlayerAssistForFeather(e, step.To, "请确认使用羽毛，或手动飞到目的村庄后继续")
 		return
 	}
-	if slot, item := w.playerHeldFeather(e, step.To); item != nil {
+	target := ""
+	if t.hub != nil {
+		target = t.hub.target
+	}
+	if slot, item := w.routeFeather(e, target, step.To); item != nil {
 		t.confirmTicket = false
 		w.useWarp(e, slot, w.itemDef(item))
 		if e.floor != step.To {
@@ -61,6 +65,10 @@ func (w *World) usePlayerTrainingFeather(e *entity, task *playerAssistTask, step
 			return
 		}
 		t.step++
+		return
+	}
+	if target == mmSocketWalk {
+		w.pausePlayerAssistTask(e, "请重新核对渔村单人羽毛")
 		return
 	}
 	if t.boughtFeather {

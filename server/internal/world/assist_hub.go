@@ -143,6 +143,20 @@ func (w *World) assistHubRequest(e *entity, req proto.AssistPlanReq, previous *p
 	reply.Started = true
 }
 
+// Select exactly the same fare for quotation, validation and use. The
+// first ticket to Marina may be a party feather or a protected quest item.
+func (w *World) routeFeather(e *entity, target string, destination int) (int, *Item) {
+	if target != mmSocketWalk {
+		return w.playerHeldFeather(e, destination)
+	}
+	if destination == fishingVillage {
+		if slot := w.marefiaSoloFeather(e, 13062, "0 2000 65 58"); slot >= 0 {
+			return slot, e.inv[slot]
+		}
+	}
+	return -1, nil
+}
+
 func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScript, d residentTrainingDestination, q assistHubQuote, gap string) {
 	q.target, q.leg = id, w.hubLeg(e, id)
 	if plan, ok := playerAssistPlan(q.leg); ok {
@@ -158,14 +172,10 @@ func (w *World) assistHubPreview(e *entity, id string) (preview proto.AssistScri
 	if id == mmSocketWalk {
 		preview.Title = "带灵石回渔村找祖母"
 		preview.Purpose = "仅回渔村。落地再选 MM · 按进度继续，镶嵌须手动确认。"
-		if w.marefiaSoloFeather(e, 13062, "0 2000 65 58") < 0 {
-			gap = "请先备渔村单人羽毛 #13062，或自行回渔村"
-			return
-		}
 	}
-	_, held := w.playerHeldFeather(e, fishingVillage)
-	if id == mmSocketWalk && (held == nil || held.ID != 13062 || held.QuestReward || held.Merged) {
-		gap = "请先核对渔村单人羽毛 #13062"
+	_, held := w.routeFeather(e, id, fishingVillage)
+	if id == mmSocketWalk && held == nil {
+		gap = "请先备渔村单人羽毛 #13062，或自行回渔村"
 		return
 	}
 	def := w.itemDef(held)
@@ -263,17 +273,13 @@ func (w *World) checkAssistHub(e *entity, t *playerAssistTraining) bool {
 	}
 	q := t.hub
 	safe := w.hubLeg(e, q.target) == q.leg && e.party == nil
-	if q.target == mmSocketWalk {
-		slot, _ := w.playerHeldFeather(e, fishingVillage)
-		safe = safe && slot >= 0 && slot == w.marefiaSoloFeather(e, 13062, "0 2000 65 58") && q.item == 13062
-	}
 	// Intermediate maps on a free route may have different shops.
 	if safe && q.item == 0 && q.target != shinzoGrandma {
 		safe = w.caveHubEligible(e, q.target, q.leg)
 	}
 	if safe && q.item != 0 {
 		safe = !residentHasFreight(e) && !w.automaticWarpBlocked(e) && !noWarpFloors[e.floor] && e.floor == t.destination.script.Steps[0].Floor
-		if slot, item := w.playerHeldFeather(e, fishingVillage); item != nil {
+		if slot, item := w.routeFeather(e, q.target, fishingVillage); item != nil {
 			safe = safe && item.ID == q.item && (q.shop == 0 || t.boughtFeather)
 			// A newly bought return ticket may occupy the last slot. Only
 			// project its consumption for the cave check, never for warp safety.

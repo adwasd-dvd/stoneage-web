@@ -179,8 +179,8 @@ func TestMarefiaHuntRoad(t *testing.T) {
 				for i := 11; i <= 13 && e.char.HP >= 0 && e.char.HP*4 < w.stats(e).MaxHP*3; i++ {
 					w.itemUse(e, i, 0)
 				}
-				checkPlayerMMReturn(t, w, e, s)
 			})
+			checkPlayerMMReturn(t, w, id, cl, s)
 			if t.Failed() {
 				return
 			}
@@ -396,44 +396,81 @@ func checkMMSocketResult(t *testing.T, w *World, e *entity, s stoneHunt, before 
 	}
 }
 
-func checkPlayerMMReturn(t *testing.T, w *World, e *entity, s stoneHunt) {
+func checkPlayerMMReturn(t *testing.T, w *World, id int, cl *fakeClient, s stoneHunt) {
 	t.Helper()
-	if id, hint := w.marefiaJourney(e); id != mmSocketWalk {
-		t.Errorf("return %s %s", id, hint)
-		return
-	}
-	req := proto.AssistPlanReq{Parts: []string{mmSocketWalk}, Action: "hub"}
-	var pre, confirm proto.AssistPlanResult
-	w.assistHubRequest(e, req, nil, &pre)
-	if pre.Gap != "" || pre.Preview.Ticket == "" || !w.hasItem(e, 13062) || e.floor != s.Floor {
-		t.Errorf("preview %+v", pre)
-		return
-	}
-	prev := e.pendingPlan
-	e.pendingPlan = nil
-	req.Action, req.PlanID = "confirm-hub", pre.Preview.ID
-	var stale proto.AssistPlanResult
-	e.inv[10].Merged = true
-	w.assistHubRequest(e, req, prev, &stale)
-	if stale.Started || stale.Gap == "" || e.floor != s.Floor || !w.hasItem(e, 13062) {
-		t.Error("stale consent")
-	}
-	e.inv[10].Merged = false
-	w.assistHubRequest(e, req, prev, &confirm)
-	if !confirm.Started {
-		t.Error(confirm.Gap)
-		return
-	}
-	for i := 0; i < 5 && e.assistTask != nil; i++ {
-		w.tickPlayerAssistTasks()
-	}
-	id, hint := w.marefiaJourney(e)
-	if e.floor != 2000 || w.hasItem(e, 13062) || !w.hasItem(e, s.Item) || id != mmSocketWalk {
-		t.Errorf("flight %d %s %s", e.floor, id, hint)
-		if e.assistTask != nil {
-			t.Logf("task %+v", e.assistTask.result())
+	send := func(action, plan string) *proto.AssistPlanResult {
+		t.Helper()
+		cl.take()
+		w.AssistPlan(id, proto.AssistPlanReq{Action: action, Parts: []string{mmSocketWalk}, PlanID: plan})
+		result, ok := find[*proto.AssistPlanResult](cl.take())
+		if !ok {
+			t.Fatal("missing plan reply")
 		}
+		return result
 	}
+	var ticket, group *Item
+	w.Do(func() {
+		e := w.players[id]
+		if key, hint := w.marefiaJourney(e); key != mmSocketWalk {
+			t.Errorf("return %s %s", key, hint)
+			return
+		}
+		_, m, _ := journeyPet(e)
+		m.Level = 64
+	})
+	if t.Failed() {
+		return
+	}
+	if send("hub", "").Gap == "" {
+		t.Fatal("preview below 65")
+	}
+	w.Do(func() {
+		e := w.players[id]
+		_, m, _ := journeyPet(e)
+		m.Level = 65
+		// Put a group ticket before the actual fare.
+		ticket = e.inv[10]
+		group = w.newItem(w.game.Items[13042])
+		for i := len(e.inv) - 1; i > 10; i-- {
+			if e.inv[i] == nil {
+				e.inv[i], e.inv[10] = ticket, group
+				return
+			}
+		}
+		t.Error("no space for ticket")
+	})
+	pre := send("hub", "")
+	if pre.Gap != "" || pre.Preview.Ticket == "" {
+		t.Fatalf("preview %+v", pre)
+	}
+	w.Do(func() { ticket.Merged = true })
+	if result := send("confirm-hub", pre.Preview.ID); result.Started || result.Gap == "" {
+		t.Fatal("stale consent")
+	}
+	w.Do(func() { ticket.Merged = false })
+	if result := send("confirm-hub", pre.Preview.ID); result.Started || result.Gap == "" {
+		t.Fatal("replayed confirmation")
+	}
+	pre = send("hub", "")
+	if result := send("confirm-hub", pre.Preview.ID); !result.Started {
+		t.Fatal(result.Gap)
+	}
+	w.Do(func() {
+		e := w.players[id]
+		for i := 0; i < 5 && e.assistTask != nil; i++ {
+			w.tickPlayerAssistTasks()
+		}
+		key, hint := w.marefiaJourney(e)
+		if e.inv[10] != group || w.countItem(e, 13042) != 1 {
+			t.Error("spent group ticket")
+		}
+		if e.floor != 2000 || w.hasItem(e, 13062) || !w.hasItem(e, s.Item) || key != mmSocketWalk {
+			t.Errorf("flight %d %s %s", e.floor, key, hint)
+			if e.assistTask != nil {
+				t.Logf("task %+v", e.assistTask.result())
+			}
+		}
+	})
 }
 
 // Check the published price and landing separately from the staged trip
