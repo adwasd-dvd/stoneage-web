@@ -488,17 +488,37 @@ func (w *World) residentAtExchangeCounter(e *entity) bool {
 		(e.floor == r.circuit.villageFloor || e.floor == r.circuit.homeFloor)
 }
 
+// Experience cannot lift a pet's level cap or open an unsafe route.
+// Count a reliable reserve at the same half-health threshold used by
+// fordVeteran. This is a spending check, not permission to travel.
+func (w *World) residentCappedWithReserve(e *entity, active *Pet) bool {
+	if active == nil || active.LimitLevel <= 0 || active.Level < active.LimitLevel {
+		return false
+	}
+	for slot, p := range e.pets.Pets {
+		if slot == e.pets.Battle || !w.residentBattlePetAvailable(e, slot) || p.Level+residentSpendWeakPetGap < e.char.Level {
+			continue
+		}
+		if w.canCareForPet(e, p) && p.HP*2 >= w.petMaxHP(p) && w.petLoyalty(e, p) >= residentReliableBackupLoyalty {
+			return true
+		}
+	}
+	return false
+}
+
 // residentSpendTrigger is the base reason to consider spending and its
 // funnel kind; the rank trigger (#608) is checked separately.
 func (w *World) residentSpendTrigger(e *entity) (string, int) {
 	r := e.aiActor.resident
 	pet := w.petAt(e, e.pets.Battle)
+	cappedWithReserve := w.residentCappedWithReserve(e, pet)
+	noRoute := r.stall.key.Kind == residentVillageWait || r.stall.key.Kind == residentTrainingRouteStall
 	switch {
 	case pet == nil:
 		return "没有战宠", spendTriggerNoPet
-	case pet.Level+residentSpendWeakPetGap < e.char.Level:
+	case pet.Level+residentSpendWeakPetGap < e.char.Level && !cappedWithReserve:
 		return fmt.Sprintf("战宠 Lv.%d 跟不上人物 Lv.%d", pet.Level, e.char.Level), spendTriggerWeakPet
-	case r.stall.count >= residentSpendStalls:
+	case r.stall.count >= residentSpendStalls && !(cappedWithReserve && noRoute):
 		return fmt.Sprintf("练级卡住（已排查 %d 次）", r.stall.count), spendTriggerStall
 	case r.netPoints() >= residentSpendSurplus:
 		return "行为分有富余", spendTriggerSurplus
