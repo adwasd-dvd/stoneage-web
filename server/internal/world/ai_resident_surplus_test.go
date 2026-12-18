@@ -129,7 +129,35 @@ func TestResidentPersonalMaterial(t *testing.T) {
 		if w.dropResidentFieldJunk(e) {
 			t.Fatal("lost active ingredient")
 		}
-		r.workLedger.Entries[0].Status = residentWorkDone
+		const key = "script:future"
+		task := &r.workLedger.Entries[0]
+		task.Key = key
+		task.Status = residentWorkDone
+		r.workLedger.Blocked = []residentWorkBlock{{Key: key, Reason: residentBlockItem, Bid: bid, NeedItem: activities.ContractItem{ID: id}, NeedCount: 2}}
+		b := &r.workLedger.Blocked[0]
+		if w.dropResidentFieldJunk(e) {
+			t.Fatal("lost ingredient during active block")
+		}
+		b.Released = *now
+		task.Status = residentWorkPaused
+		if w.dropResidentFieldJunk(e) {
+			t.Fatal("released wait is not an abandoned task")
+		}
+		task.Status = residentWorkDropped
+		b.earnStartUntil = now.Add(time.Minute)
+		if w.dropResidentFieldJunk(e) {
+			t.Fatal("lost ingredient during savings window")
+		}
+		b.earnStartUntil = time.Time{}
+		r.workLedger.Resume = &residentWorkResume{Key: key, Bid: bid}
+		if w.dropResidentFieldJunk(e) {
+			t.Fatal("lost ingredient pending resume")
+		}
+		r.workLedger.Resume = nil
+		if w.residentMaterialNeeded(e, g.Items[id]) {
+			t.Fatal("historical block reserved ingredient for dropped task")
+		}
+		task.Status = residentWorkDone
 		for _, mat := range []int{11899, 1568} {
 			e.inv[data.EquipSlots+1] = w.newItem(g.Items[mat])
 			e.inv[data.EquipSlots+2] = w.newItem(g.Items[mat])

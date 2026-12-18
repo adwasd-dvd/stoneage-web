@@ -71,7 +71,16 @@ func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
 	}
 	if l := r.workLedger; l != nil {
 		for _, b := range l.Blocked {
-			if contractItemMatches(d, b.NeedItem) || uses(b.Bid) {
+			if !contractItemMatches(d, b.NeedItem) && !uses(b.Bid) {
+				continue
+			}
+			// Released records survive for retry accounting. Only a closed
+			// short task proves the owner no longer plans to use its inputs.
+			// Missing entries may still resume by key after eviction.
+			x := l.find(residentTierShort, b.Key)
+			now := w.now()
+			if b.Key == "" || b.Released.IsZero() || now.Before(b.Released) || x == nil || !residentWorkClosed(x.Status) ||
+				now.Before(b.earnStartUntil) || b.Filler != nil || b.checkpoint != nil || b.materialRetry != nil || b.materialTrip != "" || r.canResumeScriptGap(b.Key, now) {
 				return true
 			}
 		}
