@@ -532,7 +532,7 @@ func (w *World) stackResidentBag(e *entity, packMeat bool) bool {
 			}
 		} else if def.UseFunc != "" || (def.Type != data.ItemDish && def.Type != data.ItemOther) {
 			continue
-		} else if w.residentProtectedItem(def) {
+		} else if w.residentProtectedItem(def) || eggIngredientID(it.ID) && w.residentLedgerMode() == residentLedgerOn {
 			if !personalMaterial(it.ID) || residentExchangeDrop(it.ID) || w.residentLedgerMode() != residentLedgerOn ||
 				it.Dur != 0 || def.VanishDrop || w.residentProgramItems().recipeInputs[it.ID] {
 				continue

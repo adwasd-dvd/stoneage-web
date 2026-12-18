@@ -18,6 +18,10 @@ func residentExchangeDrop(id int) bool {
 }
 
 func (w *World) residentMaterialNeeded(e *entity, d *data.ItemDef) bool {
+	// A different data pack may reuse an ID. Never free stock based on ID alone.
+	if eggIngredientID(d.ID) && eggIngredientUse(d) == "" {
+		return true
+	}
 	r := e.aiActor.resident
 	if e.party != nil || e.assistOffer != nil || e.assistTask != nil || residentHasFreight(e) ||
 		r.nativeRouteID != "" || r.sharedAssist != nil || r.scriptCheckpoint != nil || r.prepTrip != nil ||
@@ -117,7 +121,7 @@ type residentMaterialFind struct {
 }
 
 func personalMaterial(id int) bool {
-	return residentExchangeDrop(id) || id == 1568 || id == 1572 || id == 11899
+	return residentExchangeDrop(id) || eggIngredientID(id) || id == 11899
 }
 
 func (w *World) noteResidentMaterial(e *entity, a *data.EncountArea, id int) {

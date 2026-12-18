@@ -72,6 +72,7 @@ type AIActorBrain struct {
 	travelGuideIndex          travelGuideIndex
 	marefiaGuide              []MarefiaFact
 	materialGuide             map[int]materialSource
+	eggUses                   map[string]string
 }
 
 // NewActorBrain shares the configured model while giving background planning a

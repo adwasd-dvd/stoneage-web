@@ -14,14 +14,15 @@ import (
 // Public facts only. Script targets describe possible drops, never a
 // promise that the route is loaded, affordable or reachable by this actor.
 type materialSource struct {
-	ID     int    `json:"itemID"`
-	Name   string `json:"name"`
-	Enemy  string `json:"enemy"`
-	Map    string `json:"map"`
-	Floor  int    `json:"floor"`
-	X      int    `json:"x"`
-	Y      int    `json:"y"`
-	script string
+	ID      int    `json:"itemID"`
+	Purpose string `json:"purpose,omitempty"`
+	Name    string `json:"name"`
+	Enemy   string `json:"enemy"`
+	Map     string `json:"map"`
+	Floor   int    `json:"floor"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	script  string
 }
 
 type materialReference struct {
@@ -49,7 +50,7 @@ func materialAt(g *data.Game, id int, t arrivalTarget) (materialSource, bool) {
 		for _, spawn := range battle.PickEnemies(g.Battle, a, rng, battle.EncounterCharacter{}) {
 			for k, drop := range spawn.Enemy.Items {
 				if drop == id && spawn.Enemy.ItemProbs[k] > 0 && spawn.Temp.Name != "" {
-					return materialSource{ID: id, Name: g.Items[id].Name, Enemy: spawn.Temp.Name, Map: f.Name, Floor: f.ID, X: t.x, Y: t.y}, true
+					return materialSource{ID: id, Purpose: eggIngredientUse(g.Items[id]), Name: g.Items[id].Name, Enemy: spawn.Temp.Name, Map: f.Name, Floor: f.ID, X: t.x, Y: t.y}, true
 				}
 			}
 		}
@@ -57,9 +58,51 @@ func materialAt(g *data.Game, id int, t arrivalTarget) (materialSource, bool) {
 	return materialSource{}, false
 }
 
+// These are ingredients, not the finished drugs or the grinding powder.
+func eggIngredientID(id int) bool { return id >= 1566 && id <= 1585 }
+
+func eggIngredientUse(d *data.ItemDef) string {
+	if d == nil || !eggIngredientID(d.ID) || d.Type != data.ItemDish || d.UseFunc != "" || d.DropAtLogout || d.VanishDrop {
+		return ""
+	}
+	level, stat := (d.ID-1566)/4, (d.ID-1566)%4
+	name := []string{"水青", "麻黄", "金线", "新月", "双星"}[level] + []string{"果", "藻", "芽", "蕨"}[stat]
+	memo := "宠物蛋" + []string{"一", "二", "三", "四", "五"}[level] + "级加" + []string{"血", "防", "攻", "敏"}[stat] + "药剂材料"
+	if d.Name != name || strings.TrimSpace(d.Memo) != memo {
+		return ""
+	}
+	return memo
+}
+
+func (b *AIActorBrain) loadEggUses(items map[int]*data.ItemDef) {
+	b.eggUses = make(map[string]string)
+	for id := 1566; eggIngredientID(id); id++ {
+		d := items[id]
+		if use := eggIngredientUse(d); use != "" && d.ID == id {
+			b.eggUses[d.Name] = use
+		}
+	}
+}
+
+func eggUseQuestion(q string) string {
+	q = strings.TrimRight(strings.Join(strings.Fields(q), ""), "？?。！!")
+	for _, suffix := range []string{"有什么用", "有啥用", "能做什么", "是干什么的", "要留吗", "能丢吗", "用途"} {
+		if name, ok := strings.CutSuffix(q, suffix); ok {
+			return name
+		}
+	}
+	return ""
+}
+
 // LoadMaterialGuide snapshots the same public facts for the guide CLI,
 // resident chat and planning before the shared brain starts serving.
 func (b *AIActorBrain) LoadMaterialGuide(g *data.Game) {
+	if g == nil {
+		b.materialGuide = nil
+		b.eggUses = nil
+		return
+	}
+	b.loadEggUses(g.Items)
 	b.materialGuide = make(map[int]materialSource)
 	for script, t := range arrivalTargets {
 		for _, id := range []int{t.item, t.secondItem} {
@@ -103,6 +146,9 @@ func materialQuestion(question string) string {
 }
 
 func (b *AIActorBrain) materialAnswer(question string) []residentGuideExcerpt {
+	if name := eggUseQuestion(question); name != "" && b.eggUses[name] != "" {
+		return []residentGuideExcerpt{{Title: name + " · 药材用途", Text: name + "是" + b.eggUses[name] + "。近期准备制药或任务需要就留足，暂时不用可先合堆或寄存。腾格前先确认能否补打，别只凭攻略丢掉最后一份。"}}
+	}
 	name := materialQuestion(question)
 	if name == "" {
 		return nil
@@ -144,12 +190,17 @@ func (w *World) materialForGap(e *entity, b *residentWorkBlock) *materialReferen
 // and map data when the question names a material with a known source.
 func (b *AIActorBrain) LoadMaterialQuestion(root, pack, question string) {
 	b.materialGuide = nil
+	b.eggUses = nil
 	name := materialQuestion(question)
 	if name == "" {
 		return
 	}
 	items, err := data.LoadItems(root)
 	if err != nil {
+		return
+	}
+	b.loadEggUses(items)
+	if b.eggUses[eggUseQuestion(question)] != "" {
 		return
 	}
 	for id, d := range items {
