@@ -1120,6 +1120,16 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		}
 		bid := residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: e.inv[out]}
 		if trip.walk == mmPool {
+			dry, pack := *e, *e.inv
+			dry.inv = &pack
+			for i, it := range pack {
+				if it != nil && it.ID == 1513 {
+					pack[i] = nil
+				}
+			}
+			if w.residentRecoverySlot(&dry, false, false) >= 0 || w.takeResidentMarefiaLeg(&dry, bid) || dry.floor != e.floor || pack[out] != bid.practiceFeather {
+				t.Fatal("spent outbound feather without MP supplies")
+			}
 			gate := w.mmRedKeeper()
 			if gate == nil {
 				t.Fatal("missing red gate")

@@ -181,6 +181,11 @@ func (w *World) residentFordLeg(e *entity) (*Pet, string) {
 			return nil, ""
 		}
 		landing := afterPracticeFlight(e, ticket, site.village, site.x, site.y)
+		// This long trip can exhaust equipped healing spirits. Do not spend
+		// the outbound feather without a usable field MP recovery option.
+		if trip.walk == mmPool && w.residentRecoverySlot(&landing, false, false) < 0 {
+			return nil, ""
+		}
 		// At 55 the same village ticket is needed twice. Check the bag
 		// after the first use so the remaining ticket is a distinct use.
 		if trip.cap > 45 && !w.fordReturnReady(&landing, trip, m) {
