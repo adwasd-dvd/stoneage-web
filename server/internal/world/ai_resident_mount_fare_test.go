@@ -68,3 +68,48 @@ func TestResidentMountFare(t *testing.T) {
 
 	})
 }
+
+func TestResidentJiajiaMountFare(t *testing.T) {
+	testCaptureStorageAt(t, arrivalTarget{floor: fishingVillage, x: 64, y: 58}, func(t *testing.T, w *World, e *entity, _ *activities.Script) {
+		e.char.Sprite = 100005
+		for _, plan := range residentActivities {
+			e.setEventDone(plan.Event)
+		}
+		p := w.aiActors.scripts[jiajiaMountFlight]
+		_, price := w.residentScriptFeatherQuote(e, 3000)
+		if p == nil || price <= 0 {
+			t.Fatal("missing flight or fare")
+		}
+		e.aiActor.resident.credit.Principal = 180
+		need := w.residentProtectedGold(e) + price + petPoolCost(e)
+		e.char.Gold = need - 1
+		if f := w.residentMountFare(e); f.Delta <= 0 || !strings.Contains(f.Label, "贝鲁卡") || !strings.Contains(f.Label, "还差 1 石币") {
+			t.Errorf("missing saving reason: %+v", f)
+		}
+		if e.char.Gold != need-1 || len(e.pets.Pool) != 0 || e.aiActor.resident.script != nil {
+			t.Fatal("preview changed resident")
+		}
+		if _, _, obj := w.residentTransportOpportunity(e, p, w.residentDecisionState(e)); obj == jiajiaMountHunt {
+			t.Fatal("short on deposit")
+		}
+		standby := e.pets.Standby
+		e.pets.Standby |= 1 << 4
+		if w.residentMountFare(e).Delta != 0 {
+			t.Fatal("no safe deposit")
+		}
+		e.pets.Standby = standby
+		old := e.inv[data.EquipSlots]
+		e.inv[data.EquipSlots] = w.newItem(w.game.Items[2609])
+		if w.residentMountFare(e).Delta != 0 {
+			t.Fatal("warp blocked")
+		}
+		e.inv[data.EquipSlots] = old
+		e.char.Gold = need
+		if w.residentMountFare(e).Delta != 0 {
+			t.Fatal("already funded")
+		}
+		if rate, _, obj := w.residentTransportOpportunity(e, p, w.residentDecisionState(e)); obj != jiajiaMountHunt || rate <= 0 {
+			t.Errorf("fully funded but ineligible: %q %g", obj, rate)
+		}
+	})
+}

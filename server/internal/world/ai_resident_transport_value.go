@@ -102,7 +102,9 @@ func (w *World) residentTransportOpportunity(e *entity, p *activities.Script, st
 			if e.pets.free() < 0 {
 				cost += petPoolCost(e)
 			}
-			if rate := residentFirstMountValue - .45 - float64(cost)/float64(max(300, state.Spendable/4)); rate > best {
+			// This is a one-time investment. Price it against spendable
+			// cash like a pet deposit, not the recurring travel allowance.
+			if rate := residentFirstMountValue - .45 - float64(cost)/float64(max(1, state.Spendable)); rate > best {
 				return rate, fmt.Sprintf("去加加村捕捉首只骑宠贝鲁卡，交通和寄存预计 %d 石币", cost), jiajiaMountHunt
 			}
 		}

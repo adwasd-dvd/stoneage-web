@@ -61,5 +61,30 @@ func (w *World) residentMountFare(e *entity) residentScoreFactor {
 		}
 		return residentScoreFactor{fmt.Sprintf("为「%s」准备出行费用，保留治疗费与欠款后还差 %d 石币", p.Title, total-e.char.Gold), 1.2}
 	}
+	flight := w.aiActors.scripts[jiajiaMountFlight]
+	if flight == nil || flight.StartFeather != 3000 || w.residentWorkBlocked(e, residentBid{Goal: "script", Script: flight.ID}) ||
+		!w.residentFirstMountRoute(e, arrivalTargets[jiajiaMountHunt]) {
+		return residentScoreFactor{}
+	}
+	probe := *e
+	probe.char.Gold = math.MaxInt
+	feather, cost := w.residentScriptFeatherQuote(&probe, flight.StartFeather)
+	if feather == nil {
+		return residentScoreFactor{}
+	}
+	if e.pets.free() < 0 {
+		cost += petPoolCost(e)
+	}
+	probe.char.Gold = w.residentProtectedGold(e) + cost
+	if cost == 0 || probe.char.Gold <= e.char.Gold {
+		return residentScoreFactor{}
+	}
+	if _, ok := w.residentScriptStart(&probe, flight); !ok {
+		return residentScoreFactor{}
+	}
+	// Validate the connecting hunt as well as the trip at exactly this budget.
+	if _, _, goal := w.residentTransportOpportunity(&probe, flight, w.residentDecisionState(&probe)); goal == jiajiaMountHunt {
+		return residentScoreFactor{fmt.Sprintf("为加加村捕捉贝鲁卡准备出行费用，保留治疗费与欠款后还差 %d 石币", probe.char.Gold-e.char.Gold), 1.2}
+	}
 	return residentScoreFactor{}
 }
