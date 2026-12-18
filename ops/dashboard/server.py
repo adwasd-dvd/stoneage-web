@@ -1392,6 +1392,16 @@ def planner_totals(reported, line_count):
     total["forum_flights"] = dict(lines=len(forum), **{
         k: sum(f[k] for f in forum) for k in ("paid", "advanced", "promoted")
     }) if forum else None
+    # Each preparation consumes one offer and can credit at most one milestone.
+    keys = ("offers", "preparations", "route_starts", "pet_levels")
+    fields = tuple("training_" + k for k in keys)
+    training = [m for m in models if valid(m, fields)
+                and m["training_route_starts"] + m["training_pet_levels"] <= m["training_preparations"]
+                <= m["training_offers"] <= m["calls"]
+                and m["training_preparations"] <= m["dispatched"]]
+    total["training"] = dict(lines=len(training), **{
+        k: sum(m["training_" + k] for m in training) for k in keys
+    }) if training else None
     # A purchase callback can precede a timeout of the same trip.
     # Only failed trips and actual withdrawals are disjoint dispatches.
     fields = ("supplies_bought", "supplies_withdrawn", "supply_failed", "supply_gold")

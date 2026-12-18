@@ -502,6 +502,26 @@ console.log(JSON.stringify([
         partial = dashboard.work_blocks([line(new), line({}), {"humans": 0}])["planner"]
         self.assertEqual((partial["lines"], partial["model_lines"], partial["outcome_lines"]), (3, 1, 1))
 
+    def test_planner_training(self):
+        old = dict(calls=5, dispatched=3, changed=1, completed=0)
+        empty = dict(old, training_offers=0, training_preparations=0,
+                     training_route_starts=0, training_pet_levels=0)
+        row = dict(empty, training_offers=4, training_preparations=2,
+                   training_route_starts=1, training_pet_levels=1, private="secret")
+
+        def aggregate(*rows):
+            return dashboard.planner_totals([{"model": m} for m in rows], len(rows))["training"]
+
+        self.assertIsNone(aggregate(old))
+        self.assertEqual(aggregate(old, empty, row, dict(row, training_pet_levels=0)),
+                         dict(lines=3, offers=8, preparations=4, route_starts=2, pet_levels=1))
+        for bad in (dict(training_pet_levels=None), dict(training_route_starts=True),
+                    dict(training_offers=6), dict(training_preparations=-1), dict(training_offers=1),
+                    dict(dispatched=1), dict(training_pet_levels=2)):
+            with self.subTest(bad=bad):
+                self.assertIsNone(aggregate(dict(row, **bad)))
+                self.assertEqual(aggregate(empty, dict(row, **bad)), aggregate(empty))
+
     def test_planner_floor_rechecks(self):
         old = dict(calls=8, dispatched=2, changed=1, completed=0)
         base = dict(old, stale=5, stale_before_callback=dict(floor=2, private="secret"),
@@ -592,12 +612,21 @@ const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outc
 const floor_stale = {lines: 2, before: 3, after: 1};
 const floor_rechecks = {lines: 1, queued: 2, sent: 0};
 const supply = {lines: 2, bought: 2, withdrawn: 1, failed: 1, gold: 70};
-const rows = [{}, {floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
-              {floor_stale, floor_rechecks, supply}];
+const training = {lines: 2, offers: 4, preparations: 3, route_starts: 1, pet_levels: 1};
+const rows = [{}, {training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
+              {floor_stale, floor_rechecks, supply, training}];
 console.log(JSON.stringify(cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}))));
 """
         cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
         missing, empty, mixed = (next(c for c in group if "补票" in c) for group in cards)
+        absent, empty_training, active = (next(c for c in group if "练级准备" in c) for group in cards)
+        self.assertIn("暂无有效回执", absent)
+        self.assertIn("暂无可选方案样本", empty_training)
+        self.assertIn("覆盖 1/3 条线路", empty_training)
+        self.assertIn("提供方案 4 次，派发准备动作 3 次", active)
+        self.assertIn("覆盖 2/3 条线路", active)
+        self.assertIn("售杂物后启动原路线 1 次，原出战宠在目标区域升级 1 次", active)
+        self.assertIn("无法据此判断原目标是否接回", active)
         unknown, zero, actual = (next(c for c in group if "模型补给" in c) for group in cards)
         self.assertIn("暂无有效回执", unknown)
         self.assertIn("暂无执行结果", zero)
