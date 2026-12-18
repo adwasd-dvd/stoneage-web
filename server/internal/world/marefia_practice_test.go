@@ -14,16 +14,31 @@ import (
 	"sa/server/internal/proto"
 )
 
+// New initializes moving vehicles and time-dependent NPCs from the host clock.
+// Align their initial state before starting a simulated login.
+func setPracticeClock(w *World, at *time.Time) {
+	w.now = func() time.Time { return *at }
+	w.updateTimeMen()
+	for _, n := range w.buses {
+		b := n.bus
+		b.at, b.lastLoop, b.nextLoop = *at, *at, at.Add(w.busInterval(b))
+	}
+}
+
 func TestResidentMarefiaFirstPractice(t *testing.T) {
 	for _, tc := range []struct{ fixed, visitor, walk, loss bool }{
 		{}, {fixed: true}, {walk: true}, {walk: true, fixed: true}, {walk: true, visitor: true}, {walk: true, loss: true},
 	} {
 		fixed := tc.fixed
 		w, db, g := setup(t)
+		// Advance one clock through the simulated logins. A new World must
+		// see the same instant when loading the saved resident.
+		now := time.Date(2026, time.December, 18, 2, 0, 0, 0, time.UTC)
 		var veteran int
+		w.Do(func() { start := now; setPracticeClock(w, &start) })
 		loadSealLibrary(t, w, true)
 		w.Do(func() {
-			now, clock := w.now(), w.now
+			clock := w.now
 			defer func() { w.now = clock }()
 			w.now = func() time.Time { return now }
 			w.Rules.EncounterRate = 1
@@ -149,6 +164,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("flush failed")
 		}
 		next := New(g, db, slog.Default(), 1)
+		setPracticeClock(next, &now)
 		defer close(next.saves)
 		defer next.Flush(8 * time.Second)
 		if err := next.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -190,8 +206,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 		w.Rules.EncounterRate = 1
 		w.Rules.ShareExp = true
 		w.rnd = rand.New(rand.NewPCG(2097, 1))
-		now := w.now()
-		w.now = func() time.Time { return now }
+
 		var spirit *Pet
 		for _, m := range e.pets.Pets {
 			if m != nil && m.TempNo == transPetRebel {
@@ -233,6 +248,9 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 				room := e.fight.room
 				if room.npc != nil && isKatanBridgeGuard(room.npc) {
 					guards++
+					if tc.loss {
+						t.Log("bridge challenge", guards, i, profile.goal, r.lastScript)
+					}
 					if tc.loss && guards == 1 {
 						if r.sharedAssist == nil || r.sharedAssist.id != mmKatanFromCamp {
 							t.Fatal("unexpected first guard objective")
@@ -308,6 +326,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 					t.Fatal("wake flush")
 				}
 				w = New(g, db, slog.Default(), 1)
+				setPracticeClock(w, &now)
 				defer close(w.saves)
 				defer w.Flush(8 * time.Second)
 				if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -353,7 +372,10 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			e.stepTokens = StepBurst
 			now = now.Add(time.Second)
 			w.tickPlayerAssistTasks()
-			w.stepAIActors(now, true, false, false)
+			// tickPlayerAssistTasks may have opened the bridge fight. The loop
+			// above must observe it before the AI can win in a single turn.
+			observeGuard := e.fight != nil && isKatanBridgeGuard(e.fight.room.npc)
+			w.stepAIActors(now, !observeGuard, false, false)
 		}
 		if fixed != cleared || tc.visitor != bridgeWound || fixed != injured || (!tc.loss && guards != 1) || tc.loss && (!resumed || guards < 2) || fights == 0 || tc.visitor != interrupted || !interrupted && r.lastScript != mmKatanFromCamp || e.floor != 1400 || e.x != 72 || e.y != 107 || spirit.Level != 15 || spirit.LimitLevel != 20 || e.pets.Battle != 2 {
 			t.Fatal("Katan handoff", tc, guards, fights, r.lastScript, e.floor, e.x, e.y, spirit.Level, spirit.LimitLevel, e.pets.Battle)
@@ -363,6 +385,7 @@ func TestResidentMarefiaFirstPractice(t *testing.T) {
 			t.Fatal("Katan flush")
 		}
 		after := New(g, db, slog.Default(), 1)
+		setPracticeClock(after, &now)
 		defer close(after.saves)
 		defer after.Flush(8 * time.Second)
 		if err := after.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -470,6 +493,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("flush")
 	}
 	reload := New(after.game, after.db, slog.Default(), 1)
+	setPracticeClock(reload, &now)
 	defer close(reload.saves)
 	defer reload.Flush(8 * time.Second)
 	if err := reload.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -496,8 +520,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	reload.Rules.ShareExp = true
 	reload.Rules.EncounterRate = 1
 	reload.rnd = rand.New(rand.NewPCG(2116, 1))
-	now = reload.now()
-	reload.now = func() time.Time { return now }
+
 	spirit := back.pets.Pets[mmSlot]
 	picked := false
 	for i := 0; i < 6000 && spirit.LimitLevel == 20; i++ {
@@ -526,6 +549,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("Kel flush")
 	}
 	end := New(after.game, after.db, slog.Default(), 1)
+	setPracticeClock(end, &now)
 	defer close(end.saves)
 	defer end.Flush(8 * time.Second)
 	if err := end.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -546,7 +570,6 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	end.Rules.ShareExp = true
 	end.Rules.EncounterRate = 1
 	end.rnd = rand.New(rand.NewPCG(2129, 1))
-	end.now = func() time.Time { return now }
 	end.healPets(arrived)
 	arrived.char.HP = end.stats(arrived).MaxHP
 	// Pack the onward solo feather with the Kel supplies, keeping room for drops.
@@ -603,6 +626,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("practice flush")
 	}
 	last := New(end.game, end.db, slog.Default(), 1)
+	setPracticeClock(last, &now)
 	defer close(last.saves)
 	defer last.Flush(8 * time.Second)
 	if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -626,8 +650,6 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	last.healPets(e)
 	e.char.HP, e.char.MP = last.maxHPMP(e)
 	last.Rules.EncounterRate = 0
-	now = last.now()
-	last.now = func() time.Time { return now }
 	gold := e.char.Gold
 	mm = e.pets.Pets[mmSlot]
 	t.Log("airport departure", e.floor, e.x, e.y, gold, last.residentDiscretionaryGold(e), last.freeBagSlots(e), done.resident.intent.Goal)
@@ -649,7 +671,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			last = New(end.game, end.db, slog.Default(), 1)
 			defer close(last.saves)
 			defer last.Flush(8 * time.Second)
-			last.now = func() time.Time { return now }
+			setPracticeClock(last, &now)
 			if err := last.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
@@ -694,6 +716,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("final airport flush")
 	}
 	saved := New(end.game, end.db, slog.Default(), 1)
+	setPracticeClock(saved, &now)
 	defer close(saved.saves)
 	defer saved.Flush(8 * time.Second)
 	if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -718,15 +741,24 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 	}
 	saved.Rules.ShareExp = true
 	saved.Rules.EncounterRate = 1
+	saved.RecordAIHistory = true
 	saved.healPets(re)
-	saved.addItem(re.inv, saved.newItem(saved.game.Items[13064]))
+	if saved.addItem(re.inv, saved.newItem(saved.game.Items[13064])) < 0 {
+		t.Fatal("no room for Kalu ticket")
+	}
+	// Reuse medicine carried from Kel. Top up a short pack only when there is room for drops.
 	for range 14 {
-		saved.addItem(re.inv, saved.newItem(saved.game.Items[1506]))
+		if saved.freeBagSlots(re) <= 1 {
+			break
+		}
+		if saved.addItem(re.inv, saved.newItem(saved.game.Items[1506])) < 0 {
+			t.Fatal("cannot pack island medicine")
+		}
 	}
 	re.char.HP, re.char.MP = saved.maxHPMP(re)
-	now = saved.now()
-	saved.now = func() time.Time { return now }
+
 	mm = re.pets.Pets[mmSlot]
+	t.Log("island supplies", saved.freeBagSlots(re), saved.countItem(re, 1506), saved.residentPetPracticeOffer(re), saved.fieldPracticeReady(re, mmSlot), saved.residentTripCommitment(re))
 	fights = 0
 	resumed := false
 	for i := 0; i < 16000 && mm.Level < 30; i++ {
@@ -749,7 +781,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 			saved = New(end.game, end.db, slog.Default(), 1)
 			defer close(saved.saves)
 			defer saved.Flush(8 * time.Second)
-			saved.now = func() time.Time { return now }
+			setPracticeClock(saved, &now)
 			if err := saved.LoadAIActors(t.Context(), 1, 1); err != nil {
 				t.Fatal(err)
 			}
@@ -757,6 +789,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 				t.Fatal(err)
 			}
 			saved.EnableAIResidentExpeditions()
+			saved.RecordAIHistory = true
 			saved.Rules.ShareExp, saved.Rules.EncounterRate = true, 1
 			final = saved.aiActors.profiles[aiCompanionProfiles]
 			for _, o := range saved.aiActors.profiles {
@@ -778,12 +811,18 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		saved.tickPlayerAssistTasks()
 		saved.stepAIActors(now, true, false, false)
 		if re.floor != 5540 && re.floor != 5542 {
+			for _, v := range final.history {
+				if v.Kind == "补给" && !strings.Contains(v.Text, "恢复") {
+					t.Log("supply decision", v.Text)
+				}
+			}
+			t.Log("early return", saved.freeBagSlots(re), saved.countItem(re, 1506), re.char.HP, re.char.MP, final.resident.returning, final.resident.defeats)
 			break
 		}
 	}
 	t.Log("poru result", mm.Level, fights, re.floor, re.x, re.y, re.pets.Battle, mm.HP)
 	if !resumed || mm.Level != 30 {
-		t.Fatal("poru training", resumed, mm.Level, re.floor, re.pets.Battle)
+		t.Fatal("poru training", resumed, mm.Level, re.floor, re.pets.Battle, final.goal, final.resident.intent.Goal)
 	}
 	saved.Rules.EncounterRate = 0
 	for i := 0; i < 1800 && mm.LimitLevel == 30; i++ {
@@ -800,6 +839,7 @@ func practiceAfterKatan(t *testing.T, after *World, landed *entity, mmSlot int, 
 		t.Fatal("Kalu flush")
 	}
 	again := New(end.game, end.db, slog.Default(), 1)
+	setPracticeClock(again, &now)
 	defer close(again.saves)
 	defer again.Flush(8 * time.Second)
 	if err := again.LoadAIActors(t.Context(), 1, 1); err != nil {
@@ -1187,6 +1227,27 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 		if site.ticket(w, &partial) < 0 || w.takeResidentMarefiaLeg(&partial, residentBid{marefiaLeg: mmFordTicket, trainee: m, practiceFeather: bag[out]}) || partial.floor != e.floor || bag[out] == nil {
 			t.Fatal("missing return ticket", trip.cap)
 		}
+		// Trace actual drops, stacking and medicine use independently of the
+		// final full-bag assertion. Count occupied meat slots separately.
+		type supplies struct{ free, meat, stacks, hp, mp int }
+		inventoryState := func() supplies {
+			b := supplies{free: w.freeBagSlots(e), meat: w.countItem(e, 1238), hp: w.countItem(e, 1506), mp: w.countItem(e, 1513)}
+			for _, it := range e.inv[data.EquipSlots:] {
+				if it != nil && it.ID == 1238 {
+					b.stacks++
+				}
+			}
+			return b
+		}
+		previous := inventoryState()
+		trace := func(stage string) {
+			state := inventoryState()
+			if state != previous || stage != "step" {
+				t.Logf("cap=%d level=%d %s bag=%+v", trip.cap, m.Level, stage, state)
+				previous = state
+			}
+		}
+		trace("depart")
 		woke := false
 		var alloc [4]int
 		mineHurt, challenged := false, false
@@ -1203,6 +1264,7 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				e.char.HP = hp * 85 / 100
 				mineHurt = true
 			}
+			trace("step")
 			if !woke && e.floor == site.floor && m.Level == trip.cap && e.fight == nil {
 				if e.pets.Battle != slot {
 					t.Fatal("lost trainee before save")
@@ -1231,11 +1293,15 @@ func testResidentKelReturn(t *testing.T, w *World, e *entity, slot int) {
 				if m == nil || m.Level != trip.cap || m.LimitLevel != trip.cap || w.countItem(e, trip.item) != 1 {
 					t.Fatal("missing return", trip.cap)
 				}
+				if loaded := inventoryState(); loaded != previous {
+					t.Fatalf("cap=%d supplies changed at reload: before=%+v after=%+v", trip.cap, previous, loaded)
+				}
+				trace("reload")
 				woke = true
 				alloc = m.Alloc
 				t.Log("wake", trip.cap, e.aiActor.resident.intent.Goal, e.char.HP, e.char.MP)
 				if trip.cap == 65 && (w.freeBagSlots(e) != 0 || w.countItem(e, 1238) < 6) {
-					t.Fatal("expected meat-filled bag at wake")
+					t.Fatalf("expected meat-filled bag at wake, got %+v", inventoryState())
 				}
 			}
 			if e.floor == trip.dest {
@@ -1373,7 +1439,7 @@ func reloadPracticeResident(t *testing.T, w *World, e *entity, clock *time.Time)
 	w = New(w.game, w.db, slog.Default(), 1)
 	t.Cleanup(func() { w.Flush(8 * time.Second); close(w.saves) })
 
-	w.now = func() time.Time { return *clock }
+	setPracticeClock(w, clock)
 	if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 		t.Fatal(err)
 	}
