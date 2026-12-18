@@ -98,7 +98,7 @@ func TestStorageKnowledge(t *testing.T) {
 }
 
 func TestStorageNearby(t *testing.T) {
-	checkNearbyGuide(t, "宠物仓库为什么取不出？", "宠物寄放", "道具寄放", "寄放和仓库有什么区别")
+	checkNearbyGuide(t, "跟宠怎么收回？", "宠物栏满了怎么收回跟宠？", "宠物仓库为什么取不出？", "宠物寄放", "道具寄放", "寄放和仓库有什么区别")
 }
 func checkNearbyGuide(t *testing.T, questions ...string) {
 	for _, question := range questions {

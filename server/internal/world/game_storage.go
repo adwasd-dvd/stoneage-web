@@ -30,11 +30,13 @@ type StorageFact struct {
 	Restrictions string `json:"restrictions"`
 }
 
+const followPickupAdvice = "宠物栏先留一格。满栏可到宠物店寄放闲置宠物，再右键点脚下或身边的跟宠。别用丢弃。重登时有空位会自动收回，满栏会继续跟随。"
+
 func StorageReferences() []StorageFact {
 	const pets = "骑乘、送信中的宠物和家族守护兽不能寄放。取回需空宠位。"
 	const items = "先从装备栏卸下。登出消失、丢弃消失或不可宠邮的道具不能寄放。取回需空背包格。"
 	return []StorageFact{
-		{ID: "pet-pool", Name: "宠物寄放", Scope: "character", BaseSlots: petBaseSlots, PerTrans: petTransSlots, MaxSlots: PoolPetMax, FeeBasis: "characterLevel", BaseGold: petBaseCost, PerLevel: petLevelCost, Restrictions: pets},
+		{ID: "pet-pool", Name: "宠物寄放", Scope: "character", BaseSlots: petBaseSlots, PerTrans: petTransSlots, MaxSlots: PoolPetMax, FeeBasis: "characterLevel", BaseGold: petBaseCost, PerLevel: petLevelCost, Restrictions: pets + followPickupAdvice},
 		{ID: "pet-depot", Name: "宠物仓库", Scope: "humanAccount", BaseSlots: petDepotSlots, MaxSlots: petDepotSlots, FeeBasis: "characterLevel", BaseGold: petBaseCost, PerLevel: petLevelCost, Restrictions: pets + "仅账号宠物仓库另有限制，原名以 * 开头或送信中的宠物不能存取。取回还需已转生、宠物等级不超过人物等级加 20，或已装备可照顾高等级宠物的特殊装备，三者满足其一。"},
 		{ID: "item-pool", Name: "道具寄放", Scope: "character", BaseSlots: itemBaseSlots, PerTrans: itemTransSlots, MaxSlots: maxPoolItems, FeeBasis: "counterOrDefault", BaseGold: defaultPoolCost, Restrictions: items},
 		{ID: "item-depot", Name: "道具仓库", Scope: "humanAccount", BaseSlots: itemDepotSlots, MaxSlots: itemDepotSlots, FeeBasis: "counterOrDefault", BaseGold: defaultPoolCost, Restrictions: items},
@@ -44,6 +46,8 @@ func StorageReferences() []StorageFact {
 func storageGuide(q string) (residentGuideExcerpt, bool) {
 	var pets bool
 	switch q {
+	case "跟宠怎么收回", "宠物栏满了怎么收回跟宠", "溜宠怎么收回", "MM怎么收回", "跟宠":
+		return residentGuideExcerpt{Title: "收回跟宠", Text: followPickupAdvice}, true
 	case "宠物寄放", "寄放宠物", "宠物仓库", "宠物怎么寄放", "宠物寄放多少钱":
 		pets = true
 	case "宠物怎么取回", "宠物仓库为什么取不出", "宠物仓库怎么取回":
