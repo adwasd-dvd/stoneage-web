@@ -157,6 +157,7 @@ type residentWorkFrame struct {
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
 	modelHunt                  *residentEarnGoal
+	peerFare                   bool
 	marketFare                 *residentEarnGoal // Native market handoff only, never model credit.
 	ticketPaid, ticketWakeUsed bool              // admission hint only, never saved or used to authorize a purchase
 	freightReported            bool
@@ -1058,6 +1059,7 @@ type residentResumeProof struct {
 	plan        *activities.Plan
 	trans       int
 	modelForage bool
+	peerFare    bool
 	fareProgram *activities.Script
 }
 
@@ -1078,7 +1080,7 @@ func (w *World) trackResumeQuest(e *entity, l *residentWorkLedger, res *resident
 			return
 		}
 		model := res.modelHunt != nil && res.fundedActivity() && residentSelectedBid(r.intent).fundedDispatch == res
-		l.questProof = residentResumeProof{run: run, plan: plan, trans: e.char.Trans, modelForage: model}
+		l.questProof = residentResumeProof{run: run, plan: plan, trans: e.char.Trans, modelForage: model, peerFare: model && res.peerFare}
 		if model && w.residentSupplySharingEnabled() && run.script != nil && run.script.ID == run.entryID && w.aiActors.activityScripts[plan.ID] == run.script && w.aiActors.scripts[run.entryID] == run.script {
 			l.questProof.fareProgram = run.script
 		}
@@ -1105,6 +1107,9 @@ func (w *World) settleResumeQuest(e *entity, l *residentWorkLedger, run *residen
 	stats.Completed++
 	if proof.modelForage {
 		stats.ModelForageCompleted++
+		if proof.peerFare {
+			w.aiActors.workLedgerStats.Model.PeerFare.Completed++
+		}
 		w.recordAIProfile(e.aiActor, "模型筹款", residentLedgerQuestTitle(proof.plan.ID)+" · 原任务完成")
 		if program := proof.fareProgram; program != nil && w.residentSupplySharingEnabled() && w.aiActors.activityScripts[proof.plan.ID] == program && w.aiActors.scripts[run.entryID] == program {
 			w.aiActors.bbs.rememberFareCompletion(e.aiActor.key, proof.plan.ID, program, w.now())
@@ -1186,6 +1191,9 @@ func (w *World) observeResidentWorkLedger(e *entity) {
 			w.trackResumeQuest(e, l, res)
 			if res.modelHunt != nil {
 				stats.Model.ForageResumed++
+				if res.peerFare {
+					stats.Model.PeerFare.Resumed++
+				}
 				w.recordAIProfile(e.aiActor, "模型筹款", res.modelHunt.For+" · 已接回原任务")
 			}
 			l.Resume = nil

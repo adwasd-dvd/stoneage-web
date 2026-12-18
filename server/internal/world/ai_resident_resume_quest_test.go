@@ -51,6 +51,7 @@ func TestResidentResumeQuestProof(t *testing.T) {
 					w.aiActors.activityScripts = map[string]*activities.Script{id: pinned}
 					res.Bid.Script = pinned.ID
 					res.modelHunt = &residentEarnGoal{}
+					res.peerFare = true
 					if tc.name == "model" {
 						bid := res.Bid
 						bid.fundedDispatch = res
@@ -84,6 +85,9 @@ func TestResidentResumeQuestProof(t *testing.T) {
 				run := r.script
 				w.finishResidentScript(e, "测试结束", tc.name != "paused")
 				w.settleResumeQuest(e, l, run, true)
+				if got := w.aiActors.workLedgerStats.Model.PeerFare.Completed; got != tc.model {
+					t.Errorf("peer fare completions %d, want %d", got, tc.model)
+				}
 				if len(w.aiActors.bbs.fareWitnesses) != int(tc.model) {
 					t.Error("unverified or missing witness")
 				}
