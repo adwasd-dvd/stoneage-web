@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"sa/server/internal/activities"
+	"sa/server/internal/data"
 )
 
 const (
@@ -110,7 +111,7 @@ func (w *World) mmRedKeeper() *entity {
 // The final interval has no further scenery interaction or automatic flight.
 var mmFinalPractice = fordTrip{cap: 79, item: 13065, ticket: (*World).airportFeatherSlot}
 
-const mmFinalAdvice = "以下练级路线仅适用于水池解限后的一代 MM。" + mmRedGate + "用单人羽毛（13067）到达那，带 MM 到七层 30007（15,5）附近练到 79，不挑战首领。长程练级建议配备可为宠物免气回复的装备、人宠回复品、气力药及福村返程羽毛（13065）。勿带货或携带 2609、2704 飞行。"
+const mmFinalAdvice = "以下练级路线仅适用于水池解限后的一代 MM。" + mmRedGate + "用单人羽毛（13067）到达那，带 MM 到七层 30007（15,5）附近练到 79，不挑战首领。长程练级建议配备可为宠物免气回复的装备、人宠回复品、气力药及福村返程羽毛（13065）。地图 7406（24,13）售耐久力回复药（1000）和气力回复药（350）。两种羽毛各 2000 石币。仅靠药品可能中途耗尽，勿带货或携带 2609、2704 飞行。"
 
 func practiceTripFor(limit int) *fordTrip {
 	if limit == 79 {
@@ -122,4 +123,41 @@ func practiceTripFor(limit int) *fordTrip {
 func (w *World) finalMarefiaReady(e *entity) bool {
 	_, cost, spell := w.residentHealingSpirit(e, 390, e.char.MP, false, true)
 	return spell != nil && cost == 0
+}
+
+// Only rank a verified option within an existing surplus decision. Never
+// trigger spending, raise a budget or bypass the usual equipment checks.
+func (w *World) marefiaFinalBow(e *entity, open []*residentExchangeOffer) *residentExchangeOffer {
+	if e.char.Level < 65 || !e.eventDone(4) || !e.eventDone(70) || !w.hasItem(e, 19624) || w.finalMarefiaReady(e) {
+		return nil
+	}
+	if !slices.ContainsFunc(e.pets.Pets[:], func(p *Pet) bool {
+		return fordStage(e, p) && p.LimitLevel == 79 && p.EnemyID == 1479 && p.HP > 0 && p.MailItem == nil
+	}) {
+		return nil
+	}
+	ready := func(item *Item) bool {
+		d := w.itemDef(item)
+		if d == nil {
+			return false
+		}
+		slot := residentGearSlot(e, d, w.residentItemValue)
+		if slot < 0 || w.canEquip(e, item, slot) != nil {
+			return false
+		}
+		probe, inv := *e, *e.inv
+		inv[slot], probe.inv = item, &inv
+		return w.finalMarefiaReady(&probe)
+	}
+	for _, it := range e.inv[data.EquipSlots:] {
+		if it != nil && ready(it) {
+			return nil
+		}
+	}
+	for _, o := range open {
+		if o.item != nil && o.item.ID == 24140 && ready(residentEquipmentQuote(o.item)) {
+			return o
+		}
+	}
+	return nil
 }

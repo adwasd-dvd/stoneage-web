@@ -819,16 +819,38 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 	// The model sees the most valuable offers; an offer that directly fixes
 	// the diagnosed shortfall always stays among them.
 	fix := residentSpendFix(open, w.residentSpendShortfall(e, kind, risk))
+	var bow *residentExchangeOffer
+	if kind == spendTriggerSurplus && !risk.Trigger {
+		bow = w.marefiaFinalBow(e, open)
+		if bow != nil {
+			trigger += "；一代 MM 已解限到 79，深红七层长练缺少免气治疗装备"
+			i := slices.Index(open, bow)
+			copy(open[1:i+1], open[:i])
+			open[0] = bow
+		}
+	}
 	offers := open[:min(len(open), residentSpendCandidates)]
 	if fix != nil && !slices.Contains(offers, fix) {
 		offers = append(slices.Clone(offers[:len(offers)-1]), fix)
 	}
 	// The rule takes the offer that fixes the shortfall. A base trigger
-	// without one keeps the old rule: the most valuable offer.
+	// without one prefers the MM bow for surplus, otherwise the highest price.
+	commit := func(offer *residentExchangeOffer, decider, reason string) bool {
+		if offer == bow {
+			// A model reply can arrive after a change of pet or equipment.
+			if _, k := w.residentSpendTrigger(e); k != spendTriggerSurplus || w.residentSpendRisk(e).Trigger || w.marefiaFinalBow(e, open) != bow {
+				return false
+			}
+		}
+		return w.commitResidentExchange(e, offer, trigger, decider, reason)
+	}
 	rule := func(why string, needOnly bool) bool {
 		funnel.Fallback++
 		if fix != nil {
 			return w.commitResidentExchange(e, fix, trigger, "规则", why+"，选能直接补上短板的条目")
+		}
+		if bow != nil && !needOnly {
+			return commit(bow, "规则", why+"，换弓为 MM 免气治疗")
 		}
 		if kind != spendTriggerNone && !needOnly {
 			return w.commitResidentExchange(e, offers[0], trigger, "规则", why+"，选能换的最高价条目")
@@ -845,6 +867,9 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 			Grade: offer.grade, Price: offer.price, Name: offer.name(), Box: offer.box != nil}
 		if offer.item != nil {
 			candidates[i].Use, _ = w.residentItemUse(e, offer.item)
+			if offer == bow {
+				candidates[i].Use += "，可为 MM 免气治疗"
+			}
 		} else if e.pets.free() < 0 {
 			candidates[i].Use = "宠物栏满了，要先去宠物店寄放一只闲置宠物腾位置"
 		}
@@ -875,7 +900,7 @@ func (w *World) stepResidentBehaviorSpend(e *entity) bool {
 		for i, offer := range offers {
 			if isText && candidates[i].ID == pick {
 				funnel.ModelChose++
-				w.commitResidentExchange(e, offer, trigger, "模型", reason)
+				commit(offer, "模型", reason)
 				return
 			}
 		}
