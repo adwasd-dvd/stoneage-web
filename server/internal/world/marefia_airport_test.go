@@ -91,7 +91,7 @@ func TestResidentMarefiaAirport(t *testing.T) {
 						return
 					}
 					id, hint := w.marefiaJourney(e)
-					if id != "" || !strings.Contains(hint, "13065") {
+					if id != "" || !strings.Contains(hint, "13065") || tc.empty && !strings.Contains(hint, "900 石币") {
 						t.Error("missing handoff", id, hint)
 					}
 					if pick, leg := w.residentMarefiaLeg(e); pick != m || leg != mmAirportFeather {

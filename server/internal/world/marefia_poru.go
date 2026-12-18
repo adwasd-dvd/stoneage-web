@@ -1,6 +1,7 @@
 package world
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -92,6 +93,9 @@ func (w *World) poruJourney(e *entity) (string, string) {
 			return "", "先备齐去米兰达的 1000 石币机票钱。"
 		}
 		if w.residentRecoverySlotFor(e, true, false, 1) < 0 {
+			if at, q := w.poruSupplyLanding(e); at != nil {
+				return "", fmt.Sprintf("可手动使用福尔德单人羽毛（13065），到福村再点继续，补药 %d 份需 %d 石币，另留 1000 石币乘机。", q.doses, q.total())
+			}
 			return "", "先备好恢复体力的药，再乘机返岛。"
 		}
 		if w.importedAssistRoutes[mmPoruReturn].script == nil {
@@ -125,18 +129,8 @@ func (w *World) residentPoruReturn(e *entity) *Pet {
 	// Only spend the last ticket without medicine if a fresh order is
 	// feasible at its destination. All later legs require actual recovery.
 	if w.residentRecoverySlotFor(e, true, false, 1) < 0 {
-		if e.floor != fishingVillage && e.floor != fishingElderHouse {
-			return nil
-		}
-		i := w.airportFeatherSlot(e)
-		if i < 0 {
-			return nil
-		}
-		landing, bag := *e, *e.inv
-		bag[i] = nil
-		landing.inv = &bag
-		landing.floor, landing.x, landing.y = 5000, 45, 53
-		if w.residentMMFordSupply(&landing) != m {
+		landing, _ := w.poruSupplyLanding(e)
+		if landing == nil || w.residentMMFordSupply(landing) != m {
 			return nil
 		}
 		return m
@@ -147,4 +141,24 @@ func (w *World) residentPoruReturn(e *entity) *Pet {
 		return nil
 	}
 	return m
+}
+
+// Quote from the projected inventory, never spend the ticket for a preview.
+func (w *World) poruSupplyLanding(e *entity) (*entity, mmFordOrder) {
+	if e.floor != fishingVillage && e.floor != fishingElderHouse {
+		return nil, mmFordOrder{}
+	}
+	i := w.airportFeatherSlot(e)
+	if i < 0 {
+		return nil, mmFordOrder{}
+	}
+	landing, bag := *e, *e.inv
+	bag[i] = nil
+	landing.inv = &bag
+	landing.floor, landing.x, landing.y = 5000, 45, 53
+	q, ok := w.mmFordQuote(&landing)
+	if !ok || q.doses == 0 || q.cap != 30 {
+		return nil, mmFordOrder{}
+	}
+	return &landing, q
 }
