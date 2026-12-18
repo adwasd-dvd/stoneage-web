@@ -674,19 +674,20 @@ console.log(JSON.stringify([
                 self.assertIsNone(result["forum_flights"])
                 self.assertEqual(result["flights"]["paid"], 3)
 
-    def test_planner_flight_cards(self):
+    def planner_card_prelude(self):
         import re
         import shutil
-        import subprocess
         node = shutil.which("node")
         if not node:
             self.skipTest("node unavailable")
         source = Path(__file__).with_name("app.js").read_text()
         cards = re.search(r"\nfunction plannerCards\(.*?\n}\n", source, re.S).group(0)
-        script = "const metricCard = (...args) => args.join(' '), number = String;" + cards + """
-const flights = {lines: 2, paid: 3, advanced: 2};
-const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
-const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outcomes: {}}];
+        return node, "const metricCard = (...args) => args.join(' '), number = String;" + cards
+
+    def test_planner_decision_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
 const floor_stale = {lines: 2, before: 3, after: 1};
 const floor_rechecks = {lines: 1, queued: 2, sent: 0};
 const supply = {lines: 2, bought: 2, withdrawn: 1, failed: 1, gold: 70};
@@ -696,17 +697,21 @@ const stale_reasons = {lines: 2, before: 3, after: 7, wish: 1, action: 2, supply
 stale_reasons.before_state = {event: 1, floor: 0, life: 1, goal: 0, intent_until: 0, busy: 1};
 stale_reasons.after_state = {event: 0, floor: 0, life: 0, goal: 1, intent_until: 1, busy: 0};
 const triggers = {lines: 2, calls: 2, life: 1, changed: 1, completed: 1, blocked: 2, reviews: 1, budget: 9};
-const rows = [{}, {triggers: {lines: 1, calls: 0, budget: 4}, stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0}, training: {lines: 1, offers: 0}, floor_stale, supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}},
-              {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons, triggers}];
-rows[1].timeout_reasons = {lines: 1, timeout: 0};
-rows[2].timeout_reasons = {lines: 2, timeout: 4, request: 1, before_callback: 2, after_callback: 1};
-const result = cases.map((row, i) => plannerCards({...row, ...rows[i], lines: 3}));
+const idle = {
+  triggers: {lines: 1, calls: 0, budget: 4}, timeout_reasons: {lines: 1, timeout: 0},
+  stale_reasons: {lines: 1, before: 0, after: 0}, decisions: {lines: 1, calls: 0},
+  training: {lines: 1, offers: 0}, floor_stale,
+  supply: {lines: 1, bought: 0, withdrawn: 0, failed: 0, gold: 0}
+};
+const timeout_reasons = {lines: 2, timeout: 4, request: 1, before_callback: 2, after_callback: 1};
+const rows = [{}, idle, {floor_stale, floor_rechecks, supply, training, decisions, stale_reasons,
+                         triggers, timeout_reasons, outcomes: {}}];
+const result = rows.map(row => plannerCards({...row, lines: 3}));
 result.push(plannerCards({lines: 1, triggers: {lines: 1, calls: 0, budget: 0}}));
 console.log(JSON.stringify(result));
 """
         cards = json.loads(subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("未发生预算拦截", next(c for c in cards.pop() if "台账模型" in c))
-        missing, empty, mixed = (next(c for c in group if "补票" in c) for group in cards)
         absent, idle, active = (next(c for c in group if "台账模型" in c) for group in cards)
         self.assertIn("缺少完整触发统计", absent)
         self.assertIn("暂无调用样本", idle)
@@ -764,6 +769,17 @@ console.log(JSON.stringify(result));
         self.assertIn("回调前 3 次，回调后 1 次", full)
         self.assertIn("覆盖 2/3 条线路", full)
         self.assertIn("重查覆盖 1/3 条线路，排队 2 次，发出 0 次", full)
+
+    def test_planner_flight_cards(self):
+        import subprocess
+        node, prelude = self.planner_card_prelude()
+        script = prelude + """
+const flights = {lines: 2, paid: 3, advanced: 2};
+const forum_flights = {lines: 1, paid: 2, advanced: 1, promoted: 1};
+const cases = [{}, {flights: {lines: 1, paid: 0}}, {flights, forum_flights, outcomes: {}}];
+console.log(JSON.stringify(cases.map(row => plannerCards({...row, lines: 3}).find(c => c.includes("补票")))));
+"""
+        missing, empty, mixed = json.loads(subprocess.check_output([node, "-e", script], text=True))
         self.assertIn("暂无有效回执", missing)
         self.assertIn("暂无付费样本", empty)
         self.assertIn("未见有效论坛分项", empty)
