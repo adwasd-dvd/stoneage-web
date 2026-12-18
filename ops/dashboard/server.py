@@ -1358,7 +1358,6 @@ def spend_funnel(lines):
     return total
 
 
-WORK_BLOCK_COUNTS = ("blocks", "block_releases", "blocked_seconds", "switched_after_block", "fillers", "fillers_closed")
 WORK_BLOCK_REASONS = ("no_spot", "pet_weak", "gold", "item", "quest_location", "route")
 
 
@@ -1399,19 +1398,62 @@ def planner_totals(reported, line_count):
     return total
 
 
+def resume_totals(reported, line_count):
+    """Count attempts in each line's current process, including inherited attempts."""
+    fields = ("resume_inherited", "resume_queued", "resume_pending", "resume_applied", "resumed", "resume_failed")
+    rows = []
+    for row in reported:
+        if not all(type(row.get(k)) is int and row[k] >= 0 for k in fields):
+            continue
+        # An intent can be applied repeatedly for the same attempt.
+        attempts = row["resume_inherited"] + row["resume_queued"]
+        if attempts == row["resumed"] + row["resume_failed"] + row["resume_pending"]:
+            rows.append(row)
+    if not rows:
+        return None
+    total = {k: sum(row[k] for row in rows) for k in fields}
+    return dict(total, lines=len(rows), total_lines=line_count, decided=total["resumed"] + total["resume_failed"])
+
+
 def work_blocks(lines):
     """Sums the residents' blocked-goal counters (#615); None when no line keeps a ledger."""
     reported = [line["work_ledger"] for line in lines if isinstance(line.get("work_ledger"), dict)]
     if not reported:
         return None
-    total = {key: sum(funnel_count(s.get(key)) for s in reported) for key in WORK_BLOCK_COUNTS}
-    parts = [s.get("blocked_by_reason") if isinstance(s.get("blocked_by_reason"), dict) else {} for s in reported]
-    total["by_reason"] = {key: sum(funnel_count(part.get(key)) for part in parts) for key in WORK_BLOCK_REASONS}
+    total = {"blocks": sum(funnel_count(s.get("blocks")) for s in reported)}
+    # Releases and switches can concern blocks inherited from a previous
+    # process. New blocks are not a denominator for these events.
+    for group, fields in (("release_lines", ("block_releases", "blocked_seconds")),
+                          ("switch_lines", ("switched_after_block",)),
+                          ("filler_lines", ("fillers", "fillers_closed"))):
+        rows = [row for row in reported if all(type(row.get(k)) is int and row[k] >= 0 for k in fields)]
+        if group == "release_lines":
+            rows = [row for row in rows if row["block_releases"] or not row["blocked_seconds"]]
+        total[group] = len(rows)
+        for key in fields:
+            total[key] = sum(row[key] for row in rows) if rows else None
+
+    # Every booking increments blocks and one reason together. Check each
+    # process separately so opposite errors on two lines cannot cancel.
+    parts = []
+    block_lines = 0
+    for row in reported:
+        blocks = row.get("blocks")
+        if type(blocks) is not int or blocks < 0:
+            continue
+        block_lines += 1
+        part = row.get("blocked_by_reason")
+        if (isinstance(part, dict)
+                and all(type(part.get(k)) is int and part[k] >= 0 for k in WORK_BLOCK_REASONS)
+                and sum(part[k] for k in WORK_BLOCK_REASONS) == blocks):
+            parts.append(part)
+    total.update(total_lines=len(lines), block_lines=block_lines, reason_lines=len(parts))
+    total["by_reason"] = {k: sum(part[k] for part in parts) for k in WORK_BLOCK_REASONS} if parts else None
     total["mode"] = "/".join(sorted({str(s.get("mode", "")) for s in reported}))
+    total["resume"] = resume_totals(reported, len(lines))
     total["planner"] = planner_totals(reported, len(lines))
     total["average_blocked_minutes"] = (round(total["blocked_seconds"] / 60 / total["block_releases"], 1)
                                         if total["block_releases"] else None)
-    total["switched_share"] = round(total["switched_after_block"] / total["blocks"], 3) if total["blocks"] else None
     return total
 
 
