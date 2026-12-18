@@ -200,6 +200,7 @@ type aiResident struct {
 	katanRoad                                    []aiWaypoint
 	scriptCheckpoint                             *scriptCheckpoint // a paused script to continue (#657)
 	captureStorage                               *captureStorageTrip
+	shinzoStorage                                *shinzoStorageTrip
 	startingTransfer                             *residentTransfer
 	sharedAssist                                 *residentSharedAssist
 	nextScriptHelp                               time.Time
@@ -404,6 +405,9 @@ func (w *World) stepAIResident(e *entity) {
 				w.pauseResidentTraining(e)
 			}
 		}()
+	}
+	if r.shinzoStorage != nil && w.stepShinzoStorage(e) {
+		return
 	}
 	if r.marlonPrep != nil && w.stepMarlonDeparture(e) {
 		return

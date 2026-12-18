@@ -206,6 +206,11 @@ func (w *World) stepShinzo(e *entity) bool {
 	}
 	id := w.shinzoLeg(e)
 	if id == "" {
+		if bid := residentSelectedBid(r.intent); bid.shinzoStorage != nil && r.shinzoStorage == nil && e.floor == fishingVillage {
+			trip := *bid.shinzoStorage
+			r.shinzoStorage = &trip
+			return w.stepShinzoStorage(e)
+		}
 		return false
 	}
 	if w.advanceShinzo(e, id) {

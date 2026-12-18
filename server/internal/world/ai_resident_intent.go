@@ -31,6 +31,7 @@ type residentBid struct {
 	practiceFeather *Item  // Only the carried ticket selected by this live bid.
 	trainee         *Pet   // Live MM bid only. Re-evaluate after reload or pet replacement.
 	blessing        *petBlessing
+	shinzoStorage   *shinzoStorageTrip
 	Recipe          int `json:"recipe,omitempty"`
 	transfer        *residentTransfer
 	freightProof    *residentWorkResume   // observation only, never a spend authorization
@@ -498,9 +499,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 	}
 	if bestQuest.value < 5 {
-		if id := w.shinzoLeg(e); id != "" {
+		if id := w.shinzoBidLeg(e); id != "" {
 			score := 5.0
-			if !e.eventNow(69) {
+			if !e.eventNow(69) && !e.eventNow(70) {
 				score = 3.2
 			}
 			if bestQuest.value < score {
@@ -958,6 +959,9 @@ func (w *World) rankResidentActions(e *entity, state residentDecisionState) *[13
 		}
 		if choice.goal == "quest" {
 			bid.Quest = bestQuestID
+			if bestQuestID == shinzoQuest {
+				bid.shinzoStorage = w.planShinzoStorage(e)
+			}
 			// A later specialist bid can replace the scored quest.
 			if bestQuestID == timedID && choice == timedChoice {
 				bid.questSeconds = timedSeconds
