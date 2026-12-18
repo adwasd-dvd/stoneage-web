@@ -198,24 +198,34 @@ function scriptHelpCards(lines) {
     const handback = describeCount("handback", "advanced", "交回台账", "交回");
     return timeout + handback + (timeout && handback ? "超时与交回可能重叠。" : "");
   }
+  const usageFields = ["keep", "check", "retry", "fill", "executed"];
+  function usageWithin(parent, usage) {
+    const detail = {keep: 0, check: 0, retry: 0, fill: 0, executed: 0, ...usage};
+    if (!usageFields.every(k => count(detail[k]))) return;
+    detail.selected = detail.retry + detail.fill;
+    detail.valid = detail.keep + detail.check + detail.selected;
+    if (!complete(detail)) return;
+    const rest = Object.fromEntries(stages.map(k => [k, parent[k] - detail[k]]));
+    if (complete(rest)) return detail;
+  }
   function guideDetails(rows) {
-    // These five counters arrived together with omitempty. Without at least
-    // one of them, an older report is indistinguishable from all zeros.
-    const fields = ["keep", "check", "retry", "fill", "executed"];
-    const details = [];
+    const guides = [], exchanges = [];
     for (const row of rows) {
-      const g = row.guide;
-      if (!fields.some(k => g?.[k] !== undefined)) continue;
-      const detail = {keep: 0, check: 0, retry: 0, fill: 0, executed: 0, ...g};
-      if (!fields.every(k => count(detail[k]))) continue;
-      detail.selected = detail.retry + detail.fill;
-      detail.valid = detail.keep + detail.check + detail.selected;
-      // Both the guide requests and the remaining requests must be possible.
-      const rest = Object.fromEntries(stages.map(k => [k, row[k] - detail[k]]));
-      if (complete(detail) && complete(rest)) details.push(detail);
+      const guide = usageWithin(row, row.guide);
+      if (!guide) continue;
+      // Older guide reports omit all five optional counters. A separate
+      // exchange_guide object identifies the newer schema even before a choice.
+      if (usageFields.some(k => row.guide[k] !== undefined)) guides.push(guide);
+      const exchange = usageWithin(guide, row.exchange_guide);
+      if (exchange && exchange.requested > 0 &&
+          exchange.requested === guide.exchange_requested && exchange.advanced === guide.exchange_advanced &&
+          usageFields.every(k => exchange[k] <= guide[k])) exchanges.push(exchange);
     }
+    return describeUsage(guides, "携攻略明细") + describeUsage(exchanges, "交换攻略明细");
+  }
+  function describeUsage(details, label) {
     if (!details.length) return "";
-    return "携攻略明细（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+    return label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
       "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
       "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
       "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";
