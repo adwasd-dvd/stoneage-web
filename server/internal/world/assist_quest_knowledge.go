@@ -270,6 +270,10 @@ func campaignFrameGuide(p *activities.Script) string {
 }
 
 func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
+	if t := e.assistTask; t != nil && t.start.ID == mmKatanApproach && (t.state == "running" || t.state == "paused") {
+		return w.katanApproachKnowledge(e)
+	}
+
 	if t := e.assistTask; t != nil && (t.start.ID == compassWalk || t.start.ID == giiruFirst || t.start.ID == giiruSecond) {
 		return w.giiruRunningKnowledge(e, t)
 	}
@@ -277,6 +281,13 @@ func (w *World) currentQuestKnowledge(e *entity) *questKnowledge {
 		return w.assistQuestKnowledge(e, t)
 	}
 	r := e.aiActor.resident
+	if r.sharedAssist == nil && e.assistTask == nil && r.script == nil && r.intent.Goal == "pet" && w.now().Before(r.intent.Until) {
+		if b := residentSelectedBid(r.intent); b.marefiaLeg == mmKatanApproach && b.trainee != nil {
+			if pet, leg := w.residentMarefiaLeg(e); leg == mmKatanApproach && pet == b.trainee {
+				return w.katanApproachKnowledge(e)
+			}
+		}
+	}
 	if r.marlon != nil || r.marlonPrep != nil || residentSelectedBid(r.intent).Quest == marlonQuest {
 		if k := w.residentSouthKnowledge(e); k != nil {
 			return k

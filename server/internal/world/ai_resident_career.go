@@ -67,6 +67,9 @@ func (w *World) residentMarefiaPlan(e *entity) string {
 			action = "已到站"
 		}
 		hint := sceneryAdvice(pet.TempNo, pet.Level, floor, next)
+		if pet.Level == 15 && pet.TempNo == transPetRebel && e.floor == fishingVillage && w.importedAssistRoutes[mmKatanApproach].script != nil && w.importedAssistRoutes[mmKatanFromCamp].script != nil {
+			hint += mmKatanApproachHint
+		}
 		if pet.Level >= 65 {
 			hint += mmStoneRule
 		}

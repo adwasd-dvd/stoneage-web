@@ -3,6 +3,7 @@ package world
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -82,6 +83,9 @@ func marefiaFieldGuide(match []string, rows []MarefiaFact) (residentGuideExcerpt
 	}
 	if practice.SoloItem != 0 {
 		msg += practice.publicAdvice(next)
+	}
+	if level == 15 && next == 20 && slices.Contains(floors[0], "1400") {
+		msg += "一代若在渔村，" + mmKatanApproachHint
 	}
 	if level == 20 && next == 25 && len(floors[0]) > 0 && floors[0][0] == "1200" {
 		msg += kelPracticeAdvice

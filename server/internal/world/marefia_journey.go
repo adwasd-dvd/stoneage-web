@@ -6,10 +6,12 @@ import (
 	"sa/server/internal/activities"
 )
 
+const mmKatanApproach = "mm-journey-katan-camp"
+const mmKatanApproachHint = "先从渔村步行到萨伊那斯练宠地（365,440）。到站再选卡坦，核对战力和补给，过桥时可能需要挑战愿藏。"
 const mmPoruPractice = "mm-journey-poru-practice"
 
 func mmPracticeWalk(id string) bool {
-	return id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
+	return id == mmKatanApproach || id == mmFinalWalk || id == mmRedWalk || id == mmDeepWalk || id == mmDanaWalk || id == mmFordWalk || id == mmKelReturn || id == mmKelPractice || id == mmPoruPractice
 }
 
 const mmKelPractice = "mm-journey-kel-practice"
@@ -30,6 +32,15 @@ func (w *World) withMarefiaJourney(programs []*activities.Script) []*activities.
 	}
 	n = len(programs)
 	w.classicWalkBuilder(&programs, "MM · ", "一代米兰达解限后走到波拉岛练宠点")(mmPoruPractice, "25–29 级 · 米兰达机场到波拉岛练宠点", 5542, []classicWalkPoint{{31, 22, 0}, {poruPracticeExit.x, poruPracticeExit.y, poruPracticeExit.exitFloor}, {poruPracticeAnchor.x, poruPracticeAnchor.y, 0}})
+	if len(programs) > n {
+		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
+	}
+	path := marinasExitWalk()
+	for _, pt := range residentPetMarinusTrail {
+		path = append(path, classicWalkPoint{pt.x, pt.y, 0})
+	}
+	n = len(programs)
+	w.classicWalkBuilder(&programs, "MM · ", mmKatanApproachHint)(mmKatanApproach, "一代 15 级 · 渔村到练宠地接卡坦", fishingVillage, path)
 	if len(programs) > n {
 		programs[n].Folder = "玛蕾菲雅 › 带MM看风景脚本"
 	}
@@ -162,6 +173,11 @@ func (w *World) mmJourneyChoice(e *entity, offerReturn bool) (string, string) {
 	}
 	if !w.sceneryPetAvailable(e, slot, m.Level) {
 		return "", progress + "请先检查 MM 是否可放出，解除占用后继续。"
+	}
+	if floor == 1400 && m.Level == 15 && m.TempNo == transPetRebel && w.importedAssistRoutes[mmKatanFromCamp].script != nil {
+		if hint := w.katanApproachHint(e); hint != "" {
+			return mmKatanApproach, progress + hint
+		}
 	}
 	if m.Level == 65 && w.freeBagSlots(e) < 3 {
 		return "", progress + "先留三个道具空位接花。"

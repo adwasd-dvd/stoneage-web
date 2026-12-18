@@ -31,6 +31,11 @@ func (w *World) residentMarefiaLeg(e *entity) (*Pet, string) {
 	if r.script != nil || r.sharedAssist != nil || r.returning || r.defeats > 0 || w.residentTripCommitment(e) != "" || w.residentWorkBlocked(e, residentBid{Goal: "pet"}) {
 		return nil, ""
 	}
+	if e.floor == fishingVillage {
+		if m := w.residentKatanApproach(e); m != nil {
+			return m, mmKatanApproach
+		}
+	}
 	if pick := w.pickSceneryPet(e, 30, 4000, true); pick.pet != nil {
 		if m, leg := w.residentKaluLeg(e, pick.pet); leg != "" {
 			return m, leg

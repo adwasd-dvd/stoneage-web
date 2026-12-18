@@ -167,6 +167,10 @@ func (w *World) residentScriptReadyWithSpace(e *entity, program *activities.Scri
 	same := program.ID == r.lastScript && now.Before(r.lastScriptUntil)
 	// A paid flight books one specific follow-up, not another trial.
 	booked := program.ID == jiajiaMountHunt && e.floor == 3000 && r.lastScript == jiajiaMountFlight && now.Before(r.mountHuntUntil)
+	// Only the verified camp landing can offer the connecting walk immediately.
+	if program.ID == mmKatanFromCamp && r.lastScript == mmKatanApproach && now.Before(r.followUpUntil) && e.floor == fishingOutskirts && residentPetTrailAnchor.reached(e.x, e.y) {
+		booked = true
+	}
 	if same || !booked && now.Before(r.nextScriptTrial) {
 		if !same {
 			if !w.freightFundedResume(e, program) && (!w.materialResume(e, program) || len(w.scriptShortfalls(e, program)) != 0) {
