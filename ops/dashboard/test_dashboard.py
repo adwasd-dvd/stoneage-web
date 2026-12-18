@@ -122,7 +122,28 @@ const reduced = {...paid, reduced_resumed:1, reduced_advanced:1, reduced_paused:
 const paused = {...reduced, reduced_advanced:0, reduced_paused:1};
 const oneReply = {...pending.guide, fill_offered:1, model_fill:1};
 const twoOffers = {...pending, requested:2, guide:{...oneReply, requested:2, fill_offered:2}};
+const zero = {retry_executed:0, retry_advanced:0, fill_executed:0, fill_advanced:0};
+const byRetry = {...zero, retry_executed:1, retry_advanced:1};
+const byFill = {...zero, fill_executed:1, fill_advanced:1};
+const confirmed = {...oneReply, fill:1};
+const fillPart = {...confirmed, ...byFill, executed:1, advanced:1};
+const combo = {...byFill, fill_offered:1, model_fill:1};
+const together = split(combo, fillPart);
+const pendingFill = {...fill, guide:{...confirmed, ...zero}};
+const badSplit = split({...combo, ...byRetry}, fillPart); // negative fill in the remainder
+const wrong = fields => warning({...done, guide:{...fillPart, ...fields}});
 console.log(JSON.stringify([
+  scriptHelpCards([
+    line(together, badSplit),
+    line(exchange(pendingFill), exchange(fill)), // preview and old report
+    line(split({...combo, ...byRetry}, {...confirmed, ...zero}), split(combo, confirmed)),
+  ]),
+  scriptHelpCards([
+    line(wrong({}), wrong({fill_advanced:0})),
+    line(wrong({fill_executed:null}), wrong({retry_advanced:1})),
+    line(wrong({retry_executed:undefined}), wrong(byRetry)),
+    line(wrong({fill_advanced:true}), wrong({fill_executed:0})),
+  ]),
   scriptHelpCards([
     line(exchange(twoOffers, oneReply), exchange({...pending, guide:{...oneReply, model_fill:0}}, oneReply)),
     line(exchange(twoOffers, {...oneReply, model_fill:0}), exchange(twoOffers, pending.guide)),
@@ -301,8 +322,19 @@ console.log(JSON.stringify([
   ]),
 ]));
 """
-        (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
+        (outcomes, inconsistent), (outcome_forum, invalid_forum), (split_evidence, inconsistent_evidence), (player_evidence, resident_evidence), (player_fill, resident_fill), (player_reply, resident_reply), (player_retry, resident_retry), (no_guide_preview, no_guide_done), (plain_preview, plain_done), (plain_player, plain_resident), pending_cards, (forum_player, forum_resident), (flight_preview, flight_done), (exchange_preview, exchange_done), (viewer, routed), (before, other), (sent, _), (human_timeout, returned), (player_card, interpreter), (past_preview, past_done), (paths, diagnosis), bad_paths, (idle, missing), (player, resident), (human, waiting), (_, mixed), (preview, choices), invalid, (person, skipped) = json.loads(
             subprocess.check_output([node, "-e", script], text=True))
+        self.assertIn("携攻略明细分项（3/3 线）重试复核通过 2，执行 1，越过原步 1。补给复核通过 3，按原报价结算 1，越过原步 1", outcomes)
+        self.assertIn("交换攻略明细分项（3/3 线）补给复核通过 3，按原报价结算 1，越过原步 1", outcomes)
+        self.assertIn("攻略不含交换记录分项（2/3 线）重试复核通过 2，执行 1，越过原步 1", outcomes)
+        self.assertIn("携攻略明细分项（2/3 线）", inconsistent)
+        for name in ("交换攻略明细", "攻略不含交换记录"):
+            self.assertNotIn(name + "分项", inconsistent)
+        self.assertIn("交换攻略明细补给回复", inconsistent)
+        for name in ("论坛异价提醒", "同票购飞凭据明细"):
+            self.assertIn(name + "分项（1/4 线）补给复核通过 1，按原报价结算 1，越过原步 1", outcome_forum)
+            self.assertNotIn(name + "分项", invalid_forum)
+        self.assertNotIn("分项", player_evidence + resident_evidence)
         for name in ("交换攻略明细", "攻略不含交换记录"):
             self.assertIn(name + "补给回复（2/2 线）可选补给 2，模型返回补给 1，复核通过 0", split_evidence)
             self.assertNotIn(name + "补给回复", inconsistent_evidence)

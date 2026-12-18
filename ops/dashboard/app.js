@@ -251,6 +251,7 @@ function scriptHelpCards(lines) {
     return timeout + handback + (timeout && handback ? "超时与交回可能重叠。" : "");
   }
   const usageFields = ["keep", "check", "retry", "fill", "executed"];
+  const outcomeFields = ["retry_executed", "retry_advanced", "fill_executed", "fill_advanced"];
   function usageWithin(parent, usage) {
     const detail = {keep: 0, check: 0, retry: 0, fill: 0, executed: 0, ...usage};
     if (!usageFields.every(k => count(detail[k]))) return;
@@ -303,12 +304,18 @@ function scriptHelpCards(lines) {
       // of this actor's guide counters before aggregating the remainder.
       if (noExchange) ordinary.push(guide);
       if (hasExchange) {
-        const rest = Object.fromEntries(["requested", "advanced", ...usageFields, "fill_offered", "model_fill"]
+        const rest = Object.fromEntries(["requested", "advanced", ...usageFields, "fill_offered", "model_fill", ...outcomeFields]
           .map(k => [k, guide[k] - exchange[k]]));
         // Keep legacy choice totals even if the newer breakdown is incomplete.
         if (!hasFillReplies(guide) || !hasFillReplies(exchange) || !hasFillReplies(rest)) {
           delete exchange.model_fill;
           delete rest.model_fill;
+        }
+        if (!hasOutcomes(guide) || !hasOutcomes(exchange) || !hasOutcomes(rest)) {
+          for (const key of outcomeFields) {
+            delete exchange[key];
+            delete rest[key];
+          }
         }
         exchanges.push(exchange);
         if (rest.requested) ordinary.push(rest);
@@ -333,6 +340,15 @@ function scriptHelpCards(lines) {
       row.fill_offered <= row.requested - row.retry &&
       row.model_fill <= row.requested - row.keep - row.check - row.retry;
   }
+  // Check both actions on the same reports. A reduced purchase can resume
+  // the step without entering the full-quote execution or advance totals.
+  function hasOutcomes(row) {
+    return hasFillReplies(row) && outcomeFields.every(k => count(row[k])) &&
+      row.retry_advanced <= row.retry_executed && row.retry_executed <= row.retry &&
+      row.fill_advanced <= row.fill_executed && row.fill_executed <= row.fill &&
+      row.retry_executed + row.fill_executed === row.executed &&
+      row.retry_advanced + row.fill_advanced === row.advanced;
+  }
   function describeUsage(details, label) {
     if (!details.length) return "";
     const reported = details.filter(hasFillReplies);
@@ -340,7 +356,15 @@ function scriptHelpCards(lines) {
       label + "补给回复（" + reported.length + "/" + lines.length + " 线）可选补给 " +
       sum(reported, "fill_offered") + "，模型返回补给 " + sum(reported, "model_fill") +
       "，复核通过 " + sum(reported, "fill") + "。" : "";
-    return replies + label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
+    const split = reported.filter(hasOutcomes);
+    const actions = [];
+    if (split.some(r => r.retry)) actions.push("重试复核通过 " + sum(split, "retry") +
+      "，执行 " + sum(split, "retry_executed") + "，越过原步 " + sum(split, "retry_advanced"));
+    if (split.some(r => r.fill)) actions.push("补给复核通过 " + sum(split, "fill") +
+      "，按原报价结算 " + sum(split, "fill_executed") + "，越过原步 " + sum(split, "fill_advanced"));
+    const outcomes = actions.length ? label + "分项（" + split.length + "/" + lines.length +
+      " 线）" + actions.join("。") + "。" : "";
+    return replies + outcomes + label + "（" + details.length + "/" + lines.length + " 线）请求 " + sum(details, "requested") +
       "，复核后维持 " + sum(details, "keep") + "、检查 " + sum(details, "check") +
       "、重试 " + sum(details, "retry") + "、补给 " + sum(details, "fill") +
       "，引擎执行 " + sum(details, "executed") + "，越过原步 " + sum(details, "advanced") + "。";

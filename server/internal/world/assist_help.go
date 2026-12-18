@@ -120,15 +120,19 @@ type ScriptHelpStats struct {
 // context supplied with the request, never attribution to a particular hint.
 type scriptHelpUsage struct {
 	// Explicit zeros distinguish current reports from older processes.
-	FillOffered uint64 `json:"fill_offered"`
-	ModelFill   uint64 `json:"model_fill"`
-	Keep        uint64 `json:"keep,omitempty"`
-	Check       uint64 `json:"check,omitempty"`
-	Retry       uint64 `json:"retry,omitempty"`
-	Fill        uint64 `json:"fill,omitempty"`
-	Executed    uint64 `json:"executed,omitempty"`
-	Requested   uint64 `json:"requested"`
-	Advanced    uint64 `json:"advanced"`
+	FillOffered   uint64 `json:"fill_offered"`
+	ModelFill     uint64 `json:"model_fill"`
+	RetryExecuted uint64 `json:"retry_executed"`
+	RetryAdvanced uint64 `json:"retry_advanced"`
+	FillExecuted  uint64 `json:"fill_executed"`
+	FillAdvanced  uint64 `json:"fill_advanced"`
+	Keep          uint64 `json:"keep,omitempty"`
+	Check         uint64 `json:"check,omitempty"`
+	Retry         uint64 `json:"retry,omitempty"`
+	Fill          uint64 `json:"fill,omitempty"`
+	Executed      uint64 `json:"executed,omitempty"`
+	Requested     uint64 `json:"requested"`
+	Advanced      uint64 `json:"advanced"`
 }
 
 type scriptGuideUsage struct {
@@ -241,6 +245,9 @@ func (g *scriptHelpUsage) recordChoice(choice string) {
 	}
 }
 
+// Fill and retry offers are mutually exclusive. The original fill tracker
+// survives settlement, while a retry's choice can change to "walking".
+// Reduced payments use their own counters and never enter these totals.
 func (q *assistHelpRequest) recordExecution() {
 	q.stats.Executed++
 	if q.fills != nil {
@@ -251,6 +258,11 @@ func (q *assistHelpRequest) recordExecution() {
 	}
 	for g := range q.evidenceGroups {
 		g.Executed++
+		if q.fills != nil {
+			g.FillExecuted++
+		} else {
+			g.RetryExecuted++
+		}
 	}
 }
 
@@ -264,6 +276,11 @@ func (q *assistHelpRequest) recordAdvance() {
 	}
 	for g := range q.evidenceGroups {
 		g.Advanced++
+		if q.fills != nil {
+			g.FillAdvanced++
+		} else {
+			g.RetryAdvanced++
+		}
 	}
 	if q.plan.PriorFeatherFlight != "" {
 		q.stats.AdvancedWithFeatherProof++

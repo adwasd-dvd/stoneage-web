@@ -252,14 +252,14 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				want := ScriptHelpStats{Requested: 1, Valid: 1, Selected: 1, Executed: 1}
 				if withFare {
-					want.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1}
+					want.ForumFareWarning = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1, FillExecuted: 1}
 				}
 				if peer {
-					want.ForumFeatherUse = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1}
+					want.ForumFeatherUse = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1, FillExecuted: 1}
 				}
 				if withProof {
 					want.WithFeatherProof = 1
-					want.FeatherProof = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1}
+					want.FeatherProof = scriptHelpUsage{Requested: 1, FillOffered: 1, ModelFill: 1, Fill: 1, Executed: 1, FillExecuted: 1}
 				}
 				if got := w.aiActors.scriptHelp.Resident; got != want {
 					t.Errorf("before flight %+v", got)
@@ -276,13 +276,16 @@ func TestScriptHelpResidentMissingFeatherFlight(t *testing.T) {
 				}
 				want.Advanced++
 				if withFare {
+					want.ForumFareWarning.FillAdvanced = 1
 					want.ForumFareWarning.Advanced++
 				}
 				if peer {
+					want.ForumFeatherUse.FillAdvanced = 1
 					want.ForumFeatherUse.Advanced++
 				}
 				if withProof {
 					want.AdvancedWithFeatherProof = 1
+					want.FeatherProof.FillAdvanced = 1
 					want.FeatherProof.Advanced = 1
 				}
 				if w.aiActors.scriptHelp.Resident != want || task.help.progress != nil {
