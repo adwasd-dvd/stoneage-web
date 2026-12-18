@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"sa/server/internal/activities"
 )
 
 func TestResidentLedgerReloginTiming(t *testing.T) {
@@ -237,4 +239,118 @@ func checkLedgerRelogin(t *testing.T, w *World, timing string) {
 		f.run.pc != 2 || advanced != 0 || now.Sub(start) != 126*time.Second {
 		t.Fatal("expected the original second flight to remain short one feather")
 	}
+}
+
+func TestResidentLedgerReloginAtCheckout(t *testing.T) {
+	t.Run("before_payment", func(t *testing.T) { checkLedgerCheckoutExit(t, false) })
+	t.Run("after_payment", func(t *testing.T) { checkLedgerCheckoutExit(t, true) })
+}
+
+func checkLedgerCheckoutExit(t *testing.T, paid bool) {
+	const destination = 5000
+	withSharedFlightGuide(t, 50, destination, false, func(w *World, _, e *entity, now *time.Time, program *activities.Script) {
+		step := func() {
+			*now = now.Add(time.Second)
+			w.stepAIActors(*now, true, true, false)
+		}
+		f := interruptLedgerFlight(t, w, e, now, program, destination, true, step)
+		actor := e.aiActor
+		r := actor.resident
+		l := r.workLedger
+		key := "script:" + program.ID
+		b := l.block(key)
+		if b.Filler != nil {
+			b.Filler.Until = *now
+		}
+		b.Fill = true
+		e.char.Points = 0
+		w.EnableResidentLedgerModel()
+		post := w.aiActors.bbs.posts[0]
+		stats := &w.aiActors.workLedgerStats
+		m := &stats.Model
+		option := "action/supply/" + key
+		dispatch := func() *residentSupplyExperienceAttempt {
+			t.Helper()
+			model := ledgerPlannerTestModel{input: make(chan actorObservation, 1), reply: `{"goal":"` + option + `"}`}
+			if !dispatchSharedFlight(t, w, e, l, model, option) || r.sharedAssist == nil || r.sharedAssist.care != careSupply {
+				t.Fatal("model did not dispatch the supply order")
+			}
+			select {
+			case input := <-model.input:
+				if !slices.Contains(input.Options, option) || input.LedgerPlanFacts == nil || len(input.LedgerPlanFacts.Supply) != 1 {
+					t.Fatal("missing supply choice")
+				}
+				s := input.LedgerPlanFacts.Supply[0]
+				if s.Option != option || s.PriorStep == "" || s.Gold != f.price || s.ItemID != f.awayDef.ID || s.TravelQuote.Destination != destination {
+					t.Fatal("model lost the original forum evidence or offer")
+				}
+			default:
+				t.Fatal("missing model input")
+			}
+			a := r.decision.experience.supply
+			if a == nil || a.run != f.run || a.source != "shared" || a.post != post.ID || a.bought || e.char.Gold != f.gold {
+				t.Fatal("expected an unpaid trial of the same guide")
+			}
+			return a
+		}
+
+		old := dispatch()
+		task := e.assistTask
+		if paid {
+			for range 120 {
+				step()
+				if old.bought {
+					break
+				}
+			}
+			if !old.bought || e.assistTask != task || f.run.flight == nil || old.paid != f.price || f.run.pc != 2 {
+				t.Fatal("expected a paid ticket before the supply task returns")
+			}
+			w.removeAIActor(actor)
+			if old.bank.supply != old || f.run.flight == nil || post.Succeeded != 1 || post.Failed != 0 ||
+				m.FlightsPaid != 1 || m.FlightsAdvanced != 0 || m.ForumFlights != (ledgerForumFlights{Paid: 1}) {
+				t.Fatal("leaving after payment lost the receipt or confirmed it before use")
+			}
+			return
+		}
+		*now = now.Add(time.Second)
+		w.removeAIActor(actor)
+		*now = now.Add(time.Second)
+		previous := e
+		e = w.placeAIActor(actor, previous.floor, previous.x, previous.y)
+		if e == nil || e == previous || r.workLedger != l || l.block(key) != b || b.checkpoint.run != f.run || f.run.pc != 2 ||
+			task.result().Reason != assistReasonStopped || r.sharedAssist != nil || e.char.Gold != f.gold || w.contractItemCount(e, f.missing) != 0 {
+			t.Fatal("leaving did not stop the unpaid order and preserve the original flight")
+		}
+		fresh := w.ledgerSupplyQuote(e, b, true)
+		t.Logf("after re-entry: dispatched=%d debit=%d pendingTrial=%t freshGuide=%t", m.Dispatched, f.gold-e.char.Gold, old.bank.supply == old, fresh.fact.PriorStep != "")
+		if old.bank.supply != nil || old.bought || old.bank.supplyTries != 1 || post.Succeeded != 1 || post.Failed != 0 ||
+			post.Experience.Reliable || stats.ResumeQueued != 0 || m.FlightsPaid != 0 || fresh.attempt == nil || fresh.attempt.post != post.ID {
+			t.Fatal("unpaid order left a pending trial, changed evidence or blocked fresh attribution")
+		}
+		if dispatch() == old || old.bank.supplyTries != 2 {
+			t.Fatal("new dispatch reused the cancelled trial or reset its budget")
+		}
+		start := *now
+		for range 120 {
+			step()
+			if f.run.pc != 2 {
+				break
+			}
+		}
+		entry := l.find(residentTierShort, key)
+		if entry == nil || entry.ID != f.entryID || r.script != f.run || f.run.pc != 3 || e.floor != destination || l.block(key) != nil {
+			t.Fatal("fresh dispatch did not advance the original ledger entry and run")
+		}
+		t.Logf("advanced=%v debit=%d forum=%+v", now.Sub(start), f.gold-e.char.Gold, m.ForumFlights)
+		for range 3 {
+			step()
+		}
+		if m.Calls != 2 || m.Dispatched != 2 || m.SupplyFailed != 0 || m.SuppliesBought != 1 || m.SupplyGold != uint64(f.price) || f.gold-e.char.Gold != f.price ||
+			w.contractItemCount(e, f.missing) != 0 || m.FlightsPaid != 1 || m.FlightsAdvanced != 1 || stats.ResumeQueued != 1 || stats.Resumed != 1 ||
+			m.ForumFlights != (ledgerForumFlights{Paid: 1, Advanced: 1, Promoted: 1}) || old.bought || old.bank.supply != nil ||
+			post.Succeeded != 2 || post.Failed != 0 || !post.Experience.Reliable {
+			t.Fatal("only the new order may pay, advance and confirm the guide once")
+		}
+	})
 }

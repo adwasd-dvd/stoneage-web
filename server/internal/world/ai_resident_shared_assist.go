@@ -616,6 +616,15 @@ func (w *World) releaseResidentSharedAssist(p *aiActorProfile) {
 		}
 	}
 	if e := run.entity; e != nil {
+		// Leaving bypasses the normal supply failure callback. Release only
+		// this order's unpaid trial. A paid ticket still awaits native use.
+		if care := run.task.care; run.care == careSupply && care != nil && care.supply != nil {
+			for _, line := range care.supply.lines {
+				if q := line.ledgerOrder; q != nil && q.attempt != nil && !q.attempt.bought {
+					w.abandonResidentSupplyExperience(e, q.attempt, "supply_incomplete")
+				}
+			}
+		}
 		w.cancelResidentAssistHelpFill(e, run.task)
 		if e.assistTask == run.task {
 			w.cancelAssistTask(e, run.task)

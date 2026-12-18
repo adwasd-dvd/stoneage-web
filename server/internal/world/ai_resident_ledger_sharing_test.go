@@ -1198,11 +1198,12 @@ func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedg
 
 	gold := e.char.Gold
 	stats := &w.aiActors.workLedgerStats.Model
+	calls, blocked, dispatched := stats.Calls, stats.Blocked, stats.Dispatched
 	// The first resident enabled planning without a brain. Start this
 	// controlled request after the simulated retry gate opens.
 	l.planner.next = w.now()
 	l.planner.queue(ledgerPlanBlocked, w.now())
-	if w.stepResidentLedgerPlanner(e) || l.planner.pending == nil || stats.Calls != 1 || stats.Blocked != 1 {
+	if w.stepResidentLedgerPlanner(e) || l.planner.pending == nil || stats.Calls != calls+1 || stats.Blocked != blocked+1 {
 		t.Errorf("expected one pending blocked planner request, calls=%d blocked=%d budget=%d pending=%t", stats.Calls, stats.Blocked, stats.Budget, l.planner.pending != nil)
 		return false
 	}
@@ -1214,16 +1215,16 @@ func dispatchSharedFlight(t *testing.T, w *World, e *entity, l *residentWorkLedg
 		t.Error("planner did not release the decision slot")
 		return false
 	}
-	if q.replied || stats.Dispatched != 0 || e.char.Gold != gold {
+	if q.replied || stats.Dispatched != dispatched || e.char.Gold != gold {
 		t.Error("planner acted before the world callback")
 		return false
 	}
 	w.drain()
-	if !q.replied || q.reply != option || e.char.Gold != gold || stats.Dispatched != 0 {
+	if !q.replied || q.reply != option || e.char.Gold != gold || stats.Dispatched != dispatched {
 		t.Error("callback did not return the selected offer for revalidation")
 		return false
 	}
-	return w.stepResidentLedgerPlanner(e) && l.planner.pending == nil && stats.Dispatched == 1
+	return w.stepResidentLedgerPlanner(e) && l.planner.pending == nil && stats.Dispatched == dispatched+1
 }
 
 func TestResidentSupplyCommonForumFare(t *testing.T) {
