@@ -35,5 +35,7 @@ func EncounterExpCeiling(bd *data.BattleData, area *data.EncountArea, level int)
 	if area.EventNow > 0 || area.EventDone > 0 {
 		group(area.EventGroup)
 	}
-	return best * area.EnemyMax
+	// BATTLE_AddComboExp (battle.c:6708) can award one extra share
+	// to each participant in addition to the normal shared award.
+	return 2 * best * area.EnemyMax
 }

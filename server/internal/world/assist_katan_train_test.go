@@ -93,7 +93,7 @@ func TestPlayerKatanTraining(t *testing.T) {
 					t.Error("start", r)
 					return
 				}
-				battles := 0
+				battles, bonus := 0, 0
 				for step := 0; step < 5000 && task.state == "running"; step++ {
 					now = now.Add(11 * time.Second)
 					w.tickPlayerAssistTasks()
@@ -105,12 +105,25 @@ func TestPlayerKatanTraining(t *testing.T) {
 						t.Error("policy")
 						return
 					}
+					b := e.fight.b
+					trainee := b.F[e.fight.slot+5]
+					normal := 0
+					for _, foe := range b.F {
+						if foe.Alive() && foe.Enemy() {
+							normal += battle.KillExp(foe.Exp, p.Level, foe.Level)
+						}
+					}
+					ceiling := battle.EncounterExpCeiling(g.Battle, e.fight.room.practiceArea, p.Level)
+					if ceiling < 2*normal {
+						t.Error("combo ceiling")
+						return
+					}
 					for turn := 0; turn < 80 && e.fight != nil; turn++ {
 						ft := e.fight
 						for _, foe := range ft.b.F {
 							if foe.Alive() && foe.Enemy() {
 								ft.cmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
-								ft.petCmd = &battle.Command{Kind: battle.Guard, Target: -1}
+								ft.petCmd = &battle.Command{Kind: battle.Attack, Target: foe.Slot}
 								break
 							}
 						}
@@ -118,6 +131,13 @@ func TestPlayerKatanTraining(t *testing.T) {
 					}
 					if e.fight != nil {
 						t.Error("fight")
+						return
+					}
+					if trainee.SharedExp > normal {
+						bonus++
+					}
+					if trainee.SharedExp > ceiling {
+						t.Error("award exceeded bound")
 						return
 					}
 					if p.Level >= 25 && (task.state != "done" || e.pets.Battle != -1) {
@@ -134,7 +154,10 @@ func TestPlayerKatanTraining(t *testing.T) {
 					}
 					cl.take()
 				}
-				t.Log(k.pet, battles, p.Level, p.Exp, task.state, task.detail)
+				if bonus == 0 {
+					t.Error("no combo award")
+				}
+				t.Log(k.pet, battles, "bonus battles", bonus, p.Level, p.Exp, task.state, task.detail)
 				if task.state != "done" || p.Level != 25 || e.pets.Battle != -1 || battles == 0 {
 					t.Error("practice")
 				}

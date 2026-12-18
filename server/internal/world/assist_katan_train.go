@@ -28,7 +28,7 @@ func fishPracticeTarget(id string) *katanCatch {
 func (w *World) fishPracticeEntry(e *entity, k katanCatch) proto.AssistScript {
 	return proto.AssistScript{ID: k.practiceID(), Title: "卡坦捉鱼 · " + k.pet + "练到 25 级", Category: "任务", Folder: "版本任务 › 1.82", Native: true,
 		Purpose: "在阿布洞窟一层原地练当前战宠，到 25 级让它休息。交宠由你确认。",
-		Steps:   []string{"单人到地图 10001（40,7）附近的 72 区，手动指定战宠，备好回复药。", "每次最多练两小时。经验加成过高可能越级时暂停，25 级后回地图 100 找卡坦核对两只鱼。"},
+		Steps:   []string{"单人到地图 10001（40,7）附近的 72 区，手动指定战宠，备好回复药。", "每次最多练两小时，暂停期间若换宠需重选。经验加成过高可能越级时暂停，25 级后回地图 100 找卡坦核对两只鱼。"},
 		Reason:  w.fishPracticeBlock(e, k)}
 }
 
