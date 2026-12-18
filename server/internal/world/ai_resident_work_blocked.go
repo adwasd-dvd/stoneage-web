@@ -478,6 +478,12 @@ func (w *World) queueResidentGapResume(e *entity, l *residentWorkLedger, frame r
 				}
 				if b.modelFunded {
 					res.modelHunt = b.modelFare
+				} else if g := r.gateFare; g != nil && r.circuit != nil && e.floor == r.circuit.marketFloor &&
+					now.Before(r.gateForageUntil) && g.For == residentLedgerQuestTitle(b.earnQuest) &&
+					g.Target == b.NeedGold && g.Until.Equal(b.earnStartUntil) && e.char.Gold >= g.Target {
+					// Preserve the original trip across the market exit. A quick
+					// sale can finish before the failed departure cooldown.
+					res.marketFare = g
 				}
 				res.Key, res.Bid = residentBidWorkKey(bid), bid
 				if b.earnStartUntil.Before(res.Deadline) {

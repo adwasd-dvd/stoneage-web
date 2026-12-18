@@ -157,6 +157,7 @@ type residentWorkFrame struct {
 // residentWorkResume is a popped frame waiting to be picked up again.
 type residentWorkResume struct {
 	modelHunt       *residentEarnGoal
+	marketFare      *residentEarnGoal // Native market handoff only, never model credit.
 	freightReported bool
 	freightFunded   bool
 	freightPaid     bool // first confirmed supply payment on this in-process resume
