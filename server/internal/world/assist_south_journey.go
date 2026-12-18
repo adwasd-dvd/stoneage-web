@@ -56,7 +56,7 @@ func (w *World) southHandoffs(e *entity, entries []proto.AssistScript) []proto.A
 	return out
 }
 
-func (w *World) southNext(e *entity, g string) southAdvice {
+func (w *World) southNext(e *entity, g string) (advice southAdvice) {
 	if e.assistOffer != nil {
 		return southStop("有断点，请先核对恢复选项。")
 	}
@@ -71,6 +71,9 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 	}
 	has := func(i int) bool { return w.hasItem(e, i) }
 	any := func(i int) bool { return has(i) || stored[i] > 0 }
+	if any(1264) && any(2449) {
+		defer func() { advice.hint = "已有鸣子，保留余药，无需重复送药。" + advice.hint }()
+	}
 	done, now := e.eventDone, e.eventNow
 	const dragon = "dragon"
 	const tiger = "tiger"
@@ -84,7 +87,7 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 		{janID, !done(21) && (now(20) || done(20) || now(21) || done(22))},
 		{southPermit, !done(19) && (now(18) || now(19))},
 		{dragon, now(17) && !done(17)}, {tiger, has(2456)},
-		{ranchID, has(2589)}, {southFather, has(2449)},
+		{ranchID, has(2589)}, {southFather, has(2449) && !any(1264)},
 	} {
 		if step.open {
 			if active != "" {
@@ -97,6 +100,9 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 		return southStop("前置记录与领奖进度不符，请核对原任务。")
 	}
 	for _, i := range []int{2401, 2424, 2425, 2426, 2449, 2456, 2457, 2458, 2459, 2505, 2487, 2488, 2589} {
+		if i == 2449 && (any(1264) || has(2449)) {
+			continue
+		}
 		if stored[i] > 0 || w.countItem(e, i) > 1 {
 			return southStop(fmt.Sprintf("请先核对物品 %d 的寄放或重复记录。", i))
 		}
@@ -162,7 +168,7 @@ func (w *World) southNext(e *entity, g string) southAdvice {
 			}
 			return southNext(cedarID, "在加加收集十四份良质木材。赛尚会收走介绍信，先寄放。")
 		case southHerb, southFather:
-			if any(1264) && !has(2449) {
+			if any(1264) {
 				continue
 			}
 			if has(2449) {
@@ -339,7 +345,7 @@ func (w *World) residentSouthKnowledge(e *entity) *questKnowledge {
 		if !w.now().Before(prep.until) {
 			return nil
 		}
-		return &questKnowledge{Quest: "马伦的红虎", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: "核对寄放宠物、手续费和奇喀喀单人羽毛，预留两个宠位。"}
+		return &questKnowledge{Quest: "马伦的红虎", Level: e.char.Level, FreeBag: w.freeBagSlots(e), Phase: "prepare", Next: "核对寄放宠物、手续费和奇喀喀羽毛，预留两个宠位。"}
 	}
 	if r.intent.Goal != "quest" || !w.now().Before(r.intent.Until) {
 		return nil

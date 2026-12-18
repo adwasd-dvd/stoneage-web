@@ -160,14 +160,14 @@ func TestSouthJourneyLegacy(t *testing.T) {
 	w.Do(func() {
 		e := &entity{floor: 3406, inv: &inventory{}, pets: parsePets("")}
 		put := func(id int) { w.addItem(e.inv, w.newItem(g.Items[id])) }
-		for _, event := range []int{1, 6, 7, 8, 18, 19, 20, 21, 22} {
-			e.setEventDone(event)
-		}
 		e.floor = 2006
-		if a := w.southNext(e, southEight); a.id != "" || !strings.Contains(a.hint, "寄放店") {
+		if a := w.southNext(e, southEight); a.id != "" || !strings.Contains(a.hint, "13071") {
 			t.Error(a)
 		}
 		e.floor = 3406
+		for _, event := range []int{1, 6, 7, 8, 18, 19, 20, 21, 22} {
+			e.setEventDone(event)
+		}
 		put(2481)
 		// Manuscript 38 discards the harp, but leaves the whistle.
 		put(1264)
