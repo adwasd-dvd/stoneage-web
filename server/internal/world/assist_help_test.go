@@ -799,6 +799,14 @@ func runHelpFillToPayment(t *testing.T, w *World, e *entity, task *playerAssistT
 	return fill
 }
 
+func tickUntilFillEnds(w *World, e *entity, fill *playerAssistTask, now *time.Time) {
+	for i := 0; i < 600 && e.assistTask == fill; i++ {
+		*now = now.Add(time.Second)
+		e.stepTokens = StepBurst
+		w.tickPlayerAssistTasks()
+	}
+}
+
 // Remove one of two tickets after checkout. Returning with one distinguishes
 // a fresh inventory check from both the initial gap and the paid order.
 func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistTask, now *time.Time, facts assistHelpFacts, item activities.ContractItem, cost int, atCounter bool) {
@@ -829,14 +837,7 @@ func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistT
 	if facts.Need != 2 || !w.takeItems(e, []itemNeed{{ID: id, N: 1}}, false) {
 		t.Fatal("expected two tickets at checkout and one removed before return")
 	}
-	for range 600 {
-		if e.assistTask != fill {
-			break
-		}
-		*now = now.Add(time.Second)
-		e.stepTokens = StepBurst
-		w.tickPlayerAssistTasks()
-	}
+	tickUntilFillEnds(w, e, fill, now)
 	if len(fill.care.supply.bought) != 1 || e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
 		t.Fatalf("expected one debit of %d, got debit=%d spent=%d purchases=%d held=%d", cost,
 			gold-e.char.Gold, fill.care.supply.spent, len(fill.care.supply.bought), w.contractItemCount(e, item))
@@ -878,6 +879,62 @@ func checkShortHelpReturn(t *testing.T, w *World, e *entity, task *playerAssistT
 		e.char.Gold != gold-cost || fill.care.supply.spent != cost || w.contractItemCount(e, item) != 1 {
 		t.Fatalf("short return repeated the purchase or credited progress: %+v %+v", *counts, *stats)
 	}
+}
+
+// Confirm the new one-ticket offer through the panel after replaying the old help preview.
+func checkManualRefill(t *testing.T, w *World, id int, client *fakeClient, task *playerAssistTask, now *time.Time,
+	program *activities.Script, facts assistHelpFacts, item activities.ContractItem, old proto.AssistHelp) {
+	t.Helper()
+	offer := lastAssistStatus(client)
+	if offer == nil || offer.ID != program.ID || offer.State != "paused" || len(offer.FillItems) != 1 ||
+		offer.FillGold*2 != facts.FillGold || old.PauseID == "" || old.PreviewID == "" {
+		t.Fatalf("expected a new single-ticket offer after a confirmed preview: %+v", offer)
+	}
+	var gold int
+	var counts sharedFillCounts
+	var stats ScriptHelpStats
+	w.Do(func() {
+		gold = w.players[id].char.Gold
+		counts, stats = w.aiActors.scriptHelp.PlayerFills, w.aiActors.scriptHelp.Player
+	})
+	w.AssistHelp(id, old)
+	w.Do(func() {
+		e := w.players[id]
+		if e.assistTask != task || task.state != "paused" || task.help.request != nil || task.help.progress != nil ||
+			w.aiActors.scriptHelp.PlayerFills != counts || w.aiActors.scriptHelp.Player != stats ||
+			w.assistHelpCheckpoint(e, task) != facts.Checkpoint || e.char.Gold != gold || w.contractItemCount(e, item) != 1 {
+			t.Error("replaying the old preview changed the new pause or assets")
+		}
+	})
+	w.AssistTaskControl(id, proto.AssistTaskControl{Action: "fill", FillItems: offer.FillItems, FillGold: offer.FillGold})
+	w.Do(func() {
+		e := w.players[id]
+		fill := e.assistTask
+		if fill == nil || fill.after == nil || fill.after.resume != task || fill.after.help != nil {
+			t.Error("expected a separate manual refill for the original task")
+			return
+		}
+		tickUntilFillEnds(w, e, fill, now)
+		if fill.state != "done" || len(fill.care.supply.bought) != 1 || fill.care.supply.spent != offer.FillGold ||
+			e.char.Gold != gold-offer.FillGold || w.contractItemCount(e, item) != 2 {
+			t.Errorf("expected one new debit of %d, got %d, held %d", offer.FillGold, gold-e.char.Gold, w.contractItemCount(e, item))
+			return
+		}
+		status := &w.aiActors.scriptHelp
+		if e.assistTask != task || task.state != "running" || task.gap != nil || task.help.progress != nil ||
+			w.assistHelpCheckpoint(e, task) != facts.Checkpoint || status.PlayerFills != counts || status.Player != stats {
+			t.Errorf("manual refill did not independently resume the checkpoint: %+v %+v %+v", task.result(), w.assistHelpCheckpoint(e, task), status.PlayerFills)
+			return
+		}
+		if (activities.Point{e.x, e.y}) == program.Contract.Produces.At.Anchor {
+			t.Error("manual refill already at the destination before the original walk")
+			return
+		}
+		checkRequotedWalk(t, w, e, task, now, program, item, 100000-gold+offer.FillGold)
+		if status.PlayerFills != counts || status.Player != stats {
+			t.Errorf("manual progress credited to the previous help request: %+v %+v", status.PlayerFills, status.Player)
+		}
+	})
 }
 
 // Occupy the departure tile only after checkout. Let the return pathfinder
@@ -1015,7 +1072,7 @@ func TestScriptHelpFillRequote(t *testing.T) {
 		"full return shortage", "reduced return shortage", "reduced counter shortage",
 	} {
 		t.Run(stage, func(t *testing.T) {
-			w, _, id, program, now := gapPlayer(t, "fill-requote")
+			w, client, id, program, now := gapPlayer(t, "fill-requote")
 			w.AssistTaskControl(id, proto.AssistTaskControl{ID: program.ID, Action: "start"})
 			var m scriptHelpModel
 			var task *playerAssistTask
@@ -1074,6 +1131,7 @@ func TestScriptHelpFillRequote(t *testing.T) {
 						cost /= 2
 					}
 					if strings.HasSuffix(stage, "shortage") {
+						client.take()
 						checkShortHelpReturn(t, w, e, task, now, facts, item, cost, stage == "reduced counter shortage")
 						return
 					}
@@ -1129,6 +1187,9 @@ func TestScriptHelpFillRequote(t *testing.T) {
 					t.Errorf("fill counts %+v, want %+v", got.PlayerFills, want)
 				}
 			})
+			if strings.HasSuffix(stage, "shortage") {
+				checkManualRefill(t, w, id, client, task, now, program, facts, item, cmd)
+			}
 		})
 	}
 }
