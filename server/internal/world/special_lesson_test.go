@@ -111,7 +111,7 @@ func TestSpecialLessonWindows(t *testing.T) {
 				t.Error(tc, p.char.Gold, p.pets.Pets[student].Skills)
 			}
 		})
-		if villageBoost(list[row-1]) || tc.skill == 612 || tc.skill == 541 || tc.skill == 542 {
+		if villageControl(list[row-1]) || villageBoost(list[row-1]) || tc.skill == 612 || tc.skill == 541 || tc.skill == 542 {
 			checkLearnedAttack(t, w, id, student, cl, tc.skill, list[row-1].Name)
 		}
 	}
@@ -157,6 +157,9 @@ func checkLearnedAttack(t *testing.T, w *World, id, slot int, cl *fakeClient, sk
 		return
 	}
 	for _, ev := range turn.Events {
+		if skill == 580 && ev.Actor == start.MySlot+5 && ev.Skill == name && ev.Kind == string(battle.Magic) && ev.Target == 10 {
+			return
+		}
 		if ev.Actor == start.MySlot+5 && ev.Skill == name && (skill == 612 && ev.Kind == string(battle.None) || skill != 612 && ev.Kind == string(battle.Attack) && ev.Target == target) {
 			return
 		}
@@ -169,6 +172,7 @@ func TestResidentSpecialLesson(t *testing.T) {
 		file               string
 		temp, skill, price int
 	}{
+		{"05", 918, 506, 2000}, {"05", 1052, 606, 3000}, {"05", 969, 580, 1000}, {"05", 170, 631, 20000},
 		{"05", 969, 595, 1000}, {"05", 985, 601, 2500}, {"05", 986, 603, 2500}, {"05", 1048, 604, 2500},
 		{"05", 169, 541, 1000}, {"05", 968, 542, 1000}, {"05", 1047, 602, 2500}, {"05", 981, 600, 1000}, {"05", 1133, 830, 2000},
 		{"05", 1060, 612, 3000},
@@ -182,6 +186,16 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 	w := specialLessonWorld(t)
 	n := findNPC(t, w, "NPC_FreePetSkill", "freeshop"+file+".arg")
 	en := enemyOfTemp(t, w.game, temp)
+	control := villageControl(w.game.Battle.Skills[skill])
+	var opponent int
+	if control {
+		other, _ := petOwner(t, w, w.db, "opponent", 95, 100)
+		opponent = int(other.ID)
+		if skill == 606 {
+			j := givePet(t, w, opponent, enemyOfTemp(t, w.game, 1), 20)
+			w.Do(func() { w.players[opponent].pets.Battle = j })
+		}
+	}
 	w.Do(func() {
 		if err := w.LoadAIActors(t.Context(), 1, 1); err != nil {
 			t.Error(err)
@@ -201,6 +215,12 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 		for i := range p.Skills {
 			p.Skills[i] = 1
 		}
+		// Mongi is eligible for both lessons. Leave only the tested skill missing.
+		if skill == 580 {
+			p.Skills[1] = 595
+		} else if skill == 595 {
+			p.Skills[1] = 580
+		}
 		if skill == 503 {
 			// A previously learned transformation must not block another trainer.
 			p.Skills[1], p.Skills[2], p.Skills[3] = 600, 541, 542
@@ -214,7 +234,14 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 			t.Error("full bar")
 		}
 		p.Skills[0] = -1
-		if boostStat(skill) != 0 || skill == 600 || skill == 602 || skill == 541 || skill == 542 {
+		if control && skill != 580 {
+			e.fs &^= fsDuel
+			if learn(e) {
+				t.Error("duel lesson while disabled")
+			}
+			e.fs |= fsDuel
+		}
+		if control || boostStat(skill) != 0 || skill == 600 || skill == 602 || skill == 541 || skill == 542 {
 			p.Skills[2] = skill
 			if learn(e) || e.char.Gold != 140000 || p.Skills[0] != -1 {
 				t.Error("innate skill repurchased")
@@ -240,6 +267,10 @@ func testResidentLesson(t *testing.T, file string, temp, skill, price int) {
 			return
 		}
 		w.rnd = rand.New(rand.NewPCG(2370, 503))
+		if control {
+			checkControlDuel(t, w, e, w.players[opponent], skill)
+			return
+		}
 		foe := &battle.Fighter{Slot: 10, Level: 12, HP: 2000, MaxHP: 2000, Atk: 2, Def: 5, Quick: 1, Tactics: "gu:1"}
 		w.startBattleWith(e, []*battle.Fighter{foe}, nil, nil)
 		ft := e.fight
@@ -540,5 +571,96 @@ func TestVillageBoostGuide(t *testing.T) {
 		if len(hits) != 1 || !strings.Contains(hits[0].Excerpt, want) || len([]rune(hits[0].Excerpt)) > MaxChatRunes {
 			t.Error(q, hits)
 		}
+	}
+}
+
+func checkControlDuel(t *testing.T, w *World, e, other *entity, skill int) {
+	t.Helper()
+	if !w.startDuel(e, other) {
+		t.Error("duel")
+		return
+	}
+	ft := e.fight
+	pet := ft.b.F[ft.slot+5]
+	if !pet.Alive() {
+		t.Error("battle pet")
+		return
+	}
+	player, foe := ft.b.F[0], ft.b.F[10]
+	player.Atk, player.FixAtk = 30, 30
+	foe.HP, foe.MaxHP, foe.MP = 50000, 50000, 101
+	pet.HP, pet.MaxHP, pet.Atk, pet.FixAtk, pet.FixDef = 3000, 3000, 200, 200, 100
+	target := 10
+	if skill == 606 {
+		target = 15
+		enemy := ft.b.F[target]
+		if !enemy.Alive() {
+			t.Error("enemy pet")
+			return
+		}
+		enemy.HP, enemy.MaxHP, enemy.Atk = 10000, 10000, 20
+	}
+	if skill == 631 {
+		foe.Ride = &battle.Mount{HP: 500, MaxHP: 500}
+	}
+	w.aiBattleCommands(e)
+	if ft.petCmd == nil || ft.petCmd.Target != target || ft.petCmd.Skill == nil || ft.petCmd.Skill.ID != skill {
+		t.Error("duel skill", skill, ft.cmd, ft.petCmd)
+		return
+	}
+	ft.cmd.Kind = battle.Capture
+	if residentDuelControl(e, ft, pet, target) != nil {
+		t.Error("capture")
+	}
+	ft.cmd.Kind = battle.Attack
+	foe.MP, foe.Ride = 0, nil
+	if skill == 606 {
+		ft.b.F[target].Atk = 2000
+	}
+	if residentDuelControl(e, ft, pet, target) != nil {
+		t.Error("no benefit", skill)
+	}
+}
+
+func TestControlGuide(t *testing.T) {
+	checkNearbyGuide(t, "MP攻击怎么用？", "怯战怎么用", "沉默怎么学", "乌力化怎么学")
+	var brain AIActorBrain
+	for q, want := range map[string]string{"MP攻击": "凯恩", "怯战": "捕捉", "沉默": "宠物免疫", "乌力化": "60秒"} {
+		hits := brain.QueryGuide(q)
+		if len(hits) != 1 || !strings.Contains(hits[0].Excerpt, want) || len([]rune(hits[0].Excerpt)) > MaxChatRunes {
+			t.Error(q, hits)
+		}
+	}
+}
+
+func TestControlWild(t *testing.T) {
+	w := specialLessonWorld(t)
+	e := &entity{aiActor: &aiActorProfile{resident: &aiResident{}}}
+	b := battle.New(rand.New(rand.NewPCG(2437, 580)))
+	ft := &fight{b: b, room: &battleRoom{b: b, members: []*entity{e}}, cmd: &battle.Command{Kind: battle.Attack, Target: 10}}
+	b.Add(&battle.Fighter{Player: true, Slot: 0, HP: 500, Atk: 20})
+	pet := &battle.Fighter{Pet: true, Slot: 5, HP: 500, MaxHP: 500, Atk: 50}
+	foe := &battle.Fighter{Slot: 10, HP: 5000, MaxHP: 5000, Tactics: "at:1|wa:0;0;0"}
+	b.Add(pet)
+	b.Add(foe)
+	for i, id := range []int{506, 606, 631, 580} {
+		pet.Skills[i] = w.game.Battle.Skills[id]
+	}
+	foe.Skills[0] = pet.Skills[3]
+	if residentFieldAttack(e, ft, pet, 10) != nil {
+		t.Fatal("non-caster")
+	}
+	foe.Tactics = "at:1|wa:3;0;0"
+	if s := residentFieldAttack(e, ft, pet, 10); s == nil || s.ID != 580 {
+		t.Fatal("caster", s)
+	}
+	foe.Resist[battle.StNocast] = 100
+	if residentFieldAttack(e, ft, pet, 10) != nil {
+		t.Fatal("immune")
+	}
+	foe.Resist[battle.StNocast] = 0
+	ft.cmd.Kind = battle.Capture
+	if residentFieldAttack(e, ft, pet, 10) != nil {
+		t.Fatal("capture")
 	}
 }

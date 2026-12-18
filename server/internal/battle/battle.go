@@ -1574,6 +1574,11 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 	if d.Status() != StNone || d.professionWard.turns > 0 {
 		return false
 	}
+	threshold := b.statusThreshold(a, d, st, offset, rng, bai)
+	return b.randi(1, 100) < threshold
+}
+
+func (b *Battle) statusThreshold(a, d *Fighter, st, offset, rng int, bai float64) int {
 	var per float64
 	if st == StParalysis {
 		per = math.Max(0, float64(20-d.Resist[st]))
@@ -1610,7 +1615,7 @@ func (b *Battle) statusChance(a, d *Fighter, st int, offset, rng int, bai float6
 		}
 		per = math.Min(80, per)
 	}
-	return b.randi(1, 100) < int(per)
+	return int(per)
 }
 
 // duck 是 BATTLE_DuckCheck：防御中、不能动时不会闪避；敌人打玩家时攻方敏捷 × 0.6，玩家打敌人时守方敏捷 × 0.6。
